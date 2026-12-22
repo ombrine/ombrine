@@ -37,6 +37,12 @@ type navRequest struct {
 	userTyped  bool
 	reload     bool
 	viewSource bool
+	// pageInit marks a page-initiated navigation without a source
+	// document (history.back(), location.reload() of the top level).
+	pageInit bool
+	// openerTab is the first navigation of a tab opened by a page
+	// (Page.NavigateFrom): page-initiated, but shown while pending.
+	openerTab bool
 }
 
 type pendingNav struct {
@@ -141,14 +147,11 @@ func (p *Page) setLoading(v bool) {
 	}
 }
 
+// setURL records the committed URL of the top-level document and tells
+// the UI what to show (navui.go notifyURL).
 func (p *Page) setURL(s string) {
-	if p.urlStr == s {
-		return
-	}
 	p.urlStr = s
-	if p.cfg.OnURL != nil {
-		p.cfg.OnURL(s)
-	}
+	p.notifyURL(false)
 }
 
 func (p *Page) notifyHistory() {
@@ -171,7 +174,8 @@ func (p *Page) loadBlank() {
 func (p *Page) install(ds *docState) {
 	p.cur = ds
 	p.running.Store(ds)
-	p.setURL(ds.url.String())
+	p.urlStr = ds.url.String()
+	p.notifyURL(true) // a new document: always correct the address bar
 	p.setStatus("")
 	p.invalidate()
 }
@@ -193,6 +197,10 @@ func (p *Page) navigate(req navRequest) {
 	}
 	if err != nil || u == nil {
 		p.showError(raw, fmt.Errorf("invalid address %q", raw))
+		return
+	}
+	if aboutName(u) == "resubmit" {
+		p.resubmitAction(req, u) // "Continue" on the form resubmission interstitial
 		return
 	}
 	if err := navigationAllowed(req.initiator, u, true); err != nil {
@@ -232,8 +240,15 @@ func (p *Page) navigate(req navRequest) {
 		p.fragmentNavigate(u, req.replace)
 		return
 	}
+	// a page-initiated navigation never cancels the user's pending one
+	if p.pageNavBlocked(req, u) {
+		return
+	}
 	if p.cur != nil && !req.reload && !req.traversal {
 		p.cur.fireBeforeUnload()
+		if p.pageNavBlocked(req, u) { // the user navigated meanwhile
+			return
+		}
 	}
 	p.cancelNav()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -241,6 +256,7 @@ func (p *Page) navigate(req navRequest) {
 	p.mu.Lock()
 	p.nav = nav
 	p.mu.Unlock()
+	p.notifyURL(false) // shows the URL of a browser-initiated navigation
 	p.setLoading(true)
 	if aboutName(u) == "search" {
 		go p.fetchSearch(nav)
@@ -286,6 +302,7 @@ func (p *Page) cancelNav() {
 	p.mu.Unlock()
 	if nav != nil {
 		nav.cancel()
+		p.notifyURL(false) // back to the committed URL
 	}
 }
 
@@ -300,6 +317,7 @@ func (p *Page) navDone(nav *pendingNav, resp *netload.Response, err error) {
 		return
 	}
 	if errors.Is(err, context.Canceled) {
+		p.notifyURL(false)
 		p.setLoading(false)
 		return
 	}
@@ -363,6 +381,10 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 		p.histIdx = len(p.hist) - 1
 	}
 	p.notifyHistory()
+	if errors.Is(err, errConfirmResubmit) {
+		ds.loadString(p.resubmitPageHTML(ds, finalURL), finalURL)
+		return
+	}
 	if err != nil {
 		ds.loadString(errorPageHTML(finalURL.String(), err), finalURL)
 		return
@@ -446,9 +468,13 @@ func (p *Page) saveScroll() {
 	}
 }
 
-func (p *Page) historyGo(delta int) {
+func (p *Page) historyGo(delta int) { p.historyGoFrom(delta, false) }
+
+// historyGoFrom traverses the session history; pageInit marks a
+// traversal started by page script (history.back()).
+func (p *Page) historyGoFrom(delta int, pageInit bool) {
 	if delta == 0 {
-		p.reload()
+		p.reloadFrom(pageInit)
 		return
 	}
 	idx := p.histIdx + delta
@@ -465,20 +491,35 @@ func (p *Page) historyGo(delta int) {
 		ds.fireTraversal(e, oldURL)
 		return
 	}
-	p.navigate(navRequest{url: e.url.String(), method: e.method, body: e.body, contentType: e.contentType, histIdx: idx, traversal: true})
+	if e.method == "POST" {
+		p.confirmResubmit(idx, true, pageInit) // never re-POST without confirmation
+		return
+	}
+	p.navigate(navRequest{url: e.url.String(), method: e.method, body: e.body, contentType: e.contentType, histIdx: idx, traversal: true, pageInit: pageInit})
 }
 
-func (p *Page) reload() {
+func (p *Page) reload() { p.reloadFrom(false) }
+
+// reloadFrom reloads the current entry; pageInit marks location.reload().
+func (p *Page) reloadFrom(pageInit bool) {
 	if p.histIdx < 0 || p.histIdx >= len(p.hist) {
 		return
 	}
 	e := p.hist[p.histIdx]
 	vs := p.cur != nil && p.cur.viewSource
+	if e.method == "POST" && !vs {
+		p.confirmResubmit(p.histIdx, false, pageInit)
+		return
+	}
 	u := e.url.String()
 	if vs {
 		u = "view-source:" + u
 	}
-	p.navigate(navRequest{url: u, method: e.method, body: e.body, contentType: e.contentType, reload: true})
+	method, body := e.method, e.body
+	if vs {
+		method, body = "", nil // view-source of a POST result: GET, never re-POST
+	}
+	p.navigate(navRequest{url: u, method: method, body: body, contentType: e.contentType, reload: true, pageInit: pageInit})
 }
 
 func (p *Page) stop() {

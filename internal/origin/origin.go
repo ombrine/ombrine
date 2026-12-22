@@ -23,6 +23,7 @@ type Origin struct {
 	host   string // lower-case host name or IP literal (no brackets)
 	port   string // "" for the scheme's default port
 	id     uint64 // opaque identity (non-zero for opaque origins)
+	file   bool   // opaque origin of a file: document
 }
 
 var opaqueIDs atomic.Uint64
@@ -30,6 +31,15 @@ var opaqueIDs atomic.Uint64
 // NewOpaque returns a fresh opaque origin, distinct from every other
 // origin ever created in this process.
 func NewOpaque() Origin { return Origin{id: opaqueIDs.Add(1)} }
+
+// NewOpaqueFile returns a fresh opaque origin for a file: document. It
+// behaves exactly like NewOpaque's (same-origin only with itself and
+// documents that inherit it); IsFile lets storage keep Chrome's
+// file: localStorage behaviour.
+func NewOpaqueFile() Origin { return Origin{id: opaqueIDs.Add(1), file: true} }
+
+// IsFile reports whether o is the opaque origin of a file: document.
+func (o Origin) IsFile() bool { return o.file }
 
 // Tuple returns the tuple origin (scheme, host, port). The port is
 // dropped when it is the scheme's default port.
@@ -59,7 +69,7 @@ func defaultPort(scheme string) string {
 // of an inner URL).
 func HasTupleOrigin(scheme string) bool {
 	switch strings.ToLower(scheme) {
-	case "http", "https", "ws", "wss", "ftp", "file":
+	case "http", "https", "ws", "wss", "ftp":
 		return true
 	}
 	return false
@@ -67,9 +77,9 @@ func HasTupleOrigin(scheme string) bool {
 
 // FromURL returns the origin of a URL. http(s), ws(s) and ftp URLs have
 // tuple origins; blob: URLs have the origin of their inner URL when it is
-// a tuple origin. file: URLs share one tuple origin ("file", "", "") that
-// serializes to "null": file documents may script each other but are
-// never same-origin with web or opaque documents. Every other URL (data:,
+// a tuple origin. file: URLs get a fresh opaque origin (NewOpaqueFile),
+// as in Chrome: every file: document is cross-origin with every other
+// document, other file: documents included. Every other URL (data:,
 // about:, javascript:, unknown schemes, nil) gets a fresh opaque origin,
 // so two calls for the same data: URL return different origins.
 func FromURL(u *url.URL) Origin {
@@ -84,12 +94,12 @@ func FromURL(u *url.URL) Origin {
 		h, p := splitHostPort(u.Host)
 		return Tuple(s, h, p)
 	case "file":
-		return Origin{scheme: "file"}
+		return NewOpaqueFile()
 	case "blob":
 		if u.Opaque != "" {
 			if inner, err := url.Parse(u.Opaque); err == nil {
 				switch strings.ToLower(inner.Scheme) {
-				case "http", "https", "file":
+				case "http", "https":
 					return FromURL(inner)
 				}
 			}
@@ -106,7 +116,7 @@ func SameOriginURL(o Origin, u *url.URL) bool {
 		return false
 	}
 	switch strings.ToLower(u.Scheme) {
-	case "http", "https", "ws", "wss", "ftp", "file", "blob":
+	case "http", "https", "ws", "wss", "ftp", "blob":
 		return o.SameOrigin(FromURL(u))
 	}
 	return false

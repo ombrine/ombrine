@@ -81,7 +81,7 @@ func (rt *Runtime) initFunction() {
 		target := this.obj()
 		// bound-function chains are bounded to keep Go recursion in check
 		depth := 0
-		for t := target; t.fn != nil && t.fn.kind == fkBound; t = t.fn.boundTarget {
+		for t := target; t.fn != nil && t.fn.kind == fkBound; t = t.fn.bound.target {
 			depth++
 			if depth > 1000 {
 				return Undefined, rt.rangeError("Maximum bound function chain length exceeded")
@@ -334,7 +334,7 @@ func (rt *Runtime) thisSymbol(v Value) (*Symbol, error) {
 		return v.sym(), nil
 	}
 	if v.kind == KindObject && v.obj().class == classSymbol {
-		return v.obj().primitive.sym(), nil
+		return v.obj().prim().sym(), nil
 	}
 	return nil, rt.typeError("%s is not a symbol", rt.describeValue(v))
 }
@@ -431,7 +431,7 @@ func (rt *Runtime) initBoolean() {
 		if err != nil {
 			return Undefined, err
 		}
-		o.primitive = b
+		o.ext().primitive = b
 		return o.Value(), nil
 	}, bp)
 	rt.booleanCtor = ctor
@@ -441,7 +441,7 @@ func (rt *Runtime) initBoolean() {
 			return v.num != 0, nil
 		}
 		if v.kind == KindObject && v.obj().class == classBoolean {
-			return v.obj().primitive.num != 0, nil
+			return v.obj().prim().num != 0, nil
 		}
 		return false, rt.typeError("Boolean.prototype method called on incompatible receiver")
 	}
@@ -654,7 +654,15 @@ func (rt *Runtime) initReflect() {
 
 func (rt *Runtime) newArrayIterator(o *Object, kind int) *Object {
 	rt.alloc(allocObject)
-	return &Object{shape: rt.emptyShape, proto: rt.arrayIteratorProto, class: classIterator, internal: &arrayIter{obj: o, kind: kind}}
+	x := &arrayIterObj{it: arrayIter{obj: o, kind: kind}}
+	x.o = Object{shape: rt.emptyShape, proto: rt.arrayIteratorProto, class: classIterator, internal: &x.it}
+	return &x.o
+}
+
+// arrayIterObj allocates an array iterator and its state together.
+type arrayIterObj struct {
+	o  Object
+	it arrayIter
 }
 
 func (rt *Runtime) arrayIterStep(ai *arrayIter) (Value, bool, error) {

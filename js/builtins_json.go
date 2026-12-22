@@ -588,7 +588,7 @@ func (js *jsonStringifier) serialize(holder *Object, k PropertyKey, val Value) (
 			}
 			val = strVal(s)
 		case classBoolean, classBigInt:
-			val = o.primitive
+			val = o.prim()
 		}
 	}
 	switch val.kind {

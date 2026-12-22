@@ -1298,32 +1298,66 @@ func expandGridTemplate(p *vcur) (tokMap, bool) {
 		return m, true
 	}
 	// [ <line-names>? <string> <track-size>? <line-names>? ]+ [ / <explicit-track-list> ]?
+	// Row states: 0 before a row, 1 after leading names, 2 after the string,
+	// 3 after the size, 4 after trailing names. A size left out is "auto";
+	// trailing names follow the size (lab fuzz finding: `"a" "b" []` put the
+	// names between the rows, and junk inside [] or as a size was accepted,
+	// so serialization was not stable).
 	var rows []ComponentValue
 	var areas []ComponentValue
-	needSize := false
+	ws := ComponentValue{Token: Token{Type: WhitespaceToken, Value: " "}}
+	state := 0
 	for i := 0; i < len(parts[0]); i++ {
 		c := parts[0][i]
 		switch {
 		case c.Type == WhitespaceToken:
 			continue
 		case c.Type == StringToken:
-			if needSize {
-				rows = append(rows, ComponentValue{Token: Token{Type: WhitespaceToken, Value: " "}}, identCV("auto")[0])
+			if state == 2 { // previous row had no size
+				rows = append(rows, ws, identCV("auto")[0])
 			}
-			areas = append(areas, c, ComponentValue{Token: Token{Type: WhitespaceToken, Value: " "}})
-			needSize = true
+			areas = append(areas, c, ws)
+			state = 2
 		case c.Type == LeftBracketToken:
-			rows = append(rows, ComponentValue{Token: Token{Type: WhitespaceToken, Value: " "}}, c)
-		default:
-			if !needSize {
+			for _, x := range c.Children {
+				if x.Type == WhitespaceToken {
+					continue
+				}
+				if _, ok := customIdentCV(&x, "span", "auto"); !ok {
+					return nil, false
+				}
+			}
+			switch state {
+			case 0, 4:
+				state = 1
+			case 2:
+				rows = append(rows, ws, identCV("auto")[0])
+				state = 4
+			case 3:
+				state = 4
+			default:
 				return nil, false
 			}
-			rows = append(rows, ComponentValue{Token: Token{Type: WhitespaceToken, Value: " "}}, c)
-			needSize = false
+			rows = append(rows, ws, c)
+		default:
+			if state != 2 || (c.Type == FunctionToken && strings.EqualFold(c.Value, "repeat")) {
+				return nil, false
+			}
+			rows = append(rows, ws, c)
+			state = 3
 		}
 	}
-	if needSize {
-		rows = append(rows, ComponentValue{Token: Token{Type: WhitespaceToken, Value: " "}}, identCV("auto")[0])
+	switch state {
+	case 2:
+		rows = append(rows, ws, identCV("auto")[0])
+	case 1:
+		return nil, false
+	}
+	if _, ok := propByName["grid-template-rows"].parseValue(trimWS(rows), ""); !ok {
+		return nil, false
+	}
+	if _, ok := propByName["grid-template-areas"].parseValue(trimWS(areas), ""); !ok {
+		return nil, false
 	}
 	m[pid("grid-template-rows")] = trimWS(rows)
 	m[pid("grid-template-areas")] = trimWS(areas)

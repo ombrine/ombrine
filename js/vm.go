@@ -108,7 +108,7 @@ func (vm *vm) push(v Value) {
 func (vm *vm) pop() Value {
 	vm.sp--
 	v := vm.stack[vm.sp]
-	vm.stack[vm.sp] = Undefined
+	vm.stack[vm.sp] = Value{}
 	return v
 }
 
@@ -122,15 +122,20 @@ func (vm *vm) setupFrame(f *frame, fn *Object, code *FuncCode, base, argc int, t
 		nargs = code.nparams
 	}
 	lb := base + nargs
-	if err := vm.ensure(lb + code.nlocals + code.maxStack); err != nil {
-		return err
+	if lb+code.nlocals+code.maxStack > len(vm.stack) {
+		if err := vm.ensure(lb + code.nlocals + code.maxStack); err != nil {
+			return err
+		}
+	}
+	if code.ics == nil && code.nics+code.ngics > 0 {
+		code.allocICs()
 	}
 	s := vm.stack
 	for i := base + argc; i < lb; i++ {
-		s[i] = Undefined
+		s[i] = Value{}
 	}
 	for i := lb; i < lb+code.nlocals; i++ {
-		s[i] = Undefined
+		s[i] = Value{}
 	}
 	f.code = code
 	f.fn = fn
@@ -241,10 +246,45 @@ func (vm *vm) envAt(env *Env, depth int32) *Env {
 	return env
 }
 
+// Small environments are allocated together with their slots (one
+// allocation instead of two).
+type (
+	env1 struct {
+		e Env
+		a [1]Value
+	}
+	env2 struct {
+		e Env
+		a [2]Value
+	}
+	env4 struct {
+		e Env
+		a [4]Value
+	}
+)
+
 func newEnv(desc *scopeDesc, parent *Env) *Env {
-	e := &Env{parent: parent, desc: desc}
+	var e *Env
+	switch n := desc.size; {
+	case n == 0:
+		e = &Env{}
+	case n == 1:
+		x := &env1{}
+		e = &x.e
+		e.slots = x.a[:]
+	case n == 2:
+		x := &env2{}
+		e = &x.e
+		e.slots = x.a[:]
+	case n <= 4:
+		x := &env4{}
+		e = &x.e
+		e.slots = x.a[:n:n]
+	default:
+		e = &Env{slots: make([]Value, n)}
+	}
+	e.parent, e.desc = parent, desc
 	if desc.size > 0 {
-		e.slots = make([]Value, desc.size)
 		for i, t := range desc.tdz {
 			if t {
 				e.slots[i] = empty
@@ -273,17 +313,17 @@ func (vm *vm) run1() (Value, error) {
 	insns := code.code
 	pc := f.pc
 	var err error
-	var v Value
 
 	for {
 		f.pc = pc
 		op := insns[pc]
+	redispatch:
 		switch op {
 		case opNop, opLoopHint, opDebugger:
 			pc++
 		case opPop:
 			vm.sp--
-			vm.stack[vm.sp] = Undefined
+			vm.stack[vm.sp] = Value{}
 			pc++
 		case opDup:
 			vm.stack[vm.sp] = vm.stack[vm.sp-1]
@@ -320,7 +360,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.sp++
 			pc += 2
 		case opUndef:
-			vm.stack[vm.sp] = Undefined
+			vm.stack[vm.sp] = Value{}
 			vm.sp++
 			pc++
 		case opNull:
@@ -360,6 +400,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.stack[f.lb+int(insns[pc+1])] = vm.stack[vm.sp]
 			pc += 2
 		case opGetLocalChk:
+			var v Value
 			v = vm.stack[f.lb+int(insns[pc+1])]
 			if v.kind == kindEmpty {
 				err = vm.tdzError(code.names[insns[pc+2]].name)
@@ -401,6 +442,7 @@ func (vm *vm) run1() (Value, error) {
 			e.slots[insns[pc+2]] = vm.stack[vm.sp]
 			pc += 3
 		case opGetEnvChk:
+			var v Value
 			e := vm.envAt(f.env, insns[pc+1])
 			v = e.slots[insns[pc+2]]
 			if v.kind == kindEmpty {
@@ -432,6 +474,7 @@ func (vm *vm) run1() (Value, error) {
 			f.env = ne
 			pc++
 		case opPushWith:
+			var v Value
 			v = vm.pop()
 			var o *Object
 			o, err = rt.ToObject(v)
@@ -442,6 +485,20 @@ func (vm *vm) run1() (Value, error) {
 			pc++
 
 		case opGetGlobal:
+			var v Value
+			if ic := &code.gics[insns[pc+2]]; ic.lex == nil {
+				if g := rt.global; g.shape == ic.shape && g.shape.version == ic.version {
+					vm.stack[vm.sp] = g.slots[ic.slot]
+					vm.sp++
+					pc += 3
+					continue
+				}
+			} else if v = ic.lex.v; v.kind != kindEmpty {
+				vm.stack[vm.sp] = v
+				vm.sp++
+				pc += 3
+				continue
+			}
 			v, err = vm.getGlobal(code, insns[pc+1], insns[pc+2])
 			if err != nil {
 				goto throw
@@ -450,6 +507,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.sp++
 			pc += 3
 		case opGetGlobalTypeof:
+			var v Value
 			v, err = vm.getGlobalTypeof(code.names[insns[pc+1]])
 			if err != nil {
 				goto throw
@@ -457,12 +515,14 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(v)
 			pc += 2
 		case opPutGlobal:
+			var v Value
 			v = vm.pop()
 			if err = vm.putGlobalIC(code, insns[pc+1], insns[pc+2], insns[pc+3], v); err != nil {
 				goto throw
 			}
 			pc += 4
 		case opGetName:
+			var v Value
 			v, err = vm.getName(f.env, code.names[insns[pc+1]].name, false)
 			if err != nil {
 				goto throw
@@ -470,6 +530,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(v)
 			pc += 2
 		case opPutName:
+			var v Value
 			v = vm.pop()
 			if err = vm.putName(f.env, code.names[insns[pc+1]].name, v, insns[pc+2] != 0); err != nil {
 				goto throw
@@ -484,6 +545,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(Value{kind: kindInternal, ref: ref})
 			pc += 2
 		case opGetRef:
+			var v Value
 			ref, _ := vm.stack[vm.sp-1].ref.(*nameRef)
 			v, err = vm.getRef(ref, code.names[insns[pc+1]].name, code.strict)
 			if err != nil {
@@ -492,6 +554,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(v)
 			pc += 2
 		case opPutRef:
+			var v Value
 			v = vm.pop()
 			ref, _ := vm.stack[vm.sp-1].ref.(*nameRef)
 			if err = vm.putRef(ref, code.names[insns[pc+1]].name, v, insns[pc+2] != 0); err != nil {
@@ -500,6 +563,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.stack[vm.sp-1] = v
 			pc += 3
 		case opTypeofName:
+			var v Value
 			v, err = vm.getName(f.env, code.names[insns[pc+1]].name, true)
 			if err != nil {
 				goto throw
@@ -515,6 +579,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(Bool(ok))
 			pc += 2
 		case opGetNameThis:
+			var v Value
 			var this Value
 			v, this, err = vm.getNameThis(f.env, code.names[insns[pc+1]].name)
 			if err != nil {
@@ -529,6 +594,7 @@ func (vm *vm) run1() (Value, error) {
 			}
 			pc += 2
 		case opInitGlobalLex:
+			var v Value
 			v = vm.pop()
 			name := code.names[insns[pc+1]].name
 			if b := rt.globalLex[name]; b != nil {
@@ -541,6 +607,7 @@ func (vm *vm) run1() (Value, error) {
 			}
 			pc += 2
 		case opPutEvalFunc:
+			var v Value
 			v = vm.pop()
 			if err = vm.putEvalFunc(f.env, code.names[insns[pc+1]].name, v); err != nil {
 				goto throw
@@ -548,6 +615,7 @@ func (vm *vm) run1() (Value, error) {
 			pc += 2
 
 		case opGetProp:
+			var v Value
 			ov := vm.stack[vm.sp-1]
 			if ov.kind == KindObject {
 				o := ov.ref.(*Object)
@@ -573,7 +641,7 @@ func (vm *vm) run1() (Value, error) {
 				}
 				v, err = vm.getPropSlow(o, k, ic)
 			} else {
-				v, err = vm.getPrimitiveProp(ov, code.names[insns[pc+1]])
+				v, err = vm.getPrimitiveProp(ov, code.names[insns[pc+1]], &code.ics[insns[pc+2]])
 			}
 			if err != nil {
 				goto throw
@@ -581,6 +649,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.stack[vm.sp-1] = v
 			pc += 3
 		case opGetMethod:
+			var v Value
 			ov := vm.stack[vm.sp-1]
 			if ov.kind == KindObject {
 				o := ov.ref.(*Object)
@@ -598,7 +667,7 @@ func (vm *vm) run1() (Value, error) {
 				}
 				v, err = vm.getPropSlow(o, code.names[insns[pc+1]], ic)
 			} else {
-				v, err = vm.getPrimitiveProp(ov, code.names[insns[pc+1]])
+				v, err = vm.getPrimitiveProp(ov, code.names[insns[pc+1]], &code.ics[insns[pc+2]])
 			}
 			if err != nil {
 				goto throw
@@ -609,6 +678,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.sp++
 			pc += 3
 		case opPutProp:
+			var v Value
 			ov := vm.stack[vm.sp-2]
 			v = vm.stack[vm.sp-1]
 			if ov.kind == KindObject {
@@ -624,9 +694,10 @@ func (vm *vm) run1() (Value, error) {
 			}
 			vm.sp--
 			vm.stack[vm.sp-1] = v
-			vm.stack[vm.sp] = Undefined
+			vm.stack[vm.sp] = Value{}
 			pc += 3
 		case opGetElem:
+			var v Value
 			ov := vm.stack[vm.sp-2]
 			kv := vm.stack[vm.sp-1]
 			if ov.kind == KindObject && kv.kind == KindNumber {
@@ -648,6 +719,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.stack[vm.sp-1] = v
 			pc++
 		case opGetElemMethod:
+			var v Value
 			ov := vm.stack[vm.sp-2]
 			kv := vm.stack[vm.sp-1]
 			v, err = vm.getElem(ov, kv)
@@ -658,6 +730,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.stack[vm.sp-1] = ov
 			pc++
 		case opPutElem:
+			var v Value
 			ov := vm.stack[vm.sp-3]
 			kv := vm.stack[vm.sp-2]
 			v = vm.stack[vm.sp-1]
@@ -686,8 +759,8 @@ func (vm *vm) run1() (Value, error) {
 		putElemDone:
 			vm.sp -= 2
 			vm.stack[vm.sp-1] = v
-			vm.stack[vm.sp] = Undefined
-			vm.stack[vm.sp+1] = Undefined
+			vm.stack[vm.sp] = Value{}
+			vm.stack[vm.sp+1] = Value{}
 			pc++
 		case opDeleteProp:
 			ov := vm.pop()
@@ -737,6 +810,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(Bool(ov.obj().findPriv(pv.ref.(*privateName)) >= 0))
 			pc++
 		case opGetSuper:
+			var v Value
 			kv := vm.pop()
 			this := vm.pop()
 			v, err = vm.getSuper(f, this, kv)
@@ -746,6 +820,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(v)
 			pc++
 		case opGetSuperMethod:
+			var v Value
 			kv := vm.stack[vm.sp-1]
 			this := vm.stack[vm.sp-2]
 			v, err = vm.getSuper(f, this, kv)
@@ -756,6 +831,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.stack[vm.sp-1] = this
 			pc++
 		case opPutSuper:
+			var v Value
 			v = vm.pop()
 			kv := vm.pop()
 			this := vm.pop()
@@ -765,6 +841,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(v)
 			pc++
 		case opGetPrivate:
+			var v Value
 			pv := vm.pop()
 			ov := vm.pop()
 			v, err = vm.getPrivate(ov, pv.ref.(*privateName))
@@ -774,6 +851,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(v)
 			pc++
 		case opPutPrivate:
+			var v Value
 			v = vm.pop()
 			pv := vm.pop()
 			ov := vm.pop()
@@ -783,6 +861,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(v)
 			pc++
 		case opDefPrivate:
+			var v Value
 			v = vm.pop()
 			pv := vm.pop()
 			ov := vm.stack[vm.sp-1]
@@ -805,14 +884,16 @@ func (vm *vm) run1() (Value, error) {
 
 		case opNewObject:
 			rt.alloc(allocObject)
-			vm.push(Value{kind: KindObject, ref: &Object{shape: rt.emptyShape, proto: rt.objectProto}})
-			pc++
+			o := newObjectSlots(rt.emptyShape, rt.objectProto, int(insns[pc+1]))
+			vm.push(Value{kind: KindObject, ref: o})
+			pc += 2
 		case opNewArray:
 			n := int(insns[pc+1])
 			rt.alloc(allocObject + 32*n)
 			vm.push(rt.newArray(n).Value())
 			pc += 2
 		case opArrayPush:
+			var v Value
 			v = vm.pop()
 			a := vm.stack[vm.sp-1].ref.(*Object)
 			a.elems = append(a.elems, v)
@@ -824,6 +905,7 @@ func (vm *vm) run1() (Value, error) {
 			a.alen++
 			pc++
 		case opArraySpread:
+			var v Value
 			v = vm.pop()
 			a := vm.stack[vm.sp-1].ref.(*Object)
 			if err = vm.spreadInto(a, v); err != nil {
@@ -831,6 +913,7 @@ func (vm *vm) run1() (Value, error) {
 			}
 			pc++
 		case opDefineField:
+			var v Value
 			v = vm.pop()
 			kv := vm.pop()
 			o := vm.stack[vm.sp-1].ref.(*Object)
@@ -844,15 +927,29 @@ func (vm *vm) run1() (Value, error) {
 			}
 			pc++
 		case opDefineFieldName:
+			var v Value
 			v = vm.pop()
 			o := vm.stack[vm.sp-1].ref.(*Object)
+			ic := &code.ics[insns[pc+2]]
+			if o.shape == ic.shape && ic.hshape != nil && o.ex == nil {
+				// cached transition of a literal's shape (non-dict, so the
+				// key is known to be absent and the result is the same)
+				o.shape = ic.hshape
+				o.slots = append(o.slots, v)
+				pc += 3
+				continue
+			}
 			k := code.names[insns[pc+1]]
 			if o.ex == nil && (k.sym != nil || !maybeIndex(k.name)) && o.shape.lookup(k) < 0 && o.extensible() && !(o.class == classArray && k.name == "length") {
+				before := o.shape
 				o.addSlot(k, pDefault, v)
+				if !before.dict && !o.shape.dict {
+					ic.shape, ic.hshape = before, o.shape
+				}
 			} else if err = rt.createDataPropertyOrThrow(o, k, v); err != nil {
 				goto throw
 			}
-			pc += 2
+			pc += 3
 		case opDefineMethod:
 			fv := vm.pop()
 			kv := vm.pop()
@@ -862,6 +959,7 @@ func (vm *vm) run1() (Value, error) {
 			}
 			pc += 3
 		case opCopyData:
+			var v Value
 			v = vm.pop()
 			o := vm.stack[vm.sp-1].ref.(*Object)
 			if err = rt.copyDataProperties(o, v, nil); err != nil {
@@ -885,6 +983,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(o.Value())
 			pc += 2
 		case opSetProtoLit:
+			var v Value
 			v = vm.pop()
 			o := vm.stack[vm.sp-1].ref.(*Object)
 			if v.kind == KindObject {
@@ -901,7 +1000,9 @@ func (vm *vm) run1() (Value, error) {
 			fallthrough
 		case opToPropertyKey:
 			kv := vm.stack[vm.sp-1]
-			if kv.kind != KindString && kv.kind != KindSymbol {
+			// numbers stay numbers: their conversion has no side effects
+			// and the element ops have fast paths for them
+			if kv.kind != KindString && kv.kind != KindSymbol && kv.kind != KindNumber {
 				var k PropertyKey
 				k, err = rt.toPropertyKey(kv)
 				if err != nil {
@@ -911,6 +1012,7 @@ func (vm *vm) run1() (Value, error) {
 			}
 			pc++
 		case opRegExp:
+			var v Value
 			v, err = rt.regexpFromSite(code.regexps[insns[pc+1]])
 			if err != nil {
 				goto throw
@@ -964,6 +1066,7 @@ func (vm *vm) run1() (Value, error) {
 			pc++
 
 		case opCall:
+			var v Value
 			argc := int(insns[pc+1])
 			fnIdx := vm.sp - argc - 2
 			fv := vm.stack[fnIdx]
@@ -1010,12 +1113,13 @@ func (vm *vm) run1() (Value, error) {
 				goto throw
 			}
 			for i := fnIdx + 1; i < vm.sp; i++ {
-				vm.stack[i] = Undefined
+				vm.stack[i] = Value{}
 			}
 			vm.sp = fnIdx + 1
 			vm.stack[fnIdx] = v
 			pc += 2
 		case opCallSpread:
+			var v Value
 			av := vm.pop()
 			this := vm.pop()
 			fv := vm.pop()
@@ -1030,13 +1134,14 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(v)
 			pc++
 		case opCallEval:
+			var v Value
 			argc := int(insns[pc+1])
 			fnIdx := vm.sp - argc - 2
 			fv := vm.stack[fnIdx]
 			args := append([]Value(nil), vm.stack[fnIdx+2:vm.sp]...)
 			this := vm.stack[fnIdx+1]
 			for i := fnIdx; i < vm.sp; i++ {
-				vm.stack[i] = Undefined
+				vm.stack[i] = Value{}
 			}
 			vm.sp = fnIdx
 			if fv.kind == KindObject && fv.obj() == rt.evalFn {
@@ -1052,9 +1157,50 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(v)
 			pc += 2
 		case opNew:
+			var v Value
 			argc := int(insns[pc+1])
 			fnIdx := vm.sp - argc - 1
 			fv := vm.stack[fnIdx]
+			if fv.kind == KindObject {
+				fo := fv.ref.(*Object)
+				if fd := fo.fn; fd != nil && fd.kind == fkClosure && fo.flags&ofConstructor != 0 && fd.fields == nil && !fd.code.isDerived {
+					// inline [[Construct]] of an ordinary or base-class constructor
+					if pv, ok := fo.getOwnDataNoSide(wkey("prototype")); ok {
+						if rt.callDepth >= rt.maxCallDepth {
+							err = rt.rangeError("Maximum call stack size exceeded")
+							goto throw
+						}
+						if rt.interruptFlag.Load() != 0 {
+							if err = rt.checkInterrupt(); err != nil {
+								goto throw
+							}
+						}
+						proto := rt.objectProto
+						if pv.kind == KindObject {
+							proto = pv.ref.(*Object)
+						}
+						rt.alloc(allocObject)
+						this := newObjectSlots(rt.emptyShape, proto, int(fd.instSlots))
+						rt.callDepth++
+						f.pc = pc + 2
+						nf := vm.newFrame()
+						if err = vm.setupFrame(nf, fo, fd.code, fnIdx+1, argc, Value{kind: KindObject, ref: this}, fv); err != nil {
+							rt.callDepth--
+							vm.freeFrame(nf)
+							goto throw
+						}
+						nf.ret = fnIdx
+						nf.entry = false
+						nf.construct = true
+						vm.frames = append(vm.frames, nf)
+						f = nf
+						code = f.code
+						insns = code.code
+						pc = 0
+						continue
+					}
+				}
+			}
 			if fv.kind != KindObject || !fv.obj().isConstructor() {
 				err = vm.notConstructor(code, pc, fv)
 				goto throw
@@ -1064,12 +1210,13 @@ func (vm *vm) run1() (Value, error) {
 				goto throw
 			}
 			for i := fnIdx + 1; i < vm.sp; i++ {
-				vm.stack[i] = Undefined
+				vm.stack[i] = Value{}
 			}
 			vm.sp = fnIdx + 1
 			vm.stack[fnIdx] = v
 			pc += 2
 		case opNewSpread:
+			var v Value
 			av := vm.pop()
 			fv := vm.pop()
 			if fv.kind != KindObject || !fv.obj().isConstructor() {
@@ -1083,12 +1230,13 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(v)
 			pc++
 		case opSuperCall:
+			var v Value
 			argc := int(insns[pc+1])
 			ntIdx := vm.sp - argc - 1
 			args := append([]Value(nil), vm.stack[ntIdx+1:vm.sp]...)
 			nt := vm.stack[ntIdx]
 			for i := ntIdx; i < vm.sp; i++ {
-				vm.stack[i] = Undefined
+				vm.stack[i] = Value{}
 			}
 			vm.sp = ntIdx
 			v, err = vm.superCall(f, nt, args)
@@ -1098,6 +1246,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(v)
 			pc += 2
 		case opSuperCallSpread:
+			var v Value
 			av := vm.pop()
 			nt := vm.pop()
 			v, err = vm.superCall(f, nt, av.obj().elems)
@@ -1107,6 +1256,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(v)
 			pc++
 		case opSuperCallFwd:
+			var v Value
 			nt := vm.pop()
 			args := append([]Value(nil), vm.stack[f.base:f.base+f.argc]...)
 			v, err = vm.superCall(f, nt, args)
@@ -1132,6 +1282,7 @@ func (vm *vm) run1() (Value, error) {
 			pc++
 
 		case opReturn, opReturnDerived:
+			var v Value
 			if op == opReturnDerived {
 				tv := vm.pop()
 				v = vm.pop()
@@ -1148,6 +1299,12 @@ func (vm *vm) run1() (Value, error) {
 				}
 			} else {
 				v = vm.pop()
+				if f.construct && f.this.kind == KindObject && f.fn != nil && f.fn.fn != nil {
+					// slack tracking: presize the slots of the next instances
+					if n := len(f.this.ref.(*Object).slots); n > int(f.fn.fn.instSlots) && n <= 64 {
+						f.fn.fn.instSlots = uint8(n)
+					}
+				}
 				if f.construct && v.kind != KindObject {
 					if code.isDerived {
 						if v.kind != KindUndefined {
@@ -1162,7 +1319,7 @@ func (vm *vm) run1() (Value, error) {
 			rt.callDepth--
 			if f.entry {
 				for i := f.base; i < vm.sp; i++ {
-					vm.stack[i] = Undefined
+					vm.stack[i] = Value{}
 				}
 				vm.sp = f.base
 				vm.frames = vm.frames[:len(vm.frames)-1]
@@ -1174,7 +1331,7 @@ func (vm *vm) run1() (Value, error) {
 			}
 			ret := f.ret
 			for i := ret; i < vm.sp; i++ {
-				vm.stack[i] = Undefined
+				vm.stack[i] = Value{}
 			}
 			vm.frames = vm.frames[:len(vm.frames)-1]
 			vm.freeFrame(f)
@@ -1185,6 +1342,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.stack[ret] = v
 			vm.sp = ret + 1
 		case opGetImport:
+			var v Value
 			cell := &code.module.imports[insns[pc+1]]
 			v = cell.get()
 			if v.kind == kindEmpty {
@@ -1229,6 +1387,7 @@ func (vm *vm) run1() (Value, error) {
 			pc++
 
 		case opAdd:
+			var v Value
 			a := vm.stack[vm.sp-2]
 			b := vm.stack[vm.sp-1]
 			if a.kind == KindNumber && b.kind == KindNumber {
@@ -1253,9 +1412,139 @@ func (vm *vm) run1() (Value, error) {
 				vm.stack[vm.sp-2] = v
 			}
 			vm.sp--
-			vm.stack[vm.sp] = Undefined
+			vm.stack[vm.sp] = Value{}
 			pc++
-		case opSub, opMul, opDiv, opMod, opExp, opBitAnd, opBitOr, opBitXor, opShl, opSar, opShr:
+		case opSub:
+			if a, b := vm.stack[vm.sp-2], vm.stack[vm.sp-1]; a.kind == KindNumber && b.kind == KindNumber {
+				vm.stack[vm.sp-2] = Value{kind: KindNumber, num: a.num - b.num}
+				vm.sp--
+				pc++
+				continue
+			}
+			if err = vm.arithSlow(op); err != nil {
+				goto throw
+			}
+			pc++
+		case opMul:
+			if a, b := vm.stack[vm.sp-2], vm.stack[vm.sp-1]; a.kind == KindNumber && b.kind == KindNumber {
+				vm.stack[vm.sp-2] = Value{kind: KindNumber, num: a.num * b.num}
+				vm.sp--
+				pc++
+				continue
+			}
+			if err = vm.arithSlow(op); err != nil {
+				goto throw
+			}
+			pc++
+		case opDiv:
+			if a, b := vm.stack[vm.sp-2], vm.stack[vm.sp-1]; a.kind == KindNumber && b.kind == KindNumber {
+				vm.stack[vm.sp-2] = Value{kind: KindNumber, num: a.num / b.num}
+				vm.sp--
+				pc++
+				continue
+			}
+			if err = vm.arithSlow(op); err != nil {
+				goto throw
+			}
+			pc++
+		case opBitAnd:
+			if a, b := vm.stack[vm.sp-2], vm.stack[vm.sp-1]; a.kind == KindNumber && b.kind == KindNumber {
+				x, y := a.num, b.num
+				if x >= -2147483648 && x <= 2147483647 && y >= -2147483648 && y <= 2147483647 {
+					vm.stack[vm.sp-2] = Value{kind: KindNumber, num: float64(int32(x) & int32(y))}
+				} else {
+					vm.stack[vm.sp-2] = Value{kind: KindNumber, num: float64(toInt32(x) & toInt32(y))}
+				}
+				vm.sp--
+				pc++
+				continue
+			}
+			if err = vm.arithSlow(op); err != nil {
+				goto throw
+			}
+			pc++
+		case opBitOr:
+			if a, b := vm.stack[vm.sp-2], vm.stack[vm.sp-1]; a.kind == KindNumber && b.kind == KindNumber {
+				x, y := a.num, b.num
+				if x >= -2147483648 && x <= 2147483647 && y >= -2147483648 && y <= 2147483647 {
+					vm.stack[vm.sp-2] = Value{kind: KindNumber, num: float64(int32(x) | int32(y))}
+				} else {
+					vm.stack[vm.sp-2] = Value{kind: KindNumber, num: float64(toInt32(x) | toInt32(y))}
+				}
+				vm.sp--
+				pc++
+				continue
+			}
+			if err = vm.arithSlow(op); err != nil {
+				goto throw
+			}
+			pc++
+		case opBitXor:
+			if a, b := vm.stack[vm.sp-2], vm.stack[vm.sp-1]; a.kind == KindNumber && b.kind == KindNumber {
+				x, y := a.num, b.num
+				if x >= -2147483648 && x <= 2147483647 && y >= -2147483648 && y <= 2147483647 {
+					vm.stack[vm.sp-2] = Value{kind: KindNumber, num: float64(int32(x) ^ int32(y))}
+				} else {
+					vm.stack[vm.sp-2] = Value{kind: KindNumber, num: float64(toInt32(x) ^ toInt32(y))}
+				}
+				vm.sp--
+				pc++
+				continue
+			}
+			if err = vm.arithSlow(op); err != nil {
+				goto throw
+			}
+			pc++
+		case opShl:
+			if a, b := vm.stack[vm.sp-2], vm.stack[vm.sp-1]; a.kind == KindNumber && b.kind == KindNumber {
+				x, y := a.num, b.num
+				if x >= -2147483648 && x <= 2147483647 && y >= -2147483648 && y <= 2147483647 {
+					vm.stack[vm.sp-2] = Value{kind: KindNumber, num: float64(int32(x) << (uint32(int32(y)) & 31))}
+				} else {
+					vm.stack[vm.sp-2] = Value{kind: KindNumber, num: float64(toInt32(x) << (toUint32(y) & 31))}
+				}
+				vm.sp--
+				pc++
+				continue
+			}
+			if err = vm.arithSlow(op); err != nil {
+				goto throw
+			}
+			pc++
+		case opSar:
+			if a, b := vm.stack[vm.sp-2], vm.stack[vm.sp-1]; a.kind == KindNumber && b.kind == KindNumber {
+				x, y := a.num, b.num
+				if x >= -2147483648 && x <= 2147483647 && y >= -2147483648 && y <= 2147483647 {
+					vm.stack[vm.sp-2] = Value{kind: KindNumber, num: float64(int32(x) >> (uint32(int32(y)) & 31))}
+				} else {
+					vm.stack[vm.sp-2] = Value{kind: KindNumber, num: float64(toInt32(x) >> (toUint32(y) & 31))}
+				}
+				vm.sp--
+				pc++
+				continue
+			}
+			if err = vm.arithSlow(op); err != nil {
+				goto throw
+			}
+			pc++
+		case opShr:
+			if a, b := vm.stack[vm.sp-2], vm.stack[vm.sp-1]; a.kind == KindNumber && b.kind == KindNumber {
+				x, y := a.num, b.num
+				if x >= -2147483648 && x <= 2147483647 && y >= -2147483648 && y <= 2147483647 {
+					vm.stack[vm.sp-2] = Value{kind: KindNumber, num: float64(uint32(int32(x)) >> (uint32(int32(y)) & 31))}
+				} else {
+					vm.stack[vm.sp-2] = Value{kind: KindNumber, num: float64(toUint32(x) >> (toUint32(y) & 31))}
+				}
+				vm.sp--
+				pc++
+				continue
+			}
+			if err = vm.arithSlow(op); err != nil {
+				goto throw
+			}
+			pc++
+		case opMod, opExp:
+			var v Value
 			a := vm.stack[vm.sp-2]
 			b := vm.stack[vm.sp-1]
 			if a.kind == KindNumber && b.kind == KindNumber {
@@ -1270,6 +1559,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.sp--
 			pc++
 		case opNeg:
+			var v Value
 			a := vm.stack[vm.sp-1]
 			if a.kind == KindNumber {
 				vm.stack[vm.sp-1] = Value{kind: KindNumber, num: -a.num}
@@ -1293,6 +1583,7 @@ func (vm *vm) run1() (Value, error) {
 			}
 			pc++
 		case opBitNot:
+			var v Value
 			a := vm.stack[vm.sp-1]
 			if a.kind == KindNumber {
 				vm.stack[vm.sp-1] = Value{kind: KindNumber, num: float64(^toInt32(a.num))}
@@ -1308,6 +1599,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.stack[vm.sp-1] = Bool(!toBoolean(vm.stack[vm.sp-1]))
 			pc++
 		case opInc, opDec:
+			var v Value
 			a := vm.stack[vm.sp-1]
 			if a.kind == KindNumber {
 				if op == opInc {
@@ -1324,6 +1616,7 @@ func (vm *vm) run1() (Value, error) {
 			}
 			pc++
 		case opToNumeric:
+			var v Value
 			a := vm.stack[vm.sp-1]
 			if a.kind != KindNumber {
 				v, err = rt.toNumeric(a)
@@ -1415,7 +1708,7 @@ func (vm *vm) run1() (Value, error) {
 			}
 			pc++
 		case opVoid:
-			vm.stack[vm.sp-1] = Undefined
+			vm.stack[vm.sp-1] = Value{}
 			pc++
 
 		case opJump:
@@ -1489,7 +1782,7 @@ func (vm *vm) run1() (Value, error) {
 			}
 		case opJumpIfNullish:
 			if vm.stack[vm.sp-1].IsNullish() {
-				vm.stack[vm.sp-1] = Undefined
+				vm.stack[vm.sp-1] = Value{}
 				pc = int(insns[pc+1])
 			} else {
 				pc += 2
@@ -1497,7 +1790,7 @@ func (vm *vm) run1() (Value, error) {
 		case opJumpIfNullishCall:
 			if vm.stack[vm.sp-2].IsNullish() {
 				vm.sp--
-				vm.stack[vm.sp-1] = Undefined
+				vm.stack[vm.sp-1] = Value{}
 				pc = int(insns[pc+1])
 			} else {
 				pc += 2
@@ -1518,6 +1811,7 @@ func (vm *vm) run1() (Value, error) {
 			}
 
 		case opThrow:
+			var v Value
 			v = vm.pop()
 			err = rt.makeException(v)
 			goto throw
@@ -1554,6 +1848,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(next)
 			pc++
 		case opIterStep:
+			var v Value
 			r := f.lb + int(insns[pc+1])
 			var done bool
 			v, done, err = vm.iterStep(r)
@@ -1580,6 +1875,7 @@ func (vm *vm) run1() (Value, error) {
 			}
 			pc += 2
 		case opIterCallNext:
+			var v Value
 			r := f.lb + int(insns[pc+1])
 			v, err = rt.callValue(vm.stack[r+1], vm.stack[r], nil)
 			if err != nil {
@@ -1588,6 +1884,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(v)
 			pc += 2
 		case opIterResult:
+			var v Value
 			res := vm.stack[vm.sp-1]
 			if res.kind != KindObject {
 				err = rt.typeError("Iterator result %s is not an object", rt.describeValue(res))
@@ -1610,6 +1907,7 @@ func (vm *vm) run1() (Value, error) {
 				pc += 2
 			}
 		case opDestructStep:
+			var v Value
 			r := f.lb + int(insns[pc+1])
 			v, err = vm.destructStep(r)
 			if err != nil {
@@ -1618,6 +1916,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(v)
 			pc += 2
 		case opDestructRest:
+			var v Value
 			r := f.lb + int(insns[pc+1])
 			v, err = vm.destructRest(r)
 			if err != nil {
@@ -1634,6 +1933,7 @@ func (vm *vm) run1() (Value, error) {
 			}
 			pc += 2
 		case opForInStart:
+			var v Value
 			ov := vm.pop()
 			v, err = vm.forInStart(ov)
 			if err != nil {
@@ -1642,6 +1942,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.push(v)
 			pc++
 		case opForInNext:
+			var v Value
 			r := f.lb + int(insns[pc+1])
 			var done bool
 			v, done, err = vm.forInNext(vm.stack[r])
@@ -1661,6 +1962,7 @@ func (vm *vm) run1() (Value, error) {
 			}
 
 		case opInitialYield, opYield, opYieldRaw, opAwait:
+			var v Value
 			if op == opInitialYield {
 				v = Undefined
 			} else {
@@ -1688,6 +1990,7 @@ func (vm *vm) run1() (Value, error) {
 			}
 			pc++
 		case opDelegateCall:
+			var v Value
 			r := f.lb + int(insns[pc+1])
 			recv := vm.stack[vm.sp-1]
 			v, err = vm.delegateCall(r, recv, f)
@@ -1697,6 +2000,7 @@ func (vm *vm) run1() (Value, error) {
 			vm.stack[vm.sp-1] = v
 			pc += 3
 		case opDelegateCheck:
+			var v Value
 			res := vm.stack[vm.sp-1]
 			if res.kind != KindObject {
 				err = rt.typeError("Iterator result %s is not an object", rt.describeValue(res))
@@ -1723,6 +2027,156 @@ func (vm *vm) run1() (Value, error) {
 				goto throw
 			}
 			pc++
+		// ---- superinstructions (see opFThisGetProp); on a slow path they
+		// re-dispatch their first instruction ----
+		case opFThisGetProp:
+			if t := f.this; t.kind == KindObject {
+				if v, ok := icGet(t.ref.(*Object), &code.ics[insns[pc+3]]); ok {
+					vm.stack[vm.sp] = v
+					vm.sp++
+					pc += 4
+					continue
+				}
+			}
+			op = opThis
+			goto redispatch
+		case opFArgGetProp, opFLocalGetProp:
+			var a Value
+			if op == opFArgGetProp {
+				a = vm.stack[f.base+int(insns[pc+1])]
+			} else {
+				a = vm.stack[f.lb+int(insns[pc+1])]
+			}
+			if a.kind == KindObject {
+				o := a.ref.(*Object)
+				if v, ok := icGet(o, &code.ics[insns[pc+4]]); ok {
+					vm.stack[vm.sp] = v
+					vm.sp++
+					pc += 5
+					continue
+				}
+				if o.class == classArray && o.ex == nil {
+					if k := code.names[insns[pc+3]]; k.name == "length" && k.sym == nil {
+						vm.stack[vm.sp] = Value{kind: KindNumber, num: float64(o.alen)}
+						vm.sp++
+						pc += 5
+						continue
+					}
+				}
+			}
+			if op == opFArgGetProp {
+				op = opGetArg
+			} else {
+				op = opGetLocal
+			}
+			goto redispatch
+		case opFLocalLocal:
+			vm.stack[vm.sp] = vm.stack[f.lb+int(insns[pc+1])]
+			vm.stack[vm.sp+1] = vm.stack[f.lb+int(insns[pc+3])]
+			vm.sp += 2
+			pc += 4
+		case opFLocalInt:
+			vm.stack[vm.sp] = vm.stack[f.lb+int(insns[pc+1])]
+			vm.stack[vm.sp+1] = Value{kind: KindNumber, num: float64(insns[pc+3])}
+			vm.sp += 2
+			pc += 4
+		case opFArgLocal:
+			vm.stack[vm.sp] = vm.stack[f.base+int(insns[pc+1])]
+			vm.stack[vm.sp+1] = vm.stack[f.lb+int(insns[pc+3])]
+			vm.sp += 2
+			pc += 4
+		case opFLocalArg:
+			vm.stack[vm.sp] = vm.stack[f.lb+int(insns[pc+1])]
+			vm.stack[vm.sp+1] = vm.stack[f.base+int(insns[pc+3])]
+			vm.sp += 2
+			pc += 4
+		case opFArgArg:
+			vm.stack[vm.sp] = vm.stack[f.base+int(insns[pc+1])]
+			vm.stack[vm.sp+1] = vm.stack[f.base+int(insns[pc+3])]
+			vm.sp += 2
+			pc += 4
+		case opFArgInt:
+			vm.stack[vm.sp] = vm.stack[f.base+int(insns[pc+1])]
+			vm.stack[vm.sp+1] = Value{kind: KindNumber, num: float64(insns[pc+3])}
+			vm.sp += 2
+			pc += 4
+		case opFPutLocalGetLocal:
+			vm.stack[f.lb+int(insns[pc+1])] = vm.stack[vm.sp-1]
+			vm.stack[vm.sp-1] = vm.stack[f.lb+int(insns[pc+3])]
+			pc += 4
+		case opFPutPropPop:
+			if ov := vm.stack[vm.sp-2]; ov.kind == KindObject {
+				o := ov.ref.(*Object)
+				ic := &code.ics[insns[pc+2]]
+				if o.shape == ic.shape && o.shape.version == ic.version && ic.holder == nil && o.ex == nil {
+					o.slots[ic.slot] = vm.stack[vm.sp-1]
+					vm.stack[vm.sp-1] = Value{}
+					vm.stack[vm.sp-2] = Value{}
+					vm.sp -= 2
+					pc += 4
+					continue
+				}
+			}
+			op = opPutProp
+			goto redispatch
+		case opFLtJumpF, opFGtJumpF, opFLeJumpF, opFGeJumpF:
+			a := vm.stack[vm.sp-2]
+			b := vm.stack[vm.sp-1]
+			if a.kind != KindNumber || b.kind != KindNumber {
+				op = opLt + (op - opFLtJumpF)
+				goto redispatch
+			}
+			var r bool
+			switch op {
+			case opFLtJumpF:
+				r = a.num < b.num
+			case opFGtJumpF:
+				r = a.num > b.num
+			case opFLeJumpF:
+				r = a.num <= b.num
+			default:
+				r = a.num >= b.num
+			}
+			vm.sp -= 2
+			if r {
+				pc += 3
+				continue
+			}
+			t := int(insns[pc+2])
+			if t <= pc+1 && rt.interruptFlag.Load() != 0 {
+				pc++ // report at the jump
+				if err = rt.checkInterrupt(); err != nil {
+					goto throw
+				}
+			}
+			pc = t
+		case opFSeqJumpF, opFSneJumpF, opFSeqJumpT, opFSneJumpT:
+			a := vm.stack[vm.sp-2]
+			b := vm.stack[vm.sp-1]
+			var eq bool
+			if a.kind == KindNumber && b.kind == KindNumber {
+				eq = a.num == b.num
+			} else {
+				eq = strictEquals(a, b)
+			}
+			vm.stack[vm.sp-1] = Value{}
+			vm.stack[vm.sp-2] = Value{}
+			vm.sp -= 2
+			// jump when: seq+jumpiffalse: !eq; sne+jumpiffalse: eq;
+			// seq+jumpiftrue: eq; sne+jumpiftrue: !eq
+			jump := eq == (op == opFSneJumpF || op == opFSeqJumpT)
+			if !jump {
+				pc += 3
+				continue
+			}
+			t := int(insns[pc+2])
+			if t <= pc+1 && rt.interruptFlag.Load() != 0 {
+				pc++
+				if err = rt.checkInterrupt(); err != nil {
+					goto throw
+				}
+			}
+			pc = t
 		default:
 			err = rt.NewError(GenericError, "internal error: bad opcode %d", op)
 			goto throw
@@ -1738,7 +2192,7 @@ func (vm *vm) run1() (Value, error) {
 					h := vm.handlers[len(vm.handlers)-1]
 					vm.handlers = vm.handlers[:len(vm.handlers)-1]
 					for i := h.sp; i < vm.sp; i++ {
-						vm.stack[i] = Undefined
+						vm.stack[i] = Value{}
 					}
 					vm.sp = h.sp
 					f.env = h.env
@@ -1751,7 +2205,7 @@ func (vm *vm) run1() (Value, error) {
 				vm.frames = vm.frames[:len(vm.frames)-1]
 				if f.entry {
 					for i := f.base; i < vm.sp; i++ {
-						vm.stack[i] = Undefined
+						vm.stack[i] = Value{}
 					}
 					vm.sp = f.base
 					if f.gen != nil {
@@ -1887,4 +2341,32 @@ func intPow(a float64, n int) float64 {
 	}
 	f, _ := r.Float64()
 	return f
+}
+
+// icGet returns o's property through a get-site inline cache: an own data
+// slot, or a data slot of o's direct prototype.
+func icGet(o *Object, ic *propIC) (Value, bool) {
+	if o.shape == ic.shape && o.shape.version == ic.version && o.ex == nil {
+		if ic.holder == nil {
+			return o.slots[ic.slot], true
+		}
+		if h := ic.holder; o.proto == h && h.shape == ic.hshape && h.shape.version == ic.hver {
+			return h.slots[ic.slot], true
+		}
+	}
+	return Value{}, false
+}
+
+// arithSlow performs a binary numeric operator on the two top stack values
+// when they are not both numbers.
+func (vm *vm) arithSlow(op int32) error {
+	a, b := vm.stack[vm.sp-2], vm.stack[vm.sp-1]
+	v, err := vm.rt.arith(op, a, b)
+	if err != nil {
+		return err
+	}
+	vm.stack[vm.sp-2] = v
+	vm.sp--
+	vm.stack[vm.sp] = Value{}
+	return nil
 }

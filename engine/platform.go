@@ -75,6 +75,7 @@ func (p *Page) platInputPre(ev platform.Event) bool {
 			// Escape leaves element fullscreen and is not delivered to
 			// the page (as in browsers)
 			p.exitFullscreen(true)
+			p.noteUserFullscreenExit()
 			st.fsEscapeUp = true
 			return true
 		}

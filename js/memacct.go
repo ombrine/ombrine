@@ -295,11 +295,29 @@ var (
 	// goroutine): never reflect into it, it is not JS-reachable memory
 	typMemWatch = reflect.TypeOf((*memWatch)(nil))
 	typTimer    = reflect.TypeOf((*time.Timer)(nil))
+	// Runtime fields written by other goroutines (Interrupt, the time
+	// limit timer, the memory watcher) under interruptMu: skipped by the
+	// walk (reading them would race; none holds JS-reachable memory)
+	runtimeSkipField = runtimeFieldSet("interruptReason", "memWatch", "timer")
 
 	// types the walk descends into, by package
 	memWalkPkgs = map[string]bool{"browser/js": true, "browser/js/regexp": true, "browser/js/syntax": true}
 	descendMemo sync.Map // reflect.Type -> bool
 )
+
+// runtimeFieldSet returns the indexes of the named Runtime fields.
+func runtimeFieldSet(names ...string) map[int]bool {
+	m := map[int]bool{}
+	t := reflect.TypeOf(Runtime{})
+	for _, n := range names {
+		f, ok := t.FieldByName(n)
+		if !ok || len(f.Index) != 1 {
+			panic("js: no Runtime field " + n)
+		}
+		m[f.Index[0]] = true
+	}
+	return m
+}
 
 func (w *memWalker) mark(p unsafe.Pointer) bool {
 	k := uintptr(p)
@@ -568,7 +586,11 @@ func (w *memWalker) rv(v reflect.Value) {
 		if !descend(t) {
 			return
 		}
+		isRT := t == typRuntime.Elem()
 		for i := 0; i < v.NumField(); i++ {
+			if isRT && runtimeSkipField[i] {
+				continue
+			}
 			f := v.Field(i)
 			switch f.Kind() {
 			case reflect.Bool, reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
@@ -651,7 +673,7 @@ func (w *memWalker) rv(v reflect.Value) {
 }
 
 func (w *memWalker) walkObject(o *Object) {
-	w.total += sizeObject
+	w.total += sizeObject + o.deadInlineSlots()
 	w.shape(o.shape)
 	w.vals(o.slots)
 	w.vals(o.elems)
@@ -665,9 +687,12 @@ func (w *memWalker) walkObject(o *Object) {
 		w.obj(fd.home)
 		w.obj(fd.fields)
 		w.obj(fd.lexFunc)
-		w.obj(fd.boundTarget)
-		w.val(fd.boundThis)
-		w.vals(fd.boundArgs)
+		if b := fd.bound; b != nil {
+			w.total += int64(unsafe.Sizeof(boundFunc{}))
+			w.obj(b.target)
+			w.val(b.this)
+			w.vals(b.args)
+		}
 		if fd.hostClass != nil {
 			w.rv(reflect.ValueOf(fd.hostClass))
 		}
@@ -675,28 +700,31 @@ func (w *memWalker) walkObject(o *Object) {
 	if o.internal != nil {
 		w.any(o.internal)
 	}
-	if o.primitive.ref != nil {
-		w.val(o.primitive)
-	}
 	if o.ex != nil {
 		w.any(o.ex)
 	}
-	// o.host belongs to the embedder: not counted
-	if o.eph != nil {
-		w.total += mapBytes(int64(len(o.eph)), 8+sizeValue)
-		for _, v := range o.eph {
-			w.val(v)
+	if x := o.x; x != nil && w.mark(unsafe.Pointer(x)) {
+		w.total += int64(unsafe.Sizeof(objExtra{}))
+		if x.primitive.ref != nil {
+			w.val(x.primitive)
 		}
-	}
-	if cap(o.priv) > 0 {
-		w.total += int64(cap(o.priv)) * sizePriv
-		for i := range o.priv {
-			p := &o.priv[i]
-			w.val(p.value)
-			w.obj(p.get)
-			w.obj(p.set)
-			if p.name != nil {
-				w.rv(reflect.ValueOf(p.name))
+		// x.host belongs to the embedder: not counted
+		if x.eph != nil {
+			w.total += mapBytes(int64(len(x.eph)), 8+sizeValue)
+			for _, v := range x.eph {
+				w.val(v)
+			}
+		}
+		if cap(x.priv) > 0 {
+			w.total += int64(cap(x.priv)) * sizePriv
+			for i := range x.priv {
+				p := &x.priv[i]
+				w.val(p.value)
+				w.obj(p.get)
+				w.obj(p.set)
+				if p.name != nil {
+					w.rv(reflect.ValueOf(p.name))
+				}
 			}
 		}
 	}

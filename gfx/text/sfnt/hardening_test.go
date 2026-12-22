@@ -195,6 +195,21 @@ func TestHardeningVsindex(t *testing.T) {
 	}
 }
 
+func TestFuzzSeedsValid(t *testing.T) {
+	for i, b := range [][]byte{
+		hCFF1([]byte{149, 149, 21, 189, 139, 5, 14}),
+		hCFF2([][]byte{{139, 15, 139, 139, 21, 139, 139, 139, 139, 139, 139, 140, 16, 5}}, 1, []byte{139, 140, 141, 140, 23, 6, 0x1E, 0x1A, 0x5F, 7}, hIVS(2, 2, 1, 2)),
+	} {
+		f, err := Parse(b)
+		if err != nil {
+			t.Fatalf("seed %d: %v", i, err)
+		}
+		if segs, err := f.LoadGlyphVar(nil, 0, []float64{0.5}); err != nil || len(segs) == 0 {
+			t.Errorf("seed %d: %v %d", i, err, len(segs))
+		}
+	}
+}
+
 func TestHardeningNames(t *testing.T) {
 	// 5460 family records all decoding to blank strings.
 	n := (0xFFFF - 6) / 12

@@ -44,6 +44,15 @@ type binding struct {
 	declEnd  int // source offset after which the binding is initialized
 	paramIdx int
 	needsTDZ bool
+	earlyRef bool // referenced at a source position before declEnd
+}
+
+// noTDZInit reports whether a register-allocated lexical binding can skip
+// its TDZ initialization: every reference follows the declaration in the
+// source and is compiled without a TDZ check (see needsTDZCheck), so the
+// uninitialized state is never observed.
+func (b *binding) noTDZInit() bool {
+	return b.loc == locReg && !b.earlyRef && !b.needsTDZ && !b.captured && !b.scope.dynamic && b.kind != bImport
 }
 
 func (b *binding) isLexical() bool {
@@ -134,6 +143,11 @@ type analysis struct {
 	errs     []*syntax.Error
 	src      *syntax.Source
 	evalOpts *evalContext
+	// scratch buffers reused by the compilers of one compilation (a
+	// function's code is built in a scratch buffer and copied out at the
+	// end, instead of growing a fresh slice per function)
+	codeBufs [][]int32
+	lineBufs [][]pcPos
 }
 
 type classInfo struct {
@@ -154,10 +168,11 @@ type resolution struct {
 }
 
 type analyzer struct {
-	a     *analysis
-	scope *scope
-	fs    *funcScope
-	depth int // recursion depth of stmt/expr/pattern, see enter
+	inDecl bool // walking a declaration's binding pattern
+	a      *analysis
+	scope  *scope
+	fs     *funcScope
+	depth  int // recursion depth of stmt/expr/pattern, see enter
 	// forOfHead is set while analyzing the var declaration of a for-of head
 	forOfHead bool
 	// module analysis: the synthetic function wrapping the module body
@@ -629,10 +644,15 @@ func resolveIn(s *scope, name string) resolution {
 	return r
 }
 
-func (an *analyzer) ref(name string) resolution {
+func (an *analyzer) ref(name string, pos int) resolution {
 	r := resolveIn(an.scope, name)
-	if r.b != nil && (r.crossFn || r.b.scope.dynamic) {
-		r.b.captured = true
+	if r.b != nil {
+		if r.crossFn || r.b.scope.dynamic {
+			r.b.captured = true
+		}
+		if pos >= 0 && pos < r.b.declEnd {
+			r.b.earlyRef = true
+		}
 	}
 	return r
 }
@@ -720,7 +740,13 @@ func (an *analyzer) stmt(st syntax.Stmt) {
 			}
 		}
 		for _, d := range s.Decls {
-			an.pattern(d.Target)
+			if s.Kind != "var" {
+				an.inDecl = true
+				an.pattern(d.Target)
+				an.inDecl = false
+			} else {
+				an.pattern(d.Target)
+			}
 			if d.Init != nil {
 				an.expr(d.Init)
 			}
@@ -874,7 +900,11 @@ func (an *analyzer) pattern(p syntax.Pattern) {
 	defer func() { an.depth-- }()
 	switch x := p.(type) {
 	case *syntax.Identifier:
-		an.ref(x.Name)
+		if an.inDecl {
+			an.ref(x.Name, -1) // the declaration itself
+		} else {
+			an.ref(x.Name, x.Start)
+		}
 	case *syntax.MemberExpr:
 		an.expr(x)
 	case *syntax.SuperMember:
@@ -913,12 +943,17 @@ func (an *analyzer) exprs(list []syntax.Expr) {
 }
 
 func (an *analyzer) expr(e syntax.Expr) {
+	if an.inDecl {
+		// default values and computed keys inside a binding pattern
+		an.inDecl = false
+		defer func() { an.inDecl = true }()
+	}
 	an.enter()
 	defer func() { an.depth-- }()
 	switch x := e.(type) {
 	case nil:
 	case *syntax.Identifier:
-		an.ref(x.Name)
+		an.ref(x.Name, x.Start)
 	case *syntax.NumberLiteral, *syntax.StringLiteral, *syntax.BigIntLiteral, *syntax.BooleanLiteral,
 		*syntax.NullLiteral, *syntax.RegExpLiteral:
 	case *syntax.PrivateName:

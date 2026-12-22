@@ -39,6 +39,7 @@ type netRequest struct {
 	topURL      *url.URL      // top-level document URL (site for cookies)
 	preflight   bool          // use-CORS-preflight flag (XHR upload listeners)
 	loader      *netload.Loader
+	maxBody     int64 // response body limit (the scheduler's reservation, netbudget.go); 0: netload's
 }
 
 // netResponse is a filtered response.
@@ -56,9 +57,10 @@ type netResponse struct {
 
 // netError is a network error with a diagnostic for the console.
 type netError struct {
-	msg     string
-	aborted bool
-	timeout bool
+	msg      string
+	aborted  bool
+	timeout  bool
+	tooLarge bool // the body exceeded the request's limit (netload.ErrTooLarge)
 }
 
 func (e *netError) Error() string { return e.msg }
@@ -215,6 +217,7 @@ func doFetch(ctx context.Context, r *netRequest) (*netResponse, error) {
 		Origin: r.org, Initiator: r.docURL, TopLevel: r.topURL,
 		ReferrerPolicy: r.refPolicy, Cache: cacheMode(r.cache),
 		UnsafeHeaders: unsafeHeaderNames(r.header), ForcePreflight: r.preflight,
+		MaxBodySize: r.maxBody,
 	}
 	if sr.TopLevel == nil {
 		sr.TopLevel = r.docURL
@@ -313,6 +316,9 @@ func (r *netRequest) blobFetch() (*netResponse, error) {
 	if e == nil || e.key != r.org.Key() {
 		return nil, &netError{msg: "Failed to fetch: blob URL not found"}
 	}
+	if r.maxBody > 0 && int64(len(e.blob.data)) > r.maxBody {
+		return nil, &netError{msg: netload.ErrTooLarge.Error(), tooLarge: true}
+	}
 	h := http.Header{}
 	h.Set("Content-Length", strconv.Itoa(len(e.blob.data)))
 	if e.blob.typ != "" {
@@ -330,7 +336,7 @@ func wrapNetErr(ctx context.Context, err error) error {
 	if ctx.Err() == context.DeadlineExceeded || errors.Is(err, context.DeadlineExceeded) {
 		return &netError{msg: "The request timed out.", timeout: true}
 	}
-	return &netError{msg: err.Error()}
+	return &netError{msg: err.Error(), tooLarge: errors.Is(err, netload.ErrTooLarge)}
 }
 
 // netContext returns the document URL and effective origin for requests.
@@ -411,6 +417,7 @@ func (w *Window) consumeBody(b *body, h *headers, kind string) js.Value {
 	if !b.null {
 		b.used = true
 		data = b.data
+		b.data = nil // a used body is never read again; let the bytes go
 	}
 	v, err := w.bodyValue(data, h, kind)
 	if err != nil {
@@ -701,6 +708,7 @@ func (w *Window) newResponseObject(nr *netResponse, guard int) js.Value {
 	}
 	nr.header.guard = guard
 	r := &response{nr: nr, body: body{data: nr.body, null: nr.nullBody}}
+	nr.body = nil // one reference: consuming the body can drop it (netbudget.go charges)
 	r.hobj = w.newHeadersObject(nr.header)
 	return w.rt.NewHostObject(w.classes["Response"].JS, r).Value()
 }
@@ -937,6 +945,7 @@ func (w *Window) startFetch(r *request) js.Value {
 	}
 	ctx, cancel := context.WithCancel(w.ctx)
 	done := false
+	var ticket *netTicket
 	sig := r.signal
 	sig.AddAlgorithm(func() {
 		if done {
@@ -944,23 +953,25 @@ func (w *Window) startFetch(r *request) js.Value {
 		}
 		done = true
 		cancel()
+		if ticket != nil {
+			ticket.cancel() // still waiting for a slot
+		}
 		reject(sig.Reason)
 	})
-	go func() {
-		resp, err := w.timedFetch(ctx, nr, "fetch")
-		w.Post("networking", func() {
-			defer cancel()
-			if done {
-				return
-			}
-			done = true
-			if err != nil {
-				w.consoleOut("error", "fetch "+nr.url.String()+": "+err.Error())
-				reject(w.ErrorValue(TypeErr("Failed to fetch")))
-				return
-			}
-			resolve(w.newResponseObject(resp, guardImmutable))
-		})
-	}()
+	// the page's request scheduler bounds concurrency and buffered
+	// bytes (netbudget.go)
+	ticket = w.fetchScheduled(ctx, nr, "fetch", func(fn func()) { w.Post("networking", fn) }, func(resp *netResponse, err error) {
+		defer cancel()
+		if done {
+			return
+		}
+		done = true
+		if err != nil {
+			w.consoleOut("error", "fetch "+nr.url.String()+": "+err.Error())
+			reject(w.ErrorValue(TypeErr("Failed to fetch")))
+			return
+		}
+		resolve(w.newResponseObject(resp, guardImmutable))
+	})
 	return p.Value()
 }

@@ -621,13 +621,11 @@ func (w *Window) installNavigator(win *Class) {
 		nr := &netRequest{url: u, method: "POST", header: hdr, body: body, mode: mode, credentials: "include",
 			cache: "no-store", redirect: "follow", referrer: "client", docURL: docURL, origin: org.Serialize(), org: org,
 			topURL: w.topDocURL(), loader: ld}
-		ctx := w.ctx
-		go func() {
-			defer func() { recover() }()
-			tctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			defer cancel()
-			_, _ = doFetch(tctx, nr)
-		}()
+		// through the page's request scheduler (netbudget.go): a beacon
+		// flood queues instead of opening a socket per call, and fails
+		// once the queue is full
+		tctx, cancel := context.WithTimeout(w.ctx, 30*time.Second)
+		w.fetchScheduled(tctx, nr, "beacon", func(fn func()) { fn() }, func(*netResponse, error) { cancel() })
 		return Bool(true)
 	})
 	n.Method("vibrate", 1, func(c *Call) js.Value { return Bool(false) })

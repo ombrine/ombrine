@@ -261,6 +261,26 @@ and dom/inner-text are fixed.)
   no tokens creating an empty `class` attribute, and listener objects with
   a non-callable `handleEvent` not reporting a TypeError.
 
+## Bot-challenge sites after the Chromium-format UA (retest 2026-12-22)
+
+One headless load each (30 s budget) after the UA/client-hints change
+(netload/clienthints.go) and the Streams/crypto.subtle/WAAPI/perf work:
+- medium.com: passes Cloudflare now (was "Browser not supported"); the
+  consent dialog and page render.
+- apnews.com: passes Cloudflare now and the real page loads, but the
+  event loop stays busy (WaitIdle and the snapshot time out after 30 s);
+  an engine/layout performance issue, not a challenge.
+- www.imdb.com: the AWS WAF challenge no longer blocks; the Next.js app
+  then crashes with `TypeError: e.has is not a function` (React error
+  #423, "Application error: a client-side exception"). Unknown which
+  object lacks `has` (candidates: a setlike/maplike platform object or
+  URLSearchParams/Headers/FormData `has(name, value)`); needs a debug
+  load with stack traces.
+- stackoverflow.com: still stuck on Cloudflare Turnstile ("Performing
+  security verification"), with `[Cloudflare Turnstile] Unhandled error:
+  Uncaught TypeError` repeating; the message carries no detail, so the
+  missing API is unknown.
+
 ## Requests from engine (WebSocket mixed content / HSTS)
 
 netload enforces Mixed Content and HSTS inside `Loader.Fetch`, but
@@ -380,3 +400,10 @@ Found with the engine stress tests (`BROWSER_STRESS=1 CGO_ENABLED=1 go test
   script, so `Window.mutedRejection` attributes a rejection by the stack of
   its reason (only error objects). Needs from js: the active script (or its
   URL) at rejection time in the unhandled-rejection callback.
+
+
+---
+## Security review requests (2026-12-22, from SECURITY_STATUS.md top 10)
+- [Top 2] Script fetch/XHR/WebSocket fan-out is unbounded (5000 connections, 25k goroutines; 80 unread fetch bodies = 5.1 GB not counted by the JS heap). Queue requests through a per-page scheduler, cap WebSockets (about 255 per profile, 30 pending per host), stop reading a socket above N MiB of undelivered data (no backpressure today), charge buffered bodies to the runtime, and add recover() to the network goroutines (network_fetch.go, network_xhr.go, network_ws.go, fontface.go).
+- [Top 5] `RunDueTimers` re-arms repeating timers at when+=interval against a fixed now, so a slow setInterval builds a backlog of up to 100k callbacks in one task; Stop and Close cannot end it (Close waited >60 s). Re-arm from the current time (drop missed ticks), give the pass a time budget, and check closed/interrupt between callbacks.
+- [Top 10] WebSocket: call host `WebSocketURL` (engine/profilewire.go; mixed content + HSTS) in `wsConnect` and in the worker host; use a proxy-aware dialer (honour HTTP(S)_PROXY like netload); cap handshake headers at 256 KiB; bound the pong queue.

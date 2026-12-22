@@ -130,8 +130,8 @@ func (ins *inspector) object(o *Object, depth int) {
 			return
 		}
 	case classDate:
-		if o.primitive.kind == KindNumber {
-			t := o.primitive.num
+		if o.prim().kind == KindNumber {
+			t := o.prim().num
 			if t != t {
 				b.WriteString("Invalid Date")
 			} else {
@@ -141,7 +141,7 @@ func (ins *inspector) object(o *Object, depth int) {
 		}
 	case classNumber, classBoolean, classString, classSymbol, classBigInt:
 		b.WriteString("[" + strings.ToUpper(ins.classWord(o)[:1]) + ins.classWord(o)[1:] + ": ")
-		ins.value(o.primitive, depth+1)
+		ins.value(o.prim(), depth+1)
 		b.WriteString("]")
 		return
 	case classProxy:

@@ -167,7 +167,7 @@ func redactURL(u *url.URL) string {
 // without a user gesture (el.click() and form.submit() included).
 func (ds *docState) openTab(href string) {
 	p := ds.p
-	if p.cfg.OnOpenTab == nil && p.cfg.OnOpenSandboxedTab == nil {
+	if !p.canOpenTabs() {
 		return
 	}
 	u, err := netload.Resolve(ds.baseURL(), href)
@@ -191,12 +191,21 @@ func (ds *docState) openTab(href string) {
 			sb = &Sandbox{On: true, Allow: ds.sandbox.tokens()}
 		}
 	}
-	if sb != nil && p.cfg.OnOpenSandboxedTab == nil || sb == nil && p.cfg.OnOpenTab == nil {
+	if p.cfg.OnNewTab == nil && (sb != nil && p.cfg.OnOpenSandboxedTab == nil || sb == nil && p.cfg.OnOpenTab == nil) {
 		p.console("error", "Blocked opening '"+redactURL(u)+"' in a new window: not supported for this document")
 		return
 	}
 	if !ds.consumeActivation() {
 		p.console("error", "Blocked opening '"+redactURL(u)+"' in a new window: popup blocked (no user activation)")
+		return
+	}
+	if p.cfg.OnNewTab != nil {
+		// the new tab's navigation keeps its initiator (NavigateFrom)
+		r := NewTabRequest{URL: u.String(), Initiator: ds.url.String()}
+		if sb != nil {
+			r.Sandbox = *sb
+		}
+		p.cfg.OnNewTab(r)
 		return
 	}
 	if sb != nil {

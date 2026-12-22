@@ -74,7 +74,7 @@ func (h *host) Reload() {
 		ds.post("navigation", func() { ds.navigate(navRequest{reload: true, initiator: ds.url, source: ds}) })
 		return
 	}
-	ds.post("navigation", ds.p.reload)
+	ds.post("navigation", func() { ds.p.reloadFrom(true) })
 }
 
 // HistoryGo implements history.go/back/forward. delta 0 reloads the
@@ -102,7 +102,7 @@ func (h *host) HistoryGo(delta int) {
 			ds.p.console("error", "Unsafe attempt to traverse the session history of a browsing context that this document is not allowed to navigate")
 			return
 		}
-		ds.p.historyGo(delta)
+		ds.p.historyGoFrom(delta, true)
 	})
 }
 
@@ -174,10 +174,11 @@ func (h *host) DocumentClose()              { h.ds.documentClose() }
 // localStorage of tuple origins comes from the profile when the page has
 // one (persistent, shared by every page of the origin); sessionStorage
 // and documents without a profile use per-page memory areas. file:
-// documents (a tuple origin serialized as "null") keep a memory area.
+// documents (each with its own opaque origin, as in Chrome) share one
+// per-page memory area, never the profile.
 func (h *host) Storage(session bool) storageArea {
 	p := h.ds.p
-	if h.ds.org.IsOpaque() {
+	if h.ds.org.IsOpaque() && !h.ds.org.IsFile() {
 		return nil
 	}
 	if !session && p.cfg.Profile != nil {
@@ -189,6 +190,9 @@ func (h *host) Storage(session bool) storageArea {
 		}
 	}
 	origin := h.ds.org.Key()
+	if h.ds.org.IsFile() {
+		origin = "file:"
+	}
 	m := p.storage
 	if session {
 		m = p.session
@@ -201,19 +205,9 @@ func (h *host) Storage(session bool) storageArea {
 	return s
 }
 
+// Dialog implements alert/confirm/prompt (navui.go jsDialog).
 func (h *host) Dialog(kind, msg, def string) (string, bool) {
-	p := h.ds.p
-	if p.cfg.OnDialog != nil {
-		return p.cfg.OnDialog(kind, msg, def)
-	}
-	p.console("info", fmt.Sprintf("[%s] %s", kind, msg))
-	switch kind {
-	case "confirm":
-		return "", true
-	case "prompt":
-		return def, true
-	}
-	return "", true
+	return h.ds.p.jsDialog(h.ds, kind, msg, def)
 }
 
 // Console delivers script console output, capped per top-level document
@@ -250,7 +244,7 @@ func (p *Page) console(level, msg string) {
 		return
 	}
 	if Verbose {
-		fmt.Fprintf(os.Stderr, "console.%s: %s\n", level, msg)
+		fmt.Fprintf(os.Stderr, "console.%s: %s\n", level, TerminalSafe(msg))
 	}
 }
 

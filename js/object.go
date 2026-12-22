@@ -4,6 +4,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"unsafe"
 	"weak"
 
 	"browser/js/internal/wtf8"
@@ -170,6 +171,47 @@ type Shape struct {
 	version uint32
 	deleted int
 	idxKeys int // number of array-index keys stored in the shape
+	enum    *enumCache
+}
+
+// enumCache lists a (non-dictionary) shape's enumerable string keys, for
+// for-in.
+type enumCache struct {
+	keys []PropertyKey
+	vals []Value
+}
+
+func (s *Shape) enumKeys() *enumCache {
+	if s.enum == nil {
+		e := &enumCache{}
+		for _, p := range s.props {
+			if p.flags&(pEnumerable|pDeleted) == pEnumerable && p.key.sym == nil {
+				e.keys = append(e.keys, p.key)
+				e.vals = append(e.vals, wstr(p.key.name))
+			}
+		}
+		s.enum = e
+	}
+	return s.enum
+}
+
+// noEnumerables reports whether o (an ordinary object) has no enumerable
+// string-keyed own properties.
+func (o *Object) noEnumerables() bool {
+	if o.ex != nil {
+		return false
+	}
+	for i := range o.elems {
+		if o.elems[i].kind != kindEmpty {
+			return false
+		}
+	}
+	for _, p := range o.shape.props {
+		if p.flags&(pEnumerable|pDeleted) == pEnumerable && p.key.sym == nil {
+			return false
+		}
+	}
+	return true
 }
 
 const maxShapeTransitions = 64
@@ -292,7 +334,64 @@ const (
 	ofClassCtor // class constructor (throws when called without new)
 	ofHTMLDDA   // unused
 	ofImmutableProto
+	ofInline2 // allocated with 2 inline slots (newObjectSlots)
+	ofInline4 // allocated with 4 inline slots
 )
+
+// Objects with few named properties are allocated together with their
+// slots storage (one allocation instead of two).
+type (
+	objInline2 struct {
+		o Object
+		a [2]Value
+	}
+	objInline4 struct {
+		o Object
+		a [4]Value
+	}
+)
+
+// newObjectSlots returns an ordinary object with room for n named
+// properties.
+func newObjectSlots(shape *Shape, proto *Object, n int) *Object {
+	var o *Object
+	switch {
+	case n <= 0:
+		return &Object{shape: shape, proto: proto}
+	case n <= 2:
+		x := &objInline2{}
+		o = &x.o
+		o.slots = x.a[:0]
+		o.flags = ofInline2
+	case n <= 4:
+		x := &objInline4{}
+		o = &x.o
+		o.slots = x.a[:0]
+		o.flags = ofInline4
+	default:
+		o = &Object{slots: make([]Value, 0, n)}
+	}
+	o.shape, o.proto = shape, proto
+	return o
+}
+
+// deadInlineSlots is the size of an object's inline slots storage that
+// its slots no longer use (they outgrew it), for memory accounting.
+func (o *Object) deadInlineSlots() int64 {
+	var n int64
+	switch {
+	case o.flags&ofInline2 != 0:
+		n = 2
+	case o.flags&ofInline4 != 0:
+		n = 4
+	default:
+		return 0
+	}
+	if cap(o.slots) > 0 && uintptr(unsafe.Pointer(unsafe.SliceData(o.slots))) == uintptr(unsafe.Pointer(o))+unsafe.Sizeof(Object{}) {
+		return 0
+	}
+	return n * int64(unsafe.Sizeof(Value{}))
+}
 
 type privEntry struct {
 	name  *privateName
@@ -304,20 +403,50 @@ type privEntry struct {
 
 // Object is a JavaScript object.
 type Object struct {
-	shape     *Shape
-	slots     []Value
-	elems     []Value
-	proto     *Object
-	class     objClass
-	flags     objFlags
-	alen      uint32 // array length
-	fn        *funcData
-	internal  any
-	primitive Value
-	ex        exotic
+	shape    *Shape
+	slots    []Value
+	elems    []Value
+	proto    *Object
+	class    objClass
+	flags    objFlags
+	alen     uint32 // array length
+	fn       *funcData
+	internal any
+	ex       exotic
+	x        *objExtra // rarely used state, allocated on demand
+}
+
+// objExtra holds the object state most objects do not have, so that
+// Object stays small.
+type objExtra struct {
+	primitive Value // [[BooleanData]], [[NumberData]], [[StringData]], [[DateValue]], ...
 	host      any
 	priv      []privEntry
 	eph       map[weak.Pointer[weakMap]]Value // WeakMap/WeakSet entries keyed by this object
+}
+
+// ext returns the object's extra state, allocating it.
+func (o *Object) ext() *objExtra {
+	if o.x == nil {
+		o.x = &objExtra{}
+	}
+	return o.x
+}
+
+// prim returns the wrapped primitive (undefined if none).
+func (o *Object) prim() Value {
+	if o.x == nil {
+		return Value{}
+	}
+	return o.x.primitive
+}
+
+// privs returns the private elements.
+func (o *Object) privs() []privEntry {
+	if o.x == nil {
+		return nil
+	}
+	return o.x.priv
 }
 
 // exotic implements non-ordinary internal methods.
@@ -354,13 +483,16 @@ func (o *Object) Host() any {
 	if o == nil {
 		return nil
 	}
-	return o.host
+	if o.x == nil {
+		return nil
+	}
+	return o.x.host
 }
 
 // SetHost attaches a Go value to the object.
 func (o *Object) SetHost(h any) {
 	if o != nil {
-		o.host = h
+		o.ext().host = h
 	}
 }
 

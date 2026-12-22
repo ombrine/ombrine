@@ -38,7 +38,7 @@ type storageHost struct {
 
 func (s *storageHost) store() Storage {
 	if s.area == nil {
-		if s.w.effOrigin().IsOpaque() {
+		if o := s.w.effOrigin(); o.IsOpaque() && !o.IsFile() {
 			return nil // opaque origins (data:, sandboxed) have no storage
 		}
 		s.area = s.w.host.Storage(s.session)
@@ -214,8 +214,9 @@ func (w *Window) installStorage() {
 				// Web Storage is keyed by the effective origin: documents
 				// with an opaque origin (sandboxed without
 				// allow-same-origin, data:) get a SecurityError, even
-				// when their URL has a tuple origin
-				if w.effOrigin().IsOpaque() {
+				// when their URL has a tuple origin. file: documents
+				// (opaque per document) keep storage, as in Chrome.
+				if o := w.effOrigin(); o.IsOpaque() && !o.IsFile() {
 					c.DOMError("SecurityError", "Failed to read the '"+map[bool]string{false: "localStorage", true: "sessionStorage"}[session]+"' property from 'Window': Access is denied for this document.")
 				}
 				h := &storageHost{w: w, session: session}

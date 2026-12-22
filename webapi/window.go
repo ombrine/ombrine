@@ -9,6 +9,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"browser/css"
@@ -151,6 +152,9 @@ type Window struct {
 
 	wk  *workerScope // non-nil for a worker global (worker_scope.go)
 	msg *msgState    // MessagePort/BroadcastChannel/Worker state (messaging.go, worker.go)
+
+	nb       *netBudget  // page network budget (netbudget.go); set on the top window and on workers
+	stopPass atomic.Bool // Interrupt was called: the current timer/rAF pass stops (timers.go)
 }
 
 type rejection struct {
@@ -287,7 +291,13 @@ func (w *Window) JSObject() *js.Object { return w.global }
 func (w *Window) SetParser(p *html.Parser) { w.parser = p }
 
 // Interrupt terminates running script (goroutine-safe).
-func (w *Window) Interrupt(reason any) { w.rt.Interrupt(reason) }
+// The timer or animation frame pass in progress stops after the
+// interrupted callback, so that Stop and Close take effect at once even
+// when many callbacks are due.
+func (w *Window) Interrupt(reason any) {
+	w.stopPass.Store(true)
+	w.rt.Interrupt(reason)
+}
 
 // Closed reports whether Close was called.
 func (w *Window) Closed() bool { return w.closed }
@@ -299,7 +309,11 @@ func (w *Window) Close() {
 		return
 	}
 	w.closed = true
+	w.stopPass.Store(true)
 	w.cancelCtx()
+	if w.wk == nil || w.nb != nil {
+		w.netBudget().dropOwner(w) // requests still waiting for a slot
+	}
 	w.closeMessaging() // workers, ports, broadcast channels (messaging.go)
 	w.rt.Interrupt("window closed")
 	w.timers = timerState{}

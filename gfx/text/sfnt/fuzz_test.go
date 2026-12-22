@@ -72,6 +72,10 @@ func FuzzParse(f *testing.F) {
 	}
 	f.Add([]byte("ttcf\x00\x01\x00\x00\x00\x00\x00\x01\x00\x00\x00\x0c"))
 	f.Add(glyfFont([][]byte{nil, simpleGlyph([][3]int{{0, 0, 1}, {100, 0, 1}, {50, 100, 0}})}, map[rune]int{'A': 1}))
+	// minimal CFF/CFF2 fonts (hardening_test.go) reaching DICT, FDArray,
+	// Private DICT and ItemVariationStore parsing
+	f.Add(hCFF1([]byte{149, 149, 21, 189, 139, 5, 14}))
+	f.Add(hCFF2([][]byte{{139, 15, 139, 139, 21, 139, 139, 139, 139, 139, 139, 140, 16, 5}}, 1, []byte{139, 140, 141, 140, 23, 6, 0x1E, 0x1A, 0x5F, 7}, hIVS(2, 2, 1, 2)))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		fuzzcheck.RunLimits(t, fuzzLimits, func() {
 			n, err := NumFonts(data)

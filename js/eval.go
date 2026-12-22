@@ -76,6 +76,27 @@ func (rt *Runtime) RunScript(name, src string) (Value, error) {
 	})
 }
 
+// RunScriptTagged is RunScript with a host tag attached to the script's
+// code (and to code it creates with eval or Function). The tag is reported
+// by SetUnhandledRejectionTagHandler for promises this code rejects.
+func (rt *Runtime) RunScriptTagged(name, src string, tag any) (Value, error) {
+	return rt.guard(func() (Value, error) {
+		code, err := rt.compileScript(name, src)
+		if err != nil {
+			return Undefined, err
+		}
+		code.unit.tag = tag
+		return rt.vm.runCode(code, nil, rt.global.Value(), nil, Undefined)
+	})
+}
+
+// SetTag attaches a host tag to the script's code (see RunScriptTagged).
+func (s *Script) SetTag(tag any) {
+	if s != nil && s.code != nil && s.code.unit != nil {
+		s.code.unit.tag = tag
+	}
+}
+
 // Script is a compiled classic script that can be run repeatedly.
 type Script struct {
 	code *FuncCode
@@ -126,6 +147,7 @@ func (rt *Runtime) compileEval(src string, ctx *evalContext) (*FuncCode, error) 
 	if err != nil {
 		return nil, rt.syntaxErrorException(err)
 	}
+	code.unit.tag = rt.activeScriptTag()
 	return code, nil
 }
 
@@ -168,6 +190,7 @@ func (rt *Runtime) createDynamicFunction(args []Value, nt *Object, async, gen bo
 	if err != nil {
 		return Undefined, rt.syntaxErrorException(err)
 	}
+	code.unit.tag = rt.activeScriptTag()
 	v, err := rt.vm.runCode(code, nil, rt.global.Value(), nil, Undefined)
 	if err != nil {
 		return Undefined, err

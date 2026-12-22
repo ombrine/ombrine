@@ -428,7 +428,7 @@ func (w *Window) installXHR() {
 			if x.timeout > 0 {
 				ctx, cancel = context.WithTimeout(ctx, time.Duration(x.timeout)*time.Millisecond)
 			}
-			resp, err := w.timedFetch(ctx, nr, "xmlhttprequest")
+			resp, err := w.fetchSync(ctx, nr, "xmlhttprequest")
 			cancel()
 			if err != nil {
 				w.consoleOut("error", "XMLHttpRequest "+x.urlStr+": "+err.Error())
@@ -462,26 +462,31 @@ func (w *Window) installXHR() {
 				x.requestError("timeout", "TimeoutError")
 			})
 		}
-		go func() {
-			resp, err := w.timedFetch(ctx, nr, "xmlhttprequest")
-			w.Post("networking", func() {
-				if x.gen != gen {
-					return
-				}
-				x.cancel = nil
-				cancel()
-				if x.timer != 0 {
-					w.clearTimer(x.timer)
-					x.timer = 0
-				}
-				if err != nil {
-					w.consoleOut("error", "XMLHttpRequest "+x.urlStr+": "+err.Error())
-					x.requestError("error", "NetworkError")
-					return
-				}
-				x.handleResponse(resp)
-			})
-		}()
+		// the page's request scheduler bounds concurrency and buffered
+		// bytes (netbudget.go); abort/timeout cancel ctx, which also
+		// withdraws a request still waiting for a slot
+		var ticket *netTicket
+		ticket = w.fetchScheduled(ctx, nr, "xmlhttprequest", func(fn func()) { w.Post("networking", fn) }, func(resp *netResponse, err error) {
+			if x.gen != gen {
+				return
+			}
+			x.cancel = nil
+			cancel()
+			if x.timer != 0 {
+				w.clearTimer(x.timer)
+				x.timer = 0
+			}
+			if err != nil {
+				w.consoleOut("error", "XMLHttpRequest "+x.urlStr+": "+err.Error())
+				x.requestError("error", "NetworkError")
+				return
+			}
+			x.handleResponse(resp)
+		})
+		x.cancel = func() {
+			cancel()
+			ticket.cancel()
+		}
 		return js.Undefined
 	})
 	xc.Method("abort", 0, func(c *Call) js.Value {

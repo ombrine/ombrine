@@ -38,6 +38,8 @@ type Env struct {
 type Runtime struct {
 	vm         *vm
 	emptyShape *Shape
+	aiCache    arrayIterCache
+	clShapes   *closureShapeSet
 	global     *Object
 	globalLex  map[string]*globalBinding
 
@@ -95,6 +97,8 @@ type Runtime struct {
 	// host
 	hostClasses        map[*Class]bool
 	unhandledRejection func(promise *Object, reason Value)
+	taggedRejection    func(promise *Object, reason Value, tag any)
+	rejectAttr         *any // tag the next rejection is attributed to (instead of the running code's)
 	randState          uint64
 	regexpStepLimit    int
 	dateNow            func() time.Time
@@ -184,6 +188,18 @@ func (rt *Runtime) SetNow(f func() time.Time) { rt.dateNow = f }
 // without handlers (reported after the job queue drains).
 func (rt *Runtime) SetUnhandledRejectionHandler(f func(promise *Object, reason Value)) {
 	rt.unhandledRejection = f
+}
+
+// SetUnhandledRejectionTagHandler is like SetUnhandledRejectionHandler, but
+// the callback also receives the tag (see RunScriptTagged, Script.SetTag)
+// of the script whose code was running when the promise was rejected: the
+// code that called reject() / Promise.reject / threw in a promise job, or
+// the async function whose body threw. The tag is nil for untagged code
+// and for rejections made by the host with no script on the stack. When
+// set, it is called instead of the untagged handler. Tags are only tracked
+// while a tag handler is registered.
+func (rt *Runtime) SetUnhandledRejectionTagHandler(f func(promise *Object, reason Value, tag any)) {
+	rt.taggedRejection = f
 }
 
 // Interrupt makes running script code throw an uncatchable termination as
@@ -526,7 +542,7 @@ func (rt *Runtime) arrayCreate(length int64, proto *Object) (*Object, error) {
 
 func (rt *Runtime) newStringObject(s *jsString, proto *Object) *Object {
 	rt.alloc(allocObject)
-	o := &Object{shape: rt.emptyShape, proto: proto, class: classString, primitive: strVal(s)}
+	o := &Object{shape: rt.emptyShape, proto: proto, class: classString, x: &objExtra{primitive: strVal(s)}}
 	o.ex = stringExotic{}
 	o.setOwn(wkey("length"), Number(float64(s.n)), 0)
 	return o
@@ -566,7 +582,7 @@ func (stringExotic) strOwn(o *Object, k PropertyKey) (PropertyDescriptor, bool) 
 	if k.sym != nil {
 		return PropertyDescriptor{}, false
 	}
-	s := o.primitive.str()
+	s := o.prim().str()
 	if i, ok := arrayIndex(k.name); ok && int(i) < s.n {
 		return dataDesc(strVal(unitString(s.At(int(i)))), false, true, false), true
 	}
@@ -628,7 +644,7 @@ func (e stringExotic) del(rt *Runtime, o *Object, k PropertyKey) (bool, error) {
 }
 
 func (e stringExotic) keys(rt *Runtime, o *Object) ([]PropertyKey, error) {
-	s := o.primitive.str()
+	s := o.prim().str()
 	if err := rt.chargeKeys(s.n); err != nil {
 		return nil, err
 	}

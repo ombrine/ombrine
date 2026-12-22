@@ -75,13 +75,13 @@ const (
 	opAddPrivMethod  // obj pn fn kind -> obj  ... kind operand
 	opNewPrivateName // nameK
 
-	opNewObject
+	opNewObject       // n: expected property count (slots presizing)
 	opNewArray        // n hint
 	opArrayPush       // arr v -> arr
 	opArrayHole       // arr -> arr
 	opArraySpread     // arr iterable -> arr
 	opDefineField     // obj key v -> obj
-	opDefineFieldName // nameK  obj v -> obj
+	opDefineFieldName // nameK ic  obj v -> obj
 	opDefineMethod    // kind flags: obj key fn -> obj
 	opCopyData        // obj src -> obj
 	opCopyDataExcl    // n: src k1..kn -> newobj
@@ -201,6 +201,32 @@ const (
 	opPutRef            // nameK strict : ref v -> v
 	opToPropertyKeyObj  // obj key -> obj key' (TypeError first if obj is nullish)
 
+	// Superinstructions. The peephole pass (fuse) overwrites the opcode of
+	// the first instruction of a common pair; the operands and the second
+	// instruction stay in place, so code that jumps into the pair, or a
+	// fused handler that falls back (by re-dispatching the first opcode),
+	// runs the original sequence. opInfo gives them the first op's operand
+	// count so linear walks still see the second instruction.
+	opFThisGetProp      // [this][getprop k ic]
+	opFArgGetProp       // [getarg i][getprop k ic]
+	opFLocalGetProp     // [getlocal r][getprop k ic]
+	opFLocalLocal       // [getlocal a][getlocal b]
+	opFLocalInt         // [getlocal a][int n]
+	opFArgLocal         // [getarg i][getlocal r]
+	opFLocalArg         // [getlocal r][getarg i]
+	opFArgArg           // [getarg i][getarg j]
+	opFArgInt           // [getarg i][int n]
+	opFPutLocalGetLocal // [putlocal a][getlocal b]
+	opFPutPropPop       // [putprop k ic][pop]
+	opFLtJumpF          // [lt][jumpiffalse t]
+	opFGtJumpF          // [gt][jumpiffalse t]
+	opFLeJumpF          // [le][jumpiffalse t]
+	opFGeJumpF          // [ge][jumpiffalse t]
+	opFSeqJumpF         // [seq][jumpiffalse t]
+	opFSneJumpF         // [sne][jumpiffalse t]
+	opFSeqJumpT         // [seq][jumpiftrue t]
+	opFSneJumpT         // [sne][jumpiftrue t]
+
 	numOps
 )
 
@@ -229,8 +255,8 @@ var opInfo = [numOps]opDesc{
 	opGetSuper: {"getsuper", 0}, opPutSuper: {"putsuper", 0}, opGetSuperMethod: {"getsupermethod", 0},
 	opGetPrivate: {"getprivate", 0}, opPutPrivate: {"putprivate", 0}, opDefPrivate: {"defprivate", 0},
 	opAddPrivMethod: {"addprivmethod", 1}, opNewPrivateName: {"newprivatename", 1},
-	opNewObject: {"newobject", 0}, opNewArray: {"newarray", 1}, opArrayPush: {"arraypush", 0}, opArrayHole: {"arrayhole", 0},
-	opArraySpread: {"arrayspread", 0}, opDefineField: {"definefield", 0}, opDefineFieldName: {"definefieldname", 1},
+	opNewObject: {"newobject", 1}, opNewArray: {"newarray", 1}, opArrayPush: {"arraypush", 0}, opArrayHole: {"arrayhole", 0},
+	opArraySpread: {"arrayspread", 0}, opDefineField: {"definefield", 0}, opDefineFieldName: {"definefieldname", 2},
 	opDefineMethod: {"definemethod", 2}, opCopyData: {"copydata", 0}, opCopyDataExcl: {"copydataexcl", 1},
 	opSetProtoLit: {"setprotolit", 0}, opToPropertyKey: {"topropertykey", 0}, opRegExp: {"regexp", 1}, opTemplateObj: {"templateobj", 1},
 	opClosure: {"closure", 1}, opClass: {"class", 2}, opSetHome: {"sethome", 0}, opSetFuncName: {"setfuncname", 0},
@@ -264,6 +290,57 @@ var opInfo = [numOps]opDesc{
 	opLoopHint: {"loophint", 0}, opInitFields: {"initfields", 0}, opJumpIfNullishCall: {"jumpifnullishcall", 1},
 	opGetImport: {"getimport", 2}, opImportCall: {"importcall", 0}, opImportMeta: {"importmeta", 0},
 	opResolveName: {"resolvename", 1}, opGetRef: {"getref", 1}, opPutRef: {"putref", 2}, opToPropertyKeyObj: {"topropertykeyobj", 0},
+	opFThisGetProp: {"f:this+getprop", 0}, opFArgGetProp: {"f:getarg+getprop", 1}, opFLocalGetProp: {"f:getlocal+getprop", 1},
+	opFLocalLocal: {"f:getlocal+getlocal", 1}, opFLocalInt: {"f:getlocal+int", 1}, opFArgLocal: {"f:getarg+getlocal", 1},
+	opFLocalArg: {"f:getlocal+getarg", 1}, opFArgArg: {"f:getarg+getarg", 1}, opFArgInt: {"f:getarg+int", 1},
+	opFPutLocalGetLocal: {"f:putlocal+getlocal", 1}, opFPutPropPop: {"f:putprop+pop", 2},
+	opFLtJumpF: {"f:lt+jumpiffalse", 0}, opFGtJumpF: {"f:gt+jumpiffalse", 0}, opFLeJumpF: {"f:le+jumpiffalse", 0},
+	opFGeJumpF: {"f:ge+jumpiffalse", 0}, opFSeqJumpF: {"f:seq+jumpiffalse", 0}, opFSneJumpF: {"f:sne+jumpiffalse", 0},
+	opFSeqJumpT: {"f:seq+jumpiftrue", 0}, opFSneJumpT: {"f:sne+jumpiftrue", 0},
+}
+
+// fusedOps maps an instruction pair to its superinstruction.
+var fusedOps = map[[2]int32]int32{
+	{opThis, opGetProp}: opFThisGetProp, {opGetArg, opGetProp}: opFArgGetProp, {opGetLocal, opGetProp}: opFLocalGetProp,
+	{opGetLocal, opGetLocal}: opFLocalLocal, {opGetLocal, opInt}: opFLocalInt, {opGetArg, opGetLocal}: opFArgLocal,
+	{opGetLocal, opGetArg}: opFLocalArg, {opGetArg, opGetArg}: opFArgArg, {opGetArg, opInt}: opFArgInt,
+	{opPutLocal, opGetLocal}: opFPutLocalGetLocal, {opPutProp, opPop}: opFPutPropPop,
+	{opLt, opJumpIfFalse}: opFLtJumpF, {opGt, opJumpIfFalse}: opFGtJumpF, {opLe, opJumpIfFalse}: opFLeJumpF,
+	{opGe, opJumpIfFalse}: opFGeJumpF, {opSeq, opJumpIfFalse}: opFSeqJumpF, {opSne, opJumpIfFalse}: opFSneJumpF,
+	{opSeq, opJumpIfTrue}: opFSeqJumpT, {opSne, opJumpIfTrue}: opFSneJumpT,
+}
+
+// fuseNext[first] lists the superinstructions starting with first.
+var fuseNext = func() (t [numOps][]fusePair) {
+	for k, f := range fusedOps {
+		t[k[0]] = append(t[k[0]], fusePair{k[1], f})
+	}
+	return
+}()
+
+type fusePair struct{ second, fused int32 }
+
+// fuse rewrites common instruction pairs into superinstructions (see
+// opFThisGetProp). Code length and every pc stay the same.
+func fuse(code []int32) {
+	for p := 0; p < len(code); {
+		op1 := code[p]
+		if op1 < 0 || op1 >= numOps {
+			return
+		}
+		q := p + 1 + opInfo[op1].n
+		if q < len(code) {
+			if op2 := code[q]; op2 >= 0 && op2 < numOps && q+opInfo[op2].n < len(code) {
+				for _, fp := range fuseNext[op1] {
+					if fp.second == op2 {
+						code[p] = fp.fused
+						break
+					}
+				}
+			}
+		}
+		p = q
+	}
 }
 
 // resume modes
@@ -347,7 +424,9 @@ type pcPos struct {
 
 // FuncCode is compiled bytecode for a function or script.
 type FuncCode struct {
+	unit          *codeUnit // shared by every function of one compilation
 	name          string
+	nameVal       Value // name as a string value (cached by makeClosure)
 	code          []int32
 	consts        []Value
 	names         []PropertyKey
@@ -381,14 +460,35 @@ type FuncCode struct {
 	srcStart      int
 	srcEnd        int
 	lines         []pcPos
-	callNames     map[int]string
-	argMap        []int32 // mapped arguments: param index -> env slot (-1 unmapped)
+	callNames     []callName // by increasing pc
+	argMap        []int32    // mapped arguments: param index -> env slot (-1 unmapped)
 	// modules
 	module      *moduleRecord // owning module (all functions of a module)
 	moduleDesc  *scopeDesc    // module body: environment layout
 	moduleFuncs []moduleFunc  // module body: hoisted function declarations
 	ics         []propIC
 	gics        []globalIC
+}
+
+// codeUnit is what all functions compiled from one source share.
+type codeUnit struct {
+	tag any // host tag (RunScriptTagged / Script.SetTag)
+}
+
+// callName names the callee of a call instruction (for error messages).
+type callName struct {
+	pc   int32
+	name string
+}
+
+// callNameAt returns the callee name recorded for the call at pc.
+func (fc *FuncCode) callNameAt(pc int) (string, bool) {
+	cn := fc.callNames
+	i := sort.Search(len(cn), func(i int) bool { return int(cn[i].pc) >= pc })
+	if i < len(cn) && int(cn[i].pc) == pc {
+		return cn[i].name, true
+	}
+	return "", false
 }
 
 type moduleFunc struct {
@@ -457,4 +557,14 @@ func (fc *FuncCode) disassemble() string {
 		sb.WriteString(f.disassemble())
 	}
 	return sb.String()
+}
+
+// allocICs allocates the code's inline caches (on first execution, so
+// functions that never run do not pay for them).
+func (fc *FuncCode) allocICs() {
+	fc.ics = make([]propIC, fc.nics)
+	fc.gics = make([]globalIC, fc.ngics)
+	if fc.ics == nil {
+		fc.ics = []propIC{}
+	}
 }

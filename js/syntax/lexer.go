@@ -273,33 +273,41 @@ func (l *Lexer) skipLineComment() {
 // Next scans the next token. prevSlashIsRegex is not used; the parser
 // re-scans '/' tokens as regular expressions when appropriate.
 func (l *Lexer) Next() Token {
-	nl := l.skipSpace()
 	var t Token
+	l.NextInto(&t)
+	return t
+}
+
+// NextInto scans the next token into *t (which it overwrites), saving the
+// copy of Next's result.
+func (l *Lexer) NextInto(t *Token) {
+	nl := l.skipSpace()
+	*t = Token{}
 	t.NewlineBefore = nl
 	t.Pos = l.pos
 	if l.pos >= len(l.s) {
 		t.Type = TEOF
 		t.End = l.pos
-		return t
+		return
 	}
 	l.afterNewline = false
 	c := l.s[l.pos]
 	switch {
 	case c == '"' || c == '\'':
-		l.scanString(&t, c)
+		l.scanString(t, c)
 	case c >= '0' && c <= '9':
-		l.scanNumber(&t)
+		l.scanNumber(t)
 	case c == '.' && l.pos+1 < len(l.s) && l.s[l.pos+1] >= '0' && l.s[l.pos+1] <= '9':
-		l.scanNumber(&t)
+		l.scanNumber(t)
 	case c == '`':
 		l.pos++
-		l.scanTemplate(&t)
+		l.scanTemplate(t)
 	case c == '#':
 		l.pos++
 		if l.pos < len(l.s) {
 			r, _ := l.peekRune()
 			if IsIDStart(r) || r == '\\' {
-				l.scanIdentifier(&t)
+				l.scanIdentifier(t)
 				t.Type = TPrivateName
 				t.Kw = KwNone
 				break
@@ -307,19 +315,18 @@ func (l *Lexer) Next() Token {
 		}
 		l.errorf(t.Pos, "unexpected character '#'")
 	case c < 0x80 && (IsIDStart(rune(c)) || c == '\\'):
-		l.scanIdentifier(&t)
+		l.scanIdentifier(t)
 	case c >= 0x80:
 		r, _ := l.peekRune()
 		if IsIDStart(r) {
-			l.scanIdentifier(&t)
+			l.scanIdentifier(t)
 		} else {
 			l.errorf(l.pos, "unexpected character %q", r)
 		}
 	default:
-		l.scanPunct(&t)
+		l.scanPunct(t)
 	}
 	t.End = l.pos
-	return t
 }
 
 func (l *Lexer) scanPunct(t *Token) {

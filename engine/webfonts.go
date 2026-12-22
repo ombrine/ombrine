@@ -476,7 +476,9 @@ func (df *docFonts) completeFetch(ff *fontFetch, fut *future, prov *fetchProv) {
 		if err == nil && raw == nil {
 			err = errors.New("font decoder failed")
 		}
-		if err == nil && df.bytes+int64(len(raw)) > maxDocFontBytes {
+		if err == nil && (df.bytes+int64(len(raw)) > maxDocFontBytes || !df.ds.reserveFontBytes(int64(len(raw)))) {
+			// per document, then page and process budgets of decoded
+			// (WOFF/WOFF2-decompressed) font data (imagebudget.go)
 			err = errFontLimit
 		}
 		if err == nil {
@@ -551,7 +553,7 @@ func (h *host) NewFontFace(rule *css.FontFaceRule, data []byte, hasData bool) we
 		if err == nil {
 			err = text.ValidateWebFont(raw)
 		}
-		if err == nil && df.bytes+int64(len(raw)) > maxDocFontBytes {
+		if err == nil && (df.bytes+int64(len(raw)) > maxDocFontBytes || !h.ds.reserveFontBytes(int64(len(raw)))) {
 			err = errFontLimit
 		}
 		if err != nil {

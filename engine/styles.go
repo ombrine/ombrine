@@ -152,7 +152,16 @@ func (ds *docState) applySheet(sl *sheetLoad) {
 	defer ds.removeBlocker()
 	resp, err := sl.fut.resp, sl.fut.err
 	var sheet *css.Stylesheet
+	mimeOK := true
 	if err == nil && resp != nil && resp.OK() {
+		// strict MIME type checking (mimecheck.go): a non-CSS response,
+		// cross-origin or under nosniff, is a load failure
+		var mime string
+		if mimeOK, mime = ds.sheetMIMEAllowed(resp); !mimeOK {
+			ds.p.console("error", "Refused to apply style from '"+redactURL(resp.URL)+"' because its MIME type ('"+mime+"') is not a supported stylesheet MIME type, and strict MIME checking is enabled.")
+		}
+	}
+	if err == nil && resp != nil && resp.OK() && mimeOK {
 		ds.accountBytes(resp)
 		src, derr := netload.DecodeCSS(resp.Body, resp.Charset, "utf-8")
 		if derr != nil {

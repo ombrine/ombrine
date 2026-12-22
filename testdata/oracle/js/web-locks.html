@@ -27,15 +27,21 @@ var ac=new AbortController();
 res(navigator.locks.request("L",{signal:ac.signal},function(){return "never"}),"signal");
 L.push("sync");
 var steps=[
+  function(){return waitFor(function(){return rel.A&&L.indexOf("ifavail2:ok:if:free")>=0})},
   function(){return navigator.locks.query().then(function(q){L.push("q1:"+q.held.filter(function(x){return x.name=="L"}).map(function(x){return x.name+"/"+x.mode}).join()+"|"+q.pending.map(function(x){return x.name+"/"+x.mode}).join()+"|"+(typeof q.held[0].clientId)+"|"+(q.held[0].clientId===q.pending[0].clientId)+"|"+Object.keys(q.held[0]).sort().join())})},
   function(){ac.abort("why")},
-  function(){rel.A("a-result")},
+  function(){return waitFor(function(){return rel.A}).then(function(){rel.A("a-result")})},
   function(){return navigator.locks.query().then(function(q){L.push("q2:"+q.held.map(function(x){return x.name+"/"+x.mode}).join()+"|"+q.pending.map(function(x){return x.name+"/"+x.mode}).join())})},
-  function(){res(navigator.locks.request("L",{steal:true},function(l){return "stole:"+l.mode}),"steal")},
-  function(){rel.B();rel.C();rel.D("late")},
+  function(){res(navigator.locks.request("L",{steal:true},function(l){return "stole:"+l.mode}),"steal");return waitFor(function(){return L.some(function(x){return x.indexOf("steal:")==0})})},
+  function(){return waitFor(function(){return rel.B&&rel.C}).then(function(){rel.B();rel.C();return waitFor(function(){return rel.D})}).then(function(){rel.D("late")})},
   function(){res(navigator.locks.request("T",function(){throw new TypeError("boom")}),"throws")},
-  function(){return navigator.locks.query().then(function(q){L.push("q3:"+q.held.length+"|"+q.pending.length)})}
+  // Chromium releases through the browser process: poll until the lock
+  // released by the throwing callback is gone (ours is immediate)
+  function(){var n=0;return (function q(){return navigator.locks.query().then(function(r){if((r.held.length||r.pending.length)&&++n<50)return new Promise(function(ok){setTimeout(ok,10)}).then(q);L.push("q3:"+r.held.length+"|"+r.pending.length)})})()}
 ];
+// Chromium grants locks through the browser process: wait for a grant
+// instead of assuming it arrived within one step (flaky on loaded hosts)
+function waitFor(f){return new Promise(function(r){var n=0;(function poll(){if(f()||++n>300)r();else setTimeout(poll,10)})()})}
 var i=0;
 function next(){if(i>=steps.length){window.done=true;return}var r=steps[i++]();Promise.resolve(r).then(function(){setTimeout(next,30)})}
 setTimeout(next,30);

@@ -345,6 +345,7 @@ func TestDiskCacheWithLoader(t *testing.T) {
 	dir := t.TempDir()
 	p := open(t, dir)
 	l := p.NewLoader()
+	l.AllowPrivateNetwork = true // public-looking top-level document, loopback server
 	top := mustURL(t, "https://top.example/")
 	fetch := func(l *netload.Loader, path string, top *url.URL) *netload.Response {
 		t.Helper()
@@ -375,6 +376,7 @@ func TestDiskCacheWithLoader(t *testing.T) {
 	p = open(t, dir)
 	defer p.Close()
 	l = p.NewLoader()
+	l.AllowPrivateNetwork = true
 	before := hits.Load()
 	if resp := fetch(l, "/cached", top); !resp.FromCache || string(resp.Body) != "body /cached" {
 		t.Errorf("not served from disk after restart: fromCache=%v", resp.FromCache)

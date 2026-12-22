@@ -202,10 +202,10 @@ func wmCleanup(k *wmKeys) { k.q.push(k) }
 // process removes a collected table's entries from its live keys.
 func (k *wmKeys) process(rt *Runtime) {
 	for kp := range k.keys {
-		if o := kp.Value(); o != nil && o.eph != nil {
-			delete(o.eph, k.id)
-			if len(o.eph) == 0 {
-				o.eph = nil
+		if o := kp.Value(); o != nil && o.x != nil && o.x.eph != nil {
+			delete(o.x.eph, k.id)
+			if len(o.x.eph) == 0 {
+				o.x.eph = nil
 			}
 		}
 	}
@@ -226,10 +226,10 @@ func (w *weakMap) get(k Value) (Value, bool) {
 		return v, ok
 	}
 	o := k.obj()
-	if o.eph == nil {
+	if o.x == nil || o.x.eph == nil {
 		return Undefined, false
 	}
-	v, ok := o.eph[w.self]
+	v, ok := o.x.eph[w.self]
 	return v, ok
 }
 
@@ -253,10 +253,10 @@ func (rt *Runtime) wmSet(w *weakMap, k, v Value) {
 		return
 	}
 	o := k.obj()
-	if o.eph == nil {
-		o.eph = map[weak.Pointer[weakMap]]Value{}
+	if o.ext().eph == nil {
+		o.x.eph = map[weak.Pointer[weakMap]]Value{}
 	}
-	if _, ok := o.eph[w.self]; !ok {
+	if _, ok := o.x.eph[w.self]; !ok {
 		rt.alloc(128)
 		ks := w.keys
 		ks.keys[weak.Make(o)] = struct{}{}
@@ -269,7 +269,7 @@ func (rt *Runtime) wmSet(w *weakMap, k, v Value) {
 			ks.sweepAt = 2*len(ks.keys) + 1024
 		}
 	}
-	o.eph[w.self] = v
+	o.x.eph[w.self] = v
 }
 
 func (w *weakMap) delete(k Value) bool {
@@ -280,15 +280,15 @@ func (w *weakMap) delete(k Value) bool {
 		return ok
 	}
 	o := k.obj()
-	if o.eph == nil {
+	if o.x == nil || o.x.eph == nil {
 		return false
 	}
-	if _, ok := o.eph[w.self]; !ok {
+	if _, ok := o.x.eph[w.self]; !ok {
 		return false
 	}
-	delete(o.eph, w.self)
-	if len(o.eph) == 0 {
-		o.eph = nil
+	delete(o.x.eph, w.self)
+	if len(o.x.eph) == 0 {
+		o.x.eph = nil
 	}
 	delete(w.keys.keys, weak.Make(o))
 	return true

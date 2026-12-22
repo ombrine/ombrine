@@ -57,6 +57,12 @@ func frameDelay(d time.Duration) time.Duration {
 // for still images, unsupported formats or when the budget is exhausted
 // (the caller then decodes the first frame only).
 func decodeAnimated(b []byte, budget *atomic.Int64) *animState {
+	return decodeAnimatedLimit(b, budget, maxAnimFramePixels)
+}
+
+// decodeAnimatedLimit is decodeAnimated with a smaller frame pixel limit
+// (the decoded-memory budget, imagebudget.go).
+func decodeAnimatedLimit(b []byte, budget *atomic.Int64, maxPixels int64) *animState {
 	head := b
 	if len(head) > 64 {
 		head = head[:64]
@@ -69,7 +75,7 @@ func decodeAnimated(b []byte, budget *atomic.Int64) *animState {
 	if !maybeAnimated(b) {
 		return nil
 	}
-	limit := int64(maxAnimFramePixels)
+	limit := min(int64(maxAnimFramePixels), maxPixels)
 	if budget != nil {
 		if left := maxDocAnimPixels - budget.Load(); left < limit {
 			limit = left

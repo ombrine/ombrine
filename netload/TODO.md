@@ -122,3 +122,10 @@
 - MIME sniffing: feed (RSS/Atom) detection inside "text/html" and MP3
   without ID3 are not implemented.
 - about: supports only about:blank (about:srcdoc is the engine's job).
+
+
+---
+## Security review requests (2026-12-22, from SECURITY_STATUS.md top 10)
+- [Top 1] file: documents can fetch()/XHR any local file (profile, ~/.ssh, /proc) and exfiltrate it: `fileAllowed` allows every file:-initiated request and all file: URLs share one origin. Make file: fetch/XHR reads cross-origin (opaque per document, as Chrome); allow only no-cors embedding; always deny the profile dir and /proc; don't follow symlinks out of the document's dir. (with engine, webapi)
+- [Top 2] No connection caps for script traffic: set Transport MaxConnsPerHost and provide a per-page request scheduler webapi can use (about 6 per host, 256 in total).
+- [Top 7] Add the Fetch bad-port list (every redirect hop) and a local-network policy: block public→private/loopback subresources, deciding on the resolved IP at dial time; an optional strict egress dialer for headless (loopback, RFC1918, 169.254.169.254, file: targets).

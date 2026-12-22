@@ -274,7 +274,7 @@ func (rt *Runtime) wrapPrimitive(v Value) *Object {
 		o = rt.newObjectProto(rt.bigintProto)
 		o.class = classBigInt
 	}
-	o.primitive = v
+	o.ext().primitive = v
 	return o
 }
 
@@ -651,7 +651,7 @@ func (rt *Runtime) ordinaryHasInstance(c, v Value) (bool, error) {
 	}
 	co := c.obj()
 	if co.fn != nil && co.fn.kind == fkBound {
-		return rt.instanceOf(v, co.fn.boundTarget.Value())
+		return rt.instanceOf(v, co.fn.bound.target.Value())
 	}
 	if v.kind != KindObject {
 		return false, nil

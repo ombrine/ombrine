@@ -156,8 +156,8 @@ func exportValue(v Value, depth int, seen map[*Object]bool, budget *int) any {
 		return new(big.Int).Set(v.big())
 	case KindObject:
 		o := v.obj()
-		if o.host != nil {
-			return o.host
+		if h := o.Host(); h != nil {
+			return h
 		}
 		if o.isCallable() || seen[o] || depth > 64 || *budget <= 0 {
 			return o
@@ -181,7 +181,7 @@ func exportValue(v Value, depth int, seen map[*Object]bool, budget *int) any {
 		}
 		switch o.class {
 		case classNumber, classString, classBoolean:
-			return exportValue(o.primitive, depth, seen, budget)
+			return exportValue(o.prim(), depth, seen, budget)
 		}
 		m := map[string]any{}
 		for _, k := range o.ordinaryOwnKeys() {

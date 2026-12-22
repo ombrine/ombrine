@@ -205,6 +205,10 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 				cur = up
 			}
 		}
+		// Fetch "bad port" check, on every hop (localnet.go).
+		if err := checkPort(cur); err != nil {
+			return nil, err
+		}
 		urlList = append(urlList, cur)
 		h, err := l.httpHop(ctx, req, cur, method, header, body, referrer, limit)
 		if err != nil {
@@ -266,6 +270,11 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method string, extra http.Header,
 	body []byte, referrer *url.URL, limit int64) (*hop, error) {
 
+	// The network class picks the transport (address rules and
+	// connection pool, localnet.go); the dial info tells its dialer
+	// whether the connection goes to a proxy.
+	class := l.netClassFor(req, u, method)
+	ctx, _ = withDialInfo(ctx)
 	hreq, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("netload: %w", err)
@@ -327,6 +336,12 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 			mode = CacheNoStore
 		}
 	}
+	if req.Dest.isNavigation() && l.client == nil && (mode == CacheDefault || mode == CacheForceCache) && !l.hostSpaceKnown(u.Hostname()) {
+		// A document whose host this loader has never connected to would
+		// have no address space (localnet.go); revalidate so the
+		// connection records one.
+		mode = CacheNoCache
+	}
 	var cached *cacheEntry
 	partition := cachePartition(req, u)
 	if cache != nil && method == "GET" && mode != CacheNoStore && mode != CacheReload {
@@ -359,7 +374,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	}
 
 	reqTime := now()
-	hresp, err := l.client.Do(hreq)
+	hresp, err := l.httpClient(class).Do(hreq)
 	if err != nil {
 		return nil, fmt.Errorf("netload: %w", err)
 	}

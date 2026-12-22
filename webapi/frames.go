@@ -144,7 +144,11 @@ func (w *Window) effOrigin() origin.Origin {
 	}
 	f := w.frames()
 	if f.ownOpaque.IsZero() {
-		f.ownOpaque = origin.NewOpaque()
+		if u := w.docURL(); u != nil && strings.EqualFold(u.Scheme, "file") {
+			f.ownOpaque = origin.NewOpaqueFile()
+		} else {
+			f.ownOpaque = origin.NewOpaque()
+		}
 	}
 	return f.ownOpaque
 }

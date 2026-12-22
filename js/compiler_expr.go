@@ -1,6 +1,8 @@
 package js
 
 import (
+	"sort"
+
 	"browser/js/regexp"
 	"browser/js/syntax"
 )
@@ -321,7 +323,16 @@ func propKeyString(k syntax.Expr) (string, bool) {
 }
 
 func (c *compiler) objectLiteral(x *syntax.ObjectLiteral) {
-	c.emit(opNewObject)
+	n := 0
+	for _, p := range x.Props {
+		if p.Kind != syntax.PropSpread && p.Kind != syntax.PropProto {
+			n++
+		}
+	}
+	if n > 32 {
+		n = 32
+	}
+	c.emit(opNewObject, int32(n))
 	for _, p := range x.Props {
 		switch p.Kind {
 		case syntax.PropSpread:
@@ -342,7 +353,7 @@ func (c *compiler) objectLiteral(x *syntax.ObjectLiteral) {
 			} else {
 				name, _ := propKeyString(p.Key)
 				c.exprNamed(p.Value, name)
-				c.emit(opDefineFieldName, c.name(name))
+				c.emit(opDefineFieldName, c.name(name), c.ic())
 			}
 		case syntax.PropMethod, syntax.PropGet, syntax.PropSet:
 			f := p.Value.(*syntax.FunctionExpr).Func
@@ -677,6 +688,10 @@ func (c *compiler) assignExpr(x *syntax.AssignExpr, keep bool) {
 			c.expr(x.Value)
 			c.markPos(x.Start)
 			c.emit(binop)
+			if !keep {
+				c.storeName(t.Name, x.Start)
+				return
+			}
 			c.emit(opDup)
 			c.storeName(t.Name, x.Start)
 		}
@@ -759,7 +774,11 @@ func (c *compiler) assignExpr(x *syntax.AssignExpr, keep bool) {
 	}
 }
 
-func (c *compiler) updateExpr(x *syntax.UpdateExpr) {
+func (c *compiler) updateExpr(x *syntax.UpdateExpr) { c.updateExprKeep(x, true) }
+
+// updateExprKeep compiles ++/--; with keep false the value is not left on
+// the stack (statement position).
+func (c *compiler) updateExprKeep(x *syntax.UpdateExpr, keep bool) {
 	op := opInc
 	if x.Op == "--" {
 		op = opDec
@@ -785,6 +804,11 @@ func (c *compiler) updateExpr(x *syntax.UpdateExpr) {
 			return
 		}
 		c.loadName(t.Name, x.Start)
+		if !keep {
+			c.emit(op)
+			c.storeName(t.Name, x.Start)
+			return
+		}
 		if x.Prefix {
 			c.emit(op)
 			c.emit(opDup)
@@ -989,10 +1013,21 @@ func (c *compiler) recordCallName(pc int, e syntax.Expr) {
 	if n == "" {
 		return
 	}
-	if c.fc.callNames == nil {
-		c.fc.callNames = map[int]string{}
+	cn := c.fc.callNames
+	if k := len(cn); k > 0 && int(cn[k-1].pc) >= pc {
+		// out of order (should not happen): keep the slice sorted
+		i := sort.Search(k, func(i int) bool { return int(cn[i].pc) >= pc })
+		if i < k && int(cn[i].pc) == pc {
+			cn[i].name = n
+			return
+		}
+		cn = append(cn, callName{})
+		copy(cn[i+1:], cn[i:])
+		cn[i] = callName{int32(pc), n}
+		c.fc.callNames = cn
+		return
 	}
-	c.fc.callNames[pc] = n
+	c.fc.callNames = append(cn, callName{int32(pc), n})
 }
 
 func (c *compiler) callExpr(x *syntax.CallExpr) {

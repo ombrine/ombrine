@@ -64,7 +64,7 @@ func (c *compiler) compileFunction(f *syntax.Function, name string) *FuncCode {
 	}
 	// top-level lexical bindings kept in registers start in the TDZ
 	for _, b := range top.order {
-		if b.loc == locReg && b.isLexical() {
+		if b.loc == locReg && b.isLexical() && !b.noTDZInit() {
 			fc.emit(opEmpty)
 			fc.emit(opPutLocal, int32(b.index))
 		}

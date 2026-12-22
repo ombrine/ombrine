@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -139,6 +140,10 @@ type Request struct {
 	Redirect    RedirectMode
 	// MaxBodySize overrides the loader's per-destination limit if > 0.
 	MaxBodySize int64
+	// InitiatorAddressSpace is the IP address space of the initiating
+	// document, if the caller knows it. Unknown means: derived from the
+	// initiator URL (localnet.go, Loader.HostAddressSpace).
+	InitiatorAddressSpace AddressSpace
 }
 
 // Response is a loaded resource. Non-2xx HTTP statuses are returned as
@@ -269,12 +274,34 @@ type Loader struct {
 	Timeout time.Duration
 
 	// FilePolicy decides whether a request may load a file: URL. If nil,
-	// file: is allowed only for browser-initiated loads (Initiator nil)
-	// or when the initiator is itself a file: document.
+	// file: is allowed for browser-initiated loads (Initiator nil) and
+	// for subresources and frames of file: documents, but never for
+	// their fetch()/XHR (DestEmpty): every file: document has its own
+	// opaque origin, as in Chrome. ProtectedPaths and the system
+	// directories are refused to page-initiated loads either way
+	// (filepolicy.go).
 	FilePolicy func(req *Request) bool
+	// ProtectedPaths are directories (and their contents) that pages may
+	// never load as file: URLs, after symlink resolution: the browser
+	// profile directory (profile.ConfigureLoader adds it). The default
+	// profile location, /proc, /sys and /dev are always protected.
+	ProtectedPaths []string
+
+	// AllowPrivateNetwork disables local network protection: pages on
+	// public addresses may then reach private and loopback addresses
+	// (test harnesses with loopback servers and public-looking document
+	// URLs). Bad ports and cloud metadata stay blocked.
+	AllowPrivateNetwork bool
+	// LookupIP, if set, replaces the system resolver for connections
+	// made by the default transport (tests, custom DNS). Every address
+	// it returns is still checked when connecting.
+	LookupIP func(ctx context.Context, host string) ([]netip.Addr, error)
 
 	once    sync.Once
-	client  *http.Client
+	client  *http.Client             // a supplied Client (no address checks)
+	clients [numClasses]*http.Client // default transports by network class
+	dialers [numClasses]*guardDialer
+	spaces  hostSpaces
 	schemes sync.Map // string -> SchemeHandler
 }
 
@@ -306,16 +333,28 @@ func NewTransport() *http.Transport {
 
 func (l *Loader) init() {
 	l.once.Do(func() {
-		var c http.Client
+		noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		if l.Client != nil {
-			c = *l.Client
-		} else {
-			c.Transport = NewTransport()
+			c := *l.Client
+			c.Jar = nil
+			c.CheckRedirect = noRedirect
+			l.client = &c
+			return
 		}
-		c.Jar = nil
-		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-		l.client = &c
+		for i := range l.clients {
+			g := newGuardDialer(netClass(i), &l.spaces, l.LookupIP)
+			l.dialers[i] = g
+			l.clients[i] = &http.Client{Transport: newClassTransport(g), CheckRedirect: noRedirect}
+		}
 	})
+}
+
+// httpClient returns the client for a request of network class c.
+func (l *Loader) httpClient(c netClass) *http.Client {
+	if l.client != nil {
+		return l.client
+	}
+	return l.clients[c]
 }
 
 // RegisterScheme registers a scheme handler on this loader only.
@@ -359,7 +398,13 @@ func (l *Loader) fileAllowed(req *Request) bool {
 	if l.FilePolicy != nil {
 		return l.FilePolicy(req)
 	}
-	return req.Initiator == nil || strings.EqualFold(req.Initiator.Scheme, "file")
+	if req.Initiator == nil {
+		return true
+	}
+	// file: documents have opaque, per-document origins: they may embed
+	// other files (img, script, style, frames: cross-origin, so tainted
+	// or muted) but never read them with fetch()/XHR.
+	return strings.EqualFold(req.Initiator.Scheme, "file") && req.Dest != DestEmpty
 }
 
 // Fetch loads req. It is safe for concurrent use; cancel ctx to abort.

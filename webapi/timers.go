@@ -116,14 +116,32 @@ func (w *Window) NextTimerDeadline() (time.Time, bool) {
 	return w.timers.heap[0].when, true
 }
 
-// RunDueTimers runs every timer whose deadline is <= now, in deadline
+// Timer pass limits: one RunDueTimers call runs at most timerPassMax
+// callbacks and stops after the callback that ends past timerPassBudget
+// (wall clock), so that input, rendering, Stop and Close interleave with
+// a timer storm. Timers still due run in the next pass.
+const (
+	timerPassMax    = 64
+	timerPassBudget = 8 * time.Millisecond
+)
+
+// RunDueTimers runs the timers whose deadline is <= now, in deadline
 // order (ties in scheduling order), each as its own task followed by a
-// microtask checkpoint. Timers scheduled during the run with a deadline
-// <= now also run.
+// microtask checkpoint, within the pass limits above. Timers scheduled
+// during the pass with a deadline <= now may also run. A repeating timer
+// is re-armed interval after its previous deadline, but never before the
+// current time: missed ticks are dropped instead of building a backlog.
+// The pass ends early when the window is closed or interrupted
+// (Interrupt: Stop, Close, the page-unresponsive dialog).
 func (w *Window) RunDueTimers(now time.Time) {
 	defer w.guard("RunDueTimers", w.depth)
 	ts := &w.timers
-	for i := 0; i < 100000 && !w.closed && len(ts.heap) > 0; i++ {
+	w.stopPass.Store(false)
+	start := time.Now()
+	for i := 0; i < timerPassMax && !w.closed && len(ts.heap) > 0; i++ {
+		if i > 0 && (w.stopPass.Load() || time.Since(start) >= timerPassBudget) {
+			return
+		}
 		t := ts.heap[0]
 		if t.when.After(now) {
 			return
@@ -140,10 +158,12 @@ func (w *Window) RunDueTimers(now time.Time) {
 				iv = 4 * time.Millisecond
 			}
 			t.when = t.when.Add(iv)
-			if t.when.Before(now) && iv == 0 {
-				t.when = now
+			if cur := w.host.Now(); t.when.Before(cur) {
+				t.when = cur // drop missed ticks
 			}
-			t.nesting++
+			if t.nesting < math.MaxInt32 {
+				t.nesting++
+			}
 			heap.Push(&ts.heap, t)
 		} else if t.id > 0 {
 			delete(ts.byID, t.id)
@@ -204,11 +224,21 @@ func (w *Window) RunAnimationFrameCallbacks(ts float64) {
 	defer w.guard("RunAnimationFrameCallbacks", w.depth)
 	list := w.raf.list
 	w.raf.list = nil
+	w.stopPass.Store(false)
 	w.raf.running = list // cancelAnimationFrame applies to them too
 	defer func() { w.raf.running = nil }()
-	for _, e := range list {
-		if e.canceled || w.closed {
+	for i, e := range list {
+		if w.closed {
+			return
+		}
+		if e.canceled {
 			continue
+		}
+		if w.stopPass.Load() {
+			// interrupted (Stop, Close): the rest waits for the next frame
+			w.raf.list = append(append([]*rafEntry(nil), list[i:]...), w.raf.list...)
+			w.host.RequestRender()
+			return
 		}
 		w.CallFunction(e.fn, w.global.Value(), js.Number(ts))
 	}

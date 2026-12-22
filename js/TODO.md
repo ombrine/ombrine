@@ -95,20 +95,53 @@ test/built-ins pass) and the remaining failure groups are documented in
   - The default limit is 1 GiB.
 
 ## Performance
-- The interpreter runs at about 10–15 ns per simple opcode, with no JIT.
-  fib(27) takes about 75 ms. On this machine, @babel/parser parses acorn
-  (230 KB) in about 1 s.
-- Inline caches cover:
-  - own data properties;
-  - data properties and getters found up to 4 levels down the prototype
-    chain, validated by the identity and shape of each object on the path;
-  - global bindings;
-  - add-property shape transitions.
-- Possible next steps:
-  - keep `sp`/`stack` in locals inside `vm.run`;
-  - give `Map`/`Set` string keys a cheaper hash than flattening ropes;
-  - add a fast path for `"str" + number`;
-  - call setters through the inline cache.
+- Benchmarks: `go test -run '^$' -bench 'Corpus|ParseCorpus' ./js` runs the
+  self-checking scripts in `testdata/bench` (richards, deltablue, navier,
+  splay, raytrace, sha256, scrypt/hashcash proof-of-work, regexp, json,
+  strings, vdom, typical site code). `JSBENCH_BUNDLES=dir` adds
+  `BenchmarkParseBundles` (parse+compile of real site bundles, not checked
+  in), and `TestParsePhases` prints parse / analyze / codegen times.
+- No JIT (no safe machine-code generation in pure Go). fib(27) takes about
+  42 ms; a 1.1 MB bundle parses and compiles in about 140 ms (parse ~45%,
+  analysis ~20%, codegen ~35%).
+- What the interpreter does:
+  - inline caches for own data properties, prototype data properties and
+    getters up to 4 levels down (validated per object on the path), global
+    bindings (inlined in the dispatch loop), add-property transitions and
+    `defineField`; String/Number prototype methods on primitives;
+  - superinstructions: a peephole pass (`fuse`) rewrites common pairs
+    (`this`/`getarg`/`getlocal` + `getprop`, local/arg/int pushes,
+    `putlocal getlocal`, `putprop pop`, compare + conditional jump) in
+    place; fused handlers run only the fast path and otherwise re-dispatch
+    the first instruction, so jumps into a pair need no analysis;
+  - inline `new` for plain constructors, with slack tracking
+    (`funcData.instSlots`) to presize instance slots; object literals
+    presize from their property count;
+  - single-allocation objects with 2 or 4 inline slots
+    (`newObjectSlots`), closures (object + slots + funcData), small
+    environments and array iterators; `Object` is 120 bytes (rare fields
+    in `objExtra`);
+  - for-in over plain objects uses a per-shape key/value cache;
+  - no TDZ initialisation for let/const register bindings that cannot be
+    read early; void-context assignments skip dup/pop;
+  - numeric element keys stay numbers (`a[0] += x` hits the typed-array
+    and dense fast paths); int32 bitwise/shift ops are inlined;
+  - the compiler reuses code buffers, avoids per-function maps for small
+    constant/name pools and allocates inline caches on first run.
+- Remaining big-ticket items:
+  - GC is 25–30% of run time on allocation-heavy code: a 24-byte `Value`
+    (or NaN-boxing) would cut scan work but touches every `.kind` use;
+  - lazy function compilation (codegen only on first call) would roughly
+    halve startup compile time of large bundles; it needs regexp literal
+    validation moved into the analyzer and the parent compiler's scope
+    layout kept for the child;
+  - polymorphic (2–4 entry) property ICs: polymorphic sites refill the
+    monomorphic IC on every miss;
+  - register-based bytecode (or caching `sp`/stack in locals) to cut the
+    remaining stack traffic; the Go compiler limits inlining inside the
+    very large `run1`;
+  - faster `Map`/`Set` string hashing and `"str" + number`; setter calls
+    through the inline cache.
 
 ## Hardening: limits, and what is left (see `review_test.go`)
 A hostile script must not crash or hang the process. The limits that
@@ -191,6 +224,20 @@ time limit, and a top-level string argument is passed through whole.
 - **Memory.** `SetMemoryLimit` is now per Runtime; a window's runtime can
   be given its own budget. `js.SetProcessMemoryLimit` sets the process
   ceiling.
+- **Muted rejections (re-audit N8).** `rt.RunScriptTagged(name, src, tag)`
+  (or `Compile` + `Script.SetTag(tag)`) attaches an opaque tag to a classic
+  script's code; code it creates with `eval`/`Function` inherits the tag of
+  the code that called them. `rt.SetUnhandledRejectionTagHandler(func(p
+  *Object, reason Value, tag any))` replaces the untagged handler and gets
+  the tag of the script whose code was running when the promise was
+  rejected: the function that called `reject()`/`Promise.reject`, the
+  async function whose body threw, or the reaction handler that threw. A
+  rejection passed through `.then()` without a rejection handler keeps the
+  source rejection's tag, so a muted script's reason cannot be laundered
+  through a chain. Host rejections with no script on the stack get nil.
+  Nothing is tracked unless a tag handler is registered. webapi can tag
+  muted cross-origin scripts (e.g. `tag = mutedScript{url}`) and drop the
+  stack-based guess in `Window.mutedRejection`.
 - **Locale / time zone.** `rt.SetDefaultLocale(navigator.language)` and
   `rt.SetTimeZone(loc)` set the defaults Intl and `toLocale*String` use.
 
@@ -207,6 +254,15 @@ Found by the differential harness against headless Chromium
 
 ## Requests from webapi (oracle findings)
 
+- **Atomics** (low priority). webapi removes the `SharedArrayBuffer` global
+  because documents are never cross-origin isolated (no COOP/COEP;
+  `crossOriginIsolated` is false, as in a non-isolated Chromium page), so
+  sites do not take Atomics code paths today. Once isolation (and workers
+  sharing memory) exist, webapi needs `Atomics` (load/store/add/.../wait/
+  notify/waitAsync) on SharedArrayBuffer- and ArrayBuffer-backed integer
+  typed arrays, plus a way to share one SAB backing store between two
+  Runtimes (e.g. `rt.NewSharedArrayBuffer(store)` / `SharedBufferStore(o)`).
+
 - **`(*Object).IsProxy() bool`** — structuredClone must throw
   DataCloneError for Proxy objects without running their traps
   (`js/structured-clone-proxy`, known_failure: expected `DataCloneError`
@@ -222,7 +278,37 @@ Found by the differential harness against headless Chromium
   `HostDefineHooks{DefineOwn(rt, key, desc) (handled, ok bool, err error)}`
   checked by `defineOwn` would let webapi's ListHooks return false.
 
+- **`rt.PromiseThen(p *Object, onFul, onRej func(Value) (Value, error)) *Object`**
+  (or a result-less `rt.PromiseReact`). The Streams API (webapi/streams*.go)
+  must run PerformPromiseThen on native promises without observable
+  lookups. Today it captures the original `%Promise.prototype.then%` at
+  install time and calls it with `rt.Call`, which still does a
+  SpeciesConstructor lookup (`p.constructor`, `@@species`) and allocates
+  two function objects plus a derived promise for every reaction. An
+  export of the internal performThen (with Go callbacks, optional result
+  capability) would remove both, and match the spec exactly.
+
 ## Race/flake findings (lab)
+
+Status: both items below are fixed. The walker stops at `*memWatch` and
+`*time.Timer` (memacct.go `typMemWatch`/`typTimer`, next to the
+`typRuntime` check) and skips the Runtime fields written by other
+goroutines (`runtimeSkipField`: `interruptReason`, set by Interrupt and
+the time-limit timer, raced the same way once memWatch was fixed). TestStepLimit runs a 1/20 slice of the default budget
+and extrapolates (bound scaled by `raceSlowdown`,
+js/regexp/racebuild_{on,off}_test.go); the step check itself is already a
+counter compare polled every 4096 steps, so the ~3 s per exec at the
+default limit is the budget (200M steps), not check overhead. Open: a
+lower default `DefaultStepLimit` (or relying on the Runtime interrupt
+hook) would shorten worst-case event-loop stalls.
+Also fixed (test-only, found in the same campaign):
+TestReviewParallelRuntimesAndInterrupt's interrupter goroutine could call
+Interrupt after `close(stop)` and after ClearInterrupt ("runtime unusable
+after interrupt: stop N"); it is now joined first, and the after-check
+accepts a loop.js interrupted before it assigned `n` (seen once under
+-race: "ReferenceError: n is not defined"). TestReviewRecursion's
+hang guard and the time limits of TestReviewHostCallDepth and
+TestMemChurnNotTerminated scale with `reviewRace` (compile-heavy cases timed out under -race on loaded hosts).
 
 Found with `CGO_ENABLED=1 go test -race ./...` and the engine stress tests
 (`BROWSER_STRESS=1 go test -race -run Stress ./engine`) on lab machines.

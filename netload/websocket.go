@@ -1,0 +1,461 @@
+package netload
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha1"
+	"crypto/tls"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// WebSocket transport: DialWebSocket opens a ws:/wss: connection with the
+// same network policy as Fetch (Mixed Content, HSTS, bad ports, local
+// network protection decided on the connected IP, cloud metadata, the
+// loader's proxy settings) and performs the opening handshake with
+// bounded response headers. Framing is the caller's job (webapi).
+
+// WebSocket handshake limits.
+const (
+	maxWSHeaderBytes = 256 << 10 // whole handshake response head
+	maxWSHeaderLine  = 8 << 10   // one status or header line
+	maxWSProxyHead   = 64 << 10  // proxy CONNECT response head
+)
+
+// ErrWebSocketHandshake is wrapped by handshake failures.
+var ErrWebSocketHandshake = errors.New("netload: WebSocket handshake failed")
+
+// WebSocketRequest describes a WebSocket connection.
+type WebSocketRequest struct {
+	URL *url.URL // ws: or wss: (http:/https: are accepted as aliases)
+	// Initiator and TopLevel are the document's URL and its top-level
+	// document's URL, as for Request (Mixed Content, local network
+	// access, cookies). A nil Initiator is treated as a public document.
+	Initiator *url.URL
+	TopLevel  *url.URL
+	// InitiatorAddressSpace overrides the address space derived from
+	// Initiator (see Request).
+	InitiatorAddressSpace AddressSpace
+	// Origin is the serialized Origin header ("null" if empty).
+	Origin    string
+	Protocols []string
+	// SiteForCookies is the document's site for cookies (cross-site
+	// frames and opaque origins: a URL cross-site with everything); nil
+	// derives it from Initiator/TopLevel like a fetch.
+	SiteForCookies *url.URL
+	// UserAgent overrides the loader's User-Agent.
+	UserAgent string
+}
+
+// WebSocketConn is an open WebSocket connection after a successful
+// opening handshake.
+type WebSocketConn struct {
+	Conn net.Conn
+	// Reader reads from Conn; it may already hold the first frames.
+	Reader   *bufio.Reader
+	URL      *url.URL // URL connected to (after an HSTS upgrade)
+	Protocol string   // selected subprotocol ("" if none)
+	Header   http.Header
+}
+
+// WebSocketAccept computes Sec-WebSocket-Accept for a key (RFC 6455).
+func WebSocketAccept(key string) string {
+	h := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	return base64.StdEncoding.EncodeToString(h[:])
+}
+
+func wsErr(format string, a ...any) error {
+	return fmt.Errorf("%w: %s", ErrWebSocketHandshake, fmt.Sprintf(format, a...))
+}
+
+// DialWebSocket connects and performs the opening handshake. Cancel ctx
+// (or give it a deadline) to bound the whole connection setup.
+func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSocketConn, error) {
+	l.init()
+	if wr.URL == nil {
+		return nil, ErrNilURL
+	}
+	u := StripFragment(wr.URL)
+	u.User = nil
+	switch strings.ToLower(u.Scheme) {
+	case "ws", "wss":
+	case "http":
+		u.Scheme = "ws"
+	case "https":
+		u.Scheme = "wss"
+	default:
+		return nil, fmt.Errorf("%w: %q", ErrUnsupportedScheme, u.Scheme)
+	}
+	u.Scheme = strings.ToLower(u.Scheme)
+	if u.Hostname() == "" {
+		return nil, ErrInvalidURL
+	}
+	initiator := wr.Initiator
+	space := wr.InitiatorAddressSpace
+	if initiator == nil {
+		// a WebSocket always belongs to a document; without one, judge it
+		// as a page on a public address
+		initiator = nullSite
+		if space == AddressUnknown {
+			space = AddressPublic
+		}
+	}
+	freq := &Request{URL: u, Dest: DestEmpty, Initiator: initiator, TopLevel: wr.TopLevel, InitiatorAddressSpace: space}
+	if !l.AllowMixedContent && MixedContentPolicy(freq, u) == MixedContentBlock {
+		return nil, fmt.Errorf("%w: %s", ErrMixedContent, u.Redacted())
+	}
+	if l.HSTS != nil {
+		if up, ok := l.HSTS.Upgrade(u); ok {
+			u = up
+			freq.URL = u
+		}
+	}
+	if err := checkPort(u); err != nil {
+		return nil, err
+	}
+	secure := u.Scheme == "wss"
+	httpURL := *u
+	httpURL.Scheme = "http"
+	if secure {
+		httpURL.Scheme = "https"
+	}
+	port := u.Port()
+	if port == "" {
+		port = "80"
+		if secure {
+			port = "443"
+		}
+	}
+	hostname := u.Hostname()
+	addr := net.JoinHostPort(hostname, port)
+	class := l.netClassFor(freq, u, "GET")
+
+	conn, err := l.wsConnect(ctx, class, &httpURL, addr)
+	if err != nil {
+		return nil, err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			conn.Close()
+		}
+	}()
+	// The handshake is bounded by ctx: a deadline and cancellation.
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	if dl, has := ctx.Deadline(); has {
+		conn.SetDeadline(dl)
+	}
+	if secure {
+		tc := tls.Client(conn, l.wsTLSConfig(hostname))
+		if err := tc.HandshakeContext(ctx); err != nil {
+			return nil, fmt.Errorf("netload: %w", err)
+		}
+		conn = tc
+	}
+
+	var kb [16]byte
+	rand.Read(kb[:])
+	key := base64.StdEncoding.EncodeToString(kb[:])
+	path := u.EscapedPath()
+	if path == "" {
+		path = "/"
+	}
+	if u.RawQuery != "" || u.ForceQuery {
+		path += "?" + u.RawQuery
+	}
+	origin := wr.Origin
+	if origin == "" {
+		origin = "null"
+	}
+	ua := wr.UserAgent
+	if ua == "" {
+		ua = l.userAgent()
+	}
+	var b strings.Builder
+	b.WriteString("GET " + path + " HTTP/1.1\r\n")
+	b.WriteString("Host: " + u.Host + "\r\n")
+	b.WriteString("Upgrade: websocket\r\nConnection: Upgrade\r\n")
+	b.WriteString("Sec-WebSocket-Key: " + key + "\r\n")
+	b.WriteString("Sec-WebSocket-Version: 13\r\n")
+	b.WriteString("Origin: " + headerSafe(origin) + "\r\n")
+	b.WriteString("User-Agent: " + headerSafe(ua) + "\r\n")
+	if len(wr.Protocols) > 0 {
+		b.WriteString("Sec-WebSocket-Protocol: " + headerSafe(strings.Join(wr.Protocols, ", ")) + "\r\n")
+	}
+	cctx := l.cookieContext(freq, &httpURL, "GET")
+	cctx.TopLevelNav = false
+	if wr.SiteForCookies != nil {
+		cctx.SiteForCookies = wr.SiteForCookies
+	}
+	if l.Jar != nil {
+		var ch string
+		if j, ok := l.Jar.(*CookieJar); ok {
+			ch = j.CookieHeader(&httpURL, cctx)
+		} else if SameSite(&httpURL, cctx.SiteForCookies) {
+			var parts []string
+			for _, c := range l.Jar.Cookies(&httpURL) {
+				parts = append(parts, c.Name+"="+c.Value)
+			}
+			ch = strings.Join(parts, "; ")
+		}
+		if ch != "" {
+			b.WriteString("Cookie: " + headerSafe(ch) + "\r\n")
+		}
+	}
+	b.WriteString("\r\n")
+	if _, err := io.WriteString(conn, b.String()); err != nil {
+		return nil, fmt.Errorf("netload: %w", err)
+	}
+	br := bufio.NewReaderSize(conn, 64<<10)
+	head, err := readBoundedHead(br, maxWSHeaderBytes)
+	if err != nil {
+		return nil, err
+	}
+	hreq, _ := http.NewRequest("GET", httpURL.String(), nil)
+	resp, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(head)), hreq)
+	if err != nil {
+		return nil, wsErr("%v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 101 {
+		return nil, wsErr("Unexpected response code: %d", resp.StatusCode)
+	}
+	if !strings.EqualFold(resp.Header.Get("Upgrade"), "websocket") || !headerHasToken(resp.Header, "Connection", "upgrade") {
+		return nil, wsErr("missing Upgrade/Connection headers")
+	}
+	if resp.Header.Get("Sec-WebSocket-Accept") != WebSocketAccept(key) {
+		return nil, wsErr("Incorrect 'Sec-WebSocket-Accept' header value")
+	}
+	proto := resp.Header.Get("Sec-WebSocket-Protocol")
+	if proto != "" && !containsString(wr.Protocols, proto) {
+		return nil, wsErr("Sent non-empty 'Sec-WebSocket-Protocol' header but no response was received")
+	}
+	if resp.Header.Get("Sec-WebSocket-Extensions") != "" {
+		return nil, wsErr("unexpected extensions")
+	}
+	if l.Jar != nil {
+		if cks := resp.Cookies(); len(cks) > 0 {
+			if j, ok := l.Jar.(*CookieJar); ok {
+				j.SetCookiesFromResponse(&httpURL, cks, cctx)
+			} else if SameSite(&httpURL, cctx.SiteForCookies) {
+				l.Jar.SetCookies(&httpURL, cks)
+			}
+		}
+	}
+	if !stop() {
+		return nil, fmt.Errorf("netload: %w", context.Cause(ctx))
+	}
+	conn.SetDeadline(time.Time{})
+	ok = true
+	return &WebSocketConn{Conn: conn, Reader: br, URL: u, Protocol: proto, Header: resp.Header}, nil
+}
+
+// headerSafe drops CR, LF and NUL so a value cannot inject header lines.
+func headerSafe(s string) string {
+	if !strings.ContainsAny(s, "\r\n\x00") {
+		return s
+	}
+	return strings.Map(func(r rune) rune {
+		if r == '\r' || r == '\n' || r == 0 {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func headerHasToken(h http.Header, name, tok string) bool {
+	for _, v := range h.Values(name) {
+		for _, p := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(p), tok) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func containsString(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// readBoundedHead reads an HTTP response head (status line, headers and
+// the empty line) of at most max bytes, each line at most
+// maxWSHeaderLine bytes. Bytes after the head stay in br.
+func readBoundedHead(br *bufio.Reader, max int) ([]byte, error) {
+	var head []byte
+	for lines := 0; ; lines++ {
+		line, err := br.ReadSlice('\n')
+		if len(line) > maxWSHeaderLine || err == bufio.ErrBufferFull {
+			return nil, wsErr("response header line too long")
+		}
+		if err != nil {
+			return nil, wsErr("reading response: %v", err)
+		}
+		if len(head)+len(line) > max {
+			return nil, wsErr("response headers too large")
+		}
+		head = append(head, line...)
+		if lines > 0 && (len(line) == 1 || len(line) == 2 && line[0] == '\r') {
+			return head, nil
+		}
+	}
+}
+
+// wsTLSConfig is the TLS configuration for wss: (the supplied client's
+// transport configuration if any, so tests' root CAs apply).
+func (l *Loader) wsTLSConfig(host string) *tls.Config {
+	var c *tls.Config
+	if l.client != nil {
+		if t, ok := l.client.Transport.(*http.Transport); ok && t.TLSClientConfig != nil {
+			c = t.TLSClientConfig.Clone()
+		}
+	}
+	if c == nil {
+		c = &tls.Config{}
+	}
+	c.ServerName = host
+	c.NextProtos = []string{"http/1.1"}
+	if c.MinVersion < tls.VersionTLS12 {
+		c.MinVersion = tls.VersionTLS12
+	}
+	return c
+}
+
+// wsConnect returns a TCP connection to addr (the WebSocket server),
+// directly or tunnelled through the HTTP(S) proxy the loader's transport
+// would use for target.
+func (l *Loader) wsConnect(ctx context.Context, class netClass, target *url.URL, addr string) (net.Conn, error) {
+	proxy := http.ProxyFromEnvironment
+	dial := func(ctx context.Context, network, a string) (net.Conn, error) {
+		return (&net.Dialer{Timeout: dialTimeout}).DialContext(ctx, network, a)
+	}
+	var g *guardDialer
+	if l.client != nil {
+		if t, ok := l.client.Transport.(*http.Transport); ok {
+			proxy = t.Proxy
+			if t.DialContext != nil {
+				dial = t.DialContext
+			}
+		}
+	} else {
+		g = l.dialers[class]
+		proxy = g.proxyFunc(http.ProxyFromEnvironment)
+		dial = g.DialContext
+	}
+	ctx, _ = withDialInfo(ctx)
+	var pu *url.URL
+	if proxy != nil {
+		preq, _ := http.NewRequestWithContext(ctx, "GET", target.String(), nil)
+		var err error
+		if pu, err = proxy(preq); err != nil {
+			return nil, fmt.Errorf("netload: %w", err)
+		}
+	}
+	if pu == nil {
+		c, err := dial(ctx, "tcp", addr)
+		if err != nil {
+			return nil, fmt.Errorf("netload: %w", err)
+		}
+		return c, nil
+	}
+	// Through the proxy: CONNECT tunnel (ws: as well, as browsers do).
+	var c net.Conn
+	switch strings.ToLower(pu.Scheme) {
+	case "http", "https":
+	default:
+		// never fall back to a direct connection (it would bypass the
+		// user's proxy and reveal their address)
+		return nil, fmt.Errorf("netload: unsupported proxy scheme %q for WebSocket", pu.Scheme)
+	}
+	pport := pu.Port()
+	if pport == "" {
+		pport = "80"
+		if strings.EqualFold(pu.Scheme, "https") {
+			pport = "443"
+		}
+	}
+	c, err := dial(ctx, "tcp", net.JoinHostPort(pu.Hostname(), pport))
+	if err != nil {
+		return nil, fmt.Errorf("netload: proxy: %w", err)
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			c.Close()
+		}
+	}()
+	stop := context.AfterFunc(ctx, func() { c.Close() })
+	defer stop()
+	if dl, has := ctx.Deadline(); has {
+		c.SetDeadline(dl)
+	}
+	if strings.EqualFold(pu.Scheme, "https") {
+		tc := tls.Client(c, &tls.Config{ServerName: pu.Hostname(), MinVersion: tls.VersionTLS12})
+		if err := tc.HandshakeContext(ctx); err != nil {
+			return nil, fmt.Errorf("netload: proxy: %w", err)
+		}
+		c = tc
+	}
+	var b strings.Builder
+	b.WriteString("CONNECT " + addr + " HTTP/1.1\r\nHost: " + addr + "\r\n")
+	if pu.User != nil {
+		pw, _ := pu.User.Password()
+		b.WriteString("Proxy-Authorization: Basic " + base64.StdEncoding.EncodeToString([]byte(pu.User.Username()+":"+pw)) + "\r\n")
+	}
+	b.WriteString("\r\n")
+	if _, err := io.WriteString(c, b.String()); err != nil {
+		return nil, fmt.Errorf("netload: proxy: %w", err)
+	}
+	// Read the CONNECT response byte-exactly: a buffered reader could
+	// swallow the start of the TLS or WebSocket stream.
+	head, err := readHeadUnbuffered(c, maxWSProxyHead)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(head)), nil)
+	if err != nil {
+		return nil, fmt.Errorf("netload: proxy: %w", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("netload: proxy CONNECT: %s", resp.Status)
+	}
+	if !stop() {
+		return nil, fmt.Errorf("netload: %w", context.Cause(ctx))
+	}
+	c.SetDeadline(time.Time{})
+	ok = true
+	return c, nil
+}
+
+// readHeadUnbuffered reads a response head one byte at a time up to the
+// empty line (bounded by max).
+func readHeadUnbuffered(r io.Reader, max int) ([]byte, error) {
+	var head []byte
+	var one [1]byte
+	for len(head) < max {
+		if _, err := io.ReadFull(r, one[:]); err != nil {
+			return nil, fmt.Errorf("netload: proxy: %w", err)
+		}
+		head = append(head, one[0])
+		if bytes.HasSuffix(head, []byte("\r\n\r\n")) || bytes.HasSuffix(head, []byte("\n\n")) {
+			return head, nil
+		}
+	}
+	return nil, errors.New("netload: proxy: response headers too large")
+}

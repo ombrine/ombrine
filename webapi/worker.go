@@ -124,6 +124,7 @@ type workerConfig struct {
 	loader        *netload.Loader
 	fonts         *text.FontDB
 	opts          Options
+	nb            *netBudget // the creating page's network budget (netbudget.go)
 }
 
 // workerHandle links a Worker object and its worker. Fields are
@@ -200,7 +201,8 @@ func (w *Window) installWorker() {
 		}
 		cfg := workerConfig{url: u, module: typ == "module", name: name, credentials: secfetch.CredSameOrigin,
 			origin: org, creatorOrigin: creator, creatorURL: w.docURL(), topURL: w.topDocURL(),
-			secure: netload.IsPotentiallyTrustworthy(w.docURL()), loader: w.host.Loader(), fonts: w.host.Fonts()}
+			secure: netload.IsPotentiallyTrustworthy(w.docURL()), loader: w.host.Loader(), fonts: w.host.Fonts(),
+			nb: w.netBudget()}
 		if w.wk != nil {
 			cfg.partition, cfg.secure = w.wk.partition, w.wk.secure
 		} else {

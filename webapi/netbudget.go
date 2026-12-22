@@ -1,0 +1,621 @@
+package webapi
+
+// Per-page network budget: request scheduling and accounting of the
+// bytes the network bindings buffer in Go memory (outside the JS heap,
+// which js memory accounting does not see).
+//
+// One netBudget is shared by every window of a top-level page (the top
+// window, its frames, and the dedicated workers they create, nested
+// workers included). It bounds:
+//
+//   - requests in flight (fetch, XMLHttpRequest, sendBeacon, FontFace
+//     loads): netMaxInflight per page and netMaxPerHost per origin
+//     (scheme, host, port); further requests wait in a FIFO queue of at
+//     most netMaxQueued entries, beyond which they fail with a network
+//     error. Waiting requests cost no goroutine.
+//   - buffered bytes: netload buffers whole bodies, so a request in
+//     flight may grow up to its body size limit before webapi sees a
+//     byte. Each request therefore reserves its limit when it starts
+//     (netload's Request.MaxBodySize is set to it): an eighth of the
+//     free budget, at least netMinReserve and at most netMaxReserve.
+//     When the response arrives the reservation becomes a charge for the
+//     bytes actually held. Request bodies, undelivered WebSocket
+//     messages and queued WebSocket sends are charged too. Everything
+//     together stays below netBudgetBytes per page.
+//   - WebSocket connections: wsMaxPerPage per page, wsMaxPerHost per
+//     host, wsMaxProcess in the process.
+//
+// Charges for response bodies are tied to the lifetime of the Go byte
+// slice (runtime.AddCleanup on its backing array): they are released
+// when the bytes become unreachable, however many Response clones,
+// streams or XHR objects shared them. When the budget is exhausted by
+// such charges alone, a garbage collection is forced (at most once per
+// netGCInterval) before requests fail.
+//
+// A response larger than its reservation fails inside netload with
+// ErrTooLarge; a GET/HEAD request whose reservation was below
+// netMaxReserve is then retried once with a full-size reservation (it
+// waits until the budget has room for one).
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"runtime"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// Network budget limits (per top-level page unless noted).
+const (
+	netBudgetBytes = 512 << 20 // buffered bytes: responses, request bodies, WebSocket queues
+	netMaxInflight = 256       // concurrent requests
+	netMaxPerHost  = 16        // concurrent requests per origin
+	netMaxQueued   = 4096      // requests waiting for a slot
+	netMinReserve  = 256 << 10 // smallest body limit given to a request
+	netMaxReserve  = 50 << 20  // = netload.DefaultMaxBodySize
+	netGCInterval  = time.Second
+	// syncFetchTimeout bounds a synchronous request, waiting included
+	syncFetchTimeout = 90 * time.Second
+
+	wsMaxPerPage = 200  // WebSocket objects not yet closed
+	wsMaxPerHost = 30   // per host
+	wsMaxProcess = 1024 // in the whole process
+)
+
+// errNetBudget is the network error of a request that does not fit in
+// the page's network budget.
+var errNetBudget = &netError{msg: "network buffer budget of the page exhausted (net::ERR_INSUFFICIENT_RESOURCES)"}
+
+// errNetQueue is the network error of a request beyond the queue limit.
+var errNetQueue = &netError{msg: "too many pending network requests (net::ERR_INSUFFICIENT_RESOURCES)"}
+
+// wsProcessCount counts the open WebSockets of the process.
+var wsProcessCount atomic.Int64
+
+// netBudget is the shared network state of a page (goroutine-safe).
+type netBudget struct {
+	mu       sync.Mutex
+	limit    int64
+	held     int64 // charged bytes
+	reserved int64 // reservations of requests in flight
+	inflight int
+	perHost  map[string]int
+	queue    []*netTicket
+	changed  chan struct{} // closed and replaced when bytes are released
+	lastGC   time.Time
+	gcBusy   bool
+
+	ws     int
+	wsHost map[string]int
+}
+
+func newNetBudget() *netBudget {
+	return &netBudget{limit: netBudgetBytes, perHost: map[string]int{}, wsHost: map[string]int{}, changed: make(chan struct{})}
+}
+
+// netBudget returns the budget of w's page: the top-level window's for
+// windows and frames, the creator's for workers.
+func (w *Window) netBudget() *netBudget {
+	if w.wk != nil {
+		if w.nb == nil {
+			w.nb = newNetBudget()
+		}
+		return w.nb
+	}
+	top := w.topWindow()
+	if top.nb == nil {
+		top.nb = newNetBudget()
+	}
+	return top.nb
+}
+
+// netHostKey is the per-host scheduling key of u.
+func netHostKey(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+}
+
+// Ticket states.
+const (
+	ticketQueued = iota
+	ticketRunning
+	ticketDone
+)
+
+// netTicket is one scheduled request.
+type netTicket struct {
+	b        *netBudget
+	owner    *Window // compared only (dropOwner)
+	host     string
+	reqBytes int64 // request body bytes, charged while the ticket lives
+	need     int64 // smallest acceptable reservation
+	reserve  int64 // body limit while running
+	retried  bool
+	state    int
+	// run does the work on its own goroutine once admitted and must
+	// call finish; reject reports a request that cannot be admitted (any
+	// goroutine). Both must be goroutine-safe.
+	run    func(t *netTicket)
+	reject func(err error)
+}
+
+// schedule queues a request of w for owner-host key host. reqBytes is
+// the size of its request body. run starts on a new goroutine once a
+// slot and a reservation are free; reject is called instead if the
+// request cannot be admitted. The returned ticket can be cancelled
+// while it waits.
+func (w *Window) schedule(host string, reqBytes int, run func(t *netTicket), reject func(error)) *netTicket {
+	b := w.netBudget()
+	t := &netTicket{b: b, owner: w, host: host, reqBytes: int64(reqBytes), need: netMinReserve, run: run, reject: reject}
+	b.mu.Lock()
+	if len(b.queue) >= netMaxQueued {
+		b.mu.Unlock()
+		t.state = ticketDone
+		reject(errNetQueue)
+		return t
+	}
+	if t.reqBytes > 0 {
+		if b.held+b.reserved+t.reqBytes > b.limit {
+			b.mu.Unlock()
+			t.state = ticketDone
+			reject(errNetBudget)
+			return t
+		}
+		b.held += t.reqBytes
+	}
+	b.queue = append(b.queue, t)
+	start, fail, gc := b.pumpLocked(false)
+	b.mu.Unlock()
+	b.launch(start, fail, gc)
+	return t
+}
+
+// pumpLocked admits queued tickets in FIFO order (a ticket whose host is
+// at its limit is skipped; one that needs more bytes than are free stops
+// the scan so that it is not starved). It returns the tickets to start,
+// those to fail (only when failBlocked), and whether a collection might
+// free the bytes the queue waits for.
+func (b *netBudget) pumpLocked(failBlocked bool) (start, fail []*netTicket, gc bool) {
+	keep := b.queue[:0]
+	blocked := false
+	for _, t := range b.queue {
+		if blocked || b.inflight >= netMaxInflight || b.perHost[t.host] >= netMaxPerHost {
+			keep = append(keep, t)
+			continue
+		}
+		free := b.limit - b.held - b.reserved
+		if free < t.need {
+			if failBlocked && b.reserved == 0 {
+				fail = append(fail, t)
+				continue
+			}
+			blocked = true
+			keep = append(keep, t)
+			continue
+		}
+		r := min(max(free/8, t.need), netMaxReserve, free)
+		t.reserve = r
+		t.state = ticketRunning
+		b.reserved += r
+		b.inflight++
+		b.perHost[t.host]++
+		start = append(start, t)
+	}
+	clear(b.queue[len(keep):])
+	b.queue = keep
+	for _, t := range fail {
+		t.state = ticketDone
+		b.held -= t.reqBytes
+	}
+	// nothing in flight will return a reservation: only a collection
+	// (dropped responses) can make room
+	gc = blocked && b.reserved == 0
+	return start, fail, gc
+}
+
+// launch starts admitted tickets, fails rejected ones and schedules a
+// collection (outside the lock).
+func (b *netBudget) launch(start, fail []*netTicket, gc bool) {
+	for _, t := range start {
+		go b.runTicket(t)
+	}
+	for _, t := range fail {
+		t.reject(errNetBudget)
+	}
+	if gc {
+		b.collect()
+	}
+}
+
+func (b *netBudget) runTicket(t *netTicket) {
+	defer func() {
+		if r := recover(); r != nil {
+			t.finish(nil)
+			if t.reject != nil {
+				t.reject(&netError{msg: fmt.Sprintf("internal error: %v", r)})
+			}
+		}
+	}()
+	t.run(t)
+}
+
+// collect forces a garbage collection so that the cleanups of dropped
+// response bodies release their charges, then retries the queue and
+// fails what still does not fit. At most once per netGCInterval; in
+// between, blocked requests fail at once.
+func (b *netBudget) collect() {
+	b.mu.Lock()
+	if b.gcBusy {
+		b.mu.Unlock()
+		return
+	}
+	if time.Since(b.lastGC) < netGCInterval {
+		start, fail, _ := b.pumpLocked(true)
+		b.mu.Unlock()
+		b.launch(start, fail, false)
+		return
+	}
+	b.gcBusy = true
+	b.mu.Unlock()
+	go func() {
+		runtime.GC()
+		time.Sleep(20 * time.Millisecond) // cleanups run on their own goroutine
+		b.mu.Lock()
+		b.gcBusy = false
+		b.lastGC = time.Now()
+		start, fail, _ := b.pumpLocked(true)
+		b.mu.Unlock()
+		b.launch(start, fail, false)
+	}()
+}
+
+// cancel withdraws a waiting ticket (abort before it started). It
+// reports whether the ticket was still queued.
+func (t *netTicket) cancel() bool {
+	b := t.b
+	b.mu.Lock()
+	if t.state != ticketQueued {
+		b.mu.Unlock()
+		return false
+	}
+	for i, x := range b.queue {
+		if x == t {
+			copy(b.queue[i:], b.queue[i+1:])
+			b.queue[len(b.queue)-1] = nil
+			b.queue = b.queue[:len(b.queue)-1]
+			break
+		}
+	}
+	t.state = ticketDone
+	b.held -= t.reqBytes
+	start, fail, gc := b.pumpLocked(false)
+	b.mu.Unlock()
+	b.launch(start, fail, gc)
+	return true
+}
+
+// dropOwner withdraws the waiting tickets of a closed window.
+func (b *netBudget) dropOwner(w *Window) {
+	b.mu.Lock()
+	keep := b.queue[:0]
+	for _, t := range b.queue {
+		if t.owner == w {
+			t.state = ticketDone
+			b.held -= t.reqBytes
+			continue
+		}
+		keep = append(keep, t)
+	}
+	clear(b.queue[len(keep):])
+	b.queue = keep
+	start, fail, gc := b.pumpLocked(false)
+	b.mu.Unlock()
+	b.launch(start, fail, gc)
+}
+
+// releaseSlotLocked returns a running ticket's slot and reservation.
+func (b *netBudget) releaseSlotLocked(t *netTicket) {
+	b.reserved -= t.reserve
+	t.reserve = 0
+	b.inflight--
+	if b.perHost[t.host]--; b.perHost[t.host] <= 0 {
+		delete(b.perHost, t.host)
+	}
+}
+
+// finish ends a running ticket: its slot, reservation and request body
+// charge are returned, and body (the response bytes, may be nil) is
+// charged instead. It fails with errNetBudget, charging nothing, if the
+// bytes do not fit (the caller then drops them). Idempotent.
+func (t *netTicket) finish(body []byte) error {
+	b := t.b
+	b.mu.Lock()
+	if t.state != ticketRunning {
+		b.mu.Unlock()
+		return nil
+	}
+	t.state = ticketDone
+	b.releaseSlotLocked(t)
+	b.held -= t.reqBytes
+	var err error
+	if cap(body) > 0 {
+		if !b.chargeBufLocked(body, false) {
+			err = errNetBudget
+		}
+	}
+	start, fail, gc := b.pumpLocked(false)
+	b.notifyLocked()
+	b.mu.Unlock()
+	b.launch(start, fail, gc)
+	return err
+}
+
+// retry puts a running ticket back at the head of the queue, asking for a
+// full-size reservation (a GET whose response outgrew its reservation).
+// It reports false if the ticket already had a full one or was retried.
+func (t *netTicket) retry() bool {
+	b := t.b
+	b.mu.Lock()
+	if t.state != ticketRunning || t.retried || t.reserve >= netMaxReserve {
+		b.mu.Unlock()
+		return false
+	}
+	t.retried = true
+	b.releaseSlotLocked(t)
+	t.need = netMaxReserve
+	t.state = ticketQueued
+	b.queue = append(b.queue, nil)
+	copy(b.queue[1:], b.queue)
+	b.queue[0] = t
+	start, fail, gc := b.pumpLocked(false)
+	b.notifyLocked()
+	b.mu.Unlock()
+	b.launch(start, fail, gc)
+	return true
+}
+
+// netCharge is a release-once charge on a budget.
+type netCharge struct {
+	b    *netBudget
+	n    int64
+	done atomic.Bool
+}
+
+func (c *netCharge) release() {
+	if c == nil || !c.done.CompareAndSwap(false, true) {
+		return
+	}
+	b := c.b
+	b.mu.Lock()
+	b.held -= c.n
+	start, fail, gc := b.pumpLocked(false)
+	b.notifyLocked()
+	b.mu.Unlock()
+	b.launch(start, fail, gc)
+}
+
+// chargeBufLocked charges cap(buf) bytes until buf's backing array is
+// garbage. Unless force, it fails when the bytes do not fit.
+func (b *netBudget) chargeBufLocked(buf []byte, force bool) bool {
+	_, ok := b.chargeBufRefLocked(buf, force)
+	return ok
+}
+
+func (b *netBudget) chargeBufRefLocked(buf []byte, force bool) (*netCharge, bool) {
+	n := int64(cap(buf))
+	if n == 0 {
+		return nil, true
+	}
+	if !force && b.held+b.reserved+n > b.limit {
+		return nil, false
+	}
+	b.held += n
+	c := &netCharge{b: b, n: n}
+	full := buf[:cap(buf)]
+	runtime.AddCleanup(&full[0], (*netCharge).release, c)
+	return c, true
+}
+
+// chargeBuf charges buf (see chargeBufLocked); the charge can also be
+// released early with release.
+func (b *netBudget) chargeBuf(buf []byte, force bool) (*netCharge, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.chargeBufRefLocked(buf, force)
+}
+
+// tryCharge charges n bytes if they fit.
+func (b *netBudget) tryCharge(n int64) bool {
+	if n <= 0 {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.held+b.reserved+n > b.limit {
+		return false
+	}
+	b.held += n
+	return true
+}
+
+// uncharge returns n bytes charged with tryCharge.
+func (b *netBudget) uncharge(n int64) {
+	if n <= 0 {
+		return
+	}
+	b.mu.Lock()
+	b.held -= n
+	start, fail, gc := b.pumpLocked(false)
+	b.notifyLocked()
+	b.mu.Unlock()
+	b.launch(start, fail, gc)
+}
+
+// waitCharge charges n bytes, waiting up to d for room (backpressure).
+// It gives up early when stop is closed.
+func (b *netBudget) waitCharge(n int64, d time.Duration, stop <-chan struct{}) bool {
+	deadline := time.NewTimer(d)
+	defer deadline.Stop()
+	for {
+		b.mu.Lock()
+		if b.held+b.reserved+n <= b.limit {
+			b.held += n
+			b.mu.Unlock()
+			return true
+		}
+		ch := b.changed
+		gc := b.reserved == 0
+		b.mu.Unlock()
+		if gc {
+			b.collectBytes()
+		}
+		select {
+		case <-ch:
+		case <-stop:
+			return false
+		case <-deadline.C:
+			return false
+		}
+	}
+}
+
+// collectBytes forces a collection (rate-limited) for byte waiters.
+func (b *netBudget) collectBytes() {
+	b.mu.Lock()
+	if b.gcBusy || time.Since(b.lastGC) < netGCInterval {
+		b.mu.Unlock()
+		return
+	}
+	b.gcBusy = true
+	b.mu.Unlock()
+	go func() {
+		runtime.GC()
+		time.Sleep(20 * time.Millisecond)
+		b.mu.Lock()
+		b.gcBusy = false
+		b.lastGC = time.Now()
+		b.notifyLocked()
+		b.mu.Unlock()
+	}()
+}
+
+func (b *netBudget) notifyLocked() {
+	close(b.changed)
+	b.changed = make(chan struct{})
+}
+
+// usage reports the charged and reserved bytes and the requests in
+// flight and queued (tests).
+func (b *netBudget) usage() (held, reserved int64, inflight, queued int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.held, b.reserved, b.inflight, len(b.queue)
+}
+
+// ---------------------------------------------------------------------------
+// WebSocket connection counts
+
+var errWSLimit = errors.New("Insufficient resources")
+
+// wsAcquire counts a new WebSocket of host; false when a limit is
+// reached.
+func (b *netBudget) wsAcquire(host string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.ws >= wsMaxPerPage || b.wsHost[host] >= wsMaxPerHost {
+		return false
+	}
+	if wsProcessCount.Add(1) > wsMaxProcess {
+		wsProcessCount.Add(-1)
+		return false
+	}
+	b.ws++
+	b.wsHost[host]++
+	return true
+}
+
+func (b *netBudget) wsRelease(host string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.ws--
+	if b.wsHost[host]--; b.wsHost[host] <= 0 {
+		delete(b.wsHost, host)
+	}
+	wsProcessCount.Add(-1)
+}
+
+// ---------------------------------------------------------------------------
+// Scheduled fetches
+
+// fetchScheduled runs nr through the page's request scheduler: it starts
+// once admitted, with the reservation as its body limit, and its response
+// bytes are charged to the budget. deliver runs the completion (w.Post
+// for asynchronous callers); done receives the response or the error.
+// Cancel the returned ticket (and ctx) to abort.
+func (w *Window) fetchScheduled(ctx context.Context, nr *netRequest, initiator string, deliver func(func()), done func(*netResponse, error)) *netTicket {
+	idempotent := nr.method == "" || nr.method == "GET" || nr.method == "HEAD"
+	return w.schedule(netHostKey(nr.url), len(nr.body), func(t *netTicket) {
+		if ctx.Err() != nil {
+			t.finish(nil)
+			deliver(func() { done(nil, wrapNetErr(ctx, ctx.Err())) })
+			return
+		}
+		req := *nr
+		req.maxBody = t.reserve
+		resp, err := w.timedFetch(ctx, &req, initiator)
+		if err != nil {
+			if ne, ok := err.(*netError); ok && ne.tooLarge && idempotent && ctx.Err() == nil && t.retry() {
+				return // runs again once a full-size reservation is free
+			}
+			t.finish(nil)
+			deliver(func() { done(nil, err) })
+			return
+		}
+		var body []byte
+		if resp != nil {
+			body = resp.body
+		}
+		if ferr := t.finish(body); ferr != nil {
+			deliver(func() { done(nil, ferr) })
+			return
+		}
+		deliver(func() { done(resp, nil) })
+	}, func(err error) { deliver(func() { done(nil, err) }) })
+}
+
+// fetchSync is the scheduled fetch of a synchronous request (sync XHR):
+// it blocks the calling goroutine until the response, an error, or ctx
+// expires (a request still waiting for a slot is then withdrawn).
+func (w *Window) fetchSync(ctx context.Context, nr *netRequest, initiator string) (*netResponse, error) {
+	type result struct {
+		resp *netResponse
+		err  error
+	}
+	// the event loop is blocked meanwhile: bound the wait for a slot too
+	ctx, stop := context.WithTimeout(ctx, syncFetchTimeout)
+	defer stop()
+	ch := make(chan result, 1)
+	t := w.fetchScheduled(ctx, nr, initiator, func(fn func()) { fn() }, func(resp *netResponse, err error) {
+		ch <- result{resp, err}
+	})
+	select {
+	case r := <-ch:
+		return r.resp, r.err
+	case <-ctx.Done():
+		if t.cancel() {
+			return nil, wrapNetErr(ctx, ctx.Err())
+		}
+		select {
+		case r := <-ch: // finished meanwhile (or failed with ctx's error)
+			return r.resp, r.err
+		case <-time.After(5 * time.Second):
+			return nil, wrapNetErr(ctx, ctx.Err())
+		}
+	}
+}

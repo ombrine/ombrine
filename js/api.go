@@ -452,7 +452,7 @@ func (c *Class) InstanceOf(o *Object) bool {
 // NewHostObject creates an instance of c carrying host.
 func (rt *Runtime) NewHostObject(c *Class, host any) *Object {
 	rt.alloc(allocObject)
-	o := &Object{shape: rt.emptyShape, proto: rt.objectProto, class: classHost, host: host}
+	o := &Object{shape: rt.emptyShape, proto: rt.objectProto, class: classHost, x: &objExtra{host: host}}
 	if c != nil {
 		o.proto = c.proto
 	}

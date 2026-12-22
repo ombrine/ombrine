@@ -1,6 +1,6 @@
 // deltablue.js: incremental one-way constraint solver (class inheritance, super calls, polymorphic dispatch). Written for browser-go; public domain / 0BSD
 "use strict";
-const ITER = 50;
+const ITER = 60;
 
 class Strength {
   constructor(value, name) { this.value = value; this.name = name; }
@@ -334,7 +334,7 @@ let checksum = 0;
 for (let i = 0; i < ITER; i++) {
   checksum = (checksum + chainTest(100) + projectionTest(100)) % 1000000007;
 }
-const EXPECTED = "deltablue 11365300 marks=210";
+const EXPECTED = "deltablue 13638360 marks=210";
 const result = `deltablue ${checksum} marks=${planner.currentMark}`;
 if (result !== EXPECTED) throw new Error("deltablue self-check failed: " + result);
 result;

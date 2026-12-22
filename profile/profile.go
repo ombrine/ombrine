@@ -199,6 +199,10 @@ func (p *Profile) ConfigureLoader(l *netload.Loader) {
 	l.Jar = p.jar
 	l.Cache = p.cache
 	l.HSTS = p.hsts
+	if p.dir != "" {
+		// pages may never read the profile through file: URLs
+		l.ProtectedPaths = append(l.ProtectedPaths, p.dir)
+	}
 }
 
 // NewLoader returns a netload.Loader using this profile's state. Several

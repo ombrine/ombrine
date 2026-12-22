@@ -90,6 +90,7 @@ type docState struct {
 	animRect    geom.Rect    // pending repaint region (document coordinates)
 	animFull    bool         // pending full repaint
 	animPending bool
+	mem         docMem // decoded image/font bytes charged (imagebudget.go)
 
 	// layout cache
 	tree       *layout.Tree
@@ -366,6 +367,7 @@ func (ds *docState) destroy() {
 		ds.removeObs()
 	}
 	ds.smilDestroy()
+	ds.releaseMemBudgets()
 	ds.p.safely("window close", ds.win.Close)
 	ds.win = nullWindow{doc: ds.doc}
 	ds.tree = nil

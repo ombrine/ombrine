@@ -9,7 +9,7 @@ import (
 
 // ---------------------------------------------------------------------------
 // Date: time values are float64 milliseconds since the epoch (NaN = invalid),
-// stored in Object.primitive. All calendar math is done arithmetically so
+// stored in the object's primitive slot (objExtra). All calendar math is done arithmetically so
 // that the full ±8.64e15 ms range works; Go's time package is used only to
 // look up time zone offsets.
 
@@ -781,8 +781,8 @@ func (rt *Runtime) now() float64 {
 func (rt *Runtime) thisTime(this Value, method string) (*Object, float64, error) {
 	if this.kind == KindObject {
 		o := this.obj()
-		if o.class == classDate && o.primitive.kind == KindNumber {
-			return o, o.primitive.num, nil
+		if o.class == classDate && o.prim().kind == KindNumber {
+			return o, o.prim().num, nil
 		}
 	}
 	return nil, 0, rt.typeError("this is not a Date object.")
@@ -790,7 +790,7 @@ func (rt *Runtime) thisTime(this Value, method string) (*Object, float64, error)
 
 func (rt *Runtime) newDateObject(proto *Object, tv float64) *Object {
 	rt.alloc(allocObject)
-	return &Object{shape: rt.emptyShape, proto: proto, class: classDate, primitive: Number(tv)}
+	return &Object{shape: rt.emptyShape, proto: proto, class: classDate, x: &objExtra{primitive: Number(tv)}}
 }
 
 // NewDate creates a Date object for the given Go time.
@@ -812,8 +812,8 @@ func (rt *Runtime) initDate() {
 			tv = rt.now()
 		case 1:
 			v := args[0]
-			if v.kind == KindObject && v.obj().class == classDate && v.obj().primitive.kind == KindNumber {
-				tv = v.obj().primitive.num
+			if v.kind == KindObject && v.obj().class == classDate && v.obj().prim().kind == KindNumber {
+				tv = v.obj().prim().num
 			} else {
 				p, err := rt.toPrimitive(v, "default")
 				if err != nil {
@@ -934,7 +934,7 @@ func (rt *Runtime) initDate() {
 			return Undefined, err
 		}
 		tv := timeClip(n)
-		o.primitive = Number(tv)
+		o.ext().primitive = Number(tv)
 		return Number(tv), nil
 	})
 
@@ -993,7 +993,7 @@ func (rt *Runtime) initDate() {
 				nt = rt.utcFromLocal(nt)
 			}
 			nt = timeClip(nt)
-			o.primitive = Number(nt)
+			o.ext().primitive = Number(nt)
 			return Number(nt), nil
 		})
 	}
@@ -1007,7 +1007,7 @@ func (rt *Runtime) initDate() {
 			return Undefined, err
 		}
 		if math.IsNaN(y) {
-			o.primitive = Number(math.NaN())
+			o.ext().primitive = Number(math.NaN())
 			return Number(math.NaN()), nil
 		}
 		yi := toIntegerOrInfinity(y)
@@ -1022,7 +1022,7 @@ func (rt *Runtime) initDate() {
 		f := dateSplitTime(tv)
 		d := makeDay(yi, float64(f.month), float64(f.day))
 		nt := timeClip(rt.utcFromLocal(makeDate(d, timeWithinDay(tv))))
-		o.primitive = Number(nt)
+		o.ext().primitive = Number(nt)
 		return Number(nt), nil
 	})
 

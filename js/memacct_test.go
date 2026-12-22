@@ -106,7 +106,11 @@ func TestMemChurnNotTerminated(t *testing.T) {
 	}
 	rt := New()
 	rt.SetMemoryLimit(256 << 20)
-	rt.SetTimeLimit(120 * time.Second)
+	if reviewRace {
+		rt.SetTimeLimit(600 * time.Second) // hang guard; ~10x slower under -race
+	} else {
+		rt.SetTimeLimit(120 * time.Second)
+	}
 	start := time.Now()
 	v, err := rt.RunScript("churn.js", `var keep = []; for (var i = 0; i < 1e5; i++) keep.push({i: i});
 		var n = 0; for (var i = 0; i < 1e7; i++) { var o = {a: i, b: "x", c: [i]}; n += o.c.length } n`)

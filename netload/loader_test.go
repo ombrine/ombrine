@@ -122,6 +122,7 @@ func TestCookies(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	l := NewLoader()
+	l.AllowPrivateNetwork = true // public-looking initiators, loopback server
 	if _, err := get(t, l, srv.URL+"/set"); err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ type promise struct {
 	result    Value
 	reactions []*promiseReaction
 	handled   bool
+	tag       any // script tag of the rejection (only with a tag handler)
 }
 
 type promiseReaction struct {
@@ -208,6 +209,13 @@ func (rt *Runtime) rejectPromise(o *Object, v Value) {
 	if !p.handled {
 		rt.pendingRejections = append(rt.pendingRejections, o)
 	}
+	if rt.taggedRejection != nil {
+		p.tag = rt.rejectionTag()
+		for _, r := range rs {
+			rt.enqueueRejectReaction(r, v, p.tag)
+		}
+		return
+	}
 	for _, r := range rs {
 		rt.enqueueReaction(r, v, true)
 	}
@@ -243,6 +251,9 @@ func (rt *Runtime) runReaction(r *promiseReaction, v Value, rejected bool) error
 		return nil
 	}
 	if err != nil {
+		if ex, ok := err.(*Exception); ok && h.kind == KindObject && rt.taggedRejection != nil {
+			return rt.capRejectFrom(r.cap, ex.Value, fnCode(h.obj()))
+		}
 		return rt.capRejectErr(r.cap, err)
 	}
 	return rt.capResolve(r.cap, res)
@@ -268,9 +279,65 @@ func (rt *Runtime) performThen(o *Object, onFul, onRej Value, cap *promiseCap, g
 		if !p.handled {
 			rt.removePendingRejection(o)
 		}
-		rt.enqueueReaction(r, p.result, true)
+		if rt.taggedRejection != nil {
+			rt.enqueueRejectReaction(r, p.result, p.tag)
+		} else {
+			rt.enqueueReaction(r, p.result, true)
+		}
 	}
 	p.handled = true
+}
+
+// activeScriptTag returns the tag of the innermost running script code.
+func (rt *Runtime) activeScriptTag() any {
+	if n := len(rt.vm.frames); n > 0 {
+		if c := rt.vm.frames[n-1].code; c != nil && c.unit != nil {
+			return c.unit.tag
+		}
+	}
+	return nil
+}
+
+// rejectionTag is the tag a rejection happening now is attributed to.
+func (rt *Runtime) rejectionTag() any {
+	if rt.rejectAttr != nil {
+		return *rt.rejectAttr
+	}
+	return rt.activeScriptTag()
+}
+
+// rejectAs runs f with rejections attributed to tag.
+func (rt *Runtime) rejectAs(tag any, f func()) {
+	prev := rt.rejectAttr
+	rt.rejectAttr = &tag
+	f()
+	rt.rejectAttr = prev
+}
+
+// capRejectFrom rejects c on behalf of code (an async function body, a
+// reaction handler that threw).
+func (rt *Runtime) capRejectFrom(c *promiseCap, v Value, code *FuncCode) error {
+	if rt.taggedRejection == nil {
+		return rt.capReject(c, v)
+	}
+	var tag any
+	if code != nil && code.unit != nil {
+		tag = code.unit.tag
+	}
+	var err error
+	rt.rejectAs(tag, func() { err = rt.capReject(c, v) })
+	return err
+}
+
+// enqueueRejectReaction queues a rejection reaction that remembers the
+// source rejection's tag: a pass-through (no handler) rejects the derived
+// promise on behalf of the same script.
+func (rt *Runtime) enqueueRejectReaction(r *promiseReaction, v Value, tag any) {
+	rt.enqueue(func() error {
+		var err error
+		rt.rejectAs(tag, func() { err = rt.runReaction(r, v, true) })
+		return err
+	})
 }
 
 func (rt *Runtime) removePendingRejection(o *Object) {
@@ -285,6 +352,17 @@ func (rt *Runtime) removePendingRejection(o *Object) {
 func (rt *Runtime) reportUnhandled() {
 	list := rt.pendingRejections
 	rt.pendingRejections = nil
+	if rt.taggedRejection != nil {
+		for _, o := range list {
+			if p := promiseOf(o); p != nil && !p.handled {
+				func() {
+					defer func() { recover() }()
+					rt.taggedRejection(o, p.result, p.tag)
+				}()
+			}
+		}
+		return
+	}
 	if rt.unhandledRejection == nil {
 		return
 	}

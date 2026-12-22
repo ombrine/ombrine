@@ -131,6 +131,8 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 		p.frame = image.NewRGBA(image.Rect(0, 0, w, h))
 	}
 	ds.syncAnimBuffers()
+	// bitmaps discarded by the image budget, in the bands about to be shown
+	ds.prepareImages(geom.RectXYWH(ds.scrollX, ds.scrollY-bandCSS, float64(w)/dpr, float64(h)/dpr+2*bandCSS))
 	ds.framesPainted = map[*dom.Node]bool{}
 	first, last := syDev/tileBandDev, (syDev+h-1)/tileBandDev
 	tc.clock++

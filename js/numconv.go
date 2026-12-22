@@ -322,13 +322,20 @@ func toInt32(f float64) int32 {
 	if f >= -2147483648 && f <= 2147483647 {
 		return int32(f)
 	}
-	return int32(toUint32(f))
+	return int32(toUint32Slow(f))
 }
 
 // toUint32 implements ToUint32 on a float.
 func toUint32(f float64) uint32 {
 	if f >= 0 && f <= 4294967295 {
 		return uint32(f)
+	}
+	return toUint32Slow(f)
+}
+
+func toUint32Slow(f float64) uint32 {
+	if f >= -2147483648 && f < 0 {
+		return uint32(int32(f))
 	}
 	if f != f || math.IsInf(f, 0) {
 		return 0

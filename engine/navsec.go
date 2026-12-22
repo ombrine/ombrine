@@ -147,7 +147,7 @@ func (ds *docState) navigateNamed(target string, req navRequest) {
 	t, newTab := ds.chooseTarget(target)
 	isJS := strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.url)), "javascript:")
 	if newTab {
-		if (ds.p.cfg.OnOpenTab != nil || ds.p.cfg.OnOpenSandboxedTab != nil) && req.method == "" && !isJS {
+		if ds.p.canOpenTabs() && req.method == "" && !isJS {
 			ds.openTab(req.url) // sandbox popup rules and popup blocking
 			return
 		}

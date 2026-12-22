@@ -1,11 +1,13 @@
 package js
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"browser/js/syntax"
 )
@@ -115,4 +117,57 @@ func BenchmarkParseBundles(b *testing.B) {
 		b.Skip("JSBENCH_BUNDLES not set")
 	}
 	benchParse(b, corpusFiles(b, dir))
+}
+
+// TestParsePhases prints the parse / analyze / code generation split for
+// every bundle in $JSBENCH_BUNDLES (best of 5; skipped without it).
+func TestParsePhases(t *testing.T) {
+	dir := os.Getenv("JSBENCH_BUNDLES")
+	if dir == "" {
+		t.Skip("JSBENCH_BUNDLES not set")
+	}
+	for _, f := range corpusFiles(t, dir) {
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		best := [3]time.Duration{1 << 62, 1 << 62, 1 << 62}
+		for i := 0; i < 5; i++ {
+			t0 := time.Now()
+			prog, err := syntax.ParseScript(syntax.NewSource(f, string(src)), syntax.ParseOptions{})
+			module := false
+			if err != nil {
+				module = true
+				if prog, err = syntax.ParseModule(syntax.NewSource(f, string(src))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t1 := time.Now()
+			if module {
+				_, err = analyzeModule(prog, &syntax.Function{Span: prog.Span, Body: prog.Body, Strict: true, Async: prog.Module.HasTLA, SimpleParams: true, Source: prog.Source})
+			} else {
+				_, err = analyzeProgram(prog, nil)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t2 := time.Now()
+			if module {
+				_, err = compileModule(prog)
+			} else {
+				_, err = compileProgram(prog, nil)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			t3 := time.Now()
+			// compile* analyzes again: subtract the analysis time
+			d := [3]time.Duration{t1.Sub(t0), t2.Sub(t1), t3.Sub(t2) - t2.Sub(t1)}
+			for j := range d {
+				best[j] = min(best[j], d[j])
+			}
+		}
+		fmt.Printf("%-20s %7dKB  parse %6.1fms  analyze %6.1fms  codegen %6.1fms\n", filepath.Base(f), len(src)/1024,
+			best[0].Seconds()*1e3, best[1].Seconds()*1e3, best[2].Seconds()*1e3)
+	}
 }

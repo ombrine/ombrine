@@ -429,6 +429,15 @@ func (ds *docState) execFetched(ps *pendingScript) {
 		ds.fireSimple(ps.el, "error")
 		return
 	}
+	if !ps.module {
+		// classic scripts (mimecheck.go): image/audio/video/text/csv
+		// never run; with nosniff only JavaScript MIME types run
+		if blocked, mime := scriptMIMEBlocked(resp); blocked {
+			ds.p.console("error", "Refused to execute script from '"+redactURL(resp.URL)+"' because its MIME type ('"+mime+"') is not executable, and strict MIME type checking is enabled.")
+			ds.fireSimple(ps.el, "error")
+			return
+		}
+	}
 	src, derr := netload.DecodeText(resp.Body, resp.Charset)
 	if derr != nil {
 		src = netload.DecodeUTF8(resp.Body)

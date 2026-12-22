@@ -1,0 +1,480 @@
+package netload
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+// Network-level request blocking: the Fetch "bad port" list, local
+// network protection (Chrome's Private/Local Network Access model) and
+// cloud metadata endpoints.
+//
+// The local-network decision is made on the IP address actually being
+// connected to, inside the dialer (net.Dialer.ControlContext), so a DNS
+// answer that changes between checks (DNS rebinding) cannot get past it.
+// Requests are dialed through one of four transports by "network class"
+// (see netClass); the transports have separate connection pools, so a
+// connection dialed for a less restricted class (for example a typed
+// navigation to a router) is never reused by a more restricted one (a
+// public page's fetch to the same host).
+
+// AddressSpace is the IP address space of a host or document.
+type AddressSpace int
+
+const (
+	AddressUnknown  AddressSpace = iota
+	AddressPublic                // everything else
+	AddressPrivate               // RFC 1918, link-local, CGNAT 100.64/10, ULA fc00::/7
+	AddressLoopback              // 127/8, ::1, 0.0.0.0/8, ::, localhost names, file:
+)
+
+func (s AddressSpace) String() string {
+	switch s {
+	case AddressPublic:
+		return "public"
+	case AddressPrivate:
+		return "private"
+	case AddressLoopback:
+		return "loopback"
+	}
+	return "unknown"
+}
+
+// Errors returned for blocked requests (wrapped; test with errors.Is).
+var (
+	ErrBadPort            = errors.New("netload: port is restricted (Fetch bad port)")
+	ErrLocalNetworkAccess = errors.New("netload: request to a more private address space blocked (local network access)")
+	ErrCloudMetadata      = errors.New("netload: request to a cloud metadata endpoint blocked")
+)
+
+var (
+	prefLoopback = []netip.Prefix{
+		netip.MustParsePrefix("127.0.0.0/8"),
+		netip.MustParsePrefix("0.0.0.0/8"), // 0.0.0.0 reaches the local host
+		netip.MustParsePrefix("::1/128"),
+		netip.MustParsePrefix("::/128"),
+	}
+	prefPrivate = []netip.Prefix{
+		netip.MustParsePrefix("10.0.0.0/8"),
+		netip.MustParsePrefix("172.16.0.0/12"),
+		netip.MustParsePrefix("192.168.0.0/16"),
+		netip.MustParsePrefix("169.254.0.0/16"), // link-local
+		netip.MustParsePrefix("100.64.0.0/10"),  // carrier-grade NAT
+		netip.MustParsePrefix("fc00::/7"),       // unique local
+		netip.MustParsePrefix("fe80::/10"),      // link-local
+		netip.MustParsePrefix("fec0::/10"),      // deprecated site-local
+	}
+	nat64 = netip.MustParsePrefix("64:ff9b::/96")
+	// Cloud instance metadata services: AWS/GCP/Azure/OpenStack
+	// (169.254.169.254, AWS IPv6 fd00:ec2::254), AWS ECS task metadata,
+	// Alibaba Cloud and the Azure WireServer.
+	metadataAddrs = []netip.Addr{
+		netip.MustParseAddr("169.254.169.254"),
+		netip.MustParseAddr("fd00:ec2::254"),
+		netip.MustParseAddr("169.254.170.2"),
+		netip.MustParseAddr("100.100.100.200"),
+		netip.MustParseAddr("168.63.129.16"),
+	}
+)
+
+func unmapAddr(ip netip.Addr) netip.Addr {
+	ip = ip.Unmap().WithZone("")
+	if ip.Is6() && nat64.Contains(ip) {
+		b := ip.As16()
+		ip = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
+	}
+	return ip
+}
+
+// ClassifyIP returns the address space of ip. IPv4-mapped and NAT64
+// (64:ff9b::/96) addresses are classified by their IPv4 address.
+func ClassifyIP(ip netip.Addr) AddressSpace {
+	if !ip.IsValid() {
+		return AddressUnknown
+	}
+	ip = unmapAddr(ip)
+	for _, p := range prefLoopback {
+		if p.Contains(ip) {
+			return AddressLoopback
+		}
+	}
+	for _, p := range prefPrivate {
+		if p.Contains(ip) {
+			return AddressPrivate
+		}
+	}
+	return AddressPublic
+}
+
+// IsCloudMetadataIP reports whether ip is a cloud metadata endpoint.
+func IsCloudMetadataIP(ip netip.Addr) bool {
+	ip = unmapAddr(ip)
+	for _, m := range metadataAddrs {
+		if ip == m {
+			return true
+		}
+	}
+	return false
+}
+
+// badPorts is the Fetch Standard's "bad port" list.
+var badPorts = map[int]bool{
+	0: true, 1: true, 7: true, 9: true, 11: true, 13: true, 15: true, 17: true, 19: true, 20: true,
+	21: true, 22: true, 23: true, 25: true, 37: true, 42: true, 43: true, 53: true, 69: true, 77: true,
+	79: true, 87: true, 95: true, 101: true, 102: true, 103: true, 104: true, 109: true, 110: true,
+	111: true, 113: true, 115: true, 117: true, 119: true, 123: true, 135: true, 137: true, 139: true,
+	143: true, 161: true, 179: true, 389: true, 427: true, 465: true, 512: true, 513: true, 514: true,
+	515: true, 526: true, 530: true, 531: true, 532: true, 540: true, 548: true, 554: true, 556: true,
+	563: true, 587: true, 601: true, 636: true, 989: true, 990: true, 993: true, 995: true, 1719: true,
+	1720: true, 1723: true, 2049: true, 3659: true, 4045: true, 4190: true, 5060: true, 5061: true,
+	6000: true, 6566: true, 6665: true, 6666: true, 6667: true, 6668: true, 6669: true, 6679: true,
+	6697: true, 10080: true,
+}
+
+// IsBadPort reports whether port is on the Fetch "bad port" list.
+func IsBadPort(port int) bool { return badPorts[port] }
+
+// checkPort applies the bad-port rule to an http(s)/ws(s) URL. An
+// unparsable port is refused as well (the dialer would reinterpret it).
+func checkPort(u *url.URL) error {
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "ws", "wss":
+	default:
+		return nil
+	}
+	p := u.Port()
+	if p == "" {
+		return nil // the scheme's default port
+	}
+	n, err := strconv.Atoi(p)
+	if err != nil || n < 0 || n > 65535 {
+		return fmt.Errorf("%w: %q", ErrBadPort, p)
+	}
+	if IsBadPort(n) {
+		return fmt.Errorf("%w: %d", ErrBadPort, n)
+	}
+	return nil
+}
+
+// netClass selects the transport (and so the address rules and the
+// connection pool) for a request.
+type netClass int
+
+const (
+	classBrowser netClass = iota // browser-initiated: no address rule
+	classPage                    // page-initiated: no cloud metadata
+	classPrivate                 // + no loopback (private initiator)
+	classPublic                  // + no private (public initiator)
+	numClasses
+)
+
+// addrAllowed applies class c's address rules to a connect target.
+func (c netClass) addrAllowed(ip netip.Addr) error {
+	if c == classBrowser {
+		return nil
+	}
+	if IsCloudMetadataIP(ip) {
+		return fmt.Errorf("%w: %s", ErrCloudMetadata, ip)
+	}
+	sp := ClassifyIP(ip)
+	switch {
+	case c == classPublic && (sp == AddressPrivate || sp == AddressLoopback),
+		c == classPrivate && sp == AddressLoopback:
+		ini := AddressPublic
+		if c == classPrivate {
+			ini = AddressPrivate
+		}
+		return fmt.Errorf("%w: %s initiator to %s address %s", ErrLocalNetworkAccess, ini, sp, ip)
+	}
+	return nil
+}
+
+// hostAllowed applies class c's rules to a URL host without resolving it
+// (IP literals and localhost names); used when a proxy resolves the name.
+func (c netClass) hostAllowed(host string) error {
+	h := strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+	if ip, err := netip.ParseAddr(h); err == nil {
+		return c.addrAllowed(ip)
+	}
+	if isLocalhostName(h) {
+		return c.addrAllowed(netip.MustParseAddr("127.0.0.1"))
+	}
+	return nil
+}
+
+func isLocalhostName(h string) bool {
+	return h == "localhost" || strings.HasSuffix(h, ".localhost")
+}
+
+// hostSpaces remembers the address space each host name was last
+// connected at, so that the documents of that host get an address space
+// as initiators. A host seen at a public address stays public ("sticky"),
+// so a DNS answer rebound to a private address later never makes an
+// already-loaded public document private. Bounded: the oldest names are
+// forgotten first (a forgotten name is public).
+type hostSpaces struct {
+	mu    sync.Mutex
+	m     map[string]AddressSpace
+	order []string // insertion ring for eviction
+	next  int
+}
+
+const maxHostSpaces = 1 << 14
+
+func (h *hostSpaces) get(host string) (AddressSpace, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s, ok := h.m[host]
+	return s, ok
+}
+
+func (h *hostSpaces) record(host string, s AddressSpace) {
+	if host == "" || s == AddressUnknown {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.m == nil {
+		h.m = make(map[string]AddressSpace)
+	}
+	if old, ok := h.m[host]; ok {
+		if old != AddressPublic {
+			h.m[host] = s
+		}
+		return
+	}
+	if len(h.order) < maxHostSpaces {
+		h.order = append(h.order, host)
+	} else {
+		delete(h.m, h.order[h.next])
+		h.order[h.next] = host
+		h.next = (h.next + 1) % maxHostSpaces
+	}
+	h.m[host] = s
+}
+
+func normHost(host string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+}
+
+// HostAddressSpace returns the address space of a URL host as an
+// initiator: IP literals by address, localhost names as loopback, other
+// names as last connected through this loader (public when unknown).
+func (l *Loader) HostAddressSpace(host string) AddressSpace {
+	h := normHost(host)
+	if ip, err := netip.ParseAddr(h); err == nil {
+		return ClassifyIP(ip)
+	}
+	if isLocalhostName(h) {
+		return AddressLoopback
+	}
+	if s, ok := l.spaces.get(h); ok {
+		return s
+	}
+	return AddressPublic
+}
+
+// hostSpaceKnown reports whether HostAddressSpace has real information
+// about host (a literal, a localhost name or a recorded connection).
+func (l *Loader) hostSpaceKnown(host string) bool {
+	h := normHost(host)
+	if _, err := netip.ParseAddr(h); err == nil || isLocalhostName(h) {
+		return true
+	}
+	_, ok := l.spaces.get(h)
+	return ok
+}
+
+// initiatorSpace returns the address space of the document that started
+// req: Request.InitiatorAddressSpace if set; else that of the initiator
+// URL's host; file: documents are loopback; about:, data: and other
+// documents without a host use the top-level document's; public when
+// nothing is known.
+func (l *Loader) initiatorSpace(req *Request) AddressSpace {
+	if req.InitiatorAddressSpace != AddressUnknown {
+		return req.InitiatorAddressSpace
+	}
+	for _, u := range []*url.URL{siteURL(req.Initiator), siteURL(req.TopLevel)} {
+		if u == nil {
+			continue
+		}
+		switch strings.ToLower(u.Scheme) {
+		case "http", "https", "ws", "wss":
+			return l.HostAddressSpace(u.Hostname())
+		case "file":
+			return AddressLoopback
+		}
+	}
+	return AddressPublic
+}
+
+// netClassFor decides the network class of a request to target.
+func (l *Loader) netClassFor(req *Request, target *url.URL, method string) netClass {
+	if req.Initiator == nil {
+		return classBrowser // typed URL, bookmark, reload, history
+	}
+	if l.AllowPrivateNetwork {
+		return classPage
+	}
+	if req.Dest == DestDocument && (method == "GET" || method == "HEAD") {
+		// Top-level navigations replace the page in view (as in Chrome,
+		// they are not subject to local network access); form POSTs are.
+		return classPage
+	}
+	switch l.initiatorSpace(req) {
+	case AddressLoopback:
+		return classPage
+	case AddressPrivate:
+		if SameOrigin(req.Initiator, target) {
+			return classPage
+		}
+		return classPrivate
+	}
+	return classPublic
+}
+
+// dialInfo travels in the request context to the dialer and proxy
+// function of the transport.
+type dialInfo struct {
+	proxied atomic.Bool
+}
+
+type dialInfoKey struct{}
+
+func withDialInfo(ctx context.Context) (context.Context, *dialInfo) {
+	di := &dialInfo{}
+	return context.WithValue(ctx, dialInfoKey{}, di), di
+}
+
+func dialInfoFrom(ctx context.Context) *dialInfo {
+	di, _ := ctx.Value(dialInfoKey{}).(*dialInfo)
+	return di
+}
+
+// guardDialer dials with class c's address rules, checking every
+// address the connection is actually attempted to.
+type guardDialer struct {
+	class  netClass
+	d      net.Dialer
+	spaces *hostSpaces
+	// lookup replaces the system resolver if set (Loader.LookupIP).
+	lookup func(ctx context.Context, host string) ([]netip.Addr, error)
+}
+
+func newGuardDialer(c netClass, spaces *hostSpaces, lookup func(context.Context, string) ([]netip.Addr, error)) *guardDialer {
+	g := &guardDialer{class: c, spaces: spaces, lookup: lookup}
+	g.d = net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
+	g.d.ControlContext = func(ctx context.Context, network, address string, _ syscall.RawConn) error {
+		if di := dialInfoFrom(ctx); di != nil && di.proxied.Load() {
+			return nil // connecting to the proxy, not to the target
+		}
+		ap, err := netip.ParseAddrPort(address)
+		if err != nil {
+			return fmt.Errorf("netload: unexpected dial address %q", address)
+		}
+		if IsBadPort(int(ap.Port())) {
+			return fmt.Errorf("%w: %d", ErrBadPort, ap.Port())
+		}
+		return g.class.addrAllowed(ap.Addr())
+	}
+	return g
+}
+
+// DialContext dials addr and records the address space the host name
+// was reached at.
+func (g *guardDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	c, err := g.dial(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	if di := dialInfoFrom(ctx); di != nil && di.proxied.Load() {
+		return c, nil
+	}
+	if host, _, err := net.SplitHostPort(addr); err == nil && g.spaces != nil {
+		h := normHost(host)
+		if _, err := netip.ParseAddr(h); err != nil && !isLocalhostName(h) {
+			if ta, ok := c.RemoteAddr().(*net.TCPAddr); ok {
+				if ip, ok := netip.AddrFromSlice(ta.IP); ok {
+					g.spaces.record(h, ClassifyIP(ip))
+				}
+			}
+		}
+	}
+	return c, nil
+}
+
+func (g *guardDialer) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	if g.lookup == nil {
+		return g.d.DialContext(ctx, network, addr)
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return g.d.DialContext(ctx, network, addr)
+	}
+	ips, err := g.lookup(ctx, host)
+	if err != nil {
+		return nil, &net.OpError{Op: "dial", Net: network, Err: err}
+	}
+	if len(ips) == 0 {
+		return nil, &net.OpError{Op: "dial", Net: network, Err: errors.New("no addresses for " + host)}
+	}
+	if len(ips) > 16 {
+		ips = ips[:16]
+	}
+	var firstErr error
+	for _, ip := range ips {
+		c, err := g.d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return c, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return nil, firstErr
+}
+
+// proxyFunc wraps http.ProxyFromEnvironment: requests that go through a
+// proxy are marked (the dialer then connects to the proxy without the
+// target checks) and their target host is checked as far as possible
+// without resolving it.
+func (g *guardDialer) proxyFunc(base func(*http.Request) (*url.URL, error)) func(*http.Request) (*url.URL, error) {
+	return func(r *http.Request) (*url.URL, error) {
+		pu, err := base(r)
+		if err != nil || pu == nil {
+			return pu, err
+		}
+		if err := g.class.hostAllowed(r.URL.Hostname()); err != nil {
+			return nil, err
+		}
+		if di := dialInfoFrom(r.Context()); di != nil {
+			di.proxied.Store(true)
+		}
+		return pu, nil
+	}
+}
+
+// newClassTransport returns the hardened transport for class c.
+func newClassTransport(g *guardDialer) *http.Transport {
+	t := NewTransport()
+	t.DialContext = g.DialContext
+	t.Proxy = g.proxyFunc(http.ProxyFromEnvironment)
+	return t
+}

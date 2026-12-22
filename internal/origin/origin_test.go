@@ -58,8 +58,18 @@ func TestOpaqueOrigins(t *testing.T) {
 			t.Errorf("%s has a tuple origin", s)
 		}
 	}
+	// file: documents get a fresh opaque origin each (as in Chrome): two
+	// file: URLs, even the same file, are never same-origin.
 	f1, f2 := FromURL(mustParse(t, "file:///a.html")), FromURL(mustParse(t, "file:///b/c.html"))
-	if !f1.SameOrigin(f2) || f1.IsOpaque() || f1.Serialize() != "null" || f1.SameOrigin(o1) {
+	f3 := FromURL(mustParse(t, "file:///a.html"))
+	if f1.SameOrigin(f2) || f1.SameOrigin(f3) || !f1.IsOpaque() || !f1.IsFile() || f1.Serialize() != "null" ||
+		f1.SameOrigin(o1) || !f1.SameOrigin(f1) || f1.Key() == f3.Key() {
 		t.Errorf("file: origin")
+	}
+	if SameOriginURL(f1, mustParse(t, "file:///a.html")) || HasTupleOrigin("file") || o1.IsFile() {
+		t.Errorf("file: URL same-origin with a file: document")
+	}
+	if b := FromURL(mustParse(t, "blob:file:///uuid")); !b.IsOpaque() {
+		t.Errorf("blob:file: has a tuple origin")
 	}
 }

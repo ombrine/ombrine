@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"context"
+	"errors"
 	"math"
 	"strconv"
 	"strings"
@@ -841,10 +842,10 @@ type basicFace struct {
 	inSet  bool
 }
 
-func (f *basicFace) Rule() *css.FontFaceRule  { return f.rule }
-func (f *basicFace) Status() FontFaceStatus   { return f.status }
-func (f *basicFace) CSSConnected() bool       { return false }
-func (f *basicFace) ErrorName() string        { return f.err }
+func (f *basicFace) Rule() *css.FontFaceRule            { return f.rule }
+func (f *basicFace) Status() FontFaceStatus             { return f.status }
+func (f *basicFace) CSSConnected() bool                 { return false }
+func (f *basicFace) ErrorName() string                  { return f.err }
 func (b *basicFontHost) CSSFontFaces() []FontFaceHandle { return nil }
 
 func (b *basicFontHost) SetFontFaceObserver(fn func(FontFaceHandle)) { b.obs = fn }
@@ -920,11 +921,7 @@ func (b *basicFontHost) tryFrom(f *basicFace, i int) {
 		req := secfetch.Request{URL: u, Dest: netload.DestFont, Mode: secfetch.CORS, Origin: w.effOrigin(),
 			Initiator: w.host.BaseURL()}
 		ld := w.host.Loader()
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-			defer cancel()
-			r, err := secfetch.Fetch(ctx, ld, req)
-			ok := err == nil && r != nil && r.Response != nil && r.Response.OK() && validFontData(r.Response.Body)
+		finish := func(ok bool) {
 			w.host.PostTask("networking", func() {
 				if w.closed {
 					return
@@ -936,7 +933,28 @@ func (b *basicFontHost) tryFrom(f *basicFace, i int) {
 				}
 				b.tryFrom(f, next)
 			})
-		}()
+		}
+		// through the page's request scheduler (netbudget.go); the font
+		// bytes stay charged while the face holds them
+		w.schedule(netHostKey(u), 0, func(t *netTicket) {
+			ctx, cancel := context.WithTimeout(w.ctx, 30*time.Second)
+			defer cancel()
+			rq := req
+			rq.MaxBodySize = t.reserve
+			r, err := secfetch.Fetch(ctx, ld, rq)
+			if errors.Is(err, netload.ErrTooLarge) && t.retry() {
+				return // again once a full-size reservation is free
+			}
+			ok := err == nil && r != nil && r.Response != nil && r.Response.OK() && validFontData(r.Response.Body)
+			var body []byte
+			if ok {
+				body = r.Response.Body
+			}
+			if t.finish(body) != nil {
+				ok = false
+			}
+			finish(ok)
+		}, func(error) { finish(false) })
 		return
 	}
 	f.status, f.err = FontFaceError, "NetworkError"

@@ -442,6 +442,27 @@ read from `anim.Timeline.CSSAnimations`. Bounds: 1000 keyframes per
 effect, 512 properties per keyframe, 20000 tracked animations, 10000
 queued events.
 
+## Navigator identity and cross-origin isolation
+
+- `navigator.userAgent` defaults to `netload.DefaultUserAgent`, Chromium's
+  frozen UA format plus a `browser-go/0.1` token (netload/clienthints.go,
+  which also sends the matching `Sec-CH-UA*` and `Sec-Fetch-*` headers;
+  fetch/XHR pass the real request mode as `Sec-Fetch-Mode`). With a
+  Chromium-format UA, `navigator.vendor` is `"Google Inc."` and the
+  Gecko-only `navigator.oscpu` is absent; a custom UA (`Options.UserAgent`)
+  keeps the generic shape.
+- `navigator.userAgentData` (uadata.go, `NavigatorUAData`): secure
+  contexts and Chromium-format UAs only; `brands` (frozen, same object on
+  every get) and `platform` mirror `netload.UABrands`/`UAPlatform`;
+  `getHighEntropyValues` answers architecture, bitness, formFactors,
+  fullVersionList, model, platformVersion (empty), uaFullVersion and
+  wow64; `toJSON`.
+- `crypto.randomUUID` is `[SecureContext]` like `crypto.subtle`.
+- isolation.go: documents are never cross-origin isolated (no COOP/COEP),
+  so the `SharedArrayBuffer` global is removed, as in a non-isolated
+  Chromium page (`crossOriginIsolated` is false). js has no `Atomics`
+  (requested in js/TODO.md).
+
 ## Shadow DOM and custom elements
 
 - `shadow.go`: ShadowRoot (mode, host, delegatesFocus, slotAssignment,

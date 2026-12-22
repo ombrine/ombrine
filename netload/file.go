@@ -59,6 +59,14 @@ func (l *Loader) fetchFile(req *Request, limit int64) (*Response, error) {
 	if !uncAllowed(p, req.Initiator, runtime.GOOS) {
 		return nil, ErrFileNotAllowed
 	}
+	// Page-initiated loads never reach protected paths (filepolicy.go).
+	guarded := req.Initiator != nil
+	var real string
+	if guarded {
+		if real, err = l.checkProtectedPath(p, l.protectedRoots()); err != nil {
+			return nil, err
+		}
+	}
 	// O_NONBLOCK: opening a FIFO without a writer (or some devices) would
 	// otherwise block forever; non-regular files are rejected below.
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
@@ -69,6 +77,11 @@ func (l *Loader) fetchFile(req *Request, limit int64) (*Response, error) {
 	st, err := f.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("netload: %w", err)
+	}
+	if guarded {
+		if err := checkOpenedFile(st, real); err != nil {
+			return nil, err
+		}
 	}
 	resp := &Response{URL: StripFragment(req.URL), Status: 200, StatusText: "OK", Header: make(map[string][]string)}
 	resp.URL.Fragment, resp.URL.RawFragment = req.URL.Fragment, req.URL.RawFragment

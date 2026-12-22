@@ -20,7 +20,7 @@ func (rt *Runtime) thisStringValue(this Value, method string) (*jsString, error)
 		return this.str(), nil
 	}
 	if this.kind == KindObject && this.obj().class == classString {
-		return this.obj().primitive.str(), nil
+		return this.obj().prim().str(), nil
 	}
 	return nil, rt.typeError("String.prototype.%s requires that 'this' be a String", method)
 }

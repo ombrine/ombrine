@@ -40,6 +40,7 @@ type sandboxFlags struct {
 	// only with transient user activation); popups: allow-popups;
 	// popupsEscape: allow-popups-to-escape-sandbox
 	topUser, popups, popupsEscape bool
+	modals                        bool // allow-modals (alert/confirm/prompt)
 }
 
 func parseSandbox(el *dom.Node) sandboxFlags {
@@ -73,6 +74,8 @@ func parseSandboxTokens(v string) sandboxFlags {
 			f.popups = true
 		case "allow-popups-to-escape-sandbox":
 			f.popupsEscape = true
+		case "allow-modals":
+			f.modals = true
 		}
 	}
 	return f
@@ -86,7 +89,7 @@ func (f sandboxFlags) tokens() string {
 		tok string
 	}{{f.scripts, "allow-scripts"}, {f.sameOrigin, "allow-same-origin"}, {f.forms, "allow-forms"},
 		{f.top, "allow-top-navigation"}, {f.topUser, "allow-top-navigation-by-user-activation"},
-		{f.popups, "allow-popups"}, {f.popupsEscape, "allow-popups-to-escape-sandbox"}} {
+		{f.popups, "allow-popups"}, {f.popupsEscape, "allow-popups-to-escape-sandbox"}, {f.modals, "allow-modals"}} {
 		if x.on {
 			t = append(t, x.tok)
 		}
@@ -111,6 +114,7 @@ func inheritSandbox(parent, own sandboxFlags) sandboxFlags {
 		topUser:      !top && (parent.top || parent.topUser) && (own.top || own.topUser),
 		popups:       parent.popups && own.popups,
 		popupsEscape: parent.popupsEscape && own.popupsEscape,
+		modals:       parent.modals && own.modals,
 	}
 }
 
@@ -537,6 +541,7 @@ func (ds *docState) paintInFrame(c *gfx.Canvas, content geom.Rect) bool {
 		return true
 	}
 	ds.syncAnimBuffers()
+	ds.prepareImages(geom.RectXYWH(ds.scrollX, ds.scrollY, content.W(), content.H()))
 	ds.framesPainted = map[*dom.Node]bool{}
 	c.Save()
 	c.ClipRect(content)

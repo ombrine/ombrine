@@ -1,0 +1,2 @@
+go test fuzz v1
+string("grid:\"h\"[)E\x11\xbc\xa5\xa1 W")

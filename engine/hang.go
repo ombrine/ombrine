@@ -21,6 +21,9 @@ const (
 // Busy reports how long the event loop has been running its current task
 // (0 when it is idle). Goroutine-safe.
 func (p *Page) Busy() time.Duration {
+	if p.sec.inDialog.Load() {
+		return 0 // waiting for the user to answer a dialog, not hung
+	}
 	s := p.busySince.Load()
 	if s == 0 {
 		return 0
@@ -33,6 +36,7 @@ func (p *Page) Busy() time.Duration {
 // uncatchable termination at the next VM check. Goroutine-safe; it does
 // nothing while the loop is idle.
 func (p *Page) StopScript() {
+	p.sec.stops.Add(1)
 	if p.Busy() == 0 {
 		return
 	}

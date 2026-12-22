@@ -38,6 +38,9 @@ func (st *streamsRT) bytesStream(data []byte) *readableStream {
 				return st.rejected(st.thrown(err))
 			}
 		}
+		if pos >= len(data) {
+			data, pos = nil, 0 // all enqueued: drop the reference
+		}
 		if pos >= len(data) && !c.closeRequested && s.state == rsReadable {
 			if err := c.close(); err != nil {
 				return st.rejected(st.thrown(err))
@@ -144,7 +147,9 @@ func (w *Window) consumeStreamBody(b *body, h *headers, kind string) js.Value {
 	if !b.streamOnly {
 		st.lockConsumed(s)
 		b.used = true
-		v, err := w.bodyValue(b.data, h, kind)
+		data := b.data
+		b.data = nil
+		v, err := w.bodyValue(data, h, kind)
 		if err != nil {
 			return w.RejectedPromise(err)
 		}

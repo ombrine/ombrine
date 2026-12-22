@@ -61,7 +61,7 @@ type compiler struct {
 	ctl        *control
 	nextReg    int
 	maxReg     int
-	constIdx   map[any]int
+	constIdx   map[any]int // nil until there are many constants (see constant)
 	nameIdx    map[PropertyKey]int
 	lastPos    int
 	complReg   int
@@ -252,22 +252,31 @@ func (c *compiler) allocRegs(n int) int {
 func (c *compiler) freeRegs(to int) { c.nextReg = to }
 
 func (c *compiler) constant(v Value) int32 {
-	var key any
-	switch v.kind {
-	case KindNumber:
-		if v.num == 0 && math.Signbit(v.num) {
-			key = "-0"
-		} else if v.num != v.num {
-			key = "NaN"
-		} else {
-			key = v.num
-		}
-	case KindString:
-		key = "s:" + v.str().flat()
-	default:
+	if v.kind != KindNumber && v.kind != KindString {
 		c.fc.consts = append(c.fc.consts, v)
 		return int32(len(c.fc.consts) - 1)
 	}
+	if c.constIdx == nil {
+		// few constants: linear search (no map per function)
+		for i, k := range c.fc.consts {
+			if constEq(k, v) {
+				return int32(i)
+			}
+		}
+		if len(c.fc.consts) < 16 {
+			c.fc.consts = append(c.fc.consts, v)
+			return int32(len(c.fc.consts) - 1)
+		}
+		c.constIdx = make(map[any]int, 32)
+		for i, k := range c.fc.consts {
+			if key := constKey(k); key != nil {
+				if _, dup := c.constIdx[key]; !dup {
+					c.constIdx[key] = i
+				}
+			}
+		}
+	}
+	key := constKey(v)
 	if i, ok := c.constIdx[key]; ok {
 		return int32(i)
 	}
@@ -277,8 +286,58 @@ func (c *compiler) constant(v Value) int32 {
 	return int32(i)
 }
 
+// constKey is the deduplication key of a number or string constant (nil
+// for other values).
+func constKey(v Value) any {
+	switch v.kind {
+	case KindNumber:
+		if v.num == 0 && math.Signbit(v.num) {
+			return "-0"
+		} else if v.num != v.num {
+			return "NaN"
+		}
+		return v.num
+	case KindString:
+		return "s:" + v.str().flat()
+	}
+	return nil
+}
+
+// constEq reports whether two constants are interchangeable (SameValue for
+// numbers, equal contents for strings).
+func constEq(a, b Value) bool {
+	if a.kind != b.kind {
+		return false
+	}
+	switch a.kind {
+	case KindNumber:
+		if a.num != a.num {
+			return b.num != b.num
+		}
+		return a.num == b.num && math.Signbit(a.num) == math.Signbit(b.num)
+	case KindString:
+		return a.str().flat() == b.str().flat()
+	}
+	return false
+}
+
 func (c *compiler) name(s string) int32 {
 	k := PropertyKey{name: s}
+	if c.nameIdx == nil {
+		for i := range c.fc.names {
+			if c.fc.names[i] == k {
+				return int32(i)
+			}
+		}
+		if len(c.fc.names) < 16 {
+			c.fc.names = append(c.fc.names, k)
+			return int32(len(c.fc.names) - 1)
+		}
+		c.nameIdx = make(map[PropertyKey]int, 32)
+		for i, n := range c.fc.names {
+			c.nameIdx[n] = i
+		}
+	}
 	if i, ok := c.nameIdx[k]; ok {
 		return int32(i)
 	}
@@ -313,8 +372,21 @@ func (c *compiler) pushString(s string) {
 // ---- compile entry points ----
 
 func newCompiler(an *analysis, parent *compiler, fs *funcScope) *compiler {
-	c := &compiler{an: an, parent: parent, fs: fs, constIdx: map[any]int{}, nameIdx: map[PropertyKey]int{}, lastPos: -1, complReg: -1}
+	c := &compiler{an: an, parent: parent, fs: fs, lastPos: -1, complReg: -1}
 	c.fc = &FuncCode{source: an.src}
+	if n := len(an.codeBufs); n > 0 {
+		c.code = an.codeBufs[n-1][:0]
+		an.codeBufs = an.codeBufs[:n-1]
+	}
+	if n := len(an.lineBufs); n > 0 {
+		c.fc.lines = an.lineBufs[n-1][:0]
+		an.lineBufs = an.lineBufs[:n-1]
+	}
+	if parent != nil {
+		c.fc.unit = parent.fc.unit
+	} else {
+		c.fc.unit = &codeUnit{}
+	}
 	if parent != nil {
 		c.depth = parent.depth
 		c.classStack = parent.classStack
@@ -372,11 +444,21 @@ func compileProgram(prog *syntax.Program, ec *evalContext) (fc *FuncCode, err er
 }
 
 func (c *compiler) finish() {
-	c.fc.code = c.code
+	fuse(c.code)
+	c.fc.code = append(make([]int32, 0, len(c.code)), c.code...)
+	if cap(c.code) <= 1<<16 {
+		c.an.codeBufs = append(c.an.codeBufs, c.code[:0])
+	}
+	c.code = nil
+	if ln := c.fc.lines; ln != nil {
+		c.fc.lines = append(make([]pcPos, 0, len(ln)), ln...)
+		if cap(ln) <= 1<<14 {
+			c.an.lineBufs = append(c.an.lineBufs, ln[:0])
+		}
+	}
 	c.fc.nlocals = c.maxReg
 	c.fc.maxStack = c.maxSp + 8
-	c.fc.ics = make([]propIC, c.fc.nics)
-	c.fc.gics = make([]globalIC, c.fc.ngics)
+	// inline caches are allocated when the code first runs (setupFrame)
 }
 
 func (c *compiler) declareGlobals() {
@@ -474,8 +556,10 @@ func (c *compiler) enterScope(s *scope) {
 	// initialize lexical registers to TDZ
 	for _, b := range s.order {
 		if b.loc == locReg && b.isLexical() {
-			c.emit(opEmpty)
-			c.emit(opPutLocal, int32(b.index))
+			if !b.noTDZInit() {
+				c.emit(opEmpty)
+				c.emit(opPutLocal, int32(b.index))
+			}
 		} else if b.loc == locReg && (b.kind == bVar || b.kind == bFunc) && s.kind != scFunction {
 			c.emit(opUndef)
 			c.emit(opPutLocal, int32(b.index))
@@ -840,6 +924,10 @@ func (c *compiler) exprStmt(e syntax.Expr) {
 	switch x := e.(type) {
 	case *syntax.UpdateExpr:
 		// value unused: prefix form is cheaper
+		if id, ok := x.X.(*syntax.Identifier); ok && !c.isDynamicName(id.Name) {
+			c.updateExprKeep(x, false)
+			return
+		}
 		c.updateExpr(&syntax.UpdateExpr{Span: x.Span, Op: x.Op, Prefix: true, X: x.X})
 		c.emit(opPop)
 		return

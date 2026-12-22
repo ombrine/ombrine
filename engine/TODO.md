@@ -291,3 +291,13 @@ Left (requests to other packages):
   whose task runs; if that task ends at the same instant, the interrupt
   can hit the next script of that window (js has no exported per-entry
   interrupt; `Runtime.interruptEntry` is internal).
+
+
+---
+## Security review requests (2026-12-22, from SECURITY_STATUS.md top 10)
+- [Top 1] file: documents need an opaque origin per document, or at least cross-origin treatment for fetch/XHR, so a local HTML file cannot read other files (see netload/TODO.md).
+- [Top 3] Address-bar spoof: a page-initiated navigation (beforeunload or a timer) calls `cancelNav` on a pending typed navigation and the UI keeps showing the typed URL. Page-initiated navigations without activation must not cancel a browser-initiated pending one; tell the UI to show the committed URL again when a pending navigation is dropped (with ui).
+- [Top 4] `applySheet` has no MIME check: cross-origin text/html is applied as CSS (CSS data theft). Require text/css (except same-origin sheets in quirks mode). Classic scripts: block on nosniff with a non-JS type, and always block image/audio/video/text/csv.
+- [Top 6] No per-document budget for decoded images (40 PNGs = 3.5 GB) or web fonts. Add a decoded-bytes budget with LRU eviction and re-decode, plus a browser-wide ceiling.
+- [Top 8] Fullscreen activation (fullscreen.go) is a page-wide timestamp that is never consumed: consume per-document activation and refuse re-entry for a short time after the user exits (the UI indicator is in ui/TODO.md).
+- Next tier: openTab drops the initiator (SameSite=Strict, Sec-Fetch-Site none); history.back() replays cross-site POST entries without confirmation; allow-forms is not enforced; console text needs C0/C1 escaping before printing.

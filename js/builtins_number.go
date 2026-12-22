@@ -13,7 +13,7 @@ func (rt *Runtime) thisNumber(v Value, method string) (float64, error) {
 		return v.num, nil
 	}
 	if v.kind == KindObject && v.obj().class == classNumber {
-		return v.obj().primitive.num, nil
+		return v.obj().prim().num, nil
 	}
 	return 0, rt.typeError("Number.prototype.%s requires that 'this' be a Number", method)
 }
@@ -41,7 +41,7 @@ func (rt *Runtime) initNumber() {
 		if err != nil {
 			return Undefined, err
 		}
-		o.primitive = Number(n)
+		o.ext().primitive = Number(n)
 		return o.Value(), nil
 	}, np)
 	rt.numberCtor = ctor
@@ -282,7 +282,7 @@ func (rt *Runtime) thisBigInt(v Value, method string) (*big.Int, error) {
 		return v.big(), nil
 	}
 	if v.kind == KindObject && v.obj().class == classBigInt {
-		return v.obj().primitive.big(), nil
+		return v.obj().prim().big(), nil
 	}
 	return nil, rt.typeError("BigInt.prototype.%s requires that 'this' be a BigInt", method)
 }

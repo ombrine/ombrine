@@ -387,6 +387,7 @@ func (p *Page) paintRegion(ds *docState, tree *layout.Tree, r geom.Rect) (image.
 		}
 	}
 	ds.syncAnimBuffers()
+	ds.prepareImages(r)
 	c := gfx.NewCanvas(img)
 	c.ClipRect(geom.Rect{Min: geom.Pt(float64(dev.Min.X), float64(dev.Min.Y)), Max: geom.Pt(float64(dev.Max.X), float64(dev.Max.Y))})
 	c.SetTransform(geom.Scale(dpr, dpr).Mul(geom.Translate(-sx, -sy)))
@@ -410,6 +411,7 @@ func (ds *docState) paintInto(img *image.RGBA, tree *layout.Tree, sx, sy float64
 	ds.syncAnimBuffers()
 	dpr := ds.p.dpr
 	vw, vh := float64(img.Rect.Dx())/dpr, float64(img.Rect.Dy())/dpr
+	ds.prepareImages(geom.RectXYWH(sx, sy, vw, vh))
 	c := gfx.NewCanvas(img)
 	c.SetTransform(geom.Scale(dpr, dpr).Mul(geom.Translate(-sx, -sy)))
 	ds.framesPainted = map[*dom.Node]bool{}

@@ -281,6 +281,7 @@ func newWorkerWindow(h *workerHandle) *Window {
 	host := &workerHost{wk: wk, loader: cfg.loader, fonts: cfg.fonts, parent: h.parent}
 	w := newWindowCore(host, cfg.opts)
 	w.wk, wk.w = wk, w
+	w.nb = cfg.nb
 	w.SetEffectiveOrigin(cfg.origin)
 	w.installWorkerScope()
 	return w

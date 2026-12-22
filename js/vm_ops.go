@@ -12,8 +12,11 @@ type privateName struct {
 }
 
 func (o *Object) findPriv(pn *privateName) int {
-	for i := range o.priv {
-		if o.priv[i].name == pn {
+	if o.x == nil {
+		return -1
+	}
+	for i := range o.x.priv {
+		if o.x.priv[i].name == pn {
 			return i
 		}
 	}
@@ -28,14 +31,14 @@ func (vm *vm) tdzError(name string) error {
 }
 
 func (vm *vm) notCallable(code *FuncCode, pc int, v Value) error {
-	if n, ok := code.callNames[pc]; ok {
+	if n, ok := code.callNameAt(pc); ok {
 		return vm.rt.typeError("%s is not a function", n)
 	}
 	return vm.rt.typeError("%s is not a function", vm.rt.describeValue(v))
 }
 
 func (vm *vm) notConstructor(code *FuncCode, pc int, v Value) error {
-	if n, ok := code.callNames[pc]; ok {
+	if n, ok := code.callNameAt(pc); ok {
 		return vm.rt.typeError("%s is not a constructor", n)
 	}
 	return vm.rt.typeError("%s is not a constructor", vm.rt.describeValue(v))
@@ -558,7 +561,7 @@ func (vm *vm) declareEvalVar(env *Env, name string) error {
 		ve.vars = map[string]Value{}
 	}
 	if _, ok := ve.vars[name]; !ok {
-		ve.vars[name] = Undefined
+		ve.vars[name] = Value{}
 	}
 	return nil
 }
@@ -626,7 +629,10 @@ func (vm *vm) getPropSlow(o *Object, k PropertyKey, ic *propIC) (Value, error) {
 		} else if p := o.proto; p != nil && p.ex == nil && (k.sym != nil || !maybeIndex(k.name)) && !(o.class == classArray && k.sym == nil && k.name == "length") {
 			if s := p.shape.lookup(k); s >= 0 && p.shape.props[s].flags&pAccessor == 0 {
 				ic.shape, ic.version, ic.slot = o.shape, o.shape.version, int32(s)
-				ic.holder, ic.hshape, ic.hver, ic.deep = p, p.shape, p.shape.version, nil
+				ic.holder, ic.hshape, ic.hver = p, p.shape, p.shape.version
+				if ic.deep != nil {
+					*ic.deep = protoIC{} // kept for reuse; drop its references
+				}
 				return p.slots[s], nil
 			}
 			fillDeepIC(ic, o, k)
@@ -639,7 +645,7 @@ func (vm *vm) getPropSlow(o *Object, k PropertyKey, ic *propIC) (Value, error) {
 // depth-1 data case handled inline) when every object on the path is
 // ordinary.
 func fillDeepIC(ic *propIC, o *Object, k PropertyKey) {
-	d := &protoIC{}
+	var d protoIC // built here, copied into ic.deep (reused) on success
 	for p := o.proto; p != nil; p = p.proto {
 		if d.n == maxTransProtos || p.ex != nil || p.class == classArray && k.sym == nil && k.name == "length" {
 			return
@@ -650,14 +656,44 @@ func fillDeepIC(ic *propIC, o *Object, k PropertyKey) {
 		d.n++
 		if s := p.shape.lookup(k); s >= 0 {
 			d.slot = int32(s)
-			ic.shape, ic.version, ic.holder, ic.deep = o.shape, o.shape.version, deepSentinel, d
+			if ic.deep == nil {
+				ic.deep = new(protoIC)
+			}
+			*ic.deep = d
+			ic.shape, ic.version, ic.holder = o.shape, o.shape.version, deepSentinel
 			return
 		}
 	}
 }
 
-func (vm *vm) getPrimitiveProp(v Value, k PropertyKey) (Value, error) {
+func (vm *vm) getPrimitiveProp(v Value, k PropertyKey, ic *propIC) (Value, error) {
 	rt := vm.rt
+	var proto *Object
+	switch v.kind {
+	case KindString:
+		if k.sym == nil && (k.name == "length" || maybeIndex(k.name)) {
+			return rt.getV(v, k)
+		}
+		proto = rt.stringProto
+	case KindNumber:
+		proto = rt.numberProto
+	}
+	if proto != nil {
+		// method of String.prototype / Number.prototype: cached by the
+		// prototype's shape (ic.shape stays nil so object receivers never
+		// hit this entry)
+		if ic.holder == proto && ic.shape == nil && proto.shape == ic.hshape && proto.shape.version == ic.hver {
+			return proto.slots[ic.slot], nil
+		}
+		if s := proto.shape.lookup(k); s >= 0 && proto.shape.props[s].flags&pAccessor == 0 {
+			ic.shape, ic.version, ic.slot = nil, 0, int32(s)
+			if ic.deep != nil {
+				*ic.deep = protoIC{}
+			}
+			ic.holder, ic.hshape, ic.hver = proto, proto.shape, proto.shape.version
+			return proto.slots[s], nil
+		}
+	}
 	if v.IsNullish() {
 		return Undefined, rt.typeError("Cannot read properties of %s (reading '%s')", rt.describeValue(v), k.String())
 	}
@@ -907,7 +943,7 @@ func (vm *vm) getPrivate(ov Value, pn *privateName) (Value, error) {
 	if i < 0 {
 		return Undefined, vm.privError(pn, "read")
 	}
-	e := &o.priv[i]
+	e := &o.x.priv[i]
 	switch e.kind {
 	case 2:
 		if e.get == nil {
@@ -927,7 +963,7 @@ func (vm *vm) putPrivate(ov Value, pn *privateName, v Value) error {
 	if i < 0 {
 		return vm.privError(pn, "write")
 	}
-	e := &o.priv[i]
+	e := &o.x.priv[i]
 	switch e.kind {
 	case 0:
 		e.value = v
@@ -948,7 +984,7 @@ func (vm *vm) defPrivate(ov Value, pn *privateName, v Value) error {
 	if o.findPriv(pn) >= 0 {
 		return vm.rt.typeError("Cannot initialize %s twice on the same object", pn.desc)
 	}
-	o.priv = append(o.priv, privEntry{name: pn, value: v})
+	o.ext().priv = append(o.ext().priv, privEntry{name: pn, value: v})
 	return nil
 }
 
@@ -960,24 +996,24 @@ func (vm *vm) addPrivMethod(ov Value, pn *privateName, fn *Object, kind int32) e
 		if i >= 0 {
 			return vm.rt.typeError("Cannot initialize private methods of class twice on the same object")
 		}
-		o.priv = append(o.priv, privEntry{name: pn, value: fn.Value(), kind: 1})
+		o.ext().priv = append(o.ext().priv, privEntry{name: pn, value: fn.Value(), kind: 1})
 	default:
 		if i < 0 {
-			o.priv = append(o.priv, privEntry{name: pn, kind: 2})
-			i = len(o.priv) - 1
-		} else if o.priv[i].kind != 2 {
+			o.ext().priv = append(o.ext().priv, privEntry{name: pn, kind: 2})
+			i = len(o.x.priv) - 1
+		} else if o.x.priv[i].kind != 2 {
 			return vm.rt.typeError("Cannot initialize private methods of class twice on the same object")
 		}
 		if kind == 2 {
-			if o.priv[i].get != nil {
+			if o.x.priv[i].get != nil {
 				return vm.rt.typeError("Cannot initialize private methods of class twice on the same object")
 			}
-			o.priv[i].get = fn
+			o.x.priv[i].get = fn
 		} else {
-			if o.priv[i].set != nil {
+			if o.x.priv[i].set != nil {
 				return vm.rt.typeError("Cannot initialize private methods of class twice on the same object")
 			}
-			o.priv[i].set = fn
+			o.x.priv[i].set = fn
 		}
 	}
 	return nil
@@ -996,14 +1032,33 @@ func (rt *Runtime) isPlainArray(o *Object) bool {
 }
 
 func (rt *Runtime) arrayIterIntact() bool {
-	ap := rt.arrayProto
-	s := ap.shape.lookup(SymKey(SymIterator))
-	if s < 0 || ap.slots[s].ref != any(rt.arrayProtoValues) {
+	ap, ip := rt.arrayProto, rt.arrayIteratorProto
+	c := &rt.aiCache
+	if ap.ex != nil || ip.ex != nil {
 		return false
 	}
-	ip := rt.arrayIteratorProto
-	s = ip.shape.lookup(wkey("next"))
-	return s >= 0 && ip.slots[s].ref == any(rt.arrayIterNext)
+	if c.ap != ap.shape || c.apVer != ap.shape.version || c.ip != ip.shape || c.ipVer != ip.shape.version {
+		// (shape and version pin the slot indexes; the slot values are
+		// checked every time: assignments do not change the shape)
+		s1 := ap.shape.lookup(SymKey(SymIterator))
+		s2 := ip.shape.lookup(wkey("next"))
+		if s1 < 0 || s2 < 0 || ap.shape.props[s1].flags&pAccessor != 0 || ip.shape.props[s2].flags&pAccessor != 0 {
+			return false
+		}
+		*c = arrayIterCache{ap.shape, ap.shape.version, ip.shape, ip.shape.version, int32(s1), int32(s2)}
+	}
+	return ap.slots[c.apSlot].ref == any(rt.arrayProtoValues) && ip.slots[c.ipSlot].ref == any(rt.arrayIterNext)
+}
+
+// arrayIterCache remembers where Array.prototype[Symbol.iterator] and
+// %ArrayIteratorPrototype%.next live (see arrayIterIntact).
+type arrayIterCache struct {
+	ap     *Shape
+	apVer  uint32
+	ip     *Shape
+	ipVer  uint32
+	apSlot int32
+	ipSlot int32
 }
 
 func (vm *vm) spreadInto(a *Object, v Value) error {
@@ -1663,9 +1718,11 @@ func (rt *Runtime) iteratorCloseQuiet(it Value) {
 }
 
 type forInIter struct {
-	obj  *Object
-	keys []PropertyKey
-	i    int
+	obj   *Object
+	keys  []PropertyKey
+	i     int
+	vals  []Value // fast path: the keys as strings (a shared enum cache)
+	shape *Shape  // fast path: obj's shape when the loop started
 }
 
 func (vm *vm) forInStart(v Value) (Value, error) {
@@ -1679,6 +1736,24 @@ func (vm *vm) forInStart(v Value) (Value, error) {
 		return Undefined, err
 	}
 	it.obj = o
+	// fast path: an ordinary object with only named properties (non-dict
+	// shape) whose prototypes contribute no enumerable keys: the keys are
+	// the shape's enum cache
+	if o.ex == nil && len(o.elems) == 0 && !o.shape.dict && o.shape.idxKeys == 0 {
+		fast := true
+		depth := 0
+		for p := o.proto; p != nil; p = p.proto {
+			if depth++; depth > 10000 || !p.noEnumerables() {
+				fast = false
+				break
+			}
+		}
+		if fast {
+			e := o.shape.enumKeys()
+			it.keys, it.vals, it.shape = e.keys, e.vals, o.shape
+			return Value{kind: kindInternal, ref: it}, nil
+		}
+	}
 	seen := map[PropertyKey]bool{}
 	depth := 0
 	for p := o; p != nil; {
@@ -1717,6 +1792,11 @@ func (vm *vm) forInStart(v Value) (Value, error) {
 
 func (vm *vm) forInNext(iv Value) (Value, bool, error) {
 	it := iv.ref.(*forInIter)
+	if it.vals != nil && it.obj.shape == it.shape && it.i < len(it.vals) {
+		// unchanged shape: every key is still present
+		it.i++
+		return it.vals[it.i-1], false, nil
+	}
 	for it.i < len(it.keys) {
 		k := it.keys[it.i]
 		it.i++

@@ -198,7 +198,7 @@ func ParseFunctionPartsInterruptible(name, params, body string, async, generator
 func (p *Parser) next() {
 	p.src.Poll()
 	p.prevEnd = p.tok.End
-	p.tok = p.lex.Next()
+	p.lex.NextInto(&p.tok)
 }
 
 func (p *Parser) peek() Token {

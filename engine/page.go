@@ -85,14 +85,23 @@ type Config struct {
 	// with Config.Sandbox = sb (HTML: the popup inherits the sandboxing
 	// flags). nil refuses such popups (OnOpenTab is never used for them).
 	OnOpenSandboxedTab func(url string, sb Sandbox)
+	// OnNewTab, if set, is used instead of OnOpenTab and
+	// OnOpenSandboxedTab for every new tab a page requests: the UI
+	// creates the tab (with Config.Sandbox = r.Sandbox) and starts it
+	// with Page.NavigateFrom(r.URL, r.Initiator), so the navigation keeps
+	// its initiator (SameSite, Sec-Fetch-Site, Referer).
+	OnNewTab func(r NewTabRequest)
 	// Sandbox, if On, is the sandboxing flag set of the page's top-level
 	// browsing context (a sandboxed popup): every top-level document of
 	// the page is sandboxed with these flags.
 	Sandbox Sandbox
 	// OnConsole receives console messages (default: stderr when Verbose).
 	OnConsole func(level, msg string)
-	// OnDialog answers alert/confirm/prompt. nil auto-answers (alert ok,
-	// confirm true, prompt default).
+	// OnJSDialog shows alert/confirm/prompt and blocks until the user
+	// answers (navui.go: DialogRequest). It takes precedence over
+	// OnDialog. With neither, confirm() returns false and prompt() null.
+	OnJSDialog func(r DialogRequest) DialogResult
+	// OnDialog answers alert/confirm/prompt (legacy form of OnJSDialog).
 	OnDialog func(kind, msg, def string) (string, bool)
 
 	// Platform integration (platform.go in engine; all optional).
@@ -136,6 +145,12 @@ type Page struct {
 	quit   chan struct{}
 	done   chan struct{}
 
+	// inputMu serializes SendInput; pendingMove is the event of the
+	// queued, not yet handled pointer-move task (nil: none), which later
+	// moves overwrite (move coalescing, SendInput).
+	inputMu     sync.Mutex
+	pendingMove *platform.MouseEvent
+
 	running atomic.Pointer[docState] // for cross-goroutine Stop/interrupt
 	// busySince is when the loop started its current task (UnixNano, 0
 	// while idle) and taskDoc the document whose task or timers run
@@ -177,6 +192,8 @@ type Page struct {
 	timersAt         time.Time
 
 	plat pagePlat // fullscreen, caret reporting, favicon, PRIMARY (platform.go)
+	mem  pageMem  // decoded image and web font budgets (imagebudget.go)
+	sec  pageSec  // address bar, dialogs, resubmission, fullscreen re-entry (navui.go)
 
 	storage map[string]*memStorage // per-origin localStorage (page lifetime)
 	session map[string]*memStorage
@@ -304,7 +321,10 @@ func (p *Page) queueLen() int {
 // the UI already turned into a URL).
 func (p *Page) Navigate(u string) {
 	p.stopHungScript()
-	p.post("navigation", func() { p.navigate(navRequest{url: u, userTyped: true}) })
+	p.post("navigation", func() {
+		p.navigate(navRequest{url: u, userTyped: true})
+		p.notifyURL(true) // correct a URL the UI showed for input that did not navigate
+	})
 }
 
 // Back goes one step back in session history.
@@ -376,7 +396,41 @@ func (p *Page) SetVisible(visible bool) {
 }
 
 // SendInput delivers a platform event (mouse, wheel, key, resize, focus).
+//
+// Pointer moves are coalesced: a move posted while an earlier move is
+// still queued (and no other input came in between) replaces that move
+// instead of queueing another task. A window system reports dozens of
+// moves per second; each one costs a hover update, mouse event dispatch
+// to page script and a rendering step, so on a heavy page (amazon.fr)
+// an uncoalesced burst queued for many seconds and a click that followed
+// it appeared to do nothing. Browsers coalesce moves the same way (one
+// per frame; the intermediate positions are not observable as events).
 func (p *Page) SendInput(ev platform.Event) {
+	p.inputMu.Lock()
+	defer p.inputMu.Unlock()
+	if me, ok := ev.(platform.MouseEvent); ok && me.Kind == platform.MouseMove {
+		if p.pendingMove != nil {
+			*p.pendingMove = me
+			return
+		}
+		slot := &me
+		p.pendingMove = slot
+		if !p.post("user-interaction", func() {
+			p.inputMu.Lock()
+			e := *slot
+			if p.pendingMove == slot {
+				p.pendingMove = nil
+			}
+			p.inputMu.Unlock()
+			p.handleInput(e)
+		}) {
+			p.pendingMove = nil
+		}
+		return
+	}
+	// keep the order: a later move must not be merged into a move queued
+	// before this event
+	p.pendingMove = nil
 	p.post("user-interaction", func() { p.handleInput(ev) })
 }
 

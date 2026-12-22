@@ -15,18 +15,24 @@ type nativeFn func(rt *Runtime, this Value, args []Value, newTarget *Object) (Va
 type NativeFunc func(rt *Runtime, this Value, args []Value) (Value, error)
 
 type funcData struct {
-	kind        funcKind
-	native      nativeFn
-	code        *FuncCode
-	env         *Env
-	home        *Object
-	fields      *Object // class instance field initializer
-	lexFunc     *Object // arrows: enclosing non-arrow function
-	boundTarget *Object
-	boundThis   Value
-	boundArgs   []Value
-	plain       bool // closure callable inline by the VM
-	hostClass   *Class
+	kind      funcKind
+	native    nativeFn
+	code      *FuncCode
+	env       *Env
+	home      *Object
+	fields    *Object    // class instance field initializer
+	lexFunc   *Object    // arrows: enclosing non-arrow function
+	bound     *boundFunc // fkBound
+	plain     bool       // closure callable inline by the VM
+	instSlots uint8      // constructors: named properties instances end up with (slots presizing)
+	hostClass *Class
+}
+
+// boundFunc is the state of a bound function exotic object.
+type boundFunc struct {
+	target *Object
+	this   Value
+	args   []Value
 }
 
 func arg(args []Value, i int) Value {
@@ -95,6 +101,40 @@ func (rt *Runtime) defineAccessorPair(o *Object, name string, get, set nativeFn)
 }
 
 // makeClosure instantiates a compiled function.
+// closureShapeSet holds the shapes every closure starts with.
+type closureShapeSet struct {
+	lenName   *Shape // length, name
+	withProto *Shape // length, name, prototype
+	protoObj  *Shape // a constructor's prototype object: constructor
+}
+
+func (rt *Runtime) closureShapes() *closureShapeSet {
+	if rt.clShapes == nil {
+		ln := rt.emptyShape.withProp(wkey("length"), pConfigurable).withProp(wkey("name"), pConfigurable)
+		rt.clShapes = &closureShapeSet{
+			lenName:   ln,
+			withProto: ln.withProp(wkey("prototype"), pWritable),
+			protoObj:  rt.emptyShape.withProp(wkey("constructor"), pWritable|pConfigurable),
+		}
+	}
+	return rt.clShapes
+}
+
+// Closures are allocated as one block: the function object, its own
+// slots (length, name[, prototype]) and its funcData.
+type (
+	closure2 struct {
+		o  Object
+		s  [2]Value // must follow o (ofInline2)
+		fd funcData
+	}
+	closure4 struct {
+		o  Object
+		s  [4]Value // must follow o (ofInline4)
+		fd funcData
+	}
+)
+
 func (rt *Runtime) makeClosure(code *FuncCode, env *Env, creator *Object) *Object {
 	rt.alloc(allocClosure)
 	proto := rt.functionProto
@@ -106,8 +146,27 @@ func (rt *Runtime) makeClosure(code *FuncCode, env *Env, creator *Object) *Objec
 	case code.isAsync:
 		proto = rt.asyncFunctionProto
 	}
-	o := &Object{shape: rt.emptyShape, proto: proto, class: classFunction, flags: ofCallable}
-	fd := &funcData{kind: fkClosure, code: code, env: env}
+	sh := rt.closureShapes()
+	if code.nameVal.kind != KindString {
+		code.nameVal = wstr(code.name)
+	}
+	isCtor := code.kind == 0 && !code.isArrow && !code.isGen && !code.isAsync || code.isClassCtor
+	var o *Object
+	var fd *funcData
+	if isCtor || code.isGen {
+		x := &closure4{}
+		o, fd = &x.o, &x.fd
+		o.slots = x.s[:3]
+		o.flags = ofInline4
+	} else {
+		x := &closure2{}
+		o, fd = &x.o, &x.fd
+		o.slots = x.s[:2]
+		o.flags = ofInline2
+	}
+	o.shape, o.proto, o.class = rt.emptyShape, proto, classFunction
+	o.flags |= ofCallable
+	fd.kind, fd.code, fd.env = fkClosure, code, env
 	fd.plain = !code.isGen && !code.isAsync && !code.isClassCtor
 	if code.isArrow && creator != nil {
 		if creator.fn != nil && creator.fn.code != nil && creator.fn.code.isArrow {
@@ -117,27 +176,31 @@ func (rt *Runtime) makeClosure(code *FuncCode, env *Env, creator *Object) *Objec
 		}
 	}
 	o.fn = fd
-	o.addSlot(wkey("length"), pConfigurable, Int(code.length))
-	o.addSlot(wkey("name"), pConfigurable, wstr(code.name))
-	isCtor := code.kind == 0 && !code.isArrow && !code.isGen && !code.isAsync
 	if code.isClassCtor {
-		isCtor = true
 		o.flags |= ofClassCtor
 	}
+	var p *Object
 	if isCtor {
 		o.flags |= ofConstructor
 		if !code.isClassCtor {
-			p := rt.newObjectProto(rt.objectProto)
-			p.addSlot(wkey("constructor"), pWritable|pConfigurable, o.Value())
-			o.addSlot(wkey("prototype"), pWritable, p.Value())
+			rt.alloc(allocObject)
+			p = newObjectSlots(sh.protoObj, rt.objectProto, 1)
+			p.slots = append(p.slots, o.Value())
 		}
 	} else if code.isGen {
 		gp := rt.generatorProto
 		if code.isAsync {
 			gp = rt.asyncGeneratorProto
 		}
-		p := rt.newObjectProto(gp)
-		o.addSlot(wkey("prototype"), pWritable, p.Value())
+		p = rt.newObjectProto(gp)
+	}
+	if p != nil {
+		o.shape = sh.withProto
+		o.slots[0], o.slots[1], o.slots[2] = Int(code.length), code.nameVal, p.Value()
+	} else {
+		o.shape = sh.lenName
+		o.slots = o.slots[:2]
+		o.slots[0], o.slots[1] = Int(code.length), code.nameVal
 	}
 	return o
 }
@@ -235,10 +298,10 @@ func (rt *Runtime) call(fn *Object, this Value, args []Value) (Value, error) {
 			return Undefined, err
 		}
 		defer func() { rt.callDepth-- }()
-		all := make([]Value, 0, len(fd.boundArgs)+len(args))
-		all = append(all, fd.boundArgs...)
+		all := make([]Value, 0, len(fd.bound.args)+len(args))
+		all = append(all, fd.bound.args...)
 		all = append(all, args...)
-		return rt.call(fd.boundTarget, fd.boundThis, all)
+		return rt.call(fd.bound.target, fd.bound.this, all)
 	case fkProxy:
 		return rt.proxyCall(fn, this, args)
 	}
@@ -282,6 +345,9 @@ func (rt *Runtime) construct(fn *Object, args []Value, newTarget *Object) (Value
 		if err != nil {
 			return Undefined, err
 		}
+		if n := fd.instSlots; n > 0 && newTarget == fn {
+			this.slots = make([]Value, 0, n)
+		}
 		if fd.fields != nil {
 			if _, err := rt.call(fd.fields, this.Value(), nil); err != nil {
 				return Undefined, err
@@ -293,13 +359,13 @@ func (rt *Runtime) construct(fn *Object, args []Value, newTarget *Object) (Value
 			return Undefined, err
 		}
 		defer func() { rt.callDepth-- }()
-		all := make([]Value, 0, len(fd.boundArgs)+len(args))
-		all = append(all, fd.boundArgs...)
+		all := make([]Value, 0, len(fd.bound.args)+len(args))
+		all = append(all, fd.bound.args...)
 		all = append(all, args...)
 		if newTarget == fn {
-			newTarget = fd.boundTarget
+			newTarget = fd.bound.target
 		}
-		return rt.construct(fd.boundTarget, all, newTarget)
+		return rt.construct(fd.bound.target, all, newTarget)
 	case fkProxy:
 		return rt.proxyConstruct(fn, args, newTarget)
 	}
@@ -317,6 +383,6 @@ func (rt *Runtime) boundFunction(target *Object, this Value, args []Value) (*Obj
 	if target.isConstructor() {
 		o.flags |= ofConstructor
 	}
-	o.fn = &funcData{kind: fkBound, boundTarget: target, boundThis: this, boundArgs: append([]Value(nil), args...)}
+	o.fn = &funcData{kind: fkBound, bound: &boundFunc{target: target, this: this, args: append([]Value(nil), args...)}}
 	return o, nil
 }

@@ -1,8 +1,6 @@
 package engine
 
 import (
-	"time"
-
 	"browser/css"
 	"browser/dom"
 	"browser/js"
@@ -96,7 +94,17 @@ func (ds *docState) requestFullscreen(n *dom.Node) error {
 	case ds != p.cur:
 		return webapi.TypeErr("Document not active")
 	}
-	if p.plat.fsEl != n && time.Since(p.plat.activation) > transientActivation {
+	if p.plat.fsEl == n {
+		return nil
+	}
+	// entering fullscreen (or switching the element) consumes the
+	// document's transient activation; after the user left fullscreen a
+	// new gesture is needed and re-entry is rate-limited (navui.go)
+	if p.plat.fsEl == nil && p.fullscreenReentryBlocked() {
+		p.console("error", "Failed to execute 'requestFullscreen' on 'Element': fullscreen was exited by the user too recently.")
+		return webapi.TypeErr("Permissions check failed")
+	}
+	if !ds.consumeActivation() {
 		p.console("error", "Failed to execute 'requestFullscreen' on 'Element': API can only be initiated by a user gesture.")
 		return webapi.TypeErr("Permissions check failed")
 	}
@@ -171,7 +179,11 @@ func (p *Page) SetFullscreenState(on bool) {
 	if on {
 		return
 	}
-	p.post("user-interaction", func() { p.exitFullscreen(false) })
+	p.post("user-interaction", func() {
+		if p.exitFullscreen(false) {
+			p.noteUserFullscreenExit() // the user (or the window manager) left fullscreen
+		}
+	})
 }
 
 // queueFullscreenChange fires fullscreenchange at target in a task (it

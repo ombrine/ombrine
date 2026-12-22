@@ -262,7 +262,9 @@ func TestReviewParallelRuntimesAndInterrupt(t *testing.T) {
 				// now interrupt an endless script from another goroutine,
 				// repeatedly, while it runs
 				stop := make(chan struct{})
+				exited := make(chan struct{})
 				go func() {
+					defer close(exited)
 					time.Sleep(time.Duration(5+w) * time.Millisecond)
 					for i := 0; ; i++ {
 						rt.Interrupt(fmt.Sprintf("stop %d", i))
@@ -275,13 +277,18 @@ func TestReviewParallelRuntimesAndInterrupt(t *testing.T) {
 				}()
 				_, err = rt.RunScript("loop.js", `var n = 0; for (;;) { n++; "x".repeat(10).split("").map(c => c.charCodeAt(0)); /a+/.test("aaa") }`)
 				close(stop)
+				// (an Interrupt racing with close(stop) must not land
+				// after ClearInterrupt below)
+				<-exited
 				if !isInterrupted(err) {
 					done <- fmt.Errorf("worker %d: want InterruptedError, got %v", w, err)
 					return
 				}
 				// the interrupt is cleared once the entry returns
 				rt.ClearInterrupt()
-				if v, err := rt.RunScript("after.js", `n > 0`); err != nil || !v.BoolValue() {
+				// (under load the first Interrupt can land before loop.js
+				// assigned n: only a usable runtime is required then)
+				if v, err := rt.RunScript("after.js", `typeof n !== "number" || n >= 0`); err != nil || !v.BoolValue() {
 					done <- fmt.Errorf("worker %d: runtime unusable after interrupt: %v", w, err)
 					return
 				}
@@ -935,6 +942,11 @@ func TestReviewRecursion(t *testing.T) {
 			t.Run(c.name, func(t *testing.T) {
 				t.Parallel()
 				limit := 10 * time.Second
+				if reviewRace {
+					// a hang guard only: ~40 compile-heavy cases run in
+					// parallel, 5-20x slower under the race detector
+					limit *= 10
+				}
 				if c.want == "interrupt" {
 					limit = 300 * time.Millisecond
 				}
@@ -960,7 +972,11 @@ func TestReviewHostCallDepth(t *testing.T) {
 		go func() {
 			rt := New()
 			rt.SetMaxCallDepth(1 << 40 >> 10) // far too deep; clamped
-			rt.SetTimeLimit(20 * time.Second)
+			if reviewRace {
+				rt.SetTimeLimit(60 * time.Second)
+			} else {
+				rt.SetTimeLimit(20 * time.Second)
+			}
 			rt.SetMemoryLimit(2 << 30)
 			_, err := rt.RunScript("depth.js", src)
 			done <- err

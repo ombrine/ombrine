@@ -269,7 +269,7 @@ func (rt *Runtime) startAsync(fn *Object, this Value, args []Value) (Value, erro
 		if !isCatchable(err) {
 			return Undefined, err
 		}
-		rt.capReject(cap, err.(*Exception).Value)
+		rt.capRejectFrom(cap, err.(*Exception).Value, fnCode(fn))
 		return cap.promise, nil
 	}
 	g.async = true
@@ -287,7 +287,7 @@ func (rt *Runtime) asyncStep(g *generator, v Value, mode int) error {
 		if !isCatchable(err) {
 			return err
 		}
-		rt.capReject(g.cap, err.(*Exception).Value)
+		rt.capRejectFrom(g.cap, err.(*Exception).Value, g.code())
 		return nil
 	}
 	if g.state == genCompleted {
@@ -417,7 +417,7 @@ func (rt *Runtime) agHandle(g *generator, res Value, err error) error {
 		}
 		g.state = genCompleted
 		r := g.agShift()
-		rt.capReject(r.cap, err.(*Exception).Value)
+		rt.capRejectFrom(r.cap, err.(*Exception).Value, g.code())
 		return rt.agResumeNext(g)
 	}
 	if g.state == genCompleted {
@@ -566,4 +566,19 @@ func (rt *Runtime) initAsyncFromSync() {
 			return cont(rt, cap, res, closeIt), nil
 		})
 	}
+}
+
+// code returns the generator's function code (nil if unknown).
+func (g *generator) code() *FuncCode {
+	if g == nil || g.frame == nil {
+		return nil
+	}
+	return g.frame.code
+}
+
+func fnCode(fn *Object) *FuncCode {
+	if fn == nil || fn.fn == nil {
+		return nil
+	}
+	return fn.fn.code
 }

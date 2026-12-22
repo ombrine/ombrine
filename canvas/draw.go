@@ -289,8 +289,34 @@ func (c *Context2D) strokeUnder(p *gfx.Path, m geom.Matrix, paint gfx.Paint) {
 	b = geom.Rect{Min: geom.Point{X: b.Min.X - pad, Y: b.Min.Y - pad}, Max: geom.Point{X: b.Max.X + pad, Y: b.Max.Y + pad}}
 	tol := strokeTolerance(m, st.Width)
 	c.render(m, m.TransformRect(b), true, func(g *gfx.Canvas) {
-		g.Fill(gfx.StrokeToPath(p, st, tol), NonZero, paint)
+		g.Fill(gfx.StrokeToPath(c.cullForStroke(p, m, st, pad), st, tol), NonZero, paint)
 	})
+}
+
+// cullForStroke simplifies the parts of p (in the space m maps to device
+// space) that cannot reach a visible pixel: geometry beyond the clip, the
+// filter margin and the shadow's reach (pad is the stroke's reach in path
+// units). Dashed strokes are left alone, as culling changes arc lengths.
+func (c *Context2D) cullForStroke(p *gfx.Path, m geom.Matrix, st gfx.StrokeStyle, pad float64) *gfx.Path {
+	if len(st.Dash) > 0 {
+		return p
+	}
+	inv, ok := m.Invert()
+	if !ok {
+		return p
+	}
+	grow := func(r geom.Rect, d float64) geom.Rect {
+		return geom.Rect{Min: geom.Point{X: r.Min.X - d, Y: r.Min.Y - d}, Max: geom.Point{X: r.Max.X + d, Y: r.Max.Y + d}}
+	}
+	vis := grow(c.gc.ClipBounds(), 2)
+	if len(c.st.filters) > 0 {
+		vis = grow(vis, float64(filterMargin(c.st.filters))+2)
+	}
+	if c.shadowActive() {
+		sh := grow(vis, math.Min(c.st.shadowBlur, maxShadowBlur)*1.5+2).Translate(-c.st.shadowX, -c.st.shadowY)
+		vis = vis.Union(sh)
+	}
+	return p.CullCurves(grow(inv.TransformRect(vis), pad))
 }
 
 // strokeTolerance returns the flattening tolerance (in path units) for

@@ -54,7 +54,22 @@ type imgEntry struct {
 
 	// rasterGen is ds.resGen when raster was made: a data: subresource of
 	// the SVG that finished loading since then re-renders it
-	rasterGen uint64
+	rasterGen  uint64
+	rasterCost int64 // decoded bytes charged for raster
+
+	// decoded-memory budget (imagebudget.go). Still raster images keep
+	// enc and a stable rgba (== img) whose pixels can be discarded and
+	// decoded again; cost is what is charged now (0 while evicted), full
+	// the size of the decoded bitmap.
+	enc      []byte
+	rgba     *image.RGBA
+	cost     int64
+	full     int64
+	evicted  bool
+	lastUse  uint64 // pageMem.tick of the last paint that used it
+	failed   bool   // the last re-decode failed (at failRel, failTick)
+	failRel  uint64
+	failTick uint64
 }
 
 // decoded is the result of decoding an image on a worker goroutine.
@@ -63,6 +78,14 @@ type decoded struct {
 	svg  *dom.Document
 	anim *animState
 	ok   bool
+
+	// decoded-memory budget (decodeBudgeted)
+	rgba     *image.RGBA // still raster bitmap (evictable)
+	cost     int64       // bytes charged
+	full     int64       // size of the decoded bitmap
+	enc      []byte      // encoded bytes (re-decode)
+	deferred bool        // did not fit: size only (w, h), decode at paint
+	w, h     int
 }
 
 // decodeImage decodes image bytes on a worker goroutine. Animated images
@@ -136,7 +159,7 @@ func (ds *docState) startImageMode(rawURL string, mode webapi.CORSSetting) *imgE
 				res = decoded{}
 			}
 		}()
-		res = decodeImage(f.resp, &ds.animPixels)
+		res = ds.decodeBudgeted(f.resp)
 	}
 	var fut *future
 	var prov *fetchProv
@@ -159,12 +182,15 @@ func (ds *docState) startImageMode(rawURL string, mode webapi.CORSSetting) *imgE
 			}
 			e.state = imgOK
 			e.img, e.svg = res.img, res.svg
+			e.cost = res.cost
 			if e.svg != nil {
 				ds.markSVGImageDoc(e.svg)
 			}
 			if res.anim != nil {
 				e.anim = res.anim
 				ds.startAnimation(e)
+			} else if (res.rgba != nil || res.deferred) && !ds.unloaded {
+				ds.installDecoded(e, res)
 			}
 		} else {
 			e.state = imgBroken
@@ -490,6 +516,7 @@ func (pr provider) Image(n *dom.Node, u string) (image.Image, bool) {
 			sel = ds.imgNodes[n]
 		}
 		if e := ds.images[sel]; e != nil && e.state == imgOK && e.img != nil {
+			ds.useImage(e)
 			return e.img, true
 		}
 		return nil, false
@@ -506,6 +533,7 @@ func (pr provider) Image(n *dom.Node, u string) (image.Image, bool) {
 	e := ds.startImage(abs)
 	e.bgUse = true
 	if e.state == imgOK && e.img != nil {
+		ds.useImage(e) // a discarded bitmap is decoded again when painted
 		return e.img, true
 	}
 	return nil, false
@@ -651,6 +679,13 @@ func (ds *docState) imageFor(n *dom.Node) image.Image {
 	if e == nil || e.state != imgOK {
 		return nil
 	}
+	if e.rgba != nil {
+		// decoded again if discarded; the caller keeps the pixels it got
+		if !ds.useImage(e) {
+			return nil
+		}
+		return rgbaSnapshot(e.rgba)
+	}
 	if e.img != nil {
 		return e.img
 	}
@@ -666,6 +701,14 @@ func (ds *docState) imageFor(n *dom.Node) image.Image {
 				return img // animated SVG: current frame (smil.go)
 			}
 			e.rasterGen = ds.resGen
+			// the cached raster is charged to the image budget
+			ds.releaseImageBytes(e.rasterCost)
+			e.raster, e.rasterCost = nil, 0
+			need := int64(w) * int64(h) * 4
+			if !ds.reserveImageBytes(need) && !(ds.p.makeImageRoom(need, e) && ds.reserveImageBytes(need)) {
+				return nil
+			}
+			e.rasterCost = need
 			ds.p.safely("svg raster", func() { e.raster = svg.RenderDocument(e.svg, w, h, restrictSVGImage(provider{ds})) })
 		}
 		if e.raster != nil {

@@ -240,3 +240,8 @@ Found by the differential harness against headless Chromium
   Remaining: `text-emphasis`, `mask` and `offset` computed shorthands
   serialize as "" (Chromium: `none rgb(0, 0, 0)`, `none`,
   `none 0px auto 0deg`).
+
+
+---
+## Security review requests (2026-12-22, from SECURITY_STATUS.md top 10)
+- [Top 9] getComputedStyle costs O(depth^2-3) and ignores the script time limit (22-36 s for one call at 20k-51k DOM depth; time goes to `(*Engine).ancestorFilter` and parentOf→Root). Cache the ancestor filter and root along the parent chain, or cap style depth like layout's maxBoxDepth, and poll an interrupt hook during resolution. Similar issues: dom Range.cloneContents (16 s) and canvas fills of 2M-segment paths (22 s).
