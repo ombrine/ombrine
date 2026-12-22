@@ -284,7 +284,12 @@ func (rt *Runtime) pristineRegexp(o *Object) *regexpObj {
 	if r == nil || o.proto != rt.regexpProto || o.shape.lookup(wkey("exec")) >= 0 || o.shape.lookup(wkey("flags")) >= 0 {
 		return nil
 	}
-	if rt.regexpProtoVersion != rt.regexpProto.shape.version || rt.regexpProtoShape != rt.regexpProto.shape {
+	rp := rt.regexpProto
+	if rt.regexpProtoVersion != rp.shape.version || rt.regexpProtoShape != rp.shape {
+		return nil
+	}
+	// exec is a writable data property: assigning it keeps the shape
+	if e := rp.slots[rt.regexpExecSlot]; e.kind != KindObject || e.obj() != rt.regexpExecFn {
 		return nil
 	}
 	return r
@@ -698,6 +703,7 @@ func (rt *Runtime) initRegExp() {
 	})
 	rt.regexpProtoShape = rp.shape
 	rt.regexpProtoVersion = rp.shape.version
+	rt.regexpExecSlot = rp.shape.lookup(wkey("exec"))
 }
 
 func escapeRegExpSource(s *jsString) *jsString {

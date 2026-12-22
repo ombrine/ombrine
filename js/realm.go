@@ -36,7 +36,7 @@ func (rt *Runtime) initRealm() {
 	rt.asyncFunctionProto = rt.newObjectProto(rt.functionProto)
 	rt.asyncGeneratorFunctionProto = rt.newObjectProto(rt.functionProto)
 	rt.promiseProto = mk()
-	rt.arrayProto = &Object{shape: rt.emptyShape, proto: rt.objectProto, class: classArray}
+	rt.arrayProto = &Object{shape: rt.arrayShape, proto: rt.objectProto, class: classArray}
 	rt.stringProto = &Object{shape: rt.emptyShape, proto: rt.objectProto, class: classString, x: &objExtra{primitive: strVal(emptyString)}}
 	rt.stringProto.ex = stringExotic{}
 	rt.stringProto.setOwn(wkey("length"), Int(0), 0)

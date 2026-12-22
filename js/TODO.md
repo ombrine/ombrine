@@ -371,3 +371,37 @@ let one limit cover both, for example
 `MemoryUsage` and the limit; an error when the limit would be exceeded)
 or a host hook the measurement walk calls for host objects
 (`HostSizer interface{ HostSize() int64 }`).
+
+## Independent review (Neon) findings (2026-12-23)
+Review of the VM performance work. All findings reproduced; regression
+tests in `js/neon_review_test.go` (`TestNeon<ID>...`) fail before and pass
+after the fixes.
+* **H1 fixed** (`TestNeonH1TransICArrayLength`): an add-property transition
+  cache warmed on `{}` replayed `o.length = v` on an Array with the same
+  (empty) shape and prototype, adding a shadow "length" slot. Arrays now
+  start from their own root shape (`rt.arrayShape`), so no shape-keyed
+  inline cache filled on an ordinary object can match an Array.
+* **H2 fixed** (`TestNeonH2GetICArrayLength`): prototype/deep read caches
+  served an inherited "length" for an Array. Same fix as H1 (no hot-path
+  check added).
+* **H3 fixed** (`TestNeonH3ClassStackEffect`): `stackEffect(opClass)` had the
+  heritage flag inverted, so `f(class{}, ...)` with ~4k arguments indexed
+  past `vm.stack` (internal error).
+* **M1 fixed** (`TestNeonM1CreateListFromArrayLike`): the dense-array path
+  of CreateListFromArrayLike re-reads `o.elems` after a hole getter ran,
+  enforces the 2^24 argument cap, charges the copy (32 B/value, also on the
+  generic path) and polls interrupts around getter calls.
+* **M2 fixed** (`TestNeonM2IteratorCloseArrayIter`): `iteratorClose` skipped
+  user `return` methods on array iterators. The shortcut now requires no
+  own properties and no "return" on the three prototypes (cached by
+  shape/version, `arrayIterNoReturn`).
+* **M3 fixed** (`TestNeonM3PristineRegexpExec`): `pristineRegexp` also checks
+  the `RegExp.prototype.exec` slot value (assignment keeps the shape).
+* **M4 fixed** (`TestNeonM4TypedArrayPutConvertFirst`): numeric-key typed
+  array writes convert the value before the bounds check.
+* **L1 fixed** (`TestNeonL1SpreadGrowthCharged`): array spread charges 32
+  B/element and charges growth caused by a hole getter.
+* **L2 fixed** (`TestNeonL2ForInEnumerability`): for-in after a mid-loop
+  mutation visits a key only if the first object having it has it
+  enumerable (spec / SpiderMonkey for deletion; V8 uses HasProperty and
+  would still visit both keys in the probe). Proxies keep HasProperty.

@@ -38,6 +38,12 @@ type Env struct {
 type Runtime struct {
 	vm         *vm
 	emptyShape *Shape
+	// arrayShape is the root shape of Array exotic objects. Arrays keep
+	// "length" and their elements outside the shape, so they must never
+	// share a shape with ordinary objects: every shape-keyed inline cache
+	// (own slot, prototype holder, deep, add-property transition) then
+	// cannot replay a lookup made on an ordinary object for an Array.
+	arrayShape *Shape
 	aiCache    arrayIterCache
 	clShapes   *closureShapeSet
 	global     *Object
@@ -66,6 +72,7 @@ type Runtime struct {
 	arrayIterNext, regexpExecFn                                                       *Object
 	regexpProtoShape                                                                  *Shape
 	regexpProtoVersion                                                                uint32
+	regexpExecSlot                                                                    int // slot of RegExp.prototype.exec (pinned by regexpProtoShape)
 
 	symbolRegistry map[string]*Symbol
 	joinStack      map[*Object]bool
@@ -125,6 +132,7 @@ type Runtime struct {
 func New() *Runtime {
 	rt := &Runtime{
 		emptyShape:      newRootShape(),
+		arrayShape:      newRootShape(),
 		globalLex:       map[string]*globalBinding{},
 		symbolRegistry:  map[string]*Symbol{},
 		maxCallDepth:    DefaultMaxCallDepth,
@@ -507,7 +515,7 @@ func (rt *Runtime) NewArray(vals ...Value) *Object {
 
 func (rt *Runtime) newArrayFromSlice(elems []Value) *Object {
 	rt.alloc(allocObject + 32*cap(elems))
-	return &Object{shape: rt.emptyShape, proto: rt.arrayProto, class: classArray, elems: elems, alen: uint32(len(elems))}
+	return &Object{shape: rt.arrayShape, proto: rt.arrayProto, class: classArray, elems: elems, alen: uint32(len(elems))}
 }
 
 func (rt *Runtime) newArray(capacity int) *Object {
@@ -515,7 +523,7 @@ func (rt *Runtime) newArray(capacity int) *Object {
 		capacity = 1 << 16
 	}
 	rt.alloc(allocObject + 32*capacity)
-	return &Object{shape: rt.emptyShape, proto: rt.arrayProto, class: classArray, elems: make([]Value, 0, capacity)}
+	return &Object{shape: rt.arrayShape, proto: rt.arrayProto, class: classArray, elems: make([]Value, 0, capacity)}
 }
 
 // arrayCreate implements ArrayCreate with a length.
@@ -527,7 +535,7 @@ func (rt *Runtime) arrayCreate(length int64, proto *Object) (*Object, error) {
 		proto = rt.arrayProto
 	}
 	rt.alloc(allocObject)
-	a := &Object{shape: rt.emptyShape, proto: proto, class: classArray, alen: uint32(length)}
+	a := &Object{shape: rt.arrayShape, proto: proto, class: classArray, alen: uint32(length)}
 	if length > 0 && length <= 1<<16 {
 		if err := rt.chargeMem(int(length) * 32); err != nil {
 			return nil, err

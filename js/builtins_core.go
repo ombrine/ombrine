@@ -146,14 +146,27 @@ func (rt *Runtime) createListFromArrayLike(v Value) ([]Value, error) {
 	}
 	o := v.obj()
 	if o.class == classArray && o.ex == nil && len(o.elems) == int(o.alen) {
-		out := make([]Value, len(o.elems))
-		for i, e := range o.elems {
-			if e.kind == kindEmpty {
-				e2, err := o.get(rt, idxKey(uint32(i)), v)
-				if err != nil {
-					return nil, err
-				}
-				e = e2
+		n := len(o.elems)
+		if n > 1<<24 {
+			return nil, rt.rangeError("Too many arguments in function call")
+		}
+		if err := rt.chargeMem(n * 32); err != nil {
+			return nil, err
+		}
+		out := make([]Value, n)
+		for i := 0; i < n; i++ {
+			// re-read o.elems: a hole's getter may have grown, shrunk or
+			// migrated the elements
+			if i < len(o.elems) && o.elems[i].kind != kindEmpty {
+				out[i] = o.elems[i]
+				continue
+			}
+			if err := rt.checkInterrupt(); err != nil {
+				return nil, err
+			}
+			e, err := o.get(rt, idxKey(uint32(i)), v)
+			if err != nil {
+				return nil, err
 			}
 			out[i] = e
 		}
@@ -166,7 +179,7 @@ func (rt *Runtime) createListFromArrayLike(v Value) ([]Value, error) {
 	if n > 1<<24 {
 		return nil, rt.rangeError("Too many arguments in function call")
 	}
-	if err := rt.chargeMem(int(n) * 16); err != nil {
+	if err := rt.chargeMem(int(n) * 32); err != nil {
 		return nil, err
 	}
 	out := make([]Value, n)

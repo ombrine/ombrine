@@ -797,14 +797,9 @@ func (vm *vm) putElem(ov, kv, v Value, strict bool) error {
 		if o.class == classTypedArray {
 			if ta, ok := o.internal.(*typedArray); ok {
 				if i := int(kv.num); float64(i) == kv.num && i >= 0 {
-					if i < ta.length() {
-						return ta.set(rt, i, v)
-					}
-					// out of bounds: still converts value
-					if _, err := rt.toNumericForTA(ta, v); err != nil {
-						return err
-					}
-					return nil
+					// TypedArraySetElement: convert first (user code may
+					// resize the buffer), then check the index (putNumeric)
+					return ta.set(rt, i, v)
 				}
 			}
 		}
@@ -1045,7 +1040,7 @@ func (rt *Runtime) arrayIterIntact() bool {
 		if s1 < 0 || s2 < 0 || ap.shape.props[s1].flags&pAccessor != 0 || ip.shape.props[s2].flags&pAccessor != 0 {
 			return false
 		}
-		*c = arrayIterCache{ap.shape, ap.shape.version, ip.shape, ip.shape.version, int32(s1), int32(s2)}
+		c.ap, c.apVer, c.ip, c.ipVer, c.apSlot, c.ipSlot = ap.shape, ap.shape.version, ip.shape, ip.shape.version, int32(s1), int32(s2)
 	}
 	return ap.slots[c.apSlot].ref == any(rt.arrayProtoValues) && ip.slots[c.ipSlot].ref == any(rt.arrayIterNext)
 }
@@ -1059,6 +1054,37 @@ type arrayIterCache struct {
 	ipVer  uint32
 	apSlot int32
 	ipSlot int32
+	// shapes (and versions) of the prototype chain of an array iterator
+	// known to lack "return" (see arrayIterNoReturn)
+	ret [3]struct {
+		s *Shape
+		v uint32
+	}
+}
+
+// arrayIterNoReturn reports whether closing the array iterator o is a no-op:
+// it has no own properties and its prototype chain is exactly three
+// ordinary objects (%ArrayIteratorPrototype%, %IteratorPrototype%,
+// Object.prototype, or whatever replaced them) none of which has "return".
+func (rt *Runtime) arrayIterNoReturn(o *Object) bool {
+	if o.ex != nil || o.shape != rt.emptyShape {
+		return false
+	}
+	c := &rt.aiCache
+	p := o.proto
+	for i := range c.ret {
+		if p == nil || p.ex != nil {
+			return false
+		}
+		if e := &c.ret[i]; e.s != p.shape || e.v != p.shape.version {
+			if p.shape.lookup(wkey("return")) >= 0 {
+				return false
+			}
+			e.s, e.v = p.shape, p.shape.version
+		}
+		p = p.proto
+	}
+	return p == nil
 }
 
 func (vm *vm) spreadInto(a *Object, v Value) error {
@@ -1071,12 +1097,19 @@ func (vm *vm) spreadInto(a *Object, v Value) error {
 			if int64(len(a.elems))+int64(src.alen) > maxDenseElems {
 				return rt.rangeError("Invalid array length")
 			}
-			if err := rt.chargeMem(int(src.alen) * 16); err != nil {
+			charged := int(src.alen)
+			if err := rt.chargeMem(charged * 32); err != nil {
 				return err
 			}
 			for i := 0; i < int(src.alen); i++ {
 				if err := rt.tick(int64(i)); err != nil {
 					return err
+				}
+				if i >= charged && (i-charged)&1023 == 0 {
+					// grown by a getter
+					if err := rt.chargeMem(1024 * 32); err != nil {
+						return err
+					}
 				}
 				if len(a.elems) >= maxDenseElems {
 					return rt.rangeError("Invalid array length")
@@ -1619,7 +1652,7 @@ func (vm *vm) iterClose(r int) error {
 // iteratorClose calls iterator.return() if present (normal completion).
 func (rt *Runtime) iteratorClose(it Value) error {
 	if it.kind == KindObject {
-		if _, ok := it.obj().internal.(*arrayIter); ok && rt.arrayIterIntact() {
+		if _, ok := it.obj().internal.(*arrayIter); ok && rt.arrayIterNoReturn(it.obj()) {
 			return nil
 		}
 	}
@@ -1800,20 +1833,44 @@ func (vm *vm) forInNext(iv Value) (Value, bool, error) {
 	for it.i < len(it.keys) {
 		k := it.keys[it.i]
 		it.i++
-		// skip properties deleted during iteration (not observable
-		// for ordinary objects; proxies are not re-queried, like V8)
+		// skip properties deleted or made non-enumerable during
+		// iteration (proxies are not re-queried, like V8)
 		if _, isProxy := it.obj.ex.(*proxyHandler); isProxy {
 			return wstr(k.name), false, nil
 		}
-		has, err := it.obj.hasProperty(vm.rt, k)
+		vis, err := forInVisible(vm.rt, it.obj, k)
 		if err != nil {
 			return Undefined, true, err
 		}
-		if has {
+		if vis {
 			return wstr(k.name), false, nil
 		}
 	}
 	return Undefined, true, nil
+}
+
+// forInVisible reports whether for-in still visits key k, collected when
+// the loop started: the first object on o's prototype chain that has k
+// must have it enumerable. (HasProperty is not enough: a deleted own key
+// may be shadowed by a non-enumerable inherited one.) A proxy on the chain
+// is asked with HasProperty.
+func forInVisible(rt *Runtime, o *Object, k PropertyKey) (bool, error) {
+	for depth := 0; o != nil; depth++ {
+		if depth > 10000 {
+			return false, rt.rangeError("prototype chain too long")
+		}
+		if _, isProxy := o.ex.(*proxyHandler); isProxy {
+			return o.hasProperty(rt, k)
+		}
+		d, ok, err := o.getOwnProperty(rt, k)
+		if err != nil || ok {
+			return ok && d.Enumerable, err
+		}
+		if o, err = o.getPrototypeOf(rt); err != nil {
+			return false, err
+		}
+	}
+	return false, nil
 }
 
 func (vm *vm) delegateCall(r int, recv Value, f *frame) (Value, error) {
