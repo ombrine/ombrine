@@ -67,3 +67,59 @@ func TestPathologicalHas(t *testing.T) {
 		t.Errorf("pathological selectors took %v", d)
 	}
 }
+
+func mediaSheet(n int) string {
+	var b strings.Builder
+	b.WriteString("@media (min-width: 1px) {\n")
+	for i := 0; i < n; i++ {
+		b.WriteString(".c" + itoa(i) + " > a:hover, .d" + itoa(i) + "{color:red;margin:" + itoa(i%9) + "px}\n")
+	}
+	b.WriteString("}\n")
+	return b.String()
+}
+
+// TestGroupRuleParseLinear guards against the O(n^2) declaration-vs-rule
+// ambiguity in block contents (every nested rule scanned to the block end).
+func TestGroupRuleParseLinear(t *testing.T) {
+	src := mediaSheet(10000)
+	start := time.Now()
+	sheet := ParseStylesheet(src, "", OriginAuthor)
+	d := time.Since(start)
+	mr, ok := sheet.Rules[0].(*MediaRule)
+	if !ok || len(mr.Rules) != 10000 {
+		t.Fatalf("got %d rules", len(mr.Rules))
+	}
+	// nested style rules inside a style rule take the same path
+	var b strings.Builder
+	b.WriteString(".p{color:blue;")
+	for i := 0; i < 10000; i++ {
+		b.WriteString(".c" + itoa(i) + "{color:red}")
+	}
+	b.WriteString("}")
+	start = time.Now()
+	s2 := ParseStylesheet(b.String(), "", OriginAuthor)
+	d2 := time.Since(start)
+	if sr := s2.Rules[0].(*StyleRule); len(sr.Rules) != 10000 {
+		t.Fatalf("nested: got %d rules", len(sr.Rules))
+	}
+	t.Logf("10k rules in @media: %v; 10k nested rules: %v", d, d2)
+	if d > 2*time.Second || d2 > 2*time.Second {
+		t.Errorf("group rule parsing too slow (quadratic?): %v, %v", d, d2)
+	}
+}
+
+// BenchmarkParseMedia10k: 10k simple rules in one @media block (the shape
+// of the discord.com sheet that used to take minutes).
+func BenchmarkParseMedia10k(b *testing.B) {
+	var sb strings.Builder
+	sb.WriteString("@media (min-width:1px){")
+	for i := 0; i < 10000; i++ {
+		sb.WriteString(".r" + itoa(i) + "{color:red;margin:" + itoa(i%9) + "px}")
+	}
+	sb.WriteString("}")
+	src := sb.String()
+	b.SetBytes(int64(len(src)))
+	for i := 0; i < b.N; i++ {
+		ParseStylesheet(src, "", OriginAuthor)
+	}
+}

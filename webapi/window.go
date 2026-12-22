@@ -213,6 +213,7 @@ func (w *Window) install() {
 	w.installForms()     // forms, img, script, template, iframe, media, table
 	w.installNetwork()   // fetch, XHR, URL, encoding, Blob, FormData, ...
 	w.installCanvas()    // canvas 2D
+	w.installExtAPIs()   // ext_install.go: streams, crypto.subtle, Web Animations, ...
 
 	// immutable prototypes of WindowProxy / cross-origin Location
 	w.installProtoGuards()

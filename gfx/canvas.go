@@ -558,21 +558,56 @@ func (c *Canvas) paintWithShadow(cv coverage, col premul, sh shader) {
 		}
 		return
 	}
-	// Render A (no global alpha).
-	a := image.NewRGBA(area)
-	_, sb := c.bufs(area.Dx())
-	cv.emit(area, func(y, x int, cov []uint8) {
-		n := len(cov)
-		off := a.PixOffset(x, y)
-		var src []uint8
-		if sh != nil {
-			sh.shade(x, y, n, sb)
-			src = sb
+	// Render A (no global alpha) over r.
+	renderA := func(r image.Rectangle) *image.RGBA {
+		a := image.NewRGBA(r)
+		_, sb := c.bufs(r.Dx())
+		cv.emit(r, func(y, x int, cov []uint8) {
+			n := len(cov)
+			off := a.PixOffset(x, y)
+			var src []uint8
+			if sh != nil {
+				sh.shade(x, y, n, sb)
+				src = sb
+			}
+			blendBounded(SourceOver, a.Pix[off:off+4*n], col, src, cov, n)
+		})
+		return a
+	}
+	direct := cv.bounds.Intersect(cbox)
+	shadowArea := cv.bounds.Intersect(shadowSrc)
+	if rectPixels(area) > 2*(rectPixels(direct)+rectPixels(shadowArea))+4096 {
+		// A huge shadow offset puts the shadow source far from the clip:
+		// the bounding box of both would be enormous (lab fuzz finding: a
+		// ~1e6 px offset allocated gigabytes). Render the two regions
+		// separately; A outside them cannot affect the visible result.
+		if !shadowArea.Empty() {
+			c.compositeShadow(renderA(shadowArea), pad, sigma, ox, oy)
+		} else if c.st.op.Unbounded() {
+			c.paintDirect(coverage{}, premul{}, nil, 255, c.st.op)
 		}
-		blendBounded(SourceOver, a.Pix[off:off+4*n], col, src, cov, n)
-	})
-	// Shadow B: alpha of A, blurred, colored, offset (fractional offsets
-	// are rounded to whole pixels).
+		if !direct.Empty() {
+			c.compositeImage(renderA(direct), c.alpha8(), c.st.op, nil, c.st.clip)
+		}
+		return
+	}
+	a := renderA(area)
+	c.compositeShadow(a, pad, sigma, ox, oy)
+	c.compositeImage(a, c.alpha8(), c.st.op, nil, c.st.clip)
+}
+
+func rectPixels(r image.Rectangle) float64 {
+	if r.Empty() {
+		return 0
+	}
+	return float64(r.Dx()) * float64(r.Dy())
+}
+
+// compositeShadow draws shadow B: the alpha of a, blurred, colored and
+// offset by (ox, oy) (fractional offsets are rounded to whole pixels).
+func (c *Canvas) compositeShadow(a *image.RGBA, pad int, sigma float64, ox, oy int) {
+	s := c.st.shadow
+	area := a.Rect
 	sb2 := area.Inset(-pad)
 	alpha := image.NewAlpha(sb2)
 	for y := area.Min.Y; y < area.Max.Y; y++ {
@@ -597,7 +632,6 @@ func (c *Canvas) paintWithShadow(cv coverage, col premul, sh shader) {
 		b.Pix[4*i+3] = mul255(uint32(sc[3]), uint32(v))
 	}
 	c.compositeImage(b, c.alpha8(), c.st.op, nil, c.st.clip)
-	c.compositeImage(a, c.alpha8(), c.st.op, nil, c.st.clip)
 }
 
 // compositeImage composites a premultiplied image (positioned by its Rect in

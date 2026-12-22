@@ -78,6 +78,10 @@ type platformFonts struct {
 	generic  map[string][]string
 	aliases  map[string][]string
 	fallback []string
+	// genericAliases maps vendor names of the system UI font family to
+	// generic families. Chromium on Linux supports none of them (an
+	// unknown family is skipped).
+	genericAliases map[string]string
 }
 
 var platformCache = map[string]*platformFonts{}
@@ -211,7 +215,13 @@ func buildPlatformFonts(goos string) *platformFonts {
 			"Arial Unicode MS", "STIX Two Math", "Times",
 		}
 	}
-	p := &platformFonts{generic: map[string][]string{}, aliases: map[string][]string{}}
+	p := &platformFonts{generic: map[string][]string{}, aliases: map[string][]string{}, genericAliases: map[string]string{}}
+	if goos == "windows" || goos == "darwin" {
+		for k, v := range map[string]string{"ui-sans-serif": "sans-serif", "ui-serif": "serif", "ui-monospace": "monospace",
+			"ui-rounded": "sans-serif", "-apple-system": "system-ui", "blinkmacsystemfont": "system-ui"} {
+			p.genericAliases[k] = v
+		}
+	}
 	for k, v := range genericFamilies {
 		p.generic[k] = mergeFamilies(gen[k], v)
 	}

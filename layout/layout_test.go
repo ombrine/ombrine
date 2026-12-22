@@ -363,18 +363,60 @@ func TestPerformance2000Elements(t *testing.T) {
 	r := style.NewResolver(doc)
 	// warm up fonts and styles
 	Layout(doc, r, resource.Null{}, Viewport{W: 1024, H: 768, DPR: 1})
-	best := time.Hour
+	best, calib := time.Hour, time.Hour
 	for i := 0; i < 3; i++ {
+		if c := perfCalibration(); c < calib {
+			calib = c
+		}
 		start := time.Now()
 		Layout(doc, r, resource.Null{}, Viewport{W: 1024, H: 768, DPR: 1})
 		if d := time.Since(start); d < best {
 			best = d
 		}
 	}
-	t.Logf("2000-element article layout: %v", best)
-	if best > 100*time.Millisecond && !testing.Short() {
-		t.Errorf("layout took %v (want < 100ms)", best)
+	// The 100 ms bound holds on an idle machine (calibration loop about
+	// perfCalibrationRef). A loaded (or much slower) machine stretches
+	// both: the bound scales with the calibration time, and the check is
+	// skipped when the machine is more than 4x slower than the reference.
+	slow := float64(calib) / float64(perfCalibrationRef)
+	t.Logf("2000-element article layout: %v (calibration %v, %.1fx reference)", best, calib, slow)
+	if testing.Short() {
+		return
 	}
+	if raceSlowdown == 1 && slow > 4 {
+		t.Skipf("machine too loaded for the timing bound (calibration %.1fx reference)", slow)
+	}
+	limit := 100 * time.Millisecond * raceSlowdown
+	if raceSlowdown == 1 && slow > 1 {
+		limit = time.Duration(float64(limit) * slow)
+	}
+	if best > limit {
+		t.Errorf("layout took %v (want < %v)", best, limit)
+	}
+}
+
+// perfCalibrationRef is perfCalibration's time on an idle reference
+// machine (Zen3 desktop).
+const perfCalibrationRef = 5 * time.Millisecond
+
+var perfSink int
+
+// perfCalibration times a fixed CPU and memory workload (hashing, map and
+// slice updates, allocations: roughly what layout does).
+func perfCalibration() time.Duration {
+	start := time.Now()
+	m := make(map[uint32]int, 64)
+	var keep [][]byte
+	x := uint32(1)
+	for j := 0; j < 250000; j++ {
+		x = x*1664525 + 1013904223
+		m[x>>20] += j
+		if j%64 == 0 {
+			keep = append(keep, make([]byte, 32+int(x&127)))
+		}
+	}
+	perfSink += len(m) + len(keep)
+	return time.Since(start)
 }
 
 func BenchmarkLayoutArticle(b *testing.B) {

@@ -97,8 +97,9 @@ type Browser struct {
 	fonts      *text.FontDB
 	face       text.Face
 
-	tabs   []*tab
-	active int
+	tabs    []*tab
+	active  int
+	closing sync.WaitGroup // pages being closed (closePage)
 
 	ui      chan func()
 	wake    chan struct{}
@@ -182,9 +183,41 @@ func Run(cfg Config) error {
 	}
 	b.loop()
 	for _, t := range b.tabs {
-		t.page.Close()
+		b.closePage(t.page)
 	}
+	b.waitPagesClosed(pageCloseWait)
 	return win.Close()
+}
+
+// pageCloseWait bounds how long Run waits for closed pages to shut down.
+const pageCloseWait = 5 * time.Second
+
+// closePage shuts a page down without blocking the UI goroutine; Run
+// waits for every page closed this way (waitPagesClosed).
+func (b *Browser) closePage(p *engine.Page) {
+	b.closing.Add(1)
+	go func() {
+		defer b.closing.Done()
+		p.Close()
+	}()
+}
+
+// waitPagesClosed waits until the pages passed to closePage have shut
+// down (their event loops exited), at most d.
+func (b *Browser) waitPagesClosed(d time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		b.closing.Wait()
+		close(done)
+	}()
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-done:
+		return true
+	case <-t.C:
+		return false
+	}
 }
 
 // updateChromeHeight recomputes the chrome height in device px.
@@ -328,7 +361,7 @@ func (b *Browser) closeTab(i int) {
 		return
 	}
 	t := b.tabs[i]
-	go t.page.Close()
+	b.closePage(t.page)
 	b.tabs = append(b.tabs[:i], b.tabs[i+1:]...)
 	if len(b.tabs) == 0 {
 		b.quit = true

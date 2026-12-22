@@ -158,13 +158,19 @@ func htmlHints(n *dom.Node, b *strings.Builder) {
 	switch ln {
 	case "p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "caption", "legend":
 		if v, ok := attr(n, "align"); ok {
+			// div maps to the legacy -webkit- values (as Blink and Gecko
+			// do), which also align block-level children.
+			pre := ""
+			if ln == "div" {
+				pre = "-webkit-"
+			}
 			switch strings.ToLower(strings.TrimSpace(v)) {
 			case "left":
-				decl(b, "text-align", "left")
+				decl(b, "text-align", pre+"left")
 			case "right":
-				decl(b, "text-align", "right")
+				decl(b, "text-align", pre+"right")
 			case "center", "middle":
-				decl(b, "text-align", "center")
+				decl(b, "text-align", pre+"center")
 			case "justify":
 				decl(b, "text-align", "justify")
 			}

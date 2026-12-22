@@ -296,7 +296,23 @@ func (l *lctx) centerMargins(b *Box, w, avail float64, autoL, autoR bool) {
 			b.margin.Right += free
 		}
 	default:
-		// over-constrained: in rtl containing blocks the left margin yields
+		// over-constrained. With free space, the legacy -webkit- text-align
+		// values of the containing block (<center>, align=center) align the
+		// block itself, as in browsers.
+		if b.Parent != nil && free > 0 {
+			switch b.Parent.Style.TextAlign {
+			case css.TextAlignWebkitCenter:
+				b.margin.Left += free / 2
+				b.margin.Right += free / 2
+				return
+			case css.TextAlignWebkitRight:
+				b.margin.Left += free
+				return
+			case css.TextAlignWebkitLeft:
+				return
+			}
+		}
+		// in rtl containing blocks the left margin yields
 		if b.Parent != nil && b.Parent.Style.Direction == css.DirectionRtl && free != 0 {
 			b.margin.Left += free
 		}

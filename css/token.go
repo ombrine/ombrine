@@ -140,7 +140,13 @@ func NewTokenizerOpts(src string, opts TokenizerOptions) *Tokenizer {
 // Tokenize returns all tokens of src, excluding the final EOF token.
 func Tokenize(src string) []Token {
 	t := NewTokenizer(src)
-	var toks []Token
+	// minified CSS has about one token per 2-3 bytes; pre-size to avoid
+	// repeated growth on big sheets (capped: the hint is not a limit)
+	n := len(src)/2 + 8
+	if n > 1<<20 {
+		n = 1 << 20
+	}
+	toks := make([]Token, 0, n)
 	for {
 		tok := t.Next()
 		if tok.Type == EOFToken {

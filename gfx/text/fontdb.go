@@ -78,45 +78,50 @@ type fallbackKey struct {
 	style  Style
 }
 
-// Generic family preferences (first available wins; Go fonts are the
-// guaranteed last resort). These are the Linux tables; platformFontsFor
+// Generic family preferences (first available wins). These are the Linux
+// tables and follow Chromium on Linux: its default fonts are "Times New
+// Roman" (serif), "Arial" (sans-serif) and "Monospace", resolved through
+// fontconfig, which accepts only metric-compatible replacements (Liberation,
+// Tinos/Arimo/Cousine) for the first two; monospace and system-ui take
+// fontconfig's default preference order (DejaVu first). A generic family
+// with no available font is skipped like any other unavailable family
+// (cursive → "Comic Sans MS", fantasy → "Impact": when absent, the next
+// family in the list or the UA default is used). platformFontsFor
 // (fontdisco.go) puts the native fonts of Windows and macOS in front.
 var genericFamilies = map[string][]string{
-	"serif":      {"DejaVu Serif", "Liberation Serif", "Noto Serif", "FreeSerif", "Times New Roman", "Tinos", "Nimbus Roman", "Go"},
-	"sans-serif": {"DejaVu Sans", "Liberation Sans", "Noto Sans", "FreeSans", "Arial", "Arimo", "Nimbus Sans", "Lato", "Go"},
-	"monospace":  {"DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "FreeMono", "Courier New", "Cousine", "Nimbus Mono PS", "Go Mono"},
-	"cursive":    {"Comic Neue", "Comic Sans MS", "URW Chancery L", "Z003", "DejaVu Serif", "Go"},
-	"fantasy":    {"Impact", "Quicksand", "DejaVu Sans", "Go"},
-	"system-ui":  {"Noto Sans", "DejaVu Sans", "Liberation Sans", "Lato", "Go"},
-	"math":       {"Noto Sans Math", "DejaVu Math TeX Gyre", "STIX Two Math", "FreeSerif", "DejaVu Serif", "Go"},
-	"emoji":      {"Noto Color Emoji", "Noto Emoji", "Symbola", "DejaVu Sans", "Go"},
-	"fangsong":   {"Noto Serif CJK SC", "AR PL UMing CN", "Noto Serif", "Go"},
+	"serif":      {"Liberation Serif", "Tinos", "Times New Roman", "DejaVu Serif", "Noto Serif", "FreeSerif", "Nimbus Roman", "Go"},
+	"sans-serif": {"Liberation Sans", "Arimo", "Arial", "DejaVu Sans", "Noto Sans", "FreeSans", "Nimbus Sans", "Go"},
+	"monospace":  {"DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", "FreeMono", "Cousine", "Courier New", "Nimbus Mono PS", "Go Mono"},
+	"cursive":    {"Comic Sans MS"},
+	"fantasy":    {"Impact"},
+	"system-ui":  {"DejaVu Sans", "Noto Sans", "Liberation Sans", "Go"},
+	"math":       {"Latin Modern Math", "STIX Two Math", "DejaVu Math TeX Gyre", "Noto Sans Math"},
+	"emoji":      {"Noto Color Emoji", "Noto Emoji", "Symbola"},
+	"fangsong":   {"Noto Serif CJK SC", "AR PL UMing CN"},
 }
 
-var genericAliases = map[string]string{
-	"ui-sans-serif": "sans-serif", "ui-serif": "serif", "ui-monospace": "monospace", "ui-rounded": "sans-serif",
-	"-apple-system": "system-ui", "blinkmacsystemfont": "system-ui",
-}
-
-// Common web font names mapped to metric-compatible or similar Linux fonts
-// when the named font is not installed.
+// Metric-compatible replacements, applied (in both directions) when the
+// named family is not installed, as fontconfig's strong "same" bindings
+// and Skia's font equivalence classes do for Chromium. Other missing
+// families are NOT aliased: they are skipped so that the next family of
+// the list is tried.
 var familyAliases = map[string][]string{
-	"arial":           {"Liberation Sans", "Arimo", "DejaVu Sans"},
-	"helvetica":       {"Liberation Sans", "Nimbus Sans", "Arimo", "DejaVu Sans"},
-	"helvetica neue":  {"Liberation Sans", "Nimbus Sans", "DejaVu Sans"},
-	"times new roman": {"Liberation Serif", "Tinos", "Nimbus Roman", "DejaVu Serif"},
-	"times":           {"Liberation Serif", "Nimbus Roman", "DejaVu Serif"},
-	"courier new":     {"Liberation Mono", "Cousine", "Nimbus Mono PS", "DejaVu Sans Mono"},
-	"courier":         {"Liberation Mono", "Nimbus Mono PS", "DejaVu Sans Mono"},
-	"verdana":         {"DejaVu Sans"},
-	"tahoma":          {"DejaVu Sans"},
-	"georgia":         {"Gelasio", "DejaVu Serif"},
-	"segoe ui":        {"Noto Sans", "DejaVu Sans"},
-	"roboto":          {"Noto Sans", "DejaVu Sans"},
-	"consolas":        {"DejaVu Sans Mono", "Liberation Mono"},
-	"menlo":           {"DejaVu Sans Mono"},
-	"monaco":          {"DejaVu Sans Mono"},
-	"sf mono":         {"DejaVu Sans Mono"},
+	"arial":            {"Liberation Sans", "Arimo"},
+	"helvetica":        {"Liberation Sans", "Arimo"},
+	"arimo":            {"Liberation Sans", "Arial"},
+	"liberation sans":  {"Arimo", "Arial"},
+	"times new roman":  {"Liberation Serif", "Tinos"},
+	"times":            {"Liberation Serif", "Tinos"},
+	"tinos":            {"Liberation Serif", "Times New Roman"},
+	"liberation serif": {"Tinos", "Times New Roman"},
+	"courier new":      {"Liberation Mono", "Cousine"},
+	"courier":          {"Liberation Mono", "Cousine"},
+	"cousine":          {"Liberation Mono", "Courier New"},
+	"liberation mono":  {"Cousine", "Courier New"},
+	"cambria":          {"Caladea"},
+	"caladea":          {"Cambria"},
+	"calibri":          {"Carlito"},
+	"carlito":          {"Calibri"},
 }
 
 // Fonts tried (in order) for characters no listed family supports.
@@ -450,7 +455,7 @@ func narrow(c []*faceEntry, score func(*faceEntry) float64) []*faceEntry {
 // that exist. Caller holds db.mu.
 func (db *FontDB) lookupFamily(name string) []*faceEntry {
 	key := normKey(name)
-	if g, ok := genericAliases[key]; ok {
+	if g, ok := db.plat.genericAliases[key]; ok {
 		key = g
 	}
 	if prefs, ok := db.plat.generic[key]; ok {
@@ -590,10 +595,11 @@ func (db *FontDB) fallbackFor(r rune, weight int, style Style, stretch int) Face
 	}
 	if found == nil {
 		// Any indexed face covering r; group by family for matching.
+		// Web fonts are never used as system fallback (as in Chromium).
 		fams := map[string][]*faceEntry{}
 		var keys []string
 		for _, e := range db.entries {
-			if db.hasRune(e, r) {
+			if e.origin != 2 && db.hasRune(e, r) {
 				if _, ok := fams[e.key]; !ok {
 					keys = append(keys, e.key)
 				}

@@ -224,6 +224,16 @@ type FontFaceRule struct {
 	UnicodeRange []UnicodeRange // empty = all
 	Display      string
 	BaseURL      string
+	// FeatureSettings / VariationSettings are the font-feature-settings
+	// and font-variation-settings descriptors (nil = normal).
+	FeatureSettings   []FontFeature
+	VariationSettings []FontFeature
+	// SizeAdjust is the size-adjust multiplier (1 = 100%).
+	SizeAdjust float64
+	// AscentOverride, DescentOverride and LineGapOverride are fractions
+	// of the (size-adjusted) font size; negative means normal (the
+	// font's own metric).
+	AscentOverride, DescentOverride, LineGapOverride float64
 }
 
 // FontSource is one src entry: either a URL (with format hints) or local().

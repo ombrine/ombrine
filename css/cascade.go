@@ -1130,75 +1130,65 @@ const (
 	maxCustomProps  = 4096
 )
 
+// applyRegisteredDefaults resets non-inherited registered properties to
+// their initial value (and gives inherited ones their initial value at the
+// root or where nothing is inherited). Values are compared by identity, so
+// a child of an element that did not set them shares its parent's set: no
+// per-element copy (github.com's @property {inherits:false} used to copy
+// thousands of :root variables into every element).
 func (e *Engine) applyRegisteredDefaults(cs, parent *ComputedStyle, isRoot bool) {
 	if len(e.registered) == 0 {
 		return
 	}
-	var m map[string][]ComponentValue
+	ed := customEdit{src: cs.Custom}
 	for name, r := range e.registered {
 		if r.Inherits && !isRoot {
-			if _, ok := cs.Custom[name]; ok {
+			if _, ok := cs.Custom.Get(name); ok {
 				continue
 			}
 		}
 		if !r.HasInitial {
 			if !r.Inherits {
-				if _, ok := cs.Custom[name]; ok {
-					if m == nil {
-						m = copyCustom(cs.Custom)
-					}
-					delete(m, name)
-				}
+				ed.del(name)
 			}
 			continue
 		}
-		if m == nil {
-			m = copyCustom(cs.Custom)
-		}
-		m[name] = r.InitialValue
+		ed.set(name, r.InitialValue)
 	}
-	if m != nil {
-		cs.Custom = m
-	}
+	cs.Custom = ed.result()
 }
 
-func copyCustom(src map[string][]ComponentValue) map[string][]ComponentValue {
-	m := make(map[string][]ComponentValue, len(src)+4)
-	for k, v := range src {
-		m[k] = v
-	}
-	return m
-}
-
-func (e *Engine) computeCustom(inherited map[string][]ComponentValue, parent *ComputedStyle, wins map[string]candidate) map[string][]ComponentValue {
-	m := copyCustom(inherited)
+func (e *Engine) computeCustom(inherited *CustomProps, parent *ComputedStyle, wins map[string]candidate) *CustomProps {
+	m := &customEdit{src: inherited}
 	raw := map[string][]ComponentValue{}
 	for name, c := range wins {
 		d := c.decl
 		switch d.global {
 		case gInherit:
-			if v, ok := parent.Custom[name]; ok {
-				m[name] = v
+			if v, ok := parent.Custom.Get(name); ok {
+				m.set(name, v)
 			} else {
-				delete(m, name)
+				m.del(name)
 			}
 			continue
 		case gInitial:
-			delete(m, name)
 			if r, ok := e.registered[name]; ok && r.HasInitial {
-				m[name] = r.InitialValue
+				m.set(name, r.InitialValue)
+			} else {
+				m.del(name)
 			}
 			continue
 		case gUnset, gRevert, gRevertLayer:
 			if r, ok := e.registered[name]; ok && !r.Inherits {
-				delete(m, name)
 				if r.HasInitial {
-					m[name] = r.InitialValue
+					m.set(name, r.InitialValue)
+				} else {
+					m.del(name)
 				}
-			} else if v, ok := parent.Custom[name]; ok {
-				m[name] = v
+			} else if v, ok := parent.Custom.Get(name); ok {
+				m.set(name, v)
 			} else {
-				delete(m, name)
+				m.del(name)
 			}
 			continue
 		}
@@ -1250,20 +1240,20 @@ func (e *Engine) computeCustom(inherited map[string][]ComponentValue, parent *Co
 		stack = stack[:len(stack)-1]
 		state[name] = done
 		if invalid[name] {
-			delete(m, name)
+			m.del(name)
 			return
 		}
 		if !containsVar(toks) {
-			m[name] = toks
+			m.set(name, toks)
 			return
 		}
 		out, ok := substituteVars(toks, m, &budget, e.registered)
 		if !ok || countTokens(out) > maxCustomTokens {
-			delete(m, name)
+			m.del(name)
 			invalid[name] = true
 			return
 		}
-		m[name] = trimWS(out)
+		m.set(name, trimWS(out))
 	}
 	// deterministic order
 	names := make([]string, 0, len(raw))
@@ -1274,7 +1264,7 @@ func (e *Engine) computeCustom(inherited map[string][]ComponentValue, parent *Co
 	for _, n := range names {
 		resolve(n, 0)
 	}
-	return m
+	return m.result()
 }
 
 func countTokens(v []ComponentValue) int {
@@ -1319,11 +1309,18 @@ var envDefaults = map[string]string{
 
 // substituteVars replaces var()/env() references. It fails when a
 // reference is invalid without fallback or the budget is exhausted.
-func substituteVars(v []ComponentValue, custom map[string][]ComponentValue, budget *int, reg map[string]*PropertyRule) ([]ComponentValue, bool) {
+// customLookup reads custom property values (*CustomProps, *customEdit).
+type customLookup interface {
+	get(name string) ([]ComponentValue, bool)
+}
+
+func (c *CustomProps) get(name string) ([]ComponentValue, bool) { return c.Get(name) }
+
+func substituteVars(v []ComponentValue, custom customLookup, budget *int, reg map[string]*PropertyRule) ([]ComponentValue, bool) {
 	return substDepth(v, custom, budget, 0)
 }
 
-func substDepth(v []ComponentValue, custom map[string][]ComponentValue, budget *int, depth int) ([]ComponentValue, bool) {
+func substDepth(v []ComponentValue, custom customLookup, budget *int, depth int) ([]ComponentValue, bool) {
 	if depth > maxCVDepth {
 		return nil, false
 	}
@@ -1374,7 +1371,7 @@ func substDepth(v []ComponentValue, custom map[string][]ComponentValue, budget *
 					if !isCustomPropertyName(ref) {
 						return nil, false
 					}
-					val, found = custom[ref]
+					val, found = custom.get(ref)
 				} else if s, ok := envDefaults[asciiLower(ref)]; ok {
 					val, found = ParseComponentValues(s), true
 				}

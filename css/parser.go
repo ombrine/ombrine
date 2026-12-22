@@ -137,21 +137,40 @@ func (p *parser) consumeBadDeclRemnants(nested bool) {
 // consumeDeclaration tries to consume a declaration; ok=false means nothing
 // was returned (caller may reparse as a rule).
 func (p *parser) consumeDeclaration(nested bool) (Declaration, bool) {
+	return p.consumeDeclarationMode(nested, false)
+}
+
+// consumeDeclarationMode is consumeDeclaration; with speculative set the
+// caller rewinds on failure (block contents: declaration vs nested rule), so
+// a failed declaration returns as soon as the outcome is known instead of
+// consuming the remnants up to the next ';' or the end of the enclosing
+// block. Without this a group rule holding n style rules is parsed in
+// O(n^2): every rule would be scanned to the end of the block first.
+func (p *parser) consumeDeclarationMode(nested, speculative bool) (Declaration, bool) {
 	var d Declaration
+	fail := func() (Declaration, bool) {
+		if !speculative {
+			p.consumeBadDeclRemnants(nested)
+		}
+		return d, false
+	}
 	t := p.peek()
 	if t.Type != IdentToken {
-		p.consumeBadDeclRemnants(nested)
-		return d, false
+		return fail()
 	}
 	p.pos++
 	name := t.Value
 	p.skipWS()
 	if p.peek().Type != ColonToken {
-		p.consumeBadDeclRemnants(nested)
-		return d, false
+		return fail()
 	}
 	p.pos++
 	p.skipWS()
+	custom := isCustomPropertyName(name)
+	// speculative early rejection of a non-custom value that mixes a
+	// top-level {} block with other tokens (see the check below); after the
+	// block only whitespace and "!important" may follow.
+	sawBlock, sawOther := false, false
 	var val []ComponentValue
 	for {
 		n := p.peek()
@@ -160,6 +179,22 @@ func (p *parser) consumeDeclaration(nested bool) (Declaration, bool) {
 		}
 		if n.Type == RightBraceToken && nested {
 			break
+		}
+		if speculative && !custom {
+			switch {
+			case n.Type == WhitespaceToken:
+			case n.Type == LeftBraceToken:
+				if sawOther {
+					return d, false
+				}
+				sawBlock = true
+			case sawBlock && (n.Delim('!') || (n.Type == IdentToken && strings.EqualFold(n.Value, "important"))):
+			default:
+				if sawBlock {
+					return d, false
+				}
+				sawOther = true
+			}
 		}
 		val = append(val, p.consumeCV(0))
 	}
@@ -264,7 +299,7 @@ func (p *parser) consumeBlockContents(c pctx) []blockItem {
 			}
 		default:
 			mark := p.pos
-			if d, ok := p.consumeDeclaration(true); ok {
+			if d, ok := p.consumeDeclarationMode(true, true); ok {
 				addDecl(d)
 				continue
 			}
@@ -333,7 +368,7 @@ func (p *parser) noteTopRule(r Rule) {
 // consumeQualifiedRule consumes a prelude and block; returns a *StyleRule
 // (or *Keyframe inside @keyframes), or nil on error.
 func (p *parser) consumeQualifiedRule(c pctx, nested bool) Rule {
-	var prelude []ComponentValue
+	prelude := make([]ComponentValue, 0, 8)
 	for {
 		t := p.peek()
 		switch t.Type {

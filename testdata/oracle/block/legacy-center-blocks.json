@@ -1,0 +1,16 @@
+{
+  "title": "<center>, div align=center and text-align:-webkit-center/-webkit-right align block-level children (tables, blocks, block-in-inline); plain text-align:center does not",
+  "source": "original (real-site survey: news.ycombinator.com table)",
+  "probes": [
+    {"layout": "#t", "marker": "#c00000"},
+    {"layout": "#a", "marker": "#00c000"},
+    {"layout": "#n", "marker": "#0000c0"},
+    {"layout": "#w", "marker": "#c0c000"},
+    {"layout": "#r", "marker": "#00c0c0"},
+    {"layout": "#c", "marker": "#c000c0"},
+    {"layout": "#o"},
+    {"layout": "#bi", "marker": "#804000"},
+    {"css": "div[align]", "prop": "text-align"},
+    {"css": "#a", "prop": "margin-left"}
+  ]
+}

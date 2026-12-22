@@ -24,7 +24,9 @@ type ComputedStyle struct {
 
 	// Custom holds custom properties (--x) after var() substitution.
 	// Treat as immutable; it may be shared with the parent.
-	Custom map[string][]ComponentValue
+	// It is immutable and shared between parent and child styles (see
+	// CustomProps); never mutate it, build a new one instead.
+	Custom *CustomProps
 }
 
 // InheritedStyle groups inherited properties.

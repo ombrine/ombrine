@@ -52,45 +52,40 @@ func registeredSyntaxKind(s string) regSyntax {
 // properties to computed values. Inherited values (shared with the parent)
 // and unchanged initial values are already computed and skipped.
 func (e *Engine) computeRegisteredTyped(cs, parent *ComputedStyle, cx *computeCtx) {
-	if len(e.registered) == 0 || len(cs.Custom) == 0 {
+	if len(e.registered) == 0 || cs.Custom.Len() == 0 {
 		return
 	}
-	var m map[string][]ComponentValue
+	m := customEdit{src: cs.Custom}
 	for name, r := range e.registered {
 		kind := registeredSyntaxKind(r.Syntax)
 		if kind == regAny {
 			continue
 		}
-		v, ok := cs.Custom[name]
+		v, ok := cs.Custom.Get(name)
 		if !ok || len(v) == 0 {
 			continue
 		}
-		if pv := parent.Custom[name]; len(pv) > 0 && &pv[0] == &v[0] {
+		if pv, _ := parent.Custom.Get(name); len(pv) > 0 && &pv[0] == &v[0] {
 			continue
 		}
 		if len(r.InitialValue) > 0 && &r.InitialValue[0] == &v[0] {
 			continue
 		}
 		out, ok := computeTypedCustom(kind, v, cx)
-		if m == nil {
-			m = copyCustom(cs.Custom)
-		}
 		if ok {
-			m[name] = out
+			m.set(name, out)
 			continue
 		}
 		// invalid at computed-value time: behaves as unset
-		if pv, has := parent.Custom[name]; r.Inherits && has {
-			m[name] = pv
+		if pv, has := parent.Custom.Get(name); r.Inherits && has {
+			m.set(name, pv)
 		} else if r.HasInitial {
-			m[name] = r.InitialValue
+			m.set(name, r.InitialValue)
 		} else {
-			delete(m, name)
+			m.del(name)
 		}
 	}
-	if m != nil {
-		cs.Custom = m
-	}
+	cs.Custom = m.result()
 }
 
 func computeTypedCustom(kind regSyntax, v []ComponentValue, cx *computeCtx) ([]ComponentValue, bool) {

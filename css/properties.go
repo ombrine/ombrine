@@ -477,7 +477,7 @@ func propsByPriority() []*propDef {
 // possible.
 func (cs *ComputedStyle) GetPropertyValue(name string) string {
 	if isCustomPropertyName(name) {
-		if v, ok := cs.Custom[name]; ok {
+		if v, ok := cs.Custom.Get(name); ok {
 			return serializeCustomValue(v)
 		}
 		return ""
