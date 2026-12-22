@@ -180,8 +180,7 @@ func (w *Window) installWebSocket() {
 		var f wsFrame
 		if b, ok := blobOf(v); ok {
 			f = wsFrame{op: 2, payload: b.data}
-		} else if v.IsObject() && w.IsBufferSource(v) {
-			b, _, err := w.BytesOf(v)
+		} else if b, ok, err := w.BytesOf(v); ok {
 			c.Check(err)
 			f = wsFrame{op: 2, payload: b}
 		} else {
@@ -290,6 +289,16 @@ func (w *Window) wsConnect(ws *webSocket, rec *urlRec, protocols []string) {
 	}
 	origin := ws.origin
 	hostHeader := rec.hostPort()
+	// SameSite: the handshake is a subresource request of this document,
+	// so its cookie context is the document's site for cookies (the
+	// top-level site, or the null site for opaque origins and cross-site
+	// frames), as for fetch (netload cookie context)
+	var cookieCtx netload.CookieContext
+	if du := w.docURL(); du != nil {
+		cookieCtx.SiteForCookies = w.siteForCookies(du)
+	} else {
+		cookieCtx.SiteForCookies = &url.URL{Scheme: "data", Opaque: "cross-site"}
+	}
 
 	fail := func(msg string) {
 		w.Post("websocket", func() {
@@ -342,12 +351,19 @@ func (w *Window) wsConnect(ws *webSocket, rec *urlRec, protocols []string) {
 			b.WriteString("Sec-WebSocket-Protocol: " + strings.Join(protocols, ", ") + "\r\n")
 		}
 		if jar != nil && hu != nil {
-			var parts []string
-			for _, ck := range jar.Cookies(hu) {
-				parts = append(parts, ck.Name+"="+ck.Value)
-			}
-			if len(parts) > 0 {
-				b.WriteString("Cookie: " + strings.Join(parts, "; ") + "\r\n")
+			if cj, ok := jar.(*netload.CookieJar); ok {
+				if h := cj.CookieHeader(hu, cookieCtx); h != "" {
+					b.WriteString("Cookie: " + h + "\r\n")
+				}
+			} else if netload.SameSite(hu, cookieCtx.SiteForCookies) {
+				// a jar without SameSite support: same-site requests only
+				var parts []string
+				for _, ck := range jar.Cookies(hu) {
+					parts = append(parts, ck.Name+"="+ck.Value)
+				}
+				if len(parts) > 0 {
+					b.WriteString("Cookie: " + strings.Join(parts, "; ") + "\r\n")
+				}
 			}
 		}
 		b.WriteString("\r\n")
@@ -383,7 +399,11 @@ func (w *Window) wsConnect(ws *webSocket, rec *urlRec, protocols []string) {
 		}
 		if jar != nil && hu != nil {
 			if cks := resp.Cookies(); len(cks) > 0 {
-				jar.SetCookies(hu, cks)
+				if cj, ok := jar.(*netload.CookieJar); ok {
+					cj.SetCookiesFromResponse(hu, cks, cookieCtx)
+				} else if netload.SameSite(hu, cookieCtx.SiteForCookies) {
+					jar.SetCookies(hu, cks)
+				}
 			}
 		}
 		conn.SetDeadline(time.Time{})
@@ -565,11 +585,8 @@ func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Re
 				if typ == 1 {
 					v = Str(string(data))
 				} else if ws.binaryType == "arraybuffer" {
-					ab, err := w.NewArrayBuffer(data)
-					if err != nil {
-						return
-					}
-					v = ab
+					// data is this message's own buffer: no copy
+					v = w.rt.NewArrayBuffer(data).Value()
 				} else {
 					v = w.newBlob(&blobData{data: data})
 				}

@@ -1,0 +1,12 @@
+{
+  "title": "min-width: max-content and max-width: min-content clamp a specified width",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "title": "modern colors keep their space in shadows, gradients, borders and other color properties",
+  "probes": [
+    {
+      "css": "#c0",
+      "prop": "border-top-color"
+    },
+    {
+      "css": "#c1",
+      "prop": "border-left-color"
+    },
+    {
+      "css": "#c2",
+      "prop": "box-shadow"
+    },
+    {
+      "css": "#c3",
+      "prop": "box-shadow"
+    },
+    {
+      "css": "#c4",
+      "prop": "text-shadow"
+    },
+    {
+      "css": "#c5",
+      "prop": "background-image"
+    },
+    {
+      "css": "#c6",
+      "prop": "background-image"
+    },
+    {
+      "css": "#c7",
+      "prop": "background-color"
+    },
+    {
+      "css": "#c8",
+      "prop": "background-color"
+    },
+    {
+      "css": "#c9",
+      "prop": "outline-color"
+    },
+    {
+      "css": "#c10",
+      "prop": "fill"
+    },
+    {
+      "css": "#c11",
+      "prop": "stroke"
+    },
+    {
+      "css": "#c12",
+      "prop": "caret-color"
+    },
+    {
+      "css": "#c13",
+      "prop": "text-decoration-color"
+    },
+    {
+      "css": "#c14",
+      "prop": "column-rule-color"
+    }
+  ]
+}

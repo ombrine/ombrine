@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>structuredClone throws DataCloneError for Proxy objects</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<script>
+T("proxyObject",function(){try{structuredClone(new Proxy({a:1},{}));return "cloned"}catch(e){return e.name}});
+T("proxyNested",function(){try{structuredClone({x:[new Proxy([],{})]});return "cloned"}catch(e){return e.name}});
+T("proxyTrapsNotRun",function(){var log=[];var p=new Proxy({a:1},{ownKeys:function(t){log.push("ownKeys");return Reflect.ownKeys(t)},get:function(t,k){log.push("get");return t[k]}});try{structuredClone(p)}catch(e){}return log});
+</script>
+</body></html>

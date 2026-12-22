@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>color-mix-currentcolor</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}#g{color:rgb(0,128,0)}#p{color:lab(50 40 30)}#p div{color:inherit}#q{color:color-mix(in srgb, red, blue)}#q div{border-top:1px solid;color:color-mix(in lab, currentcolor 25%, white)}#c0{color:color-mix(in srgb, currentcolor, white)}#c1{color:color-mix(in srgb, currentcolor 50%, transparent)}#c2{color:color-mix(in oklab, currentcolor, red)}#c3{color:rgb(from currentcolor r g b)}#c4{color:oklch(from currentcolor l c h / 0.5)}#c5{border-top-color:color-mix(in srgb, currentcolor, white)}#c6{background-color:rgb(from currentcolor b g r)}#c7{color:color-mix(in srgb, canvastext, white)}#c8{color:color-mix(in srgb, light-dark(red, blue), white)}#c9{color:rgb(from canvastext r g b / 0.5)}
+</style></head>
+<body>
+<div id=g><div id=c0>c0</div>
+<div id=c1>c1</div>
+<div id=c2>c2</div>
+<div id=c3>c3</div>
+<div id=c4>c4</div>
+<div id=c5>c5</div>
+<div id=c6>c6</div>
+<div id=c7>c7</div>
+<div id=c8>c8</div>
+<div id=c9>c9</div></div>
+<div id=p><div id=pi>pi</div></div><div id=q><div id=qi>qi</div></div>
+</body></html>

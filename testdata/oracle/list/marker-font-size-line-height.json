@@ -1,0 +1,14 @@
+{
+  "title": "a large ::marker font grows the first line box of an outside list item",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "title": "computed 3D transforms serialize as matrix3d()",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "transform"
+    },
+    {
+      "css": "#b",
+      "prop": "transform"
+    },
+    {
+      "css": "#c",
+      "prop": "transform"
+    },
+    {
+      "css": "#d",
+      "prop": "transform"
+    },
+    {
+      "css": "#e",
+      "prop": "transform"
+    },
+    {
+      "css": "#f",
+      "prop": "transform"
+    },
+    {
+      "css": "#g",
+      "prop": "transform"
+    },
+    {
+      "css": "#h",
+      "prop": "transform"
+    }
+  ]
+}

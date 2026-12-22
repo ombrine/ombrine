@@ -1,0 +1,12 @@
+{
+  "title": "inside square marker paint extent and content offset",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "paint": "#c00000"
+    }
+  ]
+}

@@ -89,6 +89,10 @@ type Table struct {
 	// top and the first footer group at the bottom regardless of position;
 	// other header/footer groups are treated as bodies.
 	Groups []RowGroup
+	// MinWidth is a lower bound for the grid box's border-box width (the
+	// captions' min-content widths: a caption wider than the columns
+	// widens the grid, as in browsers). 0 = none.
+	MinWidth float64
 }
 
 // BorderSegment is a resolved collapsed border to paint: a straight segment

@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux
 
 // Command oracle runs the differential test corpus (testdata/oracle) on our
 // engine and on headless Chromium and compares the results.

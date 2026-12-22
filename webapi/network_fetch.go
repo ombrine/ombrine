@@ -355,8 +355,7 @@ func (c *Call) extractBody(v js.Value) (data []byte, ctype string) {
 		case *searchParams:
 			return []byte(serializeURLEncoded(h.list)), "application/x-www-form-urlencoded;charset=UTF-8"
 		}
-		if c.W.IsBufferSource(v) {
-			b, _, err := c.W.BytesOf(v)
+		if b, ok, err := c.W.BytesOf(v); ok {
 			c.Check(err)
 			return b, ""
 		}

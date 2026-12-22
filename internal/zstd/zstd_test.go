@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"browser/internal/fuzzcheck"
 )
 
 // The testdata/*.zst vectors were produced once, at development time, by
@@ -259,19 +261,74 @@ func TestGarbage(t *testing.T) {
 
 func FuzzDecode(f *testing.F) {
 	for path, comp := range loadVectors(f) {
-		if len(comp) < 8192 && !strings.Contains(path, "40m") {
+		if len(comp) <= 64<<10 && !strings.Contains(path, "40m") {
 			f.Add(comp)
 		}
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		out, err := Decode(data, 1<<20)
-		if err != nil && strings.Contains(err.Error(), "internal:") {
-			t.Fatalf("recovered panic: %v", err)
-		}
-		if len(out) > 1<<20 {
-			t.Fatalf("cap exceeded: %d", len(out))
-		}
+		fuzzcheck.Run(t, func() {
+			out, err := Decode(data, 1<<20)
+			if err != nil && strings.Contains(err.Error(), "internal:") {
+				t.Fatalf("recovered panic: %v", err)
+			}
+			if len(out) > 1<<20 {
+				t.Fatalf("cap exceeded: %d", len(out))
+			}
+		}, data)
 	})
+}
+
+// FuzzDecodeLimits checks that MaxOutput and MaxWindow are honoured
+// exactly: a stream that decodes under a cap decodes to the same bytes
+// with the cap set to its output size, and fails one byte below it.
+func FuzzDecodeLimits(f *testing.F) {
+	for path, comp := range loadVectors(f) {
+		if len(comp) <= 16<<10 && !strings.Contains(path, "40m") {
+			f.Add(comp, uint32(1<<20), uint32(0))
+		}
+	}
+	f.Add(readVector(f, "html.l1.zst"), uint32(100), uint32(1<<10))
+	f.Add(readVector(f, "zeros.l1.zst"), uint32(40000), uint32(1<<10))
+	f.Fuzz(func(t *testing.T, data []byte, maxOut, maxWindow uint32) {
+		fuzzcheck.Run(t, func() {
+			o := Options{MaxOutput: int(maxOut % (1<<20 + 1)), MaxWindow: int(maxWindow % (1<<24 + 1))}
+			out, err := DecodeOptions(data, o)
+			if err != nil {
+				if strings.Contains(err.Error(), "internal:") {
+					t.Fatalf("recovered panic: %v", err)
+				}
+				return
+			}
+			if len(out) > o.MaxOutput {
+				t.Fatalf("cap %d exceeded: %d", o.MaxOutput, len(out))
+			}
+			exact := o
+			exact.MaxOutput = len(out)
+			if out2, err := DecodeOptions(data, exact); err != nil || !bytes.Equal(out, out2) {
+				t.Fatalf("cap = output size (%d): %v", len(out), err)
+			}
+			if len(out) > 0 {
+				below := o
+				below.MaxOutput = len(out) - 1
+				if _, err := DecodeOptions(data, below); err == nil {
+					t.Fatalf("accepted %d bytes with cap %d", len(out), below.MaxOutput)
+				}
+			}
+			wide := exact
+			wide.MaxWindow = 1 << 27
+			if out3, err := DecodeOptions(data, wide); err != nil || !bytes.Equal(out, out3) {
+				t.Fatalf("larger window changed the result: %v", err)
+			}
+		}, data, maxOut, maxWindow)
+	})
+}
+
+func readVector(t testing.TB, name string) []byte {
+	b, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 // TestExternalCorpus decodes every *.zst in $ZSTD_CORPUS_DIR and compares

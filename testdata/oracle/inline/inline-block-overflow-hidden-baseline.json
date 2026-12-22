@@ -1,0 +1,14 @@
+{
+  "title": "an overflow:hidden inline-block uses its bottom margin edge as baseline; a visible one uses its last line",
+  "probes": [
+    {
+      "layout": "#p"
+    },
+    {
+      "layout": "#v"
+    },
+    {
+      "layout": "#h"
+    }
+  ]
+}

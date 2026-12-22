@@ -1,0 +1,17 @@
+{
+  "title": "content attr() resolves in the computed value",
+  "probes": [
+    {
+      "js": "getComputedStyle(a,'::before').content"
+    },
+    {
+      "js": "getComputedStyle(b,'::before').content"
+    },
+    {
+      "js": "getComputedStyle(c,'::before').content"
+    },
+    {
+      "js": "getComputedStyle(d,'::before').content"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "title": "line-through band with explicit thickness (transparent text, coloured decoration)",
+  "probes": [
+    {
+      "layout": "#b"
+    },
+    {
+      "paint": "#0000c0"
+    }
+  ]
+}

@@ -86,7 +86,7 @@ func TestPathologicalScans(t *testing.T) {
 	if img == nil || !errors.Is(err, common.ErrLimit) {
 		t.Errorf("want partial image + ErrLimit, got %v", err)
 	}
-	if d > 3*time.Second {
+	if d > raceSlowdown*3*time.Second {
 		t.Errorf("too slow: %v", d)
 	}
 	// A few refinement scans are legitimate and must decode cleanly.

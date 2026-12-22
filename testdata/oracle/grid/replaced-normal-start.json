@@ -1,0 +1,9 @@
+{
+  "title": "replaced grid items (canvas) keep their natural size with justify/align normal",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    }
+  ]
+}

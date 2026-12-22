@@ -1,0 +1,15 @@
+{
+  "title": "text-overflow:ellipsis: the clipped text stops before the box edge, the ellipsis is painted inside it",
+  "tolerance": 1,
+  "probes": [
+    {
+      "paint": "#c00000"
+    },
+    {
+      "paint": "#0000c0"
+    },
+    {
+      "js": "document.getElementById('q').scrollWidth"
+    }
+  ]
+}

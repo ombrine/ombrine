@@ -1,0 +1,17 @@
+{
+  "title": "vertical-align text-top/text-bottom align to the parent content area edges",
+  "probes": [
+    {
+      "layout": "#p"
+    },
+    {
+      "layout": "#tt"
+    },
+    {
+      "layout": "#tb"
+    },
+    {
+      "layout": "#tt2"
+    }
+  ]
+}

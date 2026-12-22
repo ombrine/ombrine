@@ -921,7 +921,7 @@ func (e *Engine) build(el Element, parent *ComputedStyle, pseudo PseudoElement, 
 	if len(customWin) > 0 {
 		cs.Custom = e.computeCustom(cs.Custom, parent, customWin)
 	}
-	cx := &computeCtx{cs: cs, parent: parent, env: &e.media, baseURL: e.BaseURL, isRoot: isRoot}
+	cx := &computeCtx{cs: cs, parent: parent, env: &e.media, baseURL: e.BaseURL, isRoot: isRoot, el: el}
 	rfs := parent.RootFontSize()
 	rlh := parent.rootLineHeightPx()
 	cx.lc = lengthCtx{fontSize: parent.FontSize, rootFontSize: rfs, lineHeight: parent.LineHeightPx(), rootLineHeight: rlh,
@@ -980,6 +980,7 @@ func (e *Engine) build(el Element, parent *ComputedStyle, pseudo PseudoElement, 
 	}
 	advance(4)
 	fixup(cs, parent, isRoot, pseudo)
+	e.computeRegisteredTyped(cs, parent, cx)
 	return cs
 }
 
@@ -1089,8 +1090,9 @@ func fixup(cs, parent *ComputedStyle, isRoot bool, pseudo PseudoElement) {
 	zeroIf(&cs.BorderRightWidth, cs.BorderRightStyle)
 	zeroIf(&cs.BorderBottomWidth, cs.BorderBottomStyle)
 	zeroIf(&cs.BorderLeftWidth, cs.BorderLeftStyle)
-	zeroIf(&cs.OutlineWidth, cs.OutlineStyle)
-	zeroIf(&cs.ColumnRuleWidth, cs.ColumnRuleStyle)
+	// outline-width and column-rule-width are not zeroed by style none
+	// (css-ui-4 / css-multicol-1 as implemented by Chromium); consumers
+	// check the style.
 	// overflow: visible/clip pair with a scrollable value
 	vis := func(o Overflow) bool { return o == OverflowVisible || o == OverflowClip }
 	if vis(cs.OverflowX) != vis(cs.OverflowY) {

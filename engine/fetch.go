@@ -114,6 +114,22 @@ func (f *fetcher) start(ctx context.Context, req netload.Request, done func()) *
 	return fut
 }
 
+// startObserved is start with a completion observer that receives the
+// fetch error (on the worker goroutine).
+func (f *fetcher) startObserved(ctx context.Context, req netload.Request, obs func(err error)) *future {
+	fut := newFuture(req.URL.String())
+	j := &fetchJob{ctx: ctx, req: req, fut: fut, host: hostKey(req.URL)}
+	if obs != nil {
+		j.done = func() { obs(fut.err) }
+	}
+	f.inflight.Add(1)
+	f.mu.Lock()
+	f.waiting = append(f.waiting, j)
+	f.mu.Unlock()
+	f.pump()
+	return fut
+}
+
 // startFunc queues a fetch of u performed by do (under the same
 // concurrency limits as start).
 func (f *fetcher) startFunc(ctx context.Context, u *url.URL, do func(ctx context.Context) (*netload.Response, error), done func()) *future {

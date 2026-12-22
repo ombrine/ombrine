@@ -1,0 +1,13 @@
+{
+  "title": "Removing the focused element fires blur and focusout synchronously",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.removeFocused"
+    },
+    {
+      "js": "R.removeAncestorOfFocused"
+    }
+  ],
+  "known_failure": "dom: removing the focused element clears focus silently (Document.removedSubtreeState); Chromium fires blur/focusout. Needs a dom hook for webapi (dom/TODO.md)"
+}

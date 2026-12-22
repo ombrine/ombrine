@@ -1,0 +1,87 @@
+{
+  "title": "Range setStart/setEnd edge cases, select*, collapsed and commonAncestorContainer",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.initial"
+    },
+    {
+      "js": "R.endBeforeStartCollapses"
+    },
+    {
+      "js": "R.startAfterEndCollapses"
+    },
+    {
+      "js": "R.offsetTooBigText"
+    },
+    {
+      "js": "R.offsetTooBigElem"
+    },
+    {
+      "js": "R.offsetEqualChildCount"
+    },
+    {
+      "js": "R.doctypeStart"
+    },
+    {
+      "js": "R.negativeOffset"
+    },
+    {
+      "js": "R.setStartBeforeAfter"
+    },
+    {
+      "js": "R.setStartBeforeNoParent"
+    },
+    {
+      "js": "R.selectNode"
+    },
+    {
+      "js": "R.selectNodeContents"
+    },
+    {
+      "js": "R.selectNodeContentsText"
+    },
+    {
+      "js": "R.selectNodeContentsComment"
+    },
+    {
+      "js": "R.selectNodeDoc"
+    },
+    {
+      "js": "R.selectNodeContentsDoctype"
+    },
+    {
+      "js": "R.commonAncestorText"
+    },
+    {
+      "js": "R.commonAncestorCross"
+    },
+    {
+      "js": "R.detachedRootSwitch"
+    },
+    {
+      "js": "R.detachedRootSwitchStart"
+    },
+    {
+      "js": "R.fragmentRange"
+    },
+    {
+      "js": "R.collapseToStart"
+    },
+    {
+      "js": "R.cloneRangeIndependent"
+    },
+    {
+      "js": "R.detachNoop"
+    },
+    {
+      "js": "R.rangeConstructor"
+    },
+    {
+      "js": "R.rangeConstants"
+    },
+    {
+      "js": "R.toStringSpan"
+    }
+  ]
+}

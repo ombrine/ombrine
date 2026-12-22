@@ -7,6 +7,5 @@
     {
       "layout": "#c"
     }
-  ],
-  "known_failure": "layout: inline-block baseline 1px low (ascent/descent rounding; see inline/strut-line-box)"
+  ]
 }

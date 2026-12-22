@@ -1,0 +1,18 @@
+{
+  "title": "::first-line font-size change affects the first line box height and where it wraps",
+  "probes": [
+    {
+      "layout": "#p"
+    },
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#b"
+    }
+  ],
+  "known_failure": "layout (::first-line): after an atomic inline on the first line, the following text is measured for line breaking with the element's own 16px font but laid out with the 32px ::first-line font: span #c 'bbb' stays on line 1 at [106,16,58,19] overflowing the 150px box, expected wrapped to line 2 at [0,40,29,19]; #b then lands at x=77 instead of 116"
+}

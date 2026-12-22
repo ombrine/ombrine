@@ -6,6 +6,7 @@ import (
 	"browser/css"
 	"browser/dom"
 	"browser/gfx/text"
+	"browser/internal/secfetch"
 	"browser/netload"
 	"browser/style"
 	"browser/webapi"
@@ -23,6 +24,57 @@ type sheetLoad struct {
 	depth   int
 	cors    webapi.CORSSetting // crossorigin state when the fetch started
 	prov    *fetchProv         // provenance of a CORS-mode fetch (nil: no-cors)
+	// provenance recorded when the response arrived (applySheet):
+	// finalURL is the URL of the last redirect hop, clean reports that
+	// the response was same-origin with the document's effective origin
+	// across every hop (no-cors) or passed the CORS check (CORS mode)
+	provKnown bool
+	finalURL  string
+	clean     bool
+}
+
+// maxSheetProv bounds the style sheet provenance records of a document;
+// sheets beyond it have no record (cssRules access fails closed).
+const maxSheetProv = 4096
+
+// recordSheetProv records the provenance of sl's response and binds it
+// to sheet, the object parsed from it.
+func (ds *docState) recordSheetProv(sl *sheetLoad, sheet *css.Stylesheet) {
+	if !sl.provKnown {
+		sl.provKnown = true
+		resp, err := sl.fut.resp, sl.fut.err
+		switch {
+		case err != nil || resp == nil:
+			sl.clean = false
+		case sl.prov != nil:
+			sl.clean = sl.prov.tainting != secfetch.Opaque
+		default:
+			sl.clean = ds.noCORSClean(resp)
+		}
+		if resp != nil && resp.URL != nil {
+			sl.finalURL = resp.URL.String()
+		}
+	}
+	if sheet == nil {
+		return
+	}
+	if ds.sheetProv == nil {
+		ds.sheetProv = map[*css.Stylesheet]*sheetLoad{}
+	}
+	if len(ds.sheetProv) < maxSheetProv {
+		ds.sheetProv[sheet] = sl
+	}
+}
+
+// styleSheetOriginClean reports the provenance recorded for a style
+// sheet object parsed from a fetched response (<link> or @import). It
+// depends only on the sheet object, never on its owner's current state.
+func (ds *docState) styleSheetOriginClean(sheet *css.Stylesheet) (clean, known bool) {
+	sl := ds.sheetProv[sheet]
+	if sl == nil || !sl.provKnown {
+		return false, false
+	}
+	return sl.clean, true
 }
 
 // linkChanged (re)starts loading a <link> element's stylesheet.
@@ -109,6 +161,10 @@ func (ds *docState) applySheet(sl *sheetLoad) {
 		}
 		sheet = css.ParseStylesheet(src, resp.URL.String(), css.OriginAuthor)
 	}
+	if sheet == nil && sl.imp != nil {
+		sheet = css.ParseStylesheet("", sl.href, css.OriginAuthor)
+	}
+	ds.recordSheetProv(sl, sheet)
 	if sl.link != nil {
 		if ds.sheets[sl.link] != sl {
 			return // superseded
@@ -125,9 +181,6 @@ func (ds *docState) applySheet(sl *sheetLoad) {
 		ds.loadImports(sheet, sl.depth+1)
 		ds.fireSimple(sl.link, "load")
 	} else if sl.imp != nil {
-		if sheet == nil {
-			sheet = css.ParseStylesheet("", sl.href, css.OriginAuthor)
-		}
 		sl.imp.Sheet = sheet
 		ds.loadImports(sheet, sl.depth+1)
 		ds.res.Engine.Invalidate()

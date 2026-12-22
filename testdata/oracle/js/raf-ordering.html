@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>requestAnimationFrame callback ordering, cancelation, timestamps and microtasks between callbacks</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<!--probe:R.log-->
+<script>
+window.done=false;R.log=[];var L=R.log;
+setTimeout(function(){
+  var ts=[];
+  requestAnimationFrame(function(t){ts.push(t);L.push("r1");Promise.resolve().then(function(){L.push("r1-p")});requestAnimationFrame(function(t2){L.push("r-next:"+(t2>t));window.done=true})});
+  var c=requestAnimationFrame(function(){L.push("canceled")});
+  requestAnimationFrame(function(t){ts.push(t);L.push("r2");cancelAnimationFrame(c3)});
+  var c3=requestAnimationFrame(function(){L.push("canceled-in-frame")});
+  cancelAnimationFrame(c);
+  requestAnimationFrame(function(t){L.push("r3:sameTs="+(t===ts[0]&&t===ts[1]))});
+  L.push("idsIncrease:"+(c3>c)+":"+(typeof c));
+  cancelAnimationFrame(999999);cancelAnimationFrame("x");
+},20);
+</script>
+</body></html>

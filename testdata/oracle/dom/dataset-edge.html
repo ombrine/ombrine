@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>dataset camelCase conversions, invalid names, delete, enumeration order</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<div id=a data-foo-bar="1" data-x="2" data--lead="3" data-a-1="4" data-Upper-Case="5" data-="6" data-tail-="7" data-b-="8" DATA-SHOUT="9" data-foo_bar="10" xdata-no="11"></div>
+<script>
+var a=document.getElementById("a"),ds=a.dataset;
+T("keys",function(){return Object.keys(ds)});
+T("values",function(){return Object.keys(ds).map(function(k){return ds[k]})});
+T("forIn",function(){var o=[];for(var k in ds)o.push(k);return o});
+T("lookups",function(){return [ds.fooBar,ds["foo-bar"],ds.x,ds.Lead,ds["-lead"],ds.a1,ds["a-1"],ds.upperCase,ds.shout,ds[""],ds.foo_bar,ds.no]});
+T("setCamel",function(){ds.newKeyName="v";ds.aBC="w";ds.x9="z";return [a.getAttribute("data-new-key-name"),a.getAttribute("data-a-b-c"),a.getAttribute("data-x9")]});
+T("setInvalidDash",function(){ds["bad-name"]="v"});
+T("setDashDigitOk",function(){ds["a-1b"]="ok";return a.getAttribute("data-a-1b")});
+T("setLeadingUpper",function(){ds.Lead2="v";return [a.getAttribute("data--lead2"),ds.Lead2]});
+T("setInvalidXmlName",function(){ds["sp ace"]="v"});
+T("setUnicode",function(){ds["éa"]="u";return a.getAttribute("data-éa")});
+T("numberCoerce",function(){ds.num=5;ds.nul=null;ds.und=undefined;return [ds.num,ds.nul,ds.und,typeof ds.num]});
+T("deleteExisting",function(){var r=delete ds.fooBar;return [r,a.hasAttribute("data-foo-bar"),"fooBar" in ds]});
+T("deleteMissing",function(){return delete ds.missingThing});
+T("deleteInvalidName",function(){return [delete ds["bad-name"],a.hasAttribute("data-bad-name")]});
+T("inOperator",function(){return ["x" in ds,"y" in ds,"a1" in ds,"toString" in ds,"hasOwnProperty" in ds]});
+T("ownPropDescriptor",function(){var d=Object.getOwnPropertyDescriptor(ds,"x");return [d.value,d.writable,d.enumerable,d.configurable]});
+T("definePropertyValue",function(){Object.defineProperty(ds,"dv",{value:"q"});return a.getAttribute("data-dv")});
+T("orderAfterSet",function(){var d=document.createElement("div");d.setAttribute("data-z","1");d.dataset.a="2";d.setAttribute("data-m","3");d.dataset.z="9";d.removeAttribute("data-a");d.dataset.a="4";return Object.keys(d.dataset)});
+T("toStringTag",function(){return [Object.prototype.toString.call(ds),ds instanceof DOMStringMap,a.dataset===ds,JSON.stringify(document.createElement("p").dataset)]});
+T("svgDataset",function(){var s=document.createElementNS("http://www.w3.org/2000/svg","g");s.dataset.k="v";return [s.getAttribute("data-k"),Object.keys(s.dataset)]});
+T("attrUppercaseAfterParse",function(){var d=document.createElement("div");d.setAttribute("data-Mixed","1");return [Object.keys(d.dataset),d.getAttributeNames()]});
+T("nsAttrIgnored",function(){var d=document.createElement("div");d.setAttributeNS("urn:x","data-ns","1");d.setAttribute("data-plain","2");return Object.keys(d.dataset)});
+</script>
+</body></html>

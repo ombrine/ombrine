@@ -1,0 +1,51 @@
+{
+  "title": "MutationObserver record contents: subtree, attributeOldValue, attributeFilter, characterData, takeRecords",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.optionsErrors"
+    },
+    {
+      "js": "R.impliedAttributes"
+    },
+    {
+      "js": "R.impliedCharacterData"
+    },
+    {
+      "js": "R.attributeFilter"
+    },
+    {
+      "js": "R.attributeNS"
+    },
+    {
+      "js": "R.sameValueStillRecords"
+    },
+    {
+      "js": "R.childListSiblings"
+    },
+    {
+      "js": "R.innerHTMLRecords"
+    },
+    {
+      "js": "R.textContentOnText"
+    },
+    {
+      "js": "R.normalizeRecords"
+    },
+    {
+      "js": "R.subtreeRemovedTransient"
+    },
+    {
+      "js": "R.noSubtree"
+    },
+    {
+      "js": "R.reobserveReplacesOptions"
+    },
+    {
+      "js": "R.takeRecordsEmpty"
+    },
+    {
+      "js": "R.recordProps"
+    }
+  ]
+}

@@ -1,14 +1,25 @@
 package engine
 
 import (
+	"image"
+
+	"browser/dom"
 	"browser/layout"
+	"browser/resource"
 	"browser/svg"
 )
 
-// init connects package svg to layout's inline-SVG and SVG-image hooks.
+// init connects package svg to layout's inline-SVG and SVG-image hooks,
+// and layout to svg's foreignObject hooks.
 func init() {
 	layout.RenderSVG = svg.Render
 	layout.SVGIntrinsicSize = svg.IntrinsicSize
 	layout.SVGHitTest = svg.HitTest
-	layout.RenderSVGDocument = svg.RenderDocument
+	// SVG documents used as images never load external resources
+	// (restrictSVGImage, engine/images.go)
+	layout.RenderSVGDocument = func(doc *dom.Document, w, h int, res resource.Provider) *image.RGBA {
+		return svg.RenderDocument(doc, w, h, restrictSVGImage(res))
+	}
+	// <foreignObject>: svg.RenderForeignObject / HitTestForeignObject
+	layout.InstallSVGHooks()
 }

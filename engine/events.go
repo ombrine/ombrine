@@ -36,6 +36,7 @@ type KeyDetail struct {
 	Alt, Meta   bool
 	CharCode    int
 	KeyCode     int
+	IsComposing bool // keys consumed by an input method ("Process")
 }
 
 // InputDetail is the Detail of beforeinput/input events.
@@ -62,11 +63,19 @@ func (ds *docState) dispatch(target *dom.Node, ev *dom.Event) bool {
 		return false
 	}
 	ev.IsTrusted = true
+	if activationTriggering(ev) {
+		ds.notifyActivation() // before dispatch (HTML activation notification)
+	}
+	key := ""
+	if kd, isKey := ev.Detail.(*KeyDetail); isKey && ev.Type == "keydown" {
+		key = kd.Key
+	}
 	if AdaptEvent != nil {
 		AdaptEvent(ev)
 	}
 	ok := true
 	ds.p.safely("dispatch "+ev.Type, func() { ok = ds.win.DispatchEvent(target, ev) })
+	ds.smilTrigger(target, ev.Type, key) // SMIL event-based begin/end (smil.go)
 	return ok && !ev.DefaultPrevented()
 }
 
@@ -113,6 +122,9 @@ func keyEvent(typ string, k platform.KeyEvent) *dom.Event {
 	ev.Interface = "KeyboardEvent"
 	d := &KeyDetail{Key: k.Key, Code: k.Code, Repeat: k.Repeat, KeyCode: legacyKeyCode(k.Key)}
 	d.Ctrl, d.Shift, d.Alt, d.Meta = modsDetail(k.Mods)
+	if k.Key == "Process" {
+		d.KeyCode, d.IsComposing = 229, true // key consumed by an IME
+	}
 	if typ == "keypress" {
 		r := []rune(k.Text)
 		if len(r) > 0 {

@@ -10,6 +10,5 @@
     {
       "layout": ".ib"
     }
-  ],
-  "known_failure": "layout: baseline at 15.54px instead of 15px for DejaVu Sans 16px/20px: Blink rounds ascent (14.85->15) and descent (3.77->4) to whole px and floors half-leading; inline content area 23.28px vs 24px for 20px DejaVu Sans Mono"
+  ]
 }

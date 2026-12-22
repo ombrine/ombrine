@@ -1,0 +1,17 @@
+{
+  "title": "break-word does not reduce min-content but anywhere/word-break:break-word/break-all do (shrink-to-fit floats)",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    }
+  ]
+}

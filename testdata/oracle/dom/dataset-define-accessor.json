@@ -1,0 +1,13 @@
+{
+  "title": "Object.defineProperty with an accessor descriptor on a DOMStringMap (named setter) fails",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.accessorThrows"
+    },
+    {
+      "js": "R.reflectDefineFalse"
+    }
+  ],
+  "known_failure": "js: host exotic objects have no [[DefineOwnProperty]] hook, so an accessor descriptor on a DOMStringMap is defined as an ordinary property instead of failing (js/TODO.md)"
+}

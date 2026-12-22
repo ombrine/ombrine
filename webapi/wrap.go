@@ -218,6 +218,8 @@ var svgTagClass = map[string]string{
 	"clipPath": "SVGClipPathElement", "mask": "SVGMaskElement", "pattern": "SVGPatternElement", "marker": "SVGMarkerElement",
 	"style": "SVGStyleElement", "script": "SVGScriptElement", "a": "SVGAElement", "foreignObject": "SVGForeignObjectElement",
 	"filter": "SVGFilterElement", "switch": "SVGSwitchElement", "metadata": "SVGMetadataElement", "view": "SVGViewElement",
+	"animate": "SVGAnimateElement", "set": "SVGSetElement", "animateTransform": "SVGAnimateTransformElement",
+	"animateMotion": "SVGAnimateMotionElement", "mpath": "SVGMPathElement",
 }
 
 // svgClasses lists SVG interfaces with their parents (in definition order).
@@ -238,6 +240,9 @@ var svgClasses = [][2]string{
 	{"SVGScriptElement", "SVGElement"}, {"SVGAElement", "SVGGraphicsElement"},
 	{"SVGForeignObjectElement", "SVGGraphicsElement"}, {"SVGFilterElement", "SVGElement"},
 	{"SVGSwitchElement", "SVGGraphicsElement"}, {"SVGMetadataElement", "SVGElement"}, {"SVGViewElement", "SVGElement"},
+	{"SVGAnimationElement", "SVGElement"}, {"SVGAnimateElement", "SVGAnimationElement"},
+	{"SVGSetElement", "SVGAnimationElement"}, {"SVGAnimateTransformElement", "SVGAnimationElement"},
+	{"SVGAnimateMotionElement", "SVGAnimationElement"}, {"SVGMPathElement", "SVGElement"},
 }
 
 // htmlClasses lists HTML interfaces with parents and reflected attributes

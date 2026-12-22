@@ -1,0 +1,20 @@
+{
+  "title": "pre-wrap keeps spaces, wraps at them and lets trailing spaces hang",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#s1"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#s2"
+    },
+    {
+      "js": "document.getElementById('a').scrollWidth"
+    }
+  ]
+}

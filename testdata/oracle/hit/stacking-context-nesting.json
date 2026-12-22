@@ -1,0 +1,36 @@
+{
+  "title": "a high z-index inside a lower stacking context stays below a higher sibling context",
+  "source": "original",
+  "probes": [
+    {
+      "hit": [
+        10,
+        10
+      ]
+    },
+    {
+      "hit": [
+        30,
+        30
+      ]
+    },
+    {
+      "hit": [
+        60,
+        60
+      ]
+    },
+    {
+      "hit": [
+        110,
+        110
+      ]
+    },
+    {
+      "hit": [
+        140,
+        140
+      ]
+    }
+  ]
+}

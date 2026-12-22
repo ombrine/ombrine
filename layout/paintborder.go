@@ -137,6 +137,64 @@ func shade(c css.Color, f float64) css.Color {
 	return css.Color{R: m(c.R), G: m(c.G), B: m(c.B), A: c.A}
 }
 
+// border3D returns the color of the dark or light half of an inset,
+// outset, groove or ridge border of color c, following Blink
+// (BoxBorderPainter::CalculateBorderStyleColor with Color::Dark/Light): a
+// currentColor border uses #eeeeee as its base; colors too dark to darken
+// (within #202020 of black) use Light() for the dark half and Light()
+// twice for the light half; colors within #ebebeb of white are not
+// lightened.
+func border3D(c css.Color, dark bool) css.Color {
+	if c.Current {
+		c = css.Color{R: 238, G: 238, B: 238, A: 255}
+	}
+	diff := func(c css.Color, v int) int {
+		r, g, b := int(c.R)-v, int(c.G)-v, int(c.B)-v
+		return r*r + g*g + b*b
+	}
+	tooDark := diff(c, 0) <= 3*0x20*0x20
+	if dark {
+		if tooDark {
+			return blinkLight(c)
+		}
+		return blinkDark(c)
+	}
+	if tooDark {
+		return blinkLight(blinkLight(c))
+	}
+	if diff(c, 255) > 3*(255-0xeb)*(255-0xeb) {
+		return blinkLight(c)
+	}
+	return c
+}
+
+// blinkScale is Blink's nextafterf(256, 0) channel scale.
+const blinkScale = 255.99998474121094
+
+func blinkDark(c css.Color) css.Color {
+	r, g, b := float64(c.R)/255, float64(c.G)/255, float64(c.B)/255
+	v := math.Max(r, math.Max(g, b))
+	if v == 0 {
+		return css.Color{A: c.A}
+	}
+	m := math.Max(0, (v-0.33)/v)
+	return css.Color{R: chan8(m * r), G: chan8(m * g), B: chan8(m * b), A: c.A}
+}
+
+func blinkLight(c css.Color) css.Color {
+	r, g, b := float64(c.R)/255, float64(c.G)/255, float64(c.B)/255
+	v := math.Max(r, math.Max(g, b))
+	if v == 0 {
+		return css.Color{R: 0x54, G: 0x54, B: 0x54, A: c.A}
+	}
+	m := math.Min(1, v+0.33) / v
+	return css.Color{R: chan8(m * r), G: chan8(m * g), B: chan8(m * b), A: c.A}
+}
+
+func chan8(f float64) uint8 {
+	return uint8(math.Max(0, math.Min(255, math.Floor(f*blinkScale))))
+}
+
 func (p *painter) paintSide(g boxGeom, i int, s side) {
 	col := s.color
 	switch s.style {
@@ -152,7 +210,7 @@ func (p *painter) paintSide(g boxGeom, i int, s side) {
 		p.ring(g.border, g.rBorder, r1, rr1, solid(col))
 		p.ring(r2, rr2, g.padding, g.rPadding, solid(col))
 	case css.BorderStyleGroove, css.BorderStyleRidge:
-		dark, light := shade(col, 0.6), shade(col, 1.5)
+		dark, light := border3D(col, true), border3D(col, false)
 		if s.style == css.BorderStyleRidge {
 			dark, light = light, dark
 		}
@@ -164,11 +222,8 @@ func (p *painter) paintSide(g boxGeom, i int, s side) {
 		p.ring(g.border, g.rBorder, mid, rm, solid(a))
 		p.ring(mid, rm, g.padding, g.rPadding, solid(b))
 	case css.BorderStyleInset, css.BorderStyleOutset:
-		c := shade(col, 1.5)
 		dark := (s.style == css.BorderStyleInset) == (i == 0 || i == 3)
-		if dark {
-			c = shade(col, 0.6)
-		}
+		c := border3D(col, dark)
 		p.ring(g.border, g.rBorder, g.padding, g.rPadding, solid(c))
 	case css.BorderStyleDotted, css.BorderStyleDashed:
 		mid, rm := insetGeom(g, 0.5)
@@ -292,6 +347,10 @@ func (p *painter) blurredFill(path *gfx.Path, rule gfx.FillRule, sigma float64, 
 	p.c.FillMask(mask, 0, 0, solid(col))
 }
 
+// boundShadowHole bounds the outer-shadow clip hole by the shadow extent
+// (tests turn it off to compare against the unbounded hole).
+var boundShadowHole = true
+
 func (p *painter) paintOuterShadows(cs *css.ComputedStyle, g boxGeom) {
 	shadows := cs.BoxShadow
 	has := false
@@ -304,8 +363,31 @@ func (p *painter) paintOuterShadows(cs *css.ComputedStyle, g boxGeom) {
 		return
 	}
 	p.c.Save()
-	// the shadow is not drawn below the border box
+	// The shadow is not drawn below the border box. The even-odd hole's
+	// outer rectangle only needs to reach as far as any shadow can paint:
+	// blurredFill's blur (σ = blur/2, scaled by deviceScale) reaches at
+	// most 3σ + 2 device px beyond the shadow rect, which is at most
+	// |offset| + spread from the border box. Distances shrink by at most
+	// the transform's smallest singular value. A huge rectangle would make
+	// ClipPath rasterize a mask over the whole clip box for every
+	// shadowed box.
 	far := 1e5
+	if boundShadowHole {
+		m := p.c.Transform()
+		ds, smin := p.deviceScale(), minScale(m)
+		if smin > 1e-3 {
+			f := 0.0
+			for _, s := range shadows {
+				if !s.Inset {
+					reach := (math.Max(0, s.Blur)*1.5*ds + 4) / smin
+					f = math.Max(f, math.Abs(s.OffsetX)+math.Abs(s.OffsetY)+math.Max(0, s.Spread)+reach)
+				}
+			}
+			if f+4 < far { // also NaN
+				far = f + 4
+			}
+		}
+	}
 	hole := gfx.NewPath()
 	hole.Rect(g.border.Min.X-far, g.border.Min.Y-far, g.border.W()+2*far, g.border.H()+2*far)
 	hole.Append(roundRectPath(g.border, g.rBorder), geom.Identity)
@@ -324,6 +406,22 @@ func (p *painter) paintOuterShadows(cs *css.ComputedStyle, g boxGeom) {
 		p.blurredFill(roundRectPath(r, radii), gfx.NonZero, s.Blur/2, s.Color)
 	}
 	p.c.Restore()
+}
+
+// minScale returns the smallest singular value of m's linear part: the
+// least factor by which m shrinks a distance.
+func minScale(m geom.Matrix) float64 {
+	t := m.A*m.A + m.B*m.B + m.C*m.C + m.D*m.D
+	det := m.A*m.D - m.B*m.C
+	d := t*t - 4*det*det
+	if d < 0 {
+		d = 0
+	}
+	v := (t - math.Sqrt(d)) / 2
+	if !(v > 0) || math.IsInf(v, 0) {
+		return 0
+	}
+	return math.Sqrt(v)
 }
 
 // spreadRadii adjusts radii for a shadow spread (CSS Backgrounds 3 §7.2).
@@ -468,7 +566,7 @@ func (p *painter) paintTableBorders(b *Box) {
 			}
 			p.c.FillRect(r, solid(s.Color))
 		case css.BorderStyleInset, css.BorderStyleGroove:
-			p.c.FillRect(r, solid(shade(s.Color, 0.6)))
+			p.c.FillRect(r, solid(border3D(s.Color, true)))
 		default:
 			p.c.FillRect(r, solid(s.Color))
 		}

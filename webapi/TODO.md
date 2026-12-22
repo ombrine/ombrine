@@ -14,24 +14,27 @@
    `Resolver.SheetFor(n *dom.Node) *css.Stylesheet` would fix it.
 5. **xml: no serializer is exported.** webapi has its own XML serializer in
    `parser.go` (`XMLSerializer`, `innerHTML` for XML documents).
-6. **js: no Go API for ArrayBuffer and typed arrays.** Bytes cross the
-   boundary through JS helpers in chunks (`helpers.go`), about 240ms per
-   4MB in each direction. `rt.NewArrayBuffer([]byte)` and
-   `(*Object).Bytes()` would remove that cost (fetch bodies, canvas
-   `ImageData`, Blob).
+6. (done) Bytes cross the JS boundary through the js binary API
+   (`js/binary.go`): canvas ImageData, TextEncoder/TextDecoder, Blob/File/
+   FileReader, fetch/XHR bodies, WebSocket messages, crypto.getRandomValues
+   and structuredClone (with ArrayBuffer `transfer` for structuredClone and
+   postMessage) no longer go through chunked JS helpers. getImageData on a
+   1000x1000 canvas went from ~1.1 s to a few ms
+   (`BenchmarkGetImageData1000`).
 7. (done) Shadow DOM and custom elements are implemented (shadow.go,
    customelements.go).
 8. **dom: date/time sanitization and `email multiple` are missing**
    (`dom/forms.go`). Range min/max/step is done in dom now.
 9. **canvas: `Encode` accepts `image/jpg` as JPEG** (browsers fall back to
    PNG).
-10. **js: no native constructors in the Go API.** `rt.NewFunction` makes
-    non-constructible functions, and `Class` is the only way to get a
-    constructor. The cross-window membrane (`frames.go`) proxies functions
-    with NewFunction, so `new otherWindow.CustomEvent(...)` throws "is not
-    a constructor". Same-origin access to other windows' plain functions,
-    objects and DOM works. A `rt.NewConstructor(name, length, fn func(rt,
-    newTarget, args))` would fix it.
+10. (done) The cross-window membrane (`frames.go`) proxies constructors
+    with `rt.NewConstructor` and constructs in the owning runtime
+    (`ConstructWithNewTarget`), so `new otherWindow.CustomEvent(...)` works;
+    the proxy's `prototype` is read lazily through the membrane. Remaining
+    difference: the membrane rewraps DOM objects (nodes, events) in the
+    caller's realm, so `new otherWindow.CustomEvent('x') instanceof Event`
+    is true here and `instanceof otherWindow.Event` false (Chromium: the
+    reverse).
 
 ## Requests for the engine
 
@@ -64,14 +67,24 @@
   cross-origin properties. Exceptions are copied as values. `window.open`
   and `opener` are not supported. `storage` events still don't cross
   windows.
-- `innerText` is an approximation from computed styles; it ignores CSS
-  `text-transform` and table layout rules.
+- `innerText` (innertext.go) follows the rendered-text collection steps
+  over computed styles, not layout boxes: white space is collapsed per
+  formatting context (no line-wrapping knowledge, no bidi, no
+  `::first-letter`/`::before` content, no CSS-generated text), and
+  `text-transform: capitalize` uses a simple word-boundary rule.
 - The CSSOM has no `CSSStyleValue`/Typed OM, no `CSSCounterStyleRule` and
   no `CSSFontFeatureValuesRule`. Constructed sheets passed to
   `adoptedStyleSheets` go through `Resolver.SetExtraSheets`.
-- `getComputedStyle` gives resolved (used) values only for
-  `width`/`height`. Other properties get computed values (for example a
-  percentage margin stays a percentage).
+- `getComputedStyle` resolved values (cssom_used.go): width/height,
+  margins, paddings, insets and grid-template-columns/rows use layout.
+  Without a layout box accessor the margins/paddings are rederived from
+  `BorderBox`/`ContentBox` and `layout.Box` (`W`, `H`, `Parent`, `Style`)
+  plus percentage resolution: auto margins are exact in block flow,
+  single-line flex containers and for abspos boxes only; grid track sizes
+  need `GridTracks` from layout (layout/TODO.md "Requests from webapi"),
+  the fallback only handles empty grids with px/%/fr explicit tracks
+  (oracle case css/grid-template-resolved-content). Positions of
+  transformed boxes are approximate.
 - IntersectionObserver ignores clipping by scroll containers between the
   target and the root, and rootMargin applies to the root only.
 - The Web Animations API is stubbed (`element.animate` returns an inert
@@ -94,37 +107,31 @@
 
 ## Requests from svg
 
-SMIL animation DOM APIs (contract: svg/README.md). Detect an optional host
-extension (the engine implements it, engine/TODO.md "Requests from svg"):
+SMIL animation DOM APIs (contract: svg/README.md): **done** in
+`svg_anim.go` on top of the optional host extension `SVGTimelineHost`
+(host.go, documented in README.md "SVG animation"; the engine implements
+it in engine/smil.go). Done: `SVGAnimationElement` + `SVGAnimateElement`,
+`SVGSetElement`, `SVGAnimateTransformElement`, `SVGAnimateMotionElement`,
+`SVGMPathElement` (wrap.go tables); begin/end/getStartTime/getCurrentTime/
+getSimpleDuration, `targetElement`, `onbegin`/`onend`/`onrepeat` (IDL and
+content attributes → beginEvent/endEvent/repeatEvent); `SVGSVGElement`
+pause/unpause/animationsPaused/getCurrentTime/setCurrentTime (with a
+per-document fallback without a host timeline); hidden `TimeEvent` class
+(view, detail, initTimeEvent; not on the global, like Chromium);
+`animVal` of SVGAnimatedLength/String via `tl.AnimatedValue`. Tests:
+svg_anim_test.go; oracle case svg/smil-dom-api.
 
-```go
-type SVGTimelineHost interface {
-    SVGTimeline() (tl *svg.Timeline, now float64) // tl nil: no timeline
-}
-```
-
-* `SVGAnimationElement` (interfaces `SVGAnimateElement`, `SVGSetElement`,
-  `SVGAnimateTransformElement`, `SVGAnimateMotionElement`, `SVGMPathElement`
-  for `<mpath>`; wrap.go has no entries for them yet):
-  `beginElement()` → `tl.BeginElement(el, now)`, `beginElementAt(o)` →
-  `tl.BeginElementAt(el, o, now)`, `endElement()` / `endElementAt(o)` →
-  `tl.EndElement*`, all returning undefined (ignore errors);
-  `getStartTime()` → `tl.StartTime(el)`, throw `InvalidStateError` when
-  `!ok`; `getCurrentTime()` → `tl.CurrentTime(now)`;
-  `getSimpleDuration()` → `tl.SimpleDuration(el)`, throw
-  `NotSupportedError` when `!ok`; `targetElement` (href target or parent);
-  `onbegin`/`onend`/`onrepeat` event handler IDL attributes.
-* `SVGSVGElement`: replace the stubs at webapi/element.go:482 with
-  `pauseAnimations()` → `tl.Pause(now)`, `unpauseAnimations()` →
-  `tl.Unpause(now)`, `animationsPaused()` → `tl.Paused()`,
-  `getCurrentTime()` → `tl.CurrentTime(now)`, `setCurrentTime(t)` →
-  `tl.SetCurrentTime(t, now)`.
-* `TimeEvent` interface (`view`, `detail`, `initTimeEvent`) for the
-  beginEvent/endEvent/repeatEvent the engine dispatches.
-* `SVGAnimatedLength/Number/String/Transform….animVal`: may use
-  `tl.AnimatedValue(el, attr, baseVal) (string, bool)`.
-* `getBBox()`, `getCTM()` etc. currently ignore animation (svg.BBox has no
+Remaining:
+* SVGTests (`requiredExtensions`, `systemLanguage` SVGStringList) on
+  SVGAnimationElement/SVGGraphicsElement are not implemented.
+* There is no SVGAnimatedNumber/Enumeration/Transform(List)/Rect
+  (viewBox)/PreserveAspectRatio binding: those `animVal`s do not exist or
+  are string stubs (`transform` returns an SVGAnimatedString-like object).
+  The xlink:href form of `href` has a static animVal.
+* `getBBox()`, `getCTM()` etc. ignore animation (svg.BBox has no
   resources); fine for now.
+* `animateColor` has no interface (SVGElement, as in Chromium), but the
+  timeline still animates it.
 
 ## Oracle findings
 
@@ -132,21 +139,162 @@ Found by the differential harness against headless Chromium
 (`go run ./cmd/oracle -filter <case>`, cases in `testdata/oracle/`, marked
 `known_failure`; remove the marker when fixed — the run reports XPASS).
 
-- **css/getcomputedstyle-null-pseudo** — `getComputedStyle(el, null)`
-  (the classic jQuery form) returns an empty declaration: expected
-  `["rgb(1, 2, 3)","4px"]` for `.color` / `getPropertyValue('margin-left')`,
-  actual `["",""]`. cssom.go: `c.StrOr(1, "")` turns null into "null",
-  `parsePseudo` fails → `PseudoUnsupported`. null/undefined must mean no
-  pseudo-element.
-- **css/used-values** — `#p{width:400px}#a{margin-left:10%;padding:5%}`:
-  expected margin-left `40px`, padding-top `20px`, width `320px`, height
-  `0px`; actual `10%`, `5%`, `360px`, `40px`. Percentage margins/padding
-  (and insets) need used-value resolution; `usedValue` then fails to
-  subtract the padding because `ParseFloat("5%")` is 0.
-- **css/flex-grid-computed** — `grid-template-columns:repeat(2,50px)` on a
-  grid container: expected resolved value `50px 50px`, actual
-  `repeat(2, 50px)` (for grid containers the resolved value is the used
-  track list; same for grid-template-rows).
-- **dom/inner-text** — `<div style="text-transform:uppercase">up</div>`
-  inside the element: innerText expected `...\nUP`, actual `...\nup`
-  (innerText applies text-transform).
+(css/getcomputedstyle-null-pseudo, css/used-values, css/flex-grid-computed
+and dom/inner-text are fixed.)
+
+- **css/grid-template-resolved-content** — grid-template-rows/columns of
+  grids with items, `auto`/`minmax()` tracks or implicit rows: expected
+  the used track list (`30px 20px 20px`, `150px 150px`,
+  `18.94px 281.06px`), actual the computed value. Needs
+  `layout.Tree.GridTracks` (requested in layout/TODO.md); cssom_used.go
+  picks it up automatically through the `gridTrackSizer` interface.
+- **css/cs-transform-percent** — `transform: translate(50%, 10%)` on a
+  100×50 box: getComputedStyle expected `matrix(1, 0, 0, 1, 50, 5)`,
+  actual `translate(50%, 10%)` (and `translateX(-50%) rotate(90deg)` →
+  expected `matrix(0, 1, -1, 0, -50, 0)`). The resolved value needs the
+  transform reference box: call `cs.ResolvedTransform(w, h)` (css) with the
+  border-box size when the element has a box.
+- **css/cs-transform-origin-resolved** — `transform-origin: left top` /
+  `perspective-origin: right bottom` / `transform-origin: 50% 100%` on a
+  100×50 box: expected `0px 0px` / `100px 50px` / `50px 50px`, actual
+  `0% 0%` / `100% 100%` / `50% 100%` (percentages resolve against the
+  border box for elements with a box, like the other resolved values in
+  cssom_used.go).
+- Fixed (not a case): `cssPropertyName`'s global `propNameCache` map was
+  read and written from every page goroutine; parallel oracle runs crashed
+  with "concurrent map read and map write" in `styleHooks.SetOwn`. It is
+  now guarded by a mutex.
+
+- **dom/selection-tostring** — `Selection.toString()` returns
+  `Range.toString()`; Chromium serializes the selected part like
+  innerText: `<p>alpha <b>beta</b> gamma</p><p>delta</p>` selected from
+  "alpha"[2] to "delta"[3] gives `"pha beta gamma\n\ndel"` (actual
+  `"pha beta gammadel"`), `display:none` content is skipped (`"abcd"`,
+  actual `"abHIDcd"`), white space collapses and `<br>` becomes `\n`
+  (`"x y\nz"`, actual `"x   yz"`). Needs a range-restricted variant of
+  the innerText collector (innertext.go).
+- **js/text-encoding-streams** — `TextEncoderStream`/`TextDecoderStream`
+  (and `ReadableStream`/`TransformStream`) are undefined; blocked on the
+  Streams API (see "Known gaps", networking).
+- Oracle corpus notes: Chromium deviates from the URL Standard in ways the
+  URL cases deliberately avoid (our parser follows the spec): spaces in
+  hosts (`http://a b/` → `http://a%20b/`), `file:///C|/x` and
+  `file://localhost/` kept as-is, `|` percent-encoded in paths, `'`
+  encoded in non-special queries, the protocol setter allowing
+  non-special → special, `search = "?"` dropping the `?`, invalid
+  punycode (`xn--a`) accepted, no trailing-space stripping of opaque
+  paths, and a `file://` origin. Also not covered for the same reason:
+  `splitText` queueing its characterData record before the childList
+  record, `setBaseAndExtent(null, …)` accepted, `classList.add()` with
+  no tokens creating an empty `class` attribute, and listener objects with
+  a non-callable `handleEvent` not reporting a TypeError.
+
+## Requests from engine (WebSocket mixed content / HSTS)
+
+netload enforces Mixed Content and HSTS inside `Loader.Fetch`, but
+WebSocket dials its own connection (network_ws.go `wsConnect`), so
+neither applies to `new WebSocket(url)`. The engine's host implements an
+optional extension (engine/profilewire.go):
+
+```go
+type WebSocketURLHost interface {
+    // WebSocketURL returns the URL to connect to (ws: → wss: for HSTS
+    // hosts) or an error wrapping netload.ErrMixedContent when a ws: URL
+    // is opened from an https context (also from about:blank/srcdoc
+    // frames of https pages); the engine logs the console warning.
+    WebSocketURL(u *url.URL) (*url.URL, error)
+}
+```
+
+Please call it in the WebSocket constructor/`wsConnect` before dialing
+(parse the record's URL with net/url): on error fail the connection
+(error + close events, code 1006) without dialing; otherwise connect to
+the returned URL (its scheme decides TLS). Without the extension
+(webapitest hosts) keep today's behaviour.
+
+## Requests from engine: Fullscreen API
+
+The engine implements element fullscreen (engine/fullscreen.go) and, until
+webapi uses the host methods below, overrides webapi's stubs on every
+window right after `NewWindow` (`Element.prototype.requestFullscreen`,
+`Document.prototype.exitFullscreen` and the getters `fullscreenElement`,
+`fullscreen`, `fullscreenEnabled`). Please detect this optional host
+extension (implemented by the engine's `webHost`) and drop the stubs at
+webapi/document.go:317-322 and webapi/element.go:245:
+
+```go
+type FullscreenHost interface {
+    RequestFullscreen(el *dom.Node) error // TypeError-style error: reject the promise with it
+    ExitFullscreen() error                // error: not in fullscreen (reject)
+    FullscreenElement() *dom.Node         // nil: none (document.fullscreenElement, document.fullscreen)
+    FullscreenEnabled() bool              // document.fullscreenEnabled
+}
+```
+
+* The engine fires `fullscreenchange` (bubbles, composed) at the element
+  itself (the document when it was removed); please add
+  `onfullscreenchange`/`onfullscreenerror` handler IDL attributes on
+  Document and Element, `ShadowRoot.fullscreenElement` (retargeted), and
+  the `webkit`-prefixed aliases (`webkitRequestFullscreen`,
+  `webkitExitFullscreen`, `webkitFullscreenElement`) if cheap.
+* Composition events: the engine dispatches trusted `compositionstart`/
+  `compositionupdate`/`compositionend` with `EventData{Data, HasData:
+  true}` and keydowns of IME-consumed keys with `Key: "Process"`,
+  `KeyCode: 229`, `IsComposing: true`.
+
+## Race/flake findings (lab)
+
+Found with the engine stress tests (`BROWSER_STRESS=1 CGO_ENABLED=1 go test
+-race -run Stress ./engine`, file engine/stress_test.go) on lab machines.
+`go test -race ./webapi` itself is clean (also 30x with -cpu 1,2,8).
+
+* **Leak: an open WebSocket survives Window.Close** (every page/tab closed
+  or navigated away with an open socket leaks 2 goroutines + 1 TCP
+  connection, for as long as the server keeps the connection). Leak report
+  after all pages were closed (15 s grace):
+  ```
+  14 x webapi/network_ws.go:437  wsWriter  (blocked on <-wc.wake)
+       webapi/network_ws.go:400  (go w.wsWriter)
+  14 x net.(*conn).Read ... io.ReadFull
+       webapi/network_ws.go:497  wsReader
+       webapi/network_ws.go:401
+       webapi/network_ws.go:300  (wsConnect goroutine)
+  ```
+  Root cause: `wsConnect` (network_ws.go:251) derives its context with
+  `context.WithTimeout(w.ctx, wsConnectTimeout)`, but that context only
+  bounds DialContext/handshake; after the handshake
+  `conn.SetDeadline(time.Time{})` clears the deadline and nothing ties the
+  connection to the window any more. `Window.Close` (window.go:271) cancels
+  `w.ctx`, which no longer affects the socket; frames keep being read and
+  posted to the dead window. Also, if the window is closed between the
+  handshake and the "open" task, `w.Post` is dropped, so the
+  `wc.abort()` inside that task never runs, while writer/reader are
+  started anyway.
+  Suggested fix: after the handshake, `stop := context.AfterFunc(w.ctx,
+  wc.abort)` and call `stop()` when wsReader returns (or keep a set of
+  live `*wsConn` in the Window and abort them all in Close). Reproducer:
+  `webapi/wsclose_race_test.go` (`BROWSER_RACE_REPRO=1 go test -run
+  TestRaceWebSocketSurvivesWindowClose ./webapi`; fails today).
+* Minor: `ws.close()` starts `go func(){ time.Sleep(wsCloseTimeout);
+  conn.abort() }()` (network_ws.go:230): a 5 s goroutine per close that
+  Window.Close cannot cancel; use `time.AfterFunc` and stop it when the
+  reader finishes.
+
+## Fuzz findings (lab campaign)
+
+* FuzzNetURLParse (network_urlparse_test.go) stops within seconds on a
+  harness false positive, so the URL parser got no real fuzzing.
+  Crashers: testdata/fuzz/FuzzNetURLParse/0b10f6c2c0b8e2dc
+  (in="?00", base="http:") and fb956e0160a0ca97 (in="?0000 0",
+  base="http:"). Failure:
+  `network_urlparse_test.go:135: reparse of "http:?00" failed (from "?00")`.
+  Cause: the target does `b, _ = parseURL(base, nil)` and ignores ok, but
+  basicParse returns a non-nil, half-filled *urlRec on failure
+  (`return url, false`, e.g. host state with an empty special host). So
+  "http:" fails to parse, yet its partial record is still used as the base,
+  and the result serializes to a URL that doesn't re-parse. Fix: in the
+  target, `b, ok := parseURL(base, nil); if !ok { return }` (as
+  parseURLWithBase does). It would also be safer for parseURL (no state
+  override) to return nil on failure so no caller can use the partial
+  record. Real callers (parseURLWithBase) check ok, so this is not a
+  product bug.

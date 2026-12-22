@@ -1,0 +1,290 @@
+package ui
+
+import (
+	"image"
+	"math"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"browser/platform"
+)
+
+// Fullscreen, IME, PRIMARY selection, window icon and bookmarks.
+
+// ---------------------------------------------------------------------------
+// Fullscreen
+
+// toggleFullscreen implements F11.
+func (b *Browser) toggleFullscreen() {
+	b.setFullscreen(!b.fullscreen)
+}
+
+// setFullscreen asks the window to enter or leave fullscreen. Windows
+// without platform.Fullscreener get an in-window fullscreen (the chrome
+// is hidden). The state is applied by syncFullscreen when the backend
+// reports it (ResizeEvent), with a delayed re-check for backends whose
+// size does not change.
+func (b *Browser) setFullscreen(on bool) {
+	fs, ok := b.win.(platform.Fullscreener)
+	if !ok {
+		b.applyFullscreen(on)
+		return
+	}
+	if err := fs.SetFullscreen(on); err != nil {
+		b.applyFullscreen(on)
+		return
+	}
+	time.AfterFunc(400*time.Millisecond, func() { b.post(b.syncFullscreen) })
+}
+
+// syncFullscreen reads the window's fullscreen state (after a resize).
+func (b *Browser) syncFullscreen() {
+	if fs, ok := b.win.(platform.Fullscreener); ok {
+		b.applyFullscreen(fs.IsFullscreen())
+	}
+}
+
+// applyFullscreen hides or shows the chrome and keeps the pages'
+// document.fullscreenElement in sync.
+func (b *Browser) applyFullscreen(on bool) {
+	if on == b.fullscreen {
+		return
+	}
+	b.fullscreen = on
+	b.updateChromeHeight()
+	if t := b.cur(); t != nil && on {
+		t.page.SetFullscreenState(true)
+	}
+	if !on {
+		for _, t := range b.tabs {
+			t.page.SetFullscreenState(false)
+		}
+	}
+	b.resizePage()
+}
+
+// pageFullscreen handles element.requestFullscreen() / exitFullscreen()
+// of tab t.
+func (b *Browser) pageFullscreen(t *tab, on bool) {
+	if b.cur() != t {
+		if on {
+			t.page.SetFullscreenState(false) // background tabs cannot go fullscreen
+		}
+		return
+	}
+	if on == b.fullscreen {
+		if on {
+			t.page.SetFullscreenState(true)
+		}
+		return
+	}
+	b.setFullscreen(on)
+}
+
+// ---------------------------------------------------------------------------
+// IME (platform.TextInput / CompositionEvent)
+
+// handleComposition shows the preedit in the address bar or forwards the
+// composition to the page (which draws it inline in the focused field).
+func (b *Browser) handleComposition(e platform.CompositionEvent) {
+	if b.addrFocus {
+		switch e.Kind {
+		case platform.CompositionUpdate:
+			if len(e.Text) > 1024 {
+				break
+			}
+			b.preedit = e.Text
+		default:
+			b.preedit = ""
+		}
+		b.dirtyCh = true
+		b.updateTextInputRect()
+		return
+	}
+	b.preedit = ""
+	if t := b.cur(); t != nil {
+		t.page.SendInput(e)
+	}
+}
+
+// updateTextInputRect tells the input method where the caret is: in the
+// address bar, or the focused editable element of the page (reported by
+// the engine through OnCaretRect, page device px).
+func (b *Browser) updateTextInputRect() {
+	if b.textInput == nil {
+		return
+	}
+	var r image.Rectangle
+	switch {
+	case b.addrFocus && b.chromeShown():
+		ar := b.addressRect()
+		cx := b.addrTextX() - b.addrScroll() + b.painter(nil).measure(string(b.addr[:b.caret]))
+		r = image.Rect(int(cx*b.scale), int((ar.Min.Y+7)*b.scale), int(cx*b.scale)+1, int(math.Ceil((ar.Max.Y-7)*b.scale)))
+	case b.caretOK:
+		r = b.caretRect.Add(image.Pt(0, b.ch))
+	default:
+		return
+	}
+	b.textInput.SetTextInputRect(r)
+}
+
+// addrScroll is the horizontal text offset that keeps the address-bar
+// caret visible (chrome px).
+func (b *Browser) addrScroll() float64 {
+	if !b.addrFocus {
+		return 0
+	}
+	ar := b.addressRect()
+	cx := b.painter(nil).measure(string(b.addr[:b.caret]) + b.preedit)
+	if cx > ar.W()-40 {
+		return cx - (ar.W() - 40)
+	}
+	return 0
+}
+
+// ---------------------------------------------------------------------------
+// PRIMARY selection
+
+// addrSelectionChanged publishes a non-empty address-bar selection as
+// the PRIMARY selection (X11/Wayland "select to copy"). A collapsed
+// selection leaves PRIMARY alone.
+func (b *Browser) addrSelectionChanged() {
+	if b.primary == nil || !b.addrFocus {
+		return
+	}
+	s0, s1 := min(b.anchor, b.caret), max(b.anchor, b.caret)
+	if s0 == s1 || s1 > len(b.addr) {
+		return
+	}
+	sel := string(b.addr[s0:s1])
+	if sel == b.lastPrim {
+		return
+	}
+	b.lastPrim = sel
+	ps := b.primary
+	go func() { _ = ps.WritePrimary(sel) }()
+}
+
+// pastePrimaryIntoAddress implements middle-click paste into the address
+// bar at chrome x. The read may block (a stalled selection owner), so it
+// runs on a goroutine and the text is inserted when it arrives (dropped
+// if the user switched tabs meanwhile).
+func (b *Browser) pastePrimaryIntoAddress(x float64) {
+	if b.primary == nil {
+		return
+	}
+	if !b.addrFocus {
+		b.focusAddress()
+	}
+	idx := b.addrIndexAt(x)
+	b.caret, b.anchor = idx, idx
+	b.dirtyCh = true
+	seq := b.navSeq
+	ps := b.primary
+	go func() {
+		s, err := ps.ReadPrimary()
+		if err != nil || s == "" {
+			return
+		}
+		if len(s) > 8192 {
+			s = s[:8192]
+			for !utf8.ValidString(s) && len(s) > 0 {
+				s = s[:len(s)-1]
+			}
+		}
+		b.post(func() {
+			if !b.addrFocus || b.navSeq != seq {
+				return
+			}
+			s = strings.TrimSpace(strings.Map(func(r rune) rune {
+				if r == '\n' || r == '\r' || r == '\t' {
+					return ' '
+				}
+				if r < 0x20 || r == 0x7f {
+					return -1
+				}
+				return r
+			}, s))
+			i := min(b.caret, len(b.addr))
+			r := append([]rune{}, b.addr[:i]...)
+			r = append(r, []rune(s)...)
+			r = append(r, b.addr[i:]...)
+			if len(r) > 8192 {
+				return
+			}
+			b.addr = r
+			b.caret = i + len([]rune(s))
+			b.anchor = b.caret
+			b.dirtyCh = true
+		})
+	}()
+}
+
+// ---------------------------------------------------------------------------
+// Window icon
+
+// updateWindowIcon shows the current tab's favicon as the window icon.
+func (b *Browser) updateWindowIcon() {
+	ic, ok := b.win.(platform.Iconer)
+	if !ok {
+		return
+	}
+	t := b.cur()
+	if t == nil || t.icon == nil {
+		return // keep the current icon (X11 cannot restore its default)
+	}
+	_ = ic.SetIcon(t.icon)
+}
+
+// ---------------------------------------------------------------------------
+// Bookmarks and internal pages
+
+// bookmarkable reports whether u can be bookmarked (web and file pages).
+func bookmarkable(u string) bool {
+	return strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "file:")
+}
+
+// isBookmarked reports whether the current tab's page is bookmarked.
+func (b *Browser) isBookmarked(t *tab) bool {
+	if t == nil || b.prof == nil || !bookmarkable(t.url) {
+		return false
+	}
+	_, ok := b.prof.Bookmarks().Find(t.url)
+	return ok
+}
+
+// toggleBookmark implements Ctrl+D: bookmark the current page, or remove
+// its bookmark.
+func (b *Browser) toggleBookmark() {
+	t := b.cur()
+	if t == nil || b.prof == nil || !bookmarkable(t.url) {
+		return
+	}
+	bm := b.prof.Bookmarks()
+	if _, ok := bm.Find(t.url); ok {
+		bm.RemoveURL(t.url)
+	} else {
+		title := t.title
+		if title == "" {
+			title = t.url
+		}
+		_, _ = bm.Add(t.url, title)
+	}
+	b.dirtyCh = true
+}
+
+// openInternal opens an internal page (about:history, ...) in the current
+// tab, or in a new tab when the current one shows a web page.
+func (b *Browser) openInternal(u string) {
+	t := b.cur()
+	if t == nil || (t.url != "" && t.url != "about:blank" && !strings.HasPrefix(t.url, "about:")) {
+		t = b.newTab("")
+		if t == nil {
+			return
+		}
+	}
+	b.blurAddress()
+	b.addr = []rune(u)
+	t.page.Navigate(u)
+}

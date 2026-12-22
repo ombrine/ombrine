@@ -215,10 +215,16 @@ func (t *Tokenizer) Next() Token {
 	c := t.in[t.pos]
 	switch {
 	case isWS(c):
+		start := t.pos
 		for isWS(t.at(0)) {
 			t.pos++
 		}
-		return Token{Type: WhitespaceToken, Value: " "}
+		// Value keeps the source whitespace (custom property values
+		// serialize it as written); a lone space needs no allocation.
+		if t.pos-start == 1 && c == ' ' {
+			return Token{Type: WhitespaceToken, Value: " "}
+		}
+		return Token{Type: WhitespaceToken, Value: string(t.in[start:t.pos])}
 	case c == '"' || c == '\'':
 		t.pos++
 		return t.consumeString(c)
@@ -355,15 +361,21 @@ func (t *Tokenizer) consumeName() string {
 
 func (t *Tokenizer) consumeString(quote rune) Token {
 	t.sb.Reset()
+	// Repr records a single-quoted string (custom property values keep
+	// the original quotes).
+	repr := ""
+	if quote == '\'' {
+		repr = "'"
+	}
 	for {
 		if t.pos >= len(t.in) {
-			return Token{Type: StringToken, Value: t.sb.String()}
+			return Token{Type: StringToken, Value: t.sb.String(), Repr: repr}
 		}
 		c := t.in[t.pos]
 		switch {
 		case c == quote:
 			t.pos++
-			return Token{Type: StringToken, Value: t.sb.String()}
+			return Token{Type: StringToken, Value: t.sb.String(), Repr: repr}
 		case c == '\n':
 			// do not consume
 			return Token{Type: BadStringToken}

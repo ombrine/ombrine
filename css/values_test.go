@@ -2,6 +2,7 @@ package css
 
 import (
 	"math"
+	"strings"
 	"testing"
 )
 
@@ -95,7 +96,9 @@ func TestParseColorInvalid(t *testing.T) {
 	for _, s := range []string{
 		"", "redd", "#12", "#12345", "#ggg", "rgb(1, 2)", "rgb(1 2 3 4)", "rgb(1, 2 3)",
 		"rgb(10%, 20, 30)", "rgba(1,2,3,)", "hsl(1, 2, 3)x", "rgb(1 2 3 / )", "rgb(1, 2, 3, 4, 5)",
-		"color(foo 1 2 3)", "color-mix(in srgb, red)", "color-mix(red, blue)",
+		"color(foo 1 2 3)", "color-mix(in srgb, red)", "color-mix(in srgb, red, blue, lime)",
+		"color-mix(in srgb red, blue)", "color-mix(in foo, red, blue)", "color-mix(in srgb longer hue, red, blue)",
+		"rgb(from red r g b alpha)", "color(from red foo r g b)", "lab(from red l a)", "color-mix()",
 		"color-mix(in srgb, red 0%, blue 0%)", "hwb(0, 0%, 0%)", "lab(1, 2, 3)",
 	} {
 		if c, ok := ParseColor(s); ok {
@@ -117,6 +120,85 @@ func TestColorSerialization(t *testing.T) {
 	if c.String() != "rgba(0, 0, 0, 0.2)" {
 		t.Errorf("alpha 0.2 serialization: %s", c.String())
 	}
+}
+
+// Expected values are headless Chromium's getComputedStyle results.
+func TestColorSpaceSerialization(t *testing.T) {
+	for _, tt := range []struct{ in, want string }{
+		{"color-mix(in srgb, red, blue)", "color(srgb 0.5 0 0.5)"},
+		{"color-mix(in srgb, red 33.3%, blue)", "color(srgb 0.333 0 0.667)"},
+		{"color-mix(in srgb, rgb(230,230,230) 50%, transparent)", "color(srgb 0.901961 0.901961 0.901961 / 0.5)"},
+		{"color-mix(in srgb, red 20%, blue 20%)", "color(srgb 0.5 0 0.5 / 0.4)"},
+		{"color-mix(in srgb, red calc(25% + 5%), blue)", "color(srgb 0.3 0 0.7)"},
+		{"color-mix(in hsl, red, blue)", "color(srgb 1 0 1)"},
+		{"color-mix(in hsl, red, transparent)", "color(srgb 1 0 0 / 0.5)"},
+		{"color-mix(in lab, lab(none 20 30), lab(50 none 10))", "lab(50 20 20)"},
+		{"color-mix(in oklch, oklch(0.5 0.1 none), oklch(0.7 0.2 100))", "oklch(0.6 0.15 100)"},
+		{"color-mix(in srgb, color(srgb none 0.5 0), blue)", "color(srgb 0 0.25 0.5)"},
+		{"color-mix(in xyz, color(xyz 0.2 0.4 0.6), color(xyz 0.4 0.2 0))", "color(xyz-d65 0.3 0.3 0.3)"},
+		{"color-mix(in srgb, transparent, transparent)", "color(srgb 0 0 0 / 0)"},
+		{"rgb(from red calc(r * 2) g b)", "color(srgb 2 0 0)"},
+		{"rgb(from red none g b)", "color(srgb none 0 0)"},
+		{"hsl(from red h calc(s * 2) l)", "color(srgb 1.5 -0.5 -0.5)"},
+		{"lab(from lab(50 none 30) l a b)", "lab(50 0 30)"},
+		{"lch(from lch(50 30 none) l c h)", "lch(50 30 0)"},
+		{"lab(from red l a b)", "lab(54.29 80.8198 69.8997)"},
+		{"lab(50% 40% -30%)", "lab(50 50 -37.5)"},
+		{"lab(150 0 0)", "lab(100 0 0)"},
+		{"lch(50 -10 30)", "lch(50 0 30)"},
+		{"oklch(1.5 0.5 30)", "oklch(1 0.5 30)"},
+		{"oklch(0.7 0.15 -30)", "oklch(0.7 0.15 330)"},
+		{"oklch(0.7 0.15 360)", "oklch(0.7 0.15 0)"},
+		{"oklch(0.7 0.15 0.5turn)", "oklch(0.7 0.15 180)"},
+		{"oklch(none none none)", "oklch(none none none)"},
+		{"oklab(50% 25% -25%)", "oklab(0.5 0.1 -0.1)"},
+		{"oklab(0.5 0.1234567 -0.0000123)", "oklab(0.5 0.123457 -0.0000123)"},
+		{"lab(50 1234567 0)", "lab(50 1.23457e+6 0)"},
+		{"lab(0.0000001 0 0)", "lab(1.00000e-7 0 0)"},
+		{"lab(50 40 30 / none)", "lab(50 40 30 / none)"},
+		{"lab(50 40 30 / 0.123)", "lab(50 40 30 / 0.123)"},
+		{"color(srgb 1.5 -0.5 0)", "color(srgb 1.5 -0.5 0)"},
+		{"color(srgb 1 0 0 / 0.12345678)", "color(srgb 1 0 0 / 0.123457)"},
+		{"color(display-p3 50% 25% 0%)", "color(display-p3 0.5 0.25 0)"},
+		{"color(display-p3 none 0.5 0)", "color(display-p3 none 0.5 0)"},
+		{"color(xyz 0.2 0.4 0.6)", "color(xyz-d65 0.2 0.4 0.6)"},
+		{"color(srgb calc(1/3) 0 0)", "color(srgb 0.333333 0 0)"},
+		{"light-dark(lab(50 40 30), red)", "lab(50 40 30)"},
+		{"hsl(120 100% 25%)", "rgb(0, 128, 0)"},
+		{"hwb(120 20% 30% / 0.4)", "rgba(51, 179, 51, 0.4)"},
+		{"rgb(none 128 255)", "rgb(0, 128, 255)"},
+		{"rgb(255 0 0 / none)", "rgba(255, 0, 0, 0)"},
+	} {
+		c, ok := ParseColor(tt.in)
+		if !ok {
+			t.Errorf("ParseColor(%q) failed", tt.in)
+			continue
+		}
+		if got := c.String(); got != tt.want {
+			t.Errorf("ParseColor(%q).String() = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+	// the sRGB channels stay usable for painting
+	c, _ := ParseColor("color(display-p3 1 0.5 0 / 0.5)")
+	if c.R != 255 || c.A != 128 || c.IsLegacy() || !c.Legacy().IsLegacy() {
+		t.Errorf("display-p3 channels: %+v", c)
+	}
+}
+
+func TestColorNoPanic(t *testing.T) {
+	for _, s := range []string{
+		"color(srgb calc(infinity) calc(-infinity) calc(NaN))", "lab(calc(infinity) calc(infinity) 0)",
+		"oklch(0.5 calc(infinity) calc(infinity * 1deg))", "color-mix(in lch, lab(calc(infinity) 0 0), red)",
+		"rgb(from rgb(from rgb(from red r g b) r g b) calc(r * 1e300) g b)", "hsl(from color(xyz 1e300 0 0) h s l)",
+		"color-mix(in oklch longer hue, oklch(0.5 0.1 calc(infinity * 1deg)), oklch(none none none / none))",
+	} {
+		c, _ := ParseColor(s)
+		_ = c.String()
+	}
+	deep := strings.Repeat("rgb(from ", 40) + "red" + strings.Repeat(" r g b)", 40)
+	ParseColor(deep)
+	deep = strings.Repeat("color-mix(in srgb, red, ", 40) + "blue" + strings.Repeat(")", 40)
+	ParseColor(deep)
 }
 
 func TestCurrentColorAndSystem(t *testing.T) {

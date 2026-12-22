@@ -2,6 +2,8 @@ package css
 
 import (
 	"testing"
+
+	"browser/internal/fuzzcheck"
 )
 
 var fuzzSeeds = []string{
@@ -34,22 +36,27 @@ func FuzzParseStylesheet(f *testing.F) {
 	for _, s := range fuzzSeeds {
 		f.Add(s)
 	}
+	for _, s := range oracleStyleSeeds() {
+		f.Add(s)
+	}
 	root := E("html", "", E("body", "class=x", E("div", "id=a class=b", E("p", "class=c"))))
 	el := root.find("a")
 	f.Fuzz(func(t *testing.T, src string) {
-		if len(src) > 1<<14 {
-			return
-		}
-		s := ParseStylesheet(src, "http://example.com/", OriginAuthor)
-		_ = s.CSSText()
-		eng := NewEngine(nil)
-		eng.SetSheets([]*Stylesheet{s})
-		p := eng.Compute(root, ParseDeclarations(src), nil, PseudoNone)
-		cs := eng.Compute(el, ParseDeclarations(src), p, PseudoNone)
-		eng.Compute(el, nil, cs, PseudoBefore)
-		for _, n := range []string{"color", "width", "background", "font", "transform", "grid-template", "margin"} {
-			cs.GetPropertyValue(n)
-		}
+		fuzzcheck.Run(t, func() {
+			if len(src) > 1<<15 {
+				return
+			}
+			s := ParseStylesheet(src, "http://example.com/", OriginAuthor)
+			_ = s.CSSText()
+			eng := NewEngine(nil)
+			eng.SetSheets([]*Stylesheet{s})
+			p := eng.Compute(root, ParseDeclarations(src), nil, PseudoNone)
+			cs := eng.Compute(el, ParseDeclarations(src), p, PseudoNone)
+			eng.Compute(el, nil, cs, PseudoBefore)
+			for _, n := range []string{"color", "width", "background", "font", "transform", "grid-template", "margin"} {
+				cs.GetPropertyValue(n)
+			}
+		}, src)
 	})
 }
 
@@ -60,17 +67,19 @@ func FuzzParseSelector(f *testing.F) {
 	root := testTree()
 	els := []*tElem{root, root.find("p1"), root.find("li3"), root.find("em1")}
 	f.Fuzz(func(t *testing.T, src string) {
-		if len(src) > 4096 {
-			return
-		}
-		l, err := ParseSelector(src)
-		if err != nil {
-			return
-		}
-		_ = l.String()
-		for _, e := range els {
-			l.Matches(e)
-		}
+		fuzzcheck.Run(t, func() {
+			if len(src) > 4096 {
+				return
+			}
+			l, err := ParseSelector(src)
+			if err != nil {
+				return
+			}
+			_ = l.String()
+			for _, e := range els {
+				l.Matches(e)
+			}
+		}, src)
 	})
 }
 
@@ -79,18 +88,20 @@ func FuzzDeclarationBlock(f *testing.F) {
 		f.Add(s, "transition", "opacity 1s")
 	}
 	f.Fuzz(func(t *testing.T, src, name, value string) {
-		if len(src)+len(value) > 1<<13 {
-			return
-		}
-		b := ParseDeclarationBlock(src)
-		_ = b.CssText()
-		b.SetProperty(name, value, "")
-		_ = b.GetPropertyValue(name)
-		again := ParseDeclarationBlock(b.CssText())
-		_ = again.CssText()
-		for i := 0; i < b.Length(); i++ {
-			b.GetPropertyValue(b.Item(i))
-		}
+		fuzzcheck.Run(t, func() {
+			if len(src)+len(value) > 1<<13 {
+				return
+			}
+			b := ParseDeclarationBlock(src)
+			_ = b.CssText()
+			b.SetProperty(name, value, "")
+			_ = b.GetPropertyValue(name)
+			again := ParseDeclarationBlock(b.CssText())
+			_ = again.CssText()
+			for i := 0; i < b.Length(); i++ {
+				b.GetPropertyValue(b.Item(i))
+			}
+		}, src, name, value)
 	})
 }
 
@@ -99,19 +110,21 @@ func FuzzParseColorAndLength(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
-		if len(s) > 4096 {
-			return
-		}
-		if c, ok := ParseColor(s); ok {
-			_ = c.String()
-		}
-		if l, ok := ParseLength(s); ok {
-			_ = l.String()
-			_ = l.Resolve(100, 16, 16, Viewport{Width: 100, Height: 100})
-		}
-		ParseMediaQueryList(s).Matches(&MediaEnv{Width: 100, Height: 100})
-		if c, ok := ParseSupportsCondition(s); ok {
-			c.Eval()
-		}
+		fuzzcheck.Run(t, func() {
+			if len(s) > 4096 {
+				return
+			}
+			if c, ok := ParseColor(s); ok {
+				_ = c.String()
+			}
+			if l, ok := ParseLength(s); ok {
+				_ = l.String()
+				_ = l.Resolve(100, 16, 16, Viewport{Width: 100, Height: 100})
+			}
+			ParseMediaQueryList(s).Matches(&MediaEnv{Width: 100, Height: 100})
+			if c, ok := ParseSupportsCondition(s); ok {
+				c.Eval()
+			}
+		}, s)
 	})
 }

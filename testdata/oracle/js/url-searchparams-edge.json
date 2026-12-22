@@ -1,0 +1,84 @@
+{
+  "title": "URLSearchParams parsing, serialization, sort stability, size, two-argument delete/has, URL sync",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.parsePlusPercent"
+    },
+    {
+      "js": "R.leadingQuestion"
+    },
+    {
+      "js": "R.serializeSet"
+    },
+    {
+      "js": "R.fromSequence"
+    },
+    {
+      "js": "R.fromSequenceBad"
+    },
+    {
+      "js": "R.fromSequenceBad3"
+    },
+    {
+      "js": "R.fromRecordOrder"
+    },
+    {
+      "js": "R.fromIterableParams"
+    },
+    {
+      "js": "R.fromUndefinedNull"
+    },
+    {
+      "js": "R.sortStableCodeUnits"
+    },
+    {
+      "js": "R.size"
+    },
+    {
+      "js": "R.deleteWithValue"
+    },
+    {
+      "js": "R.deleteValueUndefined"
+    },
+    {
+      "js": "R.hasWithValue"
+    },
+    {
+      "js": "R.setReplacesFirst"
+    },
+    {
+      "js": "R.getMissing"
+    },
+    {
+      "js": "R.urlSyncEncodingDiffers"
+    },
+    {
+      "js": "R.urlSearchSetterUpdatesParams"
+    },
+    {
+      "js": "R.urlHashUnaffected"
+    },
+    {
+      "js": "R.emptyAfterDeleteDropsQuestion"
+    },
+    {
+      "js": "R.forEachLiveMutation"
+    },
+    {
+      "js": "R.iteratorLive"
+    },
+    {
+      "js": "R.toStringTag"
+    },
+    {
+      "js": "R.unpairedSurrogates"
+    },
+    {
+      "js": "R.nonStringCoercion"
+    },
+    {
+      "js": "R.callWithoutNew"
+    }
+  ]
+}

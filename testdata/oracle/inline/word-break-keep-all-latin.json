@@ -1,0 +1,17 @@
+{
+  "title": "word-break:keep-all behaves like normal for Latin text; break-all splits mid-word at the box edge",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#s1"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#s2"
+    }
+  ]
+}

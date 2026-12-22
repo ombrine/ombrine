@@ -1,0 +1,17 @@
+{
+  "title": "a float's shrink-to-fit width is clamped between min-content and available width",
+  "source": "original",
+  "round": 0.01,
+  "tolerance": 0.5,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#i2"
+    }
+  ]
+}

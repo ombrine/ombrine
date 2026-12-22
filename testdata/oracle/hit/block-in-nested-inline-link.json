@@ -1,0 +1,33 @@
+{
+  "title": "a block inside nested inlines inside a link resolves the link and hits the block",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#d"
+    },
+    {
+      "hit": [
+        10,
+        30
+      ]
+    },
+    {
+      "hit": [
+        300,
+        30
+      ]
+    },
+    {
+      "link": [
+        10,
+        30
+      ]
+    },
+    {
+      "link": [
+        300,
+        30
+      ]
+    }
+  ]
+}

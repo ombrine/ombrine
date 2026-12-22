@@ -45,7 +45,7 @@ func TestComputedShorthandSerialization(t *testing.T) {
 		{"#d { overflow: hidden }", "overflow", "hidden"},
 		{"#d { font: italic 700 20px/2 serif }", "font", "italic 700 20px / 40px serif"},
 		{"#d { grid-area: 1 / 2 }", "grid-area", "1 / 2"},
-		{"#d { list-style: none }", "list-style", "none"},
+		{"#d { list-style: none }", "list-style", "outside none none"},
 	}
 	for _, tt := range tests {
 		if got := gp(t, tt.css, root, "d", tt.prop); got != tt.want {

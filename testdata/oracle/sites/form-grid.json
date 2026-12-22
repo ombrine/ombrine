@@ -17,6 +17,5 @@
     {
       "layout": "#b"
     }
-  ],
-  "known_failure": "layout: an <input> grid item with justify-self:normal keeps its intrinsic width (174px) instead of stretching to the 1fr track (268px)"
+  ]
 }

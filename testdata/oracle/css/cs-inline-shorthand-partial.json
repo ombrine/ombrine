@@ -1,0 +1,32 @@
+{
+  "title": "inline: incomplete shorthands and importance",
+  "probes": [
+    {
+      "js": "a.style.cssText"
+    },
+    {
+      "js": "a.style.margin"
+    },
+    {
+      "js": "b.style.cssText"
+    },
+    {
+      "js": "b.style.margin"
+    },
+    {
+      "js": "b.style.getPropertyPriority('margin-left')"
+    },
+    {
+      "js": "(c.style.margin='1px', c.style.marginRight='5px', c.style.cssText)"
+    },
+    {
+      "js": "(c.style.removeProperty('margin'), c.style.cssText)"
+    },
+    {
+      "js": "(c.style.setProperty('padding','2px','important'), c.style.cssText)"
+    },
+    {
+      "js": "c.style.getPropertyPriority('padding')"
+    }
+  ]
+}

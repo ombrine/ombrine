@@ -1,0 +1,24 @@
+{
+  "title": "sparse auto-placement with row and column spans skips occupied cells",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    },
+    {
+      "layout": "#e"
+    },
+    {
+      "layout": "#f"
+    }
+  ]
+}

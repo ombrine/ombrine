@@ -1,0 +1,49 @@
+{
+  "title": "computed background shorthand and longhands",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "background-position"
+    },
+    {
+      "css": "#a",
+      "prop": "background-size"
+    },
+    {
+      "css": "#a",
+      "prop": "background-repeat"
+    },
+    {
+      "css": "#a",
+      "prop": "background-attachment"
+    },
+    {
+      "css": "#a",
+      "prop": "background-origin"
+    },
+    {
+      "css": "#a",
+      "prop": "background-clip"
+    },
+    {
+      "css": "#b",
+      "prop": "background"
+    },
+    {
+      "css": "#b",
+      "prop": "background-position"
+    },
+    {
+      "css": "#c",
+      "prop": "background-position"
+    },
+    {
+      "css": "#c",
+      "prop": "background-size"
+    },
+    {
+      "css": "#c",
+      "prop": "background-repeat"
+    }
+  ]
+}

@@ -230,6 +230,14 @@ func (l *lctx) layoutAbs(c *Box, cb *Box) {
 		}
 	}
 	c.W = clampf(w)
+	fax, fay, fcStatic := flexStaticAlign(c)
+	var srw, srh float64 // static position rectangle (flex container content box)
+	if fcStatic {
+		srw, srh = c.Parent.contentW(), c.Parent.contentH()
+		if !okL && !okR {
+			left = sx + fax*(srw-c.W-mh)
+		}
+	}
 
 	// vertical: lay out content first when the height depends on it
 	forced := -1.0
@@ -256,6 +264,9 @@ func (l *lctx) layoutAbs(c *Box, cb *Box) {
 	switch {
 	case !okT && !okB:
 		top = sy
+		if fcStatic {
+			top = sy + fay*(srh-h-mv)
+		}
 	case !okT:
 		top = cbH - bottom - h - mv
 	case okT && okB && okH:
@@ -272,6 +283,88 @@ func (l *lctx) layoutAbs(c *Box, cb *Box) {
 	}
 	c.X = rx + left + c.margin.Left - px
 	c.Y = ry + top + c.margin.Top - py
+}
+
+// flexStaticAlign returns where the static position of abspos box c,
+// a child of a flex container, lies in the container's content box, as
+// fractions (0 = left/top, 1 = right/bottom) of the free space on each
+// physical axis: the box is aligned as the sole flex item (css-flexbox
+// §4.1) by justify-content and align-self.
+func flexStaticAlign(c *Box) (ax, ay float64, ok bool) {
+	p := c.Parent
+	if p == nil || p.kind != kindFlex {
+		return 0, 0, false
+	}
+	ps := p.Style
+	rtl := ps.Direction == css.DirectionRtl
+	column := ps.FlexDirection == css.FlexDirectionColumn || ps.FlexDirection == css.FlexDirectionColumnReverse
+	reverse := ps.FlexDirection == css.FlexDirectionRowReverse || ps.FlexDirection == css.FlexDirectionColumnReverse
+	// main axis: position of main-start, as a physical fraction
+	mainStart := 0.0
+	if (!column && rtl) != reverse {
+		mainStart = 1
+	}
+	inlineStart := 0.0 // writing-mode start on the main axis
+	if !column && rtl {
+		inlineStart = 1
+	}
+	var main float64
+	switch ps.JustifyContent.Keyword {
+	case css.AlignKeywordFlexEnd:
+		main = 1 - mainStart
+	case css.AlignKeywordCenter, css.AlignKeywordSpaceAround, css.AlignKeywordSpaceEvenly:
+		main = 0.5
+	case css.AlignKeywordStart:
+		main = inlineStart
+	case css.AlignKeywordEnd:
+		main = 1 - inlineStart
+	case css.AlignKeywordLeft:
+		if !column {
+			main = 0
+		} else {
+			main = inlineStart
+		}
+	case css.AlignKeywordRight:
+		if !column {
+			main = 1
+		} else {
+			main = inlineStart
+		}
+	default:
+		main = mainStart
+	}
+	// cross axis
+	crossStart := 0.0
+	if column && rtl {
+		crossStart = 1
+	}
+	wmStart := crossStart // writing-mode start on the cross axis
+	if ps.FlexWrap == css.FlexWrapWrapReverse {
+		crossStart = 1 - crossStart
+	}
+	a := c.Style.AlignSelf
+	if a.Keyword == css.AlignKeywordAuto {
+		a = ps.AlignItems
+	}
+	var cross float64
+	switch a.Keyword {
+	case css.AlignKeywordFlexEnd:
+		cross = 1 - crossStart
+	case css.AlignKeywordCenter, css.AlignKeywordAnchorCenter:
+		cross = 0.5
+	case css.AlignKeywordStart, css.AlignKeywordSelfStart:
+		cross = wmStart
+	case css.AlignKeywordEnd, css.AlignKeywordSelfEnd:
+		cross = 1 - wmStart
+	case css.AlignKeywordLastBaseline:
+		cross = 1 - crossStart
+	default:
+		cross = crossStart
+	}
+	if column {
+		return cross, main, true
+	}
+	return main, cross, true
 }
 
 // processInlineCBs lays out abspos boxes whose containing block is an

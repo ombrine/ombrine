@@ -1,0 +1,9 @@
+{
+  "title": "stretched grid items respect max-width/max-height",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    }
+  ]
+}

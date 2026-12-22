@@ -1,0 +1,21 @@
+{
+  "title": "dir=rtl paragraph orders Latin word spans right-to-left; LTR run of words stays left-to-right",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#x"
+    },
+    {
+      "layout": "#y"
+    }
+  ]
+}

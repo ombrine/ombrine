@@ -4,6 +4,7 @@ package webapi
 // CanvasImageSource resolution and origin tainting, structured cloning.
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"image"
@@ -78,11 +79,10 @@ func (w *Window) imageDataObject(h *imageDataHost) js.Value {
 	return w.rt.NewHostObject(w.classes["ImageData"].JS, h).Value()
 }
 
-// newImageData wraps a Go ImageData (its bytes are copied into a new
-// Uint8ClampedArray).
+// newImageData wraps a Go ImageData; its Data becomes the backing store
+// of the new Uint8ClampedArray (no copy: the caller gives it up).
 func (w *Window) newImageData(c *Call, id *canvas.ImageData) js.Value {
-	arr, err := w.NewUint8ClampedArray(id.Data)
-	c.Check(err)
+	arr := w.rt.NewUint8ClampedArray(id.Data).Value()
 	cs := id.ColorSpace
 	if cs == "" {
 		cs = "srgb"
@@ -90,38 +90,44 @@ func (w *Window) newImageData(c *Call, id *canvas.ImageData) js.Value {
 	return w.imageDataObject(&imageDataHost{w: id.Width, h: id.Height, data: arr, cs: cs})
 }
 
-// newBlankImageData creates a transparent black ImageData.
-func (w *Window) newBlankImageData(c *Call, width, height int, cs string) js.Value {
-	if cs == "" {
-		cs = "srgb"
-	}
-	arr, err := w.callHelper("newU8C", js.Number(float64(width)*float64(height)*4))
-	c.Check(err)
-	return w.imageDataObject(&imageDataHost{w: width, h: height, data: arr, cs: cs})
-}
-
 // clampedArray reports whether v is a Uint8ClampedArray and returns its
-// length.
+// length (0 when detached).
 func (w *Window) clampedArray(v js.Value) (js.Value, int, bool) {
-	if !v.IsObject() {
+	o := v.Object()
+	if o == nil {
 		return v, 0, false
 	}
+	if b, kind, ok := o.TypedArrayBytes(); ok {
+		return v, len(b), kind == js.TypedUint8Clamped
+	}
+	// detached or out of bounds: still a Uint8ClampedArray
 	tag, err := w.callHelper("tag", v)
-	if err != nil || tag.StringValue() != "[object Uint8ClampedArray]" {
+	if err != nil || tag.StringValue() != "[object Uint8ClampedArray]" || !w.IsBufferSource(v) {
 		return v, 0, false
 	}
-	n, err := w.callHelper("byteLength", v)
-	if err != nil || !n.IsNumber() || n.Float() < 0 {
-		return v, 0, false
-	}
-	return v, int(n.Float()), true
+	return v, 0, true
 }
 
-// imageDataGo reads the current pixels of an ImageData.
+// imageDataBytes returns the live bytes of an ImageData's data (nil when
+// detached or resized). They alias the Uint8ClampedArray: use them
+// before script runs again.
+func (w *Window) imageDataBytes(h *imageDataHost) []byte {
+	o := h.data.Object()
+	if o == nil {
+		return nil
+	}
+	b, _, ok := o.TypedArrayBytes()
+	if !ok || len(b) != 4*h.w*h.h {
+		return nil
+	}
+	return b
+}
+
+// imageDataGo returns the current pixels of an ImageData. Its Data
+// aliases the JS array (no copy): consume it before script runs again.
 func (w *Window) imageDataGo(c *Call, h *imageDataHost) *canvas.ImageData {
-	b, _, err := w.BytesOf(h.data)
-	c.Check(err)
-	if len(b) != 4*h.w*h.h {
+	b := w.imageDataBytes(h)
+	if b == nil {
 		c.DOMError("InvalidStateError", "The ImageData's data has been detached.")
 	}
 	return &canvas.ImageData{Width: h.w, Height: h.h, Data: b, ColorSpace: h.cs}
@@ -166,11 +172,10 @@ func (w *Window) installImageData() {
 		if sw == 0 || sh == 0 {
 			c.DOMError("IndexSizeError", fmt.Sprintf("The source %s is zero or not a number.", map[bool]string{true: "width", false: "height"}[sw == 0]))
 		}
-		if sw*sh > canvas.MaxPixels {
+		if sw > canvas.MaxPixels || sh > canvas.MaxPixels || sw*sh > canvas.MaxPixels {
 			c.RangeError("Out of memory at ImageData creation.")
 		}
-		arr, err := w.callHelper("newU8C", js.Number(float64(sw*sh*4)))
-		c.Check(err)
+		arr := w.rt.NewUint8ClampedArray(make([]byte, sw*sh*4)).Value()
 		o.SetHost(&imageDataHost{w: int(sw), h: int(sh), data: arr, cs: cs})
 		return js.Undefined
 	}, 2)
@@ -223,11 +228,11 @@ func (w *Window) installImageData() {
 			if !w.classes["ImageData"].Is(o) {
 				return nil, false
 			}
-			b, ok, err := w.BytesOf(h.data)
-			if err != nil || !ok || len(b) != 4*h.w*h.h {
+			b := w.imageDataBytes(h)
+			if b == nil {
 				return nil, false
 			}
-			return &imageDataClone{w: h.w, h: h.h, cs: h.cs, data: b}, true
+			return &imageDataClone{w: h.w, h: h.h, cs: h.cs, data: bytes.Clone(b)}, true
 		case *imageBitmapHost:
 			if h.closed || !w.classes["ImageBitmap"].Is(o) {
 				return nil, false

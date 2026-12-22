@@ -665,7 +665,7 @@ func TestAnimationExponentialDAG(t *testing.T) {
 	tl := NewTimeline()
 	tl.Update(doc, 0)
 	tl.Update(doc, 30)
-	if d := time.Since(start); d > 5*time.Second {
+	if d := time.Since(start); d > raceSlowdown*5*time.Second {
 		t.Fatalf("took %v", d)
 	}
 }

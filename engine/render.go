@@ -85,7 +85,7 @@ func (p *Page) wantsFrame() bool {
 			return true
 		}
 		if ds.win.HasAnimationFrameCallbacks() || ds.doc.Version != ds.frameVer || ds.resGen != ds.frameRes ||
-			len(ds.in.scrollEvents) > 0 || ds.animPending || ds.animFull || ds.animationsRunning() {
+			len(ds.in.scrollEvents) > 0 || ds.animPending || ds.animFull || ds.animationsRunning() || ds.smilDue() {
 			return true
 		}
 	}
@@ -99,6 +99,7 @@ func (p *Page) maybeRender(force bool) bool {
 	}
 	p.lastFrame = time.Now()
 	p.safely("render", p.renderStep)
+	p.safely("platform", p.afterRender)
 	return true
 }
 
@@ -122,6 +123,7 @@ func (p *Page) renderStep() {
 			d.checkpoint()
 		}
 		d.updateAnimations()
+		d.updateSMIL()
 		if p.cur != ds {
 			return
 		}
@@ -134,6 +136,10 @@ func (p *Page) renderStep() {
 			if p.cfg.OnTitle != nil {
 				p.cfg.OnTitle(t)
 			}
+		}
+		if p.cfg.Profile != nil && t != "" && t != ds.histTitle {
+			ds.histTitle = t
+			p.cfg.Profile.History().SetTitle(p.urlStr, t)
 		}
 	}
 	if ds.renderBlocked() {
@@ -332,6 +338,10 @@ func (ds *docState) paintEditing(c *gfx.Canvas) {
 			c.FillRect(geom.Rect{Min: geom.Pt(g.content.Min.X, a.Max.Y), Max: geom.Pt(g.content.Max.X, b.Min.Y)}, sel)
 			c.FillRect(geom.Rect{Min: geom.Pt(g.content.Min.X, b.Min.Y), Max: geom.Pt(b.Min.X, b.Max.Y)}, sel)
 		}
+	}
+	if ds.paintPreedit(c, n, g, r) {
+		c.Restore()
+		return
 	}
 	on := in.winFocused && in.blinkPhase() == 0
 	if on && s0 == s1 && !n.IsReadOnly() {

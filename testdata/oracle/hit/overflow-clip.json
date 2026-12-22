@@ -1,0 +1,30 @@
+{
+  "title": "content clipped by overflow:hidden is not hit outside the clip; scrolled content is hit at its scrolled position",
+  "source": "original",
+  "probes": [
+    {
+      "hit": [
+        50,
+        10
+      ]
+    },
+    {
+      "hit": [
+        150,
+        10
+      ]
+    },
+    {
+      "hit": [
+        50,
+        70
+      ]
+    },
+    {
+      "hit": [
+        50,
+        95
+      ]
+    }
+  ]
+}

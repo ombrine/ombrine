@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>cs-timing-functions</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}#a{transition-timing-function:cubic-bezier(0.25,0.1,0.25,1),steps(4,end),step-start,steps(2,jump-both),linear;animation-timing-function:ease-in-out,step-end,steps(3, start);transition-duration:1s,250ms,0.1s;transition-delay:-1s;animation-delay:2s,0s}#b{transition:transform 0.5s cubic-bezier(0, 0, 1, 1) 100ms, margin-left 1s steps(2)}#c{animation:a 1s infinite, b 2s 3 alternate-reverse forwards}#d{transition-property:none;animation-name:none, x;animation-duration:1s}
+</style></head>
+<body>
+<div id=a></div><div id=b></div><div id=c></div><div id=d></div>
+</body></html>

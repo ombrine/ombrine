@@ -1,0 +1,12 @@
+{
+  "title": "percentage heights inside a flexed item of a definite-height column container resolve",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

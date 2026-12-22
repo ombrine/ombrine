@@ -448,10 +448,10 @@ func buildInitialStyle() {
 	}
 	cs.Color = Black
 	finalizeColors(cs)
-	// Initial border/outline/column-rule styles are none, so their
-	// computed widths are 0 (as Compute does for every element).
+	// Initial border styles are none, so their computed widths are 0 (as
+	// Compute does for every element). Outline and column-rule widths
+	// keep their value (medium = 3px).
 	cs.BorderTopWidth, cs.BorderRightWidth, cs.BorderBottomWidth, cs.BorderLeftWidth = 0, 0, 0, 0
-	cs.OutlineWidth, cs.ColumnRuleWidth = 0, 0
 	initialStyle = cs
 }
 
@@ -478,7 +478,7 @@ func propsByPriority() []*propDef {
 func (cs *ComputedStyle) GetPropertyValue(name string) string {
 	if isCustomPropertyName(name) {
 		if v, ok := cs.Custom[name]; ok {
-			return SerializeValue(v)
+			return serializeCustomValue(v)
 		}
 		return ""
 	}
@@ -492,7 +492,7 @@ func (cs *ComputedStyle) GetPropertyValue(name string) string {
 			ld := propTable[id]
 			vals[ld.name] = cs.GetPropertyValue(ld.name)
 		}
-		return serializeShorthand(d.name, vals)
+		return serializeComputedShorthand(d.name, vals, cs)
 	}
 	if ld := logicalDefs[d.id]; ld != nil {
 		wm, dir := int(cs.WritingMode), int(cs.Direction)

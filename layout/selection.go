@@ -7,6 +7,7 @@ import (
 
 	"browser/css"
 	"browser/dom"
+	"browser/gfx/text"
 	"browser/internal/geom"
 )
 
@@ -216,6 +217,46 @@ func glyphSpans(fr *frag) [][2]int {
 	return out
 }
 
+// fragSource returns the paragraph text of fr's inline formatting
+// context ("" if unknown).
+func fragSource(fr *frag) string {
+	if fr.box == nil || fr.gen != "" {
+		return ""
+	}
+	r := fr.box.ifcRoot
+	if r == nil || r.ifc == nil || fr.end > len(r.ifc.para) || fr.start < 0 || fr.start > fr.end {
+		return ""
+	}
+	return r.ifc.para
+}
+
+// clusterStops returns the caret stops inside a glyph span [s0, s1) as
+// offsets relative to s0, including 0 and s1-s0. A span drawn by one glyph
+// (a ligature) has a stop at every grapheme boundary, so its advance is
+// divided evenly among its characters. A span drawn by several glyphs (an
+// Indic syllable whose glyphs were reordered) or one grapheme (an emoji
+// sequence) has no stops inside.
+func clusterStops(fr *frag, spans [][2]int, gi int, para string) []int {
+	s0, s1 := spans[gi][0], spans[gi][1]
+	whole := []int{0, s1 - s0}
+	if s1-s0 < 2 || para == "" || s1 > len(para) {
+		return whole
+	}
+	for k := range spans {
+		if k != gi && spans[k][0] == s0 {
+			return whole
+		}
+	}
+	gb := text.GraphemeBoundaries(para[s0:s1])
+	if len(gb) == 0 || gb[0] != 0 {
+		gb = append([]int{0}, gb...)
+	}
+	if gb[len(gb)-1] != s1-s0 {
+		gb = append(gb, s1-s0)
+	}
+	return gb
+}
+
 // fragXAt returns the x offset (frag-relative) of the caret before
 // paragraph offset off.
 func fragXAt(fr *frag, off int) float64 {
@@ -236,14 +277,23 @@ func fragXAt(fr *frag, off int) float64 {
 	for i, g := range fr.glyphs {
 		s := spans[i]
 		if off >= s[0] && off < s[1] {
+			// leftmost (LTR) / rightmost (RTL) glyph of the cluster
+			x0, x1 := g.X, g.X+g.Advance
+			for k, h := range fr.glyphs {
+				if spans[k][0] == s[0] {
+					x0, x1 = math.Min(x0, h.X), math.Max(x1, h.X+h.Advance)
+				}
+			}
+			stops := clusterStops(fr, spans, i, fragSource(fr))
+			k := sort.SearchInts(stops, off-s[0]+1) - 1 // last stop <= off
 			frac := 0.0
-			if s[1] > s[0] {
-				frac = float64(off-s[0]) / float64(s[1]-s[0])
+			if k > 0 && len(stops) > 1 {
+				frac = float64(k) / float64(len(stops)-1)
 			}
 			if rtl {
-				return g.X + g.Advance*(1-frac)
+				return x1 - (x1-x0)*frac
 			}
-			return g.X + g.Advance*frac
+			return x0 + (x1-x0)*frac
 		}
 	}
 	if rtl {
@@ -262,6 +312,14 @@ func fragOffsetAt(fr *frag, x float64) int {
 	for i, g := range fr.glyphs {
 		if x < g.X+g.Advance || i == len(fr.glyphs)-1 {
 			s := spans[i]
+			if stops := clusterStops(fr, spans, i, fragSource(fr)); len(stops) > 2 && g.Advance > 0 {
+				t := (x - g.X) / g.Advance
+				if rtl {
+					t = 1 - t
+				}
+				t = math.Max(0, math.Min(1, t))
+				return s[0] + stops[int(math.Round(t*float64(len(stops)-1)))]
+			}
 			before := x < g.X+g.Advance/2
 			if rtl {
 				before = !before
@@ -533,17 +591,7 @@ func (t *Tree) textPositionFor(node *dom.Node, offset int) (*dom.Node, int) {
 	return found, 0
 }
 
-func utf16Len(s string) int {
-	n := 0
-	for _, r := range s {
-		if r >= 0x10000 {
-			n += 2
-		} else {
-			n++
-		}
-	}
-	return n
-}
+func utf16Len(s string) int { return text.UTF16Offset(s, len(s)) }
 
 // walkDOM visits the subtree of root in preorder (iteratively).
 func walkDOM(root *dom.Node, fn func(*dom.Node)) {

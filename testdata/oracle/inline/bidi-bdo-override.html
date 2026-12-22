@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>bidi-bdo-override</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}div{font:20px/24px "DejaVu Sans Mono";width:400px}#o{unicode-bidi:bidi-override;direction:rtl}
+</style></head>
+<body>
+<div><bdo dir=rtl><span id=a>ab</span><span id=b>cd</span></bdo><span id=c>ef</span></div><div><span id=o><span id=d>ab</span><span id=e>cd</span></span></div><div dir=rtl><bdo dir=rtl><span id=f>ab</span><span id=g>cd</span></bdo></div>
+</body></html>

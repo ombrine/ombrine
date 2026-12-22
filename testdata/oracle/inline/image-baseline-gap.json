@@ -10,6 +10,5 @@
     {
       "layout": "#c"
     }
-  ],
-  "known_failure": "layout: line box 54px instead of 55px around a 50px inline-block (font ascent/descent not rounded like Blink; see inline/strut-line-box)"
+  ]
 }

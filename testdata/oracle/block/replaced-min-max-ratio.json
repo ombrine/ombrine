@@ -1,0 +1,15 @@
+{
+  "title": "replaced elements: min/max constraints preserve the ratio (CSS2 10.4 table)",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

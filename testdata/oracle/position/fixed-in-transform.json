@@ -1,0 +1,12 @@
+{
+  "title": "a transformed ancestor is the containing block of position: fixed descendants",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#f"
+    },
+    {
+      "layout": "#g"
+    }
+  ]
+}

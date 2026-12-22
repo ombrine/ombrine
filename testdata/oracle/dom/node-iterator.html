@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>NodeIterator traversal, reference node updates on removal, filters</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<div id=root><p id=p1>a<em id=e1>b</em></p><p id=p2 class=reject>c</p><span id=sp>d</span></div>
+<script>
+var root=document.getElementById("root");
+function all(it){var out=[],n;while((n=it.nextNode())&&out.length<50)out.push(D(n));return out}
+function St(it){return [D(it.referenceNode),it.pointerBeforeReferenceNode]}
+function mk(){var d=document.createElement("div");d.innerHTML="<a id=x1><b id=x2></b></a><c id=x3><d id=x4></d></c><e id=x5></e>";return d}
+T("defaults",function(){var it=document.createNodeIterator(root);return [St(it),it.whatToShow>>>0,it.filter,D(it.root)]});
+T("allNodes",function(){return all(document.createNodeIterator(root))});
+T("rejectActsAsSkip",function(){return all(document.createNodeIterator(root,NodeFilter.SHOW_ELEMENT,function(n){return n.className==="reject"?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT}))});
+T("backAndForth",function(){var it=document.createNodeIterator(root,NodeFilter.SHOW_ELEMENT);var out=[D(it.nextNode()),D(it.nextNode()),D(it.previousNode()),St(it),D(it.previousNode()),D(it.previousNode()),St(it),D(it.nextNode())];return out});
+T("removeReferenceForward",function(){var d=mk();var it=document.createNodeIterator(d,NodeFilter.SHOW_ELEMENT);it.nextNode();it.nextNode();it.nextNode();var s1=St(it);d.removeChild(d.firstChild.nextSibling);return [s1,St(it),D(it.nextNode())]});
+T("removeReferenceBefore",function(){var d=mk();var it=document.createNodeIterator(d,NodeFilter.SHOW_ELEMENT);it.nextNode();it.nextNode();it.nextNode();it.previousNode();var s1=St(it);d.removeChild(d.firstChild);return [s1,St(it),D(it.nextNode())]});
+T("removeAncestorOfReference",function(){var d=mk();var it=document.createNodeIterator(d,NodeFilter.SHOW_ELEMENT);for(var i=0;i<4;i++)it.nextNode();var s1=St(it);d.removeChild(d.childNodes[1]);return [s1,St(it),D(it.nextNode()),D(it.previousNode())]});
+T("removeLastReference",function(){var d=mk();var it=document.createNodeIterator(d,NodeFilter.SHOW_ELEMENT);for(var i=0;i<6;i++)it.nextNode();var s1=St(it);d.removeChild(d.lastChild);return [s1,St(it)]});
+T("removeLastBefore",function(){var d=mk();var it=document.createNodeIterator(d,NodeFilter.SHOW_ELEMENT);for(var i=0;i<6;i++)it.nextNode();it.previousNode();var s1=St(it);d.removeChild(d.lastChild);return [s1,St(it)]});
+T("removeRootNoop",function(){var w=document.createElement("div");var d=mk();w.appendChild(d);var it=document.createNodeIterator(d);it.nextNode();it.nextNode();w.removeChild(d);return St(it)});
+T("removeUnrelated",function(){var d=mk();var it=document.createNodeIterator(d,NodeFilter.SHOW_ELEMENT);it.nextNode();it.nextNode();d.removeChild(d.lastChild);return [St(it),all(it)]});
+T("detachNoop",function(){var it=document.createNodeIterator(root);it.nextNode();it.detach();return [St(it),D(it.nextNode())]});
+T("filterThrowsState",function(){var c=0;var it=document.createNodeIterator(root,NodeFilter.SHOW_ELEMENT,function(n){if(n.id==="e1"&&c++===0)throw new TypeError("x");return 1});var a=[D(it.nextNode()),D(it.nextNode())];var e;try{it.nextNode()}catch(x){e=x.name}return a.concat([e,St(it),D(it.nextNode())])});
+T("recursiveFilter",function(){var it;it=document.createNodeIterator(root,NodeFilter.SHOW_ALL,function(n){it.nextNode();return 1});return it.nextNode()});
+T("insertDoesNotMove",function(){var d=mk();var it=document.createNodeIterator(d,NodeFilter.SHOW_ELEMENT);it.nextNode();it.nextNode();d.insertBefore(document.createElement("z"),d.firstChild);return [St(it),all(it)]});
+</script>
+</body></html>

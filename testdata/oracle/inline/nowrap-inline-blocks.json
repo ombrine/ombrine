@@ -1,0 +1,17 @@
+{
+  "title": "white-space:nowrap keeps inline-blocks and words on one overflowing line; <wbr> and inner normal span still break",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#last"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#n"
+    }
+  ]
+}

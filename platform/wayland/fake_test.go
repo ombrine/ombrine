@@ -95,7 +95,7 @@ type fakeBuffer struct {
 }
 
 type fakeServer struct {
-	t    *testing.T
+	t    testing.TB
 	path string
 	ln   *net.UnixListener
 
@@ -136,7 +136,7 @@ func defaultGlobals() []fakeGlobal {
 	}
 }
 
-func newFakeServer(t *testing.T, globals []fakeGlobal) *fakeServer {
+func newFakeServer(t testing.TB, globals []fakeGlobal) *fakeServer {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "wayland-fake")

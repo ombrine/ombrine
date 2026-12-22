@@ -1,0 +1,20 @@
+{
+  "title": "nested spans with larger/smaller fonts and their own line-heights grow the line box",
+  "probes": [
+    {
+      "layout": "#p"
+    },
+    {
+      "layout": "#big"
+    },
+    {
+      "layout": "#small"
+    },
+    {
+      "layout": "#i1"
+    },
+    {
+      "layout": "#i2"
+    }
+  ]
+}

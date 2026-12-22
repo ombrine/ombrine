@@ -1,0 +1,10 @@
+{
+  "title": "MutationObserver delivery order: multiple observers, microtask interleaving, disconnect/observe inside callbacks",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.log"
+    }
+  ]
+}

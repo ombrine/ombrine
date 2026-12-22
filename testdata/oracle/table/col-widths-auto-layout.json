@@ -1,0 +1,19 @@
+{
+  "title": "<col> widths inside <colgroup> constrain auto-layout columns",
+  "source": "original",
+  "tolerance": 0.5,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    }
+  ]
+}

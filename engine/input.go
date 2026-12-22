@@ -85,6 +85,10 @@ func (in *inputState) nodeRemoved(ds *docState, root *dom.Node) {
 
 // handleInput dispatches a platform event (loop goroutine).
 func (p *Page) handleInput(ev platform.Event) {
+	if p.platInputPre(ev) {
+		return // consumed (IME composition, Escape leaving fullscreen)
+	}
+	defer p.platInputPost(ev)
 	switch e := ev.(type) {
 	case platform.ResizeEvent:
 		p.resize(e.W, e.H)
@@ -411,10 +415,23 @@ func selectAncestor(n *dom.Node) *dom.Node {
 	return nil
 }
 
+// focusableAncestor returns the element a click on n focuses: the nearest
+// flat-tree inclusive ancestor that is focusable (and not disabled) or a
+// delegatesFocus shadow host's delegate (dom.Node.ClickFocusTarget).
 func focusableAncestor(n *dom.Node) *dom.Node {
-	for ; n != nil; n = n.Parent {
-		if n.Type == dom.ElementNode && n.IsFocusable() && !n.IsDisabled() {
-			return n
+	for i := 0; n != nil && i < 4096; i++ {
+		f := n.ClickFocusTarget()
+		if f == nil {
+			return nil
+		}
+		if !f.IsDisabled() {
+			return f
+		}
+		// a disabled control: keep looking above it
+		if p := f.FlatTreeParent(); p != nil {
+			n = p
+		} else {
+			n = f.ShadowIncludingParent()
 		}
 	}
 	return nil
@@ -576,33 +593,41 @@ func (ds *docState) tabOrder() []*dom.Node {
 	t := ds.layoutTree()
 	var pos, zero []*dom.Node
 	count := 0
-	ds.doc.Walk(func(n *dom.Node) bool {
+	// sequential focus navigation walks the flat tree (shadow trees in
+	// place of their hosts' children, slotted nodes at their slots);
+	// delegatesFocus hosts are skipped in favour of their delegates, which
+	// the walk reaches inside the shadow tree
+	var walk func(n *dom.Node, depth int)
+	walk = func(n *dom.Node, depth int) {
+		if count > 100000 || depth > 4096 {
+			return
+		}
 		count++
-		if count > 100000 {
-			return false
+		if n.Type == dom.ElementNode {
+			if n.IsHTMLElement("template") {
+				return
+			}
+			ok := n.IsFocusable() && !n.IsDisabled() && n.TabIndex() >= 0 &&
+				!(n.IsHTMLElement("input") && n.InputType() == "hidden") &&
+				(t == nil || t.BoxOf(n) != nil)
+			if sr := n.ShadowRoot(); sr != nil && sr.Shadow() != nil && sr.Shadow().DelegatesFocus {
+				ok = false
+			}
+			if ok {
+				if n.TabIndex() > 0 {
+					pos = append(pos, n)
+				} else {
+					zero = append(zero, n)
+				}
+			}
+		} else if n.Type != dom.DocumentNode && n.Type != dom.DocumentFragmentNode {
+			return
 		}
-		if n.Type != dom.ElementNode {
-			return n.Type == dom.DocumentNode
+		for c := range dom.FlatTreeChildren(n) {
+			walk(c, depth+1)
 		}
-		if n.IsHTMLElement("template") {
-			return false
-		}
-		if !n.IsFocusable() || n.IsDisabled() || n.TabIndex() < 0 {
-			return true
-		}
-		if n.IsHTMLElement("input") && n.InputType() == "hidden" {
-			return true
-		}
-		if t != nil && t.BoxOf(n) == nil {
-			return true
-		}
-		if n.TabIndex() > 0 {
-			pos = append(pos, n)
-		} else {
-			zero = append(zero, n)
-		}
-		return true
-	})
+	}
+	walk(&ds.doc.Node, 0)
 	// stable sort positive tabindex
 	for i := 1; i < len(pos); i++ {
 		for j := i; j > 0 && pos[j].TabIndex() < pos[j-1].TabIndex(); j-- {

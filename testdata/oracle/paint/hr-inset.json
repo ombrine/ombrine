@@ -25,6 +25,5 @@
       "css": "#h",
       "prop": "border-bottom-color"
     }
-  ],
-  "known_failure": "layout (paint): inset border colours of the UA hr are rgb(77,77,77)/rgb(192,192,192) instead of Chromium's rgb(154,154,154)/rgb(238,238,238); computed border colours agree"
+  ]
 }

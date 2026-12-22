@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>used-values-flex-float</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#f{display:flex;width:500px;padding:0 10px}
+#f1{margin-left:10%;width:100px;height:30px;padding:2%}
+#f2{flex:1;min-width:0}
+#fl{float:left;width:25%;margin-right:5%;padding:1%}
+#ib{display:inline-block;width:50%;margin:0 5%}
+#fix{position:fixed;left:auto;right:10%;top:0;width:100px;height:10px}
+#tr{width:200px;height:50px;margin-left:10%;transform:scale(2);transform-origin:0 0}
+#sc{width:200px;height:50px;overflow:scroll;padding:5px}
+#t{width:300px;border-collapse:separate;border-spacing:0}#t td{padding:1%;width:50%}
+#pct{width:50%;height:auto;margin-right:auto}
+#over{width:100px;margin-left:10px;margin-right:10px}
+</style></head>
+<body>
+<div id=f><div id=f1></div><div id=f2>x</div></div>
+<div id=fl>f</div><div id=ib>i</div><div id=fix></div>
+<div style="clear:both"></div><div id=tr></div><div id=sc>s</div>
+<table id=t><tr><td id=td>a</td><td>b</td></tr></table>
+<div id=pct>p</div><div id=over>o</div>
+</body></html>

@@ -34,8 +34,8 @@ func TestDeclarationBlockCssText(t *testing.T) {
 		{"grid-area: a / b", "grid-area: a / b;"},
 		{"gap: 1px", "gap: 1px;"},
 		{"place-items: center start", "place-items: center start;"},
-		{"inset: 0 auto", "inset: 0 auto;"},
-		{"width: calc( 1px + 2% )", "width: calc(1px + 2%);"},
+		{"inset: 0 auto", "inset: 0px auto;"},
+		{"width: calc( 1px + 2% )", "width: calc(2% + 1px);"},
 		{"word-wrap: break-word", "overflow-wrap: break-word;"},
 		{"-webkit-transform: none", "transform: none;"},
 	}
@@ -88,7 +88,7 @@ func TestDeclarationBlockAPI(t *testing.T) {
 		t.Errorf("empty value removes")
 	}
 	b.SetProperty("--Custom", " x  y ", "")
-	if b.GetPropertyValue("--Custom") != "x y" || b.GetPropertyValue("--custom") != "" {
+	if b.GetPropertyValue("--Custom") != "x  y" || b.GetPropertyValue("--custom") != "" {
 		t.Errorf("custom props are case-sensitive: %q", b.GetPropertyValue("--Custom"))
 	}
 	b.SetCssText("display: none")
@@ -125,10 +125,10 @@ func TestShorthandExpansion(t *testing.T) {
 		{"border-color: red blue", map[string]string{"border-top-color": "red", "border-right-color": "blue", "border-bottom-color": "red"}},
 		{"border-radius: 1px 2px / 3px", map[string]string{"border-top-left-radius": "1px 3px", "border-top-right-radius": "2px 3px", "border-bottom-right-radius": "1px 3px"}},
 		{"background: url(a.png) center / contain no-repeat fixed padding-box content-box blue", map[string]string{
-			"background-image": "url(a.png)", "background-position-x": "50%", "background-size": "contain",
+			"background-image": `url("a.png")`, "background-position-x": "50%", "background-size": "contain",
 			"background-repeat": "no-repeat", "background-attachment": "fixed", "background-origin": "padding-box",
 			"background-clip": "content-box", "background-color": "blue"}},
-		{"background: none, url(x) left top", map[string]string{"background-image": "none, url(x)", "background-position-x": "0%, 0%"}},
+		{"background: none, url(x) left top", map[string]string{"background-image": `none, url("x")`, "background-position-x": "0%, 0%"}},
 		{"font: bold small-caps 1.2em/2 'Helvetica Neue', sans-serif", map[string]string{
 			"font-weight": "bold", "font-variant-caps": "small-caps", "font-size": "1.2em", "line-height": "2",
 			"font-family": "\"Helvetica Neue\", sans-serif", "font-style": "normal"}},
@@ -159,12 +159,12 @@ func TestShorthandExpansion(t *testing.T) {
 		{"text-wrap: balance", map[string]string{"text-wrap-style": "balance"}},
 		{"container: sidebar / inline-size", map[string]string{"container-name": "sidebar", "container-type": "inline-size"}},
 		{"-webkit-text-stroke: 1px red", map[string]string{"-webkit-text-stroke-width": "1px", "-webkit-text-stroke-color": "red"}},
-		{"border-image: url(b.png) 30 / 10px round", map[string]string{"border-image-source": "url(b.png)", "border-image-slice": "30", "border-image-width": "10px", "border-image-repeat": "round"}},
+		{"border-image: url(b.png) 30 / 10px round", map[string]string{"border-image-source": `url("b.png")`, "border-image-slice": "30", "border-image-width": "10px", "border-image-repeat": "round"}},
 		{"inset-inline: 1px 2px", map[string]string{"inset-inline-start": "1px", "inset-inline-end": "2px"}},
 		{"margin-block: 5px", map[string]string{"margin-block-start": "5px", "margin-block-end": "5px"}},
 		{"font-variant: small-caps oldstyle-nums", map[string]string{"font-variant-caps": "small-caps", "font-variant-numeric": "oldstyle-nums"}},
 		{"gap: 1px", map[string]string{"row-gap": "1px", "column-gap": "1px"}},
-		{"marker: url(#m)", map[string]string{"marker-start": "url(#m)", "marker-end": "url(#m)"}},
+		{"marker: url(#m)", map[string]string{"marker-start": `url("#m")`, "marker-end": `url("#m")`}},
 	}
 	for _, tt := range tests {
 		b := ParseDeclarationBlock(tt.decl)

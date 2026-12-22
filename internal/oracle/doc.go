@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux
 
 // Package oracle is a differential test harness: it loads the same small
 // HTML cases into our engine (in-process, through engine.Page in headless

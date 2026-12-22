@@ -33,11 +33,8 @@ func (w *Window) installNetwork() {
 
 const netHelperSrc = `(function(){
 "use strict";
-const U8 = Uint8Array, apply = Function.prototype.apply;
-const taSet = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(U8.prototype), "set").value;
+const U8 = Uint8Array;
 return {
-  // writes the byte array a into the Uint8Array u at offset 0
-  writeBytes: (u, a) => { apply.call(taSet, u, [a, 0]); },
   u8len: (u) => (u instanceof U8) ? u.length : -1,
 };
 })()`

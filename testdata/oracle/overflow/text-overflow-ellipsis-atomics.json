@@ -1,0 +1,26 @@
+{
+  "title": "text-overflow:ellipsis hides inline-blocks that overlap the ellipsis (paint) without changing layout",
+  "probes": [
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    },
+    {
+      "paint": "#c00000"
+    },
+    {
+      "paint": "#00a000"
+    },
+    {
+      "paint": "#0000c0"
+    },
+    {
+      "paint": "#a0a000"
+    },
+    {
+      "js": "document.getElementById('p').scrollWidth"
+    }
+  ]
+}

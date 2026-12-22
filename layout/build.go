@@ -325,7 +325,7 @@ func (bd *builder) flattenChildren(b *Box, n *dom.Node) {
 
 // addPseudo generates a ::before or ::after box for element n.
 func (bd *builder) addPseudo(b *Box, n *dom.Node, p css.PseudoElement) {
-	ps := bd.r.PseudoStyle(n, p)
+	ps := bd.r.PseudoBox(n, p)
 	if ps == nil || ps.Content.Kind != css.ContentList || ps.Display.IsNone() {
 		return
 	}
@@ -498,6 +498,9 @@ func (bd *builder) makeMarker(b *Box, n *dom.Node, cs *css.ComputedStyle) {
 			tb.inline = true
 			tb.pseudo = css.PseudoMarker
 			tb.text = s
+			if !lt.IsString {
+				tb.symbol = symbolOf(lt.Name)
+			}
 			mb.add(tb)
 		}
 	}
@@ -558,6 +561,10 @@ func (bd *builder) fixup(b *Box) {
 		bd.fixupTablePart(b)
 		return
 	case kindTableWrapper, kindReplaced, kindText:
+		return
+	case kindColGroup, kindCol:
+		// columns are not containers: their <col> children are kept as
+		// they are (other content is never rendered)
 		return
 	}
 	// misparented table parts → anonymous tables

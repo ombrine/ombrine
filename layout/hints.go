@@ -110,7 +110,9 @@ func (bd *builder) hints(n *dom.Node, cs *css.ComputedStyle) *css.ComputedStyle 
 		mut().TextAlign = css.TextAlignWebkitCenter
 	}
 	switch n.LocalName {
-	case "img", "video", "canvas", "iframe", "embed", "object":
+	case "img", "video", "iframe", "embed", "object":
+		// (canvas width/height set the bitmap size, its natural size,
+		// and are not dimension hints)
 		widthHeight(true)
 		if n.LocalName == "img" {
 			if v := attrInt(n, "border", -1, 0, 1000); v >= 0 && cs.BorderTopStyle == css.BorderStyleNone {

@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"syscall"
 	"testing"
+
+	"browser/internal/fuzzcheck"
 )
 
 func TestWireRoundTrip(t *testing.T) {
@@ -162,44 +164,46 @@ func FuzzDecode(f *testing.F) {
 	}
 	f.Add(byte(0), []byte{1, 0, 0, 0, 0, 0, 8, 0})
 	f.Fuzz(func(t *testing.T, which byte, data []byte) {
-		sig := fuzzSigs[int(which)%len(fuzzSigs)]
-		// A stream of messages, as the reader sees it.
-		for len(data) >= headerSize {
-			h, err := parseHeader(data)
-			if err != nil {
-				return
-			}
-			if h.size > len(data) {
-				return
-			}
-			args, err := decodeArgs(data[headerSize:h.size], sig, &fdQueue{})
-			if err == nil {
-				// Re-encode and compare: decoding is lossless.
-				m := newMsg(h.obj, h.opcode)
-				for i, c := range stripNullable(sig) {
-					a := args[i]
-					switch c {
-					case 's':
-						if a.null {
-							m.nullStr()
-						} else {
-							m.str(a.s)
+		fuzzcheck.Run(t, func() {
+			sig := fuzzSigs[int(which)%len(fuzzSigs)]
+			// A stream of messages, as the reader sees it.
+			for len(data) >= headerSize {
+				h, err := parseHeader(data)
+				if err != nil {
+					return
+				}
+				if h.size > len(data) {
+					return
+				}
+				args, err := decodeArgs(data[headerSize:h.size], sig, &fdQueue{})
+				if err == nil {
+					// Re-encode and compare: decoding is lossless.
+					m := newMsg(h.obj, h.opcode)
+					for i, c := range stripNullable(sig) {
+						a := args[i]
+						switch c {
+						case 's':
+							if a.null {
+								m.nullStr()
+							} else {
+								m.str(a.s)
+							}
+						case 'a':
+							m.array(a.a)
+						case 'h':
+						default:
+							m.u32(a.u)
 						}
-					case 'a':
-						m.array(a.a)
-					case 'h':
-					default:
-						m.u32(a.u)
+					}
+					if b, err := m.finish(); err != nil || len(b) != h.size {
+						// Strings with embedded NULs re-encode shorter.
+						if err != nil {
+							t.Fatalf("re-encode: %v", err)
+						}
 					}
 				}
-				if b, err := m.finish(); err != nil || len(b) != h.size {
-					// Strings with embedded NULs re-encode shorter.
-					if err != nil {
-						t.Fatalf("re-encode: %v", err)
-					}
-				}
+				data = data[h.size:]
 			}
-			data = data[h.size:]
-		}
+		}, which, data)
 	})
 }

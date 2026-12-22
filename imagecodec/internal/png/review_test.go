@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"browser/imagecodec/internal/common"
+	"browser/internal/fuzzcheck"
 )
 
 // Security review: structured fuzzer for the APNG control chunks. Random
@@ -255,30 +256,32 @@ func FuzzAPNGSequence(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, script []byte) {
-		if len(script) > 512 {
-			return
-		}
-		data := reviewBuildAPNG(script)
-		o := common.Options{Limits: common.Limits{MaxPixels: 1 << 16, MaxWidth: 1024, MaxHeight: 1024, MaxFrames: 12, MaxTotalFramePixels: 1500}}.Norm()
-		cfg, cerr := DecodeConfig(data, o)
-		m, err := Decode(data, o)
-		if err == nil && m == nil {
-			t.Fatal("nil image without error")
-		}
-		if m != nil && (cerr != nil || m.Bounds() != image.Rect(0, 0, cfg.Width, cfg.Height)) {
-			t.Fatalf("image %v vs config %dx%d (%v)", m.Bounds(), cfg.Width, cfg.Height, cerr)
-		}
-		a, aerr := DecodeAll(data, o)
-		if aerr == nil && a == nil {
-			t.Fatal("nil animation without error")
-		}
-		if a != nil {
-			reviewCheckAnim(t, a, o.Limits)
-			if cerr != nil || a.Width != cfg.Width || a.Height != cfg.Height {
-				t.Fatalf("animation %dx%d vs config %dx%d (%v)", a.Width, a.Height, cfg.Width, cfg.Height, cerr)
+		fuzzcheck.Run(t, func() {
+			if len(script) > 512 {
+				return
 			}
-		}
-		Orientation(data)
+			data := reviewBuildAPNG(script)
+			o := common.Options{Limits: common.Limits{MaxPixels: 1 << 16, MaxWidth: 1024, MaxHeight: 1024, MaxFrames: 12, MaxTotalFramePixels: 1500}}.Norm()
+			cfg, cerr := DecodeConfig(data, o)
+			m, err := Decode(data, o)
+			if err == nil && m == nil {
+				t.Fatal("nil image without error")
+			}
+			if m != nil && (cerr != nil || m.Bounds() != image.Rect(0, 0, cfg.Width, cfg.Height)) {
+				t.Fatalf("image %v vs config %dx%d (%v)", m.Bounds(), cfg.Width, cfg.Height, cerr)
+			}
+			a, aerr := DecodeAll(data, o)
+			if aerr == nil && a == nil {
+				t.Fatal("nil animation without error")
+			}
+			if a != nil {
+				reviewCheckAnim(t, a, o.Limits)
+				if cerr != nil || a.Width != cfg.Width || a.Height != cfg.Height {
+					t.Fatalf("animation %dx%d vs config %dx%d (%v)", a.Width, a.Height, cfg.Width, cfg.Height, cerr)
+				}
+			}
+			Orientation(data)
+		}, script)
 	})
 }
 

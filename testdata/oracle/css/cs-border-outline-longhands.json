@@ -1,0 +1,101 @@
+{
+  "title": "border/outline longhand computed values incl. none styles and keywords",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "border-top-width"
+    },
+    {
+      "css": "#a",
+      "prop": "border-right-width"
+    },
+    {
+      "css": "#a",
+      "prop": "border-bottom-width"
+    },
+    {
+      "css": "#a",
+      "prop": "border-left-width"
+    },
+    {
+      "css": "#a",
+      "prop": "border-left"
+    },
+    {
+      "css": "#a",
+      "prop": "outline"
+    },
+    {
+      "css": "#a",
+      "prop": "border-width"
+    },
+    {
+      "css": "#a",
+      "prop": "border-style"
+    },
+    {
+      "css": "#b",
+      "prop": "border-top-width"
+    },
+    {
+      "css": "#b",
+      "prop": "border"
+    },
+    {
+      "css": "#b",
+      "prop": "outline-width"
+    },
+    {
+      "css": "#b",
+      "prop": "outline"
+    },
+    {
+      "css": "#b",
+      "prop": "outline-offset"
+    },
+    {
+      "css": "#c",
+      "prop": "border-top"
+    },
+    {
+      "css": "#c",
+      "prop": "border"
+    },
+    {
+      "css": "#c",
+      "prop": "border-width"
+    },
+    {
+      "css": "#c",
+      "prop": "border-image"
+    },
+    {
+      "css": "#c",
+      "prop": "column-rule"
+    },
+    {
+      "css": "#c",
+      "prop": "column-rule-width"
+    },
+    {
+      "css": "#c",
+      "prop": "border-spacing"
+    },
+    {
+      "css": "#d",
+      "prop": "border-radius"
+    },
+    {
+      "css": "#d",
+      "prop": "border-top-left-radius"
+    },
+    {
+      "css": "#d",
+      "prop": "border-top-right-radius"
+    },
+    {
+      "css": "#d",
+      "prop": "border-bottom-right-radius"
+    }
+  ]
+}

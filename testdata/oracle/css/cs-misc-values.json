@@ -1,0 +1,65 @@
+{
+  "title": "misc keyword/number computed values",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "letter-spacing"
+    },
+    {
+      "css": "#a",
+      "prop": "word-spacing"
+    },
+    {
+      "css": "#a",
+      "prop": "vertical-align"
+    },
+    {
+      "css": "#a",
+      "prop": "z-index"
+    },
+    {
+      "css": "#a",
+      "prop": "opacity"
+    },
+    {
+      "css": "#a",
+      "prop": "line-height"
+    },
+    {
+      "css": "#b",
+      "prop": "z-index"
+    },
+    {
+      "css": "#b",
+      "prop": "opacity"
+    },
+    {
+      "css": "#b",
+      "prop": "letter-spacing"
+    },
+    {
+      "css": "#b",
+      "prop": "line-height"
+    },
+    {
+      "css": "#b",
+      "prop": "vertical-align"
+    },
+    {
+      "css": "#c",
+      "prop": "vertical-align"
+    },
+    {
+      "css": "#c",
+      "prop": "opacity"
+    },
+    {
+      "css": "#c",
+      "prop": "line-height"
+    },
+    {
+      "css": "#c",
+      "prop": "letter-spacing"
+    }
+  ]
+}

@@ -67,3 +67,22 @@
   shadow root) are loaded only if engine's sheet loader walks shadow trees
   (`style.ShadowRoots(doc)` + `style.ScopeStyleSheetNodes(root)`) and calls
   `SetLinkedSheet` for them; style picks the result up per scope.
+
+## Requests from engine (fullscreen)
+- `:fullscreen` pseudo-class: css already parses it (`css.StateFullscreen`,
+  also `:-webkit-full-screen`), but `dom.StateByName("fullscreen")` is
+  unknown, so it never matches. Please add a stored state flag (e.g.
+  `StateFullscreen`, settable with `SetState`) so the engine can mark the
+  fullscreen element; the engine currently applies the UA `:fullscreen`
+  rules through a style override instead.
+
+## Requests from webapi (oracle findings)
+
+- **Blur on removal of the focused element** (`dom/focus-removal-blur`,
+  known_failure). Chromium fires `blur` then `focusout` (relatedTarget
+  null, `document.activeElement` already the body, the node already
+  disconnected) synchronously when the focused element or an ancestor is
+  removed; `Document.removedSubtreeState` (dom/state.go) clears
+  `d.focused` silently. Please add a callback, e.g.
+  `Document.OnFocusedRemoved func(old *Node)`, called after the removal
+  (outside the tree mutation), so webapi can dispatch the events.

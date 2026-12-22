@@ -332,3 +332,17 @@ func TestScriptMIME(t *testing.T) {
 		}
 	}
 }
+
+func TestUpgradedURLMixedImage(t *testing.T) {
+	l := &netload.Loader{}
+	ini, _ := url.Parse("https://a.example/page")
+	u, _ := url.Parse("http://b.example:80/x.png")
+	got := upgradedURL(l, Request{URL: u, Dest: netload.DestImage, Initiator: ini, TopLevel: ini}, u)
+	if got.String() != "https://b.example/x.png" {
+		t.Fatalf("image not upgraded: %s", got)
+	}
+	got = upgradedURL(l, Request{URL: u, Dest: netload.DestScript, Initiator: ini, TopLevel: ini}, u)
+	if got.String() != u.String() {
+		t.Fatalf("script must not be upgraded (netload blocks it): %s", got)
+	}
+}

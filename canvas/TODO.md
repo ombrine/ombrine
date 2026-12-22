@@ -57,3 +57,11 @@
 - `drawFocusIfNeeded` takes the focus decision from the bindings and draws a fixed 2px ring.
 - `scrollPathIntoView`, hit regions and `ImageBitmap` rendering contexts are not provided.
 - Tainting is manual: the bindings call `Taint()` after drawing cross-origin images.
+
+## Requests from css (color serialization)
+
+- `css.Color` now keeps its color space (lab/oklch/color()/...). Chromium
+  returns non-legacy colors from `fillStyle`/`strokeStyle`/`shadowColor`
+  getters in their own space even when opaque (`lab(50 40 30)`), while the
+  canvas getters print opaque colors as `#rrggbb`. Fix: in the getter's
+  serializer, `if !c.IsLegacy() { return c.String() }` before the hex path.

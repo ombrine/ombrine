@@ -1,0 +1,15 @@
+{
+  "title": "an abspos replaced element keeps its natural size with left and right set",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

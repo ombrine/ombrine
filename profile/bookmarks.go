@@ -41,6 +41,9 @@ type bookmarkFile struct {
 	Bookmarks []Bookmark `json:"bookmarks"`
 }
 
+// maxBookmarkID bounds stored bookmark IDs (2^53: exact as a JS number).
+const maxBookmarkID = 1 << 53
+
 func openBookmarks(path string) *Bookmarks {
 	b := &Bookmarks{path: path, nextID: 1}
 	data, err := readFileLimited(path, maxStateFile)
@@ -53,7 +56,9 @@ func openBookmarks(path string) *Bookmarks {
 	}
 	seen := map[int64]bool{}
 	for _, bm := range f.Bookmarks {
-		if bm.URL == "" || len(bm.URL) > maxBookmarkURL || bm.ID <= 0 || seen[bm.ID] || len(b.items) >= MaxBookmarks {
+		// IDs above maxBookmarkID are dropped so nextID (ID+1) cannot
+		// overflow and hand out a duplicate ID.
+		if bm.URL == "" || len(bm.URL) > maxBookmarkURL || bm.ID <= 0 || bm.ID > maxBookmarkID || seen[bm.ID] || len(b.items) >= MaxBookmarks {
 			continue
 		}
 		bm.Title = truncTitle(bm.Title)

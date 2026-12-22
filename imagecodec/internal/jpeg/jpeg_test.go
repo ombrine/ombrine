@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"browser/imagecodec/internal/common"
+	"browser/internal/fuzzcheck"
 )
 
 const testdataDir = "../../testdata/jpeg"
@@ -411,25 +412,27 @@ func FuzzJPEG(f *testing.F) {
 	f.Add(encodeStd(f, synth(9, 7, false), 70))
 	f.Add(encodeStd(f, synth(9, 7, true), 70))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		o := common.Options{Limits: common.Limits{MaxPixels: 1 << 22, MaxWidth: 4096, MaxHeight: 4096}}.Norm()
-		cfg, cerr := DecodeConfig(data, o)
-		img, err := Decode(data, o)
-		Orientation(data)
-		if img != nil {
-			if cerr != nil {
-				t.Fatalf("Decode returned image but DecodeConfig failed: %v (decode err %v)", cerr, err)
+		fuzzcheck.Run(t, func() {
+			o := common.Options{Limits: common.Limits{MaxPixels: 1 << 22, MaxWidth: 4096, MaxHeight: 4096}}.Norm()
+			cfg, cerr := DecodeConfig(data, o)
+			img, err := Decode(data, o)
+			Orientation(data)
+			if img != nil {
+				if cerr != nil {
+					t.Fatalf("Decode returned image but DecodeConfig failed: %v (decode err %v)", cerr, err)
+				}
+				if img.Bounds() != image.Rect(0, 0, cfg.Width, cfg.Height) {
+					t.Fatalf("bounds %v vs config %dx%d", img.Bounds(), cfg.Width, cfg.Height)
+				}
+				if _, isGray := img.(*image.Gray); isGray != (cfg.ColorModel == color.GrayModel) {
+					t.Fatalf("color model mismatch")
+				}
 			}
-			if img.Bounds() != image.Rect(0, 0, cfg.Width, cfg.Height) {
-				t.Fatalf("bounds %v vs config %dx%d", img.Bounds(), cfg.Width, cfg.Height)
+			if err != nil && !errors.Is(err, common.ErrFormat) && !errors.Is(err, common.ErrTruncated) &&
+				!errors.Is(err, common.ErrUnsupported) && !errors.Is(err, common.ErrLimit) {
+				t.Fatalf("unexpected error kind: %v", err)
 			}
-			if _, isGray := img.(*image.Gray); isGray != (cfg.ColorModel == color.GrayModel) {
-				t.Fatalf("color model mismatch")
-			}
-		}
-		if err != nil && !errors.Is(err, common.ErrFormat) && !errors.Is(err, common.ErrTruncated) &&
-			!errors.Is(err, common.ErrUnsupported) && !errors.Is(err, common.ErrLimit) {
-			t.Fatalf("unexpected error kind: %v", err)
-		}
+		}, data)
 	})
 }
 

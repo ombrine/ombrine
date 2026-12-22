@@ -1,0 +1,11 @@
+{
+  "title": "overline band with explicit thickness (line-through is in paint/text-decoration-line-through)",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "paint": "#c00000"
+    }
+  ]
+}

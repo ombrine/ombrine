@@ -1,0 +1,15 @@
+{
+  "title": "aspect-ratio applies to the content box unless box-sizing is border-box",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

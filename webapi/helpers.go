@@ -1,6 +1,8 @@
 package webapi
 
 import (
+	"bytes"
+
 	"browser/js"
 )
 
@@ -10,19 +12,9 @@ import (
 const helperSrc = `(function(){
 "use strict";
 const AF = Array.from, OTS = Object.prototype.toString, isView = ArrayBuffer.isView;
-const fcc = String.fromCharCode, apply = Function.prototype.apply;
-const U8 = Uint8Array, U8C = Uint8ClampedArray, AB = ArrayBuffer;
+const apply = Function.prototype.apply, AB = ArrayBuffer;
 const ESt = Error.prototype.toString;
-const taSub = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(U8.prototype), "subarray").value;
-const taSet = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(U8.prototype), "set").value;
-const abSlice = AB.prototype.slice;
 const abLen = Object.getOwnPropertyDescriptor(AB.prototype, "byteLength").get;
-function view(v) {
-  // Uint8Array view over an ArrayBuffer / ArrayBufferView, or null.
-  if (v instanceof AB) return new U8(v);
-  if (isView(v)) return new U8(v.buffer, v.byteOffset, v.byteLength);
-  return null;
-}
 return {
   arrayFrom: (x) => AF(x),
   tag: (v) => OTS.call(v),
@@ -32,14 +24,8 @@ return {
     if (e instanceof Error) return apply.call(ESt, e, []);
     try { return String(e); } catch (_) { return OTS.call(e); }
   },
-  newU8: (n) => new U8(n),
-  newU8C: (n) => new U8C(n),
-  u8set: (u, a, off) => { apply.call(taSet, u, [a, off]); },
-  bufferOf: (u) => u.buffer,
-  view: view,
-  byteLength: (v) => { const u = view(v); return u ? u.length : -1; },
-  readChunk: (u, off, len) => apply.call(fcc, null, apply.call(taSub, u, [off, off + len])),
-  copyBuffer: (v) => { const u = view(v); if (!u) return null; const c = new U8(u.length); apply.call(taSet, c, [u, 0]); return c.buffer; },
+  // a detached ArrayBuffer (byteLength brand check) or any view
+  isBufferSource: (v) => { if (isView(v)) return true; try { apply.call(abLen, v, []); return true; } catch (_) { return false; } },
   makePromiseResolved: (v) => Promise.resolve(v),
   makePromiseRejected: (v) => Promise.reject(v),
   isPromise: (v) => v instanceof Promise,
@@ -56,6 +42,24 @@ return {
       const e = arr[i++]; return {value: kind === 0 ? e[0] : kind === 1 ? e[1] : [e[0], e[1]], done: false}; },
       [Symbol.iterator]() { return this; } };
     return it;
+  },
+  // WebIDL pair iterator prototype for interface tag ("<tag> Iterator"):
+  // iterators are live, calling at(i) for the i-th [k, v] (undefined at
+  // the end) on each next().
+  pairIteratorProto: (tag) => {
+    const IP = Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]()));
+    const states = new WeakMap();
+    const proto = Object.create(IP);
+    Object.defineProperty(proto, "next", {value: function next() {
+      const st = states.get(this);
+      if (!st) throw new TypeError("Illegal invocation");
+      const e = st.done ? undefined : st.at(st.i);
+      if (e === undefined) { st.done = true; return {value: undefined, done: true}; }
+      st.i++;
+      return {value: st.kind === 0 ? e[0] : st.kind === 1 ? e[1] : [e[0], e[1]], done: false};
+    }, writable: true, enumerable: true, configurable: true});
+    Object.defineProperty(proto, Symbol.toStringTag, {value: tag + " Iterator", configurable: true});
+    return (at, kind) => { const it = Object.create(proto); states.set(it, {at, kind, i: 0, done: false}); return it; };
   },
 };
 })()`
@@ -83,94 +87,68 @@ func (w *Window) callHelper(name string, args ...js.Value) (js.Value, error) {
 }
 
 // ---------------------------------------------------------------------------
-// Byte transfer between Go and JS typed arrays.
-
-const byteChunk = 32768
+// Byte transfer between Go and JS typed arrays (js/binary.go: no
+// per-element copies). The js accessors return live slices aliasing the
+// buffer: use them before script runs again, and copy what must outlive
+// that.
 
 // NewUint8Array creates a JS Uint8Array holding a copy of b.
 func (w *Window) NewUint8Array(b []byte) (js.Value, error) {
-	return w.newTyped("newU8", b)
+	return w.rt.NewUint8Array(bytes.Clone(b)).Value(), nil
 }
 
 // NewUint8ClampedArray creates a JS Uint8ClampedArray holding a copy of b.
 func (w *Window) NewUint8ClampedArray(b []byte) (js.Value, error) {
-	return w.newTyped("newU8C", b)
+	return w.rt.NewUint8ClampedArray(bytes.Clone(b)).Value(), nil
 }
 
 // NewArrayBuffer creates a JS ArrayBuffer holding a copy of b.
 func (w *Window) NewArrayBuffer(b []byte) (js.Value, error) {
-	u, err := w.newTyped("newU8", b)
-	if err != nil {
-		return js.Undefined, err
-	}
-	return w.callHelper("bufferOf", u)
+	return w.rt.NewArrayBuffer(bytes.Clone(b)).Value(), nil
 }
 
-func (w *Window) newTyped(ctor string, b []byte) (js.Value, error) {
-	u, err := w.callHelper(ctor, js.Number(float64(len(b))))
-	if err != nil {
-		return js.Undefined, err
+// bufferSource returns the live bytes of an ArrayBuffer or ArrayBufferView
+// (WebIDL BufferSource); a detached or out-of-bounds one has no bytes. ok
+// is false if v is neither. The slice aliases the buffer: use it before
+// script runs again.
+func (w *Window) bufferSource(v js.Value) ([]byte, bool) {
+	o := v.Object()
+	if o == nil {
+		return nil, false
 	}
-	if len(b) == 0 {
-		return u, nil
-	}
-	set := w.helper("u8set")
-	n := min(len(b), byteChunk)
-	vals := make([]js.Value, n)
-	for off := 0; off < len(b); off += byteChunk {
-		end := min(off+byteChunk, len(b))
-		chunk := vals[:end-off]
-		for i, c := range b[off:end] {
-			chunk[i] = js.Number(float64(c))
+	if b, ok := o.ArrayBufferBytes(); ok {
+		// a SharedArrayBuffer is not a BufferSource (views on one are
+		// accepted, as before)
+		if r, err := w.callHelper("isBufferSource", v); err != nil || !r.BoolValue() {
+			return nil, false
 		}
-		arr := w.rt.NewArray(chunk...)
-		if _, err := w.rt.Call(set, js.Undefined, u, arr.Value(), js.Number(float64(off))); err != nil {
-			return js.Undefined, err
-		}
+		return b, true
 	}
-	return u, nil
+	if b, ok := o.BufferSourceBytes(); ok {
+		return b, true
+	}
+	// a detached buffer or a view on one is still a BufferSource
+	r, err := w.callHelper("isBufferSource", v)
+	if err != nil || !r.BoolValue() {
+		return nil, false
+	}
+	return []byte{}, true
 }
 
-// BytesOf copies the bytes of an ArrayBuffer or ArrayBufferView. ok is
-// false if v is neither.
+// BytesOf copies the bytes of an ArrayBuffer or ArrayBufferView (none for
+// a detached one). ok is false if v is neither.
 func (w *Window) BytesOf(v js.Value) ([]byte, bool, error) {
-	if !v.IsObject() {
+	b, ok := w.bufferSource(v)
+	if !ok {
 		return nil, false, nil
 	}
-	u, err := w.callHelper("view", v)
-	if err != nil {
-		return nil, false, err
-	}
-	if !u.IsObject() {
-		return nil, false, nil
-	}
-	ln, err := u.Object().Get(w.rt, "length")
-	if err != nil {
-		return nil, true, err
-	}
-	n := int(ln.Float())
-	out := make([]byte, 0, n)
-	rd := w.helper("readChunk")
-	for off := 0; off < n; off += byteChunk {
-		l := min(byteChunk, n-off)
-		s, err := w.rt.Call(rd, js.Undefined, u, js.Number(float64(off)), js.Number(float64(l)))
-		if err != nil {
-			return nil, true, err
-		}
-		for _, c := range s.UTF16() {
-			out = append(out, byte(c))
-		}
-	}
-	return out, true, nil
+	return bytes.Clone(b), true, nil
 }
 
 // IsBufferSource reports whether v is an ArrayBuffer or ArrayBufferView.
 func (w *Window) IsBufferSource(v js.Value) bool {
-	if !v.IsObject() {
-		return false
-	}
-	r, err := w.callHelper("byteLength", v)
-	return err == nil && r.IsNumber() && r.Float() >= 0
+	_, ok := w.bufferSource(v)
+	return ok
 }
 
 // ---------------------------------------------------------------------------

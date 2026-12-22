@@ -1,0 +1,51 @@
+{
+  "title": "NodeIterator traversal, reference node updates on removal, filters",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.defaults"
+    },
+    {
+      "js": "R.allNodes"
+    },
+    {
+      "js": "R.rejectActsAsSkip"
+    },
+    {
+      "js": "R.backAndForth"
+    },
+    {
+      "js": "R.removeReferenceForward"
+    },
+    {
+      "js": "R.removeReferenceBefore"
+    },
+    {
+      "js": "R.removeAncestorOfReference"
+    },
+    {
+      "js": "R.removeLastReference"
+    },
+    {
+      "js": "R.removeLastBefore"
+    },
+    {
+      "js": "R.removeRootNoop"
+    },
+    {
+      "js": "R.removeUnrelated"
+    },
+    {
+      "js": "R.detachNoop"
+    },
+    {
+      "js": "R.filterThrowsState"
+    },
+    {
+      "js": "R.recursiveFilter"
+    },
+    {
+      "js": "R.insertDoesNotMove"
+    }
+  ]
+}

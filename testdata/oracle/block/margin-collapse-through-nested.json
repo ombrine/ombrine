@@ -1,0 +1,18 @@
+{
+  "title": "margins collapse through nested empty blocks and into the next sibling",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    }
+  ]
+}

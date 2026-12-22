@@ -1,0 +1,20 @@
+{
+  "title": "letter-spacing/word-spacing in em and negative px on monospace runs",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    },
+    {
+      "layout": "#e"
+    }
+  ]
+}

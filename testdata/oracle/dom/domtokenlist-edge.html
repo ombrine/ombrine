@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>DOMTokenList toggle force, replace, supports, whitespace/duplicates, value setter, token exceptions</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<div id=a class="  b  a b   c "></div>
+<a id=l rel="noopener  NOOPENER x" href="#"></a>
+<script>
+var a=document.getElementById("a"),cl=a.classList;
+function reset(v){if(v===null)a.removeAttribute("class");else a.setAttribute("class",v)}
+T("parseDedupe",function(){return [cl.length,cl.value,cl[0],cl[1],cl[2],cl[3],cl.item(3),cl.item(-1),Array.from(cl)]});
+T("readOnlyNoSerialize",function(){reset("  b  a b   c ");cl.contains("a");return a.getAttribute("class")});
+T("addSerializes",function(){reset("  b  a b   c ");cl.add("a");return a.getAttribute("class")});
+T("removeSerializes",function(){reset("  b  a b   c ");cl.remove("zz");return a.getAttribute("class")});
+T("removeNoAttr",function(){reset(null);cl.remove("x");return a.hasAttribute("class")});
+T("toggleForce",function(){reset("x y");return [cl.toggle("x",true),cl.toggle("z",false),cl.toggle("x",false),cl.toggle("w",true),cl.toggle("y"),cl.value]});
+T("toggleForceUndefined",function(){reset("x");return [cl.toggle("x",undefined),cl.value]});
+T("toggleRemoveLastLeavesAttr",function(){reset("x");cl.toggle("x");return [a.hasAttribute("class"),a.getAttribute("class")]});
+T("replace",function(){reset("a b c b");return [cl.replace("b","z"),cl.value,cl.replace("nope","q"),cl.value,cl.replace("z","a"),cl.value]});
+T("replaceSameNoChange",function(){reset("  a  b ");return [cl.replace("a","a"),a.getAttribute("class")]});
+T("replaceAbsentNoSerialize",function(){reset("  a  b ");cl.replace("zz","q");return a.getAttribute("class")});
+T("emptyTokenAdd",function(){cl.add("")});
+T("emptyTokenRemove",function(){cl.remove("ok","")});
+T("emptyTokenToggle",function(){cl.toggle("")});
+T("whitespaceTokenAdd",function(){cl.add("a b")});
+T("whitespaceTokenContains",function(){return cl.contains("a b")});
+T("replaceEmpty",function(){cl.replace("","x")});
+T("replaceWhitespace",function(){cl.replace("a","x y")});
+T("errorPrecedence",function(){try{cl.add("a b","")}catch(e){return e.name}});
+T("tabsNewlines",function(){reset("\ta\nb\fc\rd\u00a0e");return [cl.length,Array.from(cl)]});
+T("valueSetter",function(){cl.value="  q  r q ";return [a.getAttribute("class"),cl.length]});
+T("classNameSync",function(){a.className="m n";var r=[cl.value,cl.length];cl.value="";return r.concat([a.hasAttribute("class"),a.className])});
+T("sameObject",function(){return a.classList===a.classList});
+T("assignClassList",function(){a.classList="set via assign";return [a.className,cl.length]});
+T("supportsClassList",function(){return cl.supports("x")});
+T("relList",function(){var l=document.getElementById("l");return [l.relList.length,l.relList.value,Array.from(l.relList),l.relList.supports("noopener"),l.relList.supports("NoReferrer"),l.relList.supports("bogus"),l.relList.supports("stylesheet")]});
+T("linkRelSupports",function(){var k=document.createElement("link");return ["preload","modulepreload","stylesheet","icon","prefetch","dns-prefetch","preconnect","alternate","bogus"].map(function(t){return k.relList.supports(t)})});
+T("iteratorsAndForEach",function(){reset("p q r");var o=[];cl.forEach(function(v,i,l){o.push(i+v+(l===cl))});return [o,Array.from(cl.keys()),Array.from(cl.entries()).join("|"),typeof cl[Symbol.iterator],Object.keys(cl)]});
+T("toStringStringifier",function(){reset(" p  q ");return [String(cl),cl+"",JSON.stringify(cl)]});
+T("liveAcrossAttrChange",function(){reset("p");var l=cl.length;a.setAttribute("class","p q r s");return [l,cl.length,cl[3]]});
+T("svgClassList",function(){var s=document.createElementNS("http://www.w3.org/2000/svg","rect");s.classList.add("k");s.classList.toggle("j");return [s.getAttribute("class"),s.classList.length]});
+</script>
+</body></html>

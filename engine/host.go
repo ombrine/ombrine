@@ -77,9 +77,33 @@ func (h *host) Reload() {
 	ds.post("navigation", ds.p.reload)
 }
 
+// HistoryGo implements history.go/back/forward. delta 0 reloads the
+// caller's own browsing context (a frame reloads itself, HTML). Frames
+// have no session history entries of their own, so any other traversal
+// changes the top-level navigable: HTML "apply the history step" aborts
+// it unless the initiating document is allowed by sandboxing to navigate
+// every navigable that would change, i.e. a sandboxed frame needs
+// allow-top-navigation (allowedToNavigate).
 func (h *host) HistoryGo(delta int) {
 	ds := h.ds
-	ds.post("navigation", func() { ds.p.historyGo(delta) })
+	if ds.unloaded {
+		return
+	}
+	if delta == 0 {
+		h.Reload()
+		return
+	}
+	ds.post("navigation", func() {
+		top := ds.p.cur
+		if ds.unloaded || top == nil || ds.top() != top {
+			return
+		}
+		if !allowedToNavigate(ds, top) {
+			ds.p.console("error", "Unsafe attempt to traverse the session history of a browsing context that this document is not allowed to navigate")
+			return
+		}
+		ds.p.historyGo(delta)
+	})
 }
 
 func (h *host) HistoryLength() int { return len(h.ds.p.hist) }
@@ -146,10 +170,23 @@ func (h *host) DocumentClose()              { h.ds.documentClose() }
 // Storage returns the Web Storage area of the document's effective
 // origin (nil for opaque origins: sandboxed and data: documents have no
 // storage, whatever their URL).
-func (h *host) Storage(session bool) *memStorage {
+//
+// localStorage of tuple origins comes from the profile when the page has
+// one (persistent, shared by every page of the origin); sessionStorage
+// and documents without a profile use per-page memory areas. file:
+// documents (a tuple origin serialized as "null") keep a memory area.
+func (h *host) Storage(session bool) storageArea {
 	p := h.ds.p
 	if h.ds.org.IsOpaque() {
 		return nil
+	}
+	if !session && p.cfg.Profile != nil {
+		if ser := h.ds.org.Serialize(); ser != "" && ser != "null" {
+			if s := p.cfg.Profile.LocalStorage(ser); s != nil {
+				return s
+			}
+			return nil // never a typed nil in the interface
+		}
 	}
 	origin := h.ds.org.Key()
 	m := p.storage
@@ -219,6 +256,17 @@ func (p *Page) console(level, msg string) {
 
 // Verbose makes pages without OnConsole print console output to stderr.
 var Verbose = false
+
+// storageArea is a Web Storage area (method set of webapi.Storage):
+// *memStorage or *profile.Storage.
+type storageArea interface {
+	Len() int
+	Key(i int) (string, bool)
+	Get(key string) (string, bool)
+	Set(key, value string) error
+	Remove(key string)
+	Clear()
+}
 
 // memStorage is an in-memory Web Storage area (per origin, per page).
 type memStorage struct {

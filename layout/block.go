@@ -30,6 +30,10 @@ func (m marginPair) val() float64 { return m.pos - m.neg }
 type blockResult struct {
 	top, bottom  marginPair // collapsed margins including the box's own
 	selfCollapse bool       // top and bottom margins collapse through (top holds all)
+	// topOnly holds, for a self-collapsing box, the margins collapsing
+	// through its top alone: its border edge is placed as if it had a
+	// bottom border (CSS2 §8.3.1).
+	topOnly marginPair
 }
 
 // layoutInside lays out b's contents and sets b.H. b.W, margins, borders
@@ -95,6 +99,19 @@ func (l *lctx) layoutInside(b *Box, f *bfc, bx, by, cbH, forcedH float64) blockR
 	return res
 }
 
+// linesHaveContent reports whether any line box is not a phantom line
+// (CSS2 §9.4.2: lines with no text, no preserved white space, no inline
+// with non-zero margins/padding/borders and no atomic inline are treated
+// as zero-height for margin collapsing).
+func linesHaveContent(lines []*lineBox) bool {
+	for _, ln := range lines {
+		if ln.hasContent {
+			return true
+		}
+	}
+	return false
+}
+
 func simpleMargins(b *Box) blockResult {
 	return blockResult{top: marginPair{}.add(b.margin.Top), bottom: marginPair{}.add(b.margin.Bottom)}
 }
@@ -126,6 +143,8 @@ func (l *lctx) layoutBlockContainer(b *Box, f *bfc, bx, by, cbH, forcedH float64
 	childCBH := -1.0
 	if hasDef {
 		childCBH = defH
+	} else if l.quirksPercentCB(b) {
+		childCBH = cbH
 	}
 	var contentH float64
 	var topM, botM marginPair
@@ -135,7 +154,8 @@ func (l *lctx) layoutBlockContainer(b *Box, f *bfc, bx, by, cbH, forcedH float64
 	b.mc = l.setupMulticol(b)
 	if hasInlineContent(b) {
 		contentH = l.layoutInlineContent(b, f, bx, by, childCBH)
-		if len(b.lines) == 0 && contentH == 0 {
+		if contentH == 0 && !linesHaveContent(b.lines) {
+			// only phantom line boxes (empty inlines, collapsed spaces)
 			selfCollapse = true
 		}
 	} else {
@@ -186,9 +206,12 @@ func (l *lctx) layoutBlockContainer(b *Box, f *bfc, bx, by, cbH, forcedH float64
 	} else {
 		res.bottom = ownBot
 	}
-	if selfCollapse && topCollapsible && bottomCollapsible && b.H == 0 && bp == 0 {
+	// self-collapsing: zero or auto height, zero min-height, no content
+	zeroH := heightAuto || (b.H == 0 && !b.Style.Height.HasPercent())
+	if selfCollapse && topCollapsible && b.H == 0 && bp == 0 && forcedH < 0 && zeroH {
 		res.selfCollapse = true
-		res.top = res.top.join(res.bottom)
+		res.topOnly = res.top
+		res.top = res.top.join(ownBot.join(botM))
 		res.bottom = marginPair{}
 	}
 	return res
@@ -205,10 +228,25 @@ func (l *lctx) layoutFlowChildren(b *Box, f *bfc, bx, by, cbH float64, topCollap
 	var topM, pending marginPair
 	y := 0.0
 	allCollapse := true
-	for _, c := range b.Kids {
+	quirky := l.quirkyContainer(b)
+	firstIF, lastIF := -1, -1
+	if quirky {
+		for i, c := range b.Kids {
+			if c.inFlow() {
+				if firstIF < 0 {
+					firstIF = i
+				}
+				lastIF = i
+			}
+		}
+	}
+	for ci, c := range b.Kids {
 		c.lastCBW = cw
 		if c.abspos {
 			c.staticX = cx
+			if b.Style.Direction == css.DirectionRtl {
+				c.staticX = cx + cw // inline-start edge
+			}
 			c.staticY = cy + y
 			if !atTop {
 				c.staticY += pending.val()
@@ -228,7 +266,18 @@ func (l *lctx) layoutFlowChildren(b *Box, f *bfc, bx, by, cbH float64, topCollap
 		if b.mc != nil && c.Style.ColumnSpan == css.ColumnSpanAll {
 			cw = b.mc.full // column-span: all spans the container's full width
 		}
-		l.resolveEdges(c, cw)
+		quirkTop := quirky && ci == firstIF && y == 0 && quirkyMargin(c, true)
+		quirkBot := quirky && ci == lastIF && quirkyMargin(c, false)
+		resolve := func() {
+			l.resolveEdges(c, cw)
+			if quirkTop {
+				c.margin.Top = 0
+			}
+			if quirkBot {
+				c.margin.Bottom = 0
+			}
+		}
+		resolve()
 		ownMT := marginPair{}.add(c.margin.Top)
 		est := y
 		if !atTop {
@@ -265,7 +314,7 @@ func (l *lctx) layoutFlowChildren(b *Box, f *bfc, bx, by, cbH float64, topCollap
 				// width available beside floats at this position
 				lft, rgt := f.band(by+cy+yy, math.Max(c.H, 1), bx+cx, bx+cx+cw)
 				avail := rgt - lft
-				l.resolveEdges(c, cw)
+				resolve()
 				placeX(avail, lft-bx)
 				layoutAt(yy)
 				lft2, rgt2 := f.band(by+cy+yy, math.Max(c.H, 1), bx+cx, bx+cx+cw)
@@ -297,8 +346,8 @@ func (l *lctx) layoutFlowChildren(b *Box, f *bfc, bx, by, cbH float64, topCollap
 				topM = topM.join(r.top)
 				final = 0
 			} else {
+				final = y + pending.join(r.topOnly).val()
 				pending = pending.join(r.top)
-				final = y + pending.val()
 			}
 			c.Y = cy + final
 			l.applyRelative(c, cw, cbH)
@@ -318,7 +367,7 @@ func (l *lctx) layoutFlowChildren(b *Box, f *bfc, bx, by, cbH float64, topCollap
 		if math.Abs(final-est) > 0.01 && (len(f.floats) > 0 || f.hasFloatsBelow(by+cy+math.Min(final, est))) {
 			f.floats = f.floats[:nf]
 			c.Y = cy + final
-			l.resolveEdges(c, cw)
+			resolve()
 			if avoid {
 				lft, rgt := f.band(by+cy+final, math.Max(c.H, 1), bx+cx, bx+cx+cw)
 				placeX(rgt-lft, lft-bx)
@@ -348,6 +397,53 @@ func (l *lctx) layoutFlowChildren(b *Box, f *bfc, bx, by, cbH float64, topCollap
 		pending = marginPair{}
 	}
 	return math.Max(0, contentH), topM, pending, allCollapse
+}
+
+// quirkyContainer reports body and table cells in quirks mode, whose
+// first and last children's UA default ("quirky") margins are ignored
+// (quirks spec / Blink's quirky margins).
+func (l *lctx) quirkyContainer(b *Box) bool {
+	if !l.quirks {
+		return false
+	}
+	return b.kind == kindCell || (b.Node != nil && b.pseudo == css.PseudoNone && b.Node.IsHTMLElement("body"))
+}
+
+// quirkyMargin reports whether c's top (or bottom) margin is the UA
+// stylesheet's default em margin of a quirky element (the "1__qem"
+// margins of p, headings, lists, blockquote, figure, pre...). The cascade
+// origin is not recorded, so the UA value is recognized by its size.
+func quirkyMargin(c *Box, top bool) bool {
+	n := c.Node
+	if n == nil || c.pseudo != css.PseudoNone || !n.IsHTML() {
+		return false
+	}
+	var em float64
+	switch n.LocalName {
+	case "p", "ul", "ol", "dl", "menu", "dir", "blockquote", "figure", "pre", "listing", "xmp", "plaintext", "h3":
+		em = 1
+	case "h1":
+		em = 0.67
+	case "h2":
+		em = 0.83
+	case "h4":
+		em = 1.33
+	case "h5":
+		em = 1.67
+	case "h6":
+		em = 2.33
+	default:
+		return false
+	}
+	m := c.Style.MarginTop
+	if !top {
+		m = c.Style.MarginBottom
+	}
+	if m.HasPercent() || m.IsAuto() {
+		return false
+	}
+	v, ok := fc.Length(m, 0)
+	return ok && v > 0 && math.Abs(v-em*c.Style.FontSize) < 0.05
 }
 
 func physicalClear(c css.Clear, dir css.Direction) css.Clear {
@@ -441,10 +537,18 @@ func (l *lctx) layoutMarker(b *Box) {
 		fy = b.contentY() + f.ascent + (l.lineHeight(b.Style, f)-f.ascent-f.descent)/2
 	}
 	if b.Style.Direction == css.DirectionRtl {
-		m.X = b.W - b.contentX() + b.padding.Right - b.padding.Right
 		m.X = b.contentX() + b.contentW()
 	} else {
 		m.X = b.contentX() - w
+	}
+	if off, ok := l.symbolMarkerOffset(m); ok {
+		// Blink: an outside disc/circle/square starts ascent*2/3 + 8px
+		// before the content edge, whatever its width
+		if b.Style.Direction == css.DirectionRtl {
+			m.X = b.contentX() + b.contentW() + off - w
+		} else {
+			m.X = b.contentX() - off
+		}
 	}
 	m.Y = fy - base
 	// align line fragments to the left of the line box

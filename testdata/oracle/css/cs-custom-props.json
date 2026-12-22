@@ -1,0 +1,68 @@
+{
+  "title": "custom property serialization, fallback, cycles, inheritance",
+  "probes": [
+    {
+      "js": "getComputedStyle(p).getPropertyValue('--sp')"
+    },
+    {
+      "js": "getComputedStyle(p).getPropertyValue('--empty')"
+    },
+    {
+      "js": "getComputedStyle(a).getPropertyValue('--n')"
+    },
+    {
+      "js": "getComputedStyle(p).getPropertyValue('--len')"
+    },
+    {
+      "js": "getComputedStyle(a).getPropertyValue('--len')"
+    },
+    {
+      "js": "getComputedStyle(a).getPropertyValue('--noinh')"
+    },
+    {
+      "js": "getComputedStyle(a).getPropertyValue('--x')"
+    },
+    {
+      "js": "getComputedStyle(a).getPropertyValue('--z')"
+    },
+    {
+      "css": "#a",
+      "prop": "color"
+    },
+    {
+      "css": "#b",
+      "prop": "color"
+    },
+    {
+      "css": "#b",
+      "prop": "margin-left"
+    },
+    {
+      "js": "getComputedStyle(c).getPropertyValue('--q')"
+    },
+    {
+      "js": "getComputedStyle(c).getPropertyValue('--comma')"
+    },
+    {
+      "js": "getComputedStyle(c).getPropertyValue('--undefined')"
+    },
+    {
+      "js": "getComputedStyle(r).getPropertyValue('--ang')"
+    },
+    {
+      "js": "getComputedStyle(r).getPropertyValue('--col')"
+    },
+    {
+      "js": "getComputedStyle(r).getPropertyValue('--int')"
+    },
+    {
+      "js": "getComputedStyle(r).getPropertyValue('--len')"
+    },
+    {
+      "js": "getComputedStyle(r).getPropertyValue('--t')"
+    },
+    {
+      "js": "getComputedStyle(r).getPropertyValue('--lp')"
+    }
+  ]
+}

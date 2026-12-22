@@ -1,0 +1,19 @@
+{
+  "title": "1fr tracks (minmax(auto,1fr)) grow to fit unbreakable content; minmax(0,1fr) does not",
+  "source": "original",
+  "round": 0.01,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    }
+  ]
+}

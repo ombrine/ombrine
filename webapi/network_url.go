@@ -389,7 +389,24 @@ func (w *Window) installURL() {
 		}
 		return js.Undefined
 	})
-	w.pairIterators(sp, func(c *Call) []kvPair { return sph(c).list })
+	// live pair iterators (WebIDL): each next() reads the current list
+	mkIt, _ := w.rt.Call(w.helper("pairIteratorProto"), js.Undefined, Str("URLSearchParams"))
+	spIter := func(kind int) Fn {
+		return func(c *Call) js.Value {
+			h := sph(c)
+			at := w.Func("", 1, func(c *Call) js.Value {
+				i := int(c.Arg(0).Float())
+				if i < 0 || i >= len(h.list) {
+					return js.Undefined
+				}
+				return w.NewArray(Str(h.list[i].name), Str(h.list[i].value))
+			})
+			return c.Call(mkIt, js.Undefined, at.Value(), Int(kind))
+		}
+	}
+	sp.Method("entries", 0, spIter(2))
+	sp.Method("keys", 0, spIter(0))
+	sp.Method("values", 0, spIter(1))
 	sp.Iterable("entries")
 }
 

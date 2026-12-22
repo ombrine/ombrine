@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>vertical-align-nested-font-sizes</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}#p{font:16px/20px "DejaVu Sans Mono";width:400px}#big{font-size:32px;line-height:40px}#small{font-size:10px;line-height:10px;vertical-align:-10px}.ib{display:inline-block;width:10px;height:10px;background:#0a0;vertical-align:text-top}
+</style></head>
+<body>
+<div id=p>a<span id=big>B<span class=ib id=i1></span></span>c<span id=small>d<span class=ib id=i2></span></span></div>
+</body></html>

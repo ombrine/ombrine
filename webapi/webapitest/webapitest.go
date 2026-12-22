@@ -21,6 +21,7 @@ import (
 	"browser/netload"
 	"browser/resource"
 	"browser/style"
+	"browser/svg"
 	"browser/webapi"
 )
 
@@ -84,6 +85,9 @@ type Host struct {
 	CleanImages map[*dom.Node]bool
 	Local       *MemStorage
 	Session     *MemStorage
+	// SMIL, when set, is returned by SVGTimeline (webapi.SVGTimelineHost)
+	// with SMILNow as the clock; Env.SMILUpdate plays the engine's part.
+	SMIL *svg.Timeline
 	// EchoConsole prints console output to the test log.
 	T testing.TB
 
@@ -534,3 +538,34 @@ func (m *MemStorage) Remove(k string) {
 	}
 }
 func (m *MemStorage) Clear() { m.keys = nil; m.vals = map[string]string{} }
+
+// ---------------------------------------------------------------------------
+// SMIL timeline (webapi.SVGTimelineHost)
+
+// smilEpoch is clock time 0 of SMILNow (the default virtual clock start).
+var smilEpoch = time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// SMILNow is the SMIL clock: seconds of virtual time since 2025-01-01
+// (the default start of Clock), so Advance moves it.
+func (h *Host) SMILNow() float64 { return h.Clock.Sub(smilEpoch).Seconds() }
+
+// SVGTimeline implements webapi.SVGTimelineHost (nil unless SMIL is set).
+func (h *Host) SVGTimeline() (*svg.Timeline, float64) { return h.SMIL, h.SMILNow() }
+
+// SMILUpdate does what the engine does per frame for a document with a
+// SMIL timeline: tl.Update at SMILNow, then dispatch the TimeEvents from
+// tl.TakeEvents. It reports whether the animated values changed.
+func (e *Env) SMILUpdate() bool {
+	if e.SMIL == nil {
+		return false
+	}
+	changed := e.SMIL.Update(e.Doc, e.SMILNow())
+	for _, ev := range e.SMIL.TakeEvents() {
+		de := dom.NewEvent(ev.Type, false, false)
+		de.Interface = "TimeEvent"
+		de.Detail = &webapi.EventData{Detail: ev.Detail}
+		e.W.DispatchEvent(ev.Target, de)
+	}
+	e.W.PerformMicrotaskCheckpoint()
+	return changed
+}

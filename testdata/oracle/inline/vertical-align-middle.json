@@ -1,0 +1,17 @@
+{
+  "title": "vertical-align middle centres boxes on baseline + half the parent x-height",
+  "probes": [
+    {
+      "layout": "#p"
+    },
+    {
+      "layout": "#m1"
+    },
+    {
+      "layout": "#m2"
+    },
+    {
+      "layout": "#m3"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "title": "percentage cell widths take priority over auto columns",
+  "source": "original",
+  "round": 0.01,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

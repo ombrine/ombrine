@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"browser/imagecodec/internal/common"
+	"browser/internal/fuzzcheck"
 )
 
 const testdata = "../../testdata/gif"
@@ -369,19 +370,21 @@ func FuzzGIF(f *testing.F) {
 		}
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		o := fuzzOpts()
-		cfg, cerr := DecodeConfig(data, o)
-		m, err := Decode(data, o)
-		if err == nil && m == nil {
-			t.Fatal("nil image without error")
-		}
-		if m != nil && cerr == nil && (m.Bounds().Dx() != cfg.Width || m.Bounds().Dy() != cfg.Height) {
-			t.Fatalf("config %dx%d vs %v", cfg.Width, cfg.Height, m.Bounds())
-		}
-		a, _ := DecodeAll(data, o)
-		if a != nil && len(a.Frames) != len(a.Delays) {
-			t.Fatal("delays")
-		}
+		fuzzcheck.Run(t, func() {
+			o := fuzzOpts()
+			cfg, cerr := DecodeConfig(data, o)
+			m, err := Decode(data, o)
+			if err == nil && m == nil {
+				t.Fatal("nil image without error")
+			}
+			if m != nil && cerr == nil && (m.Bounds().Dx() != cfg.Width || m.Bounds().Dy() != cfg.Height) {
+				t.Fatalf("config %dx%d vs %v", cfg.Width, cfg.Height, m.Bounds())
+			}
+			a, _ := DecodeAll(data, o)
+			if a != nil && len(a.Frames) != len(a.Delays) {
+				t.Fatal("delays")
+			}
+		}, data)
 	})
 }
 

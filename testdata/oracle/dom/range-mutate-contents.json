@@ -1,0 +1,45 @@
+{
+  "title": "Range extractContents, cloneContents, deleteContents with partial selection",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.clonePartial"
+    },
+    {
+      "js": "R.cloneText"
+    },
+    {
+      "js": "R.cloneCollapsed"
+    },
+    {
+      "js": "R.cloneComment"
+    },
+    {
+      "js": "R.extractPartial"
+    },
+    {
+      "js": "R.extractText"
+    },
+    {
+      "js": "R.deletePartial"
+    },
+    {
+      "js": "R.deleteWholeChildren"
+    },
+    {
+      "js": "R.deleteCollapsed"
+    },
+    {
+      "js": "R.extractDoctypeFails"
+    },
+    {
+      "js": "R.cloneDoctypeFails"
+    },
+    {
+      "js": "R.extractSiblingsLive"
+    },
+    {
+      "js": "R.extractIdentity"
+    }
+  ]
+}

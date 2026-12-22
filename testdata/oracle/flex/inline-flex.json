@@ -10,6 +10,5 @@
     {
       "layout": "#b"
     }
-  ],
-  "known_failure": "layout: inline baseline 1px low; Blink rounds font ascent/descent to whole px and floors half-leading (see inline/strut-line-box)"
+  ]
 }

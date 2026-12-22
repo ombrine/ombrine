@@ -1,0 +1,13 @@
+{
+  "title": "selectionchange fires asynchronously at document, coalesced per task",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.handlerProp"
+    },
+    {
+      "js": "R.log"
+    }
+  ]
+}

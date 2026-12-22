@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Microtask checkpoints during synchronous dispatch (dispatchEvent, click(), focus()) vs between tasks</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<div id=o><button id=t>t</button><input id=in></div>
+<!--probe:R.log-->
+<script>
+window.done=false;R.log=[];var L=R.log,t=document.getElementById("t"),o=document.getElementById("o"),inp=document.getElementById("in");
+function addPair(target,type,tag){target.addEventListener(type,function(){L.push(tag+"1");Promise.resolve().then(function(){L.push(tag+"1-micro")})});target.addEventListener(type,function(){L.push(tag+"2");queueMicrotask(function(){L.push(tag+"2-micro")})})}
+addPair(t,"custom","d");addPair(t,"click","c");addPair(o,"click","oc");addPair(inp,"focus","f");
+var mo=new MutationObserver(function(){L.push("mo")});mo.observe(o,{attributes:true});
+t.addEventListener("custom",function(){o.setAttribute("x",String(Math.floor(L.length)))});
+setTimeout(function(){
+  L.push("A");t.dispatchEvent(new Event("custom"));L.push("A-end");
+  setTimeout(function(){
+    L.push("B");t.click();L.push("B-end");
+    setTimeout(function(){
+      L.push("C");inp.focus();L.push("C-end");
+      setTimeout(function(){
+        L.push("D");
+        var ev=new Event("nested");t.addEventListener("nested",function(){L.push("n-outer");Promise.resolve().then(function(){L.push("n-micro")});o.dispatchEvent(new Event("inner"));L.push("n-outer-end")});
+        o.addEventListener("inner",function(){L.push("inner")});
+        t.dispatchEvent(ev);L.push("D-end");
+        Promise.resolve().then(function(){L.push("D-micro");window.done=true});
+      },10);
+    },10);
+  },10);
+},10);
+</script>
+</body></html>

@@ -1,0 +1,14 @@
+{
+  "title": "transforms with percentages resolve against the border box",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "transform"
+    },
+    {
+      "css": "#b",
+      "prop": "transform"
+    }
+  ],
+  "known_failure": "webapi: getComputedStyle(el).transform keeps percentage translations as functions ('translate(50%, 10%)') instead of resolving them against the border box into matrix(1, 0, 0, 1, 50, 5); css.ComputedStyle.ResolvedTransform(w, h) does the resolution"
+}

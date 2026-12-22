@@ -1,0 +1,15 @@
+{
+  "title": "quirks mode: percentage heights skip auto-height ancestors up to the viewport",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    },
+    {
+      "js": "document.compatMode"
+    }
+  ]
+}

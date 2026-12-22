@@ -7,6 +7,7 @@ package webapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -97,6 +98,10 @@ func (w *Window) fetchScript(ctx context.Context, u *url.URL, module bool, cors 
 	return &scriptFetch{text: text, url: resp.URL.String(), muted: resp.Tainting == secfetch.Opaque}, nil
 }
 
+// errModuleFetch is the only error a failed module fetch exposes to
+// script (import() rejection, module graph failures).
+var errModuleFetch = errors.New("network error")
+
 func redactForConsole(u *url.URL) string {
 	c := *u
 	c.User = nil
@@ -116,7 +121,12 @@ func (w *Window) loadModuleSource(u string) (string, error) {
 	defer cancel()
 	sf, err := w.fetchScript(ctx, pu, true, CORSAnonymous)
 	if err != nil {
-		return "", err
+		// the rejection reaching script is a generic network error: the
+		// detail (CORS header values, redirect targets, status, MIME
+		// type) describes a response script may not read; it goes to the
+		// console only
+		w.consoleOut("error", "Failed to load module script "+redactForConsole(pu)+": "+err.Error())
+		return "", errModuleFetch
 	}
 	return sf.text, nil
 }

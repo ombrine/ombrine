@@ -64,6 +64,16 @@ type TargetNavigator interface {
 	NavigateTarget(url, target string, replace bool)
 }
 
+// WindowOpener is an optional Host extension implementing window.open:
+// url (unresolved; "" means about:blank) is navigated in the browsing
+// context named target ("" means _blank) on behalf of the calling
+// document. The host applies navigation authority, sandbox popup rules
+// and popup blocking (transient user activation). window.open always
+// returns null (no WindowProxy is handed out for new tabs: noopener).
+type WindowOpener interface {
+	OpenWindow(url, target string)
+}
+
 // frameState is the window's place in the frame tree.
 type frameState struct {
 	parent    *Window
@@ -520,12 +530,16 @@ func (t *Window) navigateFrom(from *Window, rawURL string) {
 // for frames without scripting: the message is dropped).
 func (w *Window) postMessageTo(c *Call, t *Window) {
 	target := "/"
+	var transfer []*js.Object
 	if o := c.Obj(1); o != nil && !c.Arg(1).IsString() {
+		// WindowPostMessageOptions members in lexicographic order
 		if v := c.Get(o, "targetOrigin"); !v.IsUndefined() {
 			target = w.toStr(v)
 		}
+		transfer = c.transferList(c.Get(o, "transfer"))
 	} else if c.Has(1) {
 		target = c.Str(1)
+		transfer = c.transferList(c.Arg(2))
 	}
 	// targetOrigin "*" matches any origin; "/" is the caller's own origin
 	// (an opaque origin matches only itself); a URL's origin otherwise
@@ -543,7 +557,7 @@ func (w *Window) postMessageTo(c *Call, t *Window) {
 		}
 		targetOrigin = origin.FromURL(u)
 	}
-	data, err := w.serialize(c.Arg(0))
+	data, err := w.serializeTransfer(c.Arg(0), transfer)
 	c.Check(err)
 	if t == nil || t.closed {
 		return
@@ -614,23 +628,56 @@ func (w *Window) importValue(from *Window, v js.Value) js.Value {
 		if nv, err := o.Get(from.rt, "name"); err == nil && nv.IsString() {
 			name = from.rt.ToGoString(nv)
 		}
-		p = w.rt.NewFunction(name, 0, func(rt *js.Runtime, this js.Value, args []js.Value) (js.Value, error) {
+		// newTarget is nil for a plain call; a constructor is constructed
+		// in its own runtime (new otherWindow.CustomEvent(...))
+		call := func(rt *js.Runtime, this js.Value, args []js.Value, newTarget *js.Object) (js.Value, error) {
 			if from.closed {
 				return js.Undefined, w.toJSError(TypeErr("the window of this function is closed"))
 			}
-			fthis := from.importValue(w, this)
 			fargs := make([]js.Value, len(args))
 			for i, a := range args {
 				fargs[i] = from.importValue(w, a)
 			}
-			from.enter()
-			res, err := from.rt.Call(o.Value(), fthis, fargs...)
-			from.exit()
+			var res js.Value
+			var err error
+			if newTarget != nil {
+				nt := from.importValue(w, newTarget.Value()).Object()
+				if nt == nil || !nt.IsConstructor() {
+					nt = o
+				}
+				from.enter()
+				res, err = from.rt.ConstructWithNewTarget(o.Value(), nt, fargs...)
+				from.exit()
+			} else {
+				fthis := from.importValue(w, this)
+				from.enter()
+				res, err = from.rt.Call(o.Value(), fthis, fargs...)
+				from.exit()
+			}
 			if err != nil {
 				return js.Undefined, w.foreignError(from, err)
 			}
 			return w.importValue(from, res), nil
-		})
+		}
+		if o.IsConstructor() {
+			p = w.rt.NewConstructor(name, 0, call)
+			// prototype (for instanceof), read lazily through the membrane
+			get := w.rt.NewFunction("get prototype", 0, func(rt *js.Runtime, this js.Value, args []js.Value) (js.Value, error) {
+				if from.closed {
+					return js.Undefined, nil
+				}
+				pv, err := o.Get(from.rt, "prototype")
+				if err != nil {
+					return js.Undefined, w.foreignError(from, err)
+				}
+				return w.importValue(from, pv), nil
+			})
+			p.DefineAccessor("prototype", get, nil, false, false)
+		} else {
+			p = w.rt.NewFunction(name, 0, func(rt *js.Runtime, this js.Value, args []js.Value) (js.Value, error) {
+				return call(rt, this, args, nil)
+			})
+		}
 	} else {
 		p = w.rt.NewExoticObject(nil, &membraneHost{from: from, orig: o}, &membraneHooks{w: w, from: from, orig: o})
 	}

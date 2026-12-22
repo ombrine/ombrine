@@ -1,10 +1,9 @@
 {
-  "title": "color-mix() in srgb",
+  "title": "color-mix() in srgb serializes as color(srgb ...)",
   "probes": [
     {
       "css": "#a",
       "prop": "color"
     }
-  ],
-  "known_failure": "css: color-mix(in srgb, ...) serializes as rgb(128, 0, 128); Chromium (CSS Color 5) serializes color(srgb 0.5 0 0.5)"
+  ]
 }

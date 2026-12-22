@@ -1,0 +1,15 @@
+{
+  "title": "a caption wider than the table grid: the grid keeps its width",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#t"
+    },
+    {
+      "layout": "#cap"
+    },
+    {
+      "layout": "#a"
+    }
+  ]
+}

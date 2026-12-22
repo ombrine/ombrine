@@ -1,0 +1,41 @@
+{
+  "title": "calc() simplification in specified (inline) values",
+  "probes": [
+    {
+      "js": "(a.style.width='calc(10px + 2em)', a.style.width)"
+    },
+    {
+      "js": "(a.style.width='calc(1px + 2px)', a.style.width)"
+    },
+    {
+      "js": "(a.style.width='calc(50% - 10px)', a.style.width)"
+    },
+    {
+      "js": "(a.style.width='calc(2 * (3px + 1em))', a.style.width)"
+    },
+    {
+      "js": "(a.style.width='min(10px, 5em)', a.style.width)"
+    },
+    {
+      "js": "(a.style.width='clamp(1px, 50%, 100px)', a.style.width)"
+    },
+    {
+      "js": "(a.style.width='calc(10px)', a.style.width)"
+    },
+    {
+      "js": "(a.style.opacity='calc(1 / 4)', a.style.opacity)"
+    },
+    {
+      "js": "(a.style.zIndex='calc(2 + 3)', a.style.zIndex)"
+    },
+    {
+      "js": "(a.style.transitionDuration='calc(1s + 100ms)', a.style.transitionDuration)"
+    },
+    {
+      "js": "(a.style.rotate='calc(90deg + 0.5turn)', a.style.rotate)"
+    },
+    {
+      "js": "(a.style.width='calc(100% - (2 * 10px))', a.style.width)"
+    }
+  ]
+}

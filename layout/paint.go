@@ -29,6 +29,9 @@ type painter struct {
 	effects  []effect
 	skipping int // depth of culled effect groups
 
+	items  []ditem          // display items of this paint (paintRange)
+	groups map[int]groupInk // device-space ink bounds of effect groups by dPush index
+
 	sel      selRange // Tree.Selection resolved for this paint
 	selCache map[*dom.Node]selColors
 }
@@ -70,11 +73,12 @@ func (t *Tree) paintRange(c *gfx.Canvas, dirty geom.Rect, lo, hi int) {
 	c.Save()
 	depth := c.SaveDepth()
 	items := t.dl.items[lo:hi]
+	p.items = items
 	for i := range items {
 		it := &items[i]
 		switch it.kind {
 		case dPush:
-			p.push(it)
+			p.push(it, i)
 		case dPop:
 			p.pop()
 		case dHit:
@@ -220,7 +224,7 @@ func (p *painter) unapply() {
 	}
 }
 
-func (p *painter) push(it *ditem) {
+func (p *painter) push(it *ditem, idx int) {
 	if p.skipping > 0 {
 		p.skipping++
 		return
@@ -233,14 +237,38 @@ func (p *painter) push(it *ditem) {
 		p.effects = append(p.effects, e)
 		return
 	}
+	var ink geom.Rect
+	bounded := false
+	if boundEffectLayers {
+		var has bool
+		ink, has, bounded = p.groupBounds(idx)
+		if bounded && !has {
+			// nothing in the group paints
+			p.skipping = 1
+			p.effects = append(p.effects, e)
+			return
+		}
+	}
 	p.c.Save()
 	e.clipped = true
 	p.applyClipChain(it.clip, p.clipFloor())
-	p.c.SetTransform(p.world(it.sp))
-	if len(it.filters) > 0 {
-		// filters may paint outside the clip of the content (blur,
-		// drop-shadow): the layer covers the current clip region.
+	if bounded {
+		// The layer covers the current clip region: shrink it to the
+		// group's ink (grown for its filters), pixel-aligned so that
+		// ClipRect stays mask-free. Outside it the layer would be
+		// transparent and compositing it a no-op.
+		cb := p.c.ClipBounds()
+		r := geom.Rect{
+			Min: geom.Pt(math.Max(cb.Min.X, math.Floor(ink.Min.X)-1), math.Max(cb.Min.Y, math.Floor(ink.Min.Y)-1)),
+			Max: geom.Pt(math.Min(cb.Max.X, math.Ceil(ink.Max.X)+1), math.Min(cb.Max.Y, math.Ceil(ink.Max.Y)+1)),
+		}
+		if r.Max.X <= r.Min.X || r.Max.Y <= r.Min.Y {
+			r = geom.Rect{Min: cb.Min, Max: cb.Min}
+		}
+		p.c.SetTransform(geom.Identity)
+		p.c.ClipRect(r)
 	}
+	p.c.SetTransform(p.world(it.sp))
 	var mask *image.Alpha
 	if it.mask {
 		var hidden bool
@@ -256,6 +284,160 @@ func (p *painter) push(it *ditem) {
 	p.c.PushLayerWith(gfx.LayerOptions{Opacity: it.opacity, Op: it.blend, Mask: mask})
 	e.pushed = true
 	p.effects = append(p.effects, e)
+}
+
+// boundEffectLayers sizes effect-group layers by the ink bounds of the
+// group instead of the whole clip region (tests turn it off to compare).
+var boundEffectLayers = true
+
+// groupInk is the device-space ink extent of an effect group.
+type groupInk struct {
+	r   geom.Rect
+	has bool // r is meaningful (something in the group may paint)
+	ok  bool // the extent is known
+	end int  // index of the matching dPop
+}
+
+func (g *groupInk) add(r geom.Rect, has, ok bool) {
+	if !ok {
+		g.ok = false
+	}
+	if !has || !g.ok {
+		return
+	}
+	if !g.has {
+		g.r, g.has = r, true
+		return
+	}
+	g.r = g.r.Union(r)
+}
+
+// groupBounds returns the device-space bounds of everything effect group
+// p.items[i] (a dPush) may paint, including filter growth: has reports
+// whether anything paints at all, ok whether the bounds are known. Nested
+// groups are computed in the same pass and memoized, so the total cost
+// per paint is linear in the number of items inside effect groups.
+func (p *painter) groupBounds(i int) (r geom.Rect, has, ok bool) {
+	if g, found := p.groups[i]; found {
+		return g.r, g.has, g.ok
+	}
+	if p.groups == nil {
+		p.groups = make(map[int]groupInk)
+	}
+	type frame struct {
+		idx int
+		g   groupInk
+	}
+	stack := []frame{{idx: i, g: groupInk{ok: true}}}
+	for k := i + 1; k < len(p.items) && len(stack) > 0; k++ {
+		it := &p.items[k]
+		top := &stack[len(stack)-1].g
+		switch it.kind {
+		case dPush:
+			if g, found := p.groups[k]; found && g.end > k {
+				top.add(g.r, g.has, g.ok)
+				k = g.end
+				continue
+			}
+			stack = append(stack, frame{idx: k, g: groupInk{ok: true}})
+		case dPop:
+			f := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			g := f.g
+			g.end = k
+			if g.ok && g.has {
+				g.r, g.ok = p.growFilters(&p.items[f.idx], g.r)
+			}
+			p.groups[f.idx] = g
+			if len(stack) > 0 {
+				stack[len(stack)-1].g.add(g.r, g.has, g.ok)
+			}
+		case dHit:
+		case dCanvas:
+			top.ok = false
+		default:
+			if !top.ok {
+				continue
+			}
+			ir, iok := p.itemInk(it)
+			top.add(ir, true, iok)
+		}
+	}
+	for _, f := range stack {
+		// unterminated group (range ends): unknown
+		p.groups[f.idx] = groupInk{end: len(p.items)}
+	}
+	g := p.groups[i]
+	return g.r, g.has, g.ok
+}
+
+// itemInk returns a conservative device-space bounding box of what item it
+// paints (its rect grown by inkMargin plus slack).
+func (p *painter) itemInk(it *ditem) (geom.Rect, bool) {
+	r := it.rect
+	m := inkMargin(it) + 4
+	switch it.kind {
+	case dReplaced:
+		if b := it.box; b != nil && b.repl != nil && b.repl.kind == replVideo {
+			return geom.Rect{}, false // the poster is not clipped to the box (object-fit)
+		}
+	case dTableBorders:
+		// collapsed borders straddle the grid lines
+		if b := it.box; b != nil && b.tableRes != nil {
+			w := 0.0
+			for _, s := range b.tableRes.res.Borders {
+				w = math.Max(w, s.Width)
+			}
+			m += w
+		}
+	}
+	if !(m < 1e6) {
+		return geom.Rect{}, false
+	}
+	r = geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)}
+	d := p.world(it.sp).TransformRect(r)
+	if !finiteRect(d) || !(d.W() < 1e7) || !(d.H() < 1e7) {
+		return geom.Rect{}, false
+	}
+	return d, true
+}
+
+// growFilters grows device-space ink bounds r by how far the filters of
+// group it can spread ink (blur, drop-shadow; color filters keep
+// transparent pixels transparent). Mirrors applyFilters.
+func (p *painter) growFilters(it *ditem, r geom.Rect) (geom.Rect, bool) {
+	if len(it.filters) == 0 {
+		return r, true
+	}
+	m := p.world(it.sp)
+	scale := math.Sqrt(math.Abs(m.A*m.D - m.B*m.C))
+	if !(scale > 0) {
+		scale = 1
+	}
+	for _, f := range it.filters {
+		g := 0.0
+		switch f.Kind {
+		case css.FilterBlur:
+			if f.Amount > 0 {
+				s := f.Amount * scale
+				if !(s < 1e4) {
+					return r, false
+				}
+				g = float64(filter.BlurMargin(s)) + 2
+			}
+		case css.FilterDropShadow:
+			s := f.Shadow
+			dx, dy := m.A*s.OffsetX+m.C*s.OffsetY, m.B*s.OffsetX+m.D*s.OffsetY
+			sd := s.Blur / 2 * scale
+			off := math.Abs(dx) + math.Abs(dy)
+			if !(sd < 1e4) || !(off < 1e6) {
+				return r, false
+			}
+			g = float64(filter.BlurMargin(sd)) + off + 2
+		}
+		r = geom.Rect{Min: geom.Pt(r.Min.X-g, r.Min.Y-g), Max: geom.Pt(r.Max.X+g, r.Max.Y+g)}
+	}
+	return r, true
 }
 
 func (p *painter) pop() {

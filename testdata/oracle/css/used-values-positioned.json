@@ -1,0 +1,177 @@
+{
+  "title": "getComputedStyle resolved values of positioned and auto-margin boxes",
+  "probes": [
+    {
+      "css": "#abs",
+      "prop": "left"
+    },
+    {
+      "css": "#abs",
+      "prop": "top"
+    },
+    {
+      "css": "#abs",
+      "prop": "right"
+    },
+    {
+      "css": "#abs",
+      "prop": "bottom"
+    },
+    {
+      "css": "#abs",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#abs2",
+      "prop": "left"
+    },
+    {
+      "css": "#abs2",
+      "prop": "top"
+    },
+    {
+      "css": "#abs2",
+      "prop": "right"
+    },
+    {
+      "css": "#abs2",
+      "prop": "bottom"
+    },
+    {
+      "css": "#abs2",
+      "prop": "width"
+    },
+    {
+      "css": "#abs2",
+      "prop": "height"
+    },
+    {
+      "css": "#rel",
+      "prop": "left"
+    },
+    {
+      "css": "#rel",
+      "prop": "right"
+    },
+    {
+      "css": "#rel",
+      "prop": "top"
+    },
+    {
+      "css": "#rel",
+      "prop": "bottom"
+    },
+    {
+      "css": "#rel2",
+      "prop": "left"
+    },
+    {
+      "css": "#rel2",
+      "prop": "top"
+    },
+    {
+      "css": "#st",
+      "prop": "top"
+    },
+    {
+      "css": "#st",
+      "prop": "bottom"
+    },
+    {
+      "css": "#st",
+      "prop": "left"
+    },
+    {
+      "css": "#stat",
+      "prop": "left"
+    },
+    {
+      "css": "#stat",
+      "prop": "top"
+    },
+    {
+      "css": "#ctr",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#ctr",
+      "prop": "margin-right"
+    },
+    {
+      "css": "#ctr",
+      "prop": "margin-top"
+    },
+    {
+      "css": "#ctr",
+      "prop": "padding-top"
+    },
+    {
+      "css": "#ctr",
+      "prop": "width"
+    },
+    {
+      "css": "#ctr",
+      "prop": "margin"
+    },
+    {
+      "css": "#sp",
+      "prop": "width"
+    },
+    {
+      "css": "#sp",
+      "prop": "height"
+    },
+    {
+      "css": "#sp",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#sp",
+      "prop": "padding-left"
+    },
+    {
+      "css": "#bb",
+      "prop": "width"
+    },
+    {
+      "css": "#bb",
+      "prop": "height"
+    },
+    {
+      "css": "#bb",
+      "prop": "padding"
+    },
+    {
+      "css": "#none",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#none",
+      "prop": "width"
+    },
+    {
+      "css": "#img",
+      "prop": "width"
+    },
+    {
+      "css": "#img",
+      "prop": "height"
+    },
+    {
+      "css": "#img",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#cb",
+      "prop": "inset"
+    },
+    {
+      "css": "#cb",
+      "prop": "padding"
+    },
+    {
+      "css": "#cb",
+      "prop": "width"
+    }
+  ]
+}

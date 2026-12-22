@@ -1,0 +1,12 @@
+{
+  "title": "an abspos child of a grid container uses its grid area as containing block",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    }
+  ]
+}

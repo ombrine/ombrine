@@ -1,0 +1,53 @@
+{
+  "title": "getComputedStyle resolved auto margins in flex, grid and abspos boxes",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#a",
+      "prop": "margin-right"
+    },
+    {
+      "css": "#b",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#b",
+      "prop": "margin-right"
+    },
+    {
+      "css": "#b",
+      "prop": "margin-top"
+    },
+    {
+      "css": "#b",
+      "prop": "margin-bottom"
+    },
+    {
+      "css": "#abs",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#abs",
+      "prop": "margin-right"
+    },
+    {
+      "css": "#abs",
+      "prop": "margin-top"
+    },
+    {
+      "css": "#abs",
+      "prop": "margin-bottom"
+    },
+    {
+      "css": "#gi",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#gi",
+      "prop": "margin-right"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Object.defineProperty with an accessor descriptor on a DOMStringMap (named setter) fails</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<div id=a data-x="1"></div>
+<script>
+var ds=document.getElementById("a").dataset;
+T("accessorThrows",function(){try{Object.defineProperty(ds,"acc",{get:function(){return 1}});return ["ok",Object.keys(ds)]}catch(e){return [e.name,Object.keys(ds)]}});
+T("reflectDefineFalse",function(){return [Reflect.defineProperty(ds,"acc2",{get:function(){return 1}}),Object.keys(ds),document.getElementById("a").hasAttribute("data-acc2")]});
+</script>
+</body></html>

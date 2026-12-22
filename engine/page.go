@@ -24,7 +24,15 @@ import (
 	"browser/gfx/text"
 	"browser/netload"
 	"browser/platform"
+	"browser/profile"
 )
+
+// Sandbox is a sandboxing flag set for a top-level browsing context
+// (Config.Sandbox, Config.OnOpenSandboxedTab).
+type Sandbox struct {
+	On    bool
+	Allow string // space-separated allow-* tokens, as in the sandbox attribute
+}
 
 // Config configures a Page. All callbacks are optional and run on the
 // page's event-loop goroutine; they must not block for long and must not
@@ -35,8 +43,13 @@ type Config struct {
 	// DPR is the device pixel ratio / zoom factor (default 1).
 	DPR float64
 
-	Loader           *netload.Loader // default netload.NewLoader()
-	Fonts            *text.FontDB    // default text.NewFontDB()
+	Loader *netload.Loader // default netload.NewLoader(), or Profile.NewLoader()
+	// Profile is the user profile (cookies, HSTS, HTTP cache,
+	// localStorage, history). Optional; several pages may share one.
+	// nil keeps everything in memory per page (localStorage) or per
+	// loader (cookies, cache) and records no history.
+	Profile          *profile.Profile
+	Fonts            *text.FontDB // default text.NewFontDB()
 	ScriptingEnabled bool
 	UserAgent        string
 	// ScriptTimeLimit bounds every task's JS run time (default 5s).
@@ -65,11 +78,39 @@ type Config struct {
 	// OnOpenTab handles target=_blank links and middle clicks. nil opens
 	// the link in this page.
 	OnOpenTab func(url string)
+	// OnOpenSandboxedTab handles new tabs requested by a sandboxed
+	// document that has allow-popups but not
+	// allow-popups-to-escape-sandbox: the UI must create the new page
+	// with Config.Sandbox = sb (HTML: the popup inherits the sandboxing
+	// flags). nil refuses such popups (OnOpenTab is never used for them).
+	OnOpenSandboxedTab func(url string, sb Sandbox)
+	// Sandbox, if On, is the sandboxing flag set of the page's top-level
+	// browsing context (a sandboxed popup): every top-level document of
+	// the page is sandboxed with these flags.
+	Sandbox Sandbox
 	// OnConsole receives console messages (default: stderr when Verbose).
 	OnConsole func(level, msg string)
 	// OnDialog answers alert/confirm/prompt. nil auto-answers (alert ok,
 	// confirm true, prompt default).
 	OnDialog func(kind, msg, def string) (string, bool)
+
+	// Platform integration (platform.go in engine; all optional).
+	// Primary is the X11/Wayland PRIMARY selection: written when a page
+	// or text-field selection ends, read for middle-click paste into
+	// text fields (off the event loop).
+	Primary platform.PrimarySelection
+	// OnFullscreen asks the UI to enter (true) or leave (false) window
+	// fullscreen for the page Fullscreen API (element.requestFullscreen,
+	// document.exitFullscreen, Escape). nil: the Fullscreen API is
+	// disabled (document.fullscreenEnabled is false).
+	OnFullscreen func(on bool)
+	// OnCaretRect reports the caret rectangle of the focused editable
+	// element in device pixels of the page viewport (IME placement); ok
+	// is false when no editable element has focus. Deduplicated.
+	OnCaretRect func(r image.Rectangle, ok bool)
+	// OnFavicon receives the decoded favicon (at most 64x64) of the
+	// top-level document, nil when a new document has none (yet).
+	OnFavicon func(img image.Image)
 }
 
 type task struct {
@@ -122,6 +163,8 @@ type Page struct {
 	hidden    bool      // page not visible (tab in background): animations pause
 	dark      bool      // forced dark reading mode (dark.go)
 
+	plat pagePlat // fullscreen, caret reporting, favicon, PRIMARY (platform.go)
+
 	storage map[string]*memStorage // per-origin localStorage (page lifetime)
 	session map[string]*memStorage
 }
@@ -140,8 +183,13 @@ func NewPage(cfg Config) *Page {
 	if cfg.ScriptTimeLimit <= 0 {
 		cfg.ScriptTimeLimit = 5 * time.Second
 	}
-	if cfg.Loader == nil {
+	switch {
+	case cfg.Loader == nil && cfg.Profile != nil:
+		cfg.Loader = cfg.Profile.NewLoader()
+	case cfg.Loader == nil:
 		cfg.Loader = netload.NewLoader()
+	case cfg.Profile != nil:
+		cfg.Profile.ConfigureLoader(cfg.Loader)
 	}
 	if cfg.UserAgent != "" && cfg.Loader.UserAgent == "" {
 		cfg.Loader.UserAgent = cfg.UserAgent

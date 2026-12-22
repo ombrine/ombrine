@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"browser/internal/fuzzcheck"
 	"browser/internal/geom"
 )
 
@@ -291,7 +292,7 @@ func FuzzContextOps(f *testing.F) {
 		if len(data) > 4096 {
 			return
 		}
-		runOps(t, data, 3*time.Second)
+		fuzzcheck.Run(t, func() { runOps(t, data, 3*time.Second) }, data)
 	})
 }
 

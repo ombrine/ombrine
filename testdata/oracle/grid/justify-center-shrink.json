@@ -1,0 +1,13 @@
+{
+  "title": "justify-self: center sizes an auto-width item to fit its content",
+  "source": "original",
+  "tolerance": 0.5,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    }
+  ]
+}

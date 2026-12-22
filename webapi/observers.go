@@ -164,7 +164,14 @@ func (os *observerState) queue(w *Window, rec dom.MutationRecord) {
 func (w *Window) notifyMutationObservers() {
 	os := w.observers
 	os.pending = false
-	list := append([]*mutationObserver(nil), os.observers...)
+	// notifySet: the observers with queued records now. Records queued
+	// for other observers during the callbacks get a new microtask.
+	var list []*mutationObserver
+	for _, o := range os.observers {
+		if len(o.records) > 0 {
+			list = append(list, o)
+		}
+	}
 	for _, o := range list {
 		recs := o.records
 		o.records = nil

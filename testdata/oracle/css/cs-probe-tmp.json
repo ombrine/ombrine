@@ -1,0 +1,61 @@
+{
+  "title": "outline/column-rule widths with style none, background layers, animation/transition lists (computed)",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "outline-width"
+    },
+    {
+      "css": "#a",
+      "prop": "column-rule-width"
+    },
+    {
+      "css": "#a",
+      "prop": "border-top-width"
+    },
+    {
+      "css": "#a",
+      "prop": "outline"
+    },
+    {
+      "css": "#b",
+      "prop": "background"
+    },
+    {
+      "css": "#c",
+      "prop": "background"
+    },
+    {
+      "css": "#d",
+      "prop": "animation"
+    },
+    {
+      "css": "#e",
+      "prop": "animation"
+    },
+    {
+      "css": "#f",
+      "prop": "animation"
+    },
+    {
+      "css": "#g",
+      "prop": "transition"
+    },
+    {
+      "css": "#h",
+      "prop": "transition"
+    },
+    {
+      "css": "#a",
+      "prop": "justify-items"
+    },
+    {
+      "css": "#a",
+      "prop": "scroll-margin-top"
+    },
+    {
+      "css": "#a",
+      "prop": "offset-distance"
+    }
+  ]
+}

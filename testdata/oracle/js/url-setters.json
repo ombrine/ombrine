@@ -1,0 +1,51 @@
+{
+  "title": "URL setters on special and non-special schemes",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.protocolSpecialToNon"
+    },
+    {
+      "js": "R.protocolFile"
+    },
+    {
+      "js": "R.protocolDefaultPortDropped"
+    },
+    {
+      "js": "R.username"
+    },
+    {
+      "js": "R.password"
+    },
+    {
+      "js": "R.host"
+    },
+    {
+      "js": "R.hostname"
+    },
+    {
+      "js": "R.port"
+    },
+    {
+      "js": "R.pathname"
+    },
+    {
+      "js": "R.search"
+    },
+    {
+      "js": "R.hash"
+    },
+    {
+      "js": "R.hrefSetterInvalid"
+    },
+    {
+      "js": "R.hrefSetterValid"
+    },
+    {
+      "js": "R.originReadonly"
+    },
+    {
+      "js": "R.blobAndOpaqueOrigins"
+    }
+  ]
+}

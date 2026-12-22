@@ -1,0 +1,25 @@
+{
+  "title": "Hebrew text with numbers and Latin in an LTR and an RTL paragraph (DejaVu Sans)",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#h1"
+    },
+    {
+      "layout": "#n1"
+    },
+    {
+      "layout": "#e1"
+    },
+    {
+      "layout": "#h2"
+    },
+    {
+      "layout": "#n2"
+    },
+    {
+      "layout": "#e2"
+    }
+  ],
+  "known_failure": "layout (inline rects): the border box of a span whose text is an RTL (Hebrew) run is zero-width at the run's visual right edge: #h1 [138,0,0,24] expected [94,0,44,24], #h2 [500,24,0,24] expected [456,24,44,24]; neighbouring spans are placed right, so the fragment extent is probably taken from reversed logical start/end offsets of the RTL glyph run"
+}

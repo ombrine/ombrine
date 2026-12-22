@@ -1,0 +1,15 @@
+{
+  "title": "flex-basis: content ignores width; flex-basis auto uses it",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

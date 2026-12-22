@@ -10,6 +10,5 @@
     {
       "layout": "#b"
     }
-  ],
-  "known_failure": "layout: an empty block whose margins collapse through it is placed at y=45 (after its bottom margin) instead of y=30 (top edge = previous bottom + its top margin)"
+  ]
 }

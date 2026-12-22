@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"browser/internal/fuzzcheck"
 	"browser/xml"
 )
 
@@ -18,14 +19,16 @@ func FuzzPathData(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, d string) {
-		pd := parsePathData(d)
-		if pd == nil || pd.path == nil {
-			t.Fatal("nil path")
-		}
-		markerVertices(pd.segs)
-		if pd.errAt > len(d) {
-			t.Fatalf("errAt %d beyond input", pd.errAt)
-		}
+		fuzzcheck.Run(t, func() {
+			pd := parsePathData(d)
+			if pd == nil || pd.path == nil {
+				t.Fatal("nil path")
+			}
+			markerVertices(pd.segs)
+			if pd.errAt > len(d) {
+				t.Fatalf("errAt %d beyond input", pd.errAt)
+			}
+		}, d)
 	})
 }
 
@@ -34,13 +37,15 @@ func FuzzTransform(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
-		m, ok := parseTransform(s)
-		if ok && !matrixFinite(m) {
-			t.Fatalf("non-finite matrix %v", m)
-		}
-		ParseAspect(s)
-		parseViewBox(s)
-		parseLengthList(s)
+		fuzzcheck.Run(t, func() {
+			m, ok := parseTransform(s)
+			if ok && !matrixFinite(m) {
+				t.Fatalf("non-finite matrix %v", m)
+			}
+			ParseAspect(s)
+			parseViewBox(s)
+			parseLengthList(s)
+		}, s)
 	})
 }
 
@@ -48,23 +53,27 @@ func FuzzTransform(f *testing.F) {
 // input must finish quickly.
 func FuzzRenderDocument(f *testing.F) {
 	files, _ := filepath.Glob("testdata/*.svg")
+	more, _ := filepath.Glob("../layout/testdata/*.svg")
+	files = append(files, more...)
 	for _, fn := range files {
-		if b, err := os.ReadFile(fn); err == nil && len(b) < 8192 {
+		if b, err := os.ReadFile(fn); err == nil && len(b) <= 16<<10 {
 			f.Add(b)
 		}
 	}
 	f.Add([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><use href="#a"/><g id="a"><use href="#a"/></g></svg>`))
 	f.Add([]byte(`<svg xmlns="http://www.w3.org/2000/svg"><filter id="f"><feGaussianBlur stdDeviation="9"/></filter><text filter="url(#f)" x="1" y="9">a<tspan dy="2">b</tspan></text></svg>`))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		if len(data) > 16<<10 {
-			return
-		}
-		doc, _ := xml.ParseBytes(data, xml.Options{})
-		start := time.Now()
-		RenderDocument(doc, 64, 64, nil)
-		if d := time.Since(start); d > 10*time.Second {
-			t.Fatalf("render took %v", d)
-		}
+		fuzzcheck.Run(t, func() {
+			if len(data) > 16<<10 {
+				return
+			}
+			doc, _ := xml.ParseBytes(data, xml.Options{})
+			start := time.Now()
+			RenderDocument(doc, 64, 64, nil)
+			if d := time.Since(start); d > raceSlowdown*10*time.Second {
+				t.Fatalf("render took %v", d)
+			}
+		}, data)
 	})
 }
 
@@ -77,39 +86,41 @@ func FuzzTimingAttrs(f *testing.F) {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
-		if l, ok := parseTimeList(s); ok {
-			if len(l) > maxTimeListEntries {
-				t.Fatalf("too many entries: %d", len(l))
-			}
-			for _, ts := range l {
-				if !finite(ts.off) {
-					t.Fatalf("non-finite offset in %q", s)
+		fuzzcheck.Run(t, func() {
+			if l, ok := parseTimeList(s); ok {
+				if len(l) > maxTimeListEntries {
+					t.Fatalf("too many entries: %d", len(l))
+				}
+				for _, ts := range l {
+					if !finite(ts.off) {
+						t.Fatalf("non-finite offset in %q", s)
+					}
 				}
 			}
-		}
-		for _, fn := range []func(string) (float64, bool){parseClock, parseOffset, parseDur, parseRepeatCount, parseRepeatDur} {
-			if v, ok := fn(s); ok && math.IsNaN(v) {
-				t.Fatalf("NaN from %q", s)
-			}
-		}
-		parseMinMax(s, true)
-		parseMinMax(s, false)
-		if kt, ok := parseKeyTimes(s); ok {
-			for _, v := range kt {
-				if v < 0 || v > 1 {
-					t.Fatalf("keyTime out of range: %v", v)
+			for _, fn := range []func(string) (float64, bool){parseClock, parseOffset, parseDur, parseRepeatCount, parseRepeatDur} {
+				if v, ok := fn(s); ok && math.IsNaN(v) {
+					t.Fatalf("NaN from %q", s)
 				}
 			}
-		}
-		parseKeySplines(s)
-		v := parseAval(s, vcGeneric)
-		_ = lerp(v, v, 0.5).String()
-		p := parsePathValue
-		if pv, ok := p(s); ok {
-			_ = lerp(pv, pv, 0.3).String()
-			newMotionPath(pv)
-		}
-		transformParams("rotate", s)
+			parseMinMax(s, true)
+			parseMinMax(s, false)
+			if kt, ok := parseKeyTimes(s); ok {
+				for _, v := range kt {
+					if v < 0 || v > 1 {
+						t.Fatalf("keyTime out of range: %v", v)
+					}
+				}
+			}
+			parseKeySplines(s)
+			v := parseAval(s, vcGeneric)
+			_ = lerp(v, v, 0.5).String()
+			p := parsePathValue
+			if pv, ok := p(s); ok {
+				_ = lerp(pv, pv, 0.3).String()
+				newMotionPath(pv)
+			}
+			transformParams("rotate", s)
+		}, s)
 	})
 }
 
@@ -119,18 +130,20 @@ func FuzzAnimationDoc(f *testing.F) {
 	f.Add(`<animateTransform attributeName="transform" type="rotate" by="90" dur="1s" accumulate="sum" repeatCount="indefinite"/>`, 100.0)
 	f.Add(`<set attributeName="fill" to="red" begin="a.repeat(1)" id="a"/>`, 2.0)
 	f.Fuzz(func(t *testing.T, anim string, at float64) {
-		src := `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect id="r" width="10" height="10">` + anim + `</rect></svg>`
-		doc, err := xml.ParseString(src, xml.Options{ContentType: "image/svg+xml"})
-		if err != nil {
-			return
-		}
-		tl := NewTimeline()
-		tl.Update(doc, 0)
-		if r := doc.GetElementByID("r"); r != nil {
-			tl.Trigger(r, "click", 0.1)
-		}
-		tl.Update(doc, at)
-		tl.Update(doc, at/2)
-		_ = RenderDocumentAt(doc, 20, 20, nil, at)
+		fuzzcheck.Run(t, func() {
+			src := `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect id="r" width="10" height="10">` + anim + `</rect></svg>`
+			doc, err := xml.ParseString(src, xml.Options{ContentType: "image/svg+xml"})
+			if err != nil {
+				return
+			}
+			tl := NewTimeline()
+			tl.Update(doc, 0)
+			if r := doc.GetElementByID("r"); r != nil {
+				tl.Trigger(r, "click", 0.1)
+			}
+			tl.Update(doc, at)
+			tl.Update(doc, at/2)
+			_ = RenderDocumentAt(doc, 20, 20, nil, at)
+		}, anim, at)
 	})
 }

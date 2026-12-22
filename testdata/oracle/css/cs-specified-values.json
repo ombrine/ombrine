@@ -1,0 +1,47 @@
+{
+  "title": "inline specified-value serialization of longhands",
+  "probes": [
+    {
+      "js": "(a.style.lineHeight='1.50', a.style.lineHeight)"
+    },
+    {
+      "js": "(a.style.marginLeft='+1px', a.style.marginLeft)"
+    },
+    {
+      "js": "(a.style.width='1e2px', a.style.width)"
+    },
+    {
+      "js": "(a.style.fontSize='.5em', a.style.fontSize)"
+    },
+    {
+      "js": "(a.style.transform='rotate(0.5turn) translate(10px, 0)', a.style.transform)"
+    },
+    {
+      "js": "(a.style.fontWeight='bold', a.style.fontWeight)"
+    },
+    {
+      "js": "(a.style.opacity='0.333333333', a.style.opacity)"
+    },
+    {
+      "js": "(a.style.fontFamily='Arial,  \"My Font\" , serif', a.style.fontFamily)"
+    },
+    {
+      "js": "(a.style.transitionDuration='500ms', a.style.transitionDuration)"
+    },
+    {
+      "js": "(a.style.zIndex='+5', a.style.zIndex)"
+    },
+    {
+      "js": "(a.style.boxShadow='1px 1px red inset', a.style.boxShadow)"
+    },
+    {
+      "js": "(a.style.content='\"a\"  \"b\"', a.style.content)"
+    },
+    {
+      "js": "(a.style.backgroundImage='url( b.png )', a.style.backgroundImage)"
+    },
+    {
+      "js": "(a.style.setProperty('--x', '  1.50  '), a.style.getPropertyValue('--x'))"
+    }
+  ]
+}

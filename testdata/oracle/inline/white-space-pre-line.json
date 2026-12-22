@@ -1,0 +1,17 @@
+{
+  "title": "pre-line collapses spaces but keeps newlines",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#s1"
+    },
+    {
+      "layout": "#s2"
+    },
+    {
+      "layout": "#s3"
+    }
+  ]
+}

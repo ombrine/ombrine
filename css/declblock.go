@@ -103,7 +103,7 @@ func (b *DeclarationBlock) setDecl(name string, value []ComponentValue, importan
 		if hasTopLevelBad(value) {
 			return false
 		}
-		b.put(dbEntry{name: name, value: SerializeValue(value), toks: value, important: important}, parsing)
+		b.put(dbEntry{name: name, value: serializeCustomValue(value), toks: value, important: important}, parsing)
 		return true
 	}
 	d := lookupProp(name)
@@ -114,7 +114,7 @@ func (b *DeclarationBlock) setDecl(name string, value []ComponentValue, importan
 		return false
 	}
 	if !d.isShorthand() {
-		b.put(dbEntry{name: d.name, value: SerializeValue(value), toks: value, important: important}, parsing)
+		b.put(dbEntry{name: d.name, value: specifiedLonghandString(d, value, b.BaseURL), toks: value, important: important}, parsing)
 		return true
 	}
 	if g := parseGlobal(value); g != gNone {
@@ -135,7 +135,7 @@ func (b *DeclarationBlock) setDecl(name string, value []ComponentValue, importan
 	}
 	for _, id := range d.longhands {
 		t := trimWS(toks[id])
-		b.put(dbEntry{name: propTable[id].name, value: SerializeValue(t), toks: t, important: important}, parsing)
+		b.put(dbEntry{name: propTable[id].name, value: specifiedLonghandString(propTable[id], t, b.BaseURL), toks: t, important: important}, parsing)
 	}
 	return true
 }

@@ -1,0 +1,83 @@
+{
+  "title": "inline shorthands: specified-value serialization",
+  "probes": [
+    {
+      "js": "a.style.cssText"
+    },
+    {
+      "js": "a.style.margin"
+    },
+    {
+      "js": "a.style.getPropertyValue('padding')"
+    },
+    {
+      "js": "a.style.marginTop"
+    },
+    {
+      "js": "(b.style.border='2px solid red', b.style.cssText)"
+    },
+    {
+      "js": "b.style.borderTop"
+    },
+    {
+      "js": "b.style.borderWidth"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.flex='1', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.inset='0', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.gap='4px 2px', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.overflow='hidden', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.placeItems='center', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.borderRadius='4px 2px', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.animation='x 1s', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.transition='opacity', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.font='bold 12px/1.5 Arial', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.background='rgb(255, 0, 0) url(a.png)', b.style.background)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.listStyle='square', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.textDecoration='underline', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.outline='1px solid red', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.columns='2', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.gridArea='1/2', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.placeContent='center', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.borderRadius='1px/2px', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.flexFlow='column', b.style.cssText)"
+    },
+    {
+      "js": "(b.style.cssText='', b.style.margin='0', b.style.cssText)"
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "title": "<bdi> and unicode-bidi:isolate keep their content and neighbours in order",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#q1"
+    },
+    {
+      "layout": "#q2"
+    },
+    {
+      "layout": "#p2"
+    },
+    {
+      "layout": "#s1"
+    },
+    {
+      "layout": "#s2"
+    },
+    {
+      "layout": "#r2"
+    },
+    {
+      "layout": "#t1"
+    },
+    {
+      "layout": "#t2"
+    },
+    {
+      "layout": "#t3"
+    },
+    {
+      "layout": "#t4"
+    }
+  ]
+}

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"browser/imagecodec/internal/common"
+	"browser/internal/fuzzcheck"
 )
 
 // icoDIB32 returns an ICO payload: a 40-byte BITMAPINFOHEADER for a w×h
@@ -119,48 +120,50 @@ func FuzzICODir(f *testing.F) {
 	}
 	f.Add([]byte{1, 1, 0, 0, 1, 0, 32, 0, 0xff, 0xff, 0, 0, 0, 0, 0, 0}, []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), true)
 	f.Fuzz(func(t *testing.T, dir, payload []byte, cur bool) {
-		n := len(dir) / 16
-		if n == 0 || n > 64 || len(payload) > 64<<10 {
-			return
-		}
-		typ := byte(1)
-		if cur {
-			typ = 2
-		}
-		data := []byte{0, 0, typ, 0, byte(n), 0}
-		total := 6 + 16*n + len(payload)
-		for i := 0; i < n; i++ {
-			e := append([]byte(nil), dir[16*i:16*i+16]...)
-			// Fold most offsets into the file (keep some out of range).
-			if off := binary.LittleEndian.Uint32(e[12:]); off&0x80000000 == 0 {
-				binary.LittleEndian.PutUint32(e[12:], uint32(6+16*n)+off%uint32(len(payload)+1))
+		fuzzcheck.Run(t, func() {
+			n := len(dir) / 16
+			if n == 0 || n > 64 || len(payload) > 64<<10 {
+				return
 			}
-			data = append(data, e...)
-		}
-		data = append(data, payload...)
-		if len(data) != total {
-			t.Fatal("builder")
-		}
-		o := fuzzOpts()
-		cfg, cerr := DecodeICOConfig(data, o)
-		if cerr == nil && (cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > o.Limits.MaxWidth || cfg.Height > o.Limits.MaxHeight ||
-			int64(cfg.Width)*int64(cfg.Height) > o.Limits.MaxPixels) {
-			t.Fatalf("config %dx%d violates limits", cfg.Width, cfg.Height)
-		}
-		m, err := DecodeICO(data, o)
-		if err == nil && m == nil {
-			t.Fatal("nil image without error")
-		}
-		if m != nil {
-			checkImage(t, m, o.Limits)
-		}
-		a, aerr := DecodeICOAll(data, o)
-		if (a == nil) != (m == nil) {
-			t.Fatalf("DecodeICOAll %v (%v) vs DecodeICO %v (%v)", a != nil, aerr, m != nil, err)
-		}
-		if a != nil && (len(a.Frames) != 1 || a.Frames[0].Rect != image.Rect(0, 0, a.Width, a.Height) || a.Frames[0].Rect != m.Bounds()) {
-			t.Fatalf("animation frame inconsistent with image %v", m.Bounds())
-		}
+			typ := byte(1)
+			if cur {
+				typ = 2
+			}
+			data := []byte{0, 0, typ, 0, byte(n), 0}
+			total := 6 + 16*n + len(payload)
+			for i := 0; i < n; i++ {
+				e := append([]byte(nil), dir[16*i:16*i+16]...)
+				// Fold most offsets into the file (keep some out of range).
+				if off := binary.LittleEndian.Uint32(e[12:]); off&0x80000000 == 0 {
+					binary.LittleEndian.PutUint32(e[12:], uint32(6+16*n)+off%uint32(len(payload)+1))
+				}
+				data = append(data, e...)
+			}
+			data = append(data, payload...)
+			if len(data) != total {
+				t.Fatal("builder")
+			}
+			o := fuzzOpts()
+			cfg, cerr := DecodeICOConfig(data, o)
+			if cerr == nil && (cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > o.Limits.MaxWidth || cfg.Height > o.Limits.MaxHeight ||
+				int64(cfg.Width)*int64(cfg.Height) > o.Limits.MaxPixels) {
+				t.Fatalf("config %dx%d violates limits", cfg.Width, cfg.Height)
+			}
+			m, err := DecodeICO(data, o)
+			if err == nil && m == nil {
+				t.Fatal("nil image without error")
+			}
+			if m != nil {
+				checkImage(t, m, o.Limits)
+			}
+			a, aerr := DecodeICOAll(data, o)
+			if (a == nil) != (m == nil) {
+				t.Fatalf("DecodeICOAll %v (%v) vs DecodeICO %v (%v)", a != nil, aerr, m != nil, err)
+			}
+			if a != nil && (len(a.Frames) != 1 || a.Frames[0].Rect != image.Rect(0, 0, a.Width, a.Height) || a.Frames[0].Rect != m.Bounds()) {
+				t.Fatalf("animation frame inconsistent with image %v", m.Bounds())
+			}
+		}, dir, payload, cur)
 	})
 }
 

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"browser/dom"
+	"browser/internal/fuzzcheck"
 )
 
 var fuzzSeeds = []string{
@@ -55,30 +56,40 @@ func FuzzParse(f *testing.F) {
 		f.Add(s, false)
 		f.Add(s, true)
 	}
+	for _, s := range oracleSeeds(32 << 10) {
+		f.Add(s, len(s)%2 == 0)
+	}
 	f.Fuzz(func(t *testing.T, s string, scripting bool) {
-		recoverPanics = false
-		defer func() { recoverPanics = true }()
-		var writes int
-		opts := ParseOptions{ScriptingEnabled: scripting}
-		var p *Parser
-		opts.OnScript = func(*dom.Node) {
-			if writes < 3 {
-				writes++
-				p.DocumentWrite("<b>w</b>")
-			}
+		if len(s) > 1<<16 {
+			return
 		}
-		p = NewParser(opts)
-		// feed in two chunks to exercise suspension
-		mid := len(s) / 2
-		p.Write(s[:mid])
-		p.Write(s[mid:])
-		p.Close()
-		doc := p.Document()
-		checkTree(t, doc)
-		out := Serialize(&doc.Node)
-		// Re-parsing the serialization must not panic either.
-		ParseString(out, ParseOptions{})
+		fuzzcheck.Run(t, func() { fuzzParse(t, s, scripting) }, s, scripting)
 	})
+}
+
+func fuzzParse(t *testing.T, s string, scripting bool) {
+	recoverPanics = false
+	defer func() { recoverPanics = true }()
+	var writes int
+	opts := ParseOptions{ScriptingEnabled: scripting}
+	var p *Parser
+	opts.OnScript = func(*dom.Node) {
+		if writes < 3 {
+			writes++
+			p.DocumentWrite("<b>w</b>")
+		}
+	}
+	p = NewParser(opts)
+	// feed in two chunks to exercise suspension
+	mid := len(s) / 2
+	p.Write(s[:mid])
+	p.Write(s[mid:])
+	p.Close()
+	doc := p.Document()
+	checkTree(t, doc)
+	out := Serialize(&doc.Node)
+	// Re-parsing the serialization must not panic either.
+	ParseString(out, ParseOptions{})
 }
 
 func FuzzParseFragment(f *testing.F) {
@@ -90,22 +101,29 @@ func FuzzParseFragment(f *testing.F) {
 		f.Add(s, "select")
 	}
 	f.Fuzz(func(t *testing.T, s, ctx string) {
-		recoverPanics = false
-		defer func() { recoverPanics = true }()
-		doc := dom.NewDocument()
-		ns := dom.NamespaceHTML
-		if strings.HasPrefix(ctx, "svg ") {
-			ns, ctx = dom.NamespaceSVG, ctx[4:]
+		if len(s) > 1<<16 {
+			return
 		}
-		if !dom.IsValidElementLocalName(ctx) {
-			ctx = "div"
-		}
-		el := doc.NewElement(ns, ctx)
-		nodes := ParseFragmentString(s, el, ParseOptions{})
-		for _, n := range nodes {
-			_ = Serialize(n)
-		}
+		fuzzcheck.Run(t, func() { fuzzFragment(s, ctx) }, s, ctx)
 	})
+}
+
+func fuzzFragment(s, ctx string) {
+	recoverPanics = false
+	defer func() { recoverPanics = true }()
+	doc := dom.NewDocument()
+	ns := dom.NamespaceHTML
+	if strings.HasPrefix(ctx, "svg ") {
+		ns, ctx = dom.NamespaceSVG, ctx[4:]
+	}
+	if !dom.IsValidElementLocalName(ctx) {
+		ctx = "div"
+	}
+	el := doc.NewElement(ns, ctx)
+	nodes := ParseFragmentString(s, el, ParseOptions{})
+	for _, n := range nodes {
+		_ = Serialize(n)
+	}
 }
 
 // TestChunkedEqualsWhole checks that feeding input byte-by-byte produces

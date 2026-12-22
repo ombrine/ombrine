@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"math"
 	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -20,12 +21,13 @@ import (
 	"browser/internal/geom"
 	"browser/netload"
 	"browser/platform"
+	"browser/profile"
 )
 
 // Config configures the GUI browser.
 type Config struct {
 	Width, Height int     // initial window size (px)
-	DPR           float64 // initial page zoom
+	DPR           float64 // initial page zoom; <= 0: the display scale factor (platform.Scaler), else 1
 	Scripting     bool
 	SearchURL     string // "internal" (default, about:search), "ddg", or a search URL prefix
 	// Resolver checks ambiguous address-bar input (default net.DefaultResolver).
@@ -33,6 +35,11 @@ type Config struct {
 	Home       string // initial URL ("" = about:blank)
 	Quiet      bool   // do not print console messages
 	ForcedDark bool   // forced dark reading mode (toggled with Ctrl+Shift+D)
+
+	// Profile is the user profile (cookies, HSTS, cache, localStorage,
+	// history, bookmarks). nil uses a private in-memory profile. The
+	// caller opens and closes it (Run does not close it).
+	Profile *profile.Profile
 
 	// Window, if set, is used instead of opening a platform window
 	// (tests). Run closes it on exit.
@@ -45,6 +52,7 @@ const (
 	toolH   = 40.0
 	chromeH = tabH + toolH
 	btnW    = 32.0
+	starW   = 30.0 // bookmark star right of the address bar
 	tabMaxW = 220.0
 	tabMinW = 60.0
 	statusH = 22.0
@@ -66,16 +74,28 @@ type tab struct {
 	typed     string // address-bar text being edited for this tab
 	editing   bool
 	loadStart time.Time
+	icon      image.Image // favicon (nil: none)
 }
 
 // Browser is the running GUI.
 type Browser struct {
-	cfg    Config
-	win    platform.Window
-	clip   platform.Clipboard
-	loader *netload.Loader
-	fonts  *text.FontDB
-	face   text.Face
+	cfg   Config
+	win   platform.Window
+	clip  platform.Clipboard
+	prof  *profile.Profile
+	scale float64 // UI scale: device px per chrome px (platform.Scaler)
+	ch    int     // chrome height in device px (0 while fullscreen)
+
+	fullscreen bool // the window is fullscreen (chrome hidden)
+	primary    platform.PrimarySelection
+	textInput  platform.TextInput
+	preedit    string // IME preedit shown in the address bar
+	caretRect  image.Rectangle
+	caretOK    bool
+	lastPrim   string // last text written to PRIMARY
+	loader     *netload.Loader
+	fonts      *text.FontDB
+	face       text.Face
 
 	tabs   []*tab
 	active int
@@ -113,9 +133,6 @@ func Run(cfg Config) error {
 	if cfg.Height <= 0 {
 		cfg.Height = 800
 	}
-	if cfg.DPR <= 0 {
-		cfg.DPR = 1
-	}
 	win := cfg.Window
 	if win == nil {
 		var err error
@@ -124,16 +141,38 @@ func Run(cfg Config) error {
 			return err
 		}
 	}
+	prof := cfg.Profile
+	if prof == nil {
+		prof = profile.OpenInMemory()
+	}
 	b := &Browser{
 		cfg:    cfg,
 		win:    win,
-		loader: netload.NewLoader(),
+		prof:   prof,
+		scale:  1,
+		loader: prof.NewLoader(),
 		fonts:  text.NewFontDB(),
 		ui:     make(chan func(), 4096),
 		wake:   make(chan struct{}, 1),
 	}
+	if s, ok := win.(platform.Scaler); ok {
+		if f := s.ScaleFactor(); f > 0 && f <= 8 {
+			b.scale = f
+		}
+	}
+	if b.cfg.DPR <= 0 {
+		b.cfg.DPR = b.scale // default page zoom: the display scale (100%)
+	}
+	b.updateChromeHeight()
 	if c, ok := win.(platform.Clipboard); ok {
 		b.clip = c
+	}
+	if ps, ok := win.(platform.PrimarySelection); ok {
+		b.primary = ps
+	}
+	if ti, ok := win.(platform.TextInput); ok {
+		b.textInput = ti
+		ti.SetPreeditInline(true) // the ui and engine draw the preedit
 	}
 	b.face = b.fonts.Match([]string{"sans-serif"}, 400, text.StyleNormal, 100)
 	b.w, b.h = win.Size()
@@ -147,6 +186,21 @@ func Run(cfg Config) error {
 	}
 	return win.Close()
 }
+
+// updateChromeHeight recomputes the chrome height in device px.
+func (b *Browser) updateChromeHeight() {
+	if b.fullscreen {
+		b.ch = 0
+		return
+	}
+	b.ch = int(math.Round(chromeH * b.scale))
+}
+
+func (b *Browser) chromeShown() bool { return b.ch > 0 }
+
+// uiW and uiH are the window size in chrome px.
+func (b *Browser) uiW() float64 { return float64(b.w) / b.scale }
+func (b *Browser) uiH() float64 { return float64(b.h) / b.scale }
 
 // post runs fn on the UI goroutine (goroutine-safe).
 func (b *Browser) post(fn func()) {
@@ -165,14 +219,19 @@ func (b *Browser) cur() *tab {
 }
 
 func (b *Browser) pageSize() (int, int) {
-	h := b.h - int(chromeH)
+	h := b.h - b.ch
 	if h < 1 {
 		h = 1
 	}
 	return max(b.w, 1), h
 }
 
-func (b *Browser) newTab(u string) *tab {
+func (b *Browser) newTab(u string) *tab { return b.newTabWith(u, engine.Sandbox{}) }
+
+// newTabWith opens a tab whose top-level browsing context has the
+// sandboxing flags sb (a popup of a sandboxed frame keeps its sandbox:
+// engine.Config.OnOpenSandboxedTab).
+func (b *Browser) newTabWith(u string, sb engine.Sandbox) *tab {
 	if len(b.tabs) >= maxTabs {
 		return nil
 	}
@@ -180,8 +239,8 @@ func (b *Browser) newTab(u string) *tab {
 	pw, ph := b.pageSize()
 	t.page = engine.NewPage(engine.Config{
 		Width: pw, Height: ph, DPR: t.zoom,
-		Loader: b.loader, Fonts: b.fonts, ScriptingEnabled: b.cfg.Scripting, Clipboard: b.clip,
-		ForcedDark: b.cfg.ForcedDark,
+		Loader: b.loader, Profile: b.prof, Fonts: b.fonts, ScriptingEnabled: b.cfg.Scripting, Clipboard: b.clip,
+		Primary: b.primary, ForcedDark: b.cfg.ForcedDark, Sandbox: sb,
 		OnFrame: func(img *image.RGBA, dirty image.Rectangle) {
 			t.mu.Lock()
 			if t.img == nil || t.img.Rect != img.Rect {
@@ -202,7 +261,25 @@ func (b *Browser) newTab(u string) *tab {
 				}
 			})
 		},
-		OnTitle: func(s string) { b.post(func() { t.title = s; b.dirtyCh = true }) },
+		OnTitle:      func(s string) { b.post(func() { t.title = s; b.dirtyCh = true }) },
+		OnFullscreen: func(on bool) { b.post(func() { b.pageFullscreen(t, on) }) },
+		OnCaretRect: func(r image.Rectangle, ok bool) {
+			b.post(func() {
+				if b.cur() == t {
+					b.caretRect, b.caretOK = r, ok
+					b.updateTextInputRect()
+				}
+			})
+		},
+		OnFavicon: func(img image.Image) {
+			b.post(func() {
+				t.icon = img
+				b.dirtyCh = true
+				if b.cur() == t {
+					b.updateWindowIcon()
+				}
+			})
+		},
 		OnURL: func(s string) {
 			b.post(func() {
 				t.url = s
@@ -224,7 +301,10 @@ func (b *Browser) newTab(u string) *tab {
 		OnHistory: func(bk, fw bool) { b.post(func() { t.back, t.fwd = bk, fw; b.dirtyCh = true }) },
 		OnStatus:  func(s string) { b.post(func() { t.status = s; b.dirtyPg = true }) },
 		OnCursor:  func(c platform.Cursor) { b.post(func() { t.cursor = c; b.updateCursor() }) },
-		OnOpenTab: func(u string) { b.post(func() { b.newTab(u) }) },
+		// the engine calls these only for page-initiated new tabs that
+		// passed its policy, sandbox popup and user activation checks
+		OnOpenTab:          func(u string) { b.post(func() { b.newTab(u) }) },
+		OnOpenSandboxedTab: func(u string, sb engine.Sandbox) { b.post(func() { b.newTabWith(u, sb) }) },
 		OnConsole: func(level, msg string) {
 			if !b.cfg.Quiet {
 				fmt.Fprintf(os.Stderr, "console.%s: %s\n", level, msg)
@@ -280,6 +360,8 @@ func (b *Browser) switchTab(i int) {
 	t.page.SendInput(platform.ResizeEvent{W: pw, H: ph})
 	b.dirtyCh, b.dirtyPg = true, true
 	b.updateCursor()
+	b.caretOK = false
+	b.updateWindowIcon()
 }
 
 func displayURL(s string) string {
@@ -346,6 +428,7 @@ func (b *Browser) focusAddress() {
 	b.anchor, b.caret = 0, len(b.addr)
 	b.blinkStart = time.Now()
 	b.dirtyCh = true
+	b.updateTextInputRect()
 }
 
 func (b *Browser) updateCursor() {
@@ -354,7 +437,7 @@ func (b *Browser) updateCursor() {
 		if t := b.cur(); t != nil {
 			c = t.cursor
 		}
-	} else if b.mouseY >= int(tabH) && b.inAddressBar(b.mouseX, b.mouseY) {
+	} else if b.chromeShown() && float64(b.mouseY)/b.scale >= tabH && b.inAddressBar(b.mouseX, b.mouseY) {
 		c = platform.CursorText
 	}
 	if c != b.cursor {
@@ -413,12 +496,11 @@ func (b *Browser) handle(ev platform.Event) {
 	case platform.ResizeEvent:
 		if e.W > 0 && e.H > 0 {
 			b.w, b.h = e.W, e.H
-			pw, ph := b.pageSize()
-			if t := b.cur(); t != nil {
-				t.page.SendInput(platform.ResizeEvent{W: pw, H: ph})
-			}
-			b.dirtyCh, b.dirtyPg = true, true
+			b.syncFullscreen()
+			b.resizePage()
 		}
+	case platform.ScaleEvent:
+		b.rescale(e.Scale)
 	case platform.ExposeEvent:
 		b.dirtyCh, b.dirtyPg = true, true
 	case platform.FocusEvent:
@@ -428,7 +510,7 @@ func (b *Browser) handle(ev platform.Event) {
 	case platform.MouseEvent:
 		b.handleMouse(e)
 	case platform.WheelEvent:
-		if e.Mods.Ctrl() {
+		if e.Mods.Ctrl() || accelMods(e.Mods) {
 			if e.DY < 0 {
 				b.zoom(1)
 			} else if e.DY > 0 {
@@ -436,15 +518,52 @@ func (b *Browser) handle(ev platform.Event) {
 			}
 			return
 		}
-		if float64(e.Y) >= chromeH {
+		if e.Y >= b.ch {
 			if t := b.cur(); t != nil {
-				e.Y -= int(chromeH)
+				e.Y -= b.ch
 				t.page.SendInput(e)
 			}
 		}
 	case platform.KeyEvent:
 		b.handleKey(e)
+	case platform.CompositionEvent:
+		b.handleComposition(e)
 	}
+}
+
+// resizePage tells the current tab its page size and repaints everything.
+func (b *Browser) resizePage() {
+	pw, ph := b.pageSize()
+	if t := b.cur(); t != nil {
+		t.page.SendInput(platform.ResizeEvent{W: pw, H: ph})
+	}
+	b.dirtyCh, b.dirtyPg = true, true
+}
+
+// rescale applies a new display scale factor (platform.ScaleEvent): the
+// chrome is redrawn at the new scale and every tab's zoom is rescaled by
+// new/old, so a user zoom level is kept.
+func (b *Browser) rescale(scale float64) {
+	if scale <= 0 || scale > 8 || math.Abs(scale-b.scale) < 1e-6 {
+		return
+	}
+	f := scale / b.scale
+	b.scale = scale
+	b.cfg.DPR *= f
+	for _, t := range b.tabs {
+		t.zoom *= f
+		t.page.SetZoom(t.zoom)
+	}
+	b.updateChromeHeight()
+	b.resizePage()
+}
+
+// accelMods reports the platform accelerator modifier (Cmd on macOS).
+func accelMods(m platform.Mods) bool {
+	if runtime.GOOS == "darwin" {
+		return m.Meta()
+	}
+	return m.Ctrl()
 }
 
 // toggleDark switches the forced dark reading mode of every tab (and of
@@ -461,10 +580,14 @@ func (b *Browser) zoom(dir int) {
 	if t == nil {
 		return
 	}
+	// steps are relative to the default zoom (the display scale), so
+	// "100%" is always the default
 	steps := []float64{0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3}
+	base := b.cfg.DPR
+	rel := t.zoom / base
 	i := 0
 	for j, s := range steps {
-		if math.Abs(s-t.zoom) < math.Abs(steps[i]-t.zoom) {
+		if math.Abs(s-rel) < math.Abs(steps[i]-rel) {
 			i = j
 		}
 	}
@@ -476,7 +599,7 @@ func (b *Browser) zoom(dir int) {
 	case dir == 0:
 		i = 5
 	}
-	t.zoom = steps[i]
+	t.zoom = steps[i] * base
 	t.page.SetZoom(t.zoom)
 	b.dirtyCh = true
 }
@@ -486,7 +609,7 @@ func (b *Browser) zoom(dir int) {
 
 func (b *Browser) tabRects() ([]geom.Rect, geom.Rect) {
 	n := len(b.tabs)
-	avail := float64(b.w) - 8 - 36
+	avail := b.uiW() - 8 - 36
 	w := tabMaxW
 	if n > 0 && avail/float64(n) < w {
 		w = math.Max(tabMinW, avail/float64(n))
@@ -515,11 +638,18 @@ func (b *Browser) buttonRect(name string) geom.Rect {
 
 func (b *Browser) addressRect() geom.Rect {
 	x := 6 + 3*btnW + 8
-	return geom.RectXYWH(x, tabH+6, float64(b.w)-x-12, toolH-12)
+	return geom.RectXYWH(x, tabH+6, b.uiW()-x-12-starW, toolH-12)
+}
+
+// inAddressBar reports whether the window point (device px) is over the
+// address bar.
+func (b *Browser) starRect() geom.Rect {
+	ar := b.addressRect()
+	return geom.RectXYWH(ar.Max.X+2, ar.Min.Y, starW-4, ar.H())
 }
 
 func (b *Browser) inAddressBar(x, y int) bool {
-	return b.addressRect().Contains(geom.Pt(float64(x), float64(y)))
+	return b.chromeShown() && b.addressRect().Contains(geom.Pt(float64(x)/b.scale, float64(y)/b.scale))
 }
 
 func (b *Browser) buttonAt(x, y float64) string {
@@ -528,6 +658,9 @@ func (b *Browser) buttonAt(x, y float64) string {
 		if b.buttonRect(n).Contains(pt) {
 			return n
 		}
+	}
+	if b.starRect().Contains(pt) {
+		return "star"
 	}
 	tabs, plus := b.tabRects()
 	if plus.Contains(pt) {
@@ -551,15 +684,15 @@ func (b *Browser) closeRect(r geom.Rect) geom.Rect {
 func (b *Browser) handleMouse(e platform.MouseEvent) {
 	b.mouseX, b.mouseY = e.X, e.Y
 	t := b.cur()
-	inPage := float64(e.Y) >= chromeH && e.Kind != platform.MouseLeave
+	inPage := e.Y >= b.ch && e.Kind != platform.MouseLeave
 	if b.pressBtn == "page" && e.Kind != platform.MouseDown {
 		inPage = true // keep sending to the page while a button is held
 	}
 	if inPage != b.inPage && t != nil {
 		if inPage {
-			t.page.SendInput(platform.MouseEvent{X: e.X, Y: e.Y - int(chromeH), Kind: platform.MouseEnter, Mods: e.Mods})
+			t.page.SendInput(platform.MouseEvent{X: e.X, Y: e.Y - b.ch, Kind: platform.MouseEnter, Mods: e.Mods})
 		} else {
-			t.page.SendInput(platform.MouseEvent{X: e.X, Y: e.Y - int(chromeH), Kind: platform.MouseLeave, Mods: e.Mods})
+			t.page.SendInput(platform.MouseEvent{X: e.X, Y: e.Y - b.ch, Kind: platform.MouseLeave, Mods: e.Mods})
 		}
 	}
 	b.inPage = inPage
@@ -576,12 +709,12 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 		if e.Kind == platform.MouseUp && e.Buttons == 0 {
 			b.pressBtn = ""
 		}
-		e.Y -= int(chromeH)
+		e.Y -= b.ch
 		t.page.SendInput(e)
 		b.updateCursor()
 		return
 	}
-	x, y := float64(e.X), float64(e.Y)
+	x, y := float64(e.X)/b.scale, float64(e.Y)/b.scale // chrome px
 	btn := b.buttonAt(x, y)
 	if btn != b.hoverBtn {
 		b.hoverBtn = btn
@@ -603,6 +736,10 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 			}
 			b.pressBtn = "addr"
 			b.dirtyCh = true
+			return
+		}
+		if e.Button == platform.ButtonMiddle && b.inAddressBar(e.X, e.Y) {
+			b.pastePrimaryIntoAddress(x)
 			return
 		}
 		if e.Button == platform.ButtonMiddle && strings.HasPrefix(btn, "tab") {
@@ -627,6 +764,10 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 	case platform.MouseUp:
 		pressed := b.pressBtn
 		b.pressBtn = ""
+		if pressed == "addr" {
+			b.addrSelectionChanged()
+			return
+		}
 		if pressed != btn || e.Button != platform.ButtonLeft {
 			return
 		}
@@ -641,6 +782,8 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 			} else {
 				t.page.Reload()
 			}
+		case btn == "star":
+			b.toggleBookmark()
 		case btn == "newtab":
 			b.newTab("")
 			b.focusAddress()
@@ -655,6 +798,8 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 
 func (b *Browser) blurAddress() {
 	b.addrFocus = false
+	b.preedit = ""
+	defer b.updateTextInputRect()
 	if t := b.cur(); t != nil {
 		t.editing = false
 		b.addr = []rune(displayURL(t.url))
@@ -702,9 +847,27 @@ func (b *Browser) handleKey(e platform.KeyEvent) {
 // shortcut handles browser-level shortcuts; true if consumed.
 func (b *Browser) shortcut(e platform.KeyEvent) bool {
 	t := b.cur()
-	ctrl, alt, shift := e.Mods.Ctrl(), e.Mods.Alt(), e.Mods.Shift()
+	ctrl, alt, shift := accelMods(e.Mods), e.Mods.Alt(), e.Mods.Shift()
+	tabCtrl := e.Mods.Ctrl() // Ctrl+Tab stays Ctrl on macOS
 	key := strings.ToLower(e.Key)
 	switch {
+	case e.Key == "F11", runtime.GOOS == "darwin" && e.Mods.Ctrl() && e.Mods.Meta() && key == "f":
+		b.toggleFullscreen()
+	case e.Key == "Escape" && b.fullscreen && !b.addrFocus:
+		b.setFullscreen(false)
+		// the page leaves element fullscreen too (also when the window
+		// cannot change state)
+		for _, x := range b.tabs {
+			x.page.SetFullscreenState(false)
+		}
+	case ctrl && !shift && key == "d":
+		b.toggleBookmark()
+	case ctrl && !shift && key == "h":
+		b.openInternal("about:history")
+	case ctrl && shift && key == "o":
+		b.openInternal("about:bookmarks")
+	case ctrl && shift && (e.Key == "Delete" || e.Key == "Backspace"):
+		b.openInternal("about:settings")
 	case ctrl && key == "l", alt && key == "d", e.Key == "F6":
 		b.focusAddress()
 	case ctrl && key == "q":
@@ -714,7 +877,7 @@ func (b *Browser) shortcut(e platform.KeyEvent) bool {
 		b.focusAddress()
 	case ctrl && key == "w":
 		b.closeTab(b.active)
-	case ctrl && e.Key == "Tab":
+	case tabCtrl && e.Key == "Tab":
 		if len(b.tabs) > 1 {
 			d := 1
 			if shift {
@@ -722,7 +885,7 @@ func (b *Browser) shortcut(e platform.KeyEvent) bool {
 			}
 			b.switchTab((b.active + d) % len(b.tabs))
 		}
-	case ctrl && (e.Key == "PageDown" || e.Key == "PageUp"):
+	case tabCtrl && (e.Key == "PageDown" || e.Key == "PageUp"):
 		if len(b.tabs) > 1 {
 			d := 1
 			if e.Key == "PageUp" {
@@ -784,8 +947,12 @@ func (b *Browser) addrKey(e platform.KeyEvent) {
 	b.blinkStart = time.Now()
 	b.dirtyCh = true
 	b.navSeq++ // editing drops a pending ambiguous-input lookup
-	ctrl := e.Mods.Ctrl()
+	ctrl := accelMods(e.Mods)
+	defer b.updateTextInputRect()
+	defer b.addrSelectionChanged()
 	switch {
+	case e.Key == "Process" || e.Key == "Dead" || e.Key == "Compose":
+		// consumed by the input method / a compose sequence
 	case e.Key == "Enter":
 		t := b.cur()
 		if t == nil {
@@ -857,9 +1024,10 @@ func (b *Browser) addrKey(e platform.KeyEvent) {
 // Painting
 
 func (b *Browser) painter(img *image.RGBA) *painter {
-	p := &painter{face: b.face, size: 13, scale: 1}
+	p := &painter{face: b.face, size: 13, scale: b.scale}
 	if img != nil {
 		p.c = gfx.NewCanvas(img)
+		p.c.SetTransform(geom.Scale(b.scale, b.scale)) // chrome px → device px
 	}
 	return p
 }
@@ -884,15 +1052,15 @@ func (b *Browser) render() {
 	var dirty image.Rectangle
 	if b.dirtyPg {
 		b.paintPage()
-		dirty = dirty.Union(image.Rect(0, int(chromeH), w, h))
+		dirty = dirty.Union(image.Rect(0, b.ch, w, h))
 	} else if !b.pgRect.Empty() {
 		// only the region of the page frame that changed
 		dirty = dirty.Union(b.paintPageRect(b.pgRect))
 	}
 	b.pgRect = image.Rectangle{}
-	if b.dirtyCh {
+	if b.dirtyCh && b.chromeShown() {
 		b.paintChrome()
-		dirty = dirty.Union(image.Rect(0, 0, w, int(chromeH)+3))
+		dirty = dirty.Union(image.Rect(0, 0, w, b.ch+int(3*b.scale)+1))
 	}
 	b.dirtyCh, b.dirtyPg = false, false
 	if !dirty.Empty() {
@@ -912,7 +1080,7 @@ func (b *Browser) render() {
 
 func (b *Browser) paintPage() {
 	t := b.cur()
-	area := image.Rect(0, int(chromeH), b.w, b.h)
+	area := image.Rect(0, b.ch, b.w, b.h)
 	if t == nil {
 		fill(b.buf, area, color.RGBA{255, 255, 255, 255})
 		return
@@ -920,13 +1088,13 @@ func (b *Browser) paintPage() {
 	t.mu.Lock()
 	img := t.img
 	if img != nil {
-		blit(b.buf, img, 0, int(chromeH))
+		blit(b.buf, img, 0, b.ch)
 		// clear what the frame does not cover
 		if img.Rect.Dx() < b.w {
-			fill(b.buf, image.Rect(img.Rect.Dx(), int(chromeH), b.w, b.h), color.RGBA{255, 255, 255, 255})
+			fill(b.buf, image.Rect(img.Rect.Dx(), b.ch, b.w, b.h), color.RGBA{255, 255, 255, 255})
 		}
-		if int(chromeH)+img.Rect.Dy() < b.h {
-			fill(b.buf, image.Rect(0, int(chromeH)+img.Rect.Dy(), b.w, b.h), color.RGBA{255, 255, 255, 255})
+		if b.ch+img.Rect.Dy() < b.h {
+			fill(b.buf, image.Rect(0, b.ch+img.Rect.Dy(), b.w, b.h), color.RGBA{255, 255, 255, 255})
 		}
 	} else {
 		fill(b.buf, area, color.RGBA{255, 255, 255, 255})
@@ -935,8 +1103,8 @@ func (b *Browser) paintPage() {
 	if t.status != "" {
 		p := b.painter(b.buf)
 		s := t.status
-		tw := math.Min(p.measure(s)+16, float64(b.w)*0.6)
-		r := geom.RectXYWH(0, float64(b.h)-statusH, tw, statusH)
+		tw := math.Min(p.measure(s)+16, b.uiW()*0.6)
+		r := geom.RectXYWH(0, b.uiH()-statusH, tw, statusH)
 		p.rect(r, colToolbar)
 		p.c.StrokeRect(r.Inset(0.5, 0.5, -1, -1), gfx.StrokeStyle{Width: 1}, colBorder)
 		p.text(s, 8, p.baseline(r.Min.Y, r.H()), tw-14, colTextDim)
@@ -950,23 +1118,23 @@ func (b *Browser) paintPageRect(r image.Rectangle) image.Rectangle {
 	t := b.cur()
 	if t == nil {
 		b.paintPage()
-		return image.Rect(0, int(chromeH), b.w, b.h)
+		return image.Rect(0, b.ch, b.w, b.h)
 	}
-	area := image.Rect(0, int(chromeH), b.w, b.h)
-	dst := r.Add(image.Pt(0, int(chromeH))).Intersect(area)
+	area := image.Rect(0, b.ch, b.w, b.h)
+	dst := r.Add(image.Pt(0, b.ch)).Intersect(area)
 	t.mu.Lock()
 	img := t.img
 	if img != nil {
-		src := dst.Sub(image.Pt(0, int(chromeH))).Intersect(img.Rect)
+		src := dst.Sub(image.Pt(0, b.ch)).Intersect(img.Rect)
 		for y := src.Min.Y; y < src.Max.Y; y++ {
 			so := img.PixOffset(src.Min.X, y)
-			do := b.buf.PixOffset(src.Min.X, y+int(chromeH))
+			do := b.buf.PixOffset(src.Min.X, y+b.ch)
 			copy(b.buf.Pix[do:do+4*src.Dx()], img.Pix[so:so+4*src.Dx()])
 		}
 	}
 	t.mu.Unlock()
 	if t.status != "" {
-		sr := image.Rect(0, b.h-int(statusH)-1, b.w, b.h)
+		sr := image.Rect(0, b.h-int(math.Ceil(statusH*b.scale))-1, b.w, b.h)
 		if dst.Overlaps(sr) {
 			b.paintPage()
 			return area
@@ -977,7 +1145,7 @@ func (b *Browser) paintPageRect(r image.Rectangle) image.Rectangle {
 
 func (b *Browser) paintChrome() {
 	p := b.painter(b.buf)
-	w := float64(b.w)
+	w := b.uiW()
 	t := b.cur()
 	p.rect(geom.RectXYWH(0, 0, w, tabH), colChrome)
 	// tabs
@@ -1005,6 +1173,11 @@ func (b *Browser) paintChrome() {
 		if tb.loading {
 			b.spinner(p, r.Min.X+14, r.Min.Y+r.H()/2, tb.loadStart)
 			tx += 16
+		} else if tb.icon != nil {
+			ib := tb.icon.Bounds()
+			p.c.DrawImage(tb.icon, geom.RectXYWH(float64(ib.Min.X), float64(ib.Min.Y), float64(ib.Dx()), float64(ib.Dy())),
+				geom.RectXYWH(r.Min.X+8, r.Min.Y+(r.H()-16)/2, 16, 16), true)
+			tx += 20
 		}
 		p.text(title, tx, p.baseline(r.Min.Y, r.H()), r.Max.X-24-tx, colText)
 		cr := b.closeRect(r)
@@ -1062,12 +1235,8 @@ func (b *Browser) paintChrome() {
 		p.text("Search or enter address", tx, base, 0, colTextDim)
 	}
 	// keep the caret visible
-	off := 0.0
+	off := b.addrScroll()
 	if b.addrFocus {
-		cx := p.measure(string(b.addr[:b.caret]))
-		if cx > ar.W()-40 {
-			off = cx - (ar.W() - 40)
-		}
 		s0, s1 := min(b.anchor, b.caret), max(b.anchor, b.caret)
 		if s0 != s1 {
 			x0 := tx - off + p.measure(string(b.addr[:s0]))
@@ -1075,12 +1244,30 @@ func (b *Browser) paintChrome() {
 			p.rect(geom.Rect{Min: geom.Pt(x0, ar.Min.Y+6), Max: geom.Pt(x1, ar.Max.Y-6)}, colSel)
 		}
 	}
-	p.text(str, tx-off, base, 0, colText)
+	caretX := tx - off + p.measure(string(b.addr[:min(b.caret, len(b.addr))]))
+	if b.addrFocus && b.preedit != "" {
+		// IME preedit: drawn (underlined) at the caret, not yet inserted
+		before, after := string(b.addr[:b.caret]), string(b.addr[b.caret:])
+		p.text(before+b.preedit+after, tx-off, base, 0, colText)
+		pw := p.measure(b.preedit)
+		p.rect(geom.RectXYWH(caretX, base+2, pw, 1.2), colText)
+		caretX += pw
+	} else {
+		p.text(str, tx-off, base, 0, colText)
+	}
 	if b.addrFocus && (time.Since(b.blinkStart)/(530*time.Millisecond))%2 == 0 {
-		cx := tx - off + p.measure(string(b.addr[:b.caret]))
-		p.rect(geom.RectXYWH(cx, ar.Min.Y+7, 1.2, ar.H()-14), colText)
+		p.rect(geom.RectXYWH(caretX, ar.Min.Y+7, 1.2, ar.H()-14), colText)
 	}
 	p.c.Restore()
+	// bookmark star
+	if t != nil && bookmarkable(t.url) {
+		sr := b.starRect()
+		col := colIconOff
+		if b.isBookmarked(t) {
+			col = colFocus
+		}
+		p.star(sr.Min.X+sr.W()/2, sr.Min.Y+sr.H()/2, 8, b.isBookmarked(t), col)
+	}
 	// zoom indicator
 	if t != nil && math.Abs(t.zoom-b.cfg.DPR) > 0.01 {
 		z := fmt.Sprintf("%d%%", int(math.Round(t.zoom/b.cfg.DPR*100)))

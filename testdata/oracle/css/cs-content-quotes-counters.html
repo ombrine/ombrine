@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>cs-content-quotes-counters</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}#a::before{content:'a"b' counter(c) ' x'}#b::before{content:"\201C" open-quote}#c{quotes:'<' '>' '[' ']';counter-reset:c 2 d;counter-increment:c -1}#d{quotes:none;counter-reset:none;counter-increment:none}#e{quotes:auto;counter-set:x 5}#f::after{content:none}#g::after{content:normal}
+</style></head>
+<body>
+<div id=a>a</div><div id=b>b</div><div id=c></div><div id=d></div><div id=e></div><div id=f></div><div id=g></div>
+</body></html>

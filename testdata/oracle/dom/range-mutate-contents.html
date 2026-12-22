@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Range extractContents, cloneContents, deleteContents with partial selection</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<div id=a><p id=p1>alpha <b id=b>beta</b> gamma</p><p id=p2>delta<i id=i>eps</i>tail</p></div>
+<div id=c><p>one <u>two</u> three</p></div>
+<div id=d>0123456789</div>
+<div id=e><span>x</span><span>y</span><!--cm--></div>
+<script>
+var a=document.getElementById("a"),c=document.getElementById("c"),d=document.getElementById("d"),e=document.getElementById("e");
+T("clonePartial",function(){var r=document.createRange();r.setStart(document.getElementById("b").firstChild,2);r.setEnd(document.getElementById("i").firstChild,1);var f=r.cloneContents();return [H(f),a.innerHTML,S(r)]});
+T("cloneText",function(){var r=document.createRange();r.setStart(d.firstChild,2);r.setEnd(d.firstChild,5);var f=r.cloneContents();return [f.childNodes.length,f.firstChild.data,d.textContent]});
+T("cloneCollapsed",function(){var r=document.createRange();r.setStart(d.firstChild,2);return r.cloneContents().childNodes.length});
+T("cloneComment",function(){var r=document.createRange();r.setStart(e.lastChild,1);r.setEnd(e.lastChild,2);var f=r.cloneContents();return [f.firstChild.nodeType,f.firstChild.data]});
+T("extractPartial",function(){var r=document.createRange();r.setStart(document.getElementById("p1").firstChild,3);r.setEnd(document.getElementById("i").firstChild,2);var f=r.extractContents();return [H(f),a.innerHTML,S(r)]});
+T("extractText",function(){var r=document.createRange();r.setStart(d.firstChild,7);r.setEnd(d.firstChild,9);var f=r.extractContents();return [f.firstChild.data,d.innerHTML,S(r)]});
+T("deletePartial",function(){var r=document.createRange();r.setStart(c.querySelector("p").firstChild,2);r.setEnd(c.querySelector("u").firstChild,1);r.deleteContents();return [c.innerHTML,S(r)]});
+T("deleteWholeChildren",function(){var r=document.createRange();r.setStart(e,0);r.setEnd(e,2);r.deleteContents();return [e.innerHTML,S(r)]});
+T("deleteCollapsed",function(){var r=document.createRange();r.setStart(d.firstChild,1);r.deleteContents();return d.innerHTML});
+T("extractDoctypeFails",function(){var r=document.createRange();r.setStart(document,0);r.setEnd(document,1);try{r.extractContents();return "no"}catch(x){return x.name}});
+T("cloneDoctypeFails",function(){var r=document.createRange();r.setStart(document,0);r.setEnd(document,2);try{r.cloneContents();return "no"}catch(x){return x.name}});
+T("extractSiblingsLive",function(){var w=document.createElement("div");w.innerHTML="<a>1</a><a>2</a><a>3</a>";var r=document.createRange();r.setStart(w.firstChild.firstChild,0);r.setEnd(w.lastChild.firstChild,1);var f=r.extractContents();return [H(f),w.innerHTML,S(r)]});
+T("extractIdentity",function(){var w=document.createElement("div");w.innerHTML="<a>1</a><b>2</b><a>3</a>";var mid=w.childNodes[1];var r=document.createRange();r.setStart(w.firstChild.firstChild,0);r.setEnd(w.lastChild.firstChild,1);var f=r.extractContents();return [f.childNodes[1]===mid,f.childNodes[0]===w.firstChild,w.childNodes.length]});
+</script>
+</body></html>

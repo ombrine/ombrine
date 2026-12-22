@@ -5,6 +5,8 @@ import (
 	"image"
 	"image/color"
 	"testing"
+
+	"browser/internal/fuzzcheck"
 )
 
 func TestCheckDims(t *testing.T) {
@@ -103,8 +105,10 @@ func TestExifOrientation(t *testing.T) {
 func FuzzExif(f *testing.F) {
 	f.Add([]byte("MM\x00*\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00"))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		if o := ExifOrientation(b); o < 1 || o > 8 {
-			t.Fatal(o)
-		}
+		fuzzcheck.Run(t, func() {
+			if o := ExifOrientation(b); o < 1 || o > 8 {
+				t.Fatal(o)
+			}
+		}, b)
 	})
 }

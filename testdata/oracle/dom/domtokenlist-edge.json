@@ -1,0 +1,99 @@
+{
+  "title": "DOMTokenList toggle force, replace, supports, whitespace/duplicates, value setter, token exceptions",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.parseDedupe"
+    },
+    {
+      "js": "R.readOnlyNoSerialize"
+    },
+    {
+      "js": "R.addSerializes"
+    },
+    {
+      "js": "R.removeSerializes"
+    },
+    {
+      "js": "R.removeNoAttr"
+    },
+    {
+      "js": "R.toggleForce"
+    },
+    {
+      "js": "R.toggleForceUndefined"
+    },
+    {
+      "js": "R.toggleRemoveLastLeavesAttr"
+    },
+    {
+      "js": "R.replace"
+    },
+    {
+      "js": "R.replaceSameNoChange"
+    },
+    {
+      "js": "R.replaceAbsentNoSerialize"
+    },
+    {
+      "js": "R.emptyTokenAdd"
+    },
+    {
+      "js": "R.emptyTokenRemove"
+    },
+    {
+      "js": "R.emptyTokenToggle"
+    },
+    {
+      "js": "R.whitespaceTokenAdd"
+    },
+    {
+      "js": "R.whitespaceTokenContains"
+    },
+    {
+      "js": "R.replaceEmpty"
+    },
+    {
+      "js": "R.replaceWhitespace"
+    },
+    {
+      "js": "R.errorPrecedence"
+    },
+    {
+      "js": "R.tabsNewlines"
+    },
+    {
+      "js": "R.valueSetter"
+    },
+    {
+      "js": "R.classNameSync"
+    },
+    {
+      "js": "R.sameObject"
+    },
+    {
+      "js": "R.assignClassList"
+    },
+    {
+      "js": "R.supportsClassList"
+    },
+    {
+      "js": "R.relList"
+    },
+    {
+      "js": "R.linkRelSupports"
+    },
+    {
+      "js": "R.iteratorsAndForEach"
+    },
+    {
+      "js": "R.toStringStringifier"
+    },
+    {
+      "js": "R.liveAcrossAttrChange"
+    },
+    {
+      "js": "R.svgClassList"
+    }
+  ]
+}

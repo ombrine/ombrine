@@ -582,7 +582,10 @@ func (w *Window) contentAttrHandler(el *dom.Node, name string) {
 		return
 	}
 	typ := name[2:]
-	if !knownHandler[typ] {
+	smil := smilHandlerEvent(el, name) // onbegin → beginEvent (svg_anim.go)
+	if smil != "" {
+		typ = smil
+	} else if !knownHandler[typ] {
 		return
 	}
 	var t dom.EventTarget = el
@@ -591,7 +594,7 @@ func (w *Window) contentAttrHandler(el *dom.Node, name string) {
 			return
 		}
 		t = w
-	} else if !w.isGlobalHandler(typ) {
+	} else if smil == "" && !w.isGlobalHandler(typ) {
 		return
 	}
 	v, ok := el.GetAttribute(name)
@@ -620,7 +623,11 @@ func (w *Window) scanHandlers(root *dom.Node) {
 		if n.Type == dom.ElementNode {
 			for _, a := range n.Attrs {
 				if a.Namespace == "" && strings.HasPrefix(a.Name, "on") {
-					if s := w.slotFor(n, a.Name[2:]); s == nil {
+					typ := a.Name[2:]
+					if smil := smilHandlerEvent(n, a.Name); smil != "" {
+						typ = smil
+					}
+					if s := w.slotFor(n, typ); s == nil {
 						w.contentAttrHandler(n, a.Name)
 					}
 				}
@@ -1220,6 +1227,11 @@ type AbortSignal struct {
 	Reason     js.Value
 	algorithms []func()
 	w          *Window
+	// AbortSignal.any: a dependent signal follows its (non-dependent)
+	// sources; sources list their dependents.
+	dependent  bool
+	sources    []*AbortSignal
+	dependents []*AbortSignal
 }
 
 // AddAlgorithm registers fn to run when the signal aborts.
@@ -1240,6 +1252,23 @@ func (s *AbortSignal) Abort(reason js.Value) {
 	}
 	s.Aborted = true
 	s.Reason = reason
+	// "signal abort": dependents are marked aborted first, then the abort
+	// steps run for the signal and afterwards for each dependent.
+	var deps []*AbortSignal
+	for _, d := range s.dependents {
+		if !d.Aborted {
+			d.Aborted, d.Reason = true, reason
+			deps = append(deps, d)
+		}
+	}
+	s.dependents = nil
+	s.runAbortSteps()
+	for _, d := range deps {
+		d.runAbortSteps()
+	}
+}
+
+func (s *AbortSignal) runAbortSteps() {
 	algs := s.algorithms
 	s.algorithms = nil
 	for _, a := range algs {
@@ -1301,13 +1330,28 @@ func (w *Window) installAbort() {
 		}
 		for _, src := range srcs {
 			if src.Aborted {
-				s.Abort(src.Reason)
+				s.Aborted, s.Reason = true, src.Reason
 				return s.obj.Value()
 			}
 		}
+		s.dependent = true
+		add := func(src *AbortSignal) {
+			for _, x := range s.sources {
+				if x == src {
+					return
+				}
+			}
+			s.sources = append(s.sources, src)
+			src.dependents = append(src.dependents, s)
+		}
 		for _, src := range srcs {
-			src := src
-			src.AddAlgorithm(func() { s.Abort(src.Reason) })
+			if !src.dependent {
+				add(src)
+				continue
+			}
+			for _, ss := range src.sources {
+				add(ss)
+			}
 		}
 		return s.obj.Value()
 	})

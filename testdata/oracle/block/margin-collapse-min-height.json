@@ -1,0 +1,15 @@
+{
+  "title": "min-height prevents a block from collapsing through but not its top margin",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

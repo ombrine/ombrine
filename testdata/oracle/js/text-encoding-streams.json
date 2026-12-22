@@ -1,0 +1,16 @@
+{
+  "title": "TextEncoderStream and TextDecoderStream exist (requires Streams)",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.exist"
+    },
+    {
+      "js": "R.decoderStreamProps"
+    },
+    {
+      "js": "R.encoderStreamProps"
+    }
+  ],
+  "known_failure": "webapi: no Streams API (ReadableStream/TransformStream), so TextEncoderStream/TextDecoderStream are missing (webapi/TODO.md)"
+}

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>TreeWalker whatToShow, FILTER_REJECT vs FILTER_SKIP, navigation and currentNode</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<div id=root>t1<!--c1--><section id=s1><p id=p1>a<em id=e1>b</em></p><p id=p2 class=skip>c<em id=e2>d</em></p><p id=p3 class=reject>e<em id=e3>f</em></p></section><span id=sp>g</span><!--c2--></div>
+<script>
+var root=document.getElementById("root");
+function walk(tw,m){var out=[],n;while((n=tw[m]())&&out.length<50)out.push(D(n));return out}
+function F(n){return n.classList&&n.classList.contains("skip")?NodeFilter.FILTER_SKIP:n.classList&&n.classList.contains("reject")?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT}
+T("constants",function(){return [NodeFilter.SHOW_ALL,NodeFilter.SHOW_ELEMENT,NodeFilter.SHOW_TEXT,NodeFilter.SHOW_COMMENT,NodeFilter.FILTER_ACCEPT,NodeFilter.FILTER_REJECT,NodeFilter.FILTER_SKIP]});
+T("defaults",function(){var tw=document.createTreeWalker(root);return [tw.whatToShow>>>0,tw.filter,D(tw.root),D(tw.currentNode)]});
+T("allNext",function(){return walk(document.createTreeWalker(root),"nextNode")});
+T("elementsNext",function(){return walk(document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT),"nextNode")});
+T("textComment",function(){return walk(document.createTreeWalker(root,NodeFilter.SHOW_TEXT|NodeFilter.SHOW_COMMENT),"nextNode")});
+T("filterSkipReject",function(){return walk(document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT,F),"nextNode")});
+T("filterObject",function(){return walk(document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT,{acceptNode:F}),"nextNode")});
+T("firstChildSkip",function(){var tw=document.createTreeWalker(document.getElementById("s1"),NodeFilter.SHOW_ELEMENT,F);var out=[];tw.currentNode=document.getElementById("s1");out.push(D(tw.firstChild()));out.push(D(tw.nextSibling()));out.push(D(tw.nextSibling()));out.push(D(tw.nextSibling()));out.push(D(tw.currentNode));return out});
+T("skipDescends",function(){var tw=document.createTreeWalker(document.getElementById("s1"),NodeFilter.SHOW_ELEMENT,F);tw.currentNode=document.getElementById("p1");return [D(tw.nextSibling()),D(tw.lastChild&&tw.currentNode)]});
+T("lastChildPrev",function(){var tw=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT,F);var out=[D(tw.lastChild())];out=out.concat(walk(tw,"previousNode"));return out});
+T("previousSkipReject",function(){var tw=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT,F);tw.currentNode=document.getElementById("sp");return walk(tw,"previousNode")});
+T("parentNodeSkip",function(){var tw=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT,F);tw.currentNode=document.getElementById("e2");return [D(tw.parentNode()),D(tw.parentNode()),D(tw.parentNode()),D(tw.currentNode)]});
+T("parentNodeOutsideRoot",function(){var tw=document.createTreeWalker(document.getElementById("s1"));tw.currentNode=document.body;return [D(tw.parentNode()),D(tw.nextNode()),D(tw.currentNode)]});
+T("currentNodeNull",function(){var tw=document.createTreeWalker(root);tw.currentNode=null});
+T("rootNull",function(){return document.createTreeWalker(null)});
+T("filterThrows",function(){var tw=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT,function(){throw new RangeError("x")});return tw.nextNode()});
+T("filterReturnsNonNumber",function(){var tw=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT,function(n){return n.id==="s1"?"2":true});return walk(tw,"nextNode")});
+T("filterNotCalledForRoot",function(){var seen=[];var tw=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT,function(n){seen.push(n.id);return 1});tw.firstChild();tw.parentNode();return seen});
+T("whatToShowZero",function(){return walk(document.createTreeWalker(root,0),"nextNode")});
+T("whatToShowNegative",function(){var tw=document.createTreeWalker(root,-1);return [tw.whatToShow,walk(tw,"nextNode").length]});
+T("recursiveFilter",function(){var tw;tw=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT,function(n){tw.nextNode();return 1});return tw.nextNode()});
+T("removedCurrent",function(){var d=document.createElement("div");d.innerHTML="<i>1</i><b>2</b><u>3</u>";var tw=document.createTreeWalker(d);tw.currentNode=d.childNodes[1];d.removeChild(d.childNodes[1]);return [D(tw.currentNode),D(tw.nextNode()),D(tw.previousSibling())]});
+</script>
+</body></html>

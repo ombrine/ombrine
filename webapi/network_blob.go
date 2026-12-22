@@ -71,10 +71,11 @@ func (c *Call) blobParts(v js.Value, native bool) []byte {
 	c.iterate(v, 1<<24, func(x js.Value) {
 		if b, ok := blobOf(x); ok {
 			out = append(out, b.data...)
-		} else if x.IsObject() && c.W.IsBufferSource(x) {
-			bs, _, err := c.W.BytesOf(x)
-			c.Check(err)
-			out = append(out, bs...)
+		} else if bs, ok := c.W.bufferSource(x); ok {
+			if len(out)+len(bs) > MaxBlobSize {
+				c.RangeError("Blob size exceeds the limit")
+			}
+			out = append(out, bs...) // copies the live bytes
 		} else {
 			s := c.W.toStr(x)
 			if native {

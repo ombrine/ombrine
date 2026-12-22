@@ -1,8 +1,11 @@
 package webapi
 
 import (
+	"bytes"
+	"fmt"
 	"strings"
 
+	"browser/dom"
 	"browser/js"
 )
 
@@ -42,6 +45,7 @@ const (
 	svView
 	svBoxed
 	svHost
+	svDOMException
 )
 
 const cloneHelperSrc = `(function(){
@@ -51,12 +55,17 @@ const dateTime = Date.prototype.getTime;
 const mapEntries = Map.prototype.entries, setValues = Set.prototype.values;
 const reSrc = Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get;
 const reFlags = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags").get;
-const abSlice = ArrayBuffer.prototype.slice;
 const mapSet = Map.prototype.set, setAdd = Set.prototype.add;
 const ctors = {Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array,
   Float32Array, Float64Array, BigInt64Array, BigUint64Array, DataView};
 if (typeof Float16Array !== "undefined") ctors.Float16Array = Float16Array;
 const errs = {Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError};
+const hasOwn = Object.prototype.hasOwnProperty;
+const abResizable = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resizable");
+const abMax = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "maxByteLength");
+const brand = (f, v) => { try { f.call(v, {}); return true; } catch (e) { return false; } };
+const weakChecks = [WeakMap.prototype.has, WeakSet.prototype.has];
+if (typeof WeakRef !== "undefined") weakChecks.push(WeakRef.prototype.deref);
 const valueOfs = {"[object Boolean]": Boolean.prototype.valueOf, "[object Number]": Number.prototype.valueOf,
   "[object String]": String.prototype.valueOf, "[object BigInt]": BigInt.prototype.valueOf};
 return {
@@ -68,14 +77,19 @@ return {
       case "[object RegExp]": return ["regexp", reSrc.call(v), reFlags.call(v)];
       case "[object Map]": return ["map", AF(mapEntries.call(v))];
       case "[object Set]": return ["set", AF(setValues.call(v))];
-      case "[object ArrayBuffer]": return ["buffer", abSlice.call(v, 0)];
+      case "[object ArrayBuffer]": return ["buffer"];
+      case "[object Promise]": if (v instanceof Promise) return ["function"]; break;
       case "[object SharedArrayBuffer]": return ["function"];
       case "[object Error]": {
         let name = v.name; if (!(name in errs)) name = "Error";
         const msg = Object.prototype.hasOwnProperty.call(v, "message") ? String(v.message) : "";
-        return ["error", name, msg, typeof v.stack === "string" ? v.stack : ""];
+        const d = Object.getOwnPropertyDescriptor(v, "cause");
+        const r = ["error", name, msg, typeof v.stack === "string" ? v.stack : ""];
+        if (d && hasOwn.call(d, "value")) r.push(d.value);
+        return r;
       }
     }
+    for (const f of weakChecks) if (brand(f, v)) return ["function"];
     if (t in valueOfs) return ["boxed", valueOfs[t].call(v)];
     if (isView(v)) {
       const name = t.slice(8, -1);
@@ -88,7 +102,9 @@ return {
   makeRegExp: (s, f) => new RegExp(s, f),
   makeMap: () => new Map(), mapSet: (m, k, v) => { mapSet.call(m, k, v); },
   makeSet: () => new Set(), setAdd: (s, v) => { setAdd.call(s, v); },
-  makeError: (n, m, st) => { const e = new (errs[n] || Error)(m); if (st) Object.defineProperty(e, "stack", {value: st, writable: true, configurable: true}); return e; },
+  makeError: (n, m, st, hc, c) => { const e = new (errs[n] || Error)(m); if (st) Object.defineProperty(e, "stack", {value: st, writable: true, configurable: true}); if (hc) Object.defineProperty(e, "cause", {value: c, writable: true, configurable: true}); return e; },
+  bufInfo: (b) => abResizable && abResizable.get.call(b) ? abMax.get.call(b) : -1,
+  makeResizable: (src, max) => { const b = new ArrayBuffer(src.byteLength, {maxByteLength: max}); new Uint8Array(b).set(new Uint8Array(src)); return b; },
   makeView: (n, b, o, l) => new (ctors[n])(b, o, l),
   makeBoxed: (v) => Object(v),
   makeArray: (n) => new Array(n),
@@ -138,6 +154,65 @@ func (w *Window) serialize(v js.Value) (*sval, error) {
 	return w.ser(v, memo, 0)
 }
 
+// transferList converts a sequence<object> transfer list (undefined:
+// empty).
+func (c *Call) transferList(v js.Value) []*js.Object {
+	if v.IsUndefined() {
+		return nil
+	}
+	var list []*js.Object
+	c.iterate(v, 1<<16, func(x js.Value) {
+		o := x.Object()
+		if o == nil {
+			c.TypeError("Failed to convert value to 'object'.")
+		}
+		list = append(list, o)
+	})
+	return list
+}
+
+// serializeTransfer implements StructuredSerializeWithTransfer. Only
+// ArrayBuffers are transferable: they are detached after serialization
+// succeeds and their bytes move into the serialized value (no copy).
+func (w *Window) serializeTransfer(v js.Value, transfer []*js.Object) (*sval, error) {
+	if len(transfer) == 0 {
+		return w.serialize(v)
+	}
+	memo := map[*js.Object]*sval{}
+	for i, t := range transfer {
+		if _, ok := memo[t]; ok {
+			return nil, DOMErr("DataCloneError", fmt.Sprintf("ArrayBuffer at index %d is a duplicate of an earlier ArrayBuffer.", i))
+		}
+		if _, ok := t.ArrayBufferBytes(); ok {
+			if _, ok := w.bufferSource(t.Value()); ok { // not shared
+				memo[t] = &sval{kind: svBuffer, b: true}
+				continue
+			}
+		} else if w.IsBufferSource(t.Value()) && !w.isView(t.Value()) {
+			return nil, DOMErr("DataCloneError", fmt.Sprintf("ArrayBuffer at index %d is already detached.", i))
+		}
+		return nil, DOMErr("DataCloneError", fmt.Sprintf("Value at index %d does not have a transferable type.", i))
+	}
+	s, err := w.ser(v, memo, 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range transfer {
+		data, _ := t.DetachArrayBuffer()
+		if data == nil {
+			data = []byte{}
+		}
+		memo[t].bytes = data
+	}
+	return s, nil
+}
+
+// isView reports whether v is an ArrayBufferView (ArrayBuffer.isView).
+func (w *Window) isView(v js.Value) bool {
+	r, err := w.callHelper("isView", v)
+	return err == nil && r.BoolValue()
+}
+
 func (w *Window) ser(v js.Value, memo map[*js.Object]*sval, depth int) (*sval, error) {
 	if depth > 2000 {
 		return nil, RangeErr("Maximum structured clone depth exceeded")
@@ -163,7 +238,24 @@ func (w *Window) ser(v js.Value, memo map[*js.Object]*sval, depth int) (*sval, e
 	if s, ok := memo[o]; ok {
 		return s, nil
 	}
+	if _, ok := o.ArrayBufferBytes(); ok {
+		b, ok := w.bufferSource(v)
+		if !ok {
+			return nil, dataCloneErr("SharedArrayBuffer")
+		}
+		s := &sval{kind: svBuffer, bytes: bytes.Clone(b), length: -1}
+		if mx, err := w.cloneCall("bufInfo", v); err == nil && mx.IsNumber() {
+			s.length = int(mx.Float()) // maxByteLength of a resizable buffer
+		}
+		memo[o] = s
+		return s, nil
+	}
 	if h := o.Host(); h != nil {
+		if de, ok := h.(*dom.DOMException); ok { // serializable platform object
+			s := &sval{kind: svDOMException, s: de.Name, s2: de.Message}
+			memo[o] = s
+			return s, nil
+		}
 		for i, c := range w.cloneables {
 			if hv, ok := c.serialize(o); ok {
 				s := &sval{kind: svHost, host: hv, length: i}
@@ -205,12 +297,16 @@ func (w *Window) ser(v js.Value, memo map[*js.Object]*sval, depth int) (*sval, e
 		s.vals = []*sval{inner}
 	case "error":
 		s.kind, s.s, s.s2, s.s3 = svError, at(1).StringValue(), at(2).StringValue(), at(3).StringValue()
-	case "buffer":
-		b, _, err := w.BytesOf(at(1))
-		if err != nil {
-			return nil, err
+		if io.Len() > 4 { // own data property "cause"
+			c, err := w.ser(at(4), memo, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			s.vals = []*sval{c}
 		}
-		s.kind, s.bytes = svBuffer, b
+	case "buffer":
+		// not readable above: detached
+		return nil, dataCloneErr("An ArrayBuffer is detached and")
 	case "view":
 		s.kind, s.s = svView, at(1).StringValue()
 		buf, err := w.ser(at(2), memo, depth+1)
@@ -319,18 +415,35 @@ func (w *Window) deser(s *sval, memo map[*sval]js.Value, depth int) (js.Value, e
 	case svRegExp:
 		v, err = w.cloneCall("makeRegExp", js.String(s.s), js.String(s.s2))
 	case svError:
-		v, err = w.cloneCall("makeError", js.String(s.s), js.String(s.s2), js.String(s.s3))
+		hasCause, cause := js.Bool(false), js.Undefined
+		if len(s.vals) == 1 {
+			hasCause = js.Bool(true)
+			cause, _ = w.deser(s.vals[0], memo, depth+1)
+		}
+		v, err = w.cloneCall("makeError", js.String(s.s), js.String(s.s2), js.String(s.s3), hasCause, cause)
 	case svBoxed:
 		inner, _ := w.deser(s.vals[0], memo, depth+1)
 		v, err = w.cloneCall("makeBoxed", inner)
 	case svBuffer:
-		v, err = w.NewArrayBuffer(s.bytes)
+		if s.b {
+			// transferred: the bytes move into the new buffer (a value is
+			// deserialized once when it carries a transfer)
+			v = w.rt.NewArrayBuffer(s.bytes).Value()
+			s.b, s.bytes = false, nil
+		} else {
+			v, err = w.NewArrayBuffer(s.bytes) // copies
+			if err == nil && s.length >= len(s.bytes) {
+				v, err = w.cloneCall("makeResizable", v, js.Number(float64(s.length)))
+			}
+		}
 	case svView:
 		var buf js.Value
 		buf, err = w.deser(s.buf, memo, depth+1)
 		if err == nil {
 			v, err = w.cloneCall("makeView", js.String(s.s), buf, js.Number(float64(s.off)), js.Number(float64(s.length)))
 		}
+	case svDOMException:
+		v = w.newDOMException(s.s, s.s2)
 	case svHost:
 		v = js.Null
 		if s.length >= 0 && s.length < len(w.cloneables) {

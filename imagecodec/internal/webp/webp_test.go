@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"browser/imagecodec/internal/common"
+	"browser/internal/fuzzcheck"
 )
 
 const testdataDir = "../../testdata/webp"
@@ -403,38 +404,40 @@ func FuzzWebP(f *testing.F) {
 	}
 	o := fuzzOpts()
 	f.Fuzz(func(t *testing.T, data []byte) {
-		cfg, cerr := DecodeConfig(data, o)
-		m, err := Decode(data, o)
-		if m == nil && err == nil {
-			t.Fatal("nil image and nil error")
-		}
-		if m != nil {
-			b := m.Bounds()
-			if b.Min != (image.Point{}) {
-				t.Fatalf("bounds %v not at origin", b)
+		fuzzcheck.Run(t, func() {
+			cfg, cerr := DecodeConfig(data, o)
+			m, err := Decode(data, o)
+			if m == nil && err == nil {
+				t.Fatal("nil image and nil error")
 			}
-			if cerr == nil && (b.Dx() != cfg.Width || b.Dy() != cfg.Height) {
-				t.Fatalf("decode %v vs config %dx%d", b, cfg.Width, cfg.Height)
-			}
-			if cerr == nil && err == nil && m.ColorModel() != cfg.ColorModel {
-				t.Fatalf("color model mismatch %T", m)
-			}
-		}
-		a, aerr := DecodeAll(data, o)
-		if a == nil && aerr == nil {
-			t.Fatal("nil animation and nil error")
-		}
-		if a != nil {
-			if len(a.Frames) != len(a.Delays) || len(a.Frames) > 50 {
-				t.Fatalf("frames %d delays %d", len(a.Frames), len(a.Delays))
-			}
-			for _, fr := range a.Frames {
-				if fr.Bounds() != image.Rect(0, 0, a.Width, a.Height) {
-					t.Fatalf("frame bounds %v vs %dx%d", fr.Bounds(), a.Width, a.Height)
+			if m != nil {
+				b := m.Bounds()
+				if b.Min != (image.Point{}) {
+					t.Fatalf("bounds %v not at origin", b)
+				}
+				if cerr == nil && (b.Dx() != cfg.Width || b.Dy() != cfg.Height) {
+					t.Fatalf("decode %v vs config %dx%d", b, cfg.Width, cfg.Height)
+				}
+				if cerr == nil && err == nil && m.ColorModel() != cfg.ColorModel {
+					t.Fatalf("color model mismatch %T", m)
 				}
 			}
-		}
-		Orientation(data)
+			a, aerr := DecodeAll(data, o)
+			if a == nil && aerr == nil {
+				t.Fatal("nil animation and nil error")
+			}
+			if a != nil {
+				if len(a.Frames) != len(a.Delays) || len(a.Frames) > 50 {
+					t.Fatalf("frames %d delays %d", len(a.Frames), len(a.Delays))
+				}
+				for _, fr := range a.Frames {
+					if fr.Bounds() != image.Rect(0, 0, a.Width, a.Height) {
+						t.Fatalf("frame bounds %v vs %dx%d", fr.Bounds(), a.Width, a.Height)
+					}
+				}
+			}
+			Orientation(data)
+		}, data)
 	})
 }
 

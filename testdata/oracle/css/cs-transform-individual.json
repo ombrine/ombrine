@@ -1,0 +1,73 @@
+{
+  "title": "translate/rotate/scale properties and origins",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "translate"
+    },
+    {
+      "css": "#a",
+      "prop": "rotate"
+    },
+    {
+      "css": "#a",
+      "prop": "scale"
+    },
+    {
+      "css": "#a",
+      "prop": "transform"
+    },
+    {
+      "css": "#b",
+      "prop": "translate"
+    },
+    {
+      "css": "#b",
+      "prop": "rotate"
+    },
+    {
+      "css": "#b",
+      "prop": "scale"
+    },
+    {
+      "css": "#c",
+      "prop": "translate"
+    },
+    {
+      "css": "#c",
+      "prop": "rotate"
+    },
+    {
+      "css": "#c",
+      "prop": "scale"
+    },
+    {
+      "css": "#d",
+      "prop": "perspective"
+    },
+    {
+      "css": "#e",
+      "prop": "transform-origin"
+    },
+    {
+      "css": "#e",
+      "prop": "transform-style"
+    },
+    {
+      "css": "#e",
+      "prop": "backface-visibility"
+    },
+    {
+      "css": "#f",
+      "prop": "rotate"
+    },
+    {
+      "css": "#f",
+      "prop": "scale"
+    },
+    {
+      "css": "#f",
+      "prop": "translate"
+    }
+  ]
+}

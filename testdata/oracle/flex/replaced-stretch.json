@@ -1,0 +1,15 @@
+{
+  "title": "replaced flex items (canvas) stretch in the cross axis and transfer the size through their ratio",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

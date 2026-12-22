@@ -1,0 +1,14 @@
+{
+  "title": "inside decimal markers occupy inline space before the content (1., 9., 10.)",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

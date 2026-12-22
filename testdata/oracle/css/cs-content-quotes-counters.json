@@ -1,0 +1,53 @@
+{
+  "title": "content strings, quotes, counter-reset/increment",
+  "probes": [
+    {
+      "js": "getComputedStyle(a,'::before').content"
+    },
+    {
+      "js": "getComputedStyle(b,'::before').content"
+    },
+    {
+      "css": "#c",
+      "prop": "quotes"
+    },
+    {
+      "css": "#c",
+      "prop": "counter-reset"
+    },
+    {
+      "css": "#c",
+      "prop": "counter-increment"
+    },
+    {
+      "css": "#d",
+      "prop": "quotes"
+    },
+    {
+      "css": "#d",
+      "prop": "counter-reset"
+    },
+    {
+      "css": "#d",
+      "prop": "counter-increment"
+    },
+    {
+      "css": "#e",
+      "prop": "quotes"
+    },
+    {
+      "css": "#e",
+      "prop": "counter-set"
+    },
+    {
+      "js": "getComputedStyle(f,'::after').content"
+    },
+    {
+      "js": "getComputedStyle(g,'::after').content"
+    },
+    {
+      "css": "#a",
+      "prop": "content"
+    }
+  ]
+}

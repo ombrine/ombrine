@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>cs-content-attr</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}#a::before{content:'x' attr(data-v) 'y'}#b::before{content:'a' 'b'}#c::before{content:attr(data-none)}#d::before{content:attr(data-v) counter(x)}
+</style></head>
+<body>
+<div id=a data-v=Q>a</div><div id=b>b</div><div id=c>c</div><div id=d data-v=Z>d</div>
+</body></html>

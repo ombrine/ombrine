@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+
+	"browser/internal/fuzzcheck"
 )
 
 // corpus returns every non-reference file under testdata.
@@ -204,11 +206,13 @@ func FuzzDecode(f *testing.F) {
 	}
 	recoverPanics = false // let panics crash the fuzzer instead of being hidden
 	f.Fuzz(func(t *testing.T, data []byte) {
-		o := Options{Limits: Limits{MaxPixels: 1 << 22, MaxWidth: 4096, MaxHeight: 4096, MaxFrames: 50, MaxTotalFramePixels: 1 << 23}}
-		DecodeConfigOptions(bytes.NewReader(data), o)
-		DecodeBytes(data, o)
-		DecodeAllBytes(data, o)
-		Orientation(data)
+		fuzzcheck.Run(t, func() {
+			o := Options{Limits: Limits{MaxPixels: 1 << 22, MaxWidth: 4096, MaxHeight: 4096, MaxFrames: 50, MaxTotalFramePixels: 1 << 23}}
+			DecodeConfigOptions(bytes.NewReader(data), o)
+			DecodeBytes(data, o)
+			DecodeAllBytes(data, o)
+			Orientation(data)
+		}, data)
 	})
 }
 

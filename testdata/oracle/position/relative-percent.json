@@ -1,0 +1,15 @@
+{
+  "title": "relative offsets: percentage top against an auto-height parent is auto; left % against the width",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

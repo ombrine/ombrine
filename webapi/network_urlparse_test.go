@@ -123,7 +123,11 @@ func FuzzNetURLParse(f *testing.F) {
 	f.Fuzz(func(t *testing.T, in, base string) {
 		var b *urlRec
 		if base != "" {
-			b, _ = parseURL(base, nil)
+			// a base that fails to parse is never used (parseURL returns a
+			// partial record on failure)
+			if bb, ok := parseURL(base, nil); ok {
+				b = bb
+			}
 		}
 		u, ok := parseURL(in, b)
 		if !ok {

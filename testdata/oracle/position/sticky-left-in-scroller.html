@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>sticky-left-in-scroller</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}#s{width:200px;overflow:auto;white-space:nowrap}#s>div{display:inline-block;width:100px;height:20px;vertical-align:top}#t{position:sticky;left:10px}
+</style></head>
+<body>
+<div id=s><div></div><div id=t></div><div></div><div></div><div></div></div><script>document.getElementById("s").scrollLeft=150</script>
+</body></html>

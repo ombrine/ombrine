@@ -1,0 +1,24 @@
+{
+  "title": "grid-auto-flow: dense backfills holes left by spanning items",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    },
+    {
+      "layout": "#e"
+    },
+    {
+      "layout": "#f"
+    }
+  ]
+}

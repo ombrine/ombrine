@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"browser/imagecodec/internal/common"
+	"browser/internal/fuzzcheck"
 )
 
 const testdata = "../../testdata/bmp"
@@ -332,25 +333,27 @@ func FuzzBMP(f *testing.F) {
 		}
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		o := fuzzOpts()
-		for _, ico := range []bool{false, true} {
-			var cfg image.Config
-			var cerr, err error
-			var m image.Image
-			if ico {
-				cfg, cerr = DecodeICOConfig(data, o)
-				m, err = DecodeICO(data, o)
-			} else {
-				cfg, cerr = DecodeConfig(data, o)
-				m, err = Decode(data, o)
+		fuzzcheck.Run(t, func() {
+			o := fuzzOpts()
+			for _, ico := range []bool{false, true} {
+				var cfg image.Config
+				var cerr, err error
+				var m image.Image
+				if ico {
+					cfg, cerr = DecodeICOConfig(data, o)
+					m, err = DecodeICO(data, o)
+				} else {
+					cfg, cerr = DecodeConfig(data, o)
+					m, err = Decode(data, o)
+				}
+				if err == nil && m == nil {
+					t.Fatal("nil image without error")
+				}
+				if !ico && m != nil && cerr == nil && (cfg.Width != m.Bounds().Dx() || cfg.Height != m.Bounds().Dy()) {
+					t.Fatalf("config %v vs %v", cfg, m.Bounds())
+				}
 			}
-			if err == nil && m == nil {
-				t.Fatal("nil image without error")
-			}
-			if !ico && m != nil && cerr == nil && (cfg.Width != m.Bounds().Dx() || cfg.Height != m.Bounds().Dy()) {
-				t.Fatalf("config %v vs %v", cfg, m.Bounds())
-			}
-		}
+		}, data)
 	})
 }
 

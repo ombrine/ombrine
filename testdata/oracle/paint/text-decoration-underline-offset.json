@@ -1,0 +1,17 @@
+{
+  "title": "underline with explicit thickness and text-underline-offset (transparent text, coloured decoration)",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "paint": "#c00000"
+    },
+    {
+      "paint": "#00a000"
+    }
+  ]
+}

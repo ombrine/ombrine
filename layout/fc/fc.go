@@ -115,6 +115,9 @@ type ContainerResult struct {
 	// AbsArea (grid containers) resolves the grid area of an absolutely
 	// positioned child from its grid-placement properties (CSS Grid §9.1).
 	AbsArea func(cs *css.ComputedStyle) AbsArea
+	// Columns / Rows (grid containers) are the used track sizes in px, in
+	// track order, implicit and collapsed (0) tracks included.
+	Columns, Rows []float64
 }
 
 // AbsArea is the containing block of an absolutely positioned grid child

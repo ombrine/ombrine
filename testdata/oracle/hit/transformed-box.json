@@ -1,0 +1,42 @@
+{
+  "title": "hit testing a rotated and a scaled box uses the transformed geometry",
+  "source": "original",
+  "probes": [
+    {
+      "hit": [
+        150,
+        90
+      ]
+    },
+    {
+      "hit": [
+        105,
+        105
+      ]
+    },
+    {
+      "hit": [
+        150,
+        140
+      ]
+    },
+    {
+      "hit": [
+        310,
+        110
+      ]
+    },
+    {
+      "hit": [
+        340,
+        140
+      ]
+    },
+    {
+      "hit": [
+        360,
+        160
+      ]
+    }
+  ]
+}

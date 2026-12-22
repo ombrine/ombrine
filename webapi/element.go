@@ -409,7 +409,7 @@ func (w *Window) installHTMLElement() {
 
 // focusMixin adds tabIndex/focus/blur (HTMLOrSVGElement).
 func (w *Window) focusMixin(cl *Class) {
-	cl.Prop("tabIndex", func(c *Call) js.Value { return Int(c.Node().TabIndex()) }, func(c *Call, v js.Value) {
+	cl.Prop("tabIndex", func(c *Call) js.Value { return Int(tabIndexIDL(c.Node())) }, func(c *Call, v js.Value) {
 		c.Node().SetAttribute("tabindex", strconv.Itoa(int(toInt32(w.toNum(v)))))
 	})
 	cl.Method("focus", 0, func(c *Call) js.Value { w.Focus(c.Node()); return js.Undefined })
@@ -479,8 +479,7 @@ func (w *Window) installSVGElement() {
 	ssvg.Method("suspendRedraw", 1, func(c *Call) js.Value { return Int(0) })
 	ssvg.Method("unsuspendRedraw", 1, func(c *Call) js.Value { return js.Undefined })
 	ssvg.Method("forceRedraw", 0, func(c *Call) js.Value { return js.Undefined })
-	ssvg.Method("pauseAnimations", 0, func(c *Call) js.Value { return js.Undefined })
-	ssvg.Method("unpauseAnimations", 0, func(c *Call) js.Value { return js.Undefined })
+	w.installSVGSVGTimeline(ssvg) // svg_anim.go
 	for _, k := range []string{"width", "height", "x", "y"} {
 		k := k
 		ssvg.Getter(k, func(c *Call) js.Value { return w.animatedLength(c.Node(), k) })
@@ -513,6 +512,7 @@ func (w *Window) installSVGElement() {
 	w.classes["SVGTextContentElement"].Method("getNumberOfChars", 0, func(c *Call) js.Value {
 		return Int(dom.UTF16Len(c.Node().TextContent()))
 	})
+	w.installSVGAnimation() // svg_anim.go
 }
 
 func outerSVG(n *dom.Node) *dom.Node {
@@ -530,8 +530,9 @@ func (w *Window) animatedString(n *dom.Node, attr string) js.Value {
 	o := w.rt.NewObject()
 	get := w.Func("get baseVal", 0, func(c *Call) js.Value { return Str(n.GetAttr(attr)) })
 	set := w.Func("set baseVal", 1, func(c *Call) js.Value { n.SetAttribute(attr, c.Str(0)); return js.Undefined })
+	anim := w.Func("get animVal", 0, func(c *Call) js.Value { return Str(w.smilAnimVal(n, attr, n.GetAttr(attr))) })
 	o.DefineAccessor("baseVal", get, set, true, true)
-	o.DefineAccessor("animVal", get, nil, true, true)
+	o.DefineAccessor("animVal", anim, nil, true, true)
 	return o.Value()
 }
 
@@ -544,23 +545,37 @@ func (w *Window) animatedValue(v js.Value) js.Value {
 
 // animatedLength returns an SVGAnimatedLength-like object.
 func (w *Window) animatedLength(n *dom.Node, attr string) js.Value {
-	mk := func() *js.Object {
+	mk := func(animated bool) *js.Object {
 		l := w.rt.NewObject()
+		str := func() string {
+			v := n.GetAttr(attr)
+			if animated {
+				v = w.smilAnimVal(n, attr, v) // svg_anim.go
+			}
+			return v
+		}
 		val := func() float64 {
-			f, _ := parseHTMLFloat(n.GetAttr(attr))
+			f, _ := parseHTMLFloat(str())
 			return f
 		}
+		set := func(c *Call, v string) js.Value {
+			if animated {
+				c.DOMError("NoModificationAllowedError", "The animVal object is read-only.")
+			}
+			n.SetAttribute(attr, v)
+			return js.Undefined
+		}
 		l.DefineAccessor("value", w.Func("get value", 0, func(c *Call) js.Value { return Num(val()) }),
-			w.Func("set value", 1, func(c *Call) js.Value { n.SetAttribute(attr, formatJSNumber(c.Num(0))); return js.Undefined }), true, true)
-		l.DefineAccessor("valueAsString", w.Func("get valueAsString", 0, func(c *Call) js.Value { return Str(n.GetAttr(attr)) }),
-			w.Func("set valueAsString", 1, func(c *Call) js.Value { n.SetAttribute(attr, c.Str(0)); return js.Undefined }), true, true)
+			w.Func("set value", 1, func(c *Call) js.Value { return set(c, formatJSNumber(c.Num(0))) }), true, true)
+		l.DefineAccessor("valueAsString", w.Func("get valueAsString", 0, func(c *Call) js.Value { return Str(str()) }),
+			w.Func("set valueAsString", 1, func(c *Call) js.Value { return set(c, c.Str(0)) }), true, true)
 		l.DefineAccessor("valueInSpecifiedUnits", w.Func("get", 0, func(c *Call) js.Value { return Num(val()) }), nil, true, true)
 		l.DefineDataProperty("unitType", Int(1), false, true, true)
 		return l
 	}
 	o := w.rt.NewObject()
-	o.DefineDataProperty("baseVal", mk().Value(), false, true, true)
-	o.DefineDataProperty("animVal", mk().Value(), false, true, true)
+	o.DefineDataProperty("baseVal", mk(false).Value(), false, true, true)
+	o.DefineDataProperty("animVal", mk(true).Value(), false, true, true)
 	return o.Value()
 }
 
@@ -598,7 +613,7 @@ func (w *Window) Focus(n *dom.Node) {
 	if t := n.FocusTarget(); t != nil {
 		n = t // delegatesFocus shadow hosts focus their delegate
 	}
-	if n == nil || n.OwnerDocument == nil || !n.IsConnected() || !n.IsFocusable() {
+	if n == nil || n.OwnerDocument == nil || !n.IsConnected() || !n.IsFocusable() || !w.focusRendered(n) {
 		return
 	}
 	d := n.OwnerDocument
@@ -606,17 +621,82 @@ func (w *Window) Focus(n *dom.Node) {
 	if old == n {
 		return
 	}
+	defer w.host.RequestRender()
 	if old != nil {
-		w.fireFocus(old, "blur", false, n)
-		w.fireFocus(old, "focusout", true, n)
+		// As in browsers, the old element loses focus before blur fires
+		// (activeElement is the body in blur/focusout handlers), and a
+		// handler that moves focus cancels this focus change.
+		d.SetFocus(nil, false)
+		if fh, ok := w.host.(FocusHandler); ok {
+			fh.FocusChanged(nil)
+		}
+		related := n
+		w.fireFocus(old, "blur", false, related)
+		if d.Focused() != nil {
+			related = nil
+		}
+		w.fireFocus(old, "focusout", true, related)
+		if related == nil || d.Focused() != nil || !n.IsConnected() || !n.IsFocusable() {
+			return
+		}
 	}
 	d.SetFocus(n, false)
 	if fh, ok := w.host.(FocusHandler); ok {
 		fh.FocusChanged(n)
 	}
 	w.fireFocus(n, "focus", false, old)
+	if d.Focused() != n {
+		return
+	}
 	w.fireFocus(n, "focusin", true, old)
-	w.host.RequestRender()
+}
+
+// focusRendered reports whether n is being rendered (no display:none on
+// it or an ancestor in the flat tree), a condition for being focusable.
+func (w *Window) focusRendered(n *dom.Node) bool {
+	r := w.host.Resolver()
+	if r == nil {
+		return true
+	}
+	for x, i := n, 0; x != nil && x.Type == dom.ElementNode && i < 4096; x, i = x.FlatTreeParent(), i+1 {
+		if cs := r.Style(x); cs == nil || cs.Display.IsNone() {
+			return false
+		}
+	}
+	return true
+}
+
+// tabIndexIDL implements the tabIndex getter: the parsed tabindex
+// attribute, else 0 for elements that are focusable by default in
+// browsers (whatever their current state) and -1 otherwise.
+func tabIndexIDL(n *dom.Node) int {
+	if v, ok := n.GetAttribute("tabindex"); ok {
+		if i, ok := parseHTMLInt(v); ok && i >= -1<<31 && i < 1<<31 {
+			return int(i)
+		}
+	}
+	if n.Namespace == dom.NamespaceSVG && n.LocalName == "a" {
+		return 0
+	}
+	if !n.IsHTML() {
+		return -1
+	}
+	switch n.LocalName {
+	case "a", "area", "button", "frame", "iframe", "input", "object", "select", "textarea":
+		return 0
+	case "summary":
+		if p := n.Parent; p != nil && p.IsHTMLElement("details") {
+			for c := p.FirstChild; c != nil; c = c.NextSibling {
+				if c.IsHTMLElement("summary") {
+					if c == n {
+						return 0
+					}
+					break
+				}
+			}
+		}
+	}
+	return -1
 }
 
 // Blur implements element.blur().
@@ -812,120 +892,7 @@ func (w *Window) scrollIntoView(n *dom.Node, opt js.Value) {
 }
 
 // ---------------------------------------------------------------------------
-// innerText (approximation from computed style)
-
-func (w *Window) innerText(n *dom.Node) string {
-	r := w.host.Resolver()
-	if r == nil || !n.IsConnected() {
-		return n.TextContent()
-	}
-	if cs := r.Style(n); cs == nil || cs.GetPropertyValue("display") == "none" {
-		return n.TextContent()
-	}
-	var b strings.Builder
-	pendingNL := 0
-	emit := func(s string) {
-		if s == "" {
-			return
-		}
-		if b.Len() > 0 && pendingNL > 0 {
-			b.WriteString(strings.Repeat("\n", pendingNL))
-		}
-		pendingNL = 0
-		b.WriteString(s)
-	}
-	reqNL := func(k int) {
-		if k > pendingNL {
-			pendingNL = k
-		}
-	}
-	lastSpace := true
-	var walk func(x *dom.Node, depth int)
-	walk = func(x *dom.Node, depth int) {
-		if depth > 512 {
-			return
-		}
-		for c := x.FirstChild; c != nil; c = c.NextSibling {
-			switch c.Type {
-			case dom.TextNode, dom.CDATASectionNode:
-				cs := r.Style(c)
-				pre := false
-				if cs != nil {
-					if cs.GetPropertyValue("visibility") == "hidden" {
-						continue
-					}
-					ws := cs.GetPropertyValue("white-space-collapse")
-					pre = ws == "preserve" || ws == "break-spaces" || ws == "preserve-breaks"
-				}
-				if pre {
-					emit(c.Data)
-					lastSpace = strings.HasSuffix(c.Data, " ")
-					continue
-				}
-				var t strings.Builder
-				for _, ch := range c.Data {
-					if ch == ' ' || ch == '\n' || ch == '\t' || ch == '\r' || ch == '\f' {
-						if !lastSpace {
-							t.WriteByte(' ')
-							lastSpace = true
-						}
-						continue
-					}
-					t.WriteRune(ch)
-					lastSpace = false
-				}
-				emit(t.String())
-			case dom.ElementNode:
-				if c.IsHTMLElement("br") {
-					emit("\n")
-					lastSpace = true
-					continue
-				}
-				cs := r.Style(c)
-				if cs == nil {
-					continue
-				}
-				disp := cs.GetPropertyValue("display")
-				if disp == "none" {
-					continue
-				}
-				if c.IsHTML() && (c.LocalName == "script" || c.LocalName == "style" || c.LocalName == "template" || c.LocalName == "noscript") {
-					continue
-				}
-				block := isBlockDisplay(disp)
-				if c.IsHTMLElement("p") {
-					reqNL(2)
-				} else if block {
-					reqNL(1)
-				}
-				if block {
-					lastSpace = true
-				}
-				if disp == "table-cell" && c.PrevSibling != nil {
-					emit("\t")
-				}
-				walk(c, depth+1)
-				if c.IsHTMLElement("p") {
-					reqNL(2)
-				} else if block || disp == "table-row" {
-					reqNL(1)
-					lastSpace = true
-				}
-			}
-		}
-	}
-	walk(n, 0)
-	s := b.String()
-	return strings.Trim(s, " ")
-}
-
-func isBlockDisplay(d string) bool {
-	switch d {
-	case "inline", "inline-block", "inline-flex", "inline-grid", "inline-table", "contents", "table-cell", "ruby", "ruby-text":
-		return false
-	}
-	return d != ""
-}
+// innerText: see innertext.go
 
 func (w *Window) setInnerText(n *dom.Node, s string) {
 	doc := n.OwnerDocument

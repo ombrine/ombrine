@@ -451,6 +451,9 @@ func (g *grid) widths(cbW, availW float64) (float64, []float64) {
 	if hasSpec && g.cs.TableLayout == css.TableLayoutFixed {
 		lo, hi := fc.MinMaxWidth(g.cs, cbW, bpH)
 		spec = math.Max(fc.ClampSize(spec, lo, hi), bpH)
+		if mw := g.t.MinWidth; finite(mw) && mw > spec {
+			spec = fc.Clamp(mw)
+		}
 		cols := g.fixedColumns(spec - bpH - sp)
 		sum := 0.0
 		for _, v := range cols {
@@ -473,6 +476,9 @@ func (g *grid) widths(cbW, availW float64) (float64, []float64) {
 	lo, hi := fc.MinMaxWidth(g.cs, cbW, bpH)
 	w = fc.ClampSize(w, lo, hi)
 	w = nonNeg(math.Max(w, tmin))
+	if mw := g.t.MinWidth; finite(mw) && mw > w {
+		w = fc.Clamp(mw)
+	}
 	return g.collapseCols(w, distribute(w-bpH-sp, cons))
 }
 

@@ -1,0 +1,11 @@
+{
+  "title": "auto-fit collapses empty tracks so 1fr items stretch over the row",
+  "source": "original",
+  "round": 0.01,
+  "probes": [
+    {
+      "layout": ".i",
+      "all": true
+    }
+  ]
+}

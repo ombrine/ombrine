@@ -1,0 +1,24 @@
+{
+  "title": "z-index applies to flex items without position",
+  "source": "original",
+  "probes": [
+    {
+      "hit": [
+        25,
+        25
+      ]
+    },
+    {
+      "hit": [
+        75,
+        25
+      ]
+    },
+    {
+      "hit": [
+        125,
+        25
+      ]
+    }
+  ]
+}

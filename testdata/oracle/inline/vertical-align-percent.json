@@ -1,0 +1,20 @@
+{
+  "title": "vertical-align percentages are relative to the element's own line-height",
+  "probes": [
+    {
+      "layout": "#p"
+    },
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    }
+  ]
+}

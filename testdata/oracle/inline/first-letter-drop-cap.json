@@ -1,0 +1,17 @@
+{
+  "title": "a floated ::first-letter drop cap with background pushes the first lines aside",
+  "probes": [
+    {
+      "layout": "#p"
+    },
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "paint": "#c00000"
+    }
+  ]
+}

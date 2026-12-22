@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Range insertNode and surroundContents edge cases</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<div id=a>hello world</div>
+<div id=b>one <i>two</i> three</div>
+<div id=c><span>s</span>tail</div>
+<script>
+function fresh(id,html){var el=document.getElementById(id);el.innerHTML=html;return el}
+T("insertIntoText",function(){var a=fresh("a","hello world");var r=document.createRange();r.setStart(a.firstChild,5);r.setEnd(a.firstChild,7);var n=document.createElement("em");n.textContent="X";r.insertNode(n);return [a.innerHTML,a.childNodes.length,S(r)]});
+T("insertCollapsedInText",function(){var a=fresh("a","hello world");var r=document.createRange();r.setStart(a.firstChild,5);r.collapse(true);r.insertNode(document.createTextNode("!"));return [a.innerHTML,a.childNodes.length,S(r)]});
+T("insertAtElementBoundary",function(){var b=fresh("b","one <i>two</i> three");var r=document.createRange();r.setStart(b,1);r.setEnd(b,2);r.insertNode(document.createElement("hr"));return [b.innerHTML,S(r)]});
+T("insertFragment",function(){var b=fresh("b","one <i>two</i> three");var r=document.createRange();r.setStart(b,1);r.collapse(true);var f=document.createDocumentFragment();f.appendChild(document.createElement("x"));f.appendChild(document.createElement("y"));r.insertNode(f);return [b.innerHTML,S(r)]});
+T("insertSelfContainer",function(){var b=fresh("b","one <i>two</i> three");var i=b.querySelector("i");var r=document.createRange();r.setStart(i.firstChild,1);r.insertNode(i)});
+T("insertIntoComment",function(){var c=document.createComment("zz");document.body.appendChild(c);var r=document.createRange();r.setStart(c,1);try{r.insertNode(document.createElement("q"))}finally{document.body.removeChild(c)}});
+T("insertDoctype",function(){var r=document.createRange();r.setStart(document.body,0);r.insertNode(document.implementation.createDocumentType("html","",""))});
+T("insertAlreadyAtPoint",function(){var c=fresh("c","<span>s</span>tail");var sp=c.firstChild;var r=document.createRange();r.setStart(c,0);r.setEnd(c,2);r.insertNode(sp);return [c.innerHTML,S(r)]});
+T("surroundText",function(){var a=fresh("a","hello world");var r=document.createRange();r.setStart(a.firstChild,0);r.setEnd(a.firstChild,5);var s=document.createElement("strong");s.textContent="old";r.surroundContents(s);return [a.innerHTML,S(r)]});
+T("surroundPartialNonText",function(){var b=fresh("b","one <i>two</i> three");var r=document.createRange();r.setStart(b.firstChild,1);r.setEnd(b.querySelector("i").firstChild,1);r.surroundContents(document.createElement("u"))});
+T("surroundWholeElements",function(){var b=fresh("b","one <i>two</i> three");var r=document.createRange();r.setStart(b.firstChild,2);r.setEnd(b.lastChild,3);r.surroundContents(document.createElement("u"));return [b.innerHTML,S(r)]});
+T("surroundWithDoc",function(){var a=fresh("a","hello world");var r=document.createRange();r.selectNodeContents(a);r.surroundContents(document.implementation.createHTMLDocument("x"))});
+T("surroundWithFragment",function(){var a=fresh("a","hello world");var r=document.createRange();r.selectNodeContents(a);r.surroundContents(document.createDocumentFragment())});
+T("surroundCollapsed",function(){var a=fresh("a","hello world");var r=document.createRange();r.setStart(a.firstChild,3);var s=document.createElement("span");r.surroundContents(s);return [a.innerHTML,S(r)]});
+</script>
+</body></html>

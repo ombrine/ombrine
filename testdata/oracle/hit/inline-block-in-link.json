@@ -1,0 +1,24 @@
+{
+  "title": "an inline-block inside a link hits the inline-block and resolves the link",
+  "source": "original",
+  "probes": [
+    {
+      "hit": [
+        20,
+        10
+      ]
+    },
+    {
+      "link": [
+        20,
+        10
+      ]
+    },
+    {
+      "link": [
+        20,
+        30
+      ]
+    }
+  ]
+}

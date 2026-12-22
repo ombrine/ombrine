@@ -1,0 +1,18 @@
+{
+  "title": "a canvas keeps its natural ratio for auto width/height and with max-width",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "title": "easing functions and time lists in computed values",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "transition-timing-function"
+    },
+    {
+      "css": "#a",
+      "prop": "animation-timing-function"
+    },
+    {
+      "css": "#a",
+      "prop": "transition-duration"
+    },
+    {
+      "css": "#a",
+      "prop": "transition-delay"
+    },
+    {
+      "css": "#a",
+      "prop": "animation-delay"
+    },
+    {
+      "css": "#b",
+      "prop": "transition"
+    },
+    {
+      "css": "#b",
+      "prop": "transition-timing-function"
+    },
+    {
+      "css": "#c",
+      "prop": "animation"
+    },
+    {
+      "css": "#c",
+      "prop": "animation-name"
+    },
+    {
+      "css": "#c",
+      "prop": "animation-fill-mode"
+    },
+    {
+      "css": "#c",
+      "prop": "animation-direction"
+    },
+    {
+      "css": "#d",
+      "prop": "transition-property"
+    },
+    {
+      "css": "#d",
+      "prop": "animation-name"
+    },
+    {
+      "css": "#d",
+      "prop": "animation"
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "title": "Selection collapse, extend, setBaseAndExtent, selectAllChildren, containsNode, direction",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.initial"
+    },
+    {
+      "js": "R.collapse"
+    },
+    {
+      "js": "R.collapseNull"
+    },
+    {
+      "js": "R.collapseBadOffset"
+    },
+    {
+      "js": "R.collapseDoctype"
+    },
+    {
+      "js": "R.collapseDetached"
+    },
+    {
+      "js": "R.extendForward"
+    },
+    {
+      "js": "R.extendBackward"
+    },
+    {
+      "js": "R.extendNoRange"
+    },
+    {
+      "js": "R.setBaseAndExtentBackward"
+    },
+    {
+      "js": "R.setBaseAndExtentBadOffset"
+    },
+    {
+      "js": "R.selectAllChildren"
+    },
+    {
+      "js": "R.selectAllChildrenDoctype"
+    },
+    {
+      "js": "R.containsNode"
+    },
+    {
+      "js": "R.containsNodeNoRange"
+    },
+    {
+      "js": "R.addRangeLiveIdentity"
+    },
+    {
+      "js": "R.addRangeSecondIgnored"
+    },
+    {
+      "js": "R.getRangeAtBad"
+    },
+    {
+      "js": "R.removeRange"
+    },
+    {
+      "js": "R.removeRangeNotFound"
+    },
+    {
+      "js": "R.collapseToStartEnd"
+    },
+    {
+      "js": "R.collapseToStartEmpty"
+    },
+    {
+      "js": "R.emptyAlias"
+    },
+    {
+      "js": "R.setPositionAlias"
+    },
+    {
+      "js": "R.rangeMutationReflects"
+    },
+    {
+      "js": "R.documentGetSelectionSame"
+    }
+  ]
+}

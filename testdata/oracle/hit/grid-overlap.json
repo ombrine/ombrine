@@ -1,0 +1,24 @@
+{
+  "title": "overlapping grid items: later items and z-index win",
+  "source": "original",
+  "probes": [
+    {
+      "hit": [
+        5,
+        5
+      ]
+    },
+    {
+      "hit": [
+        50,
+        25
+      ]
+    },
+    {
+      "hit": [
+        150,
+        25
+      ]
+    }
+  ]
+}

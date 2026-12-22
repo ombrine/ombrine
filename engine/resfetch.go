@@ -53,9 +53,11 @@ func (ds *docState) fetchCORS(u *url.URL, dest netload.Destination, cred webapi.
 		req.Credentials = secfetch.CredInclude
 	}
 	loader := ds.p.loader
+	warn := ds.mixedContentObserver(u, dest)
 	return ds.p.fetch.startFunc(ds.ctx, u, func(ctx context.Context) (*netload.Response, error) {
 		r, err := secfetch.Fetch(ctx, loader, req)
 		if err != nil {
+			warn(err)
 			return nil, err
 		}
 		prov.tainting = r.Tainting

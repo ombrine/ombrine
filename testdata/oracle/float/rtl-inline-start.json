@@ -1,0 +1,12 @@
+{
+  "title": "float: inline-start / inline-end follow the containing block direction",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    }
+  ]
+}

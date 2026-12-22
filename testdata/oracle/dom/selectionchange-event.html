@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>selectionchange fires asynchronously at document, coalesced per task</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<p id=p>hello world</p><!--probe:R.log-->
+<script>
+window.R={log:[]};window.done=false;
+var p=document.getElementById("p"),sel=getSelection();
+document.addEventListener("selectionchange",function(e){R.log.push("sc:"+(e.target===document)+":"+e.bubbles+":"+e.cancelable+":"+sel.anchorOffset)});
+R.log.push("start");
+setTimeout(function(){
+  sel.collapse(p.firstChild,1);sel.collapse(p.firstChild,2);sel.extend(p.firstChild,4);
+  R.log.push("sync");
+  Promise.resolve().then(function(){R.log.push("micro")});
+  setTimeout(function(){
+    R.log.push("t2");
+    var r=document.createRange();r.selectNodeContents(p);sel.removeAllRanges();sel.addRange(r);
+    setTimeout(function(){
+      R.log.push("t3");
+      sel.getRangeAt(0).setStart(p.firstChild,3);
+      setTimeout(function(){R.log.push("t4");sel.removeAllRanges();sel.removeAllRanges();
+        setTimeout(function(){R.log.push("t5");window.done=true},50)},50)
+    },50)
+  },50)
+},50);
+T("handlerProp",function(){return ["onselectionchange" in document,"onselectionchange" in window,"onselectstart" in document]});
+</script>
+</body></html>

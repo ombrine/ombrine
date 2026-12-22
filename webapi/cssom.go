@@ -1,9 +1,9 @@
 package webapi
 
 import (
-	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"browser/css"
@@ -149,53 +149,6 @@ func (s *styleDecl) get(name string) string {
 	return s.sync().GetPropertyValue(name)
 }
 
-// usedValue returns layout-dependent resolved values (width, height,
-// margins, insets) as getComputedStyle reports them.
-func (s *styleDecl) usedValue(name string) (string, bool) {
-	switch name {
-	case "width", "height":
-	default:
-		return "", false
-	}
-	if s.pseudo != css.PseudoNone {
-		return "", false
-	}
-	t := s.w.layoutTree()
-	if t == nil {
-		return "", false
-	}
-	r, ok := t.BorderBox(s.el)
-	if !ok {
-		return "", false
-	}
-	cs := s.computedStyle()
-	if cs.GetPropertyValue("display") == "inline" {
-		return "auto", true
-	}
-	px := func(p string) float64 {
-		v := cs.GetPropertyValue(p)
-		f, _ := strconv.ParseFloat(strings.TrimSuffix(v, "px"), 64)
-		return f
-	}
-	borderBox := cs.GetPropertyValue("box-sizing") == "border-box"
-	var v float64
-	if name == "width" {
-		v = r.W()
-		if !borderBox {
-			v -= px("padding-left") + px("padding-right") + px("border-left-width") + px("border-right-width")
-		}
-	} else {
-		v = r.H()
-		if !borderBox {
-			v -= px("padding-top") + px("padding-bottom") + px("border-top-width") + px("border-bottom-width")
-		}
-	}
-	if v < 0 {
-		v = 0
-	}
-	return css.FormatNumber(math.Round(v*1000)/1000) + "px", true
-}
-
 func (s *styleDecl) priority(name string) string {
 	if s.computed {
 		return ""
@@ -215,7 +168,10 @@ func cssPropertyName(attr string) string {
 	if attr == "" || strings.HasPrefix(attr, "--") {
 		return ""
 	}
-	if v, ok := propNameCache[attr]; ok {
+	propNameMu.Lock()
+	v, ok := propNameCache[attr]
+	propNameMu.Unlock()
+	if ok {
 		return v
 	}
 	var name string
@@ -247,13 +203,20 @@ func cssPropertyName(attr string) string {
 			name = ""
 		}
 	}
+	propNameMu.Lock()
 	if len(propNameCache) < 10000 {
 		propNameCache[attr] = name
 	}
+	propNameMu.Unlock()
 	return name
 }
 
-var propNameCache = map[string]string{}
+// propNameCache is shared by every window (pages run on their own
+// goroutines), hence the mutex.
+var (
+	propNameMu    sync.Mutex
+	propNameCache = map[string]string{}
+)
 
 // styleHooks exposes indices and CSS property attributes.
 type styleHooks struct {
@@ -469,9 +432,16 @@ func (w *Window) installCSSOM() {
 	w.classes["Window"].Method("getComputedStyle", 1, func(c *Call) js.Value {
 		c.Need(1)
 		el := c.ElementArg(0)
-		p, ok := parsePseudo(c.StrOr(1, ""))
-		if !ok {
-			p = css.PseudoUnsupported
+		// CSSOM: a null/undefined pseudoElt, the empty string or a string
+		// not starting with ":" means the element itself.
+		p := css.PseudoNone
+		if a := c.Arg(1); !a.IsNull() && !a.IsUndefined() {
+			if s := c.Str(1); strings.HasPrefix(s, ":") {
+				var ok bool
+				if p, ok = parsePseudo(s); !ok {
+					p = css.PseudoUnsupported
+				}
+			}
 		}
 		return w.computedDecl(el, p)
 	})
@@ -541,6 +511,14 @@ type sheetHost struct {
 	ownerRule   *ruleHost // @import
 	constructed bool
 	title       string
+	// fetched is decided once, when the sheet object is created: the
+	// sheet was parsed from a fetched response (<link> or @import), so
+	// its rules are readable only if the host's provenance record for
+	// this sheet object says it is origin-clean. provDone/provClean cache
+	// that record once known.
+	fetched   bool
+	provDone  bool
+	provClean bool
 }
 
 type ruleHost struct {
@@ -689,6 +667,10 @@ func (w *Window) sheetObject(s *css.Stylesheet, owner *dom.Node, ownerRule *rule
 		return o.Value()
 	}
 	h := &sheetHost{w: w, sheet: s, owner: owner, ownerRule: ownerRule}
+	// anything that is not an inline <style> sheet counts as fetched
+	// (fail closed)
+	h.fetched = ownerRule != nil || owner == nil || owner.LocalName == "link"
+	h.originClean() // record the provenance now if the host knows it
 	o := w.rt.NewHostObject(w.classes["CSSStyleSheet"].JS, h)
 	w.sheetObjs[s] = o
 	return o.Value()
@@ -828,27 +810,37 @@ func (w *Window) sheetForNode(n *dom.Node) js.Value {
 }
 
 // originClean reports whether a style sheet's rules may be read
-// (cssRules). For <link> sheets the decision comes from the provenance
-// the host recorded for the response (same-origin with the document's
-// effective origin across all redirects, or a passed CORS check of a
-// crossorigin request); the current crossorigin attribute is never
-// trusted.
+// (cssRules). Inline <style> and constructed sheets are clean. A sheet
+// parsed from a fetched response (<link>, @import, at any depth) is clean
+// only if the host recorded, for this sheet object, a response that was
+// same-origin with the document's effective origin across all redirects
+// or passed the CORS check of a crossorigin request. The decision never
+// consults the owner's current state (href, crossorigin): a sheet object
+// kept across an href change keeps the provenance of its own bytes.
+// Unknown provenance is not clean.
 func (h *sheetHost) originClean() bool {
-	if h.owner == nil || h.owner.LocalName != "link" {
+	if h.constructed || !h.fetched {
 		return true
 	}
-	if sp, ok := h.w.host.(SheetProvenancer); ok {
-		clean, known := sp.SheetOriginClean(h.owner)
+	if h.provDone {
+		return h.provClean
+	}
+	if sp, ok := h.w.host.(StyleSheetProvenancer); ok {
+		clean, known := sp.StyleSheetOriginClean(h.sheet)
+		if known {
+			h.provDone, h.provClean = true, clean
+		}
 		return known && clean
 	}
-	u, err := netload.ParseURL(h.owner.ResolveURLAttr("href"))
-	if err != nil {
+	// hosts without provenance records: only a <link>'s own same-origin
+	// URL, decided once
+	if h.ownerRule != nil || h.owner == nil {
 		return false
 	}
-	if u.Scheme == "data" {
-		return true
-	}
-	return origin.SameOriginURL(h.w.effOrigin(), u)
+	u, err := netload.ParseURL(h.owner.ResolveURLAttr("href"))
+	clean := err == nil && (u.Scheme == "data" || origin.SameOriginURL(h.w.effOrigin(), u))
+	h.provDone, h.provClean = true, clean
+	return clean
 }
 
 func (w *Window) installStyleSheets() {

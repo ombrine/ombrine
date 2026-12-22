@@ -498,6 +498,7 @@ func (t *Tree) hashFrag(h *hasher, fr *frag) {
 		h.wb(2)
 	}
 	h.wb(fr.level)
+	h.wb(byte(fr.symbol))
 	h.ws(fr.gen)
 	if fr.style != nil {
 		h.wu(t.styleHash(fr.style))
@@ -515,6 +516,8 @@ func (t *Tree) hashFrag(h *hasher, fr *frag) {
 		writeF(h, g.X)
 		writeF(h, g.Y)
 		writeF(h, g.Advance)
+		writeF(h, g.XOffset)
+		writeF(h, g.YOffset)
 	}
 	for _, d := range fr.decos {
 		h.wu(uint64(d.line))

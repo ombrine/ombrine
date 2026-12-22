@@ -1,0 +1,75 @@
+{
+  "title": "URL parsing edge cases: whitespace, backslashes, IPv4/IPv6, percent-encode sets, IDNA, canParse/parse",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.whitespace"
+    },
+    {
+      "js": "R.backslashes"
+    },
+    {
+      "js": "R.schemeRelative"
+    },
+    {
+      "js": "R.ipv4"
+    },
+    {
+      "js": "R.ipv6"
+    },
+    {
+      "js": "R.hostForbidden"
+    },
+    {
+      "js": "R.idna"
+    },
+    {
+      "js": "R.pathEncoding"
+    },
+    {
+      "js": "R.pathEncodingFull"
+    },
+    {
+      "js": "R.userinfoEncoding"
+    },
+    {
+      "js": "R.dotSegments"
+    },
+    {
+      "js": "R.fileUrls"
+    },
+    {
+      "js": "R.opaquePaths"
+    },
+    {
+      "js": "R.ports"
+    },
+    {
+      "js": "R.relativeBases"
+    },
+    {
+      "js": "R.canParse"
+    },
+    {
+      "js": "R.parse"
+    },
+    {
+      "js": "R.toJSON"
+    },
+    {
+      "js": "R.noArgs"
+    },
+    {
+      "js": "R.baseUrlObject"
+    },
+    {
+      "js": "R.searchParamsSync"
+    },
+    {
+      "js": "R.searchParamsSameObject"
+    },
+    {
+      "js": "R.emptySearchParamsDeletes"
+    }
+  ]
+}

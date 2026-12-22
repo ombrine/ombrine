@@ -1,0 +1,23 @@
+{
+  "title": "width: min-content / max-content / fit-content on blocks",
+  "source": "original",
+  "round": 0.01,
+  "tolerance": 0.5,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#i3"
+    },
+    {
+      "layout": "#i9"
+    }
+  ]
+}

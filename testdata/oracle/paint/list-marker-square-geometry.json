@@ -1,0 +1,15 @@
+{
+  "title": "outside square and disc marker paint extents at a 32px font (marker colour via ::marker)",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#s"
+    },
+    {
+      "paint": "#c00000"
+    },
+    {
+      "paint": "#0000c0"
+    }
+  ]
+}

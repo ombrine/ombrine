@@ -1,0 +1,12 @@
+{
+  "title": "sticky element inside a scrolled overflow container sticks to its top",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#t"
+    },
+    {
+      "layout": "#f"
+    }
+  ]
+}

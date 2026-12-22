@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Selection collapse, extend, setBaseAndExtent, selectAllChildren, containsNode, direction</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<div id=a><p id=p1>alpha <b id=b>beta</b> gamma</p><p id=p2>delta</p></div>
+<div id=e></div>
+<script>
+var sel=getSelection(),p1=document.getElementById("p1"),p2=document.getElementById("p2"),b=document.getElementById("b"),a=document.getElementById("a");
+function SS(){return [D(sel.anchorNode),sel.anchorOffset,D(sel.focusNode),sel.focusOffset,sel.isCollapsed,sel.rangeCount,sel.type]}
+T("initial",function(){sel.removeAllRanges();return SS()});
+T("collapse",function(){sel.collapse(p1.firstChild,2);return SS()});
+T("collapseNull",function(){sel.collapse(null);return SS()});
+T("collapseBadOffset",function(){sel.collapse(p1.firstChild,99)});
+T("collapseDoctype",function(){sel.collapse(document.doctype,0)});
+T("collapseDetached",function(){sel.removeAllRanges();sel.collapse(document.createElement("x"),0);return SS()});
+T("extendForward",function(){sel.collapse(p1.firstChild,2);sel.extend(p2.firstChild,3);return SS().concat([sel.direction])});
+T("extendBackward",function(){sel.collapse(p2.firstChild,3);sel.extend(p1.firstChild,1);var r=sel.getRangeAt(0);return SS().concat([S(r),sel.direction])});
+T("extendNoRange",function(){sel.removeAllRanges();sel.extend(p1.firstChild,1)});
+T("setBaseAndExtentBackward",function(){sel.setBaseAndExtent(p2.firstChild,2,b.firstChild,1);return SS().concat([S(sel.getRangeAt(0)),sel.direction])});
+T("setBaseAndExtentBadOffset",function(){sel.setBaseAndExtent(p1.firstChild,0,p1.firstChild,99)});
+T("selectAllChildren",function(){sel.selectAllChildren(p1);return SS().concat([sel.direction])});
+T("selectAllChildrenDoctype",function(){sel.selectAllChildren(document.doctype)});
+T("containsNode",function(){sel.setBaseAndExtent(p1.firstChild,3,p2.firstChild,2);return [sel.containsNode(b),sel.containsNode(b,true),sel.containsNode(p1),sel.containsNode(p1,true),sel.containsNode(p2,true),sel.containsNode(b.firstChild),sel.containsNode(document.getElementById("e"),true)]});
+T("containsNodeNoRange",function(){sel.removeAllRanges();return sel.containsNode(p1,true)});
+T("addRangeLiveIdentity",function(){sel.removeAllRanges();var r=document.createRange();r.selectNodeContents(b);sel.addRange(r);var same=sel.getRangeAt(0)===r;r.setStart(p1.firstChild,0);return [same,sel.toString(),sel.anchorOffset,sel.direction]});
+T("addRangeSecondIgnored",function(){sel.removeAllRanges();var r=document.createRange();r.selectNodeContents(b);var r2=document.createRange();r2.selectNodeContents(p2);sel.addRange(r);sel.addRange(r2);return [sel.rangeCount,sel.toString()]});
+T("getRangeAtBad",function(){sel.removeAllRanges();return sel.getRangeAt(0)});
+T("removeRange",function(){var r=document.createRange();r.selectNodeContents(b);sel.removeAllRanges();sel.addRange(r);sel.removeRange(r);return SS()});
+T("removeRangeNotFound",function(){var r=document.createRange();r.selectNodeContents(b);var r2=document.createRange();sel.removeAllRanges();sel.addRange(r);sel.removeRange(r2)});
+T("collapseToStartEnd",function(){sel.setBaseAndExtent(p2.firstChild,3,p1.firstChild,1);sel.collapseToStart();var x=SS();sel.setBaseAndExtent(p2.firstChild,3,p1.firstChild,1);sel.collapseToEnd();return [x,SS()]});
+T("collapseToStartEmpty",function(){sel.removeAllRanges();sel.collapseToStart()});
+T("emptyAlias",function(){sel.setBaseAndExtent(p1.firstChild,0,p1.firstChild,3);sel.empty();return [sel.rangeCount,sel.type]});
+T("setPositionAlias",function(){sel.setPosition(p2.firstChild,1);return SS()});
+T("rangeMutationReflects",function(){sel.setBaseAndExtent(p2.firstChild,1,p2.firstChild,4);p2.firstChild.insertData(0,"XY");var r=SS();p2.firstChild.deleteData(0,2);return r});
+T("documentGetSelectionSame",function(){return [document.getSelection()===window.getSelection(),String(sel)===sel.toString()]});
+</script>
+</body></html>

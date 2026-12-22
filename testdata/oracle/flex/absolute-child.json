@@ -10,6 +10,5 @@
     {
       "layout": "#b"
     }
-  ],
-  "known_failure": "layout: the static position of an absolutely positioned flex child ignores justify-content/align-items:center ([0,0] instead of [145,20])"
+  ]
 }

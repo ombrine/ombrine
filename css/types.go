@@ -2,6 +2,7 @@ package css
 
 import (
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -269,10 +270,17 @@ func (f FontStyle) String() string {
 type VerticalAlign struct {
 	Keyword VerticalAlignKeyword
 	Length  Length
+	// Specified is the computed value before percentages were resolved
+	// against the line height (Length holds the resolved px); it is what
+	// getComputedStyle reports. Zero when there was no percentage.
+	Specified Length
 }
 
 func (v VerticalAlign) String() string {
 	if v.Keyword == VerticalAlignKeywordLength {
+		if v.Specified.Unit == UnitPercent || v.Specified.Unit == UnitCalc {
+			return v.Specified.String()
+		}
 		return v.Length.String()
 	}
 	return v.Keyword.String()
@@ -581,6 +589,11 @@ type ContentItem struct {
 	Name  string          // counter name
 	Style CounterStyleRef // counter style (default decimal)
 	Image Image
+	// AttrValue is the attribute's value when the style was computed
+	// (attr() items with AttrResolved set). It is used for serialization
+	// only; renderers should read the live attribute.
+	AttrValue    string
+	AttrResolved bool
 }
 
 // Content is the computed content value.
@@ -597,19 +610,41 @@ func (c Content) String() string {
 	case ContentNone:
 		return "none"
 	}
-	var parts []string
-	for _, it := range c.Items {
-		parts = append(parts, it.String())
-	}
-	s := strings.Join(parts, " ")
+	s := contentItemsString(c.Items)
 	if len(c.Alt) > 0 {
-		var alt []string
-		for _, it := range c.Alt {
-			alt = append(alt, it.String())
-		}
-		s += " / " + strings.Join(alt, " ")
+		s += " / " + contentItemsString(c.Alt)
 	}
 	return s
+}
+
+// contentItemsString serializes content items; adjacent strings (and
+// resolved attr() values) merge into one string, as in Chromium.
+func contentItemsString(items []ContentItem) string {
+	var parts []string
+	var str strings.Builder
+	inStr := false
+	flush := func() {
+		if inStr {
+			parts = append(parts, SerializeString(str.String()))
+			str.Reset()
+			inStr = false
+		}
+	}
+	for _, it := range items {
+		switch {
+		case it.Kind == ContentString:
+			str.WriteString(it.Text)
+			inStr = true
+		case it.Kind == ContentAttr && it.AttrResolved:
+			str.WriteString(it.AttrValue)
+			inStr = true
+		default:
+			flush()
+			parts = append(parts, it.String())
+		}
+	}
+	flush()
+	return strings.Join(parts, " ")
 }
 
 func (it ContentItem) String() string {
@@ -696,6 +731,10 @@ type TimingFunction struct {
 	Steps          int
 	StepPos        int
 	Points         []LinearStop
+	// Spelled records the author's spelling for serialization: a
+	// cubic-bezier() function (not a keyword), or the legacy "start"
+	// step position (step-start, steps(n, start)).
+	Spelled bool
 }
 
 // Standard easing functions.
@@ -711,6 +750,9 @@ func (t TimingFunction) String() string {
 	switch t.Kind {
 	case TimingCubicBezier:
 		b := [4]float64{t.X1, t.Y1, t.X2, t.Y2}
+		if t.Spelled {
+			b = [4]float64{-1, -1, -1, -1} // keep the function form
+		}
 		switch b {
 		case [4]float64{Ease.X1, Ease.Y1, Ease.X2, Ease.Y2}:
 			return "ease"
@@ -724,6 +766,9 @@ func (t TimingFunction) String() string {
 		return "cubic-bezier(" + FormatNumber(t.X1) + ", " + FormatNumber(t.Y1) + ", " + FormatNumber(t.X2) + ", " + FormatNumber(t.Y2) + ")"
 	case TimingSteps:
 		pos := [...]string{"", ", jump-start", ", jump-none", ", jump-both"}[t.StepPos]
+		if t.StepPos == StepJumpStart && t.Spelled {
+			pos = ", start"
+		}
 		return "steps(" + strconv.Itoa(t.Steps) + pos + ")"
 	}
 	if len(t.Points) > 0 {
@@ -1204,7 +1249,7 @@ func (s BasicShape) String() string {
 		for i, a := range s.Args {
 			parts[i] = a.String()
 		}
-		return "inset(" + strings.Join(parts, " ") + ")"
+		return "inset(" + minimizeBox(parts) + ")"
 	case ShapeCircle:
 		return "circle(" + shapeRadius(s.Args[0]) + " at " + s.Center.String() + ")"
 	case ShapeEllipse:
@@ -1270,6 +1315,12 @@ func (r Rotate) String() string {
 	if r.X == 0 && r.Y == 0 {
 		return FormatNumber(r.Angle) + "deg"
 	}
+	switch {
+	case r.X > 0 && r.Y == 0 && r.Z == 0:
+		return "x " + FormatNumber(r.Angle) + "deg"
+	case r.X == 0 && r.Y > 0 && r.Z == 0:
+		return "y " + FormatNumber(r.Angle) + "deg"
+	}
 	return FormatNumber(r.X) + " " + FormatNumber(r.Y) + " " + FormatNumber(r.Z) + " " + FormatNumber(r.Angle) + "deg"
 }
 
@@ -1301,6 +1352,27 @@ type FontFeature struct {
 func formatFeatures(f []FontFeature, variation bool) string {
 	if len(f) == 0 {
 		return "normal"
+	}
+	if !variation {
+		// font-feature-settings: sorted by tag, duplicates resolved to the
+		// last value, value 1 omitted (as Chromium serializes it)
+		last := map[string]float64{}
+		for _, x := range f {
+			last[x.Tag] = x.Value
+		}
+		tags := make([]string, 0, len(last))
+		for t := range last {
+			tags = append(tags, t)
+		}
+		sort.Strings(tags)
+		parts := make([]string, len(tags))
+		for i, t := range tags {
+			parts[i] = SerializeString(t)
+			if v := last[t]; v != 1 {
+				parts[i] += " " + FormatNumber(v)
+			}
+		}
+		return strings.Join(parts, ", ")
 	}
 	var parts []string
 	for _, x := range f {

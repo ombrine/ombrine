@@ -1,0 +1,15 @@
+{
+  "title": "an auto table narrower than its content expands columns to their min-content widths",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#t"
+    },
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    }
+  ]
+}

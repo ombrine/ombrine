@@ -94,7 +94,7 @@ func (ds *docState) edit(n *dom.Node, r []rune, s string, inputType string, delS
 	bi.Interface = "InputEvent"
 	bi.Composed = true
 	hasData := strings.HasPrefix(inputType, "insert") && inputType != "insertLineBreak"
-	bi.Detail = &InputDetail{InputType: inputType, Data: string(ins), HasData: hasData}
+	bi.Detail = &InputDetail{InputType: inputType, Data: string(ins), HasData: hasData, IsComposing: ds.composing()}
 	if !ds.dispatch(n, bi) || !ds.current() {
 		return
 	}
@@ -119,7 +119,7 @@ func (ds *docState) edit(n *dom.Node, r []rune, s string, inputType string, delS
 	ie := dom.NewEvent("input", true, false)
 	ie.Interface = "InputEvent"
 	ie.Composed = true
-	ie.Detail = &InputDetail{InputType: inputType, Data: string(ins), HasData: hasData}
+	ie.Detail = &InputDetail{InputType: inputType, Data: string(ins), HasData: hasData, IsComposing: ds.composing()}
 	ds.dispatch(n, ie)
 }
 

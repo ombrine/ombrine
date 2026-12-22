@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"browser/css"
+	"browser/dom"
 	"browser/gfx/text"
 	"browser/layout/fc"
 )
@@ -41,6 +42,8 @@ type inlineItem struct {
 	w          float64 // atomic: margin-box width
 	ascent     float64 // atomic: distance from margin-box top to baseline
 	shaped     bool
+	lang       string // content language (inherited lang attribute)
+	symbol     markerSym
 }
 
 type ifcData struct {
@@ -61,8 +64,12 @@ func (l *lctx) collectInline(root *Box) *ifcData {
 	var sb strings.Builder
 	prevSpace := true
 	base := l.inheritedDecos(root)
-	var walk func(p *Box, decos []decoration, depth int)
-	walk = func(p *Box, decos []decoration, depth int) {
+	rootLang := ""
+	if n := nodeOf(root); n != nil {
+		rootLang = n.Lang()
+	}
+	var walk func(p *Box, decos []decoration, lang string, depth int)
+	walk = func(p *Box, decos []decoration, lang string, depth int) {
 		for _, c := range p.Kids {
 			c.ifcRoot = root
 			switch {
@@ -74,7 +81,8 @@ func (l *lctx) collectInline(root *Box) *ifcData {
 				start := sb.Len()
 				sb.WriteString(s)
 				d.items = append(d.items, inlineItem{kind: itText, box: c, style: c.Style, start: start, end: sb.Len(),
-					ws: c.Style.WhiteSpaceCollapse, nowrap: c.Style.TextWrapMode == css.TextWrapModeNowrap, decos: decos})
+					ws: c.Style.WhiteSpaceCollapse, nowrap: c.Style.TextWrapMode == css.TextWrapModeNowrap, decos: decos, lang: lang,
+					symbol: c.symbol})
 			case c.kind == kindBR:
 				start := sb.Len()
 				sb.WriteByte('\n')
@@ -83,7 +91,7 @@ func (l *lctx) collectInline(root *Box) *ifcData {
 			case c.kind == kindWBR:
 				start := sb.Len()
 				sb.WriteString("\u200b")
-				d.items = append(d.items, inlineItem{kind: itText, box: c, style: p.Style, start: start, end: sb.Len(), ws: css.WhiteSpaceCollapsePreserve})
+				d.items = append(d.items, inlineItem{kind: itText, box: c, style: p.Style, start: start, end: sb.Len(), ws: css.WhiteSpaceCollapsePreserve, lang: lang})
 			case c.abspos:
 				d.items = append(d.items, inlineItem{kind: itAbs, box: c, style: c.Style, start: sb.Len(), end: sb.Len()})
 			case c.float != css.FloatNone:
@@ -94,8 +102,12 @@ func (l *lctx) collectInline(root *Box) *ifcData {
 					dd = append(decos[:len(decos):len(decos)], l.decoFor(c.Style))
 				}
 				d.items = append(d.items, inlineItem{kind: itOpen, box: c, style: c.Style, start: sb.Len(), end: sb.Len()})
+				cl := lang
+				if hasLangAttr(c.Node) {
+					cl = c.Node.Lang()
+				}
 				if depth < maxBoxDepth {
-					walk(c, dd, depth+1)
+					walk(c, dd, cl, depth+1)
 				}
 				d.items = append(d.items, inlineItem{kind: itClose, box: c, style: c.Style, start: sb.Len(), end: sb.Len()})
 			case c.inline:
@@ -112,7 +124,7 @@ func (l *lctx) collectInline(root *Box) *ifcData {
 			}
 		}
 	}
-	walk(root, base, 0)
+	walk(root, base, rootLang, 0)
 	d.para = sb.String()
 	opts := text.LineBreakOptions{}
 	switch root.Style.WordBreak {
@@ -247,6 +259,276 @@ func (d *ifcData) nextBreak(off int) (int, bool) {
 	return len(d.para), true
 }
 
+// hasLangAttr reports whether element n has its own lang or xml:lang
+// attribute (so its content language differs from its parent's).
+func hasLangAttr(n *dom.Node) bool {
+	if n == nil || n.Type != dom.ElementNode {
+		return false
+	}
+	for _, a := range n.Attrs {
+		if a.Name == "lang" {
+			return true
+		}
+	}
+	return false
+}
+
+// itemOpts returns the shaping options of a text item.
+func (l *lctx) itemOpts(it *inlineItem) text.ShapeOptions {
+	o := l.shapeOpts(it.style, it.level%2 == 1)
+	o.Language = it.lang
+	return o
+}
+
+// shapeItems shapes all unshaped text items of d. Adjacent text items
+// with the same font, shaping options and bidi level are shaped together
+// (as Blink does), so ligatures, kerning, Arabic joining and Indic
+// syllables cross inline element boundaries; the glyphs are then split
+// per item by cluster. Where the font changes inside an Arabic-script
+// word, the pieces are shaped with a zero width joiner on the joining
+// side so that the letters keep their connected forms. Finally, soft wrap
+// opportunities inside a glyph cluster are suppressed.
+func (l *lctx) shapeItems(d *ifcData) {
+	items := d.items
+	para := d.para
+	changed := false
+	for i := 0; i < len(items); {
+		it := &items[i]
+		if it.kind != itText || it.shaped {
+			i++
+			continue
+		}
+		it.font = l.font(it.style)
+		if it.font.face == nil || it.symbol != 0 {
+			l.shapeItem(it, para)
+			i++
+			continue
+		}
+		opts := l.itemOpts(it)
+		caps := synthCapsFor(it.style, it.font)
+		members := []int{i}
+		last := i
+		j := i + 1
+		for ; j < len(items); j++ {
+			nx := &items[j]
+			if nx.kind == itOpen || nx.kind == itClose {
+				continue
+			}
+			if nx.kind != itText || nx.shaped || nx.start != items[last].end || nx.level != it.level || nx.symbol != 0 {
+				break
+			}
+			nf := l.font(nx.style)
+			if nf != it.font {
+				break
+			}
+			no := l.itemOpts(nx)
+			if !sameShaping(&opts, &no) || synthCapsFor(nx.style, nf) != caps {
+				break
+			}
+			members = append(members, j)
+			last = j
+		}
+		gs, ge := it.start, items[last].end
+		src := para[gs:ge]
+		pre, post := l.joinContext(items, i, last, para)
+		shapeSrc := src
+		off := 0
+		if pre {
+			shapeSrc = zwj + shapeSrc
+			off = len(zwj)
+		}
+		if post {
+			shapeSrc += zwj
+		}
+		glyphs := shapeWith(it.font, shapeSrc, opts, caps)
+		rtl := it.level%2 == 1
+		if rtl {
+			// RTL shaping mirrors brackets and returns visual order; keep
+			// logical order here (lines reverse RTL runs when emitted)
+			for a, b := 0, len(glyphs)-1; a < b; a, b = a+1, b-1 {
+				glyphs[a], glyphs[b] = glyphs[b], glyphs[a]
+			}
+		}
+		// split per member by cluster (clusters are non-decreasing now)
+		k := 0
+		for k < len(glyphs) && glyphs[k].Cluster < off {
+			k++ // joiner context
+		}
+		for mi, m := range members {
+			mt := &items[m]
+			mt.shaped = true
+			mt.font = it.font
+			end := mt.end - gs + off
+			if mi == len(members)-1 {
+				end = len(src) + off
+			}
+			k0 := k
+			for k < len(glyphs) && glyphs[k].Cluster < end {
+				k++
+			}
+			g := make(text.Glyphs, k-k0)
+			copy(g, glyphs[k0:k])
+			base := mt.start - gs + off
+			x := 0.0
+			for q := range g {
+				g[q].Cluster -= base
+				if g[q].Cluster < 0 {
+					g[q].Cluster = 0
+				}
+				g[q].X = x
+				x += g[q].Advance
+			}
+			mt.glyphs = g
+			l.finishItem(mt, para)
+		}
+		changed = true
+		i = j
+	}
+	if changed {
+		d.clusterBreaks()
+	}
+}
+
+// zwj is U+200D ZERO WIDTH JOINER.
+const zwj = "\u200d"
+
+// joinContext reports whether the text of items first..last must be
+// shaped with a joiner before / after it: the neighbouring text (in
+// another font) continues an Arabic-script word that joins across the
+// boundary.
+func (l *lctx) joinContext(items []inlineItem, first, last int, para string) (pre, post bool) {
+	it := &items[first]
+	// previous text item
+	for p := first - 1; p >= 0; p-- {
+		pt := &items[p]
+		if pt.kind == itOpen || pt.kind == itClose {
+			continue
+		}
+		if pt.kind == itText && pt.end == it.start && pt.level == it.level && pt.end > pt.start {
+			r0, _ := utf8.DecodeLastRuneInString(para[pt.start:pt.end])
+			r1, _ := utf8.DecodeRuneInString(para[it.start:it.end])
+			if isJoiningScript(r0) && isJoiningScript(r1) {
+				pre = l.joinsAcross(pt, para[pt.start:pt.end], true) && l.joinsAcross(it, para[it.start:items[last].end], false)
+			}
+		}
+		break
+	}
+	lt := &items[last]
+	for n := last + 1; n < len(items); n++ {
+		nt := &items[n]
+		if nt.kind == itOpen || nt.kind == itClose {
+			continue
+		}
+		if nt.kind == itText && nt.start == lt.end && nt.level == lt.level && nt.end > nt.start {
+			r0, _ := utf8.DecodeLastRuneInString(para[lt.start:lt.end])
+			r1, _ := utf8.DecodeRuneInString(para[nt.start:nt.end])
+			if isJoiningScript(r0) && isJoiningScript(r1) {
+				post = l.joinsAcross(lt, para[it.start:lt.end], true) && l.joinsAcross(nt, para[nt.start:nt.end], false)
+			}
+		}
+		break
+	}
+	return pre, post
+}
+
+// joinsAcross reports whether the end (forward) or the start (!forward)
+// of s, in item it's font, takes a connected form next to a joiner: the
+// shaper decides, so no joining-type tables are needed here.
+func (l *lctx) joinsAcross(it *inlineItem, s string, forward bool) bool {
+	f := l.font(it.style)
+	if f.face == nil || s == "" {
+		return false
+	}
+	// a short piece of the boundary word is enough
+	if forward {
+		for n, i := 0, len(s); i > 0; n++ {
+			_, sz := utf8.DecodeLastRuneInString(s[:i])
+			i -= sz
+			if n >= 4 || i == 0 {
+				s = s[i:]
+				break
+			}
+		}
+	} else {
+		for n, i := 0, 0; i < len(s); n++ {
+			_, sz := utf8.DecodeRuneInString(s[i:])
+			i += sz
+			if n >= 4 || i == len(s) {
+				s = s[:i]
+				break
+			}
+		}
+	}
+	o := l.itemOpts(it)
+	plain := text.Shape(f.face, f.size, s, o)
+	var joined text.Glyphs
+	off := 0
+	if forward {
+		joined = text.Shape(f.face, f.size, s+zwj, o)
+	} else {
+		joined = text.Shape(f.face, f.size, zwj+s, o)
+		off = len(zwj)
+	}
+	var ids []text.GlyphID
+	for _, g := range joined {
+		if c := g.Cluster - off; c >= 0 && c < len(s) {
+			ids = append(ids, g.ID)
+		}
+	}
+	if len(ids) != len(plain) {
+		return true
+	}
+	for k := range plain {
+		if plain[k].ID != ids[k] {
+			return true
+		}
+	}
+	return false
+}
+
+// isJoiningScript reports whether r belongs to a cursive joining script
+// (Arabic, Syriac, N'Ko, Mongolian and related blocks).
+func isJoiningScript(r rune) bool {
+	return r >= 0x0600 && r <= 0x08FF || r >= 0xFB50 && r <= 0xFDFF || r >= 0xFE70 && r <= 0xFEFF ||
+		r >= 0x1800 && r <= 0x18AF || r >= 0x10D00 && r <= 0x10D3F || r >= 0x10F30 && r <= 0x10F6F || r == 0x200C || r == 0x200D
+}
+
+// clusterBreaks suppresses soft wrap opportunities that fall inside a
+// glyph cluster (a ligature, an Indic syllable, an emoji sequence).
+func (d *ifcData) clusterBreaks() {
+	for k, br := range d.breaks {
+		if br.Mandatory || !d.allowed[k] {
+			continue
+		}
+		it := d.itemAt(br.Pos)
+		if it == nil || it.kind != itText || !it.shaped || br.Pos <= it.start {
+			continue
+		}
+		if it.insideCluster(br.Pos-it.start, d.para[it.start:it.end]) {
+			d.allowed[k] = false
+		}
+	}
+}
+
+// insideCluster reports whether item-relative byte offset rel is strictly
+// inside a glyph cluster of the item (glyphs in logical order).
+func (it *inlineItem) insideCluster(rel int, s string) bool {
+	g := it.glyphs
+	if rel <= 0 || rel >= len(s) || len(g) == 0 {
+		return false
+	}
+	switch s[rel] {
+	case ' ', '\n', '\t':
+		return false
+	}
+	k := sort.Search(len(g), func(i int) bool { return g[i].Cluster >= rel })
+	if k < len(g) && g[k].Cluster == rel {
+		return false
+	}
+	// no glyph starts at rel: it is covered by the cluster before it
+	return k > 0
+}
+
 func (l *lctx) shapeItem(it *inlineItem, para string) {
 	if it.shaped {
 		return
@@ -254,9 +536,13 @@ func (l *lctx) shapeItem(it *inlineItem, para string) {
 	it.shaped = true
 	it.font = l.font(it.style)
 	s := para[it.start:it.end]
+	if it.symbol != 0 {
+		l.symbolItem(it, s)
+		return
+	}
 	if it.font.face != nil {
 		rtl := it.level%2 == 1
-		it.glyphs = text.Shape(it.font.face, it.font.size, s, l.shapeOpts(it.style, rtl))
+		it.glyphs = l.shape(it.style, it.font, s, rtl, it.lang)
 		if rtl {
 			// RTL shaping mirrors brackets and returns visual order; keep
 			// logical order here (lines reverse RTL runs when emitted)
@@ -271,6 +557,14 @@ func (l *lctx) shapeItem(it *inlineItem, para string) {
 			}
 		}
 	}
+	l.finishItem(it, para)
+}
+
+// finishItem computes the item's cumulative advances (cum) and applies
+// tab stops. Inside a cluster that spans several grapheme clusters (a
+// ligature), the cluster's advance is divided evenly among them.
+func (l *lctx) finishItem(it *inlineItem, para string) {
+	s := para[it.start:it.end]
 	n := len(s)
 	it.cum = make([]float64, n+1)
 	g := 0
@@ -282,6 +576,7 @@ func (l *lctx) shapeItem(it *inlineItem, para string) {
 		}
 		it.cum[i] = w
 	}
+	it.splitLigatures(s)
 	// tabs: advance to tab stops is approximated as tab-size spaces
 	if strings.IndexByte(s, '\t') >= 0 && it.ws != css.WhiteSpaceCollapseCollapse {
 		ts := 8.0
@@ -307,6 +602,49 @@ func (l *lctx) shapeItem(it *inlineItem, para string) {
 		for gi := range it.glyphs {
 			it.glyphs[gi].X = x
 			x += it.glyphs[gi].Advance
+		}
+	}
+}
+
+// splitLigatures spreads the advance of single-glyph clusters that cover
+// several grapheme clusters (ligatures such as "ffi") evenly over their
+// grapheme boundaries in cum.
+func (it *inlineItem) splitLigatures(s string) {
+	g := it.glyphs
+	var gb []int
+	for k := 0; k < len(g); k++ {
+		c := g[k].Cluster
+		if k > 0 && g[k-1].Cluster == c || k+1 < len(g) && g[k+1].Cluster == c {
+			continue // several glyphs share the cluster: keep it whole
+		}
+		end := len(s)
+		if k+1 < len(g) {
+			end = g[k+1].Cluster
+		}
+		if c < 0 || end > len(s) || end-c < 2 || g[k].Advance == 0 {
+			continue
+		}
+		if utf8.RuneCountInString(s[c:end]) < 2 {
+			continue
+		}
+		if gb == nil {
+			gb = text.GraphemeBoundaries(s)
+		}
+		// grapheme boundaries strictly inside (c, end)
+		a := sort.SearchInts(gb, c+1)
+		b := sort.SearchInts(gb, end)
+		if b <= a {
+			continue
+		}
+		parts := float64(b - a + 1)
+		x0 := it.cum[c]
+		adv := g[k].Advance
+		idx := 0
+		for p := c + 1; p < end; p++ {
+			for idx < b-a && gb[a+idx] <= p {
+				idx++
+			}
+			it.cum[p] = x0 + adv*float64(idx)/parts
 		}
 	}
 }
@@ -345,7 +683,8 @@ func (l *lctx) decoFor(cs *css.ComputedStyle) decoration {
 	if v, ok := fc.Length(cs.TextUnderlineOffset, f.size); ok {
 		off = v
 	}
-	return decoration{line: cs.TextDecorationLine, style: cs.TextDecorationStyle, color: col, thickness: th, offset: off, font: f}
+	return decoration{line: cs.TextDecorationLine, style: cs.TextDecorationStyle, color: col, thickness: th, offset: off,
+		offAuto: cs.TextUnderlineOffset.IsAuto(), font: f}
 }
 
 // inheritedDecos collects decorations propagated to root's inline content
@@ -432,6 +771,12 @@ type part struct {
 	it       int
 	from, to int
 	x, w     float64
+	tabs     []tabStop // tab widths resolved against the line's tab stops
+}
+
+type tabStop struct {
+	pos int     // paragraph offset of the tab
+	w   float64 // its advance
 }
 
 type lineBreaker struct {
@@ -452,6 +797,10 @@ type lineBreaker struct {
 	open       []int // item indices of inline boxes open at the current line start
 	deferred   []int
 	lines      []*lineBox
+	afterBreak bool // the previous line ended at a forced break
+	// outside list marker extent around the first line's baseline
+	markerTop, markerBot float64
+	hasMarker            bool
 }
 
 // layoutInlineContent lays out the inline-level content of block container
@@ -611,12 +960,14 @@ func (l *lctx) runLines(root *Box, f *bfc, bx, by, cbH float64, first ...*css.Co
 	if len(first) > 0 {
 		lb.firstStyle = first[0]
 	}
+	if m := root.marker; m != nil && m.kind == kindMarker {
+		lb.markerTop, lb.markerBot, lb.hasMarker = l.markerExtent(m)
+	}
 	// prepare items
+	l.shapeItems(d)
 	for i := range d.items {
 		it := &d.items[i]
 		switch it.kind {
-		case itText:
-			l.shapeItem(it, d.para)
 		case itOpen, itClose:
 			b := it.box
 			l.resolveEdges(b, lb.cw)
@@ -730,7 +1081,10 @@ func (lb *lineBreaker) run() {
 		left, right := lb.lineSpace(lb.y, lb.strutH)
 		ind := 0.0
 		cs := lb.root.Style
-		if lb.first != cs.TextIndent.Hanging {
+		// text-indent applies to the first line (and, with each-line, to
+		// lines after a forced break); hanging inverts that
+		indented := lb.first || cs.TextIndent.EachLine && lb.afterBreak
+		if indented != cs.TextIndent.Hanging {
 			ind = lb.indent()
 		}
 		avail := right - left - ind
@@ -738,6 +1092,7 @@ func (lb *lineBreaker) run() {
 		lw, trail := 0.0, 0.0
 		hasContent := false
 		forced := false
+		mandatory := false
 		for i < len(items) {
 			if items[i].kind == itBlock {
 				forced = true
@@ -750,7 +1105,7 @@ func (lb *lineBreaker) run() {
 				segParts = []part{{it: i, from: items[i].start, to: items[i].end}}
 				ni, noff = i+1, items[i].end
 			}
-			fits := lw-trail+segW-segTrail <= avail+eps
+			fits := lw+segW-segTrail <= avail+eps
 			if hasContent && !fits {
 				break
 			}
@@ -785,6 +1140,7 @@ func (lb *lineBreaker) run() {
 			}
 			if mand && noff >= np {
 				forced = true
+				mandatory = true
 				break
 			}
 			if i < len(items) && items[i].start > off {
@@ -793,6 +1149,7 @@ func (lb *lineBreaker) run() {
 		}
 		lb.finish(parts, left, ind, avail, forced || i >= len(items), hasContent)
 		lb.first = false
+		lb.afterBreak = mandatory
 		for _, fi := range lb.deferred {
 			lb.placeFloatAt(fi, lb.by+lb.cy+lb.y)
 		}
@@ -963,7 +1320,7 @@ func (lb *lineBreaker) emergencyCut(ps []part, avail float64) *cutResult {
 		gb := text.GraphemeBoundaries(s)
 		best := -1
 		for _, g := range gb {
-			if g == 0 {
+			if g == 0 || g < len(s) && it.insideCluster(p.from+g-it.start, lb.d.para[it.start:it.end]) {
 				continue
 			}
 			if w+it.textWidth(p.from, p.from+g) <= avail+eps || best < 0 && len(out) == 0 {

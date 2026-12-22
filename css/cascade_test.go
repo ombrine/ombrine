@@ -249,7 +249,7 @@ func TestComputedValues(t *testing.T) {
 		{"#d { border-width: 0.5px; border-style: solid }", "d", "border-top-width", "1px"},
 		{"#d { border-width: 2.5px; border-style: solid }", "d", "border-top-width", "2px"},
 		{"#d { outline: 3px solid }", "d", "outline-width", "3px"},
-		{"#d { outline-width: 3px }", "d", "outline-width", "0px"},
+		{"#d { outline-width: 3px }", "d", "outline-width", "3px"}, // not zeroed by style none (Chromium),
 		{"#s { float: left }", "s", "display", "block"},
 		{"#s { position: absolute }", "s", "display", "block"},
 		{"#s { position: absolute; float: left }", "s", "float", "none"},
@@ -295,7 +295,7 @@ func TestComputedValues(t *testing.T) {
 		{"#d { grid-template-columns: repeat(3, 1fr) }", "d", "grid-template-columns", "repeat(3, 1fr)"},
 		{"#d { grid-area: 1 / 2 / 3 / 4 }", "d", "grid-column-end", "4"},
 		{"#d { border-radius: 10px / 20px }", "d", "border-top-left-radius", "10px 20px"},
-		{"#d { content: 'a' attr(title) counter(x) }", "d", "content", `"a" attr(title) counter(x)`},
+		{"#d { content: 'a' attr(title) counter(x) }", "d", "content", `"a" counter(x)`}, // attr() resolved (no title) and merged
 		{"#d { width: -10px }", "d", "width", "auto"},
 		{"#d { width: 10 }", "d", "width", "auto"},
 		{"#d { color: rgb(0 0 0 / 0) }", "d", "color", "rgba(0, 0, 0, 0)"},
@@ -359,7 +359,7 @@ func TestCustomProperties(t *testing.T) {
 		}
 	}
 	cs := styleOf(t, "#s { --foo:  bar  baz ; }", tree(), "s")
-	if got := cs.GetPropertyValue("--foo"); got != "bar baz" {
+	if got := cs.GetPropertyValue("--foo"); got != "bar  baz" { // inner whitespace kept as written (Chromium)
 		t.Errorf("--foo = %q", got)
 	}
 }

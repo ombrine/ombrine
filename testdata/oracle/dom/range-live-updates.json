@@ -1,0 +1,60 @@
+{
+  "title": "Live Range boundary updates on splitText, normalize, removeChild, data changes and insertions",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.splitTextStart"
+    },
+    {
+      "js": "R.splitTextAtOffset"
+    },
+    {
+      "js": "R.splitTextDetached"
+    },
+    {
+      "js": "R.normalizeMerge"
+    },
+    {
+      "js": "R.removeChildContainer"
+    },
+    {
+      "js": "R.removeChildBefore"
+    },
+    {
+      "js": "R.removeChildAtBoundary"
+    },
+    {
+      "js": "R.insertBeforeShift"
+    },
+    {
+      "js": "R.appendAtEnd"
+    },
+    {
+      "js": "R.deleteData"
+    },
+    {
+      "js": "R.insertData"
+    },
+    {
+      "js": "R.replaceData"
+    },
+    {
+      "js": "R.dataSet"
+    },
+    {
+      "js": "R.appendData"
+    },
+    {
+      "js": "R.textContentReplace"
+    },
+    {
+      "js": "R.innerHTMLReplace"
+    },
+    {
+      "js": "R.moveNodeOut"
+    },
+    {
+      "js": "R.replaceWith"
+    }
+  ]
+}

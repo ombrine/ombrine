@@ -1,0 +1,93 @@
+{
+  "title": "structuredClone: Map/Set/Date/RegExp/typed arrays/cycles/errors, DataCloneError, transfer",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.primitives"
+    },
+    {
+      "js": "R.wrappers"
+    },
+    {
+      "js": "R.mapSetOrder"
+    },
+    {
+      "js": "R.dateRegExp"
+    },
+    {
+      "js": "R.cycles"
+    },
+    {
+      "js": "R.sharedRefs"
+    },
+    {
+      "js": "R.typedArrays"
+    },
+    {
+      "js": "R.resizableBuffer"
+    },
+    {
+      "js": "R.errors"
+    },
+    {
+      "js": "R.errorCustomName"
+    },
+    {
+      "js": "R.domException"
+    },
+    {
+      "js": "R.functionThrows"
+    },
+    {
+      "js": "R.symbolThrows"
+    },
+    {
+      "js": "R.symbolKeysIgnored"
+    },
+    {
+      "js": "R.domNodeThrows"
+    },
+    {
+      "js": "R.weakMapThrows"
+    },
+    {
+      "js": "R.promiseThrows"
+    },
+    {
+      "js": "R.gettersInvokedInOrder"
+    },
+    {
+      "js": "R.prototypeLost"
+    },
+    {
+      "js": "R.nonEnumerableDropped"
+    },
+    {
+      "js": "R.sparseArray"
+    },
+    {
+      "js": "R.transfer"
+    },
+    {
+      "js": "R.transferViewKeepsBuffer"
+    },
+    {
+      "js": "R.transferDuplicate"
+    },
+    {
+      "js": "R.transferNonTransferable"
+    },
+    {
+      "js": "R.transferDetached"
+    },
+    {
+      "js": "R.noArgs"
+    },
+    {
+      "js": "R.blobClone"
+    },
+    {
+      "js": "R.objectKeyOrder"
+    }
+  ]
+}

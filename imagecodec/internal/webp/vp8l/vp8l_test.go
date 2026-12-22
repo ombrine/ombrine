@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"browser/imagecodec/internal/common"
+	"browser/internal/fuzzcheck"
 )
 
 // vp8lChunks extracts "VP8L" payloads (also inside ANMF) from a WebP file.
@@ -164,18 +165,20 @@ func FuzzVP8L(f *testing.F) {
 	}
 	l := common.Limits{MaxPixels: 1 << 22, MaxWidth: 4096, MaxHeight: 4096}.Normalize()
 	f.Fuzz(func(t *testing.T, data []byte) {
-		m, err := Decode(data, l)
-		if m != nil {
-			w, h, _, _ := DecodeHeader(data)
-			if m.Bounds().Dx() != w || m.Bounds().Dy() != h {
-				t.Fatalf("bounds %v vs header %dx%d", m.Bounds(), w, h)
+		fuzzcheck.Run(t, func() {
+			m, err := Decode(data, l)
+			if m != nil {
+				w, h, _, _ := DecodeHeader(data)
+				if m.Bounds().Dx() != w || m.Bounds().Dy() != h {
+					t.Fatalf("bounds %v vs header %dx%d", m.Bounds(), w, h)
+				}
 			}
-		}
-		if m == nil && err == nil {
-			t.Fatal("nil image without error")
-		}
-		if len(data) > 5 {
-			DecodeAlpha(data[5:], 37, 11, l)
-		}
+			if m == nil && err == nil {
+				t.Fatal("nil image without error")
+			}
+			if len(data) > 5 {
+				DecodeAlpha(data[5:], 37, 11, l)
+			}
+		}, data)
 	})
 }

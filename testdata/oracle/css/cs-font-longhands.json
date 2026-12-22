@@ -1,0 +1,81 @@
+{
+  "title": "font longhand computed values: weights, sizes, styles, features",
+  "probes": [
+    {
+      "css": "#a1",
+      "prop": "font-weight"
+    },
+    {
+      "css": "#b1",
+      "prop": "font-weight"
+    },
+    {
+      "css": "#c",
+      "prop": "font-size"
+    },
+    {
+      "css": "#d",
+      "prop": "font-size"
+    },
+    {
+      "css": "#d",
+      "prop": "line-height"
+    },
+    {
+      "css": "#e",
+      "prop": "font-style"
+    },
+    {
+      "css": "#e",
+      "prop": "font-synthesis"
+    },
+    {
+      "css": "#e",
+      "prop": "font-kerning"
+    },
+    {
+      "css": "#f",
+      "prop": "font-feature-settings"
+    },
+    {
+      "css": "#f",
+      "prop": "font-variation-settings"
+    },
+    {
+      "css": "#g",
+      "prop": "line-height"
+    },
+    {
+      "css": "#g",
+      "prop": "font-variant-numeric"
+    },
+    {
+      "css": "#g",
+      "prop": "font-variant-ligatures"
+    },
+    {
+      "css": "#g",
+      "prop": "font-variant"
+    },
+    {
+      "css": "#g",
+      "prop": "font"
+    },
+    {
+      "css": "#h",
+      "prop": "font-size"
+    },
+    {
+      "css": "#h",
+      "prop": "font-stretch"
+    },
+    {
+      "css": "#h",
+      "prop": "font-optical-sizing"
+    },
+    {
+      "css": "#e",
+      "prop": "font"
+    }
+  ]
+}

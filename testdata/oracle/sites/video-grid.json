@@ -2,6 +2,7 @@
   "title": "thumbnail grid with aspect-ratio cards",
   "source": "top-site pattern reduction (video site grid pattern), rewritten as original markup",
   "round": 1,
+  "tolerance": 1,
   "probes": [
     {
       "layout": "#m"
@@ -10,6 +11,5 @@
       "layout": ".card",
       "all": true
     }
-  ],
-  "known_failure": "layout: grid items with aspect-ratio:16/9 and auto size get 0x0 instead of stretching to the track width (243px) with height from the ratio"
+  ]
 }

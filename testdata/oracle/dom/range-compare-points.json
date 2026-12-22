@@ -1,0 +1,66 @@
+{
+  "title": "Range compareBoundaryPoints, comparePoint, isPointInRange, intersectsNode",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.cbpAll"
+    },
+    {
+      "js": "R.cbpSelf"
+    },
+    {
+      "js": "R.cbpHow4"
+    },
+    {
+      "js": "R.cbpHowWrap"
+    },
+    {
+      "js": "R.cbpHowNeg"
+    },
+    {
+      "js": "R.cbpWrongDoc"
+    },
+    {
+      "js": "R.cbpOtherDoc"
+    },
+    {
+      "js": "R.comparePoint"
+    },
+    {
+      "js": "R.comparePointBadOffset"
+    },
+    {
+      "js": "R.comparePointDoctype"
+    },
+    {
+      "js": "R.comparePointDetached"
+    },
+    {
+      "js": "R.isPointInRange"
+    },
+    {
+      "js": "R.isPointInRangeDetached"
+    },
+    {
+      "js": "R.isPointInRangeBadOffset"
+    },
+    {
+      "js": "R.isPointInRangeDoctype"
+    },
+    {
+      "js": "R.intersectsNode"
+    },
+    {
+      "js": "R.intersectsNodeDetached"
+    },
+    {
+      "js": "R.intersectsCollapsedEdge"
+    },
+    {
+      "js": "R.intersectsBoundaryAfterNode"
+    },
+    {
+      "js": "R.compareNodeGone"
+    }
+  ]
+}

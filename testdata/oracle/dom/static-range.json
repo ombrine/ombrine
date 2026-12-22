@@ -1,0 +1,42 @@
+{
+  "title": "StaticRange construction, validation and lack of live updates",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.basic"
+    },
+    {
+      "js": "R.noLiveUpdate"
+    },
+    {
+      "js": "R.outOfRangeAllowed"
+    },
+    {
+      "js": "R.reversedCollapsed"
+    },
+    {
+      "js": "R.doctypeThrows"
+    },
+    {
+      "js": "R.attrThrows"
+    },
+    {
+      "js": "R.missingMember"
+    },
+    {
+      "js": "R.notNode"
+    },
+    {
+      "js": "R.noNew"
+    },
+    {
+      "js": "R.readonly"
+    },
+    {
+      "js": "R.offsetCoercion"
+    },
+    {
+      "js": "R.noCommonAncestor"
+    }
+  ]
+}

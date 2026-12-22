@@ -147,7 +147,40 @@ func (l *lctx) specW(b *Box, cbW float64) (float64, bool) {
 	if cbW < 0 && cs.Width.HasPercent() {
 		return 0, false
 	}
+	if w, ok := ratioWidth(cs, bp, b.border.V()+b.padding.V()-b.contentBoxGutterH(), -1); ok && b.kind != kindReplaced {
+		return w, true
+	}
 	return fc.Width(cs, cbW, bp)
+}
+
+// ratioWidth returns the border-box width transferred through
+// aspect-ratio from a definite height when width is auto (CSS Sizing 4
+// §5.1). bpW/bpV are the horizontal/vertical border+padding; cbH < 0
+// leaves percentage heights indefinite.
+func ratioWidth(cs *css.ComputedStyle, bpW, bpV, cbH float64) (float64, bool) {
+	if cs.AspectRatio.Ratio <= 0 || !cs.Width.IsAuto() || cs.Height.IsAuto() {
+		return 0, false
+	}
+	if cbH < 0 && cs.Height.HasPercent() {
+		return 0, false
+	}
+	h, ok := fc.Height(cs, cbH, bpV)
+	if !ok {
+		return 0, false
+	}
+	lo, hi := fc.MinMaxHeight(cs, cbH, bpV)
+	if cbH < 0 && cs.MinHeight.HasPercent() {
+		lo = bpV
+	}
+	if cbH < 0 && cs.MaxHeight.HasPercent() {
+		hi = math.Inf(1)
+	}
+	h = fc.ClampSize(h, lo, hi)
+	r := cs.AspectRatio.Ratio
+	if cs.BoxSizing == css.BoxSizingBorderBox {
+		return clampf(math.Max(h*r, bpW)), true
+	}
+	return clampf(math.Max(0, h-bpV)*r + bpW), true
 }
 
 // minMaxW returns border-box min/max widths.
@@ -439,12 +472,44 @@ func (l *lctx) definiteContentH(b *Box, cbH, forcedH float64) (float64, bool) {
 		h = fc.ClampSize(h, lo, hi)
 		return math.Max(0, h-bp), true
 	}
-	if b.Parent == nil {
-		// the root element's percentage heights resolve against the ICB
-		// only when specified; auto root height is indefinite
-		return 0, false
+	if h, ok := l.quirksFillH(b, cbH); ok {
+		return math.Max(0, h-bp), true
 	}
 	return 0, false
+}
+
+// quirksFillH returns the border-box height that html and body get from
+// the quirks-mode "html element fills the viewport" and "body element
+// fills the html element" quirks (HTML §15.3.7 / quirks spec §3.6-3.7):
+// a minimum height that also serves for percentage resolution.
+func (l *lctx) quirksFillH(b *Box, cbH float64) (float64, bool) {
+	if !l.quirks || b.Node == nil || b.pseudo != css.PseudoNone || b.kind != kindBlock || !b.inFlow() || b.inline || b.vert != vertNone {
+		return 0, false
+	}
+	if !b.Style.Height.IsAuto() {
+		return 0, false
+	}
+	switch {
+	case b.Parent == nil && b.Node.IsHTMLElement("html"):
+		return math.Max(0, l.vp.H-b.margin.V()), true
+	case b.Parent != nil && b.Parent.Parent == nil && b.Node.IsHTMLElement("body") && cbH >= 0:
+		return math.Max(0, cbH-b.margin.V()), true
+	}
+	return 0, false
+}
+
+// quirksPercentCB reports whether, in quirks mode, block b with an auto
+// height is skipped when its descendants resolve percentage heights (the
+// "percentage height calculation quirk"): they use b's containing block
+// height instead.
+func (l *lctx) quirksPercentCB(b *Box) bool {
+	if !l.quirks || b.kind != kindBlock || b.abspos || b.Parent == nil || b.vert != vertNone {
+		return false
+	}
+	if b.Parent.kind == kindFlex || b.Parent.kind == kindGrid {
+		return false
+	}
+	return b.Style.Height.IsAuto()
 }
 
 // usedHeight finishes the border-box height of b given its content height.
@@ -459,13 +524,23 @@ func (l *lctx) usedHeight(b *Box, contentH, cbH, forcedH float64) float64 {
 	h, ok := l.specH(b, cbH)
 	if !ok {
 		h = contentH + bp
-		if b.Style.AspectRatio.Ratio > 0 && b.kind != kindReplaced && b.W > 0 && contentH == 0 {
+		if fh, ok := l.quirksFillH(b, cbH); ok {
+			h = math.Max(h, fh)
+		}
+		if b.Style.AspectRatio.Ratio > 0 && (b.kind == kindBlock || b.kind == kindFlex || b.kind == kindGrid) {
 			r := b.Style.AspectRatio.Ratio
 			hh := b.W / r
 			if b.Style.BoxSizing != css.BoxSizingBorderBox {
-				hh = (b.W-b.border.H()-b.padding.H())/r + bp
+				hh = math.Max(0, b.W-b.border.H()-b.padding.H())/r + bp
 			}
-			h = math.Max(h, hh)
+			hh = math.Max(hh, bp)
+			// min-height: auto is content-based only for boxes whose
+			// overflow is visible (CSS Sizing 4 §5.1 automatic minimum)
+			if b.Style.MinHeight.IsAuto() && !b.isScrollContainer() && b.Style.OverflowY != css.OverflowClip {
+				h = math.Max(h, hh)
+			} else {
+				h = hh
+			}
 		}
 	}
 	lo, hi := l.minMaxH(b, cbH)

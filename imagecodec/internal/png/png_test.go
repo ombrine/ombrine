@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"browser/imagecodec/internal/common"
+	"browser/internal/fuzzcheck"
 )
 
 const testdata = "../../testdata/png"
@@ -645,10 +646,12 @@ func FuzzPNG(f *testing.F) {
 	f.Add(craft{w: 9, h: 7, depth: 2, ct: ctGray, interlace: true}.build(r))
 	f.Add(craft{w: 9, h: 7, depth: 16, ct: ctRGBA, interlace: true}.build(r))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		fuzzOne(t, data)
-		// Most mutations break chunk CRCs; also try with CRCs repaired so
-		// that the fuzzer reaches the image decoding paths.
-		fuzzOne(t, fixCRCs(data))
+		fuzzcheck.Run(t, func() {
+			fuzzOne(t, data)
+			// Most mutations break chunk CRCs; also try with CRCs repaired so
+			// that the fuzzer reaches the image decoding paths.
+			fuzzOne(t, fixCRCs(data))
+		}, data)
 	})
 }
 

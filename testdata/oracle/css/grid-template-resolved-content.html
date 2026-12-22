@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>grid-template-resolved-content</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g1{display:grid;width:400px;grid-template-columns:100px 1fr 2fr;gap:10px}
+#g2{display:grid;width:400px;grid-template-columns:[a] 50px [b c] repeat(2,[d] 20% [e]) [f]}
+#g3{display:grid;width:330px;grid-template-columns:repeat(auto-fill,100px);column-gap:10px}
+#g4{display:grid;grid-template-columns:none;grid-template-rows:none}
+#g5{display:grid;grid-template-columns:50px 50px;grid-template-rows:30px}
+#g5 div{height:20px}
+#g6{display:block;grid-template-columns:repeat(2,1fr)}
+#g7{display:grid;width:300px;grid-template-columns:minmax(100px,1fr) 1fr}
+#g8{display:grid;width:300px;grid-template-columns:auto 1fr}
+</style></head>
+<body>
+<div id=g1></div><div id=g2></div><div id=g3></div><div id=g4></div>
+<div id=g5><div></div><div></div><div></div><div></div><div></div></div>
+<div id=g6></div><div id=g7><div>x</div></div><div id=g8><div>xx</div><div>y</div></div>
+</body></html>

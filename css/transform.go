@@ -544,3 +544,131 @@ func recompose2D(d decomp2D) geom.Matrix {
 	res := geom.Translate(d.tx, d.ty).Mul(r).Mul(inner).Mul(geom.Scale(d.sx, d.sy))
 	return res
 }
+
+// Matrix4 is a 4×4 transform matrix in CSS matrix3d() order (column-major:
+// M[c*4+r]).
+type Matrix4 [16]float64
+
+// Identity4 is the identity Matrix4.
+var Identity4 = Matrix4{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
+
+// Mul returns m×n (n is applied first).
+func (m Matrix4) Mul(n Matrix4) Matrix4 {
+	var out Matrix4
+	for c := 0; c < 4; c++ {
+		for r := 0; r < 4; r++ {
+			s := 0.0
+			for k := 0; k < 4; k++ {
+				s += m[k*4+r] * n[c*4+k]
+			}
+			out[c*4+r] = s
+		}
+	}
+	return out
+}
+
+// IsAffine reports whether m is a 2D affine transform (serializable as
+// matrix()).
+func (m Matrix4) IsAffine() bool {
+	z := func(v float64) bool { return math.Abs(v) < 1e-12 }
+	return z(m[2]) && z(m[3]) && z(m[6]) && z(m[7]) && z(m[8]) && z(m[9]) && z(m[11]) && z(m[14]) &&
+		z(m[10]-1) && z(m[15]-1)
+}
+
+// Matrix4 returns the full 3D matrix of the list for a w×h reference box.
+func (t TransformList) Matrix4(w, h float64) Matrix4 {
+	m := Identity4
+	for _, f := range t {
+		m = m.Mul(f.Matrix4(w, h))
+	}
+	return m
+}
+
+func rotate4(x, y, z, deg float64) Matrix4 {
+	l := math.Sqrt(x*x + y*y + z*z)
+	if l == 0 || math.IsNaN(l) || math.IsInf(l, 0) {
+		return Identity4
+	}
+	x, y, z = x/l, y/l, z/l
+	a := rad(deg)
+	s, c := math.Sin(a), math.Cos(a)
+	return Matrix4{
+		c + x*x*(1-c), y*x*(1-c) + z*s, z*x*(1-c) - y*s, 0,
+		x*y*(1-c) - z*s, c + y*y*(1-c), z*y*(1-c) + x*s, 0,
+		x*z*(1-c) + y*s, y*z*(1-c) - x*s, c + z*z*(1-c), 0,
+		0, 0, 0, 1,
+	}
+}
+
+// Matrix4 returns the 4×4 matrix of one function.
+func (f TransformFunc) Matrix4(w, h float64) Matrix4 {
+	n := func(i int) float64 {
+		if i < len(f.N) {
+			return f.N[i]
+		}
+		return 0
+	}
+	m := Identity4
+	switch f.Kind {
+	case TfMatrix:
+		m[0], m[1], m[4], m[5], m[12], m[13] = n(0), n(1), n(2), n(3), n(4), n(5)
+	case TfMatrix3d:
+		for i := range m {
+			m[i] = n(i)
+		}
+	case TfTranslate, TfTranslate3d:
+		m[12], m[13], m[14] = f.L[0].ResolvePx(w), f.L[1].ResolvePx(h), f.L[2].ResolvePx(0)
+		if f.Kind == TfTranslate {
+			m[14] = 0
+		}
+	case TfTranslateX:
+		m[12] = f.L[0].ResolvePx(w)
+	case TfTranslateY:
+		m[13] = f.L[0].ResolvePx(h)
+	case TfTranslateZ:
+		m[14] = f.L[0].ResolvePx(0)
+	case TfScale:
+		m[0], m[5] = n(0), n(1)
+	case TfScale3d:
+		m[0], m[5], m[10] = n(0), n(1), n(2)
+	case TfScaleX:
+		m[0] = n(0)
+	case TfScaleY:
+		m[5] = n(0)
+	case TfScaleZ:
+		m[10] = n(0)
+	case TfRotate, TfRotateZ:
+		return rotate4(0, 0, 1, n(0))
+	case TfRotateX:
+		return rotate4(1, 0, 0, n(0))
+	case TfRotateY:
+		return rotate4(0, 1, 0, n(0))
+	case TfRotate3d:
+		return rotate4(n(0), n(1), n(2), n(3))
+	case TfSkew:
+		m[4], m[1] = math.Tan(rad(n(0))), math.Tan(rad(n(1)))
+	case TfSkewX:
+		m[4] = math.Tan(rad(n(0)))
+	case TfSkewY:
+		m[1] = math.Tan(rad(n(0)))
+	case TfPerspective:
+		if l := f.L[0]; l.Unit == UnitPx {
+			d := math.Max(l.Value, 1)
+			m[11] = -1 / d
+		}
+	}
+	return m
+}
+
+// cssString serializes m as matrix() when affine, else matrix3d().
+func (m Matrix4) cssString() string {
+	if m.IsAffine() {
+		return "matrix(" + FormatNumber(m[0]) + ", " + FormatNumber(m[1]) + ", " + FormatNumber(m[4]) + ", " +
+			FormatNumber(m[5]) + ", " + FormatNumber(m[12]) + ", " + FormatNumber(m[13]) + ")"
+	}
+	parts := make([]string, 16)
+	for i, v := range m {
+		parts[i] = FormatNumber(v)
+	}
+	return "matrix3d(" + strings.Join(parts, ", ") + ")"
+}

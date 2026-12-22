@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"browser/imagecodec/internal/common"
+	"browser/internal/fuzzcheck"
 )
 
 // vp8Chunks extracts every "VP8 " payload from a WebP file, including those
@@ -166,17 +167,19 @@ func FuzzVP8(f *testing.F) {
 	}
 	l := common.Limits{MaxPixels: 1 << 22, MaxWidth: 4096, MaxHeight: 4096}.Normalize()
 	f.Fuzz(func(t *testing.T, data []byte) {
-		fr, err := Decode(data, l)
-		if fr == nil {
-			if err == nil {
-				t.Fatal("nil frame without error")
+		fuzzcheck.Run(t, func() {
+			fr, err := Decode(data, l)
+			if fr == nil {
+				if err == nil {
+					t.Fatal("nil frame without error")
+				}
+				return
 			}
-			return
-		}
-		if fr.Rows <= 0 || fr.Rows > fr.Height {
-			t.Fatalf("rows %d of %d", fr.Rows, fr.Height)
-		}
-		fr.ToImage(nil, true)
-		fr.ToImage(make([]byte, fr.Width*fr.Height), false)
+			if fr.Rows <= 0 || fr.Rows > fr.Height {
+				t.Fatalf("rows %d of %d", fr.Rows, fr.Height)
+			}
+			fr.ToImage(nil, true)
+			fr.ToImage(make([]byte, fr.Width*fr.Height), false)
+		}, data)
 	})
 }

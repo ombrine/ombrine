@@ -1,0 +1,10 @@
+{
+  "title": "requestAnimationFrame callback ordering, cancelation, timestamps and microtasks between callbacks",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.log"
+    }
+  ]
+}

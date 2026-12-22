@@ -1,0 +1,18 @@
+{
+  "title": "percentage heights of items' children in an indefinite-height column container are auto",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#d"
+    }
+  ]
+}

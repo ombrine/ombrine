@@ -14,11 +14,24 @@ func (w *Window) wrapRange(r *dom.Range) js.Value {
 func (w *Window) installTraversal() {
 	ar := w.DefineClass("AbstractRange", "", nil, 0)
 	rh := func(c *Call) *dom.Range { return HostAs[*dom.Range](c) }
-	ar.Getter("startContainer", func(c *Call) js.Value { return w.Wrap(rh(c).StartContainer()) })
-	ar.Getter("startOffset", func(c *Call) js.Value { return Int(rh(c).StartOffset()) })
-	ar.Getter("endContainer", func(c *Call) js.Value { return w.Wrap(rh(c).EndContainer()) })
-	ar.Getter("endOffset", func(c *Call) js.Value { return Int(rh(c).EndOffset()) })
-	ar.Getter("collapsed", func(c *Call) js.Value { return Bool(rh(c).Collapsed()) })
+	// AbstractRange getters serve live Ranges and StaticRanges.
+	abs := func(c *Call) *staticRange {
+		if o := c.This.Object(); o != nil {
+			switch h := o.Host().(type) {
+			case *staticRange:
+				return h
+			case *dom.Range:
+				return &staticRange{h.StartContainer(), int64(h.StartOffset()), h.EndContainer(), int64(h.EndOffset())}
+			}
+		}
+		c.TypeError("Illegal invocation")
+		return nil
+	}
+	ar.Getter("startContainer", func(c *Call) js.Value { return w.Wrap(abs(c).sc) })
+	ar.Getter("startOffset", func(c *Call) js.Value { return Num(float64(abs(c).so)) })
+	ar.Getter("endContainer", func(c *Call) js.Value { return w.Wrap(abs(c).ec) })
+	ar.Getter("endOffset", func(c *Call) js.Value { return Num(float64(abs(c).eo)) })
+	ar.Getter("collapsed", func(c *Call) js.Value { a := abs(c); return Bool(a.sc == a.ec && a.so == a.eo) })
 	r := w.DefineClass("Range", "AbstractRange", func(c *Call) js.Value {
 		c.This.Object().SetHost(w.doc.CreateRange())
 		return js.Undefined
@@ -28,22 +41,50 @@ func (w *Window) installTraversal() {
 	r.Method("setStart", 2, func(c *Call) js.Value {
 		c.Need(2)
 		c.Check(rh(c).SetStart(c.NodeArg(0), int(c.ULong(1))))
+		w.rangeTouched(rh(c))
 		return js.Undefined
 	})
 	r.Method("setEnd", 2, func(c *Call) js.Value {
 		c.Need(2)
 		c.Check(rh(c).SetEnd(c.NodeArg(0), int(c.ULong(1))))
+		w.rangeTouched(rh(c))
 		return js.Undefined
 	})
-	r.Method("setStartBefore", 1, func(c *Call) js.Value { c.Need(1); c.Check(rh(c).SetStartBefore(c.NodeArg(0))); return js.Undefined })
-	r.Method("setStartAfter", 1, func(c *Call) js.Value { c.Need(1); c.Check(rh(c).SetStartAfter(c.NodeArg(0))); return js.Undefined })
-	r.Method("setEndBefore", 1, func(c *Call) js.Value { c.Need(1); c.Check(rh(c).SetEndBefore(c.NodeArg(0))); return js.Undefined })
-	r.Method("setEndAfter", 1, func(c *Call) js.Value { c.Need(1); c.Check(rh(c).SetEndAfter(c.NodeArg(0))); return js.Undefined })
-	r.Method("collapse", 0, func(c *Call) js.Value { rh(c).Collapse(c.Bool(0)); return js.Undefined })
-	r.Method("selectNode", 1, func(c *Call) js.Value { c.Need(1); c.Check(rh(c).SelectNode(c.NodeArg(0))); return js.Undefined })
+	r.Method("setStartBefore", 1, func(c *Call) js.Value {
+		c.Need(1)
+		c.Check(rh(c).SetStartBefore(c.NodeArg(0)))
+		w.rangeTouched(rh(c))
+		return js.Undefined
+	})
+	r.Method("setStartAfter", 1, func(c *Call) js.Value {
+		c.Need(1)
+		c.Check(rh(c).SetStartAfter(c.NodeArg(0)))
+		w.rangeTouched(rh(c))
+		return js.Undefined
+	})
+	r.Method("setEndBefore", 1, func(c *Call) js.Value {
+		c.Need(1)
+		c.Check(rh(c).SetEndBefore(c.NodeArg(0)))
+		w.rangeTouched(rh(c))
+		return js.Undefined
+	})
+	r.Method("setEndAfter", 1, func(c *Call) js.Value {
+		c.Need(1)
+		c.Check(rh(c).SetEndAfter(c.NodeArg(0)))
+		w.rangeTouched(rh(c))
+		return js.Undefined
+	})
+	r.Method("collapse", 0, func(c *Call) js.Value { rh(c).Collapse(c.Bool(0)); w.rangeTouched(rh(c)); return js.Undefined })
+	r.Method("selectNode", 1, func(c *Call) js.Value {
+		c.Need(1)
+		c.Check(rh(c).SelectNode(c.NodeArg(0)))
+		w.rangeTouched(rh(c))
+		return js.Undefined
+	})
 	r.Method("selectNodeContents", 1, func(c *Call) js.Value {
 		c.Need(1)
 		c.Check(rh(c).SelectNodeContents(c.NodeArg(0)))
+		w.rangeTouched(rh(c))
 		return js.Undefined
 	})
 	r.Method("compareBoundaryPoints", 2, func(c *Call) js.Value {
@@ -52,8 +93,8 @@ func (w *Window) installTraversal() {
 		if !ok {
 			c.TypeError("parameter 2 is not of type 'Range'.")
 		}
-		how := int(c.Num(0))
-		if how < 0 || how > 3 {
+		how := int(uint16(toUint32(c.Num(0)))) // WebIDL unsigned short
+		if how > 3 {
 			c.DOMError("NotSupportedError", "The comparison method provided must be one of 'START_TO_START', 'START_TO_END', 'END_TO_END', or 'END_TO_START'.")
 		}
 		v, err := rh(c).CompareBoundaryPoints(how, src)
@@ -160,17 +201,44 @@ func (w *Window) installTraversal() {
 		return w.newDOMRect(u, true)
 	})
 	sr := w.DefineClass("StaticRange", "AbstractRange", func(c *Call) js.Value {
-		rg := w.doc.CreateRange()
-		if o := c.Obj(0); o != nil {
-			sc := w.nodeOf(c.Get(o, "startContainer"))
-			ec := w.nodeOf(c.Get(o, "endContainer"))
-			if sc == nil || ec == nil {
-				c.TypeError("startContainer and endContainer are required.")
-			}
-			rg.SetStart(sc, int(toUint32(w.toNum(c.Get(o, "startOffset")))))
-			rg.SetEnd(ec, int(toUint32(w.toNum(c.Get(o, "endOffset")))))
+		c.Need(1)
+		o := c.Obj(0)
+		if o == nil {
+			c.TypeError("parameter 1 is not of type 'StaticRangeInit'.")
 		}
-		c.This.Object().SetHost(rg)
+		// StaticRangeInit members, converted in lexicographic order; all
+		// are required.
+		node := func(k string) *dom.Node {
+			v := c.Get(o, k)
+			if v.IsUndefined() {
+				c.TypeError("Failed to read the '%s' property from 'StaticRangeInit': Required member is undefined.", k)
+			}
+			if vo := v.Object(); vo != nil {
+				if _, ok := vo.Host().(*attrHost); ok {
+					c.DOMError("InvalidNodeTypeError", "The supplied node is an Attr.")
+				}
+			}
+			n := w.nodeOf(v)
+			if n == nil {
+				c.TypeError("Failed to read the '%s' property from 'StaticRangeInit': Failed to convert value to 'Node'.", k)
+			}
+			return n
+		}
+		off := func(k string) uint32 {
+			v := c.Get(o, k)
+			if v.IsUndefined() {
+				c.TypeError("Failed to read the '%s' property from 'StaticRangeInit': Required member is undefined.", k)
+			}
+			return toUint32(w.toNum(v))
+		}
+		ec := node("endContainer")
+		eo := off("endOffset")
+		sc := node("startContainer")
+		so := off("startOffset")
+		if sc.Type == dom.DocumentTypeNode || ec.Type == dom.DocumentTypeNode {
+			c.DOMError("InvalidNodeTypeError", "The supplied node is a DocumentType.")
+		}
+		c.This.Object().SetHost(&staticRange{sc, int64(so), ec, int64(eo)})
 		return js.Undefined
 	}, 1)
 	_ = sr
@@ -232,6 +300,14 @@ func (w *Window) installTraversal() {
 	ni.Method("detach", 0, func(c *Call) js.Value { return js.Undefined })
 
 	w.installSelection()
+}
+
+// staticRange is a StaticRange: boundary points that are never updated.
+type staticRange struct {
+	sc *dom.Node
+	so int64
+	ec *dom.Node
+	eo int64
 }
 
 type treeWalkerHost struct {
@@ -326,6 +402,14 @@ func (w *Window) getSelection() js.Value {
 		w.selectionObj = w.rt.NewHostObject(w.classes["Selection"].JS, &selectionHost{doc: w.doc})
 	}
 	return w.selectionObj.Value()
+}
+
+// rangeTouched queues selectionchange when a Range method changed the
+// boundary points of the selection's range.
+func (w *Window) rangeTouched(r *dom.Range) {
+	if w.doc != nil && w.doc.Selection().Range() == r {
+		w.queueSelectionChange()
+	}
 }
 
 // queueSelectionChange fires one selectionchange event at the document

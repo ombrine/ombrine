@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>cs-custom-props</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}@property --len{syntax:'<length>';inherits:true;initial-value:0px}@property --noinh{syntax:'<number>';inherits:false;initial-value:7}#p{--sp:  a  b   c ;--empty:;--n:1;--len:calc(1em + 1px);--noinh:3;font-size:10px}#a{--x:var(--y);--y:var(--x);color:var(--x,rgb(0,128,0));--z:var(--x,fallback)}#b{--w:10px;color:var(--w);margin-left:var(--nope,4px)}#c{--obj:{a:b};--q:'str';--comma:var(--nope,a,b)}@property --ang{syntax:'<angle>';inherits:false;initial-value:0deg}@property --col{syntax:'<color>';inherits:false;initial-value:black}@property --int{syntax:'<integer>';inherits:false;initial-value:0}@property --t{syntax:'<time>';inherits:false;initial-value:0s}@property --lp{syntax:'<length-percentage>';inherits:false;initial-value:0px}#r{--ang:0.25turn;--col:rgb(0 128 0);--int:calc(2.6);--len:abc;--t:250ms;--lp:calc(50% + 1in)}
+</style></head>
+<body>
+<div id=p><div id=a></div><div id=b></div><div id=c></div><div id=r></div></div>
+</body></html>

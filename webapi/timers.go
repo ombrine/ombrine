@@ -180,8 +180,9 @@ type rafEntry struct {
 }
 
 type rafState struct {
-	list   []*rafEntry
-	nextID int
+	list    []*rafEntry
+	running []*rafEntry // the callbacks of the frame being run
+	nextID  int
 }
 
 // HasAnimationFrameCallbacks reports whether rAF callbacks are pending.
@@ -201,6 +202,8 @@ func (w *Window) RunAnimationFrameCallbacks(ts float64) {
 	defer w.guard("RunAnimationFrameCallbacks", w.depth)
 	list := w.raf.list
 	w.raf.list = nil
+	w.raf.running = list // cancelAnimationFrame applies to them too
+	defer func() { w.raf.running = nil }()
 	for _, e := range list {
 		if e.canceled || w.closed {
 			continue
@@ -267,9 +270,11 @@ func (w *Window) installTimers(win *Class) {
 	})
 	win.Method("cancelAnimationFrame", 1, func(c *Call) js.Value {
 		id := int(c.Long(0))
-		for _, e := range w.raf.list {
-			if e.id == id {
-				e.canceled = true
+		for _, l := range [][]*rafEntry{w.raf.list, w.raf.running} {
+			for _, e := range l {
+				if e.id == id {
+					e.canceled = true
+				}
 			}
 		}
 		return js.Undefined

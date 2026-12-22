@@ -62,6 +62,10 @@ type Tree struct {
 	textMaps map[*Box]*textMap // text offset maps (selection queries)
 	order    map[*dom.Node]int // DOM preorder index (selection queries)
 	orderVer uint64
+
+	// buildRoot, when set, replaces buildTree(doc) in layoutPass (an SVG
+	// foreignObject subtree laid out as a root; foreign.go).
+	buildRoot func(bd *builder) *Box
 }
 
 // lctx carries per-layout state.
@@ -80,6 +84,7 @@ type lctx struct {
 	depth     int
 	work      int // box layouts performed (bounded by workBudget)
 	budget    int
+	quirks    bool // quirks-mode document (body/html fill and percentage height quirks)
 }
 
 // overBudget reports whether layout has done so much work that it must
@@ -159,7 +164,12 @@ func (t *Tree) layoutPass(vsbKnown bool) {
 	t.Root, t.boxOf, t.dl, t.textMaps = nil, map[*dom.Node]*Box{}, nil, nil
 	vp := t.vp
 	bd := &builder{t: t, r: t.r}
-	root := bd.buildTree(t.doc)
+	var root *Box
+	if t.buildRoot != nil {
+		root = t.buildRoot(bd)
+	} else {
+		root = bd.buildTree(t.doc)
+	}
 	t.Root = root
 	if root == nil {
 		t.docW, t.docH = vp.W, vp.H
@@ -177,6 +187,7 @@ func (t *Tree) layoutPass(vsbKnown bool) {
 	lvp := vp
 	lvp.W = math.Max(0, vp.W-t.vsb)
 	l := &lctx{t: t, r: t.r, res: t.res, fonts: t.res.Fonts(), vp: lvp, fontLocal: map[fontKey]*fontInfo{}, gen: 1, absq: map[*Box][]*Box{}, icb: root}
+	l.quirks = t.doc != nil && t.doc.Mode == dom.Quirks
 	l.budget = 64*bd.nboxes + 100000
 	if l.fonts == nil {
 		l.fonts = resource.Null{}.Fonts()

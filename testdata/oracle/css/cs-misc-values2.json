@@ -1,0 +1,109 @@
+{
+  "title": "assorted keyword and list computed values",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "text-indent"
+    },
+    {
+      "css": "#a",
+      "prop": "white-space"
+    },
+    {
+      "css": "#a",
+      "prop": "text-transform"
+    },
+    {
+      "css": "#a",
+      "prop": "cursor"
+    },
+    {
+      "css": "#a",
+      "prop": "will-change"
+    },
+    {
+      "css": "#a",
+      "prop": "filter"
+    },
+    {
+      "css": "#a",
+      "prop": "aspect-ratio"
+    },
+    {
+      "css": "#a",
+      "prop": "object-position"
+    },
+    {
+      "css": "#a",
+      "prop": "isolation"
+    },
+    {
+      "css": "#a",
+      "prop": "mix-blend-mode"
+    },
+    {
+      "css": "#a",
+      "prop": "touch-action"
+    },
+    {
+      "css": "#b",
+      "prop": "white-space"
+    },
+    {
+      "css": "#b",
+      "prop": "filter"
+    },
+    {
+      "css": "#b",
+      "prop": "aspect-ratio"
+    },
+    {
+      "css": "#b",
+      "prop": "word-break"
+    },
+    {
+      "css": "#b",
+      "prop": "overflow-wrap"
+    },
+    {
+      "css": "#b",
+      "prop": "hyphens"
+    },
+    {
+      "css": "#b",
+      "prop": "tab-size"
+    },
+    {
+      "css": "#b",
+      "prop": "clip-path"
+    },
+    {
+      "css": "#b",
+      "prop": "contain"
+    },
+    {
+      "css": "#c",
+      "prop": "white-space"
+    },
+    {
+      "css": "#c",
+      "prop": "text-wrap"
+    },
+    {
+      "css": "#c",
+      "prop": "user-select"
+    },
+    {
+      "css": "#c",
+      "prop": "image-rendering"
+    },
+    {
+      "css": "#c",
+      "prop": "resize"
+    },
+    {
+      "css": "#c",
+      "prop": "scrollbar-width"
+    }
+  ]
+}

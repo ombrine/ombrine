@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"browser/internal/fuzzcheck"
 	"browser/platform/internal/ptypes"
 )
 
@@ -361,11 +362,17 @@ func TestParseSetup(t *testing.T) {
 
 func FuzzParseSetup(f *testing.F) {
 	f.Add(buildSetup())
+	b := buildSetup()
+	f.Add(b[:len(b)-5])
 	f.Fuzz(func(t *testing.T, b []byte) {
-		s, err := parseSetup(b)
-		if err == nil && len(s.Screens) > 0 {
-			chooseVisual(s, &s.Screens[0])
-		}
+		fuzzcheck.Run(t, func() {
+			s, err := parseSetup(b)
+			if err == nil {
+				for i := range s.Screens {
+					chooseVisual(s, &s.Screens[i])
+				}
+			}
+		}, b)
 	})
 }
 

@@ -1,0 +1,13 @@
+{
+  "title": "Ordering of sync code, promises, queueMicrotask, MutationObserver, timers (equal delays, nesting) and rAF",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.log"
+    },
+    {
+      "js": "R.log2"
+    }
+  ]
+}

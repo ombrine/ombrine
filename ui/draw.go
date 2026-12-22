@@ -162,3 +162,28 @@ func fill(dst *image.RGBA, r image.Rectangle, c color.RGBA) {
 		copy(dst.Pix[o:o+len(row)], row)
 	}
 }
+
+// star draws a five-pointed star of outer radius r centred at cx,cy,
+// filled or outlined.
+func (p *painter) star(cx, cy, r float64, filled bool, paint gfx.Paint) {
+	var path gfx.Path
+	for i := 0; i < 10; i++ {
+		rad := r
+		if i%2 == 1 {
+			rad = r * 0.45
+		}
+		a := -math.Pi/2 + float64(i)*math.Pi/5
+		x, y := cx+rad*math.Cos(a), cy+rad*math.Sin(a)
+		if i == 0 {
+			path.MoveTo(x, y)
+		} else {
+			path.LineTo(x, y)
+		}
+	}
+	path.Close()
+	if filled {
+		p.c.Fill(&path, gfx.NonZero, paint)
+		return
+	}
+	p.c.Stroke(&path, gfx.StrokeStyle{Width: 1.4, Join: gfx.RoundJoin}, paint)
+}

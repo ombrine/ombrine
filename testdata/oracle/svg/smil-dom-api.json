@@ -1,0 +1,26 @@
+{
+  "title": "SVG SMIL DOM API (timing-independent parts)",
+  "probes": [
+    {
+      "js": "(function(){var $=function(i){return document.getElementById(i)};return [$('a') instanceof SVGAnimateElement,$('st') instanceof SVGSetElement,$('at') instanceof SVGAnimateTransformElement,$('am') instanceof SVGAnimateMotionElement,$('mp') instanceof SVGMPathElement,$('mp') instanceof SVGAnimationElement,Object.getPrototypeOf(SVGAnimateElement.prototype)===SVGAnimationElement.prototype,Object.getPrototypeOf(SVGAnimationElement.prototype)===SVGElement.prototype,Object.getPrototypeOf(SVGMPathElement.prototype)===SVGElement.prototype]})()"
+    },
+    {
+      "js": "(function(){var a=document.getElementById('a'),s=document.getElementById('s');return ['beginElement','beginElementAt','endElement','endElementAt','getStartTime','getCurrentTime','getSimpleDuration'].map(function(m){return typeof a[m]}).concat(['pauseAnimations','unpauseAnimations','animationsPaused','getCurrentTime','setCurrentTime'].map(function(m){return typeof s[m]}),[SVGAnimationElement.prototype.beginElementAt.length,SVGSVGElement.prototype.setCurrentTime.length])})()"
+    },
+    {
+      "js": "(function(){var $=function(i){return document.getElementById(i)};return [$('a').targetElement.id,$('b').targetElement.id,$('st').targetElement.id,$('mp').href.baseVal]})()"
+    },
+    {
+      "js": "(function(){var c=function(f){try{return String(f())}catch(e){return e.name}};var a=document.getElementById('a'),b=document.getElementById('b');return [c(function(){return a.getStartTime()}),c(function(){return a.getSimpleDuration()}),c(function(){return b.getSimpleDuration()}),c(function(){return a.beginElementAt(NaN)}),c(function(){return a.beginElementAt()}),c(function(){return document.getElementById('s').setCurrentTime(Infinity)})]})()"
+    },
+    {
+      "js": "(function(){var s=document.getElementById('s');var r=[s.animationsPaused()];s.pauseAnimations();r.push(s.animationsPaused());s.setCurrentTime(3);r.push(s.getCurrentTime());s.setCurrentTime(1.25);r.push(s.getCurrentTime(),document.getElementById('a').getCurrentTime());s.unpauseAnimations();r.push(s.animationsPaused());return r})()"
+    },
+    {
+      "js": "(function(){var a=document.getElementById('a'),n=[];var r=['onbegin' in a,'onend' in a,'onrepeat' in a,a.onbegin];a.onbegin=function(e){n.push('idl:'+e.type)};a.dispatchEvent(new Event('beginEvent'));a.setAttribute('onend','window.__smilEnd=event.type');a.dispatchEvent(new Event('endEvent'));r.push(n.join(),window.__smilEnd,typeof a.onend);return r})()"
+    },
+    {
+      "js": "[typeof TimeEvent, typeof document.getElementById('s').pauseAnimations]"
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "title": "Range insertNode and surroundContents edge cases",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.insertIntoText"
+    },
+    {
+      "js": "R.insertCollapsedInText"
+    },
+    {
+      "js": "R.insertAtElementBoundary"
+    },
+    {
+      "js": "R.insertFragment"
+    },
+    {
+      "js": "R.insertSelfContainer"
+    },
+    {
+      "js": "R.insertIntoComment"
+    },
+    {
+      "js": "R.insertDoctype"
+    },
+    {
+      "js": "R.insertAlreadyAtPoint"
+    },
+    {
+      "js": "R.surroundText"
+    },
+    {
+      "js": "R.surroundPartialNonText"
+    },
+    {
+      "js": "R.surroundWholeElements"
+    },
+    {
+      "js": "R.surroundWithDoc"
+    },
+    {
+      "js": "R.surroundWithFragment"
+    },
+    {
+      "js": "R.surroundCollapsed"
+    }
+  ]
+}

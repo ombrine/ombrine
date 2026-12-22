@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>StaticRange construction, validation and lack of live updates</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<div id=a>abcdef<b>x</b></div>
+<script>
+var a=document.getElementById("a");
+T("basic",function(){var s=new StaticRange({startContainer:a.firstChild,startOffset:1,endContainer:a,endOffset:2});return S(s).concat([s instanceof AbstractRange,s instanceof Range,Object.prototype.toString.call(s)])});
+T("noLiveUpdate",function(){var t=a.firstChild;var s=new StaticRange({startContainer:t,startOffset:4,endContainer:t,endOffset:5});t.deleteData(0,6);return S(s)});
+T("outOfRangeAllowed",function(){var s=new StaticRange({startContainer:a,startOffset:50,endContainer:a,endOffset:0});return S(s)});
+T("reversedCollapsed",function(){var s=new StaticRange({startContainer:a,startOffset:2,endContainer:a,endOffset:1});return s.collapsed});
+T("doctypeThrows",function(){return new StaticRange({startContainer:document.doctype,startOffset:0,endContainer:a,endOffset:0})});
+T("attrThrows",function(){var at=document.createAttribute("x");return new StaticRange({startContainer:a,startOffset:0,endContainer:at,endOffset:0})});
+T("missingMember",function(){return new StaticRange({startContainer:a,startOffset:0,endContainer:a})});
+T("notNode",function(){return new StaticRange({startContainer:{},startOffset:0,endContainer:a,endOffset:0})});
+T("noNew",function(){return StaticRange({startContainer:a,startOffset:0,endContainer:a,endOffset:0})});
+T("readonly",function(){var s=new StaticRange({startContainer:a,startOffset:0,endContainer:a,endOffset:1});s.startOffset=9;return s.startOffset});
+T("offsetCoercion",function(){var s=new StaticRange({startContainer:a,startOffset:"3",endContainer:a,endOffset:-1});return [s.startOffset,s.endOffset]});
+T("noCommonAncestor",function(){var s=new StaticRange({startContainer:a,startOffset:0,endContainer:a,endOffset:1});return ["commonAncestorContainer" in s,"toString" in s&&s.toString===Object.prototype.toString]});
+</script>
+</body></html>

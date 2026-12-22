@@ -17,6 +17,5 @@
       "css": "#g",
       "prop": "row-gap"
     }
-  ],
-  "known_failure": "webapi: getComputedStyle(grid).gridTemplateColumns returns the specified 'repeat(2, 50px)' instead of the resolved track list '50px 50px'"
+  ]
 }

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>structuredClone: Map/Set/Date/RegExp/typed arrays/cycles/errors, DataCloneError, transfer</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<script>
+T("primitives",function(){var v=structuredClone([1,-0,NaN,Infinity,"s",true,null,undefined,10n]);return [v.length,Object.is(v[1],-0),isNaN(v[2]),v[3]===Infinity,v[4],v[5],v[6],v[7]===undefined,typeof v[8],String(v[8])]});
+T("wrappers",function(){var v=structuredClone([new Number(3),new String("x"),new Boolean(false),Object(5n)]);return v.map(function(x){return [typeof x,Object.prototype.toString.call(x),String(x.valueOf())]})});
+T("mapSetOrder",function(){var m=new Map([["b",1],[{k:1},2],[3,"c"]]);var s=new Set([3,1,{a:2},1]);var cm=structuredClone(m),cs=structuredClone(s);return [Array.from(cm.keys()).map(function(k){return typeof k==="object"?JSON.stringify(k):k}),Array.from(cm.values()),Array.from(cs).map(function(x){return typeof x==="object"?JSON.stringify(x):x}),cm!==m]});
+T("dateRegExp",function(){var r=/a(b)c/gimsuy;r.lastIndex=3;var c=structuredClone({d:new Date(1234567890123),bad:new Date(NaN),r:r});return [c.d.getTime(),c.d instanceof Date,isNaN(c.bad.getTime()),c.r.source,c.r.flags,c.r.lastIndex,c.r instanceof RegExp]});
+T("cycles",function(){var o={name:"o"};o.self=o;var a=[o];o.arr=a;var c=structuredClone(o);return [c.self===c,c.arr[0]===c,c!==o]});
+T("sharedRefs",function(){var shared={x:1};var c=structuredClone({a:shared,b:shared,m:new Map([[shared,shared]])});return [c.a===c.b,c.m.keys().next().value===c.a,c.m.get(c.a)===c.b]});
+T("typedArrays",function(){var buf=new ArrayBuffer(8);var u8=new Uint8Array(buf);u8.set([1,2,3,4,5,6,7,8]);var c=structuredClone({a:new Uint16Array(buf,2,2),b:u8,dv:new DataView(buf,4,2),f:new Float64Array([1.5])});return [c.a.buffer===c.b.buffer,c.a.byteOffset,c.a.length,Array.from(c.a),c.dv.byteOffset,c.dv.getUint8(0),c.dv.buffer===c.b.buffer,c.f[0],Object.prototype.toString.call(c.dv)]});
+T("resizableBuffer",function(){var b=new ArrayBuffer(2,{maxByteLength:16});var c=structuredClone(b);return [c.resizable,c.maxByteLength,c.byteLength]});
+T("errors",function(){var e=new RangeError("bad",{cause:"c"});e.extra=1;var t=new TypeError("t");var c=structuredClone({e:e,t:t,x:new Error("x"),s:new SyntaxError("s"),u:new URIError("u"),ev:new EvalError("ev"),ref:new ReferenceError("r")});return [c.e instanceof RangeError,c.e.name,c.e.message,c.e.cause,c.e.extra,c.t.constructor.name,c.x.name,c.s.name,c.u.name,c.ev.name,c.ref.name,typeof c.e.stack]});
+T("errorCustomName",function(){var e=new Error("m");e.name="CustomThing";var c=structuredClone(e);var e2=new TypeError("m");e2.name="RangeError";return [c.name,Object.getPrototypeOf(c)===Error.prototype,structuredClone(e2).constructor.name]});
+T("domException",function(){var c=structuredClone(new DOMException("msg","NotFoundError"));return [c instanceof DOMException,c.name,c.message,c.code]});
+T("functionThrows",function(){try{structuredClone({f:function(){}})}catch(e){return [e.name,e instanceof DOMException,e.code]}});
+T("symbolThrows",function(){try{structuredClone(Symbol("x"))}catch(e){return e.name}});
+T("symbolKeysIgnored",function(){var o={a:1};o[Symbol("s")]=2;var c=structuredClone(o);return [Object.keys(c),Object.getOwnPropertySymbols(c).length]});
+T("domNodeThrows",function(){try{structuredClone(document.body)}catch(e){return e.name}});
+T("weakMapThrows",function(){try{structuredClone(new WeakMap())}catch(e){return e.name}});
+T("promiseThrows",function(){try{structuredClone(Promise.resolve())}catch(e){return e.name}});
+T("gettersInvokedInOrder",function(){var log=[];var o={get b(){log.push("b");return 1},a:2,get c(){log.push("c");return 3}};var c=structuredClone(o);return [log,Object.keys(c),Object.getOwnPropertyDescriptor(c,"b").value]});
+T("prototypeLost",function(){function K(){this.v=1}K.prototype.m=function(){};var c=structuredClone(new K());return [Object.getPrototypeOf(c)===Object.prototype,c.v,"m" in c]});
+T("nonEnumerableDropped",function(){var o={a:1};Object.defineProperty(o,"h",{value:2,enumerable:false});var arr=[1,2];arr.extra="x";return [Object.keys(structuredClone(o)),structuredClone(arr).extra]});
+T("sparseArray",function(){var a=[];a[2]="x";a.length=5;var c=structuredClone(a);return [c.length,0 in c,2 in c,c[2]]});
+T("transfer",function(){var b=new ArrayBuffer(4);new Uint8Array(b)[0]=9;var c=structuredClone({buf:b},{transfer:[b]});return [b.byteLength,b.detached,c.buf.byteLength,new Uint8Array(c.buf)[0]]});
+T("transferViewKeepsBuffer",function(){var b=new ArrayBuffer(4);var v=new Uint8Array(b,1,2);var c=structuredClone(v,{transfer:[b]});return [b.byteLength,c.byteOffset,c.length,c.buffer.byteLength]});
+T("transferDuplicate",function(){var b=new ArrayBuffer(4);try{structuredClone(b,{transfer:[b,b]})}catch(e){return [e.name,b.byteLength]}});
+T("transferNonTransferable",function(){try{structuredClone(1,{transfer:[{}]})}catch(e){return e.name}});
+T("transferDetached",function(){var b=new ArrayBuffer(4);structuredClone(b,{transfer:[b]});try{structuredClone(b)}catch(e){return e.name}});
+T("noArgs",function(){return structuredClone()});
+T("blobClone",function(){var c=structuredClone(new Blob(["abc"],{type:"text/plain"}));return [c instanceof Blob,c.size,c.type]});
+T("objectKeyOrder",function(){var c=structuredClone({b:1,2:"two",a:2,1:"one"});return Object.keys(c)});
+</script>
+</body></html>

@@ -1,0 +1,29 @@
+{
+  "title": "box-shadow / text-shadow component ordering",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "box-shadow"
+    },
+    {
+      "css": "#b",
+      "prop": "box-shadow"
+    },
+    {
+      "css": "#c",
+      "prop": "text-shadow"
+    },
+    {
+      "css": "#d",
+      "prop": "box-shadow"
+    },
+    {
+      "css": "#d",
+      "prop": "text-shadow"
+    },
+    {
+      "css": "#e",
+      "prop": "box-shadow"
+    }
+  ]
+}

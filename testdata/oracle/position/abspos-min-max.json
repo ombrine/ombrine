@@ -1,0 +1,15 @@
+{
+  "title": "abspos width from left/right is clamped by max-width and min-width",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

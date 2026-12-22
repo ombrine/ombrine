@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Ordering of sync code, promises, queueMicrotask, MutationObserver, timers (equal delays, nesting) and rAF</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<div id=a></div>
+<!--probe:R.log-->
+<!--probe:R.log2-->
+<script>
+window.done=false;R.log=[];R.log2=[];var L=R.log,a=document.getElementById("a");
+var mo=new MutationObserver(function(){L.push("mo");Promise.resolve().then(function(){L.push("mo-p")})});mo.observe(a,{attributes:true});
+setTimeout(function(){L.push("t0a");Promise.resolve().then(function(){L.push("t0a-p")});queueMicrotask(function(){L.push("t0a-qm")})},0);
+setTimeout(function(){L.push("t0b")});
+setTimeout(function(){L.push("tneg")},-5);
+setTimeout(function(x,y){L.push("targs:"+x+y)},0,"p","q");
+Promise.resolve().then(function(){L.push("p1");a.setAttribute("x","1");Promise.resolve().then(function(){L.push("p1-p")})});
+queueMicrotask(function(){L.push("qm1")});
+a.setAttribute("y","1");
+Promise.reject(new Error("e")).catch(function(){L.push("catch")});
+(async function(){L.push("async-sync");await null;L.push("async-1");await new Promise(function(r){r()});L.push("async-2")})();
+Promise.resolve().then(function(){return Promise.resolve()}).then(function(){L.push("thenable-resolved")});
+var id=setTimeout(function(){L.push("cleared")},0);clearTimeout(id);
+setTimeout(function(){var self=setTimeout(function(){L.push("self-cleared")},0);clearTimeout(self);L.push("t-clear")},0);
+L.push("sync");
+setTimeout(function(){
+  var L2=R.log2;
+  setTimeout(function(){L2.push("outer1");setTimeout(function(){L2.push("inner1")},0)},0);
+  setTimeout(function(){L2.push("outer2");setTimeout(function(){L2.push("inner2")},0)},0);
+  setTimeout(function(){L2.push("outer3")},0);
+  var iv=setInterval(function(){L2.push("iv");clearInterval(iv)},0);
+  setTimeout(function(){L2.push("done");window.done=true},200);
+},50);
+</script>
+</body></html>

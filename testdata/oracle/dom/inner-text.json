@@ -4,6 +4,5 @@
     {
       "js": "[document.getElementById('a').innerText, document.getElementById('a').textContent]"
     }
-  ],
-  "known_failure": "webapi: innerText ignores text-transform (returns 'up', Chromium 'UP')"
+  ]
 }

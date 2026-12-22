@@ -73,6 +73,12 @@ func navigationAllowed(initiator, u *url.URL, topLevel bool) error {
 		if strings.EqualFold(initiator.Scheme, "file") {
 			return nil
 		}
+		if n := aboutName(initiator); topLevel && (n == "history" || n == "bookmarks") {
+			// about:history / about:bookmarks list visited and saved
+			// file: pages (the user opened them before); not about:search,
+			// whose links come from the web
+			return nil
+		}
 		return errBlockedFile
 	case "about":
 		switch aboutName(u) {
@@ -83,8 +89,9 @@ func navigationAllowed(initiator, u *url.URL, topLevel bool) error {
 				return errBlockedScheme
 			}
 			return nil
-		case "search":
-			// an internal page may link to further result pages
+		case "search", "history", "bookmarks", "settings":
+			// an internal page may link to further result pages and to
+			// the other internal pages
 			if topLevel && isInternalPage(initiator) {
 				return nil
 			}
@@ -146,12 +153,21 @@ func redactURL(u *url.URL) string {
 }
 
 // openTab hands a page-initiated new-tab navigation (target=_blank,
-// middle click) to Config.OnOpenTab as an absolute URL, after the
-// top-level navigation policy check: the UI treats the URL like typed
-// input, so it must never see a URL the page could not navigate to.
+// middle click, window.open) to Config.OnOpenTab as an absolute URL,
+// after the top-level navigation policy check: the UI treats the URL like
+// typed input, so it must never see a URL the page could not navigate to.
+//
+// Sandboxing (HTML "allow-popups"): a sandboxed document without
+// allow-popups cannot create a new browsing context at all; with
+// allow-popups but without allow-popups-to-escape-sandbox the new
+// top-level context inherits the sandboxing flags, so the URL goes to
+// Config.OnOpenSandboxedTab with them (refused if that is nil), never to
+// OnOpenTab. Popup blocking: a new tab needs (and consumes) transient
+// user activation (engine/activation.go), so script cannot open tabs
+// without a user gesture (el.click() and form.submit() included).
 func (ds *docState) openTab(href string) {
 	p := ds.p
-	if p.cfg.OnOpenTab == nil {
+	if p.cfg.OnOpenTab == nil && p.cfg.OnOpenSandboxedTab == nil {
 		return
 	}
 	u, err := netload.Resolve(ds.baseURL(), href)
@@ -163,6 +179,28 @@ func (ds *docState) openTab(href string) {
 	}
 	if err := navigationAllowed(ds.url, u, true); err != nil {
 		p.console("error", err.Error()+": "+redactURL(u))
+		return
+	}
+	var sb *Sandbox
+	if ds.sandbox.on {
+		if !ds.sandbox.popups {
+			p.console("error", "Blocked opening '"+redactURL(u)+"' in a new window because the request was made in a sandboxed frame whose 'allow-popups' permission is not set.")
+			return
+		}
+		if !ds.sandbox.popupsEscape {
+			sb = &Sandbox{On: true, Allow: ds.sandbox.tokens()}
+		}
+	}
+	if sb != nil && p.cfg.OnOpenSandboxedTab == nil || sb == nil && p.cfg.OnOpenTab == nil {
+		p.console("error", "Blocked opening '"+redactURL(u)+"' in a new window: not supported for this document")
+		return
+	}
+	if !ds.consumeActivation() {
+		p.console("error", "Blocked opening '"+redactURL(u)+"' in a new window: popup blocked (no user activation)")
+		return
+	}
+	if sb != nil {
+		p.cfg.OnOpenSandboxedTab(u.String(), *sb)
 		return
 	}
 	p.cfg.OnOpenTab(u.String())

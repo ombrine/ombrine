@@ -4,6 +4,5 @@
     {
       "js": "(function(e){return [getComputedStyle(e,null).color,getComputedStyle(e,null).getPropertyValue('margin-left'),getComputedStyle(e,undefined).color,getComputedStyle(e,'').color]})(document.getElementById('a'))"
     }
-  ],
-  "known_failure": "webapi: getComputedStyle(el, null) returns an empty declaration (null is stringified to 'null' and treated as an unsupported pseudo-element)"
+  ]
 }

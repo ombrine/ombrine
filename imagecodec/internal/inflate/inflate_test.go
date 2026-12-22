@@ -8,6 +8,8 @@ import (
 	"io"
 	"math/rand"
 	"testing"
+
+	"browser/internal/fuzzcheck"
 )
 
 func testInputs() [][]byte {
@@ -173,18 +175,20 @@ func FuzzInflate(f *testing.F) {
 		f.Add(deflate(f, in, -2))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		out, _, err := Inflate(data, 1<<20)
-		if len(out) > 1<<20 {
-			t.Fatal("output exceeds limit")
-		}
-		// Cross-check with compress/flate on success.
-		if err == nil {
-			ref, rerr := io.ReadAll(io.LimitReader(flate.NewReader(bytes.NewReader(data)), 1<<20+1))
-			if rerr == nil && !bytes.Equal(ref, out) {
-				t.Fatalf("mismatch with compress/flate")
+		fuzzcheck.Run(t, func() {
+			out, _, err := Inflate(data, 1<<20)
+			if len(out) > 1<<20 {
+				t.Fatal("output exceeds limit")
 			}
-		}
-		Zlib(data, 1<<16, true, 100)
+			// Cross-check with compress/flate on success.
+			if err == nil {
+				ref, rerr := io.ReadAll(io.LimitReader(flate.NewReader(bytes.NewReader(data)), 1<<20+1))
+				if rerr == nil && !bytes.Equal(ref, out) {
+					t.Fatalf("mismatch with compress/flate")
+				}
+			}
+			Zlib(data, 1<<16, true, 100)
+		}, data)
 	})
 }
 

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Range compareBoundaryPoints, comparePoint, isPointInRange, intersectsNode</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<div id=root><p id=p1>alpha <b id=b>beta</b> gamma</p><p id=p2>delta<i id=i>eps</i></p><p id=p3>zeta</p></div>
+<script>
+var p1=document.getElementById("p1"),p2=document.getElementById("p2"),p3=document.getElementById("p3"),b=document.getElementById("b"),root=document.getElementById("root");
+var r1=document.createRange();r1.setStart(p1.firstChild,2);r1.setEnd(p2.firstChild,3);
+var r2=document.createRange();r2.setStart(b.firstChild,1);r2.setEnd(p3.firstChild,1);
+T("cbpAll",function(){return [r1.compareBoundaryPoints(Range.START_TO_START,r2),r1.compareBoundaryPoints(Range.START_TO_END,r2),r1.compareBoundaryPoints(Range.END_TO_END,r2),r1.compareBoundaryPoints(Range.END_TO_START,r2),r2.compareBoundaryPoints(Range.END_TO_START,r1),r2.compareBoundaryPoints(Range.START_TO_END,r1)]});
+T("cbpSelf",function(){return [0,1,2,3].map(function(h){return r1.compareBoundaryPoints(h,r1)})});
+T("cbpHow4",function(){return r1.compareBoundaryPoints(4,r2)});
+T("cbpHowWrap",function(){return [r1.compareBoundaryPoints(65536,r2),r1.compareBoundaryPoints(65539,r2)]});
+T("cbpHowNeg",function(){return r1.compareBoundaryPoints(-1,r2)});
+T("cbpWrongDoc",function(){var d=document.createElement("div");var r3=document.createRange();r3.selectNodeContents(d);return r1.compareBoundaryPoints(0,r3)});
+T("cbpOtherDoc",function(){var doc=document.implementation.createHTMLDocument("x");var r3=doc.createRange();return r1.compareBoundaryPoints(0,r3)});
+T("comparePoint",function(){return [r1.comparePoint(p1.firstChild,0),r1.comparePoint(p1.firstChild,2),r1.comparePoint(b,0),r1.comparePoint(p2.firstChild,3),r1.comparePoint(p2.firstChild,4),r1.comparePoint(p3,0),r1.comparePoint(root,0),r1.comparePoint(root,3)]});
+T("comparePointBadOffset",function(){return r1.comparePoint(p1.firstChild,50)});
+T("comparePointDoctype",function(){return r1.comparePoint(document.doctype,0)});
+T("comparePointDetached",function(){return r1.comparePoint(document.createElement("x"),0)});
+T("isPointInRange",function(){return [r1.isPointInRange(p1.firstChild,1),r1.isPointInRange(p1.firstChild,2),r1.isPointInRange(p2.firstChild,3),r1.isPointInRange(p2.firstChild,4),r1.isPointInRange(b,1)]});
+T("isPointInRangeDetached",function(){return r1.isPointInRange(document.createElement("x"),0)});
+T("isPointInRangeBadOffset",function(){return r1.isPointInRange(p1.firstChild,50)});
+T("isPointInRangeDoctype",function(){return r1.isPointInRange(document.doctype,0)});
+T("intersectsNode",function(){return [r1.intersectsNode(p1),r1.intersectsNode(p2),r1.intersectsNode(p3),r1.intersectsNode(b),r1.intersectsNode(document.getElementById("i")),r1.intersectsNode(root),r1.intersectsNode(document),r1.intersectsNode(document.doctype)]});
+T("intersectsNodeDetached",function(){return r1.intersectsNode(document.createElement("x"))});
+T("intersectsCollapsedEdge",function(){var r=document.createRange();r.setStart(root,1);r.collapse(true);return [r.intersectsNode(p1),r.intersectsNode(p2),r.intersectsNode(p3)]});
+T("intersectsBoundaryAfterNode",function(){var r=document.createRange();r.setStart(root,1);r.setEnd(root,2);return [r.intersectsNode(p1),r.intersectsNode(p2),r.intersectsNode(p3),r.intersectsNode(p2.firstChild)]});
+T("compareNodeGone",function(){return typeof r1.compareNode});
+</script>
+</body></html>

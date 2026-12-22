@@ -4,6 +4,7 @@ import (
 	"image"
 	"strings"
 
+	"browser/css"
 	"browser/dom"
 	htmlp "browser/html"
 	"browser/internal/origin"
@@ -42,6 +43,7 @@ func newWebWindow(h *host) scriptWindow {
 		w.SetFrameParent(pw, ds.frameEl)
 	}
 	w.SetEffectiveOrigin(ds.org)
+	installFullscreenAPI(w, ds) // fullscreen.go (until webapi has host hooks)
 	return &webWindow{Window: w, h: h}
 }
 
@@ -129,6 +131,20 @@ func (h webHost) NavigateTarget(rawURL, target string, replace bool) {
 	h.ds.navigateNamed(target, navRequest{url: rawURL, replace: replace})
 }
 
+// OpenWindow implements webapi.WindowOpener (window.open): the URL is
+// navigated in the named browsing context like a link with that target
+// (navigation authority, javascript: rules); "_blank" and unknown names
+// open a new tab through openTab (sandbox popup rules, popup blocking).
+func (h webHost) OpenWindow(rawURL, target string) {
+	if strings.TrimSpace(rawURL) == "" {
+		rawURL = "about:blank"
+	}
+	if target == "" {
+		target = "_blank"
+	}
+	h.ds.navigateNamed(target, navRequest{url: rawURL})
+}
+
 // ImageOriginClean implements webapi.ImageProvenancer from the provenance
 // recorded when the element's current image was fetched.
 func (h webHost) ImageOriginClean(n *dom.Node) (clean, known bool) { return h.ds.imageOriginClean(n) }
@@ -136,6 +152,12 @@ func (h webHost) ImageOriginClean(n *dom.Node) (clean, known bool) { return h.ds
 // SheetOriginClean implements webapi.SheetProvenancer.
 func (h webHost) SheetOriginClean(link *dom.Node) (clean, known bool) {
 	return h.ds.sheetOriginClean(link)
+}
+
+// StyleSheetOriginClean implements webapi.StyleSheetProvenancer from the
+// provenance recorded for the sheet object (<link> or @import load).
+func (h webHost) StyleSheetOriginClean(sheet *css.Stylesheet) (clean, known bool) {
+	return h.ds.styleSheetOriginClean(sheet)
 }
 
 func (h webHost) FocusChanged(el *dom.Node) { h.ds.focusChangedByScript(el) }
@@ -170,7 +192,10 @@ func adaptEvent(ev *dom.Event) {
 		}
 	case *KeyDetail:
 		ev.Detail = &webapi.EventData{Key: d.Key, Code: d.Code, Location: d.Location, Repeat: d.Repeat,
-			CtrlKey: d.Ctrl, ShiftKey: d.Shift, AltKey: d.Alt, MetaKey: d.Meta, KeyCode: d.KeyCode, CharCode: d.CharCode}
+			CtrlKey: d.Ctrl, ShiftKey: d.Shift, AltKey: d.Alt, MetaKey: d.Meta, KeyCode: d.KeyCode, CharCode: d.CharCode,
+			IsComposing: d.IsComposing}
+	case *CompositionDetail:
+		ev.Detail = &webapi.EventData{Data: d.Data, HasData: true}
 	case *InputDetail:
 		ev.Detail = &webapi.EventData{InputType: d.InputType, Data: d.Data, HasData: d.HasData, IsComposing: d.IsComposing}
 	case *HashDetail:

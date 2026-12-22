@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"strconv"
+	"strings"
 
 	"browser/dom"
 	"browser/js"
@@ -348,12 +349,35 @@ func (w *Window) installNamedNodeMap() {
 // DOMTokenList
 
 type tokenListHost struct {
-	tl dom.TokenList
+	tl   dom.TokenList
+	el   *dom.Node
+	attr string
+}
+
+// supportedTokens returns the supported tokens of a DOMTokenList (nil:
+// the attribute defines none, so supports() throws a TypeError).
+func supportedTokens(el *dom.Node, attr string) []string {
+	if el == nil || !el.IsHTML() {
+		return nil
+	}
+	switch {
+	case attr == "rel" && el.LocalName == "link":
+		return []string{"alternate", "dns-prefetch", "icon", "manifest", "modulepreload", "next",
+			"preconnect", "prefetch", "preload", "search", "stylesheet"}
+	case attr == "rel" && (el.LocalName == "a" || el.LocalName == "area" || el.LocalName == "form"):
+		return []string{"noreferrer", "noopener", "opener"}
+	case attr == "sandbox" && el.LocalName == "iframe":
+		return []string{"allow-downloads", "allow-forms", "allow-modals", "allow-orientation-lock",
+			"allow-pointer-lock", "allow-popups", "allow-popups-to-escape-sandbox", "allow-presentation",
+			"allow-same-origin", "allow-scripts", "allow-top-navigation",
+			"allow-top-navigation-by-user-activation", "allow-top-navigation-to-custom-protocols"}
+	}
+	return nil
 }
 
 func (w *Window) tokenList(el *dom.Node, attr string) js.Value {
 	return w.cachedObject(el, "webapi.tokens."+attr, func() js.Value {
-		h := &tokenListHost{tl: el.TokenList(attr)}
+		h := &tokenListHost{tl: el.TokenList(attr), el: el, attr: attr}
 		lh := &ListHooks{
 			Length: func() int { return h.tl.Len() },
 			Item: func(i int) js.Value {
@@ -400,7 +424,21 @@ func (w *Window) installTokenList() {
 		c.Check(err)
 		return Bool(r)
 	})
-	tl.Method("supports", 1, func(c *Call) js.Value { return Bool(true) })
+	tl.Method("supports", 1, func(c *Call) js.Value {
+		c.Need(1)
+		h := HostAs[*tokenListHost](c)
+		sup := supportedTokens(h.el, h.attr)
+		if sup == nil {
+			c.TypeError("DOMTokenList has no supported tokens.")
+		}
+		tok := dom.ASCIILower(c.Str(0))
+		for _, s := range sup {
+			if s == tok {
+				return Bool(true)
+			}
+		}
+		return Bool(false)
+	})
 	tl.Prop("value", func(c *Call) js.Value { return Str(t(c).Value()) }, func(c *Call, v js.Value) { t(c).SetValue(w.toStr(v)) })
 	tl.Method("toString", 0, func(c *Call) js.Value { return Str(t(c).Value()) })
 	w.copyArrayMethods(tl, "forEach", "entries", "keys", "values")
@@ -416,10 +454,10 @@ func (w *Window) dataset(el *dom.Node) js.Value {
 		h := &ListHooks{
 			OverrideBuiltins: true,
 			Named: func(name string) (js.Value, bool) {
-				v, ok := el.DatasetGet(name)
+				v, ok := datasetGet(el, name)
 				return Str(v), ok
 			},
-			Names: el.DatasetNames,
+			Names: func() []string { return datasetNames(el) },
 			SetNamed: func(name string, v js.Value) (bool, error) {
 				s, err := w.rt.ToString(v)
 				if err != nil {
@@ -428,7 +466,7 @@ func (w *Window) dataset(el *dom.Node) js.Value {
 				return true, w.toJSError(el.DatasetSet(name, s))
 			},
 			DeleteNamed: func(name string) bool {
-				if _, ok := el.DatasetGet(name); !ok {
+				if _, ok := datasetGet(el, name); !ok {
 					return false
 				}
 				el.DatasetDelete(name)
@@ -437,6 +475,55 @@ func (w *Window) dataset(el *dom.Node) js.Value {
 		}
 		return w.NewList(w.classes["DOMStringMap"], &datasetHost{el}, h).Value()
 	})
+}
+
+// datasetName returns the DOMStringMap name of an attribute with
+// qualified name q ("data-" prefix, no ASCII upper alphas), or ok=false.
+func datasetName(q string) (string, bool) {
+	if !strings.HasPrefix(q, "data-") {
+		return "", false
+	}
+	rest := q[5:]
+	for i := 0; i < len(rest); i++ {
+		if 'A' <= rest[i] && rest[i] <= 'Z' {
+			return "", false
+		}
+	}
+	var sb strings.Builder
+	for i := 0; i < len(rest); i++ {
+		if rest[i] == '-' && i+1 < len(rest) && 'a' <= rest[i+1] && rest[i+1] <= 'z' {
+			sb.WriteByte(rest[i+1] - 32)
+			i++
+			continue
+		}
+		sb.WriteByte(rest[i])
+	}
+	return sb.String(), true
+}
+
+// datasetNames lists the supported property names of el.dataset in
+// attribute order (attributes in any namespace count, as specified).
+func datasetNames(el *dom.Node) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, a := range el.Attrs {
+		if n, ok := datasetName(a.QualifiedName()); ok && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// datasetGet returns the value of the first attribute whose dataset name
+// is name.
+func datasetGet(el *dom.Node, name string) (string, bool) {
+	for _, a := range el.Attrs {
+		if n, ok := datasetName(a.QualifiedName()); ok && n == name {
+			return a.Value, true
+		}
+	}
+	return "", false
 }
 
 func (w *Window) installDataset() {

@@ -1,0 +1,69 @@
+{
+  "title": "computed shorthands with partial values",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "transition"
+    },
+    {
+      "css": "#a",
+      "prop": "animation"
+    },
+    {
+      "css": "#a",
+      "prop": "border-top"
+    },
+    {
+      "css": "#a",
+      "prop": "outline"
+    },
+    {
+      "css": "#a",
+      "prop": "list-style"
+    },
+    {
+      "css": "#a",
+      "prop": "text-decoration"
+    },
+    {
+      "css": "#a",
+      "prop": "columns"
+    },
+    {
+      "css": "#b",
+      "prop": "transition"
+    },
+    {
+      "css": "#b",
+      "prop": "animation"
+    },
+    {
+      "css": "#b",
+      "prop": "border"
+    },
+    {
+      "css": "#b",
+      "prop": "outline"
+    },
+    {
+      "css": "#b",
+      "prop": "text-decoration"
+    },
+    {
+      "css": "#c",
+      "prop": "transition"
+    },
+    {
+      "css": "#c",
+      "prop": "animation"
+    },
+    {
+      "css": "#c",
+      "prop": "outline"
+    },
+    {
+      "css": "#c",
+      "prop": "text-decoration"
+    }
+  ]
+}

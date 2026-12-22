@@ -69,6 +69,13 @@
 - Incremental layout is not implemented: Layout always rebuilds the box tree.
   SetScroll does not need a relayout or a display-list rebuild, because
   spatial nodes are evaluated at paint time.
+- Quirks mode: html/body fill the viewport, auto-height blocks are skipped
+  when resolving percentage heights, and the UA default margins of the
+  first/last child of body and table cells are ignored. The cascade
+  origin is not recorded, so "UA default margin" is recognized by value
+  (the element's default em margin, e.g. p 1em, h1 0.67em) and only for
+  direct children (Blink also lets the quirk pass through nested empty
+  margins).
 - HitTest returns elements, never text nodes (TextPositionAt returns text
   positions). For pseudo-element boxes it returns the originating element.
 
@@ -141,6 +148,17 @@
    applies the gfx/filter functions to `Canvas.Target()` in place just
    before `PopLayer`, which relies on Target() returning the layer image.
 
+7. **style/hints.go: canvas width/height attributes are mapped to CSS
+   `width`/`height`.** style/hints.go:286 lists `canvas` with img/video/
+   iframe/embed/object for `dimHint`. In HTML (§15.4.3) only img, video,
+   embed, iframe, object and input type=image get dimension hints; the
+   canvas attributes set the bitmap size, which is the natural size (and
+   `aspect-ratio: auto w/h`). Repro:
+   `<canvas width=600 height=200 style="max-width:150px;display:block">`
+   is 150x200 instead of 150x50 (oracle block/replaced-canvas-ratio,
+   block/replaced-min-max-ratio). Fix: drop "canvas" from that case (keep
+   the aspect-ratio mapping). layout/hints.go no longer maps them either.
+
 ## Requests from integration
 
 Done: frames are painted through `resource.FrameProvider.PaintFrame` at the
@@ -208,95 +226,61 @@ used (the go.dev icons failed for that reason, not only for ligatures).
 
 ## Performance hot spots (engine pipeline benchmark)
 
-Measured with `go test ./engine -run '^$' -bench 'Pipeline$' -benchtime 5x`
-(engine/pipeline_bench_test.go, generated ~5.6k-element stress page,
-1280x800, DPR 1, AMD Ryzen 5 8540U; pprof with `-cpuprofile`).
+Measured with `go test ./engine -run '^$' -bench 'Pipeline$|ScrollFrame'
+-benchtime 3x -benchmem` (engine/pipeline_bench_test.go: ~5.6k-element
+stress page, 1280x800, DPR 1; engine/tiles_test.go; AMD Ryzen 5 8540U).
+Wall times are noisy (shared machine); cpu-ns/op and B/op are steadier.
 
-1. **Outer box-shadow clip allocates a canvas-sized mask per box**
-   (paintborder.go `paintOuterShadows`). The "hole" path is the border box
-   inflated by `far := 1e5`, so `gfx.Canvas.ClipPath` rasterizes an
-   anti-aliased mask covering the whole clip box (the full canvas) for
-   every box with a shadow. On the stress page (400 small shadowed pills)
-   this is 70% of all paint allocations: PaintViewport 84 ms / 69 MB per
-   frame, PaintFull (1280x8000 canvas) **10.8 s / 10.7 GB**. Bounding the
-   hole by the shadow extent instead fixes it:
-   ```go
-   far := 0.0
-   for _, s := range shadows {
-       if !s.Inset {
-           far = math.Max(far, math.Abs(s.OffsetX)+math.Abs(s.OffsetY)+math.Max(0, s.Spread)+s.Blur*1.5+2)
-       }
-   }
-   ```
-   With that change (tried in a scratch copy): PaintViewport 28 ms / 3.9 MB,
-   PaintFull 0.30 s / 29 MB (36x faster). Inset shadows and other
-   `ClipPath` users with huge rectangles should be checked the same way.
+Done (2026-12):
+1. **Outer box-shadow hole bounded** (paintborder.go `paintOuterShadows`):
+   the even-odd hole's outer rect reaches |offset| + spread + the blur
+   reach (3σ·deviceScale + 4 device px, divided by the transform's
+   smallest singular value, `minScale`) instead of 1e5, so `ClipPath` no
+   longer rasterizes a clip-box-sized mask per shadowed box. Inset shadows
+   were already bounded. PaintViewport 131 → 29-36 ms CPU, 68.8 → 3.3 MB;
+   PaintFull 17.0 s → 0.40 s CPU, 10.77 GB → 37 MB.
+3. **addPseudo uses `Resolver.PseudoBox`** (build.go): no ::before/::after
+   style is computed unless a rule targets it. Relayout 194.7 → 148 MB/op;
+   A/B at GOMAXPROCS=2: ~600 → ~425 ms CPU (-30%). ::marker,
+   ::first-letter/-line, ::selection, ::placeholder callers unchanged.
+5. **Effect-group layers bounded by ink** (paint.go `push`,
+   `groupBounds`/`itemInk`/`growFilters`): before pushing the layer the
+   clip is narrowed (pixel-aligned, mask-free ClipRect) to the device-space
+   union of the group's items (rect + inkMargin + 4, collapsed table
+   borders + max border width), nested groups grown by their blur /
+   drop-shadow reach (`filter.BlurMargin`), memoized per paint (linear).
+   Unknown extent (dCanvas, `<video>` posters, non-finite/huge transforms,
+   unterminated ranges) keeps the clip-sized layer; empty groups are
+   skipped. ScrollFrame effects/direct 85.6 ms / 19.4 MB → ~36 ms / 3.1 MB
+   (compositing no longer shows in the profile).
+   Tests: layout/paintbounds_test.go compares against the unbounded paths
+   (`boundShadowHole` / `boundEffectLayers` = false) at several DPRs/scrolls.
+
+Open:
 2. **Culling walks every display item** (paint.go `visibleItem`):
    `inkMargin` + `docRect` run for all ~10k items of the document on every
-   Paint, even for a 800 px viewport: 20% of PaintViewport CPU after fix 1
-   (inkMargin 6% flat). Cache each item's document-space ink rect per
-   paint generation, or keep a coarse y-bucket index of top-level items.
-3. **::before/::after styles computed for every element**: `addPseudo`
-   (build.go:328) calls `Resolver.PseudoStyle`, which runs a full
-   `css.Engine.Compute` (~2 KB ComputedStyle + all-properties loop) for each
-   element whenever any `::before`/`::after` rule exists (the UA sheet
-   has some), only to find `content: none`. style now has
-   `Resolver.PseudoBox(n, p)`, which returns nil without computing when no
-   rule targets that pseudo-element of n. Switching addPseudo to it cut
-   the Relayout benchmark (cold styles + layout) from ~530 to ~415 ms CPU
-   per op (-22%) in a scratch copy.
+   Paint, even for a 800 px viewport (~20% of PaintViewport CPU). Cache
+   each item's document-space ink rect per paint generation, or keep a
+   coarse y-bucket index of top-level items. Not done.
 4. Layout proper (warm style cache) is ~89 ms; the biggest subtrees are
    grid intrinsic sizing (`grid.contentWidths` → `lctx.contribution` →
    `tableWrapperWidth` / `table.IntrinsicWidths`, 22% of Layout), line
    breaking (`runLines`/`lineBreaker.finish`, 11%) and box tree building
    (10%). `lctx.font` map lookups (fontKey struct hashing) show up at 1-2%.
    GC is ~25% of Layout CPU (292k allocations per layout).
-
-5. **Effect groups allocate a layer the size of the whole clip box**
-   (paint.go `push` → `gfx.Canvas.PushLayerWith`): every opacity < 1,
-   mix-blend-mode, isolation or clip-path group gets an offscreen layer
-   covering the current clip (the whole viewport), which `PopLayer` then
-   composites pixel by pixel, however small the element is. On the
-   engine's tile benchmark page (`BenchmarkScrollFrame/effects`: two
-   rotated translucent boxes, one multiply-blended box) a direct 1280x800
-   paint takes **73 ms, 15 MB** per frame, ~87% in
-   `compositeImage`/`blendBounded`. Clip the layer to the group's ink
-   bounds (device-aligned, grown for filters) before pushing it. The
-   engine's tile cache hides most of this while scrolling (5.7 ms per
-   frame), but every band repaint still pays it.
+6. painttext.go `shadowRun` (text-shadow) rounds the shadow offset
+   `m.ApplyVec(offset - k)` to whole pixels where k depends on the clip
+   box size, so rotated text-shadows shift by a subpixel depending on the
+   clip (tiles, layers). Harmless but makes such output clip-dependent.
 
 ## Requests from svg
 
-**foreignObject rendering.** svg cannot import layout, so it calls hooks
-that the engine will wire to two new layout functions (svg/foreign.go,
-svg/README.md):
-
-```go
-// PaintForeignObject lays out the child nodes of fo (an SVG
-// <foreignObject>, usually HTML elements and text) as an independent block
-// formatting context whose containing block is box.W()×box.H() CSS px
-// (fo acts like a root: it establishes a stacking context and is the
-// containing block for absolute/fixed descendants), and paints it with the
-// content box's top-left corner at box.Min. c's current transform maps
-// box's coordinate space to device pixels (it may scale, rotate or skew);
-// the overflow clip and fo's own opacity/filter/clip/mask are already
-// applied by svg. Styles come from r (r.Style(child)); fo's computed style
-// is the parent style for inheritance. res is the document's provider.
-func PaintForeignObject(c *gfx.Canvas, fo *dom.Node, r *style.Resolver, res resource.Provider, box geom.Rect)
-
-// HitTestForeignObject returns the deepest node (element or text parent)
-// under p, given in box's coordinate space, or nil (pointer-events aware,
-// like Tree.HitTest).
-func HitTestForeignObject(fo *dom.Node, r *style.Resolver, res resource.Provider, box geom.Rect, p geom.Point) *dom.Node
-```
-
-Both are called once per paint / hit test of the inline SVG, so cache the
-laid-out subtree per `fo` keyed by (`doc.Version`, resolver styles
-generation, box size) and keep the work bounded (the same limits as
-iframes/replaced content). Nested `<svg>` inside the HTML content should
-go through the normal replaced-SVG path (it re-enters svg.Render).
-The box tree builder should not create boxes for foreignObject children in
-the main tree (the `<svg>` is replaced content).
+**foreignObject rendering: done** (layout/foreign.go, README "SVG
+foreignObject"). `layout.PaintForeignObject` and
+`layout.HitTestForeignObject` implement the svg/foreign.go hooks. The
+engine must call `layout.InstallSVGHooks()` (or set
+`svg.RenderForeignObject` / `svg.HitTestForeignObject` itself) in
+`engine/svgwire.go`; cmd/render already does.
 
 ## Requests from text shaping
 
@@ -388,42 +372,16 @@ Differences from headless Chromium found by the differential harness
 the `known_failure` line). Viewport 800x800, DPR 1, `layout.ScrollbarSize = 0`.
 Rects are border boxes `[x, y, w, h]` in document px, rounded.
 
-- **block/aspect-ratio** — `#c{float:left;height:50px;aspect-ratio:3}` (no
-  content): expected `[0,190,150,50]`, actual `[0,190,0,50]`. The
-  shrink-to-fit width of a float ignores aspect-ratio with a definite height.
-- **sites/video-grid** — grid items `.card{aspect-ratio:16/9}` in
-  `repeat(auto-fill,minmax(220px,1fr))` tracks: expected first card
-  `[24,24,243,136]` (stretched to the track, height from the ratio),
-  actual `[24,24,0,0]`; the grid is 64px tall instead of 337px.
-- **block/margin-collapse-empty-block** — `#a{height:10px}` then an empty
-  `#e{margin-top:20px;margin-bottom:35px}`: expected `#e` at y=30 (top
-  border edge = previous bottom + its own top margin, CSS2 §8.3.1), actual
-  y=45. Following content is placed correctly.
-- **hit/empty-and-margin-areas** — `<body><a href="/empty"></a><div
-  style="margin:20px;height:40px">`: an empty inline with no
-  padding/border should only produce a phantom line box, so the div's top
-  margin collapses through body. Expected body `[0,20,800,40]` and
-  elementFromPoint(5,5) = html; actual body `[0,0,800,80]`, hit = body.
-- **block/quirks-body-height** — quirks mode (no doctype),
-  `html,body{margin:0}#a{height:50%}`: expected `[0,0,800,400]` (body
-  fills the viewport in quirks mode), actual height 0.
-- **flex/absolute-child** — `display:flex;position:relative;width:300px;
-  height:50px;justify-content:center;align-items:center` with an
-  auto-offset `position:absolute` 10x10 child: expected static position
-  `[145,20]`, actual `[0,0]`.
-- **position/absolute-rtl** — `<div dir=rtl style="position:relative;
-  width:300px">` with an auto-offset absolute 40x10 child: expected
-  `[260,0,40,10]`, actual `[-40,0,40,10]` (static position must be at the
-  inline-start = right edge).
-- **sites/form-grid** — `grid-template-columns:120px 1fr;width:400px;
-  gap:8px 12px`, `<input>` items (no width): expected `[132,0,268,28]`
-  (justify-self:normal stretches non-replaced inputs), actual width 174
-  (the input's intrinsic width).
-- **hit/block-links** — `<a href="/two"><div style="width:100px;
-  height:30px"></div></a>` at y=60: `HitTest(10,70)` returns body instead
-  of the div and `LinkAt(10,70)`/`(150,70)` return nil instead of the `<a>`
-  (block-in-inline boxes are not hit-testable; Chromium also hits the
-  anonymous continuation area: `(150,70)` → `a#b`).
+Fixed (box-level): block/aspect-ratio, sites/video-grid, sites/form-grid,
+block/margin-collapse-empty-block, hit/empty-and-margin-areas,
+block/quirks-body-height, flex/absolute-child, position/absolute-rtl,
+hit/block-links. sites/video-grid carries `tolerance: 1`: the remaining
+difference is Blink's LayoutUnit (1/64 px) snapping of fr track sizes and
+of ratio-derived heights (242.67px tracks → 136/137px tall cards).
+
+- **block/replaced-canvas-ratio, block/replaced-min-max-ratio** — style
+  bug 7 in "Bugs found in other packages" (canvas width/height
+  attributes become CSS sizes).
 - **Font metric rounding** (inline/strut-line-box, inline/image-baseline-gap,
   inline/inline-block-shrink-to-fit, flex/inline-flex) — Blink rounds the
   primary font's ascent and descent to whole pixels and floors the
@@ -447,3 +405,31 @@ Rects are border boxes `[x, y, w, h]` in document px, rounded.
 - **paint/list-markers-hr** — `ul{font:16px/20px "DejaVu Sans"}`,
   `li{height:20px}`: Chromium paints a 5x5 disc whose left edge is at
   x=23 and a 5x5 square; ours paints the disc at x≈28 and an 8x9 square.
+
+## Requests from webapi
+
+Both done: `Tree.GridTracks` and `Tree.BoxEdges` (layout/query.go).
+
+- **Used grid track sizes.** getComputedStyle's resolved value of
+  `grid-template-columns`/`grid-template-rows` on a grid container is the
+  list of used track sizes, implicit tracks included (Chromium:
+  `30px 20px 20px`). Please add
+  `func (t *Tree) GridTracks(n *dom.Node) (cols, rows []float64, ok bool)`
+  (px, untransformed, in track order; ok=false if n is not a laid-out grid
+  container). webapi (cssom_used.go, interface `gridTrackSizer`) detects it
+  by type assertion and uses it with no further change; oracle case
+  css/grid-template-resolved-content (known_failure) should then XPASS.
+- **Used box model.** webapi rederives margins/paddings for
+  getComputedStyle from BorderBox/ContentBox and percentage resolution. An
+  exported `func (t *Tree) BoxEdges(n *dom.Node) (margin, border, padding
+  [4]float64, ok bool)` (top, right, bottom, left; used values, scrollbar
+  gutters NOT included in padding) would make auto margins of flex/grid
+  items and transformed boxes exact.
+
+## Race/flake findings (lab)
+
+* `TestPerformance2000Elements` fails under `-race` (443 ms vs. the 100 ms
+  bound; the race detector slows code 5-20x). It already skips the bound
+  with `-short`; also skip it in race builds (a `//go:build race` const, see
+  js/review_race_test.go or svg/racebuild_on_test.go). No data races in
+  layout (`go test -race -count=10 -cpu 1,2,8 ./layout/...`).

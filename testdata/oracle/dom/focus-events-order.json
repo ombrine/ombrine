@@ -1,0 +1,42 @@
+{
+  "title": "focus/blur/focusin/focusout order, relatedTarget, activeElement in handlers, focusability rules",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.focusA"
+    },
+    {
+      "js": "R.focusB"
+    },
+    {
+      "js": "R.focusSameNoEvents"
+    },
+    {
+      "js": "R.blurB"
+    },
+    {
+      "js": "R.blurNonFocused"
+    },
+    {
+      "js": "R.focusability"
+    },
+    {
+      "js": "R.tabIndexProp"
+    },
+    {
+      "js": "R.focusInHandler"
+    },
+    {
+      "js": "R.disableFocused"
+    },
+    {
+      "js": "R.hasFocus"
+    },
+    {
+      "js": "R.focusOptions"
+    },
+    {
+      "js": "R.activeBody"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "title": "a block inside an inline box is laid out and painted between the inline's line fragments",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#d",
+      "marker": "#c00000"
+    },
+    {
+      "paint": "#c00000"
+    }
+  ]
+}

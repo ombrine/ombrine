@@ -1672,10 +1672,12 @@ func serializeShorthand(name string, v map[string]string) string {
 		}
 		return strings.Join(parts, " ")
 	case "transition":
-		return serializeLists(v, []string{"transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"})
+		return serializeComputedLists(v, []string{"transition-property", "transition-duration",
+			"transition-timing-function", "transition-delay", "transition-behavior"}, "transition-property", "all")
 	case "animation":
-		return serializeLists(v, []string{"animation-name", "animation-duration", "animation-timing-function", "animation-delay",
-			"animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state"})
+		// Chromium lists every component, name last.
+		return serializeAllLists(v, []string{"animation-duration", "animation-timing-function", "animation-delay",
+			"animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state", "animation-name"})
 	}
 	if allSame {
 		return first
@@ -1733,7 +1735,9 @@ func splitTop(s string) []string {
 	return append(out, strings.TrimSpace(s[start:]))
 }
 
-func serializeLists(v map[string]string, names []string) string {
+// serializeAllLists serializes a coordinated list shorthand with every
+// component of every item.
+func serializeAllLists(v map[string]string, names []string) string {
 	lists := make([][]string, len(names))
 	n := -1
 	for i, name := range names {
@@ -1744,24 +1748,13 @@ func serializeLists(v map[string]string, names []string) string {
 			return ""
 		}
 	}
-	var items []string
-	for k := 0; k < n; k++ {
-		var parts []string
-		for i, name := range names {
-			s := lists[i][k]
-			init := propByName[name].initial
-			if s == init && !(name == "transition-duration" || name == "animation-duration") {
-				continue
-			}
-			if name == "transition-behavior" && s == "normal" {
-				continue
-			}
-			parts = append(parts, s)
+	items := make([]string, n)
+	for k := range items {
+		parts := make([]string, len(names))
+		for i := range names {
+			parts[i] = lists[i][k]
 		}
-		if len(parts) == 0 {
-			parts = []string{"all"}
-		}
-		items = append(items, strings.Join(parts, " "))
+		items[k] = strings.Join(parts, " ")
 	}
 	return strings.Join(items, ", ")
 }

@@ -1,0 +1,73 @@
+{
+  "title": "addEventListener once/passive/signal/capture dedupe, handleEvent objects, handler attribute ordering",
+  "source": "original",
+  "allow_errors": true,
+  "probes": [
+    {
+      "js": "R.dedupeCaptureFlag"
+    },
+    {
+      "js": "R.removeCaptureMismatch"
+    },
+    {
+      "js": "R.onceRemovedBeforeCall"
+    },
+    {
+      "js": "R.onceReAddInside"
+    },
+    {
+      "js": "R.passiveIgnoresPreventDefault"
+    },
+    {
+      "js": "R.passiveFirstWins"
+    },
+    {
+      "js": "R.signalAbort"
+    },
+    {
+      "js": "R.signalAlreadyAborted"
+    },
+    {
+      "js": "R.signalNull"
+    },
+    {
+      "js": "R.signalWrongType"
+    },
+    {
+      "js": "R.handleEventObject"
+    },
+    {
+      "js": "R.listenerThrowsContinues"
+    },
+    {
+      "js": "R.nullListener"
+    },
+    {
+      "js": "R.handlerAttrPosition"
+    },
+    {
+      "js": "R.handlerReturnFalse"
+    },
+    {
+      "js": "R.onerrorReturnTrue"
+    },
+    {
+      "js": "R.beforeunloadReturnValue"
+    },
+    {
+      "js": "R.cancelBubbleAndStop"
+    },
+    {
+      "js": "R.redispatchInFlight"
+    },
+    {
+      "js": "R.redispatchAfter"
+    },
+    {
+      "js": "R.uninitializedDispatch"
+    },
+    {
+      "js": "R.composedPathAfter"
+    }
+  ]
+}

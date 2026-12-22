@@ -1,0 +1,22 @@
+{
+  "title": "inline-block baselines: last line box, none (bottom margin edge) for overflow:hidden and empty boxes",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#l"
+    },
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "title": "abspos percentage heights resolve against the padding box of an auto-height positioned parent",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#p"
+    },
+    {
+      "layout": "#a"
+    }
+  ]
+}

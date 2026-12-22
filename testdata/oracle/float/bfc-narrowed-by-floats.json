@@ -1,0 +1,18 @@
+{
+  "title": "an overflow:hidden block next to left and right floats takes the remaining width",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#l"
+    },
+    {
+      "layout": "#r"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#n"
+    }
+  ]
+}

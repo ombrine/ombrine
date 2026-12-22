@@ -340,7 +340,7 @@ func TestUseCycleAndBomb(t *testing.T) {
 	b.WriteString(`</defs><use href="#l30"/></svg>`)
 	start := time.Now()
 	render(t, b.String(), 100, 100)
-	if d := time.Since(start); d > 5*time.Second {
+	if d := time.Since(start); d > raceSlowdown*5*time.Second {
 		t.Fatalf("use bomb took %v", d)
 	}
 }
@@ -387,7 +387,7 @@ func TestHostileInputsBounded(t *testing.T) {
 		doc, _ := xml.ParseString(src, xml.Options{})
 		RenderDocument(doc, 0, 0, nil)
 		t.Logf("input %d: %v", i, time.Since(start))
-		if d := time.Since(start); d > 10*time.Second {
+		if d := time.Since(start); d > raceSlowdown*10*time.Second {
 			t.Errorf("input %d took %v", i, d)
 		}
 	}
@@ -570,7 +570,7 @@ func TestTestdataRenders(t *testing.T) {
 				RenderDocumentAt(doc, 0, 0, nil, at)
 			}
 		}
-		if d := time.Since(start); d > 5*time.Second {
+		if d := time.Since(start); d > raceSlowdown*5*time.Second {
 			t.Errorf("%s: took %v", f, d)
 		}
 	}

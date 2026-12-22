@@ -1,0 +1,9 @@
+{
+  "title": "horizontal sticky element in a horizontally scrolled container",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#t"
+    }
+  ]
+}

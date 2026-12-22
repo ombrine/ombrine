@@ -1,0 +1,30 @@
+{
+  "title": "floats are hit above block backgrounds but below inline content of later blocks",
+  "source": "original",
+  "probes": [
+    {
+      "hit": [
+        30,
+        10
+      ]
+    },
+    {
+      "hit": [
+        100,
+        10
+      ]
+    },
+    {
+      "hit": [
+        5,
+        45
+      ]
+    },
+    {
+      "hit": [
+        100,
+        55
+      ]
+    }
+  ]
+}

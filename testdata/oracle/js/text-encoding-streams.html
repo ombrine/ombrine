@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>TextEncoderStream and TextDecoderStream exist (requires Streams)</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<script>
+T("exist",function(){return [typeof TextEncoderStream,typeof TextDecoderStream,typeof ReadableStream,typeof TransformStream]});
+T("decoderStreamProps",function(){var d=new TextDecoderStream("utf-16le",{fatal:true});return [d.encoding,d.fatal,d.ignoreBOM,typeof d.readable,typeof d.writable]});
+T("encoderStreamProps",function(){var e=new TextEncoderStream();return [e.encoding,Object.prototype.toString.call(e.readable)]});
+</script>
+</body></html>

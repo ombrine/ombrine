@@ -10,7 +10,6 @@ import (
 	"browser/dom"
 	"browser/gfx"
 	"browser/internal/geom"
-	"browser/internal/origin"
 	"browser/netload"
 	"browser/platform"
 )
@@ -30,10 +29,16 @@ const (
 	maxFramesPerPage = 64
 )
 
-// sandboxFlags is the parsed sandbox attribute of a frame element.
+// sandboxFlags is the parsed sandbox attribute of a frame element (or the
+// sandboxing flags a sandboxed popup's top-level context inherited,
+// Config.Sandbox).
 type sandboxFlags struct {
 	on                              bool
 	scripts, sameOrigin, forms, top bool
+	// topUser: allow-top-navigation-by-user-activation (top navigation
+	// only with transient user activation); popups: allow-popups;
+	// popupsEscape: allow-popups-to-escape-sandbox
+	topUser, popups, popupsEscape bool
 }
 
 func parseSandbox(el *dom.Node) sandboxFlags {
@@ -41,8 +46,17 @@ func parseSandbox(el *dom.Node) sandboxFlags {
 	if !ok {
 		return sandboxFlags{}
 	}
+	return parseSandboxTokens(v)
+}
+
+// parseSandboxTokens parses a sandbox attribute value (sandboxing is on
+// whatever the tokens are).
+func parseSandboxTokens(v string) sandboxFlags {
 	f := sandboxFlags{on: true}
-	for _, tok := range strings.Fields(strings.ToLower(v)) {
+	for i, tok := range strings.Fields(strings.ToLower(v)) {
+		if i >= 64 {
+			break
+		}
 		switch tok {
 		case "allow-scripts":
 			f.scripts = true
@@ -50,11 +64,33 @@ func parseSandbox(el *dom.Node) sandboxFlags {
 			f.sameOrigin = true
 		case "allow-forms":
 			f.forms = true
-		case "allow-top-navigation", "allow-top-navigation-by-user-activation":
+		case "allow-top-navigation":
 			f.top = true
+		case "allow-top-navigation-by-user-activation":
+			f.topUser = true
+		case "allow-popups":
+			f.popups = true
+		case "allow-popups-to-escape-sandbox":
+			f.popupsEscape = true
 		}
 	}
 	return f
+}
+
+// tokens serializes the allow-* flags (Sandbox.Allow).
+func (f sandboxFlags) tokens() string {
+	var t []string
+	for _, x := range []struct {
+		on  bool
+		tok string
+	}{{f.scripts, "allow-scripts"}, {f.sameOrigin, "allow-same-origin"}, {f.forms, "allow-forms"},
+		{f.top, "allow-top-navigation"}, {f.topUser, "allow-top-navigation-by-user-activation"},
+		{f.popups, "allow-popups"}, {f.popupsEscape, "allow-popups-to-escape-sandbox"}} {
+		if x.on {
+			t = append(t, x.tok)
+		}
+	}
+	return strings.Join(t, " ")
 }
 
 // inheritSandbox combines the active sandboxing flags of a parent
@@ -64,12 +100,16 @@ func inheritSandbox(parent, own sandboxFlags) sandboxFlags {
 	if !own.on {
 		return parent
 	}
+	top := parent.top && own.top
 	return sandboxFlags{
-		on:         true,
-		scripts:    parent.scripts && own.scripts,
-		sameOrigin: parent.sameOrigin && own.sameOrigin,
-		forms:      parent.forms && own.forms,
-		top:        parent.top && own.top,
+		on:           true,
+		scripts:      parent.scripts && own.scripts,
+		sameOrigin:   parent.sameOrigin && own.sameOrigin,
+		forms:        parent.forms && own.forms,
+		top:          top,
+		topUser:      !top && (parent.top || parent.topUser) && (own.top || own.topUser),
+		popups:       parent.popups && own.popups,
+		popupsEscape: parent.popupsEscape && own.popupsEscape,
 	}
 }
 
@@ -311,11 +351,12 @@ func (ds *docState) navigateFrame(el *dom.Node, req navRequest) {
 		ds.post("navigation", func() { ds.commitFrame(el, nav, sb, req, resp, nil) })
 		return
 	}
-	nreq := netload.Request{URL: u, Method: req.method, Body: req.body, Dest: netload.DestIframe, Initiator: req.initiator}
+	nreq := netload.Request{URL: u, Method: req.method, Body: req.body, Dest: netload.DestIframe, Initiator: req.initiator,
+		TopLevel: ds.top().url}
 	if req.contentType != "" {
 		nreq.Header = map[string][]string{"Content-Type": {req.contentType}}
 	}
-	fut := ds.p.fetch.start(ctx, nreq, nil)
+	fut := ds.p.fetch.startObserved(ctx, nreq, ds.mixedContentObserver(u, netload.DestIframe))
 	ds.onDone(fut, "networking", func() { ds.commitFrame(el, nav, sb, req, fut.resp, fut.err) })
 }
 
@@ -383,45 +424,6 @@ type frameError string
 func (e frameError) Error() string { return string(e) }
 
 const errFrameRefused = frameError("this page refused to be shown in a frame (X-Frame-Options / CSP frame-ancestors)")
-
-// frameAllowed applies X-Frame-Options and CSP frame-ancestors 'none' /
-// 'self' of a framed response.
-func frameAllowed(resp *netload.Response, parent *docState, u *url.URL) bool {
-	if resp.Header == nil {
-		return true
-	}
-	sameAsAll := func() bool {
-		for a := parent; a != nil; a = a.parent {
-			if !origin.SameOriginURL(a.org, u) {
-				return false
-			}
-		}
-		return true
-	}
-	for _, csp := range resp.Header.Values("Content-Security-Policy") {
-		for _, dir := range strings.Split(csp, ";") {
-			f := strings.Fields(strings.ToLower(dir))
-			if len(f) == 0 || f[0] != "frame-ancestors" {
-				continue
-			}
-			srcs := f[1:]
-			if len(srcs) == 1 && srcs[0] == "'none'" {
-				return false
-			}
-			if len(srcs) == 1 && srcs[0] == "'self'" {
-				return sameAsAll()
-			}
-			return true // host sources: not enforced
-		}
-	}
-	switch strings.ToLower(strings.TrimSpace(resp.Header.Get("X-Frame-Options"))) {
-	case "deny":
-		return false
-	case "sameorigin":
-		return sameAsAll()
-	}
-	return true
-}
 
 // frameLoaded runs the iframe load event steps when a child document
 // fired its load event.

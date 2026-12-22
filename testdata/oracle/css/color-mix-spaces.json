@@ -1,0 +1,93 @@
+{
+  "title": "color-mix() results serialize in the interpolation color space",
+  "probes": [
+    {
+      "css": "#c0",
+      "prop": "color"
+    },
+    {
+      "css": "#c1",
+      "prop": "color"
+    },
+    {
+      "css": "#c2",
+      "prop": "color"
+    },
+    {
+      "css": "#c3",
+      "prop": "color"
+    },
+    {
+      "css": "#c4",
+      "prop": "color"
+    },
+    {
+      "css": "#c5",
+      "prop": "color"
+    },
+    {
+      "css": "#c6",
+      "prop": "color"
+    },
+    {
+      "css": "#c7",
+      "prop": "color"
+    },
+    {
+      "css": "#c8",
+      "prop": "color"
+    },
+    {
+      "css": "#c9",
+      "prop": "color"
+    },
+    {
+      "css": "#c10",
+      "prop": "color"
+    },
+    {
+      "css": "#c11",
+      "prop": "color"
+    },
+    {
+      "css": "#c12",
+      "prop": "color"
+    },
+    {
+      "css": "#c13",
+      "prop": "color"
+    },
+    {
+      "css": "#c14",
+      "prop": "color"
+    },
+    {
+      "css": "#c15",
+      "prop": "color"
+    },
+    {
+      "css": "#c16",
+      "prop": "color"
+    },
+    {
+      "css": "#c17",
+      "prop": "color"
+    },
+    {
+      "css": "#c18",
+      "prop": "color"
+    },
+    {
+      "css": "#c19",
+      "prop": "color"
+    },
+    {
+      "css": "#c20",
+      "prop": "color"
+    },
+    {
+      "css": "#c21",
+      "prop": "color"
+    }
+  ]
+}

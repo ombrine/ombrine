@@ -7,6 +7,5 @@
     {
       "js": "document.getElementById('p').scrollWidth > 200"
     }
-  ],
-  "known_failure": "layout: text-overflow:ellipsis truncates scrollWidth to the box width (100) instead of the full text width (~301)"
+  ]
 }

@@ -1,0 +1,20 @@
+{
+  "title": "negative text-indent with padding-left (hanging) and percentage indent of the content width",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a3"
+    },
+    {
+      "layout": "#a4"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    }
+  ]
+}

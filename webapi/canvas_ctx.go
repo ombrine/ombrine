@@ -717,7 +717,8 @@ func (w *Window) installContext2D(cl *Class, offscreen bool) {
 		if h, ok := ArgHost[*imageDataHost](c, 0); ok {
 			id, err := ctx.CreateImageDataFrom(&canvas.ImageData{Width: h.w, Height: h.h, ColorSpace: h.cs})
 			c.Check(err)
-			return w.newBlankImageData(c, id.Width, id.Height, h.cs)
+			id.ColorSpace = h.cs
+			return w.newImageData(c, id)
 		}
 		if len(c.Args) < 2 {
 			c.TypeError("parameter 1 is not of type 'ImageData'.")
@@ -727,7 +728,8 @@ func (w *Window) installContext2D(cl *Class, offscreen bool) {
 		cs := c.imageDataSettings(2, ctx.ContextAttributes().ColorSpace)
 		id, err := ctx.CreateImageData(sw, sh)
 		c.Check(err)
-		return w.newBlankImageData(c, id.Width, id.Height, cs)
+		id.ColorSpace = cs
+		return w.newImageData(c, id)
 	})
 	cl.Method("getImageData", 4, func(c *Call) js.Value {
 		ctx := cx(c)

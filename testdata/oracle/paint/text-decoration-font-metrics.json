@@ -1,0 +1,14 @@
+{
+  "title": "underline with auto thickness/offset from the font's underline metrics, and on a block spanning a padded inline",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "paint": "#c00000"
+    },
+    {
+      "paint": "#0000c0"
+    }
+  ]
+}

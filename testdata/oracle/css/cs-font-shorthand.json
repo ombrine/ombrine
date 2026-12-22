@@ -1,0 +1,81 @@
+{
+  "title": "font shorthand and longhand computed values",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "font"
+    },
+    {
+      "css": "#a",
+      "prop": "font-family"
+    },
+    {
+      "css": "#a",
+      "prop": "font-stretch"
+    },
+    {
+      "css": "#a",
+      "prop": "line-height"
+    },
+    {
+      "css": "#a",
+      "prop": "font-variant"
+    },
+    {
+      "css": "#b",
+      "prop": "font"
+    },
+    {
+      "css": "#b",
+      "prop": "font-family"
+    },
+    {
+      "css": "#b",
+      "prop": "line-height"
+    },
+    {
+      "css": "#c",
+      "prop": "font-family"
+    },
+    {
+      "css": "#c",
+      "prop": "font-weight"
+    },
+    {
+      "css": "#e",
+      "prop": "font-weight"
+    },
+    {
+      "css": "#f",
+      "prop": "font-size"
+    },
+    {
+      "css": "#f",
+      "prop": "font-stretch"
+    },
+    {
+      "css": "#f",
+      "prop": "font-style"
+    },
+    {
+      "css": "#g",
+      "prop": "font-size"
+    },
+    {
+      "css": "#g",
+      "prop": "font-variant"
+    },
+    {
+      "css": "#g",
+      "prop": "font-stretch"
+    },
+    {
+      "css": "#h",
+      "prop": "font-size"
+    },
+    {
+      "css": "#h",
+      "prop": "font-family"
+    }
+  ]
+}

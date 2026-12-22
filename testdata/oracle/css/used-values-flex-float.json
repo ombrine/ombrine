@@ -1,0 +1,133 @@
+{
+  "title": "getComputedStyle resolved box values for flex items, floats, inline-blocks, fixed, transformed and table boxes",
+  "probes": [
+    {
+      "css": "#f1",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#f1",
+      "prop": "padding-top"
+    },
+    {
+      "css": "#f1",
+      "prop": "width"
+    },
+    {
+      "css": "#f1",
+      "prop": "height"
+    },
+    {
+      "css": "#f1",
+      "prop": "margin-right"
+    },
+    {
+      "css": "#f2",
+      "prop": "width"
+    },
+    {
+      "css": "#f2",
+      "prop": "height"
+    },
+    {
+      "css": "#f2",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#fl",
+      "prop": "width"
+    },
+    {
+      "css": "#fl",
+      "prop": "margin-right"
+    },
+    {
+      "css": "#fl",
+      "prop": "padding-left"
+    },
+    {
+      "css": "#fl",
+      "prop": "height"
+    },
+    {
+      "css": "#ib",
+      "prop": "width"
+    },
+    {
+      "css": "#ib",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#ib",
+      "prop": "margin-right"
+    },
+    {
+      "css": "#fix",
+      "prop": "left"
+    },
+    {
+      "css": "#fix",
+      "prop": "right"
+    },
+    {
+      "css": "#fix",
+      "prop": "top"
+    },
+    {
+      "css": "#fix",
+      "prop": "bottom"
+    },
+    {
+      "css": "#tr",
+      "prop": "width"
+    },
+    {
+      "css": "#tr",
+      "prop": "height"
+    },
+    {
+      "css": "#tr",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#sc",
+      "prop": "width"
+    },
+    {
+      "css": "#sc",
+      "prop": "height"
+    },
+    {
+      "css": "#td",
+      "prop": "width"
+    },
+    {
+      "css": "#td",
+      "prop": "padding-left"
+    },
+    {
+      "css": "#td",
+      "prop": "height"
+    },
+    {
+      "css": "#pct",
+      "prop": "width"
+    },
+    {
+      "css": "#pct",
+      "prop": "margin-right"
+    },
+    {
+      "css": "#pct",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#over",
+      "prop": "margin-right"
+    },
+    {
+      "css": "#over",
+      "prop": "margin-left"
+    }
+  ]
+}

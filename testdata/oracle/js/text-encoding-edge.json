@@ -1,0 +1,87 @@
+{
+  "title": "TextEncoder.encodeInto and TextDecoder BOM, fatal, stream, labels, UTF-16LE and invalid sequences",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.encoderProps"
+    },
+    {
+      "js": "R.encodeLoneSurrogates"
+    },
+    {
+      "js": "R.encodeIntoFits"
+    },
+    {
+      "js": "R.encodeIntoPartial"
+    },
+    {
+      "js": "R.encodeIntoSurrogatePairNoRoom"
+    },
+    {
+      "js": "R.encodeIntoLoneSurrogate"
+    },
+    {
+      "js": "R.encodeIntoSubarray"
+    },
+    {
+      "js": "R.encodeIntoBadDest"
+    },
+    {
+      "js": "R.decoderDefaults"
+    },
+    {
+      "js": "R.labels"
+    },
+    {
+      "js": "R.badLabel"
+    },
+    {
+      "js": "R.replacementLabel"
+    },
+    {
+      "js": "R.bomStripped"
+    },
+    {
+      "js": "R.bomIgnoreBOM"
+    },
+    {
+      "js": "R.bomUtf16"
+    },
+    {
+      "js": "R.utf8NotBOMSniffing"
+    },
+    {
+      "js": "R.invalidSequences"
+    },
+    {
+      "js": "R.fatalThrows"
+    },
+    {
+      "js": "R.streamSplitChar"
+    },
+    {
+      "js": "R.streamFlushIncomplete"
+    },
+    {
+      "js": "R.streamBOMOnlyOnce"
+    },
+    {
+      "js": "R.streamFatal"
+    },
+    {
+      "js": "R.utf16leOddAndSurrogates"
+    },
+    {
+      "js": "R.utf16leStream"
+    },
+    {
+      "js": "R.windows1252"
+    },
+    {
+      "js": "R.bufferSources"
+    },
+    {
+      "js": "R.decodeBadArg"
+    }
+  ]
+}

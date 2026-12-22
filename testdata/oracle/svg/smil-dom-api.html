@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>smil-dom-api</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg id=s width="200" height="100" xmlns="http://www.w3.org/2000/svg">
+<rect id=r x="0" y="0" width="10" height="10" fill="#000"><animate id=a attributeName="x" from="0" to="100" dur="2s" begin="indefinite"/></rect>
+<circle id=c cx="50" cy="50" r="5" fill="#000"/>
+<animate id=b href="#c" attributeName="r" to="10" dur="indefinite" begin="indefinite"/>
+<set id=st attributeName="fill" to="red" begin="indefinite"/>
+<animateTransform id=at attributeName="transform" type="rotate" from="0" to="90" dur="1s" begin="indefinite"/>
+<animateMotion id=am dur="1s" begin="indefinite"><mpath id=mp href="#p"/></animateMotion>
+<path id=p d="M0 0 L10 10" stroke="#000"/>
+</svg>
+</body></html>

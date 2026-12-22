@@ -177,6 +177,10 @@ func Fetch(ctx context.Context, l *netload.Loader, req Request) (*Response, erro
 	unsafe := req.UnsafeHeaders
 
 	for redirects := 0; ; redirects++ {
+		// netload upgrades mixed passive content and HSTS hosts to https
+		// inside Fetch; apply the same upgrades first so that tainting,
+		// CORS and redirect resolution use the URL actually fetched.
+		cur = upgradedURL(l, req, cur)
 		scheme := strings.ToLower(cur.Scheme)
 		httpish := scheme == "http" || scheme == "https"
 		// main fetch: decide the response tainting of this hop
@@ -226,6 +230,14 @@ func Fetch(ctx context.Context, l *netload.Loader, req Request) (*Response, erro
 		resp, err := l.Fetch(ctx, lr)
 		if err != nil {
 			return nil, err
+		}
+		if resp.URL != nil && resp.URL.String() != cur.String() && len(resp.URLList) <= 1 {
+			// an upgrade netload applied that upgradedURL did not
+			// predict: the response URL is the current URL
+			if same && !origin.SameOriginURL(req.Origin, resp.URL) && tainting == Basic {
+				return nil, policyErr("request was upgraded to another origin")
+			}
+			cur = netload.StripFragment(resp.URL)
 		}
 		urlList = append(urlList, cur)
 		if tainting == CORSOK {
@@ -289,6 +301,43 @@ func Fetch(ctx context.Context, l *netload.Loader, req Request) (*Response, erro
 		resp.Redirected = redirects > 0
 		return &Response{Response: resp, Tainting: tainting, TaintedOrigin: taintedOrigin}, nil
 	}
+}
+
+// upgradedURL applies netload's in-Fetch upgrades (Mixed Content
+// autoupgrade of images/media, HSTS) to u.
+func upgradedURL(l *netload.Loader, req Request, u *url.URL) *url.URL {
+	if !l.AllowMixedContent {
+		nr := netload.Request{URL: u, Dest: req.Dest, Initiator: req.Initiator, TopLevel: req.TopLevel}
+		if netload.MixedContentPolicy(&nr, u) == netload.MixedContentUpgrade {
+			u = toSecure(u)
+		}
+	}
+	if l.HSTS != nil {
+		if up, ok := l.HSTS.Upgrade(u); ok {
+			u = up
+		}
+	}
+	return u
+}
+
+// toSecure rewrites http→https and ws→wss (port 80 → default port).
+func toSecure(u *url.URL) *url.URL {
+	c := *u
+	switch strings.ToLower(c.Scheme) {
+	case "http":
+		c.Scheme = "https"
+	case "ws":
+		c.Scheme = "wss"
+	default:
+		return u
+	}
+	if c.Port() == "80" {
+		c.Host = c.Hostname()
+		if strings.Contains(c.Host, ":") {
+			c.Host = "[" + c.Host + "]"
+		}
+	}
+	return &c
 }
 
 func dropBodyHeaders(unsafe []string) []string {

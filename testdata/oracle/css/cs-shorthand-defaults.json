@@ -1,0 +1,157 @@
+{
+  "title": "computed shorthands of an unstyled element",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "margin"
+    },
+    {
+      "css": "#a",
+      "prop": "padding"
+    },
+    {
+      "css": "#a",
+      "prop": "border"
+    },
+    {
+      "css": "#a",
+      "prop": "border-top"
+    },
+    {
+      "css": "#a",
+      "prop": "border-width"
+    },
+    {
+      "css": "#a",
+      "prop": "border-style"
+    },
+    {
+      "css": "#a",
+      "prop": "border-color"
+    },
+    {
+      "css": "#a",
+      "prop": "outline"
+    },
+    {
+      "css": "#a",
+      "prop": "list-style"
+    },
+    {
+      "css": "#a",
+      "prop": "text-decoration"
+    },
+    {
+      "css": "#a",
+      "prop": "columns"
+    },
+    {
+      "css": "#a",
+      "prop": "column-rule"
+    },
+    {
+      "css": "#a",
+      "prop": "flex"
+    },
+    {
+      "css": "#a",
+      "prop": "flex-flow"
+    },
+    {
+      "css": "#a",
+      "prop": "transition"
+    },
+    {
+      "css": "#a",
+      "prop": "animation"
+    },
+    {
+      "css": "#a",
+      "prop": "background"
+    },
+    {
+      "css": "#a",
+      "prop": "gap"
+    },
+    {
+      "css": "#a",
+      "prop": "grid-area"
+    },
+    {
+      "css": "#a",
+      "prop": "grid-row"
+    },
+    {
+      "css": "#a",
+      "prop": "place-items"
+    },
+    {
+      "css": "#a",
+      "prop": "place-content"
+    },
+    {
+      "css": "#a",
+      "prop": "place-self"
+    },
+    {
+      "css": "#a",
+      "prop": "overflow"
+    },
+    {
+      "css": "#a",
+      "prop": "inset"
+    },
+    {
+      "css": "#a",
+      "prop": "border-radius"
+    },
+    {
+      "css": "#a",
+      "prop": "font-variant"
+    },
+    {
+      "css": "#a",
+      "prop": "grid-template"
+    },
+    {
+      "css": "#a",
+      "prop": "grid"
+    },
+    {
+      "css": "#a",
+      "prop": "white-space"
+    },
+    {
+      "css": "#a",
+      "prop": "text-wrap"
+    },
+    {
+      "css": "#a",
+      "prop": "border-image"
+    },
+    {
+      "css": "#a",
+      "prop": "container"
+    },
+    {
+      "css": "#a",
+      "prop": "scroll-margin"
+    },
+    {
+      "css": "#a",
+      "prop": "overscroll-behavior"
+    },
+    {
+      "css": "#a",
+      "prop": "-webkit-text-stroke"
+    },
+    {
+      "css": "#a",
+      "prop": "font-synthesis"
+    },
+    {
+      "css": "#a",
+      "prop": "marker"
+    }
+  ]
+}

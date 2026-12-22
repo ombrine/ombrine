@@ -6,10 +6,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
 	"browser/engine"
+	"browser/netload"
 )
 
 // Address-bar input classification.
@@ -87,9 +89,45 @@ func setOf(s string) map[string]bool {
 	return m
 }
 
+// hostGOOS and filePathToURL are variables so tests can exercise the
+// Windows path rules on other systems.
+var (
+	hostGOOS      = runtime.GOOS
+	filePathToURL = netload.FilePathToURL
+)
+
+// isLocalPathInput reports whether address-bar input is a local path:
+// "/", "./", "../", "~/" everywhere; on Windows also drive paths ("C:\",
+// "C:/"), UNC paths ("\\server\share") and ".\", "..\".
+func isLocalPathInput(s, goos string) bool {
+	if strings.HasPrefix(s, "/") || strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../") || strings.HasPrefix(s, "~/") {
+		return true
+	}
+	if goos != "windows" {
+		return false
+	}
+	if len(s) >= 3 && (s[0]|0x20 >= 'a' && s[0]|0x20 <= 'z') && s[1] == ':' && (s[2] == '\\' || s[2] == '/') {
+		return true
+	}
+	return strings.HasPrefix(s, `\\`) && len(s) > 2 || strings.HasPrefix(s, `.\`) || strings.HasPrefix(s, `..\`) ||
+		strings.HasPrefix(s, `~\`)
+}
+
+// expandTilde replaces a leading "~/" (or "~\") with the home directory.
+func expandTilde(s string) string {
+	if strings.HasPrefix(s, "~/") || strings.HasPrefix(s, `~\`) {
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, s[2:])
+		}
+	}
+	return s
+}
+
 // ClassifyInput classifies address-bar input without network access (it
 // may stat local files).
-func ClassifyInput(s string) Classified {
+func ClassifyInput(s string) Classified { return classifyInput(s, hostGOOS) }
+
+func classifyInput(s, goos string) Classified {
 	s = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if r == '\t' || r == '\n' || r == '\r' {
 			return ' '
@@ -101,8 +139,10 @@ func ClassifyInput(s string) Classified {
 		c.Kind, c.URL = InputEmpty, "about:blank"
 		return c
 	}
-	if strings.HasPrefix(s, "/") || strings.HasPrefix(s, "./") || strings.HasPrefix(s, "../") || strings.HasPrefix(s, "~/") {
-		if u := engine.FixupURL(s); u != "" {
+	// local paths first: Windows paths look like schemes or host:port
+	// ("C:") and often contain spaces
+	if isLocalPathInput(s, goos) {
+		if u := filePathToURL(expandTilde(s)); u != "" {
 			c.Kind, c.URL = InputURL, u
 			return c
 		}
@@ -115,9 +155,9 @@ func ClassifyInput(s string) Classified {
 		c.Kind = InputSearch
 		return c
 	}
-	if st, err := os.Stat(s); err == nil && !st.IsDir() && strings.ContainsAny(s, "./") {
-		if abs, err := filepath.Abs(s); err == nil {
-			c.Kind, c.URL = InputURL, (&url.URL{Scheme: "file", Path: abs}).String()
+	if st, err := os.Stat(s); err == nil && !st.IsDir() && strings.ContainsAny(s, `./\`) {
+		if u := filePathToURL(s); u != "" {
+			c.Kind, c.URL = InputURL, u
 			return c
 		}
 	}

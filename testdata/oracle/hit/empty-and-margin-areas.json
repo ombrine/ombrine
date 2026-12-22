@@ -43,6 +43,5 @@
     {
       "layout": "#m"
     }
-  ],
-  "known_failure": "layout: an empty inline element (<a></a>) before a block stops the block's top margin from collapsing through body (body at y=0 h=80 instead of y=20 h=40)"
+  ]
 }

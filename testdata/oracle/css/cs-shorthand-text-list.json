@@ -1,0 +1,49 @@
+{
+  "title": "computed text-decoration/list-style/columns shorthands",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "text-decoration"
+    },
+    {
+      "css": "#a",
+      "prop": "text-decoration-line"
+    },
+    {
+      "css": "#a",
+      "prop": "list-style"
+    },
+    {
+      "css": "#a",
+      "prop": "columns"
+    },
+    {
+      "css": "#a",
+      "prop": "column-rule"
+    },
+    {
+      "css": "#b",
+      "prop": "text-decoration"
+    },
+    {
+      "css": "#b",
+      "prop": "list-style"
+    },
+    {
+      "css": "#b",
+      "prop": "list-style-type"
+    },
+    {
+      "css": "#b",
+      "prop": "columns"
+    },
+    {
+      "css": "#c",
+      "prop": "list-style-type"
+    },
+    {
+      "css": "#c",
+      "prop": "list-style-position"
+    }
+  ]
+}

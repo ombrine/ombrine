@@ -1,0 +1,15 @@
+{
+  "title": "percentage min-height/max-height against an auto-height parent behave as auto/none",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

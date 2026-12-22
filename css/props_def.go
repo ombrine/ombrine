@@ -135,6 +135,12 @@ func defineProperties() {
 			p.i++
 			return Length{Value: c.Num, Unit: UnitNumber}, true
 		}
+		if c != nil && c.Type == FunctionToken {
+			if n, ok := parseNumberCV(c); ok {
+				p.i++
+				return Length{Value: math.Max(0, n), Unit: UnitNumber}, true
+			}
+		}
 		l, ok := parseLengthCV(c, fNoZeroNum)
 		if !ok {
 			return nil, false
@@ -324,16 +330,16 @@ func defineProperties() {
 	ignoredProp("scroll-snap-type", reset, "none", nil)
 	ignoredProp("scroll-snap-align", reset, "none", nil)
 	ignoredProp("scroll-snap-stop", reset, "normal", nil)
-	ignoredProp("scroll-margin-top", reset, "0", nil)
-	ignoredProp("scroll-margin-right", reset, "0", nil)
-	ignoredProp("scroll-margin-bottom", reset, "0", nil)
-	ignoredProp("scroll-margin-left", reset, "0", nil)
+	ignoredProp("scroll-margin-top", reset, "0px", nil)
+	ignoredProp("scroll-margin-right", reset, "0px", nil)
+	ignoredProp("scroll-margin-bottom", reset, "0px", nil)
+	ignoredProp("scroll-margin-left", reset, "0px", nil)
 	ignoredProp("scroll-padding-top", reset, "auto", nil)
 	ignoredProp("scroll-padding-right", reset, "auto", nil)
 	ignoredProp("scroll-padding-bottom", reset, "auto", nil)
 	ignoredProp("scroll-padding-left", reset, "auto", nil)
 	ignoredProp("offset-path", reset, "none", nil)
-	ignoredProp("offset-distance", reset, "0", nil)
+	ignoredProp("offset-distance", reset, "0px", nil)
 	ignoredProp("offset-rotate", reset, "auto", nil)
 	ignoredProp("offset-anchor", reset, "auto", nil)
 	ignoredProp("offset-position", reset, "normal", nil)
@@ -772,9 +778,50 @@ func defineProperties() {
 				}
 			}
 		}
-		m := l.Matrix(0, 0)
-		return "matrix(" + FormatNumber(m.A) + ", " + FormatNumber(m.B) + ", " + FormatNumber(m.C) + ", " +
-			FormatNumber(m.D) + ", " + FormatNumber(m.E) + ", " + FormatNumber(m.F) + ")"
+		return l.Matrix4(0, 0).cssString()
+	}
+	counterFmt := func(v any) string {
+		l := v.([]CounterOp)
+		if len(l) == 0 {
+			return "none"
+		}
+		parts := make([]string, 0, 2*len(l))
+		for _, op := range l {
+			if op.Reversed {
+				parts = append(parts, "reversed("+SerializeIdent(op.Name)+")")
+				if op.HasValue {
+					parts = append(parts, strconv.Itoa(op.Value))
+				}
+				continue
+			}
+			parts = append(parts, SerializeIdent(op.Name), strconv.Itoa(op.Value))
+		}
+		return strings.Join(parts, " ")
+	}
+	for _, n := range []string{"counter-reset", "counter-increment", "counter-set"} {
+		propByName[n].format = counterFmt
+	}
+	propByName["font-variation-settings"].format = func(v any) string { return formatFeatures(v.([]FontFeature), true) }
+	propByName["font-family"].format = func(v any) string { return formatFontFamilies(v.([]string)) }
+	// Chromium: letter-spacing 0 serializes as "normal", word-spacing
+	// normal as "0px".
+	propByName["letter-spacing"].format = func(v any) string {
+		if l := v.(Length); l.Unit == UnitPx && l.Value == 0 {
+			return "normal"
+		}
+		return formatComputed(v)
+	}
+	propByName["word-spacing"].format = func(v any) string {
+		if l := v.(Length); l.Unit == UnitNormal {
+			return "0px"
+		}
+		return formatComputed(v)
+	}
+	propByName["justify-items"].format = func(v any) string {
+		if a := v.(Alignment); a.Keyword == AlignKeywordLegacy {
+			return "normal"
+		}
+		return formatComputed(v)
 	}
 	lowerFmt := func(v any) string { return asciiLower(formatComputed(v)) }
 	propByName["color-interpolation"].format = lowerFmt
@@ -801,3 +848,34 @@ func enumIndex[T ~uint8](names []string, k string) T {
 func lower(s string) string { return asciiLower(s) }
 
 func registerEnum(v any, names []string) {}
+
+// formatFontFamilies serializes a computed font-family list: generic
+// families and names that are a single identifier stay unquoted, other
+// names are serialized as strings (as Chromium does).
+func formatFontFamilies(l []string) string {
+	if len(l) == 0 {
+		return ""
+	}
+	parts := make([]string, len(l))
+	for i, f := range l {
+		if genericFamilies[f] || isPlainFamilyIdent(f) {
+			parts[i] = f
+		} else {
+			var b strings.Builder
+			writeString(&b, f)
+			parts[i] = b.String()
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// isPlainFamilyIdent reports whether s tokenizes as one identifier that is
+// not a CSS-wide keyword.
+func isPlainFamilyIdent(s string) bool {
+	if s == "" || isWideKeyword(s) || strings.EqualFold(s, "default") {
+		return false
+	}
+	t := NewTokenizer(s)
+	tok := t.Next()
+	return tok.Type == IdentToken && tok.Value == s && t.Next().Type == EOFToken
+}

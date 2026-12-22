@@ -1,0 +1,24 @@
+{
+  "title": "flex items paint and hit in order-modified document order",
+  "source": "original",
+  "probes": [
+    {
+      "hit": [
+        25,
+        25
+      ]
+    },
+    {
+      "hit": [
+        75,
+        25
+      ]
+    },
+    {
+      "hit": [
+        125,
+        25
+      ]
+    }
+  ]
+}

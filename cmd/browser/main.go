@@ -2,6 +2,8 @@
 // tool.
 //
 //	browser [URL]                                   open a window
+//	browser -profile DIR [URL]                      use the profile in DIR
+//	browser -private [URL]                          in-memory profile (nothing saved)
 //	browser -headless -w 1280 -h 800 -o out.png [-wait 2s] [-full] URL
 //	browser -headless -dump-dom URL
 //	browser -text [-cols 100] URL                   page as a text grid
@@ -9,17 +11,21 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"image/png"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"time"
 
 	"browser/engine"
 	"browser/html"
 	"browser/netload"
+	"browser/platform"
+	"browser/profile"
 	"browser/ui"
 )
 
@@ -39,6 +45,8 @@ func main() {
 	dark := flag.Bool("dark", false, "forced dark reading mode (toggle in the GUI with Ctrl+Shift+D)")
 	textMode := flag.Bool("text", false, "print the page as a text grid with numbered links (headless)")
 	textCols := flag.Int("cols", 100, "text grid width in cells (-text)")
+	profileDir := flag.String("profile", "", "profile directory (cookies, history, bookmarks, cache, localStorage); default $XDG_DATA_HOME/browser-go/profile")
+	private := flag.Bool("private", false, "private browsing: in-memory profile, nothing is written to disk")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: browser [flags] [URL or file]\n")
 		flag.PrintDefaults()
@@ -61,14 +69,50 @@ func main() {
 		forcedDark = *dark
 		os.Exit(runHeadless(target, *width, *height, *dpr, *out, *wait, *timeout, *full, *dumpDOM, *scripting, *quiet, *search))
 	}
+	// an explicit -dpr overrides the display scale factor
+	uiDPR := 0.0
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "dpr" {
+			uiDPR = *dpr
+		}
+	})
+	prof := openProfile(*profileDir, *private)
 	cfg := ui.Config{
-		Width: *width, Height: *height, DPR: *dpr, Scripting: *scripting, SearchURL: *search,
-		Home: target, Quiet: *quiet, ForcedDark: *dark,
+		Width: *width, Height: *height, DPR: uiDPR, Scripting: *scripting, SearchURL: *search,
+		Home: target, Quiet: *quiet, ForcedDark: *dark, Profile: prof,
 	}
-	if err := ui.Run(cfg); err != nil {
-		fmt.Fprintln(os.Stderr, "browser:", err)
+	var runErr error
+	platform.RunMain(func() { runErr = ui.Run(cfg) })
+	if err := prof.Close(); err != nil {
+		fmt.Fprintln(os.Stderr, "browser: saving profile:", err)
+	}
+	if runErr != nil {
+		fmt.Fprintln(os.Stderr, "browser:", runErr)
 		os.Exit(1)
 	}
+}
+
+// keep main() on the main OS thread (AppKit requirement on macOS)
+func init() { runtime.LockOSThread() }
+
+// openProfile opens the GUI's profile: in memory for -private, else the
+// directory (default profile.DefaultDir()). If another instance holds the
+// profile, or it cannot be opened, the browser runs with an in-memory
+// profile and says so.
+func openProfile(dir string, private bool) *profile.Profile {
+	if private {
+		return profile.OpenInMemory()
+	}
+	prof, err := profile.Open(profile.Options{Dir: dir})
+	if err == nil {
+		return prof
+	}
+	if errors.Is(err, profile.ErrLocked) {
+		fmt.Fprintln(os.Stderr, "browser: the profile is in use by another browser instance; using a temporary in-memory profile (nothing will be saved)")
+	} else {
+		fmt.Fprintln(os.Stderr, "browser: cannot open profile:", err, "- using a temporary in-memory profile")
+	}
+	return profile.OpenInMemory()
 }
 
 // forcedDark is the -dark flag for headless mode.

@@ -414,11 +414,30 @@ func (st *state) measure(f *item) float64 {
 	return f.measH
 }
 
+// definiteCross returns the item's definite border-box cross size: its
+// cross size property, or the container's definite inner cross size for a
+// stretched item of a single-line container (§9.8 step 1 / §9.2.3 B).
+func (st *state) definiteCross(f *item) (float64, bool) {
+	if c, ok := st.crossSizeProp(f); ok {
+		return fc.ClampSize(c, f.minCross, f.maxCross), true
+	}
+	if st.singleLine && f.align == alignStretch && !f.autoCrossStart && !f.autoCrossEnd {
+		inner := st.cbH
+		if !st.row {
+			inner = st.cbW
+		}
+		if inner >= 0 {
+			return nonneg(fc.ClampSize(inner-f.mCrossStart-f.mCrossEnd, f.minCross, f.maxCross)), true
+		}
+	}
+	return 0, false
+}
+
 // contentMain is the max-content main size of an item.
 func (st *state) contentMain(f *item) float64 {
 	if f.ratio > 0 {
-		if c, ok := st.crossSizeProp(f); ok {
-			return st.transfer(f, fc.ClampSize(c, f.minCross, f.maxCross))
+		if c, ok := st.definiteCross(f); ok {
+			return st.transfer(f, c)
 		}
 	}
 	if st.row {
@@ -479,8 +498,8 @@ func (st *state) autoMinMain(f *item) float64 {
 	if spec, ok := st.mainSizeProp(f); ok {
 		content = math.Min(content, spec)
 	} else if f.ratio > 0 {
-		if c, ok := st.crossSizeProp(f); ok {
-			content = math.Min(content, st.transfer(f, fc.ClampSize(c, f.minCross, f.maxCross)))
+		if c, ok := st.definiteCross(f); ok {
+			content = math.Min(content, st.transfer(f, c))
 		}
 	}
 	content = math.Min(content, f.maxMain)

@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"browser/internal/fuzzcheck"
 )
 
 // Security review regression tests and fuzzers for the public entry
@@ -109,33 +111,35 @@ func FuzzReviewInvariants(f *testing.F) {
 	f.Add(reviewAPNG(5, 4, []reviewFcTL{{0, 5, 4, 0, 0, 0, 0}, {1, 2, 2, 3, 2, 1, 1}, {3, 5, 4, 0, 0, 2, 0}}))
 	recoverPanics = false
 	f.Fuzz(func(t *testing.T, data []byte) {
-		o := Options{Limits: Limits{MaxPixels: 1 << 20, MaxWidth: 2048, MaxHeight: 2048, MaxFrames: 20, MaxTotalFramePixels: 1 << 22}}
-		l := o.Limits.Normalize()
-		cfg, cf, cerr := DecodeConfigOptions(bytes.NewReader(data), o)
-		if cerr == nil && (cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > l.MaxWidth || cfg.Height > l.MaxHeight ||
-			int64(cfg.Width)*int64(cfg.Height) > l.MaxPixels || cfg.ColorModel == nil) {
-			t.Fatalf("config %dx%d (%s) violates limits", cfg.Width, cfg.Height, cf)
-		}
-		m, mf, err := DecodeBytes(data, o)
-		if err == nil && m == nil {
-			t.Fatal("DecodeBytes: nil image without error")
-		}
-		if m != nil {
-			reviewCheckImage(t, "DecodeBytes "+mf, m, l)
-			if cerr == nil && mf != FormatICO && (m.Bounds().Dx() != cfg.Width || m.Bounds().Dy() != cfg.Height) {
-				t.Fatalf("%s: image %v vs config %dx%d", mf, m.Bounds(), cfg.Width, cfg.Height)
+		fuzzcheck.Run(t, func() {
+			o := Options{Limits: Limits{MaxPixels: 1 << 20, MaxWidth: 2048, MaxHeight: 2048, MaxFrames: 20, MaxTotalFramePixels: 1 << 22}}
+			l := o.Limits.Normalize()
+			cfg, cf, cerr := DecodeConfigOptions(bytes.NewReader(data), o)
+			if cerr == nil && (cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > l.MaxWidth || cfg.Height > l.MaxHeight ||
+				int64(cfg.Width)*int64(cfg.Height) > l.MaxPixels || cfg.ColorModel == nil) {
+				t.Fatalf("config %dx%d (%s) violates limits", cfg.Width, cfg.Height, cf)
 			}
-		}
-		a, af, aerr := DecodeAllBytes(data, o)
-		if aerr == nil && a == nil {
-			t.Fatal("DecodeAllBytes: nil animation without error")
-		}
-		if a != nil {
-			reviewCheckAnimation(t, "DecodeAllBytes "+af, a, l)
-		}
-		if o := Orientation(data); o < 1 || o > 8 {
-			t.Fatalf("orientation %d", o)
-		}
+			m, mf, err := DecodeBytes(data, o)
+			if err == nil && m == nil {
+				t.Fatal("DecodeBytes: nil image without error")
+			}
+			if m != nil {
+				reviewCheckImage(t, "DecodeBytes "+mf, m, l)
+				if cerr == nil && mf != FormatICO && (m.Bounds().Dx() != cfg.Width || m.Bounds().Dy() != cfg.Height) {
+					t.Fatalf("%s: image %v vs config %dx%d", mf, m.Bounds(), cfg.Width, cfg.Height)
+				}
+			}
+			a, af, aerr := DecodeAllBytes(data, o)
+			if aerr == nil && a == nil {
+				t.Fatal("DecodeAllBytes: nil animation without error")
+			}
+			if a != nil {
+				reviewCheckAnimation(t, "DecodeAllBytes "+af, a, l)
+			}
+			if o := Orientation(data); o < 1 || o > 8 {
+				t.Fatalf("orientation %d", o)
+			}
+		}, data)
 	})
 }
 

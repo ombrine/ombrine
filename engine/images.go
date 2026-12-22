@@ -16,6 +16,7 @@ import (
 	"browser/internal/geom"
 	"browser/internal/secfetch"
 	"browser/netload"
+	"browser/resource"
 	"browser/svg"
 	"browser/webapi"
 	"browser/xml"
@@ -154,6 +155,9 @@ func (ds *docState) startImageMode(rawURL string, mode webapi.CORSSetting) *imgE
 			}
 			e.state = imgOK
 			e.img, e.svg = res.img, res.svg
+			if e.svg != nil {
+				ds.markSVGImageDoc(e.svg)
+			}
 			if res.anim != nil {
 				e.anim = res.anim
 				ds.startAnimation(e)
@@ -469,6 +473,12 @@ type provider struct{ ds *docState }
 
 func (pr provider) Image(n *dom.Node, u string) (image.Image, bool) {
 	ds := pr.ds
+	if n != nil && ds.isSVGImageDoc(n.OwnerDocument) {
+		// an element of an SVG image document reached the page's provider
+		// (e.g. an inline <svg> embedding an SVG image): same restricted
+		// mode as svgImageProvider
+		return svgImageProvider{inner: pr}.Image(n, u)
+	}
 	if n != nil && n.IsHTMLElement("img") {
 		sel, ok := ds.imgNodes[n]
 		if !ok {
@@ -513,6 +523,78 @@ func (pr provider) SVGImage(u string) (*dom.Document, bool) {
 		return e.svg, e.state == imgOK && e.svg != nil
 	}
 	return nil, false
+}
+
+// svgImageProvider is the resource provider of an SVG document rendered
+// as an image (<img src=x.svg>, CSS background/mask/list-style images,
+// canvas drawImage of an SVG image, nested SVG images). Per HTML/SVG
+// ("SVG as an image", secure animated mode) such a document loads no
+// external resources: only data: URLs are served; <image>, feImage,
+// patterns, nested SVG and foreignObject backgrounds referencing any other
+// URL render nothing. This keeps cross-origin pixels out of the image
+// (canvas cleanliness is recorded only for the SVG resource itself) and
+// stops the image from making requests. It has no canvases and no frames.
+type svgImageProvider struct{ inner resource.Provider }
+
+func svgImageURLAllowed(u string) bool {
+	return len(u) >= 5 && strings.EqualFold(u[:5], "data:")
+}
+
+func (p svgImageProvider) Image(_ *dom.Node, u string) (image.Image, bool) {
+	if p.inner == nil || !svgImageURLAllowed(u) {
+		return nil, false
+	}
+	// never pass the node: elements of the image document are not the
+	// embedding document's <img> elements
+	return p.inner.Image(nil, u)
+}
+
+func (p svgImageProvider) SVGImage(u string) (*dom.Document, bool) {
+	if p.inner == nil || !svgImageURLAllowed(u) {
+		return nil, false
+	}
+	return p.inner.SVGImage(u)
+}
+
+func (svgImageProvider) Canvas(*dom.Node) *image.RGBA { return nil }
+
+func (p svgImageProvider) Fonts() *text.FontDB {
+	if p.inner == nil {
+		return resource.Null{}.Fonts()
+	}
+	return p.inner.Fonts()
+}
+
+// SVGDocumentTime forwards svg.DocumentClock (animated SVG images).
+func (p svgImageProvider) SVGDocumentTime(doc *dom.Document) (float64, bool) {
+	if dc, ok := p.inner.(svg.DocumentClock); ok {
+		return dc.SVGDocumentTime(doc)
+	}
+	return 0, false
+}
+
+// markSVGImageDoc records doc as an SVG document loaded as an image, so
+// that its elements never get unrestricted resources from the page's
+// provider. Bounded like the image cache (maxResourcesPerDoc entries).
+func (ds *docState) markSVGImageDoc(doc *dom.Document) {
+	if ds.svgImageDocs == nil {
+		ds.svgImageDocs = map[*dom.Document]bool{}
+	}
+	if len(ds.svgImageDocs) <= maxResourcesPerDoc {
+		ds.svgImageDocs[doc] = true
+	}
+}
+
+func (ds *docState) isSVGImageDoc(doc *dom.Document) bool {
+	return doc != nil && ds.svgImageDocs[doc]
+}
+
+// restrictSVGImage wraps res for rendering an SVG image document.
+func restrictSVGImage(res resource.Provider) resource.Provider {
+	if r, ok := res.(svgImageProvider); ok {
+		return r
+	}
+	return svgImageProvider{inner: res}
 }
 
 func (pr provider) Canvas(n *dom.Node) *image.RGBA {
@@ -569,14 +651,17 @@ func (ds *docState) imageFor(n *dom.Node) image.Image {
 		return e.img
 	}
 	if e.svg != nil {
-		if e.raster == nil {
+		if e.raster == nil || ds.svgImageClock(e.svg).animated {
 			w, h := 300, 150
 			if root := e.svg.DocumentElement(); root != nil {
 				if iw, ih, _, ok := svg.IntrinsicSize(root, nil); ok && iw > 0 && ih > 0 {
 					w, h = int(math.Min(iw, 4096)), int(math.Min(ih, 4096))
 				}
 			}
-			ds.p.safely("svg raster", func() { e.raster = svg.RenderDocument(e.svg, w, h, provider{ds}) })
+			if img := ds.animatedSVGRaster(e.svg, w, h); img != nil {
+				return img // animated SVG: current frame (smil.go)
+			}
+			ds.p.safely("svg raster", func() { e.raster = svg.RenderDocument(e.svg, w, h, restrictSVGImage(provider{ds})) })
 		}
 		if e.raster != nil {
 			return e.raster

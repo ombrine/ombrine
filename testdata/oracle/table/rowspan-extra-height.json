@@ -1,0 +1,17 @@
+{
+  "title": "a rowspan cell taller than its rows grows the spanned rows",
+  "source": "original",
+  "round": 0.01,
+  "tolerance": 0.5,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

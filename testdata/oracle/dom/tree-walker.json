@@ -1,0 +1,72 @@
+{
+  "title": "TreeWalker whatToShow, FILTER_REJECT vs FILTER_SKIP, navigation and currentNode",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.constants"
+    },
+    {
+      "js": "R.defaults"
+    },
+    {
+      "js": "R.allNext"
+    },
+    {
+      "js": "R.elementsNext"
+    },
+    {
+      "js": "R.textComment"
+    },
+    {
+      "js": "R.filterSkipReject"
+    },
+    {
+      "js": "R.filterObject"
+    },
+    {
+      "js": "R.firstChildSkip"
+    },
+    {
+      "js": "R.skipDescends"
+    },
+    {
+      "js": "R.lastChildPrev"
+    },
+    {
+      "js": "R.previousSkipReject"
+    },
+    {
+      "js": "R.parentNodeSkip"
+    },
+    {
+      "js": "R.parentNodeOutsideRoot"
+    },
+    {
+      "js": "R.currentNodeNull"
+    },
+    {
+      "js": "R.rootNull"
+    },
+    {
+      "js": "R.filterThrows"
+    },
+    {
+      "js": "R.filterReturnsNonNumber"
+    },
+    {
+      "js": "R.filterNotCalledForRoot"
+    },
+    {
+      "js": "R.whatToShowZero"
+    },
+    {
+      "js": "R.whatToShowNegative"
+    },
+    {
+      "js": "R.recursiveFilter"
+    },
+    {
+      "js": "R.removedCurrent"
+    }
+  ]
+}

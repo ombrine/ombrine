@@ -1,0 +1,17 @@
+{
+  "title": "grid track resolved values that depend on content sizing and implicit tracks",
+  "probes": [
+    {
+      "css": "#g5",
+      "prop": "grid-template-rows"
+    },
+    {
+      "css": "#g7",
+      "prop": "grid-template-columns"
+    },
+    {
+      "css": "#g8",
+      "prop": "grid-template-columns"
+    }
+  ]
+}

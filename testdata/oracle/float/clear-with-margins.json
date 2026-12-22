@@ -1,0 +1,15 @@
+{
+  "title": "clearance places a block below floats regardless of its own top margin",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#f"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "title": "border-collapse: cell boxes include half of the winning shared borders",
+  "source": "original",
+  "round": 0.01,
+  "tolerance": 0.5,
+  "probes": [
+    {
+      "layout": "#t"
+    },
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#x"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    }
+  ]
+}

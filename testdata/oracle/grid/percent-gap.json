@@ -1,0 +1,16 @@
+{
+  "title": "percentage gaps resolve against the grid content box width",
+  "source": "original",
+  "round": 0.01,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

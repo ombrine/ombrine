@@ -29,7 +29,10 @@ func (g *grid) resolveJustify(it *gItem) (alignKind, bool) {
 	}
 	switch a.Keyword {
 	case css.AlignKeywordNormal:
-		if !it.it.IsReplaced() && !validRatio(it.it.AspectRatio()) && it.cs.Width.IsAuto() {
+		// sized as a block-level box in the inline axis (CSS Grid §6.6):
+		// non-replaced boxes fill the area even with a preferred aspect
+		// ratio; replaced boxes keep their natural width
+		if !it.it.IsReplaced() && it.cs.Width.IsAuto() {
 			return alStretch, a.Safe
 		}
 		return alStart, a.Safe

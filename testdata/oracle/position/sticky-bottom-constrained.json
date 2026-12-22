@@ -1,0 +1,12 @@
+{
+  "title": "sticky element is constrained by its containing block",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#t"
+    },
+    {
+      "layout": "#p"
+    }
+  ]
+}

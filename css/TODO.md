@@ -50,17 +50,42 @@
   min-content, max-content, fit-content[(arg)], stretch, content) remain.
   Layout resolves with `l.ResolvePx(percentBase)` or
   `l.Resolve(base, fontSize, rootFontSize, viewport)`.
-- Border/outline/column-rule widths are float64 px, already zero when the
-  style is none/hidden, snapped per css-values-4 at DPR 1.
+- Border/outline/column-rule widths are float64 px, snapped per
+  css-values-4 at DPR 1. Border widths are already zero when the style is
+  none/hidden; outline-width and column-rule-width are NOT zeroed (Chromium
+  reports e.g. `outline: rgb(0, 0, 0) none 3px`), so check the style before
+  drawing or reserving space for them.
 
 ## Known gaps
 
-- Colors: gamut mapping for wide-gamut colors is plain clipping (no
-  CSS Color 4 OKLCh chroma reduction); computed colors always serialize as
-  `rgb()/rgba()` (Chrome keeps `lab()`, `oklch()`, `color()` forms).
-- `@property`: `inherits` and `initial-value` are honored; `syntax` is not
-  validated and registered properties are not typed (no animation of
-  custom properties, no computed-value conversion).
+- Colors: computed colors keep their color space like Chromium (lab(),
+  lch(), oklab(), oklch(), color(), color-mix() results in the mixing
+  space, relative colors; hsl()/hwb()/hex/named stay `rgb()`), carried in
+  an unexported `Color` field next to the sRGB R,G,B,A (oracle cases
+  `css/color-*`). Remaining gaps: gamut mapping to the sRGB channels used
+  for painting is plain clipping (no CSS Color 4 OKLCh chroma reduction);
+  oklab()/oklch() values converted from other spaces differ from
+  Chromium's in the 5th-6th significant digit (its exact OKLab pipeline is
+  not reproduced; lab()/color() conversions use Chromium's skcms D50
+  matrices and match); a computed legacy color used as `currentcolor`
+  inside color-mix() has lost its hsl()/hwb() hue (stored as RGBA bytes);
+  transitions/animations (`InterpolateColor`) interpolate in sRGB and
+  produce `rgb()` (Chromium interpolates non-legacy colors in oklab and
+  serializes `oklab()`); the `highlight` system color is
+  `rgba(0, 65, 198, 0.8)` in headless Chromium, ours `rgb(181, 213, 255)`.
+- Colors (cross-package, canvas): `css.ParseColor` now preserves the
+  color space, so canvas `fillStyle`/`strokeStyle` getters return
+  `color(...)`/`lab(...)` for non-opaque modern colors like Chromium, but
+  `canvas.SerializeColor` still returns `#rrggbb` for opaque ones; Chromium
+  returns e.g. `lab(50 40 30)` and `color(srgb 0.5 0 0.5)`. Fix in canvas:
+  `if !c.IsLegacy() { return c.String() }` first.
+- `@property`: `inherits` and `initial-value` are honored. Single-type
+  syntaxes (`<length>`, `<length-percentage>`, `<percentage>`, `<number>`,
+  `<integer>`, `<angle>`, `<time>`, `<color>`) get typed computed values
+  (`calc(1em + 1px)` → `11px`; mismatches are invalid at computed-value
+  time). Other syntaxes (`*`, combinations, `+`/`#` lists) stay untyped;
+  the syntax descriptor is not validated at parse time and custom
+  properties are not animated.
 - `@counter-style` rules are parsed but list markers only support the
   predefined counter styles (`symbols()` is approximated).
 - `@starting-style` and `@page` rules are parsed/stored but not applied by
@@ -69,12 +94,17 @@
   proximity is not part of the cascade order.
 - Logical properties/shorthands map to physical ones assuming
   `horizontal-tb` + `ltr` (no writing-mode-dependent mapping).
-- Specified-value serialization (`DeclarationBlock`) re-serializes tokens:
-  colors/URLs/numbers are not canonicalized as browsers do (e.g. `url(a)`
-  not `url("a")`); background-position keywords are normalized to
-  percentages/calc.
-- Computed `transform` serializes as `matrix()` (3D transforms are flattened
-  to 2D; no `matrix3d()`); lists with percentages keep their functions.
+- Specified-value serialization (`DeclarationBlock`) re-serializes tokens
+  with light normalization (math functions simplified, numbers canonical,
+  `url("…")` quoted, comma spacing, unitless 0 → `0px` for lone lengths and
+  in translate()/rotate()/skew(), box/text-shadow reordered); colors are not
+  canonicalized and background-position keywords are normalized to
+  percentages/calc. Custom property values keep their source whitespace and
+  quote style (comments are dropped).
+- Computed `transform` serializes as `matrix()` / `matrix3d()` (non-affine);
+  lists with percentages keep their functions because the reference box is
+  unknown to css: getComputedStyle should use
+  `ComputedStyle.ResolvedTransform(w, h)` (see webapi/TODO.md).
 - Font-relative units ex/ch/cap/ic/rex/rch use fixed ratios of the font
   size (no font metrics in css).
 - `attr()` is only supported inside `content`.
@@ -145,9 +175,33 @@ Found by the differential harness against headless Chromium
 (`go run ./cmd/oracle -filter <case>`, cases in `testdata/oracle/`, marked
 `known_failure`; remove the marker when fixed — the run reports XPASS).
 
-- **css/color-mix** — `color: color-mix(in srgb, rgb(255,0,0) 50%,
-  rgb(0,0,255))`: getComputedStyle color is expected
-  `color(srgb 0.5 0 0.5)` (CSS Color 5: color-mix results serialize in the
-  mixing colour space), actual `rgb(128, 0, 128)`. Same for
-  `color-mix(in srgb, rgb(230,230,230) 50%, transparent)` → expected
-  `color(srgb 0.9 0.9 0.9 / 0.5)`, actual `rgba(230, 230, 230, 0.5)`.
+- **CSSOM inline colors lose precision** (no case marked; the
+  `css/color-precision` case uses a stylesheet to avoid it): after
+  `el.style.color = 'oklab(0.5 0.1234567 -0.0000123)'`, both
+  `el.style.color` and the computed value are `oklab(0.5 0.123457
+  -0.000012)` (Chromium: `-0.0000123`); `lab(0.0000001 0 0)` computes to
+  `lab(0 0 0)` (Chromium `lab(1.00000e-7 0 0)`). The specified-value
+  serializer (`serializeSpecified`, css/calc_specified.go) writes numbers
+  with 6 decimals and the inline value is recomputed from that text.
+  Inside color functions Chromium uses 6 significant digits
+  (`formatColorNum` in css/color.go).
+
+- **css/cs-*** (getComputedStyle serialization corpus): fixed in css —
+  computed shorthands now list every component as Chromium does (`border`,
+  `border-*`, `outline`, `list-style`, `flex-flow`, `background` with all
+  layer components, `grid` as six `/`-separated longhands,
+  `-webkit-text-stroke`), `text-decoration` omits initial/currentcolor
+  parts, `transition`/`animation` omit initial components (animation name
+  last, durations kept before a delay, lists repeat to the name/property
+  count); `outline-width`/`column-rule-width` no longer zeroed by style
+  none; `matrix3d()`; `rotate: x 90deg`; `letter-spacing: 0` → `normal`,
+  `word-spacing: normal` → `0px`; `justify-items: legacy` → `normal`;
+  `vertical-align` percentages kept; quoted font-family names; counter
+  properties; `font-feature-settings` sorted with value 1 omitted;
+  steps()/cubic-bezier() spelling kept; content strings merged and
+  `attr()` resolved; 3-value `<position>` rejected for object-position /
+  perspective-origin; `inset()` shapes minimized; `tab-size: calc()`;
+  `rotate: 0 0 1 30deg` parse; specified-value calc simplification.
+  Remaining: `text-emphasis`, `mask` and `offset` computed shorthands
+  serialize as "" (Chromium: `none rgb(0, 0, 0)`, `none`,
+  `none 0px auto 0deg`).

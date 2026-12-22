@@ -1,0 +1,44 @@
+{
+  "title": "innerText rendered-text algorithm: whitespace, blocks, tables, visibility, text-transform",
+  "probes": [
+    {
+      "js": "JSON.stringify(document.getElementById('t1').innerText)"
+    },
+    {
+      "js": "JSON.stringify(document.getElementById('t2').innerText)"
+    },
+    {
+      "js": "JSON.stringify(document.getElementById('t3').innerText)"
+    },
+    {
+      "js": "JSON.stringify(document.getElementById('t4').innerText)"
+    },
+    {
+      "js": "JSON.stringify(document.getElementById('t5').innerText)"
+    },
+    {
+      "js": "JSON.stringify(document.getElementById('t6').innerText)"
+    },
+    {
+      "js": "JSON.stringify(document.getElementById('t7').innerText)"
+    },
+    {
+      "js": "JSON.stringify(document.getElementById('t8').innerText)"
+    },
+    {
+      "js": "JSON.stringify(document.getElementById('t9').innerText)"
+    },
+    {
+      "js": "JSON.stringify(document.getElementById('t10').innerText)"
+    },
+    {
+      "js": "JSON.stringify(document.getElementById('t11').innerText)"
+    },
+    {
+      "js": "JSON.stringify(document.getElementById('t12').innerText)"
+    },
+    {
+      "js": "JSON.stringify(document.body.innerText.length > 0)"
+    }
+  ]
+}

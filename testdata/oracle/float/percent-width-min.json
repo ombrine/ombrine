@@ -1,0 +1,15 @@
+{
+  "title": "percentage float widths with min-width and the next float wrapping",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

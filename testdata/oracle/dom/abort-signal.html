@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>AbortController/AbortSignal: abort reason, event order, throwIfAborted, AbortSignal.any</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<script>
+T("defaultReason",function(){var c=new AbortController();var r=[c.signal.aborted,c.signal.reason];c.abort();return r.concat([c.signal.aborted,c.signal.reason instanceof DOMException,c.signal.reason.name,c.signal.reason.code])});
+T("customReason",function(){var c=new AbortController();c.abort("why");c.abort("again");return [c.signal.reason]});
+T("undefinedReason",function(){var c=new AbortController();c.abort(undefined);return c.signal.reason.name});
+T("nullReason",function(){var c=new AbortController();c.abort(null);return c.signal.reason});
+T("eventOrder",function(){var c=new AbortController(),l=[];c.signal.addEventListener("abort",function(e){l.push("L1:"+c.signal.aborted+":"+e.isTrusted+":"+e.bubbles+":"+e.cancelable)});c.signal.onabort=function(){l.push("on")};c.signal.addEventListener("abort",function(){l.push("L2")});c.abort();c.abort();return l});
+T("throwIfAborted",function(){var c=new AbortController();c.signal.throwIfAborted();c.abort(42);try{c.signal.throwIfAborted()}catch(e){return e}});
+T("throwIfAbortedDefault",function(){var c=new AbortController();c.abort();c.signal.throwIfAborted()});
+T("staticAbort",function(){var s=AbortSignal.abort();var s2=AbortSignal.abort("r");return [s.aborted,s.reason.name,s2.reason]});
+T("anyBasic",function(){var a=new AbortController(),b=new AbortController();var s=AbortSignal.any([a.signal,b.signal]);var l=[];s.onabort=function(){l.push("any:"+s.reason)};a.signal.onabort=function(){l.push("a")};b.abort("B");a.abort("A");return [l,s.aborted,s.reason]});
+T("anyAlreadyAborted",function(){var a=new AbortController();a.abort("x");var s=AbortSignal.any([new AbortController().signal,a.signal]);return [s.aborted,s.reason]});
+T("anyEmpty",function(){var s=AbortSignal.any([]);return s.aborted});
+T("anyOrderOfEvents",function(){var a=new AbortController();var l=[];var s1=AbortSignal.any([a.signal]);var s2=AbortSignal.any([s1]);s2.onabort=function(){l.push("s2:"+s1.aborted)};s1.onabort=function(){l.push("s1")};a.signal.onabort=function(){l.push("a:"+s1.aborted+":"+s2.aborted)};a.abort();return l});
+T("timeoutType",function(){var s=AbortSignal.timeout(100000);return [s.aborted,s instanceof AbortSignal]});
+T("noConstructor",function(){return new AbortSignal()});
+T("toStringTags",function(){var c=new AbortController();return [Object.prototype.toString.call(c),Object.prototype.toString.call(c.signal),c.signal instanceof EventTarget]});
+T("abortInsideListener",function(){var c=new AbortController(),l=[];c.signal.addEventListener("abort",function(){l.push("1");c.abort("re")});c.signal.addEventListener("abort",function(){l.push("2:"+c.signal.reason)});c.abort("first");return l});
+T("dependentReasonIdentity",function(){var a=new AbortController();var s=AbortSignal.any([a.signal]);var o={k:1};a.abort(o);return s.reason===o});
+</script>
+</body></html>

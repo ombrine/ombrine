@@ -66,6 +66,17 @@ func overflowOf(b *Box, depth int) geom4 {
 				content = content.union(geom4{fr.x, fr.y, fr.x + fr.w, fr.y + fr.h})
 			}
 		}
+		if ln.hasContent && !content.empty() {
+			// line boxes (including the strut below the baseline) take
+			// part in the scrollable overflow's block extent
+			content.y0 = math.Min(content.y0, ln.y)
+			content.y1 = math.Max(content.y1, ln.y+ln.h)
+		}
+		if ln.ellX1 > ln.x {
+			// text-overflow only changes painting: the truncated content
+			// still counts as scrollable overflow
+			content = content.union(geom4{ln.x, ln.y, ln.ellX1, ln.y + ln.h})
+		}
 	}
 	if b.vert != vertNone && !content.empty() {
 		r := b.vmat.TransformRect(geom.Rect{Min: geom.Pt(content.x0, content.y0), Max: geom.Pt(content.x1, content.y1)})
@@ -87,6 +98,15 @@ func overflowOf(b *Box, depth int) geom4 {
 		return own
 	}
 	if b.clipsOverflow() && b.Parent != nil {
+		// overflow: clip is not a scroll container, but its scroll size
+		// (scrollWidth/Height) still covers the clipped content
+		cw, ch := b.clientSize()
+		sw, sh := cw, ch
+		if !content.empty() {
+			sw = math.Max(sw, content.x1-b.border.Left+b.padding.Right)
+			sh = math.Max(sh, content.y1-b.border.Top+b.padding.Bottom)
+		}
+		b.scrollW, b.scrollH = clampf(sw), clampf(sh)
 		cs := b.Style
 		if cs.OverflowX != css.OverflowVisible {
 			content.x0, content.x1 = math.Max(content.x0, 0), math.Min(content.x1, b.W)
@@ -212,6 +232,9 @@ func (t *Tree) ScrollInfo(n *dom.Node) (scrollW, scrollH, clientW, clientH float
 		sw = math.Max(sw, b.ovfl.x1-b.border.Left)
 		sh = math.Max(sh, b.ovfl.y1-b.border.Top)
 	}
+	if b.clipsOverflow() && b.Parent != nil {
+		sw, sh = math.Max(sw, b.scrollW), math.Max(sh, b.scrollH)
+	}
 	return sw, sh, cw, ch
 }
 
@@ -248,6 +271,12 @@ func (t *Tree) stickyOffset(b *Box) (float64, float64) {
 	// containing block content box (absolute)
 	cbx0, cby0 := p.ax+p.contentX(), p.ay+p.contentY()
 	cbx1, cby1 := cbx0+p.contentW(), cby0+p.contentH()
+	if p == sc {
+		// the scroll container's content area extends over its whole
+		// scrollable overflow
+		cbx1 = math.Max(cbx1, p.ax+p.border.Left+p.scrollW-p.padding.Right)
+		cby1 = math.Max(cby1, p.ay+p.border.Top+p.scrollH-p.padding.Bottom)
+	}
 	if v, ok := fc.Length(cs.Top, vh); ok {
 		if y-b.margin.Top < vy+v {
 			dy = vy + v - y

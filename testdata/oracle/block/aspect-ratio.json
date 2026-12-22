@@ -11,6 +11,5 @@
     {
       "layout": "#c"
     }
-  ],
-  "known_failure": "layout: a float with height:50px and aspect-ratio:3 gets width 0 instead of 150 (aspect-ratio ignored for shrink-to-fit width)"
+  ]
 }

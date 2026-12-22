@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>focus/blur/focusin/focusout order, relatedTarget, activeElement in handlers, focusability rules</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<div id=wrap>
+<input id=a><input id=b>
+<div id=plain>plain</div><div id=ti tabindex=-1>ti</div><div id=ti0 tabindex=0>ti0</div>
+<button id=dis disabled>dis</button><a id=anohref>nohref</a><a id=ahref href="#x">href</a>
+<input id=hid type=hidden><div id=ce contenteditable>ce</div>
+<span id=none style="display:none"><input id=innone></span>
+<fieldset disabled><input id=infs></fieldset>
+<input id=ro readonly>
+</div>
+<script>
+var L=[];window.L=L;
+function A(){var e=document.activeElement;return e?(e.id||e.nodeName.toLowerCase()):null}
+function rt(e){return e.relatedTarget?(e.relatedTarget.id||e.relatedTarget.nodeName):"null"}
+["a","b"].forEach(function(id){var el=document.getElementById(id);["focus","blur","focusin","focusout"].forEach(function(t){el.addEventListener(t,function(e){L.push(t+":"+id+":rt="+rt(e)+":ae="+A()+":"+e.bubbles+":"+(e instanceof FocusEvent)+":"+e.composed)})})});
+var wrap=document.getElementById("wrap");["focusin","focusout"].forEach(function(t){wrap.addEventListener(t,function(e){L.push("wrap-"+t+":"+e.target.id)})});
+["focus","blur"].forEach(function(t){wrap.addEventListener(t,function(e){L.push("wrap-capture-"+t+":"+e.target.id)},true)});
+T("focusA",function(){L.length=0;document.getElementById("a").focus();return L.slice()});
+T("focusB",function(){L.length=0;document.getElementById("b").focus();return L.slice()});
+T("focusSameNoEvents",function(){L.length=0;document.getElementById("b").focus();return L.slice()});
+T("blurB",function(){L.length=0;document.getElementById("b").blur();return [L.slice(),A()]});
+T("blurNonFocused",function(){L.length=0;document.getElementById("a").focus();L.length=0;document.getElementById("b").blur();return [L.slice(),A()]});
+T("focusability",function(){var r={};["plain","ti","ti0","dis","anohref","ahref","hid","ce","innone","infs","ro"].forEach(function(id){document.body.focus();document.getElementById("a").focus();document.getElementById(id).focus();r[id]=A()});return r});
+T("tabIndexProp",function(){return ["plain","ti","ti0","dis","anohref","ahref","hid","ce","a"].map(function(id){return document.getElementById(id).tabIndex})});
+T("focusInHandler",function(){var a=document.getElementById("a"),b=document.getElementById("b");a.focus();L.length=0;var f=function(){L.push("redirect");b.focus()};a.addEventListener("blur",f);document.getElementById("ti").focus();a.removeEventListener("blur",f);return [L.slice(),A()]});
+T("disableFocused",function(){var x=document.createElement("button");x.id="tmpb";document.body.appendChild(x);x.focus();var before=A();x.disabled=true;var after=A();document.body.removeChild(x);return [before,after]});
+T("hasFocus",function(){return typeof document.hasFocus()});
+T("focusOptions",function(){document.getElementById("a").focus({preventScroll:true});return A()});
+T("activeBody",function(){document.activeElement.blur();return [A(),document.activeElement===document.body]});
+</script>
+</body></html>

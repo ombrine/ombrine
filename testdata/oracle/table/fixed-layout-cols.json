@@ -1,0 +1,15 @@
+{
+  "title": "table-layout: fixed takes column widths from <col> and the first row",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

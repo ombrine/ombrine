@@ -6,8 +6,9 @@ package css
 //   - Lengths are css.Length in computed form: px, %, calc (px/% leaves only),
 //     fr, or keyword units (auto, none, normal, min-content, ...). Resolve
 //     percentages with l.ResolvePx(base) or l.Resolve(...).
-//   - Border/outline/column-rule widths are absolute px (0 when the style is
-//     none/hidden).
+//   - Border/outline/column-rule widths are absolute px. Border widths are 0
+//     when the style is none/hidden; outline and column-rule widths are
+//     not zeroed (check OutlineStyle/ColumnRuleStyle before drawing).
 //   - Colors are resolved sRGB. A Color with Current set came from
 //     currentcolor; its RGBA fields already hold the element's color.
 //   - List-valued properties (backgrounds, transitions, animations) keep one

@@ -17,6 +17,10 @@ func (p *painter) paintText(it *ditem) {
 	if cs == nil {
 		cs = it.box.Style
 	}
+	if fr.symbol != 0 {
+		p.paintSymbol(it)
+		return
+	}
 	if len(fr.glyphs) == 0 && len(fr.decos) == 0 {
 		return
 	}
@@ -30,7 +34,7 @@ func (p *painter) paintText(it *ditem) {
 		if s.Color.IsTransparent() {
 			continue
 		}
-		if s.Blur <= 0 {
+		if s.Blur <= 0 && !hasColorGlyphs(fr.glyphs) {
 			p.drawRun(fr, geom.Pt(ox+s.OffsetX, base+s.OffsetY), s.Color)
 			p.paintDecorations(it, s.OffsetX, s.OffsetY, &s.Color)
 			continue
@@ -107,6 +111,18 @@ func (p *painter) drawRun(fr *frag, origin geom.Point, col css.Color) {
 	text.DrawText(p.c, fr.glyphs, origin, solid(col))
 }
 
+// hasColorGlyphs reports whether a run contains color glyphs (emoji):
+// DrawText paints those with their own colors, so a shadow must be cast
+// from their silhouette (shadowRun) rather than by redrawing them.
+func hasColorGlyphs(gs text.Glyphs) bool {
+	for _, g := range gs {
+		if g.Face != nil && text.IsColorGlyph(g.Face, g.ID) {
+			return true
+		}
+	}
+	return false
+}
+
 // shadowRun draws a blurred text shadow using the canvas shadow with the
 // text itself drawn far outside the clip.
 func (p *painter) shadowRun(fr *frag, origin geom.Point, s css.Shadow) {
@@ -150,37 +166,44 @@ func (p *painter) paintDecorationsKind(it *ditem, dx, dy float64, override *css.
 		if col.IsTransparent() {
 			continue
 		}
-		th := d.thickness
-		if !(th > 0) {
-			th = f.ulThick
-			if !(th > 0) {
-				th = math.Max(1, f.size/14)
-			}
+		// Geometry as in Blink (TextDecorationInfo, DrawLineForText): the
+		// auto thickness is font-size/10, explicit thicknesses are rounded,
+		// the painted band is the thickness truncated to whole device
+		// pixels with its top edge rounded to the pixel grid.
+		th := math.Max(1, f.size/10)
+		if d.thickness > 0 {
+			th = math.Max(1, math.Round(d.thickness))
 		}
-		th = math.Max(th, 1/p.deviceScale())
+		sc := p.deviceScale()
+		band := math.Max(1, math.Floor(th*sc)) / sc
+		snap := func(y float64) float64 { return math.Floor(y*sc+0.5) / sc }
+		asc := f.ascent
 		lines := d.line & mask
 		if lines&css.TextDecorationUnderline != 0 {
-			pos := f.ulPos
-			if !(pos > 0) {
-				pos = f.size * 0.1
+			y := base + math.Round(d.offset)
+			if d.offAuto {
+				y = base + math.Max(1, math.Ceil(th/2))
 			}
-			y := base + pos + d.offset
-			p.decoLine(x0, x1, y, th, d.style, col)
+			p.decoBand(x0, x1, snap(y), band, d.style, col)
 		}
 		if lines&css.TextDecorationOverline != 0 {
-			p.decoLine(x0, x1, base-f.ascent+th/2, th, d.style, col)
+			p.decoBand(x0, x1, snap(base-asc-band), band, d.style, col)
 		}
 		if lines&css.TextDecorationLineThrough != 0 {
-			pos := f.strikePos
-			if !(pos > 0) {
-				pos = f.xHeight / 2
-				if !(pos > 0) {
-					pos = f.size * 0.3
-				}
-			}
-			p.decoLine(x0, x1, base-pos, th, d.style, col)
+			p.decoBand(x0, x1, snap(base-asc/3-th/2), band, d.style, col)
 		}
 	}
+}
+
+// decoBand draws a decoration line whose band starts at top.
+func (p *painter) decoBand(x0, x1, top, th float64, style css.TextDecorationStyle, col css.Color) {
+	if style == css.TextDecorationStyleSolid {
+		if x1 > x0 {
+			p.c.FillRect(geom.Rect{Min: geom.Pt(x0, top), Max: geom.Pt(x1, top+th)}, solid(col))
+		}
+		return
+	}
+	p.decoLine(x0, x1, top+th/2, th, style, col)
 }
 
 // decoLine draws a horizontal decoration line centered at y.
@@ -235,7 +258,7 @@ func (p *painter) drawLabel(cs *css.ComputedStyle, s string, x, y float64, col c
 	if f.face == nil {
 		return 0
 	}
-	g := text.Shape(f.face, f.size, s, p.t.lc.shapeOpts(cs, false))
+	g := p.t.lc.shape(cs, f, s, false, "")
 	text.DrawText(p.c, g, geom.Pt(x, y), solid(col))
 	return g.Width()
 }
@@ -248,5 +271,5 @@ func (p *painter) labelWidth(cs *css.ComputedStyle, s string) float64 {
 	if f.face == nil {
 		return 0
 	}
-	return text.Shape(f.face, f.size, s, p.t.lc.shapeOpts(cs, false)).Width()
+	return p.t.lc.shape(cs, f, s, false, "").Width()
 }

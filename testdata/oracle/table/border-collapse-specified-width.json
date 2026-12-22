@@ -1,0 +1,17 @@
+{
+  "title": "border-collapse table with a specified width distributes the remaining width",
+  "source": "original",
+  "round": 0.01,
+  "tolerance": 0.5,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -74,8 +75,14 @@ func FixupURL(s string) string {
 				p = filepath.Join(home, p[2:])
 			}
 		}
-		if abs, err := filepath.Abs(p); err == nil {
-			return (&url.URL{Scheme: "file", Path: abs}).String()
+		if u := netload.FilePathToURL(p); u != "" {
+			return u
+		}
+	}
+	if fixupGOOS == "windows" && isWindowsPathInput(s) {
+		// before the scheme rule: "C:" looks like a scheme
+		if u := netload.FilePathToURL(s); u != "" {
+			return u
 		}
 	}
 	if i := strings.Index(s, ":"); i > 0 {
@@ -94,8 +101,8 @@ func FixupURL(s string) string {
 	}
 	// existing local file without ./
 	if st, err := os.Stat(s); err == nil && !st.IsDir() {
-		if abs, err := filepath.Abs(s); err == nil {
-			return (&url.URL{Scheme: "file", Path: abs}).String()
+		if u := netload.FilePathToURL(s); u != "" {
+			return u
 		}
 	}
 	host := s
@@ -109,6 +116,18 @@ func FixupURL(s string) string {
 		return "https://" + s
 	}
 	return ""
+}
+
+// fixupGOOS is runtime.GOOS (a variable for tests).
+var fixupGOOS = runtime.GOOS
+
+// isWindowsPathInput reports a Windows drive path ("C:\", "C:/"), UNC
+// path ("\\server\share") or ".\" / "..\" relative path.
+func isWindowsPathInput(s string) bool {
+	if len(s) >= 3 && (s[0]|0x20 >= 'a' && s[0]|0x20 <= 'z') && s[1] == ':' && (s[2] == '\\' || s[2] == '/') {
+		return true
+	}
+	return len(s) > 2 && strings.HasPrefix(s, `\\`) || strings.HasPrefix(s, `.\`) || strings.HasPrefix(s, `..\`)
 }
 
 func (p *Page) setLoading(v bool) {
@@ -230,7 +249,14 @@ func (p *Page) navigate(req navRequest) {
 		p.mu.Lock()
 		p.nav = nil
 		p.mu.Unlock()
-		p.commit(nav, &netload.Response{URL: u, Status: 200, ContentType: "text/html"}, nil)
+		resp := &netload.Response{URL: u, Status: 200, ContentType: "text/html"}
+		trusted := req.initiator != nil && isInternalPage(req.initiator) && (req.source == nil || req.source.parent == nil)
+		if body, ok := p.internalPageHTML(u, trusted); ok {
+			resp.Charset = "utf-8"
+			resp.Header = http.Header{"Content-Type": {"text/html; charset=utf-8"}}
+			resp.Body = []byte(body)
+		}
+		p.commit(nav, resp, nil)
 		return
 	}
 	nreq := netload.Request{URL: u, Method: req.method, Body: req.body, Dest: netload.DestDocument, Initiator: req.initiator}
@@ -339,7 +365,21 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 		ds.loadString(errorPageHTML(finalURL.String(), err), finalURL)
 		return
 	}
+	p.recordVisit(req, finalURL)
 	ds.loadResponse(resp)
+}
+
+// recordVisit adds a successful top-level navigation to the profile's
+// browsing history (not history traversals, reloads, internal pages or
+// view-source).
+func (p *Page) recordVisit(req navRequest, u *url.URL) {
+	if p.cfg.Profile == nil || req.traversal || req.reload || req.viewSource || u == nil {
+		return
+	}
+	switch u.Scheme {
+	case "http", "https", "file":
+		p.cfg.Profile.History().Add(u.String(), "", time.Now())
+	}
 }
 
 func (p *Page) showError(raw string, err error) {

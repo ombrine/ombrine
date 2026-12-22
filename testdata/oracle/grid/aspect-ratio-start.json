@@ -1,0 +1,12 @@
+{
+  "title": "grid items with aspect-ratio and align-self:start take their height from the stretched width",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    }
+  ]
+}

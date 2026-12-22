@@ -135,7 +135,13 @@ func (w *Window) installWindow() {
 		return StrOrNull(s, ok)
 	})
 	win.Method("print", 0, func(c *Call) js.Value { return js.Undefined })
-	win.Method("open", 0, func(c *Call) js.Value { return js.Null })
+	win.Method("open", 0, func(c *Call) js.Value {
+		u, target := c.StrOr(0, ""), c.StrOr(1, "_blank")
+		if wo, ok := w.host.(WindowOpener); ok {
+			wo.OpenWindow(u, target)
+		}
+		return js.Null
+	})
 	win.Method("close", 0, func(c *Call) js.Value { return js.Undefined })
 	win.Method("stop", 0, func(c *Call) js.Value { return js.Undefined })
 	win.Method("focus", 0, func(c *Call) js.Value { return js.Undefined })
@@ -180,7 +186,15 @@ func (w *Window) installWindow() {
 	})
 	win.Method("structuredClone", 1, func(c *Call) js.Value {
 		c.Need(1)
-		s, err := w.serialize(c.Arg(0))
+		var transfer []*js.Object
+		if opt := c.Arg(1); !opt.IsNullish() {
+			o := opt.Object()
+			if o == nil {
+				c.TypeError("Failed to execute 'structuredClone' on 'Window': The provided value is not of type 'StructuredSerializeOptions'.")
+			}
+			transfer = c.transferList(c.Get(o, "transfer"))
+		}
+		s, err := w.serializeTransfer(c.Arg(0), transfer)
 		c.Check(err)
 		return w.deserialize(s)
 	})
@@ -727,23 +741,35 @@ func (w *Window) installCrypto(win *Class) {
 	cr.Method("getRandomValues", 1, func(c *Call) js.Value {
 		c.Need(1)
 		v := c.Arg(0)
-		tag := c.Call(w.helper("tag"), js.Undefined, v)
-		t := tag.StringValue()
-		if !w.IsBufferSource(v) || t == "[object Float32Array]" || t == "[object Float64Array]" || t == "[object DataView]" || t == "[object ArrayBuffer]" {
+		notInt := func() {
 			c.DOMError("TypeMismatchError", "The provided ArrayBufferView is of type which is not an integer array type.")
 		}
-		n := int(c.Call(w.helper("byteLength"), js.Undefined, v).Float())
-		if n > 65536 {
+		o := v.Object()
+		if o == nil {
+			notInt()
+		}
+		b, kind, ok := o.TypedArrayBytes()
+		if !ok {
+			// a detached (or out-of-bounds) integer typed array has no
+			// bytes to fill
+			t := c.Call(w.helper("tag"), js.Undefined, v).StringValue()
+			switch t {
+			case "[object Int8Array]", "[object Uint8Array]", "[object Uint8ClampedArray]", "[object Int16Array]", "[object Uint16Array]",
+				"[object Int32Array]", "[object Uint32Array]", "[object BigInt64Array]", "[object BigUint64Array]":
+				if w.IsBufferSource(v) {
+					return v
+				}
+			}
+			notInt()
+		}
+		switch kind {
+		case js.TypedFloat16, js.TypedFloat32, js.TypedFloat64:
+			notInt()
+		}
+		if n := len(b); n > 65536 {
 			c.DOMError("QuotaExceededError", fmt.Sprintf("The ArrayBufferView's byte length (%d) exceeds the number of bytes of entropy available via this API (65536).", n))
 		}
-		b := make([]byte, n)
-		rand.Read(b)
-		view := c.Call(w.helper("view"), js.Undefined, v)
-		vals := make([]js.Value, n)
-		for i, x := range b {
-			vals[i] = Int(int(x))
-		}
-		c.Call(w.helper("u8set"), js.Undefined, view, w.NewArray(vals...), Int(0))
+		rand.Read(b) // fills the live bytes of the array
 		return v
 	})
 	cr.Method("randomUUID", 0, func(c *Call) js.Value {

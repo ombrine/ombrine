@@ -1,0 +1,24 @@
+{
+  "title": "a relatively positioned block paints and hits above a later float",
+  "source": "original",
+  "probes": [
+    {
+      "hit": [
+        50,
+        10
+      ]
+    },
+    {
+      "hit": [
+        50,
+        40
+      ]
+    },
+    {
+      "hit": [
+        50,
+        60
+      ]
+    }
+  ]
+}

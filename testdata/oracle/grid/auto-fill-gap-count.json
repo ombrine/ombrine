@@ -1,0 +1,13 @@
+{
+  "title": "auto-fill repetitions account for the gap",
+  "source": "original",
+  "round": 0.01,
+  "probes": [
+    {
+      "layout": "#g"
+    },
+    {
+      "layout": "#e"
+    }
+  ]
+}

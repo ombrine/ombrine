@@ -1,0 +1,17 @@
+{
+  "title": "a larger-font span inheriting number vs percentage line-height changes the line box height",
+  "probes": [
+    {
+      "layout": "#n"
+    },
+    {
+      "layout": "#q"
+    },
+    {
+      "layout": "#n span"
+    },
+    {
+      "layout": "#q span"
+    }
+  ]
+}

@@ -403,6 +403,35 @@ func (db *dlBuilder) emit(it ditem) { db.items = append(db.items, it) }
 
 func visible(b *Box) bool { return b.Style.Visibility == css.VisibilityVisible }
 
+// paintOrderKids returns b's children in painting order: flex and grid
+// items paint in order-modified document order (css-flexbox §5.4,
+// css-grid §9.3).
+func paintOrderKids(b *Box) []*Box {
+	if b.kind != kindFlex && b.kind != kindGrid {
+		return b.Kids
+	}
+	reorder := false
+	for _, c := range b.Kids {
+		if c.Style.Order != 0 && !c.abspos {
+			reorder = true
+			break
+		}
+	}
+	if !reorder {
+		return b.Kids
+	}
+	kids := append([]*Box(nil), b.Kids...)
+	sort.SliceStable(kids, func(i, j int) bool { return itemOrder(kids[i]) < itemOrder(kids[j]) })
+	return kids
+}
+
+func itemOrder(b *Box) int {
+	if b.abspos {
+		return 0 // abspos children do not take part in reordering
+	}
+	return int(b.Style.Order)
+}
+
 func hittable(b *Box) bool {
 	return visible(b) && b.Style.PointerEvents != css.PointerEventsNone
 }
@@ -411,8 +440,9 @@ func hittable(b *Box) bool {
 func (db *dlBuilder) collect(sc *Box) (neg, zero, pos []*Box) {
 	stack := make([]*Box, 0, 16)
 	push := func(b *Box) {
-		for i := len(b.Kids) - 1; i >= 0; i-- {
-			stack = append(stack, b.Kids[i])
+		kids := paintOrderKids(b)
+		for i := len(kids) - 1; i >= 0; i-- {
+			stack = append(stack, kids[i])
 		}
 	}
 	push(sc)
@@ -535,9 +565,13 @@ func (db *dlBuilder) boxItem(b *Box) {
 // content emits steps 3–5 of Appendix E for the descendants of root that
 // are not layers: block backgrounds, floats, then inline content.
 func (db *dlBuilder) content(root *Box) {
-	// step 3: block-level backgrounds
+	// step 3: block-level backgrounds (including blocks inside inline
+	// boxes: block-in-inline)
 	db.walk(root, func(x *Box) bool {
-		if x.kind == kindInline || x.kind == kindText || x.inline {
+		if x.kind == kindInline {
+			return true
+		}
+		if x.kind == kindText || x.inline {
 			return false
 		}
 		db.boxItem(x)
@@ -553,7 +587,10 @@ func (db *dlBuilder) content(root *Box) {
 	}
 	db.inlineContent(root)
 	db.walk(root, func(x *Box) bool {
-		if x.kind == kindInline || x.kind == kindText || x.inline {
+		if x.kind == kindInline {
+			return true
+		}
+		if x.kind == kindText || x.inline {
 			return false
 		}
 		db.inlineContent(x)
@@ -566,8 +603,9 @@ func (db *dlBuilder) content(root *Box) {
 // a box's children.
 func (db *dlBuilder) walk(root *Box, fn func(*Box) bool) {
 	stack := make([]*Box, 0, 16)
-	for i := len(root.Kids) - 1; i >= 0; i-- {
-		stack = append(stack, root.Kids[i])
+	rk := paintOrderKids(root)
+	for i := len(rk) - 1; i >= 0; i-- {
+		stack = append(stack, rk[i])
 	}
 	for len(stack) > 0 {
 		x := stack[len(stack)-1]
@@ -578,16 +616,18 @@ func (db *dlBuilder) walk(root *Box, fn func(*Box) bool) {
 		if !fn(x) {
 			continue
 		}
-		for i := len(x.Kids) - 1; i >= 0; i-- {
-			stack = append(stack, x.Kids[i])
+		xk := paintOrderKids(x)
+		for i := len(xk) - 1; i >= 0; i-- {
+			stack = append(stack, xk[i])
 		}
 	}
 }
 
 func (db *dlBuilder) walkFloats(root *Box) {
 	stack := make([]*Box, 0, 16)
-	for i := len(root.Kids) - 1; i >= 0; i-- {
-		stack = append(stack, root.Kids[i])
+	rk := paintOrderKids(root)
+	for i := len(rk) - 1; i >= 0; i-- {
+		stack = append(stack, rk[i])
 	}
 	for len(stack) > 0 {
 		x := stack[len(stack)-1]
@@ -599,8 +639,9 @@ func (db *dlBuilder) walkFloats(root *Box) {
 			db.paintPseudo(x)
 			continue
 		}
-		for i := len(x.Kids) - 1; i >= 0; i-- {
-			stack = append(stack, x.Kids[i])
+		xk := paintOrderKids(x)
+		for i := len(xk) - 1; i >= 0; i-- {
+			stack = append(stack, xk[i])
 		}
 	}
 }

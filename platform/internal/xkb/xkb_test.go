@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"browser/internal/fuzzcheck"
 	"browser/platform/internal/keysym"
 	"browser/platform/internal/ptypes"
 )
@@ -385,19 +386,21 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte(commonStyle))
 	f.Add([]byte(commonStyle[:len(commonStyle)/2]))
 	f.Fuzz(func(t *testing.T, src []byte) {
-		km, err := Parse(src)
-		if err != nil {
-			return
-		}
-		for _, kc := range km.Keycodes() {
-			for _, m := range []uint32{0, 1, 2, 0x80, 0xffffffff} {
-				km.KeySym(kc, m, 0)
-				km.KeySym(kc, m, 3)
+		fuzzcheck.Run(t, func() {
+			km, err := Parse(src)
+			if err != nil {
+				return
 			}
-			km.Repeats(kc)
-		}
-		km.Mods(0xffffffff)
-		km.KeycodeFor('a')
+			for _, kc := range km.Keycodes() {
+				for _, m := range []uint32{0, 1, 2, 0x80, 0xffffffff} {
+					km.KeySym(kc, m, 0)
+					km.KeySym(kc, m, 3)
+				}
+				km.Repeats(kc)
+			}
+			km.Mods(0xffffffff)
+			km.KeycodeFor('a')
+		}, src)
 	})
 }
 

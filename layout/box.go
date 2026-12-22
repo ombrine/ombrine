@@ -62,7 +62,8 @@ type Box struct {
 
 	// text boxes
 	text   string
-	domOff int // byte offset of text in the DOM text node's data (::first-letter splits)
+	domOff int        // byte offset of text in the DOM text node's data (::first-letter splits)
+	symbol markerSym // ::marker text of list-style-type disc/circle/square (painted as a shape)
 
 	// IFC root data
 	lines    []*lineBox
@@ -87,7 +88,8 @@ type Box struct {
 	mirrored bool // vertical-lr: content already mirrored since the last layout
 
 	// grid containers: grid areas of abspos children
-	gridAbs func(cs *css.ComputedStyle) fc.AbsArea
+	gridAbs            func(cs *css.ComputedStyle) fc.AbsArea
+	gridCols, gridRows []float64 // used track sizes (GridTracks)
 
 	// table data
 	colSpan, rowSpan int
@@ -240,6 +242,7 @@ type lineBox struct {
 	frags      []*frag
 	width      float64 // used content width (sum of advances)
 	hasContent bool
+	ellX1      float64 // text-overflow: right edge of the content before truncation (0: none)
 }
 
 type fragKind uint8
@@ -268,6 +271,8 @@ type frag struct {
 	level uint8
 	// ellipsis / generated text
 	gen string
+	// list marker symbol painted in place of the glyphs
+	symbol markerSym
 	// text: byte range in the IFC paragraph (ifcData.para) and item index
 	start, end int
 	item       int
@@ -280,6 +285,7 @@ type decoration struct {
 	color     css.Color
 	thickness float64
 	offset    float64 // underline offset
+	offAuto   bool    // text-underline-offset: auto
 	font      *fontInfo
 	baseline  float64
 }

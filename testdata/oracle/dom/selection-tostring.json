@@ -1,0 +1,22 @@
+{
+  "title": "Selection.toString serializes like innerText (block breaks, hidden content), unlike Range.toString",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.acrossParagraphs"
+    },
+    {
+      "js": "R.backward"
+    },
+    {
+      "js": "R.hiddenSkipped"
+    },
+    {
+      "js": "R.whitespaceAndBr"
+    },
+    {
+      "js": "R.withinText"
+    }
+  ],
+  "known_failure": "webapi: Selection.toString uses Range.toString; Chromium serializes the selection like innerText (block breaks, display:none skipped, whitespace collapsed) (webapi/TODO.md)"
+}

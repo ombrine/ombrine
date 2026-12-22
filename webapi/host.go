@@ -15,11 +15,13 @@ import (
 	"net/url"
 	"time"
 
+	"browser/css"
 	"browser/dom"
 	"browser/gfx/text"
 	"browser/layout"
 	"browser/netload"
 	"browser/style"
+	"browser/svg"
 )
 
 // Host is implemented by the engine (and by webapitest.FakeHost in tests).
@@ -165,9 +167,47 @@ type SheetProvenancer interface {
 	SheetOriginClean(link *dom.Node) (clean, known bool)
 }
 
+// StyleSheetProvenancer is implemented by hosts that record the
+// provenance of every style sheet parsed from a fetched response (<link>
+// and @import loads), keyed by the sheet object itself: a later change of
+// the owner (href, crossorigin) never changes the answer for a sheet
+// object script already holds. known is false if the host has no record
+// for sheet (treated as not clean).
+type StyleSheetProvenancer interface {
+	StyleSheetOriginClean(sheet *css.Stylesheet) (clean, known bool)
+}
+
 // ImageStater reports the request state of <img> elements, so that
 // img.complete, decode() and canvas drawImage (InvalidStateError for
 // broken images) are exact.
 type ImageStater interface {
 	ImageState(n *dom.Node) ImageState
+}
+
+// SVGTimelineHost is an optional Host extension giving script access to
+// the document's SMIL animation timeline (svg/README.md). It backs
+// SVGAnimationElement (beginElement, beginElementAt, endElement,
+// endElementAt, getStartTime, getCurrentTime, getSimpleDuration),
+// SVGSVGElement (pauseAnimations, unpauseAnimations, animationsPaused,
+// getCurrentTime, setCurrentTime) and SVGAnimatedXxx.animVal (through
+// tl.AnimatedValue).
+//
+// SVGTimeline returns the timeline of the window's document (tl nil: the
+// document has no timeline; webapi then uses a script-only fallback) and
+// now, the current value of the clock (seconds) the engine passes to
+// tl.Update, read at call time (not the time of the last Update). It is
+// called on the event-loop goroutine, only for nodes of Host.Document().
+// After a script call that changes the timeline (beginElement*,
+// endElement*, pauseAnimations, unpauseAnimations, setCurrentTime) webapi
+// calls Host.RequestRender so that the engine runs tl.Update on the next
+// frame; the change becomes visible (and getStartTime/animVal reflect
+// it) after that Update.
+//
+// The engine dispatches the events from tl.TakeEvents after each Update
+// with Window.DispatchEvent: a non-bubbling, non-cancelable event of type
+// ev.Type ("beginEvent", "endEvent", "repeatEvent") at ev.Target with
+// dom.Event.Interface = "TimeEvent" and dom.Event.Detail =
+// &EventData{Detail: ev.Detail} (TimeEvent.detail; view is the window).
+type SVGTimelineHost interface {
+	SVGTimeline() (tl *svg.Timeline, now float64) // tl nil: no timeline
 }

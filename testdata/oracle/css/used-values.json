@@ -17,6 +17,5 @@
       "css": "#a",
       "prop": "height"
     }
-  ],
-  "known_failure": "webapi: getComputedStyle margin/padding percentages stay '10%'/'5%' instead of used px, so width/height (which subtract padding) are 360px/40px instead of 320px/0px"
+  ]
 }

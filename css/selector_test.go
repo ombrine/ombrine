@@ -339,3 +339,17 @@ func TestSelectorMatchingBudget(t *testing.T) {
 	l3, _ := ParseSelector(fmt.Sprintf("%s", ":nth-child(n of :has(div div div span))"))
 	l3.Matches(leaf)
 }
+
+// Regression (fuzz campaign): String put each combinator after the wrong
+// compound ("a > b ~ e" printed as "a ~ b > e"-like garbage).
+func TestSelectorStringCombinators(t *testing.T) {
+	for _, s := range []string{"a > b ~ e", "a b + c", ".a .b > .c ~ .d + .e", ":has(> a ~ b) c", ":has(a) b"} {
+		l, err := ParseSelector(s)
+		if err != nil {
+			t.Fatalf("%q: %v", s, err)
+		}
+		if got := l.String(); got != s {
+			t.Errorf("String(%q) = %q", s, got)
+		}
+	}
+}

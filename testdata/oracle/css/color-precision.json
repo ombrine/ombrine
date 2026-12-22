@@ -1,0 +1,8 @@
+{
+  "title": "color component precision and exponent formatting (exact strings)",
+  "probes": [
+    {
+      "js": "(function(){var o=[];for(var i=0;i<15;i++)o.push(getComputedStyle(document.getElementById('p'+i)).color);return o})()"
+    }
+  ]
+}

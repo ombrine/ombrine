@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>used-values-positioned</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#cb{position:relative;width:400px;height:300px;border:5px solid #000;padding:10px}
+#abs{position:absolute;left:10%;top:20px;width:50px;height:40px;margin:5px}
+#abs2{position:absolute;right:30px;bottom:10%;width:20%;height:25%}
+#rel{position:relative;left:auto;right:15px;top:10%}
+#rel2{position:relative}
+#st{position:sticky;top:5px}
+#stat{left:10%;top:auto}
+#ctr{width:200px;margin:0 auto;padding:2%}
+#sp{width:100px;margin-left:10%;padding-left:5%}
+#bb{box-sizing:border-box;width:50%;padding:10px;border:2px solid}
+#none{display:none;margin-left:10%;width:50%}
+#img{width:20px;height:10px;margin-left:5%}
+</style></head>
+<body>
+<div id=cb><div id=abs></div><div id=abs2></div><div id=rel>r</div><div id=rel2>r</div><div id=st>s</div><div id=stat>s</div>
+<div id=ctr>c</div><span id=sp>span</span><div id=bb></div><div id=none></div><img id=img src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div>
+</body></html>

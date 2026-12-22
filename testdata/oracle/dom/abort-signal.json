@@ -1,0 +1,57 @@
+{
+  "title": "AbortController/AbortSignal: abort reason, event order, throwIfAborted, AbortSignal.any",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.defaultReason"
+    },
+    {
+      "js": "R.customReason"
+    },
+    {
+      "js": "R.undefinedReason"
+    },
+    {
+      "js": "R.nullReason"
+    },
+    {
+      "js": "R.eventOrder"
+    },
+    {
+      "js": "R.throwIfAborted"
+    },
+    {
+      "js": "R.throwIfAbortedDefault"
+    },
+    {
+      "js": "R.staticAbort"
+    },
+    {
+      "js": "R.anyBasic"
+    },
+    {
+      "js": "R.anyAlreadyAborted"
+    },
+    {
+      "js": "R.anyEmpty"
+    },
+    {
+      "js": "R.anyOrderOfEvents"
+    },
+    {
+      "js": "R.timeoutType"
+    },
+    {
+      "js": "R.noConstructor"
+    },
+    {
+      "js": "R.toStringTags"
+    },
+    {
+      "js": "R.abortInsideListener"
+    },
+    {
+      "js": "R.dependentReasonIdentity"
+    }
+  ]
+}

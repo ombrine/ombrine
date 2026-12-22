@@ -1,0 +1,72 @@
+{
+  "title": "dataset camelCase conversions, invalid names, delete, enumeration order",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.keys"
+    },
+    {
+      "js": "R.values"
+    },
+    {
+      "js": "R.forIn"
+    },
+    {
+      "js": "R.lookups"
+    },
+    {
+      "js": "R.setCamel"
+    },
+    {
+      "js": "R.setInvalidDash"
+    },
+    {
+      "js": "R.setDashDigitOk"
+    },
+    {
+      "js": "R.setLeadingUpper"
+    },
+    {
+      "js": "R.setInvalidXmlName"
+    },
+    {
+      "js": "R.setUnicode"
+    },
+    {
+      "js": "R.numberCoerce"
+    },
+    {
+      "js": "R.deleteExisting"
+    },
+    {
+      "js": "R.deleteMissing"
+    },
+    {
+      "js": "R.deleteInvalidName"
+    },
+    {
+      "js": "R.inOperator"
+    },
+    {
+      "js": "R.ownPropDescriptor"
+    },
+    {
+      "js": "R.definePropertyValue"
+    },
+    {
+      "js": "R.orderAfterSet"
+    },
+    {
+      "js": "R.toStringTag"
+    },
+    {
+      "js": "R.svgDataset"
+    },
+    {
+      "js": "R.attrUppercaseAfterParse"
+    },
+    {
+      "js": "R.nsAttrIgnored"
+    }
+  ]
+}

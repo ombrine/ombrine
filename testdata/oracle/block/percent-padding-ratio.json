@@ -1,0 +1,15 @@
+{
+  "title": "percentage padding (all sides) resolves against the containing block width",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

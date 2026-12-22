@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>URL parsing edge cases: whitespace, backslashes, IPv4/IPv6, percent-encode sets, IDNA, canParse/parse</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<script>
+function h(s,b){try{return new URL(s,b).href}catch(e){return e.name}}
+T("whitespace",function(){return [h("  http://a.test/p  "),h("ht\ttp://a.te\nst/p\r"),h("http://a.test/a b"),h("\u0000http://a.test/")]});
+T("backslashes",function(){return [h("http:\\\\a.test\\p\\q"),h("foo:\\\\a.test\\p"),h("\\\\x\\y","http://a.test/b"),h("/\\x","http://a.test/")]});
+T("schemeRelative",function(){return [h("//b.test/x","https://a.test/p"),h("http:b","http://a.test/c/d"),h("http:/b","http://a.test/c/d"),h("https:b","http://a.test/c/d"),h("foo:b","foo://h/c/d")]});
+T("ipv4",function(){return ["http://0x7f.1/","http://127.1/","http://0177.0.0.1/","http://4294967295/","http://4294967296/","http://1.2.3.4.5/","http://1.2.3.09/","http://1.2.3/","http://0x/","http://1.2.3.4./","http://foo.0x4/"].map(function(s){return h(s)})});
+T("ipv6",function(){return ["http://[::1]/","http://[0:0:0:0:0:0:0:1]/","http://[1:0:0:2:0:0:0:3]/","http://[::ffff:192.168.1.1]/","http://[1::]:80/","http://[::1:]/","http://[1:2:3:4:5:6:7:8:9]/","http://[::1]x/","http://[ABCD::]/"].map(function(s){return h(s)})});
+T("hostForbidden",function(){return ["http://a<b/","http://a%41.test/","http://a%2fb/","foo://a%20b/","foo://a<b/","http://%zz/","http://a..b/","http://a.test../"].map(function(s){return h(s)})});
+T("idna",function(){return ["http://ÉXAMPLE.test/","http://bücher.test/","http://xn--bcher-kva.test/","http://faß.test/","http://ＡＢＣ.test/","http://a\u00ADb.test/","http://\u2603.test/","foo://bücher.test/","http://-x.test/"].map(function(s){return h(s)})});
+T("pathEncoding",function(){return new URL("http://a.test/ \"#<>?`{}|^é%41%zz").pathname});
+T("pathEncodingFull",function(){return [new URL("http://a.test/\"<>`{}^").pathname,new URL("http://a.test/p?q=\"<>`{}|^ é").search,new URL("http://a.test/p#\"<>`{}|^ é").hash,new URL("http://a.test/p?'").search]});
+T("userinfoEncoding",function(){var u=new URL("http://a.test/");u.username=":/?#[]@;=+$,%é ";u.password=":/?#[]@;=+$,%é ";return [u.username,u.password]});
+T("dotSegments",function(){return [h("http://a.test/a/b/../../../c"),h("http://a.test/a/%2e/b/%2E%2e/c"),h("http://a.test/a/./"),h("http://a.test/a/.."),h("foo://h/a/../b"),h("foo:/a/../b"),h("foo:a/../b")]});
+T("fileUrls",function(){return [h("file:c:/x"),h("file://HOST/x"),h("file:/x/../../y"),h("..","file:///a/b"),h("/z","file:///a/b"),h("file:"),h("file://")]});
+T("opaquePaths",function(){return [h("mailto:A@B.c?subject=hi there"),h("javascript:alert(1) "),h("data:,a b"),h("urn:isbn:0451450523"),h("about:blank")]});
+T("ports",function(){return [h("http://a.test:0080/"),h("http://a.test:/"),h("https://a.test:443/"),h("ftp://a.test:21/"),h("ws://a.test:80/"),h("http://a.test:65535/"),h("http://a.test:65536/"),h("foo://a.test:65535/")]});
+T("relativeBases",function(){return [h("?x","http://a.test/p?q#h"),h("#y","http://a.test/p?q#h"),h("","http://a.test/p?q#h"),h("x","foo:opaque"),h("#f","foo:opaque"),h("x",""),h("http://a.test/","junk base")]});
+T("canParse",function(){return [URL.canParse("http://a.test"),URL.canParse("nope"),URL.canParse("/p","http://a.test"),URL.canParse("/p"),URL.canParse("/p",undefined),URL.canParse("x","bad base")]});
+T("parse",function(){var u=URL.parse("/q?x","http://a.test/p");return [u instanceof URL,u.href,URL.parse("nope"),URL.parse("x","not a base")]});
+T("toJSON",function(){var u=new URL("http://a.test/x");return [u.toJSON(),JSON.stringify({u:u}),String(u)]});
+T("noArgs",function(){return new URL()});
+T("baseUrlObject",function(){return new URL("c",new URL("http://a.test/a/b")).href});
+T("searchParamsSync",function(){var u=new URL("http://a.test/?a=1&b=2");u.searchParams.append("c","x y");var s1=u.search;u.search="?z=%20";var g=u.searchParams.get("z");u.searchParams.delete("z");return [s1,g,u.href,u.search]});
+T("searchParamsSameObject",function(){var u=new URL("http://a.test/?a=1");return u.searchParams===u.searchParams});
+T("emptySearchParamsDeletes",function(){var u=new URL("http://a.test/p?#h");u.searchParams.sort();var a=u.href;var u2=new URL("http://a.test/p?a=1");u2.searchParams.delete("a");return [a,u2.href]});
+</script>
+</body></html>

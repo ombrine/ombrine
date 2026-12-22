@@ -1,0 +1,12 @@
+{
+  "title": "min-width:0 and overflow:hidden let flex items shrink below their content",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    }
+  ]
+}

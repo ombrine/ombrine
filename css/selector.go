@@ -1216,7 +1216,8 @@ func (s *Selector) String() string {
 			b.WriteString(x.String())
 		}
 		if i > 0 {
-			switch c.comb {
+			// compounds[i-1].comb relates it to compounds[i] (its left).
+			switch s.compounds[i-1].comb {
 			case CombDescendant:
 				b.WriteString(" ")
 			case CombChild:
@@ -1236,6 +1237,10 @@ func (s *Selector) String() string {
 	}
 	if s.PseudoElement != PseudoNone {
 		b.WriteString(s.PseudoElement.String())
+	}
+	if s.relative {
+		// the anchor compound of a :has() argument is empty
+		return strings.TrimPrefix(b.String(), " ")
 	}
 	return b.String()
 }

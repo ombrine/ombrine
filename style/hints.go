@@ -289,8 +289,12 @@ func htmlHints(n *dom.Node, b *strings.Builder) {
 				break
 			}
 		}
-		dimHint(n, "width", "width", b, true)
-		dimHint(n, "height", "height", b, true)
+		// canvas width/height set its intrinsic (bitmap) size, not CSS
+		// width/height; only the aspect-ratio hint below applies to it.
+		if ln != "canvas" {
+			dimHint(n, "width", "width", b, true)
+			dimHint(n, "height", "height", b, true)
+		}
 		// aspect-ratio from width/height attributes (img, canvas, video, input image)
 		if ln == "img" || ln == "canvas" || ln == "video" || ln == "input" {
 			wv, wok := attr(n, "width")

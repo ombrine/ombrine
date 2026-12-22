@@ -1,0 +1,24 @@
+{
+  "title": "outlines and box-shadows are not part of the hit area",
+  "source": "original",
+  "probes": [
+    {
+      "hit": [
+        25,
+        50
+      ]
+    },
+    {
+      "hit": [
+        40,
+        40
+      ]
+    },
+    {
+      "hit": [
+        55,
+        55
+      ]
+    }
+  ]
+}

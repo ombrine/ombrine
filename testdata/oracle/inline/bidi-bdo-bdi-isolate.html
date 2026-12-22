@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>bidi-bdo-bdi-isolate</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}div{font:20px/24px "DejaVu Sans Mono";width:400px}#iso{unicode-bidi:isolate;direction:rtl}
+</style></head>
+<body>
+<div id=d2><span id=p1>x</span> <bdi id=bdi><span id=q1>ab</span> <span id=q2>cd</span></bdi> <span id=p2>12</span></div><div id=d3><span id=r1>x</span><span id=iso><span id=s1>ab</span> <span id=s2>cd</span></span><span id=r2>y</span></div><div id=d4 dir=rtl><span id=t1>ab</span> <bdi><span id=t2>cd</span> <span id=t3>12</span></bdi> <span id=t4>ef</span></div>
+</body></html>

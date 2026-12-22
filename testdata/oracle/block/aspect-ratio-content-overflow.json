@@ -1,0 +1,15 @@
+{
+  "title": "aspect-ratio: content taller than the ratio height grows the box unless overflow is not visible",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

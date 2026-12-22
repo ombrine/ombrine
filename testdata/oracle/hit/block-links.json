@@ -44,6 +44,5 @@
         70
       ]
     }
-  ],
-  "known_failure": "layout: HitTest/LinkAt miss a block box inside an inline <a> (block-in-inline); hit returns body and link null instead of div / '/two'"
+  ]
 }

@@ -1,0 +1,18 @@
+{
+  "title": "transform-origin / perspective-origin resolve to px against the box",
+  "probes": [
+    {
+      "css": "#d",
+      "prop": "transform-origin"
+    },
+    {
+      "css": "#d",
+      "prop": "perspective-origin"
+    },
+    {
+      "css": "#e",
+      "prop": "transform-origin"
+    }
+  ],
+  "known_failure": "webapi: getComputedStyle transform-origin / perspective-origin keep percentages ('0% 0%', '100% 100%') instead of the resolved px values against the border box ('0px 0px', '100px 50px')"
+}

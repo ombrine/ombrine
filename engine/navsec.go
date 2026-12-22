@@ -61,8 +61,10 @@ func allowedToNavigate(source, target *docState) bool {
 	if target.parent == nil {
 		if target == source.top() {
 			// framebusting: allowed unless sandboxed without
-			// allow-top-navigation
-			return !sandboxed || source.sandbox.top
+			// allow-top-navigation (or with
+			// allow-top-navigation-by-user-activation and no transient
+			// user activation)
+			return !sandboxed || source.sandbox.top || source.sandbox.topUser && source.hasTransientActivation()
 		}
 		return !sandboxed
 	}
@@ -145,8 +147,14 @@ func (ds *docState) navigateNamed(target string, req navRequest) {
 	t, newTab := ds.chooseTarget(target)
 	isJS := strings.HasPrefix(strings.ToLower(strings.TrimSpace(req.url)), "javascript:")
 	if newTab {
-		if ds.p.cfg.OnOpenTab != nil && req.method == "" && !isJS {
-			ds.openTab(req.url)
+		if (ds.p.cfg.OnOpenTab != nil || ds.p.cfg.OnOpenSandboxedTab != nil) && req.method == "" && !isJS {
+			ds.openTab(req.url) // sandbox popup rules and popup blocking
+			return
+		}
+		if ds.sandbox.on && !ds.sandbox.popups {
+			// a sandboxed document may not create a new browsing context
+			// (HTML "choose a navigable": no navigable chosen)
+			ds.p.console("error", "Blocked opening '"+redactRaw(req.url)+"' in a new window because the request was made in a sandboxed frame whose 'allow-popups' permission is not set.")
 			return
 		}
 		t = ds

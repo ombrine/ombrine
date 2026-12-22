@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"strings"
 
 	"browser/css"
 	"browser/gfx/text"
@@ -64,7 +65,9 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 		it := &items[p.it]
 		switch it.kind {
 		case itText:
-			p.w = it.textWidth(p.from, p.to)
+			// Blink snaps each text item's inline size up to its 1/64 px
+			// layout unit (LayoutUnit::FromFloatCeil)
+			p.w = ceilLU(it.textWidth(p.from, p.to))
 		case itOpen, itClose:
 			p.w = it.edge
 		case itAtomic:
@@ -73,6 +76,22 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 			p.w = 0
 		}
 		total += p.w
+	}
+	// 2b. tab stops: a preserved tab advances to the next multiple of the
+	// tab size from the content start edge, skipping a stop closer than
+	// half a space (Blink's Font::TabWidth)
+	if !d.hasBidi {
+		x := left + ind
+		for k := range parts {
+			p := &parts[k]
+			it := &items[p.it]
+			if it.kind == itText && it.ws != css.WhiteSpaceCollapseCollapse && strings.IndexByte(para[p.from:p.to], '\t') >= 0 {
+				total -= p.w
+				p.w = lb.tabWidths(p, it, x)
+				total += p.w
+			}
+			x += p.w
+		}
 	}
 	// 3. visual order
 	order := make([]int, len(parts))
@@ -262,6 +281,12 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 	if math.IsInf(lineTop, 1) {
 		lineTop, lineBot = 0, 0
 	}
+	if hasContent && lb.hasMarker && len(lb.lines) == 0 {
+		// an outside marker sits on the first line's baseline and its line
+		// box takes part in the line height (as in Blink)
+		lineTop = math.Min(lineTop, lb.markerTop)
+		lineBot = math.Max(lineBot, lb.markerBot)
+	}
 	for k := range nodes {
 		if nodes[k].tb == 0 {
 			continue
@@ -365,12 +390,15 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 			f := it.font
 			base := baseY + n.abs
 			g := sliceGlyphs(it, p.from, p.to, it.level%2 == 1)
+			if len(p.tabs) > 0 {
+				applyTabs(g, it, p.tabs)
+			}
 			if justify > 0 {
 				g = justifyGlyphs(g, para[it.start:], justify)
 			}
 			fr := &frag{kind: fragText, box: it.box, x: p.x, w: p.w, y: base - f.ascent, h: f.ascent + f.descent,
 				baseline: base, glyphs: g, font: f, style: it.style, decos: it.decos, level: it.level,
-				start: p.from, end: p.to, item: p.it, cbase: it.start}
+				start: p.from, end: p.to, item: p.it, cbase: it.start, symbol: it.symbol}
 			ln.frags = append(ln.frags, fr)
 		case itAtomic:
 			c := it.box
@@ -413,9 +441,12 @@ func (lb *lineBreaker) initNode(n *vnode) {
 
 func (lb *lineBreaker) setBounds(n *vnode, cs *css.ComputedStyle) {
 	f := n.font
-	hl := (n.lh - (f.ascent + f.descent)) / 2
+	// Blink floors the half-leading above the baseline (in 1/64 px
+	// LayoutUnits) and gives the remainder to the descent side.
+	lead := n.lh - (f.ascent + f.descent)
+	hl := math.Floor(lead / 2)
 	n.top = -(f.ascent + hl)
-	n.bot = f.descent + hl
+	n.bot = f.descent + lead - hl
 }
 
 // setShift computes the baseline shift of n relative to its parent.
@@ -585,10 +616,15 @@ func (lb *lineBreaker) ellipsize(ln *lineBox, limit float64) {
 	ell := "\u2026"
 	var eg text.Glyphs
 	if f.face != nil {
-		eg = text.Shape(f.face, f.size, ell, lb.l.shapeOpts(cs, false))
+		eg = lb.l.shape(cs, f, ell, false, "")
 	}
 	ew := eg.Width()
 	cut := limit - ew
+	for _, fr := range ln.frags {
+		if fr.kind == fragText || fr.kind == fragBox || fr.kind == fragAtomic {
+			ln.ellX1 = math.Max(ln.ellX1, fr.x+fr.w)
+		}
+	}
 	var out []*frag
 	endX := ln.x
 	for _, fr := range ln.frags {
@@ -630,4 +666,70 @@ func (lb *lineBreaker) ellipsize(ln *lineBox, limit float64) {
 	out = append(out, &frag{kind: fragText, box: lb.root, x: endX, w: ew, y: base - f.ascent, h: f.ascent + f.descent,
 		baseline: base, glyphs: eg, font: f, style: cs, gen: ell})
 	ln.frags = out
+}
+
+// tabWidths resolves the tabs of text part p, which starts at x (from the
+// content start edge), and returns the part's width.
+func (lb *lineBreaker) tabWidths(p *part, it *inlineItem, x float64) float64 {
+	para := lb.d.para
+	space := it.font.space
+	ls := 0.0
+	if !it.style.LetterSpacing.IsNormal() {
+		ls = clampf(it.style.LetterSpacing.ResolvePx(fontSizeOf(it.style)))
+	}
+	T := 8 * (space + ls)
+	if it.style.TabSize.Unit == css.UnitNumber {
+		T = it.style.TabSize.Value * (space + ls)
+	} else if v, ok := fc.Length(it.style.TabSize, 0); ok {
+		T = v
+	}
+	p.tabs = p.tabs[:0]
+	w := 0.0
+	a := p.from
+	for q := p.from; q < p.to; q++ {
+		if para[q] != '\t' {
+			continue
+		}
+		w += it.textWidth(a, q)
+		tw := space
+		if T > 0 && !math.IsInf(T, 0) {
+			cur := x + w
+			tw = T - math.Mod(cur, T)
+			if cur < 0 {
+				tw = math.Mod(-cur, T)
+			}
+			if tw < space/2 {
+				tw += T
+			}
+		}
+		p.tabs = append(p.tabs, tabStop{q, tw})
+		w += tw
+		a = q + 1
+	}
+	return ceilLU(w + it.textWidth(a, p.to))
+}
+
+// ceilLU rounds a width up to Blink's layout unit (1/64 px).
+func ceilLU(w float64) float64 {
+	if !(w > 0) || w > 1e7 {
+		return w
+	}
+	return math.Ceil(w*64-1e-6) / 64
+}
+
+// applyTabs sets the advances of the tab glyphs of a sliced run.
+func applyTabs(g text.Glyphs, it *inlineItem, tabs []tabStop) {
+	for _, t := range tabs {
+		for i := range g {
+			if it.start+g[i].Cluster == t.pos {
+				g[i].Advance = t.w
+				break
+			}
+		}
+	}
+	x := 0.0
+	for i := range g {
+		g[i].X = x
+		x += g[i].Advance
+	}
 }

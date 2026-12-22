@@ -1,0 +1,73 @@
+{
+  "title": "computed box shorthands serialize from longhands",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "margin"
+    },
+    {
+      "css": "#a",
+      "prop": "padding"
+    },
+    {
+      "css": "#a",
+      "prop": "border-width"
+    },
+    {
+      "css": "#a",
+      "prop": "border-style"
+    },
+    {
+      "css": "#a",
+      "prop": "border-color"
+    },
+    {
+      "css": "#a",
+      "prop": "border"
+    },
+    {
+      "css": "#a",
+      "prop": "border-top"
+    },
+    {
+      "css": "#a",
+      "prop": "border-radius"
+    },
+    {
+      "css": "#b",
+      "prop": "margin"
+    },
+    {
+      "css": "#b",
+      "prop": "padding"
+    },
+    {
+      "css": "#b",
+      "prop": "border"
+    },
+    {
+      "css": "#b",
+      "prop": "border-left"
+    },
+    {
+      "css": "#b",
+      "prop": "border-radius"
+    },
+    {
+      "css": "#b",
+      "prop": "outline"
+    },
+    {
+      "css": "#c",
+      "prop": "inset"
+    },
+    {
+      "css": "#c",
+      "prop": "gap"
+    },
+    {
+      "css": "#c",
+      "prop": "outline"
+    }
+  ]
+}

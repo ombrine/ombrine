@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"net/url"
 	"strings"
 	"time"
@@ -47,8 +48,51 @@ func (ds *docState) fetchSub(u *url.URL, dest netload.Destination) *future {
 		return f
 	}
 	ds.resCount++
-	req := netload.Request{URL: u, Dest: dest, Initiator: ds.url}
-	return ds.p.fetch.start(ds.ctx, req, nil)
+	return ds.p.fetch.startObserved(ds.ctx, ds.subRequest(u, dest), ds.mixedContentObserver(u, dest))
+}
+
+// subRequest is the netload request of a subresource of the document.
+// TopLevel lets netload apply the mixed content rules of the top-level
+// document to about:blank/srcdoc frames, whose own URL is not https.
+func (ds *docState) subRequest(u *url.URL, dest netload.Destination) netload.Request {
+	return netload.Request{URL: u, Dest: dest, Initiator: ds.url, TopLevel: ds.top().url}
+}
+
+// mixedContentObserver returns a fetch observer that logs a console
+// warning when netload blocked the request as mixed content (runs on a
+// worker goroutine; the message is posted to the loop).
+func (ds *docState) mixedContentObserver(u *url.URL, dest netload.Destination) func(error) {
+	docURL := ds.url.String()
+	if aboutName(ds.url) == "blank" || aboutName(ds.url) == "srcdoc" {
+		docURL = ds.top().url.String()
+	}
+	return func(err error) {
+		if !errors.Is(err, netload.ErrMixedContent) {
+			return
+		}
+		ds.post("networking", func() { ds.warnMixedContent(docURL, u, dest) })
+	}
+}
+
+func (ds *docState) warnMixedContent(docURL string, u *url.URL, dest netload.Destination) {
+	ds.p.console("warn", "Mixed Content: The page at '"+redactRaw(docURL)+"' was loaded over HTTPS, but requested an insecure "+
+		mixedDestName(dest)+" '"+redactURL(u)+"'. This request has been blocked; the content must be served over HTTPS.")
+}
+
+func mixedDestName(d netload.Destination) string {
+	switch d {
+	case netload.DestScript:
+		return "script"
+	case netload.DestStyle:
+		return "stylesheet"
+	case netload.DestFont:
+		return "font"
+	case netload.DestIframe:
+		return "frame"
+	case netload.DestImage:
+		return "image"
+	}
+	return "resource"
 }
 
 // accountBytes adds a response's size to the document's total.
@@ -139,7 +183,7 @@ func (ds *docState) preloadScan(src string) {
 			continue
 		}
 		ds.resCount++
-		ds.preloads[key] = ds.p.fetch.start(ds.ctx, netload.Request{URL: u, Dest: dest, Initiator: ds.url}, nil)
+		ds.preloads[key] = ds.p.fetch.startObserved(ds.ctx, ds.subRequest(u, dest), ds.mixedContentObserver(u, dest))
 		n++
 	}
 }

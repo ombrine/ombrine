@@ -1,0 +1,12 @@
+{
+  "title": "inline-flex shrink-to-fit width sums item max-content widths (nowrap) and wraps with flex-wrap",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    }
+  ]
+}

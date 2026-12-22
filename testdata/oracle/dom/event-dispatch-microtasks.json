@@ -1,0 +1,10 @@
+{
+  "title": "Microtask checkpoints during synchronous dispatch (dispatchEvent, click(), focus()) vs between tasks",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.log"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "title": "text-indent each-line indents after forced breaks; hanging inverts which lines are indented",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "css": "#a",
+      "prop": "text-indent"
+    },
+    {
+      "css": "#b",
+      "prop": "text-indent"
+    }
+  ]
+}

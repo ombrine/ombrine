@@ -32,10 +32,10 @@ subresources.
 | `javascript:` | runs in the target document (as before) | runs in the frame |
 | `about:blank` | allowed | allowed |
 | `about:srcdoc` | blocked | allowed (`srcdoc` attribute) |
-| `about:search` | blocked, except from an internal page (result paging) | blocked |
+| `about:search`, `about:history`, `about:bookmarks`, `about:settings` | blocked, except from an internal page (result paging, links between internal pages) | blocked |
 | other `about:*` (internal pages) | blocked | blocked |
 | `data:` | **blocked** (as Chrome: no renderer-initiated top-level data: navigation) | allowed |
-| `file:` | only from a `file:` document | only from a `file:` document |
+| `file:` | only from a `file:` document or an internal page (history/bookmark entries) | only from a `file:` document |
 | `view-source:` | blocked | blocked |
 | anything else (`chrome:`, `ftp:`, ...) | blocked | blocked |
 
@@ -51,7 +51,7 @@ input, so it must never receive a URL the page could not navigate to.
 
 | Scheme | Allowed |
 |---|---|
-| `http:`, `https:` | yes (mixed content is not blocked yet) |
+| `http:`, `https:` | yes; mixed content from https contexts is blocked (active) or upgraded (images) by netload |
 | `data:` | yes, **including scripts** (Chrome allows `<script src="data:...">`) |
 | `blob:` | yes |
 | `about:blank` | yes (empty response) |
@@ -65,7 +65,8 @@ Redirects are only followed to `http(s):` (`netload/http.go`).
 ### Internal pages
 
 `about:*` other than `about:blank` / `about:srcdoc` are internal pages
-(`isInternalPage`): currently `about:search` and `about:error`. They are
+(`isInternalPage`): currently `about:search`, `about:history`,
+`about:bookmarks`, `about:settings` and `about:error`. They are
 created with scripting disabled and an opaque origin (`"null"`), whatever
 `Config.ScriptingEnabled` says.
 
@@ -257,3 +258,42 @@ Still open:
 - `file:` documents share one origin.
 - No-cors subresource redirects are still followed inside `netload`; provenance comes from the response URL list.
 - A `javascript:` form action with a target runs in the submitting document after the same-origin check.
+
+## Profile pages and profile state
+
+`about:history`, `about:bookmarks` and `about:settings`
+(`engine/internalpages.go`) are internal pages built from fixed
+`html/template` templates: titles and URLs from the profile are escaped,
+and link targets are only `http(s):`/`file:` URLs without credentials
+(`safeLink`). Like every internal page they run without scripts in an
+opaque origin and are unreachable from web content (navigation table
+above).
+
+Actions that change the profile — removing a history entry or a
+bookmark, clearing browsing data — need both
+
+* an internal page as the navigation's initiator (top-level), and
+* a single-use 128-bit random token embedded in the page that offered the
+  action (`newActionToken`/`consumeActionToken`, at most 64 outstanding).
+
+A typed, pasted, bookmarked, reloaded or history-traversed action URL
+therefore does nothing ("link expired"). Clearing browsing data is a
+two-step form (choose → confirm). Clearing covers history, cookies, the
+HTTP cache (memory + disk) and learned HSTS entries (the preload list
+stays); localStorage cannot be cleared yet (no profile API).
+
+localStorage comes from the profile for tuple origins (keyed by the
+serialized effective origin); opaque origins have no storage and `file:`
+documents (tuple origin serialized as `"null"`) keep a per-page memory
+area. History records successful top-level http/https/file navigations
+(not reloads, history traversals, view-source or internal pages).
+
+Mixed content: every engine subresource and frame request carries
+`TopLevel` (the top-level document URL), so `about:blank`/`about:srcdoc`
+frames of https pages are covered; blocked requests log a console
+warning. `internal/secfetch` applies netload's in-Fetch upgrades (mixed
+content autoupgrade, HSTS) before deciding tainting, so CORS/tainting and
+`Location` resolution use the URL actually fetched. WebSocket URLs are
+checked by the host extension `WebSocketURL` (engine/profilewire.go;
+webapi must call it, see webapi/TODO.md). Headless and text modes never
+open the on-disk profile.

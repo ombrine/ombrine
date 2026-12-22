@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Selection.toString serializes like innerText (block breaks, hidden content), unlike Range.toString</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<div id=a><p id=p1>alpha <b id=b>beta</b> gamma</p><p id=p2>delta</p></div>
+<div id=h>ab<span style="display:none">HID</span>cd</div>
+<div id=w>x   y<br>z</div>
+<script>
+var sel=getSelection(),p1=document.getElementById("p1"),p2=document.getElementById("p2"),b=document.getElementById("b");
+T("acrossParagraphs",function(){sel.setBaseAndExtent(p1.firstChild,2,p2.firstChild,3);return [sel.toString(),sel.getRangeAt(0).toString()]});
+T("backward",function(){sel.setBaseAndExtent(p2.firstChild,2,b.firstChild,1);return [sel.toString(),String(sel)]});
+T("hiddenSkipped",function(){sel.selectAllChildren(document.getElementById("h"));return [sel.toString(),sel.getRangeAt(0).toString()]});
+T("whitespaceAndBr",function(){sel.selectAllChildren(document.getElementById("w"));return [sel.toString(),sel.getRangeAt(0).toString()]});
+T("withinText",function(){sel.setBaseAndExtent(b.firstChild,1,b.firstChild,3);return sel.toString()});
+</script>
+</body></html>

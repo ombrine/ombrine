@@ -16,6 +16,7 @@ t.Paint(canvas, dirtyRect) // canvas translated by (-scrollX, -scrollY)
 | --- | --- |
 | `HitTest(x, y) (*dom.Node, geom.Point)` | topmost element at a document point |
 | `BorderBox(n)`, `ClientRects(n)`, `Offset(n)`, `ContentBox(n)` | geometry |
+| `BoxEdges(n)`, `GridTracks(n)` | used margins/borders/paddings; used grid track sizes |
 | `ScrollInfo(n)`, `SetScroll(n, x, y)`, `ScrollPosition(n)` | scrolling (`n == nil`: viewport) |
 | `CursorAt`, `LinkAt` | pointer feedback |
 | `FrameAt(x, y) (frame *dom.Node, fx, fy float64, ok bool)` | frame hit-test delegation |
@@ -154,3 +155,30 @@ const BandMargin = 64
 `RenderSVG`, `SVGIntrinsicSize`, `SVGHitTest` and `RenderSVGDocument` are
 function variables set by the embedder (see `cmd/render` and
 `engine/svgwire.go`). Masks and clip paths also use them.
+
+## SVG foreignObject
+
+`PaintForeignObject` and `HitTestForeignObject` (foreign.go) implement
+package svg's `RenderForeignObject` / `HitTestForeignObject` hooks;
+`InstallSVGHooks()` sets both (svg cannot import layout). The children of
+a `<foreignObject>` get their own `Tree` whose root box is the
+foreignObject itself (its inherited properties, initial non-inherited ones,
+`display: block`, exactly box.W()×box.H()), laid out with the normal
+entry point (`layoutPass` with `Tree.buildRoot`) against a viewport of the
+box size, so it is a stacking context and the containing block of
+absolute/fixed descendants; no viewport scrollbars, no canvas background
+(fo's `background-color` fills the box). It is painted translated to
+box.Min under the canvas' current transform; svg applies the transform,
+overflow clip, opacity, filters and masks. Hit testing maps p by -box.Min
+and uses the tree's hit test; hitting only the root returns nil. Nested
+inline `<svg>` goes through the normal replaced path. The main tree never
+has boxes for foreignObject children (the `<svg>` is replaced).
+
+Trees are cached per foreignObject node (at most 32, LRU), keyed by
+doc.Version, resolver, `r.Style(fo)` pointer (new after any style
+invalidation), box size and font DB/generation, and re-validated against
+the computed-style pointers of every element in the subtree and the
+availability of images that were missing. Each entry is locked while in
+use; a re-entrant use of a busy entry, nesting deeper than 8, or a
+panic paints nothing. Layout work is bounded by the usual box/depth/work
+budgets.

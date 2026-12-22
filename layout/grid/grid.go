@@ -384,7 +384,19 @@ func (g *grid) layout() fc.ContainerResult {
 		it.it.SetPosition(fc.Clamp(c.OffsetX+it.x), fc.Clamp(c.OffsetY+it.y))
 	}
 	first, last := g.containerBaselines()
-	return fc.ContainerResult{ContentH: contentH, Baseline: first, LastBaseline: last, AbsArea: g.absAreaFunc(colPos, rowPos)}
+	return fc.ContainerResult{ContentH: contentH, Baseline: first, LastBaseline: last, AbsArea: g.absAreaFunc(colPos, rowPos),
+		Columns: trackSizes(g.cols), Rows: trackSizes(g.rows)}
+}
+
+// trackSizes returns the used sizes of tracks.
+func trackSizes(tr []track) []float64 {
+	out := make([]float64, len(tr))
+	for i := range tr {
+		if !tr[i].collapsed {
+			out[i] = fc.Clamp(math.Max(0, tr[i].base))
+		}
+	}
+	return out
 }
 
 // absAreaFunc returns the resolver of grid areas for absolutely positioned

@@ -1,0 +1,12 @@
+{
+  "title": "static position of an abspos child of a column flex container with flex-end alignment",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    }
+  ]
+}

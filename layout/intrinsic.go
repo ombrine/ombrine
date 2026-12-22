@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"browser/css"
+	"browser/gfx/text"
 	"browser/layout/fc"
 	"browser/layout/flex"
 	"browser/layout/grid"
@@ -28,6 +29,10 @@ func (l *lctx) contentWidths(b *Box, cbW float64) (float64, float64) {
 	bp := fc.Border(b.Style).H() + fc.Padding(b.Style, math.Max(bc, 0)).H()
 	if b.kind == kindTable && b.Style.BorderCollapse == css.BorderCollapseCollapse {
 		bp = fc.Border(b.Style).H()
+	}
+	if b.kind == kindCell && b.collapsedBorder {
+		// collapsed borders: the cell's half of the winning borders
+		bp = b.border.H() + fc.Padding(b.Style, math.Max(bc, 0)).H()
 	}
 	var mn, mx float64
 	switch b.kind {
@@ -132,6 +137,8 @@ func (l *lctx) contribution(c *Box, cbW float64) (float64, float64) {
 	var mn, mx float64
 	if w, ok := fc.Width(cs, -1, bp); ok && !cs.Width.HasPercent() {
 		mn, mx = w, w
+	} else if w, ok := ratioWidth(cs, bp, fc.Border(cs).V()+fc.Padding(cs, 0).V(), -1); ok {
+		mn, mx = w, w
 	} else if cs.Width.Unit == css.UnitMinContent {
 		mn, _ = l.contentWidths(c, cbW)
 		mx = mn
@@ -161,6 +168,7 @@ func (l *lctx) ifcMinMax(root *Box, cbW float64) (float64, float64) {
 		d.items = d.base // intrinsic sizes ignore ::first-line styling
 	}
 	para := d.para
+	l.shapeItems(d)
 	var mn, mx float64
 	seg, line := 0.0, 0.0
 	segTrail, lineTrail := 0.0, 0.0
@@ -173,7 +181,8 @@ func (l *lctx) ifcMinMax(root *Box, cbW float64) (float64, float64) {
 		mx = math.Max(mx, line-lineTrail)
 		line, lineTrail = 0, 0
 	}
-	addText := func(it *inlineItem, a, b int) {
+	var addText func(it *inlineItem, a, b int)
+	addRun := func(it *inlineItem, a, b int) {
 		if b <= a {
 			return
 		}
@@ -191,6 +200,26 @@ func (l *lctx) ifcMinMax(root *Box, cbW float64) (float64, float64) {
 		} else {
 			segTrail, lineTrail = tr, tr
 		}
+	}
+	addText = func(it *inlineItem, a, b int) {
+		cs := it.style
+		if b <= a || it.nowrap || cs.OverflowWrap != css.OverflowWrapAnywhere && cs.WordBreak != css.WordBreakBreakWord {
+			addRun(it, a, b)
+			return
+		}
+		// overflow-wrap: anywhere (and word-break: break-word) breaks
+		// between any two grapheme clusters for min-content
+		s := para[a:b]
+		prev := 0
+		for _, g := range text.GraphemeBoundaries(s) {
+			if g <= prev || g >= len(s) || it.insideCluster(a+g-it.start, para[it.start:it.end]) {
+				continue
+			}
+			addRun(it, a+prev, a+g)
+			closeSeg()
+			prev = g
+		}
+		addRun(it, a+prev, b)
 	}
 	k := 0
 	for i := range d.items {

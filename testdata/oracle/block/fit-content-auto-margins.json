@@ -1,0 +1,9 @@
+{
+  "title": "a fit-content width block is centred by auto margins",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    }
+  ]
+}

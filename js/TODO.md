@@ -204,3 +204,61 @@ Found by the differential harness against headless Chromium
   (`(function(){ var x = m; let m = 1 })()` must throw ReferenceError)
   was missing in the first oracle run and now matches Chromium; the case
   guards it.
+
+## Requests from webapi (oracle findings)
+
+- **`(*Object).IsProxy() bool`** — structuredClone must throw
+  DataCloneError for Proxy objects without running their traps
+  (`js/structured-clone-proxy`, known_failure: expected `DataCloneError`
+  and no trap calls; actual: the proxy is cloned through its
+  `get`/`ownKeys` traps). webapi/clone.go would check it before the
+  JS-side `info` helper.
+- **[[DefineOwnProperty]] hook for host exotic objects** —
+  `Object.defineProperty(el.dataset, "x", {get(){}})` must throw a
+  TypeError (WebIDL legacy platform objects with a named setter reject
+  accessor descriptors); `hostExotic.defineOwn` (js/api.go) falls through
+  to `ordinaryDefineOwn` for accessors (`dom/dataset-define-accessor`,
+  known_failure). An optional interface such as
+  `HostDefineHooks{DefineOwn(rt, key, desc) (handled, ok bool, err error)}`
+  checked by `defineOwn` would let webapi's ListHooks return false.
+
+## Race/flake findings (lab)
+
+Found with `CGO_ENABLED=1 go test -race ./...` and the engine stress tests
+(`BROWSER_STRESS=1 go test -race -run Stress ./engine`) on lab machines.
+
+* **DATA RACE: memory walker vs. the memory watcher's timer** (36 reports in
+  one `go test -race ./js`, also hit by every engine page under
+  `-race`; it fails TestMemoryBlowup, TestMemHostileDoesNotKillNeighbour,
+  TestMemChurnNotTerminated, TestMemLongRunningBenign,
+  TestMemUnchargedGrowthCaught, TestReviewMemoryBounds as "race detected").
+  ```
+  Read by the script goroutine:
+    reflect.Value.IsNil()
+    js.(*memWalker).rv()        js/memacct.go:504   (also :508 v.Pointer())
+    js.(*memWalker).rv()        js/memacct.go:572   (struct field loop)
+    js.(*memWalker).run()       js/memacct.go:772
+    js.(*Runtime).measure()     js/memacct.go:226
+    js.(*Runtime).memCheck()    js/memacct.go:182
+    js.(*Runtime).memCheckRequested() js/memacct.go:241
+    js.(*Runtime).checkInterrupt()    js/runtime.go:207
+  Previous write by the timer goroutine:
+    js.(*Runtime).startMemWatch.func1()  js/runtime.go:339  (w.t = time.AfterFunc(memWatchInterval, tick))
+  ```
+  Root cause: the reflective walk starts at the Runtime, follows
+  `rt.memWatch` (*memWatch) and reads its `t *time.Timer` field without
+  `memWatch.mu`, while the watcher tick (timer goroutine) reassigns
+  `w.t` under `w.mu`. It also descends into the `*time.Timer` itself,
+  whose state the runtime mutates. Not JS-reachable memory at all.
+  Suggested fix: in `memWalker.rv`'s `reflect.Ptr` switch, stop at
+  `*memWatch` (and `*time.Timer`), like the existing `typRuntime` check
+  (e.g. `typMemWatch = reflect.TypeOf((*memWatch)(nil))` → `return`), or
+  keep the watcher outside the Runtime struct. Reproducer:
+  `js/memwatch_race_test.go` (`//go:build race`;
+  `CGO_ENABLED=1 go test -race -run TestRaceMemWalkerVsMemWatchTimer ./js`).
+* **js/regexp TestStepLimit fails under -race**: the default step limit on
+  `^(\w+\s?)*$` takes ~2.9 s in a normal build and 26 s under `-race`
+  (bound: 20 s). Scale the bound under the race build tag (see
+  `js/review_race_test.go` for the pattern). Separately worth a look: ~3 s
+  of loop time per `exec` before the default limit fires is long for the
+  event loop.

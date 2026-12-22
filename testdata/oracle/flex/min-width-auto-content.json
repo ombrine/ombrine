@@ -1,0 +1,13 @@
+{
+  "title": "flex items do not shrink below their min-content width (min-width:auto)",
+  "source": "original",
+  "tolerance": 0.5,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "title": "a negative z-index child is painted below its parent's in-flow content",
+  "source": "original",
+  "probes": [
+    {
+      "hit": [
+        10,
+        10
+      ]
+    },
+    {
+      "hit": [
+        100,
+        20
+      ]
+    },
+    {
+      "hit": [
+        100,
+        120
+      ]
+    },
+    {
+      "hit": [
+        190,
+        50
+      ]
+    }
+  ]
+}

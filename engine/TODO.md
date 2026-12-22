@@ -44,7 +44,19 @@
   field (layout paints the value from the left edge, clipped).
 - `<select multiple>` list boxes cannot be changed with the mouse.
 - beforeunload cannot cancel a navigation (no prompt).
-- Favicons are not loaded.
+- Platform integration (platform.go, ime.go, fullscreen.go, primary.go,
+  favicon.go): contenteditable gets composition events but no inline
+  preedit (no editing support) and its "caret" reported to the IME is the
+  element's top-left corner; the textarea preedit is drawn on one line at
+  the caret without rewrapping, over the following text. The Fullscreen
+  API is installed by the engine over webapi's stubs (webapi/TODO.md
+  "Requests from engine: Fullscreen"); frames cannot go fullscreen, there
+  is no `:fullscreen` pseudo-class (dom/TODO.md) nor `::backdrop` (a
+  transparent fullscreen element gets a black background instead), and
+  `onfullscreenchange` handler properties depend on webapi. Middle-click
+  paste ignores `preventDefault()` on the middle mousedown. Favicons are
+  re-chosen after load on DOM changes only; animated icons show their
+  first frame.
 
 ## Forced dark mode (requests to other packages)
 
@@ -57,115 +69,170 @@
 
 ## Requests from netload (profile, HSTS, mixed content, br/zstd)
 
-netload now decodes `br`/`zstd`, enforces HSTS and Mixed Content inside
-`Loader.Fetch`, and the new `browser/profile` package provides persistent
-state. Nothing changes for the engine until it opts in, except that mixed
-content is now blocked/upgraded by default (see 4).
+Done: `Config.Profile` (loader via `Profile.NewLoader`/`ConfigureLoader`),
+profile localStorage per serialized effective origin (opaque → no storage;
+`file:` → per-page memory), history recording in `commit` (not
+traversal/reload/view-source/internal pages) + `SetTitle` from the title
+updates, `TopLevel` on every subresource/frame request, console warnings
+for `ErrMixedContent`, secfetch uses the upgraded URL, internal pages
+`about:history`/`about:bookmarks`/`about:settings` (internalpages.go,
+SECURITY.md "Profile pages"), cmd/ui flags and shortcuts.
 
-1. **Config field** (engine/page.go `Config`): add
-   `Profile *profile.Profile` (optional).
-   - In `NewPage`: if `cfg.Loader == nil && cfg.Profile != nil`, use
-     `cfg.Loader = cfg.Profile.NewLoader()`; if both are set call
-     `cfg.Profile.ConfigureLoader(cfg.Loader)` before the first fetch
-     (it sets `Jar`, `Cache`, `HSTS`). `nil` keeps today's behaviour
-     (`netload.NewLoader()`: memory-only cookies/cache, HSTS preload list).
-   - Several pages/tabs share one Profile (all methods goroutine-safe).
-2. **localStorage** (engine/host.go:120 `host.Storage`, glue at
-   engine/webapi_glue.go:97): when `!session && p.cfg.Profile != nil`, return
-   `p.cfg.Profile.LocalStorage(origin)` where `origin` is the serialized
-   *effective* origin (today `netload.Origin(h.ds.url)`; use "null" for
-   sandboxed/opaque documents). It returns `*profile.Storage` (method set
-   = `webapi.Storage`) or **nil for opaque origins — return an untyped nil
-   `webapi.Storage`** in that case, not a typed nil pointer.
-   sessionStorage stays `memStorage`. Pages of one origin share the same
-   `*profile.Storage`, so writes are visible across tabs; cross-window
-   `storage` events are not fired (would need a page registry in engine).
-3. **History**: in `Page.commit` (engine/nav.go:293), after a successful
-   top-level commit (`err == nil`), when `!req.traversal && !req.reload`
-   and the scheme is http/https/file:
-   `p.cfg.Profile.History().Add(finalURL.String(), "", time.Now())`.
-   Where the title is reported (engine/render.go:134, `OnTitle`), for the
-   top-level document: `p.cfg.Profile.History().SetTitle(p.urlStr, t)`.
-   Both are cheap (one appended journal line) and safe on the event loop.
-4. **Mixed Content** is enforced in netload for every request and redirect
-   hop, keyed on `Request.Initiator` *and* `Request.TopLevel`: blockable
-   requests (script, style, iframe, font, object, fetch/XHR) from an https
-   context to http fail with `netload.ErrMixedContent`; images/media are
-   transparently upgraded to https (`resp.URL` is the https URL).
-   - Please set `TopLevel: <top-level document URL>` on all subresource and
-     frame requests (engine/scripts.go:41 and :124, images.go
-     `fetchSubWith`, frames.go:295); today only `Initiator` is set, so
-     about:blank/srcdoc frames inside https pages escape the check.
-   - On `errors.Is(err, netload.ErrMixedContent)` log a console warning
-     ("Mixed Content: The page at '<doc>' was loaded over HTTPS, but
-     requested an insecure <dest> '<url>'. This request has been blocked.").
-   - internal/secfetch: `resp.URL` may differ from the URL it asked for
-     (HSTS or mixed-content upgrade to https); use `resp.URL` as the current
-     URL for CORS/tainting decisions and for resolving `Location`.
-   - webapi WebSocket: check `netload.MixedContentPolicy` (ws: from https
-     → Block) and upgrade ws→wss with `loader.HSTS.Upgrade(u)`.
-5. **UI / cmd** (ui/browser.go, cmd/browser/main.go — owners please wire):
-   - Startup: `prof, err := profile.Open(profile.Options{Dir: *profileDir})`
-     (flag `-profile DIR`, default `profile.DefaultDir()`); `-private`
-     → `profile.OpenInMemory()`. On `errors.Is(err, profile.ErrLocked)`
-     (another instance running) tell the user and fall back to
-     `profile.OpenInMemory()`. Add `Profile *profile.Profile` to
-     `ui.Config`.
-   - ui/browser.go:141 `loader: prof.NewLoader()`; pass `Profile: prof` in
-     the `engine.Config` built at ui/browser.go:192.
-   - Exit: after closing the tabs at the end of `ui.Run`, call
-     `prof.Close()` (flushes debounced cookies/HSTS/localStorage writes and
-     releases the lock).
-   - Address bar suggestions: `prof.History().Search(text, 8)`;
-     bookmarks: `prof.Bookmarks().Add(url, title)` (Ctrl+D), `Find(url)`
-     for the star state, `List()`, `RemoveURL(url)`.
-   - "Clear browsing data": `prof.History().Clear()`,
-     `prof.Cookies().Clear()`, `prof.Cache().Clear()` (memory + disk),
-     `prof.HSTS().Clear()` (learned entries; the preload list stays).
-   - Headless mode (cmd/browser `runHeadless`) must not open the on-disk
-     profile: keep `netload.NewLoader()` or use `profile.OpenInMemory()`.
-6. `netload.Response.Proto` ("HTTP/2.0" / "HTTP/1.1") is available for a
-   status line or devtools.
+Left:
+- WebSocket: the engine implements the host extension `WebSocketURL`
+  (profilewire.go), webapi has to call it (webapi/TODO.md "Requests from
+  engine (WebSocket ...)").
+- Cross-window `storage` events are not fired (needs a page registry).
+- "Clear browsing data" cannot clear localStorage: profile has no API for
+  it (request: `Profile.ClearLocalStorage()`; netload owns profile).
 
-## Requests from svg
+## Requests from svg (done, engine/smil.go)
 
-SMIL animation and foreignObject (contract: svg/README.md).
+SMIL animation and foreignObject (contract: svg/README.md) are wired:
 
-1. **Per-document SMIL timeline.** In `docState`, next to the CSS `anim`
-   timeline: `ds.smil = svg.NewTimeline()` and
-   `svg.AttachTimeline(ds.res, ds.smil)` once the resolver exists (re-attach
-   if the resolver is replaced). In the rendering step (`updateAnimations`),
-   call `changed := ds.smil.Update(ds.doc, time.Since(ds.start).Seconds())`;
-   if `changed`, repaint (inline `<svg>` boxes or the viewport) and, when
-   `ds.smil.AffectsLayout()`, relayout. Keep requesting frames while
-   `ds.smil.NextUpdate(now)` returns `ok` (at the returned clock time;
-   `now` itself while animations are active). Cheap when the document has
-   no animation elements.
-2. **SMIL events.** After each Update, for every
-   `ev := range ds.smil.TakeEvents()` dispatch a non-bubbling,
-   non-cancelable trusted event `ev.Type` (`beginEvent`/`endEvent`/
-   `repeatEvent`, interface `TimeEvent`, `detail = ev.Detail`) at
-   `ev.Target`, the same way `queueAnimationEvent` does.
-3. **Event-based begin/end.** For every DOM event dispatched in the
-   document (trusted UI events at least: click, dblclick, mouse*, pointer*,
-   key*, focus/blur/focusin/focusout, plus script-dispatched events if a
-   dispatch hook exists), call `ds.smil.Trigger(target, ev.Type, now)` once
-   with the event target (svg walks ancestors for bubbling types). For key
-   presses also `ds.smil.TriggerAccessKey(key, now)`.
-4. **Animated SVG images.** `<img src=anim.svg>` and CSS images of SVG
-   documents: implement on the `provider` passed to layout the optional
-   interface `svg.DocumentClock`:
-   `SVGDocumentTime(doc *dom.Document) (float64, bool)` returning seconds
-   since that image document finished loading (or since first paint), and
-   repaint at display rate while `svg.HasAnimations(doc)` (cache per
-   document). `engine/images.go imageFor` caches one raster per SVG for
-   canvas `drawImage`; for animated SVGs use
-   `svg.RenderDocumentAt(doc, w, h, res, t)` with the current image time.
-5. **foreignObject.** In `engine/svgwire.go` wire
-   `svg.RenderForeignObject = layout.PaintForeignObject` and
-   `svg.HitTestForeignObject = layout.HitTestForeignObject` once layout
-   provides them (layout/TODO.md "Requests from svg").
-6. **webapi access.** Implement the optional webapi host extension
-   `SVGTimeline() (tl *svg.Timeline, now float64)` (webapi/TODO.md
-   "Requests from svg"), returning `ds.smil` and the clock value used for
-   Update (`time.Since(ds.start).Seconds()`).
+- Per-document `svg.Timeline` (`docState.smil`), attached to the
+  document's resolver with `svg.AttachTimeline` on first use and detached
+  in `destroy`. Created only once an SVG animation element is inserted
+  (`nodeInserted` → `smilNoteInserted`), started at DOMContentLoaded,
+  updated in every rendering step after CSS animations (`updateSMIL`).
+  Changes repaint the boxes of the outermost `<svg>` elements containing
+  animations (8 px margin; whole viewport if none has a box), or relayout
+  when `AffectsLayout()`. `wantsFrame` / `nextWake` follow `NextUpdate`
+  (display rate while active, timed wake for scheduled begins, idle
+  otherwise); hidden pages do not animate.
+- `TakeEvents` → trusted non-bubbling, non-cancelable `TimeEvent`s
+  (`EventData.Detail`) queued as dom-manipulation tasks.
+- `docState.dispatch` calls `Trigger(target, type, now)` after every
+  trusted engine event (and `TriggerAccessKey` for keydown). Events
+  dispatched by scripts (`el.dispatchEvent`) do not trigger SMIL begins:
+  webapi has no dispatch hook (would need e.g. a `Window.OnDispatch`).
+- SVG images: the resource provider implements `svg.DocumentClock`
+  (time since the image document was first painted by the document);
+  while an animated image document keeps being painted the engine repaints
+  the viewport each frame (relayout when it is used as a CSS image, since
+  layout caches CSS SVG rasters per tree). Canvas `drawImage` of an
+  animated SVG `<img>` uses `svg.RenderDocumentAt` (cached per ~4 ms).
+- `webHost.SVGTimeline()` implements `webapi.SVGTimelineHost`.
+  webapi side done: interface `webapi.SVGTimelineHost` in webapi/host.go
+  (`SVGTimeline() (tl *svg.Timeline, now float64)`, tl nil = no
+  timeline; `now` = the Update clock in seconds read at call time; called
+  on the event-loop goroutine for nodes of `Host.Document()`; webapi calls
+  `Host.RequestRender()` after beginElement*/endElement*/pause/unpause/
+  setCurrentTime so the next frame runs Update; TimeEvents dispatched with
+  `Interface = "TimeEvent"`, `Detail = &webapi.EventData{Detail: ev.Detail}`);
+  see webapi/README.md "SVG animation".
+- foreignObject: `layout.InstallSVGHooks()` is called from
+  `engine/svgwire.go` init.
+
+Left: repaint regions for SVG images are the whole viewport; animated
+SVG images in background tabs keep their start time (time jumps when the
+tab becomes visible); the image clock restarts if more than 256 distinct
+SVG image documents are painted.
+
+## Requests from webapi (oracle findings: focus order)
+
+Script `focus()` (webapi `Window.Focus`) now follows Chromium: the old
+element loses focus *before* `blur`/`focusout` fire (so
+`document.activeElement` is the body in those handlers), and a blur or
+focusout handler that moves focus elsewhere cancels the pending focus
+change (focusout then gets `relatedTarget` null). `docState.focus`
+(engine/input.go) still fires blur/focusout while the old element is
+focused, so for user input (click, Tab) `activeElement` is the old
+element in blur handlers and a handler calling `other.focus()` is
+overridden afterwards. Same fix wanted there (`dom/focus-events-order`
+covers the script path only; trusted input cannot be driven by the
+oracle).
+
+## Requests from webapi (stale layout after a stylesheet load)
+
+`TestWebDynamicInsertion` currently fails with `css:784px` instead of
+`css:123px`: in the `<link rel=stylesheet>` `load` handler,
+`getComputedStyle(box).width` (webapi reads the used width from
+`Host.Layout()`) sees a layout box whose `Style` is already the new
+style (`width:123px`, the same pointer the resolver returns) but whose
+geometry is old (`Box.W == 784`). So `Host.Layout()` returned a tree that
+was not re-laid out after the sheet was applied (the box styles were
+refreshed without a relayout, or a layout cache was reused). webapi has
+resolved width/height from layout for a long time (this did not change),
+so the regression is on the engine/layout side: `Host.Layout()` must
+relayout after `SetLinkedSheet`/sheet changes before returning.
+
+## Race/flake findings (lab)
+
+Found on lab machines with `CGO_ENABLED=1 go test -race ./...`, repeated
+runs (`-count=30 -cpu 1,2,8`, 10-14 parallel test binaries, GOMAXPROCS=2
+next to a `go build -a` loop) and the new stress tests in
+`engine/stress_test.go` (`BROWSER_STRESS=1 [CGO_ENABLED=1 go test -race]
+-run 'TestStress' -v ./engine`; BROWSER_STRESS=3 for more load). No data
+race inside engine itself was reported; no deadlock (every Close returned,
+also with concurrent Close/Navigate/Stop/SendInput/Do/Screenshot, busy
+scripts and pages closed mid-load) and no panic outside the contained test
+panic. Reproducers below are skipped unless `BROWSER_RACE_REPRO=1`.
+
+* **TestImageLoadEvents flake ("1x candidate fetched at DPR 2"; ~1 in 50
+  runs of the whole package under load).** Root cause (stack captured with
+  a debug print in startImageMode):
+  `layout.(*builder).loadImage` (layout/replaced.go:227) →
+  `provider.SVGImage` (engine/images.go:~518) → `startImage("/img.png?1x")`.
+  If a layout runs while the DPR-selected candidate (?2x) is still loading,
+  `provider.Image(n, url)` returns !ok, and layout falls back to
+  `SVGImage(url)` where `url` is layout's own guess: `firstSrcset(srcset)`
+  (replaced.go:140), i.e. the 1x candidate. `provider.SVGImage` starts a
+  fetch for any unknown URL, so the wrong candidate is downloaded (wasted
+  request per srcset image laid out before its load completes; on slow
+  networks every one). Same path for `<img crossorigin>`: the CORS entry
+  is keyed `imageKey(raw, mode)`, the fallback asks for the plain URL and
+  starts a second, no-cors request for the same image.
+  Suggested fix: for `<img>` nodes, don't let SVGImage start loads: either
+  `provider.SVGImage` only looks up URLs (start fetches only from
+  updateImage / CSS image paths), or layout skips the SVGImage fallback for
+  HTML img (provider.Image already returns SVG-backed entries via
+  `ds.imgNodes`), or layout passes the node so the engine can map it to
+  the selected source. Deterministic reproducers:
+  `engine/srcset_race_test.go` (TestRaceSrcsetWrongCandidateFetched,
+  TestRaceCrossOriginImageDuplicateNoCORSFetch: slow image response).
+* **TestWebDynamicInsertion flake (`css:784px`; 1-2 in 18 runs with
+  GOMAXPROCS=2 under build load)** = the "stale layout after a stylesheet
+  load" entry above. Root cause: `applySheet` (styles.go) calls
+  `res.SetLinkedSheet` then fires `load` immediately; the layout cache is
+  dropped only afterwards in `ds.sheetsChanged()` (`ds.tree = nil`), and
+  `layoutTree`'s cache key (doc.Version, resGen, viewport; render.go:29)
+  does not change with SetLinkedSheet. If any layout ran after the last DOM
+  mutation while the sheet was in flight (a render step), the onload
+  handler gets the stale tree. Fix: call `ds.sheetsChanged()` (or
+  `ds.tree = nil; ds.resGen++`) before `fireSimple(..., "load"/"error")`,
+  also for @import completion (it only invalidates the resolver).
+  Deterministic reproducer: `engine/sheetload_race_test.go` (sheet delayed
+  300 ms).
+* **Timers starve while the task queue is never empty.** `Page.iterate`
+  (page.go) runs `runTimers` only when `pop()` finds no task, so a
+  self-reposting task source (postMessage ping-pong, as React's
+  MessageChannel scheduler does; streams of network/animation-event
+  tasks under load) delays every setTimeout/setInterval until the queue
+  drains: with a 200000-message postMessage loop a 10 ms timer fires only
+  after the last message; an unbounded loop starves timers forever.
+  Reproducer: `TestStressTimerStarvation` in engine/stress_test.go
+  (`BROWSER_STRESS=1 go test -run TestStressTimerStarvation ./engine`;
+  fails today). Fix: treat due timers as a task source in the round-robin
+  (e.g. run due timers before popping when the earliest deadline has
+  passed, or at least every N tasks / every X ms).
+* **TestWebCSSTransitionsAndAnimations flake** (34/48 runs under -race with
+  parallel binaries; also seen once in a plain full-suite race run). Two
+  modes: `no mid-transition sample` (the test only waits for transitionend
+  and animationend; the 150 ms setTimeout that logs `mid:` can run later,
+  see the timer starvation above, so it isn't logged yet) and `width
+  mid-transition = 300` (the timer ran after the 300 ms transition
+  ended). Fix the test: `waitFor` the `mid:` log too, and either drive the
+  timeline with a virtual clock or accept late samples when the timer was
+  late (log `performance.now()` deltas); and fix the starvation.
+* **TestTileCachePixelEquality "Do failed" under -race** (47 failures in
+  8 parallel race binaries): `tp.do`'s 10 s context is too short for the
+  9 scroll positions x (tiled paint + full reference paint + pixel diff)
+  done inside one Do under the race detector. Scale testPage timeouts in
+  race builds (a `//go:build race` const) or split the Do per step.
+* GUI shell note (ui is not engine, recorded here for the ui owner too):
+  `ui.closeTab` closes pages with `go t.page.Close()`; when the last tab is
+  closed `Run` returns while that goroutine (and the page loop) may still
+  run, so callers that exit/leak-check right after Run see live page
+  goroutines for a moment. Close synchronously on quit (or wait for them in
+  Run).

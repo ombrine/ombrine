@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>URLSearchParams parsing, serialization, sort stability, size, two-argument delete/has, URL sync</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<script>
+function L(p){return Array.from(p).map(function(kv){return kv[0]+"="+kv[1]})}
+T("parsePlusPercent",function(){return L(new URLSearchParams("a+b=c+d&%41=%2B&x=%zz&y=%&&=empty&novalue&k=v=w"))});
+T("leadingQuestion",function(){return [L(new URLSearchParams("?a=1")),L(new URLSearchParams("??a=1"))]});
+T("serializeSet",function(){var p=new URLSearchParams();p.append("k"," !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~é\u20ac");return p.toString()});
+T("fromSequence",function(){return L(new URLSearchParams([["a","1"],["b",2],["a",null]]))});
+T("fromSequenceBad",function(){return new URLSearchParams([["a"]])});
+T("fromSequenceBad3",function(){return new URLSearchParams([["a","b","c"]])});
+T("fromRecordOrder",function(){return L(new URLSearchParams({b:"1",a:"2",1:"x",0:"y"}))});
+T("fromIterableParams",function(){var a=new URLSearchParams("x=1&x=2");return L(new URLSearchParams(a))});
+T("fromUndefinedNull",function(){return [new URLSearchParams(undefined).toString(),new URLSearchParams(null).toString(),new URLSearchParams(123).toString()]});
+T("sortStableCodeUnits",function(){var p=new URLSearchParams("z=1&a=2&z=0&\uFFFD=x&\uD83D\uDE00=y&a=1&A=3&%C3%A9=e");p.sort();return L(p)});
+T("size",function(){var p=new URLSearchParams("a=1&a=2&b=3");var s1=p.size;p.delete("a");return [s1,p.size,new URLSearchParams("").size,new URLSearchParams("&&").size]});
+T("deleteWithValue",function(){var p=new URLSearchParams("a=1&a=2&a=1&b=1");p.delete("a","1");return p.toString()});
+T("deleteValueUndefined",function(){var p=new URLSearchParams("a=1&a=2");p.delete("a",undefined);return p.toString()});
+T("hasWithValue",function(){var p=new URLSearchParams("a=1&b=2");return [p.has("a","1"),p.has("a","2"),p.has("a"),p.has("a",undefined),p.has("c")]});
+T("setReplacesFirst",function(){var p=new URLSearchParams("a=1&b=2&a=3&a=4");p.set("a","x");return p.toString()});
+T("getMissing",function(){var p=new URLSearchParams("a=1");return [p.get("b"),p.getAll("b"),p.get("a")]});
+T("urlSyncEncodingDiffers",function(){var u=new URL("http://a.test/?q=a%20b&r=a+b");var before=u.search;u.searchParams.set("s","1");return [before,u.search]});
+T("urlSearchSetterUpdatesParams",function(){var u=new URL("http://a.test/?a=1");var p=u.searchParams;u.search="b=2&b=3";return [p.getAll("b"),p.size,p.has("a")]});
+T("urlHashUnaffected",function(){var u=new URL("http://a.test/p#h");u.searchParams.append("x","y");return u.href});
+T("emptyAfterDeleteDropsQuestion",function(){var u=new URL("http://a.test/p?x=1#h");u.searchParams.delete("x");return u.href});
+T("forEachLiveMutation",function(){var p=new URLSearchParams("a=1&b=2&c=3");var seen=[];p.forEach(function(v,k){seen.push(k);if(k==="a")p.delete("b")});return seen});
+T("iteratorLive",function(){var p=new URLSearchParams("a=1&b=2");var it=p.keys();var first=it.next().value;p.append("c","3");return [first,it.next().value,it.next().value,it.next().done]});
+T("toStringTag",function(){var p=new URLSearchParams();return [Object.prototype.toString.call(p),Object.prototype.toString.call(p.entries()),String(p),p.toString===URLSearchParams.prototype.toString]});
+T("unpairedSurrogates",function(){var p=new URLSearchParams();p.append("\uD800","\uDC00x");return p.toString()});
+T("nonStringCoercion",function(){var p=new URLSearchParams();p.append(1,true);p.append({toString:function(){return "o"}},null);return p.toString()});
+T("callWithoutNew",function(){return URLSearchParams("a=1")});
+</script>
+</body></html>

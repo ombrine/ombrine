@@ -739,11 +739,13 @@ func computeVerticalAlign(cx *computeCtx, v any) any {
 		return VerticalAlign{Keyword: s.kw}
 	}
 	l := cx.length(s.l)
+	var spec Length
 	if l.HasPercent() {
+		spec = l
 		lh := cx.cs.LineHeight.Px(cx.cs.FontSize)
 		l = Px(l.ResolvePx(lh))
 	}
-	return VerticalAlign{Keyword: VerticalAlignKeywordLength, Length: l}
+	return VerticalAlign{Keyword: VerticalAlignKeywordLength, Length: l, Specified: spec}
 }
 
 func counterStyleItem(p *vcur) (CounterStyleRef, bool) {
@@ -1367,7 +1369,10 @@ func rotateP(p *vcur) (any, bool) {
 	gotAngle, gotAxis := false, false
 	for !p.done() {
 		c := p.peek()
-		if !gotAngle {
+		// a unitless number followed by more components starts the axis
+		// ("0 0 1 30deg"), not a zero angle
+		axisFirst := !gotAxis && c.Type == NumberToken && len(p.rest()) > 1
+		if !gotAngle && !axisFirst {
 			if a, ok := parseAngleCV(c, true); ok {
 				p.i++
 				r.Angle = a
@@ -1433,9 +1438,21 @@ func scaleP(p *vcur) (any, bool) {
 	return nil, false
 }
 
+// positionP parses <position> (object-position, perspective-origin): the
+// legacy 3-value form is only valid in background-position.
 func positionP(p *vcur) (any, bool) {
+	start := p.i
 	pos, ok := parsePosition(p)
 	if !ok {
+		return nil, false
+	}
+	n := 0
+	for _, c := range p.v[start:p.i] {
+		if c.Type != WhitespaceToken {
+			n++
+		}
+	}
+	if n == 3 {
 		return nil, false
 	}
 	return pos, true
@@ -2132,6 +2149,10 @@ func computeContent(cx *computeCtx, v any) any {
 			if it.img != nil {
 				out[i].Image = it.img.compute(cx)
 			}
+			if out[i].Kind == ContentAttr && cx.el != nil {
+				out[i].AttrValue, _ = cx.el.Attr(out[i].Text)
+				out[i].AttrResolved = true
+			}
 		}
 		return out
 	}
@@ -2641,7 +2662,7 @@ func timingItem(p *vcur) (TimingFunction, bool) {
 	if c.Type == IdentToken {
 		k := asciiLower(c.Value)
 		m := map[string]TimingFunction{"linear": EaseLinear, "ease": Ease, "ease-in": EaseIn, "ease-out": EaseOut,
-			"ease-in-out": EaseInOut, "step-start": {Kind: TimingSteps, Steps: 1, StepPos: StepJumpStart},
+			"ease-in-out": EaseInOut, "step-start": {Kind: TimingSteps, Steps: 1, StepPos: StepJumpStart, Spelled: true},
 			"step-end": {Kind: TimingSteps, Steps: 1, StepPos: StepJumpEnd}}
 		if t, ok := m[k]; ok {
 			p.i++
@@ -2674,7 +2695,7 @@ func timingItem(p *vcur) (TimingFunction, bool) {
 			return TimingFunction{}, false
 		}
 		p.i++
-		return TimingFunction{Kind: TimingCubicBezier, X1: v[0], Y1: v[1], X2: v[2], Y2: v[3]}, true
+		return TimingFunction{Kind: TimingCubicBezier, X1: v[0], Y1: v[1], X2: v[2], Y2: v[3], Spelled: true}, true
 	case "steps":
 		if len(args) < 1 || len(args) > 2 {
 			return TimingFunction{}, false
@@ -2699,6 +2720,7 @@ func timingItem(p *vcur) (TimingFunction, bool) {
 			if t.StepPos == StepJumpNone && n < 2 {
 				return TimingFunction{}, false
 			}
+			t.Spelled = k == "start"
 		}
 		p.i++
 		return t, true

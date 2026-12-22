@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>addEventListener once/passive/signal/capture dedupe, handleEvent objects, handler attribute ordering</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n===window)return "window";if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<div id=o><button id=t>t</button></div><!--allow_errors-->
+<script>
+var t=document.getElementById("t"),o=document.getElementById("o");
+T("dedupeCaptureFlag",function(){var l=[];function f(e){l.push(e.eventPhase)}t.addEventListener("x",f);t.addEventListener("x",f,false);t.addEventListener("x",f,{capture:false,once:true});t.addEventListener("x",f,true);t.dispatchEvent(new Event("x"));t.dispatchEvent(new Event("x"));t.removeEventListener("x",f,{capture:true});t.dispatchEvent(new Event("x"));t.removeEventListener("x",f);return l});
+T("removeCaptureMismatch",function(){var l=[];function f(){l.push(1)}o.addEventListener("x",f,true);o.removeEventListener("x",f);o.dispatchEvent(new Event("x"));o.removeEventListener("x",f,true);o.dispatchEvent(new Event("x"));return l});
+T("onceRemovedBeforeCall",function(){var l=[];function f(e){l.push("f");t.dispatchEvent(new Event("y"))}t.addEventListener("y",f,{once:true});t.dispatchEvent(new Event("y"));return l});
+T("onceReAddInside",function(){var l=[];function f(){l.push("f");if(l.length<3)t.addEventListener("z",f,{once:true})}t.addEventListener("z",f,{once:true});t.dispatchEvent(new Event("z"));t.dispatchEvent(new Event("z"));t.dispatchEvent(new Event("z"));t.removeEventListener("z",f);return l});
+T("passiveIgnoresPreventDefault",function(){var r=[];t.addEventListener("p",function(e){e.preventDefault();r.push(e.defaultPrevented)},{passive:true});t.addEventListener("p",function(e){r.push(e.defaultPrevented);e.preventDefault();r.push(e.defaultPrevented)});var ev=new Event("p",{cancelable:true});r.push(t.dispatchEvent(ev));return r});
+T("passiveFirstWins",function(){var r=[];function f(e){e.preventDefault();r.push(e.defaultPrevented)}t.addEventListener("q",f,{passive:true});t.addEventListener("q",f,{passive:false});t.dispatchEvent(new Event("q",{cancelable:true}));t.removeEventListener("q",f);return r});
+T("signalAbort",function(){var r=[];var ac=new AbortController();t.addEventListener("s",function(){r.push("a")},{signal:ac.signal});t.addEventListener("s",function(){r.push("b");ac.abort()},{signal:ac.signal});t.addEventListener("s",function(){r.push("c")},{signal:ac.signal});t.dispatchEvent(new Event("s"));t.dispatchEvent(new Event("s"));return r});
+T("signalAlreadyAborted",function(){var r=[];t.addEventListener("s2",function(){r.push("x")},{signal:AbortSignal.abort()});t.dispatchEvent(new Event("s2"));return r});
+T("signalNull",function(){t.addEventListener("s3",function(){},{signal:null})});
+T("signalWrongType",function(){t.addEventListener("s3",function(){},{signal:{}})});
+T("handleEventObject",function(){var r=[];var obj={handleEvent:function(e){r.push(this===obj,e.type)}};t.addEventListener("h",obj);t.dispatchEvent(new Event("h"));obj.handleEvent=function(){r.push("swapped")};t.dispatchEvent(new Event("h"));t.removeEventListener("h",obj);return r});
+T("listenerThrowsContinues",function(){var r=[];var errs=[];function onerr(e){errs.push(e.message.indexOf("boom")>=0);e.preventDefault()}window.addEventListener("error",onerr);t.addEventListener("th",function(){throw new Error("boom")});t.addEventListener("th",function(){r.push("second")});var res=t.dispatchEvent(new Event("th"));window.removeEventListener("error",onerr);return [r,errs,res]});
+T("nullListener",function(){t.addEventListener("n",null);t.removeEventListener("n",null);return "ok"});
+T("handlerAttrPosition",function(){var r=[];var d=document.createElement("div");d.addEventListener("click",function(){r.push("L1")});d.setAttribute("onclick","window.__r.push('attr1')");d.addEventListener("click",function(){r.push("L2")});window.__r=r;d.click();d.onclick=function(){r.push("prop")};d.click();d.onclick=null;d.click();d.onclick=function(){r.push("prop2")};d.click();return r});
+T("handlerReturnFalse",function(){var d=document.createElement("a");d.onclick=function(){return false};var e=new MouseEvent("click",{cancelable:true});d.dispatchEvent(e);var d2=document.createElement("div");d2.setAttribute("onfoo","return false");return [e.defaultPrevented,typeof d2.onfoo]});
+T("onerrorReturnTrue",function(){var e=new ErrorEvent("error",{cancelable:true,message:"m"});var old=window.onerror;window.onerror=function(){return true};window.dispatchEvent(e);window.onerror=old;return e.defaultPrevented});
+T("beforeunloadReturnValue",function(){var e=new Event("custom",{cancelable:true});var d=document.createElement("div");d.addEventListener("custom",function(ev){ev.returnValue=false});d.dispatchEvent(e);return [e.defaultPrevented,e.returnValue]});
+T("cancelBubbleAndStop",function(){var r=[];var ev=new Event("cb",{bubbles:true});t.addEventListener("cb",function(e){e.cancelBubble=true;r.push(e.cancelBubble);e.cancelBubble=false;r.push(e.cancelBubble)});t.addEventListener("cb",function(){r.push("t2")});o.addEventListener("cb",function(){r.push("o")});t.dispatchEvent(ev);return [r,ev.cancelBubble]});
+T("redispatchInFlight",function(){var ev=new Event("rd");t.addEventListener("rd",function(){try{t.dispatchEvent(ev)}catch(e){window.__rd=e.name}});t.dispatchEvent(ev);return window.__rd});
+T("redispatchAfter",function(){var r=[];var ev=new Event("rd2",{bubbles:true});o.addEventListener("rd2",function(e){r.push(e.eventPhase+":"+D(e.target)+":"+D(e.currentTarget))});t.dispatchEvent(ev);r.push(ev.eventPhase+":"+D(ev.currentTarget));o.dispatchEvent(ev);return r});
+T("uninitializedDispatch",function(){var e=document.createEvent("Event");t.dispatchEvent(e)});
+T("composedPathAfter",function(){var ev=new Event("cp",{bubbles:true});var p;t.addEventListener("cp",function(e){p=e.composedPath().map(D)});t.dispatchEvent(ev);return [p,ev.composedPath().length]});
+</script>
+</body></html>

@@ -1,0 +1,16 @@
+{
+  "title": "structuredClone throws DataCloneError for Proxy objects",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.proxyObject"
+    },
+    {
+      "js": "R.proxyNested"
+    },
+    {
+      "js": "R.proxyTrapsNotRun"
+    }
+  ],
+  "known_failure": "js: no Go API to detect Proxy objects, so structuredClone walks them through their traps instead of throwing DataCloneError (js/TODO.md)"
+}

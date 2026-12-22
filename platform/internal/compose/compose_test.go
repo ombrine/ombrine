@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"browser/internal/fuzzcheck"
 	"browser/platform/internal/keysym"
 	"browser/platform/internal/ptypes"
 )
@@ -209,15 +210,25 @@ func FuzzParse(f *testing.F) {
 	f.Add([]byte("<Multi_key> <a> <e> : \"æ\" ae\n"))
 	f.Add([]byte("include \"%H/x\"\n<dead_acute> <e> : \"\\351\\x41\" eacute\n"))
 	f.Add([]byte("!Ctrl <a> <b> : \"c\"\n<a> : \"\n<a> <b> : U20AC\n%%%"))
+	f.Add([]byte("include \"%L\"\n<dead_grave> <space> : \"`\" grave\n<dead_grave> <dead_grave> : \"`\"\n"))
+	f.Add([]byte("<Multi_key> <a> : \"\\x\"\n<Multi_key> <a> <b> : \"ab\"\n<U1F600> : \"\\777\"\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		read := func(p string) ([]byte, error) { return data, nil }
-		tb, err := Parse(data, &Options{Home: "/h", Locale: "C", ReadFile: read})
-		if err != nil {
-			return
-		}
-		s := NewState(tb)
-		for _, b := range data {
-			s.KeyDown(uint32(b), 0)
-		}
+		fuzzcheck.Run(t, func() {
+			read := func(p string) ([]byte, error) { return data, nil }
+			tb, err := Parse(data, &Options{Home: "/h", Locale: "C", ReadFile: read})
+			if err != nil {
+				return
+			}
+			s := NewState(tb)
+			for _, b := range data {
+				s.KeyDown(uint32(b), 0)
+			}
+			// Real keysyms too (Multi_key, dead keys, letters).
+			for i := 0; i+1 < len(data) && i < 256; i += 2 {
+				s.KeyDown(0xfe00|uint32(data[i]), 0)
+				s.KeyDown(uint32(data[i+1]), 0)
+				s.KeyDown(0xff20, 0)
+			}
+		}, data)
 	})
 }

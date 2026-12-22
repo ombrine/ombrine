@@ -33,6 +33,7 @@ type docState struct {
 	doc       *dom.Document
 	res       *style.Resolver
 	anim      *anim.Timeline // CSS animations/transitions (lazily created)
+	smil      smilState      // SMIL timeline and SVG image clocks (smil.go)
 	textMode  bool           // text-mode user sheet installed (textgrid.go)
 	win       scriptWindow
 	h         *host
@@ -60,19 +61,26 @@ type docState struct {
 	intr            atomic.Value // interrupter of the script window
 
 	// subresources
-	preloads   map[string]*future
-	sheets     map[*dom.Node]*sheetLoad
-	imports    map[*css.ImportRule]*sheetLoad
-	importScan bool
-	fontsSeen  map[string]bool
-	fontScan   bool
-	images     map[string]*imgEntry
-	imgNodes   map[*dom.Node]string
-	imgPending map[*dom.Node]string // pending image requests (imageKey) of <img> elements
-	resCount   int
-	resBytes   int64
-	resGen     uint64
-	loadGen    uint64 // subresource arrivals read at paint time (tile cache)
+	preloads map[string]*future
+	sheets   map[*dom.Node]*sheetLoad
+	imports  map[*css.ImportRule]*sheetLoad
+	// sheetProv maps every style sheet object parsed from a fetched
+	// response (<link> and @import) to its load, whose provenance
+	// (recorded when the response arrived) decides CSSOM cssRules access
+	sheetProv map[*css.Stylesheet]*sheetLoad
+	// svgImageDocs are the SVG documents loaded as images (restricted
+	// resource mode, engine/images.go)
+	svgImageDocs map[*dom.Document]bool
+	importScan   bool
+	fontsSeen    map[string]bool
+	fontScan     bool
+	images       map[string]*imgEntry
+	imgNodes     map[*dom.Node]string
+	imgPending   map[*dom.Node]string // pending image requests (imageKey) of <img> elements
+	resCount     int
+	resBytes     int64
+	resGen       uint64
+	loadGen      uint64 // subresource arrivals read at paint time (tile cache)
 
 	// animated images
 	anims       []*imgEntry
@@ -102,6 +110,7 @@ type docState struct {
 
 	refreshScheduled bool
 	titleVer         uint64
+	histTitle        string // title last recorded in the profile history
 
 	// nested browsing contexts
 	parent         *docState               // containing document (frames only)
@@ -114,6 +123,7 @@ type docState struct {
 	srcdocText     *string                 // srcdoc source (reload)
 	sandbox        sandboxFlags            // active sandboxing flags (frame attribute + inherited)
 	org            origin.Origin           // effective origin, fixed at creation (see newDocIn)
+	lastActivation time.Time               // last activation notification (user activation, engine/activation.go)
 	opaque         bool                    // org.IsOpaque() (kept for tests and logging)
 }
 
@@ -137,6 +147,11 @@ func (p *Page) newChildDoc(u *url.URL, parent *docState, el *dom.Node, sb sandbo
 func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFlags, creator *docState, failed bool) *docState {
 	if parent != nil && parent.sandbox.on {
 		sb = inheritSandbox(parent.sandbox, sb)
+	}
+	if parent == nil && p.cfg.Sandbox.On {
+		// a sandboxed popup: its top-level browsing context keeps the
+		// sandboxing flags it inherited from its creator
+		sb = parseSandboxTokens(p.cfg.Sandbox.Allow)
 	}
 	p.gen++
 	base := context.Background()
@@ -339,6 +354,7 @@ func (ds *docState) destroy() {
 	if ds.removeObs != nil {
 		ds.removeObs()
 	}
+	ds.smilDestroy()
 	ds.p.safely("window close", ds.win.Close)
 	ds.win = nullWindow{doc: ds.doc}
 	ds.tree = nil
@@ -574,10 +590,13 @@ func (ds *docState) checkLoad() {
 // nextWake reports when the document needs the loop to wake up without
 // an external event (none currently; timers come from the window).
 func (ds *docState) nextWake() (time.Duration, bool) {
+	d, ok := ds.smilWake()
 	if ds.in.caretVisible() {
-		return caretBlink - time.Since(ds.in.blinkStart)%caretBlink, true
+		if c := caretBlink - time.Since(ds.in.blinkStart)%caretBlink; !ok || c < d {
+			d, ok = c, true
+		}
 	}
-	return 0, false
+	return d, ok
 }
 
 // ---------------------------------------------------------------------------
@@ -697,10 +716,12 @@ func (ds *docState) nodeInserted(root *dom.Node) {
 		return
 	}
 	count := 0
-	root.Walk(func(n *dom.Node) bool {
+	// shadow-including: a host connected with an existing shadow tree
+	// brings its <link rel=stylesheet>, <style>, scripts and frames along
+	root.WalkShadowIncluding(func(n *dom.Node) bool {
 		count++
 		if count > 200000 || n.Type != dom.ElementNode {
-			return n.Type == dom.DocumentFragmentNode
+			return n.Type == dom.DocumentFragmentNode && count <= 200000
 		}
 		if n.Namespace == dom.NamespaceHTML {
 			switch n.LocalName {
@@ -731,6 +752,8 @@ func (ds *docState) nodeInserted(root *dom.Node) {
 				if !n.ParserInserted() {
 					ds.prepareScript(n, false)
 				}
+			default:
+				ds.smilNoteInserted(n)
 			}
 		}
 		return true
@@ -747,9 +770,11 @@ func (ds *docState) nodeRemoved(root *dom.Node) {
 	if root == nil {
 		return
 	}
-	root.Walk(func(n *dom.Node) bool {
-		if n.Type != dom.ElementNode {
-			return false
+	count := 0
+	root.WalkShadowIncluding(func(n *dom.Node) bool {
+		count++
+		if n.Type != dom.ElementNode || count > 200000 {
+			return n.Type == dom.DocumentFragmentNode && count <= 200000
 		}
 		switch {
 		case n.IsHTMLElement("link"):

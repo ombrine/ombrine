@@ -10,6 +10,5 @@
     {
       "js": "document.getElementById('p').scrollWidth"
     }
-  ],
-  "known_failure": "layout: scrollWidth of an overflow:clip box is its clientWidth (100) instead of the content width (200)"
+  ]
 }

@@ -1,0 +1,66 @@
+package css
+
+import (
+	"strings"
+	"unicode/utf8"
+)
+
+// serializeCustomValue serializes a custom property value: like
+// SerializeValue, but whitespace and single-quoted strings are written as
+// they appeared in the source (Chromium preserves the original text of
+// custom property values, trimmed).
+func serializeCustomValue(v []ComponentValue) string {
+	var b strings.Builder
+	var prev *Token
+	writeCVsRaw(&b, trimWS(v), &prev, 0)
+	return strings.TrimSpace(b.String())
+}
+
+func writeCVsRaw(b *strings.Builder, v []ComponentValue, prev **Token, depth int) {
+	for i := range v {
+		cv := &v[i]
+		if *prev != nil && needsComment(**prev, cv.Token) {
+			b.WriteString("/**/")
+		}
+		switch {
+		case cv.Type == WhitespaceToken && cv.Value != "":
+			b.WriteString(cv.Value)
+		case cv.Type == StringToken && cv.Repr == "'":
+			writeSingleQuoted(b, cv.Value)
+		default:
+			cv.Token.write(b)
+		}
+		t := cv.Token
+		*prev = &t
+		switch cv.Type {
+		case FunctionToken, LeftParenToken, LeftBracketToken, LeftBraceToken:
+			*prev = nil
+			if depth < 256 {
+				writeCVsRaw(b, cv.Children, prev, depth+1)
+			} else {
+				writeCVs(b, cv.Children, prev)
+			}
+			closer := Token{Type: mirror(cv.Type)}
+			closer.write(b)
+			*prev = &closer
+		}
+	}
+}
+
+func writeSingleQuoted(b *strings.Builder, s string) {
+	b.WriteByte('\'')
+	for _, r := range s {
+		switch {
+		case r == 0:
+			b.WriteRune(utf8.RuneError)
+		case r >= 1 && r <= 0x1F || r == 0x7F:
+			writeHexEscape(b, r)
+		case r == '\'' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('\'')
+}

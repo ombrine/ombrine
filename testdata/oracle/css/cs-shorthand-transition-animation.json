@@ -1,0 +1,57 @@
+{
+  "title": "computed transition/animation shorthands and durations",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "transition"
+    },
+    {
+      "css": "#a",
+      "prop": "transition-duration"
+    },
+    {
+      "css": "#a",
+      "prop": "transition-delay"
+    },
+    {
+      "css": "#a",
+      "prop": "transition-property"
+    },
+    {
+      "css": "#a",
+      "prop": "transition-timing-function"
+    },
+    {
+      "css": "#b",
+      "prop": "transition"
+    },
+    {
+      "css": "#c",
+      "prop": "animation"
+    },
+    {
+      "css": "#c",
+      "prop": "animation-iteration-count"
+    },
+    {
+      "css": "#d",
+      "prop": "animation"
+    },
+    {
+      "css": "#d",
+      "prop": "animation-play-state"
+    },
+    {
+      "css": "#e",
+      "prop": "transition-duration"
+    },
+    {
+      "css": "#e",
+      "prop": "animation-duration"
+    },
+    {
+      "css": "#e",
+      "prop": "transition-delay"
+    }
+  ]
+}

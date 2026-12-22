@@ -1,0 +1,12 @@
+{
+  "title": "aspect-ratio flex items: height from the flexed width, width from a stretched height",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    }
+  ]
+}

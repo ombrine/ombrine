@@ -1,0 +1,22 @@
+{
+  "title": "line-height number vs percentage vs length inherited by a child with a bigger font",
+  "probes": [
+    {
+      "layout": "#cn"
+    },
+    {
+      "layout": "#cq"
+    },
+    {
+      "layout": "#cl"
+    },
+    {
+      "css": "#cn",
+      "prop": "line-height"
+    },
+    {
+      "css": "#cq",
+      "prop": "line-height"
+    }
+  ]
+}

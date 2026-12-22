@@ -1,0 +1,65 @@
+{
+  "title": "calc()/min/max/clamp in non-layout computed values",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "letter-spacing"
+    },
+    {
+      "css": "#a",
+      "prop": "word-spacing"
+    },
+    {
+      "css": "#a",
+      "prop": "line-height"
+    },
+    {
+      "css": "#a",
+      "prop": "z-index"
+    },
+    {
+      "css": "#a",
+      "prop": "opacity"
+    },
+    {
+      "css": "#a",
+      "prop": "text-indent"
+    },
+    {
+      "css": "#a",
+      "prop": "border-top-width"
+    },
+    {
+      "css": "#a",
+      "prop": "outline-offset"
+    },
+    {
+      "css": "#a",
+      "prop": "transition-duration"
+    },
+    {
+      "css": "#a",
+      "prop": "transform"
+    },
+    {
+      "css": "#a",
+      "prop": "tab-size"
+    },
+    {
+      "css": "#b",
+      "prop": "font-size"
+    },
+    {
+      "css": "#b",
+      "prop": "line-height"
+    },
+    {
+      "css": "#b",
+      "prop": "order"
+    },
+    {
+      "css": "#b",
+      "prop": "flex-grow"
+    }
+  ]
+}

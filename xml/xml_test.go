@@ -2,6 +2,8 @@ package xml
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	"unicode/utf16"
 
 	"browser/dom"
+	"browser/internal/fuzzcheck"
 )
 
 // dump renders a document as one line per node for comparison.
@@ -464,24 +467,64 @@ func FuzzParse(f *testing.F) {
 	}
 	f.Add(utf16Bytes(`<a b="c">d</a>`, false, true))
 	f.Add([]byte(`<!DOCTYPE a [<!ENTITY a "&b;&b;"><!ENTITY b "<x>&c;</x>"><!ENTITY c "t">]><a x="&c;">&a;</a>`))
+	for _, pat := range []string{"../svg/testdata/*.svg", "../layout/testdata/*.svg"} {
+		files, _ := filepath.Glob(pat)
+		for _, fn := range files {
+			if d, err := os.ReadFile(fn); err == nil && len(d) <= 64<<10 {
+				f.Add(d)
+			}
+		}
+	}
 	f.Fuzz(func(t *testing.T, b []byte) {
-		opts := Options{Limits: Limits{MaxNodes: 10000, MaxEntityExpansions: 1000, MaxEntityBytes: 1 << 16}}
-		doc, err := ParseBytes(b, opts)
-		if doc == nil {
-			t.Fatal("nil document")
-		}
-		if err != nil {
-			var se *SyntaxError
-			if !errors.As(err, &se) {
-				t.Fatalf("non-SyntaxError: %v", err)
+		fuzzcheck.Run(t, func() {
+			opts := Options{Limits: Limits{MaxNodes: 10000, MaxEntityExpansions: 1000, MaxEntityBytes: 1 << 16, MaxDepth: 256, MaxAttrs: 64}}
+			doc, err := ParseBytes(b, opts)
+			if doc == nil {
+				t.Fatal("nil document")
 			}
-			if se.Line < 1 || se.Col < 1 || se.Offset < 0 {
-				t.Fatalf("bad position: %+v", se)
+			checkLimits(t, doc, opts.Limits)
+			if err != nil {
+				var se *SyntaxError
+				if !errors.As(err, &se) {
+					t.Fatalf("non-SyntaxError: %v", err)
+				}
+				if se.Line < 1 || se.Col < 1 || se.Offset < 0 {
+					t.Fatalf("bad position: %+v", se)
+				}
+				return
 			}
-			return
-		}
-		if doc.DocumentElement() == nil {
-			t.Fatal("no root element on success")
-		}
+			if doc.DocumentElement() == nil {
+				t.Fatal("no root element on success")
+			}
+		}, b)
 	})
+}
+
+// checkLimits verifies that a (possibly partial) document respects the node,
+// depth and attribute limits it was parsed with.
+func checkLimits(t *testing.T, doc *dom.Document, l Limits) {
+	type item struct {
+		n     *dom.Node
+		depth int
+	}
+	nodes := 0
+	stack := []item{{&doc.Node, 0}}
+	for len(stack) > 0 {
+		it := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if it.n.Type == dom.ElementNode {
+			if it.depth > l.MaxDepth {
+				t.Fatalf("element depth %d exceeds MaxDepth %d", it.depth, l.MaxDepth)
+			}
+			if len(it.n.Attrs) > l.MaxAttrs {
+				t.Fatalf("%d attributes exceed MaxAttrs %d", len(it.n.Attrs), l.MaxAttrs)
+			}
+		}
+		for c := it.n.FirstChild; c != nil; c = c.NextSibling {
+			if nodes++; nodes > l.MaxNodes+1 {
+				t.Fatalf("more than MaxNodes %d nodes", l.MaxNodes)
+			}
+			stack = append(stack, item{c, it.depth + 1})
+		}
+	}
 }

@@ -1,0 +1,12 @@
+{
+  "title": "auto margins in a column flex container absorb free space on both axes",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    }
+  ]
+}

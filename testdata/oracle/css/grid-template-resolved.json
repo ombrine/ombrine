@@ -1,0 +1,37 @@
+{
+  "title": "grid-template-columns/rows resolved values are used track sizes",
+  "probes": [
+    {
+      "css": "#g1",
+      "prop": "grid-template-columns"
+    },
+    {
+      "css": "#g1",
+      "prop": "grid-template-rows"
+    },
+    {
+      "css": "#g2",
+      "prop": "grid-template-columns"
+    },
+    {
+      "css": "#g3",
+      "prop": "grid-template-columns"
+    },
+    {
+      "css": "#g4",
+      "prop": "grid-template-columns"
+    },
+    {
+      "css": "#g4",
+      "prop": "grid-template-rows"
+    },
+    {
+      "css": "#g5",
+      "prop": "grid-template-columns"
+    },
+    {
+      "css": "#g6",
+      "prop": "grid-template-columns"
+    }
+  ]
+}

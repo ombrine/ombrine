@@ -74,6 +74,62 @@ by type assertion:
   that inherit or sandbox their origin, `SetOrigin(serialized, key)` on
   each child window.
 
+#### SVG animation (`SVGTimelineHost`)
+
+```go
+type SVGTimelineHost interface {
+    SVGTimeline() (tl *svg.Timeline, now float64) // tl nil: no timeline
+}
+```
+
+The engine implements it to expose the document's SMIL timeline
+(svg/README.md). `now` is the current value (seconds) of the same clock
+the engine passes to `tl.Update`, read at call time. It is called on the
+event-loop goroutine, only for nodes of `Host.Document()` (other documents
+use the fallback). Bindings (`svg_anim.go`):
+
+* `SVGAnimationElement` (`SVGAnimateElement`, `SVGSetElement`,
+  `SVGAnimateTransformElement`, `SVGAnimateMotionElement`):
+  `beginElement[At]` / `endElement[At]` → `tl.BeginElementAt` /
+  `tl.EndElementAt` (errors ignored, returns undefined);
+  `getStartTime()` → `tl.StartTime` (InvalidStateError when `!ok`);
+  `getCurrentTime()` → `tl.CurrentTime(now)`; `getSimpleDuration()` →
+  `tl.SimpleDuration` (NotSupportedError when `!ok`); `targetElement`;
+  `onbegin`/`onend`/`onrepeat` (IDL and content attributes) for
+  `beginEvent`/`endEvent`/`repeatEvent`. `SVGMPathElement.href`.
+* `SVGSVGElement`: `pauseAnimations()` → `tl.Pause`,
+  `unpauseAnimations()` → `tl.Unpause`, `animationsPaused()` →
+  `tl.Paused`, `getCurrentTime()` → `tl.CurrentTime`, `setCurrentTime(t)`
+  → `tl.SetCurrentTime` (negative → 0). Every `<svg>` of the document
+  shares the timeline.
+* `SVGAnimatedLength`/`SVGAnimatedString` (and the `transform` stub)
+  `.animVal` → `tl.AnimatedValue(el, attr, baseVal)`, i.e. the snapshot of
+  the latest `Update`.
+* Times are IDL `float`: results are rounded to single precision and
+  non-finite arguments throw TypeError.
+
+After a call that changes the timeline (`beginElement*`, `endElement*`,
+`pauseAnimations`, `unpauseAnimations`, `setCurrentTime`) webapi calls
+`Host.RequestRender()`; the engine must run `tl.Update` on the next frame
+(start times and `animVal` reflect the change after that Update).
+
+Events: after each `Update` the engine dispatches every `tl.TakeEvents()`
+entry with `Window.DispatchEvent(ev.Target, e)`, where `e` is
+`dom.NewEvent(ev.Type, false, false)` (non-bubbling, not cancelable),
+`e.Interface = "TimeEvent"` and `e.Detail = &webapi.EventData{Detail:
+ev.Detail}`. Script sees a TimeEvent (`detail`, `view` = window,
+`initTimeEvent(type, view, detail)`). The `TimeEvent` interface object is
+not exposed on the global (as in Chromium, which has none), so it has no
+constructor.
+
+Without the extension (or with `tl == nil`) webapi keeps a per-document
+fallback: `pauseAnimations`/`unpauseAnimations`/`animationsPaused`/
+`setCurrentTime`/`getCurrentTime` round-trip on a clock of
+`performance.now()/1000`; `beginElement*`/`endElement*` do nothing,
+`getStartTime()` throws InvalidStateError, `getSimpleDuration()` parses
+the `dur` attribute (NotSupportedError otherwise) and `animVal` equals
+`baseVal`.
+
 `Host.Layout()` must return an up-to-date `*layout.Tree` (or `nil`).
 Geometry APIs call it synchronously. That is a forced layout, as in
 browsers. Layout coordinates are document coordinates; webapi subtracts

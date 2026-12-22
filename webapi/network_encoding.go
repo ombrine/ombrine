@@ -194,6 +194,19 @@ func (d *textDecoder) decodeChunk(data []byte, flush bool) (string, error) {
 		} else {
 			d.pending = append([]byte(nil), rest...)
 		}
+	case "windows-1252":
+		// x/text maps the five undefined bytes (0x81, 0x8D, 0x8F, 0x90,
+		// 0x9D) to U+FFFD; the WHATWG index maps them to C1 controls.
+		var sb strings.Builder
+		sb.Grow(len(in))
+		for _, c := range in {
+			if c >= 0x80 && c < 0xa0 {
+				sb.WriteRune(rune(win1252C1[c-0x80]))
+			} else {
+				sb.WriteRune(rune(c))
+			}
+		}
+		out = sb.String()
 	default:
 		if d.dec == nil {
 			d.dec = d.enc.NewDecoder()
@@ -234,6 +247,14 @@ func (d *textDecoder) decodeChunk(data []byte, flush bool) (string, error) {
 	return out, nil
 }
 
+// win1252C1 is the WHATWG windows-1252 index for bytes 0x80..0x9F.
+var win1252C1 = [32]uint16{
+	0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+	0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+	0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+	0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
+}
+
 func isPrefix(b, of []byte) bool {
 	if len(b) > len(of) {
 		return false
@@ -258,43 +279,48 @@ func (w *Window) installEncoding() {
 		if c.Has(0) {
 			s = c.Str(0)
 		}
-		v, err := w.NewUint8Array([]byte(s))
-		c.Check(err)
-		return v
+		return w.rt.NewUint8Array([]byte(s)).Value()
 	})
 	te.Method("encodeInto", 2, func(c *Call) js.Value {
 		HostAs[*textEncoder](c)
 		c.Need(2)
 		src := c.Str(0)
 		dest := c.Arg(1)
-		lv, err := w.netHelper("u8len", dest)
-		c.Check(err)
-		n := int(lv.Float())
-		if n < 0 {
+		// the live bytes of the destination (no script runs while writing)
+		var out []byte
+		if o := dest.Object(); o != nil {
+			b, kind, ok := o.TypedArrayBytes()
+			switch {
+			case ok && kind == js.TypedUint8:
+				out = b
+			case ok:
+				o = nil
+			default:
+				// detached: a Uint8Array of length 0
+				if lv, err := w.netHelper("u8len", dest); err != nil || lv.Float() < 0 {
+					o = nil
+				}
+			}
+			if o == nil {
+				dest = js.Undefined
+			}
+		}
+		if !dest.IsObject() {
 			c.TypeError("Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.")
 		}
 		read, written := 0, 0
-		var out []byte
 		for _, r := range src {
 			l := utf8.RuneLen(r)
-			if written+l > n {
+			if written+l > len(out) {
 				break
 			}
-			out = utf8.AppendRune(out, r)
+			utf8.EncodeRune(out[written:], r)
 			written += l
 			if r >= 0x10000 {
 				read += 2
 			} else {
 				read++
 			}
-		}
-		if len(out) > 0 {
-			vals := make([]js.Value, len(out))
-			for i, b := range out {
-				vals[i] = Int(int(b))
-			}
-			_, err := w.netHelper("writeBytes", dest, w.NewArray(vals...))
-			c.Check(err)
 		}
 		return w.PlainObject("read", read, "written", written).Value()
 	})

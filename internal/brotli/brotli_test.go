@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"browser/internal/fuzzcheck"
 )
 
 func loadVectors(t testing.TB) map[string][]byte {
@@ -112,13 +114,58 @@ func TestGarbage(t *testing.T) {
 
 func FuzzDecode(f *testing.F) {
 	for _, comp := range loadVectors(f) {
-		if len(comp) < 4096 {
+		if len(comp) <= 64<<10 {
 			f.Add(comp)
 		}
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		if _, err := Decode(data, 1<<20); err != nil && strings.Contains(err.Error(), "internal:") {
-			t.Fatalf("recovered panic: %v", err)
+		fuzzcheck.Run(t, func() {
+			out, err := Decode(data, 1<<20)
+			if err != nil && strings.Contains(err.Error(), "internal:") {
+				t.Fatalf("recovered panic: %v", err)
+			}
+			if len(out) > 1<<20 {
+				t.Fatalf("cap exceeded: %d", len(out))
+			}
+		}, data)
+	})
+}
+
+// FuzzDecodeLimit checks that maxSize is honoured exactly: a stream that
+// decodes under a cap decodes to the same bytes with the cap set to its
+// output size, and fails one byte below it.
+func FuzzDecodeLimit(f *testing.F) {
+	for _, comp := range loadVectors(f) {
+		if len(comp) <= 16<<10 {
+			f.Add(comp, uint32(1<<20))
 		}
+	}
+	for _, comp := range loadVectors(f) {
+		if len(comp) <= 512 {
+			f.Add(comp, uint32(len(comp)))
+		}
+	}
+	f.Fuzz(func(t *testing.T, data []byte, maxSize uint32) {
+		fuzzcheck.Run(t, func() {
+			max := int(maxSize % (1<<20 + 1))
+			out, err := Decode(data, max)
+			if err != nil {
+				if strings.Contains(err.Error(), "internal:") {
+					t.Fatalf("recovered panic: %v", err)
+				}
+				return
+			}
+			if len(out) > max {
+				t.Fatalf("cap %d exceeded: %d", max, len(out))
+			}
+			if out2, err := Decode(data, len(out)); err != nil || !bytes.Equal(out, out2) {
+				t.Fatalf("cap = output size (%d): %v", len(out), err)
+			}
+			if len(out) > 0 {
+				if _, err := Decode(data, len(out)-1); err == nil {
+					t.Fatalf("accepted %d bytes with cap %d", len(out), len(out)-1)
+				}
+			}
+		}, data, maxSize)
 	})
 }

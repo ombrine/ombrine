@@ -7,6 +7,7 @@ import (
 	"browser/dom"
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/layout/fc"
 )
 
 // queryGen returns a fresh generation for spatial matrix caching.
@@ -253,9 +254,48 @@ func (t *Tree) hitBox(x, y float64) (*Box, geom.Point, *dom.Node) {
 				return b, local, n
 			}
 		}
+		if ib := blockInInlineAt(b, local); ib != nil {
+			return ib, geom.Pt(lp.X-ib.ax, lp.Y-ib.ay), nil
+		}
 		return b, local, nil
 	}
 	return nil, geom.Point{}, nil
+}
+
+// blockInInlineAt returns the inline box whose block-in-inline row (the
+// full content width of IFC root b beside a block-level child of the
+// inline, margins included) contains point p (b's border-box
+// coordinates). Browsers hit the inline (its anonymous continuation) there.
+func blockInInlineAt(b *Box, p geom.Point) *Box {
+	if b.ifc == nil || len(b.lines) == 0 && len(b.ifc.items) == 0 {
+		return nil
+	}
+	x0 := b.contentX()
+	if p.X < x0 || p.X >= x0+b.contentW() {
+		return nil
+	}
+	for i := range b.ifc.items {
+		it := &b.ifc.items[i]
+		if it.kind != itBlock || it.box == nil {
+			continue
+		}
+		c := it.box
+		if c.Parent == nil || c.Parent.kind != kindInline {
+			continue
+		}
+		_, oy := inlineOrigin(c, b)
+		oy -= c.relY
+		if p.Y < oy-c.margin.Top || p.Y >= oy+c.H+c.margin.Bottom {
+			continue
+		}
+		for x := c.Parent; x != nil && x != b && x.kind == kindInline; x = x.Parent {
+			if hittable(x) {
+				return x
+			}
+		}
+		return nil
+	}
+	return nil
 }
 
 func rectContains(r geom.Rect, p geom.Point) bool {
@@ -359,6 +399,53 @@ func (t *Tree) LinkAt(x, y float64) *dom.Node {
 		}
 	}
 	return nil
+}
+
+// GridTracks returns the used sizes (px, in track order, implicit and
+// collapsed tracks included) of the columns and rows of grid container n.
+// ok is false when n is not a laid-out grid container.
+func (t *Tree) GridTracks(n *dom.Node) (cols, rows []float64, ok bool) {
+	if t == nil || n == nil {
+		return nil, nil, false
+	}
+	b := t.boxOf[n]
+	if b == nil || b.kind != kindGrid || b.gridCols == nil && b.gridRows == nil {
+		return nil, nil, false
+	}
+	return append([]float64(nil), b.gridCols...), append([]float64(nil), b.gridRows...), true
+}
+
+// BoxEdges returns the used margins, borders and paddings of n's principal
+// box (top, right, bottom, left, px). Scrollbar gutters are not included
+// in the padding. For tables, margins are the table wrapper's and borders /
+// paddings the table grid box's. ok is false when n has no box.
+func (t *Tree) BoxEdges(n *dom.Node) (margin, border, padding [4]float64, ok bool) {
+	if t == nil || n == nil {
+		return
+	}
+	b := t.boxOf[n]
+	if b == nil || b.kind == kindText {
+		return
+	}
+	arr := func(e fc.Edges) [4]float64 { return [4]float64{e.Top, e.Right, e.Bottom, e.Left} }
+	m, bo, p := b.margin, b.border, b.padding
+	switch b.kind {
+	case kindInline:
+		cbW := 0.0
+		if b.ifcRoot != nil {
+			cbW = b.ifcRoot.contentW()
+		}
+		m, _ = fc.Margins(b.Style, cbW)
+		bo, p = fc.Border(b.Style), fc.Padding(b.Style, cbW)
+	case kindTableWrapper:
+		if g := tableGrid(b); g != nil {
+			bo, p = g.border, g.padding
+		}
+	default:
+		p.Right = math.Max(0, p.Right-b.sbW)
+		p.Bottom = math.Max(0, p.Bottom-b.sbH)
+	}
+	return arr(m), arr(bo), arr(p), true
 }
 
 // ensure math is used

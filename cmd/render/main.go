@@ -135,6 +135,7 @@ func wireSVG() {
 	layout.SVGIntrinsicSize = svg.IntrinsicSize
 	layout.SVGHitTest = svg.HitTest
 	layout.RenderSVGDocument = svg.RenderDocument
+	layout.InstallSVGHooks() // <foreignObject>
 }
 
 // loadLinkedSheets parses <link rel=stylesheet> files.

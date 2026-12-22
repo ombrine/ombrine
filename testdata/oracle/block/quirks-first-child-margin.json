@@ -1,0 +1,12 @@
+{
+  "title": "quirks mode: UA default margins of the first child of body",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#p"
+    },
+    {
+      "layout": "#h"
+    }
+  ]
+}

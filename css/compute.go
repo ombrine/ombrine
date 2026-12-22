@@ -15,6 +15,7 @@ type computeCtx struct {
 	dark    bool
 	baseURL string
 	isRoot  bool
+	el      Element // the element being styled (originating element for pseudos); may be nil
 }
 
 func (cx *computeCtx) length(l Length) Length {
@@ -84,7 +85,11 @@ func finalizeColors(cs *ComputedStyle) {
 	fixShadows := func(s []Shadow) []Shadow {
 		need := false
 		for i := range s {
-			if s[i].Color.Current && (s[i].Color.R != c.R || s[i].Color.G != c.G || s[i].Color.B != c.B || s[i].Color.A != c.A) {
+			if x := s[i].Color; x.Current {
+				x.Current = false
+				if x == c {
+					continue
+				}
 				need = true
 			}
 		}

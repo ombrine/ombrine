@@ -1,0 +1,69 @@
+{
+  "title": "computed flex/grid/place/overflow shorthands",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "flex"
+    },
+    {
+      "css": "#a",
+      "prop": "flex-flow"
+    },
+    {
+      "css": "#a",
+      "prop": "place-items"
+    },
+    {
+      "css": "#a",
+      "prop": "place-content"
+    },
+    {
+      "css": "#a",
+      "prop": "gap"
+    },
+    {
+      "css": "#b",
+      "prop": "flex"
+    },
+    {
+      "css": "#c",
+      "prop": "flex"
+    },
+    {
+      "css": "#d",
+      "prop": "flex"
+    },
+    {
+      "css": "#e",
+      "prop": "grid-area"
+    },
+    {
+      "css": "#e",
+      "prop": "grid-row"
+    },
+    {
+      "css": "#e",
+      "prop": "grid-column"
+    },
+    {
+      "css": "#e",
+      "prop": "place-self"
+    },
+    {
+      "css": "#e",
+      "prop": "overflow"
+    },
+    {
+      "css": "#f",
+      "prop": "grid-area"
+    },
+    {
+      "css": "#f",
+      "prop": "grid-row"
+    },
+    {
+      "css": "#f",
+      "prop": "overflow"
+    }
+  ]
+}

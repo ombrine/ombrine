@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>URL setters on special and non-special schemes</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function S(r){return [D(r.startContainer),r.startOffset,D(r.endContainer),r.endOffset,r.collapsed]}
+function H(n){var d=document.createElement("div");d.appendChild(n.cloneNode(true));return d.innerHTML}</script>
+</head>
+<body>
+<script>
+function set(u,k,v){var x=new URL(u);x[k]=v;return x.href}
+T("protocolSpecialToNon",function(){return [set("http://a.test/p","protocol","foo"),set("http://a.test/p","protocol","https:"),set("http://a.test/p","protocol","HTTPS"),set("http://a.test/p","protocol","ws://x"),set("http://a.test/p","protocol","1x")]});
+T("protocolFile",function(){return [set("http://a.test/p","protocol","file"),set("file:///p","protocol","http"),set("http://u@a.test/p","protocol","file"),set("http://a.test:81/p","protocol","file")]});
+T("protocolDefaultPortDropped",function(){return [set("http://a.test:443/","protocol","https"),set("https://a.test:80/","protocol","http"),set("ws://a.test:443/","protocol","wss")]});
+T("username",function(){return [set("http://a.test/","username","us er:@"),set("file:///p","username","x"),set("mailto:x@y","username","z"),set("http://a.test/","username","")]});
+T("password",function(){return [set("http://a.test/","password","p@ss/w"),set("http://u:p@a.test/","password",""),set("http://a.test/","password","")]});
+T("host",function(){return [set("http://a.test:8/p","host","b.test"),set("http://a.test:8/p","host","b.test:9"),set("http://a.test/p","host","b.test:80"),set("http://a.test/p","host",""),set("foo://a.test/p","host",""),set("foo://a.test/p","host","B.TEST"),set("http://a.test/p","host","b.test/zz"),set("http://a.test/p","host","b.test:abc"),set("http://a.test/p","host","b.test:99999")]});
+T("hostname",function(){return [set("http://a.test:8/p","hostname","b.test:9"),set("http://a.test/p","hostname","[::1]"),set("http://a.test/p","hostname","0x7f.1"),set("mailto:x","hostname","y"),set("foo:/p","hostname","h")]});
+T("port",function(){return [set("http://a.test/","port","8080"),set("http://a.test:8/","port",""),set("http://a.test/","port","80"),set("http://a.test/","port","12abc"),set("http://a.test/","port","abc"),set("http://a.test/","port","65536"),set("http://a.test/","port","-1"),set("file:///p","port","8"),set("foo://h/","port","1")]});
+T("pathname",function(){return [set("http://a.test/","pathname","a b/c?d#e"),set("http://a.test/","pathname","x"),set("foo://h/a","pathname","x"),set("foo:opaque","pathname","x"),set("http://a.test/","pathname","/a/../b/./c"),set("http://a.test/","pathname","\\x\\y"),set("foo://h/","pathname","\\x"),set("http://a.test/","pathname","%2e%2E/z")]});
+T("search",function(){return [set("http://a.test/p#h","search","a=b c"),set("http://a.test/p?q#h","search",""),set("http://a.test/p","search","??x"),set("http://a.test/p","search","#x"),set("http://a.test/p","search","'\"<>`")]});
+T("hash",function(){return [set("http://a.test/p","hash","a b"),set("http://a.test/p#x","hash",""),set("http://a.test/p","hash","#"),set("http://a.test/p","hash","##"),set("http://a.test/p","hash","`<>\"")]});
+T("hrefSetterInvalid",function(){var u=new URL("http://a.test/");u.href="not a url"});
+T("hrefSetterValid",function(){var u=new URL("http://a.test/?x=1");var sp=u.searchParams;u.href="http://b.test/?y=2";return [u.host,sp.get("y"),sp.get("x")]});
+T("originReadonly",function(){var u=new URL("http://a.test/");u.origin="http://evil";return u.href});
+T("blobAndOpaqueOrigins",function(){return [new URL("blob:http://a.test:81/uuid").origin,new URL("foo://h/").origin,new URL("data:text/plain,x").origin,new URL("https://a.test:443/").origin]});
+</script>
+</body></html>

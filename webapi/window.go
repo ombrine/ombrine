@@ -421,6 +421,13 @@ func (w *Window) PerformMicrotaskCheckpoint() {
 }
 
 func (w *Window) fireUnhandledRejection(r rejection) {
+	if w.mutedRejection(r.reason) {
+		// HTML HostPromiseRejectionTracker: rejections of a muted classic
+		// script (cross-origin, no CORS) are not tracked, so no
+		// unhandledrejection event exposes the reason; console only
+		w.consoleOut("error", "Uncaught (in promise) "+w.inspectError(r.reason))
+		return
+	}
 	ev := dom.NewEvent("unhandledrejection", false, true)
 	ev.Interface = "PromiseRejectionEvent"
 	ev.IsTrusted = true
@@ -433,6 +440,41 @@ func (w *Window) fireUnhandledRejection(r rejection) {
 
 // ---------------------------------------------------------------------------
 // Error reporting
+
+// mutedRejection approximates HTML's "running script is a muted classic
+// script" check of HostPromiseRejectionTracker: the js runtime reports
+// unhandled rejections after the fact, without the script that rejected,
+// so a rejection is muted when its reason is an error object created in a
+// muted script (the innermost frame of its stack). Reasons without a
+// stack are not attributed (see webapi/TODO.md).
+func (w *Window) mutedRejection(reason js.Value) bool {
+	if w.fr == nil || len(w.fr.muted) == 0 {
+		return false
+	}
+	o := reason.Object()
+	if o == nil {
+		return false
+	}
+	st, err := o.Get(w.rt, "stack")
+	if err != nil || !st.IsString() {
+		return false
+	}
+	lines := strings.Split(st.StringValue(), "\n")
+	for i, l := range lines {
+		if i > 64 {
+			break
+		}
+		l = strings.TrimSpace(l)
+		if !strings.HasPrefix(l, "at ") {
+			continue
+		}
+		if m := stackLocRe.FindStringSubmatch(l); m != nil {
+			return w.mutedScript(m[1])
+		}
+		return false
+	}
+	return false
+}
 
 var stackLocRe = regexp.MustCompile(`\(?([^\s()]+):(\d+):(\d+)\)?\s*$`)
 

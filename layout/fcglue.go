@@ -117,7 +117,23 @@ func (it *item) AspectRatio() float64 {
 	return b.Style.AspectRatio.Ratio
 }
 
-func (it *item) IsReplaced() bool { return it.b.kind == kindReplaced }
+// IsReplaced reports replaced elements. Form controls other than
+// checkboxes and radio buttons are not replaced for alignment purposes:
+// browsers lay them out as (atomic) non-replaced boxes, so they stretch in
+// grid areas like blocks do.
+func (it *item) IsReplaced() bool {
+	b := it.b
+	if b.kind != kindReplaced {
+		return false
+	}
+	if b.repl != nil {
+		switch b.repl.kind {
+		case replTextInput, replButton, replSelect, replFile, replTextarea, replRange, replColor, replMeter, replProgress:
+			return false
+		}
+	}
+	return true
+}
 
 func boxFirstBaseline(b *Box) (float64, bool) {
 	switch b.kind {
@@ -188,6 +204,7 @@ func (l *lctx) layoutGrid(b *Box, cbH, forcedH float64) {
 	}
 	res := grid.Layout(c, l.fcItems(b))
 	b.gridAbs = res.AbsArea
+	b.gridCols, b.gridRows = res.Columns, res.Rows
 	l.finishFC(b, res, cbH, forcedH)
 }
 
@@ -400,6 +417,12 @@ func (l *lctx) layoutTableWrapper(w *Box, cbH float64) {
 	}
 	cbW := w.lastCBW
 	t, tb := l.buildTable(g)
+	for _, c := range w.Kids {
+		if c.kind != kindTable && !c.abspos {
+			cmn, _ := l.contribution(c, cbW)
+			t.MinWidth = math.Max(t.MinWidth, cmn)
+		}
+	}
 	l.resolveEdges(g, math.Max(cbW, 0))
 	res := table.Layout(t, cbW, cbH, w.W)
 	g.W, g.H = res.Width, res.Height
