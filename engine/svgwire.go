@@ -17,6 +17,7 @@ func init() {
 	layout.SVGHitTest = svg.HitTest
 	// SVG documents used as images never load external resources
 	// (restrictSVGImage, engine/images.go)
+	svg.ImageProvider = restrictSVGImage
 	layout.RenderSVGDocument = func(doc *dom.Document, w, h int, res resource.Provider) *image.RGBA {
 		return svg.RenderDocument(doc, w, h, restrictSVGImage(res))
 	}

@@ -244,6 +244,12 @@ func (e *foreignEntry) valid(r *style.Resolver, res resource.Provider) bool {
 		}
 	}
 	for _, p := range e.pending {
+		if img, doc, ok := elementImage(res, p.n); ok {
+			if img != nil || doc != nil {
+				return false
+			}
+			continue
+		}
 		if img, ok := res.Image(p.n, p.url); ok && img != nil {
 			return false
 		}

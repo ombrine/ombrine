@@ -218,7 +218,13 @@ func (u *urlRec) shortenPath() {
 
 // parseURL is the API URL parser (no fragment-less variants needed).
 func parseURL(input string, base *urlRec) (*urlRec, bool) {
-	return basicParse(input, base, nil, stNone)
+	u, ok := basicParse(input, base, nil, stNone)
+	if !ok {
+		// never hand out the half-filled record of a failed parse (callers
+		// that ignore ok would use it as a base)
+		return nil, false
+	}
+	return u, true
 }
 
 // parseURLWithBase parses input against an optional base string.

@@ -474,12 +474,107 @@ func (t *Window) frameValueFor(viewer *Window, el *dom.Node) js.Value {
 	return js.Null
 }
 
+// crossOriginLocationHost marks the cross-origin Location placeholder
+// (immutable prototype, installProtoGuards).
+type crossOriginLocationHost struct{}
+
+// immutableProtoObject reports whether o has an immutable prototype as a
+// WindowProxy or a cross-origin Location (HTML: their [[SetPrototypeOf]]
+// is SetImmutablePrototype; cross-origin ones never change).
+func immutableProtoObject(o *js.Object) bool {
+	if o == nil {
+		return false
+	}
+	switch o.Host().(type) {
+	case *windowProxyHost, *crossOriginLocationHost:
+		return true
+	}
+	return false
+}
+
+// installProtoGuards makes Object.setPrototypeOf (TypeError),
+// Reflect.setPrototypeOf (false) and the Object.prototype.__proto__ setter
+// (TypeError) refuse to change the prototype of a WindowProxy or a
+// cross-origin Location object. The js runtime has no per-object
+// immutable-prototype flag for host objects, so the three entry points
+// are wrapped (natively) before any page script runs.
+func (w *Window) installProtoGuards() {
+	rt := w.rt
+	g := rt.Global()
+	objV, err := g.Get(rt, "Object")
+	if err != nil || objV.Object() == nil {
+		return
+	}
+	obj := objV.Object()
+	getProto := func(o *js.Object) js.Value {
+		gp, err := obj.Get(rt, "getPrototypeOf")
+		if err != nil || !gp.IsCallable() {
+			return js.Undefined
+		}
+		v, err := rt.Call(gp, js.Undefined, o.Value())
+		if err != nil {
+			return js.Undefined
+		}
+		return v
+	}
+	refused := func(o *js.Object, proto js.Value) bool {
+		if !immutableProtoObject(o) {
+			return false
+		}
+		cur := getProto(o)
+		return !(cur.Object() != nil && cur.Object() == proto.Object() || cur.IsNull() && proto.IsNull())
+	}
+	const msg = "Immutable prototype object cannot have its prototype set"
+	if orig, err := obj.Get(rt, "setPrototypeOf"); err == nil && orig.IsCallable() {
+		obj.DefineDataProperty("setPrototypeOf", w.Func("setPrototypeOf", 2, func(c *Call) js.Value {
+			if c.Has(0) && refused(c.Arg(0).Object(), c.Arg(1)) {
+				panic(throwSignal{&jsErr{js.TypeError, msg}})
+			}
+			v, err := rt.Call(orig, js.Undefined, c.Args...)
+			c.Check(err)
+			return v
+		}).Value(), true, false, true)
+	}
+	if refV, err := g.Get(rt, "Reflect"); err == nil && refV.Object() != nil {
+		ref := refV.Object()
+		if orig, err := ref.Get(rt, "setPrototypeOf"); err == nil && orig.IsCallable() {
+			ref.DefineDataProperty("setPrototypeOf", w.Func("setPrototypeOf", 2, func(c *Call) js.Value {
+				if c.Has(0) && refused(c.Arg(0).Object(), c.Arg(1)) {
+					return js.Bool(false)
+				}
+				v, err := rt.Call(orig, js.Undefined, c.Args...)
+				c.Check(err)
+				return v
+			}).Value(), true, false, true)
+		}
+	}
+	// Object.prototype.__proto__ accessor
+	dv, err := rt.RunScript("webapi:proto-guard", "Object.getOwnPropertyDescriptor(Object.prototype, '__proto__')")
+	if err != nil || dv.Object() == nil {
+		return
+	}
+	getV, _ := dv.Object().Get(rt, "get")
+	setV, _ := dv.Object().Get(rt, "set")
+	protoV, err := obj.Get(rt, "prototype")
+	if err != nil || protoV.Object() == nil || getV.Object() == nil || !setV.IsCallable() {
+		return
+	}
+	protoV.Object().DefineAccessor("__proto__", getV.Object(), w.Func("set __proto__", 1, func(c *Call) js.Value {
+		if refused(c.This.Object(), c.Arg(0)) {
+			panic(throwSignal{&jsErr{js.TypeError, msg}})
+		}
+		v, err := rt.Call(setV, c.This, c.Args...)
+		c.Check(err)
+		return v
+	}), false, true)
+}
+
 // crossOriginLocation is the Location object exposed cross-origin: only
 // assignment (href setter, replace, assign) is allowed.
 func (hk *windowProxyHooks) crossOriginLocation() js.Value {
 	h := hk.h
 	w, t := h.w, h.target
-	o := w.rt.NewObject()
+	o := w.rt.NewHostObject(nil, &crossOriginLocationHost{})
 	nav := func(c *Call) js.Value {
 		if t != nil {
 			t.navigateFrom(w, c.Str(0))

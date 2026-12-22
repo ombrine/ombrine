@@ -501,6 +501,18 @@ func LookupBlobURL(u string) ([]byte, string, bool) {
 	return e.blob.data, e.blob.typ, true
 }
 
+// BlobURLOriginKey returns the origin key (origin.Origin.Key) of the
+// creator of a registered blob: URL, so that the engine can restrict blob
+// URL frame navigations to same-origin initiators (it knows the
+// initiator's effective origin, which the loader does not).
+func BlobURLOriginKey(u string) (string, bool) {
+	e := lookupBlobURL(u)
+	if e == nil {
+		return "", false
+	}
+	return e.key, true
+}
+
 var errBlobNotFound = errors.New("webapi: blob URL not found")
 
 func blobSchemeHandler(ctx context.Context, req *netload.Request) (*netload.Response, error) {
@@ -511,7 +523,25 @@ func blobSchemeHandler(ctx context.Context, req *netload.Request) (*netload.Resp
 	if e == nil {
 		return nil, errBlobNotFound
 	}
-	if req.Initiator != nil && req.Dest != netload.DestDocument && req.Dest != netload.DestIframe {
+	switch {
+	case req.Initiator == nil:
+		// browser-initiated (address bar, history): allowed
+	case req.Dest == netload.DestDocument:
+		// top-level navigation: allowed from any initiator (as Chrome;
+		// the URL is unguessable and the document gets the creator's
+		// origin)
+	case req.Dest == netload.DestIframe:
+		// frame navigation: same-origin initiators only (HTML "obtain a
+		// blob object" for non-top-level navigations). The engine checks
+		// the initiator's effective origin before the request
+		// (engine/frames.go); here only the URL origin is known, so a
+		// tuple-origin blob is refused for an initiator URL of another
+		// origin (about:blank/srcdoc initiators inherit an origin the URL
+		// does not show: the engine's check decides for them)
+		if io := netload.Origin(req.Initiator); !strings.HasPrefix(e.key, "opaque:") && io != "null" && io != e.origin {
+			return nil, errBlobNotFound
+		}
+	default:
 		// subresource loads through the loader only carry the initiator's
 		// URL: blob URLs of opaque origins are never served this way
 		// (fetch()/XHR serve them directly with an origin comparison)

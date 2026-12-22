@@ -4,6 +4,5 @@
     {
       "js": "['a','b','c'].map(function(i){var e=document.getElementById(i);return [e.scrollWidth,e.scrollHeight]})"
     }
-  ],
-  "known_failure": "layout (scrollable overflow): scrollHeight of a box whose line holds an empty 200x50 inline-block ignores the strut descent below the baseline: 60, expected 65 (5 padding + 55 line box + 5 padding); the nowrap/pre text cases match"
+  ]
 }

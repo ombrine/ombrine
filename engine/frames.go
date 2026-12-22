@@ -12,6 +12,7 @@ import (
 	"browser/internal/geom"
 	"browser/netload"
 	"browser/platform"
+	"browser/webapi"
 )
 
 // Nested browsing contexts (<iframe>, <frame>).
@@ -316,7 +317,16 @@ func (ds *docState) navigateFrame(el *dom.Node, req navRequest) {
 			child.runScript(nil, src, "javascript:", false)
 		}
 		return
-	case "http", "https", "file", "data", "about", "blob":
+	case "blob":
+		// a frame may load a blob: URL only for an initiator that is same
+		// origin with the blob's creator (effective origins; top-level
+		// navigations are not restricted, as in Chrome)
+		// (an unknown or revoked blob URL fails in the loader)
+		if key, ok := webapi.BlobURLOriginKey(u.String()); ok && (req.source == nil || key != req.source.org.Key()) {
+			ds.p.console("error", "Not allowed to load a blob: URL of another origin in a frame: "+redactURL(u))
+			return
+		}
+	case "http", "https", "file", "data", "about":
 	default:
 		return
 	}

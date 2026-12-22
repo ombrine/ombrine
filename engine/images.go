@@ -51,6 +51,10 @@ type imgEntry struct {
 	nodes  []*dom.Node // <img> elements waiting for load/error
 	anim   *animState  // animated GIF/APNG/WebP (img is its display buffer)
 	bgUse  bool        // also used by CSS/SVG (not only <img> elements)
+
+	// rasterGen is ds.resGen when raster was made: a data: subresource of
+	// the SVG that finished loading since then re-renders it
+	rasterGen uint64
 }
 
 // decoded is the result of decoding an image on a worker goroutine.
@@ -651,7 +655,7 @@ func (ds *docState) imageFor(n *dom.Node) image.Image {
 		return e.img
 	}
 	if e.svg != nil {
-		if e.raster == nil || ds.svgImageClock(e.svg).animated {
+		if e.raster == nil || e.rasterGen != ds.resGen || ds.svgImageClock(e.svg).animated {
 			w, h := 300, 150
 			if root := e.svg.DocumentElement(); root != nil {
 				if iw, ih, _, ok := svg.IntrinsicSize(root, nil); ok && iw > 0 && ih > 0 {
@@ -661,6 +665,7 @@ func (ds *docState) imageFor(n *dom.Node) image.Image {
 			if img := ds.animatedSVGRaster(e.svg, w, h); img != nil {
 				return img // animated SVG: current frame (smil.go)
 			}
+			e.rasterGen = ds.resGen
 			ds.p.safely("svg raster", func() { e.raster = svg.RenderDocument(e.svg, w, h, restrictSVGImage(provider{ds})) })
 		}
 		if e.raster != nil {

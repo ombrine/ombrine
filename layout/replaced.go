@@ -210,8 +210,46 @@ func firstSrcset(s string) string {
 	return ""
 }
 
+// ElementImageProvider is optionally implemented by a resource.Provider
+// that loads <img> elements itself (the engine: srcset/<picture>
+// selection, crossorigin request modes, the HTML current/pending request
+// pair). Layout then shows the element's current image instead of
+// guessing a URL from its attributes, and never asks for that guess (which
+// could start a fetch of the wrong srcset candidate or a duplicate no-cors
+// request).
+type ElementImageProvider interface {
+	// ElementImage returns the image of n's current request: a raster
+	// image or an SVG document, or neither while it is loading or broken.
+	// handled is false if the provider does not manage n (layout then
+	// asks Image/SVGImage for the element's URL).
+	ElementImage(n *dom.Node) (img image.Image, svgDoc *dom.Document, handled bool)
+}
+
+// elementImage asks res for the current image of an <img> element.
+func elementImage(res resource.Provider, n *dom.Node) (image.Image, *dom.Document, bool) {
+	if n == nil || !n.IsHTMLElement("img") {
+		return nil, nil, false
+	}
+	ep, ok := res.(ElementImageProvider)
+	if !ok {
+		return nil, nil, false
+	}
+	return ep.ElementImage(n)
+}
+
 func (bd *builder) loadImage(b *Box, n *dom.Node, url string) {
 	r := b.repl
+	if img, doc, ok := elementImage(bd.t.res, n); ok {
+		switch {
+		case img != nil:
+			r.img = img
+		case doc != nil:
+			r.svgDoc = doc
+		default:
+			r.broken = true
+		}
+		return
+	}
 	if url == "" {
 		r.broken = true
 		return

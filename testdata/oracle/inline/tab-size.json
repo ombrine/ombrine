@@ -19,6 +19,5 @@
     {
       "layout": "#s6"
     }
-  ],
-  "known_failure": "layout (text): a tab advances by a fixed tab-size instead of to the next tab stop (next multiple of tab-size from the line start, skipping a stop less than 0.5ch away): #s2 x=229 expected 193, #s4 (tab-size:4) 169 expected 145, #s6 (tab-size:30px) 84 expected 90"
+  ]
 }

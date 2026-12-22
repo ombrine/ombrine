@@ -93,7 +93,12 @@ type docState struct {
 	tree       *layout.Tree
 	treeVer    uint64
 	treeRes    uint64
+	treeSheets uint64 // sheetGen of tree
 	treeVP     layout.Viewport
+	// sheetGen counts changes of the style sheet set (sheetsChanged); it is
+	// part of the layout cache key (SetLinkedSheet does not bump
+	// doc.Version or resGen)
+	sheetGen   uint64
 	layoutBusy bool
 	frameVer   uint64
 	frameRes   uint64

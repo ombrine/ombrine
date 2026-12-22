@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"browser/internal/fuzzcheck"
 )
@@ -66,7 +67,9 @@ func FuzzCompositor(f *testing.F) {
 	// Registry churn and display errors.
 	f.Add(cat(fuzzMsg(1, 0, 99, 8, 0x735f6c77, 0x00746165, 3), fuzzMsg(1, 1, 4), fuzzMsg(1, 1, 99), fuzzMsg(0, 1, ref(15)), fuzzMsg(6, 0, 7), fuzzMsg(6, 1, 4, 0x00783e78)))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		fuzzcheck.Run(t, func() {
+		// Window.Close waits up to 2s for a roundtrip a wedged (fuzzed)
+		// compositor never answers: that bounded wait is by design.
+		fuzzcheck.RunLimits(t, fuzzcheck.Limits{Slow: 7 * time.Second}, func() {
 			s := newFakeServer(lenientTB{t}, nil)
 			defer s.close()
 			win, err := OpenDisplay(s.path, "fuzz", 20, 20)

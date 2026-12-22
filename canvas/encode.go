@@ -7,7 +7,22 @@ import (
 	"image/png"
 	"math"
 	"strings"
+	"sync"
 )
+
+// pngBufferPool reuses the PNG encoder's zlib state across ToPNG calls: a
+// script calling toDataURL in a loop otherwise allocates ~100 KB of
+// compressor tables per call (lab fuzz finding).
+type pngBufferPool struct{ p sync.Pool }
+
+func (pp *pngBufferPool) Get() *png.EncoderBuffer {
+	b, _ := pp.p.Get().(*png.EncoderBuffer)
+	return b
+}
+
+func (pp *pngBufferPool) Put(b *png.EncoderBuffer) { pp.p.Put(b) }
+
+var pngBuffers = &pngBufferPool{}
 
 // ToPNG encodes the bitmap as PNG (nil for a 0×0 bitmap).
 func (c *Context2D) ToPNG() []byte {
@@ -15,7 +30,7 @@ func (c *Context2D) ToPNG() []byte {
 		return nil
 	}
 	var buf bytes.Buffer
-	enc := png.Encoder{CompressionLevel: png.DefaultCompression}
+	enc := png.Encoder{CompressionLevel: png.DefaultCompression, BufferPool: pngBuffers}
 	if err := enc.Encode(&buf, c.img); err != nil {
 		return nil
 	}

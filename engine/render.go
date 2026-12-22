@@ -26,7 +26,7 @@ func (ds *docState) layoutTree() *layout.Tree {
 		return ds.tree
 	}
 	vp := ds.viewport()
-	if ds.tree != nil && ds.treeVer == ds.doc.Version && ds.treeRes == ds.resGen && ds.treeVP == vp {
+	if ds.tree != nil && ds.treeVer == ds.doc.Version && ds.treeRes == ds.resGen && ds.treeSheets == ds.sheetGen && ds.treeVP == vp {
 		return ds.tree
 	}
 	if ds.layoutBusy {
@@ -37,7 +37,7 @@ func (ds *docState) layoutTree() *layout.Tree {
 	if ds.treeVP != vp {
 		ds.res.SetMedia(ds.mediaEnv())
 	}
-	ver, res := ds.doc.Version, ds.resGen
+	ver, res, sheets := ds.doc.Version, ds.resGen, ds.sheetGen
 	var t *layout.Tree
 	ds.p.safely("layout", func() { t = layout.Layout(ds.doc, ds.res, provider{ds}, vp) })
 	if t == nil {
@@ -56,7 +56,7 @@ func (ds *docState) layoutTree() *layout.Tree {
 	if ds.parseDone || ds.loadFired {
 		ds.scrollX, ds.scrollY = t.ScrollPosition(nil)
 	}
-	ds.tree, ds.treeVer, ds.treeRes, ds.treeVP = t, ver, res, vp
+	ds.tree, ds.treeVer, ds.treeRes, ds.treeSheets, ds.treeVP = t, ver, res, sheets, vp
 	return t
 }
 

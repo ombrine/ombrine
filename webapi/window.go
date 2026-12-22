@@ -213,6 +213,9 @@ func (w *Window) install() {
 	w.installForms()     // forms, img, script, template, iframe, media, table
 	w.installNetwork()   // fetch, XHR, URL, encoding, Blob, FormData, ...
 	w.installCanvas()    // canvas 2D
+
+	// immutable prototypes of WindowProxy / cross-origin Location
+	w.installProtoGuards()
 }
 
 // guard recovers from Go panics at engine-facing entry points so that a

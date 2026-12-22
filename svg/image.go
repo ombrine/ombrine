@@ -8,6 +8,7 @@ import (
 	"browser/dom"
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/resource"
 )
 
 // resolveURL resolves a URL attribute value against the document base.
@@ -176,11 +177,22 @@ func (r *renderer) renderImage(cx *ctx, n *dom.Node, cs *css.ComputedStyle) {
 	})
 }
 
+// ImageProvider, if set (by the engine), wraps the resource provider used
+// to render an SVG document nested as an image (<image href=x.svg>, also
+// inside inline SVG): an SVG document used as an image must not load
+// external resources (HTML/SVG "secure animated mode"), whatever the
+// provider of the outer render allows.
+var ImageProvider func(resource.Provider) resource.Provider
+
 // renderSVGImage renders a standalone SVG document into vp.
 func (r *renderer) renderSVGImage(cx *ctx, src imageSource, vp geom.Rect, a Aspect) {
 	doc := src.svg
 	root := doc.DocumentElement()
-	sub := newRenderer(root, newResolverFor(doc), r.res)
+	res := r.res
+	if ImageProvider != nil {
+		res = ImageProvider(res) // SVG-as-image: restricted resources
+	}
+	sub := newRenderer(root, newResolverFor(doc), res)
 	sub.imgDepth = r.imgDepth + 1
 	sub.hostScale = r.hostScale
 	for d := range r.activeDocs {

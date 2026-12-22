@@ -92,6 +92,28 @@ func hasTopLevelBad(v []ComponentValue) bool {
 				return true
 			}
 		}
+		if len(c.Children) > 0 && hasNestedBad(c.Children, 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasNestedBad reports a <bad-string-token> or <bad-url-token> inside a
+// block or function: <declaration-value> excludes them at any depth. (A
+// nested bad-url serialized as "url(\)" re-parsed differently, so
+// declaration blocks did not round-trip; lab fuzz finding.)
+func hasNestedBad(v []ComponentValue, depth int) bool {
+	if depth > 512 {
+		return false
+	}
+	for _, c := range v {
+		if c.Type == BadStringToken || c.Type == BadURLToken {
+			return true
+		}
+		if len(c.Children) > 0 && hasNestedBad(c.Children, depth+1) {
+			return true
+		}
 	}
 	return false
 }

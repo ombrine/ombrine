@@ -22,6 +22,5 @@
     {
       "layout": "#g"
     }
-  ],
-  "known_failure": "layout (bidi): unicode-bidi:bidi-override (<bdo dir=rtl>, or a span with unicode-bidi:bidi-override;direction:rtl) does not reorder: spans ab/cd stay at x=0/24, expected #a x=24, #b x=0 (#d/#e likewise; in a dir=rtl block #f/#g are at 352/376, expected 376/352)"
+  ]
 }

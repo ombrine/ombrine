@@ -22,7 +22,8 @@ a.addEventListener('animationiteration', function(e){ console.log('aiter:' + e.a
 a.addEventListener('animationend', function(e){ console.log('aend:' + e.animationName + ':' + (e instanceof AnimationEvent)) });
 requestAnimationFrame(function(){ requestAnimationFrame(function(){
   box.className = 'wide';
-  setTimeout(function(){ console.log('mid:' + Math.round(box.getBoundingClientRect().width)) }, 150);
+  var t0 = performance.now();
+  setTimeout(function(){ console.log('mid:' + Math.round(box.getBoundingClientRect().width) + ':' + Math.round(performance.now() - t0)) }, 150);
 }) });
 </script>`,
 	})
@@ -30,17 +31,26 @@ requestAnimationFrame(function(){ requestAnimationFrame(function(){
 	tp.load(s.URL + "/a")
 	tp.waitFor("transitionend", func(d *Doc) bool { return tp.logs.has("log tend:width:true") })
 	tp.waitFor("animationend", func(d *Doc) bool { return tp.logs.has("log aend:spin:true") })
+	// the 150 ms timer may run after the transition events under load
+	tp.waitFor("mid-transition sample", func(d *Doc) bool { return len(tp.logs.get("log mid:")) > 0 })
 	if !tp.logs.has("log astart:spin") || !tp.logs.has("log aiter:spin") {
 		t.Errorf("missing animation events: %v", tp.logs.get("log "))
 	}
-	for _, l := range tp.logs.get("log ") {
-		if strings.HasPrefix(l, "mid:") {
-			w, _ := strconv.Atoi(strings.TrimPrefix(l, "mid:"))
-			if w <= 110 || w >= 290 {
-				t.Errorf("width mid-transition = %d, want strictly between 100 and 300", w)
-			}
-			return
-		}
+	l := tp.logs.get("log mid:")[0]
+	f := strings.Split(strings.TrimPrefix(l, "mid:"), ":")
+	if len(f) != 2 {
+		t.Fatalf("bad sample %q", l)
 	}
-	t.Errorf("no mid-transition sample: %v", tp.logs.get("log "))
+	w, _ := strconv.Atoi(f[0])
+	late, _ := strconv.Atoi(f[1]) // ms since the class change
+	// The transition starts in the rendering step that ran the class
+	// change, so a sample taken well before 300 ms is strictly between the
+	// end points. A late timer (loaded machine, race detector) can sample
+	// after the end: then only the range is checked.
+	switch {
+	case w < 100 || w > 300:
+		t.Errorf("width mid-transition = %d (after %d ms), want within [100, 300]", w, late)
+	case late <= 240 && (w <= 100 || w >= 290):
+		t.Errorf("width mid-transition = %d after %d ms, want strictly between 100 and 290", w, late)
+	}
 }

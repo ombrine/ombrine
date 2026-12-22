@@ -145,17 +145,12 @@ oracle).
 
 ## Requests from webapi (stale layout after a stylesheet load)
 
-`TestWebDynamicInsertion` currently fails with `css:784px` instead of
-`css:123px`: in the `<link rel=stylesheet>` `load` handler,
-`getComputedStyle(box).width` (webapi reads the used width from
-`Host.Layout()`) sees a layout box whose `Style` is already the new
-style (`width:123px`, the same pointer the resolver returns) but whose
-geometry is old (`Box.W == 784`). So `Host.Layout()` returned a tree that
-was not re-laid out after the sheet was applied (the box styles were
-refreshed without a relayout, or a layout cache was reused). webapi has
-resolved width/height from layout for a long time (this did not change),
-so the regression is on the engine/layout side: `Host.Layout()` must
-relayout after `SetLinkedSheet`/sheet changes before returning.
+`TestWebDynamicInsertion` intermittently sees `css:784px` instead of
+`css:123px`: in the `<link>` load handler `Host.Layout()` returns a tree
+whose box has the new `width:123px` style but old geometry (root cause
+in the flake entry below: the layout cache is dropped only after `load`
+fires). webapi reads used widths from `Host.Layout()`, so the engine must
+invalidate the cached tree before dispatching the sheet's `load`.
 
 ## Race/flake findings (lab)
 
@@ -236,3 +231,8 @@ panic. Reproducers below are skipped unless `BROWSER_RACE_REPRO=1`.
   run, so callers that exit/leak-check right after Run see live page
   goroutines for a moment. Close synchronously on quit (or wait for them in
   Run).
+
+- SVG-as-image restriction (re-audit N1) relies on two hooks the engine
+  sets: `layout.RenderSVGDocument` and `svg.ImageProvider` (added to
+  svg/image.go `renderSVGImage`). Any new render path for SVG image
+  documents in layout/svg must route through them (`restrictSVGImage`).

@@ -16,6 +16,5 @@
     {
       "js": "document.getElementById('b').scrollWidth"
     }
-  ],
-  "known_failure": "layout (line breaking): ours allows a break after '/' before a letter, Chromium does not (it does break after '?' and '-'): the default-wrapped URL div is 5 lines (offsetHeight 100, scrollWidth 150), expected 3 lines with the unbroken URL overflowing (offsetHeight 60, scrollWidth 443)"
+  ]
 }

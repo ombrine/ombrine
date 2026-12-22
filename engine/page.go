@@ -163,6 +163,10 @@ type Page struct {
 	hidden    bool      // page not visible (tab in background): animations pause
 	dark      bool      // forced dark reading mode (dark.go)
 
+	// timer fairness (iterate): tasks run and time of the last timer pass
+	tasksSinceTimers int
+	timersAt         time.Time
+
 	plat pagePlat // fullscreen, caret reporting, favicon, PRIMARY (platform.go)
 
 	storage map[string]*memStorage // per-origin localStorage (page lifetime)
@@ -439,18 +443,28 @@ func (p *Page) iterate(timer *time.Timer) bool {
 		return true
 	default:
 	}
+	// Timers (and animated image frames) are task sources like any other:
+	// while the queue never drains (a postMessage/MessageChannel loop,
+	// streams of network tasks) they still get a turn at least every
+	// fairTimerTasks tasks or fairTimerInterval, so a self-reposting task
+	// source cannot starve setTimeout/setInterval (HTML event loop: the
+	// task source is picked per iteration, not drained first).
+	if p.tasksSinceTimers >= fairTimerTasks || p.tasksSinceTimers > 0 && time.Since(p.timersAt) >= fairTimerInterval {
+		if p.timerPass(time.Now()) {
+			p.maybeRender(false)
+			return false
+		}
+	}
 	if t, ok := p.pop(); ok {
+		p.tasksSinceTimers++
 		p.runTask(t)
 		p.maybeRender(false)
 		return false
 	}
 	now := time.Now()
-	if p.runTimers(now) {
+	if p.timerPass(now) {
 		p.maybeRender(false)
 		return false
-	}
-	for _, ds := range p.allDocs() {
-		ds.advanceAnimations(now)
 	}
 	if p.maybeRender(false) {
 		return false
@@ -521,6 +535,24 @@ func (p *Page) runTask(t task) {
 	if cur := p.cur; cur != nil && cur != ds {
 		p.safely("microtasks", cur.checkpoint)
 	}
+}
+
+// Timer fairness bounds (see iterate).
+const (
+	fairTimerTasks    = 32
+	fairTimerInterval = 4 * time.Millisecond
+)
+
+// timerPass runs the due timers and advances animated images; it reports
+// whether a timer ran.
+func (p *Page) timerPass(now time.Time) bool {
+	p.tasksSinceTimers = 0
+	p.timersAt = now
+	ran := p.runTimers(now)
+	for _, ds := range p.allDocs() {
+		ds.advanceAnimations(now)
+	}
+	return ran
 }
 
 // runTimers runs the due timers of every document of the page.

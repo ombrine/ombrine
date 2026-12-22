@@ -32,13 +32,20 @@
   opportunities, but no hyphen glyph is drawn.
 - `text-overflow: ellipsis` is only handled for LTR lines and only at the
   end of the line (no string values).
-- Text shaping is per item with the gfx/text shaper. Arabic has no joining
-  forms (gfx/text limitation, see gfx/TODO.md). GSUB support covers
-  standard ligatures only.
-- Bidi: runs are reordered per line (UAX #9 L2). `unicode-bidi` values
-  other than `normal` are treated as `normal` (isolates ≈ embeddings).
-- Tab stops are approximated by `tab-size` × space width. They don't snap to
-  real tab stops.
+- Text is shaped with the gfx/text OpenType shaper. Adjacent text items
+  with the same font, shaping options and bidi level are shaped as one
+  run (`shapeItems`), so Arabic joins and ligatures cross inline element
+  boundaries. Across a font change, Arabic joining is kept with a ZWJ
+  context, but Indic syllables are not.
+- Bidi: runs are reordered per line (UAX #9 L2). `unicode-bidi` on inline
+  boxes inserts the matching control characters (embed, override,
+  isolate, isolate-override, plaintext) for level resolution only. Tab
+  stops are not applied on lines that contain bidi text.
+- Synthesized small caps (0.7 × uppercase) are used only when the face has
+  no `smcp`. This is detected by shaping "a" with smcp, since gfx/text has
+  no feature query.
+- `text-decoration-thickness: from-font` is parsed as `auto` by css, so
+  it uses the auto thickness (size/10).
 - `position: sticky` is basic: it uses the nearest scroll container or the
   viewport and is constrained by the parent's content box. It ignores
   scroll-padding and nested sticky interactions.
@@ -284,85 +291,33 @@ engine must call `layout.InstallSVGHooks()` (or set
 
 ## Requests from text shaping
 
-gfx/text.Shape is now an OpenType shaper (GSUB/GPOS, script shapers,
-variable and color fonts, emoji clusters). The API is backward compatible;
-these changes let layout use the new parts.
+All eight requests are done (2026-12):
+1. Features: `fontFeatures` (fonts.go) maps font-variant-* and then
+   `font-feature-settings`. Synthesized small caps only apply when the face
+   has no smcp (see Known gaps).
+2. Variations: `font-variation-settings`; `font-optical-sizing: none`
+   pins opsz to the axis default.
+3. Language: the inherited `lang` goes into `ShapeOptions.Language` and
+   into the shaping cache key.
+4. Glyph X/YOffset are kept by all slicing paths and hashed in bands.go.
+5. Line breaking (`insideCluster`, emergency cuts) never splits a cluster.
+6. selection.go converts offsets with the UTF-16 helpers, and divides a
+   ligature's advance evenly among its grapheme boundaries. A cluster made
+   of several glyphs stays whole.
+7. Whole bidi level runs are shaped across inline items (`shapeItems`) and
+   sliced by cluster.
+8. Color glyphs are not recolored. Text-shadow paints only outline glyphs
+   (`shadowRun` when `text.IsColorGlyph`).
 
-1. **Pass CSS font features** in `shapeOpts` (layout/fonts.go) through
-   `text.ShapeOptions.Features` (`[]text.Feature{Tag, Value}`, applied after
-   the defaults, so later entries win):
-   - Font variants, in this order, then `font-feature-settings`:
-     - `font-variant-ligatures`: common → liga, clig; discretionary → dlig;
-       historical → hlig; contextual → calt; `no-*` → the same tags = 0.
-       Keep `NoLigatures` for `none`.
-     - `font-variant-caps`: small-caps → smcp; all-small-caps → smcp + c2sc;
-       petite-caps → pcap; all-petite-caps → pcap + c2pc; unicase → unic;
-       titling-caps → titl.
-     - `font-variant-numeric`: lining-nums → lnum; oldstyle-nums → onum;
-       proportional-nums → pnum; tabular-nums → tnum;
-       diagonal-fractions → frac; stacked-fractions → afrc; ordinal → ordn;
-       slashed-zero → zero.
-     - `font-variant-east-asian`: jis78/83/90/04 → jp78/jp83/jp90/jp04;
-       simplified → smpl; traditional → trad; full-width → fwid;
-       proportional-width → pwid; ruby → ruby.
-     - `font-variant-position`: sub → subs; super → sups.
-   - `font-feature-settings` (`cs.FontFeatureSettings`) goes last, verbatim.
-   - Synthesized small caps should only be used when the face lacks smcp
-     (`text` has no query yet; keep the current behavior until then).
-2. **Pass `font-variation-settings`** (`cs.FontVariationSettings`) as
-   `ShapeOptions.Variations` (`[]text.Variation{Tag, Value}`). Weight,
-   width and slant already go through `FontDB.Match`.
-   `font-optical-sizing: auto` is applied automatically (opsz = font size
-   in px). For `none`, pass `Variation{"opsz", <axis default>}`; get the
-   default from `text.VariationAxes(face)`.
-3. **Pass the content language** (the `lang` attribute, inherited) as
-   `ShapeOptions.Language` (BCP 47, e.g. "tr", "sr-Latn", "ur"). It selects
-   the OpenType language system (Turkish i, Serbian forms, Urdu digits).
-   It must be part of any shaping cache key.
-4. **Mark offsets.** `text.Glyph` has new `XOffset` and `YOffset` fields
-   (GPOS mark and cursive displacement in px, y down). `DrawText` and
-   `Glyphs.Path` draw at `X+XOffset, Y+YOffset`.
-   - sliceGlyphs, justifyGlyphs and the RTL and tab re-basing in inline.go
-     copy whole Glyph structs, so the offsets survive. Keep it that way:
-     never rebuild Glyphs from only ID, X and Advance.
-   - The paint-band hash in bands.go (around line 516) must also hash
-     `g.XOffset` and `g.YOffset`. Otherwise a change in mark position can
-     reuse a stale band.
-5. **Cluster semantics.**
-   - `Glyph.Cluster` is the UTF-8 byte offset of the cluster start.
-   - A cluster can span several characters (ligatures, Indic syllables,
-     emoji ZWJ sequences, flags, base + marks), and several glyphs can
-     share one cluster. Marks have `Advance == 0`.
-   - Clusters are monotonic: non-decreasing for LTR, non-increasing for an
-     RTL run (visual order), so the `it.cum` loop in inline.go is valid once
-     RTL runs are reversed to logical order.
-   - Line breaking and `sliceGlyphs` must never split a cluster.
-   - justifyGlyphs should widen only the last glyph of a cluster whose
-     source byte is a space. It already does this, because space clusters
-     are single glyphs.
-6. **Caret, selection and DOM offsets.**
-   - Use `text.UTF16Offset(s, byteOff)`, `text.ByteOffset(s, u16)` and
-     `Glyphs.UTF16Clusters(s)` to convert between glyph clusters and DOM
-     (UTF-16) offsets.
-   - Inside a multi-character cluster (an "ffi" ligature, an Indic
-     conjunct), selection.go should split the cluster advance evenly among
-     its grapheme boundaries (`text.GraphemeBoundaries`). Never place a
-     caret inside an emoji sequence or a syllable whose glyphs were
-     reordered.
-7. **Bidi and script.**
-   - Shape one bidi level run at a time with `RTL` set, as now.
-   - Script itemization and font fallback (including the color emoji font
-     for emoji-presentation clusters) happen inside Shape. Pass whole level
-     runs; do not split by script or font in layout. Splitting breaks
-     Arabic joining and Indic syllables across the split.
-   - Arabic joining also crosses inline element boundaries in browsers
-     (`<b>` inside a word). To get that, shape the whole text of the
-     paragraph's level run once and slice the glyphs per element by cluster,
-     instead of shaping each inline item separately.
-8. **Color glyphs.** `DrawText` draws COLR/CPAL, CBDT and sbix glyphs
-   itself. Do not replace a glyph's paint with the text color for emoji.
-   Text-shadow and `color` only affect outline glyphs (and COLR
-   foreground-color layers), as in browsers.
+Tests: layout/textshape_test.go.
+
+Open (gfx/text): itemization gives a Common-script run the script of the
+text before it, even when the run falls back to another face. An emoji
+after Devanagari or Bengali text is then shaped with the Indic shaper,
+which breaks ZWJ sequences and flags apart: `हिन्दी 👩🏽‍💻 🇯🇵` in FreeSerif
+draws woman + swatch + laptop and the letters "J P". Arabic, Hebrew and
+Latin are fine. Fix: use the Common script, or reset it at a face change,
+for runs whose face differs from the preceding script run.
 
 ## Oracle findings
 
@@ -379,32 +334,24 @@ hit/block-links. sites/video-grid carries `tolerance: 1`: the remaining
 difference is Blink's LayoutUnit (1/64 px) snapping of fr track sizes and
 of ratio-derived heights (242.67px tracks → 136/137px tall cards).
 
-- **block/replaced-canvas-ratio, block/replaced-min-max-ratio** — style
-  bug 7 in "Bugs found in other packages" (canvas width/height
-  attributes become CSS sizes).
-- **Font metric rounding** (inline/strut-line-box, inline/image-baseline-gap,
-  inline/inline-block-shrink-to-fit, flex/inline-flex) — Blink rounds the
-  primary font's ascent and descent to whole pixels and floors the
-  half-leading; we keep them fractional. DejaVu Sans 16px with
-  line-height 20px: our baseline is at 15.54px (half-leading 0.6875 +
-  ascent 14.85), Chromium's at 15 (0 + 15). A 10x10 inline-block on that
-  line: expected `[0,5,10,10]`, actual `[0,6,10,10]`. DejaVu Sans Mono 20px
-  inline content area: 23.28px vs Chromium 24px (19+5). A 50px
-  inline-block line box: 54px vs 55px. Every text line is affected by up to 1px.
-- **overflow/overflow-clip-margin** — `overflow:clip;width:100px` with a
-  200px child: expected scrollWidth 200, actual 100 (ScrollInfo).
-- **overflow/text-overflow-ellipsis-size** — `width:100px;white-space:
-  nowrap;overflow:hidden;text-overflow:ellipsis` with 25 monospace chars at
-  20px: expected scrollWidth ≈301 (the same as without ellipsis, which we
-  get right), actual 100: the ellipsis truncation shrinks the scrollable
-  overflow.
-- **paint/hr-inset** — UA `<hr>` (1px inset border, computed colours equal
-  in both engines): painted top/bottom border rows are rgb(77,77,77) /
-  rgb(192,192,192), Chromium rgb(154,154,154) / rgb(238,238,238). Inset /
-  outset shading differs from Blink.
-- **paint/list-markers-hr** — `ul{font:16px/20px "DejaVu Sans"}`,
-  `li{height:20px}`: Chromium paints a 5x5 disc whose left edge is at
-  x=23 and a 5x5 square; ours paints the disc at x≈28 and an 8x9 square.
+Fixed (inline/text/paint, 2026-12):
+- Font metric rounding (`roundFontMetrics`): ascent, descent and line gap
+  are rounded separately, and half-leading is floored on the ascent side.
+- overflow:clip and text-overflow:ellipsis now keep scrollWidth
+  (`ellX1`, the clipsOverflow scroll size). Line boxes take part in the
+  block extent of scrollable overflow.
+- List markers (markers.go): Blink's disc/circle/square geometry, outside
+  and inside positions, and the marker's share of the first line's height.
+- Groove/ridge/inset/outset colours follow Blink's Color::Dark/Light
+  (`border3D`).
+- Text decorations: Blink thickness, underline position and band
+  snapping.
+- Tab stops, text-indent each-line/hanging, the break-spaces wrap
+  opportunities, no break after "/" before an ASCII letter or digit,
+  overflow-wrap:anywhere in min-content, nowrap boxes containing
+  white-space:normal spaces, bdo/bidi-override, RTL inline box extents,
+  and ::first-line styles on child spans and after atomic inlines.
+- Text item widths are ceiled to 1/64 px (`ceilLU`), as Blink does.
 
 ## Requests from webapi
 
@@ -432,4 +379,4 @@ Both done: `Tree.GridTracks` and `Tree.BoxEdges` (layout/query.go).
   bound; the race detector slows code 5-20x). It already skips the bound
   with `-short`; also skip it in race builds (a `//go:build race` const, see
   js/review_race_test.go or svg/racebuild_on_test.go). No data races in
-  layout (`go test -race -count=10 -cpu 1,2,8 ./layout/...`).
+  layout (`go test -race -count=5 -cpu 1,2,8 ./layout/...`).

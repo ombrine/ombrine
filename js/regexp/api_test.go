@@ -148,15 +148,23 @@ func TestStepLimit(t *testing.T) {
 	if re.Exec(in, 0) != nil {
 		t.Error("Exec should return nil on limit")
 	}
-	// Default limit also terminates in reasonable time.
+	// The default limit applies to new regexps and terminates in reasonable
+	// time. Running the full default budget costs ~3 s (26 s under -race),
+	// so run a 1/20 slice of it and extrapolate: the step loop's cost per
+	// step is constant (limits are polled every checkEvery steps).
 	re2 := MustCompile(`^(\w+\s?)*$`, "")
+	if re2.stepLimit != DefaultStepLimit {
+		t.Fatalf("new regexp step limit = %d, want DefaultStepLimit %d", re2.stepLimit, DefaultStepLimit)
+	}
+	const slice = 20
+	re2.SetStepLimit(DefaultStepLimit / slice)
 	start := time.Now()
 	_, err = re2.ExecErr(FromString(strings.Repeat("word ", 20)+"!"), 0)
 	if !errors.Is(err, ErrStepLimit) {
 		t.Errorf("expected step limit error, got %v", err)
 	}
-	if d := time.Since(start); d > 20*time.Second {
-		t.Errorf("default limit took %v", d)
+	if d := time.Since(start) * slice; d > 20*time.Second*raceSlowdown {
+		t.Errorf("default limit would take ~%v", d)
 	}
 	// Unlimited still finds simple matches.
 	re3 := MustCompile(`(a+)+b`, "")

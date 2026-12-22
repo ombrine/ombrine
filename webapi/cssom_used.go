@@ -41,6 +41,7 @@ var resolvedLonghands = map[string]bool{
 	"padding-top": true, "padding-right": true, "padding-bottom": true, "padding-left": true,
 	"top": true, "right": true, "bottom": true, "left": true,
 	"grid-template-columns": true, "grid-template-rows": true,
+	"transform": true, "transform-origin": true, "perspective-origin": true,
 }
 
 // resolvedShorthands are shorthands built from resolvedLonghands.
@@ -132,6 +133,21 @@ func (s *styleDecl) usedValue(name string) (string, bool) {
 		return u.offset(sideBottom)
 	case "left":
 		return u.offset(sideLeft)
+	case "transform":
+		w, h := u.transformRefBox()
+		return u.cs.ResolvedTransform(w, h), true
+	case "transform-origin":
+		w, h := u.transformRefBox()
+		o := u.cs.TransformOrigin
+		v := pxValue(o.X.ResolvePx(w)) + " " + pxValue(o.Y.ResolvePx(h))
+		if o.Z != 0 {
+			v += " " + pxValue(o.Z)
+		}
+		return v, true
+	case "perspective-origin":
+		w, h := u.borderSize()
+		o := u.cs.PerspectiveOrigin
+		return pxValue(o.X.ResolvePx(w)) + " " + pxValue(o.Y.ResolvePx(h)), true
 	case "grid-template-columns":
 		return u.gridTracks(true)
 	case "grid-template-rows":
@@ -785,4 +801,22 @@ func (u *usedBox) flexAutoMargin(p *layout.Box, sd boxSide, cb cbInfo) float64 {
 		return 0
 	}
 	return free / float64(autos)
+}
+
+// borderSize is the untransformed border-box size.
+func (u *usedBox) borderSize() (w, h float64) { return u.bb.W(), u.bb.H() }
+
+// transformRefBox is the size of the transform reference box (CSS
+// Transforms §transform-box; for CSS boxes fill-box maps to content-box
+// and stroke-box/view-box to border-box).
+func (u *usedBox) transformRefBox() (w, h float64) {
+	w, h = u.borderSize()
+	switch u.cs.TransformBox {
+	case css.TransformBoxContentBox, css.TransformBoxFillBox:
+		cbw := u.containingBlock().r.W()
+		cs := u.cs
+		w = math.Max(0, w-borderH(cs)-cs.PaddingLeft.ResolvePx(cbw)-cs.PaddingRight.ResolvePx(cbw))
+		h = math.Max(0, h-borderV(cs)-cs.PaddingTop.ResolvePx(cbw)-cs.PaddingBottom.ResolvePx(cbw))
+	}
+	return w, h
 }

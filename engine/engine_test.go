@@ -90,9 +90,13 @@ func (tp *testPage) load(u string) {
 	tp.idle()
 }
 
+// testTimeout bounds testPage waits; scaled under the race detector (a
+// single Do may do many full paints, e.g. TestTileCachePixelEquality).
+const testTimeout = 10 * time.Second * raceSlowdown
+
 func (tp *testPage) idle() {
 	tp.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 	if err := tp.WaitIdle(ctx); err != nil {
 		var st string
@@ -103,7 +107,7 @@ func (tp *testPage) idle() {
 
 func (tp *testPage) do(fn func(d *Doc)) {
 	tp.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 	defer cancel()
 	if !tp.Do(ctx, fn) {
 		tp.t.Fatal("Do failed")
@@ -119,7 +123,7 @@ func (tp *testPage) url() string {
 // waitFor polls cond (evaluated on the loop) until it holds.
 func (tp *testPage) waitFor(what string, cond func(d *Doc) bool) {
 	tp.t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(testTimeout)
 	for time.Now().Before(deadline) {
 		ok := false
 		tp.do(func(d *Doc) { ok = cond(d) })

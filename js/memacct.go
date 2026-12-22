@@ -290,6 +290,11 @@ var (
 	typShape   = reflect.TypeOf((*Shape)(nil))
 	typRuntime = reflect.TypeOf((*Runtime)(nil))
 	typBigInt  = reflect.TypeOf((*big.Int)(nil))
+	// host bookkeeping mutated off the script goroutine (the memory
+	// watcher's tick reassigns memWatch.t under memWatch.mu from the timer
+	// goroutine): never reflect into it, it is not JS-reachable memory
+	typMemWatch = reflect.TypeOf((*memWatch)(nil))
+	typTimer    = reflect.TypeOf((*time.Timer)(nil))
 
 	// types the walk descends into, by package
 	memWalkPkgs = map[string]bool{"browser/js": true, "browser/js/regexp": true, "browser/js/syntax": true}
@@ -526,6 +531,8 @@ func (w *memWalker) rv(v reflect.Value) {
 			if (*Runtime)(p) != w.rt {
 				return // never walk into another Runtime
 			}
+		case typMemWatch, typTimer:
+			return // concurrently mutated host state (see typMemWatch)
 		}
 		if !w.mark(p) {
 			return

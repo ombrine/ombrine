@@ -148,18 +148,9 @@ and dom/inner-text are fixed.)
   `18.94px 281.06px`), actual the computed value. Needs
   `layout.Tree.GridTracks` (requested in layout/TODO.md); cssom_used.go
   picks it up automatically through the `gridTrackSizer` interface.
-- **css/cs-transform-percent** — `transform: translate(50%, 10%)` on a
-  100×50 box: getComputedStyle expected `matrix(1, 0, 0, 1, 50, 5)`,
-  actual `translate(50%, 10%)` (and `translateX(-50%) rotate(90deg)` →
-  expected `matrix(0, 1, -1, 0, -50, 0)`). The resolved value needs the
-  transform reference box: call `cs.ResolvedTransform(w, h)` (css) with the
-  border-box size when the element has a box.
-- **css/cs-transform-origin-resolved** — `transform-origin: left top` /
-  `perspective-origin: right bottom` / `transform-origin: 50% 100%` on a
-  100×50 box: expected `0px 0px` / `100px 50px` / `50px 50px`, actual
-  `0% 0%` / `100% 100%` / `50% 100%` (percentages resolve against the
-  border box for elements with a box, like the other resolved values in
-  cssom_used.go).
+- (fixed in cssom_used.go) css/cs-transform-percent and
+  css/cs-transform-origin-resolved: transform, transform-origin and
+  perspective-origin now resolve against the transform reference box.
 - Fixed (not a case): `cssPropertyName`'s global `propNameCache` map was
   read and written from every page goroutine; parallel oracle runs crashed
   with "concurrent map read and map write" in `styleHooks.SetOwn`. It is
@@ -248,7 +239,9 @@ Found with the engine stress tests (`BROWSER_STRESS=1 CGO_ENABLED=1 go test
 -race -run Stress ./engine`, file engine/stress_test.go) on lab machines.
 `go test -race ./webapi` itself is clean (also 30x with -cpu 1,2,8).
 
-* **Leak: an open WebSocket survives Window.Close** (every page/tab closed
+* (fixed: wsConnect ties the connection to w.ctx with context.AfterFunc,
+  and the close timeout is a time.AfterFunc stopped by abort; the
+  reproducer passes) **Leak: an open WebSocket survives Window.Close** (every page/tab closed
   or navigated away with an open socket leaks 2 goroutines + 1 TCP
   connection, for as long as the server keeps the connection). Leak report
   after all pages were closed (15 s grace):
@@ -282,7 +275,8 @@ Found with the engine stress tests (`BROWSER_STRESS=1 CGO_ENABLED=1 go test
 
 ## Fuzz findings (lab campaign)
 
-* FuzzNetURLParse (network_urlparse_test.go) stops within seconds on a
+* (fixed: the target only uses a base that parsed, and parseURL now
+  returns nil on failure) FuzzNetURLParse (network_urlparse_test.go) stops within seconds on a
   harness false positive, so the URL parser got no real fuzzing.
   Crashers: testdata/fuzz/FuzzNetURLParse/0b10f6c2c0b8e2dc
   (in="?00", base="http:") and fb956e0160a0ca97 (in="?0000 0",
@@ -298,3 +292,10 @@ Found with the engine stress tests (`BROWSER_STRESS=1 CGO_ENABLED=1 go test
   override) to return nil on failure so no caller can use the partial
   record. Real callers (parseURLWithBase) check ok, so this is not a
   product bug.
+
+- Muted promise rejections (re-audit N8): HTML's HostPromiseRejectionTracker
+  skips rejections made while the running script is a muted classic
+  script. js reports unhandled rejections later and without the running
+  script, so `Window.mutedRejection` attributes a rejection by the stack of
+  its reason (only error objects). Needs from js: the active script (or its
+  URL) at rejection time in the unhandled-rejection callback.

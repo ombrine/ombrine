@@ -16,6 +16,5 @@
     {
       "js": "document.getElementById('a').scrollWidth"
     }
-  ],
-  "known_failure": "layout (line breaking): break-spaces is treated like pre-wrap (trailing spaces hang): 'aaaaa      bb' in 100px keeps all 6 spaces on line 1 (scrollWidth 132, #s1 at x=0 on line 2), expected the spaces to wrap: 3 end line 1, 3 start line 2, so #s1 at [36,24] and scrollWidth 100"
+  ]
 }

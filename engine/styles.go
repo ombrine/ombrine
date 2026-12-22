@@ -169,8 +169,11 @@ func (ds *docState) applySheet(sl *sheetLoad) {
 		if ds.sheets[sl.link] != sl {
 			return // superseded
 		}
+		// the cached layout is invalidated before load/error fires, so
+		// the handlers observe the new sheet set
 		if sheet == nil {
 			ds.res.SetLinkedSheet(sl.link, nil)
+			ds.sheetsChanged()
 			ds.fireSimple(sl.link, "error")
 			return
 		}
@@ -179,7 +182,9 @@ func (ds *docState) applySheet(sl *sheetLoad) {
 		}
 		ds.res.SetLinkedSheet(sl.link, sheet)
 		ds.loadImports(sheet, sl.depth+1)
+		ds.sheetsChanged()
 		ds.fireSimple(sl.link, "load")
+		return
 	} else if sl.imp != nil {
 		sl.imp.Sheet = sheet
 		ds.loadImports(sheet, sl.depth+1)
@@ -230,6 +235,7 @@ func (ds *docState) styleChanged() {
 func (ds *docState) sheetsChanged() {
 	ds.p.dirty = true
 	ds.tree = nil
+	ds.sheetGen++
 	if ds.fontScan {
 		return
 	}

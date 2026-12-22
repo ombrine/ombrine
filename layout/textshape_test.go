@@ -228,17 +228,71 @@ func TestGlyphOffsetsKept(t *testing.T) {
 	}
 }
 
-func TestZZDebugNowrap(t *testing.T) {
-	p := layoutHTML(t, `<!doctype html><style>div{font:20px/24px "DejaVu Sans Mono";width:100px}</style><div id=b>aaaa bbbb cccc</div>`, 800, 600)
-	b := p.tr.boxOf[p.doc.GetElementByID("b")]
-	d := b.ifc
-	t.Logf("para %q breaks %+v allowed %v", d.para, d.breaks, d.allowed)
-	for _, it := range d.items {
-		t.Logf("item kind %d [%d,%d) nowrap %v", it.kind, it.start, it.end, it.nowrap)
-	}
-	for _, ln := range b.lines {
-		for _, fr := range ln.frags {
-			t.Logf("line y=%v frag kind %d x=%v w=%v [%d,%d)", ln.y, fr.kind, fr.x, fr.w, fr.start, fr.end)
+// A soft wrap opportunity after a space: the space becomes interior when
+// the next word joins the line, so it counts towards the line width.
+func TestWrapCountsInteriorSpace(t *testing.T) {
+	p := layoutHTML(t, `<!doctype html><style>div{font:20px/24px "DejaVu Sans Mono";width:100px}</style>
+<div id=a>aaaa bbbb cccc</div><div id=b style="white-space:nowrap">aaaa<span style="white-space:normal"> bbbb cccc</span></div>`, 800, 600)
+	for _, id := range []string{"a", "b"} {
+		if n := len(p.tr.boxOf[p.doc.GetElementByID(id)].lines); n != 3 {
+			t.Errorf("#%s: %d lines, want 3", id, n)
 		}
+	}
+}
+
+// Symbol list markers use Blink's geometry: (ascent*2/3+1)/2 px squares.
+func TestSymbolMarkerGeometry(t *testing.T) {
+	f := &fontInfo{ascent: 15, size: 16}
+	if sz, top := symbolMetrics(f); sz != 5 || top != 7 {
+		t.Errorf("16px: size %v top %v, want 5, 7", sz, top)
+	}
+	f = &fontInfo{ascent: 59, size: 64}
+	if sz, top := symbolMetrics(f); sz != 20 || top != 30 {
+		t.Errorf("64px: size %v top %v, want 20, 30", sz, top)
+	}
+	p := layoutHTML(t, `<!doctype html><style>body{margin:0}ul{margin:0;padding-left:80px;font:16px "DejaVu Sans"}</style><ul><li id=a>x</li></ul>`, 800, 600)
+	m := p.tr.boxOf[p.doc.GetElementByID("a")].marker
+	if m == nil || math.Abs(m.X+18) > 0.01 || math.Abs(m.W-7) > 0.01 {
+		t.Errorf("marker box x %v w %v, want -18, 7", m.X, m.W)
+	}
+}
+
+func TestBorder3DColors(t *testing.T) {
+	c := func(r, g, b uint8) css.Color { return css.Color{R: r, G: g, B: b, A: 255} }
+	for _, tc := range []struct {
+		in          css.Color
+		dark, light css.Color
+	}{
+		{c(128, 128, 128), c(44, 44, 44), c(212, 212, 212)},
+		{c(0, 0, 0), c(84, 84, 84), c(168, 168, 168)},
+		{c(32, 32, 32), c(116, 116, 116), c(200, 200, 200)},
+		{c(240, 240, 240), c(156, 156, 156), c(240, 240, 240)},
+		{c(200, 100, 50), c(116, 58, 29), c(255, 127, 63)},
+		{css.Color{R: 128, G: 128, B: 128, A: 255, Current: true}, c(154, 154, 154), c(238, 238, 238)},
+	} {
+		if d, l := border3D(tc.in, true), border3D(tc.in, false); d != tc.dark || l != tc.light {
+			t.Errorf("%v: dark %v light %v, want %v %v", tc.in, d, l, tc.dark, tc.light)
+		}
+	}
+}
+
+// unicode-bidi: bidi-override reverses LTR text.
+func TestBidiOverride(t *testing.T) {
+	p := layoutHTML(t, `<!doctype html><style>body{margin:0;font:20px/24px "DejaVu Sans Mono"}</style>
+<div><bdo dir=rtl><span id=a>ab</span><span id=b>cd</span></bdo></div>`, 800, 600)
+	if a, b := p.box("a"), p.box("b"); !(b.Min.X < a.Min.X) {
+		t.Errorf("not reversed: a %v b %v", a, b)
+	}
+}
+
+// Tabs advance to the next tab stop.
+func TestTabStops(t *testing.T) {
+	p := layoutHTML(t, `<!doctype html><style>body{margin:0}pre{margin:0;font:20px/24px "DejaVu Sans Mono";tab-size:30px}</style>
+<pre>	<span id=a>x</span>a	<span id=b>y</span></pre>`, 800, 600)
+	if r := p.box("a"); math.Abs(r.Min.X-30) > 0.1 {
+		t.Errorf("first stop at %v, want 30", r.Min.X)
+	}
+	if r := p.box("b"); math.Abs(r.Min.X-90) > 0.1 {
+		t.Errorf("second stop at %v, want 90 (60 is closer than half a space)", r.Min.X)
 	}
 }

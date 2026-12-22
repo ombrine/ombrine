@@ -28,6 +28,8 @@ type vnode struct {
 	end    bool
 	openX  float64
 	closeX float64
+	openW  float64
+	closeW float64
 }
 
 // finish finalizes one line: trims trailing spaces, orders and positions
@@ -208,7 +210,7 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 	for _, oi := range lb.open {
 		n := vnode{item: oi, parent: stack[len(stack)-1]}
 		lb.initNode(&n)
-		lb.setShift(&n, nodes, items[oi].box.Style)
+		lb.setShift(&n, nodes, lb.boxStyle(items[oi].box))
 		nodes = append(nodes, n)
 		stack = append(stack, len(nodes)-1)
 	}
@@ -220,7 +222,7 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 		case itOpen:
 			n := vnode{item: p.it, parent: stack[len(stack)-1], start: true}
 			lb.initNode(&n)
-			lb.setShift(&n, nodes, it.box.Style)
+			lb.setShift(&n, nodes, lb.boxStyle(it.box))
 			nodes = append(nodes, n)
 			stack = append(stack, len(nodes)-1)
 			partNode[k] = len(nodes) - 1
@@ -337,9 +339,9 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 		it := &items[p.it]
 		switch it.kind {
 		case itOpen:
-			n.openX = p.x
+			n.openX, n.openW = p.x, p.w
 		case itClose:
-			n.closeX = p.x + p.w
+			n.closeX, n.closeW = p.x+p.w, p.w
 		}
 		// extend ranges of node and ancestors
 		x0, x1 := p.x, p.x+p.w
@@ -365,11 +367,18 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 		if !n.hasX {
 			x0, x1 = startX, startX
 		}
-		if n.start {
-			x0 = n.openX + b.margin.Left
-		}
-		if n.end {
-			x1 = n.closeX - b.margin.Right
+		if n.start && n.end && n.closeX-n.closeW < n.openX {
+			// the box's run was reversed (bidi): its end edge is on the
+			// left of its start edge
+			x0 = n.closeX - n.closeW + b.margin.Right
+			x1 = n.openX + n.openW - b.margin.Left
+		} else {
+			if n.start {
+				x0 = n.openX + b.margin.Left
+			}
+			if n.end {
+				x1 = n.closeX - b.margin.Right
+			}
 		}
 		f := n.font
 		base := baseY + n.abs
@@ -433,10 +442,21 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 
 func (lb *lineBreaker) initNode(n *vnode) {
 	it := &lb.d.items[n.item]
-	cs := it.box.Style
+	cs := lb.boxStyle(it.box)
 	n.font = lb.l.font(cs)
 	n.lh = lb.l.lineHeight(cs, n.font)
 	lb.setBounds(n, cs)
+}
+
+// boxStyle returns the style of inline box b on the current line: the
+// ::first-line derived style on the first line.
+func (lb *lineBreaker) boxStyle(b *Box) *css.ComputedStyle {
+	if lb.firstStyle != nil && len(lb.lines) == 0 && lb.d.firstDerive != nil {
+		if ds := lb.d.firstDerive(b.Style); ds != nil {
+			return ds
+		}
+	}
+	return b.Style
 }
 
 func (lb *lineBreaker) setBounds(n *vnode, cs *css.ComputedStyle) {

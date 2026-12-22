@@ -121,6 +121,10 @@ type Tokenizer struct {
 	pos  int
 	opts TokenizerOptions
 	sb   strings.Builder
+	// ws interns whitespace runs (formatted style sheets repeat a few
+	// indentation strings many times).
+	ws    map[string]string
+	wsBuf []byte
 }
 
 // NewTokenizer returns a tokenizer over src (preprocessing is applied).
@@ -224,7 +228,7 @@ func (t *Tokenizer) Next() Token {
 		if t.pos-start == 1 && c == ' ' {
 			return Token{Type: WhitespaceToken, Value: " "}
 		}
-		return Token{Type: WhitespaceToken, Value: string(t.in[start:t.pos])}
+		return Token{Type: WhitespaceToken, Value: t.internWS(t.in[start:t.pos])}
 	case c == '"' || c == '\'':
 		t.pos++
 		return t.consumeString(c)
@@ -357,6 +361,29 @@ func (t *Tokenizer) consumeName() string {
 		}
 	}
 	return t.sb.String()
+}
+
+// internWS returns the whitespace run ws (ASCII) as a string, reusing
+// earlier strings for short runs.
+func (t *Tokenizer) internWS(ws []rune) string {
+	if len(ws) > 32 {
+		return string(ws)
+	}
+	t.wsBuf = t.wsBuf[:0]
+	for _, r := range ws {
+		t.wsBuf = append(t.wsBuf, byte(r))
+	}
+	if s, ok := t.ws[string(t.wsBuf)]; ok {
+		return s
+	}
+	s := string(t.wsBuf)
+	if t.ws == nil {
+		t.ws = map[string]string{}
+	}
+	if len(t.ws) < 64 {
+		t.ws[s] = s
+	}
+	return s
 }
 
 func (t *Tokenizer) consumeString(quote rune) Token {

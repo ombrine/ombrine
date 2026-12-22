@@ -10,6 +10,9 @@ func TestURLParseFailedBase(t *testing.T) {
 	}
 	b, _ := parseURL("http://h/p", nil)
 	if u, ok := parseURL("?00", b); !ok || u.String() != "http://h/p?00" {
-		t.Fatalf("relative query: %v %q", ok, u.String())
+		t.Fatalf("relative query: %v %v", ok, u)
+	}
+	if u, ok := parseURL("?00", nil); ok || u != nil {
+		t.Fatalf("relative input without base: %v %v", ok, u)
 	}
 }

@@ -13,6 +13,5 @@
     {
       "layout": "#t"
     }
-  ],
-  "known_failure": "layout (::first-line): a child <span> on the first line gets the 32px ::first-line font for its advance (width 58 is right) but its own 16px font for its box height/position: #s [77,16,58,19] expected [77,1,58,38], #t [0,56,58,19] expected [0,41,58,38]"
+  ]
 }

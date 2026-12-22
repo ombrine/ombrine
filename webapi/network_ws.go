@@ -69,6 +69,9 @@ type wsConn struct {
 	conn     net.Conn
 	cancel   context.CancelFunc
 	shutdown bool
+	// closeTimer aborts the connection if the server does not answer a
+	// close frame in time; stopped when the connection goes away
+	closeTimer *time.Timer
 }
 
 func (c *wsConn) enqueue(f wsFrame) bool {
@@ -94,6 +97,10 @@ func (c *wsConn) abort() {
 	c.mu.Lock()
 	c.shutdown = true
 	conn := c.conn
+	if c.closeTimer != nil {
+		c.closeTimer.Stop()
+		c.closeTimer = nil
+	}
 	c.mu.Unlock()
 	if c.cancel != nil {
 		c.cancel()
@@ -226,10 +233,11 @@ func (w *Window) installWebSocket() {
 		}
 		ws.conn.enqueue(wsFrame{op: 8, payload: payload})
 		conn := ws.conn
-		go func() {
-			time.Sleep(wsCloseTimeout)
-			conn.abort()
-		}()
+		conn.mu.Lock()
+		if !conn.shutdown && conn.closeTimer == nil {
+			conn.closeTimer = time.AfterFunc(wsCloseTimeout, conn.abort)
+		}
+		conn.mu.Unlock()
 		return js.Undefined
 	})
 }
@@ -308,6 +316,11 @@ func (w *Window) wsConnect(ws *webSocket, rec *urlRec, protocols []string) {
 	}
 	go func() {
 		defer cancel()
+		// the socket lives no longer than its window: Window.Close cancels
+		// w.ctx, which aborts the connection in any phase (the reader then
+		// fails and the writer sees shutdown)
+		stop := context.AfterFunc(w.ctx, wc.abort)
+		defer stop()
 		d := &net.Dialer{}
 		raw, err := d.DialContext(ctx, "tcp", addr)
 		if err != nil {

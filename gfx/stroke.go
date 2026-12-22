@@ -42,6 +42,9 @@ type StrokeStyle struct {
 	NonScaling bool
 }
 
+// maxDashPieces bounds the number of dashes one StrokeToPath call emits.
+const maxDashPieces = 100000
+
 // normalizedDash returns the effective dash array or nil for solid.
 func (s *StrokeStyle) normalizedDash() []float64 {
 	if len(s.Dash) == 0 {
@@ -96,9 +99,22 @@ func StrokeToPath(p *Path, s StrokeStyle, tolerance float64) *Path {
 	}
 	polys := flattenPolylines(p, geom.Identity, ftol)
 	dash := s.normalizedDash()
+	dashTotal := 0.0
+	for _, d := range dash {
+		dashTotal += d
+	}
+	budget := float64(maxDashPieces)
 	for _, pl := range polys {
 		pl = dedupe(pl)
 		if dash != nil {
+			// Bound the dash pieces of the whole path (each costs a few
+			// hundred bytes of outline): past the budget, stroke solid.
+			n := polyLen(pl.pts, pl.closed) / dashTotal * float64(len(dash)/2)
+			if !(n <= budget) {
+				st.strokePoly(pl)
+				continue
+			}
+			budget -= n
 			for _, d := range dashPolyline(pl, dash, s.DashOffset) {
 				st.strokePoly(d)
 			}

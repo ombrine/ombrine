@@ -53,6 +53,12 @@ type ifcData struct {
 	breaks  []text.Break
 	allowed []bool // per break: soft wrap allowed
 	hasBidi bool
+	// bidi controls for unicode-bidi on inline boxes, inserted before
+	// paragraph offset pos when resolving embedding levels
+	bidiCtl []bidiCtl
+	// firstDerive maps styles to their ::first-line derived styles while
+	// the first line is laid out with them (nil otherwise)
+	firstDerive func(*css.ComputedStyle) *css.ComputedStyle
 	rtl     bool
 }
 
@@ -97,6 +103,10 @@ func (l *lctx) collectInline(root *Box) *ifcData {
 			case c.float != css.FloatNone:
 				d.items = append(d.items, inlineItem{kind: itFloat, box: c, style: c.Style, start: sb.Len(), end: sb.Len()})
 			case c.kind == kindInline:
+				open, closing := bidiControls(c.Style)
+				if open != "" {
+					d.bidiCtl = append(d.bidiCtl, bidiCtl{sb.Len(), open})
+				}
 				dd := decos
 				if c.Style.TextDecorationLine != 0 {
 					dd = append(decos[:len(decos):len(decos)], l.decoFor(c.Style))
@@ -110,6 +120,9 @@ func (l *lctx) collectInline(root *Box) *ifcData {
 					walk(c, dd, cl, depth+1)
 				}
 				d.items = append(d.items, inlineItem{kind: itClose, box: c, style: c.Style, start: sb.Len(), end: sb.Len()})
+				if closing != "" {
+					d.bidiCtl = append(d.bidiCtl, bidiCtl{sb.Len(), closing})
+				}
 			case c.inline:
 				start := sb.Len()
 				sb.WriteString("\uFFFC")
@@ -140,12 +153,75 @@ func (l *lctx) collectInline(root *Box) *ifcData {
 		opts.Strict = true
 	}
 	d.breaks = text.LineBreaks(d.para, opts)
+	if !opts.Anywhere && opts.WordBreak != text.WordBreakBreakAll {
+		d.breaks = tailorBreaks(d.para, d.breaks)
+	}
+	d.breaks = d.breakSpaces(d.breaks)
 	d.computeAllowed()
-	d.hasBidi = d.rtl || needsBidi(d.para)
+	d.hasBidi = d.rtl || len(d.bidiCtl) > 0 || needsBidi(d.para)
 	if d.hasBidi {
 		l.splitBidi(d, root)
 	}
 	return d
+}
+
+// tailorBreaks drops the break opportunities that Blink's ASCII line
+// break table forbids although UAX #14 allows them: after a solidus
+// before an ASCII letter or digit (URLs and paths stay unbroken).
+func tailorBreaks(para string, br []text.Break) []text.Break {
+	out := br[:0:0]
+	drop := false
+	for _, b := range br {
+		if !b.Mandatory && b.Pos > 0 && b.Pos < len(para) && para[b.Pos-1] == '/' && isASCIIAlnum(para[b.Pos]) {
+			drop = true
+			continue
+		}
+		out = append(out, b)
+	}
+	if !drop {
+		return br
+	}
+	return out
+}
+
+// breakSpaces adds a soft wrap opportunity after every preserved space
+// of white-space: break-spaces text.
+func (d *ifcData) breakSpaces(br []text.Break) []text.Break {
+	var add []int
+	for _, it := range d.items {
+		if it.kind != itText || it.ws != css.WhiteSpaceCollapseBreakSpaces {
+			continue
+		}
+		for q := it.start; q < it.end && len(add) < 1_000_000; q++ {
+			if c := d.para[q]; (c == ' ' || c == '\t') && q+1 < len(d.para) {
+				add = append(add, q+1)
+			}
+		}
+	}
+	if len(add) == 0 {
+		return br
+	}
+	out := make([]text.Break, 0, len(br)+len(add))
+	i, j := 0, 0
+	for i < len(br) || j < len(add) {
+		switch {
+		case j >= len(add) || i < len(br) && br[i].Pos < add[j]:
+			out = append(out, br[i])
+			i++
+		case i < len(br) && br[i].Pos == add[j]:
+			out = append(out, br[i])
+			i++
+			j++
+		default:
+			out = append(out, text.Break{Pos: add[j]})
+			j++
+		}
+	}
+	return out
+}
+
+func isASCIIAlnum(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 // processWS applies white-space processing to s.
@@ -718,6 +794,66 @@ func needsBidi(s string) bool {
 	return false
 }
 
+type bidiCtl struct {
+	pos int
+	s   string
+}
+
+// bidiControls returns the bidi control characters that open and close
+// an inline box with the box's unicode-bidi and direction (CSS Writing
+// Modes §2.4, as Blink inserts them).
+func bidiControls(cs *css.ComputedStyle) (open, closing string) {
+	rtl := cs.Direction == css.DirectionRtl
+	pick := func(l, r string) string {
+		if rtl {
+			return r
+		}
+		return l
+	}
+	switch cs.UnicodeBidi {
+	case css.UnicodeBidiEmbed:
+		return pick("\u202a", "\u202b"), "\u202c"
+	case css.UnicodeBidiBidiOverride:
+		return pick("\u202d", "\u202e"), "\u202c"
+	case css.UnicodeBidiIsolate:
+		return pick("\u2066", "\u2067"), "\u2069"
+	case css.UnicodeBidiIsolateOverride:
+		return pick("\u2066\u202d", "\u2067\u202e"), "\u202c\u2069"
+	case css.UnicodeBidiPlaintext:
+		return "\u2068", "\u2069"
+	}
+	return "", ""
+}
+
+// bidiSource returns the paragraph text with the bidi controls inserted
+// and a function mapping a paragraph offset to its shift in that text.
+func (d *ifcData) bidiSource() (string, func(int) int) {
+	if len(d.bidiCtl) == 0 {
+		return d.para, func(int) int { return 0 }
+	}
+	var sb strings.Builder
+	last := 0
+	shifts := make([]int, len(d.bidiCtl)) // cumulative inserted bytes after ctl k
+	n := 0
+	for k, c := range d.bidiCtl {
+		sb.WriteString(d.para[last:c.pos])
+		sb.WriteString(c.s)
+		last = c.pos
+		n += len(c.s)
+		shifts[k] = n
+	}
+	sb.WriteString(d.para[last:])
+	ctl := d.bidiCtl
+	return sb.String(), func(pos int) int {
+		// controls inserted at offsets <= pos precede it
+		k := sort.Search(len(ctl), func(i int) bool { return ctl[i].pos > pos })
+		if k == 0 {
+			return 0
+		}
+		return shifts[k-1]
+	}
+}
+
 // splitBidi resolves embedding levels and splits text items at level
 // boundaries.
 func (l *lctx) splitBidi(d *ifcData, root *Box) {
@@ -725,8 +861,10 @@ func (l *lctx) splitBidi(d *ifcData, root *Box) {
 	if d.rtl {
 		base = text.RTL
 	}
-	runs, baseLevel := text.BidiParagraph(d.para, base)
+	src, shift := d.bidiSource()
+	runs, baseLevel := text.BidiParagraph(src, base)
 	levelAt := func(pos int) uint8 {
+		pos += shift(pos)
 		k := sort.Search(len(runs), func(i int) bool { return runs[i].End > pos })
 		if k < len(runs) && runs[k].Start <= pos {
 			return runs[k].Level
@@ -830,6 +968,7 @@ func (l *lctx) layoutInlineContent(root *Box, f *bfc, bx, by, cbH float64) float
 			cache[s] = ds
 			return ds
 		}
+		d.firstDerive = derive
 		var flDecos []decoration
 		if fl.TextDecorationLine != 0 && fl.TextDecorationLine != bs.TextDecorationLine {
 			flDecos = []decoration{l.decoFor(fl)}
@@ -841,7 +980,7 @@ func (l *lctx) layoutInlineContent(root *Box, f *bfc, bx, by, cbH float64) float
 			return append(ds[:len(ds):len(ds)], flDecos...)
 		}
 		if firstLineChangesMetrics(fl, bs) {
-			end := firstLineEnd(lb.lines[0])
+			end := firstLineEnd(lb.lines[0], d)
 			shrunk := false
 			for iter := 0; iter < 8 && end > 0; iter++ {
 				if len(f.floats) > nfl {
@@ -852,7 +991,7 @@ func (l *lctx) layoutInlineContent(root *Box, f *bfc, bx, by, cbH float64) float
 				if len(lb.lines) == 0 {
 					break
 				}
-				ne := firstLineEnd(lb.lines[0])
+				ne := firstLineEnd(lb.lines[0], d)
 				if ne == end {
 					break
 				}
@@ -882,6 +1021,7 @@ func (l *lctx) layoutInlineContent(root *Box, f *bfc, bx, by, cbH float64) float
 			}
 		}
 	}
+	d.firstDerive = nil
 	root.lines = lb.lines
 	l.processInlineCBs(root)
 	h := lb.y
@@ -891,12 +1031,27 @@ func (l *lctx) layoutInlineContent(root *Box, f *bfc, bx, by, cbH float64) float
 	return math.Max(0, h)
 }
 
-// firstLineEnd returns the paragraph offset where line ln's text ends.
-func firstLineEnd(ln *lineBox) int {
+// firstLineEnd returns the paragraph offset where line ln's content
+// (text and atomic inlines) ends.
+func firstLineEnd(ln *lineBox, d *ifcData) int {
 	end := 0
+	var atomics map[*Box]bool
 	for _, fr := range ln.frags {
 		if fr.kind == fragText && fr.end > end && fr.gen == "" {
 			end = fr.end
+		}
+		if fr.kind == fragAtomic {
+			if atomics == nil {
+				atomics = map[*Box]bool{}
+			}
+			atomics[fr.box] = true
+		}
+	}
+	if atomics != nil {
+		for i := range d.items {
+			if it := &d.items[i]; it.kind == itAtomic && atomics[it.box] && it.end > end {
+				end = it.end
+			}
 		}
 	}
 	return end
@@ -1209,7 +1364,7 @@ func (lb *lineBreaker) segment(i, off, np int) (ps []part, ni, noff int, w, trai
 				if hang {
 					sp = it.textWidth(k, to)
 				}
-				if k > off && !onlyIgnorable(para[off:k]) {
+				if k > off && (it.ws == css.WhiteSpaceCollapseBreakSpaces || !onlyIgnorable(para[off:k])) {
 					content = true
 					trail = sp
 				} else {
