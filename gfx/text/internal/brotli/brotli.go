@@ -649,6 +649,13 @@ func (d *decoder) run() error {
 		if len(d.out)+mlen > d.maxSize {
 			return ErrTooLarge
 		}
+		// Reserve the meta-block up front (the size is known and within
+		// maxSize): doubling growth capped at maxSize keeps the total
+		// allocated across reallocations under 2× the output instead of
+		// append's ~5× with its 1.25× steps for large slices.
+		if need := len(d.out) + mlen; need > cap(d.out) {
+			d.out = append(make([]byte, 0, min(max(2*cap(d.out), need), d.maxSize)), d.out...)
+		}
 		if !isLast && br.read(1) == 1 {
 			// Uncompressed block.
 			if !br.alignZero() {

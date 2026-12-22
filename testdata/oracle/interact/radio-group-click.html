@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Clicking radios of one group: only one stays checked, change fires on the newly checked one only</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<div style="position:absolute;left:10px;top:10px">
+<input type=radio name=g id=a value=a checked style="margin:0;width:16px;height:16px"><br>
+<input type=radio name=g id=b value=b style="margin:4px 0 0;width:16px;height:16px"><br>
+<input type=radio name=g id=c value=c style="margin:4px 0 0;width:16px;height:16px"></div>
+<script>["click","input","change"].forEach(function(t){document.addEventListener(t,function(e){log(t+":"+nm(e.target))},true)});</script>
+</body></html>

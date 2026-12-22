@@ -1,0 +1,33 @@
+{
+  "title": "Typing a non-matching value sets patternMismatch and :invalid; Backspace makes it valid again",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#t"
+    },
+    {
+      "do": "type",
+      "text": "12a"
+    },
+    {
+      "do": "key",
+      "key": "Backspace"
+    }
+  ],
+  "probes": [
+    {
+      "js": "states"
+    },
+    {
+      "js": "t.checkValidity()"
+    },
+    {
+      "css": "#t",
+      "prop": "background-color"
+    }
+  ],
+  "known_failure": "css/webapi: :invalid does not match an input whose value fails its pattern attribute although validity.patternMismatch is true (the selector state ignores pattern)",
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
+}

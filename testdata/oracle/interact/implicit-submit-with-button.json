@@ -1,0 +1,27 @@
+{
+  "title": "Enter in a text field submits the form through its default button: a synthetic click on the button, then submit with it as submitter",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#t"
+    },
+    {
+      "do": "type",
+      "text": "x"
+    },
+    {
+      "do": "key",
+      "key": "Enter"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "location.pathname.split('/').pop()"
+    }
+  ]
+}

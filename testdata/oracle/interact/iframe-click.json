@@ -1,0 +1,44 @@
+{
+  "title": "Clicks inside a same-origin iframe target the frame document; focus moves into the frame and typing goes there",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "until",
+      "cond": "FR().contentDocument&&FR().contentDocument.readyState==='complete'&&FR().contentDocument.getElementById('fb')"
+    },
+    {
+      "do": "click",
+      "frame": "#fr",
+      "sel": "#fb"
+    },
+    {
+      "do": "click",
+      "frame": "#fr",
+      "sel": "#fi"
+    },
+    {
+      "do": "type",
+      "text": "hi"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "FR().contentWindow.FL.filter(function(s){return s.indexOf('click:')===0}).join('|')"
+    },
+    {
+      "js": "FR().contentDocument.getElementById('fi').value"
+    },
+    {
+      "js": "nm(document.activeElement)"
+    },
+    {
+      "js": "nm(FR().contentDocument.activeElement)"
+    }
+  ],
+  "known_failure": "engine: pointer events routed into a same-origin iframe hit the frame's <html> at clientX/Y 0,0, so the frame button is not clicked and the frame input is not focused (frame-relative coordinates lost in engine/input.go child-frame dispatch)",
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug. (Firefox does not focus a button on click, so focus entries are not probed.)"
+}

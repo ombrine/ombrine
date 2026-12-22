@@ -33,7 +33,7 @@ func parseGvar(b []byte, axisCount int) (*gvarTable, error) {
 	if g.long {
 		osz = 4
 	}
-	if !has(b, 20, (gc+1)*osz) || do > len(b) {
+	if !has(b, 20, (gc+1)*osz) || do < 0 || do > len(b) {
 		return nil, errBad
 	}
 	if sc > maxSharedTuples || !has(b, so, sc*axisCount*2) {
@@ -62,7 +62,10 @@ func (g *gvarTable) glyphData(gid int) []byte {
 	} else {
 		s, e = 2*int(be16(g.b, 20+2*gid)), 2*int(be16(g.b, 22+2*gid))
 	}
-	if e <= s || !has(g.b, g.dataOff+s, e-s) {
+	// Check s against the space after dataOff before adding: on 32-bit
+	// platforms be32 offsets can be negative ints.
+	rest := len(g.b) - g.dataOff
+	if s < 0 || e <= s || s > rest || e-s > rest-s {
 		return nil
 	}
 	return g.b[g.dataOff+s : g.dataOff+e]

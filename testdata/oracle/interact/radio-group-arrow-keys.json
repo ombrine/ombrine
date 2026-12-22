@@ -1,0 +1,36 @@
+{
+  "title": "Arrow keys move the checked radio (and focus) within a group, firing change",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#a"
+    },
+    {
+      "do": "key",
+      "key": "ArrowDown"
+    },
+    {
+      "do": "key",
+      "key": "ArrowRight"
+    },
+    {
+      "do": "key",
+      "key": "ArrowUp"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "[a.checked,b.checked,c.checked]"
+    },
+    {
+      "js": "document.activeElement.id"
+    }
+  ],
+  "known_failure": "engine: arrow keys on a focused radio button neither move the checked state nor focus within the group",
+  "second_opinion": "WebKitGTK agrees with Chromium; Firefox agrees on the final checked radio and focus but its headless focus events differ (focus on #doc): our bug."
+}

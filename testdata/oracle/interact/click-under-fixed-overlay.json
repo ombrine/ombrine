@@ -1,0 +1,22 @@
+{
+  "title": "A click on a button covered by a position:fixed overlay hits the overlay, not the button",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#b"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "hit": [
+        80,
+        40
+      ]
+    }
+  ]
+}

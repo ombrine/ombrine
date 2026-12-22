@@ -1,0 +1,26 @@
+{
+  "title": "Control+k fires keydown with ctrlKey and the \"k\" key; a handler that calls preventDefault keeps the focused input unchanged",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#q"
+    },
+    {
+      "do": "key",
+      "key": "k",
+      "mods": [
+        "Control"
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "q.value"
+    }
+  ]
+}

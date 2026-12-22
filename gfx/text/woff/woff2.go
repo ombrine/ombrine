@@ -197,7 +197,7 @@ func decodeWOFF2(data []byte) ([]byte, error) {
 	if collection {
 		r.u32() // ttc version
 		numFonts := int(r.u255())
-		if numFonts == 0 || r.err {
+		if numFonts == 0 || numFonts > maxCollectionFonts || r.err {
 			return nil, fmt.Errorf("%w: bad collection header", ErrFormat)
 		}
 		for i := 0; i < numFonts; i++ {
@@ -233,6 +233,13 @@ func decodeWOFF2(data []byte) ([]byte, error) {
 		return nil, fmt.Errorf("%w: decompressed size mismatch", ErrFormat)
 	}
 
+	// budget is what remains of MaxDecodedSize for the output: the sfnt
+	// directories, every table (plus padding) and the reconstruction
+	// scratch that outlives one table (xMin arrays). Reconstructed tables
+	// are charged before they are allocated, so a collection of many
+	// transformed tables, each tiny in the stream but large once rebuilt,
+	// fails as soon as the total passes the cap.
+	budget := int64(MaxDecodedSize) - sfntDirSize(fonts, collection)
 	out := make([]table, numTables)
 	done := make([]bool, numTables)
 	for i, e := range ents {
@@ -240,8 +247,15 @@ func decodeWOFF2(data []byte) ([]byte, error) {
 		if !e.transformed {
 			out[i].data = stream[e.off : e.off+int(e.streamLen)]
 			done[i] = true
+			budget -= int64(e.streamLen) + 3
 		}
 	}
+	if budget < 0 {
+		return nil, ErrTooLarge
+	}
+	// xMins of plain glyf/loca tables, computed once per (glyf, loca, head)
+	// triple however many collection fonts share them.
+	plainXMins := map[[3]int][]int16{}
 	for _, f := range fonts {
 		find := func(tag uint32) int {
 			for _, ti := range f.tables {
@@ -258,9 +272,13 @@ func decodeWOFF2(data []byte) ([]byte, error) {
 		var xMins []int16
 		if gi >= 0 && ents[gi].transformed && !done[gi] {
 			e := ents[gi]
-			glyf, loca, longLoca, mins, err := reconstructGlyf(stream[e.off : e.off+int(e.streamLen)])
+			glyf, loca, longLoca, mins, err := reconstructGlyf(stream[e.off:e.off+int(e.streamLen)], int(budget))
 			if err != nil {
 				return nil, err
+			}
+			budget -= int64(len(glyf)+3) + int64(glyfScratch(len(mins)))
+			if budget < 0 {
+				return nil, ErrTooLarge
 			}
 			out[gi].data, out[li].data = glyf, loca
 			done[gi], done[li] = true, true
@@ -278,7 +296,13 @@ func decodeWOFF2(data []byte) ([]byte, error) {
 		if hi >= 0 && ents[hi].transformed && !done[hi] {
 			if xMins == nil && gi >= 0 && li >= 0 && done[gi] && done[li] {
 				if hd := find(tagHead); hd >= 0 && done[hd] {
-					xMins = xMinsFromGlyf(out[gi].data, out[li].data, out[hd].data)
+					key := [3]int{gi, li, hd}
+					var ok bool
+					if xMins, ok = plainXMins[key]; !ok {
+						xMins = xMinsFromGlyf(out[gi].data, out[li].data, out[hd].data, int(budget))
+						budget -= 2 * int64(len(xMins))
+						plainXMins[key] = xMins
+					}
 				}
 			}
 			hh, mx := find(tagHhea), find(tagMaxp)
@@ -286,10 +310,11 @@ func decodeWOFF2(data []byte) ([]byte, error) {
 				return nil, fmt.Errorf("%w: hmtx transform without glyf", ErrFormat)
 			}
 			e := ents[hi]
-			hm, err := reconstructHmtx(stream[e.off:e.off+int(e.streamLen)], out[hh].data, out[mx].data, xMins)
+			hm, err := reconstructHmtx(stream[e.off:e.off+int(e.streamLen)], out[hh].data, out[mx].data, xMins, int(budget))
 			if err != nil {
 				return nil, err
 			}
+			budget -= int64(len(hm)) + 3
 			out[hi].data = hm
 			done[hi] = true
 		}
@@ -302,8 +327,23 @@ func decodeWOFF2(data []byte) ([]byte, error) {
 	return buildFonts(fonts, out, collection)
 }
 
+// sfntDirSize returns the size of the sfnt header(s) and table
+// directories buildFonts will write.
+func sfntDirSize(fonts []fontDef, collection bool) int64 {
+	var n int64
+	if collection {
+		n = 12 + 4*int64(len(fonts))
+	}
+	for _, f := range fonts {
+		n += 12 + 16*int64(len(f.tables))
+	}
+	return n
+}
+
 // xMinsFromGlyf extracts per-glyph xMin values from plain glyf/loca tables.
-func xMinsFromGlyf(glyf, loca, head []byte) []int16 {
+// It returns nil if the tables are unusable or the array (2 bytes per
+// glyph) would exceed limit bytes.
+func xMinsFromGlyf(glyf, loca, head []byte, limit int) []int16 {
 	if len(head) < 54 {
 		return nil
 	}
@@ -314,25 +354,28 @@ func xMinsFromGlyf(glyf, loca, head []byte) []int16 {
 	} else {
 		n = len(loca)/2 - 1
 	}
-	if n < 0 {
+	if n < 0 || n > limit/2 {
 		return nil
 	}
 	mins := make([]int16, n)
 	for i := 0; i < n; i++ {
-		var a, b int
+		// int64: long offsets above 2^31 are negative ints on 32-bit.
+		var a, b int64
 		if long {
-			a, b = int(be32(loca[4*i:])), int(be32(loca[4*i+4:]))
+			a, b = int64(be32(loca[4*i:])), int64(be32(loca[4*i+4:]))
 		} else {
-			a, b = 2*int(be16(loca[2*i:])), 2*int(be16(loca[2*i+2:]))
+			a, b = 2*int64(be16(loca[2*i:])), 2*int64(be16(loca[2*i+2:]))
 		}
-		if b > a && a+10 <= len(glyf) {
+		if b > a && a+10 <= int64(len(glyf)) {
 			mins[i] = int16(be16(glyf[a+2:]))
 		}
 	}
 	return mins
 }
 
-func reconstructHmtx(src, hhea, maxp []byte, xMins []int16) ([]byte, error) {
+// reconstructHmtx rebuilds an hmtx table from its WOFF2 transform; the
+// result may not exceed limit bytes.
+func reconstructHmtx(src, hhea, maxp []byte, xMins []int16, limit int) ([]byte, error) {
 	if len(hhea) < 36 || len(maxp) < 6 {
 		return nil, ErrFormat
 	}
@@ -357,7 +400,11 @@ func reconstructHmtx(src, hhea, maxp []byte, xMins []int16) ([]byte, error) {
 	if r.err {
 		return nil, fmt.Errorf("%w: truncated hmtx", ErrFormat)
 	}
-	out := make([]byte, 4*numH+2*(numGlyphs-numH))
+	size := 4*numH + 2*(numGlyphs-numH)
+	if size > limit {
+		return nil, ErrTooLarge
+	}
+	out := make([]byte, size)
 	for i := 0; i < numH; i++ {
 		copy(out[4*i:], adv[2*i:2*i+2])
 		if lsb != nil {
@@ -379,7 +426,8 @@ func reconstructHmtx(src, hhea, maxp []byte, xMins []int16) ([]byte, error) {
 
 // reconstructGlyf rebuilds glyf and loca tables from the WOFF2 transformed
 // glyf table. It returns per-glyph xMin values for hmtx reconstruction.
-func reconstructGlyf(src []byte) (glyf, loca []byte, longLoca bool, xMins []int16, err error) {
+// glyf, loca and xMins together may not exceed limit bytes.
+func reconstructGlyf(src []byte, limit int) (glyf, loca []byte, longLoca bool, xMins []int16, err error) {
 	h := &reader{b: src}
 	h.u16() // reserved
 	options := h.u16()
@@ -418,13 +466,24 @@ func reconstructGlyf(src []byte) (glyf, loca []byte, longLoca bool, xMins []int1
 		return nil, nil, false, nil, fmt.Errorf("%w: short bbox stream", ErrFormat)
 	}
 
+	// Charge the per-glyph arrays (see glyfScratch) before allocating
+	// anything; what is left bounds glyf.
+	limit -= glyfScratch(numGlyphs)
+	if limit < 0 {
+		return nil, nil, false, nil, ErrTooLarge
+	}
 	offsets := make([]uint32, numGlyphs+1)
 	xMins = make([]int16, numGlyphs)
-	glyf = make([]byte, 0, len(src)*2)
+	// Size the glyf buffer from the streams that carry glyph data (not the
+	// contour counts, bbox bitmap or trailing bytes), capped by the budget
+	// and a fixed ceiling; append grows it for larger fonts.
+	if numGlyphs > 0 {
+		est := p - int64(h.p) - int64(sizes[0])
+		glyf = make([]byte, 0, min(est+est/2, int64(limit), 16<<20))
+	}
 	var endPts []uint16
 	var xs, ys []int32
 	var onCurve []bool
-	limit := MaxDecodedSize
 
 	for g := 0; g < numGlyphs; g++ {
 		offsets[g] = uint32(len(glyf))
@@ -598,6 +657,13 @@ func reconstructGlyf(src []byte) (glyf, loca []byte, longLoca bool, xMins []int1
 		}
 	}
 	return glyf, loca, longLoca, xMins, nil
+}
+
+// glyfScratch is the worst-case size of the per-glyph arrays of
+// reconstructGlyf: long loca and the offsets array (4 bytes per entry
+// each) and xMins (2 bytes per glyph).
+func glyfScratch(numGlyphs int) int {
+	return 8*(numGlyphs+1) + 2*numGlyphs
 }
 
 func withSign(flag uint8, v int32) int32 {

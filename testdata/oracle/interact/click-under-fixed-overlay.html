@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A click on a button covered by a position:fixed overlay hits the overlay, not the button</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<button id=b style="position:absolute;left:20px;top:20px;width:120px;height:40px">under</button>
+<div id=ov style="position:fixed;left:0;top:0;width:400px;height:300px;background:rgba(0,0,0,0.3)"></div>
+<script>document.addEventListener("click",function(e){log("click:"+nm(e.target))});b.addEventListener("click",function(){log("button clicked")});</script>
+</body></html>

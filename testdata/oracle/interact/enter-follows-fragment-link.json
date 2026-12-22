@@ -1,0 +1,33 @@
+{
+  "title": "Enter on a focused fragment link follows it (click event with detail 0, hash updated)",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#before"
+    },
+    {
+      "do": "tab"
+    },
+    {
+      "do": "key",
+      "key": "Enter"
+    },
+    {
+      "do": "frames",
+      "n": 2
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "location.hash"
+    },
+    {
+      "js": "scrollY>0"
+    }
+  ]
+}

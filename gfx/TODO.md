@@ -25,7 +25,10 @@
 - Gradient colors come from a 1024-entry LUT (hard stops are smeared over ~1/1024 of the
   gradient length); no dithering.
 - Shadow offsets are rounded to whole device pixels; shadow blur uses gfx/filter.BlurAlpha.
-- DrawImage mipmaps are rebuilt per call (no cache); box-filter reduction only.
+- DrawImage mipmaps are rebuilt per call (no cache across calls; the reduction covers only
+  the part of the source around the clip box, `mipWindow`); box-filter reduction only. A
+  cache keyed by image would need to know which images are immutable (decoded images
+  are, canvas bitmaps are not).
 - Blend modes and non-source-over Porter-Duff ops use a float32 per-pixel path (correct but
   ~5-10x slower than source-over); source-over uses SWAR integer kernels.
 - No conic gradient color-space interpolation options beyond premultiplied/unpremultiplied;
@@ -35,7 +38,13 @@
   wrap-around dash.
 - Layers allocate a full RGBA buffer the size of the current clip bounds; depth capped at 64
   (deeper pushes are no-ops that draw directly).
-- Mask clips (`ClipPath`) are stored as 8-bit coverage over the clip bounds.
+- Clips (clip.go): pixel-aligned rects only shrink the clip box; rects with fractional
+  edges under axis-aligned transforms are stored as row bands sharing one coverage row
+  (O(width), no mask); other paths as 8-bit coverage over their nonzero bounds. Clip
+  results are cached per Canvas (keyed by the previous clip, path content, transform and
+  rule; bounded to 512 entries / 32 MB), so re-applying a clip chain is a few lookups.
+  Rounded-rect clips still rasterize a dense mask (once per Canvas thanks to the cache);
+  their straight middle rows could use row bands too.
 - Interruption (SECURITY_STATUS top 9): `Canvas.SetInterrupt(func() bool)` is polled every
   ~64K work units (edge rows, pixels) by path flattening/rasterization, rect/mask coverage,
   compositing, unbounded ops, shadows (also before/after the blur) and DrawImage mipmaps;
@@ -199,6 +208,47 @@
   that transform is rejected per spec); TTC output always uses a v1.0 header; brotli
   large-window extension rejected; rebuilt glyf is equivalent but not byte-identical.
 
+## gfx/text font parsers: independent review (Neon) findings (2026-12-23)
+Regression tests are `neon_review_test.go` in each package; probe inputs are fuzz seeds
+(`testdata/fuzz/*/neon-*`, regenerate with `NEON_WRITE_SEEDS=1 go test -run Neon`). All
+tests fail on the pre-fix code (32-bit ones under GOARCH=386) and pass on amd64 and 386.
+- H1 CPAL heap blowup (otcolor): fixed. numEntries > numRecords is rejected; records are
+  decoded once and palettes are capacity-capped windows into them (truncated when the
+  font's indices run past the records), so retained memory is 4 bytes per input byte.
+  `TestNeonCPALHeapBlowup`.
+- H2 WOFF2 reconstructed size (woff): fixed. A running budget (MaxDecodedSize minus
+  directories and plain tables) is charged before each transformed glyf/loca/hmtx is
+  allocated; plain-glyf xMins are computed once per (glyf, loca, head); glyf
+  preallocation uses only the glyph-data streams (nil for 0 glyphs, 16 MiB ceiling).
+  Brotli (both copies) now reserves each meta-block with capped doubling: under 2x the
+  output allocated instead of ~5x. `TestNeonWOFF2CollectionHmtxBudget`,
+  `TestNeonWOFF2GlyfPrealloc`, `TestNeonWOFF2TransformedGlyfBudget`. Not done: checking
+  reconstructed sizes against origLength (encoders differ for glyf; the budget bounds it).
+- H3 ItemVariationStore.Delta CPU (otvar): fixed. Region scalars are cached per coords on
+  the store (atomic, safe for concurrent use) and Delta/DataRegionScalars use them; region
+  indices per ItemVariationData are capped at 1024, regions at 8192 and regions x axes at
+  65536 (larger subtables/region lists are dropped/rejected). Lookups now cost one step
+  per region index; no op budget was needed. `TestNeonIVSDeltaAmplification`.
+- H4 DeltaSetIndexMap 32-bit overflow (otvar): fixed (divide, not multiply).
+  `TestNeonDeltaSetIndexMapOverflow`.
+- M5 WOFF1 eager 64 MiB allocation (woff): fixed. origLength above 1032x the compressed
+  size (deflate's maximum ratio) is rejected; otherwise the buffer grows with the data
+  actually inflated, and the Adler-32 trailer is now checked. `TestNeonWOFF1EagerAlloc`.
+- M6 name decode attempts (sfnt): fixed, ParseNameRecords stops after 512 attempts.
+  `TestNeonNameRecordAttempts`.
+- M7 xMinsFromGlyf negative loca on 32-bit (woff): fixed (int64 offsets).
+  `TestNeonWOFF2NegativeLoca`.
+- L8 gvar negative dataOff / glyph offsets on 32-bit (otvar): fixed.
+  `TestNeonGvarNegativeDataOffset`.
+- L9 cmap format 12 glyph-ID wraparound (sfnt): fixed (uint64). `TestNeonCmap12Wraparound`.
+- L10 appendSimple 32-bit overflow (sfnt): fixed (divide). `TestNeonSimpleGlyphOver16MiB`
+  (no fuzz seed: the input is 16 MiB).
+- S1 WOFF2 collection numFonts (woff): fixed, capped at 512 like sfnt.MaxCollectionFonts;
+  the directory size is charged to the budget in int64. `TestNeonWOFF2CollectionFontCap`.
+- S2 bounds-helper off+N wrap (otvar be16/be32, otcolor u16/u24/u32, TablesFromFont idx):
+  fixed (it also wrapped on 64-bit for off near MaxInt). `TestNeonBoundsHelperWrap` in
+  otvar and otcolor.
+
 ## gfx/filter (from its author)
 - Offset/DropShadow round fractional offsets to pixels; DisplacementMap uses nearest sampling.
 - Lighting ignores kernelUnitLength; light positions must be in pixel space.
@@ -209,14 +259,13 @@
 
 ## Performance notes (engine pipeline benchmark)
 
-- `Canvas.ClipPath` always allocates a full `w*h` coverage mask for the
-  intersection of the clip box and the path bounds, then scans it for the
-  nonzero box and for "fully opaque". For an even-odd path made of a huge
-  rectangle with a small hole (layout's outer box-shadow clip) that is a
-  canvas-sized mask per call: 70% of paint allocations on the engine
-  stress page (layout/TODO.md "Performance hot spots" 1 has the layout
-  fix). A span/RLE clip representation, or a fast path for
-  "rectangle minus a rounded rectangle", would make such clips cheap.
+- (resolved, 2026-12-22) Clip cost on heavy pages: on amazon.fr ~70% of paint time
+  went to `ClipRect` -> `ClipPath` rasterizing a mask over the clip box for every
+  fractional rect clip, for every re-application of a clip chain by layout's painter.
+  Row-band rect clips plus the per-canvas clip cache took a full viewport paint there
+  from ~560 ms to ~180 ms (lab Xeon); faster mipmap reduction, mipmap windows and a
+  bilinear fast path (all four taps inside the image) then to ~122 ms. What remains is
+  image sampling (bilinear), box-shadow blurs and mipmap reduction.
 - (resolved) gfx/text `sfntFace.ligatures` lookups: sfnt faces now shape
   through gfx/text/ot, which uses digest-filtered lookups and lock-free
   cmap and advance caches for Latin-1.

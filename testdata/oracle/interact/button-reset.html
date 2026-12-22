@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A type=reset button restores typed text, a toggled checkbox and a changed select to their defaults and fires reset</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<form id=f>
+<input id=t value=start style="position:absolute;left:10px;top:10px;width:150px;height:24px">
+<input id=c type=checkbox style="position:absolute;left:10px;top:50px;margin:0;width:16px;height:16px">
+<select id=s style="position:absolute;left:10px;top:80px;width:100px;height:24px"><option>one<option selected>two<option>three</select>
+<button id=r type=reset style="position:absolute;left:10px;top:120px;width:80px;height:30px">Reset</button></form>
+<script>document.getElementById("f").addEventListener("reset",function(e){log("reset:"+e.cancelable+":"+t.value)});</script>
+</body></html>

@@ -116,8 +116,10 @@ func appendSimple(b *Buffer, d view, nc int) error {
 		return ErrFormat
 	}
 	// A flag byte plus a repeat byte describe at most 256 points, so the
-	// remaining bytes bound n before anything is allocated.
-	if n > 128*(len(d)-c.pos)+1 {
+	// remaining bytes bound n before anything is allocated (n-1 > 128 ×
+	// remaining, divided rather than multiplied so it cannot overflow on
+	// 32-bit platforms).
+	if (n-1+127)/128 > len(d)-c.pos {
 		return ErrFormat
 	}
 	// Flags: stored in the on field's slot first, decoded below. Reserve

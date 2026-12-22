@@ -1,0 +1,24 @@
+{
+  "title": "Enter in the only text field of a form without a submit button submits it (submitter null)",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#t"
+    },
+    {
+      "do": "type",
+      "text": "x"
+    },
+    {
+      "do": "key",
+      "key": "Enter"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    }
+  ]
+}

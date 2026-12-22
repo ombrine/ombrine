@@ -1,0 +1,46 @@
+{
+  "title": "A type=reset button restores typed text, a toggled checkbox and a changed select to their defaults and fires reset",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#t",
+      "at": [
+        140,
+        12
+      ]
+    },
+    {
+      "do": "key",
+      "key": "End"
+    },
+    {
+      "do": "type",
+      "text": "X"
+    },
+    {
+      "do": "click",
+      "sel": "#c"
+    },
+    {
+      "do": "tab"
+    },
+    {
+      "do": "key",
+      "key": "ArrowDown"
+    },
+    {
+      "do": "click",
+      "sel": "#r"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "[t.value,c.checked,s.value]"
+    }
+  ]
+}

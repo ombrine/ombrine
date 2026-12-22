@@ -1,0 +1,30 @@
+{
+  "title": "Space on a focused button fires click on keyup; Enter fires it on keydown",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#before"
+    },
+    {
+      "do": "tab"
+    },
+    {
+      "do": "key",
+      "key": " "
+    },
+    {
+      "do": "key",
+      "key": "Enter"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "document.activeElement.id"
+    }
+  ]
+}

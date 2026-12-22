@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Pressing on a draggable element and moving the pointer fires dragstart on it (only the start of a drag is probed)</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<div id=d draggable=true style="position:absolute;left:20px;top:20px;width:100px;height:60px;background:#cdc">drag me</div>
+<div id=zone style="position:absolute;left:300px;top:20px;width:200px;height:200px;background:#eee"></div>
+<script>d.addEventListener("dragstart",function(e){log("dragstart:"+nm(e.target)+":"+(e.dataTransfer?"dt":"nodt"));e.dataTransfer&&e.dataTransfer.setData("text/plain","x")});
+d.addEventListener("mousedown",function(){log("mousedown")});</script>
+</body></html>

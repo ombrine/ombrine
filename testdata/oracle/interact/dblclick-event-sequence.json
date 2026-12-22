@@ -1,0 +1,16 @@
+{
+  "title": "A double click fires mousedown/mouseup/click twice with detail 1 and 2, then dblclick with detail 2",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "dblclick",
+      "sel": "#box"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    }
+  ]
+}

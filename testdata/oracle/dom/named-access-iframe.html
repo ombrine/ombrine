@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Window named access: an iframe found by id is the element, one found by name is its WindowProxy</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}iframe{width:20px;height:20px;border:0}</style></head>
+<body>
+<iframe id=byid src="about:blank"></iframe>
+<iframe name=byname src="about:blank"></iframe>
+<iframe id=both name=both src="about:blank"></iframe>
+<script>
+function kind(v){if(v===null||v===undefined)return String(v);if(v===window.frames[0]||v===window.frames[1]||v===window.frames[2])return "window";if(v.nodeType===1)return "element:"+v.localName;return typeof v}
+window.R={byid:kind(window.byid),byname:kind(window.byname),both:kind(window.both),
+  framesByName:kind(window.frames.byname), idFrameWindow:document.getElementById("byid").contentWindow===window.frames[0]};
+</script>
+</body></html>

@@ -1,0 +1,23 @@
+{
+  "title": "Double-clicking a word selects that word",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "dblclick",
+      "sel": "#w",
+      "at": [
+        10,
+        10
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "js": "getSelection().toString()"
+    },
+    {
+      "js": "getSelection().anchorNode&&getSelection().anchorNode.parentNode.id"
+    }
+  ]
+}

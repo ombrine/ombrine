@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Tab visits positive tabindex in order, then tabindex=0 and naturally focusable elements in tree order, skipping tabindex=-1</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<div style="position:absolute;left:10px;top:10px">
+<button id=a style="width:60px;height:24px">a</button>
+<button id=b tabindex=2 style="width:60px;height:24px">b</button>
+<input id=c tabindex=-1 style="width:60px;height:20px">
+<div id=d tabindex=0 style="display:inline-block;width:60px;height:24px;background:#eee">d</div>
+<a id=e href="#x" tabindex=1>e</a>
+<input id=f style="width:60px;height:20px">
+<button id=g disabled style="width:60px;height:24px">g</button>
+<span id=h tabindex=3>h</span></div>
+<script>document.addEventListener("focusin",function(e){log(nm(e.target))});</script>
+</body></html>

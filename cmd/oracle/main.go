@@ -1,13 +1,18 @@
 //go:build linux
 
 // Command oracle runs the differential test corpus (testdata/oracle) on our
-// engine and on headless Chromium and compares the results.
+// engine and on a headless reference engine (Chromium by default) and
+// compares the results.
 //
-//	go run ./cmd/oracle [-filter re] [-update-known] [-report out.json] [-v]
+//	go run ./cmd/oracle [-engine chromium|firefox|webkit] [-second-opinion]
+//	    [-filter re] [-update-known] [-report out.json] [-v]
+//
+// -second-opinion re-runs every case that fails or is XFAIL against the
+// reference on the other two engines and prints the agreement matrix.
 //
 // It is a developer tool, never linked into the browser, and (with
 // internal/oracle) the only code in the module allowed to use os/exec: it
-// launches Chromium. See internal/oracle for the case format.
+// launches the reference browsers. See internal/oracle for the case format.
 package main
 
 import (
@@ -29,11 +34,15 @@ func main() {
 	report := flag.String("report", "", "write the machine-readable JSON report here")
 	text := flag.String("text", "", "also write the human-readable report here")
 	corpus := flag.String("corpus", "testdata/oracle", "corpus directory")
+	engine := flag.String("engine", "chromium", "reference engine: chromium, firefox or webkit")
+	second := flag.Bool("second-opinion", false, "re-run failing and XFAIL cases on the other two engines and print the agreement matrix")
 	chrome := flag.String("chrome", "", "Chromium executable (default $CHROME, /bin/chromium, chromium on $PATH)")
-	tmp := flag.String("tmp", defaultTmp(), "directory for temporary Chromium profiles")
-	artifacts := flag.String("artifacts", "", "write chromium/ours/diff PNGs of failing pixel probes here")
+	firefox := flag.String("firefox", "", "Firefox executable (default $FIREFOX, /bin/firefox, firefox on $PATH)")
+	webkit := flag.String("webkit", "", "WebKitWebDriver executable (default $WEBKIT_DRIVER, /bin/WebKitWebDriver, on $PATH)")
+	tmp := flag.String("tmp", defaultTmp(), "directory for temporary browser profiles")
+	artifacts := flag.String("artifacts", "", "write reference/ours/diff PNGs of failing pixel probes here")
 	workers := flag.Int("j", 0, "parallel engine pages (default GOMAXPROCS)")
-	tabs := flag.Int("tabs", 4, "parallel Chromium tabs")
+	tabs := flag.Int("tabs", 0, "parallel reference pages (default: chromium 4, firefox/webkit their own)")
 	self := flag.Bool("selftest", false, "run the harness self-test even with -filter (always run on full runs)")
 	verbose := flag.Bool("v", false, "show expected vs actual for XFAIL cases too")
 	flag.Parse()
@@ -52,13 +61,14 @@ func main() {
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	go func() {
 		s := <-sig
-		fmt.Fprintf(os.Stderr, "oracle: %v: stopping chromium\n", s)
+		fmt.Fprintf(os.Stderr, "oracle: %v: stopping browsers\n", s)
 		cancel()
 		oracle.KillAll()
 		os.Exit(130)
 	}()
 	code := run(ctx, oracle.Options{
-		Corpus: *corpus, Filter: re, Chrome: *chrome, TmpRoot: *tmp, Artifacts: *artifacts,
+		Corpus: *corpus, Filter: re, Engine: *engine, SecondOpinion: *second,
+		Chrome: *chrome, Firefox: *firefox, WebKit: *webkit, TmpRoot: *tmp, Artifacts: *artifacts,
 		Workers: *workers, ChromeWorkers: *tabs,
 		SelfTest: re == nil || *self, ViewportCheck: re == nil,
 		Log: os.Stderr,
@@ -74,7 +84,7 @@ func run(ctx context.Context, opts oracle.Options, update bool, reportPath, text
 			panic(r)
 		}
 	}()
-	if oracle.FindChromium() == "" && opts.Chrome == "" {
+	if opts.Engine == "chromium" && oracle.FindChromium() == "" && opts.Chrome == "" {
 		fmt.Fprintln(os.Stderr, "oracle: chromium not found (set $CHROME or -chrome)")
 		return 2
 	}
@@ -125,16 +135,8 @@ func run(ctx context.Context, opts oracle.Options, update bool, reportPath, text
 }
 
 func defaultTmp() string {
-	if d := os.Getenv("ORACLE_TMP"); d != "" {
+	if d := oracle.DefaultProfileRoot(); d != "" {
 		return d
 	}
-	if d := "/tmp/claude-1000/s/968943146601/scratchpad"; dirExists(d) {
-		return filepath.Join(d, "oracle")
-	}
 	return filepath.Join(os.TempDir(), "browser-oracle")
-}
-
-func dirExists(d string) bool {
-	st, err := os.Stat(d)
-	return err == nil && st.IsDir()
 }

@@ -9,5 +9,6 @@
       "js": "R.reflectDefineFalse"
     }
   ],
-  "known_failure": "js: host exotic objects have no [[DefineOwnProperty]] hook, so an accessor descriptor on a DOMStringMap is defined as an ordinary property instead of failing (js/TODO.md)"
+  "known_failure": "js: host exotic objects have no [[DefineOwnProperty]] hook, so an accessor descriptor on a DOMStringMap is defined as an ordinary property instead of failing (js/TODO.md)",
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
 }

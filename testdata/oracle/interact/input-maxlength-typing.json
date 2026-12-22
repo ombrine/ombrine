@@ -1,0 +1,27 @@
+{
+  "title": "Typing past maxlength stops at the limit; the value is not tooLong",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#t"
+    },
+    {
+      "do": "type",
+      "text": "abcdefg"
+    }
+  ],
+  "probes": [
+    {
+      "js": "t.value"
+    },
+    {
+      "js": "t.validity.tooLong"
+    },
+    {
+      "js": "t.validity.valid"
+    }
+  ],
+  "second_opinion": "Not probed: the number of input events while typing past maxlength differs (Chromium and Firefox fire none for rejected keys, WebKit and ours fire one per key): underspecified."
+}

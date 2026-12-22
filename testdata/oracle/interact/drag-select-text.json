@@ -1,0 +1,47 @@
+{
+  "title": "Pressing at the start of a line and dragging past its end selects the whole line text",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "down",
+      "sel": "#s1",
+      "at": [
+        1,
+        10
+      ]
+    },
+    {
+      "do": "move",
+      "at": [
+        200,
+        20
+      ]
+    },
+    {
+      "do": "move",
+      "at": [
+        650,
+        20
+      ]
+    },
+    {
+      "do": "up",
+      "at": [
+        650,
+        20
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "js": "getSelection().toString()"
+    },
+    {
+      "js": "getSelection().isCollapsed"
+    },
+    {
+      "js": "getSelection().rangeCount"
+    }
+  ]
+}

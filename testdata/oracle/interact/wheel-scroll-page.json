@@ -1,0 +1,27 @@
+{
+  "title": "A wheel event over the document scrolls the page by the delta",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "wheel",
+      "at": [
+        400,
+        400
+      ],
+      "dy": 300
+    },
+    {
+      "do": "frames",
+      "n": 4
+    }
+  ],
+  "probes": [
+    {
+      "js": "scrollY"
+    },
+    {
+      "js": "sc>0"
+    }
+  ]
+}

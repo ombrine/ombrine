@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>frame child</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;background:#ffe}</style>
+<script>window.FL=[];</script></head><body>
+<button id=fb style="position:absolute;left:20px;top:20px;width:100px;height:30px">frame button</button>
+<input id=fi style="position:absolute;left:20px;top:80px;width:150px;height:24px;box-sizing:border-box">
+<script>document.addEventListener("click",function(e){FL.push("click:"+(e.target.id||e.target.localName)+":"+e.clientX+","+e.clientY)});
+document.addEventListener("focusin",function(e){FL.push("focusin:"+(e.target.id||e.target.localName))});</script>
+</body></html>

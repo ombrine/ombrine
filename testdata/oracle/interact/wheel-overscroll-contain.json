@@ -1,0 +1,26 @@
+{
+  "title": "overscroll-behavior: contain on a scrolled-to-end box stops the wheel scroll from chaining to the page",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "wheel",
+      "sel": "#s",
+      "dy": 200
+    },
+    {
+      "do": "frames",
+      "n": 4
+    }
+  ],
+  "probes": [
+    {
+      "js": "[start, s.scrollTop]"
+    },
+    {
+      "js": "scrollY"
+    }
+  ],
+  "known_failure": "engine: overscroll-behavior is not implemented: a wheel scroll over a box already at its end chains to the page even with overscroll-behavior: contain",
+  "second_opinion": "WebKitGTK agrees with Chromium; Firefox also chains the WebDriver-synthesized wheel scroll. CSS Overscroll Behavior is explicit that contain stops chaining: our bug."
+}

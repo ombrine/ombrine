@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Enter on a focused fragment link follows it (click event with detail 0, hash updated)</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<button id=before style="position:absolute;left:10px;top:10px;width:60px;height:24px">x</button>
+<a id=lnk href="#end" style="position:absolute;left:100px;top:10px">to end</a>
+<div style="height:2000px"></div><div id=end>end</div>
+<script>lnk.addEventListener("click",function(e){log("click:"+e.detail+":"+e.isTrusted)});</script>
+</body></html>

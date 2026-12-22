@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>setPointerCapture in pointerdown retargets later pointer and mouse events to the capturing element until pointerup</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<div id=a style="position:absolute;left:20px;top:20px;width:100px;height:100px;background:#dde;touch-action:none"></div>
+<div id=b style="position:absolute;left:300px;top:20px;width:100px;height:100px;background:#edd"></div>
+<script>var held=false,moves={};a.addEventListener("pointerdown",function(e){a.setPointerCapture(e.pointerId);held=true;log("down:"+a.hasPointerCapture(e.pointerId))});
+var M=[];["gotpointercapture","lostpointercapture","pointerup","mouseup"].forEach(function(t){document.addEventListener(t,function(e){(t==="mouseup"?M:L).push(t+":"+nm(e.target));if(t==="pointerup")held=false},true)});
+["pointermove","mousemove"].forEach(function(t){document.addEventListener(t,function(e){if(held)moves[t+":"+nm(e.target)]=1},true)});</script>
+</body></html>

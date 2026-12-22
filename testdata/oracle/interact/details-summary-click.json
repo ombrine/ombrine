@@ -1,0 +1,26 @@
+{
+  "title": "Clicking a summary opens its details and fires toggle asynchronously; a second click closes it",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#s"
+    },
+    {
+      "do": "frames",
+      "n": 2
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "d.open"
+    },
+    {
+      "layout": "#p"
+    }
+  ]
+}

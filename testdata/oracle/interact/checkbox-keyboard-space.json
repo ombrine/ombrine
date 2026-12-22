@@ -1,0 +1,26 @@
+{
+  "title": "Space toggles a focused checkbox (click, input, change)",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#before"
+    },
+    {
+      "do": "tab"
+    },
+    {
+      "do": "key",
+      "key": " "
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "c.checked"
+    }
+  ]
+}

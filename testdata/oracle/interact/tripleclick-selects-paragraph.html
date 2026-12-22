@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Triple-clicking inside a paragraph selects the whole paragraph</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<p id=p1 style="position:absolute;left:10px;top:10px;margin:0;width:700px">first <b>bold</b> paragraph text</p>
+<p id=p2 style="position:absolute;left:10px;top:60px;margin:0;width:700px">second paragraph</p>
+</body></html>

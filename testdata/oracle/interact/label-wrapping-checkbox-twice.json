@@ -1,0 +1,27 @@
+{
+  "title": "Clicking the text of a label that wraps a checkbox twice checks then unchecks it",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#t"
+    },
+    {
+      "do": "wait",
+      "ms": 600
+    },
+    {
+      "do": "click",
+      "sel": "#t"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "document.getElementById('c').checked"
+    }
+  ]
+}

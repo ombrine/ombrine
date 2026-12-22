@@ -1,0 +1,49 @@
+{
+  "title": "Typing with Enter in a textarea inserts a line break; Backspace deletes back across it",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#ta"
+    },
+    {
+      "do": "type",
+      "text": "ab"
+    },
+    {
+      "do": "key",
+      "key": "Enter"
+    },
+    {
+      "do": "type",
+      "text": "cd"
+    },
+    {
+      "do": "key",
+      "key": "Enter"
+    },
+    {
+      "do": "key",
+      "key": "Backspace"
+    },
+    {
+      "do": "key",
+      "key": "ArrowLeft"
+    },
+    {
+      "do": "type",
+      "text": "X"
+    }
+  ],
+  "probes": [
+    {
+      "js": "JSON.stringify(ta.value)"
+    },
+    {
+      "js": "ta.selectionStart"
+    }
+  ],
+  "known_failure": "engine/webapi: selectionStart/selectionEnd do not follow user editing (stay 0 after typing into a textarea); the value itself is right",
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
+}

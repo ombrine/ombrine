@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>JSON.stringify and Array.isArray treat arrays from another realm (a same-origin iframe) as arrays</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}</style></head>
+<body>
+<iframe id=f src="cross-realm-child.html" style="width:10px;height:10px;border:0"></iframe>
+<script>
+document.getElementById("f").addEventListener("load",function(){
+var W=document.getElementById("f").contentWindow;
+var arr=W.arr,obj=W.obj;
+window.R={
+  isArray:[Array.isArray(arr), arr instanceof Array, Array.isArray(obj.a)],
+  stringify:JSON.stringify(arr),
+  nested:JSON.stringify(obj),
+  concat:[].concat(arr).length,
+  innerStringify:W.JSON.stringify([1,[2]])
+};
+});
+</script>
+</body></html>

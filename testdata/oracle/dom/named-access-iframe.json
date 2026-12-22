@@ -1,0 +1,11 @@
+{
+  "title": "Window named access: an iframe found by id is the element, one found by name is its WindowProxy",
+  "source": "original (found writing interact/iframe-click)",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ],
+  "known_failure": "webapi: window named access returns the iframe's WindowProxy for an iframe matched only by id; per HTML only a child navigable's target name (the name attribute) yields the WindowProxy, an id yields the element (webapi named-property lookup)",
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
+}

@@ -1,0 +1,40 @@
+{
+  "title": "setPointerCapture in pointerdown retargets later pointer and mouse events to the capturing element until pointerup",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "down",
+      "sel": "#a"
+    },
+    {
+      "do": "move",
+      "sel": "#b"
+    },
+    {
+      "do": "up",
+      "sel": "#b"
+    },
+    {
+      "do": "move",
+      "sel": "#b",
+      "at": [
+        10,
+        10
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "M"
+    },
+    {
+      "js": "Object.keys(moves).sort()"
+    }
+  ],
+  "known_failure": "webapi/engine: Element.setPointerCapture is a no-op: hasPointerCapture is false, no gotpointercapture/lostpointercapture, and later pointer and mouse events are not retargeted to the capturing element",
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
+}

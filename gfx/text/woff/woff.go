@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 )
 
@@ -19,6 +20,10 @@ var MaxDecodedSize = 64 << 20
 
 // maxTables bounds the number of tables accepted in a font directory.
 const maxTables = 4096
+
+// maxCollectionFonts bounds the fonts of a WOFF2 collection (the value of
+// sfnt.MaxCollectionFonts, which rejects larger collections anyway).
+const maxCollectionFonts = 512
 
 var (
 	// ErrFormat reports malformed input.
@@ -125,23 +130,53 @@ func decodeWOFF1(data []byte) ([]byte, error) {
 		if en.comp == en.orig {
 			tb = src
 		} else {
-			zr, err := zlib.NewReader(bytes.NewReader(src))
-			if err != nil {
-				return nil, fmt.Errorf("%w: %v", ErrFormat, err)
-			}
-			tb = make([]byte, en.orig)
-			if _, err := io.ReadFull(zr, tb); err != nil {
-				return nil, fmt.Errorf("%w: zlib: %v", ErrFormat, err)
-			}
-			// The stream must end exactly at origLength.
-			var one [1]byte
-			if n, _ := zr.Read(one[:]); n != 0 {
-				return nil, fmt.Errorf("%w: table larger than declared", ErrFormat)
+			var err error
+			if tb, err = inflateTable(src, int(en.orig)); err != nil {
+				return nil, err
 			}
 		}
 		tables = append(tables, table{tag: en.tag, data: tb})
 	}
 	return buildFonts([]fontDef{{flavor: flavor, tables: seq(len(tables))}}, tables, false)
+}
+
+// maxDeflateRatio is the largest expansion deflate can encode (a 258-byte
+// match in 2 bits).
+const maxDeflateRatio = 1032
+
+// inflateTable decompresses one zlib-compressed WOFF 1.0 table that must
+// inflate to exactly orig bytes. The output buffer grows with the data
+// actually decompressed instead of being allocated from the declared size,
+// so a tiny corrupt stream cannot force a large allocation, and the
+// Adler-32 trailer is verified.
+func inflateTable(src []byte, orig int) ([]byte, error) {
+	if int64(orig) > maxDeflateRatio*int64(len(src)) {
+		return nil, fmt.Errorf("%w: table larger than its compressed data allows", ErrFormat)
+	}
+	zr, err := zlib.NewReader(bytes.NewReader(src))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrFormat, err)
+	}
+	buf := make([]byte, 0, min(orig, 4*len(src)+4096))
+	for len(buf) < orig {
+		if len(buf) == cap(buf) {
+			buf = slices.Grow(buf, min(cap(buf), orig-len(buf)))
+		}
+		n, err := io.ReadFull(zr, buf[len(buf):min(cap(buf), orig)])
+		buf = buf[:len(buf)+n]
+		if err != nil {
+			return nil, fmt.Errorf("%w: zlib: %v", ErrFormat, err)
+		}
+	}
+	// The stream must end exactly at orig; reading to EOF also makes the
+	// zlib reader verify the Adler-32 trailer.
+	var one [1]byte
+	if n, err := io.ReadFull(zr, one[:]); n != 0 {
+		return nil, fmt.Errorf("%w: table larger than declared", ErrFormat)
+	} else if err != io.EOF {
+		return nil, fmt.Errorf("%w: zlib: %v", ErrFormat, err)
+	}
+	return buf, nil
 }
 
 func seq(n int) []int {

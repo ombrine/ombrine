@@ -1,0 +1,30 @@
+{
+  "title": "A \"/\" shortcut handler that calls preventDefault on keydown focuses the search box without inserting the slash",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#p"
+    },
+    {
+      "do": "key",
+      "key": "/"
+    },
+    {
+      "do": "type",
+      "text": "ab/"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "q.value"
+    },
+    {
+      "js": "document.activeElement.id"
+    }
+  ]
+}

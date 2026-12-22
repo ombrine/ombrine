@@ -1,0 +1,33 @@
+{
+  "title": "Clicking a fragment link scrolls to the target, updates location.hash and :target, and fires hashchange",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#lnk"
+    },
+    {
+      "do": "frames",
+      "n": 2
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "location.hash"
+    },
+    {
+      "js": "scrollY"
+    },
+    {
+      "js": "sec.matches(':target')"
+    },
+    {
+      "css": "#sec",
+      "prop": "background-color"
+    }
+  ]
+}

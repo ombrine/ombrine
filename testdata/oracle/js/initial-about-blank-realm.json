@@ -1,0 +1,23 @@
+{
+  "title": "A script-created iframe's initial about:blank window is a full realm with its own builtins, synchronously",
+  "source": "original (found writing js/json-stringify-cross-realm-array)",
+  "probes": [
+    {
+      "js": "R.types"
+    },
+    {
+      "js": "R.distinct"
+    },
+    {
+      "js": "R.url"
+    },
+    {
+      "js": "R.docReady"
+    },
+    {
+      "js": "R.of"
+    }
+  ],
+  "known_failure": "webapi/engine: a script-created iframe's initial about:blank realm is incomplete (Array.of missing) and its document stays readyState 'loading'; browsers give a full realm and a complete initial document synchronously",
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
+}

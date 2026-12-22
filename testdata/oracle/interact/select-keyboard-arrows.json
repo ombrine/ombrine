@@ -1,0 +1,44 @@
+{
+  "title": "A focused closed select changes its value with ArrowDown/ArrowUp and fires input and change each time",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#before"
+    },
+    {
+      "do": "tab"
+    },
+    {
+      "do": "key",
+      "key": "ArrowDown"
+    },
+    {
+      "do": "key",
+      "key": "ArrowDown"
+    },
+    {
+      "do": "key",
+      "key": "ArrowDown"
+    },
+    {
+      "do": "key",
+      "key": "ArrowUp"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "s.value"
+    },
+    {
+      "js": "s.selectedIndex"
+    },
+    {
+      "js": "document.activeElement.id"
+    }
+  ]
+}

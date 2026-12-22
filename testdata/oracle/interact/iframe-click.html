@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Clicks inside a same-origin iframe target the frame document; focus moves into the frame and typing goes there</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<iframe id=fr src="frame-child.html" style="position:absolute;left:20px;top:20px;width:400px;height:200px;border:2px solid #000"></iframe>
+<script>function FR(){return document.getElementById("fr")}document.addEventListener("click",function(e){log("top-click:"+nm(e.target))});</script>
+</body></html>

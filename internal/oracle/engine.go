@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"browser/engine"
 	"browser/layout"
 	"browser/netload"
+	"browser/platform"
 )
 
 // sideResult is what one engine reports for a case.
@@ -25,6 +27,9 @@ type sideResult struct {
 	Errors []string // script errors seen by the monitor (and console)
 	Shot   *rgbaImage
 	Fatal  error // the case could not be run at all
+	// Unsupported: the engine's driver cannot perform one of the steps
+	// (reported as n/a in second-opinion runs).
+	Unsupported bool
 }
 
 var scrollbarOnce sync.Once
@@ -157,7 +162,13 @@ func pollTrue(ctx context.Context, what string, eval func(context.Context, strin
 	return fmt.Errorf("%s: timed out", what)
 }
 
-const settledCond = `document.readyState==='complete'&&window.__oracleSettled===true`
+// settledCond: loaded, two tasks after the load event, and no external
+// script still loading (bounded: a script that never fires load or error,
+// such as one inserted through innerHTML, stops counting after 2 s).
+const settledCond = `document.readyState==='complete'&&window.__oracleSettled===true&&(window.__oraclePending()===0||Date.now()-window.__oracleSettledAt>2000)`
+
+// scriptsDoneCond is polled before the monitor is read at the end.
+const scriptsDoneCond = `!window.__oraclePending||window.__oraclePending()===0`
 
 const errorsExpr = `window.__oracleErrors?window.__oracleErrors.slice(0,50):['oracle monitor missing (injected script did not run)']`
 
@@ -203,6 +214,18 @@ func runEngine(ctx context.Context, srv *Server, c *Case) (res sideResult) {
 	if err != nil || vp != fmt.Sprintf("[%d,%d]", w, DefaultHeight) {
 		res.Fatal = fmt.Errorf("viewport is %s (%v), want [%d,%d]", vp, err, w, DefaultHeight)
 		return
+	}
+	if len(c.Spec.Steps) > 0 {
+		sctx, sc := context.WithTimeout(ctx, 60*time.Second)
+		// the GUI's window has keyboard focus while the user types
+		ep.p.SendInput(platform.FocusEvent{Focused: true})
+		err := runSteps(sctx, engineDriver{ep}, c.Spec.Steps)
+		sc()
+		if err != nil {
+			res.Fatal = err
+			res.Errors = ep.collectErrors(ctx)
+			return
+		}
 	}
 	res.Probes = make([]probeResult, len(c.Spec.Probes))
 	if needsShot(c) {
@@ -271,6 +294,9 @@ func runEngine(ctx context.Context, srv *Server, c *Case) (res sideResult) {
 }
 
 func (ep *enginePage) collectErrors(ctx context.Context) []string {
+	pctx, pc := evalTimeout(ctx, 10*time.Second)
+	pollTrue(pctx, "pending scripts", ep.eval, scriptsDoneCond, 10*time.Second)
+	pc()
 	ectx, ec := evalTimeout(ctx, 5*time.Second)
 	s, err := ep.eval(ectx, errorsExpr)
 	ec()
@@ -375,4 +401,69 @@ func nodeDesc(n *dom.Node) any {
 	id, _ := n.GetAttribute("id")
 	class, _ := n.GetAttribute("class")
 	return describeNodeParts(n.LocalName, id, class)
+}
+
+// engineDriver performs input steps through Page.SendInput, the path the
+// GUI uses for window-system events.
+type engineDriver struct{ ep *enginePage }
+
+func (d engineDriver) evalJSON(ctx context.Context, expr string) (string, error) {
+	c, cancel := evalTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return d.ep.eval(c, expr)
+}
+
+func (d engineDriver) supports(string) bool { return true }
+
+func platformMods(m int) platform.Mods {
+	var out platform.Mods
+	if m&modShift != 0 {
+		out |= platform.ModShift
+	}
+	if m&modCtrl != 0 {
+		out |= platform.ModCtrl
+	}
+	if m&modAlt != 0 {
+		out |= platform.ModAlt
+	}
+	if m&modMeta != 0 {
+		out |= platform.ModMeta
+	}
+	return out
+}
+
+func (d engineDriver) dispatch(ctx context.Context, acts []inputAction) error {
+	p := d.ep.p
+	px := func(v float64) int { return int(math.Round(v)) } // DPR 1
+	for _, a := range acts {
+		mods := platformMods(a.Mods)
+		switch a.Kind {
+		case "move":
+			p.SendInput(platform.MouseEvent{X: px(a.X), Y: px(a.Y), Buttons: a.Buttons, Mods: mods, Kind: platform.MouseMove})
+		case "down":
+			p.SendInput(platform.MouseEvent{X: px(a.X), Y: px(a.Y), Button: a.Button, Buttons: a.Buttons, Mods: mods, Kind: platform.MouseDown})
+		case "up":
+			p.SendInput(platform.MouseEvent{X: px(a.X), Y: px(a.Y), Button: a.Button, Buttons: a.Buttons, Mods: mods, Kind: platform.MouseUp})
+		case "wheel":
+			p.SendInput(platform.WheelEvent{X: px(a.X), Y: px(a.Y), DX: a.DX, DY: a.DY, DeltaMode: platform.DeltaPixel, Mods: mods})
+		case "keydown", "keyup":
+			k := a.Key
+			text := k.Text
+			if a.Kind == "keyup" || a.Mods&(modCtrl|modAlt|modMeta) != 0 || text == "\r" {
+				text = "" // releases, shortcuts and Enter insert no text
+			}
+			p.SendInput(platform.KeyEvent{Key: k.Key, Code: k.Code, Text: text, Mods: mods, Down: a.Kind == "keydown"})
+		case "insert":
+			// an input method commit: a key event pair whose key and text
+			// are the committed string (see platform's IME protocol)
+			p.SendInput(platform.KeyEvent{Key: a.Text, Text: a.Text, Down: true})
+			p.SendInput(platform.KeyEvent{Key: a.Text, Down: false})
+		}
+	}
+	// barrier: input tasks run before ordinary tasks, so once this one
+	// ran every event above has been handled
+	if !p.Do(ctx, func(*engine.Doc) {}) {
+		return errors.New("engine page closed or timed out handling input")
+	}
+	return nil
 }

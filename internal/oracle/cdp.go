@@ -50,6 +50,7 @@ type Chrome struct {
 	mu      sync.Mutex
 	nextID  int64
 	pending map[int64]chan cdpResponse
+	tabs    map[string]*Tab // by session id, for events
 	readErr error
 	closed  bool
 	done    chan struct{} // reader exited
@@ -73,6 +74,7 @@ type cdpMessage struct {
 	ID        int64           `json:"id"`
 	Method    string          `json:"method"`
 	SessionID string          `json:"sessionId"`
+	Params    json.RawMessage `json:"params"`
 	Result    json.RawMessage `json:"result"`
 	Error     *struct {
 		Code    int    `json:"code"`
@@ -82,27 +84,6 @@ type cdpMessage struct {
 }
 
 var devtoolsRe = regexp.MustCompile(`DevTools listening on (ws://\S+)`)
-
-// live tracks running Chromium instances so KillAll (signal handlers,
-// panics in the caller) can reap them.
-var (
-	liveMu sync.Mutex
-	live   = map[*Chrome]bool{}
-)
-
-// KillAll stops every Chromium this process launched. Safe to call from a
-// signal handler goroutine.
-func KillAll() {
-	liveMu.Lock()
-	cs := make([]*Chrome, 0, len(live))
-	for c := range live {
-		cs = append(cs, c)
-	}
-	liveMu.Unlock()
-	for _, c := range cs {
-		c.Close()
-	}
-}
 
 // LaunchChrome starts headless Chromium with a fresh profile directory
 // created under tmpRoot and connects to its browser DevTools endpoint.
@@ -143,6 +124,7 @@ func LaunchChrome(exe, tmpRoot string) (*Chrome, error) {
 		"--force-color-profile=srgb",
 		"--font-render-hinting=none",
 		"--disable-lcd-text",
+		"--disable-smooth-scrolling",
 		"--password-store=basic",
 		"--use-mock-keychain",
 		"about:blank",
@@ -161,10 +143,8 @@ func LaunchChrome(exe, tmpRoot string) (*Chrome, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	c := &Chrome{cmd: cmd, profile: profile, pending: map[int64]chan cdpResponse{}, done: make(chan struct{})}
-	liveMu.Lock()
-	live[c] = true
-	liveMu.Unlock()
+	c := &Chrome{cmd: cmd, profile: profile, pending: map[int64]chan cdpResponse{}, tabs: map[string]*Tab{}, done: make(chan struct{})}
+	registerLive(c)
 
 	urlCh := make(chan string, 1)
 	go func() {
@@ -246,8 +226,19 @@ func (c *Chrome) readLoop() {
 			return
 		}
 		var m cdpMessage
-		if json.Unmarshal(b, &m) != nil || m.ID == 0 {
-			continue // events are not used
+		if json.Unmarshal(b, &m) != nil {
+			continue
+		}
+		if m.ID == 0 {
+			if m.SessionID != "" && m.Method != "" {
+				c.mu.Lock()
+				t := c.tabs[m.SessionID]
+				c.mu.Unlock()
+				if t != nil {
+					t.event(m.Method, m.Params)
+				}
+			}
+			continue
 		}
 		c.mu.Lock()
 		ch := c.pending[m.ID]
@@ -362,9 +353,7 @@ func (c *Chrome) Close() {
 			c.ws.c.Close()
 		}
 		killByProfile(c.profile)
-		liveMu.Lock()
-		delete(live, c)
-		liveMu.Unlock()
+		unregisterLive(c)
 	})
 }
 
@@ -424,6 +413,14 @@ type Tab struct {
 	c       *Chrome
 	target  string
 	session string
+
+	emu        sync.Mutex
+	exceptions []cdpException // Runtime.exceptionThrown, minus revoked ones
+}
+
+type cdpException struct {
+	id   int64
+	text string
 }
 
 // NewTab opens a fresh about:blank tab and sets the device metrics and
@@ -444,6 +441,9 @@ func (c *Chrome) NewTab(ctx context.Context, width, height int) (*Tab, error) {
 		return nil, err
 	}
 	t.session = ar.SessionID
+	c.mu.Lock()
+	c.tabs[t.session] = t
+	c.mu.Unlock()
 	steps := []struct {
 		m string
 		p any
@@ -479,6 +479,9 @@ func (t *Tab) Navigate(ctx context.Context, url string) error {
 	var r struct {
 		ErrorText string `json:"errorText"`
 	}
+	t.emu.Lock()
+	t.exceptions = nil
+	t.emu.Unlock()
 	if err := t.call(ctx, "Page.navigate", map[string]any{"url": url}, &r); err != nil {
 		return err
 	}
@@ -536,5 +539,8 @@ func (t *Tab) Screenshot(ctx context.Context) ([]byte, error) {
 func (t *Tab) Close() {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	t.c.mu.Lock()
+	delete(t.c.tabs, t.session)
+	t.c.mu.Unlock()
 	t.c.Call(ctx, "", "Target.closeTarget", map[string]any{"targetId": t.target}, nil)
 }

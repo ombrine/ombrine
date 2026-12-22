@@ -1,0 +1,28 @@
+{
+  "title": "Text committed without key events (IME-less insertion) fires beforeinput/input insertText with the whole string and no keydown",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#t"
+    },
+    {
+      "do": "insert",
+      "text": "héllo wörld"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "t.value"
+    },
+    {
+      "js": "t.selectionStart"
+    }
+  ],
+  "known_failure": "engine: an IME-less text commit (platform KeyEvent with Key == Text == the string) fires keydown/keypress/keyup around the insertion, where Chromium's Input.insertText fires only beforeinput/input; and selectionStart stays 0 after user input (the edit caret is not reflected in selectionStart)",
+  "second_opinion": "n/a: WebDriver has no text insertion without key events."
+}

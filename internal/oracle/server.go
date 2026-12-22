@@ -14,32 +14,49 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 )
 
-// monitorJS is injected right after the doctype of every served case. It
-// records script errors in a non-enumerable window.__oracleErrors (runtime
-// and syntax errors, failed script loads, unhandled rejections), keeps
-// pristine JSON/String references for the probe runner, flips
-// window.__oracleSettled two task boundaries after load (so load-handler
-// rejections and zero-delay timers have run), and removes its own
-// <script> element so DOM probes cannot see it.
+// monitorJS is injected right after the doctype of every served page,
+// so it runs before any fixture script in every engine. It records script
+// errors in a non-enumerable window.__oracleErrors (runtime and syntax
+// errors, failed script loads, unhandled rejections; a same-origin child
+// frame records into its parent's list), keeps pristine JSON/String
+// references for the probe runner, flips window.__oracleSettled two task
+// boundaries after load (so load-handler rejections and zero-delay timers
+// have run), tracks external scripts that have not finished loading
+// (window.__oraclePending(): late, script-inserted loads must complete
+// before the monitor is read), and removes its own <script> element so
+// DOM probes cannot see it.
 const monitorJS = `<script>(function(){
-var errs=[],S=String,J=JSON.stringify,P=JSON.parse,D=Object.defineProperty;
-D(window,'__oracleErrors',{value:errs});
-D(window,'__oracleJSON',{value:{stringify:J,parse:P,String:S}});
-D(window,'__oracleSettled',{value:false,writable:true});
-window.addEventListener('error',function(e){
+var errs=null,S=String,J=JSON.stringify,P=JSON.parse,D=Object.defineProperty,W=window,pre='';
+try{if(W.parent!==W&&W.parent.__oracleErrors){errs=W.parent.__oracleErrors;pre='frame: ';}}catch(e){}
+if(!errs)errs=[];
+function rec(m){if(errs.length<200)errs.push(pre+m);}
+var fin=typeof WeakSet==='function'?new WeakSet():null;
+D(W,'__oracleErrors',{value:errs});
+D(W,'__oracleJSON',{value:{stringify:J,parse:P,String:S}});
+D(W,'__oracleSettled',{value:false,writable:true});
+D(W,'__oracleSettledAt',{value:0,writable:true});
+function isScript(t){return t&&t!==W&&t.nodeType===1&&S(t.localName).toLowerCase()==='script'&&t.namespaceURI==='http://www.w3.org/1999/xhtml';}
+var jsTypes=/^(|text\/javascript|application\/javascript|text\/ecmascript|application\/ecmascript|text\/jscript|module)$/;
+D(W,'__oraclePending',{value:function(){if(!fin)return 0;var n=0,l=document.getElementsByTagName('script');
+ for(var i=0;i<l.length;i++){var s=l[i];if(!s.hasAttribute('src')||s.noModule||fin.has(s))continue;
+  var ty=s.getAttribute('type');ty=ty===null?'':S(ty).trim().toLowerCase();
+  if(!jsTypes.test(ty)&&s.getAttribute('type')!==null)continue;n++;}return n;}});
+W.addEventListener('error',function(e){
  var t=e.target;
- if(t&&t!==window&&t.nodeType===1){
-  if(S(t.tagName).toLowerCase()==='script')errs.push('script load failed: '+(t.getAttribute('src')||''));
+ if(t&&t!==W&&t.nodeType===1){
+  if(isScript(t)){if(fin)fin.add(t);rec('script load failed: '+(t.getAttribute('src')||''));}
   return;
  }
- errs.push('error: '+(e.message||S(e.error)));
+ rec('error: '+(e.message||S(e.error)));
 },true);
-window.addEventListener('unhandledrejection',function(e){
- var r=e.reason;errs.push('unhandled rejection: '+S(r&&r.message!==undefined?r.message:r));
+W.addEventListener('load',function(e){if(fin&&isScript(e.target))fin.add(e.target);},true);
+W.addEventListener('unhandledrejection',function(e){
+ var r=e.reason;rec('unhandled rejection: '+S(r&&r.message!==undefined?r.message:r));
 });
-window.addEventListener('load',function(){setTimeout(function(){setTimeout(function(){window.__oracleSettled=true;},0);},0);});
+W.addEventListener('load',function(e){if(e.target!==document&&e.target!==W)return;setTimeout(function(){setTimeout(function(){W.__oracleSettled=true;W.__oracleSettledAt=Date.now();},0);},0);});
 var cs=document.currentScript;if(cs&&cs.parentNode)cs.parentNode.removeChild(cs);
 })();</script>`
 
@@ -127,6 +144,15 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", ct)
 		w.Write(v)
+		return
+	}
+	if strings.HasPrefix(p, "/oracle/slow/") {
+		// a resource that fails late (harness self-check "late load")
+		select {
+		case <-time.After(400 * time.Millisecond):
+		case <-r.Context().Done():
+		}
+		http.NotFound(w, r)
 		return
 	}
 	if p == "/favicon.ico" {

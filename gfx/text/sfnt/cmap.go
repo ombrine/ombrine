@@ -228,14 +228,16 @@ func (c *cmapInfo) lookup(r rune) uint32 {
 			case code > end:
 				lo = m + 1
 			default:
-				g := s.u32(o + 8)
+				// uint64: startGlyphID + (code - start) must not wrap
+				// past 2^32 back into the valid glyph range.
+				g := uint64(s.u32(o + 8))
 				if c.format == 12 {
-					g += code - start
+					g += uint64(code - start)
 				}
 				if g > 0xFFFF {
 					return 0
 				}
-				return g
+				return uint32(g)
 			}
 		}
 	}

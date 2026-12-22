@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Enter in a text field submits the form through its default button: a synthetic click on the button, then submit with it as submitter</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<form id=f action="/nowhere"><input id=t name=q style="position:absolute;left:10px;top:10px;width:150px;height:24px">
+<input id=t2 name=r style="position:absolute;left:10px;top:50px;width:150px;height:24px">
+<button id=go style="position:absolute;left:200px;top:10px;width:60px;height:30px">Go</button></form>
+<script>document.getElementById("f").addEventListener("submit",function(e){e.preventDefault();log("submit:"+nm(e.submitter))});
+document.addEventListener("click",function(e){log("click:"+nm(e.target)+":"+e.detail+":"+e.isTrusted)});
+document.addEventListener("keydown",function(e){log("keydown:"+e.key)});</script>
+</body></html>

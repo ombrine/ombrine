@@ -23,46 +23,82 @@ var faultCases = []struct{ name, html string }{
 	{"load-rejection", `<script>window.addEventListener("load",function(){Promise.reject(new Error("late"));});</script>`},
 	{"timer", `<script>setTimeout(function(){missingFixtureFunction();},0);</script>`},
 	{"after-noise", `<script>for(var i=0;i<300;i++)console.log("noise",i);missingFixtureFunction();</script>`},
+	{"late-load", `<script>window.addEventListener("load",function(){setTimeout(function(){var s=document.createElement("script");s.src="/oracle/slow/late.js";document.body.appendChild(s);},0);});</script>`},
+	{"frame-runtime", `<iframe src="fault-frame-child.html"></iframe>`},
+	{"handler-rejection", `<script>window.addEventListener("load",async function(){await null;throw new Error("async load handler");});</script>`},
 }
 
-// SelfTest proves the harness detects failures: script errors on both
-// engines, a deliberately wrong expectation, XPASS, pixel differences, and
-// that the injected monitor is invisible to DOM probes.
-func SelfTest(ctx context.Context, ch *Chrome, srv *Server) ([]string, error) {
+// channelFaults are only visible to an engine-level error channel (the
+// in-page monitor is not injected into srcdoc documents): CDP
+// Runtime.exceptionThrown, BiDi log.entryAdded, our console hook.
+var channelFaults = []struct{ name, html string }{
+	{"srcdoc-frame", `<iframe srcdoc="<script>missingSrcdocFunction();</script>"></iframe>`},
+}
+
+// errorChannel is implemented by reference engines with a protocol-level
+// exception channel (RefPage.ProtocolErrors is not always nil).
+type errorChannel interface{ HasErrorChannel() bool }
+
+func hasErrorChannel(b RefBrowser) bool {
+	ec, ok := b.(errorChannel)
+	return ok && ec.HasErrorChannel()
+}
+
+// faultCase builds the fixture for one fault (with its helper pages).
+func faultCase(name, html string) *Case {
+	return &Case{Name: "selftest/fault-" + name, Category: "selftest",
+		HTML: []byte(`<!doctype html><p id=x>ready</p>` + html),
+		Spec: Spec{Probes: []Probe{{JS: `document.getElementById("x").textContent`}}}}
+}
+
+// faultHelpers are extra pages the fault fixtures load.
+func addFaultHelpers(srv *Server) {
+	srv.AddCase(&Case{Name: "selftest/fault-frame-child", Category: "selftest",
+		HTML: []byte(`<!doctype html><p>child</p><script>missingFrameFunction();</script>`)})
+}
+
+// SelfTest proves the harness detects failures: script errors (runtime,
+// syntax, script load, late load, rejections, load-handler rejection, in
+// a child frame) on both engines, a deliberately wrong expectation, XPASS,
+// pixel differences, and that the injected monitor is invisible to DOM
+// probes.
+func SelfTest(ctx context.Context, b RefBrowser, srv *Server) ([]string, error) {
 	var lines []string
 	pass := func(format string, a ...any) { lines = append(lines, fmt.Sprintf(format, a...)) }
-
-	probe := []Probe{{JS: `document.getElementById("x").textContent`}}
-	for _, f := range faultCases {
-		c := &Case{Name: "selftest/fault-" + f.name, Category: "selftest",
-			HTML: []byte(`<!doctype html><p id=x>ready</p>` + f.html),
-			Spec: Spec{Probes: probe}}
-		srv.AddCase(c)
-		for _, side := range []struct {
-			name string
-			run  func() sideResult
-		}{
-			{"chromium", func() sideResult { return runChrome(ctx, ch, srv, c) }},
-			{"engine", func() sideResult { return runEngine(ctx, srv, c) }},
-		} {
-			r := side.run()
-			if r.Fatal != nil {
-				return lines, fmt.Errorf("%s: %s: unexpected fatal: %v", c.Name, side.name, r.Fatal)
-			}
-			if len(r.Errors) == 0 {
-				return lines, fmt.Errorf("%s: %s did not report the script error", c.Name, side.name)
-			}
-			if v := r.Probes[0].Value; v != "ready" {
-				return lines, fmt.Errorf("%s: %s probe returned %v", c.Name, side.name, v)
-			}
+	addFaultHelpers(srv)
+	for _, side := range []struct {
+		name    string
+		run     func(c *Case) sideResult
+		channel bool
+	}{
+		{b.Name(), func(c *Case) sideResult { return runRef(ctx, b, srv, c) }, hasErrorChannel(b)},
+		{"our engine", func(c *Case) sideResult { return runEngine(ctx, srv, c) }, true},
+	} {
+		ls, err := faultChecks(ctx, side.name, side.run, srv, side.channel)
+		lines = append(lines, ls...)
+		if err != nil {
+			return lines, err
 		}
-		// And the comparison must not call it a pass.
-		cr := compareCase(c, sideResult{Probes: []probeResult{{Value: "ready"}}}, sideResult{Probes: []probeResult{{Value: "ready"}}, Errors: []string{"error: x"}}, "")
+		ls, err = interactCheck(ctx, side.name, side.run, srv)
+		lines = append(lines, ls...)
+		if err != nil {
+			return lines, err
+		}
+	}
+	for _, f := range faultCases {
+		c := faultCase(f.name, f.html)
+		// And the comparison must not call it a pass, whichever side
+		// reported the error.
+		cr := compareCase(c, b.Name(), sideResult{Probes: []probeResult{{Value: "ready"}}}, sideResult{Probes: []probeResult{{Value: "ready"}}, Errors: []string{"error: x"}}, "")
 		if cr.Status != StatusFail {
 			return lines, fmt.Errorf("%s: engine errors scored %s, want fail", c.Name, cr.Status)
 		}
-		pass("fault %-17s detected by chromium and our engine", f.name)
+		cr = compareCase(c, b.Name(), sideResult{Probes: []probeResult{{Value: "ready"}}, Errors: []string{"error: x"}}, sideResult{Probes: []probeResult{{Value: "ready"}}}, "")
+		if cr.Status != StatusError {
+			return lines, fmt.Errorf("%s: reference errors scored %s, want error", c.Name, cr.Status)
+		}
 	}
+	pass("script errors on either side fail the comparison even when every probe matches")
 
 	// A clean control page: no errors, equal results, monitor invisible.
 	ctl := &Case{Name: "selftest/control", Category: "selftest",
@@ -76,12 +112,12 @@ func SelfTest(ctx context.Context, ch *Chrome, srv *Server) ([]string, error) {
 			{Pixels: true, Clip: []float64{0, 0, 200, 70}},
 		}}}
 	srv.AddCase(ctl)
-	cref := runChrome(ctx, ch, srv, ctl)
+	cref := runRef(ctx, b, srv, ctl)
 	cours := runEngine(ctx, srv, ctl)
-	cr := compareCase(ctl, cref, cours, "")
+	cr := compareCase(ctl, b.Name(), cref, cours, "")
 	if cr.Status != StatusPass {
-		return lines, fmt.Errorf("control case did not pass: %s %s (chromium errors %v, engine errors %v, probes %s)",
-			cr.Status, cr.Problem, cr.ChromeErrors, cr.EngineErrors, short(cr.Probes))
+		return lines, fmt.Errorf("control case did not pass: %s %s (reference errors %v, engine errors %v, probes %s)",
+			cr.Status, cr.Problem, cr.RefErrors, cr.EngineErrors, short(cr.Probes))
 	}
 	if !jsonEqual(cref.Probes[1].Value, []any{1.0, 1.0, 3.0, "object", -1.0}) {
 		return lines, fmt.Errorf("monitor visible to the page: %v", cref.Probes[1].Value)
@@ -102,12 +138,12 @@ func SelfTest(ctx context.Context, ch *Chrome, srv *Server) ([]string, error) {
 	for _, m := range mutations {
 		bad := cloneSide(cref)
 		bad.Probes[m.probe] = probeResult{Value: m.v}
-		r := compareCase(ctl, bad, cours, "")
+		r := compareCase(ctl, b.Name(), bad, cours, "")
 		if r.Status != StatusFail {
 			return lines, fmt.Errorf("wrong expectation (%s) scored %s", m.name, r.Status)
 		}
 		ctl.Spec.KnownFailure = "selftest"
-		r = compareCase(ctl, bad, cours, "")
+		r = compareCase(ctl, b.Name(), bad, cours, "")
 		ctl.Spec.KnownFailure = ""
 		if r.Status != StatusXFail {
 			return lines, fmt.Errorf("known failure with wrong expectation (%s) scored %s", m.name, r.Status)
@@ -115,7 +151,7 @@ func SelfTest(ctx context.Context, ch *Chrome, srv *Server) ([]string, error) {
 		pass("wrong expectation (%s) fails, and is XFAIL when marked known", m.name)
 	}
 	ctl.Spec.KnownFailure = "selftest"
-	r := compareCase(ctl, cref, cours, "")
+	r := compareCase(ctl, b.Name(), cref, cours, "")
 	ctl.Spec.KnownFailure = ""
 	if r.Status != StatusXPass {
 		return lines, fmt.Errorf("passing known failure scored %s, want xpass", r.Status)
@@ -129,10 +165,10 @@ func SelfTest(ctx context.Context, ch *Chrome, srv *Server) ([]string, error) {
 		return lines, fmt.Errorf("no control screenshot")
 	}
 	strong := cloneImg(img)
-	b := strong.Bounds()
-	n := b.Dx() * b.Dy() * 2 / 100
+	sb := strong.Bounds()
+	n := sb.Dx() * sb.Dy() * 2 / 100
 	for i := 0; i < n+1; i++ {
-		strong.SetRGBA(i%b.Dx(), i/b.Dx(), color.RGBA{255 - strong.Pix[0], 0, 255, 255})
+		strong.SetRGBA(i%sb.Dx(), i/sb.Dx(), color.RGBA{255 - strong.Pix[0], 0, 255, 255})
 	}
 	if d := comparePixels(img, strong, DefaultThreshold); d.OK {
 		return lines, fmt.Errorf("pixel perturbation not detected: %s", d)

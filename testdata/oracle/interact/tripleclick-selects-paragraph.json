@@ -1,0 +1,24 @@
+{
+  "title": "Triple-clicking inside a paragraph selects the whole paragraph",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "tripleclick",
+      "sel": "#p1",
+      "at": [
+        20,
+        10
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "js": "getSelection().toString().replace(/\\n+$/,'')"
+    },
+    {
+      "js": "getSelection().containsNode(document.getElementById('p1'),true)"
+    }
+  ],
+  "second_opinion": "Not probed: whether the triple-click selection extends into the start of the next paragraph (Chromium, WebKit yes; Firefox, ours no): underspecified."
+}

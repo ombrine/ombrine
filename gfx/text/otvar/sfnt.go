@@ -12,7 +12,7 @@ func TablesFromFont(data []byte, idx int) (t Tables, err error) {
 	off := 0
 	if len(data) >= 12 && string(data[:4]) == "ttcf" {
 		n := int(be32(data, 8))
-		if idx < 0 || idx >= n || !has(data, 12+4*idx, 4) {
+		if idx < 0 || idx >= n || idx > (len(data)-16)/4 || !has(data, 12+4*idx, 4) {
 			return t, errBad
 		}
 		off = int(be32(data, 12+4*idx))

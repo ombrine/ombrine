@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Clicking the text of a label that wraps a checkbox twice checks then unchecks it</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<label id=lab style="position:absolute;left:10px;top:10px;width:200px;height:24px"><input type=checkbox id=c style="margin:0 8px 0 0;width:16px;height:16px"><span id=t>Subscribe</span></label>
+<script>["click","change"].forEach(function(t){document.addEventListener(t,function(e){log(t+":"+nm(e.target))},true)});document.getElementById("c").addEventListener("change",function(){log("checked="+this.checked)});</script>
+</body></html>

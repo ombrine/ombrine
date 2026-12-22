@@ -8,7 +8,9 @@ import (
 // CPAL is a parsed color palette table.
 type CPAL struct {
 	// Palettes holds the palettes; each has NumEntries colors (straight
-	// alpha). Index 0 is the default palette.
+	// alpha), fewer if the font's color record indices run past the record
+	// array. Index 0 is the default palette. Palettes share one backing
+	// array: treat them as read-only.
 	Palettes   [][]color.NRGBA
 	NumEntries int
 	// Types holds the CPAL v1 palette type flags (bit 0 usable with light
@@ -48,26 +50,35 @@ func ParseCPAL(b []byte) (p *CPAL, err error) {
 	if recs == nil {
 		return nil, ErrMalformed
 	}
+	// The spec requires first+numEntries <= numRecords for every palette,
+	// so numEntries can never exceed numRecords.
+	if numEntries > numRecords {
+		return nil, ErrMalformed
+	}
 	p = &CPAL{NumEntries: numEntries}
 	if numEntries == 0 {
 		return p, nil
 	}
+	// Decode the color records once; every palette is a (capacity-capped)
+	// window into this shared slice, so retained memory is bounded by the
+	// input size (4 input bytes per color) however many palettes alias the
+	// same records.
+	all := make([]color.NRGBA, numRecords)
+	for k := range all {
+		r := recs[4*k : 4*k+4]
+		all[k] = color.NRGBA{R: r[2], G: r[1], B: r[0], A: r[3]}
+	}
+	p.Palettes = make([][]color.NRGBA, 0, numPalettes)
 	for i := 0; i < numPalettes; i++ {
 		first := int(c.u16())
 		if c.bad {
 			return nil, ErrMalformed
 		}
-		pal := make([]color.NRGBA, numEntries)
-		for j := 0; j < numEntries; j++ {
-			k := first + j
-			if k >= numRecords {
-				// Out-of-range records: leave transparent black.
-				break
-			}
-			r := recs[4*k : 4*k+4]
-			pal[j] = color.NRGBA{R: r[2], G: r[1], B: r[0], A: r[3]}
-		}
-		p.Palettes = append(p.Palettes, pal)
+		// Out-of-range palettes (first+numEntries > numRecords) are
+		// truncated; Color reports the missing entries as absent.
+		end := min(first+numEntries, numRecords)
+		first = min(first, end)
+		p.Palettes = append(p.Palettes, all[first:end:end])
 	}
 	if version == 1 {
 		// v1 header continues after the index array.

@@ -1,0 +1,27 @@
+{
+  "title": "A wheel event over an overflow:auto box scrolls it by the delta and leaves the page unscrolled",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "wheel",
+      "sel": "#s",
+      "dy": 120
+    },
+    {
+      "do": "frames",
+      "n": 4
+    }
+  ],
+  "probes": [
+    {
+      "js": "s.scrollTop"
+    },
+    {
+      "js": "scrollY"
+    },
+    {
+      "js": "w"
+    }
+  ]
+}

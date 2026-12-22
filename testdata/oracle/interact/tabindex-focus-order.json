@@ -1,0 +1,19 @@
+{
+  "title": "Tab visits positive tabindex in order, then tabindex=0 and naturally focusable elements in tree order, skipping tabindex=-1",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "tab",
+      "n": 6
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "document.activeElement.id"
+    }
+  ]
+}

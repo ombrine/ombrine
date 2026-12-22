@@ -32,7 +32,7 @@ func u8(b []byte, off int) (uint8, bool) {
 }
 
 func u16(b []byte, off int) (uint16, bool) {
-	if off < 0 || off+2 > len(b) {
+	if off < 0 || off > len(b)-2 {
 		return 0, false
 	}
 	return binary.BigEndian.Uint16(b[off:]), true
@@ -44,14 +44,14 @@ func i16(b []byte, off int) (int16, bool) {
 }
 
 func u24(b []byte, off int) (uint32, bool) {
-	if off < 0 || off+3 > len(b) {
+	if off < 0 || off > len(b)-3 {
 		return 0, false
 	}
 	return uint32(b[off])<<16 | uint32(b[off+1])<<8 | uint32(b[off+2]), true
 }
 
 func u32(b []byte, off int) (uint32, bool) {
-	if off < 0 || off+4 > len(b) {
+	if off < 0 || off > len(b)-4 {
 		return 0, false
 	}
 	return binary.BigEndian.Uint32(b[off:]), true

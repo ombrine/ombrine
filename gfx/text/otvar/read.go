@@ -29,14 +29,14 @@ var (
 )
 
 func be16(b []byte, off int) uint16 {
-	if off < 0 || off+2 > len(b) {
+	if off < 0 || off > len(b)-2 {
 		return 0
 	}
 	return uint16(b[off])<<8 | uint16(b[off+1])
 }
 
 func be32(b []byte, off int) uint32 {
-	if off < 0 || off+4 > len(b) {
+	if off < 0 || off > len(b)-4 {
 		return 0
 	}
 	return uint32(b[off])<<24 | uint32(b[off+1])<<16 | uint32(b[off+2])<<8 | uint32(b[off+3])

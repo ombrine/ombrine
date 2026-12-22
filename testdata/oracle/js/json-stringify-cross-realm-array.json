@@ -1,0 +1,24 @@
+{
+  "title": "JSON.stringify and Array.isArray treat arrays from another realm (a same-origin iframe) as arrays",
+  "source": "original (reduced from interact/iframe-click)",
+  "wait": "window.R",
+  "probes": [
+    {
+      "js": "R.isArray"
+    },
+    {
+      "js": "R.stringify"
+    },
+    {
+      "js": "R.nested"
+    },
+    {
+      "js": "R.concat"
+    },
+    {
+      "js": "R.innerStringify"
+    }
+  ],
+  "known_failure": "js: Array.isArray, JSON.stringify and Array.prototype.concat do not recognize arrays from another realm (same-origin iframe): they serialize as objects, so the array check looks realm-specific instead of testing the exotic array kind (js/TODO.md)",
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
+}

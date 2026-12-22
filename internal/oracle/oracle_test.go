@@ -5,10 +5,10 @@ package oracle
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/color"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -18,18 +18,10 @@ import (
 const corpusDir = "../../testdata/oracle"
 
 func tmpRoot(t *testing.T) string {
-	if d := os.Getenv("ORACLE_TMP"); d != "" {
+	if d := DefaultProfileRoot(); d != "" {
 		return d
 	}
-	if d := "/tmp/claude-1000/s/968943146601/scratchpad"; isDir(d) {
-		return filepath.Join(d, "oracle")
-	}
 	return t.TempDir()
-}
-
-func isDir(d string) bool {
-	st, err := os.Stat(d)
-	return err == nil && st.IsDir()
 }
 
 // TestCorpusLoads validates every spec (no Chromium needed).
@@ -155,12 +147,12 @@ func TestOracleSelfTest(t *testing.T) {
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	lines, err := SelfTest(ctx, ch, srv)
+	lines, err := SelfTest(ctx, chromeRef{ch}, srv)
 	for _, l := range lines {
 		t.Log(l)
 	}
 	if err == nil {
-		err = viewportChecks(ctx, ch, srv)
+		err = viewportChecks(ctx, chromeRef{ch}, srv, true)
 	}
 	ch.Close()
 	if err != nil {
@@ -190,5 +182,47 @@ func TestOracle(t *testing.T) {
 	t.Log("\n" + buf.String())
 	if !rep.OK() {
 		t.Fatalf("oracle: %d fail, %d xpass, %d error (see log)", rep.Totals.Fail, rep.Totals.XPass, rep.Totals.Error)
+	}
+}
+
+func TestStepValidation(t *testing.T) {
+	good := []Step{
+		{Do: "click", Sel: "#a"}, {Do: "move", At: []float64{1, 2}}, {Do: "wheel", Sel: "#s", DY: 10},
+		{Do: "type", Text: "Hello, World!"}, {Do: "key", Key: "Enter", Mods: []string{"Control"}},
+		{Do: "tab", N: 3}, {Do: "frames", N: 2}, {Do: "wait", Ms: 10}, {Do: "until", Cond: "1"},
+		{Do: "insert", Text: "héllo"}, {Do: "click", Sel: "#b", Frame: "iframe"},
+	}
+	for _, s := range good {
+		if err := s.validate(); err != nil {
+			t.Errorf("%+v: %v", s, err)
+		}
+	}
+	bad := []Step{
+		{Do: "click"}, {Do: "wheel", Sel: "#s"}, {Do: "type", Text: "héllo"}, {Do: "key", Key: "Hyper"},
+		{Do: "frames"}, {Do: "wait", Ms: 99999}, {Do: "fly"}, {Do: "click", Sel: "#a", Mods: []string{"Super"}},
+		{Do: "click", At: []float64{1}}, {Do: "click", Frame: "iframe", At: []float64{1, 2}},
+	}
+	for _, s := range bad {
+		if err := s.validate(); err == nil {
+			t.Errorf("%+v: accepted", s)
+		}
+	}
+	// a shifted character holds Shift; a click is move, down, up
+	var ps pointerState
+	acts := expandStep(&Step{Do: "type", Text: "A!"}, 0, 0, &ps)
+	var kinds []string
+	for _, a := range acts {
+		kinds = append(kinds, a.Kind+":"+a.Key.Key)
+	}
+	if got := strings.Join(kinds, " "); got != "keydown:Shift keydown:A keyup:A keyup:Shift keydown:Shift keydown:! keyup:! keyup:Shift" {
+		t.Errorf("type A!: %s", got)
+	}
+	acts = expandStep(&Step{Do: "dblclick"}, 5, 6, &ps)
+	kinds = kinds[:0]
+	for _, a := range acts {
+		kinds = append(kinds, fmt.Sprintf("%s%d", a.Kind, a.ClickCount))
+	}
+	if got := strings.Join(kinds, " "); got != "move0 down1 up1 down2 up2" {
+		t.Errorf("dblclick: %s", got)
 	}
 }

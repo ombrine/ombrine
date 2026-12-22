@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>mouseover/out bubble at every boundary while mouseenter/leave fire once per element entered or left, across nested boxes</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<div id=outer style="position:absolute;left:20px;top:20px;width:300px;height:200px;background:#eee"><div id=inner style="margin:50px;width:100px;height:100px;background:#ccd"></div></div>
+<script>["mouseover","mouseout","mouseenter","mouseleave"].forEach(function(t){[outer,inner].forEach(function(el){el.addEventListener(t,function(e){log(t+"@"+el.id+":"+nm(e.target)+">"+nm(e.relatedTarget))})})});</script>
+</body></html>

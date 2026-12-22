@@ -25,16 +25,21 @@ const (
 	StatusXFail = "xfail"
 	StatusXPass = "xpass"
 	StatusError = "error" // harness or reference problem (not an engine verdict)
+	StatusSkip  = "skip"  // the reference engine's driver cannot perform a step
 )
 
 // Options configures a run.
 type Options struct {
 	Corpus        string         // corpus directory (testdata/oracle)
 	Filter        *regexp.Regexp // case name filter (nil = all)
+	Engine        string         // reference engine: chromium (default), firefox, webkit
+	SecondOpinion bool           // re-run failing/XFAIL cases on the other two engines
 	Chrome        string         // Chromium executable ("" = FindChromium)
-	TmpRoot       string         // where Chromium profiles go
+	Firefox       string         // Firefox executable ("" = FindFirefox)
+	WebKit        string         // WebKitWebDriver executable ("" = FindWebKitDriver)
+	TmpRoot       string         // where browser profiles go
 	Workers       int            // our engine's parallelism (default GOMAXPROCS)
-	ChromeWorkers int            // concurrent Chromium tabs (default 4)
+	ChromeWorkers int            // concurrent reference pages (default: the engine's Parallel)
 	Artifacts     string         // directory for pixel diff PNGs ("" = none)
 	SelfTest      bool           // run the harness self-test first
 	ViewportCheck bool           // run the alternating viewport checks first
@@ -63,25 +68,29 @@ type CaseResult struct {
 	KnownFailure string         `json:"known_failure,omitempty"`
 	Problem      string         `json:"problem,omitempty"` // why it failed / errored, in short
 	Probes       []ProbeOutcome `json:"probes,omitempty"`
-	ChromeErrors []string       `json:"chromium_errors,omitempty"`
+	RefErrors    []string       `json:"reference_errors,omitempty"`
 	EngineErrors []string       `json:"engine_errors,omitempty"`
 	Millis       int64          `json:"ms"`
 }
 
 // CategorySummary counts statuses for one category.
 type CategorySummary struct {
-	Pass, Fail, XFail, XPass, Error, Total int
+	Pass, Fail, XFail, XPass, Error, Skip, Total int
 }
 
 // Report is the machine-readable result of a run.
 type Report struct {
-	Chromium   string                      `json:"chromium"`
+	Engine     string                      `json:"engine"`    // reference engine name
+	Reference  string                      `json:"reference"` // reference engine version
+	Others     map[string]string           `json:"second_opinion_engines,omitempty"`
 	Started    time.Time                   `json:"started"`
 	Seconds    float64                     `json:"seconds"`
 	SelfTest   []string                    `json:"self_test,omitempty"`
 	Cases      []*CaseResult               `json:"cases"`
 	Categories map[string]*CategorySummary `json:"categories"`
 	Totals     CategorySummary             `json:"totals"`
+	// SecondOpinion is the agreement matrix (with -second-opinion).
+	SecondOpinion []*OpinionRow `json:"second_opinion,omitempty"`
 }
 
 // OK reports whether the run is green (no fail, xpass or error).
@@ -109,53 +118,95 @@ func Run(ctx context.Context, opts Options) (rep *Report, err error) {
 	if len(cases) == 0 && !opts.SelfTest {
 		return nil, fmt.Errorf("no cases selected")
 	}
-	exe := opts.Chrome
-	if exe == "" {
-		exe = FindChromium()
-	}
 	srv := NewServer(opts.Corpus)
 	defer srv.Close()
 	for _, c := range cases {
 		srv.AddCase(c)
 	}
-	chrome, err := LaunchChrome(exe, opts.TmpRoot)
+	lo := LaunchOptions{Chrome: opts.Chrome, Firefox: opts.Firefox, WebKit: opts.WebKit, TmpRoot: opts.TmpRoot}
+	primary := opts.Engine
+	if primary == "" {
+		primary = EngineChromium
+	}
+	ref, err := LaunchRef(primary, lo)
 	if err != nil {
 		return nil, err
 	}
-	defer chrome.Close()
+	defer ref.Close()
 	defer func() {
 		if r := recover(); r != nil {
-			chrome.Close()
+			KillAll()
 			panic(r)
 		}
 	}()
-	rep = &Report{Chromium: chrome.Version, Started: time.Now(), Categories: map[string]*CategorySummary{}}
-	fmt.Fprintf(log, "oracle: %s, %d cases\n", chrome.Version, len(cases))
+	rep = &Report{Engine: ref.Name(), Reference: ref.Version(), Started: time.Now(), Categories: map[string]*CategorySummary{}}
+	fmt.Fprintf(log, "oracle: %s, %d cases\n", ref.Version(), len(cases))
+
+	// Second-opinion engines are started up front so the harness checks
+	// cover them too.
+	var others []RefBrowser
+	if opts.SecondOpinion {
+		rep.Others = map[string]string{}
+		for _, name := range []string{EngineChromium, EngineFirefox, EngineWebKit} {
+			if name == ref.Name() {
+				continue
+			}
+			o, err := LaunchRef(name, lo)
+			if err != nil {
+				fmt.Fprintf(log, "oracle: second opinion: %s unavailable: %v\n", name, err)
+				rep.Others[name] = "unavailable: " + err.Error()
+				continue
+			}
+			defer o.Close()
+			others = append(others, o)
+			rep.Others[name] = o.Version()
+			fmt.Fprintf(log, "oracle: second opinion: %s\n", o.Version())
+		}
+	}
 
 	if opts.ViewportCheck {
-		if err := viewportChecks(ctx, chrome, srv); err != nil {
+		if err := viewportChecks(ctx, ref, srv, true); err != nil {
 			return nil, err
 		}
-		fmt.Fprintln(log, "oracle: viewport checks passed (800, 480, 1000, 600, 800 on both engines)")
+		names := []string{ref.Name()}
+		for _, o := range others {
+			if err := viewportChecks(ctx, o, srv, false); err != nil {
+				return nil, err
+			}
+			names = append(names, o.Name())
+		}
+		fmt.Fprintf(log, "oracle: viewport checks passed (800, 480, 1000, 600, 800 on %s and our engine)\n", strings.Join(names, ", "))
 	}
 	if opts.SelfTest {
-		lines, err := SelfTest(ctx, chrome, srv)
+		lines, err := SelfTest(ctx, ref, srv)
 		rep.SelfTest = lines
 		if err != nil {
 			return rep, fmt.Errorf("self-test failed: %w", err)
 		}
-		fmt.Fprintf(log, "oracle: self-test passed (%d checks)\n", len(lines))
+		for _, o := range others {
+			ls, err := faultChecks(ctx, o.Name(), func(c *Case) sideResult { return runRef(ctx, o, srv, c) }, srv, hasErrorChannel(o))
+			rep.SelfTest = append(rep.SelfTest, ls...)
+			if err != nil {
+				return rep, fmt.Errorf("self-test failed: %w", err)
+			}
+			ls, err = interactCheck(ctx, o.Name(), func(c *Case) sideResult { return runRef(ctx, o, srv, c) }, srv)
+			rep.SelfTest = append(rep.SelfTest, ls...)
+			if err != nil {
+				return rep, fmt.Errorf("self-test failed: %w", err)
+			}
+		}
+		fmt.Fprintf(log, "oracle: self-test passed (%d checks)\n", len(rep.SelfTest))
 	}
 
-	chromeRes := make([]sideResult, len(cases))
+	refRes := make([]sideResult, len(cases))
 	engineRes := make([]sideResult, len(cases))
 	durs := make([]time.Duration, len(cases))
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		parallel(len(cases), defInt(opts.ChromeWorkers, 4), func(i int) {
-			chromeRes[i] = runChrome(ctx, chrome, srv, cases[i])
+		parallel(len(cases), defInt(opts.ChromeWorkers, ref.Parallel()), func(i int) {
+			refRes[i] = runRef(ctx, ref, srv, cases[i])
 		})
 	}()
 	go func() {
@@ -169,11 +220,14 @@ func Run(ctx context.Context, opts Options) (rep *Report, err error) {
 	wg.Wait()
 
 	for i, c := range cases {
-		cr := compareCase(c, chromeRes[i], engineRes[i], opts.Artifacts)
+		cr := compareCase(c, ref.Name(), refRes[i], engineRes[i], opts.Artifacts)
 		cr.Millis = durs[i].Milliseconds()
 		rep.Cases = append(rep.Cases, cr)
 	}
 	rep.tally()
+	if opts.SecondOpinion {
+		rep.SecondOpinion = secondOpinion(ctx, cases, refRes, engineRes, rep, ref.Name(), others, srv, log)
+	}
 	rep.Seconds = time.Since(rep.Started).Seconds()
 	return rep, nil
 }
@@ -228,6 +282,8 @@ func (r *Report) tally() {
 				t.XFail++
 			case StatusXPass:
 				t.XPass++
+			case StatusSkip:
+				t.Skip++
 			default:
 				t.Error++
 			}
@@ -236,16 +292,20 @@ func (r *Report) tally() {
 }
 
 // compareCase scores one case.
-func compareCase(c *Case, ref, ours sideResult, artifacts string) *CaseResult {
+func compareCase(c *Case, refName string, ref, ours sideResult, artifacts string) *CaseResult {
 	cr := &CaseResult{Name: c.Name, Category: c.Category, Title: c.Spec.Title, KnownFailure: c.Spec.KnownFailure,
-		ChromeErrors: ref.Errors, EngineErrors: ours.Errors}
+		RefErrors: ref.Errors, EngineErrors: ours.Errors}
+	if ref.Unsupported {
+		cr.Status, cr.Problem = StatusSkip, refName+": "+ref.Fatal.Error()
+		return cr
+	}
 	// Reference problems: the case itself is broken.
 	if ref.Fatal != nil {
-		cr.Status, cr.Problem = StatusError, "chromium: "+ref.Fatal.Error()
+		cr.Status, cr.Problem = StatusError, refName+": "+ref.Fatal.Error()
 		return cr
 	}
 	if len(ref.Errors) > 0 && !c.Spec.AllowErrors {
-		cr.Status, cr.Problem = StatusError, "chromium reported script errors (fix the case or set allow_errors)"
+		cr.Status, cr.Problem = StatusError, refName+" reported script errors (fix the case or set allow_errors)"
 		return cr
 	}
 	step := c.round()
@@ -268,7 +328,7 @@ func compareCase(c *Case, ref, ours sideResult, artifacts string) *CaseResult {
 		po := ProbeOutcome{Index: i, Kind: p.Kind(), Desc: p.Desc()}
 		rr := ref.Probes[i]
 		if rr.Err != "" {
-			po.RefNote = "chromium probe error: " + rr.Err
+			po.RefNote = refName + " probe error: " + rr.Err
 			refBroken = true
 		}
 		var or probeResult
@@ -289,7 +349,7 @@ func compareCase(c *Case, ref, ours sideResult, artifacts string) *CaseResult {
 				if !d.OK && artifacts != "" {
 					base := filepath.Join(artifacts, strings.ReplaceAll(c.Name, "/", "__")+fmt.Sprintf("-p%d", i))
 					os.MkdirAll(artifacts, 0o755)
-					writePNG(base+"-chromium.png", rr.Img)
+					writePNG(base+"-"+refName+".png", rr.Img)
 					writePNG(base+"-ours.png", or.Img)
 					writePNG(base+"-diff.png", diffImage(rr.Img, or.Img))
 				}
@@ -304,7 +364,7 @@ func compareCase(c *Case, ref, ours sideResult, artifacts string) *CaseResult {
 		}
 		if p.Marker != "" {
 			if msg := markerCheck(ref.Shot, rr.Value, p.Marker, c.Width()); msg != "" {
-				po.RefNote = strings.TrimPrefix(po.RefNote+"; ", "; ") + "chromium marker: " + msg
+				po.RefNote = strings.TrimPrefix(po.RefNote+"; ", "; ") + refName + " marker: " + msg
 				refBroken = true
 			}
 			if ours.Shot != nil {
@@ -320,7 +380,7 @@ func compareCase(c *Case, ref, ours sideResult, artifacts string) *CaseResult {
 		cr.Probes = append(cr.Probes, po)
 	}
 	if refBroken {
-		cr.Status, cr.Problem = StatusError, "reference probe failed in chromium (fix the case)"
+		cr.Status, cr.Problem = StatusError, "reference probe failed in "+refName+" (fix the case)"
 		return cr
 	}
 	failed := engineFailed
@@ -336,7 +396,7 @@ func compareCase(c *Case, ref, ours sideResult, artifacts string) *CaseResult {
 		cr.Status = StatusFail
 	case c.Spec.KnownFailure != "":
 		cr.Status = StatusXPass
-		problems = append(problems, "matches chromium now: remove known_failure")
+		problems = append(problems, "matches "+refName+" now: remove known_failure")
 	default:
 		cr.Status = StatusPass
 	}
@@ -412,39 +472,6 @@ func roundAll(a []any) []any {
 	return out
 }
 
-// viewportChecks asserts the exact viewport on alternating widths in both
-// engines (headless window sizes are restored asynchronously and have
-// minimums; device metrics must win).
-func viewportChecks(ctx context.Context, ch *Chrome, srv *Server) error {
-	for _, w := range []int{800, 480, 1000, 600, 800} {
-		c := &Case{Name: fmt.Sprintf("selftest/viewport-%d", w), Category: "selftest",
-			HTML: []byte(`<!doctype html><title>viewport</title><body style="margin:0"><div id=x style="width:100%;height:10px"></div>`),
-			Spec: Spec{Width: w, Probes: []Probe{{JS: "[innerWidth, innerHeight, document.documentElement.clientWidth]"}, {Layout: "#x"}}}}
-		srv.AddCase(c)
-		want := []any{float64(w), float64(DefaultHeight), float64(w)}
-		wantRect := []any{0.0, 0.0, float64(w), 10.0}
-		for _, side := range []struct {
-			name string
-			run  func() sideResult
-		}{
-			{"chromium", func() sideResult { return runChrome(ctx, ch, srv, c) }},
-			{"engine", func() sideResult { return runEngine(ctx, srv, c) }},
-		} {
-			r := side.run()
-			if r.Fatal != nil {
-				return fmt.Errorf("viewport %d (%s): %v", w, side.name, r.Fatal)
-			}
-			if got := r.Probes[0].Value; !jsonEqual(got, want) {
-				return fmt.Errorf("viewport %d (%s): got %v, want %v", w, side.name, got, want)
-			}
-			if got := normRect(r.Probes[1].Value, 1); !jsonEqual(got, wantRect) {
-				return fmt.Errorf("viewport %d (%s): full-width block is %v, want %v", w, side.name, got, wantRect)
-			}
-		}
-	}
-	return nil
-}
-
 // WriteJSON writes the machine-readable report.
 func (r *Report) WriteJSON(path string) error {
 	b, err := json.MarshalIndent(r, "", "  ")
@@ -486,8 +513,8 @@ func (r *Report) WriteText(w io.Writer, verbose bool) {
 		if c.Problem != "" && c.Status != StatusXFail {
 			fmt.Fprintf(w, "      problem: %s\n", c.Problem)
 		}
-		for _, e := range c.ChromeErrors {
-			fmt.Fprintf(w, "      chromium error: %s\n", e)
+		for _, e := range c.RefErrors {
+			fmt.Fprintf(w, "      %s error: %s\n", r.refName(), e)
 		}
 		for _, e := range c.EngineErrors {
 			fmt.Fprintf(w, "      engine error:   %s\n", e)
@@ -500,7 +527,7 @@ func (r *Report) WriteText(w io.Writer, verbose bool) {
 			if p.RefNote != "" {
 				fmt.Fprintf(w, "          reference: %s\n", p.RefNote)
 			}
-			fmt.Fprintf(w, "          chromium: %s\n", short(p.Expected))
+			fmt.Fprintf(w, "          %-9s %s\n", r.refName()+":", short(p.Expected))
 			fmt.Fprintf(w, "          ours:     %s\n", short(p.Actual))
 			if p.Marker != "" {
 				fmt.Fprintf(w, "          marker:   %s\n", p.Marker)
@@ -508,6 +535,16 @@ func (r *Report) WriteText(w io.Writer, verbose bool) {
 		}
 	}
 	r.WriteSummary(w)
+	if len(r.SecondOpinion) > 0 {
+		r.WriteSecondOpinion(w)
+	}
+}
+
+func (r *Report) refName() string {
+	if r.Engine == "" {
+		return EngineChromium
+	}
+	return r.Engine
 }
 
 // WriteSummary prints the per-category table and totals.
@@ -517,18 +554,18 @@ func (r *Report) WriteSummary(w io.Writer) {
 		cats = append(cats, k)
 	}
 	sort.Strings(cats)
-	fmt.Fprintf(w, "\n%-14s %5s %5s %5s %5s %5s %5s\n", "category", "total", "pass", "fail", "xfail", "xpass", "error")
+	fmt.Fprintf(w, "\n%-14s %5s %5s %5s %5s %5s %5s %5s\n", "category", "total", "pass", "fail", "xfail", "xpass", "error", "skip")
 	for _, k := range cats {
 		s := r.Categories[k]
-		fmt.Fprintf(w, "%-14s %5d %5d %5d %5d %5d %5d\n", k, s.Total, s.Pass, s.Fail, s.XFail, s.XPass, s.Error)
+		fmt.Fprintf(w, "%-14s %5d %5d %5d %5d %5d %5d %5d\n", k, s.Total, s.Pass, s.Fail, s.XFail, s.XPass, s.Error, s.Skip)
 	}
 	t := r.Totals
-	fmt.Fprintf(w, "%-14s %5d %5d %5d %5d %5d %5d\n", "TOTAL", t.Total, t.Pass, t.Fail, t.XFail, t.XPass, t.Error)
+	fmt.Fprintf(w, "%-14s %5d %5d %5d %5d %5d %5d %5d\n", "TOTAL", t.Total, t.Pass, t.Fail, t.XFail, t.XPass, t.Error, t.Skip)
 	verdict := "OK"
 	if !r.OK() {
 		verdict = "FAILED"
 	}
-	fmt.Fprintf(w, "oracle: %s in %.1fs (%s)\n", verdict, r.Seconds, r.Chromium)
+	fmt.Fprintf(w, "oracle: %s in %.1fs (%s)\n", verdict, r.Seconds, r.Reference)
 }
 
 // UpdateKnown rewrites the specs: failing cases get known_failure (with the

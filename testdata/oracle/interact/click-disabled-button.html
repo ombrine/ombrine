@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Clicking a disabled button dispatches no click on it or its ancestors</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<div id=wrap style="position:absolute;left:10px;top:10px;padding:10px;background:#eee"><button id=b disabled style="width:100px;height:30px">off</button></div>
+<script>["mousedown","mouseup","click"].forEach(function(t){wrap.addEventListener(t,function(e){log(t+":"+nm(e.target))})});</script>
+</body></html>

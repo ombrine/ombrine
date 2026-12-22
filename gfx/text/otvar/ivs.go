@@ -1,11 +1,25 @@
 package otvar
 
+import (
+	"math"
+	"sync/atomic"
+)
+
 // NoVariationIndex is the (outer<<16 | inner) value meaning "no deltas".
 const NoVariationIndex = 0xFFFFFFFF
 
 const (
 	maxRegionAxes = 64
 	maxIVSData    = 1 << 14
+	// maxRegions caps the region list and maxRegionRecords its
+	// regions × axes product (each region scalar costs one step per axis);
+	// maxDataRegions caps the region indices of one ItemVariationData
+	// (each Delta call costs one step per index). Real fonts use tens of
+	// regions; without the caps a ~200 KiB store with 65535 indices × 64
+	// axes made every Delta call cost 4M steps.
+	maxRegions       = 1 << 13
+	maxRegionRecords = 1 << 16
+	maxDataRegions   = 1 << 10
 )
 
 type regionAxis struct{ start, peak, end float64 }
@@ -27,7 +41,13 @@ type ItemVariationStore struct {
 	regionCount int
 	regionAxes  []regionAxis // regionCount*axisCount, region-major
 	data        []ivData
+
+	// cache holds the region scalars of the most recently used coords
+	// (callers look up many items at one instance's coords).
+	cache atomic.Pointer[scalarCache]
 }
+
+type scalarCache struct{ coords, scalars []float64 }
 
 // region returns the axis records of region r (r < regionCount).
 func (s *ItemVariationStore) region(r int) []regionAxis {
@@ -66,7 +86,7 @@ func ParseItemVariationStore(b []byte) (s *ItemVariationStore, err error) {
 		}
 		ac := int(be16(rl, 0))
 		rc := int(be16(rl, 2))
-		if ac > maxRegionAxes || !has(rl, 4, rc*ac*6) {
+		if ac > maxRegionAxes || rc > maxRegions || rc*ac > maxRegionRecords || !has(rl, 4, rc*ac*6) {
 			return nil, errBad
 		}
 		s.axisCount = ac
@@ -91,7 +111,7 @@ func ParseItemVariationStore(b []byte) (s *ItemVariationStore, err error) {
 		long := wc&0x8000 != 0
 		wordCount := int(wc & 0x7FFF)
 		rcount := int(be16(d, 4))
-		if wordCount > rcount || !has(d, 6, 2*rcount) {
+		if wordCount > rcount || rcount > maxDataRegions || !has(d, 6, 2*rcount) {
 			continue
 		}
 		// Region indices are range-checked where they are used (an
@@ -158,10 +178,38 @@ func (s *ItemVariationStore) Scalars(coords []float64) []float64 {
 	return out
 }
 
+// cachedScalars returns Scalars(coords), reusing the previous result when
+// coords are unchanged. The result is shared: callers must not modify it.
+func (s *ItemVariationStore) cachedScalars(coords []float64) []float64 {
+	if c := s.cache.Load(); c != nil && sameCoords(c.coords, coords) {
+		return c.scalars
+	}
+	sc := s.Scalars(coords)
+	s.cache.Store(&scalarCache{coords: append([]float64(nil), coords...), scalars: sc})
+	return sc
+}
+
+func sameCoords(a, b []float64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if math.Float64bits(a[i]) != math.Float64bits(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 // Delta returns the interpolated delta of item (outer, inner) at the
 // normalized coords. Out-of-range indices and 0xFFFF/0xFFFF yield 0.
+// Region scalars are cached per coords, so a lookup costs one step per
+// region index of the item's data (at most maxDataRegions).
 func (s *ItemVariationStore) Delta(outer, inner uint16, coords []float64) float64 {
-	return s.delta(outer, inner, func(r int) float64 { return regionScalar(s.region(r), coords) })
+	if s == nil {
+		return 0
+	}
+	return s.DeltaScalars(outer, inner, s.cachedScalars(coords))
 }
 
 // DeltaScalars is Delta with precomputed region scalars (see Scalars).
@@ -246,7 +294,9 @@ func ParseDeltaSetIndexMap(b []byte) (*DeltaSetIndexMap, error) {
 		return nil, errBad
 	}
 	m := &DeltaSetIndexMap{entrySize: int(ef>>4&3) + 1, innerBits: uint(ef&0xF) + 1}
-	if count < 0 || !has(b, off, count*m.entrySize) {
+	// Divide rather than multiply: on 32-bit platforms count*entrySize
+	// can wrap to a small value.
+	if count < 0 || count > (len(b)-off)/m.entrySize {
 		return nil, errBad
 	}
 	m.count = count
@@ -296,10 +346,11 @@ func (s *ItemVariationStore) DataRegionScalars(dst []float64, outer int, coords 
 		return dst
 	}
 	d := &s.data[outer]
+	scalars := s.cachedScalars(coords)
 	for j := range d.regionIndexCount() {
 		sc := 0.0
-		if r := d.regionIndex(j); r < s.regionCount {
-			sc = regionScalar(s.region(r), coords)
+		if r := d.regionIndex(j); r < len(scalars) {
+			sc = scalars[r]
 		}
 		dst = append(dst, sc)
 	}

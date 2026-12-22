@@ -25,6 +25,10 @@ type Spec struct {
 	// Source records provenance (e.g. "top-site reduction: grid
 	// reduction, rewritten"). Optional.
 	Source string `json:"source,omitempty"`
+	// Kind is "" (a static case: load, settle, probe) or "interact": after
+	// load and settling, Steps are performed with real input events (CDP
+	// Input.*, WebDriver actions, our Page.SendInput), then the probes run.
+	Kind string `json:"kind,omitempty"`
 	// Width is the viewport width (default 800); the height is always 800.
 	Width int `json:"width,omitempty"`
 	// Round is the rect rounding step for layout probes: 1 (default) or
@@ -42,12 +46,19 @@ type Spec struct {
 	AllowErrors bool `json:"allow_errors,omitempty"`
 	// Threshold overrides the pixel thresholds for pixels probes.
 	Threshold *PixelThreshold `json:"threshold,omitempty"`
+	// Steps are the input steps of an interact case (see Step).
+	Steps []Step `json:"steps,omitempty"`
 	// Probes are run in order (Go-side layout/link/hit/paint first on both
 	// engines, then css/js, so side effects line up).
 	Probes []Probe `json:"probes"`
 	// KnownFailure marks a documented engine bug (the reason, with the
 	// owning package). Failing → XFAIL; passing → XPASS (fails the run).
 	KnownFailure string `json:"known_failure,omitempty"`
+	// SecondOpinion records what Firefox and WebKit answer where Chromium
+	// and our engine disagree (from -second-opinion runs): whether they
+	// side with Chromium (our bug) or with us (a Chromium quirk or an
+	// underspecified area).
+	SecondOpinion string `json:"second_opinion,omitempty"`
 }
 
 // Probe is one question asked of both engines. Exactly one of the kind
@@ -192,6 +203,23 @@ var hexColorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 func (s *Spec) Validate() error {
 	if len(s.Probes) == 0 {
 		return errors.New("no probes")
+	}
+	switch s.Kind {
+	case "":
+		if len(s.Steps) > 0 {
+			return errors.New(`steps need "kind": "interact"`)
+		}
+	case "interact":
+		if len(s.Steps) == 0 || len(s.Steps) > 100 {
+			return errors.New("interact cases need 1..100 steps")
+		}
+		for i := range s.Steps {
+			if err := s.Steps[i].validate(); err != nil {
+				return fmt.Errorf("step %d: %v", i, err)
+			}
+		}
+	default:
+		return fmt.Errorf("unknown kind %q", s.Kind)
 	}
 	if s.Width != 0 && (s.Width < 100 || s.Width > 4000) {
 		return fmt.Errorf("width %d out of range", s.Width)

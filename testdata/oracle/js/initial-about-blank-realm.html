@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A script-created iframe's initial about:blank window is a full realm with its own builtins, synchronously</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}</style></head>
+<body>
+<script>
+var f=document.createElement("iframe");f.style.cssText="width:20px;height:20px;border:0";document.body.appendChild(f);
+var W=f.contentWindow;
+window.R={
+  types:[typeof W, typeof W.Array, typeof (W.Array&&W.Array.of), typeof W.JSON, typeof W.document],
+  distinct:[W.Array!==Array, W.Object!==Object],
+  url:W.location.href,
+  docReady:W.document&&W.document.readyState,
+  of:(function(){try{return W.Array.of(1,2).length}catch(e){return "threw:"+e.name}})()
+};
+</script>
+</body></html>

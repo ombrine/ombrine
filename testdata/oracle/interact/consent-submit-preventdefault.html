@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A submit click inside a consent banner whose delegated click handler calls preventDefault: no submission, banner removed</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<div id=main style="height:300px">content</div>
+<div id="cc-wrapper"><form id="banner" method="post" action="/cookieprefs" style="position:fixed;left:0;right:0;bottom:0;height:80px;background:#eee">
+<input type=hidden name=csrf value=t1>
+<span data-action="banner-accept-all"><input id="accept" name="action" type="submit" value="Accept" style="position:absolute;left:20px;top:20px;width:100px;height:30px"></span>
+</form></div>
+<script>
+["pointerdown","mousedown","pointerup","mouseup","click"].forEach(function(t){document.addEventListener(t,function(e){log(t+":"+nm(e.target))},true)});
+document.getElementById("banner").addEventListener("submit",function(e){log("submit");e.preventDefault();});
+document.addEventListener("click",function(e){
+  if(!e.target.closest||!e.target.closest('[data-action="banner-accept-all"]'))return;
+  e.preventDefault();log("accepted:"+e.defaultPrevented);
+  var w=document.getElementById("cc-wrapper");w.parentNode.removeChild(w);
+});
+</script>
+</body></html>

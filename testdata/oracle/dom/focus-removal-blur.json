@@ -9,5 +9,6 @@
       "js": "R.removeAncestorOfFocused"
     }
   ],
-  "known_failure": "dom: removing the focused element clears focus silently (Document.removedSubtreeState); Chromium fires blur/focusout. Needs a dom hook for webapi (dom/TODO.md)"
+  "known_failure": "dom: removing the focused element clears focus silently (Document.removedSubtreeState); Chromium fires blur/focusout. Needs a dom hook for webapi (dom/TODO.md)",
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 side with us: neither fires blur/focusout when the focused element is removed (HTML's focus fixup historically fires no events; a spec change to fire blur is Chromium-only so far). Chromium quirk / underspecified; keep the marker only until the owner decides."
 }

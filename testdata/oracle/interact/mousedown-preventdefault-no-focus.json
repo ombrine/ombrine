@@ -1,0 +1,30 @@
+{
+  "title": "preventDefault on mousedown keeps a clicked input from gaining focus; click still fires",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#a"
+    },
+    {
+      "do": "click",
+      "sel": "#b"
+    },
+    {
+      "do": "type",
+      "text": "z"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "document.activeElement.id"
+    },
+    {
+      "js": "[a.value,b.value]"
+    }
+  ]
+}

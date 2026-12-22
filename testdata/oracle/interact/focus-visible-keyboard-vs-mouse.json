@@ -1,0 +1,30 @@
+{
+  "title": ":focus-visible matches a button focused by Tab but not one focused by a mouse click",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#a"
+    },
+    {
+      "do": "tab"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "b.matches(':focus-visible')"
+    },
+    {
+      "css": "#b",
+      "prop": "outline-style"
+    },
+    {
+      "css": "#a",
+      "prop": "outline-style"
+    }
+  ]
+}

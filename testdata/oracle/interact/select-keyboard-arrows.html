@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A focused closed select changes its value with ArrowDown/ArrowUp and fires input and change each time</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<button id=before style="position:absolute;left:10px;top:10px;width:60px;height:24px">x</button>
+<select id=s style="position:absolute;left:100px;top:10px;width:120px;height:24px"><option>apple<option>banana<option>cherry<option disabled>date<option>elder</select>
+<script>["input","change"].forEach(function(t){document.addEventListener(t,function(e){log(t+":"+nm(e.target))},true)});document.getElementById("s").addEventListener("change",function(){log("value="+this.value)});</script>
+</body></html>

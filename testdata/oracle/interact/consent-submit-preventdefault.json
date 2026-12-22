@@ -1,0 +1,22 @@
+{
+  "title": "A submit click inside a consent banner whose delegated click handler calls preventDefault: no submission, banner removed",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#accept"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "document.getElementById('cc-wrapper')===null"
+    },
+    {
+      "js": "location.pathname.split('/').pop()"
+    }
+  ]
+}

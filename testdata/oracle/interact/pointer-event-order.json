@@ -1,0 +1,27 @@
+{
+  "title": "A click fires pointerdown, mousedown, pointerup, mouseup, click in order with matching button/buttons/pointerType",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#box"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L.filter(function(s){return /^pointer(over|enter)/.test(s)})"
+    },
+    {
+      "js": "L.filter(function(s){return /^(pointerover|pointerenter|mouseover|mouseenter)/.test(s)}).map(function(s){return s.split(':')[0]}).filter(function(s){return s.indexOf('over')>0})"
+    },
+    {
+      "js": "L.filter(function(s){return /^(pointerdown|mousedown|pointerup|mouseup)/.test(s)})"
+    },
+    {
+      "js": "L.filter(function(s){return /^click/.test(s)}).map(function(s){return s.split(':').slice(0,4).join(':')})"
+    }
+  ],
+  "known_failure": "engine: pointerover/pointerenter (pointer events without a button change) report button 0 instead of -1",
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug. Not probed because engines differ: Chromium and Firefox fire pointerenter before mouseover, WebKit (like ours) mouseover first (underspecified); Chromium's click PointerEvent has isPrimary false where Firefox, WebKit and ours say true (Chromium quirk)."
+}

@@ -1,0 +1,41 @@
+{
+  "title": "A focused summary toggles its details with Enter (on keydown) and Space (on keyup)",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#before"
+    },
+    {
+      "do": "tab"
+    },
+    {
+      "do": "key",
+      "key": "Enter"
+    },
+    {
+      "do": "frames",
+      "n": 2
+    },
+    {
+      "do": "key",
+      "key": " "
+    },
+    {
+      "do": "frames",
+      "n": 2
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "d.open"
+    },
+    {
+      "js": "document.activeElement.id"
+    }
+  ]
+}

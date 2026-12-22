@@ -1,0 +1,19 @@
+{
+  "title": "Clicking the second of two submit buttons fires submit with that submitter; the handler cancels the navigation",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#b2"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "location.pathname.split('/').pop()"
+    }
+  ]
+}

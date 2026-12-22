@@ -1,0 +1,18 @@
+{
+  "title": "Clicking a disabled button dispatches no click on it or its ancestors",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#b"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L.filter(function(s){return s.indexOf('click')===0})"
+    }
+  ],
+  "known_failure": "engine: a click on a disabled button is still dispatched (its ancestor's click listener sees it with the button as target); browsers dispatch no click for disabled form controls (engine/input.go click path)",
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
+}

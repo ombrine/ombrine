@@ -18,5 +18,6 @@
       "js": "R.withinText"
     }
   ],
-  "known_failure": "webapi: Selection.toString uses Range.toString; Chromium serializes the selection like innerText (block breaks, display:none skipped, whitespace collapsed) (webapi/TODO.md)"
+  "known_failure": "webapi: Selection.toString uses Range.toString; Chromium serializes the selection like innerText (block breaks, display:none skipped, whitespace collapsed) (webapi/TODO.md)",
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
 }

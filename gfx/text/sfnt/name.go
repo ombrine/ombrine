@@ -16,6 +16,8 @@ const (
 	NameWWSFamily     = 21
 	NameWWSSubfamily  = 22
 	maxNameRecordsOut = 256
+	// maxNameRecordTries caps the decode attempts of ParseNameRecords.
+	maxNameRecordTries = 2 * maxNameRecordsOut
 )
 
 // Names are the preferred (English, else Unicode, else Macintosh Roman)
@@ -151,7 +153,11 @@ func ParseNameRecords(t []byte, id uint16) []NameRecord {
 	}
 	v := view(t)
 	var out []NameRecord
-	for i := 0; i < count && len(out) < maxNameRecordsOut; i++ {
+	// Bound decode attempts, not just results: records that decode blank
+	// (or are duplicates of one whitespace string) would otherwise all be
+	// decoded. Each attempt reads at most MaxNameLen bytes.
+	tries := 0
+	for i := 0; i < count && len(out) < maxNameRecordsOut && tries < maxNameRecordTries; i++ {
 		r := 6 + 12*i
 		if v.u16(r+6) != id {
 			continue
@@ -160,6 +166,7 @@ func ParseNameRecords(t []byte, id uint16) []NameRecord {
 		if nameScore(pid, eid, lang) == 0 {
 			continue
 		}
+		tries++
 		if s, ok := decodeName(storage, pid, int(v.u16(r+10)), int(v.u16(r+8))); ok {
 			out = append(out, NameRecord{pid, eid, lang, s})
 		}

@@ -1,0 +1,30 @@
+{
+  "title": "Shift+Tab moves focus backwards through the sequential focus order",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#a"
+    },
+    {
+      "do": "tab",
+      "n": 3
+    },
+    {
+      "do": "tab",
+      "n": 2,
+      "mods": [
+        "Shift"
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "document.activeElement.id"
+    }
+  ]
+}

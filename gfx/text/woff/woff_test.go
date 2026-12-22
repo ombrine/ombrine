@@ -270,6 +270,6 @@ func FuzzReconstructGlyf(f *testing.F) {
 		old := MaxDecodedSize
 		MaxDecodedSize = 4 << 20
 		defer func() { MaxDecodedSize = old }()
-		reconstructGlyf(data) // must not panic
+		reconstructGlyf(data, MaxDecodedSize) // must not panic
 	})
 }

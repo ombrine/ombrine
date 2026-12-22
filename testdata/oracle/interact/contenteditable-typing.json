@@ -1,0 +1,48 @@
+{
+  "title": "Typing into a contenteditable div with Backspace and Enter edits its text and splits it into two lines",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#ed",
+      "at": [
+        200,
+        12
+      ]
+    },
+    {
+      "do": "key",
+      "key": "End"
+    },
+    {
+      "do": "type",
+      "text": "abc"
+    },
+    {
+      "do": "key",
+      "key": "Backspace"
+    },
+    {
+      "do": "key",
+      "key": "Enter"
+    },
+    {
+      "do": "type",
+      "text": "d"
+    }
+  ],
+  "probes": [
+    {
+      "js": "ed.innerText.replace(/\\n+$/,'')"
+    },
+    {
+      "js": "ed.textContent"
+    },
+    {
+      "js": "document.activeElement.id"
+    }
+  ],
+  "known_failure": "engine: no contenteditable editing: typing, Backspace and Enter leave the content unchanged (engine/edit.go only edits input/textarea)",
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
+}

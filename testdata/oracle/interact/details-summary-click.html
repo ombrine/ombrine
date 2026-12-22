@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Clicking a summary opens its details and fires toggle asynchronously; a second click closes it</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<details id=d style="position:absolute;left:10px;top:10px;width:300px"><summary id=s style="height:24px">More</summary><p id=p style="margin:0;height:40px">hidden text</p></details>
+<script>var d=document.getElementById("d");d.addEventListener("toggle",function(e){log("toggle:"+d.open+":"+(e.newState||""))});
+document.addEventListener("click",function(e){log("click:"+nm(e.target)+":"+d.open)});</script>
+</body></html>

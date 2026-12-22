@@ -1,0 +1,19 @@
+{
+  "title": "Clicking a label[for] toggles its checkbox: click on the label, a synthetic click on the input, input and change events",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#lab"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "document.getElementById('c').checked"
+    }
+  ]
+}
