@@ -207,6 +207,19 @@ func (h *workerHost) Storage(bool) Storage                         { return nil 
 func (h *workerHost) Dialog(string, string, string) (string, bool) { return "", false }
 func (h *workerHost) Now() time.Time                               { return time.Now() }
 
+// WebSocketURL applies the WebSocket Mixed Content and HSTS policy for
+// the worker (WebSocketURLHost): the worker's URL is the initiator and
+// its creator's top-level document the top level. Worker goroutine.
+func (h *workerHost) WebSocketURL(u *url.URL) (*url.URL, error) {
+	out, err := wsPolicy(h.loader, h.wk.url, h.wk.topURL, u)
+	if err != nil {
+		h.Console("warn", "Mixed Content: The worker at '"+wsRedact(h.wk.url)+
+			"' was loaded over HTTPS, but attempted to connect to the insecure WebSocket endpoint '"+
+			redactForConsole(u)+"'. This request has been blocked; this endpoint must be available over WSS.")
+	}
+	return out, err
+}
+
 // Console forwards to the creator's console (on its goroutine).
 func (h *workerHost) Console(level, s string) {
 	p := h.parent

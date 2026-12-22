@@ -36,6 +36,14 @@
 - Layers allocate a full RGBA buffer the size of the current clip bounds; depth capped at 64
   (deeper pushes are no-ops that draw directly).
 - Mask clips (`ClipPath`) are stored as 8-bit coverage over the clip bounds.
+- Interruption (SECURITY_STATUS top 9): `Canvas.SetInterrupt(func() bool)` is polled every
+  ~64K work units (edge rows, pixels) by path flattening/rasterization, rect/mask coverage,
+  compositing, unbounded ops, shadows (also before/after the blur) and DrawImage mipmaps;
+  `StrokeToPathStop` polls every ~4K points. An interrupted operation leaves a partially
+  painted bitmap; an interrupted ClipPath sets an empty clip. Not covered: gfx/filter
+  primitives (one GaussianBlur/DropShadow of a 16k layer is ~0.5 s; polled only between
+  primitives by canvas), `Path.Contains`, `pathDeviceBounds`/`ControlBounds` (linear in
+  points, ~tens of ms at canvas's 1M-point cap), SVG rendering (svg does not set a hook).
 
 ## gfx/text
 - Shaping is an OpenType engine in gfx/text/ot. It covers:

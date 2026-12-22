@@ -234,7 +234,8 @@ func (h *styleHooks) GetOwn(rt *js.Runtime, key js.PropertyKey) (js.Value, bool,
 		return js.Undefined, false, nil
 	}
 	if name := cssPropertyName(key.String()); name != "" {
-		return js.String(h.s.get(name)), true, nil
+		// computed styles can cost a lot: interruptible (hostinterrupt.go)
+		return h.s.w.hostHook(func() js.Value { return js.String(h.s.get(name)) })
 	}
 	return js.Undefined, false, nil
 }

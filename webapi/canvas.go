@@ -349,6 +349,7 @@ func (w *Window) newContext(s *surface, opts canvas.Options, offscreen bool) *js
 		bw, bh = 0, 0
 	}
 	s.ctx = canvas.NewContext2D(bw, bh, w.host.Fonts(), opts)
+	s.ctx.SetInterrupt(w.hostInterrupted) // Stop/time limit inside huge draws (hostinterrupt.go)
 	w.trackBitmap(s.ctx.Bitmap())
 	name := "CanvasRenderingContext2D"
 	if offscreen {

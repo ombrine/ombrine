@@ -107,9 +107,19 @@ type Document struct {
 	CustomElements CustomElementHooks
 	ceDefsAnywhere bool // a custom element was adopted into this document
 	hasShadowRoots bool
+	scopeHint      scopeHint // shadow.go
 	// OnSelectionChange, if set, is called after every change of the
 	// document's selection (engine repaint, webapi selectionchange).
 	OnSelectionChange func()
+
+	// InterruptHook, if set, is polled by long-running host work done for
+	// this document (tree algorithms here, style resolution, layout,
+	// canvas rasterization; see interrupt.go). It reports whether the
+	// script that asked for the work was interrupted (Stop, time limit,
+	// window close); the work then stops early and returns a partial
+	// result, leaving every structure consistent. Set by webapi, which
+	// throttles the poll and keeps it true until the binding returns.
+	InterruptHook func() bool
 }
 
 // NewDocument returns a new, empty HTML document (as created by

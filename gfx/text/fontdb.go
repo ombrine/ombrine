@@ -560,14 +560,11 @@ func (db *FontDB) Match(families []string, weight int, style Style, stretch int)
 			mf.list = append(mf.list, f)
 		}
 	}
-	// When no listed family is available: the UA default, then the
-	// guaranteed Go fallback. (As in Chromium, the default font is not
-	// part of the per-character fallback chain of a list that matched;
-	// characters no listed face has go to system fallback.)
+	// After the listed families: the UA standard font, as in Blink
+	// (FontFallbackList falls through to -webkit-standard, which joins
+	// the per-character chain before system fallback), then the
+	// guaranteed Go fallback.
 	for _, fam := range []string{db.DefaultFamily, "Go"} {
-		if len(mf.list) > 0 {
-			break
-		}
 		if faces := db.lookupFamily(fam); len(faces) > 0 {
 			if f := db.faceFor(matchInFamily(faces, weight, style, stretch), weight, style, stretch); f != nil {
 				mf.list = append(mf.list, f)

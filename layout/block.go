@@ -49,6 +49,7 @@ func (l *lctx) layoutInside(b *Box, f *bfc, bx, by, cbH, forcedH float64) blockR
 	b.mirrored = false
 	b.cellShift = 0 // content is positioned anew (unshifted)
 	l.work++
+	l.t.tick()
 	if l.depth > maxLayoutDepth || l.work > l.budget {
 		b.H = l.usedHeight(b, 0, cbH, forcedH)
 		res.top = marginPair{}.add(b.margin.Top)
@@ -365,7 +366,7 @@ func (l *lctx) layoutFlowChildren(b *Box, f *bfc, bx, by, cbH float64, topCollap
 			final = y + pending.join(r.top).val()
 		}
 		if math.Abs(final-est) > 0.01 && (len(f.floats) > 0 || f.hasFloatsBelow(by+cy+math.Min(final, est))) {
-			f.floats = f.floats[:nf]
+			f.truncate(nf)
 			c.Y = cy + final
 			resolve()
 			if avoid {

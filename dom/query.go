@@ -62,7 +62,11 @@ func ClassNameFilter(doc *Document, names string) func(*Node) bool {
 
 func (n *Node) collectDesc(pred func(*Node) bool) []*Node {
 	var out []*Node
+	poll := NewPoller(n.OwnerDocument)
 	n.Descendants(func(x *Node) bool {
+		if poll.Tick() {
+			return false // interrupted
+		}
 		if x.Type == ElementNode && pred(x) {
 			out = append(out, x)
 		}
@@ -142,7 +146,11 @@ func (n *Node) Closest(sel string) (*Node, error) {
 // QuerySelectorFunc returns the first descendant element matching pred.
 func (n *Node) QuerySelectorFunc(pred func(*Node) bool) *Node {
 	var found *Node
+	poll := NewPoller(n.OwnerDocument)
 	n.Descendants(func(x *Node) bool {
+		if poll.Tick() {
+			return false // interrupted
+		}
 		if x.Type == ElementNode && pred(x) {
 			found = x
 			return false

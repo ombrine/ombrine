@@ -245,6 +245,7 @@ func (db *dlBuilder) assign() {
 	type entry struct{ b *Box }
 	stack := []*Box{root}
 	for len(stack) > 0 {
+		t.tick()
 		b := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		var baseSp *spatial
@@ -608,6 +609,7 @@ func (db *dlBuilder) walk(root *Box, fn func(*Box) bool) {
 		stack = append(stack, rk[i])
 	}
 	for len(stack) > 0 {
+		db.t.tick()
 		x := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		if isLayer(x) || x.float != css.FloatNone || (x.inline && x.kind != kindInline && x.kind != kindText) {

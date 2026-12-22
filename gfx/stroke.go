@@ -71,6 +71,12 @@ func (s *StrokeStyle) normalizedDash() []float64 {
 // in path units (≤0 → DefaultTolerance). Used by Canvas.Stroke, SVG hit
 // testing and canvas isPointInStroke.
 func StrokeToPath(p *Path, s StrokeStyle, tolerance float64) *Path {
+	return StrokeToPathStop(p, s, tolerance, nil)
+}
+
+// StrokeToPathStop is StrokeToPath polling stop (nil: never) every few
+// thousand points; when stop reports true it returns nil (abandoned).
+func StrokeToPathStop(p *Path, s StrokeStyle, tolerance float64, stop func() bool) *Path {
 	out := &Path{}
 	if p.Empty() || !(s.Width > 0) || !finite(s.Width) {
 		return out
@@ -90,6 +96,7 @@ func StrokeToPath(p *Path, s StrokeStyle, tolerance float64) *Path {
 		limit: s.MiterLimit,
 		tol:   tolerance,
 		out:   out,
+		stop:  stop,
 	}
 	if !(st.limit > 0) {
 		st.limit = 10
@@ -98,6 +105,9 @@ func StrokeToPath(p *Path, s StrokeStyle, tolerance float64) *Path {
 		st.limit = 1
 	}
 	polys := flattenPolylines(p, geom.Identity, ftol)
+	if stop != nil && stop() {
+		return nil
+	}
 	dash := s.normalizedDash()
 	dashTotal := 0.0
 	for _, d := range dash {
@@ -105,6 +115,9 @@ func StrokeToPath(p *Path, s StrokeStyle, tolerance float64) *Path {
 	}
 	budget := float64(maxDashPieces)
 	for _, pl := range polys {
+		if st.poll(len(pl.pts)) {
+			return nil
+		}
 		pl = dedupe(pl)
 		if dash != nil {
 			// Bound the dash pieces of the whole path (each costs a few
@@ -117,12 +130,34 @@ func StrokeToPath(p *Path, s StrokeStyle, tolerance float64) *Path {
 			budget -= n
 			for _, d := range dashPolyline(pl, dash, s.DashOffset) {
 				st.strokePoly(d)
+				if st.poll(len(d.pts)) {
+					return nil
+				}
 			}
 		} else {
 			st.strokePoly(pl)
 		}
+		if st.stopped {
+			return nil
+		}
 	}
 	return out
+}
+
+// strokePollPoints is the number of points stroked between polls of stop.
+const strokePollPoints = 4096
+
+// poll counts n points of work and polls stop when due.
+func (st *stroker) poll(n int) bool {
+	if st.stop == nil || st.stopped {
+		return st.stopped
+	}
+	st.work += n
+	if st.work >= strokePollPoints {
+		st.work = 0
+		st.stopped = st.stop()
+	}
+	return st.stopped
 }
 
 type stroker struct {
@@ -134,6 +169,10 @@ type stroker struct {
 	out   *Path
 	left  []geom.Point
 	right []geom.Point
+	// interruption (StrokeToPathStop)
+	stop    func() bool
+	work    int
+	stopped bool
 }
 
 // dedupe removes consecutive duplicate points (and a closing duplicate).
@@ -485,6 +524,9 @@ func (st *stroker) strokeOpen(pl polyline) {
 	prevN := n0
 	prevLen := pts[1].Sub(pts[0]).Len()
 	for i := 1; i < n-1; i++ {
+		if i&1023 == 0 && st.poll(1024) {
+			return
+		}
 		dA := pts[i].Sub(pts[i-1])
 		dB := pts[i+1].Sub(pts[i])
 		_, nb := unitNormal(pts[i], pts[i+1])
@@ -534,6 +576,9 @@ func (st *stroker) strokeClosed(pl polyline) {
 	st.left = st.left[:0]
 	st.right = st.right[:0]
 	for i := 0; i < n; i++ {
+		if i&1023 == 1023 && st.poll(1024) {
+			return
+		}
 		prev := pts[(i-1+n)%n]
 		v := pts[i]
 		next := pts[(i+1)%n]

@@ -114,11 +114,53 @@ func (n *Node) ShadowHost() *Node {
 // ContainingShadowRoot returns the shadow root n is in (n's root, if that is
 // a shadow root), or nil.
 func (n *Node) ContainingShadowRoot() *Node {
+	d := n.OwnerDocument
+	if d != nil && !d.hasShadowRoots {
+		return nil // no shadow root was ever attached in this document
+	}
+	if d != nil && d.scopeHint.node != nil && d.scopeHint.version == d.Version {
+		if h := &d.scopeHint; n == h.node {
+			return h.scope
+		} else if n.Parent == h.node {
+			h.node = n
+			return h.scope
+		}
+	}
 	r := n.Root()
 	if r.IsShadowRoot() {
 		return r
 	}
 	return nil
+}
+
+// scopeHint caches the containing shadow root of one node during a
+// read-only top-down pass (SetScopeHint), so that the query for each
+// child is O(1) instead of a walk to the root: style resolution asks for
+// the tree scope of every element of a chain, which made getComputedStyle
+// O(depth^2) on deep trees.
+type scopeHint struct {
+	node, scope *Node
+	version     uint64
+}
+
+// SetScopeHint tells ContainingShadowRoot that n is in no tree mutation
+// will happen until ClearScopeHint (the hint is also void after any
+// Version bump). It computes n's containing shadow root once; queries for
+// n and then for each child of the last node answered follow the hint.
+func (d *Document) SetScopeHint(n *Node) {
+	if d == nil || n == nil || !d.hasShadowRoots {
+		return
+	}
+	d.scopeHint = scopeHint{}
+	sr := n.ContainingShadowRoot()
+	d.scopeHint = scopeHint{node: n, scope: sr, version: d.Version}
+}
+
+// ClearScopeHint ends a SetScopeHint pass.
+func (d *Document) ClearScopeHint() {
+	if d != nil {
+		d.scopeHint = scopeHint{}
+	}
 }
 
 // IsValidShadowHostName reports whether an HTML element with this local name

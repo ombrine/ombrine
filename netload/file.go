@@ -87,28 +87,11 @@ func (l *Loader) fetchFile(req *Request, limit int64) (*Response, error) {
 	resp.URL.Fragment, resp.URL.RawFragment = req.URL.Fragment, req.URL.RawFragment
 	switch {
 	case st.IsDir():
-		names, err := f.Readdirnames(maxDirEntries)
-		if err != nil && err != io.EOF {
-			return nil, fmt.Errorf("netload: %w", err)
+		body, err := dirListing(f, p, limit)
+		if err != nil {
+			return nil, err
 		}
-		sort.Strings(names)
-		var b strings.Builder
-		title := html.EscapeString(p)
-		fmt.Fprintf(&b, "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>Index of %s</title></head><body><h1>Index of %s</h1><ul>\n", title, title)
-		b.WriteString("<li><a href=\"../\">../</a></li>\n")
-		for _, n := range names {
-			suffix := ""
-			if fi, err := os.Stat(filepath.Join(p, n)); err == nil && fi.IsDir() {
-				suffix = "/"
-			}
-			href := (&url.URL{Path: n + suffix}).EscapedPath()
-			if strings.Contains(n, ":") {
-				href = "./" + href
-			}
-			fmt.Fprintf(&b, "<li><a href=\"%s\">%s%s</a></li>\n", html.EscapeString(href), html.EscapeString(n), suffix)
-		}
-		b.WriteString("</ul></body></html>\n")
-		resp.Body = []byte(b.String())
+		resp.Body = body
 		resp.Header.Set("Content-Type", "text/html; charset=utf-8")
 	case st.Mode().IsRegular():
 		if st.Size() > limit {
@@ -128,4 +111,62 @@ func (l *Loader) fetchFile(req *Request, limit int64) (*Response, error) {
 	}
 	resp.finishType()
 	return resp, nil
+}
+
+// dirListing renders the directory listing of the open directory f (path
+// p). At most maxDirEntries entries are read, in chunks; the type comes
+// from the directory entry (only symlinks are stat'ed); generation stops
+// with ErrTooLarge as soon as the page exceeds limit.
+func dirListing(f *os.File, p string, limit int64) ([]byte, error) {
+	type entry struct {
+		name string
+		dir  bool
+	}
+	var entries []entry
+	for len(entries) < maxDirEntries {
+		chunk, err := f.ReadDir(min(256, maxDirEntries-len(entries)))
+		for _, de := range chunk {
+			e := entry{name: de.Name(), dir: de.IsDir()}
+			if de.Type()&os.ModeSymlink != 0 {
+				if fi, err := os.Stat(filepath.Join(p, e.name)); err == nil && fi.IsDir() {
+					e.dir = true
+				}
+			}
+			entries = append(entries, e)
+		}
+		if err == io.EOF || len(chunk) == 0 {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("netload: %w", err)
+		}
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
+	var b strings.Builder
+	over := func() bool { return limit > 0 && int64(b.Len()) > limit }
+	title := html.EscapeString(p)
+	fmt.Fprintf(&b, "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>Index of %s</title></head><body><h1>Index of %s</h1><ul>\n", title, title)
+	b.WriteString("<li><a href=\"../\">../</a></li>\n")
+	if over() {
+		return nil, ErrTooLarge
+	}
+	for _, e := range entries {
+		suffix := ""
+		if e.dir {
+			suffix = "/"
+		}
+		href := (&url.URL{Path: e.name + suffix}).EscapedPath()
+		if strings.Contains(e.name, ":") {
+			href = "./" + href
+		}
+		fmt.Fprintf(&b, "<li><a href=\"%s\">%s%s</a></li>\n", html.EscapeString(href), html.EscapeString(e.name), suffix)
+		if over() {
+			return nil, ErrTooLarge
+		}
+	}
+	b.WriteString("</ul></body></html>\n")
+	if over() {
+		return nil, ErrTooLarge
+	}
+	return []byte(b.String()), nil
 }

@@ -28,21 +28,6 @@ func (s Shadow) active() bool {
 	return s.Blur > 0 || s.OffsetX != 0 || s.OffsetY != 0
 }
 
-// clipRegion is an immutable clip: pixels outside r are clipped; mask (if
-// non-nil) holds per-pixel coverage over r with stride r.Dx().
-type clipRegion struct {
-	r    image.Rectangle
-	mask []uint8
-}
-
-func (cr *clipRegion) row(y, x0, n int) []uint8 {
-	if cr == nil || cr.mask == nil {
-		return nil
-	}
-	off := (y-cr.r.Min.Y)*cr.r.Dx() + (x0 - cr.r.Min.X)
-	return cr.mask[off : off+n]
-}
-
 type state struct {
 	ctm    geom.Matrix
 	clip   *clipRegion // nil = no clip (whole target)
@@ -77,6 +62,61 @@ type Canvas struct {
 	mbuf       []uint8
 	sbuf       []uint8
 	zbuf       []uint8
+
+	// clipping (clip.go)
+	clips    clipCache
+	rectPath Path
+	clipBuf  []uint8
+
+	// interruption of long operations (SetInterrupt)
+	intr     func() bool
+	work     int
+	stopping bool
+}
+
+// interruptWork is the number of work units (pixels or edge rows, roughly
+// tens of nanoseconds each) between two polls of the interrupt hook.
+const interruptWork = 1 << 16
+
+// SetInterrupt installs a hook that long operations (path rasterization,
+// compositing, shadows, image drawing) poll every interruptWork units of
+// work. When it reports true the operation is abandoned: the bitmap may be
+// partially painted, but the state stack, clip and layers stay consistent.
+// While the hook keeps reporting true, every later poll stops at once; the
+// canvas works normally again as soon as it reports false. nil removes it.
+func (c *Canvas) SetInterrupt(f func() bool) {
+	c.intr, c.work, c.stopping = f, 0, false
+	if f == nil {
+		c.ras.stop = nil
+	} else {
+		c.ras.stop = c.shouldStop
+	}
+}
+
+// Interrupted polls the interrupt hook now (false without one).
+func (c *Canvas) Interrupted() bool {
+	if c.intr == nil {
+		return false
+	}
+	c.work = 0
+	c.stopping = c.intr()
+	return c.stopping
+}
+
+// shouldStop counts units of work and reports whether the current
+// operation must be abandoned.
+func (c *Canvas) shouldStop(units int) bool {
+	if c.intr == nil {
+		return false
+	}
+	if c.stopping {
+		return c.Interrupted()
+	}
+	c.work += units
+	if c.work < interruptWork {
+		return false
+	}
+	return c.Interrupted()
 }
 
 const (
@@ -110,6 +150,7 @@ func (c *Canvas) Reset() {
 	c.stack = nil
 	c.extraSaves = 0
 	c.st = defaultState()
+	c.clips = clipCache{}
 	clear(c.base.Pix)
 }
 
@@ -231,109 +272,6 @@ func (c *Canvas) ClipBounds() geom.Rect {
 	return geom.Rect{Min: geom.Point{X: float64(b.Min.X), Y: float64(b.Min.Y)}, Max: geom.Point{X: float64(b.Max.X), Y: float64(b.Max.Y)}}
 }
 
-// ClipRect intersects the clip with a user-space rectangle. Pixel-aligned
-// rectangles under axis-aligned transforms take a fast mask-free path.
-func (c *Canvas) ClipRect(r geom.Rect) {
-	m := c.st.ctm
-	if m.B == 0 && m.C == 0 {
-		d := m.TransformRect(r)
-		if isInt(d.Min.X) && isInt(d.Min.Y) && isInt(d.Max.X) && isInt(d.Max.Y) {
-			ir := image.Rect(int(math.Round(clampCoord(d.Min.X))), int(math.Round(clampCoord(d.Min.Y))),
-				int(math.Round(clampCoord(d.Max.X))), int(math.Round(clampCoord(d.Max.Y))))
-			c.intersectClipRect(ir)
-			return
-		}
-	}
-	p := &Path{}
-	p.Rect(r.Min.X, r.Min.Y, r.W(), r.H())
-	c.ClipPath(p, NonZero)
-}
-
-func isInt(v float64) bool { return math.Abs(v-math.Round(v)) < 1e-6 }
-
-func (c *Canvas) intersectClipRect(ir image.Rectangle) {
-	old := c.st.clip
-	nb := c.clipBox().Intersect(ir)
-	if old == nil || old.mask == nil {
-		c.st.clip = &clipRegion{r: nb}
-		return
-	}
-	nm := make([]uint8, nb.Dx()*nb.Dy())
-	for y := nb.Min.Y; y < nb.Max.Y; y++ {
-		copy(nm[(y-nb.Min.Y)*nb.Dx():], old.row(y, nb.Min.X, nb.Dx()))
-	}
-	c.st.clip = &clipRegion{r: nb, mask: nm}
-}
-
-// ClipPath intersects the clip with p (in user space) filled with rule,
-// using an anti-aliased coverage mask.
-func (c *Canvas) ClipPath(p *Path, rule FillRule) {
-	box := c.clipBox()
-	pb, ok := pathDeviceBounds(p, c.st.ctm)
-	if ok {
-		box = box.Intersect(pb)
-	} else {
-		box = image.Rectangle{}
-	}
-	if box.Empty() {
-		c.st.clip = &clipRegion{r: image.Rectangle{}}
-		return
-	}
-	w := box.Dx()
-	mask := make([]uint8, w*box.Dy())
-	old := c.st.clip
-	c.ras.rasterizePath(p, c.st.ctm, rule, box, func(y, x int, cov []uint8) {
-		row := mask[(y-box.Min.Y)*w+(x-box.Min.X):]
-		copy(row, cov)
-		if old != nil && old.mask != nil {
-			om := old.row(y, x, len(cov))
-			for i := range cov {
-				row[i] = mul255(uint32(row[i]), uint32(om[i]))
-			}
-		}
-	})
-	// shrink to the nonzero bounding box
-	nb := image.Rectangle{}
-	for y := 0; y < box.Dy(); y++ {
-		row := mask[y*w : y*w+w]
-		for x, v := range row {
-			if v != 0 {
-				nb = nb.Union(image.Rect(x, y, x+1, y+1))
-				break
-			}
-		}
-		for x := w - 1; x >= 0; x-- {
-			if row[x] != 0 {
-				nb = nb.Union(image.Rect(x, y, x+1, y+1))
-				break
-			}
-		}
-	}
-	if nb.Empty() {
-		c.st.clip = &clipRegion{r: image.Rectangle{}}
-		return
-	}
-	full := true
-	for y := nb.Min.Y; y < nb.Max.Y && full; y++ {
-		for _, v := range mask[y*w+nb.Min.X : y*w+nb.Max.X] {
-			if v != 255 {
-				full = false
-				break
-			}
-		}
-	}
-	nr := nb.Add(box.Min)
-	if full {
-		c.st.clip = &clipRegion{r: nr}
-		return
-	}
-	nm := make([]uint8, nb.Dx()*nb.Dy())
-	for y := nb.Min.Y; y < nb.Max.Y; y++ {
-		copy(nm[(y-nb.Min.Y)*nb.Dx():], mask[y*w+nb.Min.X:y*w+nb.Max.X])
-	}
-	c.st.clip = &clipRegion{r: nr, mask: nm}
-}
-
 // ---- coverage producers ----
 
 // coverage emits the spans of a shape within box.
@@ -376,6 +314,9 @@ func (c *Canvas) rectCoverage(d geom.Rect) (coverage, bool) {
 			xrow[i] = uint8(255*overlap(px, px+1, x0, x1) + 0.5)
 		}
 		for y := box.Min.Y; y < box.Max.Y; y++ {
+			if c.shouldStop(w) {
+				return
+			}
 			py := float64(y)
 			yc := overlap(py, py+1, y0, y1)
 			if yc <= 0 {
@@ -403,7 +344,7 @@ func overlap(a0, a1, b0, b1 float64) float64 {
 	return hi - lo
 }
 
-func maskCoverage(mask *image.Alpha, dx, dy int) coverage {
+func (c *Canvas) maskCoverage(mask *image.Alpha, dx, dy int) coverage {
 	b := mask.Rect.Add(image.Pt(dx, dy))
 	return coverage{bounds: b, emit: func(box image.Rectangle, fn spanFunc) {
 		box = box.Intersect(b)
@@ -411,6 +352,9 @@ func maskCoverage(mask *image.Alpha, dx, dy int) coverage {
 			return
 		}
 		for y := box.Min.Y; y < box.Max.Y; y++ {
+			if c.shouldStop(box.Dx()) {
+				return
+			}
 			off := mask.PixOffset(box.Min.X-dx, y-dy)
 			fn(y, box.Min.X, mask.Pix[off:off+box.Dx()])
 		}
@@ -527,6 +471,9 @@ func (c *Canvas) paintUnbounded(cv coverage, col premul, sh shader, alpha uint32
 	dst := c.dst
 	_, sb := c.bufs(w)
 	for y := cbox.Min.Y; y < cbox.Max.Y; y++ {
+		if c.shouldStop(w) {
+			return
+		}
 		var src []uint8
 		if sh != nil {
 			sh.shade(cbox.Min.X, y, w, sb)
@@ -592,6 +539,9 @@ func (c *Canvas) paintWithShadow(cv coverage, col premul, sh shader) {
 		return
 	}
 	a := renderA(area)
+	if c.stopping {
+		return
+	}
 	c.compositeShadow(a, pad, sigma, ox, oy)
 	c.compositeImage(a, c.alpha8(), c.st.op, nil, c.st.clip)
 }
@@ -611,6 +561,9 @@ func (c *Canvas) compositeShadow(a *image.RGBA, pad int, sigma float64, ox, oy i
 	sb2 := area.Inset(-pad)
 	alpha := image.NewAlpha(sb2)
 	for y := area.Min.Y; y < area.Max.Y; y++ {
+		if c.shouldStop(area.Dx()) {
+			return
+		}
 		ao := a.PixOffset(area.Min.X, y)
 		mo := alpha.PixOffset(area.Min.X, y)
 		for x := 0; x < area.Dx(); x++ {
@@ -618,11 +571,20 @@ func (c *Canvas) compositeShadow(a *image.RGBA, pad int, sigma float64, ox, oy i
 		}
 	}
 	if sigma > 0 {
+		if c.Interrupted() {
+			return
+		}
 		BlurAlpha(alpha, sigma)
+		if c.Interrupted() {
+			return
+		}
 	}
 	sc := toPremul(s.Color)
 	b := image.NewRGBA(sb2.Add(image.Pt(ox, oy)))
 	for i, v := range alpha.Pix {
+		if i&0xfff == 0 && c.shouldStop(0x1000) {
+			return
+		}
 		if v == 0 {
 			continue
 		}
@@ -656,6 +618,9 @@ func (c *Canvas) compositeImage(src *image.RGBA, alpha uint32, op CompositeOp, m
 	mb, sb := c.bufs(w)
 	dst := c.dst
 	for y := area.Min.Y; y < area.Max.Y; y++ {
+		if c.shouldStop(w) {
+			return
+		}
 		// source row (transparent outside src.Rect)
 		var srow []uint8
 		if y >= src.Rect.Min.Y && y < src.Rect.Max.Y && area.Min.X >= src.Rect.Min.X && area.Max.X <= src.Rect.Max.X {
@@ -802,7 +767,7 @@ func (c *Canvas) FillMask(mask *image.Alpha, dx, dy int, paint Paint) {
 	if mask == nil {
 		return
 	}
-	c.paint(maskCoverage(mask, dx, dy), paint)
+	c.paint(c.maskCoverage(mask, dx, dy), paint)
 }
 
 // DrawImage draws the srcRect portion of src (in src pixel coordinates)
@@ -858,7 +823,10 @@ func (c *Canvas) DrawImageFilter(src image.Image, srcRect, dstRect geom.Rect, f 
 				level++
 			}
 			if level > 0 {
-				small, k := downsample(img, sr, level)
+				small, k := downsample(img, sr, level, c.shouldStop)
+				if c.stopping {
+					return
+				}
 				img = small
 				sr = small.Rect
 				// adjust mapping: small pixel (u,v) ↔ original (sr.Min + u*k)
@@ -891,9 +859,14 @@ type mipInfo struct {
 
 // downsample box-filters sr of img by 2^level (per axis, limited so the
 // result is at least 1 pixel).
-func downsample(img *image.RGBA, sr image.Rectangle, level int) (*image.RGBA, mipInfo) {
+// stop (nil: never) is polled with the work done; when it reports true the
+// result is incomplete and must not be used.
+func downsample(img *image.RGBA, sr image.Rectangle, level int, stop func(int) bool) (*image.RGBA, mipInfo) {
 	cur := image.NewRGBA(image.Rect(0, 0, sr.Dx(), sr.Dy()))
 	for y := 0; y < sr.Dy(); y++ {
+		if stop != nil && stop(sr.Dx()) {
+			return cur, mipInfo{X: 1, Y: 1, Min: sr.Min}
+		}
 		so := img.PixOffset(sr.Min.X, sr.Min.Y+y)
 		copy(cur.Pix[y*cur.Stride:], img.Pix[so:so+4*sr.Dx()])
 	}
@@ -913,6 +886,9 @@ func downsample(img *image.RGBA, sr image.Rectangle, level int) (*image.RGBA, mi
 		}
 		nxt := image.NewRGBA(image.Rect(0, 0, nw, nh))
 		for y := 0; y < nh; y++ {
+			if stop != nil && stop(nw*fx*fy) {
+				return cur, mipInfo{X: kx, Y: ky, Min: sr.Min}
+			}
 			for x := 0; x < nw; x++ {
 				var acc [4]uint32
 				cnt := uint32(0)

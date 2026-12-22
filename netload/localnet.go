@@ -217,12 +217,13 @@ func isLocalhostName(h string) bool {
 	return h == "localhost" || strings.HasSuffix(h, ".localhost")
 }
 
-// hostSpaces remembers the address space each host name was last
+// hostSpaces remembers the most public address space each host name was
 // connected at, so that the documents of that host get an address space
-// as initiators. A host seen at a public address stays public ("sticky"),
-// so a DNS answer rebound to a private address later never makes an
-// already-loaded public document private. Bounded: the oldest names are
-// forgotten first (a forgotten name is public).
+// as initiators. A host seen at a public address stays public, one seen
+// at a private address never becomes loopback, so a DNS answer rebound
+// to a more private address later never widens what an already-loaded
+// document may reach. Bounded: the oldest names are forgotten first (a
+// forgotten name is public).
 type hostSpaces struct {
 	mu    sync.Mutex
 	m     map[string]AddressSpace
@@ -231,6 +232,19 @@ type hostSpaces struct {
 }
 
 const maxHostSpaces = 1 << 14
+
+// publicness orders address spaces: public > private > loopback.
+func publicness(s AddressSpace) int {
+	switch s {
+	case AddressPublic:
+		return 3
+	case AddressPrivate:
+		return 2
+	case AddressLoopback:
+		return 1
+	}
+	return 0
+}
 
 func (h *hostSpaces) get(host string) (AddressSpace, bool) {
 	h.mu.Lock()
@@ -249,7 +263,7 @@ func (h *hostSpaces) record(host string, s AddressSpace) {
 		h.m = make(map[string]AddressSpace)
 	}
 	if old, ok := h.m[host]; ok {
-		if old != AddressPublic {
+		if publicness(s) > publicness(old) {
 			h.m[host] = s
 		}
 		return

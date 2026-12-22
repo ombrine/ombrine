@@ -150,6 +150,9 @@ func New(t testing.TB, src string, opts ...Options) *Env {
 	}
 	if h.Ld == nil {
 		h.Ld = netload.NewLoader()
+		// documents have public-looking URLs (example.test) while test
+		// servers run on loopback: disable local network protection
+		h.Ld.AllowPrivateNetwork = true
 	}
 	doc := dom.NewDocument()
 	doc.URL = u.String()

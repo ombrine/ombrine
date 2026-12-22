@@ -69,6 +69,7 @@ func InstallSelectorHook() {
 		ctx := &css.MatchContext{Scope: Element(scope), ScopeHost: selectorScopeHost(scope)}
 		if scope != nil && scope.OwnerDocument != nil {
 			ctx.Quirks = scope.OwnerDocument.Mode == dom.Quirks
+			ctx.Interrupt = scope.OwnerDocument.Interrupted
 		}
 		return dom.SelectorFunc(func(n *dom.Node) bool {
 			e := Element(n)
@@ -101,7 +102,8 @@ type Resolver struct {
 	// InvalidateStyles (or Invalidate) after changing it.
 	ForcedDark bool
 
-	version uint64 // doc.Version the cache corresponds to
+	version  uint64 // doc.Version the cache corresponds to
+	bloomVer uint64 // doc.Version of the engine's ancestor filter cache
 
 	// incremental invalidation (invalidate.go)
 	incr        bool        // NoteMutation receives the document's records
@@ -155,6 +157,7 @@ func NewResolver(doc *dom.Document) *Resolver {
 		inline:     map[string][]css.Declaration{},
 	}
 	eng.Containers = (*containerHost)(r)
+	eng.Interrupt = func() bool { return r.Doc.Interrupted() }
 	hc := &hintCache{m: map[string][]css.Declaration{}}
 	eng.PresentationalHints = func(e css.Element) []css.Declaration {
 		return hc.parse(Hints(Node(e)))
@@ -209,6 +212,11 @@ func (r *Resolver) Invalidate() {
 // cache (invalidate.go); anything else drops every cached style.
 func (r *Resolver) sync() {
 	v := r.Doc.Version
+	if v != r.bloomVer {
+		// the ancestor filters reflect ids and classes of the old tree
+		r.Engine.ResetAncestorCache()
+		r.bloomVer = v
+	}
 	if v == r.version && r.sheetsVersion == v && r.sheetsVersion != 0 && !r.sheetsDirty {
 		return
 	}
@@ -388,8 +396,24 @@ func (r *Resolver) style(n *dom.Node, _ int) *css.ComputedStyle {
 		}
 		chain = append(chain, p)
 	}
+	// The chain can be as deep as the tree: answer each element's tree
+	// scope query from its parent's (dom.SetScopeHint), and stop early when
+	// the script that asked for the style was interrupted.
+	if len(chain) > 1 {
+		r.Doc.SetScopeHint(chain[len(chain)-1])
+		defer r.Doc.ClearScopeHint()
+	}
+	poll := dom.NewPoller(r.Doc)
 	for i := len(chain) - 1; i >= 0; i-- {
 		e := chain[i]
+		if poll.TickN(64) {
+			// abandoned: the ancestors computed so far stay cached and
+			// valid; n gets a placeholder that is not cached
+			if parent == nil {
+				return css.InitialStyle()
+			}
+			return parent
+		}
 		cs := r.Engine.Compute(Element(e), r.inlineDecls(e), parent, css.PseudoNone)
 		if r.Override != nil {
 			if o := r.Override(e, cs); o != nil {

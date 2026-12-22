@@ -126,7 +126,7 @@ func runHeadless(target string, w, h int, dpr float64, out string, wait, timeout
 		Loader: loader, ScriptingEnabled: scripting, ForcedDark: forcedDark,
 		OnConsole: func(level, msg string) {
 			if !quiet {
-				fmt.Fprintf(os.Stderr, "console.%s: %s\n", level, msg)
+				fmt.Fprintf(os.Stderr, "console.%s: %s\n", level, engine.TerminalSafe(msg))
 			}
 		},
 	}
@@ -164,7 +164,7 @@ func runHeadless(target string, w, h int, dpr float64, out string, wait, timeout
 			}
 		})
 		dcancel()
-		fmt.Println(s)
+		fmt.Println(stdoutSafe(s))
 	}
 	if out != "" {
 		var err error

@@ -180,6 +180,17 @@ time limit, and a top-level string argument is passed through whole.
 
 ## For webapi
 
+- **Request (SECURITY_STATUS top 9): an interrupt accessor for host work.**
+  Long native work (style, layout, Range, canvas) polls whether the
+  script that called it was interrupted, so Stop / the time limit / close
+  take effect inside it. Please add a cheap, side-effect-free
+  `func (rt *Runtime) Interrupted() bool` (true while a pending
+  Interrupt/time-limit/memory termination will be raised; ideally also
+  `rt.InterruptError() error` returning that `*InterruptedError`). Until
+  then `webapi/hostinterrupt.go` polls by calling a no-op native through
+  `rt.Call` (enterCall checks the flag), throttled to once per ms and only
+  inside a binding, i.e. never as an outermost entry.
+
 - **Host classes across windows.** `rt.NewConstructor(name, length, fn)`
   makes a native constructor: `fn(rt, this, args, newTarget)` gets
   `newTarget == nil` for a plain call and the `new.target` object for
@@ -348,3 +359,15 @@ Found with `CGO_ENABLED=1 go test -race ./...` and the engine stress tests
   `js/review_race_test.go` for the pattern). Separately worth a look: ~3 s
   of loop time per `exec` before the default limit fires is long for the
   event loop.
+
+## Request from webapi: external memory charge (2026-12-22)
+Network response bodies, undelivered WebSocket messages and Blob data
+live in Go memory referenced from host objects, which the per-Runtime
+accounting does not see (80 unread fetches held 5.1 GB while the
+runtime counted 1 MiB). webapi now caps them with its own per-page
+budget (webapi/netbudget.go). A way to charge them to the Runtime would
+let one limit cover both, for example
+`rt.AdjustExternalMemory(delta int64) error` (goroutine-safe, counted in
+`MemoryUsage` and the limit; an error when the limit would be exceeded)
+or a host hook the measurement walk calls for host objects
+(`HostSizer interface{ HostSize() int64 }`).

@@ -143,6 +143,9 @@ func (c *Context2D) GetImageData(sx, sy, sw, sh int) (*ImageData, error) {
 		return id, nil
 	}
 	for y := iy0; y < iy1; y++ {
+		if (y-iy0)&63 == 63 && c.interrupted() {
+			return id, nil // the binding throws the termination instead
+		}
 		so := c.img.PixOffset(int(ix0), int(y))
 		do := int((y-y0)*w+(ix0-x0)) * 4
 		src := c.img.Pix[so : so+int(ix1-ix0)*4]
@@ -211,6 +214,9 @@ func (c *Context2D) PutImageDataDirty(id *ImageData, dx, dy, dirtyX, dirtyY, dir
 	}
 	opaque := !c.opts.Alpha
 	for y := y0; y < y1; y++ {
+		if (y-y0)&63 == 63 && c.interrupted() {
+			return nil
+		}
 		so := int(((y-DY)*int64(id.Width) + (x0 - DX)) * 4)
 		n := int(x1-x0) * 4
 		src := id.Data[so : so+n]

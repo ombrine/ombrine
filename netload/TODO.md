@@ -126,6 +126,29 @@
 
 ---
 ## Security review requests (2026-12-22, from SECURITY_STATUS.md top 10)
-- [Top 1] file: documents can fetch()/XHR any local file (profile, ~/.ssh, /proc) and exfiltrate it: `fileAllowed` allows every file:-initiated request and all file: URLs share one origin. Make file: fetch/XHR reads cross-origin (opaque per document, as Chrome); allow only no-cors embedding; always deny the profile dir and /proc; don't follow symlinks out of the document's dir. (with engine, webapi)
+- [Top 1] DONE (2026-12-22): file: documents have opaque per-document origins (internal/origin), `fileAllowed` refuses DestEmpty (fetch/XHR) from file: documents, and page-initiated file: loads never reach protected paths (profile dir, default data dir, /proc, /sys, /dev; lexical, symlink-resolved and opened-file checks: filepolicy.go). Symlinks are still followed elsewhere (Chrome does too; the opaque origin makes embedded files unreadable).
 - [Top 2] No connection caps for script traffic: set Transport MaxConnsPerHost and provide a per-page request scheduler webapi can use (about 6 per host, 256 in total).
-- [Top 7] Add the Fetch bad-port list (every redirect hop) and a local-network policy: block public→private/loopback subresources, deciding on the resolved IP at dial time; an optional strict egress dialer for headless (loopback, RFC1918, 169.254.169.254, file: targets).
+- [Top 7] DONE (2026-12-22): Fetch bad ports on every hop, local network access decided on the connected IP in the dialer (four class transports with separate pools), cloud metadata blocking, `AllowPrivateNetwork` option (localnet.go). Not done: a fully strict egress mode for headless (all private/loopback denied even for typed URLs).
+- [Top 10, netload half] DONE (2026-12-22): `Loader.DialWebSocket` (websocket.go) with the same policy, proxy (CONNECT) and bounded handshake; webapi must switch `wsConnect` to it (webapi/TODO.md).
+
+## Local network access: known limits
+- A document's address space is derived from its URL host and the most
+  public address this loader connected to that host at, not recorded per
+  document. Documents loaded through a proxy have no recorded space
+  (public). The engine could pass `Request.InitiatorAddressSpace` from the
+  navigation response for exactness (needs a `Response.AddressSpace`).
+- Through a proxy only IP-literal/localhost targets are checked.
+- Host records are per Loader and bounded (16384 names, FIFO eviction): a
+  page that makes the loader connect to more names than that can make it
+  forget that a host was public.
+- No permission prompt (Chrome's LNA asks); blocked requests just fail.
+
+
+## Request from webapi: streaming bodies for script fetches (2026-12-22)
+webapi's per-page network budget (webapi/netbudget.go) must reserve a
+request's whole body limit before it starts, because netload buffers the
+body and webapi sees no byte until Fetch returns. A body reader (or a
+per-request callback `Request.OnBodyBytes func(n int) error` called as
+bytes are read, whose error aborts the read) would let webapi charge
+the bytes actually received and apply backpressure, instead of shrinking
+the limits of concurrent requests.

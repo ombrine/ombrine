@@ -52,6 +52,11 @@
   restores are no-ops (the state is not restored for those levels).
 - Paths keep at most 2^20 points; further segments are dropped. Dash patterns whose estimated
   dash count exceeds ~4M stroke solid.
+- Interruption: `SetInterrupt(func() bool)` (webapi passes the window's host-interrupt poll)
+  makes fill/stroke/clip/isPointInStroke, shadows, drawImage, filters (between primitives)
+  and get/putImageData stop within milliseconds of Stop/time limit/close. Residual: one
+  filter primitive (~0.2-0.5 s on a large layer) and linear passes over a 1M-point path
+  (bounds, flattening setup; tens of ms) are not interruptible.
 - Path operations are ignored while the CTM is non-invertible (Chromium behavior); fills of
   device-space paths with gradients/patterns under a singular CTM paint nothing.
 - `drawFocusIfNeeded` takes the focus decision from the bindings and draws a fixed 2px ring.

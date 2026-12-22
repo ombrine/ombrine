@@ -289,7 +289,11 @@ func (c *Context2D) strokeUnder(p *gfx.Path, m geom.Matrix, paint gfx.Paint) {
 	b = geom.Rect{Min: geom.Point{X: b.Min.X - pad, Y: b.Min.Y - pad}, Max: geom.Point{X: b.Max.X + pad, Y: b.Max.Y + pad}}
 	tol := strokeTolerance(m, st.Width)
 	c.render(m, m.TransformRect(b), true, func(g *gfx.Canvas) {
-		g.Fill(gfx.StrokeToPath(c.cullForStroke(p, m, st, pad), st, tol), NonZero, paint)
+		out := gfx.StrokeToPathStop(c.cullForStroke(p, m, st, pad), st, tol, g.Interrupted)
+		if out == nil {
+			return // interrupted
+		}
+		g.Fill(out, NonZero, paint)
 	})
 }
 
@@ -435,7 +439,10 @@ func (c *Context2D) pointInStroke(p *gfx.Path, pt geom.Point) bool {
 		return false
 	}
 	st := c.boundedStroke(p)
-	out := gfx.StrokeToPath(p, st, strokeTolerance(c.st.ctm, st.Width))
+	out := gfx.StrokeToPathStop(p, st, strokeTolerance(c.st.ctm, st.Width), c.interrupted)
+	if out == nil {
+		return false // interrupted
+	}
 	return out.Contains(pt, NonZero)
 }
 

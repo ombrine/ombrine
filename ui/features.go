@@ -7,6 +7,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"browser/gfx"
+	"browser/internal/geom"
 	"browser/platform"
 )
 
@@ -52,6 +54,11 @@ func (b *Browser) applyFullscreen(on bool) {
 		return
 	}
 	b.fullscreen = on
+	if on {
+		b.startFullscreenNotice()
+	} else {
+		b.fsNoticeUntil = time.Time{}
+	}
 	b.updateChromeHeight()
 	if t := b.cur(); t != nil && on {
 		t.page.SetFullscreenState(true)
@@ -73,13 +80,67 @@ func (b *Browser) pageFullscreen(t *tab, on bool) {
 		}
 		return
 	}
+	if on {
+		b.fsNoticeHost = noticeHost(t.url)
+	}
 	if on == b.fullscreen {
 		if on {
 			t.page.SetFullscreenState(true)
+			b.startFullscreenNotice() // the page now controls the whole screen
 		}
 		return
 	}
 	b.setFullscreen(on)
+}
+
+// Fullscreen notice: every time the window enters fullscreen (F11 or a
+// page's requestFullscreen) a bubble at the top says how to leave it, for
+// fsNoticeDuration, so a page cannot pass itself off as the browser
+// chrome or the desktop unnoticed. For a page it names the page's host.
+var fsNoticeDuration = 3500 * time.Millisecond
+
+func (b *Browser) startFullscreenNotice() {
+	b.fsNoticeText = "Press Esc to exit full screen"
+	if h := b.fsNoticeHost; h != "" {
+		b.fsNoticeText = h + " is now full screen. Press Esc to exit full screen"
+	}
+	b.fsNoticeHost = ""
+	b.fsNoticeUntil = time.Now().Add(fsNoticeDuration)
+	b.dirtyPg = true
+	time.AfterFunc(fsNoticeDuration+20*time.Millisecond, func() { b.post(b.tickFullscreenNotice) })
+}
+
+// fullscreenNoticeShown reports whether the notice is on screen.
+func (b *Browser) fullscreenNoticeShown() bool {
+	return b.fullscreen && !b.fsNoticeUntil.IsZero() && time.Now().Before(b.fsNoticeUntil)
+}
+
+// tickFullscreenNotice removes an expired notice (repaints the page).
+func (b *Browser) tickFullscreenNotice() {
+	if !b.fsNoticeUntil.IsZero() && !time.Now().Before(b.fsNoticeUntil) {
+		b.fsNoticeUntil = time.Time{}
+		b.dirtyPg = true
+	}
+}
+
+// fullscreenNoticeRect is the bubble in chrome px.
+func (b *Browser) fullscreenNoticeRect(p *painter) geom.Rect {
+	w := math.Min(p.measure(b.fsNoticeText)+40, b.uiW()-16)
+	return geom.RectXYWH((b.uiW()-w)/2, 24, w, 40)
+}
+
+// paintFullscreenNotice draws the notice over the page and returns the
+// window rectangle to present (empty when not shown).
+func (b *Browser) paintFullscreenNotice() image.Rectangle {
+	if !b.fullscreenNoticeShown() || b.buf == nil {
+		return image.Rectangle{}
+	}
+	p := b.painter(b.buf)
+	r := b.fullscreenNoticeRect(p)
+	p.round(r, 8, gfx.SolidRGBA(32, 33, 36, 235))
+	p.text(b.fsNoticeText, r.Min.X+20, p.baseline(r.Min.Y, r.H()), r.W()-40, rgb(255, 255, 255))
+	dr := image.Rect(int(r.Min.X*b.scale)-1, int(r.Min.Y*b.scale)-1, int(math.Ceil(r.Max.X*b.scale))+1, int(math.Ceil(r.Max.Y*b.scale))+1)
+	return dr.Intersect(b.buf.Rect)
 }
 
 // ---------------------------------------------------------------------------
@@ -286,5 +347,5 @@ func (b *Browser) openInternal(u string) {
 	}
 	b.blurAddress()
 	b.addr = []rune(u)
-	t.page.Navigate(u)
+	b.userAction(t).Navigate(u)
 }

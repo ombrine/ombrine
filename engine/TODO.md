@@ -296,8 +296,20 @@ Left (requests to other packages):
 ---
 ## Security review requests (2026-12-22, from SECURITY_STATUS.md top 10)
 - [Top 1] file: documents need an opaque origin per document, or at least cross-origin treatment for fetch/XHR, so a local HTML file cannot read other files (see netload/TODO.md).
-- [Top 3] Address-bar spoof: a page-initiated navigation (beforeunload or a timer) calls `cancelNav` on a pending typed navigation and the UI keeps showing the typed URL. Page-initiated navigations without activation must not cancel a browser-initiated pending one; tell the UI to show the committed URL again when a pending navigation is dropped (with ui).
-- [Top 4] `applySheet` has no MIME check: cross-origin text/html is applied as CSS (CSS data theft). Require text/css (except same-origin sheets in quirks mode). Classic scripts: block on nosniff with a non-JS type, and always block image/audio/video/text/csv.
+- [Top 3] DONE (navui.go): page-initiated navigations never cancel a pending browser-initiated one; OnURL reports the pending browser-initiated URL or the committed URL and is re-sent on every commit, cancel and Navigate call.
+- [Top 4] DONE (mimecheck.go): strict stylesheet MIME (quirks same-origin exception) and classic-script nosniff/image/audio/video/csv blocking.
+  - For webapi: `Window.fetchScript` (webapi/security.go, used by webapi/domhooks.go when the engine hook is not installed) needs the same classic-script check as engine `scriptMIMEBlocked`; worker scripts and `importScripts` on non-HTTP schemes (data:, file:) have no image/csv block.
+- For js: a way to pause the per-entry time limit while the loop is blocked in a JavaScript dialog (e.g. `rt.PauseTimeLimit() (resume func())`). navui.go `afterDialog` approximates it by clearing a time-limit interrupt that fired during the dialog, which leaves the rest of that entry without a time limit (Stop and the unresponsive-page notice still work).
 - [Top 6] No per-document budget for decoded images (40 PNGs = 3.5 GB) or web fonts. Add a decoded-bytes budget with LRU eviction and re-decode, plus a browser-wide ceiling.
-- [Top 8] Fullscreen activation (fullscreen.go) is a page-wide timestamp that is never consumed: consume per-document activation and refuse re-entry for a short time after the user exits (the UI indicator is in ui/TODO.md).
-- Next tier: openTab drops the initiator (SameSite=Strict, Sec-Fetch-Site none); history.back() replays cross-site POST entries without confirmation; allow-forms is not enforced; console text needs C0/C1 escaping before printing.
+- [Top 8] DONE: requestFullscreen consumes per-document activation; after a user exit the activation of the whole tree is cleared and re-entry is rate-limited (1 s, doubling per exit within a minute); a JavaScript dialog leaves fullscreen first.
+- Next tier DONE: page-opened tabs keep their initiator (`Config.OnNewTab`, `Page.NavigateFrom`); traversal to or reload of a POST entry shows a "Confirm Form Resubmission" interstitial; dialogs (`Config.OnJSDialog`) with cross-origin-frame / allow-modals / suppression rules; `TerminalSafe` for terminal output. Still open: allow-forms is not enforced; an opaque opener is passed as its URL (SameSite judged by the URL, not as a null site).
+
+---
+## Input latency on heavy pages (amazon.fr cookie banner, 2026-12-22)
+- Pointer moves are coalesced in `SendInput` (fixes clicks that queued
+  behind a burst of moves). Still slow on that page: each rendering step
+  after a hover change costs ~330 ms on a lab Xeon, most of it in
+  gfx `Canvas.ClipRect` -> `ClipPath` rasterizing a path per clip
+  (`layout.painter.applyClipChain`, ~70% of paint time). An axis-aligned
+  rect clip fast path in gfx (needs gfx owner) would make hover repaints
+  cheap. Wheel events are not coalesced yet.

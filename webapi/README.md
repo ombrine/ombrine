@@ -22,7 +22,7 @@ Driving the event loop:
 | `ExecuteScript(el, src, url)` / `ExecuteModule(el, src, url)` | Runs a classic or module script (`el` becomes `document.currentScript`). Exceptions are reported through the `error` event and the console. A microtask checkpoint follows. |
 | `DispatchEvent(target *dom.Node, ev *dom.Event) bool` | Dispatches a trusted event (`isTrusted` true). Set `ev.Interface` (for example `"MouseEvent"`) and `ev.Detail = &webapi.EventData{...}`. A `nil` target means the window. UI events (Mouse/Pointer/Wheel/Keyboard/Focus/Input/Composition/Touch, click, input) are marked `composed` so they cross shadow boundaries. |
 | `DispatchTo(t dom.EventTarget, ev)` | Same as `DispatchEvent`, but for any target. |
-| `NextTimerDeadline() (time.Time, bool)` / `RunDueTimers(now)` | Timers. Each timer runs as its own task, followed by a checkpoint. |
+| `NextTimerDeadline() (time.Time, bool)` / `RunDueTimers(now)` | Timers. Each timer runs as its own task, followed by a checkpoint; one call runs a bounded pass (see "Network and timer limits"), so call it again while timers are due. |
 | `HasAnimationFrameCallbacks()` / `RunAnimationFrameCallbacks(ts)` | rAF. `ts` uses the `performance.now()` timebase (`NowMS()`). |
 | `UpdateAnimations(nowMS)` / `CommitAnimations()` | Web Animations: "update animations and send events" (timelines, finished states, replaced animations, a checkpoint, then the queued `finish`/`cancel`/`remove` events) once per rendering step before the rAF callbacks; then, after them, the pending play/pause tasks (start times, `ready` promises). See "Web Animations". |
 | `UpdateRenderingObservers()` / `HasRenderingObservers()` | Re-evaluates `matchMedia` lists, then runs ResizeObserver and IntersectionObserver steps. Call it once per frame after layout (the engine does). |
@@ -75,6 +75,13 @@ by type assertion:
   The engine also calls `SetFrameParent(parent, el)` and, for documents
   that inherit or sandbox their origin, `SetOrigin(serialized, key)` on
   each child window.
+* `WebSocketURLHost` applies the WebSocket network policy before webapi
+  connects: Mixed Content (a ws: URL from an https context, or from an
+  about:blank/srcdoc frame of one) and the HSTS upgrade ws: → wss:. On
+  error the constructor throws SecurityError, as in Chrome (the host
+  logs the warning). Without it, webapi applies the same rules with
+  `Host.Loader()`'s HSTS store; worker hosts always do, from the worker's
+  URL and its creator's top-level URL.
 
 #### SVG animation (`SVGTimelineHost`)
 
@@ -260,6 +267,41 @@ is `"undefined"` and `navigator.serviceWorker` does not exist.
   Page.Close, so workers die with their document. `Window.LiveWorkers()`
   reports the count for tests.
 - A worker's console messages go to the creator's Host console.
+
+## Network and timer limits
+
+One budget per top-level page (`netbudget.go`), shared by its frames and
+the dedicated workers they create:
+
+| Limit | Value |
+|---|---|
+| requests in flight (fetch, XHR, sendBeacon, FontFace) | 256 per page, 16 per origin; the rest wait in a FIFO queue (no goroutine) |
+| queued requests | 4096 per page; beyond, network error |
+| buffered bytes (response bodies, request bodies, undelivered WebSocket messages, queued sends) | 512 MiB per page; beyond, network error (fetch/XHR) or backpressure (WebSocket) |
+| body limit of one request | an eighth of the free budget, 256 KiB to 50 MiB (netload `MaxBodySize`); a GET/HEAD that outgrows it is retried once with a full-size reservation |
+| WebSockets | 200 per page, 30 per host, 1024 per process; beyond, error + close (1006) |
+| WebSocket message | 64 MiB (close 1009); read in 64 KiB chunks charged to the budget |
+| WebSocket backpressure | reading stops while 16 MiB or 256 messages are undelivered |
+| WebSocket send queue | 128 MiB of `bufferedAmount` not yet written; beyond, the socket fails |
+| WebSocket handshake head | 256 KiB |
+
+netload buffers whole bodies, so a request reserves its body limit when
+it starts and the reservation becomes a charge for the bytes actually
+received. Charges for response bodies follow the Go byte slice
+(`runtime.AddCleanup`): they are released when no Response, clone,
+stream or XHR refers to the bytes any more. When only such charges block
+the queue, a garbage collection is forced (at most once a second) before
+requests fail. `Window.Close` withdraws the window's queued requests;
+the ones in flight are cancelled through its context.
+
+Timers: `RunDueTimers` runs at most 64 callbacks and stops after the one
+that ends 8 ms after the pass started; the engine runs other tasks,
+rendering, Stop and Close between passes. A repeating timer is re-armed
+an interval after its previous deadline but never in the past (missed
+ticks are dropped). `Interrupt` (Stop, Close, the unresponsive-page
+dialog) also ends the current timer or animation frame pass after the
+interrupted callback. Timeouts below 4 ms are clamped to 4 ms from the
+fifth nesting level.
 
 ## Web Crypto
 

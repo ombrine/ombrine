@@ -77,6 +77,7 @@ var errNetQueue = &netError{msg: "too many pending network requests (net::ERR_IN
 var wsProcessCount atomic.Int64
 
 // netBudget is the shared network state of a page (goroutine-safe).
+// A collection goroutine may outlive the page by up to netGCInterval.
 type netBudget struct {
 	mu       sync.Mutex
 	limit    int64
@@ -199,7 +200,7 @@ func (b *netBudget) pumpLocked(failBlocked bool) (start, fail []*netTicket, gc b
 			keep = append(keep, t)
 			continue
 		}
-		r := min(max(free/8, t.need), netMaxReserve, free)
+		r := min(max(free/8, t.need), max(t.need, netMaxReserve), free)
 		t.reserve = r
 		t.state = ticketRunning
 		b.reserved += r
@@ -247,29 +248,28 @@ func (b *netBudget) runTicket(t *netTicket) {
 
 // collect forces a garbage collection so that the cleanups of dropped
 // response bodies release their charges, then retries the queue and
-// fails what still does not fit. At most once per netGCInterval; in
-// between, blocked requests fail at once.
+// fails what still does not fit. Collections are at most netGCInterval
+// apart: blocked requests wait for the next one.
 func (b *netBudget) collect() {
 	b.mu.Lock()
 	if b.gcBusy {
 		b.mu.Unlock()
 		return
 	}
-	if time.Since(b.lastGC) < netGCInterval {
-		start, fail, _ := b.pumpLocked(true)
-		b.mu.Unlock()
-		b.launch(start, fail, false)
-		return
-	}
 	b.gcBusy = true
+	wait := netGCInterval - time.Since(b.lastGC)
 	b.mu.Unlock()
 	go func() {
+		if wait > 0 {
+			time.Sleep(wait)
+		}
 		runtime.GC()
 		time.Sleep(20 * time.Millisecond) // cleanups run on their own goroutine
 		b.mu.Lock()
 		b.gcBusy = false
 		b.lastGC = time.Now()
 		start, fail, _ := b.pumpLocked(true)
+		b.notifyLocked()
 		b.mu.Unlock()
 		b.launch(start, fail, false)
 	}()
@@ -362,13 +362,14 @@ func (t *netTicket) finish(body []byte) error {
 func (t *netTicket) retry() bool {
 	b := t.b
 	b.mu.Lock()
-	if t.state != ticketRunning || t.retried || t.reserve >= netMaxReserve {
+	full := min(netMaxReserve, b.limit/2)
+	if t.state != ticketRunning || t.retried || t.reserve >= full {
 		b.mu.Unlock()
 		return false
 	}
 	t.retried = true
 	b.releaseSlotLocked(t)
-	t.need = netMaxReserve
+	t.need = full
 	t.state = ticketQueued
 	b.queue = append(b.queue, nil)
 	copy(b.queue[1:], b.queue)
@@ -485,25 +486,8 @@ func (b *netBudget) waitCharge(n int64, d time.Duration, stop <-chan struct{}) b
 	}
 }
 
-// collectBytes forces a collection (rate-limited) for byte waiters.
-func (b *netBudget) collectBytes() {
-	b.mu.Lock()
-	if b.gcBusy || time.Since(b.lastGC) < netGCInterval {
-		b.mu.Unlock()
-		return
-	}
-	b.gcBusy = true
-	b.mu.Unlock()
-	go func() {
-		runtime.GC()
-		time.Sleep(20 * time.Millisecond)
-		b.mu.Lock()
-		b.gcBusy = false
-		b.lastGC = time.Now()
-		b.notifyLocked()
-		b.mu.Unlock()
-	}()
-}
+// collectBytes forces a collection for byte waiters (WebSocket reads).
+func (b *netBudget) collectBytes() { b.collect() }
 
 func (b *netBudget) notifyLocked() {
 	close(b.changed)

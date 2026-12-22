@@ -79,9 +79,13 @@ func (c *Context2D) renderFiltered(tr geom.Matrix, dev geom.Rect, devOK bool, dr
 	}
 	layer := image.NewRGBA(area)
 	lg := gfx.NewCanvas(layer)
+	lg.SetInterrupt(c.intr)
 	c.syncGC(lg, tr, false)
 	draw(lg)
-	img := applyFilters(layer, c.st.filters)
+	if lg.Interrupted() {
+		return
+	}
+	img := applyFilters(layer, c.st.filters, c.interrupted)
 	if img == nil || img.Rect.Empty() {
 		return
 	}
@@ -91,9 +95,14 @@ func (c *Context2D) renderFiltered(tr geom.Matrix, dev geom.Rect, devOK bool, dr
 	c.gc.DrawImageFilter(img, r, r, gfx.FilterNearest)
 }
 
-func applyFilters(img *image.RGBA, fs []css.FilterFunc) *image.RGBA {
+// stop is polled between filter primitives; when it reports true the chain
+// is abandoned and nil returned.
+func applyFilters(img *image.RGBA, fs []css.FilterFunc, stop func() bool) *image.RGBA {
 	r := img.Rect
 	for _, f := range fs {
+		if stop() {
+			return nil
+		}
 		switch f.Kind {
 		case css.FilterBlur:
 			if sd := math.Min(f.Amount, maxFilterSigma); sd > 0 {

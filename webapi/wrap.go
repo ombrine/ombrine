@@ -19,6 +19,9 @@ func (w *Window) Wrap(n *dom.Node) js.Value {
 			return wr.obj.Value()
 		}
 	}
+	if n.Type == dom.DocumentNode {
+		w.setInterruptHook(n.AsDocument())
+	}
 	cl := w.classForNode(n)
 	var o *js.Object
 	if hooks := w.nodeHooks(n); hooks != nil {

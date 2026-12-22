@@ -23,7 +23,7 @@ func runText(target string, cols int, timeout time.Duration, scripting, quiet bo
 		ScriptingEnabled: scripting,
 		OnConsole: func(level, msg string) {
 			if !quiet {
-				fmt.Fprintf(os.Stderr, "console.%s: %s\n", level, msg)
+				fmt.Fprintf(os.Stderr, "console.%s: %s\n", level, engine.TerminalSafe(msg))
 			}
 		},
 	})
@@ -41,6 +41,15 @@ func runText(target string, cols int, timeout time.Duration, scripting, quiet bo
 		fmt.Fprintln(os.Stderr, "browser: text rendering failed")
 		return 1
 	}
-	fmt.Print(g.String())
+	fmt.Print(stdoutSafe(g.String()))
 	return 0
+}
+
+// stdoutSafe escapes terminal control characters in page-derived output
+// when stdout is a terminal (pipes and files get the bytes unchanged).
+func stdoutSafe(s string) string {
+	if st, err := os.Stdout.Stat(); err == nil && st.Mode()&os.ModeCharDevice != 0 {
+		return engine.TerminalSafe(s)
+	}
+	return s
 }

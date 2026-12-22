@@ -86,3 +86,26 @@
   `d.focused` silently. Please add a callback, e.g.
   `Document.OnFocusedRemoved func(old *Node)`, called after the removal
   (outside the tree mutation), so webapi can dispatch the events.
+
+## Interruptible host work (SECURITY_STATUS top 9, 2026-12-22)
+
+- `Document.InterruptHook` + `Poller` (interrupt.go): long tree algorithms
+  poll the hook (webapi sets it to its runtime's interrupt state) and stop
+  early with a consistent, partial result. Polled: deep clone
+  (`cloneChildrenInto`), querySelector(All) walks, `Normalize`, Range
+  toString/deleteContents/cloneContents/extractContents. A new Poller polls
+  on its first Tick, so nested work notices an interrupt at once.
+- Range algorithms rewritten in O(depth + range size) (`sides`,
+  `eachContained`; differential test against the old contains()-based code
+  in range_ref_test.go, mutation records included). The old recursion was
+  capped at 4096 levels and silently truncated deeper ranges; the new code
+  has no depth cap.
+- `Normalize` built merged data with `+=` (quadratic: 25 s for 300k text
+  nodes, now 0.15 s).
+- `ContainingShadowRoot` is O(1) in documents that never had a shadow root
+  and follows `SetScopeHint` during style passes; otherwise it is still a
+  walk to the root, as are `Root`/`IsConnected`. That keeps building a deep
+  tree one node at a time quadratic (each insertion's IsConnected, and the
+  subtree walks of webapi's insertion hooks), though each call is linear.
+  A cached root/connected bit per node would fix it; not done.
+

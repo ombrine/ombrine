@@ -540,14 +540,33 @@ func relTo(nodes []vnode, j, k int) float64 {
 	return r
 }
 
+// sliceHint remembers where sliceGlyphs found the start of the previous
+// slice of an item's glyphs (valid for the glyph slice base[:n]).
+type sliceHint struct {
+	base  *text.Glyph
+	n     int
+	a, g0 int
+}
+
 // sliceGlyphs returns a copy of the glyphs of item text [from, to) rebased
 // to x=0, reversed for right-to-left runs.
 func sliceGlyphs(it *inlineItem, from, to int, rtl bool) text.Glyphs {
 	a, b := from-it.start, to-it.start
 	gs := it.glyphs
 	g0 := 0
+	// Lines slice an item front to back: resume the scan where the
+	// previous slice of the same glyphs started (every glyph before it has
+	// a cluster below the previous, smaller a). Rescanning from 0 made a
+	// long paragraph quadratic (25k words: 7s, 50k: 30s).
+	h := &it.slice
+	if len(gs) > 0 && h.base == &gs[0] && h.n == len(gs) && h.a <= a {
+		g0 = h.g0
+	}
 	for g0 < len(gs) && gs[g0].Cluster < a {
 		g0++
+	}
+	if len(gs) > 0 {
+		*h = sliceHint{base: &gs[0], n: len(gs), a: a, g0: g0}
 	}
 	g1 := g0
 	for g1 < len(gs) && gs[g1].Cluster < b {

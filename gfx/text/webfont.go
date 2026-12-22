@@ -558,9 +558,6 @@ func (db *FontDB) matchDocument(families []string, weight int, style Style, stre
 		}
 	}
 	for _, fam := range []string{db.DefaultFamily, "Go"} {
-		if len(mf.list) > 0 {
-			break
-		}
 		if f := root.matchFamily(fam, weight, style, stretch); f != nil {
 			mf.list = append(mf.list, f)
 		}
@@ -709,10 +706,10 @@ func (sf *segFace) Family() string {
 	}
 	return ""
 }
-func (sf *segFace) Weight() int   { return sf.weight }
-func (sf *segFace) Style() Style  { return sf.style }
-func (sf *segFace) Stretch() int  { return sf.stretch }
-func (sf *segFace) ID() uint64    { return sf.id }
+func (sf *segFace) Weight() int  { return sf.weight }
+func (sf *segFace) Style() Style { return sf.style }
+func (sf *segFace) Stretch() int { return sf.stretch }
+func (sf *segFace) ID() uint64   { return sf.id }
 func (sf *segFace) GlyphIndex(r rune) (GlyphID, bool) {
 	if f, _ := sf.resolve([]rune{r}); f != nil {
 		return f.GlyphIndex(r)
@@ -754,12 +751,12 @@ type invisibleFace struct {
 	Face
 }
 
-func (f *invisibleFace) GlyphPath(GlyphID) *gfx.Path   { return &gfx.Path{} }
-func (f *invisibleFace) HasColorGlyph(GlyphID) bool    { return false }
-func (f *invisibleFace) Synthetic() (bool, bool)       { return syntheticFlags(f.Face) }
-func (f *invisibleFace) ID() uint64                    { return f.Face.ID() ^ 1<<63 }
-func (f *invisibleFace) FaceForRune(r rune) Face       { return f }
-func (f *invisibleFace) unwrap() Face                  { return f.Face }
+func (f *invisibleFace) GlyphPath(GlyphID) *gfx.Path { return &gfx.Path{} }
+func (f *invisibleFace) HasColorGlyph(GlyphID) bool  { return false }
+func (f *invisibleFace) Synthetic() (bool, bool)     { return syntheticFlags(f.Face) }
+func (f *invisibleFace) ID() uint64                  { return f.Face.ID() ^ 1<<63 }
+func (f *invisibleFace) FaceForRune(r rune) Face     { return f }
+func (f *invisibleFace) unwrap() Face                { return f.Face }
 
 func invisible(f Face) Face {
 	if f == nil || isInvisible(f) {

@@ -1,22 +1,23 @@
 package webapi
 
-// WebSocket (RFC 6455 client, no extensions) over net + crypto/tls.
+// WebSocket (RFC 6455 client, no extensions) over connections dialed by
+// netload (Loader.DialWebSocket: network policy, proxy, handshake).
 
 import (
 	"bufio"
 	"context"
 	"crypto/rand"
-	"crypto/sha1"
-	"crypto/tls"
-	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"net"
-	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -31,10 +32,16 @@ const (
 	wsClosed
 )
 
-// WebSocket limits.
+// WebSocket limits (see also netbudget.go: connection counts and the
+// page's byte budget, which undelivered messages and queued sends are
+// charged to).
 const (
-	wsMaxMessage     = 64 << 20
-	wsMaxQueued      = 256 << 20
+	wsMaxMessage     = 64 << 20  // incoming message (close 1009 beyond)
+	wsMaxQueued      = 128 << 20 // bufferedAmount not yet written: the socket fails beyond
+	wsMaxPending     = 16 << 20  // undelivered incoming bytes: reading pauses beyond
+	wsMaxPendingMsgs = 256       // undelivered incoming messages: reading pauses beyond
+	wsReadChunk      = 64 << 10  // payload read granularity (buffers grow with received data)
+	wsBudgetWait     = 30 * time.Second
 	wsConnectTimeout = 30 * time.Second
 	wsCloseTimeout   = 5 * time.Second
 )
@@ -69,16 +76,40 @@ type wsConn struct {
 	conn     net.Conn
 	cancel   context.CancelFunc
 	shutdown bool
+	stopped  chan struct{} // closed by abort
 	// closeTimer aborts the connection if the server does not answer a
 	// close frame in time; stopped when the connection goes away
 	closeTimer *time.Timer
+
+	nb       *netBudget // the page's budget (captured on the event loop)
+	sendHeld int64      // bytes of queued sends charged to nb
+	// incoming messages posted to the event loop but not yet delivered
+	pendBytes int64
+	pendMsgs  int
+	drained   chan struct{} // closed and replaced on each delivery
+}
+
+// wsSendLimit is wsMaxQueued (tests lower it).
+var wsSendLimit = func() *atomic.Int64 { var v atomic.Int64; v.Store(wsMaxQueued); return &v }()
+
+func newWSConn(nb *netBudget, cancel context.CancelFunc) *wsConn {
+	return &wsConn{wake: make(chan struct{}, 1), cancel: cancel, stopped: make(chan struct{}),
+		nb: nb, drained: make(chan struct{})}
 }
 
 func (c *wsConn) enqueue(f wsFrame) bool {
 	c.mu.Lock()
-	if c.shutdown || c.closing || c.queued+len(f.payload) > wsMaxQueued {
+	if c.shutdown || c.closing || int64(c.queued+len(f.payload)) > wsSendLimit.Load() {
 		c.mu.Unlock()
 		return false
+	}
+	if n := int64(len(f.payload)); f.op != 8 && n > 0 {
+		// queued sends are page memory too
+		if !c.nb.tryCharge(n) {
+			c.mu.Unlock()
+			return false
+		}
+		c.sendHeld += n
 	}
 	if f.op == 8 {
 		c.closing = true
@@ -93,8 +124,55 @@ func (c *wsConn) enqueue(f wsFrame) bool {
 	return true
 }
 
+// releaseSend returns up to n charged send bytes to the budget.
+func (c *wsConn) releaseSend(n int64) {
+	c.mu.Lock()
+	n = min(n, c.sendHeld)
+	c.sendHeld -= n
+	c.mu.Unlock()
+	c.nb.uncharge(n)
+}
+
+// delivered records that an incoming message of n bytes reached script
+// (event loop), letting a paused reader continue.
+func (c *wsConn) delivered(n int64) {
+	c.mu.Lock()
+	c.pendBytes -= n
+	c.pendMsgs--
+	close(c.drained)
+	c.drained = make(chan struct{})
+	c.mu.Unlock()
+}
+
+// waitDrained blocks while too many incoming messages are undelivered
+// (backpressure: the socket is not read, so TCP flow control slows the
+// server down). It returns false once the connection is aborted.
+func (c *wsConn) waitDrained() bool {
+	for {
+		c.mu.Lock()
+		if c.shutdown {
+			c.mu.Unlock()
+			return false
+		}
+		if c.pendBytes <= wsMaxPending && c.pendMsgs < wsMaxPendingMsgs {
+			c.mu.Unlock()
+			return true
+		}
+		ch := c.drained
+		c.mu.Unlock()
+		select {
+		case <-ch:
+		case <-c.stopped:
+			return false
+		}
+	}
+}
+
 func (c *wsConn) abort() {
 	c.mu.Lock()
+	if !c.shutdown {
+		close(c.stopped)
+	}
 	c.shutdown = true
 	conn := c.conn
 	if c.closeTimer != nil {
@@ -108,15 +186,11 @@ func (c *wsConn) abort() {
 	if conn != nil {
 		conn.Close()
 	}
+	c.releaseSend(math.MaxInt64)
 	select {
 	case c.wake <- struct{}{}:
 	default:
 	}
-}
-
-func wsAcceptKey(key string) string {
-	h := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
-	return base64.StdEncoding.EncodeToString(h[:])
 }
 
 func (w *Window) installWebSocket() {
@@ -157,10 +231,17 @@ func (w *Window) installWebSocket() {
 			}
 			seen[strings.ToLower(p)] = true
 		}
+		// Mixed Content and HSTS (the host's WebSocketURLHost hook, or
+		// webapi's own check): ws: from an https context throws, as in
+		// Chrome; HSTS hosts are connected to over wss:
+		target, err := w.wsTargetURL(rec)
+		if err != nil {
+			c.DOMError("SecurityError", "Failed to construct 'WebSocket': An insecure WebSocket connection may not be initiated from a page loaded over HTTPS.")
+		}
 		ws := &webSocket{w: w, url: rec.String(), binaryType: "blob", origin: w.origin()}
 		ws.SetJSObject(c.This.Object())
 		c.This.Object().SetHost(ws)
-		w.wsConnect(ws, rec, protocols)
+		w.wsConnect(ws, target, protocols)
 		return js.Undefined
 	}, 1)
 	wc.Const("CONNECTING", 0).Const("OPEN", 1).Const("CLOSING", 2).Const("CLOSED", 3)
@@ -198,7 +279,10 @@ func (w *Window) installWebSocket() {
 			return js.Undefined
 		}
 		if !ws.conn.enqueue(f) {
-			// queue overflow: fail the connection
+			// bufferedAmount over its limit (or the page's network
+			// budget): fail the connection; later sends only count
+			ws.state = wsClosing
+			w.consoleOut("error", "WebSocket connection to '"+ws.url+"' failed: send queue overflow (bufferedAmount "+itoa(int(ws.buffered))+")")
 			ws.conn.abort()
 		}
 		return js.Undefined
@@ -255,58 +339,94 @@ func (w *Window) wsFinish(ws *webSocket, clean bool, code int, reason string, wi
 	w.FireEventData(ws, "close", "CloseEvent", false, false, &EventData{WasClean: clean, CloseCode: code, Reason: reason})
 }
 
+// wsTargetURL applies the WebSocket network policy to rec and returns
+// the record to connect to: the host's WebSocketURLHost hook when it has
+// one (the engine: Mixed Content with a console warning, HSTS), else the
+// same rules applied here with the loader's HSTS store.
+func (w *Window) wsTargetURL(rec *urlRec) (*urlRec, error) {
+	u, err := netload.ParseURL(rec.String())
+	if err != nil {
+		return nil, err
+	}
+	var out *url.URL
+	if h, ok := w.host.(WebSocketURLHost); ok {
+		out, err = h.WebSocketURL(u)
+	} else {
+		out, err = wsPolicy(w.host.Loader(), w.docURL(), w.topDocURL(), u)
+		if err != nil {
+			w.consoleOut("warn", "Mixed Content: The page at '"+wsRedact(w.docURL())+
+				"' was loaded over HTTPS, but attempted to connect to the insecure WebSocket endpoint '"+
+				redactForConsole(u)+"'. This request has been blocked; this endpoint must be available over WSS.")
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if out == nil || out.String() == u.String() {
+		return rec, nil
+	}
+	r2, ok := parseURL(out.String(), nil)
+	if !ok || (r2.scheme != "ws" && r2.scheme != "wss") {
+		return nil, errors.New("invalid WebSocket URL from the host")
+	}
+	return r2, nil
+}
+
+// wsRedact is redactForConsole for a URL that may be nil.
+func wsRedact(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	return redactForConsole(u)
+}
+
+// wsPolicy is the WebSocket Mixed Content and HSTS policy for a context
+// whose URL is initiator inside the top-level document topLevel: a ws:
+// URL fails with netload.ErrMixedContent from an https context
+// (loopback excepted); ws: URLs of HSTS hosts become wss:. Goroutine-safe
+// (workers call it through their host).
+func wsPolicy(ld *netload.Loader, initiator, topLevel *url.URL, u *url.URL) (*url.URL, error) {
+	if ld == nil || !ld.AllowMixedContent {
+		req := netload.Request{URL: u, Dest: netload.DestEmpty, Initiator: initiator, TopLevel: topLevel}
+		if netload.MixedContentPolicy(&req, u) == netload.MixedContentBlock {
+			return nil, fmt.Errorf("%w: %s", netload.ErrMixedContent, u.Redacted())
+		}
+	}
+	if ld != nil && ld.HSTS != nil {
+		if up, ok := ld.HSTS.Upgrade(u); ok {
+			return up, nil
+		}
+	}
+	return u, nil
+}
+
 func (w *Window) wsConnect(ws *webSocket, rec *urlRec, protocols []string) {
 	ctx, cancel := context.WithTimeout(w.ctx, wsConnectTimeout)
-	wc := &wsConn{wake: make(chan struct{}, 1), cancel: cancel}
+	nb := w.netBudget()
+	wc := newWSConn(nb, cancel)
 	ws.conn = wc
-	secure := rec.scheme == "wss"
-	host := rec.host
-	port := rec.port
-	if port < 0 {
-		port = 80
-		if secure {
-			port = 443
-		}
+	ld := w.host.Loader()
+	if ld == nil {
+		ld = &netload.Loader{} // usable zero value: no cookies, no HSTS
 	}
-	hostname := strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
-	addr := net.JoinHostPort(hostname, itoa(port))
-	path := rec.pathString()
-	if path == "" {
-		path = "/"
-	}
-	if rec.hasQuery {
-		path += "?" + rec.query
-	}
-	httpURL := rec.clone()
-	if secure {
-		httpURL.scheme = "https"
-	} else {
-		httpURL.scheme = "http"
-	}
-	hu, _ := url.Parse(httpURL.String())
-	var jar http.CookieJar
-	ua := netload.DefaultUserAgent
-	if ld := w.host.Loader(); ld != nil {
-		jar = ld.Jar
-		if ld.UserAgent != "" {
-			ua = ld.UserAgent
-		}
-	}
+	ua := ld.UserAgent
 	if w.opts.UserAgent != "" {
 		ua = w.opts.UserAgent
 	}
-	origin := ws.origin
+	target, err := netload.ParseURL(rec.String())
 	hostHeader := rec.hostPort()
 	// SameSite: the handshake is a subresource request of this document,
 	// so its cookie context is the document's site for cookies (the
 	// top-level site, or the null site for opaque origins and cross-site
 	// frames), as for fetch (netload cookie context)
-	var cookieCtx netload.CookieContext
+	var site *url.URL
 	if du := w.docURL(); du != nil {
-		cookieCtx.SiteForCookies = w.siteForCookies(du)
+		site = w.siteForCookies(du)
 	} else {
-		cookieCtx.SiteForCookies = &url.URL{Scheme: "data", Opaque: "cross-site"}
+		site = &url.URL{Scheme: "data", Opaque: "cross-site"}
 	}
+	wr := netload.WebSocketRequest{URL: target, Initiator: w.docURL(), TopLevel: w.topDocURL(),
+		Origin: ws.origin, Protocols: protocols, SiteForCookies: site, UserAgent: ua}
 
 	fail := func(msg string) {
 		w.Post("websocket", func() {
@@ -314,29 +434,42 @@ func (w *Window) wsConnect(ws *webSocket, rec *urlRec, protocols []string) {
 			w.wsFinish(ws, false, 1006, "", true)
 		})
 	}
+	if err != nil {
+		cancel()
+		wc.abort()
+		fail(err.Error())
+		return
+	}
+	hostKey := netHostKey(&url.URL{Scheme: rec.scheme, Host: hostHeader})
+	if !nb.wsAcquire(hostKey) {
+		cancel()
+		wc.abort()
+		fail(fmt.Sprintf("%s (at most %d WebSockets per page, %d per host)", errWSLimit, wsMaxPerPage, wsMaxPerHost))
+		return
+	}
 	go func() {
+		defer nb.wsRelease(hostKey)
 		defer cancel()
+		defer func() {
+			if r := recover(); r != nil {
+				wc.abort()
+				fail(fmt.Sprintf("internal error: %v", r))
+			}
+		}()
 		// the socket lives no longer than its window: Window.Close cancels
 		// w.ctx, which aborts the connection in any phase (the reader then
 		// fails and the writer sees shutdown)
 		stop := context.AfterFunc(w.ctx, wc.abort)
 		defer stop()
-		d := &net.Dialer{}
-		raw, err := d.DialContext(ctx, "tcp", addr)
+		// netload dials with the page's network policy: Mixed Content,
+		// HSTS, bad ports, local network access on the connected IP, the
+		// proxy, and a bounded handshake (netload/websocket.go)
+		wsc, err := ld.DialWebSocket(ctx, wr)
 		if err != nil {
-			fail(err.Error())
+			fail(strings.TrimPrefix(err.Error(), "netload: "))
 			return
 		}
-		var conn net.Conn = raw
-		if secure {
-			tc := tls.Client(raw, &tls.Config{ServerName: hostname, MinVersion: tls.VersionTLS12})
-			if err := tc.HandshakeContext(ctx); err != nil {
-				raw.Close()
-				fail(err.Error())
-				return
-			}
-			conn = tc
-		}
+		conn := wsc.Conn
 		wc.mu.Lock()
 		if wc.shutdown {
 			wc.mu.Unlock()
@@ -346,80 +479,7 @@ func (w *Window) wsConnect(ws *webSocket, rec *urlRec, protocols []string) {
 		}
 		wc.conn = conn
 		wc.mu.Unlock()
-		if dl, ok := ctx.Deadline(); ok {
-			conn.SetDeadline(dl)
-		}
-		var kb [16]byte
-		rand.Read(kb[:])
-		key := base64.StdEncoding.EncodeToString(kb[:])
-		var b strings.Builder
-		b.WriteString("GET " + path + " HTTP/1.1\r\n")
-		b.WriteString("Host: " + hostHeader + "\r\n")
-		b.WriteString("Upgrade: websocket\r\nConnection: Upgrade\r\n")
-		b.WriteString("Sec-WebSocket-Key: " + key + "\r\n")
-		b.WriteString("Sec-WebSocket-Version: 13\r\n")
-		b.WriteString("Origin: " + origin + "\r\n")
-		b.WriteString("User-Agent: " + ua + "\r\n")
-		if len(protocols) > 0 {
-			b.WriteString("Sec-WebSocket-Protocol: " + strings.Join(protocols, ", ") + "\r\n")
-		}
-		if jar != nil && hu != nil {
-			if cj, ok := jar.(*netload.CookieJar); ok {
-				if h := cj.CookieHeader(hu, cookieCtx); h != "" {
-					b.WriteString("Cookie: " + h + "\r\n")
-				}
-			} else if netload.SameSite(hu, cookieCtx.SiteForCookies) {
-				// a jar without SameSite support: same-site requests only
-				var parts []string
-				for _, ck := range jar.Cookies(hu) {
-					parts = append(parts, ck.Name+"="+ck.Value)
-				}
-				if len(parts) > 0 {
-					b.WriteString("Cookie: " + strings.Join(parts, "; ") + "\r\n")
-				}
-			}
-		}
-		b.WriteString("\r\n")
-		if _, err := io.WriteString(conn, b.String()); err != nil {
-			conn.Close()
-			fail(err.Error())
-			return
-		}
-		br := bufio.NewReaderSize(conn, 64<<10)
-		req, _ := http.NewRequest("GET", hu.String(), nil)
-		resp, err := http.ReadResponse(br, req)
-		if err != nil {
-			conn.Close()
-			fail(err.Error())
-			return
-		}
-		if resp.StatusCode != 101 || !strings.EqualFold(resp.Header.Get("Upgrade"), "websocket") ||
-			!headerHasToken(resp.Header, "Connection", "upgrade") || resp.Header.Get("Sec-WebSocket-Accept") != wsAcceptKey(key) {
-			conn.Close()
-			fail("Error during WebSocket handshake: Unexpected response code: " + itoa(resp.StatusCode))
-			return
-		}
-		proto := resp.Header.Get("Sec-WebSocket-Protocol")
-		if proto != "" && !containsStr(protocols, proto) {
-			conn.Close()
-			fail("Error during WebSocket handshake: Sent non-empty 'Sec-WebSocket-Protocol' header but no response was received")
-			return
-		}
-		if resp.Header.Get("Sec-WebSocket-Extensions") != "" {
-			conn.Close()
-			fail("Error during WebSocket handshake: unexpected extensions")
-			return
-		}
-		if jar != nil && hu != nil {
-			if cks := resp.Cookies(); len(cks) > 0 {
-				if cj, ok := jar.(*netload.CookieJar); ok {
-					cj.SetCookiesFromResponse(hu, cks, cookieCtx)
-				} else if netload.SameSite(hu, cookieCtx.SiteForCookies) {
-					jar.SetCookies(hu, cks)
-				}
-			}
-		}
-		conn.SetDeadline(time.Time{})
+		proto := wsc.Protocol
 		w.Post("websocket", func() {
 			if ws.state != wsConnecting {
 				wc.abort()
@@ -430,29 +490,16 @@ func (w *Window) wsConnect(ws *webSocket, rec *urlRec, protocols []string) {
 			ws.protocol = proto
 			w.FireEvent(ws, "open", false, false)
 		})
-		go w.wsWriter(ws, wc, conn)
-		w.wsReader(ws, wc, conn, br)
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					wc.abort()
+				}
+			}()
+			w.wsWriter(ws, wc, conn)
+		}()
+		w.wsReader(ws, wc, conn, wsc.Reader)
 	}()
-}
-
-func headerHasToken(h http.Header, name, tok string) bool {
-	for _, v := range h.Values(name) {
-		for _, p := range strings.Split(v, ",") {
-			if strings.EqualFold(strings.TrimSpace(p), tok) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func containsStr(l []string, s string) bool {
-	for _, x := range l {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 func (w *Window) wsWriter(ws *webSocket, wc *wsConn, conn net.Conn) {
@@ -477,6 +524,7 @@ func (w *Window) wsWriter(ws *webSocket, wc *wsConn, conn net.Conn) {
 			}
 			n := int64(len(f.payload))
 			if f.op == 1 || f.op == 2 {
+				wc.releaseSend(n)
 				w.Post("websocket", func() { ws.buffered -= n })
 			}
 		}
@@ -514,6 +562,8 @@ var errWSProtocol = errors.New("websocket protocol error")
 func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Reader) {
 	defer wc.abort()
 	var msg []byte
+	var msgCharged int64 // bytes of msg charged to the page budget
+	defer func() { wc.nb.uncharge(msgCharged) }()
 	msgOp := byte(0)
 	closeConn := func(clean bool, code int, reason string, withError bool) {
 		wc.abort()
@@ -526,6 +576,12 @@ func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Re
 		closeConn(false, 1006, "", true)
 	}
 	for {
+		// backpressure: stop reading while script has not taken the
+		// messages already received
+		if !wc.waitDrained() {
+			closeConn(false, 1006, "", false)
+			return
+		}
 		var h [2]byte
 		if _, err := io.ReadFull(br, h[:]); err != nil {
 			closeConn(false, 1006, "", false)
@@ -566,21 +622,49 @@ func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Re
 			failProto(1009)
 			return
 		}
-		payload := make([]byte, n)
-		if _, err := io.ReadFull(br, payload); err != nil {
-			closeConn(false, 1006, "", false)
-			return
-		}
-		switch op {
-		case 0, 1, 2:
+		var payload []byte
+		if op >= 8 {
+			payload = make([]byte, n) // at most 125 bytes
+			if _, err := io.ReadFull(br, payload); err != nil {
+				closeConn(false, 1006, "", false)
+				return
+			}
+		} else {
 			if op == 0 && msgOp == 0 || op != 0 && msgOp != 0 {
 				failProto(1002)
 				return
 			}
+			// read the data in chunks: the buffer grows with the bytes that
+			// arrive (not with the length the server announces), and each
+			// chunk is charged to the page's budget first
+			for left := int64(n); left > 0; {
+				k := min(left, wsReadChunk)
+				if !wc.nb.waitCharge(k, wsBudgetWait, wc.stopped) {
+					wc.mu.Lock()
+					aborted := wc.shutdown
+					wc.mu.Unlock()
+					if aborted {
+						closeConn(false, 1006, "", false)
+					} else {
+						failProto(1009) // the page's network memory is exhausted
+					}
+					return
+				}
+				msgCharged += k
+				off := len(msg)
+				msg = slices.Grow(msg, int(k))[:off+int(k)]
+				if _, err := io.ReadFull(br, msg[off:]); err != nil {
+					closeConn(false, 1006, "", false)
+					return
+				}
+				left -= k
+			}
+		}
+		switch op {
+		case 0, 1, 2:
 			if op != 0 {
 				msgOp = op
 			}
-			msg = append(msg, payload...)
 			if !fin {
 				continue
 			}
@@ -590,7 +674,20 @@ func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Re
 				failProto(1007)
 				return
 			}
+			// the charge follows the message's bytes: released when
+			// script has received it, or when the bytes are garbage (a
+			// task dropped because the window closed)
+			wc.nb.uncharge(msgCharged)
+			msgCharged = 0
+			charge, _ := wc.nb.chargeBuf(data, true)
+			size := int64(len(data))
+			wc.mu.Lock()
+			wc.pendBytes += size
+			wc.pendMsgs++
+			wc.mu.Unlock()
 			w.Post("websocket", func() {
+				defer wc.delivered(size)
+				defer charge.release()
 				if ws.state != wsOpen {
 					return
 				}
@@ -637,13 +734,26 @@ func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Re
 	}
 }
 
+// enqueuePong answers a ping. A pong still queued is replaced (RFC 6455
+// 5.5.3 allows answering only the most recent ping), so a ping flood
+// cannot grow the queue.
 func (c *wsConn) enqueuePong(p []byte) {
 	c.mu.Lock()
 	if c.shutdown {
 		c.mu.Unlock()
 		return
 	}
-	c.queue = append(c.queue, wsFrame{op: 10, payload: p})
+	replaced := false
+	for i := range c.queue {
+		if c.queue[i].op == 10 {
+			c.queue[i].payload = p
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		c.queue = append(c.queue, wsFrame{op: 10, payload: p})
+	}
 	c.mu.Unlock()
 	select {
 	case c.wake <- struct{}{}:

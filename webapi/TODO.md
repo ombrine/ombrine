@@ -44,11 +44,6 @@
 
 ## Requests for the engine
 
-- Worker WebSockets: the worker Host has no HSTS or mixed-content hooks.
-  If the engine wants them, give webapi a way to reach those hooks from
-  the page's host (for example optional hooks on Options) and webapi
-  will pass them to workers.
-
 - Provide the canvas bitmap to the layout resource provider through
   `Window.CanvasBitmap` (webapitest does so via `SetCanvasSource`).
 
@@ -59,8 +54,8 @@
   `navigator.serviceWorker`).
 - Workers: the script is fetched with destination "script", because
   netload has no "worker" destination (see Requests for netload).
-  WebSocket in a worker gets no HSTS or mixed-content hooks from the
-  engine (the worker Host has none). rAF in workers runs at a fixed
+  WebSocket in a worker applies webapi's own Mixed Content / HSTS check
+  (`wsPolicy`), not the engine's hook. rAF in workers runs at a fixed
   60 Hz. Worker console output goes to the creator's console without a
   worker prefix. No `MessagePort` close event (a recent addition).
   `Worker` options: `credentials` only affects module workers, as
@@ -281,28 +276,14 @@ One headless load each (30 s budget) after the UA/client-hints change
   Uncaught TypeError` repeating; the message carries no detail, so the
   missing API is unknown.
 
-## Requests from engine (WebSocket mixed content / HSTS)
+## Requests from engine (WebSocket mixed content / HSTS) — done
 
-netload enforces Mixed Content and HSTS inside `Loader.Fetch`, but
-WebSocket dials its own connection (network_ws.go `wsConnect`), so
-neither applies to `new WebSocket(url)`. The engine's host implements an
-optional extension (engine/profilewire.go):
-
-```go
-type WebSocketURLHost interface {
-    // WebSocketURL returns the URL to connect to (ws: → wss: for HSTS
-    // hosts) or an error wrapping netload.ErrMixedContent when a ws: URL
-    // is opened from an https context (also from about:blank/srcdoc
-    // frames of https pages); the engine logs the console warning.
-    WebSocketURL(u *url.URL) (*url.URL, error)
-}
-```
-
-Please call it in the WebSocket constructor/`wsConnect` before dialing
-(parse the record's URL with net/url): on error fail the connection
-(error + close events, code 1006) without dialing; otherwise connect to
-the returned URL (its scheme decides TLS). Without the extension
-(webapitest hosts) keep today's behaviour.
+The constructor calls `WebSocketURLHost.WebSocketURL` (host.go) and
+connects to the returned URL. On error it throws SecurityError
+synchronously, as Chrome does ("An insecure WebSocket connection may not
+be initiated from a page loaded over HTTPS."), instead of the requested
+async error + close. Hosts without the hook (webapitest, workers) get the
+same Mixed Content / HSTS rules from webapi (`wsPolicy`, network_ws.go).
 
 ## Requests from engine: Fullscreen API
 
@@ -404,6 +385,52 @@ Found with the engine stress tests (`BROWSER_STRESS=1 CGO_ENABLED=1 go test
 
 ---
 ## Security review requests (2026-12-22, from SECURITY_STATUS.md top 10)
-- [Top 2] Script fetch/XHR/WebSocket fan-out is unbounded (5000 connections, 25k goroutines; 80 unread fetch bodies = 5.1 GB not counted by the JS heap). Queue requests through a per-page scheduler, cap WebSockets (about 255 per profile, 30 pending per host), stop reading a socket above N MiB of undelivered data (no backpressure today), charge buffered bodies to the runtime, and add recover() to the network goroutines (network_fetch.go, network_xhr.go, network_ws.go, fontface.go).
-- [Top 5] `RunDueTimers` re-arms repeating timers at when+=interval against a fixed now, so a slow setInterval builds a backlog of up to 100k callbacks in one task; Stop and Close cannot end it (Close waited >60 s). Re-arm from the current time (drop missed ticks), give the pass a time budget, and check closed/interrupt between callbacks.
-- [Top 10] WebSocket: call host `WebSocketURL` (engine/profilewire.go; mixed content + HSTS) in `wsConnect` and in the worker host; use a proxy-aware dialer (honour HTTP(S)_PROXY like netload); cap handshake headers at 256 KiB; bound the pong queue.
+- (done, netbudget.go; see README "Network and timer limits") [Top 2] Script fetch/XHR/WebSocket fan-out is unbounded (5000 connections, 25k goroutines; 80 unread fetch bodies = 5.1 GB not counted by the JS heap). Queue requests through a per-page scheduler, cap WebSockets (about 255 per profile, 30 pending per host), stop reading a socket above N MiB of undelivered data (no backpressure today), charge buffered bodies to the runtime, and add recover() to the network goroutines (network_fetch.go, network_xhr.go, network_ws.go, fontface.go).
+- (done: bounded passes, missed ticks dropped, Interrupt ends the pass) [Top 5] `RunDueTimers` re-arms repeating timers at when+=interval against a fixed now, so a slow setInterval builds a backlog of up to 100k callbacks in one task; Stop and Close cannot end it (Close waited >60 s). Re-arm from the current time (drop missed ticks), give the pass a time budget, and check closed/interrupt between callbacks.
+- (done: hook called in the constructor, worker policy, `wsConnect` dials
+  through `netload.(*Loader).DialWebSocket` (proxy, bad ports, local
+  network access, bounded handshake), pong queue bounded) [Top 10] WebSocket: call host `WebSocketURL` (engine/profilewire.go; mixed content + HSTS) in `wsConnect` and in the worker host; use a proxy-aware dialer (honour HTTP(S)_PROXY like netload); cap handshake headers at 256 KiB; bound the pong queue.
+
+## Request from netload: WebSocket transport (SECURITY_STATUS.md top 10)
+- (done 2026-12-22: `wsConnect` uses it, for windows and workers alike;
+  worker WebSockets pass the worker URL as Initiator via `w.docURL()`)
+  `wsConnect` dialed with its own `net.Dialer`. netload now has
+  `(*Loader).DialWebSocket(ctx, netload.WebSocketRequest{URL, Initiator,
+  TopLevel, Origin, Protocols, SiteForCookies, UserAgent})` returning
+  `*WebSocketConn{Conn, Reader, URL, Protocol, Header}` after a validated
+  101 handshake. It applies Mixed Content, HSTS, the Fetch bad-port list,
+  local network access on the connected IP, cloud metadata blocking, the
+  loader's proxy (`HTTP(S)_PROXY` via CONNECT) and the 256 KiB / 8 KiB-per-
+  line handshake caps, and sets/sends cookies with `SiteForCookies`
+  (pass `w.siteForCookies(docURL)`). Replace the dial + handshake part of
+  the `wsConnect` goroutine with it (keep `Reader` for the frame reader:
+  it may hold the first frames), and do the same for worker WebSockets
+  (Initiator = worker script URL). A nil Initiator counts as a public
+  document.
+- `webapitest` now sets `Loader.AllowPrivateNetwork` on its default loader
+  (documents are `http://example.test/`, servers on loopback); tests that
+  pass their own `netload.Loader` and load from loopback servers with a
+  public-looking document URL need the same.
+- file: documents now have opaque per-document origins
+  (`origin.NewOpaqueFile`, `Origin.IsFile`): `effOrigin`'s fallback and
+  storage checks (misc.go) were adjusted to keep file: localStorage.
+
+## Network budget: left (2026-12-22)
+- Precise accounting needs a streaming body from netload (a reader, or a
+  per-request byte callback that can fail the read): today a request
+  reserves its whole body limit up front because the bytes are invisible
+  until netload returns, so under heavy concurrency later requests get
+  smaller limits (the GET retry hides most of it). Requested in
+  netload/TODO.md.
+- Buffered bytes are a separate per-page budget, not part of the JS
+  heap limit: js has no external-memory charge (requested in
+  js/TODO.md). Blob/ArrayBuffer copies made from a consumed body are
+  then outside both.
+- Not scheduled yet: webapi's own dynamic-script fetches (only when the
+  engine sets no `OnScriptInserted`), worker script/importScripts/module
+  fetches (synchronous on the worker goroutine, one at a time), and
+  EventSource does not exist.
+- Charges include allocator slack (`cap` of the body buffer, up to about
+  2x the length while a buffer grows); decompression holds the raw and
+  decoded bodies at once, so a request's transient peak can exceed its
+  reservation.

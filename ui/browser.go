@@ -74,8 +74,10 @@ type tab struct {
 	typed     string // address-bar text being edited for this tab
 	editing   bool
 	loadStart time.Time
-	icon      image.Image // favicon (nil: none)
-	hung      bool        // page unresponsive notice shown (hang.go)
+	icon      image.Image  // favicon (nil: none)
+	hung      bool         // page unresponsive notice shown (hang.go)
+	engURL    string       // last URL the engine asked to show (guarded by mu)
+	dialog    *dialogState // JavaScript dialog waiting for an answer (dialog.go)
 }
 
 // Browser is the running GUI.
@@ -125,10 +127,19 @@ type Browser struct {
 	cursor         platform.Cursor
 	lastTitle      string
 	navSeq         uint64 // bumped to drop a pending ambiguous-input DNS check
+
+	// fullscreen notice ("Press Esc to exit full screen")
+	fsNoticeUntil time.Time
+	fsNoticeText  string
+	fsNoticeHost  string // host of the page that requested fullscreen ("" for F11)
 }
 
 // Run opens the window and runs the browser until it is closed.
-func Run(cfg Config) error {
+func Run(cfg Config) error { return run(cfg, nil) }
+
+// run is Run; started (tests) is called with the browser before its
+// event loop starts.
+func run(cfg Config, started func(*Browser)) error {
 	if cfg.Width <= 0 {
 		cfg.Width = 1280
 	}
@@ -178,6 +189,9 @@ func Run(cfg Config) error {
 	}
 	b.face = b.fonts.Match([]string{"sans-serif"}, 400, text.StyleNormal, 100)
 	b.w, b.h = win.Size()
+	if started != nil {
+		started(b)
+	}
 	b.newTab(cfg.Home)
 	if cfg.Home == "" {
 		b.focusAddress()
@@ -314,14 +328,15 @@ func (b *Browser) newTabWith(u string, sb engine.Sandbox) *tab {
 				}
 			})
 		},
+		// OnURL is the URL the address bar must show: the committed URL,
+		// or the URL of a pending browser-initiated navigation. It is
+		// also recorded in t.engURL so a dropped post is repaired by the
+		// UI ticker (syncURL).
 		OnURL: func(s string) {
-			b.post(func() {
-				t.url = s
-				if b.cur() == t && !b.addrFocus {
-					b.addr = []rune(displayURL(s))
-				}
-				b.dirtyCh = true
-			})
+			t.mu.Lock()
+			t.engURL = s
+			t.mu.Unlock()
+			b.post(func() { b.applyURL(t, s) })
 		},
 		OnLoading: func(l bool) {
 			b.post(func() {
@@ -337,17 +352,13 @@ func (b *Browser) newTabWith(u string, sb engine.Sandbox) *tab {
 		OnCursor:  func(c platform.Cursor) { b.post(func() { t.cursor = c; b.updateCursor() }) },
 		// the engine calls these only for page-initiated new tabs that
 		// passed its policy, sandbox popup and user activation checks
-		OnOpenTab:          func(u string) { b.post(func() { b.newTab(u) }) },
-		OnOpenSandboxedTab: func(u string, sb engine.Sandbox) { b.post(func() { b.newTabWith(u, sb) }) },
+		OnNewTab: func(r engine.NewTabRequest) { b.post(func() { b.openTabFromPage(r) }) },
 		OnConsole: func(level, msg string) {
 			if !b.cfg.Quiet {
-				fmt.Fprintf(os.Stderr, "console.%s: %s\n", level, msg)
+				fmt.Fprintf(os.Stderr, "console.%s: %s\n", level, engine.TerminalSafe(msg))
 			}
 		},
-		OnDialog: func(kind, msg, def string) (string, bool) {
-			fmt.Fprintf(os.Stderr, "[%s] %s\n", kind, msg)
-			return def, true
-		},
+		OnJSDialog: b.dialogHandler(t),
 	})
 	b.tabs = append(b.tabs, t)
 	b.switchTab(len(b.tabs) - 1)
@@ -362,6 +373,7 @@ func (b *Browser) closeTab(i int) {
 		return
 	}
 	t := b.tabs[i]
+	b.answerDialog(t, engine.DialogResult{Abort: true})
 	b.closePage(t.page)
 	b.tabs = append(b.tabs[:i], b.tabs[i+1:]...)
 	if len(b.tabs) == 0 {
@@ -420,7 +432,7 @@ func (b *Browser) navigateInput(t *tab, text string) {
 		if b.cur() == t {
 			b.addr = []rune(displayURL(u))
 		}
-		t.page.Navigate(u)
+		b.userAction(t).Navigate(u)
 		return
 	}
 	seq := b.navSeq
@@ -442,7 +454,7 @@ func (b *Browser) navigateInput(t *tab, text string) {
 				b.addr = []rune(displayURL(u))
 				b.dirtyCh = true
 			}
-			t.page.Navigate(u)
+			b.userAction(t).Navigate(u)
 		})
 	}()
 }
@@ -497,6 +509,8 @@ func (b *Browser) loop() {
 			fn()
 		case <-ticker.C:
 			b.checkHung()
+			b.syncURL()
+			b.tickFullscreenNotice()
 			if t := b.cur(); t != nil && t.loading {
 				b.dirtyCh = true
 			}
@@ -731,6 +745,10 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 		}
 	}
 	b.inPage = inPage
+	if inPage && t != nil && t.dialog != nil {
+		b.dialogMouse(t, e)
+		return
+	}
 	if inPage && t != nil {
 		if e.Kind == platform.MouseDown {
 			b.pressBtn = "page"
@@ -808,17 +826,17 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 		}
 		switch {
 		case btn == "back" && t != nil:
-			t.page.Back()
+			b.userAction(t).Back()
 		case btn == "forward" && t != nil:
-			t.page.Forward()
+			b.userAction(t).Forward()
 		case btn == "reload" && t != nil:
 			if b.stopHung(t) {
 				break
 			}
 			if t.loading {
-				t.page.Stop()
+				b.userAction(t).Stop()
 			} else {
-				t.page.Reload()
+				b.userAction(t).Reload()
 			}
 		case btn == "star":
 			b.toggleBookmark()
@@ -868,8 +886,14 @@ func (b *Browser) addrIndexAt(x float64) int {
 
 func (b *Browser) handleKey(e platform.KeyEvent) {
 	t := b.cur()
+	if t != nil && t.dialog != nil && !b.addrFocus && !(e.Key == "Escape" && b.fullscreen) && b.dialogKey(t, e) {
+		return
+	}
 	if e.Down && b.shortcut(e) {
 		return
+	}
+	if t != nil && t.dialog != nil && !b.addrFocus {
+		return // the page is blocked by its dialog
 	}
 	if b.addrFocus {
 		if e.Down {
@@ -891,7 +915,12 @@ func (b *Browser) shortcut(e platform.KeyEvent) bool {
 	switch {
 	case e.Key == "F11", runtime.GOOS == "darwin" && e.Mods.Ctrl() && e.Mods.Meta() && key == "f":
 		b.toggleFullscreen()
-	case e.Key == "Escape" && b.fullscreen && !b.addrFocus:
+	case e.Key == "Escape" && b.fullscreen:
+		// Escape always leaves fullscreen (there is no keyboard lock),
+		// whatever has focus
+		if b.addrFocus {
+			b.blurAddress()
+		}
 		b.setFullscreen(false)
 		// the page leaves element fullscreen too (also when the window
 		// cannot change state)
@@ -933,20 +962,20 @@ func (b *Browser) shortcut(e platform.KeyEvent) bool {
 		}
 	case alt && e.Key == "ArrowLeft":
 		if t != nil {
-			t.page.Back()
+			b.userAction(t).Back()
 		}
 	case alt && e.Key == "ArrowRight":
 		if t != nil {
-			t.page.Forward()
+			b.userAction(t).Forward()
 		}
 	case e.Key == "F5", ctrl && key == "r":
 		if t != nil {
-			t.page.Reload()
+			b.userAction(t).Reload()
 		}
 	case e.Key == "Escape" && t != nil && t.hung && !b.addrFocus:
 		b.stopHung(t)
 	case e.Key == "Escape" && t != nil && t.loading && !b.addrFocus:
-		t.page.Stop()
+		b.userAction(t).Stop()
 	case ctrl && (key == "+" || key == "=" || e.Code == "NumpadAdd"):
 		b.zoom(1)
 	case ctrl && (key == "-" || key == "_" || e.Code == "NumpadSubtract"):
@@ -1098,6 +1127,15 @@ func (b *Browser) render() {
 		dirty = dirty.Union(b.paintPageRect(b.pgRect))
 	}
 	b.pgRect = image.Rectangle{}
+	if t := b.cur(); t != nil && t.dialog != nil && !dirty.Empty() {
+		// the dialog is drawn over the whole page area
+		b.paintPage()
+		b.paintDialog(t)
+		dirty = dirty.Union(image.Rect(0, b.ch, w, h))
+	}
+	if r := b.paintFullscreenNotice(); !r.Empty() {
+		dirty = dirty.Union(r)
+	}
 	if b.dirtyCh && b.chromeShown() {
 		b.paintChrome()
 		dirty = dirty.Union(image.Rect(0, 0, w, b.ch+int(3*b.scale)+1))

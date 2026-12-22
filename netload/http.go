@@ -354,9 +354,9 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	if cached != nil {
 		switch {
 		case mode == CacheForceCache || mode == CacheOnlyIfCached:
-			return cached.toHop(), nil
+			return cached.toHopLimited(limit)
 		case mode == CacheDefault && cached.fresh(now()):
-			return cached.toHop(), nil
+			return cached.toHopLimited(limit)
 		}
 		if cached.hasValidators() {
 			if et := cached.header.Get("ETag"); et != "" {
@@ -401,9 +401,9 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 
 	if hresp.StatusCode == http.StatusNotModified && cached != nil {
 		if e := cache.freshen(partition, u, hresp.Header, reqTime, respTime); e != nil {
-			return e.toHop(), nil
+			return e.toHopLimited(limit)
 		}
-		return cached.toHop(), nil
+		return cached.toHopLimited(limit)
 	}
 
 	var data []byte
@@ -444,6 +444,16 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 type readCloser struct{ *bytes.Reader }
 
 func (readCloser) Close() error { return nil }
+
+// toHopLimited is toHop with the request's body limit: a cached body
+// larger than the limit fails as the network path would, before it is
+// copied.
+func (e *cacheEntry) toHopLimited(limit int64) (*hop, error) {
+	if limit > 0 && int64(len(e.body)) > limit {
+		return nil, ErrTooLarge
+	}
+	return e.toHop(), nil
+}
 
 func (e *cacheEntry) toHop() *hop {
 	// Copy: callers own Response.Body and may modify it.

@@ -169,6 +169,11 @@ document.getElementById('d').requestFullscreen().then(function(){ console.log('e
 </script>`,
 	})
 	rec := &platRecorder{}
+	// re-entry after a user exit is rate-limited (navui.go); keep the
+	// delay short for this test
+	oldDelay := fsReentryDelay
+	fsReentryDelay = 50 * time.Millisecond
+	t.Cleanup(func() { fsReentryDelay = oldDelay })
 	tp := newWebPage(t, rec.config)
 	tp.load(s.URL + "/p")
 	tp.waitFor("early", func(d *Doc) bool { return hasLog(tp, "early rejected:TypeError") })
@@ -196,6 +201,7 @@ document.getElementById('d').requestFullscreen().then(function(){ console.log('e
 		return ok && bb.W() == 50
 	})
 	// enter again, leave with Escape (asks the UI to leave too)
+	time.Sleep(100 * time.Millisecond) // past the re-entry delay
 	tp.click("b")
 	tp.waitFor("enter2", func(d *Doc) bool { return len(rec.fsCalls()) == 2 })
 	tp.key("Escape", 0)
@@ -204,6 +210,7 @@ document.getElementById('d').requestFullscreen().then(function(){ console.log('e
 	tp.Eval(`document.exitFullscreen().then(function(){console.log('x ok')}, function(e){console.log('x rejected:' + e.name)})`)
 	tp.waitFor("exit reject", func(d *Doc) bool { return hasLog(tp, "x rejected:TypeError") })
 	// page-initiated exit
+	time.Sleep(200 * time.Millisecond) // past the (doubled) re-entry delay
 	tp.click("b")
 	waitUntil(t, "enter3", func() bool { return len(rec.fsCalls()) == 4 })
 	tp.Eval(`document.exitFullscreen().then(function(){console.log('exit ok')})`)

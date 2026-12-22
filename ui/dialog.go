@@ -1,0 +1,384 @@
+package ui
+
+import (
+	"strings"
+	"unicode"
+
+	"browser/engine"
+	"browser/gfx"
+	"browser/internal/geom"
+	"browser/platform"
+)
+
+// JavaScript dialogs (alert, confirm, prompt).
+//
+// The engine calls Config.OnJSDialog on the page's event loop, which
+// stays blocked until the user answers (as in browsers). The dialog is a
+// tab-modal overlay drawn over the page area: it belongs to its tab
+// (switching tabs keeps it), page input is not delivered while it is
+// open, and the browser chrome keeps working. Closing the tab, or a
+// navigation the user starts in it (address bar, Back/Forward, Reload,
+// Stop), dismisses it with Abort: the engine terminates the script and
+// suppresses its further dialogs, so a page cannot hold the tab with a
+// dialog loop. From the second dialog of a page on, the dialog offers
+// "Prevent this page from creating additional dialogs". The title names
+// the page's host ("<host> says"); the message is page text, shown with
+// control and bidi formatting characters removed.
+
+type dialogState struct {
+	req      engine.DialogRequest
+	reply    chan engine.DialogResult // buffered: the answer is sent once
+	title    string
+	input    []rune // prompt text
+	caret    int
+	suppress bool
+	pressed  string // control under a pressed mouse button
+}
+
+const (
+	dialogW         = 460.0
+	dialogMaxLines  = 12
+	dialogMaxRunes  = 2000
+	dialogInputMax  = 4096
+	dialogLineH     = 18.0
+	dialogPad       = 20.0
+	dialogBtnW      = 80.0
+	dialogBtnH      = 30.0
+	dialogCheckText = "Prevent this page from creating additional dialogs"
+)
+
+// dialogHandler returns the Config.OnJSDialog callback of tab t. It runs
+// on the page goroutine: it hands the dialog to the UI goroutine and waits
+// for the answer or for the page to close.
+func (b *Browser) dialogHandler(t *tab) func(engine.DialogRequest) engine.DialogResult {
+	return func(req engine.DialogRequest) engine.DialogResult {
+		d := &dialogState{req: req, reply: make(chan engine.DialogResult, 1)}
+		d.title = "This page says"
+		if o := noticeHost(req.Origin); o != "" {
+			d.title = o + " says"
+		}
+		if req.Kind == "prompt" {
+			d.input = []rune(cleanDialogText(req.Default, true))
+			if len(d.input) > dialogInputMax {
+				d.input = d.input[:dialogInputMax]
+			}
+			d.caret = len(d.input)
+		}
+		select {
+		case b.ui <- func() { b.showDialog(t, d) }: // never dropped (b.post may drop)
+		case <-req.Closed:
+			return engine.DialogResult{Abort: true}
+		}
+		select {
+		case r := <-d.reply:
+			return r
+		case <-req.Closed:
+			return engine.DialogResult{Abort: true}
+		}
+	}
+}
+
+func (b *Browser) showDialog(t *tab, d *dialogState) {
+	if !b.hasTab(t) {
+		d.reply <- engine.DialogResult{Abort: true}
+		return
+	}
+	if t.dialog != nil { // cannot happen (one event loop per page)
+		b.answerDialog(t, engine.DialogResult{Abort: true})
+	}
+	t.dialog = d
+	if b.cur() == t {
+		b.dirtyPg = true
+		if b.pressBtn == "page" {
+			b.pressBtn = ""
+		}
+	}
+}
+
+// answerDialog answers t's dialog, if any.
+func (b *Browser) answerDialog(t *tab, r engine.DialogResult) {
+	if t == nil || t.dialog == nil {
+		return
+	}
+	d := t.dialog
+	t.dialog = nil
+	d.reply <- r
+	if b.cur() == t {
+		b.dirtyPg = true
+	}
+}
+
+func (b *Browser) acceptDialog(t *tab) {
+	d := t.dialog
+	r := engine.DialogResult{OK: true, Suppress: d.suppress}
+	if d.req.Kind == "prompt" {
+		r.Value = string(d.input)
+	}
+	b.answerDialog(t, r)
+}
+
+func (b *Browser) cancelDialog(t *tab) {
+	b.answerDialog(t, engine.DialogResult{Suppress: t.dialog.suppress})
+}
+
+// dialogKey handles a key while t's dialog is shown; false lets browser
+// shortcuts (Ctrl+W, Ctrl+T, Ctrl+L, tab switching) through.
+func (b *Browser) dialogKey(t *tab, e platform.KeyEvent) bool {
+	d := t.dialog
+	ctrl := accelMods(e.Mods)
+	if !e.Down {
+		return !ctrl
+	}
+	switch {
+	case e.Key == "Enter":
+		b.acceptDialog(t)
+	case e.Key == "Escape":
+		b.cancelDialog(t)
+	case d.req.Kind != "prompt":
+		return false
+	case e.Key == "Backspace":
+		if d.caret > 0 {
+			d.input = append(d.input[:d.caret-1], d.input[d.caret:]...)
+			d.caret--
+		}
+	case e.Key == "Delete":
+		if d.caret < len(d.input) {
+			d.input = append(d.input[:d.caret], d.input[d.caret+1:]...)
+		}
+	case e.Key == "ArrowLeft":
+		d.caret = max(0, d.caret-1)
+	case e.Key == "ArrowRight":
+		d.caret = min(len(d.input), d.caret+1)
+	case e.Key == "Home":
+		d.caret = 0
+	case e.Key == "End":
+		d.caret = len(d.input)
+	case ctrl && strings.EqualFold(e.Key, "v"):
+		if b.clip != nil {
+			if s, err := b.clip.ReadClipboard(); err == nil {
+				b.dialogInsert(d, cleanDialogText(s, true))
+			}
+		}
+	case e.Text != "" && !ctrl && !e.Mods.Alt():
+		b.dialogInsert(d, cleanDialogText(e.Text, true))
+	default:
+		return !ctrl
+	}
+	b.dirtyPg = true
+	return true
+}
+
+func (b *Browser) dialogInsert(d *dialogState, s string) {
+	r := []rune(s)
+	if len(d.input)+len(r) > dialogInputMax {
+		return
+	}
+	n := append(append(append([]rune{}, d.input[:d.caret]...), r...), d.input[d.caret:]...)
+	d.input = n
+	d.caret += len(r)
+}
+
+// dialogMouse handles a mouse event over the page area while t's dialog
+// is shown (nothing reaches the page).
+func (b *Browser) dialogMouse(t *tab, e platform.MouseEvent) {
+	d := t.dialog
+	x, y := float64(e.X)/b.scale, float64(e.Y)/b.scale
+	l := b.dialogLayout(b.painter(nil), d)
+	hit := ""
+	pt := geom.Pt(x, y)
+	switch {
+	case l.ok.Contains(pt):
+		hit = "ok"
+	case !l.cancel.Empty() && l.cancel.Contains(pt):
+		hit = "cancel"
+	case !l.check.Empty() && l.check.Contains(pt):
+		hit = "check"
+	}
+	switch e.Kind {
+	case platform.MouseDown:
+		if e.Button == platform.ButtonLeft {
+			d.pressed = hit
+		}
+	case platform.MouseUp:
+		pressed := d.pressed
+		d.pressed = ""
+		if e.Button != platform.ButtonLeft || pressed == "" || pressed != hit {
+			return
+		}
+		switch hit {
+		case "ok":
+			b.acceptDialog(t)
+		case "cancel":
+			b.cancelDialog(t)
+		case "check":
+			d.suppress = !d.suppress
+			b.dirtyPg = true
+		}
+	}
+}
+
+type dialogLayout struct {
+	box, input, check, ok, cancel geom.Rect
+	lines                         []string
+}
+
+// dialogLayout lays the dialog out in chrome px (window coordinates).
+func (b *Browser) dialogLayout(p *painter, d *dialogState) dialogLayout {
+	var l dialogLayout
+	w := min(dialogW, b.uiW()-24)
+	x0 := (b.uiW() - w) / 2
+	y0 := float64(b.ch)/b.scale + 12
+	inner := w - 2*dialogPad
+	l.lines = wrapDialogText(p, cleanDialogText(d.req.Message, false), inner)
+	y := y0 + dialogPad + dialogLineH + 8 // title
+	y += float64(len(l.lines)) * dialogLineH
+	if d.req.Kind == "prompt" {
+		y += 8
+		l.input = geom.RectXYWH(x0+dialogPad, y, inner, 28)
+		y += 28
+	}
+	if d.req.OfferSuppress {
+		y += 10
+		l.check = geom.RectXYWH(x0+dialogPad, y, inner, 20)
+		y += 20
+	}
+	y += 14
+	right := x0 + w - dialogPad
+	l.ok = geom.RectXYWH(right-dialogBtnW, y, dialogBtnW, dialogBtnH)
+	if d.req.Kind != "alert" {
+		l.cancel = geom.RectXYWH(right-2*dialogBtnW-10, y, dialogBtnW, dialogBtnH)
+	}
+	y += dialogBtnH + dialogPad
+	l.box = geom.Rect{Min: geom.Pt(x0, y0), Max: geom.Pt(x0+w, y)}
+	return l
+}
+
+// paintDialog draws t's dialog over the page area of the window buffer.
+func (b *Browser) paintDialog(t *tab) {
+	d := t.dialog
+	p := b.painter(b.buf)
+	area := geom.Rect{Min: geom.Pt(0, float64(b.ch)/b.scale), Max: geom.Pt(b.uiW(), b.uiH())}
+	p.rect(area, gfx.SolidRGBA(0, 0, 0, 70))
+	l := b.dialogLayout(p, d)
+	p.round(l.box.Inset(-1, -1, -1, -1), 9, gfx.SolidRGBA(0, 0, 0, 60))
+	p.round(l.box, 8, colField)
+	x := l.box.Min.X + dialogPad
+	inner := l.box.W() - 2*dialogPad
+	y := l.box.Min.Y + dialogPad
+	p.text(d.title, x, p.baseline(y, dialogLineH), inner, colText)
+	y += dialogLineH + 8
+	for _, s := range l.lines {
+		p.text(s, x, p.baseline(y, dialogLineH), inner, colTextDim)
+		y += dialogLineH
+	}
+	if !l.input.Empty() {
+		p.round(l.input, 4, colField)
+		p.strokeRound(l.input.Inset(1, 1, 1, 1), 4, 2, colFocus)
+		p.c.Save()
+		p.c.ClipRect(l.input.Inset(4, 2, 4, 2))
+		s := string(d.input)
+		cx := p.measure(string(d.input[:d.caret]))
+		off := max(0, cx-(l.input.W()-20))
+		tx := l.input.Min.X + 8 - off
+		base := p.baseline(l.input.Min.Y, l.input.H())
+		p.text(s, tx, base, 0, colText)
+		p.rect(geom.RectXYWH(tx+cx, l.input.Min.Y+6, 1.2, l.input.H()-12), colText)
+		p.c.Restore()
+	}
+	if !l.check.Empty() {
+		box := geom.RectXYWH(l.check.Min.X, l.check.Min.Y+3, 14, 14)
+		p.strokeRound(box, 2, 1.2, colIcon)
+		if d.suppress {
+			p.round(box.Inset(3, 3, 3, 3), 1, colFocus)
+		}
+		p.text(dialogCheckText, box.Max.X+8, p.baseline(l.check.Min.Y, l.check.H()), l.check.W()-22, colText)
+	}
+	button := func(r geom.Rect, label string, primary bool) {
+		bg, fg := colField, colFocus
+		if primary {
+			bg, fg = colFocus, colField
+		}
+		p.round(r, 4, bg)
+		if !primary {
+			p.strokeRound(r.Inset(0.5, 0.5, 0.5, 0.5), 4, 1, colBorder)
+		}
+		lw := p.measure(label)
+		p.text(label, r.Min.X+(r.W()-lw)/2, p.baseline(r.Min.Y, r.H()), r.W(), fg)
+	}
+	button(l.ok, "OK", true)
+	if !l.cancel.Empty() {
+		button(l.cancel, "Cancel", false)
+	}
+}
+
+// cleanDialogText removes control characters (newlines too if
+// singleLine) and bidi formatting characters from page text, and keeps
+// at most dialogMaxRunes runes.
+func cleanDialogText(s string, singleLine bool) string {
+	var sb strings.Builder
+	n := 0
+	for _, r := range s {
+		if n >= dialogMaxRunes {
+			sb.WriteRune('…')
+			break
+		}
+		switch {
+		case r == '\n' && !singleLine:
+		case r == '\t' || r == '\n' || r == '\r':
+			r = ' '
+		case unicode.IsControl(r), unicode.Is(unicode.Bidi_Control, r), r == '\u200e', r == '\u200f', r == '\u061c':
+			continue
+		}
+		sb.WriteRune(r)
+		n++
+	}
+	return sb.String()
+}
+
+// wrapDialogText breaks s into lines at most w wide (at most
+// dialogMaxLines; the last line of a longer text ends with "…").
+func wrapDialogText(p *painter, s string, w float64) []string {
+	var out []string
+	for _, para := range strings.Split(s, "\n") {
+		line := ""
+		for _, word := range strings.Fields(para) {
+			cand := word
+			if line != "" {
+				cand = line + " " + word
+			}
+			if p.measure(cand) <= w || line == "" && p.measure(word) <= w {
+				line = cand
+				continue
+			}
+			if line != "" {
+				out = append(out, line)
+				if len(out) > dialogMaxLines {
+					break
+				}
+			}
+			// a word wider than the line is broken by runes
+			r := []rune(word)
+			for len(r) > 0 && p.measure(string(r)) > w {
+				k := len(r)
+				for k > 1 && p.measure(string(r[:k])) > w {
+					k = k * 3 / 4
+				}
+				out = append(out, string(r[:k]))
+				r = r[k:]
+				if len(out) > dialogMaxLines {
+					break
+				}
+			}
+			line = string(r)
+		}
+		if len(out) > dialogMaxLines {
+			break
+		}
+		out = append(out, line)
+	}
+	if len(out) > dialogMaxLines {
+		out = out[:dialogMaxLines]
+		out[dialogMaxLines-1] += " …"
+	}
+	return out
+}

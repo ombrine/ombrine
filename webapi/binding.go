@@ -90,17 +90,25 @@ func (w *Window) wrapFn(name string, fn Fn) js.NativeFunc {
 		if ce != nil {
 			ce.push()
 		}
+		w.hostPoll.calls++
 		defer func() {
 			if r := recover(); r != nil {
 				ret = js.Undefined
 				err = w.recovered(r, name)
 			}
+			w.hostPollExit()
 			if ce != nil {
 				ce.popInvoke()
 			}
 		}()
 		c := Call{W: w, RT: rt, This: this, Args: args, Name: name}
-		return fn(&c), nil
+		ret = fn(&c)
+		if e := w.hostPoll.intr; e != nil {
+			// host work stopped early for an interrupt: terminate now
+			// rather than hand the partial result to script
+			return js.Undefined, e
+		}
+		return ret, nil
 	}
 }
 

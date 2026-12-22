@@ -66,6 +66,9 @@ type Tree struct {
 	// buildRoot, when set, replaces buildTree(doc) in layoutPass (an SVG
 	// foreignObject subtree laid out as a root; foreign.go).
 	buildRoot func(bd *builder) *Box
+
+	// poll, when set, polls the document's interrupt hook (interrupt.go).
+	poll *dom.Poller
 }
 
 // lctx carries per-layout state.
@@ -108,18 +111,26 @@ func Layout(doc *dom.Document, r *style.Resolver, res resource.Provider, vp View
 	if doc == nil || r == nil {
 		return t
 	}
+	tr := t
+	tr.initPoll(doc)
 	defer func() {
 		if e := recover(); e != nil {
-			// never propagate a panic from layout; keep a usable tree
-			t.err = fmt.Errorf("layout panic: %v\n%s", e, debug.Stack())
-			t.dl = nil
-			if t.Root != nil {
-				func() {
-					defer func() { _ = recover() }()
-					t.buildDisplayList()
-				}()
+			if tr.interrupted(e) {
+				t = nil // abandoned: the caller keeps its previous tree
+			} else {
+				// never propagate a panic from layout; keep a usable tree
+				tr.poll = nil
+				tr.err = fmt.Errorf("layout panic: %v\n%s", e, debug.Stack())
+				tr.dl = nil
+				if tr.Root != nil {
+					func() {
+						defer func() { _ = recover() }()
+						tr.buildDisplayList()
+					}()
+				}
 			}
 		}
+		tr.poll = nil // queries on the finished tree must never poll
 	}()
 	// Classic (space-reserving) scrollbars need a second pass when an
 	// overflow: auto container turns out to overflow, or when the guess
@@ -130,6 +141,9 @@ func Layout(doc *dom.Document, r *style.Resolver, res resource.Provider, vp View
 	for pass := 0; pass < 3; pass++ {
 		t.layoutPass(vsbKnown)
 		if t.Root == nil {
+			if t.interrupted(nil) {
+				return nil
+			}
 			return t
 		}
 		// container query sizes changed: restyle and lay out again (does
@@ -163,6 +177,9 @@ func Layout(doc *dom.Document, r *style.Resolver, res resource.Provider, vp View
 		}
 	}
 	t.buildDisplayList()
+	if t.interrupted(nil) {
+		return nil
+	}
 	return t
 }
 
@@ -170,6 +187,7 @@ func Layout(doc *dom.Document, r *style.Resolver, res resource.Provider, vp View
 // scrollbar is not known yet, it is guessed from the document size.
 func (t *Tree) layoutPass(vsbKnown bool) {
 	t.Root, t.boxOf, t.dl, t.textMaps = nil, map[*dom.Node]*Box{}, nil, nil
+	t.tick()
 	vp := t.vp
 	bd := &builder{t: t, r: t.r}
 	var root *Box
@@ -220,6 +238,7 @@ func clampVP(v, def float64) float64 {
 // order that is not a pseudo-element box).
 func (t *Tree) indexBoxes() {
 	walkBoxes(t.Root, func(b *Box) bool {
+		t.tick()
 		if b.Node != nil && b.pseudo == css.PseudoNone {
 			if _, ok := t.boxOf[b.Node]; !ok {
 				t.boxOf[b.Node] = b

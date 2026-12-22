@@ -58,3 +58,10 @@ the last tab is closed `Run` returns before that page has shut down (its
 loop goroutine is still running for a moment). Close the remaining
 page(s) synchronously before returning from Run. The goroutines leaked
 after Run in that test are the WebSocket leak filed in webapi/TODO.md.
+
+
+---
+## Security review requests (2026-12-22, from SECURITY_STATUS.md top 10)
+- [Top 3] DONE (navui.go): the address bar follows engine OnURL (committed or pending browser-initiated URL), with a ticker repair for dropped posts.
+- [Top 8] DONE: "<host> is now full screen. Press Esc to exit full screen" bubble for 3.5 s on every fullscreen entry; Escape always leaves fullscreen.
+- Next tier DONE: tab-modal alert/confirm/prompt overlay (dialog.go) with "Prevent this page from creating additional dialogs"; console text escaped with engine.TerminalSafe. Open: IME composition is not routed to a prompt() field; dialogs have no keyboard focus ring for OK/Cancel (Enter/Escape only).

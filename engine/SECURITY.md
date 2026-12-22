@@ -8,7 +8,9 @@ has its own `##` section; add new topics as new sections at the end.
 Implemented in `engine/policy.go` (`navigationAllowed`,
 `subresourceAllowed`, `openTab`); tests in `engine/policy_test.go`.
 `netload` adds its own `file:` check (`Loader.FilePolicy`, default: only
-browser-initiated or `file:`-initiated requests) as a second layer.
+browser-initiated requests, or subresources and frames of `file:`
+documents, never their fetch/XHR) as a second layer; see "Local files and
+network access" below.
 
 **Browser-initiated** loads have no initiator document: address bar
 (`Page.Navigate`), command line, history traversal and reload. They may
@@ -91,8 +93,9 @@ supersedes the `javascript:` row of the navigation table above:
 origin with a unique identity. Serialization (`"null"` for opaque) is
 separate from comparison: two opaque origins are same-origin only if they
 are the same identity. The zero `Origin` matches nothing (fail closed).
-`file:` URLs share one tuple origin that serializes as `"null"` (file
-documents may script each other, never web or opaque documents).
+Every `file:` document gets a fresh opaque origin (`origin.NewOpaqueFile`,
+as in Chrome): it is cross-origin with every other document, other
+`file:` documents included (see "Local files and network access").
 
 Every document gets its effective origin once, at creation
 (`Page.newDocIn`, engine/doc.go), and keeps it:
@@ -255,7 +258,6 @@ Still open:
 - Module imports always use `same-origin` credentials instead of inheriting the root's `use-credentials`.
 - Module loading is synchronous.
 - Opaque-origin blob URLs cannot be used as `<img>`/`<script>` sources.
-- `file:` documents share one origin.
 - No-cors subresource redirects are still followed inside `netload`; provenance comes from the response URL list.
 - A `javascript:` form action with a target runs in the submitting document after the same-origin check.
 
@@ -284,7 +286,7 @@ stays); localStorage cannot be cleared yet (no profile API).
 
 localStorage comes from the profile for tuple origins (keyed by the
 serialized effective origin); opaque origins have no storage and `file:`
-documents (tuple origin serialized as `"null"`) keep a per-page memory
+documents (opaque per document, `Origin.IsFile`) share a per-page memory
 area. History records successful top-level http/https/file navigations
 (not reloads, history traversals, view-source or internal pages).
 
@@ -327,3 +329,248 @@ Still open after this change:
 - `window.open` never returns a WindowProxy and ignores the features argument.
 - User activation is per document plus its ancestors. Same-origin descendants do not get it.
 - Elements of an SVG image document that reach the page provider without a node are covered only through the `svg.ImageProvider` and `layout.RenderSVGDocument` hooks. Any future render path for SVG-as-image documents must use `restrictSVGImage`.
+
+## Local files and network access (SECURITY_STATUS.md top 1, 7, 10)
+
+### `file:` documents
+
+Chrome's model. Implemented in `internal/origin` (`FromURL`), `netload`
+(`fileAllowed`, `filepolicy.go`) and the engine/webapi origin checks.
+
+- Every `file:` document has its own opaque origin (`origin.NewOpaqueFile`;
+  `Origin.IsFile` reports it). Two `file:` documents, even the same file
+  loaded twice, are never same-origin.
+- fetch()/XHR/sendBeacon of `file:` URLs fail (network error, `TypeError`)
+  from every document. Three layers refuse them: webapi `doFetch` (the URL
+  is not same-origin with the document), `secfetch` ("Cross origin
+  requests are only supported for HTTP") and `netload.fileAllowed`
+  (`DestEmpty` from a `file:` initiator). Dedicated workers and module
+  scripts from `file:` fail the same way (cross-origin).
+- Subresources (img, classic script, link stylesheet, fonts) and frames of
+  `file:` documents still load from other files, as in Chrome, but are
+  cross-origin: canvases drawn with them are tainted, `cssRules` throws
+  `SecurityError`, errors of the scripts are muted ("Script error."), and
+  a `file:` frame's `contentDocument` is `null`.
+- localStorage/sessionStorage keep working in `file:` documents (Chrome
+  allows them): one per-page memory area shared by the page's `file:`
+  documents, never the profile. `document.cookie` reads `""`.
+- `history.pushState` in a `file:` document follows HTML "can have its URL
+  rewritten" (path, query and fragment may change).
+- Web documents (http/https and anything else that is not `file:`) can
+  neither load nor navigate to `file:` URLs (engine `policy.go`, netload
+  `fileAllowed`, webapi `navigate`). Only browser-initiated loads (typed
+  URL, command line, bookmarks/history) and `file:` documents can.
+- Protected paths (`netload/filepolicy.go`): page-initiated `file:` loads
+  (subresources and frames of `file:` documents, links followed from them)
+  never open anything under the profile directory (`Loader.ProtectedPaths`,
+  set by `profile.ConfigureLoader`; the default
+  `$XDG_DATA_HOME/browser-go` and `~/.local/share/browser-go` are always
+  protected), `/proc`, `/sys` or `/dev`. The path is checked lexically,
+  again after resolving every symlink (`..`, symlinked directories, links
+  to links, `/proc/self/root`, `/proc/self/cwd`), and after opening the
+  opened file must be the checked one (`os.SameFile`), so a symlink swapped
+  in between is refused. A typed `file:` URL may still open any file.
+- Directory listings are generated as before and follow the same rules.
+
+Tests: `engine/filesec_test.go` (`TestFileDocumentIsolation`: fetch/XHR
+denial, canvas taint, CSSOM, frames, localStorage, profile through a
+symlink and `..`, `/proc`; `TestWebPageCannotLoadFiles`),
+`netload/filepolicy_test.go`, `internal/origin` `TestOpaqueOrigins`.
+
+### Bad ports, local network access and cloud metadata
+
+Implemented in `netload/localnet.go`, for every http(s) request and
+redirect hop and for WebSocket connections (`Loader.DialWebSocket`).
+
+- **Bad ports**: the Fetch "bad port" list (0, 1, 7, ..., 25, ..., 6697,
+  10080; `IsBadPort`) is refused on every hop, browser-initiated loads
+  included (as in Chrome), before any connection: `ErrBadPort`.
+- **Address spaces**: loopback (127/8, ::1, 0.0.0.0/8, ::, `localhost`
+  names, `file:` documents), private (10/8, 172.16/12, 192.168/16,
+  169.254/16, 100.64/10, fc00::/7, fe80::/10, fec0::/10; IPv4-mapped and
+  NAT64 addresses by their IPv4 address), public (everything else).
+- **Rule**: a page-initiated request from a public document may not
+  connect to a private or loopback address; one from a private document
+  may not connect to a loopback address unless the target is same-origin
+  with the document. Violations fail with `ErrLocalNetworkAccess`
+  (network error / `TypeError` / image error event).
+- **Decided at connect time.** The target's address is checked in the
+  dialer (`net.Dialer.ControlContext`) on the IP actually connected to, so
+  DNS rebinding cannot get past it. Requests go through one of four
+  transports by network class (browser, page, private initiator, public
+  initiator) with separate connection pools, so a connection opened for a
+  typed navigation to a router is never reused by a public page.
+- **The document's address space** comes from its URL: IP literals by
+  address; `localhost` names loopback; other host names by the most public
+  address this loader ever connected to them at (a host once seen public
+  stays public, so a later rebinding answer cannot widen what its
+  documents may reach; bounded at 16384 names, a forgotten name is
+  public); `about:`/`data:`/opaque `blob:` documents by the top-level
+  document; public when nothing is known. A navigation to a host never
+  connected to is revalidated instead of served from the cache, so the
+  connection records the address space. Callers may pass
+  `Request.InitiatorAddressSpace` explicitly.
+- **Exempt**: browser-initiated loads (typed URL, bookmarks, history,
+  reload) and page-initiated top-level GET navigations (links: they
+  replace the page in view, as in Chrome). Top-level form POSTs and
+  frames are checked.
+- **Cloud metadata** (169.254.169.254, fd00:ec2::254, 169.254.170.2,
+  100.100.100.200, 168.63.129.16) is refused to every page-initiated
+  request, headless mode included, also with `AllowPrivateNetwork`:
+  `ErrCloudMetadata`.
+- **Proxies**: with `HTTP(S)_PROXY` the dialer connects to the proxy, not
+  the target, so only IP-literal and `localhost` targets can be checked
+  (by URL); host names are resolved by the proxy.
+- **Option**: `Loader.AllowPrivateNetwork` turns the address-space rule
+  off (bad ports and metadata stay) for harnesses whose documents have
+  public-looking URLs but whose servers are on loopback (webapitest).
+  Pages served from 127.0.0.1 loading from 127.0.0.1 (engine tests, the
+  oracle) are same-address-space and need nothing. A supplied
+  `Loader.Client` gets no address checks (tests with their own dialers).
+
+Tests: `netload/localnet_test.go` (classification, bad ports incl.
+redirects and leading zeros, every rule and exemption, DNS rebinding with
+a test resolver, no pooled-connection bypass, metadata, proxies, bounded
+host records), `engine/netsec_test.go`.
+
+### WebSocket transport
+
+`netload.Loader.DialWebSocket` opens ws:/wss: connections with the same
+policy: Mixed Content, HSTS upgrade, bad ports, local network access on
+the connected IP, metadata, the loader's proxy (`HTTP(S)_PROXY` through a
+CONNECT tunnel; unsupported proxy schemes fail instead of connecting
+directly), cookies with the document's site for cookies, and a bounded
+handshake (response head at most 256 KiB, each line at most 8 KiB, the
+whole setup bounded by the caller's context). webapi's `wsConnect` must
+switch to it (webapi/TODO.md). Tests: `netload/websocket_test.go`.
+
+## Strict MIME checks for style sheets and classic scripts (SECURITY_STATUS.md top 4)
+
+`engine/mimecheck.go`, applied in `applySheet` (`engine/styles.go`, for
+`<link>` and `@import` at any depth) and when a fetched classic script
+would execute (`execFetched`, `engine/scripts.go`: parser-blocking,
+defer, async, script-inserted and preloaded scripts). The MIME type comes
+from the `Content-Type` header only (`netload.ExtractMIMEType`), never from
+sniffing; data: URLs carry their own type, file: URLs get one from the
+extension.
+
+| Resource | Rule (as Chrome) |
+|---|---|
+| Style sheet, `X-Content-Type-Options: nosniff` | only `text/css` |
+| Style sheet, no nosniff | `text/css`, an empty type or `application/x-unknown-content-type`; any type only if the document is in quirks mode and the response is same-origin with the document's effective origin on every redirect hop |
+| Classic script | `image/*`, `audio/*`, `video/*`, `text/csv` always refused; with nosniff a JavaScript MIME type (`secfetch.IsJavaScriptMIME`) is required |
+| Module script | JavaScript MIME type required (secfetch, unchanged) |
+
+A refused `<link>` sheet applies no rules and fires `error`; a refused
+`@import` gets an empty sheet; a refused script fires `error`, not `load`.
+The console gets Chrome's "Refused to apply style from ..." / "Refused to
+execute script from ..." messages (redacted URLs). Provenance is still
+recorded for refused sheets. Tests: `engine/security_mime_test.go`.
+Open: webapi's own classic-script fallback (`Window.fetchScript`) and
+worker scripts on non-HTTP schemes need the same check (engine/TODO.md).
+
+## Browser UI integrity (SECURITY_STATUS.md top 3, 8 and next tier)
+
+`engine/navui.go` (engine side), `ui/navui.go`, `ui/dialog.go`,
+`ui/features.go` (UI side). Tests: `engine/security_browserui_test.go`,
+`engine/platform_test.go` `TestFullscreenAPI`, `ui/security_test.go`.
+
+### Address bar
+
+- A navigation is **browser-initiated** when the user started it through
+  the UI: `Page.Navigate` (address bar, command line), Back/Forward and
+  Reload buttons or keys, mouse back/forward buttons, and the resubmission
+  interstitial's Continue link. Everything else is page-initiated, also
+  without a source document: `history.back()/go()`, top-level
+  `location.reload()` (`navRequest.pageInit`) and the first navigation of
+  a page-opened tab (`openerTab`).
+- A page-initiated cross-document navigation never cancels a pending
+  browser-initiated one: it is dropped with a console warning
+  (`pageNavBlocked`), also when it was started from `beforeunload` of the
+  document being left. Page-initiated same-document changes (fragment,
+  `pushState`) still apply to the current document.
+- `Config.OnURL` reports what the address bar must show (`notifyURL`):
+  the URL of a pending browser-initiated navigation (or of a page-opened
+  tab's first navigation, which no other document can script) while it is
+  pending, else the committed URL of the current top-level document. It is
+  re-sent after every commit (also to an unchanged URL), when a pending
+  navigation is cancelled, stopped or fails to start, and after every
+  `Page.Navigate` call, so the UI can show typed input optimistically and is
+  always corrected. The UI keeps the latest value per tab and re-applies it
+  from its ticker if a post was dropped.
+
+### Tabs opened by pages
+
+With `Config.OnNewTab` the engine hands the UI a `NewTabRequest` (URL,
+opener URL, inherited sandbox flags) after the policy, sandbox popup and
+activation checks (`openTab`). The UI creates the tab and calls
+`Page.NavigateFrom(url, initiator)`: a page-initiated navigation with the
+opener as `netload.Request.Initiator`, so SameSite=Strict cookies are not
+sent cross-site and Sec-Fetch-Site/Referer describe the opener; the
+page-initiated navigation policy applies again. `OnOpenTab` and
+`OnOpenSandboxedTab` remain for embedders without `OnNewTab`. Open: an
+opaque opener is represented by its URL.
+
+### Form resubmission
+
+A history traversal to, or a reload of, an entry created by a POST (from
+the UI or from page script) never re-sends the body: it commits a "Confirm
+Form Resubmission" interstitial at the entry (`confirmResubmit`): entry
+URL, opaque origin, static escaped HTML, no scripts. Its Continue link
+navigates to `about:resubmit?token=...`; `resubmitAction` accepts it only
+from the interstitial document itself while it is current, with transient
+user activation and the unused 128-bit token, and then reloads the entry
+as a browser-initiated POST. view-source reloads of a POST result use GET.
+
+### JavaScript dialogs
+
+`host.Dialog` → `jsDialog`:
+
+- Ignored (alert returns, confirm false, prompt null, console warning):
+  dialogs from a subframe that is not same-origin with the top-level
+  document, from sandboxed documents without `allow-modals` (now parsed
+  and inherited), from documents that are not current, and after the user
+  chose to suppress dialogs (`DialogResult.Suppress`) or dismissed one by
+  navigating/closing (`Abort`), until the next top-level document.
+- `Config.OnJSDialog` gets a `DialogRequest` (kind, message and default
+  truncated to 16 KiB, serialized origin, `OfferSuppress` from the second
+  dialog of a document on, and `Closed`, closed when the page closes). The
+  page's event loop blocks until it returns. `Abort` terminates the
+  script. Fullscreen is left before a dialog is shown.
+- Without `OnJSDialog`/`OnDialog` (headless) alert is logged, confirm()
+  returns false and prompt() null.
+- While a dialog is open `Page.Busy` reports idle (no unresponsive-page
+  notice). Afterwards the hang clock is moved forward by the waiting time,
+  and a script time-limit interrupt that fired during the dialog is
+  cleared unless the user stopped the script (`afterDialog`; the js time
+  limit cannot be paused, see engine/TODO.md).
+- The UI (`ui/dialog.go`) draws a tab-modal overlay "<host> says" with the
+  message stripped of control and bidi characters, OK/Cancel, a prompt
+  field and the suppression checkbox. Page input is not delivered while it
+  is open; the browser chrome keeps working. Closing the tab or a user
+  navigation, reload or stop in that tab dismisses it with `Abort`.
+
+### Fullscreen
+
+- `requestFullscreen` (entering, or switching the fullscreen element)
+  consumes the document's transient activation (`consumeActivation`, the
+  whole frame tree), so one gesture enters fullscreen once and cannot also
+  open a popup. Escape is not an activation-triggering key.
+- When the user leaves fullscreen (Escape in the page, Escape/F11/window
+  manager in the UI through `SetFullscreenState(false)`),
+  `noteUserFullscreenExit` clears the activation of every document of the
+  page and re-entry is refused for `fsReentryDelay` (1 s), doubled for
+  every further user exit within a minute (at most 16 s). A
+  page-initiated `exitFullscreen()` has no delay.
+- The UI shows "<host> is now full screen. Press Esc to exit full screen"
+  (F11: "Press Esc to exit full screen") for 3.5 s on every entry, and
+  Escape always leaves fullscreen, whatever has focus (there is no keyboard
+  lock).
+
+### Terminal output
+
+`engine.TerminalSafe` escapes C0 controls except newline and tab, DEL, C1
+controls and bidi formatting characters (`\xNN`, `\u{NNNN}`) and replaces
+invalid UTF-8. It is applied to console output written to stderr (ui,
+cmd/browser, engine `Verbose`) and to text-mode and `-dump-dom` output
+when stdout is a terminal.

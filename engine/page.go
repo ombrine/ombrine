@@ -150,6 +150,10 @@ type Page struct {
 	// moves overwrite (move coalescing, SendInput).
 	inputMu     sync.Mutex
 	pendingMove *platform.MouseEvent
+	// pendingWheel is the queued, not yet handled wheel task's event
+	// (nil: none); later wheel events with the same modifiers and delta
+	// mode add their deltas to it (wheel coalescing, SendInput).
+	pendingWheel *platform.WheelEvent
 
 	running atomic.Pointer[docState] // for cross-goroutine Stop/interrupt
 	// busySince is when the loop started its current task (UnixNano, 0
@@ -405,10 +409,16 @@ func (p *Page) SetVisible(visible bool) {
 // an uncoalesced burst queued for many seconds and a click that followed
 // it appeared to do nothing. Browsers coalesce moves the same way (one
 // per frame; the intermediate positions are not observable as events).
+//
+// Wheel events are coalesced likewise: a wheel event posted while an
+// earlier one with the same modifiers and delta mode is still queued
+// adds its deltas to it (one wheel event and one scroll for the sum).
+// Nothing is merged across other input, moves included.
 func (p *Page) SendInput(ev platform.Event) {
 	p.inputMu.Lock()
 	defer p.inputMu.Unlock()
 	if me, ok := ev.(platform.MouseEvent); ok && me.Kind == platform.MouseMove {
+		p.pendingWheel = nil
 		if p.pendingMove != nil {
 			*p.pendingMove = me
 			return
@@ -428,9 +438,35 @@ func (p *Page) SendInput(ev platform.Event) {
 		}
 		return
 	}
-	// keep the order: a later move must not be merged into a move queued
-	// before this event
+	if we, ok := ev.(platform.WheelEvent); ok {
+		p.pendingMove = nil
+		if pw := p.pendingWheel; pw != nil && pw.Mods == we.Mods && pw.DeltaMode == we.DeltaMode {
+			// the queued wheel event scrolls by the sum, from the latest
+			// pointer position
+			pw.X, pw.Y = we.X, we.Y
+			pw.DX += we.DX
+			pw.DY += we.DY
+			return
+		}
+		slot := &we
+		p.pendingWheel = slot
+		if !p.post("user-interaction", func() {
+			p.inputMu.Lock()
+			e := *slot
+			if p.pendingWheel == slot {
+				p.pendingWheel = nil
+			}
+			p.inputMu.Unlock()
+			p.handleInput(e)
+		}) {
+			p.pendingWheel = nil
+		}
+		return
+	}
+	// keep the order: a later move or wheel event must not be merged into
+	// one queued before this event
 	p.pendingMove = nil
+	p.pendingWheel = nil
 	p.post("user-interaction", func() { p.handleInput(ev) })
 }
 

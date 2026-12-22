@@ -184,6 +184,20 @@ type ImageStater interface {
 	ImageState(n *dom.Node) ImageState
 }
 
+// WebSocketURLHost is an optional Host extension applying the network
+// policy of `new WebSocket(url)` before webapi connects: it returns the
+// URL to connect to (ws: becomes wss: for HSTS hosts) or an error (one
+// wrapping netload.ErrMixedContent for a ws: URL opened from an https
+// context, also from about:blank/srcdoc frames of https pages); the host
+// logs the console warning. On error the constructor throws a
+// SecurityError, as in Chrome. Without the extension webapi applies the
+// same rules itself with Host.Loader()'s HSTS store (worker hosts always
+// do, from the worker's URL and its creator's top-level URL). It is
+// called on the event-loop goroutine.
+type WebSocketURLHost interface {
+	WebSocketURL(u *url.URL) (*url.URL, error)
+}
+
 // SVGTimelineHost is an optional Host extension giving script access to
 // the document's SMIL animation timeline (svg/README.md). It backs
 // SVGAnimationElement (beginElement, beginElementAt, endElement,

@@ -2,6 +2,7 @@ package css
 
 import (
 	"math"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -47,6 +48,11 @@ type Engine struct {
 	fontFaces  []*FontFaceRule
 	registered map[string]*PropertyRule
 	pages      []*PageRule
+
+	// Interrupt, if set, is polled while matching rules (see
+	// MatchContext.Interrupt): long matching stops early, with rules left
+	// unmatched, once the host work is being abandoned.
+	Interrupt func() bool
 
 	// scratch
 	winners []winner
@@ -455,35 +461,114 @@ func ancestorHashes(sel *Selector) []uint32 {
 	return out
 }
 
+// bloomCache keeps the ancestor filters of recently seen parents, keyed by
+// element, in two generations (a lookup in the old one promotes). The
+// filter of an element is its parent's filter plus the element itself, so
+// resolving a tree top-down costs O(1) per element; walking every ancestor
+// for every element made getComputedStyle O(depth^2) on script-built deep
+// trees (SECURITY_STATUS top 9: 22-36 s for one call). Filters are
+// immutable once stored. ResetAncestorCache must be called when the tree
+// or the attributes of elements change (style.Resolver does).
 type bloomCache struct {
-	parent Element
-	filter *bloomFilter
+	cur, old map[Element]*bloomFilter
 }
+
+// bloomGen is the size of one generation of the bloom cache.
+const bloomGen = 4096
+
+func (c *bloomCache) get(el Element) *bloomFilter {
+	if f, ok := c.cur[el]; ok {
+		return f
+	}
+	if f, ok := c.old[el]; ok {
+		c.put(el, f)
+		return f
+	}
+	return nil
+}
+
+func (c *bloomCache) put(el Element, f *bloomFilter) {
+	if c.cur == nil || len(c.cur) >= bloomGen {
+		c.old, c.cur = c.cur, make(map[Element]*bloomFilter, 64)
+	}
+	c.cur[el] = f
+}
+
+// ResetAncestorCache drops the cached ancestor filters. Call it whenever
+// elements were inserted, removed or had their id/class changed.
+func (e *Engine) ResetAncestorCache() { e.bloom = bloomCache{} }
+
+// comparableElement reports whether el can key a map.
+func comparableElement(el Element) bool {
+	t := reflect.TypeOf(el)
+	return t != nil && t.Comparable()
+}
+
+func addAncestor(f *bloomFilter, a Element) {
+	f.add(hashStr('t', a.LocalName()))
+	if id := a.ID(); id != "" {
+		f.add(hashStr('#', id))
+	}
+	if cls, ok := a.Attr("class"); ok {
+		for _, c := range strings.Fields(cls) {
+			f.add(hashStr('.', c))
+		}
+	}
+}
+
+// maxBloomWalk bounds the ancestors visited to build one filter when no
+// cached ancestor is found (deeper ancestors are then left out, which can
+// only make the filter reject a rule that needed them).
+const maxBloomWalk = 10000
+
+// bloomKeep is how many of the deepest walked ancestors get their own
+// cache entry after a miss.
+const bloomKeep = 64
 
 func (e *Engine) ancestorFilter(el Element) *bloomFilter {
 	p := parentOf(el)
 	if p == nil {
 		return &bloomFilter{}
 	}
-	if e.bloom.parent != nil && sameElement(e.bloom.parent, p) {
-		return e.bloom.filter
-	}
-	f := &bloomFilter{}
-	n := 0
-	for a := p; a != nil && n < 10000; a = parentOf(a) {
-		n++
-		f.add(hashStr('t', a.LocalName()))
-		if id := a.ID(); id != "" {
-			f.add(hashStr('#', id))
+	if !comparableElement(p) {
+		f := &bloomFilter{}
+		n := 0
+		for a := p; a != nil && n < maxBloomWalk; a = parentOf(a) {
+			n++
+			addAncestor(f, a)
 		}
-		if cls, ok := a.Attr("class"); ok {
-			for _, c := range strings.Fields(cls) {
-				f.add(hashStr('.', c))
-			}
+		return f
+	}
+	if f := e.bloom.get(p); f != nil {
+		return f
+	}
+	var path []Element
+	var base *bloomFilter
+	for a := p; a != nil && len(path) < maxBloomWalk; a = parentOf(a) {
+		if !comparableElement(a) {
+			break
+		}
+		if f := e.bloom.get(a); f != nil {
+			base = f
+			break
+		}
+		path = append(path, a)
+	}
+	var f bloomFilter
+	if base != nil {
+		f = *base
+	}
+	var out *bloomFilter
+	for i := len(path) - 1; i >= 0; i-- {
+		addAncestor(&f, path[i])
+		if i < bloomKeep {
+			g := new(bloomFilter)
+			*g = f
+			e.bloom.put(path[i], g)
+			out = g
 		}
 	}
-	e.bloom = bloomCache{parent: p, filter: f}
-	return f
+	return out
 }
 
 // ---------------------------------------------------------------------------
@@ -595,6 +680,9 @@ func (e *Engine) scopedMatch(ent *ruleEntry, el Element, ctx *MatchContext) bool
 	for r := el; r != nil; r = parentOf(r) {
 		ctx.steps = 0
 		ctx.scopeRoot = nil
+		if ctx.step(); ctx.stopped {
+			return false
+		}
 		isRoot := false
 		if sc.root == nil {
 			isRoot = r.IsRoot()

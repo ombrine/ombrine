@@ -37,6 +37,9 @@ type rasterizer struct {
 	// scratch for sortByBand
 	counts []int
 	sorted []rline
+	// stop, if set, counts units of work (edge rows, pixels) and reports
+	// whether rendering must be abandoned (Canvas.SetInterrupt).
+	stop func(units int) bool
 }
 
 type rline struct {
@@ -217,6 +220,9 @@ func (r *rasterizer) render(rule FillRule, fn spanFunc) {
 		for _, li := range active {
 			l := &r.lines[li]
 			x0, y0, x1, y1 := l.x0, l.y0, l.x1, l.y1
+			if r.stop != nil && r.stop(int(math.Min(y1, bot)-math.Max(y0, top))+2) {
+				return
+			}
 			if y0 < top {
 				x0 += (x1 - x0) * (top - y0) / (y1 - y0)
 				y0 = top
@@ -234,6 +240,9 @@ func (r *rasterizer) render(rule FillRule, fn spanFunc) {
 			mn, mx := int(r.minX[row]), int(r.maxX[row])
 			if mx < 0 {
 				continue
+			}
+			if r.stop != nil && r.stop(mx-mn+1) {
+				return
 			}
 			acc := r.acc[row*stride : row*stride+stride]
 			if mx > W+1 {
@@ -408,7 +417,24 @@ func (r *rasterizer) rasterizePath(p *Path, m geom.Matrix, rule FillRule, box im
 		return
 	}
 	cull := geom.Rect{Min: geom.Point{X: float64(box.Min.X), Y: float64(box.Min.Y)}, Max: geom.Point{X: float64(box.Max.X), Y: float64(box.Max.Y)}}
-	flattenFill(p, m, DefaultTolerance, cull, r.addLine)
+	if r.stop == nil {
+		flattenFill(p, m, DefaultTolerance, cull, r.addLine)
+	} else {
+		n, halted := 0, false
+		flattenFill(p, m, DefaultTolerance, cull, func(a, b geom.Point) {
+			if halted {
+				return
+			}
+			if n++; n&4095 == 0 && r.stop(4096*4) {
+				halted = true
+				return
+			}
+			r.addLine(a, b)
+		})
+		if halted {
+			return
+		}
+	}
 	r.render(rule, fn)
 }
 

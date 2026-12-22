@@ -221,7 +221,7 @@ func (e *Engine) collect(el Element, pseudo PseudoElement) []matched {
 	if se != nil {
 		scopeKey = se.TreeScope()
 	}
-	ctx := &MatchContext{Quirks: e.quirks}
+	ctx := &MatchContext{Quirks: e.quirks, Interrupt: e.Interrupt}
 	var out []matched
 	if scopeKey == nil {
 		out = e.collectSet(e.index[pseudo], el, ctx, 0, out)

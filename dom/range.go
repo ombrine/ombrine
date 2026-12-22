@@ -313,16 +313,143 @@ func (r *Range) String() string {
 	if r.startNode.IsText() {
 		sb.WriteString(UTF16Substring(r.startNode.Data, r.startOffset, r.startNode.Length()-r.startOffset))
 	}
-	root := r.root()
-	for x := root; x != nil; x = x.NextInTree(root) {
-		if x.IsText() && r.contains(x) {
-			sb.WriteString(x.Data)
+	if common, pathS, pathE, ok := r.sides(); ok {
+		poll := NewPoller(r.startNode.OwnerDocument)
+		r.eachContained(common, pathS, pathE, &poll, func(x *Node) {
+			// every Text node in the subtree of a contained node is contained
+			if x.IsText() {
+				sb.WriteString(x.Data)
+				return
+			}
+			x.Descendants(func(y *Node) bool {
+				if poll.Tick() {
+					return false
+				}
+				if y.IsText() {
+					sb.WriteString(y.Data)
+				}
+				return true
+			})
+		})
+		if poll.Stopped() {
+			return sb.String() // interrupted: partial
 		}
 	}
 	if r.endNode.IsText() {
 		sb.WriteString(UTF16Substring(r.endNode.Data, 0, r.endOffset))
 	}
 	return sb.String()
+}
+
+// sides returns the deepest common inclusive ancestor of the boundary
+// nodes and the two ancestor paths below it, top first: pathS ends with
+// the start node and is empty when the start node is common, pathE
+// likewise. ok is false when the boundaries are in different trees (a
+// broken invariant). The contained and partially contained nodes all hang
+// off these paths, so the range algorithms below cost O(depth + range
+// size) instead of testing every node of the tree with contains(), whose
+// boundary comparisons are themselves linear (Range.toString,
+// cloneContents and extractContents took minutes on large trees).
+func (r *Range) sides() (common *Node, pathS, pathE []*Node, ok bool) {
+	sn, en := r.startNode, r.endNode
+	ds, de := 0, 0
+	for x := sn; x.Parent != nil; x = x.Parent {
+		ds++
+	}
+	for x := en; x.Parent != nil; x = x.Parent {
+		de++
+	}
+	a, b := sn, en
+	for ; ds > de; ds-- {
+		a = a.Parent
+	}
+	for ; de > ds; de-- {
+		b = b.Parent
+	}
+	for a != b {
+		a, b = a.Parent, b.Parent
+	}
+	if a == nil {
+		return nil, nil, nil, false
+	}
+	common = a
+	for x := sn; x != common; x = x.Parent {
+		pathS = append(pathS, x)
+	}
+	for x := en; x != common; x = x.Parent {
+		pathE = append(pathE, x)
+	}
+	reverseNodes(pathS)
+	reverseNodes(pathE)
+	return common, pathS, pathE, true
+}
+
+func reverseNodes(s []*Node) {
+	for i, j := 0, len(s)-1; i < j; i, j = i+1, j-1 {
+		s[i], s[j] = s[j], s[i]
+	}
+}
+
+// eachSibling calls fn for from and its following siblings up to (not
+// including) until; nil until means to the last child. The next sibling is
+// read before fn runs, so fn may move the node. It reports false when the
+// poller stopped the walk.
+func eachSibling(from, until *Node, poll *Poller, fn func(*Node)) bool {
+	for c := from; c != nil && c != until; {
+		next := c.NextSibling
+		if poll.Tick() {
+			return false
+		}
+		fn(c)
+		c = next
+	}
+	return true
+}
+
+// eachContained calls fn for every contained node of r whose parent is not
+// contained, in tree order (see sides). fn must not mutate the tree.
+func (r *Range) eachContained(common *Node, pathS, pathE []*Node, poll *Poller, fn func(*Node)) {
+	sn, so, en, eo := r.startNode, r.startOffset, r.endNode, r.endOffset
+	if len(pathS) > 0 {
+		if !isCharData(sn) && !eachSibling(sn.ChildAt(so), nil, poll, fn) {
+			return
+		}
+		for j := len(pathS) - 2; j >= 0; j-- {
+			if !eachSibling(pathS[j+1].NextSibling, nil, poll, fn) {
+				return
+			}
+		}
+	}
+	from, until := commonRun(common, pathS, pathE, so, eo)
+	if !eachSibling(from, until, poll, fn) {
+		return
+	}
+	if len(pathE) > 0 {
+		for j := 0; j < len(pathE)-1; j++ {
+			if !eachSibling(pathE[j].FirstChild, pathE[j+1], poll, fn) {
+				return
+			}
+		}
+		if !isCharData(en) {
+			eachSibling(en.FirstChild, en.ChildAt(eo), poll, fn)
+		}
+	}
+}
+
+// commonRun returns the run [from, until) of common's children that are
+// contained in the range.
+func commonRun(common *Node, pathS, pathE []*Node, so, eo int) (from, until *Node) {
+	if len(pathS) == 0 {
+		from = common.ChildAt(so)
+	} else {
+		from = pathS[0].NextSibling
+	}
+	if len(pathE) == 0 {
+		until = common.ChildAt(eo)
+	} else {
+		until = pathE[0]
+	}
+	return from, until
 }
 
 // CloneRange implements Range.cloneRange.
@@ -351,30 +478,28 @@ func (r *Range) DeleteContents() error {
 		return sn.ReplaceData(so, eo-so, "")
 	}
 	var toRemove []*Node
-	root := r.root()
-	for x := root; x != nil; {
-		if r.contains(x) {
-			toRemove = append(toRemove, x)
-			x = x.NextSkippingChildren(root)
-			continue
-		}
-		x = x.NextInTree(root)
+	common, pathS, pathE, ok := r.sides()
+	if !ok {
+		return nil
 	}
-	var newNode *Node
-	var newOffset int
-	if sn.IsInclusiveAncestorOf(en) {
-		newNode, newOffset = sn, so
-	} else {
-		ref := sn
-		for ref.Parent != nil && !ref.Parent.IsInclusiveAncestorOf(en) {
-			ref = ref.Parent
-		}
-		newNode, newOffset = ref.Parent, ref.Index()+1
+	poll := NewPoller(sn.OwnerDocument)
+	r.eachContained(common, pathS, pathE, &poll, func(x *Node) {
+		toRemove = append(toRemove, x)
+	})
+	if poll.Stopped() {
+		return nil // interrupted before any change
+	}
+	newNode, newOffset := sn, so
+	if len(pathS) > 0 { // start node is not an inclusive ancestor of end node
+		newNode, newOffset = common, pathS[0].Index()+1
 	}
 	if isCharData(sn) {
 		sn.ReplaceData(so, sn.Length()-so, "")
 	}
 	for _, x := range toRemove {
+		if poll.Tick() {
+			return nil // interrupted: some nodes are left in place
+		}
 		x.Remove()
 	}
 	if isCharData(en) {
@@ -386,20 +511,23 @@ func (r *Range) DeleteContents() error {
 }
 
 // ExtractContents implements Range.extractContents.
-func (r *Range) ExtractContents() (*Node, error) { return r.extractOrClone(true, 0) }
+func (r *Range) ExtractContents() (*Node, error) { return r.extractOrClone(true) }
 
 // CloneContents implements Range.cloneContents.
-func (r *Range) CloneContents() (*Node, error) { return r.extractOrClone(false, 0) }
+func (r *Range) CloneContents() (*Node, error) { return r.extractOrClone(false) }
 
-const maxRangeRecursion = 4096
-
-func (r *Range) extractOrClone(extract bool, depth int) (*Node, error) {
+// extractOrClone implements "extract" and "clone the contents" of a range
+// without recursion (any tree depth) and in O(depth + range size): the
+// spec's recursion over the first and last partially contained children
+// walks down pathS and pathE (see sides). Observable mutations keep the
+// spec's order: the start side deepest level first, then the contained
+// children of the common ancestor, then the end side from the top. If the
+// document's interrupt hook fires, it stops between two node operations
+// and returns the partial fragment.
+func (r *Range) extractOrClone(extract bool) (*Node, error) {
 	doc := r.startNode.OwnerDocument
 	frag := doc.CreateDocumentFragment()
 	if r.Collapsed() {
-		return frag, nil
-	}
-	if depth > maxRangeRecursion {
 		return frag, nil
 	}
 	sn, so, en, eo := r.startNode, r.startOffset, r.endNode, r.endOffset
@@ -412,89 +540,124 @@ func (r *Range) extractOrClone(extract bool, depth int) (*Node, error) {
 		}
 		return frag, nil
 	}
-	common := sn
-	for !common.IsInclusiveAncestorOf(en) {
-		common = common.Parent
+	common, pathS, pathE, ok := r.sides()
+	if !ok {
+		return frag, nil
 	}
-	var firstPC, lastPC *Node
-	if !sn.IsInclusiveAncestorOf(en) {
-		for c := common.FirstChild; c != nil; c = c.NextSibling {
-			if r.partiallyContains(c) {
-				firstPC = c
-				break
-			}
-		}
-	}
-	if !en.IsInclusiveAncestorOf(sn) {
-		for c := common.LastChild; c != nil; c = c.PrevSibling {
-			if r.partiallyContains(c) {
-				lastPC = c
-				break
-			}
-		}
-	}
-	var contained []*Node
-	for c := common.FirstChild; c != nil; c = c.NextSibling {
-		if r.contains(c) {
-			if c.Type == DocumentTypeNode {
-				return nil, newErr("HierarchyRequestError", "range contains a doctype")
-			}
-			contained = append(contained, c)
+	from, until := commonRun(common, pathS, pathE, so, eo)
+	for c := from; c != nil && c != until; c = c.NextSibling {
+		if c.Type == DocumentTypeNode {
+			return nil, newErr("HierarchyRequestError", "range contains a doctype")
 		}
 	}
 	var newNode *Node
 	var newOffset int
 	if extract {
-		if sn.IsInclusiveAncestorOf(en) {
+		if len(pathS) == 0 { // start node is an inclusive ancestor of end node
 			newNode, newOffset = sn, so
 		} else {
-			ref := sn
-			for ref.Parent != nil && !ref.Parent.IsInclusiveAncestorOf(en) {
-				ref = ref.Parent
+			newNode, newOffset = common, pathS[0].Index()+1
+		}
+	}
+	poll := NewPoller(doc)
+	take := func(dst *Node) func(*Node) {
+		return func(c *Node) {
+			if extract {
+				dst.AppendChild(c)
+			} else {
+				dst.AppendChild(c.Clone(true))
 			}
-			newNode, newOffset = ref.Parent, ref.Index()+1
 		}
 	}
-	if firstPC != nil && isCharData(firstPC) {
-		c := sn.Clone(false)
-		c.Data = UTF16Substring(sn.Data, so, sn.Length()-so)
-		frag.AppendChild(c)
+	// Fresh clones are linked to each other directly (no observer can see
+	// them; cloneChildrenInto does the same), and each clone is filled
+	// while it is still the root of its own subtree, so that inserting into
+	// it does not walk up a deep chain of clones (the insertion steps look
+	// for the root): either would make deep ranges quadratic.
+	defer doc.bump()
+	substr := func(n *Node, from, count int) *Node {
+		c := n.Clone(false)
+		c.Data = UTF16Substring(n.Data, from, count)
 		if extract {
-			sn.ReplaceData(so, sn.Length()-so, "")
+			n.ReplaceData(from, count, "")
 		}
-	} else if firstPC != nil {
-		c := firstPC.Clone(false)
-		frag.AppendChild(c)
-		sub := &Range{doc: doc, startNode: sn, startOffset: so, endNode: firstPC, endOffset: firstPC.Length()}
-		sf, err := sub.extractOrClone(extract, depth+1)
-		if err != nil {
-			return nil, err
-		}
-		c.AppendChild(sf)
+		return c
 	}
-	for _, c := range contained {
-		if extract {
-			frag.AppendChild(c)
+	// start side, deepest level first
+	if len(pathS) > 0 {
+		last := len(pathS) - 1
+		if isCharData(pathS[0]) {
+			frag.AppendChild(substr(sn, so, sn.Length()-so))
 		} else {
-			frag.AppendChild(c.Clone(true))
+			var below *Node // the filled clone of the level below
+			for j := last; j >= 0; j-- {
+				if poll.Tick() {
+					return frag, nil
+				}
+				if j == last && isCharData(sn) {
+					continue // done by level last-1
+				}
+				dst := pathS[j].Clone(false)
+				if j == last {
+					if !eachSibling(sn.ChildAt(so), nil, &poll, take(dst)) {
+						return frag, nil
+					}
+					below = dst
+					continue
+				}
+				if j+1 == last && isCharData(sn) {
+					dst.link(substr(sn, so, sn.Length()-so), nil)
+				} else {
+					dst.link(below, nil)
+				}
+				if !eachSibling(pathS[j+1].NextSibling, nil, &poll, take(dst)) {
+					return frag, nil
+				}
+				below = dst
+			}
+			frag.link(below, nil)
 		}
 	}
-	if lastPC != nil && isCharData(lastPC) {
-		c := en.Clone(false)
-		c.Data = UTF16Substring(en.Data, 0, eo)
-		frag.AppendChild(c)
-		if extract {
-			en.ReplaceData(0, eo, "")
+	// contained children of the common ancestor (until is not contained,
+	// so moving the run does not disturb it)
+	if !eachSibling(from, until, &poll, take(frag)) {
+		return frag, nil
+	}
+	// end side, top-down; the clones are linked at the end, bottom-up
+	if len(pathE) > 0 {
+		last := len(pathE) - 1
+		if isCharData(pathE[0]) {
+			frag.AppendChild(substr(en, 0, eo))
+		} else {
+			clones := make([]*Node, 0, len(pathE))
+			for j := 0; j <= last; j++ {
+				if poll.Tick() {
+					break
+				}
+				if j == last && isCharData(en) {
+					clones[j-1].link(substr(en, 0, eo), nil)
+					break
+				}
+				dst := pathE[j].Clone(false)
+				clones = append(clones, dst)
+				var stop *Node
+				if j < last {
+					stop = pathE[j+1]
+				} else {
+					stop = en.ChildAt(eo)
+				}
+				if !eachSibling(pathE[j].FirstChild, stop, &poll, take(dst)) {
+					break
+				}
+			}
+			for k := len(clones) - 1; k > 0; k-- {
+				clones[k-1].link(clones[k], nil)
+			}
+			frag.link(clones[0], nil)
+			if poll.Stopped() {
+				return frag, nil
+			}
 		}
-	} else if lastPC != nil {
-		c := lastPC.Clone(false)
-		frag.AppendChild(c)
-		sub := &Range{doc: doc, startNode: lastPC, startOffset: 0, endNode: en, endOffset: eo}
-		sf, err := sub.extractOrClone(extract, depth+1)
-		if err != nil {
-			return nil, err
-		}
-		c.AppendChild(sf)
 	}
 	if extract {
 		r.startNode, r.startOffset = newNode, newOffset

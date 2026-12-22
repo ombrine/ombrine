@@ -216,16 +216,6 @@ func (sh *shaper) itemize(face Face) []shapeRun {
 			break
 		}
 	}
-	var last Face
-	lastColor := false
-	// segmented web font families pick a face per character by
-	// unicode-range: no shortcut keeps ASCII in the previous run's face
-	segmented := false
-	for _, f := range list {
-		if _, ok := f.(*segFace); ok {
-			segmented = true
-		}
-	}
 	for i := 0; i < len(rs); {
 		j := clusterEnd(rs, i)
 		cl := rs[i:j]
@@ -235,16 +225,11 @@ func (sh *shaper) itemize(face Face) []shapeRun {
 		if emoji {
 			f = emojiFace(list, mf, base)
 		}
-		if f == nil {
-			// ASCII (spaces, digits, punctuation) stays in the previous
-			// run's face for shaping continuity, except after emoji:
-			// color fonts carry wide spaces and emoji-style digits.
-			if last != nil && !segmented && base < 0x80 && !isASCIILetter(base) && j == i+1 && !lastColor && !isInvisible(last) {
-				if _, ok := last.GlyphIndex(base); ok {
-					f = last
-				}
-			}
-		}
+		// Otherwise the first face of the chain that covers the cluster,
+		// as in Blink (it shapes with the primary font and reshapes only
+		// the .notdef ranges with fallback fonts): a space or digit after
+		// fallback text (Hebrew in a Latin-only font) goes back to the
+		// primary font instead of staying in the fallback face.
 		blocked := false
 		if f == nil {
 			for _, lf := range list {
@@ -267,9 +252,6 @@ func (sh *shaper) itemize(face Face) []shapeRun {
 			// the web font for this text is in its font-display
 			// block period: reserve the fallback's advances, draw nothing
 			f = invisible(f)
-		}
-		if f != last {
-			last, lastColor = f, isColorFace(f)
 		}
 		sc := ot.ScriptOf(base)
 		if sc == ot.ScriptCommon || sc == ot.ScriptInherited || sc == ot.ScriptUnknown {

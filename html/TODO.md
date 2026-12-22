@@ -84,3 +84,14 @@ All of these are configurable through `ParseOptions.Limits` and
   falls inside an `href`, and the article body disappears. The engine now
   ends its chunks after a `>` (`engine/doc.go` chunkEnd). document.write
   chunks and other callers are still affected.
+
+## Request (SECURITY_STATUS top 9, from the interruptibility work)
+
+- Fragment/document parsing driven by script (innerHTML/outerHTML setters,
+  insertAdjacentHTML, DOMParser, document.write) cannot be interrupted:
+  `'<div class=a><span>x</span><b>y</b></div>'.repeat(4e5)` as innerHTML
+  takes ~4.5 s in one call, and the cost grows with the string (up to the
+  JS max string length). Please poll `dom.Document.InterruptHook` through a
+  `dom.Poller` (dom/interrupt.go) every N tokens/nodes in the tree builder
+  and stop early (the partially built fragment is still a valid tree; the
+  webapi binding then terminates the script).

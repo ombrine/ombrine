@@ -66,6 +66,8 @@ type Window struct {
 	sabCtor js.Value // the hidden SharedArrayBuffer constructor (isolation.go)
 	helpers *js.Object
 
+	hostPoll hostPollState // interrupt polling inside host work (hostinterrupt.go)
+
 	listeners dom.ListenerList
 	handlers  map[string]*handlerSlot
 
@@ -170,6 +172,7 @@ func NewWindow(h Host, opts Options) *Window {
 	if w.doc != nil {
 		w.doc.Window = w
 		w.attachDocument(w.doc)
+		w.setInterruptHook(w.doc)
 		prev := w.doc.OnSelectionChange
 		w.doc.OnSelectionChange = func() {
 			if prev != nil {

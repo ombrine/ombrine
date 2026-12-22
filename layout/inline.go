@@ -44,6 +44,7 @@ type inlineItem struct {
 	shaped     bool
 	lang       string // content language (inherited lang attribute)
 	symbol     markerSym
+	slice      sliceHint // sliceGlyphs scan position (inline_line.go)
 }
 
 type ifcData struct {
@@ -59,7 +60,7 @@ type ifcData struct {
 	// firstDerive maps styles to their ::first-line derived styles while
 	// the first line is laid out with them (nil otherwise)
 	firstDerive func(*css.ComputedStyle) *css.ComputedStyle
-	rtl     bool
+	rtl         bool
 }
 
 // ---------------------------------------------------------------------------
@@ -77,6 +78,7 @@ func (l *lctx) collectInline(root *Box) *ifcData {
 	var walk func(p *Box, decos []decoration, lang string, depth int)
 	walk = func(p *Box, decos []decoration, lang string, depth int) {
 		for _, c := range p.Kids {
+			l.t.tick()
 			c.ifcRoot = root
 			switch {
 			case c.kind == kindText:
@@ -152,7 +154,7 @@ func (l *lctx) collectInline(root *Box) *ifcData {
 	if root.Style.LineBreak == css.LineBreakStrict {
 		opts.Strict = true
 	}
-	d.breaks = text.LineBreaks(d.para, opts)
+	d.breaks = l.t.lineBreaksLong(d.para, opts)
 	if !opts.Anywhere && opts.WordBreak != text.WordBreakBreakAll {
 		d.breaks = tailorBreaks(d.para, d.breaks)
 	}
@@ -369,6 +371,7 @@ func (l *lctx) shapeItems(d *ifcData) {
 	para := d.para
 	changed := false
 	for i := 0; i < len(items); {
+		l.t.tick()
 		it := &items[i]
 		if it.kind != itText || it.shaped {
 			i++
@@ -416,8 +419,8 @@ func (l *lctx) shapeItems(d *ifcData) {
 		if post {
 			shapeSrc += zwj
 		}
-		glyphs := shapeWith(it.font, shapeSrc, opts, caps)
 		rtl := it.level%2 == 1
+		glyphs := l.shapeLong(it.font, shapeSrc, opts, caps, rtl)
 		if rtl {
 			// RTL shaping mirrors brackets and returns visual order; keep
 			// logical order here (lines reverse RTL runs when emitted)
@@ -983,9 +986,7 @@ func (l *lctx) layoutInlineContent(root *Box, f *bfc, bx, by, cbH float64) float
 			end := firstLineEnd(lb.lines[0], d)
 			shrunk := false
 			for iter := 0; iter < 8 && end > 0; iter++ {
-				if len(f.floats) > nfl {
-					f.floats = f.floats[:nfl]
-				}
+				f.truncate(nfl)
 				d.items = d.withFirstLine(end, derive, addDecos)
 				lb = l.runLines(root, f, bx, by, cbH, derive(root.Style))
 				if len(lb.lines) == 0 {
@@ -1006,9 +1007,7 @@ func (l *lctx) layoutInlineContent(root *Box, f *bfc, bx, by, cbH float64) float
 				}
 				// unstyled text joined a line that only fits the styled
 				// text: end the first line at end
-				if len(f.floats) > nfl {
-					f.floats = f.floats[:nfl]
-				}
+				f.truncate(nfl)
 				lb = l.runLinesBreakAt(root, f, bx, by, cbH, end, derive(root.Style))
 				break
 			}
@@ -1253,6 +1252,7 @@ func (lb *lineBreaker) run() {
 				forced = true
 				break
 			}
+			lb.l.t.tick()
 			np, mand := d.nextBreak(off)
 			segParts, ni, noff, segW, segTrail, segContent, segFloats := lb.segment(i, off, np)
 			if len(segParts) == 0 && ni == i && noff == off {
@@ -1496,20 +1496,44 @@ func (lb *lineBreaker) emergencyCut(ps []part, avail float64) *cutResult {
 			continue
 		}
 		s := lb.d.para[p.from:p.to]
-		gb := text.GraphemeBoundaries(s)
+		// Segment only as much of the word as the line can need: the
+		// boundaries of a prefix are those of the word, except the
+		// prefix's end. Segmenting the whole rest of a megabyte word for
+		// every line was quadratic.
 		best := -1
-		for _, g := range gb {
-			if g == 0 || g < len(s) && it.insideCluster(p.from+g-it.start, lb.d.para[it.start:it.end]) {
-				continue
+		for win := 512; ; win *= 4 {
+			sub, full := s, true
+			if win < len(s) {
+				k := win
+				for k < len(s) && !utf8.RuneStart(s[k]) {
+					k++
+				}
+				sub, full = s[:k], k >= len(s)
 			}
-			if w+it.textWidth(p.from, p.from+g) <= avail+eps || best < 0 && len(out) == 0 {
-				best = g
-				if w+it.textWidth(p.from, p.from+g) > avail+eps {
+			best = -1
+			decided := false
+			for _, g := range text.GraphemeBoundaries(sub) {
+				if !full && g >= len(sub) {
 					break
 				}
-				continue
+				if g == 0 || g < len(s) && it.insideCluster(p.from+g-it.start, lb.d.para[it.start:it.end]) {
+					continue
+				}
+				if w+it.textWidth(p.from, p.from+g) <= avail+eps || best < 0 && len(out) == 0 {
+					best = g
+					if w+it.textWidth(p.from, p.from+g) > avail+eps {
+						decided = true
+						break
+					}
+					continue
+				}
+				decided = true
+				break
 			}
-			break
+			if decided || full {
+				break
+			}
+			lb.l.t.tick()
 		}
 		if best < 0 {
 			if len(out) == 0 {

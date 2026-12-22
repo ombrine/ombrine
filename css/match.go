@@ -17,8 +17,14 @@ type MatchContext struct {
 	// the shadow tree through it.
 	ScopeHost Element
 
+	// Interrupt, if set, is polled every few thousand matching steps; once
+	// it reports true every match in progress fails fast (the caller is
+	// abandoning the work: the script that asked for it was interrupted).
+	Interrupt func() bool
+
 	hasAnchor Element
 	steps     int
+	stopped   bool // Interrupt reported true
 	scopeRoot Element // @scope root for the rule being matched
 	nthCache  map[nthKey]int
 }
@@ -32,6 +38,21 @@ type nthKey struct {
 // maxMatchSteps bounds the work for a single top-level match (pathological
 // :has / nth-of selectors on large trees).
 const maxMatchSteps = 4 << 20
+
+// step counts one matching step, polling Interrupt every 4096 steps. After
+// an interrupt the step budget stays exhausted.
+func (ctx *MatchContext) step() {
+	ctx.steps++
+	if ctx.steps&0xfff == 0 && ctx.Interrupt != nil && !ctx.stopped && ctx.Interrupt() {
+		ctx.stopped = true
+	}
+	if ctx.stopped {
+		ctx.steps = maxMatchSteps + 1
+	}
+}
+
+// Interrupted reports whether Interrupt stopped matching with this context.
+func (ctx *MatchContext) Interrupted() bool { return ctx != nil && ctx.stopped }
 
 func isNilElement(e Element) bool {
 	if e == nil {
@@ -119,7 +140,7 @@ const (
 // matchComplex implements right-to-left matching with the failure-status
 // pruning used by Servo/WebKit to avoid exponential backtracking.
 func matchComplex(s *Selector, idx int, e Element, ctx *MatchContext) matchResult {
-	ctx.steps++
+	ctx.step()
 	if ctx.steps > maxMatchSteps {
 		return mrNotMatchedGlobally
 	}
@@ -383,7 +404,7 @@ func nthIndexUncached(e Element, last, ofType bool, of SelectorList, ctx *MatchC
 		step = nextOf
 	}
 	for x := step(e); x != nil; x = step(x) {
-		ctx.steps++
+		ctx.step()
 		if ctx.steps > maxMatchSteps {
 			break
 		}
@@ -647,7 +668,7 @@ func onlySiblingCombs(s *Selector) bool {
 
 // hasSearch tests e and (if deep) its descendants as the subject.
 func hasSearch(s *Selector, e Element, ctx *MatchContext, deep bool) bool {
-	ctx.steps++
+	ctx.step()
 	if ctx.steps > maxMatchSteps {
 		return false
 	}

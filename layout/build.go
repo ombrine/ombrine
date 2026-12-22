@@ -239,6 +239,7 @@ func (bd *builder) addChildren(b *Box, n *dom.Node) {
 
 // addNode adds the box(es) for DOM node c to b.
 func (bd *builder) addNode(b *Box, c *dom.Node) {
+	bd.t.tick()
 	switch c.Type {
 	case dom.TextNode, dom.CDATASectionNode:
 		if c.Data == "" {

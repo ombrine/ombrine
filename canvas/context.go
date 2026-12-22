@@ -173,7 +173,22 @@ type Context2D struct {
 	elemFont   fontSpec
 	tainted    bool
 	faceCache  map[faceKey]text.Face
+	intr       func() bool // SetInterrupt
 }
+
+// SetInterrupt installs a hook that long operations poll (rasterizing,
+// compositing, shadows, filters, image drawing and readback): when it
+// reports true the operation is abandoned, leaving a possibly partially
+// painted bitmap but a consistent state. Bindings pass the document's
+// interrupt poll so that Stop, the script time limit and closing the page
+// take effect inside one huge drawing call. nil removes it.
+func (c *Context2D) SetInterrupt(f func() bool) {
+	c.intr = f
+	c.gc.SetInterrupt(f)
+}
+
+// interrupted polls the interrupt hook now.
+func (c *Context2D) interrupted() bool { return c.gc.Interrupted() }
 
 var (
 	defaultFontsOnce sync.Once
@@ -223,6 +238,7 @@ func (c *Context2D) Resize(w, h int) {
 		c.img = image.NewRGBA(image.Rect(0, 0, bw, bh))
 	}
 	c.gc = gfx.NewCanvas(c.img)
+	c.gc.SetInterrupt(c.intr)
 	c.resetState()
 }
 
@@ -230,6 +246,7 @@ func (c *Context2D) Resize(w, h int) {
 func (c *Context2D) Reset() {
 	clear(c.img.Pix)
 	c.gc = gfx.NewCanvas(c.img)
+	c.gc.SetInterrupt(c.intr)
 	c.resetState()
 }
 

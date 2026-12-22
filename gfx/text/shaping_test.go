@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func requireFamily(t testing.TB, db *FontDB, fam string) Face {
@@ -123,6 +124,33 @@ func TestShapeEmojiAfterIndic(t *testing.T) {
 	}
 	if tested == 0 {
 		t.Skip("no Indic-capable font installed")
+	}
+}
+
+// TestShapeSpaceAfterFallback: as in Blink, every cluster takes the first
+// face of the chain that covers it, so spaces and digits after fallback
+// text (Hebrew in a Latin-only font) use the primary font again.
+func TestShapeSpaceAfterFallback(t *testing.T) {
+	db := NewFontDB()
+	mono := requireFamily(t, db, "DejaVu Sans Mono")
+	s := "אבג 12 דה, ab"
+	gs := Shape(mono, 20, s, ShapeOptions{})
+	heb := 0
+	for _, g := range gs {
+		r, _ := utf8.DecodeRuneInString(s[g.Cluster:])
+		isHeb := r >= 0x590 && r <= 0x5FF
+		primary := baseFace(g.Face).Family() == "DejaVu Sans Mono"
+		if isHeb {
+			heb++
+			if primary {
+				t.Skip("DejaVu Sans Mono covers Hebrew here")
+			}
+		} else if !primary {
+			t.Errorf("%q at %d shaped with %s, want the primary DejaVu Sans Mono", r, g.Cluster, baseFace(g.Face).Family())
+		}
+	}
+	if heb == 0 {
+		t.Fatalf("no Hebrew glyphs in %+v", gs)
 	}
 }
 

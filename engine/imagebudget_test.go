@@ -203,7 +203,11 @@ func TestImageBudgetEvictsAndRedecodes(t *testing.T) {
 	})
 	check("tiled")
 
-	// canvas drawImage of a discarded image decodes it on demand
+	// canvas drawImage of a discarded image decodes it on demand (two
+	// paint passes at the same place: only the images around i8 are
+	// pinned, which leaves room in the budget)
+	tp.pixel(0, 0)
+	tp.pixel(0, 0)
 	tp.do(func(d *Doc) {
 		var id string
 		for i := range budgetColors {
@@ -297,7 +301,7 @@ func TestImageBudgetWorkingSetTooLarge(t *testing.T) {
 func TestImageBudgetPerImageCap(t *testing.T) {
 	setBudget(t, &maxImageDecodedBytes, 1<<20)
 	files := map[string][]byte{
-		"/i/anim.gif": animatedGIF(t, 200, 200, 10), // 160 kB/frame, 1.76 MB in all
+		"/i/anim.gif":  animatedGIF(t, 200, 200, 10), // 160 kB/frame, 1.76 MB in all
 		"/i/small.gif": animatedGIF(t, 50, 50, 3),
 		"/i/big.png":   solidPNG(t, 600, 600, budgetColors[0]), // 1.44 MB
 	}

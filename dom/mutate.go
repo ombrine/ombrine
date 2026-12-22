@@ -1,5 +1,7 @@
 package dom
 
+import "strings"
+
 // This file implements the DOM Standard tree mutation algorithms.
 
 func isParentType(n *Node) bool {
@@ -600,7 +602,11 @@ func (n *Node) Normalize() {
 		}
 		return true
 	})
+	poll := NewPoller(doc)
 	for _, node := range texts {
+		if poll.Tick() {
+			return // interrupted: every merge so far is complete
+		}
 		if node.Parent == nil && node != n {
 			// already merged into a previous node and removed
 			continue
@@ -610,10 +616,12 @@ func (n *Node) Normalize() {
 			node.remove(false)
 			continue
 		}
-		data := ""
+		// (a strings.Builder: += was quadratic for many adjacent nodes)
+		var sb strings.Builder
 		for c := node.NextSibling; c != nil && c.Type == TextNode; c = c.NextSibling {
-			data += c.Data
+			sb.WriteString(c.Data)
 		}
+		data := sb.String()
 		if data == "" {
 			// may still have empty contiguous text nodes to remove
 			if node.NextSibling == nil || node.NextSibling.Type != TextNode {
@@ -742,7 +750,11 @@ func cloneShadowInto(src, dst *Node, doc *Document) {
 func cloneChildrenInto(src, dstRoot *Node, doc *Document) {
 	x := src.FirstChild
 	dst := dstRoot
+	poll := NewPoller(src.OwnerDocument)
 	for x != nil {
+		if poll.Tick() {
+			break // interrupted: the clone so far is a well-formed partial tree
+		}
 		c := cloneSingle(x, doc)
 		if x.TemplateContent != nil && c.TemplateContent != nil {
 			cloneChildrenInto(x.TemplateContent, c.TemplateContent, c.TemplateContent.OwnerDocument)

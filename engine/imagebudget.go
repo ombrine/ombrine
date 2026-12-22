@@ -235,7 +235,7 @@ func (ds *docState) decodeBudgeted(resp *netload.Response) decoded {
 	}
 	w, h, size, ok := rasterSize(b)
 	if !ok {
-		return decoded{}
+		return ds.decodeUnsized(b)
 	}
 	maxImg := maxImageDecodedBytes.Load()
 	if size > maxImg {
@@ -264,10 +264,15 @@ func (ds *docState) decodeBudgeted(resp *netload.Response) decoded {
 			ds.releaseImageBytes(px*4 + size)
 		}
 	}
-	if !ds.reserveImageBytes(size) {
+	// the decoder's working memory (its own bitmap before conversion to
+	// RGBA, scanline buffers) is charged while it runs, so concurrent
+	// decodes stay within the budget too; an image that does not fit is
+	// decoded when it is painted, one at a time on the event loop
+	if !ds.reserveImageBytes(2 * size) {
 		return decoded{ok: true, deferred: true, w: w, h: h, full: size, enc: b}
 	}
 	m := decodeRaster(b)
+	ds.releaseImageBytes(size)
 	if m == nil {
 		ds.releaseImageBytes(size)
 		return decoded{}
@@ -282,6 +287,23 @@ func (ds *docState) decodeBudgeted(resp *netload.Response) decoded {
 			ds.releaseImageBytes(size - got)
 		}
 		size = got
+	}
+	return decoded{img: m, rgba: m, ok: true, cost: size, full: size, enc: b}
+}
+
+// decodeUnsized decodes a still image whose header gives no size (the
+// codec limits bound the bitmap), then charges it.
+func (ds *docState) decodeUnsized(b []byte) decoded {
+	m := decodeRaster(b)
+	if m == nil {
+		return decoded{}
+	}
+	size := int64(len(m.Pix))
+	if size > maxImageDecodedBytes.Load() {
+		return decoded{}
+	}
+	if !ds.reserveImageBytes(size) {
+		return decoded{ok: true, deferred: true, w: m.Rect.Dx(), h: m.Rect.Dy(), full: size, enc: b}
 	}
 	return decoded{img: m, rgba: m, ok: true, cost: size, full: size, enc: b}
 }
@@ -341,8 +363,9 @@ func (ds *docState) evictImage(e *imgEntry) {
 }
 
 // redecode decodes a discarded bitmap again, making room in the page's
-// budget if needed. It reports whether e now holds its pixels.
-func (ds *docState) redecode(e *imgEntry) bool {
+// budget if needed. It reports whether e now holds its pixels. precise
+// (only outside painting) invalidates just the tiles of e's boxes.
+func (ds *docState) redecode(e *imgEntry, precise bool) bool {
 	if e.rgba == nil || !e.evicted {
 		return e.rgba != nil
 	}
@@ -368,16 +391,16 @@ func (ds *docState) redecode(e *imgEntry) bool {
 	ds.mem.evicted--
 	ds.p.mem.evicted--
 	e.lastUse = ds.p.mem.tick
-	ds.imageRedecoded(e)
+	ds.imageRedecoded(e, precise)
 	return true
 }
 
 // imageRedecoded makes cached paint (tile bands) showing e's placeholder
 // stale.
-func (ds *docState) imageRedecoded(e *imgEntry) {
+func (ds *docState) imageRedecoded(e *imgEntry, precise bool) {
 	p := ds.p
 	p.dirty = true
-	if ds != p.cur || e.bgUse || ds.tree == nil {
+	if !precise || ds != p.cur || e.bgUse || ds.tree == nil {
 		// may run while a band is painted: mark every band, never reset
 		p.tiles.invalidate(geom.Rect{Min: geom.Pt(-1e9, -1e9), Max: geom.Pt(1e9, 1e9)})
 		return
@@ -475,7 +498,7 @@ func (ds *docState) prepareImages(region geom.Rect) {
 		}
 	}
 	for _, e := range want {
-		ds.redecode(e)
+		ds.redecode(e, true)
 	}
 }
 
@@ -492,7 +515,7 @@ func (ds *docState) useImage(e *imgEntry) bool {
 	}
 	e.lastUse = ds.p.mem.tick
 	if e.evicted {
-		return ds.redecode(e)
+		return ds.redecode(e, false)
 	}
 	return true
 }
