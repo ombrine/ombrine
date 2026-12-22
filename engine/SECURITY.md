@@ -574,3 +574,33 @@ controls and bidi formatting characters (`\xNN`, `\u{NNNN}`) and replaces
 invalid UTF-8. It is applied to console output written to stderr (ui,
 cmd/browser, engine `Verbose`) and to text-mode and `-dump-dom` output
 when stdout is a terminal.
+
+## Decoded image and web font budgets (SECURITY_STATUS.md top 6)
+
+`engine/imagebudget.go`; tests `engine/imagebudget_test.go`.
+
+- Every decoded image byte is charged to the document's account before
+  allocation: a still image is sized from its header and reserves twice
+  its size more while decoding (decoder working memory); animations are
+  charged for all frames. Accounts roll up into a per-page budget (all
+  documents and frames of a tab: 512 MiB on 64-bit, 128 MiB on 32-bit) and
+  a process-wide one (2 GiB, 384 MiB on 32-bit). A destroyed document
+  returns its charges, also for decodes that finish later.
+- Hard per-image cap: 256 MiB including all animation frames (the codecs
+  already cap a still image at 24 MP); an animation over budget falls
+  back to its first frame.
+- An image that does not fit keeps its encoded bytes and a transparent
+  placeholder of its size (no relayout). Before painting, discarded images
+  in the painted region plus half a viewport are re-decoded, discarding the
+  least recently painted bitmaps first; images painted in the last two
+  passes are pinned, and images beyond the budget stay blank (no thrash).
+  CSS and SVG images re-decode at paint time; canvas `drawImage` and
+  `createImageBitmap` re-decode on demand and keep their own reference.
+- Web fonts: 128 MiB per page and 512 MiB per process, counted after
+  WOFF/WOFF2 decompression, besides the 64 MiB per-document cap (fetched
+  fonts and `new FontFace(data)`).
+
+Not counted: parsed SVG image documents, SMIL canvas rasters, canvas
+patterns and ImageBitmaps that hold discarded bitmaps, glyph caches and
+parsed font tables. A WOFF2 file is decompressed (at most 64 MiB) before
+the budget check (gfx/text request in engine/TODO.md).

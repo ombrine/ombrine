@@ -252,6 +252,7 @@ func (t *Tree) BandHashesFor(bandHeight float64, bands []int) []uint64 {
 		return nil
 	}
 	var ih hasher
+	clipMemo := map[*clipNode]clipBound{}
 	// effect stack: hash of the open groups
 	stack := []uint64{0}
 	items := t.dl.items[:k]
@@ -278,6 +279,15 @@ func (t *Tree) BandHashesFor(bandHeight float64, bands []int) []uint64 {
 			m := inkMargin(it) + BandMargin
 			r = geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)}
 			d := it.sp.worldMatrix(gen).TransformRect(r)
+			if cb, ok := clipDocBounds(it.clip, gen, clipMemo); ok && finiteRect(d) {
+				// an item clipped out of a band paints nothing there (a
+				// running animation in a hidden carousel slide must not
+				// invalidate the bands its unclipped box spans)
+				if !rectsIntersect(d, cb) {
+					continue
+				}
+				d = d.Intersect(cb)
+			}
 			if finiteRect(d) {
 				lo = max(lo, int(math.Max(math.Floor(d.Min.Y/bandHeight), -1<<40)))
 				hi = min(hi, int(math.Min(math.Floor(d.Max.Y/bandHeight), 1<<40)))
@@ -316,6 +326,53 @@ func (t *Tree) BandHashesFor(bandHeight float64, bands []int) []uint64 {
 		out[i] = hs[i].Sum64()
 	}
 	return out
+}
+
+type clipBound struct {
+	r  geom.Rect
+	ok bool
+}
+
+// clipDocBounds returns a document rectangle containing everything clip
+// chain c lets through, grown by a pixel (ok is false when there is no
+// usable bound: no clip, a very deep chain, non-finite geometry).
+func clipDocBounds(c *clipNode, gen int, memo map[*clipNode]clipBound) (geom.Rect, bool) {
+	if c == nil {
+		return geom.Rect{}, false
+	}
+	if b, ok := memo[c]; ok {
+		return b.r, b.ok
+	}
+	// collect the nodes up to the first memoized ancestor
+	var chain []*clipNode
+	var acc clipBound
+	for x := c; x != nil; x = x.parent {
+		if b, ok := memo[x]; ok {
+			acc = b
+			break
+		}
+		chain = append(chain, x)
+		if len(chain) > 256 {
+			memo[c] = clipBound{}
+			return geom.Rect{}, false
+		}
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		x := chain[i]
+		r := x.sp.worldMatrix(gen).TransformRect(x.rect)
+		if finiteRect(r) {
+			r = geom.Rect{Min: geom.Pt(r.Min.X-1, r.Min.Y-1), Max: geom.Pt(r.Max.X+1, r.Max.Y+1)}
+			if acc.ok {
+				r = r.Intersect(acc.r)
+				if r.Empty() {
+					r = geom.Rect{Min: r.Min, Max: r.Min}
+				}
+			}
+			acc = clipBound{r: r, ok: true}
+		}
+		memo[x] = acc
+	}
+	return acc.r, acc.ok
 }
 
 // VolatileRects returns the document rectangles of scrolling-layer items

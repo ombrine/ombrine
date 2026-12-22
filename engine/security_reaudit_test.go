@@ -2028,7 +2028,12 @@ Promise.all(all).then(function(){ console.log('RE_DETAIL_DONE') });
 	if len(s.seen("B", "GET", "/partner")) == 0 {
 		t.Fatalf("probe inconclusive")
 	}
+	// Blank out the servers' host:port so a random port that happens to
+	// contain "418" or "404" is not mistaken for leaked response detail.
+	hosts := strings.NewReplacer(strings.TrimPrefix(strings.TrimPrefix(s.B.URL, "https://"), "http://"), "{B}",
+		strings.TrimPrefix(strings.TrimPrefix(s.A.URL, "https://"), "http://"), "{A}")
 	for _, l := range tp.logs.get("log RE_DETAIL:") {
+		l = hosts.Replace(l)
 		for _, bad := range []string{"re-detail-partner", "re-detail-path", "RE_DETAIL_TOKEN", "RE_DETAIL_BODY", "418", "teapot", "x-re-detail-type", "404", "Not Found"} {
 			if strings.Contains(l, bad) {
 				if len(l) > 400 {

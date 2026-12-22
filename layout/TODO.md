@@ -111,6 +111,29 @@
 - All lengths are clamped to ±1e7 px and NaN/Inf become 0. Layout and Paint
   recover from internal panics and record them in `Tree.err` (checked by
   the tests).
+- Interruptible layout (SECURITY_STATUS top 9, interrupt.go): `Layout`
+  polls `dom.Document.InterruptHook` every 1024 steps (boxes built, laid
+  out or put in the display list, inline items collected/shaped, line
+  segments, 32 KiB shaping pieces, 64 KiB line-breaking pieces). When it
+  fires, layout unwinds and `Layout` returns nil, so the engine keeps its
+  previous tree and lays out again next time (no engine change was
+  needed: `layoutTree` already ignores a nil tree and keeps `treeVer`).
+  The tree stops polling once `Layout` returns. foreignObject layouts do
+  not poll (they are cached). Remaining non-polled single steps on a
+  20 MB paragraph: whitespace processing, break tailoring, bidi and
+  cluster passes (each ~0.1–0.2 s at that size), and HTML parsing.
+- Painting (`Tree.Paint`) does not poll: it only runs from engine frames,
+  never inside a binding. A forced relayout is a full layout (no
+  incremental layout), so a script that changes one element and reads
+  offsetHeight in a loop pays ~0.3 s per read on a 50k-element page; each
+  read is interruptible.
+- Quadratic paths fixed for the interrupt probes: `sliceGlyphs` rescanned
+  an item's glyphs from the start for every line (100k words: minutes →
+  0.5 s); `emergencyCut` grapheme-segmented the whole rest of a long word
+  per line (30k letters: ~30 s → 0.6 s); float placement scanned all
+  floats per query (pruned list, 100k floats 22 s → ~4 s, 40k: 0.9 s).
+  Deep `<table><tr><td>` nesting (parser-capped at 512) is still ~5–10 s,
+  spent in css descendant matching of deep ancestors (css/style owners).
 
 ## Cross-package needs
 

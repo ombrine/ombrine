@@ -813,6 +813,8 @@ func (c *Canvas) DrawImageFilter(src image.Image, srcRect, dstRect geom.Rect, f 
 	}
 
 	// Downscale with mipmaps when shrinking by more than 2x.
+	sr0 := sr
+	windowed := false
 	if f != FilterNearest {
 		scale := math.Sqrt(math.Abs(full.Det()))
 		if scale < 0.5 && scale > 0 {
@@ -823,12 +825,35 @@ func (c *Canvas) DrawImageFilter(src image.Image, srcRect, dstRect geom.Rect, f 
 				level++
 			}
 			if level > 0 {
-				small, k := downsample(img, sr, level, c.shouldStop)
+				win, logical, ok := c.mipWindow(full, sr, level)
+				if ok && win.Empty() {
+					return // nothing visible
+				}
+				region := sr
+				if ok {
+					region = win
+				}
+				small, k := downsample(img, region, level, c.shouldStop)
+				if ok && (k.X != 1<<level || k.Y != 1<<level) && !c.stopping {
+					// cannot happen (mipWindow checks the sizes)
+					ok, region = false, sr
+					small, k = downsample(img, sr, level, c.shouldStop)
+				}
 				if c.stopping {
 					return
 				}
 				img = small
 				sr = small.Rect
+				if ok {
+					// small is the window of the reduced image at
+					// region: place it there, sample with the whole
+					// reduced image's geometry (identical pixels)
+					b := 1 << level
+					small.Rect = small.Rect.Add(image.Pt((region.Min.X-sr0.Min.X)/b, (region.Min.Y-sr0.Min.Y)/b))
+					k.Min = sr0.Min
+					sr = logical
+					windowed = true
+				}
 				// adjust mapping: small pixel (u,v) ↔ original (sr.Min + u*k)
 				kx := float64(k.X)
 				ky := float64(k.Y)
@@ -839,7 +864,7 @@ func (c *Canvas) DrawImageFilter(src image.Image, srcRect, dstRect geom.Rect, f 
 			}
 		}
 	}
-	pat := &Pattern{Image: img, Repeat: NoRepeat, Transform: toUser, Filter: f, Rect: sr, clampEdges: true}
+	pat := &Pattern{Image: img, Repeat: NoRepeat, Transform: toUser, Filter: f, Rect: sr, clampEdges: true, windowed: windowed}
 	// The destination quad, clipped to the part of srcRect inside the image.
 	vis := geom.Rect{Min: geom.Point{X: math.Max(srcRect.Min.X, float64(ib.Min.X)), Y: math.Max(srcRect.Min.Y, float64(ib.Min.Y))},
 		Max: geom.Point{X: math.Min(srcRect.Max.X, float64(ib.Max.X)), Y: math.Min(srcRect.Max.Y, float64(ib.Max.Y))}}
@@ -851,6 +876,62 @@ func (c *Canvas) DrawImageFilter(src image.Image, srcRect, dstRect geom.Rect, f 
 	c.FillRect(ur, pat)
 }
 
+// mipWindow returns the part of sr (aligned to 2^level blocks) that must
+// be reduced to draw the visible part of an image mapped to the device by
+// full, with a margin of 4 reduced pixels (bilinear and bicubic taps, and
+// the last row/column a cut changes), and the bounds of the whole reduced
+// image. ok is false when the whole of sr is needed or windowing does not
+// apply; an empty window with ok means nothing is visible.
+func (c *Canvas) mipWindow(full geom.Matrix, sr image.Rectangle, level int) (win, logical image.Rectangle, ok bool) {
+	if !mipWindowing || c.st.shadow.active() || c.st.op.Unbounded() {
+		return
+	}
+	// reduced sizes of the whole of sr; windowing needs both axes reduced
+	// by 2^level
+	w, h := sr.Dx(), sr.Dy()
+	for l := 0; l < level; l++ {
+		if w < 2 || h < 2 {
+			return
+		}
+		w, h = (w+1)/2, (h+1)/2
+	}
+	inv, invOK := full.Invert()
+	cb := c.clipBox()
+	if !invOK || cb.Empty() {
+		return
+	}
+	q := inv.TransformRect(geom.Rect{Min: geom.Pt(float64(cb.Min.X), float64(cb.Min.Y)), Max: geom.Pt(float64(cb.Max.X), float64(cb.Max.Y))})
+	if !finitePt(q.Min) || !finitePt(q.Max) {
+		return
+	}
+	b := 1 << level
+	m := float64(4 * b)
+	clampX := func(v float64) int { return int(math.Max(float64(sr.Min.X), math.Min(float64(sr.Max.X), v))) }
+	clampY := func(v float64) int { return int(math.Max(float64(sr.Min.Y), math.Min(float64(sr.Max.Y), v))) }
+	x0, x1 := clampX(math.Floor(q.Min.X-m)), clampX(math.Ceil(q.Max.X+m))
+	y0, y1 := clampY(math.Floor(q.Min.Y-m)), clampY(math.Ceil(q.Max.Y+m))
+	// align to the block grid of sr (the far side may end at sr's edge)
+	x0 = sr.Min.X + (x0-sr.Min.X)/b*b
+	y0 = sr.Min.Y + (y0-sr.Min.Y)/b*b
+	x1 = min(sr.Max.X, sr.Min.X+(x1-sr.Min.X+b-1)/b*b)
+	y1 = min(sr.Max.Y, sr.Min.Y+(y1-sr.Min.Y+b-1)/b*b)
+	win = image.Rect(x0, y0, x1, y1)
+	if win.Empty() {
+		return image.Rectangle{}, image.Rectangle{}, true
+	}
+	// a window narrower than the margins could stop reducing early
+	if (win.Dx() < 8*b && win.Dx() != sr.Dx()) || (win.Dy() < 8*b && win.Dy() != sr.Dy()) {
+		return
+	}
+	if int64(win.Dx())*int64(win.Dy())*4 > int64(sr.Dx())*int64(sr.Dy())*3 {
+		return // most of the image is needed anyway
+	}
+	return win, image.Rect(0, 0, w, h), true
+}
+
+// mipWindowing enables mipWindow (tests compare with it off).
+var mipWindowing = true
+
 // mipInfo describes how a downsampled image maps to the original.
 type mipInfo struct {
 	X, Y int         // scale factors
@@ -858,21 +939,18 @@ type mipInfo struct {
 }
 
 // downsample box-filters sr of img by 2^level (per axis, limited so the
-// result is at least 1 pixel).
+// result is at least 1 pixel): each level averages 2×2 blocks (rounding
+// to nearest; odd edges repeat their last row/column, 1-pixel axes are
+// not reduced).
 // stop (nil: never) is polled with the work done; when it reports true the
 // result is incomplete and must not be used.
 func downsample(img *image.RGBA, sr image.Rectangle, level int, stop func(int) bool) (*image.RGBA, mipInfo) {
-	cur := image.NewRGBA(image.Rect(0, 0, sr.Dx(), sr.Dy()))
-	for y := 0; y < sr.Dy(); y++ {
-		if stop != nil && stop(sr.Dx()) {
-			return cur, mipInfo{X: 1, Y: 1, Min: sr.Min}
-		}
-		so := img.PixOffset(sr.Min.X, sr.Min.Y+y)
-		copy(cur.Pix[y*cur.Stride:], img.Pix[so:so+4*sr.Dx()])
-	}
+	// level 0 is read in place
+	pix, stride := img.Pix[img.PixOffset(sr.Min.X, sr.Min.Y):], img.Stride
+	w, h := sr.Dx(), sr.Dy()
+	var cur *image.RGBA
 	kx, ky := 1, 1
 	for l := 0; l < level; l++ {
-		w, h := cur.Rect.Dx(), cur.Rect.Dy()
 		nw, nh := (w+1)/2, (h+1)/2
 		fx, fy := 2, 2
 		if w == 1 {
@@ -887,38 +965,52 @@ func downsample(img *image.RGBA, sr image.Rectangle, level int, stop func(int) b
 		nxt := image.NewRGBA(image.Rect(0, 0, nw, nh))
 		for y := 0; y < nh; y++ {
 			if stop != nil && stop(nw*fx*fy) {
-				return cur, mipInfo{X: kx, Y: ky, Min: sr.Min}
+				return nxt, mipInfo{X: kx, Y: ky, Min: sr.Min}
+			}
+			r0 := pix[y*fy*stride:]
+			r1 := r0
+			if fy == 2 && 2*y+1 < h {
+				r1 = pix[(2*y+1)*stride:]
+			}
+			out := nxt.Pix[y*nxt.Stride : y*nxt.Stride+4*nw]
+			if fx == 1 {
+				// one column: average the two rows
+				for k := 0; k < 4; k++ {
+					out[k] = uint8((uint32(r0[k]) + uint32(r1[k]) + 1) >> 1)
+				}
+				continue
 			}
 			for x := 0; x < nw; x++ {
-				var acc [4]uint32
-				cnt := uint32(0)
-				for j := 0; j < fy; j++ {
-					yy := y*fy + j
-					if yy >= h {
-						yy = h - 1
-					}
-					for i := 0; i < fx; i++ {
-						xx := x*fx + i
-						if xx >= w {
-							xx = w - 1
-						}
-						o := yy*cur.Stride + 4*xx
-						acc[0] += uint32(cur.Pix[o])
-						acc[1] += uint32(cur.Pix[o+1])
-						acc[2] += uint32(cur.Pix[o+2])
-						acc[3] += uint32(cur.Pix[o+3])
-						cnt++
-					}
+				o0, o1 := 8*x, 8*x+4
+				if 2*x+1 >= w {
+					o1 = o0
 				}
-				o := y*nxt.Stride + 4*x
-				for k := 0; k < 4; k++ {
-					nxt.Pix[o+k] = uint8((acc[k] + cnt/2) / cnt)
+				a, b := r0[o0:o0+4:o0+4], r0[o1:o1+4:o1+4]
+				if fy == 1 {
+					out[4*x] = uint8((uint32(a[0]) + uint32(b[0]) + 1) >> 1)
+					out[4*x+1] = uint8((uint32(a[1]) + uint32(b[1]) + 1) >> 1)
+					out[4*x+2] = uint8((uint32(a[2]) + uint32(b[2]) + 1) >> 1)
+					out[4*x+3] = uint8((uint32(a[3]) + uint32(b[3]) + 1) >> 1)
+					continue
 				}
+				c, d := r1[o0:o0+4:o0+4], r1[o1:o1+4:o1+4]
+				out[4*x] = uint8((uint32(a[0]) + uint32(b[0]) + uint32(c[0]) + uint32(d[0]) + 2) >> 2)
+				out[4*x+1] = uint8((uint32(a[1]) + uint32(b[1]) + uint32(c[1]) + uint32(d[1]) + 2) >> 2)
+				out[4*x+2] = uint8((uint32(a[2]) + uint32(b[2]) + uint32(c[2]) + uint32(d[2]) + 2) >> 2)
+				out[4*x+3] = uint8((uint32(a[3]) + uint32(b[3]) + uint32(c[3]) + uint32(d[3]) + 2) >> 2)
 			}
 		}
 		cur = nxt
+		pix, stride, w, h = nxt.Pix, nxt.Stride, nw, nh
 		kx *= fx
 		ky *= fy
+	}
+	if cur == nil {
+		// nothing to reduce: a copy of sr
+		cur = image.NewRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			copy(cur.Pix[y*cur.Stride:], pix[y*stride:y*stride+4*w])
+		}
 	}
 	return cur, mipInfo{X: kx, Y: ky, Min: sr.Min}
 }

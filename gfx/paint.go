@@ -180,6 +180,10 @@ type Pattern struct {
 	// clampEdges samples edge pixels outside the image (used by DrawImage,
 	// where geometry provides the edges).
 	clampEdges bool
+	// windowed: Image holds only part of Rect (a window of a mipmap level
+	// around the visible area, DrawImage). Sampling uses Rect's geometry;
+	// texels outside Image clamp to it (never sampled for visible pixels).
+	windowed bool
 }
 
 // NewPattern creates a pattern (canvas createPattern).
@@ -544,6 +548,7 @@ type patternShader struct {
 	repeatY        bool
 	filter         Filter
 	clamp          bool
+	windowed       bool    // img covers only part of the sampling rect (Pattern.windowed)
 	scaleX, scaleY float64 // device→image scale (for bicubic/nearest choice)
 }
 
@@ -553,7 +558,9 @@ func (p *Pattern) shader(ctm geom.Matrix) shader {
 	}
 	img := ToRGBA(p.Image)
 	r := img.Bounds()
-	if !p.Rect.Empty() {
+	if p.windowed {
+		r = p.Rect
+	} else if !p.Rect.Empty() {
 		// Rect is in the original image's coordinates; ToRGBA keeps bounds.
 		r = p.Rect.Intersect(r)
 	}
@@ -568,7 +575,7 @@ func (p *Pattern) shader(ctm geom.Matrix) shader {
 		img: img, rx0: r.Min.X, ry0: r.Min.Y, w: r.Dx(), h: r.Dy(), inv: inv,
 		repeatX: p.Repeat == Repeat || p.Repeat == RepeatX,
 		repeatY: p.Repeat == Repeat || p.Repeat == RepeatY,
-		filter:  p.Filter, clamp: p.clampEdges,
+		filter:  p.Filter, clamp: p.clampEdges, windowed: p.windowed,
 	}
 }
 
@@ -604,6 +611,11 @@ func (s *patternShader) texel(ix, iy int) (uint32, uint32, uint32, uint32) {
 		} else {
 			iy = s.h - 1
 		}
+	}
+	if s.windowed {
+		ir := s.img.Rect
+		ix = min(max(ix+s.rx0, ir.Min.X), ir.Max.X-1) - s.rx0
+		iy = min(max(iy+s.ry0, ir.Min.Y), ir.Max.Y-1) - s.ry0
 	}
 	o := (iy+s.ry0-s.img.Rect.Min.Y)*s.img.Stride + (ix+s.rx0-s.img.Rect.Min.X)*4
 	px := s.img.Pix[o : o+4 : o+4]

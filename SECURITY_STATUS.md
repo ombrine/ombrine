@@ -6,9 +6,9 @@ strict checklist. Review date 2026-12-22, revision HEAD d3b1672 plus the
 working tree at that time. Line numbers are approximate because the tree is
 moving, so function names are given where possible.
 
-Status counts: **ok 37, partial 30, gap 3, n/a-by-design 10** (counted
-from the table on 2026-12-22 after the top 2/5/10-webapi fixes and the
-other fixes of that day; at review ok 27, partial 29, gap 14).
+Status counts: **ok 39, partial 28, gap 3, n/a-by-design 10** (counted
+from the table on 2026-12-22 after the top 2/3/4/5/6/8/9/10-webapi fixes and
+the other fixes of that day; at review ok 27, partial 29, gap 14).
 
 ## 1. Summary
 
@@ -29,8 +29,9 @@ The real weaknesses are elsewhere:
 2. **Availability.** This is one process with no OS sandbox. Script
    network traffic, buffered bodies, sockets and timer passes are now
    bounded per page (top 2, 5 fixed), but there is no browser-wide
-   ceiling and decoded images have no budget. Native host calls cannot be
-   interrupted.
+   ceiling and decoded images have no budget. Native host calls (style,
+   layout, dom, canvas) are interruptible since top 9 was fixed; HTML
+   parsing for innerHTML is not yet.
 3. **Response-type checks.** Missing MIME/nosniff checks, and no CSP or SRI.
 4. **Browser-UI identity.** The address bar can be spoofed, and fullscreen
    has no indicator.
@@ -169,7 +170,8 @@ The real weaknesses are elsewhere:
    timers.go the test's first task waits >10 s), `TestWebGoroutineLeakAfterClose`
    (timers, fetches, XHRs, WebSockets and a worker: no goroutine left
    after Close); `webapi/netbudget_test.go` `TestTimerStormBoundedPasses`.
-   Residual: a single long native call (top 9) still delays Stop/Close.
+   Residual: a single long native call delayed Stop/Close until top 9 was
+   fixed; script-driven HTML parsing still can.
    Original finding: **A runaway `setInterval` wedges the event loop, and Stop and Close do
    not help.** CONFIRMED (g4 probe; code at webapi/timers.go:123).
    - `RunDueTimers` re-arms a repeating timer at `when += interval` against
@@ -257,8 +259,50 @@ The real weaknesses are elsewhere:
    - Fix: show an indicator on entry; consume per-document activation;
      refuse re-entry for a short time after the user exits.
    - Owner: ui, engine.
-9. **Some native host work ignores the script time limit.** CONFIRMED
-   (g3, g5 probes).
+9. **FIXED (2026-12-22).** Status: long native work started by a host
+   call is cooperatively interruptible, and the superlinear paths found by
+   probes are linear. `dom.Document.InterruptHook` (dom/interrupt.go) is
+   polled through `dom.Poller` by style resolution and css matching
+   (`MatchContext.Interrupt`, `Engine.Interrupt`), layout
+   (layout/interrupt.go: box building, block/inline/flex/grid/table
+   layout, display list; an interrupted `Layout` returns nil so nothing
+   half-built is cached), dom tree algorithms (deep clone, querySelector
+   walks, normalize, Range) and canvas/gfx (`Canvas.SetInterrupt`:
+   flattening, stroking, rasterization, compositing, shadows, filters
+   between primitives, get/putImageData). webapi sets the hook
+   (webapi/hostinterrupt.go): inside a binding or exotic hook it asks the
+   runtime, at most once per ms, whether Stop, the time limit, close or
+   the memory limit fired, and the binding then returns the uncatchable
+   termination instead of the partial result. Algorithmic fixes:
+   incremental ancestor bloom filters and O(1) tree-scope lookups down a
+   chain (getComputedStyle at 20k depth 12 s → 0.3 s, 200k depth 2.6 s);
+   Range toString/clone/extract/delete in O(depth + size) without
+   recursion (deep clone/extract over 60 s → 0.17 s; toString/clone of
+   300k children over 120 s → 0.08 s / 0.4 s; differential test against
+   the old algorithm incl. mutation records); normalize with a builder
+   (300k text nodes 25 s → 0.15 s); layout line breaking/shaping in
+   pieces, glyph slicing and long-word cutting made linear, float lists
+   pruned (400k-word paragraph over 180 s → 5 s, 100k floats 22 s →
+   4.4 s). Interrupt latency measured end to end on pc20 (interrupt 300 ms
+   into the call): style/css 1–45 ms, querySelectorAll with `:has` /
+   nth-of 1–27 ms (was over 120 s uninterrupted), Range 0 ms, canvas fill
+   / clip / Path2D 80–100 ms, stroke / dash / isPointIn* /
+   get/putImageData 0–8 ms (were 1–71 s), forced layout mostly 1–7 ms.
+   Evidence: `webapi/hostinterrupt_test.go` (`TestHostCallsFast`,
+   `TestHostCallsInterruptible`: stop within 300 ms of `Interrupt`),
+   `dom/interrupt_test.go`, `canvas/interrupt_test.go`,
+   `layout/interrupt_test.go`; oracle unchanged (581 cases, 0 fail).
+   Residual: HTML/XML parsing for innerHTML, DOMParser and
+   document.write does not poll (about 4.5 s for a 1.6M-node string;
+   requested in html/TODO.md); one gfx/filter blur primitive (up to
+   ~0.5 s) and single linear passes over a 1M-point path (tens of ms) do
+   not poll; a 20 MB paragraph without break opportunities has ~1 s
+   steps; painting from engine frames does not poll; building a deep
+   tree one node per call is still quadratic overall (each call is linear:
+   `IsConnected` walks to the root). Polling uses a no-op `rt.Call` until
+   js offers an accessor (js/TODO.md).
+   Original finding: **Some native host work ignores the script time
+   limit.** CONFIRMED (g3, g5 probes).
    - `getComputedStyle` costs O(depth²–³): 22–36 s for one call at 20k–51k
      depth, spent in `css.(*Engine).ancestorFilter` and `parentOf`→`Root`.
    - `Range.cloneContents` took 16 s with 9.5 GB of churn, and filling a
@@ -386,7 +430,7 @@ Status values: ok, partial, gap, n/a (= n/a-by-design).
 | STATE-06 | partial | Frozen UA string. HSTS and the global caches can act as supercookies; no bounce-tracking defence. | |
 | EXEC-01 | ok | Receivers are checked by Go type assertion. A Proxy or forged prototype throws "Illegal invocation" (probe). | webapi/binding.go `HostAs` |
 | EXEC-02 | ok | 27 reentrancy probes (valueOf detaching or resizing buffers, resizing a canvas, removing nodes, custom-element reactions) stayed consistent. Host panics are recovered. | webapi/binding.go:~94 |
-| EXEC-03 | partial | VM bounds are good: call depth, 1 GiB per runtime, 4 GiB process ceiling, regex budget, time limit. Native host calls ignore the time limit (top 9). Go-side network buffers have their own per-page budget, not the JS heap limit (top 2 fixed; external-memory charge requested in js/TODO.md). | js/memacct.go |
+| EXEC-03 | partial | VM bounds are good: call depth, 1 GiB per runtime, 4 GiB process ceiling, regex budget, time limit. Native style, layout, dom and canvas work polls the interrupt state (top 9 fixed); HTML parsing for innerHTML does not yet. Go-side network buffers have their own per-page budget, not the JS heap limit (top 2 fixed; external-memory charge requested in js/TODO.md). | js/memacct.go |
 | EXEC-04 | n/a | No bytecode, code cache or snapshot. | |
 | PARSE-01 | ok | Limits in the HTML parser and XML entity budget (no external entities); CSS var() token budget. calc, :is, @media nesting, var() billion-laughs and `<use>` fan-out probed bounded. | html/parser.go, xml/parser.go, css/cascade.go |
 | PARSE-02 | ok | Iterative serializer escapes `<` and `>` in attributes; 14 mXSS round-trip vectors behave as in Chrome. | html/serialize.go |
@@ -407,9 +451,9 @@ Status values: ok, partial, gap, n/a (= n/a-by-design).
 | PRIV-02 | ok | No listening sockets or debug/automation endpoints in production code. | |
 | PRIV-03 | ok | No production test bypasses; `AllowMixedContent` is unused; environment variables are display/debug/proxy only. A pasted `javascript:` URL runs (Chrome strips it). | |
 | PRIV-04 | ok | No service or shared workers and no prerendering. | |
-| RES-01 | partial | Many per-resource caps exist: engine fetch queue, timers, console, frames, workers, JS heap, and a per-page budget for script network traffic, buffered bytes and sockets (top 2 fixed). No aggregate budget for decoded images or DOM (top 6), no browser-wide network ceiling, no global localStorage quota. | engine/fetch.go, webapi/netbudget.go, profile/storage.go |
-| RES-02 | partial | Limits are declared per resource; nothing is accounted per page or browser-wide outside JS. | |
-| RES-03 | partial | Timer passes are bounded and `Interrupt` ends them (top 5 fixed: Stop and Close within 100 ms during a timer storm, `TestTimerStormStopClose`). Native style, range and canvas work cannot be stopped (top 9). Pure JS loops are fine: 30 s limit plus Stop. | engine/hang.go, webapi/timers.go |
+| RES-01 | partial | Many per-resource caps exist: engine fetch queue, timers, console, frames, workers, JS heap, and a per-page budget for script network traffic, buffered bytes and sockets (top 2 fixed). Decoded images and web fonts have per-page and process-wide budgets (top 6 fixed). No aggregate DOM budget, no browser-wide network ceiling, no global localStorage quota. | engine/fetch.go, webapi/netbudget.go, profile/storage.go |
+| RES-02 | partial | Limits are declared per resource; script network traffic, decoded images and web fonts are accounted per page and browser-wide, the DOM is not. | engine/imagebudget.go |
+| RES-03 | ok | Timer passes are bounded and `Interrupt` ends them (top 5 fixed: Stop and Close within 100 ms during a timer storm, `TestTimerStormStopClose`). Native style, css matching, layout, dom tree and canvas work stops within ~100 ms of Stop, the time limit or close (top 9 fixed, `webapi/hostinterrupt_test.go`). Pure JS loops are fine: 30 s limit plus Stop. Residual: script-driven HTML parsing (innerHTML of a huge string, seconds) does not poll yet. | engine/hang.go, webapi/timers.go, webapi/hostinterrupt.go |
 | RES-04 | partial | `safely()` recovers per task but reuses possibly half-mutated state. webapi fetch/XHR/beacon/FontFace and WebSocket goroutines now recover (netbudget.go `runTicket`, network_ws.go); the dynamic-script fallback goroutine does not. Console output is escaped for terminals (`TerminalSafe`), not redacted. | engine/page.go `safely` |
 | OPS-01 | partial | Go 1.27.5; x/net 0.65 (public suffix list), x/image 0.49, x/text 0.45, purego 0.11.3. Curated HSTS preload list; OS roots. No advisory tracking. | go.mod, netload/hsts_preload.txt |
 | OPS-02 | n/a | No CI, release pipeline or update signing yet. | |
