@@ -23,13 +23,19 @@ func (ds *docState) updateAnimations() bool {
 	if ds.anim == nil {
 		tl := anim.New()
 		tl.OnEvent = ds.queueAnimationEvent
+		tl.SetResolver(ds.res)
 		ds.anim = tl
 		ds.res.Override = tl.Apply
+		// styles computed before the hook existed never reached the
+		// timeline: recompute them (and relayout) once
+		ds.res.InvalidateStyles()
+		ds.resGen++
 	}
 	if !ds.anim.Update(ds.doc, ds.res, time.Since(ds.start)) {
 		return false
 	}
-	ds.res.InvalidateStyles()
+	// only the animated elements (and their descendants) are restyled
+	ds.res.InvalidateElements(ds.anim.Dirty())
 	ds.resGen++ // forces relayout and a full repaint
 	return true
 }

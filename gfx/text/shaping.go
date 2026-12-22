@@ -173,6 +173,9 @@ func sameFace(a, b Face) bool {
 	if a == b {
 		return true
 	}
+	if isInvisible(a) != isInvisible(b) {
+		return false
+	}
 	if baseFace(a) != baseFace(b) {
 		return false
 	}
@@ -215,30 +218,42 @@ func (sh *shaper) itemize(face Face) []shapeRun {
 	}
 	var last Face
 	lastColor := false
+	// segmented web font families pick a face per character by
+	// unicode-range: no shortcut keeps ASCII in the previous run's face
+	segmented := false
+	for _, f := range list {
+		if _, ok := f.(*segFace); ok {
+			segmented = true
+		}
+	}
 	for i := 0; i < len(rs); {
 		j := clusterEnd(rs, i)
 		cl := rs[i:j]
 		base := cl[0]
 		var f Face
-		if emojiPresentation(cl) {
+		emoji := emojiPresentation(cl)
+		if emoji {
 			f = emojiFace(list, mf, base)
 		}
 		if f == nil {
 			// ASCII (spaces, digits, punctuation) stays in the previous
 			// run's face for shaping continuity, except after emoji:
 			// color fonts carry wide spaces and emoji-style digits.
-			if last != nil && base < 0x80 && j == i+1 && !lastColor {
+			if last != nil && !segmented && base < 0x80 && !isASCIILetter(base) && j == i+1 && !lastColor && !isInvisible(last) {
 				if _, ok := last.GlyphIndex(base); ok {
 					f = last
 				}
 			}
 		}
+		blocked := false
 		if f == nil {
 			for _, lf := range list {
-				if faceCovers(lf, cl) {
-					f = lf
+				rf, b := coverFace(lf, cl)
+				if rf != nil {
+					f = rf
 					break
 				}
+				blocked = blocked || b
 			}
 		}
 		if f == nil {
@@ -248,12 +263,23 @@ func (sh *shaper) itemize(face Face) []shapeRun {
 				f = face
 			}
 		}
+		if blocked {
+			// the web font for this text is in its font-display
+			// block period: reserve the fallback's advances, draw nothing
+			f = invisible(f)
+		}
 		if f != last {
 			last, lastColor = f, isColorFace(f)
 		}
 		sc := ot.ScriptOf(base)
 		if sc == ot.ScriptCommon || sc == ot.ScriptInherited || sc == ot.ScriptUnknown {
 			sc = curScript
+			if emoji || isColorFace(f) {
+				// emoji clusters never take the script of the text
+				// before them: an Indic shaper would break ZWJ
+				// sequences and regional-indicator flags apart
+				sc = ot.ScriptCommon
+			}
 		} else {
 			curScript = sc
 		}
@@ -272,6 +298,8 @@ func (sh *shaper) itemize(face Face) []shapeRun {
 	}
 	return runs
 }
+
+func isASCIILetter(r rune) bool { return r|0x20 >= 'a' && r|0x20 <= 'z' }
 
 // emojiFace returns a color font covering base: a listed color face, else
 // the database's emoji family.
@@ -316,6 +344,9 @@ func (sh *shaper) shapeRun(out Glyphs, r shapeRun, size float64, s string, opts 
 		face = Instance(face, withOpsz(face, opts.Variations, size))
 	}
 	sf, ok := baseFace(face).(*sfntFace)
+	if ok && sf.adj != nil {
+		size *= sf.adj.size // @font-face size-adjust
+	}
 	if !ok {
 		// non-OpenType face: per-character shaping of the substring
 		a := sh.offs[r.start]
@@ -339,7 +370,12 @@ func (sh *shaper) shapeRun(out Glyphs, r shapeRun, size float64, s string, opts 
 		upem = 1000
 	}
 	ff := &otFuncs{f: sf, upem: upem, cm: sf.otState().cmap}
-	sf.otFont().Shape(ff, buf, ot.Params{Script: r.script, Language: opts.Language, RTL: opts.RTL, Features: sh.feats})
+	feats := sh.feats
+	if sf.adj != nil && len(sf.adj.feats) > 0 {
+		// @font-face font-feature-settings come before the properties'
+		feats = append(append(make([]ot.FeatureSetting, 0, len(sf.adj.feats)+len(feats)), sf.adj.feats...), feats...)
+	}
+	sf.otFont().Shape(ff, buf, ot.Params{Script: r.script, Language: opts.Language, RTL: opts.RTL, Features: feats})
 	scale := size / upem
 	start := len(out)
 	for i, gi := range buf.Info {

@@ -1,0 +1,12 @@
+{
+  "title": "Dedicated worker: global scope shape, messages in order, name, location, terminate",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.globals"},
+    {"js": "R.data"},
+    {"js": "R.echo"},
+    {"js": "R.term"},
+    {"js": "R.ctor"}
+  ]
+}

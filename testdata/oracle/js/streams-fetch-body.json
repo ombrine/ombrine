@@ -1,0 +1,55 @@
+{
+  "title": "Fetch body streams: Response/Request.body, bodyUsed, locked bodies, stream bodies, clone, Blob.stream",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.basics"
+    },
+    {
+      "js": "R.readBody"
+    },
+    {
+      "js": "R.lockedBody"
+    },
+    {
+      "js": "R.usedBody"
+    },
+    {
+      "js": "R.disturbed"
+    },
+    {
+      "js": "R.streamBody"
+    },
+    {
+      "js": "R.streamBodyJson"
+    },
+    {
+      "js": "R.badChunks"
+    },
+    {
+      "js": "R.lockedInit"
+    },
+    {
+      "js": "R.clone"
+    },
+    {
+      "js": "R.cloneStream"
+    },
+    {
+      "js": "R.byob"
+    },
+    {
+      "js": "R.blobStream"
+    },
+    {
+      "js": "R.request"
+    },
+    {
+      "js": "R.requestFromUsed"
+    },
+    {
+      "js": "R.formData"
+    }
+  ]
+}

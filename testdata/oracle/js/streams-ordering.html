@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Streams: microtask order of reads, pulls, writes, transforms and async iteration</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};</script>
+</head>
+<body>
+<script>
+// T(log, n): log "t1".."tn" on n successive microtask ticks
+function T(log, n){var i=1;function f(){log.push("t"+i);if(++i<=n)Promise.resolve().then(f)}Promise.resolve().then(f)}
+function idle(){return new Promise(function(r){setTimeout(r,0)})}
+var S={};
+S.readVsPromise=async function(){var L=[],c;var rs=new ReadableStream({start:function(x){c=x}});var r=rs.getReader();
+  r.read().then(function(v){L.push("read1:"+v.value)});T(L,4);c.enqueue("a");r.read().then(function(v){L.push("read2:"+v.value)});c.enqueue("b");
+  r.read().then(function(v){L.push("read3:"+v.done)});c.close();await idle();return L};
+S.queuedRead=async function(){var L=[];var rs=new ReadableStream({start:function(c){c.enqueue("x");c.close()}});var r=rs.getReader();
+  T(L,4);r.read().then(function(v){L.push("read:"+v.value)});r.read().then(function(v){L.push("done:"+v.done)});r.closed.then(function(){L.push("closed")});await idle();return L};
+S.pullTiming=async function(){var L=[],n=0;var rs=new ReadableStream({start:function(){L.push("start")},pull:function(c){L.push("pull"+n);c.enqueue(n++)}},{highWaterMark:2});
+  T(L,5);await idle();L.push("|");var r=rs.getReader();r.read().then(function(v){L.push("read:"+v.value)});T(L,4);await idle();return L};
+S.asyncPull=async function(){var L=[];var rs=new ReadableStream({pull:function(c){L.push("pull");return new Promise(function(res){setTimeout(function(){c.enqueue(1);L.push("enq");res()},0)})}},{highWaterMark:0});
+  var r=rs.getReader();r.read().then(function(v){L.push("read:"+v.value)});T(L,3);await idle();await idle();return L};
+S.writable=async function(){var L=[];var ws=new WritableStream({start:function(){L.push("start")},write:function(ch){L.push("write:"+ch)},close:function(){L.push("close")}},{highWaterMark:1});
+  var w=ws.getWriter();L.push("ds:"+w.desiredSize);w.ready.then(function(){L.push("ready")});w.write("a").then(function(){L.push("w-a")});L.push("ds:"+w.desiredSize);
+  w.write("b").then(function(){L.push("w-b")});w.close().then(function(){L.push("closed-p")});w.closed.then(function(){L.push("closed")});T(L,8);await idle();return L};
+S.writableAsync=async function(){var L=[];var res=[];var ws=new WritableStream({write:function(ch){L.push("write:"+ch);return new Promise(function(r){res.push(r)})}},{highWaterMark:2});
+  var w=ws.getWriter();await idle();w.write(1);w.write(2);w.write(3);L.push("ds:"+w.desiredSize);var rdy=w.ready;rdy.then(function(){L.push("ready")});
+  res.shift()();T(L,4);await idle();L.push("ds:"+w.desiredSize);res.shift()();T(L,3);await idle();L.push("ds:"+w.desiredSize+",same:"+(rdy===w.ready));return L};
+S.transform=async function(){var L=[];var ts=new TransformStream({transform:function(ch,c){L.push("tf:"+ch);c.enqueue(ch+ch)},flush:function(){L.push("flush")}});
+  var w=ts.writable.getWriter(),r=ts.readable.getReader();w.write("a").then(function(){L.push("w-a")});w.write("b").then(function(){L.push("w-b")});w.close().then(function(){L.push("w-close")});
+  r.read().then(function(v){L.push("r:"+v.value)});r.read().then(function(v){L.push("r:"+v.value)});r.read().then(function(v){L.push("r-done:"+v.done)});T(L,10);await idle();return L};
+S.tee=async function(){var L=[],c;var rs=new ReadableStream({start:function(x){c=x},pull:function(){L.push("pull")}});var b=rs.tee(),r1=b[0].getReader(),r2=b[1].getReader();
+  await idle();L.push("|");r1.read().then(function(v){L.push("r1:"+v.value)});T(L,6);c.enqueue("x");await idle();L.push("|");r2.read().then(function(v){L.push("r2:"+v.value)});T(L,3);await idle();
+  c.close();r1.read().then(function(v){L.push("r1:"+v.done)});r2.read().then(function(v){L.push("r2:"+v.done)});T(L,3);await idle();return L};
+S.teeCancel=async function(){var L=[];var rs=new ReadableStream({cancel:function(r){L.push("cancel:"+JSON.stringify(r))}});var b=rs.tee();
+  b[0].cancel("a").then(function(){L.push("c1")});T(L,2);await idle();b[1].cancel("b").then(function(){L.push("c2")});T(L,4);await idle();return L};
+S.pipe=async function(){var L=[];var rs=new ReadableStream({start:function(c){c.enqueue(1);c.enqueue(2);c.close()}});
+  var ws=new WritableStream({write:function(ch){L.push("write:"+ch)},close:function(){L.push("close")}});rs.pipeTo(ws).then(function(){L.push("piped")});T(L,14);await idle();return L};
+S.pipeError=async function(){var L=[],c;var rs=new ReadableStream({start:function(x){c=x},cancel:function(r){L.push("cancel:"+r)}});
+  var ws=new WritableStream({write:function(ch){L.push("write:"+ch);if(ch===2)throw "werr"},abort:function(r){L.push("abort:"+r)}});
+  rs.pipeTo(ws).then(function(){L.push("ok")},function(e){L.push("rej:"+e)});c.enqueue(1);await idle();c.enqueue(2);T(L,8);await idle();return L};
+S.pipeAbort=async function(){var L=[];var ac=new AbortController();var rs=new ReadableStream({cancel:function(r){L.push("cancel:"+r.name)}});
+  var ws=new WritableStream({abort:function(r){L.push("abort:"+r.name)}});rs.pipeTo(ws,{signal:ac.signal}).catch(function(e){L.push("rej:"+e.name)});await idle();ac.abort();T(L,6);await idle();return L};
+S.asyncIter=async function(){var L=[];var rs=new ReadableStream({start:function(c){c.enqueue(1);c.enqueue(2);c.close()}});var it=rs.values();
+  it.next().then(function(v){L.push("n:"+v.value)});it.next().then(function(v){L.push("n:"+v.value)});it.next().then(function(v){L.push("n-done:"+v.done)});it.return("x").then(function(v){L.push("ret:"+v.value+v.done)});T(L,8);await idle();return L};
+S.byob=async function(){var L=[],c;var rs=new ReadableStream({type:"bytes",start:function(x){c=x},pull:function(x){L.push("pull:"+(x.byobRequest?x.byobRequest.view.length:"none"))}});
+  var r=rs.getReader({mode:"byob"});await idle();r.read(new Uint8Array(4)).then(function(v){L.push("r:"+Array.from(v.value).join(""))});T(L,3);await idle();L.push("|");
+  c.byobRequest.view[0]=7;c.byobRequest.respond(1);T(L,3);await idle();L.push("|");r.read(new Uint8Array(2)).then(function(v){L.push("r:"+Array.from(v.value).join(""))});c.enqueue(new Uint8Array([1,2,3]));T(L,3);await idle();
+  r.read(new Uint8Array(4)).then(function(v){L.push("r:"+Array.from(v.value).join("")+":"+v.done)});c.close();T(L,3);await idle();return L};
+(async function(){for(var k in S){try{R[k]=await S[k]()}catch(e){R[k]="threw:"+e}}window.done=true})();
+</script>
+</body></html>

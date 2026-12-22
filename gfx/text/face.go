@@ -11,12 +11,9 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"golang.org/x/image/font"
-	"golang.org/x/image/font/sfnt"
-	"golang.org/x/image/math/fixed"
-
 	"browser/gfx"
 	"browser/gfx/text/ot"
+	"browser/gfx/text/sfnt"
 	"browser/internal/geom"
 )
 
@@ -88,8 +85,9 @@ type SyntheticFace interface {
 
 var faceIDs atomic.Uint64
 
-// sfntFace implements Face over golang.org/x/image/font/sfnt. Every sfnt
-// call is guarded by recover because fonts are untrusted input.
+// sfntFace implements Face over browser/gfx/text/sfnt, our hardened font
+// parser. sfnt never panics on malformed fonts; the recover guards around
+// its calls are defense in depth.
 type sfntFace struct {
 	f       *sfnt.Font
 	id      uint64
@@ -99,7 +97,7 @@ type sfntFace struct {
 	stretch int
 	metrics Metrics
 	upem    float64
-	ppem    fixed.Int26_6
+	ppem    float64    // quantization grid of metrics and outlines (1/ppem em), see quantize
 	cover   runeRanges // optional explicit coverage restriction (unicode-range)
 
 	bufPool sync.Pool
@@ -111,6 +109,10 @@ type sfntFace struct {
 	kerns    map[uint32]float64
 
 	ligs ligatureTable // GSUB standard ligatures (read-only after load)
+
+	// adj holds @font-face size-adjust, metric overrides and feature/
+	// variation descriptors (webfont.go); nil for other faces
+	adj *faceAdjust
 
 	// data is the whole font file (shared, read-only) and index the face
 	// index inside a collection; used to read extra tables (layout,
@@ -159,11 +161,25 @@ func (f *sfntFace) rawTable(tag string, max int) []byte {
 	return f.data[t.off : t.off+t.length : t.off+t.length]
 }
 
-// emPPEM is the pixels-per-em at which outlines and metrics are loaded
-// from sfnt (then divided back to em units). It is small enough that
-// sfnt's int32 fixed-point products cannot overflow for any int16
-// coordinate, and fine enough (1/32768 em) for exact outlines.
+// emPPEM*64 is the grid (1/32768 em) to which font-unit metrics and
+// outline coordinates are rounded when converted to em units. It is the
+// 26.6 fixed point at 512 ppem that the previous x/image-based loader
+// produced, kept so text renders bit-identically.
 const emPPEM = 512
+
+// quantize converts font units to em units on the 1/ppem grid, rounding
+// half away from zero exactly like the former integer conversion
+// (x*ppem ± upem/2) / upem.
+func (f *sfntFace) quantize(units float64) float64 {
+	v := units * f.ppem
+	h := math.Floor(f.upem / 2)
+	if v >= 0 {
+		v = math.Trunc((v + h) / f.upem)
+	} else {
+		v = math.Trunc((v - h) / f.upem)
+	}
+	return v / f.ppem
+}
 
 const (
 	maxRuneCache = 1 << 14
@@ -177,7 +193,7 @@ func (f *sfntFace) buf() *sfnt.Buffer {
 	if b, ok := f.bufPool.Get().(*sfnt.Buffer); ok {
 		return b
 	}
-	return &sfnt.Buffer{}
+	return new(sfnt.Buffer)
 }
 
 // newSFNTFace parses font data (TTF/OTF, or collection index idx).
@@ -190,21 +206,12 @@ func newSFNTFace(data []byte, idx int, meta *fontMeta) (face *sfntFace, err erro
 			face, err = nil, fmt.Errorf("text: font parser panic: %v", r)
 		}
 	}()
-	var f *sfnt.Font
-	if len(data) >= 4 && string(data[:4]) == "ttcf" {
-		c, err := sfnt.ParseCollection(data)
-		if err != nil {
-			return nil, err
-		}
-		f, err = c.Font(idx)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		f, err = sfnt.Parse(data)
-		if err != nil {
-			return nil, err
-		}
+	if !sfnt.IsCollection(data) {
+		idx = 0
+	}
+	f, err := sfnt.ParseIndex(data, idx)
+	if err != nil {
+		return nil, err
 	}
 	if meta == nil {
 		d, err := openDir(bytes.NewReader(data), int64(len(data)), idx)
@@ -223,7 +230,7 @@ func newSFNTFace(data []byte, idx int, meta *fontMeta) (face *sfntFace, err erro
 	}
 	fc := &sfntFace{
 		f: f, id: faceIDs.Add(1), family: meta.Family, weight: meta.Weight, stretch: widthClassToPercent(meta.Width),
-		upem: upem, ppem: fixed.I(emPPEM),
+		upem: upem, ppem: emPPEM * 64,
 		runeMap: map[rune]int32{}, advances: map[GlyphID]float64{}, paths: map[GlyphID]*gfx.Path{}, kerns: map[uint32]float64{},
 	}
 	if meta.Italic {
@@ -261,17 +268,11 @@ func widthClassToPercent(w int) int {
 
 func (f *sfntFace) computeMetrics(meta *fontMeta) Metrics {
 	m := Metrics{UnitsPerEm: int(f.upem)}
-	b := f.buf()
-	defer f.bufPool.Put(b)
-	fm, err := safeMetrics(f.f, b, f.ppem)
-	em := float64(f.ppem)
-	if err == nil {
-		m.Ascent = float64(fm.Ascent) / em
-		m.Descent = float64(fm.Descent) / em
-		m.LineGap = float64(fm.Height-fm.Ascent-fm.Descent) / em
-		m.XHeight = float64(fm.XHeight) / em
-		m.CapHeight = float64(fm.CapHeight) / em
-	}
+	hh := f.f.HHea()
+	asc, desc := float64(hh.Ascender), float64(hh.Descender)
+	m.Ascent = f.quantize(asc)
+	m.Descent = -f.quantize(desc)
+	m.LineGap = f.quantize(asc-desc+float64(hh.LineGap)) - m.Ascent - m.Descent
 	if meta.HasOS2 && meta.UseTypo && meta.TypoAscender > 0 {
 		m.Ascent = float64(meta.TypoAscender) / f.upem
 		m.Descent = math.Abs(float64(meta.TypoDesc)) / f.upem
@@ -300,7 +301,7 @@ func (f *sfntFace) computeMetrics(meta *fontMeta) Metrics {
 	}
 	m.UnderlinePosition = 0.1
 	m.UnderlineThickness = 0.05
-	if pt := safePost(f.f); pt != nil {
+	if pt := f.f.Post(); pt != nil {
 		if pt.UnderlineThickness > 0 {
 			m.UnderlineThickness = float64(pt.UnderlineThickness) / f.upem
 			m.UnderlinePosition = -float64(pt.UnderlinePosition)/f.upem + m.UnderlineThickness/2
@@ -314,24 +315,6 @@ func (f *sfntFace) computeMetrics(meta *fontMeta) Metrics {
 		m.StrikeoutPosition = -float64(meta.StrikePos)/f.upem + m.StrikeoutThickness/2
 	}
 	return m
-}
-
-func safeMetrics(f *sfnt.Font, b *sfnt.Buffer, ppem fixed.Int26_6) (m font.Metrics, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = errBadFont
-		}
-	}()
-	return f.Metrics(b, ppem, font.HintingNone)
-}
-
-func safePost(f *sfnt.Font) (p *sfnt.PostTable) {
-	defer func() {
-		if r := recover(); r != nil {
-			p = nil
-		}
-	}()
-	return f.PostTable()
 }
 
 func (f *sfntFace) Metrics() Metrics { return f.metrics }
@@ -358,10 +341,7 @@ func (f *sfntFace) GlyphIndex(r rune) (g GlyphID, ok bool) {
 	idx := int32(-1)
 	func() {
 		defer func() { recover() }()
-		b := f.buf()
-		defer f.bufPool.Put(b)
-		gi, err := f.f.GlyphIndex(b, r)
-		if err == nil && gi != 0 {
+		if gi := f.f.GlyphIndex(r); gi != 0 {
 			idx = int32(gi)
 		}
 	}()
@@ -393,11 +373,8 @@ func (f *sfntFace) Advance(g GlyphID) float64 {
 			adv = a
 			return
 		}
-		b := f.buf()
-		defer f.bufPool.Put(b)
-		a, err := f.f.GlyphAdvance(b, sfnt.GlyphIndex(g), f.ppem, font.HintingNone)
-		if err == nil {
-			adv = float64(a) / float64(f.ppem)
+		if a, _, ok := f.f.HMetric(sfnt.GlyphID(g)); ok {
+			adv = f.quantize(float64(a))
 		}
 	}()
 	if !finite(adv) || adv < -10 || adv > 10 {
@@ -424,12 +401,7 @@ func (f *sfntFace) Kern(a, b GlyphID) float64 {
 	k := 0.0
 	func() {
 		defer func() { recover() }()
-		buf := f.buf()
-		defer f.bufPool.Put(buf)
-		kv, err := f.f.Kern(buf, sfnt.GlyphIndex(a), sfnt.GlyphIndex(b), f.ppem, font.HintingNone)
-		if err == nil {
-			k = float64(kv) / float64(f.ppem)
-		}
+		k = f.quantize(float64(f.f.Kern(sfnt.GlyphID(a), sfnt.GlyphID(b))))
 	}()
 	if !finite(k) || math.Abs(k) > 2 {
 		k = 0
@@ -458,30 +430,26 @@ func (f *sfntFace) GlyphPath(g GlyphID) *gfx.Path {
 		}
 		b := f.buf()
 		defer f.bufPool.Put(b)
-		segs, err := f.f.LoadGlyph(b, sfnt.GlyphIndex(g), f.ppem, nil)
+		// CFF2 instances blend at their coordinates; other formats
+		// ignore them (glyf variations are handled above).
+		segs, err := f.f.LoadGlyphVar(b, sfnt.GlyphID(g), f.normCoords())
 		if err != nil || len(segs) > maxGlyphPts {
 			return
 		}
-		s := 1 / float64(f.ppem)
-		cv := func(q fixed.Point26_6) (float64, float64) { return float64(q.X) * s, float64(q.Y) * s }
+		q := f.quantize
+		ny := func(y float64) float64 { return 0 - q(y) } // y down; 0 - keeps +0
 		for _, sg := range segs {
+			a := &sg.Args
 			switch sg.Op {
-			case sfnt.SegmentOpMoveTo:
+			case sfnt.SegMoveTo:
 				p.Close()
-				x, y := cv(sg.Args[0])
-				p.MoveTo(x, y)
-			case sfnt.SegmentOpLineTo:
-				x, y := cv(sg.Args[0])
-				p.LineTo(x, y)
-			case sfnt.SegmentOpQuadTo:
-				x1, y1 := cv(sg.Args[0])
-				x, y := cv(sg.Args[1])
-				p.QuadTo(x1, y1, x, y)
-			case sfnt.SegmentOpCubeTo:
-				x1, y1 := cv(sg.Args[0])
-				x2, y2 := cv(sg.Args[1])
-				x, y := cv(sg.Args[2])
-				p.CubicTo(x1, y1, x2, y2, x, y)
+				p.MoveTo(q(a[0].X), ny(a[0].Y))
+			case sfnt.SegLineTo:
+				p.LineTo(q(a[0].X), ny(a[0].Y))
+			case sfnt.SegQuadTo:
+				p.QuadTo(q(a[0].X), ny(a[0].Y), q(a[1].X), ny(a[1].Y))
+			case sfnt.SegCubeTo:
+				p.CubicTo(q(a[0].X), ny(a[0].Y), q(a[1].X), ny(a[1].Y), q(a[2].X), ny(a[2].Y))
 			}
 		}
 		p.Close()
@@ -531,6 +499,8 @@ func baseFace(f Face) Face {
 	for {
 		switch v := f.(type) {
 		case *synthFace:
+			f = v.Face
+		case *invisibleFace:
 			f = v.Face
 		case *MatchedFace:
 			f = v.primary

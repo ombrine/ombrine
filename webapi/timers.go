@@ -50,6 +50,8 @@ type timerState struct {
 	nextID  int
 	seq     uint64
 	nesting int // nesting level of the currently running timer task
+
+	idle idleState // requestIdleCallback
 }
 
 // maxTimers bounds the number of pending timers per window.
@@ -285,26 +287,151 @@ func (w *Window) installTimers(win *Class) {
 		if !fn.IsCallable() {
 			c.TypeError("parameter 1 is not of type 'Function'.")
 		}
-		didTimeout := false
+		timeout := 0.0
 		if o := c.Obj(1); o != nil {
-			if tv := c.Get(o, "timeout"); !tv.IsUndefined() && w.toNum(tv) > 0 {
-				didTimeout = false
+			if tv := c.Get(o, "timeout"); !tv.IsUndefined() {
+				if v := w.toNum(tv); v > 0 && !math.IsInf(v, 0) {
+					timeout = v
+				}
 			}
 		}
-		t := w.newTimer(1, false)
-		start := w.nowMS()
-		t.goFn = func() {
-			dl := w.rt.NewObject()
-			dl.DefineDataProperty("didTimeout", Bool(didTimeout), false, true, true)
-			dl.DefineDataProperty("timeRemaining", w.Func("timeRemaining", 0, func(c *Call) js.Value {
-				return Num(math.Max(0, 50-(w.nowMS()-start-1)))
-			}).Value(), true, true, true)
-			w.CallFunction(fn, w.global.Value(), dl.Value())
-		}
-		return Int(w.scheduleTimer(t))
+		return Int(w.requestIdle(fn, timeout))
 	})
 	win.Method("cancelIdleCallback", 1, func(c *Call) js.Value {
-		w.clearTimer(int(c.Long(0)))
+		w.cancelIdle(int(c.Long(0)))
 		return js.Undefined
 	})
+}
+
+// ---------------------------------------------------------------------------
+// requestIdleCallback (W3C Cooperative Scheduling of Background Tasks)
+//
+// The host's event loop starts idle periods when it has nothing else to
+// do (RunIdleCallbacks, with the period's deadline: at most 50 ms, and
+// before the next timer or rendering step). A callback runs either in an
+// idle period, where deadline.timeRemaining() counts down to the period's
+// end, or, when its timeout elapses first, as a timer task with
+// didTimeout true and timeRemaining() 0. Hosts that never drive idle
+// periods (SetIdleDriven not called) get the callbacks as 1 ms timers
+// with a 50 ms budget.
+
+type idleEntry struct {
+	id      int
+	fn      js.Value
+	timer   int // timeout timer (0: none)
+	removed bool
+}
+
+type idleState struct {
+	list   []*idleEntry
+	nextID int
+	driven bool // the host runs idle periods
+}
+
+// maxIdlePeriod is the longest idle period (spec: 50 ms).
+const maxIdlePeriod = 50 * time.Millisecond
+
+// SetIdleDriven tells the window that its host runs idle periods with
+// RunIdleCallbacks (otherwise idle callbacks run as short timers).
+func (w *Window) SetIdleDriven() { w.timers.idle.driven = true }
+
+// HasIdleCallbacks reports whether idle callbacks are pending.
+func (w *Window) HasIdleCallbacks() bool {
+	return !w.closed && len(w.timers.idle.list) > 0
+}
+
+// RunIdleCallbacks runs an idle period ending at deadline: the idle
+// callbacks pending at the call run in order, each as its own task, while
+// time remains. Callbacks requested during the period wait for the next.
+func (w *Window) RunIdleCallbacks(deadline time.Time) {
+	defer w.guard("RunIdleCallbacks", w.depth)
+	is := &w.timers.idle
+	if max := w.host.Now().Add(maxIdlePeriod); deadline.After(max) {
+		deadline = max
+	}
+	n := len(is.list)
+	for i := 0; i < n && len(is.list) > 0 && !w.closed; i++ {
+		if !w.host.Now().Before(deadline) {
+			return
+		}
+		e := is.list[0]
+		is.list[0] = nil
+		is.list = is.list[1:]
+		w.runIdle(e, deadline, false)
+	}
+}
+
+func (w *Window) requestIdle(fn js.Value, timeoutMS float64) int {
+	is := &w.timers.idle
+	if len(is.list) >= maxTimers {
+		return 0
+	}
+	is.nextID++
+	e := &idleEntry{id: is.nextID, fn: fn}
+	is.list = append(is.list, e)
+	if timeoutMS > 0 {
+		e.timer = w.addTimer(timeoutMS, false, func() {
+			if w.takeIdle(e) {
+				w.runIdle(e, time.Time{}, true)
+			}
+		})
+	}
+	if !is.driven {
+		w.addTimer(1, false, func() {
+			if w.takeIdle(e) {
+				w.runIdle(e, w.host.Now().Add(maxIdlePeriod), false)
+			}
+		})
+	}
+	return e.id
+}
+
+// takeIdle removes e from the pending list; false if it already ran or
+// was cancelled.
+func (w *Window) takeIdle(e *idleEntry) bool {
+	if e.removed {
+		return false
+	}
+	is := &w.timers.idle
+	for i, x := range is.list {
+		if x == e {
+			copy(is.list[i:], is.list[i+1:])
+			is.list[len(is.list)-1] = nil
+			is.list = is.list[:len(is.list)-1]
+			break
+		}
+	}
+	e.removed = true
+	return true
+}
+
+func (w *Window) cancelIdle(id int) {
+	for _, e := range w.timers.idle.list {
+		if e.id == id {
+			w.takeIdle(e)
+			if e.timer != 0 {
+				w.clearTimer(e.timer)
+			}
+			return
+		}
+	}
+}
+
+// runIdle invokes an idle callback with an IdleDeadline for deadline (a
+// timed-out callback has no time remaining).
+func (w *Window) runIdle(e *idleEntry, deadline time.Time, timedOut bool) {
+	e.removed = true
+	if e.timer != 0 && !timedOut {
+		w.clearTimer(e.timer)
+	}
+	dl := w.rt.NewObject()
+	dl.DefineDataProperty("didTimeout", Bool(timedOut), false, true, true)
+	dl.DefineDataProperty("timeRemaining", w.Func("timeRemaining", 0, func(c *Call) js.Value {
+		if timedOut {
+			return Num(0)
+		}
+		ms := float64(deadline.Sub(w.host.Now())) / float64(time.Millisecond)
+		return Num(math.Max(0, math.Min(ms, float64(maxIdlePeriod/time.Millisecond))))
+	}).Value(), true, true, true)
+	w.CallFunction(e.fn, w.global.Value(), dl.Value())
 }

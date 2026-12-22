@@ -12,9 +12,9 @@ type regionAxis struct{ start, peak, end float64 }
 
 type ivData struct {
 	itemCount int
-	wordCount int  // number of "word" (16- or 32-bit) delta columns
-	long      bool // LONG_WORDS: words are 32-bit, the rest 16-bit
-	regions   []uint16
+	wordCount int    // number of "word" (16- or 32-bit) delta columns
+	long      bool   // LONG_WORDS: words are 32-bit, the rest 16-bit
+	regions   []byte // regionIndexCount big-endian uint16 region indices (a view, not a copy: many data offsets may alias one subtable)
 	rows      []byte
 	rowSize   int
 }
@@ -23,14 +23,26 @@ type ivData struct {
 // HVAR, MVAR, GDEF/GPOS device tables, avar v2, ...). It keeps references
 // into the table bytes and is safe for concurrent use.
 type ItemVariationStore struct {
-	axisCount int
-	regions   [][]regionAxis // [region][axis]
-	data      []ivData
+	axisCount   int
+	regionCount int
+	regionAxes  []regionAxis // regionCount*axisCount, region-major
+	data        []ivData
 }
+
+// region returns the axis records of region r (r < regionCount).
+func (s *ItemVariationStore) region(r int) []regionAxis {
+	return s.regionAxes[r*s.axisCount : (r+1)*s.axisCount]
+}
+
+func (d *ivData) regionIndex(j int) int { return int(be16(d.regions, 2*j)) }
+
+func (d *ivData) regionIndexCount() int { return len(d.regions) / 2 }
 
 // ParseItemVariationStore parses an ItemVariationStore at the start of b.
 // Malformed ItemVariationData subtables are dropped (their deltas read as
-// zero); a malformed header or region list is an error.
+// zero), region indices out of range contribute nothing, and a malformed
+// header or region list is an error. Allocation is proportional to the
+// data count and region list size, never to aliased subtable contents.
 func ParseItemVariationStore(b []byte) (s *ItemVariationStore, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -58,15 +70,11 @@ func ParseItemVariationStore(b []byte) (s *ItemVariationStore, err error) {
 			return nil, errBad
 		}
 		s.axisCount = ac
-		s.regions = make([][]regionAxis, rc)
-		flat := make([]regionAxis, rc*ac)
-		for r := 0; r < rc; r++ {
-			reg := flat[r*ac : (r+1)*ac : (r+1)*ac]
-			for a := 0; a < ac; a++ {
-				o := 4 + (r*ac+a)*6
-				reg[a] = regionAxis{f2dot14(be16(rl, o)), f2dot14(be16(rl, o+2)), f2dot14(be16(rl, o+4))}
-			}
-			s.regions[r] = reg
+		s.regionCount = rc
+		s.regionAxes = make([]regionAxis, rc*ac) // bounded by the 6 bytes per record checked above
+		for i := range s.regionAxes {
+			o := 4 + i*6
+			s.regionAxes[i] = regionAxis{f2dot14(be16(rl, o)), f2dot14(be16(rl, o+2)), f2dot14(be16(rl, o+4))}
 		}
 	}
 	if n > maxIVSData {
@@ -86,23 +94,16 @@ func ParseItemVariationStore(b []byte) (s *ItemVariationStore, err error) {
 		if wordCount > rcount || !has(d, 6, 2*rcount) {
 			continue
 		}
-		regs := make([]uint16, rcount)
-		bad := false
-		for j := range regs {
-			regs[j] = be16(d, 6+2*j)
-			if int(regs[j]) >= len(s.regions) {
-				bad = true
-			}
-		}
-		if bad {
-			continue
-		}
+		// Region indices are range-checked where they are used (an
+		// out-of-range index contributes nothing): validating them here
+		// would cost data count × index count when offsets alias.
+		regs := d[6 : 6+2*rcount]
 		rowSize := wordCount*2 + (rcount - wordCount)
 		if long {
 			rowSize *= 2
 		}
 		ro := 6 + 2*rcount
-		if !has(d, ro, itemCount*rowSize) {
+		if rowSize > 0 && itemCount > (len(d)-ro)/rowSize || !has(d, ro, itemCount*rowSize) {
 			continue
 		}
 		s.data[i] = ivData{itemCount: itemCount, wordCount: wordCount, long: long, regions: regs,
@@ -150,9 +151,9 @@ func (s *ItemVariationStore) Scalars(coords []float64) []float64 {
 	if s == nil {
 		return nil
 	}
-	out := make([]float64, len(s.regions))
-	for i, r := range s.regions {
-		out[i] = regionScalar(r, coords)
+	out := make([]float64, s.regionCount)
+	for i := range out {
+		out[i] = regionScalar(s.region(i), coords)
 	}
 	return out
 }
@@ -160,7 +161,7 @@ func (s *ItemVariationStore) Scalars(coords []float64) []float64 {
 // Delta returns the interpolated delta of item (outer, inner) at the
 // normalized coords. Out-of-range indices and 0xFFFF/0xFFFF yield 0.
 func (s *ItemVariationStore) Delta(outer, inner uint16, coords []float64) float64 {
-	return s.delta(outer, inner, func(r int) float64 { return regionScalar(s.regions[r], coords) })
+	return s.delta(outer, inner, func(r int) float64 { return regionScalar(s.region(r), coords) })
 }
 
 // DeltaScalars is Delta with precomputed region scalars (see Scalars).
@@ -189,7 +190,8 @@ func (s *ItemVariationStore) delta(outer, inner uint16, scalar func(int) float64
 	}
 	row := d.rows[int(inner)*d.rowSize : (int(inner)+1)*d.rowSize]
 	o := 0
-	for j, r := range d.regions {
+	for j := range d.regionIndexCount() {
+		r := d.regionIndex(j)
 		var dv int32
 		switch {
 		case j < d.wordCount && d.long:
@@ -205,7 +207,10 @@ func (s *ItemVariationStore) delta(outer, inner uint16, scalar func(int) float64
 		if dv == 0 {
 			continue
 		}
-		if sc := scalar(int(r)); sc != 0 {
+		if r >= s.regionCount {
+			continue
+		}
+		if sc := scalar(r); sc != 0 {
 			v += sc * float64(dv)
 		}
 	}
@@ -271,4 +276,32 @@ func (m *DeltaSetIndexMap) Map(i uint32) (outer, inner uint16) {
 		e = e<<8 | uint32(m.data[o+k])
 	}
 	return uint16(e >> m.innerBits), uint16(e & (1<<m.innerBits - 1))
+}
+
+// DataRegionCount returns the number of regions referenced by
+// ItemVariationData outer (the delta count per item, as used by CFF2
+// blend), or -1 if outer is out of range.
+func (s *ItemVariationStore) DataRegionCount(outer int) int {
+	if s == nil || outer < 0 || outer >= len(s.data) {
+		return -1
+	}
+	return s.data[outer].regionIndexCount()
+}
+
+// DataRegionScalars appends to dst the scalar at coords of each region
+// referenced by ItemVariationData outer, in that data's region order (the
+// CFF2 blend weights). It returns dst unchanged if outer is out of range.
+func (s *ItemVariationStore) DataRegionScalars(dst []float64, outer int, coords []float64) []float64 {
+	if s == nil || outer < 0 || outer >= len(s.data) {
+		return dst
+	}
+	d := &s.data[outer]
+	for j := range d.regionIndexCount() {
+		sc := 0.0
+		if r := d.regionIndex(j); r < s.regionCount {
+			sc = regionScalar(s.region(r), coords)
+		}
+		dst = append(dst, sc)
+	}
+	return dst
 }

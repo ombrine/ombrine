@@ -15,19 +15,25 @@ type computeFn func(cx *computeCtx, v any) any
 type expandFn func(p *vcur) (map[PropID][]ComponentValue, bool)
 
 type propDef struct {
-	name          string
-	id            PropID
-	inherited     bool
-	initial       string
-	parse         parseFn
-	compute       computeFn
-	format        func(v any) string // computed serialization override
-	field         []int
-	fieldType     reflect.Type
-	longhands     []PropID // shorthands only
-	expand        expandFn
-	priority      uint8 // lower computes first
-	ignored       bool  // accepted and validated but not stored
+	name      string
+	id        PropID
+	inherited bool
+	initial   string
+	parse     parseFn
+	compute   computeFn
+	format    func(v any) string // computed serialization override
+	field     []int
+	fieldType reflect.Type
+	longhands []PropID // shorthands only
+	expand    expandFn
+	priority  uint8 // lower computes first
+	ignored   bool  // accepted and validated but not stored
+	// unimplemented: parsed (CSSOM round-trips, the cascade accepts it)
+	// but without effect on rendering, so @supports and CSS.supports()
+	// report it unsupported and pages take their fallback path (sites
+	// feature-detect anchor positioning, scroll snapping, initial-letter,
+	// field-sizing...). See unimplementedProps.
+	unimplemented bool
 	initialTokens []ComponentValue
 	animatable    bool
 }
@@ -173,6 +179,29 @@ func initProperties() {
 	defineProperties()
 	defineLogical()
 	defineShorthands()
+	for _, n := range unimplementedProps {
+		d := propByName[n]
+		if d == nil {
+			panic("css: unknown unimplemented property " + n)
+		}
+		d.unimplemented = true
+	}
+	// a shorthand whose longhands are all unimplemented is unimplemented
+	for _, d := range propTable[1:] {
+		if !d.isShorthand() {
+			continue
+		}
+		all := true
+		for _, id := range d.longhands {
+			if !propTable[id].unimplemented {
+				all = false
+				break
+			}
+		}
+		if all {
+			d.unimplemented = true
+		}
+	}
 	// initial tokens and initial style
 	for _, d := range propTable[1:] {
 		if d.isShorthand() {
@@ -181,6 +210,45 @@ func initProperties() {
 		d.initialTokens = trimWS(ParseComponentValues(d.initial))
 	}
 	buildInitialStyle()
+}
+
+// unimplementedProps lists the accepted properties that have no effect and
+// that pages plausibly feature-detect. Ignored properties not listed here
+// are cosmetic no-ops (font smoothing, tap highlight, text-size-adjust...)
+// where claiming support is harmless and matches Chromium.
+var unimplementedProps = []string{
+	// anchor positioning
+	"anchor-name", "anchor-scope", "position-anchor", "position-area",
+	"position-try-fallbacks", "position-try-order", "position-visibility",
+	// scroll-driven animations
+	"timeline-scope", "animation-timeline", "animation-range-start", "animation-range-end",
+	"scroll-timeline-name", "scroll-timeline-axis", "view-timeline-name", "view-timeline-axis",
+	"view-timeline-inset", "animation-composition",
+	// scrolling
+	"scrollbar-gutter", "scrollbar-color", "scroll-snap-type", "scroll-snap-align", "scroll-snap-stop",
+	"scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left",
+	"scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
+	"overflow-clip-margin",
+	// view transitions, sizing, intrinsic size
+	"view-transition-name", "view-transition-class", "field-sizing", "interpolate-size",
+	"contain-intrinsic-width", "contain-intrinsic-height",
+	// motion path, masks, shapes
+	"offset-path", "offset-distance", "offset-rotate", "offset-anchor", "offset-position",
+	"mask-border-source", "-webkit-mask-box-image", "-webkit-box-reflect", "shape-image-threshold",
+	// typography
+	"initial-letter", "text-emphasis-style", "text-emphasis-color", "text-emphasis-position",
+	"hanging-punctuation", "text-spacing-trim", "text-autospace", "word-space-transform",
+	"hyphenate-character", "ruby-position", "ruby-align", "font-palette", "font-variant-alternates",
+	"font-language-override", "-webkit-text-security",
+	// stored in ComputedStyle but not used by layout/paint (yet): remove
+	// an entry here when it gets implemented
+	"backdrop-filter", "zoom", "shape-outside", "shape-margin", "-webkit-line-clamp",
+	"-webkit-text-stroke-width", "-webkit-text-stroke-color", "transform-style", "backface-visibility",
+	"border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat",
+	// MathML, misc
+	"math-style", "math-depth", "math-shift", "dynamic-range-limit", "reading-flow",
+	// not supported by Chromium either
+	"-ms-overflow-style", "-ms-filter", "behavior", "-moz-osx-font-smoothing",
 }
 
 // fieldOf returns the addressable field of cs for d.
@@ -311,9 +379,16 @@ func (d *Declaration) compileBase(base string) {
 }
 
 func compileDeclsBase(ds []Declaration, base string) []propDecl {
-	var out []propDecl
+	n := 0
 	for i := range ds {
 		ds[i].compileBase(base)
+		n += len(ds[i].compiled)
+	}
+	if n == 0 {
+		return nil
+	}
+	out := make([]propDecl, 0, n)
+	for i := range ds {
 		out = append(out, ds[i].compiled...)
 	}
 	return out

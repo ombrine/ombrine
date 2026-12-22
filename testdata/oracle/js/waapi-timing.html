@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>waapi-timing</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style></head>
+<body>
+<div id="t"></div>
+<script>
+var out = window.out = [];
+var t = document.getElementById('t');
+function r(v) { return typeof v === 'number' ? Math.round(v * 1e6) / 1e6 : v; }
+// Blink computes in seconds: round away its float noise (300.00000000000006)
+function ct(a) { var c = a.effect.getComputedTiming(); return [r(c.localTime), r(c.progress), c.currentIteration, r(c.activeDuration), r(c.endTime)].join(':'); }
+function js(o) { return JSON.stringify(o, function (k, v) { return r(v); }); }
+function err(f) { try { f(); return 'ok'; } catch (x) { return x.name; } }
+// iterations, direction and fill
+var a = t.animate({opacity: [0, 1]}, {duration: 100, delay: 50, iterations: 3, direction: 'alternate', fill: 'both', easing: 'linear'});
+a.pause();
+[0, 50, 75, 149.5, 175, 275, 350, 1000].forEach(function (x) { a.currentTime = x; out.push(ct(a)); });
+out.push(js(a.effect.getTiming()));
+out.push(js(a.effect.getComputedTiming()));
+a.effect.updateTiming({fill: 'none'});
+[0, 350].forEach(function (x) { a.currentTime = x; out.push(ct(a)); });
+// easing, iterationStart, endDelay
+var e = t.animate(null, {duration: 1000, easing: 'ease-in-out', iterationStart: 0.25, iterations: 2, endDelay: 100, fill: 'forwards'});
+e.pause();
+[0, 250, 500, 750, 1250, 1999, 2000, 2050].forEach(function (x) { e.currentTime = x; out.push(ct(e)); });
+// step easing and the before flag
+var s = t.animate(null, {duration: 100, delay: 10, easing: 'steps(2, start)', fill: 'both'});
+s.pause();
+[0, 10, 30, 60, 110, 200].forEach(function (x) { s.currentTime = x; out.push(ct(s)); });
+s.playbackRate = -1; s.currentTime = 10; out.push('rev:' + ct(s));
+// zero duration, infinite iterations
+var z = t.animate(null, {duration: 0, iterations: Infinity, fill: 'both'});
+z.pause(); z.currentTime = 0; out.push('zero:' + ct(z));
+var inf = t.animate(null, {duration: 10, iterations: Infinity});
+inf.pause(); inf.currentTime = 12345; out.push('inf:' + ct(inf));
+// play state transitions
+var p = new Animation(new KeyframeEffect(t, null, 100), document.timeline);
+function ps() { return [p.playState, p.pending, p.currentTime, p.startTime === null ? 'null' : 'set', p.playbackRate].join(); }
+out.push(ps());
+p.currentTime = 30; out.push(ps());
+p.play(); out.push(ps());
+p.pause(); out.push(ps());
+p.finish(); out.push(ps());
+p.reverse(); out.push(ps());
+p.cancel(); out.push(ps());
+p.updatePlaybackRate(3); out.push(ps());
+p.playbackRate = 2; p.currentTime = 20; out.push(ps());
+// errors
+out.push([
+  err(function () { new KeyframeEffect(null, null, -1); }),
+  err(function () { new KeyframeEffect(null, null, {duration: 'x'}); }),
+  err(function () { new KeyframeEffect(null, null, {iterations: -1}); }),
+  err(function () { new KeyframeEffect(null, null, {easing: 'nope'}); }),
+  err(function () { new KeyframeEffect(null, null, {fill: 'nope'}); }),
+  err(function () { new KeyframeEffect(null, [{offset: 0.6}, {offset: 0.4}]); }),
+  err(function () { new KeyframeEffect(null, [{offset: 2}]); }),
+  err(function () { new KeyframeEffect(null, [{composite: 'nope'}]); }),
+  err(function () { new KeyframeEffect(null, {opacity: [0, 1], easing: ['linear', 'linear', 'nope']}); }),
+  err(function () { new KeyframeEffect(t); }),
+  err(function () { new Animation(null, null).reverse(); }),
+  err(function () { var x = t.animate(null, {duration: 1, iterations: Infinity}); x.finish(); }),
+  err(function () { var x = t.animate(null, 1); x.playbackRate = 0; x.finish(); }),
+  err(function () { var x = t.animate(null, {duration: 1, iterations: Infinity}); x.playbackRate = -1; x.cancel(); x.play(); }),
+  err(function () { var x = t.animate(null, 1); x.currentTime = null; }),
+  err(function () { new KeyframeEffect(t, null, {pseudoElement: '::nope'}); })
+].join());
+// easing serialization
+out.push(['linear', 'ease', 'ease-in', 'step-start', 'step-end', 'steps(3, end)', 'steps(3, jump-both)', 'cubic-bezier(0.1, 0.2, 0.3, 0.4)', 'linear(0, 0.25 75%, 1)'].map(function (x) {
+  return new KeyframeEffect(null, null, {easing: x}).getTiming().easing;
+}).join('|'));
+</script>
+</body></html>

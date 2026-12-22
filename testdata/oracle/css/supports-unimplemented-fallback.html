@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>supports-unimplemented-fallback</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#anchor{position:absolute;left:100px;top:50px;width:80px;height:30px;anchor-name:--a}
+#tip,#tip2{position:absolute;width:40px;height:10px}
+@supports (anchor-name: --a){
+  #tip{position-anchor:--a;top:anchor(bottom);left:anchor(left)}
+  #tip2{position-anchor:--a;position-area:bottom span-right;top:0;left:0}
+}
+@supports not (anchor-name: --a){
+  #tip{top:80px;left:100px}
+  #tip2{top:80px;left:100px}
+}
+#g{position:absolute;top:300px;left:0;width:200px;display:grid;grid-template-columns:1fr 1fr}
+@supports (display: grid) and (not (display: inline-grid)){#g{width:10px}}
+</style></head>
+<body>
+<div id=anchor></div><div id=tip></div><div id=tip2></div>
+<div id=g><span>a</span><span>b</span></div>
+</body></html>

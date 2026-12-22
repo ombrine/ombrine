@@ -1,0 +1,46 @@
+{
+  "title": "CompressionStream / DecompressionStream: round trips, known vectors, chunking and errors",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.known"
+    },
+    {
+      "js": "R.knownSplit"
+    },
+    {
+      "js": "R.bufferSources"
+    },
+    {
+      "js": "R.roundTrip"
+    },
+    {
+      "js": "R.empty"
+    },
+    {
+      "js": "R.headers"
+    },
+    {
+      "js": "R.chunkTypes"
+    },
+    {
+      "js": "R.truncated"
+    },
+    {
+      "js": "R.trailing"
+    },
+    {
+      "js": "R.garbage"
+    },
+    {
+      "js": "R.badChunks"
+    },
+    {
+      "js": "R.formats"
+    },
+    {
+      "js": "R.props"
+    }
+  ]
+}

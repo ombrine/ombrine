@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>BroadcastChannel: delivery to other same-name channels in order, not to the sender, close, worker participation</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function U(src,type){return URL.createObjectURL(new Blob([src],{type:type||"text/javascript"}))}</script>
+</head>
+</head>
+<body>
+<script>
+window.done=false;R.log=[];R.errs=[];R.shape=null;var L=R.log;
+var a=new BroadcastChannel("bc-test"),b=new BroadcastChannel("bc-test"),c=new BroadcastChannel("bc-test"),other=new BroadcastChannel("bc-other");
+a.onmessage=function(e){L.push("a:"+e.data)};
+b.onmessage=function(e){L.push(["b",JSON.stringify(e.data),e.origin===location.origin,e.source,e.ports.length,e.target===b,e.lastEventId].join("|"))};
+c.addEventListener("message",function(e){L.push("c:"+(typeof e.data==="object"?JSON.stringify(e.data):e.data))});
+other.onmessage=function(e){L.push("other:"+e.data)};
+a.postMessage({n:1});a.postMessage("two");
+c.close();
+a.postMessage("three");
+b.postMessage("from-b");
+// the worker only sends: Chromium registers a worker's receiving side
+// asynchronously, so a message to it right after "ready" may be missed
+var w=new Worker(U("var ch=new BroadcastChannel('bc-test');ch.postMessage('worker:'+(location.href.indexOf('blob:'+self.origin+'/')===0))"));
+var poll=setInterval(function(){if(L.join().indexOf("b|\"worker:")>=0){clearInterval(poll);setTimeout(function(){window.done=true},30)}},10);
+function E(n,f){try{f();R.errs.push(n+":ok")}catch(e){R.errs.push(n+":"+e.name)}}
+E("closedPost",function(){c.postMessage(1)});
+E("closeTwice",function(){c.close()});
+E("fn",function(){a.postMessage(function(){})});
+E("noArgs",function(){new BroadcastChannel()});
+E("call",function(){BroadcastChannel("x")});
+E("transferIgnored",function(){var mc=new MessageChannel();a.postMessage(mc.port1)});
+T("shape",function(){var x=new BroadcastChannel(12);return [x.name,typeof x.name,Object.prototype.toString.call(x),x.onmessage,x.onmessageerror,Object.getPrototypeOf(BroadcastChannel.prototype)===EventTarget.prototype,BroadcastChannel.length,new BroadcastChannel("").name]});
+</script>
+</body></html>

@@ -29,10 +29,11 @@ func (d *Document) CreateRange() *Range {
 }
 
 func (d *Document) registerRange(r *Range) {
-	// prune collected ranges
+	// prune collected ranges (and ranges that moved to another document);
+	// never register r twice, or mutations would update it twice
 	live := d.ranges[:0]
 	for _, w := range d.ranges {
-		if w.Value() != nil {
+		if v := w.Value(); v != nil && v != r && v.doc == d {
 			live = append(live, w)
 		}
 	}
@@ -44,7 +45,9 @@ func (d *Document) registerRange(r *Range) {
 
 func (d *Document) eachRange(fn func(r *Range)) {
 	for _, w := range d.ranges {
-		if r := w.Value(); r != nil {
+		// r.doc != d: the range moved to another document's tree (stale
+		// registration, pruned on the next registerRange)
+		if r := w.Value(); r != nil && r.doc == d {
 			fn(r)
 		}
 	}
@@ -70,8 +73,13 @@ func (r *Range) root() *Node { return r.startNode.Root() }
 // CommonAncestorContainer returns the deepest common inclusive ancestor.
 func (r *Range) CommonAncestorContainer() *Node {
 	c := r.startNode
-	for !c.IsInclusiveAncestorOf(r.endNode) {
+	for c != nil && !c.IsInclusiveAncestorOf(r.endNode) {
 		c = c.Parent
+	}
+	if c == nil {
+		// boundaries in different trees: a broken invariant, but never
+		// crash on it
+		return r.startNode.Root()
 	}
 	return c
 }

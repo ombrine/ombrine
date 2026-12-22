@@ -52,6 +52,7 @@ type faceEntry struct {
 	loadErr  error
 	metaInfo fontMeta
 	vax      *entryAxes // variable-font axes (variable.go); nil if static
+	web      *webState  // lazily loaded web face (webfont.go); nil otherwise
 }
 
 // FontDB indexes font faces and implements CSS font matching. It is safe
@@ -68,6 +69,9 @@ type FontDB struct {
 	plat     *platformFonts // generic/alias/fallback family tables of the OS
 	seq      int
 	gen      uint64 // bumped whenever faces are added (see Generation)
+	// parent is set for document databases (NewDocumentDB): system and
+	// embedded faces come from it, entries holds only web fonts
+	parent *FontDB
 	// DefaultFamily is used when no family in a list matches (CSS UA default).
 	DefaultFamily string
 }
@@ -357,6 +361,15 @@ func (db *FontDB) hasRune(e *faceEntry, r rune) bool {
 // matchInFamily applies the CSS Fonts 4 §5.2 narrowing (stretch, style,
 // weight) to the faces of one family.
 func matchInFamily(faces []*faceEntry, weight int, style Style, stretch int) *faceEntry {
+	if c := narrowFamily(faces, weight, style, stretch); len(c) > 0 {
+		return c[0]
+	}
+	return nil
+}
+
+// narrowFamily returns the faces that tie after the narrowing, preferred
+// first.
+func narrowFamily(faces []*faceEntry, weight int, style Style, stretch int) []*faceEntry {
 	if len(faces) == 0 {
 		return nil
 	}
@@ -422,7 +435,7 @@ func matchInFamily(faces []*faceEntry, weight int, style Style, stretch int) *fa
 		}
 		return cands[i].seq < cands[j].seq
 	})
-	return cands[0]
+	return cands
 }
 
 func clampRange(v, lo, hi int) int {
@@ -506,18 +519,19 @@ func (db *FontDB) faceFor(e *faceEntry, weight int, style Style, stretch int) Fa
 	}
 	bold := weight >= 600 && e.wmax < 600 && e.weight <= 500
 	obl := style != StyleNormal && e.style == StyleNormal
+	var vf Face = f
 	if e.vax != nil { // variable font: instance at the requested weight/width/style
-		var vf Face
 		vf, bold, obl = varFaceFor(e, f, weight, style, stretch, bold, obl)
-		if bold || obl {
-			return &synthFace{Face: vf, bold: bold, oblique: obl}
-		}
-		return vf
+	}
+	if f.adj != nil && len(f.adj.vars) > 0 {
+		// @font-face font-variation-settings, after the instance
+		// font matching selected
+		vf = Instance(vf, f.adj.vars)
 	}
 	if bold || obl {
-		return &synthFace{Face: f, bold: bold, oblique: obl}
+		return &synthFace{Face: vf, bold: bold, oblique: obl}
 	}
-	return f
+	return vf
 }
 
 // Match performs CSS font matching for a family list (names and generic
@@ -529,6 +543,9 @@ func (db *FontDB) Match(families []string, weight int, style Style, stretch int)
 	}
 	if stretch <= 0 {
 		stretch = 100
+	}
+	if db.parent != nil {
+		return db.matchDocument(families, weight, style, stretch)
 	}
 	db.mu.Lock()
 	defer db.mu.Unlock()
@@ -543,8 +560,14 @@ func (db *FontDB) Match(families []string, weight int, style Style, stretch int)
 			mf.list = append(mf.list, f)
 		}
 	}
-	// UA default, then the guaranteed Go fallback.
+	// When no listed family is available: the UA default, then the
+	// guaranteed Go fallback. (As in Chromium, the default font is not
+	// part of the per-character fallback chain of a list that matched;
+	// characters no listed face has go to system fallback.)
 	for _, fam := range []string{db.DefaultFamily, "Go"} {
+		if len(mf.list) > 0 {
+			break
+		}
 		if faces := db.lookupFamily(fam); len(faces) > 0 {
 			if f := db.faceFor(matchInFamily(faces, weight, style, stretch), weight, style, stretch); f != nil {
 				mf.list = append(mf.list, f)
@@ -621,11 +644,19 @@ func (db *FontDB) fallbackFor(r rune, weight int, style Style, stretch int) Face
 // Families returns the sorted list of known family names (scanning system
 // fonts if needed).
 func (db *FontDB) Families() []string {
+	var parent []string
+	if db.parent != nil {
+		parent = db.parent.Families()
+	}
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	db.ensureScanned()
 	seen := map[string]bool{}
 	var out []string
+	for _, f := range parent {
+		seen[f] = true
+		out = append(out, f)
+	}
 	for _, e := range db.entries {
 		if !seen[e.family] {
 			seen[e.family] = true
@@ -643,6 +674,20 @@ type WebFontDescriptor struct {
 	Style         Style
 	Stretch       [2]int // percentage range
 	UnicodeRanges [][2]rune
+	// Features and Variations are the font-feature-settings and
+	// font-variation-settings descriptors, applied before the CSS
+	// properties' settings.
+	Features   []Feature
+	Variations []Variation
+	// SizeAdjust scales glyphs and metrics (size-adjust); 0 means 1.
+	SizeAdjust float64
+	// Metric overrides (ascent-override, descent-override,
+	// line-gap-override), fractions of the size-adjusted font size.
+	AscentOverride, DescentOverride, LineGapOverride MetricOverride
+	// Block reports that font-display gives the face a block period:
+	// text waiting for it is invisible until WebFace.EndBlock
+	// (AddPendingWebFont only).
+	Block bool
 }
 
 // MaxWebFontBytes caps @font-face payload sizes (compressed or not).
@@ -668,26 +713,9 @@ func (db *FontDB) AddWebFont(family string, data []byte, desc WebFontDescriptor)
 	if err != nil {
 		return nil, err
 	}
-	e := &faceEntry{family: strings.Trim(strings.TrimSpace(family), `"'`), data: raw, origin: 2, style: desc.Style}
-	e.weight, e.wmax = desc.Weight[0], desc.Weight[1]
-	if e.weight == 0 && e.wmax == 0 {
-		e.weight, e.wmax = 400, 400
-	}
-	if e.wmax < e.weight {
-		e.wmax = e.weight
-	}
-	e.stretch, e.smax = desc.Stretch[0], desc.Stretch[1]
-	if e.stretch == 0 && e.smax == 0 {
-		e.stretch, e.smax = 100, 100
-	}
-	if e.smax < e.stretch {
-		e.smax = e.stretch
-	}
-	if len(desc.UnicodeRanges) > 0 {
-		rr := append(runeRanges(nil), desc.UnicodeRanges...)
-		sort.Slice(rr, func(i, j int) bool { return rr[i][0] < rr[j][0] })
-		e.unicode = rr
-	}
+	e := &faceEntry{family: strings.Trim(strings.TrimSpace(family), `"'`), data: raw, origin: 2}
+	desc.applyTo(e)
+	face.setAdjust(newFaceAdjust(desc))
 	face.family, face.weight, face.style, face.stretch = e.family, e.weight, e.style, e.stretch
 	if e.unicode != nil {
 		face.cover = e.unicode
@@ -708,9 +736,13 @@ func (db *FontDB) Generation() uint64 {
 	if db == nil {
 		return 0
 	}
+	var pg uint64
+	if db.parent != nil {
+		pg = db.parent.Generation()
+	}
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	return db.gen
+	return db.gen + pg
 }
 
 // MatchedFace is the result of FontDB.Match: the primary face plus the
@@ -746,15 +778,26 @@ func (m *MatchedFace) Faces() []Face { return m.list }
 // a glyph, else a system fallback face, else the primary (which renders
 // .notdef).
 func (m *MatchedFace) FaceForRune(r rune) Face {
+	blocked := false
+	cl := []rune{r}
 	for _, f := range m.list {
-		if _, ok := f.GlyphIndex(r); ok {
-			return f
+		rf, b := coverFace(f, cl)
+		if rf != nil {
+			if blocked {
+				return invisible(rf)
+			}
+			return rf
 		}
+		blocked = blocked || b
 	}
+	var out Face = m.primary
 	if m.db != nil {
 		if f := m.db.fallbackFor(r, m.weight, m.style, m.stretch); f != nil {
-			return f
+			out = f
 		}
 	}
-	return m.primary
+	if blocked {
+		return invisible(out)
+	}
+	return out
 }

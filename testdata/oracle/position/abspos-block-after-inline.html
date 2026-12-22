@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>abspos-block-after-inline</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.c{position:relative;width:400px;height:60px}
+.a{position:absolute;width:30px;height:10px}
+i{display:inline-block;width:100px;height:30px;vertical-align:top;background:#808080}
+</style></head>
+<body>
+<div class=c>text <div id=b1 class=a style="background:#c00000"></div><span id=i1 class=a style="background:#00c000"></span></div>
+<div class=c style="text-align:center"><i></i><a id=b2 class=a style="display:block;background:#0000c0"></a><span id=i2 class=a style="display:inline-block;background:#c0c000"></span></div>
+<div class=c style="text-align:right"><div id=b3 class=a style="background:#00c0c0"></div>after</div>
+<div class=c style="padding-left:20px"><span>in <span>span <p id=b4 class=a style="margin:0;background:#c000c0"></p></span></span></div>
+</body></html>

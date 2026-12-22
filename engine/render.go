@@ -92,15 +92,148 @@ func (p *Page) wantsFrame() bool {
 	return false
 }
 
+// Rendering-step scheduling.
+//
+// Style and layout are not incremental, so a rendering step costs time
+// proportional to the document. While the parser runs, the page renders
+// the way Chrome does: not before the first paint is worth it, then only
+// at a rate that leaves most of the time to the parser.
+//
+//   - Before the first rendering step of a document that is still being
+//     parsed, nothing is laid out until parsing finishes or
+//     firstPaintDelay has passed since the document was created.
+//   - While parsing, a step runs at most every parseRenderGap, and not
+//     before parseRenderScale times the cost of the previous step has
+//     passed since it ended (adaptive back-off: a 200 ms layout of a
+//     large partial document lets the parser run for 800 ms).
+//   - After parsing, steps run every frameInterval, but never sooner
+//     than half the previous step's cost after it ended, so a page whose
+//     layout takes longer than a frame still leaves time for tasks.
+//
+// Frames that are not due for layout still run requestAnimationFrame
+// callbacks and CSS animation updates at the normal frame rate.
+const (
+	firstPaintDelay   = 300 * time.Millisecond
+	parseRenderGap    = 100 * time.Millisecond
+	parseRenderScale  = 4
+	maxRenderBackoff  = 2 * time.Second
+	idleRenderBackoff = 2 // after parsing: wait cost/idleRenderBackoff
+)
+
+// renderSched is the rendering-step scheduling state of a page.
+type renderSched struct {
+	end      time.Time     // when the last full rendering step ended
+	cost     time.Duration // duration of the last full rendering step
+	laidOut  uint64        // generation of the last document laid out by a step
+	lightRun time.Time     // last light step (callbacks only)
+}
+
+// parsingDoc reports whether the current top-level document is still
+// being parsed.
+func (p *Page) parsingDoc() (*docState, bool) {
+	ds := p.cur
+	return ds, ds != nil && ds.parsing && !ds.parseDone && !ds.aborted && !ds.unloaded
+}
+
+// layoutDelay returns how long to wait, from now, before a full
+// rendering step is due (0: due now).
+func (p *Page) layoutDelay() time.Duration {
+	now := time.Now()
+	wait := frameInterval - now.Sub(p.lastFrame)
+	ds, parsing := p.parsingDoc()
+	var gap time.Duration
+	switch {
+	case parsing && p.sched.laidOut != ds.gen:
+		if d := firstPaintDelay - now.Sub(ds.start); d > wait {
+			wait = d
+		}
+	case parsing:
+		gap = max(parseRenderGap, parseRenderScale*p.sched.cost)
+	default:
+		gap = p.sched.cost / idleRenderBackoff
+	}
+	gap = min(gap, maxRenderBackoff)
+	if d := gap - now.Sub(p.sched.end); d > wait {
+		wait = d
+	}
+	return max(wait, 0)
+}
+
+// frameWait is how long the event loop may sleep before the next
+// rendering step (light or full) is due, given that one is wanted.
+func (p *Page) frameWait() time.Duration {
+	d := p.layoutDelay()
+	if d > 0 && p.wantsLightFrame() {
+		if l := frameInterval - time.Since(p.lastFrame); l < d {
+			d = l
+		}
+	}
+	return d
+}
+
+// wantsLightFrame reports whether animation frame callbacks or CSS
+// animations want frames at the normal rate.
+func (p *Page) wantsLightFrame() bool {
+	for _, ds := range p.allDocs() {
+		if ds.win.HasAnimationFrameCallbacks() || ds.animationsRunning() {
+			return true
+		}
+	}
+	return false
+}
+
 // maybeRender runs a rendering step if one is due.
 func (p *Page) maybeRender(force bool) bool {
-	if !force && (!p.wantsFrame() || time.Since(p.lastFrame) < frameInterval) {
+	if !force && !p.wantsFrame() {
 		return false
 	}
-	p.lastFrame = time.Now()
+	if !force && p.layoutDelay() > 0 {
+		if time.Since(p.lastFrame) < frameInterval || !p.wantsLightFrame() {
+			return false
+		}
+		// layout is not due yet: run the callbacks of this frame only
+		p.lastFrame = time.Now()
+		p.safely("render", p.lightStep)
+		return true
+	}
+	start := time.Now()
+	p.lastFrame = start
 	p.safely("render", p.renderStep)
 	p.safely("platform", p.afterRender)
+	p.sched.end = time.Now()
+	p.sched.cost = p.sched.end.Sub(start)
+	if ds := p.cur; ds != nil && ds.tree != nil {
+		p.sched.laidOut = ds.gen
+	}
 	return true
+}
+
+// lightStep is the part of a rendering step that does not lay out:
+// scroll events, animation frame callbacks and the CSS animation and
+// SMIL timelines.
+func (p *Page) lightStep() {
+	ds := p.cur
+	if ds == nil {
+		return
+	}
+	for _, d := range p.allDocs() {
+		if d.unloaded {
+			continue
+		}
+		d.fireScrollEvents()
+		d.updateWebAnimations() // waapi.go: before animation frame callbacks
+		if d.win.HasAnimationFrameCallbacks() {
+			ts := float64(time.Since(d.start).Microseconds()) / 1000
+			d.win.RunAnimationFrameCallbacks(ts)
+			d.checkpoint()
+		}
+		d.commitWebAnimations() // waapi.go: pending play/pause tasks
+		d.updateAnimations()
+		d.updateSMIL()
+		if p.cur != ds {
+			return
+		}
+	}
 }
 
 // renderStep is "update the rendering" for the page and its frames:
@@ -117,11 +250,13 @@ func (p *Page) renderStep() {
 			continue
 		}
 		d.fireScrollEvents()
+		d.updateWebAnimations() // waapi.go: before animation frame callbacks
 		if d.win.HasAnimationFrameCallbacks() {
 			ts := float64(time.Since(d.start).Microseconds()) / 1000
 			d.win.RunAnimationFrameCallbacks(ts)
 			d.checkpoint()
 		}
+		d.commitWebAnimations() // waapi.go: pending play/pause tasks
 		d.updateAnimations()
 		d.updateSMIL()
 		if p.cur != ds {
@@ -148,6 +283,7 @@ func (p *Page) renderStep() {
 	tree := ds.layoutTree()
 	if tree != nil {
 		ds.updateFrameSizes()
+		ds.flushAutofocus(tree)
 	}
 	for _, d := range p.allDocs() {
 		if ro, ok := d.win.(renderingObserver); ok && !d.unloaded && d.tree != nil {

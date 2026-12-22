@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Fetch body streams: Response/Request.body, bodyUsed, locked bodies, stream bodies, clone, Blob.stream</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};</script>
+</head>
+<body>
+<script>
+async function readAll(rs){var r=rs.getReader(),out=[];for(;;){var x=await r.read();if(x.done)return out;out.push(x.value)}}
+function enc(s){return new TextEncoder().encode(s)}
+function src(parts){return new ReadableStream({start:function(c){parts.forEach(function(p){c.enqueue(p)});c.close()}})}
+function nm(p){return p.then(function(v){return "ok:"+v},function(e){return e.name})}
+var S={};
+S.basics=async function(){var r=new Response("hello");var b=r.body;return [b instanceof ReadableStream,b===r.body,r.bodyUsed,b.locked,String(new Response(null).body),String(new Response().body),String(new Request("/x").body),new Request("/x",{method:"POST",body:"a"}).body instanceof ReadableStream]};
+S.readBody=async function(){var r=new Response("hello");var ch=await readAll(r.body);return [ch.map(function(c){return Object.prototype.toString.call(c)})[0],new TextDecoder().decode(ch[0]),r.bodyUsed,await nm(r.text())]};
+S.lockedBody=async function(){var r=new Response("x");r.body.getReader();return [r.bodyUsed,await nm(r.text()),await nm(r.arrayBuffer()),await nm(r.json())]};
+S.usedBody=async function(){var r=new Response("x");var t=await r.text();var b=r.body;return [t,r.bodyUsed,b instanceof ReadableStream,b.locked,await nm(r.blob())]};
+S.disturbed=async function(){var r=new Response("abc");var rd=r.body.getReader();await rd.read();rd.releaseLock();var c;try{r.clone();c="cloned"}catch(e){c=e.name}return [r.bodyUsed,r.body.locked,await nm(r.text()),c]};
+S.streamBody=async function(){var s=src([enc("str"),enc("eam")]);var r=new Response(s);return [r.body===s,s.locked,await r.text(),r.bodyUsed,s.locked]};
+S.streamBodyJson=async function(){var r=new Response(src([enc('{"a":'),enc("1}")]));var j=await r.json();return j.a};
+S.badChunks=async function(){return [await nm(new Response(src(["text"])).text()),await nm(new Response(src([new ArrayBuffer(2)])).arrayBuffer()),await nm(new Response(src([new Uint16Array(1)])).text())]};
+S.lockedInit=function(){var s=new ReadableStream();s.getReader();var out=[];try{new Response(s);out.push("ok")}catch(e){out.push(e.name)}var s2=new ReadableStream();s2.cancel();try{new Response(s2);out.push("ok")}catch(e){out.push(e.name)}return out};
+S.clone=async function(){var r=new Response("clone me");var b0=r.body;var c=r.clone();return [await c.text(),await r.text(),r.body!==b0,c.bodyUsed,r.bodyUsed]};
+S.cloneStream=async function(){var s=src([enc("h"),enc("i")]);var r=new Response(s);var c=r.clone();return [r.body!==s,await r.text(),await c.text()]};
+S.byob=async function(){var r=new Response("byob reader");var rd=r.body.getReader({mode:"byob"});var v=await rd.read(new Uint8Array(4));return [new TextDecoder().decode(v.value),v.done]};
+S.blobStream=async function(){var b=new Blob(["bl","ob"]);var s=b.stream();var ch=await readAll(s);return [s instanceof ReadableStream,Object.prototype.toString.call(ch[0]),new TextDecoder().decode(ch[0]),b.stream()!==b.stream(),await new Response(new Blob(["x","y"]).stream()).text()]};
+S.request=async function(){var out=[];try{new Request("/x",{method:"POST",body:new ReadableStream()});out.push("ok")}catch(e){out.push(e.name)}var s=src([enc("A")]);var q=new Request("/x",{method:"POST",body:s,duplex:"half"});out.push(q.body===s,q.duplex);var c=q.clone();out.push(await q.text(),await c.text(),q.bodyUsed);try{new Request("/x",{method:"POST",body:src([]),duplex:"half",keepalive:true});out.push("ok")}catch(e){out.push(e.name)}return out};
+S.requestFromUsed=async function(){var q=new Request("/x",{method:"POST",body:"zz"});await q.text();try{new Request(q);return "ok"}catch(e){return e.name}};
+S.formData=async function(){var r=new Response(src([enc("a=1&b=2")]),{headers:{"content-type":"application/x-www-form-urlencoded"}});var f=await r.formData();return [f.get("a"),f.get("b")]};
+(async function(){for(var k in S){try{R[k]=await S[k]()}catch(e){R[k]="threw:"+e}}window.done=true})();
+</script>
+</body></html>

@@ -24,7 +24,7 @@ func serializeSpecified(v []ComponentValue) string {
 	var b strings.Builder
 	var prev *Token
 	writeCVsSpecified(&b, v, &prev, "", 0)
-	return strings.TrimSpace(b.String())
+	return trimCSS(b.String())
 }
 
 // zeroUnitIn maps transform functions whose unitless-zero arguments

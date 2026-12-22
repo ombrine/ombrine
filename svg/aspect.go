@@ -80,7 +80,13 @@ func parseViewBox(s string) (geom.Rect, int) {
 	if l[2] == 0 || l[3] == 0 {
 		return geom.Rect{}, vbDisabled
 	}
-	return geom.RectXYWH(l[0], l[1], l[2], l[3]), vbValid
+	r := geom.RectXYWH(l[0], l[1], l[2], l[3])
+	if !(r.W() > 0 && r.H() > 0) {
+		// a width far below the precision of x ("1e8 0 1e-9 1") rounds to
+		// an empty rect: treat it like a zero width (lab fuzz finding)
+		return geom.Rect{}, vbDisabled
+	}
+	return r, vbValid
 }
 
 // ViewBoxTransform computes the matrix mapping viewBox vb into the viewport

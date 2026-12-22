@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>webfont-basic</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+@font-face{font-family:"WF Box";src:url(wfbox.ttf) format("truetype")}
+@font-face{font-family:BoxW2;src:url(missing.woff2) format("woff2"),url(wfbox.woff2) format("woff2")}
+@font-face{font-family:Hinted;src:url(nope.svg) format("svg"),url(wfbox.ttf)}
+span{display:inline-block}
+#a{font:20px "WF Box",monospace}#b{font:30px BoxW2,monospace}#c{font:10px Hinted,monospace}
+#d{font:20px/normal "WF Box",monospace;background:#0f0}
+</style></head>
+<body>
+<span id=a>Hello World</span><br><span id=b>AB cd</span><br><span id=c>xyz 012</span><br><div id=d>Line</div>
+</body></html>

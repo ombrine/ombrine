@@ -529,6 +529,7 @@ func (w *Window) FireLifecycle(name string) {
 		return
 	}
 	d := w.doc
+	defer w.perfLifecycle(name)() // navigation timing milestones (perf_timeline.go)
 	switch name {
 	case "DOMContentLoaded":
 		if d.ReadyState != "interactive" {

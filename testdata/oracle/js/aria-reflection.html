@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>ARIA reflection (ARIAMixin): property set, nullable string reflection, reflected element references</title>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<div id=d></div><span id=sp></span><span id=sp2></span>
+<script>
+T("props",function(){return Object.getOwnPropertyNames(Element.prototype).filter(function(n){return /^aria|^role$/.test(n)}).sort()});
+T("internals",function(){return Object.getOwnPropertyNames(ElementInternals.prototype).filter(function(n){return /^aria|^role$/.test(n)}).sort()});
+T("attrs",function(){var d=document.createElement("div");var out=[];Object.getOwnPropertyNames(Element.prototype).filter(function(n){return /^aria|^role$/.test(n)&&!/Element/.test(n)&&n!="ariaNotify"}).sort().forEach(function(n){d[n]="v";});for(var i=0;i<d.attributes.length;i++)out.push(d.attributes[i].name);return out.sort()});
+T("r1",function(){var d=document.createElement("div");d.ariaLabel="x";var a=d.getAttribute("aria-label");d.ariaLabel=null;return [a,d.hasAttribute("aria-label"),d.ariaLabel,d.role,(d.role="button",d.getAttribute("role"))]});
+T("r2",function(){var d=document.createElement("div");d.ariaChecked=undefined;return [d.getAttribute("aria-checked"),d.ariaChecked]});
+T("r3",function(){var d=document.createElement("div");d.setAttribute("aria-busy","TRUE");d.ariaLevel=3;return [d.ariaBusy,d.getAttribute("aria-level"),typeof d.ariaLevel]});
+T("e1",function(){var d=document.createElement("div");return [d.ariaActiveDescendantElement,d.ariaControlsElements,d.ariaLabelledByElements]});
+T("e2",function(){var d=document.getElementById("d"),e=document.getElementById("sp");d.ariaActiveDescendantElement=e;var a=d.getAttribute("aria-activedescendant");d.setAttribute("aria-labelledby","sp nope sp2 sp");var l=d.ariaLabelledByElements;var same=d.ariaLabelledByElements===l;d.ariaControlsElements=[e];var c=d.getAttribute("aria-controls");return [a,d.ariaActiveDescendantElement===e,l.length,l[0]===e,same,Object.isFrozen(l),c,d.ariaControlsElements.length]});
+T("e3",function(){var d=document.getElementById("d"),e=document.createElement("span");d.ariaActiveDescendantElement=e;return [d.getAttribute("aria-activedescendant"),d.ariaActiveDescendantElement]});
+T("e4",function(){var d=document.createElement("div");d.ariaActiveDescendantElement=null;d.ariaControlsElements=null;return [d.hasAttribute("aria-activedescendant"),d.ariaActiveDescendantElement,d.hasAttribute("aria-controls"),d.ariaControlsElements]});
+T("e5",function(){document.createElement("div").ariaControlsElements=[1]});
+T("e6",function(){document.createElement("div").ariaActiveDescendantElement=1});
+T("e7",function(){return [typeof Element.prototype.ariaNotify,Element.prototype.ariaNotify.length,typeof Document.prototype.ariaNotify]});
+T("e8",function(){var d=document.createElement("div"),e=document.createElement("span");document.body.append(d,e);d.ariaActiveDescendantElement=e;e.remove();var r1=d.ariaActiveDescendantElement;document.body.append(e);return [r1,d.ariaActiveDescendantElement===e]});
+T("e9",function(){var d=document.createElement("div"),e=document.createElement("span");document.body.append(d,e);d.ariaControlsElements=[e];var x=d.ariaControlsElements;var y=d.ariaControlsElements;d.ariaControlsElements=[e];return [x===y,x===d.ariaControlsElements,d.getAttribute("aria-controls")]});
+T("e10",function(){var d=document.getElementById("d"),e=document.getElementById("sp"),f=document.createElement("i");document.body.append(f);d.ariaActiveDescendantElement=f;d.setAttribute("aria-activedescendant","sp");return d.ariaActiveDescendantElement===e});
+T("e11",function(){var d=document.getElementById("d"),f=document.createElement("i");document.body.append(f);d.ariaFlowToElements=[f];d.setAttribute("aria-flowto","");return d.ariaFlowToElements.length});
+T("e12",function(){var host=document.createElement("div");document.body.append(host);var sr=host.attachShadow({mode:"open"});var inner=document.createElement("b");sr.append(inner);var d=document.getElementById("d");d.ariaActiveDescendantElement=inner;var out=d.ariaActiveDescendantElement;var x=document.createElement("u");sr.append(x);x.ariaActiveDescendantElement=document.getElementById("sp");return [out,x.ariaActiveDescendantElement===document.getElementById("sp")]});
+T("e13",function(){var d=document.createElement("div"),e=document.createElement("span");document.body.append(d,e);d.ariaDescribedByElements=[e,e];return d.ariaDescribedByElements.length});
+</script>
+</body></html>

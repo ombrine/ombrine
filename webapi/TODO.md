@@ -36,15 +36,38 @@
     is true here and `instanceof otherWindow.Event` false (Chromium: the
     reverse).
 
+## Requests for netload
+
+- A `DestWorker`/`DestSharedWorker` destination for worker script
+  fetches (Sec-Fetch-Dest: worker, CSP worker-src). webapi uses
+  DestScript for now.
+
 ## Requests for the engine
+
+- Worker WebSockets: the worker Host has no HSTS or mixed-content hooks.
+  If the engine wants them, give webapi a way to reach those hooks from
+  the page's host (for example optional hooks on Options) and webapi
+  will pass them to workers.
 
 - Provide the canvas bitmap to the layout resource provider through
   `Window.CanvasBitmap` (webapitest does so via `SetCanvasSource`).
 
 ## Known gaps in webapi
 
-- No `storage` event, no BroadcastChannel, no MessageChannel or workers.
-  `postMessage` works to self, to frames, and to parent/top.
+- No `storage` event. No SharedWorker or service workers (deliberately
+  absent: `typeof SharedWorker === "undefined"`, no
+  `navigator.serviceWorker`).
+- Workers: the script is fetched with destination "script", because
+  netload has no "worker" destination (see Requests for netload).
+  WebSocket in a worker gets no HSTS or mixed-content hooks from the
+  engine (the worker Host has none). rAF in workers runs at a fixed
+  60 Hz. Worker console output goes to the creator's console without a
+  worker prefix. No `MessagePort` close event (a recent addition).
+  `Worker` options: `credentials` only affects module workers, as
+  specified. Error events for nested workers do not carry the inner
+  worker's script URL as the source.
+- Structured clone: a Proxy is cloned through its traps (no `IsProxy`
+  in js, see js/TODO.md); Chromium throws DataCloneError for proxies.
 - Custom elements: no scoped registries (`new CustomElementRegistry()`),
   no `connectedMoveCallback`/`moveBefore`, no `formStateRestoreCallback`
   (no session history restore) and no `formDisabledCallback` (disabled
@@ -87,16 +110,40 @@
   transformed boxes are approximate.
 - IntersectionObserver ignores clipping by scroll containers between the
   target and the root, and rootMargin applies to the root only.
-- The Web Animations API is stubbed (`element.animate` returns an inert
-  Animation and `getAnimations` returns `[]`).
+- Web Animations gaps: `composite: add/accumulate` composite like
+  `replace`; custom properties in keyframes are reported but not
+  animated; effects with a `pseudoElement` are not rendered;
+  `iterationComposite`, scroll/view timelines and `rangeStart/End` are
+  missing; the playback methods and setters of `CSSAnimation`/
+  `CSSTransition` objects do nothing (the CSS animation keeps running);
+  script-animated inherited values can start transitions on descendants;
+  Blink computes times in seconds (tiny float differences such as
+  300.00000000000006, and its sampling accuracy for cubic-bezier easing
+  depends on the duration) while we compute in milliseconds.
 - `document.fonts`/`FontFace` are inert (fonts come from `@font-face` via
   the engine).
-- Networking: no ReadableStream (`Response.body` is `null`, bodies are
-  buffered), no EventSource, no preflight cache, no SRI, and `keepalive` is
+- Networking: fetch bodies are buffered (`Response.body` is a byte
+  ReadableStream over the received bytes, not a live network stream), and
+  a stream request body is read fully before the request is sent. No
+  EventSource, no preflight cache, no SRI, and `keepalive` is
   ignored. CORS after a cross-origin redirect uses the document origin
   instead of `null`. XHR upload progress is simulated. Sync XHR and module
   loading (`import`, `<script type=module src>` via the module loader)
   block the event loop while fetching. WebSocket has no extensions.
+- Streams (streams*.go, compression.go): streams cannot be transferred or
+  structured-cloned (postMessage with a ReadableStream/WritableStream/
+  TransformStream in the transfer list gives DataCloneError). pipeTo
+  microtask timing follows Chromium's PipeToEngine, not the reference
+  implementation (both are allowed; js/streams-pipe-ordering pins the
+  Chromium order). Chromium 156 has no `ReadableStream.from`, so it has no
+  oracle case. CompressionStream output bytes come from compress/flate and
+  differ from zlib's (round trips and lengths match, the bytes do not).
+  DecompressionStream inflates lazily: once 16 output chunks (64 KiB each)
+  are unread it waits for the reader, so the writer's promise stays
+  pending. Caps: 2^18 queued chunks per queue (RangeError, the stream
+  errors), 2^18 pending read/write requests (the extra request rejects
+  with RangeError), MaxBlobSize for body consumers reading a stream. Uses `%Promise.prototype.then%` via rt.Call
+  (one SpeciesConstructor lookup per reaction; see js/TODO.md request).
 - Forms: file inputs never have files (`files` is an empty FileList),
   image-button coordinates are (0,0), validation has no UI, and changing
   an input's `type` does not carry the value across value modes. Media
@@ -104,6 +151,43 @@
 - Canvas: no `transferControlToOffscreen`/`captureStream`, video frames draw
   nothing, and `premultiplyAlpha`/`colorSpaceConversion` are ignored.
 - `<dialog>` has no top layer or inertness.
+- Web Crypto (subtle*.go): no ML-KEM/ML-DSA (`encapsulate*`/`decapsulate*`
+  are absent; Chromium 156 has them), ChaCha20-Poly1305, X448/Ed448 or
+  SHA-3. RSA keys under 1024 bits fail with OperationError (crypto/rsa;
+  a `//go:debug rsa1024min=0` in the main package would lift it). RSA
+  key generation cannot be interrupted once started (dropped results
+  only). `crypto.randomUUID` is not [SecureContext]-gated and
+  `Crypto.prototype.subtle` comes after `randomUUID` (globals.go).
+  CryptoKey `algorithm`/`usages` return cached objects (spec) where
+  Chromium returns fresh ones. RSA-PSS with saltLength 0 uses a blinded
+  math/big private operation (not constant time).
+- Performance timeline (perf*.go):
+  - No frame navigation timing: iframes get the fallback entry, with
+    fetch times at timeOrigin. The engine passes NavigationTimingHost data
+    only for top-level documents.
+  - domInteractive is stamped at DOMContentLoaded, not when parsing ends.
+  - `serverTiming` is always empty (Server-Timing is not parsed). There
+    are no paint, largest-contentful-paint, event, longtask or
+    element timing entries, so `supportedEntryTypes` lists only mark,
+    measure, navigation and resource (Chromium lists more).
+  - Engine resource entries: `@import` sheets report initiatorType "link"
+    (Chromium: "css"), the favicon is not reported (Chromium reports it as
+    "other"), `renderBlockingStatus` is always "non-blocking", and memory
+    cache hits are not marked `deliveryType: "cache"`.
+  - A sync XHR's entry is added when its task completes, not before
+    `send()` returns. `navigationId` is always 1 (Chromium: a per-process
+    counter).
+- Web Locks (locks.go): `navigator.locks` is absent in workers (the
+  manager supports any client with a Post; the WorkerNavigator getter
+  needs wiring). Locks are keyed by origin only (no storage
+  partitioning by top-level site).
+- CSS highlights: `highlightsFromPoint` ignores shadow roots
+  (`options.shadowRoots`) and uses Range.getClientRects, so it has the
+  precision of the range geometry code. `::highlight()` painting needs
+  layout and css (see layout/TODO.md and css/TODO.md).
+- ARIA: ElementInternals ARIA values and element references are stored
+  but not used as default semantics (no accessibility tree).
+  `ariaNotify` does nothing.
 
 ## Requests from svg
 
@@ -164,9 +248,6 @@ and dom/inner-text are fixed.)
   actual `"abHIDcd"`), white space collapses and `<br>` becomes `\n`
   (`"x y\nz"`, actual `"x   yz"`). Needs a range-restricted variant of
   the innerText collector (innertext.go).
-- **js/text-encoding-streams** — `TextEncoderStream`/`TextDecoderStream`
-  (and `ReadableStream`/`TransformStream`) are undefined; blocked on the
-  Streams API (see "Known gaps", networking).
 - Oracle corpus notes: Chromium deviates from the URL Standard in ways the
   URL cases deliberately avoid (our parser follows the spec): spaces in
   hosts (`http://a b/` → `http://a%20b/`), `file:///C|/x` and

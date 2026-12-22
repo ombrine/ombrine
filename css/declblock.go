@@ -394,7 +394,13 @@ func (b *DeclarationBlock) CssText() string {
 				continue // cannot be serialized on its own
 			}
 		}
-		s := e.name + ": " + e.value
+		name := e.name
+		if isCustomPropertyName(name) {
+			// "--\1" must not serialize its control character raw (lab
+			// fuzz finding); plain names come out unchanged.
+			name = SerializeIdent(name)
+		}
+		s := name + ": " + e.value
 		if e.important {
 			s += " !important"
 		}

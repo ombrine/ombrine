@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>clear-float-before-inline-block</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.c{width:600px;overflow:hidden;margin-bottom:10px}
+.h{float:left;width:50%;height:20px;background:#c00000}
+.p{float:left;clear:both;width:50%;height:80px;background:#00c000}
+.d{display:inline-block;width:45%;height:50px;background:#0000c0}
+.r{float:right;width:200px;height:30px;background:#c0c000}
+</style></head>
+<body>
+<div class=c><div id=h class=h></div><div id=p class=p></div><div id=d class=d></div></div>
+<div class=c><span>text <span id=r class=r></span>more words follow here</span></div>
+</body></html>

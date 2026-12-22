@@ -102,9 +102,14 @@ func TestGroupRuleParseLinear(t *testing.T) {
 	if sr := s2.Rules[0].(*StyleRule); len(sr.Rules) != 10000 {
 		t.Fatalf("nested: got %d rules", len(sr.Rules))
 	}
-	t.Logf("10k rules in @media: %v; 10k nested rules: %v", d, d2)
-	if d > 2*time.Second || d2 > 2*time.Second {
-		t.Errorf("group rule parsing too slow (quadratic?): %v, %v", d, d2)
+	// linear: 4x the rules must not take much more than 4x the time
+	small := mediaSheet(2500)
+	start = time.Now()
+	ParseStylesheet(small, "", OriginAuthor)
+	ds := time.Since(start)
+	t.Logf("10k rules in @media: %v (2.5k: %v); 10k nested rules: %v", d, ds, d2)
+	if d > 2*time.Second || d2 > 2*time.Second || d > 10*ds+100*time.Millisecond {
+		t.Errorf("group rule parsing too slow (quadratic?): %v (2.5k rules: %v), nested %v", d, ds, d2)
 	}
 }
 

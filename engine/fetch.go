@@ -29,9 +29,12 @@ type future struct {
 	resp *netload.Response
 	err  error
 	url  string
+	nt   *netTimer // resource timing (perftiming.go)
 }
 
-func newFuture(u string) *future { return &future{done: make(chan struct{}), url: u} }
+func newFuture(u string) *future {
+	return &future{done: make(chan struct{}), url: u, nt: newNetTimer()}
+}
 
 func (f *future) resolve(r *netload.Response, err error) {
 	f.resp, f.err = r, err
@@ -192,9 +195,9 @@ func (f *fetcher) run(j *fetchJob) {
 				}
 			}()
 			if j.do != nil {
-				resp, err = j.do(j.ctx)
+				resp, err = j.do(j.fut.nt.Context(j.ctx))
 			} else {
-				resp, err = f.loader.Fetch(j.ctx, j.req)
+				resp, err = f.loader.Fetch(j.fut.nt.Context(j.ctx), j.req)
 			}
 		}()
 		f.mu.Lock()
@@ -205,6 +208,7 @@ func (f *fetcher) run(j *fetchJob) {
 		f.total--
 		f.mu.Unlock()
 	}
+	j.fut.nt.Finish(resp) // before resolve: the timing entry is queued first
 	j.fut.resolve(resp, err)
 	if j.done != nil {
 		func() {

@@ -1,0 +1,10 @@
+{
+  "title": "a float with clear:both met before an inline-block on a line is placed under the earlier float, not below the line; fitting is judged by the content before the float",
+  "source": "original (real-site survey: lite.cnn.com OneTrust banner)",
+  "probes": [
+    {"layout": "#h", "marker": "#c00000"},
+    {"layout": "#p", "marker": "#00c000"},
+    {"layout": "#d", "marker": "#0000c0"},
+    {"layout": "#r", "marker": "#c0c000"}
+  ]
+}

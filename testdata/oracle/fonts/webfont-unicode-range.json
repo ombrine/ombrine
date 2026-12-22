@@ -1,0 +1,10 @@
+{
+  "title": "unicode-range subsets of one family: per-character face selection, and only the subsets the text needs are loaded",
+  "wait": "(document.body.offsetWidth, document.fonts.status == 'loaded')",
+  "probes": [
+    {"layout": "#a"},
+    {"layout": "#b"},
+    {"layout": "#c"},
+    {"js": "[...document.fonts].map(f => f.family + ' ' + f.weight + ' ' + f.unicodeRange + ' ' + f.status)"}
+  ]
+}

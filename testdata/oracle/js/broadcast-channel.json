@@ -1,0 +1,10 @@
+{
+  "title": "BroadcastChannel: delivery to other same-name channels in order, not to the sender, close, worker participation",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.log"},
+    {"js": "R.errs"},
+    {"js": "R.shape"}
+  ]
+}

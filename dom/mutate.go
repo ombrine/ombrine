@@ -403,6 +403,21 @@ func (d *Document) adopt(node *Node) {
 	})
 	if old != nil {
 		old.bump()
+		// Live ranges inside the adopted (detached) subtree now live in d's
+		// tree: d's mutations must update them (lab fuzz finding: a range
+		// left registered with old ended up spanning two trees).
+		if len(old.ranges) > 0 {
+			var moved []*Range
+			old.eachRange(func(r *Range) {
+				if node.IsShadowIncludingInclusiveAncestorOf(r.startNode) || node.IsShadowIncludingInclusiveAncestorOf(r.endNode) {
+					moved = append(moved, r)
+				}
+			})
+			for _, r := range moved {
+				r.doc = d
+				d.registerRange(r)
+			}
+		}
 	}
 	d.bump()
 	if len(customs) > 0 {

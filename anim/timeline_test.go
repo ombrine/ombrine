@@ -24,21 +24,38 @@ func setup(t *testing.T, src string) *fixture {
 	doc := html.ParseString(src, html.ParseOptions{})
 	f := &fixture{t: t, doc: doc, r: style.NewResolver(doc), tl: New()}
 	f.tl.OnEvent = func(e Event) { f.events = append(f.events, e) }
+	f.r.Override = f.tl.Apply
+	f.tl.SetResolver(f.r)
 	return f
 }
 
+// flush computes every element style, as layout does in a rendering step
+// (style change events happen here).
+func (f *fixture) flush() {
+	f.doc.Walk(func(n *dom.Node) bool {
+		if n.Type == dom.ElementNode {
+			f.r.Style(n)
+		}
+		return true
+	})
+}
+
+// at runs a rendering step at ms: styles are up to date (the previous
+// step's layout, or a script's getComputedStyle, computed them), the
+// timeline advances, the dirty elements are restyled.
 func (f *fixture) at(ms int) bool {
+	f.flush()
 	ch := f.tl.Update(f.doc, f.r, time.Duration(ms)*time.Millisecond)
 	if ch {
-		f.r.Invalidate()
+		f.r.InvalidateStyles()
 	}
+	f.flush()
 	return ch
 }
 
-// style returns the animated style of #id (as the resolver hook would).
+// style returns the animated style of #id (the resolver applies the hook).
 func (f *fixture) style(id string) *css.ComputedStyle {
-	n := f.doc.GetElementByID(id)
-	return f.tl.Apply(n, f.r.Style(n))
+	return f.r.Style(f.doc.GetElementByID(id))
 }
 
 func (f *fixture) eventTypes() string {
@@ -120,8 +137,11 @@ func TestTransition(t *testing.T) {
 	}
 	a := f.doc.GetElementByID("a")
 	a.SetAttribute("class", "wide")
-	if !f.at(100) {
-		t.Errorf("starting a transition should report a change")
+	// the transition starts at the style change (the restyle that saw the
+	// new class), so the first frame already shows its start value
+	f.at(100)
+	if !f.tl.Animated(a) || !f.tl.Running() {
+		t.Errorf("transition not running")
 	}
 	if w := f.style("a").Width.Value; !near(w, 100) {
 		t.Errorf("width at transition start = %v, want 100", w)
@@ -196,8 +216,9 @@ func TestAnimationPausedAndRemoved(t *testing.T) {
 		t.Errorf("resumed margin-top = %v, want 50", mt)
 	}
 	a.SetAttribute("class", "none")
-	if !f.at(1400) {
-		t.Errorf("removing the animation should report a change")
+	f.at(1400)
+	if f.tl.Animated(a) {
+		t.Errorf("animation: none should remove the effect")
 	}
 	if mt := f.style("a").MarginTop.Value; mt != 0 {
 		t.Errorf("margin-top after animation: none = %v", mt)
@@ -236,4 +257,51 @@ func TestHostileInputsBounded(t *testing.T) {
 	var nilTL *Timeline
 	nilTL.Update(f.doc, f.r, 0)
 	_ = nilTL.Apply(nil, nil)
+}
+
+func TestNoTransitionFromDisplayNone(t *testing.T) {
+	f := setup(t, `<style>#a { opacity: 0; transition: opacity 1s linear } #a.on { opacity: 1 } #a.hide { display: none }</style><div id=a></div>`)
+	a := f.doc.GetElementByID("a")
+	f.at(0)
+	a.SetAttribute("class", "hide")
+	f.at(100)
+	a.SetAttribute("class", "on")
+	f.at(200)
+	if f.tl.Animated(a) {
+		t.Errorf("showing a display: none element started a transition (events %s)", f.eventTypes())
+	}
+	if o := f.style("a").Opacity; o != 1 {
+		t.Errorf("opacity = %v, want 1", o)
+	}
+}
+
+// Finished animations leave the per-frame list; idle elements with
+// transitions are never visited by Update.
+func TestUpdateVisitsOnlyActive(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<style>@keyframes k { to { opacity: 0.5 } } .t { transition: opacity 1s } .a { animation: k 100ms forwards }</style>`)
+	for i := 0; i < 200; i++ {
+		b.WriteString(`<div class=t></div>`)
+	}
+	b.WriteString(`<div id=x class=a></div>`)
+	f := setup(t, b.String())
+	f.at(0)
+	if len(f.tl.order) != 1 {
+		t.Fatalf("%d elements in the per-frame list, want 1", len(f.tl.order))
+	}
+	f.at(50)
+	f.at(200)
+	f.at(216)
+	if len(f.tl.order) != 0 || f.tl.Running() {
+		t.Errorf("finished animation still visited (%d) or running", len(f.tl.order))
+	}
+	if o := f.style("x").Opacity; !near(o, 0.5) {
+		t.Errorf("forwards fill = %v, want 0.5", o)
+	}
+	// restyling keeps the finished animation (no restart)
+	f.r.InvalidateStyles()
+	f.at(300)
+	if strings.Count(f.eventTypes(), "animationstart") != 1 {
+		t.Errorf("events: %s", f.eventTypes())
+	}
 }

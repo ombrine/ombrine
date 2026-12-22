@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>User Timing L3: mark/measure options, errors, ordering, toJSON</title>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<script>
+T("m1",function(){return performance.measure("a",{detail:1})});
+T("m2",function(){return performance.measure("b",{}).startTime});
+T("m3",function(){return performance.measure("c",{start:0},"x")});
+T("m4",function(){return performance.measure("d",{start:1,end:2,duration:1})});
+T("m6",function(){return performance.measure("f","nope")});
+T("m7",function(){return performance.measure("g",{start:-1})});
+T("m8",function(){return performance.measure("h","unloadEventStart")});
+T("m9",function(){return performance.mark("navigationStart")});
+T("m9b",function(){return performance.mark("domComplete",{startTime:1})});
+T("m10",function(){return performance.mark("x",{startTime:-1})});
+T("m11",function(){return performance.measure("i",{duration:5,end:10}).startTime});
+T("m12",function(){return performance.measure("j",{start:3,duration:5}).duration});
+T("m13",function(){return performance.measure("k",{end:"fetchStart"}).startTime});
+T("m14",function(){return performance.measure("l",{start:2,end:1}).duration});
+T("m15",function(){return performance.measure()});
+T("m15b",function(){return performance.mark()});
+T("m16",function(){return new PerformanceMark("n").entryType+performance.getEntriesByName("n").length});
+T("m17",function(){return performance.mark("x",{startTime:NaN})});
+T("m18",function(){var m=performance.mark("y",{detail:{a:[1,2]},startTime:7});return JSON.stringify([m.name,m.entryType,m.startTime,m.duration,m.detail])});
+T("m18b",function(){var m=performance.getEntriesByName("y")[0];return [m.detail===m.detail,m.detail.a[1]]});
+T("m19",function(){var m=performance.mark("z",{startTime:20});return performance.getEntriesByName("z")[0]===m});
+T("m20",function(){return performance.getEntries()[0]===performance.getEntries()[0]});
+T("m21",function(){return performance.measure("o",{start:"nope"})});
+T("m22",function(){return performance.mark("q",{detail:function(){}})});
+T("m24",function(){return performance.measure("s",null).startTime});
+T("m25",function(){return performance.measure("t","y").startTime});
+T("m26",function(){var m=performance.measure("u",{start:"y",end:17,detail:[1]});return [m.startTime,m.duration,m.detail[0]]});
+T("m27",function(){return performance.measure("v","y","z").duration});
+T("m28",function(){var m=new PerformanceMark("w",{startTime:3,detail:"d"});return [m.startTime,m.detail,m instanceof PerformanceEntry]});
+T("m29",function(){return performance.mark("dup",{startTime:30})&&performance.mark("dup",{startTime:40})&&performance.measure("mdup","dup").startTime});
+T("m30",function(){return performance.getEntriesByType("mark").map(function(m){return m.name+"@"+m.startTime})});
+T("m31",function(){return performance.getEntriesByType("measure").map(function(m){return m.name})});
+T("m32",function(){performance.clearMarks("dup");return performance.getEntriesByName("dup").length});
+T("m33",function(){performance.clearMeasures("v");return performance.getEntriesByType("measure").length});
+T("m34",function(){return performance.measure("w2",{start:5,end:5,duration:undefined}).duration});
+T("m35",function(){return performance.measure("w3",{start:"y",duration:3}).duration});
+T("m36",function(){return [PerformanceMark.length,PerformanceMeasure.length,performance.mark.length,performance.measure.length]});
+T("m37",function(){try{new PerformanceMeasure();return "ok"}catch(e){return e.name}});
+T("m38",function(){var j=performance.getEntriesByName("y")[0].toJSON();var t=typeof j.navigationId;delete j.navigationId;return t+JSON.stringify(j)});
+T("m39",function(){performance.clearMarks();return performance.getEntriesByType("mark").length});
+</script>
+</body></html>

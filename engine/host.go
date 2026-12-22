@@ -25,7 +25,7 @@ func (h *host) Document() *dom.Document          { return h.ds.doc }
 func (h *host) Resolver() *style.Resolver        { return h.ds.res }
 func (h *host) Layout() *layout.Tree             { return h.ds.layoutTree() }
 func (h *host) Loader() *netload.Loader          { return h.ds.p.loader }
-func (h *host) Fonts() *text.FontDB              { return h.ds.p.fonts }
+func (h *host) Fonts() *text.FontDB              { return h.ds.fontDB() }
 func (h *host) BaseURL() *url.URL                { return h.ds.baseURL() }
 func (h *host) URL() *url.URL                    { return h.ds.url }
 func (h *host) UserAgent() string                { return h.ds.p.loader.UserAgent }

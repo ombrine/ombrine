@@ -13,4 +13,5 @@ func (w *Window) installExtAPIs() {
 	w.installHighlights()    // highlight.go: Highlight, CSS.highlights
 	w.installARIA()          // aria.go: ARIAMixin reflection
 	w.installUAData()        // uadata.go: navigator.userAgentData
+	w.installIsolation()     // isolation.go: no SharedArrayBuffer without cross-origin isolation
 }

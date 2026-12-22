@@ -97,7 +97,7 @@ func (ds *docState) textLayoutOf(t *layout.Tree, n *dom.Node) *textLayout {
 	case css.FontStyleKindOblique:
 		st = text.StyleOblique
 	}
-	tl.face = ds.p.fonts.Match(cs.FontFamily, int(cs.FontWeight), st, int(cs.FontStretch))
+	tl.face = ds.fontDB().Match(cs.FontFamily, int(cs.FontWeight), st, int(cs.FontStretch))
 	tl.size = cs.FontSize
 	if tl.size <= 0 {
 		tl.size = 16

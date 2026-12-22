@@ -32,7 +32,7 @@ images, fonts, network data) is parsed by memory-safe Go code.
 | `css` | 1 | CSS syntax, parser, selectors L4, cascade, computed values, media queries |
 | `gfx` | 1 | 2D vector rasterizer (paths, AA fill, stroke, gradients, patterns, clip, compositing); DecodeImage wraps imagecodec |
 | `imagecodec` | 1 | Our own PNG/APNG, JPEG, GIF, WebP, BMP, ICO decoders + own inflate (no stdlib/x decoders); strict limits, fuzzed |
-| `gfx/text` | 1 | Font loading (sfnt via x/image), glyph outlines → gfx paths, shaping basics, line metrics |
+| `gfx/text` | 1 | Font loading (own hardened sfnt parser in gfx/text/sfnt), glyph outlines → gfx paths, shaping, line metrics |
 | `netload` | 1 | Resource loading: http(s), file, data:, about:; cookies; charset sniffing |
 | `internal/brotli`, `internal/zstd` | netload | Pure-Go Brotli (copy of gfx/text's) and Zstandard (RFC 8878) decoders with output/window caps |
 | `profile` | netload | On-disk user profile: persistent cookies, HSTS, HTTP disk cache, localStorage, history, bookmarks; in-memory private mode |
@@ -253,7 +253,7 @@ func DecodeImage(r io.Reader) (image.Image, string, error)  // wraps our own ima
 ### gfx/text
 ```go
 type Face interface{ Metrics() Metrics /*Ascent, Descent, LineGap, XHeight, CapHeight, UnderlinePos/Thickness*/; ... }
-type FontDB struct{...}    // embedded Go fonts (x/image/font/gofont) as guaranteed fallback + system fonts discovered by scanning /usr/share/fonts, ~/.fonts (TTF/OTF/TTC parsed by sfnt in pure Go); @font-face web fonts (TTF/OTF/WOFF; WOFF2 if feasible) added at runtime
+type FontDB struct{...}    // embedded Go fonts (x/image/font/gofont data) as guaranteed fallback + system fonts discovered by scanning /usr/share/fonts, ~/.fonts (TTF/OTF/TTC parsed by gfx/text/sfnt in pure Go); @font-face web fonts (TTF/OTF/WOFF/WOFF2) added at runtime
 func (db *FontDB) Match(families []string, weight int, style Style, stretch int) Face   // CSS font matching incl. generic families serif/sans-serif/monospace/system-ui
 func Shape(face Face, size float64, s string, opts ShapeOptions) []Glyph  // glyph IDs + advances + kerning; per-rune fallback across faces; letter/word spacing
 func (g Glyphs) Path(origin geom.Point) *gfx.Path                       // outlines for gfx fill

@@ -60,7 +60,7 @@ func isSFNT(data []byte) bool {
 }
 
 // Decode converts WOFF 1.0 or WOFF 2.0 data into sfnt bytes suitable for
-// golang.org/x/image/font/sfnt. Plain sfnt input is returned unchanged.
+// browser/gfx/text/sfnt. Plain sfnt input is returned unchanged.
 func Decode(data []byte) (out []byte, err error) {
 	defer func() {
 		if r := recover(); r != nil {

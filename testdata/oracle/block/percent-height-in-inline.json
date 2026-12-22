@@ -1,0 +1,11 @@
+{
+  "title": "percentage heights of blocks inside an inline box resolve against the block container (auto there: the percentage behaves as auto)",
+  "source": "original (real-site survey: substack thumbnails in <picture>)",
+  "probes": [
+    {"layout": "#a"},
+    {"layout": "#b"},
+    {"layout": "#c", "marker": "#c00000"},
+    {"layout": "#d", "marker": "#00c000"},
+    {"layout": "#e"}
+  ]
+}

@@ -25,9 +25,14 @@ type Engine struct {
 
 	// BaseURL resolves relative URLs in inline style declarations.
 	BaseURL string
-	// ContainerQuery evaluates @container rules for an element (layout
-	// dependent). When nil, rules inside @container never apply.
+	// ContainerQuery, if set, evaluates @container rules for an element
+	// (overrides the evaluation through Containers).
 	ContainerQuery func(el Element, rule *ContainerRule) bool
+	// Containers provides container styles and layout sizes for
+	// @container rules and cq units (container.go). When both it and
+	// ContainerQuery are nil, rules inside @container never apply and cq
+	// units resolve against the viewport.
+	Containers ContainerHost
 
 	index      map[PseudoElement]*ruleSet
 	dirty      bool
@@ -48,6 +53,11 @@ type Engine struct {
 	touched []PropID
 	bloom   bloomCache
 	epoch   uint64
+
+	// container queries (container.go)
+	curPseudo        PseudoElement // pseudo-element being matched
+	usesContainers   bool
+	containerPending bool
 }
 
 // MediaEnv returns the current media environment.
@@ -90,7 +100,7 @@ func (e *Engine) SetQuirks(q bool) {
 
 // Invalidate must be called after a sheet was mutated (CSSOM) or an
 // imported sheet finished loading.
-func (e *Engine) Invalidate() { e.dirty = true }
+func (e *Engine) Invalidate() { e.dirty = true; e.bloom = bloomCache{} }
 
 // Keyframes returns the @keyframes rule for name (nil if none).
 func (e *Engine) Keyframes(name string) *KeyframesRule {
@@ -274,7 +284,7 @@ func (e *Engine) addRules(rules []Rule, bc buildCtx, order *int, depth int) {
 				e.layerFor(bc, n)
 			}
 		case *ContainerRule:
-			if e.ContainerQuery == nil {
+			if e.ContainerQuery == nil && e.Containers == nil {
 				continue
 			}
 			nbc := bc
@@ -414,14 +424,21 @@ func (b *bloomFilter) has(h uint32) bool {
 	return b[(h2%bloomBits)/64]&(1<<((h2%bloomBits)%64)) != 0
 }
 
+// ancestorHashes lists hashes of type/class/ID simple selectors that some
+// ancestor of the subject must carry. Compound i+1 matches an ancestor of
+// the subject exactly when the combinator between compounds i and i+1 is a
+// descendant or child combinator: compound i matches the subject, an
+// ancestor of it, or a sibling of one of those (whose parent is again an
+// ancestor or the subject's parent). A compound reached through a sibling
+// combinator (+, ~) is only a sibling of the subject or of an ancestor and
+// must not be required in the ancestor filter: "A ~ B C" requires B, not A.
+// Only plain simple selectors are used; pseudo-classes (:is(), :not(),
+// :has(), :host-context(), nesting &) are ignored, which is conservative.
+// ::slotted()/::part()/:host rules bypass the filter (scoping.go).
 func ancestorHashes(sel *Selector) []uint32 {
 	var out []uint32
-	passed := false
 	for i := 0; i < len(sel.compounds)-1 && len(out) < 8; i++ {
-		if sel.compounds[i].comb == CombDescendant || sel.compounds[i].comb == CombChild {
-			passed = true
-		}
-		if !passed {
+		if c := sel.compounds[i].comb; c != CombDescendant && c != CombChild {
 			continue
 		}
 		for _, s := range sel.compounds[i+1].simples {
@@ -548,17 +565,28 @@ func (e *Engine) collectSet(rs *ruleSet, el Element, ctx *MatchContext, ctxRank 
 }
 
 func (e *Engine) entryMatches(ent *ruleEntry, el Element, ctx *MatchContext) bool {
-	for _, c := range ent.containers {
-		if !e.ContainerQuery(el, c) {
+	if ent.scope != nil {
+		if !e.scopedMatch(ent, el, ctx) {
+			return false
+		}
+	} else {
+		ctx.steps = 0
+		ctx.scopeRoot = nil
+		if !ent.sel.matches(el, ctx) {
 			return false
 		}
 	}
-	if ent.scope != nil {
-		return e.scopedMatch(ent, el, ctx)
+	// container conditions last: they walk ancestors and need layout
+	for _, c := range ent.containers {
+		if e.ContainerQuery != nil {
+			if !e.ContainerQuery(el, c) {
+				return false
+			}
+		} else if !e.containerMatches(el, e.curPseudo, c) {
+			return false
+		}
 	}
-	ctx.steps = 0
-	ctx.scopeRoot = nil
-	return ent.sel.matches(el, ctx)
+	return true
 }
 
 func (e *Engine) scopedMatch(ent *ruleEntry, el Element, ctx *MatchContext) bool {
@@ -926,6 +954,9 @@ func (e *Engine) build(el Element, parent *ComputedStyle, pseudo PseudoElement, 
 	rlh := parent.rootLineHeightPx()
 	cx.lc = lengthCtx{fontSize: parent.FontSize, rootFontSize: rfs, lineHeight: parent.LineHeightPx(), rootLineHeight: rlh,
 		vw: e.media.Width, vh: e.media.Height}
+	if e.Containers != nil && !isRoot {
+		cx.lc.cq = &cqCtx{e: e, el: el, pseudo: pseudo}
+	}
 	if isRoot {
 		cx.lc.rootFontSize = 16
 		cx.lc.rootLineHeight = 16 * 1.2
@@ -1065,10 +1096,14 @@ func fixup(cs, parent *ComputedStyle, isRoot bool, pseudo PseudoElement) {
 	blockify := isRoot || cs.Float != FloatNone || cs.Position == PositionAbsolute || cs.Position == PositionFixed
 	if !isRoot && parent != nil && (pseudo == PseudoNone || pseudo == PseudoBefore || pseudo == PseudoAfter) {
 		pd := parent.Display
+		if pd.IsContents() {
+			pd = parent.contentsParent
+		}
 		if (pd.Inner == DisplayInnerFlex || pd.Inner == DisplayInnerGrid || pd.Inner == DisplayInnerWebkitBox) && !pd.IsInternal() && !pd.IsNone() && !pd.IsContents() {
 			blockify = true
 		}
 	}
+	cs.origInline = cs.Display.IsInlineLevel()
 	if blockify && !cs.Display.IsNone() {
 		if cs.Display.IsContents() {
 			if isRoot {
@@ -1080,6 +1115,12 @@ func fixup(cs, parent *ComputedStyle, isRoot bool, pseudo PseudoElement) {
 	}
 	if pseudo == PseudoMarker {
 		cs.Display = DisplayInline
+	}
+	if cs.Display.IsContents() && !isRoot && parent != nil {
+		cs.contentsParent = parent.Display
+		if parent.Display.IsContents() {
+			cs.contentsParent = parent.contentsParent
+		}
 	}
 	zeroIf := func(w *float64, s BorderStyle) {
 		if s == BorderStyleNone || s == BorderStyleHidden {

@@ -1,0 +1,11 @@
+{
+  "title": "Web Locks: grant order (exclusive/shared), ifAvailable, steal, signal, query(), errors",
+  "source": "original",
+  "wait": "window.done===true",
+  "allow_errors": true,
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

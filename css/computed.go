@@ -22,9 +22,8 @@ type ComputedStyle struct {
 	InheritedStyle
 	ResetStyle
 
-	// Custom holds custom properties (--x) after var() substitution.
-	// Treat as immutable; it may be shared with the parent.
-	// It is immutable and shared between parent and child styles (see
+	// Custom holds custom properties (--x) after var() substitution. It is
+	// immutable and shared between parent and child styles (see
 	// CustomProps); never mutate it, build a new one instead.
 	Custom *CustomProps
 }
@@ -127,11 +126,23 @@ type InheritedStyle struct {
 	rootLineHeight float64
 	fontSizeKW     int8    // >0: font-size derives from keyword (index+1)
 	fontSizeFactor float64 // multiplier applied to the keyword size
+	// contentsParent is set on display:contents elements: the display of
+	// the nearest ancestor that generates a box, so that its children can
+	// be blockified as flex/grid items (CSS Display 3 §2.5, §2.7).
+	contentsParent Display
 }
+
+// OriginalDisplayInline reports whether the element's display was
+// inline-level before blockification (floats, abspos, flex/grid items).
+// The static position of an absolutely positioned box depends on it.
+func (cs *ComputedStyle) OriginalDisplayInline() bool { return cs.origInline }
 
 // ResetStyle groups non-inherited properties.
 type ResetStyle struct {
 	Display   Display
+	// origInline records an inline-level display before blockification
+	// (see OriginalDisplayInline).
+	origInline bool
 	Position  Position
 	Float     Float
 	Clear     Clear

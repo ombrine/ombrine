@@ -24,6 +24,7 @@ Driving the event loop:
 | `DispatchTo(t dom.EventTarget, ev)` | Same as `DispatchEvent`, but for any target. |
 | `NextTimerDeadline() (time.Time, bool)` / `RunDueTimers(now)` | Timers. Each timer runs as its own task, followed by a checkpoint. |
 | `HasAnimationFrameCallbacks()` / `RunAnimationFrameCallbacks(ts)` | rAF. `ts` uses the `performance.now()` timebase (`NowMS()`). |
+| `UpdateAnimations(nowMS)` / `CommitAnimations()` | Web Animations: "update animations and send events" (timelines, finished states, replaced animations, a checkpoint, then the queued `finish`/`cancel`/`remove` events) once per rendering step before the rAF callbacks; then, after them, the pending play/pause tasks (start times, `ready` promises). See "Web Animations". |
 | `UpdateRenderingObservers()` / `HasRenderingObservers()` | Re-evaluates `matchMedia` lists, then runs ResizeObserver and IntersectionObserver steps. Call it once per frame after layout (the engine does). |
 | `PerformMicrotaskCheckpoint()` | Drains promise jobs, delivers MutationObserver records and reports unhandled rejections. |
 | `FireLifecycle(name)` | `"DOMContentLoaded"`, `"load"` (plus `pageshow`), `"pagehide"`, `"beforeunload"`, `"unload"`, `"visibilitychange"`; any other name fires a plain event at the window. |
@@ -49,7 +50,8 @@ disables it). When it fires, the script gets the console warning
 `Script terminated: ...` and the page stays usable. `MemoryLimit`,
 `UserAgent`, `DevicePixelRatio`, `ScreenWidth`/`ScreenHeight`,
 `Language` and `Debug` (prints Go stacks of internal errors) are also
-available.
+available. `MaxWorkers`, `WorkerMemoryLimit` and `WorkerTimeLimit`
+configure dedicated workers (see Messaging and workers).
 
 ### Host
 
@@ -130,6 +132,31 @@ fallback: `pauseAnimations`/`unpauseAnimations`/`animationsPaused`/
 the `dur` attribute (NotSupportedError otherwise) and `animVal` equals
 `baseVal`.
 
+#### Web Animations (`AnimationTimelineHost`)
+
+```go
+type AnimationTimelineHost interface {
+    AnimationTimeline() (tl *anim.Timeline, now time.Duration)
+    InvalidateAnimationStyles(nodes []*dom.Node) // nil: every style
+}
+```
+
+The engine implements it (engine/waapi.go). `AnimationTimeline` returns
+the document's `anim.Timeline`, created on demand and installed as
+`style.Resolver.Override` exactly as for CSS animations, and `now`, the
+current value of the clock passed to `tl.Update`. webapi installs its
+script effect source with `tl.SetScriptSource` (anim/README.md) and
+reports with `tl.SetScriptRunning` whether script animations need
+frames, which `tl.Running()` includes. `InvalidateAnimationStyles` drops
+the cached styles of the nodes whose script-animated values changed (and
+their descendants) and schedules relayout and repaint. The engine must
+also call `Window.UpdateAnimations(NowMS())` before and
+`Window.CommitAnimations()` after the rAF callbacks of each rendering
+step. Without the extension script animations still run (a 16 ms timer
+stands in for frames) but are not rendered and `getAnimations` returns
+no CSS animations. webapitest implements it on the virtual clock
+(`Env.Frame` plays the engine's part, `Env.AnimUpdate` runs `tl.Update`).
+
 `Host.Layout()` must return an up-to-date `*layout.Tree` (or `nil`).
 Geometry APIs call it synchronously. That is a forced layout, as in
 browsers. Layout coordinates are document coordinates; webapi subtracts
@@ -169,6 +196,251 @@ synchronously in its observer.
 handed to `Host.PushState` does not depend on the runtime. Give the same
 value back to `PopState`. Platform objects take part in cloning through
 `RegisterCloneable`.
+
+`clone.go` is the one structured clone used by `structuredClone`,
+`postMessage` (window, frames, ports, workers), BroadcastChannel and
+history. Serialization produces a runtime-independent tree that is
+deserialized in the receiving realm, possibly on another goroutine. It
+handles primitives and wrappers, Date, RegExp, Map/Set, Array/Object,
+ArrayBuffer (resizable too) and views, Error types and DOMException, and
+registered platform objects (Blob/File, ImageData, ImageBitmap). The
+transfer list covers ArrayBuffers (detached), MessagePorts (moved to the
+receiver) and ImageBitmaps (closed). Functions, symbols, DOM nodes,
+windows and other platform objects throw DataCloneError. Cycles and
+shared references are preserved. Depth is capped at 2000 (RangeError);
+graphs over 4M values or 512 MiB throw DataCloneError. A value the
+receiving realm cannot deserialize fires `messageerror` instead.
+
+### Messaging and workers
+
+`messaging.go`: MessageChannel/MessagePort and BroadcastChannel.
+`worker.go`/`worker_scope.go`: dedicated workers. `typeof SharedWorker`
+is `"undefined"` and `navigator.serviceWorker` does not exist.
+
+- A port's state is guarded by one package mutex, so entangled ports may
+  live in different windows and workers. Each message is delivered by one
+  task (source "posted-message") queued with `Window.Post` on the event
+  loop that owns the receiving port. A port moved in transit keeps its
+  queue, and the queue drains in the new owner once the port is enabled
+  (`start()` or setting `onmessage`). A closed window drops its ports'
+  messages. A port queue holds at most 65536 messages; later ones are
+  dropped.
+- BroadcastChannel delivers to same-name channels in other windows and
+  workers that share the storage key: origin plus top-level site
+  (scheme + eTLD+1; opaque origins only match themselves). Frames under a
+  different top-level site do not hear each other.
+- `new Worker(url, {type, name, credentials})` gives each worker its own
+  `Window` (a `WorkerGlobalScope` with the shared bindings: no document,
+  no UI or DOM interfaces), its own js.Runtime, a goroutine and an event
+  loop (tasks, timers, microtasks, rAF at 60 Hz). Workers can use fetch,
+  XHR (no `responseXML`), WebSocket, importScripts (classic), static and
+  dynamic module imports through the module loader, nested workers,
+  ports, BroadcastChannel, OffscreenCanvas, crypto and streams.
+- The script URL must be same-origin with the creator, a `blob:` URL
+  created by the same origin (the worker inherits the creator's origin),
+  or a `data:` URL (the worker gets an opaque origin). A cross-origin URL
+  throws SecurityError. The script goes through secfetch in same-origin
+  mode with redirects checked, and a module worker or any http(s) script
+  needs a JavaScript MIME type. Load failures fire a plain `error` event
+  at the Worker. An exception the worker does not handle fires an
+  ErrorEvent (`error` null) at the Worker. If that event is not canceled,
+  the error reaches the creator's global `onerror`, then propagates
+  further up through nested workers.
+- Limits: `Options.MaxWorkers` (default 16; negative removes `Worker`)
+  counts every live worker of a top-level page, frames and nested workers
+  included. Creating more logs a warning and fires `error` at the new
+  Worker. Each worker runtime gets `Options.WorkerMemoryLimit` (default
+  256 MiB) and `Options.WorkerTimeLimit` (default none: workers may run
+  long loops, and `terminate()` stops them). An event loop holds at most
+  100000 queued tasks.
+- `terminate()`, `close()` in the worker, and `Window.Close` of the
+  creator interrupt the worker runtime (rt.Interrupt, effective within
+  milliseconds even in a busy loop), cancel its network context and end
+  its goroutine. The engine closes the window on navigation and
+  Page.Close, so workers die with their document. `Window.LiveWorkers()`
+  reports the count for tests.
+- A worker's console messages go to the creator's Host console.
+
+## Web Crypto
+
+`subtle*.go`: `crypto.subtle` (SubtleCrypto) and `CryptoKey` on the Go
+standard library, installed only in secure contexts (the
+`isSecureContext` predicate: https, file:, about:, localhost/loopback);
+elsewhere `crypto.subtle` and both interfaces are absent, as in Chrome.
+
+- Algorithms: SHA-1/256/384/512, HMAC, AES-CBC/CTR/GCM (all GCM tag
+  lengths, any IV length), AES-KW (RFC 3394), PBKDF2, HKDF, ECDSA and
+  ECDH on P-256/384/521 (raw r||s signatures, compressed points accepted),
+  Ed25519, X25519, RSASSA-PKCS1-v1_5, RSA-PSS (saltLength 0 included),
+  RSA-OAEP (label). Formats raw/spki/pkcs8/jwk per algorithm, plus
+  Chromium's `raw-secret`/`raw-public` and `getPublicKey()`. wrapKey and
+  unwrapKey with any encrypt/decrypt algorithm or AES-KW, including
+  "jwk" (JSON with sorted keys, byte-identical to Chromium).
+- Normalization follows WebIDL dictionary order; every error rejects the
+  promise (DOMException names and messages modelled on Chromium 156).
+  CryptoKey `algorithm`/`usages` are cached per wrapper (spec; Chromium
+  returns new objects). CryptoKeys are structured-cloneable.
+- Execution, as in Chromium 156: cheap operations settle before the
+  method returns; PBKDF2 and inputs over 16 MiB go to a per-window FIFO
+  goroutine; RSA key generation and RSA work on keys of 4096 bits or more
+  go to a heavy queue (2 goroutines per window, NumCPU/2 process-wide).
+  Results come back through `Window.Post`; closing the window drops them
+  and stops PBKDF2.
+- Bounds: RSA generation 256..8192 bits (multiple of 8, rounded down to a
+  multiple of 128 like BoringSSL), exponent 3 or 65537; imported RSA keys
+  at most 16384 bits; crypto/rsa refuses keys under 1024 bits
+  (OperationError; Chromium accepts them). AES-192 is refused as in
+  Chromium. PBKDF2: at most 1e8 iterations, 1 MiB output, 1e9 HMAC
+  blocks in total; generated HMAC keys at most 2^20 bits.
+
+## Performance timeline
+
+`perf.go` (User Timing L3, Performance), `perf_timeline.go` (navigation,
+resource, observer, legacy timing), `perf_net.go` (network timing):
+
+- `performance.mark/measure` follow User Timing L3 and Chromium 156:
+  detail cloning, legacy timing names, error names. Each list holds at
+  most 50000 entries. `getEntries*` return one wrapper per entry, sorted
+  by startTime. `toJSON()` returns `{timeOrigin, timing, navigation}`.
+- PerformanceNavigationTiming: one entry with Chromium's attribute set and
+  toJSON key order. `performance.timing` and `performance.navigation` use
+  the same data. Optional host extension `NavigationTimingHost`
+  (`NavigationTiming() (NavigationTiming, bool)`) provides the document
+  fetch times, which use the Host clock. An earlier `Start` becomes
+  timeOrigin. `FireLifecycle` records the DOM milestones; domInteractive is
+  set at DOMContentLoaded. Without the host, fetch times fall back to
+  timeOrigin.
+- PerformanceResourceTiming:
+  - fetch() and XHR record their own entries (`timedFetch`, `NetTimer`).
+  - The engine reports its resources with `Window.AddResourceTiming(ResourceTiming)`
+    (times relative to timeOrigin, Host clock). It is safe on the window
+    goroutine only; use `Post` from other goroutines.
+  - The Timing-Allow-Origin check (`*` or the serialized origin, applied
+    over every URL in URLList unless `CORSSameOrigin` is set) zeroes the
+    detail attributes of cross-origin entries.
+  - The buffer holds 250 entries by default, with a secondary buffer of
+    1000, `resourcetimingbufferfull`, `setResourceTimingBufferSize` and
+    `clearResourceTimings`.
+- `NetTimer` (exported for the engine) records DNS, connect, TLS and first
+  byte per redirect hop through `httptrace` on the request context.
+  `Finish(resp)` fills the body sizes and status. `OnFinish(fn)` is called
+  once.
+- PerformanceObserver: `observe({entryTypes}|{type, buffered})`,
+  `takeRecords`, `disconnect`, and a frozen `supportedEntryTypes` (mark,
+  measure, navigation, resource). Callbacks run as one queued task,
+  "performance-timeline", per batch. `droppedEntriesCount` is passed on the
+  first call after a buffered observe. Workers get the observer, User
+  Timing and resource timing; navigation and legacy timing are
+  window-only.
+
+## Streams
+
+WHATWG Streams as Go host classes (no JS polyfill); one `streamsRT` per
+window (`w.streams()`) holds the classes and the original
+`%Promise.prototype.then%`, captured at install time.
+
+- `streams.go`: promise helpers (upon/then/markHandled, microtask),
+  queue-with-sizes, queuing strategies, binary helpers (views, transfer via
+  `DetachArrayBuffer`, no per-byte copies). `streams_readable.go`:
+  ReadableStream, default controller and reader, tee, async iteration,
+  `ReadableStream.from`. `streams_byte.go`: byte streams, BYOB reader
+  (`read(view, {min})`), BYOB request, byte tee. `streams_pipe.go`:
+  pipeTo/pipeThrough (Chromium PipeToEngine ordering). `streams_writable.go`,
+  `streams_transform.go` (also `goTransformer` for Go-backed transforms and
+  `pump` for bounded output), `streams_text.go` (TextEncoderStream,
+  TextDecoderStream), `compression.go` (Compression/DecompressionStream:
+  gzip, deflate, deflate-raw; inflation runs on an `iter.Pull` coroutine,
+  64 KiB output chunks, truncation and trailing data are TypeErrors).
+- `streams_fetch.go`: `Response.body`/`Request.body` (a byte stream over the
+  buffered body, same object on every get), `bodyUsed` = disturbed, locked
+  or disturbed bodies reject, `new Response(stream)`,
+  `new Request(url, {body: stream, duplex: "half"})`, clone tees,
+  `Blob.prototype.stream`. Hooks into network_fetch.go are small calls
+  (`bodyUnusable`, `bodyStreamValue`, `streamBodyArg`, `consumeStreamBody`,
+  `cloneBody`, `fetchStreamBody`).
+- Untrusted input: queues are capped at 2^18 chunks (RangeError, the
+  stream errors) and pending read/write requests at 2^18 (the extra
+  request rejects); long chains run through microtasks, not recursion.
+- Tests: streams_test.go, zz_streams_probe_test.go; oracle cases
+  js/streams-ordering, js/streams-pipe-ordering, js/compression-streams,
+  js/streams-fetch-body, js/text-encoding-streams.
+
+## Web Locks
+
+`locks.go`: `navigator.locks` (LockManager, Lock), present only in secure
+contexts and only on windows.
+
+- One manager per origin, shared by every window in the process and
+  protected by a mutex. Grants reach each window through `Post`. A client
+  is a window; `query().clientId` is a per-window UUID.
+- exclusive/shared modes, ifAvailable, steal (the stolen request rejects
+  with AbortError), signal (rejects with the abort reason), query(). The
+  option errors and their order match Chromium. Names starting with "-"
+  give NotSupportedError.
+- `Window.Close` (`w.ctx` canceled) releases the window's held locks and
+  drops its pending requests, so other windows' requests are granted.
+- At most 1000 pending requests per client (QuotaExceededError).
+
+## CSS Custom Highlight API
+
+`highlight.go`: Highlight (setlike over AbstractRange, priority, type),
+HighlightRegistry (maplike, plus `highlightsFromPoint(x, y)`) and the
+`CSS.highlights` accessor. The registry is per document.
+
+- For painting: `Window.Highlights() []CustomHighlight` returns the
+  registered highlights in registration order (name, priority, type, and
+  the ranges as `HighlightRange` dom boundary points; ranges in other
+  documents and collapsed ranges are included, so the caller filters).
+  Call it on the event-loop goroutine. `Window.HighlightsGeneration()` changes
+  whenever a registry, a Highlight or its priority/type changes, and the
+  change requests a render. Range mutation is not tracked; layout must
+  re-resolve ranges each paint.
+- Bounds: 2^18 ranges per Highlight and 10000 registry names
+  (QuotaExceededError).
+
+## ARIA reflection
+
+`aria.go`: ARIAMixin on Element and ElementInternals: `role` and every
+`aria*` nullable string property, as in Chromium 156 (see
+testdata/oracle/js/aria-reflection), plus the element references:
+`ariaActiveDescendantElement` and the `aria{Actions,Controls,DescribedBy,
+Details,ErrorMessage,FlowTo,LabelledBy}Elements` lists. An explicitly set
+element is kept until the content attribute changes (the setter writes "").
+Getters apply the shadow-including ancestor rule. Lists are cached frozen
+arrays and skip duplicates. `ariaNotify()` does nothing (no
+accessibility tree).
+
+## Web Animations
+
+`waapi*.go`: `Animation` (EventTarget: `id`, `effect`, `timeline`,
+`startTime`, `currentTime`, `playbackRate`, `playState`, `replaceState`,
+`pending`, `ready`/`finished` promises, `onfinish`/`oncancel`/`onremove`,
+`play`/`pause`/`reverse`/`cancel`/`finish`/`updatePlaybackRate`/
+`persist`/`commitStyles`), `AnimationEffect`/`KeyframeEffect`
+(constructor and copy constructor, `getKeyframes`/`setKeyframes` in the
+array and property-indexed forms, `getTiming`/`getComputedTiming`/
+`updateTiming`, `target`, `pseudoElement`, `composite`),
+`AnimationTimeline`/`DocumentTimeline` (`originTime`),
+`AnimationPlaybackEvent`, `CSSAnimation`/`CSSTransition`,
+`Element.animate`/`getAnimations({subtree})`, `document.timeline`,
+`document.getAnimations()` and `ShadowRoot.getAnimations()`.
+
+The timing model follows Web Animations Level 1 (waapi_timing.go,
+waapi_anim.go): hold and start times, pending play/pause tasks run by
+`CommitAnimations` at the frame's timeline time, the finished
+notification steps (microtask, or synchronous for `finish()`), promise
+replacement, AbortError rejections marked handled, the pending animation
+event queue sorted by scheduled time, and the removal of replaced
+fill animations. Timeline times use the `performance.now()` timebase and
+stay constant within a frame while animations run. Script effects are
+handed to the document's `anim.Timeline` (composited after CSS
+transitions and animations, in creation order), so layout, paint and
+`getComputedStyle` see them. CSS animations and transitions are exposed
+as `CSSAnimation`/`CSSTransition` objects (stable identity, timing,
+keyframes, composite order transitions, animations, script animations)
+read from `anim.Timeline.CSSAnimations`. Bounds: 1000 keyframes per
+effect, 512 properties per keyframe, 20000 tracked animations, 10000
+queued events.
 
 ## Shadow DOM and custom elements
 

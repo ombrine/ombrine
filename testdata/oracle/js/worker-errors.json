@@ -1,0 +1,14 @@
+{
+  "title": "Dedicated worker: error events (uncaught, handled in the worker, syntax, load failures) and their propagation",
+  "source": "original",
+  "wait": "window.done===true",
+  "allow_errors": true,
+  "probes": [
+    {
+      "js": "R.log.slice().sort()"
+    },
+    {
+      "js": "R.win"
+    }
+  ]
+}

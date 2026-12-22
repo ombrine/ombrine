@@ -2,7 +2,9 @@ package webapi
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"image"
 	"strings"
 
 	"browser/dom"
@@ -11,7 +13,10 @@ import (
 
 // sval is a runtime-independent serialized value (structured
 // serialization). Objects referenced several times share one *sval, so
-// cycles survive.
+// cycles survive. An sval holds only Go data, so it can be serialized on
+// one agent's goroutine and deserialized on another's (postMessage to
+// workers, BroadcastChannel). Deserialization never mutates it, except
+// for transferred ArrayBuffers, whose bytes move to the receiver.
 type sval struct {
 	kind   byte // see svXxx
 	b      bool
@@ -46,6 +51,17 @@ const (
 	svBoxed
 	svHost
 	svDOMException
+	svPort // a transferred MessagePort: length indexes message.ports
+)
+
+// Bounds of one structured serialization: the object graph depth (Go
+// recursion), the number of serialized values and the bytes copied
+// (strings, buffers). Deeper graphs throw a RangeError (as V8's stack
+// check does); bigger ones a DataCloneError.
+const (
+	maxCloneDepth = 2000
+	maxCloneNodes = 1 << 22
+	maxCloneBytes = 512 << 20
 )
 
 const cloneHelperSrc = `(function(){
@@ -142,16 +158,35 @@ type cloneable struct {
 
 // RegisterCloneable makes platform objects structured-cloneable:
 // serialize returns a runtime-independent Go value for objects it handles
-// (ok=false for others); deserialize recreates an object in this window.
-// Serialized values must not reference JS values of this runtime.
+// (ok=false for others); deserialize recreates an object in this window
+// and returns undefined or null for values it does not know (the value
+// may come from another realm, a worker for example, whose registrations
+// differ). Serialized values must not reference JS values of any runtime
+// and must be safe to read from another goroutine.
 func (w *Window) RegisterCloneable(serialize func(o *js.Object) (any, bool), deserialize func(v any) js.Value) {
 	w.cloneables = append(w.cloneables, cloneable{serialize, deserialize})
 }
 
+// serState is the state of one serialization.
+type serState struct {
+	memo  map[*js.Object]*sval
+	nodes int
+	bytes int64
+	ports []*portCore // transferred MessagePorts (messaging.go)
+}
+
+func (st *serState) charge(n int) error {
+	st.nodes++
+	st.bytes += int64(n) + 32
+	if st.nodes > maxCloneNodes || st.bytes > maxCloneBytes {
+		return DOMErr("DataCloneError", "Data cannot be cloned, out of memory.")
+	}
+	return nil
+}
+
 // serialize implements StructuredSerialize.
 func (w *Window) serialize(v js.Value) (*sval, error) {
-	memo := map[*js.Object]*sval{}
-	return w.ser(v, memo, 0)
+	return w.ser(v, &serState{memo: map[*js.Object]*sval{}}, 0)
 }
 
 // transferList converts a sequence<object> transfer list (undefined:
@@ -171,21 +206,59 @@ func (c *Call) transferList(v js.Value) []*js.Object {
 	return list
 }
 
-// serializeTransfer implements StructuredSerializeWithTransfer. Only
-// ArrayBuffers are transferable: they are detached after serialization
-// succeeds and their bytes move into the serialized value (no copy).
+// message is a serialized message with its transferred MessagePorts
+// (StructuredSerializeWithTransfer). It is runtime independent.
+type message struct {
+	data  *sval
+	ports []*portCore // in transfer-list order: MessageEvent.ports
+}
+
+// serializeTransfer implements StructuredSerializeWithTransfer for
+// callers that do not deliver ports (history state, structuredClone of
+// values without ports).
 func (w *Window) serializeTransfer(v js.Value, transfer []*js.Object) (*sval, error) {
-	if len(transfer) == 0 {
-		return w.serialize(v)
+	m, err := w.serializeMessage(v, transfer)
+	if err != nil {
+		return nil, err
 	}
-	memo := map[*js.Object]*sval{}
+	return m.data, nil
+}
+
+// serializeMessage implements StructuredSerializeWithTransfer.
+// Transferable objects are ArrayBuffers (detached once serialization
+// succeeds; their bytes move into the message without a copy) and
+// MessagePorts (detached from this realm; messages queued for them wait
+// until the message is deserialized) and ImageBitmaps (cloned, then
+// closed). On error nothing is transferred.
+func (w *Window) serializeMessage(v js.Value, transfer []*js.Object) (*message, error) {
+	st := &serState{memo: map[*js.Object]*sval{}}
+	var portObjs []*messagePort
+	var bitmaps []*imageBitmapHost
 	for i, t := range transfer {
-		if _, ok := memo[t]; ok {
+		if _, ok := st.memo[t]; ok {
+			if _, isPort := t.Host().(*messagePort); isPort {
+				return nil, DOMErr("DataCloneError", fmt.Sprintf("Message port at index %d is a duplicate of an earlier port.", i))
+			}
 			return nil, DOMErr("DataCloneError", fmt.Sprintf("ArrayBuffer at index %d is a duplicate of an earlier ArrayBuffer.", i))
+		}
+		if mp, ok := t.Host().(*messagePort); ok && w.isClass(t, "MessagePort") {
+			if mp.core == nil {
+				return nil, DOMErr("DataCloneError", fmt.Sprintf("Port at index %d is already neutered.", i))
+			}
+			st.memo[t] = &sval{kind: svPort, length: len(portObjs)}
+			portObjs = append(portObjs, mp)
+			continue
+		}
+		if bh, ok := t.Host().(*imageBitmapHost); ok && w.isClass(t, "ImageBitmap") {
+			if bh.closed {
+				return nil, DOMErr("DataCloneError", fmt.Sprintf("ImageBitmap at index %d is detached.", i))
+			}
+			bitmaps = append(bitmaps, bh) // cloned, then closed (transfer)
+			continue
 		}
 		if _, ok := t.ArrayBufferBytes(); ok {
 			if _, ok := w.bufferSource(t.Value()); ok { // not shared
-				memo[t] = &sval{kind: svBuffer, b: true}
+				st.memo[t] = &sval{kind: svBuffer, b: true}
 				continue
 			}
 		} else if w.IsBufferSource(t.Value()) && !w.isView(t.Value()) {
@@ -193,18 +266,37 @@ func (w *Window) serializeTransfer(v js.Value, transfer []*js.Object) (*sval, er
 		}
 		return nil, DOMErr("DataCloneError", fmt.Sprintf("Value at index %d does not have a transferable type.", i))
 	}
-	s, err := w.ser(v, memo, 0)
+	s, err := w.ser(v, st, 0)
 	if err != nil {
 		return nil, err
 	}
+	m := &message{data: s}
+	for _, bh := range bitmaps {
+		bh.closed = true
+		bh.img = image.NewRGBA(image.Rectangle{})
+	}
 	for _, t := range transfer {
+		sv := st.memo[t]
+		if sv == nil || sv.kind != svBuffer {
+			continue
+		}
 		data, _ := t.DetachArrayBuffer()
 		if data == nil {
 			data = []byte{}
 		}
-		memo[t].bytes = data
+		sv.bytes = data
 	}
-	return s, nil
+	for _, mp := range portObjs {
+		m.ports = append(m.ports, mp.detach())
+	}
+	return m, nil
+}
+
+// isClass reports whether o is an instance of the named class of this
+// realm.
+func (w *Window) isClass(o *js.Object, name string) bool {
+	cl := w.classes[name]
+	return cl != nil && cl.Is(o)
 }
 
 // isView reports whether v is an ArrayBufferView (ArrayBuffer.isView).
@@ -213,9 +305,9 @@ func (w *Window) isView(v js.Value) bool {
 	return err == nil && r.BoolValue()
 }
 
-func (w *Window) ser(v js.Value, memo map[*js.Object]*sval, depth int) (*sval, error) {
-	if depth > 2000 {
-		return nil, RangeErr("Maximum structured clone depth exceeded")
+func (w *Window) ser(v js.Value, st *serState, depth int) (*sval, error) {
+	if depth > maxCloneDepth {
+		return nil, RangeErr("Maximum call stack size exceeded")
 	}
 	switch {
 	case v.IsUndefined():
@@ -227,39 +319,59 @@ func (w *Window) ser(v js.Value, memo map[*js.Object]*sval, depth int) (*sval, e
 	case v.IsNumber():
 		return &sval{kind: svNumber, f: v.Float()}, nil
 	case v.IsString():
-		return &sval{kind: svString, s: v.StringValue()}, nil
+		s := v.StringValue()
+		if err := st.charge(len(s)); err != nil {
+			return nil, err
+		}
+		return &sval{kind: svString, s: s}, nil
 	case v.IsBigInt():
 		s, _ := w.rt.ToString(v)
+		if err := st.charge(len(s)); err != nil {
+			return nil, err
+		}
 		return &sval{kind: svBigInt, s: s}, nil
 	case v.IsSymbol():
 		return nil, dataCloneErr("Symbol()")
 	}
 	o := v.Object()
-	if s, ok := memo[o]; ok {
+	if o == nil {
+		return &sval{kind: svUndefined}, nil
+	}
+	if s, ok := st.memo[o]; ok {
 		return s, nil
+	}
+	if err := st.charge(0); err != nil {
+		return nil, err
 	}
 	if _, ok := o.ArrayBufferBytes(); ok {
 		b, ok := w.bufferSource(v)
 		if !ok {
 			return nil, dataCloneErr("SharedArrayBuffer")
 		}
+		if err := st.charge(len(b)); err != nil {
+			return nil, err
+		}
 		s := &sval{kind: svBuffer, bytes: bytes.Clone(b), length: -1}
 		if mx, err := w.cloneCall("bufInfo", v); err == nil && mx.IsNumber() {
 			s.length = int(mx.Float()) // maxByteLength of a resizable buffer
 		}
-		memo[o] = s
+		st.memo[o] = s
 		return s, nil
 	}
 	if h := o.Host(); h != nil {
 		if de, ok := h.(*dom.DOMException); ok { // serializable platform object
 			s := &sval{kind: svDOMException, s: de.Name, s2: de.Message}
-			memo[o] = s
+			st.memo[o] = s
 			return s, nil
 		}
-		for i, c := range w.cloneables {
+		if _, ok := h.(*messagePort); ok && w.isClass(o, "MessagePort") {
+			// a port not in the transfer list
+			return nil, DOMErr("DataCloneError", "A MessagePort could not be cloned because it was not transferred.")
+		}
+		for _, c := range w.cloneables {
 			if hv, ok := c.serialize(o); ok {
-				s := &sval{kind: svHost, host: hv, length: i}
-				memo[o] = s
+				s := &sval{kind: svHost, host: hv}
+				st.memo[o] = s
 				return s, nil
 			}
 		}
@@ -277,10 +389,13 @@ func (w *Window) ser(v js.Value, memo map[*js.Object]*sval, depth int) (*sval, e
 		return nil, err
 	}
 	io := info.Object()
+	if io == nil {
+		return nil, dataCloneErr("#<Object>")
+	}
 	at := func(i int) js.Value { x, _ := io.Index(w.rt, i); return x }
 	kind := at(0).StringValue()
 	s := &sval{}
-	memo[o] = s
+	st.memo[o] = s
 	switch kind {
 	case "function":
 		return nil, dataCloneErr("function")
@@ -288,17 +403,23 @@ func (w *Window) ser(v js.Value, memo map[*js.Object]*sval, depth int) (*sval, e
 		s.kind, s.f = svDate, at(1).Float()
 	case "regexp":
 		s.kind, s.s, s.s2 = svRegExp, at(1).StringValue(), at(2).StringValue()
+		if err := st.charge(len(s.s)); err != nil {
+			return nil, err
+		}
 	case "boxed":
 		s.kind = svBoxed
-		inner, err := w.ser(at(1), memo, depth+1)
+		inner, err := w.ser(at(1), st, depth+1)
 		if err != nil {
 			return nil, err
 		}
 		s.vals = []*sval{inner}
 	case "error":
 		s.kind, s.s, s.s2, s.s3 = svError, at(1).StringValue(), at(2).StringValue(), at(3).StringValue()
+		if err := st.charge(len(s.s2) + len(s.s3)); err != nil {
+			return nil, err
+		}
 		if io.Len() > 4 { // own data property "cause"
-			c, err := w.ser(at(4), memo, depth+1)
+			c, err := w.ser(at(4), st, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -309,7 +430,7 @@ func (w *Window) ser(v js.Value, memo map[*js.Object]*sval, depth int) (*sval, e
 		return nil, dataCloneErr("An ArrayBuffer is detached and")
 	case "view":
 		s.kind, s.s = svView, at(1).StringValue()
-		buf, err := w.ser(at(2), memo, depth+1)
+		buf, err := w.ser(at(2), st, depth+1)
 		if err != nil {
 			return nil, err
 		}
@@ -323,24 +444,30 @@ func (w *Window) ser(v js.Value, memo map[*js.Object]*sval, depth int) (*sval, e
 			s.kind = svSet
 		}
 		arr := at(1).Object()
+		if arr == nil {
+			break
+		}
 		n := arr.Len()
 		for i := 0; i < n; i++ {
 			e, _ := arr.Index(w.rt, i)
 			if kind == "map" {
 				eo := e.Object()
+				if eo == nil {
+					continue
+				}
 				k, _ := eo.Index(w.rt, 0)
 				val, _ := eo.Index(w.rt, 1)
-				ks, err := w.ser(k, memo, depth+1)
+				ks, err := w.ser(k, st, depth+1)
 				if err != nil {
 					return nil, err
 				}
-				vs, err := w.ser(val, memo, depth+1)
+				vs, err := w.ser(val, st, depth+1)
 				if err != nil {
 					return nil, err
 				}
 				s.vals = append(s.vals, ks, vs)
 			} else {
-				es, err := w.ser(e, memo, depth+1)
+				es, err := w.ser(e, st, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -358,15 +485,21 @@ func (w *Window) ser(v js.Value, memo map[*js.Object]*sval, depth int) (*sval, e
 			keysV = at(1)
 		}
 		ko := keysV.Object()
+		if ko == nil {
+			break
+		}
 		n := ko.Len()
 		for i := 0; i < n; i++ {
 			k, _ := ko.Index(w.rt, i)
 			ks := k.StringValue()
+			if err := st.charge(len(ks)); err != nil {
+				return nil, err
+			}
 			pv, err := o.Get(w.rt, ks)
 			if err != nil {
 				return nil, err
 			}
-			ps, err := w.ser(pv, memo, depth+1)
+			ps, err := w.ser(pv, st, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -377,16 +510,54 @@ func (w *Window) ser(v js.Value, memo map[*js.Object]*sval, depth int) (*sval, e
 	return s, nil
 }
 
+// errDeserialize is a deserialization failure (a platform object this
+// realm cannot recreate): postMessage fires messageerror for it.
+var errDeserialize = errors.New("DataCloneError: the value cannot be deserialized in this realm")
+
 // deserialize implements StructuredDeserialize into this window's realm.
 func (w *Window) deserialize(s *sval) js.Value {
 	if s == nil {
 		return js.Undefined
 	}
-	v, _ := w.deser(s, map[*sval]js.Value{}, 0)
+	v, _ := w.deser(s, &deserState{memo: map[*sval]js.Value{}}, 0)
 	return v
 }
 
-func (w *Window) deser(s *sval, memo map[*sval]js.Value, depth int) (js.Value, error) {
+// deserializeMessage implements StructuredDeserializeWithTransfer: the
+// transferred ports become MessagePorts of this realm (in transfer
+// order, the MessageEvent's ports). A failure (err != nil) closes the
+// ports: the receiver fires messageerror.
+func (w *Window) deserializeMessage(m *message) (js.Value, []js.Value, error) {
+	ds := &deserState{memo: map[*sval]js.Value{}}
+	for _, pc := range m.ports {
+		ds.ports = append(ds.ports, w.adoptPort(pc))
+	}
+	m.ports = nil
+	v, err := w.deser(m.data, ds, 0)
+	if err == nil && ds.err != nil {
+		err = ds.err
+	}
+	if err != nil {
+		for _, p := range ds.ports {
+			if mp, ok := p.Object().Host().(*messagePort); ok && mp.core != nil {
+				mp.core.close()
+			}
+		}
+		return js.Undefined, nil, err
+	}
+	return v, ds.ports, nil
+}
+
+type deserState struct {
+	memo  map[*sval]js.Value
+	ports []js.Value
+	err   error // first failure of a nested value
+}
+
+func (w *Window) deser(s *sval, ds *deserState, depth int) (js.Value, error) {
+	if s == nil {
+		return js.Undefined, nil
+	}
 	switch s.kind {
 	case svUndefined:
 		return js.Undefined, nil
@@ -401,11 +572,18 @@ func (w *Window) deser(s *sval, memo map[*sval]js.Value, depth int) (js.Value, e
 	case svBigInt:
 		return w.rt.RunScript("bigint", s.s+"n")
 	}
-	if v, ok := memo[s]; ok {
+	if v, ok := ds.memo[s]; ok {
 		return v, nil
 	}
-	if depth > 2000 {
+	if depth > maxCloneDepth {
 		return js.Undefined, nil
+	}
+	sub := func(x *sval) js.Value {
+		v, err := w.deser(x, ds, depth+1)
+		if err != nil && ds.err == nil {
+			ds.err = err
+		}
+		return v
 	}
 	var v js.Value
 	var err error
@@ -418,12 +596,13 @@ func (w *Window) deser(s *sval, memo map[*sval]js.Value, depth int) (js.Value, e
 		hasCause, cause := js.Bool(false), js.Undefined
 		if len(s.vals) == 1 {
 			hasCause = js.Bool(true)
-			cause, _ = w.deser(s.vals[0], memo, depth+1)
+			cause = sub(s.vals[0])
 		}
 		v, err = w.cloneCall("makeError", js.String(s.s), js.String(s.s2), js.String(s.s3), hasCause, cause)
 	case svBoxed:
-		inner, _ := w.deser(s.vals[0], memo, depth+1)
-		v, err = w.cloneCall("makeBoxed", inner)
+		if len(s.vals) == 1 {
+			v, err = w.cloneCall("makeBoxed", sub(s.vals[0]))
+		}
 	case svBuffer:
 		if s.b {
 			// transferred: the bytes move into the new buffer (a value is
@@ -438,26 +617,38 @@ func (w *Window) deser(s *sval, memo map[*sval]js.Value, depth int) (js.Value, e
 		}
 	case svView:
 		var buf js.Value
-		buf, err = w.deser(s.buf, memo, depth+1)
+		buf, err = w.deser(s.buf, ds, depth+1)
 		if err == nil {
 			v, err = w.cloneCall("makeView", js.String(s.s), buf, js.Number(float64(s.off)), js.Number(float64(s.length)))
 		}
 	case svDOMException:
 		v = w.newDOMException(s.s, s.s2)
+	case svPort:
+		if s.length < 0 || s.length >= len(ds.ports) {
+			return js.Null, errDeserialize
+		}
+		v = ds.ports[s.length]
 	case svHost:
 		v = js.Null
-		if s.length >= 0 && s.length < len(w.cloneables) {
-			v = w.cloneables[s.length].deserialize(s.host)
+		ok := false
+		for _, c := range w.cloneables {
+			if x := c.deserialize(s.host); !x.IsNullish() {
+				v, ok = x, true
+				break
+			}
+		}
+		if !ok {
+			err = errDeserialize
 		}
 	case svMap:
 		v, err = w.cloneCall("makeMap")
 		if err != nil {
 			break
 		}
-		memo[s] = v
+		ds.memo[s] = v
 		for i := 0; i+1 < len(s.vals); i += 2 {
-			k, _ := w.deser(s.vals[i], memo, depth+1)
-			val, _ := w.deser(s.vals[i+1], memo, depth+1)
+			k := sub(s.vals[i])
+			val := sub(s.vals[i+1])
 			w.cloneCall("mapSet", v, k, val)
 		}
 		return v, nil
@@ -466,10 +657,9 @@ func (w *Window) deser(s *sval, memo map[*sval]js.Value, depth int) (js.Value, e
 		if err != nil {
 			break
 		}
-		memo[s] = v
+		ds.memo[s] = v
 		for _, e := range s.vals {
-			x, _ := w.deser(e, memo, depth+1)
-			w.cloneCall("setAdd", v, x)
+			w.cloneCall("setAdd", v, sub(e))
 		}
 		return v, nil
 	case svArray, svObject:
@@ -484,16 +674,38 @@ func (w *Window) deser(s *sval, memo map[*sval]js.Value, depth int) (js.Value, e
 			o = w.rt.NewObject()
 		}
 		v = o.Value()
-		memo[s] = v
+		ds.memo[s] = v
 		for i, k := range s.keys {
-			x, _ := w.deser(s.vals[i], memo, depth+1)
-			o.DefineDataProperty(k, x, true, true, true)
+			if i < len(s.vals) {
+				o.DefineDataProperty(k, sub(s.vals[i]), true, true, true)
+			}
 		}
 		return v, nil
 	}
 	if err != nil {
 		return js.Undefined, err
 	}
-	memo[s] = v
+	ds.memo[s] = v
 	return v, nil
+}
+
+// installStructuredClone defines structuredClone(value, {transfer}) on a
+// global scope class (Window, WorkerGlobalScope).
+func (w *Window) installStructuredClone(cl *Class, iface string) {
+	cl.Method("structuredClone", 1, func(c *Call) js.Value {
+		c.Need(1)
+		var transfer []*js.Object
+		if opt := c.Arg(1); !opt.IsNullish() {
+			o := opt.Object()
+			if o == nil {
+				c.TypeError("Failed to execute 'structuredClone' on '%s': The provided value is not of type 'StructuredSerializeOptions'.", iface)
+			}
+			transfer = c.transferList(c.Get(o, "transfer"))
+		}
+		m, err := w.serializeMessage(c.Arg(0), transfer)
+		c.Check(err)
+		v, _, err := w.deserializeMessage(m)
+		c.Check(err)
+		return v
+	})
 }

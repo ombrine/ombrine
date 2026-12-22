@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>PerformanceObserver: delivery order, entry lists, droppedEntriesCount, buffered, takeRecords, errors</title>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<script>
+window.done=false;R.log=[];var L=R.log;
+var phase2=false;
+var po=new PerformanceObserver(function(list,obs,opts){
+  L.push("po:"+list.getEntries().map(function(e){return e.entryType+":"+e.name}).join(" ")+"|"+(obs===po)+"|"+(this===po)+"|"+JSON.stringify(opts)+"|"+list.getEntriesByType("measure").length+"|"+list.getEntriesByName("b","mark").length+"|"+list.getEntriesByName("b").length);
+  if(!phase2){phase2=true;setTimeout(step2,0)}
+});
+po.observe({entryTypes:["mark","measure","bogus"]});
+performance.mark("b",{startTime:5});
+performance.mark("a",{startTime:1});
+performance.measure("m","a","b");
+L.push("sync");
+Promise.resolve().then(function(){L.push("microtask")});
+var po2;
+function step2(){
+  performance.mark("c",{startTime:50});
+  L.push("took:"+po.takeRecords().map(function(e){return e.name}).join()+":"+po.takeRecords().length);
+  po2=new PerformanceObserver(function(l,o,opts){L.push("po2:"+l.getEntries().map(function(e){return e.name}).join()+JSON.stringify(opts));if(l.getEntries().some(function(e){return e.name=="m2"}))window.done=true;else if(!window.s3){window.s3=true;setTimeout(step3,0)}});
+  po2.observe({type:"mark",buffered:true});
+  po2.observe({type:"measure"});
+  var po3=new PerformanceObserver(function(l){L.push("po3:"+l.getEntries().length)});
+  po3.observe({type:"navigation",buffered:true});
+  var po4=new PerformanceObserver(function(){L.push("po4")});
+  po4.observe({type:"mark"});po4.disconnect();
+}
+function step3(){
+  po.disconnect();
+  performance.mark("d",{startTime:60});
+  performance.measure("m2",{start:1,end:2});
+}
+T("e1",function(){new PerformanceObserver(function(){}).observe({})});
+T("e2",function(){new PerformanceObserver(function(){}).observe({entryTypes:["mark"],type:"mark"})});
+T("e3",function(){var o=new PerformanceObserver(function(){});o.observe({entryTypes:["mark"]});o.observe({type:"mark"})});
+T("e4",function(){var o=new PerformanceObserver(function(){});o.observe({type:"mark"});o.observe({entryTypes:["mark"]})});
+T("e5",function(){return new PerformanceObserver(1)});
+T("e6",function(){return PerformanceObserver(function(){})});
+T("e7",function(){new PerformanceObserver(function(){}).observe({type:"bogus"});return "ok"});
+T("e8",function(){new PerformanceObserver(function(){}).observe({entryTypes:[]});return "ok"});
+T("e9",function(){new PerformanceObserver(function(){}).observe();return "ok"});
+T("st",function(){var s=PerformanceObserver.supportedEntryTypes;return [Array.isArray(s),Object.isFrozen(s),s===PerformanceObserver.supportedEntryTypes,s.indexOf("mark")>=0,s.indexOf("measure")>=0,s.indexOf("navigation")>=0,s.indexOf("resource")>=0,s.slice().sort().join()===s.join()]});
+T("lens",function(){return [PerformanceObserver.length,PerformanceObserver.prototype.observe.length,PerformanceObserverEntryList.prototype.getEntriesByName.length]});
+</script>
+</body></html>

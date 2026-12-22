@@ -1,0 +1,10 @@
+{
+  "title": "Resource Timing: fetch/XHR entries, attribute set, Timing-Allow-Origin zeroing for cross-origin, buffer full event",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

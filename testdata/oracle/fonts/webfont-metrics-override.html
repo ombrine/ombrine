@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>webfont-metrics-override</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+@font-face{font-family:Plain;src:url(wfbox.ttf)}
+@font-face{font-family:Half;src:url(wfbox.ttf);size-adjust:50%}
+@font-face{font-family:Over;src:url(wfbox.ttf);ascent-override:90%;descent-override:35%;line-gap-override:25%}
+@font-face{font-family:Both;src:url(wfbox.ttf);size-adjust:150%;ascent-override:70%;descent-override:20%}
+div{font-size:20px;line-height:normal;width:max-content}
+div span{display:inline-block;background:#00f;width:4px;height:4px;vertical-align:baseline}
+</style></head>
+<body>
+<div id=p style="font-family:Plain">AAAA<span id=ps></span></div>
+<div id=h style="font-family:Half">AAAA<span id=hs></span></div>
+<div id=o style="font-family:Over">AAAA<span id=os></span></div>
+<div id=b style="font-family:Both">AAAA<span id=bs></span></div>
+<div id=m style="font-family:Half;font-size:40px">AAAA</div>
+</body></html>

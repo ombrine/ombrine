@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dedicated worker: error events (uncaught, handled in the worker, syntax, load failures) and their propagation</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function U(src,type){return URL.createObjectURL(new Blob([src],{type:type||"text/javascript"}))}</script>
+</head>
+<body>
+<script>
+window.done=false;R.log=[];R.win=[];var L=R.log;
+window.addEventListener("error",function(e){R.win.push(["win",e.message,typeof e.filename,e.lineno,e.error].join("|"))});
+function info(e){return [e.type,e.constructor.name,e.message,e.lineno,e.error,e.cancelable,e.bubbles,e.isTrusted].join("|")}
+var u1=U("postMessage('up');\nsetTimeout(function(){\n  throw new Error('boom')\n},0)");
+var w1=new Worker(u1);
+w1.onmessage=function(e){L.push("w1:msg:"+e.data)};
+w1.onerror=function(e){L.push("w1:"+info(e)+"|"+(e.filename===u1));e.preventDefault()};
+var w2=new Worker(U("self.onerror=function(m,f,l,c,err){postMessage(['self',m,l,typeof c,err instanceof TypeError,err.message].join('|'));return true};\nself.addEventListener('error',function(e){postMessage('listener:'+e.message+':'+e.defaultPrevented)});\nsetTimeout(function(){null.x},0)"));
+w2.onmessage=function(e){L.push("w2:"+e.data)};
+w2.onerror=function(e){L.push("w2:propagated")};
+var w3=new Worker(U("postMessage(;"));
+w3.onerror=function(e){L.push("w3:"+e.type+"|"+e.constructor.name+"|"+/SyntaxError/.test(e.message));e.preventDefault()};
+var w4=new Worker("/case/js/no-such-worker-script.js");
+w4.onerror=function(e){L.push("w4:"+info(e))};
+var w5=new Worker(URL.createObjectURL(new Blob(["postMessage(1)"],{type:"text/javascript"})),{type:"module"});
+w5.onmessage=function(e){L.push("w5:msg:"+e.data)};
+var w6=new Worker(U("export const x = ;"),{type:"module"});
+w6.onerror=function(e){L.push("w6:"+e.type+"|"+e.constructor.name)};
+var w7=new Worker(U("self.addEventListener('unhandledrejection',function(e){postMessage('rej:'+e.reason+':'+(e.promise instanceof Promise));e.preventDefault()});Promise.reject('r1')"));
+w7.onmessage=function(e){L.push("w7:"+e.data)};
+setTimeout(function(){window.done=true},400);
+</script>
+</body></html>

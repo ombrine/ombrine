@@ -229,49 +229,7 @@ func (w *Window) installStorage() {
 	win.Getter("sessionStorage", get(true))
 }
 
-// ---------------------------------------------------------------------------
-// document.fonts (minimal FontFaceSet)
-
-func (w *Window) installFonts() {
-	fs := w.DefineClass("FontFaceSet", "EventTarget", nil, 0)
-	fs.Getter("status", func(c *Call) js.Value { return Str("loaded") })
-	fs.Getter("size", func(c *Call) js.Value { return Int(0) })
-	fs.Getter("ready", func(c *Call) js.Value { return w.ResolvedPromise(c.This) })
-	fs.Method("load", 1, func(c *Call) js.Value { return w.ResolvedPromise(w.NewArray()) })
-	fs.Method("check", 1, func(c *Call) js.Value { return Bool(true) })
-	fs.Method("add", 1, func(c *Call) js.Value { return c.This })
-	fs.Method("delete", 1, func(c *Call) js.Value { return Bool(false) })
-	fs.Method("clear", 0, func(c *Call) js.Value { return js.Undefined })
-	fs.Method("forEach", 1, func(c *Call) js.Value { return js.Undefined })
-	fs.Method("has", 1, func(c *Call) js.Value { return Bool(false) })
-	fs.Method("values", 0, func(c *Call) js.Value {
-		return c.Call(w.helper("makeIterator"), js.Undefined, w.NewArray())
-	})
-	fs.Handlers("loading", "loadingdone", "loadingerror")
-	ff := w.DefineClass("FontFace", "", func(c *Call) js.Value {
-		c.Need(2)
-		c.This.Object().SetHost(&fontFace{family: c.Str(0)})
-		return js.Undefined
-	}, 2)
-	ffh := func(c *Call) *fontFace { return HostAs[*fontFace](c) }
-	ff.Getter("family", func(c *Call) js.Value { return Str(ffh(c).family) })
-	// Web fonts are loaded by the engine from @font-face rules; FontFace
-	// objects created by script are accepted but never applied.
-	ff.Getter("status", func(c *Call) js.Value { return Str("loaded") })
-	ff.Method("load", 0, func(c *Call) js.Value { return w.ResolvedPromise(c.This) })
-	ff.Getter("loaded", func(c *Call) js.Value { return w.ResolvedPromise(c.This) })
-}
-
-type fontFace struct{ family string }
-
-func (w *Window) fontFaceSet() js.Value {
-	if w.fonts == nil {
-		t := &Target{}
-		w.fonts = w.rt.NewHostObject(w.classes["FontFaceSet"].JS, t)
-		t.SetJSObject(w.fonts)
-	}
-	return w.fonts.Value()
-}
+// document.fonts and FontFace: see fontface.go.
 
 // ---------------------------------------------------------------------------
 // Activation behaviour (used when the engine did not install its own

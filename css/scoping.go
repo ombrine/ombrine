@@ -215,6 +215,7 @@ func (e *Engine) scopedPseudoRules(p PseudoElement) bool {
 // collect returns the rules matching el (or its pseudo-element), with their
 // tree context ranks.
 func (e *Engine) collect(el Element, pseudo PseudoElement) []matched {
+	e.curPseudo = pseudo
 	se, _ := el.(ShadowElement)
 	var scopeKey any
 	if se != nil {

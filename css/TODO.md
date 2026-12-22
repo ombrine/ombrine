@@ -39,12 +39,32 @@
   conditions of the import are applied by the Engine.
 - After any CSSOM mutation of a sheet's rule list call `Engine.Invalidate()`
   (or `SetSheets` again). `ParseRule` parses text for `insertRule`.
-- Container queries: rules inside `@container` apply only when
-  `Engine.ContainerQuery(el, rule)` returns true; layout must find the
-  query container and evaluate `rule.Condition` (use
-  `MediaCondition.EvalSize(w, h)` / `Eval(FeatureEvaluator)`). With a nil
-  hook they never apply. Container units (cqw, cqh, ...) resolve against the
-  viewport, not the container.
+- Container queries (container.go): the Engine evaluates `@container`
+  rules (size features width/height/inline-size/block-size/aspect-ratio/
+  orientation incl. ranges, `not/and/or`, names, nested rules, `style()`
+  queries on custom properties) and cq units (cqw/cqh/cqi/cqb/cqmin/cqmax)
+  through `Engine.Containers` (a `ContainerHost`: flat-tree parent, cached
+  ancestor style, laid-out content-box size). `style.Resolver` implements
+  it and installs itself; layout records container sizes after a pass with
+  `Resolver.SetContainerSizes` and lays out again when a size changed and
+  styles depended on container queries (`Engine.UsesContainerQueries`),
+  at most 4 extra passes. Until a container is laid out, size queries are
+  false and cq units use the viewport. The legacy `Engine.ContainerQuery`
+  hook, when set, still overrides rule evaluation. Gaps: em/rem in query
+  values use 16px (not the container's font); `style()` on standard
+  properties is false (as Chromium); scroll-state() queries are false;
+  ::slotted()/::part() rules inside @container query from the slot/host.
+- Custom properties are a persistent `*CustomProps` (customprops.go): a
+  child shares its parent's set and an element that changes variables
+  gets a small overlay over a shared flat base (flattened when the overlay
+  grows past a quarter of the base). `ComputedStyle.Custom` must never be
+  mutated; use `Get`/`Range`/`Names`/`Map`.
+- `@supports` / `CSS.supports()` report the properties in
+  `unimplementedProps` (properties.go) as unsupported although they parse
+  (anchor positioning, scroll-driven animations, scroll snap,
+  scrollbar-gutter, initial-letter, field-sizing, backdrop-filter, zoom,
+  shape-outside, -webkit-line-clamp, border-image, ...): pages then take
+  their fallback path. Remove an entry when layout/paint implement it.
 - Lengths: `ComputedStyle` keeps `Length{Value, Unit, Calc}`; after
   computation only px, %, calc(px + %) and keywords (auto, none, normal,
   min-content, max-content, fit-content[(arg)], stretch, content) remain.
@@ -124,8 +144,23 @@
   `video-*` features use fixed screen values; `(grid)` is false.
 - `@supports font-format(woff2)` is false (no brotli in the allowed deps);
   `font-tech()` is always false.
-- The ancestor bloom filter is disabled in quirks mode.
+- The ancestor bloom filter is disabled in quirks mode. Only compounds
+  reached through a descendant/child combinator are required ancestors
+  (`A ~ B C` requires B, not A); pseudo-classes are never hashed.
 - System colors use fixed Chrome-like light/dark palettes.
+- **`::highlight(<custom-ident>)` (request from webapi).** css/selector.go
+  parses `::highlight(...)` as `PseudoUnsupported`, so the rules never
+  match. webapi implements `CSS.highlights` (webapi/highlight.go) and
+  layout is asked to paint highlights (layout/TODO.md "::highlight()
+  painting"). Needed: a `PseudoHighlight` pseudo-element that keeps the
+  argument (e.g. `Selector.HighlightName string`), only a single
+  `<custom-ident>` argument accepted, and a way for the style resolver to
+  compute the ::highlight(name) style of an element per name (as
+  ::selection does). Only color, background-color, text-decoration,
+  text-shadow, -webkit-text-stroke-color, -webkit-text-fill-color,
+  stroke-color/fill-color apply; the other properties are ignored.
+  Inheritance follows the highlight inheritance model (from the parent's
+  ::highlight(name), not from the originating element).
 
 ## Site-compat findings
 

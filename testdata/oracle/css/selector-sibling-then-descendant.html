@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>selector-sibling-then-descendant</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.t ~ .menu .x1{color:rgb(1,0,0)}
+.t + .menu > ul > li > .x2{color:rgb(2,0,0)}
+input ~ nav li a.x3{color:rgb(3,0,0)}
+body > .wrap > .t ~ .menu .x4{color:rgb(4,0,0)}
+.wrap .t ~ .menu .x5{color:rgb(5,0,0)}
+:is(.t) ~ .menu :is(.x6){color:rgb(6,0,0)}
+.t:not(.nope) ~ nav:has(.x7) .x7{color:rgb(7,0,0)}
+.t{& ~ .menu .x8{color:rgb(8,0,0)}}
+.menu{& .x9{color:rgb(9,0,0)}}
+.t ~ .menu li + li .x10{color:rgb(10,0,0)}
+.wrap:has(.t ~ .menu) .x11{color:rgb(11,0,0)}
+.menu ~ .t .x12, .menu + .t .x12{color:rgb(99,0,0)}
+.a1 > .b1 ~ .c1 .d1 > .e1{color:rgb(12,0,0)}
+.b1 + span + .c1 > div .e2{color:rgb(13,0,0)}
+</style></head>
+<body>
+<div class=wrap>
+<input class=t>
+<nav class=menu><ul>
+<li><a class=x1>1</a><a class=x2>2</a><a class=x3>3</a><a class=x4>4</a><a class=x5>5</a><a class=x6>6</a><a class=x7>7</a><a class=x8>8</a><a class=x9>9</a><a class=x11>11</a><a class=x12>12</a></li>
+<li><a class=x10>10</a></li>
+</ul></nav>
+</div>
+<div class=a1><p class=b1></p><span></span><div class=c1><div><div class=d1><i class=e1>e</i><b class=e2>f</b></div></div></div></div>
+</body></html>

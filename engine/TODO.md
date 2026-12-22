@@ -151,8 +151,32 @@ whose box has the new `width:123px` style but old geometry (root cause
 in the flake entry below: the layout cache is dropped only after `load`
 fires). webapi reads used widths from `Host.Layout()`, so the engine must
 invalidate the cached tree before dispatching the sheet's `load`.
+Fixed: see the status of "Race/flake findings (lab)" below.
 
 ## Race/flake findings (lab)
+
+Status: all engine items below are fixed.
+* srcset/crossorigin double fetch: layout asks `provider.ElementImage`
+  (imgcurrent.go, implements `layout.ElementImageProvider`) for an
+  `<img>`'s current request and never calls `SVGImage` with its own guess
+  for an `<img>` any more (so `SVGImage` only starts loads for CSS/SVG
+  image URLs).
+* stale layout after a sheet load: `applySheet` calls `sheetsChanged()`
+  before firing load/error, and `sheetGen` (bumped by `sheetsChanged`) is
+  part of `layoutTree`'s cache key.
+* timer starvation: `Page.iterate` gives timers (and animated image
+  frames) a turn every `fairTimerTasks` (32) tasks or `fairTimerInterval`
+  (4 ms) while the queue is busy (`timerPass`).
+* tests: TestWebCSSTransitionsAndAnimations waits for `mid:` and only
+  checks the strict range when the timer was not late; testPage waits
+  scale with `raceSlowdown` (racebuild_{on,off}_test.go).
+* ui closeTab: fixed in ui (Run waits for closed pages, bounded).
+* new race found by the follow-up campaign (ui TestBrowserHeadlessWindow,
+  1 in 30 race runs): `NewPage` called `Profile.ConfigureLoader` on the
+  loader the ui shares between tabs at every new tab, rewriting
+  Jar/Cache/HSTS while other tabs' fetch goroutines read them. NewPage now
+  configures a given loader only if it is not already set up for the
+  profile (page.go NewPage).
 
 Found on lab machines with `CGO_ENABLED=1 go test -race ./...`, repeated
 runs (`-count=30 -cpu 1,2,8`, 10-14 parallel test binaries, GOMAXPROCS=2
@@ -236,3 +260,34 @@ panic. Reproducers below are skipped unless `BROWSER_RACE_REPRO=1`.
   sets: `layout.RenderSVGDocument` and `svg.ImageProvider` (added to
   svg/image.go `renderSVGImage`). Any new render path for SVG image
   documents in layout/svg must route through them (`restrictSVGImage`).
+
+## Page-load performance (render scheduling, animations, idle, hangs)
+
+Done: rendering steps while parsing follow render.go "Rendering-step
+scheduling" (first paint after parsing or 300 ms, then at least 100 ms
+and 4x the last step's cost apart; light steps keep rAF and CSS
+animations at 60 Hz); the style resolver gets the mutation records
+(`Resolver.NoteMutation`, style/invalidate.go) and drops only the
+affected styles; the CSS animation timeline visits only animated elements
+and invalidates only their subtrees (anim/README.md); requestIdleCallback
+idle periods (idle.go); autofocus (autofocus.go); 30 s script limit with
+`Page.Busy`/`Page.StopScript` and a ui notice (hang.go, ui/hang.go).
+
+Left (requests to other packages):
+- layout: no incremental layout. Every rendering step after any change
+  (DOM mutation, animation frame) lays out the whole document; on a
+  5000-element page with a running `transform` animation a frame costs
+  ~100 ms (layout.Layout and GC). Requests: reuse the box tree and
+  geometry of clean subtrees, and a paint-only update path for changes of
+  properties that do not affect layout (transform, opacity, colors,
+  visibility), e.g. `Tree.Restyle(nodes)`.
+- style: a new `<style>`/`<link rel=stylesheet>` (Wikipedia TemplateStyles
+  in the body) still drops every cached style; `:has()` in any sheet, and
+  element state changes without mutation records (`:hover`, `:focus`,
+  form values, CSSOM edits: dom bumps Version without a record) fall back
+  to the full flush. A record (or a hook) for dom state changes would let
+  the resolver scope those too.
+- js/webapi: `Page.StopScript` interrupts the runtime of the document
+  whose task runs; if that task ends at the same instant, the interrupt
+  can hit the next script of that window (js has no exported per-entry
+  interrupt; `Runtime.interruptEntry` is internal).

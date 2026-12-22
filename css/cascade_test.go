@@ -375,7 +375,7 @@ func TestVarBillionLaughs(t *testing.T) {
 	b.WriteString(" content: var(--v39); }")
 	root := E("div", "id=s")
 	cs := styleOf(t, b.String(), root, "s")
-	if len(cs.Custom["--v39"]) > maxCustomTokens {
+	if len(cs.Custom.Map()["--v39"]) > maxCustomTokens {
 		t.Errorf("expansion not capped")
 	}
 }
@@ -524,8 +524,8 @@ func TestComputeDoesNotMutateParent(t *testing.T) {
 	eng.SetSheets([]*Stylesheet{ParseStylesheet("#a { color: red; --x: 1 } #b { color: blue; --x: 2 }", "", OriginAuthor)})
 	pa := eng.Compute(root, nil, nil, PseudoNone)
 	eng.Compute(root.kids[0], nil, pa, PseudoNone)
-	if pa.Color.R != 255 || SerializeValue(pa.Custom["--x"]) != "1" {
-		t.Errorf("parent mutated: %v %v", pa.Color, pa.Custom)
+	if pa.Color.R != 255 || SerializeValue(pa.Custom.Map()["--x"]) != "1" {
+		t.Errorf("parent mutated: %v %v", pa.Color, pa.Custom.Map())
 	}
 }
 

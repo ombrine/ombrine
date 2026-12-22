@@ -1,0 +1,13 @@
+{
+  "title": "static position of an absolutely positioned box in inline content: originally block-level boxes go to the line start, below the line when content precedes them; originally inline-level ones stay on the line",
+  "source": "original (real-site survey: debian.org horizontal scrollbar)",
+  "probes": [
+    {"layout": "#b1", "marker": "#c00000"},
+    {"layout": "#i1", "marker": "#00c000"},
+    {"layout": "#b2", "marker": "#0000c0"},
+    {"layout": "#i2", "marker": "#c0c000"},
+    {"layout": "#b3", "marker": "#00c0c0"},
+    {"layout": "#b4", "marker": "#c000c0"},
+    {"js": "document.documentElement.scrollWidth"}
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "title": "Web Crypto: subtle-digest-kdf",
+  "wait": "window.done === true",
+  "probes": [
+    {
+      "js": "window.R"
+    }
+  ]
+}

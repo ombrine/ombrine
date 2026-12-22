@@ -1,0 +1,18 @@
+{
+  "title": "a page that guards anchor positioning with @supports and provides an equivalent fallback lays out the same whether or not the engine implements it (unimplemented properties must not be claimed by @supports)",
+  "source": "site survey: arstechnica.com consent dialog",
+  "probes": [
+    {
+      "layout": "#tip"
+    },
+    {
+      "layout": "#tip2"
+    },
+    {
+      "layout": "#g"
+    },
+    {
+      "js": "[CSS.supports('display','grid'), CSS.supports('(display: flex) or (anchor-name: --a)'), CSS.supports('color','foo')]"
+    }
+  ]
+}

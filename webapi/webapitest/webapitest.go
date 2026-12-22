@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"browser/anim"
 	"browser/dom"
 	"browser/gfx/text"
 	"browser/html"
@@ -88,6 +89,11 @@ type Host struct {
 	// SMIL, when set, is returned by SVGTimeline (webapi.SVGTimelineHost)
 	// with SMILNow as the clock; Env.SMILUpdate plays the engine's part.
 	SMIL *svg.Timeline
+	// Anim is the document's CSS/Web Animations timeline, created by the
+	// first AnimationTimeline call (webapi.AnimationTimelineHost, anim.go);
+	// Frame updates it.
+	Anim       *anim.Timeline
+	animEvents []anim.Event
 	// EchoConsole prints console output to the test log.
 	T testing.TB
 
@@ -397,11 +403,16 @@ func (e *Env) Advance(d time.Duration) {
 	e.RunTasks()
 }
 
-// Frame runs one rendering update: animation frame callbacks, then
-// rendering observers.
+// Frame runs one rendering update: Web Animations update (and their
+// events), animation frame callbacks, the CSS/script animation timeline
+// (when one exists, see AnimUpdate), then rendering observers.
 func (e *Env) Frame() {
 	e.RunTasks()
-	e.W.RunAnimationFrameCallbacks(e.W.NowMS())
+	now := e.W.NowMS()
+	e.W.UpdateAnimations(now) // "update animations and send events"
+	e.W.RunAnimationFrameCallbacks(now)
+	e.W.CommitAnimations() // pending play/pause tasks
+	e.AnimUpdate()
 	e.W.UpdateRenderingObservers()
 }
 

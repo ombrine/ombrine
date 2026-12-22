@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>percent-height-in-inline</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.w{width:160px}
+img{display:block;width:100%;height:100%}
+.d{display:block;height:50%;background:#c00000}
+</style></head>
+<body>
+<div class=w><picture><img id=a src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAF0lEQVR4nGNkYDjAQC5gIlvnqOYRoxkA4YUA1A7FLXwAAAAASUVORK5CYII="></picture></div>
+<div class=w style="height:100px"><span><img id=b src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAF0lEQVR4nGNkYDjAQC5gIlvnqOYRoxkA4YUA1A7FLXwAAAAASUVORK5CYII="></span></div>
+<div class=w><span><div id=c class=d>x</div></span></div>
+<div class=w style="height:60px"><span>t<div id=d class=d style="background:#00c000"></div></span></div>
+<div class=w style="max-height:50px"><picture><img id=e src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAF0lEQVR4nGNkYDjAQC5gIlvnqOYRoxkA4YUA1A7FLXwAAAAASUVORK5CYII="></picture></div>
+</body></html>

@@ -251,7 +251,7 @@ Sibling issues fixed in the same change:
 Still open:
 
 - `window.open` and `allow-popups` are not implemented, and `allow-forms` is not enforced.
-- There are no Workers or BroadcastChannel to give origins to.
+- Dedicated workers (webapi/worker.go) take their origin from the creator for same-origin and `blob:` scripts and an opaque origin for `data:` scripts; cross-origin script URLs throw SecurityError, and the fetch is same-origin mode with a JavaScript MIME check. BroadcastChannel is keyed by origin plus top-level site. Worker fetches still use destination "script" (netload has no "worker" destination), and worker WebSockets get no HSTS/mixed-content hooks. There is no SharedWorker or service worker.
 - Module imports always use `same-origin` credentials instead of inheriting the root's `use-credentials`.
 - Module loading is synchronous.
 - Opaque-origin blob URLs cannot be used as `<img>`/`<script>` sources.

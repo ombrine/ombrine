@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CompressionStream / DecompressionStream: round trips, known vectors, chunking and errors</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};</script>
+</head>
+<body>
+<script>
+var GZ=[31,139,8,0,0,0,0,0,2,255,243,72,205,201,201,215,81,40,46,41,74,77,204,45,86,84,240,24,229,147,196,7,0,122,92,29,112,64,1,0,0];
+var ZL=[120,156,243,72,205,201,201,215,81,40,46,41,74,77,204,45,86,84,240,24,229,147,196,7,0,33,243,110,1];
+var RAW=[243,72,205,201,201,215,81,40,46,41,74,77,204,45,86,84,240,24,229,147,196,7,0];
+async function readAll(rs){var r=rs.getReader(),out=[];for(;;){var x=await r.read();if(x.done)return out;out.push(x.value)}}
+async function bytes(rs){var ch=await readAll(rs),n=0;ch.forEach(function(c){n+=c.byteLength});var u=new Uint8Array(n),o=0;ch.forEach(function(c){u.set(c,o);o+=c.byteLength});return u}
+function feed(ts,parts){var w=ts.writable.getWriter();parts.forEach(function(p){w.write(p).catch(function(){})});w.close().catch(function(){})}
+async function inflate(fmt,parts){var ds=new DecompressionStream(fmt);feed(ds,parts);try{var u=await bytes(ds.readable);return u.length+":"+new TextDecoder().decode(u.subarray(0,16))}catch(e){return e.name}}
+async function compress(fmt,parts){var cs=new CompressionStream(fmt);feed(cs,parts);return bytes(cs.readable)}
+function split(a,n){var out=[];for(var i=0;i<a.length;i+=n)out.push(new Uint8Array(a.slice(i,i+n)));return out}
+var big=new Uint8Array(200000);for(var i=0;i<big.length;i++)big[i]=(i*31+(i>>7))%253;
+var S={};
+S.known=async function(){return [await inflate("gzip",[new Uint8Array(GZ)]),await inflate("deflate",[new Uint8Array(ZL)]),await inflate("deflate-raw",[new Uint8Array(RAW)])]};
+S.knownSplit=async function(){return [await inflate("gzip",split(GZ,1)),await inflate("deflate",split(ZL,3)),await inflate("deflate-raw",split(RAW,5))]};
+S.bufferSources=async function(){return [await inflate("deflate",[new Uint8Array(ZL).buffer]),await inflate("deflate",[new DataView(new Uint8Array(ZL).buffer)])]};
+S.roundTrip=async function(){var out=[];for(var f of ["gzip","deflate","deflate-raw"]){var c=await compress(f,[big]);var d=new DecompressionStream(f);feed(d,split(Array.from(c),997));var u=await bytes(d.readable);out.push(f+":"+u.length+":"+u.every(function(b,i){return b===big[i]}))}return out};
+S.empty=async function(){var out=[];for(var f of ["gzip","deflate","deflate-raw"]){var c=await compress(f,[]);var d=new DecompressionStream(f);feed(d,[c]);out.push(f+":"+(c.length>0)+":"+(await bytes(d.readable)).length)}return out};
+S.headers=async function(){var g=await compress("gzip",[new Uint8Array([1,2,3])]),z=await compress("deflate",[new Uint8Array([1,2,3])]);return [g[0],g[1],g[2],z[0],((z[0]<<8)|z[1])%31]};
+S.chunkTypes=async function(){var cs=new CompressionStream("gzip");feed(cs,[new Uint8Array([1])]);var ch=await readAll(cs.readable);return ch.map(function(c){return Object.prototype.toString.call(c)}).filter(function(v,i,a){return a.indexOf(v)===i})};
+S.truncated=async function(){return [await inflate("gzip",[new Uint8Array(GZ.slice(0,20))]),await inflate("deflate",[new Uint8Array(ZL.slice(0,ZL.length-2))]),await inflate("deflate-raw",[new Uint8Array(RAW.slice(0,10))]),await inflate("gzip",[])]};
+S.trailing=async function(){return [await inflate("gzip",[new Uint8Array(GZ.concat([0]))]),await inflate("gzip",[new Uint8Array(GZ),new Uint8Array(GZ)]),await inflate("deflate",[new Uint8Array(ZL.concat([1,2]))]),await inflate("deflate-raw",[new Uint8Array(RAW.concat([7]))])]};
+S.garbage=async function(){var bad=ZL.slice();bad[ZL.length-1]^=0xff;var badgz=GZ.slice();badgz[GZ.length-8]^=1;return [await inflate("deflate",[new Uint8Array(bad)]),await inflate("gzip",[new Uint8Array(badgz)]),await inflate("gzip",[new Uint8Array([1,2,3,4,5,6,7,8,9,10])]),await inflate("deflate-raw",[new Uint8Array([255,255,255])])]};
+S.badChunks=async function(){var out=[];for(var v of ["str",1,null,{}]){var cs=new CompressionStream("deflate");var w=cs.writable.getWriter();var p=w.write(v).then(function(){return "ok"},function(e){return e.name});var r=await cs.readable.getReader().read().then(function(){return "ok"},function(e){return e.name});out.push(await p+"/"+r)}return out};
+S.formats=function(){var out=[];for(var f of ["gzip","deflate","deflate-raw","GZIP","brotli2",""]){try{new CompressionStream(f);out.push(f+":ok")}catch(e){out.push(f+":"+e.name)}}try{new DecompressionStream()}catch(e){out.push("none:"+e.name)}return out};
+S.props=function(){var c=new CompressionStream("gzip"),d=new DecompressionStream("deflate");return [Object.prototype.toString.call(c),Object.prototype.toString.call(c.readable),Object.prototype.toString.call(d.writable),"readable" in CompressionStream.prototype,c.readable===c.readable]};
+(async function(){for(var k in S){try{R[k]=await S[k]()}catch(e){R[k]="threw:"+e}}window.done=true})();
+</script>
+</body></html>

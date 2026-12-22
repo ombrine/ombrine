@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>waapi-paused-style</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style></head>
+<body>
+<style>div{width:50px;height:10px;margin-left:5px}</style>
+<div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div><div id="e"></div>
+<div id="f"></div><div id="g"></div><div id="h"></div><div id="i"></div><div id="j"></div>
+<script>
+function at(id, kf, opts, t) {
+  var a = document.getElementById(id).animate(kf, opts);
+  a.pause();
+  a.currentTime = t;
+  return a;
+}
+at('a', {opacity: [0, 1]}, 1000, 250);
+at('b', [{width: '0px', marginLeft: '0px'}, {width: '200px', marginLeft: '100px'}], {duration: 1000, easing: 'steps(4)'}, 600);
+at('c', {backgroundColor: ['rgb(255, 0, 0)', 'rgb(0, 0, 255)']}, 1000, 500);
+at('d', {transform: ['translateX(0px)', 'translateX(100px)']}, 1000, 300);
+at('e', [{opacity: 0}, {opacity: 0.8, offset: 0.4, easing: 'steps(2, end)'}, {opacity: 0.2}], 1000, 700);
+at('f', {width: ['10px', '20px']}, {duration: 1000, delay: 500, fill: 'backwards'}, 100);
+at('g', {width: ['0px', '100px']}, 1000, 500);
+at('g', {width: ['300px', '400px']}, 1000, 500);
+at('h', {height: ['0px', '40px', '20px']}, {duration: 1000, direction: 'reverse'}, 250);
+at('i', {textAlign: ['left', 'right']}, 1000, 600);
+at('j', {width: ['10px', '20px']}, {duration: 1000, iterations: 2, direction: 'alternate'}, 1750);
+</script>
+</body></html>

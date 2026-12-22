@@ -1,0 +1,10 @@
+{
+  "title": "Navigation Timing: PerformanceNavigationTiming attribute set, ordering invariants, legacy performance.timing/navigation",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

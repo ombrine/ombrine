@@ -153,55 +153,7 @@ func (w *Window) installWindow() {
 		w.postMessageTo(c, w)
 		return js.Undefined
 	})
-	win.Method("atob", 1, func(c *Call) js.Value {
-		c.Need(1)
-		s := c.Str(0)
-		b, err := netload.ForgivingBase64Decode([]byte(s))
-		if err != nil {
-			c.DOMError("InvalidCharacterError", "The string to be decoded is not correctly encoded.")
-		}
-		u := make([]uint16, len(b))
-		for i, x := range b {
-			u[i] = uint16(x)
-		}
-		return js.StringFromUTF16(u)
-	})
-	win.Method("btoa", 1, func(c *Call) js.Value {
-		c.Need(1)
-		v, err := c.RT.ToString(c.Arg(0))
-		c.Check(err)
-		_ = v
-		units := js.String(v).UTF16()
-		if c.Arg(0).IsString() {
-			units = c.Arg(0).UTF16()
-		}
-		b := make([]byte, len(units))
-		for i, u := range units {
-			if u > 0xFF {
-				c.DOMError("InvalidCharacterError", "The string to be encoded contains characters outside of the Latin1 range.")
-			}
-			b[i] = byte(u)
-		}
-		return Str(base64.StdEncoding.EncodeToString(b))
-	})
-	win.Method("structuredClone", 1, func(c *Call) js.Value {
-		c.Need(1)
-		var transfer []*js.Object
-		if opt := c.Arg(1); !opt.IsNullish() {
-			o := opt.Object()
-			if o == nil {
-				c.TypeError("Failed to execute 'structuredClone' on 'Window': The provided value is not of type 'StructuredSerializeOptions'.")
-			}
-			transfer = c.transferList(c.Get(o, "transfer"))
-		}
-		s, err := w.serializeTransfer(c.Arg(0), transfer)
-		c.Check(err)
-		return w.deserialize(s)
-	})
-	win.Method("reportError", 1, func(c *Call) js.Value {
-		w.reportException(c.RT.Throw(c.Arg(0)))
-		return js.Undefined
-	})
+	w.installGlobalCommon(win, "Window") // atob, btoa, structuredClone, reportError
 	win.Method("getSelection", 0, func(c *Call) js.Value { return w.getSelection() })
 	w.installTimers(win)
 	win.Handlers(globalHandlerNames...)
@@ -600,10 +552,19 @@ func (w *Window) installNavigator(win *Class) {
 	str("appCodeName", "Mozilla")
 	str("product", "Gecko")
 	str("productSub", "20030107")
-	str("vendor", "")
+	// a Chromium-format UA (the default) comes with Chromium's navigator
+	// shape: vendor "Google Inc." and no Gecko-only oscpu (uadata.go)
+	chromeUA := strings.Contains(ua, "Chrome/")
+	if chromeUA {
+		str("vendor", "Google Inc.")
+	} else {
+		str("vendor", "")
+	}
 	str("vendorSub", "")
 	str("platform", "Linux x86_64")
-	str("oscpu", "Linux x86_64")
+	if !chromeUA {
+		str("oscpu", "Linux x86_64")
+	}
 	str("language", lang)
 	n.Getter("languages", func(c *Call) js.Value {
 		a := w.StrArray(langs)
@@ -792,4 +753,46 @@ func (w *Window) blobBytesOf(v js.Value) ([]byte, string, bool) {
 		return nil, "", false
 	}
 	return w.blobBytes(v)
+}
+
+// installGlobalCommon defines the WindowOrWorkerGlobalScope members shared
+// by Window and WorkerGlobalScope (iface names the interface in error
+// messages): atob, btoa, structuredClone and reportError.
+func (w *Window) installGlobalCommon(win *Class, iface string) {
+	win.Method("atob", 1, func(c *Call) js.Value {
+		c.Need(1)
+		s := c.Str(0)
+		b, err := netload.ForgivingBase64Decode([]byte(s))
+		if err != nil {
+			c.DOMError("InvalidCharacterError", "The string to be decoded is not correctly encoded.")
+		}
+		u := make([]uint16, len(b))
+		for i, x := range b {
+			u[i] = uint16(x)
+		}
+		return js.StringFromUTF16(u)
+	})
+	win.Method("btoa", 1, func(c *Call) js.Value {
+		c.Need(1)
+		v, err := c.RT.ToString(c.Arg(0))
+		c.Check(err)
+		_ = v
+		units := js.String(v).UTF16()
+		if c.Arg(0).IsString() {
+			units = c.Arg(0).UTF16()
+		}
+		b := make([]byte, len(units))
+		for i, u := range units {
+			if u > 0xFF {
+				c.DOMError("InvalidCharacterError", "The string to be encoded contains characters outside of the Latin1 range.")
+			}
+			b[i] = byte(u)
+		}
+		return Str(base64.StdEncoding.EncodeToString(b))
+	})
+	w.installStructuredClone(win, iface)
+	win.Method("reportError", 1, func(c *Call) js.Value {
+		w.reportException(c.RT.Throw(c.Arg(0)))
+		return js.Undefined
+	})
 }

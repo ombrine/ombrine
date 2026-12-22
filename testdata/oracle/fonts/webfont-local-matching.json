@@ -1,0 +1,19 @@
+{
+  "title": "local() sources by full and PostScript name with url() fallback, and font matching over @font-face weight/style/stretch ranges",
+  "wait": "(document.body.offsetWidth, document.fonts.status == 'loaded')",
+  "probes": [
+    {"layout": "#a"},
+    {"layout": "#b"},
+    {"layout": "#c"},
+    {"layout": "#w3"},
+    {"layout": "#w7"},
+    {"layout": "#w55"},
+    {"layout": "#w95"},
+    {"layout": "#sn"},
+    {"layout": "#si"},
+    {"layout": "#so"},
+    {"layout": "#x75"},
+    {"layout": "#x150"},
+    {"layout": "#x110"}
+  ]
+}

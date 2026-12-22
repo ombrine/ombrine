@@ -5,7 +5,6 @@ import (
 
 	"browser/css"
 	"browser/dom"
-	"browser/gfx/text"
 	"browser/internal/secfetch"
 	"browser/netload"
 	"browser/style"
@@ -246,79 +245,9 @@ func (ds *docState) sheetsChanged() {
 	})
 }
 
-// loadFonts fetches @font-face sources that were not requested yet.
+// loadFonts registers the document's @font-face rules with its font
+// database; faces load lazily when text needs them (webfonts.go).
 func (ds *docState) loadFonts() {
 	ds.res.Sheets() // syncs the engine's sheets
-	for _, ff := range ds.res.Engine.FontFaces() {
-		if ff == nil || ff.Family == "" || len(ff.Sources) == 0 {
-			continue
-		}
-		key := ff.Family + "|" + ff.Sources[0].URL + "|" + ff.Sources[0].Local
-		if ds.fontsSeen[key] {
-			continue
-		}
-		ds.fontsSeen[key] = true
-		if len(ds.fontsSeen) > 200 {
-			return
-		}
-		ds.addBlocker()
-		ds.loadFontSource(ff, 0)
-	}
-}
-
-func fontFormatOK(f string) bool {
-	switch f {
-	case "", "woff", "woff2", "truetype", "opentype", "ttf", "otf", "collection":
-		return true
-	}
-	return false
-}
-
-func (ds *docState) loadFontSource(ff *css.FontFaceRule, i int) {
-	for ; i < len(ff.Sources); i++ {
-		s := ff.Sources[i]
-		if s.URL == "" || !fontFormatOK(s.Format) {
-			continue
-		}
-		u, err := netload.Resolve(ds.baseURL(), s.URL)
-		if err != nil {
-			continue
-		}
-		fut := ds.fetchSub(u, netload.DestFont)
-		next := i + 1
-		ds.onDone(fut, "networking", func() {
-			r := fut.resp
-			if fut.err != nil || r == nil || !r.OK() || len(r.Body) == 0 {
-				ds.loadFontSource(ff, next)
-				return
-			}
-			ds.accountBytes(r)
-			desc := text.WebFontDescriptor{
-				Weight:  [2]int{int(ff.WeightMin), int(ff.WeightMax)},
-				Stretch: [2]int{int(ff.StretchMin), int(ff.StretchMax)},
-			}
-			switch ff.Style.Kind {
-			case css.FontStyleKindItalic:
-				desc.Style = text.StyleItalic
-			case css.FontStyleKindOblique:
-				desc.Style = text.StyleOblique
-			}
-			for _, ur := range ff.UnicodeRange {
-				desc.UnicodeRanges = append(desc.UnicodeRanges, [2]rune{ur.Lo, ur.Hi})
-			}
-			var aerr error
-			ds.p.safely("font", func() { _, aerr = ds.p.fonts.AddWebFont(ff.Family, r.Body, desc) })
-			if aerr != nil {
-				ds.loadFontSource(ff, next)
-				return
-			}
-			ds.resGen++
-			ds.loadGen++
-			ds.tree = nil
-			ds.p.dirty = true
-			ds.removeBlocker()
-		})
-		return
-	}
-	ds.removeBlocker() // no usable source
+	ds.syncFontFaces()
 }

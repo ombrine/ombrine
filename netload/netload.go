@@ -31,7 +31,7 @@ const (
 	DefaultMaxScriptSize   = 16 << 20
 	DefaultMaxRedirects    = 20
 	DefaultTimeout         = 60 * time.Second
-	DefaultUserAgent       = "Mozilla/5.0 (X11; Linux x86_64) browser-go/0.1 (like Gecko)"
+	DefaultUserAgent       = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + ChromeMajor + ".0.0.0 Safari/537.36 browser-go/0.1" // clienthints.go
 	DefaultAcceptLanguage  = "en-US,en;q=0.9"
 	maxResponseHeaderBytes = 256 << 10
 	dialTimeout            = 15 * time.Second

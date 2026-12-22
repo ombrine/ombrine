@@ -12,13 +12,14 @@ import (
 // Variable fonts (OpenType font variations).
 //
 // A variable sfntFace (one with an fvar table) is the default instance; it
-// renders exactly like a static font through x/image/font/sfnt. Instances
+// renders exactly like a static font through gfx/text/sfnt. Instances
 // at other coordinates are separate *sfntFace values (with their own Face
 // ID, so glyph caches keyed by ID stay correct) that share the parsed
 // sfnt.Font, the font bytes and the parsed variation tables (varShared)
 // with the default face. Their outlines come from the otvar glyf/gvar
-// loader, advances from HVAR (or gvar phantom points), and metrics are
-// adjusted by MVAR.
+// loader (CFF2: sfnt's blend interpreter at the instance coordinates),
+// advances from HVAR (or gvar phantom points), and metrics are adjusted by
+// MVAR.
 
 // Axis describes one variation axis of a face (user-space values).
 type Axis struct {
@@ -182,7 +183,7 @@ func (vs *varShared) newInstance(user, norm []float64) *sfntFace {
 		f: r.f, id: faceIDs.Add(1), family: r.family, weight: r.weight, style: r.style, stretch: r.stretch,
 		metrics: r.metrics, upem: r.upem, ppem: r.ppem, cover: r.cover,
 		runeMap: map[rune]int32{}, advances: map[GlyphID]float64{}, paths: map[GlyphID]*gfx.Path{}, kerns: map[uint32]float64{},
-		ligs: r.ligs, data: r.data, index: r.index,
+		ligs: r.ligs, data: r.data, index: r.index, adj: r.adj,
 		vsh: vs, vi: &varInst{user: append([]float64(nil), user...), norm: norm},
 	}
 	r.dirMu.Lock()
@@ -206,7 +207,11 @@ func (vs *varShared) newInstance(user, norm []float64) *sfntFace {
 			}
 		}
 	}
-	f.metrics = vs.varMetrics(r.metrics, norm)
+	if r.adj != nil {
+		f.metrics = r.adj.apply(vs.varMetrics(r.adj.raw, norm))
+	} else {
+		f.metrics = vs.varMetrics(r.metrics, norm)
+	}
 	return f
 }
 
@@ -322,6 +327,14 @@ func Instance(face Face, vars []Variation) Face {
 			return f
 		}
 		return &synthFace{Face: inner, bold: f.bold, oblique: f.oblique, id: f.id}
+	case *invisibleFace:
+		inner := Instance(f.Face, vars)
+		if inner == f.Face {
+			return f
+		}
+		return &invisibleFace{Face: inner}
+	case *segFace:
+		return f // members are instanced when resolved to a run face
 	case *MatchedFace:
 		changed := false
 		list := make([]Face, len(f.list))

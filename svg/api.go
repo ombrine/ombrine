@@ -151,8 +151,40 @@ func RenderDocumentWith(doc *dom.Document, w, h int, res resource.Provider, opt 
 	}
 	rd.standalone = true
 	rd.activeDocs[doc] = true
-	rd.renderRoot(c, root, geom.Scale(scale, scale), geom.RectXYWH(0, 0, fw, fh))
+	base, vp := geom.Scale(scale, scale), geom.RectXYWH(0, 0, fw, fh)
+	if sx, sy, ok := imageScale(rd, root, fw, fh); ok {
+		base, vp = geom.Scale(scale*sx, scale*sy), geom.RectXYWH(0, 0, fw/sx, fh/sy)
+	}
+	rd.renderRoot(c, root, base, vp)
 	return img
+}
+
+// imageScale returns the scale from an SVG image's layout size to its
+// fw×fh destination when the root has no viewBox. Such an image is laid out
+// at its intrinsic size and the picture is scaled to the destination like
+// a raster image (non-uniformly if the aspect ratios differ), as Chromium
+// and Gecko do; an axis without an absolute intrinsic size is laid out at
+// the destination size and not scaled. With a viewBox, preserveAspectRatio
+// maps it into the destination instead (renderRoot).
+func imageScale(rd *renderer, root *dom.Node, fw, fh float64) (sx, sy float64, ok bool) {
+	if _, st := parseViewBox(rd.getAttrS(root, "viewBox")); st != vbNone {
+		return 1, 1, false
+	}
+	iw, ih, _, has := intrinsicFromAttrs(root)
+	if !has {
+		return 1, 1, false
+	}
+	sx, sy = 1, 1
+	if iw > 0 {
+		sx = fw / iw
+	}
+	if ih > 0 {
+		sy = fh / ih
+	}
+	if !(sx > 0) || !(sy > 0) || !finite(sx) || !finite(sy) || sx == 1 && sy == 1 {
+		return 1, 1, false
+	}
+	return sx, sy, true
 }
 
 // DocumentSize returns the size (CSS px) RenderDocument would use for the

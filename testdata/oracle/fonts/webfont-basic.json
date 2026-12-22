@@ -1,0 +1,11 @@
+{
+  "title": "@font-face web fonts served from the case server (TTF, WOFF2 after a failing source, a skipped format hint): advances and normal line height",
+  "wait": "(document.body.offsetWidth, document.fonts.status == 'loaded')",
+  "probes": [
+    {"layout": "#a"},
+    {"layout": "#b"},
+    {"layout": "#c"},
+    {"layout": "#d", "marker": "#00ff00"},
+    {"js": "[...document.fonts].map(f => f.family + ' ' + f.status)"}
+  ]
+}

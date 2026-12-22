@@ -1,0 +1,9 @@
+{
+  "title": "CSS Font Loading API: FontFace constructor and attributes, load(), document.fonts add/has/delete/size/check/load/ready, ArrayBuffer sources",
+  "wait": "window.results && window.results.done",
+  "probes": [
+    {"js": "results"},
+    {"layout": "#a"},
+    {"layout": "#b"}
+  ]
+}

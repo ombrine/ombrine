@@ -102,9 +102,16 @@ type Resolver struct {
 	ForcedDark bool
 
 	version uint64 // doc.Version the cache corresponds to
-	cache   map[*dom.Node]*css.ComputedStyle
-	pseudo  map[*dom.Node]*pseudoSet
-	inline  map[string][]css.Declaration
+
+	// incremental invalidation (invalidate.go)
+	incr        bool        // NoteMutation receives the document's records
+	clean       bool        // every Version bump since the last sync was handled by a record
+	acc         uint64      // Doc.Version accounted for by records
+	sheetsDirty bool        // a record touched a style sheet node
+	feat        selFeatures // selector features of the sheets in effect
+	cache       map[*dom.Node]*css.ComputedStyle
+	pseudo      map[*dom.Node]*pseudoSet
+	inline      map[string][]css.Declaration
 
 	linked        map[*dom.Node]*css.Stylesheet // <link> element -> parsed sheet
 	styleCache    map[*dom.Node]styleSheetEntry
@@ -121,6 +128,10 @@ type Resolver struct {
 	sheetDarkVer uint64 // sheetsVersion sheetDark was computed for
 	darkSkip     bool   // the page supports dark itself (decided at the root)
 	darkRoot     *css.ComputedStyle
+
+	// container query sizes from the latest layout (container.go)
+	containerSizes map[*dom.Node][2]float64
+	containerDeps  bool // styles have depended on container queries
 }
 
 // pseudoSet caches the pseudo-element styles of one element, indexed by
@@ -143,6 +154,7 @@ func NewResolver(doc *dom.Document) *Resolver {
 		styleCache: map[*dom.Node]styleSheetEntry{},
 		inline:     map[string][]css.Declaration{},
 	}
+	eng.Containers = (*containerHost)(r)
 	hc := &hintCache{m: map[string][]css.Declaration{}}
 	eng.PresentationalHints = func(e css.Element) []css.Declaration {
 		return hc.parse(Hints(Node(e)))
@@ -193,18 +205,26 @@ func (r *Resolver) Invalidate() {
 }
 
 // sync re-collects sheets and drops caches when the document changed.
-// TODO(perf): incremental invalidation driven by mutation records.
+// Changes reported through NoteMutation were already applied to the
+// cache (invalidate.go); anything else drops every cached style.
 func (r *Resolver) sync() {
-	if r.Doc.Version == r.version && r.sheetsVersion == r.Doc.Version && r.sheetsVersion != 0 {
+	v := r.Doc.Version
+	if v == r.version && r.sheetsVersion == v && r.sheetsVersion != 0 && !r.sheetsDirty {
 		return
 	}
-	if r.sheetsVersion != r.Doc.Version || r.sheetsVersion == 0 {
+	tracked := r.incr && r.clean && r.acc == v && !r.sheetsDirty
+	if tracked && r.sheetsVersion != 0 {
+		r.version = v // the records kept the cache up to date
+		return
+	}
+	if r.sheetsVersion != v || r.sheetsVersion == 0 || r.sheetsDirty {
 		r.collectSheets()
-		r.sheetsVersion = r.Doc.Version
+		r.sheetsVersion = v
 	}
 	r.cache = map[*dom.Node]*css.ComputedStyle{}
 	r.pseudo = map[*dom.Node]*pseudoSet{}
-	r.version = r.Doc.Version
+	r.version = v
+	r.clean, r.acc, r.sheetsDirty = true, v, false
 }
 
 // StyleSheetNodes returns <style> and <link rel=stylesheet> elements in
@@ -283,6 +303,10 @@ func (r *Resolver) collectSheets() {
 	r.sheetDarkVer = 0
 	r.Engine.SetSheets(sheets)
 	r.Engine.SetQuirks(r.Doc.Mode == dom.Quirks)
+	r.feat = uaFeatures()
+	for _, s := range sheets {
+		r.feat.scanSheet(s)
+	}
 	r.collectScopeSheets()
 }
 

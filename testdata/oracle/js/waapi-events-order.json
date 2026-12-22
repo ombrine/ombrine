@@ -1,0 +1,9 @@
+{
+  "title": "Web Animations promise and event order: cancel/finish, ready/finished promises, AnimationPlaybackEvent dispatch relative to microtasks and requestAnimationFrame",
+  "wait": "window.log.indexOf('done')>=0",
+  "probes": [
+    {
+      "js": "window.log"
+    }
+  ]
+}

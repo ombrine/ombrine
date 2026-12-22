@@ -11,6 +11,5 @@
     {
       "js": "R.encoderStreamProps"
     }
-  ],
-  "known_failure": "webapi: no Streams API (ReadableStream/TransformStream), so TextEncoderStream/TextDecoderStream are missing (webapi/TODO.md)"
+  ]
 }

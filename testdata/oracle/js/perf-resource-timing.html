@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Resource Timing: fetch/XHR entries, attribute set, Timing-Allow-Origin zeroing for cross-origin, buffer full event</title>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<script>
+window.done=false;
+var self=location.href, cross=location.href.replace("127.0.0.1","localhost")+"?x";
+function shape(r){return [r.entryType,r.initiatorType,r.startTime>0,r.fetchStart>=r.startTime,r.responseEnd>=r.fetchStart,r.duration===r.responseEnd-r.startTime,r.requestStart>0,r.responseStart>0,r.domainLookupStart>0,r.connectEnd>0,r.transferSize>0,r.encodedBodySize>0,r.decodedBodySize>0,r.nextHopProtocol,r.responseStatus,r.redirectStart,r.workerStart,r.serverTiming.length,r.deliveryType,r.renderBlockingStatus,String(r)]}
+(async function(){
+  await (await fetch(self+"?a")).text();
+  await new Promise(function(res){var x=new XMLHttpRequest();x.open("GET",self+"?b");x.onloadend=res;x.send()});
+  try{await fetch(cross,{mode:"no-cors"})}catch(e){}
+  await new Promise(function(r){setTimeout(r,50)});
+  var es=performance.getEntriesByType("resource").filter(function(e){return e.name.indexOf("favicon")<0});
+  T("names",function(){return es.map(function(e){return e.name.replace(location.origin,"O").replace(location.origin.replace("127.0.0.1","localhost"),"X")}).sort()});
+  T("same",function(){return shape(performance.getEntriesByName(self+"?a")[0])});
+  T("xhr",function(){return shape(performance.getEntriesByName(self+"?b")[0])});
+  T("cross",function(){return shape(performance.getEntriesByName(cross)[0])});
+  T("json",function(){return Object.keys(es[0].toJSON())});
+  T("order",function(){return es.every(function(e,i){return i==0||es[i-1].startTime<=e.startTime})});
+  var full=[];
+  performance.onresourcetimingbufferfull=function(ev){full.push(ev.type+":"+ev.bubbles+":"+ev.cancelable+":"+performance.getEntriesByType("resource").length);performance.setResourceTimingBufferSize(10)};
+  performance.clearResourceTimings();
+  T("cleared",function(){return performance.getEntriesByType("resource").length});
+  performance.setResourceTimingBufferSize(1);
+  await (await fetch(self+"?c")).text();
+  await (await fetch(self+"?d")).text();
+  await new Promise(function(r){setTimeout(r,50)});
+  T("full",function(){return full});
+  T("afterFull",function(){return performance.getEntriesByType("resource").map(function(e){return e.name.slice(-2)})});
+  window.done=true;
+})();
+</script>
+</body></html>

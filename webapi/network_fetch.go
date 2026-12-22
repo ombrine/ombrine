@@ -131,6 +131,17 @@ func (r *netRequest) loadReq() netload.Request {
 		Cache:          cacheMode(r.cache),
 		Credentials:    credMode(r.credentials),
 	}
+	if r.mode != "" {
+		// the real request mode for netload's Fetch Metadata headers
+		// (Sec-Fetch-Mode, netload/clienthints.go); scripts cannot set
+		// Sec-* headers themselves
+		h := r.header.Clone()
+		if h == nil {
+			h = http.Header{}
+		}
+		h.Set("Sec-Fetch-Mode", r.mode)
+		lr.Header = h
+	}
 	switch r.redirect {
 	case "error":
 		lr.Redirect = netload.RedirectError
@@ -242,6 +253,7 @@ func doFetch(ctx context.Context, r *netRequest) (*netResponse, error) {
 		return nil, wrapNetErr(ctx, err)
 	}
 	resp := sresp.Response
+	noteFetchResponse(ctx, resp) // resource timing (perf_net.go)
 	out := &netResponse{
 		typ:        "basic",
 		status:     resp.Status,
@@ -327,7 +339,12 @@ func (w *Window) netContext() (*url.URL, origin.Origin) {
 }
 
 // topDocURL is the top-level document's URL (site for cookies).
-func (w *Window) topDocURL() *url.URL { return w.topWindow().docURL() }
+func (w *Window) topDocURL() *url.URL {
+	if w.wk != nil { // a worker: its creator's top-level document (worker_scope.go)
+		return w.wk.topURL
+	}
+	return w.topWindow().docURL()
+}
 
 // toLoadURL converts a URL record to a netload URL.
 func toLoadURL(rec *urlRec) (*url.URL, error) {
@@ -341,6 +358,11 @@ type body struct {
 	data []byte
 	null bool
 	used bool
+	// stream is the body's ReadableStream once script asked for it, or
+	// the stream it was built from (streamOnly: data is unknown until
+	// the stream is read). streams_fetch.go.
+	stream     *readableStream
+	streamOnly bool
 }
 
 // extractBody implements "extract a body" for BodyInit values.
@@ -379,8 +401,11 @@ func bodyMIME(h *headers) string {
 // consumeBody implements the Body mixin's "consume body" with kind:
 // text, json, arraybuffer, blob, formdata, bytes.
 func (w *Window) consumeBody(b *body, h *headers, kind string) js.Value {
-	if b.used {
+	if w.bodyUnusable(b) {
 		return w.RejectedPromise(TypeErr("Failed to execute '%s': body stream already read", kind))
+	}
+	if b.stream != nil && !b.null {
+		return w.consumeStreamBody(b, h, kind)
 	}
 	var data []byte
 	if !b.null {
@@ -426,9 +451,8 @@ func (w *Window) bodyMixin(cl *Class, get func(c *Call) (*body, *headers)) {
 			return w.consumeBody(b, h, kind)
 		})
 	}
-	cl.Getter("bodyUsed", func(c *Call) js.Value { b, _ := get(c); return Bool(b.used) })
-	// ReadableStream is not implemented; body is always null.
-	cl.Getter("body", func(c *Call) js.Value { get(c); return js.Null })
+	cl.Getter("bodyUsed", func(c *Call) js.Value { b, _ := get(c); return Bool(w.bodyUsedFlag(b)) })
+	cl.Getter("body", func(c *Call) js.Value { b, _ := get(c); return w.bodyStreamValue(b) })
 }
 
 // ---------------------------------------------------------------------------
@@ -628,17 +652,25 @@ func (w *Window) buildRequest(c *Call, input, init js.Value) *request {
 		r.headers.guard = guardRequest
 	}
 	// body
-	if src != nil && src.body.used {
+	if src != nil && w.bodyUnusable(&src.body) {
 		c.TypeError("Failed to construct 'Request': Cannot construct a Request with a Request object that has already been used.")
 	}
 	inputBody := body{null: true}
 	if src != nil {
-		inputBody = body{data: src.body.data, null: src.body.null}
+		inputBody = body{data: src.body.data, null: src.body.null, stream: src.body.stream, streamOnly: src.body.streamOnly}
 	}
 	if (!initBody.IsNullish() || !inputBody.null) && (r.method == "GET" || r.method == "HEAD") {
 		c.TypeError("Failed to construct 'Request': Request with GET/HEAD method cannot have body.")
 	}
-	if !initBody.IsNullish() {
+	if rsb := c.streamBodyArg(initBody); rsb != nil {
+		if r.keepalive {
+			c.TypeError("Failed to construct 'Request': keepalive cannot be set with a ReadableStream body")
+		}
+		if r.duplex == "" {
+			c.TypeError("Failed to construct 'Request': The duplex member must be specified for a request with a streaming body")
+		}
+		r.body = body{stream: rsb, streamOnly: true}
+	} else if !initBody.IsNullish() {
 		data, ct := c.extractBody(initBody)
 		r.body = body{data: data}
 		if ct != "" && !r.headers.has("content-type") {
@@ -764,10 +796,11 @@ func (w *Window) installFetch() {
 	rq.Getter("duplex", rstr(func(r *request) string { return "half" }))
 	rq.Method("clone", 0, func(c *Call) js.Value {
 		r := rh(c)
-		if r.body.used {
+		if w.bodyUnusable(&r.body) {
 			c.TypeError("Failed to execute 'clone' on 'Request': Request body is already used")
 		}
 		cp := *r
+		cp.body = w.cloneBody(&r.body)
 		cp.headers = r.headers.clone()
 		cp.hobj = w.newHeadersObject(cp.headers)
 		sig := w.NewAbortSignal()
@@ -788,10 +821,14 @@ func (w *Window) installFetch() {
 		var data []byte
 		ct := ""
 		hasBody := !c.Arg(0).IsNullish()
-		if hasBody {
+		rsb := c.streamBodyArg(c.Arg(0))
+		if hasBody && rsb == nil {
 			data, ct = c.extractBody(c.Arg(0))
 		}
 		c.initResponse(r, c.Arg(1), data, ct, hasBody)
+		if rsb != nil {
+			r.body.stream, r.body.streamOnly = rsb, true
+		}
 		c.This.Object().SetHost(r)
 		return js.Undefined
 	}, 0)
@@ -805,12 +842,12 @@ func (w *Window) installFetch() {
 	rs.Getter("headers", func(c *Call) js.Value { return sh(c).hobj.Value() })
 	rs.Method("clone", 0, func(c *Call) js.Value {
 		r := sh(c)
-		if r.body.used {
+		if w.bodyUnusable(&r.body) {
 			c.TypeError("Failed to execute 'clone' on 'Response': Response body is already used")
 		}
 		nr := *r.nr
 		nr.header = r.nr.header.clone()
-		cp := &response{nr: &nr, body: r.body}
+		cp := &response{nr: &nr, body: w.cloneBody(&r.body)}
 		cp.hobj = w.newHeadersObject(nr.header)
 		return w.rt.NewHostObject(w.classes["Response"].JS, cp).Value()
 	})
@@ -889,8 +926,14 @@ func (w *Window) startFetch(r *request) js.Value {
 		docURL: docURL, origin: org.Serialize(), org: org, topURL: w.topDocURL(), loader: w.host.Loader(),
 	}
 	if !r.body.null {
+		if r.body.streamOnly {
+			return w.fetchStreamBody(r) // reads the stream, then fetches
+		}
 		nr.body = r.body.data
 		r.body.used = true
+		if r.body.stream != nil {
+			w.streams().lockConsumed(r.body.stream)
+		}
 	}
 	ctx, cancel := context.WithCancel(w.ctx)
 	done := false
@@ -904,7 +947,7 @@ func (w *Window) startFetch(r *request) js.Value {
 		reject(sig.Reason)
 	})
 	go func() {
-		resp, err := doFetch(ctx, nr)
+		resp, err := w.timedFetch(ctx, nr, "fetch")
 		w.Post("networking", func() {
 			defer cancel()
 			if done {

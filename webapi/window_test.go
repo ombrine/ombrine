@@ -306,7 +306,7 @@ func TestNavigatorScreenMisc(t *testing.T) {
 		`(function(){ try { atob('!') } catch (e) { return e.name } })()`, "InvalidCharacterError",
 		`atob(' aGVs bG8 ')`, "hello",
 		`typeof crypto.getRandomValues(new Uint8Array(4))[0]`, "number",
-		`crypto.randomUUID().length`, "36",
+		`typeof crypto.randomUUID`, "undefined", // [SecureContext]; see TestUserAgentData
 		`performance.mark('a'); performance.measure('m', 'a'); performance.getEntriesByType('mark').length + ',' + performance.getEntriesByName('m')[0].entryType`, "1,measure",
 		`typeof performance.timeOrigin + (performance.now() >= 0)`, "numbertrue",
 		`customElements.define('x-y', class extends HTMLElement {}); typeof customElements.get('x-y')`, "function",

@@ -733,6 +733,12 @@ func defineProperties() {
 		}
 		return "none"
 	}
+	propByName["container-name"].format = func(v any) string {
+		if l, _ := v.([]string); len(l) > 0 {
+			return strings.Join(l, " ") // space-separated, like Chromium
+		}
+		return "none"
+	}
 	propByName["will-change"].format = func(v any) string {
 		if l := v.(WillChange); len(l) > 0 {
 			return strings.Join(l, ", ")

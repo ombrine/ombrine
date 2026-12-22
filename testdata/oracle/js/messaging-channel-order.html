@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>MessageChannel/MessagePort: ordering, start(), close(), port transfer, DataCloneError</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function W(src,opts){return new Worker(URL.createObjectURL(new Blob([src],{type:"text/javascript"})),opts)}</script>
+</head>
+<body>
+<script>
+window.done=false;R.main=[];R.queued=[];R.closed=[];R.moved=[];R.errs=[];
+var L=R.main;
+var mc=new MessageChannel();
+mc.port2.onmessage=function(e){L.push(["m",e.data,e.origin,e.source,e.ports.length,e.target===mc.port2,e.isTrusted,e.bubbles,e.cancelable,e.lastEventId,Object.prototype.toString.call(e)].join("|"));if(e.data===1)Promise.resolve().then(function(){L.push("micro-after-1")})};
+mc.port1.postMessage(1);
+Promise.resolve().then(function(){L.push("promise")});
+mc.port1.postMessage(2);
+mc.port1.postMessage(3,[]);
+mc.port1.postMessage(4,{transfer:[]});
+L.push("sync");
+// addEventListener does not start the queue
+var b=new MessageChannel();
+b.port2.addEventListener("message",function(e){R.queued.push("b:"+e.data)});
+b.port1.postMessage("x");b.port1.postMessage("y");
+setTimeout(function(){R.queued.push("start");b.port2.start();b.port2.start()},30);
+// close: earlier messages still arrive, later ones are dropped, both directions
+var c=new MessageChannel();
+c.port2.onmessage=function(e){R.closed.push("c2:"+e.data)};
+c.port1.onmessage=function(e){R.closed.push("c1:"+e.data)};
+c.port1.postMessage("before");c.port1.close();c.port1.postMessage("after");c.port2.postMessage("back");
+// transfer into this window while messages are queued for the port
+var d=new MessageChannel();
+d.port1.postMessage("in-transit-1");
+window.addEventListener("message",function(e){
+  if(!e.ports.length)return;
+  var p=e.ports[0];
+  R.moved.push(["w",e.data.k,e.data.p===p,Object.isFrozen(e.ports),e.ports===e.ports,e.source===window,e.origin===location.origin,p!==d.port2,p instanceof MessagePort].join("|"));
+  p.onmessage=function(ev){R.moved.push("moved:"+ev.data)};
+  d.port1.postMessage("after-arrival");
+});
+postMessage({k:"port",p:d.port2},"*",[d.port2]);
+d.port1.postMessage("in-transit-2");
+function E(n,f){try{f();R.errs.push(n+":ok")}catch(e){R.errs.push(n+":"+e.name+":"+(e instanceof DOMException))}}
+var e1=new MessageChannel();
+E("source",function(){e1.port1.postMessage(0,[e1.port1])});
+E("untransferred",function(){e1.port1.postMessage({p:e1.port2})});
+E("duplicate",function(){e1.port1.postMessage(0,[e1.port2,e1.port2])});
+E("neutered",function(){e1.port1.postMessage(0,[d.port2])});
+E("detachedPost",function(){d.port2.postMessage("lost")});
+E("closedPost",function(){c.port1.postMessage("z")});
+E("noArgs",function(){e1.port1.postMessage()});
+E("ctor",function(){new MessagePort()});
+E("call",function(){MessageChannel()});
+E("badTransfer",function(){e1.port1.postMessage(0,[{}])});
+E("notSeq",function(){e1.port1.postMessage(0,5)});
+E("fn",function(){e1.port1.postMessage(function(){})});
+T("shape",function(){var m=new MessageChannel();return [m.port1!==m.port2,m.port1===m.port1,Object.prototype.toString.call(m.port1),m.port1.onmessage,m.port1.onmessageerror,"start" in m.port1,Object.getPrototypeOf(MessagePort.prototype)===EventTarget.prototype,MessageChannel.length]});
+setTimeout(function(){window.done=true},150);
+</script>
+
+</body></html>

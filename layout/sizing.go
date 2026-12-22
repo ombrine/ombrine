@@ -257,6 +257,15 @@ func (l *lctx) blockWidth(b *Box, cbW, avail float64) float64 {
 		if b.establishesBFC() && b.Parent != nil && (b.Parent.kind == kindBlock || b.Parent.kind == kindCell) && b.kind != kindBlock {
 			// flex/grid containers in block flow fill like blocks
 		}
+		if b.Node != nil && b.Node.IsHTMLElement("button") {
+			// form controls with auto width fit their content even when
+			// block-level (Blink's AutoWidthShouldFitContent)
+			mn, mx := l.contentWidths(b, cbW)
+			w = math.Min(math.Max(mn, avail-b.margin.H()), mx)
+			w = fc.ClampSize(w, lo, hi)
+			l.centerMargins(b, w, avail, autoL, autoR)
+			return clampf(w)
+		}
 		w = avail - b.margin.H()
 		w = math.Max(w, b.border.H()+b.padding.H())
 		w = fc.ClampSize(w, lo, hi)

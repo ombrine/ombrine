@@ -1273,6 +1273,7 @@ func (lb *lineBreaker) run() {
 				}
 			}
 			parts = append(parts, segParts...)
+			lw0 := lw - trail // line width before this segment
 			if segContent {
 				lw += segW
 				trail = segTrail
@@ -1287,7 +1288,9 @@ func (lb *lineBreaker) run() {
 			i, off = ni, noff
 			// floats in this segment
 			for _, fi := range segFloats {
-				fit := lb.placeFloatInline(fi, lw-trail, avail)
+				// the content before the float decides whether it fits on
+				// this line, not content after it in the same segment
+				fit := lb.placeFloatInline(fi, math.Min(lw-trail, lw0+lb.widthBefore(segParts, fi)), avail)
 				if fit {
 					left, right = lb.lineSpace(lb.y, lb.strutH)
 					avail = right - left - ind
@@ -1310,6 +1313,27 @@ func (lb *lineBreaker) run() {
 		}
 		lb.deferred = lb.deferred[:0]
 	}
+}
+
+// widthBefore returns the advance of the parts of ps before the part of
+// item fi (a float placeholder).
+func (lb *lineBreaker) widthBefore(ps []part, fi int) float64 {
+	w := 0.0
+	for _, p := range ps {
+		if p.it == fi {
+			break
+		}
+		it := &lb.d.items[p.it]
+		switch it.kind {
+		case itText:
+			w += it.textWidth(p.from, p.to)
+		case itOpen, itClose:
+			w += it.edge
+		case itAtomic:
+			w += it.w
+		}
+	}
+	return w
 }
 
 func (lb *lineBreaker) segHasEdgeOrBR(ps []part) bool {
@@ -1512,6 +1536,7 @@ func (lb *lineBreaker) placeFloatInline(fi int, used, avail float64) bool {
 	c := it.box
 	l := lb.l
 	l.resolveEdges(c, lb.cw)
+	c.lastCBW = lb.cw
 	c.W = l.shrinkWidth(c, lb.cw, lb.cw)
 	l.layoutInside(c, nil, 0, 0, lb.cbH, -1)
 	if used+c.marginBoxW() <= avail+eps || used == 0 {
@@ -1554,6 +1579,7 @@ func (lb *lineBreaker) blockInInline(it *inlineItem) {
 	c := it.box
 	l := lb.l
 	l.resolveEdges(c, lb.cw)
+	c.lastCBW = lb.cw // percentages resolve against the block container
 	c.W = l.blockWidth(c, lb.cw, lb.cw)
 	ox, oy := inlineOrigin(c.Parent, lb.root)
 	lb.y += c.margin.Top

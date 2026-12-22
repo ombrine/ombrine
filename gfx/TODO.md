@@ -61,8 +61,9 @@
   - Myanmar has no pre-base reordering of kinzi;
   - Indic Telugu/Kannada split matras and Malayalam dot-reph are not tested
     because no installed font covers them.
-- Variable fonts (gfx/text/otvar): fvar/avar/gvar/HVAR (glyf outlines
-  only). CFF2 is not supported, and neither are MVAR (metrics) or VVAR.
+- Variable fonts (gfx/text/otvar): fvar/avar/gvar/HVAR/MVAR. CFF2
+  outlines at instance coordinates come from gfx/text/sfnt's blend
+  interpreter (advances from HVAR); VVAR is not supported.
   GPOS/GDEF device deltas use the GDEF ItemVariationStore.
 - Color fonts (gfx/text/otcolor): COLR v0/v1 + CPAL, CBDT/CBLC, sbix
   (PNG). SVG-in-OpenType is not supported.
@@ -84,6 +85,30 @@
 - Benchmark: a 10k-char Latin paragraph (DejaVu Sans, kerning plus
   ligatures) takes about 3.2 ms CPU, single-threaded
   (BenchmarkShapeLatin10k).
+
+## gfx/text/sfnt (font parser)
+- Our own hardened parser for every font gfx/text loads (system and web
+  fonts, the embedded Go fonts); golang.org/x/image/font/sfnt is only a
+  test oracle now. See the package comment for coverage and limits.
+- Hinting is intentionally never executed (TrueType instructions and CFF
+  hints are skipped/counted only).
+- Faces quantize metrics and outline coordinates to 1/32768 em
+  (`sfntFace.quantize`), the grid of the former x/image loader, so advances
+  are bit-identical. Outlines differ from x/image only where x/image rounded
+  in font units (truncated TrueType implied midpoints, rounded composite
+  transforms and CFF 16.16 operands); those glyphs move by < 1 font unit
+  (≤ 7/255 alpha at 16 px). Our outlines match fontTools exactly.
+- Gaps: CFF FontMatrix is ignored (as before); seac with Expert charsets;
+  cmap format 8; Apple kern state tables; VVAR; vertical origins (VORG).
+- Composite SCALED_COMPONENT_OFFSET follows FreeType (offset scaled by the
+  matrix row norms); fontTools applies the full matrix (they differ only
+  for rotated/skewed components).
+- Possible follow-ups (cross-file, kept out of the switch): sfntmeta.go
+  (discovery) could use `sfnt.ParseNames`/`NameRecords` (localized family
+  names for the "only the English family is indexed" gap below);
+  `sfntFace.rawTable`/`hasTable` could use `sfnt.Font.Table`/`HasTable`
+  instead of a second directory parse; otvar's glyf decoder duplicates
+  sfnt's (it needs raw points + phantom points for gvar).
 
 ## gfx/text system font discovery (fontdisco.go)
 - Directories: Linux/BSD /usr/share/fonts, /usr/local/share/fonts, ~/.fonts,
@@ -121,6 +146,36 @@
   Simplified Chinese font first.
 - Gap: on Linux, fontconfig configuration (fonts.conf aliases, extra
   directories) is ignored.
+
+## gfx/text web fonts (webfont.go) and generic families
+- Web faces live in a per-document child FontDB (`NewDocumentDB`); the
+  root holds embedded and system faces. `AddPendingWebFont` registers a
+  lazy face; matching groups the tied faces of a family into a segFace
+  that picks a member per cluster by unicode-range and requests loads
+  through the need callback (engine/webfonts.go drives fetching, the
+  font-display timers and invalidation). Blocked text is shaped with the
+  fallback's advances and painted with an invisibleFace.
+- Descriptors: weight/style/stretch ranges (matching and variable
+  instance clamping), font-feature-settings (prepended to the property's),
+  font-variation-settings (applied after the matched instance),
+  size-adjust and ascent/descent/line-gap-override (override × size-adjust,
+  as in Chromium).
+- Generic families follow Chromium on Linux (sans-serif and serif are
+  Liberation via the Arial and Times New Roman defaults; monospace is
+  DejaVu Sans Mono; system-ui is DejaVu Sans). Only metric-compatible
+  aliases are used; a missing family falls through to the next one in the
+  list. The UA default font is used only when no listed family matched.
+- Gap: `math` gives DejaVu Math TeX Gyre; Chromium finds Latin Modern Math
+  under /usr/share/texmf, which we don't scan.
+- Gap: local() matches system fonts only (not the embedded Go fonts) and
+  uses English full and PostScript names.
+- Gap (canvas): text drawn with an unloaded web font is invisible during
+  the block period. Chrome draws the fallback and doesn't start the load
+  from canvas.
+- Gap: font-display:optional doesn't reuse a font that arrived too late
+  for the next page load (Chrome does, from the memory cache).
+- Gap: @font-face rules inside shadow trees are ignored (Chrome ignores
+  them too, except in the document scope).
 
 ## gfx/text/segment (from its author)
 - Bidi L1 trailing-whitespace reset is applied per paragraph, not per laid-out line; layout

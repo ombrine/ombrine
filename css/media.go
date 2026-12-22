@@ -53,6 +53,7 @@ const (
 	MCOr
 	MCNot
 	MCGeneral // <general-enclosed>: evaluates to unknown
+	MCStyle   // container style() query (Style is set)
 )
 
 // MediaCondition is a boolean tree of media features.
@@ -60,6 +61,7 @@ type MediaCondition struct {
 	Kind    MediaCondKind
 	Feature *MediaFeature
 	Args    []*MediaCondition
+	Style   *StyleFeature // MCStyle
 }
 
 // MediaFeature is a single feature test. For range forms with two
@@ -154,8 +156,9 @@ func parseMediaQuery(v []ComponentValue) (*MediaQuery, bool) {
 }
 
 type mqParser struct {
-	v []ComponentValue
-	i int
+	v         []ComponentValue
+	i         int
+	container bool // @container condition: style() queries are parsed
 }
 
 func (m *mqParser) skip() {
@@ -255,6 +258,11 @@ func (m *mqParser) inParens() (*MediaCondition, bool) {
 	}
 	if c.Type == FunctionToken {
 		m.i++
+		if m.container && strings.EqualFold(c.Value, "style") {
+			if q, ok := parseStyleQuery(c.Children, 0); ok {
+				return q, true
+			}
+		}
 		return &MediaCondition{Kind: MCGeneral}, true
 	}
 	if c.Type != LeftParenToken {
@@ -263,7 +271,7 @@ func (m *mqParser) inParens() (*MediaCondition, bool) {
 	m.i++
 	inner := trimWS(c.Children)
 	// nested condition?
-	sub := &mqParser{v: inner}
+	sub := &mqParser{v: inner, container: m.container}
 	if f := sub.peek(); f != nil && (f.Type == LeftParenToken || f.Type == FunctionToken || (f.Type == IdentToken && strings.EqualFold(f.Value, "not"))) {
 		if cond, ok := sub.condition(true); ok && sub.done() {
 			return cond, true
@@ -540,6 +548,8 @@ func (c *MediaCondition) String() string {
 	switch c.Kind {
 	case MCFeature:
 		return "(" + c.Feature.String() + ")"
+	case MCStyle:
+		return "style(" + c.Style.String() + ")"
 	case MCNot:
 		return "not " + c.Args[0].String()
 	case MCAnd, MCOr:
@@ -624,15 +634,20 @@ func (c *MediaCondition) Eval(fe FeatureEvaluator) bool {
 	}) == triTrue
 }
 
-func (c *MediaCondition) eval(fe func(*MediaFeature) tri) tri {
+func (c *MediaCondition) eval(fe func(*MediaFeature) tri, se ...func(*StyleFeature) tri) tri {
 	if c == nil {
 		return triTrue
 	}
 	switch c.Kind {
 	case MCFeature:
 		return fe(c.Feature)
+	case MCStyle:
+		if len(se) == 0 || c.Style == nil {
+			return triUnknown
+		}
+		return se[0](c.Style)
 	case MCNot:
-		switch c.Args[0].eval(fe) {
+		switch c.Args[0].eval(fe, se...) {
 		case triTrue:
 			return triFalse
 		case triFalse:
@@ -642,7 +657,7 @@ func (c *MediaCondition) eval(fe func(*MediaFeature) tri) tri {
 	case MCAnd:
 		res := triTrue
 		for _, a := range c.Args {
-			switch a.eval(fe) {
+			switch a.eval(fe, se...) {
 			case triFalse:
 				return triFalse
 			case triUnknown:
@@ -653,7 +668,7 @@ func (c *MediaCondition) eval(fe func(*MediaFeature) tri) tri {
 	case MCOr:
 		res := triFalse
 		for _, a := range c.Args {
-			switch a.eval(fe) {
+			switch a.eval(fe, se...) {
 			case triTrue:
 				return triTrue
 			case triUnknown:

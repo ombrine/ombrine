@@ -652,24 +652,21 @@ func (w *Window) postMessageTo(c *Call, t *Window) {
 		}
 		targetOrigin = origin.FromURL(u)
 	}
-	data, err := w.serializeTransfer(c.Arg(0), transfer)
+	m, err := w.serializeMessage(c.Arg(0), transfer) // clone.go (MessagePorts, ArrayBuffers)
 	c.Check(err)
 	if t == nil || t.closed {
+		m.discard()
 		return
 	}
 	srcOrigin := w.origin()
 	src := w
 	t.Post("postMessage", func() {
-		if t.closed {
-			return
-		}
 		// the target origin is checked when the message is delivered
-		if !anyOrigin && !t.effOrigin().SameOrigin(targetOrigin) {
+		if t.closed || !anyOrigin && !t.effOrigin().SameOrigin(targetOrigin) {
+			m.discard()
 			return
 		}
-		d := &EventData{Origin: srcOrigin, Values: map[string]js.Value{
-			"data": t.deserialize(data), "source": t.windowValue(src), "ports": t.NewArray()}}
-		t.FireEventData(t, "message", "MessageEvent", false, false, d)
+		t.deliverMessage(t, m, srcOrigin, t.windowValue(src)) // messaging.go
 	})
 }
 

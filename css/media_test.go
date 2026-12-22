@@ -148,7 +148,7 @@ func TestSupports(t *testing.T) {
 		{"(width: calc(1px + 2%))", true},
 		{"(aspect-ratio: 16 / 9)", true},
 		{"(-webkit-appearance: none)", true},
-		{"(backdrop-filter: blur(2px))", true},
+		{"(backdrop-filter: blur(2px))", false}, // parsed, not painted (unimplementedProps)
 		{"(inset: 0)", true},
 		{"func(x)", false},
 		{"(display: grid) or", false},

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>waapi-keyframes</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style></head>
+<body>
+<div id="t"></div>
+<script>
+var out = window.out = [];
+var t = document.getElementById('t');
+function kf(x, o) { return JSON.stringify(new KeyframeEffect(t, x, o).getKeyframes()); }
+// (property orders within a keyframe are implementation-defined: each
+// keyframe below sets properties whose code point order Blink keeps)
+out.push(kf([{opacity: 0}, {opacity: 1, offset: 0.7, easing: 'steps(1, end)'}, {opacity: 0.5, composite: 'add'}]));
+out.push(kf([{backgroundColor: 'red'}, {cssFloat: 'left'}, {marginLeft: '5px'}, {'--foo': '1'}, {display: 'none'}]));
+out.push(kf({opacity: [0, 1], offset: [0.2], easing: ['ease-in', 'step-start']}));
+out.push(kf({opacity: 0.5}));
+out.push(kf({margin: ['1px', '2px']}));
+out.push(kf({opacity: [1, 'foo', 0.5]}));
+out.push(kf({width: ['10px', 'bogus']}));
+out.push(kf([{opacity: 0}, {opacity: 0.5}, {opacity: 0.2}, {opacity: 1, offset: 0.9}, {opacity: 0}]));
+out.push(kf([{transition: '1s', animationName: 'x', direction: 'rtl', 'background-color': 'red', float: 'left'}]));
+out.push(kf(null) + kf(undefined) + kf([]) + kf([null, undefined]));
+out.push(kf({opacity: [0, 0.5, 1], composite: ['add', 'accumulate']}));
+// getter order: dictionary members (lexicographic), then properties
+var order = [];
+var obj = {};
+['offset', 'easing', 'composite', 'opacity', 'left'].forEach(function (k) {
+  Object.defineProperty(obj, k, {enumerable: true, get: function () {
+    order.push(k);
+    return k === 'easing' ? 'linear' : k === 'composite' ? 'auto' : k === 'offset' ? null : '1px';
+  }});
+});
+kf([obj]);
+out.push(order.join());
+// custom iterable
+var it = {};
+it[Symbol.iterator] = function () { var i = 0; return {next: function () { return i < 3 ? {value: {opacity: i++ / 2}, done: false} : {done: true}; }}; };
+out.push(kf(it));
+// setKeyframes, copy constructor, timing round trip
+var ef = new KeyframeEffect(t, {opacity: [0, 1]}, {duration: 100, delay: 5, fill: 'forwards', easing: 'ease-out'});
+ef.setKeyframes([{left: '1px'}, {left: '2px'}]);
+var cp = new KeyframeEffect(ef);
+out.push(JSON.stringify([cp.getKeyframes(), cp.getTiming(), cp.target === t, cp.composite, cp.pseudoElement]));
+ef.updateTiming({duration: 'auto', iterations: 2.5, direction: 'alternate-reverse'});
+out.push(JSON.stringify(ef.getTiming()));
+out.push(JSON.stringify(ef.getComputedTiming()));
+out.push(JSON.stringify(new KeyframeEffect(null, null, 250).getTiming()));
+var pe = new KeyframeEffect(t, null, {pseudoElement: ':after', composite: 'add'});
+out.push([pe.pseudoElement, pe.composite].join());
+</script>
+</body></html>

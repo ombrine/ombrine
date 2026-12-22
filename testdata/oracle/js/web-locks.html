@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Web Locks: grant order (exclusive/shared), ifAvailable, steal, signal, query(), errors</title>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<script>
+window.done=false;R.log=[];var L=R.log,rel={};
+function held(tag){return function(lock){L.push(tag+":"+lock.name+":"+lock.mode+":"+String(lock));return new Promise(function(r){rel[tag]=r})}}
+function res(p,tag){return p.then(function(v){L.push(tag+":ok:"+v)},function(e){L.push(tag+":"+(typeof e=="string"?e:e.name))})}
+T("shape",function(){return [String(navigator.locks),typeof Lock,typeof LockManager,navigator.locks===navigator.locks,LockManager.prototype.request.length,LockManager.prototype.query.length,Object.getOwnPropertyNames(LockManager.prototype).sort().join(),Object.getOwnPropertyNames(Lock.prototype).sort().join()]});
+T("ctor",function(){try{new Lock();return "ok"}catch(e){return e.name}});
+res(navigator.locks.request("L",held("A")),"A");
+res(navigator.locks.request("L",{mode:"shared"},held("B")),"B");
+res(navigator.locks.request("L",{mode:"shared"},held("C")),"C");
+res(navigator.locks.request("L",held("D")),"D");
+res(navigator.locks.request("L",{ifAvailable:true},function(l){return "if:"+l}),"ifavail");
+res(navigator.locks.request("free",{ifAvailable:true},function(l){return "if:"+l.name}),"ifavail2");
+res(navigator.locks.request("-x",function(){}),"dash");
+res(navigator.locks.request("x",{steal:true,ifAvailable:true},function(){}),"steal+if");
+res(navigator.locks.request("x",{steal:true,mode:"shared"},function(){}),"steal+shared");
+res(navigator.locks.request("x",{signal:new AbortController().signal,steal:true},function(){}),"signal+steal");
+res(navigator.locks.request("x",{mode:"bogus"},function(){}),"mode");
+res(navigator.locks.request("x"),"nocb");
+res(navigator.locks.request("x",{}),"nocb2");
+res(navigator.locks.request("x",{signal:AbortSignal.abort()},function(){}),"aborted");
+var ac=new AbortController();
+res(navigator.locks.request("L",{signal:ac.signal},function(){return "never"}),"signal");
+L.push("sync");
+var steps=[
+  function(){return navigator.locks.query().then(function(q){L.push("q1:"+q.held.filter(function(x){return x.name=="L"}).map(function(x){return x.name+"/"+x.mode}).join()+"|"+q.pending.map(function(x){return x.name+"/"+x.mode}).join()+"|"+(typeof q.held[0].clientId)+"|"+(q.held[0].clientId===q.pending[0].clientId)+"|"+Object.keys(q.held[0]).sort().join())})},
+  function(){ac.abort("why")},
+  function(){rel.A("a-result")},
+  function(){return navigator.locks.query().then(function(q){L.push("q2:"+q.held.map(function(x){return x.name+"/"+x.mode}).join()+"|"+q.pending.map(function(x){return x.name+"/"+x.mode}).join())})},
+  function(){res(navigator.locks.request("L",{steal:true},function(l){return "stole:"+l.mode}),"steal")},
+  function(){rel.B();rel.C();rel.D("late")},
+  function(){res(navigator.locks.request("T",function(){throw new TypeError("boom")}),"throws")},
+  function(){return navigator.locks.query().then(function(q){L.push("q3:"+q.held.length+"|"+q.pending.length)})}
+];
+var i=0;
+function next(){if(i>=steps.length){window.done=true;return}var r=steps[i++]();Promise.resolve(r).then(function(){setTimeout(next,30)})}
+setTimeout(next,30);
+</script>
+</body></html>

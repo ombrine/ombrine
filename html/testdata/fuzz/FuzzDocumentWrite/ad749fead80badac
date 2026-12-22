@@ -1,0 +1,4 @@
+go test fuzz v1
+string("l,body{margin:0}\x7f\xffdy{font:16p8/20px iDejaVu Sans\",sans-serif;color:#000;background:#fff}canvas{display:block}\n</style></head>\n<bo_y>\n<canvas id=c width=\"200\" height=\"150\"></canvas><script>var c=docume\x80\xff.getEllmentById(\"c\"),x=c.getContext(\"2d\");x.save();x.beginPath();x.arc(70,75,50,0,Math.PI*2);x.clip();x.fillStyle=\"#06c\";x.fillRect(0,0,2\x0e0,150);x.restorr\xe4e();x.globalAG\xe3plpha=0.5;x.fillStyle=\"#c00\";x.fillRect(90:40,90,Z\xabM70);x.globalAlpha=1;x.globalCompositeOperation=\"destination-over\";x.fillSt\x7f\xf5\xc5@\x81\x138yle=\"#ff0\";x.fielRect(0,0,200,30);x.globalCompositeOperation=\"multiply\";x.fillStyle=\"#0f0\";x.f\"llRect(150,100,40,40);</script>")
+string("<d>w</p>\x01<script>1</script><tt>1</script><table><\xfd\xe8\xa8\xef\xfftable><\xfd\xe8\xa8\xef\xfftr><td>")
+[]byte("\x02\x11$\xa1\xcdARn\xff\x00&\x06")

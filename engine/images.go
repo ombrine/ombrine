@@ -608,7 +608,7 @@ func (pr provider) Canvas(n *dom.Node) *image.RGBA {
 	return pr.ds.win.CanvasBitmap(n)
 }
 
-func (pr provider) Fonts() *text.FontDB { return pr.ds.p.fonts }
+func (pr provider) Fonts() *text.FontDB { return pr.ds.fontDB() }
 
 // PaintFrame implements resource.FrameProvider: layout paints the
 // document of a frame element into its content box.

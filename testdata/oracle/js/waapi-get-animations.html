@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>waapi-get-animations</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style></head>
+<body>
+<style>
+@keyframes spin { from { opacity: 0 } to { opacity: 1 } }
+@keyframes slide { to { margin-left: 100px } }
+.anim { animation: spin 2s linear infinite, slide 1s 0.5s both; }
+.tr { transition: opacity 1s 0.25s, margin-left 2s ease-in; }
+</style>
+<div id="p"><div id="c1"></div><div id="c2"></div></div>
+<script>
+var out = window.out = [];
+var p = document.getElementById('p'), c1 = document.getElementById('c1'), c2 = document.getElementById('c2');
+function names(l) {
+  return l.map(function (x) { return x.constructor.name + ':' + (x.animationName || x.transitionProperty || x.id); }).join();
+}
+var s1 = c2.animate({width: ['0px', '10px']}, 1000); s1.id = 's1';
+var s2 = p.animate({opacity: [0, 1]}, 1000); s2.id = 's2';
+var s3 = c1.animate({opacity: [0, 1]}, {duration: 10, fill: 'none'}); s3.id = 's3'; s3.finish();
+c1.className = 'anim';
+out.push(names(document.getAnimations()));
+var css = c1.getAnimations();
+out.push(names(css));
+out.push(css[0] === document.getAnimations()[0]);
+out.push([css[0].playState, css[0].pending, css[0].effect.target === c1, css[0].timeline === document.timeline, css[0] instanceof CSSAnimation].join());
+out.push(JSON.stringify(css[0].effect.getTiming()));
+out.push(JSON.stringify(css[1].effect.getTiming()));
+out.push(JSON.stringify(css[0].effect.getKeyframes().map(function (k) { return [k.offset, k.computedOffset, k.opacity, k.easing]; })));
+out.push(names(p.getAnimations()) + '|' + names(p.getAnimations({subtree: true})));
+getComputedStyle(c2).opacity;
+c2.className = 'tr';
+getComputedStyle(c2).opacity;
+c2.style.opacity = '0.5';
+c2.style.marginLeft = '10px';
+var l2 = c2.getAnimations();
+out.push(names(l2));
+var tr = l2.filter(function (x) { return x.transitionProperty === 'opacity'; })[0];
+out.push(JSON.stringify(tr.effect.getTiming()));
+out.push(JSON.stringify(tr.effect.getKeyframes().map(function (k) { return [k.offset, k.opacity]; })));
+c1.className = '';
+out.push([css[0].playState, c1.getAnimations().length].join());
+</script>
+</body></html>

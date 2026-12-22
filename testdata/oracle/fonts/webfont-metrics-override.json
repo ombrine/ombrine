@@ -1,0 +1,15 @@
+{
+  "title": "size-adjust and ascent/descent/line-gap-override (Next.js / Google Fonts fallback metrics) in line boxes and advances",
+  "wait": "(document.body.offsetWidth, document.fonts.status == 'loaded')",
+  "probes": [
+    {"layout": "#p"},
+    {"layout": "#ps"},
+    {"layout": "#h"},
+    {"layout": "#hs"},
+    {"layout": "#o"},
+    {"layout": "#os"},
+    {"layout": "#b"},
+    {"layout": "#bs"},
+    {"layout": "#m"}
+  ]
+}

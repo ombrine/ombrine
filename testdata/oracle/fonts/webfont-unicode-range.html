@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>webfont-unicode-range</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+/* Google Fonts style: one family split into subsets by unicode-range */
+@font-face{font-family:Seg;src:url(wfbox.ttf?cyrillic) format("truetype");unicode-range:U+0400-045F,U+0490-0491}
+@font-face{font-family:Seg;src:url(wfwide.ttf) format("truetype");unicode-range:U+0041-005A}
+@font-face{font-family:Seg;src:url(wfnarrow.ttf) format("truetype");unicode-range:U+0061-007A,U+0030-0039}
+@font-face{font-family:Seg;font-weight:700;src:url(wfbox.ttf?bold) format("truetype");unicode-range:U+0000-00FF}
+@font-face{font-family:Unused;src:url(wfbox.ttf?unused)}
+span{display:inline-block;font-family:Seg,monospace;font-size:10px}
+</style></head>
+<body>
+<span id=a>AAaa</span><br><span id=b>AbCd 12</span><br><span id=c>A-a</span>
+</body></html>

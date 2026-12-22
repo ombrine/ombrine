@@ -157,7 +157,7 @@ func (ct *colorTables) bitmap(g GlyphID, ppem float64) (otcolor.Bitmap, bool) {
 
 // colorFace returns the sfntFace and color tables behind f, if any.
 func colorFace(f Face) (*sfntFace, *colorTables) {
-	if f == nil {
+	if f == nil || isInvisible(f) {
 		return nil, nil
 	}
 	sf, ok := baseFace(f).(*sfntFace)

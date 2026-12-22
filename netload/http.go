@@ -290,6 +290,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 		hreq.Header[http.CanonicalHeaderKey(k)] = append([]string(nil), vs...)
 	}
 	hreq.Header.Set("Accept-Encoding", acceptEncoding)
+	l.setClientHintHeaders(hreq.Header, req, u) // clienthints.go
 	if referrer != nil {
 		if ref := ReferrerFor(req.ReferrerPolicy, referrer, u); ref != "" {
 			hreq.Header.Set("Referer", ref)

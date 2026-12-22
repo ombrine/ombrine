@@ -57,8 +57,10 @@ func (l *lctx) isAbsCB(b *Box) bool { return len(l.absq[b]) > 0 }
 
 // absBlockStatic reports whether an abspos box in inline content was
 // originally block-level (static position at the start of the next line).
+// Its computed display is always blockified; the display before
+// blockification decides, as in browsers.
 func (l *lctx) absBlockStatic(c *Box) bool {
-	return false
+	return c.Style != nil && !c.Style.OriginalDisplayInline()
 }
 
 // layoutAbsFor lays out the abspos boxes whose containing block is cb.

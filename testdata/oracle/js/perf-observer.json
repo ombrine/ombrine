@@ -1,0 +1,10 @@
+{
+  "title": "PerformanceObserver: delivery order, entry lists, droppedEntriesCount, buffered, takeRecords, errors",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

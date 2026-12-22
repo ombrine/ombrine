@@ -1,0 +1,9 @@
+{
+  "title": "CSS Custom Highlight API: Highlight setlike, HighlightRegistry maplike, CSS.highlights",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

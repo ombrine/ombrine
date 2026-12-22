@@ -44,6 +44,7 @@ type pendingNav struct {
 	u      *url.URL
 	ctx    context.Context
 	cancel context.CancelFunc
+	perf   *navPerf // navigation timing (perftiming.go)
 }
 
 // histEntry is one session history entry.
@@ -236,7 +237,7 @@ func (p *Page) navigate(req navRequest) {
 	}
 	p.cancelNav()
 	ctx, cancel := context.WithCancel(context.Background())
-	nav := &pendingNav{req: req, u: u, ctx: ctx, cancel: cancel}
+	nav := &pendingNav{req: req, u: u, ctx: ctx, cancel: cancel, perf: newNavPerf()}
 	p.mu.Lock()
 	p.nav = nav
 	p.mu.Unlock()
@@ -273,7 +274,7 @@ func (p *Page) navigate(req navRequest) {
 				p.post("networking", func() { p.navDone(nav, nil, fmt.Errorf("internal error: %v", r)) })
 			}
 		}()
-		resp, err := loader.Fetch(ctx, nreq)
+		resp, err := nav.perf.fetch(loader, ctx, nreq)
 		p.post("networking", func() { p.navDone(nav, resp, err) })
 	}()
 }
@@ -325,9 +326,10 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 	}
 	if old := p.cur; old != nil {
 		p.saveScroll()
-		old.unload()
+		nav.perf.unload(old, finalURL) // old.unload(), timed
 	}
 	// about:blank inherits the initiator's origin; error pages are opaque
+	p.perfNext = nav.perf.timing(req, resp, finalURL) // read by newDocIn (perftiming.go)
 	ds := p.newDocIn(finalURL, nil, nil, sandboxFlags{}, req.source, err != nil)
 	ds.viewSource = req.viewSource
 	p.install(ds)

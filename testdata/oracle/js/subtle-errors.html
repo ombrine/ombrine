@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>subtle-errors</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style></head>
+<body>
+<script>
+window.R = {};
+var S = crypto.subtle;
+var hex = function (b) { return Array.from(new Uint8Array(b)).map(function (x) { return x.toString(16).padStart(2, "0"); }).join(""); };
+var utf8 = function (s) { return new TextEncoder().encode(s); };
+var t = async function (name, f) { try { R[name] = await f(); } catch (e) { R[name] = "ERR " + e.name; } };
+
+(async function () {
+  const en = (p) => p.then(() => "ok", (e) => e.name);
+  const aes = await S.importKey("raw", new Uint8Array(16), "AES-GCM", false, ["encrypt"]);
+  const hm = await S.importKey("raw", new Uint8Array(16), {name: "HMAC", hash: "SHA-256"}, true, ["sign"]);
+  const kdf = await S.importKey("raw", new Uint8Array(16), "PBKDF2", false, ["deriveBits"]);
+  const kw = await S.importKey("raw", new Uint8Array(16), "AES-KW", false, ["wrapKey"]);
+  const ec = await S.generateKey({name: "ECDSA", namedCurve: "P-256"}, true, ["sign", "verify"]);
+  const cases = {
+    digestUnknown: () => S.digest("SHA-224", new Uint8Array(1)),
+    digestWrongOp: () => S.digest("AES-GCM", new Uint8Array(1)),
+    digestNoName: () => S.digest({}, new Uint8Array(1)),
+    digestNoData: () => S.digest("SHA-1"),
+    digestString: () => S.digest("SHA-1", "abc"),
+    digestNull: () => S.digest(null, new Uint8Array(1)),
+    illegal: () => S.digest.call({}, "SHA-1", new Uint8Array(1)),
+    encryptUsage: () => S.decrypt({name: "AES-GCM", iv: new Uint8Array(12)}, aes, new Uint8Array(16)),
+    encryptAlgMismatch: () => S.encrypt({name: "AES-CBC", iv: new Uint8Array(16)}, aes, new Uint8Array(1)),
+    encryptNoIv: () => S.encrypt({name: "AES-GCM"}, aes, new Uint8Array(1)),
+    encryptIvString: () => S.encrypt({name: "AES-GCM", iv: "abc"}, aes, new Uint8Array(1)),
+    encryptBadTag: () => S.encrypt({name: "AES-GCM", iv: new Uint8Array(12), tagLength: 40}, aes, new Uint8Array(1)),
+    encryptTagRange: () => S.encrypt({name: "AES-GCM", iv: new Uint8Array(12), tagLength: 300}, aes, new Uint8Array(1)),
+    encryptNotKey: () => S.encrypt({name: "AES-GCM", iv: new Uint8Array(12)}, {}, new Uint8Array(1)),
+    exportNotExtractable: () => S.exportKey("raw", aes),
+    exportKdf: () => S.exportKey("raw", kdf),
+    exportBadFormat: () => S.exportKey("spki", hm),
+    exportFormatEnum: () => S.exportKey("pem", hm),
+    importEmptyUsages: () => S.importKey("raw", new Uint8Array(16), "AES-CBC", true, []),
+    importBadUsage: () => S.importKey("raw", new Uint8Array(16), "AES-CBC", true, ["sign"]),
+    importUsageEnum: () => S.importKey("raw", new Uint8Array(16), "AES-CBC", true, ["bogus"]),
+    importBadLength: () => S.importKey("raw", new Uint8Array(15), "AES-CBC", true, ["encrypt"]),
+    importJwkBuffer: () => S.importKey("jwk", new Uint8Array(16), "AES-CBC", true, ["encrypt"]),
+    importRawObject: () => S.importKey("raw", {kty: "oct"}, "AES-CBC", true, ["encrypt"]),
+    importJwkPadding: () => S.importKey("jwk", {kty: "oct", k: "AAAAAAAAAAAAAAAAAAAAAA=="}, "AES-CBC", true, ["encrypt"]),
+    importJwkAlg: () => S.importKey("jwk", {kty: "oct", k: "AAAAAAAAAAAAAAAAAAAAAA", alg: "A256CBC"}, "AES-CBC", true, ["encrypt"]),
+    importJwkExt: () => S.importKey("jwk", {kty: "oct", k: "AAAAAAAAAAAAAAAAAAAAAA", ext: false}, "AES-CBC", true, ["encrypt"]),
+    importJwkOps: () => S.importKey("jwk", {kty: "oct", k: "AAAAAAAAAAAAAAAAAAAAAA", key_ops: ["decrypt"]}, "AES-CBC", true, ["encrypt"]),
+    importJwkUse: () => S.importKey("jwk", {kty: "oct", k: "AAAAAAAAAAAAAAAAAAAAAA", use: "sig"}, "AES-CBC", true, ["encrypt"]),
+    importJwkKty: () => S.importKey("jwk", {k: "AAAAAAAAAAAAAAAAAAAAAA"}, "AES-CBC", true, ["encrypt"]),
+    importKdfExtractable: () => S.importKey("raw", new Uint8Array(4), "HKDF", true, ["deriveBits"]),
+    importSpkiAes: () => S.importKey("spki", new Uint8Array(16), "AES-CBC", true, ["encrypt"]),
+    importHmacEmpty: () => S.importKey("raw", new Uint8Array(0), {name: "HMAC", hash: "SHA-1"}, true, ["sign"]),
+    importHmacNoHash: () => S.importKey("raw", new Uint8Array(4), "HMAC", true, ["sign"]),
+    importEcPubSign: () => S.importKey("raw", new Uint8Array(65), {name: "ECDSA", namedCurve: "P-256"}, true, ["sign"]),
+    importEcBadPoint: () => S.importKey("raw", new Uint8Array(65), {name: "ECDSA", namedCurve: "P-256"}, true, ["verify"]),
+    importEcdhUsage: () => S.importKey("raw", new Uint8Array(65), {name: "ECDH", namedCurve: "P-256"}, true, ["deriveBits"]),
+    genAesLength: () => S.generateKey({name: "AES-GCM", length: 100}, true, ["encrypt"]),
+    genAesEmpty: () => S.generateKey({name: "AES-GCM", length: 128}, true, []),
+    genEcCurve: () => S.generateKey({name: "ECDSA", namedCurve: "P-192"}, true, ["sign"]),
+    genEcPubOnly: () => S.generateKey({name: "ECDSA", namedCurve: "P-256"}, true, ["verify"]),
+    genHmacZero: () => S.generateKey({name: "HMAC", hash: "SHA-1", length: 0}, true, ["sign"]),
+    genRsaExp: () => S.generateKey({name: "RSA-OAEP", modulusLength: 2048, publicExponent: new Uint8Array([5]), hash: "SHA-1"}, true, ["encrypt"]),
+    genRsaMod: () => S.generateKey({name: "RSA-OAEP", modulusLength: 2049, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-1"}, true, ["encrypt"]),
+    genRsaExpType: () => S.generateKey({name: "RSA-OAEP", modulusLength: 2048, publicExponent: [1, 0, 1], hash: "SHA-1"}, true, ["encrypt"]),
+    signEcNoHash: () => S.sign({name: "ECDSA"}, ec.privateKey, new Uint8Array(1)),
+    signWithPublic: () => S.sign({name: "ECDSA", hash: "SHA-256"}, ec.publicKey, new Uint8Array(1)),
+    exportPrivRaw: () => S.exportKey("raw", ec.privateKey),
+    exportPubPkcs8: () => S.exportKey("pkcs8", ec.publicKey),
+    deriveNoLength: () => S.deriveBits({name: "PBKDF2", salt: new Uint8Array(4), iterations: 1, hash: "SHA-256"}, kdf),
+    deriveIter0: () => S.deriveBits({name: "PBKDF2", salt: new Uint8Array(4), iterations: 0, hash: "SHA-256"}, kdf, 128),
+    deriveBitsOdd: () => S.deriveBits({name: "PBKDF2", salt: new Uint8Array(4), iterations: 1, hash: "SHA-256"}, kdf, 12),
+    deriveZero: () => S.deriveBits({name: "PBKDF2", salt: new Uint8Array(4), iterations: 1, hash: "SHA-256"}, kdf, 0),
+    deriveKeyUsage: () => S.deriveKey({name: "PBKDF2", salt: new Uint8Array(4), iterations: 1, hash: "SHA-256"}, kdf, {name: "AES-GCM", length: 128}, true, ["encrypt"]),
+    deriveKeyHmac0: async () => { const k = await S.importKey("raw", new Uint8Array(4), "HKDF", false, ["deriveKey"]); return S.deriveKey({name: "HKDF", salt: new Uint8Array(4), info: new Uint8Array(0), hash: "SHA-256"}, k, {name: "HMAC", hash: "SHA-256", length: 0}, true, ["sign"]); },
+    deriveKeyAes100: async () => { const k = await S.importKey("raw", new Uint8Array(4), "HKDF", false, ["deriveKey"]); return S.deriveKey({name: "HKDF", salt: new Uint8Array(4), info: new Uint8Array(0), hash: "SHA-256"}, k, {name: "AES-GCM", length: 100}, true, ["encrypt"]); },
+    hkdfLong: async () => { const k = await S.importKey("raw", new Uint8Array(4), "HKDF", false, ["deriveBits"]); return S.deriveBits({name: "HKDF", salt: new Uint8Array(4), info: new Uint8Array(0), hash: "SHA-256"}, k, 255 * 256 + 8); },
+    wrapNotExtractable: () => S.wrapKey("raw", aes, kw, "AES-KW"),
+    wrapBadLength: async () => { const k = await S.importKey("raw", new Uint8Array(20), {name: "HMAC", hash: "SHA-1"}, true, ["sign"]); return S.wrapKey("raw", k, kw, "AES-KW"); },
+    wrapUsage: () => S.wrapKey("raw", hm, aes, {name: "AES-GCM", iv: new Uint8Array(12)}),
+    wrapHmac: () => S.wrapKey("raw", hm, hm, "HMAC"),
+    kwEncrypt: () => S.encrypt("AES-KW", kw, new Uint8Array(16)),
+    unwrapBadData: async () => { const k = await S.importKey("raw", new Uint8Array(16), "AES-KW", false, ["unwrapKey"]); return S.unwrapKey("raw", new Uint8Array(24), k, "AES-KW", "AES-GCM", true, ["encrypt"]); },
+    ecdhCurve: async () => { const a = await S.generateKey({name: "ECDH", namedCurve: "P-256"}, true, ["deriveBits"]); const b = await S.generateKey({name: "ECDH", namedCurve: "P-384"}, true, ["deriveBits"]); return S.deriveBits({name: "ECDH", public: b.publicKey}, a.privateKey, 128); },
+    ecdhTooLong: async () => { const a = await S.generateKey({name: "ECDH", namedCurve: "P-256"}, true, ["deriveBits"]); return S.deriveBits({name: "ECDH", public: a.publicKey}, a.privateKey, 264); },
+    ecdhPrivate: async () => { const a = await S.generateKey({name: "ECDH", namedCurve: "P-256"}, true, ["deriveBits"]); return S.deriveBits({name: "ECDH", public: a.privateKey}, a.privateKey, 128); },
+    ecdhNotKey: async () => { const a = await S.generateKey({name: "ECDH", namedCurve: "P-256"}, true, ["deriveBits"]); return S.deriveBits({name: "ECDH", public: {}}, a.privateKey, 128); },
+    cbcBadPadding: async () => { const k = await S.importKey("raw", new Uint8Array(16), "AES-CBC", false, ["decrypt"]); return S.decrypt({name: "AES-CBC", iv: new Uint8Array(16)}, k, new Uint8Array(16)); },
+    ctrLength0: async () => { const k = await S.importKey("raw", new Uint8Array(16), "AES-CTR", false, ["encrypt"]); return S.encrypt({name: "AES-CTR", counter: new Uint8Array(16), length: 0}, k, new Uint8Array(1)); },
+    ctrOverflow: async () => { const k = await S.importKey("raw", new Uint8Array(16), "AES-CTR", false, ["encrypt"]); return S.encrypt({name: "AES-CTR", counter: new Uint8Array(16), length: 1}, k, new Uint8Array(33)); },
+    gcmShort: async () => { const k = await S.importKey("raw", new Uint8Array(16), "AES-GCM", false, ["decrypt"]); return S.decrypt({name: "AES-GCM", iv: new Uint8Array(12)}, k, new Uint8Array(15)); },
+    unwrapJwkNotJson: async () => { const k = await S.importKey("raw", new Uint8Array(16), "AES-GCM", false, ["unwrapKey", "encrypt"]); const w = await S.encrypt({name: "AES-GCM", iv: new Uint8Array(12)}, k, utf8("{nope")); return S.unwrapKey("jwk", w, k, {name: "AES-GCM", iv: new Uint8Array(12)}, {name: "HMAC", hash: "SHA-256"}, true, ["sign"]); },
+  };
+  for (const name in cases) {
+    try { R[name] = await en(Promise.resolve().then(cases[name])); } catch (e) { R[name] = "THROW " + e.name; }
+  }
+  const isP = (p) => { p.catch(() => {}); return p instanceof Promise; };
+  R.sync = [isP(S.digest()), isP(S.importKey("x"))].join();
+window.done = true;
+})();
+</script>
+</body></html>

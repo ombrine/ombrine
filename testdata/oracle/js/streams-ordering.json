@@ -1,0 +1,49 @@
+{
+  "title": "Streams: microtask order of reads, pulls, writes, transforms and async iteration",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.readVsPromise"
+    },
+    {
+      "js": "R.queuedRead"
+    },
+    {
+      "js": "R.pullTiming"
+    },
+    {
+      "js": "R.asyncPull"
+    },
+    {
+      "js": "R.writable"
+    },
+    {
+      "js": "R.writableAsync"
+    },
+    {
+      "js": "R.transform"
+    },
+    {
+      "js": "R.tee"
+    },
+    {
+      "js": "R.teeCancel"
+    },
+    {
+      "js": "R.pipe"
+    },
+    {
+      "js": "R.pipeError"
+    },
+    {
+      "js": "R.pipeAbort"
+    },
+    {
+      "js": "R.asyncIter"
+    },
+    {
+      "js": "R.byob"
+    }
+  ]
+}

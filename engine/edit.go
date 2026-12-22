@@ -389,7 +389,7 @@ func (ds *docState) fieldGeometry(n *dom.Node) (fieldGeom, bool) {
 	case css.FontStyleKindOblique:
 		st = text.StyleOblique
 	}
-	g.face = ds.p.fonts.Match(cs.FontFamily, int(cs.FontWeight), st, int(cs.FontStretch))
+	g.face = ds.fontDB().Match(cs.FontFamily, int(cs.FontWeight), st, int(cs.FontStretch))
 	if g.face == nil {
 		return g, false
 	}

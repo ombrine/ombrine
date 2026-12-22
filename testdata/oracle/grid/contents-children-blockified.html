@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>contents-children-blockified</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.g{display:grid;grid-template-columns:100px 200px 100px;grid-template-areas:"a b c";height:60px;align-items:center}
+.k{display:contents}
+#x{grid-area:c;background:#c00000;height:20px}
+#y{grid-area:b;background:#00c000;width:50px;height:20px}
+.f{display:flex;height:40px;align-items:flex-end}
+.f span{width:60px;height:20px}
+#p{background:#0000c0}#q{background:#c0c000}#r{background:#00c0c0}
+</style></head>
+<body>
+<div class=g><div class=k><span id=y></span><span id=x></span></div></div>
+<div class=f><span id=p></span><div class=k><div class=k><span id=q></span></div>text<span id=r></span></div></div>
+</body></html>

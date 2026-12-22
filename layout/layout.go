@@ -126,10 +126,18 @@ func Layout(doc *dom.Document, r *style.Resolver, res resource.Provider, vp View
 	// for the viewport scrollbar was wrong.
 	t.gutters = map[*dom.Node]uint8{}
 	vsbKnown := false
+	cqPasses := 0
 	for pass := 0; pass < 3; pass++ {
 		t.layoutPass(vsbKnown)
 		if t.Root == nil {
 			return t
+		}
+		// container query sizes changed: restyle and lay out again (does
+		// not count against the scrollbar passes; container.go)
+		if cqPasses < maxContainerPasses && t.containerPass() {
+			cqPasses++
+			pass--
+			continue
 		}
 		redo := false
 		if sb := t.viewportScrollbarSize(); sb > 0 {

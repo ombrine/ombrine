@@ -1,0 +1,12 @@
+{
+  "title": "Worker postMessage: structured clone across realms, transfer of buffers, ports and bitmaps, messageerror-free round trip",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.back"},
+    {"js": "R.after"},
+    {"js": "R.port"},
+    {"js": "R.order"},
+    {"js": "R.errs"}
+  ]
+}

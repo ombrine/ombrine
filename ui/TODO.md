@@ -45,6 +45,10 @@ Done (ui/browser.go, ui/features.go, ui/omnibox.go, cmd/browser):
 
 ## Race/flake findings (lab)
 
+Status: fixed. `closeTab` and Run's final close go through `closePage`
+(tracked in `Browser.closing`); Run waits for all closed pages' loops to
+exit (bounded by `pageCloseWait`, 5 s) before returning.
+
 `go test -race ./ui` is clean (also 10x with -cpu 1,2,8), and the headless
 stress test (`TestStressUIHeadless` in engine/stress_test.go: 4-12 GUI
 instances driven with random tab/navigation/zoom/resize/mouse/key input,

@@ -206,6 +206,9 @@ func SupportsDeclaration(name string, value []ComponentValue) bool {
 	if isCustomPropertyName(name) {
 		return true
 	}
+	if pd := lookupProp(name); pd != nil && pd.unimplemented {
+		return false // parsed but without effect (see unimplementedProps)
+	}
 	d := Declaration{Name: asciiLower(name), Value: trimWS(value)}
 	d.compile()
 	return d.valid > 0

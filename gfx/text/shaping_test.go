@@ -94,6 +94,38 @@ func TestShapeEmojiSegmentation(t *testing.T) {
 	}
 }
 
+// TestShapeEmojiAfterIndic: an emoji cluster after Indic text is shaped
+// as Common script with the emoji font (a ZWJ sequence stays one glyph, a
+// flag is one glyph, not the letters of its regional indicators).
+func TestShapeEmojiAfterIndic(t *testing.T) {
+	db := NewFontDB()
+	requireFamily(t, db, "Noto Color Emoji")
+	tested := 0
+	for _, fam := range []string{"FreeSerif", "Noto Sans Bengali", "Noto Sans Devanagari", "DejaVu Sans"} {
+		face := db.Match([]string{fam}, 400, StyleNormal, 100)
+		if !strings.EqualFold(baseFace(face).Family(), fam) {
+			continue
+		}
+		tested++
+		for _, prefix := range []string{"हिन्दी ", "বাংলা "} {
+			s := prefix + "👩🏽\u200d💻 🇯🇵"
+			gs := Shape(face, 20, s, ShapeOptions{})
+			var color []Glyph
+			for _, g := range gs {
+				if g.Cluster >= len(prefix) && isColorFace(g.Face) {
+					color = append(color, g)
+				}
+			}
+			if len(color) != 2 {
+				t.Errorf("%s %+q: %d color glyphs after the Indic text, want 2 (%+v)", fam, s, len(color), gs)
+			}
+		}
+	}
+	if tested == 0 {
+		t.Skip("no Indic-capable font installed")
+	}
+}
+
 // TestShapeComplexScripts checks script shaping through the public API:
 // Arabic joins and is reversed into visual order, Devanagari reorders the
 // i-matra, Hangul jamo compose; clusters stay monotonic.

@@ -1,0 +1,13 @@
+{
+  "title": "MessageChannel/MessagePort: ordering, start(), close(), port transfer, DataCloneError",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.main"},
+    {"js": "R.queued"},
+    {"js": "R.closed"},
+    {"js": "R.moved"},
+    {"js": "R.errs"},
+    {"js": "R.shape"}
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "title": "Streams: pipeTo shutdown and write ordering (close, abort, cancel, AbortSignal, backpressure)",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R.closedSourceOneChunk"
+    },
+    {
+      "js": "R.closedSourceEmpty"
+    },
+    {
+      "js": "R.sourceClosesAfterWrite"
+    },
+    {
+      "js": "R.sourceClosesIdle"
+    },
+    {
+      "js": "R.signalAbortDest"
+    },
+    {
+      "js": "R.signalCancelSource"
+    },
+    {
+      "js": "R.signalPreventBoth"
+    },
+    {
+      "js": "R.sourceErrors"
+    },
+    {
+      "js": "R.destErrors"
+    },
+    {
+      "js": "R.threeChunks"
+    },
+    {
+      "js": "R.backpressureHWM2"
+    },
+    {
+      "js": "R.sinkCloseAsync"
+    },
+    {
+      "js": "R.sinkAbortAsync"
+    },
+    {
+      "js": "R.sourceCancelAsync"
+    },
+    {
+      "js": "R.errorForwardAsyncAbort"
+    },
+    {
+      "js": "R.writerCloseAsync"
+    }
+  ]
+}

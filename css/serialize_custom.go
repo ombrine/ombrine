@@ -13,7 +13,7 @@ func serializeCustomValue(v []ComponentValue) string {
 	var b strings.Builder
 	var prev *Token
 	writeCVsRaw(&b, trimWS(v), &prev, 0)
-	return strings.TrimSpace(b.String())
+	return trimCSS(b.String())
 }
 
 func writeCVsRaw(b *strings.Builder, v []ComponentValue, prev **Token, depth int) {
@@ -27,6 +27,10 @@ func writeCVsRaw(b *strings.Builder, v []ComponentValue, prev **Token, depth int
 			b.WriteString(cv.Value)
 		case cv.Type == StringToken && cv.Repr == "'":
 			writeSingleQuoted(b, cv.Value)
+		case cv.Type == DelimToken && cv.Value == "\\" && i+1 < len(v) && v[i+1].Type == WhitespaceToken && strings.HasPrefix(v[i+1].Value, "\n"):
+			// the newline that keeps "\\" a delim follows as raw whitespace;
+			// writing another one grew the value on every round trip
+			b.WriteByte('\\')
 		default:
 			cv.Token.write(b)
 		}

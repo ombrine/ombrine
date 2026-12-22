@@ -1,0 +1,13 @@
+{
+  "title": "children of display:contents inside grid and flex containers are blockified into separate items (also through nested contents)",
+  "source": "original (real-site survey: MDN placement ad)",
+  "probes": [
+    {"layout": "#x", "marker": "#c00000"},
+    {"layout": "#y", "marker": "#00c000"},
+    {"layout": "#p", "marker": "#0000c0"},
+    {"layout": "#q", "marker": "#c0c000"},
+    {"layout": "#r", "marker": "#00c0c0"},
+    {"css": "#x", "prop": "display"},
+    {"css": "#q", "prop": "display"}
+  ]
+}

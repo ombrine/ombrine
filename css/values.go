@@ -324,7 +324,8 @@ type lengthCtx struct {
 	fontSize, rootFontSize     float64
 	lineHeight, rootLineHeight float64
 	vw, vh                     float64
-	vertical                   bool // writing mode for vi/vb
+	vertical                   bool   // writing mode for vi/vb
+	cq                         *cqCtx // container query units (nil: viewport)
 }
 
 func (c *lengthCtx) toCanonical(v float64, u Unit) (float64, bool) {
@@ -356,23 +357,43 @@ func (c *lengthCtx) toCanonical(v float64, u Unit) (float64, bool) {
 		return v * c.lineHeight, true
 	case UnitRlh:
 		return v * c.rootLineHeight, true
-	case UnitVw, UnitCqw:
+	case UnitCqw, UnitCqh, UnitCqi, UnitCqb, UnitCqmin, UnitCqmax:
+		if px, ok := c.cqUnit(v, u); ok {
+			return px, true
+		}
+		// no query container: the small viewport size
+		switch u {
+		case UnitCqw:
+			u = UnitVw
+		case UnitCqh:
+			u = UnitVh
+		case UnitCqi:
+			u = UnitVi
+		case UnitCqb:
+			u = UnitVb
+		case UnitCqmin:
+			u = UnitVmin
+		default:
+			u = UnitVmax
+		}
+		return c.toCanonical(v, u)
+	case UnitVw:
 		return v * c.vw / 100, true
-	case UnitVh, UnitCqh:
+	case UnitVh:
 		return v * c.vh / 100, true
-	case UnitVi, UnitCqi:
+	case UnitVi:
 		if c.vertical {
 			return v * c.vh / 100, true
 		}
 		return v * c.vw / 100, true
-	case UnitVb, UnitCqb:
+	case UnitVb:
 		if c.vertical {
 			return v * c.vw / 100, true
 		}
 		return v * c.vh / 100, true
-	case UnitVmin, UnitCqmin:
+	case UnitVmin:
 		return v * math.Min(c.vw, c.vh) / 100, true
-	case UnitVmax, UnitCqmax:
+	case UnitVmax:
 		return v * math.Max(c.vw, c.vh) / 100, true
 	}
 	return 0, false

@@ -1,0 +1,9 @@
+{
+  "title": "ARIA reflection (ARIAMixin): property set, nullable string reflection, reflected element references",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

@@ -248,8 +248,6 @@ func (w *Window) installElement() {
 	e.Method("setPointerCapture", 1, func(c *Call) js.Value { return js.Undefined })
 	e.Method("releasePointerCapture", 1, func(c *Call) js.Value { return js.Undefined })
 	e.Method("hasPointerCapture", 1, func(c *Call) js.Value { return Bool(false) })
-	e.Method("getAnimations", 0, func(c *Call) js.Value { return w.NewArray() })
-	e.Method("animate", 1, func(c *Call) js.Value { return w.stubAnimation() })
 	e.Method("computedStyleMap", 0, func(c *Call) js.Value {
 		c.DOMError("NotSupportedError", "CSS Typed OM is not supported.")
 		return js.Undefined
@@ -907,20 +905,6 @@ func (w *Window) setInnerText(n *dom.Node, s string) {
 		}
 	}
 	n.ReplaceChildren(frag)
-}
-
-// stubAnimation returns a minimal finished Animation object.
-func (w *Window) stubAnimation() js.Value {
-	o := w.rt.NewObject()
-	fin := w.ResolvedPromise(o.Value())
-	o.DefineDataProperty("finished", fin, true, true, true)
-	o.DefineDataProperty("ready", w.ResolvedPromise(o.Value()), true, true, true)
-	o.DefineDataProperty("playState", Str("finished"), true, true, true)
-	o.DefineDataProperty("onfinish", js.Null, true, true, true)
-	for _, m := range []string{"cancel", "finish", "play", "pause", "reverse", "commitStyles", "persist"} {
-		o.DefineDataProperty(m, w.Func(m, 0, func(c *Call) js.Value { return js.Undefined }).Value(), true, true, true)
-	}
-	return o.Value()
 }
 
 var _ = css.Origin(0)

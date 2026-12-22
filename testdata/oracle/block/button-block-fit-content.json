@@ -1,0 +1,13 @@
+{
+  "title": "block-level <button> with auto width is sized to fit its content (shrink-to-fit), also inside an inline box and when flex",
+  "source": "original (real-site survey: lite.cnn.com OneTrust buttons)",
+  "tolerance": 1,
+  "probes": [
+    {"layout": "#a", "marker": "#c00000"},
+    {"layout": "#b", "marker": "#00c000"},
+    {"layout": "#c", "marker": "#0000c0"},
+    {"layout": "#d", "marker": "#c0c000"},
+    {"layout": "#e", "marker": "#00c0c0"},
+    {"layout": "#f", "marker": "#c000c0"}
+  ]
+}

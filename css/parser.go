@@ -3,6 +3,7 @@ package css
 import (
 	"net/url"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -368,7 +369,7 @@ func (p *parser) noteTopRule(r Rule) {
 // consumeQualifiedRule consumes a prelude and block; returns a *StyleRule
 // (or *Keyframe inside @keyframes), or nil on error.
 func (p *parser) consumeQualifiedRule(c pctx, nested bool) Rule {
-	prelude := make([]ComponentValue, 0, 8)
+	prelude := make([]ComponentValue, 0, 4)
 	for {
 		t := p.peek()
 		switch t.Type {
@@ -627,21 +628,12 @@ func (p *parser) interpretAtRule(name string, prelude []ComponentValue, hasBlock
 			p.errors++
 			return nil
 		}
-		cr := &ContainerRule{}
-		pr := prelude
-		if len(pr) > 0 && pr[0].Type == IdentToken && !strings.EqualFold(pr[0].Value, "not") {
-			cr.Name = pr[0].Value
-			pr = trimWS(pr[1:])
-		}
-		cr.ConditionText = SerializeValue(pr)
-		if len(pr) > 0 {
-			mp := &mqParser{v: pr}
-			cond, ok := mp.condition(true)
-			if ok {
-				cr.Condition = cond
-			}
-		}
+		cr, ok := parseContainerPrelude(prelude)
 		cr.Rules = p.groupBody(c)
+		if !ok {
+			p.errors++
+			return nil
+		}
 		return cr
 	case "scope":
 		if !hasBlock {
@@ -1017,7 +1009,23 @@ func SerializeValue(v []ComponentValue) string {
 	var b strings.Builder
 	var prev *Token
 	writeCVs(&b, v, &prev)
-	return strings.TrimSpace(b.String())
+	return trimCSS(b.String())
+}
+
+// trimCSS trims surrounding whitespace from serialized CSS without breaking
+// a trailing escape: a final escaped space or backslash-newline (a
+// <delim "\\">) keeps its whitespace character, or the value would turn
+// into an escape of whatever follows it, e.g. the ";" in cssText (lab fuzz
+// finding: such declarations did not round-trip).
+func trimCSS(s string) string {
+	t := strings.TrimSpace(s)
+	if n := len(t) - len(strings.TrimRight(t, "\\")); n%2 == 1 {
+		end := len(s) - len(strings.TrimLeftFunc(s, unicode.IsSpace)) + len(t)
+		if end < len(s) && (s[end] == ' ' || s[end] == '\n') {
+			t += s[end : end+1]
+		}
+	}
+	return t
 }
 
 func writeCVs(b *strings.Builder, v []ComponentValue, prev **Token) {

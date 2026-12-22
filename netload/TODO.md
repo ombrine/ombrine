@@ -1,5 +1,23 @@
 # netload — status and known gaps
 
+## User-Agent and request metadata (clienthints.go)
+- `DefaultUserAgent` uses Chromium's frozen UA format
+  (`Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)
+  Chrome/<ChromeMajor>.0.0.0 Safari/537.36`) plus a `browser-go/0.1`
+  product token; the old `browser-go/0.1 (like Gecko)` string got
+  "Browser not supported" pages from bot checks.
+- With a Chromium-like UA, requests to potentially trustworthy URLs carry
+  the low-entropy UA client hints (`Sec-CH-UA` from `UABrands`,
+  `Sec-CH-UA-Mobile: ?0`, `Sec-CH-UA-Platform: "Linux"`) and Fetch
+  Metadata (`Sec-Fetch-Site` from Initiator vs URL, `Sec-Fetch-Mode` from
+  the destination unless the caller passes the real mode, as webapi's
+  fetch/XHR do, `Sec-Fetch-Dest`, `Sec-Fetch-User: ?1` for
+  browser-initiated navigations); navigations also send
+  `Upgrade-Insecure-Requests: 1`. A custom non-Chromium UA sends none.
+- Gaps: no `Accept-CH`/`Critical-CH` handling (high-entropy hints are
+  never sent as headers, only through `navigator.userAgentData`), and
+  Sec-Fetch-Site is computed per hop, not across the redirect chain.
+
 ## Security posture (implemented)
 - Size caps before buffering: body 50 MiB default (images 32 MiB,
   scripts/styles 16 MiB, per-request override), 256 KiB response headers,

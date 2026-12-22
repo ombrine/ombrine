@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workers: ES module graphs (static, dynamic, import.meta) and classic importScripts</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function U(src,type){return URL.createObjectURL(new Blob([src],{type:type||"text/javascript"}))}</script>
+</head>
+</head>
+<body>
+<script>
+window.done=false;R.log=[];var L=R.log;
+function rec(tag){return function(e){L.push(tag+":"+e.data)}}
+var m=new Worker("worker-imports-module.js",{type:"module",name:"modname"});m.onmessage=rec("m");m.onerror=function(e){L.push("m:error");e.preventDefault()};
+var c=new Worker("worker-imports-classic.js");c.onmessage=rec("c");c.onerror=function(e){L.push("c:error:"+e.message);e.preventDefault()};
+// a classic worker cannot use import declarations
+var bad=new Worker("worker-imports-module.js");bad.onerror=function(e){L.push("bad:"+e.type+":"+/SyntaxError/.test(e.message));e.preventDefault()};
+// a module importing a missing dependency fails to load
+var miss=new Worker(U("import './worker-imports-nope.js'; postMessage('ran')"),{type:"module"});miss.onmessage=rec("miss");miss.onerror=function(e){L.push("miss:"+e.constructor.name)};
+var poll=setInterval(function(){if(L.length>=4){clearInterval(poll);setTimeout(function(){window.done=true},50)}},10);
+</script>
+</body></html>

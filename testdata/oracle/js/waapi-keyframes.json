@@ -1,0 +1,8 @@
+{
+  "title": "Web Animations keyframes: array and property-indexed forms, computed offsets, invalid values, getter order, getTiming/getComputedTiming round trips",
+  "probes": [
+    {
+      "js": "window.out"
+    }
+  ]
+}

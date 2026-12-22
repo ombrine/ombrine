@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>waapi-events-order</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style></head>
+<body>
+<div id="t"></div>
+<script>
+var log = window.log = [];
+var t = document.getElementById('t');
+var a = t.animate(null, 100000);
+a.id = 'a';
+a.ready.then(function (x) { log.push('ready a ' + (x === a)); });
+a.finished.then(function (x) { log.push('finished a ' + (x === a)); });
+a.onfinish = function (e) { log.push('onfinish a ' + e.currentTime + ' ' + (e.timelineTime === document.timeline.currentTime) + ' ' + e.constructor.name + ' ' + e.isTrusted); };
+var b = t.animate(null, 100000);
+b.addEventListener('cancel', function (e) { log.push('cancel b ' + e.currentTime + ' ' + (typeof e.timelineTime)); });
+b.ready.catch(function (e) { log.push('ready b ' + e.name); });
+b.finished.catch(function (e) { log.push('finished b ' + e.name); });
+var r0 = b.ready, f0 = b.finished;
+requestAnimationFrame(function () {
+  log.push('raf1');
+  requestAnimationFrame(function () { log.push('raf2'); });
+});
+b.cancel();
+log.push('replaced ' + (b.ready !== r0) + ' ' + (b.finished !== f0));
+a.finish();
+log.push('state ' + a.playState + ' ' + b.playState + ' ' + a.pending);
+Promise.resolve().then(function () { log.push('micro'); });
+// pause/play keep the pending ready promise
+var c = t.animate(null, 100000);
+var rc = c.ready;
+c.pause();
+log.push('pause keeps ready ' + (c.ready === rc) + ' ' + c.playState + ' ' + c.pending);
+c.ready.then(function () { log.push('ready c ' + c.playState + ' ' + c.currentTime); });
+// three animations finished in one call order, events in finish-time order
+var d1 = t.animate(null, 300), d2 = t.animate(null, 100), d3 = t.animate(null, 200);
+[d1, d2, d3].forEach(function (x, i) {
+  x.onfinish = function () { log.push('finish d' + (i + 1)); };
+});
+d1.finish(); d3.finish(); d2.finish();
+log.push('sync');
+setTimeout(function () { log.push('done'); }, 300);
+</script>
+</body></html>

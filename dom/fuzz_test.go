@@ -54,6 +54,12 @@ func runMutations(t *testing.T, ops []byte, strs string) {
 	}
 	pick := func() *Node { return pool[b()%len(pool)] }
 	for steps := 0; i < len(ops) && steps < 512; steps++ {
+		for _, r := range ranges {
+			// live range invariant: both boundaries in the same tree
+			if r.StartContainer().Root() != r.EndContainer().Root() {
+				t.Fatalf("step %d: range spans two trees (%s / %s)", steps, r.StartContainer().NodeName(), r.EndContainer().NodeName())
+			}
+		}
 		switch b() % 40 {
 		case 0:
 			add(doc.CreateElement(fuzzNames[b()%len(fuzzNames)]))

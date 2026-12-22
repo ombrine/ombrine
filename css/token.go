@@ -176,7 +176,12 @@ func isNonPrintable(r rune) bool {
 	return r >= 0 && r <= 8 || r == 0xB || r >= 0xE && r <= 0x1F || r == 0x7F
 }
 
-func validEscape(a, b rune) bool { return a == '\\' && b != '\n' && b != -1 }
+// validEscape implements "check if two code points are a valid escape".
+// A backslash before EOF is a valid escape (it yields U+FFFD); treating it
+// as a delim made a trailing backslash re-serialize as an escape of whatever
+// followed the value (lab fuzz finding: grid-area:1/ + backslash did not
+// round-trip).
+func validEscape(a, b rune) bool { return a == '\\' && b != '\n' }
 
 func startsIdent(a, b, c rune) bool {
 	switch {
@@ -730,9 +735,13 @@ func (t Token) write(b *strings.Builder) {
 			writeIdent(b, t.Value)
 		} else {
 			for _, r := range t.Value {
-				if isName(r) {
+				switch {
+				case isName(r):
 					b.WriteRune(r)
-				} else {
+				case r < 0x20 || r == 0x7F:
+					// "\" + newline is not an escape (lab fuzz finding)
+					writeHexEscape(b, r)
+				default:
 					b.WriteByte('\\')
 					b.WriteRune(r)
 				}

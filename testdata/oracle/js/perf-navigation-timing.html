@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Navigation Timing: PerformanceNavigationTiming attribute set, ordering invariants, legacy performance.timing/navigation</title>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function own(p){return Object.getOwnPropertyNames(p).sort()}</script>
+</head>
+<body>
+<!--probe:R-->
+<script>
+window.done=false;
+T("earlyCount",function(){return performance.getEntriesByType("navigation").length});
+T("earlyLoadEnd",function(){return performance.getEntriesByType("navigation")[0].loadEventEnd});
+T("earlyTimingLoadEnd",function(){return performance.timing.loadEventEnd});
+addEventListener("load",function(){setTimeout(function(){
+  var n=performance.getEntriesByType("navigation")[0];
+  T("navProto",function(){return own(PerformanceNavigationTiming.prototype)});
+  T("resProto",function(){return own(PerformanceResourceTiming.prototype)});
+  T("entryProto",function(){return own(PerformanceEntry.prototype)});
+  T("timingProto",function(){return own(PerformanceTiming.prototype)});
+  T("legacyNavProto",function(){return own(PerformanceNavigation.prototype)});
+  T("navJSON",function(){return Object.keys(n.toJSON())});
+  T("timingJSON",function(){return Object.keys(performance.timing.toJSON()).sort()});
+  T("perfJSON",function(){return Object.keys(performance.toJSON())});
+  T("basic",function(){return [n.name===location.href,n.entryType,n.startTime,n.initiatorType,n.type,n.redirectCount,n.redirectStart,n.redirectEnd,n.unloadEventStart,n.unloadEventEnd,n.workerStart,n.activationStart,n.responseStatus,n.contentType,n.deliveryType,n.renderBlockingStatus,n.notRestoredReasons,n.serverTiming.length,n.firstInterimResponseStart,n.secureConnectionStart]});
+  T("order",function(){return [n.fetchStart>0,n.fetchStart<=n.domainLookupStart,n.domainLookupStart<=n.domainLookupEnd,n.domainLookupEnd<=n.connectStart,n.connectStart<=n.connectEnd,n.connectEnd<=n.requestStart,n.requestStart<=n.responseStart,n.responseStart<=n.responseEnd,n.responseEnd<=n.domInteractive,n.domInteractive<=n.domContentLoadedEventStart,n.domContentLoadedEventStart<=n.domContentLoadedEventEnd,n.domContentLoadedEventEnd<=n.domComplete,n.domComplete<=n.loadEventStart,n.loadEventStart<=n.loadEventEnd,n.loadEventEnd>0,n.duration===n.loadEventEnd,n.decodedBodySize>0,n.transferSize>=n.encodedBodySize]});
+  T("identity",function(){return [performance.getEntries()[0]===n,performance.getEntriesByName(location.href)[0]===n,performance.getEntriesByName(location.href,"navigation").length,performance.getEntriesByName(location.href,"resource").length,String(n)]});
+  T("legacy",function(){var t=performance.timing;return [t===performance.timing,t.navigationStart===Math.floor(performance.timeOrigin)||t.navigationStart===Math.round(performance.timeOrigin),t.unloadEventStart,t.redirectStart,t.secureConnectionStart,t.navigationStart<=t.fetchStart,t.fetchStart<=t.responseEnd,t.responseEnd<=t.domInteractive,t.domInteractive<=t.domContentLoadedEventStart,t.domContentLoadedEventEnd<=t.domComplete,t.domComplete<=t.loadEventStart,t.loadEventStart<=t.loadEventEnd,t.domLoading>=t.fetchStart,String(t)]});
+  T("legacyNav",function(){var v=performance.navigation;return [v===performance.navigation,v.type,v.redirectCount,JSON.stringify(v),PerformanceNavigation.TYPE_NAVIGATE,PerformanceNavigation.TYPE_RELOAD,PerformanceNavigation.TYPE_BACK_FORWARD,PerformanceNavigation.TYPE_RESERVED,v.TYPE_RESERVED,String(v)]});
+  T("ctors",function(){var out=[];["PerformanceNavigationTiming","PerformanceResourceTiming","PerformanceTiming","PerformanceNavigation","PerformanceEntry"].forEach(function(c){try{new window[c]();out.push(c+":ok")}catch(e){out.push(c+":"+e.name)}});return out});
+  T("measureNames",function(){return [performance.measure("m1","navigationStart","loadEventEnd").duration>0,performance.measure("m2",{start:"fetchStart",end:"domComplete"}).duration>=0,performance.measure("m3","navigationStart").startTime]});
+  T("measureErr",function(){try{performance.measure("m4","unloadEventStart");return "no"}catch(e){return e.name}});
+  window.done=true;
+},0)});
+</script>
+</body></html>

@@ -1,0 +1,9 @@
+{
+  "title": "Workers: ES module graphs (static, dynamic, import.meta) and classic importScripts",
+  "source": "original",
+  "wait": "window.done===true",
+  "allow_errors": true,
+  "probes": [
+    {"js": "R.log.slice().sort()"}
+  ]
+}

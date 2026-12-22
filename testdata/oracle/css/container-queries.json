@@ -1,0 +1,99 @@
+{
+  "title": "container queries: size features (width/height/inline-size/block-size/aspect-ratio/orientation, ranges, not/or/and), named and nested containers, style() queries, cq units against the nearest container (viewport without one), font-size in cqi, inline-size containment in a flex row",
+  "source": "site survey: amazon.com hero heading (11.8cqi); tc/cq.html",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    },
+    {
+      "layout": "#e"
+    },
+    {
+      "layout": "#f"
+    },
+    {
+      "layout": "#g"
+    },
+    {
+      "layout": "#h"
+    },
+    {
+      "layout": "#i"
+    },
+    {
+      "layout": "#j"
+    },
+    {
+      "layout": "#k"
+    },
+    {
+      "layout": "#l"
+    },
+    {
+      "layout": "#m"
+    },
+    {
+      "layout": "#n"
+    },
+    {
+      "layout": "#u1"
+    },
+    {
+      "layout": "#u2"
+    },
+    {
+      "layout": "#u3"
+    },
+    {
+      "layout": "#u4"
+    },
+    {
+      "layout": "#u5"
+    },
+    {
+      "layout": "#half2"
+    },
+    {
+      "layout": "#hero"
+    },
+    {
+      "layout": "#ci"
+    },
+    {
+      "layout": "#nc"
+    },
+    {
+      "css": "#hero",
+      "prop": "font-size"
+    },
+    {
+      "css": "#u1",
+      "prop": "width"
+    },
+    {
+      "css": "#card",
+      "prop": "container-type"
+    },
+    {
+      "css": "#card",
+      "prop": "container-name"
+    },
+    {
+      "css": "#box",
+      "prop": "container-name"
+    },
+    {
+      "css": "#box",
+      "prop": "container"
+    }
+  ]
+}

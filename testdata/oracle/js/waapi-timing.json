@@ -1,0 +1,8 @@
+{
+  "title": "Web Animations timing model: computed timing at set current times, play state transitions, validation errors, easing serialization",
+  "probes": [
+    {
+      "js": "window.out"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "title": "Web Crypto: subtle-exports",
+  "wait": "window.done === true",
+  "probes": [
+    {
+      "js": "window.R"
+    }
+  ]
+}

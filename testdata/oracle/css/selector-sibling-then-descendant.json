@@ -1,0 +1,62 @@
+{
+  "title": "stylesheet selectors with a sibling combinator left of a descendant/child combinator (A ~ B C, A + B > C, nesting, :is/:has) apply: the ancestor filter must not require the sibling compound as an ancestor",
+  "source": "site survey: debian.org carousel, theguardian.com menu",
+  "probes": [
+    {
+      "css": ".x1",
+      "prop": "color"
+    },
+    {
+      "css": ".x2",
+      "prop": "color"
+    },
+    {
+      "css": ".x3",
+      "prop": "color"
+    },
+    {
+      "css": ".x4",
+      "prop": "color"
+    },
+    {
+      "css": ".x5",
+      "prop": "color"
+    },
+    {
+      "css": ".x6",
+      "prop": "color"
+    },
+    {
+      "css": ".x7",
+      "prop": "color"
+    },
+    {
+      "css": ".x8",
+      "prop": "color"
+    },
+    {
+      "css": ".x9",
+      "prop": "color"
+    },
+    {
+      "css": ".x10",
+      "prop": "color"
+    },
+    {
+      "css": ".x11",
+      "prop": "color"
+    },
+    {
+      "css": ".x12",
+      "prop": "color"
+    },
+    {
+      "css": ".e1",
+      "prop": "color"
+    },
+    {
+      "css": ".e2",
+      "prop": "color"
+    }
+  ]
+}

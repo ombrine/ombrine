@@ -24,8 +24,6 @@
 ## Known gaps
 
 - `box-decoration-break: clone` is ignored (inline fragments are always sliced).
-- `text-align: -webkit-center` only centers inline content. It does not
-  center block children.
 - `vertical-align` on table cells: only top/middle/bottom/baseline (see the
   layout/table gaps).
 - Hyphenation (`hyphens: auto`) isn't done. Soft hyphens are break
@@ -86,6 +84,21 @@
 - HitTest returns elements, never text nodes (TextPositionAt returns text
   positions). For pseudo-element boxes it returns the originating element.
 
+- Container queries (container.go, added by the css owner): after each
+  layout pass `containerPass` hands the content-box sizes of
+  `container-type: size | inline-size` boxes to
+  `style.Resolver.SetContainerSizes`; when a size changed and styles used
+  container queries, styles are dropped and the document is laid out
+  again (at most 4 extra passes, not counted against the scrollbar
+  passes). Chromium interleaves style and layout per container instead;
+  a full relayout per pass is the simple, non-invasive version.
+  Inline-size containment is applied to intrinsic widths
+  (`inlineSizeContained` in contentWidths: container-type size /
+  inline-size, contain: size / inline-size). Gaps: block-size containment
+  (`container-type: size` / `contain: size` with `height: auto` should be
+  as tall as if empty) is not applied; vertical writing-mode containers
+  report physical sizes; table and replaced boxes are not contained.
+
 ## Implementation limits (robustness)
 
 - Box tree depth is capped at 600 (`maxBoxDepth`). Deeper content is
@@ -104,6 +117,14 @@
 - svg: none. The hooks `RenderSVG`, `SVGIntrinsicSize`, `SVGHitTest` and
   `RenderSVGDocument` are wired by the embedder (cmd/render, engine). Masks
   and clip paths reuse `RenderSVG` to render `<mask>`/`<clipPath>` children.
+- engine/svg: `RenderSVGDocument(doc, w, h, res)` gets the destination in
+  device pixels and has no scale parameter, so at DPR > 1 an SVG image
+  without viewBox *and* without an absolute width/height (laid out at the
+  destination size, not scaled) is laid out in device pixels and its
+  content looks DPR times smaller. Images with a viewBox or an absolute
+  intrinsic size are scaled correctly (svg.imageScale). Fix: a hook
+  variant that passes the device scale through to
+  `svg.RenderOptions.Scale`.
 - engine: call `Tree.SetScroll(nil, x, y)` and translate the canvas by
   (-scrollX, -scrollY) before `Paint`. Fixed-position content compensates
   for the viewport scroll by itself. The viewport client size (without the
@@ -373,7 +394,42 @@ Both done: `Tree.GridTracks` and `Tree.BoxEdges` (layout/query.go).
   gutters NOT included in padding) would make auto margins of flex/grid
   items and transformed boxes exact.
 
+- **::highlight() painting (CSS Custom Highlight API).** webapi now has
+  `CSS.highlights` (webapi/highlight.go). For painting, the engine/layout
+  can read `(*webapi.Window).Highlights() []webapi.CustomHighlight` (Name,
+  Priority, Type, and Ranges as dom boundary points: StartContainer,
+  StartOffset, EndContainer, EndOffset; in registration order) on the
+  event-loop goroutine. `HighlightsGeneration() uint64` changes on every
+  registry or Highlight change, and that change requests a render (DOM
+  edits that move live ranges do not change it, so resolve ranges again
+  per paint or per layout). Suggested data flow: a
+  `Tree.Highlights []layout.Highlight{Name string; Priority int; Ranges
+  []Selection}` set by the engine before paint, painted like the selection
+  (selection.go `fragSelection`), with each name's ::highlight(name) style
+  (only color, background-color, text-decoration, text-shadow,
+  -webkit-text-stroke-color/-webkit-text-fill-color apply). Overlaps:
+  higher priority on top; at equal priority the one registered later.
+  Skip ranges whose containers are not in the tree, and collapsed ranges.
+  Layer order (css-pseudo-4): custom highlights paint below ::selection
+  and above spelling/grammar errors. The ::highlight(name) style needs css
+  support (see css/TODO.md).
+
 ## Race/flake findings (lab)
+
+Status: fixed. The bound scales with `raceSlowdown`
+(racebuild_{on,off}_test.go) and, in normal builds, with a calibration
+loop timed next to each layout run (`perfCalibration`; skipped when the
+machine is >4x slower than the reference). `<img>` boxes now take the
+engine's current request through the optional `ElementImageProvider`
+(replaced.go `loadImage`, foreign.go `valid`) instead of guessing the
+first srcset candidate.
+
+Open (layout owner): `painter.resolveImage` / `prefetchImages` pass the
+box's element to `res.Image` for CSS images; for an `<img>` element
+(`<img style="background:url(bg.png)" src=fg.png>`) the engine answers
+with the element's own image, so the background shows fg.png. Pass nil
+(or the element only for `content:`-less replaced cases) for CSS url()
+images.
 
 * `TestPerformance2000Elements` fails under `-race` (443 ms vs. the 100 ms
   bound; the race detector slows code 5-20x). It already skips the bound

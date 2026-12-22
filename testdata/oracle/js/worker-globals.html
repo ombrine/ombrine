@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dedicated worker: global scope shape, messages in order, name, location, terminate</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function U(src,type){return URL.createObjectURL(new Blob([src],{type:type||"text/javascript"}))}</script>
+</head>
+<body>
+<script>
+window.done=false;R.globals=null;R.echo=[];R.term=[];R.data=null;
+var src=function(){
+  var names=["self","window","document","name","location","navigator","TextEncoder","TextDecoder","URL","URLSearchParams","setTimeout","setInterval","clearTimeout","queueMicrotask","structuredClone","Blob","File","FileReader","FormData","Headers","Request","Response","fetch","XMLHttpRequest","WebSocket","crypto","performance","atob","btoa","importScripts","postMessage","close","MessageChannel","MessagePort","BroadcastChannel","Worker","EventTarget","Event","CustomEvent","ErrorEvent","MessageEvent","PromiseRejectionEvent","ProgressEvent","AbortController","AbortSignal","DOMException","OffscreenCanvas","ImageData","ImageBitmap","Path2D","console","reportError","WorkerGlobalScope","DedicatedWorkerGlobalScope","WorkerLocation","WorkerNavigator","requestAnimationFrame","MouseEvent","KeyboardEvent","UIEvent","Window","HTMLElement","Node","localStorage","alert","requestIdleCallback","SharedWorkerGlobalScope","ServiceWorkerGlobalScope"];
+  var types=names.map(function(n){return n+":"+typeof self[n]});
+  var info=[String(self),self===globalThis,self instanceof WorkerGlobalScope,self instanceof DedicatedWorkerGlobalScope,Object.getPrototypeOf(DedicatedWorkerGlobalScope.prototype)===WorkerGlobalScope.prototype,Object.getPrototypeOf(WorkerGlobalScope.prototype)===EventTarget.prototype,
+    Object.prototype.toString.call(location),Object.prototype.toString.call(navigator),location.protocol,location.href===String(location),location.origin===origin,
+    name,self.onmessage,self.onerror,isSecureContext,crossOriginIsolated,typeof navigator.hardwareConcurrency,navigator.onLine,typeof navigator.userAgent,
+    crypto.getRandomValues(new Uint8Array(4)).length,typeof performance.now(),atob(btoa("hi")),new TextDecoder().decode(new TextEncoder().encode("é")),
+    new URL("x","http://h.test/a/b").href,this===self];
+  postMessage({types:types,info:info});
+  var n=0;
+  onmessage=function(e){n++;postMessage("echo:"+n+":"+e.data+":"+e.origin+":"+e.source+":"+e.ports.length+":"+(e.target===self)+":"+e.isTrusted)};
+}.toString();
+var w=new Worker(U("("+src+")()"),{name:"wname"});
+var got=0;
+w.onmessage=function(e){
+  if(got++===0){R.globals=e.data.types;R.data=e.data.info;w.postMessage("a");w.postMessage("b");w.postMessage("c");return}
+  R.echo.push(e.data+":"+e.origin+":"+e.source+":"+(e.target===w));
+  if(R.echo.length===3)step2();
+};
+function step2(){
+  var t=new Worker(U("var i=0;setInterval(function(){postMessage(++i)},5)"));
+  t.onmessage=function(e){R.term.push(e.data);if(e.data===2){t.terminate();t.terminate();t.postMessage("x");setTimeout(function(){R.term.push("end");window.done=true},80)}};
+}
+T("ctor",function(){var r=[];try{Worker(U(""))}catch(e){r.push(e.name)}try{new Worker()}catch(e){r.push(e.name)}try{new Worker(U(""),{type:"bogus"})}catch(e){r.push(e.name)}try{new Worker("http://[")}catch(e){r.push(e.name)}try{new Worker("http://example.invalid/w.js")}catch(e){r.push(e.name)}var ok=new Worker(U(""),null);ok.terminate();return r.concat([Worker.length,Object.prototype.toString.call(ok),ok.onmessage,ok.onerror,ok.onmessageerror,Object.getPrototypeOf(Worker.prototype)===EventTarget.prototype])});
+</script>
+</body></html>

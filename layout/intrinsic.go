@@ -35,6 +35,12 @@ func (l *lctx) contentWidths(b *Box, cbW float64) (float64, float64) {
 		bp = b.border.H() + fc.Padding(b.Style, math.Max(bc, 0)).H()
 	}
 	var mn, mx float64
+	if inlineSizeContained(b) {
+		// size / inline-size containment (container-type, contain): the
+		// content does not contribute to the intrinsic inline size
+		b.mmGen, b.mmMin, b.mmMax = l.gen, bp, bp
+		return bp, bp
+	}
 	switch b.kind {
 	case kindReplaced:
 		saved := b.border

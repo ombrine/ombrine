@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>fontface-api</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+@font-face{font-family:CssBox;src:url(wfbox.ttf?css)}
+span{display:inline-block;font-size:10px}
+</style></head>
+<body>
+<span id=a style="font-family:Scripted,monospace">AAAA</span><span id=b style="font-family:FromBuffer,monospace">AAAA</span>
+<script>
+window.results = {};
+var f = new FontFace('Scripted', 'url(wfbox.ttf?script)', {weight: '100 900', style: 'italic', display: 'swap', sizeAdjust: '50%'});
+results.ctor = [f.family, f.status, f.weight, f.style, f.stretch, f.display, f.unicodeRange, f.sizeAdjust, f.ascentOverride, f.featureSettings];
+results.sizeBefore = document.fonts.size;
+results.checkCss = document.fonts.check('10px CssBox');
+try { new FontFace('X', 'url(a)').weight = 'nonsense'; } catch (e) { results.setter = e.name; }
+var bad = new FontFace('Bad', 'not a url', {});
+results.badStatus = bad.status;
+document.fonts.add(f);
+results.hasF = document.fonts.has(f);
+results.sizeAfter = document.fonts.size;
+f.load().then(function () {
+  results.loaded = f.status;
+  return document.fonts.load('10px CssBox');
+}).then(function (list) {
+  results.cssLoad = list.map(function (x) { return x.family + ' ' + x.status; });
+  results.checkCssAfter = document.fonts.check('10px CssBox');
+  return fetch('wfbox.ttf').then(function (r) { return r.arrayBuffer(); });
+}).then(function (buf) {
+  var g = new FontFace('FromBuffer', buf);
+  results.bufStatus = g.status;
+  document.fonts.add(g);
+  return document.fonts.ready;
+}).then(function () {
+  return new FontFace('Missing', 'url(missing.ttf)').load().catch(function (e) { results.missing = e.name; });
+}).then(function () {
+  results.del = document.fonts.delete(f);
+  document.fonts.add(f);
+  results.done = true;
+});
+</script>
+</body></html>

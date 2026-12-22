@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSS Custom Highlight API: Highlight setlike, HighlightRegistry maplike, CSS.highlights</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<p id=p>hello world</p>
+<script>
+var r1=document.createRange(),r2=document.createRange();
+var sr=new StaticRange({startContainer:document.body,startOffset:0,endContainer:document.body,endOffset:0});
+T("protoH",function(){return Object.getOwnPropertyNames(Highlight.prototype).sort()});
+T("protoR",function(){return Object.getOwnPropertyNames(HighlightRegistry.prototype).sort()});
+T("lens",function(){return [Highlight.length,Highlight.prototype.add.length,Highlight.prototype.forEach.length,HighlightRegistry.prototype.set.length,HighlightRegistry.prototype.highlightsFromPoint.length]});
+T("h1",function(){var h=new Highlight();return [h.type,h.priority,h.size,String(h)]});
+T("h2",function(){return new Highlight(r1,r1,sr).size});
+T("h3",function(){return new Highlight(r1,1)});
+T("h4",function(){return new Highlight().add(1)});
+T("h5",function(){var h=new Highlight();h.type="bogus";var a=h.type;h.type="spelling-error";var b=h.type;h.type="grammar-error";return [a,b,h.type]});
+T("h6",function(){var h=new Highlight();h.priority=2.7;var a=h.priority;h.priority=-1;var b=h.priority;h.priority=2147483648;return [a,b,h.priority]});
+T("h7",function(){var h=new Highlight();return [h.add(r1)===h,h.add(r1).size,h.has(r1),h.has(r2),h.delete(r1),h.delete(r1),h.has(r1),h.delete(5),h.has(5)]});
+T("h8",function(){var h=new Highlight(r1,r2,sr);var out=[];h.forEach(function(v,k,s){out.push(v===k,s===h,this.x)},{x:7});return out});
+T("h9",function(){var h=new Highlight(r1,r2);var a=[...h];var e=[...h.entries()];return [a[0]===r1,a[1]===r2,e[0][0]===r1,e[0][1]===r1,[...h.keys()].length]});
+T("h10",function(){return [Object.prototype.toString.call(new Highlight().values()),Highlight.prototype[Symbol.iterator]===Highlight.prototype.values,Highlight.prototype.keys===Highlight.prototype.values]});
+T("h11",function(){var h=new Highlight(r1,r2);h.clear();return h.size});
+T("h12",function(){return Highlight(r1)});
+T("h13",function(){var h=new Highlight(r1);var it=h.values();h.add(r2);it.next();return it.next().value===r2});
+T("g1",function(){var d=Object.getOwnPropertyDescriptor(CSS,"highlights");return [typeof d.get,d.set,d.enumerable,d.configurable,String(CSS.highlights),CSS.highlights===CSS.highlights]});
+T("g2",function(){return CSS.highlights.set("a",new Highlight())===CSS.highlights});
+T("g3",function(){return CSS.highlights.set("b",1)});
+T("g4",function(){var h=new Highlight();CSS.highlights.set("x",h);return CSS.highlights.get("x")===h});
+T("g5",function(){return [CSS.highlights.size,[...CSS.highlights.keys()].join(),CSS.highlights.delete("a"),CSS.highlights.delete("zz"),CSS.highlights.has("x"),String(CSS.highlights.get("zz"))]});
+T("g6",function(){var out=[];CSS.highlights.forEach(function(v,k,m){out.push(k,v instanceof Highlight,m===CSS.highlights)});return out});
+T("g7",function(){return [...CSS.highlights].map(function(e){return e[0]+":"+(e[1] instanceof Highlight)})});
+T("g8",function(){return [Object.prototype.toString.call(CSS.highlights.entries()),HighlightRegistry.prototype[Symbol.iterator]===HighlightRegistry.prototype.entries]});
+T("g9",function(){var h=new Highlight();CSS.highlights.set("y",h);CSS.highlights.set("x",h);return [...CSS.highlights.keys()].join()+":"+CSS.highlights.size});
+T("g10",function(){CSS.highlights.clear();return CSS.highlights.size});
+T("g11",function(){return new HighlightRegistry()});
+T("g12",function(){return CSS.highlights.highlightsFromPoint(1,1).length});
+T("g13",function(){var t=document.getElementById("p").firstChild,r=document.createRange();r.setStart(t,0);r.setEnd(t,5);var h=new Highlight(r);var lo=new Highlight(r);lo.priority=-1;CSS.highlights.set("hl",h);CSS.highlights.set("lo",lo);var b=r.getBoundingClientRect();var hits=CSS.highlights.highlightsFromPoint(b.x+2,b.y+2);var miss=CSS.highlights.highlightsFromPoint(b.x+b.width+40,b.y+2);return [hits.length,hits[0].highlight===h,hits[1].highlight===lo,hits[0].ranges.length,hits[0].ranges[0]===r,Object.keys(hits[0]).sort().join(),miss.length]});
+</script>
+</body></html>

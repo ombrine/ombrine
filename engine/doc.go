@@ -29,6 +29,7 @@ type docState struct {
 	stopC          context.CancelFunc // cancels ctx
 	url            *url.URL
 	start          time.Time
+	perf           *navTimingData // navigation timing (perftiming.go)
 
 	doc       *dom.Document
 	res       *style.Resolver
@@ -74,6 +75,7 @@ type docState struct {
 	importScan   bool
 	fontsSeen    map[string]bool
 	fontScan     bool
+	wfonts       *docFonts // web fonts and the document font database (webfonts.go)
 	images       map[string]*imgEntry
 	imgNodes     map[*dom.Node]string
 	imgPending   map[*dom.Node]string // pending image requests (imageKey) of <img> elements
@@ -114,6 +116,8 @@ type docState struct {
 	in inputState
 
 	refreshScheduled bool
+	autofocus        []*dom.Node // autofocus candidates (autofocus.go)
+	autofocusDone    bool
 	titleVer         uint64
 	histTitle        string // title last recorded in the profile history
 
@@ -186,6 +190,7 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 		imgNodes:   map[*dom.Node]string{},
 		elemScroll: map[*dom.Node][2]float64{},
 	}
+	ds.perf = p.takePerf()
 	doc := dom.NewDocument()
 	doc.URL = u.String()
 	doc.ContentType = "text/html"
@@ -239,6 +244,7 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 			}()
 			if w := windowFactory(ds.h); w != nil {
 				ds.win = w
+				markIdleDriven(w)
 				if in, ok := w.(interrupter); ok {
 					ds.intr.Store(in)
 				}
@@ -516,6 +522,7 @@ func (ds *docState) abortParsing() {
 	ds.doc.SetReadyState("complete")
 	ds.loadFired = true
 	ds.loadFiredAtomic.Store(true)
+	ds.fontsEnvironmentReady()
 }
 
 // finishParsing runs "the end": readyState=interactive, deferred scripts,
@@ -570,8 +577,12 @@ func (ds *docState) checkLoad() {
 	if ds.loadFired || !ds.dclFired || ds.loadBlockers > 0 || ds.asyncCount > 0 || ds.unloaded {
 		return
 	}
+	if ds.discoverFonts() {
+		return // web fonts the first layout needs delay the load event
+	}
 	ds.loadFired = true
 	ds.loadFiredAtomic.Store(true)
+	ds.fontsEnvironmentReady()
 	ds.setReadyState("complete")
 	ds.win.FireLifecycle("load")
 	ds.checkpoint()
@@ -695,6 +706,9 @@ func (ds *docState) onMutation(m dom.MutationRecord) {
 	if ds.unloaded {
 		return
 	}
+	// first, before anything below can mutate the document again: the
+	// resolver drops just the styles this record can affect
+	ds.res.NoteMutation(m)
 	ds.p.dirty = true
 	switch m.Type {
 	case dom.MutationChildList:
@@ -727,6 +741,9 @@ func (ds *docState) nodeInserted(root *dom.Node) {
 		count++
 		if count > 200000 || n.Type != dom.ElementNode {
 			return n.Type == dom.DocumentFragmentNode && count <= 200000
+		}
+		if !ds.autofocusDone {
+			ds.noteAutofocus(n)
 		}
 		if n.Namespace == dom.NamespaceHTML {
 			switch n.LocalName {
@@ -798,6 +815,9 @@ func (ds *docState) nodeRemoved(root *dom.Node) {
 			delete(ds.imgPending, n)
 		case isFrameElement(n):
 			ds.frameRemoved(n)
+		}
+		if ds.anim != nil {
+			ds.anim.Forget(n) // removal cancels its animations
 		}
 		delete(ds.elemScroll, n)
 		return true

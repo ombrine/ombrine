@@ -11,6 +11,7 @@ package html
 
 import (
 	"io"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -518,6 +519,17 @@ func isHTML(n *dom.Node, names ...string) bool {
 
 // popUntilHTML pops until an HTML element with one of the names was popped.
 func (p *Parser) popUntilHTML(names ...string) {
+	// Callers check that such an element is open, but a resource limit can
+	// make e.g. insertSynthetic("p") insert nothing: never pop the whole
+	// stack (lab fuzz finding: "</p>" under the depth limit emptied it and a
+	// later insertion dereferenced a nil current node).
+	found := false
+	for i := len(p.oe) - 1; i >= 0 && !found; i-- {
+		found = isHTML(p.oe[i], names...)
+	}
+	if !found {
+		return
+	}
 	for len(p.oe) > 0 {
 		n := p.pop()
 		if isHTML(n, names...) {
@@ -527,6 +539,9 @@ func (p *Parser) popUntilHTML(names ...string) {
 }
 
 func (p *Parser) popUntilNode(target *dom.Node) {
+	if !slices.Contains(p.oe, target) {
+		return // see popUntilHTML
+	}
 	for len(p.oe) > 0 {
 		if p.pop() == target {
 			return
@@ -706,6 +721,11 @@ func (p *Parser) appropriatePlace(override *dom.Node) (parent, before *dom.Node)
 	target := override
 	if target == nil {
 		target = p.currentNode()
+	}
+	if target == nil {
+		// empty stack (should not happen): insert into the document, which
+		// insertAt refuses for a second root element; never a nil parent
+		return &p.doc.Node, nil
 	}
 	if p.foster && isHTML(target, "table", "tbody", "tfoot", "thead", "tr") {
 		var lastTemplate, lastTable *dom.Node

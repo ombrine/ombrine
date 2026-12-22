@@ -39,6 +39,16 @@ type Options struct {
 	Language string
 	// Debug prints Go stack traces of internal errors to the console.
 	Debug bool
+
+	// Dedicated workers (worker.go). MaxWorkers bounds the live workers
+	// of a page, nested workers included (0: DefaultMaxWorkers; negative
+	// disables workers). WorkerMemoryLimit is the heap budget of each
+	// worker runtime (0: DefaultWorkerMemoryLimit). WorkerTimeLimit bounds
+	// each entry into a worker's JS (0 or negative: none; workers run on
+	// their own goroutine and may compute as long as they like).
+	MaxWorkers        int
+	WorkerMemoryLimit int64
+	WorkerTimeLimit   time.Duration
 }
 
 // DefaultTimeLimit is the default per-entry script time limit.
@@ -52,6 +62,7 @@ type Window struct {
 	global  *js.Object
 	doc     *dom.Document
 	classes map[string]*Class
+	sabCtor js.Value // the hidden SharedArrayBuffer constructor (isolation.go)
 	helpers *js.Object
 
 	listeners dom.ListenerList
@@ -137,6 +148,9 @@ type Window struct {
 	// OnStylesheetChange, if set, is called when a <link rel=stylesheet>
 	// is inserted or its href changes (the engine fetches it).
 	OnStylesheetChange func(el *dom.Node)
+
+	wk  *workerScope // non-nil for a worker global (worker_scope.go)
+	msg *msgState    // MessagePort/BroadcastChannel/Worker state (messaging.go, worker.go)
 }
 
 type rejection struct {
@@ -147,6 +161,28 @@ type rejection struct {
 // NewWindow creates a window for h.Document() with a fresh js.Runtime
 // whose global object is the window.
 func NewWindow(h Host, opts Options) *Window {
+	w := newWindowCore(h, opts)
+	w.install()
+	if w.doc != nil {
+		w.doc.Window = w
+		w.attachDocument(w.doc)
+		prev := w.doc.OnSelectionChange
+		w.doc.OnSelectionChange = func() {
+			if prev != nil {
+				prev()
+			}
+			w.queueSelectionChange()
+		}
+		if w.doc.ActivationHook == nil {
+			w.doc.ActivationHook = w.activation
+		}
+	}
+	return w
+}
+
+// newWindowCore creates the runtime and per-window state shared by window
+// and worker globals; the caller installs the interfaces.
+func newWindowCore(h Host, opts Options) *Window {
 	w := &Window{
 		host:           h,
 		opts:           opts,
@@ -183,21 +219,6 @@ func NewWindow(h Host, opts Options) *Window {
 	})
 	w.rt.SetModuleHost(&moduleLoader{w: w})
 	w.initHelpers()
-	w.install()
-	if w.doc != nil {
-		w.doc.Window = w
-		w.attachDocument(w.doc)
-		prev := w.doc.OnSelectionChange
-		w.doc.OnSelectionChange = func() {
-			if prev != nil {
-				prev()
-			}
-			w.queueSelectionChange()
-		}
-		if w.doc.ActivationHook == nil {
-			w.doc.ActivationHook = w.activation
-		}
-	}
 	return w
 }
 
@@ -212,6 +233,7 @@ func (w *Window) install() {
 	w.installMisc()      // DOMParser, XMLSerializer, structuredClone, storage, ...
 	w.installForms()     // forms, img, script, template, iframe, media, table
 	w.installNetwork()   // fetch, XHR, URL, encoding, Blob, FormData, ...
+	w.installMessaging() // MessageChannel, BroadcastChannel, Worker (messaging.go, worker.go)
 	w.installCanvas()    // canvas 2D
 	w.installExtAPIs()   // ext_install.go: streams, crypto.subtle, Web Animations, ...
 
@@ -278,6 +300,7 @@ func (w *Window) Close() {
 	}
 	w.closed = true
 	w.cancelCtx()
+	w.closeMessaging() // workers, ports, broadcast channels (messaging.go)
 	w.rt.Interrupt("window closed")
 	w.timers = timerState{}
 	w.raf = rafState{}
@@ -538,6 +561,9 @@ func (w *Window) reportException(err error) {
 		return
 	}
 	if ie, ok := err.(*js.InterruptedError); ok {
+		if w.wk != nil && w.wk.h.terminated.Load() {
+			return // worker.terminate(): not an error
+		}
 		w.consoleOut("warn", fmt.Sprintf("Script terminated: %v", ie.Reason))
 		return
 	}
@@ -567,6 +593,9 @@ func (w *Window) reportException(err error) {
 	w.reportingError = false
 	if notCanceled {
 		w.consoleOut("error", msg+detail)
+		if w.wk != nil { // uncaught in a worker: the Worker object's error event
+			w.wk.h.propagateError(ev.Detail.(*EventData))
+		}
 	}
 }
 
@@ -606,6 +635,10 @@ func (w *Window) nowMS() float64 {
 
 // docURL is the document URL.
 func (w *Window) docURL() *url.URL {
+	if w.wk != nil { // a worker global: the worker's script URL
+		u := *w.wk.url
+		return &u
+	}
 	if w.doc != nil {
 		if u, err := url.Parse(w.doc.URL); err == nil {
 			return u

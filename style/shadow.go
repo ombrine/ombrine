@@ -163,6 +163,9 @@ func (r *Resolver) collectScopeSheets() {
 		if len(sheets) > 0 {
 			live[root] = true
 		}
+		for _, s := range sheets {
+			r.feat.scanSheet(s)
+		}
 		r.Engine.SetScopeSheets(root, sheets)
 	}
 	for _, k := range r.Engine.ScopeKeys() {

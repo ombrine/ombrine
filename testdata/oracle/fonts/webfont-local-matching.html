@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>webfont-local-matching</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+@font-face{font-family:LFull;src:local("DejaVu Sans Bold"),url(wfbox.ttf?a)}
+@font-face{font-family:LPs;src:local(DejaVuSans-Bold),url(wfbox.ttf?b)}
+@font-face{font-family:LMissing;src:local("No Such Font Name"),url(wfbox.ttf?c)}
+@font-face{font-family:W;src:url(wfwide.ttf);font-weight:100 500}
+@font-face{font-family:W;src:url(wfnarrow.ttf);font-weight:600 900}
+@font-face{font-family:S;src:url(wfnarrow.ttf)}
+@font-face{font-family:S;src:url(wfwide.ttf);font-style:italic}
+@font-face{font-family:X;src:url(wfnarrow.ttf);font-stretch:50% 100%}
+@font-face{font-family:X;src:url(wfwide.ttf);font-stretch:125% 200%}
+span{display:inline-block;font-size:10px}
+</style></head>
+<body>
+<span id=a style="font-family:LFull">Hello</span><span id=b style="font-family:LPs">Hello</span><span id=c style="font-family:LMissing">Hello</span><br>
+<span id=w3 style="font-family:W;font-weight:300">AA</span><span id=w7 style="font-family:W;font-weight:700">AA</span><span id=w55 style="font-family:W;font-weight:550">AA</span><span id=w95 style="font-family:W;font-weight:950">AA</span><br>
+<span id=sn style="font-family:S">AA</span><span id=si style="font-family:S;font-style:italic">AA</span><span id=so style="font-family:S;font-style:oblique">AA</span><br>
+<span id=x75 style="font-family:X;font-stretch:75%">AA</span><span id=x150 style="font-family:X;font-stretch:150%">AA</span><span id=x110 style="font-family:X;font-stretch:110%">AA</span>
+</body></html>

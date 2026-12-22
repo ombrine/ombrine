@@ -423,11 +423,14 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 			ox, oy := inlineOrigin(c.Parent, lb.root)
 			c.staticX = p.x - ox
 			c.staticY = lineY - oy
-			if c.Style.Display.Outer == css.DisplayOuterBlock && hasContent && lb.l.absBlockStatic(c) {
+			if c.Style.Display.Outer == css.DisplayOuterBlock && lb.l.absBlockStatic(c) {
 				// block-level abspos in inline content: static position is
-				// below the line
+				// at the line start, below the line when inline content
+				// precedes it on the line
 				c.staticX = lb.cx - ox
-				c.staticY = lineY + lineH - oy
+				if hasContent && partsBefore(items, parts, k) {
+					c.staticY = lineY + lineH - oy
+				}
 			}
 			lb.l.registerAbs(c)
 		}
@@ -438,6 +441,22 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 	}
 	lb.lines = append(lb.lines, ln)
 	lb.y += lineH
+}
+
+// partsBefore reports whether parts[:k] hold inline content (text or
+// atomic inlines) that precedes an abspos box on its line.
+func partsBefore(items []inlineItem, parts []part, k int) bool {
+	for j := 0; j < k && j < len(parts); j++ {
+		switch items[parts[j].it].kind {
+		case itText:
+			if parts[j].to > parts[j].from && parts[j].w > 0 {
+				return true
+			}
+		case itAtomic:
+			return true
+		}
+	}
+	return false
 }
 
 func (lb *lineBreaker) initNode(n *vnode) {

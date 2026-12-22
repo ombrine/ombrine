@@ -1,0 +1,24 @@
+{
+  "title": "an SVG image without viewBox is laid out at its intrinsic size and scaled to the image box per axis like a raster (stretching if the aspect differs); axes without an absolute size are not scaled; with a viewBox preserveAspectRatio applies",
+  "source": "original (real-site survey: rust-lang.org and archlinux.org logos)",
+  "probes": [
+    {
+      "paint": "#c00000"
+    },
+    {
+      "paint": "#00c000"
+    },
+    {
+      "paint": "#0000c0"
+    },
+    {
+      "paint": "#c0c000"
+    },
+    {
+      "paint": "#00c0c0"
+    },
+    {
+      "paint": "#c000c0"
+    }
+  ]
+}

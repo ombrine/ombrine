@@ -6,6 +6,9 @@ import "testing"
 // (results match Chromium).
 func TestBinaryPaths(t *testing.T) {
 	e := newEnv(t, ``)
+	// hidden in non-isolated documents (isolation.go); bring it back to
+	// test how the bindings treat shared buffers
+	e.W.ExposeSharedArrayBufferForTest()
 	check(t, e,
 		// TextEncoder / TextDecoder
 		`var u = new TextEncoder().encode('h\u00e9\ud83d\ude00'); u.constructor.name + ':' + u.length + ':' + u.join()`, "Uint8Array:7:104,195,169,240,159,152,128",

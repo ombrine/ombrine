@@ -1,0 +1,49 @@
+{
+  "title": "getComputedStyle of paused Web Animations at set current times (easing, keyframe offsets, fill, composite order, direction, discrete values)",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "opacity"
+    },
+    {
+      "css": "#b",
+      "prop": "width"
+    },
+    {
+      "css": "#b",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#c",
+      "prop": "background-color"
+    },
+    {
+      "css": "#d",
+      "prop": "transform"
+    },
+    {
+      "css": "#e",
+      "prop": "opacity"
+    },
+    {
+      "css": "#f",
+      "prop": "width"
+    },
+    {
+      "css": "#g",
+      "prop": "width"
+    },
+    {
+      "css": "#h",
+      "prop": "height"
+    },
+    {
+      "css": "#i",
+      "prop": "text-align"
+    },
+    {
+      "css": "#j",
+      "prop": "width"
+    }
+  ]
+}

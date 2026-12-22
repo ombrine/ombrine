@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Streams: pipeTo shutdown and write ordering (close, abort, cancel, AbortSignal, backpressure)</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};</script>
+</head>
+<body>
+<script>
+// T(log, n): log "t1".."tn" on n successive microtask ticks
+function T(log, n){var i=1;function f(){log.push("t"+i);if(++i<=n)Promise.resolve().then(f)}Promise.resolve().then(f)}
+function idle(){return new Promise(function(r){setTimeout(r,0)})}
+var S={};
+function mk(L){return new WritableStream({write:function(ch){L.push("write:"+ch)},close:function(){L.push("close")}})}
+function mk(L){return new WritableStream({write:function(ch){L.push("write:"+ch)},close:function(){L.push("close")}})}
+S.closedSourceOneChunk=async function(){var L=[];var rs=new ReadableStream({start:function(c){c.enqueue(1);c.close()}});var ws=mk(L);await idle();rs.pipeTo(ws).then(function(){L.push("piped")});T(L,14);await idle();return L};
+S.closedSourceEmpty=async function(){var L=[];var rs=new ReadableStream({start:function(c){c.close()}});var ws=mk(L);await idle();rs.pipeTo(ws).then(function(){L.push("piped")});T(L,14);await idle();return L};
+S.sourceClosesAfterWrite=async function(){var L=[],c;var rs=new ReadableStream({start:function(x){c=x;c.enqueue(1)}});var ws=mk(L);await idle();rs.pipeTo(ws).then(function(){L.push("piped")});await idle();L.push("|");c.close();T(L,14);await idle();return L};
+S.sourceClosesIdle=async function(){var L=[],c;var rs=new ReadableStream({start:function(x){c=x}});var ws=mk(L);await idle();rs.pipeTo(ws).then(function(){L.push("piped")});await idle();L.push("|");c.close();T(L,14);await idle();return L};
+S.signalAbortDest=async function(){var L=[];var ac=new AbortController();var rs=new ReadableStream({cancel:function(r){L.push("cancel")}});var ws=new WritableStream({abort:function(r){L.push("abort")}});rs.pipeTo(ws,{signal:ac.signal,preventCancel:true}).catch(function(e){L.push("rej")});await idle();ac.abort();T(L,8);await idle();return L};
+S.signalCancelSource=async function(){var L=[];var ac=new AbortController();var rs=new ReadableStream({cancel:function(r){L.push("cancel")}});var ws=new WritableStream({abort:function(r){L.push("abort")}});rs.pipeTo(ws,{signal:ac.signal,preventAbort:true}).catch(function(e){L.push("rej")});await idle();ac.abort();T(L,8);await idle();return L};
+S.signalPreventBoth=async function(){var L=[];var ac=new AbortController();var rs=new ReadableStream({cancel:function(r){L.push("cancel")}});var ws=new WritableStream({abort:function(r){L.push("abort")}});rs.pipeTo(ws,{signal:ac.signal,preventAbort:true,preventCancel:true}).catch(function(e){L.push("rej")});await idle();ac.abort();T(L,8);await idle();return L};
+S.sourceErrors=async function(){var L=[],c;var rs=new ReadableStream({start:function(x){c=x}});var ws=mk(L);await idle();rs.pipeTo(ws).then(function(){L.push("piped")},function(e){L.push("rej:"+e)});await idle();L.push("|");c.error("E");T(L,10);await idle();return L};
+S.destErrors=async function(){var L=[],wc;var rs=new ReadableStream({cancel:function(r){L.push("cancel:"+r)}});var ws=new WritableStream({start:function(c){wc=c}});await idle();rs.pipeTo(ws).then(function(){L.push("piped")},function(e){L.push("rej:"+e)});await idle();L.push("|");wc.error("E");T(L,10);await idle();return L};
+S.threeChunks=async function(){var L=[],c;var rs=new ReadableStream({start:function(x){c=x}});var ws=mk(L);await idle();rs.pipeTo(ws).then(function(){L.push("piped")});await idle();L.push("|");c.enqueue(1);c.enqueue(2);c.enqueue(3);T(L,16);await idle();return L};
+S.backpressureHWM2=async function(){var L=[],c;var rs=new ReadableStream({start:function(x){c=x}});var ws=new WritableStream({write:function(ch){L.push("w:"+ch);return new Promise(function(r){setTimeout(r,0)})},close:function(){L.push("close")}},{highWaterMark:2});await idle();rs.pipeTo(ws).then(function(){L.push("piped")});c.enqueue(1);c.enqueue(2);c.enqueue(3);c.close();T(L,6);for(var i=0;i<6;i++){await idle();L.push("|")}return L};
+S.sinkCloseAsync=async function(){var L=[],res;var rs=new ReadableStream({start:function(c){c.close()}});var ws=new WritableStream({close:function(){L.push("close");return new Promise(function(r){res=r})}});await idle();rs.pipeTo(ws).then(function(){L.push("piped")});await idle();L.push("|");res();T(L,8);await idle();return L};
+S.sinkAbortAsync=async function(){var L=[],res;var ac=new AbortController();var rs=new ReadableStream();var ws=new WritableStream({abort:function(){L.push("abort");return new Promise(function(r){res=r})}});await idle();rs.pipeTo(ws,{signal:ac.signal,preventCancel:true}).catch(function(){L.push("rej")});ac.abort();await idle();L.push("|");res();T(L,8);await idle();return L};
+S.sourceCancelAsync=async function(){var L=[],res,wc;var rs=new ReadableStream({cancel:function(){L.push("cancel");return new Promise(function(r){res=r})}});var ws=new WritableStream({start:function(c){wc=c}});await idle();rs.pipeTo(ws).catch(function(){L.push("rej")});wc.error("E");await idle();L.push("|");res();T(L,8);await idle();return L};
+S.errorForwardAsyncAbort=async function(){var L=[],res,c;var rs=new ReadableStream({start:function(x){c=x}});var ws=new WritableStream({abort:function(){L.push("abort");return new Promise(function(r){res=r})}});await idle();rs.pipeTo(ws).catch(function(){L.push("rej")});c.error("E");await idle();L.push("|");res();T(L,8);await idle();return L};
+S.writerCloseAsync=async function(){var L=[],res;var rs=new ReadableStream({start:function(c){c.close()}});var ws=new WritableStream({close:function(){L.push("close");return new Promise(function(r){res=r})}});await idle();var w=ws.getWriter();w.close().then(function(){L.push("closed-p")});await idle();L.push("|");res();T(L,8);await idle();return L};
+(async function(){for(var k in S){try{R[k]=await S[k]()}catch(e){R[k]="threw:"+e}}window.done=true})();
+</script>
+</body></html>

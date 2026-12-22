@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>container-queries</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+div,p,span{box-sizing:content-box}
+#card{container:card / inline-size;width:600px;padding:0 20px;border:2px solid #000}
+#half{container-type:inline-size;width:300px}
+#small{container-type:inline-size;width:120px}
+#box{container-type:size;container-name:box other;width:400px;height:200px}
+#port{container-type:size;width:100px;height:300px}
+.t{height:10px}
+@container card (min-width: 500px){#a{height:30px}}
+@container (max-width: 400px){#b{height:20px}}
+@container card (width > 500px){#c{height:31px}}
+@container (100px < width <= 120px){#d{height:21px}}
+@container box (aspect-ratio > 1.5) and (orientation: landscape){#e{height:22px}}
+@container (orientation: portrait){#f{height:23px}}
+@container (height >= 200px){#g{height:24px}}
+@container not (inline-size < 300px){#h{height:25px}}
+@container (width < 10px) or (block-size > 250px){#i{height:26px}}
+@container other (width > 1000px){#j{height:27px}}
+@container card (width > 500px){@container (width < 200px){#k{height:28px}}}
+@container card (width > 500px){#half2{width:150px}}
+@container (width < 200px){#l{height:29px}}
+#card{--theme:dark}
+@container style(--theme: dark){#m{height:32px}}
+@container card style(--theme: light){#n{height:33px}}
+.u{height:5px}
+#u1{width:50cqw;height:5cqi}
+#u2{width:10cqw;height:10cqh}
+#u3{width:10cqmin;height:10cqmax}
+#u4{width:10cqb;height:2cqw}
+#u5{width:10cqw}
+#hero{font-size:11.8cqi;line-height:1}
+#row{display:flex;width:500px}
+#row > div{padding:0 5px;height:10px}
+#ci{container-type:inline-size}
+</style></head>
+<body>
+<div id=card>
+  <div class=t id=a></div>
+  <div id=half><div class=t id=b></div><div class=t id=h></div><div class=u id=u1></div>
+    <div id=small><div class=t id=d></div><div class=t id=k></div></div>
+  </div>
+  <div id=half2 style="container-type:inline-size"><div class=t id=l></div></div>
+  <div class=t id=c></div><div class=t id=m></div><div class=t id=n></div>
+  <div id=hero>Shop all</div>
+</div>
+<div id=box><div class=t id=e></div><div class=t id=g></div><div class=t id=j></div><div class=u id=u2></div><div class=u id=u3></div></div>
+<div id=port><div class=t id=f></div><div class=t id=i></div><div class=u id=u4></div></div>
+<div class=u id=u5></div>
+<div id=row><div id=ci><div style="width:200px"></div></div><div id=nc><div style="width:200px"></div></div></div>
+</body></html>

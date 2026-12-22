@@ -428,7 +428,7 @@ func (w *Window) installXHR() {
 			if x.timeout > 0 {
 				ctx, cancel = context.WithTimeout(ctx, time.Duration(x.timeout)*time.Millisecond)
 			}
-			resp, err := doFetch(ctx, nr)
+			resp, err := w.timedFetch(ctx, nr, "xmlhttprequest")
 			cancel()
 			if err != nil {
 				w.consoleOut("error", "XMLHttpRequest "+x.urlStr+": "+err.Error())
@@ -463,7 +463,7 @@ func (w *Window) installXHR() {
 			})
 		}
 		go func() {
-			resp, err := doFetch(ctx, nr)
+			resp, err := w.timedFetch(ctx, nr, "xmlhttprequest")
 			w.Post("networking", func() {
 				if x.gen != gen {
 					return
@@ -599,6 +599,9 @@ func (w *Window) installXHR() {
 
 // xhrDocument implements the document response.
 func (w *Window) xhrDocument(x *xhr) js.Value {
+	if x.resp == nil || w.wk != nil { // workers have no Document
+		return js.Null
+	}
 	if x.resp == nil {
 		return js.Null
 	}

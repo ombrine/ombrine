@@ -394,7 +394,7 @@ type Segment struct {
 }
 
 // Segments converts the glyph contours to move/line/quad segments, using
-// the same contour walk as golang.org/x/image/font/sfnt (every contour is
+// the same contour walk as browser/gfx/text/sfnt (every contour is
 // explicitly closed by a final line or quad back to its start point), with
 // the horizontal ShiftX applied.
 func (g *Glyph) Segments() []Segment {

@@ -48,7 +48,7 @@ func (ds *docState) fetchSub(u *url.URL, dest netload.Destination) *future {
 		return f
 	}
 	ds.resCount++
-	return ds.p.fetch.startObserved(ds.ctx, ds.subRequest(u, dest), ds.mixedContentObserver(u, dest))
+	return ds.trackRes(ds.p.fetch.startObserved(ds.ctx, ds.subRequest(u, dest), ds.mixedContentObserver(u, dest)), dest, false)
 }
 
 // subRequest is the netload request of a subresource of the document.
@@ -183,7 +183,7 @@ func (ds *docState) preloadScan(src string) {
 			continue
 		}
 		ds.resCount++
-		ds.preloads[key] = ds.p.fetch.startObserved(ds.ctx, ds.subRequest(u, dest), ds.mixedContentObserver(u, dest))
+		ds.preloads[key] = ds.trackRes(ds.p.fetch.startObserved(ds.ctx, ds.subRequest(u, dest), ds.mixedContentObserver(u, dest)), dest, false)
 		n++
 	}
 }

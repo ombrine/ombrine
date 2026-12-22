@@ -1,0 +1,14 @@
+{
+  "title": "Material-Symbols-style ligature icon font: words become icon glyphs through GSUB liga; a liga 0 descriptor and font-variant-ligatures:none keep the letters",
+  "wait": "(document.body.offsetWidth, document.fonts.status == 'loaded')",
+  "probes": [
+    {"layout": "#h"},
+    {"layout": "#s"},
+    {"layout": "#m"},
+    {"layout": "#pua"},
+    {"layout": "#w"},
+    {"layout": "#n"},
+    {"layout": "#v"},
+    {"pixels": true, "clip": [0, 0, 200, 45]}
+  ]
+}

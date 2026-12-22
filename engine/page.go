@@ -52,7 +52,8 @@ type Config struct {
 	Fonts            *text.FontDB // default text.NewFontDB()
 	ScriptingEnabled bool
 	UserAgent        string
-	// ScriptTimeLimit bounds every task's JS run time (default 5s).
+	// ScriptTimeLimit bounds every task's JS run time (default 30s; see
+	// hang.go for the unresponsive-page API).
 	ScriptTimeLimit time.Duration
 	// Clipboard is used for Ctrl+C/X/V in text fields (optional).
 	Clipboard platform.Clipboard
@@ -126,6 +127,8 @@ type Page struct {
 	fonts  *text.FontDB
 	fetch  *fetcher
 
+	perfNext *navTimingData // navigation timing of the committing document (perftiming.go)
+
 	mu     sync.Mutex
 	queue  []task
 	wake   chan struct{}
@@ -134,6 +137,11 @@ type Page struct {
 	done   chan struct{}
 
 	running atomic.Pointer[docState] // for cross-goroutine Stop/interrupt
+	// busySince is when the loop started its current task (UnixNano, 0
+	// while idle) and taskDoc the document whose task or timers run
+	// (hang.go)
+	busySince atomic.Int64
+	taskDoc   atomic.Pointer[docState]
 
 	// loop-goroutine state
 	cur       *docState
@@ -152,6 +160,7 @@ type Page struct {
 	tiles     tileCache
 	prevFrame *image.RGBA // last presented frame (dirty-rect computation)
 	lastFrame time.Time
+	sched     renderSched // rendering-step scheduling (render.go)
 	loading   bool
 	title     string
 	urlStr    string
@@ -185,7 +194,7 @@ func NewPage(cfg Config) *Page {
 		cfg.Height = 768
 	}
 	if cfg.ScriptTimeLimit <= 0 {
-		cfg.ScriptTimeLimit = 5 * time.Second
+		cfg.ScriptTimeLimit = defaultScriptTimeLimit
 	}
 	switch {
 	case cfg.Loader == nil && cfg.Profile != nil:
@@ -193,7 +202,13 @@ func NewPage(cfg Config) *Page {
 	case cfg.Loader == nil:
 		cfg.Loader = netload.NewLoader()
 	case cfg.Profile != nil:
-		cfg.Profile.ConfigureLoader(cfg.Loader)
+		// a loader shared by several pages (the ui uses one per profile)
+		// is configured once: rewriting its fields races with fetches of
+		// the pages already using it
+		l := cfg.Loader
+		if l.Jar == nil || l.Cache != cfg.Profile.Cache() || l.HSTS != cfg.Profile.HSTS() {
+			cfg.Profile.ConfigureLoader(l)
+		}
 	}
 	if cfg.UserAgent != "" && cfg.Loader.UserAgent == "" {
 		cfg.Loader.UserAgent = cfg.UserAgent
@@ -288,6 +303,7 @@ func (p *Page) queueLen() int {
 // Navigate loads url (absolute URL, local path, or search-free text that
 // the UI already turned into a URL).
 func (p *Page) Navigate(u string) {
+	p.stopHungScript()
 	p.post("navigation", func() { p.navigate(navRequest{url: u, userTyped: true}) })
 }
 
@@ -298,7 +314,7 @@ func (p *Page) Back() { p.post("navigation", func() { p.historyGo(-1) }) }
 func (p *Page) Forward() { p.post("navigation", func() { p.historyGo(1) }) }
 
 // Reload reloads the current entry.
-func (p *Page) Reload() { p.post("navigation", func() { p.reload() }) }
+func (p *Page) Reload() { p.stopHungScript(); p.post("navigation", func() { p.reload() }) }
 
 // Stop aborts loading: pending fetches are cancelled and parser-blocking
 // waits return immediately.
@@ -312,6 +328,7 @@ func (p *Page) Stop() {
 	if ds := p.running.Load(); ds != nil && !ds.loadFiredAtomic.Load() {
 		ds.stopLoading()
 	}
+	p.stopHungScript()
 	p.post("navigation", func() { p.stop() })
 }
 
@@ -443,6 +460,7 @@ func (p *Page) iterate(timer *time.Timer) bool {
 		return true
 	default:
 	}
+	p.markBusy()
 	// Timers (and animated image frames) are task sources like any other:
 	// while the queue never drains (a postMessage/MessageChannel loop,
 	// streams of network tasks) they still get a turn at least every
@@ -469,6 +487,9 @@ func (p *Page) iterate(timer *time.Timer) bool {
 	if p.maybeRender(false) {
 		return false
 	}
+	if p.idlePeriod() {
+		return false
+	}
 	// sleep until the next timer, the next frame or new work
 	wait := time.Hour
 	for _, ds := range p.allDocs() {
@@ -487,13 +508,14 @@ func (p *Page) iterate(timer *time.Timer) bool {
 		}
 	}
 	if p.wantsFrame() {
-		if d := frameInterval - time.Since(p.lastFrame); d < wait {
+		if d := p.frameWait(); d < wait {
 			wait = d
 		}
 	}
 	if wait < time.Millisecond {
 		wait = time.Millisecond
 	}
+	p.markIdle()
 	timer.Reset(wait)
 	select {
 	case <-p.quit:
@@ -526,6 +548,8 @@ func (p *Page) runTask(t task) {
 	if t.source != "probe" {
 		p.busyUntil = time.Now()
 	}
+	p.taskDoc.Store(ds)
+	defer p.taskDoc.Store(nil)
 	p.safely("task "+t.source, func() {
 		t.fn()
 	})
@@ -567,7 +591,9 @@ func (p *Page) runTimers(now time.Time) bool {
 			continue
 		}
 		ran = true
+		p.taskDoc.Store(ds)
 		p.safely("timers", func() { ds.win.RunDueTimers(now) })
+		p.taskDoc.Store(nil)
 		if !ds.unloaded {
 			p.safely("microtasks", ds.checkpoint)
 		}

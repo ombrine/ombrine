@@ -75,6 +75,7 @@ type tab struct {
 	editing   bool
 	loadStart time.Time
 	icon      image.Image // favicon (nil: none)
+	hung      bool        // page unresponsive notice shown (hang.go)
 }
 
 // Browser is the running GUI.
@@ -495,6 +496,7 @@ func (b *Browser) loop() {
 		case fn := <-b.ui:
 			fn()
 		case <-ticker.C:
+			b.checkHung()
 			if t := b.cur(); t != nil && t.loading {
 				b.dirtyCh = true
 			}
@@ -810,6 +812,9 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 		case btn == "forward" && t != nil:
 			t.page.Forward()
 		case btn == "reload" && t != nil:
+			if b.stopHung(t) {
+				break
+			}
 			if t.loading {
 				t.page.Stop()
 			} else {
@@ -938,6 +943,8 @@ func (b *Browser) shortcut(e platform.KeyEvent) bool {
 		if t != nil {
 			t.page.Reload()
 		}
+	case e.Key == "Escape" && t != nil && t.hung && !b.addrFocus:
+		b.stopHung(t)
 	case e.Key == "Escape" && t != nil && t.loading && !b.addrFocus:
 		t.page.Stop()
 	case ctrl && (key == "+" || key == "=" || e.Code == "NumpadAdd"):
@@ -1244,7 +1251,7 @@ func (b *Browser) paintChrome() {
 		case "forward":
 			p.arrow(cx, cy, 1, col)
 		case "reload":
-			if t != nil && t.loading {
+			if t != nil && (t.loading || t.hung) {
 				p.cross(cx, cy, 5, 1.8, col)
 			} else {
 				p.reloadIcon(cx, cy, col)

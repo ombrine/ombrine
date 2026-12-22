@@ -14,6 +14,13 @@ func TestPropertyTable(t *testing.T) {
 			}
 		}
 		for _, kw := range []string{"inherit", "initial", "unset", "revert", "revert-layer"} {
+			if d.unimplemented {
+				// accepted by the parser, reported unsupported
+				if SupportsDeclarationText(d.name, kw) || len(ParseDeclarations(d.name+":"+kw)) != 1 {
+					t.Errorf("%s (unimplemented): %s", d.name, kw)
+				}
+				continue
+			}
 			if !SupportsDeclarationText(d.name, kw) {
 				t.Errorf("%s: %s rejected", d.name, kw)
 			}
@@ -51,5 +58,47 @@ func TestComputedShorthandSerialization(t *testing.T) {
 		if got := gp(t, tt.css, root, "d", tt.prop); got != tt.want {
 			t.Errorf("%s: %s = %q want %q", tt.css, tt.prop, got, tt.want)
 		}
+	}
+}
+
+// Properties that parse but have no effect must not be claimed by
+// @supports / CSS.supports() (ars technica used anchor positioning behind
+// @supports and got neither the anchored nor the fallback layout).
+func TestSupportsUnimplemented(t *testing.T) {
+	no := []string{
+		"(anchor-name: --a)", "(position-anchor: --a)", "(position-area: top)",
+		"(scrollbar-gutter: stable)", "(animation-timeline: scroll())", "(scroll-snap-type: x mandatory)",
+		"(initial-letter: 2)", "(field-sizing: content)", "(view-transition-name: x)",
+		"(scroll-margin: 4px)", "(scroll-timeline: --t)", "(position-try: flip-block)",
+		"(display: flex) and (anchor-name: --a)",
+	}
+	yes := []string{
+		"(display: grid)", "(container-type: inline-size)", "(-webkit-font-smoothing: antialiased)",
+		"(text-size-adjust: 100%)", "not (anchor-name: --a)", "(display: flex) or (anchor-name: --a)",
+		"(--x: 1)",
+	}
+	for _, c := range no {
+		sc, ok := ParseSupportsCondition(c)
+		if ok && sc.Eval() {
+			t.Errorf("@supports %s = true, want false", c)
+		}
+	}
+	for _, c := range yes {
+		sc, ok := ParseSupportsCondition(c)
+		if !ok || !sc.Eval() {
+			t.Errorf("@supports %s = false, want true", c)
+		}
+	}
+	if SupportsDeclarationText("anchor-name", "--a") || SupportsDeclarationText("Scrollbar-Gutter", "stable") {
+		t.Errorf("CSS.supports() claims an unimplemented property")
+	}
+	// still parsed: CSSOM keeps the declaration
+	if d := ParseDeclarations("anchor-name: --a; scrollbar-gutter: stable"); len(d) != 2 {
+		t.Errorf("unimplemented properties must still parse, got %d", len(d))
+	}
+	// and a sheet rule guarded by them is dropped
+	root := E("div", "id=d")
+	if got := gp(t, "@supports (anchor-name: --a) { #d { width: 5px } }", root, "d", "width"); got != "auto" {
+		t.Errorf("@supports rule applied: width %s", got)
 	}
 }

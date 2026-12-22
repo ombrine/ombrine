@@ -1,0 +1,8 @@
+{
+  "title": "getAnimations: CSSAnimation/CSSTransition objects, composite order with script animations, identity, effect timing and keyframes",
+  "probes": [
+    {
+      "js": "window.out"
+    }
+  ]
+}

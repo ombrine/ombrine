@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Worker postMessage: structured clone across realms, transfer of buffers, ports and bitmaps, messageerror-free round trip</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function U(src,type){return URL.createObjectURL(new Blob([src],{type:type||"text/javascript"}))}</script>
+</head>
+</head>
+<body>
+<script>
+window.done=false;R.back=null;R.after=null;R.port=[];R.order=[];R.errs=[];
+var wsrc=function(){
+  onmessage=function(e){
+    var d=e.data;
+    if(d==="order"){for(var i=0;i<5;i++)postMessage("o"+i);return}
+    if(e.ports.length){var p=e.ports[0];p.onmessage=function(ev){p.postMessage("pong:"+ev.data)};p.postMessage("hello-from-worker");return}
+    if(!d||typeof d!=="object")return;
+    var desc=[d.c.self===d.c,d.c.list[0]===d.c,d.m instanceof Map,d.m.get("k").getTime(),d.s.has(2),String(d.r),d.r.lastIndex,d.e instanceof TypeError,d.e.message,d.de instanceof DOMException,d.de.name,
+      d.u8 instanceof Uint8Array,d.u8.length,d.u8[1],d.view.buffer===d.u8.buffer,typeof d.big,String(d.big)===String(2n**70n),Object.is(d.nz,-0),d.blob instanceof Blob,d.blob.size,d.file.name,d.img.width,d.img.data[0],d.bmp instanceof ImageBitmap,d.bmp.width,d.buf.byteLength,d.str instanceof String,Object.keys(d).length];
+    var copy=d.buf;
+    postMessage({desc:desc,echo:d.c,buf:copy},[copy]);
+    postMessage(copy.byteLength);
+  };
+}.toString();
+var w=new Worker(U("("+wsrc+")()"));
+var c={name:"c"};c.self=c;c.list=[c];
+var buf=new ArrayBuffer(16);new Uint8Array(buf)[0]=42;
+var u8=new Uint8Array([1,2,3]);
+var oc=new OffscreenCanvas(5,3);oc.getContext("2d").fillRect(0,0,5,3);
+var bmp=oc.transferToImageBitmap();
+var img=new ImageData(2,2);img.data[0]=200;
+var r=/x/y;r.lastIndex=4;
+var stage=0;
+w.onmessage=function(e){
+  if(stage===0){stage=1;R.back=[e.data.desc,e.data.echo.self===e.data.echo,e.data.echo.list[0]===e.data.echo,e.data.buf.byteLength,new Uint8Array(e.data.buf)[0]];return}
+  if(stage===1){stage=2;R.after=[e.data,buf.byteLength,bmp.width,bmp.height];step2();return}
+  R.order.push(e.data);if(R.order.length===5)setTimeout(function(){window.done=true},30);
+};
+w.postMessage({c:c,m:new Map([["k",new Date(77)]]),s:new Set([1,2]),r:r,e:new TypeError("te"),de:new DOMException("dm","NotFoundError"),u8:u8,view:new DataView(u8.buffer),big:2n**70n,nz:-0,blob:new Blob(["abcd"]),file:new File(["z"],"z.txt"),img:img,bmp:bmp,buf:buf,str:new String("s")},[buf,bmp]);
+function step2(){
+  var mc=new MessageChannel();
+  mc.port1.onmessage=function(e){R.port.push(e.data);if(R.port.length===1)mc.port1.postMessage("ping")};
+  w.postMessage(null,[mc.port2]);
+  w.postMessage("order");
+}
+function E(n,f){try{f();R.errs.push(n+":ok")}catch(e){R.errs.push(n+":"+e.name)}}
+E("fn",function(){w.postMessage(function(){})});
+E("node",function(){w.postMessage(document.body)});
+E("sym",function(){w.postMessage(Symbol())});
+E("win",function(){w.postMessage(window)});
+E("detached",function(){var b=new ArrayBuffer(1);structuredClone(b,{transfer:[b]});w.postMessage(b)});
+E("transferDetached",function(){var b=new ArrayBuffer(1);structuredClone(b,{transfer:[b]});w.postMessage(1,[b])});
+E("closedBitmap",function(){var o=new OffscreenCanvas(1,1);o.getContext("2d");var x=o.transferToImageBitmap();x.close();w.postMessage(x)});
+E("opts",function(){w.postMessage(1,{transfer:[]})});
+E("noArg",function(){w.postMessage()});
+</script>
+</body></html>
