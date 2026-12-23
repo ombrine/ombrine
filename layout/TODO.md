@@ -614,6 +614,12 @@ How a Relayout reuses work (incremental.go has the full invariants):
 - Display list: after a Relayout it is built on first use
   (`Tree.displayList()`); Layout() without a previous tree still builds
   it eagerly because tests read `tr.dl`.
+- Item memo (fcglue.go): a measurement answered from an entry that is
+  not the subtree's current state now marks the box pending, so it is laid
+  out again that way at the end of the enclosing layout unless a later
+  call supersedes it. Before, flex callers that keep an item as measured
+  left it in the state of an older layout (a `height: 100%` child of a
+  stretched flex item kept its unstretched height in fresh layouts too).
 - engine/render.go keeps the previous tree across CSS/Web animation
   frames (`animGen`): only resource arrivals (resGen bumps other than
   animations) and a failed RestylePaint lay out from scratch.
@@ -624,10 +630,13 @@ the same DOM: box geometry, fragments, glyphs, display list and pixels
 (incremental_test.go). Benchmarks: incremental_bench_test.go
 (ForcedLayout, PaintOnlyChange, RestylePaint, ScrollLinked).
 
-Measured (lab, 16-thread Zen3; e69a42f without layout reuse vs now):
-shopping forced-layout-full-restyle 150 → 25 ms per write+read pair;
-scroll-linked-restyle-jank p95 1.7–2.2 s → 50–62 ms (mean 34 ms);
-pkg.go.dev hover 382 → 75 ms per move (104 ms with reuse disabled).
+Measured (lab, 16-thread Zen3, engine TestPerfPage; e69a42f without
+layout reuse vs now, and now with reuse disabled in render.go):
+shopping forced-layout-full-restyle 150–190 → 25–30 ms per write+read
+pair (160–200 ms with reuse disabled); scroll-linked-restyle-jank frame
+p95 1.7–2.9 s → 50–97 ms, mean 32–44 ms (2.2 s / 470–570 ms disabled);
+pkg.go.dev hover 370–382 → 75–78 ms per move (103 ms disabled); amazon.com
+hover 260–360 → 190–300 ms (noisy: tile repaint, JS and style dominate).
 
 Left:
 - The clean walk is O(document) on every Relayout (~10–20% of a forced

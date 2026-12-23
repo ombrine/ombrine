@@ -113,6 +113,13 @@ func TestIncrDbg(t *testing.T) {
 		}
 		return
 	}
+	if pn := os.Getenv("LAYOUT_DBG_PNAME"); pn != "" {
+		for i, n := range names {
+			if n == pn {
+				page = i
+			}
+		}
+	}
 	fmt.Println(incrCase(t, names, pages, seed, uint16(page)))
 }
 
