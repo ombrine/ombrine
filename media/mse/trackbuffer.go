@@ -14,7 +14,9 @@ type codedFrame struct {
 	cfg *media.Track // configuration in effect (changes with init segments)
 }
 
-func (f *codedFrame) end() time.Duration { return f.PTS + f.Duration }
+// end saturates: PTS and Duration come from the byte stream and the
+// timestamp offset, either of which may be near the int64 limit.
+func (f *codedFrame) end() time.Duration { return satAdd(f.PTS, f.Duration) }
 
 // frameOverhead is the memory a stored frame costs besides its payload:
 // its slot in the frames slice (88 bytes, plus append growth slack) and
@@ -115,7 +117,7 @@ func (tb *TrackBuffer) rangesLocked() media.Ranges {
 		f := &tb.frames[i]
 		e := f.end()
 		if f.Duration <= 0 {
-			e = f.PTS + time.Microsecond
+			e = satAdd(f.PTS, time.Microsecond)
 		}
 		ivs[i] = iv{f.PTS, e}
 	}
@@ -124,7 +126,7 @@ func (tb *TrackBuffer) rangesLocked() media.Ranges {
 	var out media.Ranges
 	cur := media.Range{Start: ivs[0].s, End: ivs[0].e}
 	for _, v := range ivs[1:] {
-		if v.s <= cur.End+tol {
+		if v.s <= satAdd(cur.End, tol) {
 			if v.e > cur.End {
 				cur.End = v.e
 			}
@@ -537,12 +539,12 @@ func (r *Reader) Next() (media.Sample, *media.Track, ReadStatus) {
 			f := &fs[i]
 			// (a run starting just after the target, within the gap
 			// tolerance, covers it: Chromium's seek fudge room)
-			if f.PTS <= r.target+tol/2 && f.end()+tol > r.target {
+			if f.PTS <= satAdd(r.target, tol/2) && satAdd(f.end(), tol) > r.target {
 				covered = true
 			}
 			// the last key frame at or before the target, else the
 			// first one just after it (within the fudge room)
-			if f.Key && f.PTS <= r.target+tol/2 {
+			if f.Key && f.PTS <= satAdd(r.target, tol/2) {
 				switch {
 				case idx < 0:
 					idx = i
@@ -611,14 +613,14 @@ func (tb *TrackBuffer) maxEndLocked() time.Duration {
 func (tb *TrackBuffer) contiguousLocked(idx int, t time.Duration) bool {
 	end := tb.frames[idx].end()
 	tol := tb.tolerance()
-	for i := idx + 1; i < len(tb.frames) && end+tol <= t; i++ {
+	for i := idx + 1; i < len(tb.frames) && satAdd(end, tol) <= t; i++ {
 		f := &tb.frames[i]
-		if f.PTS > end+tol {
+		if f.PTS > satAdd(end, tol) {
 			return false
 		}
 		if e := f.end(); e > end {
 			end = e
 		}
 	}
-	return end+tol > t
+	return satAdd(end, tol) > t
 }

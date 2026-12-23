@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>scroll-snap-computed</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#s1{scroll-snap-type:y mandatory;scroll-padding:10px 20px}
+#s2{scroll-snap-type:x proximity}
+#s3{scroll-snap-type:both mandatory}
+#s4{scroll-snap-type:block proximity}
+#i1{scroll-snap-align:start;scroll-snap-stop:always;scroll-margin:5px 15px}
+#i2{scroll-snap-align:center end;scroll-snap-stop:normal}
+</style></head>
+<body>
+<div id=s1><div id=i1></div><div id=i2></div></div>
+<div id=s2></div><div id=s3></div><div id=s4></div>
+</body></html>

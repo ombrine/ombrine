@@ -1,0 +1,32 @@
+{
+  "title": "overflow-clip-margin expands the clip rectangle for overflow:clip in painting and hit testing",
+  "probes": [
+    {
+      "css": "#p1",
+      "prop": "overflow-clip-margin"
+    },
+    {
+      "css": "#p2",
+      "prop": "overflow-clip-margin"
+    },
+    {
+      "hit": [
+        150,
+        70
+      ]
+    },
+    {
+      "hit": [
+        170,
+        70
+      ]
+    },
+    {
+      "paint": "#ff00aa"
+    },
+    {
+      "paint": "#00aaff"
+    }
+  ],
+  "known_failure": "css/layout: overflow-clip-margin is not implemented (computes to 0px; overflow:clip clips at the padding box)"
+}

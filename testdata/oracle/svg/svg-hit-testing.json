@@ -1,0 +1,47 @@
+{
+  "title": "SVG elementFromPoint hit testing with pointer-events, visibility, fill:none, and <use>",
+  "probes": [
+    {
+      "hit": [
+        25,
+        25
+      ]
+    },
+    {
+      "hit": [
+        65,
+        25
+      ]
+    },
+    {
+      "hit": [
+        105,
+        25
+      ]
+    },
+    {
+      "hit": [
+        145,
+        25
+      ]
+    },
+    {
+      "hit": [
+        130,
+        25
+      ]
+    },
+    {
+      "hit": [
+        185,
+        25
+      ]
+    },
+    {
+      "hit": [
+        25,
+        75
+      ]
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "title": "content-visibility:hidden skips painting and hit testing of descendants, collapses auto height, and still resolves descendant computed style",
+  "probes": [
+    {"layout": "#cv"},
+    {"paint": "#ff00aa"},
+    {"paint": "#00ff00"},
+    {"hit": [40, 35]},
+    {"css": "#child", "prop": "color"}
+  ]
+}

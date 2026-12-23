@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>state-save-restore-all</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="100" height="100"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+x.restore(); // no-op on empty stack
+x.save();
+x.fillStyle = "#112233";
+x.strokeStyle = "#445566";
+x.globalAlpha = 0.5;
+x.globalCompositeOperation = "multiply";
+x.lineWidth = 7;
+x.lineCap = "round";
+x.lineJoin = "bevel";
+x.miterLimit = 4;
+x.setLineDash([5, 3]);
+x.lineDashOffset = 2;
+x.shadowOffsetX = 3;
+x.shadowOffsetY = 4;
+x.shadowBlur = 5;
+x.shadowColor = "#778899";
+x.font = "bold 20px sans-serif";
+x.textAlign = "center";
+x.textBaseline = "top";
+x.direction = "rtl";
+x.imageSmoothingEnabled = false;
+x.imageSmoothingQuality = "high";
+x.filter = "blur(2px)";
+x.letterSpacing = "3px";
+x.wordSpacing = "6px";
+x.translate(10, 20);
+x.scale(2, 3);
+function snap(ctx){
+  var m = ctx.getTransform();
+  return [
+    ctx.fillStyle, ctx.strokeStyle, ctx.globalAlpha, ctx.globalCompositeOperation,
+    ctx.lineWidth, ctx.lineCap, ctx.lineJoin, ctx.miterLimit,
+    ctx.getLineDash(), ctx.lineDashOffset,
+    ctx.shadowOffsetX, ctx.shadowOffsetY, ctx.shadowBlur, ctx.shadowColor,
+    ctx.font, ctx.textAlign, ctx.textBaseline, ctx.direction,
+    ctx.imageSmoothingEnabled, ctx.imageSmoothingQuality,
+    ctx.filter, ctx.letterSpacing, ctx.wordSpacing,
+    m.a, m.b, m.c, m.d, m.e, m.f
+  ];
+}
+var modified = snap(x);
+x.restore();
+var restored = snap(x);
+window.res = { modified: modified, restored: restored };
+</script>
+</body></html>

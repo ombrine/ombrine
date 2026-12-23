@@ -1,0 +1,18 @@
+{
+  "title": "new FormData(form, submitter), submitter validation errors, formdata event mutation, and re-entrancy guard",
+  "source": "original",
+  "probes": [
+    {
+      "js": "Array.from(new FormData(f, b1).entries())"
+    },
+    {
+      "js": "Array.from(new FormData(f, img).entries())"
+    },
+    {
+      "js": "(function(){var errs=[];try{new FormData(f,b2)}catch(e){errs.push(e.name)}try{new FormData(f,other)}catch(e){errs.push(e.name)}return errs;})()"
+    },
+    {
+      "js": "(function(){var reerr=null;f.addEventListener('formdata',function(e){e.formData.append('extra','yes');try{new FormData(f)}catch(err){reerr=err.name}},{once:true});return [Array.from(new FormData(f).entries()), reerr];})()"
+    }
+  ]
+}

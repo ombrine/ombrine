@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>sticky-inside-sticky</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#sc{width:200px;height:150px;overflow:auto;background:#eee}
+#sp{height:40px}
+#outer-st{position:sticky;top:10px;height:120px;background:#ccc}
+#in-pad{height:30px}
+#inner-st{position:sticky;top:25px;height:20px;background:#06c}
+#tail{height:300px}
+</style></head>
+<body>
+<div id=sc>
+  <div id=sp></div>
+  <div id=outer-st><div id=in-pad></div><div id=inner-st></div></div>
+  <div id=tail></div>
+</div>
+<script>
+document.getElementById('sc').scrollTop = 80;
+</script>
+</body></html>

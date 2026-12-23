@@ -1,0 +1,9 @@
+{
+  "title": "mask-composite subtract, intersect, exclude, and add combine two mask layers",
+  "probes": [
+    {"paint": "#cc1111"},
+    {"paint": "#11aa11"},
+    {"paint": "#1111cc"},
+    {"paint": "#cc8811"}
+  ]
+}

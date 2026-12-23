@@ -128,6 +128,11 @@ func (s *saver) flush() error {
 	if s == nil {
 		return nil
 	}
+	// saveMu first: a flush waits for a save already running (it may
+	// have taken the pending state), and close cannot slip in between
+	// the check below and the save
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	s.mu.Lock()
 	if s.timer != nil {
 		s.timer.Stop()
@@ -139,9 +144,16 @@ func (s *saver) flush() error {
 	}
 	s.pending = false
 	s.mu.Unlock()
-	s.saveMu.Lock()
-	defer s.saveMu.Unlock()
-	return s.save()
+	err := s.save()
+	if err != nil {
+		// keep the state dirty: a later flush or close retries
+		s.mu.Lock()
+		if !s.closed {
+			s.pending = true
+		}
+		s.mu.Unlock()
+	}
+	return err
 }
 
 // close flushes, stops accepting marks and waits for an in-flight save
@@ -150,6 +162,8 @@ func (s *saver) close() error {
 	if s == nil {
 		return nil
 	}
+	s.saveMu.Lock() // also waits for a save already running
+	defer s.saveMu.Unlock()
 	s.mu.Lock()
 	s.closed = true
 	pending := s.pending
@@ -159,8 +173,6 @@ func (s *saver) close() error {
 		s.timer = nil
 	}
 	s.mu.Unlock()
-	s.saveMu.Lock() // also waits for a save already running
-	defer s.saveMu.Unlock()
 	if pending {
 		return s.save()
 	}

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>DOMParser returns a Document containing a parsererror element in the Mozilla parsererror namespace for malformed XML</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<script>
+var dp = new DOMParser();
+var d = dp.parseFromString("<a><b></a>", "application/xml");
+var pe = d.getElementsByTagName("parsererror")[0];
+R.isDoc = d instanceof Document;
+R.contentType = d.contentType;
+R.hasPE = !!pe;
+R.peNSValid = pe ? (pe.namespaceURI === "http://www.mozilla.org/newlayout/xml/parsererror.xml" || pe.namespaceURI === "http://www.w3.org/1999/xhtml") : false;
+R.peLocal = pe ? pe.localName : null;
+R.peHasText = pe ? pe.textContent.trim().length > 0 : false;
+</script>
+</body></html>

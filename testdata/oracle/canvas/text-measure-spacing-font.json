@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D measureText empty/whitespace, letterSpacing, wordSpacing, and font shorthand serialization",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

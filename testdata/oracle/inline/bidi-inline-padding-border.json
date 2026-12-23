@@ -1,0 +1,26 @@
+{
+  "title": "inline span with asymmetric padding, border and margin in RTL and wrapping across lines",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#w0"
+    },
+    {
+      "layout": "#w2"
+    },
+    {
+      "js": "Array.from(document.querySelector('#w1').getClientRects()).map(r=>[Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)])"
+    }
+  ],
+  "known_failure": "layout: inline padding/border of a box split by bidi reordering go on the visual ends of its fragments (Chromium) instead of the logical ones"
+}

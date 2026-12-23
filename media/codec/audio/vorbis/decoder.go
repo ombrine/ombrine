@@ -169,11 +169,11 @@ func (d *Decoder) Decode(s media.Sample) (b *audio.Buffer, err error) {
 		return nil, err
 	}
 	if s.DiscardPadding > 0 {
-		drop := (int64(s.DiscardPadding)*int64(d.info.SampleRate) + 500000000) / 1000000000
-		if drop >= int64(frames) {
+		drop := audio.DurationFrames(s.DiscardPadding, d.info.SampleRate)
+		if drop >= frames {
 			return nil, nil
 		}
-		frames -= int(drop)
+		frames -= drop
 	}
 	ch := d.info.Channels
 	d.buf = audio.Buffer{

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>overscroll-behavior-computed-and-axis</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#s{width:200px;height:120px;overflow:auto;overscroll-behavior-x:contain;overscroll-behavior-y:auto;background:#eee}
+#child{height:400px}
+#ob1{overscroll-behavior:none contain}
+#ob2{overscroll-behavior-inline:contain;overscroll-behavior-block:none}
+#tall{height:2000px}
+</style></head>
+<body>
+<div id=s><div id=child></div></div>
+<div id=ob1><div id=ob1c></div></div>
+<div id=ob2></div>
+<div id=tall></div>
+<script>
+document.getElementById('s').scrollTop = 1000;
+</script>
+</body></html>

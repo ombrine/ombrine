@@ -1,0 +1,42 @@
+{
+  "title": "text-indent positive and negative in direction:rtl across start, end, left, right and center alignments",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#c2"
+    },
+    {
+      "layout": "#d1"
+    },
+    {
+      "layout": "#d2"
+    },
+    {
+      "layout": "#e1"
+    },
+    {
+      "layout": "#e2"
+    },
+    {
+      "layout": "#f1"
+    },
+    {
+      "layout": "#f2"
+    }
+  ]
+}

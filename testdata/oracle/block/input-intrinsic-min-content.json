@@ -1,0 +1,20 @@
+{
+  "title": "Form controls inside width:min-content containers",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#w1"
+    },
+    {
+      "layout": "#w2"
+    },
+    {
+      "layout": "#w3"
+    },
+    {
+      "layout": "#w4"
+    }
+  ],
+  "known_failure": "layout: text input/textarea intrinsic width formula (Chromium: size x avgCharWidth + (maxCharWidth - avgCharWidth) from the font tables)"
+}

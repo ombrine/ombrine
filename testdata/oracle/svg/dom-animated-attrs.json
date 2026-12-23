@@ -1,0 +1,9 @@
+{
+  "title": "SVG DOM animated properties on rect, circle, ellipse, line, svg, path and className",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ],
+  "known_failure": "webapi: missing SVG DOM reflections (svg.viewBox, svg.preserveAspectRatio, rect.rx/ry, ellipse.cx/cy/rx/ry, path.pathLength)"
+}

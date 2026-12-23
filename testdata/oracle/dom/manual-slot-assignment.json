@@ -1,0 +1,10 @@
+{
+  "title": "Manual slotAssignment uses slot.assign(), moves nodes between slots, ignores non-direct children, and fires slotchange",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "title": "unicode-bidi:isolate-override reverses characters inside while isolating from outer context",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#a0"
+    },
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#a3"
+    },
+    {
+      "layout": "#a4"
+    },
+    {
+      "layout": "#b0"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#b3"
+    },
+    {
+      "layout": "#b4"
+    }
+  ],
+  "known_failure": "layout: unicode-bidi: isolate-override does not reverse the isolated run's characters"
+}

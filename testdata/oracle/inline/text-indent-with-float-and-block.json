@@ -1,0 +1,21 @@
+{
+  "title": "text-indent with a leading left float and across a block-in-inline split",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#bm"
+    },
+    {
+      "layout": "#b2"
+    }
+  ]
+}

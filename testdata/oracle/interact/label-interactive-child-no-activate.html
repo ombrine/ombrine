@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Clicking an anchor or button inside a wrapping label does not activate the label's checkbox</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.L=[];function log(s){L.push(String(s))}</script>
+</head><body>
+<label id=lab style="position:absolute;left:10px;top:10px;width:260px;height:30px"><input id=cb type=checkbox style="width:16px;height:16px"><a id=lnk href="#stay" style="display:inline-block;width:80px;height:24px;background:#def">Link</a><button id=btn type=button style="width:80px;height:24px">Btn</button></label><script>lnk.addEventListener("click",function(e){e.preventDefault();log("lnk")});btn.addEventListener("click",function(){log("btn")});cb.addEventListener("change",function(){log("cb")});</script>
+</body></html>

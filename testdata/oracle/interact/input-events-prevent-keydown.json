@@ -1,0 +1,23 @@
+{
+  "title": "preventDefault() on keydown suppresses keypress, beforeinput, input, and text insertion while still firing keyup",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#t"
+    },
+    {
+      "do": "type",
+      "text": "axb"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "t.value"
+    }
+  ]
+}

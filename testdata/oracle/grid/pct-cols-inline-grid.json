@@ -1,0 +1,24 @@
+{
+  "title": "inline-grid with percentage grid-template-columns and column-gap resolves against intrinsic width",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#g1"
+    },
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#g2"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    }
+  ]
+}

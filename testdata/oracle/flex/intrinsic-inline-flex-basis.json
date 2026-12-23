@@ -1,0 +1,35 @@
+{
+  "title": "inline-flex and max-content/min-content flex containers respect flex-basis (not just width)",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#if1"
+    },
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#if2"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#if3"
+    },
+    {
+      "layout": "#a3"
+    },
+    {
+      "layout": "#c3"
+    }
+  ],
+  "known_failure": "layout/flex: the intrinsic main size of a flex container ignores its items' flex-basis (Chromium sizes it from the flex base sizes)",
+  "second_opinion": "Firefox 153 agrees with us (2026-12-23)."
+}

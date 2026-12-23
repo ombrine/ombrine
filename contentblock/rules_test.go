@@ -249,7 +249,7 @@ func TestHostileListBounds(t *testing.T) {
 		if !e.Check(&Request{URL: u, Type: TypeImage}).Blocked {
 			var c reqCtx
 			c.prepare(&Request{URL: u})
-			t.Errorf("CB-9: padded URL of %d bytes not blocked (%d tokens)", len(u), len(c.tok))
+			t.Errorf("CB-9: padded URL of %d bytes not blocked (%d tokens)", len(u), len(c.tokens()))
 		}
 	}
 }

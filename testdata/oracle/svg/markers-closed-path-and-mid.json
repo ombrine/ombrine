@@ -1,0 +1,17 @@
+{
+  "title": "SVG marker-start, marker-mid, marker-end with numeric refX/refY on polyline and closed path",
+  "probes": [
+    {
+      "paint": "#e11010"
+    },
+    {
+      "paint": "#10e110"
+    },
+    {
+      "paint": "#1010e1"
+    },
+    {
+      "paint": "#e18010"
+    }
+  ]
+}

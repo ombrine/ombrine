@@ -1,0 +1,30 @@
+{
+  "title": "items plus column-gap equal to container width do not wrap; 1px over wraps; gap larger than container wraps each item",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#e1"
+    },
+    {
+      "layout": "#e2"
+    },
+    {
+      "layout": "#e3"
+    },
+    {
+      "layout": "#o1"
+    },
+    {
+      "layout": "#o2"
+    },
+    {
+      "layout": "#o3"
+    },
+    {
+      "layout": "#h1"
+    },
+    {
+      "layout": "#h2"
+    }
+  ]
+}

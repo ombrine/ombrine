@@ -1,0 +1,8 @@
+{
+  "title": "SVGElement ownerSVGElement and viewportElement across root, nested svg, symbol, defs and detached svg",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

@@ -116,6 +116,37 @@ func (t *Tree) PaintViewportLayer(c *gfx.Canvas, dirty geom.Rect) {
 	t.paintLayer(c, dirty, k, len(t.dl.items), t.split.vp, true)
 }
 
+// PaintViewportLayerBar paints the viewport layer without the viewport
+// scrollbars (bar false) or the viewport scrollbars alone (bar true).
+// The scrollbars are the last item of the display list, painted over
+// everything: an embedder that models them (the compositor) composites
+// the rest of the layer, then its own bars. Valid only when
+// ScrollLayerSplit(In) is true.
+func (t *Tree) PaintViewportLayerBar(c *gfx.Canvas, dirty geom.Rect, bar bool) {
+	if t == nil || c == nil || t.displayList() == nil {
+		return
+	}
+	k, ok := t.layerSplit()
+	if !ok {
+		return
+	}
+	if t.split.vp != nil {
+		k = 0
+	}
+	n := len(t.dl.items)
+	if n == 0 || t.dl.items[n-1].kind != dScrollbars || t.dl.items[n-1].box != nil {
+		if !bar {
+			t.paintLayer(c, dirty, k, n, t.split.vp, true)
+		}
+		return
+	}
+	if bar {
+		t.paintLayer(c, dirty, n-1, n, t.split.vp, true)
+		return
+	}
+	t.paintLayer(c, dirty, k, n-1, t.split.vp, true)
+}
+
 type splitInfo struct {
 	gen int
 	k   int
@@ -126,6 +157,12 @@ type splitInfo struct {
 	vp    []bool
 	first int
 	why   string // why the split failed (SplitFailure)
+	// iso memoizes the isolation decisions of filter groups (isolate.go)
+	iso map[int]isoInfo
+	// vpBackdrop: the viewport layer has backdrop-filter groups
+	// (vpbackdrop.go); noBackdrop: paint them without their backdrop
+	// (PaintViewportSegment)
+	vpBackdrop, noBackdrop bool
 }
 
 // layerSplit returns the index of the first viewport-layer item (the
@@ -149,12 +186,45 @@ func viewportItem(it *ditem) bool {
 }
 
 func (t *Tree) computeSplit() (int, bool) {
+	k, ok := t.computeSplit0()
+	if !ok {
+		return k, ok
+	}
+	// a backdrop-filter group reads what is painted below it
+	// (backdrop.go): only top-level groups of the viewport layer, painted
+	// over the scrolling layer (vpbackdrop.go)
 	items := t.dl.items
+	vp := t.split.vp
+	depth := 0
 	for i := range items {
-		if itemBackdrop(&items[i]) {
-			return 0, false // reads what is painted below it (backdrop.go)
+		it := &items[i]
+		inVP := vp != nil && vp[i] || vp == nil && i >= k
+		if it.kind == dPop {
+			if inVP {
+				depth--
+			}
+			continue
+		}
+		if it.kind != dPush {
+			continue
+		}
+		if itemBackdrop(it) {
+			if !inVP || depth != 0 {
+				t.split.why = "backdrop-filter"
+				t.split.vp = nil
+				return 0, false
+			}
+			t.split.vpBackdrop = true
+		}
+		if inVP {
+			depth++
 		}
 	}
+	return k, true
+}
+
+func (t *Tree) computeSplit0() (int, bool) {
+	items := t.dl.items
 	k := len(items)
 	for i := range items {
 		it := &items[i]
@@ -208,14 +278,17 @@ func (t *Tree) scrollLayerWhy(items []ditem, vp []bool) string {
 		switch it.kind {
 		case dPush:
 			for _, f := range it.filters {
-				if f.Kind != css.FilterBlur && f.Kind != css.FilterDropShadow {
-					continue
+				if f.Kind != css.FilterBlur && f.Kind != css.FilterDropShadow || f.Kind == css.FilterBlur && !(f.Amount > 0) {
+					continue // (blur(0): mastodon's revealed media)
 				}
 				if gen == 0 {
 					gen = t.nextGen()
 				}
 				if inertFilterGroup(items, i, gen) {
 					break
+				}
+				if t.isolated(i, gen).iso { // (items is a prefix of the display list)
+					break // painted over its whole extent (isolate.go)
 				}
 				if f.Kind == css.FilterBlur {
 					return "blur filter"
@@ -350,8 +423,12 @@ func (t *Tree) hoistSplit(first int) (int, bool) {
 		}
 		vp[i] = v
 		if it.kind == dPush {
-			if v && (len(it.filters) > 0 || it.mask || gfx.CompositeOp(it.blend) != gfx.SourceOver) {
-				t.split.why = "fixed content with a filter, mask or blend mode below scrolling content"
+			// (filters and masks act on the group alone: painted later,
+			// over content it does not overlap (hoistable, which grows
+			// it by the filters' reach), it gives the same pixels; a
+			// blend mode mixes it with what lies below)
+			if v && gfx.CompositeOp(it.blend) != gfx.SourceOver {
+				t.split.why = "fixed content with a blend mode below scrolling content"
 				return 0, false
 			}
 			stack = append(stack, i)
@@ -373,26 +450,48 @@ func (t *Tree) hoistSplit(first int) (int, bool) {
 // scrolling layer gives the pixels of painting the display list in order
 // for the viewport showing document rectangle view: no viewport item is
 // overlapped there by a scrolling-layer item painted after it.
+// hoistRow is the height of the rows of the view hoistable sorts
+// scrolling items into (CSS px).
+const hoistRow = 32
+
 func (t *Tree) hoistable(view geom.Rect) bool {
 	items, vp := t.dl.items, t.split.vp
 	if len(vp) != len(items) || !finiteRect(view) {
 		return false
 	}
 	gen := t.nextGen()
-	const pad = 2 // CSS px: pixels both items touch
-	grow := func(it *ditem, r geom.Rect, m float64) (geom.Rect, bool) {
-		r = geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)}
+	reach := filterReach(items, gen) // (blurred and shadowed groups)
+	memo := t.clipMemoMap()
+	grow := func(it *ditem, r geom.Rect, mx, my float64) (geom.Rect, bool) {
+		r = geom.Rect{Min: geom.Pt(r.Min.X-mx, r.Min.Y-my), Max: geom.Pt(r.Max.X+mx, r.Max.Y+my)}
 		r = xformRect(it.sp.worldMatrix(gen), r)
+		if cb, ok := clipDocBounds(it.clip, gen, memo); ok && finiteRect(r) {
+			// (clipped out: an empty rectangle, which overlaps nothing)
+			if r = r.Intersect(cb); r.Empty() {
+				r = geom.Rect{Min: r.Min, Max: r.Min}
+			}
+		}
 		return r, finiteRect(r)
 	}
-	// backwards: rs holds the scrolling items after position i
-	var rs []geom.Rect
+	// backwards: rows holds the scrolling items after position i, by
+	// the rows of hoistRow CSS px of the view they touch
+	nrow := int(math.Ceil(view.H()/hoistRow)) + 1
+	if nrow > 4096 {
+		return false
+	}
+	rows := make([][]geom.Rect, nrow)
+	rowRange := func(r geom.Rect) (int, int) {
+		a := int((r.Min.Y - view.Min.Y) / hoistRow)
+		b := int((r.Max.Y - view.Min.Y) / hoistRow)
+		return max(min(a, nrow-1), 0), max(min(b, nrow-1), 0)
+	}
+	nrs := 0
 	var bbox geom.Rect
 	checks := 0
 	var parts [4]geom.Rect
 	for i := len(items) - 1; i >= t.split.first; i-- {
 		it := &items[i]
-		if it.kind == dPop || it.kind == dPush || it.kind == dHit {
+		if it.kind == dPop || it.kind == dHit || it.kind == dPush && !(vp[i] && itemBackdrop(it)) {
 			continue
 		}
 		// a box that paints only its border (or nothing: transparent
@@ -402,12 +501,18 @@ func (t *Tree) hoistable(view geom.Rect) bool {
 			for j := 0; j < n; j++ {
 				parts[j] = parts[j].Intersect(it.rect) // (edges of a degenerate box)
 			}
+		} else if it.kind == dScrollbars && it.box != nil {
+			n = scrollbarParts(it, &parts)
 		} else {
 			parts[0], n = it.rect, 1
 		}
-		m := inkMargin(it) + pad
+		mx, my := hoistMargins(it)
+		if reach != nil {
+			mx += reach[i]
+			my += reach[i]
+		}
 		for j := 0; j < n; j++ {
-			r, ok := grow(it, parts[j], m)
+			r, ok := grow(it, parts[j], mx, my)
 			if !ok {
 				return false
 			}
@@ -415,32 +520,133 @@ func (t *Tree) hoistable(view geom.Rect) bool {
 				continue
 			}
 			r = r.Intersect(view)
+			a, b := rowRange(r)
 			if !vp[i] {
-				if len(rs) >= 4096 {
+				if nrs += b - a + 1; nrs > 1<<16 {
 					return false
 				}
-				if len(rs) == 0 {
+				if nrs == b-a+1 {
 					bbox = r
 				} else {
 					bbox = bbox.Union(r)
 				}
-				rs = append(rs, r)
-				continue
-			}
-			if len(rs) == 0 || !rectsIntersect(r, bbox) {
-				continue
-			}
-			for _, s := range rs {
-				if checks++; checks > 1<<20 {
-					return false
+				for k := a; k <= b; k++ {
+					rows[k] = append(rows[k], r)
 				}
-				if rectsIntersect(r, s) {
-					return false
+				continue
+			}
+			if nrs == 0 || !rectsIntersect(r, bbox) {
+				continue
+			}
+			for k := a; k <= b; k++ {
+				for _, s := range rows[k] {
+					if checks++; checks > 1<<21 {
+						return false
+					}
+					if rectsIntersect(r, s) {
+						return false
+					}
 				}
 			}
 		}
 	}
 	return true
+}
+
+// hoistMargins returns how far (CSS px, horizontally and vertically)
+// item it may paint outside its rectangle, plus a pixel for antialiased
+// edges, for the overlap test of hoistable. It is tighter than
+// inkMargin (which bounds painting for culling and band assignment):
+// boxes without shadows and replaced content paint inside their
+// rectangle; glyphs stay inside the content area vertically (ascent
+// plus descent) except for decorations and marks, and overhang it
+// horizontally by a fraction of the font size (italics, side
+// bearings). A mistake here only changes which of two items touching
+// within a pixel or two is painted on top.
+func hoistMargins(it *ditem) (mx, my float64) {
+	const aa = 1
+	b := it.box
+	switch it.kind {
+	case dBox:
+		if b != nil && b.Style != nil && len(b.Style.BoxShadow) == 0 {
+			return aa, aa
+		}
+	case dReplaced:
+		if b != nil && (b.repl == nil || b.repl.kind != replRange) {
+			return aa, aa
+		}
+	case dScrollbars:
+		if b != nil { // (strips: scrollbarParts)
+			return aa, aa
+		}
+	case dInlineBox:
+		// (background and border of the fragment; its text is dText)
+		if b != nil && b.Style != nil && len(b.Style.BoxShadow) == 0 {
+			return aa, aa
+		}
+	case dText:
+		cs := it.fr.style
+		if cs == nil && b != nil {
+			cs = b.Style
+		}
+		f := it.fr.font
+		if cs == nil || f == nil || !(f.size >= 0) {
+			break
+		}
+		m := inkMargin(it) - f.size // shadows, stroke (computeInkMargin)
+		mx = m + 0.25*f.size + aa
+		my = m + aa
+		for _, d := range it.fr.decos {
+			// an underline may reach below the descent
+			if d.font != nil {
+				my = math.Max(my, m+math.Abs(d.offset)+2*d.thickness+aa)
+			}
+		}
+		if mx < 1e6 && my < 1e6 {
+			return mx, my
+		}
+	}
+	m := inkMargin(it) + 2
+	return m, m
+}
+
+// scrollbarParts returns the parts of a box's scrollbar item that can
+// paint (local CSS px): strips along the right and bottom edges of its
+// border box, as wide as the widest scrollbar plus the border.
+func scrollbarParts(it *ditem, parts *[4]geom.Rect) int {
+	r := it.rect
+	w := scrollbarW + 2.0
+	showX, showY := true, true
+	if b := it.box; b != nil {
+		w = math.Max(w, math.Max(b.sbW, b.sbH)+2) + math.Max(b.border.Right, b.border.Bottom)
+		if cs := b.Style; cs != nil && b.sbW == 0 && b.sbH == 0 {
+			// overlay bars: shown as paintScrollbars shows them
+			if cs.ScrollbarWidth == css.ScrollbarWidthNone {
+				return 0
+			}
+			cw, ch := b.clientSize()
+			sw, sh := math.Max(b.scrollW, cw), math.Max(b.scrollH, ch)
+			showY = cs.OverflowY == css.OverflowScroll || cs.OverflowY == css.OverflowAuto && sh > ch+0.5
+			showX = cs.OverflowX == css.OverflowScroll || cs.OverflowX == css.OverflowAuto && sw > cw+0.5
+		}
+	}
+	if !(w < r.W()/2) || !(w < r.H()/2) {
+		if !showX && !showY {
+			return 0
+		}
+		parts[0] = r
+		return 1
+	}
+	n := 0
+	if showY {
+		parts[n] = geom.Rect{Min: geom.Pt(r.Max.X-w, r.Min.Y), Max: r.Max}
+		n++
+	}
+	if showX {
+		parts[n] = geom.Rect{Min: geom.Pt(r.Min.X, r.Max.Y-w), Max: r.Max}
+		n++
+	}
+	return n
 }
 
 // boxInkParts reports the parts of box item it that can paint (local
@@ -650,7 +856,7 @@ func (t *Tree) bandScan(bandHeight float64, bands []int, bandItems [][]BandItem)
 	stack := []uint64{0}
 	items := t.dl.items[:k]
 	vp := t.split.vp
-	for i := range items {
+	for i := 0; i < len(items); i++ {
 		it := &items[i]
 		if vp != nil && vp[i] {
 			continue
@@ -664,6 +870,12 @@ func (t *Tree) bandScan(bandHeight float64, bands []int, bandItems [][]BandItem)
 			}
 			continue
 		case dPush:
+			if spreads(it) {
+				if end, ok := t.bandScanIsolated(items, i, gen, stack[len(stack)-1], bandHeight, minB, maxB, slot, hs, bandItems, clipMemo); ok {
+					i = end
+					continue
+				}
+			}
 			ih.reset()
 			ih.wu(stack[len(stack)-1])
 			t.hashItem(&ih, it, gen)
@@ -741,6 +953,68 @@ func (t *Tree) bandScan(bandHeight float64, bands []int, bandItems [][]BandItem)
 		out[i] = hs[i].Sum64()
 	}
 	return out
+}
+
+// bandScanIsolated hashes isolated filter group items[i] (isolate.go)
+// as one item covering its whole extent: a change anywhere in it
+// changes the filtered pixels of all of it. It returns the index of the
+// group's dPop; ok false: the group is not isolated (scan its items).
+func (t *Tree) bandScanIsolated(items []ditem, i, gen int, parent uint64, bandHeight float64, minB, maxB int,
+	slot map[int][]int, hs []hasher, bandItems [][]BandItem, clipMemo map[*clipNode]clipBound) (int, bool) {
+	info := t.isolated(i, gen)
+	if !info.iso || info.end <= i || info.end >= len(items) {
+		return 0, false
+	}
+	ext, end, ok := isoExtent(items, i, gen, clipMemo)
+	if !ok || end != info.end {
+		return 0, false
+	}
+	if ext.Empty() {
+		return end, true // paints nothing
+	}
+	m := float64(BandMargin)
+	d := geom.Rect{Min: geom.Pt(ext.Min.X-m, ext.Min.Y-m), Max: geom.Pt(ext.Max.X+m, ext.Max.Y+m)}
+	lo := max(minB, int(math.Max(math.Floor(d.Min.Y/bandHeight), -1<<40)))
+	hi := min(maxB, int(math.Min(math.Floor(d.Max.Y/bandHeight), 1<<40)))
+	if lo > hi {
+		return end, true
+	}
+	var v uint64
+	hashed := false
+	visit := func(b int) {
+		for _, si := range slot[b] {
+			if !hashed {
+				var h, ih hasher
+				h.reset()
+				h.wu(parent)
+				for j := i; j <= end; j++ {
+					if items[j].kind == dHit {
+						continue
+					}
+					ih.reset()
+					t.hashItem(&ih, &items[j], gen)
+					h.wu(ih.Sum64())
+				}
+				v, hashed = h.Sum64(), true
+			}
+			hs[si].wu(v)
+			if bandItems != nil {
+				bandItems[si] = append(bandItems[si], BandItem{Hash: v, Rect: ext})
+			}
+		}
+	}
+	if hi-lo < 2*len(slot) {
+		for b := lo; b <= hi; b++ {
+			visit(b)
+		}
+	} else {
+		for b := range slot {
+			if b >= lo && b <= hi {
+				visit(b)
+			}
+		}
+	}
+	return end, true
 }
 
 // docInk returns a conservative document bounding box of what item it

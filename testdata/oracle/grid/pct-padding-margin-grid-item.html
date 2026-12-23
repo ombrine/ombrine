@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>percentage padding-top and margin-top on grid items resolve against grid area inline size, not container width</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g{display:grid;grid-template-columns:100px 200px;width:300px;align-items:start}
+.i{padding-top:10%;margin-top:10%;height:20px}
+</style></head>
+<body>
+<div id=g><div id=a class=i></div><div id=b class=i></div></div>
+</body></html>

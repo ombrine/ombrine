@@ -1,0 +1,24 @@
+{
+  "title": "definite-height grid with 1fr rows: overflow: hidden item shrinks below content height, visible does not",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#c2"
+    }
+  ]
+}

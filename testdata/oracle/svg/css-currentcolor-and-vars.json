@@ -1,0 +1,23 @@
+{
+  "title": "CSS currentColor and custom properties inherited from HTML into SVG",
+  "probes": [
+    {
+      "css": "#r1",
+      "prop": "fill"
+    },
+    {
+      "css": "#r2",
+      "prop": "stroke"
+    },
+    {
+      "css": "#r2",
+      "prop": "stroke-width"
+    },
+    {
+      "paint": "#e11010"
+    },
+    {
+      "paint": "#1010e1"
+    }
+  ]
+}

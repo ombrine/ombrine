@@ -1,0 +1,14 @@
+{
+  "title": "will-change creates a stacking context for stacking-context-inducing properties but not color",
+  "probes": [
+    {"hit": [30, 30]},
+    {"hit": [30, 95]},
+    {"hit": [30, 160]},
+    {"hit": [30, 225]},
+    {"hit": [30, 290]},
+    {"hit": [30, 355]},
+    {"hit": [30, 420]},
+    {"hit": [30, 485]},
+    {"hit": [30, 550]}
+  ]
+}

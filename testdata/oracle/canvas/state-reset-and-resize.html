@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>state-reset-and-resize</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="40" height="40"></canvas>
+<script>
+function px(x,a,b){return Array.from(x.getImageData(a,b,1,1).data);}
+var c = document.getElementById("c"), x = c.getContext("2d");
+x.fillStyle = "#ff0000";
+x.save();
+x.translate(10, 10);
+x.beginPath(); x.rect(0, 0, 10, 10); x.clip();
+x.fillRect(0, 0, 40, 40);
+var before = px(x, 15, 15);
+x.reset();
+x.restore(); // stack must be empty after reset
+var afterReset = {
+  px: px(x, 15, 15),
+  fill: x.fillStyle,
+  tx: x.getTransform().e,
+  inPath: x.isPointInPath(15, 15)
+};
+x.fillStyle = "#00ff00";
+x.fillRect(0, 0, 40, 40); // would be clipped if clip survived
+var afterDraw = px(x, 35, 35);
+c.width = c.width;
+var afterResize = {
+  px: px(x, 35, 35),
+  fill: x.fillStyle
+};
+window.res = { before: before, afterReset: afterReset, afterDraw: afterDraw, afterResize: afterResize };
+</script>
+</body></html>

@@ -1,0 +1,9 @@
+{
+  "title": "Custom elements inside template do not upgrade until cloned into active document",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

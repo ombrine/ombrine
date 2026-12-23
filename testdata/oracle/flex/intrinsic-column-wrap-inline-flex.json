@@ -1,0 +1,23 @@
+{
+  "title": "inline-flex with flex-direction: column and flex-wrap: wrap widens to fit wrapped columns",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#f"
+    },
+    {
+      "layout": "#i1"
+    },
+    {
+      "layout": "#i3"
+    },
+    {
+      "layout": "#i5"
+    },
+    {
+      "layout": "#after"
+    }
+  ],
+  "known_failure": "layout/flex: the intrinsic width of a column-wrap flex container counts a single column",
+  "second_opinion": "Firefox 153 agrees with us (2026-12-23)."
+}

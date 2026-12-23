@@ -391,8 +391,7 @@ func (b *Browser) initTheme() {
 	ts := &b.theme
 	ts.private = b.cfg.Private
 	ts.pref = profile.ThemeSystem
-	if b.prof != nil {
-		ps := b.prof.Prefs()
+	if ps := b.themePrefs(); ps != nil { // themebutton.go: the regular profile's, private windows too
 		ts.pref = ps.Get().Theme
 		ts.cancel = ps.Subscribe(func(c profile.PrefsChange) {
 			if c.Old.Theme != c.New.Theme {

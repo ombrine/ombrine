@@ -62,9 +62,30 @@ Registry package: `browser/media/codec/video/hw` (doc.go has the contract). For 
   `hw/all/all_linux.go` (yours to create/edit). Install registers only codecs with a validator (H.264,
   HEVC) as decoders and never displaces the Go VP8/VP9/AV1 decoders; VP9/AV1 hardware decode waits for
   pre-parsers (Go fallback via `hw.SetFallback`).
-- H.264 pre-parser: `browser/media/codec/video/h264` (Validator, SPS/PPS/slice header, avcC, POC, reorder
-  depth; fuzzed). It overlaps `h264syntax`: both landed the same afternoon. Proposal: keep `h264` as the
-  validator used in front of every backend; once `h264syntax` (Session/DPB/writer) is stable, either the
-  Validator delegates its SPS/PPS/slice parsing to it or `h264syntax` takes `h264.AccessUnit` as input.
-  Coordinator to decide; no change needed for your backend now (AccessUnit.H264 carries parsed headers,
-  AccessUnit.Data carries the Annex B bytes, so a Session can also re-parse them).
+- H.264 parsing (decision 2026-12-23, coordinator: keep one parser): `h264syntax` is the only H.264
+  syntax parser. `media/codec/video/h264` no longer parses: it is the access-unit gate in front of OS/hardware
+  decoders, built on h264syntax (NextAnnexB, ParseNALHeader, ParseSPS/ParsePPS/PPSRefSPSID,
+  SliceHeaderPPSID/ParseSliceHeader, ParseAVCConfig, BitWriter/BitReader). What stays there is policy h264syntax
+  does not do: capability limits (size, level MaxFS, known profile, ref frames, bit depth, chroma, interlace,
+  FMO), one picture (or one field pair) per access unit, non-key starts and SPS changes without IDR, dropping
+  SEI/SVC/reserved NALs, re-framing (Annex B with params inserted before IDRs, AVCC), access-unit splitting of
+  raw streams, the I_PCM test writer. Its own bit reader, SPS/PPS/slice parser, POC and tables are emptied to
+  stubs (bits.go, pps.go, slice.go, poc.go, tables_gen.go: coordinator please delete). `h264.SPS`/`h264.PPS`
+  embed `*h264syntax.SPS`/`*h264syntax.PPS` and add `Raw` = the escaped NAL (h264syntax's Raw is the RBSP).
+  The VT adapter now uses h264syntax directly for NAL splitting and PPS ids. Check on the JVT suites: the gate's
+  verdicts, re-emitted bytes and reorder depths are identical before and after the switch (128 AVCv1 + 62
+  FRExt bitstreams).
+  Requests to seat 9 (h264syntax), none blocking: (1) an exported level table (MaxFS, MaxDpbMbs per level,
+  with level 1b) so the gate's copy of Table A-1 can go; (2) optionally keep the escaped NAL in SPS/PPS
+  (`NAL []byte`) so callers need not wrap the structs.
+
+## VP8-ENC seat (software VP8 encoder, `media/codec/video/vp8enc`)
+
+Landed: `vp8enc` (see its doc.go and TODO.md). It registers with `hw.Register` as backend "go-vp8"
+(`AccelGo`, VP8 encode, any size, 3 temporal layers) and sets `video.RegisterEncoder(media.CodecVP8, hw.NewEncoder)`,
+so a hardware VP8 encoder reported by a probe is preferred and the wrapper falls back to the Go encoder.
+
+Follow-ups done 2026-12-23 (coordinator's authorisation): media/all blank-imports vp8enc, so
+`video.EncoderCodecs()` lists VP8; hw gained `AccelGo` (never filtered by the policy), per-backend encoder size
+limits and the forwarded `RecoveryRequester`/`SpeedSetter` interfaces (see hw/TODO.md). rtc/pc can use
+`enc.(interface{ RequestRecovery() })` on PLI when it knows the receiver holds the golden frame.

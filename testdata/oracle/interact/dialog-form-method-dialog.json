@@ -1,0 +1,16 @@
+{
+  "title": "Clicking submit button inside form method=dialog closes ancestor dialog and sets returnValue to button value",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#ok"
+    }
+  ],
+  "probes": [
+    {
+      "js": "[L, document.getElementById('d').open, document.getElementById('d').returnValue]"
+    }
+  ]
+}

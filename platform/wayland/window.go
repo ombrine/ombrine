@@ -131,7 +131,7 @@ func OpenDisplay(display, title string, w, h int) (*Window, error) {
 	return win, nil
 }
 
-func newWindow(c *conn, title string, w, h int) (*Window, error) {
+func newWindow(c *conn, title string, w, h int) (_ *Window, err error) {
 	win := &Window{c: c, globals: map[uint32]global{}, lw: w, lh: h, title: title,
 		outputs: map[uint32]*output{}, entered: map[uint32]bool{}, scale: 1, intScale: 1, sentScale: 1,
 		configCh: make(chan struct{}), events: make(chan ptypes.Event, 256),
@@ -144,8 +144,15 @@ func newWindow(c *conn, title string, w, h int) (*Window, error) {
 		win.evq.close()
 	}()
 	go win.pump()
+	defer func() {
+		if err != nil {
+			// The caller closes the connection; release the buffers
+			// and the key-repeat timer this attempt created.
+			c.close()
+			win.freeBuffers()
+		}
+	}()
 
-	var err error
 	win.registry, err = c.newObject(ifRegistry, 1, win.handleRegistry)
 	if err != nil {
 		return nil, err
@@ -897,10 +904,10 @@ func (w *Window) Close() error {
 	w.mu.Unlock()
 	close(w.closing)
 	c := w.c
+	if in := w.inp.Load(); in != nil {
+		in.stopRepeat() // (a key held when the compositor went away)
+	}
 	if !c.isClosed() {
-		if in := w.inp.Load(); in != nil {
-			in.stopRepeat()
-		}
 		w.clip.destroy()
 		if w.deco != nil {
 			c.request(w.deco, opDecoDestroy, nil)
@@ -920,15 +927,7 @@ func (w *Window) Close() error {
 		if w.surface != nil {
 			c.request(w.surface, opSurfaceDestroy, nil)
 		}
-		w.mu.Lock()
-		for _, b := range w.bufs {
-			b.destroy(c)
-		}
-		w.bufs = nil
-		w.mu.Unlock()
-		if in := w.inp.Load(); in != nil {
-			in.destroy()
-		}
+		w.freeBuffers()
 		done := make(chan struct{})
 		go func() {
 			c.roundtrip()
@@ -938,10 +937,29 @@ func (w *Window) Close() error {
 		case <-done:
 		case <-time.After(2 * time.Second):
 		}
+	} else {
+		w.freeBuffers() // unmap even after a disconnect or protocol error
 	}
 	c.close()
 	<-w.done
 	return nil
+}
+
+// freeBuffers destroys the window's and the cursor's shm buffers
+// (requests fail fast on a closed connection; the memory is unmapped in
+// any case).
+func (w *Window) freeBuffers() {
+	c := w.c
+	w.mu.Lock()
+	for _, b := range w.bufs {
+		b.destroy(c)
+	}
+	w.bufs = nil
+	w.mu.Unlock()
+	if in := w.inp.Load(); in != nil {
+		in.stopRepeat()
+		in.destroy()
+	}
 }
 
 // --- event queue ---
@@ -1011,8 +1029,11 @@ func (w *Window) pump() {
 	defer close(w.done)
 	defer close(w.events)
 	go func() {
-		<-w.closing
-		w.evq.close()
+		select {
+		case <-w.closing:
+			w.evq.close()
+		case <-w.done: // (a window that failed to open is never Closed)
+		}
 	}()
 	for {
 		e, ok := w.evq.pop()

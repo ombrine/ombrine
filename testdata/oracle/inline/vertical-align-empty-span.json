@@ -1,0 +1,16 @@
+{
+  "title": "empty inline span with large font-size/vertical-align vs span with padding/border vs span with &nbsp;",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#d1"
+    },
+    {
+      "layout": "#d2"
+    },
+    {
+      "layout": "#d3"
+    }
+  ]
+}

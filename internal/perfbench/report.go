@@ -314,6 +314,7 @@ func WriteScoreboard(c *Config, res *Results) error {
 			w("\n")
 		}
 		w("\n(each cell: ours / Chromium)\n\n")
+		writePageRuntime(&b, pages)
 	}
 	if len(res.Bench) > 0 {
 		writeBench(&b, res.Bench)
@@ -800,5 +801,70 @@ func writeRuntimeTable(b *strings.Builder, runs []RunResult) {
 	}
 	if len(notes) > 0 {
 		fmt.Fprintf(b, "%s.\n\n", strings.Join(notes, "; "))
+	}
+}
+
+// writePageRuntime writes ours' Go runtime activity per recorded page:
+// the median over the timing runs of each run's totals (allocation, GC
+// CPU and its split, cycles), the largest live heap, the longest
+// stop-the-world pause, peak and settled resident size, and the
+// instrumented run's event-loop CPU in the allocator.
+func writePageRuntime(b *strings.Builder, pages []ScenarioResult) {
+	head := false
+	for _, sr := range pages {
+		var alloc, objs, gc, assist, ded, idle, pause, cyc, live, stw, peak, settled []float64
+		var mainAlloc, mainCPU float64
+		for _, r := range sr.Runs {
+			if r.Browser != "ours" {
+				continue
+			}
+			if r.Instrumented {
+				for _, st := range r.Steps {
+					mainAlloc += st.MainAlloc
+					mainCPU += st.MainCPU
+				}
+				continue
+			}
+			var t StepRuntime
+			n := 0
+			for _, st := range r.Steps {
+				if rt := st.Runtime; rt != nil {
+					n++
+					t.AllocMB += rt.AllocMB
+					t.AllocObjs += rt.AllocObjs
+					t.GCCPU += rt.GCCPU
+					t.Assist += rt.Assist
+					t.Dedicated += rt.Dedicated
+					t.Idle += rt.Idle
+					t.Pause += rt.Pause
+					t.GCCycles += rt.GCCycles
+					t.LiveMB = max(t.LiveMB, rt.LiveMB)
+				}
+			}
+			if n == 0 {
+				continue
+			}
+			alloc, objs, gc = append(alloc, t.AllocMB), append(objs, t.AllocObjs), append(gc, t.GCCPU)
+			assist, ded, idle, pause = append(assist, t.Assist), append(ded, t.Dedicated), append(idle, t.Idle), append(pause, t.Pause)
+			cyc, live, stw = append(cyc, float64(t.GCCycles)), append(live, t.LiveMB), append(stw, r.MaxSTWms)
+			peak, settled = append(peak, float64(r.PeakRSSKB)/1024), append(settled, float64(r.SettledRSSKB)/1024)
+		}
+		if len(alloc) == 0 {
+			continue
+		}
+		if !head {
+			head = true
+			fmt.Fprintf(b, "## Recorded pages: ours' Go runtime per run (median of the timing runs' totals; GC CPU on all threads: assist, dedicated and idle-priority mark workers, pauses; settled: resident size %v after the last step; alloc share: event-loop CPU in mallocgc, instrumented run)\n\n", settleWait)
+			fmt.Fprintf(b, "| page | allocated MB | objects M | GC CPU ms | assist | dedicated | idle | pause | GC cycles | max live MB | longest STW ms | peak RSS MB | settled RSS MB | alloc share |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+		}
+		share := "–"
+		if mainAlloc > 0 && mainCPU > 0 {
+			share = fmt.Sprintf("%.1f%%", 100*mainAlloc/mainCPU)
+		}
+		fmt.Fprintf(b, "| %s | %.0f | %.2f | %s | %s | %s | %s | %s | %.0f | %.0f | %.2f | %.0f | %.0f | %s |\n", sr.Scenario, median(alloc), median(objs), fmtMS(median(gc)),
+			fmtMS(median(assist)), fmtMS(median(ded)), fmtMS(median(idle)), fmtMS(median(pause)), median(cyc), median(live), median(stw), median(peak), median(settled), share)
+	}
+	if head {
+		fmt.Fprintf(b, "\n")
 	}
 }

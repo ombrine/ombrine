@@ -1,0 +1,34 @@
+{
+  "title": "vertical-align uses the inline-block margin box (positive and negative vertical margins)",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#d1"
+    },
+    {
+      "layout": "#r1"
+    },
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#a3"
+    },
+    {
+      "layout": "#d2"
+    },
+    {
+      "layout": "#r2"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    }
+  ]
+}

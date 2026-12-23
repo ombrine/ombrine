@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Custom element :defined pseudo-class, duplicate define errors, invalid name SyntaxError, and constructor throw failure state</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<style>
+x-ok:not(:defined) { color: rgb(1, 1, 1); }
+x-ok:defined { color: rgb(2, 200, 2); }
+x-fail:defined { color: rgb(200, 2, 2); }
+</style>
+<x-ok id=ok></x-ok>
+<x-fail id=fl></x-fail>
+<script>
+var ok = document.getElementById("ok"), fl = document.getElementById("fl");
+R.beforeDef = [ok.matches(":defined"), getComputedStyle(ok).color];
+class XOk extends HTMLElement {}
+customElements.define("x-ok", XOk);
+R.afterDef = [ok.matches(":defined"), getComputedStyle(ok).color];
+
+T("badName", function(){ customElements.define("nohyphen", class extends HTMLElement {}); });
+T("dupName", function(){ customElements.define("x-ok", class extends HTMLElement {}); });
+T("dupCtor", function(){ customElements.define("x-ok2", XOk); });
+
+var ctorCalls = 0;
+class XFail extends HTMLElement {
+  constructor(){ super(); ctorCalls++; throw new Error("boom"); }
+}
+customElements.define("x-fail", XFail);
+customElements.upgrade(fl); // failed element must not retry upgrade
+R.failState = [ctorCalls, fl.matches(":defined"), fl instanceof XFail];
+</script>
+</body></html>

@@ -1,0 +1,20 @@
+{
+  "title": "tab-size tab stops in direction:rtl and in an LTR line containing Hebrew (bidi active)",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#d1"
+    }
+  ],
+  "known_failure": "layout: tab stops in RTL lines are measured from the wrong edge"
+}

@@ -178,10 +178,12 @@ func (d *decoder) negotiateOutput() error {
 		cx := int(int32(uint32(b[8]) | uint32(b[9])<<8 | uint32(b[10])<<16 | uint32(b[11])<<24))
 		cy := int(int32(uint32(b[12]) | uint32(b[13])<<8 | uint32(b[14])<<16 | uint32(b[15])<<24))
 		switch {
-		case cx == d.cfgCrop[2] && cy == d.cfgCrop[3]:
-			// Same size as the validated SPS cropping: keep its offsets
-			// (the Microsoft decoder reports a zero offset for
-			// left/top cropping).
+		case cx == d.cfgCrop[2] && cy == d.cfgCrop[3] && d.visX+d.visW <= d.frameW && d.visY+d.visH <= d.frameH:
+			// Same size as the validated SPS cropping, inside the full
+			// coded frame: keep its offsets (the Microsoft decoder
+			// reports a zero offset for left/top cropping). Decoders
+			// that already removed the left/top part (Wine) return a
+			// smaller frame and fall through to the aperture.
 		case x >= 0 && y >= 0 && cx > 0 && cy > 0:
 			d.visX, d.visY, d.visW, d.visH = x, y, cx, cy
 		}

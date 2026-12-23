@@ -1,0 +1,8 @@
+{
+  "title": "contain: layout paint size does not apply to non-atomic inline boxes (no fixed CB, no stacking context, no size collapse)",
+  "probes": [
+    {"layout": "#fx"},
+    {"hit": [75, 65]},
+    {"js": "document.getElementById('inl').getBoundingClientRect().width > 10"}
+  ]
+}

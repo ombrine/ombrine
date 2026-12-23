@@ -1,5 +1,7 @@
 package h264
 
+import sx "browser/media/codec/video/h264syntax"
+
 // SplitAccessUnits splits an Annex B elementary stream (a .264 file, an
 // MPEG-TS PES payload sequence) into access units, using the first-VCL
 // detection rules of 7.4.1.2.4: a new picture starts at an access unit
@@ -18,7 +20,6 @@ func SplitAccessUnits(data []byte, maxAUs int) [][]byte {
 	var sps [32]*SPS
 	var pps [256]*PPS
 	spsOf := func(id int) *SPS { return sps[id] }
-	ppsOf := func(id int) *PPS { return pps[id] }
 	var out [][]byte
 	start := -1    // byte offset of the current AU in data
 	inPic := false // the current AU has slices
@@ -63,7 +64,18 @@ func SplitAccessUnits(data []byte, maxAUs int) [][]byte {
 			}
 		case NALSlice, NALSliceIDR:
 			var h SliceHeader
-			if _, _, err := h.parse(n.Data, ppsOf, spsOf); err != nil {
+			id, err := sx.SliceHeaderPPSID(n.Data)
+			if err != nil || pps[id] == nil || sps[pps[id].SPSID] == nil {
+				continue
+			}
+			p, s := pps[id], sps[pps[id].SPSID]
+			if p.PPS.SPS != s.SPS {
+				if p, err = ParsePPS(p.Raw, spsOf); err != nil {
+					continue
+				}
+				pps[id] = p
+			}
+			if sx.ParseSliceHeader(&h, n.Data, p.PPS, s.SPS) != nil {
 				continue
 			}
 			if inPic && newPicture(&last, &h) {
@@ -81,7 +93,7 @@ func SplitAccessUnits(data []byte, maxAUs int) [][]byte {
 
 func newPicture(a, b *SliceHeader) bool {
 	return a.FrameNum != b.FrameNum || a.PPSID != b.PPSID || a.FieldPic != b.FieldPic ||
-		a.BottomField != b.BottomField || (a.NALRefIDC == 0) != (b.NALRefIDC == 0) ||
+		a.BottomField != b.BottomField || (a.NALRefIdc == 0) != (b.NALRefIdc == 0) ||
 		a.PicOrderCntLsb != b.PicOrderCntLsb || a.DeltaPicOrderCntBottom != b.DeltaPicOrderCntBottom ||
 		a.DeltaPicOrderCnt != b.DeltaPicOrderCnt || a.IDR != b.IDR ||
 		(a.IDR && b.IDR && a.IDRPicID != b.IDRPicID)

@@ -29,10 +29,11 @@ func (backend) Probe() ([]hw.Capability, error) {
 	return []hw.Capability{{
 		Codec:             media.CodecVP8,
 		Encode:            true,
-		Accel:             hw.AccelSoftware,
+		Accel:             hw.AccelGo,
+		AnySize:           true,
 		Profiles:          []int{0},
-		MaxWidth:          min(MaxDimension, media.MaxVideoWidth),
-		MaxHeight:         min(MaxDimension, media.MaxVideoHeight),
+		MaxWidth:          min(MaxDimension, media.MaxVideoWidth, MaxPixels/16),
+		MaxHeight:         min(MaxDimension, media.MaxVideoHeight, MaxPixels/16),
 		MaxTemporalLayers: 3,
 		LowLatency:        true,
 	}}, nil

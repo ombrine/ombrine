@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>percentage vertical padding and margin on flex items resolve against container inline size</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#row{display:flex;width:200px;height:100px;align-items:flex-start}
+#col{display:flex;flex-direction:column;width:200px;height:100px;align-items:flex-start;margin-top:20px}
+.i{padding-top:10%;margin-top:5%;width:50px;height:20px;box-sizing:content-box}
+</style></head>
+<body>
+<div id=row><div id=r1 class=i></div></div>
+<div id=col><div id=c1 class=i></div></div>
+</body></html>

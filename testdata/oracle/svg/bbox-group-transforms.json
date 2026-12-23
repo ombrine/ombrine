@@ -1,0 +1,8 @@
+{
+  "title": "SVG getBBox excludes own transform but includes children transforms",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

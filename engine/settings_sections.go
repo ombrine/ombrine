@@ -170,11 +170,14 @@ var settingsTemplates = htmltemplate.Must(htmltemplate.Must(internalTemplates.Cl
 </form>{{end}}
 
 {{define "s-privacy"}}<form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}
-<div class="opt"><span class="lab">JavaScript<div class="desc">Sites can run scripts. Per-site exceptions: site information (lock icon) or Site settings below.</div></span><span class="radio"><label><input type="radio" name="js" value="allow"{{if .P.JavaScript}} checked{{end}}> Allowed</label><label><input type="radio" name="js" value="block"{{if not .P.JavaScript}} checked{{end}}> Blocked</label></span></div>
+<div class="opt"><span class="lab">JavaScript<div class="desc">Allow a site with the JS button right of the address bar; pin it to remember. Covers the page's frames too.</div></span><select name="js"><option value="block"{{if not .P.JavaScript}} selected{{end}}>Blocked by default (allow per site)</option><option value="allow"{{if .P.JavaScript}} selected{{end}}>Allowed by default</option></select></div>
 <div class="opt"><span class="lab">Images</span><span class="radio"><label><input type="radio" name="images" value="allow"{{if .P.Images}} checked{{end}}> Show all</label><label><input type="radio" name="images" value="block"{{if not .P.Images}} checked{{end}}> Don't show</label></span></div>
 <div class="opt"><span class="lab">Third-party cookies<div class="desc">Cookies of other sites embedded in the page you visit.</div></span><span class="radio"><label><input type="radio" name="cookies3p" value="allow"{{if eq .P.ThirdPartyCookies "allow"}} checked{{end}}> Allow</label><label><input type="radio" name="cookies3p" value="block"{{if eq .P.ThirdPartyCookies "block"}} checked{{end}}> Block</label></span></div>
 <div class="opt"><span class="lab">Send a Global Privacy Control signal<div class="desc">Tells sites not to sell or share your data (Sec-GPC header, navigator.globalPrivacyControl).</div></span><input type="checkbox" name="gpc"{{if .P.GPC}} checked{{end}}></div>
-</form>{{end}}
+</form>
+<div class="opt" id="js-sites"><span class="lab">Remembered JavaScript choices<div class="desc">{{if .JSSites}}Sites pinned with the JavaScript button (or set in Site settings below).{{else}}None yet: allow a site with the JavaScript button, then pin it.{{end}}</div></span></div>
+{{range .JSSites}}<form action="about:settings" method="get" class="opt" id="js-site-{{.Site}}">{{$.C.Hidden}}<input type="hidden" name="site" value="{{.Site}}"><span class="lab">{{.Site}}<div class="desc">{{if .Allow}}Allowed{{else}}Blocked{{end}}</div></span><button type="submit" class="link danger" name="op" value="jsforget">Forget</button></form>
+{{end}}{{end}}
 
 {{define "s-clear"}}<form action="about:settings" method="get">{{.C.Hidden}}<div class="opt"><span class="lab">Clear history, cookies, cache and more<div class="desc">{{.Visits}} history entries, {{.Bookmarks}} bookmarks (bookmarks are never cleared).</div></span><button type="submit" name="step" value="dialog">Clear browsing data…</button></div></form>
 {{with .Dialog}}<div class="modal"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="cbd-title"><h2 id="cbd-title">Clear browsing data</h2>
@@ -309,9 +312,31 @@ func init() {
 		}})
 	RegisterSettingsSection(SettingsSection{ID: "privacy", Title: "JavaScript, images and cookies", Group: "Privacy and security", Order: 200,
 		Render: func(c *SettingsContext) htmltemplate.HTML {
-			return execSettings("s-privacy", map[string]any{"C": c, "P": c.Prefs.Get()})
+			type jsSite struct {
+				Site  string
+				Allow bool
+			}
+			var js []jsSite
+			for _, e := range c.Prefs.Sites() {
+				if e.JavaScript != profile.ToggleDefault && len(js) < maxSiteRows {
+					js = append(js, jsSite{e.Site, e.JavaScript == profile.ToggleAllow})
+				}
+			}
+			return execSettings("s-privacy", map[string]any{"C": c, "P": c.Prefs.Get(), "JSSites": js})
 		},
 		Action: func(c *SettingsContext, f url.Values) string {
+			if f.Get("op") == "jsforget" {
+				// a remembered JavaScript choice (the toolbar's pin)
+				site := profile.NormalizeSite(f.Get("site"))
+				if site == "" {
+					return "Enter a valid http(s) site, e.g. example.com."
+				}
+				err := c.Prefs.UpdateSite(site, func(s *profile.SiteSettings) { s.JavaScript = profile.ToggleDefault })
+				if err != nil {
+					return "Settings could not be saved: " + err.Error()
+				}
+				return "Forgot the JavaScript choice for " + site + "."
+			}
 			err := c.Prefs.Update(func(p *profile.Prefs) {
 				if v := f.Get("js"); v != "" {
 					p.JavaScript = v == "allow"

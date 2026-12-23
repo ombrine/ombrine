@@ -1,0 +1,7 @@
+{
+  "title": "content-visibility:auto creates a stacking context trapping high z-index children, while visible does not",
+  "probes": [
+    {"hit": [35, 35]},
+    {"hit": [35, 125]}
+  ]
+}

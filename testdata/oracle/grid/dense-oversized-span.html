@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>item with span larger than explicit grid widens implicit grid; dense and order interact with placement</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g{display:grid;grid-template-columns:50px 50px;grid-auto-columns:40px;grid-auto-rows:30px;grid-auto-flow:row dense;width:200px}
+#a{grid-column:span 3;order:2}
+#b{order:1}
+#c{order:3}
+#d{order:4}
+</style></head>
+<body>
+<div id=g><div id=a></div><div id=b></div><div id=c></div><div id=d></div></div>
+</body></html>

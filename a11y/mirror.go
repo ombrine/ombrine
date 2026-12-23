@@ -3,6 +3,7 @@ package a11y
 import (
 	"sync"
 	"sync/atomic"
+	"unicode/utf8"
 
 	"browser/internal/geom"
 )
@@ -130,10 +131,10 @@ func (m *Mirror) Apply(u *Update) {
 			n.Children = n.Children[:MaxChildren]
 		}
 		if len(n.Name) > MaxTextBytes {
-			n.Name = n.Name[:MaxTextBytes]
+			n.Name = clipUTF8(n.Name, MaxTextBytes)
 		}
 		if len(n.Value) > MaxTextBytes {
-			n.Value = n.Value[:MaxTextBytes]
+			n.Value = clipUTF8(n.Value, MaxTextBytes)
 		}
 		if old != nil && old.ChildTree != 0 && old.ChildTree != n.ChildTree {
 			grafts = append(grafts, graft{child: old.ChildTree})
@@ -143,8 +144,8 @@ func (m *Mirror) Apply(u *Update) {
 		}
 		m.nodes[n.ID] = n
 	}
-	if u.Root != 0 {
-		m.doc.Root = u.Root
+	if u.Root != 0 || u.Reset {
+		m.doc.Root = u.Root // (a reset without a root has none)
 	}
 	m.doc.Focus = u.Focus
 	m.doc.Caret = u.Caret
@@ -158,13 +159,33 @@ func (m *Mirror) Apply(u *Update) {
 	m.gen++
 	m.mu.Unlock()
 	if h := m.hub; h != nil {
+		// ungrafts first: a child tree moved to another node of this
+		// update keeps its new host whatever the order of the nodes
 		for _, g := range grafts {
-			h.setHost(g.child, g.host)
+			if g.host.Tree == 0 {
+				h.setHost(g.child, g.host, m.id)
+			}
+		}
+		for _, g := range grafts {
+			if g.host.Tree != 0 {
+				h.setHost(g.child, g.host, m.id)
+			}
 		}
 		if len(u.Events) > 0 {
 			h.deliver(m.id, u.Events)
 		}
 	}
+}
+
+// clipUTF8 cuts s to at most n bytes at a rune boundary.
+func clipUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 type graft struct {
@@ -392,11 +413,14 @@ func (h *Hub) Host(id TreeID) NodeRef {
 	return h.hosts[id]
 }
 
-func (h *Hub) setHost(child TreeID, host NodeRef) {
+func (h *Hub) setHost(child TreeID, host NodeRef, from TreeID) {
 	h.mu.Lock()
 	if host.Tree == 0 {
-		// ungraft only if nothing re-grafted it in the meantime
-		delete(h.hosts, child)
+		// ungraft only if nothing re-grafted it in the meantime (another
+		// tree, or another node of this one)
+		if cur, ok := h.hosts[child]; ok && cur.Tree == from {
+			delete(h.hosts, child)
+		}
 	} else {
 		h.hosts[child] = host
 	}

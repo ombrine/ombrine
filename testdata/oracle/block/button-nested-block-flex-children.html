@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Button containing block children, inline-block children, and display:flex / display:grid</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}.r{height:40px}button{font:16px/20px "DejaVu Sans",sans-serif;border:1px solid #000;padding:4px;margin:0}</style>
+</head><body>
+<div style="height:70px"><button id=b1><div style="width:80px;height:20px">Top</div><div style="width:120px;height:20px">Bottom</div></button></div><div style="height:60px"><button id=b2 style="display:flex;gap:10px;align-items:center"><span style="width:30px;height:10px;display:block"></span><span style="width:40px;height:30px;display:block"></span></button></div><div style="height:50px"><button id=b3 style="display:grid;grid-template-columns:40px 50px"><span>A</span><span>B</span></button></div>
+</body></html>

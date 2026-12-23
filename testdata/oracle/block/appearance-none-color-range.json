@@ -1,0 +1,27 @@
+{
+  "title": "Color and range inputs with appearance:none sizing and computed appearance",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#c2"
+    },
+    {
+      "layout": "#r1"
+    },
+    {
+      "layout": "#r2"
+    },
+    {
+      "css": "#c1",
+      "prop": "appearance"
+    },
+    {
+      "css": "#r1",
+      "prop": "appearance"
+    }
+  ]
+}

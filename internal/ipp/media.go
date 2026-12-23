@@ -34,7 +34,8 @@ var knownMedia = []struct {
 // millimeters: a standard name when it matches one within 1 mm, else a
 // custom self-describing name ("custom_200x300mm_200x300mm").
 func MediaName(wmm, hmm float64) string {
-	if !(wmm > 0) || !(hmm > 0) || wmm > 10000 || hmm > 10000 {
+	// below 0.01 mm the name would read "0" and not parse back
+	if !(wmm >= 0.01) || !(hmm >= 0.01) || wmm > 10000 || hmm > 10000 {
 		return ""
 	}
 	if wmm > hmm {

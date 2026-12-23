@@ -167,6 +167,9 @@ func (p *painter) paintCanvasBackground(it *ditem) {
 // (background-origin).
 func (p *painter) paintBackground(b *Box, cs *css.ComputedStyle, paintG, posG boxGeom, canvas *geom.Rect) {
 	if p.t.print != nil && p.t.skipBackground(cs) { // printing without backgrounds (paged.go)
+		if canvas == nil {
+			p.paintPrintWhiteBackground(cs, paintG)
+		}
 		return
 	}
 	layers := cs.BackgroundLayers()
@@ -224,6 +227,36 @@ func (p *painter) paintBackground(b *Box, cs *css.ComputedStyle, paintG, posG bo
 		}
 		p.paintBgLayer(b, l, clipR, clipRadii, posR)
 	}
+}
+
+// paintPrintWhiteBackground paints the background of a box printed
+// without backgrounds: a box with a background color (any alpha) or a
+// background image gets a plain opaque white one instead, so what it
+// covers stays covered (a fixed cookie banner over the text of every
+// page). Chromium: BoxPainterBase::ShouldForceWhiteBackgroundForPrintEconomy.
+func (p *painter) paintPrintWhiteBackground(cs *css.ComputedStyle, paintG boxGeom) {
+	layers := cs.BackgroundLayers()
+	has := !cs.BackgroundColor.IsTransparent()
+	for _, l := range layers {
+		if l.Image != nil {
+			has = true
+			break
+		}
+	}
+	if !has {
+		return
+	}
+	clip := css.BoxAreaBorderBox
+	if n := len(layers); n > 0 {
+		clip = layers[n-1].Clip
+	} else if len(cs.BackgroundClip) > 0 {
+		clip = cs.BackgroundClip[0]
+	}
+	if clip == css.BoxAreaText {
+		return
+	}
+	r, radii := paintG.area(clip)
+	p.fillRound(r, radii, solid(css.Color{R: 255, G: 255, B: 255, A: 255}))
 }
 
 func (p *painter) fillRound(r geom.Rect, radii gfx.CornerRadii, paint gfx.Paint) {

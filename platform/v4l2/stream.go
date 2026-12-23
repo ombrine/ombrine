@@ -57,14 +57,18 @@ func (e *env) openCapture(id string, want ptypes.VideoFormat) (vc ptypes.VideoCa
 	if err != nil {
 		return nil, err
 	}
+	e.waitReleased(n.path)
 	d, err := e.open(n.path)
 	if err != nil {
 		return nil, mapOpenErr(err)
 	}
 	s := &stream{e: e, d: d, l: e.l, done: make(chan struct{})}
+	e.setLive(n.path, s)
 	defer func() {
 		if err != nil {
 			s.release()
+			s.end(err)
+			close(s.done)
 		}
 	}()
 	c, err := queryCap(d, e.l)
@@ -100,6 +104,34 @@ func (e *env) openCapture(id string, want ptypes.VideoFormat) (vc ptypes.VideoCa
 		return nil, err
 	}
 	return s, nil
+}
+
+// waitReleased waits (bounded) until a stream on path that was closed
+// but whose goroutine has not yet unmapped its buffers is gone, so that
+// a quick close-and-reopen at another format does not fail with EBUSY.
+// A stream still in use is not waited for (the driver says busy).
+func (e *env) waitReleased(path string) {
+	e.liveMu.Lock()
+	prev := e.live[path]
+	e.liveMu.Unlock()
+	if prev == nil || !prev.isClosed() {
+		return
+	}
+	t := time.NewTimer(releaseWait)
+	defer t.Stop()
+	select {
+	case <-prev.done:
+	case <-t.C:
+	}
+}
+
+func (e *env) setLive(path string, s *stream) {
+	e.liveMu.Lock()
+	defer e.liveMu.Unlock()
+	if e.live == nil {
+		e.live = map[string]*stream{}
+	}
+	e.live[path] = s
 }
 
 func (s *stream) setFormat(f ptypes.VideoFormat, fcc uint32) (frameFormat, error) {

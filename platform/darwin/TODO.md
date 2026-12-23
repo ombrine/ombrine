@@ -105,6 +105,10 @@ them to the README table when the README is next edited):
 | `capture_sck_darwin.go` | darwin | ScreenCaptureKit sources, thumbnails, streams |
 | `tcc_darwin.go` | darwin | `RequestOSCapturePermission`, TCC preflight, screen-recording permission |
 | `capture_darwin_test.go` | darwin | `TestHeadlessCapture*` (see env switches in the file) |
+| `capture_vpio_portable.go` | none | VoiceProcessingIO constants and layouts, lock-free SPSC rings (capture and voice output), lock-free callback registry, callback bodies, the voice output stream (`voiceOut`) and its downmix/resampler |
+| `capture_vpio_darwin.go` | darwin | the VoiceProcessingIO AudioUnit (`openVPIO`, callbacks, watchdog, `OpenVoiceOutput`) |
+| `capture_vpio_test.go` | none | ring/registry concurrency (-race), zero allocations in the real-time paths, AudioStream contract, layouts, constants, `FuzzVPIOConvert`, `FuzzVPIORenderList` |
+| `capture_vpio_darwin_test.go` | darwin | `TestHeadlessCaptureVPIO*` (unit, flags, voice output, allocation window, fallback) |
 
 Verified on macOS 26.7 x86_64 (the GUI VM), 2026-12-23:
 - framework loading, blocks (copy/dispose helpers, registry cleanup),
@@ -160,14 +164,81 @@ Known gaps:
 - A microphone opened as the default ("") stays on the device that was
   default at open time (it ends with ErrDeviceLost if that device goes);
   it does not follow later default changes.
-- No loopback capture (ErrNoCapture; SCStream audio capture is the way),
-  no VoiceProcessingIO (Processing() is all false).
+- No loopback capture (ErrNoCapture; SCStream audio capture is the way).
 - Camera hot-plug notifications need the main run loop (`RunMain`);
   CoreAudio's arrive on its own thread.
 - SystemPicker is false: SCContentSharingPicker (macOS 14+) is not used.
 - Thumbnail and Open fetch SCShareableContent each time (about 0.1 s).
 - Camera frame rates listed are each range's maximum only (the backend
   sets the range's exact minFrameDuration so the setter cannot throw).
+
+### VoiceProcessingIO (AudioCaptureConfig.Voice)
+
+`OpenAudioInput` with `Voice` opens the microphone through the
+`kAudioUnitSubType_VoiceProcessingIO` unit (Apple's AEC, noise suppressor
+and AGC): EnableIO on input element 1 and output element 0,
+`kAudioOutputUnitProperty_CurrentDevice` for a named device (element 1;
+element 0 gets the default output, as Chromium does), mono float32 at the
+requested rate on both buses, MaximumFramesPerSlice 4096, an input
+callback that calls AudioUnitRender into a preallocated AudioBufferList in
+C memory, a render callback on element 0, least "other audio" ducking
+(macOS 14+, best effort). `Processing()` comes from reading back
+`kAUVoiceIOProperty_BypassVoiceProcessing` (0 -> EchoCancelled and
+NoiseSuppressed) and `kAUVoiceIOProperty_VoiceProcessingEnableAGC`
+(GainControlled); rtc/audioproc then skips those stages. Any setup failure
+(or a 5 s setup timeout) falls back to the AudioQueue path, logged once per
+process (`vpioLastErr` keeps the last reason); the fallback reports no
+processing and offers no voice output.
+
+- Echo reference: VPIO cancels only what it renders on element 0. The
+  stream implements `ptypes.VoiceOutputter`: `OpenVoiceOutput` returns a
+  full `AudioStream` (blocking Write with backpressure, Writable,
+  Position, Latency, Pause/Resume/Flush/Drain, Close, Done/Err, Config)
+  that queues into the render callback's ring; silence on underrun or
+  without a voice output. Any rate/channel count is accepted: channels are
+  averaged to mono (LFE left out), the rate converted linearly to the
+  capture rate. One voice output per capture (a second gets ErrNoAudio);
+  it ends with ErrAudioLost when the capture closes or is lost. The queue
+  grows to two of the unit's slices when those exceed TargetLatency.
+  Playback through the normal AudioQueue output (`audio_darwin.go`) is not
+  part of the reference.
+- Real time: the callbacks only copy into/out of preallocated SPSC rings
+  with atomic indices and update atomics; the stream is found through a
+  lock-free registry (generation-tagged keys, teardown waits for callbacks
+  to leave before freeing the C buffers). No lock, channel, allocation or
+  blocking in our callback code (AllocsPerRun = 0, also on the VM).
+- Device loss: a watchdog goroutine (250 ms, plus DeviceIsAlive and
+  IsRunning listeners and device-list changes) ends the stream with
+  ErrDeviceLost on 50 consecutive render errors, a dead or vanished input
+  device, or a unit the system stopped. An interruption or route change
+  the unit survives keeps the stream running. A slow reader loses the
+  oldest audio (the buffer is drained to half on overflow).
+
+Verified on the VM (macOS 26.7.3 x86_64, Apple Virtual Sound Device; run
+over SSH with the TCC bypass, so the input is silence), 2026-12-23: the
+unit opens on the default input at 48 kHz mono and 16 kHz stereo and on a
+named "coreaudio:<UID>" at 44.1 kHz; Processing() all true (bypass 0, AGC
+1); 0.5 s read in ~0.51 s; a voice output (48 kHz stereo, 20 ms) plays
+0.5 s in ~0.51 s and Drain returns; a second voice output is refused;
+Close ends the voice output with ErrAudioLost, Read with ErrCaptureClosed,
+Done closes; the forced fallback gives an AudioQueue stream with no flags.
+The VM's device runs 4096-frame slices (85 ms: 117 input + 117 render
+callbacks in 10 s).
+
+Allocations: our callback bodies allocate nothing, but purego's callback
+dispatch (`callbackWrap`: the `[]reflect.Value` argument slice and
+`reflect.Value.Call`) costs about 3 allocations (~180 bytes) per callback
+(measured with runtime.MemStats over 10 s: ~700 mallocs for 234 callbacks).
+That is small garbage, but an allocation on CoreAudio's I/O thread can be
+asked for GC assist work while a collection runs. A fix needs an
+allocation-free purego callback path (upstream) or our own trampoline.
+
+Not verified: real echo-cancellation quality (needs real speakers and a
+mic in a room: the VM's input is silent), device removal while running
+(the watchdog and listeners: no device can be unplugged in the VM),
+Bluetooth route changes and interruptions, Apple Silicon at runtime, the
+TCC-granted path through VPIO (same code as the AudioQueue: TCC is checked
+before either).
 
 ## VideoToolbox (platform/darwin/vt, HWCODEC seat 10)
 - New sub-package `platform/darwin/vt` (purego bindings for VideoToolbox/CoreMedia/CoreVideo, own

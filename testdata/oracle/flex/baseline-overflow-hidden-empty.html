@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>align-items: baseline with overflow: hidden text item vs normal text item vs empty sized item</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#f{display:flex;width:400px;align-items:baseline}
+#norm{font-size:20px;line-height:24px;padding-top:10px}
+#hid{font-size:20px;line-height:24px;height:60px;overflow:hidden;padding-bottom:8px;margin-bottom:10px}
+#emp{width:40px;height:50px}
+</style></head>
+<body>
+<div id=f><div id=norm>Ag</div><div id=hid>Bg</div><div id=emp></div></div>
+</body></html>

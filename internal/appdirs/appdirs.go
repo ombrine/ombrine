@@ -50,7 +50,7 @@ func (e env) absEnv(k string) string {
 }
 
 func (e env) homeJoin(elem ...string) (string, error) {
-	if e.home == "" {
+	if e.home == "" || !filepath.IsAbs(e.home) { // (a relative $HOME: unknown, like a relative XDG_*)
 		return "", errNoHome
 	}
 	return filepath.Join(append([]string{e.home}, elem...)...), nil

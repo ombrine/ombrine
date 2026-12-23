@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>path-roundrect-negative-dims</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="120" height="120"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+// Negative width: [10..110, 10..70], TL radius=30 should end up on top-RIGHT corner (110,10)!
+x.beginPath();
+x.roundRect(110, 10, -100, 60, [30, 0, 0, 0]);
+var negW = {
+  tlSharp: x.isPointInPath(12, 12),
+  trCut: x.isPointInPath(108, 12),
+  blSharp: x.isPointInPath(12, 68),
+  brSharp: x.isPointInPath(108, 68)
+};
+// Winding: positive outer rect + negative-width inner roundRect -> opposite winding -> nonzero hole!
+x.beginPath();
+x.rect(0, 0, 100, 100);
+x.roundRect(80, 20, -60, 60, 5);
+var winding = {
+  outerRing: x.isPointInPath(10, 10, "nonzero"),
+  innerHoleNZ: x.isPointInPath(50, 50, "nonzero"),
+  innerHoleEO: x.isPointInPath(50, 50, "evenodd")
+};
+// Both negative: double flip -> same winding as positive, TL radius goes to BR corner!
+x.beginPath();
+x.roundRect(110, 70, -100, -60, [30, 0, 0, 0]);
+var negBoth = {
+  tlSharp: x.isPointInPath(12, 12),
+  brCut: x.isPointInPath(108, 68)
+};
+window.res = { negW: negW, winding: winding, negBoth: negBoth };
+</script>
+</body></html>

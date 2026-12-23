@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>ResizeObserver re-observing with a different box option triggers notification, unobserve cancels initial, and display:none reports 0x0</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=a style="width:100px;height:50px;padding:10px"></div>
+<div id=b style="width:100px;height:50px"></div>
+<div id=c style="display:none;width:100px;height:50px"></div>
+<script>
+window.done = false;
+var a=document.getElementById("a"), b=document.getElementById("b"), c=document.getElementById("c");
+var stage = 0;
+var ro = new ResizeObserver(function(entries){
+  log("s"+stage+":"+entries.map(function(e){return e.target.id+":"+Math.round(e.contentRect.width)+"x"+Math.round(e.contentRect.height)}).join(","));
+  if(stage===0){
+    stage=1;
+    // Schedule re-observe in next frame so it is a fresh observation without loop error
+    requestAnimationFrame(function(){
+      ro.observe(a, {box:"border-box"});
+    });
+  } else if(stage===1){
+    stage=2;
+    ro.disconnect();
+    window.done = true;
+  }
+});
+ro.observe(a, {box:"content-box"});
+ro.observe(b);
+ro.unobserve(b);
+ro.observe(c);
+setTimeout(function(){ window.done = true; }, 500);
+</script>
+</body></html>

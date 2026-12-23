@@ -1,0 +1,23 @@
+{
+  "title": "SVG preserveAspectRatio none, xMinYMin/xMaxYMax meet, xMidYMid/xMaxYMin slice and non-zero viewBox origin",
+  "probes": [
+    {
+      "paint": "#e11010"
+    },
+    {
+      "paint": "#10e110"
+    },
+    {
+      "paint": "#1010e1"
+    },
+    {
+      "paint": "#e18010"
+    },
+    {
+      "paint": "#8010e1"
+    },
+    {
+      "paint": "#10b0b0"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>flex-basis: fit-content, min-content, and max-content in narrow and wide flex containers</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.f{display:flex;align-items:flex-start;margin-bottom:10px}
+#narrow{width:150px}
+#wide{width:400px}
+.s{display:inline-block;width:60px;height:10px}
+.fit{flex:0 0 fit-content}
+.min{flex:0 0 min-content}
+.max{flex:0 0 max-content}
+</style></head>
+<body>
+<div id=narrow class=f>
+  <div id=n-fit class=fit><span class=s></span> <span class=s></span> <span class=s></span></div>
+</div>
+<div id=wide class=f>
+  <div id=w-fit class=fit><span class=s></span> <span class=s></span> <span class=s></span></div>
+  <div id=w-min class=min><span class=s></span> <span class=s></span></div>
+  <div id=w-max class=max><span class=s></span> <span class=s></span></div>
+</div>
+</body></html>

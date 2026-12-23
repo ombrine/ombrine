@@ -15,6 +15,7 @@ package webapi
 
 import (
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -686,7 +687,7 @@ func (w *Window) installSVGTransform() {
 		w.transformListWritable(c, l)
 		idx = index(c, idx, len(l.items))
 		t := l.items[idx]
-		l.items = append(l.items[:idx], l.items[idx+1:]...)
+		l.items = slices.Delete(l.items, idx, idx+1)
 		t.list = nil
 		l.commit()
 		return w.wrapTransform(t)

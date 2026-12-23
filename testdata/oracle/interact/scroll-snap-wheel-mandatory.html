@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>scroll-snap-wheel-mandatory</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#sc{width:200px;height:100px;overflow-y:auto;scroll-snap-type:y mandatory;background:#eee}
+.item{height:100px;scroll-snap-align:start}
+#a{background:#fcc}#b{background:#cfc}#c{background:#ccf}
+</style></head>
+<body>
+<div id=sc><div id=a class=item></div><div id=b class=item></div><div id=c class=item></div></div>
+</body></html>

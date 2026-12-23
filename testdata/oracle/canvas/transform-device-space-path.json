@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D default path built under CTM A vs Path2D transformed at draw time by CTM B",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

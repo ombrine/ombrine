@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"browser/media/codec/audio/resample"
@@ -74,6 +75,22 @@ type Processor interface {
 type ProcessorConfig struct {
 	SampleRate, CaptureChannels, RenderChannels                   int
 	EchoCancellation, NoiseSuppression, AutoGainControl, HighPass bool
+	// OS: what the input's OS capture path already does (OSProcessor,
+	// audioproc.Config.OS); those stages are not run twice.
+	OS OSProcessing
+}
+
+// OSProcessing says which stages an input's OS path performs
+// (ptypes.AudioProcessingFlags, copied by the engine wiring).
+type OSProcessing struct {
+	EchoCancelled, NoiseSuppressed, GainControlled bool
+}
+
+// OSProcessor is an optional Input extension: the processing the OS
+// applies to the capture (macOS VoiceProcessingIO, Windows
+// communications mode).
+type OSProcessor interface {
+	OSProcessing() OSProcessing
 }
 
 // Config configures the Engine.
@@ -130,6 +147,14 @@ type Engine struct {
 	mics      map[string]*micDevice
 	stats     Stats
 	curOut    Output // the render loop's output, closed by Close to unblock Write
+
+	// refOwner is the microphone whose capture loop feeds the echo
+	// reference to the processors while the render loop is not running
+	// (remote audio plays through media elements: AddRenderReference
+	// is then the only reference). procMics counts open microphones
+	// with a processor: AddRenderReference does nothing without one.
+	refOwner *micDevice
+	procMics atomic.Int32
 
 	refMu  sync.Mutex
 	ref    []float32 // ring, interleaved stereo
@@ -199,6 +224,9 @@ func (e *Engine) AddPlayout(src PullSource) (remove func()) {
 // Audio) to the echo canceller. It is mixed into the reference only, not
 // played (that audio has its own output). Excess beyond 200 ms is dropped.
 func (e *Engine) AddRenderReference(pcm []float32, inRate, channels int) {
+	if !e.WantsReference() {
+		return
+	}
 	if channels < 1 || channels > 8 || inRate < 8000 || inRate > 192000 || len(pcm) < channels {
 		return
 	}
@@ -232,6 +260,10 @@ func (e *Engine) AddRenderReference(pcm []float32, inRate, channels int) {
 		e.refN++
 	}
 }
+
+// WantsReference reports whether a microphone with echo cancellation or
+// other processing is open (AddRenderReference is wasted otherwise).
+func (e *Engine) WantsReference() bool { return e.procMics.Load() > 0 }
 
 // takeReference adds up to 10 ms of buffered reference audio to dst
 // (interleaved stereo).
@@ -493,13 +525,21 @@ func (e *Engine) OpenMicrophone(deviceID string, o MicOptions) (mstream.Source, 
 		}
 		m = &micDevice{e: e, id: deviceID, opts: o, ch: ch, in: in, stop: make(chan struct{}), done: make(chan struct{})}
 		if voice && e.cfg.NewProcessor != nil {
-			p, err := e.cfg.NewProcessor(ProcessorConfig{SampleRate: rate, CaptureChannels: ch, RenderChannels: outChannels,
-				EchoCancellation: o.EchoCancellation, NoiseSuppression: o.NoiseSuppression, AutoGainControl: o.AutoGainControl, HighPass: true})
+			pc := ProcessorConfig{SampleRate: rate, CaptureChannels: ch, RenderChannels: outChannels,
+				EchoCancellation: o.EchoCancellation, NoiseSuppression: o.NoiseSuppression, AutoGainControl: o.AutoGainControl, HighPass: true}
+			if op, ok := in.(OSProcessor); ok {
+				pc.OS = op.OSProcessing()
+			}
+			p, err := e.cfg.NewProcessor(pc)
 			if err != nil {
 				in.Close()
 				return nil, err
 			}
 			m.proc = p
+			e.procMics.Add(1)
+			if e.refOwner == nil {
+				e.refOwner = m
+			}
 		}
 		e.mics[deviceID] = m
 		go m.loop()
@@ -515,6 +555,8 @@ func (e *Engine) OpenMicrophone(deviceID string, o MicOptions) (mstream.Source, 
 func (m *micDevice) loop() {
 	defer close(m.done)
 	frame := make([]float32, frame10*m.ch)
+	ref := make([]float32, frame10*outChannels)
+	var procs []Processor
 	var sinks []mstream.AudioSink
 	chunk := mstream.AudioChunk{SampleRate: rate, Channels: m.ch}
 	have := 0
@@ -563,6 +605,7 @@ func (m *micDevice) loop() {
 		have = 0
 		captured := m.e.clock.Now().Add(-m.in.Latency())
 		if m.proc != nil {
+			m.feedReference(ref, &procs)
 			m.proc.ProcessCapture(frame, m.streamDelay())
 		}
 		m.mu.Lock()
@@ -578,6 +621,30 @@ func (m *micDevice) loop() {
 			s.OnAudio(&chunk)
 		}
 		m.e.count(func(s *Stats) { s.CaptureFrames++ })
+	}
+}
+
+// feedReference: while the render loop is not running, the reference
+// owner hands 10 ms of the AddRenderReference audio to every processor
+// (the render loop does it otherwise), paced by its own capture.
+func (m *micDevice) feedReference(ref []float32, procs *[]Processor) {
+	e := m.e
+	e.mu.Lock()
+	if e.refOwner != m || e.rendering {
+		e.mu.Unlock()
+		return
+	}
+	*procs = (*procs)[:0]
+	for _, o := range e.mics {
+		if o.proc != nil {
+			*procs = append(*procs, o.proc)
+		}
+	}
+	e.mu.Unlock()
+	clear(ref)
+	e.takeReference(ref)
+	for _, p := range *procs {
+		p.AnalyzeRender(ref)
 	}
 }
 
@@ -622,6 +689,18 @@ func (m *micDevice) shutdown(err error) {
 	m.e.mu.Lock()
 	if m.e.mics[m.id] == m {
 		delete(m.e.mics, m.id)
+	}
+	if m.proc != nil {
+		m.e.procMics.Add(-1)
+	}
+	if m.e.refOwner == m {
+		m.e.refOwner = nil
+		for _, o := range m.e.mics {
+			if o.proc != nil {
+				m.e.refOwner = o
+				break
+			}
+		}
 	}
 	m.e.mu.Unlock()
 	select {

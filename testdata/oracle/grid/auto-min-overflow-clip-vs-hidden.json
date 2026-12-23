@@ -1,0 +1,30 @@
+{
+  "title": "grid 1fr and minmax(auto,50px) tracks treat overflow: clip as having auto min size unlike overflow: hidden",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#c2"
+    },
+    {
+      "layout": "#d1"
+    },
+    {
+      "layout": "#d2"
+    }
+  ]
+}

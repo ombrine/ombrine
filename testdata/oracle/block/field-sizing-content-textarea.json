@@ -1,0 +1,17 @@
+{
+  "title": "textarea with field-sizing:content sizes width and height to its text content",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#one"
+    },
+    {
+      "layout": "#four"
+    },
+    {
+      "js": "[one.getBoundingClientRect().height < four.getBoundingClientRect().height, one.getBoundingClientRect().width < four.getBoundingClientRect().width]"
+    }
+  ],
+  "known_failure": "css/layout: field-sizing is not supported"
+}

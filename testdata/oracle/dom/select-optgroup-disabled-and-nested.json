@@ -1,0 +1,9 @@
+{
+  "title": "optgroup[disabled] disables descendant options for :disabled and selection but leaves option.disabled false",
+  "source": "original",
+  "probes": [
+    {
+      "js": "[og.disabled, og.matches(':disabled'), o1.disabled, o1.matches(':disabled'), o1.matches(':enabled'), o2.matches(':disabled'), s.selectedIndex, s.value]"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>flex-basis: content ignores width and transfers definite height through aspect-ratio</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#f{display:flex;width:400px;align-items:flex-start}
+#a{flex:0 0 content;width:40px;height:60px;aspect-ratio:2/1}
+#b{flex:0 0 auto;width:40px;height:60px;aspect-ratio:2/1}
+</style></head>
+<body>
+<div id=f><div id=a></div><div id=b></div></div>
+</body></html>

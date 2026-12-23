@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>indefinite-height row flex: stretched item makes height definite for child %, and unresolvable % item stretches</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#f{display:flex;width:300px}
+#a{width:80px;height:120px}
+#b{width:80px}
+#b-in{height:50%;width:40px}
+#c{width:80px;height:50%}
+#c-in{height:50%;width:40px}
+#d{width:60px;align-self:flex-start;height:50%}
+#d-in{height:20px;width:20px}
+</style></head>
+<body>
+<div id=f>
+  <div id=a></div>
+  <div id=b><div id=b-in></div></div>
+  <div id=c><div id=c-in></div></div>
+  <div id=d><div id=d-in></div></div>
+</div>
+</body></html>

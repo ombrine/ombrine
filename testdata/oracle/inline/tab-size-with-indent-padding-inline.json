@@ -1,0 +1,20 @@
+{
+  "title": "tab stops relative to padding, text-indent, leading inline-block, and inner span font-size",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#p1"
+    },
+    {
+      "layout": "#i1"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#s1"
+    }
+  ],
+  "known_failure": "layout: tab stops are measured from the line start including text-indent/inline padding (want the block's content edge)"
+}

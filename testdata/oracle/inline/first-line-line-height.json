@@ -1,0 +1,19 @@
+{
+  "title": "::first-line line-height grows only the first line box height",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#p"
+    },
+    {
+      "layout": "#s1"
+    },
+    {
+      "layout": "#s2"
+    },
+    {
+      "layout": "#s3"
+    }
+  ],
+  "known_failure": "layout: ::first-line line-height is not applied to the first line box"
+}

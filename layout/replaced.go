@@ -441,7 +441,15 @@ func (l *lctx) natural(b *Box) *replaced {
 		set(44, 23)
 		r.ratio = 0
 	case replTextInput:
-		size := attrInt(n, "size", 20, 1, 1000)
+		// size applies to the text-like types only, and 0 is invalid
+		// (both fall back to 20, as in Chromium)
+		size := 20
+		switch n.InputType() {
+		case "text", "search", "url", "tel", "email", "password":
+			if v := attrInt(n, "size", 20, 0, 1000); v > 0 {
+				size = v
+			}
+		}
 		set(math.Round(float64(size)*charW*0.98), lineH)
 		r.ratio = 0
 	case replButton:

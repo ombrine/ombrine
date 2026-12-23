@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+
+	sx "browser/media/codec/video/h264syntax"
 )
 
 // AccessUnit is one validated access unit (one coded picture plus the
@@ -23,10 +25,9 @@ type AccessUnit struct {
 	SPS *SPS // active parameter sets of the picture (nil when no slice)
 	PPS *PPS
 
-	IDR       bool  // an IDR picture (random access point)
-	AllIntra  bool  // every slice is I or SI
-	Reference bool  // nal_ref_idc != 0
-	POC       int64 // picture order count (frames: min of both fields)
+	IDR       bool // an IDR picture (random access point)
+	AllIntra  bool // every slice is I or SI
+	Reference bool // nal_ref_idc != 0
 	// POCReset: IDR or memory_management_control_operation 5; frames
 	// decoded before it are output before frames after it.
 	POCReset bool
@@ -49,7 +50,6 @@ type Validator struct {
 	sps      [32]*SPS
 	pps      [256]*PPS
 	active   *SPS
-	poc      pocState
 	au       AccessUnit
 	nals     []NAL
 	afterEOS bool
@@ -65,7 +65,6 @@ func (v *Validator) Limits() Limits { return v.lim }
 // are kept, as decoders keep them.
 func (v *Validator) Reset() {
 	v.active = nil
-	v.poc = pocState{}
 }
 
 // SPSByID returns a stored SPS or nil.
@@ -167,7 +166,7 @@ func (v *Validator) Parse(data []byte, f Format) (*AccessUnit, error) {
 			}
 			au.Slices = append(au.Slices, SliceHeader{})
 			h := &au.Slices[len(au.Slices)-1]
-			p, s, err := h.parse(n.Data, v.PPSByID, v.SPSByID)
+			p, s, err := v.parseSlice(h, n.Data)
 			if err != nil {
 				return nil, err
 			}
@@ -189,7 +188,7 @@ func (v *Validator) Parse(data []byte, f Format) (*AccessUnit, error) {
 				if h.PPSID != f0.PPSID || h.FrameNum != f0.FrameNum || h.IDR != f0.IDR ||
 					h.FieldPic != f0.FieldPic || h.BottomField != f0.BottomField ||
 					(h.IDR && h.IDRPicID != f0.IDRPicID) || h.PicOrderCntLsb != f0.PicOrderCntLsb ||
-					(h.NALRefIDC == 0) != (f0.NALRefIDC == 0) {
+					(h.NALRefIdc == 0) != (f0.NALRefIdc == 0) {
 					// A container sample (MP4, Matroska) holds both fields
 					// of a frame: accept one complementary second field.
 					if fieldStart != 0 || !h.FieldPic || !f0.FieldPic || h.BottomField == f0.BottomField ||
@@ -204,10 +203,10 @@ func (v *Validator) Parse(data []byte, f Format) (*AccessUnit, error) {
 			if ppsReplaced {
 				return nil, invalidf("active PPS replaced inside a picture")
 			}
-			if t := h.Type(); t != SliceI && t != SliceSI {
+			if t := h.SliceType; t != SliceI && t != SliceSI {
 				au.AllIntra = false
 			}
-			if h.NALRefIDC != 0 {
+			if h.NALRefIdc != 0 {
 				au.Reference = true
 			}
 			au.SliceNAL = append(au.SliceNAL, len(au.NALs))
@@ -253,16 +252,48 @@ func (v *Validator) Parse(data []byte, f Format) (*AccessUnit, error) {
 	}
 	v.active = s
 	v.afterEOS = au.EndOfSequence
-	au.POC = v.poc.compute(s, first)
-	au.POCReset = au.IDR || hasMMCO5(first)
-	if fieldStart > 0 {
-		second := &au.Slices[fieldStart]
-		if p := v.poc.compute(s, second); p < au.POC && !hasMMCO5(second) {
-			au.POC = p
-		}
-		au.POCReset = au.POCReset || hasMMCO5(second)
-	}
+	au.POCReset = au.IDR || hasMMCO5(first) || (fieldStart > 0 && hasMMCO5(&au.Slices[fieldStart]))
 	return au, nil
+}
+
+func hasMMCO5(h *SliceHeader) bool {
+	for i := 0; i < h.NumMMCO && i < len(h.MMCO); i++ {
+		if h.MMCO[i].Op == 5 {
+			return true
+		}
+	}
+	return false
+}
+
+// parseSlice parses a slice header with the stored parameter sets. A PPS
+// interpreted with an older SPS of the same id is re-parsed first.
+func (v *Validator) parseSlice(h *SliceHeader, nal []byte) (*PPS, *SPS, error) {
+	id, err := sx.SliceHeaderPPSID(nal)
+	if err != nil {
+		return nil, nil, syntaxErr(err)
+	}
+	p := v.PPSByID(id)
+	if p == nil {
+		return nil, nil, invalidf("slice refers to missing PPS %d", id)
+	}
+	s := v.SPSByID(p.SPSID)
+	if s == nil {
+		return nil, nil, invalidf("PPS %d refers to missing SPS %d", id, p.SPSID)
+	}
+	if p.PPS.SPS != s.SPS {
+		np, err := ParsePPS(p.Raw, v.SPSByID)
+		if err != nil {
+			return nil, nil, err
+		}
+		v.pps[id], p = np, np
+	}
+	if len(nal) > v.lim.MaxNALSize {
+		return nil, nil, ErrNALTooLarge
+	}
+	if err := sx.ParseSliceHeader(h, nal, p.PPS, s.SPS); err != nil {
+		return nil, nil, syntaxErr(err)
+	}
+	return p, s, nil
 }
 
 // checkSPS applies the backend capability limits (not validity).
@@ -270,8 +301,8 @@ func (v *Validator) checkSPS(s *SPS) error {
 	if s.BitDepthLuma > v.lim.MaxBitDepth || s.BitDepthChroma > v.lim.MaxBitDepth {
 		return fmt.Errorf("%w: %d-bit video", ErrUnsupported, s.BitDepthLuma)
 	}
-	if v.lim.AllowedChroma&(1<<uint(s.ChromaFormatIDC)) == 0 {
-		return fmt.Errorf("%w: chroma_format_idc %d", ErrUnsupported, s.ChromaFormatIDC)
+	if v.lim.AllowedChroma&(1<<uint(s.ChromaFormatIdc)) == 0 {
+		return fmt.Errorf("%w: chroma_format_idc %d", ErrUnsupported, s.ChromaFormatIdc)
 	}
 	if !s.FrameMbsOnly && !v.lim.AllowInterlaced {
 		return fmt.Errorf("%w: interlaced coding", ErrUnsupported)

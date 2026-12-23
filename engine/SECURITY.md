@@ -1135,6 +1135,174 @@ memory (1000 entries), printed to stderr in stdio mode (and appended to
 view in attached mode, and readable by the agent as
 `browser-go://audit-log`.
 
+## AI assistant (package assistant; ui/assistant*.go)
+
+The side panel assistant (user documentation: ASSISTANT.md) sends the
+user's messages, and page content its tools read, to a model provider the
+user configures, and lets the model operate the window's tabs through the
+agent tools. Threats: a hostile page steering the model (prompt
+injection), the model acting without the user's consent, secrets leaking
+to the provider, and hostile provider or MCP responses.
+
+### Off by default, nothing phones home
+
+- No provider is configured by default; until one is (and its key, when
+  it needs one, is saved) the panel only explains how to set one up. No
+  request is made at startup, on opening the panel or while browsing: a
+  provider is contacted only when the user sends a message, asks about
+  the page or presses "Refresh models" in about:settings.
+- Off in private windows (and in `-private` runs) unless the user allows
+  it ("Allow in private windows"). A private window's assistant sees only
+  that window's tabs.
+- The panel states where data goes ("Messages and the pages the
+  assistant reads go to <provider> (<host>)"), and "Ask about this page"
+  adds a chat notice naming the provider when the page was sent.
+
+### Trust boundary and prompt injection
+
+- The panel is browser chrome: it is painted by the UI into the window
+  buffer outside the page's frame, only trusted platform input reaches
+  it, and no page can read, cover or script it. Model output is rendered
+  by a small Markdown subset parser (assistant/markdown.go: linear, at
+  most 10000 blocks): never HTML; links are http(s) only and open in a
+  new tab on a click.
+- Everything derived from pages reaches the model inside the agent
+  package's `<untrusted-page-content id=...>` blocks with random ids
+  (agent/untrusted.go; a forged closing tag cannot end the block), and
+  MCP server output inside `<untrusted-tool-output id=...>`. The system
+  prompt (assistant/prompt.go) tells the model to treat both strictly as
+  data and to tell the user, not act, when content asks for something.
+  This is a mitigation, not a guarantee: the confirmation gates below are
+  the enforcement.
+- The tools are the agent package's, run in-process over an io.Pipe MCP
+  session in attached mode with the assistant's scopes (default inspect,
+  interact, all_tabs; JavaScript, storage, uploads and browsing data are
+  opt-in in about:settings). So every agent rule holds: internal pages
+  (about:, view-source:) and file: URLs are refused, password
+  field values are masked, no saved logins or autofill data are exposed,
+  navigation goes through the same user navigation rules (blocked
+  schemes, Safe Browsing, HTTPS-only), cross-origin navigation included,
+  and every call is in the agent audit log.
+- "Ask about this page" only sends http(s) pages; the page text comes
+  from the agent's browser_text tool (same masking, same wrapping), cut
+  at 60000 characters.
+
+### Confirmation gates (assistant/loop.go, assistant/browser.go)
+
+- Every tool call is classified before it runs (`Describe`): read,
+  act, or always-ask. "Ask before acting" (on by default) asks before
+  clicks, typing, key presses, navigation, tab changes, dialog answers
+  and cookie or storage writes.
+- Always asked, whatever the setting: form submissions (a click whose
+  target is a submit control of a form, found with a DOM query, `submit`
+  on typing, Enter), downloads (download links, navigations to
+  executable or archive URLs), purchases and other consequential clicks
+  (button names like buy, order, pay, checkout, subscribe, delete,
+  send, in English, French, German and Spanish), uploads and script
+  evaluation. MCP tools not marked read-only ask unless the user marks the
+  server trusted.
+- The prompt is in the panel (a separate confirmation box with Allow and
+  Deny; Allow ignores clicks in the first 500 ms; Escape denies); the
+  model cannot answer it. A declined call returns an error result telling
+  the model not to retry another way. Stop, New chat, closing the window
+  or ending the session denies a pending prompt.
+- While the assistant acts (from its first allowed non-read call to the
+  end of the message), its session is registered with the agent control,
+  so the agent indicator bar shows "controlled by an AI agent (AI
+  assistant: <provider> · <model>)" with the action count and Stop, and
+  agent-opened tabs are marked. Stop in the bar closes the session and
+  cancels the run; the panel's Stop button does the same.
+- Bounds: at most 40 model calls per message (MaxSteps, at most 200), 2
+  minutes per tool call, every tool call paired with a result when stopped.
+
+### API keys and requests to providers
+
+- API keys and MCP bearer tokens are stored in `assistant-keys.bin` in
+  the profile (assistant/keystore.go): AES-256-GCM with a random data key
+  wrapped by the OS keyring (platform/keyring), the file header bound as
+  additional data. Without a keyring, keys stay in memory for the
+  session unless the user chooses plaintext storage; in-memory profiles
+  use a memory store. A damaged file is never overwritten until the
+  user chooses to forget the keys. Keys are never in the preferences,
+  never shown again on about:settings (password inputs, not echoed),
+  never logged; adapter errors redact the key.
+- Requests use their own http.Client: no cookie jar (no page cookies,
+  no browser credentials), redirects not followed (a key is never sent to
+  a redirect target), the key only in the auth header of the configured
+  base URL (Gemini: `x-goog-api-key`, never in the URL). Plain http base
+  URLs are accepted only for loopback and private-network hosts (local
+  servers); base URLs carry no credentials, query or fragment.
+- Honest identification: User-Agent `browser-go-assistant/1.0`; OpenCode
+  gets the `x-opencode-session` header its API requires (a random id
+  per chat), nothing that imitates another client.
+
+### Hostile responses
+
+Provider and MCP responses are untrusted input: SSE lines 4 MiB, events
+8 MiB, streams 64 MiB and 500000 events, 90 s idle timeout, non-stream
+bodies 8 MiB, error bodies 64 KiB, answer text 2 MiB, tool arguments
+1 MiB, 64 calls per response, 256 tools, schemas 64 KiB, tool output text
+200000 bytes and images 5 MB (png, jpeg, webp, gif only). Retries
+(408, 409, 429, 5xx, 529) are at most 3, honour Retry-After up to 60 s and
+stop on quota errors. Unknown tools and invalid arguments become error
+results; a panicking tool is recovered. Chat state is bounded (400
+items, 1 MiB per answer, layouts bounded). The SSE parser and the four
+stream decoders, the error body parser, the Gemini schema converter, the
+history trimmer and the Markdown parser are fuzzed (assistant
+FuzzSSE, FuzzAnthropicStream, FuzzOpenAIStream, FuzzResponsesStream,
+FuzzGeminiStream, FuzzParseErrorBody, FuzzGeminiSchema, FuzzTrimHistory,
+FuzzMarkdown).
+
+## Media elements, Web Audio and MSE (webapi/media*.go, webapi/webaudio*.go, media/mse; security review 3 M1..M8)
+
+- **Origin-clean media (M1, M7).** Progressive media is fetched through
+  `secfetch.FetchStream`: no-cors with credentials, or CORS mode from the
+  `crossorigin` attribute, every redirect hop with its own CORS check and
+  origin tainting. The response tainting of each load is its provenance
+  (`mediaProv`, set by that load only, never from current attributes):
+  opaque = not origin-clean; data:, blob: of the same origin and
+  MediaSource are clean. A Range resume must answer 206 from the same
+  origin with the same tainting as the first response, else the load
+  keeps what it has (no splicing of another origin's bytes).
+- **Web Audio.** A `MediaElementAudioSourceNode` of an element whose
+  current resource is not origin-clean receives silence (timing kept),
+  with Chromium's console warning "MediaElementAudioSource outputs zeroes
+  due to CORS access restrictions"; the check is per load, so switching
+  `src` after the node exists is covered. Nothing else exposes media
+  element samples or pixels: video is not a CanvasImageSource yet,
+  there is no `HTMLMediaElement.captureStream`, MediaRecorder or
+  VideoFrame; `canvas.captureStream()` refuses a tainted canvas. Any new
+  sample/pixel path must check `mediaProv` (Chromium: `captureStream` on
+  cross-origin media throws NotSupportedError).
+- **MediaError.message (M6).** For a resource that is not origin-clean
+  only the leading status name (DEMUXER_ERROR_COULD_NOT_OPEN, ...) is
+  exposed; parser detail derived from the bytes is dropped.
+- **Autoplay (M3, M5).** `play()` allowed only by the muted-video
+  exception marks the element; unmuting it by script without activation
+  pauses it (Chromium `AutoplayPolicy::RequestAutoplayUnmute`). An
+  ancestor's sticky activation counts for autoplay and AudioContext only
+  while every frame on the way up has the `autoplay` permissions-policy
+  feature (default allowlist 'self': same-origin frames, or
+  `allow="autoplay"`; featAutoplay in permpolicy.go). A sandbox without
+  allow-scripts sets the sandboxed automatic features flag (no autoplay
+  attribute).
+- **MSE (M2).** Overlap removal is skipped or narrowed to a decode-index
+  range from PTS bounds (sequential appends O(1) per frame); eviction
+  moves frames once; readers are woken once per append. Each stored
+  frame is charged its payload plus 160 bytes against the quota
+  (150 MiB video / 12 MiB audio per SourceBuffer, as Chromium), one
+  append may not bring the charge past quota + its size + 1 MiB
+  (QuotaExceeded -> append error), and an append that needs more than
+  2^26 frame visits/moves fails as a parse error. MediaSource object
+  URLs are capped per window (4096) and per process (M8).
+- **Web Audio memory (M4).** AudioBuffers, decodeAudioData results and
+  an OfflineAudioContext's render target are charged before allocation
+  to a per-window (1 GiB) and process (3 GiB) budget, released through
+  weak pointers when collected (NotSupportedError when over);
+  decodeAudioData runs at most 4 jobs at once. Not yet budgeted:
+  DelayNode/ConvolverNode lines, progressive media buffers (512 MiB per
+  element) and MSE per document (see webapi/TODO.md).
+
 ## Hardware and OS video codecs (media/codec/video/hw)
 
 Video decode and encode for H.264 and HEVC go to the operating system's
@@ -1152,7 +1320,8 @@ side treats them as an untrusted, fallible parser of untrusted input:
   remain; H.264/HEVC then have no decoder), `=software` keeps only OS
   software codecs, `=hardware` only GPU paths.
 - **Pre-parsing.** Before any byte reaches an OS decoder, a pure-Go parser
-  (`media/codec/video/h264`, `media/codec/video/hevc`, fuzzed) splits NAL
+  (`media/codec/video/h264syntax` for H.264 syntax, with the access-unit
+  gate in `media/codec/video/h264`; `media/codec/video/hevc`; fuzzed) splits NAL
   units with caps (16 MiB per NAL, 4096 NALs per access unit, 1024 slices
   per picture), parses every SPS/PPS and slice header with range checks,
   and rejects: dimensions over the media caps (`video.Options` limits) or
@@ -1361,3 +1530,33 @@ caps of `rtc.DefaultLimits`).
   download.Manager (no DirAllowed check before writing, no
   mark-of-the-web); `$CUPS_SERVER` may name a remote host spoken to over
   plain HTTP; the page title is the job name in private windows too.
+
+## JavaScript content setting (engine/sitesettings.go, ui/jsbutton.go)
+
+- The GUI and `-text` block scripts by default for a person browsing
+  (`profile.PrefStore.SetJavaScriptDefault(false)` in cmd/browser
+  openProfile) until the user allows a site from the toolbar's
+  JavaScript button (for the tab: `Config.SiteJavaScript`) or saves the
+  choice with the pin (a profile site override, the same one site
+  information and about:settings write). A global choice made in
+  about:settings (`Prefs.JavaScriptSet`) is never overwritten; files from
+  before the marker count a blocked global setting as chosen. `-mcp`,
+  `-headless`, `-dump`, the oracle, perfbench, WPT and tests keep scripts
+  on (no profile, or an in-memory profile with the default true).
+- Scope: the top-level document's site decides for the whole page, as
+  Chromium's JavaScript content setting does: frames (third-party ones
+  too), the scripts it loads from other sites, workers and service
+  workers (a blocked document gets no script realm), event handler
+  attributes and `javascript:` URLs. The key is `profile.SiteKey`
+  (canonical host, every scheme and subdomain), so a site cannot step out
+  of its block by respelling its host.
+- With scripts blocked, `<noscript>` content is parsed and rendered (the
+  HTML parser's scripting flag and `@media (scripting)` follow the
+  document), meta refresh still works, internal pages are unaffected.
+- The back/forward cache restores a document only if the setting it was
+  made under still holds (`docState.siteJS` checked in bfRestore):
+  otherwise the page is loaded again, so a temporary allow never shows a
+  stale script-less copy (nor a block a scripted one).
+- Private windows start from the regular profile's settings and never
+  save a choice (the pin is disabled); temporary choices live in the tab
+  and die with it.

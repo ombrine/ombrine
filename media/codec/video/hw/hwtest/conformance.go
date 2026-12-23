@@ -12,6 +12,7 @@ import (
 	"browser/media"
 	"browser/media/codec/video"
 	"browser/media/codec/video/h264"
+	"browser/media/codec/video/h264syntax"
 	"browser/media/codec/video/hw"
 )
 
@@ -284,27 +285,54 @@ func pairFields(data []byte, aus [][]byte) [][]byte {
 	return out
 }
 
-// displayTimes gives each access unit a timestamp in display order from
-// its picture order count (1 ms per POC unit, offset at every POC reset).
+// displayTimes gives each access unit a timestamp in display order, from
+// the output order of the h264syntax DPB model (2 ms per output frame; a
+// lone second field 1 ms after its first field; access units without a
+// picture 1 us after the previous one).
 func displayTimes(aus [][]byte) []time.Duration {
-	v := h264.NewValidator(h264.Limits{AllowInterlaced: true, AllowFMO: true, MaxBitDepth: 14, AllowedChroma: 0xf})
-	out := make([]time.Duration, len(aus))
-	var base, maxPOC int64
+	sess := h264syntax.NewSession(h264syntax.Limits{})
+	owner := make([]int, len(aus)) // picture ID each AU decodes into, -1 none
+	second := make([]bool, len(aus))
+	rank := make(map[int]int)
+	handle := func(evs []h264syntax.Event, cur int) {
+		for _, e := range evs {
+			switch e.Kind {
+			case h264syntax.EventPictureStart:
+				if cur < 0 || owner[cur] == e.Pic.ID {
+					break // second field in the same access unit
+				}
+				owner[cur] = e.Pic.ID
+				second[cur] = e.Pic.SecondField
+			case h264syntax.EventOutput:
+				if _, ok := rank[e.ID]; !ok {
+					rank[e.ID] = len(rank)
+				}
+			}
+		}
+	}
 	for i, au := range aus {
-		a, err := v.Parse(au, h264.AnnexB)
-		if err != nil || !a.HasPicture() {
-			maxPOC++
-			out[i] = time.Duration(base+maxPOC) * time.Millisecond
+		owner[i] = -1
+		cur := i
+		sess.AllocID = func(*h264syntax.Picture) int { return cur }
+		evs, _ := sess.PushAccessUnit(au, true)
+		handle(evs, i)
+	}
+	evs, _ := sess.Flush()
+	handle(evs, -1)
+	out := make([]time.Duration, len(aus))
+	var last time.Duration
+	for i := range aus {
+		r, ok := rank[owner[i]]
+		if owner[i] < 0 || !ok {
+			last += time.Microsecond
+			out[i] = last
 			continue
 		}
-		if a.POCReset && i > 0 {
-			base += maxPOC + 2
-			maxPOC = 0
+		out[i] = time.Duration(2*r) * time.Millisecond
+		if second[i] {
+			out[i] += time.Millisecond
 		}
-		if a.POC > maxPOC {
-			maxPOC = a.POC
-		}
-		out[i] = time.Duration(base+a.POC) * time.Millisecond
+		last = out[i]
 	}
 	return out
 }

@@ -79,6 +79,10 @@ var (
 	replyTimeout = 5 * time.Second
 	writeTimeout = 5 * time.Second
 	dialTimeout  = 2 * time.Second
+	// maxDrainWait bounds how long Drain waits for the queued audio and
+	// the server-reported sink latency (both come from the server, which
+	// may claim up to an hour) before replyTimeout is added.
+	maxDrainWait = 10 * time.Second
 )
 
 // Errors.

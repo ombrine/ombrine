@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>whitespace-longhands</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}div{width:100px;font:20px/24px "DejaVu Sans Mono"}#a{white-space-collapse:preserve;text-wrap-mode:nowrap}#b{white-space-collapse:preserve-breaks;text-wrap-mode:wrap}#c{white-space-collapse:break-spaces;text-wrap-mode:wrap}#d{white-space-collapse:collapse;text-wrap-mode:nowrap}
+</style></head>
+<body>
+<div id=a>a   b   c</div><div id=b>a   b
+c   d</div><div id=c>aa     b</div><div id=d>aa bb cc dd</div>
+</body></html>

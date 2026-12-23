@@ -73,7 +73,6 @@ func TestRTCProbeVsChromium(t *testing.T) {
 		Window:   webapi.Options{TimeLimit: 20 * time.Second},
 		WrapHost: func(h *webapitest.Host) webapi.Host { return rtcHost{Host: h, env: env} },
 	})
-	webapi.InstallMediaCaptureForTest(e.W)
 	e.W.InstallRTCForTest()
 	for _, s := range scripts {
 		e.W.ExecuteScript(nil, s[2], "https://example.test/probe.html")

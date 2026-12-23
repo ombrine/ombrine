@@ -1,0 +1,9 @@
+{
+  "title": "Nested fieldset inside a disabled fieldset: inner fieldset itself is NOT :disabled, while controls in its legend ARE :disabled",
+  "source": "original",
+  "probes": [
+    {
+      "js": "['outer','inner','inInnerLeg','inInnerBody'].map(function(id){var e=document.getElementById(id);return [id,e.disabled,e.matches(':disabled'),e.matches(':enabled')];})"
+    }
+  ]
+}

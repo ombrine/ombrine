@@ -516,17 +516,17 @@ func (p *Page) op(st *gfx.VectorState, fn func(s *stream)) {
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
-				// drop the operation: restore the stream as it was
+				// drop the operation: restore the stream as it was before
+				// fn, keeping setClip's q/Q (its pops cannot be undone in
+				// s.groups, so its output must stay to match them)
 				s.buf = s.buf[:n]
 				if len(s.groups) > ng {
 					s.groups = s.groups[:ng]
 				}
-				for len(s.groups) > ng {
-					s.groups = s.groups[:len(s.groups)-1]
-				}
 			}
 		}()
 		s.setClip(st.Clip, p)
+		n, ng = len(s.buf), len(s.groups)
 		fn(s)
 	}()
 	s.checkSize()
@@ -756,12 +756,15 @@ func (p *Page) Mask(mask *image.Alpha, dx, dy int, paint gfx.Paint, st *gfx.Vect
 			})
 			return
 		}
+		if c.A == 0 {
+			return // a transparent paint draws nothing
+		}
 		im := p.d.maskImage(mask, c)
 		if im == 0 {
 			return
 		}
 		s.buf = append(s.buf, "q\n"...)
-		s.gstate(p.d, st.Alpha, 1, blendMode(st.Op), 0)
+		s.gstate(p.d, st.Alpha*float64(c.A)/255, 1, blendMode(st.Op), 0) // (the image holds c's RGB only)
 		s.drawXObject(im, geom.Matrix{A: dr.W(), D: -dr.H(), E: dr.Min.X, F: dr.Max.Y})
 		s.buf = append(s.buf, "Q\n"...)
 	})

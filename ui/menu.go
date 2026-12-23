@@ -44,6 +44,7 @@ const (
 	popupMenu
 	popupSiteInfo
 	popupShield // content blocking (shield.go)
+	popupTheme  // light/dark menu (themebutton.go)
 )
 
 type itemKind int
@@ -56,6 +57,7 @@ const (
 	itemLink                     // blue link text
 	itemHeader                   // bold-ish title (not focusable)
 	itemSecurity                 // icon + connection text (not focusable)
+	itemRadio                    // label with a check mark when on (one of a group)
 )
 
 // popItem is one row of a popup.
@@ -86,7 +88,7 @@ func (it popItem) height() float64 {
 
 func (it popItem) focusable() bool {
 	switch it.kind {
-	case itemAction, itemZoom, itemLink:
+	case itemAction, itemZoom, itemLink, itemRadio:
 		return !it.disabled
 	case itemToggle:
 		return !it.disabled
@@ -158,6 +160,8 @@ func (b *Browser) popupItems() []popItem {
 		return b.siteInfoItems()
 	case popupShield:
 		return b.shieldItems() // shield.go
+	case popupTheme:
+		return b.themeItems() // themebutton.go
 	}
 	return nil
 }
@@ -296,6 +300,8 @@ func (b *Browser) popupRect(items []popItem) (geom.Rect, []geom.Rect) {
 		x = b.addressRect().Min.X
 	case popupShield:
 		x = b.shieldRect().Max.X - w
+	case popupTheme:
+		x = b.jsButtonRect("theme").Max.X - w // themebutton.go
 	default:
 		x = b.menuButtonRect().Max.X - w
 	}
@@ -577,9 +583,14 @@ func (b *Browser) paintPopItem(p *painter, it popItem, row geom.Rect, hl bool, i
 	switch it.kind {
 	case itemSep:
 		p.rect(geom.RectXYWH(row.Min.X, row.Min.Y+row.H()/2, row.W(), 1), colPopupLine)
-	case itemAction, itemLink:
+	case itemAction, itemLink, itemRadio:
 		if hl {
 			p.rect(row, colPopHover)
+		}
+		if it.kind == itemRadio && it.on {
+			cx, cy := row.Max.X-24, row.Min.Y+row.H()/2
+			p.line(cx-4, cy, cx-1, cy+3, 1.8, colFocus)
+			p.line(cx-1, cy+3, cx+5, cy-4, 1.8, colFocus)
 		}
 		col := colText
 		if it.kind == itemLink {

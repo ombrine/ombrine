@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D shadowOffsetX/Y are in device space (unaffected by CTM) with shadowBlur=0",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

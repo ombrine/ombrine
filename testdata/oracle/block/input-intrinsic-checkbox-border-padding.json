@@ -1,0 +1,14 @@
+{
+  "title": "Native appearance:auto checkbox and radio ignore author border/padding on intrinsic 13x13 box",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#cb"
+    },
+    {
+      "layout": "#rd"
+    }
+  ],
+  "known_failure": "layout: a checkbox/radio with native appearance ignores author border and padding in Chromium (stays 13x13); ours adds them"
+}

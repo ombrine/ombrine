@@ -1,0 +1,10 @@
+{
+  "title": "overscroll-behavior:contain on a non-overflowing overflow:auto box vs scroll chaining to the page",
+  "kind": "interact",
+  "steps": [
+    {"do": "wheel", "sel": "#s", "dy": 120}
+  ],
+  "probes": [
+    {"js": "window.scrollY > 0"}
+  ]
+}

@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>GET form submission encodes spaces as +, newlines as %0D%0A, and special chars in URL query</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}.r{height:40px}</style>
+</head><body>
+<iframe id=frEl name=fr style="width:100px;height:40px"></iframe><form id=f method=get target=fr action="form-submit-get-urlencoded.html"><input name="a b" value="c+d&e=f"><textarea name=ta>x
+y</textarea><button id=sub name=go value="1 2" type=submit>Send</button></form><script>window.done=false;window.qs=null;if(!location.search){  var el=document.getElementById("frEl");  el.addEventListener("load",function(){try{if(el.contentWindow.location.search){window.qs=el.contentWindow.location.search;window.done=true;}}catch(e){}});  setTimeout(function(){document.getElementById("f").requestSubmit(document.getElementById("sub"));},0);}else{window.done=true;}</script>
+</body></html>

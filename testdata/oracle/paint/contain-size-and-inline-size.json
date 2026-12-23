@@ -1,0 +1,12 @@
+{
+  "title": "contain:size collapses both auto width and height to padding+border; contain:inline-size collapses only inline size",
+  "probes": [
+    {
+      "layout": "#sz"
+    },
+    {
+      "layout": "#isz"
+    }
+  ],
+  "known_failure": "layout: contain:size does not apply block-size containment (an auto-height box keeps its content height)"
+}

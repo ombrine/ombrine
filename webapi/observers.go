@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"math"
+	"slices"
 
 	"browser/dom"
 	"browser/internal/geom"
@@ -57,7 +58,7 @@ func (os *observerState) removeReg(r *mutationReg) {
 	list := os.regs[r.node]
 	for i, x := range list {
 		if x == r {
-			list = append(list[:i:i], list[i+1:]...)
+			list = withoutAt(list, i)
 			break
 		}
 	}
@@ -69,7 +70,7 @@ func (os *observerState) removeReg(r *mutationReg) {
 	ol := r.obs.regs
 	for i, x := range ol {
 		if x == r {
-			r.obs.regs = append(ol[:i:i], ol[i+1:]...)
+			r.obs.regs = withoutAt(ol, i)
 			break
 		}
 	}
@@ -192,12 +193,14 @@ func (w *Window) notifyMutationObservers() {
 		}
 	}
 	// drop observers without registrations or records
-	out := os.observers[:0]
-	for _, o := range os.observers {
+	old := os.observers
+	out := old[:0]
+	for _, o := range old {
 		if len(o.regs) > 0 || len(o.records) > 0 {
 			out = append(out, o)
 		}
 	}
+	clear(old[len(out):]) // the dropped observers must not stay reachable
 	os.observers = out
 }
 
@@ -474,14 +477,19 @@ func (w *Window) installResizeObserver() {
 		el := c.ElementArg(0)
 		for i, t := range o.targets {
 			if t.el == el {
-				o.targets = append(o.targets[:i], o.targets[i+1:]...)
+				o.targets = slices.Delete(o.targets, i, i+1)
 				break
 			}
+		}
+		if len(o.targets) == 0 {
+			w.removeResizeObserver(o)
 		}
 		return js.Undefined
 	})
 	ro.Method("disconnect", 0, func(c *Call) js.Value {
-		roh(c).targets = nil
+		o := roh(c)
+		o.targets = nil
+		w.removeResizeObserver(o)
 		return js.Undefined
 	})
 	re := w.DefineClass("ResizeObserverEntry", "", nil, 0)
@@ -509,6 +517,24 @@ func (w *Window) addResizeObserver(o *resizeObserver) {
 		}
 	}
 	w.rendering.resize = append(w.rendering.resize, o)
+}
+
+// removeResizeObserver drops o, which observes nothing any more, from
+// the window's list so that the list does not keep it (its callback and
+// everything that closes over) alive. observe adds it back. The
+// delivery loops iterate over a copy, so the list is edited in place.
+func (w *Window) removeResizeObserver(o *resizeObserver) {
+	if i := slices.Index(w.rendering.resize, o); i >= 0 {
+		w.rendering.resize = slices.Delete(w.rendering.resize, i, i+1)
+	}
+}
+
+// removeIntersectionObserver is removeResizeObserver for an
+// IntersectionObserver.
+func (w *Window) removeIntersectionObserver(o *intersectionObserver) {
+	if i := slices.Index(w.rendering.intersection, o); i >= 0 {
+		w.rendering.intersection = slices.Delete(w.rendering.intersection, i, i+1)
+	}
 }
 
 func (w *Window) resizeSize(iw, bh float64) js.Value {
@@ -620,14 +646,19 @@ func (w *Window) installIntersectionObserver() {
 		el := c.ElementArg(0)
 		for i, t := range o.targets {
 			if t.el == el {
-				o.targets = append(o.targets[:i], o.targets[i+1:]...)
+				o.targets = slices.Delete(o.targets, i, i+1)
 				break
 			}
+		}
+		if len(o.targets) == 0 {
+			w.removeIntersectionObserver(o)
 		}
 		return js.Undefined
 	})
 	io.Method("disconnect", 0, func(c *Call) js.Value {
-		ioh(c).targets = nil
+		o := ioh(c)
+		o.targets = nil
+		w.removeIntersectionObserver(o)
 		return js.Undefined
 	})
 	io.Method("takeRecords", 0, func(c *Call) js.Value {

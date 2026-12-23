@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D getImageData exact opaque fills, negative sw/sh, out-of-bounds transparent, zero throws IndexSizeError",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

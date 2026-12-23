@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>dom-animated-length-units</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg width="200" height="100" xmlns="http://www.w3.org/2000/svg">
+  <rect id="r1" x="1in" y="20px" width="50%" height="25%"/>
+</svg>
+<script>
+function r2(v){return Math.round(v*100)/100;}
+var r = document.getElementById("r1");
+window.res = {
+  xIsSVGLength: r.x.baseVal instanceof SVGLength,
+  xUnit: r.x.baseVal.unitType,
+  xVal: r2(r.x.baseVal.value),
+  xSpec: r2(r.x.baseVal.valueInSpecifiedUnits),
+  yUnit: r.y.baseVal.unitType,
+  yVal: r2(r.y.baseVal.value),
+  wUnit: r.width.baseVal.unitType,
+  wVal: r2(r.width.baseVal.value),
+  wSpec: r2(r.width.baseVal.valueInSpecifiedUnits),
+  hasConvert: typeof r.x.baseVal.convertToSpecifiedUnits === "function"
+};
+</script>
+</body></html>

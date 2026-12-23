@@ -16,8 +16,13 @@ import (
 // returned when it is shown, directly or by show_existing_frame. Later
 // frames are ignored. A frame whose data is incomplete is not returned:
 // the error wraps ErrTruncated.
+//
+// The returned frame's planes may come from an internal buffer pool: a
+// caller that calls Frame.Release when it no longer reads them lets the
+// next Decode reuse the memory.
 func Decode(data []byte, o Options) (fr *Frame, err error) {
-	d := &decoder{opt: o}
+	sb := getStillBufs()
+	d := &decoder{opt: o, still: sb}
 	defer func() {
 		if r := recover(); r != nil {
 			de, ok := r.(decodeError)
@@ -26,6 +31,12 @@ func Decode(data []byte, o Options) (fr *Frame, err error) {
 			}
 			fr, err = nil, de.err
 		}
+		d.frame = nil
+		if fr == nil {
+			putStillBufs(sb)
+			return
+		}
+		fr.release = func() { putStillBufs(sb) }
 	}()
 	return d.decode(data)
 }

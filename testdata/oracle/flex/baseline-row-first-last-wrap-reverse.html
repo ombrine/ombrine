@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>align-items: baseline and last baseline in normal and wrap-reverse row flex containers</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.f{display:flex;width:220px;margin-bottom:12px}
+#b1{align-items:baseline}
+#b2{align-items:last baseline}
+#b3{flex-wrap:wrap-reverse;align-items:baseline}
+#b4{flex-wrap:wrap-reverse;align-items:last baseline}
+.big{font-size:28px;line-height:36px;width:90px}
+.sm{font-size:14px;line-height:20px;width:90px;padding-top:6px}
+.two{font-size:14px;line-height:20px;width:130px}
+</style></head>
+<body>
+<div id=b1 class=f><div id=a1 class=big>Ag</div><div id=a2 class=sm>Bg</div></div>
+<div id=b2 class=f><div id=c1 class=big>Ag</div><div id=c2 class=two>Line1<br>Line2</div></div>
+<div id=b3 class=f><div id=d1 class=big>Ag</div><div id=d2 class=sm>Bg</div><div id=d3 class=two>Line1<br>Line2</div></div>
+<div id=b4 class=f><div id=e1 class=big>Ag</div><div id=e2 class=two>Line1<br>Line2</div></div>
+</body></html>

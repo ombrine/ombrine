@@ -1,0 +1,22 @@
+{
+  "title": "::first-letter must not match a block whose text consists solely of punctuation with no letter or digit",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#dots"
+    },
+    {
+      "layout": "#dm"
+    },
+    {
+      "layout": "#quotes"
+    },
+    {
+      "layout": "#qm"
+    },
+    {
+      "paint": "#c00000"
+    }
+  ],
+  "known_failure": "layout: ::first-letter applies to punctuation not followed by a letter (Chromium creates no first-letter box there)"
+}

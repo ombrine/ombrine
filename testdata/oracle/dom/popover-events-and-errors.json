@@ -1,0 +1,11 @@
+{
+  "title": "Popover beforetoggle (cancelable on show) and toggle events, plus errors on non-popover and disconnected elements",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ],
+  "known_failure": "webapi: Popover API is stubbed (no beforetoggle/toggle events, no InvalidStateError/NotSupportedError)"
+}

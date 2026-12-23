@@ -16,6 +16,52 @@ type ctxObj struct {
 	v a11y.View
 	o obj
 	n *a11y.Node
+	// host: what a parentless node of a grafted tree needs from its graft
+	// host in the other tree, read before this mirror was locked (nil
+	// when not needed or unknown).
+	host *hostInfo
+}
+
+// hostInfo is the graft host's side of a grafted tree's root: mirrors
+// are only ever locked host tree first, then grafted tree (exposedChildren
+// reads the grafted tree's Doc under the host's lock), so code holding the
+// grafted tree's lock must not lock the host's: with a writer waiting on
+// either mirror that deadlocks (RWMutex read locks are not reentrant).
+type hostInfo struct {
+	index        int       // the object among the host's exposed children, or -1
+	rect         geom.Rect // the host's bounds in window coordinates
+	linkS, linkE int       // the graft's range in the host's hypertext, or -1
+}
+
+// hostInfoOf reads o's graft host (h, in another tree); no mirror lock
+// may be held by the caller.
+func (b *Bridge) hostInfoOf(o obj, h a11y.NodeRef) *hostInfo {
+	hm := b.hub.Tree(h.Tree)
+	if hm == nil {
+		return nil
+	}
+	var hi *hostInfo
+	hm.Read(func(v a11y.View) {
+		pn := v.Node(h.Node)
+		if pn == nil {
+			return
+		}
+		hi = &hostInfo{index: -1, rect: v.ToWindow(pn.Bounds), linkS: -1, linkE: -1}
+		for i, c := range exposedChildren(b, v, h.Tree, pn) {
+			if c == o {
+				hi.index = i
+				break
+			}
+		}
+		_, segs := v.Hypertext(pn)
+		for _, sg := range segs {
+			if sg.Embedded && sg.Child == 0 {
+				hi.linkS, hi.linkE = sg.Start, sg.End
+				break
+			}
+		}
+	})
+	return hi
 }
 
 // isLeafText reports whether a node is folded into its parent's text.
@@ -64,26 +110,15 @@ func parentOf(b *Bridge, t a11y.TreeID, n *a11y.Node) (obj, bool) {
 // the mirror already locked by the caller: the parent of a node is in
 // the same tree unless it is a graft host, which is in another tree).
 func (x *ctxObj) withNode(o obj, fn func(v a11y.View, n *a11y.Node)) bool {
-	if o.tree == x.o.tree {
-		n := x.v.Node(o.node)
-		if n == nil {
-			return false
-		}
-		fn(x.v, n)
-		return true
+	if o.tree != x.o.tree {
+		return false // never lock another mirror here: see hostInfo
 	}
-	m := x.b.hub.Tree(o.tree)
-	if m == nil {
+	n := x.v.Node(o.node)
+	if n == nil {
 		return false
 	}
-	ok := false
-	m.Read(func(v a11y.View) {
-		if n := v.Node(o.node); n != nil {
-			ok = true
-			fn(v, n)
-		}
-	})
-	return ok
+	fn(x.v, n)
+	return true
 }
 
 func (x *ctxObj) indexInParent() int {
@@ -93,6 +128,12 @@ func (x *ctxObj) indexInParent() int {
 	}
 	if p.root {
 		return 0
+	}
+	if p.tree != x.o.tree {
+		if x.host == nil {
+			return -1
+		}
+		return x.host.index
 	}
 	idx := -1
 	x.withNode(p, func(v a11y.View, pn *a11y.Node) {
@@ -344,7 +385,13 @@ func (x *ctxObj) extents(coord int) geom.Rect {
 	case 2:
 		if p, ok := parentOf(x.b, x.o.tree, x.n); ok && !p.root {
 			var pr geom.Rect
-			x.withNode(p, func(v a11y.View, pn *a11y.Node) { pr = v.ToWindow(pn.Bounds) })
+			if p.tree != x.o.tree {
+				if x.host != nil {
+					pr = x.host.rect
+				}
+			} else {
+				x.withNode(p, func(v a11y.View, pn *a11y.Node) { pr = v.ToWindow(pn.Bounds) })
+			}
 			return r.Translate(-pr.Min.X, -pr.Min.Y)
 		}
 	default:
@@ -560,6 +607,12 @@ func (x *ctxObj) linkRange() (int, int) {
 	p, ok := parentOf(x.b, x.o.tree, x.n)
 	if !ok || p.root {
 		return -1, -1
+	}
+	if p.tree != x.o.tree {
+		if x.host == nil {
+			return -1, -1
+		}
+		return x.host.linkS, x.host.linkE
 	}
 	s, e := -1, -1
 	x.withNode(p, func(v a11y.View, pn *a11y.Node) {

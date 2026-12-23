@@ -1,0 +1,13 @@
+{
+  "title": "clip-path: inset() with rounded corners clips hit testing and painting; over-large insets collapse cleanly",
+  "probes": [
+    {"css": "#b", "prop": "clip-path"},
+    {"hit": [10, 70]},
+    {"hit": [34, 24]},
+    {"hit": [100, 70]},
+    {"hit": [195, 70]},
+    {"hit": [50, 200]},
+    {"paint": "#00aa55"},
+    {"paint": "#0055aa"}
+  ]
+}

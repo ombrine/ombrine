@@ -1,0 +1,7 @@
+{
+  "title": "overflow:clip ancestor does not trap sticky positioning, whereas overflow:hidden does",
+  "probes": [
+    {"layout": "#st-clip"},
+    {"layout": "#st-hidden"}
+  ]
+}

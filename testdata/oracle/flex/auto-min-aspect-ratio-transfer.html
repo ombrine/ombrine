@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>min-width: auto with aspect-ratio: non-replaced item honors content size vs replaced item uses transferred size</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.f{display:flex;width:120px;align-items:flex-start;margin-bottom:10px}
+.wide{width:160px;height:10px}
+#a{flex:0 1 200px;aspect-ratio:2/1;height:50px}
+#b{flex:0 1 200px;aspect-ratio:2/1;max-height:40px}
+#c{flex:0 1 200px;aspect-ratio:2/1;height:50px;overflow:hidden}
+#d{flex:0 1 200px;height:50px}
+</style></head>
+<body>
+<div class=f><div id=a><div class=wide></div></div><div style="flex:0 0 80px;height:20px"></div></div>
+<div class=f><div id=b><div class=wide></div></div><div style="flex:0 0 80px;height:20px"></div></div>
+<div class=f><div id=c><div class=wide></div></div><div style="flex:0 0 80px;height:20px"></div></div>
+<div class=f><canvas id=d width=320 height=160></canvas><div style="flex:0 0 80px;height:20px"></div></div>
+</body></html>

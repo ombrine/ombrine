@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>css-paint-order-and-vector-effect</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<style>
+#r1 { paint-order: stroke fill; }
+#p1 { fill-rule: evenodd; }
+#l1 { vector-effect: non-scaling-stroke; }
+</style>
+<svg width="240" height="100" xmlns="http://www.w3.org/2000/svg">
+  <rect id="r1" x="20" y="20" width="40" height="40" fill="#10e110" stroke="#e11010" stroke-width="20"/>
+  <path id="p1" d="M 90 10 H 150 V 70 H 90 Z M 105 25 H 135 V 55 H 105 Z" fill="#1010e1"/>
+  <g transform="scale(5, 5)">
+    <line id="l1" x1="36" y1="6" x2="44" y2="6" stroke="#e18010" stroke-width="4"/>
+  </g>
+</svg>
+</body></html>

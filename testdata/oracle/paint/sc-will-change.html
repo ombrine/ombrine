@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>sc-will-change</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.row{position:relative;height:60px;margin-bottom:5px}
+.p{position:relative;width:120px;height:55px;background:#ccc}
+#p1{will-change:opacity}
+#p2{will-change:transform}
+#p3{will-change:filter}
+#p4{will-change:isolation}
+#p5{will-change:clip-path}
+#p6{will-change:perspective}
+#p7{will-change:mix-blend-mode}
+#p8{will-change:z-index}
+#p9{will-change:color}
+.hi{position:absolute;left:5px;top:5px;width:45px;height:45px;z-index:100;background:#c00}
+.sib{position:absolute;left:15px;top:15px;width:45px;height:45px;z-index:2;background:#06c}
+</style></head>
+<body>
+<div class=row><div id=p1 class=p><div id=hi1 class=hi></div></div><div id=sib1 class=sib></div></div>
+<div class=row><div id=p2 class=p><div id=hi2 class=hi></div></div><div id=sib2 class=sib></div></div>
+<div class=row><div id=p3 class=p><div id=hi3 class=hi></div></div><div id=sib3 class=sib></div></div>
+<div class=row><div id=p4 class=p><div id=hi4 class=hi></div></div><div id=sib4 class=sib></div></div>
+<div class=row><div id=p5 class=p><div id=hi5 class=hi></div></div><div id=sib5 class=sib></div></div>
+<div class=row><div id=p6 class=p><div id=hi6 class=hi></div></div><div id=sib6 class=sib></div></div>
+<div class=row><div id=p7 class=p><div id=hi7 class=hi></div></div><div id=sib7 class=sib></div></div>
+<div class=row><div id=p8 class=p><div id=hi8 class=hi></div></div><div id=sib8 class=sib></div></div>
+<div class=row><div id=p9 class=p><div id=hi9 class=hi></div></div><div id=sib9 class=sib></div></div>
+</body></html>

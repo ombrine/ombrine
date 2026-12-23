@@ -1573,6 +1573,27 @@ func fixup(cs, parent *ComputedStyle, isRoot bool, pseudo PseudoElement) {
 		fix(&cs.OverflowX)
 		fix(&cs.OverflowY)
 	}
+	// text-align: match-parent computes to the parent's value, with an
+	// inherited start/end resolved against the parent's direction (css-text-3)
+	if cs.TextAlign == TextAlignMatchParent {
+		pa, rtl := TextAlignStart, false
+		if parent != nil {
+			pa, rtl = parent.TextAlign, parent.Direction == DirectionRtl
+		}
+		switch pa {
+		case TextAlignStart, TextAlignMatchParent:
+			pa = TextAlignLeft
+			if rtl {
+				pa = TextAlignRight
+			}
+		case TextAlignEnd:
+			pa = TextAlignRight
+			if rtl {
+				pa = TextAlignLeft
+			}
+		}
+		cs.TextAlign = pa
+	}
 	// justify-items: legacy inherits the parent's legacy alignment
 	if cs.JustifyItems.Keyword == AlignKeywordLegacy && cs.JustifyItems.Legacy {
 		if parent != nil && parent.JustifyItems.Legacy && parent.JustifyItems.Keyword != AlignKeywordLegacy {

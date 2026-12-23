@@ -70,6 +70,8 @@ func (d *decoder) postFrame() *post.Frame {
 	pf.Threads = d.threads
 	if d.vs != nil {
 		pf.Cache = &d.vs.post
+	} else if d.still != nil {
+		pf.Cache = &d.still.post
 	}
 	return pf
 }

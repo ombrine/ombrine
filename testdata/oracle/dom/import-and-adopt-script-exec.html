@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Script inside template does not execute on parse, but executes when cloned via importNode or content.cloneNode and inserted</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<script>window.S=[];</script>
+<template id=tpl><script>window.S.push("ran");</script><p>ok</p></template>
+<div id=out></div>
+<script>
+R.onParse = S.slice();
+var tpl = document.getElementById("tpl");
+var c1 = document.importNode(tpl.content, true);
+R.afterImport = S.slice();
+document.getElementById("out").appendChild(c1);
+R.afterAppendImport = S.slice();
+var c2 = tpl.content.cloneNode(true);
+document.getElementById("out").appendChild(c2);
+R.afterAppendClone = S.slice();
+</script>
+</body></html>

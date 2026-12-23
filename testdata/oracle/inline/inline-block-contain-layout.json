@@ -1,0 +1,23 @@
+{
+  "title": "contain:layout suppresses an inline-block's baseline (aligns bottom margin edge), vs contain:size",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#l1"
+    },
+    {
+      "layout": "#r1"
+    },
+    {
+      "layout": "#cl"
+    },
+    {
+      "layout": "#cp"
+    },
+    {
+      "layout": "#cs"
+    }
+  ],
+  "known_failure": "layout: inline-block with contain:layout must synthesize its baseline from the margin box bottom"
+}

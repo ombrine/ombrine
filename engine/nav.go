@@ -230,6 +230,7 @@ func (p *Page) setURL(s string) {
 // changed: a page calling history.replaceState in a loop must not flood
 // the UI.
 func (p *Page) notifyHistory() {
+	p.histSnap.dirty.Store(true) // published by the loop (sessionhist.go)
 	bk, fw := p.histIdx > 0, p.histIdx >= 0 && p.histIdx < len(p.hist)-1
 	if p.sec.histSet && bk == p.sec.histBack && fw == p.sec.histFwd {
 		return

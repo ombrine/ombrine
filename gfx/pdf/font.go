@@ -345,6 +345,7 @@ func (p *Page) drawText(s *stream, run text.ShapedRun, src string, origin geom.P
 		s.buf = append(s.buf, "BT\n"...)
 		var cur textSeg
 		curMode := -1
+		curBoldSize := -1.0 // size whose emboldening width w is set
 		var pen float64 // expected x of the next glyph in the current TJ
 		inTJ := false
 		closeTJ := func() {
@@ -369,7 +370,8 @@ func (p *Page) drawText(s *stream, run text.ShapedRun, src string, origin geom.P
 				if seg.invis {
 					m = 3
 				}
-				if seg.bold && m != curMode && m == 2 {
+				if seg.bold && m == 2 && (m != curMode || seg.size != curBoldSize) {
+					curBoldSize = seg.size
 					w := emboldenWidth(seg.size) * sc
 					s.buf = appendNum(s.buf, w)
 					s.buf = append(s.buf, "w\n"...)

@@ -1,0 +1,9 @@
+{
+  "title": "outline and outline-offset do not affect border box layout, scroll container scrollWidth/scrollHeight, or hit testing",
+  "probes": [
+    {"layout": "#a"},
+    {"js": "[document.getElementById('sc').scrollWidth, document.getElementById('sc').scrollHeight]"},
+    {"hit": [10, 50]},
+    {"hit": [50, 50]}
+  ]
+}

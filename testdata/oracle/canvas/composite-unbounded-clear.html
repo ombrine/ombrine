@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>composite-unbounded-clear</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="30" height="10"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+var ops = ["copy", "source-in", "source-out", "destination-in", "destination-atop"];
+window.res = {};
+ops.forEach(function(op){
+  x.reset();
+  x.fillStyle = "rgb(10, 20, 30)";
+  x.fillRect(0, 0, 30, 10);
+  // Clip to [0..20): pixels in [20..30) must stay untouched;
+  // draw only in [0..10): pixels in [10..20) must be cleared by unbounded op!
+  x.save();
+  x.beginPath(); x.rect(0, 0, 20, 10); x.clip();
+  x.globalCompositeOperation = op;
+  x.fillStyle = "rgb(200, 100, 50)";
+  x.fillRect(0, 0, 10, 10);
+  x.restore();
+  window.res[op] = {
+    inShape: Array.from(x.getImageData(5, 5, 1, 1).data),
+    outShapeInClip: Array.from(x.getImageData(15, 5, 1, 1).data),
+    outClip: Array.from(x.getImageData(25, 5, 1, 1).data)
+  };
+});
+</script>
+</body></html>

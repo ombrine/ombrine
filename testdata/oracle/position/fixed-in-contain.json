@@ -1,0 +1,11 @@
+{
+  "title": "contain layout/paint/strict/content establish fixed containing blocks on blocks, not contain:size or inline",
+  "probes": [
+    {"layout": "#f1"},
+    {"layout": "#f2"},
+    {"layout": "#f3"},
+    {"layout": "#f4"},
+    {"layout": "#f5"},
+    {"layout": "#f6"}
+  ]
+}

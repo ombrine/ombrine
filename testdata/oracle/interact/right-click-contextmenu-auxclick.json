@@ -1,0 +1,18 @@
+{
+  "title": "Right click dispatches pointerdown/mousedown/pointerup/mouseup/auxclick/contextmenu with button=2 and no click",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#box",
+      "button": "right"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    }
+  ],
+  "known_failure": "engine: contextmenu fires after mouseup/auxclick; Chromium and Firefox on Linux fire it right after the secondary mousedown"
+}

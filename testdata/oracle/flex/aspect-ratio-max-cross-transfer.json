@@ -1,0 +1,15 @@
+{
+  "title": "row flex item with aspect-ratio transfers min-height and max-height to main axis width",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

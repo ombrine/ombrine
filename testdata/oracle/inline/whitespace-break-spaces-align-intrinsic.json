@@ -1,0 +1,30 @@
+{
+  "title": "white-space:break-spaces preserves trailing spaces without hanging (affects right/center align and max-content)",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#r1a"
+    },
+    {
+      "layout": "#r1b"
+    },
+    {
+      "layout": "#c1a"
+    },
+    {
+      "layout": "#c1b"
+    },
+    {
+      "layout": "#w1"
+    },
+    {
+      "layout": "#w1a"
+    },
+    {
+      "layout": "#w1b"
+    },
+    {
+      "layout": "#m1"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>anchor-scope-isolation</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.wrap{position:relative;display:inline-block;width:150px;height:120px;background:#eee;margin:10px;anchor-scope:--a}
+.a{anchor-name:--a;position:absolute;width:30px;height:20px;background:#888}
+#a1{left:10px;top:10px}
+#a2{left:80px;top:50px}
+.t{position:absolute;position-anchor:--a;left:anchor(right);top:anchor(top);width:20px;height:20px;background:#06c}
+</style></head>
+<body>
+<div class=wrap><div id=a1 class=a></div><div id=t1 class=t></div></div>
+<div class=wrap><div id=a2 class=a></div><div id=t2 class=t></div></div>
+</body></html>

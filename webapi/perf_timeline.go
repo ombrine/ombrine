@@ -870,7 +870,7 @@ func (w *Window) installPerfObserver() {
 		o := oh(c)
 		for i, x := range ps.observers {
 			if x == o {
-				ps.observers = append(ps.observers[:i:i], ps.observers[i+1:]...)
+				ps.observers = withoutAt(ps.observers, i)
 				break
 			}
 		}

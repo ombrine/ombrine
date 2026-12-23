@@ -1,0 +1,9 @@
+{
+  "title": "setCustomValidity, validationMessage, checkValidity/reportValidity invalid event, and novalidate/formnovalidate",
+  "source": "original",
+  "probes": [
+    {
+      "js": "(function(){var evs=[];['a','b'].forEach(function(id){document.getElementById(id).addEventListener('invalid',function(e){evs.push([id,e.bubbles,e.cancelable])})});b.setCustomValidity('Custom msg');var r=[f.checkValidity(),a.validationMessage.length>0,b.validationMessage==='Custom msg',b.validity.customError];b.setCustomValidity('');r.push(b.validationMessage==='',b.validity.valid,s2.formNoValidate,evs);return r;})()"
+    }
+  ]
+}

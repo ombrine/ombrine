@@ -154,9 +154,34 @@ func TestHoistBorderOnly(t *testing.T) {
 	}
 }
 
+// TestHoistScrollbarStrips: a fixed scroll container's scrollbar item
+// overlaps only where its bars are shown (tumblr's fixed nav, next to
+// shadowed posts): none for overlay bars without overflow.
+func TestHoistScrollbarStrips(t *testing.T) {
+	page := func(inner string) string {
+		return `<body style="margin:0"><nav style="position:fixed;top:0;left:0;width:200px;height:300px;overflow-y:auto">` + inner + `</nav>` +
+			`<div style="position:relative;margin-left:212px;width:100px;height:2000px;background:#def;filter:drop-shadow(0 0 6px #000)">x</div>`
+	}
+	view := geom.RectXYWH(0, 100, 400, 300)
+	for _, c := range []struct {
+		inner string
+		want  bool
+	}{
+		{"short", true},
+		{`<div style="height:900px">tall</div>`, false},
+	} {
+		p := layoutHTML(t, page(c.inner), 400, 300)
+		p.tr.SetScroll(nil, 0, 100)
+		if got := p.tr.ScrollLayerSplitIn(view); got != c.want {
+			t.Errorf("%q: ScrollLayerSplitIn %v (%q), want %v", c.inner, got, p.tr.SplitFailure(), c.want)
+		}
+	}
+}
+
 // TestInertFilterGroups: blur and drop-shadow groups that paint nothing
 // visible (hidden, empty, a 0x0 SVG, offscreen at negative coordinates)
-// do not turn the layer split off; a visible one does.
+// do not turn the layer split off; nor do visible ones, painted isolated
+// (isolate.go), unless they are too large to isolate or unbounded.
 func TestInertFilterGroups(t *testing.T) {
 	for _, c := range []struct {
 		html string
@@ -166,10 +191,14 @@ func TestInertFilterGroups(t *testing.T) {
 		{`<div style="filter:blur(8px);height:50px"></div>`, true},
 		{`<svg width=0 height=0 style="filter:drop-shadow(0 0 4px red)"><rect width=10 height=10 /></svg>`, true},
 		{`<div style="position:absolute;left:-9999px;top:0;width:100px;height:50px;filter:blur(8px);background:red">x</div>`, true},
-		{`<div style="position:absolute;left:-60px;top:0;width:50px;height:50px;filter:blur(8px);background:red"></div>`, false},
-		{`<div style="filter:blur(8px);visibility:hidden"><span style="visibility:visible">x</span></div>`, false},
-		{`<div style="filter:blur(8px);background:red;height:50px"></div>`, false},
-		{`<div style="filter:drop-shadow(0 0 4px red);height:50px">x</div>`, false},
+		{`<div style="position:absolute;left:-60px;top:0;width:50px;height:50px;filter:blur(8px);background:red"></div>`, true},
+		{`<div style="filter:blur(8px);visibility:hidden"><span style="visibility:visible">x</span></div>`, true},
+		{`<div style="filter:blur(8px);background:red;height:50px"></div>`, true},
+		{`<div style="filter:drop-shadow(0 0 4px red);height:50px">x</div>`, true},
+		{`<div style="filter:blur(8px);background:red;height:5000px"></div>`, false},
+		{`<div style="filter:blur(8px)"><video poster="x.png" width=100 height=50></video></div>`, false},
+		// blur(0) spreads nothing, whatever it holds
+		{`<div style="filter:blur(0);background:red;height:5000px"><video poster="x.png" width=100 height=50></video></div>`, true},
 	} {
 		p := layoutHTML(t, `<body style="margin:0">`+c.html+`<div style="height:2000px">y</div>`, 400, 300)
 		if got := p.tr.ScrollLayerSplitIn(geom.RectXYWH(0, 0, 400, 300)); got != c.want {

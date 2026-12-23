@@ -1,0 +1,24 @@
+{
+  "title": "white-space:pre-line collapses spaces/tabs and removes spaces before and after newlines, even across span boundaries",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#c2"
+    }
+  ]
+}

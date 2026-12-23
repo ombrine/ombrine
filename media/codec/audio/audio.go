@@ -247,3 +247,24 @@ func Guard(err *error, onPanic func()) {
 		*err = fmt.Errorf("%w: internal error: %v", ErrCorrupt, r)
 	}
 }
+
+// maxDurationFrames caps DurationFrames: far beyond any packet or codec
+// delay (12 h at 48 kHz), and it fits in an int on 32-bit platforms.
+const maxDurationFrames = 1<<31 - 1
+
+// DurationFrames converts a container duration (DiscardPadding,
+// CodecDelay) to a frame count at rate, rounded to nearest. Hostile
+// durations cannot overflow: the result is clamped to [0, 2^31-1], and
+// non-positive durations or rates give 0.
+func DurationFrames(d time.Duration, rate int) int {
+	if d <= 0 || rate <= 0 {
+		return 0
+	}
+	r := int64(rate)
+	sec, rem := int64(d/time.Second), int64(d%time.Second)
+	if sec >= maxDurationFrames/r {
+		return maxDurationFrames
+	}
+	n := sec*r + (rem*r+int64(time.Second)/2)/int64(time.Second)
+	return int(min(n, maxDurationFrames))
+}

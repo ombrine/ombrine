@@ -1,0 +1,9 @@
+{
+  "title": "Two MutationObservers on the same node get isolated oldValue based on each observer's attributeOldValue option",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

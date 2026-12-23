@@ -458,7 +458,14 @@ func (rt *Runtime) memWatchTick() {
 	if min < 32<<20 {
 		min = 32 << 20
 	}
-	if growth > min {
+	if rt.mem.pending.Load() {
+		// an incremental walk is under way: one slice per tick
+		rt.interruptMu.Lock()
+		if rt.entryEpoch == epoch {
+			rt.interruptFlag.CompareAndSwap(0, flagMemCheck)
+		}
+		rt.interruptMu.Unlock()
+	} else if growth > min {
 		now := time.Now().UnixNano()
 		gap := 10 * rt.mem.walkDur.Load()
 		if gap < int64(100*time.Millisecond) {

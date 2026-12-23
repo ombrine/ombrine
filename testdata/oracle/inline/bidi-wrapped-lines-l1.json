@@ -1,0 +1,31 @@
+{
+  "title": "UAX #9 L1 resets trailing whitespace on soft-wrapped lines inside RTL and LTR paragraphs",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#r1"
+    },
+    {
+      "layout": "#r2"
+    },
+    {
+      "layout": "#r3"
+    },
+    {
+      "layout": "#r4"
+    },
+    {
+      "layout": "#h1"
+    },
+    {
+      "layout": "#h2"
+    },
+    {
+      "layout": "#h3"
+    },
+    {
+      "layout": "#h4"
+    }
+  ]
+}

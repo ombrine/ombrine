@@ -1,0 +1,8 @@
+{
+  "title": "overflow:hidden allows programmatic scrolling while overflow:clip ignores scrollTop and scrollTo",
+  "probes": [
+    {"js": "[document.getElementById('h').scrollTop, document.getElementById('c').scrollTop]"},
+    {"layout": "#kh"},
+    {"layout": "#kc"}
+  ]
+}

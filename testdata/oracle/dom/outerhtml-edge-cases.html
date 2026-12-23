@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>outerHTML on detached node is a no-op, on documentElement throws NoModificationAllowedError, and replaces with multiple nodes inside parent or fragment</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=box><span id=s>old</span></div>
+<script>
+T("detached", function(){
+  var d = document.createElement("div");
+  d.outerHTML = "<p>new</p>";
+  return [d.tagName, d.outerHTML];
+});
+T("docElement", function(){
+  document.documentElement.outerHTML = "<html></html>";
+});
+T("replaceMulti", function(){
+  document.getElementById("s").outerHTML = "a<b>b</b><i>c</i>";
+  return document.getElementById("box").innerHTML;
+});
+T("replaceEmpty", function(){
+  var d = document.createElement("div"); d.innerHTML = "<u>1</u><em>2</em>";
+  d.firstChild.outerHTML = "";
+  return d.innerHTML;
+});
+T("inFragment", function(){
+  var f = document.createDocumentFragment();
+  var x = document.createElement("p"); x.textContent = "orig";
+  f.appendChild(x);
+  x.outerHTML = "<b>1</b><i>2</i>";
+  return Array.prototype.map.call(f.childNodes, D);
+});
+</script>
+</body></html>

@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>grid item stretched in auto row provides definite height to percentage-height grandchild</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g{display:grid;grid-template-columns:100px 100px;grid-template-rows:auto;width:200px}
+#sib{height:100px}
+#in{height:50%;width:40px}
+</style></head>
+<body>
+<div id=g><div id=sib></div><div id=box><div id=in></div></div></div>
+</body></html>

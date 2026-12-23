@@ -6,6 +6,7 @@ import (
 	"math"
 	"runtime"
 	"sync"
+	"time"
 
 	"browser/media"
 	"browser/media/codec/video"
@@ -15,6 +16,9 @@ import (
 const (
 	// MaxDimension is VP8's 14-bit frame size limit.
 	MaxDimension = 16383
+	// MaxPixels bounds the frame area (memory: about 10 bytes per pixel
+	// for the source, the reconstruction and three references).
+	MaxPixels = 4096 * 4096
 	// MaxThreads bounds the row workers.
 	MaxThreads = 16
 )
@@ -34,9 +38,12 @@ type Encoder struct {
 
 	rc        rateControl
 	speed     int
-	fixedQ    int // >= 0: constant quantiser (tests, tools)
-	keyPeriod int // frames between periodic key frames (0 = never)
-	gfPeriod  int // frames between golden refreshes
+	autoSpeed bool
+	encTime   float64 // smoothed encode time per frame (s)
+	speedHold int     // frames before the next automatic speed change
+	fixedQ    int     // >= 0: constant quantiser (tests, tools)
+	keyPeriod int     // frames between periodic key frames (0 = never)
+	gfPeriod  int     // frames between golden refreshes
 
 	frames   []*frame // buffer pool
 	refs     [4]*frame
@@ -57,7 +64,7 @@ type Encoder struct {
 
 // New returns an unconfigured encoder.
 func New() *Encoder {
-	return &Encoder{fixedQ: -1, lfLevel: -1}
+	return &Encoder{fixedQ: -1, lfLevel: -1, autoSpeed: true, speed: 1}
 }
 
 // layerFrame describes one position of a temporal pattern.
@@ -102,7 +109,7 @@ func (e *Encoder) Configure(c video.EncoderConfig) (err error) {
 		return errors.New("vp8enc: encoder closed")
 	}
 	if c.Width <= 0 || c.Height <= 0 || c.Width > MaxDimension || c.Height > MaxDimension ||
-		c.Width > media.MaxVideoWidth || c.Height > media.MaxVideoHeight {
+		c.Width > media.MaxVideoWidth || c.Height > media.MaxVideoHeight || c.Width*c.Height > MaxPixels {
 		return fmt.Errorf("%w: vp8enc: size %dx%d", video.ErrUnsupported, c.Width, c.Height)
 	}
 	if c.FPS < 0 || c.FPS > 240 || math.IsNaN(c.FPS) || c.StartBitrate < 0 || c.MinBitrate < 0 || c.MaxBitrate < 0 {
@@ -202,7 +209,40 @@ func (e *Encoder) SetRates(bitrate int, fps float64) {
 }
 
 // SetSpeed selects the speed/quality trade-off: 0 (best) to 3 (fastest).
-func (e *Encoder) SetSpeed(s int) { e.speed = clampInt(s, 0, 3) }
+// A negative value selects automatic speed (the default): the encoder
+// speeds up when encoding takes more than about 60 % of the frame interval
+// and slows down again below about 30 %.
+func (e *Encoder) SetSpeed(s int) {
+	e.autoSpeed = s < 0
+	if s >= 0 {
+		e.speed = clampInt(s, 0, 3)
+	}
+}
+
+// adaptSpeed updates the automatic speed from the time one frame took.
+func (e *Encoder) adaptSpeed(d time.Duration) {
+	if !e.autoSpeed {
+		return
+	}
+	budget := 1 / e.rc.fps
+	t := d.Seconds()
+	if e.encTime == 0 {
+		e.encTime = t
+	} else {
+		e.encTime += (t - e.encTime) * 0.1
+	}
+	e.speedHold--
+	switch {
+	case e.encTime > 0.6*budget && e.speed < 3 && e.speedHold <= 0:
+		e.speed++
+		e.speedHold = 10
+		e.encTime *= 0.75 // expected effect, avoids stepping twice
+	case e.encTime < 0.3*budget && e.speed > 0 && e.speedHold <= 0:
+		e.speed--
+		e.speedHold = 60
+		e.encTime *= 1.3
+	}
+}
 
 // SetFixedQ makes the encoder use quantiser index q (0..127) for every
 // frame instead of rate control; q < 0 restores rate control.
@@ -285,9 +325,17 @@ func (e *Encoder) Encode(f *video.Frame, forceKey bool) (out *video.EncodedFrame
 		q = e.rc.pickQ(target, kind, mbs)
 	}
 	e.src.loadSource(f, e.width, e.height)
+	start := time.Now()
 	var data []byte
 	for attempt := 0; ; attempt++ {
 		data, err = e.encodeFrame(key, q, lfr, refreshGolden)
+		if err == errFrameTooLarge && !e.fe.noBPred {
+			// The modes do not fit the first partition: retry without
+			// B_PRED (16x16 modes cost a few bits per macroblock).
+			e.fe.noBPred = true
+			data, err = e.encodeFrame(key, q, lfr, refreshGolden)
+		}
+		e.fe.noBPred = false
 		if err != nil {
 			return nil, err
 		}
@@ -311,6 +359,7 @@ func (e *Encoder) Encode(f *video.Frame, forceKey bool) (out *video.EncodedFrame
 		}
 		break
 	}
+	e.adaptSpeed(time.Since(start))
 	// Commit: reference updates.
 	rec := e.fe.rec
 	if key {
@@ -445,6 +494,7 @@ type frameEnc struct {
 	subpel          int
 
 	refreshLast, refreshGolden, refreshAlt bool
+	noBPred                                bool // fallback when the modes overflow the first partition
 
 	filterLevel int
 	lf          loopFilter
@@ -463,7 +513,7 @@ type frameEnc struct {
 
 // lambdaScale multiplies the quantiser step into the rate weight
 // (distortion units per bit, in 1/16).
-var lambdaScale int32 = 3
+const lambdaScale = 3
 
 // setupParams derives the per-frame decision parameters.
 func (fe *frameEnc) setupParams() {
@@ -485,19 +535,19 @@ func (fe *frameEnc) setupParams() {
 	// Thresholds in SATD/2 (about SAD) units over a 16x16 block.
 	fe.bpredThreshold = 256 * acq / 16
 	fe.staticThreshold = 256 * acq / 24
-	fe.intraThreshold = 0
-	if fe.speed >= 1 {
+	switch fe.speed {
+	case 0:
+		fe.intraThreshold = 0
+	case 1, 2:
 		fe.intraThreshold = 256 * acq / 6
+	default:
+		fe.intraThreshold = 256 * acq / 3
 	}
 	fe.earlyExit = 256 * acq / 32
 	fe.searchRange = 32
-	switch fe.speed {
-	case 0, 1:
-		fe.subpel = 2
-	case 2:
+	fe.subpel = 2
+	if fe.speed >= 3 {
 		fe.subpel = 1
-	default:
-		fe.subpel = 0
 	}
 	if cap(fe.aboveCtx) < fe.mbCols {
 		fe.aboveCtx = make([][9]uint8, fe.mbCols)

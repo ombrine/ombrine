@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>text-whitespace-and-length</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg width="300" height="150" xmlns="http://www.w3.org/2000/svg" style="font-family:'DejaVu Sans',sans-serif;font-size:16px">
+  <text id="t1" x="10" y="30">  A   B  </text>
+  <text id="t2" x="10" y="60" xml:space="preserve">  A   B  </text>
+  <text id="t3" x="10" y="90" textLength="200" lengthAdjust="spacing">ABCD</text>
+  <text id="t4" x="10" y="120" textLength="200" lengthAdjust="spacingAndGlyphs">ABCD</text>
+</svg>
+<script>
+var t1=document.getElementById("t1"), t2=document.getElementById("t2"),
+    t3=document.getElementById("t3"), t4=document.getElementById("t4");
+window.res = {
+  t1Chars: t1.getNumberOfChars(),
+  t2Chars: t2.getNumberOfChars(),
+  t2WiderThanT1: t2.getComputedTextLength() > t1.getComputedTextLength(),
+  t3Len: Math.round(t3.getComputedTextLength()),
+  t4Len: Math.round(t4.getComputedTextLength()),
+  t3BBoxW: Math.round(t3.getBBox().width/10)*10,
+  t4BBoxW: Math.round(t4.getBBox().width/10)*10
+};
+</script>
+</body></html>

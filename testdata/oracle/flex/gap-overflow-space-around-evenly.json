@@ -1,0 +1,30 @@
+{
+  "title": "overflowing flex container with space-around and space-evenly uses safe center fallback",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#sa1"
+    },
+    {
+      "layout": "#sa2"
+    },
+    {
+      "layout": "#se1"
+    },
+    {
+      "layout": "#se2"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#c2"
+    },
+    {
+      "layout": "#sc1"
+    },
+    {
+      "layout": "#sc2"
+    }
+  ]
+}

@@ -594,13 +594,10 @@ func (rt *Runtime) internalize(holder *Object, k PropertyKey, reviver *Object, d
 			return Undefined, err
 		}
 		var keys []PropertyKey
+		var n int64 // array length; the index keys are made one at a time
 		if isArr {
-			n, err := rt.lengthOf(o)
-			if err != nil {
+			if n, err = rt.lengthOf(o); err != nil {
 				return Undefined, err
-			}
-			for i := int64(0); i < n; i++ {
-				keys = append(keys, idxKey64(i))
 			}
 		} else {
 			all, err := o.ownKeys(rt)
@@ -620,14 +617,24 @@ func (rt *Runtime) internalize(holder *Object, k PropertyKey, reviver *Object, d
 				}
 			}
 		}
-		for i, kk := range keys {
+		if !isArr {
+			n = int64(len(keys))
+		}
+		for i := int64(0); i < n; i++ {
+			// the reviver may have made the array huge: stay interruptible
+			if err := rt.tick(i); err != nil {
+				return Undefined, err
+			}
+			var kk PropertyKey
 			var cs *jsonSnap
-			if snap != nil {
-				if isArr {
-					if i < len(snap.elems) {
-						cs = snap.elems[i]
-					}
-				} else if kk.sym == nil {
+			if isArr {
+				kk = idxKey64(i)
+				if snap != nil && i < int64(len(snap.elems)) {
+					cs = snap.elems[i]
+				}
+			} else {
+				kk = keys[i]
+				if snap != nil && kk.sym == nil {
 					cs = snap.props[kk.name]
 				}
 			}
@@ -867,12 +874,14 @@ func (js *jsonStringifier) serialize(holder *Object, k jsonKey, val Value) (bool
 		}
 		switch o.class {
 		case classNumber:
+			js.plainProtos = false // valueOf may run script
 			n, err := rt.ToNumber(val)
 			if err != nil {
 				return false, err
 			}
 			val = Number(n)
 		case classString:
+			js.plainProtos = false // toString may run script
 			s, err := rt.toString(val)
 			if err != nil {
 				return false, err
@@ -1167,6 +1176,10 @@ func (rt *Runtime) jsonStringify(v, replacer, space Value) (Value, error) {
 				}
 				seen := map[PropertyKey]bool{}
 				for i := int64(0); i < n; i++ {
+					// a sparse replacer array can be 2^32-1 long
+					if err := rt.tick(i); err != nil {
+						return Undefined, err
+					}
 					e, err := rt.getIdx(ro, i)
 					if err != nil {
 						return Undefined, err
@@ -1188,6 +1201,10 @@ func (rt *Runtime) jsonStringify(v, replacer, space Value) (Value, error) {
 					if item != nil {
 						k := PropertyKey{name: item.flat()}
 						if !seen[k] {
+							// the list and the set: key, map entry, slice slot
+							if err := rt.chargeMem(len(k.name) + 64); err != nil {
+								return Undefined, err
+							}
 							seen[k] = true
 							js.propList = append(js.propList, k)
 						}

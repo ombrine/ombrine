@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D rect winding with negative dimensions, current point after rect, and zero-dim strokeRect",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

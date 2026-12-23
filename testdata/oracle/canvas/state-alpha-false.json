@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D alpha:false context initializes opaque black and keeps alpha 255",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

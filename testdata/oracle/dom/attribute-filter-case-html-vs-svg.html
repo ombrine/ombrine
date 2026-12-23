@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>MutationObserver attributeFilter matches exact attribute localName on HTML vs SVG and skips namespaced attributes</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=h></div>
+<svg id=s xmlns="http://www.w3.org/2000/svg"></svg>
+<script>
+var h=document.getElementById("h"), s=document.getElementById("s");
+var mh=new MutationObserver(function(){});
+mh.observe(h, {attributeFilter:["data-foo","Data-Bar","x"]});
+h.setAttribute("DATA-FOO", "1");
+h.setAttribute("Data-Bar", "2");
+h.setAttributeNS("urn:ns", "p:x", "3");
+h.setAttribute("x", "4");
+R.html = mh.takeRecords().map(function(r){ return [r.attributeName, r.attributeNamespace]; });
+
+var ms=new MutationObserver(function(){});
+ms.observe(s, {attributeFilter:["viewBox","viewbox"]});
+s.setAttribute("viewBox", "0 0 10 10");
+s.setAttribute("viewbox", "0 0 20 20");
+R.svg = ms.takeRecords().map(function(r){ return [r.attributeName, r.attributeNamespace]; });
+</script>
+</body></html>

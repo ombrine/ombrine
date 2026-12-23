@@ -1,0 +1,23 @@
+{
+  "title": "a ruby annotation wider than its base widens the ruby box to fit the annotation",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#pre"
+    },
+    {
+      "layout": "#ru"
+    },
+    {
+      "layout": "#base"
+    },
+    {
+      "layout": "#rt"
+    },
+    {
+      "layout": "#post"
+    }
+  ],
+  "known_failure": "layout: ruby layout is not implemented (rt laid out inline after the base)"
+}

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>percentage row-gap in indefinite vs definite height column flex and row flex</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#indef{display:flex;flex-direction:column;width:200px;row-gap:20%}
+#def{display:flex;flex-direction:column;width:200px;height:200px;row-gap:10%}
+#row{display:flex;flex-wrap:wrap;width:200px;column-gap:10%;row-gap:20%}
+.it{height:30px;width:90px}
+</style></head>
+<body>
+<div id=indef><div id=i1 class=it></div><div id=i2 class=it></div></div>
+<div id=def><div id=d1 class=it></div><div id=d2 class=it></div></div>
+<div id=row><div id=r1 class=it></div><div id=r2 class=it></div><div id=r3 class=it></div></div>
+</body></html>

@@ -2,6 +2,7 @@ package dom
 
 import (
 	"reflect"
+	"slices"
 	"sync/atomic"
 )
 
@@ -92,7 +93,7 @@ func (l *ListenerList) Remove(typ string, callback any, capture bool) {
 	for i, x := range l.list {
 		if x.Type == typ && x.Capture == capture && sameCallback(x.Callback, callback) {
 			x.Removed = true
-			l.list = append(l.list[:i:i], l.list[i+1:]...)
+			l.list = slices.Delete(l.list, i, i+1) // zeroes the tail; readers use All()
 			return
 		}
 	}
@@ -103,7 +104,7 @@ func (l *ListenerList) RemoveListener(li *Listener) {
 	for i, x := range l.list {
 		if x == li {
 			x.Removed = true
-			l.list = append(l.list[:i:i], l.list[i+1:]...)
+			l.list = slices.Delete(l.list, i, i+1)
 			return
 		}
 	}
@@ -221,12 +222,12 @@ type Event struct {
 
 // pathStruct is one entry of an event path (DOM Standard "struct").
 type pathStruct struct {
-	item              EventTarget
-	inShadowTree      bool
-	shadowAdjusted    EventTarget // nil = none
-	relatedTarget     EventTarget
-	rootOfClosedTree  bool
-	slotInClosedTree  bool
+	item             EventTarget
+	inShadowTree     bool
+	shadowAdjusted   EventTarget // nil = none
+	relatedTarget    EventTarget
+	rootOfClosedTree bool
+	slotInClosedTree bool
 }
 
 // NewEvent creates an initialized event.

@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>markers-context-paint</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg width="200" height="100" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="mc" markerWidth="20" markerHeight="20" refX="10" refY="10" markerUnits="userSpaceOnUse">
+      <rect x="0" y="0" width="20" height="10" fill="context-stroke"/>
+      <rect x="0" y="10" width="20" height="10" fill="context-fill"/>
+    </marker>
+  </defs>
+  <path d="M 30 50 L 130 50" fill="#10e110" stroke="#e11010" stroke-width="2" marker-end="url(#mc)"/>
+</svg>
+</body></html>

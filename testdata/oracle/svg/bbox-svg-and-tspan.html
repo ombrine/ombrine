@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>bbox-svg-and-tspan</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg id="outer" width="200" height="200" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" style="font-family:'DejaVu Sans',sans-serif;font-size:16px">
+  <defs><path id="p" d="M 10 80 H 90"/></defs>
+  <rect x="10" y="10" width="20" height="20" fill="#000"/>
+  <svg id="inner" x="40" y="10" width="50" height="50" viewBox="0 0 25 25">
+    <rect x="5" y="5" width="10" height="10" fill="#000"/>
+  </svg>
+  <text id="t" x="10" y="60">AB<tspan id="ts">CD</tspan></text>
+  <text id="t2"><textPath id="tp" href="#p">EF</textPath></text>
+</svg>
+<script>
+function rb(b){return [Math.round(b.x),Math.round(b.y),Math.round(b.width),Math.round(b.height)];}
+var outerB = rb(document.getElementById("outer").getBBox());
+var innerB = rb(document.getElementById("inner").getBBox());
+var tsB = document.getElementById("ts").getBBox();
+var tpB = document.getElementById("tp").getBBox();
+window.res = {
+  outerB: outerB,
+  innerB: innerB,
+  tsNonEmpty: tsB.width > 5 && tsB.height > 5,
+  tpNonEmpty: tpB.width > 5 && tpB.height > 5
+};
+</script>
+</body></html>

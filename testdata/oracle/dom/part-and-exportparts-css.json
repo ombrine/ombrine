@@ -1,0 +1,9 @@
+{
+  "title": "CSS ::part() and exportparts style shadow parts, support state pseudo-classes, and reject structural pseudos and descendants",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

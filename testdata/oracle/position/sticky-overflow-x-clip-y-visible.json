@@ -1,0 +1,9 @@
+{
+  "title": "overflow-x:clip with overflow-y:visible leaves sticky free to stick to outer scroller, unlike overflow-x:hidden",
+  "probes": [
+    {"layout": "#st1"},
+    {"layout": "#st2"},
+    {"css": "#wx-clip", "prop": "overflow-y"},
+    {"css": "#wx-hidden", "prop": "overflow-y"}
+  ]
+}

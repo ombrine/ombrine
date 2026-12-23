@@ -170,6 +170,14 @@ type tileCache struct {
 	// its form control items (painted with that state)
 	vtree *layout.Tree
 	vsigs map[layout.VolatileRect]bool
+	// iso: document extents of the isolated filter groups of isoTree
+	// (layout.Tree.IsolatedRects) at display generation isoGen and
+	// element scroll generation isoEsc; invalidate grows a rectangle
+	// meeting one to all of it
+	iso     []geom.Rect
+	isoTree *layout.Tree
+	isoGen  int
+	isoEsc  uint64
 	// scratch backs the image of multi-region paints (paintRegions)
 	scratch []uint8
 	// free holds band images of the bands dropped by the last
@@ -178,6 +186,11 @@ type tileCache struct {
 	// retired: images of published (shared) bands replaced by own(),
 	// reused once the compositor cannot read them any more
 	retired []retiredBand
+
+	// more: bands remain to prepaint while the page is idle (wantsFrame
+	// asks for another rendering step); moreSteps bounds those steps
+	more      bool
+	moreSteps int
 
 	// statistics (tests and benchmarks)
 	stats tileStats
@@ -289,6 +302,9 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 		tc.bands = map[int]*tileBand{}
 	}
 	bandCSS := float64(tileBandDev) / dpr
+	if tc.isoTree != tree || tc.isoGen != tree.DisplayGen() || tc.isoEsc != ds.elemScrollGen {
+		tc.iso, tc.isoTree, tc.isoGen, tc.isoEsc = tree.IsolatedRects(), tree, tree.DisplayGen(), ds.elemScrollGen
+	}
 	if content || tc.vtree != tree {
 		// canvas, frame, form control and inline SVG content is not
 		// covered by the band hashes: repaint it whenever it may have
@@ -336,7 +352,8 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	// painted per frame, nearest first, in the direction of the last
 	// scroll first.
 	now := time.Now()
-	if syDev != tc.syDev {
+	scrolled := syDev != tc.syDev
+	if scrolled {
 		up := syDev < tc.syDev
 		if dt := now.Sub(tc.speedAt).Seconds(); dt > 0 && dt < 0.5 && up == tc.up {
 			v := math.Abs(float64(syDev-tc.syDev)) / math.Max(dt, 0.008)
@@ -361,13 +378,19 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 		budget, ahead = 1, true
 		tc.ptree = tree
 	}
-	if p.queueLen() == 0 {
+	idle := p.queueLen() == 0
+	if idle {
 		budget = prepaintIdle
+		// an idle page prepaints far ahead, a few bands per rendering
+		// step (tc.more asks for the next one): a long script may come
+		// next, and the compositor can only show what is rasterized
+		nAhead = max(nAhead, prepaintIdleAhead)
 	}
 	if nAhead > prepaintBands {
 		// a fast scroll outruns one band per frame
 		budget = max(budget, prepaintPerFrame)
 	}
+	tc.more = false
 	if p.threadedScroll() && ds.parent == nil && prepaintOn {
 		_, docH := tree.DocumentSize()
 		lastDoc := int(math.Ceil(docH*dpr)) / tileBandDev
@@ -390,6 +413,26 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 			if b := tc.bands[i]; (b == nil || !b.valid || len(b.dirty) > 0 || b.tree != tree || b.scrollGen != ds.elemScrollGen) && len(pre) < budget {
 				pre = append(pre, i)
 			}
+		}
+		// bands left to prepaint within prepaintIdleAhead: another
+		// rendering step once the page is idle (wantsFrame), at most
+		// maxPrepaintSteps in a row without a scroll or content change
+		if content || scrolled {
+			tc.moreSteps = 0
+		}
+		if tc.moreSteps < maxPrepaintSteps {
+			for d := 0; d < prepaintIdleAhead && !tc.more; d++ {
+				i := fwd + d*step
+				if i < 0 || i > lastDoc || slices.Contains(pre, i) {
+					continue
+				}
+				if b := tc.bands[i]; b == nil || !b.valid || len(b.dirty) > 0 || b.tree != tree || b.scrollGen != ds.elemScrollGen {
+					tc.more = true
+				}
+			}
+		}
+		if tc.more {
+			tc.moreSteps++
 		}
 	}
 	// Visible bands not verified against this tree and element scroll
@@ -733,6 +776,13 @@ func (tc *tileCache) recheck(ds *docState) {
 func (tc *tileCache) invalidate(r geom.Rect) {
 	if len(tc.bands) == 0 || r.Empty() || !finiteRectE(r) {
 		return
+	}
+	for _, e := range tc.iso {
+		// a change inside an isolated filter group (a canvas, an
+		// animated image, a selection) changes its whole filtered extent
+		if r.Min.X < e.Max.X && e.Min.X < r.Max.X && r.Min.Y < e.Max.Y && e.Min.Y < r.Max.Y {
+			r = r.Union(e)
+		}
 	}
 	for i, b := range tc.bands {
 		if b.valid {

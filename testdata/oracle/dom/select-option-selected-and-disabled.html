@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Selectedness setting algorithm skips disabled first option and updates on DOM mutations</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}.r{height:40px}</style>
+</head><body>
+<select id=s1><option disabled value=a>A</option><option value=b>B</option><option value=c>C</option></select><select id=s2><option disabled value=x>X</option><option disabled value=y>Y</option></select><select id=s3 size=3><option value=p>P</option><option value=q>Q</option></select><select id=s4><option value=first>First</option><option selected value=second>Second</option><option selected value=third>Third</option></select>
+</body></html>

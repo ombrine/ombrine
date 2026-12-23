@@ -1,0 +1,7 @@
+{
+  "title": "overflow:hidden establishes a BFC containing floats and margins, whereas overflow:clip does not",
+  "probes": [
+    {"layout": "#h"},
+    {"layout": "#c"}
+  ]
+}

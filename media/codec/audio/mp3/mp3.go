@@ -239,7 +239,7 @@ func (d *Decoder) Decode(s media.Sample) (b *audio.Buffer, err error) {
 		d.outCh = info.Channels
 	}
 	if d.delay < 0 {
-		d.delay = int((int64(d.delayNS)*int64(rate) + int64(time.Second)/2) / int64(time.Second))
+		d.delay = audio.DurationFrames(d.delayNS, rate)
 	}
 	frames := info.Samples
 	och := d.outCh
@@ -269,7 +269,7 @@ func (d *Decoder) Decode(s media.Sample) (b *audio.Buffer, err error) {
 		pts += time.Duration(int64(skip) * int64(time.Second) / int64(rate))
 	}
 	if s.DiscardPadding > 0 && frames > 0 {
-		drop := min(frames, int((int64(s.DiscardPadding)*int64(rate)+int64(time.Second)/2)/int64(time.Second)))
+		drop := min(frames, audio.DurationFrames(s.DiscardPadding, rate))
 		frames -= drop
 		out = out[:frames*och]
 	}

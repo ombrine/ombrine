@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>box-shadow-multiple-order-and-overflow-clip</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#multi{margin:30px;width:60px;height:40px;background:#eee;
+       box-shadow:0 0 0 10px #ff2200, 0 0 0 20px #00aa22}
+#self-ov{margin:30px;width:60px;height:40px;overflow:hidden;background:#eee;
+         box-shadow:0 0 0 12px #2244ff}
+#par-ov{margin:30px;width:60px;height:40px;overflow:hidden;background:#eee}
+#kid{width:60px;height:40px;background:#ddd;box-shadow:0 0 0 12px #cc6600}
+</style></head>
+<body>
+<div id=multi></div>
+<div id=self-ov></div>
+<div id=par-ov><div id=kid></div></div>
+</body></html>

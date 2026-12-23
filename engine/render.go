@@ -160,6 +160,9 @@ func (p *Page) wantsFrame() bool {
 	if p.dirty || p.scrolled {
 		return true
 	}
+	if p.tiles.more && p.queueLen() == 0 {
+		return true // bands to prepaint for the compositor (tiles.go)
+	}
 	for _, ds := range p.allDocs() {
 		if ds.in.caretVisible() && ds.in.blinkPhase() != ds.in.paintedPhase {
 			return true
@@ -354,6 +357,7 @@ func (p *Page) renderStep() {
 		t := ds.doc.Title()
 		if t != p.title {
 			p.title = t
+			p.histSnap.dirty.Store(true) // the current entry's title (sessionhist.go)
 			if p.cfg.OnTitle != nil {
 				p.cfg.OnTitle(t)
 			}

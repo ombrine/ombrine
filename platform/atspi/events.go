@@ -125,6 +125,15 @@ func (b *Bridge) convert(bt evBatch, lastFocus *obj, haveFocus *bool) []signal {
 		return nil
 	}
 	var out []signal
+	// Whether the focus is in this tree reads the hosts' mirrors: do it
+	// before locking mr (lock order: host tree, then grafted tree).
+	inFocus := true
+	for _, e := range bt.evs {
+		if e.Kind == a11y.EventFocus {
+			inFocus = b.treeFocused(bt.tree)
+			break
+		}
+	}
 	mr.Read(func(v a11y.View) {
 		for _, e := range bt.evs {
 			n := v.Node(e.Node)
@@ -151,7 +160,7 @@ func (b *Bridge) convert(bt evBatch, lastFocus *obj, haveFocus *bool) []signal {
 							p = b.path(o)
 						}
 					}
-				} else if !b.treeFocused(bt.tree) {
+				} else if !inFocus {
 					continue // a background page moved its focus
 				}
 				if *haveFocus && *lastFocus != o {

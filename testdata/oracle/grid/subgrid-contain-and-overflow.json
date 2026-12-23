@@ -1,0 +1,24 @@
+{
+  "title": "subgrid disabled by contain: layout or non-grid parent, but works with overflow: hidden",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#c2"
+    },
+    {
+      "layout": "#o1"
+    },
+    {
+      "layout": "#o2"
+    },
+    {
+      "layout": "#f1"
+    },
+    {
+      "layout": "#f2"
+    }
+  ]
+}

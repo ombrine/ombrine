@@ -1,0 +1,31 @@
+{
+  "title": "combining tall vertical-align:top, tall vertical-align:bottom, and baseline boxes in both DOM orders",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#d1"
+    },
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#a3"
+    },
+    {
+      "layout": "#d2"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#b3"
+    }
+  ]
+}

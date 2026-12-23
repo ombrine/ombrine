@@ -1,0 +1,10 @@
+{
+  "title": "FormData dirname attribute (direct and inherited dir=rtl) and hidden _charset_ input",
+  "source": "original",
+  "probes": [
+    {
+      "js": "Array.from(new FormData(f).entries())"
+    }
+  ],
+  "known_failure": "dom: dirname entries always report ltr instead of the control's directionality (dir=rtl / dir=auto with RTL text)"
+}

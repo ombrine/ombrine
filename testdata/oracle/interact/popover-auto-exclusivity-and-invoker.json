@@ -1,0 +1,21 @@
+{
+  "title": "Auto popovers close sibling auto popovers while manual popovers stay open; button popovertarget toggles and outside click light-dismisses",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#btn"
+    },
+    {
+      "do": "click",
+      "sel": "#out"
+    }
+  ],
+  "probes": [
+    {
+      "js": "[R.init, document.getElementById('p1').matches(':popover-open'), document.getElementById('p2').matches(':popover-open'), document.getElementById('pm').matches(':popover-open')]"
+    }
+  ],
+  "known_failure": "webapi: Popover API is stubbed (no :popover-open, no auto exclusivity, no popovertarget invokers)"
+}

@@ -1,0 +1,19 @@
+{
+  "title": "white-space:pre-wrap trailing spaces before a forced newline take space for right/center alignment (conditionally hang only on overflow)",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#r2a"
+    },
+    {
+      "layout": "#r2b"
+    },
+    {
+      "layout": "#c2a"
+    },
+    {
+      "layout": "#c2b"
+    }
+  ],
+  "known_failure": "layout: break-spaces/pre-wrap: spaces before a forced break shift the following text"
+}

@@ -1,0 +1,21 @@
+{
+  "title": "Typing non-numeric text into input[type=number] sets validity.badInput and :invalid",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#n"
+    },
+    {
+      "do": "type",
+      "text": "12e"
+    }
+  ],
+  "probes": [
+    {
+      "js": "[n.value, n.validity.badInput, n.validity.valid, n.matches(':invalid'), n.checkValidity()]"
+    }
+  ],
+  "known_failure": "dom: type=number with non-numeric user input does not set validity.badInput"
+}

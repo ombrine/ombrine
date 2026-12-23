@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>sc-negative-zindex-vs-parent-bg</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.box{position:relative;width:140px;height:80px;background:#ccc;margin:10px}
+#sc{z-index:0}
+#nosc{z-index:auto}
+.neg{position:absolute;left:10px;top:10px;width:50px;height:50px;z-index:-1;background:#c00}
+.flow{width:100px;height:30px;background:#06c}
+</style></head>
+<body>
+<div id=sc class=box><div id=neg-in-sc class=neg></div><div id=flow-in-sc class=flow></div></div>
+<div id=nosc class=box><div id=neg-no-sc class=neg></div></div>
+</body></html>

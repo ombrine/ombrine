@@ -302,6 +302,7 @@ func (h *idbStore) revertIndexes() {
 			kept = append(kept, ix)
 		}
 	}
+	clear(h.deletedIx[len(kept):])
 	h.deletedIx = kept
 }
 

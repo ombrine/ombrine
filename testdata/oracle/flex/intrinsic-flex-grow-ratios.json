@@ -1,0 +1,24 @@
+{
+  "title": "inline-flex and max-content flex container intrinsic width with unequal flex-grow ratios",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#f1"
+    },
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#f2"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#b2"
+    }
+  ]
+}

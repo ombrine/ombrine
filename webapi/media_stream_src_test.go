@@ -86,7 +86,6 @@ func newLiveEnv(t *testing.T, body string) (*webapitest.Env, *liveHost) {
 			return lh
 		},
 	})
-	webapi.InstallMediaCaptureForTest(e.W)
 	e.Run(`window.__streams = []; window.__stopAll = () => { for (const s of __streams) s.getTracks().forEach(t => t.stop()); }`)
 	t.Cleanup(func() { e.Eval(`__stopAll()`) })
 	return e, lh
@@ -186,6 +185,27 @@ func TestVideoSrcObjectCamera(t *testing.T) {
 	if frameOf(e, "video") != nil {
 		t.Error("frame after srcObject = null")
 	}
+	noErrors(t, e)
+}
+
+// TestCanvasDrawLiveVideo: drawImage(<video>) of a camera stream draws
+// its current frame, and the canvas stays origin-clean (pages read
+// camera pixels for previews and effects).
+func TestCanvasDrawLiveVideo(t *testing.T) {
+	e, _ := newLiveEnv(t, `<video></video><canvas width=64 height=48></canvas>`)
+	await(t, e, `navigator.mediaDevices.getUserMedia({video: true}).then(s => { __streams.push(s); window.s = s; })`)
+	e.Run(`window.v = document.querySelector('video'); window.cx = document.querySelector('canvas').getContext('2d');
+		window.drawn = () => { cx.clearRect(0, 0, 64, 48); cx.drawImage(v, 0, 0, 64, 48);
+			const d = cx.getImageData(0, 0, 64, 48).data; let n = 0;
+			for (let i = 3; i < d.length; i += 4) if (d[i] === 255) n++;
+			return n; };
+		window.before = drawn();
+		v.srcObject = s; v.play();`)
+	if !e.WaitJS(5*time.Second, `v.readyState >= 2`) {
+		t.Fatal("no frames")
+	}
+	skipWithoutHooks(t, e)
+	check(t, e, `before`, "0", `drawn()`, "3072")
 	noErrors(t, e)
 }
 

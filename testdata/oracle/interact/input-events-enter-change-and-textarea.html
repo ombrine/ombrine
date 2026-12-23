@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Pressing Enter in text input fires change before blur; pressing Enter in textarea fires beforeinput(insertLineBreak) and input</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.L=[];function log(s){L.push(String(s))}</script>
+</head><body>
+<input id=t type=text style="position:absolute;left:10px;top:10px;width:150px;height:24px"><textarea id=ta style="position:absolute;left:10px;top:50px;width:150px;height:60px"></textarea><script>["keydown","keypress","beforeinput","input","keyup","change"].forEach(function(ev){  t.addEventListener(ev,function(e){if(ev==="change"||e.key==="Enter"||ev==="beforeinput"||ev==="input")log("t:"+ev+":"+(e.key||e.inputType||""));});  ta.addEventListener(ev,function(e){if(e.key==="Enter"||ev==="beforeinput"||ev==="input")log("ta:"+ev+":"+(e.key||e.inputType||"")+(ev==="beforeinput"||ev==="input"?":"+JSON.stringify(e.data):""));});});</script>
+</body></html>

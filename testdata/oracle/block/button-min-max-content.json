@@ -1,0 +1,25 @@
+{
+  "title": "Button sizing inside min-content, max-content, and constrained flex container",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#c2"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#b3"
+    },
+    {
+      "layout": "#b4"
+    }
+  ]
+}

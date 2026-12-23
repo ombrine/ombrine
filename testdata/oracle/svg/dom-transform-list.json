@@ -1,0 +1,8 @@
+{
+  "title": "SVGTransformList and SVGTransform mutation, attribute sync, live matrix write, and consolidate",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

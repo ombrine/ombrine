@@ -18,10 +18,10 @@ type frameProbs struct {
 }
 
 // maxFirstPartition is the largest first partition the 19-bit size field
-// can describe.
-const maxFirstPartition = 1<<19 - 1
+// can describe (a variable for tests).
+var maxFirstPartition = 1<<19 - 1
 
-var errFrameTooLarge = errors.New("vp8enc: first partition exceeds 512 KiB")
+var errFrameTooLarge = errors.New("vp8enc: first partition too large")
 
 // computeProbs gathers counts and chooses the frame's probabilities.
 func (fe *frameEnc) computeProbs(fp *frameProbs) {
@@ -207,7 +207,8 @@ func (fe *frameEnc) packPartition(k int, fp *frameProbs) []byte {
 // assemble writes the complete frame into dst (reused) and returns it.
 func (fe *frameEnc) assemble(dst []byte, fp *frameProbs, parallel bool) ([]byte, error) {
 	n := 1 << fe.log2Parts
-	parts := make([][]byte, n)
+	var partsArr [8][]byte
+	parts := partsArr[:n]
 	if parallel && n > 1 {
 		var wg sync.WaitGroup
 		var perr any

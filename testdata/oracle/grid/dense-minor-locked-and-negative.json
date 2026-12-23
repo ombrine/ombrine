@@ -1,0 +1,36 @@
+{
+  "title": "sparse vs dense auto-placement with minor-axis locked items and negative column creating implicit tracks before explicit grid",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#dn"
+    },
+    {
+      "layout": "#d1"
+    },
+    {
+      "layout": "#d2"
+    },
+    {
+      "layout": "#d3"
+    },
+    {
+      "layout": "#d4"
+    },
+    {
+      "layout": "#sn"
+    },
+    {
+      "layout": "#s1"
+    },
+    {
+      "layout": "#s2"
+    },
+    {
+      "layout": "#s3"
+    },
+    {
+      "layout": "#s4"
+    }
+  ]
+}

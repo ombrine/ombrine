@@ -1,0 +1,25 @@
+{
+  "title": "inline-grid with empty first cell synthesizes container baseline from first cell, not entire grid bottom",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#ref1"
+    },
+    {
+      "layout": "#ig1"
+    },
+    {
+      "layout": "#ref2"
+    },
+    {
+      "layout": "#ig2"
+    },
+    {
+      "layout": "#w1"
+    },
+    {
+      "layout": "#wrap"
+    }
+  ],
+  "known_failure": "layout/grid: an inline-grid whose first cell is empty gets no synthesized baseline (misaligned in its line box)"
+}

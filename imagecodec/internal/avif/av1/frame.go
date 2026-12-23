@@ -1,6 +1,8 @@
 package av1
 
 import (
+	"sync"
+
 	"browser/imagecodec/internal/avif/av1/post"
 	"browser/imagecodec/internal/common"
 
@@ -113,14 +115,28 @@ func (d *decoder) newFrameState() (*frameState, error) {
 			if !ok {
 				return nil, common.Errorf(common.ErrLimit, "av1: frame too large")
 			}
-			fs.planes[p] = plane{pix: make([]uint16, n), stride: w, w: w, h: h}
+			var pix []uint16
+			if d.still != nil {
+				// Recycled (and cleared) buffer of an earlier decode.
+				d.still.pix[p] = reuse(d.still.pix[p], n)
+				pix = d.still.pix[p]
+			} else {
+				pix = make([]uint16, n)
+			}
+			fs.planes[p] = plane{pix: pix, stride: w, w: w, h: h}
 		}
 	}
-	// A VideoDecoder reuses the arrays of the previous frame (cleared).
+	// A VideoDecoder reuses the arrays of the previous frame (cleared), a
+	// still decode those of an earlier decode.
 	old := &frameState{}
 	if d.vs != nil && d.vs.fsCache != nil {
 		old = d.vs.fsCache
 		d.vs.fsCache = nil
+	} else if d.still != nil {
+		if d.still.fs != nil {
+			old = d.still.fs
+		}
+		d.still.fs = fs
 	}
 	mis := f.MiRows * f.MiCols
 	fs.MiSizes = reuse(old.MiSizes, mis)
@@ -202,4 +218,41 @@ func reuse[T any](b []T, n int) []T {
 		return b
 	}
 	return make([]T, n)
+}
+
+// stillBufs are the large buffers of one still-image decode (planes, mode
+// info arrays, post filter state), recycled through stillPool so that
+// decoding many images does not allocate (and garbage collect) them each
+// time. A Decode takes one; the returned frame's Release puts it back.
+type stillBufs struct {
+	pix  [3][]uint16
+	fs   *frameState // its arrays are reused by the next frame (cleared)
+	post post.Cache
+}
+
+var stillPool sync.Pool
+
+// maxPooledSamples bounds the plane memory kept in stillPool per entry:
+// buffers of very large images are left to the garbage collector.
+const maxPooledSamples = 24 << 20
+
+func getStillBufs() *stillBufs {
+	if b, ok := stillPool.Get().(*stillBufs); ok {
+		return b
+	}
+	return &stillBufs{}
+}
+
+func putStillBufs(b *stillBufs) {
+	if b == nil {
+		return
+	}
+	n := 0
+	for _, p := range b.pix {
+		n += cap(p)
+	}
+	if n > maxPooledSamples {
+		return
+	}
+	stillPool.Put(b)
 }

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>pattern-transform-and-snapshot</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="60" height="60"></canvas>
+<script>
+function px(x,a,b){return Array.from(x.getImageData(a,b,1,1).data);}
+var src = document.createElement("canvas");
+src.width = 10; src.height = 10;
+var sx = src.getContext("2d");
+sx.fillStyle = "#ff0000"; sx.fillRect(0, 0, 5, 10);
+sx.fillStyle = "#0000ff"; sx.fillRect(5, 0, 5, 10);
+var x = document.getElementById("c").getContext("2d");
+x.imageSmoothingEnabled = false;
+var pDef = x.createPattern(src, ""); // "" means "repeat"
+var pNo = x.createPattern(src, "no-repeat");
+var pX = x.createPattern(src, "repeat-x");
+// Mutate source AFTER pattern creation -> pattern must keep snapshot!
+sx.fillStyle = "#00ff00"; sx.fillRect(0, 0, 10, 10);
+x.fillStyle = pDef;
+x.fillRect(0, 0, 30, 30);
+var snapAndRepeat = [px(x, 2, 2), px(x, 12, 12), px(x, 17, 12)];
+x.clearRect(0, 0, 60, 60);
+pNo.setTransform({e: 20, f: 20});
+x.fillStyle = pNo;
+x.fillRect(0, 0, 60, 60);
+var noRepTrans = [px(x, 2, 2), px(x, 22, 22), px(x, 27, 22), px(x, 35, 22)];
+x.clearRect(0, 0, 60, 60);
+x.fillStyle = pX;
+x.fillRect(0, 0, 60, 60);
+var repX = [px(x, 22, 2), px(x, 2, 22)];
+var badRepErr = "";
+try { x.createPattern(src, "bogus"); } catch (e) { badRepErr = e.name; }
+window.res = { snapAndRepeat: snapAndRepeat, noRepTrans: noRepTrans, repX: repX, badRepErr: badRepErr };
+</script>
+</body></html>

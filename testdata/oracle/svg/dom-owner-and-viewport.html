@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>dom-owner-and-viewport</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg id="outer" width="100" height="100" xmlns="http://www.w3.org/2000/svg">
+  <defs><rect id="inDefs" width="10" height="10"/><symbol id="sym"><rect id="inSym" width="10" height="10"/></symbol></defs>
+  <rect id="inOuter" width="10" height="10"/>
+  <svg id="inner" width="50" height="50">
+    <rect id="inInner" width="10" height="10"/>
+  </svg>
+</svg>
+<script>
+function idOf(n){return n ? n.id : null;}
+var det = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+var detR = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+det.id = "det"; det.appendChild(detR);
+var ids = ["outer","inDefs","inSym","inOuter","inner","inInner"];
+window.res = {};
+ids.forEach(function(id){
+  var el = document.getElementById(id);
+  window.res[id] = [idOf(el.ownerSVGElement), idOf(el.viewportElement)];
+});
+window.res.det = [idOf(det.ownerSVGElement), idOf(det.viewportElement)];
+window.res.detR = [idOf(detR.ownerSVGElement), idOf(detR.viewportElement)];
+</script>
+</body></html>

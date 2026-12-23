@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>innerHTML uses proper HTML fragment parsing context for table, tbody, tr, colgroup, and select</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<table id=tbl></table>
+<table id=tbl2><tbody id=tb></tbody></table>
+<table id=tbl3><tr id=tr></tr></table>
+<select id=sel></select>
+<script>
+var tbl=document.getElementById("tbl"), tb=document.getElementById("tb"), tr=document.getElementById("tr"), sel=document.getElementById("sel");
+tbl.innerHTML = "<tr><td>1</td></tr>";
+tb.innerHTML = "<tr><td>2</td></tr>";
+tr.innerHTML = "<td>3</td><th>4</th>";
+sel.innerHTML = "<option value=a>A</option><optgroup label=g><option>B</option></optgroup><div>ignored</div>";
+R.tbl = tbl.innerHTML;
+R.tb = tb.innerHTML;
+R.tr = tr.innerHTML;
+R.sel = [sel.innerHTML, sel.options.length];
+</script>
+</body></html>

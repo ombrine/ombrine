@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>clip-path-svg-url-and-inline</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#b1{width:120px;height:120px;background:#ff3300;clip-path:url(#cp1)}
+#b2{margin-top:10px;width:120px;height:120px;background:#0033ff;clip-path:url(#cp2)}
+#wrap{margin-top:10px;line-height:40px}
+#inl{background:#00aa00;padding:10px 30px;clip-path:inset(0px 30px)}
+</style></head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <clipPath id="cp1"><rect x="20" y="20" width="60" height="60"/></clipPath>
+    <clipPath id="cp2" clipPathUnits="objectBoundingBox"><rect x="0.25" y="0.25" width="0.5" height="0.5"/></clipPath>
+  </defs>
+</svg>
+<div id=b1></div>
+<div id=b2></div>
+<div id=wrap><span id=inl>INLINECLIP</span></div>
+</body></html>

@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D roundRect with negative width/height mirrors corners and reverses winding",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

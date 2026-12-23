@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D isPointInPath(path2d, x, y, rule) under translate, scale and rotate CTM",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

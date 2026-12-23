@@ -1,0 +1,7 @@
+{
+  "title": "mask-clip: no-clip allows box-shadow ink overflow outside border-box while mask-clip: border-box clips it",
+  "probes": [
+    {"paint": "#cc1199"},
+    {"paint": "#1199cc"}
+  ]
+}

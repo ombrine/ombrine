@@ -1,0 +1,27 @@
+{
+  "title": "text-align-last applies to a single-line block (right, center, end, justify) in LTR and RTL",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#d1"
+    },
+    {
+      "layout": "#d2"
+    },
+    {
+      "layout": "#e1"
+    },
+    {
+      "layout": "#f1"
+    }
+  ]
+}

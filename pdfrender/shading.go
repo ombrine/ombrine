@@ -616,18 +616,23 @@ func (in *interp) paintMesh(sh *shading, m geom.Matrix, clip geom.Rect) {
 			lut[i] = sh.color([]float64{tv})
 		}
 	}
-	for ti, t := range sh.tris {
-		if ti&1023 == 0 {
-			if err := in.b.Err(); err != nil {
-				in.fail(err)
-				return
-			}
-		}
+	for _, t := range sh.tris {
 		var p [3]geom.Point
 		var rgb [3][3]float64
 		var tv [3]float64
 		for k := 0; k < 3; k++ {
 			p[k] = m.Apply(t[k].p)
+		}
+		// charge each triangle's device box (also polls the deadline):
+		// a million overlapping full-canvas triangles used to fill
+		// billions of pixels between polls every 1024 triangles
+		tb := devBounds(geom.Rect{Min: geom.Pt(math.Min(p[0].X, math.Min(p[1].X, p[2].X)), math.Min(p[0].Y, math.Min(p[1].Y, p[2].Y))),
+			Max: geom.Pt(math.Max(p[0].X, math.Max(p[1].X, p[2].X)), math.Max(p[0].Y, math.Max(p[1].Y, p[2].Y)))}, clip).Intersect(rb)
+		if err := in.b.ChargePaint(int64(tb.Dx()) * int64(tb.Dy())); err != nil {
+			in.fail(err)
+			return
+		}
+		for k := 0; k < 3; k++ {
 			if lut != nil {
 				tv[k] = at(t[k].c, 0)
 			} else {

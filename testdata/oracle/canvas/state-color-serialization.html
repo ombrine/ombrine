@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>state-color-serialization</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="20" height="20" style="color:#123456"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+function testColor(val) {
+  x.fillStyle = "#000000";
+  x.fillStyle = val;
+  return x.fillStyle;
+}
+window.res = {
+  hex3: testColor("#abc"),
+  hex8: testColor("#112233ff"),
+  named: testColor("rebeccapurple"),
+  rgb: testColor("rgb(10, 20, 30)"),
+  rgba0: testColor("transparent"),
+  rgbaHalf: testColor("rgba(255, 0, 0, 0.5)"),
+  hsl: testColor("hsl(240, 100%, 50%)"),
+  cur: testColor("currentColor"),
+  invalid: (function(){ x.fillStyle="#abcdef"; x.fillStyle="not-a-color"; return x.fillStyle; })(),
+  colorSrgb: testColor("color(srgb 0.5 0.25 0.75)"),
+  lab: testColor("lab(50 40 30)"),
+  oklch: testColor("oklch(0.6 0.15 200)")
+};
+</script>
+</body></html>

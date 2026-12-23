@@ -1,0 +1,9 @@
+{
+  "title": "SVGPointList on polygon/polyline and SVGTextContentElement char metrics",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ],
+  "known_failure": "webapi: polygon.points, SVGTextContentElement.getSubStringLength and getStartPositionOfChar are missing"
+}

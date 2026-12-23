@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>clip-path-geometry-boxes</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.box{position:absolute;top:10px;width:80px;height:60px;padding:15px;border:15px solid #999;background:#00cc99}
+#b1{left:10px;clip-path:padding-box}
+#b2{left:170px;clip-path:content-box}
+#b3{left:330px;clip-path:inset(10px) content-box}
+</style></head>
+<body>
+<div id=b1 class=box></div>
+<div id=b2 class=box></div>
+<div id=b3 class=box></div>
+</body></html>

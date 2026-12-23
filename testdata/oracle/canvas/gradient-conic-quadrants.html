@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>gradient-conic-quadrants</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="100" height="100"></canvas>
+<script>
+function px(x,a,b){return Array.from(x.getImageData(a,b,1,1).data);}
+var x = document.getElementById("c").getContext("2d");
+// Hard-stop 4-quadrant conic gradient starting at angle 0 (+x axis, clockwise)
+var g = x.createConicGradient(0, 50, 50);
+g.addColorStop(0.0, "#ff0000"); g.addColorStop(0.25, "#ff0000");
+g.addColorStop(0.25, "#00ff00"); g.addColorStop(0.5, "#00ff00");
+g.addColorStop(0.5, "#0000ff"); g.addColorStop(0.75, "#0000ff");
+g.addColorStop(0.75, "#ffff00"); g.addColorStop(1.0, "#ffff00");
+x.fillStyle = g;
+x.fillRect(0, 0, 100, 100);
+var q0 = [px(x, 75, 75), px(x, 25, 75), px(x, 25, 25), px(x, 75, 25)];
+// Rotated by PI/2
+var g2 = x.createConicGradient(Math.PI/2, 50, 50);
+g2.addColorStop(0.0, "#ff0000"); g2.addColorStop(0.25, "#ff0000");
+g2.addColorStop(0.25, "#00ff00"); g2.addColorStop(0.5, "#00ff00");
+g2.addColorStop(0.5, "#0000ff"); g2.addColorStop(0.75, "#0000ff");
+g2.addColorStop(0.75, "#ffff00"); g2.addColorStop(1.0, "#ffff00");
+x.fillStyle = g2;
+x.fillRect(0, 0, 100, 100);
+var q90 = [px(x, 75, 75), px(x, 25, 75), px(x, 25, 25), px(x, 75, 25)];
+window.res = { q0: q0, q90: q90 };
+</script>
+</body></html>

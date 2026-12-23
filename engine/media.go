@@ -16,6 +16,7 @@ package engine
 import (
 	"image"
 	"math"
+	"sync/atomic"
 
 	"browser/dom"
 	"browser/gfx"
@@ -83,7 +84,8 @@ func (ds *docState) mediaWin() mediaWindow {
 
 // OpenAudio implements webapi.MediaHost.
 func (h webHost) OpenAudio(sampleRate, channels int) (pipeline.AudioStream, error) {
-	s, warn, err := platform.OpenAudioOrSilent(platform.AudioConfig{SampleRate: sampleRate, Channels: channels, Name: "browser-go"})
+	// a callStream: echo reference, macOS voice output (rtcaudio.go)
+	s, warn, err := openPageAudio(platform.AudioConfig{SampleRate: sampleRate, Channels: channels, Name: "browser-go"})
 	if err != nil {
 		return nil, err
 	}
@@ -120,6 +122,14 @@ func (h webHost) MediaFrameChanged(n *dom.Node) {
 	ds.p.dirty = true
 }
 
+// autoplayNoGesture is Chromium's --autoplay-policy=no-user-gesture-required
+// (the -autoplay command-line flag, for test harnesses): every document
+// counts as activated for autoplay and AudioContext.
+var autoplayNoGesture atomic.Bool
+
+// SetAutoplayWithoutGesture turns the autoplay policy off for this process.
+func SetAutoplayWithoutGesture(on bool) { autoplayNoGesture.Store(on) }
+
 // HasStickyActivation implements webapi.StickyActivationHost (autoplay
 // and AudioContext). As Chromium's AutoplayPolicy::IsDocumentAllowedToPlay,
 // an ancestor's activation counts only while every frame on the way up
@@ -127,6 +137,9 @@ func (h webHost) MediaFrameChanged(n *dom.Node) {
 // 'self'): same-origin frames inherit it, a cross-origin frame needs
 // allow="autoplay" (security review 3, M5).
 func (h webHost) HasStickyActivation() bool {
+	if autoplayNoGesture.Load() {
+		return true
+	}
 	for d, i := h.ds, 0; d != nil && i < 64; d, i = d.parent, i+1 {
 		if d.stickyActivation {
 			return true

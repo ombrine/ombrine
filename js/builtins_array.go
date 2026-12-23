@@ -534,7 +534,7 @@ func (rt *Runtime) initArray() {
 				a = rt.newArray(0)
 			}
 			k := int64(0)
-			err := rt.iterate(items, func(v Value) error {
+			err := rt.iterateMethod(items, m, func(v Value) error {
 				if mapFn.kind != KindUndefined {
 					var err error
 					v, err = rt.call(mapFn.obj(), thisArg, []Value{v, Number(float64(k))})

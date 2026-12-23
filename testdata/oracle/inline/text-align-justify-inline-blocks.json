@@ -1,0 +1,24 @@
+{
+  "title": "text-align:justify distributes space between inline-blocks separated by spaces and keeps non-spaced blocks adjacent",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#a3"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#b3"
+    }
+  ]
+}

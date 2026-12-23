@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>grid-template-areas adding explicit tracks beyond grid-template-columns uses grid-auto-columns</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g{display:grid;grid-template-areas:"a b c";grid-template-columns:50px;grid-auto-columns:70px 110px;grid-auto-rows:30px;width:400px}
+#a{grid-area:a}
+#b{grid-area:b}
+#c{grid-area:c}
+#d{grid-column:4;grid-row:1}
+</style></head>
+<body>
+<div id=g><div id=a></div><div id=b></div><div id=c></div><div id=d></div></div>
+</body></html>

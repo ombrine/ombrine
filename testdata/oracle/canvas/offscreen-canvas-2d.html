@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>offscreen-canvas-2d</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="40" height="40"></canvas>
+<script>
+function px(x,a,b){return Array.from(x.getImageData(a,b,1,1).data);}
+var hasOC = typeof OffscreenCanvas === "function";
+if (!hasOC) {
+  window.res = { hasOC: false };
+} else {
+  var oc = new OffscreenCanvas(20, 20);
+  var ox = oc.getContext("2d");
+  ox.fillStyle = "#11aa33";
+  ox.fillRect(0, 0, 20, 20);
+  var before = px(ox, 5, 5);
+  var bm = oc.transferToImageBitmap();
+  var afterTransfer = px(ox, 5, 5); // must be cleared to transparent
+  var x = document.getElementById("c").getContext("2d");
+  x.drawImage(bm, 10, 10);
+  var drawn = px(x, 15, 15);
+  var outside = px(x, 5, 5);
+  window.res = {
+    hasOC: true,
+    bmDims: [bm.width, bm.height],
+    before: before,
+    afterTransfer: afterTransfer,
+    drawn: drawn,
+    outside: outside
+  };
+}
+</script>
+</body></html>

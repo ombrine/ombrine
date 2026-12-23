@@ -1,0 +1,23 @@
+{
+  "title": "a child span with its own explicit font-size or color must not be overwritten by ::first-line",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#p"
+    },
+    {
+      "layout": "#inh"
+    },
+    {
+      "layout": "#child"
+    },
+    {
+      "paint": "#cc0000"
+    },
+    {
+      "paint": "#0000cc"
+    }
+  ],
+  "known_failure": "layout: ::first-line styles override a child span's own styles (they should only be inherited)"
+}

@@ -1,0 +1,9 @@
+{
+  "title": "computed box-shadow serialization for omitted blur/spread, inset placement, currentcolor, negative spread, and multiple shadows",
+  "probes": [
+    {"css": "#s1", "prop": "box-shadow"},
+    {"css": "#s2", "prop": "box-shadow"},
+    {"css": "#s3", "prop": "box-shadow"},
+    {"css": "#s4", "prop": "box-shadow"}
+  ]
+}

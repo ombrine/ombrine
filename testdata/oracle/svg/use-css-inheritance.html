@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>use-css-inheritance</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<div style="color:#e11010;--swatch:#10e110">
+<svg width="200" height="80" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <rect id="cur" width="40" height="40" fill="currentColor"/>
+    <rect id="vrc" width="40" height="40" style="fill:var(--swatch)"/>
+  </defs>
+  <use href="#cur" x="10" y="10"/>
+  <use href="#cur" x="60" y="10" style="color:#1010e1"/>
+  <use href="#vrc" x="110" y="10"/>
+</svg>
+</div>
+</body></html>

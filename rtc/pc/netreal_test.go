@@ -5,9 +5,11 @@ import (
 	"runtime"
 	"testing"
 	"time"
+	"weak"
 
 	"browser/internal/rtctest/fake"
 	"browser/internal/rtctest/vnet"
+	"browser/media/codec/video"
 	"browser/media/mstream"
 	"browser/rtc"
 	"browser/rtc/datachannel"
@@ -42,6 +44,7 @@ type rtPeer struct {
 	pending []pc.ICECandidateInit
 	dcs     []*pc.DataChannel
 	conn    string
+	onTrack func(*pc.Receiver, []*mstream.Stream)
 }
 
 func (p *rtPeer) OnICECandidate(c *pc.ICECandidateInit, _ string) {
@@ -61,14 +64,18 @@ func (p *rtPeer) flush() {
 	p.pending = nil
 }
 
-func (p *rtPeer) OnICECandidateError(string, int, string, int, string)     {}
-func (p *rtPeer) OnTrack(*pc.Receiver, *pc.Transceiver, []*mstream.Stream) {}
-func (p *rtPeer) OnDataChannel(d *pc.DataChannel)                          { p.dcs = append(p.dcs, d) }
-func (p *rtPeer) OnSignalingStateChange(string)                            {}
-func (p *rtPeer) OnICEConnectionStateChange(string)                        {}
-func (p *rtPeer) OnICEGatheringStateChange(string)                         {}
-func (p *rtPeer) OnConnectionStateChange(s string)                         { p.conn = s }
-func (p *rtPeer) OnNegotiationNeeded()                                     {}
+func (p *rtPeer) OnICECandidateError(string, int, string, int, string) {}
+func (p *rtPeer) OnTrack(r *pc.Receiver, _ *pc.Transceiver, ss []*mstream.Stream) {
+	if p.onTrack != nil {
+		p.onTrack(r, ss)
+	}
+}
+func (p *rtPeer) OnDataChannel(d *pc.DataChannel)   { p.dcs = append(p.dcs, d) }
+func (p *rtPeer) OnSignalingStateChange(string)     {}
+func (p *rtPeer) OnICEConnectionStateChange(string) {}
+func (p *rtPeer) OnICEGatheringStateChange(string)  {}
+func (p *rtPeer) OnConnectionStateChange(s string)  { p.conn = s }
+func (p *rtPeer) OnNegotiationNeeded()              {}
 
 // TestSystemNetLoopback connects two peer connections over the host's
 // loopback interface with real sockets, goroutine transport loops and
@@ -97,6 +104,14 @@ func TestSystemNetLoopback(t *testing.T) {
 // from a to b) and waits for the channel to open.
 func loopbackPair(t *testing.T, loop pageLoop, probe pc.CodecProbe) (a, b *rtPeer, dc *pc.DataChannel, ao *dcObs) {
 	t.Helper()
+	return loopbackPairWith(t, loop, probe, nil, nil)
+}
+
+// loopbackPairWith is loopbackPair sending the given local tracks (nil:
+// fresh idle fake tracks when probe is set); onTrack sees b's remote
+// tracks.
+func loopbackPairWith(t *testing.T, loop pageLoop, probe pc.CodecProbe, tracks []*mstream.Track, onTrack func(*pc.Receiver, []*mstream.Stream)) (a, b *rtPeer, dc *pc.DataChannel, ao *dcObs) {
+	t.Helper()
 	mk := func() *rtPeer {
 		env := &pc.Env{Net: pc.SystemNet(), Clock: rtc.SystemClock, Post: loop.post, Codecs: probe,
 			Policy: func() rtc.Policy { return rtc.Policy{IPHandling: rtc.AllInterfaces, AllowLoopback: true} }}
@@ -110,9 +125,13 @@ func loopbackPair(t *testing.T, loop pageLoop, probe pc.CodecProbe) (a, b *rtPee
 	}
 	a, b = mk(), mk()
 	a.other, b.other = b, a
+	b.onTrack = onTrack
 	if probe != nil {
-		clk := vnet.NewClock(time.Now()) // sources stay idle: the pipelines exist, no frames flow
-		for _, tr := range []*mstream.Track{mstream.NewTrack(fake.NewAudioSource(clk, 48000)), mstream.NewTrack(fake.NewVideoSource(clk, 160, 120, 30))} {
+		if tracks == nil {
+			clk := vnet.NewClock(time.Now()) // sources stay idle: the pipelines exist, no frames flow
+			tracks = []*mstream.Track{mstream.NewTrack(fake.NewAudioSource(clk, 48000)), mstream.NewTrack(fake.NewVideoSource(clk, 160, 120, 30))}
+		}
+		for _, tr := range tracks {
 			if _, err := a.AddTrack(tr, "s"); err != nil {
 				t.Fatal(err)
 			}
@@ -175,23 +194,58 @@ func TestCreateCloseNoLeak(t *testing.T) {
 			}
 		}
 	}
+	// Every consumer of media around a call, as a page keeps them: the
+	// local camera and microphone tracks live across calls (each call's
+	// send pipelines are their sinks), and each remote track gets an
+	// audio or video sink and joins a page-lifetime stream; all are
+	// removed after hang-up. Closed connections must become garbage.
+	clk := vnet.NewClock(time.Now())
+	shared := []*mstream.Track{mstream.NewTrack(fake.NewAudioSource(clk, 48000)), mstream.NewTrack(fake.NewVideoSource(clk, 160, 120, 30))}
+	defer func() {
+		for _, tr := range shared {
+			tr.Stop()
+		}
+	}()
+	page := mstream.NewStream()
+	var remote []*mstream.Track
+	sink := &nopSink{}
+	onTrack := func(r *pc.Receiver, _ []*mstream.Stream) {
+		tr := r.Track()
+		remote = append(remote, tr)
+		tr.AddAudioSink(sink)
+		tr.AddVideoSink(sink)
+		page.AddTrack(tr)
+	}
+	hangUp := func(a, b *rtPeer) {
+		a.Close()
+		b.Close()
+		for _, tr := range remote {
+			tr.RemoveAudioSink(sink)
+			tr.RemoveVideoSink(sink)
+			page.RemoveTrack(tr)
+		}
+		remote = nil
+	}
 	// One warm-up pair so lazily started process singletons are counted
 	// in the baseline.
-	a, b, _, _ := loopbackPair(t, loop, probeFake)
-	a.Close()
-	b.Close()
+	a, b, _, _ := loopbackPairWith(t, loop, probeFake, shared, onTrack)
+	hangUp(a, b)
 	drain(200 * time.Millisecond)
 	runtime.GC()
 	base := runtime.NumGoroutine()
 	var ms runtime.MemStats
 	runtime.ReadMemStats(&ms)
 	baseHeap := ms.HeapAlloc
+	var gone []weak.Pointer[pc.PeerConnection]
 	for i := 0; i < n; i++ {
-		a, b, dc, _ := loopbackPair(t, loop, probeFake)
+		a, b, dc, _ := loopbackPairWith(t, loop, probeFake, shared, onTrack)
+		if len(remote) != 2 {
+			t.Fatalf("pair %d: %d remote tracks", i, len(remote))
+		}
 		_ = dc.Send(false, []byte("x"))
 		drain(20 * time.Millisecond)
-		a.Close()
-		b.Close()
+		gone = append(gone, weak.Make(a.PeerConnection), weak.Make(b.PeerConnection))
+		hangUp(a, b)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -206,9 +260,34 @@ func TestCreateCloseNoLeak(t *testing.T) {
 			t.Fatalf("goroutines %d after %d pairs, baseline %d\n%s", g, n, base, buf[:runtime.Stack(buf, true)])
 		}
 	}
+	// (a stopped runtime timer can keep its closure until its P next
+	// runs timers: retry for a while)
+	var alive []int
+	for try := 0; ; try++ {
+		alive = alive[:0]
+		for i, w := range gone {
+			if w.Value() != nil {
+				alive = append(alive, i)
+			}
+		}
+		if len(alive) == 0 || try == 20 {
+			break
+		}
+		drain(50 * time.Millisecond)
+		runtime.GC()
+	}
+	if len(alive) > 0 {
+		t.Errorf("%d of %d closed peer connections still reachable (indices %v)", len(alive), len(gone), alive)
+	}
 	runtime.ReadMemStats(&ms)
 	if grow := int64(ms.HeapAlloc) - int64(baseHeap); grow > 16<<20 {
 		t.Fatalf("heap grew by %d MiB over %d pairs", grow>>20, n)
 	}
 	t.Logf("%d pairs: goroutines %d (baseline %d), heap %+d KiB", n, runtime.NumGoroutine(), base, (int64(ms.HeapAlloc)-int64(baseHeap))>>10)
 }
+
+// nopSink consumes nothing (goroutine-safe).
+type nopSink struct{}
+
+func (*nopSink) OnAudio(*mstream.AudioChunk)     {}
+func (*nopSink) OnFrame(*video.Frame, time.Time) {}

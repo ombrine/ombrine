@@ -50,14 +50,15 @@ type sseEvent struct {
 
 // sseReader reads events from a stream.
 type sseReader struct {
-	br     *bufio.Reader
-	lim    Limits
-	total  int64
-	events int
-	data   bytes.Buffer
-	name   string
-	line   []byte
-	idle   *idleReader
+	br      *bufio.Reader
+	lim     Limits
+	total   int64
+	events  int
+	data    bytes.Buffer
+	name    string
+	line    []byte
+	pending [][]byte
+	idle    *idleReader
 }
 
 // newSSEReader wraps body (closed by the caller). If lim.Idle > 0 the
@@ -114,57 +115,74 @@ func (r *sseReader) readLine() ([]byte, error) {
 	}
 }
 
+// nextLine returns the next logical line: physical lines are split at
+// bare CRs too (the spec allows CR, LF and CRLF terminators).
+func (r *sseReader) nextLine() ([]byte, error) {
+	if len(r.pending) > 0 {
+		l := r.pending[0]
+		r.pending = r.pending[1:]
+		return l, nil
+	}
+	line, err := r.readLine()
+	if err != nil {
+		return nil, err
+	}
+	if bytes.IndexByte(line, '\r') < 0 {
+		return line, nil
+	}
+	parts := bytes.Split(line, []byte{'\r'})
+	if len(parts) > 4096 {
+		return nil, ErrTooLarge
+	}
+	r.pending = parts[1:]
+	return parts[0], nil
+}
+
 // next returns the next event, io.EOF at the end of the stream.
-// CR-only line endings are treated within lines (rare; such a stream is
-// read as long lines, which the field parser splits on CR).
 func (r *sseReader) next() (sseEvent, error) {
 	r.data.Reset()
 	r.name = ""
 	have := false
 	for {
-		line, err := r.readLine()
+		l, err := r.nextLine()
 		if err != nil {
 			if err == io.EOF && have {
 				return r.dispatch()
 			}
 			return sseEvent{}, err
 		}
-		// a stream using bare CR separators: split here
-		for _, l := range splitCR(line) {
-			if len(l) == 0 {
-				if have {
-					return r.dispatch()
-				}
-				continue
+		if len(l) == 0 {
+			if have {
+				return r.dispatch()
 			}
-			if l[0] == ':' {
-				continue // comment (keep-alive, ": OPENROUTER PROCESSING")
+			continue
+		}
+		if l[0] == ':' {
+			continue // comment (keep-alive, ": OPENROUTER PROCESSING")
+		}
+		field, value := l, []byte(nil)
+		if i := bytes.IndexByte(l, ':'); i >= 0 {
+			field, value = l[:i], l[i+1:]
+			if len(value) > 0 && value[0] == ' ' {
+				value = value[1:]
 			}
-			field, value := l, []byte(nil)
-			if i := bytes.IndexByte(l, ':'); i >= 0 {
-				field, value = l[:i], l[i+1:]
-				if len(value) > 0 && value[0] == ' ' {
-					value = value[1:]
-				}
+		}
+		switch string(field) {
+		case "data":
+			if r.data.Len()+len(value)+1 > r.lim.MaxEvent {
+				return sseEvent{}, ErrTooLarge
 			}
-			switch string(field) {
-			case "data":
-				if r.data.Len()+len(value)+1 > r.lim.MaxEvent {
-					return sseEvent{}, ErrTooLarge
-				}
-				r.data.Write(value)
-				r.data.WriteByte('\n')
-				have = true
-			case "event":
-				if len(value) > 128 {
-					value = value[:128]
-				}
-				r.name = string(value)
-				have = true
-			case "id", "retry":
-			default:
-				// unknown field: ignored (spec)
+			r.data.Write(value)
+			r.data.WriteByte('\n')
+			have = true
+		case "event":
+			if len(value) > 128 {
+				value = value[:128]
 			}
+			r.name = string(value)
+			have = true
+		default:
+			// id, retry and unknown fields are ignored
 		}
 	}
 }
@@ -179,13 +197,6 @@ func (r *sseReader) dispatch() (sseEvent, error) {
 		d = d[:n-1]
 	}
 	return sseEvent{Name: r.name, Data: d}, nil
-}
-
-func splitCR(line []byte) [][]byte {
-	if bytes.IndexByte(line, '\r') < 0 {
-		return [][]byte{line}
-	}
-	return bytes.Split(line, []byte{'\r'})
 }
 
 // idleReader closes its source when Read sees no data for d.

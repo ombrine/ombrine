@@ -263,8 +263,12 @@ func (ctx *Context) NewDelay(maxTime float64) (*Node, error) {
 	return n, nil
 }
 
+// ensure grows the ring to nch channels, keeping the node's storage
+// within MaxBufferSamples (a long delay fed many channels would
+// otherwise allocate channels x maxDelayTime x rate samples); channels
+// beyond that are dropped.
 func (d *delay) ensure(nch int) {
-	for len(d.ring) < nch {
+	for len(d.ring) < nch && int64(len(d.ring)+1)*int64(len(d.ring[0])) <= MaxBufferSamples {
 		d.ring = append(d.ring, make([]float32, len(d.ring[0])))
 	}
 }
@@ -279,7 +283,7 @@ func (d *delay) read(n *Node, out *Bus, minDelay float64) {
 	rate := n.ctx.rate
 	for i := 0; i < Quantum; i++ {
 		dt := float64(d.time.values[i]) * rate
-		if dt < minDelay {
+		if !(dt >= minDelay) { // also NaN
 			dt = minDelay
 		}
 		dt = math.Min(dt, float64(size-Quantum-1))

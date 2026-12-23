@@ -1,0 +1,10 @@
+{
+  "title": "Range.createContextualFragment parses with context element (div, table, tr, svg) and creates executable script",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ],
+  "known_failure": "dom: scripts parsed by Range.createContextualFragment() are marked already started and never run when inserted"
+}

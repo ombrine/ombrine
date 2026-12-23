@@ -203,16 +203,17 @@ type Player struct {
 	shown     *Frame
 	shownSeek uint64 // seek generation of shown
 	frameGen  uint64
-	dropped  int
-	decoded  int
+	dropped   int
+	decoded   int
 
-	err     *MediaError
-	closed  bool
+	err       *MediaError
+	closed    bool
+	done      chan struct{} // closed by Close (wakes a probe waiting for bytes)
 	frozen    bool
 	progSrc   *ByteSource // progressive resource (nil: MSE)
 	dataSeq   uint64
 	lastReady Readiness
-	wg      sync.WaitGroup
+	wg        sync.WaitGroup
 }
 
 // New creates a player.
@@ -226,7 +227,7 @@ func New(cfg Config) *Player {
 	if cfg.AudioAhead <= 0 {
 		cfg.AudioAhead = time.Second
 	}
-	p := &Player{cfg: cfg, rate: 1, volume: 1}
+	p := &Player{cfg: cfg, rate: 1, volume: 1, done: make(chan struct{})}
 	p.cond = sync.NewCond(&p.mu)
 	return p
 }
@@ -328,7 +329,11 @@ func (p *Player) probe(src *ByteSource, mime string) {
 			}
 			return
 		}
-		<-wakeCh
+		select {
+		case <-wakeCh:
+		case <-p.done: // closed while a stalled source sends nothing
+			return
+		}
 	}
 	tracks := dm.Tracks()
 	var vt, at *media.Track
@@ -467,6 +472,7 @@ func (p *Player) Close() {
 		return
 	}
 	p.closed = true
+	close(p.done)
 	p.cond.Broadcast()
 	p.mu.Unlock()
 	go func() {

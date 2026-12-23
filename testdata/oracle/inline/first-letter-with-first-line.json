@@ -1,0 +1,26 @@
+{
+  "title": "::first-letter overrides ::first-line when both declare font-size/color and inherits from ::first-line otherwise",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#p1"
+    },
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#p2"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "paint": "#cc0000"
+    },
+    {
+      "paint": "#0000cc"
+    }
+  ],
+  "known_failure": "layout: ::first-letter inside ::first-line does not take the first-line styles/metrics"
+}

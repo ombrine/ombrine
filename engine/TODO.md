@@ -37,6 +37,12 @@
   are not restricted). Frame navigations add no session history entries.
   `loading=lazy` is ignored. Cross-window `new otherWindow.Ctor()` does not
   work (see webapi/TODO.md).
+- SVG image fragments (images.go, svg.ApplyFragment): `sprite.svg#a` and
+  `sprite.svg#b` are separate image entries, each fetching and parsing the
+  sprite (the fragment is applied to the entry's own document). Chromium
+  fetches the resource once and applies the fragment per draw. Share the
+  fetch (and clone the parsed document) per URL without fragment.
+  svgView(transform(...)) is accepted but ignored.
 - Animated images are fully decoded up front within a pixel budget
   (40M px per image, 100M px per document); larger animations show their
   first frame only. CSS background animations repaint the whole viewport
@@ -1762,15 +1768,24 @@ Requests:
     ever misses a source (it stops every non-remote, non-generated source the window holds).
 
 ## From LEAD-PC (WebRTC, 2026-12-23)
-- netreal.go landed: call `engine.SetRTCNet(pc.SystemNet())` at start-up (cmd/browser or the engine
-  owner's init) to expose RTCPeerConnection when the pref is on.
-- Env.MDNS: one process-wide responder, `mdns.Open(pc.SystemNet(), mdns.LimitsFrom(rtc.DefaultLimits()))`
-  (SystemNet implements mdns.MulticastNet); nil MDNS works but host candidates then carry raw
-  addresses only where the policy allows them. Close it at exit.
-- Remote audio playout: the remote track's Source implements
-  `GetAudio(now time.Time, out []float32) bool` (audiodevice.PullSource: 10 ms, 48 kHz stereo).
-  Media elements playing a remote audio track should register it with `Env.Audio.AddPlayout`
-  (WEB-MEDIA); audio sinks of the track receive each pulled chunk.
+- DONE (LEAD-PC, coordinator-authorised small hunks): cmd/browser calls
+  `engine.SetRTCNet(pc.SystemNet())`; rtc.go creates the process-wide mDNS responder lazily
+  (`rtcMDNS`, no socket until a name is registered) and sets Env.MDNS; RTCEnv tests
+  `ds.unloaded` instead of `ds.current()` (the window is created before Page.install makes the
+  document current). Test hooks for cmd/browser switches: `SetRTCPrefsOverride` (-webrtc),
+  `SetAutoplayWithoutGesture` (--autoplay-policy=no-user-gesture-required), `SetFakeMediaUI`
+  (--use-fake-ui-for-media-stream: AutoAcceptPermissions for in-memory profiles only).
+- DONE: capture sources default to media/mstream/capturesrc (tabcapture.go builtinSources wraps
+  capturesrc.Sources: deviceId/groupId dropped from the constraints since the engine already chose
+  the device, group id = groupOf); pickDevice runs capturesrc.SelectSettings over the devices with
+  their per-origin ids (default device first). Test: TestCaptureConstraintSelection.
+- OPEN: Env.Audio (rtc/audiodevice.Engine) is not set: rtc/pc does not use it yet. Remote audio
+  plays through media elements (the remote track's 10 ms pull timer feeds its audio sinks).
+  Echo cancellation needs the element output as render reference (AddRenderReference) or call
+  playout through the engine (AddPlayout), plus the macOS VoiceProcessingIO output; LEAD-PC
+  plans this with the rtc/audiodevice wiring.
+- Flaky, pre-existing (also on HEAD): TestStationaryFramesKeepCompositorCapture fails ~2/5 when
+  run with -run 'Capture|Permission|Media' on a loaded host (compositor frame differs).
 - a11y/axtree: `builder.posInSet` walks all siblings for every list item
   (quadratic): a fresh tree of a page with one 20000-item `<ul>` takes
   ~20 s (`Doc.BuildA11yTree`, hence an agent snapshot; screen readers
@@ -1804,6 +1819,19 @@ Requests:
 - A page left before its load event (amazon results while still loading
   subframes) is not cached ("loading", "outstanding-network-request-
   others"); check Chromium's rule for subframes still loading.
+- Done (news sites, same day): the per-page byte budget (384 MB) is gone,
+  like Chromium (6 entries per tab, eviction under memory pressure only):
+  measured live sizes of news front pages are 160-360 MB, the Washington
+  Post 523 MB (was evicted "cache-limit" even after measuring). The
+  process budget (bfProcBudget, 1 GB) and memory pressure still bound the
+  total. Live on an idle lab host, Back to first frame: bbc 12-13 ms (was
+  a 192 ms reload), cnn 37-64 ms (456), guardian 103-114 ms (278),
+  wapo 132 ms (635-791), lefigaro restored either way (48-96 ms);
+  nytimes still reloads, "masked" (Chromium reloads it too).
+- Left: over the process budget a page measures and evicts only its own
+  entries, even when another tab's (unmeasured, garbage-inflated)
+  estimates are what overflows it: measure every page's entries first, then
+  evict the least recently used entry process-wide.
 - SPA navigation profiling (2026-12-23): after the style fixes, notion pricing (~214
   posted-message React tasks ≈ 5 s, TreeWalker+NodeFilter callbacks 2.4 s) and vercel
   pricing (~250 posted-message tasks ≈ 1.5–2.8 s) are dominated by plain JS execution.

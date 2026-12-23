@@ -26,10 +26,13 @@ import (
 type frameBuf struct {
 	planes  [3][]uint16
 	strides [3]int
-	// w, h: allocated luma size (pool key), padded.
-	w, h int
-	refs atomic.Int32
-	pool *bufPool // nil: not pooled
+	// w, h: allocated luma size (pool key), padded; subX, subY, numPlanes
+	// complete the pool key (a buffer released after a sequence header
+	// changed the chroma format must not be reused).
+	w, h                  int
+	subX, subY, numPlanes int
+	refs                  atomic.Int32
+	pool                  *bufPool // nil: not pooled
 }
 
 func (b *frameBuf) retain() { b.refs.Add(1) }
@@ -68,7 +71,7 @@ func (p *bufPool) get(w, h, subX, subY, numPlanes int) (*frameBuf, error) {
 		return b, nil
 	}
 	p.mu.Unlock()
-	b := &frameBuf{w: w, h: h, pool: p}
+	b := &frameBuf{w: w, h: h, subX: subX, subY: subY, numPlanes: numPlanes, pool: p}
 	for pl := 0; pl < numPlanes; pl++ {
 		pw, ph := w, h
 		if pl > 0 {
@@ -89,7 +92,8 @@ func (p *bufPool) get(w, h, subX, subY, numPlanes int) (*frameBuf, error) {
 func (p *bufPool) put(b *frameBuf) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if b.w != p.w || b.h != p.h || len(p.free) >= maxPooledBufs {
+	if b.w != p.w || b.h != p.h || b.subX != p.subX || b.subY != p.subY || b.numPlanes != p.numPlanes ||
+		len(p.free) >= maxPooledBufs {
 		return
 	}
 	p.free = append(p.free, b)

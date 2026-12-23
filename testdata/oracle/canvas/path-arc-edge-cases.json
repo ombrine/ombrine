@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D arc full-circle wrap, cw/ccw, negative angles, r=0, and negative radius error",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

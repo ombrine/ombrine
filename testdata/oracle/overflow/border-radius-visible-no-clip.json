@@ -1,0 +1,9 @@
+{
+  "title": "border-radius with overflow:visible clips hit testing on the box itself but does not clip overflowing child hit testing",
+  "probes": [
+    {"hit": [5, 5]},
+    {"hit": [50, 50]},
+    {"hit": [5, 125]},
+    {"hit": [50, 170]}
+  ]
+}

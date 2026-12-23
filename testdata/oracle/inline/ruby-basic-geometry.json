@@ -1,0 +1,35 @@
+{
+  "title": "<ruby> places <rt> above the base text rather than inline beside it",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#d"
+    },
+    {
+      "layout": "#pre"
+    },
+    {
+      "layout": "#ru"
+    },
+    {
+      "layout": "#rt"
+    },
+    {
+      "layout": "#post"
+    },
+    {
+      "css": "#ru",
+      "prop": "display"
+    },
+    {
+      "css": "#rt",
+      "prop": "display"
+    },
+    {
+      "css": "#rt",
+      "prop": "font-size"
+    }
+  ],
+  "known_failure": "layout: ruby layout is not implemented (rt laid out inline after the base)"
+}

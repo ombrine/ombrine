@@ -154,7 +154,8 @@ func (fe *frameEnc) pickFilterLevel(prev int) int {
 		guess = q / 3
 	}
 	step := 4
-	if fe.speed >= 3 {
+	if fe.speed >= 3 || fe.mbRows < 2 {
+		// No interior row edge to sample (or no time): keep the guess.
 		return clampInt(guess, 0, 63)
 	}
 	cands := [3]int{guess - step, guess, guess + step}

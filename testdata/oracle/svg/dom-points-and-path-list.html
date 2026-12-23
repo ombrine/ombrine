@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>dom-points-and-path-list</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg width="200" height="100" xmlns="http://www.w3.org/2000/svg" style="font-family:'DejaVu Sans',sans-serif;font-size:16px">
+  <polygon id="pg" points="10,20 30,40 50,60"/>
+  <text id="t" x="10" y="30">ABCD</text>
+</svg>
+<script>
+var pg=document.getElementById("pg"), t=document.getElementById("t");
+var pts = pg.points ? [pg.points.numberOfItems, pg.points.getItem(1).x, pg.points.getItem(1).y] : "MISSING";
+var sub = typeof t.getSubStringLength === "function" ? t.getSubStringLength(1, 2) > 0 : "MISSING";
+var pos = typeof t.getStartPositionOfChar === "function" ? Math.round(t.getStartPositionOfChar(0).x) : "MISSING";
+window.res = { pts: pts, sub: sub, pos: pos };
+</script>
+</body></html>

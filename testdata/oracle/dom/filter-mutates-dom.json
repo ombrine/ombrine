@@ -1,0 +1,9 @@
+{
+  "title": "TreeWalker handles DOM mutations performed inside its NodeFilter callback during traversal",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

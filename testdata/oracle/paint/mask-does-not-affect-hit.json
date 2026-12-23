@@ -1,0 +1,8 @@
+{
+  "title": "CSS mask hides painted pixels in transparent mask regions without affecting hit testing",
+  "probes": [
+    {"paint": "#ee2244"},
+    {"hit": [30, 50]},
+    {"hit": [120, 50]}
+  ]
+}

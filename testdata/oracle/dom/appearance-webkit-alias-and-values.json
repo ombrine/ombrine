@@ -1,0 +1,25 @@
+{
+  "title": "appearance and -webkit-appearance computed values and CSS.supports checks",
+  "source": "original",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "appearance"
+    },
+    {
+      "css": "#b",
+      "prop": "appearance"
+    },
+    {
+      "css": "#c",
+      "prop": "appearance"
+    },
+    {
+      "css": "#d",
+      "prop": "appearance"
+    },
+    {
+      "js": "[CSS.supports('appearance:none'), CSS.supports('appearance:auto'), CSS.supports('-webkit-appearance:none'), CSS.supports('appearance:bogus-value')]"
+    }
+  ]
+}

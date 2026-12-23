@@ -594,7 +594,7 @@ func (w *Window) imageSource(c *Call, i int) imgSrc {
 			s.syncSize()
 			return w.surfaceImage(c, s)
 		case h.IsHTMLElement("video"):
-			return imgSrc{}
+			return w.videoImageSource(h)
 		}
 	case *imageBitmapHost:
 		if !w.classes["ImageBitmap"].Is(o) {
@@ -609,6 +609,23 @@ func (w *Window) imageSource(c *Call, i int) imgSrc {
 	}
 	bad()
 	return imgSrc{}
+}
+
+// videoImageSource is a <video>'s current frame (w.VideoFrame: the
+// decoder's or a live MediaStream's), nothing before HAVE_CURRENT_DATA.
+// A MediaStream is origin-clean (camera, screen, WebRTC); a resource load
+// is clean when it is CORS-same-origin (mediaProv).
+func (w *Window) videoImageSource(n *dom.Node) imgSrc {
+	m, ok := n.UserData(fkMediaEl).(*mediaEl)
+	if !ok || m.w != w || m.readyState < haveCurrentData {
+		return imgSrc{}
+	}
+	img, _ := w.VideoFrame(n)
+	if img == nil || img.Bounds().Empty() {
+		return imgSrc{}
+	}
+	clean := m.srcIsMediaStream() || (m.prov != nil && m.prov.clean.Load())
+	return imgSrc{img: img, clean: clean}
 }
 
 // surfaceImage returns a canvas' bitmap as an image source.

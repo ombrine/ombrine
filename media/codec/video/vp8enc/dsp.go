@@ -209,11 +209,12 @@ func abs(v int32) int32 {
 func sad16(a []byte, ao, as int, b []byte, bo, bs int, limit int32) int32 {
 	var s int32
 	for y := 0; y < 16; y++ {
-		ra := a[ao : ao+16 : ao+16]
-		rb := b[bo : bo+16 : bo+16]
-		for x := 0; x < 16; x++ {
-			s += abs(int32(ra[x]) - int32(rb[x]))
-		}
+		ra := (*[16]byte)(a[ao : ao+16])
+		rb := (*[16]byte)(b[bo : bo+16])
+		s += absDiff(ra[0], rb[0]) + absDiff(ra[1], rb[1]) + absDiff(ra[2], rb[2]) + absDiff(ra[3], rb[3]) +
+			absDiff(ra[4], rb[4]) + absDiff(ra[5], rb[5]) + absDiff(ra[6], rb[6]) + absDiff(ra[7], rb[7]) +
+			absDiff(ra[8], rb[8]) + absDiff(ra[9], rb[9]) + absDiff(ra[10], rb[10]) + absDiff(ra[11], rb[11]) +
+			absDiff(ra[12], rb[12]) + absDiff(ra[13], rb[13]) + absDiff(ra[14], rb[14]) + absDiff(ra[15], rb[15])
 		if s > limit {
 			return s
 		}
@@ -221,6 +222,12 @@ func sad16(a []byte, ao, as int, b []byte, bo, bs int, limit int32) int32 {
 		bo += bs
 	}
 	return s
+}
+
+func absDiff(a, b byte) int32 {
+	d := int32(a) - int32(b)
+	m := d >> 31
+	return (d ^ m) - m
 }
 
 // sadN is the SAD of a w x h block.

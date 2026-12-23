@@ -1,0 +1,10 @@
+{
+  "title": "Controls barred from constraint validation match neither :valid nor :invalid",
+  "source": "original",
+  "probes": [
+    {
+      "js": "['dis','ro','hid','btn','btype','bres','indl','d'].map(function(id){var e=document.getElementById(id);return [id,e.matches(':valid'),e.matches(':invalid')];})"
+    }
+  ],
+  "known_failure": "css/dom: :valid matches controls barred from constraint validation (disabled, readonly, hidden, button, inside datalist)"
+}

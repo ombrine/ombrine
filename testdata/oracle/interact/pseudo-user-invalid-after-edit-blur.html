@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Typing invalid email and blurring matches :user-invalid; fixing and blurring matches :user-valid</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.L=[];function log(s){L.push(String(s))}</script>
+</head><body>
+<style>input:user-invalid{background-color:rgb(255,200,200)}input:user-valid{background-color:rgb(200,255,200)}</style><input id=em type=email required style="position:absolute;left:10px;top:10px;width:180px;height:24px"><input id=out type=text style="position:absolute;left:10px;top:60px;width:180px;height:24px"><script>window.snap=[];em.addEventListener("blur",function(){snap.push([em.value,em.matches(":invalid"),em.matches(":user-invalid"),em.matches(":user-valid")])});</script>
+</body></html>

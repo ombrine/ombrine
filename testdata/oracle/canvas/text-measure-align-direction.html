@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>text-measure-align-direction</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="200" height="100"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+x.font = '20px "DejaVu Sans"';
+function probe(align, dir) {
+  x.textAlign = align;
+  x.direction = dir;
+  var m = x.measureText("Hello");
+  return {
+    w: m.width,
+    l: m.actualBoundingBoxLeft,
+    r: m.actualBoundingBoxRight
+  };
+}
+var L = probe("left", "ltr");
+var R = probe("right", "ltr");
+var C = probe("center", "ltr");
+var SL = probe("start", "ltr");
+var SR = probe("start", "rtl");
+var EL = probe("end", "ltr");
+var ER = probe("end", "rtl");
+window.res = {
+  widthPositive: L.w > 30 && L.w < 80,
+  sameWidth: Math.abs(L.w - R.w) < 0.01 && Math.abs(L.w - C.w) < 0.01,
+  startLtrEqLeft: Math.abs(SL.l - L.l) < 0.1 && Math.abs(SL.r - L.r) < 0.1,
+  startRtlEqRight: Math.abs(SR.l - R.l) < 0.1 && Math.abs(SR.r - R.r) < 0.1,
+  endLtrEqRight: Math.abs(EL.l - R.l) < 0.1 && Math.abs(EL.r - R.r) < 0.1,
+  endRtlEqLeft: Math.abs(ER.l - L.l) < 0.1 && Math.abs(ER.r - L.r) < 0.1,
+  centerSym: Math.abs((C.l - L.l) - L.w/2) < 1 && Math.abs((L.r - C.r) - L.w/2) < 1,
+  rightShift: Math.abs((R.l - L.l) - L.w) < 1
+};
+</script>
+</body></html>

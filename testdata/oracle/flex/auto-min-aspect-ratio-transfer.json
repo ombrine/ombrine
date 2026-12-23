@@ -1,0 +1,19 @@
+{
+  "title": "min-width: auto with aspect-ratio: non-replaced item honors content size vs replaced item uses transferred size",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    }
+  ],
+  "known_failure": "layout/flex: the automatic minimum size of an aspect-ratio flex item is not the transferred size (item 100px wide, Chromium 160px)"
+}

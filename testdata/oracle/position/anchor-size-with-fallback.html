@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>anchor-size-with-fallback</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#cb{position:relative;width:220px;height:220px;background:#eee}
+#a{anchor-name:--a;position:absolute;left:60px;top:160px;width:80px;height:30px;background:#888}
+#t1{position:absolute;position-anchor:--a;top:anchor(bottom);left:anchor(left);width:anchor-size(width);height:anchor-size(height);background:#c00;position-try-fallbacks:flip-start}
+#t2{position:absolute;position-anchor:--a;left:anchor(left);bottom:anchor(top);width:calc(anchor-size(width) + 20px);height:anchor-size(height);background:#080}
+</style></head>
+<body>
+<div id=cb><div id=a></div><div id=t1></div><div id=t2></div></div>
+</body></html>

@@ -2,18 +2,20 @@ package engine
 
 import (
 	"image"
+	"slices"
 	"sync"
 	"time"
 
 	"browser/media/codec/video"
 	"browser/media/mstream"
+	"browser/media/mstream/capturesrc"
 	"browser/platform"
 )
 
 // Capture sources built into the engine: "this tab" for getDisplayMedia
-// (frames of the page's own rendering, no OS capture), and minimal
-// adapters from platform captures to mstream sources, used until WEB-MEDIA
-// registers its own (SetCaptureSources). Owner: PERM-UI.
+// (frames of the page's own rendering, no OS capture), and the default
+// adapters from platform captures to mstream sources (capturesrc; an
+// embedder may replace them with SetCaptureSources). Owner: PERM-UI.
 
 // srcBase is the sink fan-out and end/mute bookkeeping shared by the
 // built-in sources. Goroutine-safe.
@@ -79,7 +81,7 @@ func (s *srcBase) RemoveVideoSink(k mstream.VideoSink) {
 	defer s.mu.Unlock()
 	for i, x := range s.vsinks {
 		if x == k {
-			s.vsinks = append(s.vsinks[:i], s.vsinks[i+1:]...)
+			s.vsinks = slices.Delete(s.vsinks, i, i+1) // clears the vacated slot
 			return
 		}
 	}
@@ -103,7 +105,7 @@ func (s *srcBase) RemoveAudioSink(k mstream.AudioSink) {
 	defer s.mu.Unlock()
 	for i, x := range s.asinks {
 		if x == k {
-			s.asinks = append(s.asinks[:i], s.asinks[i+1:]...)
+			s.asinks = slices.Delete(s.asinks, i, i+1)
 			return
 		}
 	}
@@ -330,182 +332,63 @@ func (p *Page) tabThumbnail(maxSize image.Point) *image.RGBA {
 }
 
 // ---------------------------------------------------------------------------
-// Built-in adapters for platform captures
+// Platform captures: media/mstream/capturesrc
 
+// builtinSources opens platform devices with capturesrc (constraint
+// selection within the device, scaling, frame-rate decimation, audio
+// processing settings). The engine has already chosen the device
+// (pickDevice), so deviceId and groupId are dropped from the constraints
+// (the page's ids are per-origin hashes the device list does not hold),
+// and the device gets the group id the engine reports for it.
 type builtinSources struct{}
 
 func (builtinSources) Camera(dev platform.DeviceInfo, c mstream.Constraints) (mstream.Source, error) {
-	want := platform.VideoFormat{}
-	if w, ok := numIdeal(c, "width"); ok {
-		want.Width = int(w)
-	}
-	if h, ok := numIdeal(c, "height"); ok {
-		want.Height = int(h)
-	}
-	if f, ok := numIdeal(c, "frameRate"); ok {
-		want.FPS = f
-	}
-	if want.Width > tabCaptureMaxDim || want.Height > tabCaptureMaxDim || want.Width < 0 || want.Height < 0 {
-		want = platform.VideoFormat{}
-	}
-	if want.FPS < 0 || want.FPS > 120 {
-		want.FPS = 0
-	}
-	vc, err := platform.OpenCamera(dev.ID, want)
-	if err != nil {
-		return nil, err
-	}
-	s := newRawVideoSource(vc, dev.Label, "")
-	s.set.DeviceID, s.set.GroupID = dev.ID, groupOf(dev)
-	if err := s.start(); err != nil {
-		_ = vc.Close()
-		return nil, err
-	}
-	return s, nil
+	dev.GroupID = groupOf(dev)
+	return capturesrc.Sources{}.Camera(dev, withoutIDs(c))
 }
 
 func (builtinSources) Microphone(dev platform.DeviceInfo, c mstream.Constraints) (mstream.Source, error) {
-	ac, err := platform.OpenAudioInput(platform.AudioCaptureConfig{DeviceID: dev.ID, SampleRate: 48000, Channels: 1, Voice: true})
-	if err != nil {
-		return nil, err
+	dev.GroupID = groupOf(dev)
+	c = withoutIDs(c)
+	// processing (echo cancellation, noise suppression, gain control)
+	// runs in the process audio engine, against what pages play
+	// (rtcaudio.go); unprocessed capture stays with capturesrc
+	sel, oe := mstream.SelectSettings(capturesrc.Devices([]platform.DeviceInfo{dev}), mstream.Audio, c)
+	if oe != nil {
+		return nil, oe
 	}
-	s := &rawAudioSource{ac: ac}
-	s.kind = mstream.Audio
-	s.label = dev.Label
-	cfg := ac.Config()
-	s.set = mstream.Settings{DeviceID: dev.ID, GroupID: groupOf(dev), SampleRate: cfg.SampleRate, ChannelCount: cfg.Channels, SampleSize: 16}
-	go s.run()
-	return s, nil
+	if sel.Processing {
+		return processedMic(dev, sel, c)
+	}
+	return capturesrc.Sources{}.Microphone(dev, c)
 }
 
 func (builtinSources) Display(vc platform.VideoCapture, label, surface string, c mstream.Constraints) (mstream.Source, error) {
-	s := newRawVideoSource(vc, label, surface)
-	if err := s.start(); err != nil {
-		return nil, err
-	}
-	return s, nil
+	return capturesrc.Sources{}.Display(vc, label, surface, withoutIDs(c))
 }
 
-func numIdeal(c mstream.Constraints, name string) (float64, bool) {
-	k, ok := c.Basic[name]
-	if !ok {
-		return 0, false
-	}
-	switch {
-	case k.ExactNum != nil:
-		return *k.ExactNum, true
-	case k.IdealNum != nil:
-		return *k.IdealNum, true
-	case k.Max != nil:
-		return *k.Max, true
-	case k.Min != nil:
-		return *k.Min, true
-	}
-	return 0, false
-}
-
-// rawVideoSource adapts a platform.VideoCapture: frames are converted to
-// I420 on the capture goroutine.
-type rawVideoSource struct {
-	srcBase
-	vc   platform.VideoCapture
-	once sync.Once
-}
-
-func newRawVideoSource(vc platform.VideoCapture, label, surface string) *rawVideoSource {
-	s := &rawVideoSource{vc: vc}
-	s.kind = mstream.Video
-	s.label = label
-	f := vc.Format()
-	s.set = mstream.Settings{Width: f.Width, Height: f.Height, FrameRate: f.FPS, DisplaySurface: surface, ResizeMode: "none"}
-	if f.Height > 0 {
-		s.set.AspectRatio = float64(f.Width) / float64(f.Height)
-	}
-	return s
-}
-
-func (s *rawVideoSource) start() error {
-	if err := s.vc.Start(s.frame); err != nil {
-		return err
-	}
-	go func() {
-		<-s.vc.Done()
-		s.end()
-	}()
-	return nil
-}
-
-func (s *rawVideoSource) frame(rf *platform.RawFrame) {
-	if rf == nil || s.isEnded() {
-		return
-	}
-	pf, ok := videoPix(rf.Format.Pix)
-	if !ok {
-		return
-	}
-	f := video.NewI420(max(1, rf.Format.Width), max(1, rf.Format.Height))
-	src := &video.RawImage{Format: pf, Width: rf.Format.Width, Height: rf.Format.Height,
-		Planes: rf.Planes, Strides: rf.Strides, Rotation: rf.Rotation}
-	if err := video.ConvertToI420(f, src); err != nil {
-		return
-	}
-	s.deliverVideo(f, rf.Captured)
-}
-
-func (s *rawVideoSource) Stop() {
-	s.once.Do(func() { _ = s.vc.Close() })
-	s.end()
-}
-
-// videoPix maps a capture pixel format to the converter's.
-func videoPix(p platform.PixelFormat) (video.PixelFormat, bool) {
-	switch p {
-	case platform.PixI420:
-		return video.PixI420, true
-	case platform.PixNV12:
-		return video.PixNV12, true
-	case platform.PixNV21:
-		return video.PixNV21, true
-	case platform.PixYUY2:
-		return video.PixYUY2, true
-	case platform.PixUYVY:
-		return video.PixUYVY, true
-	case platform.PixBGRA:
-		return video.PixBGRA, true
-	case platform.PixRGBA:
-		return video.PixRGBA, true
-	case platform.PixRGB24:
-		return video.PixRGB24, true
-	case platform.PixMJPEG:
-		return video.PixMJPEG, true
-	}
-	return 0, false
-}
-
-// rawAudioSource reads 10 ms buffers from a platform.AudioCapture.
-type rawAudioSource struct {
-	srcBase
-	ac   platform.AudioCapture
-	once sync.Once
-}
-
-func (s *rawAudioSource) run() {
-	defer s.end()
-	cfg := s.ac.Config()
-	n := cfg.Frames * cfg.Channels
-	if n <= 0 || n > 48000*8 {
-		n = 480 * max(1, cfg.Channels)
-	}
-	buf := make([]float32, n)
-	for {
-		if _, err := s.ac.Read(buf); err != nil {
-			return
+// withoutIDs copies c without its deviceId and groupId constraints.
+func withoutIDs(c mstream.Constraints) mstream.Constraints {
+	strip := func(cs mstream.ConstraintSet) mstream.ConstraintSet {
+		_, d := cs["deviceId"]
+		_, g := cs["groupId"]
+		if !d && !g {
+			return cs
 		}
-		s.deliverAudio(&mstream.AudioChunk{Data: buf, SampleRate: cfg.SampleRate, Channels: cfg.Channels, Captured: time.Now()})
+		out := make(mstream.ConstraintSet, len(cs))
+		for k, v := range cs {
+			if k != "deviceId" && k != "groupId" {
+				out[k] = v
+			}
+		}
+		return out
 	}
-}
-
-func (s *rawAudioSource) Stop() {
-	s.once.Do(func() { _ = s.ac.Close() })
-	s.end()
+	out := mstream.Constraints{Basic: strip(c.Basic)}
+	if len(c.Advanced) > 0 {
+		out.Advanced = make([]mstream.ConstraintSet, len(c.Advanced))
+		for i, cs := range c.Advanced {
+			out.Advanced[i] = strip(cs)
+		}
+	}
+	return out
 }

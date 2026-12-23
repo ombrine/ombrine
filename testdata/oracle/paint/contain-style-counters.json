@@ -1,0 +1,10 @@
+{
+  "title": "contain:style scopes counter-increment inside the contained subtree so it does not leak to following siblings",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#after"
+    }
+  ],
+  "known_failure": "css/layout: contain:style does not scope counters (a counter-increment inside the contained box leaks out)"
+}

@@ -1,0 +1,24 @@
+{
+  "title": "nested grid stretched in outer grid row distributes 1fr/2fr rows vs align-self: start",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#g1"
+    },
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#g2"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    }
+  ]
+}

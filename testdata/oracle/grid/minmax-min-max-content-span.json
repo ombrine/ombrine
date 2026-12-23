@@ -1,0 +1,24 @@
+{
+  "title": "minmax(min-content, max-content) tracks distribute space to spanning items across narrow, medium, and wide grids",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#n1"
+    },
+    {
+      "layout": "#n2"
+    },
+    {
+      "layout": "#m1"
+    },
+    {
+      "layout": "#m2"
+    },
+    {
+      "layout": "#w1"
+    },
+    {
+      "layout": "#w2"
+    }
+  ]
+}

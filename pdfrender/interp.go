@@ -522,7 +522,13 @@ func numOp(v pdfread.Object) pdfread.Operand {
 func blendMode(d *pdfread.Document, v pdfread.Object) gfx.CompositeOp {
 	if a, ok := v.(pdfread.Array); ok {
 		for _, e := range a {
-			if op := blendMode(d, d.Resolve(e)); op != gfx.SourceOver {
+			// The array holds names only; never recurse into a nested
+			// (possibly self-referencing) array: unbounded recursion.
+			re := d.Resolve(e)
+			if _, nested := re.(pdfread.Array); nested {
+				continue
+			}
+			if op := blendMode(d, re); op != gfx.SourceOver {
 				return op
 			}
 		}

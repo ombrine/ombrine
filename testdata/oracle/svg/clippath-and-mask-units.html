@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>clippath-and-mask-units</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg width="260" height="100" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <clipPath id="cpObb" clipPathUnits="objectBoundingBox">
+      <rect x="0.25" y="0.25" width="0.5" height="0.5"/>
+    </clipPath>
+    <clipPath id="cpUser" clipPathUnits="userSpaceOnUse">
+      <rect x="80" y="20" width="30" height="30"/>
+    </clipPath>
+    <mask id="mLum">
+      <rect x="140" y="10" width="40" height="40" fill="#ffffff"/>
+      <rect x="160" y="10" width="20" height="40" fill="#000000"/>
+    </mask>
+    <mask id="mAlpha" style="mask-type:alpha">
+      <rect x="200" y="10" width="20" height="40" fill="#000000" fill-opacity="1"/>
+    </mask>
+  </defs>
+  <rect x="10" y="10" width="40" height="40" fill="#e11010" clip-path="url(#cpObb)"/>
+  <rect x="70" y="10" width="50" height="50" fill="#10e110" clip-path="url(#cpUser)"/>
+  <rect x="140" y="10" width="40" height="40" fill="#1010e1" mask="url(#mLum)"/>
+  <rect x="200" y="10" width="40" height="40" fill="#e18010" mask="url(#mAlpha)"/>
+</svg>
+</body></html>

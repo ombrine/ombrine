@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D createConicGradient startAngle and quadrant color placement",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

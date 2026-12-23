@@ -1,0 +1,19 @@
+{
+  "title": "flex-direction: row-reverse and order in overflow: auto scroll container (scrollWidth, scrollLeft, negative scroll)",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#i1"
+    },
+    {
+      "layout": "#i2"
+    },
+    {
+      "layout": "#i3"
+    },
+    {
+      "js": "window.__res"
+    }
+  ],
+  "known_failure": "layout: start-side overflow of row-reverse scroll containers is unreachable (scrollWidth excludes it, scrollLeft cannot go negative)"
+}

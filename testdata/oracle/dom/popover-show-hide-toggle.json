@@ -1,0 +1,10 @@
+{
+  "title": "Popover attribute reflection, showPopover/hidePopover/togglePopover, :popover-open matching, and display change",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ],
+  "known_failure": "webapi: Popover API is stubbed (showPopover/togglePopover are no-ops; empty popover attribute reflects manual instead of auto)"
+}

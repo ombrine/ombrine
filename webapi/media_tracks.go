@@ -7,6 +7,7 @@ package webapi
 import (
 	"context"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -185,7 +186,7 @@ func (t *textTrack) sortCues() {
 func (t *textTrack) removeCue(c *vttCue) bool {
 	for i, x := range t.cues {
 		if x == c {
-			t.cues = append(t.cues[:i], t.cues[i+1:]...)
+			t.cues = slices.Delete(t.cues, i, i+1)
 			c.track = nil
 			if t.el != nil {
 				t.el.updateCues()

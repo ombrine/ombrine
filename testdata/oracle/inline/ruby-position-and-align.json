@@ -1,0 +1,36 @@
+{
+  "title": "ruby-position:under places <rt> below base and ruby-align computed values",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#ob"
+    },
+    {
+      "layout": "#ot"
+    },
+    {
+      "layout": "#ub"
+    },
+    {
+      "layout": "#ut"
+    },
+    {
+      "css": "#over",
+      "prop": "ruby-position"
+    },
+    {
+      "css": "#under",
+      "prop": "ruby-position"
+    },
+    {
+      "css": "#over",
+      "prop": "ruby-align"
+    },
+    {
+      "css": "#under",
+      "prop": "ruby-align"
+    }
+  ],
+  "known_failure": "layout/css: ruby layout is not implemented; ruby-position/ruby-align are parsed but ignored (computed values stay initial)"
+}

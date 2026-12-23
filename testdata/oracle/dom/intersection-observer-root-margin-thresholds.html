@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>IntersectionObserver root:document, rootMargin parsing/validation (unitless 0 throws), thresholds sorting/freezing, and custom root clipping</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=sc style="width:100px;height:100px;overflow:auto;position:relative">
+  <div style="height:400px;position:relative">
+    <div id=t style="position:absolute;top:50px;left:0;width:100px;height:100px;background:#f00"></div>
+  </div>
+</div>
+<script>
+window.done = false;
+T("unitlessZero", function(){ new IntersectionObserver(function(){}, {rootMargin:"0"}); });
+T("badMargin", function(){ new IntersectionObserver(function(){}, {rootMargin:"10em"}); });
+T("badThreshold", function(){ new IntersectionObserver(function(){}, {threshold: 1.5}); });
+var ioDoc = new IntersectionObserver(function(){}, {root: document, rootMargin: "10px 20%", threshold: [0.5, 0, 1]});
+R.docRoot = ioDoc.root === document;
+R.marginText = ioDoc.rootMargin;
+R.thresholds = [ioDoc.thresholds, Object.isFrozen(ioDoc.thresholds)];
+
+var sc=document.getElementById("sc"), t=document.getElementById("t");
+var io = new IntersectionObserver(function(entries){
+  var e = entries[0];
+  R.custom = [e.isIntersecting, Math.round(e.intersectionRatio*100), Math.round(e.rootBounds.width), Math.round(e.rootBounds.height), Math.round(e.intersectionRect.height)];
+  io.disconnect();
+  window.done = true;
+}, {root: sc, threshold: [0, 0.25, 0.5, 0.75, 1]});
+io.observe(t);
+setTimeout(function(){ window.done = true; }, 500);
+</script>
+</body></html>

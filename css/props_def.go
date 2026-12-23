@@ -315,7 +315,7 @@ func defineProperties() {
 	en("position-area", reset, "none", "PositionArea", positionAreaP)
 	en("position-try-fallbacks", reset, "none", "PositionTryFallbacks", positionTryFallbacksP)
 	en("position-try-order", reset, "normal", "PositionTryOrder", enumP[PositionTryOrder](positionTryOrderNames, nil))
-	en("position-visibility", reset, "anchor-visible", "PositionVisibility", positionVisibilityTypedP)
+	en("position-visibility", reset, "anchors-visible", "PositionVisibility", positionVisibilityTypedP)
 	ignoredProp("timeline-scope", reset, "none", nil)
 	ignoredProp("animation-timeline", reset, "auto", nil)
 	ignoredProp("animation-range-start", reset, "normal", nil)

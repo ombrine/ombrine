@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D drawImage negative sw/sh/dw/dh, out-of-bounds source clipping, self-draw, and 0x0 error",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

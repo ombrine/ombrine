@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>overflow-hidden-scroll-container-abspos</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#cb{position:relative;width:300px;height:200px;background:#eee}
+#clip-h{width:80px;height:60px;overflow:hidden;background:#ccc;margin:10px}
+#clip-c{width:80px;height:60px;overflow:clip;background:#ccc;margin:10px}
+#esc-h{position:absolute;left:130px;top:20px;width:40px;height:40px;background:#ff0000}
+#esc-c{position:absolute;left:130px;top:90px;width:40px;height:40px;background:#00ff00}
+#rel-c{position:relative;width:80px;height:60px;overflow:clip;background:#ccc;margin:10px}
+#in-c{position:absolute;left:130px;top:10px;width:40px;height:40px;background:#0000ff}
+</style></head>
+<body>
+<div id=cb>
+  <div id=clip-h><div id=esc-h></div></div>
+  <div id=clip-c><div id=esc-c></div></div>
+  <div id=rel-c><div id=in-c></div></div>
+</div>
+</body></html>

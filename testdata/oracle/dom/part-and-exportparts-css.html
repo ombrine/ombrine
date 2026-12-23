@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSS ::part() and exportparts style shadow parts, support state pseudo-classes, and reject structural pseudos and descendants</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<style>
+#h::part(btn) { color: rgb(10, 100, 200); }
+#h::part(a b) { background-color: rgb(200, 100, 10); }
+#h::part(btn):disabled { opacity: 0.5; }
+#h::part(btn):first-child { font-weight: 700; }
+#h::part(btn) span { color: rgb(255, 0, 0); }
+#outer::part(exported) { color: rgb(12, 34, 56); }
+</style>
+<div id=h></div>
+<div id=outer></div>
+<script>
+var h = document.getElementById("h");
+var sr = h.attachShadow({mode:"open"});
+sr.innerHTML = "<button id=b1 part='btn a b' disabled><span id=sp>x</span></button>";
+var b1 = sr.getElementById("b1"), sp = sr.getElementById("sp");
+R.b1 = [getComputedStyle(b1).color, getComputedStyle(b1).backgroundColor, getComputedStyle(b1).opacity, getComputedStyle(b1).fontWeight];
+R.sp = getComputedStyle(sp).color;
+
+var outer = document.getElementById("outer");
+var osr = outer.attachShadow({mode:"open"});
+osr.innerHTML = "<div id=mid exportparts='inner:exported'></div>";
+var mid = osr.getElementById("mid");
+var msr = mid.attachShadow({mode:"open"});
+msr.innerHTML = "<p id=p part='inner'>hi</p>";
+R.exported = getComputedStyle(msr.getElementById("p")).color;
+</script>
+</body></html>

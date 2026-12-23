@@ -1,0 +1,9 @@
+{
+  "title": "rangeUnderflow, rangeOverflow, and stepMismatch for number and date/time inputs",
+  "source": "original",
+  "probes": [
+    {
+      "js": "['n1','n2','n3','n4','n5','n6','d1','tm1'].map(function(id){var v=document.getElementById(id).validity;return [id,v.rangeUnderflow,v.rangeOverflow,v.stepMismatch,v.valid];})"
+    }
+  ]
+}

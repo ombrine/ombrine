@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>overflowing flex container with space-around and space-evenly uses safe center fallback</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.f{display:flex;width:120px;gap:20px;margin-bottom:10px}
+#sa{justify-content:space-around}
+#se{justify-content:space-evenly}
+#c{justify-content:center}
+#sc{justify-content:safe center}
+.i{flex:0 0 80px;height:20px}
+</style></head>
+<body>
+<div id=sa class=f><div id=sa1 class=i></div><div id=sa2 class=i></div></div>
+<div id=se class=f><div id=se1 class=i></div><div id=se2 class=i></div></div>
+<div id=c class=f><div id=c1 class=i></div><div id=c2 class=i></div></div>
+<div id=sc class=f><div id=sc1 class=i></div><div id=sc2 class=i></div></div>
+</body></html>

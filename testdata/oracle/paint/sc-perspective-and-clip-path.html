@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>sc-perspective-and-clip-path</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.row{position:relative;height:70px;margin-bottom:5px}
+.p{position:relative;width:120px;height:65px;background:#ccc}
+#p1{perspective:500px}
+#p2{clip-path:inset(0px)}
+#p3{mask-image:linear-gradient(#000,#000)}
+#p4{mask-image:none,linear-gradient(#000,#000)}
+.hi{position:absolute;left:5px;top:5px;width:45px;height:45px;z-index:100;background:#c00}
+.sib{position:absolute;left:15px;top:15px;width:45px;height:45px;z-index:2;background:#06c}
+</style></head>
+<body>
+<div class=row><div id=p1 class=p><div id=hi1 class=hi></div></div><div id=sib1 class=sib></div></div>
+<div class=row><div id=p2 class=p><div id=hi2 class=hi></div></div><div id=sib2 class=sib></div></div>
+<div class=row><div id=p3 class=p><div id=hi3 class=hi></div></div><div id=sib3 class=sib></div></div>
+<div class=row><div id=p4 class=p><div id=hi4 class=hi></div></div><div id=sib4 class=sib></div></div>
+</body></html>

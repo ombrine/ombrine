@@ -256,14 +256,22 @@ func (p *SegmentParser) mdat(b []byte) (int, error) {
 			}
 			continue
 		}
-		if p.cur == nil {
-			p.cur = make([]byte, s.size)
+		// The sample buffer grows with the bytes that actually arrived:
+		// a lying sample size (up to media.MaxSampleSize) in a tiny
+		// append must not allocate the whole sample up front.
+		// Capacity never exceeds the sample size, so a finished sample
+		// carries no slack beyond what MSE charges for it.
+		k := min(int(s.size)-p.curN, len(b)-used)
+		if need := p.curN + k; p.cur == nil || need > cap(p.cur) {
+			grown := make([]byte, p.curN, min(int(s.size), max(need, 2*cap(p.cur), 64<<10)))
+			copy(grown, p.cur)
+			p.cur = grown
 		}
-		k := copy(p.cur[p.curN:], b[used:])
+		p.cur = append(p.cur, b[used:used+k]...)
 		p.curN += k
 		p.pos += int64(k)
 		used += k
-		if p.curN < len(p.cur) {
+		if p.curN < int(s.size) {
 			return used, nil
 		}
 		p.out = append(p.out, p.mv.sample(s, p.cur))

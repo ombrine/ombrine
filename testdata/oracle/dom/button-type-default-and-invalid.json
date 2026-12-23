@@ -1,0 +1,9 @@
+{
+  "title": "Button type IDL attribute: default, invalid, case-insensitive, and explicit values",
+  "source": "original",
+  "probes": [
+    {
+      "js": "[b1.type, b2.type, b3.type, b4.type, b5.type]"
+    }
+  ]
+}

@@ -310,6 +310,9 @@ func (ds *docState) prepareScript(el *dom.Node, parserInserted bool) {
 	}
 	if !ds.scripting {
 		el.SetScriptAlreadyStarted(true)
+		if kind != "importmap" {
+			ds.noteBlockedScript(el) // sitesettings.go: the toolbar's count
+		}
 		return
 	}
 	if kind == "classic" && el.HasAttribute("nomodule") {

@@ -25,6 +25,9 @@ type decoder struct {
 	// vs is the reference frame state of a VideoDecoder; nil for the
 	// still-image decoder (Decode), which rejects inter frames.
 	vs *videoState
+	// still holds the recycled buffers of a still-image decode (Decode);
+	// nil for a VideoDecoder.
+	still *stillBufs
 
 	// OBU extension of the current OBU.
 	temporal_id, spatial_id int

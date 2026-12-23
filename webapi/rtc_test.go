@@ -25,13 +25,6 @@ func (h rtcHost) RTCEnv() *pc.Env { return h.env }
 // installed over the fake core of hub (nil: the real rtc/pc).
 func newRTCEnv(t *testing.T, hub *fakeHub) *webapitest.Env {
 	t.Helper()
-	return newRTCEnvMedia(t, hub, false)
-}
-
-// newRTCEnvMedia optionally installs the MediaStream bindings first (the
-// rtcMedia bridge path; without them the bindings' fallback classes).
-func newRTCEnvMedia(t *testing.T, hub *fakeHub, media bool) *webapitest.Env {
-	t.Helper()
 	if hub != nil {
 		t.Cleanup(webapi.SetRTCBackendForTest(hub.newPeer))
 		t.Cleanup(webapi.SetRTCCapabilitiesForTest(fakeCaps))
@@ -42,9 +35,6 @@ func newRTCEnvMedia(t *testing.T, hub *fakeHub, media bool) *webapitest.Env {
 			return rtcHost{Host: h, env: &pc.Env{}}
 		},
 	})
-	if media {
-		webapi.InstallMediaCaptureForTest(e.W)
-	}
 	e.W.InstallRTCForTest()
 	return e
 }
@@ -402,13 +392,8 @@ return out.join(' ');`)
 }
 
 func TestRTCTracksAndDTMF(t *testing.T) {
-	t.Run("fallback", func(t *testing.T) { testRTCTracksAndDTMF(t, false) })
-	t.Run("media", func(t *testing.T) { testRTCTracksAndDTMF(t, true) })
-}
-
-func testRTCTracksAndDTMF(t *testing.T, media bool) {
 	hub := newFakeHub()
-	e := newRTCEnvMedia(t, hub, media)
+	e := newRTCEnv(t, hub)
 	tr := mstream.NewTrack(&stubSource{kind: mstream.Audio})
 	st := mstream.NewStreamWithID("local-stream", tr)
 	e.W.Runtime().Global().Set(e.W.Runtime(), "localTrack", e.W.RTCWrapTrackForTest(tr))

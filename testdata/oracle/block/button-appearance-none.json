@@ -1,0 +1,28 @@
+{
+  "title": "Button and input[type=submit] with appearance:none preserve box model and content sizing",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#i1"
+    },
+    {
+      "css": "#b1",
+      "prop": "appearance"
+    },
+    {
+      "css": "#b1",
+      "prop": "border-top-width"
+    },
+    {
+      "css": "#b1",
+      "prop": "padding-left"
+    }
+  ]
+}

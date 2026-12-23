@@ -1853,6 +1853,17 @@ func (rt *Runtime) bigBinop(op int32, a, b *big.Int) (Value, error) {
 		r.Xor(a, b)
 	case opShl, opSar:
 		if !b.IsInt64() || b.Int64() > maxBigIntBits || b.Int64() < -maxBigIntBits {
+			// a huge count: 0n stays 0n and a right shift gives 0n or -1n;
+			// only a left shift of a non-zero value is too big
+			right := (op == opSar) == (b.Sign() > 0)
+			switch {
+			case a.Sign() == 0:
+				return bigVal(r), nil
+			case right && a.Sign() < 0:
+				return bigVal(r.SetInt64(-1)), nil
+			case right:
+				return bigVal(r), nil
+			}
 			return Undefined, rt.rangeError("Maximum BigInt size exceeded")
 		}
 		s := b.Int64()
@@ -2077,6 +2088,27 @@ func (vm *vm) iterClose(r int) error {
 	return vm.rt.iteratorClose(vm.stack[r])
 }
 
+// asyncIterReturn is the first half of AsyncIteratorClose for the
+// iterator in registers r..r+2: it marks the iterator closed and calls its
+// return method. ok is false when there is nothing to await (already
+// closed or done, or no return method).
+func (vm *vm) asyncIterReturn(r int) (res Value, ok bool, err error) {
+	if toBoolean(vm.stack[r+2]) {
+		return Undefined, false, nil
+	}
+	vm.stack[r+2] = valTrue
+	it := vm.stack[r]
+	m, err := vm.rt.getMethod(it, wkey("return"))
+	if err != nil || m == nil {
+		return Undefined, false, err
+	}
+	res, err = vm.rt.call(m, it, nil)
+	if err != nil {
+		return Undefined, false, err
+	}
+	return res, true, nil
+}
+
 // iteratorClose calls iterator.return() if present (normal completion).
 func (rt *Runtime) iteratorClose(it Value) error {
 	if it.kind == KindObject {
@@ -2146,6 +2178,31 @@ func (rt *Runtime) iterate(v Value, fn func(Value) error) error {
 	if err != nil {
 		return err
 	}
+	return rt.iterateFrom(it, next, fn)
+}
+
+// iterateMethod is iterate with the @@iterator method m already read from
+// v (GetIteratorFromMethod: callers that test iterability must not read
+// the property a second time).
+func (rt *Runtime) iterateMethod(v Value, m *Object, fn func(Value) error) error {
+	if v.kind == KindObject && rt.isPlainArray(v.obj()) {
+		return rt.iterate(v, fn) // unobservable: the built-in array iterator
+	}
+	it, err := rt.call(m, v, nil)
+	if err != nil {
+		return err
+	}
+	if it.kind != KindObject {
+		return rt.typeError("Result of the Symbol.iterator method is not an object")
+	}
+	next, err := it.obj().getV(rt, wkey("next"))
+	if err != nil {
+		return err
+	}
+	return rt.iterateFrom(it, next, fn)
+}
+
+func (rt *Runtime) iterateFrom(it, next Value, fn func(Value) error) error {
 	count := 0
 	for {
 		x, done, err := rt.iterStepValues(it, next)

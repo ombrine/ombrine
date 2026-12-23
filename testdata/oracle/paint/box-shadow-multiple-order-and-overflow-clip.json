@@ -1,0 +1,9 @@
+{
+  "title": "multiple box-shadows paint front-to-back, and outer shadows escape own overflow:hidden but are clipped by ancestor",
+  "probes": [
+    {"paint": "#ff2200"},
+    {"paint": "#00aa22"},
+    {"paint": "#2244ff"},
+    {"paint": "#cc6600"}
+  ]
+}

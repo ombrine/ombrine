@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>grid item max-width caps its automatic minimum contribution in 1fr and auto tracks</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g1{display:grid;grid-template-columns:1fr 1fr;width:120px;margin-bottom:10px}
+#g2{display:grid;grid-template-columns:auto auto;width:fit-content}
+.i{max-width:70px;height:20px}
+.w{width:140px;height:10px}
+</style></head>
+<body>
+<div id=g1><div id=a1 class=i><div class=w></div></div><div id=a2 class=i><div class=w></div></div></div>
+<div id=g2><div id=b1 class=i><div class=w></div></div><div id=b2 class=i><div class=w></div></div></div>
+</body></html>

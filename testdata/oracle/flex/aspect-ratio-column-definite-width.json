@@ -1,0 +1,15 @@
+{
+  "title": "column flex aspect-ratio items transfer definite and stretched cross widths to flex base height",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

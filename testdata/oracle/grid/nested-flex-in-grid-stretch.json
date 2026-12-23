@@ -1,0 +1,24 @@
+{
+  "title": "column flex container stretched inside grid row resolves flex: 1 and space-between",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#f1"
+    },
+    {
+      "layout": "#f1g"
+    },
+    {
+      "layout": "#f2a"
+    },
+    {
+      "layout": "#f2b"
+    },
+    {
+      "layout": "#f3"
+    },
+    {
+      "layout": "#f3g"
+    }
+  ]
+}

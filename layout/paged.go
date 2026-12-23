@@ -111,7 +111,10 @@ func (t *Tree) Paginate(o PageOptions) (pg *Pagination) {
 	root := t.Root
 	g := p.flow(root, root.Y, 0)
 	root.H += g
-	p.note(root.Y + root.H)
+	// the trailing margins of the last blocks are truncated at the end of
+	// the content (no page for a paragraph's margin-bottom alone), as in
+	// Chromium
+	p.note(contentEnd(root, root.Y, 0))
 	// fixed boxes: back to their place relative to the (moved) parent
 	for b, ay := range fixed {
 		py := 0.0
@@ -136,6 +139,35 @@ func (t *Tree) Paginate(o PageOptions) (pg *Pagination) {
 	t.buildDisplayList()
 	t.print = &printState{backgrounds: o.Backgrounds}
 	return pg
+}
+
+// contentEnd returns the bottom of b (its border box at top) without the
+// trailing margins of its last in-flow blocks held inside it: its
+// border-box bottom when it has a bottom border or padding, a specified
+// height or min-height, line boxes, no in-flow kids, or is not a plain
+// block.
+func contentEnd(b *Box, top float64, depth int) float64 {
+	full := top + b.H
+	cs := b.Style
+	if depth > 64 || cs == nil || b.kind != kindBlock || len(b.lines) > 0 || b.border.Bottom > 0 || b.padding.Bottom > 0 ||
+		!cs.Height.IsAuto() || !(cs.MinHeight.IsAuto() || cs.MinHeight.IsZero()) {
+		return full
+	}
+	end, found := top, false
+	for i, c := range b.Kids {
+		if i > 4096 {
+			return full
+		}
+		if c.abspos || c.kind == kindMarker {
+			continue
+		}
+		found = true
+		end = math.Max(end, contentEnd(c, top+c.Y, depth+1))
+	}
+	if !found {
+		return full
+	}
+	return math.Min(end, full)
 }
 
 // printState is set on trees painted for print.
@@ -400,7 +432,7 @@ func (p *paginator) firstChunk(b, parent *Box, depth int) float64 {
 		}
 	}
 	if math.IsInf(top, 1) {
-		return b.H
+		return 0 // no in-flow content: breakable anywhere
 	}
 	fc := 0.0
 	for i, c := range b.Kids {
@@ -558,10 +590,11 @@ func (p *paginator) unbreakable(b *Box, parent *Box) bool {
 // hardMonolithic reports boxes that are never fragmented, even when
 // taller than a page (they are sliced): replaced elements, transformed
 // boxes, vertical writing-mode roots, multicol containers (their content
-// was moved into columns).
+// was moved into columns). An empty block is not: its height is
+// fragmented where the page ends, as in Chromium (a 250px ad slot near
+// the end of a page does not leave the rest of the page blank).
 func hardMonolithic(b *Box) bool {
-	return b.vert != vertNone || b.mc != nil || b.repl != nil || b.kind == kindReplaced || hasTransform(b.Style) ||
-		len(b.Kids) == 0 && len(b.lines) == 0
+	return b.vert != vertNone || b.mc != nil || b.repl != nil || b.kind == kindReplaced || hasTransform(b.Style)
 }
 
 // piece reports whether kid c of parent, at ct, moves as a whole: it is

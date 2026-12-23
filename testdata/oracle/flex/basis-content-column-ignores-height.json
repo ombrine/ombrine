@@ -1,0 +1,19 @@
+{
+  "title": "flex-basis: content in column flex ignores item height and uses content height",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    }
+  ],
+  "known_failure": "layout/flex: in a column container flex-basis:content uses the item's height instead of its content height"
+}

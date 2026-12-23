@@ -1,0 +1,9 @@
+{
+  "title": "Template parses table rows without foster parenting, supports nested templates, and innerHTML reads/writes template.content",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

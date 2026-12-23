@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D globalAlpha with fillRect across source-over, destination-over, copy, and clearRect",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

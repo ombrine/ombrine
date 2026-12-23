@@ -1,0 +1,9 @@
+{
+  "title": "Non-form element with tabindex=0 and autofocus receives focus on load",
+  "source": "original",
+  "probes": [
+    {
+      "js": "[document.activeElement.id, d.autofocus]"
+    }
+  ]
+}

@@ -20,4 +20,6 @@ func (w *Window) installExtAPIs() {
 	w.installPermissions(w.classes["Navigator"])        // clipboard.go: navigator.permissions
 	w.installNetworkInformation(w.classes["Navigator"]) // clipboard.go: navigator.connection
 	w.installWebAudio()                                 // webaudio.go: AudioContext, OfflineAudioContext, AudioNode, ...
+	w.installMediaCapture()                             // mediastream.go, mediadevices.go: MediaStream, navigator.mediaDevices (CaptureAvailable gates it)
+	w.installRTC()                                      // rtc_install.go: RTCPeerConnection, ... (only when RTCHost.RTCEnv() is non-nil)
 }

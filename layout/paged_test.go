@@ -3,6 +3,7 @@ package layout
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"math"
 	"math/rand"
 	"strings"
@@ -249,6 +250,86 @@ func TestPaginateBackgroundsOff(t *testing.T) {
 	}
 }
 
+// Printed without backgrounds, a box with a background color (any alpha)
+// or image still hides what it covers: Chromium paints it opaque white
+// (a fixed cookie banner over the article text of every page).
+func TestPaginateBackgroundsOffCovers(t *testing.T) {
+	src := `<style>body{margin:0}.u{position:absolute;left:0;width:100px;height:20px}</style>
+<div style="height:200px;background:#000;print-color-adjust:exact"></div>
+<div class=u style="top:0;background:rgba(0,0,255,.3)"></div>
+<div class=u style="top:40px;background-image:linear-gradient(red,blue)"></div>
+<div class=u style="top:80px"></div>
+<div class=u style="position:fixed;top:120px;background:#c00"></div>`
+	doc := html.ParseString(src, html.ParseOptions{})
+	r := style.NewResolver(doc)
+	r.SetMedia(css.MediaEnv{Width: 100, Height: 200, DPR: 1, Print: true})
+	tr := Layout(doc, r, resource.Null{}, Viewport{W: 100, H: 200, DPR: 1, NoScrollbars: true})
+	pg := tr.Paginate(PageOptions{})
+	img := image.NewRGBA(image.Rect(0, 0, 100, 200))
+	c := gfx.NewCanvas(img)
+	tr.PaintPage(c, pg, 0, 100)
+	for _, y := range []int{10, 50, 130} {
+		if px := img.RGBAAt(5, y); px != (color.RGBA{255, 255, 255, 255}) {
+			t.Errorf("y=%d: %v, want opaque white", y, px)
+		}
+	}
+	if px := img.RGBAAt(5, 90); px != (color.RGBA{0, 0, 0, 255}) {
+		t.Errorf("box without background painted: %v", px)
+	}
+}
+
+// An empty block (an ad slot, a spacer) is fragmented where the page
+// ends, as in Chromium, instead of moving whole to the next page.
+func TestPaginateEmptyBlockFragments(t *testing.T) {
+	for _, slot := range []string{`<div id=e style="height:100px"></div>`,
+		`<div id=e style="height:100px;overflow:hidden;position:relative"><span style="position:absolute;top:50%">x</span></div>`,
+		`<div id=e><div style="height:100px"></div></div>`} {
+		p, pg := paged(t, `<style>body{margin:0}</style><div style="height:150px"></div>`+slot+`<div id=a style="height:20px"></div>`, 300, 200)
+		if k, off := pageOf(pg, p.box("e").Min.Y); k != 0 || math.Abs(off-150) > 0.01 {
+			t.Errorf("%s: slot on page %d at %v, want 0 at 150", slot, k, off)
+		}
+		if k, off := pageOf(pg, p.box("a").Min.Y); k != 1 || math.Abs(off-50) > 0.01 {
+			t.Errorf("%s: next block on page %d at %v, want 1 at 50", slot, k, off)
+		}
+	}
+}
+
+// A position: sticky header is printed once, in place (the viewport is
+// not scrolled to every page, unlike for position: fixed), as in Chromium.
+func TestPaginateStickyOnce(t *testing.T) {
+	p, pg := paged(t, `<style>body{margin:0}</style><div style="position:sticky;top:0;height:20px;background:rgb(0,0,255);print-color-adjust:exact"></div>
+<div style="height:500px"></div>`, 100, 200)
+	if len(pg.Pages) < 3 {
+		t.Fatalf("pages = %d", len(pg.Pages))
+	}
+	for i := range pg.Pages {
+		img := image.NewRGBA(image.Rect(0, 0, 100, 200))
+		p.tr.PaintPage(gfx.NewCanvas(img), pg, i, 100)
+		if blue := img.RGBAAt(5, 5).B == 255; blue != (i == 0) {
+			t.Errorf("page %d: sticky header painted = %v", i, blue)
+		}
+	}
+}
+
+// The trailing margin of the last block is truncated at the end of the
+// content: no page for it alone (Chromium); padding still counts.
+func TestPaginateTrailingMargin(t *testing.T) {
+	for _, tc := range []struct {
+		src   string
+		pages int
+	}{
+		{`<style>body{margin:0}p{margin:0 0 30px}</style><p style="height:190px"></p><p style="height:200px"></p>`, 2},
+		{`<style>body{margin:0 0 30px}</style><div><div style="height:400px;margin-bottom:50px"></div></div>`, 2},
+		{`<style>body{margin:0;padding-bottom:30px}</style><div style="height:400px"></div>`, 3},
+		{`<style>body{margin:0}</style><div style="height:400px"></div><div style="height:30px"></div>`, 3},
+	} {
+		_, pg := paged(t, tc.src, 300, 200)
+		if len(pg.Pages) != tc.pages {
+			t.Errorf("%s: pages = %d, want %d", tc.src, len(pg.Pages), tc.pages)
+		}
+	}
+}
+
 func TestPaginateHostile(t *testing.T) {
 	// huge heights and deep nesting must stay bounded
 	src := `<div style="height:1e9px"></div>` + strings.Repeat("<div style='break-before:page'>", 300) + "x"
@@ -312,8 +393,9 @@ func TestPaginateRandom(t *testing.T) {
 func TestPaginateMarginTruncation(t *testing.T) {
 	// the break falls in the 60px margin between the blocks: the second
 	// starts at the top of page 2 (margins adjoining an unforced break
-	// are truncated)
-	p, pg := paged(t, `<style>body{margin:0}div{height:180px}#b{margin-top:60px}</style><div id=a></div><div id=b></div><div id=c></div>`, 300, 200)
+	// are truncated); the blocks avoid breaks inside (empty blocks
+	// fragment)
+	p, pg := paged(t, `<style>body{margin:0}div{height:180px;break-inside:avoid}#b{margin-top:60px}</style><div id=a></div><div id=b></div><div id=c></div>`, 300, 200)
 	b, c := p.box("b"), p.box("c")
 	if k, off := pageOf(pg, b.Min.Y); k != 1 || math.Abs(off) > 0.01 {
 		t.Fatalf("b on page %d at %v", k, off)

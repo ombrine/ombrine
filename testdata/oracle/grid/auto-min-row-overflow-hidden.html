@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>definite-height grid with 1fr rows: overflow: hidden item shrinks below content height, visible does not</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.g{display:grid;grid-template-rows:1fr 1fr;width:100px;height:100px;margin-bottom:10px}
+.t{height:80px;width:40px}
+.hid{overflow:hidden}
+.clip{overflow:clip}
+</style></head>
+<body>
+<div class=g><div id=a1><div class=t></div></div><div id=a2><div class=t></div></div></div>
+<div class=g><div id=b1 class=hid><div class=t></div></div><div id=b2 class=hid><div class=t></div></div></div>
+<div class=g><div id=c1 class=clip><div class=t></div></div><div id=c2 class=clip><div class=t></div></div></div>
+</body></html>

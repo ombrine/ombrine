@@ -1,0 +1,18 @@
+{
+  "title": "grid-template-areas adding explicit tracks beyond grid-template-columns uses grid-auto-columns",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    }
+  ]
+}

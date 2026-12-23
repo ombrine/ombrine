@@ -94,7 +94,12 @@ func openBookmarks(path string) *Bookmarks {
 		return b
 	}
 	var f bookmarkFile
-	if json.Unmarshal(data, &f) != nil {
+	if json.Unmarshal(data, &f) != nil || f.Version != 1 && f.Version != bookmarkFormat {
+		// unreadable, or written by a newer version: keep a copy before
+		// the next change overwrites it
+		if path != "" {
+			_ = writeFileAtomic(path+".bad", data)
+		}
 		return b
 	}
 	switch f.Version {
@@ -190,8 +195,18 @@ func (b *Bookmarks) loadV2(list []Bookmark) {
 		}
 	}
 	for i := range keep {
-		if d := depth(keep[i]); d < 0 {
+		// a folder may sit at depth MaxBookmarkDepth at most (Folders
+		// lists no deeper ones), a bookmark one level below
+		if d := depth(keep[i]); d < 0 || keep[i].Folder && d > MaxBookmarkDepth {
 			keep[i].Parent = OtherFolderID
+		}
+	}
+	// IDs near maxBookmarkID would make the next new ones exceed it (and
+	// be dropped on the next load): number the items afresh
+	for _, bm := range keep {
+		if bm.ID > maxBookmarkID/2 {
+			renumberBookmarks(keep)
+			break
 		}
 	}
 	// re-parenting a folder may have created a new chain to Other: the
@@ -200,6 +215,21 @@ func (b *Bookmarks) loadV2(list []Bookmark) {
 	b.items = append(b.items, keep...)
 	for _, bm := range keep {
 		b.nextID = max(b.nextID, bm.ID+1)
+	}
+}
+
+// renumberBookmarks gives the (non-root) items IDs from OtherFolderID+1
+// up, in order, keeping the parent links.
+func renumberBookmarks(list []Bookmark) {
+	ids := make(map[int64]int64, len(list))
+	for i := range list {
+		ids[list[i].ID] = OtherFolderID + 1 + int64(i)
+	}
+	for i := range list {
+		list[i].ID = ids[list[i].ID]
+		if np, ok := ids[list[i].Parent]; ok {
+			list[i].Parent = np
+		}
 	}
 }
 

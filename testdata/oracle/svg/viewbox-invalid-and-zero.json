@@ -1,0 +1,14 @@
+{
+  "title": "SVG zero-dimension viewBox disables rendering while negative/malformed viewBox is ignored",
+  "probes": [
+    {
+      "paint": "#e11010"
+    },
+    {
+      "paint": "#10e110"
+    },
+    {
+      "paint": "#1010e1"
+    }
+  ]
+}

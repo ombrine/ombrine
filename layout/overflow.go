@@ -272,11 +272,11 @@ func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
 			t.ovScroll = true
 		}
 		b.scrollW, b.scrollH = sw, sh
-		cs := b.Style
-		if cs.OverflowX != css.OverflowVisible {
+		cx, cy := b.clipAxes()
+		if cx {
 			content.x0, content.x1 = math.Max(content.x0, 0), math.Min(content.x1, b.W)
 		}
-		if cs.OverflowY != css.OverflowVisible {
+		if cy {
 			content.y0, content.y1 = math.Max(content.y0, 0), math.Min(content.y1, b.H)
 		}
 	}
@@ -520,6 +520,12 @@ func (t *Tree) stickyOffset(b *Box) (float64, float64) {
 	if sc == nil {
 		cvw, cvh := t.clientVP()
 		vx, vy, vw, vh = t.scrollX, t.scrollY, cvw, cvh
+		if t.print != nil {
+			// printing: the viewport is not scrolled to each page (that
+			// is for position: fixed only), so a sticky header is printed
+			// once, in place, as in Chromium
+			vx, vy = 0, 0
+		}
 	} else {
 		cw, ch := sc.clientSize()
 		vx, vy, vw, vh = sc.ax+sc.border.Left+sc.scrollX, sc.ay+sc.border.Top+sc.scrollY, cw, ch
@@ -555,7 +561,7 @@ func (t *Tree) stickyOffset(b *Box) (float64, float64) {
 		cby1 = math.Max(cby1, p.ay+p.border.Top+p.scrollH-p.padding.Bottom)
 	}
 	if v, ok := fc.Length(cs.Top, vh); ok {
-		if y-b.margin.Top < vy+v {
+		if y < vy+v { // the border box, not the margin box, sticks
 			dy = vy + v - y
 			dy = math.Min(dy, math.Max(0, cby1-(y+b.H+b.margin.Bottom)))
 		}

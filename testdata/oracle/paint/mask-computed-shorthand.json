@@ -1,0 +1,15 @@
+{
+  "title": "computed values of mask shorthand and multi-layer mask-* longhands",
+  "probes": [
+    {"css": "#m1", "prop": "mask-position"},
+    {"css": "#m1", "prop": "mask-size"},
+    {"css": "#m1", "prop": "mask-repeat"},
+    {"css": "#m1", "prop": "mask-origin"},
+    {"css": "#m1", "prop": "mask-clip"},
+    {"css": "#m1", "prop": "mask-composite"},
+    {"css": "#m1", "prop": "mask-mode"},
+    {"css": "#m2", "prop": "mask-composite"},
+    {"css": "#m2", "prop": "mask-clip"},
+    {"css": "#m2", "prop": "mask-mode"}
+  ]
+}

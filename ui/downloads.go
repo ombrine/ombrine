@@ -674,7 +674,13 @@ func (b *Browser) paintDownloads(dirty image.Rectangle) image.Rectangle {
 	for i, pr := range b.dl.prompts {
 		box := l.prompts[i]
 		p.rect(geom.RectXYWH(box.Min.X, box.Min.Y, box.W(), 1), colPopupLine)
-		p.text(noticeHost(pr.origin)+" wants to download multiple files", x0, p.baseline(box.Min.Y+6, 20), inner, colText)
+		who := noticeHost(pr.origin)
+		if who == "" {
+			// data:/about:blank top levels have no host to name (the
+			// permission is then kept for this tab only).
+			who = "This page"
+		}
+		p.text(who+" wants to download multiple files", x0, p.baseline(box.Min.Y+6, 20), inner, colText)
 		button(l.pacts[2*i], "Allow", true)
 		button(l.pacts[2*i+1], "Block", false)
 	}

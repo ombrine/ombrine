@@ -1,0 +1,17 @@
+{
+  "title": "inline-block whose last child block is empty uses the earlier block child's last line baseline",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#l1"
+    },
+    {
+      "layout": "#r1"
+    },
+    {
+      "layout": "#a"
+    }
+  ],
+  "known_failure": "layout: inline-block baseline is taken from an empty last in-flow child (Chromium uses the last line box)"
+}

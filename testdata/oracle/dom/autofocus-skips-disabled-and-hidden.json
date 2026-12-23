@@ -1,0 +1,9 @@
+{
+  "title": "Autofocus skips disabled, display:none, and type=hidden candidates to focus the first focusable rendered candidate",
+  "source": "original",
+  "probes": [
+    {
+      "js": "document.activeElement.id"
+    }
+  ]
+}

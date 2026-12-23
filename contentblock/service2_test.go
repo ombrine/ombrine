@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"browser/netload"
+	"browser/profile"
 )
 
 // TestLoaderRedirectAndRemoveParam: a $redirect rule answers the request
@@ -192,3 +194,96 @@ func TestCheckRules(t *testing.T) {
 		}
 	}
 }
+
+// CB-8: a list update is parsed before it is stored: no rules, or fewer
+// than half the stored copy's, keeps the stored list; every redirect hop
+// of a download must be https.
+func TestListUpdateRefusals(t *testing.T) {
+	var big strings.Builder
+	big.WriteString("! Title: big\n")
+	for i := 0; i < 300; i++ {
+		big.WriteString("||ads" + itoa(i+1) + ".test^\n")
+	}
+	ff := newFake()
+	ff.body[listURL("easylist")] = big.String()
+	s := New(Options{Fetch: ff.fetch})
+	s.updateDue(context.Background())
+	stat := func() ListStatus {
+		for _, l := range s.Status().Lists {
+			if l.ID == "easylist" {
+				return l
+			}
+		}
+		return ListStatus{}
+	}
+	if l := stat(); l.Network != 300 || l.Error != "" {
+		t.Fatalf("first download: %+v", l)
+	}
+	for _, body := range []string{"! only comments\n! nothing else\n", "||ads1.test^\n||ads2.test^\n"} {
+		ff.body[listURL("easylist")] = body
+		s.UpdateNow()
+		s.updateDue(context.Background())
+		if l := stat(); l.Network != 300 || l.Error == "" {
+			t.Errorf("update %q accepted: %+v", body[:12], l)
+		}
+	}
+	if !blocks(s, "https://ads299.test/x.js", netload.DestScript, "https://news.example/") {
+		t.Error("stored list lost")
+	}
+	hs := func(s string) *url.URL { u, _ := url.Parse(s); return u }
+	if err := checkListResponse(&netload.Response{Status: 200, URL: hs("https://a.test/l.txt"),
+		URLList: []*url.URL{hs("https://a.test/x"), hs("http://b.test/y"), hs("https://a.test/l.txt")}}); err == nil {
+		t.Error("cleartext hop accepted")
+	}
+	if err := checkListResponse(&netload.Response{Status: 200, URL: hs("https://a.test/l.txt"),
+		URLList: []*url.URL{hs("https://a.test/x"), hs("https://a.test/l.txt")}}); err != nil {
+		t.Error(err)
+	}
+}
+
+// CB-5: a private window's blocker has its own policy, "Proceed"
+// exceptions and pages; it reads the regular profile's filters and
+// writes nothing.
+func TestNewPrivate(t *testing.T) {
+	dir := t.TempDir()
+	reg := New(Options{Dir: dir, Rules: "||blocked.test^$document\n||ads.test^\n"})
+	if err := reg.SetUserRules("||mine.test^"); err != nil {
+		t.Fatal(err)
+	}
+	<-reg.WaitRebuilt()
+	prof := profile.OpenPrivate(profile.DefaultPrefs(), nil)
+	priv, stop := reg.NewPrivate(prof)
+	defer stop()
+	if priv == reg {
+		t.Fatal("shared service")
+	}
+	if !blocks(priv, "https://mine.test/x.js", netload.DestScript, "https://news.example/") ||
+		!blocks(priv, "https://ads.test/x.js", netload.DestScript, "https://news.example/") {
+		t.Error("private blocker lacks the regular rules")
+	}
+	priv.AllowDocument("blocked.test")
+	if reg.DocumentFilter(hsURL("https://blocked.test/")) == "" {
+		t.Error("private Proceed leaked into the regular blocker")
+	}
+	pg := priv.NewPage(hsURL("https://news.example/"), nil)
+	if reg.PageByID(pg.ID()) != nil && reg.PageByID(pg.ID()) == pg {
+		t.Error("private page registered in the regular blocker")
+	}
+	if err := priv.SetUserRules("||other.test^"); err == nil {
+		if _, err := os.Stat(filepath.Join(dir, userFile)); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(filepath.Join(dir, userFile))
+		if strings.Contains(string(b), "other.test") {
+			t.Error("private window wrote the user's filters")
+		}
+	}
+	// its policy follows the private profile's prefs only
+	_ = prof.Prefs().Update(func(p *profile.Prefs) { p.ContentBlocking = false })
+	waitFor(t, "private policy", func() bool { return !priv.Policy().Enabled })
+	if !reg.Policy().Enabled {
+		t.Error("private prefs changed the regular policy")
+	}
+}
+
+func hsURL(s string) *url.URL { u, _ := url.Parse(s); return u }

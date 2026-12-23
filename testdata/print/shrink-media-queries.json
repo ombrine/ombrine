@@ -1,0 +1,4 @@
+{
+  "title": "media queries see the page area, not the shrink-to-fit layout width",
+  "notes": "a 1000px box makes both engines lay out wider and shrink; the 768px breakpoint must stay off"
+}

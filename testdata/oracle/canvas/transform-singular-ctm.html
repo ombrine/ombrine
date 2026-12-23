@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>transform-singular-ctm</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="40" height="40"></canvas>
+<script>
+function px(x,a,b){return Array.from(x.getImageData(a,b,1,1).data);}
+var x = document.getElementById("c").getContext("2d");
+x.fillStyle = "#ff0000";
+x.save();
+x.scale(0, 0);
+x.fillRect(0, 0, 40, 40);
+x.beginPath();
+x.rect(0, 0, 40, 40);
+x.fill();
+var duringSingular = {
+  px: px(x, 10, 10),
+  inDefault: x.isPointInPath(10, 10),
+  inPath2D: x.isPointInPath(new Path2D("M0 0h40v40h-40z"), 10, 10),
+  matA: x.getTransform().a
+};
+x.setTransform(1, 0, 0, 1, 0, 0);
+var afterRecoverInDefault = x.isPointInPath(10, 10);
+x.fillStyle = "#00ff00";
+x.fillRect(5, 5, 10, 10);
+var afterRecoverPx = px(x, 10, 10);
+x.restore();
+window.res = {
+  duringSingular: duringSingular,
+  afterRecoverInDefault: afterRecoverInDefault,
+  afterRecoverPx: afterRecoverPx
+};
+</script>
+</body></html>

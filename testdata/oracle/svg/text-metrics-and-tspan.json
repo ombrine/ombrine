@@ -1,0 +1,8 @@
+{
+  "title": "SVG <text> and <tspan> getComputedTextLength, getNumberOfChars, text-anchor and getBBox",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

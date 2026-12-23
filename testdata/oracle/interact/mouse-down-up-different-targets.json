@@ -1,0 +1,24 @@
+{
+  "title": "mousedown on A and mouseup on sibling B dispatches click on common ancestor",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "down",
+      "sel": "#a"
+    },
+    {
+      "do": "move",
+      "sel": "#b"
+    },
+    {
+      "do": "up",
+      "sel": "#b"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    }
+  ]
+}

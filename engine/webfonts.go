@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"browser/css"
@@ -536,6 +537,12 @@ func (df *docFonts) fetch(u *url.URL, cb func([]byte, bool, error)) {
 // tables) running at once on worker goroutines, process-wide.
 var fontDecodeSem = make(chan struct{}, 2)
 
+// fontDecodes counts the web font decodes (inflations) started and
+// running, and the most that ran at once: tests check that data past the
+// budget is never inflated and that decodes stay few at a time without
+// relying on process heap figures.
+var fontDecodes struct{ started, running, peak atomic.Int64 }
+
 // declaredFontSize is the decoded size font data announces before it is
 // decoded: the totalSfntSize of a WOFF or WOFF2 header, the length of
 // anything else (sfnt data decodes to itself).
@@ -571,7 +578,13 @@ func decodeFontBudgeted(ds *docState, body []byte, validate bool) (raw []byte, e
 			raw = nil
 		}
 	}()
-	raw, err = text.DecodeWebFont(body)
+	fontDecodes.started.Add(1)
+	for n, p := fontDecodes.running.Add(1), fontDecodes.peak.Load(); n > p && !fontDecodes.peak.CompareAndSwap(p, n); p = fontDecodes.peak.Load() {
+	}
+	raw, err = func() ([]byte, error) {
+		defer fontDecodes.running.Add(-1)
+		return text.DecodeWebFont(body)
+	}()
 	if err == nil && raw == nil {
 		err = errors.New("font decoder failed")
 	}

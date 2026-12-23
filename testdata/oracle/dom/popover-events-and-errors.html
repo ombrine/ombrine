@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Popover beforetoggle (cancelable on show) and toggle events, plus errors on non-popover and disconnected elements</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=p1 popover>p1</div>
+<div id=plain>plain</div>
+<script>
+window.done = false;
+var p1=document.getElementById("p1"), plain=document.getElementById("plain");
+T("showPlain", function(){ plain.showPopover(); });
+T("showDetached", function(){ var d=document.createElement("div"); d.popover="auto"; d.showPopover(); });
+
+var cancelNext = true;
+p1.addEventListener("beforetoggle", function(e){
+  log("bt:"+e.oldState+">"+e.newState+":c="+e.cancelable+":b="+e.bubbles);
+  if(cancelNext){ cancelNext = false; e.preventDefault(); }
+});
+p1.addEventListener("toggle", function(e){
+  log("tg:"+e.oldState+">"+e.newState+":c="+e.cancelable+":b="+e.bubbles);
+});
+p1.showPopover();
+R.afterCancelled = p1.matches(":popover-open");
+p1.showPopover();
+R.afterShown = p1.matches(":popover-open");
+T("showAlreadyOpen", function(){ p1.showPopover(); });
+p1.hidePopover();
+setTimeout(function(){ R.log = L; window.done = true; }, 50);
+</script>
+</body></html>

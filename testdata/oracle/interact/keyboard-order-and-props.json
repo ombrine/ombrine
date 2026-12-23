@@ -1,0 +1,40 @@
+{
+  "title": "Keyboard event order and properties for printable key, Shift+A, Enter, Escape, and Backspace in text input",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#inp"
+    },
+    {
+      "do": "key",
+      "key": "a"
+    },
+    {
+      "do": "key",
+      "key": "A",
+      "mods": [
+        "Shift"
+      ]
+    },
+    {
+      "do": "key",
+      "key": "Backspace"
+    },
+    {
+      "do": "key",
+      "key": "Escape"
+    },
+    {
+      "do": "key",
+      "key": "Enter"
+    }
+  ],
+  "probes": [
+    {
+      "js": "[L, inp.value]"
+    }
+  ],
+  "known_failure": "engine: Enter in <input type=text> does not dispatch beforeinput (insertLineBreak) (Chromium and Firefox do)"
+}

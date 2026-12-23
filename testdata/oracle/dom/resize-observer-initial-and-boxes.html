@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>ResizeObserver initial callback reports contentRect (padding offset), contentBoxSize, borderBoxSize, and FrozenArray</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=box style="width:100px;height:60px;padding:10px 12px 14px 16px;border:5px solid #000;box-sizing:content-box"></div>
+<script>
+window.done = false;
+var box = document.getElementById("box");
+var ro = new ResizeObserver(function(entries, obs){
+  var e = entries[0];
+  R.self = obs === ro;
+  R.target = e.target === box;
+  R.cr = [Math.round(e.contentRect.x), Math.round(e.contentRect.y), Math.round(e.contentRect.width), Math.round(e.contentRect.height)];
+  R.cb = [Math.round(e.contentBoxSize[0].inlineSize), Math.round(e.contentBoxSize[0].blockSize), Object.isFrozen(e.contentBoxSize)];
+  R.bb = [Math.round(e.borderBoxSize[0].inlineSize), Math.round(e.borderBoxSize[0].blockSize), Object.isFrozen(e.borderBoxSize)];
+  R.dp = [Math.round(e.devicePixelContentBoxSize[0].inlineSize), Math.round(e.devicePixelContentBoxSize[0].blockSize), Object.isFrozen(e.devicePixelContentBoxSize)];
+  ro.disconnect();
+  window.done = true;
+});
+ro.observe(box);
+</script>
+</body></html>

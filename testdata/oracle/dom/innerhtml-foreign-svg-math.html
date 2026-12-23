@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>innerHTML on svg and math elements parses in foreign namespaces with camelCase tag/attribute adjustment</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<svg id=sv xmlns="http://www.w3.org/2000/svg"></svg>
+<math id=ma xmlns="http://www.w3.org/1998/Math/MathML"></math>
+<script>
+var sv=document.getElementById("sv"), ma=document.getElementById("ma");
+sv.innerHTML = "<defs><linearGradient id='lg'><stop offset='0'/></linearGradient></defs><foreignObject><p>hi</p></foreignObject>";
+var lg = sv.querySelector("linearGradient") || sv.firstChild.firstChild;
+var fo = sv.lastChild;
+var p = fo.firstChild;
+R.svg = [lg.localName, lg.namespaceURI, fo.localName, fo.namespaceURI, p.localName, p.namespaceURI];
+ma.innerHTML = "<mfrac><mi>x</mi><mn>2</mn></mfrac>";
+R.math = [ma.firstChild.localName, ma.firstChild.namespaceURI, ma.firstChild.firstChild.namespaceURI];
+</script>
+</body></html>

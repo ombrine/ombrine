@@ -1,0 +1,14 @@
+{
+  "title": "SVG <use> inherits color (currentColor) and CSS custom properties from host and HTML ancestor",
+  "probes": [
+    {
+      "paint": "#e11010"
+    },
+    {
+      "paint": "#1010e1"
+    },
+    {
+      "paint": "#10e110"
+    }
+  ]
+}

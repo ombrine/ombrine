@@ -228,6 +228,11 @@ func (h *header) parseBlock(b []byte, g *groupInfo, clusterTS int64, out []media
 		blockDur = time.Duration(ti.defaultDur) * time.Duration(len(frames))
 	}
 	per := blockDur / time.Duration(len(frames))
+	// Decoded output of the whole block: header stripping adds at most
+	// 256 bytes per frame (256 laced frames: 64 KiB), so only zlib (text
+	// tracks) can reach this, one decompressed frame per block being the
+	// real use; 256 laced zlib frames were 64 MiB per block.
+	budget := len(b) + maxZlibFrame
 	for i, f := range frames {
 		for _, enc := range ti.encodings {
 			if enc.encrypt {
@@ -243,6 +248,9 @@ func (h *header) parseBlock(b []byte, g *groupInfo, clusterTS int64, out []media
 		}
 		if len(f) > media.MaxSampleSize {
 			return out, errors.Join(media.ErrTooLarge, errors.New("webm: frame too large"))
+		}
+		if budget -= len(f); budget < 0 {
+			return out, errors.Join(media.ErrTooLarge, errors.New("webm: block decodes too large"))
 		}
 		dur := per
 		if dur == 0 && ti.t.Codec == media.CodecOpus {

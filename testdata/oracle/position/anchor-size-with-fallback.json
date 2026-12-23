@@ -1,0 +1,7 @@
+{
+  "title": "anchor-size() with flip-start try tactic and calc()",
+  "probes": [
+    {"layout": "#t1"},
+    {"layout": "#t2"}
+  ]
+}

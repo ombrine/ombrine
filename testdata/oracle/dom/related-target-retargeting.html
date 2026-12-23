@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>MouseEvent relatedTarget retargets across shadow boundary and suppresses event when target and relatedTarget collapse to same node</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=host></div>
+<script>
+var host = document.getElementById("host");
+var sr = host.attachShadow({mode:"open"});
+sr.innerHTML = "<div id=a></div><div id=b></div>";
+var a = sr.getElementById("a"), b = sr.getElementById("b");
+
+[a, sr, host, document.body].forEach(function(n){
+  n.addEventListener("mouseover", function(e){
+    log((n===sr?"#sr":D(n))+":t="+D(e.target)+":rt="+D(e.relatedTarget));
+  });
+});
+// From b to a inside same shadow root: host should NOT see mouseover because target & relatedTarget both retarget to host!
+a.dispatchEvent(new MouseEvent("mouseover", {bubbles:true, composed:true, relatedTarget:b}));
+log("---");
+// From body to a: host sees target=host, relatedTarget=body
+a.dispatchEvent(new MouseEvent("mouseover", {bubbles:true, composed:true, relatedTarget:document.body}));
+</script>
+</body></html>

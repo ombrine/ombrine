@@ -325,8 +325,8 @@ func jpegInfo(b []byte) (w, h, comps int, adobe, ok bool) {
 		case m >= 0xC0 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC:
 			// SOFn; only baseline/extended/progressive Huffman (C0-C2)
 			// are universally supported
-			if m > 0xC2 || len(seg) < 6 {
-				return
+			if m > 0xC2 || len(seg) < 6 || seg[0] != 8 {
+				return // (12-bit samples: not /BitsPerComponent 8)
 			}
 			h = int(seg[1])<<8 | int(seg[2])
 			w = int(seg[3])<<8 | int(seg[4])

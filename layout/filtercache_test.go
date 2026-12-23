@@ -23,7 +23,8 @@ func filterEntries(p *page) int {
 	defer c.mu.Unlock()
 	n := 0
 	for k := range c.m {
-		if _, ok := k.(filterKey); ok {
+		switch k.(type) {
+		case filterKey, isoKey: // (blurred groups are isolated: isolate.go)
 			n++
 		}
 	}
@@ -56,7 +57,7 @@ func TestFilterCacheMatchesUncached(t *testing.T) {
 func TestFilterCacheInvalidation(t *testing.T) {
 	defer func() { useFilterCache = true }()
 	src := reset + `<style>.b{position:absolute}</style>
-<div class=b style="left:0;top:0;width:400px;height:250px;filter:blur(8px)"><div id=in style="width:200px;height:100px;background:#c33"></div></div>
+<div class=b style="left:0;top:0;width:400px;height:250px;filter:blur(8px)"><div id=in style="width:300px;height:200px;background:#c33"></div></div>
 <div class=b id=out style="left:300px;top:260px;width:40px;height:30px;background:#00f"></div>`
 	p := layoutHTML(t, src, 400, 300)
 	full := geom.RectXYWH(0, 0, 400, 300)
@@ -82,7 +83,7 @@ func TestFilterCacheInvalidation(t *testing.T) {
 	p.doc.GetElementByID("out").SetAttribute("style", "left:310px;top:260px;width:40px;height:30px;background:#0f0")
 	p.tr = Layout(p.doc, style.NewResolver(p.doc), resource.Null{}, p.tr.Viewport())
 	check("outside change", false)
-	p.doc.GetElementByID("in").SetAttribute("style", "width:220px;height:100px;background:#3c3")
+	p.doc.GetElementByID("in").SetAttribute("style", "width:320px;height:200px;background:#3c3")
 	p.tr = Layout(p.doc, style.NewResolver(p.doc), resource.Null{}, p.tr.Viewport())
 	check("inside change", true)
 }

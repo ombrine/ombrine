@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>DocumentFragment insertion emits a single childList record; moving a node between two observed parents orders remove before add</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=p1><i id=i1></i><b id=mv></b><u id=u1></u></div>
+<div id=p2><s id=s1></s></div>
+<script>
+var p1=document.getElementById("p1"), p2=document.getElementById("p2"), mv=document.getElementById("mv");
+var mo=new MutationObserver(function(){});
+mo.observe(p1, {childList:true});
+mo.observe(p2, {childList:true});
+p2.insertBefore(mv, p2.firstChild);
+var f=document.createDocumentFragment();
+var x=document.createElement("em"); x.id="e1";
+var y=document.createElement("em"); y.id="e2";
+f.appendChild(x); f.appendChild(y);
+p1.insertBefore(f, document.getElementById("u1"));
+R.recs = mo.takeRecords().map(function(r){
+  return [
+    D(r.target),
+    Array.prototype.map.call(r.addedNodes, D),
+    Array.prototype.map.call(r.removedNodes, D),
+    D(r.previousSibling), D(r.nextSibling)
+  ];
+});
+</script>
+</body></html>

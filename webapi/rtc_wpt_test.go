@@ -259,7 +259,6 @@ func runRTCWPTFile(t *testing.T, root, id string) (res rtcWPTResult, errMsg stri
 		WrapHost: func(hh *webapitest.Host) webapi.Host { return rtcHost{Host: hh, env: env} },
 	})
 	defer env2.W.Close()
-	webapi.InstallMediaCaptureForTest(env2.W)
 	env2.W.InstallRTCForTest()
 	// the scripts run after the document loaded; the harness then gets
 	// its load event again (it only listens for it)

@@ -1,0 +1,10 @@
+{
+  "title": "dialog.showModal sets open and :modal, throws InvalidStateError if already open (modal or non-modal) or disconnected",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ],
+  "known_failure": "css/dom: :modal does not match a dialog opened with showModal()"
+}

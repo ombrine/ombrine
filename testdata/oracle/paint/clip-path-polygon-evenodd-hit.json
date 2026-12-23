@@ -1,0 +1,9 @@
+{
+  "title": "clip-path polygon(evenodd, ...) punches a hole through hit testing so clicks reach the underlying element",
+  "probes": [
+    {"hit": [20, 20]},
+    {"hit": [80, 80]},
+    {"hit": [140, 140]},
+    {"css": "#p", "prop": "clip-path"}
+  ]
+}

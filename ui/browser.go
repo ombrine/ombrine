@@ -103,6 +103,7 @@ type tab struct {
 	zoomSite  string        // site whose zoom the tab uses (settings.go)
 	zoomSet   bool
 	x         tabExt // pinned, group, audio, memory saver, owning window (tabs_state.go)
+	js        tabJS  // temporary per-site JavaScript choices (jsbutton.go)
 }
 
 // Browser is the running GUI.
@@ -188,7 +189,11 @@ type Browser struct {
 
 	ag agentWin // AI agent control: prompts, indicator bar (agent_ui.go, agent_ctl.go)
 
+	as assistWin // AI assistant side panel (assistant_panel.go)
+
 	perm permUI // permission prompt, screen picker, capture indicators (permission.go)
+
+	jsui jsUIState // JavaScript buttons' tooltip and first-run hint (jsbutton.go)
 }
 
 // Run opens the window and runs the browser until it is closed.
@@ -262,7 +267,8 @@ func run(cfg Config, started func(*Browser)) error {
 		b.openStartupTabs() // settings.go: home page, restored session or cfg.Home
 	}
 	b.loop()
-	b.closeAgent() // agent_ctl.go
+	b.closeAgent()  // agent_ctl.go
+	b.closeAssist() // assistant_run.go
 	b.stopAccessibility()
 	b.stopA11yPrefs()
 	b.stopTheme()
@@ -373,7 +379,7 @@ func (b *Browser) pageSize() (int, int) {
 	if h < 1 {
 		h = 1
 	}
-	return max(b.w, 1), h
+	return max(b.w-b.assistDevW(), 1), h // assistant_panel.go: the side panel
 }
 
 func (b *Browser) newTab(u string) *tab { return b.newTabWith(u, engine.Sandbox{}) }
@@ -507,6 +513,7 @@ func (b *Browser) newEnginePage(t *tab) *engine.Page {
 	b.dlConfigure(t, &cfg)    // downloads.go
 	b.spellConfigure(t, &cfg) // spellcheck.go: spell checker, context menu
 	b.agentConfigure(t, &cfg) // agent_ctl.go: recorder tracer
+	b.jsConfigure(t, &cfg)    // jsbutton.go: the tab's temporary JavaScript choices
 	p := engine.NewPage(cfg)
 	sw.page.Store(p)
 	b.agentPageCreated(t, p)
@@ -678,6 +685,7 @@ func (b *Browser) loop() {
 			b.tickFullscreenNotice()
 			b.downloadsTick() // downloads.go
 			b.permTick()      // permission.go
+			b.assistTick()    // assistant_panel.go
 			if t := b.cur(); t != nil && t.loading {
 				b.dirtyCh = true
 			}
@@ -701,7 +709,7 @@ func (b *Browser) loop() {
 				drained = true
 			}
 		}
-		if b.dirtyCh || b.dirtyPg || !b.pgRect.Empty() {
+		if b.dirtyCh || b.dirtyPg || !b.pgRect.Empty() || b.as.dirty {
 			b.render()
 		}
 	}
@@ -831,7 +839,7 @@ func (b *Browser) buttonRect(name string) geom.Rect {
 
 func (b *Browser) addressRect() geom.Rect {
 	x := 6 + 3*btnW + 8
-	return geom.RectXYWH(x, tabH+6, b.uiW()-x-12-starW-menuBtnW-b.shieldSpace()-b.downloadsButtonW()-b.privateLabelSpace(), toolH-12)
+	return geom.RectXYWH(x, tabH+6, b.uiW()-x-12-starW-menuBtnW-b.shieldSpace()-b.jsSpace()-b.downloadsButtonW()-b.assistButtonW()-b.privateLabelSpace(), toolH-12)
 }
 
 // inAddressBar reports whether the window point (device px) is over the
@@ -862,8 +870,14 @@ func (b *Browser) buttonAt(x, y float64) string {
 	if b.downloadsButtonShown() && b.downloadsButtonRect().Contains(pt) {
 		return "downloads" // downloads.go
 	}
+	if b.assistButtonRect().Contains(pt) {
+		return "assistant" // assistant_panel.go
+	}
 	if b.shieldShown() && b.shieldRect().Contains(pt) {
 		return "shield" // shield.go
+	}
+	if n := b.jsButtonAt(pt); n != "" {
+		return n // jsbutton.go: JavaScript, pin, theme
 	}
 	if b.siteIconShown() && b.siteIconRect().Contains(pt) {
 		return "siteinfo"
@@ -885,7 +899,13 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 	if b.downloadsMouse(e) { // downloads.go: bubble, save dialog
 		return
 	}
+	if b.jsHintMouse(e) { // jsbutton.go: first-run hint over the page
+		return
+	}
 	if b.browseMouse(e) { // browse.go: menus, bookmarks bar, suggestions, find bar
+		return
+	}
+	if b.assistMouse(e) { // assistant_panel.go: AI assistant side panel
 		return
 	}
 	b.chromeFocusMouse(e) // focus.go
@@ -1002,10 +1022,14 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 			b.togglePopup(popupMenu)
 		case btn == "downloads":
 			b.toggleDownloadsBubble() // downloads.go
+		case btn == "assistant":
+			b.toggleAssistant() // assistant_panel.go
 		case btn == "siteinfo":
 			b.togglePopup(popupSiteInfo)
 		case btn == "shield":
 			b.togglePopup(popupShield) // shield.go
+		case btn == "js" || btn == "jspin" || btn == "theme":
+			b.jsActivate(btn) // jsbutton.go
 		}
 		b.dirtyCh = true
 	}
@@ -1048,6 +1072,9 @@ func (b *Browser) handleKey(e platform.KeyEvent) {
 		return
 	}
 	if b.popupKey(e) {
+		return
+	}
+	if b.assistKey(e) { // assistant_panel.go: side panel focused, confirmation
 		return
 	}
 	if b.epickKey(e) { // picker.go
@@ -1186,6 +1213,8 @@ func (b *Browser) shortcut(e platform.KeyEvent) bool {
 		b.zoom(0)
 	case ctrl && shift && key == "d":
 		b.toggleDark()
+	case ctrl && shift && !alt && key == "y":
+		b.toggleAssistant() // assistant_panel.go
 	case e.Key == "F7" && !ctrl && !alt && !shift:
 		b.toggleCaretBrowsing() // a11yprefs.go
 	default:
@@ -1345,6 +1374,7 @@ func (b *Browser) render() {
 		dirty = dirty.Union(image.Rect(0, b.ch, w, h))
 	}
 	dirty = dirty.Union(b.paintPrint(dirty)) // print.go
+	dirty = dirty.Union(b.paintAssist())     // assistant_panel.go
 	if r := b.paintFullscreenNotice(); !r.Empty() {
 		dirty = dirty.Union(r)
 	}
@@ -1353,6 +1383,7 @@ func (b *Browser) render() {
 		dirty = dirty.Union(image.Rect(0, 0, w, b.ch+int(3*b.scale)+1))
 	}
 	dirty = b.paintTabOverlays(dirty)            // tabs_overlay.go
+	dirty = dirty.Union(b.paintJSOverlay(dirty)) // jsbutton.go: tooltip, first-run hint
 	dirty = dirty.Union(b.paintEPick(dirty))     // picker.go
 	dirty = dirty.Union(b.paintBrowse(dirty))    // browse.go
 	dirty = dirty.Union(b.paintPopup(dirty))     // menu.go
@@ -1377,6 +1408,7 @@ func (b *Browser) render() {
 }
 
 func (b *Browser) paintPage() {
+	defer b.blitAssist() // assistant_panel.go: the page never covers the panel
 	t := b.cur()
 	area := image.Rect(0, b.ch, b.w, b.h)
 	if t == nil {
@@ -1438,6 +1470,7 @@ func (b *Browser) paintPageRect(r image.Rectangle) image.Rectangle {
 			return area
 		}
 	}
+	b.blitAssistRect(dst) // assistant_panel.go
 	return dst
 }
 
@@ -1527,7 +1560,9 @@ func (b *Browser) paintChrome() {
 	}
 	b.paintMenuButton(p)      // menu.go
 	b.paintDownloadsButton(p) // downloads.go
+	b.paintAssistButton(p)    // assistant_panel.go
 	b.paintShield(p)          // shield.go
+	b.paintJSButtons(p)       // jsbutton.go
 	b.paintPrivateLabel(p)    // private.go
 	b.paintSiteIcon(p)        // siteinfo.go
 	b.paintKeyIcon(p)         // passwords.go

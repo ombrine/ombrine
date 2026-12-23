@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D roundRect radii forms, DOMPointInit, clamping, current point, and RangeError validation",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

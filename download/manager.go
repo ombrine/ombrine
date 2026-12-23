@@ -113,6 +113,12 @@ type Manager struct {
 	saveMu    sync.Mutex
 	saveTimer *time.Timer
 	saveDirty bool
+
+	finals sync.WaitGroup // finalizations in progress (Close waits)
+
+	// notify delivery: one goroutine at a time calls the subscribers
+	// (Subscribe's guarantee); notifications meanwhile are coalesced
+	delivering, notifyAgain bool
 }
 
 // NewManager returns a manager and loads the stored list.
@@ -168,15 +174,38 @@ func (m *Manager) notify() {
 	m.notifyMu.Lock()
 	m.notifyPending = false
 	m.lastNotify = m.cfg.Now()
-	m.notifyMu.Unlock()
-	m.mu.Lock()
-	fns := make([]func(), 0, len(m.subs))
-	for _, f := range m.subs {
-		fns = append(fns, f)
+	if m.delivering {
+		// another goroutine is calling the subscribers: it calls them
+		// once more when done
+		m.notifyAgain = true
+		m.notifyMu.Unlock()
+		return
 	}
-	m.mu.Unlock()
-	for _, f := range fns {
-		f()
+	m.delivering = true
+	m.notifyMu.Unlock()
+	for round := 0; ; round++ {
+		m.mu.Lock()
+		fns := make([]func(), 0, len(m.subs))
+		for _, f := range m.subs {
+			fns = append(fns, f)
+		}
+		m.mu.Unlock()
+		for _, f := range fns {
+			f()
+		}
+		m.notifyMu.Lock()
+		again := m.notifyAgain
+		m.notifyAgain = false
+		if !again || round >= 64 {
+			m.delivering = false
+			m.notifyMu.Unlock()
+			if again {
+				// subscribers that keep changing the list: later
+				time.AfterFunc(notifyInterval, m.notify)
+			}
+			return
+		}
+		m.notifyMu.Unlock()
 	}
 }
 
@@ -284,14 +313,33 @@ func (m *Manager) Close() {
 	if private {
 		stop = stopCancel
 	}
-	var running []*job
+	var running, asking []*job
+	var askGens []int
+	var drops []func()
 	for _, j := range m.jobs {
 		if j.running {
 			j.stop = stop
+			if j.asking {
+				// no transfer goroutine to stop: end it here
+				j.asking = false
+				drops = append(drops, j.dropAsk)
+				j.dropAsk = nil
+				asking = append(asking, j)
+				askGens = append(askGens, j.gen)
+				continue
+			}
 			running = append(running, j)
 		}
 	}
 	m.mu.Unlock()
+	for _, d := range drops {
+		if d != nil {
+			d()
+		}
+	}
+	for i, j := range asking {
+		j.end(askGens[i], context.Canceled)
+	}
 	for _, j := range running {
 		j.abortNow()
 	}
@@ -302,6 +350,12 @@ func (m *Manager) Close() {
 		case <-j.doneCh():
 		case <-time.After(time.Until(deadline)):
 		}
+	}
+	finalsDone := make(chan struct{})
+	go func() { m.finals.Wait(); close(finalsDone) }()
+	select {
+	case <-finalsDone:
+	case <-time.After(time.Until(deadline) + 100*time.Millisecond):
 	}
 	if private {
 		m.mu.Lock()
@@ -413,19 +467,28 @@ func (m *Manager) start(req Request, resp *netload.Response, st *netload.Stream,
 	j.abortReq = abort
 	if decision == limitAsk {
 		j.it.Waiting = "Waiting for permission to download multiple files"
+		j.asking, j.dropAsk = true, drop
 	}
 	snap := j.snapshot()
 	m.mu.Unlock()
 	if decision == limitAsk {
 		m.askPermission(key, origin, func(ok bool) {
+			m.mu.Lock()
+			if !j.asking || j.gen != gen {
+				// cancelled (or the manager closed) while asking
+				m.mu.Unlock()
+				return
+			}
+			j.asking, j.dropAsk = false, nil
+			if ok {
+				j.it.Waiting = ""
+			}
+			m.mu.Unlock()
 			if !ok {
 				drop()
 				m.removeDenied(j, cancel)
 				return
 			}
-			m.mu.Lock()
-			j.it.Waiting = ""
-			m.mu.Unlock()
 			go j.transfer(ctx, gen, resp, st)
 		})
 	} else {
@@ -532,7 +595,7 @@ func (m *Manager) Pause(id int64) error {
 	if j == nil {
 		return ErrNotFound
 	}
-	if !j.running || j.it.State != StateInProgress || j.paused {
+	if !j.running || j.it.State != StateInProgress || j.paused || j.asking {
 		return ErrBusy
 	}
 	j.paused = true
@@ -613,11 +676,31 @@ func (m *Manager) Cancel(id int64) error {
 		m.mu.Unlock()
 		return ErrNotFound
 	}
+	if j.running && j.asking {
+		// waiting for the multiple-downloads permission: no transfer
+		// goroutine yet, end it here
+		j.asking = false
+		drop := j.dropAsk
+		j.dropAsk = nil
+		j.stop = stopCancel
+		gen := j.gen
+		m.mu.Unlock()
+		if drop != nil {
+			drop()
+		}
+		j.abortNow()
+		j.end(gen, context.Canceled)
+		return nil
+	}
 	if j.running {
 		j.stop = stopCancel
 		m.mu.Unlock()
 		j.abortNow()
 		return nil
+	}
+	if j.final {
+		m.mu.Unlock()
+		return ErrBusy // being moved to its final name (Keep)
 	}
 	switch j.it.State {
 	case StatePaused, StateFailed, StateWarning:
@@ -652,17 +735,17 @@ func (m *Manager) Keep(id int64) error {
 		m.mu.Unlock()
 		return ErrNotFound
 	}
-	if j.it.Warning == WarnNone || j.kept {
+	if j.it.Warning == WarnNone || j.kept || j.final || !j.running && j.it.State != StateWarning {
 		m.mu.Unlock()
-		return ErrBusy
+		return ErrBusy // (already discarded, cancelled or failed)
 	}
 	j.kept = true
-	finish := !j.running && j.it.State == StateWarning
+	finish := !j.running && j.it.State == StateWarning && j.claimFinalLocked()
 	m.mu.Unlock()
 	if finish {
-		j.finalize()
+		j.finishClaimed()
 	}
-	m.notify()
+	m.changed() // persisted: a kept download stays kept after a restart
 	return nil
 }
 
@@ -674,7 +757,7 @@ func (m *Manager) Remove(id int64) error {
 		m.mu.Unlock()
 		return ErrNotFound
 	}
-	if j.running || j.it.State == StateWarning || j.it.State == StatePaused {
+	if j.running || j.final || j.it.State.Active() || j.it.State == StateWarning || j.it.State == StatePaused {
 		m.mu.Unlock()
 		return ErrBusy
 	}
@@ -693,7 +776,7 @@ func (m *Manager) ClearHistory() {
 	m.mu.Lock()
 	var tmps []string
 	for _, j := range append([]*job(nil), m.jobs...) {
-		if j.running || j.it.State == StateWarning || j.it.State == StatePaused {
+		if j.running || j.final || j.it.State.Active() || j.it.State == StateWarning || j.it.State == StatePaused {
 			continue
 		}
 		if j.tmp != "" {

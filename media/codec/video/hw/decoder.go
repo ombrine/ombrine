@@ -199,7 +199,7 @@ func (d *decoder) Decode(s media.Sample) (out []*video.Frame, err error) {
 		}
 		sps := a.SPS
 		w, h = sps.Size()
-		profile, level, depth = sps.ProfileIDC, sps.Level(), sps.BitDepthLuma
+		profile, level, depth = sps.ProfileIdc, sps.Level(), sps.BitDepthLuma
 		newSeq = a.NewSequence
 		// The active SPS and every PPS that refers to it: streams switch
 		// between PPS sent once at the start (backends with out-of-band
@@ -212,15 +212,18 @@ func (d *decoder) Decode(s media.Sample) (out []*video.Frame, err error) {
 		}
 		au = AccessUnit{PTS: s.PTS, Dur: s.Duration, Key: key, NewSequence: newSeq, H264: a}
 		d.depth = sps.ReorderDepth()
-		if d.lowLatency && sps.ProfileIDC == h264.ProfileBaseline {
+		if d.lowLatency && sps.ProfileIdc == h264.ProfileBaseline {
 			// Real-time Baseline streams do not reorder (Chromium's
 			// assumption for WebRTC); others wait for the DPB.
 			d.depth = 0
 		}
-		if vui := sps.VUI; vui != nil {
-			d.color = media.ColorInfo{Matrix: media.MatrixCoefficients(vui.MatrixCoefficients),
-				Primaries: vui.ColourPrimaries, Transfer: vui.TransferCharacteristics, FullRange: vui.FullRange}
-			d.hasColor = vui.ColourDescription || vui.FullRange
+		if vui := &sps.VUI; sps.VUIPresent && vui.VideoSignalTypePresent {
+			d.color = media.ColorInfo{Matrix: 2, Primaries: 2, Transfer: 2, FullRange: vui.VideoFullRange}
+			if vui.ColourDescriptionPresent {
+				d.color.Matrix = media.MatrixCoefficients(vui.MatrixCoefficients)
+				d.color.Primaries, d.color.Transfer = vui.ColourPrimaries, vui.TransferCharacteristics
+			}
+			d.hasColor = vui.ColourDescriptionPresent || vui.VideoFullRange
 		}
 	case media.CodecHEVC:
 		info, err := d.hevc.parse(s.Data)

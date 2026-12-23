@@ -1,0 +1,9 @@
+{
+  "title": "scroll-snap-type: y mandatory snaps programmatic scrollTop to nearest snap point minus scroll-padding-top",
+  "probes": [
+    {
+      "js": "document.getElementById('sc').scrollTop"
+    }
+  ],
+  "known_failure": "css/layout: CSS Scroll Snap is not implemented (programmatic scrolls do not snap)"
+}

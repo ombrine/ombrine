@@ -1,0 +1,19 @@
+{
+  "title": "inline-block containing only a float uses bottom margin edge; overflow:hidden with border/padding/margin uses bottom margin edge",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#l1"
+    },
+    {
+      "layout": "#r1"
+    },
+    {
+      "layout": "#fl"
+    },
+    {
+      "layout": "#mb"
+    }
+  ]
+}

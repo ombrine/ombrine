@@ -1,0 +1,14 @@
+{
+  "title": "SVG <use> x/y/width/height overriding <symbol> and nested <svg>, and href over xlink:href",
+  "probes": [
+    {
+      "paint": "#e11010"
+    },
+    {
+      "paint": "#10e110"
+    },
+    {
+      "paint": "#1010e1"
+    }
+  ]
+}

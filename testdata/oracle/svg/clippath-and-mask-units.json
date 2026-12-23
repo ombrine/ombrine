@@ -1,0 +1,17 @@
+{
+  "title": "SVG clipPath objectBoundingBox vs userSpaceOnUse and mask luminance vs alpha",
+  "probes": [
+    {
+      "paint": "#e11010"
+    },
+    {
+      "paint": "#10e110"
+    },
+    {
+      "paint": "#1010e1"
+    },
+    {
+      "paint": "#e18010"
+    }
+  ]
+}

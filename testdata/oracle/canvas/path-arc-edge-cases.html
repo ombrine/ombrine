@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>path-arc-edge-cases</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="120" height="120"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+// Sweep > 2pi draws full circle
+x.beginPath();
+x.arc(60, 60, 30, 0, Math.PI*5, false);
+var over2pi = [x.isPointInPath(60, 40), x.isPointInPath(60, 80), x.isPointInPath(40, 60), x.isPointInPath(80, 60)];
+// Negative angles: -PI/2 to 0 clockwise is top-right quadrant
+x.beginPath();
+x.moveTo(60, 60);
+x.arc(60, 60, 40, -Math.PI/2, 0, false);
+x.closePath();
+var q1 = [x.isPointInPath(75, 45), x.isPointInPath(45, 45), x.isPointInPath(75, 75)];
+// Same angles ccw -> 3/4 circle (excludes top-right quadrant)
+x.beginPath();
+x.moveTo(60, 60);
+x.arc(60, 60, 40, -Math.PI/2, 0, true);
+x.closePath();
+var q3 = [x.isPointInPath(75, 45), x.isPointInPath(45, 45), x.isPointInPath(75, 75)];
+// Negative radius -> IndexSizeError
+var negErr = "";
+try { x.arc(50, 50, -1, 0, 1); } catch (e) { negErr = e.name; }
+window.res = { over2pi: over2pi, q1: q1, q3: q3, negErr: negErr };
+</script>
+</body></html>

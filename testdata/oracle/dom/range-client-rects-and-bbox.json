@@ -1,0 +1,9 @@
+{
+  "title": "Range.getClientRects and getBoundingClientRect for single-line, multi-line wrapped text, and collapsed range",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

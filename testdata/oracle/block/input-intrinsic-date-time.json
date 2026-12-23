@@ -1,0 +1,23 @@
+{
+  "title": "Intrinsic sizes of temporal input types (date, time, month, week, datetime-local)",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#d"
+    },
+    {
+      "layout": "#t"
+    },
+    {
+      "layout": "#m"
+    },
+    {
+      "layout": "#w"
+    },
+    {
+      "layout": "#dt"
+    }
+  ],
+  "known_failure": "layout: date/time/month/week/datetime-local inputs use the text-input width instead of their locale field layout"
+}

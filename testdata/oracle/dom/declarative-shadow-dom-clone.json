@@ -1,0 +1,9 @@
+{
+  "title": "Declarative shadowrootmode attaches shadow root, removes template, and shadowrootclonable controls cloneNode(true)",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

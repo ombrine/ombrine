@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>first-letter-before-and-containers</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}div{font:16px/20px "DejaVu Sans Mono"}.fl::first-letter{font-size:40px}#bef::before{content:"X"}#ib{display:inline-block}#tc{display:table-cell}#fx{display:flex}#gr{display:grid}
+</style></head>
+<body>
+<div class=fl id=bef>abc</div><div class=fl id=ib>abc</div><div style="display:table"><div class=fl id=tc>abc</div></div><div class=fl id=fx><div>abc</div></div><div class=fl id=gr><div>abc</div></div>
+</body></html>

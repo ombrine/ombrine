@@ -158,6 +158,10 @@ func (d *Document) PageIndex(r Ref) int {
 	return -1
 }
 
+// contentsStateCost is charged per Flate/LZW stage of each /Contents
+// array entry (the decoder allocates about 40 KiB of state).
+const contentsStateCost = 32 << 10
+
 // Contents returns the page's decoded content stream (concatenated
 // array streams separated by newlines).
 func (d *Document) Contents(p *Page, b *Budget) ([]byte, error) {
@@ -176,6 +180,21 @@ func (d *Document) Contents(p *Page, b *Budget) ([]byte, error) {
 			if s == nil {
 				continue
 			}
+			// Every entry is charged: decoder state for each Flate/LZW
+			// stage, and the copy of unfiltered data (decodeChain only
+			// charges filter output), so an array repeating one tiny,
+			// broken or raw stream 10000 times cannot churn or
+			// concatenate memory past MaxDecoded.
+			fl := filterList(d, s.Dict)
+			var cost int64
+			for _, f := range fl {
+				if f.name == "FlateDecode" || f.name == "LZWDecode" {
+					cost += contentsStateCost
+				}
+			}
+			if err := b.ChargeDecoded(cost); err != nil {
+				return out, err
+			}
 			data, err := d.Decode(s, b)
 			if err != nil {
 				if errors.Is(err, ErrBudget) || errors.Is(err, ErrInterrupted) {
@@ -183,6 +202,11 @@ func (d *Document) Contents(p *Page, b *Budget) ([]byte, error) {
 				}
 				if firstErr == nil {
 					firstErr = err
+				}
+			}
+			if len(fl) == 0 {
+				if err := b.ChargeDecoded(int64(len(data))); err != nil {
+					return out, err
 				}
 			}
 			out = append(out, data...)

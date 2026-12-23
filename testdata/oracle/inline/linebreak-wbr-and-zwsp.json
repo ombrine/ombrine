@@ -1,0 +1,15 @@
+{
+  "title": "<wbr> and U+200B break inside word-break:keep-all and long words, but are suppressed by white-space:nowrap",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

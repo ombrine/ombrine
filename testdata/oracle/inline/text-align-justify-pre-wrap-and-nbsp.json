@@ -1,0 +1,25 @@
+{
+  "title": "text-align:justify interaction with white-space:pre-wrap (multiple spaces) and U+00A0 NBSP",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#a3"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#b3"
+    }
+  ],
+  "known_failure": "layout: justification does not expand no-break spaces"
+}

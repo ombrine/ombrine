@@ -3,7 +3,6 @@ package ui
 import (
 	"time"
 
-	"browser/engine"
 	"browser/platform"
 )
 
@@ -60,32 +59,33 @@ func (b *Browser) openHistoryMenu(t *tab, dir int) {
 		btn = "forward"
 	}
 	anchor := b.buttonRect(btn)
-	t.page.SessionHistory(func(entries []engine.SessionEntry, cur int) {
-		b.post(func() {
-			if b.cur() != t || cur < 0 {
-				return
+	// SessionHistoryNow answers at once from the engine's published copy,
+	// never waiting for a busy page's event loop: the menu opens now, and
+	// an Escape pressed next closes it (instead of reaching the hung-page
+	// shortcut that stops the page's script)
+	entries, cur := t.page.SessionHistoryNow()
+	if b.cur() != t || cur < 0 {
+		return
+	}
+	var rows []menuEntry
+	for i := cur + dir; i >= 0 && i < len(entries) && len(rows) < 15; i += dir {
+		en := entries[i]
+		delta := i - cur
+		label := titleOr(clipRunes(en.Title, 200), clipRunes(displayURL(en.URL), 300))
+		if label == "" {
+			label = "New Tab"
+		}
+		rows = append(rows, menuEntry{label: label, icon: b.iconFor(en.URL), glyph: glyphPage, act: func() {
+			if b.hasTab(t) {
+				b.userAction(t).GoToOffset(delta)
 			}
-			var rows []menuEntry
-			for i := cur + dir; i >= 0 && i < len(entries) && len(rows) < 15; i += dir {
-				en := entries[i]
-				delta := i - cur
-				label := titleOr(clipRunes(en.Title, 200), clipRunes(displayURL(en.URL), 300))
-				if label == "" {
-					label = "New Tab"
-				}
-				rows = append(rows, menuEntry{label: label, icon: b.iconFor(en.URL), glyph: glyphPage, act: func() {
-					if b.hasTab(t) {
-						b.userAction(t).GoToOffset(delta)
-					}
-				}})
-			}
-			if len(rows) == 0 {
-				return
-			}
-			rows = append(rows, menuEntry{sep: true}, menuEntry{label: "Show full history", glyph: glyphHistory, hint: accelLabel(false, "H"), act: func() {
-				b.openInternal("about:history")
-			}})
-			b.openMenu(rows, anchor, false, false)
-		})
-	})
+		}})
+	}
+	if len(rows) == 0 {
+		return
+	}
+	rows = append(rows, menuEntry{sep: true}, menuEntry{label: "Show full history", glyph: glyphHistory, hint: accelLabel(false, "H"), act: func() {
+		b.openInternal("about:history")
+	}})
+	b.openMenu(rows, anchor, false, false)
 }

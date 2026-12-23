@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D ellipse rotation, cw/ccw partial arcs, rx=0, negative radius error, and subpath connection",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

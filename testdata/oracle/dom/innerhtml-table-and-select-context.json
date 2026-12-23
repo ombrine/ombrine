@@ -1,0 +1,9 @@
+{
+  "title": "innerHTML uses proper HTML fragment parsing context for table, tbody, tr, colgroup, and select",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

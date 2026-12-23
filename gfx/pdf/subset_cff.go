@@ -373,6 +373,9 @@ func SubsetCFF(cff []byte, used map[uint16]bool) ([]byte, error) {
 	nn := maxG + 1
 
 	// strings: the originals plus the ROS registry and ordering
+	if len(strIx.items) > 0xFFFF-2 {
+		return nil, errSubset // no room for the two ROS strings in a CFF INDEX
+	}
 	strs := append(append([][]byte(nil), strIx.items...), []byte("Adobe"), []byte("Identity"))
 	sidAdobe := 391 + len(strIx.items)
 
@@ -465,6 +468,10 @@ func SubsetCFF(cff []byte, used map[uint16]bool) ([]byte, error) {
 		return b
 	}
 	nameData := cff[hdr:nameIx.end]
+	if len(nameIx.items) != 1 {
+		// a FontSet: the output holds one Top DICT, so one name
+		nameData = writeCFFIndex(nameIx.items[:1])
+	}
 	strData := writeCFFIndex(strs)
 	gsubrData := cff[strIx.end:gsubrIx.end]
 	// layout pass with placeholder offsets (all offsets are 5 bytes)
@@ -667,11 +674,90 @@ func (s *seacScan) run(cs []byte, depth int) {
 			s.done = true
 			return
 		case 12:
+			if i >= len(cs) {
+				s.done = true
+				return
+			}
+			s.escape(cs[i])
 			i++
-			s.stack = s.stack[:0]
 		default:
 			s.stack = s.stack[:0]
 		}
+	}
+}
+
+// escape applies a two-byte (12 x) operator: the Type 2 arithmetic and
+// stack operators keep (part of) the stack, so an endchar after them can
+// still be a seac-style accent; the others (flex, dotsection) clear it.
+func (s *seacScan) escape(op byte) {
+	n := len(s.stack)
+	pop := func(k int) bool {
+		if n < k {
+			s.stack = s.stack[:0]
+			return false
+		}
+		return true
+	}
+	switch op {
+	case 3, 4, 10, 11, 12, 15, 24: // and or add sub div eq mul
+		if pop(2) {
+			a, b := s.stack[n-2], s.stack[n-1]
+			v := 0.0
+			switch op {
+			case 10:
+				v = a + b
+			case 11:
+				v = a - b
+			case 12:
+				if b != 0 {
+					v = a / b
+				}
+			case 24:
+				v = a * b
+			}
+			s.stack = append(s.stack[:n-2], v)
+		}
+	case 5, 9, 14, 26, 21: // not abs neg sqrt get
+		if pop(1) {
+			switch op {
+			case 9:
+				if s.stack[n-1] < 0 {
+					s.stack[n-1] = -s.stack[n-1]
+				}
+			case 14:
+				s.stack[n-1] = -s.stack[n-1]
+			default:
+				s.stack[n-1] = 0
+			}
+		}
+	case 18: // drop
+		if pop(1) {
+			s.stack = s.stack[:n-1]
+		}
+	case 27: // dup
+		if pop(1) {
+			s.push(s.stack[n-1])
+		}
+	case 28: // exch
+		if pop(2) {
+			s.stack[n-2], s.stack[n-1] = s.stack[n-1], s.stack[n-2]
+		}
+	case 29: // index (approximate: the value is not tracked)
+		if pop(1) {
+			s.stack[n-1] = 0
+		}
+	case 30, 20: // roll put
+		if pop(2) {
+			s.stack = s.stack[:n-2]
+		}
+	case 22: // ifelse
+		if pop(4) {
+			s.stack = append(s.stack[:n-4], 0)
+		}
+	case 23: // random
+		s.push(0)
+	default:
+		s.stack = s.stack[:0]
 	}
 }
 

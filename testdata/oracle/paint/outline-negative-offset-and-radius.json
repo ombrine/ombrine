@@ -1,0 +1,20 @@
+{
+  "title": "negative outline-offset insets the outline inside the border box and clamps extreme negative offsets",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "outline-offset"
+    },
+    {
+      "css": "#b",
+      "prop": "outline-offset"
+    },
+    {
+      "paint": "#ee0055"
+    },
+    {
+      "paint": "#0055ee"
+    }
+  ],
+  "known_failure": "layout: an outline whose negative outline-offset exceeds half the box size is not painted (Chromium clamps it)"
+}

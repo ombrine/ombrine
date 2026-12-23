@@ -1,0 +1,9 @@
+{
+  "title": "SVGGeometryElement isPointInFill and isPointInStroke",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ],
+  "known_failure": "webapi: SVGGeometryElement.isPointInFill/isPointInStroke always return false"
+}

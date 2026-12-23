@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D Porter-Duff globalCompositeOperation exact RGBA on opaque over opaque and opaque over transparent",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

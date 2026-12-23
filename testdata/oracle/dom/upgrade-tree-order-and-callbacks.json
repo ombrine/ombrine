@@ -1,0 +1,9 @@
+{
+  "title": "customElements.define upgrades existing elements in shadow-including tree order with attrChanged before connectedCallback",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

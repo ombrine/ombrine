@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>flex container baseline propagation (row, column, column-reverse, wrap-reverse, empty first item)</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.outer{display:flex;align-items:baseline;margin-bottom:10px}
+.ref{font-size:20px;line-height:24px;margin-right:10px}
+.in{display:flex}
+#r{flex-direction:row}
+#c{flex-direction:column}
+#cr{flex-direction:column-reverse}
+#wr{flex-wrap:wrap-reverse;width:80px}
+#ef{flex-direction:row}
+.bx{width:60px;height:20px}
+.tx{font-size:16px;line-height:20px;padding-top:12px}
+</style></head>
+<body>
+<div class=outer><div id=r-ref class=ref>Ref</div><div id=r class=in><div class=tx>A</div><div class=tx style="padding-top:24px">B</div></div></div>
+<div class=outer><div id=c-ref class=ref>Ref</div><div id=c class=in><div class=tx>A</div><div class=tx>B</div></div></div>
+<div class=outer><div id=cr-ref class=ref>Ref</div><div id=cr class=in><div class=tx>First</div><div class=tx>Second</div></div></div>
+<div class=outer><div id=wr-ref class=ref>Ref</div><div id=wr class=in><div class=tx style="width:60px">One</div><div class=tx style="width:60px">Two</div></div></div>
+<div class=outer><div id=ef-ref class=ref>Ref</div><div id=ef class=in><div class=bx></div><div class=tx>Text</div></div></div>
+</body></html>

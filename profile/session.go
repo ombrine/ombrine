@@ -89,6 +89,11 @@ func sessionURLOK(u string) bool {
 	if u == "" || len(u) > maxSessionURL {
 		return false
 	}
+	for j := 0; j < len(u); j++ {
+		if u[j] < 0x20 || u[j] == 0x7f {
+			return false // control characters (NUL, CR, LF) never belong in a URL
+		}
+	}
 	i := strings.IndexByte(u, ':')
 	if i <= 0 {
 		return false
@@ -109,15 +114,16 @@ func cleanSession(s Session) Session {
 		}
 		out.Groups = append(out.Groups, SessionGroup{Title: truncPref(g.Title, maxSessionGroupName), Color: cleanGroupColor(g.Color), Collapsed: g.Collapsed})
 	}
+	active := -1 // the active tab's index in out.Tabs
 	for i, t := range s.Tabs {
 		if len(out.Tabs) >= MaxSessionTabs {
 			break
 		}
 		if !sessionURLOK(t.URL) {
-			if i < s.Active {
-				s.Active--
-			}
 			continue
+		}
+		if active < 0 && i >= s.Active {
+			active = len(out.Tabs) // (the next one if the active tab was dropped)
 		}
 		group := t.Group
 		if group < 0 || group > len(out.Groups) || t.Pinned {
@@ -127,8 +133,11 @@ func cleanSession(s Session) Session {
 		st.History, st.Index = cleanSessionHistory(t, &histBudget)
 		out.Tabs = append(out.Tabs, st)
 	}
-	if s.Active >= 0 && s.Active < len(out.Tabs) {
-		out.Active = s.Active
+	switch {
+	case active >= 0:
+		out.Active = active
+	case s.Active >= 0 && len(out.Tabs) > 0:
+		out.Active = len(out.Tabs) - 1
 	}
 	return out
 }
@@ -178,6 +187,11 @@ func (p *Profile) SaveSession(s Session) error {
 	b, err := json.Marshal(sessionFile{Version: formatVersion, Session: cleanSession(s)})
 	if err != nil {
 		return err
+	}
+	p.sessionMu.Lock()
+	defer p.sessionMu.Unlock()
+	if p.closed {
+		return nil // nothing is written after Close
 	}
 	return writeFileAtomic(p.sessionPath(), b)
 }

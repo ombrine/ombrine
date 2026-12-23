@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>path-ellipse-cases</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="120" height="120"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+// Unrotated full ellipse centered (60,60), rx=40, ry=20
+x.beginPath();
+x.ellipse(60, 60, 40, 20, 0, 0, Math.PI*2);
+var full = {
+  center: x.isPointInPath(60, 60),
+  horizIn: x.isPointInPath(95, 60),
+  vertOut: x.isPointInPath(60, 95)
+};
+// Rotated 90 deg: now tall (rx along y, ry along x)
+x.beginPath();
+x.ellipse(60, 60, 40, 20, Math.PI/2, 0, Math.PI*2);
+var rot90 = {
+  horizOut: x.isPointInPath(95, 60),
+  vertIn: x.isPointInPath(60, 95)
+};
+// Partial arc cw (bottom half) vs ccw (top half)
+x.beginPath();
+x.ellipse(60, 60, 40, 40, 0, 0, Math.PI, false);
+x.closePath();
+var cwBottom = x.isPointInPath(60, 80);
+var cwTop = x.isPointInPath(60, 40);
+x.beginPath();
+x.ellipse(60, 60, 40, 40, 0, 0, Math.PI, true);
+x.closePath();
+var ccwTop = x.isPointInPath(60, 40);
+var ccwBottom = x.isPointInPath(60, 80);
+// Negative rx/ry -> IndexSizeError
+var errRx = "", errRy = "";
+try { x.ellipse(50, 50, -1, 10, 0, 0, 1); } catch (e) { errRx = e.name; }
+try { x.ellipse(50, 50, 10, -1, 0, 0, 1); } catch (e) { errRy = e.name; }
+window.res = {
+  full: full, rot90: rot90,
+  cwBottom: cwBottom, cwTop: cwTop, ccwTop: ccwTop, ccwBottom: ccwBottom,
+  errRx: errRx, errRy: errRy
+};
+</script>
+</body></html>

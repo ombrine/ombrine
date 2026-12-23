@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>text-measure-baselines</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="200" height="100"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+x.font = '20px "DejaVu Sans"';
+var bases = ["alphabetic", "top", "hanging", "middle", "ideographic", "bottom"];
+var m = {};
+bases.forEach(function(b){
+  x.textBaseline = b;
+  var t = x.measureText("Hg");
+  m[b] = {
+    fa: t.fontBoundingBoxAscent, fd: t.fontBoundingBoxDescent,
+    aa: t.actualBoundingBoxAscent, ad: t.actualBoundingBoxDescent,
+    ea: t.emHeightAscent, ed: t.emHeightDescent,
+    ab: t.alphabeticBaseline, hb: t.hangingBaseline, ib: t.ideographicBaseline
+  };
+});
+var a = m.alphabetic;
+window.res = {
+  alphaBaseZero: Math.abs(a.ab) < 0.01,
+  fontSumConsistent: bases.every(function(b){ return Math.abs((m[b].fa + m[b].fd) - (a.fa + a.fd)) < 0.5; }),
+  actualSumConsistent: bases.every(function(b){ return Math.abs((m[b].aa + m[b].ad) - (a.aa + a.ad)) < 0.5; }),
+  topShiftsNeg: m.top.ab < -10,
+  bottomShiftsPos: m.bottom.ab > 1,
+  middleBetween: m.top.ab < m.middle.ab && m.middle.ab < m.bottom.ab,
+  hangingAboveAlpha: m.hanging.ab < 0
+};
+</script>
+</body></html>

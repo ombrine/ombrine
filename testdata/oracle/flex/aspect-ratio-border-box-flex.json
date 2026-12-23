@@ -1,0 +1,12 @@
+{
+  "title": "aspect-ratio applies to border-box vs content-box on stretched flex items with padding",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#cb"
+    },
+    {
+      "layout": "#bb"
+    }
+  ]
+}

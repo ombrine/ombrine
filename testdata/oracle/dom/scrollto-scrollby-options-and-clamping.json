@@ -1,0 +1,9 @@
+{
+  "title": "Element scrollTo/scrollBy options objects, clamping to [0, max], and display:none returns 0",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "title": "SVG image URL fragments: a <view> id (sprite.svg#name) or svgView(viewBox(...)) selects that view in <img>, background-image and mask-image; any other id is the :target element",
+  "source": "dogfood news: franceinfo.fr icons render as the whole 16x15 sprite sheet (grey dotted squares)",
+  "wait": "done",
+  "probes": [
+    {"paint": "#0000ff", "note": "img #blue at 20,20 and img #svgView(viewBox(10,0,10,10)) at 20,200 each fill their 100x100 box"},
+    {"paint": "#ff0000", "note": "background #svgView(viewBox(0,0,10,10)) fills the box at 380,20; the red cell shows nowhere else"},
+    {"paint": "#00ff00", "note": "mask-image #blue: green fills the 100x100 box at 200,20"},
+    {"paint": "#ff00ff", "note": "img #stack: the :target group (display:none otherwise) is shown, letterboxed 100x50 at 200,225"}
+  ]
+}

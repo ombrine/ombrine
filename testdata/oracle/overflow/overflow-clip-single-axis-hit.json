@@ -1,0 +1,10 @@
+{
+  "title": "overflow-x:clip with overflow-y:visible clips horizontally while leaving vertical overflow visible and hittable",
+  "probes": [
+    {"hit": [50, 40]},
+    {"hit": [140, 40]},
+    {"hit": [50, 110]},
+    {"hit": [140, 110]},
+    {"paint": "#00cc66"}
+  ]
+}

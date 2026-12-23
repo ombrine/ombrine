@@ -793,7 +793,7 @@ func (rt *Runtime) taConstruct(kind taKind, args []Value, nt *Object) (Value, er
 	var vals []Value
 	if iter != nil {
 		count := 0
-		err := rt.iterate(first, func(v Value) error {
+		err := rt.iterateMethod(first, iter, func(v Value) error {
 			count++
 			if count > abMaxBytes/info.size {
 				return rt.rangeError("Invalid typed array length: %d", count)
@@ -1341,7 +1341,7 @@ func (rt *Runtime) initTypedArrayIntrinsic() {
 		var srcObj *Object
 		var n int64
 		if iter != nil {
-			err := rt.iterate(source, func(v Value) error {
+			err := rt.iterateMethod(source, iter, func(v Value) error {
 				if len(vals) >= abMaxBytes {
 					return rt.rangeError("Invalid typed array length")
 				}

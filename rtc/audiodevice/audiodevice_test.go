@@ -398,3 +398,66 @@ func TestClosedEngine(t *testing.T) {
 	e.AddRenderReference([]float32{1, 2, 3}, 44100, 3)
 	e.AddRenderReference(nil, 0, 0)
 }
+
+// osInput is a fakeInput whose OS path cancels echo.
+type osInput struct{ *fakeInput }
+
+func (osInput) OSProcessing() OSProcessing { return OSProcessing{EchoCancelled: true} }
+
+// TestReferenceWithoutPlayout: with no remote stream in the mix (call
+// audio plays through media elements), the microphone's capture loop
+// feeds the AddRenderReference audio to the processor, 10 ms per
+// captured frame; without a processing microphone the reference is
+// dropped at once. The input's OS processing reaches ProcessorConfig.
+func TestReferenceWithoutPlayout(t *testing.T) {
+	proc := &fakeProc{gain: 1}
+	in := newFakeInput()
+	var pcfg ProcessorConfig
+	e := New(Config{OpenInput: func(InputConfig) (Input, error) { return osInput{in}, nil },
+		NewProcessor: func(c ProcessorConfig) (Processor, error) { pcfg = c; return proc, nil }, Sleep: func(time.Duration) {}})
+	defer e.Close()
+	if e.WantsReference() {
+		t.Fatal("reference wanted without a microphone")
+	}
+	e.AddRenderReference(make([]float32, 960), 48000, 2) // dropped
+	mic, err := e.OpenMicrophone("", MicOptions{EchoCancellation: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pcfg.OS.EchoCancelled || pcfg.OS.NoiseSuppressed {
+		t.Errorf("processor OS flags %+v", pcfg.OS)
+	}
+	if !e.WantsReference() {
+		t.Fatal("no reference wanted with a processing microphone")
+	}
+	col := &collector{got: make(chan struct{}, 8)}
+	mic.AddAudioSink(col)
+	ref := make([]float32, 960) // 10 ms stereo at 0.2, then 0.4
+	for i := range ref {
+		ref[i] = 0.2
+	}
+	e.AddRenderReference(ref, 48000, 2)
+	for i := range ref {
+		ref[i] = 0.4
+	}
+	e.AddRenderReference(ref, 48000, 2)
+	for i := 0; i < 3; i++ {
+		in.frames <- make([]float32, 480)
+		<-col.got
+	}
+	proc.mu.Lock()
+	r := proc.renders
+	proc.mu.Unlock()
+	if len(r) != 3 || r[0][0] != 0.2 || r[1][0] != 0.4 || r[2][0] != 0 {
+		t.Fatalf("references %d: %v", len(r), func() (v []float32) {
+			for _, f := range r {
+				v = append(v, f[0])
+			}
+			return
+		}())
+	}
+	mic.Stop()
+	if e.WantsReference() {
+		t.Error("reference still wanted after the microphone closed")
+	}
+}

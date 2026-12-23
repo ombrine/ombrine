@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D fillText maxWidth edge cases (0, negative, NaN, compression)",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

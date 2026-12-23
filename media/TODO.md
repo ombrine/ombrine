@@ -94,7 +94,16 @@ frame processor already trimmed with DiscardFront).
   then canPlayType('video/webm; codecs="vp8"') becomes "probably" and the "no VP8 decoder" note above is obsolete.
 
 ## From LEAD-PC (rtc/pc), 2026-12-23: for WEB-MEDIA (media/mstream)
-- Leak in `Track.RemoveVideoSink` / `RemoveAudioSink` (track.go): removing the last sink leaves
+- FIXED by LEAD-PC (coordinator-authorised, WEB-MEDIA finished): Track/SourceBase sink removal
+  and Stream.RemoveTrack now use `removeAt` (fresh array, nil when empty). Tests:
+  media/mstream TestRemovedConsumersCollectable (weak pointers; every consumer, every position;
+  fails on the old code) and rtc/pc TestCreateCloseNoLeak (page-lifetime local tracks, remote
+  track sinks and stream; weak pointers on every closed PC; 1000 pairs with BROWSER_RTC_SOAK:
+  heap +77 KiB). Same pattern, not fixed (other owners): media/pipeline/live.go removeInput
+  (`l.inputs = append(l.inputs[:i:i], ...)` keeps a removed live input, and its buffer owner,
+  reachable while the Live lives); webapi has ~15 such removals (observers, locks, messaging,
+  worker.go, rtc_pc.go localStreams), mostly short-lived lists.
+- (original report) Leak in `Track.RemoveVideoSink` / `RemoveAudioSink` (track.go): removing the last sink leaves
   `t.vsinks = append(t.vsinks[:i:i], t.vsinks[i+1:]...)`, a zero-length, zero-capacity slice that
   still points at the old backing array, so the removed sink stays reachable for as long as the
   track lives. Seen as every closed RTCPeerConnection being retained while the page kept its

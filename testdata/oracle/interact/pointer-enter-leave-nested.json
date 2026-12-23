@@ -1,0 +1,43 @@
+{
+  "title": "Moving pointer across nested boxes interleaves pointerover/enter and mouseover/enter with matching relatedTarget",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "move",
+      "at": [
+        5,
+        5
+      ]
+    },
+    {
+      "do": "move",
+      "sel": "#outer",
+      "at": [
+        20,
+        20
+      ]
+    },
+    {
+      "do": "move",
+      "sel": "#inner",
+      "at": [
+        40,
+        40
+      ]
+    },
+    {
+      "do": "move",
+      "at": [
+        5,
+        5
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    }
+  ],
+  "known_failure": "engine: pointer and mouse boundary events are interleaved per target; Chromium fires the pointer* group before the mouse* group"
+}

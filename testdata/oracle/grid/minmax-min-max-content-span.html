@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>minmax(min-content, max-content) tracks distribute space to spanning items across narrow, medium, and wide grids</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.g{display:grid;grid-template-columns:minmax(min-content,max-content) minmax(min-content,max-content);grid-auto-rows:20px;margin-bottom:10px}
+#gn{width:100px}
+#gm{width:170px}
+#gw{width:300px}
+.sp{grid-column:1/3}
+.s{display:inline-block;width:60px;height:10px}
+</style></head>
+<body>
+<div id=gn class=g><div id=n1><span class=s></span> <span class=s></span></div><div id=n2><span class=s></span></div><div id=ns class=sp><span class=s></span> <span class=s></span> <span class=s></span></div></div>
+<div id=gm class=g><div id=m1><span class=s></span> <span class=s></span></div><div id=m2><span class=s></span></div><div id=ms class=sp><span class=s></span> <span class=s></span> <span class=s></span></div></div>
+<div id=gw class=g><div id=w1><span class=s></span> <span class=s></span></div><div id=w2><span class=s></span></div><div id=ws class=sp><span class=s></span> <span class=s></span> <span class=s></span></div></div>
+</body></html>

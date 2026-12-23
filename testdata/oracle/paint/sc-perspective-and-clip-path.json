@@ -1,0 +1,9 @@
+{
+  "title": "perspective, clip-path, and single or multi-layer mask-image create stacking contexts",
+  "probes": [
+    {"hit": [30, 30]},
+    {"hit": [30, 105]},
+    {"hit": [30, 180]},
+    {"hit": [30, 255]}
+  ]
+}

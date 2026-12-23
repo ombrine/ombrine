@@ -1,0 +1,21 @@
+{
+  "title": "Submitting a form with an untouched invalid required control makes it match :user-invalid",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#sub"
+    }
+  ],
+  "probes": [
+    {
+      "js": "[req.matches(':invalid'), req.matches(':user-invalid'), req.matches(':user-valid')]"
+    },
+    {
+      "css": "#req",
+      "prop": "background-color"
+    }
+  ],
+  "known_failure": "css/dom: :user-invalid does not match after a submit attempt"
+}

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>text-on-path-metrics</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg width="300" height="150" xmlns="http://www.w3.org/2000/svg" style="font-family:'DejaVu Sans',sans-serif;font-size:16px">
+  <defs>
+    <path id="hp" d="M 10 50 H 210"/>
+  </defs>
+  <text id="t1"><textPath id="tp1" href="#hp" startOffset="40">Hello</textPath></text>
+  <text id="t2"><textPath id="tp2" href="#hp" startOffset="50%">Hello</textPath></text>
+</svg>
+<script>
+var t1=document.getElementById("t1"), tp1=document.getElementById("tp1"),
+    t2=document.getElementById("t2"), tp2=document.getElementById("tp2");
+var b1=t1.getBBox(), b2=t2.getBBox();
+window.res = {
+  t1Chars: t1.getNumberOfChars(),
+  tp1Chars: tp1.getNumberOfChars(),
+  sameLen: Math.abs(t1.getComputedTextLength() - tp1.getComputedTextLength()) < 0.5,
+  b1XNear50: Math.abs(b1.x - 50) < 4,
+  b2XNear110: Math.abs(b2.x - 110) < 4,
+  b2ShiftNear60: Math.abs((b2.x - b1.x) - 60) < 3
+};
+</script>
+</body></html>

@@ -1,0 +1,24 @@
+{
+  "title": "Clicking controls inside fieldset[disabled] is blocked except inside its first legend",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#okcb"
+    },
+    {
+      "do": "click",
+      "sel": "#discb"
+    },
+    {
+      "do": "click",
+      "sel": "#disbtn"
+    }
+  ],
+  "probes": [
+    {
+      "js": "[okcb.checked, discb.checked, L]"
+    }
+  ]
+}

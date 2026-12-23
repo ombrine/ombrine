@@ -396,7 +396,7 @@ func (t *Track) RemoveVideoSink(s VideoSink) {
 	t.mu.Lock()
 	for i, x := range t.vsinks {
 		if x == s {
-			t.vsinks = append(t.vsinks[:i:i], t.vsinks[i+1:]...)
+			t.vsinks = removeAt(t.vsinks, i)
 			break
 		}
 	}
@@ -428,7 +428,7 @@ func (t *Track) RemoveAudioSink(s AudioSink) {
 	t.mu.Lock()
 	for i, x := range t.asinks {
 		if x == s {
-			t.asinks = append(t.asinks[:i:i], t.asinks[i+1:]...)
+			t.asinks = removeAt(t.asinks, i)
 			break
 		}
 	}
@@ -765,7 +765,7 @@ func (s *Stream) RemoveTrack(t *Track) bool {
 	defer s.mu.Unlock()
 	for i, x := range s.tracks {
 		if x == t {
-			s.tracks = append(s.tracks[:i:i], s.tracks[i+1:]...)
+			s.tracks = removeAt(s.tracks, i)
 			return true
 		}
 	}

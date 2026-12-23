@@ -2,6 +2,7 @@ package v4l2
 
 import (
 	"errors"
+	"sync"
 	"syscall"
 	"time"
 
@@ -58,6 +59,9 @@ type env struct {
 	after       func(time.Duration, func()) // time.AfterFunc
 
 	hub watchHub
+
+	liveMu sync.Mutex
+	live   map[string]*stream // node path -> last stream opened on it
 }
 
 // Defaults of the real backend.
@@ -69,6 +73,10 @@ const (
 	numBuffers         = 4
 	maxBuffers         = 32       // a driver may raise the count; more is refused
 	maxBufferLen       = 64 << 20 // bytes of one mmap buffer
+	// releaseWait bounds how long Open waits for a closed stream of the
+	// same node to unmap its buffers (Close is asynchronous; the driver
+	// refuses S_FMT/REQBUFS with EBUSY while another file owns buffers).
+	releaseWait = 3 * time.Second
 )
 
 // Devices lists the V4L2 video capture devices.

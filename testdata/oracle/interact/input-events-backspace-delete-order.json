@@ -1,0 +1,35 @@
+{
+  "title": "Event order and inputType/data for Backspace and Delete in a text input",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#t"
+    },
+    {
+      "do": "key",
+      "key": "End"
+    },
+    {
+      "do": "key",
+      "key": "Backspace"
+    },
+    {
+      "do": "key",
+      "key": "Home"
+    },
+    {
+      "do": "key",
+      "key": "Delete"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "[t.value, t.selectionStart]"
+    }
+  ]
+}

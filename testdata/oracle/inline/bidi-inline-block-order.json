@@ -1,0 +1,34 @@
+{
+  "title": "inline-blocks mixed with Hebrew, Latin and <bdi> follow bidi ordering in LTR and RTL",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#a3"
+    },
+    {
+      "layout": "#a4"
+    },
+    {
+      "layout": "#a5"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#b3"
+    },
+    {
+      "layout": "#b4"
+    }
+  ]
+}

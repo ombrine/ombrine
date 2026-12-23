@@ -1,0 +1,49 @@
+{
+  "pages": [
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 1,
+      "first": "BEFORE the spacer",
+      "last": "BEFORE the spacer",
+      "first_y": 52,
+      "last_y": 52
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 30,
+      "first": "P1. oscar romeo oscar oscar quebec sierra golf foxtrot quebec papa tango foxtrot delta",
+      "last": "charlie november mike echo oscar oscar golf alpha mike romeo sierra quebec kilo oscar kilo",
+      "first_y": 262,
+      "last_y": 982
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 38,
+      "first": "golf delta delta golf hotel mike charlie juliet romeo kilo india alpha lima quebec charlie",
+      "last": "charlie juliet papa kilo juliet echo",
+      "first_y": 52,
+      "last_y": 972
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 40,
+      "first": "P18. hotel lima kilo lima delta kilo oscar sierra tango india oscar quebec juliet oscar kilo",
+      "last": "lima sierra hotel bravo juliet alpha oscar kilo",
+      "first_y": 52,
+      "last_y": 1012
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 12,
+      "first": "P28. juliet kilo papa echo papa golf golf juliet bravo golf kilo lima papa alpha foxtrot romeo",
+      "last": "romeo sierra hotel tango echo bravo juliet november bravo",
+      "first_y": 52,
+      "last_y": 312
+    }
+  ]
+}

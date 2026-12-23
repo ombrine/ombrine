@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>hit-ispointinstroke-dash-ctm</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="120" height="120"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+x.lineWidth = 10;
+x.setLineDash([20, 20]);
+x.beginPath();
+x.moveTo(10, 50);
+x.lineTo(110, 50);
+// Dashes at [10..30], [50..70], [90..110]; gaps at [30..50], [70..90]
+var dash0 = [x.isPointInStroke(20, 50), x.isPointInStroke(40, 50), x.isPointInStroke(60, 50)];
+x.lineDashOffset = 20;
+// Shifted by 20: gaps at [10..30], dashes at [30..50]
+var dashOff = [x.isPointInStroke(20, 50), x.isPointInStroke(40, 50)];
+// CTM scale with Path2D
+x.setLineDash([]);
+x.lineDashOffset = 0;
+x.lineWidth = 10;
+x.scale(2, 2); // stroke width becomes 20 in device px, y=20 -> device y=40
+var p = new Path2D();
+p.moveTo(10, 20);
+p.lineTo(50, 20);
+var p2d = [x.isPointInStroke(p, 60, 48), x.isPointInStroke(p, 60, 55)];
+window.res = { dash0: dash0, dashOff: dashOff, p2d: p2d };
+</script>
+</body></html>

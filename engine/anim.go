@@ -231,6 +231,7 @@ func (ds *docState) advanceAnimations(now time.Time) bool {
 			ds.markAnimDirty(e)
 		}
 	}
+	clear(ds.anims[len(live):])
 	ds.anims = live
 	return changed
 }

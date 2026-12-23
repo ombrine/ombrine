@@ -134,13 +134,14 @@ type indexEntry struct {
 
 // Demuxer reads one MPEG audio stream. It implements media.Demuxer.
 type Demuxer struct {
-	w     window
-	track media.Track
-	hdr0  [4]byte
-	h0    mp3dec.Header
-	spf   int
-	rate  int
-	first int64 // first audio frame (after any Xing/Info/VBRI frame)
+	w       window
+	syncBuf []byte // sync's copy of the scanned window
+	track   media.Track
+	hdr0    [4]byte
+	h0      mp3dec.Header
+	spf     int
+	rate    int
+	first   int64 // first audio frame (after any Xing/Info/VBRI frame)
 	// freeSize is the frame length without padding of a free-format
 	// stream (bitrate index 0), measured between the first two frames.
 	freeSize int
@@ -295,7 +296,13 @@ func (d *Demuxer) parseVBR(p int64) error {
 					for k := 0; k < esize; k++ {
 						v = v<<8 | int64(tb[i*esize+k])
 					}
-					cum += v * scale
+					// (65535 entries of 2^32-1 times a 16-bit scale
+					// overflow int64: an offset past 2^52 bytes is a
+					// broken TOC, dropped for the bitrate estimate)
+					if cum += v * scale; cum > 1<<52 {
+						toc = nil
+						break
+					}
 					toc[i+1] = cum
 				}
 				d.vbriTOC = toc
@@ -319,6 +326,10 @@ func (d *Demuxer) sync(pos, limit int64, compat bool) (int64, error) {
 		if err != nil && len(b) < 4 {
 			return 0, err
 		}
+		// chainAt may reload the window, which overwrites b in place:
+		// scan a private copy.
+		d.syncBuf = append(d.syncBuf[:0], b...)
+		b = d.syncBuf
 		n := len(b) - 3
 		for i := 0; i < n; i++ {
 			if b[i] != 0xFF || b[i+1]&0xE0 != 0xE0 {

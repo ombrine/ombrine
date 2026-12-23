@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>sticky-nested-scrollers</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#outer{position:relative;width:300px;height:200px;overflow:auto;background:#eee}
+#spacer-out{height:60px}
+#inner{width:240px;height:150px;overflow:auto;background:#ddd}
+#spacer-in{height:40px}
+#st{position:sticky;top:10px;height:30px;background:#0a0}
+#tall-in{height:400px}
+#tall-out{height:400px}
+</style></head>
+<body>
+<div id=outer>
+  <div id=spacer-out></div>
+  <div id=inner>
+    <div id=spacer-in></div>
+    <div id=st></div>
+    <div id=tall-in></div>
+  </div>
+  <div id=tall-out></div>
+</div>
+<script>
+document.getElementById('outer').scrollTop = 40;
+document.getElementById('inner').scrollTop = 90;
+</script>
+</body></html>

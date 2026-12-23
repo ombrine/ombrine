@@ -1,0 +1,12 @@
+{
+  "title": "Selectedness setting algorithm skips disabled first option and updates on DOM mutations",
+  "source": "original",
+  "probes": [
+    {
+      "js": "[s1.selectedIndex, s1.value, s2.selectedIndex, s2.value, s3.selectedIndex, s3.value, s4.selectedIndex, s4.value]"
+    },
+    {
+      "js": "(function(){var o=document.createElement('option');o.value='new';o.selected=true;s1.appendChild(o);var r=[s1.selectedIndex,s1.value];s1.removeChild(o);r.push(s1.selectedIndex,s1.value);return r;})()"
+    }
+  ]
+}

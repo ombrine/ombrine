@@ -1,0 +1,19 @@
+{
+  "title": "overflow: auto RTL grid with order-reordered items checks scrollWidth, negative scrollLeft, and placement",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#i1"
+    },
+    {
+      "layout": "#i2"
+    },
+    {
+      "layout": "#i3"
+    },
+    {
+      "js": "window.__res"
+    }
+  ],
+  "known_failure": "layout: start-side overflow of an RTL grid scroll container is unreachable (scrollWidth excludes it, scrollLeft cannot go negative)"
+}

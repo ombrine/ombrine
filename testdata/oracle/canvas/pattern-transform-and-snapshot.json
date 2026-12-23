@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D createPattern repeat modes, setTransform, snapshot isolation, and SyntaxError",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

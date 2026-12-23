@@ -378,6 +378,7 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 		if b.shieldShown() {
 			kids = append(kids, b.shieldAX(btn)) // shield.go
 		}
+		kids = append(kids, b.jsAX(btn)...) // jsbutton.go: JavaScript, pin, theme
 		if b.privateLabelShown() {
 			kids = append(kids, b.privateLabelAX()) // private.go
 		}
@@ -455,6 +456,8 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 		} else if b.pop.kind == popupShield {
 			menu.Role = a11y.RoleDialog
 			menu.Name = "Content blocking"
+		} else if b.pop.kind == popupTheme {
+			menu.Name = "Appearance"
 		} else {
 			menu.Name = "Menu"
 		}
@@ -481,6 +484,12 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 				}
 				n.KeyShortcuts = ""
 				n.Description = it.hint
+			case itemRadio:
+				n.Role = a11y.RoleMenuItemRadio
+				n.States |= a11y.StateCheckable
+				if it.on {
+					n.States |= a11y.StateChecked
+				}
 			case itemZoom:
 				n.Name = fmt.Sprintf("Zoom %d%%", b.zoomPercent())
 			case itemHeader, itemSecurity:

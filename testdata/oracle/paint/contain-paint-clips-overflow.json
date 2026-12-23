@@ -1,0 +1,11 @@
+{
+  "title": "contain:paint clips overflowing children (including rounded corners) in paint and hit testing without creating a scroll container",
+  "probes": [
+    {"paint": "#dd1177"},
+    {"hit": [50, 40]},
+    {"hit": [140, 40]},
+    {"hit": [50, 110]},
+    {"hit": [4, 4]},
+    {"js": "document.getElementById('p').scrollTop"}
+  ]
+}

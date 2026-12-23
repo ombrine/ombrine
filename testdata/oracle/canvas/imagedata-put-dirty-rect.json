@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D putImageData ignores CTM/clip/alpha/compositeOp and applies 7-arg dirty rect",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

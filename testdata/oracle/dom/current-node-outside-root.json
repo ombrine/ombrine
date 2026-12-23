@@ -1,0 +1,9 @@
+{
+  "title": "TreeWalker navigation when currentNode is set to an ancestor, sibling, or detached node outside root",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>state-alpha-false</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="40" height="40"></canvas>
+<script>
+function px(x,a,b){return Array.from(x.getImageData(a,b,1,1).data);}
+var x = document.getElementById("c").getContext("2d", {alpha: false});
+x.fillStyle = "rgba(255, 0, 0, 0.5)";
+x.fillRect(0, 0, 20, 20);
+var blend = px(x, 5, 5);
+x.clearRect(0, 0, 10, 10);
+var cleared = px(x, 5, 5);
+var id = x.createImageData(4, 4);
+id.data[0] = 100; id.data[1] = 150; id.data[2] = 200; id.data[3] = 255;
+x.putImageData(id, 25, 25);
+var putPx = px(x, 25, 25);
+var attrs = x.getContextAttributes();
+window.res = {
+  alphaAttr: attrs.alpha,
+  blendAlpha: blend[3],
+  blendRRange: blend[0] >= 127 && blend[0] <= 128,
+  cleared: cleared,
+  putPx: putPx
+};
+</script>
+</body></html>

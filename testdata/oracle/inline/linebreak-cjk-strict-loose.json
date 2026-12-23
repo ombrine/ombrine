@@ -1,0 +1,36 @@
+{
+  "title": "line-break:strict vs normal vs loose on Japanese small kana, iteration mark, wave dash, middle dot, closing bracket",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#s1"
+    },
+    {
+      "layout": "#n1"
+    },
+    {
+      "layout": "#l1"
+    },
+    {
+      "layout": "#s2"
+    },
+    {
+      "layout": "#n2"
+    },
+    {
+      "layout": "#s3"
+    },
+    {
+      "layout": "#l3"
+    },
+    {
+      "layout": "#s4"
+    },
+    {
+      "layout": "#l4"
+    },
+    {
+      "layout": "#n5"
+    }
+  ]
+}

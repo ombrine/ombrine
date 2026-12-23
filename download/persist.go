@@ -120,7 +120,9 @@ func (m *Manager) fromRecord(r record) (*job, bool) {
 		it.Path, it.Name = p, name
 		j.dir = filepath.Dir(p)
 	}
-	if r.Tmp != "" && it.Path != "" && r.Tmp == it.Path+partialExt {
+	if r.Tmp != "" && it.Path != "" && r.Tmp == it.Path+partialExt && m.DirAllowed(j.dir) == nil {
+		// (a record pointing into a protected directory never gets its
+		// partial file resumed or finalized there)
 		j.tmp = r.Tmp
 	}
 	if u, err := url.Parse(clip(r.Req, 8192)); err == nil && r.Req != "" && r.Retryable {

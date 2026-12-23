@@ -1,0 +1,13 @@
+{
+  "title": "clip-path circle() and ellipse() with explicit radii, centers, and closest-side clip hit testing",
+  "probes": [
+    {"hit": [60, 60]},
+    {"hit": [15, 60]},
+    {"hit": [95, 25]},
+    {"hit": [80, 190]},
+    {"hit": [80, 150]},
+    {"hit": [30, 300]},
+    {"hit": [70, 300]},
+    {"css": "#c1", "prop": "clip-path"}
+  ]
+}

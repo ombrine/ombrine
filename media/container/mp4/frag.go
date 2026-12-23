@@ -161,7 +161,15 @@ func parseMoof(b []byte, moofOff int64, mv *movie, strict bool) ([]fragSample, e
 			// Samples with per-entry fields are bounded by the moof size
 			// (checked above); samples using only defaults are bounded
 			// so a tiny moof cannot request millions of them.
-			if uint64(len(out))+uint64(n) > min(maxMoofSamples, 1<<17+uint64(len(b))) {
+			// Samples of default size 0 consume no mdat bytes either, so
+			// nothing else bounds them: a 100-byte moof+mdat yielded 2^17
+			// of them, accumulated across a whole MSE append. Bound them
+			// by the moof size.
+			limit := min(maxMoofSamples, 1<<17+uint64(len(b)))
+			if tf&trunSampleSize == 0 && defSize == 0 {
+				limit = min(limit, uint64(len(b)))
+			}
+			if uint64(len(out))+uint64(n) > limit {
 				return nil, errTooLarge("moof with more than %d samples", uint64(len(out))+uint64(n))
 			}
 			if out == nil {

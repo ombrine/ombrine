@@ -1,0 +1,21 @@
+{
+  "title": "Fieldset has UA min-inline-size:min-content and establishes a BFC containing floats",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#fs1"
+    },
+    {
+      "layout": "#fs2"
+    },
+    {
+      "css": "#fs1",
+      "prop": "min-inline-size"
+    },
+    {
+      "js": "[fs1.getBoundingClientRect().width >= 150, fs2.getBoundingClientRect().height >= 60]"
+    }
+  ],
+  "known_failure": "layout: fieldset is not a formatting context root containing its floats (height collapses to the border)"
+}

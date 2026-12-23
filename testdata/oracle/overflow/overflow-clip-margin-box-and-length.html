@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>overflow-clip-margin-box-and-length</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#p1{margin:40px;width:100px;height:60px;overflow:clip;overflow-clip-margin:20px;background:#eee}
+#c1{width:150px;height:100px;background:#ff00aa}
+#p2{margin:40px;width:100px;height:60px;border:10px solid #999;padding:10px;overflow:clip;overflow-clip-margin:content-box 10px;background:#eee}
+#c2{width:150px;height:40px;background:#00aaff}
+</style></head>
+<body>
+<div id=p1><div id=c1></div></div>
+<div id=p2><div id=c2></div></div>
+</body></html>

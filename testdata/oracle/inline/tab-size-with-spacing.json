@@ -1,0 +1,17 @@
+{
+  "title": "numeric tab-size scales with (space + word-spacing + letter-spacing) per CSS Text 3",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#ls1"
+    },
+    {
+      "layout": "#ws1"
+    },
+    {
+      "layout": "#b1"
+    }
+  ],
+  "known_failure": "layout: word-spacing/letter-spacing are not added to the tab-size space width"
+}

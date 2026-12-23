@@ -1,0 +1,10 @@
+{
+  "title": "Element scroll event fires asynchronously and does not bubble, while viewport scroll fires on document and bubbles to window",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "[L, Math.round(document.getElementById('sc').scrollTop), Math.round(window.scrollY)]"
+    }
+  ]
+}

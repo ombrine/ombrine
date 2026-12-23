@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>composite-porter-duff-opaque</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="20" height="10"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+var ops = [
+  "source-over","source-in","source-out","source-atop",
+  "destination-over","destination-in","destination-out","destination-atop",
+  "lighter","copy","xor"
+];
+window.res = {};
+ops.forEach(function(op){
+  x.reset();
+  // Left half [0..10): opaque dst (40,160,220,255); Right half [10..20): transparent
+  x.fillStyle = "rgb(40, 160, 220)";
+  x.fillRect(0, 0, 10, 10);
+  x.globalCompositeOperation = op;
+  x.fillStyle = "rgb(200, 100, 50)";
+  x.fillRect(0, 0, 20, 10);
+  window.res[op] = {
+    overOpaque: Array.from(x.getImageData(5, 5, 1, 1).data),
+    overTrans: Array.from(x.getImageData(15, 5, 1, 1).data)
+  };
+});
+</script>
+</body></html>

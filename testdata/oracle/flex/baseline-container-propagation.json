@@ -1,0 +1,37 @@
+{
+  "title": "flex container baseline propagation (row, column, column-reverse, wrap-reverse, empty first item)",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#r-ref"
+    },
+    {
+      "layout": "#r"
+    },
+    {
+      "layout": "#c-ref"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#cr-ref"
+    },
+    {
+      "layout": "#cr"
+    },
+    {
+      "layout": "#wr-ref"
+    },
+    {
+      "layout": "#wr"
+    },
+    {
+      "layout": "#ef-ref"
+    },
+    {
+      "layout": "#ef"
+    }
+  ],
+  "known_failure": "layout/flex: column-reverse and wrap-reverse flex containers export their baseline from the wrong item/line (siblings 32px off)"
+}

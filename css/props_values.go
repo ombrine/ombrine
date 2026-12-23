@@ -1106,7 +1106,28 @@ func paintOrderP(p *vcur) (any, bool) {
 	if len(words) == 0 {
 		return nil, false
 	}
-	return strings.Join(words, " "), true
+	return paintOrderCanon(words), true
+}
+
+// paintOrderCanon is the shortest serialization of a paint-order list:
+// omitted keywords paint afterwards in the default order (fill, stroke,
+// markers), so "stroke fill" is "stroke" and "fill stroke" is "normal".
+func paintOrderCanon(words []string) string {
+	full := append([]string(nil), words...)
+	for _, d := range []string{"fill", "stroke", "markers"} {
+		if !strings.Contains(" "+strings.Join(full, " ")+" ", " "+d+" ") {
+			full = append(full, d)
+		}
+	}
+	if full[0] == "fill" && full[1] == "stroke" {
+		return "normal"
+	}
+	// the last keyword is always implied; the second is implied when the
+	// remaining two are in default order
+	if full[1] == "fill" || (full[1] == "stroke" && full[2] == "markers") {
+		return full[0]
+	}
+	return full[0] + " " + full[1]
 }
 
 func zIndexP(p *vcur) (any, bool) {

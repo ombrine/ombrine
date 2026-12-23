@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>sparse vs dense auto-placement with minor-axis locked items and negative column creating implicit tracks before explicit grid</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.g{display:grid;grid-template-columns:60px 60px;grid-auto-columns:40px;grid-auto-rows:30px;width:240px;margin-bottom:10px}
+#dense{grid-auto-flow:row dense}
+#sparse{grid-auto-flow:row}
+.neg{grid-column:-4;grid-row:1}
+.c2{grid-column:2}
+.c1{grid-column:1}
+</style></head>
+<body>
+<div id=dense class=g><div id=dn class=neg></div><div id=d1 class=c2></div><div id=d2 class=c1></div><div id=d3></div><div id=d4></div></div>
+<div id=sparse class=g><div id=sn class=neg></div><div id=s1 class=c2></div><div id=s2 class=c1></div><div id=s3></div><div id=s4></div></div>
+</body></html>

@@ -1,0 +1,8 @@
+{
+  "title": "negative z-index child paints above its stacking context background and below in-flow blocks, but behind non-SC parent",
+  "probes": [
+    {"hit": [30, 50]},
+    {"hit": [30, 25]},
+    {"hit": [35, 125]}
+  ]
+}

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>DOMParser text/html creates inert document with defaultView=null, scripting disabled for noscript, URL inherited, and compatMode</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<script>
+window.__dpRan = false;
+var dp = new DOMParser();
+var d1 = dp.parseFromString("<!doctype html><html><body><noscript><p id=np>hi</p></noscript><script>window.__dpRan=true<\/script></body></html>", "text/html");
+R.d1 = [
+  d1.defaultView,
+  d1.contentType,
+  d1.compatMode,
+  d1.URL === document.URL,
+  d1.querySelector("#np") ? d1.querySelector("#np").textContent : null,
+  d1.querySelector("noscript").firstElementChild ? d1.querySelector("noscript").firstElementChild.tagName : null,
+  window.__dpRan
+];
+var d2 = dp.parseFromString("<p>quirks</p>", "text/html");
+R.quirks = d2.compatMode;
+T("badMime", function(){ dp.parseFromString("<a/>", "text/plain"); });
+</script>
+</body></html>

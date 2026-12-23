@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>flex-direction: column-reverse and flex-wrap: wrap-reverse in overflow: auto containers (scrollHeight, scrollTop)</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#c{display:flex;flex-direction:column-reverse;overflow:auto;width:120px;height:100px;gap:10px;margin-bottom:10px}
+#w{display:flex;flex-wrap:wrap-reverse;overflow:auto;width:120px;height:60px;gap:10px}
+.i{flex:0 0 60px;height:60px;width:80px}
+#c1{order:2}#c2{order:1}#c3{order:3}
+</style></head>
+<body>
+<div id=c><div id=c1 class=i>1</div><div id=c2 class=i>2</div><div id=c3 class=i>3</div></div>
+<div id=w><div id=w1 class=i>1</div><div id=w2 class=i>2</div><div id=w3 class=i>3</div></div>
+<script>
+const c = document.getElementById('c');
+const w = document.getElementById('w');
+const cInit = {st: c.scrollTop, sh: c.scrollHeight, ch: c.clientHeight};
+c.scrollTop = -1000;
+const cMin = c.scrollTop;
+c.scrollTop = 1000;
+const cMax = c.scrollTop;
+const wInit = {st: w.scrollTop, sh: w.scrollHeight, ch: w.clientHeight};
+w.scrollTop = -1000;
+const wMin = w.scrollTop;
+window.__res = {cInit, cMin, cMax, wInit, wMin};
+</script>
+</body></html>

@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"browser/profile"
 )
@@ -65,5 +67,37 @@ func TestRecordVisitRedirectTyped(t *testing.T) {
 	}
 	if v, _, _ := prof.History().URLInfo(srv.URL + "/"); v != 0 {
 		t.Fatalf("redirect source recorded: %d visits", v)
+	}
+}
+
+// SessionHistoryNow answers while the page's event loop is busy (the
+// browser's back/forward menu must not wait for a long script, and an
+// Escape meant for the menu must not reach the page as "stop script").
+func TestSessionHistoryBusyLoop(t *testing.T) {
+	s := newServer(t, map[string]string{
+		"/a": `<title>Page A</title><body>a</body>`,
+		"/b": `<title>Page B</title><body>b</body>`,
+	})
+	prof := profile.OpenInMemory()
+	tp := newTestPage(t, false, withProfile(prof))
+	tp.load(s.URL + "/a")
+	tp.load(s.URL + "/b")
+	release := make(chan struct{})
+	busy := make(chan struct{})
+	go tp.Do(context.Background(), func(d *Doc) { close(busy); <-release })
+	<-busy
+	defer close(release)
+	done := make(chan struct{})
+	var entries []SessionEntry
+	cur := -1
+	go func() { entries, cur = tp.SessionHistoryNow(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("SessionHistoryNow waited for the busy event loop")
+	}
+	if len(entries) != 2 || cur != 1 || entries[0].URL != s.URL+"/a" || entries[0].Title != "Page A" ||
+		entries[1].URL != s.URL+"/b" || entries[1].Title != "Page B" {
+		t.Fatalf("session history %+v current %d", entries, cur)
 	}
 }

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>text-metrics-and-tspan</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg width="300" height="150" xmlns="http://www.w3.org/2000/svg" style="font-family:'DejaVu Sans',sans-serif;font-size:20px">
+  <text id="t1" x="100" y="40">Hello <tspan id="ts">World</tspan></text>
+  <text id="t2" x="150" y="80" text-anchor="middle">Center</text>
+  <text id="t3" x="150" y="120" text-anchor="end">Right</text>
+</svg>
+<script>
+function r1(v){return Math.round(v*10)/10;}
+var t1=document.getElementById("t1"), ts=document.getElementById("ts"),
+    t2=document.getElementById("t2"), t3=document.getElementById("t3");
+var b1=t1.getBBox(), b2=t2.getBBox(), b3=t3.getBBox();
+window.res = {
+  t1Chars: t1.getNumberOfChars(),
+  tsChars: ts.getNumberOfChars(),
+  t1LenGtTs: t1.getComputedTextLength() > ts.getComputedTextLength(),
+  t1LenApprox: Math.round(t1.getComputedTextLength()/5)*5,
+  t2Centered: Math.abs((b2.x + b2.width/2) - 150) < 3,
+  t3RightAligned: Math.abs((b3.x + b3.width) - 150) < 3,
+  t1LeftAligned: Math.abs(b1.x - 100) < 3
+};
+</script>
+</body></html>

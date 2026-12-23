@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D measureText actualBoundingBoxLeft/Right under textAlign and direction",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

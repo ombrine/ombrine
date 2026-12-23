@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Template parses table rows without foster parenting, supports nested templates, and innerHTML reads/writes template.content</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<template id=trow><tr><td>a</td><td>b</td></tr></template>
+<template id=tnest><div id=d><template id=tin><p>deep</p></template></div></template>
+<script>
+var trow = document.getElementById("trow");
+R.rowTag = trow.content.firstElementChild.tagName;
+R.rowCells = trow.content.querySelectorAll("td").length;
+R.rowInner = trow.innerHTML;
+trow.innerHTML = "<tr><td>z</td></tr>";
+R.rowAfter = [trow.content.firstElementChild.tagName, trow.content.textContent];
+
+var tnest = document.getElementById("tnest");
+var tin = tnest.content.querySelector("#tin");
+R.nested = [tin.tagName, tin.content.firstElementChild.textContent, tin.content.ownerDocument === tnest.content.ownerDocument];
+</script>
+</body></html>

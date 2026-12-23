@@ -1,0 +1,16 @@
+{
+  "title": "overflow:visible inline-block with fixed height smaller than its 3 lines still aligns on the overflowing last line",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#l1"
+    },
+    {
+      "layout": "#r1"
+    },
+    {
+      "layout": "#a"
+    }
+  ]
+}

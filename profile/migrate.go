@@ -36,6 +36,9 @@ var profileMarkers = []string{"cookies.json", "history.jsonl", "bookmarks.json",
 	"session.json", "hsts.json", "localstorage", "storage"}
 
 func looksLikeProfile(dir string) bool {
+	if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+		return false // a symlink is never followed (as migrateLegacy)
+	}
 	for _, m := range profileMarkers {
 		if _, err := os.Lstat(filepath.Join(dir, m)); err == nil {
 			return true

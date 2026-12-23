@@ -60,12 +60,39 @@ func ParseH264Fmtp(fmtp map[string]string) (H264Fmtp, error) {
 }
 
 // NewEncoder returns a video.Encoder for codec from the best backend that
-// encodes it (hardware first). The encoder switches to the next backend
-// after repeated failures. It never returns nil; Configure fails when no
-// backend can serve the configuration.
+// encodes it (hardware first, then OS software, then pure Go). The
+// encoder switches to the next backend after repeated failures. It never
+// returns nil; Configure fails when no backend can serve the
+// configuration. The result also implements RecoveryRequester and
+// SpeedSetter.
 func NewEncoder(codec string) video.Encoder {
-	return &encoder{codec: codec}
+	return &encoder{codec: codec, speed: SpeedAuto}
 }
+
+// RecoveryRequester is implemented by encoders that can repair a loss the
+// sender learnt about (RTCP NACK/PLI with a known last-good frame) more
+// cheaply than with a key frame: the next frame predicts only from a
+// long-term reference (the VP8 golden frame) that the receiver still
+// holds. The hw wrapper forwards it, or forces a key frame when the
+// backend has no such reference.
+type RecoveryRequester interface {
+	RequestRecovery()
+}
+
+// SpeedSetter is implemented by encoders with a speed/quality trade-off:
+// SpeedAuto (negative) lets the encoder adapt to the CPU time it takes,
+// 0 is the best quality and SpeedFastest the lowest CPU use. The hw
+// wrapper forwards it to backends that implement it (and re-applies it
+// after switching backends); others ignore it.
+type SpeedSetter interface {
+	SetSpeed(speed int)
+}
+
+// Speed values for SpeedSetter.
+const (
+	SpeedAuto    = -1
+	SpeedFastest = 3
+)
 
 type encoder struct {
 	codec  string
@@ -85,6 +112,7 @@ type encoder struct {
 	buf       []byte
 	errs      int
 	forceNext bool
+	speed     int
 }
 
 func (e *encoder) Configure(c video.EncoderConfig) (err error) {
@@ -94,8 +122,10 @@ func (e *encoder) Configure(c video.EncoderConfig) (err error) {
 			err = fmt.Errorf("%w: encoder internal error: %v", video.ErrCorrupt, r)
 		}
 	}()
-	if c.Width < 16 || c.Height < 16 || c.Width > 4096 || c.Height > 4096 || c.Width%2 != 0 || c.Height%2 != 0 {
-		return fmt.Errorf("%w: encode size %dx%d (even, 16..4096)", video.ErrUnsupported, c.Width, c.Height)
+	// Per-backend size limits are checked when choosing the backend
+	// (Capability.encodeFits); this is only the media-wide bound.
+	if c.Width < 1 || c.Height < 1 || c.Width > media.MaxVideoWidth || c.Height > media.MaxVideoHeight {
+		return fmt.Errorf("%w: encode size %dx%d", video.ErrUnsupported, c.Width, c.Height)
 	}
 	if c.FPS < 0 || c.FPS > 240 || c.StartBitrate < 0 || c.MaxBitrate < 0 || c.MinBitrate < 0 {
 		return fmt.Errorf("%w: encoder rates", video.ErrUnsupported)
@@ -120,8 +150,11 @@ func (e *encoder) Configure(c video.EncoderConfig) (err error) {
 	e.val = h264.NewValidator(h264.Limits{})
 	e.forceNext = true
 	if e.be != nil {
-		if err := e.be.Configure(c); err == nil {
-			return nil
+		if e.cand.cap.encodeFits(c.Width, c.Height) && c.TemporalLayers <= max(1, e.cand.cap.MaxTemporalLayers) &&
+			(c.MaxNALSize == 0 || e.cand.cap.SliceSizeLimit) {
+			if err := e.be.Configure(c); err == nil {
+				return nil
+			}
 		}
 		e.drop(false)
 	}
@@ -132,7 +165,7 @@ func (e *encoder) open() error {
 	var lastErr error
 	for _, c := range candidates(e.codec, true, true) {
 		key := c.b.Name() + "/" + c.cap.Accel.String()
-		if e.failed[key] || !c.cap.fits(e.cfg.Width, e.cfg.Height) {
+		if e.failed[key] || !c.cap.encodeFits(e.cfg.Width, e.cfg.Height) {
 			continue
 		}
 		if e.cfg.TemporalLayers > max(1, c.cap.MaxTemporalLayers) {
@@ -167,6 +200,9 @@ func (e *encoder) open() error {
 		e.be, e.cand = be, c
 		if e.rate > 0 {
 			be.SetRates(e.rate, e.fps)
+		}
+		if s, ok := be.(SpeedSetter); ok && e.speed != SpeedAuto {
+			s.SetSpeed(e.speed)
 		}
 		return nil
 	}
@@ -206,6 +242,46 @@ func (e *encoder) SetRates(bitrate int, fps float64) {
 				}
 			}()
 			e.be.SetRates(bitrate, fps)
+		}()
+	}
+}
+
+// RequestRecovery implements RecoveryRequester.
+func (e *encoder) RequestRecovery() {
+	if e.be == nil || e.forceNext {
+		return // the next frame is a key frame anyway
+	}
+	r, ok := e.be.(RecoveryRequester)
+	if !ok {
+		e.forceNext = true
+		return
+	}
+	func() {
+		defer func() {
+			if recover() != nil {
+				e.drop(true)
+				e.forceNext = true
+			}
+		}()
+		r.RequestRecovery()
+	}()
+}
+
+// SetSpeed implements SpeedSetter.
+func (e *encoder) SetSpeed(speed int) {
+	if speed < 0 {
+		speed = SpeedAuto
+	}
+	speed = min(speed, SpeedFastest)
+	e.speed = speed
+	if s, ok := e.be.(SpeedSetter); ok && e.be != nil {
+		func() {
+			defer func() {
+				if recover() != nil {
+					e.drop(true)
+				}
+			}()
+			s.SetSpeed(speed)
 		}()
 	}
 }
@@ -301,7 +377,7 @@ func (e *encoder) normalize(res *video.EncodedFrame, f *video.Frame) error {
 			return fmt.Errorf("%w: encoder output is not Constrained Baseline", video.ErrCorrupt)
 		}
 		for i := range au.Slices {
-			if t := au.Slices[i].Type(); t != h264.SliceI && t != h264.SliceP {
+			if t := au.Slices[i].SliceType; t != h264.SliceI && t != h264.SliceP {
 				return fmt.Errorf("%w: encoder output is not Constrained Baseline", video.ErrCorrupt)
 			}
 		}

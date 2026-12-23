@@ -1,0 +1,22 @@
+{
+  "title": "2D subgrid with grid-auto-flow: column places items across inherited rows during column sizing",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#s"
+    },
+    {
+      "layout": "#i1"
+    },
+    {
+      "layout": "#i2"
+    },
+    {
+      "layout": "#i3"
+    },
+    {
+      "layout": "#i4"
+    }
+  ],
+  "known_failure": "layout/grid: a 2D subgrid with grid-auto-flow:column mis-sizes the parent's auto columns (10px short)"
+}

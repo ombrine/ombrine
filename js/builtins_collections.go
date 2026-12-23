@@ -105,6 +105,18 @@ func (m *orderedMap) clear() {
 	m.size = 0
 }
 
+// liveAfter returns the first live entry after e, a deleted entry whose
+// next is nil: e was the tail when it was deleted, so entries appended
+// since then are linked from its nearest live predecessor (every live
+// entry between that one and e was deleted, and the sentinel head is
+// never deleted).
+func liveAfter(e *mapEntry) *mapEntry {
+	for e.deleted {
+		e = e.prev
+	}
+	return e.next
+}
+
 type mapIterState struct {
 	m   *orderedMap
 	cur *mapEntry
@@ -115,8 +127,15 @@ func (it *mapIterState) step() *mapEntry {
 		return nil
 	}
 	e := it.cur.next
+	if e == nil && it.cur.deleted {
+		e = liveAfter(it.cur)
+	}
 	for e != nil && e.deleted {
-		e = e.next
+		if e.next == nil {
+			e = liveAfter(e)
+		} else {
+			e = e.next
+		}
 	}
 	if e == nil {
 		it.m = nil
@@ -807,7 +826,9 @@ func (rt *Runtime) initSetMethods(sp *Object) {
 	op("difference", func(rt *Runtime, this Value, m *orderedMap, r *setRecord) (Value, error) {
 		n := copyMap(m)
 		if float64(m.size) <= r.size {
-			it := &mapIterState{m: m, cur: m.head}
+			// over the copy (resultSetData): changes to this set made by
+			// other.has do not matter
+			it := &mapIterState{m: n, cur: n.head}
 			for e := it.step(); e != nil; e = it.step() {
 				ok, err := otherHas(rt, r, e.key)
 				if err != nil {

@@ -1,0 +1,10 @@
+{
+  "title": "scrollIntoView inline start/end/center in RTL container and combined scroll-margin/scroll-padding",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ],
+  "known_failure": "layout/engine: scrollIntoView in a direction:rtl scroll container leaves scrollLeft at 0 (negative scroll offsets not supported there)"
+}

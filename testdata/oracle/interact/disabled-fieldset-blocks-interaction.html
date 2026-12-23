@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Clicking controls inside fieldset[disabled] is blocked except inside its first legend</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.L=[];function log(s){L.push(String(s))}</script>
+</head><body>
+<fieldset disabled style="position:absolute;left:10px;top:10px;width:250px"><legend><input id=okcb type=checkbox style="width:20px;height:20px"></legend><input id=discb type=checkbox style="width:20px;height:20px"><button id=disbtn type=button style="width:80px;height:24px">No</button></fieldset><script>okcb.addEventListener("change",function(){log("okcb:"+okcb.checked)});discb.addEventListener("change",function(){log("discb")});disbtn.addEventListener("click",function(){log("disbtn")});</script>
+</body></html>

@@ -12,6 +12,7 @@ package webapi
 // navigator.locks are absent from insecure contexts.
 
 import (
+	"slices"
 	"strings"
 	"sync"
 
@@ -280,7 +281,7 @@ func (m *lockManager) dequeue(req *lockReq) bool {
 	q := m.queues[req.name]
 	for i, r := range q {
 		if r == req {
-			q = append(q[:i:i], q[i+1:]...)
+			q = withoutAt(q, i)
 			m.setQueue(req.name, q)
 			return true
 		}
@@ -335,6 +336,7 @@ func (m *lockManager) process(name string) []*lockReq {
 		}
 		req := q[0]
 		if req.client.dead {
+			q[0] = nil // q[1:] keeps the array, and with it q[0], alive
 			m.setQueue(name, q[1:])
 			req.client.count--
 			continue
@@ -342,6 +344,7 @@ func (m *lockManager) process(name string) []*lockReq {
 		if !m.grantable(req, true) {
 			break
 		}
+		q[0] = nil
 		m.setQueue(name, q[1:])
 		req.granted = true
 		m.held = append(m.held, req)
@@ -367,7 +370,7 @@ func (r *lockReq) release() {
 		r.client.count--
 		for i, h := range m.held {
 			if h == r {
-				m.held = append(m.held[:i:i], m.held[i+1:]...)
+				m.held = slices.Delete(m.held, i, i+1)
 				break
 			}
 		}

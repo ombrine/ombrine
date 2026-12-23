@@ -1,0 +1,12 @@
+{
+  "title": "grid item stretched in auto row provides definite height to percentage-height grandchild",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#box"
+    },
+    {
+      "layout": "#in"
+    }
+  ]
+}

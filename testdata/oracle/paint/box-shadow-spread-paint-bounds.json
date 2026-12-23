@@ -1,0 +1,9 @@
+{
+  "title": "zero-blur box-shadow positive spread, negative spread, inset padding-box clipping, and collapsed negative spread geometry",
+  "probes": [
+    {"paint": "#ee1111"},
+    {"paint": "#11aa11"},
+    {"paint": "#1111ee"},
+    {"paint": "#cc00cc"}
+  ]
+}

@@ -28,7 +28,7 @@ func (b *Browser) privateLabelSpace() float64 {
 // privateLabelRect is the label, right of the star and the shield.
 func (b *Browser) privateLabelRect() geom.Rect {
 	ar := b.addressRect()
-	return geom.RectXYWH(ar.Max.X+starW+b.shieldSpace()+2, tabH+(toolH-28)/2, privLabelW-6, 28)
+	return geom.RectXYWH(ar.Max.X+starW+b.shieldSpace()+b.jsSpace()+2, tabH+(toolH-28)/2, privLabelW-6, 28)
 }
 
 // paintPrivateLabel draws the label: a glasses glyph and "Private".

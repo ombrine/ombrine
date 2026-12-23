@@ -1,7 +1,10 @@
 package engine
 
 import (
+	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"browser/netload"
 )
@@ -20,32 +23,77 @@ type SessionEntry struct {
 const maxSessionMenu = 200
 
 // SessionHistory calls fn on the page's event loop with the session
-// history entries (oldest first) and the index of the current one. Titles
-// are the current document's title, else the title the profile's history
-// knows for the URL. fn must not block (post to the UI loop).
+// history entries (oldest first) and the index of the current one, as
+// they are once the task now running has finished. Titles are the
+// current document's title, else the entry's, else the title the
+// profile's history knows for the URL. fn must not block (post to the UI
+// loop). The browser's back/forward menu uses SessionHistoryNow instead,
+// which never waits for the loop.
 func (p *Page) SessionHistory(fn func(entries []SessionEntry, current int)) {
 	p.post("navigation", func() {
-		var out []SessionEntry
-		for i, e := range p.hist {
-			if len(out) >= maxSessionMenu {
-				break
-			}
-			se := SessionEntry{}
-			if e.url != nil {
-				se.URL = e.url.String()
-			}
-			se.Title = e.title
-			se.Post = e.method == "POST"
-			if i == p.histIdx && p.title != "" {
-				se.Title = p.title
-			}
-			if se.Title == "" && p.cfg.Profile != nil && se.URL != "" {
-				se.Title = p.cfg.Profile.History().TitleOf(se.URL)
-			}
-			out = append(out, se)
-		}
-		fn(out, min(p.histIdx, len(out)-1))
+		p.publishHist()
+		fn(p.SessionHistoryNow())
 	})
+}
+
+// SessionHistoryNow returns the session history as the loop last
+// published it (at the start of the current task at the latest), without
+// waiting for the page's event loop: the browser's back/forward menu
+// opens while a script runs.
+func (p *Page) SessionHistoryNow() (entries []SessionEntry, current int) {
+	sn := &p.histSnap
+	sn.mu.Lock()
+	out := append([]SessionEntry(nil), sn.entries...)
+	cur := sn.cur
+	sn.mu.Unlock()
+	for i := range out {
+		if out[i].Title == "" && p.cfg.Profile != nil && out[i].URL != "" {
+			out[i].Title = p.cfg.Profile.History().TitleOf(out[i].URL)
+		}
+	}
+	return out, min(cur, len(out)-1)
+}
+
+// histSnapshot is the copy of the session history that SessionHistoryNow
+// reads from any goroutine. A change of the entries, the current index or
+// the current title marks it dirty; the loop republishes it at its next
+// iteration (publishHist), so a script calling history.replaceState in a
+// loop costs one copy per task.
+type histSnapshot struct {
+	mu      sync.Mutex
+	entries []SessionEntry
+	cur     int
+	dirty   atomic.Bool
+	// loop-only: what the published copy was made from
+	src   []*histEntry
+	title string
+}
+
+// publishHist republishes p.histSnap if the history changed (loop
+// goroutine).
+func (p *Page) publishHist() {
+	sn := &p.histSnap
+	sn.dirty.Store(false)
+	n := min(len(p.hist), maxSessionMenu)
+	if sn.title == p.title && sn.cur == p.histIdx && slices.Equal(sn.src, p.hist[:n]) {
+		return
+	}
+	out := make([]SessionEntry, 0, n)
+	for i, e := range p.hist[:n] {
+		se := SessionEntry{Title: e.title, Post: e.method == "POST"}
+		if e.url != nil {
+			se.URL = e.url.String()
+		}
+		if i == p.histIdx && p.title != "" {
+			se.Title = p.title
+		}
+		out = append(out, se)
+	}
+	sn.src = append(sn.src[:0], p.hist[:n]...)
+	sn.title = p.title
+	sn.mu.Lock()
+	sn.entries, sn.cur = out, p.histIdx
+	sn.mu.Unlock()
 }
 
 // GoToOffset traverses the session history by delta entries (the user

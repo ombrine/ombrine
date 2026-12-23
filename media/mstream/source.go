@@ -59,7 +59,7 @@ func (b *SourceBase) RemoveVideoSink(s VideoSink) {
 	b.mu.Lock()
 	for i := range b.vsinks {
 		if b.vsinks[i].s == s {
-			b.vsinks = append(b.vsinks[:i:i], b.vsinks[i+1:]...)
+			b.vsinks = removeAt(b.vsinks, i)
 			break
 		}
 	}
@@ -144,7 +144,7 @@ func (b *SourceBase) RemoveAudioSink(s AudioSink) {
 	b.mu.Lock()
 	for i, x := range b.asinks {
 		if x == s {
-			b.asinks = append(b.asinks[:i:i], b.asinks[i+1:]...)
+			b.asinks = removeAt(b.asinks, i)
 			break
 		}
 	}
@@ -244,4 +244,20 @@ func (b *SourceBase) SetMuted(m bool) {
 	for _, fn := range fns {
 		fn(m)
 	}
+}
+
+// removeAt returns a new slice without element i (copy on write: readers
+// may hold the old one). It never shares the old backing array, which
+// still holds the removed element: append(s[:i:i], s[i+1:]...) keeps it
+// alive (a zero-capacity slice still points at the array, and a removed
+// last element stays in the array beyond the new length), so a removed
+// sink and everything it references (a closed peer connection's
+// pipeline) stayed reachable from a live track.
+func removeAt[T any](s []T, i int) []T {
+	if len(s) <= 1 {
+		return nil
+	}
+	out := make([]T, 0, len(s)-1)
+	out = append(out, s[:i]...)
+	return append(out, s[i+1:]...)
 }

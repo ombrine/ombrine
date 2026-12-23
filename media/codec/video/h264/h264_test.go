@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"sort"
 	"testing"
 
 	"browser/media"
@@ -44,7 +43,6 @@ func TestConstrainedBaselineStream(t *testing.T) {
 	if len(aus) != 10 {
 		t.Fatalf("got %d access units, want 10", len(aus))
 	}
-	var lastPOC int64 = -1
 	for i, b := range aus {
 		au, err := v.Parse(b, AnnexB)
 		if err != nil {
@@ -56,19 +54,12 @@ func TestConstrainedBaselineStream(t *testing.T) {
 		if au.IDR != (i%5 == 0) {
 			t.Errorf("AU %d: IDR = %v", i, au.IDR)
 		}
-		if au.IDR {
-			lastPOC = -1
-		}
-		if au.POC <= lastPOC {
-			t.Errorf("AU %d: POC %d not increasing", i, au.POC)
-		}
-		lastPOC = au.POC
 		s := au.SPS
 		if w, h := s.Size(); w != 100 || h != 60 {
 			t.Errorf("size %dx%d", w, h)
 		}
-		if s.ProfileIDC != 66 || s.ReorderDepth() != 0 {
-			t.Errorf("profile %d reorder %d", s.ProfileIDC, s.ReorderDepth())
+		if s.ProfileIdc != 66 || s.ReorderDepth() != 0 {
+			t.Errorf("profile %d reorder %d", s.ProfileIdc, s.ReorderDepth())
 		}
 		if au.PPS.EntropyCodingMode {
 			t.Error("baseline with CABAC")
@@ -135,23 +126,6 @@ func TestHighProfileMP4(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, _ := FormatForLengthSize(c.LengthSize)
-	type pp struct {
-		poc int64
-		pts int64
-	}
-	var gop []pp
-	check := func() {
-		a := append([]pp(nil), gop...)
-		b := append([]pp(nil), gop...)
-		sort.Slice(a, func(i, j int) bool { return a[i].poc < a[j].poc })
-		sort.Slice(b, func(i, j int) bool { return b[i].pts < b[j].pts })
-		for i := range a {
-			if a[i] != b[i] {
-				t.Errorf("POC order differs from PTS order: %v vs %v", a, b)
-				return
-			}
-		}
-	}
 	sawB := false
 	for i, s := range samples {
 		au, err := v.Parse(s.Data, f)
@@ -161,14 +135,9 @@ func TestHighProfileMP4(t *testing.T) {
 		if au.IDR != s.Key {
 			t.Errorf("sample %d: IDR %v key %v", i, au.IDR, s.Key)
 		}
-		if au.Slices[0].Type() == SliceB {
+		if au.Slices[0].SliceType == SliceB {
 			sawB = true
 		}
-		if au.POCReset && len(gop) > 0 {
-			check()
-			gop = gop[:0]
-		}
-		gop = append(gop, pp{au.POC, int64(s.PTS)})
 		if !au.PPS.EntropyCodingMode || !au.PPS.Transform8x8Mode {
 			t.Error("expected CABAC and 8x8 transform")
 		}
@@ -178,7 +147,6 @@ func TestHighProfileMP4(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	check()
 	if !sawB {
 		t.Error("no B slices seen")
 	}
@@ -249,41 +217,6 @@ func TestLimitsAndRejections(t *testing.T) {
 	}
 }
 
-func TestStopBit(t *testing.T) {
-	for _, c := range []struct {
-		b    []byte
-		want int
-	}{
-		{[]byte{0x80}, 0},
-		{[]byte{0x01}, 7},
-		{[]byte{0x12, 0x40, 0x00, 0x00}, 9},
-		{[]byte{0x10, 0x00, 0x00, 0x03}, 3},
-		{[]byte{0, 0}, -1},
-	} {
-		if got := stopBit(c.b); got != c.want {
-			t.Errorf("stopBit(%x) = %d, want %d", c.b, got, c.want)
-		}
-	}
-}
-
-func TestExpGolomb(t *testing.T) {
-	// 1 | 010 | 011 | 00100 | 00101 -> ue 0,1,2,3,4 ; then se from 00110 (=5 -> +3)
-	r := newBitReader([]byte{0b10100110, 0b01000010, 0b10011000})
-	for want := uint32(0); want < 5; want++ {
-		if got := r.ue(); got != want {
-			t.Fatalf("ue = %d, want %d", got, want)
-		}
-	}
-	if got := r.se(); got != 3 {
-		t.Fatalf("se = %d, want 3", got)
-	}
-	// Emulation prevention byte is skipped: 00 00 03 01 reads as 00 00 01.
-	r = newBitReader([]byte{0, 0, 3, 1})
-	if got := r.u(24); got != 1 || r.epb != 1 {
-		t.Fatalf("u24 = %d epb %d", got, r.epb)
-	}
-}
-
 func TestSplitAccessUnits(t *testing.T) {
 	for _, c := range []struct {
 		file string
@@ -339,7 +272,7 @@ func TestRewriteFile(t *testing.T) {
 			t.Logf("AU %d: new sequence: coded %dx%d crop (%d,%d)-(%d,%d)", i, cw, ch, x0, y0, x1, y1)
 		}
 		if a.HasPicture() {
-			t.Logf("AU %d: %d slices idr=%v poc=%d reset=%v frame_num=%d nals=%d", i, len(a.Slices), a.IDR, a.POC, a.POCReset, a.Slices[0].FrameNum, len(a.NALs))
+			t.Logf("AU %d: %d slices idr=%v reset=%v frame_num=%d nals=%d", i, len(a.Slices), a.IDR, a.POCReset, a.Slices[0].FrameNum, len(a.NALs))
 		}
 		buf = a.AppendAnnexB(buf, true)
 	}

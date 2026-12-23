@@ -1,0 +1,16 @@
+{
+  "title": "non-zero letter-spacing disables optional ligatures (fi in DejaVu Sans)",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

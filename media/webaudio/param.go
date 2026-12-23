@@ -97,7 +97,14 @@ func (p *Param) SetValue(v float64) {
 	}
 }
 
+// clamp limits a computed value to the nominal range. A NaN (from
+// automation or modulation arithmetic on extreme values, e.g. Inf-Inf)
+// becomes the default value, as Chromium's AudioParamHandler does, so
+// processors never see a non-finite parameter.
 func (p *Param) clamp(v float64) float64 {
+	if v != v {
+		v = p.Default
+	}
 	if v < p.Min {
 		return p.Min
 	}

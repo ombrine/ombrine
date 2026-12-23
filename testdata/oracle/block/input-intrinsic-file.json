@@ -1,0 +1,19 @@
+{
+  "title": "Intrinsic size and UA appearance of input[type=file]",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#f"
+    },
+    {
+      "css": "#f",
+      "prop": "appearance"
+    },
+    {
+      "css": "#f",
+      "prop": "display"
+    }
+  ],
+  "known_failure": "layout: <input type=file> intrinsic width (Chromium: button + 'No file chosen' label at the input's font)"
+}

@@ -134,6 +134,13 @@ type Profile struct {
 
 	closeOnce sync.Once
 	closeErr  error
+
+	// closed is set by Close (under these locks): no file is written
+	// afterwards by SaveSession, the download history or a favicon store
+	// opened later
+	closed    bool
+	sessionMu sync.Mutex        // SaveSession (also serializes writers)
+	dlHist    *DownloadHistory // DownloadHistory (under faviconsMu)
 }
 
 // OpenInMemory returns a private profile: same API, nothing is ever
@@ -346,6 +353,15 @@ func (p *Profile) Flush() error {
 // lock. The profile stays usable afterwards, but nothing more is written.
 func (p *Profile) Close() error {
 	p.closeOnce.Do(func() {
+		p.sessionMu.Lock()
+		faviconsMu.Lock()
+		p.closed = true
+		dh := p.dlHist
+		faviconsMu.Unlock()
+		p.sessionMu.Unlock()
+		if dh != nil {
+			dh.close()
+		}
 		p.net.CloseConnections() // every partition's idle and preconnected connections
 		errs := []error{p.cookieSaver.close(), p.hstsSaver.close(), p.storage.close(), p.sm.close(), p.history.close(), p.bookmarks.close(), p.prefs.close(), p.faviconStore().close()}
 		if p.disk != nil {

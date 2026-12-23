@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>sticky-both-top-and-bottom</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.sc{display:inline-block;vertical-align:top;width:140px;height:100px;overflow:auto;background:#eee;margin-right:10px}
+.pad{height:120px}
+.st{position:sticky;top:10px;bottom:10px;height:30px;background:#080}
+#s3{height:40px}
+#st3{height:30px;top:15px;bottom:15px}
+</style></head>
+<body>
+<div id=s1 class=sc><div class=pad></div><div id=st1 class=st></div><div class=pad></div></div>
+<div id=s2 class=sc><div class=pad></div><div id=st2 class=st></div><div class=pad></div></div>
+<div id=s3 class=sc><div class=pad></div><div id=st3 class=st></div><div class=pad></div></div>
+<script>
+document.getElementById('s1').scrollTop = 0;
+document.getElementById('s2').scrollTop = 150;
+document.getElementById('s3').scrollTop = 120;
+</script>
+</body></html>

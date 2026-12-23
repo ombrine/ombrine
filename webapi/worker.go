@@ -380,7 +380,7 @@ func (h *workerHandle) finish() {
 		ms.wmu.Lock()
 		for i, x := range ms.wks {
 			if x == h {
-				ms.wks = append(ms.wks[:i:i], ms.wks[i+1:]...)
+				ms.wks = withoutAt(ms.wks, i)
 				break
 			}
 		}

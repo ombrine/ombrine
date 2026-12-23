@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"browser/media/codec/video"
-	"browser/media/codec/video/h264"
+	"browser/media/codec/video/h264syntax"
 	"browser/media/codec/video/hw"
 	vtb "browser/platform/darwin/vt"
 )
@@ -85,16 +85,14 @@ func (e *encoder) Encode(f *video.Frame, forceKey bool) (*video.EncodedFrame, er
 	e.buf = e.buf[:0]
 	if r.Key {
 		for _, p := range r.ParamSets {
-			e.buf = h264.AppendAnnexB(e.buf, p)
+			e.buf = h264syntax.AppendAnnexB(e.buf, p)
 		}
 	}
-	nals, err := h264.SplitNALs(nil, r.Data, h264.AVCC4, 4096, 16<<20)
+	nals, err := h264syntax.SplitAVCC(nil, r.Data, 4, h264syntax.Limits{})
 	if err != nil {
 		return nil, fmt.Errorf("%w: vt output: %v", video.ErrCorrupt, err)
 	}
-	for _, n := range nals {
-		e.buf = h264.AppendAnnexB(e.buf, n.Data)
-	}
+	e.buf = h264syntax.AppendAnnexB(e.buf, nals...)
 	e.out = video.EncodedFrame{Data: e.buf, Key: r.Key, PTS: r.PTS, Width: e.cfg.Width, Height: e.cfg.Height}
 	return &e.out, nil
 }

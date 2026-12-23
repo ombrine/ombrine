@@ -1,0 +1,10 @@
+{
+  "title": "box-shadow outer spread and inset shadow do not alter layout rect, scrollable overflow, or elementFromPoint hit testing",
+  "probes": [
+    {"layout": "#b"},
+    {"js": "[document.getElementById('sc').scrollWidth, document.getElementById('sc').scrollHeight]"},
+    {"hit": [30, 60]},
+    {"hit": [80, 65]},
+    {"hit": [130, 65]}
+  ]
+}

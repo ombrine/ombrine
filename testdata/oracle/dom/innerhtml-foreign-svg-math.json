@@ -1,0 +1,9 @@
+{
+  "title": "innerHTML on svg and math elements parses in foreign namespaces with camelCase tag/attribute adjustment",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

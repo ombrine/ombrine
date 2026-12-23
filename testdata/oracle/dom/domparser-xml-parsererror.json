@@ -1,0 +1,9 @@
+{
+  "title": "DOMParser returns a Document containing a parsererror element for malformed XML",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

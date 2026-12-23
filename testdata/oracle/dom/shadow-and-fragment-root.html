@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>TreeWalker on DocumentFragment, template.content, ShadowRoot, and XML PI/Doctype whatToShow masks</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=host><span id=light>L</span></div>
+<template id=tpl><b id=tb>t</b><!--tc--></template>
+<script>
+var host=document.getElementById("host");
+var sr=host.attachShadow({mode:"open"});
+sr.innerHTML="<p id=sp><slot></slot></p>";
+function walk(tw){var out=[],n;while((n=tw.nextNode()))out.push(D(n));return out}
+T("lightSkipsShadow", function(){ return walk(document.createTreeWalker(host, NodeFilter.SHOW_ELEMENT)); });
+T("shadowRoot", function(){ return walk(document.createTreeWalker(sr, NodeFilter.SHOW_ELEMENT)); });
+T("templateContent", function(){ return walk(document.createTreeWalker(document.getElementById("tpl").content, NodeFilter.SHOW_ALL)); });
+T("xmlPi", function(){
+  var xd = new DOMParser().parseFromString("<?xml version='1.0'?><r><?my-pi data?><a/><!--cm--></r>", "application/xml");
+  var tw = xd.createTreeWalker(xd, NodeFilter.SHOW_PROCESSING_INSTRUCTION | NodeFilter.SHOW_COMMENT);
+  return walk(tw);
+});
+</script>
+</body></html>

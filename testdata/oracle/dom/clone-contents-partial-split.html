@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Range.cloneContents across nested partial ancestors preserves original DOM and clones ancestor wrappers</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=box><section id=s><p>hello <b data-k=1>big <em>world</em></b>!</p></section></div>
+<script>
+var box=document.getElementById("box"), orig=box.innerHTML;
+var p=box.querySelector("p"), em=box.querySelector("em");
+var r=document.createRange();
+r.setStart(p.firstChild, 3);
+r.setEnd(em.firstChild, 3);
+var frag = r.cloneContents();
+var tmp = document.createElement("div");
+tmp.appendChild(frag);
+R.cloned = tmp.innerHTML;
+R.unchanged = box.innerHTML === orig;
+R.rangeAfter = [D(r.startContainer), r.startOffset, D(r.endContainer), r.endOffset];
+</script>
+</body></html>

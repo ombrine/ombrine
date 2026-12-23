@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>mask-computed-shorthand</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#m1{mask:linear-gradient(#000,#000) 10px 20px / 50px 40px no-repeat content-box padding-box subtract luminance}
+#m2{mask-image:linear-gradient(#000,#000),linear-gradient(#fff,#fff);mask-composite:exclude,add;mask-clip:no-clip,border-box;mask-mode:alpha,match-source}
+</style></head>
+<body>
+<div id=m1></div>
+<div id=m2></div>
+</body></html>

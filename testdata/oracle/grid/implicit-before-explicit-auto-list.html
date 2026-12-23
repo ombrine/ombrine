@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>multi-track grid-auto-columns and grid-auto-rows cycle backward before explicit grid and forward after</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g{display:grid;grid-template-columns:100px;grid-template-rows:50px;grid-auto-columns:30px 70px;grid-auto-rows:20px 45px;width:400px}
+#m3{grid-column:-5;grid-row:-4}
+#m2{grid-column:-4;grid-row:-3}
+#m1{grid-column:-3;grid-row:-2}
+#e0{grid-column:1;grid-row:1}
+#p1{grid-column:2;grid-row:2}
+#p2{grid-column:3;grid-row:3}
+</style></head>
+<body>
+<div id=g><div id=m3></div><div id=m2></div><div id=m1></div><div id=e0></div><div id=p1></div><div id=p2></div></div>
+</body></html>

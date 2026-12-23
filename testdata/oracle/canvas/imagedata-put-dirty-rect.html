@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>imagedata-put-dirty-rect</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="20" height="20"></canvas>
+<script>
+function px(x,a,b){return Array.from(x.getImageData(a,b,1,1).data);}
+var x = document.getElementById("c").getContext("2d");
+x.fillStyle = "#102030";
+x.fillRect(0, 0, 20, 20);
+// Set CTM, clip, globalAlpha, compositeOp, shadow — putImageData must ignore all of them
+x.translate(10, 10);
+x.beginPath(); x.rect(0, 0, 1, 1); x.clip();
+x.globalAlpha = 0.1;
+x.globalCompositeOperation = "destination-over";
+x.shadowColor = "#ff0000"; x.shadowBlur = 5;
+
+var id = x.createImageData(10, 10);
+for (var i = 0; i < id.data.length; i += 4) {
+  id.data[i] = 200; id.data[i+1] = 100; id.data[i+2] = 50; id.data[i+3] = 255;
+}
+// Dirty rect (2, 3, 4, 5) at dx=4, dy=4 -> writes [6..10, 7..12]
+x.putImageData(id, 4, 4, 2, 3, 4, 5);
+// Negative dirtyW/dirtyH: (10, 10, -2, -2) at dx=0, dy=0 -> writes [8..10, 8..10]
+var id2 = x.createImageData(10, 10);
+for (var j = 0; j < id2.data.length; j += 4) {
+  id2.data[j] = 10; id2.data[j+1] = 240; id2.data[j+2] = 30; id2.data[j+3] = 255;
+}
+x.putImageData(id2, 0, 0, 10, 10, -2, -2);
+window.res = {
+  insideDirty1: px(x, 6, 7),
+  outsideDirty1: px(x, 5, 7),
+  insideNegDirty: px(x, 8, 8),
+  outsideNegDirty: px(x, 7, 8)
+};
+</script>
+</body></html>

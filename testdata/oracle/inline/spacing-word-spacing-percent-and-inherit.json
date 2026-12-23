@@ -1,0 +1,23 @@
+{
+  "title": "word-spacing and letter-spacing inheritance across nested font sizes and with white-space:pre-wrap",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "css": "#c1",
+      "prop": "letter-spacing"
+    },
+    {
+      "css": "#c1",
+      "prop": "word-spacing"
+    }
+  ]
+}

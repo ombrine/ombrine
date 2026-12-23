@@ -1,0 +1,9 @@
+{
+  "title": "Before user interaction, invalid required inputs match :invalid but neither :user-invalid nor :user-valid",
+  "source": "original",
+  "probes": [
+    {
+      "js": "['a','b','c'].map(function(id){var e=document.getElementById(id);return [id,e.matches(':invalid'),e.matches(':user-invalid'),e.matches(':user-valid')];})"
+    }
+  ]
+}

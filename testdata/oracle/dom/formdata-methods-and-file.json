@@ -1,0 +1,9 @@
+{
+  "title": "FormData append, set (order-preserving dedup), delete, get, getAll, has, and Blob->File wrapping",
+  "source": "original",
+  "probes": [
+    {
+      "js": "(function(){var fd=new FormData();fd.append('k','1');fd.append('x','2');fd.append('k','3');var a=[fd.get('k'),fd.getAll('k'),fd.has('x'),fd.has('z')];fd.set('k','9');a.push(Array.from(fd.entries()));fd.delete('x');a.push(Array.from(fd.keys()));fd.append('f',new Blob(['hi'],{type:'text/plain'}));var f1=fd.get('f');fd.append('f2',new Blob(['yo']),'custom.txt');var f2=fd.get('f2');a.push([f1 instanceof File,f1.name,f1.type,f2.name]);return a;})()"
+    }
+  ]
+}

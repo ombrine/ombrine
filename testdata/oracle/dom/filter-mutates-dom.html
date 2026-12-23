@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>TreeWalker handles DOM mutations performed inside its NodeFilter callback during traversal</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=root><p id=p1></p><p id=p2><b id=b1></b></p><p id=p3></p></div>
+<script>
+var root=document.getElementById("root");
+var mutated = false;
+var tw = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, function(n){
+  if(n.id==="p2" && !mutated){
+    mutated = true;
+    var ins = document.createElement("span"); ins.id="added";
+    n.appendChild(ins);
+    document.getElementById("p3").remove();
+  }
+  return NodeFilter.FILTER_ACCEPT;
+});
+var out=[], n;
+while((n=tw.nextNode()) && out.length<20) out.push(D(n));
+R.visited = out;
+</script>
+</body></html>

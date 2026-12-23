@@ -59,7 +59,7 @@ const (
 // PickerHover reports the element at (x, y) (page frame device px) for
 // the highlight. fn runs on the page goroutine.
 func (p *Page) PickerHover(x, y int, fn func(PickInfo)) {
-	p.post("contentblock", func() {
+	p.pickPost(fn, func() {
 		ds, n := p.pickAt(x, y)
 		fn(p.pickInfo(ds, n, false))
 	})
@@ -67,7 +67,7 @@ func (p *Page) PickerHover(x, y int, fn func(PickInfo)) {
 
 // PickerSelect picks the element at (x, y) and proposes filters for it.
 func (p *Page) PickerSelect(x, y int, fn func(PickInfo)) {
-	p.post("contentblock", func() {
+	p.pickPost(fn, func() {
 		ds, n := p.pickAt(x, y)
 		p.cb.pick = pickState{}
 		if n != nil {
@@ -80,7 +80,7 @@ func (p *Page) PickerSelect(x, y int, fn func(PickInfo)) {
 // PickerParent moves the picked element to its parent (delta > 0) or
 // back towards the element first picked (delta < 0).
 func (p *Page) PickerParent(delta int, fn func(PickInfo)) {
-	p.post("contentblock", func() {
+	p.pickPost(fn, func() {
 		st := &p.cb.pick
 		if st.node == nil || st.ds != p.cur || !st.node.IsConnected() {
 			fn(PickInfo{})
@@ -104,7 +104,7 @@ func (p *Page) PickerParent(delta int, fn func(PickInfo)) {
 // the page and, with hide, hides them as the filter would; "" ends the
 // preview.
 func (p *Page) PickerPreview(filter string, hide bool, fn func(PickInfo)) {
-	p.post("contentblock", func() {
+	p.pickPost(fn, func() {
 		ds := p.cur
 		if ds == nil || ds.doc == nil {
 			if fn != nil {
@@ -126,7 +126,7 @@ func (p *Page) PickerPreview(filter string, hide bool, fn func(PickInfo)) {
 		if sheet != ds.cb.previewSheet {
 			ds.cb.previewSheet = sheet
 			ds.applyUserSheets()
-			ds.res.InvalidateStyles()
+			ds.cbRestyle()
 			p.dirty = true
 		}
 		if fn != nil {
@@ -149,7 +149,7 @@ func (p *Page) PickerCommit(filter string) {
 		ds.cb.previewSheet = nil
 		p.cb.pick = pickState{}
 		ds.applyUserSheets()
-		ds.res.InvalidateStyles()
+		ds.cbRestyle()
 		p.dirty = true
 	})
 }
@@ -171,7 +171,7 @@ func (p *Page) PickerZap(x, y int, fn func(bool)) {
 		if ds != nil && ds.cb.previewSheet != nil {
 			ds.cb.previewSheet = nil
 			ds.applyUserSheets()
-			ds.res.InvalidateStyles()
+			ds.cbRestyle()
 		}
 		p.cb.pick = pickState{}
 		if fn != nil {
@@ -187,10 +187,19 @@ func (p *Page) PickerEnd() {
 		if ds := p.cur; ds != nil && ds.cb.previewSheet != nil {
 			ds.cb.previewSheet = nil
 			ds.applyUserSheets()
-			ds.res.InvalidateStyles()
+			ds.cbRestyle()
 			p.dirty = true
 		}
 	})
+}
+
+// pickPost runs task on the page goroutine; if the page's queue refuses
+// it (closed, or flooded by the page) fn still gets an empty answer, so
+// the picker UI never waits forever.
+func (p *Page) pickPost(fn func(PickInfo), task func()) {
+	if !p.post("contentblock", task) && fn != nil {
+		fn(PickInfo{})
+	}
 }
 
 // pickAt hit-tests the top-level document at a page frame point.

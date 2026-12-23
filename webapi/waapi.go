@@ -312,6 +312,9 @@ func (st *waState) collectEffects() []*anim.ScriptEffect {
 		}
 		out = append(out, se)
 	}
+	if len(out) < len(st.effects) {
+		clear(st.effects[len(out):]) // effects of dropped animations
+	}
 	st.effects = out
 	return out
 }

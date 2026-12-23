@@ -1,0 +1,12 @@
+{
+  "title": "anchored box with position-try-fallbacks inside a scrolled container",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#tip"
+    }
+  ],
+  "known_failure": "layout: position-try fallback selection does not account for the scrolled anchor (tooltip keeps its first placement)"
+}

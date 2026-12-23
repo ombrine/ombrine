@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>path-roundrect-radii</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="120" height="120"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+// 4 distinct radii: TL=0, TR=20, BR=0, BL=20 on [10..110, 10..70]
+x.beginPath();
+x.roundRect(10, 10, 100, 60, [0, 20, 0, 20]);
+var r4 = {
+  tlSharp: x.isPointInPath(12, 12),
+  trCut: x.isPointInPath(108, 12),
+  brSharp: x.isPointInPath(108, 68),
+  blCut: x.isPointInPath(12, 68)
+};
+// DOMPointInit elliptical radius {x:40, y:10} on TL
+x.beginPath();
+x.roundRect(10, 10, 100, 60, [{x: 40, y: 10}, 0, 0, 0]);
+var ellip = {
+  cutWide: x.isPointInPath(15, 11),
+  insideLow: x.isPointInPath(15, 25)
+};
+// Oversized radii clamping: r=100 on 60x40 scales to 20
+x.beginPath();
+x.roundRect(10, 10, 60, 40, 100);
+var clamped = {
+  center: x.isPointInPath(40, 30),
+  cornerOut: x.isPointInPath(12, 12)
+};
+// Current point left at (x, y) = (10, 10): lineTo(10, 110) strokes vertical line at x=10
+x.beginPath();
+x.roundRect(10, 10, 40, 40, 10);
+x.lineTo(10, 110);
+x.lineWidth = 4;
+var curPtAtXY = x.isPointInStroke(10, 90);
+// Validation errors
+function errName(fn){ try { fn(); return "NONE"; } catch (e) { return e.name; } }
+window.res = {
+  r4: r4, ellip: ellip, clamped: clamped, curPtAtXY: curPtAtXY,
+  errEmpty: errName(function(){ x.roundRect(0,0,10,10,[]); }),
+  err5: errName(function(){ x.roundRect(0,0,10,10,[1,2,3,4,5]); }),
+  errNeg: errName(function(){ x.roundRect(0,0,10,10,-1); }),
+  errNegObj: errName(function(){ x.roundRect(0,0,10,10,{x:5,y:-1}); }),
+  nonFiniteOk: errName(function(){ x.roundRect(0,0,10,10,NaN); })
+};
+</script>
+</body></html>

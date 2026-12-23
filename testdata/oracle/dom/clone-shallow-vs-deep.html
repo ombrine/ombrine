@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>template.cloneNode(false) has empty content while cloneNode(true) deep-clones content; template inert ownerDocument is shared</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<template id=t1><p id=p1>hello</p></template>
+<template id=t2><span>world</span></template>
+<script>
+var t1=document.getElementById("t1"), t2=document.getElementById("t2");
+var sh = t1.cloneNode(false);
+var dp = t1.cloneNode(true);
+R.inertDiff = t1.content.ownerDocument !== document;
+R.inertShared = t1.content.ownerDocument === t2.content.ownerDocument;
+R.inertDefaultView = t1.content.ownerDocument.defaultView;
+R.shallowCount = sh.content.childNodes.length;
+R.deepCount = dp.content.childNodes.length;
+R.deepDiffNode = dp.content.firstChild !== t1.content.firstChild;
+R.deepText = dp.content.firstChild.textContent;
+R.deepOwnerSame = dp.content.ownerDocument === t1.content.ownerDocument;
+</script>
+</body></html>

@@ -46,6 +46,10 @@ type job struct {
 	overwrite bool   // the user chose to replace an existing file
 	kept      bool   // the user accepted the warning
 	final     bool   // finalize in progress or done
+	// asking: waiting for the multiple-downloads permission, no transfer
+	// goroutine yet; dropAsk releases the handed-over response
+	asking  bool
+	dropAsk func()
 	// execContent: the declared type or the content is a program
 	// (DangerOfContent), whatever the name says
 	execContent bool
@@ -174,6 +178,9 @@ func (j *job) transfer(ctx context.Context, gen int, resp *netload.Response, st 
 	for attempt := 0; ; attempt++ {
 		err := j.attempt(ctx, gen, resp, st)
 		resp, st = nil, nil
+		if err == nil && ctx.Err() != nil {
+			err = context.Canceled // cancelled meanwhile: never completes
+		}
 		if err == nil {
 			j.complete(gen)
 			return
@@ -185,6 +192,20 @@ func (j *job) transfer(ctx context.Context, gen int, resp *netload.Response, st 
 		m.mu.Lock()
 		stop := j.stop
 		canResume := j.resumable && j.retryable()
+		if stop == stopNone && transientErr(err) && canResume && !m.closed && j.paused {
+			// the connection of a paused download dropped: continue (with
+			// a Range request) only once the user resumes
+			m.mu.Unlock()
+			if wait := j.pauseWait(gen); wait != nil {
+				select {
+				case <-wait:
+				case <-ctx.Done():
+					j.end(gen, ctx.Err())
+					return
+				}
+			}
+			continue
+		}
 		if stop == stopNone && transientErr(err) && canResume && j.autoResumes < maxAutoResume && !m.closed {
 			j.autoResumes++
 			wait := time.Duration(1<<j.autoResumes) * 500 * time.Millisecond
@@ -233,11 +254,21 @@ func (j *job) attempt(ctx context.Context, gen int, resp *netload.Response, st *
 	defer reqCancel()
 	m.mu.Lock()
 	offset := int64(0)
-	if j.tmp != "" {
+	tmp0 := j.tmp
+	if tmp0 != "" {
 		offset = j.it.Received
 	}
 	abortReq := j.abortReq
 	m.mu.Unlock()
+	if tmp0 != "" && offset > 0 {
+		// continue from what is really on disk: the record may be ahead
+		// of the file (crash before a flush, truncated or deleted file)
+		if fi, err := os.Lstat(tmp0); err != nil || !fi.Mode().IsRegular() {
+			offset = 0
+		} else if fi.Size() < offset {
+			offset = fi.Size()
+		}
+	}
 	handover := resp != nil
 	if !handover {
 		resp, st, err = j.fetch(reqCtx, offset)
@@ -304,6 +335,9 @@ func (j *job) attempt(ctx context.Context, gen int, resp *netload.Response, st *
 		}
 	}
 	if st == nil && !partial {
+		if total > int64(len(resp.Body)) {
+			return errTruncated // the connection closed before Content-Length bytes
+		}
 		total = int64(len(resp.Body)) // a complete body
 	}
 	m.mu.Lock()
@@ -532,9 +566,12 @@ func (j *job) complete(gen int) {
 	if needDecision {
 		j.it.State = StateWarning
 	}
+	// claim the finalization before unlocking: Remove, ClearHistory,
+	// Cancel/Discard and Keep must not act on it meanwhile
+	claimed := !needDecision && j.claimFinalLocked()
 	m.mu.Unlock()
-	if !needDecision {
-		j.finalize()
+	if claimed {
+		j.finishClaimed()
 	}
 	if done != nil {
 		close(done)
@@ -605,13 +642,30 @@ func shortErr(err error) string {
 // finalize moves the finished partial file to its name and marks it as
 // coming from the web.
 func (j *job) finalize() {
-	m := j.m
-	m.mu.Lock()
+	j.m.mu.Lock()
+	claimed := j.claimFinalLocked()
+	j.m.mu.Unlock()
+	if claimed {
+		j.finishClaimed()
+	}
+}
+
+// claimFinalLocked marks the finalization as in progress (m.mu held);
+// false if there is nothing to finalize or it is already running.
+func (j *job) claimFinalLocked() bool {
 	if j.final || j.tmp == "" {
-		m.mu.Unlock()
-		return
+		return false
 	}
 	j.final = true
+	j.m.finals.Add(1)
+	return true
+}
+
+// finishClaimed is finalize after claimFinalLocked.
+func (j *job) finishClaimed() {
+	m := j.m
+	defer m.finals.Done()
+	m.mu.Lock()
 	tmp, dir, name, overwrite := j.tmp, j.dir, j.it.Name, j.overwrite
 	src, ref := j.it.URL, j.it.Referrer
 	m.mu.Unlock()

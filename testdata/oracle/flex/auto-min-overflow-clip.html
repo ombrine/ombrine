@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>min-width: auto still applies with overflow: clip (not a scroll container), unlike overflow: hidden</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.f{display:flex;width:100px;margin-bottom:10px}
+.i{flex:1 1 0;height:20px}
+.clip{overflow:clip}
+.hid{overflow:hidden}
+.vis{overflow:visible}
+.w{width:80px;height:10px}
+</style></head>
+<body>
+<div class=f><div id=a1 class="i clip"><div class=w></div></div><div id=a2 class="i clip"><div class=w></div></div></div>
+<div class=f><div id=b1 class="i hid"><div class=w></div></div><div id=b2 class="i hid"><div class=w></div></div></div>
+<div class=f><div id=c1 class="i vis"><div class=w></div></div><div id=c2 class="i vis"><div class=w></div></div></div>
+</body></html>

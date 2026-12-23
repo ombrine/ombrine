@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>filter-color-ops-exact</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="60" height="20"></canvas>
+<script>
+function px(x,a,b){return Array.from(x.getImageData(a,b,1,1).data);}
+var x = document.getElementById("c").getContext("2d");
+x.save();
+x.filter = "invert(100%)";
+x.fillStyle = "rgb(20, 100, 200)";
+x.fillRect(0, 0, 10, 10);
+var inv = px(x, 5, 5);
+x.filter = "brightness(0)";
+x.fillStyle = "rgb(200, 150, 100)";
+x.fillRect(10, 0, 10, 10);
+var br0 = px(x, 15, 5);
+x.filter = "opacity(50%)";
+x.fillStyle = "rgb(200, 100, 50)";
+x.fillRect(20, 0, 10, 10);
+var op50 = px(x, 25, 5);
+x.filter = "not-a-filter(123)";
+var afterInvalid = x.filter;
+x.restore();
+var afterRestore = x.filter;
+x.fillStyle = "rgb(20, 100, 200)";
+x.fillRect(30, 0, 10, 10);
+var plain = px(x, 35, 5);
+window.res = {
+  inv: inv,
+  br0: br0,
+  op50AlphaNear128: Math.abs(op50[3] - 128) <= 2,
+  op50RGBNear: Math.abs(op50[0] - 200) <= 3 && Math.abs(op50[1] - 100) <= 3 && Math.abs(op50[2] - 50) <= 3,
+  afterInvalid: afterInvalid,
+  afterRestore: afterRestore,
+  plain: plain
+};
+</script>
+</body></html>

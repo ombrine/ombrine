@@ -1,6 +1,9 @@
 package dom
 
-import "iter"
+import (
+	"iter"
+	"slices"
+)
 
 // This file implements shadow trees (DOM Standard §4.2.2 and §4.8): shadow
 // roots, slots and slottables, slot assignment, the composed/flat tree and
@@ -619,7 +622,7 @@ func (n *Node) AssignSlot(nodes []*Node) {
 			ps := prev.rare.slot
 			for i, y := range ps.manual {
 				if y == x {
-					ps.manual = append(ps.manual[:i:i], ps.manual[i+1:]...)
+					ps.manual = slices.Delete(slices.Clone(ps.manual), i, i+1) // fresh array without x
 					break
 				}
 			}

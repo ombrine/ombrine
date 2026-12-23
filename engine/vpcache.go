@@ -3,6 +3,7 @@ package engine
 import (
 	"image"
 	"math"
+	"slices"
 
 	"browser/dom"
 	"browser/gfx"
@@ -57,6 +58,11 @@ type vpCache struct {
 	fragile []geom.Rect
 	vsigs   map[layout.VolatileRect]bool
 	sel     []geom.Rect
+	// engine overlays painted (text field caret and selection...:
+	// overlaydmg.go): their bounds, blink phase and state
+	ovl   []geom.Rect
+	ovlPh int
+	ovlSt overlayState
 	// vpSame: the last tiled frame was recomposited in place and none of
 	// its viewport-layer content changed (commitCompositor keeps its
 	// viewport layer capture)
@@ -125,7 +131,13 @@ func (p *Page) recompositeStationary(ds *docState, tree *layout.Tree, band []ima
 	w, h, dpr := p.devW, p.devH, p.dpr
 	vc.vpSame = false
 	if !stationaryFrames || !vc.valid || !bandOK || vc.ds != ds || vc.frame != p.frame || p.frame == nil || vc.w != w || vc.h != h || vc.dpr != dpr ||
-		vc.sx != ds.scrollX || vc.sy != ds.scrollY || vc.loadGen != ds.loadGen || ds.overlaysActive() || p.cfg.NoTileCache {
+		vc.sx != ds.scrollX || vc.sy != ds.scrollY || vc.loadGen != ds.loadGen || p.cfg.NoTileCache {
+		return false
+	}
+	// engine overlays: repainted inside their old and new bounds when
+	// they changed, and over whatever else is repainted (overlaydmg.go)
+	ovl, ok := ds.overlayBounds(tree)
+	if !ok {
 		return false
 	}
 	view := p.vpView(ds)
@@ -157,6 +169,10 @@ func (p *Page) recompositeStationary(ds *docState, tree *layout.Tree, band []ima
 	}
 	sel := selectionRects(tree)
 	rects = append(rects, rectsChanged(vc.sel, sel)...) // (find.go)
+	ovlSt := ds.overlayState()
+	if ds.in.blinkPhase() != vc.ovlPh || !slices.Equal(ovl, vc.ovl) || ovlSt != vc.ovlSt {
+		rects = append(append(rects, vc.ovl...), ovl...)
+	}
 	// vpSame: no viewport-layer change inside the frame (the compositor's
 	// capture of the layer is the frame's size)
 	vpSame := true
@@ -171,6 +187,22 @@ func (p *Page) recompositeStationary(ds *docState, tree *layout.Tree, band []ima
 		if !d.Empty() {
 			devs = addDisjoint(devs, d)
 			vpSame = false
+		}
+	}
+	// backdrop-filter groups of the viewport layer (layout/vpbackdrop.go)
+	// read the whole border box under them: damage touching one
+	// recomposites whole
+	if len(devs) > 0 {
+		for _, sg := range tree.ViewportSegments(geom.Scale(dpr, dpr).Mul(geom.Translate(-ds.scrollX, -ds.scrollY))) {
+			if sg.Backdrop == nil {
+				continue
+			}
+			bd := sg.Backdrop.Dev()
+			for _, d := range devs {
+				if d.Overlaps(bd) {
+					return false
+				}
+			}
 		}
 	}
 	area := 0
@@ -195,6 +227,9 @@ func (p *Page) recompositeStationary(ds *docState, tree *layout.Tree, band []ima
 	}
 	if len(devs) > 0 {
 		p.recomposite(ds, tree, devs)
+		if len(ovl) > 0 || len(vc.ovl) > 0 || ds.overlaysActive() {
+			p.paintOverlaysIn(ds, devs) // (overlaydmg.go)
+		}
 		tc.stats.vpRegions++
 	} else {
 		tc.stats.vpSkipped++
@@ -202,6 +237,7 @@ func (p *Page) recompositeStationary(ds *docState, tree *layout.Tree, band []ima
 	p.setFrameDamage(devs)
 	vc.tree, vc.dgen, vc.escGen = tree, tree.ViewportGen(), ds.elemScrollGen
 	vc.items, vc.fragile, vc.vsigs, vc.sel = items, fragile, vsigs, sel
+	vc.ovl, vc.ovlPh, vc.ovlSt = ovl, ds.in.blinkPhase(), ovlSt
 	vc.vpSame = vpSame
 	return true
 }
@@ -252,7 +288,11 @@ func (p *Page) recomposite(ds *docState, tree *layout.Tree, devs []image.Rectang
 func (p *Page) recordStationary(ds *docState, tree *layout.Tree) {
 	vc := &p.vpc
 	vc.invalidate()
-	if p.cfg.NoTileCache || ds.overlaysActive() || tree == nil || p.frame == nil {
+	if p.cfg.NoTileCache || tree == nil || p.frame == nil {
+		return
+	}
+	ovl, ok := ds.overlayBounds(tree) // (overlaydmg.go)
+	if !ok {
 		return
 	}
 	view := p.vpView(ds)
@@ -268,7 +308,8 @@ func (p *Page) recordStationary(ds *docState, tree *layout.Tree) {
 	}
 	*vc = vpCache{valid: true, ds: ds, frame: p.frame, w: p.devW, h: p.devH, dpr: p.dpr, sx: ds.scrollX, sy: ds.scrollY,
 		loadGen: ds.loadGen, tree: tree, dgen: tree.ViewportGen(), escGen: ds.elemScrollGen,
-		items: items, fragile: fragile, vsigs: vsigs, sel: selectionRects(tree)}
+		items: items, fragile: fragile, vsigs: vsigs, sel: selectionRects(tree),
+		ovl: ovl, ovlPh: ds.in.blinkPhase(), ovlSt: ds.overlayState()}
 }
 
 // FrameState implements layout.FrameStateProvider: the state of the

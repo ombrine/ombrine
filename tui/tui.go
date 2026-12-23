@@ -177,6 +177,7 @@ type app struct {
 	// loop) does not end the block.
 	noDialogs atomic.Bool
 	userNav   bool
+	js        siteJS // J: per-site JavaScript for the session (jssite.go)
 	cfg       Config
 	t         Terminal
 	scr       *vt.Screen
@@ -384,7 +385,7 @@ func (a *app) newPage() *engine.Page {
 	return engine.NewPage(engine.Config{
 		Width: w, Height: h, DPR: 1,
 		Loader: a.loader, Profile: a.prof, Fonts: engine.TextFonts(), ScriptingEnabled: a.cfg.Scripting,
-		TextMode: true, TextImages: a.cfg.Images, Downloads: a.dl,
+		TextMode: true, TextImages: a.cfg.Images, Downloads: a.dl, SiteJavaScript: a.js.lookup,
 		OnTextFrame: func() { a.post(a.gridChanged) },
 		OnTitle:     func(s string) { a.post(func() { a.title = s }) },
 		OnURL:       func(s string) { a.post(func() { a.url = s }) },
@@ -407,6 +408,9 @@ func (a *app) newPage() *engine.Page {
 // toggleScripts turns JavaScript on or off: a new page loads the
 // current address (the old page's history is dropped).
 func (a *app) toggleScripts() {
+	if a.toggleSiteScripts() { // jssite.go
+		return
+	}
 	old, u := a.page, a.url
 	go old.Close()
 	a.cfg.Scripting = !a.cfg.Scripting

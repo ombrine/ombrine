@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>inline-grid intrinsic width with minmax(auto,1fr) vs minmax(0,1fr) and unequal items</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g1{display:inline-grid;vertical-align:top;grid-template-columns:1fr 1fr;gap:10px}
+#g2{display:inline-grid;vertical-align:top;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+#g3{display:grid;width:min-content;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+#g4{display:grid;width:min-content;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin-top:10px}
+.w40{width:40px;height:20px}
+.w100{width:100px;height:20px}
+</style></head>
+<body>
+<div><div id=g1><div id=a1 class=w40></div><div id=a2 class=w100></div></div></div>
+<div style="margin-top:10px"><div id=g2><div id=b1 class=w40></div><div id=b2 class=w100></div></div></div>
+<div id=g3><div id=c1 class=w40></div><div id=c2 class=w100></div></div>
+<div id=g4><div id=d1 class=w40></div><div id=d2 class=w100></div></div>
+</body></html>

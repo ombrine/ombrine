@@ -21,6 +21,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -299,6 +300,7 @@ func (m *mediaEl) abortSelection() {
 
 // teardown stops fetching and playback machinery.
 func (m *mediaEl) teardown() {
+	m.detachMediaStream()
 	if m.cancel != nil {
 		m.cancel()
 		m.cancel = nil
@@ -371,6 +373,9 @@ func (m *mediaEl) selectResourceStable() {
 	switch mode {
 	case "object":
 		m.currentSrc = ""
+		if m.attachMediaStream() {
+			return
+		}
 		if ms, ok := m.srcObject.Object().Host().(*mediaSource); ok && m.srcObject.Object() != nil {
 			m.attachMediaSource(ms)
 			return
@@ -1134,10 +1139,13 @@ func (m *mediaEl) setReadyState(nr int) {
 		m.firedData = true
 		m.fire("loadeddata")
 	}
+	// Chromium resolves pending play() promises after canplaythrough
+	// when both events come from one readyState change.
+	var resolve func()
 	if old < haveFutureData && nr >= haveFutureData {
 		m.fire("canplay")
 		if !m.paused {
-			m.notifyPlaying()
+			resolve = m.notifyPlayingDeferred()
 		}
 	}
 	if nr == haveEnoughData && old < haveEnoughData {
@@ -1148,27 +1156,44 @@ func (m *mediaEl) setReadyState(nr int) {
 				m.autoplayed = m.muted
 				m.fire("play")
 				m.startPlayback()
-				m.notifyPlaying()
+				r := m.notifyPlayingDeferred()
+				if resolve == nil {
+					resolve = r
+				} else {
+					prev := resolve
+					resolve = func() { prev(); r() }
+				}
 			}
 		}
 		m.fire("canplaythrough")
 	}
+	if resolve != nil {
+		resolve()
+	}
 }
 
-func (m *mediaEl) notifyPlaying() {
+func (m *mediaEl) notifyPlaying() { m.notifyPlayingDeferred()() }
+
+// notifyPlayingDeferred fires playing and starts playback; the returned
+// function queues the resolution of the pending play() promises (taken
+// now), so the caller can queue other events first.
+func (m *mediaEl) notifyPlayingDeferred() func() {
 	m.fire("playing")
 	m.startPlayback()
 	ps := m.takePending()
-	if len(ps) > 0 {
-		m.queue(func() {
-			for _, p := range ps {
-				p.resolve(js.Undefined)
-			}
-		})
+	return func() {
+		if len(ps) > 0 {
+			m.queue(func() {
+				for _, p := range ps {
+					p.resolve(js.Undefined)
+				}
+			})
+		}
 	}
 }
 
 func (m *mediaEl) startPlayback() {
+	m.liveSync()
 	if m.player != nil && !m.paused {
 		m.player.Play()
 		m.playedFrom = m.position()
@@ -1190,6 +1215,9 @@ func (m *mediaEl) eligibleForAutoplay() bool {
 // activation required): muted media may play; unmuted media needs sticky
 // user activation.
 func (m *mediaEl) autoplayAllowed() bool {
+	if m.srcIsMediaStream() {
+		return true // Chromium exempts MediaStream playback
+	}
 	// Chromium: the muted autoplay exception is for <video> only
 	if m.muted && m.video {
 		return true
@@ -1348,6 +1376,7 @@ func (m *mediaEl) pause() {
 		if m.player != nil {
 			m.player.Pause()
 		}
+		m.liveSync()
 		m.officialPos = pos
 		m.notePlayed()
 		ps := m.takePending()
@@ -1387,6 +1416,9 @@ func secDur(s float64) time.Duration {
 
 // seek implements the seek algorithm.
 func (m *mediaEl) seek(t float64, approximate bool) {
+	if m.srcIsMediaStream() {
+		return // MediaStreams are not seekable
+	}
 	m.showPoster = false
 	if m.readyState == haveNothing {
 		m.defStartPos = t
@@ -1543,6 +1575,7 @@ func (w *Window) mediaNodesRemoved(nodes []*dom.Node) {
 
 // mediaClose stops every player of the window (Window.Close).
 func (w *Window) mediaClose() {
+	w.closeLiveMedia()
 	if w.media == nil {
 		return
 	}
@@ -1592,6 +1625,11 @@ func (w *Window) mediaFreeze(frozen bool) {
 // yet, paint the poster) and a generation that changes with it.
 func (w *Window) VideoFrame(n *dom.Node) (image.Image, uint64) {
 	m, ok := n.UserData(fkMediaEl).(*mediaEl)
+	if ok && m.w == w {
+		if img, gen, live := w.liveVideoFrame(m); live {
+			return img, gen
+		}
+	}
 	if !ok || m.w != w || m.player == nil {
 		return nil, 0
 	}
@@ -1696,6 +1734,7 @@ func (w *Window) MediaCommand(n *dom.Node, cmd string, arg float64) {
 			if m.player != nil {
 				m.player.SetVolume(m.volume, m.muted)
 			}
+			m.liveSync()
 			m.fire("volumechange")
 		}
 	case "togglemute":
@@ -1741,6 +1780,7 @@ func (m *mediaEl) setMuted(b bool, gesture bool) {
 	if m.player != nil {
 		m.player.SetVolume(m.volume, m.muted)
 	}
+	m.liveSync()
 	m.fire("volumechange")
 	// Chromium: unmuting autoplay-muted media without a gesture pauses it
 	if !b && !gesture && m.autoplayed && !m.paused && !m.autoplayAllowed() {
@@ -1902,6 +1942,7 @@ func (w *Window) installMedia() {
 			if x.player != nil {
 				x.player.SetVolume(x.volume, x.muted)
 			}
+			x.liveSync()
 			x.fire("volumechange")
 		}
 	})
@@ -1979,7 +2020,7 @@ func (w *Window) installMedia() {
 			id := int(c.Long(0))
 			for i, e := range x.rvfc {
 				if e.id == id {
-					x.rvfc = append(x.rvfc[:i], x.rvfc[i+1:]...)
+					x.rvfc = slices.Delete(x.rvfc, i, i+1)
 					break
 				}
 			}

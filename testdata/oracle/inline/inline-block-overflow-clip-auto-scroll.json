@@ -1,0 +1,25 @@
+{
+  "title": "overflow:clip keeps inline-block's last-line baseline, whereas overflow:hidden/auto/scroll use bottom margin edge",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#l1"
+    },
+    {
+      "layout": "#r1"
+    },
+    {
+      "layout": "#clip"
+    },
+    {
+      "layout": "#hid"
+    },
+    {
+      "layout": "#aut"
+    },
+    {
+      "layout": "#scr"
+    }
+  ]
+}

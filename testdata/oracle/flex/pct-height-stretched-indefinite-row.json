@@ -1,0 +1,24 @@
+{
+  "title": "indefinite-height row flex: stretched item makes height definite for child %, and unresolvable % item stretches",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#b-in"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#c-in"
+    },
+    {
+      "layout": "#d"
+    }
+  ]
+}

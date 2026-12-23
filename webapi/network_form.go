@@ -444,6 +444,7 @@ func (w *Window) installFormData() {
 			}
 			out = append(out, x)
 		}
+		clear(fd.list[len(out):]) // removed entries hold File objects
 		fd.list = out
 		if !found {
 			fd.list = append(fd.list, e)
@@ -460,6 +461,7 @@ func (w *Window) installFormData() {
 				out = append(out, x)
 			}
 		}
+		clear(fd.list[len(out):])
 		fd.list = out
 		return js.Undefined
 	})

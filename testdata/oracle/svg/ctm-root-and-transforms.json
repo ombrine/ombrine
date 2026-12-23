@@ -1,0 +1,10 @@
+{
+  "title": "SVG getCTM and getScreenCTM with viewBox, nested transforms, and HTML offset",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ],
+  "known_failure": "svg/webapi: getScreenCTM() of an <svg> element ignores its viewport offset and viewBox",
+  "second_opinion": "Firefox 153 agrees with us on the <svg> element's own getCTM() (identity) but not on getScreenCTM() (2026-12-23)."
+}

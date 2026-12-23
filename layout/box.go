@@ -359,14 +359,25 @@ func (b *Box) isScrollContainer() bool {
 		(cs.OverflowY != css.OverflowVisible && cs.OverflowY != css.OverflowClip)
 }
 
-// clipsOverflow reports whether b clips its content (scroll containers and
-// overflow: clip).
+// clipsOverflow reports whether b clips its content (scroll containers,
+// overflow: clip and paint containment).
 func (b *Box) clipsOverflow() bool {
+	x, y := b.clipAxes()
+	return x || y
+}
+
+// clipAxes reports the axes in which b clips its content: those whose
+// overflow is not visible, both under paint containment (contain: paint,
+// content-visibility: auto/hidden), which clips to the padding box.
+func (b *Box) clipAxes() (x, y bool) {
 	if b.kind == kindInline || b.kind == kindText {
-		return false
+		return false, false
 	}
 	cs := b.Style
-	return cs.OverflowX != css.OverflowVisible || cs.OverflowY != css.OverflowVisible
+	if cs.Contain&css.ContainPaint != 0 || cs.ContentVisibility != css.ContentVisibilityVisible {
+		return true, true
+	}
+	return cs.OverflowX != css.OverflowVisible, cs.OverflowY != css.OverflowVisible
 }
 
 func (b *Box) isPositioned() bool { return b.Style.Position != css.PositionStatic }

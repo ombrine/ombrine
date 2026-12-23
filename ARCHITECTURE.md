@@ -11,6 +11,12 @@ images, fonts, network data) is parsed by memory-safe Go code.
 * Allowed dependencies: Go standard library and `golang.org/x/{image,text,net}`
   (all pure Go). Nothing else without approval. Never `import "C"`, never
   `unsafe` for parsing, never `os/exec`.
+* Exception: `github.com/ebitengine/purego`, only in `platform/darwin` (macOS
+  frameworks) and `platform/vaapi` (Linux VA-API for hardware video). Because
+  media/all imports the hardware/OS video codecs, the Linux binary is
+  dynamically linked against the system loader (glibc); `go build -tags
+  novaapi` gives a static binary without hardware video (no H.264 on Linux).
+  Windows and macOS builds are unaffected.
 * Untrusted input must never panic the process: parsers return errors or
   recover; recursion depth is bounded; allocations sized from input are capped.
 * Each package ships unit tests (`go test ./<pkg>/...`). Keep tests fast (<30s).
@@ -46,7 +52,7 @@ images, fonts, network data) is parsed by memory-safe Go code.
 | `internal/gctune` | memory | Process GC policy for `cmd/browser`: heap-goal floor (GOGC raised while the live heap is small: faster start-up), soft memory limit at 70% of RAM, navigation boost (GOGC 400, extra heap goal capped at RAM/16, at most 512 MB), release of free heap pages when the process goes quiet or idle, GOMAXPROCS = physical cores on SMT machines; GOGC/GOMEMLIMIT/GOMAXPROCS env override |
 | `internal/scratch` | memory | Size-classed free lists for frame- and pass-scoped work buffers (layer pixels, rasterizer accumulators, blur rows, diff tables): survive GC cycles unlike sync.Pool, bounded per pool, trimmed after cycles they sat unused and dropped when the process goes quiet; stdlib only |
 | `internal/appdirs` | profile | Default per-OS directories: profile (XDG data / `~/Library/Application Support` / `%LOCALAPPDATA%`), disk cache (XDG cache / `~/Library/Caches` / `%LOCALAPPDATA%`), the older `~/.local/share` profile location (migrated by `profile.Open`) and the protected roots of netload's file: policy; stdlib only |
-| `profile` | netload | On-disk user profile: persistent cookies, HSTS, HTTP disk cache, localStorage, history, bookmarks, settings and per-site settings (prefs.go: typed Prefs, change subscription; about:settings sections register with engine.RegisterSettingsSection), session restore; in-memory private mode |
+| `profile` | netload | On-disk user profile: persistent cookies, HSTS, HTTP disk cache, localStorage, history, bookmarks, settings and per-site settings (prefs.go: typed Prefs, change subscription; about:settings sections register with engine.RegisterSettingsSection; the GUI blocks JavaScript by default via PrefStore.SetJavaScriptDefault unless the user chose (Prefs.JavaScriptSet), sites are allowed per tab by engine.Config.SiteJavaScript or saved as site overrides: ui/jsbutton.go, engine/sitesettings.go), session restore; in-memory private mode |
 | `profile/vault` | passwords | Encrypted password and address store in the profile (`passwords.vault`): AES-256-GCM over the whole JSON payload with a random data key, wrapped by the OS keyring (`Protector`), by a PBKDF2-SHA256 primary password, or stored with consent as plaintext; tamper/corruption → Broken (never overwritten until Reset); Chromium origin matching (exact, PSL, http→https upgrade), Chrome-format CSV import/export, `passwordrules` password generation; private profiles never save |
 | `platform/keyring` | passwords | OS keyring as a `vault.Protector`: Secret Service over D-Bus (platform/internal/dbus; dh-ietf1024-sha256-aes128-cbc-pkcs7 or plain sessions), DPAPI (Windows, syscall), Keychain (macOS, platform/darwin via purego); `$BROWSER_KEYRING=none` disables |
 | `contentblock` | adblock | Ad and tracker blocking: ABP/uBO filter parser and token-indexed matcher (network rules with options, `$document`/`$elemhide` exceptions, cosmetic `##`/`#@#`), compact binary cache, filter list catalog/downloads/updates kept in the profile (`Service`, a `netload.Blocker`), per-page state (`Page`: counts, per-site switch) and per-document cosmetic sheets (`Cosmetic`) |

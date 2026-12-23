@@ -1,0 +1,9 @@
+{
+  "title": "SVG <text> whitespace collapsing, xml:space=preserve, and textLength/lengthAdjust",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ],
+  "known_failure": "svg/webapi: getNumberOfChars counts uncollapsed whitespace; textLength with lengthAdjust=spacing divides the extra space by N instead of N-1"
+}

@@ -331,13 +331,41 @@ func (l *lctx) ifcMinMax(root *Box, cbW float64) (float64, float64) {
 	// it by a rounding error (text-overflow: ellipsis).
 	var seg, line runAcc
 	floats := 0.0
+	// text-indent is an edge at the start of the lines it applies to: the
+	// first one and, with each-line, those after a forced break; hanging
+	// inverts that (as in run). For min-content only the first segment
+	// takes it (Chromium).
+	ti := root.Style.TextIndent
+	indV, _ := fc.Length(ti.Length, math.Max(cbW, 0))
+	if indV != indV || math.Abs(indV) > 1e6 {
+		indV = 0
+	}
+	first := holdsFirstLine(root)
+	seed := func(a *runAcc, firstLine, forced bool) {
+		if indV != 0 && (firstLine || ti.EachLine && forced) != ti.Hanging {
+			a.edge(indV)
+		}
+	}
+	// only a line or segment with content beyond its indent counts
+	used := func(a *runAcc, s runAcc) bool { return a.done != s.done || a.cur != 0 || a.curText }
+	var segSeed, lineSeed runAcc
+	seed(&segSeed, first, false)
+	seed(&lineSeed, first, false)
+	seg, line = segSeed, lineSeed
 	closeSeg := func() {
-		mn = math.Max(mn, seg.width())
-		seg = runAcc{}
+		if used(&seg, segSeed) {
+			mn = math.Max(mn, seg.width())
+		}
+		segSeed = runAcc{}
+		seg = segSeed
 	}
 	closeLine := func() {
-		mx = math.Max(mx, line.width())
-		line = runAcc{}
+		if used(&line, lineSeed) {
+			mx = math.Max(mx, line.width())
+		}
+		lineSeed = runAcc{}
+		seed(&lineSeed, false, true)
+		line = lineSeed
 	}
 	var addText func(it *inlineItem, a, b int)
 	addRun := func(it *inlineItem, a, b int) {
@@ -346,7 +374,10 @@ func (l *lctx) ifcMinMax(root *Box, cbW float64) (float64, float64) {
 		}
 		w := it.textWidth(a, b)
 		k := b
-		for k > a && para[k-1] == ' ' && it.ws != css.WhiteSpaceCollapseBreakSpaces {
+		// trim the trailing spaces the line builder hangs (not white-space:
+		// pre ones, which stay in the line's width)
+		hang := it.ws == css.WhiteSpaceCollapseCollapse || it.ws == css.WhiteSpaceCollapsePreserveBreaks || (it.ws == css.WhiteSpaceCollapsePreserve && !it.nowrap)
+		for hang && k > a && para[k-1] == ' ' {
 			k--
 		}
 		tr := it.textWidth(k, b)
@@ -473,9 +504,6 @@ func (l *lctx) ifcMinMax(root *Box, cbW float64) (float64, float64) {
 	}
 	closeSeg()
 	closeLine()
-	if v, ok := fc.Length(root.Style.TextIndent.Length, math.Max(cbW, 0)); ok && v > 0 {
-		mx += v
-	}
 	mx += floats
 	return mn, math.Max(mn, mx)
 }

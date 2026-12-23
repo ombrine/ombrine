@@ -16,7 +16,11 @@ import (
 
 const (
 	maxCMapEntries = 1 << 17
-	maxUseCMap     = 4
+	// maxCodespaces caps codespace ranges (real CMaps have a few; the
+	// code splitter scans every range for every byte of shown text, so
+	// 131072 of them made one Tj take tens of seconds)
+	maxCodespaces = 256
+	maxUseCMap    = 4
 )
 
 type codespace struct {
@@ -221,6 +225,9 @@ func (r *Renderer) parseCMap(data []byte, depth int) *cmap {
 				hi, ok2 := args[i+1].Obj.(pdfread.String)
 				if !ok1 || !ok2 || len(lo) != len(hi) || len(lo) == 0 || len(lo) > 4 {
 					continue
+				}
+				if len(c.spaces) >= maxCodespaces {
+					break // next scans them all for every code
 				}
 				sp := codespace{n: len(lo)}
 				copy(sp.lo[:], lo)

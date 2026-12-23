@@ -1,0 +1,9 @@
+{
+  "title": "outerHTML on detached node is a no-op, on documentElement throws NoModificationAllowedError, and replaces with multiple nodes inside parent or fragment",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

@@ -118,6 +118,11 @@ func (d *Document) setupSecurity(password string) error {
 		length = 256
 	}
 	sec.keyLenByte = length / 8
+	if r < 5 && sec.keyLenByte > 16 {
+		// RC4/AESV2 keys come from a 16-byte MD5 digest (Algorithm 2);
+		// a larger /Length (V=2 Length=256) would slice past it.
+		sec.keyLenByte = 16
+	}
 	var key []byte
 	var ok bool
 	if r >= 5 {

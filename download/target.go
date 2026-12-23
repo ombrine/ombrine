@@ -62,6 +62,40 @@ func canonical(p string) string {
 	return filepath.Clean(p)
 }
 
+// canonicalDeep is canonical for a path that may not exist yet: the
+// deepest existing ancestor has its symlinks resolved and the missing
+// components are appended (so a new folder below a symlink to a
+// protected directory is recognised as inside it).
+func canonicalDeep(p string) string {
+	p = filepath.Clean(p)
+	rest := ""
+	for i := 0; i < 256; i++ {
+		if _, err := os.Lstat(p); err == nil {
+			return filepath.Join(canonical(p), rest)
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			break
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+		p = parent
+	}
+	return filepath.Join(p, rest)
+}
+
+// protectedPath reports whether dir is (inside) one of the protected
+// directories, lexically or after resolving symlinks.
+func protectedPath(dir string, protected []string) bool {
+	dir = filepath.Clean(dir)
+	c := canonicalDeep(dir)
+	for _, p := range protected {
+		if p != "" && (within(c, canonicalDeep(p)) || within(dir, filepath.Clean(p))) {
+			return true
+		}
+	}
+	return false
+}
+
 // prepareDir validates (and creates) a download directory and returns
 // its canonical path.
 func (m *Manager) prepareDir(dir string) (string, error) {
@@ -69,6 +103,9 @@ func (m *Manager) prepareDir(dir string) (string, error) {
 		return "", errNoFolder
 	}
 	dir = filepath.Clean(dir)
+	if protectedPath(dir, m.cfg.ProtectedDirs) {
+		return "", errProtected // before creating anything there
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", fileErr(err)
 	}
@@ -103,10 +140,8 @@ func CheckDir(dir string, protected ...string) error {
 		return errors.New("not an absolute path")
 	}
 	c := canonical(filepath.Clean(dir))
-	for _, p := range protected {
-		if p != "" && (within(c, canonical(p)) || within(filepath.Clean(dir), filepath.Clean(p))) {
-			return errors.New("the browser profile folder cannot hold downloads")
-		}
+	if protectedPath(dir, protected) {
+		return errors.New("the browser profile folder cannot hold downloads")
 	}
 	if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
 		return errors.New("not a folder")
@@ -296,18 +331,23 @@ func openPartial(tmp string, offset int64) (*os.File, error) {
 		return nil, errors.New("no file")
 	}
 	fi, err := os.Lstat(tmp)
+	if errors.Is(err, os.ErrNotExist) && offset == 0 {
+		// the partial file was deleted meanwhile: start over in a new one
+		return os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|oNoFollow, 0o644)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if !fi.Mode().IsRegular() {
 		return nil, errors.New("not a regular file: " + filepath.Base(tmp))
 	}
+	if offset > fi.Size() {
+		// the caller would write a range at the wrong place
+		return nil, errors.New("the partial file is shorter than recorded")
+	}
 	f, err := os.OpenFile(tmp, os.O_WRONLY|oNoFollow, 0)
 	if err != nil {
 		return nil, err
-	}
-	if offset > fi.Size() {
-		offset = 0 // the partial file is shorter than recorded: start over
 	}
 	if err := f.Truncate(offset); err != nil {
 		f.Close()

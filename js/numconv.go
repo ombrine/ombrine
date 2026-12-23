@@ -409,8 +409,13 @@ func exactDecimal(x float64, digits int) string {
 // rounding half-up on the exact value.
 func exactDigits(x float64, prec int) (string, int) {
 	bf := new(big.Float).SetPrec(4000).SetFloat64(x)
-	// estimate exponent
+	// estimate the exponent (math.Log10 is far off for subnormals; the
+	// correctly rounded 17-digit form is off by at most one)
 	e := int(math.Floor(math.Log10(x)))
+	if x < 0x1p-1022 {
+		_, expS, _ := strings.Cut(strconv.FormatFloat(x, 'e', 16, 64), "e")
+		e, _ = strconv.Atoi(expS)
+	}
 	for attempt := 0; attempt < 3; attempt++ {
 		// scaled = x * 10^(prec-1-e)
 		p := prec - 1 - e
@@ -422,7 +427,11 @@ func exactDigits(x float64, prec int) (string, int) {
 			scaled.Quo(scaled, ten)
 		}
 		trunc, _ := scaled.Int(nil)
-		if ts := trunc.String(); len(ts) != prec {
+		ts := trunc.String()
+		if trunc.Sign() == 0 {
+			ts = "" // fewer than prec digits ("0" has none)
+		}
+		if len(ts) != prec {
 			// exponent estimate off by one
 			if len(ts) > prec {
 				e++

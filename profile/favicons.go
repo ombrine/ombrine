@@ -62,11 +62,13 @@ func openFavicons(path string, delay time.Duration) *Favicons {
 	if json.Unmarshal(data, &ff) != nil || ff.Version != 1 {
 		return f
 	}
+	now := time.Now().Unix()
 	for _, r := range ff.Icons {
 		if len(r.Pix) != faviconBytes || r.Origin == "" || len(r.Origin) > 512 || len(f.icons) >= MaxFavicons {
 			continue
 		}
-		f.icons[r.Origin] = &favEntry{pix: r.Pix, used: r.Used}
+		// a corrupt time must not exempt an entry from eviction
+		f.icons[r.Origin] = &favEntry{pix: r.Pix, used: min(max(r.Used, 0), now)}
 	}
 	return f
 }
@@ -100,9 +102,9 @@ func (f *Favicons) Put(origin string, pix []byte) {
 	}
 	f.icons[origin] = &favEntry{pix: append([]byte(nil), pix...), used: time.Now().Unix()}
 	for len(f.icons) > MaxFavicons {
-		oldest, ot := "", int64(1<<62)
+		oldest, ot := "", int64(0)
 		for o, e := range f.icons {
-			if e.used < ot {
+			if o != origin && (oldest == "" || e.used < ot) {
 				oldest, ot = o, e.used
 			}
 		}
@@ -122,6 +124,7 @@ func (f *Favicons) Get(origin string) []byte {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if e, ok := f.icons[origin]; ok {
+		e.used = time.Now().Unix() // least recently used goes first
 		return e.pix
 	}
 	return nil
@@ -171,7 +174,7 @@ func (p *Profile) Favicons() *Favicons {
 	defer faviconsMu.Unlock()
 	if p.favicons == nil {
 		path := ""
-		if p.dir != "" {
+		if p.dir != "" && !p.closed { // (opened after Close: memory only)
 			path = filepath.Join(p.dir, "favicons.json")
 		}
 		p.favicons = openFavicons(path, 3*time.Second)

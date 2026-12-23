@@ -51,7 +51,11 @@ import (
 
 // Limits.
 const (
-	maxPrefsFile     = 1 << 20
+	// maxPrefsFile bounds the file read back: above the largest file the
+	// store writes (MaxSiteOverrides sites and maxExtraSections
+	// sections of maxExtraBytes, pretty-printed)
+	maxPrefsFile     = 8 << 20
+	maxExtraSections = 32
 	MaxSiteOverrides = 5000
 	maxPrefString    = 2048
 	maxBlockLists    = 64
@@ -97,7 +101,16 @@ type Prefs struct {
 	ShowBookmarksBar bool    `json:"showBookmarksBar"`
 
 	// Privacy and security
+	//
+	// JavaScript is the global default for sites without an override.
+	// JavaScriptSet records that the user chose it (about:settings); until
+	// then JavaScript is the store's default for an unset choice
+	// (PrefStore.SetJavaScriptDefault: the GUI blocks scripts by default,
+	// in-memory stores for agents and tools allow them), so a deliberate
+	// choice is never overwritten when that default changes. Update marks
+	// the choice as set whenever JavaScript changes.
 	JavaScript        bool     `json:"javaScript"`
+	JavaScriptSet     bool     `json:"javaScriptSet"`
 	Images            bool     `json:"images"`
 	ThirdPartyCookies string   `json:"thirdPartyCookies"` // CookiesAllow, CookiesBlock
 	GPC               bool     `json:"gpc"`               // Sec-GPC header, navigator.globalPrivacyControl
@@ -229,6 +242,7 @@ type PrefStore struct {
 
 	mu     sync.Mutex
 	p      Prefs
+	jsDef  bool // Prefs.JavaScript while !Prefs.JavaScriptSet (SetJavaScriptDefault)
 	sites  map[string]SiteSettings
 	raw    map[string]json.RawMessage // unknown fields and extras, kept on save
 	closed bool
@@ -241,10 +255,44 @@ type PrefStore struct {
 }
 
 // NewMemoryPrefs returns an in-memory store starting from p (sanitized).
+// While p.JavaScriptSet is false, p.JavaScript is also the store's
+// default for the unset choice (a private window's copy of the GUI's
+// settings keeps blocking scripts by default).
 func NewMemoryPrefs(p Prefs) *PrefStore {
 	s := &PrefStore{p: p, sites: map[string]SiteSettings{}, raw: map[string]json.RawMessage{}}
 	s.p.sanitize()
+	s.jsDef = DefaultPrefs().JavaScript
+	if !s.p.JavaScriptSet {
+		s.jsDef = s.p.JavaScript
+	}
 	return s
+}
+
+// SetJavaScriptDefault sets the global JavaScript setting used while the
+// user has not chosen one (Prefs.JavaScriptSet false): the GUI passes
+// false (scripts off until allowed per site), agents, tools and tests
+// keep the default true. A choice the user made is not changed. Not
+// saved: each run states its own default.
+func (s *PrefStore) SetJavaScriptDefault(on bool) {
+	s.mu.Lock()
+	s.jsDef = on
+	if s.p.JavaScriptSet || s.p.JavaScript == on {
+		s.mu.Unlock()
+		return
+	}
+	old := s.p.clone()
+	s.p.JavaScript = on
+	np := s.p.clone()
+	s.mu.Unlock()
+	s.notify(PrefsChange{Old: old, New: np})
+}
+
+// JavaScriptDefault returns the default of an unset JavaScript choice
+// (SetJavaScriptDefault).
+func (s *PrefStore) JavaScriptDefault() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.jsDef
 }
 
 // prefKeys maps JSON names to Prefs field indexes.
@@ -334,10 +382,18 @@ func decodePrefs(data []byte) (Prefs, map[string]SiteSettings, map[string]json.R
 				}
 			}
 		default:
-			if len(v) <= maxExtraBytes {
+			if len(v) <= maxExtraBytes && len(raw) < maxExtraSections {
 				raw[k] = v
 			}
 		}
+	}
+	if _, ok := m["javaScriptSet"]; !ok {
+		// files from before the marker: only a blocked global setting
+		// differs from the old default (allowed), so only it was chosen
+		p.JavaScriptSet = !p.JavaScript
+	}
+	if !p.JavaScriptSet {
+		p.JavaScript = def.JavaScript // the store's default applies (SetJavaScriptDefault)
 	}
 	p.sanitize()
 	return p, sites, raw, nil
@@ -444,6 +500,12 @@ func (s *PrefStore) Update(fn func(*Prefs)) error {
 	np := s.p.clone()
 	fn(&np)
 	np.sanitize()
+	if np.JavaScript != old.JavaScript && np.JavaScriptSet == old.JavaScriptSet {
+		np.JavaScriptSet = true // a deliberate change of the global setting
+	}
+	if !np.JavaScriptSet {
+		np.JavaScript = s.jsDef
+	}
 	if np.Equal(old) {
 		s.mu.Unlock()
 		return nil
@@ -456,9 +518,13 @@ func (s *PrefStore) Update(fn func(*Prefs)) error {
 	return err
 }
 
-// Reset restores the default settings (site overrides are kept).
+// Reset restores the default settings (site overrides are kept); the
+// JavaScript choice becomes unset again (SetJavaScriptDefault).
 func (s *PrefStore) Reset() error {
-	return s.Update(func(p *Prefs) { *p = DefaultPrefs() })
+	return s.Update(func(p *Prefs) {
+		*p = DefaultPrefs()
+		p.JavaScript = s.jsDef // fn runs under s.mu
+	})
 }
 
 // SiteKey returns the per-site settings key of a URL: the canonical
@@ -551,13 +617,18 @@ func normalizeSiteKey(site string) string {
 		}
 	} else {
 		site = strings.TrimPrefix(site, "[*.]")
+		site = strings.TrimPrefix(site, "*.") // the doc's "*." pattern prefix
 		site = "https://" + site
 	}
 	u, err := url.Parse(site)
 	if err != nil || u.User != nil { // "https://bank.example@evil.example": refuse, too easy to misread
 		return ""
 	}
-	return SiteKey(u)
+	k := SiteKey(u)
+	if strings.ContainsRune(k, '*') {
+		return "" // a wildcard elsewhere: no host matches it
+	}
+	return k
 }
 
 // NormalizeSite returns the site key for user input (a site key, a URL
@@ -605,13 +676,21 @@ var ErrTooManySites = errors.New("profile: too many site settings")
 // SetSite stores the overrides of site (a SiteKey, a URL or a host name);
 // a zero SiteSettings removes the entry.
 func (s *PrefStore) SetSite(site string, ss SiteSettings) error {
+	return s.updateSite(site, func(cur *SiteSettings) { *cur = ss })
+}
+
+// updateSite is SetSite/UpdateSite: fn runs on the current overrides
+// with s.mu held (an atomic read-modify-write).
+func (s *PrefStore) updateSite(site string, fn func(*SiteSettings)) error {
 	key := normalizeSiteKey(site)
 	if key == "" {
 		return errors.New("profile: invalid site")
 	}
-	ss = ss.normalized()
 	s.mu.Lock()
 	old, had := s.sites[key]
+	ss := old
+	fn(&ss)
+	ss = ss.normalized()
 	switch {
 	case ss.IsZero() && !had, had && old == ss:
 		s.mu.Unlock()
@@ -633,15 +712,10 @@ func (s *PrefStore) SetSite(site string, ss SiteSettings) error {
 	return err
 }
 
-// UpdateSite applies fn to the overrides of site and stores the result.
+// UpdateSite applies fn to the overrides of site and stores the result,
+// atomically (fn must not call back into the store).
 func (s *PrefStore) UpdateSite(site string, fn func(*SiteSettings)) error {
-	key := normalizeSiteKey(site)
-	if key == "" {
-		return errors.New("profile: invalid site")
-	}
-	ss, _ := s.Site(key)
-	fn(&ss)
-	return s.SetSite(key, ss)
+	return s.updateSite(site, fn)
 }
 
 // RemoveSite drops all overrides of site.
@@ -699,6 +773,10 @@ func (s *PrefStore) SetExtra(key string, v json.RawMessage) error {
 		return errors.New("profile: invalid prefs section")
 	}
 	s.mu.Lock()
+	if _, had := s.raw[key]; v != nil && !had && len(s.raw) >= maxExtraSections {
+		s.mu.Unlock()
+		return errors.New("profile: too many prefs sections")
+	}
 	if v == nil {
 		delete(s.raw, key)
 	} else {

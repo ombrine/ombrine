@@ -464,6 +464,7 @@ func (p *rtcPeerConnection) chain(op func(settle func(ok bool, v js.Value))) js.
 				if p.closed || len(p.ops) == 0 {
 					return
 				}
+				p.ops[0] = nil // the array outlives the slice head
 				p.ops = p.ops[1:]
 				if len(p.ops) > 0 {
 					p.ops[0]()
@@ -967,7 +968,7 @@ func (p *rtcPeerConnection) removeStream(c *Call) {
 	}
 	for i, x := range p.localStreams {
 		if x == s {
-			p.localStreams = append(p.localStreams[:i:i], p.localStreams[i+1:]...)
+			p.localStreams = withoutAt(p.localStreams, i)
 			break
 		}
 	}

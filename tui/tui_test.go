@@ -299,8 +299,8 @@ func TestTUIToggleScripts(t *testing.T) {
 	srv, _ := testServer(t)
 	r := startTUI(t, srv.URL+"/js", 80, 24)
 	r.waitText("none")
-	r.ft.send("J")
-	r.waitText("JavaScript off")
+	r.ft.send("J") // per-site, for the session (jssite.go)
+	r.waitText("JavaScript blocked for 127.0.0.1")
 	r.waitRev("Press")
 	r.ft.send(keyEnter) // no script: nothing happens
 	time.Sleep(300 * time.Millisecond)
@@ -308,7 +308,7 @@ func TestTUIToggleScripts(t *testing.T) {
 		t.Fatalf("script ran with JavaScript off:\n%s", sc)
 	}
 	r.ft.send("J")
-	r.waitText("JavaScript on")
+	r.waitText("JavaScript allowed for 127.0.0.1")
 	r.waitRev("Press")
 	r.ft.send(keyEnter)
 	r.waitText("Hello from JS")

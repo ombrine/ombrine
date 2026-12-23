@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Scripts inserted via innerHTML do not execute, and setHTMLUnsafe/getHTML serialize serializable shadow roots</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=d></div>
+<div id=sh></div>
+<script>
+window.__ihRan = false;
+var d = document.getElementById("d");
+d.innerHTML = "<script>window.__ihRan=true<\/script><p>ok</p>";
+R.ihRan = window.__ihRan;
+
+var sh = document.getElementById("sh");
+sh.setHTMLUnsafe('<template shadowrootmode="open" shadowrootserializable><b id=b>S</b><slot></slot></template><span>L</span>');
+R.hasSR = !!sh.shadowRoot;
+R.srSerializable = sh.shadowRoot ? sh.shadowRoot.serializable : null;
+R.getHTMLDefault = sh.getHTML();
+R.getHTMLSer = sh.getHTML({serializableShadowRoots: true});
+</script>
+</body></html>

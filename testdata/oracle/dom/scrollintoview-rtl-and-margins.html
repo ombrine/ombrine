@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>scrollIntoView inline start/end/center in RTL container and combined scroll-margin/scroll-padding</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=rtl style="direction:rtl;width:200px;height:80px;overflow:auto">
+  <div style="width:1000px;height:40px;position:relative">
+    <div id=rt style="position:absolute;right:500px;top:10px;width:40px;height:20px;background:#08f"></div>
+  </div>
+</div>
+<div id=mp style="width:200px;height:120px;overflow:auto;scroll-padding:15px 20px;position:relative">
+  <div style="width:1000px;height:1000px;position:relative">
+    <div id=mt style="position:absolute;left:400px;top:400px;width:40px;height:20px;scroll-margin:5px 10px;background:#f80"></div>
+  </div>
+</div>
+<script>
+var rtl=document.getElementById("rtl"), rt=document.getElementById("rt");
+["start","center","end"].forEach(function(inl){
+  rtl.scrollLeft = 0;
+  rt.scrollIntoView({block:"nearest", inline:inl});
+  R["rtl-"+inl] = Math.round(rtl.scrollLeft);
+});
+var mp=document.getElementById("mp"), mt=document.getElementById("mt");
+mp.scrollTop=0; mp.scrollLeft=0;
+mt.scrollIntoView({block:"start", inline:"start"});
+R.mpStart = [Math.round(mp.scrollTop), Math.round(mp.scrollLeft)];
+mp.scrollTop=0; mp.scrollLeft=0;
+mt.scrollIntoView({block:"end", inline:"end"});
+R.mpEnd = [Math.round(mp.scrollTop), Math.round(mp.scrollLeft)];
+</script>
+</body></html>

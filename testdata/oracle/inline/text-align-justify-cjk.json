@@ -1,0 +1,19 @@
+{
+  "title": "text-align:justify distributes space between CJK ideographs even when no ASCII spaces are present",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#c2"
+    },
+    {
+      "layout": "#c3"
+    },
+    {
+      "layout": "#c4"
+    }
+  ],
+  "known_failure": "layout: text-align: justify does not distribute space between CJK characters"
+}

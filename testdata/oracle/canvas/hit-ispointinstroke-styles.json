@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D isPointInStroke with lineWidth, lineCap (butt/round/square), lineJoin (miter/bevel/round) and miterLimit",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Auto popovers close sibling auto popovers while manual popovers stay open; button popovertarget toggles and outside click light-dismisses</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<button id=btn popovertarget="p1" style="position:absolute;left:20px;top:20px;width:80px;height:30px">Toggle</button>
+<div id=p1 popover="auto" style="position:fixed;left:20px;top:60px;width:100px;height:40px">P1</div>
+<div id=p2 popover="auto" style="position:fixed;left:140px;top:60px;width:100px;height:40px">P2</div>
+<div id=pm popover="manual" style="position:fixed;left:260px;top:60px;width:100px;height:40px">PM</div>
+<div id=out style="position:absolute;left:20px;top:200px;width:100px;height:40px;background:#eee">outside</div>
+<script>
+var p1=document.getElementById("p1"), p2=document.getElementById("p2"), pm=document.getElementById("pm");
+p2.showPopover();
+pm.showPopover();
+R.init = [p1.matches(":popover-open"), p2.matches(":popover-open"), pm.matches(":popover-open")];
+</script>
+</body></html>

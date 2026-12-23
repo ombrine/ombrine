@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>grid stretched inside definite and indefinite row flex containers distributes 1fr/2fr rows</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#f1{display:flex;width:300px;height:150px;margin-bottom:10px}
+#f2{display:flex;width:300px}
+.sib{width:80px;height:120px}
+.g{display:grid;width:150px;grid-template-rows:1fr 2fr}
+</style></head>
+<body>
+<div id=f1><div id=g1 class=g><div id=g1a></div><div id=g1b></div></div></div>
+<div id=f2><div class=sib></div><div id=g2 class=g><div id=g2a></div><div id=g2b></div></div></div>
+</body></html>

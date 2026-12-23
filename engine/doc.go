@@ -45,9 +45,19 @@ type docState struct {
 	h         *host
 	scripting bool
 	// noImages: the user turned images off for this page (sitesettings.go)
-	noImages  bool
-	removeObs func()
-	ccPart    string // JS code cache partition (webapi_glue.go codeCachePartition)
+	noImages bool
+	// jsBlocked: the user's JavaScript setting blocks this page's
+	// scripts; siteJS is that setting when the document was made (a
+	// cached document made under another one is not restored); a
+	// top-level document counts the script elements its page did not run
+	// in scriptsBlocked (sitesettings.go)
+	jsBlocked      bool
+	jsKnown        bool // scripts can run here unless the setting blocks them
+	siteJS         bool
+	scriptsBlocked atomic.Int32
+	scriptsNotify  bool // an OnScriptsBlocked task is queued (loop goroutine)
+	removeObs      func()
+	ccPart         string // JS code cache partition (webapi_glue.go codeCachePartition)
 
 	// parsing
 	parser   *htmlp.Parser
@@ -256,6 +266,7 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 	if sb.on && !sb.scripts {
 		scripting = false // sandboxed frame without allow-scripts
 	}
+	realm0 := realm
 	site := p.siteSettings(u, parent) // user's JavaScript/images settings (sitesettings.go)
 	if !site.JavaScript {
 		scripting, realm = false, false
@@ -276,6 +287,9 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 		frameNavs:  map[*dom.Node]*frameNav{},
 		scripting:  scripting,
 		noImages:   !site.Images,
+		jsBlocked:  !site.JavaScript && realm0 && !internal && !failed,
+		jsKnown:    realm0 && !internal && !failed,
+		siteJS:     site.JavaScript,
 		preloads:   map[preloadKey]*future{},
 		sheets:     map[*dom.Node]*sheetLoad{},
 		imports:    map[*css.ImportRule]*sheetLoad{},

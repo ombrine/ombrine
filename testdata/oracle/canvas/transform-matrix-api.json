@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D transform/setTransform/getTransform/resetTransform and DOMMatrix2DInit validation",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

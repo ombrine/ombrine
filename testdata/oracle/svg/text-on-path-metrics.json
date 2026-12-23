@@ -1,0 +1,8 @@
+{
+  "title": "SVG <textPath> startOffset (px and %) getComputedTextLength, getNumberOfChars and getBBox",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

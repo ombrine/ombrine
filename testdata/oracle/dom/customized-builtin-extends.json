@@ -1,0 +1,9 @@
+{
+  "title": "Customized built-in elements with extends upgrade parsed is= attributes and createElement(..., {is})",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

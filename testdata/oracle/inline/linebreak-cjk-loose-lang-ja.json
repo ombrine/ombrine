@@ -1,0 +1,31 @@
+{
+  "title": "with lang=ja, line-break:loose allows breaks before Japanese wave dash, middle dot, prolonged sound mark and iteration mark",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#s1"
+    },
+    {
+      "layout": "#l1"
+    },
+    {
+      "layout": "#s2"
+    },
+    {
+      "layout": "#l2"
+    },
+    {
+      "layout": "#s3"
+    },
+    {
+      "layout": "#l3"
+    },
+    {
+      "layout": "#s4"
+    },
+    {
+      "layout": "#l4"
+    }
+  ],
+  "known_failure": "text: line-break: loose (lang=ja) does not allow breaks before small kana / iteration marks"
+}

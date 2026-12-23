@@ -293,3 +293,77 @@ func checkStats(t *testing.T, a, b *pc.PeerConnection, audio *pc.Receiver) {
 			len(sel["inbound-rtp"]), len(sel["outbound-rtp"]), len(sel["peer-connection"]))
 	}
 }
+
+// TestSecurePeerCloseClosesChannels: the peer's close() sends a DTLS
+// close_notify; our connection goes to closed and the data channels
+// close with it (RTCSctpTransport follows its DTLS transport).
+func TestSecurePeerCloseClosesChannels(t *testing.T) {
+	a, b, clk := newSecurePair(t, probeAll, vnet.LinkConfig{Delay: 10 * time.Millisecond})
+	dc, err := a.CreateDataChannel(datachannel.Init{Label: "x", Ordered: true})
+	must(t, err)
+	ao := &dcObs{}
+	dc.SetObserver(ao)
+	secureNegotiate(t, a, b)
+	if !runUntil(clk, 10*time.Second, func() bool { return ao.open && len(b.o.dcs) == 1 }) {
+		t.Fatal("not open")
+	}
+	bo := &dcObs{}
+	b.o.dcs[0].SetObserver(bo)
+	a.Close()
+	runUntil(clk, 2*time.Second, func() bool { return bo.closed })
+	if !bo.closed || b.o.dcs[0].ReadyState() != "closed" || b.Snapshot().Connection != "closed" {
+		t.Fatalf("after the peer's close: channel %s (close event %v), connection %s",
+			b.o.dcs[0].ReadyState(), bo.closed, b.Snapshot().Connection)
+	}
+	if err := b.o.dcs[0].Send(false, []byte("late")); err == nil {
+		t.Fatal("send on a closed channel succeeded")
+	}
+}
+
+type chunkSink struct{ chunks, audible int }
+
+func (s *chunkSink) OnAudio(c *mstream.AudioChunk) {
+	s.chunks++
+	for _, v := range c.Data {
+		if v > 0.01 || v < -0.01 {
+			s.audible++
+			return
+		}
+	}
+}
+
+// TestRemoteAudioSinkPlayout: a remote audio track with a sink (a media
+// element) is pulled every 10 ms without any render loop, and stops being
+// pulled when the sink goes.
+func TestRemoteAudioSinkPlayout(t *testing.T) {
+	setupFake()
+	a, b, clk := newSecurePair(t, probeFake, vnet.LinkConfig{Delay: 10 * time.Millisecond})
+	as := fake.NewAudioSource(clk, 48000)
+	_, err := a.AddTrack(mstream.NewTrack(as), "s")
+	must(t, err)
+	secureNegotiate(t, a, b)
+	if !runUntil(clk, 10*time.Second, func() bool { return b.Snapshot().Connection == "connected" }) {
+		t.Fatal("not connected")
+	}
+	if len(b.o.tracks) != 1 {
+		t.Fatalf("tracks %d", len(b.o.tracks))
+	}
+	tr := b.o.tracks[0].Receiver().Track()
+	sink := &chunkSink{}
+	tr.AddAudioSink(sink)
+	as.Start()
+	for i := 0; i < 200; i++ {
+		clk.Advance(10 * time.Millisecond)
+	}
+	if sink.chunks < 190 || sink.chunks > 210 || sink.audible < 150 {
+		t.Fatalf("2 s of playout: %d chunks (%d audible), want ~200", sink.chunks, sink.audible)
+	}
+	tr.RemoveAudioSink(sink)
+	n := sink.chunks
+	for i := 0; i < 50; i++ {
+		clk.Advance(10 * time.Millisecond)
+	}
+	if sink.chunks != n {
+		t.Fatalf("pulled %d chunks after the sink was removed", sink.chunks-n)
+	}
+}

@@ -1,0 +1,23 @@
+{
+  "title": "Select listbox width (no dropdown arrow) and height for size=1, size=2, size=4, and invalid size=0",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#s1"
+    },
+    {
+      "layout": "#s2"
+    },
+    {
+      "layout": "#s4"
+    },
+    {
+      "layout": "#s0"
+    },
+    {
+      "js": "[s1.size, s2.size, s4.size, s0.size]"
+    }
+  ],
+  "known_failure": "layout: listbox <select> intrinsic size (Chromium: widest option + scrollbar room, row height from font metrics)"
+}

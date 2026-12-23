@@ -1,0 +1,12 @@
+{
+  "title": "mask-clip content-box and padding-box control the mask painting area",
+  "probes": [
+    {
+      "paint": "#ee1122"
+    },
+    {
+      "paint": "#11bb22"
+    }
+  ],
+  "second_opinion": "The mask-clip:no-clip probe was dropped: Chromium 156 still clips a repeated mask to the border box there, Firefox 153 and we do not (2026-12-23)."
+}

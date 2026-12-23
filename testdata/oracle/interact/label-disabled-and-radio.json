@@ -1,0 +1,20 @@
+{
+  "title": "Clicking a label for a fieldset-disabled checkbox does nothing; clicking a label for a radio selects it and fires input/change",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#ld"
+    },
+    {
+      "do": "click",
+      "sel": "#lr"
+    }
+  ],
+  "probes": [
+    {
+      "js": "[dcb.checked, r1.checked, r2.checked, L]"
+    }
+  ]
+}

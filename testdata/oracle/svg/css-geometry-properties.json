@@ -1,0 +1,22 @@
+{
+  "title": "CSS geometry properties x, y, width, height, cx, cy, r, rx, ry, d overriding SVG attributes",
+  "probes": [
+    {
+      "js": "window.res"
+    },
+    {
+      "css": "#r",
+      "prop": "x"
+    },
+    {
+      "css": "#c",
+      "prop": "r"
+    },
+    {
+      "paint": "#e11010"
+    },
+    {
+      "paint": "#1010e1"
+    }
+  ]
+}

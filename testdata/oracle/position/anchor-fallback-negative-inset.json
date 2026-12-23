@@ -1,0 +1,7 @@
+{
+  "title": "position-try-fallbacks must reject a flipped option whose negative anchor inset still overflows the containing block",
+  "probes": [
+    {"layout": "#a"},
+    {"layout": "#tip"}
+  ]
+}

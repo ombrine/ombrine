@@ -1,0 +1,9 @@
+{
+  "title": "non-none filter and backdrop-filter both establish stacking contexts",
+  "probes": [
+    {"hit": [35, 35]},
+    {"hit": [90, 30]},
+    {"hit": [35, 135]},
+    {"hit": [90, 130]}
+  ]
+}

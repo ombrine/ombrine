@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>aspect-ratio grid item stretched in row axis with justify-self: start transfers stretched height to width</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g{display:grid;grid-template-columns:200px;grid-template-rows:80px;width:200px}
+#a{aspect-ratio:2/1;align-self:stretch;justify-self:start}
+#g2{display:grid;grid-template-columns:200px;grid-template-rows:80px;width:200px;margin-top:10px}
+#b{aspect-ratio:2/1;align-self:stretch;justify-self:center}
+</style></head>
+<body>
+<div id=g><div id=a></div></div>
+<div id=g2><div id=b></div></div>
+</body></html>

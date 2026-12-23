@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>sc-opacity-traps-zindex</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#p{position:relative;width:120px;height:120px;background:#ccc;opacity:0.99}
+#hi{position:absolute;left:10px;top:10px;width:60px;height:60px;z-index:100;background:#c00}
+#neg{position:absolute;left:80px;top:10px;width:30px;height:30px;z-index:-1;background:#080}
+#sib{position:absolute;left:20px;top:20px;width:60px;height:60px;z-index:2;background:#06c}
+</style></head>
+<body>
+<div id=p><div id=hi></div><div id=neg></div></div>
+<div id=sib></div>
+</body></html>

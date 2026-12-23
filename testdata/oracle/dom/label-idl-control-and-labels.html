@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>label.control and element.labels IDL properties including for='' override, non-labelable target, hidden input, meter/progress/output</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}.r{height:40px}</style>
+</head><body>
+<label id=l1 for=t1>L1</label><input id=t1><label id=l2><input id=t2>L2</label><label id=l3 for=""><input id=t3>L3</label><div id=notlab></div><label id=l4 for=notlab><input id=t4>L4</label><label id=l5 for=t1>L5</label><input id=hid type=hidden><label id=l6 for=m>M</label><meter id=m value=0.5></meter><label id=l7 for=p>P</label><progress id=p value=0.5></progress><label id=l8 for=o>O</label><output id=o>1</output>
+</body></html>

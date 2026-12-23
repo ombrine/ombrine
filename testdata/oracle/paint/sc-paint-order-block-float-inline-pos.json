@@ -1,0 +1,10 @@
+{
+  "title": "CSS 2.1 Appendix E painting order: negative z-index < block < float < inline-block < positioned z:auto",
+  "probes": [
+    {"hit": [15, 80]},
+    {"hit": [105, 30]},
+    {"hit": [30, 30]},
+    {"hit": [65, 35]},
+    {"hit": [65, 65]}
+  ]
+}

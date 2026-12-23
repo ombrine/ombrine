@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>sc-flex-grid-zindex</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.c{width:180px;height:70px;background:#eee;margin-bottom:10px;position:relative}
+#fl{display:flex}
+#gr{display:grid;grid-template-columns:80px 80px}
+.i{width:80px;height:60px}
+#f1{z-index:1;background:#c00}
+#f2{margin-left:-40px;z-index:0;background:#06c}
+#fneg{width:40px;height:40px;z-index:-1;background:#080}
+#g1{grid-column:1;grid-row:1;z-index:1;background:#c00}
+#g2{grid-column:1;grid-row:1;margin-left:20px;z-index:0;background:#06c}
+#blk{width:180px;height:70px;background:#eee;position:relative}
+#b1{width:80px;height:60px;z-index:10;background:#c00}
+#b2{width:80px;height:60px;margin-top:-40px;background:#06c}
+</style></head>
+<body>
+<div id=fl class=c><div id=f1 class=i></div><div id=f2 class=i></div><div id=fneg></div></div>
+<div id=gr class=c><div id=g1 class=i></div><div id=g2 class=i></div></div>
+<div id=blk><div id=b1></div><div id=b2></div></div>
+</body></html>

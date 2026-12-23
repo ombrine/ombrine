@@ -4,6 +4,7 @@ package vt
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"sync"
@@ -12,6 +13,7 @@ import (
 	"browser/media"
 	"browser/media/codec/video"
 	"browser/media/codec/video/h264"
+	"browser/media/codec/video/h264syntax"
 	"browser/media/codec/video/hevc"
 	"browser/media/codec/video/hw"
 	vtb "browser/platform/darwin/vt"
@@ -160,23 +162,24 @@ func (d *decoder) addParamSets(ps [][]byte) {
 		}
 		if d.codec == media.CodecH264 {
 			switch p[0] & 0x1f {
-			case h264.NALSPS:
+			case h264syntax.NALSPS:
 				if !bytes.Equal(d.sps, p) {
 					d.sps = append([]byte(nil), p...)
 					d.pps = map[int][]byte{} // PPS of an older SPS are dropped
 					d.dirty = true
 				}
-			case h264.NALPPS:
-				s, err := h264.ParseSPS(d.sps, h264.Limits{AllowInterlaced: true})
-				if err != nil {
+			case h264syntax.NALPPS:
+				// The hw gate has parsed and checked it already; only
+				// the ids are needed here.
+				id, sid, err := h264syntax.PPSRefSPSID(p)
+				if err != nil || len(d.sps) < 2 || len(d.pps) >= 256 {
 					continue
 				}
-				pp, err := h264.ParsePPS(p, func(int) *h264.SPS { return s })
-				if err != nil || len(d.pps) >= 256 {
+				if s, err := h264syntax.ParseSPS(d.sps, h264syntax.Limits{}); err != nil || s.ID != sid {
 					continue
 				}
-				if !bytes.Equal(d.pps[pp.ID], p) {
-					d.pps[pp.ID] = append([]byte(nil), p...)
+				if !bytes.Equal(d.pps[id], p) {
+					d.pps[id] = append([]byte(nil), p...)
 					d.dirty = true
 				}
 			}
@@ -224,18 +227,19 @@ func (d *decoder) paramList() [][]byte {
 // toAVCC converts an HEVC Annex B access unit to 4-byte lengths, taking
 // the parameter sets out.
 func (d *decoder) hevcToAVCC(data []byte) ([]byte, error) {
-	nals, err := h264.SplitNALs(nil, data, h264.AnnexB, 4096, 16<<20)
+	nals, err := h264syntax.SplitAnnexB(nil, data, h264syntax.Limits{})
 	if err != nil {
 		return nil, err
 	}
 	d.buf = d.buf[:0]
 	var params [][]byte
 	for _, n := range nals {
-		switch t := hevc.NALType(n.Data); {
+		switch t := hevc.NALType(n); {
 		case t == hevc.NALVPS || t == hevc.NALSPS || t == hevc.NALPPS:
-			params = append(params, n.Data)
+			params = append(params, n)
 		default:
-			d.buf, _ = h264.AppendLengthPrefixed(d.buf, n.Data, 4)
+			d.buf = binary.BigEndian.AppendUint32(d.buf, uint32(len(n)))
+			d.buf = append(d.buf, n...)
 		}
 	}
 	d.addParamSets(params)

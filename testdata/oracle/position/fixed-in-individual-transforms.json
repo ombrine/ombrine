@@ -1,0 +1,9 @@
+{
+  "title": "individual transform properties (translate, rotate, scale) and perspective establish fixed containing blocks",
+  "probes": [
+    {"layout": "#f1"},
+    {"layout": "#f2"},
+    {"layout": "#f3"},
+    {"layout": "#f4"}
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D gradient alpha interpolation, degenerate gradients, and addColorStop/radial error handling",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

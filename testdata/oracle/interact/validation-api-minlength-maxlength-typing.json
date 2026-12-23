@@ -1,0 +1,23 @@
+{
+  "title": "minlength tooShort does not trigger on script-set value, only after user typing",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#t"
+    },
+    {
+      "do": "type",
+      "text": "c"
+    }
+  ],
+  "probes": [
+    {
+      "js": "before"
+    },
+    {
+      "js": "[t.value, t.validity.tooShort, t.validity.valid, t.matches(':invalid')]"
+    }
+  ]
+}

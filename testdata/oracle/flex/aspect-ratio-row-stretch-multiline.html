@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>aspect-ratio item in single-line vs multi-line definite-height row flex container</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#s{display:flex;width:300px;height:100px;margin-bottom:10px}
+#m{display:flex;flex-wrap:wrap;width:300px;height:100px}
+.ar{aspect-ratio:2/1}
+.fix{width:100px;height:40px}
+</style></head>
+<body>
+<div id=s><div id=a class=ar></div><div class=fix></div></div>
+<div id=m><div id=b class=ar></div><div class=fix></div></div>
+</body></html>

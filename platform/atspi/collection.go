@@ -375,7 +375,7 @@ func (x *ctxObj) collection(m *dbus.Message) (dbus.Signature, []any, error) {
 		}
 		sortby, _ := argInt(m, 1)
 		count, _ := argInt(m, 2)
-		c := &collector{b: x.b, rule: rule, started: true}
+		c := &collector{b: x.b, rule: rule, started: true, locked: map[a11y.TreeID]bool{x.o.tree: true}}
 		if !reversed(sortby) {
 			c.limit = count
 		}
@@ -412,7 +412,7 @@ func (x *ctxObj) collection(m *dbus.Message) (dbus.Signature, []any, error) {
 			ci = 5
 		}
 		count, _ := argInt(m, ci)
-		c := &collector{b: x.b, rule: rule}
+		c := &collector{b: x.b, rule: rule, locked: map[a11y.TreeID]bool{x.o.tree: true}} // (x.o.tree is locked by the caller)
 		scope := x
 		if tree != treeInorder {
 			// restrict to the current object's siblings or children

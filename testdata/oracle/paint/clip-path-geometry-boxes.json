@@ -1,0 +1,12 @@
+{
+  "title": "clip-path geometry boxes (padding-box, content-box, inset() content-box) clip border and padding areas in hit testing",
+  "probes": [
+    {"hit": [15, 50]},
+    {"hit": [30, 50]},
+    {"hit": [175, 50]},
+    {"hit": [190, 50]},
+    {"hit": [210, 50]},
+    {"hit": [365, 50]},
+    {"hit": [380, 50]}
+  ]
+}

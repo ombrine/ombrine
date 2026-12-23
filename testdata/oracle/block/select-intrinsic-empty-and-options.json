@@ -1,0 +1,20 @@
+{
+  "title": "Intrinsic width and height of empty select, short option, and long option",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#s0"
+    },
+    {
+      "layout": "#s1"
+    },
+    {
+      "layout": "#s2"
+    },
+    {
+      "css": "#s1",
+      "prop": "box-sizing"
+    }
+  ]
+}

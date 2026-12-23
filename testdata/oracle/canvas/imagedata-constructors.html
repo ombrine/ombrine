@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>imagedata-constructors</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="10" height="10"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+var a = new ImageData(4, 3);
+var buf = new Uint8ClampedArray(2 * 3 * 4);
+buf[0] = 77;
+var b = new ImageData(buf, 2);
+var c = new ImageData(buf, 2, 3);
+var neg = x.createImageData(-5, -2);
+var fromA = x.createImageData(b); // must be transparent black, NOT copy 77
+function errName(fn){ try { fn(); return "NONE"; } catch (e) { return e.name; } }
+window.res = {
+  a: [a.width, a.height, a.data.length, a.colorSpace],
+  b: [b.width, b.height, b.data === buf, b.data[0]],
+  c: [c.width, c.height],
+  neg: [neg.width, neg.height],
+  fromA: [fromA.width, fromA.height, fromA.data[0]],
+  err0: errName(function(){ new ImageData(0, 4); }),
+  errBadLen: errName(function(){ new ImageData(new Uint8ClampedArray(5), 1); }),
+  errBadH: errName(function(){ new ImageData(buf, 2, 4); }),
+  errCreate0: errName(function(){ x.createImageData(0, 2); })
+};
+</script>
+</body></html>

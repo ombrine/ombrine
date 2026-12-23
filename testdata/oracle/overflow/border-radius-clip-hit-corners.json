@@ -1,0 +1,11 @@
+{
+  "title": "overflow:hidden and overflow:clip with border-radius clip child hit testing to the inner padding-box curve",
+  "probes": [
+    {"hit": [12, 12]},
+    {"hit": [24, 24]},
+    {"hit": [60, 60]},
+    {"hit": [156, 12]},
+    {"hit": [168, 24]},
+    {"hit": [204, 60]}
+  ]
+}

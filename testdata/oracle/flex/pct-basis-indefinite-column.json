@@ -1,0 +1,16 @@
+{
+  "title": "unresolvable percentage flex-basis in indefinite-height column flex behaves as content (ignoring height)",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ],
+  "known_failure": "layout/flex: an unresolvable percentage flex-basis in an indefinite-height column container uses the item's height instead of its content height"
+}

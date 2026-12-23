@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Textarea invalid/zero/negative rows and cols fall back to defaults (2 and 20)</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}.r{height:40px}textarea{font:16px/20px "DejaVu Sans Mono",monospace;border:1px solid #000;padding:2px;margin:0}</style>
+</head><body>
+<div style="height:70px"><textarea id=t1 rows=0 cols=0></textarea></div><div style="height:70px"><textarea id=t2 rows=-3 cols=-5></textarea></div><div style="height:70px"><textarea id=t3 rows=abc cols=xyz></textarea></div><div style="height:90px"><textarea id=t4 rows="3.9" cols="10.8"></textarea></div>
+</body></html>

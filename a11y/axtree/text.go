@@ -259,6 +259,12 @@ func markerText(li *dom.Node, cs *css.ComputedStyle) string {
 }
 
 func listOrdinal(li *dom.Node) int {
+	// the item's own value wins over its predecessors'
+	if v, ok := li.GetAttribute("value"); ok {
+		if x, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && x > -1e9 && x < 1e9 {
+			return x
+		}
+	}
 	start, step := 1, 1
 	p := li.Parent
 	if p != nil && p.IsHTMLElement("ol") {
@@ -291,11 +297,6 @@ func listOrdinal(li *dom.Node) int {
 				}
 			}
 			ord += step
-		}
-	}
-	if v, ok := li.GetAttribute("value"); ok {
-		if x, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && x > -1e9 && x < 1e9 {
-			return x
 		}
 	}
 	return ord

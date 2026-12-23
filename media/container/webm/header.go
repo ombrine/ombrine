@@ -31,6 +31,8 @@ const (
 	maxZlibFrame      = 256 << 10
 	maxZlibPrivate    = 1 << 20
 	maxStripPrefix    = 64
+	maxTrackEntries   = 4 * media.MaxTracks
+	maxZlibTracks     = 4 * maxZlibPrivate // inflated CodecPrivate per Tracks element
 	maxTimestampScale = 1 << 40
 	defaultTSScale    = 1000000
 	// Largest |timestamp| in ns accepted for blocks and cues: keeps
@@ -179,6 +181,8 @@ func parseInfo(b []byte, h *header) error {
 func parseTracks(b []byte, h *header) error {
 	it := elemIter{b: b}
 	var tracks []*trackInfo
+	entries := 0
+	zlibBudget := maxZlibTracks
 	for {
 		id, d, ok := it.next()
 		if !ok {
@@ -187,7 +191,13 @@ func parseTracks(b []byte, h *header) error {
 		if id != idTrackEntry {
 			continue
 		}
-		t, err := parseTrackEntry(d)
+		// Dropped entries (unmodelled types, duplicate numbers) do not
+		// count against MaxTracks but each may inflate a CodecPrivate:
+		// bound the entries examined too.
+		if entries++; entries > maxTrackEntries {
+			return errors.Join(media.ErrTooLarge, errors.New("webm: too many track entries"))
+		}
+		t, err := parseTrackEntry(d, &zlibBudget)
 		if err != nil {
 			return err
 		}
@@ -233,11 +243,14 @@ type entry struct {
 	rate, outRate        float64
 	channels, bitDepth   uint64
 	encodings            []encoding
+	zlibBudget           *int // shared CodecPrivate inflate budget (nil: none)
 	badEncoding          bool
 }
 
-func parseTrackEntry(b []byte) (*trackInfo, error) {
-	e := entry{enabled: true, isDefault: true, scale: 1, channels: 1, rate: 8000}
+// parseTrackEntry parses one TrackEntry; zlibBudget (shared by the
+// entries of a Tracks element) bounds the CodecPrivate bytes inflated.
+func parseTrackEntry(b []byte, zlibBudget *int) (*trackInfo, error) {
+	e := entry{enabled: true, isDefault: true, scale: 1, channels: 1, rate: 8000, zlibBudget: zlibBudget}
 	it := elemIter{b: b}
 	for {
 		id, d, ok := it.next()
@@ -533,7 +546,18 @@ func buildKnown(e *entry) *trackInfo {
 	}
 	t := &ti.t
 	setCommon(t, e)
+	// Frame-scope encodings the checks at the end reject: reject them
+	// before inflating CodecPrivate for nothing.
+	for _, enc := range e.encodings {
+		if enc.frames && (len(enc.strip) > maxStripPrefix || (enc.zlib && !isWebVTTCodecID(e.codecID))) {
+			return nil
+		}
+	}
 	private := e.private
+	budget := maxZlibPrivate // shared by chained encodings
+	if e.zlibBudget != nil {
+		budget = min(budget, *e.zlibBudget)
+	}
 	for _, enc := range e.encodings {
 		if enc.encrypt {
 			t.Encrypted = true
@@ -542,9 +566,22 @@ func buildKnown(e *entry) *trackInfo {
 		if !enc.private || private == nil {
 			continue
 		}
+		limit := maxZlibPrivate
+		if enc.zlib {
+			limit = budget
+		}
 		var err error
-		if private, err = decodeOne(enc, private, maxZlibPrivate); err != nil {
+		if private, err = decodeOne(enc, private, limit); err != nil {
+			if enc.zlib && e.zlibBudget != nil {
+				*e.zlibBudget -= limit + 1 // (inflated up to limit+1 bytes)
+			}
 			return nil
+		}
+		if enc.zlib {
+			budget -= len(private)
+			if e.zlibBudget != nil {
+				*e.zlibBudget -= len(private)
+			}
 		}
 	}
 	// Frames go through the frame-scope encodings only (encryption
@@ -682,6 +719,16 @@ func buildKnown(e *entry) *trackInfo {
 		}
 	}
 	return ti
+}
+
+// isWebVTTCodecID reports whether id maps to media.CodecWebVTT (the
+// only codec of KindText tracks, which alone may use zlib frames).
+func isWebVTTCodecID(id string) bool {
+	switch id {
+	case "D_WEBVTT/SUBTITLES", "D_WEBVTT/CAPTIONS", "D_WEBVTT/DESCRIPTIONS", "D_WEBVTT/METADATA", "S_TEXT/WEBVTT":
+		return true
+	}
+	return false
 }
 
 // vp9CodecString builds "vp09.PP.LL.DD" from the WebM VP9 CodecPrivate

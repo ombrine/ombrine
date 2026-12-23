@@ -40,6 +40,8 @@ type control struct {
 	breakL  *label
 	contL   *label
 	iterReg int // for-of iterator registers (-1 if none)
+	// asyncIter: a for await loop (closing awaits iterator.return())
+	asyncIter bool
 	// finally
 	finL    *label
 	kindReg int
@@ -161,6 +163,12 @@ func stackEffect(op int32, args []int32) int {
 		return -1
 	case opDelegateCall, opDelegateCheck, opAsyncGenResult:
 		return 0
+	case opAsyncIterClose, opAsyncIterCloseQuiet:
+		return 1
+	case opAsyncIterCheck:
+		return -1
+	case opResumeAwaitQuiet:
+		return -2
 	}
 	return 0
 }
@@ -203,7 +211,7 @@ func (c *compiler) emitJumpOp(op int32, l *label, pre ...int32) {
 		// target keeps the value; fallthrough popped it
 		sp = c.sp
 		c.sp--
-	case opIterStep, opForInNext, opIterResult, opJumpIfNullishCall:
+	case opIterStep, opForInNext, opIterResult, opJumpIfNullishCall, opAsyncIterClose, opAsyncIterCloseQuiet:
 		sp = c.sp - 1
 	case opTryEnter:
 		sp = c.sp + 1
@@ -518,30 +526,26 @@ func (c *compiler) allocScope(s *scope) {
 		return
 	}
 	desc := &scopeDesc{}
+	// The pseudo-bindings (this, new.target, arguments) get their slots
+	// last, in a fixed order: the analyzer adds them in the order it meets
+	// their uses, which differs when a lazy re-parse replays a skipped
+	// function's summary instead of walking it, and lazily compiled code
+	// must be the same as eager code.
+	pseudo := false
 	for _, b := range s.order {
-		inEnv := s.dynamic || b.captured || s.kind == scWith
-		if b.kind == bImport {
-			b.loc = locImport
-			b.index = b.paramIdx
+		if b.kind == bThis || b.kind == bNewTarget || b.kind == bArguments {
+			pseudo = true
 			continue
 		}
-		if b.kind == bParam && b.paramIdx >= 0 && !inEnv && !c.paramsNeedRegs() {
-			b.loc = locArg
-			b.index = b.paramIdx
-			continue
-		}
-		if inEnv {
-			b.loc = locEnv
-			b.index = len(desc.names)
-			desc.names = append(desc.names, b.name)
-			tdz := b.isLexical() || b.kind == bThis && c.fs.derived
-			desc.tdz = append(desc.tdz, tdz)
-			desc.lex = append(desc.lex, b.isLexical() || b.kind == bFunc && s.kind != scFunction && s.kind != scScript && s.kind != scEval)
-			desc.consts = append(desc.consts, b.isConst())
-			desc.strictC = append(desc.strictC, b.kind != bCallee)
-		} else {
-			b.loc = locReg
-			b.index = c.allocReg()
+		c.allocBinding(s, desc, b)
+	}
+	if pseudo {
+		for _, k := range [...]bindKind{bThis, bNewTarget, bArguments} {
+			for _, b := range s.order {
+				if b.kind == k {
+					c.allocBinding(s, desc, b)
+				}
+			}
 		}
 	}
 	desc.size = len(desc.names)
@@ -553,6 +557,34 @@ func (c *compiler) allocScope(s *scope) {
 	}
 	if s.kind == scScript && s.dynamic && desc.size == 0 {
 		s.hasEnv = false
+	}
+}
+
+// allocBinding gives b of scope s its location (allocScope).
+func (c *compiler) allocBinding(s *scope, desc *scopeDesc, b *binding) {
+	inEnv := s.dynamic || b.captured || s.kind == scWith
+	if b.kind == bImport {
+		b.loc = locImport
+		b.index = b.paramIdx
+		return
+	}
+	if b.kind == bParam && b.paramIdx >= 0 && !inEnv && !c.paramsNeedRegs() {
+		b.loc = locArg
+		b.index = b.paramIdx
+		return
+	}
+	if inEnv {
+		b.loc = locEnv
+		b.index = len(desc.names)
+		desc.names = append(desc.names, b.name)
+		tdz := b.isLexical() || b.kind == bThis && c.fs.derived
+		desc.tdz = append(desc.tdz, tdz)
+		desc.lex = append(desc.lex, b.isLexical() || b.kind == bFunc && s.kind != scFunction && s.kind != scScript && s.kind != scEval)
+		desc.consts = append(desc.consts, b.isConst())
+		desc.strictC = append(desc.strictC, b.kind != bCallee)
+	} else {
+		b.loc = locReg
+		b.index = c.allocReg()
 	}
 }
 
@@ -1261,6 +1293,7 @@ func (c *compiler) forOfStmt(s *syntax.ForOfStmt, labels []string) {
 	}
 	loop := c.pushLoop(labels, end, top)
 	loop.iterReg = r
+	loop.asyncIter = s.Await
 	// protect body: close iterator on throw
 	c.emitJumpOp(opTryEnter, closeL)
 	c.ctl = &control{kind: ctlTry, parent: c.ctl, iterReg: -1}
@@ -1285,9 +1318,30 @@ func (c *compiler) forOfStmt(s *syntax.ForOfStmt, labels []string) {
 }
 
 // asyncIterCloseQuiet emits AsyncIteratorClose with a throw completion
-// (errors from return() are ignored; exception value is on the stack).
+// (exception value is on the stack): iterator.return() is called and its
+// result awaited, but errors from either are ignored.
 func (c *compiler) asyncIterCloseQuiet(r int) {
-	c.emit(opIterCloseQuiet, int32(r))
+	skip := c.newLabel()
+	c.emitJumpOp(opAsyncIterCloseQuiet, skip, int32(r))
+	c.emit(opAwait)
+	c.emit(opResumeAwaitQuiet)
+	c.bind(skip)
+}
+
+// iterCloseLoop emits IteratorClose (AsyncIteratorClose for a for await
+// loop) with a normal completion for the loop ctl, when control leaves it
+// by break, continue to an outer loop or return.
+func (c *compiler) iterCloseLoop(ctl *control) {
+	if !ctl.asyncIter {
+		c.emit(opIterClose, int32(ctl.iterReg))
+		return
+	}
+	skip := c.newLabel()
+	c.emitJumpOp(opAsyncIterClose, skip, int32(ctl.iterReg))
+	c.emit(opAwait)
+	c.emit(opResumeAwait)
+	c.emit(opAsyncIterCheck)
+	c.bind(skip)
 }
 
 func (c *compiler) ctlBaseSp() int { return 0 }
@@ -1369,7 +1423,7 @@ func (c *compiler) jumpOut(target *control, isBreak bool) {
 			c.emit(opPopScope)
 		case ctlLoop:
 			if ctl.iterReg >= 0 {
-				c.emit(opIterClose, int32(ctl.iterReg))
+				c.iterCloseLoop(ctl)
 			}
 		case ctlFinally:
 			id := len(ctl.jumps) + 3
@@ -1382,7 +1436,7 @@ func (c *compiler) jumpOut(target *control, isBreak bool) {
 	}
 	if isBreak {
 		if target.kind == ctlLoop && target.iterReg >= 0 {
-			c.emit(opIterClose, int32(target.iterReg))
+			c.iterCloseLoop(target)
 		}
 		c.jump(target.breakL)
 	} else {
@@ -1404,7 +1458,7 @@ func (c *compiler) emitReturn() {
 			}
 		case ctlLoop:
 			if ctl.iterReg >= 0 {
-				c.emit(opIterClose, int32(ctl.iterReg))
+				c.iterCloseLoop(ctl)
 			}
 		case ctlFinally:
 			c.emit(opPutLocal, int32(ctl.valReg))

@@ -1,0 +1,4 @@
+{
+  "title": "empty blocks fragment where the page ends instead of moving to the next page",
+  "notes": "a 250px empty ad slot straddles the end of page 1: Chromium splits its height; moving it whole shifts every later line"
+}

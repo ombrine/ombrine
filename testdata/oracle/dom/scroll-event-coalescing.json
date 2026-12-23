@@ -1,0 +1,10 @@
+{
+  "title": "Multiple synchronous scrollTop changes coalesce into one scroll event; no-op scroll fires nothing",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

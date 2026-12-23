@@ -1,0 +1,9 @@
+{
+  "title": "MouseEvent relatedTarget retargets across shadow boundary and suppresses event when target and relatedTarget collapse to same node",
+  "source": "original",
+  "probes": [
+    {
+      "js": "L"
+    }
+  ]
+}

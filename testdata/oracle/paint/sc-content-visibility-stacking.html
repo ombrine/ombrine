@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>sc-content-visibility-stacking</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.row{position:relative;height:80px;margin-bottom:10px}
+.p{position:relative;width:120px;height:70px;background:#ccc}
+#p1{content-visibility:auto}
+#p2{content-visibility:visible}
+.hi{position:absolute;left:10px;top:10px;width:50px;height:50px;z-index:100;background:#c00}
+.sib{position:absolute;left:20px;top:20px;width:50px;height:50px;z-index:2;background:#06c}
+</style></head>
+<body>
+<div class=row><div id=p1 class=p><div id=hi1 class=hi></div></div><div id=sib1 class=sib></div></div>
+<div class=row><div id=p2 class=p><div id=hi2 class=hi></div></div><div id=sib2 class=sib></div></div>
+</body></html>

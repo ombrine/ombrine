@@ -1,0 +1,11 @@
+{
+  "title": "Programmatic scrollTo on scroll container fires scroll followed by scrollend (non-bubbling)",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "[L, Math.round(document.getElementById('sc').scrollTop)]"
+    }
+  ],
+  "known_failure": "engine: scrollend is never dispatched"
+}

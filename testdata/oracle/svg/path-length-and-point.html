@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>path-length-and-point</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg id="s" width="200" height="200" xmlns="http://www.w3.org/2000/svg">
+  <path id="p1" d="M 10 20 H 50 V 50 L 10 20" fill="none" stroke="#000"/>
+  <path id="p2" d="M 0 0 L 30 0 M 50 0 L 50 40" fill="none" stroke="#000"/>
+  <path id="p3" d="M 0 0 Q 50 0 50 50" fill="none" stroke="#000"/>
+  <path id="p4" d="M 0 0 A 50 50 0 0 1 50 50" fill="none" stroke="#000"/>
+  <path id="p5" d="" fill="none" stroke="#000"/>
+</svg>
+<script>
+function r1(v){return Math.round(v*10)/10;}
+function pt(el, d){var p=el.getPointAtLength(d);return [r1(p.x),r1(p.y)];}
+var p1=document.getElementById("p1"), p2=document.getElementById("p2"),
+    p3=document.getElementById("p3"), p4=document.getElementById("p4"),
+    p5=document.getElementById("p5");
+window.res = {
+  p1Len: r1(p1.getTotalLength()),
+  p1Neg: pt(p1, -10),
+  p1Start: pt(p1, 0),
+  p1Mid: pt(p1, 55),
+  p1Over: pt(p1, 999),
+  p2Len: r1(p2.getTotalLength()),
+  p2Mid: pt(p2, 40),
+  p3Len: r1(p3.getTotalLength()),
+  p3Half: pt(p3, p3.getTotalLength()/2),
+  p4LenNear: Math.abs(p4.getTotalLength() - Math.PI*25) < 1.0,
+  p4Half: pt(p4, p4.getTotalLength()/2),
+  p5Len: r1(p5.getTotalLength())
+};
+</script>
+</body></html>

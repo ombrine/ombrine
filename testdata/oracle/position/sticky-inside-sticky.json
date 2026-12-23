@@ -1,0 +1,12 @@
+{
+  "title": "nested sticky element inside a sticky parent inside a scroller",
+  "probes": [
+    {
+      "layout": "#outer-st"
+    },
+    {
+      "layout": "#inner-st"
+    }
+  ],
+  "known_failure": "layout: a sticky box inside a sticky box is shifted twice (35px too low)"
+}

@@ -1,0 +1,21 @@
+{
+  "title": "grid item max-width caps its automatic minimum contribution in 1fr and auto tracks",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#g2"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    }
+  ]
+}

@@ -576,7 +576,7 @@ func (fs *fontSet) remove(h FontFaceHandle) bool {
 	}
 	for i, x := range fs.added {
 		if x == h {
-			fs.added = append(fs.added[:i:i], fs.added[i+1:]...)
+			fs.added = withoutAt(fs.added, i)
 			fs.host.SetFontFaceInSet(h, false)
 			if fs.loading[h] {
 				delete(fs.loading, h)

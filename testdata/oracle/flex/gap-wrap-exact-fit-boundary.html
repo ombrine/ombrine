@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>items plus column-gap equal to container width do not wrap; 1px over wraps; gap larger than container wraps each item</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.f{display:flex;flex-wrap:wrap;margin-bottom:10px;align-content:flex-start}
+#exact{width:170px;column-gap:10px;row-gap:10px}
+#over{width:169px;column-gap:10px;row-gap:10px}
+#huge{width:100px;column-gap:120px;row-gap:10px}
+.i{width:50px;height:20px}
+</style></head>
+<body>
+<div id=exact class=f><div id=e1 class=i></div><div id=e2 class=i></div><div id=e3 class=i></div></div>
+<div id=over class=f><div id=o1 class=i></div><div id=o2 class=i></div><div id=o3 class=i></div></div>
+<div id=huge class=f><div id=h1 class=i></div><div id=h2 class=i></div></div>
+</body></html>

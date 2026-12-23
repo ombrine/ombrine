@@ -240,6 +240,45 @@ func TestCompositorFrameMatchesLoopFrame(t *testing.T) {
 	}
 }
 
+// Fixed content under the viewport scrollbar (a full-width header):
+// the compositor's frames keep it (the scrollbar is composited over the
+// viewport layer, not cut out of it) and equal the loop's.
+func TestCompositorBarOverFixedHeader(t *testing.T) {
+	for _, scrollbar := range []float64{15, 0} {
+		t.Run(fmt.Sprint("scrollbar", scrollbar), func(t *testing.T) {
+			withScrollbarSize(t, scrollbar)
+			fl := &frameLog{keep: true}
+			tp := newCompPage(t, stripesPage(`<style>#full{position:fixed;top:0;left:0;right:0;height:60px;background:rgba(200,0,80,.9)}</style>`, `<div id=full></div>`), fl)
+			waitBands(t, tp, 0, 1100)
+			busy(t, tp, busyPeriod)
+			t0 := time.Now()
+			tp.SendInput(platform.WheelEvent{X: probeX, Y: probeY + 200, DY: 300})
+			deadline := time.Now().Add(busyFrameLimit())
+			for compStatsOf(tp).frames == 0 && time.Now().Before(deadline) {
+				time.Sleep(2 * time.Millisecond)
+			}
+			if st := compStatsOf(tp); st.fast != 1 || st.frames == 0 {
+				t.Fatalf("not scrolled by the compositor: %+v", st)
+			}
+			time.Sleep(10 * time.Millisecond)
+			fl.mu.Lock()
+			f := fl.frames[len(fl.frames)-1]
+			fl.mu.Unlock()
+			if !f.at.After(t0) {
+				t.Fatal("no frame after the wheel")
+			}
+			tp.idle()
+			img, err := tp.Snapshot(false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, at := countDiff(f.img, img, 1); n > 0 {
+				t.Errorf("compositor frame differs from the loop's frame in %d pixels (first at %v: %v vs %v)", n, at, f.img.RGBAAt(at.X, at.Y), img.RGBAAt(at.X, at.Y))
+			}
+		})
+	}
+}
+
 // countDiff counts the pixels whose channels differ by more than tol.
 func countDiff(a, b *image.RGBA, tol int) (int, image.Point) {
 	n := 0
@@ -392,6 +431,38 @@ d.innerHTML='<div style="height:400px">x</div>';document.body.appendChild(d)`)
 	}
 	if st := compStatsOf(tp); st.fast != 0 || st.declined["region"] == 0 {
 		t.Errorf("stats %+v: want the region to decline", st)
+	}
+}
+
+// A vertical wheel over a horizontal scroller (a carousel) chains to the
+// root: the compositor scrolls it; with overscroll-behavior-y: contain
+// the loop keeps it (nothing scrolls).
+func TestCompositorHorizontalScroller(t *testing.T) {
+	for _, contain := range []bool{false, true} {
+		t.Run(fmt.Sprint("contain", contain), func(t *testing.T) {
+			fl := &frameLog{}
+			tp := newCompPage(t, stripesPage("", ""), fl, func(c *Config) {})
+			ob := ""
+			if contain {
+				ob = "overscroll-behavior-y:contain;"
+			}
+			tp.Eval(`var d=document.createElement("div");d.id="sc";d.style.cssText="position:absolute;left:300px;top:20px;width:200px;height:100px;overflow-x:auto;overflow-y:hidden;` + ob + `background:white";
+d.innerHTML='<div style="width:900px;height:80px">x</div>';document.body.appendChild(d)`)
+			tp.idle()
+			waitCommit(t, tp)
+			tp.SendInput(platform.WheelEvent{X: 350, Y: 60, DY: 100})
+			tp.idle()
+			want, fast := `[0,100]`, 1
+			if contain {
+				want, fast = `[0,0]`, 0
+			}
+			if got := evalJS(tp, `[document.getElementById("sc").scrollLeft, scrollY]`); got != want {
+				t.Errorf("got %s; want %s", got, want)
+			}
+			if st := compStatsOf(tp); st.fast != fast {
+				t.Errorf("stats %+v: want %d compositor scrolls", st, fast)
+			}
+		})
 	}
 }
 

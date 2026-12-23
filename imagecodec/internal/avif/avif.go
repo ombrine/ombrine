@@ -514,22 +514,32 @@ func (d *decoder) decodeFrame(data []byte, cfg *av1Config, w, h int) (*planar, e
 	p := &planar{
 		w: fr.Width, h: fr.Height, depth: fr.BitDepth, mono: fr.Mono, subX: fr.SubX, subY: fr.SubY,
 		planes: fr.Planes, stride: fr.Stride, matrix: fr.MatrixCoefficients, fullRange: fr.FullRange,
+		release: fr.Release,
 	}
-	if p.depth != 8 && p.depth != 10 && p.depth != 12 || !p.valid() {
-		return nil, common.Errorf(common.ErrFormat, "avif: AV1 decoder returned an inconsistent frame")
-	}
-	if p.w < w || p.h < h {
-		return nil, common.Errorf(common.ErrFormat, "avif: decoded frame %dx%d smaller than the declared %dx%d", p.w, p.h, w, h)
-	}
-	if p.w > w+frameSlack || p.h > h+frameSlack {
-		return nil, common.Errorf(common.ErrFormat, "avif: decoded frame %dx%d much larger than the declared %dx%d", p.w, p.h, w, h)
-	}
-	// AV1 ISOBMFF binding 2.3.4: av1C must match the sequence header.
-	if p.depth != cfg.bitDepth() || p.mono != cfg.mono || (!p.mono && (p.subX != cfg.subX || p.subY != cfg.subY)) {
-		return nil, common.Errorf(common.ErrFormat, "avif: av1C does not match the AV1 sequence header")
+	if err := p.check(cfg, w, h); err != nil {
+		p.done()
+		return nil, err
 	}
 	p.w, p.h = w, h
 	return p, nil
+}
+
+// check validates a decoded frame against the item's av1C and size.
+func (p *planar) check(cfg *av1Config, w, h int) error {
+	if p.depth != 8 && p.depth != 10 && p.depth != 12 || !p.valid() {
+		return common.Errorf(common.ErrFormat, "avif: AV1 decoder returned an inconsistent frame")
+	}
+	if p.w < w || p.h < h {
+		return common.Errorf(common.ErrFormat, "avif: decoded frame %dx%d smaller than the declared %dx%d", p.w, p.h, w, h)
+	}
+	if p.w > w+frameSlack || p.h > h+frameSlack {
+		return common.Errorf(common.ErrFormat, "avif: decoded frame %dx%d much larger than the declared %dx%d", p.w, p.h, w, h)
+	}
+	// AV1 ISOBMFF binding 2.3.4: av1C must match the sequence header.
+	if p.depth != cfg.bitDepth() || p.mono != cfg.mono || (!p.mono && (p.subX != cfg.subX || p.subY != cfg.subY)) {
+		return common.Errorf(common.ErrFormat, "avif: av1C does not match the AV1 sequence header")
+	}
+	return nil
 }
 
 // decodeItem decodes an av01 or grid image item to a w x h picture. With
@@ -582,12 +592,15 @@ func (d *decoder) decodeGrid(g *gridInfo, w, h int, lumaOnly bool) (*planar, err
 		if canvas == nil {
 			canvas, err = newPlanar(w, h, tp)
 			if err != nil {
+				tp.done()
 				return nil, err
 			}
 		} else if tp.depth != canvas.depth || tp.mono != canvas.mono || tp.subX != canvas.subX || tp.subY != canvas.subY {
+			tp.done()
 			return nil, common.Errorf(common.ErrFormat, "avif: grid tiles of different formats")
 		}
 		copyTile(canvas, tp, (i%g.cols)*g.tileW, (i/g.cols)*g.tileH)
+		tp.done()
 	}
 	return canvas, nil
 }
@@ -672,6 +685,7 @@ func (d *decoder) decodePixels(desc *imageDesc) (image.Image, error) {
 			a, err = d.decodeGrid(desc.alphaGrid, desc.w, desc.h, true)
 		}
 		if err != nil {
+			c.done()
 			return nil, err
 		}
 		// Only the first plane is used, as full range whatever the AV1
@@ -702,6 +716,8 @@ func (d *decoder) decodePixels(desc *imageDesc) (image.Image, error) {
 		}
 	}
 	img := toImage(c, a, o)
+	c.done()
+	a.done()
 	if postCrop {
 		img = cropImage(img, desc.cx, desc.cy, desc.cw, desc.ch)
 	}

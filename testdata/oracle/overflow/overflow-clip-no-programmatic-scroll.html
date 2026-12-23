@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>overflow-clip-no-programmatic-scroll</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.box{width:120px;height:80px;margin:10px;background:#eee}
+#h{overflow:hidden}
+#c{overflow:clip}
+.in{height:240px;padding-top:60px}
+.k{width:60px;height:30px;background:#080}
+</style></head>
+<body>
+<div id=h class=box><div class=in><div id=kh class=k></div></div></div>
+<div id=c class=box><div class=in><div id=kc class=k></div></div></div>
+<script>
+var h = document.getElementById('h');
+var c = document.getElementById('c');
+h.scrollTop = 50;
+c.scrollTop = 50;
+c.scrollTo(0, 50);
+</script>
+</body></html>

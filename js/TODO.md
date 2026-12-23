@@ -995,3 +995,35 @@ Leftovers:
   obfuscated `T[K ^ v]` string-table reads (52M getelem in one SO run).
 - Memory-accounting walk (section above): ~1.8% of CPU on the SO challenge
   load, absent from the npm and codepen profiles.
+
+## Differential fuzzing against V8 (Neon jsdiff, 2026-12-23)
+Generated programs (`fuzz_gen_test.go`: 26-mode structure-aware generator)
+were compared with Chromium 156. Fixes, with regression tests in
+`jsdiff_regress_test.go` (`TestJSDiff...`):
+* `JSON.stringify` with a huge sparse replacer array and `JSON.parse` with a
+  reviver that makes an array huge spun without polling interrupts (the
+  reviver path first built a key slice of the full length, uncharged). Both
+  loops now poll (`rt.tick`), the replacer list is charged per key.
+* Lazy compilation: `this`/`new.target`/`arguments` pseudo-bindings get
+  their slots last in a fixed order (`allocScope`), so replaying a skipped
+  function's summary in a re-parse gives the same layout as eager code.
+* `for await` early exit (break, continue to an outer loop, return) runs
+  AsyncIteratorClose: awaits `return()`'s result, throws its rejection or a
+  TypeError for a non-object; throw completions await it quietly
+  (`opAsyncIterClose[Quiet]`, `opAsyncIterCheck`, `opResumeAwaitQuiet`).
+* Map/Set iterators reach entries appended after the current entry was
+  deleted as the tail (`liveAfter`).
+* `toPrecision`/`toExponential` of subnormals (exponent estimate);
+  `Set.prototype.difference` iterates the result copy; `Array.from`,
+  `%TypedArray%.from` and `new TypedArray(iterable)` read `@@iterator` once
+  (`iterateMethod`); BigInt shifts by huge counts give 0n/-1n where the
+  result does not grow; a Number/String wrapper's valueOf in
+  `JSON.stringify` drops the no-toJSON fast path.
+Fuzz targets `FuzzGeneratedProgram` (lazy == eager, RunScript ==
+RunPrecompiled), `FuzzFastPathInvariants`, `FuzzResourceBounds`,
+`FuzzLazyAndScopes` (`fuzz_deep_test.go`); the V8 batch harness
+(`TestDiffEmitBatch`/`TestDiffCompareOracle`/`TestDiffRepro`) is env-gated
+and writes an HTML page to run in Chromium by hand.
+Open (low): Proxy `ownKeys` (`proxyHandler.keys`), `Map.groupBy` and
+`AggregateError` copy script-built lists into Go slices without charging;
+the source lists were charged, so this is a constant factor, not a bypass.

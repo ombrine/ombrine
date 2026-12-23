@@ -31,6 +31,22 @@ import (
 //     is proportional to the live size, and the pacing (the next walk only
 //     after another max(limit-live, limit/4) bytes are charged) keeps its
 //     amortized cost low, like a tracing collector's.
+//   - The walk is incremental: it runs in slices of walkSlice, driven by
+//     further charges (one slice per walkSliceCharge bytes) and by the
+//     watcher (one slice per tick), so a big page (hundreds of MB of JS
+//     heap, a second or more of walking) is not stalled at once. Charges
+//     made while it runs stay pending for the next walk (objects linked
+//     into parts already walked are missed by this one), which comes
+//     after another trigger's worth of charges. Slices take at most a
+//     third of the thread. While a walk is pending the Runtime may run up
+//     to limit/4 past its limit (by its charges, or by the process heap
+//     if that is smaller); past that, or for a large reservation (a
+//     native about to allocate), the walk finishes at once. The walk reads the VM's own
+//     structures, so it stays on the Runtime's goroutine, between
+//     instructions.
+//   - A watcher request starts a walk only when this Runtime has charged
+//     at least watchMinCharge since its last measurement: process heap
+//     growth caused by others (layout, images, other tabs) does not.
 //   - Memory being built by a native that is still running (the result
 //     array of a map, a JSON.parse tree) is not reachable from the roots
 //     yet; what natives charge while they run is added to the measurement
@@ -52,8 +68,14 @@ type memStats struct {
 	inNative bool  // a native (not the VM) is running
 	walking  bool
 	walks    int
-	lastDur  time.Duration
+	lastDur  time.Duration // CPU of the last complete walk (all its slices)
 	lastWalk time.Time
+
+	pw      *memWalker    // incremental walk in progress (nil: none)
+	pwBase  int64         // alloc when it started
+	pwCPU   time.Duration // spent in its slices so far
+	pwNext  time.Time     // no slice before this (duty cycle), unless urgent
+	pending atomic.Bool   // pw != nil (read by the watcher)
 
 	usage     atomic.Int64 // last measured usage (read by the watchers)
 	walkHeap  atomic.Int64 // process heap at the last walk
@@ -85,6 +107,7 @@ func (rt *Runtime) MemoryUsage() int64 {
 // returns its approximate size in bytes. It must be called on the
 // Runtime's goroutine while no script is running.
 func (rt *Runtime) MeasureMemory() int64 {
+	rt.dropWalk()
 	n, _ := rt.measure()
 	rt.mem.live = n
 	rt.mem.alloc = 0
@@ -183,6 +206,7 @@ func (rt *Runtime) memCheck(extra int64) bool {
 		// the entry is being terminated already: a walk would only be cut
 		// short (and redone on every later allocation, each costing time
 		// proportional to the live heap, until the VM next polls)
+		rt.dropWalk()
 		rt.rearmAfterAbort()
 		return true
 	}
@@ -194,6 +218,7 @@ func (rt *Runtime) memCheck(extra int64) bool {
 	// The usage figure becomes an upper bound (last measurement plus what
 	// was charged since, at most the heap).
 	if h := heapObjectBytes(); h+extra <= rt.memLimit {
+		rt.dropWalk()
 		u := m.live + m.alloc + m.inflight
 		if u > h {
 			u = h
@@ -208,18 +233,76 @@ func (rt *Runtime) memCheck(extra int64) bool {
 		rt.setTrigger(u)
 		return true
 	}
-	n, ok := rt.measure()
+	// incremental walk (see the package comment): a slice now, the rest
+	// on later charges and watcher ticks, unless the charges already
+	// overshoot the limit by a quarter or a reservation needs an answer
+	limit := rt.memLimit
+	bound := m.live + m.alloc + m.inflight
+	if h := heapObjectBytes(); h < bound {
+		bound = h // (most of what is charged on a busy page is garbage)
+	}
+	urgent := extra > 0 || bound > limit+limit/4
+	start := time.Now()
+	if m.pw != nil && !urgent && start.Before(m.pwNext) {
+		m.trigger = m.alloc + walkSliceCharge
+		return true
+	}
+	if m.pw == nil {
+		m.pw = newMemWalker(rt)
+		m.pwBase = m.alloc
+		m.pwCPU = 0
+		m.pending.Store(true)
+	}
+	var deadline time.Time
+	if !urgent {
+		deadline = start.Add(walkSlice)
+	}
+	m.walking = true
+	n, done, ok := m.pw.run(deadline)
+	m.walking = false
+	m.pwCPU += time.Since(start)
+	if !done {
+		m.trigger = m.alloc + walkSliceCharge
+		m.pwNext = time.Now().Add(2 * walkSlice) // at most a third of the thread
+		return true
+	}
+	m.pw = nil
+	m.pending.Store(false)
+	m.walks++
+	m.lastWalk = time.Now()
+	m.lastDur = m.pwCPU
+	m.walkDur.Store(int64(m.lastDur))
+	m.walkHeap.Store(heapObjectBytes())
 	if !ok {
 		// interrupted: the termination is already on its way
 		rt.rearmAfterAbort()
 		return true
 	}
+	// What was charged while the walk ran stays pending (mostly garbage
+	// on a busy page; what is still live is seen by the next walk, due
+	// after a trigger's worth of charges counted from the walk's start).
 	m.live = n
-	m.alloc = 0
+	m.alloc = max(m.alloc-m.pwBase, 0)
 	u := n + m.inflight
 	m.usage.Store(u)
 	rt.setTrigger(u)
-	return u+extra <= rt.memLimit
+	m.trigger += m.alloc // pace the next walk from this one's end
+	return u+extra <= limit
+}
+
+// walkSlice is the time an incremental walk runs per slice, and
+// walkSliceCharge the bytes charged between slices.
+const (
+	walkSlice       = 3 * time.Millisecond
+	walkSliceCharge = 1 << 20
+)
+
+// dropWalk abandons the incremental walk in progress, if any.
+func (rt *Runtime) dropWalk() {
+	if rt.mem.pw != nil {
+		rt.mem.pw = nil
+		rt.mem.pending.Store(false)
+	}
 }
 
 // rearmAfterAbort paces the next memory check after one that did not
@@ -253,6 +336,7 @@ func (rt *Runtime) setTrigger(u int64) {
 
 // resetMemAccounting is called when the limit changes.
 func (rt *Runtime) resetMemAccounting() {
+	rt.dropWalk()
 	rt.mem.alloc = 0
 	rt.setTrigger(rt.mem.live)
 }
@@ -265,7 +349,7 @@ func (rt *Runtime) measure() (int64, bool) {
 	defer func() { m.walking = false }()
 	start := time.Now()
 	w := newMemWalker(rt)
-	n, ok := w.run()
+	n, _, ok := w.run(time.Time{})
 	m.walks++
 	m.lastWalk = time.Now()
 	m.lastDur = m.lastWalk.Sub(start)
@@ -277,7 +361,19 @@ func (rt *Runtime) measure() (int64, bool) {
 // memCheckRequested handles a measurement requested by the watcher.
 func (rt *Runtime) memCheckRequested() error {
 	rt.interruptFlag.CompareAndSwap(flagMemCheck, 0)
-	if rt.memLimit <= 0 || rt.mem.walking {
+	m := &rt.mem
+	if rt.memLimit <= 0 || m.walking {
+		return nil
+	}
+	if m.pw == nil && m.alloc < watchMinCharge {
+		// The process heap grew, but this Runtime has charged almost
+		// nothing since its last measurement: the growth is someone
+		// else's (layout, images, another tab). Move the watcher's
+		// baseline instead of walking. Allocations no charge covers come
+		// with charged ones (the objects or strings that hold them), so a
+		// Runtime growing by itself still passes this gate; the process
+		// ceiling covers the rest.
+		m.walkHeap.Store(heapObjectBytes())
 		return nil
 	}
 	if !rt.memCheck(0) {
@@ -287,22 +383,28 @@ func (rt *Runtime) memCheckRequested() error {
 	return nil
 }
 
+// watchMinCharge is the charge since the last measurement below which a
+// watcher request does not start a walk.
+const watchMinCharge = 256 << 10
+
 // ---- the reachability walk ----
 
 type memInterval struct{ lo, hi uintptr }
 
 type memWalker struct {
-	rt     *Runtime
-	seen   map[uintptr]struct{}
-	objs   []*Object
-	strs   []*jsString
-	envs   []*Env
-	shapes []*Shape
-	rvs    []reflect.Value
-	large  []memInterval
-	total  int64
-	steps  int
-	abort  bool
+	rt      *Runtime
+	seen    map[uintptr]struct{}
+	objs    []*Object
+	strs    []*jsString
+	envs    []*Env
+	shapes  []*Shape
+	rvs     []reflect.Value
+	valss   [][]Value // long Value slices, walked in chunks
+	large   []memInterval
+	total   int64
+	steps   int
+	abort   bool
+	started bool
 }
 
 func newMemWalker(rt *Runtime) *memWalker {
@@ -442,6 +544,18 @@ func (w *memWalker) vals(vs []Value) {
 		return
 	}
 	w.region(unsafe.Pointer(unsafe.SliceData(vs)), int64(cap(vs))*sizeValue)
+	if len(vs) > valsChunk {
+		// (an incremental walk must be able to stop inside it)
+		w.valss = append(w.valss, vs)
+		return
+	}
+	w.valsItems(vs)
+}
+
+// valsChunk is the number of elements of a Value slice walked in one step.
+const valsChunk = 1024
+
+func (w *memWalker) valsItems(vs []Value) {
 	for i := range vs {
 		if vs[i].ref != nil {
 			w.val(vs[i])
@@ -842,12 +956,21 @@ func (w *memWalker) walkShape(s *Shape) {
 }
 
 // run walks everything reachable from the Runtime's roots.
-func (w *memWalker) run() (int64, bool) {
+// run walks until done, until deadline (not zero) has passed, or until
+// the entry is interrupted. done is false when the deadline cut the walk
+// short (call run again to go on); ok is false when it was interrupted.
+func (w *memWalker) run(deadline time.Time) (n int64, done, ok bool) {
 	rt := w.rt
-	w.rv(reflect.ValueOf(rt))
-	// queued jobs are closures; count a typical size for each
-	w.total += int64(len(rt.jobs)-rt.jobsHead) * 128
-	for !w.abort {
+	if !w.started {
+		w.started = true
+		w.rv(reflect.ValueOf(rt))
+		// queued jobs are closures; count a typical size for each
+		w.total += int64(len(rt.jobs)-rt.jobsHead) * 128
+	}
+	for i := 1; !w.abort; i++ {
+		if i&1023 == 0 && !deadline.IsZero() && time.Now().After(deadline) {
+			return 0, false, true
+		}
 		switch {
 		case len(w.objs) > 0:
 			o := w.objs[len(w.objs)-1]
@@ -869,12 +992,24 @@ func (w *memWalker) run() (int64, bool) {
 			v := w.rvs[len(w.rvs)-1]
 			w.rvs = w.rvs[:len(w.rvs)-1]
 			w.rv(v)
+		case len(w.valss) > 0:
+			last := len(w.valss) - 1
+			vs := w.valss[last]
+			if len(vs) > valsChunk {
+				w.valss[last] = vs[valsChunk:]
+				vs = vs[:valsChunk]
+			} else {
+				w.valss[last] = nil
+				w.valss = w.valss[:last]
+			}
+			w.valsItems(vs)
+			i |= 1023 // check the deadline after each chunk
 		default:
-			return w.total + w.largeTotal(), true
+			return w.total + w.largeTotal(), true, true
 		}
 		w.tick()
 	}
-	return 0, false
+	return 0, true, false
 }
 
 // largeTotal is the size of the union of the large regions.

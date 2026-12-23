@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>minlength tooShort does not trigger on script-set value, only after user typing</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.L=[];function log(s){L.push(String(s))}</script>
+</head><body>
+<input id=t minlength=5 value="ab" style="position:absolute;left:10px;top:10px;width:150px;height:24px"><script>window.before=[t.validity.tooShort,t.validity.valid];</script>
+</body></html>

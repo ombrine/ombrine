@@ -1,0 +1,31 @@
+{
+  "title": "Cancelling keydown suppresses keypress/beforeinput/input and value edit, and cancelling Tab prevents focus shift",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#i1"
+    },
+    {
+      "do": "key",
+      "key": "a"
+    },
+    {
+      "do": "key",
+      "key": "x"
+    },
+    {
+      "do": "tab"
+    },
+    {
+      "do": "key",
+      "key": "b"
+    }
+  ],
+  "probes": [
+    {
+      "js": "[L, i1.value, i2.value, nm(document.activeElement)]"
+    }
+  ]
+}

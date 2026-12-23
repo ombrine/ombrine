@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Shadow ::slotted() matches direct slotted elements, yields to light-DOM author rules unless !important, and ignores descendants</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<style>
+#s1 { color: rgb(1, 2, 3); }
+</style>
+<div id=host><span id=s1 class=hi>a</span><div id=s2><em id=em>b</em></div></div>
+<script>
+var host = document.getElementById("host");
+var sr = host.attachShadow({mode:"open"});
+sr.innerHTML = "<style>::slotted(span){color:rgb(200,0,0);background-color:rgb(0,150,0)} ::slotted(.hi){border-left:4px solid rgb(5,5,5) !important} ::slotted(div em){color:rgb(255,0,0)} ::slotted(div){background-color:rgb(10,20,30)}</style><slot></slot>";
+var s1=document.getElementById("s1"), s2=document.getElementById("s2"), em=document.getElementById("em");
+R.s1 = [getComputedStyle(s1).color, getComputedStyle(s1).backgroundColor, getComputedStyle(s1).borderLeftWidth];
+R.s2 = getComputedStyle(s2).backgroundColor;
+R.em = getComputedStyle(em).color;
+</script>
+</body></html>

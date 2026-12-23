@@ -30,6 +30,9 @@ func (b *Browser) handleWheel(e platform.WheelEvent) {
 	if b.saveDialogWheel(e) { // downloads.go
 		return
 	}
+	if b.assistWheel(e) { // assistant_panel.go
+		return
+	}
 	zoomMods := e.Mods.Ctrl() || accelMods(e.Mods)
 	if !zoomMods && b.tabWheel(e) { // tabstrip.go: scrolls an overflowing tab strip
 		return

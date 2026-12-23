@@ -195,7 +195,7 @@ func (w *Window) installHighlights() {
 		delete(h.set, o)
 		for i, x := range h.ranges {
 			if x == o {
-				h.ranges = append(h.ranges[:i:i], h.ranges[i+1:]...)
+				h.ranges = withoutAt(h.ranges, i)
 				break
 			}
 		}

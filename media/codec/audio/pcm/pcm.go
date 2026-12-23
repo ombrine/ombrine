@@ -236,7 +236,7 @@ func (d *Decoder) SetCodecDelay(t time.Duration) {
 func (d *Decoder) resetDelay() {
 	d.delay = 0
 	if d.rate > 0 && d.delayNS > 0 {
-		d.delay = int((int64(d.delayNS)*int64(d.rate) + int64(time.Second)/2) / int64(time.Second))
+		d.delay = audio.DurationFrames(d.delayNS, d.rate)
 	}
 }
 
@@ -278,7 +278,7 @@ func (d *Decoder) Decode(s media.Sample) (b *audio.Buffer, err error) {
 		pts += framesToDur(skip, d.rate)
 	}
 	if s.DiscardPadding > 0 && frames > 0 {
-		drop := int((int64(s.DiscardPadding)*int64(d.rate) + int64(time.Second)/2) / int64(time.Second))
+		drop := audio.DurationFrames(s.DiscardPadding, d.rate)
 		drop = min(drop, frames)
 		frames -= drop
 		out = out[:frames*ch]
@@ -394,13 +394,14 @@ func Convert(dst []float32, src []byte, e Encoding) {
 	}
 }
 
-// finite32 maps NaN and ±Inf to 0 (hostile float PCM must not poison the
-// mixer); finite values pass unclipped.
+// finite32 maps NaN and ±Inf to 0 and clamps absurd magnitudes to ±1e30,
+// as finite64 does (hostile float PCM must not poison the mixer or the
+// resampler: filter overshoot on ±MaxFloat32 overflows to ±Inf).
 func finite32(v float32) float32 {
 	if v-v != 0 { // NaN or Inf
 		return 0
 	}
-	return v
+	return min(max(v, -1e30), 1e30)
 }
 
 func finite64(v float64) float32 {

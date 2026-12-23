@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D unbounded composite ops clear pixels outside drawn shape inside clip region",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Range.getClientRects and getBoundingClientRect for single-line, multi-line wrapped text, and collapsed range</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=box style="position:absolute;left:20px;top:20px;width:120px;font:16px/20px 'DejaVu Sans',sans-serif">alpha beta gamma delta epsilon</div>
+<script>
+var t = document.getElementById("box").firstChild;
+var r1 = document.createRange(); r1.setStart(t, 0); r1.setEnd(t, 5);
+var b1 = r1.getBoundingClientRect();
+R.single = [r1.getClientRects().length, b1.width > 20, b1.height > 10 && b1.height <= 26, Math.round(b1.left), Math.round(b1.top)];
+
+var r2 = document.createRange(); r2.setStart(t, 0); r2.setEnd(t, t.length);
+var rects2 = r2.getClientRects();
+var b2 = r2.getBoundingClientRect();
+R.multi = [rects2.length >= 2, b2.height > b1.height * 1.5, Math.round(b2.left)];
+
+var r3 = document.createRange(); r3.setStart(t, 3); r3.setEnd(t, 3);
+var b3 = r3.getBoundingClientRect();
+R.collapsed = [Math.round(b3.width), b3.height > 10, b3.left > 20];
+</script>
+</body></html>

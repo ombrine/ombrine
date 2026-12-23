@@ -17,11 +17,12 @@ func establishesFixedCB(b *Box) bool {
 	if len(cs.Filter) > 0 || len(cs.BackdropFilter) > 0 || !cs.Perspective.IsNone() && cs.Perspective.Unit != 0 && cs.Perspective.Unit != css.UnitNone {
 		return true
 	}
-	if cs.Contain&(css.ContainLayout|css.ContainPaint) != 0 || cs.ContentVisibility != css.ContentVisibilityVisible {
-		return true // layout/paint containment (content-visibility implies both)
+	if (cs.Contain&(css.ContainLayout|css.ContainPaint) != 0 || cs.ContentVisibility != css.ContentVisibilityVisible) && b.kind != kindInline {
+		return true // layout/paint containment (content-visibility implies both); no effect on inline boxes
 	}
 	for _, w := range cs.WillChange {
-		if w == "transform" || w == "filter" || w == "backdrop-filter" || w == "perspective" {
+		switch w {
+		case "transform", "translate", "rotate", "scale", "filter", "backdrop-filter", "perspective":
 			return true
 		}
 	}

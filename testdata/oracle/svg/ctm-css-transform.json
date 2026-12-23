@@ -1,0 +1,11 @@
+{
+  "title": "SVG getCTM and getScreenCTM with CSS transform property",
+  "probes": [
+    {
+      "js": "window.res"
+    },
+    {
+      "paint": "#cc3300"
+    }
+  ]
+}

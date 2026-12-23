@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>typeMismatch for email/multiple-email/url and patternMismatch edge cases</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}.r{height:40px}</style>
+</head><body>
+<input id=e1 type=email value="a@b.c"><input id=e2 type=email value="not-email"><input id=e3 type=email multiple value="a@b.c, d@e.f"><input id=e4 type=email multiple value="a@b.c, bad"><input id=u1 type=url value="https://example.com"><input id=u2 type=url value="example.com"><input id=p1 pattern="[a-z]{3}" value="abc"><input id=p2 pattern="[a-z]{3}" value="abcd"><input id=p3 pattern="[a-z]{3}" value=""><input id=p4 pattern="[unclosed" value="abc">
+</body></html>

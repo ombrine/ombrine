@@ -1,0 +1,15 @@
+{
+  "title": "overscroll-behavior computed values, non-inheritance, and axis independence when chaining vertical wheel scroll",
+  "kind": "interact",
+  "steps": [
+    {"do": "wheel", "sel": "#s", "dy": 120}
+  ],
+  "probes": [
+    {"css": "#ob1", "prop": "overscroll-behavior-x"},
+    {"css": "#ob1", "prop": "overscroll-behavior-y"},
+    {"css": "#ob1c", "prop": "overscroll-behavior-x"},
+    {"css": "#ob2", "prop": "overscroll-behavior-x"},
+    {"css": "#ob2", "prop": "overscroll-behavior-y"},
+    {"js": "window.scrollY > 0"}
+  ]
+}

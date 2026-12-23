@@ -1,0 +1,9 @@
+{
+  "title": "content-visibility:auto onscreen renders children while applying paint containment clipping and fixed CB",
+  "probes": [
+    {"layout": "#fx"},
+    {"paint": "#cc2288"},
+    {"hit": [60, 50]},
+    {"hit": [150, 50]}
+  ]
+}

@@ -221,7 +221,8 @@ func (d *Decoder) Conceal(dur time.Duration) (b *audio.Buffer, err error) {
 	if !d.configured {
 		return nil, audio.ErrNotConfigured
 	}
-	n := int(int64(dur) * outRate / int64(time.Second))
+	// Clamp before multiplying: a huge dur would overflow int64.
+	n := int(int64(min(max(dur, 0), time.Second)) * outRate / int64(time.Second))
 	n -= n % (outRate / 400)
 	n = min(n, maxConceal)
 	if n <= 0 {

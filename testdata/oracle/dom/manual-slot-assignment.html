@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Manual slotAssignment uses slot.assign(), moves nodes between slots, ignores non-direct children, and fires slotchange</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=host><span id=a>A</span><span id=b>B</span><div><i id=nested>N</i></div></div>
+<script>
+window.done = false;
+var host = document.getElementById("host");
+var sr = host.attachShadow({mode:"open", slotAssignment:"manual"});
+sr.innerHTML = "<slot id=s1></slot><slot id=s2></slot>";
+var s1 = sr.getElementById("s1"), s2 = sr.getElementById("s2");
+sr.addEventListener("slotchange", function(e){ log("sc:"+e.target.id); });
+R.mode = sr.slotAssignment;
+R.initial = [s1.assignedNodes().length, s2.assignedNodes().length];
+s1.assign(document.getElementById("a"), document.getElementById("nested"));
+R.afterAssign1 = [s1.assignedNodes().map(D), document.getElementById("a").assignedSlot===s1, document.getElementById("nested").assignedSlot];
+s2.assign(document.getElementById("a"), document.getElementById("b"));
+R.afterReassign = [s1.assignedNodes().map(D), s2.assignedNodes().map(D)];
+Promise.resolve().then(function(){
+  R.events = L;
+  window.done = true;
+});
+</script>
+</body></html>

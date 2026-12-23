@@ -1,0 +1,12 @@
+{
+  "title": "aspect-ratio item in single-line vs multi-line definite-height row flex container",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "title": "Button containing block children, inline-block children, and display:flex / display:grid",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#b3"
+    }
+  ]
+}

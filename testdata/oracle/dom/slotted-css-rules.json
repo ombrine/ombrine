@@ -1,0 +1,9 @@
+{
+  "title": "Shadow ::slotted() matches direct slotted elements, yields to light-DOM author rules unless !important, and ignores descendants",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

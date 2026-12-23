@@ -1,0 +1,11 @@
+{
+  "title": "dialog.showModal focuses autofocus/first focusable descendant, close() preserves returnValue when omitted, and fires async close event",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ],
+  "known_failure": "webapi: dialog.close() does not restore focus to the element focused before showModal()"
+}

@@ -1,0 +1,29 @@
+{
+  "title": "<ruby> with multiple base/rt pairs wraps between pairs in a narrow container",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#d"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#t1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#t2"
+    },
+    {
+      "layout": "#b3"
+    },
+    {
+      "layout": "#t3"
+    }
+  ],
+  "known_failure": "layout: ruby layout is not implemented (rt laid out inline after the base)"
+}

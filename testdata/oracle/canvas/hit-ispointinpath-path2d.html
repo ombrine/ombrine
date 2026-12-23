@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>hit-ispointinpath-path2d</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="100" height="100"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+var p = new Path2D();
+p.rect(0, 0, 20, 20);
+p.rect(5, 5, 10, 10);
+x.translate(30, 40);
+x.scale(2, 2);
+// p now spans [30..70, 40..80], inner hole [40..60, 50..70]
+window.res = {
+  origOut: x.isPointInPath(p, 10, 10),
+  ringNZ: x.isPointInPath(p, 35, 45, "nonzero"),
+  holeNZ: x.isPointInPath(p, 50, 60, "nonzero"),
+  holeEO: x.isPointInPath(p, 50, 60, "evenodd"),
+  outside: x.isPointInPath(p, 75, 60)
+};
+</script>
+</body></html>

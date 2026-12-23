@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D save/restore preserves all drawing state properties and ignores extra restore",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

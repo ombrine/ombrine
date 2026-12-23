@@ -98,7 +98,7 @@ func TestSec3WebAudioCrossOriginSilence(t *testing.T) {
 	defer victim.Close()
 	type variant struct {
 		name, src, attrs, switchTo string
-		wantSamples            bool
+		wantSamples                bool
 	}
 	variants := []variant{
 		{name: "cross-origin-no-cors", src: victim.URL + "/voicemail.wav"},
@@ -251,7 +251,7 @@ const t = setInterval(() => {
 	defer ad.Close()
 	for _, c := range []struct {
 		name, frame, allow string
-		want                bool
+		want               bool
 	}{
 		{"cross-origin-no-allow", ad.URL + "/f", "", false},
 		{"cross-origin-allow-autoplay", ad.URL + "/f", `allow="autoplay"`, true},

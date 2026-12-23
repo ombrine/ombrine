@@ -1,0 +1,11 @@
+{
+  "title": "ResizeObserver inlineSize/blockSize swap for writing-mode: vertical-rl while contentRect width/height stay physical",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ],
+  "known_failure": "webapi: ResizeObserver box sizes are physical; inlineSize/blockSize must follow writing-mode"
+}

@@ -1,0 +1,13 @@
+{
+  "title": "computed serialization of contain keywords, combinations, and invalid size+inline-size rejection",
+  "probes": [
+    {"css": "#c1", "prop": "contain"},
+    {"css": "#c2", "prop": "contain"},
+    {"css": "#c3", "prop": "contain"},
+    {"css": "#c4", "prop": "contain"},
+    {"css": "#c5", "prop": "contain"},
+    {"css": "#c6", "prop": "contain"},
+    {"css": "#c7", "prop": "contain"},
+    {"css": "#c8", "prop": "contain"}
+  ]
+}

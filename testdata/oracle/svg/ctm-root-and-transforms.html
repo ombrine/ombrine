@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>ctm-root-and-transforms</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<div style="margin-left:30px;margin-top:20px">
+<svg id="s" width="200" height="100" viewBox="0 0 100 50" xmlns="http://www.w3.org/2000/svg">
+  <g id="g1" transform="translate(10, 5)">
+    <rect id="r1" x="0" y="0" width="10" height="10" transform="scale(2, 3)" fill="#000"/>
+  </g>
+</svg>
+</div>
+<script>
+function r2(v){return Math.round(v*100)/100;}function rb(b){return [r2(b.x),r2(b.y),r2(b.width),r2(b.height)];}function rm(m){return m?[r2(m.a),r2(m.b),r2(m.c),r2(m.d),r2(m.e),r2(m.f)]:null;}
+window.res = {
+  sCTM: rm(document.getElementById("s").getCTM()),
+  sScreen: rm(document.getElementById("s").getScreenCTM()),
+  gCTM: rm(document.getElementById("g1").getCTM()),
+  gScreen: rm(document.getElementById("g1").getScreenCTM()),
+  rCTM: rm(document.getElementById("r1").getCTM()),
+  rScreen: rm(document.getElementById("r1").getScreenCTM())
+};
+</script>
+</body></html>

@@ -1,0 +1,19 @@
+{
+  "title": "align-items: last baseline with nested column-reverse and wrap-reverse flex containers",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#cr-ref"
+    },
+    {
+      "layout": "#cr"
+    },
+    {
+      "layout": "#wr-ref"
+    },
+    {
+      "layout": "#wr"
+    }
+  ],
+  "known_failure": "layout/flex: first/last baseline of column-reverse and wrap-reverse containers are taken from the wrong end"
+}

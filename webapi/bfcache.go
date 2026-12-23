@@ -149,6 +149,9 @@ func (w *Window) BFCacheBlockers() []string {
 	if w.idbBusy() {
 		r = append(r, "indexeddb-event")
 	}
+	if w.rtcBlocksBFCache() {
+		r = append(r, "webrtc") // an open RTCPeerConnection (closed ones do not block)
+	}
 	return r
 }
 

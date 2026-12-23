@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Clicking a label[for] pointing to a text input focuses the input and dispatches a synthetic click on it</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.L=[];function log(s){L.push(String(s))}</script>
+</head><body>
+<label id=lab for=txt style="position:absolute;left:10px;top:10px;width:120px;height:24px;background:#eef">Username</label><input id=txt type=text style="position:absolute;left:10px;top:50px;width:150px;height:24px"><script>["click","focus"].forEach(function(ev){txt.addEventListener(ev,function(){log(ev+":txt")});});lab.addEventListener("click",function(){log("click:lab")});</script>
+</body></html>

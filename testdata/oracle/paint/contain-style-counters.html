@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>contain-style-counters</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#root{counter-reset:n 0}
+.inc1{counter-increment:n 1}
+.inc8{counter-increment:n 8}
+#scoped{contain:style}
+#after{display:inline-block}
+#after::before{content:counter(n,upper-roman)}
+</style></head>
+<body>
+<div id=root>
+  <div class=inc1></div>
+  <div id=scoped><div class=inc8></div></div>
+  <div id=after></div>
+</div>
+</body></html>

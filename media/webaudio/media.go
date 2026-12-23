@@ -303,6 +303,13 @@ func DecodeAudioData(data []byte, rate float64) (buf *Buffer, err error) {
 		// Format change mid-stream (implicit SBR, chained Ogg): convert
 		// to the first format.
 		if b.Channels != srcCh {
+			if mixer != nil {
+				// A chained stream can change channel count more than
+				// once: rebuild for each new input format.
+				if in, _ := mixer.Channels(); in != b.Channels {
+					mixer = nil
+				}
+			}
 			if mixer == nil {
 				mixer = mix.New(b.Channels, b.LayoutOf(), srcCh, srcL)
 			}
@@ -337,7 +344,11 @@ func DecodeAudioData(data []byte, rate float64) (buf *Buffer, err error) {
 		if est := int64(r.OutputFrames(len(pcm)/srcCh)) * int64(srcCh); est > MaxBufferSamples {
 			return nil, ErrBufferTooLarge
 		}
-		out := r.Process(make([]float32, 0, r.OutputFrames(len(pcm)/srcCh)*srcCh), pcm)
+		// OutputFrames is loose at extreme ratios (it scales the filter
+		// history by outRate/srcRate: 215 MB for 5 frames at 1 Hz), so
+		// preallocate the expected length and let append grow the rest.
+		want := int64(len(pcm)/srcCh)*int64(outRate)/int64(srcRate) + 64
+		out := r.Process(make([]float32, 0, min(want, MaxBufferSamples/int64(srcCh))*int64(srcCh)), pcm)
 		pcm = r.Flush(out)
 	}
 	frames := len(pcm) / srcCh

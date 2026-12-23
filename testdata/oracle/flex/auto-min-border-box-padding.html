@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>min-width: 0 with box-sizing: border-box and padding cannot shrink below border+padding</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.f{display:flex;width:100px;margin-bottom:10px}
+.i{flex:1 1 80px;box-sizing:border-box;padding:0 30px;border:5px solid #000;min-width:0;height:30px}
+.c{width:50px;height:10px}
+</style></head>
+<body>
+<div class=f><div id=a class=i><div class=c></div></div><div id=b class=i><div class=c></div></div></div>
+</body></html>

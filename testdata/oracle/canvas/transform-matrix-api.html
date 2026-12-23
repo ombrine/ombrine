@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>transform-matrix-api</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="40" height="40"></canvas>
+<script>
+function r3(v){return Math.round(v*1000)/1000;}
+function rm(m){return [r3(m.a),r3(m.b),r3(m.c),r3(m.d),r3(m.e),r3(m.f)];}
+var x = document.getElementById("c").getContext("2d");
+x.translate(10, 20);
+x.scale(2, 3);
+x.rotate(Math.PI/2);
+var m1 = rm(x.getTransform());
+var copy = x.getTransform();
+copy.e = 999;
+var stillE = r3(x.getTransform().e);
+x.translate(NaN, 5);
+x.scale(Infinity, 1);
+var afterNonFinite = rm(x.getTransform());
+x.setTransform({m11: 3, m12: 0, m21: 0, m22: 4, m41: 5, m42: 6});
+var fromDict = rm(x.getTransform());
+var mismatchErr = "";
+try { x.setTransform({a: 1, m11: 2}); } catch (e) { mismatchErr = e.name; }
+x.setTransform(2, 1, 0, 3, 7, 8);
+var from6 = rm(x.getTransform());
+x.resetTransform();
+var afterReset = rm(x.getTransform());
+window.res = {
+  m1: m1, stillE: stillE, afterNonFinite: afterNonFinite,
+  fromDict: fromDict, mismatchErr: mismatchErr, from6: from6, afterReset: afterReset
+};
+</script>
+</body></html>

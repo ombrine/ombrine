@@ -163,16 +163,16 @@ func truncTitle(t string) string {
 	return t
 }
 
-// historyTrimSlack is how far the visit list may grow past
-// MaxHistoryVisits before the oldest visits are dropped (in one go, so a
-// full history does not copy every visit on each Add).
+// historyTrimSlack is how many of the oldest visits are dropped at once
+// when the list grows past MaxHistoryVisits (so a full history does not
+// copy every visit on each Add).
 const historyTrimSlack = MaxHistoryVisits / 64
 
 func (h *History) addLocked(v Visit) {
 	h.visits = append(h.visits, v)
 	h.idx.addVisit(v)
-	if len(h.visits) > MaxHistoryVisits+historyTrimSlack {
-		n := len(h.visits) - MaxHistoryVisits
+	if len(h.visits) > MaxHistoryVisits {
+		n := len(h.visits) - (MaxHistoryVisits - historyTrimSlack)
 		for _, old := range h.visits[:n] {
 			h.idx.dropVisit(old)
 		}
@@ -198,10 +198,15 @@ func (h *History) deleteLocked(url string) bool {
 // deleteWhereLocked removes the visits for which del reports true.
 func (h *History) deleteWhereLocked(del func(v *Visit) bool) bool {
 	out := h.visits[:0]
+	var touched map[string]bool // URLs that lost some visits
 	for i := range h.visits {
 		v := h.visits[i]
 		if del(&v) {
 			h.idx.dropVisit(v)
+			if touched == nil {
+				touched = map[string]bool{}
+			}
+			touched[v.URL] = true
 			continue
 		}
 		out = append(out, v)
@@ -209,7 +214,55 @@ func (h *History) deleteWhereLocked(del func(v *Visit) bool) bool {
 	removed := len(out) != len(h.visits)
 	clear(h.visits[len(out):])
 	h.visits = out
+	if removed {
+		h.refreshEntriesLocked(touched)
+	}
 	return removed
+}
+
+// refreshEntriesLocked recomputes the sampled visit times and the title
+// of URLs that kept some visits after a deletion (the index only samples
+// the newest visits, so it cannot undo the deletion of those by itself).
+func (h *History) refreshEntriesLocked(urls map[string]bool) {
+	type acc struct {
+		e       *urlEntry
+		recent  [maxSampledVisits]int64
+		title   string
+		titleMs int64
+	}
+	accs := map[string]*acc{}
+	for u := range urls {
+		if e := h.idx.entry(u); e != nil {
+			accs[u] = &acc{e: e, titleMs: -1 << 62}
+		}
+	}
+	if len(accs) == 0 {
+		return
+	}
+	for _, v := range h.visits {
+		a := accs[v.URL]
+		if a == nil {
+			continue
+		}
+		ms := v.Time.UnixMilli()
+		for i := range a.recent {
+			if ms >= a.recent[i] {
+				copy(a.recent[i+1:], a.recent[i:len(a.recent)-1])
+				a.recent[i] = ms
+				break
+			}
+		}
+		if v.Title != "" && ms >= a.titleMs {
+			a.title, a.titleMs = v.Title, ms
+		}
+	}
+	for _, a := range accs {
+		a.e.recent = a.recent
+		a.e.fhour = 0
+		if a.title != a.e.title {
+			h.idx.setEntryTitle(a.e, a.title)
+		}
+	}
 }
 
 // appendLocked writes one record to the journal (no-op in memory).
@@ -376,7 +429,9 @@ func (h *History) Delete(url string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.deleteLocked(url) {
-		h.appendLocked(journalRecord{Op: "d", URL: url})
+		// rewrite the journal (as DeleteVisits): the URL and its title
+		// are gone from the disk, not just marked deleted
+		h.compactLocked()
 	}
 }
 
@@ -400,6 +455,9 @@ func (h *History) DeleteVisits(url string, from, to time.Time) bool {
 // number of visits removed.
 func (h *History) DeleteHost(host string) int {
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1] // an IPv6 site key (SiteKey); URLHost has no brackets
+	}
 	if host == "" {
 		return 0
 	}
@@ -497,6 +555,7 @@ func (h *History) close() error {
 	defer h.mu.Unlock()
 	h.closed = true
 	if h.f != nil {
+		_ = h.f.Sync() // the appended records survive a crash after close
 		err := h.f.Close()
 		h.f = nil
 		return err

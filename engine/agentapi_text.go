@@ -188,7 +188,9 @@ func (c *agentTextCol) run(ds0 *docState, root *dom.Node) {
 		}
 		switch n.LocalName {
 		case "script", "style", "template", "noscript", "head", "title":
-			if n.IsHTML() {
+			// noscript content is shown (and parsed as elements) when
+			// scripts are blocked (sitesettings.go)
+			if n.IsHTML() && (n.LocalName != "noscript" || ds.scripting) {
 				continue
 			}
 		case "br":

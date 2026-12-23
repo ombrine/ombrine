@@ -2,6 +2,7 @@ package spell
 
 import (
 	"math/bits"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ const (
 	sugTimeBudget    = 40 * time.Millisecond
 	maxNgramRoots    = 200
 	maxNgramGuesses  = 200
+	maxTryRunes      = 256 // distinct TRY characters used by the edit methods
 )
 
 type ngramIndex struct {
@@ -110,14 +112,20 @@ type suggester struct {
 	deadline time.Time
 	cpd      bool // accept compounds
 	st       checkState
+	over     bool // the time box ran out: no more candidates are checked
 }
 
-func (s *suggester) timeUp() bool { return time.Now().After(s.deadline) }
+func (s *suggester) timeUp() bool {
+	if !s.over && time.Now().After(s.deadline) {
+		s.over = true
+	}
+	return s.over
+}
 
 // ok checks a candidate (no forbidden or NOSUGGEST words; compounds only
 // in the compound pass).
 func (s *suggester) ok(w string) bool {
-	if w == "" || len(w) > maxWordBytes {
+	if w == "" || len(w) > maxWordBytes || s.timeUp() {
 		return false
 	}
 	d := s.d
@@ -335,6 +343,10 @@ func (d *Dict) suggest(word string, max, depth int) []string {
 	})
 	var out []string
 	for _, c := range all {
+		// the final checks are lookups too: a grace period, then stop
+		if time.Now().After(deadline.Add(sugTimeBudget)) {
+			break
+		}
 		w := c.word
 		// affix-only entries ("-fahrrad") are no corrections
 		if (strings.HasPrefix(w, "-") && !strings.HasPrefix(word, "-")) || (strings.HasSuffix(w, "-") && !strings.HasSuffix(word, "-")) {
@@ -356,6 +368,10 @@ func (d *Dict) suggest(word string, max, depth int) []string {
 		}
 		if dots != "" && a.sugsWithDots {
 			w += dots
+		}
+		// two candidates can render alike after OCONV or the dots
+		if slices.Contains(out, w) {
+			continue
 		}
 		out = append(out, w)
 		if len(out) >= max {
@@ -429,7 +445,10 @@ func (s *suggester) generate() {
 }
 
 func (s *suggester) rep(w string) {
-	for _, r := range s.d.a.reps {
+	for i, r := range s.d.a.reps {
+		if s.over || i&255 == 255 && s.timeUp() {
+			return
+		}
 		for k, n := 0, 0; k <= len(w) && n < 20; n++ {
 			idx := strings.Index(w[k:], r.from)
 			if idx < 0 {
@@ -485,6 +504,9 @@ func (s *suggester) mapRelated(rs []rune) {
 		}
 		matched := false
 		for _, m := range maps {
+			if s.over {
+				return
+			}
 			for _, from := range m {
 				if from == "" || !strings.HasPrefix(rest, from) {
 					continue
@@ -572,7 +594,18 @@ func (s *suggester) tryChars() []rune {
 	if t == "" {
 		t = "esianrtolcdugmphbyfvkwz"
 	}
-	return []rune(t)
+	// TRY can be a whole 64 KiB line: each rune costs a lookup per
+	// position, so keep the first maxTryRunes distinct ones
+	var out []rune
+	for _, r := range t {
+		if !slices.Contains(out, r) {
+			out = append(out, r)
+			if len(out) >= maxTryRunes {
+				break
+			}
+		}
+	}
+	return out
 }
 
 func (s *suggester) forgotChar(rs []rune) {
@@ -580,6 +613,9 @@ func (s *suggester) forgotChar(rs []rune) {
 	for i := 0; i <= len(rs); i++ {
 		pre, post := string(rs[:i]), string(rs[i:])
 		for _, t := range try {
+			if s.over {
+				return
+			}
 			s.add(pre+string(t)+post, 0)
 		}
 		if s.timeUp() {
@@ -617,6 +653,9 @@ func (s *suggester) badChar(rs []rune) {
 	c := append([]rune(nil), rs...)
 	for i, r := range rs {
 		for _, t := range try {
+			if s.over {
+				return
+			}
 			if t == r {
 				continue
 			}

@@ -1,7 +1,6 @@
 package layout
 
 import (
-	"browser/css"
 	"browser/dom"
 	"browser/internal/geom"
 )
@@ -78,14 +77,15 @@ func (t *Tree) OwnClip(n *dom.Node) (ClipAncestor, bool) {
 }
 
 func (t *Tree) clipOf(p *Box, gen int) ClipAncestor {
+	cx, cy := p.clipAxes()
 	cw, ch := p.clientSize()
 	br := borderRect(p)
 	r := geom.RectXYWH(br.Min.X+p.border.Left, br.Min.Y+p.border.Top, cw, ch)
 	return ClipAncestor{
 		Node:   p.Node,
 		Rect:   t.docRectOf(p, r, gen),
-		ClipX:  p.Style.OverflowX != css.OverflowVisible,
-		ClipY:  p.Style.OverflowY != css.OverflowVisible,
+		ClipX:  cx,
+		ClipY:  cy,
 		Scroll: p.isScrollContainer(),
 	}
 }

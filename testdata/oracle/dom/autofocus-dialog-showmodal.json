@@ -1,0 +1,9 @@
+{
+  "title": "dialog.showModal() focuses an autofocus descendant inside the dialog",
+  "source": "original",
+  "probes": [
+    {
+      "js": "[dlg.open, document.activeElement.id]"
+    }
+  ]
+}

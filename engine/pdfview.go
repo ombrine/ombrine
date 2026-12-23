@@ -826,6 +826,7 @@ func (v *pdfViewer) nextJob() *pdfJob {
 	for !v.closed.Load() {
 		for len(v.jobs) > 0 {
 			j := v.jobs[len(v.jobs)-1]
+			v.jobs[len(v.jobs)-1] = nil
 			v.jobs = v.jobs[:len(v.jobs)-1]
 			if !j.cancel.Load() {
 				return j
@@ -834,6 +835,7 @@ func (v *pdfViewer) nextJob() *pdfJob {
 		// thumbnails once no page waits
 		for len(v.thumbJobs) > 0 {
 			j := v.thumbJobs[len(v.thumbJobs)-1]
+			v.thumbJobs[len(v.thumbJobs)-1] = nil
 			v.thumbJobs = v.thumbJobs[:len(v.thumbJobs)-1]
 			if !j.cancel.Load() {
 				return j

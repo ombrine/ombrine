@@ -1,0 +1,12 @@
+{
+  "title": "Textarea initial newline stripping, defaultValue vs value, textLength, and form reset",
+  "source": "original",
+  "probes": [
+    {
+      "js": "[t.value, t.defaultValue, t.textLength, t2.value]"
+    },
+    {
+      "js": "(function(){t.value='changed\\r\\nline';var a=[t.value,t.defaultValue,t.textLength];f.reset();a.push(t.value);return a;})()"
+    }
+  ]
+}

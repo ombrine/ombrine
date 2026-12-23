@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>repeat(auto-fill, minmax(80px, 1fr)) on content-sized grids with max-width and min-width constraints</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g1{display:inline-grid;vertical-align:top;max-width:260px;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));gap:10px;grid-auto-rows:20px}
+#g2{display:inline-grid;vertical-align:top;min-width:350px;grid-template-columns:repeat(auto-fill,minmax(80px,1fr));gap:10px;grid-auto-rows:20px}
+</style></head>
+<body>
+<div><div id=g1><div id=a1></div><div id=a2></div><div id=a3></div><div id=a4></div></div></div>
+<div style="margin-top:10px"><div id=g2><div id=b1></div><div id=b2></div><div id=b3></div><div id=b4></div></div></div>
+</body></html>

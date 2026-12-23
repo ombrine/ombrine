@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>fit-content() with spanning item, item min-content > limit, and percentage argument in definite vs indefinite width</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g1{display:grid;grid-template-columns:fit-content(100px) fit-content(100px);width:300px;margin-bottom:10px}
+#g2{display:grid;grid-template-columns:fit-content(30%) fit-content(30%);width:300px;margin-bottom:10px}
+#g3{display:inline-grid;grid-template-columns:fit-content(30%) fit-content(30%)}
+.sp{grid-column:1/3;height:20px}
+.s{display:inline-block;width:45px;height:10px}
+.big{width:130px;height:10px}
+.w180{width:180px;height:10px}
+</style></head>
+<body>
+<div id=g1><div id=a1><div class=big></div></div><div id=a2><span class=s></span> <span class=s></span> <span class=s></span></div><div id=a3 class=sp><div class=w180></div></div></div>
+<div id=g2><div id=b1><span class=s></span> <span class=s></span> <span class=s></span></div><div id=b2><span class=s></span></div></div>
+<div><div id=g3><div id=c1><span class=s></span> <span class=s></span> <span class=s></span></div><div id=c2><span class=s></span></div></div></div>
+</body></html>

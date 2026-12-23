@@ -1,0 +1,20 @@
+{
+  "title": "Intrinsic width of input[type=number]: default vs size=5 (HTML spec: size does not apply to number)",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#n1"
+    },
+    {
+      "layout": "#n2"
+    },
+    {
+      "js": "Math.abs(n1.getBoundingClientRect().width - n2.getBoundingClientRect().width) <= 1"
+    },
+    {
+      "css": "#n1",
+      "prop": "box-sizing"
+    }
+  ]
+}

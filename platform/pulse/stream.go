@@ -517,8 +517,9 @@ func (s *Stream) Drain() error {
 			return err
 		}
 	}
+	wait := min(max(pending, 0)+s.sinkLatencyNow(), maxDrainWait)
 	_, err := s.c.callTimeout(cmdDrainPlaybackStream, func(w *tsWriter) { w.u32(s.channel) },
-		pending+s.sinkLatencyNow()+replyTimeout, false)
+		wait+replyTimeout, false)
 	if err != nil {
 		return s.opErr(err)
 	}

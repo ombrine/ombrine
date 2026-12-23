@@ -1,0 +1,10 @@
+{
+  "title": "customElements.whenDefined resolves with the constructor, rejects invalid names, and customElements.upgrade upgrades detached subtrees",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

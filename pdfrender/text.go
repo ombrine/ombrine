@@ -63,7 +63,15 @@ func (in *interp) showText(s []byte) {
 	}
 	size := gs.fontSize
 	th := gs.hscale
-	for len(s) > 0 {
+	for k := 0; len(s) > 0; k++ {
+		// per-glyph lookups (codespace, CID, ToUnicode, widths) can be
+		// slow on hostile fonts: poll the deadline/interrupt
+		if k&255 == 255 {
+			if err := in.b.Err(); err != nil {
+				in.fail(err)
+				return
+			}
+		}
 		code, n := f.nextCode(s)
 		if n <= 0 {
 			n = 1

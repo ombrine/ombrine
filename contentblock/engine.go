@@ -139,7 +139,8 @@ type reqCtx struct {
 	hostEnd    int
 	host       string
 	tokBuf     [maxURLTokens]uint32
-	tok        []uint32   // hashes of the URL's tokens (tokBuf, or all of a long URL's distinct tokens)
+	nTok       int        // tokBuf[:nTok] are the hashes of the URL's tokens
+	tokAll     []uint32   // all of a long URL's distinct tokens (instead of tokBuf)
 	srcHashes  [16]uint64 // hashes of SourceHost and its parent domains
 	nSrc       int
 	srcHashed  bool
@@ -151,6 +152,15 @@ type reqCtx struct {
 }
 
 // prepare fills c for r; false if the URL has no host.
+// tokens returns the hashes of the URL's tokens. (Not a slice field of
+// tokBuf: a self-reference would move every reqCtx to the heap.)
+func (c *reqCtx) tokens() []uint32 {
+	if c.tokAll != nil {
+		return c.tokAll
+	}
+	return c.tokBuf[:c.nTok]
+}
+
 func (c *reqCtx) prepare(r *Request) bool {
 	c.r = r
 	c.orig = r.URL
@@ -172,9 +182,9 @@ func (c *reqCtx) prepare(r *Request) bool {
 	c.hostStart, c.hostEnd = hs, he
 	c.host = c.url[hs:he]
 	n, overflow := urlTokens(c.url, &c.tokBuf)
-	c.tok = c.tokBuf[:n]
+	c.nTok = n
 	if overflow {
-		c.tok = urlTokensAll(c.url) // a very long URL: every distinct token
+		c.tokAll = urlTokensAll(c.url) // a very long URL: every distinct token
 	}
 	c.nHost = hashSuffixes(c.host, &c.hostHashes)
 	return true
@@ -257,7 +267,7 @@ func (e *Engine) matches(c *reqCtx, k int, out []uint32) []uint32 {
 	}
 	if len(ix.tokKeys) > 0 {
 		mask := uint32(len(ix.tokKeys) - 1)
-		for _, t := range c.tok {
+		for _, t := range c.tokens() {
 			for s := t & mask; len(out) < max; s = (s + 1) & mask {
 				key := ix.tokKeys[s]
 				if key == 0 {
@@ -325,7 +335,7 @@ func (e *Engine) find(c *reqCtx, k int) (uint32, bool) {
 	}
 	if len(ix.tokKeys) > 0 {
 		mask := uint32(len(ix.tokKeys) - 1)
-		for _, t := range c.tok {
+		for _, t := range c.tokens() {
 			for s := t & mask; ; s = (s + 1) & mask {
 				key := ix.tokKeys[s]
 				if key == 0 {
@@ -592,7 +602,7 @@ func (e *Engine) each(c *reqCtx, k int, fn func(uint32, *netFilter) bool) {
 	}
 	if len(ix.tokKeys) > 0 {
 		mask := uint32(len(ix.tokKeys) - 1)
-		for _, t := range c.tok {
+		for _, t := range c.tokens() {
 			for s := t & mask; ; s = (s + 1) & mask {
 				key := ix.tokKeys[s]
 				if key == 0 {

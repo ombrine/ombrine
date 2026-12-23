@@ -1,0 +1,9 @@
+{
+  "title": "Selection.deleteFromDocument mutates DOM, and addRange ignores a range from another document",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

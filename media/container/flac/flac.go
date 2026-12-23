@@ -11,6 +11,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"math"
 	"slices"
 	"time"
 
@@ -612,6 +613,9 @@ func samplesDur(n int64, rate int) time.Duration {
 		return 0
 	}
 	sec := n / int64(rate)
+	if sec >= math.MaxInt64/int64(time.Second) {
+		return math.MaxInt64 // saturate (36-bit sample numbers, 1 Hz rates, RF64 sizes)
+	}
 	rem := n % int64(rate)
 	return time.Duration(sec)*time.Second + time.Duration(rem*int64(time.Second)/int64(rate))
 }

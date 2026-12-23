@@ -1,0 +1,15 @@
+{
+  "title": "contain layout, paint, content, and strict establish stacking contexts, while contain size and style do not",
+  "probes": [
+    {"hit": [30, 30]},
+    {"hit": [85, 25]},
+    {"hit": [30, 105]},
+    {"hit": [85, 100]},
+    {"hit": [30, 180]},
+    {"hit": [30, 255]},
+    {"hit": [30, 330]},
+    {"hit": [85, 325]},
+    {"hit": [30, 405]},
+    {"hit": [85, 400]}
+  ]
+}

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Customized built-in elements with extends upgrade parsed is= attributes and createElement(..., {is})</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<button id=b1 is="x-btn" data-v="1">hi</button>
+<script>
+class XBtn extends HTMLButtonElement {
+  static get observedAttributes(){ return ["data-v"]; }
+  constructor(){ super(); log("ctor:"+(this.id||"new")); }
+  attributeChangedCallback(n,o,v){ log("attr:"+n+"="+v); }
+  connectedCallback(){ log("conn:"+(this.id||"new")); }
+}
+customElements.define("x-btn", XBtn, {extends: "button"});
+var b1 = document.getElementById("b1");
+var b2 = document.createElement("button", {is: "x-btn"}); b2.id="b2";
+document.body.appendChild(b2);
+var b3 = new XBtn(); b3.id="b3";
+R.inst = [b1 instanceof XBtn, b1 instanceof HTMLButtonElement, b2 instanceof XBtn, b3 instanceof XBtn, b3.tagName];
+R.log = L;
+</script>
+</body></html>

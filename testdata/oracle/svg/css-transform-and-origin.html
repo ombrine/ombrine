@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>css-transform-and-origin</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<style>
+#r1 { transform: translate(60px, 10px); }
+#r2 { transform-box: fill-box; transform-origin: center; transform: scale(2, 1); }
+#r3 { transform-box: view-box; transform-origin: 0 0; transform: translate(10px, 60px); }
+</style>
+<svg width="240" height="120" xmlns="http://www.w3.org/2000/svg">
+  <rect id="r1" x="0" y="0" width="30" height="30" transform="translate(10, 10)" fill="#e11010"/>
+  <rect id="r2" x="140" y="10" width="20" height="20" fill="#10e110"/>
+  <rect id="r3" x="0" y="0" width="40" height="20" fill="#1010e1"/>
+</svg>
+</body></html>

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>unresolvable percentage flex-basis in indefinite-height column flex behaves as content (ignoring height)</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.f{display:flex;flex-direction:column;width:200px;align-items:flex-start}
+.in{height:30px;width:50px}
+#a{flex:0 0 50%;height:120px}
+#b{flex:0 0 auto;height:120px}
+#c{flex:0 0 content;height:120px}
+</style></head>
+<body>
+<div class=f>
+  <div id=a><div class=in></div></div>
+  <div id=b><div class=in></div></div>
+  <div id=c><div class=in></div></div>
+</div>
+</body></html>

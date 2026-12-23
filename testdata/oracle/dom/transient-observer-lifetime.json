@@ -1,0 +1,10 @@
+{
+  "title": "Transient registrations on removed subtree nodes record mutations until microtask delivery, then expire",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "L"
+    }
+  ]
+}

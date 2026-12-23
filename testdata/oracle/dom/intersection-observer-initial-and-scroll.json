@@ -1,0 +1,10 @@
+{
+  "title": "IntersectionObserver delivers initial entries for visible and offscreen targets and updates on scroll",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "L"
+    }
+  ]
+}

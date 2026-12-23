@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D ctx.filter invert, brightness, opacity, none, invalid ignored, and save/restore",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

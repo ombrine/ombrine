@@ -1,0 +1,8 @@
+{
+  "title": "ImageData constructors, createImageData negative/copy forms, and error cases",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

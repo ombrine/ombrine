@@ -1,0 +1,25 @@
+{
+  "title": "vertical-align:text-top and text-bottom align to parent content area even when parent has large line-height leading",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#d"
+    },
+    {
+      "layout": "#ref"
+    },
+    {
+      "layout": "#tt"
+    },
+    {
+      "layout": "#tb"
+    },
+    {
+      "layout": "#top"
+    },
+    {
+      "layout": "#bot"
+    }
+  ]
+}

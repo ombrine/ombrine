@@ -1,0 +1,8 @@
+{
+  "title": "position:fixed vs position:absolute inside a scrolled transformed container",
+  "probes": [
+    {"layout": "#f"},
+    {"layout": "#a"},
+    {"hit": [40, 40]}
+  ]
+}

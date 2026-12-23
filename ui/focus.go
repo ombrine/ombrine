@@ -63,6 +63,15 @@ func (b *Browser) toolbarItems() []string {
 	if b.shieldShown() {
 		out = append(out, "shield") // shield.go
 	}
+	if b.chromeShown() { // jsbutton.go
+		if v := b.jsViewOf(t); b.jsShown() && v.usable {
+			out = append(out, "js")
+			if v.pinEnabled() {
+				out = append(out, "jspin")
+			}
+		}
+		out = append(out, "theme")
+	}
 	if b.downloadsButtonShown() {
 		out = append(out, "downloads") // downloads.go
 	}
@@ -299,6 +308,10 @@ func (b *Browser) activateChrome(name string) {
 		b.openPopup(popupSiteInfo, true)
 	case name == "shield":
 		b.openPopup(popupShield, true)
+	case name == "theme":
+		b.openPopup(popupTheme, true) // themebutton.go
+	case name == "js" || name == "jspin":
+		b.jsActivate(name) // jsbutton.go
 	case name == "downloads":
 		b.toggleDownloadsBubble() // downloads.go
 	case name == "newtab":
@@ -483,6 +496,8 @@ func (b *Browser) chromeItemRect(name string) (geom.Rect, bool) {
 		return b.siteIconRect(), true
 	case "shield":
 		return b.shieldRect(), true
+	case "js", "jspin", "theme":
+		return b.jsButtonRect(name), name == "theme" || b.jsShown()
 	case "downloads":
 		return b.downloadsButtonRect(), b.downloadsButtonShown()
 	}

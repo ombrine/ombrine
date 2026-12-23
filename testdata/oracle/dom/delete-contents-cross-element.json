@@ -1,0 +1,9 @@
+{
+  "title": "Range.deleteContents spanning two sibling paragraphs removes intermediate nodes and collapses accurately",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

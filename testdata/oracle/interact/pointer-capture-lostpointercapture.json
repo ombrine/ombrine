@@ -1,0 +1,24 @@
+{
+  "title": "setPointerCapture delivers gotpointercapture, retargets pointermove/pointerup, and implicitly fires lostpointercapture after pointerup",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "down",
+      "sel": "#a"
+    },
+    {
+      "do": "move",
+      "sel": "#b"
+    },
+    {
+      "do": "up",
+      "sel": "#b"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    }
+  ]
+}

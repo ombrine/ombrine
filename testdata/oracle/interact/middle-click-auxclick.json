@@ -1,0 +1,17 @@
+{
+  "title": "Middle click dispatches auxclick with button=1 and neither click nor contextmenu",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#box",
+      "button": "middle"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    }
+  ]
+}

@@ -5,7 +5,6 @@ import (
 	"math"
 
 	"browser/css"
-	"browser/gfx"
 	"browser/gfx/filter"
 	"browser/internal/geom"
 )
@@ -37,49 +36,15 @@ func itemBackdrop(it *ditem) bool {
 }
 
 // applyBackdrop filters the canvas target under item it's border box
-// (the current clip applied) with its box's backdrop-filter.
+// (the current clip applied) with its box's backdrop-filter
+// (vpbackdrop.go applyBackdrop).
 func (p *painter) applyBackdrop(it *ditem) {
-	if p.c.VectorSink() != nil || it.opacity <= 0 {
+	if p.c.VectorSink() != nil || it.opacity <= 0 || p.t.split.noBackdrop {
 		return
 	}
 	b := it.box
-	m := p.world(it.sp)
-	dev := m.TransformRect(it.rect)
-	if !finiteRect(dev) || !rectsIntersect(dev, p.c.ClipBounds()) {
-		return
-	}
-	img := p.c.Target()
-	if img == nil {
-		return
-	}
-	ir := image.Rect(int(math.Floor(dev.Min.X)), int(math.Floor(dev.Min.Y)), int(math.Ceil(dev.Max.X)), int(math.Ceil(dev.Max.Y))).Intersect(img.Rect)
-	if ir.Empty() || ir.Dx()*ir.Dy() > maxBackdropPixels {
-		return
-	}
-	src := img.SubImage(ir).(*image.RGBA)
-	out := runFilters(src, ir, b.Style.BackdropFilter, m, filter.EdgeDuplicate)
-	if out == nil || out == src {
-		return
-	}
-	p.c.Save()
-	p.c.SetTransform(m)
-	if cr := borderRadii(b.Style, it.rect.W(), it.rect.H()); !cr.IsZero() {
-		path := gfx.NewPath()
-		path.RoundRect(it.rect.Min.X, it.rect.Min.Y, it.rect.W(), it.rect.H(), cr)
-		p.c.ClipPath(path, gfx.NonZero)
-	} else {
-		p.c.ClipRect(it.rect)
-	}
-	p.c.SetTransform(geom.Identity)
-	if it.opacity < 1 {
-		// the element's opacity applies to its filtered backdrop too
-		p.c.SetGlobalAlpha(it.opacity)
-	} else {
-		p.c.SetCompositeOp(gfx.Copy)
-	}
-	r := geom.Rect{Min: geom.Pt(float64(ir.Min.X), float64(ir.Min.Y)), Max: geom.Pt(float64(ir.Max.X), float64(ir.Max.Y))}
-	p.c.DrawImage(out, r, r, false)
-	p.c.Restore()
+	applyBackdrop(p.c, &Backdrop{box: it.rect, m: p.world(it.sp), opacity: it.opacity, filters: b.Style.BackdropFilter,
+		radii: borderRadii(b.Style, it.rect.W(), it.rect.H())})
 }
 
 // backdropDevRect returns the device rect a dPush item with a backdrop

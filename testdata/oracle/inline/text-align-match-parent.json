@@ -1,0 +1,34 @@
+{
+  "title": "text-align:-webkit-match-parent resolves parent start/end against parent direction to computed left/right",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#d1"
+    },
+    {
+      "css": "#a",
+      "prop": "text-align"
+    },
+    {
+      "css": "#b",
+      "prop": "text-align"
+    },
+    {
+      "css": "#c",
+      "prop": "text-align"
+    },
+    {
+      "css": "#d",
+      "prop": "text-align"
+    }
+  ]
+}

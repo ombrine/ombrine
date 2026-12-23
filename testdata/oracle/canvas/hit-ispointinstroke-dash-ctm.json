@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D isPointInStroke with lineDash, lineDashOffset, CTM scale, and Path2D",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

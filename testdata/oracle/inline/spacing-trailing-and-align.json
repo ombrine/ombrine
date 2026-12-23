@@ -1,0 +1,21 @@
+{
+  "title": "letter-spacing at end of inline span, right/center alignment, and max-content box",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#r1"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#m1"
+    },
+    {
+      "layout": "#s1"
+    },
+    {
+      "layout": "#s2"
+    }
+  ]
+}

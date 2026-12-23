@@ -1,0 +1,9 @@
+{
+  "title": "document.write inserts synchronously into parser stream, supports multiple args, writeln newline, and nested script execution order",
+  "source": "original",
+  "probes": [
+    {
+      "js": "L"
+    }
+  ]
+}

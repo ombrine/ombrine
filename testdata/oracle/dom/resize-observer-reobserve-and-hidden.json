@@ -1,0 +1,10 @@
+{
+  "title": "ResizeObserver re-observing with a different box option triggers notification, unobserve cancels initial, and display:none reports 0x0",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "L"
+    }
+  ]
+}

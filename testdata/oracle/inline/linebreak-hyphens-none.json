@@ -1,0 +1,20 @@
+{
+  "title": "hyphens:none suppresses line breaks at &shy; while still breaking at explicit ASCII hyphen",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#none"
+    },
+    {
+      "layout": "#man"
+    },
+    {
+      "layout": "#hy"
+    },
+    {
+      "css": "#none",
+      "prop": "hyphens"
+    }
+  ],
+  "known_failure": "text: hyphens: none must ignore soft hyphens (U+00AD) as break opportunities"
+}

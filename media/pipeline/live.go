@@ -16,6 +16,7 @@ package pipeline
 import (
 	"image"
 	"math"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -330,7 +331,7 @@ func (in *LiveAudioIn) Remove() {
 	in.buf = nil
 	for i, x := range l.inputs {
 		if x == in {
-			l.inputs = append(l.inputs[:i:i], l.inputs[i+1:]...)
+			l.inputs = slices.Delete(l.inputs, i, i+1) // zeroes the tail: the input must not stay reachable
 			break
 		}
 	}

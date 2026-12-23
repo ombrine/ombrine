@@ -1,0 +1,20 @@
+{
+  "title": "Clicking with Shift+Control held sets modifier flags and getModifierState on pointer and mouse events",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#box",
+      "mods": [
+        "Shift",
+        "Control"
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    }
+  ]
+}

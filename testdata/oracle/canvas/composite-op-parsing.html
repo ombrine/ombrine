@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>composite-op-parsing</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="10" height="10"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+function check(name) {
+  x.globalCompositeOperation = "multiply";
+  x.globalCompositeOperation = name;
+  return x.globalCompositeOperation;
+}
+window.res = {
+  normal: check("normal"),
+  plusLighter: check("plus-lighter"),
+  plusDarker: check("plus-darker"),
+  clear: check("clear"),
+  upperCase: check("SOURCE-OVER"),
+  bogus: check("bogus"),
+  sourceOver: check("source-over")
+};
+</script>
+</body></html>

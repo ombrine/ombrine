@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>markers-closed-path-and-mid</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg width="240" height="140" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <marker id="ms" markerWidth="10" markerHeight="10" refX="5" refY="5" markerUnits="userSpaceOnUse">
+      <rect width="10" height="10" fill="#e11010"/>
+    </marker>
+    <marker id="mm" markerWidth="10" markerHeight="10" refX="5" refY="5" markerUnits="userSpaceOnUse">
+      <rect width="10" height="10" fill="#10e110"/>
+    </marker>
+    <marker id="me" markerWidth="10" markerHeight="10" refX="5" refY="5" markerUnits="userSpaceOnUse">
+      <rect width="10" height="10" fill="#1010e1"/>
+    </marker>
+    <marker id="mNum" markerWidth="4" markerHeight="4" refX="2" refY="2" markerUnits="strokeWidth" orient="90">
+      <rect x="0" y="0" width="4" height="2" fill="#e18010"/>
+    </marker>
+  </defs>
+  <polyline points="20,20 80,20 80,80" fill="none" stroke="#000" stroke-width="2" marker-start="url(#ms)" marker-mid="url(#mm)" marker-end="url(#me)"/>
+  <line x1="180" y1="20" x2="180" y2="80" stroke="#000" stroke-width="5" marker-end="url(#mNum)"/>
+</svg>
+</body></html>

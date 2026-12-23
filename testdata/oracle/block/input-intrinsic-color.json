@@ -1,0 +1,26 @@
+{
+  "title": "Intrinsic size and UA defaults of input[type=color]",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#c"
+    },
+    {
+      "css": "#c",
+      "prop": "box-sizing"
+    },
+    {
+      "css": "#c",
+      "prop": "border-top-width"
+    },
+    {
+      "css": "#c",
+      "prop": "padding-top"
+    },
+    {
+      "css": "#c",
+      "prop": "padding-left"
+    }
+  ]
+}

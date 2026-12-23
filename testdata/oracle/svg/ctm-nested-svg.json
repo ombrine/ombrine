@@ -1,0 +1,11 @@
+{
+  "title": "SVG getCTM and getScreenCTM on nested <svg> and its child",
+  "probes": [
+    {
+      "js": "window.res"
+    },
+    {
+      "paint": "#0088cc"
+    }
+  ]
+}

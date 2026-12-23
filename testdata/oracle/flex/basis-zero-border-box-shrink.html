@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>flex-basis: 0px vs 0% vs 40px with box-sizing: border-box padding and flex-grow/shrink</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.f{display:flex;width:300px;margin-bottom:10px}
+.p{box-sizing:border-box;padding:0 20px;height:30px}
+#a1{flex:1 1 0px}
+#a2{flex:1 1 0px;padding:0 50px}
+#b1{flex:0 1 180px;padding:0 20px}
+#b2{flex:0 1 180px;padding:0 70px}
+</style></head>
+<body>
+<div class=f><div id=a1 class=p></div><div id=a2 class=p></div></div>
+<div class=f><div id=b1 class=p></div><div id=b2 class=p></div></div>
+</body></html>

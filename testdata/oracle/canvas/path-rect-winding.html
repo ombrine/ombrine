@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>path-rect-winding</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="100" height="100"></canvas>
+<script>
+function px(x,a,b){return Array.from(x.getImageData(a,b,1,1).data);}
+var x = document.getElementById("c").getContext("2d");
+// Nested positive rects: same winding -> nonzero fills center, evenodd cuts hole
+x.beginPath();
+x.rect(10, 10, 80, 80);
+x.rect(30, 30, 40, 40);
+var sameWind = [x.isPointInPath(50, 50, "nonzero"), x.isPointInPath(50, 50, "evenodd")];
+// Nested positive + negative-width rect: opposite winding -> nonzero cuts hole
+x.beginPath();
+x.rect(10, 10, 80, 80);
+x.rect(70, 30, -40, 40);
+var oppWind = [x.isPointInPath(50, 50, "nonzero"), x.isPointInPath(50, 50, "evenodd")];
+// Zero-height strokeRect draws a horizontal line; zero-height fillRect draws nothing
+x.fillStyle = "#ff0000";
+x.fillRect(10, 20, 50, 0);
+var fillZero = px(x, 30, 20);
+x.strokeStyle = "#0000ff";
+x.lineWidth = 6;
+x.strokeRect(10, 50, 50, 0);
+var strokeZero = px(x, 30, 50);
+window.res = { sameWind: sameWind, oppWind: oppWind, fillZero: fillZero, strokeZero: strokeZero };
+</script>
+</body></html>

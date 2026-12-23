@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D globalCompositeOperation accepted vs ignored mode names",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

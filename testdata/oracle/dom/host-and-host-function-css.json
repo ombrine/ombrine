@@ -1,0 +1,9 @@
+{
+  "title": "Shadow DOM :host, :host(.cls), :host-context(.theme), featureless :host matching, and cascade order vs light DOM",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

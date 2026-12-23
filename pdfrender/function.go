@@ -29,13 +29,61 @@ var errFunc = errors.New("pdf: bad function")
 // loadFunction parses a function object (dictionary or stream), or an
 // array of 1-output functions (shadings, tint transforms).
 func (r *Renderer) loadFunction(o pdfread.Object, b *pdfread.Budget) (function, error) {
-	return r.loadFunc(o, b, 0)
+	return r.loadFunc(o, b, 0, &funcLoad{})
 }
 
-func (r *Renderer) loadFunc(o pdfread.Object, b *pdfread.Budget, depth int) (function, error) {
+// maxFuncNodes caps the function tree one loadFunction expands: indirect
+// references let a few objects form a DAG of stitching functions and
+// arrays whose tree is 256^depth nodes (hang past the deadline before
+// this cap), and evaluation walks that tree too.
+const maxFuncNodes = 2048
+
+// funcLoad is the state of one loadFunction: nodes of the expanded tree
+// counted so far and the functions already loaded per object with their
+// expanded size (a shared sub-function is parsed and its samples decoded
+// once, but still counts its whole subtree: evaluating a function array
+// walks every element).
+type funcLoad struct {
+	nodes int
+	memo  map[pdfread.Ref]memoFunc
+}
+
+type memoFunc struct {
+	f    function
+	size int
+}
+
+func (r *Renderer) loadFunc(o pdfread.Object, b *pdfread.Budget, depth int, st *funcLoad) (function, error) {
 	if depth > maxFuncDepth {
 		return nil, errFunc
 	}
+	before := st.nodes
+	if st.nodes++; st.nodes > maxFuncNodes {
+		return nil, errFunc
+	}
+	if err := b.Err(); err != nil {
+		return nil, err
+	}
+	ref, isRef := o.(pdfread.Ref)
+	if isRef {
+		if m, ok := st.memo[ref]; ok {
+			if st.nodes = before + m.size; st.nodes > maxFuncNodes {
+				return nil, errFunc
+			}
+			return m.f, nil
+		}
+	}
+	f, err := r.loadFuncObj(o, b, depth, st)
+	if isRef && err == nil {
+		if st.memo == nil {
+			st.memo = map[pdfread.Ref]memoFunc{}
+		}
+		st.memo[ref] = memoFunc{f, st.nodes - before}
+	}
+	return f, err
+}
+
+func (r *Renderer) loadFuncObj(o pdfread.Object, b *pdfread.Budget, depth int, st *funcLoad) (function, error) {
 	d := r.doc
 	o = d.Resolve(o)
 	if arr, ok := o.(pdfread.Array); ok {
@@ -44,7 +92,7 @@ func (r *Renderer) loadFunc(o pdfread.Object, b *pdfread.Budget, depth int) (fun
 		}
 		fs := make([]function, 0, len(arr))
 		for _, e := range arr {
-			f, err := r.loadFunc(e, b, depth+1)
+			f, err := r.loadFunc(e, b, depth+1, st)
 			if err != nil {
 				return nil, err
 			}
@@ -90,7 +138,7 @@ func (r *Renderer) loadFunc(o pdfread.Object, b *pdfread.Budget, depth int) (fun
 		}
 		f := &stitchFunc{funcBase: base, bounds: numArray(d, dict["Bounds"]), encode: numArray(d, dict["Encode"])}
 		for _, e := range fa {
-			sub, err := r.loadFunc(e, b, depth+1)
+			sub, err := r.loadFunc(e, b, depth+1, st)
 			if err != nil {
 				return nil, err
 			}
@@ -223,6 +271,10 @@ func (r *Renderer) sampledFunc(s *pdfread.Stream, base funcBase, b *pdfread.Budg
 	}
 	data, err := d.Decode(s, b)
 	if err != nil && len(data) == 0 {
+		return nil, err
+	}
+	// the table is sized from /Size, not from the (possibly 1-byte) data
+	if err := b.ChargeDecoded(int64(total) * 4); err != nil {
 		return nil, err
 	}
 	f.samples = make([]float32, total)

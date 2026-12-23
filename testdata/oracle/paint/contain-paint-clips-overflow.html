@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>contain-paint-clips-overflow</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#p{width:100px;height:80px;border-radius:30px;contain:paint;background:#eee}
+#c{width:180px;height:140px;background:#dd1177}
+</style></head>
+<body>
+<div id=p><div id=c></div></div>
+<script>
+var p = document.getElementById('p');
+p.scrollTop = 40;
+</script>
+</body></html>

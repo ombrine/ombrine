@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Events dispatched in open and closed shadow roots retarget target at host and respect composed and composedPath</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=outer><div id=host></div><div id=chost></div></div>
+<script>
+var outer = document.getElementById("outer");
+var host = document.getElementById("host");
+var sr = host.attachShadow({mode:"open"});
+sr.innerHTML = "<button id=btn>ok</button>";
+var btn = sr.getElementById("btn");
+
+function pathNames(p){
+  return p.map(function(n){
+    if(n===window) return "#win";
+    if(n===document) return "#doc";
+    if(n===sr) return "#sr-open";
+    if(n===csr) return "#sr-closed";
+    return D(n);
+  });
+}
+var res = {};
+function attach(node, label){
+  ["ev-comp","ev-noncomp"].forEach(function(t){
+    node.addEventListener(t, function(e){
+      res[label+":"+t] = [D(e.target), D(e.currentTarget), pathNames(e.composedPath())];
+    });
+  });
+}
+attach(btn, "btn"); attach(sr, "sr"); attach(host, "host"); attach(outer, "outer");
+
+var e1 = new CustomEvent("ev-comp", {bubbles:true, composed:true});
+btn.dispatchEvent(e1);
+res.after1 = [D(e1.target), e1.composedPath().length];
+
+var e2 = new CustomEvent("ev-noncomp", {bubbles:true, composed:false});
+btn.dispatchEvent(e2);
+res.after2 = [D(e2.target), e2.composedPath().length];
+
+// Closed shadow root
+var chost = document.getElementById("chost");
+var csr = chost.attachShadow({mode:"closed"});
+csr.innerHTML = "<span id=cbtn>c</span>";
+var cbtn = csr.getElementById("cbtn");
+cbtn.addEventListener("c-ev", function(e){ res.closedInner = [D(e.target), pathNames(e.composedPath())]; });
+chost.addEventListener("c-ev", function(e){ res.closedHost = [D(e.target), pathNames(e.composedPath())]; });
+cbtn.dispatchEvent(new CustomEvent("c-ev", {bubbles:true, composed:true}));
+R = res;
+</script>
+</body></html>

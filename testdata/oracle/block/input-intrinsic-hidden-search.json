@@ -1,0 +1,28 @@
+{
+  "title": "input[type=hidden] has no box; input[type=search] uses border-box vs text content-box",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#h"
+    },
+    {
+      "css": "#h",
+      "prop": "display"
+    },
+    {
+      "layout": "#s"
+    },
+    {
+      "layout": "#t"
+    },
+    {
+      "css": "#s",
+      "prop": "box-sizing"
+    },
+    {
+      "css": "#t",
+      "prop": "box-sizing"
+    }
+  ]
+}

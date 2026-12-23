@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>text-filltext-maxwidth-and-baseline</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="120" height="60"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+x.font = '20px "DejaVu Sans"';
+x.fillStyle = "#000000";
+function anyInk(y0, y1) {
+  var d = x.getImageData(0, y0, 120, y1 - y0).data;
+  var minX = 999, maxX = -1;
+  for (var y = 0; y < y1 - y0; y++) {
+    for (var i = 0; i < 120; i++) {
+      if (d[(y*120 + i)*4 + 3] > 0) {
+        if (i < minX) minX = i;
+        if (i > maxX) maxX = i;
+      }
+    }
+  }
+  return maxX >= 0 ? [minX, maxX] : null;
+}
+x.fillText("HELLO", 10, 25, 0);
+x.fillText("HELLO", 10, 25, -10);
+x.fillText("HELLO", 10, 25, NaN);
+var noopInk = anyInk(0, 30);
+x.fillText("HELLO", 10, 50, 30);
+var compInk = anyInk(30, 60);
+window.res = {
+  noopInk: noopInk,
+  compHasInk: compInk !== null,
+  compWidthLe32: compInk !== null && (compInk[1] - compInk[0]) <= 32
+};
+</script>
+</body></html>

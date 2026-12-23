@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>imagebitmap-crop-flip-resize</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="src" width="4" height="4"></canvas>
+<canvas id="dst" width="20" height="20"></canvas>
+<script>
+function px(x,a,b){return Array.from(x.getImageData(a,b,1,1).data);}
+var sc = document.getElementById("src"), sx = sc.getContext("2d");
+// 2x2 quadrants of distinct colors
+sx.fillStyle = "#ff0000"; sx.fillRect(0, 0, 2, 2); // TL red
+sx.fillStyle = "#00ff00"; sx.fillRect(2, 0, 2, 2); // TR green
+sx.fillStyle = "#0000ff"; sx.fillRect(0, 2, 2, 2); // BL blue
+sx.fillStyle = "#ffff00"; sx.fillRect(2, 2, 2, 2); // BR yellow
+var dc = document.getElementById("dst"), dx = dc.getContext("2d");
+dx.imageSmoothingEnabled = false;
+
+Promise.all([
+  createImageBitmap(sc),
+  createImageBitmap(sc, 2, 0, 2, 2),
+  createImageBitmap(sc, 2, 2, -2, -2),
+  createImageBitmap(sc, {imageOrientation: "flipY"}),
+  createImageBitmap(sc, {resizeWidth: 8, resizeHeight: 8, resizeQuality: "pixelated"}),
+  createImageBitmap(sx.getImageData(0, 0, 4, 4), -1, -1, 2, 2)
+]).then(function(bms){
+  dx.clearRect(0, 0, 20, 20);
+  dx.drawImage(bms[0], 0, 0);
+  var fullTL = px(dx, 0, 0), fullBR = px(dx, 3, 3);
+  dx.clearRect(0, 0, 20, 20);
+  dx.drawImage(bms[1], 0, 0);
+  var cropTR = [bms[1].width, bms[1].height, px(dx, 0, 0)];
+  dx.clearRect(0, 0, 20, 20);
+  dx.drawImage(bms[2], 0, 0);
+  var negCropTL = [bms[2].width, bms[2].height, px(dx, 0, 0)];
+  dx.clearRect(0, 0, 20, 20);
+  dx.drawImage(bms[3], 0, 0);
+  var flipTL = px(dx, 0, 0), flipBL = px(dx, 0, 3);
+  dx.clearRect(0, 0, 20, 20);
+  dx.drawImage(bms[4], 0, 0);
+  var resized = [bms[4].width, bms[4].height, px(dx, 1, 1), px(dx, 6, 6)];
+  dx.clearRect(0, 0, 20, 20);
+  dx.drawImage(bms[5], 0, 0);
+  var oobPad = [px(dx, 0, 0), px(dx, 1, 1)];
+  bms[0].close();
+  var closedDims = [bms[0].width, bms[0].height];
+  var drawClosedErr = "";
+  try { dx.drawImage(bms[0], 0, 0); } catch (e) { drawClosedErr = e.name; }
+  window.res = {
+    fullTL: fullTL, fullBR: fullBR, cropTR: cropTR, negCropTL: negCropTL,
+    flipTL: flipTL, flipBL: flipBL, resized: resized, oobPad: oobPad,
+    closedDims: closedDims, drawClosedErr: drawClosedErr
+  };
+  window.__done = true;
+});
+</script>
+</body></html>

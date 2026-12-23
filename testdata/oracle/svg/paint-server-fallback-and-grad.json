@@ -1,0 +1,14 @@
+{
+  "title": "SVG paint server fallback color, linearGradient href inheritance, and objectBoundingBox on horizontal line",
+  "probes": [
+    {
+      "paint": "#e11010"
+    },
+    {
+      "paint": "#1010e1"
+    },
+    {
+      "paint": "#10e110"
+    }
+  ]
+}

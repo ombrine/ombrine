@@ -1,0 +1,15 @@
+{
+  "title": "non-replaced aspect-ratio grid item: place-self normal vs stretch vs definite height",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

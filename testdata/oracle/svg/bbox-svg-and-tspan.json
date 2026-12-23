@@ -1,0 +1,9 @@
+{
+  "title": "SVG getBBox on outer <svg viewBox>, nested <svg x y viewBox>, <tspan> and <textPath>",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ],
+  "known_failure": "svg: <svg>.getBBox() applies its own viewBox/offset transform; <tspan>/<textPath> getBBox() return an empty rect"
+}

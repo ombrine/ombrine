@@ -1,0 +1,23 @@
+{
+  "title": "Textarea invalid/zero/negative rows and cols fall back to defaults (2 and 20)",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#t1"
+    },
+    {
+      "layout": "#t2"
+    },
+    {
+      "layout": "#t3"
+    },
+    {
+      "layout": "#t4"
+    },
+    {
+      "js": "[t1.rows, t1.cols, t2.rows, t2.cols, t3.rows, t3.cols, t4.rows, t4.cols]"
+    }
+  ],
+  "known_failure": "layout: textarea rows/cols of 0 or invalid must fall back to 2/20 (ours collapses), plus the intrinsic size formula"
+}

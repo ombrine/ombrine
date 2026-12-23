@@ -1,0 +1,15 @@
+{
+  "title": "offsetParent, offsetLeft, and offsetTop for position:fixed inside a transformed ancestor vs viewport",
+  "probes": [
+    {
+      "layout": "#f1"
+    },
+    {
+      "js": "[document.getElementById('f1').offsetParent && document.getElementById('f1').offsetParent.id, document.getElementById('f1').offsetLeft, document.getElementById('f1').offsetTop]"
+    },
+    {
+      "js": "[document.getElementById('f2').offsetParent, document.getElementById('f2').offsetLeft, document.getElementById('f2').offsetTop]"
+    }
+  ],
+  "known_failure": "layout/webapi: offsetParent of a position:fixed box inside a transformed ancestor is null (should be that ancestor, with offsets relative to it)"
+}

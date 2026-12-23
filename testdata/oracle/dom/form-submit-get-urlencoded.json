@@ -1,0 +1,10 @@
+{
+  "title": "GET form submission encodes spaces as +, newlines as %0D%0A, and special chars in URL query",
+  "source": "original",
+  "wait": "window.done",
+  "probes": [
+    {
+      "js": "qs"
+    }
+  ]
+}

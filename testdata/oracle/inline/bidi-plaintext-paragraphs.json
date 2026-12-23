@@ -1,0 +1,26 @@
+{
+  "title": "unicode-bidi:plaintext sets per-paragraph base direction on each line separated by newline or <br>",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#p1"
+    },
+    {
+      "layout": "#p2"
+    },
+    {
+      "layout": "#p3"
+    },
+    {
+      "layout": "#p4"
+    },
+    {
+      "layout": "#d1"
+    },
+    {
+      "layout": "#d2"
+    }
+  ],
+  "known_failure": "layout: unicode-bidi: plaintext does not set each paragraph's base direction (after <br>/block) from its first strong character"
+}

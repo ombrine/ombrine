@@ -1,0 +1,7 @@
+{
+  "title": "opacity < 1 creates a stacking context trapping high z-index beneath siblings and negative z-index above parent",
+  "probes": [
+    {"hit": [40, 40]},
+    {"hit": [95, 25]}
+  ]
+}

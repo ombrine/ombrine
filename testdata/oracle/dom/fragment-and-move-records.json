@@ -1,0 +1,9 @@
+{
+  "title": "DocumentFragment insertion emits a single childList record; moving a node between two observed parents orders remove before add",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

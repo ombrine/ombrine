@@ -1,0 +1,11 @@
+{
+  "title": "IntersectionObserver root:document, rootMargin parsing/validation (unitless 0 throws), thresholds sorting/freezing, and custom root clipping",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ],
+  "known_failure": "webapi: IntersectionObserver drops root: document (root reads null) and accepts unitless 0 in rootMargin (should throw SyntaxError)"
+}

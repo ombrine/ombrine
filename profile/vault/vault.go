@@ -718,6 +718,7 @@ func (p *payload) sanitize() {
 	}
 	p.Never = never
 	var addrs []Address
+	aseen := map[string]bool{}
 	for _, a := range p.Addresses {
 		if len(addrs) >= MaxAddresses {
 			break
@@ -726,9 +727,10 @@ func (p *payload) sanitize() {
 		if a.IsEmpty() {
 			continue
 		}
-		if len(a.ID) != 32 {
+		if len(a.ID) != 32 || aseen[a.ID] {
 			a.ID = newID()
 		}
+		aseen[a.ID] = true
 		addrs = append(addrs, a)
 	}
 	p.Addresses = addrs

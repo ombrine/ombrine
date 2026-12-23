@@ -1136,6 +1136,7 @@ func (t *idbTxn) processNext() {
 	}
 	for len(t.queue) > 0 && t.queue[0].internal {
 		r := t.queue[0]
+		t.queue[0] = nil // the array outlives the slice head
 		t.queue = t.queue[1:]
 		if _, err := t.runOp(r); err != nil {
 			name, msg := "UnknownError", err.Error()
@@ -1151,6 +1152,7 @@ func (t *idbTxn) processNext() {
 		return
 	}
 	r := t.queue[0]
+	t.queue[0] = nil
 	t.queue = t.queue[1:]
 	res, err := t.runOp(r)
 	if t.state == txFinished {

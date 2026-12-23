@@ -441,6 +441,32 @@ Status per backend is kept in the subsections below.
   design's imagecodec request); a libc built with 64-bit time_t would use a
   different v4l2_buffer layout on 386/arm, this package always uses the
   32-bit time_t ABI (accepted by every kernel).
+- Fixed: Close is asynchronous, so an immediate reopen of the same node (a
+  page switching resolution) hit EBUSY from S_FMT/REQBUFS while the closed
+  stream still owned the driver's buffers. Open now waits (at most 3 s)
+  for a closed stream of the same node to finish releasing; a stream still
+  in use is not waited for (ErrDeviceBusy at once).
+- Real hardware so far (a Logitech C920 on a lab host), query ioctls only:
+  video0 usable (YUYV 98 modes up to 2304x1536, 1280x720 at <= 10 fps;
+  MJPEG 119 modes up to 1920x1080 at 30 fps; H264 skipped), video1 is the
+  metadata node and is skipped; struct layouts match the driver. Streaming
+  tests are written and gated (stream_linux_test.go: formats/fps/jitter/
+  noDHT counts, format switching with fd/mmap/goroutine leak checks, a
+  blocked consumer and a simulated stalled device, both Close paths, and an
+  optional <= 4 PNG dump): `V4L2_STREAM_TEST=1 V4L2_STREAM_DEVICE=/dev/v4l/by-id/<cam>-video-index0
+  go test -race -run 'TestReal(StreamFormats|FormatSwitch|Stalls|ClosePaths)' -v ./platform/v4l2`.
+  Not run yet: streaming that camera waits for the user's recorded approval.
+- getUserMedia path on Linux (read, not run): capture_unix.go -> v4l2 is
+  wired; webapi/mediadevices.go -> engine/capture.go -> tabcapture.go
+  builtinSources.Camera -> platform.OpenCamera works behind the "webrtc"
+  pref (`browser -webrtc`). Without UI, `-mcp -webrtc -profile DIR` with a
+  stored "mediaPermissions" allow for the test origin should pass the
+  permission check. Missing: `--use-fake-ui-for-media-stream` /
+  `--use-fake-device-for-media-stream` flags (cmd/browser owner, per
+  engine/TODO.md); `drawImage(video)` / `createImageBitmap(video)` from
+  live frames (webapi canvas owner: canvas_image.go returns no source for
+  <video>), so a page cannot read camera pixels back yet; capturesrc.Sources
+  not registered with engine.SetCaptureSources (PERM-UI / WEB-MEDIA).
 
 ### PulseAudio record / sources / subscribe (platform/pulse, Capture/recording)
 - `pulse.OpenRecord(cfg) (*RecordStream, error)`, `pulse.Devices()`,
@@ -618,6 +644,18 @@ Status per backend is kept in the subsections below.
 - API notes for the seat owner: there is no DeviceKind for screens, so the
   screen-recording prompt is raised by `ScreenCapturer.Sources`/`Open`
   (CGRequestScreenCaptureAccess shows it once per app and returns at once).
+- VoiceProcessingIO (`AudioCaptureConfig.Voice`): the microphone opens
+  through the VPIO AudioUnit; `Processing()` reports EchoCancelled,
+  NoiseSuppressed and GainControlled as read back from the unit (bypass 0,
+  AGC on). The stream implements `VoiceOutputter`: call playback must be
+  opened with `OpenVoiceOutput` (any rate/channels; converted to the unit's
+  mono at the capture rate), because VPIO cancels only what it renders
+  itself; audio through `OpenAudio` is not cancelled. One voice output per
+  capture; it ends with ErrAudioLost with the capture. If the unit cannot be
+  set up, the AudioQueue path is used (reason logged once, no flags, no
+  `VoiceOutputter`). Details, VM results and gaps in platform/darwin/TODO.md
+  "VoiceProcessingIO". Known cost: purego's callback dispatch allocates
+  about 3 small objects per real-time callback (our code allocates none).
 
 ### Windows (platform/windows: capture_*_windows.go, devices_windows.go, capture_portable.go)
 - `windows.Capture() *CaptureBackend` (the native backend, wired in

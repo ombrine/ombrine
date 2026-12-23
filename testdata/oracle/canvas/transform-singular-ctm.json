@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D behavior under singular (non-invertible) CTM and recovery via setTransform",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

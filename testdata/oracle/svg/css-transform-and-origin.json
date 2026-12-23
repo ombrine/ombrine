@@ -1,0 +1,22 @@
+{
+  "title": "CSS transform overrides SVG transform attribute, and transform-box fill-box vs view-box",
+  "probes": [
+    {
+      "css": "#r1",
+      "prop": "transform"
+    },
+    {
+      "css": "#r2",
+      "prop": "transform-box"
+    },
+    {
+      "paint": "#e11010"
+    },
+    {
+      "paint": "#10e110"
+    },
+    {
+      "paint": "#1010e1"
+    }
+  ]
+}

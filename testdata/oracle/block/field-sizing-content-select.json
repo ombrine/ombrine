@@ -1,0 +1,17 @@
+{
+  "title": "select with field-sizing:content sizes to the selected option rather than the widest unselected option",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#s1"
+    },
+    {
+      "layout": "#s2"
+    },
+    {
+      "js": "s1.getBoundingClientRect().width < s2.getBoundingClientRect().width - 50"
+    }
+  ],
+  "known_failure": "css/layout: field-sizing is not supported"
+}

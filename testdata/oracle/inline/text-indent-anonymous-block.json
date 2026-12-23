@@ -1,0 +1,12 @@
+{
+  "title": "text-indent must not apply to a second anonymous block created after an intervening block child",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#first"
+    },
+    {
+      "layout": "#second"
+    }
+  ]
+}

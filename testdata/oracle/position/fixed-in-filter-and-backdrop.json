@@ -1,0 +1,8 @@
+{
+  "title": "non-none filter and backdrop-filter establish containing blocks for fixed descendants",
+  "probes": [
+    {"layout": "#f1"},
+    {"layout": "#f2"},
+    {"layout": "#f3"}
+  ]
+}

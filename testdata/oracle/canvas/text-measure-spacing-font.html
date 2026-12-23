@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>text-measure-spacing-font</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="200" height="100" style="font-size:16px"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+x.font = '20px "DejaVu Sans"';
+var wEmpty = x.measureText("").width;
+var wSp = x.measureText(" ").width;
+var wTab = x.measureText("\t").width;
+var wNl = x.measureText("\n").width;
+var wBase = x.measureText("a b c").width;
+x.letterSpacing = "4px";
+var wLS = x.measureText("a b c").width;
+x.letterSpacing = "0px";
+x.wordSpacing = "10px";
+var wWS = x.measureText("a b c").width;
+x.wordSpacing = "0px";
+x.font = "bold italic 2em sans-serif";
+var relFont = x.font;
+x.font = "not a valid font";
+var afterInvalid = x.font;
+window.res = {
+  wEmpty: wEmpty,
+  tabEqSpace: Math.abs(wTab - wSp) < 0.01,
+  nlEqSpace: Math.abs(wNl - wSp) < 0.01,
+  lsDelta: Math.round(wLS - wBase),
+  wsDelta: Math.round(wWS - wBase),
+  relFont: relFont,
+  afterInvalid: afterInvalid
+};
+</script>
+</body></html>

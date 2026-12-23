@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Range.createContextualFragment parses with context element (div, table, tr, svg) and creates executable script</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=d></div>
+<table id=tbl><tbody id=tb><tr id=tr></tr></tbody></table>
+<svg id=sv xmlns="http://www.w3.org/2000/svg"></svg>
+<script>
+function ccf(el, html){
+  var r=document.createRange(); r.selectNodeContents(el);
+  var f=r.createContextualFragment(html);
+  return Array.prototype.map.call(f.childNodes, function(n){
+    return n.nodeType===1 ? n.localName+"@"+n.namespaceURI : "#"+n.data;
+  });
+}
+T("div", function(){ return ccf(document.getElementById("d"), "<span>a</span><b>b</b>"); });
+T("tr", function(){ return ccf(document.getElementById("tr"), "<td>1</td><td>2</td>"); });
+T("table", function(){ return ccf(document.getElementById("tbl"), "<tr><td>x</td></tr>"); });
+T("svg", function(){ return ccf(document.getElementById("sv"), "<linearGradient id='g'/><rect/>"); });
+T("scriptRuns", function(){
+  window.__ccfRan = 0;
+  var r=document.createRange(); r.selectNodeContents(document.getElementById("d"));
+  var f=r.createContextualFragment("<script>window.__ccfRan=42<\/script>");
+  document.getElementById("d").appendChild(f);
+  return window.__ccfRan;
+});
+</script>
+</body></html>

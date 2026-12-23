@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>TreeWalker nextSibling/previousSibling/lastChild descend into FILTER_SKIP subtrees and skip FILTER_REJECT subtrees</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=root>
+  <div id=a class=skip><span id=a1></span><div id=a2 class=skip><em id=a2a></em></div></div>
+  <div id=b class=reject><span id=b1></span></div>
+  <div id=c></div>
+  <div id=d class=skip><span id=d1></span><span id=d2></span></div>
+</div>
+<script>
+var root=document.getElementById("root");
+function F(n){
+  if(n.classList.contains("skip")) return NodeFilter.FILTER_SKIP;
+  if(n.classList.contains("reject")) return NodeFilter.FILTER_REJECT;
+  return NodeFilter.FILTER_ACCEPT;
+}
+T("forwardSiblings", function(){
+  var tw=document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, F);
+  var out=[D(tw.firstChild())], n;
+  while((n=tw.nextSibling())) out.push(D(n));
+  return out;
+});
+T("backwardSiblings", function(){
+  var tw=document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, F);
+  var out=[D(tw.lastChild())], n;
+  while((n=tw.previousSibling())) out.push(D(n));
+  return out;
+});
+T("parentFromDeepSkip", function(){
+  var tw=document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, F);
+  tw.currentNode = document.getElementById("a2a");
+  return [D(tw.parentNode()), D(tw.currentNode)];
+});
+</script>
+</body></html>

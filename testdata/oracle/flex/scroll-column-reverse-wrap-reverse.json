@@ -1,0 +1,19 @@
+{
+  "title": "flex-direction: column-reverse and flex-wrap: wrap-reverse in overflow: auto containers (scrollHeight, scrollTop)",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#c2"
+    },
+    {
+      "layout": "#c3"
+    },
+    {
+      "js": "window.__res"
+    }
+  ],
+  "known_failure": "layout: start-side overflow of column-reverse/wrap-reverse scroll containers is unreachable (scrollHeight excludes it, scrollTop cannot go negative)"
+}

@@ -1,0 +1,28 @@
+{
+  "title": "Pressing Enter in a dirty single-line text input fires beforeinput(insertLineBreak) and change before keyup without blurring",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#t"
+    },
+    {
+      "do": "type",
+      "text": "a"
+    },
+    {
+      "do": "key",
+      "key": "Enter"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "t.value"
+    }
+  ],
+  "known_failure": "engine: Enter in <input type=text> fires neither beforeinput(insertLineBreak) nor change"
+}

@@ -1,0 +1,10 @@
+{
+  "title": "slotchange fires asynchronously in microtask, bubbles within shadow tree with composed=false, and reacts to slot attr changes",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "L"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>fixed-in-transformed-scroller</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#sc{transform:translateZ(0);margin:20px;width:200px;height:100px;overflow:auto;background:#eee}
+#f{position:fixed;left:10px;top:10px;width:30px;height:30px;background:#c00}
+#a{position:absolute;left:60px;top:10px;width:30px;height:30px;background:#080}
+#tall{height:400px}
+</style></head>
+<body>
+<div id=sc><div id=f></div><div id=a></div><div id=tall></div></div>
+<script>
+document.getElementById('sc').scrollTop = 60;
+</script>
+</body></html>

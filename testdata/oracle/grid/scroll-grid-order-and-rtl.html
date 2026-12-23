@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>overflow: auto RTL grid with order-reordered items checks scrollWidth, negative scrollLeft, and placement</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g{display:grid;direction:rtl;overflow:auto;width:150px;height:60px;grid-template-columns:80px 80px 80px;gap:10px}
+.i{height:40px}
+#i1{order:2}
+#i2{order:1}
+#i3{order:3}
+</style></head>
+<body>
+<div id=g><div id=i1 class=i>1</div><div id=i2 class=i>2</div><div id=i3 class=i>3</div></div>
+<script>
+const g = document.getElementById('g');
+const initSL = g.scrollLeft;
+const sw = g.scrollWidth;
+const cw = g.clientWidth;
+g.scrollLeft = -1000;
+const minSL = g.scrollLeft;
+g.scrollLeft = 1000;
+const maxSL = g.scrollLeft;
+window.__res = {initSL, sw, cw, minSL, maxSL};
+</script>
+</body></html>

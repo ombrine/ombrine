@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"browser/media/mstream"
+	"browser/media/mstream/capturesrc"
 	"browser/platform"
 	"browser/profile"
 	"browser/rtc"
@@ -430,7 +433,7 @@ func (c *pageCapture) afterDevices(r *capReq) {
 		r.deny("Permission denied")
 		return
 	}
-	if ds.p.cfg.OnPermissionRequest == nil {
+	if ds.p.cfg.OnPermissionRequest == nil && !ds.p.fakeMediaUI() {
 		r.deny("Permission denied") // no UI: never approval
 		return
 	}
@@ -484,6 +487,7 @@ func hasDeviceKind(devs []platform.DeviceInfo, k platform.DeviceKind) bool {
 func (c *pageCapture) pump(p *Page) {
 	for c.prompt == nil && len(c.queue) > 0 && !p.hidden {
 		pp := c.queue[0]
+		c.queue[0] = nil // the array outlives the slice head; pp pins its document
 		c.queue = c.queue[1:]
 		if !pp.ds.current() {
 			pp.withdraw()
@@ -552,11 +556,29 @@ func (c *pageCapture) present(p *Page, pp *permPrompt, req PermissionRequest) {
 		})
 	}
 	h := p.cfg.OnPermissionRequest
+	if p.fakeMediaUI() {
+		h = AutoAcceptPermissions
+	}
 	if h == nil {
 		c.decided(p, pp, PermissionDecision{})
 		return
 	}
 	p.safely("permission prompt", func() { h(req, decide) })
+}
+
+// fakeMediaUI is Chromium's --use-fake-ui-for-media-stream (command-line
+// switch of test harnesses): capture prompts are answered by
+// AutoAcceptPermissions (default devices, first display source, never
+// remembered). It applies only to pages of temporary profiles (in
+// memory, or none), never to a user's profile on disk.
+var fakeMediaUI atomic.Bool
+
+// SetFakeMediaUI makes capture prompts of temporary profiles accept
+// themselves (AutoAcceptPermissions).
+func SetFakeMediaUI(on bool) { fakeMediaUI.Store(on) }
+
+func (p *Page) fakeMediaUI() bool {
+	return fakeMediaUI.Load() && (p.cfg.Profile == nil || p.cfg.Profile.InMemory())
 }
 
 // decided applies the user's decision.
@@ -677,9 +699,10 @@ func tokenID(pp *permPrompt, tok string) string {
 	return pp.tokens[tok]
 }
 
-// pickDevice chooses the device of kind: the prompt's choice, else an exact
-// deviceId constraint (per-origin ids), else an ideal one, else the
-// default.
+// pickDevice chooses the device of kind: the prompt's choice, else the
+// best device for the constraints (capturesrc.SelectSettings over the
+// devices as the page sees them: per-origin deviceId and groupId hashes,
+// the default device first so it wins ties).
 func pickDevice(devs []platform.DeviceInfo, kind platform.DeviceKind, c mstream.Constraints, chosen string, ds *docState) (*platform.DeviceInfo, *webapi.CaptureResult) {
 	var cands []platform.DeviceInfo
 	for _, d := range devs {
@@ -697,35 +720,33 @@ func pickDevice(devs []platform.DeviceInfo, kind platform.DeviceKind, c mstream.
 			}
 		}
 	}
-	cons := c.Basic["deviceId"]
-	if len(cons.Exact) > 0 || len(cons.Ideal) > 0 {
-		salt := deviceSalt(ds.p.prefStore())
-		top := ds.topOrigin()
-		match := func(ids []string) *platform.DeviceInfo {
-			for i := range cands {
-				h := deviceHash(salt, top, cands[i].ID)
-				for _, id := range ids {
-					if id == h {
-						return &cands[i]
-					}
-				}
-			}
-			return nil
-		}
-		if len(cons.Exact) > 0 {
-			if d := match(cons.Exact); d != nil {
-				return d, nil
-			}
-			return nil, &webapi.CaptureResult{ErrName: "OverconstrainedError", ErrMessage: "", Constraint: "deviceId"}
-		}
-		if d := match(cons.Ideal); d != nil {
-			return d, nil
-		}
-	}
 	for i := range cands {
 		if cands[i].Default {
-			return &cands[i], nil
+			d := cands[i]
+			copy(cands[1:i+1], cands[:i])
+			cands[0] = d
+			break
 		}
+	}
+	salt := deviceSalt(ds.p.prefStore())
+	top := ds.topOrigin()
+	page := make([]platform.DeviceInfo, len(cands))
+	byID := make(map[string]int, len(cands))
+	for i, d := range cands {
+		d.ID, d.GroupID = deviceHash(salt, top, d.ID), deviceHash(salt, top, groupOf(d))
+		page[i] = d
+		byID[d.ID] = i
+	}
+	mk := mstream.Video
+	if kind == platform.AudioInput {
+		mk = mstream.Audio
+	}
+	id, _, oe := capturesrc.SelectSettings(page, mk, c)
+	if oe != nil {
+		return nil, &webapi.CaptureResult{ErrName: "OverconstrainedError", ErrMessage: oe.Message, Constraint: oe.Constraint}
+	}
+	if i, ok := byID[id]; ok {
+		return &cands[i], nil
 	}
 	return &cands[0], nil
 }
@@ -867,7 +888,7 @@ func (c *pageCapture) sourceEnded(p *Page, s *captureSession, i int) {
 	if all {
 		for j, x := range c.sessions {
 			if x == s {
-				c.sessions = append(c.sessions[:j], c.sessions[j+1:]...)
+				c.sessions = slices.Delete(c.sessions, j, j+1) // zeroes the tail: s pins its document
 				break
 			}
 		}
@@ -1011,6 +1032,7 @@ func (p *Page) captureDocGone(ds *docState) {
 		}
 		q = append(q, pp)
 	}
+	clear(c.queue[len(q):]) // withdrawn prompts pin their documents
 	c.queue = q
 	delete(c.docs, ds)
 	if w := c.watch; w != nil {

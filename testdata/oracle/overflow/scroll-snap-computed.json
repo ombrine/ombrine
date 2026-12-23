@@ -1,0 +1,50 @@
+{
+  "title": "computed values of scroll-snap-type, scroll-snap-align, scroll-snap-stop, scroll-padding, and scroll-margin",
+  "probes": [
+    {
+      "css": "#s1",
+      "prop": "scroll-snap-type"
+    },
+    {
+      "css": "#s2",
+      "prop": "scroll-snap-type"
+    },
+    {
+      "css": "#s3",
+      "prop": "scroll-snap-type"
+    },
+    {
+      "css": "#s4",
+      "prop": "scroll-snap-type"
+    },
+    {
+      "css": "#s1",
+      "prop": "scroll-padding-top"
+    },
+    {
+      "css": "#s1",
+      "prop": "scroll-padding-left"
+    },
+    {
+      "css": "#i1",
+      "prop": "scroll-snap-align"
+    },
+    {
+      "css": "#i1",
+      "prop": "scroll-snap-stop"
+    },
+    {
+      "css": "#i1",
+      "prop": "scroll-margin-top"
+    },
+    {
+      "css": "#i1",
+      "prop": "scroll-margin-left"
+    },
+    {
+      "css": "#i2",
+      "prop": "scroll-snap-align"
+    }
+  ],
+  "known_failure": "css: CSS Scroll Snap properties are not implemented (scroll-snap-type/align/stop compute to their initial values)"
+}

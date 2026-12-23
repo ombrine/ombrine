@@ -1,0 +1,22 @@
+{
+  "pages": [
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 52,
+      "first": "MQ narrow",
+      "last": "november quebec golf mike india kilo bravo papa india sierra lima echo quebec quebec golf charlie india hotel mike mike",
+      "first_y": 48.1,
+      "last_y": 1000.9
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 45,
+      "first": "oscar november juliet alpha echo bravo november papa sierra papa alpha charlie mike quebec oscar oscar hotel delta hotel",
+      "last": "hotel sierra juliet golf",
+      "first_y": 48.1,
+      "last_y": 864.3
+    }
+  ]
+}

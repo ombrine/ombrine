@@ -1,0 +1,20 @@
+{
+  "title": "CompositionEvent and InputEvent constructor properties plus insert step InputEvent properties",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#inp"
+    },
+    {
+      "do": "insert",
+      "text": "hello"
+    }
+  ],
+  "probes": [
+    {
+      "js": "[R, L, inp.value]"
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>ResizeObserver delivers deeper target resizes in the same frame and defers shallower target resizes with loop error</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=parent style="width:200px;height:100px"><div id=child style="width:50px;height:50px"></div></div>
+<script>
+window.done = false;
+var parent=document.getElementById("parent"), child=document.getElementById("child");
+var loopErrors = [];
+window.addEventListener("error", function(e){ loopErrors.push(e.message.indexOf("ResizeObserver")!==-1); });
+var step = 0;
+var ro = new ResizeObserver(function(entries){
+  var ids = entries.map(function(e){return e.target.id+":"+Math.round(e.contentRect.width)});
+  log("ro:"+ids.join(","));
+  if(step===0){
+    step=1;
+    // Resize deeper child -> should be delivered in same animation frame
+    child.style.width = "80px";
+  } else if(step===1){
+    step=2;
+    // Resize shallower parent -> triggers loop limit / next frame delivery
+    parent.style.width = "250px";
+  }
+});
+ro.observe(parent);
+ro.observe(child);
+requestAnimationFrame(function(){
+  log("raf1");
+  requestAnimationFrame(function(){
+    log("raf2");
+    ro.disconnect();
+    R.log = L;
+    R.hadLoopError = loopErrors.length > 0 && loopErrors[0];
+    window.done = true;
+  });
+});
+</script>
+</body></html>

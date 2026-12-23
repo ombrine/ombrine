@@ -1,0 +1,10 @@
+{
+  "title": "URLSearchParams(FormData) and Request body serialization for FormData",
+  "source": "original",
+  "wait": "window.done",
+  "probes": [
+    {
+      "js": "res"
+    }
+  ]
+}

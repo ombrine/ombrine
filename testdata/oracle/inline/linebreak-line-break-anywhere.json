@@ -1,0 +1,19 @@
+{
+  "title": "line-break:anywhere on block breaks before punctuation, inside spaces, and reduces min-content",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    },
+    {
+      "css": "#a",
+      "prop": "line-break"
+    }
+  ]
+}

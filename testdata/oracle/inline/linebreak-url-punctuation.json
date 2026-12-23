@@ -1,0 +1,21 @@
+{
+  "title": "line breaking of URLs containing /, ?, &, =, #, _, . and - under default normal wrapping",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#u1"
+    },
+    {
+      "layout": "#u2"
+    },
+    {
+      "layout": "#u3"
+    },
+    {
+      "layout": "#u4"
+    },
+    {
+      "layout": "#u5"
+    }
+  ]
+}

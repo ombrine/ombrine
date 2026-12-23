@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>hit-ispointinstroke-styles</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="120" height="120"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+// Horizontal segment from (30, 50) to (80, 50), lineWidth=20
+x.lineWidth = 20;
+x.beginPath();
+x.moveTo(30, 50);
+x.lineTo(80, 50);
+x.lineCap = "butt";
+var butt = [x.isPointInStroke(55, 50), x.isPointInStroke(25, 50), x.isPointInStroke(22, 42)];
+x.lineCap = "square";
+var square = [x.isPointInStroke(25, 50), x.isPointInStroke(22, 42), x.isPointInStroke(18, 50)];
+x.lineCap = "round";
+var round = [x.isPointInStroke(25, 50), x.isPointInStroke(22, 42)]; // dist from (30,50) to (22,42) is sqrt(64+64)=11.3 > 10
+
+// Sharp V corner pointing up at (60, 40): (40, 100) -> (60, 40) -> (80, 100)
+x.beginPath();
+x.moveTo(40, 100);
+x.lineTo(60, 40);
+x.lineTo(80, 100);
+x.lineCap = "butt";
+x.lineWidth = 10;
+x.lineJoin = "miter"; x.miterLimit = 10;
+var miterHigh = x.isPointInStroke(60, 28); // tip extends upward ~15.8px to y~24.2
+x.miterLimit = 2;
+var miterLow = x.isPointInStroke(60, 28); // clipped to bevel
+x.lineJoin = "bevel";
+var bevel = x.isPointInStroke(60, 28);
+window.res = { butt: butt, square: square, round: round, miterHigh: miterHigh, miterLow: miterLow, bevel: bevel };
+</script>
+</body></html>

@@ -207,6 +207,15 @@ const (
 	opArrayLit          // n : v1..vn -> array (literal without holes or spreads, 1 <= n <= maxArrayLit)
 	opSwitchScan        // r t : -> ; switch dispatch over locals[r] with switches[t] (vm_switch.go)
 	opSwitchResume      // r t i : -> ; opSwitchScan from case i
+	// AsyncIteratorClose of a for await loop (r: iterator registers):
+	// opAsyncIterClose calls iterator.return() and pushes its result, or
+	// jumps to t when there is nothing to await (no return method, already
+	// closed); the result is then awaited and checked by opAsyncIterCheck.
+	// The quiet variants serve throw completions: errors are dropped.
+	opAsyncIterClose      // r t : -> result (or jump)
+	opAsyncIterCloseQuiet // r t : -> result (or jump; errors jump too)
+	opAsyncIterCheck      // result -> (TypeError if not an object)
+	opResumeAwaitQuiet    // received mode -> (the awaited value or error is dropped)
 
 	// Superinstructions. The peephole pass (fuse) overwrites the opcode of
 	// the first instruction of a common pair; the operands and the second
@@ -291,7 +300,8 @@ var opInfo = [numOps]opDesc{
 	opThrowConst: {"throwconst", 1}, opThrowTypeError: {"throwtypeerror", 1}, opCheckCoercible: {"checkcoercible", 0},
 	opGetIterator: {"getiterator", 0}, opGetAsyncIterator: {"getasynciterator", 0}, opGetIteratorV: {"getiteratorv", 0}, opIterStep: {"iterstep", 2},
 	opIterClose: {"iterclose", 1}, opIterCloseQuiet: {"itercloseq", 1}, opIterCallNext: {"itercallnext", 1},
-	opIterResult: {"iterresult", 1}, opDestructStep: {"destructstep", 1}, opDestructRest: {"destructrest", 1},
+	opIterResult: {"iterresult", 1}, opAsyncIterClose: {"asyncitercl", 2}, opAsyncIterCloseQuiet: {"asynciterclq", 2},
+	opAsyncIterCheck: {"asyncitercheck", 0}, opResumeAwaitQuiet: {"resumeawaitq", 0}, opDestructStep: {"destructstep", 1}, opDestructRest: {"destructrest", 1},
 	opDestructClose: {"destructclose", 1}, opForInStart: {"forinstart", 0}, opForInNext: {"forinnext", 2},
 	opInitialYield: {"initialyield", 0}, opYield: {"yield", 0}, opYieldRaw: {"yieldraw", 0}, opAwait: {"await", 0},
 	opResumeGen: {"resumegen", 1}, opResumeAwait: {"resumeawait", 0}, opDelegateCall: {"delegatecall", 2},

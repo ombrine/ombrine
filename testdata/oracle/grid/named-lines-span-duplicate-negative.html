@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>duplicate line names with positive/negative indices, named spans, and nonexistent named line implicit tracks</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g{display:grid;grid-template-columns:[col] 50px [col] 70px [col] 90px [col];grid-auto-columns:40px;grid-auto-rows:25px;width:400px}
+#a{grid-column:col 2 / span 2 col;grid-row:1}
+#b{grid-column:span col / -1;grid-row:2}
+#c{grid-column:col -3 / col -1;grid-row:3}
+#d{grid-column:missing 1;grid-row:4}
+#e{grid-column:missing -1;grid-row:5}
+</style></head>
+<body>
+<div id=g><div id=a></div><div id=b></div><div id=c></div><div id=d></div><div id=e></div></div>
+</body></html>

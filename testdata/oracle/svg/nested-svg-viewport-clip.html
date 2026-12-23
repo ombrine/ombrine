@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>nested-svg-viewport-clip</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg width="240" height="120" xmlns="http://www.w3.org/2000/svg">
+  <svg x="20" y="10" width="80" height="60">
+    <rect x="-10" y="0" width="120" height="80" fill="#e11010"/>
+    <rect x="25%" y="25%" width="50%" height="50%" fill="#10e110"/>
+  </svg>
+  <svg x="140" y="10" width="60" height="60" overflow="visible">
+    <rect x="-10" y="0" width="80" height="80" fill="#1010e1"/>
+  </svg>
+</svg>
+</body></html>

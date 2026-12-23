@@ -58,6 +58,9 @@ func (w *Window) rtcHostEnv() *pc.Env {
 // installRTC defines the WebRTC interfaces when the host allows them.
 // Called once while the window is installed (ext_install.go).
 func (w *Window) installRTC() {
+	if w.rtcState() != nil {
+		return // already installed
+	}
 	env := w.rtcHostEnv()
 	if env == nil {
 		return

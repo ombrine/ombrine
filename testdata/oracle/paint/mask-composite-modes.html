@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>mask-composite-modes</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.b{position:absolute;top:10px;width:100px;height:100px;
+   mask-image:linear-gradient(to right, #000 0 60%, transparent 60%), linear-gradient(to bottom, #000 0 60%, transparent 60%)}
+#sub{left:10px;background:#cc1111;mask-composite:subtract}
+#int{left:130px;background:#11aa11;mask-composite:intersect}
+#exc{left:250px;background:#1111cc;mask-composite:exclude}
+#add{left:370px;background:#cc8811;mask-composite:add}
+</style></head>
+<body>
+<div id=sub class=b></div>
+<div id=int class=b></div>
+<div id=exc class=b></div>
+<div id=add class=b></div>
+</body></html>

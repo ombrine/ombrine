@@ -1,0 +1,9 @@
+{
+  "title": "sticky element inside nested scroll containers sticks to inner scroller when both are scrolled",
+  "probes": [
+    {"layout": "#inner"},
+    {"layout": "#st"},
+    {"hit": [50, 40]},
+    {"js": "[document.getElementById('st').getBoundingClientRect().top, document.getElementById('inner').getBoundingClientRect().top]"}
+  ]
+}

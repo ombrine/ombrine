@@ -20,6 +20,8 @@ func liveHarness(t *testing.T) *harness {
 
 func TestLiveWikipediaSearch(t *testing.T) {
 	h := liveHarness(t)
+	// at 800 px Wikipedia replaces its search box by a link
+	h.call("browser_emulate", map[string]any{"width": 1280, "height": 800}, false)
 	h.call("browser_navigate", map[string]any{"url": "https://en.wikipedia.org/wiki/Main_Page"}, false)
 	snap, _ := h.call("browser_snapshot", map[string]any{"viewport_only": true}, false)
 	box := ref(t, snap, "searchbox", "Search")

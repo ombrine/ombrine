@@ -1,0 +1,24 @@
+{
+  "title": "column flex stretches nested wrapping row flex to container width and adapts to wrapped height",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#outer"
+    },
+    {
+      "layout": "#inner"
+    },
+    {
+      "layout": "#i1"
+    },
+    {
+      "layout": "#i2"
+    },
+    {
+      "layout": "#i3"
+    },
+    {
+      "layout": "#after"
+    }
+  ]
+}

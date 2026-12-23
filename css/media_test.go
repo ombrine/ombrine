@@ -82,6 +82,14 @@ func TestMediaQueries(t *testing.T) {
 	if !ParseMediaQueryList("print and (prefers-color-scheme: dark)").Matches(printEnv) {
 		t.Errorf("print env")
 	}
+	// printing with shrink-to-fit: the size features see the page area
+	shrunk := &MediaEnv{Width: 1000, Height: 1320, PageWidth: 740, PageHeight: 980, Print: true}
+	for q, want := range map[string]bool{"(min-width: 768px)": false, "(max-width: 740px)": true,
+		"(min-height: 1000px)": false, "(orientation: portrait)": true, "(max-width: 50em)": true} {
+		if got := ParseMediaQueryList(q).Matches(shrunk); got != want {
+			t.Errorf("page area: %q = %v want %v", q, got, want)
+		}
+	}
 }
 
 func TestMediaQuerySerialization(t *testing.T) {

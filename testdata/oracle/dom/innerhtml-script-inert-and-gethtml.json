@@ -1,0 +1,10 @@
+{
+  "title": "Scripts inserted via innerHTML do not execute, and setHTMLUnsafe/getHTML serialize serializable shadow roots",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ],
+  "known_failure": "dom: getHTML() without options omits a shadow root that is serializable (shadowrootserializable)"
+}

@@ -1,0 +1,21 @@
+{
+  "title": "::first-line letter-spacing and word-spacing widen only the first line and affect where it wraps",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#p"
+    },
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    }
+  ]
+}

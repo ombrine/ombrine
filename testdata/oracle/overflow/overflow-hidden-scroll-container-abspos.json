@@ -1,0 +1,11 @@
+{
+  "title": "abspos children whose containing block is outside overflow:hidden or overflow:clip escape clipping, while those inside are clipped",
+  "probes": [
+    {"hit": [150, 40]},
+    {"hit": [150, 110]},
+    {"hit": [150, 160]},
+    {"paint": "#ff0000"},
+    {"paint": "#00ff00"},
+    {"paint": "#0000ff"}
+  ]
+}

@@ -481,7 +481,7 @@ Space, PgDn     page down     -, PgUp  page up
 Home, End       top, bottom   j, k     line down/up
 /  n  N         search, next/previous match
 g  G            go to URL / edit the current URL
-r  x  J         reload / stop / JavaScript on-off
+r  x  J         reload / stop / JavaScript for this site (session)
 a  b  B         bookmark page / bookmarks / history
 d  D            download link / downloads
 c               page colours on/off

@@ -8,7 +8,8 @@ package vp8enc
 // the SHA-256 of every frame as our decoder outputs it (visible I420
 // planes). The page decodes the streams with WebCodecs' VideoDecoder and
 // prints one RESULT line per stream; run it with
-// chromium --headless --virtual-time-budget=60000 --dump-dom file://dir/interop.html.
+// chromium --headless --enable-logging=stderr file://dir/interop.html and
+// read the VP8INTEROP console lines.
 // Optional VP8ENC_INTEROP_CLIP (y4m) adds streams of a real clip.
 
 import (
@@ -160,7 +161,7 @@ const interopHTML = `<!DOCTYPE html>
 <script>
 const streams = /*STREAMS*/;
 const out = document.getElementById('out');
-function log(s) { out.textContent += '\n' + s; }
+function log(s) { out.textContent += '\n' + s; console.log('VP8INTEROP ' + s); }
 function b64(s) { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
 async function hex(buf) { const h = new Uint8Array(await crypto.subtle.digest('SHA-256', buf)); return Array.from(h, x => x.toString(16).padStart(2, '0')).join(''); }
 async function run(st) {

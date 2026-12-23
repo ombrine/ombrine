@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>preventDefault() on beforeinput suppresses input and text insertion while keydown, keypress, and keyup still fire</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.L=[];function log(s){L.push(String(s))}</script>
+</head><body>
+<input id=t type=text style="position:absolute;left:10px;top:10px;width:150px;height:24px"><script>["keydown","keypress","beforeinput","input","keyup"].forEach(function(ev){  t.addEventListener(ev,function(e){    log(ev+":"+(e.key||e.inputType||"")+":"+(ev==="beforeinput"||ev==="input"?JSON.stringify(e.data):""));    if(ev==="beforeinput"&&e.data==="x")e.preventDefault();  });});</script>
+</body></html>

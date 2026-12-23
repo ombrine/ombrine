@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>ctm-nested-svg</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg id="outer" width="200" height="200" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+  <svg id="inner" x="20" y="10" width="50" height="50" viewBox="0 0 25 25">
+    <rect id="r" x="5" y="5" width="10" height="10" transform="translate(2, 3)" fill="#0088cc"/>
+  </svg>
+</svg>
+<script>
+function r2(v){return Math.round(v*100)/100;}function rb(b){return [r2(b.x),r2(b.y),r2(b.width),r2(b.height)];}function rm(m){return m?[r2(m.a),r2(m.b),r2(m.c),r2(m.d),r2(m.e),r2(m.f)]:null;}
+window.res = {
+  rCTM: rm(document.getElementById("r").getCTM()),
+  rScreen: rm(document.getElementById("r").getScreenCTM())
+};
+</script>
+</body></html>

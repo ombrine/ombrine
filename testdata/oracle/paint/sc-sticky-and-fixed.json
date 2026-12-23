@@ -1,0 +1,7 @@
+{
+  "title": "position:sticky and position:fixed always establish stacking contexts even with z-index:auto",
+  "probes": [
+    {"hit": [40, 40]},
+    {"hit": [40, 150]}
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "title": "label.control and element.labels IDL properties including for='' override, non-labelable target, hidden input, meter/progress/output",
+  "source": "original",
+  "probes": [
+    {
+      "js": "[l1.control&&l1.control.id, l2.control&&l2.control.id, l3.control, l4.control, t1.labels.length, t1.labels[0].id, t1.labels[1].id, t3.labels.length, t4.labels.length]"
+    },
+    {
+      "js": "[hid.labels, m.labels.length, p.labels.length, o.labels.length, l6.control&&l6.control.id, l7.control&&l7.control.id, l8.control&&l8.control.id]"
+    }
+  ]
+}

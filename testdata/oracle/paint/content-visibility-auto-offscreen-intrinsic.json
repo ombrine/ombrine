@@ -1,0 +1,20 @@
+{
+  "title": "offscreen content-visibility:auto skips layout of contents and uses contain-intrinsic-size (or 0px)",
+  "probes": [
+    {
+      "css": "#cv1",
+      "prop": "contain-intrinsic-width"
+    },
+    {
+      "css": "#cv1",
+      "prop": "contain-intrinsic-height"
+    },
+    {
+      "layout": "#cv1"
+    },
+    {
+      "layout": "#cv2"
+    }
+  ],
+  "known_failure": "css/layout: content-visibility:auto does not skip the layout of off-screen subtrees and contain-intrinsic-size is not implemented"
+}

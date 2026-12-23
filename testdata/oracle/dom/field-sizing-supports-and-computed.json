@@ -1,0 +1,26 @@
+{
+  "title": "CSS.supports and computed value for field-sizing: fixed and content",
+  "source": "original",
+  "probes": [
+    {
+      "js": "[CSS.supports('field-sizing:fixed'), CSS.supports('field-sizing:content'), CSS.supports('field-sizing:invalid')]"
+    },
+    {
+      "css": "#i1",
+      "prop": "field-sizing"
+    },
+    {
+      "css": "#i2",
+      "prop": "field-sizing"
+    },
+    {
+      "css": "#ta",
+      "prop": "field-sizing"
+    },
+    {
+      "css": "#s",
+      "prop": "field-sizing"
+    }
+  ],
+  "known_failure": "css: field-sizing is not parsed (CSS.supports false, computed value always fixed)"
+}

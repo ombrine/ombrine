@@ -1,0 +1,16 @@
+{
+  "title": ":in-range, :out-of-range, :required, :optional, :placeholder-shown, :default, :indeterminate",
+  "source": "original",
+  "probes": [
+    {
+      "js": "[n1.matches(':in-range'), n1.matches(':out-of-range'), n2.matches(':in-range'), n2.matches(':out-of-range'), n3.matches(':in-range'), n3.matches(':out-of-range')]"
+    },
+    {
+      "js": "[req.matches(':required'), req.matches(':optional'), req.matches(':placeholder-shown'), opt.matches(':required'), opt.matches(':optional'), opt.matches(':placeholder-shown')]"
+    },
+    {
+      "js": "[cb.matches(':default'), r1.matches(':indeterminate'), defbtn.matches(':default'), btn2.matches(':default')]"
+    }
+  ],
+  "known_failure": "css/dom: :in-range/:out-of-range never match; :default does not match the form's default button"
+}

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>use-chain-and-cycle</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg width="200" height="100" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <rect id="leaf" x="0" y="0" width="20" height="20"/>
+    <use id="mid" href="#leaf" x="10" y="5"/>
+    <g id="cycA"><use href="#cycB"/><rect width="20" height="20" fill="#e11010"/></g>
+    <g id="cycB"><use href="#cycA"/></g>
+  </defs>
+  <use id="uChain" href="#mid" x="15" y="10" fill="#10e110"/>
+  <use id="uSelf" href="#uSelf" x="100" y="10" fill="#1010e1"/>
+</svg>
+<script>
+function rb(b){return [Math.round(b.x),Math.round(b.y),Math.round(b.width),Math.round(b.height)];}
+window.res = {
+  uChain: rb(document.getElementById("uChain").getBBox()),
+  uSelf: rb(document.getElementById("uSelf").getBBox())
+};
+</script>
+</body></html>

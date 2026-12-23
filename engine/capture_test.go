@@ -687,6 +687,30 @@ func TestCaptureDeviceIDs(t *testing.T) {
 	}
 }
 
+// TestCaptureConstraintSelection: getUserMedia constraints pick the
+// camera format (capturesrc), and constraints no device satisfies fail
+// with OverconstrainedError naming the constraint.
+func TestCaptureConstraintSelection(t *testing.T) {
+	fakeCapture(t)
+	srv := newServer(t, map[string]string{"/": "<p>x"})
+	cp := newCapPage(t, false, func(c *Config) { c.OnPermissionRequest = AutoAcceptPermissions })
+	cp.load(srv.URL + "/")
+	num := func(v float64) *float64 { return &v }
+	hd := mstream.Constraints{Basic: mstream.ConstraintSet{"width": {IdealNum: num(1280)}, "height": {IdealNum: num(720)}}}
+	r := waitRes(t, cp.gum(webapi.CaptureRequest{Video: true, VideoConstraints: hd}))
+	if len(r.Tracks) != 1 {
+		t.Fatalf("ideal 1280x720: %+v", r)
+	}
+	if st := r.Tracks[0].Settings(); st.Width != 1280 || st.Height != 720 || st.DeviceID == "" {
+		t.Errorf("ideal 1280x720 got %+v", st)
+	}
+	cp.StopCapture()
+	big := mstream.Constraints{Basic: mstream.ConstraintSet{"width": {Min: num(4000)}}}
+	if r := waitRes(t, cp.gum(webapi.CaptureRequest{Video: true, VideoConstraints: big})); r.ErrName != "OverconstrainedError" || r.Constraint != "width" {
+		t.Fatalf("min width 4000: %+v", r)
+	}
+}
+
 func TestCapturePermissionStateAPI(t *testing.T) {
 	fakeCapture(t)
 	srv := newServer(t, map[string]string{"/": "<p>x"})

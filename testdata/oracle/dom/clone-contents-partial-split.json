@@ -1,0 +1,9 @@
+{
+  "title": "Range.cloneContents across nested partial ancestors preserves original DOM and clones ancestor wrappers",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

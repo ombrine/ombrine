@@ -17,6 +17,18 @@ type planar struct {
 	// colr property).
 	matrix    int
 	fullRange bool
+	// release, if set, returns the planes to the AV1 decoder's buffer
+	// pool; nothing may read them afterwards.
+	release func()
+}
+
+// done releases p's planes to the decoder's pool (if they came from it).
+func (p *planar) done() {
+	if p != nil && p.release != nil {
+		r := p.release
+		p.release = nil
+		r()
+	}
 }
 
 func (p *planar) chromaW() int { return (p.w + p.subX) >> p.subX }

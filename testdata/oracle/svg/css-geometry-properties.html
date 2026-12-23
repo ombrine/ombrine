@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>css-geometry-properties</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<style>
+#r { x: 20px; y: 15px; width: 50px; height: 30px; }
+#c { cx: 120px; cy: 40px; r: 20px; }
+#p { d: path("M 10 70 H 90 V 100 H 10 Z"); }
+</style>
+<svg width="200" height="120" xmlns="http://www.w3.org/2000/svg">
+  <rect id="r" x="0" y="0" width="10" height="10" fill="#e11010"/>
+  <circle id="c" cx="0" cy="0" r="5" fill="#10e110"/>
+  <path id="p" d="M 0 0 H 5 V 5 Z" fill="#1010e1"/>
+</svg>
+<script>
+function rb(b){return [Math.round(b.x),Math.round(b.y),Math.round(b.width),Math.round(b.height)];}
+window.res = {
+  r: rb(document.getElementById("r").getBBox()),
+  c: rb(document.getElementById("c").getBBox()),
+  p: rb(document.getElementById("p").getBBox())
+};
+</script>
+</body></html>

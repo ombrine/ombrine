@@ -626,7 +626,7 @@ func (v PositionVisibility) String() string {
 		return "always"
 	}
 	var parts []string
-	for i, n := range []string{"anchor-valid", "anchor-visible", "no-overflow"} {
+	for i, n := range []string{"anchors-valid", "anchors-visible", "no-overflow"} {
 		if v&(1<<i) != 0 {
 			parts = append(parts, n)
 		}

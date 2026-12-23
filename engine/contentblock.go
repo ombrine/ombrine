@@ -210,6 +210,7 @@ func (ds *docState) cbHide(n *dom.Node, why uint8, on bool) {
 	}
 	if (old == 0) != (nv == 0) {
 		ds.res.InvalidateElements([]*dom.Node{n})
+		ds.resGen++ // relayout (layoutTree)
 		ds.p.dirty = true
 	}
 }
@@ -267,7 +268,15 @@ func (ds *docState) cbDrop() {
 	}
 	ds.cb.cosm, ds.cb.previewSheet, ds.cb.pickSheets, ds.cb.page = nil, nil, nil, nil
 	ds.applyUserSheets()
+	ds.cbRestyle()
+}
+
+// cbRestyle recomputes every style and the layout (the cosmetic sheets
+// changed outside layoutTree).
+func (ds *docState) cbRestyle() {
 	ds.res.InvalidateStyles()
+	ds.resGen++
+	ds.p.dirty = true
 }
 
 // cbRefresh builds the document's cosmetic state again from the
@@ -302,7 +311,7 @@ func (ds *docState) cbRefresh(eng *contentblock.Engine) {
 	}
 	ds.cb.pending, ds.cb.pendingAll = ds.cb.pending[:0], false
 	ds.applyUserSheets()
-	ds.res.InvalidateStyles()
+	ds.cbRestyle()
 	ds.p.dirty = true
 }
 

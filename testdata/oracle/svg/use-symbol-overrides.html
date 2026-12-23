@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>use-symbol-overrides</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg width="260" height="100" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+  <defs>
+    <symbol id="sym" viewBox="0 0 10 10"><rect x="0" y="0" width="10" height="10"/></symbol>
+    <svg id="sub" width="20" height="20" viewBox="0 0 10 10"><rect x="0" y="0" width="10" height="10"/></svg>
+    <rect id="rA" width="20" height="20"/>
+    <rect id="rB" width="40" height="40"/>
+  </defs>
+  <use href="#sym" x="10" y="10" width="60" height="30" fill="#e11010"/>
+  <use href="#sub" x="90" y="10" width="40" height="60" fill="#10e110"/>
+  <use href="#rA" xlink:href="#rB" x="160" y="10" fill="#1010e1"/>
+</svg>
+</body></html>

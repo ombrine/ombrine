@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>percentage grid-template-rows and row-gap in indefinite-height grid (with and without min-height)</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g1{display:grid;grid-template-rows:50% 50%;width:120px;margin-bottom:10px}
+#g2{display:grid;grid-template-rows:50% 50%;min-height:200px;width:120px;margin-bottom:10px}
+#g3{display:grid;grid-template-rows:40% 40%;row-gap:20%;width:120px}
+.t60{height:60px}
+.t20{height:20px}
+</style></head>
+<body>
+<div id=g1><div id=a1 class=t60></div><div id=a2 class=t20></div></div>
+<div id=g2><div id=b1 class=t60></div><div id=b2 class=t20></div></div>
+<div id=g3><div id=c1 class=t60></div><div id=c2 class=t20></div></div>
+</body></html>

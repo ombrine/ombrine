@@ -25,10 +25,10 @@ package engine
 //
 // Eviction (the document is destroyed without unload events, and the
 // reason is recorded on its history entries for notRestoredReasons):
-// more than bfMaxEntries entries per page, more than bfPageBudget bytes
-// per page or bfProcBudget in the process (JS heap, decoded images and
-// fonts, DOM; the JS heaps are measured before an entry is evicted for
-// that: bfMeasure), bfTimeout after it was frozen, process memory pressure,
+// more than bfMaxEntries entries per page, more than bfProcBudget bytes in
+// the process (JS heap, decoded images and fonts, DOM; the JS heaps are
+// measured before an entry is evicted for that: bfMeasure), bfTimeout
+// after it was frozen, process memory pressure,
 // too many queued tasks, an attempt to run script in it, a
 // BroadcastChannel message or an IndexedDB versionchange event for it
 // (webapi/bfcache.go), cookies or site data cleared (about:settings), its
@@ -53,14 +53,18 @@ import (
 )
 
 // Cache bounds (Chromium: 6 entries, 600 s). Variables for tests.
+//
+// Like Chromium there is no byte budget per page: news front pages hold
+// 160-520 MB of live JS heap (the Washington Post 523 MB, measured), and
+// Chromium keeps them; the process budget and memory pressure bound the
+// total.
 var (
 	bfEnabled     = true
 	bfMaxEntries  = 6
 	bfTimeout     = 10 * time.Minute
 	bfMaxDeferred = 4096 // tasks queued for a frozen document before it is evicted
-	bfPageBudget  = pick64(384<<20, 96<<20)
 	bfProcBudget  = pick64(1<<30, 192<<20)
-	// an entry over a byte budget is measured (JS heap reachability walk,
+	// an entry over the byte budget is measured (JS heap reachability walk,
 	// off the event loop) bfMeasureWait after that is found, before it is
 	// evicted
 	bfMeasureWait = 50 * time.Millisecond
@@ -376,15 +380,11 @@ func (p *Page) bfEnforce() {
 		return
 	}
 	for len(p.bf.entries) > 0 {
-		var page int64
-		for _, be := range p.bf.entries {
-			page += be.bytes
-		}
-		if len(p.bf.entries) <= bfMaxEntries && page <= bfPageBudget && bfProcBytes.Load() <= bfProcBudget {
+		if len(p.bf.entries) <= bfMaxEntries && bfProcBytes.Load() <= bfProcBudget {
 			break
 		}
 		if len(p.bf.entries) <= bfMaxEntries && slices.ContainsFunc(p.bf.entries, func(be *bfEntry) bool { return !be.measured }) {
-			// over a byte budget by the estimates: measure first
+			// over the byte budget by the estimates: measure first
 			if !p.bf.measuring {
 				p.bfMeasureLater(0)
 			}
@@ -476,6 +476,13 @@ func (p *Page) bfWaitWalk(be *bfEntry, abort bool) {
 	}
 	<-be.walk
 	be.walk = nil
+	if abort {
+		for _, d := range bfTree(be.ds) {
+			if rt := d.bfRuntime(); rt != nil && !d.unloaded {
+				rt.ClearInterrupt() // (its teardown is not cut short)
+			}
+		}
+	}
 }
 
 // bfMemPressure reports process memory pressure: the Go heap near the soft
@@ -626,6 +633,13 @@ func (p *Page) bfRestore(idx int, pageInit bool) bool {
 	}
 	if p.bfNoStoreCookiesChanged(be.ds) {
 		p.bfEvict(be, "response-cache-control-no-store")
+		return false
+	}
+	if be.ds.siteJS != p.siteSettings(be.ds.url, nil).JavaScript {
+		// the user's JavaScript setting for the site changed (a tab's
+		// temporary allow, a remembered choice): load the page again
+		// rather than show it as it ran before (sitesettings.go)
+		p.bfEvict(be, "masked")
 		return false
 	}
 	if p.pageNavBlocked(navRequest{traversal: true, histIdx: idx, pageInit: pageInit}, e.url) {

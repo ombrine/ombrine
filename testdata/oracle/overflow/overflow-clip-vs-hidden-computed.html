@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>overflow-clip-vs-hidden-computed</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#a{overflow-x:clip;overflow-y:visible}
+#b{overflow-x:hidden;overflow-y:visible}
+#c{overflow-x:clip;overflow-y:hidden}
+#d{overflow-x:clip;overflow-y:auto}
+#e{overflow-x:visible;overflow-y:scroll}
+#f{overflow:clip}
+</style></head>
+<body>
+<div id=a></div><div id=b></div><div id=c></div><div id=d></div><div id=e></div><div id=f></div>
+</body></html>

@@ -1,0 +1,8 @@
+{
+  "title": "SVG getBBox excludes display:none children but includes visibility:hidden, opacity:0 and fill:none",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

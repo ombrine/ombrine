@@ -1,0 +1,38 @@
+{
+  "title": "CSS Text 4 white-space-collapse and text-wrap-mode longhands computed values and layout",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    },
+    {
+      "css": "#a",
+      "prop": "white-space-collapse"
+    },
+    {
+      "css": "#a",
+      "prop": "text-wrap-mode"
+    },
+    {
+      "css": "#b",
+      "prop": "white-space-collapse"
+    },
+    {
+      "css": "#c",
+      "prop": "white-space-collapse"
+    },
+    {
+      "css": "#d",
+      "prop": "text-wrap-mode"
+    }
+  ]
+}

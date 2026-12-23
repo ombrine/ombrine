@@ -292,7 +292,9 @@ func (st *state) prepare(items []fc.Item) {
 			f.minMain, f.maxMain = f.minMaxWidth(st.cbW, math.Max(0, st.cbW-f.m.H()))
 			f.minCross, f.maxCross = fc.MinMaxHeight(cs, st.cbH, bpV)
 			_, ok := fc.Height(cs, st.cbH, bpV)
-			f.crossAuto = !ok
+			// an unresolvable percentage behaves as auto for sizing but is
+			// not auto: the item is not stretched (Chromium, Firefox)
+			f.crossAuto = !ok && cs.Height.Unit != css.UnitPercent && cs.Height.Unit != css.UnitCalc
 		} else {
 			f.mainBP, f.crossBP = bpV, bpH
 			if st.mainRev {
@@ -849,14 +851,14 @@ func distribute(a css.Alignment, free float64, n int, ws, left, right place) (of
 		}
 		return 0, 0, false
 	case css.AlignKeywordSpaceAround:
-		if free < 0 {
-			return free / 2, 0, false
+		if free < 0 { // falls back to safe center (css-align-3 §4.3)
+			return ws.offset(free), 0, false
 		}
 		b := free / float64(n)
 		return b / 2, b, false
 	case css.AlignKeywordSpaceEvenly:
-		if free < 0 {
-			return free / 2, 0, false
+		if free < 0 { // falls back to safe center (css-align-3 §4.3)
+			return ws.offset(free), 0, false
 		}
 		b := free / float64(n+1)
 		return b, b, false

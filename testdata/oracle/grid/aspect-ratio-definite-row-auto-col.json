@@ -1,0 +1,14 @@
+{
+  "title": "aspect-ratio grid item in auto column with definite row track sizes column from transferred height",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    }
+  ],
+  "known_failure": "layout/grid: an aspect-ratio item in an auto column does not transfer its definite row height to its width (0px wide)",
+  "second_opinion": "Firefox 153 agrees with us (2026-12-23)."
+}

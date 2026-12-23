@@ -1,0 +1,9 @@
+{
+  "title": "MutationObserver attributeFilter matches exact attribute localName on HTML vs SVG and skips namespaced attributes",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

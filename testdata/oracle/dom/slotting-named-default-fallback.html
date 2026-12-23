@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Named slots, default slot, fallback content, nested flattened assignedNodes, and closed shadow assignedSlot=null</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=outer><span id=l1 slot=a>A</span><span id=l2>DEF</span>text1<span id=l3 slot=none>NONE</span></div>
+<div id=closed><span id=cl>C</span></div>
+<script>
+var outer = document.getElementById("outer");
+var sr1 = outer.attachShadow({mode:"open"});
+sr1.innerHTML = "<div id=inner><slot name=a slot=ia></slot><slot id=sdef></slot><slot name=empty><b id=fb>FALLBACK</b></slot></div>";
+var inner = sr1.getElementById("inner");
+var sr2 = inner.attachShadow({mode:"open"});
+sr2.innerHTML = "<slot name=ia id=s2></slot><slot></slot>";
+
+var sa = sr1.querySelector("slot[name=a]");
+var sdef = sr1.getElementById("sdef");
+var sempty = sr1.querySelector("slot[name=empty]");
+var s2 = sr2.getElementById("s2");
+
+R.saNodes = sa.assignedNodes().map(D);
+R.sdefNodes = sdef.assignedNodes().map(D);
+R.sdefElems = sdef.assignedElements().map(D);
+R.emptyNodes = sempty.assignedNodes().map(D);
+R.emptyFlat = sempty.assignedNodes({flatten:true}).map(D);
+R.s2Direct = s2.assignedNodes().map(D);
+R.s2Flat = s2.assignedNodes({flatten:true}).map(D);
+R.unassigned = document.getElementById("l3").assignedSlot;
+R.textSlot = outer.childNodes[2].assignedSlot === sdef;
+R.fbRendered = sr1.getElementById("fb").getBoundingClientRect().height > 0;
+R.l3Hidden = document.getElementById("l3").getBoundingClientRect().height === 0;
+
+var clHost = document.getElementById("closed");
+var csr = clHost.attachShadow({mode:"closed"});
+csr.innerHTML = "<slot></slot>";
+R.closedAssignedSlot = document.getElementById("cl").assignedSlot;
+</script>
+</body></html>

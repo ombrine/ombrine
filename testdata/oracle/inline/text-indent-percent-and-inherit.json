@@ -1,0 +1,20 @@
+{
+  "title": "percentage text-indent resolves against containing block and inherits as percentage to narrower block children",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#o1"
+    },
+    {
+      "layout": "#i1"
+    },
+    {
+      "css": "#outer",
+      "prop": "text-indent"
+    },
+    {
+      "css": "#inner",
+      "prop": "text-indent"
+    }
+  ]
+}

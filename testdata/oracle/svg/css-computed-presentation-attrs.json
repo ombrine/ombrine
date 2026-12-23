@@ -1,0 +1,49 @@
+{
+  "title": "getComputedStyle reflects SVG presentation attributes",
+  "probes": [
+    {
+      "css": "#r",
+      "prop": "fill"
+    },
+    {
+      "css": "#r",
+      "prop": "stroke"
+    },
+    {
+      "css": "#r",
+      "prop": "stroke-width"
+    },
+    {
+      "css": "#r",
+      "prop": "stroke-dasharray"
+    },
+    {
+      "css": "#r",
+      "prop": "fill-opacity"
+    },
+    {
+      "css": "#r",
+      "prop": "stroke-opacity"
+    },
+    {
+      "css": "#r",
+      "prop": "fill-rule"
+    },
+    {
+      "css": "#r",
+      "prop": "x"
+    },
+    {
+      "css": "#r",
+      "prop": "rx"
+    },
+    {
+      "css": "#c",
+      "prop": "cx"
+    },
+    {
+      "css": "#c",
+      "prop": "r"
+    }
+  ]
+}

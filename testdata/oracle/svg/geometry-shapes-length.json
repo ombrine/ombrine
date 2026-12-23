@@ -1,0 +1,8 @@
+{
+  "title": "SVGGeometryElement getTotalLength and getPointAtLength on basic shapes",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

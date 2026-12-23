@@ -1,0 +1,23 @@
+{
+  "title": "input[type=text] with field-sizing:content shrinks/grows to its value or placeholder width",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#empty"
+    },
+    {
+      "layout": "#short"
+    },
+    {
+      "layout": "#long"
+    },
+    {
+      "layout": "#ph"
+    },
+    {
+      "js": "[empty.getBoundingClientRect().width < short.getBoundingClientRect().width, short.getBoundingClientRect().width < long.getBoundingClientRect().width, ph.getBoundingClientRect().width > short.getBoundingClientRect().width]"
+    }
+  ],
+  "known_failure": "css/layout: field-sizing is not supported"
+}

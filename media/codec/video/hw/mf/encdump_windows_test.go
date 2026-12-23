@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"browser/media/codec/video"
-	"browser/media/codec/video/h264"
+	"browser/media/codec/video/h264syntax"
 	"browser/media/codec/video/hw"
 )
 
@@ -53,10 +53,10 @@ func TestEncoderDump(t *testing.T) {
 			t.Fatalf("%d: %v", i, err)
 		}
 		if ef != nil {
-			nals, _ := h264.SplitNALs(nil, ef.Data, h264.AnnexB, 4096, 1<<24)
+			nals, _ := h264syntax.SplitAnnexB(nil, ef.Data, h264syntax.Limits{})
 			maxN := 0
 			for _, n := range nals {
-				maxN = max(maxN, len(n.Data))
+				maxN = max(maxN, len(n))
 			}
 			t.Logf("frame %d (pts %v): %d bytes key=%v nals=%d max NAL %d", i, ef.PTS, len(ef.Data), ef.Key, len(nals), maxN)
 			all = append(all, ef.Data...)

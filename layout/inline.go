@@ -1158,6 +1158,9 @@ func (l *lctx) runLinesBreakAt(root *Box, f *bfc, bx, by, cbH float64, pos int, 
 func (l *lctx) runLines(root *Box, f *bfc, bx, by, cbH float64, first ...*css.ComputedStyle) *lineBreaker {
 	d := root.ifc
 	lb := &lineBreaker{l: l, root: root, d: d, f: f, bx: bx, by: by, cx: root.contentX(), cy: root.contentY(), cw: root.contentW(), cbH: cbH, first: true}
+	if !holdsFirstLine(root) {
+		lb.first = false
+	}
 	l.clampStartIFC(root)
 	lb.strut = l.font(root.Style)
 	lb.strutH = l.lineHeight(root.Style, lb.strut)
@@ -1258,6 +1261,15 @@ func (lb *lineBreaker) lineSpace(y, h float64) (float64, float64) {
 		return 0, lb.cw // no float here: exactly the float-free answer (cached layouts reuse it)
 	}
 	return l - x0, r - x0
+}
+
+// holdsFirstLine reports whether root's first line is the first formatted
+// line of its element: an anonymous block after block siblings does not
+// hold it, so its first line gets no text-indent (css-text-3).
+func holdsFirstLine(root *Box) bool {
+	p := root.Parent
+	return !root.anon || p == nil || p.Style == nil || len(p.Kids) == 0 || p.Kids[0] == root ||
+		p.Style.Display.Inner != css.DisplayInnerFlow && p.Style.Display.Inner != css.DisplayInnerFlowRoot
 }
 
 func (lb *lineBreaker) indent() float64 {

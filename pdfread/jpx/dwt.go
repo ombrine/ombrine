@@ -55,7 +55,9 @@ func (d *decoder) idwt53(tc *tileComp) {
 		if lv.rw == 0 || lv.rh == 0 {
 			continue
 		}
-		need := max(lv.rw+2*pad53, (lv.rh+2*pad53)*dwtStrip)
+		// strip stride is min(dwtStrip, rw): a narrow, tall band must not
+		// allocate dwtStrip columns per row (1×N images: 32× amplification)
+		need := max(lv.rw+2*pad53, (lv.rh+2*pad53)*min(dwtStrip, lv.rw))
 		if cap(d.dwtI) < need {
 			d.dwtI = make([]int32, need)
 		}
@@ -112,7 +114,7 @@ func vert53(buf []int32, bw, x0, sw, n, cas int, tmp []int32) {
 		return
 	}
 	const P = pad53
-	S := dwtStrip
+	S := sw // row stride of tmp (sw <= dwtStrip)
 	nl := (n + 1 - cas) / 2
 	for k := 0; k < n; k++ {
 		var dst int
@@ -154,7 +156,7 @@ func (d *decoder) idwt97(tc *tileComp) {
 		if lv.rw == 0 || lv.rh == 0 {
 			continue
 		}
-		need := max(lv.rw+2*pad97, (lv.rh+2*pad97)*dwtStrip)
+		need := max(lv.rw+2*pad97, (lv.rh+2*pad97)*min(dwtStrip, lv.rw))
 		if cap(d.dwtF) < need {
 			d.dwtF = make([]float32, need)
 		}
@@ -223,7 +225,7 @@ func vert97(buf []float32, bw, x0, sw, n, cas int, tmp []float32) {
 		return
 	}
 	const P = pad97
-	S := dwtStrip
+	S := sw // row stride of tmp (sw <= dwtStrip)
 	nl := (n + 1 - cas) / 2
 	for k := 0; k < n; k++ {
 		var dst int

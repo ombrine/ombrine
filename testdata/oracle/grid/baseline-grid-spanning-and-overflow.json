@@ -1,0 +1,22 @@
+{
+  "title": "grid align-items: baseline shims row height when a multi-row spanning item sets the row baseline",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#g"
+    },
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    }
+  ],
+  "known_failure": "layout/grid: a row-spanning baseline-aligned item adds no baseline shim to its first row (grid 12px short)"
+}

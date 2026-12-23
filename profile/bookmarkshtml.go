@@ -34,7 +34,9 @@ import (
 const MaxImportBytes = 32 << 20
 
 const (
-	maxImportTag   = 16 << 10 // a longer tag is skipped
+	// maxImportTag bounds a tag; a longer one is skipped. Browser exports
+	// embed favicons as ICON="data:..." attributes of tens of KiB.
+	maxImportTag   = 1 << 20
 	maxImportStack = 4*MaxBookmarkDepth + 8
 )
 
@@ -124,9 +126,18 @@ func parseNetscape(data []byte, maxItems int) (*importNode, int) {
 			i += 4 + e + 3
 			continue
 		}
-		gt := tagEnd(data[i:])
+		gt, scanned := tagEnd(data[i:])
 		if gt < 0 {
-			// unterminated or overlong tag: skip the '<'
+			if scanned >= maxImportTag {
+				// overlong tag: skip all of it (scanning again from the
+				// next '<' inside would make hostile files quadratic)
+				if name, _ := splitTag(data[i+1 : i+min(len(data)-i, 64)]); name == "a" {
+					skipped++
+				}
+				i += scanned
+				continue
+			}
+			// unterminated tag: skip the '<'
 			i++
 			continue
 		}
@@ -175,10 +186,11 @@ func parseNetscape(data []byte, maxItems int) (*importNode, int) {
 
 // tagEnd returns the index of the '>' closing the tag starting at s[0]
 // ('<'), honouring quoted attribute values; -1 if none within
-// maxImportTag bytes.
-func tagEnd(s []byte) int {
+// maxImportTag bytes. scanned is how far it looked.
+func tagEnd(s []byte) (end, scanned int) {
 	var q byte
-	for j := 1; j < len(s) && j < maxImportTag; j++ {
+	j := 1
+	for ; j < len(s) && j < maxImportTag; j++ {
 		c := s[j]
 		switch {
 		case q != 0:
@@ -188,12 +200,12 @@ func tagEnd(s []byte) int {
 		case c == '"' || c == '\'':
 			q = c
 		case c == '>':
-			return j
+			return j, j
 		case c == '<' && j == 1:
-			return -1
+			return -1, j
 		}
 	}
-	return -1
+	return -1, j
 }
 
 // splitTag returns the lower-case tag name ("/dl" for end tags) and the

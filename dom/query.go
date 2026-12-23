@@ -332,6 +332,7 @@ func (c *Collection) refresh() {
 	if c.valid && c.doc == d && c.version == d.Version {
 		return
 	}
+	old := c.items
 	c.items = c.items[:0]
 	keep := func(x *Node) bool {
 		if !c.IncludeNonElements && x.Type != ElementNode {
@@ -352,6 +353,9 @@ func (c *Collection) refresh() {
 			}
 			return true
 		})
+	}
+	if len(c.items) < len(old) {
+		clear(old[len(c.items):]) // the nodes that left must not stay reachable
 	}
 	c.doc = d
 	c.version = d.Version

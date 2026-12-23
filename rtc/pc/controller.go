@@ -2,6 +2,7 @@ package pc
 
 import (
 	"crypto/rand"
+	"errors"
 	"time"
 
 	"browser/rtc"
@@ -26,6 +27,7 @@ type transportController struct {
 	channels map[*datachannel.Channel]*DataChannel
 
 	pollStop func() bool
+	sctpDead bool // the DTLS transport closed or failed: no SCTP any more
 	pollAt   time.Time
 
 	// Media (media.go).
@@ -135,8 +137,11 @@ func (tc *transportController) transportState(s TransportState) {
 		conn := map[TransportState]string{TransportNew: "new", TransportConnecting: "connecting", TransportConnected: "connected",
 			TransportDisconnected: "disconnected", TransportFailed: "failed", TransportClosed: "closed"}[s]
 		tc.p.setConnState("", conn)
-		if s == TransportConnected {
+		switch s {
+		case TransportConnected:
 			tc.maybeStartSCTP()
+		case TransportClosed, TransportFailed:
+			tc.sctpGone()
 		}
 		return
 	}
@@ -149,8 +154,41 @@ func (tc *transportController) transportState(s TransportState) {
 		tc.p.setConnState("disconnected", "disconnected")
 	case TransportFailed:
 		tc.p.setConnState("failed", "failed")
+		tc.sctpGone()
 	case TransportClosed:
 		tc.p.setConnState("closed", "closed")
+		tc.sctpGone()
+	}
+}
+
+// sctpGone tears down the SCTP transport when the DTLS transport under it
+// closed (the peer's close_notify) or failed: the association is dropped
+// without sending anything (there is no transport left to carry it) and
+// every data channel closes, as RTCSctpTransport does in browsers. A
+// later ICE/DTLS recovery does not revive it (the DTLS session is gone).
+func (tc *transportController) sctpGone() {
+	if tc.sctpDead {
+		return
+	}
+	tc.sctpDead = true
+	if tc.pollStop != nil {
+		tc.pollStop()
+		tc.pollStop = nil
+	}
+	if tc.assoc != nil {
+		tc.assoc.Close()
+		tc.assoc, tc.dcm = nil, nil
+	}
+	for ch, d := range tc.channels {
+		delete(tc.channels, ch)
+		d.setClosed()
+	}
+	p := tc.p
+	p.mu.Lock()
+	dcs := append([]*DataChannel(nil), p.dataChannels...)
+	p.mu.Unlock()
+	for _, d := range dcs {
+		d.setClosed()
 	}
 }
 
@@ -232,12 +270,29 @@ func (tc *transportController) sendData(d *DataChannel, binary bool, data []byte
 	}
 	before := d.ch.BufferedAmount()
 	if err := d.ch.Send(binary, data); err != nil {
+		// send() validated state, size and the queue synchronously; this
+		// is the protocol's late verdict (the state or the peer's limit
+		// changed meanwhile).
 		d.sent(len(data))
-		d.fire(func(o DataChannelObserver) { o.OnError(err) })
+		e := sendError(err)
+		d.fire(func(o DataChannelObserver) { o.OnError(e) })
 		return
 	}
 	_ = before
 	tc.kick()
+}
+
+// sendError maps a datachannel Send error to its DOMException.
+func sendError(err error) *Error {
+	switch {
+	case errors.Is(err, datachannel.ErrNotOpen):
+		return &Error{Name: "InvalidStateError", Message: "RTCDataChannel.readyState is not 'open'", Err: err}
+	case errors.Is(err, rtc.ErrTooLarge):
+		return &Error{Name: "TypeError", Message: "message too large for the peer", Err: err}
+	case errors.Is(err, rtc.ErrBudget):
+		return &Error{Name: "OperationError", Message: "send queue is full", Err: err}
+	}
+	return &Error{Name: "OperationError", Message: "send failed", Err: err}
 }
 
 // kick polls the sans-I/O protocols now.
@@ -296,6 +351,9 @@ func (tc *transportController) handleSCTP(b []byte) {
 // events per call (design b'): undrained messages stay in SCTP and count
 // against its receive window, throttling a flooding peer.
 func (tc *transportController) handleSCTPEvents() {
+	if tc.assoc == nil || tc.dcm == nil {
+		return
+	}
 	for _, ev := range tc.assoc.NextEvents(256) {
 		for _, de := range tc.dcm.Handle(ev) {
 			tc.dataEvent(de)
@@ -378,7 +436,7 @@ func (tc *transportController) maybeStartSCTP() {
 	p.mu.Lock()
 	want := p.dataMid != "" && !p.closed
 	p.mu.Unlock()
-	if want && tc.assoc == nil && tc.tr != nil && tc.tr.State() == TransportConnected {
+	if want && !tc.sctpDead && tc.assoc == nil && tc.tr != nil && tc.tr.State() == TransportConnected {
 		tc.startSCTP()
 	}
 }

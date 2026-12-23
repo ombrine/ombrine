@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>is-point-in-fill-stroke</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg id="s" width="200" height="200" xmlns="http://www.w3.org/2000/svg">
+  <rect id="r" x="10" y="10" width="80" height="60" fill="#000" stroke="#000" stroke-width="10"/>
+  <circle id="c" cx="140" cy="50" r="30" fill="#000"/>
+  <path id="eo" d="M 10 100 H 90 V 180 H 10 Z M 30 120 H 70 V 160 H 30 Z" fill-rule="evenodd" fill="#000"/>
+  <path id="nz" d="M 110 100 H 190 V 180 H 110 Z M 130 120 H 170 V 160 H 130 Z" fill-rule="nonzero" fill="#000"/>
+</svg>
+<script>
+var r=document.getElementById("r"), c=document.getElementById("c"),
+    eo=document.getElementById("eo"), nz=document.getElementById("nz");
+window.res = {
+  rFillIn: r.isPointInFill({x:50, y:40}),
+  rFillOut: r.isPointInFill({x:5, y:5}),
+  rStrokeEdge: r.isPointInStroke({x:10, y:40}),
+  rStrokeCenter: r.isPointInStroke({x:50, y:40}),
+  rStrokeOuter: r.isPointInStroke({x:6, y:40}),
+  cFillIn: c.isPointInFill({x:140, y:50}),
+  cFillCornerOut: c.isPointInFill({x:112, y:22}),
+  eoHole: eo.isPointInFill({x:50, y:140}),
+  eoRing: eo.isPointInFill({x:20, y:140}),
+  nzCenter: nz.isPointInFill({x:150, y:140})
+};
+</script>
+</body></html>

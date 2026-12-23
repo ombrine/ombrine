@@ -1,0 +1,20 @@
+{
+  "title": "Rendered legend centering with margin:0 auto and align=right",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#fs1"
+    },
+    {
+      "layout": "#lg1"
+    },
+    {
+      "layout": "#fs2"
+    },
+    {
+      "layout": "#lg2"
+    }
+  ],
+  "known_failure": "layout: rendered legend is laid out as a plain block (no shrink-to-fit, not placed on the fieldset's top border)"
+}

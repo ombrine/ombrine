@@ -1,0 +1,9 @@
+{
+  "title": "Script calling focus() before first render prevents autofocus from stealing focus",
+  "source": "original",
+  "probes": [
+    {
+      "js": "document.activeElement.id"
+    }
+  ]
+}

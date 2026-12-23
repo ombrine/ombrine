@@ -68,6 +68,7 @@ type fakeCam struct {
 	inDeliver  atomic.Bool
 	badUnmap   atomic.Bool // munmap while a deliver ran
 	sFmtCalls  int
+	owner      *fakeDev // file that owns the buffers (vb2 queue owner)
 	streamonEr syscall.Errno
 }
 
@@ -103,9 +104,12 @@ func (d *fakeDev) close() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.closes++
-	c.streaming = false
-	c.queued = nil
-	c.nbufs = 0
+	if c.owner == d {
+		c.owner = nil
+		c.streaming = false
+		c.queued = nil
+		c.nbufs = 0
+	}
 	return nil
 }
 
@@ -176,6 +180,12 @@ func (d *fakeDev) ioctl(req uintptr, b []byte) error {
 	defer c.mu.Unlock()
 	c.ioctls++
 	switch req {
+	case l.req.querybuf, l.req.qbuf, l.req.dqbuf, l.req.streamon, l.req.streamoff:
+		if c.owner != d {
+			return syscall.EBUSY
+		}
+	}
+	switch req {
 	case l.req.querycap:
 		if len(b) != capabilitySize {
 			return syscall.EFAULT
@@ -235,8 +245,8 @@ func (d *fakeDev) ioctl(req uintptr, b []byte) error {
 		if typ != bufTypeVideoCapture {
 			return syscall.EINVAL
 		}
-		if c.streaming || c.nbufs > 0 {
-			return syscall.EBUSY
+		if c.owner != nil {
+			return syscall.EBUSY // buffers allocated (by this or another file)
 		}
 		f := c.findFmt(p.PixelFormat)
 		if f == nil {
@@ -272,6 +282,10 @@ func (d *fakeDev) ioctl(req uintptr, b []byte) error {
 		if r.Memory != memoryMMAP || r.Type != bufTypeVideoCapture {
 			return syscall.EINVAL
 		}
+		if c.owner != nil && c.owner != d {
+			return syscall.EBUSY
+		}
+		c.owner = d
 		if c.reqCount != 0 {
 			r.Count = c.reqCount
 		}

@@ -1,0 +1,36 @@
+{
+  "title": "repeat(auto-fill, minmax(80px, 1fr)) on content-sized grids with max-width and min-width constraints",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#g1"
+    },
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#a3"
+    },
+    {
+      "layout": "#a4"
+    },
+    {
+      "layout": "#g2"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#b3"
+    },
+    {
+      "layout": "#b4"
+    }
+  ]
+}

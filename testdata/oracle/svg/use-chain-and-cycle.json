@@ -1,0 +1,15 @@
+{
+  "title": "SVG chained <use> references and cycle detection",
+  "probes": [
+    {
+      "js": "window.res"
+    },
+    {
+      "paint": "#10e110"
+    },
+    {
+      "paint": "#1010e1"
+    }
+  ],
+  "known_failure": "svg: getBBox() of a self-referencing <use x y> is the empty rect translated by (x,y) instead of empty"
+}

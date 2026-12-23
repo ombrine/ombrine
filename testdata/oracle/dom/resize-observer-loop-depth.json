@@ -1,0 +1,12 @@
+{
+  "title": "ResizeObserver delivers deeper target resizes in the same frame and defers shallower target resizes with loop error",
+  "source": "original",
+  "allow_errors": true,
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ],
+  "known_failure": "engine: ResizeObserver has no depth-based loop limit (delivers shallower targets again, never reports the loop error)"
+}

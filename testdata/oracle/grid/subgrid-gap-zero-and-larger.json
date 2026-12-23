@@ -1,0 +1,42 @@
+{
+  "title": "column subgrid overriding parent gap to 0px vs larger 50px on both auto and fixed parent tracks",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#c2"
+    },
+    {
+      "layout": "#d"
+    },
+    {
+      "layout": "#d1"
+    },
+    {
+      "layout": "#d2"
+    }
+  ]
+}

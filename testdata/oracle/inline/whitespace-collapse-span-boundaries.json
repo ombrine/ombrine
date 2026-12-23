@@ -1,0 +1,27 @@
+{
+  "title": "white-space:normal collapses spaces across nested spans, empty spans with padding, and around <br>",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#b3"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#c2"
+    }
+  ]
+}

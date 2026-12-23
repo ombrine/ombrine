@@ -1,0 +1,41 @@
+{
+  "title": "Typing invalid email and blurring matches :user-invalid; fixing and blurring matches :user-valid",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#em"
+    },
+    {
+      "do": "type",
+      "text": "bad"
+    },
+    {
+      "do": "click",
+      "sel": "#out"
+    },
+    {
+      "do": "click",
+      "sel": "#em"
+    },
+    {
+      "do": "type",
+      "text": "@example.com"
+    },
+    {
+      "do": "click",
+      "sel": "#out"
+    }
+  ],
+  "probes": [
+    {
+      "js": "snap"
+    },
+    {
+      "css": "#em",
+      "prop": "background-color"
+    }
+  ],
+  "known_failure": "css/dom: :user-invalid/:user-valid do not track user interaction (edit then blur)"
+}

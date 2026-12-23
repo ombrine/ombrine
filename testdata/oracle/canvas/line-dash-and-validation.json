@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D lineDash, lineWidth, miterLimit, globalAlpha setter validation and edge cases",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

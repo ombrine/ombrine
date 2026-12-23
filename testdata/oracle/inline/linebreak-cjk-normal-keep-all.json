@@ -1,0 +1,18 @@
+{
+  "title": "CJK ideographs break between characters under word-break:normal, stay unbroken under keep-all",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#nm"
+    },
+    {
+      "layout": "#ka"
+    },
+    {
+      "layout": "#ka2"
+    },
+    {
+      "layout": "#mix"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>inline-block-vs-inline-flex-table</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}div.line{width:500px;font:16px/20px "DejaVu Sans Mono"}.box{background:#eef;padding:4px}
+</style></head>
+<body>
+<div class=line id=l1><span id=r1>x</span><div class=box style="display:inline-block" id=ib>aa<br>bb</div><div class=box style="display:inline-flex;flex-direction:column" id=ifx><div>aa</div><div>bb</div></div><div class=box style="display:inline-flex;width:30px;height:40px" id=ife></div><div class=box style="display:inline-grid" id=igr><div>aa</div><div>bb</div></div><div class=box style="display:inline-table" id=itb><div style="display:table-row"><div style="display:table-cell">aa</div></div><div style="display:table-row"><div style="display:table-cell">bb</div></div></div></div>
+</body></html>

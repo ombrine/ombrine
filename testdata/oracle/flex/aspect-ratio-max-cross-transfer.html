@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>row flex item with aspect-ratio transfers min-height and max-height to main axis width</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#f{display:flex;width:400px;align-items:flex-start}
+.in{width:120px;height:10px}
+#a{aspect-ratio:2/1;max-height:40px}
+#b{aspect-ratio:2/1;min-height:80px}
+#c{aspect-ratio:2/1;max-height:40px;flex:0 0 auto}
+</style></head>
+<body>
+<div id=f>
+  <div id=a><div class=in></div></div>
+  <div id=b><div class=in></div></div>
+  <div id=c><canvas width=200 height=100></canvas></div>
+</div>
+</body></html>

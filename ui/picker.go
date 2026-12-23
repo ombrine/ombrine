@@ -345,16 +345,15 @@ func (b *Browser) paintEPick(dirty image.Rectangle) image.Rectangle {
 	top := float64(b.ch) / b.scale
 	p.c.Save()
 	p.c.ClipRect(geom.Rect{Min: geom.Pt(0, top), Max: geom.Pt(b.uiW(), b.uiH())})
-	if pk.sel.OK {
+	if pk.sel.OK && (!pk.preview || pk.count == 0) {
+		// with the preview the elements are gone: nothing to mark
 		for _, m := range pk.matches {
 			p.c.StrokeRect(toChrome(m).Inset(1, 1, 1, 1), gfx.StrokeStyle{Width: 2}, colPickMatch)
 		}
 		r := toChrome(pk.sel.Rect)
-		if !pk.preview || pk.count == 0 {
-			p.rect(r, colPickSel)
-		}
+		p.rect(r, colPickSel)
 		p.c.StrokeRect(r, gfx.StrokeStyle{Width: 2}, colPickSelLn)
-	} else if pk.hover.OK {
+	} else if !pk.sel.OK && pk.hover.OK {
 		r := toChrome(pk.hover.Rect)
 		p.rect(r, colPickHover)
 		p.c.StrokeRect(r, gfx.StrokeStyle{Width: 1.5}, colPickLine)
@@ -391,14 +390,14 @@ func (b *Browser) paintEPickPanel(p *painter, top float64) {
 	if pk.sel.OK {
 		rows = min(len(pk.sel.Filters), pickRows)
 	}
-	h := 76.0 + float64(rows)*pickRowH
+	h := 70.0
 	if pk.sel.OK {
-		h += 64
+		h = 170 + float64(rows)*pickRowH
 	}
 	if pk.msg != "" {
 		h += 20
 	}
-	x := b.uiW() - w - 12
+	x := b.uiW() - w - 24 // clear of the page's scroll bar
 	y := b.uiH() - h - 12
 	if y < top+8 {
 		y = top + 8

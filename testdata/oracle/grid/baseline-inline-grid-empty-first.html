@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>inline-grid with empty first cell synthesizes container baseline from first cell, not entire grid bottom</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.outer{display:flex;align-items:baseline;margin-bottom:12px}
+.ref{font-size:20px;line-height:24px;margin-right:10px}
+#ig1{display:inline-grid;grid-template-columns:40px 60px}
+#e1{height:20px}
+#t1{font-size:16px;line-height:20px;padding-top:10px}
+#ig2{display:inline-grid;grid-template-columns:40px 40px;row-gap:10px}
+.bx{height:20px}
+#wrap{margin-top:10px}
+</style></head>
+<body>
+<div class=outer><div id=ref1 class=ref>Ref</div><div id=ig1><div id=e1></div><div id=t1>Grid</div></div></div>
+<div class=outer><div id=ref2 class=ref>Ref</div><div id=ig2><div class=bx></div><div class=bx></div><div class=bx></div></div></div>
+<div id=w1><div id=ig3 style="display:inline-grid;grid-template-columns:50px;row-gap:10px"><div class=bx></div><div class=bx></div></div></div>
+<div id=wrap>After</div>
+</body></html>

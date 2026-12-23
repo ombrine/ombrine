@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>mask-clip-and-origin</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.b{position:absolute;top:10px;width:60px;height:60px;padding:15px;border:15px solid #999;
+   mask-image:linear-gradient(#000,#000)}
+#m1{left:10px;background:#ee1122;border-color:#ee1122;mask-clip:content-box}
+#m2{left:150px;background:#11bb22;border-color:#11bb22;mask-clip:padding-box}
+#m3{left:290px;background:#1122ee;border-color:#1122ee;mask-clip:no-clip}
+#c3{width:100px;height:30px;background:#1122ee}
+</style></head>
+<body>
+<div id=m1 class=b></div>
+<div id=m2 class=b></div>
+<div id=m3 class=b><div id=c3></div></div>
+</body></html>

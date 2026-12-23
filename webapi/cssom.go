@@ -1352,7 +1352,7 @@ func (w *Window) installStyleSheets() {
 		key := normalizeKeyText(c.Str(0))
 		for i := len(r.Keyframes) - 1; i >= 0; i-- {
 			if normalizeKeyText(r.Keyframes[i].KeyText) == key {
-				r.Keyframes = append(r.Keyframes[:i], r.Keyframes[i+1:]...)
+				r.Keyframes = withoutAt(r.Keyframes, i)
 				w.rulesChanged(h.sheet, h.parent, r)
 				break
 			}

@@ -1,0 +1,17 @@
+{
+  "title": "Calling preventDefault on pointerdown suppresses compatibility mouse events mousedown/mouseup while keeping click",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#box"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    }
+  ],
+  "known_failure": "engine: preventDefault on pointerdown does not suppress compatibility mousedown/mouseup (Pointer Events)"
+}

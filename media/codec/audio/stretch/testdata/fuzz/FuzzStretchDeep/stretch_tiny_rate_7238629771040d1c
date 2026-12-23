@@ -1,0 +1,5 @@
+go test fuzz v1
+byte('\'')
+uint32(48000)
+float64(84.5)
+[]byte("2700")

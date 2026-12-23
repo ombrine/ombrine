@@ -480,6 +480,10 @@ func (p *Page) layoutForPrint(ds *docState, s PrintSettings) (*printJob, error) 
 	m0 := marginsOf(0)
 	areaW := paperW - m0[1] - m0[3]
 	scale := s.Scale
+	// media queries see the page area at the user's scale, not the
+	// widened shrink-to-fit layout (Chromium): a 768px breakpoint must
+	// not flip because some element overflows the page
+	env.PageWidth, env.PageHeight = areaW/s.Scale, (paperH-m0[0]-m0[2])/s.Scale
 	var t *layout.Tree
 	var pg *layout.Pagination
 	for pass := 0; pass < 2; pass++ {

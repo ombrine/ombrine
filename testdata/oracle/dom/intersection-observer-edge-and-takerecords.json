@@ -1,0 +1,10 @@
+{
+  "title": "IntersectionObserver handles zero-size visible targets, edge-touching targets, and disconnect",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "title": "Intrinsic sizing and default labels of input type=submit, reset, button",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#s1"
+    },
+    {
+      "layout": "#s2"
+    },
+    {
+      "layout": "#s3"
+    },
+    {
+      "layout": "#r1"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "css": "#s1",
+      "prop": "box-sizing"
+    }
+  ]
+}

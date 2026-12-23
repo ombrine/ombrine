@@ -1,0 +1,8 @@
+{
+  "title": "contain:layout establishes a BFC (containing floats and preventing margin collapse) and an abspos containing block",
+  "probes": [
+    {"layout": "#cl"},
+    {"layout": "#mc"},
+    {"layout": "#ab"}
+  ]
+}

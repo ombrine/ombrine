@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Two MutationObservers on the same node get isolated oldValue based on each observer's attributeOldValue option</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=a data-x="init"></div>
+<script>
+var a=document.getElementById("a");
+var m1=new MutationObserver(function(){});
+var m2=new MutationObserver(function(){});
+m1.observe(a, {attributes:true, attributeOldValue:true});
+m2.observe(a, {attributes:true, attributeOldValue:false});
+a.setAttribute("data-x", "next");
+a.removeAttribute("data-x");
+R.m1 = m1.takeRecords().map(function(r){ return [r.attributeName, r.oldValue]; });
+R.m2 = m2.takeRecords().map(function(r){ return [r.attributeName, r.oldValue]; });
+// Also check same observer registered on ancestor (oldValue:true) and target (oldValue:false)
+var p=document.createElement("div"), c=document.createElement("span");
+p.appendChild(c); c.setAttribute("k","1");
+var m3=new MutationObserver(function(){});
+m3.observe(p, {subtree:true, attributes:true, attributeOldValue:true});
+m3.observe(c, {attributes:true, attributeOldValue:false});
+c.setAttribute("k","2");
+R.m3 = m3.takeRecords().map(function(r){ return [r.attributeName, r.oldValue]; });
+</script>
+</body></html>

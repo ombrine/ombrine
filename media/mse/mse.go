@@ -517,7 +517,9 @@ func (sb *SourceBuffer) initSegment(tracks []media.Track, duration time.Duration
 	}
 	remap := map[int]int{} // new id -> buffer id
 	for _, t := range ts {
-		if _, ok := sb.buffers[t.ID]; ok {
+		// (an id now naming a track of the other kind is a changed id:
+		// audio and video swapping ids must not swap buffers)
+		if tb, ok := sb.buffers[t.ID]; ok && tb.kind == t.Kind {
 			remap[t.ID] = t.ID
 			continue
 		}
@@ -606,7 +608,7 @@ func (sb *SourceBuffer) processFrame(s media.Sample) {
 			pts = satAdd(pts, sb.TimestampOffset)
 			dts = satAdd(dts, sb.TimestampOffset)
 		}
-		if tb.lastDTSSet && (dts < tb.lastDTS || dts-tb.lastDTS > 2*tb.lastDur) {
+		if tb.lastDTSSet && (dts < tb.lastDTS || dts-tb.lastDTS > satAdd(tb.lastDur, tb.lastDur)) {
 			if sb.Mode == ModeSegments {
 				sb.groupEnd = pts
 			} else {
@@ -617,7 +619,7 @@ func (sb *SourceBuffer) processFrame(s media.Sample) {
 			}
 			continue
 		}
-		frameEnd := pts + s.Duration
+		frameEnd := satAdd(pts, s.Duration)
 		if tb.kind == media.KindAudio && pts < sb.AppendWindowStart && frameEnd > sb.AppendWindowStart && frameEnd <= sb.AppendWindowEnd {
 			// partial append window trimming (Chromium): an audio frame
 			// straddling the window start is kept from the window start,
@@ -628,7 +630,9 @@ func (sb *SourceBuffer) processFrame(s media.Sample) {
 			s.Duration -= trim
 			pts, dts = sb.AppendWindowStart, max(dts, sb.AppendWindowStart)
 		}
-		if pts < sb.AppendWindowStart || frameEnd > sb.AppendWindowEnd {
+		// (a frame ending at the int64 limit has no representable range:
+		// dropped like one outside the window)
+		if pts < sb.AppendWindowStart || frameEnd > sb.AppendWindowEnd || frameEnd >= Infinity-time.Second {
 			tb.needRAP = true
 			return
 		}

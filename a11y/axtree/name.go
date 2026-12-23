@@ -416,6 +416,10 @@ func (c *nameCtx) contents(n *dom.Node) string {
 		if ch.Type != dom.TextNode && !ch.IsElement() {
 			continue
 		}
+		if ch.IsHTMLElement("br") {
+			b.WriteByte(' ') // a line break separates words (it has no text itself)
+			continue
+		}
 		s, _ := c.text(ch, false, 0)
 		if s == "" {
 			continue

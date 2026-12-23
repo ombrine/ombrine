@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Custom element fires disconnectedCallback/connectedCallback on move and adoptedCallback when adopted into another document</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=a><x-mv id=m></x-mv></div><div id=b></div>
+<script>
+class XMv extends HTMLElement {
+  connectedCallback(){ log("conn:"+(this.ownerDocument===document?"main":"other")); }
+  disconnectedCallback(){ log("disc:"+(this.ownerDocument===document?"main":"other")); }
+  adoptedCallback(oldDoc, newDoc){ log("adopt:"+(oldDoc===document?"main":"other")+">"+(newDoc===document?"main":"other")); }
+}
+customElements.define("x-mv", XMv);
+var m = document.getElementById("m");
+document.getElementById("b").appendChild(m);
+var d2 = document.implementation.createHTMLDocument("d2");
+d2.body.appendChild(m);
+document.getElementById("a").appendChild(m);
+R.log = L;
+</script>
+</body></html>

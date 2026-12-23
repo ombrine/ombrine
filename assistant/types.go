@@ -130,8 +130,8 @@ func (u *Usage) Add(u2 Usage) {
 type StopReason string
 
 const (
-	StopEnd      StopReason = "end"       // the model finished
-	StopToolUse  StopReason = "tool_use"  // the model wants tool results
+	StopEnd      StopReason = "end"      // the model finished
+	StopToolUse  StopReason = "tool_use" // the model wants tool results
 	StopMaxToken StopReason = "max_tokens"
 	StopFiltered StopReason = "filtered" // safety / content filter / refusal
 	StopOther    StopReason = "other"
@@ -177,10 +177,10 @@ type Event struct {
 type API string
 
 const (
-	APIAnthropic API = "anthropic"  // Messages API
-	APIOpenAI    API = "openai"     // Chat Completions
-	APIResponses API = "responses"  // OpenAI Responses API
-	APIGemini    API = "gemini"     // generateContent
+	APIAnthropic API = "anthropic" // Messages API
+	APIOpenAI    API = "openai"    // Chat Completions
+	APIResponses API = "responses" // OpenAI Responses API
+	APIGemini    API = "gemini"    // generateContent
 )
 
 // Valid reports whether a is a known API.

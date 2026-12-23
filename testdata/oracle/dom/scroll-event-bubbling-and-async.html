@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Element scroll event fires asynchronously and does not bubble, while viewport scroll fires on document and bubbles to window</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=outer style="height:2000px">
+  <div id=sc style="width:100px;height:100px;overflow:auto"><div style="height:500px"></div></div>
+</div>
+<script>
+window.done = false;
+var sc=document.getElementById("sc"), outer=document.getElementById("outer");
+sc.addEventListener("scroll", function(e){ log("sc:b="+e.bubbles+":t="+D(e.target)); });
+outer.addEventListener("scroll", function(e){ log("outer-BAD"); });
+document.addEventListener("scroll", function(e){ log("doc:b="+e.bubbles+":t="+D(e.target)); });
+window.addEventListener("scroll", function(e){ log("win:b="+e.bubbles+":t="+D(e.target)); });
+
+sc.scrollTop = 80;
+log("after-el-sync");
+window.scrollTo(0, 120);
+log("after-win-sync");
+requestAnimationFrame(function(){
+  requestAnimationFrame(function(){
+    window.done = true;
+  });
+});
+</script>
+</body></html>

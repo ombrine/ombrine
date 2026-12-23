@@ -132,6 +132,7 @@ func (r *ceRegistry) popInvoke() {
 		return
 	}
 	q := r.stack[len(r.stack)-1]
+	r.stack[len(r.stack)-1] = nil
 	r.stack = r.stack[:len(r.stack)-1]
 	if len(q) > 0 {
 		r.invoke(q)
@@ -207,6 +208,7 @@ func (r *ceRegistry) invoke(q []*dom.Node) {
 		}
 		for len(d.reactions) > 0 && !w.closed {
 			re := d.reactions[0]
+			d.reactions[0] = ceReaction{} // the array outlives the slice head
 			d.reactions = d.reactions[1:]
 			switch re.kind {
 			case ceUpgrade:
@@ -256,6 +258,7 @@ func (r *ceRegistry) upgrade(el *dom.Node, def *ceDefinition) (err error) {
 	def.stack = append(def.stack, el)
 	res, cerr := w.rt.Construct(def.ctor.Value())
 	if len(def.stack) > 0 {
+		def.stack[len(def.stack)-1] = nil
 		def.stack = def.stack[:len(def.stack)-1]
 	}
 	if cerr == nil && (res.Object() == nil || res.Object() != wrapper) {

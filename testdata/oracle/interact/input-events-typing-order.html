@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Event order on typing into text input and blurring: keydown, keypress, beforeinput, input, keyup, change</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.L=[];function log(s){L.push(String(s))}</script>
+</head><body>
+<input id=t type=text style="position:absolute;left:10px;top:10px;width:150px;height:24px"><input id=other type=text style="position:absolute;left:10px;top:50px;width:150px;height:24px"><script>["keydown","keypress","beforeinput","input","keyup","change"].forEach(function(ev){  t.addEventListener(ev,function(e){    var extra="";    if(ev==="keydown"||ev==="keypress"||ev==="keyup")extra=":"+e.key;    if(ev==="beforeinput"||ev==="input")extra=":"+e.inputType+":"+JSON.stringify(e.data)+":v="+JSON.stringify(t.value);    log(ev+extra);  });});</script>
+</body></html>

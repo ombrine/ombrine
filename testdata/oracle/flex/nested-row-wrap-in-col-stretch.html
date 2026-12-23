@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>column flex stretches nested wrapping row flex to container width and adapts to wrapped height</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#outer{display:flex;flex-direction:column;width:180px}
+#inner{display:flex;flex-wrap:wrap;gap:10px}
+.b{width:80px;height:30px}
+#after{height:20px}
+</style></head>
+<body>
+<div id=outer>
+  <div id=inner><div id=i1 class=b></div><div id=i2 class=b></div><div id=i3 class=b></div></div>
+  <div id=after></div>
+</div>
+</body></html>

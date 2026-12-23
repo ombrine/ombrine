@@ -1,0 +1,25 @@
+{
+  "title": "white-space:pre-wrap line breaking uses actual tab-stop width, not tab-size*space approximation",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#c1"
+    }
+  ],
+  "known_failure": "layout: a preserved tab in pre-wrap text wraps to the next line instead of staying with the preceding text"
+}

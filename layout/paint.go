@@ -35,6 +35,8 @@ type painter struct {
 	sel      selRange // Tree.Selection resolved for this paint
 	selCache map[*dom.Node]selColors
 	hl       *hlIndex // Tree.Highlights resolved (nil: none)
+
+	lo int // index of items[0] in the tree's display list
 }
 
 type effect struct {
@@ -88,7 +90,7 @@ func (t *Tree) paintLayer(c *gfx.Canvas, dirty geom.Rect, lo, hi int, vp []bool,
 	if vp != nil {
 		vp = vp[lo:hi]
 	}
-	p.items = items
+	p.items, p.lo = items, lo
 	for i := range items {
 		it := &items[i]
 		if vp != nil && vp[i] != want {
@@ -326,13 +328,33 @@ func (p *painter) push(it *ditem, idx int) {
 			return
 		}
 	}
+	// a blur or drop-shadow group is painted isolated (isolate.go):
+	// filtered over its whole extent, whatever the canvas clip
+	var isoDev image.Rectangle
+	var isoExt geom.Rect
+	isoEnd := 0
+	isolate := false
+	if isolatePaint && len(it.filters) > 0 && len(p.effects) < 16 && p.c.VectorSink() == nil && spreads(it) {
+		if info := p.t.isolated(p.lo+idx, p.gen); info.iso {
+			isoEnd = info.end - p.lo
+			isoDev, isoExt, isolate = p.isoDevRect(idx)
+		}
+	}
 	var fk filterKey
 	cacheable := false
-	if bounded && len(it.filters) > 0 {
+	if bounded && len(it.filters) > 0 && !isolate {
 		fk, cacheable = p.filterKeyFor(it, idx)
 	}
 	p.c.PushLayerWith(gfx.LayerOptions{Opacity: it.opacity, Op: gfx.CompositeOp(it.blend), Mask: mask})
 	e.pushed = true
+	if isolate {
+		if img := p.isoImage(it, idx, isoEnd, isoDev, isoExt); img != nil {
+			// the layer holds the filtered group (as a cache hit)
+			copyInto(p.c.Target(), img)
+			e.hit = true
+			p.skipping = 1
+		}
+	}
 	if cacheable {
 		if p.filterCacheHit(fk) {
 			e.hit = true

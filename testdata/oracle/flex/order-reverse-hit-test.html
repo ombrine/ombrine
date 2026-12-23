@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>flex-direction: row-reverse with order reorders visual layout and hit testing</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#f{display:flex;flex-direction:row-reverse;width:300px;height:40px}
+.i{width:100px;height:40px}
+#a{order:2}
+#b{order:1}
+#c{order:3}
+</style></head>
+<body>
+<div id=f><div id=a class=i></div><div id=b class=i></div><div id=c class=i></div></div>
+</body></html>

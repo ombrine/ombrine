@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>explicit -start/-end line names form an implicit named area, and template areas form implicit -start/-end lines</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g1{display:grid;grid-template-columns:40px [box-start] 60px 80px [box-end] 50px;grid-template-rows:20px [box-start] 30px [box-end] 20px;width:300px;margin-bottom:10px}
+#a{grid-area:box}
+#g2{display:grid;grid-template-areas:". hdr ." "nav main aside";grid-template-columns:50px 100px 70px;grid-template-rows:30px 40px;width:300px}
+#b{grid-column:hdr-start / aside-end;grid-row:hdr-start / main-end}
+</style></head>
+<body>
+<div id=g1><div id=a></div></div>
+<div id=g2><div id=b></div></div>
+</body></html>

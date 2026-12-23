@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>anchor-fallback-order-most</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#cb{position:relative;width:300px;height:300px;background:#eee}
+#a{anchor-name:--a;position:absolute;left:80px;top:60px;width:40px;height:30px;background:#888}
+@position-try --above { position-area: top }
+@position-try --below { position-area: bottom }
+@position-try --left  { position-area: left }
+@position-try --right { position-area: right }
+#t1{position:absolute;position-anchor:--a;width:40px;height:40px;position-area:top;position-try-order:most-height;position-try-fallbacks:--above, --below}
+#t2{position:absolute;position-anchor:--a;width:40px;height:40px;position-area:left;position-try-order:most-inline-size;position-try-fallbacks:--left, --right}
+#t3{position:absolute;position-anchor:--a;width:40px;height:40px;position-area:top;position-try-order:most-block-size;position-try-fallbacks:--above, --below}
+</style></head>
+<body>
+<div id=cb><div id=a></div><div id=t1></div><div id=t2></div><div id=t3></div></div>
+</body></html>

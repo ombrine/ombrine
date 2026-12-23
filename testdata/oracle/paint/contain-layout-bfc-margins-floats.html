@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>contain-layout-bfc-margins-floats</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#cl{contain:layout;width:200px;background:#eee}
+#fl{float:left;width:60px;height:90px;background:#080}
+#mc{margin-top:30px;height:20px;background:#06c}
+#ab{position:absolute;left:15px;top:15px;width:25px;height:25px;background:#c00}
+</style></head>
+<body>
+<div style="height:20px;background:#ccc"></div>
+<div id=cl><div id=fl></div><div id=mc></div><div id=ab></div></div>
+</body></html>

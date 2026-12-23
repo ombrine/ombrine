@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>inline-flex with flex-direction: column and flex-wrap: wrap widens to fit wrapped columns</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#f{display:inline-flex;flex-direction:column;flex-wrap:wrap;height:100px;column-gap:10px;row-gap:10px}
+.i{width:50px;height:40px}
+#after{display:inline-block;width:20px;height:20px;vertical-align:top}
+</style></head>
+<body>
+<div id=f><div id=i1 class=i></div><div id=i2 class=i></div><div id=i3 class=i></div><div id=i4 class=i></div><div id=i5 class=i></div></div><div id=after></div>
+</body></html>

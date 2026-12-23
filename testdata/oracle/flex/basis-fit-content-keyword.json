@@ -1,0 +1,19 @@
+{
+  "title": "flex-basis: fit-content, min-content, and max-content in narrow and wide flex containers",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#n-fit"
+    },
+    {
+      "layout": "#w-fit"
+    },
+    {
+      "layout": "#w-min"
+    },
+    {
+      "layout": "#w-max"
+    }
+  ],
+  "known_failure": "layout/flex: flex-basis:fit-content is not clamped to the available main space (sized as max-content)"
+}

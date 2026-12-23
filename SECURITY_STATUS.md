@@ -422,6 +422,53 @@ The real weaknesses are elsewhere:
   JS-measured usage and runs only while script runs (js/memacct.go).
   Owner: js.
 
+### Security review 3 (2026-12-23): downloads, PDF viewer, media, print/spell, internal pages, text mode
+
+External review of seven feature areas (1 P1, 6 P2, 19 P3, 23 P4). Each fixed
+finding has a `sec3_*_test.go` regression test that failed before the fix.
+The content-blocking findings (CB-1..10) are handled separately by the
+contentblock owner and are not listed here. Policy details are in
+engine/SECURITY.md ("Media elements, Web Audio and MSE", "PDF viewer",
+"Printing and spell checking", "Downloads", text mode, internal pages).
+
+| ID | Sev | Status | What changed |
+|---|---|---|---|
+| M1 | P1 | fixed | Web Audio could read the samples of cross-origin media fetched without CORS, also through a same-origin URL that redirected cross-origin. Media now loads through `secfetch.FetchStream`, which applies CORS and tainting on every redirect hop. Each load records whether it is origin-clean (`mediaProv` in webapi/media.go). A `MediaElementAudioSourceNode` on media that is not origin-clean outputs zeros with Chromium's console warning. No other path exposes media samples or pixels yet: there is no media-element `captureStream`, MediaRecorder or VideoFrame, and video is not a canvas source. Any future one must check `mediaProv` (webapi/TODO.md). `engine/sec3_media_test.go` |
+| M7 | P4 | fixed | Media resources carry origin-clean state (with M1). A Range resume must be a 206 from the same origin with the same tainting, otherwise the bytes are not spliced in. |
+| M6 | P4 | fixed | For media that is not origin-clean, `MediaError.message` keeps only the status name and drops the parser detail. |
+| M2 | P2 | fixed | MSE append cost is O(1) per frame for sequential appends, and every append is work-bounded (2^26 frame visits or moves). The quota counts each frame's payload plus 160 B, with a per-append cap. `media/mse/sec3_test.go` |
+| M3 | P3 | fixed | Media that played only because it was muted is paused when script unmutes it without user activation, as in Chromium's `AutoplayPolicy::RequestAutoplayUnmute`. |
+| M5 | P3 | fixed | An ancestor frame's activation counts for autoplay and AudioContext only through same-origin frames or `allow="autoplay"`, as in Chromium's `IsDocumentAllowedToPlay`. A sandbox without allow-scripts disables the autoplay attribute. |
+| M4 | P3 | partial | AudioBuffer, `decodeAudioData` and OfflineAudioContext allocations are budgeted at 1 GiB per window and 3 GiB per process, with at most 4 decodes at a time. Open: DelayNode and ConvolverNode lines, progressive media buffers (512 MiB per element) and per-document MSE memory (webapi/TODO.md). |
+| M8 | P4 | fixed | MediaSource object URLs are capped at 4096 per window and 2^18 per process. |
+| PDF-1 | P2 | fixed | Object streams decode under a 16 MiB budget each and are kept in a 64 MiB per-document LRU. Xref streams are capped at 64 MiB, and all such decoding at 512 MiB per document. A 2 KB PDF no longer pins 1 GiB. `pdfread/sec3_budget_test.go` |
+| PDF-2 | P2 | fixed | The parsed-font cache is an LRU bounded at 64 MiB per renderer, counting programs, CMaps, widths and glyphs. Fonts that use the same stream share one parse. Font and image caches are charged to the page/process image budget (`pdfrender.Options.Memory`). `pdfrender/sec3_budget_test.go` |
+| PDF-3 | P3 | fixed | The deadline and interrupt are checked every 64 operators and before each paint, under a paint-area budget, with at most 2-4 page renders at once per process. Remainder: a single paint (at most about 1.2 s) cannot be interrupted, and print bitmaps render on the event loop with a 20 s deadline. |
+| PDF-4 | P3 | fixed | Viewer bitmaps are charged to the image budget, evicting the viewer's own bitmaps first. Each is capped at 8 viewports of pixels (1 M px minimum), whatever `#zoom` asks for. Remainder: print bitmaps are not charged yet. `engine/sec3_pdf_test.go` |
+| PDF-5 | P3 | fixed | The outline is computed once, through indexes of named destinations and pages, and name trees are capped at 1 M entries. The stall drops from 21 s to 85 ms. `Open` still runs synchronously, but bounded (pdfread/TODO.md). |
+| PDF-6/7/8 | P4 | fixed | Link targets with credentials or without a host are dropped, and outline links get noreferrer. The Download button in a frame obeys sandbox allow-downloads and the download limiter. engine/SECURITY.md "PDF viewer" now matches the code. |
+| PS-1 | P2 | fixed | Spell checking clamps the page's `lang` in the engine (35 bytes, tag characters only) and normalizes it to primary subtag plus region (`spell.NormalizeLang`). The result cache is keyed by dictionary set, never by page strings, and capped at 50000 entries and 4 MiB. `spell/sec3_lang_test.go`, `engine/sec3_spell_test.go` |
+| PS-2 | P3 | fixed | A print session is bound to its document. Print and Save print the previewed job (`PrintSettings.PreviewJob`): a stale preview or a navigated document is refused, and a navigation closes the preview, as in Chromium. `ui/sec3_print_test.go`, `engine/sec3_print_test.go` |
+| PS-3 | P3 | fixed | Save/Print ignore activation for 500 ms after the preview opens. Each ignored attempt restarts the interval (Chromium's InputEventActivationProtector). The existing `window.print()` rules (sandbox, unload, rate limit) already match Chromium. |
+| PS-4 | P3 | fixed | Preview bitmaps are capped at 2400 px wide and 4 M px per page, and 192 MiB per preview (`PrintInfo.Truncated`). Remainder: no budget across tabs. |
+| PS-5/6 | P4 | fixed | Generated PDFs keep only web, mailto and in-document links (file: only when the document is file:). The profile dictionary folder is always hash-checked (`ManagerConfig.ProfileDirs`). |
+| PS-7 | P4 | partial | IPP job names are sanitized and "."/".." printer names are refused. Open: a remote `$CUPS_SERVER` over plain HTTP, and the job name in private windows. |
+| DL-1 | P3 | fixed | A `<a download>` name applies only when every hop of the redirect chain is same-origin with the initiator (data: keeps it), as in Chromium. The engine sends the initiator's real origin (`download.Request.InitiatorOrigin`). `download/sec3_test.go`, `engine/sec3_downloads_test.go` |
+| DL-2 | P3 | fixed | The automatic-download permission is keyed like Chromium's DownloadRequestLimiter: the initiator's origin, else the tab's top-level origin. With no web origin, the answer is kept for that tab only. The prompt names the site, or says "This page". |
+| DL-3 | P3 | fixed | Danger classification also uses the declared type and the file's leading bytes (PE, ELF, Mach-O, deb, rpm; scripts and .desktop only without a document extension). Open re-reads the file before opening. |
+| DL-4/5/6/7 | P4 | fixed | Private-session partial files are removed on close. The recorded referrer is the one actually sent under the referrer policy. Extension lists are completed and the `.deskthemepack` typo is fixed. Without a download manager, download responses are refused rather than rendered (Chromium headless default). |
+| IC-1/IC-2 | P3 | fixed | Every internal-page channel action and change ignores input that arrives within 500 ms of the page being shown, or of a live about:downloads refresh moving rows (`channelInputOK`). `engine/sec3_downloads_test.go` |
+| IC-3 | P4 | open | The "Open anyway" path is dead code, internal-page detection is a denylist, and the `?site=` prefill is unchanged. |
+| T-1 | P3 | fixed | The text-mode title row always starts with the real origin (ASCII, cut on the left), in colours the page cannot produce, ahead of the page title. Link targets are marked `-> `. `tui/sec3_test.go` |
+| T-2 | P3 | fixed | Page dialogs: Esc cancels, Ctrl-C cancels and blocks further dialogs until the user navigates, and Ctrl-Q quits. Reloads the page starts itself do not lift the block. |
+| T-3/4/5 | P4 | fixed | TUI download links go through the engine's `<a download>` rules. Panic and stderr text is sanitized, and buffered while the TUI owns the screen. In a non-UTF-8 locale the output is ASCII-only. |
+| T-6 | P4 | partial | Keys are ignored for 500 ms after a dialog opens, and only Enter or `y` confirm. Open: keys typed just after a dialog closes, and an autofocused field taking command letters (tui/TODO.md). |
+
+Not fixed in this round: CORP and CSP `media-src` are still not enforced
+anywhere (see FETCH-01). Save as PDF does not go through download.Manager
+(no mark of the web). A cross-origin iframe's `window.print()` previews the
+top-level document.
+
 ## 2. Per-ID status
 
 Status values: ok, partial, gap, n/a (= n/a-by-design).
@@ -470,7 +517,7 @@ Status values: ok, partial, gap, n/a (= n/a-by-design).
 | PARSE-02 | ok | Iterative serializer escapes `<` and `>` in attributes; 14 mXSS round-trip vectors behave as in Chrome. | html/serialize.go |
 | PARSE-03 | gap | No CSP (except frame-ancestors), no Trusted Types, no SRI. | engine/framepolicy.go |
 | MEDIA-01 | ok | Per-image, canvas, ImageData, font (sfnt/ot budgets) and blur limits are good; per-page and process-wide decoded-image budgets with LRU discard and re-decode, a 256 MiB per-image cap with frames, and per-page/process web-font budgets (fixed 2026-12-22, top 6, `engine/imagebudget_test.go`). | engine/imagebudget.go |
-| MEDIA-02 | ok | Provenance per cache entry; taint carried through ImageBitmap, transferToImageBitmap and canvas-to-canvas; exports check it. | TestCanvasImageProvenance |
+| MEDIA-02 | ok | Provenance per cache entry; taint carried through ImageBitmap, transferToImageBitmap and canvas-to-canvas; exports check it. Media elements carry per-load origin-clean state across redirects; Web Audio gets silence from cross-origin no-CORS media (review 3, M1, `engine/sec3_media_test.go`). | TestCanvasImageProvenance |
 | MEDIA-03 | ok | SVG-as-image loads data: URLs only, including nested images, foreignObject and `@import`; no alternate path found. Built-in PDF viewer (2026-12-23): no process isolation, so pure-Go parsing with per-render budgets (operators, decoded bytes, pixels, fonts, deadline, interrupt), bounded recursion and decoder caps, fuzzed; the viewer document has no script realm and PDF actions other than links are never run (engine/SECURITY.md "PDF viewer"). | engine/images.go `svgImageProvider`; pdfread, pdfrender, engine/pdfview.go |
 | UI-01 | ok | Fixed 2026-12-22: fullscreen notice with the host (top 8), address bar shows only committed/pending browser-initiated URLs (top 3), terminal output escaped (`TerminalSafe`), dialogs name the host. IDN is shown as punycode (safe). | ui/navui.go, ui/dialog.go, ui/features.go |
 | UI-02 | ok | Fullscreen is top-level only; it consumes activation, needs a new gesture after a user exit and re-entry is rate-limited (fixed 2026-12-22). Clipboard writes (async clipboard, execCommand copy/cut) need transient activation, and since the external review of 2026-12-23 one write() call writes at most once, and never after its document stopped being active (`TestAuditClipboardRepeatedCompletion`, `TestClipboardReceiverNeedsActiveDocument`). Reads are denied without a host permission. No notifications or geolocation. Camera, microphone and display capture (2026-12-23, behind the WebRTC pref): permission is the top-level origin's, evaluated for the calling document (secure context chain, Permissions Policy with header and `allow`), stored per origin (memory only in private profiles); display capture needs and consumes activation and is never remembered; 7-day embargo after 3 dismissals, 5 prompts per document per minute, one prompt per page, hidden tabs wait, a gesture is needed after a denial; device ids are HMAC(salt, top-level origin, id) (engine/SECURITY.md "WebRTC, capture and permissions", `TestCapture*`). | engine/fullscreen.go, engine/navui.go, webapi/clipboard.go, engine/clipboard_glue.go, engine/permissions.go, engine/capture.go, engine/permpolicy.go |

@@ -145,6 +145,13 @@ func (r *Renderer) decodeImage(s *pdfread.Stream, res pdfread.Dict, b *pdfread.B
 		if img == nil {
 			return nil, derr
 		}
+		// the JPEG's own size, not /Width /Height (1x1 declared, 64M
+		// decoded), is what was decoded: charge the difference
+		if ib := img.Bounds(); int64(ib.Dx())*int64(ib.Dy()) > int64(w)*int64(h) {
+			if err := b.ChargePixels(int64(ib.Dx())*int64(ib.Dy()) - int64(max(w, 0))*int64(max(h, 0))); err != nil {
+				return nil, err
+			}
+		}
 		out := toPremulRGBA(img, fx, fy, d.Array(dict["Decode"]))
 		di := &decodedImage{img: out, w: out.Rect.Dx(), h: out.Rect.Dy(), smooth: true}
 		r.applyMasks(di, dict, res, b, w, h)
@@ -163,7 +170,8 @@ func (r *Renderer) decodeImage(s *pdfread.Stream, res pdfread.Dict, b *pdfread.B
 			reduce++
 		}
 		if cw, ch, _, err := jpx.DecodeConfig(data); err == nil {
-			if err := b.ChargePixels(int64(cw>>reduce) * int64(ch>>reduce)); err != nil {
+			// rounded up like the decoder (cw>>reduce charged 0 for cw < 2^reduce)
+			if err := b.ChargePixels(int64((cw+1<<reduce-1)>>reduce) * int64((ch+1<<reduce-1)>>reduce)); err != nil {
 				return nil, err
 			}
 		}
@@ -467,6 +475,10 @@ func (r *Renderer) decodeGrayMask(s *pdfread.Stream, res pdfread.Dict, b *pdfrea
 	fy := max(1, mh/max(1, h))
 	var m *image.Alpha
 	if stencil || truthy(d.Resolve(s.Dict["ImageMask"])) {
+		// the soft-mask path charges in decodeImage; a stencil does it here
+		if b.ChargePixels(int64(mw)*int64(mh)) != nil {
+			return nil
+		}
 		data, _, _, err := d.DecodeImageData(s, b)
 		if err != nil && len(data) == 0 {
 			return nil
@@ -474,7 +486,18 @@ func (r *Renderer) decodeGrayMask(s *pdfread.Stream, res pdfread.Dict, b *pdfrea
 		dec := numArray(d, s.Dict["Decode"])
 		m = unpackMask(data, mw, mh, len(dec) >= 2 && dec[0] > dec[1], fx, fy)
 	} else {
-		di, err := r.decodeImage(s, res, b, fx, fy, false)
+		// A soft-mask image has no /SMask or /Mask of its own (ISO
+		// 32000-1 Table 89). Dropping them also stops a self-referencing
+		// mask (/SMask 5 0 R inside object 5) from recursing until the
+		// stack overflows (fatal, unrecoverable).
+		ms := *s
+		ms.Dict = make(pdfread.Dict, len(s.Dict))
+		for k, v := range s.Dict {
+			if k != "SMask" && k != "Mask" {
+				ms.Dict[k] = v
+			}
+		}
+		di, err := r.decodeImage(&ms, res, b, fx, fy, false)
 		if di == nil || di.img == nil {
 			_ = err
 			return nil

@@ -1,0 +1,17 @@
+{
+  "title": "inline-block whose last child block has overflow:hidden uses that child's bottom margin edge as baseline, not its inner text",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#l1"
+    },
+    {
+      "layout": "#r1"
+    },
+    {
+      "layout": "#b"
+    }
+  ],
+  "known_failure": "layout: inline-block baseline with an overflow:hidden child block"
+}

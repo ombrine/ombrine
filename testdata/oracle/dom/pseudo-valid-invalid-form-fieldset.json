@@ -1,0 +1,13 @@
+{
+  "title": "form, fieldset, and button[type=submit] match :valid/:invalid according to descendant/custom validity",
+  "source": "original",
+  "probes": [
+    {
+      "js": "[f1.matches(':valid'), f1.matches(':invalid'), fs1.matches(':valid'), fs1.matches(':invalid'), fs2.matches(':valid'), fs2.matches(':invalid'), f2.matches(':valid'), f2.matches(':invalid')]"
+    },
+    {
+      "js": "(function(){i1.value='filled';var a=[f1.matches(':valid'),f1.matches(':invalid'),fs1.matches(':valid'),fs1.matches(':invalid')];sub.setCustomValidity('nope');a.push(sub.matches(':valid'),sub.matches(':invalid'),f1.matches(':invalid'));return a;})()"
+    }
+  ],
+  "known_failure": "css/dom: :valid/:invalid on <form>/<fieldset> do not reflect their descendants' validity"
+}

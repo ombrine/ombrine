@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D CSS blend modes on opaque pixels",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

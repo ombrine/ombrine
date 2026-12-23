@@ -1,0 +1,21 @@
+{
+  "title": "duplicate line names with positive/negative indices, named spans, and nonexistent named line implicit tracks",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    },
+    {
+      "layout": "#e"
+    }
+  ]
+}

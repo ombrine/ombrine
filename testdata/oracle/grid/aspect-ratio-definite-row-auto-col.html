@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>aspect-ratio grid item in auto column with definite row track sizes column from transferred height</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g1{display:grid;grid-template-columns:auto;grid-template-rows:100px;width:300px;justify-content:start;margin-bottom:10px}
+#a{aspect-ratio:2/1;height:100%}
+#g2{display:grid;grid-template-columns:auto;grid-template-rows:100px;width:300px;justify-content:start}
+#b{aspect-ratio:2/1;align-self:stretch;justify-self:start}
+</style></head>
+<body>
+<div id=g1><div id=a></div></div>
+<div id=g2><div id=b></div></div>
+</body></html>

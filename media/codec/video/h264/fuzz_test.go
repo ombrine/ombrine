@@ -37,7 +37,7 @@ func FuzzH264Validate(f *testing.F) {
 			if au.SPS != nil {
 				au.SPS.Size()
 				au.SPS.ReorderDepth()
-				au.SPS.MaxDpbFrames()
+				au.SPS.DPBSize()
 			}
 		}
 		for _, au := range SplitAccessUnits(data, 64) {
@@ -99,6 +99,7 @@ func FuzzH264SliceHeader(f *testing.F) {
 		}
 	}
 	f.Fuzz(func(t *testing.T, nal []byte) {
-		ParseSliceHeader(nal, v.PPSByID, v.SPSByID)
+		var h SliceHeader
+		v.parseSlice(&h, nal)
 	})
 }

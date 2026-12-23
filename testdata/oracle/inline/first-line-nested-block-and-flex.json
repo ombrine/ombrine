@@ -1,0 +1,22 @@
+{
+  "title": "::first-line applies to a nested block child, does not apply on display:flex/grid, and stops at leading <br>",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#np"
+    },
+    {
+      "layout": "#np2"
+    },
+    {
+      "layout": "#fx1"
+    },
+    {
+      "layout": "#gr1"
+    },
+    {
+      "layout": "#br1"
+    }
+  ]
+}

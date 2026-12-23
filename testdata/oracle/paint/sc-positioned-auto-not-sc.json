@@ -1,0 +1,7 @@
+{
+  "title": "position relative and absolute with z-index:auto do not establish stacking contexts",
+  "probes": [
+    {"hit": [35, 35]},
+    {"hit": [35, 125]}
+  ]
+}

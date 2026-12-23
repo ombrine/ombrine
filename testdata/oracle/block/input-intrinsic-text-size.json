@@ -1,0 +1,23 @@
+{
+  "title": "Intrinsic width and height of input[type=text] for default, size=5, size=30, and invalid size=0",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#def"
+    },
+    {
+      "layout": "#s5"
+    },
+    {
+      "layout": "#s30"
+    },
+    {
+      "layout": "#s0"
+    },
+    {
+      "js": "[def.size, s5.size, s30.size, s0.size]"
+    }
+  ],
+  "known_failure": "layout: text input width formula (Chromium: size x avgCharWidth + (maxCharWidth - avgCharWidth) from the font tables)"
+}

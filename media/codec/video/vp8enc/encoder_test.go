@@ -295,3 +295,53 @@ func TestEncodeErrors(t *testing.T) {
 		t.Fatal("encode after close")
 	}
 }
+
+func TestFirstPartitionOverflow(t *testing.T) {
+	old := maxFirstPartition
+	defer func() { maxFirstPartition = old }()
+	// Noise makes B_PRED attractive; a limit just below the normal first
+	// partition size forces the retry without B_PRED, which must decode
+	// (or the encoder reports an error, never a broken frame).
+	r := &fuzzReader{b: []byte{0, 1, 7, 9}}
+	f := fuzzFrame(r, 64, 64)
+	firstSize := func(d []byte) int { return (int(d[0]) | int(d[1])<<8 | int(d[2])<<16) >> 5 }
+	countBPred := func(e *Encoder) (n int) {
+		for i := range e.mbs {
+			if e.mbs[i].yMode == modeBPred {
+				n++
+			}
+		}
+		return n
+	}
+	e := New()
+	e.SetFixedQ(20)
+	if err := e.Configure(video.EncoderConfig{Width: 64, Height: 64}); err != nil {
+		t.Fatal(err)
+	}
+	ef, err := e.Encode(f, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if countBPred(e) == 0 {
+		t.Fatal("test frame does not use B_PRED")
+	}
+	maxFirstPartition = firstSize(ef.Data) - 1
+	ef, err = e.Encode(f, true)
+	if err != nil {
+		t.Fatalf("fallback failed: %v", err)
+	}
+	if n := countBPred(e); n != 0 {
+		t.Fatalf("%d B_PRED macroblocks in fallback frame", n)
+	}
+	d := vp8.New(video.Options{Threads: 1})
+	defer d.Close()
+	out, derr := d.Decode(media.Sample{Data: ef.Data})
+	if derr != nil || len(out) != 1 {
+		t.Fatalf("fallback frame does not decode: %v", derr)
+	}
+	checkRecon(t, e, out[0], "fallback")
+	maxFirstPartition = 10
+	if _, err := e.Encode(f, true); err != errFrameTooLarge {
+		t.Fatalf("got %v, want errFrameTooLarge", err)
+	}
+}

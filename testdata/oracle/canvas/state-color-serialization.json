@@ -1,0 +1,10 @@
+{
+  "title": "Canvas 2D fillStyle/strokeStyle/shadowColor serialization including currentColor and CSS Color 4",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ],
+  "known_failure": "canvas: fillStyle/strokeStyle/shadowColor getters serialize CSS Color 4 colours (lab(), oklch(), color(srgb ...)) as #rrggbb; Chromium 156 keeps the CSS Color 4 form",
+  "second_opinion": "Firefox 153 serializes them as #rrggbb like us (2026-12-23)."
+}

@@ -1,0 +1,36 @@
+{
+  "title": "inline-grid and min/max-content sizing with 1fr/2fr tracks, minmax(50px,1fr), and column subgrid",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#g1"
+    },
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#g2"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#g3"
+    },
+    {
+      "layout": "#s3"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#c2"
+    }
+  ]
+}

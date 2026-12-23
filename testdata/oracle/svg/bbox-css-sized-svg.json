@@ -1,0 +1,13 @@
+{
+  "title": "SVG getCTM and getBBox when <svg> is sized only via CSS width/height with viewBox",
+  "probes": [
+    {
+      "js": "window.res"
+    },
+    {
+      "paint": "#cc0000"
+    }
+  ],
+  "known_failure": "svg/webapi: getBBox/getCTM of children of a CSS-sized <svg viewBox> use the 300x150 default size instead of the CSS box",
+  "second_opinion": "Firefox 153 also returns identity for the outer <svg>.getCTM(); the child bbox/CTM differences are ours (2026-12-23)."
+}

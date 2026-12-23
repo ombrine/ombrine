@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>clip-intersect-restore</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="100" height="100"></canvas>
+<script>
+function px(x,a,b){return Array.from(x.getImageData(a,b,1,1).data);}
+var x = document.getElementById("c").getContext("2d");
+x.save();
+x.beginPath(); x.rect(10, 10, 40, 40); x.clip();
+// clip must not clear the current path
+var pathKept = x.isPointInPath(25, 25);
+x.beginPath(); x.rect(30, 30, 40, 40); x.clip();
+x.fillStyle = "#ff0000";
+x.fillRect(0, 0, 100, 100);
+var inter = {
+  inside: px(x, 35, 35),
+  onlyFirst: px(x, 15, 15),
+  onlySecond: px(x, 60, 60)
+};
+x.restore();
+// Clear inside a sub-clip only
+x.save();
+x.beginPath(); x.rect(30, 30, 10, 10); x.clip();
+x.clearRect(0, 0, 100, 100);
+x.restore();
+var afterClear = {
+  cleared: px(x, 35, 35),
+  kept: px(x, 45, 45)
+};
+// Evenodd Path2D clip
+x.save();
+var p = new Path2D();
+p.rect(50, 0, 40, 40);
+p.rect(60, 10, 20, 20);
+x.clip(p, "evenodd");
+x.fillStyle = "#0000ff";
+x.fillRect(0, 0, 100, 100);
+x.restore();
+var eo = {
+  ring: px(x, 55, 5),
+  hole: px(x, 70, 20)
+};
+// Empty path clip blocks all drawing
+x.save();
+x.beginPath();
+x.clip();
+x.fillStyle = "#00ff00";
+x.fillRect(0, 0, 100, 100);
+x.restore();
+var emptyClip = px(x, 5, 5);
+window.res = { pathKept: pathKept, inter: inter, afterClear: afterClear, eo: eo, emptyClip: emptyClip };
+</script>
+</body></html>

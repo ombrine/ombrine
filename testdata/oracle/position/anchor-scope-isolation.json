@@ -1,0 +1,8 @@
+{
+  "title": "anchor-scope restricts anchor name lookup to its own subtree",
+  "probes": [
+    {"layout": "#t1"},
+    {"layout": "#t2"},
+    {"css": ".wrap", "prop": "anchor-scope"}
+  ]
+}

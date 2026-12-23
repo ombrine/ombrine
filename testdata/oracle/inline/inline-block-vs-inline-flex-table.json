@@ -1,0 +1,28 @@
+{
+  "title": "baseline alignment comparing inline-block (last line), inline-flex (first item), inline-grid, and inline-table (first row)",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#l1"
+    },
+    {
+      "layout": "#r1"
+    },
+    {
+      "layout": "#ib"
+    },
+    {
+      "layout": "#ifx"
+    },
+    {
+      "layout": "#ife"
+    },
+    {
+      "layout": "#igr"
+    },
+    {
+      "layout": "#itb"
+    }
+  ]
+}

@@ -56,14 +56,16 @@ type Frame struct {
 	FullRange               bool
 	ChromaSamplePosition    int
 
-	// release returns the planes to the VideoDecoder's buffer pool.
+	// release returns the planes to the VideoDecoder's buffer pool (or,
+	// for Decode, the still-image buffer pool).
 	release func()
 }
 
-// Release tells a VideoDecoder that the caller no longer reads the
-// frame's planes, so the buffer may be reused once no reference slot holds
-// it. Calling it more than once, or on frames from Decode, is harmless.
-// Frames that are never released are garbage collected.
+// Release tells the decoder that the caller no longer reads the frame's
+// planes, so the buffer may be reused (by a VideoDecoder once no reference
+// slot holds it; by a later Decode call for frames from Decode). Calling
+// it more than once is harmless. Frames that are never released are
+// garbage collected.
 func (f *Frame) Release() {
 	if f == nil || f.release == nil {
 		return

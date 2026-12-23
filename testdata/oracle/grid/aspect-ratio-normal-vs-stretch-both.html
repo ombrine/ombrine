@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>non-replaced aspect-ratio grid item: place-self normal vs stretch vs definite height</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.g{display:grid;grid-template-columns:100px 100px 100px;grid-template-rows:100px;width:300px}
+#a{aspect-ratio:2/1;place-self:normal}
+#b{aspect-ratio:2/1;place-self:stretch}
+#c{aspect-ratio:2/1;height:40px;place-self:normal}
+</style></head>
+<body>
+<div class=g><div id=a></div><div id=b></div><div id=c></div></div>
+</body></html>

@@ -1,0 +1,9 @@
+{
+  "title": "position-visibility anchors-visible and no-overflow hide anchored elements when anchor clipped or overflowing",
+  "probes": [
+    {"paint": "#ff0000"},
+    {"paint": "#00ff00"},
+    {"css": "#t1", "prop": "position-visibility"},
+    {"css": "#t2", "prop": "position-visibility"}
+  ]
+}

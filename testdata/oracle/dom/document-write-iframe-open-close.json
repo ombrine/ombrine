@@ -1,0 +1,10 @@
+{
+  "title": "iframe contentDocument.open()/write()/close() replaces document content synchronously",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

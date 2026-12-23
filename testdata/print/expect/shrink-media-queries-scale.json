@@ -1,0 +1,22 @@
+{
+  "pages": [
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 47,
+      "first": "MQ min-width 1300",
+      "last": "juliet",
+      "first_y": 44.5,
+      "last_y": 986.5
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 23,
+      "first": "P18. echo tango hotel kilo kilo oscar lima tango charlie quebec golf mike foxtrot hotel november charlie bravo papa romeo romeo kilo foxtrot november delta charlie india tango charlie",
+      "last": "hotel sierra juliet golf",
+      "first_y": 44.5,
+      "last_y": 474.5
+    }
+  ]
+}

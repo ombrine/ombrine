@@ -1,0 +1,21 @@
+{
+  "title": "text-align:justify in direction:rtl on multi-line, single-word non-last line, and overflowing line",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#a3"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    }
+  ]
+}

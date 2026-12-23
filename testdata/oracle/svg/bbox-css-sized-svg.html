@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>bbox-css-sized-svg</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg id="s" style="width:200px;height:100px" viewBox="0 0 100 50" xmlns="http://www.w3.org/2000/svg">
+  <rect id="r" x="10" y="5" width="50%" height="50%" fill="#cc0000"/>
+</svg>
+<script>
+function r2(v){return Math.round(v*100)/100;}function rb(b){return [r2(b.x),r2(b.y),r2(b.width),r2(b.height)];}function rm(m){return m?[r2(m.a),r2(m.b),r2(m.c),r2(m.d),r2(m.e),r2(m.f)]:null;}
+var r = document.getElementById("r");
+var s = document.getElementById("s");
+window.res = {
+  rBBox: rb(r.getBBox()),
+  rCTM: rm(r.getCTM()),
+  rScreenCTM: rm(r.getScreenCTM()),
+  sCTM: rm(s.getCTM()),
+  sScreenCTM: rm(s.getScreenCTM())
+};
+</script>
+</body></html>

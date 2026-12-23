@@ -1,0 +1,9 @@
+{
+  "title": "createImageBitmap crop, negative crop, flipY, resizeQuality pixelated, and close()",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ],
+  "wait": "window.__done"
+}

@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>URLSearchParams(FormData) and Request body serialization for FormData</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}.r{height:40px}</style>
+</head><body>
+<form id=f><input name="k 1" value="v 1"><textarea name=ta>l1
+l2</textarea></form><script>window.done=false;window.res=null;(async function(){  var fd=new FormData(f);  var usp=new URLSearchParams(fd).toString();  var req=new Request(location.href,{method:"POST",body:fd});  var ct=req.headers.get("content-type");  var txt=await req.text();  window.res=[usp, ct && ct.indexOf("multipart/form-data; boundary=")===0, txt.indexOf("name=\"k 1\"")>=0, txt.indexOf("l1\r\nl2")>=0];  window.done=true;})();</script>
+</body></html>

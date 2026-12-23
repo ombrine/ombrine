@@ -20,8 +20,11 @@ package darwin
 // stops by itself, a failed re-enqueue or the device leaving the device
 // list ends the stream with ErrDeviceLost.
 //
-// No OS voice processing (VoiceProcessingIO is a later option):
-// Processing() reports nothing.
+// AudioCaptureConfig.Voice opens the microphone through the
+// VoiceProcessingIO unit instead (capture_vpio_darwin.go); this
+// AudioQueue path is used without Voice and as the fallback when the unit
+// cannot be set up. It does no OS voice processing: Processing() reports
+// nothing.
 
 import (
 	"errors"
@@ -219,21 +222,29 @@ func (b *CaptureBackend) OpenAudioInput(c ptypes.AudioCaptureConfig) (ptypes.Aud
 	if err := tccPreflight(ptypes.AudioInput); err != nil && !micIgnoreTCC {
 		return nil, err
 	}
-	uid := ""
+	uid, dev := "", uint32(0)
 	if c.DeviceID != "" {
 		u, ok := nativeID(c.DeviceID, idCoreAudio)
 		if !ok {
 			return nil, ptypes.ErrDeviceNotFound
 		}
-		if dev := aoFindDevice(u); dev == 0 || aoChannels(dev, kAudioObjectPropertyScopeInput) == 0 {
+		if dev = aoFindDevice(u); dev == 0 || aoChannels(dev, kAudioObjectPropertyScopeInput) == 0 {
 			return nil, ptypes.ErrDeviceNotFound
 		}
 		uid = u
-	} else if dev := aoDefault(kAudioHardwarePropertyDefaultInputDevice); dev == 0 || aoChannels(dev, kAudioObjectPropertyScopeInput) == 0 {
+	} else if d := aoDefault(kAudioHardwarePropertyDefaultInputDevice); d == 0 || aoChannels(d, kAudioObjectPropertyScopeInput) == 0 {
 		return nil, ptypes.ErrDeviceNotFound
 	}
 	installAudioListeners()
 	b.startWatching()
+
+	if c.Voice {
+		s, err := openVPIO(c, uid, dev)
+		if err == nil {
+			return s, nil
+		}
+		vpioFallback(err)
+	}
 
 	s := &micStream{cfg: c, uid: uid, id: micNext.Add(1), done: make(chan struct{})}
 	s.bufFrames, s.bufCount = micBuffers(c.SampleRate, c.Frames)
@@ -336,6 +347,7 @@ func (s *micStream) checkRunning() {
 // checkMicDevices ends streams whose device left the device list (watch
 // goroutine).
 func checkMicDevices() {
+	wakeVPIO()
 	for _, s := range mics.all() {
 		if s.uid != "" && !s.closing.Load() && aoFindDevice(s.uid) == 0 {
 			s.end(ptypes.ErrDeviceLost)

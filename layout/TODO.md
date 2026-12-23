@@ -1608,3 +1608,19 @@ the media's intrinsic size (compared in replEq; the engine reports size changes 
   engine/TODO.md "Threaded scrolling fallbacks"); then bands can hold them.
 - LEFT: boxInkParts does not model box-shadow (outer shadows could be their ring), backgrounds
   clipped to small areas or text/replaced items with transparent pixels.
+
+- Print: `position: sticky; bottom: 0` boxes. We print them once using the first page area as the viewport (scroll 0). Chromium moves them by a different amount (a bottom-sticky box at the end of a test document landed about 1250px down, on page 2). Check against Blink's print viewport size.
+
+## Fuzz campaign findings (2026-12-23, fuzzcamp agent)
+- FuzzIncremental inputs are not stable across trees: `page` indexes the sorted list of incrPages
+  (testdata/oracle/*/*.html included), so each new oracle page shifts the mapping and a corpus
+  entry stops replaying its failure. Suggest picking the page by a stable key (e.g. hash of the
+  name modulo, or store the name) so testdata/fuzz/FuzzIncremental regressions keep their meaning.
+- Still failing on the working tree of 2026-12-23 ~20:00 (both already listed under "Left:" above;
+  new seeds). Reproducers (page indexes for that tree, 1334 pages):
+  /home/cde/.cache/browsergo-scratch/fuzzcamp/repro/layout_FuzzIncremental/camp-b-custom-property-reinherit
+  (seed 813, css/custom-property-reinherit.html, w=313: step 3 "style differs" on an inserted
+  `<table>` after `.class = "inh"`) and .../camp-c-intrinsic-track-keywords (seed 196,
+  grid/intrinsic-track-keywords.html, w=396: step 5 html ovfl height 40 vs 33.2).
+- overflow/abspos-escapes-scroller.html, seed 745 w=245 (document size 1122x2176 vs 250x300 after a
+  paint-only transform step) failed on the 14:05 tree and passes on the 20:00 tree: fixed meanwhile.

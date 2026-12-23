@@ -1,0 +1,24 @@
+{
+  "title": "grid stretched inside definite and indefinite row flex containers distributes 1fr/2fr rows",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#g1"
+    },
+    {
+      "layout": "#g1a"
+    },
+    {
+      "layout": "#g1b"
+    },
+    {
+      "layout": "#g2"
+    },
+    {
+      "layout": "#g2a"
+    },
+    {
+      "layout": "#g2b"
+    }
+  ]
+}

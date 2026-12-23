@@ -1,0 +1,30 @@
+{
+  "title": "overflow-wrap:break-word moves a long word to a fresh line before emergency-breaking it, including across spans",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#as"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#bs"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#cs"
+    },
+    {
+      "layout": "#d"
+    },
+    {
+      "layout": "#ds"
+    }
+  ]
+}

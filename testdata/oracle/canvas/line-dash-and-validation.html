@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>line-dash-and-validation</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="40" height="40"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+x.setLineDash([5, 3, 2]); // odd -> duplicated
+var d1 = x.getLineDash();
+d1[0] = 999; // copy check
+var d2 = x.getLineDash();
+x.setLineDash([4, -1]); // invalid -> ignored
+var dAfterNeg = x.getLineDash();
+x.setLineDash([4, NaN]); // invalid -> ignored
+var dAfterNaN = x.getLineDash();
+x.setLineDash([]); // clears
+var dEmpty = x.getLineDash();
+x.lineWidth = 5; x.lineWidth = 0; x.lineWidth = -2; x.lineWidth = NaN; x.lineWidth = Infinity;
+var lw = x.lineWidth;
+x.miterLimit = 6; x.miterLimit = 0; x.miterLimit = -1; x.miterLimit = NaN;
+var ml = x.miterLimit;
+x.globalAlpha = 0.5; x.globalAlpha = -0.1; x.globalAlpha = 1.1; x.globalAlpha = NaN;
+var ga = x.globalAlpha;
+x.lineDashOffset = -3.5; x.lineDashOffset = Infinity;
+var ldo = x.lineDashOffset;
+window.res = { d2: d2, dAfterNeg: dAfterNeg, dAfterNaN: dAfterNaN, dEmpty: dEmpty, lw: lw, ml: ml, ga: ga, ldo: ldo };
+</script>
+</body></html>

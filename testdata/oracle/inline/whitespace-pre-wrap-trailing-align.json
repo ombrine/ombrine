@@ -1,0 +1,18 @@
+{
+  "title": "white-space:pre-wrap trailing spaces hang unconditionally on soft wrap under right and center alignment",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#r1a"
+    },
+    {
+      "layout": "#r1b"
+    },
+    {
+      "layout": "#c1a"
+    },
+    {
+      "layout": "#c1b"
+    }
+  ]
+}

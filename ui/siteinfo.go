@@ -100,6 +100,11 @@ func (b *Browser) siteInfoItems() []popItem {
 	}
 	ps := b.prof.Prefs()
 	g, eff := ps.Get(), ps.For(u)
+	if t := b.pop.tab; t != nil {
+		if on, ok := t.js.get(jsKey(u)); ok {
+			eff.JavaScript = on // the tab's temporary choice (jsbutton.go)
+		}
+	}
 	state := func(on bool, yes, no string) string {
 		if on {
 			return yes
@@ -137,6 +142,9 @@ func (b *Browser) setSiteToggle(field string, v, global bool) {
 		return
 	}
 	tg := toggleFor(v, global)
+	if t := b.pop.tab; field == "js" && t != nil {
+		t.js.del(jsKey(u)) // the saved choice replaces the tab's temporary one (jsbutton.go)
+	}
 	b.prof.Prefs().UpdateSite(key, func(s *profile.SiteSettings) {
 		switch field {
 		case "js":

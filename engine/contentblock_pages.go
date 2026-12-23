@@ -85,9 +85,12 @@ var blockedTemplate = htmltemplate.Must(htmltemplate.New("blocked").Parse(`<!DOC
 table.log{border-collapse:collapse;width:100%;font-size:13px;table-layout:fixed}
 table.log th{text-align:left;color:#555;font-weight:normal;border-bottom:1px solid #ccc;padding:4px 6px}
 table.log td{border-bottom:1px solid #eee;padding:4px 6px;vertical-align:top;word-break:break-all}
-table.log td.t{width:64px;color:#777}
-table.log td.k{width:80px;color:#555}
-table.log td.a{width:110px;font-weight:bold}
+table.log .t{width:64px}
+table.log .k{width:70px}
+table.log .a{width:150px}
+table.log td.t{color:#777}
+table.log td.k{color:#555}
+table.log td.a{font-weight:bold}
 table.log tr.blocked td.a,table.log tr.redirected td.a{color:#c5221f}
 table.log tr.exception td.a{color:#137333}
 table.log tr.params td.a{color:#b06000}
@@ -183,7 +186,9 @@ var myFiltersTemplates = htmltemplate.Must(htmltemplate.Must(settingsTemplates.C
 <p class="desc">Your own rules, one per line, in the filter list syntax: <code>||ads.example^</code> blocks a server, <code>example.com##.banner</code> hides elements, <code>@@||example.com^</code> allows a site, <code>! text</code> is a comment. They apply at once, after the lists, in every window.</p>
 <textarea name="rules" rows="12" spellcheck="false" style="width:100%;box-sizing:border-box;font-family:monospace;font-size:13px">{{.Text}}</textarea>
 <div class="btns"><input type="submit" value="Apply changes"></div></form>
-{{if .Issues}}<table class="sites myf" style="margin-top:8px;font-size:13px"><tr><th>Line</th><th>Rule</th><th>Status</th></tr>
+{{if .Issues}}<style>table.myf tr.err td{color:#c5221f}table.myf tr.err td code{background:#fce8e6}table.myf tr.uns td{color:#b06000}table.myf tr.uns td code{background:#fef7e0}
+@media (prefers-color-scheme: dark){:root table.myf tr.err td{color:#f28b82}:root table.myf tr.err td code{background:#5c2b29}:root table.myf tr.uns td{color:#fdd663}:root table.myf tr.uns td code{background:#594a19}}</style>
+<table class="sites myf" style="margin-top:8px;font-size:13px"><tr><th>Line</th><th>Rule</th><th>Status</th></tr>
 {{range .Issues}}<tr class="{{.Class}}"><td>{{.Line}}</td><td><code>{{.Text}}</code></td><td>{{.Msg}}</td></tr>{{end}}</table>
 {{if .More}}<p class="desc">{{.More}}</p>{{end}}{{end}}
 <p class="desc">{{.Summary}}</p>{{end}}
@@ -237,7 +242,7 @@ func renderMyFilters(c *SettingsContext) htmltemplate.HTML {
 	if c.Prefs != nil && !c.Prefs.Get().ContentBlocking {
 		sum += " Content blocking is off: the rules apply when it is turned on."
 	}
-	if c.Profile != nil && c.Profile.InMemory() {
+	if svc.Status().Storage == "read-only" {
 		sum += " Private window: your filters are used read-only; changes cannot be saved here."
 	}
 	moreText := ""

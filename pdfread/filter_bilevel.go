@@ -105,11 +105,13 @@ func (d *Document) jbig2Decode(data []byte, parms Dict, maxOut int, b *Budget, i
 	}
 	// the image's own size bounds the work on hostile streams (with room
 	// for symbol and pattern bitmaps: at least 16M pixels)
-	if imgW > 0 && imgH > 0 && int64(imgW)*int64(imgH) < maxPix {
-		maxPix = max(int64(imgW)*int64(imgH), 16<<20)
+	// (only ever lowers the cap: a 1x1 image under a small budget used to
+	// raise it to 16M pixels)
+	if imgW > 0 && imgH > 0 {
+		maxPix = min(maxPix, max(int64(imgW)*int64(imgH), 16<<20))
 	}
 	o := jbig2.Options{MaxPixels: maxPix}
-	g, err := d.jbig2Globals(parms, b, jbig2.Options{})
+	g, err := d.jbig2Globals(parms, b, o)
 	if err != nil {
 		return nil, err
 	}

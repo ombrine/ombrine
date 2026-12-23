@@ -1,6 +1,7 @@
 package pc
 
 import (
+	"browser/rtc"
 	"strings"
 	"sync"
 	"time"
@@ -50,6 +51,13 @@ func (p *PeerConnection) newTransceiver(kind mstream.Kind, dir string, fromAddTr
 	t := &Transceiver{pc: p, kind: kind, direction: dir, fromAddTrack: fromAddTrack}
 	t.sender = &Sender{t: t, ssrc: randUint32(), rtxSSRC: randUint32(), trackID: newUUID(), encodings: []Encoding{{Active: true}}}
 	src := newRemoteSource(kind)
+	src.clock, src.sched = rtc.SystemClock, rtc.SystemScheduler
+	if p.env.Clock != nil {
+		src.clock = p.env.Clock
+	}
+	if p.env.Scheduler != nil {
+		src.sched = p.env.Scheduler
+	}
 	t.receiver = &Receiver{t: t, source: src, track: mstream.NewTrack(src)}
 	t.receiver.track.SetMuted(true)
 	p.transceivers = append(p.transceivers, t)
@@ -376,6 +384,16 @@ type remoteSource struct {
 	height  int
 	pull    audioPuller // the remote audio stream (neteq), nil until packets arrive
 	chunk   []float32
+
+	// Playout clock of a remote audio track: while the track has audio
+	// sinks (a media element, a Web Audio source node), a 10 ms timer
+	// pulls the jitter buffer and pushes the chunks to the sinks, which
+	// render it (the element's output, its volume and mute).
+	clock    rtc.Clock
+	sched    rtc.Scheduler
+	pullStop func() bool
+	pullGen  int
+	pullNext time.Time
 }
 
 // audioPuller is the playout side of the audio jitter buffer.
@@ -439,6 +457,63 @@ var _ mstream.Source = (*remoteSource)(nil)
 
 func newRemoteSource(kind mstream.Kind) *remoteSource { return &remoteSource{kind: kind} }
 
+// startPullLocked arms the playout timer (mu held).
+func (s *remoteSource) startPullLocked() {
+	if s.kind != mstream.Audio || s.sched == nil || s.pullStop != nil || s.ended || len(s.asinks) == 0 {
+		return
+	}
+	s.pullGen++
+	s.pullNext = s.clock.Now().Add(audioTick)
+	gen, buf := s.pullGen, make([]float32, 960) // 10 ms, 48 kHz stereo
+	s.pullStop = s.sched.AfterFunc(audioTick, func() { s.pullTick(gen, buf) })
+}
+
+// stopPullLocked disarms it (mu held).
+func (s *remoteSource) stopPullLocked() {
+	if s.pullStop != nil {
+		s.pullStop()
+		s.pullStop = nil
+	}
+	s.pullGen++
+}
+
+const audioTick = 10 * time.Millisecond
+
+func (s *remoteSource) pullTick(gen int, buf []float32) {
+	s.mu.Lock()
+	if gen != s.pullGen || s.ended || len(s.asinks) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	now := s.clock.Now()
+	// Pull every chunk that is due (bounded catch-up after a stall), then
+	// re-arm for the next 10 ms boundary.
+	n := 0
+	for !s.pullNext.After(now) && n < 5 {
+		s.pullNext = s.pullNext.Add(audioTick)
+		n++
+	}
+	if now.Sub(s.pullNext) > 100*time.Millisecond || s.pullNext.Sub(now) > 2*audioTick {
+		s.pullNext = now.Add(audioTick) // clock jump: resynchronise
+	}
+	s.pullStop = nil
+	s.mu.Unlock()
+	for i := 0; i < n; i++ {
+		s.GetAudio(now, buf)
+	}
+	// Re-arm only after pulling, so ticks never overlap (sinks see one
+	// producer goroutine at a time).
+	s.mu.Lock()
+	if gen == s.pullGen && !s.ended && len(s.asinks) > 0 && s.pullStop == nil {
+		wait := s.pullNext.Sub(s.clock.Now())
+		if wait < 0 {
+			wait = 0
+		}
+		s.pullStop = s.sched.AfterFunc(wait, func() { s.pullTick(gen, buf) })
+	}
+	s.mu.Unlock()
+}
+
 func (s *remoteSource) Kind() mstream.Kind { return s.kind }
 func (s *remoteSource) Label() string      { return "remote " + s.kind.String() }
 func (s *remoteSource) Remote() bool       { return true }
@@ -464,12 +539,16 @@ func (s *remoteSource) AddAudioSink(k mstream.AudioSink) {
 		s.asinks = map[mstream.AudioSink]struct{}{}
 	}
 	s.asinks[k] = struct{}{}
+	s.startPullLocked()
 	s.mu.Unlock()
 }
 
 func (s *remoteSource) RemoveAudioSink(k mstream.AudioSink) {
 	s.mu.Lock()
 	delete(s.asinks, k)
+	if len(s.asinks) == 0 {
+		s.stopPullLocked()
+	}
 	s.mu.Unlock()
 }
 
@@ -498,6 +577,7 @@ func (s *remoteSource) Stop() {
 		return
 	}
 	s.ended = true
+	s.stopPullLocked()
 	fns := s.onEnded
 	s.onEnded = nil
 	s.mu.Unlock()

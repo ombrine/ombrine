@@ -1,0 +1,28 @@
+{
+  "title": "<rp> fallback parentheses inside <ruby> have display:none and produce no layout box",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#rp1"
+    },
+    {
+      "layout": "#rp2"
+    },
+    {
+      "layout": "#ru"
+    },
+    {
+      "layout": "#post"
+    },
+    {
+      "css": "#rp1",
+      "prop": "display"
+    },
+    {
+      "css": "#rp2",
+      "prop": "display"
+    }
+  ],
+  "known_failure": "layout: ruby layout is not implemented (rt laid out inline after the base)"
+}

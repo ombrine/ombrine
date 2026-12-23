@@ -19,6 +19,11 @@ const (
 	AccelUnknown  Accel = iota
 	AccelHardware       // GPU / fixed-function block (DXVA, VideoToolbox hardware, VA-API, V4L2 m2m)
 	AccelSoftware       // the operating system's software codec (Microsoft MFTs, Apple software codecs)
+	// AccelGo: a pure-Go codec shipped with the browser (vp8enc). It is
+	// the fallback of last resort: ranked after hardware and OS software,
+	// and never removed by Policy or BROWSER_HWCODEC, which only govern
+	// platform codecs.
+	AccelGo
 )
 
 func (a Accel) String() string {
@@ -27,6 +32,8 @@ func (a Accel) String() string {
 		return "hardware"
 	case AccelSoftware:
 		return "software"
+	case AccelGo:
+		return "go"
 	}
 	return "unknown"
 }
@@ -67,6 +74,12 @@ type Capability struct {
 	// MinWidth, MinHeight: smallest size the codec accepts (0 = no
 	// minimum; some hardware encoders refuse small frames).
 	MinWidth, MinHeight int
+	// AnySize (encoders): the backend accepts every size from 1x1 up to
+	// MaxWidth x MaxHeight, odd sizes included. Without it the encoder
+	// wrapper also requires even sizes, at least 16x16 and, where
+	// MaxWidth/MaxHeight are 0, at most 4096x4096 (what OS encoders
+	// reliably take).
+	AnySize bool
 	// MaxLevel is the highest level (H.264 level_idc; 0 = unknown).
 	MaxLevel int
 	// Framing the decoder wants (H.264/HEVC only).
@@ -114,6 +127,28 @@ func (c Capability) hasBitDepth(d int) bool {
 func (c Capability) fits(w, h int) bool {
 	return (c.MaxWidth == 0 || w <= c.MaxWidth) && (c.MaxHeight == 0 || h <= c.MaxHeight) &&
 		w >= c.MinWidth && h >= c.MinHeight
+}
+
+// Default encoder size rule for capabilities without AnySize.
+const (
+	defaultEncodeMin = 16
+	defaultEncodeMax = 4096
+)
+
+// encodeFits reports whether an encoder capability takes w x h.
+func (c Capability) encodeFits(w, h int) bool {
+	if c.AnySize {
+		return w >= 1 && h >= 1 && c.fits(w, h)
+	}
+	maxW, maxH := c.MaxWidth, c.MaxHeight
+	if maxW == 0 {
+		maxW = defaultEncodeMax
+	}
+	if maxH == 0 {
+		maxH = defaultEncodeMax
+	}
+	return w%2 == 0 && h%2 == 0 && w <= maxW && h <= maxH &&
+		w >= max(c.MinWidth, defaultEncodeMin) && h >= max(c.MinHeight, defaultEncodeMin)
 }
 
 // DecoderConfig is what a backend decoder is opened with.
@@ -187,8 +222,9 @@ type Backend interface {
 	NewEncoder(cap Capability) (video.Encoder, error)
 }
 
-// Policy selects which kinds of backends may be used (browser prefs; the
-// environment variable BROWSER_HWCODEC=off|hardware|software overrides).
+// Policy selects which kinds of platform backends may be used (browser
+// prefs; the environment variable BROWSER_HWCODEC=off|hardware|software
+// overrides). Pure-Go backends (AccelGo) are always allowed.
 type Policy struct {
 	DisableHardware   bool
 	DisableOSSoftware bool
@@ -338,16 +374,29 @@ func candidates(codec string, encode bool, wait bool) []candidate {
 			if c.Encode != encode || (codec != "" && c.Codec != codec) {
 				continue
 			}
-			if (c.Accel == AccelHardware && pol.DisableHardware) || (c.Accel != AccelHardware && pol.DisableOSSoftware) {
+			if (c.Accel == AccelHardware && pol.DisableHardware) ||
+				(c.Accel != AccelHardware && c.Accel != AccelGo && pol.DisableOSSoftware) {
 				continue
 			}
 			out = append(out, candidate{e.b, c})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		return out[i].cap.Accel == AccelHardware && out[j].cap.Accel != AccelHardware
+		return accelRank(out[i].cap.Accel) < accelRank(out[j].cap.Accel)
 	})
 	return out
+}
+
+// accelRank orders candidates: hardware, then OS software (and unknown),
+// then pure Go.
+func accelRank(a Accel) int {
+	switch a {
+	case AccelHardware:
+		return 0
+	case AccelGo:
+		return 2
+	}
+	return 1
 }
 
 // Describe returns a human-readable summary of the backends and their

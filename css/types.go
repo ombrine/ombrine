@@ -1327,7 +1327,7 @@ func (s BasicShape) String() string {
 		for i, a := range s.Args {
 			parts[i] = a.String()
 		}
-		return "inset(" + minimizeBox(parts) + ")"
+		return "inset(" + minimizeBox(parts) + shapeRound(s.Radii) + ")"
 	case ShapeCircle:
 		return "circle(" + shapeRadius(s.Args[0]) + " at " + s.Center.String() + ")"
 	case ShapeEllipse:
@@ -1346,6 +1346,27 @@ func (s BasicShape) String() string {
 		return "path(" + SerializeString(s.Path) + ")"
 	}
 	return "none"
+}
+
+// shapeRound serializes inset() corner radii as " round <border-radius>",
+// or "" when every radius is zero.
+func shapeRound(r [4]Radius) string {
+	zero := true
+	var h, v [4]string
+	for i, c := range r {
+		if c.H.Unit == UnitCalc || c.V.Unit == UnitCalc || c.H.Value != 0 || c.V.Value != 0 {
+			zero = false
+		}
+		h[i], v[i] = c.H.String(), c.V.String()
+	}
+	if zero {
+		return ""
+	}
+	hs, vs := minimizeBox(h[:]), minimizeBox(v[:])
+	if hs == vs {
+		return " round " + hs
+	}
+	return " round " + hs + " / " + vs
 }
 
 func shapeRadius(l Length) string {

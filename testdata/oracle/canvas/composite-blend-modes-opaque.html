@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>composite-blend-modes-opaque</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="10" height="10"></canvas>
+<script>
+var x = document.getElementById("c").getContext("2d");
+var modes = [
+  "multiply","screen","overlay","darken","lighten",
+  "color-dodge","color-burn","hard-light","soft-light",
+  "difference","exclusion","hue","saturation","color","luminosity"
+];
+// Expected W3C Compositing L1 values for src=(200,100,50) over dst=(40,160,220)
+var expect = {
+  "multiply":[31,63,43],"screen":[209,197,227],"overlay":[63,139,199],
+  "darken":[40,100,50],"lighten":[200,160,220],"color-dodge":[185,255,255],
+  "color-burn":[0,14,77],"hard-light":[161,125,86],"soft-light":[74,148,202],
+  "difference":[160,60,170],"exclusion":[177,135,184],"hue":[221,101,41],
+  "saturation":[55,155,205],"color":[206,106,56],"luminosity":[34,154,214]
+};
+window.res = {};
+modes.forEach(function(m){
+  x.reset();
+  x.fillStyle = "rgb(40, 160, 220)";
+  x.fillRect(0, 0, 10, 10);
+  x.globalCompositeOperation = m;
+  x.fillStyle = "rgb(200, 100, 50)";
+  x.fillRect(0, 0, 10, 10);
+  var d = Array.from(x.getImageData(5, 5, 1, 1).data);
+  var e = expect[m];
+  var ok = d[3] === 255 && Math.abs(d[0]-e[0]) <= 1 && Math.abs(d[1]-e[1]) <= 1 && Math.abs(d[2]-e[2]) <= 1;
+  window.res[m] = ok ? "OK" : d;
+});
+</script>
+</body></html>

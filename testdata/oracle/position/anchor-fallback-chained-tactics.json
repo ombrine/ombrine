@@ -1,0 +1,7 @@
+{
+  "title": "position-try-fallbacks combining @position-try rule with flip tactics and margin flipping",
+  "probes": [
+    {"layout": "#t1"},
+    {"layout": "#t2"}
+  ]
+}

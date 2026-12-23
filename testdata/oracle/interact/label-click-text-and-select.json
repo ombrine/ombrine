@@ -1,0 +1,20 @@
+{
+  "title": "Clicking a label[for] pointing to a text input focuses the input and dispatches a synthetic click on it",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#lab"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "document.activeElement.id"
+    }
+  ],
+  "known_failure": "engine: clicking a <label> focuses its text control but does not dispatch the synthetic click on it"
+}

@@ -1,6 +1,8 @@
 package atspi
 
 import (
+	"unicode/utf8"
+
 	"browser/a11y"
 	"browser/internal/geom"
 	"browser/platform/internal/dbus"
@@ -167,7 +169,7 @@ func (b *Bridge) serveOutside(mr *a11y.Mirror, o obj, m *dbus.Message) (dbus.Sig
 			if !ok1 || !ok2 {
 				return "b", []any{false}, nil, true
 			}
-			st, en = clampRange(st, en, len(s.text))
+			st, en = textRange(st, en, len(s.text))
 			return b.replace(mr, s, st, en, "")
 		case "CopyText":
 			return "", nil, nil, true
@@ -256,6 +258,36 @@ func clampRange(st, en, n int) (int, int) {
 	return st, en
 }
 
+// textRange is clampRange for GetText/DeleteText: a reversed range is
+// empty (not swapped: DeleteText(5, 2) must not delete [2, 5)).
+func textRange(st, en, n int) (int, int) {
+	if en < 0 || en > n {
+		en = n
+	}
+	st = clampInt(st, 0, n)
+	if st > en {
+		st = en
+	}
+	return st, en
+}
+
+// textOut converts text for a D-Bus reply: NUL (not allowed in D-Bus
+// strings) becomes U+FFFD, keeping character offsets.
+func textOut(r []rune) string {
+	for i, c := range r {
+		if c == 0 {
+			r2 := append([]rune(nil), r...)
+			for j := i; j < len(r2); j++ {
+				if r2[j] == 0 {
+					r2[j] = utf8.RuneError
+				}
+			}
+			return string(r2)
+		}
+	}
+	return string(r)
+}
+
 // textOutside serves the Text interface.
 func (b *Bridge) textOutside(mr *a11y.Mirror, o obj, m *dbus.Message) (dbus.Signature, []any, error, bool) {
 	s, ok := b.snap(mr, o)
@@ -270,8 +302,8 @@ func (b *Bridge) textOutside(mr *a11y.Mirror, o obj, m *dbus.Message) (dbus.Sign
 		if !ok {
 			en = -1
 		}
-		st, en = clampRange(st, en, n)
-		return "s", []any{string(s.text[st:en])}, nil, true
+		st, en = textRange(st, en, n)
+		return "s", []any{textOut(s.text[st:en])}, nil, true
 	case "GetCharacterAtOffset":
 		off, ok := argInt(m, 0)
 		if !ok || off < 0 || off >= n {
@@ -299,7 +331,7 @@ func (b *Bridge) textOutside(mr *a11y.Mirror, o obj, m *dbus.Message) (dbus.Sign
 				st, en = b.unitAt(mr, o, s, en, bt)
 			}
 		}
-		return "sii", []any{string(s.text[st:en]), int32(st), int32(en)}, nil, true
+		return "sii", []any{textOut(s.text[st:en]), int32(st), int32(en)}, nil, true
 	case "GetStringAtOffset":
 		off, ok1 := argInt(m, 0)
 		g, ok2 := argInt(m, 1)
@@ -318,7 +350,7 @@ func (b *Bridge) textOutside(mr *a11y.Mirror, o obj, m *dbus.Message) (dbus.Sign
 			bt = -1
 		}
 		st, en := b.unitAt(mr, o, s, clampInt(off, 0, n), bt)
-		return "sii", []any{string(s.text[st:en]), int32(st), int32(en)}, nil, true
+		return "sii", []any{textOut(s.text[st:en]), int32(st), int32(en)}, nil, true
 	case "SetCaretOffset":
 		off, ok := argInt(m, 0)
 		if !ok {

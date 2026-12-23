@@ -1,0 +1,32 @@
+{
+  "title": "Intrinsic sizes, UA margins, and box-sizing of checkbox and radio inputs",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#cb"
+    },
+    {
+      "layout": "#rd"
+    },
+    {
+      "layout": "#cb2"
+    },
+    {
+      "css": "#cb",
+      "prop": "box-sizing"
+    },
+    {
+      "css": "#cb",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#rd",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#rd",
+      "prop": "margin-bottom"
+    }
+  ]
+}

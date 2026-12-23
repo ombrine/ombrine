@@ -1,0 +1,9 @@
+{
+  "title": "ElementInternals attachInternals, CustomStateSet :state() CSS matching, duplicate attach error, and disabledFeatures",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

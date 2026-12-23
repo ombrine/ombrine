@@ -1,0 +1,25 @@
+{
+  "title": "Pressing Escape on an open modal dialog fires cancel event; preventDefault keeps it open, next Escape closes it",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#b"
+    },
+    {
+      "do": "key",
+      "key": "Escape"
+    },
+    {
+      "do": "key",
+      "key": "Escape"
+    }
+  ],
+  "probes": [
+    {
+      "js": "[L, document.getElementById('d').open]"
+    }
+  ],
+  "known_failure": "engine: Escape on a modal dialog fires no cancel event and does not close it"
+}

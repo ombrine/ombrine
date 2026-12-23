@@ -70,10 +70,9 @@ func (p *Player) videoWorker(v *vtrack, _ uint64) {
 		switch st {
 		case media.ReadWait:
 			p.mu.Lock()
-			if !v.starved {
-				v.starved = true
-				defer p.notify()
-			}
+			// (notified below, after the wait: a defer here would pile
+			// up one call per starvation for the worker's lifetime)
+			v.starved = true
 			for !p.closed && p.dataSeq == seq && p.seekGen == gen && !p.suspend && p.err == nil {
 				p.waitLocked()
 			}

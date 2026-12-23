@@ -161,14 +161,18 @@ func TextAt(text []rune, off int, b Boundary) (int, int) {
 		}
 		return off, off + 1
 	case BoundaryWordStart, BoundaryWordEnd:
+		if off < n && text[off] == EmbeddedChar {
+			return off, off + 1 // an embedded object is a unit of its own
+		}
 		// word with its trailing spaces (WordStart, ATK semantics)
 		s := off
 		for s > 0 && isWordRune(text[s-1]) {
 			s--
 		}
 		if s == off && off < n && !isWordRune(text[off]) {
-			// in whitespace: belongs to the preceding word
-			for s > 0 && !isWordRune(text[s-1]) {
+			// in whitespace: belongs to the preceding word (not across an
+			// embedded object)
+			for s > 0 && !isWordRune(text[s-1]) && text[s-1] != EmbeddedChar {
 				s--
 			}
 			for s > 0 && isWordRune(text[s-1]) {

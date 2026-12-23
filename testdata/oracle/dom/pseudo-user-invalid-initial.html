@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Before user interaction, invalid required inputs match :invalid but neither :user-invalid nor :user-valid</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}.r{height:40px}</style>
+</head><body>
+<style>input:user-invalid{border-color:rgb(255,0,0)}input:user-valid{border-color:rgb(0,128,0)}</style><input id=a required><input id=b required value="ok"><input id=c type=email value="not-an-email">
+</body></html>

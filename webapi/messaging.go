@@ -508,7 +508,7 @@ func (ch *bcChannel) unregisterLocked() {
 	list := bcRegistry[ch.key]
 	for i, x := range list {
 		if x == ch {
-			list = append(list[:i:i], list[i+1:]...)
+			list = withoutAt(list, i)
 			break
 		}
 	}
@@ -643,7 +643,7 @@ func (w *Window) installBroadcastChannel() {
 		bcs := w.msg.bcs
 		for i, x := range bcs {
 			if x == ch {
-				w.msg.bcs = append(bcs[:i:i], bcs[i+1:]...)
+				w.msg.bcs = withoutAt(bcs, i)
 				break
 			}
 		}

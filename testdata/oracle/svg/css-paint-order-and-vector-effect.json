@@ -1,0 +1,26 @@
+{
+  "title": "CSS paint-order stroke-before-fill, fill-rule evenodd, and vector-effect non-scaling-stroke",
+  "probes": [
+    {
+      "css": "#r1",
+      "prop": "paint-order"
+    },
+    {
+      "css": "#p1",
+      "prop": "fill-rule"
+    },
+    {
+      "css": "#l1",
+      "prop": "vector-effect"
+    },
+    {
+      "paint": "#10e110"
+    },
+    {
+      "paint": "#e11010"
+    },
+    {
+      "paint": "#e18010"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D arcTo 90-deg corner, collinear, coincident, r=0, no current point, and negative radius error",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

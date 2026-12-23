@@ -470,3 +470,15 @@ Left:
 - mcp: stdio sessions keep the label given at creation ("stdio
   client"); the bar would show the client's name if ServeStdio set it
   from the first clientInfo.
+
+## AI assistant panel (assistant_*.go)
+
+- Accessibility: the panel and its toolbar button are not yet in the
+  chrome accessibility tree (a11y.go) or the Tab focus order
+  (focus.go toolbarItems); the chat should be a log region with the
+  input as a text field and the confirmation as an alertdialog.
+- The input is single-line (textField); Shift+Enter does nothing yet.
+- Fixed width (380 px, at most 45% of the window); no drag to resize.
+- The chat lives with the window and is not saved; the model picker
+  choice is per window.
+- Italic Markdown is drawn upright (no oblique chrome face).

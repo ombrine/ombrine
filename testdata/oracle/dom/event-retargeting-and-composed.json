@@ -1,0 +1,9 @@
+{
+  "title": "Events dispatched in open and closed shadow roots retarget target at host and respect composed and composedPath",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

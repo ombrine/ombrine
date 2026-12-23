@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Declarative shadowrootmode attaches shadow root, removes template, and shadowrootclonable controls cloneNode(true)</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=h1><template shadowrootmode="open" shadowrootclonable><p>s1</p><slot></slot></template><span>L1</span></div>
+<div id=h2><template shadowrootmode="open"><p>s2</p></template><span>L2</span></div>
+<script>
+var h1=document.getElementById("h1"), h2=document.getElementById("h2");
+R.h1 = [!!h1.shadowRoot, h1.shadowRoot && h1.shadowRoot.clonable, h1.querySelector("template"), h1.shadowRoot && h1.shadowRoot.firstElementChild.textContent];
+R.h2 = [!!h2.shadowRoot, h2.shadowRoot && h2.shadowRoot.clonable];
+var c1 = h1.cloneNode(true);
+var c2 = h2.cloneNode(true);
+R.c1 = [!!c1.shadowRoot, c1.shadowRoot && c1.shadowRoot.firstElementChild.textContent, c1.shadowRoot !== h1.shadowRoot];
+R.c2 = [!!c2.shadowRoot];
+</script>
+</body></html>

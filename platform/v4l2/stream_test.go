@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"runtime"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -489,5 +490,138 @@ func TestMapErrors(t *testing.T) {
 	}
 	if !errors.Is(mapOpenErr(syscall.EINVAL), ptypes.ErrCaptureFormat) {
 		t.Error("EINVAL")
+	}
+}
+
+// A page that closes and immediately reopens at another format must not
+// get EBUSY while the closed stream still owns the driver's buffers.
+func TestReopenWhileReleasing(t *testing.T) {
+	cam := yuyvCam(hostLayout)
+	e := fakeEnv(hostLayout, cam)
+	a, err := e.openCapture("", vf(640, 480, 30, ptypes.PixYUY2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	a.Start(func(*ptypes.RawFrame) { once.Do(func() { close(entered) }); <-release })
+	cam.push(frame(yuyvFrame(640, 480, 0)))
+	<-entered
+	a.Close() // the goroutine is still inside deliver: buffers stay mapped
+	type res struct {
+		vc  ptypes.VideoCapture
+		err error
+	}
+	bc := make(chan res, 1)
+	go func() {
+		vc, err := e.openCapture("", vf(1280, 720, 30, ptypes.PixMJPEG))
+		bc <- res{vc, err}
+	}()
+	close(release)
+	r := <-bc
+	if r.err != nil {
+		t.Fatalf("reopen: %v", r.err)
+	}
+	waitDone(t, a)
+	if f := r.vc.Format(); f.Width != 1280 || f.Pix != ptypes.PixI420 {
+		t.Errorf("format %v", f)
+	}
+	r.vc.Close()
+	waitDone(t, r.vc)
+	// A stream still in use is not waited for: busy at once.
+	c, err := e.openCapture("", vf(640, 480, 30, ptypes.PixYUY2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Start(func(*ptypes.RawFrame) {})
+	t0 := time.Now()
+	if _, err := e.openCapture("", vf(320, 240, 30, ptypes.PixYUY2)); err != ptypes.ErrDeviceBusy {
+		t.Errorf("second open while streaming: %v", err)
+	}
+	if d := time.Since(t0); d > releaseWait/2 {
+		t.Errorf("busy open waited %v", d)
+	}
+	c.Close()
+	waitDone(t, c)
+}
+
+func TestFormatSwitchNoLeak(t *testing.T) {
+	cam := yuyvCam(hostLayout)
+	e := fakeEnv(hostLayout, cam)
+	g0 := runtime.NumGoroutine()
+	seq := []ptypes.VideoFormat{vf(640, 480, 30, ptypes.PixMJPEG), vf(640, 480, 30, ptypes.PixYUY2),
+		vf(1280, 720, 30, ptypes.PixMJPEG), vf(1280, 720, 15, ptypes.PixYUY2), vf(640, 480, 30, ptypes.PixMJPEG)}
+	jpg := map[int][]byte{640: stripDHT(testJPEG(t, 640, 480, 0)), 1280: stripDHT(testJPEG(t, 1280, 720, 0))}
+	sessions := 0
+	for round := 0; round < 3; round++ {
+		for _, want := range seq {
+			vc, err := e.openCapture("", want)
+			if err != nil {
+				t.Fatalf("%v: %v", want, err)
+			}
+			sessions++
+			ch := make(chan got, 2)
+			vc.Start(collector(ch))
+			if want.Pix == ptypes.PixMJPEG {
+				cam.push(frame(jpg[want.Width]))
+			} else {
+				cam.push(frame(yuyvFrame(want.Width, want.Height, 1)))
+			}
+			if g := recv(t, ch); g.f.Width != want.Width {
+				t.Fatalf("frame %v for %v", g.f, want)
+			}
+			vc.Close() // no wait: the next open must cope
+		}
+	}
+	e.liveMu.Lock()
+	last := e.live["/dev/video0"]
+	e.liveMu.Unlock()
+	waitDone(t, last)
+	cam.mu.Lock()
+	opens, closes, unmaps, ons, offs := cam.opens, cam.closes, cam.unmaps, cam.streamons, cam.streamoffs
+	cam.mu.Unlock()
+	if opens != closes || unmaps != numBuffers*sessions || ons != sessions || offs != sessions {
+		t.Errorf("opens %d closes %d unmaps %d streamon %d streamoff %d for %d sessions", opens, closes, unmaps, ons, offs, sessions)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for runtime.NumGoroutine() > g0 && time.Now().Before(deadline) {
+		runtime.Gosched()
+	}
+	if n := runtime.NumGoroutine(); n > g0 {
+		t.Errorf("goroutines %d -> %d", g0, n)
+	}
+}
+
+// A consumer blocked in deliver holds one buffer; the others keep
+// cycling and streaming continues when it returns.
+func TestConsumerStall(t *testing.T) {
+	cam := yuyvCam(hostLayout)
+	e := fakeEnv(hostLayout, cam)
+	vc, err := e.openCapture("", vf(640, 480, 30, ptypes.PixYUY2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := make(chan struct{})
+	ch := make(chan got, 8)
+	n := 0
+	vc.Start(func(f *ptypes.RawFrame) {
+		n++
+		if n == 1 {
+			<-block
+		}
+		collector(ch)(f)
+	})
+	cam.push(frame(yuyvFrame(640, 480, 0)))
+	// Timeouts while the consumer blocks do not count as device stalls
+	// (the loop is not polling), so no restart happens.
+	close(block)
+	recv(t, ch)
+	cam.push(frame(yuyvFrame(640, 480, 1)), frame(yuyvFrame(640, 480, 2)))
+	recv(t, ch)
+	recv(t, ch)
+	vc.Close()
+	waitDone(t, vc)
+	if cam.streamons != 1 {
+		t.Errorf("streamons %d", cam.streamons)
 	}
 }

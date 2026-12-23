@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>viewbox-invalid-and-zero</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<div style="display:flex">
+  <svg width="60" height="60" viewBox="0 0 0 20" xmlns="http://www.w3.org/2000/svg"><rect width="40" height="40" fill="#e11010"/></svg>
+  <svg width="60" height="60" viewBox="0 0 -20 20" xmlns="http://www.w3.org/2000/svg"><rect x="10" y="10" width="30" height="20" fill="#10e110"/></svg>
+  <svg width="60" height="60" viewBox="0 0 20" xmlns="http://www.w3.org/2000/svg"><rect x="5" y="15" width="25" height="25" fill="#1010e1"/></svg>
+</div>
+</body></html>

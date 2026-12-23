@@ -107,7 +107,6 @@ func newCaptureEnv(t *testing.T, body string) (*webapitest.Env, *capHost) {
 			return ch
 		},
 	})
-	webapi.InstallMediaCaptureForTest(e.W)
 	t.Cleanup(func() { e.Eval(`window.__stopAll && __stopAll()`) })
 	e.Run(`window.__stopAll = () => { for (const s of (window.__streams || [])) s.getTracks().forEach(t => t.stop()); }`)
 	return e, ch
@@ -150,7 +149,6 @@ func TestMediaStreamInsecureContext(t *testing.T) {
 		URL:      "http://example.test/",
 		WrapHost: func(h *webapitest.Host) webapi.Host { return &capHost{Host: h, set: set} },
 	})
-	webapi.InstallMediaCaptureForTest(e.W)
 	check(t, e,
 		`[typeof navigator.mediaDevices, typeof MediaDevices, typeof navigator.getUserMedia, typeof MediaStream].join()`,
 		"undefined,undefined,undefined,function")

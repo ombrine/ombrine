@@ -300,17 +300,37 @@ func isStackingContext(b *Box) bool {
 		return true
 	}
 	if cs.Opacity < 1 || hasTransform(cs) || len(cs.Filter) > 0 || len(cs.BackdropFilter) > 0 || cs.Isolation == css.IsolationIsolate ||
-		cs.MixBlendMode != css.BlendModeNormal || cs.ClipPath.Kind != css.ShapeNone || len(cs.MaskImage) > 0 && cs.MaskImage[0] != nil {
+		cs.MixBlendMode != css.BlendModeNormal || cs.ClipPath.Kind != css.ShapeNone || hasMaskLayer(cs) {
+		return true
+	}
+	if cs.Perspective.Unit != 0 && cs.Perspective.Unit != css.UnitNone {
 		return true
 	}
 	if !cs.ZIndex.Auto && b.Parent != nil && (b.Parent.kind == kindFlex || b.Parent.kind == kindGrid) {
 		return true
 	}
-	if cs.Contain&css.ContainPaint != 0 || cs.ContentVisibility != css.ContentVisibilityVisible && b.kind != kindInline {
+	if (cs.Contain&(css.ContainPaint|css.ContainLayout) != 0 || cs.ContentVisibility != css.ContentVisibilityVisible) && b.kind != kindInline {
 		return true
 	}
 	for _, w := range cs.WillChange {
-		if w == "opacity" || w == "transform" || w == "filter" {
+		switch w {
+		case "opacity", "transform", "translate", "rotate", "scale", "filter", "backdrop-filter", "isolation",
+			"clip-path", "mask", "mask-image", "perspective", "mix-blend-mode", "contain":
+			return true
+		case "z-index":
+			if cs.Position != css.PositionStatic {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasMaskLayer reports a mask-image list with at least one image (a
+// "none, url(...)" list masks too).
+func hasMaskLayer(cs *css.ComputedStyle) bool {
+	for _, im := range cs.MaskImage {
+		if im != nil {
 			return true
 		}
 	}
@@ -427,12 +447,12 @@ func (db *dlBuilder) assign() {
 		}
 		if b.Parent != nil && b.clipsOverflow() && b.kind != kindTableWrapper {
 			r, radii := paddingBoxClip(b)
-			cs := b.Style
-			if cs.OverflowX == css.OverflowVisible {
+			cx, cy := b.clipAxes()
+			if !cx {
 				r.Min.X, r.Max.X = -1e7, 1e7
 				radii = gfx.CornerRadii{}
 			}
-			if cs.OverflowY == css.OverflowVisible {
+			if !cy {
 				r.Min.Y, r.Max.Y = -1e7, 1e7
 				radii = gfx.CornerRadii{}
 			}

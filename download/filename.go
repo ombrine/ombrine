@@ -183,11 +183,13 @@ func nameFromURL(u *url.URL) string {
 	if len(p) > maxInputBytes {
 		p = p[len(p)-maxInputBytes:]
 	}
-	if i := strings.LastIndexByte(p, ';'); i >= 0 {
-		p = p[:i]
-	}
+	// the last segment without its ";params" (from the first ';', as
+	// Chromium's ExtractFileName; semicolons in parent segments do not count)
 	if i := strings.LastIndexByte(p, '/'); i >= 0 {
 		p = p[i+1:]
+	}
+	if i := strings.IndexByte(p, ';'); i >= 0 {
+		p = p[:i]
 	}
 	seg := percentDecode(p)
 	if !utf8.ValidString(seg) {
@@ -372,22 +374,20 @@ func isShellIntegratedExt(ext string) bool {
 // isReservedWindowsName reports names that Windows maps to devices (or that
 // the shell treats specially), whatever the extension or case.
 func isReservedWindowsName(s string) bool {
-	if len(s) > 32 {
-		// Reserved stems are short; only the stem before the first dot
-		// matters, so skip the case folding of long names.
-		if i := strings.IndexByte(s, '.'); i < 0 || i > 32 {
-			return false
-		}
-	}
-	lower := strings.ToLower(s)
-	if lower == "desktop.ini" || lower == "thumbs.db" {
+	if strings.EqualFold(s, "desktop.ini") || strings.EqualFold(s, "thumbs.db") {
 		return true
 	}
-	stem := lower
+	// Only the stem before the first dot matters, and Windows ignores
+	// any number of trailing spaces in it ("CON      .txt").
+	stem := s
 	if i := strings.IndexByte(stem, '.'); i >= 0 {
 		stem = stem[:i]
 	}
 	stem = strings.TrimRight(stem, " ")
+	if len(stem) > 16 {
+		return false // reserved stems are short; skip case folding
+	}
+	stem = strings.ToLower(stem)
 	switch stem {
 	case "con", "prn", "aux", "nul", "conin$", "conout$", "clock$":
 		return true

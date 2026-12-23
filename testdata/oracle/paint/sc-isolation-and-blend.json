@@ -1,0 +1,9 @@
+{
+  "title": "isolation:isolate and non-normal mix-blend-mode establish stacking contexts",
+  "probes": [
+    {"hit": [35, 35]},
+    {"hit": [90, 30]},
+    {"hit": [35, 135]},
+    {"hit": [90, 130]}
+  ]
+}

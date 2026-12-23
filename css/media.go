@@ -24,6 +24,12 @@ type MediaEnv struct {
 	NoScripting                bool
 	ScreenWidth, ScreenHeight  float64 // device size (0 = viewport size)
 	ColorGamut                 string  // "", "srgb", "p3", "rec2020" ("" = srgb)
+
+	// PageWidth, PageHeight: when printing, the page area size that the
+	// width/height features see (0 = Width/Height). Width/Height stay the
+	// layout viewport (viewport units), which shrink-to-fit widens
+	// (Chromium: media queries see LayoutView::DefaultPageAreaSize).
+	PageWidth, PageHeight float64
 }
 
 func (e *MediaEnv) dpr() float64 {
@@ -906,10 +912,14 @@ func (env *MediaEnv) feature(f *MediaFeature) (bool, bool) {
 	}
 	// relative units in media queries: the initial font (16px) and the
 	// viewport (mediaqueries-4 1.3)
-	lc := &lengthCtx{fontSize: 16, rootFontSize: 16, lineHeight: 19.2, rootLineHeight: 19.2, vw: env.Width, vh: env.Height}
+	vw, vh := env.Width, env.Height
+	if env.PageWidth > 0 && env.PageHeight > 0 {
+		vw, vh = env.PageWidth, env.PageHeight
+	}
+	lc := &lengthCtx{fontSize: 16, rootFontSize: 16, lineHeight: 19.2, rootLineHeight: 19.2, vw: vw, vh: vh}
 	switch f.Name {
 	case "width", "height", "aspect-ratio", "orientation":
-		return evalSizeFeature(f, env.Width, env.Height, lc)
+		return evalSizeFeature(f, vw, vh, lc)
 	case "device-width", "device-height", "device-aspect-ratio":
 		return evalSizeFeature(f, sw, sh, lc)
 	case "resolution", "-webkit-device-pixel-ratio":

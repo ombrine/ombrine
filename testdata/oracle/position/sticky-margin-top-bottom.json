@@ -1,0 +1,8 @@
+{
+  "title": "sticky element margins do not prematurely trigger top sticking and constrain at containing block end",
+  "probes": [
+    {"layout": "#st1"},
+    {"layout": "#st2"},
+    {"layout": "#st3"}
+  ]
+}

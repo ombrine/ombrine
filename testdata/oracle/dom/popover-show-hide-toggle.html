@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Popover attribute reflection, showPopover/hidePopover/togglePopover, :popover-open matching, and display change</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<div id=p1 popover>auto1</div>
+<div id=p2 popover="manual">man</div>
+<div id=p3 popover="bogus">bogus</div>
+<div id=p4>none</div>
+<script>
+var p1=document.getElementById("p1"), p2=document.getElementById("p2"), p3=document.getElementById("p3"), p4=document.getElementById("p4");
+R.reflect = [p1.popover, p2.popover, p3.popover, p4.popover];
+R.before = [getComputedStyle(p1).display, p1.matches(":popover-open")];
+p1.showPopover();
+R.shown = [getComputedStyle(p1).display, p1.matches(":popover-open")];
+p1.hidePopover();
+R.hidden = [getComputedStyle(p1).display, p1.matches(":popover-open")];
+var t1 = p2.togglePopover();
+var m1 = p2.matches(":popover-open");
+var t2 = p2.togglePopover(true);
+var t3 = p2.togglePopover(false);
+R.toggle = [t1, m1, t2, t3, p2.matches(":popover-open")];
+</script>
+</body></html>

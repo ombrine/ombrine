@@ -1,0 +1,9 @@
+{
+  "title": "HTML serialization escapes text/attrs properly, does not escape rawtext elements (style/script/xmp/noscript), and omits void end tags",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

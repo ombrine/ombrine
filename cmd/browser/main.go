@@ -34,7 +34,10 @@ import (
 	"browser/internal/gctune"
 	"browser/netload"
 	"browser/platform"
+	fakecapture "browser/platform/headless"
 	"browser/profile"
+	"browser/rtc"
+	"browser/rtc/pc"
 	"browser/ui"
 )
 
@@ -58,6 +61,13 @@ func main() {
 	profileDir := flag.String("profile", "", "profile directory (cookies, history, bookmarks, cache, localStorage); default "+defaultProfileHelp())
 	private := flag.Bool("private", false, "private browsing: in-memory profile, nothing is written to disk")
 	lang := flag.String("lang", "", "preferred languages as navigator.languages / Accept-Language, comma-separated (e.g. fr-FR,fr); \"os\" = the OS locale; default: the OS locale in the GUI, en-US headless")
+	webrtc := flag.Bool("webrtc", false, "enable WebRTC (RTCPeerConnection) for this run regardless of the about:settings pref (secure contexts only)")
+	// test-harness switches named as Chromium's
+	fakeUI := flag.Bool("use-fake-ui-for-media-stream", false, "accept camera, microphone and screen prompts automatically (test harnesses; temporary profiles only: headless or -private)")
+	fakeDevice := flag.Bool("use-fake-device-for-media-stream", false, "synthetic camera (test pattern), microphone (tone) and screen instead of the real devices")
+	fakeVideo := flag.String("use-file-for-fake-video-capture", "", "the synthetic camera plays this .y4m (4:2:0) file (implies -use-fake-device-for-media-stream)")
+	fakeAudio := flag.String("use-file-for-fake-audio-capture", "", "the synthetic microphone plays this .wav file (implies -use-fake-device-for-media-stream)")
+	autoplayPolicy := flag.String("autoplay-policy", "", "\"no-user-gesture-required\" lets media and AudioContext start without a user gesture (test harnesses)")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: browser [flags] [URL or file]\n")
 		flag.PrintDefaults()
@@ -65,6 +75,35 @@ func main() {
 	flag.Parse()
 	target := strings.Join(flag.Args(), " ")
 	gui := !*textMode && !*dumpMode && !*headless && *out == "" && !*dumpDOM && *printPDFOut == ""
+	// The real network for peer connections; documents still see
+	// RTCPeerConnection only while the WebRTC pref (or -webrtc) is on.
+	engine.SetRTCNet(pc.SystemNet())
+	if *webrtc {
+		engine.SetRTCPrefsOverride(&rtc.Prefs{Enabled: true})
+	}
+	switch *autoplayPolicy {
+	case "", "user-gesture-required", "document-user-activation-required":
+	case "no-user-gesture-required":
+		engine.SetAutoplayWithoutGesture(true)
+	default:
+		fmt.Fprintln(os.Stderr, "browser: unknown -autoplay-policy", *autoplayPolicy)
+		os.Exit(2)
+	}
+	if *fakeDevice || *fakeVideo != "" || *fakeAudio != "" {
+		if _, err := platform.UseFakeCapture(fakecapture.CaptureOptions{VideoFile: *fakeVideo, AudioFile: *fakeAudio}); err != nil {
+			fmt.Fprintln(os.Stderr, "browser: fake capture devices:", err)
+			os.Exit(2)
+		}
+	}
+	if *fakeUI {
+		// the engine applies it to in-memory profiles only; refuse it
+		// outright for a profile on disk
+		if !*private && !*headless && *out == "" && !*dumpDOM && *printPDFOut == "" {
+			fmt.Fprintln(os.Stderr, "browser: -use-fake-ui-for-media-stream needs a temporary profile (-private or -headless)")
+			os.Exit(2)
+		}
+		engine.SetFakeMediaUI(true)
+	}
 	netload.SetSystemLanguages(preferredLanguages(*lang, gui, platform.PreferredLanguages, netload.OSLanguages))
 
 	if code, ok := runMCP(*profileDir, *width, *height, *dpr, *scripting, target); ok {
@@ -144,11 +183,20 @@ func defaultProfileHelp() string {
 // keep main() on the main OS thread (AppKit requirement on macOS)
 func init() { runtime.LockOSThread() }
 
-// openProfile opens the GUI's profile: in memory for -private, else the
-// directory (default profile.DefaultDir()). If another instance holds the
-// profile, or it cannot be opened, the browser runs with an in-memory
-// profile and says so.
+// openProfile opens the GUI's profile (also -text's): in memory for
+// -private, else the directory (default profile.DefaultDir()). If another
+// instance holds the profile, or it cannot be opened, the browser runs
+// with an in-memory profile and says so. Scripts are blocked by default
+// for a person browsing (unless the user chose otherwise in
+// about:settings): sites are allowed from the toolbar's JavaScript
+// button. -mcp, -headless, -dump and the developer tools keep scripts on.
 func openProfile(dir string, private bool) *profile.Profile {
+	p := openProfileDir(dir, private)
+	p.Prefs().SetJavaScriptDefault(false)
+	return p
+}
+
+func openProfileDir(dir string, private bool) *profile.Profile {
 	// in-memory profiles start with the regular profile's settings
 	// (search engine, appearance, site settings); changes are not saved
 	inMemory := func() *profile.Profile { return profile.OpenInMemoryWithPrefs(profile.ReadPrefs(dir)) }

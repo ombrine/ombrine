@@ -1,0 +1,19 @@
+{
+  "title": "SVG default transform-origin is 0 0 for both SVG transform attr and CSS transform",
+  "probes": [
+    {
+      "css": "#r1",
+      "prop": "transform-origin"
+    },
+    {
+      "css": "#r2",
+      "prop": "transform-origin"
+    },
+    {
+      "paint": "#e11010"
+    },
+    {
+      "paint": "#10e110"
+    }
+  ]
+}

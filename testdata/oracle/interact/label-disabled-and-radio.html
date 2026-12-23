@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Clicking a label for a fieldset-disabled checkbox does nothing; clicking a label for a radio selects it and fires input/change</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.L=[];function log(s){L.push(String(s))}</script>
+</head><body>
+<fieldset disabled><input id=dcb type=checkbox style="width:16px;height:16px"></fieldset><label id=ld for=dcb style="position:absolute;left:10px;top:10px;width:120px;height:24px;background:#fee">Disabled</label><label id=lr for=r2 style="position:absolute;left:10px;top:50px;width:120px;height:24px;background:#efe">Pick 2</label><input id=r1 type=radio name=g checked style="position:absolute;left:150px;top:50px"><input id=r2 type=radio name=g style="position:absolute;left:180px;top:50px"><script>dcb.addEventListener("click",function(){log("dcb:click")});["input","change"].forEach(function(t){r2.addEventListener(t,function(){log("r2:"+t)})});</script>
+</body></html>

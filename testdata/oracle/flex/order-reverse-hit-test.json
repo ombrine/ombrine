@@ -1,0 +1,33 @@
+{
+  "title": "flex-direction: row-reverse with order reorders visual layout and hit testing",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "hit": [
+        50,
+        20
+      ]
+    },
+    {
+      "hit": [
+        150,
+        20
+      ]
+    },
+    {
+      "hit": [
+        250,
+        20
+      ]
+    }
+  ]
+}

@@ -408,6 +408,7 @@ func (w *Window) Close() {
 	w.idbClose()       // IndexedDB connections and transactions (idb.go)
 	w.revokeOwnBlobURLs()
 	w.mediaClose() // players, fetches, audio outputs (media.go)
+	w.rtcClose()   // RTCPeerConnections, without events (rtc_install.go)
 	w.rt.Interrupt("window closed")
 	w.timers = timerState{}
 	w.raf = rafState{}

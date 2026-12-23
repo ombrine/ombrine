@@ -1,0 +1,24 @@
+{
+  "title": "hyphen-minus break opportunities: foo-bar, foo--bar, -123, a-123, 1-2, (-123)",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#d"
+    },
+    {
+      "layout": "#e"
+    },
+    {
+      "layout": "#f"
+    }
+  ]
+}

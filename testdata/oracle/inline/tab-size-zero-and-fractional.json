@@ -1,0 +1,43 @@
+{
+  "title": "tab-size:0, 0px, fractional 2.5, 2em and 3ch computed values and rendered tab advances",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#z1"
+    },
+    {
+      "layout": "#zpx1"
+    },
+    {
+      "layout": "#fr1"
+    },
+    {
+      "layout": "#em1"
+    },
+    {
+      "layout": "#ch1"
+    },
+    {
+      "css": "#z",
+      "prop": "tab-size"
+    },
+    {
+      "css": "#zpx",
+      "prop": "tab-size"
+    },
+    {
+      "css": "#fr",
+      "prop": "tab-size"
+    },
+    {
+      "css": "#em",
+      "prop": "tab-size"
+    },
+    {
+      "css": "#ch",
+      "prop": "tab-size"
+    }
+  ],
+  "known_failure": "layout: tab-size: 0 must render preserved tabs with zero width"
+}

@@ -11,6 +11,7 @@ import (
 	"browser/netload"
 	"browser/profile"
 	"browser/rtc"
+	"browser/rtc/mdns"
 	"browser/rtc/pc"
 )
 
@@ -31,6 +32,8 @@ var rtcGlobal struct {
 	net      rtc.Net
 	defaults rtc.Prefs // pages without a profile
 	budget   *rtc.Budget
+	mdns     *mdns.Conn // process-wide responder, opened with the first exposed Env
+	override *rtc.Prefs // -webrtc flag
 }
 
 func init() { rtcGlobal.defaults = rtc.DefaultPrefs() }
@@ -40,7 +43,12 @@ func init() { rtcGlobal.defaults = rtc.DefaultPrefs() }
 func SetRTCNet(n rtc.Net) {
 	rtcGlobal.mu.Lock()
 	rtcGlobal.net = n
+	old := rtcGlobal.mdns
+	rtcGlobal.mdns = nil
 	rtcGlobal.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
 }
 
 // SetDefaultRTCPrefs sets the WebRTC prefs of pages without a profile
@@ -51,8 +59,22 @@ func SetDefaultRTCPrefs(p rtc.Prefs) {
 	rtcGlobal.mu.Unlock()
 }
 
+// SetRTCPrefsOverride replaces the WebRTC prefs of every page, profile or
+// not, for this process (the -webrtc command-line flag); nil removes it.
+func SetRTCPrefsOverride(p *rtc.Prefs) {
+	rtcGlobal.mu.Lock()
+	rtcGlobal.override = p
+	rtcGlobal.mu.Unlock()
+}
+
 // rtcPrefs returns the page's WebRTC prefs.
 func (p *Page) rtcPrefs() rtc.Prefs {
+	rtcGlobal.mu.Lock()
+	o := rtcGlobal.override
+	rtcGlobal.mu.Unlock()
+	if o != nil {
+		return *o
+	}
 	if ps := p.prefStore(); ps != nil {
 		return rtc.ParsePrefs(ps.Extra(rtc.PrefsKey))
 	}
@@ -84,7 +106,10 @@ func (c *pageCapture) rtcBudget() *rtc.Budget {
 // peer connections, nil when it may not use WebRTC.
 func (h webHost) RTCEnv() *pc.Env {
 	ds := h.ds
-	if ds == nil || !ds.current() || ds.org.IsOpaque() || ds.ipage != nil || ds.viewSource || ds.pdf != nil {
+	// webapi asks while the window is created, before the document is
+	// installed as current (Page.install), so only unloaded documents
+	// are refused here.
+	if ds == nil || ds.unloaded || ds.org.IsOpaque() || ds.ipage != nil || ds.viewSource || ds.pdf != nil {
 		return nil
 	}
 	p := ds.p
@@ -101,6 +126,7 @@ func (h webHost) RTCEnv() *pc.Env {
 	if n == nil {
 		return nil
 	}
+	md := rtcMDNS(n)
 	top := ds.topOrigin()
 	ps := p.prefStore()
 	docSpace := ds.addrSpace
@@ -126,7 +152,21 @@ func (h webHost) RTCEnv() *pc.Env {
 		Post:   func(fn func()) { ds.post("networking", fn) },
 		Budget: c.rtcBudget(),
 		Limits: rtc.DefaultLimits(),
+		MDNS:   md,
+		Audio:  rtcAudioEngine(), // remote audio plays through elements (rtcaudio.go)
 	}
+}
+
+// rtcMDNS returns the process's mDNS responder for host candidate names
+// (nil when n has no multicast). It opens no socket until a name is
+// registered, and is created only once a document may use WebRTC.
+func rtcMDNS(n rtc.Net) *mdns.Conn {
+	rtcGlobal.mu.Lock()
+	defer rtcGlobal.mu.Unlock()
+	if rtcGlobal.mdns == nil {
+		rtcGlobal.mdns, _ = mdns.Open(n, mdns.LimitsFrom(rtc.DefaultLimits()))
+	}
+	return rtcGlobal.mdns
 }
 
 // proxied reports whether requests to u go through a proxy (the loader

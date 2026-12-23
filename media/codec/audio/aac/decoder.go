@@ -672,7 +672,7 @@ func (d *Decoder) emit(s media.Sample, _ int) *audio.Buffer {
 	frames := d.frameLen * d.outMul()
 	start := 0
 	if d.skip < 0 {
-		d.skip = int((int64(d.codecDelay)*int64(rate) + int64(time.Second)/2) / int64(time.Second))
+		d.skip = audio.DurationFrames(d.codecDelay, rate)
 	}
 	if d.skip > 0 {
 		start = d.skip
@@ -683,7 +683,7 @@ func (d *Decoder) emit(s media.Sample, _ int) *audio.Buffer {
 	}
 	end := frames
 	if s.DiscardPadding > 0 {
-		cut := int((int64(s.DiscardPadding)*int64(rate) + int64(time.Second)/2) / int64(time.Second))
+		cut := audio.DurationFrames(s.DiscardPadding, rate)
 		end -= cut
 		if end < start {
 			end = start

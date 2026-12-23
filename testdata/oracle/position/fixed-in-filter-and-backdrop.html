@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>fixed-in-filter-and-backdrop</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.anc{margin:20px 0 0 30px;width:120px;height:60px;background:#eee}
+#a1{filter:opacity(1)}
+#a2{backdrop-filter:blur(0px)}
+#a3{filter:none;backdrop-filter:none}
+.f{position:fixed;left:10px;top:10px;width:20px;height:20px;background:#080}
+</style></head>
+<body>
+<div id=a1 class=anc><div id=f1 class=f></div></div>
+<div id=a2 class=anc><div id=f2 class=f></div></div>
+<div id=a3 class=anc><div id=f3 class=f></div></div>
+</body></html>

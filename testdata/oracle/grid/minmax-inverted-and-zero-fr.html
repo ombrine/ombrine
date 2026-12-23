@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>minmax with min > max floors max at min; 0fr track; fractional fr sum < 1 leaves free space for auto stretch</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.g{display:grid;width:300px;grid-auto-rows:30px;margin-bottom:10px}
+#g1{grid-template-columns:minmax(140px,60px) minmax(max-content,40px)}
+#g2{grid-template-columns:0fr 1fr}
+#g3{grid-template-columns:0.2fr 0.3fr auto}
+.w{width:80px;height:10px}
+</style></head>
+<body>
+<div id=g1 class=g><div id=a1></div><div id=a2><div class=w></div></div></div>
+<div id=g2 class=g><div id=b1><div class=w></div></div><div id=b2></div></div>
+<div id=g3 class=g><div id=c1></div><div id=c2></div><div id=c3></div></div>
+</body></html>

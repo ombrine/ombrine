@@ -1,0 +1,26 @@
+{
+  "title": "Only the first direct legend child is the rendered legend; second legend and wrapped legend lay out inside content",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#fs1"
+    },
+    {
+      "layout": "#lg1"
+    },
+    {
+      "layout": "#lg2"
+    },
+    {
+      "layout": "#fs2"
+    },
+    {
+      "layout": "#lg3"
+    },
+    {
+      "js": "[lg2.getBoundingClientRect().top >= lg1.getBoundingClientRect().bottom, lg3.getBoundingClientRect().top >= fs2.getBoundingClientRect().top + 14]"
+    }
+  ],
+  "known_failure": "layout: rendered legend is laid out as a plain block (no shrink-to-fit, not placed on the fieldset's top border)"
+}

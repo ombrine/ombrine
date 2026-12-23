@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"net/url"
 	"os"
 	"runtime/debug"
 	"sync"
@@ -199,6 +200,17 @@ type Config struct {
 	// Page.ContentBlocking, contentblock.go).
 	OnContentBlocked func(blocked int)
 
+	// SiteJavaScript, if set, overrides the profile's JavaScript setting
+	// for the page whose top-level document is at top (a tab's
+	// "temporary allow" or block, sitesettings.go); ok false keeps the
+	// profile's. Called on the event loop; must not block.
+	SiteJavaScript func(top *url.URL) (allow, ok bool)
+	// OnScriptsBlocked reports the number of script elements of the
+	// current page (frames included) that did not run because the user's
+	// JavaScript setting blocks scripts for the page (coalesced; see
+	// Page.JavaScriptState).
+	OnScriptsBlocked func(n int)
+
 	// Tracer receives event-loop spans (performance tooling, trace.go).
 	// nil (the default) costs one nil check per span.
 	Tracer Tracer
@@ -275,6 +287,7 @@ type Page struct {
 	gen      uint64
 	hist     []*histEntry
 	histIdx  int
+	histSnap histSnapshot // copy of hist for the UI (sessionhist.go)
 	nav      *pendingNav
 	devW     int
 	devH     int
@@ -293,6 +306,7 @@ type Page struct {
 	paintSeq   uint64 // rendering steps that painted into frame
 	// viewport layer captures for the compositor (compositor.go)
 	vlScratch, barScratch *image.RGBA
+	barModel              *image.RGBA // (compositor.go captureViewportLayer)
 	vlLast                vlCache
 	lastFrame             time.Time
 	sched                 renderSched // rendering-step scheduling (render.go)
@@ -546,6 +560,9 @@ func (p *Page) SetVisible(visible bool) {
 func (p *Page) SendInput(ev platform.Event) {
 	p.inputMu.Lock()
 	defer p.inputMu.Unlock()
+	if we, ok := ev.(platform.WheelEvent); ok && we.DY != 0 && !we.Mods.Ctrl() {
+		p.comp.noteWheel() // (wheel-to-frame latency, ScrollStats)
+	}
 	if p.threadedScroll() && p.compositorInput(ev) {
 		return
 	}
@@ -746,6 +763,9 @@ func (p *Page) iterate(timer *time.Timer) bool {
 	default:
 	}
 	p.markBusy()
+	if p.histSnap.dirty.Load() {
+		p.publishHist() // sessionhist.go: once per task, not per history change
+	}
 	p.syncCompositorScroll() // compositor.go: script and hit tests see the offset shown
 	// Timers (and animated image frames) are task sources like any other:
 	// while the queue never drains (a postMessage/MessageChannel loop,

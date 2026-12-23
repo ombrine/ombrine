@@ -1,0 +1,42 @@
+{
+  "title": "computed overflow-x/y axis pairing rules for clip, visible, hidden, auto, and scroll",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "overflow-x"
+    },
+    {
+      "css": "#a",
+      "prop": "overflow-y"
+    },
+    {
+      "css": "#b",
+      "prop": "overflow-x"
+    },
+    {
+      "css": "#b",
+      "prop": "overflow-y"
+    },
+    {
+      "css": "#c",
+      "prop": "overflow-y"
+    },
+    {
+      "css": "#d",
+      "prop": "overflow-y"
+    },
+    {
+      "css": "#e",
+      "prop": "overflow-x"
+    },
+    {
+      "css": "#e",
+      "prop": "overflow-y"
+    },
+    {
+      "css": "#f",
+      "prop": "overflow"
+    }
+  ],
+  "second_opinion": "overflow-x of #c/#d (clip next to hidden/auto) dropped: the spec and Firefox 153 compute clip to hidden there, Chromium 156 keeps clip (2026-12-23)."
+}

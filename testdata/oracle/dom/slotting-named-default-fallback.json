@@ -1,0 +1,9 @@
+{
+  "title": "Named slots, default slot, fallback content, nested flattened assignedNodes, and closed shadow assignedSlot=null",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

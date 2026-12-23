@@ -1,0 +1,13 @@
+{
+  "title": "computed outline-width is 0px when outline-style is none, and outline shorthand/longhands serialize properly",
+  "probes": [
+    {"css": "#a", "prop": "outline-width"},
+    {"css": "#a", "prop": "outline-style"},
+    {"css": "#a", "prop": "outline-offset"},
+    {"css": "#b", "prop": "outline-width"},
+    {"css": "#b", "prop": "outline-color"},
+    {"css": "#b", "prop": "outline-offset"},
+    {"css": "#c", "prop": "outline-width"},
+    {"css": "#d", "prop": "outline-width"}
+  ]
+}

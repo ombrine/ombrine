@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>sc-paint-order-block-float-inline-pos</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#root{position:relative;z-index:0;width:240px;height:140px;background:#eee}
+#neg{position:absolute;left:10px;top:10px;width:100px;height:100px;z-index:-1;background:#999}
+#flt{float:left;width:80px;height:80px;margin:10px 0 0 20px;background:#080}
+#blk{width:120px;height:60px;background:#c60}
+#ib{display:inline-block;width:60px;height:60px;margin-top:-50px;margin-left:-30px;background:#06c}
+#pos{position:absolute;left:45px;top:45px;width:40px;height:40px;background:#c00}
+</style></head>
+<body>
+<div id=root>
+  <div id=pos></div>
+  <div id=neg></div>
+  <div id=flt></div>
+  <div id=blk><span id=ib></span></div>
+</div>
+</body></html>

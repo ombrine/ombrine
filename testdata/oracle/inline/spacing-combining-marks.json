@@ -1,0 +1,16 @@
+{
+  "title": "letter-spacing must not split a base character from its combining diacritical mark (grapheme cluster)",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

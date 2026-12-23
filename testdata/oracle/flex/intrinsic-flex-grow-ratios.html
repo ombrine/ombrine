@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>inline-flex and max-content flex container intrinsic width with unequal flex-grow ratios</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#f1{display:inline-flex}
+#f2{display:flex;width:max-content;margin-top:10px}
+.a{flex:1 0 0;height:20px}
+.b{flex:3 0 0;height:20px}
+.w40{width:40px;height:10px}
+.w60{width:60px;height:10px}
+</style></head>
+<body>
+<div id=f1><div id=a1 class=a><div class=w40></div></div><div id=b1 class=b><div class=w60></div></div></div>
+<div id=f2><div id=a2 class=a><div class=w40></div></div><div id=b2 class=b><div class=w60></div></div></div>
+</body></html>

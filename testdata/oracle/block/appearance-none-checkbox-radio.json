@@ -1,0 +1,27 @@
+{
+  "title": "Checkbox and radio with appearance:none collapse to 0x0 without explicit dimensions and honor explicit size",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#cb0"
+    },
+    {
+      "layout": "#rd0"
+    },
+    {
+      "layout": "#cb1"
+    },
+    {
+      "layout": "#rd1"
+    },
+    {
+      "css": "#cb0",
+      "prop": "appearance"
+    },
+    {
+      "css": "#rd0",
+      "prop": "appearance"
+    }
+  ]
+}

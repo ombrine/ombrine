@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>dom-transform-list</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg id="s" width="100" height="100" xmlns="http://www.w3.org/2000/svg">
+  <rect id="r" width="10" height="10" transform="translate(10, 20) scale(2)"/>
+</svg>
+<script>
+var s = document.getElementById("s"), r = document.getElementById("r");
+var tl = r.transform.baseVal;
+var initCount = tl.numberOfItems;
+var t0Type = tl.getItem(0).type;
+var t1 = s.createSVGTransform();
+t1.setRotate(90, 5, 5);
+tl.appendItem(t1);
+var afterAppend = [tl.length, tl.getItem(2).type, tl.getItem(2).angle];
+var t0 = tl.getItem(0);
+t0.matrix.e = 30;
+var afterMatWrite = [t0.type, t0.matrix.e, r.getAttribute("transform").indexOf("matrix") === 0];
+var cons = tl.consolidate();
+var afterCons = [tl.numberOfItems, cons.type, Math.round(cons.matrix.e), Math.round(cons.matrix.f)];
+var roErr = "";
+try { r.transform.animVal.clear(); } catch (e) { roErr = e.name; }
+tl.clear();
+window.res = {
+  initCount: initCount,
+  t0Type: t0Type,
+  afterAppend: afterAppend,
+  afterMatWrite: afterMatWrite,
+  afterCons: afterCons,
+  roErr: roErr,
+  afterClear: [tl.numberOfItems]
+};
+</script>
+</body></html>

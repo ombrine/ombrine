@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>align-items: last baseline with nested column-reverse and wrap-reverse flex containers</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.outer{display:flex;align-items:last baseline;margin-bottom:10px}
+.ref{font-size:20px;line-height:24px;margin-right:10px}
+.in{display:flex}
+#cr{flex-direction:column-reverse}
+#wr{flex-wrap:wrap-reverse;width:80px}
+.tx{font-size:16px;line-height:20px;padding-bottom:10px;width:60px}
+</style></head>
+<body>
+<div class=outer><div id=cr-ref class=ref>Ref</div><div id=cr class=in><div class=tx>First</div><div class=tx>Second</div></div></div>
+<div class=outer><div id=wr-ref class=ref>Ref</div><div id=wr class=in><div class=tx>One</div><div class=tx>Two</div></div></div>
+</body></html>

@@ -1,0 +1,25 @@
+{
+  "title": "vertical-align percentages resolve against the element's own line-height, not the parent's",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#d"
+    },
+    {
+      "layout": "#ref"
+    },
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#e"
+    }
+  ]
+}

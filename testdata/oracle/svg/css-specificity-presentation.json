@@ -1,0 +1,29 @@
+{
+  "title": "SVG presentation attributes have zero specificity and lose to universal/type author rules",
+  "probes": [
+    {
+      "css": "#r1",
+      "prop": "fill"
+    },
+    {
+      "css": "#r2",
+      "prop": "fill"
+    },
+    {
+      "css": "#r3",
+      "prop": "fill"
+    },
+    {
+      "paint": "#e11010"
+    },
+    {
+      "paint": "#10e110"
+    },
+    {
+      "paint": "#1010e1"
+    },
+    {
+      "paint": "#e18010"
+    }
+  ]
+}

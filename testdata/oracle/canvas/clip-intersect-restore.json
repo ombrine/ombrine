@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D clip intersection, save/restore, evenodd Path2D clip, empty clip, and clearRect clipping",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

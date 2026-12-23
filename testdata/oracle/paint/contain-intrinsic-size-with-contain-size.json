@@ -1,0 +1,27 @@
+{
+  "title": "contain-intrinsic-size supplies explicit intrinsic size when size or inline-size containment is active",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "contain-intrinsic-width"
+    },
+    {
+      "css": "#a",
+      "prop": "contain-intrinsic-height"
+    },
+    {
+      "css": "#c",
+      "prop": "contain-intrinsic-width"
+    },
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ],
+  "known_failure": "css/layout: contain-intrinsic-width/height are not implemented (compute to none; size-contained boxes collapse to zero)"
+}

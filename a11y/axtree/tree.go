@@ -15,6 +15,7 @@ package axtree
 import (
 	"net/url"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -403,8 +404,10 @@ func (t *Tree) Update(env *Env) *a11y.Update {
 		rebuilt = b.rebuildDirty()
 		b.refreshStates()
 	}
-	b.refreshBounds(u)
+	// removed entries first: refreshBounds would mark them as visited
+	// in this pass and so keep them alive
 	t.collectRemoved(b)
+	b.refreshBounds(u)
 	t.publish(b, u, rebuilt)
 	t.docState(env, u)
 	t.reset = false
@@ -547,6 +550,7 @@ type builder struct {
 	touched     []*entry // entries whose data was recomputed
 	oldSubtree  map[*entry]bool
 	rowIdx      map[*dom.Node]int32
+	colIdx      map[*dom.Node]int32 // cell -> column (colIndex)
 }
 
 func (b *builder) style(d *Doc, n *dom.Node) *css.ComputedStyle {
@@ -623,6 +627,7 @@ type ctx struct {
 	inPopup   bool // inside a <select>
 	editable  bool // inside contenteditable
 	tableData bool
+	fromOwns  bool // collecting an element named by its owner's aria-owns
 }
 
 // rebuild recomputes e and its subtree.
@@ -630,10 +635,23 @@ func (b *builder) rebuild(e *entry) {
 	if b.oldSubtree == nil {
 		b.oldSubtree = map[*entry]bool{}
 	}
+	c := b.ctxFor(e)
+	if e.k == kElem && e.parent != nil {
+		if _, mode := b.classify(e.n, b.style(e.doc, e.n), c); mode != 1 {
+			// no longer exposed itself (hidden, inert, role=none...): the
+			// parent's children change, so rebuild from the nearest
+			// ancestor that starts its own inline formatting context
+			p := e.parent
+			for i := 0; p.parent != nil && p.k != kDoc && !(p.k == kElem && p.block) && i < 4096; i++ {
+				p = p.parent
+			}
+			b.rebuild(p)
+			return
+		}
+	}
 	for _, c := range e.children {
 		b.markOld(c)
 	}
-	c := b.ctxFor(e)
 	e.pass = b.pass
 	switch e.k {
 	case kDoc:
@@ -1027,8 +1045,10 @@ func (b *builder) collect(n *dom.Node, c ctx, out *[]*entry, parent *entry) {
 	default:
 		return
 	}
-	if owner := b.ownedBy(n); owner != nil && parent != nil && parent.n != owner {
-		return // collected under its owner
+	fromOwns := c.fromOwns
+	c.fromOwns = false
+	if owner := b.ownedBy(n); owner != nil && parent != nil && (!fromOwns || parent.n != owner) {
+		return // collected under its owner, by its aria-owns loop only
 	}
 	cs := b.style(c.doc, n)
 	if cs != nil && b.t.sigs != nil {
@@ -1176,10 +1196,13 @@ func (b *builder) children(e *entry, role a11y.Role, cs *css.ComputedStyle, c ct
 	}
 	// aria-owns: owned elements come last
 	if n.HasAttribute("aria-owns") {
+		var done []*dom.Node // aria-owns="b b" names b once
 		for _, o := range idrefs(n, "aria-owns") {
-			if b.ownedBy(o) == n {
+			if b.ownedBy(o) == n && !slices.Contains(done, o) {
+				done = append(done, o)
 				oc := cc
 				oc.ifc = newIFC()
+				oc.fromOwns = true
 				b.collect(o, oc, &kids, e)
 			}
 		}
@@ -1417,13 +1440,13 @@ func (b *builder) states(e *entry, role a11y.Role, cs *css.ComputedStyle, c ctx)
 	disabled := c.disabled
 	if n.CanBeDisabled() && n.IsDisabled() {
 		disabled = true
+		s &^= a11y.StateFocusable // (aria-disabled elements stay focusable, as in Chromium)
 	}
 	if v, ok := ariaBool(n, "aria-disabled"); ok && v == "true" {
 		disabled = true
 	}
 	if disabled {
 		s |= a11y.StateDisabled
-		s &^= a11y.StateFocusable
 	}
 	if v, ok := ariaBool(n, "aria-readonly"); ok && v == "true" {
 		s |= a11y.StateReadOnly
@@ -1755,8 +1778,33 @@ func (b *builder) cellPos(cell *dom.Node) (row, col, rs, cs int32) {
 	row, col, rs, cs = cellPosition(cell, nil)
 	if t != nil && cell.Parent != nil {
 		row = b.rowIndex(t, cell.Parent)
+		col = b.colIndex(cell.Parent, cell)
 	}
 	return
+}
+
+// colIndex is the column of cell in its row tr (colspans of the cells
+// before it counted), cached per row like rowIndex.
+func (b *builder) colIndex(tr, cell *dom.Node) int32 {
+	if b.colIdx == nil {
+		b.colIdx = map[*dom.Node]int32{}
+	}
+	if v, ok := b.colIdx[cell]; ok {
+		return v
+	}
+	c := int32(0)
+	for _, x := range rowCells(tr) {
+		b.colIdx[x] = c
+		s := int32(1)
+		if v, ok := atoi32(x.GetAttr("colspan")); ok && v > 1 && v < 1000 {
+			s = v
+		}
+		c += s
+	}
+	if v, ok := b.colIdx[cell]; ok {
+		return v
+	}
+	return -1
 }
 
 func (b *builder) rowIndex(t, tr *dom.Node) int32 {
@@ -2333,6 +2381,8 @@ func (t *Tree) publish(b *builder, u *a11y.Update, rebuilt []*entry) {
 		if e.labelFor != nil {
 			nd.LabelFor = t.ids([]*dom.Node{e.labelFor})
 		}
+		// a rebuild refilled e.data without the tree links
+		e.data.Parent, e.data.Children = nd.Parent, nd.Children
 		if e.sent && reflect.DeepEqual(nd, e.pub) {
 			continue
 		}
@@ -2345,7 +2395,6 @@ func (t *Tree) publish(b *builder, u *a11y.Update, rebuilt []*entry) {
 				u.Events = append(u.Events, a11y.Event{Kind: a11y.EventAlert, Node: e.id})
 			}
 		}
-		e.data.Parent, e.data.Children = nd.Parent, nd.Children
 		e.pub = nd
 		e.sent = true
 		u.Nodes = append(u.Nodes, nd)

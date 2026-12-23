@@ -1,0 +1,7 @@
+{
+  "title": "own overflow:hidden does not clip own outline, while ancestor overflow:hidden clips child outline",
+  "probes": [
+    {"paint": "#ff2200"},
+    {"paint": "#0022ff"}
+  ]
+}

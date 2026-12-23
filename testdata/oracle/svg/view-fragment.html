@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+body { margin: 0; }
+img { position: absolute; width: 100px; height: 100px; }
+#i { left: 20px; top: 20px; }
+#v { left: 20px; top: 200px; }
+#s { left: 200px; top: 200px; }
+/* franceinfo.fr's icon system: mask-image: url(sprite.svg#icon-name) where each name is an SVG <view> */
+#m { position: absolute; left: 200px; top: 20px; width: 100px; height: 100px; background: #00ff00;
+     -webkit-mask-image: url(view-fragment-sprite.svg#blue); mask-image: url(view-fragment-sprite.svg#blue);
+     -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }
+#b { position: absolute; left: 380px; top: 20px; width: 100px; height: 100px;
+     background: url(view-fragment-sprite.svg#svgView(viewBox(0,0,10,10))) 0 0 / 100% 100% no-repeat; }
+</style></head><body>
+<img id="i" src="view-fragment-sprite.svg#blue">
+<div id="m"></div>
+<div id="b"></div>
+<img id="v" src="view-fragment-sprite.svg#svgView(viewBox(10,0,10,10))">
+<img id="s" src="view-fragment-sprite.svg#stack">
+<script>
+var done = false;
+Promise.all([].map.call(document.images, function (i) { return i.decode(); })).then(function () { setTimeout(function () { done = true; }, 300); }, function () { done = true; });
+</script>
+</body></html>

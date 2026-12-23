@@ -1,0 +1,7 @@
+{
+  "title": "mask-mode: luminance uses RGB brightness (black hides, white reveals) while alpha uses alpha channel",
+  "probes": [
+    {"paint": "#dd00aa"},
+    {"paint": "#00aadd"}
+  ]
+}

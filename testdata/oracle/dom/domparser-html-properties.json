@@ -1,0 +1,9 @@
+{
+  "title": "DOMParser text/html creates inert document with defaultView=null, scripting disabled for noscript, URL inherited, and compatMode",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

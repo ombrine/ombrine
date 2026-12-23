@@ -131,7 +131,7 @@ func TestAnchorPropertySerialization(t *testing.T) {
 		{"position-try-fallbacks", "left flip-start", "", ""},
 		{"position-try-fallbacks", "none, flip-x", "", ""},
 		{"position-try-order", "most-block-size", "most-block-size", "most-block-size"},
-		{"position-visibility", "no-overflow anchor-valid", "anchor-valid no-overflow", "anchor-valid no-overflow"},
+		{"position-visibility", "no-overflow anchor-valid", "anchors-valid no-overflow", "anchors-valid no-overflow"},
 		{"position-visibility", "always anchor-valid", "", ""},
 		{"position-try", "normal --foo", "--foo", "--foo"},
 		{"position-try", "most-width none", "most-width none", "most-width none"},
@@ -153,7 +153,7 @@ func TestAnchorPropertySerialization(t *testing.T) {
 		}
 	}
 	cs := InitialStyle()
-	for prop, want := range map[string]string{"position-anchor": "normal", "position-visibility": "anchor-visible",
+	for prop, want := range map[string]string{"position-anchor": "normal", "position-visibility": "anchors-visible",
 		"position-area": "none", "anchor-name": "none", "position-try-fallbacks": "none", "position-try-order": "normal"} {
 		if got := cs.GetPropertyValue(prop); got != want {
 			t.Errorf("initial %s = %q, want %q", prop, got, want)

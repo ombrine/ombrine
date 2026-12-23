@@ -1,0 +1,12 @@
+{
+  "title": "elliptical border-radius and proportionally downscaled oversized radii clip child hit testing accurately",
+  "probes": [
+    {"css": "#e1", "prop": "border-top-left-radius"},
+    {"css": "#e1", "prop": "border-top-right-radius"},
+    {"hit": [10, 5]},
+    {"hit": [60, 40]},
+    {"hit": [115, 5]},
+    {"hit": [5, 105]},
+    {"hit": [50, 130]}
+  ]
+}

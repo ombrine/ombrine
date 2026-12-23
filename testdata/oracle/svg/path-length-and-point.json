@@ -1,0 +1,8 @@
+{
+  "title": "SVGPathElement getTotalLength and getPointAtLength on lines, curves, arcs, multi-subpath, and edge distances",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

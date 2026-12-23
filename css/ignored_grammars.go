@@ -239,7 +239,7 @@ func pageP(p *vcur) (any, bool) {
 	return n, ok
 }
 
-// position-visibility: always | [ anchor-valid || anchor-visible ||
+// position-visibility: always | [ anchors-valid || anchors-visible ||
 // no-overflow ], serialized in that order.
 func positionVisibilityP(p *vcur) (any, bool) {
 	ks, ok := keywordsOnly(p, 3)
@@ -249,7 +249,7 @@ func positionVisibilityP(p *vcur) (any, bool) {
 	if len(ks) == 1 && ks[0] == "always" {
 		return "always", true
 	}
-	order := []string{"anchor-valid", "anchor-visible", "no-overflow"}
+	order := []string{"anchors-valid", "anchors-visible", "no-overflow"}
 	seen := make([]bool, len(order))
 	for _, k := range ks {
 		i := indexOf(order, k)

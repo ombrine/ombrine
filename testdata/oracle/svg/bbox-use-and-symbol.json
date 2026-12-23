@@ -1,0 +1,8 @@
+{
+  "title": "SVG getBBox on <use> referencing <rect> and <symbol> with viewBox",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

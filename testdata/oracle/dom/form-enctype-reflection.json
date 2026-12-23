@@ -1,0 +1,12 @@
+{
+  "title": "IDL reflection of form.enctype, form.encoding, form.method, and button.formEnctype/formMethod",
+  "source": "original",
+  "probes": [
+    {
+      "js": "[f1.enctype, f1.encoding, f1.method, f2.enctype, f2.encoding, f2.method, f3.enctype, f3.method, f4.enctype, f4.method]"
+    },
+    {
+      "js": "[b1.formEnctype, b1.formMethod, b2.formEnctype, b2.formMethod, b3.formEnctype, b3.formMethod]"
+    }
+  ]
+}

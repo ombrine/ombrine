@@ -58,6 +58,10 @@ func (m *Mip) Bytes() int64 {
 // SetMipCache installs a reduction cache (nil removes it).
 func (c *Canvas) SetMipCache(mc MipCache) { c.materialize(); c.mips = mc }
 
+// MipCache returns the installed reduction cache (nil if none), for
+// offscreen canvases that paint on behalf of this one.
+func (c *Canvas) MipCache() MipCache { return c.mips }
+
 // cachedMip returns the reduction of sr of img by 2^level from the
 // canvas' cache, computing and offering it on a miss. ok is false when
 // there is no cache, img may not be cached, or the work was interrupted.

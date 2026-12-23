@@ -1,0 +1,27 @@
+{
+  "title": "Event order on typing into text input and blurring: keydown, keypress, beforeinput, input, keyup, change",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#t"
+    },
+    {
+      "do": "type",
+      "text": "ab"
+    },
+    {
+      "do": "click",
+      "sel": "#other"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "t.value"
+    }
+  ]
+}

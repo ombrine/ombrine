@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 	"time"
 
 	"browser/a11y"
@@ -132,7 +133,9 @@ func Start(hub *a11y.Hub, opts Options) (*Bridge, error) {
 			name, ok1 := s[0].(string)
 			p, ok2 := s[1].(dbus.ObjectPath)
 			if ok1 && ok2 && len(name) < 256 && len(p) < 1024 {
+				b.mu.Lock() // (D-Bus calls are already being served: rootProp)
 				b.desktop = dbus.Struct{name, p}
+				b.mu.Unlock()
 			}
 		}
 	}
@@ -279,9 +282,21 @@ func errInvalidArgs() *dbus.Error {
 	return dbus.NewError("org.freedesktop.DBus.Error.InvalidArgs", "invalid arguments")
 }
 
+// clip bounds a string sent over D-Bus to n bytes, cut at a rune
+// boundary, and makes it encodable (D-Bus strings are valid UTF-8 without
+// NUL; page text may hold either).
 func clip(s string, n int) string {
 	if len(s) > n {
-		return s[:n]
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n--
+		}
+		s = s[:n]
+	}
+	if strings.IndexByte(s, 0) >= 0 {
+		s = strings.ReplaceAll(s, "\x00", "")
+	}
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "\uFFFD")
 	}
 	return s
 }
@@ -352,13 +367,21 @@ func (b *Bridge) serve(m *dbus.Message) (dbus.Signature, []any, error) {
 			return s, bd, e
 		}
 	}
+	// A grafted tree's root needs its host's data: read it before taking
+	// this mirror's lock (lock order: host tree, then grafted tree).
+	var host *hostInfo
+	if h := b.hub.Host(o.tree); h.Tree != 0 && h.Tree != o.tree {
+		if n, ok := mr.Node(o.node); ok && n.Parent == 0 {
+			host = b.hostInfoOf(o, h)
+		}
+	}
 	mr.Read(func(v a11y.View) {
 		n := v.Node(o.node)
 		if n == nil {
 			return
 		}
 		seen = true
-		x := &ctxObj{b: b, m: mr, v: v, o: o, n: n}
+		x := &ctxObj{b: b, m: mr, v: v, o: o, n: n, host: host}
 		sig, body, err = x.call(m)
 	})
 	if !seen {

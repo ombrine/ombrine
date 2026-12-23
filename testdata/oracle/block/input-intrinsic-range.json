@@ -1,0 +1,25 @@
+{
+  "title": "Intrinsic size and UA defaults of input[type=range]",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#r"
+    },
+    {
+      "layout": "#r2"
+    },
+    {
+      "css": "#r",
+      "prop": "margin-top"
+    },
+    {
+      "css": "#r",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#r",
+      "prop": "box-sizing"
+    }
+  ]
+}

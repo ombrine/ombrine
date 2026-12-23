@@ -1,0 +1,9 @@
+{
+  "title": "Custom element fires disconnectedCallback/connectedCallback on move and adoptedCallback when adopted into another document",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

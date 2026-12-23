@@ -1,0 +1,28 @@
+{
+  "title": "Text input and textarea with appearance:none keep intrinsic size and box model",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#t1"
+    },
+    {
+      "layout": "#t2"
+    },
+    {
+      "layout": "#ta1"
+    },
+    {
+      "layout": "#ta2"
+    },
+    {
+      "css": "#t1",
+      "prop": "appearance"
+    },
+    {
+      "css": "#ta1",
+      "prop": "appearance"
+    }
+  ],
+  "known_failure": "layout: text input/textarea intrinsic width formula (Chromium: size x avgCharWidth + (maxCharWidth - avgCharWidth) from the font tables)"
+}

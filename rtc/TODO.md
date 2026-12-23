@@ -211,6 +211,12 @@ assertion in webapi/rtc_backend.go, so adding a method is enough:
   platform.OpenAudio (TargetLatency 20 ms) and audioproc.New. One per process; Close at exit.
 
 ## From SCTP (seat 4: rtc/sctp, rtc/datachannel), 2026-12-23
+LEAD-PC, 2026-12-23: all applied (TakeEvents after Open/Close and in poll; remote Init from the DCEP
+getters; NextEvents(256); MTU 1191; MaxRetransmissions -1; late Send errors mapped to
+InvalidStateError/TypeError/OperationError). DTLS close_notify or failure now tears down SCTP and
+closes every channel (evilpeer TestDTLSCloseNotify passes without its skip; rtc/pc
+TestSecurePeerCloseClosesChannels). getStats has inbound-rtp and transport. Open: graceful
+`assoc.Shutdown()` on pc.close() (today ABORT, as Chromium).
 rtc/sctp and rtc/datachannel are implemented (Chromium 156 interop passes in both DTLS roles, with
 and without I-DATA: `go test -tags interop -run Chromium ./rtc/datachannel` on a lab host). For
 rtc/pc/controller.go:

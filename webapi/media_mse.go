@@ -6,6 +6,7 @@ package webapi
 
 import (
 	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -408,7 +409,7 @@ func (w *Window) installMediaSource() {
 		b := sbh(c)
 		checkUsable(c, b, "set the 'timestampOffset' property on 'SourceBuffer'")
 		b.ms.reopen()
-		b.sb.SetTimestampOffset(time.Duration(f * float64(time.Second)))
+		b.sb.SetTimestampOffset(secDurSigned(f)) // saturating (1e20 wrapped negative)
 	})
 	sbc.Prop("appendWindowStart", func(c *Call) js.Value { return Num(sbh(c).sb.AppendWindowStart.Seconds()) }, func(c *Call, v js.Value) {
 		f := w.toNum(v)
@@ -417,7 +418,7 @@ func (w *Window) installMediaSource() {
 		}
 		b := sbh(c)
 		checkUsable(c, b, "set the 'appendWindowStart' property on 'SourceBuffer'")
-		d := time.Duration(f * float64(time.Second))
+		d := secDur(f)
 		if f < 0 || d >= b.sb.AppendWindowEnd {
 			c.TypeError("Failed to set the 'appendWindowStart' property on 'SourceBuffer': The value provided (%s) is outside the range [0, %s).", formsNum(f), formsNum(winEnd(b.sb.AppendWindowEnd)))
 		}
@@ -432,7 +433,7 @@ func (w *Window) installMediaSource() {
 		checkUsable(c, b, "set the 'appendWindowEnd' property on 'SourceBuffer'")
 		d := mse.Infinity
 		if !math.IsInf(f, 1) {
-			d = time.Duration(f * float64(time.Second))
+			d = secDur(f)
 		}
 		if d <= b.sb.AppendWindowStart {
 			c.TypeError("Failed to set the 'appendWindowEnd' property on 'SourceBuffer': The value provided (%s) is less than or equal to the minimum value (%s).", formsNum(f), formsNum(b.sb.AppendWindowStart.Seconds()))
@@ -685,7 +686,7 @@ func (w *Window) installMediaSource() {
 				w.FireEvent(b, "updateend", false, false)
 			})
 		}
-		ms.buffers = append(ms.buffers[:idx], ms.buffers[idx+1:]...)
+		ms.buffers = slices.Delete(ms.buffers, idx, idx+1)
 		b.removed = true
 		l := listOf(ms, false)
 		w.Post("media", func() { w.FireEvent(l.Object().Host().(*sbList), "removesourcebuffer", false, false) })

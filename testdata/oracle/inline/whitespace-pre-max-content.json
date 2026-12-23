@@ -1,0 +1,15 @@
+{
+  "title": "white-space:pre keeps trailing spaces in max-content / inline-block and does not wrap even with overflow-wrap:break-word",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#mc"
+    },
+    {
+      "layout": "#ib"
+    },
+    {
+      "layout": "#bw"
+    }
+  ]
+}

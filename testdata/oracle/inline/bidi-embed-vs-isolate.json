@@ -1,0 +1,31 @@
+{
+  "title": "unicode-bidi:isolate prevents Hebrew/number interaction with neighbours, unlike unicode-bidi:embed",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#e1"
+    },
+    {
+      "layout": "#e2"
+    },
+    {
+      "layout": "#i1"
+    },
+    {
+      "layout": "#i2"
+    },
+    {
+      "layout": "#e3"
+    },
+    {
+      "layout": "#e4"
+    },
+    {
+      "layout": "#i3"
+    },
+    {
+      "layout": "#i4"
+    }
+  ]
+}

@@ -19,7 +19,8 @@ const (
 const (
 	windowMS = 20
 	searchMS = 30
-	maxRate  = 16 // larger rates are clamped (silence anyway)
+	maxRate  = 16            // larger rates are clamped (silence anyway)
+	minRate  = 1.0 / maxRate // smaller ones too: muted output stays bounded
 )
 
 // Stretcher is a streaming time-stretcher. Not safe for concurrent use.
@@ -74,13 +75,15 @@ func (s *Stretcher) Reset() {
 	s.muteAcc = 0
 }
 
-// SetRate sets the tempo factor (2 = twice as fast). Non-positive or
+// SetRate sets the tempo factor (2 = twice as fast), clamped to
+// [1/16, 16] (Chromium's playbackRate range), so muted output (silence of
+// the stretched duration) stays within 16x the input. Non-positive or
 // non-finite rates are ignored.
 func (s *Stretcher) SetRate(r float64) {
 	if !(r > 0) || math.IsInf(r, 0) {
 		return
 	}
-	s.rate = math.Min(r, maxRate)
+	s.rate = min(max(r, minRate), maxRate)
 }
 
 // Rate returns the current rate.

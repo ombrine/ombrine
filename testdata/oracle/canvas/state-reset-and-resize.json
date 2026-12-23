@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D reset() and width reassignment clear bitmap, state, path, clip, and save stack",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

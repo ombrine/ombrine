@@ -1,0 +1,28 @@
+{
+  "title": "hyphens:manual renders a visible hyphen taking width when breaking at &shy; and hides &shy; when unbroken",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#wide"
+    },
+    {
+      "layout": "#w1"
+    },
+    {
+      "layout": "#narrow"
+    },
+    {
+      "layout": "#n1"
+    },
+    {
+      "layout": "#tight"
+    },
+    {
+      "layout": "#t1"
+    },
+    {
+      "js": "Array.from(document.querySelector('#n1').getClientRects()).map(r=>[Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)])"
+    }
+  ],
+  "known_failure": "layout: the inserted hyphen at a soft-hyphen break is not counted in the line's width"
+}

@@ -1,0 +1,9 @@
+{
+  "title": "SVGAnimatedLength baseVal unitType, resolved user-unit value, and SVGLength methods",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ],
+  "known_failure": "webapi: SVGAnimatedLength.baseVal ignores units (unitType always 1, not an SVGLength, no convertToSpecifiedUnits)"
+}

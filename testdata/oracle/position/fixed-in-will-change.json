@@ -1,0 +1,11 @@
+{
+  "title": "will-change establishes a fixed containing block for transform/filter/perspective/backdrop-filter/translate but not opacity",
+  "probes": [
+    {"layout": "#f1"},
+    {"layout": "#f2"},
+    {"layout": "#f3"},
+    {"layout": "#f4"},
+    {"layout": "#f5"},
+    {"layout": "#f6"}
+  ]
+}

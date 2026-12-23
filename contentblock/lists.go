@@ -133,20 +133,29 @@ func HTTPFetcher(l *netload.Loader) FetchFunc {
 		if err != nil {
 			return nil, err
 		}
-		if resp.Status != 200 {
-			return nil, fmt.Errorf("HTTP %d", resp.Status)
-		}
-		if resp.URL != nil && resp.URL.Scheme != "https" {
-			return nil, errors.New("contentblock: list redirected away from https")
-		}
-		for _, h := range resp.URLList {
-			// every hop: a cleartext hop could choose the final URL
-			if h == nil || h.Scheme != "https" {
-				return nil, errors.New("contentblock: list redirected through http")
-			}
+		if err := checkListResponse(resp); err != nil {
+			return nil, err
 		}
 		return resp.Body, nil
 	}
+}
+
+// checkListResponse accepts a list download only if it succeeded and
+// every hop of its redirect chain was https (a cleartext hop could
+// choose the final URL).
+func checkListResponse(resp *netload.Response) error {
+	if resp.Status != 200 {
+		return fmt.Errorf("HTTP %d", resp.Status)
+	}
+	if resp.URL != nil && resp.URL.Scheme != "https" {
+		return errors.New("contentblock: list redirected away from https")
+	}
+	for _, h := range resp.URLList {
+		if h == nil || h.Scheme != "https" {
+			return errors.New("contentblock: list redirected through http")
+		}
+	}
+	return nil
 }
 
 // looksLikeFilterList rejects downloads that are clearly not filter

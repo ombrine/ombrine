@@ -12,6 +12,7 @@ package vp8enc
 import (
 	"bufio"
 	"bytes"
+	"crypto/md5"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -201,6 +202,28 @@ func measure(t *testing.T, c *y4mClip, samples [][]byte) qualityResult {
 	return res
 }
 
+// rateStats returns the largest 1-second window rate relative to the
+// target (windows after the first second, so the key frame's start-up
+// burst is excluded) and the lowest level of a 1 s leaky bucket starting
+// half full (seconds of the target rate; negative = underflow).
+func rateStats(samples [][]byte, fps, target float64) (maxWin, minBuf float64) {
+	win := max(1, int(math.Round(fps)))
+	level := 0.5 * target
+	minLevel := level
+	for i, s := range samples {
+		level = min(target, level+target/fps-float64(8*len(s)))
+		minLevel = min(minLevel, level)
+		if i >= 2*win-1 {
+			bits := 0
+			for _, x := range samples[i-win+1 : i+1] {
+				bits += 8 * len(x)
+			}
+			maxWin = max(maxWin, float64(bits)/target)
+		}
+	}
+	return maxWin, minLevel / target
+}
+
 func envInt(name string, def int) int {
 	if v, err := strconv.Atoi(os.Getenv(name)); err == nil {
 		return v
@@ -268,6 +291,7 @@ func TestQualityCurve(t *testing.T) {
 	threads := envInt("VP8ENC_THREADS", 1)
 	speed := envInt("VP8ENC_SPEED", 0)
 	layers := envInt("VP8ENC_LAYERS", 1)
+	maxLayer := envInt("VP8ENC_MAXTID", 2) // decode only layers <= this
 	outDir := os.Getenv("VP8ENC_OUT")
 	for _, path := range strings.Split(clips, ",") {
 		c, err := readY4M(path, frames)
@@ -294,13 +318,14 @@ func TestQualityCurve(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if ef != nil {
+				if ef != nil && ef.TemporalID <= maxLayer {
 					samples[i] = append([]byte(nil), ef.Data...)
 				}
 			}
 			res := measure(t, c, samples)
 			res.msPerFrame = float64(dur.Microseconds()) / 1000 / float64(len(c.frames))
-			t.Logf("%s %dx%d target=%d threads=%d speed=%d layers=%d: %v", filepath.Base(path), c.w, c.h, kbps, threads, speed, layers, res)
+			maxWin, minBuf := rateStats(samples, c.fps, float64(kbps*1000))
+			t.Logf("%s %dx%d target=%d threads=%d speed=%d layers=%d: %v max1s=%.0f%% minbuf=%.0fms", filepath.Base(path), c.w, c.h, kbps, threads, speed, layers, res, maxWin*100, minBuf*1000)
 			if outDir != "" {
 				name := fmt.Sprintf("%s-%d.ivf", strings.TrimSuffix(filepath.Base(path), ".y4m"), kbps)
 				if err := writeIVF(filepath.Join(outDir, name), c.w, c.h, c.fps, samples); err != nil {
@@ -344,5 +369,45 @@ func TestQualityIVF(t *testing.T) {
 			}
 		}
 		t.Logf("%s: %v", filepath.Base(kv[1]), measure(t, c, samples))
+	}
+}
+
+// TestIVFMD5 prints the MD5 of all decoded frames (visible I420 planes,
+// as vpxdec --i420 --md5 computes it) of the IVF files in VP8ENC_MD5.
+func TestIVFMD5(t *testing.T) {
+	list := os.Getenv("VP8ENC_MD5")
+	if list == "" {
+		t.Skip("VP8ENC_MD5 not set")
+	}
+	for _, p := range strings.Split(list, ",") {
+		s, _, err := readIVF(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := vp8.New(video.Options{Threads: 1})
+		h := md5.New()
+		n := 0
+		for i, x := range s {
+			out, err := d.Decode(media.Sample{Data: x})
+			if err != nil {
+				t.Fatalf("%s frame %d: %v", p, i, err)
+			}
+			for _, f := range out {
+				cw, ch := (f.Width+1)/2, (f.Height+1)/2
+				for y := 0; y < f.Height; y++ {
+					h.Write(f.Y[y*f.YStride : y*f.YStride+f.Width])
+				}
+				for y := 0; y < ch; y++ {
+					h.Write(f.U[y*f.UVStride : y*f.UVStride+cw])
+				}
+				for y := 0; y < ch; y++ {
+					h.Write(f.V[y*f.UVStride : y*f.UVStride+cw])
+				}
+				f.Release()
+				n++
+			}
+		}
+		d.Close()
+		t.Logf("MD5 %x %s frames=%d", h.Sum(nil), filepath.Base(p), n)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"image"
 	"net/http"
 	"net/http/httptest"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -86,6 +87,15 @@ func bigWOFF(sfnt []byte, extra int, claim uint32) []byte {
 // budget are never inflated. They used to be inflated and validated all
 // at once, before the budget was looked at (8 URLs: +580 MiB; 14 URLs of
 // 56 MiB: out of memory).
+//
+// The decoder's own counters (fontDecodes) give the exact, load-independent
+// checks: with an honest header no font past the budget is inflated; with a
+// lying one (each font announces 64 bytes, so all are inflated and dropped
+// once their real size shows) no more decodes run at once than
+// fontDecodeSem allows. The heap check is a backstop for decoded data kept
+// alive: it runs with GOGC=10 so that mark assists hold the heap near the
+// live size (at the default GOGC a loaded host let up to 8 dropped decodes
+// of garbage pile up: 314-381 MiB against 103-266 MiB alone).
 func TestWebFontDecodeChargedFirst(t *testing.T) {
 	if testing.Short() {
 		t.Skip("inflates up to 200 MiB of font data")
@@ -119,6 +129,9 @@ func TestWebFontDecodeChargedFirst(t *testing.T) {
 			defer srv.Close()
 			p := NewPage(Config{Width: 400, Height: 300, OnFrame: func(*image.RGBA, image.Rectangle) {}, OnConsole: func(string, string) {}})
 			defer p.Close()
+			defer debug.SetGCPercent(debug.SetGCPercent(10))
+			fontDecodes.started.Store(0)
+			fontDecodes.peak.Store(fontDecodes.running.Load())
 			peak := peakHeapDuring(func() {
 				p.Navigate(srv.URL + "/p")
 				ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -136,9 +149,19 @@ func TestWebFontDecodeChargedFirst(t *testing.T) {
 					}
 				}
 			})
-			t.Logf("%d fonts of %d MiB decoded: %d kept (%d MiB, %d MiB charged), peak heap +%d MiB", k, extra>>20, loaded, held>>20, acct>>20, peak>>20)
-			if loaded < 1 || held > maxDocFontBytes || acct != held {
+			started, most := fontDecodes.started.Load(), fontDecodes.peak.Load()
+			t.Logf("%d fonts of %d MiB: %d inflated (at most %d at once), %d kept (%d MiB, %d MiB charged), peak heap +%d MiB",
+				k, extra>>20, started, most, loaded, held>>20, acct>>20, peak>>20)
+			if tc.claim == 0 && loaded < 1 || held > maxDocFontBytes || acct != held {
 				t.Errorf("kept %d fonts, %d bytes, charged %d (budget %d)", loaded, held, acct, maxDocFontBytes)
+			}
+			if tc.claim == 0 && started > int64(loaded) {
+				t.Errorf("%d fonts inflated, %d kept: fonts past the budget were inflated", started, loaded)
+			}
+			// (+1: completeFetch decodes on the event loop when the worker
+			// decode did not run)
+			if most > int64(cap(fontDecodeSem))+1 {
+				t.Errorf("%d font decodes ran at once (limit %d)", most, cap(fontDecodeSem))
 			}
 			if peak > 300<<20 {
 				t.Errorf("peak heap grew by %d MiB", peak>>20)

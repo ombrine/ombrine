@@ -1,0 +1,11 @@
+{
+  "title": "SVG marker context-stroke and context-fill inheritance",
+  "probes": [
+    {
+      "paint": "#e11010"
+    },
+    {
+      "paint": "#10e110"
+    }
+  ]
+}

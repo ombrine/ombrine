@@ -52,18 +52,18 @@ const (
 	kAudioOutputUnitPropertyEnableIO         = 2003
 	kAudioOutputUnitPropertySetInputCallback = 2005
 
-	kAUVoiceIOPropertyBypassVoiceProcessing           = 2100
-	kAUVoiceIOPropertyVoiceProcessingEnableAGC        = 2101
-	kAUVoiceIOPropertyMuteOutput                      = 2104
-	kAUVoiceIOPropertyOtherAudioDuckingConfiguration  = 2108 // macOS 14+
-	kAUVoiceIOOtherAudioDuckingLevelMin               = 10
-	kAudioUnitRenderActionOutputIsSilence             = 1 << 4
-	kAudioUnitErrCannotDoInCurrentContext       int32 = -10863
-	kAudioUnitErrTooManyFramesToProcess         int32 = -10874
-	kAudioUnitErrFormatNotSupported             int32 = -10868
-	kAudioUnitErrUnauthorized                   int32 = -10847
-	kAudioComponentErrInstanceInvalidated       int32 = -66749
-	kAudioComponentErrNotPermitted              int32 = -66748
+	kAUVoiceIOPropertyBypassVoiceProcessing                = 2100
+	kAUVoiceIOPropertyVoiceProcessingEnableAGC             = 2101
+	kAUVoiceIOPropertyMuteOutput                           = 2104
+	kAUVoiceIOPropertyOtherAudioDuckingConfiguration       = 2108 // macOS 14+
+	kAUVoiceIOOtherAudioDuckingLevelMin                    = 10
+	kAudioUnitRenderActionOutputIsSilence                  = 1 << 4
+	kAudioUnitErrCannotDoInCurrentContext            int32 = -10863
+	kAudioUnitErrTooManyFramesToProcess              int32 = -10874
+	kAudioUnitErrFormatNotSupported                  int32 = -10868
+	kAudioUnitErrUnauthorized                        int32 = -10847
+	kAudioComponentErrInstanceInvalidated            int32 = -66749
+	kAudioComponentErrNotPermitted                   int32 = -66748
 )
 
 // CoreAudio device properties used for latency.
@@ -357,7 +357,8 @@ func mapChannels(dst, src []float32, inCh, outCh int) {
 // callback applies; the producer accounts for a pending flush at once.
 type rtPlayback struct {
 	ring      *rtRing
-	capFrames int           // logical capacity (unit frames, mono)
+	capFrames int           // requested capacity (unit frames, mono)
+	slice     atomic.Int64  // largest slice the callback asked for
 	flushTo   atomic.Uint64 // head position a Flush discards up to
 	paused    atomic.Bool
 	stopped   atomic.Bool  // ended: render outputs silence
@@ -368,9 +369,16 @@ type rtPlayback struct {
 
 func newRTPlayback(capFrames int) *rtPlayback {
 	capFrames = max(capFrames, 1)
-	// Twice the capacity: a flush the callback has not applied yet still
-	// occupies space physically.
-	return &rtPlayback{ring: newRTRing(2 * capFrames), capFrames: capFrames}
+	// Twice the largest capacity: a flush the callback has not applied
+	// yet still occupies space physically.
+	return &rtPlayback{ring: newRTRing(2 * max(capFrames, 2*vpioMaxFrames)), capFrames: capFrames}
+}
+
+// capacity is the queue size: the requested one, but at least two of the
+// slices the unit asks for (some devices run 4096-frame slices, which a
+// 20 ms queue could never fill).
+func (p *rtPlayback) capacity() int {
+	return min(max(p.capFrames, 2*int(p.slice.Load())), p.ring.size()/2)
 }
 
 // render (real time) fills out with queued frames and silence after them
@@ -379,6 +387,9 @@ func (p *rtPlayback) render(out []float32, now int64) int {
 	t := p.ring.tail.Load()
 	if f := p.flushTo.Load(); f > t {
 		p.ring.tail.Store(f)
+	}
+	if int64(len(out)) > p.slice.Load() {
+		p.slice.Store(int64(len(out))) // this callback is the only writer
 	}
 	n := 0
 	if !p.paused.Load() && !p.stopped.Load() {
@@ -406,7 +417,7 @@ func (p *rtPlayback) queued() int {
 	return int(h - t)
 }
 
-func (p *rtPlayback) free() int { return max(p.capFrames-p.queued(), 0) }
+func (p *rtPlayback) free() int { return max(p.capacity()-p.queued(), 0) }
 
 // push (producer) queues a prefix of x that fits and returns its length.
 func (p *rtPlayback) push(x []float32) int {

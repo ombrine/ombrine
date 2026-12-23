@@ -1,0 +1,9 @@
+{
+  "title": "template.cloneNode(false) has empty content while cloneNode(true) deep-clones content; template inert ownerDocument is shared",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

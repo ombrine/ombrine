@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>percentage height on grid item in auto row vs definite px row vs 1fr row (definite and indefinite grid)</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g1{display:grid;grid-template-rows:auto;width:100px;margin-bottom:10px}
+#g2{display:grid;grid-template-rows:100px;width:100px;margin-bottom:10px}
+#g3{display:grid;grid-template-rows:1fr;width:100px;height:200px;margin-bottom:10px}
+#g4{display:grid;grid-template-rows:1fr;width:100px}
+.p{height:50%}
+.in{height:30px}
+</style></head>
+<body>
+<div id=g1><div id=a class=p><div class=in></div></div></div>
+<div id=g2><div id=b class=p><div class=in></div></div></div>
+<div id=g3><div id=c class=p><div class=in></div></div></div>
+<div id=g4><div id=d class=p><div class=in></div></div></div>
+</body></html>

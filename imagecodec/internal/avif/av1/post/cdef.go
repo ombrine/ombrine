@@ -330,10 +330,10 @@ func (c *cdef) plane(p, br0, br1 int, snap *cdefSnap) {
 	coeffShift := f.BitDepth - 8
 	bs := pw + 4 // band stride: columns -2 .. pw+1
 	need := bs * (h8 + 4)
-	if cap(c.band) < need {
-		c.band = make([]int16, need)
+	if cap(c.band) < need+cdefSlack {
+		c.band = make([]int16, need+cdefSlack)
 	}
-	band := c.band[:need]
+	band := c.band[:need+cdefSlack]
 	prevValid := false
 	y1 := br1 * h8
 	for br := br0; br < br1; br++ {
@@ -505,6 +505,11 @@ func (c *cdef) filterBlock(dst []uint16, dstStride int, src []int16, o, srcStrid
 	p0, p1 := off(dir, 0), off(dir, 1)
 	s00, s01 := off(dir+2, 0), off(dir+2, 1)
 	s10, s11 := off(dir+6, 0), off(dir+6, 1)
+	if !edge && len(src) >= o+(h+1)*srcStride+2+cdefSlack {
+		taps := [6]int{p0, p1, s00, s01, s10, s11}
+		c.filterInner(dst, dstStride, src, o, srcStride, w, h, pl, sl, pt0, pt1, &taps, priStr != 0, secStr != 0)
+		return
+	}
 	for i := 0; i < h; i++ {
 		drow := dst[i*dstStride : i*dstStride+w]
 		base := (2+i)*srcStride + 2
@@ -777,6 +782,79 @@ func (c *cdef) filterBlock(dst []uint16, dstStride int, src []int16, o, srcStrid
 					v = min(max(v, mn), mx)
 					drow[j] = uint16(v)
 				}
+			}
+		}
+	}
+}
+
+// cdefSlack is the number of samples past the last band row that the band
+// buffer keeps allocated, so that filterInner can view every tap row as an
+// 8-sample array even for 4-sample-wide blocks.
+const cdefSlack = 8
+
+// filterInner is filterBlock for a block whose margin samples are all
+// available (not on the frame border); src must extend at least
+// cdefSlack+2 samples past the start of the block's last margin row. Each
+// row's tap positions are taken as *[8]int16 views, so the per-sample
+// loads need no bounds checks. taps holds the offsets p0, p1, s00, s01,
+// s10, s11 (see filterBlock).
+func (c *cdef) filterInner(dst []uint16, dstStride int, src []int16, o, srcStride, w, h int,
+	pl, sl *cdefLut, pt0, pt1 int, taps *[6]int, pri, sec bool) {
+	lutR := c.lutR
+	p0, p1, s00, s01, s10, s11 := taps[0], taps[1], taps[2], taps[3], taps[4], taps[5]
+	view := func(i int) *[8]int16 { return (*[8]int16)(src[i : i+8]) }
+	for i := 0; i < h; i++ {
+		drow := dst[i*dstStride : i*dstStride+w]
+		base := o + i*srcStride
+		cx := view(base)
+		switch {
+		case !sec:
+			a0, a1, b0, b1 := view(base+p0), view(base-p0), view(base+p1), view(base-p1)
+			for j := range drow {
+				j &= 7
+				x := int(cx[j])
+				bx := lutR - x
+				a := int(pl[uint(int(a0[j])+bx)&lutMask]) + int(pl[uint(int(a1[j])+bx)&lutMask])
+				bb := int(pl[uint(int(b0[j])+bx)&lutMask]) + int(pl[uint(int(b1[j])+bx)&lutMask])
+				sum := pt0*a + pt1*bb
+				drow[j] = uint16(x + ((8 + sum + (sum >> (intBits - 1))) >> 4))
+			}
+		case !pri:
+			c0, c1, c2, c3 := view(base+s00), view(base-s00), view(base+s10), view(base-s10)
+			d0, d1, d2, d3 := view(base+s01), view(base-s01), view(base+s11), view(base-s11)
+			for j := range drow {
+				j &= 7
+				x := int(cx[j])
+				bx := lutR - x
+				k0 := int(sl[uint(int(c0[j])+bx)&lutMask]) + int(sl[uint(int(c1[j])+bx)&lutMask]) +
+					int(sl[uint(int(c2[j])+bx)&lutMask]) + int(sl[uint(int(c3[j])+bx)&lutMask])
+				k1 := int(sl[uint(int(d0[j])+bx)&lutMask]) + int(sl[uint(int(d1[j])+bx)&lutMask]) +
+					int(sl[uint(int(d2[j])+bx)&lutMask]) + int(sl[uint(int(d3[j])+bx)&lutMask])
+				sum := 2*k0 + k1
+				drow[j] = uint16(x + ((8 + sum + (sum >> (intBits - 1))) >> 4))
+			}
+		default:
+			a0, a1, b0, b1 := view(base+p0), view(base-p0), view(base+p1), view(base-p1)
+			c0, c1, c2, c3 := view(base+s00), view(base-s00), view(base+s10), view(base-s10)
+			d0, d1, d2, d3 := view(base+s01), view(base-s01), view(base+s11), view(base-s11)
+			for j := range drow {
+				j &= 7
+				x := int(cx[j])
+				bx := lutR - x
+				ta0, ta1, tb0, tb1 := int(a0[j]), int(a1[j]), int(b0[j]), int(b1[j])
+				tc0, tc1, tc2, tc3 := int(c0[j]), int(c1[j]), int(c2[j]), int(c3[j])
+				td0, td1, td2, td3 := int(d0[j]), int(d1[j]), int(d2[j]), int(d3[j])
+				a := int(pl[uint(ta0+bx)&lutMask]) + int(pl[uint(ta1+bx)&lutMask])
+				bb := int(pl[uint(tb0+bx)&lutMask]) + int(pl[uint(tb1+bx)&lutMask])
+				k0 := int(sl[uint(tc0+bx)&lutMask]) + int(sl[uint(tc1+bx)&lutMask]) +
+					int(sl[uint(tc2+bx)&lutMask]) + int(sl[uint(tc3+bx)&lutMask])
+				k1 := int(sl[uint(td0+bx)&lutMask]) + int(sl[uint(td1+bx)&lutMask]) +
+					int(sl[uint(td2+bx)&lutMask]) + int(sl[uint(td3+bx)&lutMask])
+				mx := max(x, ta0, ta1, tb0, tb1, tc0, tc1, tc2, tc3, td0, td1, td2, td3)
+				mn := min(x, ta0, ta1, tb0, tb1, tc0, tc1, tc2, tc3, td0, td1, td2, td3)
+				sum := pt0*a + pt1*bb + 2*k0 + k1
+				v := x + ((8 + sum + (sum >> (intBits - 1))) >> 4)
+				drow[j] = uint16(min(max(v, mn), mx))
 			}
 		}
 	}

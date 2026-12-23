@@ -1,0 +1,20 @@
+{
+  "title": "Select[multiple] defaults to 4 rows, omits dropdown arrow width, and respects explicit size attribute",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#m1"
+    },
+    {
+      "layout": "#m2"
+    },
+    {
+      "layout": "#m3"
+    },
+    {
+      "js": "[m1.selectedIndex, m1.value, m1.selectedOptions.length]"
+    }
+  ],
+  "known_failure": "layout: listbox <select> intrinsic size (Chromium: widest option + scrollbar room, row height from font metrics)"
+}

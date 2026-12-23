@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>indefinite row flex stretches nested column flex which resolves flex: 1 and grandchild height: 50%</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#outer{display:flex;width:300px}
+#tall{width:100px;height:140px}
+#inner{display:flex;flex-direction:column;width:150px}
+#top{height:40px}
+#grow{flex:1}
+#pct{height:50%;width:50px}
+</style></head>
+<body>
+<div id=outer>
+  <div id=tall></div>
+  <div id=inner>
+    <div id=top></div>
+    <div id=grow><div id=pct></div></div>
+  </div>
+</div>
+</body></html>

@@ -1,0 +1,16 @@
+{
+  "title": "non-floated inline ::first-letter with font-size, padding, border, margin and text-transform shifts following inline content",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#p"
+    },
+    {
+      "layout": "#m1"
+    },
+    {
+      "paint": "#c00000"
+    }
+  ]
+}

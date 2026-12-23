@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>grid-auto-flow: column dense with oversized row span and order</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g{display:grid;grid-template-rows:30px 30px;grid-auto-rows:25px;grid-auto-columns:50px;grid-auto-flow:column dense;width:300px}
+#a{grid-row:span 3;order:2}
+#b{order:1}
+#c{order:3}
+#d{order:4}
+</style></head>
+<body>
+<div id=g><div id=a></div><div id=b></div><div id=c></div><div id=d></div></div>
+</body></html>

@@ -1,0 +1,22 @@
+{
+  "title": "::first-letter styles ::before content, applies to inline-block and table-cell, and does not apply to flex/grid",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#bef"
+    },
+    {
+      "layout": "#ib"
+    },
+    {
+      "layout": "#tc"
+    },
+    {
+      "layout": "#fx"
+    },
+    {
+      "layout": "#gr"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "title": "Textarea box-sizing content-box vs border-box with padding and border",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#t1"
+    },
+    {
+      "layout": "#t2"
+    },
+    {
+      "layout": "#t3"
+    },
+    {
+      "css": "#t3",
+      "prop": "box-sizing"
+    }
+  ],
+  "known_failure": "layout: textarea intrinsic size formula (Chromium: cols x avgCharWidth + scrollbar width, rows x line height + extra)"
+}

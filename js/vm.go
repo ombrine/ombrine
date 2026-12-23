@@ -3036,6 +3036,33 @@ redispatch:
 			goto throw
 		}
 		pc += 2
+	case opAsyncIterClose, opAsyncIterCloseQuiet:
+		r := f.lb + int(insns[pc+1])
+		res, ok, e2 := vm.asyncIterReturn(r)
+		if e2 != nil {
+			if op == opAsyncIterClose || !isCatchable(e2) {
+				err = e2
+				goto throw
+			}
+			ok = false
+		}
+		if ok {
+			vm.push(res)
+			pc += 3
+		} else {
+			pc = int(insns[pc+2])
+		}
+	case opAsyncIterCheck:
+		if res := vm.pop(); res.kind != KindObject {
+			err = rt.typeError("Iterator result %s is not an object", rt.describeValue(res))
+			goto throw
+		}
+		pc++
+	case opResumeAwaitQuiet:
+		vm.sp -= 2
+		vm.stack[vm.sp] = Value{}
+		vm.stack[vm.sp+1] = Value{}
+		pc++
 	case opIterCallNext:
 		var v Value
 		r := f.lb + int(insns[pc+1])

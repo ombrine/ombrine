@@ -1,5 +1,7 @@
 package js
 
+import "slices"
+
 const (
 	promisePending = iota
 	promiseFulfilled
@@ -366,7 +368,7 @@ func (rt *Runtime) enqueueRejectReaction(r *promiseReaction, v Value, tag any) {
 func (rt *Runtime) removePendingRejection(o *Object) {
 	for i, x := range rt.pendingRejections {
 		if x == o {
-			rt.pendingRejections = append(rt.pendingRejections[:i], rt.pendingRejections[i+1:]...)
+			rt.pendingRejections = slices.Delete(rt.pendingRejections, i, i+1)
 			return
 		}
 	}

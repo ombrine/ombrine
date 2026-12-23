@@ -1,0 +1,15 @@
+{
+  "title": "replaced canvas grid item respects aspect-ratio with max-height, min-width, and width: 100%",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

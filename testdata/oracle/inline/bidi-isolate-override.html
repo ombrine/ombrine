@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>bidi-isolate-override</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}div{width:400px;font:20px/24px "DejaVu Sans Mono"}#io1{unicode-bidi:isolate-override;direction:rtl}#io2{unicode-bidi:isolate-override;direction:ltr}
+</style></head>
+<body>
+<div><span id=a0>L</span><span id=io1><span id=a1>a</span><span id=a2>b</span><span id=a3>1</span></span><span id=a4>2</span></div><div dir=rtl><span id=b0>א</span><span id=io2><span id=b1>א</span><span id=b2>ב</span><span id=b3>1</span></span><span id=b4>2</span></div>
+</body></html>

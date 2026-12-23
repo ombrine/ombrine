@@ -1,0 +1,20 @@
+{
+  "title": "Rendered legend sits on the fieldset's top border and shrink-wraps its content",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#fs"
+    },
+    {
+      "layout": "#lg"
+    },
+    {
+      "layout": "#body"
+    },
+    {
+      "js": "[lg.getBoundingClientRect().width < 150, lg.getBoundingClientRect().top < body.getBoundingClientRect().top, fs.getBoundingClientRect().top >= lg.getBoundingClientRect().top]"
+    }
+  ],
+  "known_failure": "layout: rendered legend is laid out as a plain block (no shrink-to-fit, not placed on the fieldset's top border)"
+}

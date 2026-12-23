@@ -615,10 +615,16 @@ func (d *decoder) collection(depth int) ([]Attribute, error) {
 		}
 		switch tag {
 		case TagEndCollection:
+			if len(members) > 0 && len(members[len(members)-1].Values) == 0 {
+				return nil, malformed("collection member without a value") // RFC 8010 3.1.6
+			}
 			return members, nil
 		case TagMemberName:
 			if len(rv.val) == 0 || len(rv.val) > maxNameLen {
 				return nil, malformed("bad member name")
+			}
+			if len(members) > 0 && len(members[len(members)-1].Values) == 0 {
+				return nil, malformed("collection member without a value") // RFC 8010 3.1.6
 			}
 			if err := d.countAttr(); err != nil {
 				return nil, err

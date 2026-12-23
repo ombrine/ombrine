@@ -75,6 +75,12 @@
 
 ## Known gaps in webapi
 
+- Window operations called with another window as `this`
+  (binding.go forwardWindow): a same-origin Window runs the operation on
+  that Window; a cross-origin one still throws TypeError (Illegal
+  invocation) where WebIDL's security check would throw SecurityError.
+  Unbranded globals made with w.Func (createImageBitmap) ignore `this`.
+
 - Script run from a mutation record in the middle of a DOM operation (from dom, security review P1-6):
   `onMutation` runs a not-yet-run inline `<script>` from the childList record of the *removal* of one
   of its children (`maybeRunScript` on any childList record of the script), i.e. inside the removal
@@ -1084,6 +1090,21 @@ belong to containers, see media/TODO.md) and webapi/media_test.go.
   tracks are fetched through secfetch in same-origin mode, or CORS when
   the media element has crossorigin (TestMediaRequestContext). CSP
   media-src is not checked: the browser has no CSP enforcement yet.
+- Security review 3 (2026-12-23): media fetches go through
+  secfetch.FetchStream (per-hop CORS/tainting; the CK-2 note above about
+  the final response only is superseded); per-load origin-clean state
+  (`mediaProv`) silences MediaElementAudioSourceNode for cross-origin
+  no-CORS media (M1), sanitizes MediaError.message (M6) and pins Range
+  resumes to the first response's origin (M7); muted-play-then-unmute
+  pauses (M3); Web Audio buffer budget (webaudio_budget.go, M4);
+  MediaSource URL cap per window (M8). Tests: engine/sec3_media_test.go.
+  Leftovers (M4): no budget yet for DelayNode/ConvolverNode lines,
+  progressive ByteSource buffers (up to 512 MiB per element, also with
+  preload=metadata) or MSE frames per document; a detached MediaSource
+  keeps its frames while script holds the SourceBuffers. When
+  drawImage(video), HTMLMediaElement.captureStream, MediaRecorder or
+  VideoFrame land they must check the element's `mediaProv` (Chromium:
+  captureStream of cross-origin media throws NotSupportedError).
 - Leftovers: VTT regions (`VTTRegion`, `region` is always null), cue
   rendering uses simple positioning (no line/position snapping avoidance
   between overlapping cues), `audioTracks`/`videoTracks` lists are
@@ -1130,6 +1151,10 @@ document's host (engine/capture.go, rtc.go):
   `BFCacheBlockers` while a peer connection is open.
 
 ## WEB-MEDIA (seat 12) requests, 2026-12-23
+APPLIED 2026-12-23 (by seat 13 for the coordinator): installMediaCapture in installExtAPIs and all
+media.go hooks below; the play() promise now resolves after canplaythrough when both come from one
+readyState change (notifyPlayingDeferred). mediastream_export_test.go is emptied (the installer
+runs from installExtAPIs) and can be deleted. Still open: the canvas items at the end.
 Exact patch (applies cleanly today; tested in a scratch copy with the srcObject tests in
 media_stream_src_test.go, which skip until it lands):
 - ext_install.go, after `w.installWebAudio()`: `w.installMediaCapture()` (MediaStream,
@@ -1158,6 +1183,8 @@ media_stream_src_test.go, which skip until it lands):
   skip its per-tick byte comparison of the bitmap.
 
 ## API-INTEROP (seat 13, WebRTC bindings) requests, 2026-12-23
+APPLIED 2026-12-23: installRTC in installExtAPIs, rtcClose in Window.Close, "webrtc" in
+BFCacheBlockers. Still open: the domExceptionOf item (last bullet).
 The bindings are in webapi/rtc_*.go (owned by seat 13) and are tested through test hooks
 (rtc_export_test.go). Three lines in webapi-owner files expose them to pages:
 - ext_install.go, after WEB-MEDIA's `w.installMediaCapture()` (which must come first so the RTC
@@ -1173,3 +1200,12 @@ The bindings are in webapi/rtc_*.go (owned by seat 13) and are tested through te
   (it embeds dom.DOMException). rtc_events.go shadows name/message/code getters on
   RTCError.prototype for now; accepting `interface{ DOMException() *dom.DOMException }` hosts there
   would let the inherited getters (and structured clone of RTCError) work as they are.
+
+## Web Audio budget: DelayNode storage (media fuzzing triage, 2026-12-23)
+
+webaudio.(*Context).NewDelay allocates ceil(maxDelayTime x sampleRate) + 257 float32 per channel at
+construction (up to 2^26 samples = 256 MB for maxDelayTime 179 s at 384 kHz; the ring grows per input
+channel up to MaxBufferSamples per node). webapi/webaudio.go's "DelayNode" constructor does not charge
+it to the window/process sample budget (webaudio_budget.go), so a page can create many large delays
+without hitting waWindowBudget. Suggested: waFits/waCharge 4 x (ceil(maxDelayTime*rate)+257) bytes
+(x2 for the stereo ring a typical graph reaches) with a weak pointer to the node, as for AudioBuffers.

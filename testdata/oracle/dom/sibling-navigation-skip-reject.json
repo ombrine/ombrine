@@ -1,0 +1,9 @@
+{
+  "title": "TreeWalker nextSibling/previousSibling/lastChild descend into FILTER_SKIP subtrees and skip FILTER_REJECT subtrees",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

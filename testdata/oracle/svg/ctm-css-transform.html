@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>ctm-css-transform</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg id="s" width="200" height="200" xmlns="http://www.w3.org/2000/svg">
+  <g id="g1" style="transform: translate(15px, 25px)">
+    <rect id="r1" x="0" y="0" width="20" height="20" style="transform: scale(2)" fill="#cc3300"/>
+  </g>
+</svg>
+<script>
+function r2(v){return Math.round(v*100)/100;}function rb(b){return [r2(b.x),r2(b.y),r2(b.width),r2(b.height)];}function rm(m){return m?[r2(m.a),r2(m.b),r2(m.c),r2(m.d),r2(m.e),r2(m.f)]:null;}
+window.res = {
+  gCTM: rm(document.getElementById("g1").getCTM()),
+  rCTM: rm(document.getElementById("r1").getCTM()),
+  rScreen: rm(document.getElementById("r1").getScreenCTM())
+};
+</script>
+</body></html>

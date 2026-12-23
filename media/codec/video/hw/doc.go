@@ -17,8 +17,9 @@
 //
 //   - Validation before any byte reaches OS code (OS decoders are C code
 //     parsing untrusted input): H.264 access units go through
-//     media/codec/video/h264.Validator (sizes, parameter sets, slice
-//     headers, dropped NAL types); every frame size is checked against
+//     media/codec/video/h264.Validator, an access-unit gate over the
+//     h264syntax parser (sizes, parameter sets, slice headers, one picture
+//     per unit, dropped NAL types); every frame size is checked against
 //     video.Options limits before a backend is opened.
 //   - Backend choice and fallback: hardware first, then the OS software
 //     codec, then the Go fallback decoder (VP9, AV1). A backend that fails
@@ -36,7 +37,13 @@
 //   - Encoders: frames are checked with video.CheckI420; H.264 output is
 //     validated by our own parser, normalised to Annex B with SPS/PPS before
 //     every IDR, and EncodedFrame metadata (Key, Droppable, TemporalID) is
-//     derived from the bitstream.
+//     derived from the bitstream. Size limits come from each backend's
+//     Capability (encodeFits: even, 16..4096 unless it says AnySize or
+//     gives its own bounds). Pure-Go encoders (AccelGo, vp8enc) rank last
+//     and are never removed by Policy/BROWSER_HWCODEC. The wrapper also
+//     implements RecoveryRequester and SpeedSetter, forwarding them to
+//     backends that have them (RequestRecovery otherwise forces a key
+//     frame).
 //
 // Contract for backends:
 //

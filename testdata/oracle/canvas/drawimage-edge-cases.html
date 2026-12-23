@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>drawimage-edge-cases</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="src" width="10" height="10"></canvas>
+<canvas id="dst" width="30" height="30"></canvas>
+<script>
+function px(x,a,b){return Array.from(x.getImageData(a,b,1,1).data);}
+var sc = document.getElementById("src"), sx = sc.getContext("2d");
+sx.fillStyle = "#ff0000"; sx.fillRect(0, 0, 5, 10);
+sx.fillStyle = "#0000ff"; sx.fillRect(5, 0, 5, 10);
+var dc = document.getElementById("dst"), dx = dc.getContext("2d");
+dx.imageSmoothingEnabled = false;
+// Negative sw & dw (spec normalizes both rects without flipping)
+dx.drawImage(sc, 10, 0, -10, 10, 10, 0, -10, 10);
+var negNorm = [px(dx, 2, 5), px(dx, 7, 5)];
+// Source rect partially outside [-5..5] mapped to dst [10..20]: only [15..20] should be drawn!
+dx.clearRect(0, 0, 30, 30);
+dx.drawImage(sc, -5, 0, 10, 10, 10, 0, 10, 10);
+var clippedSrc = [px(dx, 12, 5), px(dx, 17, 5)];
+// Self-draw with overlap
+sx.drawImage(sc, 0, 0, 5, 10, 5, 0, 5, 10);
+var selfDraw = px(sx, 7, 5);
+// 0x0 canvas throws InvalidStateError
+var zeroC = document.createElement("canvas"); zeroC.width = 0; zeroC.height = 10;
+var zeroErr = "";
+try { dx.drawImage(zeroC, 0, 0); } catch (e) { zeroErr = e.name; }
+window.res = { negNorm: negNorm, clippedSrc: clippedSrc, selfDraw: selfDraw, zeroErr: zeroErr };
+</script>
+</body></html>

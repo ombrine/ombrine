@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>path2d-svg-and-addpath</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}canvas{display:block}
+</style></head>
+<body>
+<canvas id="c" width="120" height="120"></canvas>
+<script>
+function px(x,a,b){return Array.from(x.getImageData(a,b,1,1).data);}
+var x = document.getElementById("c").getContext("2d");
+// SVG path string with relative commands and arc
+var p1 = new Path2D("M 10 10 h 30 v 30 h -30 Z");
+var pClone = new Path2D(p1);
+pClone.rect(50, 10, 20, 20);
+// Cloning must be independent
+var cloneIndep = [x.isPointInPath(p1, 60, 20), x.isPointInPath(pClone, 60, 20)];
+// SVG path with invalid trailing syntax keeps valid prefix (or empty per spec? let's compare with Chromium!)
+var pArc = new Path2D("M 10 80 A 20 20 0 1 1 50 80 A 20 20 0 1 1 10 80 Z");
+var arcCenter = x.isPointInPath(pArc, 30, 80);
+// addPath with transform matrix + self-add
+var pAdd = new Path2D();
+pAdd.rect(0, 0, 10, 10);
+pAdd.addPath(pAdd, {e: 20, f: 0});
+var selfAdd = [x.isPointInPath(pAdd, 5, 5), x.isPointInPath(pAdd, 25, 5), x.isPointInPath(pAdd, 15, 5)];
+// Non-finite matrix in addPath is ignored
+pAdd.addPath(p1, {e: NaN});
+var nonFiniteIgnored = x.isPointInPath(pAdd, 15, 15);
+// fill(path2d) does not disturb default path
+x.beginPath();
+x.rect(80, 80, 20, 20);
+x.fillStyle = "#ff0000";
+x.fill(p1);
+var defKept = x.isPointInPath(90, 90);
+var p1Painted = px(x, 20, 20);
+window.res = {
+  cloneIndep: cloneIndep, arcCenter: arcCenter, selfAdd: selfAdd,
+  nonFiniteIgnored: nonFiniteIgnored, defKept: defKept, p1Painted: p1Painted
+};
+</script>
+</body></html>

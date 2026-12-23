@@ -132,6 +132,7 @@ var bpredModes = [][]uint8{
 	{bDC, bTM, bVE, bHE, bLD, bRD, bVR, bVL, bHD, bHU},
 	{bDC, bTM, bVE, bHE, bLD, bRD, bVR, bVL, bHD, bHU},
 	{bDC, bTM, bVE, bHE},
+	{bDC, bTM, bVE, bHE},
 }
 
 // tryBPred predicts and reconstructs a B_PRED macroblock in a workspace
@@ -219,7 +220,7 @@ func (fe *frameEnc) decideKeyMB(w *mbWork, mi *mbInfo, idx, r, c int) {
 	mi.ref = refIntra
 	m16, j16 := fe.pickIntra16(w, r, c, func(m uint8) int32 { return treeCost(kfYmodeCT, kfYmodeProbs[:], int(m)) })
 	mi.yMode = m16
-	if fe.speed <= 2 && j16 > fe.bpredThreshold {
+	if j16 > fe.bpredThreshold && !fe.noBPred {
 		if jb := fe.tryBPred(w, mi, idx, r, c, j16); jb < j16 {
 			mi.yMode = modeBPred
 		}
@@ -289,7 +290,7 @@ func (fe *frameEnc) decideInterMB(w *mbWork, mi *mbInfo, idx, r, c int) {
 		if j16 < best.j {
 			mi.ref = refIntra
 			mi.yMode = m16
-			if fe.speed <= 1 {
+			if fe.speed <= 1 && !fe.noBPred {
 				if jb := fe.tryBPred(w, mi, idx, r, c, j16); jb < j16 {
 					mi.yMode = modeBPred
 				}

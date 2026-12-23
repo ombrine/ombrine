@@ -1,0 +1,24 @@
+{
+  "title": "Select listbox (size=3 and multiple) with appearance:none has same width as appearance:auto",
+  "source": "original",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#s1"
+    },
+    {
+      "layout": "#s2"
+    },
+    {
+      "layout": "#s3"
+    },
+    {
+      "js": "Math.abs(s1.getBoundingClientRect().width - s2.getBoundingClientRect().width) <= 2"
+    },
+    {
+      "css": "#s1",
+      "prop": "appearance"
+    }
+  ],
+  "known_failure": "layout: listbox <select> intrinsic size (Chromium: widest option + scrollbar room, row height from font metrics; appearance:none keeps the size)"
+}

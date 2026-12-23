@@ -1,0 +1,8 @@
+{
+  "title": "Canvas 2D isPointInPath nonzero vs evenodd, non-finite coords, invalid fillRule TypeError",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

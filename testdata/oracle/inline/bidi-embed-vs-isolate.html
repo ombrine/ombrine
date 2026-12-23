@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>bidi-embed-vs-isolate</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}div{width:400px;font:20px/24px "DejaVu Sans"}.emb{unicode-bidi:embed;direction:rtl}.iso{unicode-bidi:isolate;direction:rtl}
+</style></head>
+<body>
+<div id=a><span class=emb id=e1>אב</span><span id=e2>12</span></div><div id=b><span class=iso id=i1>אב</span><span id=i2>12</span></div><div id=c dir=rtl><span style="unicode-bidi:embed;direction:ltr" id=e3>ab</span> - <span id=e4>34</span></div><div id=d dir=rtl><span style="unicode-bidi:isolate;direction:ltr" id=i3>ab</span> - <span id=i4>34</span></div>
+</body></html>

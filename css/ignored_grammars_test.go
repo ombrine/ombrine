@@ -23,7 +23,7 @@ func TestIgnoredPropertyGrammars(t *testing.T) {
 		{"view-transition-class", "foo bar", "foo bar"},
 		{"anchor-scope", "--a --b", ""},
 		{"anchor-scope", "--a, --b", "--a, --b"},
-		{"position-visibility", "no-overflow anchor-valid", "anchor-valid no-overflow"},
+		{"position-visibility", "no-overflow anchors-valid", "anchors-valid no-overflow"},
 		{"position-visibility", "always no-overflow", ""},
 		{"text-autospace", "insert punctuation ideograph-alpha", "ideograph-alpha punctuation insert"},
 		{"text-spacing-trim", "auto space-all", ""},

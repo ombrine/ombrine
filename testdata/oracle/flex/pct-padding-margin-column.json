@@ -1,0 +1,12 @@
+{
+  "title": "percentage vertical padding and margin on flex items resolve against container inline size",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#r1"
+    },
+    {
+      "layout": "#c1"
+    }
+  ]
+}

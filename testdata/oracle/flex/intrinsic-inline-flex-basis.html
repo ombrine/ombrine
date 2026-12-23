@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>inline-flex and max-content/min-content flex containers respect flex-basis (not just width)</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#if1{display:inline-flex;gap:10px}
+#if2{display:flex;width:max-content;gap:10px;margin-top:10px}
+#if3{display:flex;width:min-content;gap:10px;margin-top:10px}
+.a{flex:0 0 120px;height:20px}
+.b{flex:1 0 80px;height:20px}
+.c{flex:0 1 100px;min-width:0;height:20px}
+</style></head>
+<body>
+<div id=if1><div id=a1 class=a></div><div id=b1 class=b></div></div>
+<div id=if2><div id=a2 class=a></div><div id=b2 class=b></div></div>
+<div id=if3><div id=a3 class=a></div><div id=c3 class=c></div></div>
+</body></html>

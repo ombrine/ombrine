@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>contain-computed-keywords</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#c1{contain:none}
+#c2{contain:strict}
+#c3{contain:content}
+#c4{contain:size layout style paint}
+#c5{contain:layout style paint}
+#c6{contain:inline-size layout}
+#c7{contain:paint style}
+#c8{contain:size inline-size}
+</style></head>
+<body>
+<div id=c1></div><div id=c2></div><div id=c3></div><div id=c4></div>
+<div id=c5></div><div id=c6></div><div id=c7></div><div id=c8></div>
+</body></html>

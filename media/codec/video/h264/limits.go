@@ -1,11 +1,19 @@
 package h264
 
-import "browser/media"
+import (
+	"browser/media"
+	sx "browser/media/codec/video/h264syntax"
+)
 
 // maxParamSetSize bounds SPS/PPS NAL units (real ones are under 1 KiB even
 // with scaling matrices and a full VUI; PPS slice_group_id maps can reach
 // ~17 KiB for 8K pictures).
 const maxParamSetSize = 64 << 10
+
+// syntax returns the h264syntax limits matching l.
+func (l Limits) syntax() sx.Limits {
+	return sx.Limits{MaxNALSize: l.MaxNALSize, MaxNALsPerAU: l.MaxNALs, MaxParamSetSize: maxParamSetSize, MaxSlicesPerPicture: l.MaxSlices}
+}
 
 // Limits bounds what a Validator accepts. Zero fields mean the defaults.
 type Limits struct {

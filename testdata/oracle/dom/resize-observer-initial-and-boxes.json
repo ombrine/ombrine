@@ -1,0 +1,11 @@
+{
+  "title": "ResizeObserver initial callback reports contentRect (padding offset), contentBoxSize, borderBoxSize, and FrozenArray",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ],
+  "known_failure": "webapi: ResizeObserverEntry contentRect x/y include the border (want padding only) and the box size arrays are not frozen"
+}

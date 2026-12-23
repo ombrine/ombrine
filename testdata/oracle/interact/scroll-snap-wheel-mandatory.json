@@ -1,0 +1,21 @@
+{
+  "title": "wheel scroll in a scroll-snap-type: y mandatory container snaps to item boundary",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "wheel",
+      "sel": "#sc",
+      "dy": 60
+    },
+    {
+      "do": "wait",
+      "ms": 300
+    }
+  ],
+  "probes": [
+    {
+      "js": "document.getElementById('sc').scrollTop"
+    }
+  ],
+  "known_failure": "css/layout: CSS Scroll Snap is not implemented (wheel scrolling does not snap)"
+}

@@ -1,0 +1,9 @@
+{
+  "title": "DOMParser XML/XHTML/SVG creates XMLDocument with case-sensitive names, namespaces, CDATA, and PIs",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+{
+  "title": "line-break:anywhere and line-break:strict set on a child span (not the block root)",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "js": "document.querySelector('#sa').getClientRects().length"
+    },
+    {
+      "js": "document.querySelector('#sb').getClientRects().length"
+    }
+  ],
+  "known_failure": "text: line-break set on an inline span is not applied to break opportunities inside it"
+}

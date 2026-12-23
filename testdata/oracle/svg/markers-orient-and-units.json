@@ -1,0 +1,15 @@
+{
+  "title": "SVG markers with orient auto, auto-start-reverse, fixed angle, markerUnits userSpaceOnUse, and refX/refY",
+  "probes": [
+    {
+      "paint": "#10e110"
+    },
+    {
+      "paint": "#e11010"
+    },
+    {
+      "paint": "#1010e1"
+    }
+  ],
+  "tolerance": 1
+}

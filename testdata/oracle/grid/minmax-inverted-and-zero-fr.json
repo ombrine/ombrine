@@ -1,0 +1,27 @@
+{
+  "title": "minmax with min > max floors max at min; 0fr track; fractional fr sum < 1 leaves free space for auto stretch",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#c2"
+    },
+    {
+      "layout": "#c3"
+    }
+  ]
+}

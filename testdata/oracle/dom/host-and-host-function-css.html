@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Shadow DOM :host, :host(.cls), :host-context(.theme), featureless :host matching, and cascade order vs light DOM</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>
+window.R={};window.L=[];
+function log(s){L.push(String(s))}
+function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(n){if(!n)return null;if(n.nodeType===3)return "#"+n.data;if(n.nodeType===9)return "#doc";if(n.nodeType===11)return "#frag";if(n.nodeType===8)return "#c:"+n.data;if(n.nodeType===7)return "?pi:"+n.target;if(n.nodeType===10)return "!dt:"+n.name;return n.nodeName.toLowerCase()+(n.id?"#"+n.id:"")}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}
+</script></head>
+<body>
+<style>
+#h1 { color: rgb(1, 2, 3); }
+#h2 { background-color: rgb(10, 20, 30); }
+</style>
+<div class=theme>
+  <div id=h1 class=on>h1</div>
+  <div id=h2 class=on>h2</div>
+  <div id=h3>h3</div>
+</div>
+<script>
+function mk(id, css){
+  var el = document.getElementById(id);
+  var sr = el.attachShadow({mode:"open"});
+  sr.innerHTML = "<style>" + css + "</style><slot></slot>";
+  return el;
+}
+var h1 = mk("h1", ":host { color: rgb(200,0,0); background-color: rgb(0,200,0); } div:host { border-top: 5px solid rgb(9,9,9); }");
+var h2 = mk("h2", ":host(.on) { background-color: rgb(0,0,200) !important; } :host-context(.theme) { color: rgb(0,128,0); }");
+var h3 = mk("h3", ":host(.on) { color: rgb(255,0,0); } :host { color: rgb(50,60,70); }");
+R.h1 = [getComputedStyle(h1).color, getComputedStyle(h1).backgroundColor, getComputedStyle(h1).borderTopWidth];
+R.h2 = [getComputedStyle(h2).backgroundColor, getComputedStyle(h2).color];
+R.h3 = getComputedStyle(h3).color;
+</script>
+</body></html>

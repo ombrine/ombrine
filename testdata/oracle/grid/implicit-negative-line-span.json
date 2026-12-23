@@ -1,0 +1,15 @@
+{
+  "title": "span ending at explicit line 1 creates implicit tracks before the explicit grid",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ]
+}

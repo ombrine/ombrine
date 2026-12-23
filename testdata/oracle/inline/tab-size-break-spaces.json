@@ -1,0 +1,21 @@
+{
+  "title": "tab-size with white-space:break-spaces (trailing tab wraps) vs pre-line (tab collapses to single space)",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#bs"
+    },
+    {
+      "layout": "#bs1"
+    },
+    {
+      "layout": "#pw"
+    },
+    {
+      "layout": "#pw1"
+    },
+    {
+      "layout": "#pl1"
+    }
+  ]
+}

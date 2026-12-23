@@ -1,0 +1,6 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Script calling focus() before first render prevents autofocus from stealing focus</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}.r{height:40px}</style>
+</head><body>
+<input id=other><input id=af autofocus><script>other.focus();</script>
+</body></html>

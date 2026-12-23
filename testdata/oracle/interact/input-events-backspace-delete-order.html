@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Event order and inputType/data for Backspace and Delete in a text input</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.L=[];function log(s){L.push(String(s))}</script>
+</head><body>
+<input id=t type=text value="abc" style="position:absolute;left:10px;top:10px;width:150px;height:24px"><script>["keydown","keypress","beforeinput","input","keyup"].forEach(function(ev){  t.addEventListener(ev,function(e){    if(ev==="beforeinput"||ev==="input")log(ev+":"+e.inputType+":"+JSON.stringify(e.data)+":"+t.value);    else log(ev+":"+e.key);  });});</script>
+</body></html>

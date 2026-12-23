@@ -8,6 +8,15 @@ Scope (coordinator, 2026-12-23): macOS VoiceProcessingIO is out. This canceller 
 every OS, macOS included, so it has to stand alone; the OS "already processed" flags stay for backends
 that report them, but no backend is expected to.
 
+Update (CAPTURE seat, 2026-12-23: the user reversed the trim above for macOS): with
+echoCancellation the macOS capture backend opens the microphone through VoiceProcessingIO, and
+the OS then does AEC, NS and AGC: `Processing()` reports EchoCancelled, NoiseSuppressed and
+GainControlled (read back from the unit), so `Config.OS` makes this package skip those stages there.
+VPIO cancels only what it renders itself, so call playback must go through the capture's
+`platform.VoiceOutputter` (`OpenVoiceOutput`), not `OpenAudio` (RX seat, rtc/audiodevice). When the
+unit cannot be set up the backend falls back to an AudioQueue with no flags, and this canceller runs
+as before. Other OSes are unchanged.
+
 ## Next
 - Standalone priority: MacBook and other laptop speakers driven hard (non-linear, close to the mic)
   are the common case now; the non-linear residual term below and real-hardware runs come first.

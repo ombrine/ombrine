@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>subgrid disabled by contain: layout or non-grid parent, but works with overflow: hidden</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#g{display:grid;grid-template-columns:60px 120px;width:300px;margin-bottom:10px}
+#sc{grid-column:1/3;display:grid;grid-template-columns:subgrid;contain:layout}
+#so{grid-column:1/3;display:grid;grid-template-columns:subgrid;overflow:hidden}
+#fl{display:flex;width:300px}
+#sf{display:grid;grid-template-columns:subgrid;width:200px}
+.x{height:20px}
+</style></head>
+<body>
+<div id=g>
+  <div id=sc><div id=c1 class=x></div><div id=c2 class=x></div></div>
+  <div id=so><div id=o1 class=x></div><div id=o2 class=x></div></div>
+</div>
+<div id=fl><div id=sf><div id=f1 class=x></div><div id=f2 class=x></div></div></div>
+</body></html>

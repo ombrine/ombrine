@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>column flex min-height: auto respects overflow: hidden vs overflow: clip vs specified height</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.f{display:flex;flex-direction:column;width:100px;height:80px;margin-bottom:10px}
+.t{height:70px;width:50px}
+#a1,#a2{flex:0 1 120px;overflow:visible}
+#b1,#b2{flex:0 1 120px;overflow:hidden}
+#c1,#c2{flex:0 1 120px;overflow:clip}
+#d1,#d2{flex:0 1 120px;height:35px}
+</style></head>
+<body>
+<div class=f><div id=a1><div class=t></div></div><div id=a2><div class=t></div></div></div>
+<div class=f><div id=b1><div class=t></div></div><div id=b2><div class=t></div></div></div>
+<div class=f><div id=c1><div class=t></div></div><div id=c2><div class=t></div></div></div>
+<div class=f><div id=d1><div class=t></div></div><div id=d2><div class=t></div></div></div>
+</body></html>

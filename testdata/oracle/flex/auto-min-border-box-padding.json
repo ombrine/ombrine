@@ -1,0 +1,12 @@
+{
+  "title": "min-width: 0 with box-sizing: border-box and padding cannot shrink below border+padding",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    }
+  ]
+}

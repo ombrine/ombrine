@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>geometry-shapes-length</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg id="s" width="200" height="200" xmlns="http://www.w3.org/2000/svg">
+  <line id="ln" x1="10" y1="20" x2="40" y2="60" stroke="#000"/>
+  <rect id="rc" x="10" y="20" width="30" height="40"/>
+  <rect id="rr" x="0" y="0" width="100" height="60" rx="10" ry="10"/>
+  <circle id="ci" cx="50" cy="50" r="25"/>
+  <polyline id="pl" points="0,0 30,0 30,40" fill="none" stroke="#000"/>
+  <polygon id="pg" points="0,0 30,0 30,40"/>
+</svg>
+<script>
+function r1(v){return Math.round(v*10)/10;}
+function info(id){
+  var el=document.getElementById(id), L=el.getTotalLength();
+  var p0=el.getPointAtLength(0), pm=el.getPointAtLength(L/2);
+  return [r1(L), r1(p0.x), r1(p0.y), r1(pm.x), r1(pm.y)];
+}
+window.res = {
+  ln: info("ln"), rc: info("rc"), pl: info("pl"), pg: info("pg"),
+  ciStartMid: info("ci").slice(1),
+  ciLenNear: Math.abs(document.getElementById("ci").getTotalLength() - 2*Math.PI*25) < 1.5,
+  rrStartMid: info("rr").slice(1),
+  rrLenNear: Math.abs(document.getElementById("rr").getTotalLength() - (240 + 2*Math.PI*10)) < 1.0
+};
+</script>
+</body></html>

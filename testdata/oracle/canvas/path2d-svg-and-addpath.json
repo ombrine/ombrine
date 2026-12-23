@@ -1,0 +1,8 @@
+{
+  "title": "Path2D SVG path parsing, cloning, addPath with matrix and self-add, and default path isolation",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

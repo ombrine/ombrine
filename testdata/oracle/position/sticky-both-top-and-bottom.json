@@ -1,0 +1,8 @@
+{
+  "title": "sticky element with both top and bottom insets sticks to bottom when below viewport and top when above",
+  "probes": [
+    {"layout": "#st1"},
+    {"layout": "#st2"},
+    {"layout": "#st3"}
+  ]
+}

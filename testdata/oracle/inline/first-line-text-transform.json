@@ -1,0 +1,20 @@
+{
+  "title": "::first-line text-transform:uppercase transforms only the first line and widens proportional text to change wrapping",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#p"
+    },
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    }
+  ],
+  "known_failure": "layout: ::first-line text-transform does not change the first line's text before line breaking"
+}

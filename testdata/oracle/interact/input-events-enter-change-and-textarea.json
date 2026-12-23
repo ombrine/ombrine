@@ -1,0 +1,40 @@
+{
+  "title": "Pressing Enter in text input fires change before blur; pressing Enter in textarea fires beforeinput(insertLineBreak) and input",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#t"
+    },
+    {
+      "do": "type",
+      "text": "a"
+    },
+    {
+      "do": "key",
+      "key": "Enter"
+    },
+    {
+      "do": "click",
+      "sel": "#ta"
+    },
+    {
+      "do": "type",
+      "text": "x"
+    },
+    {
+      "do": "key",
+      "key": "Enter"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "[t.value, JSON.stringify(ta.value)]"
+    }
+  ],
+  "known_failure": "engine: Enter in <input type=text> fires no beforeinput(insertLineBreak) and fires change after keyup instead of before it"
+}

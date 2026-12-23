@@ -1,0 +1,12 @@
+{
+  "title": "explicit -start/-end line names form an implicit named area, and template areas form implicit -start/-end lines",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    }
+  ]
+}

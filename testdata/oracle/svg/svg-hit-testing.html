@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>svg-hit-testing</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg id="s" width="240" height="120" xmlns="http://www.w3.org/2000/svg">
+  <defs><rect id="u" width="30" height="30" fill="#000"/></defs>
+  <rect id="bg" x="0" y="0" width="240" height="120" fill="#eee"/>
+  <rect id="none" x="10" y="10" width="30" height="30" fill="#f00" pointer-events="none"/>
+  <rect id="hid" x="50" y="10" width="30" height="30" fill="#0f0" visibility="hidden"/>
+  <rect id="hidall" x="90" y="10" width="30" height="30" fill="#00f" visibility="hidden" pointer-events="all"/>
+  <rect id="nofill" x="130" y="10" width="30" height="30" fill="none" stroke="#000" stroke-width="6"/>
+  <rect id="nofillall" x="170" y="10" width="30" height="30" fill="none" pointer-events="all"/>
+  <use id="use1" href="#u" x="10" y="60"/>
+</svg>
+</body></html>

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>dom-svg-factories</title>
+<style>
+html,body{margin:0;padding:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}svg{display:block}
+</style></head>
+<body>
+<svg id="s" width="100" height="100" xmlns="http://www.w3.org/2000/svg"></svg>
+<script>
+function r2(v){return Math.round(v*100)/100;}
+var s = document.getElementById("s");
+var pt = s.createSVGPoint(); pt.x = 3; pt.y = 4;
+var m = s.createSVGMatrix().translate(10, 20).scale(2);
+var pt2 = pt.matrixTransform(m);
+var rc = s.createSVGRect(); rc.x = 1; rc.y = 2; rc.width = 3; rc.height = 4;
+var num = s.createSVGNumber(); num.value = 42.5;
+var len = s.createSVGLength();
+len.newValueSpecifiedUnits(SVGLength.SVG_LENGTHTYPE_IN, 1);
+var inPx = r2(len.value);
+len.convertToSpecifiedUnits(SVGLength.SVG_LENGTHTYPE_PT);
+var asPt = [len.unitType, r2(len.valueInSpecifiedUnits), len.valueAsString];
+window.res = {
+  pt2: [pt2.x, pt2.y],
+  rc: [rc.x, rc.y, rc.width, rc.height],
+  num: num.value,
+  inPx: inPx,
+  asPt: asPt
+};
+</script>
+</body></html>

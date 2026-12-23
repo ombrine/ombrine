@@ -1,0 +1,33 @@
+{
+  "title": "spanning item across auto+auto vs auto+1fr with auto min vs explicit min-width",
+  "source": "neon-flexgrid",
+  "probes": [
+    {
+      "layout": "#a1"
+    },
+    {
+      "layout": "#a2"
+    },
+    {
+      "layout": "#a3"
+    },
+    {
+      "layout": "#b1"
+    },
+    {
+      "layout": "#b2"
+    },
+    {
+      "layout": "#b3"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#c2"
+    },
+    {
+      "layout": "#c3"
+    }
+  ]
+}

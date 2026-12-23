@@ -1,59 +1,23 @@
 package h264
 
+import sx "browser/media/codec/video/h264syntax"
+
 // A minimal, lossless H.264 writer: every macroblock is I_PCM, so the
 // stream is valid Constrained Baseline that any conforming decoder
 // reconstructs exactly. It is for tests and fakes (OS decoder round trips,
 // WebRTC loopback without a real encoder), not for sending over a network
 // (384 bytes per macroblock).
 
-// bitWriter writes RBSP bits.
-type bitWriter struct {
-	b   []byte
-	cur byte
-	n   uint
-}
+// bitWriter adapts h264syntax.BitWriter to the names used below.
+type bitWriter struct{ sx.BitWriter }
 
-func (w *bitWriter) u(n int, v uint32) {
-	for i := n - 1; i >= 0; i-- {
-		w.cur = w.cur<<1 | byte(v>>uint(i)&1)
-		w.n++
-		if w.n == 8 {
-			w.b = append(w.b, w.cur)
-			w.cur, w.n = 0, 0
-		}
-	}
-}
+func (w *bitWriter) u(n int, v uint32) { w.U(n, v) }
+func (w *bitWriter) ue(v uint32)       { w.UE(v) }
+func (w *bitWriter) se(v int32)        { w.SE(v) }
+func (w *bitWriter) align0()           { w.AlignZero() }
+func (w *bitWriter) trailing()         { w.TrailingBits() }
 
-func (w *bitWriter) ue(v uint32) {
-	v++
-	n := 0
-	for t := v; t > 1; t >>= 1 {
-		n++
-	}
-	w.u(n, 0)
-	w.u(n+1, v)
-}
-
-func (w *bitWriter) se(v int32) {
-	if v > 0 {
-		w.ue(uint32(2*v - 1))
-	} else {
-		w.ue(uint32(-2 * v))
-	}
-}
-
-func (w *bitWriter) align0() {
-	for w.n != 0 {
-		w.u(1, 0)
-	}
-}
-
-func (w *bitWriter) trailing() {
-	w.u(1, 1)
-	w.align0()
-}
-
-// escape converts an RBSP into a NAL payload (emulation prevention).
+// escape converts an RBSP into a NAL unit with header byte hdr.
 func escape(dst []byte, hdr byte, rbsp []byte) []byte {
 	dst = append(dst, hdr)
 	zeros := 0
@@ -61,29 +25,6 @@ func escape(dst []byte, hdr byte, rbsp []byte) []byte {
 		if zeros >= 2 && c <= 3 {
 			dst = append(dst, 3)
 			zeros = 0
-		}
-		dst = append(dst, c)
-		if c == 0 {
-			zeros++
-		} else {
-			zeros = 0
-		}
-	}
-	return dst
-}
-
-// Escape converts an RBSP payload into an escaped NAL unit with header
-// byte hdr.
-func Escape(hdr byte, rbsp []byte) []byte { return escape(nil, hdr, rbsp) }
-
-// Unescape removes emulation prevention bytes from an escaped NAL unit
-// (appending to dst).
-func Unescape(dst, nal []byte) []byte {
-	zeros := 0
-	for _, c := range nal {
-		if zeros >= 2 && c == 3 {
-			zeros = 0
-			continue
 		}
 		dst = append(dst, c)
 		if c == 0 {
@@ -142,7 +83,7 @@ func (p *PCMWriter) SPS() []byte {
 	}
 	w.u(1, 0) // no VUI
 	w.trailing()
-	return escape(nil, 0x67, w.b)
+	return escape(nil, 0x67, w.Bytes())
 }
 
 // PPS returns the escaped PPS NAL unit.
@@ -164,7 +105,7 @@ func (p *PCMWriter) PPS() []byte {
 	w.u(1, 0)
 	w.u(1, 0)
 	w.trailing()
-	return escape(nil, 0x68, w.b)
+	return escape(nil, 0x68, w.Bytes())
 }
 
 // AppendAccessUnit appends one Annex B access unit coding the I420
@@ -178,7 +119,6 @@ func (p *PCMWriter) AppendAccessUnit(dst []byte, y, u, v []byte, yStride, uvStri
 	}
 	mw, mh := p.mbs()
 	var w bitWriter
-	w.b = make([]byte, 0, mw*mh*386+16)
 	w.ue(0) // first_mb_in_slice
 	w.ue(7) // I slice (all slices I)
 	w.ue(0) // pps id
@@ -212,13 +152,13 @@ func (p *PCMWriter) AppendAccessUnit(dst []byte, y, u, v []byte, yStride, uvStri
 			w.align0()
 			for r := 0; r < 16; r++ {
 				for c := 0; c < 16; c++ {
-					w.b = append(w.b, at(y, yStride, mx*16+c, my*16+r, p.W, p.H))
+					w.u(8, uint32(at(y, yStride, mx*16+c, my*16+r, p.W, p.H)))
 				}
 			}
 			for _, pl := range [2][]byte{u, v} {
 				for r := 0; r < 8; r++ {
 					for c := 0; c < 8; c++ {
-						w.b = append(w.b, at(pl, uvStride, mx*8+c, my*8+r, cw, ch))
+						w.u(8, uint32(at(pl, uvStride, mx*8+c, my*8+r, cw, ch)))
 					}
 				}
 			}
@@ -230,7 +170,7 @@ func (p *PCMWriter) AppendAccessUnit(dst []byte, y, u, v []byte, yStride, uvStri
 		hdr = 0x65
 	}
 	dst = append(dst, 0, 0, 0, 1)
-	dst = escape(dst, hdr, w.b)
+	dst = escape(dst, hdr, w.Bytes())
 	p.frameNum++
 	return dst
 }
@@ -248,23 +188,19 @@ func DecodePCM(au *AccessUnit, y, u, v []byte, yStride, uvStride int) bool {
 	cw, ch := (x1-x0+1)/2, (y1-y0+1)/2
 	var mbuf [384]byte
 	for i, sh := range au.Slices {
-		nal := au.NALs[au.SliceNAL[i]].Data[1:]
-		stop := stopBit(nal)
-		r := newBitReader(nal)
-		for k := 0; k < sh.HeaderBits; k++ {
-			r.u1()
-		}
-		for mb := sh.FirstMB; mb < mw*mh; mb++ {
-			if r.ue() != 25 || r.err != nil {
+		r := sx.NewEscapedBitReader(au.NALs[au.SliceNAL[i]].Data)
+		r.Skip(sh.HeaderBits)
+		for mb := sh.FirstMbInSlice; mb < mw*mh; mb++ {
+			if r.UE() != 25 || r.Err() != nil {
 				return false
 			}
-			for r.left != 0 {
-				r.u1()
+			for !r.ByteAligned() {
+				r.U(1)
 			}
 			for k := range mbuf {
-				mbuf[k] = byte(r.u(8))
+				mbuf[k] = byte(r.U(8))
 			}
-			if r.err != nil {
+			if r.Err() != nil {
 				return false
 			}
 			mx, my := mb%mw, mb/mw
@@ -287,7 +223,7 @@ func DecodePCM(au *AccessUnit, y, u, v []byte, yStride, uvStride int) bool {
 					}
 				}
 			}
-			if !r.moreRBSPData(stop) {
+			if !r.MoreRBSPData() {
 				break
 			}
 		}

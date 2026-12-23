@@ -1,0 +1,16 @@
+{
+  "title": "Clicking from one focusable input to another interleaves pointer/mouse events with blur/focusout/focus/focusin",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#i2"
+    }
+  ],
+  "probes": [
+    {
+      "js": "[L, nm(document.activeElement)]"
+    }
+  ]
+}

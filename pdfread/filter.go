@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 )
 
 // ErrUnsupportedFilter is returned for unknown filters.
@@ -186,7 +187,7 @@ func (d *Document) applyFilter(f filterSpec, data []byte, maxOut int, b *Budget)
 	case "ASCIIHexDecode":
 		return asciiHexDecode(data), nil
 	case "ASCII85Decode":
-		return ascii85Decode(data)
+		return ascii85DecodeMax(data, maxOut)
 	case "RunLengthDecode":
 		return runLengthDecode(data, maxOut)
 	case "CCITTFaxDecode":
@@ -296,6 +297,13 @@ func (d *Document) predict(data []byte, parms Dict, maxOut int) ([]byte, error) 
 	if pred == 2 {
 		return tiffPredict(data, rowBytes, colors, bpc), nil
 	}
+	if len(data) == 0 {
+		return data, nil
+	}
+	// A single (partial) row never needs more than the data it has: the
+	// row buffers below must not be sized from a hostile /Columns when
+	// the decoded data is tiny (up to 1 GiB per row otherwise).
+	rowBytes = min(rowBytes, len(data))
 	// PNG: each row is prefixed by its filter type byte
 	nrows := len(data) / (rowBytes + 1)
 	if len(data)%(rowBytes+1) != 0 {
@@ -522,8 +530,12 @@ func asciiHexDecode(data []byte) []byte {
 	return out
 }
 
-func ascii85Decode(data []byte) ([]byte, error) {
-	out := make([]byte, 0, len(data)*4/5+4)
+func ascii85Decode(data []byte) ([]byte, error) { return ascii85DecodeMax(data, math.MaxInt) }
+
+// ascii85DecodeMax stops with ErrBudget past maxOut bytes ('z' expands
+// one input byte to four).
+func ascii85DecodeMax(data []byte, maxOut int) ([]byte, error) {
+	out := make([]byte, 0, min(len(data)*4/5, maxOut)+4)
 	var group [5]byte
 	n := 0
 	i := 0
@@ -537,6 +549,9 @@ func ascii85Decode(data []byte) ([]byte, error) {
 		}
 		if c == '~' {
 			break
+		}
+		if len(out) > maxOut {
+			return nil, fmt.Errorf("%w: ASCII85Decode output", ErrBudget)
 		}
 		if c == 'z' && n == 0 {
 			out = append(out, 0, 0, 0, 0)

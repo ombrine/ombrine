@@ -1,0 +1,9 @@
+{
+  "title": "First focusable element with autofocus receives focus on load; autofocus IDL reflects content attribute",
+  "source": "original",
+  "probes": [
+    {
+      "js": "[document.activeElement.id, a.autofocus, b.autofocus, c.autofocus]"
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "title": "clip-path: url(#svgClipPath) (userSpaceOnUse and objectBoundingBox) and clip-path on an inline element",
+  "probes": [
+    {
+      "paint": "#ff3300"
+    },
+    {
+      "paint": "#0033ff"
+    },
+    {
+      "hit": [
+        5,
+        5
+      ]
+    },
+    {
+      "hit": [
+        50,
+        50
+      ]
+    },
+    {
+      "hit": [
+        5,
+        135
+      ]
+    },
+    {
+      "hit": [
+        60,
+        190
+      ]
+    },
+    {
+      "hit": [
+        5,
+        280
+      ]
+    }
+  ],
+  "known_failure": "layout: clip-path:url(#clipPath) does not clip hit testing, and clip-path on an inline box is ignored by hit testing"
+}

@@ -1,0 +1,37 @@
+{
+  "title": "::first-letter includes leading/trailing quotes, parens, dashes, and combining marks",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#q"
+    },
+    {
+      "layout": "#qm"
+    },
+    {
+      "layout": "#par"
+    },
+    {
+      "layout": "#parm"
+    },
+    {
+      "layout": "#dash"
+    },
+    {
+      "layout": "#dm"
+    },
+    {
+      "layout": "#emdash"
+    },
+    {
+      "layout": "#em"
+    },
+    {
+      "layout": "#comb"
+    },
+    {
+      "layout": "#cm"
+    }
+  ]
+}

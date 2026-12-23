@@ -1,7 +1,7 @@
 # Videoconferencing: known limitations and later work
 
-Scope decided by the user on 2026-12-23: WebRTC videoconferencing for Jitsi Meet, Whereby, Google Meet,
-Microsoft Teams and Webex (design milestones M1-M4), then stop. Everything below is deliberately left out or
+Scope decided by the user on 2026-12-23: WebRTC videoconferencing for Jitsi Meet, Whereby, BigBlueButton,
+Google Meet, Microsoft Teams and Webex (design milestones M1-M4), then stop. Everything below is deliberately left out or
 known to be limited, and could be picked up later. Design and evidence:
 the videoconferencing DESIGN.md (sections a.1, c "M5", e.2), kept by the coordinator outside the repo.
 
@@ -11,7 +11,7 @@ the videoconferencing DESIGN.md (sections a.1, c "M5", e.2), kept by the coordin
 |---|---|---|
 | Zoom (web client) | Out of scope by user decision | Not researched |
 | Discord voice/video | Its end-to-end encryption (DAVE) ships only as a WebAssembly module, mandatory since March 2026 | A WebAssembly engine (a user decision); encoded transforms and AudioWorklet are already in M4 |
-| Other services (Slack huddles, Skype, BigBlueButton, ...) | Not surveyed | A boot survey like the one in M0, then per-service quirks |
+| Other services (Slack huddles, Skype, ...) | Not surveyed | A boot survey like the one in M0, then per-service quirks |
 
 ## Video codecs
 

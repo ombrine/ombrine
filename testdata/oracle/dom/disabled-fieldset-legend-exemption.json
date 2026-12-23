@@ -1,0 +1,9 @@
+{
+  "title": "fieldset[disabled] disables descendants except those inside its first direct legend child",
+  "source": "original",
+  "probes": [
+    {
+      "js": "['fs','inFirst','inSecond','inWrapped','inBody','btnBody','selBody','taBody'].map(function(id){var e=document.getElementById(id);return [id,e.disabled,e.matches(':disabled'),e.matches(':enabled')];})"
+    }
+  ]
+}

@@ -367,7 +367,9 @@ func printerFrom(g *Group) Printer {
 		}
 	}
 	if a := g.Get("copies-supported"); a != nil && len(a.Values) > 0 && a.Values[0].Tag == TagRange {
-		p.MaxCopies = int(a.Values[0].Range[1])
+		if v := a.Values[0].Range[1]; v > 0 { // hostile printers: keep the "0: unknown" contract
+			p.MaxCopies = int(min(v, 9999))
+		}
 	}
 	return p
 }

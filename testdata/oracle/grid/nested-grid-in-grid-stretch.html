@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>nested grid stretched in outer grid row distributes 1fr/2fr rows vs align-self: start</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#outer{display:grid;grid-template-columns:150px 150px;grid-template-rows:150px;width:300px}
+.in{display:grid;grid-template-rows:1fr 2fr}
+#g2{align-self:start}
+.x{height:20px}
+</style></head>
+<body>
+<div id=outer>
+  <div id=g1 class=in><div id=a1 class=x></div><div id=a2 class=x></div></div>
+  <div id=g2 class=in><div id=b1 class=x></div><div id=b2 class=x></div></div>
+</div>
+</body></html>

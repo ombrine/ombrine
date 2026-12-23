@@ -1,0 +1,20 @@
+{
+  "title": "nested vertical-align:bottom inside vertical-align:top (and vice versa) forms an independent aligned subtree",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#d1"
+    },
+    {
+      "layout": "#base"
+    },
+    {
+      "layout": "#t1"
+    },
+    {
+      "layout": "#t2"
+    }
+  ],
+  "known_failure": "layout: vertical-align top/bottom inside a nested top/bottom-aligned box is aligned to the line box instead of its aligned subtree"
+}

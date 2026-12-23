@@ -1,0 +1,10 @@
+{
+  "title": "ShadowRoot adoptedStyleSheets replaceSync updates computed style, and dynamic part attribute toggling updates ::part() styles",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ],
+  "known_failure": "webapi: Element.part (DOMTokenList for the part attribute) is missing"
+}

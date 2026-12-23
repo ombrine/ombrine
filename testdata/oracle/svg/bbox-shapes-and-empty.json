@@ -1,0 +1,8 @@
+{
+  "title": "SVG getBBox on basic shapes, paths, zero-size shapes and empty groups",
+  "probes": [
+    {
+      "js": "window.res"
+    }
+  ]
+}

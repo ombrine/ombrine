@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>mask-mode-luminance-vs-alpha</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.b{width:120px;height:60px;margin:10px;
+   mask-image:linear-gradient(to right, #000000 0% 50%, #ffffff 50% 100%)}
+#lum{background:#dd00aa;mask-mode:luminance}
+#alp{background:#00aadd;mask-mode:alpha}
+</style></head>
+<body>
+<div id=lum class=b></div>
+<div id=alp class=b></div>
+</body></html>

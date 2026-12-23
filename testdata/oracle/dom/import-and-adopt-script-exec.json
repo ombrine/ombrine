@@ -1,0 +1,9 @@
+{
+  "title": "Script inside template does not execute on parse, but executes when cloned via importNode or content.cloneNode and inserted",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

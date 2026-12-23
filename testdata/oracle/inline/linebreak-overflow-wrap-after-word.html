@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>linebreak-overflow-wrap-after-word</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}div{width:100px;font:20px/24px "DejaVu Sans Mono"}.bw{overflow-wrap:break-word}.aw{overflow-wrap:anywhere}
+</style></head>
+<body>
+<div class=bw id=a>hi <span id=as>abcdefghijkl</span></div><div class=bw id=b>ab<span id=bs>cdefghijkl</span></div><div class=aw id=c>hi <span id=cs>abcdefghijkl</span></div><div class=bw id=d>hi <span style="display:inline-block;width:30px;height:10px"></span><span id=ds>abcdefghijkl</span></div>
+</body></html>

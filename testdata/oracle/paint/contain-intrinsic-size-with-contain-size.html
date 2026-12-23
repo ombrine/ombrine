@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>contain-intrinsic-size-with-contain-size</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#a{position:absolute;left:0;top:0;contain:size;contain-intrinsic-size:150px 75px;background:#eee}
+#b{position:absolute;left:200px;top:0;contain:inline-size;contain-intrinsic-inline-size:120px;background:#ddd}
+#c{position:absolute;left:400px;top:0;contain:size;contain-intrinsic-size:auto 100px;background:#ccc}
+.ch{width:40px;height:40px}
+</style></head>
+<body>
+<div id=a><div class=ch></div></div>
+<div id=b><div class=ch></div></div>
+<div id=c><div class=ch></div></div>
+</body></html>
