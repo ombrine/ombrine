@@ -612,14 +612,14 @@ func (st *streamsRT) installWritable() {
 	st.wsCl = ws
 	sh := func(c *Call) *writableStream { return HostAs[*writableStream](c) }
 	ws.Getter("locked", func(c *Call) js.Value { return Bool(sh(c).locked()) })
-	ws.Method("abort", 0, func(c *Call) js.Value {
+	ws.PromiseMethod("abort", 0, func(c *Call) js.Value {
 		s := sh(c)
 		if s.locked() {
 			return st.rejected(st.typeError("Failed to execute 'abort' on 'WritableStream': Cannot abort a locked stream")).Value()
 		}
 		return st.wsAbort(s, c.Arg(0)).Value()
 	})
-	ws.Method("close", 0, func(c *Call) js.Value {
+	ws.PromiseMethod("close", 0, func(c *Call) js.Value {
 		s := sh(c)
 		if s.locked() {
 			return st.rejected(st.typeError("Failed to execute 'close' on 'WritableStream': Cannot close a locked stream")).Value()
@@ -648,8 +648,8 @@ func (st *streamsRT) installWritable() {
 	}, 1)
 	st.writerCl = wd
 	wh := func(c *Call) *wsWriter { return HostAs[*wsWriter](c) }
-	wd.Getter("closed", func(c *Call) js.Value { return wh(c).closed.p.Value() })
-	wd.Getter("ready", func(c *Call) js.Value { return wh(c).ready.p.Value() })
+	wd.PromiseGetter("closed", func(c *Call) js.Value { return wh(c).closed.p.Value() })
+	wd.PromiseGetter("ready", func(c *Call) js.Value { return wh(c).ready.p.Value() })
 	wd.Getter("desiredSize", func(c *Call) js.Value {
 		wr := wh(c)
 		if wr.stream == nil {
@@ -664,14 +664,14 @@ func (st *streamsRT) installWritable() {
 	released := func(op string) js.Value {
 		return st.rejected(st.typeError("Failed to execute '%s' on 'WritableStreamDefaultWriter': This writable stream writer has been released and cannot be used to %s its previous owner stream", op, op)).Value()
 	}
-	wd.Method("abort", 0, func(c *Call) js.Value {
+	wd.PromiseMethod("abort", 0, func(c *Call) js.Value {
 		wr := wh(c)
 		if wr.stream == nil {
 			return released("abort")
 		}
 		return st.wsAbort(wr.stream, c.Arg(0)).Value()
 	})
-	wd.Method("close", 0, func(c *Call) js.Value {
+	wd.PromiseMethod("close", 0, func(c *Call) js.Value {
 		wr := wh(c)
 		if wr.stream == nil {
 			return released("close")
@@ -688,7 +688,7 @@ func (st *streamsRT) installWritable() {
 		}
 		return js.Undefined
 	})
-	wd.Method("write", 0, func(c *Call) js.Value {
+	wd.PromiseMethod("write", 0, func(c *Call) js.Value {
 		wr := wh(c)
 		if wr.stream == nil {
 			return released("write to")

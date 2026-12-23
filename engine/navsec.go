@@ -166,8 +166,9 @@ func (ds *docState) navigateNamed(target string, req navRequest) {
 	if t == ds && t.parent == nil && req.method == "" && !isJS {
 		// same-document fragment navigations of the top-level document
 		// are synchronous
-		if u, err := url.Parse(req.url); err == nil && u.Fragment != "" && sameDocURL(ds.url, u) {
-			ds.p.fragmentNavigate(u, false)
+		// (a URL with a fragment, also an empty one: "#")
+		if u, err := netload.ParseURL(req.url); err == nil && strings.Contains(req.url, "#") && sameDocURL(ds.url, u) {
+			ds.p.fragmentNavigate(u, false, emptyFragment(req.url))
 			return
 		}
 	}
@@ -189,7 +190,7 @@ func (source *docState) navigateFrom(target *docState, rawURL string, replace bo
 }
 
 func redactRaw(s string) string {
-	if u, err := url.Parse(s); err == nil {
+	if u, err := netload.ParseURL(s); err == nil {
 		return redactURL(u)
 	}
 	if len(s) > 60 {

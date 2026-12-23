@@ -46,8 +46,11 @@ type Runtime struct {
 	arrayShape *Shape
 	aiCache    arrayIterCache
 	clShapes   *closureShapeSet
+	ctorProto  ctorProtoCache // ctorPrototype (function.go)
 	global     *Object
 	globalLex  map[string]*globalBinding
+	// codeCachePart is the code cache partition (codecache.go; "" = off)
+	codeCachePart string
 
 	// intrinsics
 	objectProto, functionProto, arrayProto, stringProto, numberProto, booleanProto    *Object
@@ -63,6 +66,7 @@ type Runtime struct {
 	typedArrayCtors                                                                   [numTypedKinds]*Object
 	errorProtos                                                                       [numErrorKinds]*Object
 	errorCtors                                                                        [numErrorKinds]*Object
+	capturedStackGet, capturedStackSet                                                *Object // Error.captureStackTrace's "stack" accessor
 	objectCtor, functionCtor, arrayCtor, promiseCtor, regexpCtor, symbolCtor          *Object
 	arraySpeciesGetter                                                                *Object // original get Array[@@species]
 	stringCtor, numberCtor, booleanCtor, mapCtor, setCtor, dateCtor, typedArrayCtor   *Object
@@ -70,6 +74,11 @@ type Runtime struct {
 	evalFn, throwTypeErrorFn, arrayProtoValues, promiseResolveFn, promiseThen         *Object
 	mapSetFn, setAddFn                                                                *Object
 	arrayIterNext, regexpExecFn                                                       *Object
+	taLengthGetter                                                                    *Object // original %TypedArray%.prototype.length getter
+	promiseSpecies                                                                    *Object // original %Promise%[@@species] getter
+	psCache                                                                           promiseSpeciesCache
+	genNext                                                                           *Object // original %GeneratorPrototype%.next
+	iterResultShape                                                                   *Shape
 	regexpProtoShape                                                                  *Shape
 	regexpProtoVersion                                                                uint32
 	regexpExecSlot                                                                    int // slot of RegExp.prototype.exec (pinned by regexpProtoShape)
@@ -79,7 +88,7 @@ type Runtime struct {
 	jsonDepth      int
 
 	// jobs
-	jobs              []func() error
+	jobs              []job
 	pendingRejections []*Object
 	jobsHead          int
 
@@ -109,6 +118,7 @@ type Runtime struct {
 	randState          uint64
 	regexpStepLimit    int
 	legacyRE           *legacyRegExp // RegExp.$1 etc. (builtins_regexp_legacy.go); nil before the first match
+	rx                 *rxState      // regexp caches (builtins_regexp.go; owned by the regexp/strings work)
 	dateNow            func() time.Time
 	location           *time.Location
 	collator           *collate.Collator // lazily created by localeCompare
@@ -449,10 +459,24 @@ func (rt *Runtime) internalError(r any) error {
 
 // EnqueueJob schedules a microtask.
 func (rt *Runtime) EnqueueJob(f func()) {
-	rt.jobs = append(rt.jobs, func() error { f(); return nil })
+	rt.jobs = append(rt.jobs, job{fn: func() error { f(); return nil }})
 }
 
-func (rt *Runtime) enqueue(f func() error) { rt.jobs = append(rt.jobs, f) }
+func (rt *Runtime) enqueue(f func() error) { rt.jobs = append(rt.jobs, job{fn: f}) }
+
+// job is a queued microtask: fn, or a promise reaction (which holds its
+// argument).
+type job struct {
+	fn func() error
+	r  *promiseReaction
+}
+
+func (rt *Runtime) runJob(j job) error {
+	if j.r != nil {
+		return rt.runReaction(j.r, j.r.val, j.r.rejected)
+	}
+	return j.fn()
+}
 
 // RunJobs drains the microtask queue (including jobs enqueued while
 // running). If a job is terminated (Interrupt, time or memory limit) the
@@ -471,9 +495,9 @@ func (rt *Runtime) RunJobsErr() error {
 				break
 			}
 			j := rt.jobs[rt.jobsHead]
-			rt.jobs[rt.jobsHead] = nil
+			rt.jobs[rt.jobsHead] = job{}
 			rt.jobsHead++
-			_, err := rt.guard(func() (Value, error) { return Undefined, j() })
+			_, err := rt.guard(func() (Value, error) { return Undefined, rt.runJob(j) })
 			if err != nil && !isCatchable(err) {
 				stop = err
 				break
@@ -483,7 +507,7 @@ func (rt *Runtime) RunJobsErr() error {
 	})
 	if stop != nil {
 		for i := range rt.jobs {
-			rt.jobs[i] = nil
+			rt.jobs[i] = job{}
 		}
 		rt.jobs = rt.jobs[:0]
 		rt.jobsHead = 0

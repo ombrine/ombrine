@@ -44,6 +44,12 @@ type Result struct {
 	Height       float64 // border-box height actually used
 	Baseline     float64 // first baseline from the border-box top (NaN if none)
 	LastBaseline float64 // last baseline from the border-box top (NaN if none)
+	// ContentHeight is the border-box height of the item's contents
+	// before its own height / min-height / max-height applied (the
+	// intrinsic block size: the flex automatic minimum's content size
+	// suggestion), valid when HasContentHeight.
+	ContentHeight    float64
+	HasContentHeight bool
 }
 
 // Item is one child box participating in a flex, grid or table formatting
@@ -100,6 +106,23 @@ type Compressible interface {
 	CompressedMinContent() (w float64, ok bool)
 }
 
+// HeightAwareWidths is optionally implemented by Items whose intrinsic
+// widths depend on the height their percentage heights resolve against
+// (an image with max-height: 100% transfers that height through its
+// ratio).
+type HeightAwareWidths interface {
+	ContentWidthsH(cbW, cbH float64) (minContent, maxContent float64)
+}
+
+// ContentWidthsH returns it's content widths with percentage heights
+// resolved against cbH (< 0: indefinite, plain ContentWidths).
+func ContentWidthsH(it Item, cbW, cbH float64) (float64, float64) {
+	if h, ok := it.(HeightAwareWidths); ok && cbH >= 0 {
+		return h.ContentWidthsH(cbW, cbH)
+	}
+	return it.ContentWidths(cbW)
+}
+
 // CompressedMinContent returns it's compressed min-content contribution
 // when it is a compressible replaced element (see Compressible).
 func CompressedMinContent(it Item) (float64, bool) {
@@ -127,6 +150,94 @@ type Container struct {
 	// (border-left+padding-left, border-top+padding-top). Item positions
 	// passed to SetPosition must include them.
 	OffsetX, OffsetY float64
+
+	// Subgrid (grid containers) carries the parent grid's tracks when the
+	// container is a subgrid (set by the parent through SubgridItem); nil
+	// otherwise, in which case grid-template-*: subgrid behaves as none.
+	Subgrid *Subgrid
+}
+
+// Subgrid passes a parent grid's tracks to a grid item that is a subgrid
+// (CSS Grid 2 §9) in one or both of its axes.
+type Subgrid struct {
+	// Cols / Rows are the subgridded axes (nil: the axis has its own
+	// tracks). They are in the subgrid's own axes and direction.
+	Cols, Rows *SubgridAxis
+	// Depth is the subgrid's nesting depth (1 = child of a non-subgrid);
+	// the grid algorithm bounds it.
+	Depth int
+}
+
+// SubgridAxis describes the n parent tracks a subgrid spans along one
+// axis, in the subgrid's direction (track 0 at the subgrid's start edge).
+type SubgridAxis struct {
+	// Names are the parent's line names for each of the n+1 lines.
+	Names [][]string
+	// Gap is the parent's gutter along the axis.
+	Gap float64
+	// Start / End are the edges of each track in the subgrid's content
+	// box (Start[0] = 0, End[n-1] = the content size), before the
+	// subgrid's own gap adjustment; nil while the tracks are being sized.
+	Start, End []float64
+	// BaseFirst / BaseLast (rows) are, per track, the parent's shared
+	// first / last baseline offset from Start[t] / to End[t] (NaN: none),
+	// so that the subgrid's items align with the parent's baseline-sharing
+	// groups.
+	BaseFirst, BaseLast []float64
+}
+
+// Equal reports whether s and o describe the same tracks.
+func (s *Subgrid) Equal(o *Subgrid) bool {
+	if s == nil || o == nil {
+		return s == o
+	}
+	return s.Depth == o.Depth && s.Cols.equal(o.Cols) && s.Rows.equal(o.Rows)
+}
+
+func (a *SubgridAxis) equal(o *SubgridAxis) bool {
+	if a == nil || o == nil {
+		return a == o
+	}
+	if a.Gap != o.Gap || len(a.Names) != len(o.Names) || !floatsEq(a.Start, o.Start) || !floatsEq(a.End, o.End) ||
+		!floatsEq(a.BaseFirst, o.BaseFirst) || !floatsEq(a.BaseLast, o.BaseLast) {
+		return false
+	}
+	for i := range a.Names {
+		if len(a.Names[i]) != len(o.Names[i]) {
+			return false
+		}
+		for j := range a.Names[i] {
+			if a.Names[i][j] != o.Names[i][j] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// floatsEq compares float slices (NaN equals NaN).
+func floatsEq(a, b []float64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] && !(a[i] != a[i] && b[i] != b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// SubgridItem is optionally implemented by Items that are grid containers
+// able to be subgrids (CSS Grid 2 §9).
+type SubgridItem interface {
+	// SubgridItems returns the in-flow children of the item, or ok=false
+	// when the item cannot be a subgrid (not a grid container, or forced
+	// to establish an independent formatting context).
+	SubgridItems() (items []Item, ok bool)
+	// SetSubgrid sets the parent tracks used by the item's next Layout
+	// calls (nil: not a subgrid).
+	SetSubgrid(s *Subgrid)
 }
 
 // ContainerResult is returned by the flex and grid algorithms.

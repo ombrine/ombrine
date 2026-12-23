@@ -39,13 +39,18 @@ type inst struct {
 	cls    *classMatcher
 	str    []uint16
 	sub    *inst
-	follow *inst // opStar: single-char instruction that must match next (optional)
+	follow *inst         // opStar: single-char instruction that must match next (optional)
+	guard  *classMatcher // opSplit: first code units of branch x (forward, not nullable); others skip x
 	x, y   int
 	r      int
 	min    int
 	max    int
 	lo, hi int
 	refs   []int
+
+	// followSet (opStar, forward): first code units of the rest of the
+	// sequence after the loop (optional; used when follow is nil)
+	followSet *classMatcher
 }
 
 // maxProgram bounds the compiled program size.
@@ -56,7 +61,12 @@ type compiler struct {
 	nslots  int
 	unicode bool
 	tooBig  bool
+	// firstSteps counts first() node visits for alternation guards
+	// (bounded so nested alternations cannot make compilation quadratic)
+	firstSteps int
 }
+
+const maxGuardSteps = 1 << 16
 
 func (c *compiler) emit(i inst) int {
 	if len(c.prog) >= maxProgram {
@@ -169,6 +179,11 @@ func (c *compiler) comp(n *node, back bool) {
 		for i, k := range n.kids {
 			if i < len(n.kids)-1 {
 				split := c.emit(inst{op: opSplit})
+				if !back && c.firstSteps < maxGuardSteps {
+					if set, null, ok := c.first(k, 0); ok && !null {
+						c.prog[split].guard = newClassMatcher(set, false)
+					}
+				}
 				c.prog[split].x = c.pc()
 				c.comp(k, back)
 				jumps = append(jumps, c.emit(inst{op: opJmp}))
@@ -208,22 +223,34 @@ func (c *compiler) compSeq(kids []*node, back bool) {
 	type item struct {
 		n   *node
 		str []uint16
+		k   int // index in kids of the item's (last) node
 	}
 	var items []item
-	for _, k := range kids {
+	for i, k := range kids {
 		if u, ok := c.literalUnits(k); ok {
 			if l := len(items); l > 0 && items[l-1].n == nil {
 				items[l-1].str = append(items[l-1].str, u...)
+				items[l-1].k = i
 				continue
 			}
-			items = append(items, item{str: append([]uint16(nil), u...)})
+			items = append(items, item{str: append([]uint16(nil), u...), k: i})
 			continue
 		}
-		items = append(items, item{n: k})
+		items = append(items, item{n: k, k: i})
 	}
 	emitItem := func(it item) {
 		if it.n != nil {
+			pc := c.pc()
 			c.comp(it.n, back)
+			star := it.n
+			if star.kind == nGroup {
+				// (x*): the loop comes after the group's opening save
+				star = star.kids[0]
+				pc++
+			}
+			if !back && star.kind == nRepeat && pc < len(c.prog) && c.prog[pc].op == opStar {
+				c.setFollowSet(pc, kids[it.k+1:])
+			}
 			return
 		}
 		if len(it.str) == 1 {
@@ -321,6 +348,21 @@ func (c *compiler) linkFollow() {
 	}
 }
 
+// setFollowSet records, for a forward greedy single-character loop at pc,
+// the code units that can start the rest of its sequence (when that rest
+// cannot match empty), so backtracking can skip give-back positions where
+// the rest cannot match. The single-instruction follow of linkFollow is
+// the special case where the rest starts with one character.
+func (c *compiler) setFollowSet(pc int, rest []*node) {
+	in := &c.prog[pc]
+	if !in.greedy || len(rest) == 0 || c.firstSteps >= maxGuardSteps {
+		return
+	}
+	if set, null, ok := c.first(&node{kind: nSeq, kids: rest}, 0); ok && !null {
+		in.followSet = newClassMatcher(set, false)
+	}
+}
+
 // setSplit configures a split at pc: greedy prefers body.
 func (c *compiler) setSplit(pc, body, exit int, greedy bool) {
 	if greedy {
@@ -338,6 +380,7 @@ func (c *compiler) first(n *node, depth int) (set charSet, nullable bool, ok boo
 	if depth > maxNesting*2 {
 		return nil, true, false
 	}
+	c.firstSteps++
 	switch n.kind {
 	case nEmpty, nAssert, nLook:
 		return nil, true, true

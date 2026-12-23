@@ -1,6 +1,7 @@
 package html
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -151,17 +152,21 @@ type tokenizer struct {
 	state, returnState tState
 
 	tok          token // current tag/comment/doctype/PI token
-	tagName      strings.Builder
-	attrName     strings.Builder
-	attrValue    strings.Builder
+	tagName      sbuf
+	attrName     sbuf
+	attrValue    sbuf
 	inAttr       bool
 	attrDropped  bool // current attribute is dropped (duplicate / over limits)
 	attrSeen     map[string]struct{}
-	commentData  strings.Builder
+	commentData  sbuf
 	tmp          []rune
 	charRefCode  int
 	lastStartTag string
-	text         strings.Builder
+	text         sbuf
+	// attrBuf is the attribute list reused by start tags; a token being
+	// emitted holds it (nil here meanwhile, so a reentrant tag uses a
+	// fresh one) and consumers copy what they keep
+	attrBuf []dom.Attr
 
 	emitFn       func(t *token)
 	cdataAllowed func() bool
@@ -201,9 +206,31 @@ func isNoncharacter(r rune) bool {
 // preprocess converts s to runes, normalizing newlines (CRLF/CR -> LF),
 // replacing invalid UTF-8 with U+FFFD and stripping controls per policy.
 func (t *tokenizer) preprocess(s string) []rune {
-	out := make([]rune, 0, len(s))
+	return t.preprocessAppend(make([]rune, 0, len(s)), s)
+}
+
+// preprocessAppend is preprocess appending to out.
+func (t *tokenizer) preprocessAppend(out []rune, s string) []rune {
+	// every input byte yields at most one rune: write into the capacity
+	out = slices.Grow(out, len(s))
+	j := len(out)
+	buf := out[:cap(out)]
 	for i := 0; i < len(s); {
 		c := s[i]
+		if c >= 0x20 && c < 0x7F {
+			// printable ASCII runs: kept as is (the common case)
+			t.lastWasCR = false
+			for i < len(s) {
+				c = s[i]
+				if c < 0x20 || c >= 0x7F {
+					break
+				}
+				buf[j] = rune(c)
+				j++
+				i++
+			}
+			continue
+		}
 		var r rune
 		if c < utf8.RuneSelf {
 			r = rune(c)
@@ -225,27 +252,28 @@ func (t *tokenizer) preprocess(s string) []rune {
 		if !t.keepCtrl && isStripped(r) {
 			continue
 		}
-		out = append(out, r)
+		buf[j] = r
+		j++
 	}
-	return out
+	return buf[:j]
 }
 
 // appendInput appends s at the end of the input buffer.
 func (t *tokenizer) appendInput(s string) {
-	rs := t.preprocess(s)
-	if t.lim.MaxInputSize > 0 && len(t.buf)+len(rs) > t.lim.MaxInputSize {
-		n := t.lim.MaxInputSize - len(t.buf)
-		if n < 0 {
-			n = 0
-		}
-		rs = rs[:n]
-	}
 	if t.pos > 0 && t.pos == len(t.buf) && t.limit < 0 && len(t.buf) > 1<<16 {
 		// everything consumed: drop the processed prefix to save memory
 		t.buf = t.buf[:0]
 		t.pos = 0
 	}
-	t.buf = append(t.buf, rs...)
+	// preprocess straight into the buffer (no intermediate rune slice)
+	start := len(t.buf)
+	if t.lim.MaxInputSize > 0 && start >= t.lim.MaxInputSize {
+		return // over the input limit: dropped
+	}
+	t.buf = t.preprocessAppend(t.buf, s)
+	if t.lim.MaxInputSize > 0 && len(t.buf) > t.lim.MaxInputSize {
+		t.buf = t.buf[:t.lim.MaxInputSize]
+	}
 }
 
 // insertInput inserts s at index at (document.write insertion point) and
@@ -372,14 +400,14 @@ func (t *tokenizer) finishAttrName() {
 	if !t.inAttr || t.attrDropped {
 		return
 	}
-	name := t.attrName.String()
+	name := t.attrName.b
 	if len(name) > t.lim.MaxAttrNameLen || len(t.tok.attrs) >= t.lim.MaxAttrs {
 		t.attrDropped = true
 		return
 	}
 	if len(t.tok.attrs) < 16 && t.attrSeen == nil {
 		for _, a := range t.tok.attrs {
-			if a.Name == name {
+			if a.Name == string(name) {
 				t.err("duplicate-attribute")
 				t.attrDropped = true
 				return
@@ -393,7 +421,7 @@ func (t *tokenizer) finishAttrName() {
 			t.attrSeen[a.Name] = struct{}{}
 		}
 	}
-	if _, dup := t.attrSeen[name]; dup {
+	if _, dup := t.attrSeen[string(name)]; dup {
 		t.err("duplicate-attribute")
 		t.attrDropped = true
 	}
@@ -410,7 +438,10 @@ func (t *tokenizer) finishAttr() {
 	if t.attrValue.Len() > t.lim.MaxAttrValueLen {
 		return
 	}
-	name := t.attrName.String()
+	name := t.attrName.atom()
+	if t.tok.attrs == nil {
+		t.tok.attrs, t.attrBuf = t.attrBuf[:0], nil
+	}
 	t.tok.attrs = append(t.tok.attrs, dom.Attr{Name: name, Value: t.attrValue.String()})
 	if t.attrSeen != nil {
 		t.attrSeen[name] = struct{}{}
@@ -430,7 +461,7 @@ func (t *tokenizer) appendAttrValue(r rune) {
 
 func (t *tokenizer) emitTag() {
 	t.finishAttr()
-	t.tok.name = t.tagName.String()
+	t.tok.name = t.tagName.atom()
 	if t.tagTooLong {
 		// pathological tag names are dropped entirely
 		t.err("tag-name-too-long")
@@ -446,10 +477,15 @@ func (t *tokenizer) emitTag() {
 	}
 	tk := t.tok
 	t.emit(&tk)
+	// the consumers copied the attributes they keep: reuse the list
+	if t.attrBuf == nil && tk.attrs != nil && cap(tk.attrs) <= 64 {
+		clear(tk.attrs)
+		t.attrBuf = tk.attrs[:0]
+	}
 }
 
 func (t *tokenizer) isAppropriateEndTag() bool {
-	return t.lastStartTag != "" && t.tagName.String() == t.lastStartTag
+	return t.lastStartTag != "" && t.tagName.is(t.lastStartTag)
 }
 
 func (t *tokenizer) newComment(data string) {
@@ -588,13 +624,16 @@ func (t *tokenizer) step() bool {
 	switch t.state {
 	case sData:
 		// fast path over ordinary characters
-		for t.pos < t.end() {
-			r := t.buf[t.pos]
-			if r == '&' || r == '<' || r == 0 {
-				break
+		if i, end := t.pos, t.end(); i < end {
+			for i < end {
+				r := t.buf[i]
+				if r == '&' || r == '<' || r == 0 {
+					break
+				}
+				i++
 			}
-			t.text.WriteRune(r)
-			t.pos++
+			t.text.writeRunes(t.buf[t.pos:i])
+			t.pos = i
 		}
 		c := t.consume()
 		switch c {
@@ -616,13 +655,16 @@ func (t *tokenizer) step() bool {
 
 	case sRCDATA, sRAWTEXT, sScriptData, sPLAINTEXT:
 		st := t.state
-		for t.pos < t.end() {
-			r := t.buf[t.pos]
-			if r == 0 || r == '<' && st != sPLAINTEXT || r == '&' && st == sRCDATA {
-				break
+		if i, end := t.pos, t.end(); i < end {
+			for i < end {
+				r := t.buf[i]
+				if r == 0 || r == '<' && st != sPLAINTEXT || r == '&' && st == sRCDATA {
+					break
+				}
+				i++
 			}
-			t.text.WriteRune(r)
-			t.pos++
+			t.text.writeRunes(t.buf[t.pos:i])
+			t.pos = i
 		}
 		c := t.consume()
 		switch {
@@ -2015,17 +2057,21 @@ func (t *tokenizer) namedCharRef() bool {
 		return false // need more input to find the end of the name
 	}
 	n := i - start
-	name := string(t.buf[start:i])
+	var nb [maxEntityNameLen + 1]byte // ASCII alphanumerics (and ';')
+	for k := 0; k < n; k++ {
+		nb[k] = byte(t.buf[start+k])
+	}
 	matchLen := 0 // in runes, including ';' if matched
 	var repl string
 	if i < end && t.buf[i] == ';' {
-		if v, ok := entities[name+";"]; ok {
+		nb[n] = ';'
+		if v, ok := entities[string(nb[:n+1])]; ok {
 			matchLen, repl = n+1, v
 		}
 	}
 	if matchLen == 0 {
 		for k := n; k >= 1; k-- {
-			if v, ok := entities[name[:k]]; ok {
+			if v, ok := entities[string(nb[:k])]; ok {
 				matchLen, repl = k, v
 				break
 			}
@@ -2049,7 +2095,10 @@ func (t *tokenizer) namedCharRef() bool {
 	if !lastSemicolon {
 		t.err("missing-semicolon-after-character-reference")
 	}
-	t.tmp = append(t.tmp[:0], []rune(repl)...)
+	t.tmp = t.tmp[:0]
+	for _, r := range repl {
+		t.tmp = append(t.tmp, r)
+	}
 	t.flushCharRef()
 	t.state = t.returnState
 	return true

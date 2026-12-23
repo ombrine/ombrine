@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>An iframe inserted into another iframe's initial about:blank document has a document at once; document.open/write runs written scripts in order</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}iframe{width:20px;height:20px;border:0}</style></head>
+<body>
+<iframe id=magic></iframe>
+<script>
+var log = [], R = {};
+var magic = document.getElementById("magic");
+magic.contentDocument.body.textContent = "";
+magic.contentDocument.body.innerHTML = '<iframe id="magicframe" frameborder="0" onload="parent.parent.log.push(\'nested load\')"></iframe>';
+log.push("inserted");
+var mf = magic.contentDocument.getElementById("magicframe");
+var cd = mf.contentDocument;
+R.nested = cd && {url: cd.URL, ready: cd.readyState, sameDoc: mf.contentWindow.document === cd,
+  origin: mf.contentWindow.origin === location.origin, top: mf.contentWindow.top === window,
+  parent: mf.contentWindow.parent === magic.contentWindow, body: !!cd.body};
+var a = URL.createObjectURL(new Blob(["var A = 3;"], {type: "text/javascript"}));
+var b = URL.createObjectURL(new Blob(["var B = A + 4;"], {type: "text/javascript"}));
+cd.open();
+cd.write('<!doctype html><title>payload</title><body><p id=x>written</p><script src="' + a + '"><\/script><script src="' + b + '"><\/script>');
+cd.write('<script>top.innerVar = A + B; top.innerOrder = typeof B;<\/script></body>');
+cd.close();
+R.written = {x: cd.getElementById("x") && cd.getElementById("x").textContent, title: cd.title, sameDoc: mf.contentDocument === cd};
+</script>
+</body></html>

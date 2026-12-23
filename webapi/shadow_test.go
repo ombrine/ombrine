@@ -66,8 +66,8 @@ func TestShadowEventRetargetingJS(t *testing.T) {
 		var sr = host.attachShadow({mode:'open'});
 		sr.innerHTML = '<button id=btn>b</button>';
 		var btn = sr.getElementById('btn');
-		var name = n => n === document ? 'doc' : n === window ? 'win' : n instanceof ShadowRoot ? 'shadow' : n.id;
-		var l = ev => log.push(name(ev.currentTarget) + ':' + name(ev.target) + ':' + ev.composedPath().map(name).join('/'));
+		var nm = n => n === document ? 'doc' : n === window ? 'win' : n instanceof ShadowRoot ? 'shadow' : n.id;
+		var l = ev => log.push(nm(ev.currentTarget) + ':' + nm(ev.target) + ':' + ev.composedPath().map(nm).join('/'));
 		[btn, sr, host, document.getElementById('outer'), window].forEach(n => n.addEventListener('x', l));
 		btn.dispatchEvent(new Event('x', {bubbles: true, composed: true}));
 		window.composedLog = log.join(' ');
@@ -77,7 +77,7 @@ func TestShadowEventRetargetingJS(t *testing.T) {
 		log = [];
 		var ev = new Event('x', {bubbles: true, composed: true});
 		btn.dispatchEvent(ev);
-		window.afterTarget = name(ev.target) + ' ' + ev.composedPath().length;
+		window.afterTarget = nm(ev.target) + ' ' + ev.composedPath().length;
 		btn.addEventListener('click', ev => window.clickComposed = ev.composed);
 		btn.click();
 	`)

@@ -54,3 +54,24 @@ requestAnimationFrame(function(){ requestAnimationFrame(function(){
 		t.Errorf("width mid-transition = %d after %d ms, want strictly between 100 and 290", w, late)
 	}
 }
+
+// The first style a script computes is already a before-change style:
+// the timeline is installed with the resolver, not at the first rendering
+// step (testharness tests change styles synchronously before it).
+func TestTransitionFromFirstScriptStyle(t *testing.T) {
+	s := newServer(t, map[string]string{
+		"/a": `<div id=d style="width: 10px"></div><script>
+var d = document.getElementById('d');
+getComputedStyle(d).width;
+d.style.transition = 'width 100s linear -50s';
+d.style.width = '30px';
+console.log('w:' + getComputedStyle(d).width);
+</script>`,
+	})
+	tp := newWebPage(t)
+	tp.load(s.URL + "/a")
+	tp.waitFor("sample", func(d *Doc) bool { return len(tp.logs.get("log w:")) > 0 })
+	if got := tp.logs.get("log w:")[0]; got != "20px" {
+		t.Errorf("transition sampled from the first script style = %q, want 20px", got)
+	}
+}

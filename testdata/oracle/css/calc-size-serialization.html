@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>calc-size-serialization</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#h{display:none;font-size:16px}
+#p{width:300px}
+#a{width:calc-size(auto, size);height:10px;background:green}
+#b{width:calc-size(any, 30px + 10%);height:10px;background:blue}
+#c{width:calc-size(50%, size);height:10px;background:red}
+</style></head>
+<body>
+<div id=h></div>
+<div id=p><div id=a></div><div id=b></div><div id=c></div></div>
+</body></html>

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSS anchor positioning: position-area tracks, default alignment, anchor-center and anchor-size()</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}
+#cb{position:relative;width:400px;height:300px;margin:20px;background:#eee}
+#a{anchor-name:--a;position:absolute;left:150px;top:120px;width:100px;height:50px;background:#888}
+.t{position:absolute;position-anchor:--a;width:20px;height:10px;background:#c00}
+#tl{position-area:top left}
+#c{position-area:center}
+#br{position-area:bottom right}
+#sa{position-area:top span-all}
+#sr{position-area:bottom span-right}
+#ss{position-area:span-block-start span-inline-end}
+#st{position-area:left center;justify-self:stretch;width:auto}
+#ae{position-area:bottom center;justify-self:end}
+#ac{justify-self:anchor-center;top:0}
+#sz{width:anchor-size(width);height:anchor-size(--a height);left:0;bottom:0}
+#ins{position-area:right;left:10px}
+</style></head>
+<body><div id=cb><div id=a></div><div id=tl class=t></div><div id=c class=t></div><div id=br class=t></div><div id=sa class=t></div><div id=sr class=t></div><div id=ss class=t></div><div id=st class=t></div><div id=ae class=t></div><div id=ac class=t></div><div id=sz class=t></div><div id=ins class=t></div></div></body></html>

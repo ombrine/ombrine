@@ -5,97 +5,6 @@
   "/streams/callback-incumbent.html": {
    "status": "TIMEOUT"
   },
-  "/streams/idlharness.any.html": {
-   "fail": [
-    "ReadableByteStreamController interface: operation close()",
-    "ReadableByteStreamController interface: operation enqueue(ArrayBufferView)",
-    "ReadableByteStreamController interface: operation error(optional any)",
-    "ReadableStream interface: operation cancel(optional any)",
-    "ReadableStream interface: operation from(async_sequence\u003cany\u003e)",
-    "ReadableStream interface: operation getReader(optional ReadableStreamGetReaderOptions)",
-    "ReadableStream interface: operation pipeThrough(ReadableWritablePair, optional StreamPipeOptions)",
-    "ReadableStream interface: operation pipeTo(WritableStream, optional StreamPipeOptions)",
-    "ReadableStream interface: operation tee()",
-    "ReadableStreamBYOBReader interface: attribute closed",
-    "ReadableStreamBYOBReader interface: operation cancel(optional any)",
-    "ReadableStreamBYOBReader interface: operation read(ArrayBufferView, optional ReadableStreamBYOBReaderReadOptions)",
-    "ReadableStreamBYOBReader interface: operation releaseLock()",
-    "ReadableStreamBYOBRequest interface: operation respond(unsigned long long)",
-    "ReadableStreamBYOBRequest interface: operation respondWithNewView(ArrayBufferView)",
-    "ReadableStreamDefaultController interface: operation close()",
-    "ReadableStreamDefaultController interface: operation enqueue(optional any)",
-    "ReadableStreamDefaultController interface: operation error(optional any)",
-    "ReadableStreamDefaultReader interface: attribute closed",
-    "ReadableStreamDefaultReader interface: operation cancel(optional any)",
-    "ReadableStreamDefaultReader interface: operation read()",
-    "ReadableStreamDefaultReader interface: operation releaseLock()",
-    "TransformStreamDefaultController interface: operation enqueue(optional any)",
-    "TransformStreamDefaultController interface: operation error(optional any)",
-    "TransformStreamDefaultController interface: operation terminate()",
-    "WritableStream interface: operation abort(optional any)",
-    "WritableStream interface: operation close()",
-    "WritableStream interface: operation getWriter()",
-    "WritableStreamDefaultController interface: operation error(optional any)",
-    "WritableStreamDefaultWriter interface: attribute closed",
-    "WritableStreamDefaultWriter interface: attribute ready",
-    "WritableStreamDefaultWriter interface: operation abort(optional any)",
-    "WritableStreamDefaultWriter interface: operation close()",
-    "WritableStreamDefaultWriter interface: operation releaseLock()",
-    "WritableStreamDefaultWriter interface: operation write(optional any)"
-   ]
-  },
-  "/streams/idlharness.any.worker.html": {
-   "fail": [
-    "ReadableByteStreamController interface: operation close()",
-    "ReadableByteStreamController interface: operation enqueue(ArrayBufferView)",
-    "ReadableByteStreamController interface: operation error(optional any)",
-    "ReadableStream interface: operation cancel(optional any)",
-    "ReadableStream interface: operation from(async_sequence\u003cany\u003e)",
-    "ReadableStream interface: operation getReader(optional ReadableStreamGetReaderOptions)",
-    "ReadableStream interface: operation pipeThrough(ReadableWritablePair, optional StreamPipeOptions)",
-    "ReadableStream interface: operation pipeTo(WritableStream, optional StreamPipeOptions)",
-    "ReadableStream interface: operation tee()",
-    "ReadableStreamBYOBReader interface: attribute closed",
-    "ReadableStreamBYOBReader interface: operation cancel(optional any)",
-    "ReadableStreamBYOBReader interface: operation read(ArrayBufferView, optional ReadableStreamBYOBReaderReadOptions)",
-    "ReadableStreamBYOBReader interface: operation releaseLock()",
-    "ReadableStreamBYOBRequest interface: operation respond(unsigned long long)",
-    "ReadableStreamBYOBRequest interface: operation respondWithNewView(ArrayBufferView)",
-    "ReadableStreamDefaultController interface: operation close()",
-    "ReadableStreamDefaultController interface: operation enqueue(optional any)",
-    "ReadableStreamDefaultController interface: operation error(optional any)",
-    "ReadableStreamDefaultReader interface: attribute closed",
-    "ReadableStreamDefaultReader interface: operation cancel(optional any)",
-    "ReadableStreamDefaultReader interface: operation read()",
-    "ReadableStreamDefaultReader interface: operation releaseLock()",
-    "TransformStreamDefaultController interface: operation enqueue(optional any)",
-    "TransformStreamDefaultController interface: operation error(optional any)",
-    "TransformStreamDefaultController interface: operation terminate()",
-    "WritableStream interface: operation abort(optional any)",
-    "WritableStream interface: operation close()",
-    "WritableStream interface: operation getWriter()",
-    "WritableStreamDefaultController interface: operation error(optional any)",
-    "WritableStreamDefaultWriter interface: attribute closed",
-    "WritableStreamDefaultWriter interface: attribute ready",
-    "WritableStreamDefaultWriter interface: operation abort(optional any)",
-    "WritableStreamDefaultWriter interface: operation close()",
-    "WritableStreamDefaultWriter interface: operation releaseLock()",
-    "WritableStreamDefaultWriter interface: operation write(optional any)"
-   ]
-  },
-  "/streams/piping/general.any.html": {
-   "fail": [
-    "pipeTo must check the brand of its ReadableStream this value"
-   ]
-  },
-  "/streams/piping/general.any.worker.html": {
-   "fail": [
-    "pipeTo must check the brand of its ReadableStream this value"
-   ]
-  },
-  "/streams/queuing-strategies-size-function-navigation.window.html": {
-   "fail_others": true
-  },
   "/streams/queuing-strategies.any.html": {
    "fail": [
     "ByteLengthQueuingStrategy: size behaves as expected with strange arguments"
@@ -120,16 +29,6 @@
     "ReadableStream with byte source: fill() with a non-transferable buffer",
     "ReadableStream with byte source: read() with a non-transferable buffer",
     "ReadableStream with byte source: respondWithNewView() with a non-transferable buffer"
-   ]
-  },
-  "/streams/readable-streams/async-iterator.any.html": {
-   "fail": [
-    "Async iterator instances should have the correct list of properties"
-   ]
-  },
-  "/streams/readable-streams/async-iterator.any.worker.html": {
-   "fail": [
-    "Async iterator instances should have the correct list of properties"
    ]
   },
   "/streams/readable-streams/cross-realm-crash.window.html": {
@@ -158,7 +57,14 @@
    ]
   },
   "/streams/readable-streams/global.html": {
-   "fail_others": true
+   "fail": [
+    "Cancel promise is created in same global as stream",
+    "Closed Promise in correct global",
+    "Closing errored stream throws object in appropriate global",
+    "Correct errors and globals for closed streams",
+    "Reader objects in correct global",
+    "Stream objects created in expected globals"
+   ]
   },
   "/streams/readable-streams/owning-type-message-port.tentative.any.html": {
    "fail": [
@@ -292,11 +198,6 @@
   "/streams/transform-streams/cancel.any.worker.html": {
    "fail": [
     "readable.cancel() and a parallel writable.close() should reject if a transformer.cancel() calls controller.error()"
-   ]
-  },
-  "/streams/transform-streams/invalid-realm.tentative.window.html": {
-   "fail": [
-    "TransformStream: write in detached realm should succeed"
    ]
   }
  }

@@ -1059,8 +1059,8 @@ func (st *streamsRT) installByte() {
 		}
 		return r
 	}
-	rd.Getter("closed", func(c *Call) js.Value { return rdh(c).closed.p.Value() })
-	rd.Method("read", 1, func(c *Call) js.Value {
+	rd.PromiseGetter("closed", func(c *Call) js.Value { return rdh(c).closed.p.Value() })
+	rd.PromiseMethod("read", 1, func(c *Call) js.Value {
 		r := rdh(c)
 		rej := func(e js.Value) js.Value { return st.rejected(e).Value() }
 		if len(c.Args) < 1 {
@@ -1127,7 +1127,7 @@ func (st *streamsRT) installByte() {
 		}
 		return js.Undefined
 	})
-	rd.Method("cancel", 0, func(c *Call) js.Value {
+	rd.PromiseMethod("cancel", 0, func(c *Call) js.Value {
 		r := rdh(c)
 		if r.stream == nil {
 			return st.rejected(st.typeError("Failed to execute 'cancel' on 'ReadableStreamBYOBReader': This readable stream reader has been released and cannot be used to cancel its previous owner stream")).Value()

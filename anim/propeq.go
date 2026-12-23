@@ -1,6 +1,10 @@
 package anim
 
-import "browser/css"
+import (
+	"reflect"
+
+	"browser/css"
+)
 
 // Typed equality of the computed values of the interpolable longhands
 // (the properties "transition-property: all" expands to), used to detect
@@ -65,7 +69,7 @@ func eqTransforms(a, b css.TransformList) bool {
 	}
 	for i := range a {
 		x, y := &a[i], &b[i]
-		if x.Kind != y.Kind || x.L != y.L || len(x.N) != len(y.N) {
+		if x.Kind != y.Kind || x.L != y.L || len(x.N) != len(y.N) || x.Interp != y.Interp {
 			return false
 		}
 		for j := range x.N {
@@ -176,8 +180,17 @@ func sameValue(p string, a, b *css.ComputedStyle) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	if f := propEq[p]; f != nil && f(a, b) {
+	if f := propEq[p]; f != nil {
+		if f(a, b) {
+			return true
+		}
+	} else if css.EqualComputedValue(p, a, b) {
 		return true
+	}
+	if p == "transform" {
+		// computed transform lists compare function by function (rotate(0deg)
+		// and rotate(360deg) differ although they serialize alike)
+		return reflect.DeepEqual(a.Transform, b.Transform)
 	}
 	return a.GetPropertyValue(p) == b.GetPropertyValue(p)
 }
@@ -195,5 +208,5 @@ func quickSame(p string, a, b *css.ComputedStyle) bool {
 	if f := propEq[p]; f != nil {
 		return f(a, b)
 	}
-	return a.GetPropertyValue(p) == b.GetPropertyValue(p)
+	return css.EqualComputedValue(p, a, b)
 }

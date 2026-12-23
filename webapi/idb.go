@@ -432,7 +432,7 @@ func (w *Window) installIndexedDB() {
 		f := deny(c, "deleteDatabase")
 		return s.deleteDatabase(f, name).value()
 	})
-	fc.Method("databases", 0, func(c *Call) js.Value {
+	fc.PromiseMethod("databases", 0, func(c *Call) js.Value {
 		return w.promiseCall(func() js.Value {
 			f := deny(c, "databases")
 			p, resolve, _ := w.NewPromise()
@@ -529,6 +529,11 @@ func (s *idbState) open(f *idb.Factory, name string, version uint64) *idbRequest
 	}
 	conncb := idb.ConnCallbacks{
 		VersionChange: func(oldV, newV uint64, deleting bool, ack func()) {
+			if w.frozenNow() {
+				// a page in the back/forward cache cannot answer: it is
+				// evicted, which closes the connection (Chromium)
+				w.bfEvict("indexeddb-event")
+			}
 			a.deliver(nil, nil, nil, func() {
 				defer ack()
 				if db != nil && !db.closePending {
@@ -1246,7 +1251,7 @@ func (t *idbTxn) finishUpgrade(aborted bool) {
 func (t *idbTxn) abortWith(errVal js.Value) {
 	name, msg := "AbortError", ""
 	if o := errVal.Object(); o != nil {
-		if de, ok := o.Host().(*dom.DOMException); ok {
+		if de, ok := domExceptionOf(o.Host()); ok {
 			name, msg = de.Name, de.Message
 		}
 	}

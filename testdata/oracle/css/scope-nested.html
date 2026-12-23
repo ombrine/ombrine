@@ -1,0 +1,42 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>nested @scope: roots, limits, :scope in nested roots</title>
+<style>
+@scope (.r) to (.l) { @scope (.s) { .x { --p: 1 } } }
+@scope (.r) to (:scope > .l) { @scope (:scope .s) to (.l) { .x { --q: 1 } :scope .x { --r: 1 } } }
+@scope (.s) { @scope (:scope > .r, .x) to (:scope .l) { .x { --s: 1 } } }
+@scope (.r) { @scope (.s) { @scope (.r) to (.l) { .x { --t: 1 } :scope { --u: 1 } } } }
+@scope (.r) to (.l:not(:scope)) { @scope (:scope.s, .s) { .x { --v: 1 } } }
+@scope (.nds) {
+  * { --tw: 0 }
+  @scope (:scope[data-mode=dark], [data-mode=dark]) to ([data-mode]) {
+    :where(:scope:where([data-mode=dark])):is(:scope, [data-mode]), :scope, [data-mode] { --dark: 1 }
+    .x { --dx: 1 }
+  }
+}
+</style>
+<div id="t1" class="r"><div class="s"><div id="e1" class="x"></div><div class="l"><div id="e2" class="x"></div></div></div></div>
+<div id="t2" class="r"><div class="l"><div class="s"><div id="e3" class="x"></div></div></div><div class="m"><div class="s"><div id="e4" class="x"></div><div class="l"><div id="e5" class="x"></div></div></div></div></div>
+<div id="t3" class="s"><div class="r"><div id="e6" class="x"></div><div class="l"><div id="e7" class="x"></div></div></div><div><div class="r"><div id="e8" class="x"></div></div></div></div>
+<div id="t4" class="r"><div class="s"><div class="r"><div id="e9" class="x"></div><div class="l"><div id="e10" class="x"></div></div></div></div></div>
+<div id="t5" class="r s"><div id="e11" class="x"></div><div class="s"><div class="l"><div id="e12" class="x"></div></div></div></div>
+<div id="t6" class="nds" data-mode="dark"><div id="e13" class="x"></div><div id="e14" data-mode="light"><div id="e15" class="x"></div></div><div><div id="e16" data-mode="dark"><div id="e17" class="x"></div></div></div></div>
+<div id="e18" data-mode="dark"><div id="e19" class="x"></div></div>
+<script>
+function snap() {
+  var names = ['--p','--q','--r','--s','--t','--u','--v','--tw','--dark','--dx'];
+  var out = [];
+  for (var i = 1; i <= 19; i++) {
+    var cs = getComputedStyle(document.getElementById('e' + i)), set = [];
+    for (var j = 0; j < names.length; j++) if (cs.getPropertyValue(names[j]).trim() !== '') set.push(names[j]);
+    out.push('e' + i + ':' + set.join(','));
+  }
+  return out.join(' ');
+}
+window.before = snap();
+// dynamic changes must invalidate memoized roots
+document.getElementById('e14').setAttribute('data-mode', 'dark');
+document.querySelector('#t2 .l').className = 'k';
+document.getElementById('t4').firstElementChild.className = 'z';
+window.after = snap();
+</script>

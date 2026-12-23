@@ -24,12 +24,12 @@ type otState struct {
 	color bool // has COLR, CBDT or sbix
 }
 
-var otStates sync.Map // *sfntFace (variation root) -> *otState
-
+// otState returns the layout state of f's variation root. It lives in the
+// root face (not in a global map keyed by face, which kept every web font
+// of every closed document alive).
 func (f *sfntFace) otState() *otState {
 	root := f.varRoot()
-	v, _ := otStates.LoadOrStore(root, &otState{})
-	st := v.(*otState)
+	st := &root.ots
 	st.once.Do(func() {
 		defer func() {
 			if recover() != nil {
@@ -109,11 +109,10 @@ func (o *otFuncs) LegacyKern(a, b uint16) float64 {
 }
 
 func (o *otFuncs) Extents(g uint16) (x0, y0, x1, y1 float64, ok bool) {
-	p := o.f.GlyphPath(GlyphID(g))
-	if p.Empty() {
+	b, ok := o.f.pathBounds(GlyphID(g))
+	if !ok {
 		return 0, 0, 0, 0, false
 	}
-	b := p.Bounds()
 	return b.Min.X * o.upem, -b.Max.Y * o.upem, b.Max.X * o.upem, -b.Min.Y * o.upem, true
 }
 

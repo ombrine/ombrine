@@ -125,6 +125,18 @@ em:first-of-type { margin-right: 31px }
 .g:only-of-type { padding-right: 33px }
 :is(.a, .k):last-child span { margin-left: 34px }
 .d { &:nth-child(2) { color: rgb(35,0,0) } }
+.h:has(.k) * { padding-right: 36px }
+.f:has(> [data-x]) + .d { color: rgb(37,0,0) }
+.d:has(.c:hover) .e { margin-left: 38px }
+.a:has(~ .k .b) { padding-top: 39px }
+:is(.a:not(:has(.c)) .e) { padding-bottom: 40px }
+.d:not(:has(> .b)) span { margin-top: 41px }
+:is(.g .d) .e { padding-left: 42px }
+:not(.h .c) > em { margin-right: 43px }
+:where(.k:not(:has(.e)) .b) { color: rgb(44,0,0) }
+:is(:has(.f) .e) { border-bottom: 1px solid }
+:has(> .c) .b { margin-bottom: 45px }
+:is(.a, :has(.k)) :is(.b .e, .d) { padding-top: 46px }
 `
 
 func TestInvalidationSetsRandom(t *testing.T) {
@@ -403,6 +415,91 @@ func TestHasRuleScoped(t *testing.T) {
 	compareAll(t, "has", doc, r)
 }
 
+// A change concerning one :has() argument applies only that argument's
+// invalidation: an unrelated :has() rule whose flip restyles whole
+// subtrees (".ad:has(.slot) *") must not restyle the anchor's
+// descendants when another argument's feature changes (amazon search
+// results: hundreds of :has() rules in one sheet).
+func TestHasRulePerArgument(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<!DOCTYPE html><style>.wrap:has(.slot) * { color: rgb(1,2,3) } .wrap:has(.focus) > .title { color: rgb(9,9,9) }</style>` +
+		`<body><div class=wrap id=w><p class=title id=t>t</p><div id=c>`)
+	for i := 0; i < 200; i++ {
+		b.WriteString(`<p>x <b>y</b></p>`)
+	}
+	b.WriteString(`</div></div></body>`)
+	doc := html.ParseString(b.String(), html.ParseOptions{})
+	r := newFullyTracked(doc)
+	styleAll(doc, r)
+	before := map[*dom.Node]*css.ComputedStyle{}
+	for n, cs := range r.cache {
+		before[n] = cs
+	}
+	doc.GetElementByID("c").Children()[100].SetAttribute("class", "focus")
+	styleAll(doc, r)
+	changed := 0
+	for n, cs := range r.cache {
+		if before[n] != cs && n.ID() != "t" && n.ID() != "w" {
+			changed++
+		}
+	}
+	if changed > 2 {
+		t.Errorf("%d styles recomputed for a change concerning one :has() argument", changed)
+	}
+	if c := r.Style(doc.GetElementByID("t")).Color; c != (css.Color{R: 9, G: 9, B: 9, A: 255}) {
+		t.Errorf("title color %v", c)
+	}
+	compareAll(t, "per-argument", doc, r)
+	doc.GetElementByID("c").Children()[5].SetAttribute("class", "slot")
+	compareAll(t, "other argument", doc, r)
+}
+
+// A :has() inside an :is()/:not() argument takes its anchors from the
+// enclosing compound, and the elements it restyles from the argument's
+// subject: inserting elements its argument mentions must not restyle the
+// whole document (amazon: ":is(.a-container:not(:has(... > .celwidget))
+// .ape-wrapper[data-slot-name=x])" made every inserted div drop every
+// cached style). The groups of one :has() argument keep their anchors
+// apart (".card:has(.x) :has(.x)": any element is an anchor of the
+// second, whose flip restyles the anchor alone; only .card anchors
+// restyle their subtrees). A featureless anchor restyles the selected
+// descendants once, not once per ancestor.
+func TestHasInArgumentScoped(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<!DOCTYPE html><style>:is(.box:not(:has(div > .w)) .ad[data-s=x]) { color: rgb(1,2,3) }` +
+		` :has(> .w) .ad2 { color: rgb(3,2,1) } .card:has(.w2) :has(.w2) { margin-left: 1px } p { margin: 1px }</style><body><div id=c>`)
+	for i := 0; i < 300; i++ {
+		b.WriteString(`<p>x <b>y</b></p>`)
+	}
+	b.WriteString(`</div><div class=box><span class=ad data-s=x id=ad></span></div></body>`)
+	doc := html.ParseString(b.String(), html.ParseOptions{})
+	r := newFullyTracked(doc)
+	styleAll(doc, r)
+	before := map[*dom.Node]*css.ComputedStyle{}
+	for n, cs := range r.cache {
+		before[n] = cs
+	}
+	ps := doc.GetElementByID("c").Children()
+	for _, i := range []int{10, 100, 200} {
+		d := doc.CreateElement("div")
+		w := doc.CreateElement("span")
+		w.SetAttribute("class", "w w2")
+		d.AppendChild(w)
+		ps[i].AppendChild(d)
+	}
+	styleAll(doc, r)
+	changed := 0
+	for n, cs := range r.cache {
+		if old, ok := before[n]; ok && old != cs {
+			changed++
+		}
+	}
+	if changed > 12 {
+		t.Errorf("%d cached styles recomputed after inserting elements a nested :has() mentions", changed)
+	}
+	compareAll(t, "nested :has()", doc, r)
+}
+
 func TestHasInvalidationCases(t *testing.T) {
 	cases := []struct {
 		name, css, body string
@@ -432,6 +529,20 @@ func TestHasInvalidationCases(t *testing.T) {
 			func(doc *dom.Document) { doc.GetElementByID("s").RemoveAttribute("class") }},
 		{"nested rule", `.x{&:has(.k){color:rgb(7,7,7)}}`, `<div class=x id=d><span id=s></span></div>`,
 			func(doc *dom.Document) { doc.GetElementByID("s").SetAttribute("class", "k") }},
+		{"not has in is argument", `:is(.x:not(:has(.k)) .y){color:rgb(7,7,7)}`, `<div class=x><span id=s class=k></span><b class=y id=d></b></div>`,
+			func(doc *dom.Document) { doc.GetElementByID("s").RemoveAttribute("class") }},
+		{"has in where argument", `:where(.x:has(> .k) > .y){color:rgb(7,7,7)}`, `<div class=x id=p><b class=y id=d></b></div>`,
+			func(doc *dom.Document) {
+				k := doc.CreateElement("i")
+				k.SetAttribute("class", "k")
+				doc.GetElementByID("p").AppendChild(k)
+			}},
+		{"featureless anchor", `:has(> .k) .y{color:rgb(7,7,7)}`, `<div><p id=p><b class=y id=d></b></p></div>`,
+			func(doc *dom.Document) {
+				k := doc.CreateElement("i")
+				k.SetAttribute("class", "k")
+				doc.GetElementByID("p").AppendChild(k)
+			}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -692,4 +803,367 @@ p { color: rgb(0,0,1) }
 	if r.Style(doc.GetElementByID("out")) != out {
 		t.Error("style outside the container was recomputed")
 	}
+}
+
+// RestyleElements (animated values moving without a record) recomputes
+// only the given elements: a paint-level change keeps the layout
+// generation and the descendants' styles, a layout-level one moves it.
+func TestRestyleElementsAnimated(t *testing.T) {
+	doc := html.ParseString(`<!DOCTYPE html><body><div id=a><p id=p>x <b>y</b></p></div><div id=o>z</div></body>`, html.ParseOptions{})
+	r := newFullyTracked(doc)
+	a := doc.GetElementByID("a")
+	opacity, width := 1.0, false
+	r.Override = func(n *dom.Node, cs *css.ComputedStyle) *css.ComputedStyle {
+		if n != a {
+			return cs
+		}
+		out := cs.Clone()
+		out.Opacity = opacity
+		if width {
+			out.MarginLeft = css.Length{Value: 7, Unit: css.UnitPx}
+		}
+		return out
+	}
+	doc.GetElementByID("o").SetAttribute("title", "t") // records: incremental mode
+	styleAll(doc, r)
+	lg, pg := r.Settle()
+	p, o := r.Style(doc.GetElementByID("p")), r.Style(doc.GetElementByID("o"))
+	opacity = 0.5
+	r.RestyleElements([]*dom.Node{a})
+	l, pp := r.Settle()
+	if l != lg || pp == pg {
+		t.Errorf("paint-only animated change: layout gen %d -> %d, paint gen %d -> %d", lg, l, pg, pp)
+	}
+	if ch := r.PaintChanges(); len(ch) != 1 || ch[0] != a {
+		t.Errorf("PaintChanges = %v", ch)
+	}
+	if got := r.Style(a).Opacity; got != 0.5 {
+		t.Errorf("opacity %v", got)
+	}
+	if r.Style(doc.GetElementByID("p")) != p || r.Style(doc.GetElementByID("o")) != o {
+		t.Errorf("unrelated styles recomputed")
+	}
+	width = true
+	r.RestyleElements([]*dom.Node{a})
+	if l2, _ := r.Settle(); l2 == l {
+		t.Errorf("layout-level animated change kept the layout generation")
+	}
+	if got := r.Style(a).MarginLeft; got.Value != 7 {
+		t.Errorf("margin %v", got)
+	}
+}
+
+// Sheets with form-state pseudo-classes: attribute changes on form
+// controls behind those states flush everything, others (class, data-*)
+// take the targeted path; both must match a fresh resolver.
+func TestFormStateAttributesRandom(t *testing.T) {
+	const sheet = `form:valid .ok { color: rgb(1,0,0) } form:invalid .ok { color: rgb(2,0,0) }
+input:required + span { margin-left: 3px } .k input:checked ~ span { padding-left: 4px }
+input.a:placeholder-shown { margin-top: 5px } button:default { color: rgb(6,0,0) }
+input:in-range + span { margin-right: 7px } [data-x] + span { padding-top: 8px }
+fieldset:invalid > legend { color: rgb(9,0,0) } .a ~ .ok { margin-bottom: 10px }`
+	attrs := []string{"class", "data-x", "required", "value", "id", "form", "name", "min", "max", "type", "checked", "placeholder", "title"}
+	vals := []string{"", "a", "k", "f1", "f2", "3", "number", "checkbox", "x"}
+	for seed := int64(1); seed <= 30; seed++ {
+		rng := rand.New(rand.NewSource(seed))
+		doc := html.ParseString(`<!DOCTYPE html><style>`+sheet+`</style><body class=k>`+
+			`<form id=f1><fieldset><legend>l</legend><input id=i1 required><span>s</span><input id=i2 type=number min=1 max=5 value=3><span>t</span></fieldset>`+
+			`<button id=b1>b</button><button id=b2>c</button><p class=ok>ok</p></form>`+
+			`<form id=f2><input id=i3 type=checkbox checked><span>u</span><input id=i4 form=f1 class=a placeholder=p><span>v</span><p class=ok>ok2</p></form></body>`,
+			html.ParseOptions{})
+		r := newFullyTracked(doc)
+		var ctl []*dom.Node
+		doc.Walk(func(n *dom.Node) bool {
+			if formNode(n) {
+				ctl = append(ctl, n)
+			}
+			return true
+		})
+		for step := 0; step < 40; step++ {
+			styleAll(doc, r)
+			n := ctl[rng.Intn(len(ctl))]
+			a := attrs[rng.Intn(len(attrs))]
+			desc := ""
+			if rng.Intn(4) == 0 {
+				n.RemoveAttribute(a)
+				desc = "remove " + a
+			} else {
+				v := vals[rng.Intn(len(vals))]
+				n.SetAttribute(a, v)
+				desc = a + "=" + v
+			}
+			compareAll(t, fmt.Sprintf("seed %d step %d (%s on %s#%s)", seed, step, desc, n.LocalName, n.ID()), doc, r)
+			if t.Failed() {
+				return
+			}
+		}
+	}
+}
+
+// Inserting and removing form controls: with only element-local form
+// pseudo-classes (and :checked) in the sheets, insertions take the
+// targeted path except for options and radios; with cross-element ones
+// (:valid, :default) they flush. Both must match a fresh resolver.
+func TestFormInsertRandom(t *testing.T) {
+	sheets := []string{
+		`option:checked { color: rgb(1,0,0) } :checked + .ico { margin-left: 2px } input:required + span { padding-left: 3px }
+input.a:placeholder-shown { margin-top: 4px } .k input:checked ~ span { padding-top: 5px } select:has(option:checked) { margin-right: 6px }
+input:in-range + span { margin-bottom: 7px }`,
+		`form:valid .ok { color: rgb(8,0,0) } form:invalid .ok { color: rgb(9,0,0) } button:default { margin-left: 10px }
+input:indeterminate + span { margin-top: 11px } option:checked { padding-left: 12px }`,
+	}
+	frags := []string{`<input required>`, `<input class=a placeholder=p>`, `<input type=checkbox checked>`, `<input type=radio name=r checked>`,
+		`<input type=radio name=r>`, `<option selected>o</option>`, `<option>p</option>`, `<button>b</button>`, `<span class=ico>i</span>`,
+		`<select><option>x</option><option selected>y</option></select>`, `<input type=number min=1 max=3 value=5>`, `<span>s</span>`}
+	for si, sheet := range sheets {
+		for seed := int64(1); seed <= 25; seed++ {
+			rng := rand.New(rand.NewSource(seed))
+			doc := html.ParseString(`<!DOCTYPE html><style>`+sheet+`</style><body class=k>`+
+				`<form id=f1><input required><span>s</span><input type=radio name=r><span class=ico>i</span><select id=s1><option>a</option><option>b</option></select>`+
+				`<button>b1</button><p class=ok>ok</p></form><div id=d><input type=checkbox><span class=ico>c</span></div></body>`,
+				html.ParseOptions{})
+			r := newFullyTracked(doc)
+			for step := 0; step < 30; step++ {
+				styleAll(doc, r)
+				var parents, ctl []*dom.Node
+				doc.Walk(func(n *dom.Node) bool {
+					if n.Type == dom.ElementNode {
+						switch n.LocalName {
+						case "form", "div", "select", "body":
+							parents = append(parents, n)
+						}
+						if formNode(n) || n.HasClass("ico") {
+							ctl = append(ctl, n)
+						}
+					}
+					return true
+				})
+				desc := ""
+				switch {
+				case rng.Intn(3) == 0 && len(ctl) > 0:
+					n := ctl[rng.Intn(len(ctl))]
+					n.Parent.RemoveChild(n)
+					desc = "remove " + n.LocalName
+				default:
+					p := parents[rng.Intn(len(parents))]
+					f := frags[rng.Intn(len(frags))]
+					if p.LocalName == "select" {
+						f = frags[5+rng.Intn(2)]
+					}
+					nodes, _ := html.ParseFragment(strings.NewReader(f), p)
+					var ref *dom.Node
+					if kids := p.ChildNodes(); len(kids) > 0 {
+						ref = kids[rng.Intn(len(kids))]
+					}
+					for _, k := range nodes {
+						p.InsertBefore(k, ref)
+					}
+					desc = "insert " + f + " into " + p.LocalName
+				}
+				compareAll(t, fmt.Sprintf("sheet %d seed %d step %d (%s)", si, seed, step, desc), doc, r)
+				if t.Failed() {
+					return
+				}
+			}
+		}
+	}
+}
+
+// Custom element upgrades (:defined) and shadow root attachment are
+// reported through the state observer: they restyle only what depends on
+// them instead of flushing every cached style (dogfood round 2: each
+// relative-time element github's blame view inserts while scrolling
+// upgrades and attaches a shadow root, which restyled the whole 10k-element
+// page twice per element).
+func TestDefinedAndShadowAttachScoped(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<!DOCTYPE html><style>p { margin: 1px } x-t:not(:defined) { color: rgb(1,2,3) } x-t:defined span { margin-left: 4px }</style><body>`)
+	for i := 0; i < 200; i++ {
+		b.WriteString(`<p>x</p>`)
+	}
+	b.WriteString(`<x-t id=t><span>a</span></x-t><div id=h><i>b</i></div></body>`)
+	doc := html.ParseString(b.String(), html.ParseOptions{})
+	r := newFullyTracked(doc)
+	doc.GetElementByID("h").SetAttribute("data-k", "1") // (the first record makes the resolver incremental)
+	styleAll(doc, r)
+	r.ChangeEpoch()
+	before := map[*dom.Node]*css.ComputedStyle{}
+	for n, cs := range r.cache {
+		before[n] = cs
+	}
+	el := doc.GetElementByID("t")
+	if c := r.Style(el).Color; c != (css.Color{R: 1, G: 2, B: 3, A: 255}) {
+		t.Fatalf(":not(:defined) not applied: %v", c)
+	}
+	lg, _ := r.Settle()
+	ep := r.ChangeEpoch()
+	el.SetCEState(dom.CECustom)
+	sr, err := doc.GetElementByID("h").AttachShadow(dom.ShadowRootInit{Mode: dom.ShadowOpen})
+	if err != nil {
+		t.Fatal(err)
+	}
+	styleAll(doc, r)
+	for n, cs := range r.cache {
+		if old, ok := before[n]; ok && old != cs && n != el && n.Parent != el {
+			t.Errorf("<%s> restyled", n.LocalName)
+		}
+	}
+	if c := r.Style(el).Color; c == (css.Color{R: 1, G: 2, B: 3, A: 255}) {
+		t.Errorf(":defined change not applied")
+	}
+	if lg2, _ := r.Settle(); lg2 == lg {
+		t.Errorf("shadow attach did not bump the layout generation")
+	}
+	if !r.SubtreeChangedSince(doc.GetElementByID("h"), ep) {
+		t.Errorf("shadow attach not in the change log")
+	}
+	if r.SubtreeChangedSince(doc.Body().FirstElementChild(), ep) {
+		t.Errorf("an unrelated subtree reported a change")
+	}
+	compareAll(t, "defined+attach", doc, r)
+	sr.AppendChild(doc.CreateTextNode("shadow"))
+	compareAll(t, "shadow content", doc, r)
+	// detached elements: nothing cached, nothing to do
+	d := doc.CreateElement("x-u")
+	d.SetCEState(dom.CECustom)
+	if _, err := d.AttachShadow(dom.ShadowRootInit{Mode: dom.ShadowOpen}); err != nil {
+		t.Fatal(err)
+	}
+	doc.Body().AppendChild(d)
+	compareAll(t, "detached upgrade", doc, r)
+}
+
+// A custom property change on an ancestor restyles only the descendants
+// whose declarations read a changed property; the others keep their style
+// objects with the new inherited set (reinherit.go). Results match a
+// fresh resolver, also for own custom properties chaining the changed
+// one, pseudo-elements, shadow trees and animated elements.
+func TestCustomPropertyReinherit(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<!DOCTYPE html><style>
+:root { --fg: rgb(1,2,3); --gap: 2px }
+p { margin: 1px; color: var(--fg) }
+.u { margin-left: var(--w, 3px) }
+.own { --w2: calc(var(--w, 1px) * 2); padding-left: var(--w2) }
+.own > i { margin-top: var(--w2) }
+.ps::before { content: "x"; margin-left: var(--w) }
+.anim { transition: margin 1s }
+.inh { --w: inherit }
+.inh > b { padding-top: var(--w) }
+</style><body><div id=wrap>`)
+	for i := 0; i < 60; i++ {
+		switch i % 6 {
+		case 0:
+			b.WriteString(`<p>plain <span>s</span></p>`)
+		case 1:
+			b.WriteString(`<p class=u>reads --w</p>`)
+		case 2:
+			b.WriteString(`<div class=own><i>own</i></div>`)
+		case 3:
+			b.WriteString(`<span class=ps>p</span>`)
+		case 4:
+			b.WriteString(`<div class=anim><span>a</span></div>`)
+		case 5:
+			b.WriteString(`<div class=inh><b>b</b></div>`)
+		}
+	}
+	b.WriteString(`<div id=host></div></div></body>`)
+	doc := html.ParseString(b.String(), html.ParseOptions{})
+	r := newFullyTracked(doc)
+	sr, err := doc.GetElementByID("host").AttachShadow(dom.ShadowRootInit{Mode: dom.ShadowOpen})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inner := doc.CreateElement("p")
+	inner.SetAttribute("class", "u")
+	sr.AppendChild(inner)
+	styleAll(doc, r)
+	wrap := doc.GetElementByID("wrap")
+	for step, st := range []string{"--total: 10px", "--total: 20px", "--total: 20px; --w: 5px", "--w: 6px", "--w: 6px; --fg: rgb(9,9,9)", "", "--total: 1px"} {
+		before := map[*dom.Node]*css.ComputedStyle{}
+		for n, cs := range r.cache {
+			before[n] = cs
+		}
+		wrap.SetAttribute("style", st)
+		styleAll(doc, r)
+		compareAll(t, fmt.Sprintf("step %d (%s)", step, st), doc, r)
+		if step == 1 {
+			// only --total changed: no descendant reads it, all keep their
+			// objects but those declaring custom properties or animating
+			for n, cs := range r.cache {
+				if n.HasClass("own") || n.HasClass("anim") || n.HasClass("inh") {
+					continue
+				}
+				if old, ok := before[n]; ok && old != cs && n != wrap {
+					t.Errorf("step 1: <%s class=%q> got a new style object", n.LocalName, n.ClassName())
+				}
+			}
+		}
+	}
+	var nb css.NameBloom
+	nb.Add("--total")
+	if !r.Engine.CustomRebaseSafe(&nb) {
+		t.Errorf("rebase unexpectedly disabled")
+	}
+}
+
+// A featureless subject reached through child combinators only
+// (".g > :first-child > :first-child", ".a > *") invalidates the levels
+// it can reach, not the whole subtree: inserting a sibling before a big
+// row keeps the styles of the row's deeper descendants.
+func TestPositionalChildDepth(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<!DOCTYPE html><style>
+.g > :first-child > :first-child { margin-left: 5px }
+.g > :last-child > * > * { margin-right: 6px }
+.k > * { padding-left: 2px }
+.k > * > * { padding-right: 3px }
+</style><body><div class=g id=g>`)
+	for i := 0; i < 3; i++ {
+		b.WriteString(`<section><div><span><b>a</b><i>b</i></span></div><div><span><b>c</b></span></div></section>`)
+	}
+	b.WriteString(`</div><div id=k><p><span><b>x</b></span></p><p><span>y</span></p></div></body>`)
+	doc := html.ParseString(b.String(), html.ParseOptions{})
+	r := newFullyTracked(doc)
+	styleAll(doc, r)
+	g := doc.GetElementByID("g")
+	deep := map[*dom.Node]*css.ComputedStyle{}
+	snap := func() {
+		clear(deep)
+		g.Walk(func(n *dom.Node) bool {
+			if n.Type == dom.ElementNode && (n.LocalName == "b" || n.LocalName == "i") {
+				deep[n] = r.cache[n]
+			}
+			return true
+		})
+	}
+	kept := func(step string) {
+		t.Helper()
+		for n, cs := range deep {
+			if r.cache[n] != cs {
+				t.Errorf("%s: <%s> below the reachable levels was restyled", step, n.LocalName)
+				return
+			}
+		}
+	}
+	snap()
+	s := doc.CreateElement("section")
+	s.AppendChild(doc.CreateElement("div"))
+	g.InsertBefore(s, g.FirstElementChild())
+	styleAll(doc, r)
+	compareAll(t, "insert first", doc, r)
+	kept("insert first")
+	snap()
+	g.RemoveChild(s)
+	g.AppendChild(s)
+	styleAll(doc, r)
+	compareAll(t, "move last", doc, r)
+	kept("move last")
+	k := doc.GetElementByID("k")
+	k.SetAttribute("class", "k")
+	styleAll(doc, r)
+	compareAll(t, "class k", doc, r)
+	k.SetAttribute("class", "")
+	styleAll(doc, r)
+	compareAll(t, "class k removed", doc, r)
 }

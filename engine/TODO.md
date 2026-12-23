@@ -44,8 +44,11 @@
 - Tile cache (tiles.go) falls back to painting whole frames when the
   display list cannot be split into scrolling and viewport layers: a
   `position:fixed`/viewport-sticky element painted below later scrolling
-  content (e.g. a fixed header with `z-index:auto` followed by positioned
-  content), `background-attachment: fixed`, blur/drop-shadow filters in
+  content that overlaps it at the current scroll offset (perf-incremental-2:
+  when nothing painted after it overlaps it, it is moved to the viewport
+  layer, `layout.Tree.ScrollLayerSplitIn`; amazon's nav flyout), or in an
+  effect group (opacity, filter, blend) that also holds scrolling content,
+  `background-attachment: fixed`, blur/drop-shadow filters in
   the scrolling layer, or a scroll offset that is not a whole number of
   device pixels (JS `scrollTo(0, 10.3)`, fractional DPR steps). Horizontal
   scrolling drops the cache. Bands span the viewport width only. The
@@ -55,7 +58,7 @@
 - Selection: no keyboard selection in page content outside editing hosts
   (Shift+arrows), and triple-click selects the nearest block-level
   ancestor by tag name, not by computed display.
-- No bfcache, no downloads.
+- No downloads. Back/forward cache: see "Back/forward cache" below.
 - Storage (storagekey.go): partitioned by (top-level site, origin).
   about:settings can only clear all site data (`sitedata`); a per-site
   list/clear UI over `profile.SiteDataUsage`/`ClearSiteData` is missing.
@@ -320,13 +323,32 @@ Left (requests to other packages):
   previous tree to `layout.Relayout` except after resource arrivals
   (resGen bumps not made by animations: `ds.animGen` counts those) or a
   RestylePaint that panicked; a Relayout that panics with a previous tree
-  is retried from scratch. Left: image/font arrivals still lay out from
-  scratch (no per-box resource dependency tracking). On amazon.com hover
+  is retried from scratch. Image arrivals no longer do (perf-frames,
+  images.go `imgChanged`/`imageArrived`): request starts bump nothing; an
+  `<img>` whose displayed image changes goes to `ds.imgDirty` and
+  `layout.Tree.NoteImagesChanged` rebuilds only its boxes (the carry-over
+  keeps unchanged sizes paint-only); CSS images damage the boxes that use
+  them (`bgAnimRect`) and rebuild those elements' boxes (list markers,
+  generated content). Fonts, SVG documents and >4096 dirty images still
+  lay out from scratch. On amazon.com hover
   (CPU profile) layout is now ~12% of CPU; tile band repaint (~30%), JS
   (~22%) and style recomputation inside the box builder dominate.
-- style: a new `<style>`/`<link rel=stylesheet>` (Wikipedia TemplateStyles
-  in the body) still drops every cached style; form values and CSSOM
-  edits (dom bumps Version without a record) fall back to the full flush.
+  Update (perf-incremental-2): amazon hover was painted directly (fixed
+  flyout inside the nav bar: no layer split) and repainted its form
+  controls and inline SVG icons on every content change; now tiled, with
+  volatile items repainted only when their state signature changes
+  (`layout.Tree.VolatileItems`) and up to 8 separate dirty regions per
+  band (`tileBand.addDirty`). Hover `do` median 80 -> ~17 ms on the
+  replay (see layout/TODO.md perf-incremental-2 for the numbers). The page
+  still renders continuously after the first hover (JS timers mutate the
+  DOM every frame): each frame relayouts, rehashes the visible bands and
+  repaints the canvas/iframe volatile rects.
+- style: form values (dom bumps Version without a record) fall back to
+  the full flush. DONE (perf-incremental-2): a new or removed `<style>`/
+  `<link rel=stylesheet>` sheet and CSSOM rule edits restyle only the
+  subjects of the rules involved (style/rulechange.go); sheetsChanged no
+  longer drops the layout tree (sheetGen alone forces the relayout, which
+  reuses unchanged subtrees).
   DONE (dogfix-style): `:has()` and class/id/attribute changes go through
   invalidation sets; element state changes reach the resolver through
   `dom.Document.AddStateObserver` -> `Resolver.NoteState` (doc.go).
@@ -345,9 +367,25 @@ Left (requests to other packages):
   painted into the parent's canvas use the parent's cache (their images
   are refused, i.e. not cached); `imageFor`'s canvas raster (`e.raster`)
   still keys on resGen, which changes on every CSS animation frame.
+- Damage-driven direct paint (perf-frames, damage.go): when the tile cache
+  declines (no layer split, e.g. amazon product page "hoistable:overlap"),
+  a stationary direct frame keeps what it painted (`p.direct`) and the
+  next frame diffs the visible items (`layout.Tree.ViewItems`, effect
+  stack included), volatile rects, animated-image rects and the selection,
+  then repaints only the changed device rects (`paintDevRects`; nothing
+  when nothing changed). Falls back to a full paint on scroll/resize/DPR
+  change, loadGen moves, overlays (editing, IME, popups), blur/drop-shadow
+  groups touching the damage, or >60% damaged area. `forceDirectPaint`
+  (tests) exercises it under the tile-cache random mutations. Animated
+  GIFs: CSS-background users damage only their boxes (URL -> nodes index,
+  `imgEntry.bgNodes`, 64 max), offscreen frames go to `animOff` and only
+  invalidate their tiles instead of dropping the cache. Left: a scroll
+  without a split still repaints the whole viewport (blit by dy + exposed
+  strip + fixed items would fix it); offscreen GIFs still decode frames.
 - x.com (logged-out profile) is painted directly on every scroll frame
   (`paintFrame -> paintInto`, not the tile cache): the display list does
-  not split into scrolling/viewport layers there (see "Tile cache" above).
+  not split into scrolling/viewport layers there (see "Tile cache" above;
+  recheck since the perf-incremental-2 hoisting).
   Image and SVG work is now cached, but the whole viewport is still
   repainted per frame.
 
@@ -569,3 +607,372 @@ selection positions in mixed text (and textarea lines) need the bidi runs.
   is still an invalid selector here (valid in Blink).
 - engine: Page.Abandon interrupts the running script and style recalc;
   layout and paint of a stuck task do not poll it yet.
+
+## Memory (memory-gc, Dec 2026)
+
+- `tileBudget` is 128 MB per visible page; at 1280 px wide that keeps ~25
+  viewports of bands. Chromium keeps tiles near the viewport (about one
+  viewport ahead/behind). Consider evicting bands more than ~3 viewports
+  from the visible range once the page is idle, and a smaller budget at
+  DPR 2. (raster owns gfx buffers.)
+- Hidden pages (SetVisible(false)) no longer paint and drop p.frame /
+  p.prevFrame (8 MB per tab at 1280x800, 32 MB at DPR 2) besides the tile
+  bands; ui/browser.go switchTab now calls SetVisible, which it never did
+  (background tabs kept painting, animating and holding tiles).
+- leak_test.go (TestClosedPagesAreFreed) opens and closes 50 pages with the
+  real bindings: every document must be collected. Two process-wide caches
+  used to keep every closed page alive (layout font caches keyed by the
+  document FontDB, layout foreignObject cache keyed by node) plus the blob
+  URL store and the per-face OpenType state map.
+
+## Request from js (js-parse, perf round): code cache partition
+See webapi/TODO.md "turn on the JS code cache": pass the top-level site
+(+ private marker) as `webapi.Options.CodeCachePartition` when creating a
+window, so navigations within a site (amazon home -> results -> product)
+reuse compiled bundles instead of compiling them again.
+- Off-thread script compilation: when an external classic script's body
+  has arrived (parser-blocking, async or defer), start
+  `go js.PrecompileScript(url, src, js.PrecompileOptions{CodeCachePartition:
+  <same key>, Interrupt: <page closed>})` and run the result with
+  webapi's ExecutePrecompiled when the script's turn comes (execution
+  order unchanged, so results stay deterministic). With N scripts in
+  flight this uses N cores instead of compiling serially on the loop
+  goroutine (amazon home: ~14 scripts, ~200 ms of compile on one core).
+- Done (js perf round 2, 2026-12-23): `docState.codeCachePartition`
+  (webapi_glue.go: top-level site; "" in private browsing, i.e. an
+  in-memory profile, and under an opaque top-level origin) and
+  `precompileAfter` (scripts.go): every external classic script is
+  decoded and compiled on its fetch goroutine (process-wide at most
+  GOMAXPROCS, 2..16, at once), then run in the usual order through
+  `ExecutePrecompiled`; if the encoding decided at run time differs, it
+  is decoded and compiled again on the loop. Test: codecache_test.go.
+  amazon-search (pc5, instrumented run, 2 rounds): JS compile CPU on the
+  loop goroutine, home 280 -> 280 ms, results 485 -> 310 ms, product
+  762 -> 518 ms. What is left on the loop is mostly lazy compilation of
+  functions on first call plus inline scripts. Preloaded scripts
+  (`startPreload`) could start compiling when the preload completes.
+
+## External review 2026-12-23 (docs/security-audits/2026-12-23.md)
+
+- P2 "started lazy images retain detached DOM nodes": fixed. The started
+  flag of a loading=lazy image is node user data naming the document
+  (`lazyStartedKey`, a `*nodeOwner` token that does not reference the
+  docState); `lazy.pending` holds connected elements only (nodeRemoved
+  drops them, a never-inserted lazy image is not recorded). The same
+  pattern in the image bookkeeping is fixed too: `imgNodes` used to keep
+  every never-inserted `new Image()` with a src for the document's
+  lifetime; now the current request of an element that is not connected
+  lives on the element (`engine/imgnode.go`: imgCurrent, setImgCurrent,
+  parkImg) and `imgNodes` is the registry of connected images. Side
+  effect: a removed image keeps its current request, so drawImage,
+  img.complete and reinsertion no longer refetch it or fire a second load
+  event. Tests: `TestLazyImagesRemovedAreCollected` (weak pointers + GC),
+  `TestLazyImageReinsertedStaysStarted`.
+  Other per-node maps checked: sheets, elemScroll, frames/frameNavs,
+  imgPending (removed in nodeRemoved, or on completion), framesPainted and
+  scrollEvents (rebuilt each frame), autofocus (capped at 64, cleared),
+  svgImageDocs/smil images (image-cache documents, capped). Remaining:
+  `imgEntry.nodes` holds elements whose fetch is in flight (released when
+  it completes or the document is unloaded), and repeated src flips of one
+  element while both URLs load append it more than once.
+- Request for style (found by the GC test): `style/changes.go`
+  `changeLog.sub` records every mutated element and its ancestors,
+  removed or never-inserted ones included (an attribute set on a detached
+  element), and only forgets them at the next unattributed change or past
+  `maxChangeLog` (2^17) entries. Each entry keeps the element's whole
+  subtree alive, so a page can pin up to 2^17 detached subtrees. Entries
+  older than the oldest epoch a consumer still holds could be dropped, or
+  removed elements skipped. The engine test calls `InvalidateStyles` first
+  to measure only the engine's bookkeeping.
+  Done (perf-incremental-2): the log records only connected nodes, drops
+  the entries of removed subtrees with the removal record, records
+  inserted subtrees on insertion (moved subtrees still report a change)
+  and prunes entries older than the previous ChangeEpoch; the
+  PaintChanges backing array is cleared too. Test:
+  `style.TestChangeLogReleasesDetached` (weak pointers + GC, no full
+  reset). The `InvalidateStyles` call in the engine test is no longer
+  needed.
+- P2 "clipboard thenable can invoke authorized completion repeatedly"
+  (engine part): `webHost.WriteClipboard`/`ReadClipboard` (the privileged
+  receiver) now refuse a document that is not current (navigated away
+  from, frame removed, ancestor not current) or is running
+  beforeunload/pagehide/unload handlers. Test:
+  `TestClipboardReceiverNeedsActiveDocument`.
+
+## Page-load pipeline (load-pipeline, perf round, 2026-12-23)
+- fetch.go: priority scheduling (style/font > blocking scripts/frames >
+  defer/module scripts > images/async scripts > favicon; fetchpriority
+  adjusts), HTTP/2 origins get 32 concurrent requests (Loader.Multiplexed
+  or the connection's ALPN), an https origin of unknown protocol gets one
+  request until its connection is up (no burst of six TLS dials to an h2
+  server), low-priority jobs limited to 2 while a style sheet is pending
+  and 6 while more important jobs are pending (an h2 server shares its
+  bandwidth between all streams). Fixed a slot leak: a job admitted by
+  pump whose context ended before its goroutine ran never gave its slot
+  back.
+- lazyimg.go: loading=lazy images (scripting on) load once a rendering
+  step finds them within 1250px of the viewport; they do not delay load.
+  WaitIdle waits for the first check. Not done: lazy iframes, lazy images
+  inside scrollers measured against the scroller's clip.
+- Preload scanner (scripts.go): resumable over a streamed document;
+  finds images (src/srcset/sizes, <picture> sources with the same
+  selection code as updateImage: chooseImageSource), module and
+  crossorigin scripts (CORS preloads reused by fetchCORS with the same
+  credentials mode), <link rel=preload> as=style/script/image/font, and
+  <base> in document order. Not done: modulepreload (the module graph
+  fetches through webapi), imagesrcset on preload links, @import and font
+  URLs inside fetched CSS (fonts are discovered at layout).
+  The scanner (preloadscan.go) tokenizes like the HTML tokenizer (tags
+  with attributes, comments, raw text and script escape states,
+  plaintext, CDATA in foreign content), simulates namespaces (svg/math,
+  breakouts, integration points) and template inertness, and applies the
+  consumer's conditions; `TestPreloadScanMatchesParser`. Open:
+  - Referrer policy: the scanner applies the element's referrerpolicy and
+    <meta name=referrer> to its requests, but the parser's own
+    subresource fetches (fetchSub/fetchCORS: img, script, link) apply
+    neither, nor the document's Referrer-Policy header (not kept by
+    docState). When they do, pass the same policy from the consumer.
+  - CSP: no fetch directives are enforced (SECURITY_STATUS PARSE-03). When
+    they are, scanElement must check the same policy before startPreload
+    (the scanner stops at <meta http-equiv=content-security-policy> so it
+    never runs ahead of a meta policy).
+    Violations must then be reported with webapi
+    `Window.ReportCSPViolation` (fires securitypolicyviolation as a task,
+    capped per window): Element nil for request violations (blocked
+    <script src>, <img src>: Chromium and CSP3 target the document), the
+    element for inline ones (inline <script>/<style>, handler and style
+    attributes, blockedURI "inline"); BlockedURI via
+    webapi.StripURLForReport; StatusCode the document's HTTP status.
+    Oracle case js/csp-violation-event-dispatch is XFAIL until then.
+    Content-Security-Policy-Report-Only is not parsed at all; report-uri/
+    report-to must not send reports until a bounded Reporting design
+    exists.
+  - html: the scanner has its own tokenizer for tags; an exported
+    incremental tag tokenizer in package html (attribute decoding
+    including the legacy named references) would remove the duplication
+    and the "inexact value: not preloaded" fallback for &para-style
+    references without ';'.
+- streamparse.go: top-level HTML documents are parsed as they arrive
+  (netload.FetchStream): commit at the headers, preload scan per chunk,
+  parseStep feeds complete tags, the first paint may happen as soon as the
+  parser waits for the network (render.go parserStarved) instead of
+  firstPaintDelay. Frames and non-HTML documents still load whole.
+- Lazy images: an image already in the list of available images loads
+  at once; a deferred one reports a loading state (img.complete false);
+  layout does not re-run updateImage for it; loading=lazy -> eager starts
+  it; lazy loads never delay the load event (Chrome).
+- Navigation timing of a streamed document: streamTake sets
+  perf.Fetch.ResponseEnd at the body's end, but webapi copies the
+  navigation entry when the window is created (installPerfTimeline), so
+  performance.getEntriesByType('navigation')[0].responseEnd still reports
+  the headers' time. Needs a webapi hook to update the entry
+  (recorded in webapi/TODO.md).
+- `<link rel=expect blocking=render>` is not implemented: WPT
+  html/dom/render-blocking passes only because small documents arrive in
+  one piece (netload reads what has arrived with the prefix) and parse
+  without yielding. A document streamed over a slow network would paint
+  and run rAF before the expected element. Also rAF callbacks run while
+  style sheets block rendering (lightStep), unlike the spec.
+- style.Resolver.SheetNodes() (style/style.go) caches the sheet node
+  list while mutation records say no style/link/base/meta node changed;
+  Resolver.Sheets() and webapi documentSheets (Resolver.SheetsKey) use
+  it. amazon.fr reads document.styleSheets after nearly every mutation,
+  which walked the DOM twice per call (10.5 s of a 328 s amazon-search
+  profile on pc19). Bench, 15k-node document with one unrelated
+  attribute change per call: Sheets() 244 us -> 7.4 us.
+- preloadlink.go: `<link rel=preload>` (as=style/script/image/font/
+  fetch, type and media checks, crossorigin) and `rel=modulepreload`
+  elements, parser- or script-inserted, fetch into the preload cache /
+  module map and fire load or error (React 19 / Next.js navigations wait
+  for it). Not done: integrity (no SRI in the engine), imagesrcset/
+  imagesizes on preload links, as=track/audio/video/document/worker,
+  the "unused preload" console warning.
+- modgraph.go: a module script runs once its static import graph is
+  fetched (webapi PrefetchModuleGraph: concurrent, loop not blocked).
+  dynamic import() still loads its graph through the synchronous
+  LoadModule path (js hostLoad on the loop); it should go through the
+  same prefetch before linking (needs a js hook: an async host load for
+  dynamic import).
+- Still parser-blocking: a classic script in the body blocks the event
+  loop while it downloads (fut.wait), so nothing paints meanwhile;
+  Chrome paints the content above it. Needs the html parser to pause at
+  a script and resume from a task.
+
+## Parallel raster (raster, perf round, 2026-12-23)
+
+- render.go `paintInto` and tiles.go `paintBand` wrap the layout paint in
+  `c.BeginParallel(rasterWorkers())` ... `c.Flush()` (tiles.go owns
+  `rasterWorkers`/`parallelRaster`): layout records, gfx rasterizes in
+  horizontal stripes on GOMAXPROCS goroutines, pixel-identical to the
+  sequential path. Set `parallelRaster = false` to compare. Anything that
+  needs the pixels mid-paint (Canvas.Target/Image) still works (gfx
+  rasterizes what was recorded and resumes recording later).
+
+amazon-settle (2026-12-23):
+- CSS animation / Web Animation ticks now restyle the animated elements
+  through `style.Resolver.RestyleElements` (recompute + DiffStyles) instead
+  of dropping their subtrees, and layoutTree reuses the tree (RestylePaint)
+  when every resGen bump since it was built came from animations and only
+  paint-level properties changed: the amazon.fr home skeleton shimmer
+  (background-position) relaid out and fully repainted ~18 times/s before.
+- `imageFor`'s SVG raster keys on loadGen, not resGen (re-rasterized on
+  every animation frame before).
+- Left: image arrivals lay out from scratch (layout/TODO.md amazon-settle)
+  and drop the tile cache (loadGen).
+- Left (paint, perf-incremental-2): the amazon.fr product page never
+  settles because 7 skeleton-loader elements (`._aXZlL_ske*`, CSS
+  background-position shimmer) animate forever and animated images used
+  as CSS backgrounds set `animFull` (markAnimDirty: bgUse), which drops the
+  whole tile cache on every image frame. Per frame after the restyle fixes
+  (pick-variant step, 30 s, pc18): renderStep 6.7 s = paintTiled 2.5 s
+  (layerSplit -> buildDisplayList 1.9 s: RestylePaint's lazyDisplayList
+  rebuilds the whole display list for a paint-only change of 7 boxes) +
+  paintFrame 2.5 s (direct full-viewport paint when paintTiled declines)
+  + layoutTree/RestylePaint 1.0 s; GC 7 s. Wanted: a display-list patch for
+  RestylePaint swaps, a dirty rect (boxes using the image) instead of
+  animFull for background GIFs, and skipping repaint of animated boxes
+  outside the viewport.
+
+## External SVG resource documents (dogfix-dev round 2, 2026-12-23)
+
+`<use href="sprite.svg#id">` (svgres.go, `provider.SVGResource`, svg.ExternalDocuments): CORS mode
+"same-origin" fetch (secfetch.SameOrigin; cross-origin URLs and redirects fail, data:/blob:/file: are refused),
+image/svg+xml or XML MIME types only, at most 8 MiB and 200k nodes per document and 64 documents per page,
+parsed off the loop, never scripted, marked as an SVG image document (restricted provider: no subresources).
+The fetch delays the load event; arrival repaints (loadGen), no relayout. Left:
+- Hit testing (`layout.SVGHitTest = svg.HitTest`) runs without the provider, so external instances are not hit
+  (the `<svg>` element is). A hook variant taking the provider would fix it.
+- The documents are per page (no cross-page memory cache beyond the HTTP cache).
+
+## Small mutations on large documents (dogfix-dev round 2, 2026-12-23)
+
+For the dogfix-reference ("every click relays out the whole document") and amazon product-page agents: the
+GitHub blame scroll regression had generic causes, fixed in layout/dom/style/css (details in layout/TODO.md,
+"dogfix-dev: small mutations on large documents"): layout `langDirty` from records whose target is detached or
+a shadow root (disabled all box reuse), full style flushes from custom element upgrades and attachShadow
+(unrecorded bumps), whole-subtree restyles from custom-property-only changes and from featureless
+child-combinator subjects after `:first-child` flips. If your sites still relayout everything, check those
+first (layout `reusable`/langDirty, `Doc.UnrecordedVersion` changes between frames).
+
+## <picture> relevant mutations (dogfix picture-source-no-img-src, 2026-12-23)
+Done: inserting/removing a `<source>` before an img in a `<picture>`, changing a source's
+srcset/sizes/media/type/width/height, and viewport changes (media-conditioned sources) re-run the img's
+source selection (images.go pictureSourcesChanged, doc.go onMutation/attrChanged/viewportChanged);
+`currentSrc` is the selected URL (webapi ImageCurrentURLer). Deferred:
+* The selected `<source>`'s width/height attributes are not yet the img's "dimension attribute source"
+  (HTML: they map to the img's width/height presentational hints when that source is selected). Needs
+  style/hints.go to ask the engine which source was selected (or the engine to expose it as a hint hook).
+  Not observable when the img's natural size matches (the apple.com case).
+* Sibling walks over a `<picture>` are capped at 256 children (maxPictureWalk): a source after the 256th
+  child is never a candidate (pathological markup only; keeps script-driven insertion linear).
+* The img's own crossorigin/referrerpolicy changes are HTML relevant mutations too, but attrChanged only
+  re-selects on src/srcset/sizes (updateImage's comment assumes crossorigin is included). Left alone here:
+  crossorigin provenance has dedicated security tests (security_reaudit_test.go churn cases); verify there.
+
+## Off-loop CSS parse / font decode, render-blocking sheets (perf-parse agent, 2026-12-23, done)
+Done: style sheets (link and @import) are decoded and parsed on the fetch worker (styles.go
+parseSheetOffLoop, via decodeAfter; the charset fallback is the document's at fetch start, the
+nosniff/MIME check and byte accounting stay on the loop, applySheet installs in document order and
+parses inline only when the worker did not); web fonts are WOFF2/WOFF-decoded and validated on the
+worker (webfonts.go decodeFontOffLoop; opaque responses are not decoded); syncFontFaces reuses faces
+by rule pointer, then by family+base+text for re-parsed sheets. Only parser-inserted (or XML), media-
+matching sheets block scripts; those and `blocking=render` ones block rendering (sheetBlocking;
+sheetblock_test.go).
+Left: non-matching (media=print) sheets are still fetched at normal priority (browsers fetch them
+at lowest priority, after the critical path). Inline <style> sheets are still parsed on the loop
+(they are needed synchronously).
+
+## Ctrl+wheel / default-passive wheel listeners (dogfix ctrl-wheel-not-delivered, 2026-12-23)
+Done: `wheelzoom.go` (`Page.SendZoomWheel`: dispatch at the innermost frame, cancelable, no scroll, reports
+canceled); `SendInput` Ctrl+wheel is dispatched without scrolling too (headful browsers zoom instead);
+webapi applies the DOM default-passive rule (wheel/mousewheel/touchstart/touchmove on window, document,
+root, body). Pointer events report detail 0 and got/lostpointercapture are PointerEvents. Left:
+- No legacy `mousewheel` event; wheel events are always cancelable (Chromium dispatches non-blocking,
+  cancelable=false, when only passive listeners exist, and after an uncanceled first event of a scroll
+  sequence - wheel scroll latching).
+
+## Back/forward cache (bfcache agent, 2026-12-23)
+
+engine/bfcache.go (design in its header comment); webapi/bfcache.go is the
+window side (blockers, freeze, eviction requests, notRestoredReasons).
+Eligibility follows Chromium 156 as checked with the oracle
+(testdata/oracle/interact/bfcache-*.json; the new spec field
+`"cacheable": true` serves a case with no-cache instead of no-store):
+a document whose main resource has Cache-Control: no-store is cached and
+restored unless a fetch()/XHR of it received a no-store response (reasons
+masked, response-cache-control-no-store,
+response-cache-control-no-store-with-js-network-request) or its cookies
+changed since it committed, before it was left or while cached
+(response-cache-control-no-store); an unload listener blocks and is
+reported as "masked" (Chromium desktop), event order pagehide ->
+visibilitychange -> freeze / resume -> visibilitychange -> pageshow, and a
+timer due while frozen fires after pageshow.
+
+Coordination: bfRestore calls ds.fireTraversal (doc.go, owned by the
+reference-dogfix agent) when the restored document is entered at another of
+its own entries (pushState entries); the only doc.go edits are the
+docState.bf field and `ds.bf.frozen` in checkpoint(). nav.go: commit calls
+bfStore/bfNotRestored, historyGoFrom calls bfRestore before the POST
+check, trimHist/commit call bfPrune.
+
+Not done / gaps:
+- window.opener is always null in this engine (noopener everywhere), so
+  there is no "related-active-contents" blocker; add one if openers are
+  implemented.
+- No WebTransport/WebRTC (no blockers needed). `storage` events are not
+  implemented at all (see Storage above), so none can reach frozen pages.
+- Tasks of a frozen document are queued (bounded, eviction past 4096) and
+  run after pageshow, except "navigation" tasks (pagehide handlers, meta
+  refresh), which are dropped: a meta refresh pending when the page was left
+  does not resume after a restore (Chromium resumes it).
+- Subresource fetches still on the network when a page is frozen (lazy
+  images, script-inserted loads after load) complete into the queue; only
+  fetch()/XHR in flight block caching (Chromium buffers and evicts on
+  redirect/size/timeout instead).
+- A running worker task is not interrupted by the freeze (workers stop at
+  their next task boundary).
+- notRestoredReasons reports the top-level document only (children is
+  empty; frame reasons are merged into the top-level list).
+- Cleared cookies/site data evict other pages' caches lazily (on Back or
+  the next 30 s expiry check); there is no Clear-Site-Data header support.
+- Chromium also refuses some plain no-store pages under the oracle harness
+  with "response-cache-control-no-store-with-js-network-request" although
+  they make no request (only in some runs, so no oracle case asserts that a
+  plain no-store page is restored); testdata/oracle/interact/
+  bfcache-no-store-restored.* actually checks the XHR variant (rename it to
+  bfcache-no-store-xhr-not-restored; this agent cannot move files).
+- Chromium gives no-store pages a shorter cache lifetime; not done.
+- A frozen document's CSS animations and document timeline keep wall-clock
+  time (they jump forward on restore, as the timeline is time-based).
+
+## Hit memo and scaled images (perf round, 2026-12-23)
+
+- hitmemo.go: cursor/status updates, frame routing and the event target
+  share one layout.HitInfo query per pointer position, memoized while the
+  tree, its HitState, doc.Version and p.frames are unchanged.
+- paintcache.go also stores gfx.Scaled entries (device-size resampled
+  images) under the same byte budget/LRU; dropSource drops them with the
+  image's mips.
+
+## History traversal scroll and fragments (dogfix-reference, 2026-12-23)
+
+- Same-document traversal follows HTML "update document for history step
+  application": popstate, then "restore persisted state" (webapi calls
+  `webHost.RestorePersistedState` from `Window.PopState`, doc.go
+  `restoreTraversal`): the entry's persisted scroll (histEntry.scrollSaved)
+  is restored with scrollRestoration "auto", the fragment is scrolled to
+  only without one; :target follows the entry; hashchange is a task.
+  Fragment navigations fire popstate (state null) before the scroll and
+  hashchange, as Chromium and Firefox do.
+- Cross-document traversals and reloads (ds.restoreScroll) restore as soon
+  as the document is tall enough (`tryRestoreScroll`, after each layout in
+  render.go `layoutTree`), clamped at the load event; the user's scrolling
+  (scrollBy, scrollbar drag) cancels a pending restoration. A page restored
+  from the back/forward cache (bfcache agent) keeps its live scroll offsets
+  and does not need this path: don't set restoreScroll for it.
+- Empty fragments: `*url.URL` cannot carry "#" with an empty fragment, so
+  docState.emptyFrag / histEntry.emptyFrag keep it (`setURLFrag`,
+  `urlString`); dom.Document.ResolveURL keeps the "#", Location reads the
+  document URL string. Not yet: a cross-document navigation to "page#"
+  commits without the "#" (commit builds the entry from finalURL), and
+  scrollRestoration is per window, not per entry.

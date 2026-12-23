@@ -85,3 +85,14 @@ engine side in engine/TODO.md.
   from URLs to 1024, and `painter.text` never shapes more than 8192 runes.
   `TestNeonUIHugeURLAndTitle`.
 - Other findings (1, 3, 5, 7-12, S1) are engine-only.
+
+## Ctrl+wheel goes to the page first (dogfix ctrl-wheel-not-delivered, 2026-12-23)
+Done: `wheelzoom.go` sends Ctrl/accel+wheel to the page (`engine.Page.SendZoomWheel`) and zooms only
+when the page did not cancel it, or did not answer within `wheelZoomTimeout` (300 ms; the late answer is
+ignored). Small deltas (pinch, high-resolution wheels) accumulate to one step per 20 chrome px.
+`TestUICtrlWheelGoesToPage`. Left:
+- Browser zoom stays discrete (the zoom steps), not continuous with the pinch scale as in Chromium.
+- Unlike Chromium we always wait for the page's answer (up to the timeout), even when it has no
+  non-passive wheel listener; an engine query "any blocking wheel listener under the pointer" would let
+  the UI zoom at once on such pages.
+- Ctrl+wheel over the toolbar still zooms (Chromium ignores it there).

@@ -68,7 +68,7 @@ func TestParserRecovery(t *testing.T) {
 		{"a{color:red}<!-- b{color:blue} -->", 2, nil},
 		{"a{color:\"unterminated\n; width: 1px}", 1, func(t *testing.T, s *Stylesheet) {
 			r := s.Rules[0].(*StyleRule)
-			if len(r.parsed) != 1 || r.parsed[0].id != PropertyID("width") {
+			if p := r.compiledDecls(); len(p) != 1 || p[0].id != PropertyID("width") {
 				t.Errorf("decls: %v", r.CSSText())
 			}
 		}},
@@ -82,7 +82,7 @@ func TestParserRecovery(t *testing.T) {
 			}
 		}},
 		{"a { color: red !important !important }", 1, func(t *testing.T, s *Stylesheet) {
-			if len(s.Rules[0].(*StyleRule).parsed) != 0 {
+			if len(s.Rules[0].(*StyleRule).compiledDecls()) != 0 {
 				t.Errorf("double !important should be invalid")
 			}
 		}},

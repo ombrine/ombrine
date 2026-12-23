@@ -2,6 +2,7 @@ package layout
 
 import (
 	"math"
+	"strings"
 
 	"browser/css"
 	"browser/dom"
@@ -25,10 +26,19 @@ func (p *painter) paintText(it *ditem) {
 		return
 	}
 	col := cs.Color
+	if f := cs.WebkitTextFillColor; !f.Current {
+		// -webkit-text-fill-color (currentcolor by default) fills the glyphs
+		col = f
+	}
+	// -webkit-text-stroke: only when it paints, so plain text keeps the
+	// glyph-mask fast path alone.
+	sw, scol := textStroke(cs)
+	strokeFirst := sw > 0 && strokeBeforeFill(cs.PaintOrder)
 	ox := it.ox + fr.x
 	base := it.oy + fr.baseline
 	origin := geom.Pt(ox, base)
-	// shadows (first shadow on top: paint in reverse)
+	// shadows (first shadow on top: paint in reverse); as in Chromium, they
+	// are cast by the glyph fill shape only, never by -webkit-text-stroke
 	for i := len(cs.TextShadow) - 1; i >= 0; i-- {
 		s := cs.TextShadow[i]
 		if s.Color.IsTransparent() {
@@ -60,11 +70,16 @@ func (p *painter) paintText(it *ditem) {
 	}
 	// underline and overline are painted below the text, line-through above
 	p.paintDecorationsKind(it, 0, 0, nil, css.TextDecorationUnderline|css.TextDecorationOverline)
-	p.drawRun(fr, origin, col)
+	p.fillStrokeRun(fr, origin, col, sw, scol, strokeFirst)
 	if selColor != nil && !selRect.Empty() {
 		p.c.Save()
 		p.c.ClipRect(selRect)
-		p.drawRun(fr, origin, *selColor)
+		ssc := scol
+		if cs.WebkitTextStrokeColor.Current {
+			// an inherited currentcolor stroke follows the ::selection color
+			ssc = *selColor
+		}
+		p.fillStrokeRun(fr, origin, *selColor, sw, ssc, strokeFirst)
 		p.c.Restore()
 	}
 	p.paintDecorationsKind(it, 0, 0, nil, css.TextDecorationLineThrough)
@@ -81,7 +96,7 @@ func (p *painter) selectionColors(b *Box, cs *css.ComputedStyle) (css.Color, *cs
 		return e.bg, e.fg
 	}
 	e := selColors{bg: defaultSelectionBG}
-	if ps := p.t.r.PseudoStyle(el, css.PseudoSelection); ps != nil && pseudoMatches(p.t.r, el, css.PseudoSelection) {
+	if ps := p.t.r.PseudoBox(el, css.PseudoSelection); ps != nil {
 		if !ps.BackgroundColor.IsTransparent() {
 			e.bg = ps.BackgroundColor
 		} else {
@@ -109,6 +124,62 @@ func (p *painter) drawRun(fr *frag, origin geom.Point, col css.Color) {
 		return
 	}
 	text.DrawText(p.c, fr.glyphs, origin, solid(col))
+}
+
+// textStroke returns the -webkit-text-stroke width and color of cs, width
+// 0 when the stroke paints nothing.
+func textStroke(cs *css.ComputedStyle) (float64, css.Color) {
+	w := cs.WebkitTextStrokeWidth
+	if !(w > 0) || math.IsInf(w, 0) {
+		return 0, css.Color{}
+	}
+	c := cs.WebkitTextStrokeColor
+	if c.Current {
+		c = cs.Color // ::first-line may have changed color after resolution
+	}
+	if c.IsTransparent() {
+		return 0, css.Color{}
+	}
+	return w, c
+}
+
+// strokeBeforeFill reports whether paint-order puts the stroke under the
+// fill (Chromium honors paint-order for HTML text): listed keywords come
+// first, omitted ones follow in the default order fill, stroke, markers.
+func strokeBeforeFill(order string) bool {
+	if order == "" || order == "normal" {
+		return false
+	}
+	for _, k := range strings.Fields(order) {
+		switch k {
+		case "stroke":
+			return true
+		case "fill":
+			return false
+		}
+	}
+	return false
+}
+
+// fillStrokeRun fills a run with fill and, when sw > 0, strokes its glyph
+// outlines (stroke centered on the outline) in stroke, in paint order.
+func (p *painter) fillStrokeRun(fr *frag, origin geom.Point, fill css.Color, sw float64, stroke css.Color, strokeFirst bool) {
+	if strokeFirst {
+		p.strokeRun(fr, origin, sw, stroke)
+	}
+	p.drawRun(fr, origin, fill)
+	if !strokeFirst {
+		p.strokeRun(fr, origin, sw, stroke)
+	}
+}
+
+// strokeRun strokes the glyph outlines of a run (-webkit-text-stroke):
+// miter joins with Skia's default limit 4 and butt caps, as Blink.
+func (p *painter) strokeRun(fr *frag, origin geom.Point, sw float64, col css.Color) {
+	if len(fr.glyphs) == 0 || !(sw > 0) || col.IsTransparent() {
+		return
+	}
+	text.StrokeText(p.c, fr.glyphs, origin, gfx.StrokeStyle{Width: sw, Join: gfx.MiterJoin, MiterLimit: 4}, solid(col))
 }
 
 // hasColorGlyphs reports whether a run contains color glyphs (emoji):

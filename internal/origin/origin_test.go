@@ -89,3 +89,28 @@ func TestTupleFileIsOpaque(t *testing.T) {
 		t.Error("opaque origin not same-origin with itself")
 	}
 }
+
+// TestBlobInnerURLParser: the inner URL of a blob: URL is read by the
+// browser's URL parser (net/url disagrees on hosts and slashes), once,
+// and only http(s) inner URLs give a tuple origin.
+func TestBlobInnerURLParser(t *testing.T) {
+	for in, want := range map[string]string{
+		"blob:http://0x7f000001/uuid":        "http://127.0.0.1",
+		"blob:http://example.com:080/uuid":   "http://example.com",
+		"blob:http://[0:0:0:0:0:0:0:1]/uuid": "http://[::1]",
+		"blob:http://[::ffff:127.0.0.1]/u":   "http://[::ffff:7f00:1]",
+		"blob:http:/victim.com/uuid":         "http://victim.com",
+		"blob:https://fa\u00df.de/uuid":      "https://xn--fa-hia.de",
+		"blob:ftp://example.com/uuid":        "null",
+		"blob:blob:https://example.com/u":    "null",
+		"blob:file:///etc/passwd":            "null",
+	} {
+		u, err := url.Parse(in)
+		if err != nil {
+			t.Fatalf("%q: %v", in, err)
+		}
+		if got := FromURL(u).Serialize(); got != want {
+			t.Errorf("FromURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

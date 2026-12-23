@@ -1,0 +1,41 @@
+{
+  "title": "A Cache-Control: no-store page whose cookies change while it is in the back/forward cache (the next page sets one) is not restored: Back reloads it, notRestoredReasons names response-cache-control-no-store",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#go"
+    },
+    {
+      "do": "wait",
+      "ms": 700
+    },
+    {
+      "do": "until",
+      "cond": "location.search === '' && document.readyState === 'complete' && window.log && log.length > 0"
+    },
+    {
+      "do": "wait",
+      "ms": 100
+    },
+    {
+      "do": "frames",
+      "n": 2
+    }
+  ],
+  "probes": [
+    {
+      "js": "window.state || 'reloaded'"
+    },
+    {
+      "js": "log.join(' ')"
+    },
+    {
+      "js": "performance.getEntriesByType('navigation')[0].type"
+    },
+    {
+      "js": "performance.getEntriesByType('navigation')[0].notRestoredReasons.reasons.some(function(r){return r.reason === 'response-cache-control-no-store'})"
+    }
+  ]
+}

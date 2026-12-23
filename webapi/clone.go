@@ -6,7 +6,6 @@ import (
 	"image"
 	"strings"
 
-	"browser/dom"
 	"browser/js"
 )
 
@@ -450,8 +449,12 @@ func (w *Window) ser(v js.Value, st *serState, depth int) (*sval, error) {
 		return s, nil
 	}
 	if h := o.Host(); h != nil {
-		if de, ok := h.(*dom.DOMException); ok { // serializable platform object
+		if de, ok := domExceptionOf(h); ok { // serializable platform object
 			s := &sval{kind: svDOMException, s: de.Name, s2: de.Message}
+			if q, ok := h.(*quotaExceededError); ok {
+				cp := *q
+				s.host = &cp
+			}
 			st.memo[o] = s
 			return s, nil
 		}
@@ -771,6 +774,9 @@ func (w *Window) deser(s *sval, ds *deserState, depth int) (js.Value, error) {
 		}
 	case svDOMException:
 		v = w.newDOMException(s.s, s.s2)
+		if q, ok := s.host.(*quotaExceededError); ok {
+			w.setQuota(v, q)
+		}
 	case svPort:
 		if s.length < 0 || s.length >= len(ds.ports) {
 			return js.Null, errDeserialize

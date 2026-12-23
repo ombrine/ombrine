@@ -109,6 +109,7 @@ type sfntFace struct {
 	runeMap  map[rune]int32 // glyph id, -1 = missing
 	advances map[GlyphID]float64
 	paths    map[GlyphID]*gfx.Path
+	bounds   map[GlyphID]glyphBounds // GlyphPath bounds (glyphbounds.go)
 	kerns    map[uint32]float64
 
 	ligs ligatureTable // GSUB standard ligatures (read-only after load)
@@ -137,6 +138,7 @@ type sfntFace struct {
 	vi    *varInst
 
 	otInst *ot.Font  // layout font with this instance's coordinates (otface.go)
+	ots    otState   // layout tables of this face as a variation root (otface.go)
 	fast   fastCache // lock-free Latin-1 cmap and advance caches (otface.go)
 }
 

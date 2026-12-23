@@ -13,12 +13,12 @@ package webapi
 
 import (
 	"math"
-	"net/url"
 	"strings"
 	"time"
 
 	"browser/internal/origin"
 	"browser/js"
+	"browser/netload"
 )
 
 // NavigationTimingHost is an optional Host extension describing the
@@ -49,6 +49,16 @@ type NavigationTiming struct {
 	// Fetch is the document fetch (Name and InitiatorType are ignored; the
 	// Timing-Allow-Origin check does not apply).
 	Fetch ResourceTiming
+	// NotRestored, for a back_forward navigation that was not restored
+	// from the back/forward cache, lists why (notRestoredReasons); nil
+	// reports null.
+	NotRestored *NotRestoredReasons
+}
+
+// NotRestoredReasons are the reasons of the top-level document
+// (NotRestoredReasonDetails.reason strings, as in Chromium).
+type NotRestoredReasons struct {
+	Reasons []string
 }
 
 // ResourceTiming is one fetched resource, reported by the engine through
@@ -219,7 +229,7 @@ func (w *Window) taoPass(r ResourceTiming) bool {
 	}
 	same := true
 	for _, s := range urls {
-		u, err := url.Parse(s)
+		u, err := netload.ParseURL(s)
 		if err != nil {
 			same = false
 			break
@@ -485,7 +495,7 @@ var navAttrs = []struct {
 	{"redirectCount", func(w *Window) js.Value { return Int(w.perf.navT.redirectCount) }},
 	{"activationStart", func(w *Window) js.Value { return Num(0) }},
 	{"criticalCHRestart", func(w *Window) js.Value { return Num(0) }},
-	{"notRestoredReasons", func(w *Window) js.Value { return js.Null }},
+	{"notRestoredReasons", func(w *Window) js.Value { return w.notRestoredReasons() }},
 	{"confidence", func(w *Window) js.Value { return w.timingConfidence() }},
 }
 

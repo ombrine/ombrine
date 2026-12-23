@@ -13,6 +13,14 @@
 - `layout`: use `FillRect` (analytic coverage) for borders/backgrounds where possible;
   `RoundRect` + `CornerRadii.Normalized` implement CSS border-radius; box-shadow can be built
   with `RasterizeMask` + `BlurAlpha` + `FillMask`; text decorations from `text.MetricsAt`.
+- From layout/engine (tile cache): `text.DrawText` places glyphs at `iy := int(math.Round(y))`
+  (draw.go). `math.Round` rounds halves away from zero, so a baseline at device y = k+0.5
+  lands on k+1 when positive but on k when the canvas origin is shifted so that y is
+  negative (-0.5 -> -1). The tile cache paints bands with an integer device offset, and a
+  glyph crossing a band's top edge with a half-pixel baseline is drawn one pixel higher in
+  the band than in a direct frame paint (seen at DPR 1.5: 6 pixels of one glyph stem). Fix:
+  `int(math.Floor(y + 0.5))` (and the same for any other origin-dependent rounding, e.g.
+  shadow offsets). engine's TestTileCacheRandomMutations uses DPR 1 and 2 until then.
 - `svg`: filters live in `gfx/filter` (pixel-space primitives; region/unit resolution and
   primitive chaining are the svg package's job). `RadialGradient.ClampFocalSVG11` for SVG 1.1
   focal clamping; SVG 2 focal circles map directly to the two-circle model. A degenerate SVG
@@ -21,7 +29,54 @@
   `Path.PointAtLength`, `Path.Flatten`.
 
 ## gfx
-- No row-parallel rasterization/compositing yet (single goroutine per Canvas).
+- Parallel rasterization (deferred.go): `Canvas.BeginParallel(n)` records drawing/state
+  operations (closures; gradients/patterns resolved against the recording CTM, clips
+  computed once at record time and shared read-only) and `Flush` replays them in
+  cost-balanced horizontal stripes on n goroutines, each stripe a Canvas on a SubImage of
+  the target; drawing ops outside a stripe's rows are skipped, state ops run on every
+  stripe. Output is pixel-identical to direct painting (TestDeferredMatchesDirect, 500
+  random scenes incl. layers, shadows, unbounded ops and Target() rewrites). engine's
+  paintInto and tile band paints use it with GOMAXPROCS workers. Target()/Image() with
+  layers open rasterize the recording with the open layers as full-size shared images
+  (each stripe writes its rows) and recording resumes once those layers are popped.
+  Falls back to direct painting with an interrupt hook (SetInterrupt) or a layer open at
+  BeginParallel. A recording is bounded by 1M ops and ~32 MiB (copied paths, masks,
+  converted images, clip coverage; each buffer counted once): the operation that would
+  exceed either first rasterizes what was recorded, then starts the next recording (or
+  runs directly while layers are open), so the state at the cut is exact
+  (TestDeferredOpLimitAtStateOp, TestDeferredByteBudget). A panic during replay is
+  contained and reported by `ReplayFailed`; engine then repaints the region directly and
+  does not keep the band as valid (TestTileCacheReplayFailure). Remaining sequential work during a
+  recorded paint is the caller's (layout traversal, svg styling, layout's blurredFill
+  shadow masks) plus clip setup; one Canvas is still single-threaded while recording.
+- Lazy path clips (lazyclip.go): ClipPath with a bounding box of 4K+ device pixels keeps
+  the flattened edges bucketed by 16-row chunk and rasterizes chunks on first use
+  (sync.Once; stripes share them). The clip box is the bounds of the edges, which can be
+  one pixel larger than the eager path's (that shrinks to nonzero 8-bit coverage); pixels
+  are identical (TestLazyClipMatchesEager), but ClipBounds-dependent code (layer sizes,
+  layout's text-shadow offset rounding) can see the difference.
+- Pooled pixel buffers (bufpool.go): layers, shadow temporaries and stripe scratch come from
+  power-of-two sync.Pools. A layer's image returned by Target is invalid after PopLayer.
+- Compositing kernels (SIMD write-up, no assembly per the project rules): after the
+  parallel replay, srcOverSpan/srcOverSolid with unpack4/pack4/mul4 are ~25-30% of stripe
+  CPU on amazon.fr (bilinearRow ~9%, rasterizer.render ~15%). Measured on a Zen3 lab
+  host (1024-px rows in L1): srcOverSpan 4.8 ns/px for translucent sources, 6.0 ns/px with
+  a coverage mask, 1.8 ns/px for opaque/transparent runs (after the 32-bit load/store
+  rewrite, which made the run case 1.7x faster; scratch benchmark, not in the repo). An
+  SSE2/AVX2 kernel does 4-8 pixels per multiply (pmullw + the same /255 rounding) at
+  well under 1 ns/px: >5x on those loops, ~1.2-1.4x on total stripe time. Not written.
+- Not done: a canvas shadow (SetShadow) crossing several stripes is rendered and blurred
+  by each stripe for its rows plus the blur reach (3 sigma above and below), so a 16 px
+  blur on 33-row stripes blurs ~4x the rows of a direct paint (BenchmarkPageParallel:
+  only 2.3x faster on 12 threads, compositeShadow 59% of CPU). Computing the blurred
+  alpha of a recorded shadow op once (sync.Once per op, shared like lazy clips) would fix
+  it. layout's box-shadows don't use SetShadow (blurredFill blurs at record time), so this
+  matters for canvas 2D and text-shadow. Without a mip cache (SetMipCache), every stripe
+  also builds its own DrawImage mipmaps.
+- Not done: text.drawMasked looks up/rasterizes glyph masks and merges a run's glyphs
+  into one Alpha at record time (sequential, ~5% of the recording time on amazon.fr);
+  only the final FillMask is striped. Merging per stripe (a recorded op holding the
+  placed glyphs) would move that part to the stripes.
 - Gradient colors come from a 1024-entry LUT (hard stops are smeared over ~1/1024 of the
   gradient length); no dithering.
 - Shadow offsets are rounded to whole device pixels; shadow blur uses gfx/filter.BlurAlpha.
@@ -36,8 +91,8 @@
 - Stroker: curves are flattened before offsetting (round joins at curve-interior vertices);
   SVG 2 `arcs` join is not implemented (MiterClip is). Dashes on closed paths join the
   wrap-around dash.
-- Layers allocate a full RGBA buffer the size of the current clip bounds; depth capped at 64
-  (deeper pushes are no-ops that draw directly).
+- Layers allocate (from the pool) an RGBA buffer the size of the current clip bounds; depth
+  capped at 64 (deeper pushes are no-ops that draw directly).
 - Clips (clip.go): pixel-aligned rects only shrink the clip box; rects with fractional
   edges under axis-aligned transforms are stored as row bands sharing one coverage row
   (O(width), no mask); other paths as 8-bit coverage over their nonzero bounds. Clip
@@ -269,3 +324,34 @@ tests fail on the pre-fix code (32-bit ones under GOARCH=386) and pass on amd64 
 - (resolved) gfx/text `sfntFace.ligatures` lookups: sfnt faces now shape
   through gfx/text/ot, which uses digest-filtered lookups and lock-free
   cmap and advance caches for Latin-1.
+
+## cold-render (2026-12-23): text shaping
+
+- gfx/text/shapecache.go: Shape results for MatchedFace faces are cached
+  process-wide (key: font DB + generation, matched style, fallback chain face
+  IDs, size, options, text; two generations of 8 MB; texts up to 2 KB; calls
+  with font features or variations bypass it). FlushShapeCache drops it.
+  Relayouts of amazon-sized pages hit fully; wikipedia-sized pages exceed
+  the budget (Glyph is 80 bytes: a compact cached form would fit 2-3x more).
+- ot fallbackMarkPosition (fonts without GPOS marks) looked up the
+  outline extents of every base glyph, marks or not; it now looks them up
+  at the first mark, and sfntFace caches outline bounds (glyphbounds.go).
+  It was half of Shape in the amazon-search scenario.
+
+## Scaled-image cache and FillRing (perf round, 2026-12-23)
+
+- scalecache.go: when the MipCache also implements `ScaledCache` (the
+  engine's per-document paint cache does), axis-aligned filtered
+  `DrawImage*` calls keep the resampled device pixels, filled lazily per
+  row (parallel stripes fill disjoint rows), keyed by source identity and
+  pixel buffer, src/dst rects, CTM, filter, clamp and the painted span.
+  Output is byte-identical (TestScaledCacheDifferential). Rotated/skewed
+  draws, nearest filtering, windowed patterns, shadows and recording
+  canvases are not cached. Entries over 16 MB are not cached.
+- ring.go: `FillRing` (border rings): straight runs are computed
+  analytically, corners rasterized; pixel-identical to the even-odd path
+  fill when every side is at least one device pixel (even-odd area
+  folding differs for thinner sides; FillRing is the exact one there).
+  `rasterizer.render` now reuses its `active` scratch slice (it was
+  allocated on every call). Corner rasterization (addLine/accumulate)
+  is what is left of the border cost.

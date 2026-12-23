@@ -1,0 +1,22 @@
+{
+  "title": "-webkit-text-stroke strokes the glyph outlines after the fill; -webkit-text-fill-color replaces color for the fill (transparent fill: outline only)",
+  "source": "dogfood reduction (netflix.com rank numerals: color:#414141; -webkit-text-stroke:4px #fff painted as flat grey digits; outline-only headings invisible)",
+  "tolerance": 1,
+  "probes": [
+    {"css": "#a", "prop": "-webkit-text-stroke-width"},
+    {"css": "#c", "prop": "-webkit-text-fill-color"},
+    {"paint": "#0000ff", "note": "4px stroke around a #414141 digit: the outline box, 2px outside the glyph"},
+    {"paint": "#414141", "note": "the fill under the stroke: 2px inside the glyph"},
+    {"paint": "#00c000", "note": "color:transparent with a stroke: outline-only digits"},
+    {"paint": "#c000c0", "note": "-webkit-text-fill-color wins over color for the fill"},
+    {"paint": "#ff0000", "note": "color is not painted when -webkit-text-fill-color is set (null)"},
+    {"paint": "#ff8000", "note": "2px stroke of the filled word"},
+    {"paint": "#00c0c0", "note": "-webkit-text-fill-color:transparent: outline only"},
+    {"paint": "#000000", "note": "the transparent fill paints nothing (null)"},
+    {"paint": "#606060", "note": "paint-order:stroke puts the stroke under the fill: the fill covers the whole glyph"},
+    {"paint": "#c0c000", "note": "8px stroke under the fill"},
+    {"paint": "#ff00ff", "note": "text-shadow of outline-only text: cast by the glyph fill shape only, not by the stroke (Chromium)"},
+    {"paint": "#0080ff", "note": "background-clip:text includes the stroke area, even with a transparent stroke color (6px around the glyph)"},
+    {"pixels": true, "clip": [0, 0, 600, 360]}
+  ]
+}

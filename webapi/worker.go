@@ -43,9 +43,10 @@ const (
 // workerGroup is a page's worker budget, shared by its windows and
 // (nested) workers.
 type workerGroup struct {
-	mu  sync.Mutex
-	n   int
-	max int
+	mu   sync.Mutex
+	n    int
+	max  int
+	thaw chan struct{} // non-nil while frozen (back/forward cache, bfcache.go)
 }
 
 func (g *workerGroup) acquire() bool {
@@ -204,7 +205,7 @@ func (w *Window) installWorker() {
 		}
 		cfg := workerConfig{url: u, module: typ == "module", name: name, credentials: secfetch.CredSameOrigin,
 			origin: org, creatorOrigin: creator, creatorURL: w.docURL(), creatorSpace: w.addrSpace(), topURL: w.topDocURL(),
-			secure: netload.IsPotentiallyTrustworthy(w.docURL()), loader: w.host.Loader(), fonts: w.host.Fonts(),
+			secure: w.secureContext(), loader: w.host.Loader(), fonts: w.host.Fonts(),
 			nb: w.netBudget()}
 		if w.wk != nil {
 			cfg.partition, cfg.secure = w.wk.partition, w.wk.secure

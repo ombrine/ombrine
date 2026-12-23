@@ -1,0 +1,8 @@
+{
+  "title": "iframe.contentWindow is the same WindowProxy before and after the frame navigates from its initial about:blank document",
+  "source": "original (found writing dom/iframe-initial-about-blank)",
+  "probes": [
+    {"js": "R"}
+  ],
+  "known_failure": "webapi: WindowProxy objects are per Window (frames.go windowValue caches proxies by target Window), not per browsing context, so a navigation yields a new proxy"
+}

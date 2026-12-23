@@ -56,7 +56,6 @@ type docFonts struct {
 	ds      *docState
 	db      *text.FontDB
 	css     []*webFace            // CSS-connected faces in document order
-	byKey   map[string][]*webFace // CSS faces by rule identity (reuse across sheet changes)
 	fetches map[string]*fontFetch // per-URL fetches, shared by faces
 	bytes   int64                 // decoded font bytes
 	obs     func(webapi.FontFaceHandle)
@@ -87,7 +86,13 @@ type fontFetch struct {
 	done    bool
 	raw     []byte // decoded sfnt data
 	err     error
-	waiters []func([]byte, error)
+	waiters []func([]byte, bool, error)
+	valid   bool // raw passed text.ValidateWebFont
+	// decoded on the fetch worker (decodeFontOffLoop) before the future
+	// completes: WOFF/WOFF2 decompression and sfnt validation
+	dec    []byte
+	decErr error
+	decOK  bool
 }
 
 // webFace is one face: an @font-face rule or a FontFace made by script.
@@ -95,6 +100,7 @@ type fontFetch struct {
 type webFace struct {
 	df         *docFonts
 	rule       *css.FontFaceRule
+	ruleKey    string // faceKey(rule) (CSS-connected faces)
 	cssConn    bool
 	wf         *text.WebFace // registration with the document database (nil when not in the set)
 	status     webapi.FontFaceStatus
@@ -130,7 +136,7 @@ func (ds *docState) fontDB() *text.FontDB {
 
 func (ds *docState) webFonts() *docFonts {
 	if ds.wfonts == nil {
-		ds.wfonts = &docFonts{ds: ds, db: ds.p.fonts.NewDocumentDB(), byKey: map[string][]*webFace{},
+		ds.wfonts = &docFonts{ds: ds, db: ds.p.fonts.NewDocumentDB(),
 			fetches: map[string]*fontFetch{}}
 	}
 	return ds.wfonts
@@ -161,10 +167,22 @@ func (ds *docState) syncFontFaces() {
 		return
 	}
 	df.lastRules = append(df.lastRules[:0], rules...)
-	old := df.byKey
-	by := map[string][]*webFace{}
+	// Faces are kept for the same rule objects (looked up by pointer);
+	// only rules not seen before are compared by their text with the
+	// faces left over (a sheet parsed again with the same @font-face
+	// rules keeps its loaded faces), so serializing every rule on each
+	// sheet change is avoided.
+	oldByRule := make(map[*css.FontFaceRule][]*webFace, len(df.css))
+	for _, f := range df.css {
+		oldByRule[f.rule] = append(oldByRule[f.rule], f)
+	}
 	var list []*webFace
 	changed := false
+	type slot struct {
+		i int
+		r *css.FontFaceRule
+	}
+	var pending []slot // rules without a face of the same rule object
 	for _, r := range rules {
 		if r == nil || r.Family == "" || len(r.Sources) == 0 {
 			continue
@@ -172,29 +190,63 @@ func (ds *docState) syncFontFaces() {
 		if len(list) >= maxDocFontFaces {
 			break
 		}
-		key := r.Family + "\x00" + r.BaseURL + "\x00" + r.CSSText()
 		var f *webFace
-		if l := old[key]; len(l) > 0 {
-			f, old[key] = l[0], l[1:]
+		if l := oldByRule[r]; len(l) > 0 {
+			f, oldByRule[r] = l[0], l[1:]
 		} else {
-			f = &webFace{df: df, rule: r, cssConn: true}
+			pending = append(pending, slot{len(list), r})
+		}
+		list = append(list, f)
+	}
+	var byKey map[string][]*webFace
+	if len(pending) > 0 {
+		byKey = map[string][]*webFace{}
+		for _, l := range oldByRule {
+			for _, f := range l {
+				byKey[f.ruleKey] = append(byKey[f.ruleKey], f)
+			}
+		}
+	}
+	for _, p := range pending {
+		r := p.r
+		key := faceKey(r)
+		var f *webFace
+		if l := byKey[key]; len(l) > 0 {
+			f, byKey[key] = l[0], l[1:]
+			f.rule, f.ruleKey = r, key
+		} else {
+			f = &webFace{df: df, rule: r, cssConn: true, ruleKey: key}
 			df.register(f)
 			changed = true
 		}
-		by[key] = append(by[key], f)
-		list = append(list, f)
+		list[p.i] = f
 	}
-	for _, l := range old {
+	drop := func(l []*webFace) {
 		for _, f := range l {
 			f.removed = true
 			f.unregister()
 			changed = true
 		}
 	}
-	df.css, df.byKey = list, by
+	if byKey != nil {
+		for _, l := range byKey {
+			drop(l)
+		}
+	} else {
+		for _, l := range oldByRule {
+			drop(l)
+		}
+	}
+	df.css = list
 	if changed {
 		ds.fontsChanged()
 	}
+}
+
+// faceKey identifies an @font-face rule by its text (and base URL), to
+// keep a face across a re-parse of the same rule.
+func faceKey(r *css.FontFaceRule) string {
+	return r.Family + "\x00" + r.BaseURL + "\x00" + r.CSSText()
 }
 
 // register adds f to the document database, carrying its load state over.
@@ -372,7 +424,7 @@ func (f *webFace) trySource(i int) {
 		}
 		base := ds.baseURL()
 		if f.rule.BaseURL != "" {
-			if b, err := url.Parse(f.rule.BaseURL); err == nil {
+			if b, err := netload.ParseURL(f.rule.BaseURL); err == nil {
 				base = b
 			}
 		}
@@ -381,11 +433,11 @@ func (f *webFace) trySource(i int) {
 			continue
 		}
 		next := i + 1
-		df.fetch(u, func(raw []byte, err error) {
+		df.fetch(u, func(raw []byte, valid bool, err error) {
 			if f.gen != g || f.status != webapi.FontFaceLoading {
 				return
 			}
-			if err == nil {
+			if err == nil && !valid {
 				err = text.ValidateWebFont(raw)
 			}
 			if err == nil && f.wf != nil && !f.expired {
@@ -437,26 +489,57 @@ func (f *webFace) finish() {
 
 // fetch fetches a font URL once per document (CORS mode) and hands the
 // decoded data to cb on the event loop.
-func (df *docFonts) fetch(u *url.URL, cb func([]byte, error)) {
+func (df *docFonts) fetch(u *url.URL, cb func([]byte, bool, error)) {
 	ds := df.ds
 	key := u.String()
 	ff := df.fetches[key]
 	if ff == nil {
 		if len(df.fetches) >= maxDocFontFetches {
-			cb(nil, errFontLimit)
+			cb(nil, false, errFontLimit)
 			return
 		}
 		ff = &fontFetch{}
 		df.fetches[key] = ff
 		prov := &fetchProv{}
-		fut := ds.fetchCORS(u, netload.DestFont, webapi.CORSAnonymous, prov)
+		fut := decodeFontOffLoop(ds, ff, prov, ds.fetchCORS(u, netload.DestFont, webapi.CORSAnonymous, prov))
 		ds.onDone(fut, "networking", func() { df.completeFetch(ff, fut, prov) })
 	}
 	if ff.done {
-		cb(ff.raw, ff.err)
+		cb(ff.raw, ff.valid, ff.err)
 		return
 	}
 	ff.waiters = append(ff.waiters, cb)
+}
+
+// decodeFontOffLoop returns a future that completes like fut after the
+// font data was decoded (WOFF/WOFF2 to sfnt) and validated on a worker
+// goroutine (ff.dec), so the event loop only registers it. Both steps are
+// pure and bounded by the decoder's own limits; a panic is a decode
+// failure.
+func decodeFontOffLoop(ds *docState, ff *fontFetch, prov *fetchProv, fut *future) *future {
+	return ds.decodeAfter(fut, func(f *future) {
+		r := f.resp
+		if f.err != nil || r == nil || !r.OK() || len(r.Body) == 0 || prov.tainting == secfetch.Opaque {
+			return // completeFetch reports the error
+		}
+		defer func() {
+			if recover() != nil {
+				ff.dec, ff.decErr = nil, errors.New("font decoder failed")
+			}
+			ff.decOK = true
+		}()
+		raw, err := text.DecodeWebFont(r.Body)
+		if err == nil && raw == nil {
+			err = errors.New("font decoder failed")
+		}
+		if err == nil {
+			err = text.ValidateWebFont(raw)
+		}
+		if err != nil {
+			raw = nil
+		}
+		ff.dec, ff.decErr = raw, err
+	})
 }
 
 func (df *docFonts) completeFetch(ff *fontFetch, fut *future, prov *fetchProv) {
@@ -475,7 +558,13 @@ func (df *docFonts) completeFetch(ff *fontFetch, fut *future, prov *fetchProv) {
 	if err == nil {
 		df.ds.accountBytes(r)
 		var raw []byte
-		df.ds.p.safely("font", func() { raw, err = text.DecodeWebFont(r.Body) })
+		if ff.decOK {
+			raw, err = ff.dec, ff.decErr
+			ff.dec = nil
+			ff.valid = err == nil
+		} else {
+			df.ds.p.safely("font", func() { raw, err = text.DecodeWebFont(r.Body) })
+		}
 		if err == nil && raw == nil {
 			err = errors.New("font decoder failed")
 		}
@@ -493,7 +582,7 @@ func (df *docFonts) completeFetch(ff *fontFetch, fut *future, prov *fetchProv) {
 	ws := ff.waiters
 	ff.waiters = nil
 	for _, cb := range ws {
-		cb(ff.raw, ff.err)
+		cb(ff.raw, ff.valid, ff.err)
 	}
 }
 

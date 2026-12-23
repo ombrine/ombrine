@@ -645,8 +645,38 @@ func (l *Lexer) readUnicodeEscape() rune {
 	return v
 }
 
+// asciiID classifies ASCII bytes: 1 = identifier start, 2 = identifier
+// part only (digits).
+var asciiID = func() (t [256]uint8) {
+	for c := 'a'; c <= 'z'; c++ {
+		t[c] = 1
+	}
+	for c := 'A'; c <= 'Z'; c++ {
+		t[c] = 1
+	}
+	t['$'], t['_'] = 1, 1
+	for c := '0'; c <= '9'; c++ {
+		t[c] = 2
+	}
+	return
+}()
+
 func (l *Lexer) scanIdentifier(t *Token) {
 	start := l.pos
+	// fast path: ASCII identifier without escapes
+	if s := l.s; asciiID[s[start]] == 1 {
+		i := start + 1
+		for i < len(s) && asciiID[s[i]] != 0 {
+			i++
+		}
+		if i == len(s) || s[i] < 0x80 && s[i] != '\\' {
+			l.pos = i
+			t.Type = TName
+			t.Value = s[start:i]
+			t.Kw = lookupKeyword(t.Value)
+			return
+		}
+	}
 	var buf []byte
 	escaped := false
 	first := true
@@ -697,7 +727,7 @@ func (l *Lexer) scanIdentifier(t *Token) {
 		t.Value = l.s[start:l.pos]
 	}
 	t.Escaped = escaped
-	t.Kw = keywords[t.Value]
+	t.Kw = lookupKeyword(t.Value)
 }
 
 func (l *Lexer) scanString(t *Token, quote byte) {

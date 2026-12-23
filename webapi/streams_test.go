@@ -385,12 +385,13 @@ func TestStreamsHostile(t *testing.T) {
 		`let c; let s = new ReadableStream({start(x) { c = x; }}); const root = s; for (let i = 0; i < 2000; i++) s = s.tee()[0]; c.enqueue('deep'); c.close(); return (await readAll(s)).join();`, "deep",
 		`let s = new ReadableStream({start(c) { c.enqueue(1); c.close(); }}); for (let i = 0; i < 500; i++) s = s.pipeThrough(new TransformStream({transform(ch, c) { c.enqueue(ch + 1); }})); return (await readAll(s)).join();`, "501",
 		// brand checks and bad arguments never crash
-		`const out = []; const tryit = (f) => { try { const v = f(); out.push(v instanceof Promise ? 'P' : 'ok'); } catch (e) { out.push(e.name); } };
+		// (promise-returning operations reject on a bad `this`: WebIDL)
+		`const out = []; const tryit = (f) => { try { const v = f(); if (v instanceof Promise) v.catch(() => {}); out.push(v instanceof Promise ? 'P' : 'ok'); } catch (e) { out.push(e.name); } };
 		 tryit(() => ReadableStream.prototype.getReader.call({})); tryit(() => Object.getOwnPropertyDescriptor(ReadableStream.prototype, 'locked').get.call(ReadableStream.prototype));
 		 tryit(() => ReadableStreamBYOBReader.prototype.read.call(new ReadableStream().getReader(), new Uint8Array(1))); tryit(() => new ReadableStreamBYOBReader({}));
 		 tryit(() => new ReadableStreamDefaultReader(5)); tryit(() => WritableStreamDefaultWriter.prototype.write.call(1)); tryit(() => new TransformStream({transform: 5}));
 		 tryit(() => new ReadableStream({pull: 'x'})); tryit(() => new ReadableStream({type: 'bytes', autoAllocateChunkSize: 0})); tryit(() => new ReadableStream({type: 'bytes', autoAllocateChunkSize: -1}));
-		 return out.join();`, "TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError,TypeError",
+		 return out.join();`, "TypeError,TypeError,P,TypeError,TypeError,P,TypeError,TypeError,TypeError,TypeError",
 		`let req; const rs = new ReadableStream({type: 'bytes', pull(c) { req = c.byobRequest; }}); const r = rs.getReader({mode: 'byob'}); r.read(new Uint8Array(4)); await flush();
 		 const out = []; for (const f of [() => req.respond(5), () => req.respondWithNewView(new Uint8Array(2)), () => req.respondWithNewView(new Uint8Array(req.view.buffer, 1, 1)), () => req.respond(1e300), () => req.respondWithNewView({})]) { try { f(); out.push('ok'); } catch (e) { out.push(e.name); } }
 		 return out.join();`, "RangeError,RangeError,RangeError,TypeError,TypeError",

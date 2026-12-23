@@ -28,6 +28,7 @@ type axisTemplate struct {
 	repStart  int              // auto-repeated track range [repStart, repEnd)
 	repEnd    int
 	autoFit   bool
+	areas     map[string][2]int // named areas' [start, end] lines (subgrids inherit them clamped)
 }
 
 // sizeAt returns the sizing function of the track at line coordinate coord
@@ -141,6 +142,7 @@ func buildTemplate(list css.GridTrackList, auto []css.TrackSize, areaTracks int,
 	explicitLines := append([][]string(nil), t.lines...)
 	defer func() { t.lines = explicitLines }() // area names are not listed
 	if len(areaLines) > 0 {
+		t.areas = areaLines
 		for name, se := range areaLines {
 			add(se[0], []string{name + "-start"})
 			add(se[1], []string{name + "-end"})

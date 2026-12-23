@@ -96,6 +96,7 @@ type colPiece struct {
 	box      *Box    // monolithic box (or the spanner), nil for a line
 	line     *lineBox
 	spanner  bool
+	forced   bool    // a forced column break precedes the piece (break-before / break-after)
 	dx, dy   float64 // assigned shift
 	setBot   float64 // bottom of the piece's column set (container coordinates, after the shift)
 }
@@ -112,16 +113,25 @@ type colNode struct {
 }
 
 type colCollector struct {
-	pieces []colPiece
-	budget int
+	pieces    []colPiece
+	budget    int
+	forceNext bool // the next piece follows a forced break
 }
 
 func (cc *colCollector) add(p colPiece) int {
 	if len(cc.pieces) >= maxColumnPieces {
 		return -1
 	}
+	p.forced, cc.forceNext = cc.forceNext && !p.spanner, false
 	cc.pieces = append(cc.pieces, p)
 	return len(cc.pieces) - 1
+}
+
+// forcedColumnBreak reports break values that force a column break in
+// a multi-column container on screen (CSS Fragmentation 3 §3.1: always
+// breaks the innermost fragmentation context).
+func forcedColumnBreak(v css.BreakValue) bool {
+	return v == css.BreakValueColumn || v == css.BreakValueAlways
 }
 
 // monolithicBox reports whether a block-level box is laid out in one
@@ -159,6 +169,9 @@ func (cc *colCollector) collect(b *Box, off float64, depth int, top bool) *colNo
 			continue // atomic inlines move with their line
 		}
 		cy := off + c.Y
+		if forcedColumnBreak(c.Style.BreakBefore) {
+			cc.forceNext = true
+		}
 		if top && c.Style.ColumnSpan == css.ColumnSpanAll && c.float == css.FloatNone && c.kind != kindCell {
 			cc.add(colPiece{top: cy - c.margin.Top, bot: cy + c.H + c.margin.Bottom, box: c, spanner: true})
 			node.kids = append(node.kids, &colNode{box: c, from: len(cc.pieces) - 1, to: len(cc.pieces), monolithic: true})
@@ -169,11 +182,14 @@ func (cc *colCollector) collect(b *Box, off float64, depth int, top bool) *colNo
 			if i >= 0 {
 				node.kids = append(node.kids, &colNode{box: c, from: i, to: i + 1, monolithic: true})
 			}
-			continue
+		} else {
+			k := cc.collect(c, cy, depth+1, false)
+			k.top = cy
+			node.kids = append(node.kids, k)
 		}
-		k := cc.collect(c, cy, depth+1, false)
-		k.top = cy
-		node.kids = append(node.kids, k)
+		if forcedColumnBreak(c.Style.BreakAfter) {
+			cc.forceNext = true
+		}
 	}
 	node.to = len(cc.pieces)
 	return node
@@ -187,8 +203,8 @@ func columnsNeeded(ps []colPiece, h float64) int {
 	}
 	n := 1
 	s := ps[0].top
-	for _, p := range ps {
-		if p.bot-s > h+0.01 && p.top > s+0.01 {
+	for k, p := range ps {
+		if (p.forced && k > 0) || (p.bot-s > h+0.01 && p.top > s+0.01) {
 			n++
 			s = p.top
 		}
@@ -206,6 +222,17 @@ func (l *lctx) fragmentColumns(b *Box, mc *multicol, contentH float64, hasDef bo
 	ps := cc.pieces
 	fill := b.Style.ColumnFill
 	step := mc.colW + mc.gap
+	// colX is the x offset of column k from the first column's place
+	// (the narrowed content box, at the left): columns flow from the
+	// inline start, the right in RTL (§2, column boxes are ordered in the
+	// inline base direction of the multicol container)
+	rtl := b.Style.Direction == css.DirectionRtl
+	colX := func(k int) float64 {
+		if rtl {
+			return float64(mc.n-1-k) * step
+		}
+		return float64(k) * step
+	}
 	mc.rules = nil
 	T := cy // top of the next column set (container coordinates)
 	i := 0
@@ -230,12 +257,15 @@ func (l *lctx) fragmentColumns(b *Box, mc *multicol, contentH float64, hasDef bo
 					lo = math.Max(lo, p.bot-p.top)
 				}
 				hi := math.Max(lo, total)
-				if columnsNeeded(seg, lo) <= mc.n {
+				// forced breaks may need more columns than there are
+				// (overflow columns): balance those as well as possible
+				target := max(mc.n, columnsNeeded(seg, hi))
+				if columnsNeeded(seg, lo) <= target {
 					h = lo
 				} else {
 					for k := 0; k < 30 && hi-lo > 0.5; k++ {
 						mid := (lo + hi) / 2
-						if columnsNeeded(seg, mid) <= mc.n {
+						if columnsNeeded(seg, mid) <= target {
 							hi = mid
 						} else {
 							lo = mid
@@ -253,12 +283,13 @@ func (l *lctx) fragmentColumns(b *Box, mc *multicol, contentH float64, hasDef bo
 			used := 0.0
 			for k := range seg {
 				p := &seg[k]
-				if p.bot-s > h+0.01 && p.top > s+0.01 && (col+1 < mc.n || hasDef) && col+1 < maxColumns {
+				brk := p.bot-s > h+0.01 && p.top > s+0.01 && (col+1 < mc.n || hasDef)
+				if (brk || (p.forced && k > 0)) && col+1 < maxColumns {
 					used = math.Max(used, seg[k-1].bot-s)
 					col++
 					s = p.top
 				}
-				p.dx = float64(col) * step
+				p.dx = colX(col)
 				p.dy = T - s
 			}
 			used = math.Max(used, seg[len(seg)-1].bot-s)
@@ -274,7 +305,10 @@ func (l *lctx) fragmentColumns(b *Box, mc *multicol, contentH float64, hasDef bo
 			}
 			if col > 0 && mc.ruleStyle != css.BorderStyleNone && mc.ruleStyle != css.BorderStyleHidden && mc.ruleWidth > 0 {
 				for k := 1; k <= col; k++ {
-					x := b.contentX() + float64(k)*step - mc.gap/2
+					x := b.contentX() + colX(k) - mc.gap/2
+					if rtl {
+						x += step // the gap right of column k
+					}
 					mc.rules = append(mc.rules, geom.RectXYWH(x-mc.ruleWidth/2, T, mc.ruleWidth, setH))
 				}
 			}
@@ -314,6 +348,9 @@ func applyColumnShifts(node *colNode, ps []colPiece, isRoot bool, accX, accY flo
 	if !isRoot {
 		b.X += dx - accX
 		b.Y += dy - accY
+		if dx != accX || dy != accY {
+			assignDirty(b.Parent)
+		}
 		if node.monolithic || uniform {
 			return
 		}
@@ -352,6 +389,9 @@ func shiftLine(ln *lineBox, dx, dy float64) {
 		if fr.kind == fragAtomic && fr.box != nil {
 			fr.box.X += dx
 			fr.box.Y += dy
+			if dx != 0 || dy != 0 {
+				assignDirty(fr.box.Parent)
+			}
 		}
 	}
 }

@@ -1,0 +1,18 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;font:14px/1.2 "DejaVu Sans",sans-serif}
+.row{display:flex;width:578px;background:#eef}
+.t{width:100%;table-layout:fixed}
+.w{width:300px;height:10px;background:#9c9;flex:0 1 auto}
+.fl{float:left;background:#fdd}
+</style></head><body>
+<div class="row"><div id="i1"><table class="t"><tr><td>x</td></tr></table></div><div class="w" id="i2"></div></div>
+<div class="row"><div id="j1"><table class="t" style="width:50%"><tr><td>x</td></tr></table></div><div class="w" id="j2"></div></div>
+<div style="width:500px"><div class="fl" id="f1"><table class="t"><tr><td>x</td></tr></table></div></div>
+<div style="clear:both;width:500px"><div style="display:inline-block" id="ib"><table class="t" style="width:calc(50% + 10px)"><tr><td>x</td></tr></table></div></div>
+<div style="display:flex;width:578px"><div id="k1"><table style="width:100%;table-layout:fixed"><col style="width:400px"><tr><td>x</td></tr></table></div><div class="w" id="k2"></div></div>
+<div style="display:flex;width:578px"><div id="m1" style="flex-shrink:0;max-width:2000px"><table class="t"><tr><td>x</td></tr></table></div></div>
+<div style="display:flex;width:578px;overflow:hidden"><div id="n1" style="flex-shrink:0"><table class="t"><tr><td>x</td></tr></table></div></div>
+<div style="width:min-content;background:#fdd" id="a"><table class="t"><tr><td>xxxxxxxxxxxxx</td><td>yyyyyyyyy</td></tr></table></div>
+<div style="width:min-content;background:#fdd" id="b"><table class="t"><tr><td style="width:50px">xxxxxxxxxxxxx</td><td>yyyyyyyyy</td></tr></table></div>
+<div style="width:min-content;background:#fdd" id="c"><table class="t" style="border-spacing:0"><tr><td>xxxxxxxxxxxxx</td><td>yyyyyyyyy</td></tr></table></div>
+</body></html>

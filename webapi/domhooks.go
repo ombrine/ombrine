@@ -67,6 +67,9 @@ func (w *Window) attrChanged(rec dom.MutationRecord) {
 		if rec.AttributeNamespace == "" && strings.HasPrefix(name, "on") {
 			w.contentAttrHandler(el, name)
 		}
+		if rec.AttributeNamespace == "" && name == "nonce" && el.UserData(nonceSlotKey) != nil {
+			el.SetUserData(nonceSlotKey, nil) // the content attribute sets the slot again
+		}
 		if el.IsHTML() {
 			switch {
 			case el.LocalName == "script" && name == "src" && el.IsConnected() && !rec.HasOldValue:
@@ -181,6 +184,42 @@ func isJSMIME(t string) bool {
 		return true
 	}
 	return false
+}
+
+// parserBlockingTimeout bounds the synchronous fetch of a parser-blocking
+// script written into a document.open()ed document.
+const parserBlockingTimeout = 30 * time.Second
+
+// runParserScriptElement runs a script element inserted by the parser of
+// a document.open()ed document. A parser-blocking script (external,
+// classic, neither async nor defer) is fetched and run before the parser
+// goes on, as the engine's document parser does, so that the scripts one
+// document.write() call writes run in document order and see each other
+// (JetStream's driver writes its benchmark files, then the code using
+// them, into a fresh about:blank frame). Other scripts run as
+// runScriptElement does.
+func (w *Window) runParserScriptElement(el *dom.Node) {
+	src, hasSrc := el.GetAttribute("src")
+	if !hasSrc || scriptKind(el) != "classic" || el.HasAttribute("nomodule") ||
+		el.HasAttribute("async") || el.HasAttribute("defer") {
+		w.runScriptElement(el)
+		return
+	}
+	u, err := w.resolveURLEnc(src)
+	if err != nil || src == "" || w.host.Loader() == nil {
+		w.runScriptElement(el) // fires error from a task
+		return
+	}
+	ctx, cancel := context.WithTimeout(w.ctx, parserBlockingTimeout)
+	defer cancel()
+	sf, err := w.scriptFetcher(u, false, CrossOriginSetting(el))(ctx)
+	if err != nil {
+		w.consoleOut("error", "Failed to load script "+redactForConsole(u)+": "+err.Error())
+		w.FireEvent(el, "error", false, false)
+		return
+	}
+	w.ExecuteClassicScript(el, sf.text, sf.url, sf.muted)
+	w.FireEvent(el, "load", false, false)
 }
 
 // runScriptElement executes a script element (inline synchronously,

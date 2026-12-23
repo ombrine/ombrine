@@ -1,0 +1,45 @@
+{
+  "title": "getComputedStyle of paused animations: composite add/accumulate, animation-composition, calc() mixes, matrix and axis-list interpolation",
+  "probes": [
+    {
+      "css": "#a",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#b",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#c",
+      "prop": "transform"
+    },
+    {
+      "css": "#d",
+      "prop": "margin-left"
+    },
+    {
+      "css": "#e",
+      "prop": "margin-top"
+    },
+    {
+      "css": "#f",
+      "prop": "left"
+    },
+    {
+      "css": "#g",
+      "prop": "left"
+    },
+    {
+      "css": "#h",
+      "prop": "transform"
+    },
+    {
+      "css": "#i",
+      "prop": "font-variation-settings"
+    },
+    {
+      "css": "#j",
+      "prop": "filter"
+    }
+  ]
+}

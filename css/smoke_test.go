@@ -69,15 +69,16 @@ func TestComputedShorthandSerialization(t *testing.T) {
 // @supports and got neither the anchored nor the fallback layout).
 func TestSupportsUnimplemented(t *testing.T) {
 	no := []string{
-		"(anchor-name: --a)", "(position-anchor: --a)", "(position-area: top)",
 		"(scrollbar-gutter: stable)", "(animation-timeline: scroll())", "(scroll-snap-type: x mandatory)",
 		"(initial-letter: 2)", "(field-sizing: content)", "(view-transition-name: x)",
-		"(scroll-timeline: --t)", "(position-try: flip-block)",
-		"(display: flex) and (anchor-name: --a)",
+		"(scroll-timeline: --t)",
+		"(display: flex) and (scrollbar-gutter: stable)",
 	}
 	yes := []string{
 		"(display: grid)", "(container-type: inline-size)", "(-webkit-font-smoothing: antialiased)",
-		"(text-size-adjust: 100%)", "not (anchor-name: --a)", "(display: flex) or (anchor-name: --a)",
+		"(text-size-adjust: 100%)", "not (scrollbar-gutter: stable)", "(display: flex) or (scrollbar-gutter: stable)",
+		// anchor positioning is implemented (anchor.go, layout/anchor.go)
+		"(anchor-name: --a)", "(position-anchor: --a)", "(position-area: top)", "(position-try: flip-block)",
 		"(--x: 1)", "(scroll-margin: 4px)", "(scroll-padding-block: 10%)",
 	}
 	for _, c := range no {
@@ -92,16 +93,16 @@ func TestSupportsUnimplemented(t *testing.T) {
 			t.Errorf("@supports %s = false, want true", c)
 		}
 	}
-	if SupportsDeclarationText("anchor-name", "--a") || SupportsDeclarationText("Scrollbar-Gutter", "stable") {
+	if SupportsDeclarationText("field-sizing", "content") || SupportsDeclarationText("Scrollbar-Gutter", "stable") {
 		t.Errorf("CSS.supports() claims an unimplemented property")
 	}
 	// still parsed: CSSOM keeps the declaration
-	if d := ParseDeclarations("anchor-name: --a; scrollbar-gutter: stable"); len(d) != 2 {
+	if d := ParseDeclarations("field-sizing: content; scrollbar-gutter: stable"); len(d) != 2 {
 		t.Errorf("unimplemented properties must still parse, got %d", len(d))
 	}
 	// and a sheet rule guarded by them is dropped
 	root := E("div", "id=d")
-	if got := gp(t, "@supports (anchor-name: --a) { #d { width: 5px } }", root, "d", "width"); got != "auto" {
+	if got := gp(t, "@supports (scrollbar-gutter: stable) { #d { width: 5px } }", root, "d", "width"); got != "auto" {
 		t.Errorf("@supports rule applied: width %s", got)
 	}
 }

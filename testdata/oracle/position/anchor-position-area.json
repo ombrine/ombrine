@@ -1,0 +1,18 @@
+{
+  "title": "position-area places the box in a cell of the anchor grid, aligned toward the anchor; anchor-center and anchor-size()",
+  "probes": [
+    {"layout": "#tl"},
+    {"layout": "#c"},
+    {"layout": "#br"},
+    {"layout": "#sa"},
+    {"layout": "#sr"},
+    {"layout": "#ss"},
+    {"layout": "#st"},
+    {"layout": "#ae"},
+    {"layout": "#ac"},
+    {"layout": "#sz"},
+    {"layout": "#ins"},
+    {"js": "getComputedStyle(document.getElementById('ss')).positionArea"},
+    {"js": "getComputedStyle(document.getElementById('sa')).positionArea"}
+  ]
+}

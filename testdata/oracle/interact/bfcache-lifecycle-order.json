@@ -1,0 +1,15 @@
+{
+  "title": "Back/forward cache round trip: pagehide(persisted) -> visibilitychange hidden -> freeze, then resume -> visibilitychange visible -> pageshow(persisted); a timer due while frozen fires only after the restore",
+  "source": "original",
+  "kind": "interact",
+  "cacheable": true,
+  "steps": [
+    {"do": "click", "sel": "#go"},
+    {"do": "wait", "ms": 900},
+    {"do": "until", "cond": "location.search === '' && document.readyState === 'complete' && window.log && log.indexOf('timer') >= 0"},
+    {"do": "wait", "ms": 100}
+  ],
+  "probes": [
+    {"js": "log.join(' ')"}
+  ]
+}

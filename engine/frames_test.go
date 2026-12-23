@@ -289,3 +289,46 @@ func TestFrameInputRouting(t *testing.T) {
 	tp.typeText("z")
 	tp.waitFor("top typing", func(d *Doc) bool { return d.Document().GetElementByID("top").Value() == "z" })
 }
+
+// HTML: inserting an iframe creates its nested browsing context with the
+// initial about:blank document synchronously, also inside another
+// frame's initial about:blank document (JetStream's driver writes its
+// benchmarks into such a nested frame right after creating it, then
+// the code using them).
+func TestFrameInitialAboutBlankSync(t *testing.T) {
+	s := newServer(t, map[string]string{
+		"/p": `<body><iframe id=magic style="display:none"></iframe><script>
+var log = [];
+try {
+  var magic = document.getElementById('magic');
+  log.push('outer:' + (magic.contentDocument !== null) + ':' + (magic.contentWindow.document === magic.contentDocument) + ':' + magic.contentDocument.URL);
+  magic.contentDocument.body.textContent = '';
+  magic.contentDocument.body.innerHTML = '<iframe id="magicframe" frameborder="0"></iframe>';
+  var mf = magic.contentDocument.getElementById('magicframe');
+  var cd = mf.contentDocument;
+  log.push('inner:' + (cd !== null) + ':' + (cd && cd.URL) + ':' + (cd && mf.contentWindow.document === cd) + ':' + (cd && cd.readyState));
+  cd.open();
+  // parser-blocking scripts written into it run in order
+  var u = URL.createObjectURL(new Blob(['var A = 3;'], {type: 'text/javascript'}));
+  cd.write('<!doctype html><body><p id=x>written</p><script src="' + u + '"><\/script><script src="/a.js"><\/script>');
+  cd.write('<script>parent.parent.innerVar = A + B<\/script>');
+  cd.close();
+  log.push('written:' + cd.getElementById('x').textContent);
+} catch (e) { log.push('error:' + e.message) }
+console.log(log.join('|'));
+</script>`,
+		"/a.js": `var B = 4;`,
+	})
+	tp := newWebPage(t)
+	tp.load(s.URL + "/p")
+	want := "log outer:true:true:about:blank|inner:true:about:blank:true:complete|written:written"
+	tp.waitFor("log", func(d *Doc) bool { return len(tp.logs.get("log ")) > 0 })
+	if !tp.logs.has(want) {
+		t.Errorf("got %v\nwant %q", tp.logs.get("log "), want)
+	}
+	tp.Eval(`console.log('innerVar:' + window.innerVar)`)
+	tp.waitFor("innerVar", func(d *Doc) bool { return len(tp.logs.get("log innerVar")) > 0 })
+	if !tp.logs.has("log innerVar:7") {
+		t.Errorf("written scripts: %v", tp.logs.get("log innerVar"))
+	}
+}

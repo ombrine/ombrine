@@ -1,0 +1,33 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Flex item containing a width:100% table</title>
+<style>
+body{margin:0;font:14px/1.2 "DejaVu Sans",sans-serif}
+.cal{display:flex;width:578px;gap:16px;background:#eef}
+.month{background:#fdd}
+.month table{width:100%;table-layout:fixed;border-collapse:collapse}
+.month td{padding:0;text-align:center;height:24px;border:1px solid #c99}
+.auto table{table-layout:auto}
+</style></head>
+<body>
+<p>A two-month date picker (the shape of booking.com's calendar): a flex row (578px) of two
+<code>flex: 0 1 auto</code> items, each holding a <code>width:100%; table-layout:fixed</code> table.
+Expected (Chromium, Firefox): each month is 281px wide (the percentage-width table makes the item's
+max-content contribution large, so both items shrink to share the row). A bug made each month
+only as wide as its cells min content (~7 x 31px), leaving the right of the popup empty and the
+weekday labels cramped.</p>
+<div class="cal" id="fixed">
+  <div class="month" id="m1"><table><tr><td>lun.</td><td>mar.</td><td>mer.</td><td>jeu.</td><td>ven.</td><td>sam.</td><td>dim.</td></tr><tr><td>1</td><td>2</td><td>3</td><td>4</td><td>5</td><td>6</td><td>7</td></tr></table></div>
+  <div class="month" id="m2"><table><tr><td>lun.</td><td>mar.</td><td>mer.</td><td>jeu.</td><td>ven.</td><td>sam.</td><td>dim.</td></tr><tr><td>1</td><td>2</td><td>3</td><td>4</td><td>5</td><td>6</td><td>7</td></tr></table></div>
+</div>
+<br>
+<div class="cal auto" id="auto">
+  <div class="month" id="a1"><table><tr><td>lun.</td><td>mar.</td><td>mer.</td><td>jeu.</td><td>ven.</td><td>sam.</td><td>dim.</td></tr></table></div>
+  <div class="month" id="a2"><table><tr><td>lun.</td><td>mar.</td><td>mer.</td><td>jeu.</td><td>ven.</td><td>sam.</td><td>dim.</td></tr></table></div>
+</div>
+<pre id="out"></pre>
+<script>
+var w = function (id) { return Math.round(document.getElementById(id).getBoundingClientRect().width); };
+var r = 'fixed: m1=' + w('m1') + ' m2=' + w('m2') + ' | auto: a1=' + w('a1') + ' a2=' + w('a2');
+document.getElementById('out').textContent = r; console.log('RESULT ' + r);
+</script>
+</body></html>

@@ -136,10 +136,25 @@ const maxPendingImages = 64
 
 var foreignDepth atomic.Int32
 
-var foreignCache struct {
+// foreignCacheT holds the cached foreignObject trees of one document
+// (dom.Document.Attached). A process-wide cache keyed by node kept up to
+// foreignCacheMax closed pages alive (each entry references its document,
+// resolver and resources).
+type foreignCacheT struct {
 	mu   sync.Mutex
 	m    map[*dom.Node]*foreignEntry
 	tick uint64
+}
+
+type foreignCacheID struct{}
+
+var noDocForeign foreignCacheT // nodes without an owner document
+
+func foreignCacheOf(n *dom.Node) *foreignCacheT {
+	if n.OwnerDocument == nil {
+		return &noDocForeign
+	}
+	return n.OwnerDocument.Attached(foreignCacheID{}, func() any { return &foreignCacheT{} }).(*foreignCacheT)
 }
 
 // foreignKey identifies the inputs of a cached foreignObject layout.
@@ -191,7 +206,7 @@ func acquireForeign(fo *dom.Node, r *style.Resolver, res resource.Provider, box 
 	}
 	key := foreignKey{ver: fo.OwnerDocument.Version, r: r, cs: cs, w: box.W(), h: box.H(), fonts: fonts, fontGen: fonts.Generation()}
 
-	fc := &foreignCache
+	fc := foreignCacheOf(fo)
 	fc.mu.Lock()
 	if fc.m == nil {
 		fc.m = map[*dom.Node]*foreignEntry{}

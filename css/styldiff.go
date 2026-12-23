@@ -1,6 +1,8 @@
 package css
 
 import (
+	"fmt"
+	"hash/fnv"
 	"reflect"
 	"sync"
 )
@@ -62,7 +64,7 @@ var paintOnly = map[string]bool{
 	"TransitionDelay": true, "TransitionBehavior": true,
 	"AnimationName": true, "AnimationDuration": true, "AnimationTimingFunction": true,
 	"AnimationDelay": true, "AnimationIterationCount": true, "AnimationDirection": true,
-	"AnimationFillMode": true, "AnimationPlayState": true,
+	"AnimationFillMode": true, "AnimationPlayState": true, "AnimationComposition": true,
 }
 
 // childVisible lists reset fields that children read from their parent's
@@ -82,14 +84,19 @@ type diffField struct {
 var (
 	diffOnce             sync.Once
 	diffInh, diffReset   []diffField
+	diffRare             []diffField
 	inheritedType, reset = reflect.TypeOf(InheritedStyle{}), reflect.TypeOf(ResetStyle{})
+	rareType             = reflect.TypeOf(RareResetStyle{})
 )
 
 func diffFields(t reflect.Type, child bool) []diffField {
-	out := make([]diffField, t.NumField())
-	for i := range out {
+	out := make([]diffField, 0, t.NumField())
+	for i := 0; i < t.NumField(); i++ {
 		f := t.Field(i)
-		out[i] = diffField{idx: i, paint: paintOnly[f.Name], child: child || childVisible[f.Name], comparable: plainComparable(f.Type, 0)}
+		if f.Anonymous && f.Type.Kind() == reflect.Pointer {
+			continue // the rare group: compared field by field (diffRare)
+		}
+		out = append(out, diffField{idx: i, paint: paintOnly[f.Name], child: child || childVisible[f.Name], comparable: plainComparable(f.Type, 0)})
 	}
 	return out
 }
@@ -163,7 +170,21 @@ func DiffStyles(a, b *ComputedStyle) StyleChange {
 	diffOnce.Do(func() {
 		diffInh = diffFields(inheritedType, true)
 		diffReset = diffFields(reset, false)
+		diffRare = diffFields(rareType, false)
 	})
+	if styleDiffUseGen() {
+		if (a.RareResetStyle == nil) != (b.RareResetStyle == nil) {
+			return StyleLayout | StyleInherited
+		}
+		ch := diffStylesGen(a, b)
+		if a.Custom != b.Custom && !customEqual(a.Custom, b.Custom) {
+			ch |= StyleInherited | StylePaint
+		}
+		if a.inheritsReset != b.inheritsReset {
+			ch |= StyleLayout
+		}
+		return ch
+	}
 	var ch StyleChange
 	note := func(f *diffField) {
 		if f.paint {
@@ -185,6 +206,17 @@ func DiffStyles(a, b *ComputedStyle) StyleChange {
 	for i := range diffReset {
 		if !fieldsEqual(va, vb, &diffReset[i]) {
 			note(&diffReset[i])
+		}
+	}
+	if ra, rb := a.RareResetStyle, b.RareResetStyle; ra != rb {
+		if ra == nil || rb == nil {
+			return StyleLayout | StyleInherited
+		}
+		va, vb = reflect.ValueOf(ra).Elem(), reflect.ValueOf(rb).Elem()
+		for i := range diffRare {
+			if !fieldsEqual(va, vb, &diffRare[i]) {
+				note(&diffRare[i])
+			}
 		}
 	}
 	if a.Custom != b.Custom && !customEqual(a.Custom, b.Custom) {
@@ -217,3 +249,132 @@ func customEqual(a, b *CustomProps) bool {
 	})
 	return eq
 }
+
+// Generated comparison (styldiff_gen.go, written by
+// TestStyleDiffGenerated): the fields of the style groups compared with
+// plain Go code. It is used only while its signature matches the types;
+// a stale file falls back to the reflection loops above.
+
+const (
+	cmpPlain     = iota // ==
+	cmpSlice            // slice of ==-comparable elements
+	cmpSliceDeep        // other slices
+	cmpDeep             // reflect.DeepEqual
+)
+
+type styleDiffFieldInfo struct {
+	name  string
+	typ   string // typeShape
+	t     reflect.Type
+	paint bool
+	child bool
+	cmp   int
+}
+
+// styleDiffFieldInfos describes the compared fields of a style group the
+// way the reflection loops compare them.
+func styleDiffFieldInfos(t reflect.Type, child bool) []styleDiffFieldInfo {
+	var out []styleDiffFieldInfo
+	for _, f := range diffFields(t, child) {
+		sf := t.Field(f.idx)
+		cmp := cmpDeep
+		switch {
+		case f.comparable:
+			cmp = cmpPlain
+		case sf.Type.Kind() == reflect.Slice && plainComparable(sf.Type.Elem(), 0):
+			cmp = cmpSlice
+		case sf.Type.Kind() == reflect.Slice:
+			cmp = cmpSliceDeep
+		}
+		out = append(out, styleDiffFieldInfo{name: sf.Name, typ: typeShape(sf.Type, 0), t: sf.Type, paint: f.paint, child: f.child, cmp: cmp})
+	}
+	return out
+}
+
+// typeShape describes t with the fields of the struct types it holds
+// (the generated code compares nested fields one by one).
+func typeShape(t reflect.Type, depth int) string {
+	if depth > 6 {
+		return t.String()
+	}
+	switch t.Kind() {
+	case reflect.Struct:
+		s := t.String() + "{"
+		for i := 0; i < t.NumField(); i++ {
+			f := t.Field(i)
+			s += f.Name + " " + typeShape(f.Type, depth+1) + ";"
+		}
+		return s + "}"
+	case reflect.Slice, reflect.Array, reflect.Pointer:
+		return t.Kind().String() + "(" + typeShape(t.Elem(), depth+1) + ")"
+	}
+	return t.String()
+}
+
+// styleDiffSignature hashes the compared fields of the style groups.
+func styleDiffSignature() uint64 {
+	h := fnv.New64a()
+	for _, g := range []struct {
+		t     reflect.Type
+		child bool
+	}{{inheritedType, true}, {reset, false}, {rareType, false}} {
+		fmt.Fprintf(h, "%s{", g.t.Name())
+		for _, f := range styleDiffFieldInfos(g.t, g.child) {
+			fmt.Fprintf(h, "%s %s %v %v %d;", f.name, f.typ, f.paint, f.child, f.cmp)
+		}
+		h.Write([]byte("}"))
+	}
+	return h.Sum64()
+}
+
+var (
+	styleDiffGenOnce sync.Once
+	styleDiffGenUse  bool
+)
+
+// styleDiffGenOK reports whether styldiff_gen.go matches the types.
+func styleDiffGenOK() bool {
+	styleDiffGenOnce.Do(func() { styleDiffGenUse = styleDiffSignature() == styleDiffGenSig })
+	return styleDiffGenUse
+}
+
+// styleDiffUseGen selects the generated comparison (a variable for tests).
+var styleDiffUseGen = styleDiffGenOK
+
+// diffSliceEq compares slices of comparable elements as deepEqualValue.
+func diffSliceEq[T comparable](a, b []T) bool {
+	if len(a) != len(b) || (a == nil) != (b == nil) {
+		return false
+	}
+	if len(a) == 0 || &a[0] == &b[0] {
+		return true
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// diffSliceDeepEq compares other slices as deepEqualValue.
+func diffSliceDeepEq[T any](a, b []T) bool {
+	if len(a) != len(b) || (a == nil) != (b == nil) {
+		return false
+	}
+	if len(a) == 0 || &a[0] == &b[0] {
+		return true
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+// diffIfaceEq compares interface values as reflect.DeepEqual.
+func diffIfaceEq[T any](a, b T) bool {
+	if any(a) == nil || any(b) == nil {
+		return any(a) == nil && any(b) == nil
+	}
+	return reflect.DeepEqual(a, b)
+}
+
+// diffDeepEq compares other values as deepEqualValue.
+func diffDeepEq[T any](a, b T) bool { return reflect.DeepEqual(a, b) }

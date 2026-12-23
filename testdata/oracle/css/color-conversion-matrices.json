@@ -1,0 +1,44 @@
+{
+  "title": "sRGB <-> XYZ <-> Lab conversions (CSS Color 4 sample-code matrices)",
+  "source": "original",
+  "probes": [
+    {
+      "css": "#m0",
+      "prop": "color"
+    },
+    {
+      "css": "#m1",
+      "prop": "color"
+    },
+    {
+      "css": "#m2",
+      "prop": "color"
+    },
+    {
+      "css": "#m3",
+      "prop": "color"
+    },
+    {
+      "css": "#m4",
+      "prop": "color"
+    },
+    {
+      "css": "#m5",
+      "prop": "color"
+    },
+    {
+      "css": "#m6",
+      "prop": "color"
+    },
+    {
+      "css": "#qi",
+      "prop": "color"
+    },
+    {
+      "css": "#qi",
+      "prop": "border-top-color"
+    }
+  ],
+  "known_failure": "css: by design. Lab/LCH/OKLCh results differ from Chromium 156 in the last digit(s) because css/color.go uses the exact CSS Color 4 sample-code matrices (rational sRGB/P3 matrices, Bradford D65<->D50 as published) while Chromium derives its matrices from skcms; WPT css/css-color expects the spec values.",
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with us (2026-12-23)."
+}

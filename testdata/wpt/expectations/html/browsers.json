@@ -1,0 +1,2318 @@
+{
+ "comment": "WPT expectations for html/browsers/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/html/browsers/browsing-the-web/back-forward-cache/service-worker-client-postmessage.https.html": {
+   "fail": [
+    "Client.postMessage while a controlled page is in BFCache"
+   ]
+  },
+  "/html/browsers/browsing-the-web/back-forward-cache/service-worker-clients-matchall.https.html": {
+   "fail": [
+    "Clients.matchAll() should not list pages in BFCache"
+   ]
+  },
+  "/html/browsers/browsing-the-web/back-forward-cache/service-worker-controlled-after-restore.https.html": {
+   "fail": [
+    "Pages should remain controlled after restored from BFCache"
+   ]
+  },
+  "/html/browsers/browsing-the-web/back-forward-cache/service-worker-unregister.https.html": {
+   "fail": [
+    "Unregister service worker while a controlled page is in BFCache"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/001.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/api-availability.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/browsing_context_name.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/browsing_context_name_cross_origin.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/browsing_context_name_cross_origin_2.html": {
+   "fail": [
+    "Restoring window.name on cross-origin history traversal"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/event-order/after-load-hash-twice.html": {
+   "fail": [
+    "when changing hash, after the load event"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/event-order/after-load-hash.html": {
+   "fail": [
+    "when changing hash, after the load event"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/event-order/before-load-hash-twice.html": {
+   "fail": [
+    "when changing hash twice, before load"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/event-order/before-load-hash.html": {
+   "fail": [
+    "when changing hash, before load"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/event-order/pushState-inside-popstate.html": {
+   "fail": [
+    "pushState inside popstate"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/event-order/same-document-traverse-immediate.html": {
+   "fail": [
+    "when traversing back, before hashchange"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/event-order/same-document-traverse-wait.html": {
+   "fail": [
+    "when traversing back, after hashchange"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/event-order/same-url-fragment-link-click.html": {
+   "fail": [
+    "Same-fragment navigations fire popstate but not hashchange"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/history-traversal-navigates-multiple-frames.html": {
+   "fail": [
+    "A history traversal should be able to navigate a parent and child simultaneously"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/iframe-history-restore-about-blank.tentative.html": {
+   "status": "ERROR",
+   "fail": [
+    "initial about:blank is loaded sync when container traverses back"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/iframe-history-restore-on-container-traversal.tentative.html": {
+   "status": "ERROR",
+   "fail": [
+    "iframe is restored to JS-navigated URL when container traverses back"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/iframe-navigated-during-container-load.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-new-document-navigation-iframe.html": {
+   "fail": [
+    "pagereveal event fires and in correct order on new-document navigation in an iframe"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-new-document-navigation.html": {
+   "fail": [
+    "pagereveal event fires and in correct order on new-document navigation"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/pagereveal/order-in-prerender-activation.https.html": {
+   "status": "ERROR"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-cross-origin.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-iframe.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-initial-navigation.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-from-click.html": {
+   "status": "ERROR",
+   "fail": [
+    "pageswap on navigation from user click"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-navigation-hidden-document.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-navigation.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-with-cross-origin-redirect.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-push-with-redirect.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-reload-navigation.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-replace-navigation.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-replace-with-cross-origin-redirect.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-traverse-navigation-cross-origin-redirect-no-bfcache.https.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/pageswap/pageswap-traverse-navigation-no-bfcache.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/persisted-user-state-restoration/resume-timer-on-history-back.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/persisted-user-state-restoration/scroll-restoration-fragment-scrolling-cross-origin.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/persisted-user-state-restoration/scroll-restoration-fragment-scrolling-samedoc.html": {
+   "fail": [
+    "Manual scroll restoration should take precedent over scrolling to fragment in cross doc navigation"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/persisted-user-state-restoration/scroll-restoration-navigation-cross-origin.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/persisted-user-state-restoration/scroll-restoration-navigation-samedoc-display-swap.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/persisted-user-state-restoration/scroll-restoration-navigation-samedoc.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/same-url.html": {
+   "fail": [
+    "Test same-URL navigation and its effects on history"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/srcdoc/consecutive-srcdoc.html": {
+   "status": "ERROR",
+   "fail": [
+    "changing srcdoc does a replace navigation since the URL is still about:srcdoc"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/srcdoc/srcdoc-history-entries.html": {
+   "status": "ERROR",
+   "fail": [
+    "srcdoc history entries: the iframe itself navigates"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/window-name-after-cross-origin-aux-frame-navigation.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/window-name-after-cross-origin-main-frame-navigation.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/window-name-after-cross-origin-sub-frame-navigation.sub.html": {
+   "fail": [
+    "Test that the window name is correct"
+   ]
+  },
+  "/html/browsers/browsing-the-web/history-traversal/window-name-after-same-origin-aux-frame-navigation.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/window-name-after-same-origin-main-frame-navigation.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/history-traversal/window-name-after-same-origin-sub-frame-navigation.sub.html": {
+   "fail": [
+    "Test that the window name is correct"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/003.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/004.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/006.html": {
+   "fail": [
+    "Link with onclick form submit and href navigation "
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/012.html": {
+   "fail": [
+    "Link with onclick navigation to javascript url with delayed document.write and href navigation "
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/013.html": {
+   "fail": [
+    "Link with onclick navigation to javascript url with delayed document.write and href navigation "
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/014.html": {
+   "fail": [
+    " Link with javascript onclick form submission script order "
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/015.html": {
+   "fail": [
+    " Link with javascript onclick and href script order "
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/abort-document-load.html": {
+   "fail": [
+    "Aborting a Document load"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/abort-document-window-stop.sub.window.html": {
+   "fail": [
+    "Child that immediately stops window during loading does not crash"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/about-srcdoc-navigation-blocked.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/child-navigates-parent-cross-origin.window.html": {
+   "fail_others": true
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/cross-origin-top-navigation-with-user-activation-in-parent.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/cross-origin-top-navigation-with-user-activation.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/cross-origin-top-navigation-without-user-activation-nested.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/cross-origin-top-navigation-without-user-activation.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/empty_fragment.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/failure-check-sequence.https.html": {
+   "status": "ERROR",
+   "fail": [
+    "CSP check precedes X-Frame-Options check"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/form-submit-and-window-stop.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/fragment-replace.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/grandparent_location_aboutsrcdoc.sub.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/grandparent_session_aboutsrcdoc.sub.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/initial-empty-document/iframe-nosrc.html": {
+   "fail": [
+    "form submission",
+    "initial about:blank =\u003e non-initial about:blank (via location.href) =\u003e normal HTTP navigation",
+    "link click",
+    "location.assign",
+    "location.href",
+    "src",
+    "window.open"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/initial-empty-document/iframe-src-204-fragment.html": {
+   "fail": [
+    "link click",
+    "location.assign",
+    "location.href",
+    "src",
+    "window.open"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/initial-empty-document/iframe-src-204-pushState-replaceState.html": {
+   "fail": [
+    "history.pushState",
+    "history.replaceState"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/initial-empty-document/iframe-src-204.html": {
+   "fail": [
+    "Navigating to a different document with form submission",
+    "Navigating to a different document with link click",
+    "Navigating to a different document with location.assign",
+    "Navigating to a different document with location.href",
+    "Navigating to a different document with src",
+    "Navigating to a different document with window.open",
+    "about:blank on top of 204 loads async"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/initial-empty-document/initial-content-replacement.html": {
+   "fail": [
+    "Content synchronously added to \u003ciframe\u003e with src='about:blank?foo' won't get replaced",
+    "Content synchronously added to window.open('')-ed document won't get replaced",
+    "Content synchronously added to window.open('about:blank#foo')-ed document won't get replaced",
+    "Content synchronously added to window.open('about:blank')-ed document won't get replaced",
+    "Content synchronously added to window.open('about:blank?foo')-ed document won't get replaced",
+    "Content synchronously added to window.open()-ed document won't get replaced"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/initial-empty-document/load-event-iframe-element.html": {
+   "fail": [
+    "load event fires synchronously on \u003ciframe\u003e element created with src='about:blank#foo'",
+    "load event fires synchronously on \u003ciframe\u003e element created with src='about:blank?foo'"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/initial-empty-document/load-pageshow-events-window-open.html": {
+   "fail": [
+    "load event does not fire on window.open('')",
+    "load event does not fire on window.open('about:blank#foo')",
+    "load event does not fire on window.open('about:blank')",
+    "load event does not fire on window.open('about:blank?foo')",
+    "load event does not fire on window.open()"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/initial-empty-document/window-open-204-fragment.html": {
+   "status": "ERROR",
+   "fail": [
+    "location.href"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/initial-empty-document/window-open-204-pushState-replaceState.html": {
+   "status": "ERROR",
+   "fail": [
+    "history.pushState"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/initial-empty-document/window-open-204.html": {
+   "status": "ERROR",
+   "fail": [
+    "location.href"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/initial-empty-document/window-open-aboutblank.html": {
+   "status": "ERROR",
+   "fail": [
+    "location.href"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/initial-empty-document/window-open-history-length.html": {
+   "status": "ERROR",
+   "fail": [
+    "Starting history.length for window.open()"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/initial-empty-document/window-open-nourl.html": {
+   "status": "ERROR",
+   "fail": [
+    "location.href"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-abort/javascript-url-abort-return-value-string.tentative.html": {
+   "fail": [
+    "Aborting fetch for javascript:string navigation"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-load-as-html.xhtml": {
+   "status": "ERROR",
+   "fail": [
+    "javascript: URL navigation to a string must create a HTML document using the correct properties"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-nested-history.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-no-beforeunload.window.html": {
+   "status": "ERROR",
+   "fail": [
+    "Navigating an opened window via location.href to a javascript: URL must not fire beforeunload: undefined completion"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-object-embed-history.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-query-fragment-components.html": {
+   "fail": [
+    "iframes with javascript src"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-reentrant-navigation.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-referrer.window.html": {
+   "status": "ERROR",
+   "fail": [
+    "unsafe-url referrer policy used to create the starting page"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-return-value-handling-dynamic.html": {
+   "fail_others": true
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-return-value-handling.html": {
+   "fail": [
+    "Test that javascript: evaluation only performs a navigation to the\n  result when the result is a string value."
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-security-check-failure.sub.html": {
+   "fail": [
+    "cross-origin-domain but same-origin, setting location.href",
+    "cross-origin-domain but same-origin, setting src"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-security-check-multi-globals.sub.html": {
+   "status": "ERROR"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-security-check-same-origin-domain.sub.html": {
+   "status": "ERROR"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-side-effects.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-src-removes-container.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/javascript-url-task-queuing.html": {
+   "status": "ERROR",
+   "fail": [
+    "Navigating an iframe via src=\"\" to a javascript: URL after insertion must queue a task",
+    "Navigating an iframe via src=\"\" to a javascript: URL before insertion must queue a task",
+    "Navigating an opened window as part of creation to a javascript: URL must queue a task",
+    "Navigating an opened window via location.href to a javascript: URL must queue a task"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/multiple-globals/context-for-location-assign.html": {
+   "fail": [
+    "Fetch client and URL resolution for location.assign()"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/multiple-globals/context-for-location-href.html": {
+   "fail": [
+    "Fetch client and URL resolution for location.href setter"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/multiple-globals/context-for-location.html": {
+   "fail": [
+    "Fetch client and URL resolution for location setter"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/multiple-globals/context-for-window-open.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/navigate-cross-origin-iframe-to-same-url-with-fragment-fire-load-event.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/navigate-cross-origin-iframe-to-same-url-with-fragment.html": {
+   "fail": [
+    "Navigating a cross-origin iframe to its current url should not replace"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/navigate-cross-origin-iframe-to-same-url.html": {
+   "fail": [
+    "Navigating a cross-origin iframe to its current url should not replace"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/navigate-iframe-to-same-url-with-document-domain.html": {
+   "status": "ERROR"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/navigate-to-unparseable-url.html": {
+   "status": "ERROR",
+   "fail": [
+    "location.href setter throws a SyntaxError DOMException for unparseable URLs"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/navigate_too_many_calls.optional.html": {
+   "fail": [
+    "fragment navigations through navigate are ignored after too many calls",
+    "rate-limited navigations cancel pending lazy-load iframe navigations"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/navigation-unload-data-url.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/navigation-unload-javascript-url.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/pending-navigation-pushState-replaceState.html": {
+   "fail": [
+    "Test calling history.pushState immediately after location.assign",
+    "Test calling history.pushState immediately after location.replace",
+    "Test calling history.replaceState immediately after location.assign",
+    "Test calling history.replaceState immediately after location.replace"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/plugin-document.historical.html": {
+   "fail": [
+    "Same-origin PDFs must not create accessible Document objects"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/refresh/after-same-document-navigation.html": {
+   "fail": [
+    "Referrer from Refresh after Same-Document Navigation"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/refresh/same-document-refresh.html": {
+   "fail": [
+    "Same-Document Referrer from Refresh"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/reload-vs-form-submission-timing.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/a-click-during-load.html": {
+   "fail": [
+    "aElement.click() during the load event must NOT replace"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/a-click-during-pageshow.html": {
+   "fail": [
+    "aElement.click() during the pageshow event must NOT replace"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/a-click.html": {
+   "fail": [
+    "aElement.click() before the load event must NOT replace"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/a-fragment-click-during-load.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/a-user-click-during-load.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/a-user-click-during-pageshow.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/a-user-click.html": {
+   "fail": [
+    "User click on \u003ca\u003e before the load event must NOT replace"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-requestsubmit-during-load.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-requestsubmit-during-pageshow.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-requestsubmit.html": {
+   "fail": [
+    "Replace before load, triggered by formElement.requestSubmit()"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-submit-button-click-during-load.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-submit-button-click-during-pageshow.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-submit-button-click.html": {
+   "fail": [
+    "Replace before load, triggered by submitButton.click()"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-submit-cross-frame-crossorigin.sub.html": {
+   "fail": [
+    "No replace before load, triggered by cross-iframe formElement.submit() [iframe is cross-origin]"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-submit-cross-frame.html": {
+   "fail": [
+    "No replace before load, triggered by cross-iframe formElement.submit()"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-submit-during-load.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-submit-during-pageshow.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-submit-popup-crossorigin.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-submit-popup.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/form-submit.html": {
+   "fail": [
+    "Replace before load, triggered by same-document formElement.submit()"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/history-pushstate-during-load.html": {
+   "fail": [
+    "history.pushState() during the load event must NOT replace"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/history-pushstate-during-pageshow.html": {
+   "fail": [
+    "history.pushState() during the pageshow event must NOT replace"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/history-pushstate.html": {
+   "fail": [
+    "history.pushState() before the load event must NOT replace"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/iframe-src-during-load.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/iframe-src-during-pageshow.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/iframe-src.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/location-assign-during-load.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/location-assign-during-pageshow.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/location-assign-user-click.html": {
+   "fail": [
+    "NO replace before load, triggered by location.assign()"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/location-assign.html": {
+   "fail": [
+    "Replace before load, triggered by location.assign()"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/location-setter-during-load.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/location-setter-during-pageshow.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/location-setter-user-click.html": {
+   "fail": [
+    "hash",
+    "href",
+    "search"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/location-setter-user-mouseup.html": {
+   "fail": [
+    "hash",
+    "href",
+    "search"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/location-setter.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "href",
+    "search"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/window-open-popup-during-load.html": {
+   "status": "ERROR",
+   "fail": [
+    "No replace before load, triggered by window.open() on a non-_self window"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/window-open-popup-during-pageshow.html": {
+   "status": "ERROR",
+   "fail": [
+    "No replace before load, triggered by window.open() on a non-_self window"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/window-open-popup.html": {
+   "status": "ERROR",
+   "fail": [
+    "No replace before load, triggered by window.open() on a non-_self window"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/window-open-self-during-load.html": {
+   "fail": [
+    "No replace during load, triggered by window.open(_self) on an iframe"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/window-open-self-during-pageshow.html": {
+   "fail": [
+    "No replace during pageshow, triggered by window.open(_self) on an iframe"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/replace-before-load/window-open-self.html": {
+   "fail": [
+    "No replace before load, triggered by window.open(_self) on an iframe"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/same-origin-top-navigation-without-user-activation.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/source/navigate-child-function-parent-then-fragment.html": {
+   "fail": [
+    "\n  Set location from a parent, then do a fragment navigation from within the\n  frame.\n"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/source/navigate-child-function-parent.html": {
+   "fail": [
+    "Set location from a parent"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/source/navigate-child-function-src.html": {
+   "fail": [
+    "Set src from a function called from a parent"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/source/navigate-child-function.html": {
+   "fail": [
+    "Set location from a function called from a parent"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/source/navigate-child-src-about-blank.html": {
+   "fail": [
+    "Set the src attribute to about:blank and check referrer"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/top-level-data-url.window.html": {
+   "fail": [
+    "Navigating a popup using window.open(\"data:text/html,...\", \"\", \"opener\")",
+    "Navigating a popup using window.open(\"data:text/html,...\", \"\", \"undefined\")",
+    "Navigating a popup using window.open(\"resources/redirect.py?location=data%3Atext%2Fhtml%2C...\", \"\", \"opener\")",
+    "Navigating a popup using window.open(\"resources/redirect.py?location=data%3Atext%2Fhtml%2C...\", \"\", \"undefined\")"
+   ]
+  },
+  "/html/browsers/browsing-the-web/navigating-across-documents/window-stop-in-image-load-handler.html": {
+   "fail": [
+    "window.stop() in an image load handler suppresses the document load event"
+   ]
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/anchor-fragment-history-back-on-click.html": {
+   "fail": [
+    "Anchor with a fragment href and a click handler that navigates back"
+   ]
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/cross-document-nav-cross-document-traversal.html": {
+   "fail": [
+    "cross-document navigations are stopped by cross-document back()"
+   ]
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/cross-document-nav-same-document-traversal.html": {
+   "fail": [
+    "cross-document navigations are stopped by same-document back()"
+   ]
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/cross-document-nav-stop.html": {
+   "fail": [
+    "cross-document navigations are stopped by stop()"
+   ]
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/cross-document-traversal-cross-document-traversal.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/cross-document-traversal-same-document-nav.html": {
+   "fail": [
+    "same-document traversals + fragment navigations",
+    "same-document traversals + pushState()"
+   ]
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/cross-document-traversal-same-document-traversal.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/cross-document-traversal-stop.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/forward-to-pruned-entry.html": {
+   "fail": [
+    "If forward pruning clobbers the target of a traverse, abort"
+   ]
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/same-document-nav-cross-document-traversal.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/same-document-nav-same-document-traversal.html": {
+   "fail": [
+    "fragment navigation then back()",
+    "pushState then back()"
+   ]
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/same-document-traversal-cross-document-nav.html": {
+   "fail": [
+    "same-document traversals are not canceled by cross-document navigations"
+   ]
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/same-document-traversal-cross-document-traversal.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/same-document-traversal-same-document-nav.html": {
+   "fail": [
+    "same-document traversals are not canceled by fragment navigations and calculate their endpoint based on the original placement",
+    "same-document traversals are not canceled by pushState() and calculate their endpoint based on the original placement"
+   ]
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/same-document-traversal-same-document-traversal-hashchange.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/same-document-traversal-same-document-traversal-pushstate.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/overlapping-navigations-and-traversals/same-document-traversal-stop.html": {
+   "fail": [
+    "same-document traversals are not stopped by stop()"
+   ]
+  },
+  "/html/browsers/browsing-the-web/read-media/pageload-image-in-popup.html": {
+   "status": "ERROR",
+   "fail": [
+    "The document for a standalone media file should have one child in the body."
+   ]
+  },
+  "/html/browsers/browsing-the-web/read-media/pageload-image.html": {
+   "fail": [
+    "The document for a standalone media file should have one child in the body."
+   ]
+  },
+  "/html/browsers/browsing-the-web/read-media/pageload-video.html": {
+   "fail": [
+    "The document for a standalone media file should have one child in the body."
+   ]
+  },
+  "/html/browsers/browsing-the-web/read-text/load-text-plain.html": {
+   "fail": [
+    "Checking DOM for text file",
+    "Checking document metadata for text file"
+   ]
+  },
+  "/html/browsers/browsing-the-web/scroll-to-fragid/embedded-svg-document-fragment-does-not-scroll-parent.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/scroll-to-fragid/focus-changes-after-scroll-to-fragment.html": {
+   "fail": [
+    "Fragment Navigation: Scrolling to a fragment focuses the fragment, falling back to the viewport"
+   ]
+  },
+  "/html/browsers/browsing-the-web/scroll-to-fragid/forward-triggers-hashchange.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/scroll-to-fragid/fragment-and-encoding-2.html": {
+   "fail": [
+    "Invalid percent-encoded UTF-8 byte should decode as U+FFFD",
+    "Percent-encoded UTF-8 BOM followed by invalid UTF-8 byte should decode as U+FEFF U+FFFD"
+   ]
+  },
+  "/html/browsers/browsing-the-web/scroll-to-fragid/fragment-should-decode-invalid-utf-8-to-replacement-characters.html": {
+   "fail": [
+    "A truncated sequence at the end should decode to one U+FFFD",
+    "A truncated sequence followed by ASCII should decode to one U+FFFD",
+    "ASCII between escapes should end the sequence",
+    "An encoded surrogate should decode to three U+FFFD",
+    "An overlong form should decode to two U+FFFD",
+    "Two ASCII characters between escapes should end the sequence"
+   ]
+  },
+  "/html/browsers/browsing-the-web/scroll-to-fragid/html-fragment-in-svg-foreign-object-scrolls-ancestors.html": {
+   "fail": [
+    "Scrolling to the fragment of an HTML document in a foreignObject of an SVG document in an \u003ciframe\u003e scrolls every ancestor document"
+   ]
+  },
+  "/html/browsers/browsing-the-web/scroll-to-fragid/replacement-enabled.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/scroll-to-fragid/scroll-frag-percent-encoded.html": {
+   "fail": [
+    "Fragment Navigation: fragment id should be percent-decoded"
+   ]
+  },
+  "/html/browsers/browsing-the-web/scroll-to-fragid/scroll-position-inline-nearest.html": {
+   "fail": [
+    "ScrollToFragment"
+   ]
+  },
+  "/html/browsers/browsing-the-web/scroll-to-fragid/scroll-position-vertical-lr.html": {
+   "fail": [
+    "Fragment Navigation: Scroll to block start position in vertical-lr writing mode"
+   ]
+  },
+  "/html/browsers/browsing-the-web/scroll-to-fragid/scroll-position-vertical-rl.html": {
+   "fail": [
+    "Fragment Navigation: Scroll to block start position in vertical-rl writing mode"
+   ]
+  },
+  "/html/browsers/browsing-the-web/scroll-to-fragid/scroll-restore-on-reload-non-ascii-fragment.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/scroll-to-fragid/scroll-to-fragid-from-link-is-synchronous.html": {
+   "fail": [
+    "Hyperlink to a fragment with target equals window name is synchronous"
+   ]
+  },
+  "/html/browsers/browsing-the-web/scroll-to-fragid/scroll-to-id-top.html": {
+   "fail": [
+    "Fragment Navigation: TOP is a valid element id, which overrides navigating to top of the document"
+   ]
+  },
+  "/html/browsers/browsing-the-web/scroll-to-fragid/target-pseudo-after-adoption.html": {
+   "fail": [
+    ":target should follow the target element back after a round trip through another document."
+   ]
+  },
+  "/html/browsers/browsing-the-web/scroll-to-fragid/target-pseudo-after-reinsertion.html": {
+   "fail": [
+    ":target should match the target element even after it is removed and reinserted."
+   ]
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/001.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/002.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/003.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/004.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/005.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/beforeunload-canceling.html": {
+   "fail_others": true,
+   "pass": [
+    "Returning a string must not cancel the event: BeforeUnloadEvent with type \"click\", cancelable",
+    "Returning a string must not cancel the event: CustomEvent, cancelable",
+    "Returning a string must not cancel the event: CustomEvent, non-cancelable"
+   ]
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/beforeunload-on-history-back.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/beforeunload-on-navigation-of-parent.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/beforeunload-sticky-activation-popup.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/beforeunload-synchronous.html": {
+   "fail": [
+    "beforeunload event is emitted synchronously"
+   ]
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/navigation-during-beforeunload.html": {
+   "fail": [
+    "Navigating a sibling iframe during another iframe's beforeunload should not be blocked",
+    "Navigating the parent frame during a child's beforeunload should not be blocked"
+   ]
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/navigation-within-beforeunload.html": {
+   "fail": [
+    "Triggering navigation from within beforeunload event"
+   ]
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/prompt-and-unload-script-closeable.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/prompt/001.html": {
+   "fail": [
+    "beforeunload event order"
+   ]
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/prompt/004.html": {
+   "fail": [
+    "salvagable state of document after setting beforeunload listener"
+   ]
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/unload/003.html": {
+   "fail": [
+    "unload event properties"
+   ]
+  },
+  "/html/browsers/browsing-the-web/unloading-documents/unload/006.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/joint-session-history/joint-session-history-iframe-state.html": {
+   "fail": [
+    "Joint session history should not override parent's state."
+   ]
+  },
+  "/html/browsers/history/joint-session-history/joint-session-history-only-fully-active.html": {
+   "fail": [
+    "Do only fully active documents count for session history?"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/001.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "history.length should update when loading pages in an iframe",
+    "history.length should update when pushing a state",
+    "history.length should update when setting location.hash",
+    "traversing history must also traverse hash changes"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/002.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "history.length should update when loading pages in an iframe",
+    "history.length should update when setting location.hash"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/004.html": {
+   "fail": [
+    "browser needs to support hashchange events for this testcase",
+    "queued .go commands should all be executed when the queue is processed"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/007.html": {
+   "fail": [
+    "history.state should reflect the navigated state onload",
+    "popstate event should fire before onload fires",
+    "popstate event should not fire after onload fires",
+    "the correct state should be restored when navigating during initial load"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/009.html": {
+   "fail": [
+    "document.referrer should use the pushed state",
+    "document.referrer should use the replaced state"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/010.html": {
+   "fail": [
+    "document.referrer should use the pushed state (before onload)",
+    "document.referrer should use the replaced state (before onload)"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/history-associated-with-document.window.html": {
+   "fail": [
+    "Discarding the browsing context must not change window.history"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/history-pushstate-should-compare-percent-encoded-username-and-password.html": {
+   "status": "ERROR",
+   "fail": [
+    "A URL with the same username and password should be allowed"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/history-state-after-fragment-navigation.html": {
+   "fail": [
+    "history.state is null after a fragment navigation and restored by back"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/history_back_1.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/history_forward_1.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/history_go_no_argument.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/history_go_to_uri.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/history_go_too_many_calls.optional.html": {
+   "fail": [
+    "fully active check should be before rate limit check",
+    "history go too many calls"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/history_go_undefined.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/history_go_zero.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/history_properties_only_fully_active.html": {
+   "fail": [
+    "history properties should throw SecurityError when not in a fully active Document"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/history_pushstate_too_many_calls.optional.html": {
+   "fail": [
+    "history pushState too many calls"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/history_pushstate_too_many_calls_ordering.optional.html": {
+   "fail": [
+    "pushState checks fully active before checking the rate limit",
+    "pushState checks whether the URL can be rewritten before checking the rate limit",
+    "pushState parses the URL before checking the rate limit",
+    "pushState serializes state before checking the rate limit"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/history_pushstate_url.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/history_pushstate_url_rewriting.html": {
+   "fail": [
+    "sandboxed http://web-platform.test:8000/html/browsers/history/the-history-interface/resources/url-rewriting-helper.html to http://web-platform.test:8000/html/browsers/history/the-history-interface/resources/url-rewriting-helper.html?newsearch should  work",
+    "sandboxed http://web-platform.test:8000/html/browsers/history/the-history-interface/resources/url-rewriting-helper.html to http://web-platform.test:8000/newpath should  work"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/history_replacestate_too_many_calls.optional.html": {
+   "fail": [
+    "history replaceState too many calls"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/history_replacestate_too_many_calls_ordering.optional.html": {
+   "fail": [
+    "replaceState checks fully active before checking the rate limit",
+    "replaceState checks whether the URL can be rewritten before checking the rate limit",
+    "replaceState parses the URL before checking the rate limit",
+    "replaceState serializes state before checking the rate limit"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/joint_session_history/001.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/joint_session_history/002.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/pushstate-replacestate-empty-string/pushstate.html": {
+   "fail": [
+    "history.pushState() with an empty string URL"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/pushstate-replacestate-empty-string/replacestate.html": {
+   "fail": [
+    "history.replaceState() with an empty string URL"
+   ]
+  },
+  "/html/browsers/history/the-history-interface/traverse-during-beforeunload.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/traverse-during-unload.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/traverse_the_history_1.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/traverse_the_history_2.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/traverse_the_history_3.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/traverse_the_history_4.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/traverse_the_history_5.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/traverse_the_history_unload_1.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/traverse_the_history_write_after_load_1.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/traverse_the_history_write_after_load_2.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/traverse_the_history_write_onload_1.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-history-interface/traverse_the_history_write_onload_2.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-location-interface/allow_prototype_cycle_through_location.sub.html": {
+   "fail": [
+    "cross-origin location has null prototype",
+    "cross-origin, but joined via document.domain, location cycle",
+    "same-origin, different-window location cycle",
+    "same-origin, same-window location cycle"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/assign-replace-from-iframe.html": {
+   "fail": [
+    "Browser sends Referer header in iframe request when location.assign is called from an iframe",
+    "Browser sends Referer header in iframe request when location.replace is called from an iframe"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/assign-with-nested-iframe.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-location-interface/assign_after_load.html": {
+   "fail": [
+    "Assignment to location after document is completely loaded"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/create-script-set-location.html": {
+   "status": "ERROR"
+  },
+  "/html/browsers/history/the-location-interface/location-ancestor-origins-csp-sandbox.sub.html": {
+   "fail": [
+    "A1 -\u003e C1 (sandbox in its CSP) -\u003e B1 -\u003e C2"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/location-ancestor-origins-inactive-document.sub.html": {
+   "fail": [
+    "location.ancestorOrigins returns empty list after iframe is removed and referenced Location's relevant document is null",
+    "location.ancestorOrigins returns empty list when iframe navigated away and referenced Location's relevant document is null"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/location-ancestor-origins-new-object.html": {
+   "fail": [
+    "location.ancestorOrigins new object semantics"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/location-ancestor-origins-object.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-location-interface/location-ancestor-origins-redirect-still-mask.sub.html": {
+   "fail_others": true,
+   "pass": [
+    "testing referrerpolicy=\"same-origin\" masking after 301 redirect for iframe of cross-origin",
+    "testing referrerpolicy=\"same-origin\" masking after 302 redirect for iframe of cross-origin",
+    "testing referrerpolicy=\"same-origin\" masking after 307 redirect for iframe of cross-origin",
+    "testing referrerpolicy=\"same-origin\" masking after 308 redirect for iframe of cross-origin"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/location-ancestor-origins-referrerpolicy-snapshot.html": {
+   "fail": [
+    "location.ancestorOrigins snapshot timing of referrerpolicy",
+    "location.ancestorOrigins snapshot timing of referrerpolicy 1"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/location-ancestor-origins-referrerpolicy-unsupported-elements.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-location-interface/location-ancestor-origins.sub.html": {
+   "status": "ERROR",
+   "fail_others": true
+  },
+  "/html/browsers/history/the-location-interface/location-getters-about-blank.html": {
+   "fail": [
+    "Location properties on an about:blank page"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/location-hash-setter-empty-string.html": {
+   "fail": [
+    "Location hash setter with the empty string"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/location-prevent-extensions.html": {
+   "fail": [
+    "Object.preventExtensions throws a TypeError",
+    "Reflect.preventExtensions returns false"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/location-prototype-setting-cross-origin-domain.sub.html": {
+   "fail": [
+    "Cross-origin via document.domain: setting the prototype to an empty object via Object.setPrototypeOf should throw a TypeError",
+    "Cross-origin via document.domain: setting the prototype to an empty object via Reflect.setPrototypeOf should return false",
+    "Cross-origin via document.domain: setting the prototype to an empty object via __proto__ should throw a \"SecurityError\" DOMException",
+    "Cross-origin via document.domain: setting the prototype to its original value via __proto__ should throw a \"SecurityError\" since it ends up in CrossOriginGetOwnProperty",
+    "Cross-origin via document.domain: the prototype is null",
+    "Cross-origin via document.domain: the prototype must still be its original value"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/location-prototype-setting-cross-origin.sub.html": {
+   "fail": [
+    "Cross-origin: setting the prototype to an empty object via __proto__ should throw a \"SecurityError\" DOMException",
+    "Cross-origin: setting the prototype to null via Object.setPrototypeOf should not throw",
+    "Cross-origin: setting the prototype to null via Reflect.setPrototypeOf should return true",
+    "Cross-origin: setting the prototype to null via __proto__ should throw a \"SecurityError\" since it ends up in CrossOriginGetOwnProperty",
+    "Cross-origin: the prototype is null",
+    "Cross-origin: the prototype must still be null"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/location-prototype-setting-goes-cross-origin-domain.sub.html": {
+   "status": "ERROR"
+  },
+  "/html/browsers/history/the-location-interface/location-prototype-setting-same-origin-domain.sub.html": {
+   "status": "ERROR"
+  },
+  "/html/browsers/history/the-location-interface/location-prototype-setting-same-origin.html": {
+   "fail": [
+    "Same-origin: setting the prototype to an empty object via Object.setPrototypeOf should throw a TypeError",
+    "Same-origin: setting the prototype to an empty object via Reflect.setPrototypeOf should return false",
+    "Same-origin: setting the prototype to an empty object via __proto__ should throw a TypeError",
+    "Same-origin: the prototype must still be its original value"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/location-replace-cross-site.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "location.replace() of a cross-site iframe",
+    "location.replace() of a cross-site iframe by its sibling",
+    "location.replace() of a cross-site iframe to a same-origin URL",
+    "location.replace() of a same-origin iframe to a cross-site URL"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/location-symbol-toprimitive.html": {
+   "fail": [
+    "Location Symbol.toPrimitive"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/location-valueof.html": {
+   "fail": [
+    "Location valueOf"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/location_reload_javascript_url.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-location-interface/location_replace_session_history.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-location-interface/location_search.html": {
+   "fail": [
+    "location.search on about:blank"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/no-browsing-context.window.html": {
+   "fail": [
+    "Getting `ancestorOrigins` of a `Location` object sans browsing context should be []",
+    "Getting `origin` of a `Location` object sans browsing context should be \"null\"",
+    "Invoking `assign` with `http://test:test/` on a `Location` object sans browsing context is a no-op",
+    "Invoking `replace` with `http://test:test/` on a `Location` object sans browsing context is a no-op",
+    "Setting `hash` to `test` of a `Location` object sans browsing context is a no-op",
+    "Setting `href` to `http://test:test/` of a `Location` object sans browsing context is a no-op",
+    "Window and Location are 1:1 after browsing context removal"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/per-global.window.html": {
+   "fail": [
+    "Discarding the browsing context must not change window.location",
+    "Navigating from the initial about:blank must not replace window.location",
+    "Navigating from the transient about:blank must not replace window.location"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/reload_document_open_write.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-location-interface/reload_document_write.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-location-interface/reload_document_write_onload.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-location-interface/replace-with-nested-iframe.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-location-interface/same-hash.html": {
+   "fail_others": true,
+   "pass": [
+    "Using location.hash = \"#te\u003cst\" must not reset scroll position"
+   ]
+  },
+  "/html/browsers/history/the-location-interface/scripted_click_assign_during_load.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-location-interface/scripted_click_location_assign_during_load.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-location-interface/scripted_form_submit_assign_during_load.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/history/the-session-history-of-browsing-contexts/navigation-in-onload.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/api/file-scheme-origin.tentative.any.html": {
+   "fail": [
+    "`Origin.from('file://')` opaque origins."
+   ]
+  },
+  "/html/browsers/origin/api/file-scheme-origin.tentative.any.worker.html": {
+   "fail": [
+    "`Origin.from('file://')` opaque origins."
+   ]
+  },
+  "/html/browsers/origin/api/origin-comparison.any.html": {
+   "fail": [
+    "Comparison of `Origin.from(\u003curl-string\u003e)` opaque origins.",
+    "Comparison of `new Origin()` opaque origins.",
+    "Comparison of tuple origins.",
+    "Comparisons are schemeful."
+   ]
+  },
+  "/html/browsers/origin/api/origin-comparison.any.worker.html": {
+   "fail": [
+    "Comparison of `Origin.from(\u003curl-string\u003e)` opaque origins.",
+    "Comparison of `new Origin()` opaque origins.",
+    "Comparison of tuple origins.",
+    "Comparisons are schemeful."
+   ]
+  },
+  "/html/browsers/origin/api/origin-from-global.any.html": {
+   "fail": [
+    "Origin.from(globalThis) is a tuple origin."
+   ]
+  },
+  "/html/browsers/origin/api/origin-from-global.any.worker.html": {
+   "fail": [
+    "Origin.from(globalThis) is a tuple origin."
+   ]
+  },
+  "/html/browsers/origin/api/origin-from-hyperlinkelementutils.window.html": {
+   "fail_others": true
+  },
+  "/html/browsers/origin/api/origin-from-location.window.html": {
+   "fail": [
+    "Origin.from(Location) throws for cross-origin frames.",
+    "Origin.from(window.location) throws."
+   ]
+  },
+  "/html/browsers/origin/api/origin-from-messageevent-opaque.window.html": {
+   "fail": [
+    "Origin.from(MessageEvent) returns an opaque origin for a sandboxed frame.",
+    "Origin.from(MessageEvent) returns distinct opaque origins for each message from a reloaded sandboxed frame.",
+    "Origin.from(MessageEvent) returns the same opaque origin for each message from a sandboxed frame."
+   ]
+  },
+  "/html/browsers/origin/api/origin-from-messageevent.window.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "Constructed `MessageEvent` objects have no real origins.",
+    "Origin.from(MessageEvent) returns a tuple origin for messages from cross-origin frames.",
+    "Origin.from(MessageEvent) returns a tuple origin for messages from same-origin frames.",
+    "Origin.from(MessageEvent) returns an opaque origin for messages from sandboxed frames."
+   ]
+  },
+  "/html/browsers/origin/api/origin-from-origin.any.html": {
+   "fail_others": true
+  },
+  "/html/browsers/origin/api/origin-from-origin.any.worker.html": {
+   "fail_others": true
+  },
+  "/html/browsers/origin/api/origin-from-string.any.html": {
+   "fail_others": true
+  },
+  "/html/browsers/origin/api/origin-from-string.any.worker.html": {
+   "fail_others": true
+  },
+  "/html/browsers/origin/api/origin-from-url.any.html": {
+   "fail_others": true
+  },
+  "/html/browsers/origin/api/origin-from-url.any.worker.html": {
+   "fail_others": true
+  },
+  "/html/browsers/origin/api/origin-from-window.window.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "Origin.from(Window) returns a tuple origin for same-origin frames.",
+    "Origin.from(Window) throws for cross-origin frames.",
+    "Origin.from(Window) throws for sandboxed frames.",
+    "Origin.from(window) returns a tuple origin."
+   ]
+  },
+  "/html/browsers/origin/api/origin-from-worker.window.html": {
+   "status": "ERROR",
+   "fail": [
+    "Comparison of `Origin.from(Worker)` for opaque data URL origin.",
+    "Comparison of `Origin.from(Worker)` tuple origins."
+   ]
+  },
+  "/html/browsers/origin/api/origin-from.any.html": {
+   "status": "ERROR"
+  },
+  "/html/browsers/origin/api/origin-from.any.worker.html": {
+   "status": "ERROR"
+  },
+  "/html/browsers/origin/cross-origin-objects/cross-origin-due-to-document-domain-only.html": {
+   "fail": [
+    "Cross-origin due to document.domain"
+   ]
+  },
+  "/html/browsers/origin/cross-origin-objects/cross-origin-objects-function-caching.html": {
+   "fail": [
+    "Cross-origin Location `href` setter is cached",
+    "Cross-origin Location `replace` method is cached",
+    "Cross-origin Window methods are cached"
+   ]
+  },
+  "/html/browsers/origin/cross-origin-objects/cross-origin-objects-function-length.html": {
+   "fail": [
+    "Cross-origin Window accessors have correct 'length'"
+   ]
+  },
+  "/html/browsers/origin/cross-origin-objects/cross-origin-objects-function-name.html": {
+   "fail": [
+    "Cross-origin Window accessors have correct 'name'"
+   ]
+  },
+  "/html/browsers/origin/cross-origin-objects/cross-origin-objects-on-new-window.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/cross-origin-objects/cross-origin-objects.html": {
+   "fail_others": true,
+   "pass": [
+    "Resolving a promise with a cross-origin location should work (cross-origin)",
+    "Resolving a promise with a cross-origin location should work (cross-site)",
+    "Resolving a promise with a cross-origin location should work (same-origin + document.domain)",
+    "Resolving a promise with a cross-origin window with a 'then' subframe should work (cross-origin)",
+    "Resolving a promise with a cross-origin window with a 'then' subframe should work (cross-site)",
+    "Resolving a promise with a cross-origin window with a 'then' subframe should work (same-origin + document.domain)",
+    "Resolving a promise with a cross-origin window without a 'then' subframe should work (cross-origin)",
+    "Resolving a promise with a cross-origin window without a 'then' subframe should work (cross-site)",
+    "Resolving a promise with a cross-origin window without a 'then' subframe should work (same-origin + document.domain)"
+   ]
+  },
+  "/html/browsers/origin/cross-origin-objects/window-location-and-location-href-cross-realm-set.html": {
+   "fail_others": true,
+   "pass": [
+    "Cross-origin location.href setter throws TypeError in lexical realm on non-coercible URL argument",
+    "Cross-origin window.location setter throws TypeError in lexical realm on non-coercible URL argument"
+   ]
+  },
+  "/html/browsers/origin/inheritance/about-blank-iframe.html": {
+   "fail": [
+    "about:blank in child browsing context aliases security origin"
+   ]
+  },
+  "/html/browsers/origin/inheritance/about-blank-window.html": {
+   "fail": [
+    "about:blank in auxiliary browsing context aliases security origin"
+   ]
+  },
+  "/html/browsers/origin/inheritance/about-srcdoc.html": {
+   "fail": [
+    "about:srcdoc aliases security origin"
+   ]
+  },
+  "/html/browsers/origin/inheritance/document-write.https.window.html": {
+   "status": "ERROR"
+  },
+  "/html/browsers/origin/inheritance/javascript-url.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/about-blank-popup-insecure-opener.tentative.sub.html": {
+   "status": "ERROR",
+   "fail": [
+    "frame in about:blank popup: originAgentCluster must equal false"
+   ]
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/about-blank-popup.https.sub.html": {
+   "status": "ERROR",
+   "fail": [
+    "frame in about:blank popup: originAgentCluster must equal true"
+   ]
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/about-blank.https.sub.html": {
+   "status": "ERROR",
+   "fail": [
+    "about:blank to child2: messageerror event must occur",
+    "about:blank to child2: setting document.domain must not give sync access",
+    "about:blank: originAgentCluster must equal true",
+    "child2 to about:blank: messageerror event must occur",
+    "child2 to about:blank: setting document.domain must not give sync access",
+    "child2: originAgentCluster must equal false",
+    "parent to about:blank: setting document.domain must give sync access",
+    "parent: originAgentCluster must equal true"
+   ]
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/document-domain.sub.https.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "Setting document.domain must not change same-originness"
+   ]
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/getter-special-cases/cross-origin-isolated.sub.https.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "self: originAgentCluster must equal true"
+   ]
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/getter-special-cases/csp-sandbox-no.https.html": {
+   "fail": [
+    "originAgentCluster must equal true"
+   ]
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/getter-special-cases/csp-sandbox-yes.https.html": {
+   "fail": [
+    "originAgentCluster must equal true"
+   ]
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/getter-special-cases/data-to-javascript-no.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/getter-special-cases/data-to-javascript-yes.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/getter-special-cases/data-url-no.https.html": {
+   "fail": [
+    "data: URL child: originAgentCluster must equal true"
+   ]
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/getter-special-cases/data-url-yes.https.html": {
+   "fail": [
+    "data: URL child: originAgentCluster must equal true"
+   ]
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/getter-special-cases/javascript-url-no.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/getter-special-cases/javascript-url-yes.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/getter-special-cases/two-sandboxed-iframes.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/insecure-http-opener-https-openee.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/popups/noopener-opener-no-openee-yes-same.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/popups/opener-no-openee-yes-port.sub.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/popups/opener-no-openee-yes-same.sub.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/popups/opener-no-openee-yes-subdomain.sub.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/popups/opener-yes-openee-no-port.sub.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/popups/opener-yes-openee-no-same.sub.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/popups/opener-yes-openee-no-subdomain.sub.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/popups/opener-yes-openee-yes-port.sub.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/popups/opener-yes-openee-yes-same.sub.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/origin-keyed-agent-clusters/popups/opener-yes-openee-yes-subdomain.sub.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/relaxing-the-same-origin-restriction/document_domain_about_blank_access.https.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/origin/relaxing-the-same-origin-restriction/document_domain_access_details.sub.html": {
+   "fail_others": true,
+   "pass": [
+    "Access allowed if same-origin with no 'document.domain' modification. (Sanity check)",
+    "Access not allowed if different-origin with no 'document.domain' modification. (Sanity check)"
+   ]
+  },
+  "/html/browsers/origin/relaxing-the-same-origin-restriction/document_domain_setter.html": {
+   "fail": [
+    "same-origin-domain iframe"
+   ]
+  },
+  "/html/browsers/origin/relaxing-the-same-origin-restriction/document_domain_setter_srcdoc.html": {
+   "fail": [
+    "srcdoc can access when parent modifies 'document.domain'.",
+    "srcdoc can access with valid 'document.domain'."
+   ]
+  },
+  "/html/browsers/sandboxing/sandbox-disallow-forms.html": {
+   "fail": [
+    "A document sandboxed without allow-forms cannot perform a form submission built in a data document",
+    "A document sandboxed without allow-forms cannot submit a form",
+    "A form adopted during formdata into a live sandboxed document without allow-forms cannot submit",
+    "Sandboxed GET submit() without allow-forms does not fire formdata",
+    "Sandboxed POST submit() without allow-forms does not fire formdata",
+    "Sandboxed submit() without allow-forms does not close a dialog"
+   ]
+  },
+  "/html/browsers/sandboxing/sandbox-disallow-scripts-via-unsandboxed-popup.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/sandboxing/sandbox-document-open-mutation.window.html": {
+   "fail": [
+    "Using document.open() against a document from a different window must not mutate the other window's sandbox flags"
+   ]
+  },
+  "/html/browsers/sandboxing/sandbox-initial-empty-document-toward-same-origin.html": {
+   "fail": [
+    "\n  Check sandbox-flags inheritance in case of javascript window reuse.\n"
+   ]
+  },
+  "/html/browsers/sandboxing/sandbox-javascript-window-open.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/sandboxing/sandbox-window-open-srcdoc.html": {
+   "fail": [
+    "popup is isolated from an isolated iframe"
+   ]
+  },
+  "/html/browsers/sandboxing/window-open-blank-from-different-initiator.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/BarProp.window.html": {
+   "fail": [
+    "BarBrop objects of a nested Window",
+    "BarProp objects of an auxiliary Window"
+   ]
+  },
+  "/html/browsers/the-window-object/Window-document.html": {
+   "fail": [
+    "Document in a browsing context"
+   ]
+  },
+  "/html/browsers/the-window-object/accessing-other-browsing-contexts/indexed-browsing-contexts-01.html": {
+   "fail": [
+    "The window's length must return the number of child browsing contexts(in iframe)"
+   ]
+  },
+  "/html/browsers/the-window-object/accessing-other-browsing-contexts/indexed-browsing-contexts-02.html": {
+   "fail": [
+    "Accessing child browsing contexts 1",
+    "Accessing child browsing contexts 3"
+   ]
+  },
+  "/html/browsers/the-window-object/accessing-other-browsing-contexts/indexed-browsing-contexts-03.html": {
+   "fail": [
+    "Indexed child browsing contexts"
+   ]
+  },
+  "/html/browsers/the-window-object/accessing-other-browsing-contexts/window_length.html": {
+   "fail": [
+    "Iframe in opened window",
+    "Opened window"
+   ]
+  },
+  "/html/browsers/the-window-object/close-method.window.html": {
+   "fail": [
+    "window.close() affects name targeting immediately",
+    "window.close() queues a task to discard, but window.closed knows immediately"
+   ]
+  },
+  "/html/browsers/the-window-object/closed-attribute.window.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "closed/close() and same-origin auxiliary browsing context"
+   ]
+  },
+  "/html/browsers/the-window-object/document-attribute.window.html": {
+   "fail": [
+    "Window object's document IDL attribute and discarding the browsing context"
+   ]
+  },
+  "/html/browsers/the-window-object/focus.window.html": {
+   "fail": [
+    "focus"
+   ]
+  },
+  "/html/browsers/the-window-object/garbage-collection-and-browsing-contexts/discard_iframe_history_1.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/garbage-collection-and-browsing-contexts/discard_iframe_history_2.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/garbage-collection-and-browsing-contexts/discard_iframe_history_3.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/garbage-collection-and-browsing-contexts/discard_iframe_history_4.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/length-attribute.window.html": {
+   "fail": [
+    "Window object's length IDL attribute (and named access)"
+   ]
+  },
+  "/html/browsers/the-window-object/name-attribute.window.html": {
+   "fail": [
+    "Window object's name IDL attribute"
+   ]
+  },
+  "/html/browsers/the-window-object/named-access-on-the-window-object/cross-global-npo.html": {
+   "fail": [
+    "Named access across globals"
+   ]
+  },
+  "/html/browsers/the-window-object/named-access-on-the-window-object/cross-origin-named-access.sub.html": {
+   "fail": [
+    "Accessing a cross-origin child global by name returns undefined",
+    "Child accessing its own global (through a changed name) on the cross-origin parent's WindowProxy throws an exception",
+    "Child accessing its own global through a cross-origin parent's WindowProxy throws an exception"
+   ]
+  },
+  "/html/browsers/the-window-object/named-access-on-the-window-object/id-non-html-elements.html": {
+   "fail": [
+    "A name attribute in a namespace other than null on an img element is not exposed"
+   ]
+  },
+  "/html/browsers/the-window-object/named-access-on-the-window-object/navigated-named-objects.window.html": {
+   "fail": [
+    "Window's associated Document object is used for finding named objects (\u003cobject\u003e with browsing ccontext via cross-site \u003ciframe)\u003e",
+    "Window's associated Document object is used for finding named objects (\u003cobject\u003e with browsing ccontext via same-origin \u003ciframe)\u003e",
+    "Window's associated Document object is used for finding named objects (\u003cobject\u003e with browsing ccontext via srcdoc \u003ciframe)\u003e"
+   ]
+  },
+  "/html/browsers/the-window-object/named-access-on-the-window-object/strict-mode-redefine-readonly-property.html": {
+   "fail": [
+    "Adding/removing form with a name referring to a non-configurable property"
+   ]
+  },
+  "/html/browsers/the-window-object/named-access-on-the-window-object/window-named-properties.html": {
+   "fail": [
+    "Dynamic name",
+    "Ghost name",
+    "Static name on the prototype"
+   ]
+  },
+  "/html/browsers/the-window-object/navigate-to-about-blank-while-initial-load-pending.html": {
+   "status": "ERROR",
+   "fail": [
+    "Navigating to about:blank while window.open initial load pending."
+   ]
+  },
+  "/html/browsers/the-window-object/noopener-noreferrer-BarProp.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/noopener-noreferrer-sizing.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/close_beforeunload.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/close_noopener_beforeunload.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/close_pagehide.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/close_script_defer.html": {
+   "fail": [
+    "Running defer script in window.close()"
+   ]
+  },
+  "/html/browsers/the-window-object/open-close/close_unload.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/closed-after-close.html": {
+   "fail": [
+    "window.closed behavior after calling window.close()."
+   ]
+  },
+  "/html/browsers/the-window-object/open-close/creating_browsing_context_test_01.html": {
+   "status": "ERROR",
+   "fail": [
+    "first argument: absolute url"
+   ]
+  },
+  "/html/browsers/the-window-object/open-close/declarative-windowfeatures.tentative.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "windowFeatures IDL attribute reflects the windowfeatures content attribute on a, area, and form"
+   ]
+  },
+  "/html/browsers/the-window-object/open-close/no_window_open_when_term_nesting_level_nonzero.window.html": {
+   "fail": [
+    "no popups from another synchronously reachable window",
+    "no popups from synchronously reachable window",
+    "no popups with frame navigation",
+    "no popups with frame removal"
+   ]
+  },
+  "/html/browsers/the-window-object/open-close/open-features-is-popup-condition.html?combination": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-is-popup-condition.html?position": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-is-popup-condition.html?single-1": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-is-popup-condition.html?single-2": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-negative-innerwidth-innerheight.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-negative-screenx-screeny.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-negative-top-left.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-negative-width-height.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-non-integer-height.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-non-integer-innerheight.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-non-integer-innerwidth.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-non-integer-left.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-non-integer-screenx.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-non-integer-screeny.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-non-integer-top.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-non-integer-width.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-split.tentative.html?fallback": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-split.tentative.html?misc": {
+   "status": "ERROR",
+   "fail": [
+    "\"split\" should return a WindowProxy with opener set"
+   ]
+  },
+  "/html/browsers/the-window-object/open-close/open-features-split.tentative.html?split-basic": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-split.tentative.html?split-hints": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-tokenization-innerheight-innerwidth.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-tokenization-noopener.html": {
+   "fail": [
+    "Integer value of 0 should not activate \"noopener\"",
+    "Invalid feature names should not tokenize as \"noopener\""
+   ]
+  },
+  "/html/browsers/the-window-object/open-close/open-features-tokenization-noreferrer.html": {
+   "fail": [
+    "Integer value of 0 should not activate \"noreferrer\"",
+    "Invalid feature names should not tokenize as \"noreferrer\""
+   ]
+  },
+  "/html/browsers/the-window-object/open-close/open-features-tokenization-screenx-screeny.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-tokenization-top-left.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open-features-tokenization-width-height.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/open-close/open_fires_resize.tentative.html": {
+   "fail": [
+    "Opening a popup fires a resize event",
+    "Opening a popup with specified size fires a resize event",
+    "Opening a window fires a resize event"
+   ]
+  },
+  "/html/browsers/the-window-object/open-close/open_initial_size.html": {
+   "fail": [
+    "Window geometry is available in opener context immediately"
+   ]
+  },
+  "/html/browsers/the-window-object/open-close/script-closable-webdriver.html": {
+   "fail": [
+    "A window created by WebDriver is not script-closable once its session history size is greater than 1",
+    "A window created by window.open() stays script-closable once its session history size is greater than 1"
+   ]
+  },
+  "/html/browsers/the-window-object/open-close/script-closable.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/security-window/window-security.https.html": {
+   "fail": [
+    "A SecurityError exception must be thrown when window.moveBy is accessed from a different origin.",
+    "A SecurityError exception must be thrown when window.moveTo is accessed from a different origin.",
+    "A SecurityError exception must be thrown when window.onmousewheel is accessed from a different origin.",
+    "A SecurityError exception must be thrown when window.resizeBy is accessed from a different origin.",
+    "A SecurityError exception must be thrown when window.resizeTo is accessed from a different origin."
+   ]
+  },
+  "/html/browsers/the-window-object/self-et-al.window.html": {
+   "fail": [
+    "iframeWindow.frames before and after removal",
+    "iframeWindow.globalThis before and after removal",
+    "iframeWindow.self before and after removal",
+    "iframeWindow.window before and after removal",
+    "popupWindow.frames before, after closing, and after discarding",
+    "popupWindow.globalThis before, after closing, and after discarding",
+    "popupWindow.self before, after closing, and after discarding",
+    "popupWindow.window before, after closing, and after discarding"
+   ]
+  },
+  "/html/browsers/the-window-object/window-indexed-access-vs-named-access.html": {
+   "fail": [
+    "Window prototype: document-tree child navigable with target name 1 (named access)",
+    "Window prototype: document-tree child navigable with target name 2 (named access)",
+    "Window prototype: document-tree child navigable with target name 3 (named access)",
+    "Window prototype: element with id 0 (named access)",
+    "Window prototype: element with id 4 (named access)",
+    "WindowProxy: document-tree child navigable with target name 3 (named access)",
+    "WindowProxy: element with id 4 (named access)"
+   ]
+  },
+  "/html/browsers/the-window-object/window-indexed-properties-delete-no-cache.html": {
+   "fail": [
+    "Absence of index '0' is not cached",
+    "Presence of index '0' is not cached"
+   ]
+  },
+  "/html/browsers/the-window-object/window-indexed-properties-strict.html": {
+   "fail": [
+    "Borderline numeric key: 2 ** 32 - 2 is an index (strict mode)",
+    "Indexed properties of the window object (strict mode) 1",
+    "Indexed properties of the window object (strict mode) 2",
+    "Indexed properties of the window object (strict mode) 3"
+   ]
+  },
+  "/html/browsers/the-window-object/window-indexed-properties.html": {
+   "fail": [
+    "Borderline numeric key: 2 ** 32 - 2 is an index",
+    "Ensure indexed properties have the correct configuration",
+    "Indexed properties of the window object (non-strict mode) 1",
+    "Indexed properties of the window object (non-strict mode) 2",
+    "Indexed properties of the window object (non-strict mode) 3"
+   ]
+  },
+  "/html/browsers/the-window-object/window-open-defaults.window.html": {
+   "fail": [
+    "window.open()'s url parameter default"
+   ]
+  },
+  "/html/browsers/the-window-object/window-open-noopener.html?_parent": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/window-open-noopener.html?_self": {
+   "fail": [
+    "noopener window.open targeting _self"
+   ]
+  },
+  "/html/browsers/the-window-object/window-open-noopener.html?_top": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/window-open-noopener.html?indexed": {
+   "status": "ERROR",
+   "fail": [
+    "window.open() with 'noopener' should reuse existing target"
+   ]
+  },
+  "/html/browsers/the-window-object/window-open-noreferrer.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/window-open-popup-behavior.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/window-open-windowfeatures-values.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/the-window-object/window-properties.https.html": {
+   "fail": [
+    "Window method: createImageBitmap",
+    "Window method: moveBy",
+    "Window method: moveTo",
+    "Window method: resizeBy",
+    "Window method: resizeTo",
+    "Window readonly getter in detached iframe: frames",
+    "Window readonly getter in detached iframe: self",
+    "Window readonly getter in detached iframe: window"
+   ]
+  },
+  "/html/browsers/the-window-object/window-reuse-in-nested-browsing-contexts.tentative.html": {
+   "fail": [
+    "after the first iframe load event, navigate iframe with initial src == \"\".",
+    "after the first iframe load event, navigate iframe with initial src == \"about:blank\".",
+    "after the first iframe load event, navigate iframe with no initial src.",
+    "iframe with initial src == same-origin resource.",
+    "synchronously navigate iframe with initial src == \"\".",
+    "synchronously navigate iframe with initial src == \"about:blank\".",
+    "synchronously navigate iframe with no initial src."
+   ]
+  },
+  "/html/browsers/the-window-object/window-reuse.tentative.html": {
+   "status": "ERROR",
+   "fail": [
+    "Initially navigating window to non-about:blank page should reuse synchonously available window"
+   ]
+  },
+  "/html/browsers/the-windowproxy-exotic-object/document-tree-child-browsing-context-name-property-set.sub.html": {
+   "fail": [
+    "Cross origin child window's name shadows the second candidate of a same origin iframe"
+   ]
+  },
+  "/html/browsers/the-windowproxy-exotic-object/windowproxy-prevent-extensions.html": {
+   "fail": [
+    "Object.preventExtensions throws a TypeError",
+    "Reflect.preventExtensions returns false"
+   ]
+  },
+  "/html/browsers/the-windowproxy-exotic-object/windowproxy-prototype-setting-cross-origin-domain.sub.html": {
+   "fail": [
+    "Cross-origin via document.domain: setting the prototype to an empty object via __proto__ should throw a \"SecurityError\" DOMException",
+    "Cross-origin via document.domain: setting the prototype to null via Object.setPrototypeOf should not throw",
+    "Cross-origin via document.domain: setting the prototype to null via Reflect.setPrototypeOf should return true",
+    "Cross-origin via document.domain: setting the prototype to null via __proto__ should throw a \"SecurityError\" since it ends up in CrossOriginGetOwnProperty",
+    "Cross-origin via document.domain: the prototype is null",
+    "Cross-origin via document.domain: the prototype must still be null"
+   ]
+  },
+  "/html/browsers/the-windowproxy-exotic-object/windowproxy-prototype-setting-cross-origin.sub.html": {
+   "fail": [
+    "Cross-origin: setting the prototype to null via Object.setPrototypeOf should not throw",
+    "Cross-origin: setting the prototype to null via Reflect.setPrototypeOf should return true",
+    "Cross-origin: the prototype is null",
+    "Cross-origin: the prototype must still be null"
+   ]
+  },
+  "/html/browsers/the-windowproxy-exotic-object/windowproxy-prototype-setting-goes-cross-origin-domain.sub.html": {
+   "status": "ERROR"
+  },
+  "/html/browsers/the-windowproxy-exotic-object/windowproxy-prototype-setting-same-origin-domain.sub.html": {
+   "status": "ERROR"
+  },
+  "/html/browsers/windows/auxiliary-browsing-contexts/opener-closed.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/auxiliary-browsing-contexts/opener-multiple.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/auxiliary-browsing-contexts/opener-noopener.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/auxiliary-browsing-contexts/opener-noreferrer.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/auxiliary-browsing-contexts/opener-setter.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/auxiliary-browsing-contexts/opener-setter.window.html": {
+   "fail": [
+    "Setting window.opener to ",
+    "Setting window.opener to 42",
+    "Setting window.opener to Symbol()",
+    "Setting window.opener to [object Object]",
+    "Setting window.opener to function() { return \"hi\" }",
+    "Setting window.opener to hi",
+    "Setting window.opener to undefined"
+   ]
+  },
+  "/html/browsers/windows/auxiliary-browsing-contexts/opener.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/browsing-context-names/choose-_blank-001.html": {
+   "status": "ERROR",
+   "fail": [
+    "window.open into `_blank` should create a new browsing context each time"
+   ]
+  },
+  "/html/browsers/windows/browsing-context-names/choose-_blank-002.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/browsing-context-names/choose-_blank-003.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/browsing-context-names/choose-_current-001.html": {
+   "status": "ERROR",
+   "fail": [
+    "window.open into `_current` should create a new browsing context named `_current`"
+   ]
+  },
+  "/html/browsers/windows/browsing-context-names/choose-_parent-002.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/browsing-context-names/choose-_parent-003.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/browsing-context-names/choose-_parent-004.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/browsing-context-names/choose-_self-001.html": {
+   "fail": [
+    "The current browsing context must be chosen if the given name is \"_self\""
+   ]
+  },
+  "/html/browsers/windows/browsing-context-names/choose-_self-002.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/browsing-context-names/choose-_top-001.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/browsing-context-names/choose-_top-002.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/browsing-context-names/choose-_top-003.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/browsing-context-names/choose-default-001.html": {
+   "fail": [
+    "A browsing context which is opened by window.open() method with '_blank' parameter has empty-string default name"
+   ]
+  },
+  "/html/browsers/windows/browsing-context-names/choose-existing-001.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/browsing-context-names/choose-existing-unpaired-surrogate.html": {
+   "fail": [
+    "An existing browsing context must be chosen when the given name contains an unpaired surrogate"
+   ]
+  },
+  "/html/browsers/windows/browsing-context.html": {
+   "fail": [
+    "Check the document properties corresponding to the creator browsing context"
+   ]
+  },
+  "/html/browsers/windows/consume-user-activation/window-open-multi-global.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/consume-user-activation/window-open.html": {
+   "status": "ERROR",
+   "fail": [
+    "Opening a new window should consume user activation"
+   ]
+  },
+  "/html/browsers/windows/document-domain-nested-navigate.window.html": {
+   "fail": [
+    "Navigated frame to about:blank and document.domain"
+   ]
+  },
+  "/html/browsers/windows/document-domain-nested.window.html": {
+   "fail": [
+    "Initial about:blank frame and document.domain"
+   ]
+  },
+  "/html/browsers/windows/document-domain-removed-iframe.html": {
+   "fail": [
+    "No removal, document.domain",
+    "Removal, document.domain",
+    "Removal, no document.domain"
+   ]
+  },
+  "/html/browsers/windows/embedded-opener-remove-frame.html": {
+   "fail": [
+    "opener of discarded auxiliary browsing context",
+    "opener of discarded nested browsing context"
+   ]
+  },
+  "/html/browsers/windows/embedded-opener.html": {
+   "fail": [
+    "opener and embedded documents; using window.open()"
+   ]
+  },
+  "/html/browsers/windows/nested-browsing-contexts/frameElement-siblings.sub.html": {
+   "fail": [
+    "it must return the iframe element if the pages are same-origin domain"
+   ]
+  },
+  "/html/browsers/windows/nested-browsing-contexts/frameElement.sub.html": {
+   "fail": [
+    "The window's frameElement attribute must return its container element if it is a nested browsing context"
+   ]
+  },
+  "/html/browsers/windows/nested-browsing-contexts/iframe-referrer.html": {
+   "status": "ERROR",
+   "fail": [
+    "iframe document's referrer should be the fetching page"
+   ]
+  },
+  "/html/browsers/windows/nested-browsing-contexts/name-attribute.window.html": {
+   "status": "TIMEOUT",
+   "fail_others": true
+  },
+  "/html/browsers/windows/nested-browsing-contexts/window-parent-null.html": {
+   "fail": [
+    "`window.parent` is null when browsing context container element removed",
+    "`window.parent` null when parent browsing context container removed"
+   ]
+  },
+  "/html/browsers/windows/nested-browsing-contexts/window-top-null.html": {
+   "fail": [
+    "`window.top` is null when browsing context container element removed",
+    "`window.top`null when any ancestor browsing context container removed"
+   ]
+  },
+  "/html/browsers/windows/nested-browsing-contexts/window-top.html": {
+   "fail": [
+    "Two nested iframes"
+   ]
+  },
+  "/html/browsers/windows/noreferrer-null-opener.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/noreferrer-window-name.html": {
+   "status": "TIMEOUT"
+  },
+  "/html/browsers/windows/opener-string.window.html": {
+   "status": "ERROR",
+   "fail": [
+    "Setting popup.opener to a string"
+   ]
+  },
+  "/html/browsers/windows/targeting-cross-origin-nested-browsing-contexts.html": {
+   "status": "TIMEOUT"
+  }
+ }
+}

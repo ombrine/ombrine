@@ -19,26 +19,19 @@ func (c *compiler) compileFunction(f *syntax.Function, name string) *FuncCode {
 	if name == syntax.DefaultBinding {
 		name = "default"
 	}
+	if c.lazyOK(f, fs) {
+		return c.lazyStub(f, fs, name)
+	}
 	fc := newCompiler(c.an, c, fs)
+	fc.noLazy = c.noLazy
+	return fc.functionBody(f, fs, name)
+}
+
+// functionBody compiles f (analyzed as fs) with the fresh compiler fc.
+func (fc *compiler) functionBody(f *syntax.Function, fs *funcScope, name string) *FuncCode {
 	fc.strict = fs.strict
 	code := fc.fc
-	code.name = name
-	code.strict = fs.strict
-	code.isArrow = f.Kind == syntax.FuncArrow
-	code.isGen = f.Generator
-	code.isAsync = f.Async
-	code.kind = f.Kind
-	code.srcStart, code.srcEnd = f.Start, f.End
-	code.length = f.NumParams
-	code.nparams = len(f.Params)
-	code.simpleParams = f.SimpleParams
-	code.isClassCtor = f.Kind == syntax.FuncClassConstructor || f.Kind == syntax.FuncDerivedConstructor
-	code.isDerived = f.Kind == syntax.FuncDerivedConstructor
-	switch f.Kind {
-	case syntax.FuncMethod, syntax.FuncGetter, syntax.FuncSetter, syntax.FuncClassConstructor,
-		syntax.FuncDerivedConstructor, syntax.FuncClassFieldInit, syntax.FuncStaticBlock:
-		code.isMethod = true
-	}
+	setFuncShape(code, f, fs, name)
 	top := fs.top
 	fc.scope = top
 	fc.markPos(f.Start)
@@ -297,7 +290,7 @@ func (c *compiler) objectPattern(t *syntax.ObjectPattern, kind string) {
 }
 
 func (c *compiler) arrayPattern(t *syntax.ArrayPattern, kind string) {
-	c.emit(opGetIterator)
+	c.emit(opGetIteratorV)
 	r := c.allocRegs(3)
 	c.emit(opPutLocal, int32(r+1))
 	c.emit(opPutLocal, int32(r))

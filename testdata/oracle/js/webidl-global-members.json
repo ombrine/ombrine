@@ -1,0 +1,10 @@
+{
+  "title": "WebIDL: Window members are own properties of the global, [LegacyUnforgeable], [Replaceable], [PutForwards], operations enumerable, promise operations reject",
+  "source": "original (WPT idlharness, webidl/ecmascript-binding)",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ],
+  "wait": "window.R && window.R.promiseRejectReason"
+}

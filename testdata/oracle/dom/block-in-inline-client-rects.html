@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>getBoundingClientRect of an inline that contains a block ignores the block</title>
+<style>body{margin:0;font:16px/20px "DejaVu Sans"}</style></head><body>
+<div style="width:300px"><a id="a" href="#x"><div style="height:100px;background:#0a0">card</div></a></div>
+<div style="display:grid;grid-template-columns:200px 200px;gap:4px;width:404px">
+  <div><a id="b" href="#y"><div style="position:relative;padding-bottom:125%;background:#00a"><img style="position:absolute;inset:0;width:100%;height:100%" alt=""></div></a></div>
+  <div><a id="c" href="#z"><canvas width="75" height="100" style="display:block;width:100%"></canvas></a></div>
+</div>
+<!-- An inline <a> wrapping block-level content (the usual "whole card is a link" markup).
+     Expected (Chromium): #a 300x100 at (0,0); #b 200x250; #c 200x267 (union of the anonymous block parts).
+     Actual (browser-go): zero-width rects (0x17) placed below the block, e.g. #a = (0,86,0,17). Scripts that
+     measure the link (scrollIntoView logic, hover cards, visibility/impression tracking, automation that
+     clicks the centre of the link's rect) see an empty box. -->
+</body></html>

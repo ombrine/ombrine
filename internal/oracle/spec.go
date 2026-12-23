@@ -44,6 +44,10 @@ type Spec struct {
 	Wait string `json:"wait,omitempty"`
 	// AllowErrors lets the fixture throw (cases about error handling).
 	AllowErrors bool `json:"allow_errors,omitempty"`
+	// Cacheable serves the case page with Cache-Control: no-cache
+	// instead of no-store (every engine revalidates it but may keep it in
+	// its back/forward cache: cases about bfcache restoration).
+	Cacheable bool `json:"cacheable,omitempty"`
 	// Threshold overrides the pixel thresholds for pixels probes.
 	Threshold *PixelThreshold `json:"threshold,omitempty"`
 	// Steps are the input steps of an interact case (see Step).

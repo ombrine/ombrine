@@ -1,0 +1,15 @@
+{
+  "title": "attr() and if() substitution",
+  "probes": [
+    {"css": "#a", "prop": "width"},
+    {"css": "#a", "prop": "height"},
+    {"css": "#a", "prop": "color"},
+    {"css": "#b", "prop": "width"},
+    {"css": "#b", "prop": "height"},
+    {"css": "#b", "prop": "color"},
+    {"css": "#c", "prop": "--t"},
+    {"css": "#c", "prop": "--u"},
+    {"css": "#c", "prop": "--v"},
+    {"js": "getComputedStyle(document.getElementById('d'), '::before').content"}
+  ]
+}

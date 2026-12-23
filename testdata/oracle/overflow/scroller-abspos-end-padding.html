@@ -1,0 +1,24 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>abspos overflow in a scroll container does not get the end padding</title>
+<style>
+body{margin:8px;font:14px/20px "DejaVu Sans",sans-serif}
+.modal{width:576px;background:#eee;margin-bottom:12px}
+.body{display:flex;flex-direction:column;overflow:auto;padding-bottom:16px;height:120px}
+.head{padding:16px 16px 0;margin-bottom:8px;height:28px}
+.bar{position:relative;padding-right:36px;height:0}
+.close{position:absolute;top:2px;right:0;width:28px;height:28px}
+.btn{position:relative;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;margin:-8px -8px 0 0;padding:4px 8px;background:#36f;box-sizing:border-box}
+.plain .close{right:-10px}
+</style></head><body>
+<p>The header of booking.com's Genius sign-in modal: the close button sticks out 8px past its
+absolutely positioned wrapper, inside the 16px end padding of a block in an
+overflow:auto box. It must not create horizontal overflow (s2: the wrapper itself sticks out).</p>
+<div class="modal"><div class="body" id="s1"><div class="head"><div class="bar"><div class="close"><span class="btn"><span style="position:relative;display:flex;width:16px;height:16px;margin:0 -12px;overflow:hidden"><span style="display:block;width:16px;height:16px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="50px" style="width:16px;height:16px;display:inline-block;overflow:hidden"><path d="M4 4L20 20M20 4L4 20" stroke="#000"/></svg></span></span></span></div></div></div><div>text</div></div></div>
+<div class="modal plain"><div class="body" id="s2"><div class="head"><div class="bar"><div class="close"><span class="btn"><span style="position:relative;display:flex;width:16px;height:16px;margin:0 -12px;overflow:hidden"><span style="display:block;width:16px;height:16px"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="50px" style="width:16px;height:16px;display:inline-block;overflow:hidden"><path d="M4 4L20 20M20 4L4 20" stroke="#000"/></svg></span></span></span></div></div></div><div>text</div></div></div>
+<div class="modal"><div class="body" id="s3" style="padding-right:20px"><div style="position:absolute;width:10px;height:10px;margin-left:560px"></div><div style="width:576px;height:10px;background:#9c9"></div></div></div>
+<pre id="out"></pre>
+<script>
+var r = ['s1','s2','s3'].map(function (id) { var e = document.getElementById(id); return id + '=' + e.scrollWidth + '/' + e.clientWidth; }).join(' ');
+document.getElementById('out').textContent = r;
+</script>
+</body></html>

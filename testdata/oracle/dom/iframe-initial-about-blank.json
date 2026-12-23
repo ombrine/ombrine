@@ -1,0 +1,8 @@
+{
+  "title": "Inserting an iframe creates its initial about:blank document synchronously (no src, src=about:blank, a real src before it commits); load events and document identity",
+  "source": "original (JetStream driver: contentDocument right after insertion)",
+  "probes": [
+    {"js": "R"},
+    {"js": "log"}
+  ]
+}

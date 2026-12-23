@@ -264,6 +264,7 @@ func compileModule(prog *syntax.Program) (fc *FuncCode, err error) {
 	c.scope = top
 	code := c.compileFunction(f, "")
 	code.source = prog.Source
+	pruneLazy(an)
 	return code, nil
 }
 

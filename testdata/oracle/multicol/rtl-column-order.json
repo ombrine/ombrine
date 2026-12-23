@@ -1,0 +1,14 @@
+{
+  "title": "RTL multi-column containers place the first column at the right (column-count and column-width, with rules and list markers)",
+  "source": "dogfood reduction (RTL encyclopedia reference lists)",
+  "tolerance": 1,
+  "probes": [
+    {"layout": "#p1"},
+    {"layout": "#p2"},
+    {"layout": "#p3"},
+    {"paint": "#ff0000", "note": "column rules"},
+    {"layout": "#l1"},
+    {"layout": "#l6"},
+    {"paint": "#0000ff", "note": "markers of the list split across RTL columns"}
+  ]
+}

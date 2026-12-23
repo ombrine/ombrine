@@ -6,7 +6,6 @@ package webapi
 
 import (
 	"math"
-	"net/url"
 	"strconv"
 	"strings"
 
@@ -225,6 +224,13 @@ func (w *Window) installFormsImage() {
 	im.Prop("height", func(c *Call) js.Value { return Int(w.formsImgDim(c.Node(), false)) }, setDim("height"))
 	im.Getter("currentSrc", func(c *Call) js.Value {
 		n := c.Node()
+		if h, ok := w.host.(ImageCurrentURLer); ok {
+			// the current request's URL: the selected srcset candidate or
+			// <picture> source, not the src attribute
+			if u, ok := h.ImageCurrentURL(n); ok {
+				return Str(u)
+			}
+		}
 		if src, ok := n.GetAttribute("src"); ok && src != "" {
 			return Str(w.reflectURL(n, "src"))
 		}
@@ -258,13 +264,25 @@ func (w *Window) installFormsImage() {
 	}
 	im.Getter("x", func(c *Call) js.Value { return pos(c, true) })
 	im.Getter("y", func(c *Call) js.Value { return pos(c, false) })
-	im.Method("decode", 0, func(c *Call) js.Value {
+	im.PromiseMethod("decode", 0, func(c *Call) js.Value {
 		n := c.Node()
 		p, resolve, reject := w.NewPromise()
 		fail := func() { reject(w.newDOMException("EncodingError", "The source image cannot be decoded.")) }
 		switch {
+		case !w.fullyActive():
+			fail()
 		case w.host.ImageFor(n) != nil:
-			resolve(js.Undefined)
+			// settled in a task, rejecting if the document stopped being
+			// fully active meanwhile (its frame was removed)
+			w.host.PostTask("decode", func() {
+				if w.fullyActive() {
+					resolve(js.Undefined)
+				} else {
+					fail()
+				}
+				w.enter()
+				w.exit() // runs the reactions, also in a closed realm
+			})
 		case !formsImgHasSource(n) || w.imageState(n) == ImageBroken:
 			fail()
 		default:
@@ -465,7 +483,7 @@ func (w *Window) installFormsMediaElements() {
 	})
 	me.Method("load", 0, func(c *Call) js.Value { return js.Undefined })
 	me.Method("canPlayType", 1, func(c *Call) js.Value { c.Need(1); return Str("") })
-	me.Method("play", 0, func(c *Call) js.Value {
+	me.PromiseMethod("play", 0, func(c *Call) js.Value {
 		return w.RejectedPromise(DOMErr("NotSupportedError", "The element has no supported sources."))
 	})
 	me.Method("pause", 0, func(c *Call) js.Value { return js.Undefined })
@@ -486,7 +504,7 @@ func (w *Window) installFormsMediaElements() {
 	if v := w.classes["HTMLVideoElement"]; v != nil {
 		v.Getter("videoWidth", func(c *Call) js.Value { return Int(0) })
 		v.Getter("videoHeight", func(c *Call) js.Value { return Int(0) })
-		v.Method("requestPictureInPicture", 0, func(c *Call) js.Value {
+		v.PromiseMethod("requestPictureInPicture", 0, func(c *Call) js.Value {
 			return w.RejectedPromise(DOMErr("NotSupportedError", "Picture-in-Picture is not supported."))
 		})
 	}
@@ -666,75 +684,26 @@ func (w *Window) formsDetailsExclusive(el *dom.Node) {
 // ---------------------------------------------------------------------------
 // Hyperlink URL decomposition (HTMLHyperlinkElementUtils)
 
-func formsIsSpecial(scheme string) bool {
-	switch scheme {
-	case "http", "https", "ws", "wss", "ftp", "file":
-		return true
+// hyperlinkURL is the element's url ("reinitialize url"): its href
+// attribute parsed against the node document's base URL with the
+// document's encoding; nil without href or when parsing fails. The
+// record is fresh: setters may modify it.
+func (w *Window) hyperlinkURL(n *dom.Node) *urlRec {
+	v, ok := n.GetAttribute("href")
+	if !ok {
+		return nil
 	}
-	return false
-}
-
-func formsDefaultPort(scheme string) string {
-	switch scheme {
-	case "http", "ws":
-		return "80"
-	case "https", "wss":
-		return "443"
-	case "ftp":
-		return "21"
+	rec, err := netload.ResolveRecord(w.nodeDocBase(n), v, nodeDocEncoding(n))
+	if err != nil {
+		return nil
 	}
-	return ""
-}
-
-// formsPercentEncode encodes bytes that are C0 controls, non-ASCII or in set.
-func formsPercentEncode(s, set string) string {
-	const hexd = "0123456789ABCDEF"
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c < 0x20 || c >= 0x7f || strings.IndexByte(set, c) >= 0 {
-			b.WriteByte('%')
-			b.WriteByte(hexd[c>>4])
-			b.WriteByte(hexd[c&15])
-			continue
-		}
-		b.WriteByte(c)
-	}
-	return b.String()
-}
-
-func formsHostString(u *url.URL) string {
-	h := u.Hostname()
-	if strings.Contains(h, ":") {
-		h = "[" + h + "]"
-	}
-	if p := u.Port(); p != "" && p != formsDefaultPort(u.Scheme) {
-		return h + ":" + p
-	}
-	return h
+	return rec
 }
 
 func (w *Window) formsHyperlinkMixin(cl *Class) {
-	parse := func(n *dom.Node) *url.URL {
-		v, ok := n.GetAttribute("href")
-		if !ok {
-			return nil
-		}
-		base := w.baseURL()
-		if n.OwnerDocument != nil && n.OwnerDocument != w.doc {
-			if b := n.OwnerDocument.BaseURL(); b != nil {
-				base = b
-			}
-		}
-		u, err := netload.ResolveEncoding(base, v, nodeDocEncoding(n))
-		if err != nil {
-			return nil
-		}
-		return u
-	}
-	part := func(name string, get func(u *url.URL) string, set func(u *url.URL, v string) bool) {
+	part := func(name string, get func(u *urlRec) string, set func(n *dom.Node, u *urlRec, v string)) {
 		getter := func(c *Call) js.Value {
-			u := parse(c.Node())
+			u := w.hyperlinkURL(c.Node())
 			if u == nil {
 				if name == "protocol" {
 					return Str(":")
@@ -749,238 +718,25 @@ func (w *Window) formsHyperlinkMixin(cl *Class) {
 		}
 		cl.Prop(name, getter, func(c *Call, v js.Value) {
 			n := c.Node()
-			u := parse(n)
+			u := w.hyperlinkURL(n)
 			if u == nil {
 				return
 			}
-			cp := *u
-			if cp.User != nil {
-				uu := *cp.User
-				cp.User = &uu
-			}
-			if set(&cp, w.toStr(v)) {
-				n.SetAttribute("href", cp.String())
-			}
+			set(n, u, w.toStr(v))
+			n.SetAttribute("href", u.String()) // "update href"
 		})
 	}
-	part("origin", func(u *url.URL) string { return netload.Origin(u) }, nil)
-	part("protocol", func(u *url.URL) string { return u.Scheme + ":" }, func(u *url.URL, v string) bool {
-		if i := strings.IndexByte(v, ':'); i >= 0 {
-			v = v[:i]
-		}
-		v = strings.ToLower(v)
-		if v == "" || v[0] < 'a' || v[0] > 'z' {
-			return false
-		}
-		for i := 1; i < len(v); i++ {
-			c := v[i]
-			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.') {
-				return false
-			}
-		}
-		if formsIsSpecial(u.Scheme) != formsIsSpecial(v) {
-			return false
-		}
-		if v == "file" && (u.User != nil || u.Port() != "") {
-			return false
-		}
-		u.Scheme = v
-		if p := u.Port(); p != "" && p == formsDefaultPort(v) {
-			u.Host = u.Hostname()
-		}
-		return true
+	part("origin", w.urlOrigin, nil)
+	part("protocol", (*urlRec).Protocol, func(_ *dom.Node, u *urlRec, v string) { u.SetProtocol(v) })
+	part("username", func(u *urlRec) string { return u.Username }, func(_ *dom.Node, u *urlRec, v string) { u.SetUsername(v) })
+	part("password", func(u *urlRec) string { return u.Password }, func(_ *dom.Node, u *urlRec, v string) { u.SetPassword(v) })
+	part("host", (*urlRec).HostPort, func(_ *dom.Node, u *urlRec, v string) { u.SetHost(v) })
+	part("hostname", (*urlRec).Hostname, func(_ *dom.Node, u *urlRec, v string) { u.SetHostname(v) })
+	part("port", (*urlRec).PortString, func(_ *dom.Node, u *urlRec, v string) { u.SetPort(v) })
+	part("pathname", (*urlRec).PathString, func(_ *dom.Node, u *urlRec, v string) { u.SetPathname(v) })
+	part("search", (*urlRec).Search, func(n *dom.Node, u *urlRec, v string) {
+		u.SetSearch(v, netload.QueryEncoder(nodeDocEncoding(n)))
 	})
-	part("username", func(u *url.URL) string {
-		if u.User == nil {
-			return ""
-		}
-		return u.User.Username()
-	}, func(u *url.URL, v string) bool {
-		if u.Host == "" || u.Scheme == "file" {
-			return false
-		}
-		pw, hasPW := "", false
-		if u.User != nil {
-			pw, hasPW = u.User.Password()
-		}
-		switch {
-		case hasPW:
-			u.User = url.UserPassword(v, pw)
-		case v == "":
-			u.User = nil
-		default:
-			u.User = url.User(v)
-		}
-		return true
-	})
-	part("password", func(u *url.URL) string {
-		if u.User == nil {
-			return ""
-		}
-		p, _ := u.User.Password()
-		return p
-	}, func(u *url.URL, v string) bool {
-		if u.Host == "" || u.Scheme == "file" {
-			return false
-		}
-		name := ""
-		if u.User != nil {
-			name = u.User.Username()
-		}
-		switch {
-		case v != "":
-			u.User = url.UserPassword(name, v)
-		case name != "":
-			u.User = url.User(name)
-		default:
-			u.User = nil
-		}
-		return true
-	})
-	hostOf := func(v string) (string, bool) {
-		if i := strings.IndexAny(v, "/?#\\"); i >= 0 {
-			v = v[:i]
-		}
-		if v == "" {
-			return "", false
-		}
-		pu, err := url.Parse("http://" + v)
-		if err != nil || pu.Host == "" {
-			return "", false
-		}
-		return strings.ToLower(pu.Host), true
-	}
-	part("host", formsHostString, func(u *url.URL, v string) bool {
-		if u.Opaque != "" {
-			return false
-		}
-		h, ok := hostOf(v)
-		if !ok {
-			return false
-		}
-		u.Host = h
-		if p := u.Port(); p != "" && p == formsDefaultPort(u.Scheme) {
-			u.Host = u.Hostname()
-		}
-		return true
-	})
-	part("hostname", func(u *url.URL) string {
-		h := u.Hostname()
-		if strings.Contains(h, ":") {
-			return "[" + h + "]"
-		}
-		return h
-	}, func(u *url.URL, v string) bool {
-		if u.Opaque != "" {
-			return false
-		}
-		if !strings.HasPrefix(v, "[") {
-			if i := strings.IndexByte(v, ':'); i >= 0 {
-				v = v[:i]
-			}
-		}
-		h, ok := hostOf(v)
-		if !ok {
-			return false
-		}
-		if p := u.Port(); p != "" {
-			h += ":" + p
-		}
-		u.Host = h
-		return true
-	})
-	part("port", func(u *url.URL) string {
-		if p := u.Port(); p != formsDefaultPort(u.Scheme) {
-			return p
-		}
-		return ""
-	}, func(u *url.URL, v string) bool {
-		if u.Host == "" || u.Scheme == "file" {
-			return false
-		}
-		h := u.Hostname()
-		if strings.Contains(h, ":") {
-			h = "[" + h + "]"
-		}
-		if v == "" {
-			u.Host = h
-			return true
-		}
-		i := 0
-		for i < len(v) && v[i] >= '0' && v[i] <= '9' {
-			i++
-		}
-		if i == 0 {
-			return false
-		}
-		p, err := strconv.Atoi(v[:i])
-		if err != nil || p > 65535 {
-			return false
-		}
-		ps := strconv.Itoa(p)
-		if ps == formsDefaultPort(u.Scheme) {
-			u.Host = h
-		} else {
-			u.Host = h + ":" + ps
-		}
-		return true
-	})
-	part("pathname", urlPathname, func(u *url.URL, v string) bool {
-		if u.Opaque != "" {
-			return false
-		}
-		if formsIsSpecial(u.Scheme) {
-			v = strings.ReplaceAll(v, "\\", "/")
-		}
-		if (formsIsSpecial(u.Scheme) || u.Host != "") && !strings.HasPrefix(v, "/") {
-			v = "/" + v
-		}
-		enc := formsPercentEncode(v, " \"#<>?`{}")
-		p, err := url.PathUnescape(enc)
-		if err != nil {
-			p = v
-		}
-		u.Path, u.RawPath = p, enc
-		return true
-	})
-	part("search", func(u *url.URL) string {
-		if u.RawQuery == "" {
-			return ""
-		}
-		return "?" + u.RawQuery
-	}, func(u *url.URL, v string) bool {
-		v = strings.TrimPrefix(v, "?")
-		if v == "" {
-			u.RawQuery, u.ForceQuery = "", false
-			return true
-		}
-		set := " \"#<>"
-		if formsIsSpecial(u.Scheme) {
-			set += "'"
-		}
-		u.RawQuery = formsPercentEncode(v, set)
-		u.ForceQuery = false
-		return true
-	})
-	part("hash", func(u *url.URL) string {
-		f := u.EscapedFragment()
-		if f == "" {
-			return ""
-		}
-		return "#" + f
-	}, func(u *url.URL, v string) bool {
-		v = strings.TrimPrefix(v, "#")
-		if v == "" {
-			u.Fragment, u.RawFragment = "", ""
-			return true
-		}
-		enc := formsPercentEncode(v, " \"<>`")
-		f, err := url.PathUnescape(enc)
-		if err != nil {
-			f = v
-		}
-		u.Fragment, u.RawFragment = f, enc
-		return true
-	})
+	part("hash", (*urlRec).Hash, func(_ *dom.Node, u *urlRec, v string) { u.SetHash(v) })
 	cl.Method("toString", 0, func(c *Call) js.Value { return Str(w.reflectURL(c.Node(), "href")) })
 }

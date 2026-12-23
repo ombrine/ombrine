@@ -2,7 +2,10 @@ package netload
 
 import (
 	"net/url"
+	"strings"
 	"testing"
+
+	"browser/internal/whatwgurl"
 )
 
 func TestResolve(t *testing.T) {
@@ -39,6 +42,14 @@ func TestResolve(t *testing.T) {
 		{ref: "about:blank", want: "about:blank"},
 		{ref: "data:text/plain,100%zz#f", want: "data:text/plain,100%zz#f"},
 		{ref: "file:///tmp/x y", want: "file:///tmp/x%20y"},
+		{ref: "http://a.b.c.XN--pokxncvks/", want: "http://a.b.c.xn--pokxncvks/"},
+		{ref: "http://xn--a.ß/", bad: true},
+		{ref: "https://u:@h.test/", want: "https://u@h.test/"},
+		{ref: "http://h/a|b", want: "http://h/a%7Cb"},
+		{ref: "file://example:1/", bad: true},
+		{ref: "file:C|/x", want: "file:///C:/x"},
+		{ref: "data://:443", bad: true},
+		{ref: "http:\\\\h.test\\p", want: "http://h.test/p"},
 		{ref: "http://", bad: true},
 		{ref: "http://a:99999/", bad: true},
 		{ref: "http://a b/", bad: true},
@@ -124,4 +135,43 @@ func TestReferrerFor(t *testing.T) {
 	if ParseReferrerPolicy("bogus, origin, nonsense") != "origin" || ParseReferrerPolicy("x") != "" {
 		t.Error("ParseReferrerPolicy")
 	}
+}
+
+// FuzzResolveConsistency: the *url.URL netload loads from has exactly
+// the scheme, host and port of the URL record the URL API exposes, and
+// resolving its serialization again is the identity (policy checks, the
+// dialer and script all see one host).
+func FuzzResolveConsistency(f *testing.F) {
+	for _, s := range []string{"http://0x7f.1/a|b", "https://user:p%zz@h:8443/p?q#f#g", "file:///C|/x", "http://[::ffff:1.2.3.4]/",
+		"sc:/.//p", "http://faß.de/^{}", "ws://h/?'", "blob:https://a/b", "http://a/%2e%2E/x", "javascript:alert(1)//\n"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		rec, ok := whatwgurl.Parse(in, nil)
+		if !ok {
+			if _, err := ParseURL(in); err == nil && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(in)), "data:") {
+				t.Fatalf("ParseURL(%q) succeeded where the URL parser fails", in)
+			}
+			return
+		}
+		u := URLFromRecord(rec)
+		if u.Scheme != rec.Scheme || u.Host != rec.HostPort() {
+			t.Fatalf("%q: url.URL scheme/host %q %q, record %q %q", in, u.Scheme, u.Host, rec.Scheme, rec.HostPort())
+		}
+		s := u.String()
+		re, ok := whatwgurl.Parse(s, nil)
+		if !ok {
+			t.Fatalf("%q -> %q does not parse", in, s)
+		}
+		if !rec.Special() {
+			return // net/url escapes some opaque-host bytes; never loaded
+		}
+		if re.Scheme != rec.Scheme || re.Host != rec.Host || re.Port != rec.Port {
+			t.Fatalf("%q -> %q: record changed: %v", in, s, re)
+		}
+		u2, err := ParseURL(s)
+		if err != nil || u2.String() != s {
+			t.Fatalf("%q -> %q -> %v %v", in, s, u2, err)
+		}
+	})
 }

@@ -130,50 +130,6 @@
     "getResponseHeader('heya') expects , \u000b\f, 1, , , 2"
    ]
   },
-  "/xhr/idlharness.any.html": {
-   "fail": [
-    "FormData interface: iterable\u003cUSVString, FormDataEntryValue\u003e",
-    "FormData interface: operation append(USVString, Blob, optional USVString)",
-    "FormData interface: operation append(USVString, USVString)",
-    "FormData interface: operation delete(USVString)",
-    "FormData interface: operation get(USVString)",
-    "FormData interface: operation getAll(USVString)",
-    "FormData interface: operation has(USVString)",
-    "FormData interface: operation set(USVString, Blob, optional USVString)",
-    "FormData interface: operation set(USVString, USVString)",
-    "XMLHttpRequest interface: operation abort()",
-    "XMLHttpRequest interface: operation getAllResponseHeaders()",
-    "XMLHttpRequest interface: operation getResponseHeader(ByteString)",
-    "XMLHttpRequest interface: operation open(ByteString, USVString)",
-    "XMLHttpRequest interface: operation open(ByteString, USVString, boolean, optional USVString?, optional USVString?)",
-    "XMLHttpRequest interface: operation overrideMimeType(DOMString)",
-    "XMLHttpRequest interface: operation send(optional (Document or XMLHttpRequestBodyInit)?)",
-    "XMLHttpRequest interface: operation setRequestHeader(ByteString, ByteString)"
-   ]
-  },
-  "/xhr/idlharness.any.worker.html": {
-   "fail": [
-    "FormData interface: iterable\u003cUSVString, FormDataEntryValue\u003e",
-    "FormData interface: operation append(USVString, Blob, optional USVString)",
-    "FormData interface: operation append(USVString, USVString)",
-    "FormData interface: operation delete(USVString)",
-    "FormData interface: operation get(USVString)",
-    "FormData interface: operation getAll(USVString)",
-    "FormData interface: operation has(USVString)",
-    "FormData interface: operation set(USVString, Blob, optional USVString)",
-    "FormData interface: operation set(USVString, USVString)",
-    "XMLHttpRequest interface: member responseXML",
-    "XMLHttpRequest interface: new XMLHttpRequest() must not have property \"responseXML\"",
-    "XMLHttpRequest interface: operation abort()",
-    "XMLHttpRequest interface: operation getAllResponseHeaders()",
-    "XMLHttpRequest interface: operation getResponseHeader(ByteString)",
-    "XMLHttpRequest interface: operation open(ByteString, USVString)",
-    "XMLHttpRequest interface: operation open(ByteString, USVString, boolean, optional USVString?, optional USVString?)",
-    "XMLHttpRequest interface: operation overrideMimeType(DOMString)",
-    "XMLHttpRequest interface: operation send(optional (Document or XMLHttpRequestBodyInit)?)",
-    "XMLHttpRequest interface: operation setRequestHeader(ByteString, ByteString)"
-   ]
-  },
   "/xhr/open-during-abort-processing.htm": {
    "fail": [
     "XMLHttpRequest: open() during abort processing - abort() called from onloadstart"
@@ -268,11 +224,6 @@
   "/xhr/responseType-document-in-worker.html": {
    "fail": [
     "Setting XMLHttpRequest responseType to 'document' in a worker should have no effect."
-   ]
-  },
-  "/xhr/responseXML-unavailable-in-worker.html": {
-   "fail": [
-    "XMLHttpRequest's responseXML property should not be exposed in workers."
    ]
   },
   "/xhr/responseXML-xml-scripting-support-disabled.html": {

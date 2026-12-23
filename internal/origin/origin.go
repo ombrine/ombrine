@@ -15,6 +15,8 @@ import (
 	"net/url"
 	"strings"
 	"sync/atomic"
+
+	"browser/internal/whatwgurl"
 )
 
 // Origin is a tuple origin or an opaque origin.
@@ -101,13 +103,10 @@ func FromURL(u *url.URL) Origin {
 	case "file":
 		return NewOpaqueFile()
 	case "blob":
-		if u.Opaque != "" {
-			if inner, err := url.Parse(u.Opaque); err == nil {
-				switch strings.ToLower(inner.Scheme) {
-				case "http", "https":
-					return FromURL(inner)
-				}
-			}
+		// The inner URL is parsed by the URL parser, once (no recursion:
+		// only http(s) inner URLs give a tuple origin).
+		if inner := whatwgurl.BlobInner(u); inner != nil {
+			return FromURL(inner.NetURL())
 		}
 	}
 	return NewOpaque()

@@ -459,3 +459,57 @@ func TestDeepDOM(t *testing.T) {
 		t.Fatal(tr.err)
 	}
 }
+
+// U+2028/U+2029 are not forced breaks (CSS Text forces breaks only at
+// segment breaks; Chromium and Firefox render them as an invisible soft
+// wrap opportunity): bsky posts typed on iOS showed extra blank lines.
+func TestLineSeparatorNotForcedBreak(t *testing.T) {
+	p := layoutHTML(t, reset+`<div id=a style="white-space:pre-wrap;width:400px">First line. `+"\u2028\u2028\n\n"+`Second.</div>
+<div id=b style="width:400px">First `+"\u2028"+` line</div>
+<div id=c style="width:1px">aaa`+"\u2028"+`bbb</div>
+<div id=d style="width:1px;white-space:nowrap">aaa`+"\u2029"+`bbb</div>
+<span id=e style="white-space:pre">ab</span><br><span id=f style="white-space:pre">a`+"\u2028\u2028"+`b</span>`, 800, 600)
+	for _, c := range []struct {
+		id string
+		h  float64
+	}{{"a", 60}, {"b", 20}, {"c", 40}, {"d", 20}} {
+		if h := p.box(c.id).H(); !near(h, c.h) {
+			t.Errorf("#%s height %.2f, want %.0f", c.id, h, c.h)
+		}
+	}
+	if we, wf := p.box("e").W(), p.box("f").W(); !near(we, wf) {
+		t.Errorf("a<LS><LS>b width %.2f, want %.2f (zero-width separators)", wf, we)
+	}
+}
+
+// CSSOM View rects of an inline split by block-level boxes include the
+// anonymous blocks (one rect per run of blocks, root content width,
+// border boxes), with empty rects for the empty line fragments around
+// them, as Blink reports them (card links on instagram/tiktok were 0 wide).
+func TestBlockInInlineClientRects(t *testing.T) {
+	p := layoutHTML(t, `<!doctype html><style>body{margin:0;font:16px/20px sans-serif} .w{width:300px;margin-bottom:10px}</style>
+<div class=w><a id=a><div style="height:100px">card</div></a></div>
+<div class=w><a id=d>before<div style="height:50px;margin:10px 20px">x</div>after</a></div>
+<div class=w><a id=e><div style="height:30px">x</div><div style="height:30px">y</div></a></div>
+<div class=w><a id=f><span><div style="height:40px">x</div></span></a></div>`, 800, 600)
+	rects := func(id string) string {
+		var sb strings.Builder
+		for _, r := range p.tr.ClientRects(p.doc.GetElementByID(id)) {
+			fmt.Fprintf(&sb, "[%.0f %.0f %.0f %.0f]", r.Min.X, r.Min.Y, r.W(), r.H())
+		}
+		return sb.String()
+	}
+	for _, c := range []struct{ id, want string }{
+		{"a", "[0 0 0 0][0 0 300 100][0 100 0 0]"},
+		{"e", "[0 230 0 0][0 230 300 60][0 290 0 0]"},
+		{"f", "[0 300 0 0][0 300 300 40][0 340 0 0]"},
+	} {
+		if got := rects(c.id); got != c.want {
+			t.Errorf("#%s rects %s, want %s", c.id, got, c.want)
+		}
+	}
+	if got := rects("d"); !strings.Contains(got, "[0 140 300 50]") || strings.Count(got, "[") != 3 {
+		t.Errorf("#d rects %s, want line, [0 140 300 50], line", got)
+	}
+	p.expect("a", 0, 0, 300, 100)
+}

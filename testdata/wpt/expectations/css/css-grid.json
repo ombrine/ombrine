@@ -2,19 +2,8 @@
  "comment": "WPT expectations for css/css-grid/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
  "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
  "tests": {
-  "/css/css-grid/abspos/absolute-positioning-grid-container-containing-block-001.html": {
-   "fail": [
-    ".grid 10",
-    ".grid 6",
-    ".grid 7",
-    ".grid 8",
-    ".grid 9"
-   ]
-  },
   "/css/css-grid/abspos/absolute-positioning-grid-container-parent-001.html": {
    "fail": [
-    ".container 11",
-    ".container 12",
     ".container 7",
     ".container 8",
     ".container 9"
@@ -80,22 +69,10 @@
   "/css/css-grid/abspos/grid-abspos-staticpos-align-self-last-baseline-002.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/abspos/grid-abspos-staticpos-align-self-rtl-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/grid-abspos-staticpos-align-self-rtl-002.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/abspos/grid-abspos-staticpos-align-self-rtl-003.html": {
    "status": "FAIL"
   },
   "/css/css-grid/abspos/grid-abspos-staticpos-align-self-rtl-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/grid-abspos-staticpos-align-self-rtl-last-baseline-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/grid-abspos-staticpos-align-self-rtl-last-baseline-002.html": {
    "status": "FAIL"
   },
   "/css/css-grid/abspos/grid-abspos-staticpos-align-self-rtl-last-baseline-003.html": {
@@ -158,9 +135,6 @@
   "/css/css-grid/abspos/grid-abspos-staticpos-justify-self-last-baseline-002.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/abspos/grid-abspos-staticpos-justify-self-rtl-001.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/abspos/grid-abspos-staticpos-justify-self-rtl-002.html": {
    "status": "FAIL"
   },
@@ -209,89 +183,6 @@
   "/css/css-grid/abspos/grid-positioned-children-writing-modes-001.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/abspos/grid-positioned-items-background-rtl-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/grid-positioned-items-content-alignment-rtl-001.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 49",
-    ".grid 50",
-    ".grid 51",
-    ".grid 52",
-    ".grid 53",
-    ".grid 54",
-    ".grid 55",
-    ".grid 56",
-    ".grid 57",
-    ".grid 58",
-    ".grid 59",
-    ".grid 60"
-   ]
-  },
-  "/css/css-grid/abspos/grid-positioned-items-gaps-002-rtl.html": {
-   "fail": [
-    ".grid 1",
-    ".grid 2"
-   ]
-  },
-  "/css/css-grid/abspos/grid-positioned-items-gaps-rtl-001.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 1",
-    ".grid 2",
-    ".grid 31",
-    ".grid 32",
-    ".grid 43",
-    ".grid 44"
-   ]
-  },
-  "/css/css-grid/abspos/grid-positioned-items-implicit-grid-001.html": {
-   "fail": [
-    ".grid 4"
-   ]
-  },
-  "/css/css-grid/abspos/grid-positioned-items-implicit-grid-line-001.html": {
-   "fail": [
-    ".grid 3",
-    ".grid 4"
-   ]
-  },
-  "/css/css-grid/abspos/grid-positioned-items-padding-001.html": {
-   "fail": [
-    ".grid 11",
-    ".grid 12",
-    ".grid 5",
-    ".grid 6",
-    ".grid 7",
-    ".grid 8"
-   ]
-  },
-  "/css/css-grid/abspos/grid-positioned-items-unknown-named-grid-line-001.html": {
-   "fail": [
-    ".grid 2"
-   ]
-  },
-  "/css/css-grid/abspos/grid-positioned-items-within-grid-implicit-track-001.html": {
-   "fail": [
-    ".grid 10",
-    ".grid 11",
-    ".grid 12",
-    ".grid 13",
-    ".grid 14",
-    ".grid 15",
-    ".grid 16",
-    ".grid 9"
-   ]
-  },
-  "/css/css-grid/abspos/grid-sizing-positioned-items-001.html": {
-   "fail": [
-    ".grid 5",
-    ".grid 6",
-    ".grid 7",
-    ".grid 8"
-   ]
-  },
   "/css/css-grid/abspos/orthogonal-positioned-grid-items-005.html": {
    "status": "FAIL"
   },
@@ -335,30 +226,15 @@
   "/css/css-grid/alignment/grid-align-baseline-002.html": {
    "fail": [
     "#target \u003e div 2",
-    "#target \u003e div 3",
     "#target \u003e div 4",
     "#target \u003e div 5",
     "#target \u003e div 6"
    ]
   },
-  "/css/css-grid/alignment/grid-align-baseline-003.html": {
-   "fail": [
-    "#target \u003e div 1",
-    "#target \u003e div 2",
-    "#target \u003e div 3"
-   ]
-  },
-  "/css/css-grid/alignment/grid-align-baseline-004.html": {
-   "fail": [
-    "#target \u003e div 1",
-    "#target \u003e div 2"
-   ]
-  },
   "/css/css-grid/alignment/grid-align-baseline-fieldset-001.html": {
    "fail": [
     ".target \u003e * 1",
-    ".target \u003e * 3",
-    ".target \u003e * 4"
+    ".target \u003e * 3"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-fieldset-002.html": {
@@ -372,206 +248,189 @@
   "/css/css-grid/alignment/grid-align-baseline-fieldset-003.html": {
    "fail": [
     ".target \u003e * 1",
-    ".target \u003e * 3",
-    ".target \u003e * 4"
+    ".target \u003e * 3"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-flex-001.html": {
-   "fail_others": true,
-   "pass": [
-    ".target \u003e * 1",
-    ".target \u003e * 10",
-    ".target \u003e * 14",
-    ".target \u003e * 17",
-    ".target \u003e * 18",
-    ".target \u003e * 2",
-    ".target \u003e * 22",
+   "fail": [
+    ".target \u003e * 13",
+    ".target \u003e * 15",
+    ".target \u003e * 21",
     ".target \u003e * 23",
-    ".target \u003e * 25",
-    ".target \u003e * 26",
-    ".target \u003e * 3",
-    ".target \u003e * 30",
-    ".target \u003e * 34",
-    ".target \u003e * 38",
-    ".target \u003e * 42",
-    ".target \u003e * 46",
-    ".target \u003e * 6",
-    ".target \u003e * 9"
+    ".target \u003e * 29",
+    ".target \u003e * 31",
+    ".target \u003e * 33",
+    ".target \u003e * 35",
+    ".target \u003e * 37",
+    ".target \u003e * 39",
+    ".target \u003e * 41",
+    ".target \u003e * 43",
+    ".target \u003e * 45",
+    ".target \u003e * 47",
+    ".target \u003e * 5",
+    ".target \u003e * 7"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-flex-002.html": {
-   "fail_others": true,
-   "pass": [
-    ".target \u003e * 10",
-    ".target \u003e * 14",
-    ".target \u003e * 17",
-    ".target \u003e * 18",
-    ".target \u003e * 2",
-    ".target \u003e * 22",
-    ".target \u003e * 25",
-    ".target \u003e * 26",
-    ".target \u003e * 30",
-    ".target \u003e * 34",
-    ".target \u003e * 38",
-    ".target \u003e * 42",
-    ".target \u003e * 46",
-    ".target \u003e * 6"
+   "fail": [
+    ".target \u003e * 1",
+    ".target \u003e * 11",
+    ".target \u003e * 13",
+    ".target \u003e * 15",
+    ".target \u003e * 19",
+    ".target \u003e * 21",
+    ".target \u003e * 23",
+    ".target \u003e * 27",
+    ".target \u003e * 29",
+    ".target \u003e * 3",
+    ".target \u003e * 31",
+    ".target \u003e * 33",
+    ".target \u003e * 35",
+    ".target \u003e * 37",
+    ".target \u003e * 39",
+    ".target \u003e * 41",
+    ".target \u003e * 45",
+    ".target \u003e * 47",
+    ".target \u003e * 5",
+    ".target \u003e * 7",
+    ".target \u003e * 9"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-flex-003.html": {
-   "fail_others": true,
-   "pass": [
-    ".target \u003e * 1",
-    ".target \u003e * 2",
-    ".target \u003e * 4",
-    ".target \u003e * 6",
-    ".target \u003e * 8"
+   "fail": [
+    ".target \u003e * 13",
+    ".target \u003e * 15",
+    ".target \u003e * 3",
+    ".target \u003e * 5",
+    ".target \u003e * 7",
+    ".target \u003e * 9"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-flex-004.html": {
-   "fail_others": true,
-   "pass": [
-    ".target \u003e * 2",
-    ".target \u003e * 4",
-    ".target \u003e * 6",
-    ".target \u003e * 8"
+   "fail": [
+    ".target \u003e * 1",
+    ".target \u003e * 11",
+    ".target \u003e * 13",
+    ".target \u003e * 15",
+    ".target \u003e * 3",
+    ".target \u003e * 5",
+    ".target \u003e * 7",
+    ".target \u003e * 9"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-grid-001.html": {
    "fail": [
-    ".target \u003e * 11",
-    ".target \u003e * 12",
     ".target \u003e * 3",
-    ".target \u003e * 4",
-    ".target \u003e * 5",
-    ".target \u003e * 7",
-    ".target \u003e * 8"
+    ".target \u003e * 5"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-grid-002.html": {
    "fail": [
     ".target \u003e * 1",
     ".target \u003e * 11",
-    ".target \u003e * 12",
     ".target \u003e * 3",
-    ".target \u003e * 4",
     ".target \u003e * 5",
-    ".target \u003e * 7",
-    ".target \u003e * 8"
+    ".target \u003e * 7"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-grid-003.html": {
    "fail": [
     ".target \u003e * 1",
     ".target \u003e * 11",
-    ".target \u003e * 12",
     ".target \u003e * 3",
-    ".target \u003e * 4",
     ".target \u003e * 5",
-    ".target \u003e * 7",
-    ".target \u003e * 8"
+    ".target \u003e * 7"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-line-clamp-001.tentative.html": {
-   "fail_others": true,
-   "pass": [
-    ".target \u003e * 1",
-    ".target \u003e * 10",
-    ".target \u003e * 13",
-    ".target \u003e * 14",
-    ".target \u003e * 17",
-    ".target \u003e * 18",
-    ".target \u003e * 2",
-    ".target \u003e * 21",
-    ".target \u003e * 22",
-    ".target \u003e * 5",
-    ".target \u003e * 6",
-    ".target \u003e * 9"
+   "fail": [
+    ".target \u003e * 15",
+    ".target \u003e * 19",
+    ".target \u003e * 25",
+    ".target \u003e * 3"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-line-clamp-002.tentative.html": {
    "fail_others": true,
    "pass": [
     ".target \u003e * 10",
+    ".target \u003e * 12",
     ".target \u003e * 14",
     ".target \u003e * 18",
     ".target \u003e * 2",
-    ".target \u003e * 6"
+    ".target \u003e * 6",
+    ".target \u003e * 8"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-line-clamp-003.tentative.html": {
-   "fail_others": true,
-   "pass": [
-    ".target \u003e * 10",
-    ".target \u003e * 14",
-    ".target \u003e * 18",
-    ".target \u003e * 2",
-    ".target \u003e * 22",
-    ".target \u003e * 6"
+   "fail": [
+    ".target \u003e * 1",
+    ".target \u003e * 11",
+    ".target \u003e * 13",
+    ".target \u003e * 15",
+    ".target \u003e * 17",
+    ".target \u003e * 19",
+    ".target \u003e * 21",
+    ".target \u003e * 23",
+    ".target \u003e * 3",
+    ".target \u003e * 5",
+    ".target \u003e * 7",
+    ".target \u003e * 9"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-multicol-001.html": {
    "fail": [
-    ".target \u003e * 11",
-    ".target \u003e * 12",
     ".target \u003e * 3",
-    ".target \u003e * 4",
-    ".target \u003e * 7",
-    ".target \u003e * 8"
+    ".target \u003e * 7"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-multicol-002.html": {
-   "fail_others": true,
-   "pass": [
-    ".target \u003e * 10",
-    ".target \u003e * 2",
-    ".target \u003e * 6"
+   "fail": [
+    ".target \u003e * 1",
+    ".target \u003e * 3",
+    ".target \u003e * 7",
+    ".target \u003e * 9"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-multicol-003.html": {
    "fail": [
     ".target \u003e * 1",
-    ".target \u003e * 11",
-    ".target \u003e * 12",
     ".target \u003e * 3",
-    ".target \u003e * 4",
     ".target \u003e * 7",
-    ".target \u003e * 8",
     ".target \u003e * 9"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-overflow-001.html": {
    "fail": [
     ".target \u003e * 11",
-    ".target \u003e * 12",
-    ".target \u003e * 3",
-    ".target \u003e * 4",
     ".target \u003e * 6",
-    ".target \u003e * 7",
     ".target \u003e * 8",
     ".target \u003e * 9"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-overflow-002.html": {
-   "fail_others": true,
-   "pass": [
-    ".target \u003e * 2",
-    ".target \u003e * 6",
-    ".target \u003e * 9"
+   "fail": [
+    ".target \u003e * 1",
+    ".target \u003e * 10",
+    ".target \u003e * 12",
+    ".target \u003e * 3",
+    ".target \u003e * 5",
+    ".target \u003e * 7"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-overflow-003.html": {
-   "fail_others": true,
-   "pass": [
-    ".target \u003e * 10",
-    ".target \u003e * 2",
-    ".target \u003e * 5"
+   "fail": [
+    ".target \u003e * 1",
+    ".target \u003e * 11",
+    ".target \u003e * 3",
+    ".target \u003e * 6",
+    ".target \u003e * 8",
+    ".target \u003e * 9"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-single-item-001.html": {
    "fail": [
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-table-001.html": {
@@ -579,8 +438,7 @@
     ".target \u003e * 2",
     ".target \u003e * 3",
     ".target \u003e * 4",
-    ".target \u003e * 7",
-    ".target \u003e * 8"
+    ".target \u003e * 7"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-table-002.html": {
@@ -607,15 +465,8 @@
   },
   "/css/css-grid/alignment/grid-align-baseline-vertical.html": {
    "fail": [
-    ".grid 1",
     ".grid 4",
     "Additional Check 5"
-   ]
-  },
-  "/css/css-grid/alignment/grid-align-baseline.html": {
-   "fail": [
-    ".grid 2",
-    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-align-content-distribution-vertical-lr.html": {
@@ -708,20 +559,6 @@
     ".before 1"
    ]
   },
-  "/css/css-grid/alignment/grid-alignment-style-changes-001.html": {
-   "fail": [
-    ".after 4",
-    ".before 1",
-    ".before 3"
-   ]
-  },
-  "/css/css-grid/alignment/grid-alignment-style-changes-002.html": {
-   "fail": [
-    ".after 4",
-    ".after 6",
-    ".before 1"
-   ]
-  },
   "/css/css-grid/alignment/grid-alignment-style-changes-003.html": {
    "fail": [
     ".after 4",
@@ -764,12 +601,17 @@
    "status": "FAIL"
   },
   "/css/css-grid/alignment/grid-baseline-004.html": {
-   "fail_others": true
+   "fail_others": true,
+   "pass": [
+    ".grid, container 10",
+    ".grid, container 11",
+    ".grid, container 12",
+    ".grid, container 4",
+    ".grid, container 5",
+    ".grid, container 6"
+   ]
   },
   "/css/css-grid/alignment/grid-baseline-align-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/grid-baseline-align-cycles-001.html": {
    "status": "FAIL"
   },
   "/css/css-grid/alignment/grid-baseline-justify-001.html": {
@@ -777,110 +619,93 @@
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-001.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-002.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-003.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-004.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-005.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-006.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-007.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-008.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-009.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-010.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-011.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-012.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-013.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-014.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-015.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-016.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-017.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
@@ -900,23 +725,17 @@
   },
   "/css/css-grid/alignment/grid-column-axis-self-baseline-synthesized-002.html": {
    "fail": [
-    ".grid 1",
-    ".grid 2",
-    ".grid 3"
+    ".grid 2"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-self-baseline-synthesized-003.html": {
    "fail": [
-    ".grid 1",
-    ".grid 2",
-    ".grid 3"
+    ".grid 2"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-self-baseline-synthesized-004.html": {
    "fail": [
-    ".grid 1",
-    ".grid 2",
-    ".grid 3"
+    ".grid 2"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-self-baseline-synthesized-005.html": {
@@ -926,7 +745,17 @@
    ]
   },
   "/css/css-grid/alignment/grid-container-baseline-001.html": {
-   "fail_others": true
+   "fail": [
+    ".wrapper 11",
+    ".wrapper 4",
+    ".wrapper 5",
+    ".wrapper 6",
+    ".wrapper 7",
+    ".wrapper 9"
+   ]
+  },
+  "/css/css-grid/alignment/grid-container-baseline-inline-block-first-001.html": {
+   "status": "FAIL"
   },
   "/css/css-grid/alignment/grid-container-baseline-item-without-baseline-001.html": {
    "status": "FAIL"
@@ -1105,6 +934,7 @@
   "/css/css-grid/alignment/grid-justify-baseline-005.html": {
    "fail": [
     "#target \u003e div 2",
+    "#target \u003e div 3",
     "#target \u003e div 4"
    ]
   },
@@ -1116,55 +946,46 @@
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-001.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-002.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-003.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-004.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-005.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-006.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-007.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-008.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-009.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
@@ -1186,21 +1007,18 @@
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-012.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-013.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-014.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
@@ -1223,7 +1041,6 @@
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-017.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
@@ -1285,51 +1102,43 @@
   },
   "/css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-001.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-002.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-003.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-004.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-005.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-006.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-007.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-008.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
@@ -1368,25 +1177,21 @@
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-001.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-002.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-003.html": {
    "fail": [
-    ".grid 2",
     ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-005.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
@@ -1433,42 +1238,36 @@
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-011.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-012.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-013.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-014.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-015.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-016.html": {
    "fail": [
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
@@ -1723,15 +1522,6 @@
   "/css/css-grid/alignment/self-baseline/grid-self-baseline-007.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/alignment/self-baseline/grid-self-baseline-008.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/self-baseline/grid-self-baseline-changes-grid-area-size-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/self-baseline/grid-self-baseline-changes-grid-area-size-006.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/alignment/self-baseline/grid-self-baseline-changes-grid-area-size-007.html": {
    "status": "FAIL"
   },
@@ -1811,37 +1601,6 @@
   "/css/css-grid/alignment/self-baseline/grid-self-baseline-vertical-rl-007.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/animation/grid-no-interpolation.html": {
-   "fail": [
-    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-auto-columns\u003e from [initial] to [123px] at (-0.3) should be [initial]",
-    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-auto-columns\u003e from [initial] to [123px] at (0) should be [initial]",
-    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-auto-columns\u003e from [initial] to [123px] at (0.3) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-auto-columns\u003e from [initial] to [123px] at (-0.3) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-auto-columns\u003e from [initial] to [123px] at (0) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-auto-columns\u003e from [initial] to [123px] at (0.3) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-auto-flow\u003e from [initial] to [column] at (-0.3) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-auto-flow\u003e from [initial] to [column] at (0) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-auto-flow\u003e from [initial] to [column] at (0.3) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-auto-rows\u003e from [initial] to [123px] at (-0.3) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-auto-rows\u003e from [initial] to [123px] at (0) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-auto-rows\u003e from [initial] to [123px] at (0.3) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-column-end\u003e from [initial] to [123] at (-0.3) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-column-end\u003e from [initial] to [123] at (0) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-column-end\u003e from [initial] to [123] at (0.3) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-column-start\u003e from [initial] to [123] at (-0.3) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-column-start\u003e from [initial] to [123] at (0) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-column-start\u003e from [initial] to [123] at (0.3) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-row-end\u003e from [initial] to [123] at (-0.3) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-row-end\u003e from [initial] to [123] at (0) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-row-end\u003e from [initial] to [123] at (0.3) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-row-start\u003e from [initial] to [123] at (-0.3) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-row-start\u003e from [initial] to [123] at (0) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-row-start\u003e from [initial] to [123] at (0.3) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-areas\u003e from [initial] to [\".\"] at (-0.3) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-areas\u003e from [initial] to [\".\"] at (0) should be [initial]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-areas\u003e from [initial] to [\".\"] at (0.3) should be [initial]"
-   ]
-  },
   "/css/css-grid/animation/grid-template-columns-001.html": {
    "status": "FAIL"
   },
@@ -1918,207 +1677,6 @@
     "Compositing Web Animations: property \u003cgrid-template-columns\u003e underlying [undefined] from add [repeat(2, 2fr 30px)] to add [repeat(3, 3fr 50px)] at (0.7) should be [repeat(3, 3fr 50px)]",
     "Compositing Web Animations: property \u003cgrid-template-columns\u003e underlying [undefined] from add [repeat(2, 2fr 30px)] to add [repeat(3, 3fr 50px)] at (1) should be [repeat(3, 3fr 50px)]",
     "Compositing Web Animations: property \u003cgrid-template-columns\u003e underlying [undefined] from add [repeat(2, 2fr 30px)] to add [repeat(3, 3fr 50px)] at (1.5) should be [repeat(3, 3fr 50px)]"
-   ]
-  },
-  "/css/css-grid/animation/grid-template-columns-interpolation.html": {
-   "fail": [
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (-1) should be [calc(20px + -20%) calc(40px + -30%) 20px]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (0) should be [calc(10px + 0%) calc(20px + 0%) 30px]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.4) should be [calc(6px + 8%) calc(12px + 12%) 34px]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.6) should be [calc(4px + 12%) calc(8px + 18%) 36px]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (2) should be [calc(-10px + 40%) calc(-20px + 60%) 50px]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (-1) should be [0px 10px 20px]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (0.4) should be [14px 24px 34px]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (0.6) should be [16px 26px 36px]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (2) should be [30px 40px 50px]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (-1) should be [0fr 1fr 0fr]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0.4) should be [1.4fr 1fr 1.4fr]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0.6) should be [1.6fr auto 1.6fr]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (2) should be [3fr auto 3fr]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (-1) should be [0fr [a b] 1fr [d] 0fr]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0.4) should be [1.4fr [a b] 1fr [d] 1.4fr]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0.6) should be [1.6fr [c] auto 1.6fr]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (2) should be [3fr [c] auto 3fr]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (-1) should be [0fr repeat(2, 1fr auto 20px) 0fr]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0.4) should be [1.4fr repeat(2, 2.4fr auto 34px) 1.4fr]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0.6) should be [1.6fr repeat(2, 2.6fr 30px 36px) 1.6fr]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (2) should be [3fr repeat(2, 4fr 30px 50px) 3fr]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (-1) should be [fit-content(0px) fit-content(20px)]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0.4) should be [fit-content(14px) fit-content(20px)]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0.6) should be [fit-content(16px) max-content]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (2) should be [fit-content(30px) max-content]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (-1) should be [0px 10px 20px]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (0.4) should be [14px 24px 34px]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (0.6) should be [16px 26px 36px]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (2) should be [30px 40px 50px]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (-1) should be [minmax(0px, 0fr) minmax(10px, 2fr)]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.4) should be [minmax(14px, 1.4fr) minmax(24px, 2fr)]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.6) should be [minmax(16px, 1.6fr) minmax(26px, auto)]",
-    "CSS Animations: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]",
-    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (-0.3) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (0) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (0.3) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px] at (-0.3) should be [10px 20px 30px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px] at (0) should be [10px 20px 30px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px] at (0.3) should be [10px 20px 30px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px 20px repeat(auto-fill, minmax(30px, 1fr))] at (-0.3) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px 20px repeat(auto-fill, minmax(30px, 1fr))] at (0) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px 20px repeat(auto-fill, minmax(30px, 1fr))] at (0.3) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px repeat(auto-fill, minmax(35px, auto)) 20px] at (-0.3) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px repeat(auto-fill, minmax(35px, auto)) 20px] at (0) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px repeat(auto-fill, minmax(35px, auto)) 20px] at (0.3) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px repeat(auto-fit, minmax(30px, 1fr)) 20px] at (-0.3) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px repeat(auto-fit, minmax(30px, 1fr)) 20px] at (0) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px repeat(auto-fit, minmax(30px, 1fr)) 20px] at (0.3) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (-0.3) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (0) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (0.3) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [none] at (-0.3) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [none] at (0) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [none] at (0.3) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr 30px) 1fr] to [2fr repeat(2, 3fr 40px 50px) 2fr] at (-0.3) should be [1fr repeat(2, 2fr 30px) 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr 30px) 1fr] to [2fr repeat(2, 3fr 40px 50px) 2fr] at (0) should be [1fr repeat(2, 2fr 30px) 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr 30px) 1fr] to [2fr repeat(2, 3fr 40px 50px) 2fr] at (0.3) should be [1fr repeat(2, 2fr 30px) 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr 30px) 1fr] to [2fr repeat(3, 3fr 40px) 2fr] at (-0.3) should be [1fr repeat(2, 2fr 30px) 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr 30px) 1fr] to [2fr repeat(3, 3fr 40px) 2fr] at (0) should be [1fr repeat(2, 2fr 30px) 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr 30px) 1fr] to [2fr repeat(3, 3fr 40px) 2fr] at (0.3) should be [1fr repeat(2, 2fr 30px) 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [none] to [20px 30px] at (-0.3) should be [none]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [none] to [20px 30px] at (0) should be [none]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [none] to [20px 30px] at (0.3) should be [none]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(2, 2fr 30px)] to [repeat(4, 40px)] at (-0.3) should be [repeat(2, 2fr 30px)]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(2, 2fr 30px)] to [repeat(4, 40px)] at (0) should be [repeat(2, 2fr 30px)]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(2, 2fr 30px)] to [repeat(4, 40px)] at (0.3) should be [repeat(2, 2fr 30px)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (-1) should be [10px 10px 10px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (0) should be [10px 10px 10px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (0.4) should be [10px 10px 10px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (-1) should be [calc(20px + -20%) calc(40px + -30%) 20px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (0) should be [calc(10px + 0%) calc(20px + 0%) 30px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.4) should be [calc(6px + 8%) calc(12px + 12%) 34px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.6) should be [calc(4px + 12%) calc(8px + 18%) 36px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (2) should be [calc(-10px + 40%) calc(-20px + 60%) 50px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (-1) should be [0px 10px 20px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (0) should be [10px 20px 30px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (0.4) should be [14px 24px 34px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (0.6) should be [16px 26px 36px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (2) should be [30px 40px 50px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [20px fit-content(20px) minmax(20px, 2fr)] at (-1) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [20px fit-content(20px) minmax(20px, 2fr)] at (0) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [20px fit-content(20px) minmax(20px, 2fr)] at (0.4) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (-1) should be [0fr 1fr 0fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0.4) should be [1.4fr 1fr 1.4fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0.6) should be [1.6fr auto 1.6fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (2) should be [3fr auto 3fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (-1) should be [0fr [a b] 1fr [d] 0fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0) should be [1fr [a b] 1fr [d] 1fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0.4) should be [1.4fr [a b] 1fr [d] 1.4fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0.6) should be [1.6fr [c] auto 1.6fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (2) should be [3fr [c] auto 3fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (-1) should be [0fr repeat(2, 1fr auto 20px) 0fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0) should be [1fr repeat(2, 2fr auto 30px) 1fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0.4) should be [1.4fr repeat(2, 2.4fr auto 34px) 1.4fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0.6) should be [1.6fr repeat(2, 2.6fr 30px 36px) 1.6fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (2) should be [3fr repeat(2, 4fr 30px 50px) 3fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (-1) should be [fit-content(0px) fit-content(20px)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0) should be [fit-content(10px) fit-content(20px)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0.4) should be [fit-content(14px) fit-content(20px)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0.6) should be [fit-content(16px) max-content]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (2) should be [fit-content(30px) max-content]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [fit-content(10px)] to [minmax(20px, 2fr)] at (-1) should be [fit-content(10px)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [fit-content(10px)] to [minmax(20px, 2fr)] at (0) should be [fit-content(10px)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [fit-content(10px)] to [minmax(20px, 2fr)] at (0.4) should be [fit-content(10px)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (-1) should be [0px 10px 20px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (0) should be [10px 20px 30px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (0.4) should be [14px 24px 34px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (0.6) should be [16px 26px 36px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (2) should be [30px 40px 50px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (-1) should be [minmax(0px, 0fr) minmax(10px, 2fr)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0) should be [minmax(10px, 1fr) minmax(20px, 2fr)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.4) should be [minmax(14px, 1.4fr) minmax(24px, 2fr)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.6) should be [minmax(16px, 1.6fr) minmax(26px, auto)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (-1) should be [10px 10px 10px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (0) should be [10px 10px 10px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (0.4) should be [10px 10px 10px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (-1) should be [calc(20px + -20%) calc(40px + -30%) 20px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (0) should be [calc(10px + 0%) calc(20px + 0%) 30px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.4) should be [calc(6px + 8%) calc(12px + 12%) 34px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.6) should be [calc(4px + 12%) calc(8px + 18%) 36px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (2) should be [calc(-10px + 40%) calc(-20px + 60%) 50px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (-1) should be [0px 10px 20px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (0) should be [10px 20px 30px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (0.4) should be [14px 24px 34px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (0.6) should be [16px 26px 36px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (2) should be [30px 40px 50px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [20px fit-content(20px) minmax(20px, 2fr)] at (-1) should be [1fr 1fr 1fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [20px fit-content(20px) minmax(20px, 2fr)] at (0) should be [1fr 1fr 1fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [20px fit-content(20px) minmax(20px, 2fr)] at (0.4) should be [1fr 1fr 1fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (-1) should be [0fr 1fr 0fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0) should be [1fr 1fr 1fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0.4) should be [1.4fr 1fr 1.4fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0.6) should be [1.6fr auto 1.6fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (2) should be [3fr auto 3fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (-1) should be [0fr [a b] 1fr [d] 0fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0) should be [1fr [a b] 1fr [d] 1fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0.4) should be [1.4fr [a b] 1fr [d] 1.4fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0.6) should be [1.6fr [c] auto 1.6fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (2) should be [3fr [c] auto 3fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (-1) should be [0fr repeat(2, 1fr auto 20px) 0fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0) should be [1fr repeat(2, 2fr auto 30px) 1fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0.4) should be [1.4fr repeat(2, 2.4fr auto 34px) 1.4fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0.6) should be [1.6fr repeat(2, 2.6fr 30px 36px) 1.6fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (2) should be [3fr repeat(2, 4fr 30px 50px) 3fr]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (-1) should be [fit-content(0px) fit-content(20px)]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0) should be [fit-content(10px) fit-content(20px)]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0.4) should be [fit-content(14px) fit-content(20px)]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0.6) should be [fit-content(16px) max-content]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (2) should be [fit-content(30px) max-content]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [fit-content(10px)] to [minmax(20px, 2fr)] at (-1) should be [fit-content(10px)]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [fit-content(10px)] to [minmax(20px, 2fr)] at (0) should be [fit-content(10px)]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [fit-content(10px)] to [minmax(20px, 2fr)] at (0.4) should be [fit-content(10px)]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (-1) should be [0px 10px 20px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (0) should be [10px 20px 30px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (0.4) should be [14px 24px 34px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (0.6) should be [16px 26px 36px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (2) should be [30px 40px 50px]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (-1) should be [minmax(0px, 0fr) minmax(10px, 2fr)]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0) should be [minmax(10px, 1fr) minmax(20px, 2fr)]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.4) should be [minmax(14px, 1.4fr) minmax(24px, 2fr)]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.6) should be [minmax(16px, 1.6fr) minmax(26px, auto)]",
-    "CSS Transitions: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (-1) should be [calc(20px + -20%) calc(40px + -30%) 20px]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (0) should be [calc(10px + 0%) calc(20px + 0%) 30px]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.4) should be [calc(6px + 8%) calc(12px + 12%) 34px]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.6) should be [calc(4px + 12%) calc(8px + 18%) 36px]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (2) should be [calc(-10px + 40%) calc(-20px + 60%) 50px]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (-1) should be [0px 10px 20px]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (0.4) should be [14px 24px 34px]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (0.6) should be [16px 26px 36px]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px 40px] at (2) should be [30px 40px 50px]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (-1) should be [0fr 1fr 0fr]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0.4) should be [1.4fr 1fr 1.4fr]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0.6) should be [1.6fr auto 1.6fr]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (2) should be [3fr auto 3fr]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (-1) should be [0fr [a b] 1fr [d] 0fr]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0.4) should be [1.4fr [a b] 1fr [d] 1.4fr]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0.6) should be [1.6fr [c] auto 1.6fr]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (2) should be [3fr [c] auto 3fr]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (-1) should be [0fr repeat(2, 1fr auto 20px) 0fr]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0.4) should be [1.4fr repeat(2, 2.4fr auto 34px) 1.4fr]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0.6) should be [1.6fr repeat(2, 2.6fr 30px 36px) 1.6fr]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (2) should be [3fr repeat(2, 4fr 30px 50px) 3fr]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (-1) should be [fit-content(0px) fit-content(20px)]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0.4) should be [fit-content(14px) fit-content(20px)]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0.6) should be [fit-content(16px) max-content]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (2) should be [fit-content(30px) max-content]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (-1) should be [0px 10px 20px]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (0.4) should be [14px 24px 34px]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (0.6) should be [16px 26px 36px]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [inherit] to [20px 30px 40px] at (2) should be [30px 40px 50px]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (-1) should be [minmax(0px, 0fr) minmax(10px, 2fr)]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.4) should be [minmax(14px, 1.4fr) minmax(24px, 2fr)]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.6) should be [minmax(16px, 1.6fr) minmax(26px, auto)]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]"
    ]
   },
   "/css/css-grid/animation/grid-template-columns-neutral-keyframe-001.html": {
@@ -2217,207 +1775,6 @@
     "Compositing Web Animations: property \u003cgrid-template-rows\u003e underlying [undefined] from add [repeat(2, 2fr 30px)] to add [repeat(3, 3fr 50px)] at (0.7) should be [repeat(3, 3fr 50px)]",
     "Compositing Web Animations: property \u003cgrid-template-rows\u003e underlying [undefined] from add [repeat(2, 2fr 30px)] to add [repeat(3, 3fr 50px)] at (1) should be [repeat(3, 3fr 50px)]",
     "Compositing Web Animations: property \u003cgrid-template-rows\u003e underlying [undefined] from add [repeat(2, 2fr 30px)] to add [repeat(3, 3fr 50px)] at (1.5) should be [repeat(3, 3fr 50px)]"
-   ]
-  },
-  "/css/css-grid/animation/grid-template-rows-interpolation.html": {
-   "fail": [
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (-1) should be [calc(20px + -20%) calc(40px + -30%) 20px]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (0) should be [calc(10px + 0%) calc(20px + 0%) 30px]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.4) should be [calc(6px + 8%) calc(12px + 12%) 34px]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.6) should be [calc(4px + 12%) calc(8px + 18%) 36px]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (2) should be [calc(-10px + 40%) calc(-20px + 60%) 50px]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (-1) should be [0px 10px 20px]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (0.4) should be [14px 24px 34px]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (0.6) should be [16px 26px 36px]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (2) should be [30px 40px 50px]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (-1) should be [0fr 1fr 0fr]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0.4) should be [1.4fr 1fr 1.4fr]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0.6) should be [1.6fr auto 1.6fr]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (2) should be [3fr auto 3fr]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (-1) should be [0fr [a b] 1fr [d] 0fr]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0.4) should be [1.4fr [a b] 1fr [d] 1.4fr]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0.6) should be [1.6fr [c] auto 1.6fr]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (2) should be [3fr [c] auto 3fr]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (-1) should be [0fr repeat(2, 1fr auto 20px) 0fr]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0.4) should be [1.4fr repeat(2, 2.4fr auto 34px) 1.4fr]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0.6) should be [1.6fr repeat(2, 2.6fr 30px 36px) 1.6fr]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (2) should be [3fr repeat(2, 4fr 30px 50px) 3fr]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (-1) should be [fit-content(0px) fit-content(20px)]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0.4) should be [fit-content(14px) fit-content(20px)]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0.6) should be [fit-content(16px) max-content]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (2) should be [fit-content(30px) max-content]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (-1) should be [0px 10px 20px]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (0.4) should be [14px 24px 34px]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (0.6) should be [16px 26px 36px]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (2) should be [30px 40px 50px]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (-1) should be [minmax(0px, 0fr) minmax(10px, 2fr)]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.4) should be [minmax(14px, 1.4fr) minmax(24px, 2fr)]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.6) should be [minmax(16px, 1.6fr) minmax(26px, auto)]",
-    "CSS Animations: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]",
-    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (-0.3) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (0) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (0.3) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px] at (-0.3) should be [10px 20px 30px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px] at (0) should be [10px 20px 30px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px] at (0.3) should be [10px 20px 30px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px 20px repeat(auto-fill, minmax(30px, 1fr))] at (-0.3) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px 20px repeat(auto-fill, minmax(30px, 1fr))] at (0) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px 20px repeat(auto-fill, minmax(30px, 1fr))] at (0.3) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px repeat(auto-fill, minmax(35px, auto)) 20px] at (-0.3) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px repeat(auto-fill, minmax(35px, auto)) 20px] at (0) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px repeat(auto-fill, minmax(35px, auto)) 20px] at (0.3) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px repeat(auto-fit, minmax(30px, 1fr)) 20px] at (-0.3) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px repeat(auto-fit, minmax(30px, 1fr)) 20px] at (0) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [10px repeat(auto-fill, minmax(25px, 1fr)) 10px] to [20px repeat(auto-fit, minmax(30px, 1fr)) 20px] at (0.3) should be [10px repeat(auto-fill, minmax(25px, 1fr)) 10px]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (-0.3) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (0) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (0.3) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [none] at (-0.3) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [none] at (0) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [none] at (0.3) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr 30px) 1fr] to [2fr repeat(2, 3fr 40px 50px) 2fr] at (-0.3) should be [1fr repeat(2, 2fr 30px) 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr 30px) 1fr] to [2fr repeat(2, 3fr 40px 50px) 2fr] at (0) should be [1fr repeat(2, 2fr 30px) 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr 30px) 1fr] to [2fr repeat(2, 3fr 40px 50px) 2fr] at (0.3) should be [1fr repeat(2, 2fr 30px) 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr 30px) 1fr] to [2fr repeat(3, 3fr 40px) 2fr] at (-0.3) should be [1fr repeat(2, 2fr 30px) 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr 30px) 1fr] to [2fr repeat(3, 3fr 40px) 2fr] at (0) should be [1fr repeat(2, 2fr 30px) 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr 30px) 1fr] to [2fr repeat(3, 3fr 40px) 2fr] at (0.3) should be [1fr repeat(2, 2fr 30px) 1fr]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [none] to [20px 30px] at (-0.3) should be [none]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [none] to [20px 30px] at (0) should be [none]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [none] to [20px 30px] at (0.3) should be [none]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(2, 2fr 30px)] to [repeat(4, 40px)] at (-0.3) should be [repeat(2, 2fr 30px)]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(2, 2fr 30px)] to [repeat(4, 40px)] at (0) should be [repeat(2, 2fr 30px)]",
-    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(2, 2fr 30px)] to [repeat(4, 40px)] at (0.3) should be [repeat(2, 2fr 30px)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (-1) should be [10px 10px 10px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (0) should be [10px 10px 10px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (0.4) should be [10px 10px 10px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (-1) should be [calc(20px + -20%) calc(40px + -30%) 20px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (0) should be [calc(10px + 0%) calc(20px + 0%) 30px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.4) should be [calc(6px + 8%) calc(12px + 12%) 34px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.6) should be [calc(4px + 12%) calc(8px + 18%) 36px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (2) should be [calc(-10px + 40%) calc(-20px + 60%) 50px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (-1) should be [0px 10px 20px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (0) should be [10px 20px 30px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (0.4) should be [14px 24px 34px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (0.6) should be [16px 26px 36px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (2) should be [30px 40px 50px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [20px fit-content(20px) minmax(20px, 2fr)] at (-1) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [20px fit-content(20px) minmax(20px, 2fr)] at (0) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [20px fit-content(20px) minmax(20px, 2fr)] at (0.4) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (-1) should be [0fr 1fr 0fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0) should be [1fr 1fr 1fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0.4) should be [1.4fr 1fr 1.4fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0.6) should be [1.6fr auto 1.6fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (2) should be [3fr auto 3fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (-1) should be [0fr [a b] 1fr [d] 0fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0) should be [1fr [a b] 1fr [d] 1fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0.4) should be [1.4fr [a b] 1fr [d] 1.4fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0.6) should be [1.6fr [c] auto 1.6fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (2) should be [3fr [c] auto 3fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (-1) should be [0fr repeat(2, 1fr auto 20px) 0fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0) should be [1fr repeat(2, 2fr auto 30px) 1fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0.4) should be [1.4fr repeat(2, 2.4fr auto 34px) 1.4fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0.6) should be [1.6fr repeat(2, 2.6fr 30px 36px) 1.6fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (2) should be [3fr repeat(2, 4fr 30px 50px) 3fr]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (-1) should be [fit-content(0px) fit-content(20px)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0) should be [fit-content(10px) fit-content(20px)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0.4) should be [fit-content(14px) fit-content(20px)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0.6) should be [fit-content(16px) max-content]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (2) should be [fit-content(30px) max-content]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [fit-content(10px)] to [minmax(20px, 2fr)] at (-1) should be [fit-content(10px)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [fit-content(10px)] to [minmax(20px, 2fr)] at (0) should be [fit-content(10px)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [fit-content(10px)] to [minmax(20px, 2fr)] at (0.4) should be [fit-content(10px)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (-1) should be [0px 10px 20px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (0) should be [10px 20px 30px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (0.4) should be [14px 24px 34px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (0.6) should be [16px 26px 36px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (2) should be [30px 40px 50px]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (-1) should be [minmax(0px, 0fr) minmax(10px, 2fr)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0) should be [minmax(10px, 1fr) minmax(20px, 2fr)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.4) should be [minmax(14px, 1.4fr) minmax(24px, 2fr)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.6) should be [minmax(16px, 1.6fr) minmax(26px, auto)]",
-    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (-1) should be [10px 10px 10px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (0) should be [10px 10px 10px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (0.4) should be [10px 10px 10px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (-1) should be [calc(20px + -20%) calc(40px + -30%) 20px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (0) should be [calc(10px + 0%) calc(20px + 0%) 30px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.4) should be [calc(6px + 8%) calc(12px + 12%) 34px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.6) should be [calc(4px + 12%) calc(8px + 18%) 36px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (2) should be [calc(-10px + 40%) calc(-20px + 60%) 50px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (-1) should be [0px 10px 20px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (0) should be [10px 20px 30px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (0.4) should be [14px 24px 34px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (0.6) should be [16px 26px 36px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (2) should be [30px 40px 50px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [20px fit-content(20px) minmax(20px, 2fr)] at (-1) should be [1fr 1fr 1fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [20px fit-content(20px) minmax(20px, 2fr)] at (0) should be [1fr 1fr 1fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [20px fit-content(20px) minmax(20px, 2fr)] at (0.4) should be [1fr 1fr 1fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (-1) should be [0fr 1fr 0fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0) should be [1fr 1fr 1fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0.4) should be [1.4fr 1fr 1.4fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0.6) should be [1.6fr auto 1.6fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (2) should be [3fr auto 3fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (-1) should be [0fr [a b] 1fr [d] 0fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0) should be [1fr [a b] 1fr [d] 1fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0.4) should be [1.4fr [a b] 1fr [d] 1.4fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0.6) should be [1.6fr [c] auto 1.6fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (2) should be [3fr [c] auto 3fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (-1) should be [0fr repeat(2, 1fr auto 20px) 0fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0) should be [1fr repeat(2, 2fr auto 30px) 1fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0.4) should be [1.4fr repeat(2, 2.4fr auto 34px) 1.4fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0.6) should be [1.6fr repeat(2, 2.6fr 30px 36px) 1.6fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (2) should be [3fr repeat(2, 4fr 30px 50px) 3fr]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (-1) should be [fit-content(0px) fit-content(20px)]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0) should be [fit-content(10px) fit-content(20px)]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0.4) should be [fit-content(14px) fit-content(20px)]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0.6) should be [fit-content(16px) max-content]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (2) should be [fit-content(30px) max-content]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [fit-content(10px)] to [minmax(20px, 2fr)] at (-1) should be [fit-content(10px)]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [fit-content(10px)] to [minmax(20px, 2fr)] at (0) should be [fit-content(10px)]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [fit-content(10px)] to [minmax(20px, 2fr)] at (0.4) should be [fit-content(10px)]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (-1) should be [0px 10px 20px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (0) should be [10px 20px 30px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (0.4) should be [14px 24px 34px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (0.6) should be [16px 26px 36px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (2) should be [30px 40px 50px]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (-1) should be [minmax(0px, 0fr) minmax(10px, 2fr)]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0) should be [minmax(10px, 1fr) minmax(20px, 2fr)]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.4) should be [minmax(14px, 1.4fr) minmax(24px, 2fr)]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.6) should be [minmax(16px, 1.6fr) minmax(26px, auto)]",
-    "CSS Transitions: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (-1) should be [calc(20px + -20%) calc(40px + -30%) 20px]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (0) should be [calc(10px + 0%) calc(20px + 0%) 30px]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.4) should be [calc(6px + 8%) calc(12px + 12%) 34px]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.6) should be [calc(4px + 12%) calc(8px + 18%) 36px]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (2) should be [calc(-10px + 40%) calc(-20px + 60%) 50px]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (-1) should be [0px 10px 20px]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (0.4) should be [14px 24px 34px]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (0.6) should be [16px 26px 36px]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px 40px] at (2) should be [30px 40px 50px]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (-1) should be [0fr 1fr 0fr]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0.4) should be [1.4fr 1fr 1.4fr]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (0.6) should be [1.6fr auto 1.6fr]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr auto 2fr] at (2) should be [3fr auto 3fr]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (-1) should be [0fr [a b] 1fr [d] 0fr]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0.4) should be [1.4fr [a b] 1fr [d] 1.4fr]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (0.6) should be [1.6fr [c] auto 1.6fr]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [1fr [a b] 1fr [d] 1fr] to [2fr [c] auto 2fr] at (2) should be [3fr [c] auto 3fr]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (-1) should be [0fr repeat(2, 1fr auto 20px) 0fr]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0.4) should be [1.4fr repeat(2, 2.4fr auto 34px) 1.4fr]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (0.6) should be [1.6fr repeat(2, 2.6fr 30px 36px) 1.6fr]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [1fr repeat(2, 2fr auto 30px) 1fr] to [2fr repeat(2, 3fr 30px 40px) 2fr] at (2) should be [3fr repeat(2, 4fr 30px 50px) 3fr]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (-1) should be [fit-content(0px) fit-content(20px)]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0.4) should be [fit-content(14px) fit-content(20px)]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (0.6) should be [fit-content(16px) max-content]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [fit-content(10px) fit-content(20px)] to [fit-content(20px) max-content] at (2) should be [fit-content(30px) max-content]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (-1) should be [0px 10px 20px]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (0.4) should be [14px 24px 34px]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (0.6) should be [16px 26px 36px]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [inherit] to [20px 30px 40px] at (2) should be [30px 40px 50px]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (-1) should be [minmax(0px, 0fr) minmax(10px, 2fr)]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.4) should be [minmax(14px, 1.4fr) minmax(24px, 2fr)]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.6) should be [minmax(16px, 1.6fr) minmax(26px, auto)]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]"
    ]
   },
   "/css/css-grid/animation/grid-template-rows-neutral-keyframe-001.html": {
@@ -5101,6 +4458,9 @@
   "/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-004.html": {
    "status": "FAIL"
   },
+  "/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-007.html": {
+   "status": "FAIL"
+  },
   "/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-standalone-columns-008.html": {
    "status": "FAIL"
   },
@@ -5230,6 +4590,12 @@
    "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/gap/column-subgrid-grid-gap-larger-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/gap/column-subgrid-grid-gap-normal-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/gap/column-subgrid-grid-gap-smaller-001.html": {
    "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/gap/row-subgrid-grid-gap-001.html": {
@@ -5394,6 +4760,9 @@
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/baseline/row-grid-lanes-item-baseline-subgrid-006.html": {
    "status": "FAIL"
   },
+  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/column-item-percentage-width-001.html": {
+   "status": "FAIL"
+  },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/column-scrollbar-gutter-001.html": {
    "status": "FAIL"
   },
@@ -5498,6 +4867,12 @@
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/column-subgrid-grid-gap-009.html": {
    "status": "FAIL"
   },
+  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/column-subgrid-grid-gap-010.html": {
+   "status": "FAIL"
+  },
+  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/column-subgrid-grid-gap-011.html": {
+   "status": "FAIL"
+  },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/column-subgrid-grid-gap-012.html": {
    "status": "FAIL"
   },
@@ -5547,6 +4922,12 @@
    "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/row-subgrid-grid-gap-009.html": {
+   "status": "FAIL"
+  },
+  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/row-subgrid-grid-gap-010.html": {
+   "status": "FAIL"
+  },
+  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/row-subgrid-grid-gap-011.html": {
    "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/row-subgrid-grid-gap-012.html": {
@@ -5801,9 +5182,6 @@
    "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-extra-margin-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-extra-margin-008.html": {
    "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-extra-margin-009.html": {
@@ -7073,46 +6451,7 @@
   "/css/css-grid/stretch-grid-item-text-input-overflow.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/subgrid/abs-pos-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/align-self-baseline-with-subgrid-mbp.html": {
-   "fail": [
-    ".first-baseline 1",
-    ".first-baseline 2"
-   ]
-  },
-  "/css/css-grid/subgrid/alignment-in-subgridded-axes-001.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/subgrid/auto-track-sizing-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/auto-track-sizing-004.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/subgrid/baseline-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/contribution-size-flex-tracks-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/grid-gap-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/grid-gap-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/grid-gap-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/grid-gap-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/grid-gap-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/grid-gap-006.html": {
    "status": "FAIL"
   },
   "/css/css-grid/subgrid/grid-gap-007.html": {
@@ -7124,98 +6463,13 @@
   "/css/css-grid/subgrid/grid-gap-009.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/subgrid/grid-gap-010.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/grid-gap-011.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/grid-gap-012.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/grid-gap-larger-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/grid-gap-larger-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/grid-gap-normal-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/grid-gap-smaller-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/grid-template-computed-invalid-subgrid.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/subgrid/grid-template-computed-nogrid.html": {
-   "fail_others": true,
-   "pass": [
-    "Property grid-template-columns value 'subgrid [a b c] [d] [e f]'",
-    "Property grid-template-columns value 'subgrid [a] [b c d] [e f] [e f] [g]'",
-    "Property grid-template-columns value 'subgrid [a] [b] [b] [c]'",
-    "Property grid-template-columns value 'subgrid [a] [b]'",
-    "Property grid-template-columns value 'subgrid [a]'"
-   ]
-  },
-  "/css/css-grid/subgrid/grid-template-valid.html": {
-   "fail_others": true,
-   "pass": [
-    "e.style['grid-template-columns'] = \"subgrid [] [] [] []\" should set the property value",
-    "e.style['grid-template-columns'] = \"subgrid [] [] [] [c]\" should set the property value",
-    "e.style['grid-template-columns'] = \"subgrid []\" should set the property value",
-    "e.style['grid-template-columns'] = \"subgrid [a] [b] [] [c]\" should set the property value",
-    "e.style['grid-template-columns'] = \"subgrid [a] [b] [c]\" should set the property value",
-    "e.style['grid-template-columns'] = \"subgrid [a] [b]\" should set the property value",
-    "e.style['grid-template-columns'] = \"subgrid [a]\" should set the property value",
-    "e.style['grid-template-columns'] = \"subgrid\" should set the property value",
-    "e.style['grid-template-rows'] = \"subgrid [] [] [] []\" should set the property value",
-    "e.style['grid-template-rows'] = \"subgrid [] [] [] [c]\" should set the property value",
-    "e.style['grid-template-rows'] = \"subgrid []\" should set the property value",
-    "e.style['grid-template-rows'] = \"subgrid [a] [b] [] [c]\" should set the property value",
-    "e.style['grid-template-rows'] = \"subgrid [a] [b] [c]\" should set the property value",
-    "e.style['grid-template-rows'] = \"subgrid [a] [b]\" should set the property value",
-    "e.style['grid-template-rows'] = \"subgrid [a]\" should set the property value",
-    "e.style['grid-template-rows'] = \"subgrid\" should set the property value"
-   ]
-  },
   "/css/css-grid/subgrid/independent-formatting-context-fieldset.html": {
    "status": "FAIL"
   },
   "/css/css-grid/subgrid/independent-formatting-context.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/subgrid/item-percentage-height-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/line-names-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/line-names-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/line-names-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/line-names-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/line-names-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/line-names-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/line-names-008.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/line-names-010.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/subgrid/line-names-012.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/line-names-parent-auto-repeat-002.html": {
    "status": "FAIL"
   },
   "/css/css-grid/subgrid/orthogonal-writing-mode-001.html": {
@@ -7233,20 +6487,6 @@
   "/css/css-grid/subgrid/orthogonal-writing-mode-005.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/subgrid/overflow-hidden-does-not-prohibit-subgrid.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/placement-implicit-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/placement-invalidation-001.html": {
-   "fail": [
-    "#item 1"
-   ]
-  },
-  "/css/css-grid/subgrid/repeat-auto-fill-001.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/subgrid/repeat-auto-fill-002.html": {
    "status": "FAIL"
   },
@@ -7256,16 +6496,7 @@
   "/css/css-grid/subgrid/repeat-auto-fill-004.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/subgrid/repeat-auto-fill-005.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/subgrid/repeat-auto-fill-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/repeat-auto-fill-008.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/standalone-axis-size-007.html": {
    "status": "FAIL"
   },
   "/css/css-grid/subgrid/standalone-axis-size-010.html": {
@@ -7286,28 +6517,17 @@
   "/css/css-grid/subgrid/subgrid-baseline-002.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/subgrid/subgrid-baseline-003.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/subgrid/subgrid-baseline-004.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/subgrid/subgrid-baseline-005.html": {
-   "fail_others": true,
-   "pass": [
-    ".item 1"
-   ]
-  },
   "/css/css-grid/subgrid/subgrid-baseline-006.html": {
-   "fail_others": true,
-   "pass": [
-    ".item 1"
-   ]
-  },
-  "/css/css-grid/subgrid/subgrid-baseline-007.html": {
-   "fail_others": true,
-   "pass": [
-    ".item 1"
+   "fail": [
+    ".item 10",
+    ".item 11",
+    ".item 12",
+    ".item 7",
+    ".item 8",
+    ".item 9"
    ]
   },
   "/css/css-grid/subgrid/subgrid-baseline-008.html": {
@@ -7317,34 +6537,15 @@
    ]
   },
   "/css/css-grid/subgrid/subgrid-baseline-009.html": {
-   "fail_others": true,
-   "pass": [
-    ".item 4"
-   ]
-  },
-  "/css/css-grid/subgrid/subgrid-baseline-011.html": {
    "fail": [
-    ".item 1",
-    ".item 2"
-   ]
-  },
-  "/css/css-grid/subgrid/subgrid-baseline-015.html": {
-   "fail": [
-    ".item 2",
-    ".item 3",
-    ".item 4",
-    ".item 5"
-   ]
-  },
-  "/css/css-grid/subgrid/subgrid-baseline-017.html": {
-   "fail": [
-    ".item 2",
-    ".item 3",
-    ".item 4",
+    ".item 10",
+    ".item 11",
+    ".item 12",
     ".item 5",
     ".item 6",
     ".item 7",
-    ".item 8"
+    ".item 8",
+    ".item 9"
    ]
   },
   "/css/css-grid/subgrid/subgrid-item-aspect-ratio-001.html": {
@@ -7354,34 +6555,10 @@
     ".grid 3"
    ]
   },
-  "/css/css-grid/subgrid/subgrid-item-block-size-001.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/subgrid/subgrid-item-with-margin-left-auto.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/subgrid/subgrid-no-items-on-edges-002.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/subgrid/subgrid-stretch.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/subgridded-axis-content-distribution-001.html": {
-   "fail": [
-    ".grid 1: columns, parent space-between, subgrid sets nothing",
-    ".grid 2: columns, parent space-around",
-    ".grid 3: columns, parent space-evenly",
-    ".grid 4: columns, parent center, shift must not be applied twice",
-    ".grid 5: columns, parent space-between, subgrid spans 2 / -1",
-    ".grid 6: rows, parent align-content space-between",
-    ".grid 7: columns, nested subgrid inside a subgrid",
-    ".grid 8: columns, subgrid's own justify-content is ignored"
-   ]
-  },
-  "/css/css-grid/subgrid/writing-directions-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/writing-directions-003.html": {
    "status": "FAIL"
   },
   "/css/css-grid/table-grid-item-005.html": {

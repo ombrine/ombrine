@@ -147,6 +147,12 @@ func (w *Window) onWheel(hwnd uintptr, msg uint32, wp, lp uintptr) {
 	pt := point{int32(getXLParam(lp)), int32(getYLParam(lp))}
 	procScreenToClient.Call(hwnd, uintptr(unsafe.Pointer(&pt)))
 	ev := ptypes.WheelEvent{X: int(pt.X), Y: int(pt.Y), Mods: w.mods(), DeltaMode: ptypes.DeltaPixel}
+	if loword(wp)&mkControl != 0 && ev.Mods&ptypes.ModAltGraph == 0 {
+		// precision touchpad pinch arrives as WM_MOUSEWHEEL with
+		// MK_CONTROL, which the page sees as Ctrl+wheel (as in browsers);
+		// trust the flag even if the Ctrl key state does not show it
+		ev.Mods |= ptypes.ModCtrl
+	}
 	scale := w.ScaleFactor()
 	notches := delta / wheelDelta // fractional for high-resolution wheels and touchpads
 	if msg == wmMouseWheel {

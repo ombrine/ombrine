@@ -12,9 +12,10 @@ import "browser/js/regexp"
 
 type legacyRegExp struct {
 	input   *jsString     // input of the last match; nil before the first one
-	m       *regexp.Match // the last match (the matcher allocates a fresh one per match)
-	inputV  *jsString     // value assigned to RegExp.input, until the next match
-	invalid bool          // a non-legacy regexp matched last: accessors throw
+	m       *regexp.Match // the last match (&buf or nil)
+	buf     regexp.Match
+	inputV  *jsString // value assigned to RegExp.input, until the next match
+	invalid bool      // a non-legacy regexp matched last: accessors throw
 }
 
 // recordLegacyMatch implements UpdateLegacyRegExpStaticProperties (or
@@ -33,7 +34,9 @@ func (rt *Runtime) recordLegacyMatch(r *regexpObj, s *jsString, m *regexp.Match)
 		return
 	}
 	l.invalid = false
-	l.input, l.m = s, m
+	// m may be a reused record: keep a copy
+	l.buf.Indices = append(l.buf.Indices[:0], m.Indices...)
+	l.input, l.m = s, &l.buf
 }
 
 // legacy returns the recorded statics (an empty record before the first

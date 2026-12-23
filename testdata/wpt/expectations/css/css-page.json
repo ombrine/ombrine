@@ -26,15 +26,6 @@
     "Property page value 'table'"
    ]
   },
-  "/css/css-page/parsing/page-invalid.html": {
-   "fail": [
-    "e.style['page'] = \"123px\" should not set the property value",
-    "e.style['page'] = \"calc(10%+1px)\" should not set the property value",
-    "e.style['page'] = \"default\" should not set the property value",
-    "e.style['page'] = \"not valid\" should not set the property value",
-    "e.style['page'] = \"not,valid\" should not set the property value"
-   ]
-  },
   "/css/css-page/parsing/page-orientation-computed.tentative.html": {
    "fail": [
     "page-orientation is not a property (only a descriptor)"

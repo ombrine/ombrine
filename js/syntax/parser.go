@@ -60,6 +60,9 @@ type coverRef struct {
 
 // Parser is a recursive-descent ECMAScript parser.
 type Parser struct {
+	idents  slab[Identifier]
+	members slab[MemberExpr]
+
 	lex            *Lexer
 	src            *Source
 	tok            Token
@@ -74,6 +77,7 @@ type Parser struct {
 	opts           ParseOptions
 	module         bool        // module goal: await is reserved
 	mod            *ModuleInfo // module declarations being collected
+	skip           map[int]*SkipFunc
 }
 
 // ParseScript parses a classic script (or eval code).
@@ -185,7 +189,7 @@ func ParseFunctionPartsInterruptible(name, params, body string, async, generator
 	gen := p.eatP(PStar)
 	nameTok := p.tok
 	p.next()
-	id := &Identifier{Span: Span{nameTok.Pos, nameTok.End}, Name: "anonymous"}
+	id := p.newIdent(nameTok.Pos, nameTok.End, "anonymous")
 	f = p.parseFunctionRest(start, id, FuncNormal, isAsync, gen, true)
 	if p.tok.Type != TEOF {
 		p.unexpected()
@@ -359,7 +363,7 @@ func (p *Parser) parseBindingIdent() *Identifier {
 		p.fn.awaitIdent = t.Pos + 1
 	}
 	p.next()
-	return &Identifier{Span: Span{t.Pos, t.End}, Name: t.Value}
+	return p.newIdent(t.Pos, t.End, t.Value)
 }
 
 func (p *Parser) parseIdentRef() *Identifier {
@@ -370,7 +374,7 @@ func (p *Parser) parseIdentRef() *Identifier {
 		p.fn.awaitIdent = t.Pos + 1
 	}
 	p.next()
-	return &Identifier{Span: Span{t.Pos, t.End}, Name: t.Value}
+	return p.newIdent(t.Pos, t.End, t.Value)
 }
 
 // ---- program ----
@@ -592,7 +596,7 @@ func (p *Parser) parseStatement() Stmt {
 			p.next()
 			var lbl *Identifier
 			if p.tok.Type == TName && !p.tok.NewlineBefore && !p.tok.Kw.IsReserved() {
-				lbl = &Identifier{Span: Span{p.tok.Pos, p.tok.End}, Name: p.tok.Value}
+				lbl = p.newIdent(p.tok.Pos, p.tok.End, p.tok.Value)
 				p.next()
 				found := false
 				for _, l := range p.fn.labels {
@@ -616,7 +620,7 @@ func (p *Parser) parseStatement() Stmt {
 			p.next()
 			var lbl *Identifier
 			if p.tok.Type == TName && !p.tok.NewlineBefore && !p.tok.Kw.IsReserved() {
-				lbl = &Identifier{Span: Span{p.tok.Pos, p.tok.End}, Name: p.tok.Value}
+				lbl = p.newIdent(p.tok.Pos, p.tok.End, p.tok.Value)
 				p.next()
 				found := false
 				for _, l := range p.fn.labels {
@@ -760,7 +764,7 @@ func (p *Parser) parseLabeled() Stmt {
 	}
 	p.fn.breakDepth--
 	p.fn.labels = p.fn.labels[:len(p.fn.labels)-1]
-	return &LabeledStmt{Span: p.span(start), Label: &Identifier{Span: Span{t.Pos, t.End}, Name: name}, Body: body}
+	return &LabeledStmt{Span: p.span(start), Label: p.newIdent(t.Pos, t.End, name), Body: body}
 }
 
 func (p *Parser) parseLoopBody() Stmt {
@@ -944,8 +948,16 @@ func (p *Parser) isLetDeclInFor() bool {
 	}
 	if nt.Type == TName && nt.Kw != KwIn && !(nt.Kw == KwOf && false) {
 		if nt.Kw == KwOf {
-			// `for (let of ...)` : let is identifier unless followed by another of?
-			return false
+			// `for (let of x)` is a for-of over the identifier let (an
+			// error: its left-hand side may not start with let), but
+			// `for (let of = 0; ...)`, `for (let of, x; ...)`,
+			// `for (let of; ...)` and `for (let of of/in x)` declare a
+			// variable named of (obfuscators pick such names).
+			_, t2 := p.peek2()
+			if t2.Type == TPunct && (t2.P == PAssign || t2.P == PSemi || t2.P == PComma) {
+				return true
+			}
+			return t2.Type == TName && !t2.Escaped && (t2.Kw == KwOf || t2.Kw == KwIn)
 		}
 		return true
 	}
@@ -1113,7 +1125,15 @@ func (p *Parser) parseFunctionRest(start int, name *Identifier, kind FuncKind, a
 	// must be counted here or they recurse without bound.
 	p.enter()
 	defer p.leave()
-	f := &Function{Name: name, Kind: kind, Async: async, Generator: gen, Source: p.src, IsExpr: isExpr}
+	if p.skip != nil {
+		if sk := p.skipped(start, kind, async, gen); sk != nil {
+			f := &Function{Name: name, Kind: kind, Async: async, Generator: gen, Source: p.src, IsExpr: isExpr}
+			p.skipTo(f, sk)
+			f.Span = p.span(start)
+			return f
+		}
+	}
+	f := &Function{Name: name, Kind: kind, Async: async, Generator: gen, Source: p.src, IsExpr: isExpr, ParamsPos: p.tok.Pos, Ctx: p.parseCtx()}
 	saved := p.fn
 	savedStrict := p.strict
 	savedNoIn := p.noIn
@@ -1355,7 +1375,7 @@ func (p *Parser) parseObjectBindingPattern() Pattern {
 				p.unexpected()
 			}
 			p.checkIdentName(keyTok, true)
-			id := &Identifier{Span: Span{keyTok.Pos, keyTok.End}, Name: keyTok.Value}
+			id := p.newIdent(keyTok.Pos, keyTok.End, keyTok.Value)
 			val = id
 			if p.isP(PAssign) {
 				p.next()
@@ -1380,7 +1400,7 @@ func (p *Parser) parsePropertyKey() (Expr, bool) {
 	switch t.Type {
 	case TName:
 		p.next()
-		return &Identifier{Span: Span{t.Pos, t.End}, Name: t.Value}, false
+		return p.newIdent(t.Pos, t.End, t.Value), false
 	case TString:
 		if t.Octal && p.strict {
 			p.errorf(t.Pos, "Octal escape sequences are not allowed in strict mode")
@@ -1619,8 +1639,16 @@ func (p *Parser) parseYield() Expr {
 }
 
 func (p *Parser) parseArrowRest(start int, params []Pattern, rest Pattern, async bool, _ bool) Expr {
+	if p.skip != nil {
+		if sk := p.skipped(start, FuncArrow, async, false); sk != nil && p.isP(PArrow) {
+			f := &Function{Kind: FuncArrow, Async: async, Source: p.src}
+			p.skipTo(f, sk)
+			f.Span = p.span(start)
+			return &ArrowFunction{Span: f.Span, Func: f}
+		}
+	}
 	p.expectP(PArrow)
-	f := &Function{Kind: FuncArrow, Async: async, Params: params, Rest: rest, Source: p.src}
+	f := &Function{Kind: FuncArrow, Async: async, Params: params, Rest: rest, Source: p.src, ParamsPos: start, Ctx: p.parseCtx()}
 	f.SimpleParams = rest == nil
 	counting := true
 	for _, prm := range params {
@@ -1943,7 +1971,9 @@ func (p *Parser) parseCallTail(start int, x Expr, noCall bool) Expr {
 				p.next()
 				prop := p.parseExpressionIn()
 				p.expectP(PRBrack)
-				x = &MemberExpr{Span: p.span(start), Object: x, Property: prop, Computed: true}
+				m := p.members.alloc()
+				*m = MemberExpr{Span: p.span(start), Object: x, Property: prop, Computed: true}
+				x = m
 				continue
 			case PLParen:
 				if noCall {
@@ -1986,7 +2016,9 @@ func (p *Parser) parseMemberName(start int, obj Expr, optional bool) Expr {
 		p.unexpected()
 	}
 	p.next()
-	return &MemberExpr{Span: p.span(start), Object: obj, Property: &Identifier{Span: Span{t.Pos, t.End}, Name: t.Value}, Optional: optional}
+	m := p.members.alloc()
+	*m = MemberExpr{Span: p.span(start), Object: obj, Property: p.newIdent(t.Pos, t.End, t.Value), Optional: optional}
+	return m
 }
 
 func (p *Parser) parseNew() Expr {
@@ -2050,7 +2082,7 @@ func (p *Parser) parseSuper() Expr {
 			p.unexpected()
 		}
 		p.next()
-		return &SuperMember{Span: p.span(start), Property: &Identifier{Span: Span{t.Pos, t.End}, Name: t.Value}}
+		return &SuperMember{Span: p.span(start), Property: p.newIdent(t.Pos, t.End, t.Value)}
 	case p.isP(PLBrack):
 		if !p.fn.superProp {
 			p.errorf(start, "'super' keyword unexpected here")
@@ -2390,7 +2422,7 @@ func (p *Parser) parseObjectProperty(ref *coverRef) *Property {
 		p.errorf(keyTok.Pos, "Keyword must not contain escaped characters")
 	}
 	p.checkIdentName(keyTok, false)
-	id := &Identifier{Span: Span{keyTok.Pos, keyTok.End}, Name: keyTok.Value}
+	id := p.newIdent(keyTok.Pos, keyTok.End, keyTok.Value)
 	pr := &Property{Kind: PropInit, Key: key, Value: id, Shorthand: true}
 	if p.isP(PAssign) {
 		eqPos := p.tok.Pos
@@ -2843,4 +2875,25 @@ func (p *Parser) parseImportExpr() Expr {
 	p.noIn = saveNoIn
 	ic.Span = p.span(start)
 	return ic
+}
+
+// slab hands out AST nodes from chunks: one allocation per slabSize
+// nodes for the most frequent node types instead of one per node.
+type slab[T any] struct{ buf []T }
+
+const slabSize = 64
+
+func (s *slab[T]) alloc() *T {
+	if len(s.buf) == 0 {
+		s.buf = make([]T, slabSize)
+	}
+	x := &s.buf[0]
+	s.buf = s.buf[1:]
+	return x
+}
+
+func (p *Parser) newIdent(pos, end int, name string) *Identifier {
+	id := p.idents.alloc()
+	*id = Identifier{Span: Span{pos, end}, Name: name}
+	return id
 }

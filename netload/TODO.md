@@ -18,11 +18,17 @@
   fetch/XHR do, `Sec-Fetch-Dest`, `Sec-Fetch-User: ?1` for
   browser-initiated navigations); navigations also send
   `Upgrade-Insecure-Requests: 1`. A custom non-Chromium UA sends none.
-- Accept-Language and navigator.language(s) come from the OS locale
-  (locale.go: `SystemLanguages`, Chromium's list shape `fr-FR,fr,en-US,en`
+- Accept-Language and navigator.language(s) come from the process-wide
+  `SystemLanguages()` (locale.go; Chromium's list shape `fr-FR,fr,en-US,en`
   and q-values) unless `Loader.AcceptLanguage` is set; `Loader.Languages()`
-  is what webapi exposes. macOS without LANG falls back to en-US until
-  platform/darwin calls `SetSystemLanguages` (platform/TODO.md).
+  is what webapi exposes (navigator.languages, Intl default locale). The
+  default is en-US (deterministic headless/tests); the GUI installs
+  `OSLanguages()` (LANGUAGE/LC_ALL/LC_MESSAGES/LANG, Windows
+  GetUserPreferredUILanguages) or, on macOS, `platform.PreferredLanguages()`;
+  `browser -lang` overrides both (cmd/browser).
+- Gaps: Chromium uses its own per-locale IDS_ACCEPT_LANGUAGES table; we
+  approximate it with "tag, base, en-US, en", so e.g. a Swiss German locale
+  gets `de-CH,de,en-US,en` where Chromium may list `de-DE` too.
 - Gaps: no `Accept-CH`/`Critical-CH` handling (high-entropy hints are
   never sent as headers, only through `navigator.userAgentData`), and
   Sec-Fetch-Site is computed per hop, not across the redirect chain.
@@ -238,3 +244,90 @@ neon_review_test.go (and engine/addrspace_test.go, internal/origin).
 - Suspected 2 (per-page file: localStorage shared between opaque file:
   documents): not netload's; documented Chrome-like behaviour in
   engine/SECURITY.md, left as is.
+
+## URL parser (internal/whatwgurl), 2026-12-23
+
+- netload.Resolve/ResolveEncoding/ParseURL now run internal/whatwgurl (the
+  WHATWG basic URL parser, shared with the URL API, Location,
+  HTMLHyperlinkElementUtils, reflected URL attributes and dom base URLs) and
+  convert the record with whatwgurl.URL.NetURL. *url.URL.Host is the record's
+  serialized host, so policy checks and the dialer see the parser's host;
+  FuzzResolveConsistency checks this. net/url cannot keep '|', '\', '^', '{',
+  '}', a bare '%' or a '#' in a fragment unescaped in special URLs: NetURL
+  percent-encodes them (the URL API strings come from the record and keep
+  them). data: URLs up to the parser's 8 MiB input limit go through the
+  parser; longer opaque ones (64 MiB cap) are split by hand with the same
+  percent-encoding (splitOpaqueDataURL, FuzzDataURLSplit).
+- URL security review fixes (2026-12-23): Origin, IsPotentiallyTrustworthy,
+  siteURL, origin.FromURL and engine docAddrSpace read blob: inner URLs with
+  whatwgurl.BlobInner (one parse, http(s) only); about: is trustworthy only
+  for about:blank/about:srcdoc (webapi secureContext applies the top-level
+  rule); requests are built with httpRequest (no String()/Parse round trip)
+  and hosts net/http cannot send (netHostOK: '{', '}', '`', '"') are never
+  dialed; cookies keep a host's trailing dot (example.com. is its own host);
+  normHost trims every trailing dot. Tests: url_review_test.go.
+- Needs elsewhere:
+  - css (parser.go ResolveURL, compute.go resolveURL) resolves url() with
+    net/url's ResolveReference, which reads "\\host\x" as a path and
+    "https:x" as absolute; loads re-parse the result with netload, so policy
+    and dialer still agree, but the resolved URL can differ from the WHATWG
+    one. Use whatwgurl.ParseNetURL there (css owners).
+  - engine: no test covers isSecureContext of nested frames (data:/srcdoc/
+    blob: iframes, popups) through a real frame tree; webapi tests cover the
+    document-URL part only. secure-contexts/ WPT is not in a suite.
+  - html (tokenizer.go numericCharRefEnd): numeric character references to
+    C0 controls ("&#xE;") are dropped (isStripped) unless keepCtrl; the HTML
+    standard keeps them. url/percent-encoding.window.html (3 subtests).
+  - webapi/frames.go: functions of a detached frame throw "the window of this
+    function is closed"; urlpattern-detached-frame-regexp.html (4 subtests)
+    expects them to keep working.
+  - engine stores document URLs as *url.URL (NetURL form); location.href of a
+    URL with '|' in its path shows "%7C" (Chromium shows '|').
+- Request-target encoding (news dogfix, 2026-12-23): NetURL left RawPath
+  empty unless the path had a %-escape, so net/url re-escaped sub-delims the
+  URL Standard keeps: "filters:format(png)" went out as "format%28png%29"
+  and every francetvinfo/thumbor image was a 404. NetURL now sets
+  RawPath/RawFragment whenever net/url's own escaping differs. Differential
+  test TestRequestTargetMatchesURLSerialization (all printable ASCII bytes,
+  escapes, non-ASCII, 3000 random paths) compares the written request line
+  with the record's path+query. Chromium 156 (raw-path server) also sends
+  '|' and '^' in paths as %7C/%5E, as we do. Remaining difference: a '%'
+  that starts no escape goes out as "%25" (Chromium sends it as is); net/url
+  can only express it with Opaque, which other code reads as "opaque URL".
+
+## Page-load latency (load-pipeline, perf round, 2026-12-23)
+- Shared connection pools (localnet.go transportClasses, http.go doShared):
+  a navigation (browser or page class) first tries the pool of the
+  stricter class its subresources will use (public > private > page, from
+  the host's known address space); a dial refused by that class's address
+  rules (ErrLocalNetworkAccess/ErrCloudMetadata, nothing sent) falls back
+  to the next class and finally the request's own. The cache partition
+  stays the request's class. Before, every page paid a second TCP+TLS
+  handshake for its own subresources (www.amazon.fr: 3 dials -> 1).
+  Tests: connshare_test.go.
+- Multiplexing hints (connhints.go): origins that negotiated h2 (ALPN at
+  GotConn, or a response's protocol) are recorded; `Loader.Multiplexed(u)`
+  lets the engine scheduler lift the per-host cap of six.
+- Streaming (stream.go): `FetchStream` returns at the headers plus the
+  first bytes (the 1445-byte sniff window unless the Content-Type gives an
+  HTML/XML type with a charset, plus whatever has already arrived, up to
+  16 KiB: a small document comes in one piece and parses without
+  yielding, as before); `Stream.Next` yields the decoded rest
+  under the body limit, the ratio limit and the fetch timeout (which keeps
+  running until Close); a complete cacheable body is stored at the end.
+  `TextDecoder` decodes a byte stream incrementally (split sequences, BOM).
+  Gaps: br and zstd bodies (and nested codings) are read whole because
+  internal/brotli and internal/zstd decode whole buffers; a streaming
+  brotli decoder would let br HTML stream too (amazon sends gzip). Interim
+  (perf round 2026-12-23): top-level navigations send `Accept-Encoding:
+  gzip, deflate` (decode.go acceptEncodingFor), so documents always stream;
+  restore br/zstd for them once the decoders stream. This
+  also gives webapi a body reader for the request above, for gzip and
+  identity bodies.
+- Ideas not done (measure first): `<link rel=preconnect>` / dns-prefetch
+  (net/http has no "dial ahead" API: needs a dialer-level warm pool per
+  class), a DNS cache in the guard dialer, TLS session resumption
+  (tls.ClientSessionCache keyed per class; check privacy with partitioned
+  pools first), RFC 9218 `Priority` request headers (Chrome sends them;
+  servers like Cloudflare honor urgency), HTTP/2 connection coalescing
+  across hosts sharing an IP and certificate (x/net/http2 does not).

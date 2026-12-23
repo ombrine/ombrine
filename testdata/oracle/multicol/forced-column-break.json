@@ -1,0 +1,30 @@
+{
+  "title": "Forced column breaks (break-before: column) start a new column, the column set is as tall as its tallest column",
+  "source": "original",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#p1"
+    },
+    {
+      "layout": "#p2"
+    },
+    {
+      "layout": "#p3"
+    },
+    {
+      "paint": "#ff0000",
+      "note": "column rules"
+    },
+    {
+      "layout": "#l1"
+    },
+    {
+      "layout": "#l6"
+    },
+    {
+      "paint": "#0000ff",
+      "note": "markers of the list split across columns"
+    }
+  ]
+}

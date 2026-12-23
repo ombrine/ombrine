@@ -1,0 +1,27 @@
+{
+  "title": "A wheel listener on document registered with passive:false (and one on an ordinary element) can cancel the wheel scroll",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "wheel",
+      "at": [
+        400,
+        400
+      ],
+      "dy": 300
+    },
+    {
+      "do": "frames",
+      "n": 4
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "scrollY"
+    }
+  ]
+}

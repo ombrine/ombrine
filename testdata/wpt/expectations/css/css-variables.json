@@ -1,0 +1,320 @@
+{
+ "comment": "WPT expectations for css/css-variables/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/css-variables/empty-custom-property-serialization.html": {
+   "fail": [
+    "An empty string passed to setProperty still removes a custom property",
+    "An existing empty custom property is distinguishable from an absent property",
+    "Round-tripping an empty custom property through setProperty preserves its declaration",
+    "removeProperty returns the serialization of the existing empty value"
+   ]
+  },
+  "/css/css-variables/revert-in-fallback.html": {
+   "fail": [
+    "var(--unknown, revert) in custom property",
+    "var(--unknown, revert) in longhand",
+    "var(--unknown, revert) in shorthand",
+    "var(--unknown, revert) in shorthand observed via longhand"
+   ]
+  },
+  "/css/css-variables/revert-layer-in-fallback.html": {
+   "fail": [
+    "var(--unknown, revert-layer) in custom property",
+    "var(--unknown, revert-layer) in longhand",
+    "var(--unknown, revert-layer) in shorthand",
+    "var(--unknown, revert-layer) in shorthand observed via longhand"
+   ]
+  },
+  "/css/css-variables/revert-rule-in-fallback.html": {
+   "fail": [
+    "var(--unknown, revert-rule) in custom property",
+    "var(--unknown, revert-rule) in longhand",
+    "var(--unknown, revert-rule) in shorthand",
+    "var(--unknown, revert-rule) in shorthand observed via longhand"
+   ]
+  },
+  "/css/css-variables/revert-rule-to-var.html": {
+   "fail": [
+    "Using revert-rule to revert to a value containing var()"
+   ]
+  },
+  "/css/css-variables/test_variable_legal_values.html": {
+   "fail": [
+    "unbalanced_close_brace_in_something_balanced",
+    "unbalanced_close_bracket_at_toplevel",
+    "unbalanced_close_bracket_in_something_balanced",
+    "unbalanced_close_paren_at_toplevel",
+    "unbalanced_close_paren_in_something_balanced"
+   ]
+  },
+  "/css/css-variables/url-token-serialization.html": {
+   "fail": [
+    "Escaped space in url() token must be serialized as an escape",
+    "Escaped tab in url() token must be serialized as an escape"
+   ]
+  },
+  "/css/css-variables/var-fallback-braces.html": {
+   "fail": [
+    "Property color value 'var(--missing, { rgb(1, 2, 3) })'",
+    "Property color value 'var(--missing, {rgb(1, 2, 3)} )'",
+    "Property color value 'var(--missing, {rgb(1, 2, 3)})'",
+    "Property font-family value 'var(--missing, {Arial, sans-serif})'",
+    "e.style['color'] = \"var(--missing, {rgb(1, 2, 3)} rgb(4, 5, 6))\" should not set the property value",
+    "e.style['font-family'] = \"var(--missing, {Arial}, sans-serif)\" should not set the property value"
+   ]
+  },
+  "/css/css-variables/var-ident-function.html": {
+   "fail": [
+    "Referencing a custom property with ident()",
+    "ident() causing lookup of invalid custom property, fallback",
+    "ident() causing lookup of invalid custom property, fallback, CSS-wide keyword",
+    "ident() is substituted on custom properties"
+   ]
+  },
+  "/css/css-variables/var-parsing.html": {
+   "fail": [
+    "e.style['width'] = \"var()\" should not set the property value",
+    "e.style['width'] = \"var(, 10px)\" should not set the property value",
+    "e.style['width'] = \"var(--x {--y})\" should not set the property value",
+    "e.style['width'] = \"var(--x {--y}, 10px)\" should not set the property value",
+    "e.style['width'] = \"var({--x} --y)\" should not set the property value",
+    "e.style['width'] = \"var({})\" should not set the property value",
+    "e.style['width'] = \"var({}, 10px)\" should not set the property value"
+   ]
+  },
+  "/css/css-variables/variable-animation-from-to.html": {
+   "fail": [
+    "Verify CSS variable value after animation",
+    "Verify CSS variable value before animation",
+    "Verify substituted color value after animation",
+    "Verify substituted color value before animation"
+   ]
+  },
+  "/css/css-variables/variable-animation-guaranteed-invalid.html": {
+   "fail": [
+    ".test 3",
+    ".test 4",
+    ".test 5",
+    ".test 6"
+   ]
+  },
+  "/css/css-variables/variable-animation-over-transition.html": {
+   "fail": [
+    "Verify CSS variable value after animation",
+    "Verify CSS variable value before animation",
+    "Verify substituted color value after animation",
+    "Verify substituted color value before animation"
+   ]
+  },
+  "/css/css-variables/variable-animation-to-only.html": {
+   "fail": [
+    "Verify CSS variable value after animation"
+   ]
+  },
+  "/css/css-variables/variable-animation-visited-link.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-css-wide-keywords-after-substitution.html": {
+   "fail": [
+    "CSS-wide keyword `inherit` after var() substitution",
+    "CSS-wide keyword `initial` after var() substitution",
+    "CSS-wide keyword `revert-layer` after var() substitution",
+    "CSS-wide keyword `revert` after var() substitution",
+    "CSS-wide keyword `unset` after var() substitution",
+    "revert-layer after var() substitution takes effect on the cascade"
+   ]
+  },
+  "/css/css-variables/variable-css-wide-keywords.html": {
+   "fail": [
+    "`inherit` as a `var()` fallback for a non-inheriting registered custom property",
+    "`inherit` as a `var()` fallback for an inheriting registered custom property",
+    "`inherit` as a `var()` fallback for an unregistered custom property",
+    "`initial` as a `var()` fallback for a non-inheriting registered custom property",
+    "`initial` as a `var()` fallback for an inheriting registered custom property",
+    "`initial` as a `var()` fallback for an unregistered custom property",
+    "`revert-layer` as a `var()` fallback for a non-inheriting registered custom property",
+    "`revert-layer` as a `var()` fallback for an inheriting registered custom property",
+    "`revert-layer` as a `var()` fallback for an unregistered custom property",
+    "`revert` as a `var()` fallback for a non-inheriting registered custom property",
+    "`revert` as a `var()` fallback for an inheriting registered custom property",
+    "`revert` as a `var()` fallback for an unregistered custom property",
+    "`unset` as a `var()` fallback for a non-inheriting registered custom property",
+    "`unset` as a `var()` fallback for an inheriting registered custom property",
+    "`unset` as a `var()` fallback for an unregistered custom property"
+   ]
+  },
+  "/css/css-variables/variable-cssText.html": {
+   "fail": [
+    "target11",
+    "target9"
+   ]
+  },
+  "/css/css-variables/variable-cycles.html": {
+   "fail": [
+    "Cycle in unused fallback"
+   ]
+  },
+  "/css/css-variables/variable-declaration-11.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-declaration-12.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-declaration-13.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-declaration-23.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-declaration-29.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-declaration-59.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-definition.html": {
+   "fail": [
+    "CSSOM.setProperty with space 1",
+    "CSSOM.setProperty with space 2",
+    "can overwrite with no value",
+    "can overwrite with no value (Cascading)",
+    "can overwrite with no value (Computed Style)",
+    "can overwrite with space value",
+    "can overwrite with space value (Cascading)",
+    "can overwrite with space value (Computed Style)",
+    "no char variable",
+    "no char variable (Cascading)",
+    "no char variable (Computed Style)",
+    "white space value (double space)",
+    "white space value (double space) (Cascading)",
+    "white space value (double space) (Computed Style)",
+    "white space value (single space)",
+    "white space value (single space) (Cascading)",
+    "white space value (single space) (Computed Style)"
+   ]
+  },
+  "/css/css-variables/variable-empty-name-reserved.html": {
+   "fail": [
+    "-- is a reserved property name"
+   ]
+  },
+  "/css/css-variables/variable-presentation-attribute.html": {
+   "fail": [
+    "Testing 'alignment-baseline'.",
+    "Testing 'baseline-shift'.",
+    "Testing 'clip' on '#test4'.",
+    "Testing 'color-interpolation-filters'.",
+    "Testing 'fill'.",
+    "Testing 'flood-color'.",
+    "Testing 'font-family'.",
+    "Testing 'glyph-orientation-vertical'.",
+    "Testing 'kerning'.",
+    "Testing 'lighting-color'.",
+    "Testing 'pointer-events'.",
+    "Testing 'stop-color'.",
+    "Testing 'stroke'.",
+    "Testing 'writing-mode'."
+   ]
+  },
+  "/css/css-variables/variable-reference-07.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-reference-08.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-reference-30.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-reference-32.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-reference-34.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-reference-name-substitution-attr-taint.html": {
+   "fail": [
+    "attr()-tainted name argument does not invalidate values that are not URLs",
+    "attr()-tainted name argument substitutes normally into a custom property",
+    "attr()-tainted name argument taints a registered \u003curl\u003e property",
+    "untainted substituted name argument does not taint the value"
+   ]
+  },
+  "/css/css-variables/variable-reference-name-substitution.html": {
+   "fail_others": true,
+   "pass": [
+    "direct cycle through the name argument",
+    "indirect cycle through the name argument",
+    "invalid substituted name without fallback is invalid at computed-value time"
+   ]
+  },
+  "/css/css-variables/variable-reference-without-whitespace.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-reference.html": {
+   "fail": [
+    "Variable reference left open at end of stylesheet",
+    "width: var();"
+   ]
+  },
+  "/css/css-variables/variable-substitution-shorthands.html": {
+   "fail": [
+    "target9 border-left-width"
+   ]
+  },
+  "/css/css-variables/variable-substitution-variable-declaration.html": {
+   "fail": [
+    "target6 --varC",
+    "target7 --varC",
+    "target9 --varB",
+    "target9 --varC"
+   ]
+  },
+  "/css/css-variables/variable-supports-09.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-supports-10.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-supports-17.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-supports-21.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-supports-23.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-supports-41.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-supports-42.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-supports-53.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-supports-55.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variable-supports-58.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/variables-animation-math-functions.html": {
+   "fail_others": true,
+   "pass": [
+    "CSS Transitions: property \u003c--my-angle\u003e from [100deg] to [calc(sign(20rem - 20px) * 180deg)] at (1) should be [180deg]",
+    "CSS Transitions: property \u003c--my-angle\u003e from [calc(sign(20rem - 20px) * 100deg)] to [calc(sign(20rem - 20px) * 180deg)] at (1) should be [180deg]"
+   ]
+  },
+  "/css/css-variables/vars-background-shorthand-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/vars-font-shorthand-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-variables/wide-keyword-fallback-002.html": {
+   "status": "FAIL"
+  }
+ }
+}

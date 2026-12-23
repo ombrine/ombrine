@@ -282,34 +282,11 @@ func (rt *Runtime) initErrors() {
 		if this.kind != KindObject {
 			return Undefined, rt.typeError("Error.prototype.toString called on non-object")
 		}
-		o := this.obj()
-		nv, err := o.getV(rt, wkey("name"))
+		s, err := rt.errorToString(this.obj())
 		if err != nil {
 			return Undefined, err
 		}
-		name := newFlatString("Error")
-		if nv.kind != KindUndefined {
-			if name, err = rt.toString(nv); err != nil {
-				return Undefined, err
-			}
-		}
-		mv, err := o.getV(rt, wkey("message"))
-		if err != nil {
-			return Undefined, err
-		}
-		msg := emptyString
-		if mv.kind != KindUndefined {
-			if msg, err = rt.toString(mv); err != nil {
-				return Undefined, err
-			}
-		}
-		if name.n == 0 {
-			return strVal(msg), nil
-		}
-		if msg.n == 0 {
-			return strVal(name), nil
-		}
-		return strVal(concatStrings(concatStrings(name, newFlatString(": ")), msg)), nil
+		return strVal(s), nil
 	})
 	stackGet := rt.newNativeFunc("get stack", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		if this.kind != KindObject {
@@ -333,13 +310,7 @@ func (rt *Runtime) initErrors() {
 		return Bool(v.kind == KindObject && v.obj().class == classError), nil
 	})
 	rt.defineMethod(ec, "captureStackTrace", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
-		o := arg(args, 0)
-		if o.kind != KindObject {
-			return Undefined, rt.typeError("Invalid argument")
-		}
-		head := rt.describeValue(o)
-		o.obj().setOwn(wkey("stack"), String(head+"\n"+rt.captureStack(0)), pWritable|pConfigurable)
-		return Undefined, nil
+		return rt.captureStackTrace(args)
 	})
 	ec.setOwn(wkey("stackTraceLimit"), Int(10), pDefault)
 }
@@ -687,21 +658,9 @@ func (rt *Runtime) arrayIterStep(ai *arrayIter) (Value, bool, error) {
 	if o == nil {
 		return Undefined, true, nil
 	}
-	var n int64
-	if o.class == classArray && o.ex == nil {
-		n = int64(o.alen)
-	} else if o.class == classTypedArray {
-		l, err := rt.typedArrayLength(o)
-		if err != nil {
-			return Undefined, true, err
-		}
-		n = int64(l)
-	} else {
-		l, err := rt.lengthOf(o)
-		if err != nil {
-			return Undefined, true, err
-		}
-		n = l
+	n, err := rt.arrayIterLen(o)
+	if err != nil {
+		return Undefined, true, err
 	}
 	i := ai.idx
 	if i >= n {
@@ -712,20 +671,34 @@ func (rt *Runtime) arrayIterStep(ai *arrayIter) (Value, bool, error) {
 	if ai.kind == 1 {
 		return Number(float64(i)), false, nil
 	}
-	var v Value
-	if i < int64(len(o.elems)) && o.elems[i].kind != kindEmpty && o.ex == nil {
-		v = o.elems[i]
-	} else {
-		var err error
-		v, err = o.get(rt, numKey(float64(i)), o.Value())
-		if err != nil {
-			return Undefined, true, err
-		}
+	v, err := rt.arrayIterElem(o, i)
+	if err != nil {
+		return Undefined, true, err
 	}
 	if ai.kind == 0 {
 		return v, false, nil
 	}
 	return rt.NewArray(Number(float64(i)), v).Value(), false, nil
+}
+
+// arrayIterLen is the length an array iterator over o reads at each step.
+func (rt *Runtime) arrayIterLen(o *Object) (int64, error) {
+	if o.class == classArray && o.ex == nil {
+		return int64(o.alen), nil
+	}
+	if o.class == classTypedArray {
+		l, err := rt.typedArrayLength(o)
+		return int64(l), err
+	}
+	return rt.lengthOf(o)
+}
+
+// arrayIterElem reads o[i] for an array iterator step.
+func (rt *Runtime) arrayIterElem(o *Object, i int64) (Value, error) {
+	if i < int64(len(o.elems)) && o.elems[i].kind != kindEmpty && o.ex == nil {
+		return o.elems[i], nil
+	}
+	return o.get(rt, numKey(float64(i)), o.Value())
 }
 
 func (rt *Runtime) initIterators() {

@@ -1,0 +1,21 @@
+{
+  "title": "Abspos boxes of the initial containing block wholly above or left of the document origin (skip links moved up with translateY(-100%)) add no scrollable overflow; those of a positioned body do",
+  "source": "dogfood reduction (government site skip links, spurious horizontal scrollbar)",
+  "probes": [
+    {
+      "js": "document.documentElement.scrollWidth"
+    },
+    {
+      "js": "document.documentElement.scrollHeight"
+    },
+    {
+      "js": "[document.getElementById('s1').scrollWidth, document.getElementById('s1').scrollHeight]"
+    },
+    {
+      "js": "[document.getElementById('s2').scrollWidth, document.getElementById('s2').scrollHeight]"
+    },
+    {
+      "js": "[document.getElementById('s3').scrollWidth, document.getElementById('s3').scrollHeight]"
+    }
+  ]
+}

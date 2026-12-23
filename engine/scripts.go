@@ -3,11 +3,13 @@ package engine
 import (
 	"errors"
 	"net/url"
+	"runtime"
 	"strings"
 	"time"
 
 	"browser/dom"
 	"browser/internal/secfetch"
+	"browser/js"
 	"browser/netload"
 	"browser/webapi"
 )
@@ -26,6 +28,14 @@ type pendingScript struct {
 	module bool
 	done   bool
 	prov   *fetchProv // CORS-mode fetch (modules, crossorigin); nil: no-cors
+	// external classic scripts: compiled on the fetch goroutine
+	// (precompileAfter); written before fut completes
+	pre      *js.PrecompiledScript
+	preSrc   string // the decoded text pre was compiled from
+	preLabel string // the encoding label it was decoded with
+	// module graph fetching (modgraph.go)
+	graph     int
+	graphWait []func()
 }
 
 // preloadKey identifies a speculative fetch: a preload is reused only by
@@ -39,6 +49,12 @@ type preloadKey struct {
 // fetchSub fetches a subresource of the document, counting it against the
 // per-document caps. Preloaded fetches are reused.
 func (ds *docState) fetchSub(u *url.URL, dest netload.Destination) *future {
+	return ds.fetchSubPrio(u, dest, prioFor(dest))
+}
+
+// fetchSubPrio is fetchSub with a scheduling priority (fetch.go); a
+// reused preload keeps the priority it was started with.
+func (ds *docState) fetchSubPrio(u *url.URL, dest netload.Destination, prio int) *future {
 	key := u.String()
 	pk := preloadKey{dest, key}
 	if f, ok := ds.preloads[pk]; ok {
@@ -57,7 +73,7 @@ func (ds *docState) fetchSub(u *url.URL, dest netload.Destination) *future {
 		return f
 	}
 	ds.resCount++
-	return ds.trackRes(ds.p.fetch.startObserved(ds.ctx, ds.subRequest(u, dest), ds.mixedContentObserver(u, dest)), dest, false)
+	return ds.trackRes(ds.p.fetch.startObservedPrio(ds.ctx, ds.subRequest(u, dest), prio, ds.mixedContentObserver(u, dest)), dest, false)
 }
 
 // subRequest is the netload request of a subresource of the document.
@@ -111,160 +127,77 @@ func (ds *docState) accountBytes(r *netload.Response) {
 	}
 }
 
-// preloadScan is a speculative pre-parser: it starts fetching external
-// scripts and stylesheets found in the markup so parser-blocking loads
-// overlap. The contents of raw-text, escapable raw-text and inert
-// elements (script, style, textarea, title, template, noscript when
-// scripting, ...) are skipped: the parser never loads markup found there.
-func (ds *docState) preloadScan(src string) {
-	if len(src) > 4<<20 {
-		src = src[:4<<20]
+// startPreload starts a speculative fetch unless one is already running
+// for the same key. It is subject to the per-document caps like the
+// consumer's fetch; refPolicy is the request's referrer policy ("" for
+// the default).
+func (ds *docState) startPreload(u *url.URL, dest netload.Destination, cors webapi.CORSSetting, prio int, refPolicy string) bool {
+	if ds.resCount >= maxResourcesPerDoc || ds.resBytes >= maxBytesPerDoc {
+		return false
 	}
-	lower := strings.ToLower(src)
-	base := ds.url
-	if i := strings.Index(lower, "<base"); i >= 0 {
-		if href := attrIn(src[i:], lower[i:], "href"); href != "" {
-			if b, err := netload.Resolve(ds.url, href); err == nil {
-				base = b
-			}
+	key := preloadKey{dest, u.String()}
+	if cors != webapi.CORSNone {
+		ck := corsPreloadKey{key, corsCred(cors)}
+		if _, ok := ds.corsPreloads[ck]; ok {
+			return false
 		}
-	}
-	pos := 0
-	n := 0
-	for n < maxPreloads {
-		i := strings.IndexByte(lower[pos:], '<')
-		if i < 0 {
-			break
+		if ds.corsPreloads == nil {
+			ds.corsPreloads = map[corsPreloadKey]*corsPreload{}
 		}
-		pos += i + 1
-		end := strings.IndexByte(lower[pos:], '>')
-		if end < 0 {
-			break
-		}
-		tag := lower[pos : pos+end]
-		otag := src[pos : pos+end]
-		if name := preloadTagName(tag); rawTextForPreload(name, ds.scripting) {
-			body := pos + end + 1
-			if name == "template" {
-				pos = skipTemplate(lower, body)
-			} else if c := strings.Index(lower[body:], "</"+name); c >= 0 {
-				pos = body + c
-			} else {
-				pos = len(lower)
-			}
-			if name != "script" {
-				continue
-			}
-		}
-		var href string
-		dest := netload.DestScript
-		switch {
-		case strings.HasPrefix(tag, "script") && (len(tag) == 6 || tag[6] == ' ' || tag[6] == '\t' || tag[6] == '\n'):
-			if !ds.scripting {
-				continue
-			}
-			t := attrIn(otag, tag, "type")
-			if t != "" && !isJSType(t) {
-				continue // modules are fetched in CORS mode, not preloaded
-			}
-			if strings.Contains(tag, "crossorigin") {
-				continue // CORS-mode fetch: a no-cors preload must not be reused
-			}
-			if strings.Contains(tag, "nomodule") {
-				continue
-			}
-			href = attrIn(otag, tag, "src")
-		case strings.HasPrefix(tag, "link "):
-			rel := strings.ToLower(attrIn(otag, tag, "rel"))
-			if !hasToken(rel, "stylesheet") || hasToken(rel, "alternate") {
-				continue
-			}
-			href = attrIn(otag, tag, "href")
-			dest = netload.DestStyle
-			if strings.Contains(tag, "crossorigin") {
-				continue
-			}
-		case strings.HasPrefix(tag, "!--"):
-			if c := strings.Index(lower[pos:], "-->"); c >= 0 {
-				pos += c
-			}
-			continue
-		default:
-			continue
-		}
-		if href == "" {
-			continue
-		}
-		u, err := netload.Resolve(base, htmlUnescapeAttr(href))
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "file" && u.Scheme != "data") {
-			continue
-		}
-		if subresourceAllowed(ds.policyURL(), u) != nil {
-			continue
-		}
-		key := preloadKey{dest, u.String()}
-		if _, ok := ds.preloads[key]; ok {
-			continue
-		}
-		ds.resCount++
-		ds.preloads[key] = ds.trackRes(ds.p.fetch.startObserved(ds.ctx, ds.subRequest(u, dest), ds.mixedContentObserver(u, dest)), dest, false)
-		n++
-	}
-}
-
-// preloadTagName is the element name at the start of tag (the text after
-// '<', lower case).
-func preloadTagName(tag string) string {
-	i := 0
-	for i < len(tag) && (tag[i] >= 'a' && tag[i] <= 'z' || tag[i] >= '0' && tag[i] <= '9' || tag[i] == '-') {
-		i++
-	}
-	return tag[:i]
-}
-
-// rawTextForPreload reports elements whose contents preloadScan skips.
-func rawTextForPreload(name string, scripting bool) bool {
-	switch name {
-	case "script", "style", "textarea", "title", "template", "xmp", "iframe", "noembed", "noframes", "plaintext":
+		pre := &corsPreload{prov: &fetchProv{}}
+		pre.fut = ds.fetchCORSPolicy(u, dest, cors, pre.prov, prio, refPolicy)
+		ds.corsPreloads[ck] = pre
 		return true
-	case "noscript":
-		return scripting
 	}
-	return false
+	if _, ok := ds.preloads[key]; ok {
+		return false
+	}
+	ds.resCount++
+	req := ds.subRequest(u, dest)
+	req.ReferrerPolicy = refPolicy
+	ds.preloads[key] = ds.trackRes(ds.p.fetch.startObservedPrio(ds.ctx, req, prio, ds.mixedContentObserver(u, dest)), dest, false)
+	return true
 }
 
-// skipTemplate returns the index of the "</template" that closes the
-// template whose contents start at i (nested templates counted), or
-// len(lower). Linear: every tag is searched for once.
-func skipTemplate(lower string, i int) int {
-	depth := 1
-	nextO, nextC := -2, -2 // absolute positions; -2 unknown, -1 none
-	for i < len(lower) {
-		if nextO != -1 && nextO < i {
-			nextO = -1
-			if o := strings.Index(lower[i:], "<template"); o >= 0 {
-				nextO = i + o
-			}
-		}
-		if nextC < i {
-			c := strings.Index(lower[i:], "</template")
-			if c < 0 {
-				return len(lower)
-			}
-			nextC = i + c
-		}
-		if nextO >= 0 && nextO < nextC {
-			depth++
-			i = nextO + len("<template")
-			continue
-		}
-		depth--
-		if depth == 0 {
-			return nextC
-		}
-		i = nextC + len("</template")
+// corsPreloadKey identifies a CORS-mode speculative fetch: it is reused
+// only by a CORS fetch of the same URL, destination and credentials mode.
+type corsPreloadKey struct {
+	preloadKey
+	cors webapi.CORSSetting
+}
+
+type corsPreload struct {
+	fut  *future
+	prov *fetchProv // written by the worker before fut resolves
+}
+
+// takeCORSPreload returns the preloaded fetch for a CORS fetch, or nil.
+// Its provenance is copied to prov before the returned future resolves.
+func (ds *docState) takeCORSPreload(u *url.URL, dest netload.Destination, cors webapi.CORSSetting, prov *fetchProv) *future {
+	ck := corsPreloadKey{preloadKey{dest, u.String()}, corsCred(cors)}
+	pre, ok := ds.corsPreloads[ck]
+	if !ok {
+		return nil
 	}
-	return len(lower)
+	delete(ds.corsPreloads, ck)
+	out := newFuture(pre.fut.url)
+	go func() {
+		<-pre.fut.done // the fetcher resolves it, also when ds.ctx ends
+		if prov != nil {
+			prov.tainting = pre.prov.tainting
+		}
+		out.resolve(pre.fut.resp, pre.fut.err)
+	}()
+	return out
+}
+
+// corsCred maps a CORS setting to the credentials mode fetchCORS uses
+// for it (anything but use-credentials is same-origin).
+func corsCred(c webapi.CORSSetting) webapi.CORSSetting {
+	if c == webapi.CORSUseCredentials {
+		return c
+	}
+	return webapi.CORSAnonymous
 }
 
 func hasToken(s, tok string) bool {
@@ -274,61 +207,6 @@ func hasToken(s, tok string) bool {
 		}
 	}
 	return false
-}
-
-func htmlUnescapeAttr(s string) string {
-	if !strings.Contains(s, "&") {
-		return s
-	}
-	r := strings.NewReplacer("&amp;", "&", "&quot;", `"`, "&#39;", "'", "&lt;", "<", "&gt;", ">")
-	return r.Replace(s)
-}
-
-// attrIn extracts an attribute value from the inside of a tag (lower is
-// the lowercased copy of tag).
-func attrIn(tag, lower, name string) string {
-	idx := 0
-	for {
-		i := strings.Index(lower[idx:], name)
-		if i < 0 {
-			return ""
-		}
-		i += idx
-		idx = i + len(name)
-		if i > 0 {
-			c := lower[i-1]
-			if c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '/' && c != '"' && c != '\'' {
-				continue
-			}
-		}
-		j := idx
-		for j < len(lower) && (lower[j] == ' ' || lower[j] == '\t' || lower[j] == '\n') {
-			j++
-		}
-		if j >= len(lower) || lower[j] != '=' {
-			continue
-		}
-		j++
-		for j < len(lower) && (lower[j] == ' ' || lower[j] == '\t' || lower[j] == '\n') {
-			j++
-		}
-		if j >= len(lower) {
-			return ""
-		}
-		q := lower[j]
-		if q == '"' || q == '\'' {
-			k := strings.IndexByte(tag[j+1:], q)
-			if k < 0 {
-				return ""
-			}
-			return strings.TrimSpace(tag[j+1 : j+1+k])
-		}
-		k := j
-		for k < len(tag) && tag[k] != ' ' && tag[k] != '\t' && tag[k] != '\n' && tag[k] != '>' {
-			k++
-		}
-		return tag[j:k]
-	}
 }
 
 func isJSType(t string) bool {
@@ -432,13 +310,18 @@ func (ds *docState) prepareScript(el *dom.Node, parserInserted bool) {
 		src := el.TextContent()
 		switch {
 		case module && parserInserted && !async:
-			ds.deferred = append(ds.deferred, &pendingScript{el: el, src: src, url: ds.url.String(), module: true})
+			ps := &pendingScript{el: el, src: src, url: ds.url.String(), module: true}
+			ds.startModuleGraph(ps)
+			ds.deferred = append(ds.deferred, ps)
 		case module:
 			ds.asyncCount++
+			ps := &pendingScript{el: el, src: src, url: ds.url.String(), module: true}
 			ds.post("dom-manipulation", func() {
-				ds.asyncCount--
-				ds.runScript(el, src, ds.url.String(), true)
-				ds.checkLoad()
+				ds.whenModuleReady(ps, func() {
+					ds.asyncCount--
+					ds.runScript(el, src, ds.url.String(), true)
+					ds.checkLoad()
+				})
 			})
 		default:
 			if parserInserted {
@@ -457,18 +340,39 @@ func (ds *docState) prepareScript(el *dom.Node, parserInserted bool) {
 	// module scripts and <script crossorigin> are fetched in CORS mode
 	// (modules default to anonymous); classic scripts use no-cors and are
 	// muted when cross-origin
+	// priority: parser-blocking scripts high, deferred and module
+	// scripts (DOMContentLoaded waits for them) medium, async and
+	// script-inserted ones low, as in Chrome; fetchpriority adjusts
+	prio := prioHigh
+	switch {
+	case async || !parserInserted:
+		prio = prioLow
+	case deferAttr || module:
+		prio = prioMedium
+	}
+	fp, _ := el.GetAttribute("fetchpriority")
+	prio = adjustPrio(prio, fp)
 	var fut *future
 	var prov *fetchProv
 	if cors := webapi.CrossOriginSetting(el); module || cors != webapi.CORSNone {
 		prov = &fetchProv{}
-		fut = ds.fetchCORS(u, netload.DestScript, cors, prov)
+		fut = ds.fetchCORSPrio(u, netload.DestScript, cors, prov, prio)
 	} else {
-		fut = ds.fetchSub(u, netload.DestScript)
+		fut = ds.fetchSubPrio(u, netload.DestScript, prio)
 	}
 	ps := &pendingScript{el: el, fut: fut, url: u.String(), module: module, prov: prov}
+	if !module {
+		ps.fut = ds.precompileAfter(ps, fut)
+		fut = ps.fut
+	}
 	switch {
 	case parserInserted && !async && (deferAttr || module):
 		ds.deferred = append(ds.deferred, ps)
+		if module {
+			// the graph is fetched as soon as the script itself is in,
+			// not when its turn to run comes (modgraph.go)
+			ds.onDone(fut, "networking", func() { ds.startModuleGraph(ps) })
+		}
 	case parserInserted && !async:
 		// parser-blocking: wait synchronously
 		ok := fut.wait(ds.ctx, blockingScriptTimeout)
@@ -480,9 +384,11 @@ func (ds *docState) prepareScript(el *dom.Node, parserInserted bool) {
 	default:
 		ds.asyncCount++
 		ds.onDone(fut, "networking", func() {
-			ds.asyncCount--
-			ds.execFetched(ps)
-			ds.checkLoad()
+			ds.whenModuleReady(ps, func() {
+				ds.asyncCount--
+				ds.execFetched(ps)
+				ds.checkLoad()
+			})
 		})
 	}
 }
@@ -521,9 +427,17 @@ func (ds *docState) execFetched(ps *pendingScript) {
 	if label == "" && !ps.module {
 		label = ds.doc.CharacterSet // classic scripts fall back to the document's encoding
 	}
-	src, derr := netload.DecodeText(resp.Body, label)
-	if derr != nil {
-		src = netload.DecodeUTF8(resp.Body)
+	var src string
+	pre := ps.pre
+	if pre != nil && ps.preLabel == label {
+		src = ps.preSrc
+	} else {
+		pre = nil
+		var derr error
+		src, derr = netload.DecodeText(resp.Body, label)
+		if derr != nil {
+			src = netload.DecodeUTF8(resp.Body)
+		}
 	}
 	muted := false
 	if !ps.module {
@@ -533,9 +447,60 @@ func (ds *docState) execFetched(ps *pendingScript) {
 			muted = !ds.noCORSClean(resp)
 		}
 	}
-	ds.runScriptMuted(ps.el, src, resp.URL.String(), ps.module, muted)
+	ds.runScriptWith(ps.el, src, resp.URL.String(), ps.module, muted, pre)
 	ds.fireSimple(ps.el, "load")
 }
+
+// precompileAfter returns a future that completes like fut once the
+// classic script ps it fetches was decoded and compiled on a worker
+// goroutine (into ps.pre), so the event loop only runs it, still in the
+// order the HTML spec gives. The compiled code does not depend on the
+// page (js.PrecompileScript needs no runtime); it uses the document's
+// code cache partition, and the window adopts a copy of it. The encoding
+// is decided as execFetched decides it (with the document's encoding when
+// the fetch starts; execFetched decodes again if that changed).
+func (ds *docState) precompileAfter(ps *pendingScript, fut *future) *future {
+	env := ds.doc.CharacterSet
+	part := ds.ccPart
+	ctx := ds.ctx
+	return ds.decodeAfter(fut, func(f *future) {
+		resp := f.resp
+		if f.err != nil || resp == nil || !resp.OK() || resp.URL == nil {
+			return
+		}
+		if blocked, _ := scriptMIMEBlocked(resp); blocked {
+			return
+		}
+		select {
+		case precompileSem <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
+		defer func() {
+			<-precompileSem
+			if recover() != nil {
+				ps.pre = nil // execFetched decodes and compiles it on the loop
+			}
+		}()
+		label := resp.Charset
+		if label == "" {
+			label = env
+		}
+		src, derr := netload.DecodeText(resp.Body, label)
+		if derr != nil {
+			src = netload.DecodeUTF8(resp.Body)
+		}
+		p := js.PrecompileScript(resp.URL.String(), src, js.PrecompileOptions{
+			CodeCachePartition: part,
+			Interrupt:          func() bool { return ctx.Err() != nil },
+		})
+		ps.pre, ps.preSrc, ps.preLabel = p, src, label
+	})
+}
+
+// precompileSem bounds the scripts being compiled off the loop at once,
+// process-wide (each holds its syntax tree while compiling).
+var precompileSem = make(chan struct{}, max(2, min(runtime.GOMAXPROCS(0), 16)))
 
 // runScript executes JS. Nested executions (a script inserting an inline
 // script) skip the microtask checkpoint, as the spec requires.
@@ -553,6 +518,18 @@ type mutedRunner interface {
 // (a cross-origin script fetched without CORS: window.onerror sees only
 // "Script error.").
 func (ds *docState) runScriptMuted(el *dom.Node, src, url string, module, muted bool) {
+	ds.runScriptWith(el, src, url, module, muted, nil)
+}
+
+// precompiledRunner is implemented by script windows that run scripts
+// compiled off the loop (webapi.Window.ExecutePrecompiled).
+type precompiledRunner interface {
+	ExecutePrecompiled(el *dom.Node, p *js.PrecompiledScript, url string, muted bool)
+}
+
+// runScriptWith is runScriptMuted for a classic script that may have
+// been compiled already (pre, compiled from src as url).
+func (ds *docState) runScriptWith(el *dom.Node, src, url string, module, muted bool, pre *js.PrecompiledScript) {
 	if ds.unloaded || !ds.scripting {
 		return
 	}
@@ -563,7 +540,9 @@ func (ds *docState) runScriptMuted(el *dom.Node, src, url string, module, muted 
 	ds.parsing = false
 	ds.scriptDepth++
 	ds.p.safely("script", func() {
-		if mr, ok := ds.win.(mutedRunner); ok && muted && !module {
+		if pr, ok := ds.win.(precompiledRunner); ok && pre != nil && !module {
+			pr.ExecutePrecompiled(el, pre, url, muted)
+		} else if mr, ok := ds.win.(mutedRunner); ok && muted && !module {
 			mr.ExecuteClassicScript(el, src, url, true)
 		} else if module {
 			ds.win.ExecuteModule(el, src, url)
@@ -601,6 +580,13 @@ func (ds *docState) runDeferred() {
 			ds.onDone(ps.fut, "networking", ds.runDeferred)
 			return
 		}
+		if ps.module {
+			ds.startModuleGraph(ps)
+			if ps.graph == graphPending {
+				ps.graphWait = append(ps.graphWait, ds.runDeferred)
+				return
+			}
+		}
 		ds.deferred = ds.deferred[1:]
 		if ps.fut == nil {
 			ds.runScript(ps.el, ps.src, ps.url, ps.module)
@@ -616,7 +602,7 @@ func (ds *docState) runDeferred() {
 func (ds *docState) waitForSheets() {
 	deadline := time.Now().Add(sheetBlockTimeout)
 	for _, sl := range ds.sheets {
-		if sl.applied || sl.fut == nil {
+		if sl.applied || sl.fut == nil || !sl.scriptBlock {
 			continue
 		}
 		d := time.Until(deadline)

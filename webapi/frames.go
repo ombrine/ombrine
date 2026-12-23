@@ -76,17 +76,21 @@ type WindowOpener interface {
 
 // frameState is the window's place in the frame tree.
 type frameState struct {
-	parent    *Window
-	el        *dom.Node     // frame element in the parent document
-	org       origin.Origin // effective origin set by the host
-	orgSet    bool
-	ownOpaque origin.Origin   // opaque origin of a document without a tuple-origin URL
-	muted     map[string]bool // URLs of muted (cross-origin no-cors) classic scripts
-	proxies   map[*Window]*js.Object
-	membrane  map[*js.Object]*js.Object // foreign object -> local proxy
-	proxied   map[*js.Object]proxyInfo  // local proxy -> foreign object
-	noScript  map[*dom.Node]*js.Object  // proxies of script-less frames
-	nameSet   bool                      // window.name was set by script
+	parent      *Window
+	el          *dom.Node     // frame element in the parent document
+	org         origin.Origin // effective origin set by the host
+	orgSet      bool
+	ownOpaque   origin.Origin   // opaque origin of a document without a tuple-origin URL
+	muted       map[string]bool // URLs of muted (cross-origin no-cors) classic scripts
+	proxies     map[*Window]*js.Object
+	membrane    map[*js.Object]*js.Object // foreign object -> local proxy
+	proxied     map[*js.Object]proxyInfo  // local proxy -> foreign object
+	nodeProxies map[*dom.Node]*js.Object  // node -> its local proxy (nodeProxy)
+	noScript    map[*dom.Node]*js.Object  // proxies of script-less frames
+	nameSet     bool                      // window.name was set by script
+	sweptAt     int                       // membrane size after the last sweep (full)
+	builtinFn   map[string]*js.Object     // built-in function by path (builtinMaps)
+	builtinPath map[*js.Object]string     // path of a built-in function
 }
 
 type proxyInfo struct {
@@ -104,10 +108,11 @@ type windowProxyHost struct {
 func (w *Window) frames() *frameState {
 	if w.fr == nil {
 		w.fr = &frameState{
-			proxies:  map[*Window]*js.Object{},
-			membrane: map[*js.Object]*js.Object{},
-			proxied:  map[*js.Object]proxyInfo{},
-			noScript: map[*dom.Node]*js.Object{},
+			proxies:     map[*Window]*js.Object{},
+			membrane:    map[*js.Object]*js.Object{},
+			proxied:     map[*js.Object]proxyInfo{},
+			nodeProxies: map[*dom.Node]*js.Object{},
+			noScript:    map[*dom.Node]*js.Object{},
 		}
 	}
 	return w.fr
@@ -208,6 +213,20 @@ func (w *Window) parentWindow() *Window {
 		return nil
 	}
 	return w.fr.parent
+}
+
+// fullyActive reports whether w's document is fully active: w is open,
+// still shows it, and so are its ancestor windows.
+func (w *Window) fullyActive() bool {
+	for x, i := w, 0; x != nil && i < 64; x, i = x.parentWindow(), i+1 {
+		if x.closed || x.doc == nil {
+			return false
+		}
+		if dw, ok := x.doc.Window.(*Window); ok && dw != x {
+			return false
+		}
+	}
+	return true
 }
 
 func (w *Window) topWindow() *Window {
@@ -568,8 +587,20 @@ func (w *Window) installProtoGuards() {
 		}
 		return v
 	}
+	// The global object and the objects on its prototype chain (the
+	// interface prototype objects of the [Global] interface and its
+	// ancestors, and the named properties object) are immutable prototype
+	// exotic objects too (WebIDL 3.7.3, 3.7.4).
+	chain := map[*js.Object]bool{}
+	objProto, _ := obj.Get(rt, "prototype")
+	for o, i := g, 0; o != nil && i < 8; o, i = o.Prototype(), i+1 {
+		if o == objProto.Object() {
+			break
+		}
+		chain[o] = true
+	}
 	refused := func(o *js.Object, proto js.Value) bool {
-		if !immutableProtoObject(o) {
+		if !immutableProtoObject(o) && !chain[o] {
 			return false
 		}
 		cur := getProto(o)
@@ -728,15 +759,29 @@ func (w *Window) postMessageTo(c *Call, t *Window) {
 // of w's runtime.
 func (w *Window) importValue(from *Window, v js.Value) js.Value {
 	if from == w || !v.IsObject() {
-		if v.Symbol() != nil && from != w {
-			return js.Undefined
-		}
+		// primitives, symbols included, are shared by all runtimes (a
+		// js.Symbol holds no runtime state): one realm's Symbol() used as
+		// a property key in another is the same key, as in browsers
 		return v
 	}
 	o := v.Object()
+	if from.fr != nil {
+		if pi, ok := from.fr.proxied[o]; ok && pi.owner == w {
+			return pi.orig.Value() // a proxy of one of w's own objects
+		} else if ok && pi.owner != nil && w.importDepth < 8 {
+			// a proxy of a third window's object: import that object
+			// itself (no proxy chains)
+			return w.importNested(pi.owner, pi.orig.Value())
+		}
+	}
 	switch h := o.Host().(type) {
 	case *dom.Node:
 		if h != nil {
+			// from's own node (its realm's wrapper) is seen through the
+			// membrane; any other node is w's or a third realm's
+			if !w.hasWrapper(h) && homeWindow(h) == from && w.sameOriginWith(from) && o.Host() == h {
+				return w.nodeProxy(from, o, h)
+			}
 			return w.Wrap(h)
 		}
 	case *Window:
@@ -751,21 +796,26 @@ func (w *Window) importValue(from *Window, v js.Value) js.Value {
 		}
 		return js.Null
 	case *dom.Event:
-		return w.wrapEvent(h)
-	}
-	if from.fr != nil {
-		if pi, ok := from.fr.proxied[o]; ok && pi.owner == w {
-			return pi.orig.Value() // a proxy of one of w's own objects
+		// an event wrapped first by from (created or fired there) belongs
+		// to from's realm, like nodes
+		if d := eventData(h); d != nil && d.wrapper == o && d.wrapperW == from && w.eventWrappers[h] == nil && w.sameOriginWith(from) {
+			return w.eventProxy(from, o, h)
 		}
+		return w.wrapEvent(h)
 	}
 	f := w.frames()
 	if p := f.membrane[o]; p != nil {
 		return p.Value()
 	}
-	if len(f.membrane) > 100000 {
+	if f.full() {
 		return js.Undefined
 	}
 	var p *js.Object
+	if p = w.importBinary(from, o); p != nil {
+		f.membrane[o] = p
+		f.proxied[p] = proxyInfo{owner: from, orig: o}
+		return p.Value()
+	}
 	if o.IsFunction() {
 		name := ""
 		if nv, err := o.Get(from.rt, "name"); err == nil && nv.IsString() {
@@ -773,10 +823,9 @@ func (w *Window) importValue(from *Window, v js.Value) js.Value {
 		}
 		// newTarget is nil for a plain call; a constructor is constructed
 		// in its own runtime (new otherWindow.CustomEvent(...))
+		// The realm of a closed window (a removed iframe) stays usable, as
+		// in browsers: its functions still run and its objects still work.
 		call := func(rt *js.Runtime, this js.Value, args []js.Value, newTarget *js.Object) (js.Value, error) {
-			if from.closed {
-				return js.Undefined, w.toJSError(TypeErr("the window of this function is closed"))
-			}
 			fargs := make([]js.Value, len(args))
 			for i, a := range args {
 				fargs[i] = from.importValue(w, a)
@@ -791,6 +840,8 @@ func (w *Window) importValue(from *Window, v js.Value) js.Value {
 				from.enter()
 				res, err = from.rt.ConstructWithNewTarget(o.Value(), nt, fargs...)
 				from.exit()
+			} else if r, ok, rerr := w.realmIndependentCall(from, o, this, args); ok {
+				return r, rerr
 			} else {
 				fthis := from.importValue(w, this)
 				from.enter()
@@ -806,9 +857,6 @@ func (w *Window) importValue(from *Window, v js.Value) js.Value {
 			p = w.rt.NewConstructor(name, 0, call)
 			// prototype (for instanceof), read lazily through the membrane
 			get := w.rt.NewFunction("get prototype", 0, func(rt *js.Runtime, this js.Value, args []js.Value) (js.Value, error) {
-				if from.closed {
-					return js.Undefined, nil
-				}
 				pv, err := o.Get(from.rt, "prototype")
 				if err != nil {
 					return js.Undefined, w.foreignError(from, err)
@@ -823,12 +871,235 @@ func (w *Window) importValue(from *Window, v js.Value) js.Value {
 		}
 		// the function's own properties (otherWindow.Array.of, .from,
 		// .prototype, ...) are read through the membrane too
-		p.SetHostHooks(&membraneHooks{w: w, from: from, orig: o})
+		p.SetHostHooks(newMembraneHooks(w, from, o))
 	} else {
-		p = w.rt.NewExoticObject(nil, &membraneHost{from: from, orig: o}, &membraneHooks{w: w, from: from, orig: o})
+		hk := newMembraneHooks(w, from, o)
+		p = w.rt.NewExoticObject(nil, &membraneHost{from: from, orig: o}, hk)
+		if hk.own {
+			f.membrane[o] = p
+			f.proxied[p] = proxyInfo{owner: from, orig: o}
+			w.copyAccessors(from, o, p)
+		}
 	}
 	f.membrane[o] = p
 	f.proxied[p] = proxyInfo{owner: from, orig: o}
+	w.importProto(from, o, p)
+	return p.Value()
+}
+
+// importBinary imports an ArrayBuffer, SharedArrayBuffer, typed array or
+// DataView of window from as an object of w's runtime sharing its memory
+// (nil for any other object). A forwarding proxy would fail w's brand
+// checks: ArrayBuffer.isView, typed array methods, BufferSource arguments
+// (frame.contentWindow.ArrayBuffer.isView(new Uint8Array(1)) is true in
+// browsers, where both realms share one heap).
+// The alias keeps w's intrinsic prototype for its kind rather than a proxy
+// of the original's: w's built-ins (Object.prototype.toString through
+// Symbol.toStringTag, typed array methods) then work on it natively. Code
+// of w can tell (alias instanceof Uint8Array is true there), but the
+// original window always gets its own object back.
+func (w *Window) importBinary(from *Window, o *js.Object) *js.Object {
+	if p := w.rt.AliasBinary(o, nil); p != nil {
+		return p // a buffer
+	}
+	vb := o.ViewedBuffer()
+	if vb == nil {
+		return nil
+	}
+	buf := w.importNested(from, vb.Value()).Object()
+	if buf == nil {
+		return nil
+	}
+	return w.rt.AliasBinary(o, buf)
+}
+
+// realmIndependentCall runs a call of window from's
+// Function.prototype.toString, call or apply with this window's own
+// intrinsic instead, on the unconverted values: their result does not
+// depend on the realm, and the membrane would otherwise hide the callee
+// (otherWindow.Function.prototype.toString.call(f) gives f's source
+// text, as in browsers, not "[native code]"). A toString of one of
+// from's own functions seen through the membrane keeps the normal path.
+func (w *Window) realmIndependentCall(from *Window, o *js.Object, this js.Value, args []js.Value) (js.Value, bool, error) {
+	i := 0
+	for ; i < len(from.fnIntrinsics); i++ {
+		if fo := from.fnIntrinsics[i].Object(); fo != nil && fo == o {
+			break
+		}
+	}
+	if i == len(from.fnIntrinsics) || !w.fnIntrinsics[i].IsCallable() {
+		return js.Undefined, false, nil
+	}
+	if i == 0 {
+		if to := this.Object(); to == nil || !to.IsFunction() {
+			return js.Undefined, false, nil
+		} else if pi, ok := w.frames().proxied[to]; ok && pi.owner == from {
+			return js.Undefined, false, nil
+		}
+	}
+	res, err := w.rt.Call(w.fnIntrinsics[i], this, args...)
+	return res, true, err
+}
+
+// importProto gives the membrane proxy p of o the [[Prototype]] of o seen
+// through the membrane, so that instanceof and Object.getPrototypeOf
+// work across realms (x instanceof frame.contentWindow.Node). The chain
+// is imported eagerly, at most maxImportDepth levels deep.
+func (w *Window) importProto(from *Window, o, p *js.Object) {
+	const maxImportDepth = 32
+	pr := o.Prototype()
+	if pr == nil {
+		p.SetPrototype(nil)
+		return
+	}
+	if w.importDepth >= maxImportDepth {
+		return
+	}
+	pp := w.importNested(from, pr.Value()).Object()
+	if pp != nil {
+		p.SetPrototype(pp)
+	}
+}
+
+// foreignHost returns the host value of the object of another
+// same-origin realm that o (w's membrane proxy of it) stands for, and
+// that realm's window; nil, nil for anything else. WebIDL conversions do
+// not depend on the realm (an AbortSignal or Blob of a same-origin
+// iframe passes the parent's brand checks), so conversions fall back to
+// it when o's own host is not the type they need. The host belongs to
+// from's realm: js values in it must be imported (importValue), never
+// used in w's runtime as they are.
+func (w *Window) foreignHost(o *js.Object) (any, *Window) {
+	if o == nil || w.fr == nil {
+		return nil, nil
+	}
+	pi, ok := w.fr.proxied[o]
+	if !ok || pi.owner == nil || pi.owner == w || pi.orig == nil {
+		return nil, nil
+	}
+	return pi.orig.Host(), pi.owner
+}
+
+// dataHost returns o's host value, or for a membrane proxy of an object
+// of another same-origin realm, that object's host. Only for hosts that
+// are plain Go data without js values or window state (Blob/File bytes,
+// Headers lists), which any realm may read: brand checks do not depend
+// on the realm.
+func dataHost(o *js.Object) any {
+	h := o.Host()
+	if m, ok := h.(*membraneHost); ok && m.orig != nil {
+		return m.orig.Host()
+	}
+	return h
+}
+
+// closedRealmObject reports whether o is w's membrane proxy of an object
+// of a closed window's realm.
+func (w *Window) closedRealmObject(o *js.Object) bool {
+	if w.fr == nil {
+		return false
+	}
+	pi, ok := w.fr.proxied[o]
+	return ok && pi.owner != nil && pi.owner.closed
+}
+
+// maxMembrane bounds the proxies a window keeps for other windows'
+// objects.
+const maxMembrane = 100000
+
+// full reports whether the membrane reached maxMembrane, after dropping
+// the entries of closed windows' objects when it has grown since the
+// last sweep (a page that navigates a frame many times: their proxies
+// stay valid, only their identity is no longer kept).
+func (f *frameState) full() bool {
+	if len(f.membrane) < maxMembrane {
+		return false
+	}
+	if len(f.membrane) >= f.sweptAt+maxMembrane/10 {
+		for o, p := range f.membrane {
+			if pi := f.proxied[p]; pi.owner != nil && pi.owner.closed {
+				delete(f.membrane, o)
+				delete(f.proxied, p)
+			}
+		}
+		for n, p := range f.nodeProxies {
+			if _, ok := f.proxied[p]; !ok {
+				delete(f.nodeProxies, n)
+			}
+		}
+		f.sweptAt = len(f.membrane)
+	}
+	return len(f.membrane) >= maxMembrane
+}
+
+// importNested is importValue one level deeper (importDepth bounds the
+// recursion of prototype and proxy-chain imports).
+func (w *Window) importNested(from *Window, v js.Value) js.Value {
+	w.importDepth++
+	defer func() { w.importDepth-- }()
+	return w.importValue(from, v)
+}
+
+// hasWrapper reports whether w has its own wrapper of n.
+func (w *Window) hasWrapper(n *dom.Node) bool {
+	l, _ := n.Wrapper.(*nodeWrapper)
+	for i := 0; l != nil && i < 8; l, i = l.next, i+1 {
+		if l.w == w {
+			return true
+		}
+	}
+	return false
+}
+
+// nodeProxy returns w's membrane proxy of o, window from's wrapper of
+// node n. The proxy has w's class for n (so w's own operations accept it
+// as this or as an argument, like any platform object of another realm)
+// and n as host, and forwards properties to o.
+func (w *Window) nodeProxy(from *Window, o *js.Object, n *dom.Node) js.Value {
+	f := w.frames()
+	if p := f.membrane[o]; p != nil {
+		return p.Value()
+	}
+	if f.full() {
+		prev, _ := n.Wrapper.(*nodeWrapper)
+		return w.wrapLocal(n, prev)
+	}
+	hk := newMembraneHooks(w, from, o)
+	// an ordinary wrapper (no named or indexed properties) forwards only
+	// its own properties (membraneHooks.own)
+	hk.own = from.nodeHooks(n) == nil
+	p := w.rt.NewExoticObject(w.classForNode(n).JS, n, hk)
+	f.membrane[o] = p
+	f.proxied[p] = proxyInfo{owner: from, orig: o}
+	f.nodeProxies[n] = p
+	if hk.own {
+		w.copyAccessors(from, o, p)
+	}
+	w.importProto(from, o, p)
+	return p.Value()
+}
+
+// eventProxy returns w's membrane proxy of o, window from's wrapper of
+// event ev (see nodeProxy).
+func (w *Window) eventProxy(from *Window, o *js.Object, ev *dom.Event) js.Value {
+	f := w.frames()
+	if p := f.membrane[o]; p != nil {
+		return p.Value()
+	}
+	cl := w.classes[ev.Interface]
+	if cl == nil || !w.isEventClass(cl) {
+		cl = w.classes["Event"]
+	}
+	if cl == nil || f.full() {
+		return w.wrapEvent(ev)
+	}
+	hk := newMembraneHooks(w, from, o)
+	hk.own = true
+	p := w.rt.NewExoticObject(cl.JS, ev, hk)
+	f.membrane[o] = p
+	f.proxied[p] = proxyInfo{owner: from, orig: o}
+	w.copyAccessors(from, o, p)
+	w.importProto(from, o, p)
 	return p.Value()
 }
 
@@ -855,6 +1126,70 @@ type membraneHost struct {
 type membraneHooks struct {
 	w, from *Window
 	orig    *js.Object
+	// own: only orig's own data properties are forwarded (live). Its own
+	// accessors are copied onto the proxy as real accessor properties
+	// whose functions are membrane functions (copyAccessors), and
+	// inherited properties are found through the proxy's [[Prototype]],
+	// the membrane proxy of orig's prototype: property descriptors stay
+	// right (a readonly attribute is an accessor without setter), and an
+	// accessor runs with the instance, not the prototype, as receiver.
+	// Used for prototype objects and ordinary (non-exotic) node wrappers;
+	// other objects forward every property, own or inherited, as an own
+	// data property.
+	own bool
+}
+
+// newMembraneHooks returns the hooks of a proxy of from's object o.
+func newMembraneHooks(w, from *Window, o *js.Object) *membraneHooks {
+	return &membraneHooks{w: w, from: from, orig: o, own: isProtoObject(o)}
+}
+
+// copyAccessors defines orig's own accessor properties on its proxy p
+// (membraneHooks.own).
+func (w *Window) copyAccessors(from *Window, orig, p *js.Object) {
+	from.enter()
+	l, err := from.callHelper("ownAccessors", orig.Value())
+	from.exit()
+	lo := l.Object()
+	if err != nil || lo == nil {
+		return
+	}
+	n := lo.Len()
+	if n > 5*4096 {
+		n = 5 * 4096
+	}
+	fn := func(v js.Value) *js.Object {
+		if !v.IsObject() {
+			return nil
+		}
+		return w.importValue(from, v).Object()
+	}
+	for i := 0; i+4 < n; i += 5 {
+		k, _ := lo.Index(from.rt, i)
+		g, _ := lo.Index(from.rt, i+1)
+		st, _ := lo.Index(from.rt, i+2)
+		en, _ := lo.Index(from.rt, i+3)
+		cf, _ := lo.Index(from.rt, i+4)
+		if !k.IsString() {
+			continue
+		}
+		p.DefineAccessor(from.rt.ToGoString(k), fn(g), fn(st), en.BoolValue(), cf.BoolValue())
+	}
+}
+
+// isProtoObject reports whether o is the prototype property of its own
+// constructor (without running script).
+func isProtoObject(o *js.Object) bool {
+	c, ok := o.OwnDataValue(js.StrKey("constructor"))
+	if !ok {
+		return false
+	}
+	co := c.Object()
+	if co == nil || !co.IsFunction() {
+		return false
+	}
+	p, ok := co.OwnDataValue(js.StrKey("prototype"))
+	return ok && p.Object() == o
 }
 
 // IsArray implements js.HostArrayHooks: a proxy of another window's Array
@@ -862,8 +1197,22 @@ type membraneHooks struct {
 func (m *membraneHooks) IsArray() bool { return m.orig.IsArray() }
 
 func (m *membraneHooks) GetOwn(rt *js.Runtime, key js.PropertyKey) (js.Value, bool, error) {
-	if key.IsSymbol() || m.from.closed {
-		return js.Undefined, false, nil
+	if key.IsSymbol() {
+		v, err := m.orig.GetKey(m.from.rt, key)
+		if err != nil {
+			return js.Undefined, false, m.w.foreignError(m.from, err)
+		}
+		if v.IsUndefined() {
+			return js.Undefined, false, nil
+		}
+		return m.w.importValue(m.from, v), true, nil
+	}
+	if m.own {
+		v, ok := m.orig.OwnDataValue(key)
+		if !ok {
+			return js.Undefined, false, nil
+		}
+		return m.w.importValue(m.from, v), true, nil
 	}
 	k := key.String()
 	has, err := m.orig.Has(m.from.rt, k)
@@ -878,17 +1227,120 @@ func (m *membraneHooks) GetOwn(rt *js.Runtime, key js.PropertyKey) (js.Value, bo
 }
 
 func (m *membraneHooks) SetOwn(rt *js.Runtime, key js.PropertyKey, v js.Value) (bool, error) {
-	if key.IsSymbol() || m.from.closed {
-		return true, nil
-	}
-	if err := m.orig.Set(m.from.rt, key.String(), m.from.importValue(m.w, v)); err != nil {
+	if err := m.orig.SetKey(m.from.rt, key, m.from.importValue(m.w, v)); err != nil {
 		return true, m.w.foreignError(m.from, err)
 	}
 	return true, nil
 }
 
+// DefineOwn implements js.HostDefineHooks: Object.defineProperty and
+// Object.freeze/seal on a proxy apply to the other window's object (a
+// frozen frame array stays frozen for both windows).
+func (m *membraneHooks) DefineOwn(rt *js.Runtime, key js.PropertyKey, d js.PropertyDescriptor) (bool, bool, error) {
+	if d.HasValue {
+		d.Value = m.from.importValue(m.w, d.Value)
+	}
+	if d.HasGet {
+		d.Get = m.from.importValue(m.w, d.Get)
+	}
+	if d.HasSet {
+		d.Set = m.from.importValue(m.w, d.Set)
+	}
+	m.from.enter()
+	ok, err := m.orig.DefineOwnProperty(m.from.rt, key, d)
+	m.from.exit()
+	if err != nil {
+		return true, false, m.w.foreignError(m.from, err)
+	}
+	return true, ok, nil
+}
+
+// ForwardNative implements js.HostCallForwarder: a built-in function of
+// w called on a proxy of window from's object (WeakMap.prototype.get.call
+// (frame.someWeakMap, k), frame code using the parent's Map methods...)
+// runs as from's own built-in of the same name on the object itself, as
+// in browsers, where brand checks do not depend on the realm. Other
+// natives (the membrane's own functions, platform bindings, which forward
+// by themselves) are not forwarded.
+func (m *membraneHooks) ForwardNative(rt *js.Runtime, fn *js.Object, args []js.Value) (js.Value, bool, error) {
+	path, ok := m.w.builtinMaps().builtinPath[fn]
+	if !ok {
+		return js.Undefined, false, nil
+	}
+	ffn := m.from.builtinMaps().builtinFn[path]
+	if ffn == nil {
+		return js.Undefined, false, nil
+	}
+	fargs := make([]js.Value, len(args))
+	for i, a := range args {
+		fargs[i] = m.from.importValue(m.w, a)
+	}
+	m.from.enter()
+	res, err := m.from.rt.Call(ffn.Value(), m.orig.Value(), fargs...)
+	m.from.exit()
+	if err != nil {
+		return js.Undefined, true, m.w.foreignError(m.from, err)
+	}
+	return m.w.importValue(m.from, res), true, nil
+}
+
+// maxBuiltins bounds the built-in functions builtinMaps records.
+const maxBuiltins = 4096
+
+// builtinMaps returns w's frame state with the path maps of its built-in
+// functions, recorded on first use (helpers.go builtins).
+func (w *Window) builtinMaps() *frameState {
+	f := w.frames()
+	if f.builtinFn != nil {
+		return f
+	}
+	f.builtinFn = map[string]*js.Object{}
+	f.builtinPath = map[*js.Object]string{}
+	l, err := w.callHelper("builtins", w.global.Value())
+	lo := l.Object()
+	if err != nil || lo == nil {
+		return f
+	}
+	n := lo.Len()
+	if n > 2*maxBuiltins {
+		n = 2 * maxBuiltins
+	}
+	for i := 0; i+1 < n; i += 2 {
+		k, _ := lo.Index(w.rt, i)
+		fv, _ := lo.Index(w.rt, i+1)
+		if fo := fv.Object(); k.IsString() && fo != nil {
+			p := w.rt.ToGoString(k)
+			f.builtinFn[p] = fo
+			f.builtinPath[fo] = p
+		}
+	}
+	return f
+}
+
+// SetIntegrity implements js.HostDefineHooks.
+func (m *membraneHooks) SetIntegrity(rt *js.Runtime, frozen bool) (bool, error) {
+	m.from.enter()
+	ok, err := m.orig.SetIntegrity(m.from.rt, frozen)
+	m.from.exit()
+	if err != nil {
+		return false, m.w.foreignError(m.from, err)
+	}
+	return ok, nil
+}
+
+// PreventExtensions implements js.HostDefineHooks.
+func (m *membraneHooks) PreventExtensions(rt *js.Runtime) (bool, error) {
+	m.from.enter()
+	ok, err := m.orig.PreventExtensions(m.from.rt)
+	m.from.exit()
+	if err != nil {
+		return false, m.w.foreignError(m.from, err)
+	}
+	return ok, nil
+}
+
 func (m *membraneHooks) Delete(rt *js.Runtime, key js.PropertyKey) (bool, error) {
-	if key.IsSymbol() || m.from.closed {
+	if key.IsSymbol() {
 		return true, nil
 	}
 	_, err := m.orig.Delete(m.from.rt, key.String())
@@ -896,9 +1348,6 @@ func (m *membraneHooks) Delete(rt *js.Runtime, key js.PropertyKey) (bool, error)
 }
 
 func (m *membraneHooks) OwnKeys(rt *js.Runtime) []js.PropertyKey {
-	if m.from.closed {
-		return nil
-	}
 	keys, err := m.orig.Keys(m.from.rt)
 	if err != nil {
 		return nil

@@ -1,0 +1,31 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>focus() inside a fixed cookie banner scrolls the page</title>
+<style>
+body{margin:0;font:16px sans-serif}
+.content{height:3000px;background:linear-gradient(#fff,#ccd)}
+/* cookie banner: fixed to the viewport, taller than the space left below its top edge */
+.banner{transform:var(--t,none);position:fixed;left:0;right:0;top:720px;z-index:9;background:#fff;border-top:2px solid #333}
+.banner section{overflow:hidden}
+.banner .scroller{overflow:auto;max-height:400px;padding:16px}
+.banner button{position:relative;display:block;margin-top:120px;height:40px}
+</style></head>
+<body>
+<div class="content">Page content. A consent banner appears and focuses its first button (as airbnb.fr's does).</div>
+<div class="banner" id="banner"><section><div class="scroller"><p>We use cookies.</p>
+<button id="b">Accept only necessary</button></div></section></div>
+<pre id="out" style="position:fixed;top:0;left:0;background:#ff0">pending</pre>
+<script>
+var v=location.hash.slice(1)||'t';if(v==='t')document.getElementById('banner').style.setProperty('--t','translateY(0)');if(v==='anim')document.getElementById('banner').animate([{transform:'translateY(100%)'},{transform:'translateY(0)'}],{duration:400});
+var b = document.getElementById('b');
+var before = scrollY;
+b.focus();
+setTimeout(function () {
+  var r = (v||'plain')+': scrollY before=' + before + ' after focus=' + Math.round(scrollY) + ' button.top=' + Math.round(b.getBoundingClientRect().top) + ' active=' + (document.activeElement === b);
+  document.getElementById('out').textContent = r; console.log('RESULT ' + r);
+  window.__result = Math.round(scrollY); window.__done = true;
+}, 200);
+</script>
+<p>Expected (Chromium, Firefox): scrollY stays 0. Scrolling the viewport cannot move a position:fixed box,
+so "scroll into view" must stop at the fixed ancestor (CSSOM View). The button is below the viewport's
+bottom edge, but no viewport scroll can reveal it.</p>
+</body></html>

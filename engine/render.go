@@ -37,11 +37,15 @@ func (ds *docState) layoutTree() *layout.Tree {
 	if ds.treeVP != vp {
 		ds.res.SetMedia(ds.mediaEnv())
 	}
-	ver, res, sheets, anim := ds.doc.Version, ds.resGen, ds.sheetGen, ds.animGen
+	ver, res, sheets, anim, img := ds.doc.Version, ds.resGen, ds.sheetGen, ds.animGen, ds.imgGen
 	var styleL, styleP uint64
 	ds.p.safely("style", func() { styleL, styleP = ds.res.Settle() })
 	stale := false // the previous tree may be half updated (a panic)
-	if ds.tree != nil && ds.treeRes == res && ds.treeSheets == sheets && ds.treeVP == vp && styleL == ds.treeStyleL {
+	// animOnly: every resGen bump since the tree was built came from
+	// animated styles, which the resolver restyles and diffs like any
+	// other style change (the layout and paint generations tell)
+	animOnly := res-ds.treeRes == anim-ds.treeAnim
+	if ds.tree != nil && animOnly && ds.treeSheets == sheets && ds.treeVP == vp && styleL == ds.treeStyleL {
 		// only element states changed (Version bumps without mutation
 		// records), and the resolver restyled what depends on them
 		reuse := styleP == ds.treeStyleP
@@ -61,19 +65,26 @@ func (ds *docState) layoutTree() *layout.Tree {
 				ds.p.tiles.recheck(ds)
 			}
 			ds.treeVer, ds.treeStyleP = ver, styleP
+			ds.treeRes, ds.treeAnim = res, anim
 			return ds.tree
 		}
 	}
 	var t *layout.Tree
 	// incremental layout: unchanged subtrees of the previous tree are
-	// reused (layout/incremental.go). Resource arrivals (images, CSS
-	// images, frames) are not tracked per box: they lay out afresh.
-	// Animated styles alone (every animation frame) change style
-	// pointers, which the carry-over compares: they keep the tree.
+	// reused (layout/incremental.go). Animated styles alone (every
+	// animation frame) change style pointers, which the carry-over
+	// compares: they keep the tree. <img> display changes (image
+	// arrivals) rebuild the boxes of those elements only
+	// (layout.Tree.NoteImagesChanged); other resource changes (fonts,
+	// SVG documents, dark mode) lay out afresh.
+	imgOnly := res-ds.treeRes == anim-ds.treeAnim+img-ds.treeImg && !ds.imgDirtyAll
 	prev := ds.tree
-	animOnly := res-ds.treeRes == anim-ds.treeAnim
-	if ds.treeRes != res && !animOnly || stale {
+	if ds.treeRes != res && !imgOnly || stale {
 		prev = nil
+	}
+	nImg, allImg := len(ds.imgDirty), ds.imgDirtyAll // (layout may add more: kept for the next)
+	if prev != nil && img != ds.treeImg {
+		prev.NoteImagesChanged(ds.imgDirty)
 	}
 	ds.p.safely("layout", func() { t = layout.Relayout(prev, ds.doc, ds.res, provider{ds}, vp) })
 	if t == nil && prev != nil {
@@ -98,7 +109,15 @@ func (ds *docState) layoutTree() *layout.Tree {
 	}
 	ds.tree, ds.treeVer, ds.treeRes, ds.treeSheets, ds.treeVP = t, ver, res, sheets, vp
 	ds.treeAnim = anim
+	ds.treeImg = img
+	ds.imgDirty = append(ds.imgDirty[:0], ds.imgDirty[nImg:]...)
+	if allImg {
+		ds.imgDirtyAll = false
+	}
 	ds.treeStyleL, ds.treeStyleP = styleL, styleP
+	if ds.restoreScroll != nil {
+		ds.tryRestoreScroll(t) // Back/Forward/reload: restore as soon as it fits (doc.go)
+	}
 	return t
 }
 
@@ -108,7 +127,7 @@ func (ds *docState) renderBlocked() bool {
 		return false
 	}
 	for _, sl := range ds.sheets {
-		if !sl.applied {
+		if !sl.applied && sl.renderBlock {
 			return true
 		}
 	}
@@ -186,7 +205,9 @@ func (p *Page) layoutDelay() time.Duration {
 	var gap time.Duration
 	switch {
 	case parsing && p.sched.laidOut != ds.gen:
-		if d := firstPaintDelay - now.Sub(ds.start); d > wait {
+		// a parser waiting for the network leaves the loop idle: paint
+		// the partial document now (streamparse.go)
+		if d := firstPaintDelay - now.Sub(ds.start); d > wait && !ds.parserStarved() {
 			wait = d
 		}
 	case parsing:
@@ -272,6 +293,7 @@ func (p *Page) lightStep() {
 		d.commitWebAnimations() // waapi.go: pending play/pause tasks
 		d.updateAnimations()
 		d.updateSMIL()
+		d.tree.RememberPositionOptions() // anchor positioning: the layouts since the last frame
 		if p.cur != ds {
 			return
 		}
@@ -328,6 +350,11 @@ func (p *Page) renderStep() {
 		ds.flushAutofocus(tree)
 	}
 	for _, d := range p.allDocs() {
+		if !d.unloaded {
+			d.tree.RememberPositionOptions() // anchor positioning: last successful position options
+		}
+	}
+	for _, d := range p.allDocs() {
 		if ro, ok := d.win.(renderingObserver); ok && !d.unloaded && d.tree != nil {
 			// ResizeObserver, IntersectionObserver and matchMedia change
 			// events, once per rendering step after layout; callbacks may
@@ -342,6 +369,9 @@ func (p *Page) renderStep() {
 	tree = ds.layoutTree()
 	if tree != nil {
 		ds.updateFrameSizes()
+	}
+	for _, d := range p.allDocs() {
+		d.startNearLazyImages() // lazyimg.go
 	}
 	// animation-only frames repaint just the animated boxes
 	animOnly := !p.dirty && ds.animPending && !ds.animFull
@@ -374,21 +404,34 @@ func (p *Page) renderStep() {
 		d.in.paintedPhase = d.in.blinkPhase()
 	}
 	p.dirty, p.scrolled = false, false
-	if p.cfg.OnFrame == nil || tree == nil {
+	if p.cfg.OnFrame == nil || tree == nil || p.hidden {
+		// hidden (background tab): no painting; SetVisible(true) marks
+		// the page dirty and the next step paints afresh
+		p.direct.valid = false
 		return
+	}
+	if t := p.cfg.Tracer; t != nil {
+		t.Begin("paint")
+		defer t.End("paint")
 	}
 	if p.paintTiled(ds, tree, content, animRect, animFull) {
 		p.deliver()
 		return
 	}
 	p.tiles.stats.direct++
+	if p.paintDamaged(ds, tree, content, animRect, animFull) { // damage.go
+		p.deliver()
+		return
+	}
 	if animOnly && p.frame != nil && p.frame.Rect.Dx() == p.devW && p.frame.Rect.Dy() == p.devH {
+		p.direct.valid = false
 		if _, ok := p.paintRegion(ds, tree, animRect); ok {
 			p.deliver()
 		}
 		return
 	}
 	p.paintFrame(ds, tree)
+	p.recordDirect(ds, tree)
 	p.deliver()
 }
 
@@ -455,21 +498,32 @@ func (ds *docState) paintInto(img *image.RGBA, tree *layout.Tree, sx, sy float64
 	dpr := ds.p.dpr
 	vw, vh := float64(img.Rect.Dx())/dpr, float64(img.Rect.Dy())/dpr
 	ds.prepareImages(geom.RectXYWH(sx, sy, vw, vh))
-	c := gfx.NewCanvas(img)
-	c.SetMipCache(ds.mipCache())
-	c.SetTransform(geom.Scale(dpr, dpr).Mul(geom.Translate(-sx, -sy)))
-	ds.framesPainted = map[*dom.Node]bool{}
 	if overlays {
 		ds.syncSelection(tree)
 	} else {
 		tree.Selection = nil
 	}
-	c.Save()
-	// grown vertically like the tile cache's bands so that both cull the
-	// same items (pixel-identical results)
-	tree.Paint(c, geom.RectXYWH(sx, sy-layout.BandMargin, vw, vh+2*layout.BandMargin))
-	c.Restore()
-	ds.paintFrames(c)
+	var c *gfx.Canvas
+	for workers := rasterWorkers(); ; workers = 1 {
+		c = gfx.NewCanvas(img)
+		c.SetMipCache(ds.mipCache())
+		c.SetTransform(geom.Scale(dpr, dpr).Mul(geom.Translate(-sx, -sy)))
+		ds.framesPainted = map[*dom.Node]bool{}
+		c.BeginParallel(workers) // tiles.go
+		c.Save()
+		// grown vertically like the tile cache's bands so that both cull the
+		// same items (pixel-identical results)
+		tree.Paint(c, geom.RectXYWH(sx, sy-layout.BandMargin, vw, vh+2*layout.BandMargin))
+		c.Restore()
+		ds.paintFrames(c)
+		c.Flush()
+		if workers < 2 || !replayFailed(c) {
+			break
+		}
+		// a panic in parallel rasterization left the image partially
+		// painted: paint it again directly (the painter contains panics)
+		fillWhite(img)
+	}
 	if !overlays {
 		return
 	}
@@ -569,6 +623,12 @@ func (p *Page) WaitIdle(ctx context.Context) error {
 			p.mu.Unlock()
 			idle = ds != nil && nav == nil && (ds.loadFired || ds.aborted) && p.fetch.inflight.Load() == 0 &&
 				time.Since(p.busyUntil) > 30*time.Millisecond
+			for _, d := range p.allDocs() {
+				if d.lazyCheckDue() {
+					idle = false // a rendering step decides which lazy images load
+					p.dirty = true
+				}
+			}
 		})
 		if !ok {
 			if ctx.Err() != nil {

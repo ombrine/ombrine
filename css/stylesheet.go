@@ -2,6 +2,8 @@ package css
 
 import (
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // Origin is the cascade origin of a stylesheet.
@@ -90,6 +92,7 @@ const (
 	StartingStyleRuleType  RuleType = 20
 	PropertyRuleType       RuleType = 21
 	NestedDeclarationsType RuleType = 22
+	PositionTryRuleType    RuleType = 23
 	UnknownAtRuleType      RuleType = 100
 )
 
@@ -107,7 +110,37 @@ type StyleRule struct {
 	Rules        []Rule // nested rules (CSS Nesting)
 	Parent       *StyleRule
 	parsed       []propDecl
+	lazy         lazyDecls
 }
+
+// lazyDecls defers compiling a rule's declarations to the first time the
+// rule matches an element (most rules of a large sheet never match, and
+// compiling is about 40% of parsing). base is the sheet's base URL.
+type lazyDecls struct {
+	pending atomic.Bool // parsed not compiled yet
+	base    string
+}
+
+// lazyMu serializes lazy compiles (author sheets belong to one page, but
+// a sheet must stay safe to read from several goroutines).
+var lazyMu sync.Mutex
+
+// compiledDecls returns the compiled declarations of ds (memoized in
+// *parsed), compiling them first if l is pending.
+func (l *lazyDecls) compiled(parsed *[]propDecl, ds []Declaration) []propDecl {
+	if !l.pending.Load() {
+		return *parsed
+	}
+	lazyMu.Lock()
+	defer lazyMu.Unlock()
+	if l.pending.Load() {
+		*parsed = compileDeclsBase(ds, l.base)
+		l.pending.Store(false)
+	}
+	return *parsed
+}
+
+func (r *StyleRule) compiledDecls() []propDecl { return r.lazy.compiled(&r.parsed, r.Decls) }
 
 func (r *StyleRule) Type() RuleType { return StyleRuleType }
 func (r *StyleRule) CSSText() string {
@@ -133,6 +166,11 @@ type NestedDeclarationsRule struct {
 	Decls  []Declaration
 	Parent *StyleRule
 	parsed []propDecl
+	lazy   lazyDecls
+}
+
+func (r *NestedDeclarationsRule) compiledDecls() []propDecl {
+	return r.lazy.compiled(&r.parsed, r.Decls)
 }
 
 func (r *NestedDeclarationsRule) Type() RuleType  { return NestedDeclarationsType }

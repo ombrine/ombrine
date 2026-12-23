@@ -1,0 +1,12 @@
+{
+  "title": "display:-webkit-box with -webkit-box-orient:vertical stacks children and -webkit-line-clamp clamps the line count",
+  "source": "dogfood reduction (gitlab.com last-commit message, Tailwind line-clamp utilities), rewritten",
+  "tolerance": 1,
+  "probes": [
+    {"layout": "#a"},
+    {"layout": "#ac"},
+    {"layout": "#b"},
+    {"layout": "#c1"},
+    {"layout": "#c2"}
+  ]
+}

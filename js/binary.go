@@ -161,3 +161,70 @@ func (o *Object) DetachArrayBuffer() ([]byte, bool) {
 	ab.detached = true
 	return data, true
 }
+
+// ViewedBuffer returns the ArrayBuffer (or SharedArrayBuffer) viewed by a
+// typed array or DataView, nil for any other object.
+func (o *Object) ViewedBuffer() *Object {
+	if o == nil {
+		return nil
+	}
+	switch in := o.internal.(type) {
+	case *typedArray:
+		if o.class == classTypedArray {
+			return in.buf
+		}
+	case *dataView:
+		if o.class == classDataView {
+			return in.buf
+		}
+	}
+	return nil
+}
+
+// AliasBinary creates, in rt, an object of the same kind as o (an
+// ArrayBuffer, SharedArrayBuffer, typed array or DataView of another
+// Runtime driven by the same goroutine: same-origin windows) that shares
+// o's backing store: writes, resizes and detaching through either object
+// are seen through both, and the alias passes rt's brand checks
+// (ArrayBuffer.isView, typed array methods, WebIDL BufferSource
+// arguments). For a typed array or DataView, buf is rt's alias of
+// o.ViewedBuffer() (made by an earlier AliasBinary call): it is the
+// alias's .buffer. The prototype is rt's intrinsic one for the kind. The
+// bytes stay charged to o's Runtime. It returns nil if o is not binary,
+// or buf is missing or does not share o's buffer.
+func (rt *Runtime) AliasBinary(o, buf *Object) *Object {
+	if o == nil {
+		return nil
+	}
+	switch o.class {
+	case classArrayBuffer:
+		ab := abOf(o)
+		if ab == nil {
+			return nil
+		}
+		proto := rt.arrayBufferProto
+		if ab.shared {
+			proto = rt.sharedArrayBufferProto
+		}
+		rt.alloc(allocObject)
+		return &Object{shape: rt.emptyShape, proto: proto, class: classArrayBuffer, internal: ab}
+	case classTypedArray:
+		ta := taOf(o)
+		if ta == nil || abOf(buf) == nil || abOf(buf) != ta.ab {
+			return nil
+		}
+		c := *ta
+		c.buf = buf
+		return rt.newTAObject(rt.typedArrayProtos[ta.kind], &c)
+	case classDataView:
+		dv, _ := o.internal.(*dataView)
+		if dv == nil || abOf(buf) == nil || abOf(buf) != dv.ab {
+			return nil
+		}
+		c := *dv
+		c.buf = buf
+		rt.alloc(allocObject)
+		return &Object{shape: rt.emptyShape, proto: rt.dataViewProto, class: classDataView, internal: &c}
+	}
+	return nil
+}

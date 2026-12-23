@@ -9,6 +9,7 @@ import (
 	"browser/css"
 	"browser/dom"
 	"browser/gfx/text"
+	"browser/netload"
 )
 
 // Text mode (cmd/browser -text): the page is laid out by the normal
@@ -310,7 +311,7 @@ func (d *Doc) TextGrid() *TextGrid {
 		href, _ := a.GetAttribute("href")
 		u := strings.TrimSpace(href)
 		if base := ds.doc.BaseURL(); base != nil {
-			if pu, err := base.Parse(u); err == nil {
+			if pu, err := netload.Resolve(base, u); err == nil {
 				u = pu.String()
 			}
 		}

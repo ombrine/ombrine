@@ -13,44 +13,65 @@ import (
 // (LANG=fr_FR.UTF-8) gets navigator.languages ["fr-FR", "fr", "en-US",
 // "en"] and "Accept-Language: fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7". Sites
 // pick the page language and currency from these, so a hard-coded en-US
-// serves English/USD to everyone. The OS locale is read once: LANGUAGE,
-// LC_ALL, LC_MESSAGES and LANG on Unix (glib's order, which Chromium uses);
-// the user default locale name on Windows (locale_windows.go). A platform
-// backend that knows better (macOS GUI apps get no LANG) can install its
-// own list with SetSystemLanguages before the first page loads.
+// serves English/USD to everyone.
+//
+// The process-wide list (SystemLanguages) is en-US by default so that
+// headless runs, tests and tools (oracle, WPT, perfbench) do not depend on
+// the machine's locale; the GUI opts in with
+// SetSystemLanguages(OSLanguages()) (cmd/browser) before the first page
+// loads. OSLanguages reads LANGUAGE, LC_ALL, LC_MESSAGES and LANG on Unix
+// (glib's order, which Chromium uses) and the preferred UI languages on
+// Windows (locale_windows.go); on macOS cmd/browser prefers
+// platform.PreferredLanguages ([NSLocale preferredLanguages]).
 
 // maxLanguages caps the preferred-language list (LANGUAGE is a free-form
 // colon list).
 const maxLanguages = 8
 
 var (
-	sysLangMu   sync.Mutex
-	sysLangs    []string
-	sysLangInit bool
+	sysLangMu sync.Mutex
+	sysLangs  = []string{"en-US", "en"}
 )
 
-// SystemLanguages returns the user's preferred languages as BCP 47 tags,
-// most preferred first, always at least one ("en-US" when the OS locale is
-// unset, C or POSIX). The slice is shared: don't modify it.
+// SystemLanguages returns the process-wide preferred languages as BCP 47
+// tags, most preferred first, always at least one: ["en-US", "en"] unless
+// SetSystemLanguages installed another list. The slice is shared: don't
+// modify it.
 func SystemLanguages() []string {
 	sysLangMu.Lock()
 	defer sysLangMu.Unlock()
-	if !sysLangInit {
-		sysLangInit = true
-		sysLangs = ExpandLanguages(osLanguages())
-	}
 	return sysLangs
 }
 
-// SetSystemLanguages replaces the OS-derived language list (BCP 47 tags or
-// POSIX locale names, most preferred first). Invalid entries are dropped;
-// an empty result means en-US.
+// SetSystemLanguages replaces the process-wide language list with tags
+// (BCP 47 tags or POSIX locale names, most preferred first), canonically
+// cased, deduplicated and capped but otherwise as given (pass the result of
+// ExpandLanguages or OSLanguages for Chromium's list shape). Invalid entries
+// are dropped; an empty result means ["en-US", "en"].
 func SetSystemLanguages(tags []string) {
-	l := ExpandLanguages(tags)
+	var l []string
+	seen := map[string]bool{}
+	for i, s := range tags {
+		if i >= 4*maxLanguages || len(l) >= maxLanguages {
+			break
+		}
+		if t := LanguageTag(s); t != "" && !seen[t] {
+			seen[t] = true
+			l = append(l, t)
+		}
+	}
+	if len(l) == 0 {
+		l = []string{"en-US", "en"}
+	}
 	sysLangMu.Lock()
-	sysLangs, sysLangInit = l, true
+	sysLangs = l
 	sysLangMu.Unlock()
 }
+
+// OSLanguages returns the OS locale's preferred languages in Chromium's
+// list shape (ExpandLanguages): ["en-US", "en"] when the locale is unset, C
+// or POSIX. It reads the environment (and the Windows API) on every call.
+func OSLanguages() []string { return ExpandLanguages(osLanguages()) }
 
 // unixLanguages reads the POSIX locale environment the way glib's
 // g_get_language_names does: LANGUAGE (a colon-separated priority list)

@@ -300,6 +300,10 @@ func (st *waState) collectEffects() []*anim.ScriptEffect {
 		}
 		se := e.scriptEffect()
 		se.Progress = s.progress.v
+		se.Iteration = 0
+		if s.iteration.ok {
+			se.Iteration = s.iteration.v
+		}
 		out = append(out, se)
 	}
 	st.effects = out

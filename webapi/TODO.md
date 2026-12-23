@@ -36,6 +36,32 @@
     is true here and `instanceof otherWindow.Event` false (Chromium: the
     reverse).
 
+11. **css/style: inline styles set through CSSOM are re-parsed from their
+    serialization, which is lossy for colors.** The specified-value
+    serialization that CSSOM requires turns `hsl(180 0% 50%)` and
+    `hsl(0 0% 50%)` into the same `rgb(128, 128, 128)`, but inside
+    `color-mix()` or relative colors the hue still matters (CSS Color 4
+    powerless/missing rules). `cssom.go` writes `b.CssText()` to the style
+    attribute, and `style.Resolver.inlineDecls` caches the parsed
+    declarations by attribute text, so a second value with the same
+    serialization reuses the first one's declarations (about 20 subtests in
+    css/css-color/parsing/color-computed-powerless.html). css keeps a small
+    text -> declarations map of the latest `CssText()` results
+    (`lookupSerializedDecls`, used by `css.ParseDeclarations`), but the
+    resolver's own text cache sits in front of it. Fix: let the resolver
+    use the CSSOM block's declarations for the element (for example a
+    `Resolver.SetInlineDecls(n, decls)` hook called from the OnChange
+    handler), or drop the resolver cache entry when the CSSOM writes.
+
+12. (done: getComputedStyle now lays out first when styles use container
+    queries, cssom.go computedStyle) **style/layout: container query units
+    in getComputedStyle used the previous layout's container size.** css/css-color/parsing/
+    color-computed-*.html set `#container { width: 1000px }`, test
+    `calc(... sign(2cqw - 10px) ...)`, then set `width: 100px` and test
+    again; the second batch still sees the 1000px container (12 subtests).
+    getComputedStyle needs a layout pass for the container before the
+    style of cq-unit dependents is computed.
+
 ## Requests for netload
 
 - A `DestWorker`/`DestSharedWorker` destination for worker script
@@ -49,6 +75,18 @@
 
 ## Known gaps in webapi
 
+- WindowProxy identity: proxies are cached per target Window
+  (frames.go windowValue), not per browsing context, so
+  `iframe.contentWindow` (and `frames[i]`) is a different object after
+  the frame navigates; the HTML spec (and Chromium) keep one WindowProxy
+  per browsing context. Oracle: dom/iframe-windowproxy-identity (XFAIL).
+- document.open()ed parsers (document.go documentOpen): parser-blocking
+  scripts are fetched synchronously (domhooks.go runParserScriptElement,
+  the engine parser's model), so document.write() returns only after
+  they ran (browsers return early and run them later; order is the
+  same). `defer` scripts run like `async` ones instead of at the end,
+  and a document.write() from a script run by that parser appends at
+  the end of the input instead of at the insertion point.
 - No `storage` event. No SharedWorker or service workers (deliberately
   absent: `typeof SharedWorker === "undefined"`, no
   `navigator.serviceWorker`).
@@ -69,8 +107,14 @@
   state changes are not observed). ElementInternals ARIA properties are
   stored but not exposed to accessibility. Elements created in other
   documents (DOMParser, `document.implementation`) are never upgraded,
-  as in the spec without a browsing context. `window.event` is always
-  undefined.
+  as in the spec without a browsing context.
+- Microtask checkpoints between listeners: events dispatched from a
+  Window.Post task (MessagePort, XHR, WebSocket, IndexedDB, ...) run the
+  checkpoint once after the whole dispatch, because the task wrapper keeps
+  w.depth > 0. Per HTML "clean up after running a callback" it runs after
+  each listener (JS stack empty), so a promise job queued by a `message`
+  listener still sees `window.event` in Chromium and runs before the next
+  listener. Engine-dispatched events (DispatchEvent at depth 0) are right.
 - ShadowRoot has no `onslotchange` handler property (use addEventListener)
   and no `fullscreenElement`/`pointerLockElement`.
 - Selection: a single range (dom.Selection). The engine renders it and
@@ -336,10 +380,11 @@ Fixed:
   netload.IsPotentiallyTrustworthy now judges blob: URLs by their inner
   URL.
 Not fixed (left for their owners):
-- The cross-window membrane turns functions into native wrappers:
-  `otherWindow.Function.prototype.toString.call(userFn)` gives
-  "function f() { [native code] }" (Chromium: the source text).
-  Fingerprinting scripts use a clean iframe's toString to check functions.
+- (done, wpt-webidl) `otherWindow.Function.prototype.toString.call(userFn)`
+  gave "function f() { [native code] }"; another realm's toString, call
+  and apply now run as this realm's own (frames.go realmIndependentCall).
+  Still left: this realm's toString applied to a proxy of another realm's
+  function gives "[native code]" (it never reaches webapi).
 - Window named access in the parent does not follow a name set from inside
   the frame (`frames.renamed` after the child's `window.name = 'renamed'`);
   the cross-origin path (`childByTargetName`) does.
@@ -645,8 +690,246 @@ Regression tests: `webapi/neon_review_test.go` (each fails before the fix).
   scrollBy and Element.scroll/scrollTo/scrollBy still return undefined
   (Chromium 156 returns promises from all of them). focus() scrolls the
   element into view (center-if-needed) unless preventScroll.
+- SecurityPolicyViolationEvent (cspviolation.go): constructor and
+  attributes per CSP3 (the EventInit members apply, as in the spec and
+  Firefox; Chromium always makes a bubbling composed event and has long
+  lineNumber/columnNumber). `Window.ReportCSPViolation` fires the trusted
+  event as a task (element target for inline violations while connected,
+  else the document; worker: the global), capped at 100 per window. Gap:
+  nothing calls it yet, because the engine enforces no CSP fetch/inline
+  directives (engine/TODO.md, SECURITY_STATUS PARSE-03); when it does,
+  checks done in webapi (eval/Function via checkCompileStrings, string
+  timers, javascript: URLs, fetch/XHR/WebSocket/EventSource connect-src,
+  worker-src, module imports) must report through it.
+  Report-Only policies are not parsed (disposition "report" is only
+  reachable through the hook). report-uri/report-to: no reporting code
+  exists; never send violation reports to the network (no Reporting API,
+  no budgets for it) until one is designed with the network budget.
+
+## WebIDL bindings and realms (wpt-webidl, 2026-12-23)
+
+Done: [Global] Window members are own properties of window, operations
+enumerable, [LegacyUnforgeable] (Location, Document.location,
+Event.isTrusted), [Replaceable], [PutForwards], [LegacyLenientThis/
+Setter], [Unscopable], argument-count checks, promise operations reject,
+sequence<T> through @@iterator (indexed collections get
+%Array.prototype.values%), QuotaExceededError, NodeFilter as a callback
+interface object, FullscreenHost. Cross-window: a node (and an event)
+belongs to one realm and another same-origin window sees it through the
+membrane with that realm's prototypes (frames.go nodeProxy/eventProxy);
+calls of this realm's members on another realm's platform objects run in
+the object's realm (binding.go forwardForeign); a removed frame's realm
+stays usable (its listeners no longer run).
+
+Left:
+- Membrane property descriptors: proxies of exotic wrappers (documents,
+  forms, select) and of plain objects report every property, own or
+  inherited, as an own writable data property (js.HostHooks has no
+  descriptor hook; see requests below). Ordinary node wrappers and
+  prototypes are exact.
+- A node's realm is fixed when it is first wrapped (the oldest live
+  wrapper, else its node document's window). A node never wrapped before
+  an adoption takes the new document's realm, while browsers keep the
+  realm of the document it was created for
+  (dom/nodes/node-realm-mixed-across-adoption, 2 subtests;
+  attr-realm-preserved-across-adoption-cases, 1). Needs a creation
+  document per node or an adoption hook for all nodes from dom.
+- Other realms' platform objects as arguments are accepted only for
+  nodes and events (and as `this` for any interface member). Typed arrays
+  and ArrayBuffers of another realm are proxies, not views
+  (encoding/streams/realms.window.html, 2 subtests).
+- Only event listeners and event handlers of a closed realm are skipped;
+  timers, observers and promise jobs whose function is a proxy of a
+  closed realm's function still call it. A closed realm's own promise
+  jobs run after each call into it (window.go drainClosedJobs), so
+  streams of a removed frame settle (encoding/streams/invalid-realm).
+- dom/nodes/moveBefore/fullscreen-preserve-nested-iframe-ancestor now
+  TIMEOUTs instead of failing early: the nested frames get their
+  contentWindow, then testdriver's click from a nested frame never
+  resolves (internal/wpt testdriver supports the top-level context only).
+- Cross-realm callback errors are reported in the caller's realm
+  (dom/events/EventListener-handleEvent-cross-realm,
+  dom/traversal/TreeWalker-acceptNode-filter-cross-realm).
+- idlharness: the rest are missing interfaces, not binding bugs:
+  EventSource, XPathResult/XPathExpression, SVG typed DOM (SVGLength,
+  SVGAngle, SVGTransform, the list and animated types, SVG constants),
+  Navigation API, FileReaderSync, CSSMarginRule/CSSPageDescriptors,
+  TextTrack and track lists, Sanitizer/setHTML/streamHTML, CloseWatcher,
+  DataTransferItemList, plugins/mimeTypes arrays, NotRestoredReasons.
+  Also legacy platform objects report readonly indexed properties as
+  writable (js), and the window named properties object accepts
+  defineProperty of accessor or value-less descriptors
+  (window-named-properties-object [[DefineOwnProperty]]; it passed
+  before only because the membrane gave the cross-realm wp no
+  prototype chain): needs a define hook in js.HostHooks.
+- KeyframeEffect's constructor length is 3 (waapi_bind.go); WebIDL
+  gives 1, the shortest overload (`constructor(KeyframeEffect source)`).
+  Left to the waapi owner (wpt-anim).
+
+Requests for other packages:
+- js: a HostHooks variant whose GetOwn returns a full property
+  descriptor (accessor, writable, enumerable, configurable), for exact
+  membrane proxies and legacy platform objects; a public setter for the
+  immutable-prototype flag (webapi wraps Object.setPrototypeOf,
+  Reflect.setPrototypeOf and __proto__ instead, frames.go
+  installProtoGuards); an optional DefineOwn hook on host exotic objects
+  (the named properties object must refuse every definition); Error.prototype.stack as an accessor that also
+  works on DOMException instances
+  (webidl/ecmascript-binding/es-exceptions/DOMException-stack-accessor).
+- dom: the document a node was created for (or an adoption hook for
+  every adopted node), for node realms (see above).
+- engine: webapi implements the requested FullscreenHost
+  (webapi/element.go). The engine's webHost still lacks
+  FullscreenEnabled(), and installFullscreenAPI still replaces the
+  bindings with a plain Getter/Method (no [LegacyLenientSetter] setters,
+  exitFullscreen/requestFullscreen throw instead of rejecting on a bad
+  `this`: dom/idlharness). Please add FullscreenEnabled and drop the
+  override.
 
 ## Housekeeping
 
 - `webapi/zz_gid_probe_test.go` is an empty placeholder (only `package webapi_test`) left from a
   dogfix-webapi-perf probe; it can be deleted (file deletion was not allowed).
+
+## Memory: per-window binding cost (memory-gc, Dec 2026)
+
+- Every window (each iframe included) installs every interface eagerly:
+  about 8.7 MB of live heap and ~5 ms per window (lab, 20 `srcdoc`
+  iframes: 186 MB live; profile: js.Shape.withProp 3.3 MB, Shape.buildIndex
+  2.2 MB, newNativeFunc 1.2 MB, newFlatString 0.6 MB per window, almost all
+  under Class.defineAttr / Class.Method / Class.Prop). Ad-heavy pages have
+  10-30 frames. Proposal (with js-exec): install interface objects lazily
+  (a global-object hook that defines `HTMLTableElement` & co. on first
+  lookup; prototypes of wrapper classes created on first wrapper), and/or
+  share immutable prototype shapes between windows. Start-up of
+  about:blank is ~15 ms, of which window install is ~5 ms.
+
+## Request from js (js-parse, perf round): turn on the JS code cache
+`js` now has an in-memory compiled-code cache (js/codecache.go): a Runtime
+with a partition key reuses the bytecode of classic scripts another Runtime
+of the same partition compiled (clone ~0.3-0.7 ms instead of 40-70 ms for a
+600-900 KB amazon bundle). It is off until the embedder sets the key:
+- add `Options.CodeCachePartition string` and, in `newWindowCore`, call
+  `w.rt.SetCodeCachePartition(opts.CodeCachePartition)` (after the
+  helper scripts, or set a fixed key such as "webapi-internal" while they
+  run, then the page key: the helpers are identical for every window);
+- engine sets it to the top-level site (`profile.SiteOf(top origin)`, as
+  storageKey does) plus a private-browsing marker, e.g.
+  `"p:" + topSite` in private windows, "" for an opaque top-level origin
+  (no cache). Partitioning by top-level site keeps cross-site compile
+  timing from revealing which scripts another site loaded (Chrome does
+  the same). Workers can use the same key.
+- Off-thread compilation (js/precompile.go): `js.PrecompileScript(url,
+  src, js.PrecompileOptions{CodeCachePartition, Interrupt})` compiles a
+  classic script on any goroutine; `rt.RunPrecompiled(p)` /
+  `RunPrecompiledTagged(p, tag)` run it exactly like `RunScript(url, src)`
+  (early errors are reported at run time, same message). Please add
+  `Window.ExecutePrecompiled(el, p, url)` next to ExecuteScript (same
+  currentScript / ignoreDestructiveWrites / error reporting).
+- Done (js perf round 2, 2026-12-23): `Options.CodeCachePartition`
+  (window.go; the helper and clone scripts run under the fixed internal
+  partition `helperCodeCachePartition`, then the page key is set) and
+  `Window.ExecutePrecompiled(el, p, url, muted)`. Workers do not pass a
+  partition yet.
+
+## DOM binding performance (dom-bindings, 2026-12-23)
+- `wrapFn` recycles `Call` records (window.go `callFree`, at most 32).
+  Rule for every binding: never keep a `*Call` (or a closure capturing
+  one) past the binding's return: no goroutines, stored callbacks,
+  struct fields or channel sends. `TestCallNotRetained`
+  (call_retain_test.go) checks the package sources with go/parser; a
+  deliberate synchronous use it cannot prove (a new sync helper taking a
+  closure) goes in its allow lists.
+- `getElementsByTagName`/`getElementsByClassName` return the same live
+  collection for the same (node, argument) while it is cached
+  (collections.go `cachedLiveCollection`, 8 per node), as browsers do.
+- `document.styleSheets` (length, item, `[i]`, `link.sheet`) memoizes
+  `documentSheets` under (Document.Version, Resolver.SheetsGeneration,
+  document URL); before, each access walked the document twice and
+  synced the resolver: ~4% of all CPU in the amazon-search scenario
+  (scripts looping over styleSheets). `TestStyleSheetListCache`.
+- Micro-benchmarks: testdata/dombench/dombench.js (23 Dromaeo-style
+  cases), run by `BenchmarkDOM/<case>` and `DOMBENCH_REPORT=1 go test
+  -run TestDOMBenchReport ./webapi`; dombench.html runs the same cases in
+  Chromium (`--headless --dump-dom`).
+- For wpt-webidl: per-call cost is now dominated by js property lookups
+  on megamorphic DOM sites (js/TODO.md "polymorphic property ICs") and by
+  exotic (HostHooks) objects never using the IC; keeping a node's
+  prototype chain shapes stable (no per-instance own properties on
+  wrappers) keeps those lookups cacheable.
+- Remaining big costs seen: `style.x = v` (css tokenizer intern table
+  allocated per Tokenize, css/TODO.md; full cssText re-serialization per
+  set), innerHTML (html parser), event dispatch (Event wrapper + path
+  build, ~26 allocs per dispatch), createElement (Node is 272 bytes plus
+  2 host-object allocations).
+
+## External review 2026-12-23 (docs/security-audits/2026-12-23.md)
+
+- P2 "clipboard thenable can invoke authorized completion repeatedly":
+  fixed. `clipboardValueText` no longer calls a page object's `then` with
+  callbacks that reach the write. Object values go through
+  PromiseResolve(%Promise%, v) (a native promise of the realm as is,
+  anything else resolves a fresh promise whose resolving functions are
+  one-shot) and are observed with the Promise.prototype.then captured at
+  install time; a settled flag set before `done` guards the completion as
+  well. `clipboardWrite`/`clipboardRead` require a fully active document
+  (`fullyActive`), and the engine receiver checks again. Choice: the
+  activation checked when write() is called authorizes that one write, so
+  a value that arrives after the activation expired is still written once
+  (as in Chromium; promise-valued ClipboardItems exist for late data);
+  the retained callbacks never write again (user decision 2026-12-23: keep the late single write, as Chromium does). Tests:
+  `TestAuditClipboardRepeatedCompletion` (the reviewer's reproduction),
+  `TestClipboardThenableSettlesOnce`,
+  `TestClipboardFulfillAfterActivationExpires`,
+  `TestClipboardFulfillAfterTeardown`.
+  Audit of the other paths: writeText, read and readText are synchronous
+  and take no page callbacks; execCommand copy/cut write once, right after
+  the synchronous copy/cut dispatch (a retained DataTransfer cannot write
+  later); getType uses the same one-shot resolution. No other webapi code
+  calls a page-supplied `then`: streams, Web Locks and WAAPI use the
+  original Promise.resolve/then captured before page script runs.
+
+## Request from engine (load-pipeline, 2026-12-23): streamed navigation timing
+The engine now parses top-level documents while they arrive
+(engine/streamparse.go); the navigation's responseEnd is known only when
+the body ends, after the window exists. installPerfTimeline copies
+NavigationTimingHost.NavigationTiming() once, so responseEnd stays at the
+headers' time. Either read the host's timing lazily when the navigation
+entry is first observed, or add a `Window.UpdateNavigationResponseEnd(t)`
+the engine calls at the end of the body.
+
+
+Worker globals vs Chromium (dogfood round 2): workers now get the WebIDL
+@@iterator of item()+length interfaces, DOMRect/DOMPoint/DOMMatrix,
+navigator.userAgentData and no SharedArrayBuffer without isolation. Still
+missing in workers: FileList, FileReaderSync, FontFace/FontFaceSet and
+self.fonts, navigator.locks (locks.go skips workers), ReportingObserver,
+Atomics (also absent on windows: js engine).
+
+## Cross-realm brand checks (news dogfix, 2026-12-23)
+
+Same-origin iframe objects reach the parent as membrane proxies (host
+*membraneHost), so `o.Host().(*T)` brand checks rejected them (wapo:
+"Failed to convert value to 'AbortSignal'"). Fixed: AbortSignal
+(Request, addEventListener, AbortSignal.any, pipeTo, locks.request) via
+Window.abortSignalOf, which makes a signal of the caller's realm that
+follows the foreign one (reasons imported, no value crosses runtimes);
+Blob/File (blobOf: new Blob parts, fetch/XHR/WebSocket bodies, FormData,
+FileReader, URL.createObjectURL) and Headers init via dataHost (plain Go
+data). Test: engine TestCrossRealmBrandChecks; oracle
+interact/abortsignal-cross-realm. Still realm-bound (`Host().(*T)` on
+hosts with js values or window state): ReadableStream/WritableStream
+(Response/Request bodies, pipeTo/pipeThrough destinations), MessagePort
+transfer lists, Path2D/DOMMatrix/ImageData/ImageBitmap arguments,
+dom.Range/StaticRange, FontFace, Event (dispatchEvent of another realm's
+event works through eventProxy). Fix per type when a site needs it: data
+hosts can use dataHost, stateful ones need a mirror like abortSignalOf.
+
+## Module graph fetching (load-pipeline, 2026-12-23)
+modulegraph.go fetches a module script's static import graph ahead of
+linking (concurrently, event loop free; PrefetchModuleGraph, also used by
+<link rel=modulepreload> through PreloadModule); loadModuleSource takes
+the sources from that map. Remaining: dynamic import() and import maps
+registered after a prefetch started (the prefetch resolves with the
+import map at that moment; LoadModule refetches if the URL differs).
+

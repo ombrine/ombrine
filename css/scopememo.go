@@ -18,8 +18,8 @@ package css
 //
 // The memo lives in the ancestor-filter cache (bloomCache) and is dropped
 // with it: ResetAncestorCache must be called when elements, attributes or
-// element states change. Nested @scope rules and elements that cannot key
-// a map use the walk in scopedMatchAux.
+// element states change. Elements that cannot key a map use the walk in
+// scopedMatchAux.
 
 // maxLiveRoots bounds the live roots kept per element; past it the element
 // and its descendants use the ancestor walk.
@@ -37,7 +37,8 @@ type scopeMemoKey struct {
 // immutable once stored (children share their parent's when unchanged).
 type scopeRoots struct {
 	roots    []Element
-	overflow bool // more than maxLiveRoots: use the walk
+	outer    []Element // nested @scope: the parent-scope root of each root
+	overflow bool      // more than maxLiveRoots: use the walk
 }
 
 type scopeMemo struct {
@@ -62,12 +63,34 @@ func (m *scopeMemo) put(k scopeMemoKey, r scopeRoots) {
 	m.cur[k] = r
 }
 
-// liveRoots returns the live scoping roots of the top-level scope sc at el
-// (nearest first). ok is false when the memo cannot answer (an element
-// that cannot key a map, too many live roots, an interrupted or too long
-// walk); the caller then walks the ancestors itself.
+// liveRoots returns the live scoping roots of sc at el (nearest first; a
+// nested scope may list a root more than once, consecutively). ok is false
+// when the memo cannot answer (an element that cannot key a map, too many
+// live roots, an interrupted or too long walk); the caller then walks the
+// ancestors itself.
 func (e *Engine) liveRoots(sc *scopeInfo, el Element, aux *MatchContext) (roots []Element, ok bool) {
-	if sc.parent != nil || e.noScopeMemo || !comparableElement(el) {
+	if e.noScopeMemo || !comparableElement(el) {
+		return nil, false
+	}
+	return e.liveRootsAt(sc, el, aux, 0)
+}
+
+// Nested @scope (sc.parent != nil). A root r of sc is valid for the
+// subject x when some root R of the parent scope that is valid for x lies
+// above r (or is r, when the root selector uses :scope), r matches the
+// root selector with :scope = R, and no limit of sc lies in (r, x]. Since
+// a parent root valid for x is valid for every element between it and x,
+// the memo keeps (r, R) pairs and filters them going down:
+//
+//	pairs(x) = {(r, R) in pairs(parent) : R live for the parent scope at x, x not a limit of r}
+//	         + {(x, R) : R live for the parent scope at x, x matches the root with :scope = R}
+//
+// (scopeRoots.outer holds the R of each root). This replaces the walk in
+// isScopeRoot, O(depth^2) per element for every rule of a nested @scope
+// (notion.so nests its theme scopes in @scope(.nds): 63% of its main
+// thread).
+func (e *Engine) liveRootsAt(sc *scopeInfo, el Element, aux *MatchContext, depth int) (roots []Element, ok bool) {
+	if depth > maxRuleDepth {
 		return nil, false
 	}
 	memo := &e.bloom.scopes
@@ -77,7 +100,7 @@ func (e *Engine) liveRoots(sc *scopeInfo, el Element, aux *MatchContext) (roots 
 	// walk up to the nearest ancestor with a memo entry, then compute
 	// top-down
 	path := []Element{el}
-	var cur []Element // live roots at the parent of path's last element
+	var cur, outer []Element // live roots (and their parent-scope roots) at the parent of path's last element
 	for a := parentOf(el); a != nil; a = parentOf(a) {
 		if !comparableElement(a) || len(path) > maxScopeWalk {
 			return nil, false
@@ -86,7 +109,7 @@ func (e *Engine) liveRoots(sc *scopeInfo, el Element, aux *MatchContext) (roots 
 			if r.overflow {
 				return nil, false
 			}
-			cur = r.roots
+			cur, outer = r.roots, r.outer
 			break
 		}
 		path = append(path, a)
@@ -96,47 +119,106 @@ func (e *Engine) liveRoots(sc *scopeInfo, el Element, aux *MatchContext) (roots 
 		if aux.step(); aux.stopped {
 			return nil, false
 		}
-		if sc.limit != nil && len(cur) > 0 {
-			if !sc.limitRef {
-				if scopeSelMatches(sc.limit, x, nil, aux) {
-					cur = nil // cuts off every root above x
-				}
+		var outerX []Element // parent-scope roots live at x
+		if sc.parent != nil {
+			var ok bool
+			if outerX, ok = e.liveRootsAt(sc.parent, x, aux, depth+1); !ok {
+				return nil, false
+			}
+		}
+		if len(cur) > 0 && (sc.parent != nil || sc.limit != nil) {
+			cutAll := sc.limit != nil && !sc.limitRef && scopeSelMatches(sc.limit, x, nil, aux)
+			if cutAll {
+				cur, outer = nil, nil // cuts off every root above x
 			} else {
-				var kept []Element
+				var kept, keptOuter []Element
+				filtered := false
 				for j, r := range cur {
-					if scopeSelMatches(sc.limit, x, r, aux) {
-						if kept == nil {
+					drop := sc.parent != nil && !containsElement(outerX, outer[j])
+					if !drop && sc.limit != nil && sc.limitRef {
+						drop = scopeSelMatches(sc.limit, x, r, aux)
+					}
+					if drop {
+						if !filtered {
+							filtered = true
 							kept = append(make([]Element, 0, len(cur)), cur[:j]...)
+							if outer != nil {
+								keptOuter = append(make([]Element, 0, len(cur)), outer[:j]...)
+							}
 						}
-					} else if kept != nil {
+					} else if filtered {
 						kept = append(kept, r)
+						if outer != nil {
+							keptOuter = append(keptOuter, outer[j])
+						}
 					}
 				}
-				if kept != nil {
-					cur = kept
+				if filtered {
+					cur, outer = kept, keptOuter
 				}
 			}
 		}
+		var newOuter []Element // nested: the parent-scope roots that make x a root
 		var isRoot bool
-		if sc.root == nil {
+		switch {
+		case sc.parent != nil:
+			rootOK := sc.root == nil || sc.rootRef || scopeSelMatches(sc.root, x, nil, aux)
+			for _, R := range outerX {
+				if !rootOK {
+					break
+				}
+				if !sc.rootRef && sameElement(R, x) {
+					continue // the implicit ":scope " prefix needs a proper ancestor
+				}
+				if len(newOuter) > 0 && sameElement(newOuter[len(newOuter)-1], R) {
+					continue // R listed twice (it roots its scope via several parents)
+				}
+				if !sc.rootRef || sc.root == nil || scopeSelMatches(sc.root, x, R, aux) {
+					newOuter = append(newOuter, R)
+				}
+			}
+			isRoot = len(newOuter) > 0
+		case sc.root == nil:
 			isRoot = x.IsRoot()
-		} else {
+		default:
 			isRoot = scopeSelMatches(sc.root, x, nil, aux)
 		}
 		if aux.stopped {
 			return nil, false // partial answers are not cached
 		}
 		if isRoot {
-			if len(cur) >= maxLiveRoots {
+			n := 1
+			if sc.parent != nil {
+				n = len(newOuter)
+			}
+			if len(cur)+n > maxLiveRoots {
 				memo.put(scopeMemoKey{sc, x}, scopeRoots{overflow: true})
 				return nil, false
 			}
-			next := make([]Element, len(cur)+1)
-			next[0] = x
-			copy(next[1:], cur)
+			next := make([]Element, len(cur)+n)
+			for k := 0; k < n; k++ {
+				next[k] = x
+			}
+			copy(next[n:], cur)
 			cur = next
+			if sc.parent != nil {
+				no := make([]Element, len(next))
+				copy(no, newOuter)
+				copy(no[n:], outer)
+				outer = no
+			}
 		}
-		memo.put(scopeMemoKey{sc, x}, scopeRoots{roots: cur})
+		memo.put(scopeMemoKey{sc, x}, scopeRoots{roots: cur, outer: outer})
 	}
 	return cur, true
+}
+
+// containsElement reports whether l holds el.
+func containsElement(l []Element, el Element) bool {
+	for _, x := range l {
+		if sameElement(x, el) {
+			return true
+		}
+	}
+	return false
 }

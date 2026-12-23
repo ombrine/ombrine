@@ -29,9 +29,24 @@ func Shape(face Face, size float64, s string, opts ShapeOptions) Glyphs {
 	if _, ok := baseFace(face).(*sfntFace); !ok {
 		return shapeSimple(face, size, s, opts)
 	}
+	mf, _ := face.(*MatchedFace)
+	var key shapeKey
+	cached := false
+	if mf != nil {
+		key, cached = shapeCacheKey(mf, size, s, opts) // shapecache.go
+		if cached {
+			if g, ok := shapes.get(key); ok {
+				return g
+			}
+		}
+	}
 	sh := shaperPool.Get().(*shaper)
 	defer shaperPool.Put(sh)
-	return sh.shape(face, size, s, opts)
+	g := sh.shape(face, size, s, opts)
+	if cached {
+		shapes.put(key, g)
+	}
+	return g
 }
 
 type shaper struct {

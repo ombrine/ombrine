@@ -1,0 +1,23 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>focus() on a control inside a position:fixed drawer must not scroll the page</title>
+<style>
+body{margin:0;font:16px sans-serif}
+.tall{height:5000px;background:linear-gradient(#eef,#fee)}
+#drawer{position:fixed;left:0;right:0;bottom:0;height:120px;background:#333;color:#fff;transform:translateY(100%)}
+#drawer2{position:fixed;left:0;top:200px;width:300px;height:60px;background:#363}
+</style>
+<div class="tall">Tall page. A paywall-style bottom drawer slides in from below the viewport (transform:
+translateY(100%)), and the site focuses its button while it is still off-screen.</div>
+<div id="drawer"><button id="b1">Continue</button></div>
+<div id="drawer2"><button id="b2">Visible fixed button</button></div>
+<pre id="out"></pre>
+<script>
+onload = () => {
+  b2.focus();
+  const y2 = scrollY;
+  b1.focus();
+  const y1 = scrollY;
+  out.textContent = JSON.stringify({afterVisibleFixed: y2, afterOffscreenFixed: y1});
+};
+</script>

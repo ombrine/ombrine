@@ -1,0 +1,23 @@
+{
+  "title": "AVIF images: 4:2:0 photo and photo with an alpha auxiliary image over a colored background",
+  "probes": [
+    {
+      "pixels": true,
+      "clip": [
+        0,
+        0,
+        136,
+        208
+      ]
+    },
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "js": "(function(i,j){return [i.naturalWidth,i.naturalHeight,i.complete,j.naturalWidth,j.naturalHeight,j.complete]})(document.getElementById('a'),document.getElementById('b'))"
+    }
+  ]
+}

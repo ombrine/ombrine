@@ -1,0 +1,30 @@
+{
+  "title": "Max-content (shrink-to-fit) width drops the inline-end padding of the last inline box on the line (flex item / abspos; github breadcrumb wraps)",
+  "source": "dogfood reduction (github.com file path breadcrumb 'go / src /' wraps onto two lines)",
+  "probes": [
+    {
+      "layout": "#f1"
+    },
+    {
+      "layout": "#f2"
+    },
+    {
+      "layout": "#f3"
+    },
+    {
+      "layout": "#f4",
+      "note": "abspos shrink-to-fit"
+    },
+    {
+      "layout": "#f5",
+      "note": "control: no inline-block"
+    },
+    {
+      "layout": "#f6"
+    },
+    {
+      "layout": "#f7"
+    }
+  ],
+  "second_opinion": "Firefox 153 agrees with Chromium; WebKitGTK 2.52 within 1px: our bug."
+}

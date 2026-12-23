@@ -55,6 +55,11 @@ func TestSniff(t *testing.T) {
 		"<html>":                       "",
 		"":                             "",
 		"RIFF\x00\x00\x00\x00WAVE":     "",
+		"\x00\x00\x00\x1cftypavif\x00\x00\x00\x00mif1miaf": FormatAVIF,
+		"\x00\x00\x00\x1cftypmif1\x00\x00\x00\x00miafavif": FormatAVIF,
+		"\x00\x00\x00\x14ftypavis\x00\x00\x00\x00":         FormatAVIF,
+		"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1":     "",
+		"\x00\x00\x01\x00ftypavif\x00\x00\x00\x00":         FormatAVIF,
 	}
 	for in, want := range cases {
 		if got := Sniff([]byte(in)); got != want {

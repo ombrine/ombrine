@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Nodes of a same-origin iframe keep the iframe realm's prototypes, functions and exceptions; another realm's Function.prototype.toString shows source text</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}</style></head>
+<body>
+<iframe id=f src="cross-realm-child.html" style="width:10px;height:10px;border:0"></iframe>
+<script>
+function T(n,f){try{var v=f();window.R[n]=v===undefined?"undefined":v}catch(e){window.R[n]="threw:"+(e&&e.name)}}
+document.getElementById("f").addEventListener("load",function(){
+var W=document.getElementById("f").contentWindow,d=document.getElementById("f").contentDocument;
+window.R={};
+T("identity",function(){return [d===W.document,d.body===W.document.body,d.body.parentNode===d.documentElement]});
+T("protos",function(){return [d instanceof Document,d instanceof W.Document,Object.getPrototypeOf(d)===W.HTMLDocument.prototype,d instanceof Object,d instanceof W.Object]});
+T("created",function(){var e=d.createElement("x");return [e instanceof W.HTMLElement,e instanceof HTMLElement,Object.prototype.toString.call(e)]});
+T("callOwn",function(){var e=Document.prototype.createElement.call(d,"x");return [e instanceof W.HTMLElement,e instanceof HTMLElement,e.ownerDocument===d]});
+T("exception",function(){try{d.querySelector("!!")}catch(e){return [e instanceof DOMException,e instanceof W.DOMException,e.constructor===W.DOMException,e.name]}});
+T("typeError",function(){try{d.createElement()}catch(e){return [e instanceof TypeError,e instanceof W.TypeError,Object.getPrototypeOf(W.TypeError)===W.Error]}});
+T("moved",function(){var m=document.createElement("div");d.body.appendChild(m);return [m.parentNode===d.body,d.body.lastChild===m,m instanceof HTMLDivElement,m.ownerDocument===d]});
+T("movedBack",function(){var s=d.createElement("span");document.body.appendChild(s);var r=[document.body.lastChild===s,s instanceof W.HTMLSpanElement,s instanceof HTMLSpanElement];s.remove();return r});
+T("iterate",function(){return [[].concat(Array.from(d.querySelectorAll("script"))).length,[...d.body.childNodes].length>0,String(d.body)]});
+T("expando",function(){d.body.foo=5;return W.eval("document.body.foo")});
+T("toString",function(){function f(a){return a+1}return [W.Function.prototype.toString.call(f),W.Function.prototype.toString.call(W.eval("(function g(){})"))]});
+T("toStringCall",function(){function f(a){return a+1}return W.Function.prototype.call.call(W.Function.prototype.toString,f)});
+});
+</script>
+</body></html>

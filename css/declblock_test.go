@@ -1,11 +1,15 @@
 package css
 
-import "testing"
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
 
 func TestDeclarationBlockCssText(t *testing.T) {
 	tests := []struct{ in, want string }{
 		{"color: red", "color: red;"},
-		{"COLOR: RED", "color: RED;"},
+		{"COLOR: RED", "color: red;"},
 		{"margin: 1px 2px; color: red !important; color: blue", "margin: 1px 2px; color: red !important;"},
 		{"margin: 1px; margin-top: 2px", "margin: 2px 1px 1px;"},
 		{"margin-top: 1px; margin-right: 1px; margin-bottom: 1px; margin-left: 1px", "margin: 1px;"},
@@ -125,10 +129,10 @@ func TestShorthandExpansion(t *testing.T) {
 		{"border-color: red blue", map[string]string{"border-top-color": "red", "border-right-color": "blue", "border-bottom-color": "red"}},
 		{"border-radius: 1px 2px / 3px", map[string]string{"border-top-left-radius": "1px 3px", "border-top-right-radius": "2px 3px", "border-bottom-right-radius": "1px 3px"}},
 		{"background: url(a.png) center / contain no-repeat fixed padding-box content-box blue", map[string]string{
-			"background-image": `url("a.png")`, "background-position-x": "50%", "background-size": "contain",
+			"background-image": `url("a.png")`, "background-position-x": "center", "background-size": "contain",
 			"background-repeat": "no-repeat", "background-attachment": "fixed", "background-origin": "padding-box",
 			"background-clip": "content-box", "background-color": "blue"}},
-		{"background: none, url(x) left top", map[string]string{"background-image": `none, url("x")`, "background-position-x": "0%, 0%"}},
+		{"background: none, url(x) left top", map[string]string{"background-image": `none, url("x")`, "background-position-x": "0%, left"}},
 		{"font: bold small-caps 1.2em/2 'Helvetica Neue', sans-serif", map[string]string{
 			"font-weight": "bold", "font-variant-caps": "small-caps", "font-size": "1.2em", "line-height": "2",
 			"font-family": "\"Helvetica Neue\", sans-serif", "font-style": "normal"}},
@@ -192,5 +196,60 @@ func TestShorthandInvalid(t *testing.T) {
 		if b := ParseDeclarationBlock(d); b.Length() != 0 {
 			t.Errorf("%q should be invalid, got %q", d, b.CssText())
 		}
+	}
+}
+
+// The memo behind lossless reparsing of element.style must be scoped to the
+// memo (one per document) and must never carry the writer's base URL.
+func TestDeclMemoScopedAndBaseFree(t *testing.T) {
+	const set = `background-image: url("x.png"); opacity: 0.12345678`
+	mA, mB := NewDeclMemo(), NewDeclMemo()
+	a := ParseDeclarationBlock(set)
+	a.BaseURL = "https://writer.example/dir/"
+	a.Memo = mA
+	text := a.CssText()
+
+	dump := func(ds []Declaration) string {
+		var b strings.Builder
+		for i := range ds {
+			for _, pd := range ds[i].compiled {
+				v := pd.value
+				if ims, ok := v.([]*specImage); ok {
+					var us []string
+					for _, im := range ims {
+						us = append(us, im.url)
+					}
+					v = us
+				}
+				fmt.Fprintf(&b, "%d %#v %q;", pd.id, v, pd.base)
+			}
+		}
+		return b.String()
+	}
+	plain := dump(ParseDeclarations(text))
+	if strings.Contains(plain, "writer.example") {
+		t.Fatalf("plain parse carries a base: %s", plain)
+	}
+	// another document's memo never sees A's writes
+	if got := dump(ParseDeclarationsMemo(text, mB)); got != plain {
+		t.Errorf("other memo:\n got %s\nwant %s", got, plain)
+	}
+	// A's own memo answers base-free (relative url as written)
+	got := dump(ParseDeclarationsMemo(text, mA))
+	if strings.Contains(got, "writer.example") {
+		t.Errorf("memo hit carries the writer's base URL: %s", got)
+	}
+	// and keeps the value as set (serialization rounds to 6 decimals)
+	if !strings.Contains(got, "0.12345678") {
+		t.Errorf("memo hit lost the value as set: %s", got)
+	}
+	if strings.Contains(plain, "0.12345678") {
+		t.Errorf("test premise: serialization should be lossy: %s", plain)
+	}
+	// no memo: plain parse
+	a2 := ParseDeclarationBlock(set)
+	a2.BaseURL = "https://writer.example/dir/"
+	if got := dump(ParseDeclarations(a2.CssText())); got != plain {
+		t.Errorf("unscoped block leaked into ParseDeclarations:\n got %s\nwant %s", got, plain)
 	}
 }

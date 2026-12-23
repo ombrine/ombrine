@@ -1,0 +1,8 @@
+{
+  "title": "<picture> source selection follows the HTML relevant mutations: sources inserted before the img after it exists (lazy pattern), source srcset/type changes, source removal, img moved into the picture; sources after the img are not candidates; currentSrc is the selected source (single-candidate data: srcsets: Blink prefers in-memory higher-density candidates, a UA choice)",
+  "source": "dogfood: apple.com ResponsivePicture lazy <source> insertion, reduced",
+  "wait": "document.title==='inserted' && Array.prototype.every.call(document.images,function(i){return i.complete})",
+  "probes": [
+    {"js": "['a','b','c','d','e','f','g','h','i'].map(function(id){var i=document.querySelector('#'+id+' img');return [id,i.naturalWidth,i.naturalHeight,which(i.currentSrc)]})"}
+  ]
+}

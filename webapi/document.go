@@ -141,7 +141,7 @@ func (w *Window) installDocument() {
 	w.parentNodeMixin(d)
 
 	// HTML document extensions (on Document per the HTML spec).
-	d.Prop("location", func(c *Call) js.Value {
+	d.UnforgeableProp("location", func(c *Call) js.Value {
 		if doc(c) == w.doc {
 			return w.locationObj.Value()
 		}
@@ -152,7 +152,7 @@ func (w *Window) installDocument() {
 		}
 	})
 	d.Prop("domain", func(c *Call) js.Value {
-		u, err := url.Parse(doc(c).URL)
+		u, err := netload.ParseURL(doc(c).URL)
 		if err != nil || doc(c) == w.doc && w.effOrigin().IsOpaque() {
 			return Str("") // an opaque origin has no effective domain
 		}
@@ -197,6 +197,31 @@ func (w *Window) installDocument() {
 			de.SetAttribute("dir", w.toStr(v))
 		}
 	})
+	// fgColor, linkColor, vlinkColor, alinkColor, bgColor (HTML obsolete
+	// features): reflect the body element's attributes, [LegacyNullToEmptyString].
+	for _, p := range [][2]string{{"fgColor", "text"}, {"linkColor", "link"}, {"vlinkColor", "vlink"}, {"alinkColor", "alink"}, {"bgColor", "bgcolor"}} {
+		attr := p[1]
+		bodyEl := func(c *Call) *dom.Node {
+			if b := doc(c).Body(); b != nil && b.IsHTMLElement("body") {
+				return b
+			}
+			return nil
+		}
+		d.Prop(p[0], func(c *Call) js.Value {
+			if b := bodyEl(c); b != nil {
+				return Str(b.GetAttr(attr))
+			}
+			return Str("")
+		}, func(c *Call, v js.Value) {
+			s := ""
+			if !v.IsNull() {
+				s = w.toStr(v)
+			}
+			if b := bodyEl(c); b != nil {
+				b.SetAttribute(attr, s)
+			}
+		})
+	}
 	d.Prop("body", func(c *Call) js.Value { return w.Wrap(doc(c).Body()) }, func(c *Call, v js.Value) {
 		n := w.nodeOf(v)
 		if n == nil {
@@ -346,12 +371,57 @@ func (w *Window) installDocument() {
 		}
 		return w.Wrap(dd.DocumentElement())
 	})
-	d.Getter("fullscreenEnabled", func(c *Call) js.Value { return Bool(false) })
-	d.Getter("fullscreenElement", func(c *Call) js.Value { return js.Null })
-	d.Getter("fullscreen", func(c *Call) js.Value { return Bool(false) })
+	// [LegacyLenientSetter]: a setter that does nothing
+	lenientSet := func(c *Call, v js.Value) {}
+	// Fullscreen API: through the host (FullscreenHost) for the window's
+	// own document
+	fsHost := func(c *Call) FullscreenHost {
+		if fh, ok := w.host.(FullscreenHost); ok && c.Doc() == w.doc {
+			return fh
+		}
+		return nil
+	}
+	fsElement := func(c *Call) *dom.Node {
+		fh := fsHost(c)
+		if fh == nil {
+			return nil
+		}
+		n := fh.FullscreenElement()
+		// retargeted against the document: a shadow-tree element shows
+		// as its outermost shadow host
+		for i := 0; n != nil && i < 64; i++ {
+			r := n.Root()
+			if r == nil || r.Type != dom.DocumentFragmentNode || r.Host == nil {
+				break
+			}
+			n = r.Host
+		}
+		return n
+	}
+	d.Prop("fullscreenEnabled", func(c *Call) js.Value {
+		fh := fsHost(c)
+		return Bool(fh != nil && fh.FullscreenEnabled())
+	}, lenientSet)
+	d.Prop("fullscreenElement", func(c *Call) js.Value {
+		if n := fsElement(c); n != nil {
+			return w.Wrap(n)
+		}
+		return js.Null
+	}, lenientSet)
+	d.Prop("fullscreen", func(c *Call) js.Value { return Bool(fsElement(c) != nil) }, lenientSet)
+	d.Unscopable("fullscreen")
 	d.Getter("pictureInPictureEnabled", func(c *Call) js.Value { return Bool(false) })
 	d.Getter("pointerLockElement", func(c *Call) js.Value { return js.Null })
-	d.Method("exitFullscreen", 0, func(c *Call) js.Value { return w.ResolvedPromise(js.Undefined) })
+	d.PromiseMethod("exitFullscreen", 0, func(c *Call) js.Value {
+		fh := fsHost(c)
+		if fh == nil {
+			return w.RejectedPromise(TypeErr("Document not active or not in fullscreen"))
+		}
+		if err := fh.ExitFullscreen(); err != nil {
+			return w.RejectedPromise(err)
+		}
+		return w.ResolvedPromise(js.Undefined)
+	})
 	d.Method("getSelection", 0, func(c *Call) js.Value { return w.getSelection() })
 	d.Getter("fonts", func(c *Call) js.Value { return w.fontFaceSet() })
 	d.Getter("all", func(c *Call) js.Value { return w.allCollectionValue(c.Doc()) }) // allcollection.go
@@ -374,9 +444,11 @@ func (w *Window) installDocument() {
 		}
 		w.adoptedSheets = w.NewArray(c.Sequence(v)...)
 		if r := w.host.Resolver(); r != nil {
-			r.SetExtraSheets(sheets)
+			r.SetExtraSheets(sheets) // re-collected and diffed at the next sync
+			w.host.RequestRender()
+		} else {
+			w.cssomChanged()
 		}
-		w.cssomChanged()
 	})
 	d.Getter("timeline", func(c *Call) js.Value {
 		o := w.rt.NewObject()
@@ -384,7 +456,7 @@ func (w *Window) installDocument() {
 		return o.Value()
 	})
 	d.Handlers(globalHandlerNames...)
-	d.Handlers("readystatechange", "visibilitychange")
+	d.Handlers("readystatechange", "visibilitychange", "fullscreenchange", "fullscreenerror")
 
 	w.DefineClass("HTMLDocument", "Document", nil, 0)
 	w.DefineClass("XMLDocument", "Document", nil, 0)
@@ -427,7 +499,7 @@ func (w *Window) elementFromPoint(x, y float64) *dom.Node {
 // Cookies
 
 func cookieURL(d *dom.Document) *url.URL {
-	u, err := url.Parse(d.URL)
+	u, err := netload.ParseURL(d.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return nil
 	}
@@ -586,7 +658,7 @@ func (w *Window) documentOpen(d *dom.Document) {
 		ScriptingEnabled: true,
 		OnScript: func(el *dom.Node) {
 			el.SetScriptAlreadyStarted(true)
-			w.runScriptElement(el)
+			w.runParserScriptElement(el) // parser-blocking scripts run in order
 		},
 	})
 }

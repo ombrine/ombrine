@@ -44,19 +44,22 @@ var UserLanguages = []string{"en"}
 
 // renderer holds per-call state.
 type renderer struct {
-	res        resource.Provider
-	rs         *style.Resolver
-	st         *styler
-	doc        *dom.Document
-	root       *dom.Node
-	fonts      *text.FontDB
-	work       int
-	uses       int
-	pixels     int64
-	active     map[*dom.Node]bool
-	refDepth   int
-	imgDepth   int
-	ids        map[string]*dom.Node
+	res      resource.Provider
+	rs       *style.Resolver
+	st       *styler
+	doc      *dom.Document
+	root     *dom.Node
+	fonts    *text.FontDB
+	work     int
+	uses     int
+	pixels   int64
+	active   map[*dom.Node]bool
+	refDepth int
+	imgDepth int
+	ids      map[string]*dom.Node
+	// ext is the external resource document whose content is being
+	// processed (a <use> instance of it): local references resolve in it
+	ext        *dom.Document
 	screenW    float64
 	screenH    float64
 	hostScale  float64 // scale of the host transform (CSS px → device px)
@@ -138,6 +141,9 @@ func (r *renderer) lookup(id string) *dom.Node {
 	if id == "" || r.root == nil {
 		return nil
 	}
+	if r.ext != nil {
+		return r.ext.GetElementByID(id)
+	}
 	top := r.root.Root()
 	if r.doc != nil && top == r.doc.Root() {
 		return r.doc.GetElementByID(id)
@@ -165,6 +171,17 @@ func (r *renderer) fragmentID(u string) string {
 	i := strings.IndexByte(u, '#')
 	if i < 0 {
 		return ""
+	}
+	if i > 0 && r.ext != nil {
+		// inside an external document: only references to itself
+		extURL := r.ext.URL
+		if j := strings.IndexByte(extURL, '#'); j >= 0 {
+			extURL = extURL[:j]
+		}
+		if extURL == "" || u[:i] != extURL {
+			return ""
+		}
+		return unescapeID(u[i+1:])
 	}
 	if i > 0 {
 		docURL := ""
@@ -738,7 +755,7 @@ func (r *renderer) renderViewport(cx *ctx, n *dom.Node, cs *css.ComputedStyle, v
 
 // renderUse renders a <use> element instance.
 func (r *renderer) renderUse(cx *ctx, n *dom.Node, cs *css.ComputedStyle) {
-	target := r.hrefElement(n)
+	target := r.useTarget(n)
 	if target == nil || cx.useDepth >= MaxUseDepth || r.uses >= MaxUseInstances {
 		return
 	}
@@ -757,6 +774,7 @@ func (r *renderer) renderUse(cx *ctx, n *dom.Node, cs *css.ComputedStyle) {
 	r.paintElement(cx, n, cs, local, bb, func(cc *ctx) {
 		r.active[target] = true
 		defer delete(r.active, target)
+		defer r.enterDoc(target)()
 		sub := *cc
 		sub.useDepth++
 		if sub.useHost == nil {

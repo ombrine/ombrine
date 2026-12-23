@@ -34,6 +34,20 @@ type fetchProv struct {
 // credentials mode: use-credentials → include, otherwise same-origin
 // (module scripts without crossorigin use anonymous).
 func (ds *docState) fetchCORS(u *url.URL, dest netload.Destination, cred webapi.CORSSetting, prov *fetchProv) *future {
+	return ds.fetchCORSPrio(u, dest, cred, prov, prioFor(dest))
+}
+
+// fetchCORSPrio is fetchCORS with a scheduling priority (fetch.go).
+func (ds *docState) fetchCORSPrio(u *url.URL, dest netload.Destination, cred webapi.CORSSetting, prov *fetchProv, prio int) *future {
+	return ds.fetchCORSPolicy(u, dest, cred, prov, prio, "")
+}
+
+// fetchCORSPolicy is fetchCORSPrio with a referrer policy ("" for the
+// default; the preload scanner passes the element's).
+func (ds *docState) fetchCORSPolicy(u *url.URL, dest netload.Destination, cred webapi.CORSSetting, prov *fetchProv, prio int, refPolicy string) *future {
+	if f := ds.takeCORSPreload(u, dest, cred, prov); f != nil {
+		return f
+	}
 	key := u.String()
 	if ds.resCount >= maxResourcesPerDoc || ds.resBytes >= maxBytesPerDoc {
 		f := newFuture(key)
@@ -48,13 +62,13 @@ func (ds *docState) fetchCORS(u *url.URL, dest netload.Destination, cred webapi.
 	}
 	ds.resCount++
 	req := secfetch.Request{URL: u, Dest: dest, Mode: secfetch.CORS, Origin: ds.org,
-		Initiator: ds.url, TopLevel: ds.top().url, InitiatorAddressSpace: ds.addrSpace}
+		Initiator: ds.url, TopLevel: ds.top().url, InitiatorAddressSpace: ds.addrSpace, ReferrerPolicy: refPolicy}
 	if cred == webapi.CORSUseCredentials {
 		req.Credentials = secfetch.CredInclude
 	}
 	loader := ds.p.loader
 	warn := ds.mixedContentObserver(u, dest)
-	return ds.trackRes(ds.p.fetch.startFunc(ds.ctx, u, func(ctx context.Context) (*netload.Response, error) {
+	return ds.trackRes(ds.p.fetch.startFunc(ds.ctx, u, dest, prio, func(ctx context.Context) (*netload.Response, error) {
 		r, err := secfetch.Fetch(ctx, loader, req)
 		if err != nil {
 			warn(err)
@@ -103,7 +117,7 @@ func imageKey(u string, mode webapi.CORSSetting) string {
 
 // imageOriginClean reports the recorded provenance of n's current image.
 func (ds *docState) imageOriginClean(n *dom.Node) (clean, known bool) {
-	key, ok := ds.imgNodes[n]
+	key, ok := ds.imgCurrent(n)
 	if !ok || key == "" {
 		return false, false
 	}

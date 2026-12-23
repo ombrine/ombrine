@@ -1,6 +1,7 @@
 package js
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -97,5 +98,94 @@ func BenchmarkCaptureStackTraceLongLine(b *testing.B) {
 		if _, err := rt.Call(run, Undefined, Int(1000)); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// TestCaptureStackTraceLazy checks Error.captureStackTrace's V8 shape (an
+// own lazy accessor), that its frames match those of new Error at the same
+// place, line/column included (a non-ASCII line longer than the column
+// checkpoint stride), and that thrown captured objects report the stack.
+func TestCaptureStackTraceLazy(t *testing.T) {
+	rt := New()
+	pad := strings.Repeat("var \u00e9='\U0001F600';", 40)
+	src := "function inner(){" + pad + "var o={name:'N'};Error.captureStackTrace(o);var e=new Error('m');return [o,e]}\n" +
+		"function outer(){return inner()}\n" +
+		"var r=outer();var o=r[0],e=r[1];o.message='late';\n" +
+		"function C(){Error.captureStackTrace(this,C)}function mk(){return new C()}var c=mk();\n"
+	if _, err := rt.RunScript("cap.js", src); err != nil {
+		t.Fatal(err)
+	}
+	get := func(expr string) string {
+		t.Helper()
+		v, err := rt.RunScript("probe.js", expr)
+		if err != nil {
+			t.Fatalf("%s: %v", expr, err)
+		}
+		return v.StringValue()
+	}
+	if s := get("var d=Object.getOwnPropertyDescriptor(o,'stack');typeof d.get+typeof d.set+d.enumerable+d.configurable"); s != "functionfunctionfalsetrue" {
+		t.Fatalf("descriptor %s", s)
+	}
+	os := strings.Split(get("o.stack"), "\n")
+	es := strings.Split(get("e.stack"), "\n")
+	if os[0] != "N: late" || es[0] != "Error: m" || len(os) != 4 || len(es) != 4 {
+		t.Fatalf("stacks %q / %q", os, es)
+	}
+	// same frames; only the column of the innermost differs (the call
+	// sites differ), and both are on line 1 past the pad
+	if os[2] != es[2] || os[3] != es[3] || os[2] != "    at outer (cap.js:2:25)" || os[3] != "    at cap.js:3:7" {
+		t.Fatalf("frames %q / %q", os, es)
+	}
+	var oc, ec int
+	if _, err := fmt.Sscanf(os[1][strings.LastIndexByte(os[1], ':')+1:], "%d", &oc); err != nil {
+		t.Fatal(os[1])
+	}
+	if _, err := fmt.Sscanf(es[1][strings.LastIndexByte(es[1], ':')+1:], "%d", &ec); err != nil {
+		t.Fatal(es[1])
+	}
+	// columns in UTF-16 units: each pad unit is 11 units long
+	if want := 17 + 40*11 + len("var o={name:'N'};Error.captureStackTrace(o);var e=") + 1; ec != want || oc >= ec || oc < 17+40*11 {
+		t.Fatalf("columns o=%d e=%d (want e=%d)", oc, ec, want)
+	}
+	if s := get("c.stack.split('\\n').slice(1).join('|')"); s != "    at mk (cap.js:4:67)|    at cap.js:4:81" {
+		t.Fatalf("constructorOpt frames %q", s)
+	}
+	// thrown captured object: the Go exception reports the captured stack
+	_, err := rt.RunScript("throw.js", "var t={name:'T',message:'x'};Error.captureStackTrace(t);throw t")
+	ex, ok := err.(*Exception)
+	if !ok || !strings.HasPrefix(ex.Stack, "[object Object]\n    at throw.js:1:") {
+		t.Fatalf("exception %v / %q", err, ex.Stack)
+	}
+}
+
+// TestCaptureStackTraceLongLineFast checks that captureStackTrace costs no
+// source-position lookups until stack is read.
+func TestCaptureStackTraceLongLineFast(t *testing.T) {
+	if testing.Short() {
+		t.Skip("slow setup")
+	}
+	rt := New()
+	tail := "function cap(d){if(d>0)return cap(d-1);var o={};Error.captureStackTrace(o);return o}" +
+		"function runCap(n){var o;for(var i=0;i<n;i++)o=cap(5);return o}"
+	if _, err := rt.RunScript("big.js", longLineScript(5<<20, tail)); err != nil {
+		t.Fatal(err)
+	}
+	run, _ := rt.Global().Get(rt, "runCap")
+	start := time.Now()
+	o, err := rt.Call(run, Undefined, Int(10000))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := time.Since(start)
+	t.Logf("10000 captureStackTrace: %v", d)
+	st, err := o.Object().Get(rt, "stack")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := strings.Split(st.StringValue(), "\n"); len(lines) != 8 || lines[0] != "Error" || !strings.HasPrefix(lines[1], "    at cap (big.js:1:") {
+		t.Fatalf("stack %q", st.StringValue())
+	}
+	if d > 2*time.Second {
+		t.Fatalf("10000 captureStackTrace took %v", d)
 	}
 }

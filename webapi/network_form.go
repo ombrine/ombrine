@@ -50,7 +50,7 @@ func (fd *formData) entries() []FormEntry {
 	for i, e := range fd.list {
 		out[i] = FormEntry{Name: e.name, Value: e.value}
 		if e.file != nil {
-			if b, ok := e.file.Host().(*blobData); ok {
+			if b, ok := blobOf(e.file.Value()); ok {
 				out[i].File = &FormFile{Name: b.name, Type: b.typ, Data: b.data, LastModified: b.lastModified}
 			}
 		}

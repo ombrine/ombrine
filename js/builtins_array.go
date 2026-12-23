@@ -13,6 +13,35 @@ func idxKey64(i int64) PropertyKey {
 	return numKey(float64(i))
 }
 
+// createDataIdx is CreateDataPropertyOrThrow(o, i, v) for an index i:
+// objects that keep their index properties as dense elements (no index
+// key in the shape) store v there without building the key string.
+func (rt *Runtime) createDataIdx(o *Object, i int64, v Value) error {
+	if o.ex == nil && i >= 0 && i < 4294967295 && o.shape.idxKeys == 0 && o.flags&ofNoElems == 0 {
+		u := uint32(i)
+		if !(o.class == classArray && u >= o.alen && o.flags&ofLengthRO != 0) {
+			if i < int64(len(o.elems)) {
+				if o.elems[i].kind != kindEmpty || o.extensible() {
+					o.elems[i] = v
+					if o.class == classArray && u >= o.alen {
+						o.alen = u + 1
+					}
+					return nil
+				}
+			} else if o.extensible() && o.elemsOK(u) {
+				if err := rt.setElem(o, u, v); err != nil {
+					return err
+				}
+				if o.class == classArray && u >= o.alen {
+					o.alen = u + 1
+				}
+				return nil
+			}
+		}
+	}
+	return rt.createDataPropertyOrThrow(o, idxKey64(i), v)
+}
+
 func (rt *Runtime) getIdx(o *Object, i int64) (Value, error) {
 	if o.ex == nil && i >= 0 && i < int64(len(o.elems)) {
 		if v := o.elems[i]; v.kind != kindEmpty {
@@ -521,7 +550,7 @@ func (rt *Runtime) initArray() {
 							return err
 						}
 					}
-				} else if err := rt.createDataPropertyOrThrow(a, idxKey64(k), v); err != nil {
+				} else if err := rt.createDataIdx(a, k, v); err != nil {
 					return err
 				}
 				k++
@@ -564,7 +593,7 @@ func (rt *Runtime) initArray() {
 					return Undefined, err
 				}
 			}
-			if err := rt.createDataPropertyOrThrow(a, idxKey64(k), v); err != nil {
+			if err := rt.createDataIdx(a, k, v); err != nil {
 				return Undefined, err
 			}
 			if err := rt.tick(k); err != nil {
@@ -614,7 +643,7 @@ func (rt *Runtime) initArray() {
 				if n >= maxSafeInt {
 					return Undefined, rt.typeError("Invalid array length")
 				}
-				if err := rt.createDataPropertyOrThrow(a, idxKey64(n), e); err != nil {
+				if err := rt.createDataIdx(a, n, e); err != nil {
 					return Undefined, err
 				}
 				n++
@@ -660,7 +689,7 @@ func (rt *Runtime) initArray() {
 						// that script changed the result array (reachable
 						// through Symbol.species): finish on the generic path
 						if has {
-							if err := rt.createDataPropertyOrThrow(a, idxKey64(base+k), v); err != nil {
+							if err := rt.createDataIdx(a, base+k, v); err != nil {
 								return Undefined, err
 							}
 						}
@@ -685,7 +714,7 @@ func (rt *Runtime) initArray() {
 					if err != nil {
 						return Undefined, err
 					}
-					if err := rt.createDataPropertyOrThrow(a, idxKey64(n), v); err != nil {
+					if err := rt.createDataIdx(a, n, v); err != nil {
 						return Undefined, err
 					}
 				}
@@ -799,16 +828,20 @@ func (rt *Runtime) initArray() {
 				if err := rt.tick(k); err != nil {
 					return Undefined, err
 				}
-				has, err := rt.hasIdx(o, k)
-				if err != nil {
-					return Undefined, err
-				}
-				if !has {
-					continue
-				}
-				v, err := rt.getIdx(o, k)
-				if err != nil {
-					return Undefined, err
+				var v Value
+				if o.ex == nil && k < int64(len(o.elems)) && o.elems[k].kind != kindEmpty {
+					v = o.elems[k] // HasProperty and Get of a dense element
+				} else {
+					has, err := rt.hasIdx(o, k)
+					if err != nil {
+						return Undefined, err
+					}
+					if !has {
+						continue
+					}
+					if v, err = rt.getIdx(o, k); err != nil {
+						return Undefined, err
+					}
 				}
 				argv[0], argv[1], argv[2] = v, Number(float64(k)), o.Value()
 				r, err := rt.call(cb, thisArg, argv)
@@ -825,12 +858,12 @@ func (rt *Runtime) initArray() {
 						return valTrue, nil
 					}
 				case ikMap:
-					if err := rt.createDataPropertyOrThrow(res, idxKey64(k), r); err != nil {
+					if err := rt.createDataIdx(res, k, r); err != nil {
 						return Undefined, err
 					}
 				case ikFilter:
 					if toBoolean(r) {
-						if err := rt.createDataPropertyOrThrow(res, idxKey64(to), v); err != nil {
+						if err := rt.createDataIdx(res, to, v); err != nil {
 							return Undefined, err
 						}
 						to++
@@ -973,7 +1006,7 @@ func (rt *Runtime) initArray() {
 				if idx >= maxSafeInt {
 					return 0, rt.typeError("Invalid array length")
 				}
-				if err := rt.createDataPropertyOrThrow(target, idxKey64(idx), v); err != nil {
+				if err := rt.createDataIdx(target, idx, v); err != nil {
 					return 0, err
 				}
 				idx++
@@ -1483,7 +1516,7 @@ func (rt *Runtime) initArray() {
 				if err != nil {
 					return Undefined, err
 				}
-				if err := rt.createDataPropertyOrThrow(a, idxKey64(i), v); err != nil {
+				if err := rt.createDataIdx(a, i, v); err != nil {
 					return Undefined, err
 				}
 			}
@@ -1717,7 +1750,7 @@ func (rt *Runtime) initArray() {
 				if err != nil {
 					return Undefined, err
 				}
-				if err := rt.createDataPropertyOrThrow(a, idxKey64(k), v); err != nil {
+				if err := rt.createDataIdx(a, k, v); err != nil {
 					return Undefined, err
 				}
 			}

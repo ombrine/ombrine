@@ -243,30 +243,6 @@ func escapeFilePath(p string) string {
 	return b.String()
 }
 
-// fileDriveURL rewrites a file: URL whose authority or path starts with a
-// Windows drive letter ("file:C:/x", "file:/C:/x", "file://C:/x",
-// "file:///C|/x") to the canonical "file:///C:/x" (WHATWG URL: a drive
-// letter is never a host, and "|" is normalized to ":").
-func fileDriveURL(ref string) string {
-	i := strings.IndexByte(ref, ':')
-	if i < 0 {
-		return ref
-	}
-	rest := ref[i+1:]
-	n := 0
-	for n < len(rest) && n < 4 && rest[n] == '/' {
-		n++
-	}
-	if n > 3 {
-		return ref
-	}
-	r := rest[n:]
-	if len(r) < 2 || !isDriveLetter(r[:2]) || (len(r) > 2 && strings.IndexByte("/?#", r[2]) < 0) {
-		return ref
-	}
-	return "file:///" + r[:1] + ":" + r[2:]
-}
-
 // uncAllowed reports whether the local path p may be opened for a request
 // made by initiator. Opening a UNC path (\\server\share\...) makes Windows
 // connect to that server over SMB and offer the user's credentials, so a

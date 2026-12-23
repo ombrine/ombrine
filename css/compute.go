@@ -20,7 +20,7 @@ type computeCtx struct {
 }
 
 func (cx *computeCtx) length(l Length) Length {
-	if l.Unit == UnitFitContent && l.Calc != nil {
+	if l.Unit == UnitFitContent && l.Calc != nil && l.Calc.Op != CalcSize {
 		a := cx.lc.absolutize(Length{Unit: UnitCalc, Calc: l.Calc})
 		return Length{Unit: UnitFitContent, Calc: lengthToCalc(a)}
 	}
@@ -42,7 +42,11 @@ func (cx *computeCtx) color(sc *specColor) Color {
 		c.Current = true
 		return c
 	}
-	return sc.resolve(cx.cs.Color, cx.dark)
+	c := sc.resolveCtx(cx.cs.Color, cx.dark, &cx.lc)
+	if sc.kind != scLiteral && sc.dependsOnCurrent(0) {
+		c.ext.dep = internColorDep(sc, cx.dark)
+	}
+	return c
 }
 
 func (cx *computeCtx) resolveURL(u string) string {
@@ -64,6 +68,8 @@ func finalizeColors(cs *ComputedStyle) {
 		if x.Current {
 			*x = c
 			x.Current = true
+		} else if x.ext.dep != 0 {
+			*x = resolveColorDep(*x, c)
 		}
 	}
 	fix(&cs.BorderTopColor)
@@ -78,9 +84,13 @@ func finalizeColors(cs *ComputedStyle) {
 	fix(&cs.AccentColor.Color)
 	fix(&cs.WebkitTextFillColor)
 	fix(&cs.WebkitTextStrokeColor)
-	fix(&cs.StopColor)
-	fix(&cs.FloodColor)
-	fix(&cs.LightingColor)
+	if r := cs.RareResetStyle; r != nil && (r.StopColor.Current || r.StopColor.ext.dep != 0 ||
+		r.FloodColor.Current || r.FloodColor.ext.dep != 0 || r.LightingColor.Current || r.LightingColor.ext.dep != 0) {
+		cs.ownRare() // never write the shared initial group
+		fix(&cs.StopColor)
+		fix(&cs.FloodColor)
+		fix(&cs.LightingColor)
+	}
 	fix(&cs.Fill.Color)
 	fix(&cs.Stroke.Color)
 	fixShadows := func(s []Shadow) []Shadow {
@@ -91,6 +101,8 @@ func finalizeColors(cs *ComputedStyle) {
 				if x == c {
 					continue
 				}
+				need = true
+			} else if x.ext.dep != 0 {
 				need = true
 			}
 		}
@@ -105,7 +117,10 @@ func finalizeColors(cs *ComputedStyle) {
 		return out
 	}
 	cs.TextShadow = fixShadows(cs.TextShadow)
-	cs.BoxShadow = fixShadows(cs.BoxShadow)
+	if bs := fixShadows(cs.BoxShadow); len(bs) > 0 && &bs[0] != &cs.BoxShadow[0] {
+		cs.ownRare() // never write the shared initial group
+		cs.BoxShadow = bs
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -158,7 +173,11 @@ var sizeKeywords = []string{"auto", "min-content", "max-content", "fit-content",
 	"-webkit-fill-available", "-moz-available", "-webkit-min-content", "-moz-min-content",
 	"-webkit-max-content", "-moz-max-content", "-webkit-fit-content", "-moz-fit-content"}
 
-func sizeP(noneInsteadOfAuto bool) parseFn {
+func sizeP(noneInsteadOfAuto bool) parseFn { return sizePF(noneInsteadOfAuto, 0) }
+
+// sizePF is sizeP with extra length flags (fAnchorSize for the sizing
+// properties).
+func sizePF(noneInsteadOfAuto bool, extra numFlags) parseFn {
 	kws := sizeKeywords
 	if noneInsteadOfAuto {
 		kws = append([]string{"none"}, sizeKeywords[1:]...)
@@ -177,7 +196,14 @@ func sizeP(noneInsteadOfAuto bool) parseFn {
 			p.i++
 			return Length{Unit: UnitFitContent, Calc: lengthToCalc(l)}, true
 		}
-		l, ok := lengthItem(p, fPct, kws)
+		if c != nil && c.IsFunction("calc-size") {
+			l, ok := parseCalcSizeLength(c, kws)
+			if ok {
+				p.i++
+			}
+			return l, ok
+		}
+		l, ok := lengthItem(p, fPct|extra, kws)
 		if !ok {
 			return nil, false
 		}
@@ -285,7 +311,11 @@ func alphaP(p *vcur) (any, bool) {
 
 func intP(min int) parseFn {
 	return func(p *vcur) (any, bool) {
-		v, ok := parseIntegerCV(p.peek())
+		c := p.peek()
+		v, ok := parseIntegerCV(c)
+		if ok && v < min && c.Type == FunctionToken {
+			v = min // math functions clamp to the range at computed-value time
+		}
 		if !ok || v < min {
 			return nil, false
 		}

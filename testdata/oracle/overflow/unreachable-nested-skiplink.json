@@ -1,0 +1,18 @@
+{
+  "title": "Overflow of a box wholly above the scroll origin is dropped only where it reaches the scroller directly: a positioned body's skip link still counts",
+  "source": "dogfood reduction (government site skip links, spurious horizontal scrollbar)",
+  "probes": [
+    {
+      "js": "document.documentElement.scrollWidth"
+    },
+    {
+      "js": "document.documentElement.scrollHeight"
+    },
+    {
+      "js": "[document.getElementById('s1').scrollWidth, document.getElementById('s1').scrollHeight]"
+    },
+    {
+      "js": "[document.getElementById('s2').scrollWidth, document.getElementById('s2').scrollHeight]"
+    }
+  ]
+}

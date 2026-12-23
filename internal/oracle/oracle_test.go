@@ -5,9 +5,11 @@ package oracle
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
+	"io/fs"
 	"os"
 	"regexp"
 	"strings"
@@ -160,6 +162,9 @@ func TestOracleSelfTest(t *testing.T) {
 	}
 	if n := LiveProcesses(profile); n != 0 {
 		t.Fatalf("%d chromium processes leaked", n)
+	}
+	if _, err := os.Stat(profile); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("profile %s not removed: %v", profile, err)
 	}
 }
 

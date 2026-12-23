@@ -108,9 +108,14 @@ Notes:
   shortening factor. A transition is cancelled when its property is
   removed from `transition-property`, or when its target changes with a
   zero duration. Shorthands expand to longhands, and `all` means
-  `css.AnimatableProperties()`. Changes of inherited properties are
-  ignored while an ancestor animates them, so an animated parent color
-  does not start transitions on its children.
+  `css.AnimatableProperties()` (with allow-discrete,
+  `css.TransitionableProperties()`). A change between values that do not
+  interpolate (`css.Interpolable`) starts no transition, and cancels a
+  running one, unless allow-discrete is set. Changes of inherited
+  properties are ignored while an ancestor animates them, so an animated
+  parent color does not start transitions on its children. A property
+  that a script effect in effect animates starts no transition either (the
+  animation covers both values, as in browsers).
 - **Animations** (CSS Animations 1). `animation-name` entries are matched
   to running animations by name, so a re-styled element keeps its running
   animations. The other `animation-*` lists repeat cyclically. Supported:
@@ -125,7 +130,10 @@ Notes:
   transitions apply on top of them (transitions rank above animations in
   the cascade). Values interpolate with `css.InterpolateProperty`.
   Non-interpolable values flip at 50%, and `visibility` follows the
-  special rule.
+  special rule. `animation-composition` (and its per-keyframe form)
+  composites explicit keyframe values onto the underlying value (the
+  result of the animations below) with `css.CompositeProperty`; implicit
+  keyframes are the underlying value.
 - **Bounds.** At most 200 000 elements with animation state, with 32
   animations and 128 transitions per element, 256 keyframes per rule and
   ancestor walks of depth 4096. There is no recursion. A nil Timeline, document or
@@ -149,8 +157,15 @@ anim.KeyframeProperties([]anim.ScriptKeyframe) []string
 anim.ScriptAnimatable(name) bool
 ```
 
-`ScriptEffect{Target, Keyframes []ScriptKeyframe{Offset, Easing, Props},
-Progress}`: `Progress` is the iteration progress (NaN: not in effect).
+`ScriptEffect{Target, Keyframes []ScriptKeyframe{Offset, Easing, Props,
+Composite, HasComposite}, Progress, Composite, Accumulate, Iteration}`:
+`Progress` is the iteration progress (NaN: not in effect). Keyframes
+composite onto the underlying value by their own composite operation, or
+the effect's (`css.CompositeProperty`). With `Accumulate` (iteration
+composite accumulate), `Iteration` times the final keyframe value is added
+(`css.AccumulateIteration`): after interpolation for linearly additive
+types, so only the result is clamped, and onto the keyframe values for
+transforms (which interpolate by decomposition).
 The source is called lazily, at most once per `InvalidateScript`, while
 styles are computed (it must not run script). `Apply` composes, for each
 element with effects, the CSS layer (transitions over animations) and
@@ -172,10 +187,13 @@ From, To, Base}`; `Key` is stable while the animation runs) for
 ## Gaps
 
 - Pseudo-elements (`::before`/`::after`) are not animated.
-- Script effects (below) composite with `replace` only, and do not
-  animate custom properties.
-- `animation-composition`, `animation-timeline` (scroll timelines) and
-  `animation-range` are ignored.
+- Script effects do not animate custom properties.
+- `animation-timeline` (scroll timelines) and `animation-range` are
+  ignored. `@starting-style` is not applied (needs a cascade mode in css
+  and style: css/TODO.md).
+- Keyframe values are computed (and clamped) before they composite, so
+  `opacity: 2` added to `-1` gives 0, not 1 (WPT
+  clamping-001.tentative.html).
 - Style change events happen when the resolver recomputes a style
   (layout, getComputedStyle), so a style that changes and changes back
   before anything computes it starts no transition (as in browsers).

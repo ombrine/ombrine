@@ -17,7 +17,18 @@ func (t *Tree) computeOverflow() {
 		t.docW, t.docH = t.vp.W, t.vp.H
 		return
 	}
-	ov := overflowOf(root, 0)
+	vpos := ovPos{x: root.X, y: root.Y, ckX: root.Style.Direction != css.DirectionRtl && root.vert == vertNone, ckY: root.vert == vertNone,
+		ax: root.X, ay: root.Y, absOK: root.vert == vertNone}
+	t.ovEsc = t.ovEsc[:0]
+	ov := t.overflowOf(root, 0, vpos)
+	// abspos boxes of the initial containing block that escaped a
+	// scroll container or clipper (document coordinates)
+	for _, e := range t.ovEsc {
+		if e.cb == nil && !(ovPos{ckX: vpos.ckX, ckY: vpos.ckY}).unreachable(e.r) {
+			ov = ov.union(geom4{e.r.x0 - root.X, e.r.y0 - root.Y, e.r.x1 - root.X, e.r.y1 - root.Y})
+		}
+	}
+	t.ovEsc = t.ovEsc[:0]
 	cvw, cvh := t.clientVP()
 	t.docW = math.Max(cvw, root.X+ov.x1)
 	if root.Style.Direction == css.DirectionRtl && root.vert == vertNone {
@@ -32,9 +43,67 @@ func (t *Tree) computeOverflow() {
 	t.clampViewportScroll()
 }
 
+// ovPos is the position of a box's border-box origin in the coordinates
+// of its scroll container sc's scrollable overflow (sc nil: the viewport,
+// in document coordinates), and which unreachable sides can be tested
+// there: the top (ckY) and the left (ckX) of a horizontal LTR scroller.
+// Both are off below a transform or a writing-mode rotation.
+//
+// ax, ay is the box's position in document coordinates, valid (absOK)
+// when no transform or writing-mode rotation lies above it: escaping
+// abspos boxes are placed with it.
+type ovPos struct {
+	sc       *Box
+	x, y     float64
+	ckX, ckY bool
+	ax, ay   float64
+	absOK    bool
+}
+
+// ovEscape is the overflow rect (document coordinates) of an abspos box
+// whose containing block cb (nil: the initial containing block) lies
+// outside a scroll container or clipper above it: it neither scrolls
+// with that box nor counts in its overflow, but in cb's.
+type ovEscape struct {
+	cb *Box
+	r  geom4
+}
+
+// escapesClip reports whether abspos box c has a scroll container or an
+// overflow clipper between it and its containing block cb.
+func escapesClip(c, cb *Box) bool {
+	for p := c.Parent; p != nil && p != cb; p = p.Parent {
+		if p.clipsOverflow() {
+			return true
+		}
+	}
+	return false
+}
+
+// unreachable reports whether rect r (border-box coordinates of a box at
+// pos) reaches into the unreachable scrollable overflow region (above or
+// left of the scroll origin) and lies wholly in it. Such an abspos box
+// with all its overflow does not count when its containing block is the
+// scroller (CSS Overflow 3 §2.2; Blink drops an out-of-flow child's
+// overflow that clipping to the scroll origin leaves empty; overflow
+// nested in other boxes stays unclipped), e.g. a skip link moved above the
+// page with translateY(-100%).
+func (pos ovPos) unreachable(r geom4) bool {
+	const eps = 1.0 / 64
+	return pos.ckY && pos.y+r.y1 <= eps && pos.y+r.y0 < -eps ||
+		pos.ckX && pos.x+r.x1 <= eps && pos.x+r.x0 < -eps
+}
+
 // overflowOf returns the overflow rect of b (relative to its border-box
-// origin) as seen by its parent and records scroll sizes.
-func overflowOf(b *Box, depth int) geom4 {
+// origin) as seen by its parent and records scroll sizes. A subtree that
+// the layout pass did not change (cleanRoot) keeps what an earlier call
+// recorded, unless that depended on its position (ovUnreach).
+func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
+	if t.cleanRoot(b) && !b.ovUnreach {
+		return b.ovfl
+	}
+	b.ovSeq = assignSeq.Load()
+	b.ovUnreach = false
 	own := geom4{0, 0, b.W, b.H}
 	if b.kind == kindInline || b.kind == kindText {
 		own = geom4{}
@@ -43,24 +112,83 @@ func overflowOf(b *Box, depth int) geom4 {
 		b.ovfl = own
 		return own
 	}
+	// the kids' positions: b's own, or b's padding box origin when b
+	// scrolls them
+	kpos := pos
+	if b.isScrollContainer() && b.Parent != nil {
+		kpos = ovPos{sc: b, x: -b.border.Left, y: -b.border.Top, ckX: b.Style.Direction != css.DirectionRtl && b.vert == vertNone, ckY: b.vert == vertNone,
+			ax: pos.ax, ay: pos.ay, absOK: pos.absOK}
+	}
+	if b.vert != vertNone {
+		kpos.ckX, kpos.ckY = false, false
+	}
+	if b.vert != vertNone || (hasTransform(b.Style) && b.kind != kindInline && b.kind != kindText) {
+		kpos.absOK = false
+	}
 	var content geom4
 	for _, c := range b.Kids {
+		cpos := ovPos{sc: kpos.sc, x: kpos.x + c.X, y: kpos.y + c.Y, ckX: kpos.ckX, ckY: kpos.ckY,
+			ax: kpos.ax + c.X, ay: kpos.ay + c.Y, absOK: kpos.absOK}
+		transformed := hasTransform(c.Style) && c.kind != kindInline && c.kind != kindText
+		if transformed {
+			cpos.ckX, cpos.ckY = false, false
+		}
+		var cb *Box
+		escapes := false
+		if c.abspos && !(c.fixed && absCB(c) == nil) {
+			cb = absCB(c)
+			if escapes = kpos.absOK && escapesClip(c, cb); escapes {
+				// its subtree's scroller is not ours
+				cpos.ckX, cpos.ckY = false, false
+			}
+		}
 		if c.fixed && absCB(c) == nil {
 			// fixed boxes scroll with the viewport, not the document, but
 			// their own (scroll) overflow is still needed
-			overflowOf(c, depth+1)
+			t.overflowOf(c, depth+1, cpos)
 			continue
 		}
-		co := overflowOf(c, depth+1)
+		co := t.overflowOf(c, depth+1, cpos)
+		b.ovUnreach = b.ovUnreach || c.ovUnreach
 		if co.empty() {
 			continue
 		}
-		if hasTransform(c.Style) && c.kind != kindInline && c.kind != kindText {
+		if transformed {
 			m := localTransform(c)
 			r := m.TransformRect(geom.Rect{Min: geom.Pt(co.x0, co.y0), Max: geom.Pt(co.x1, co.y1)})
 			co = geom4{r.Min.X, r.Min.Y, r.Max.X, r.Max.Y}
 		}
+		if escapes {
+			// counted in its containing block's overflow (below)
+			b.ovUnreach = true
+			t.ovEsc = append(t.ovEsc, ovEscape{cb: cb, r: geom4{co.x0 + cpos.ax, co.y0 + cpos.ay, co.x1 + cpos.ax, co.y1 + cpos.ay}})
+			continue
+		}
+		// abspos boxes the scroller contains (the initial containing
+		// block, for the viewport): their overflow goes straight to it
+		// (Blink; in-flow content keeps its unreachable overflow there)
+		if c.abspos && (kpos.ckX || kpos.ckY) && cb == kpos.sc && (ovPos{x: kpos.x + c.X, y: kpos.y + c.Y, ckX: kpos.ckX, ckY: kpos.ckY}).unreachable(co) {
+			b.ovUnreach = true
+			continue
+		}
 		content = content.union(geom4{co.x0 + c.X, co.y0 + c.Y, co.x1 + c.X, co.y1 + c.Y})
+	}
+	if b.ovUnreach && pos.absOK {
+		// escaped abspos boxes b contains (recorded by its descendants)
+		k := 0
+		for _, e := range t.ovEsc {
+			if e.cb != b {
+				t.ovEsc[k] = e
+				k++
+				continue
+			}
+			r := geom4{e.r.x0 - pos.ax, e.r.y0 - pos.ay, e.r.x1 - pos.ax, e.r.y1 - pos.ay}
+			if b.isScrollContainer() && b.Parent != nil && (ovPos{x: -b.border.Left, y: -b.border.Top, ckX: b.Style.Direction != css.DirectionRtl && b.vert == vertNone, ckY: b.vert == vertNone}).unreachable(r) {
+				continue
+			}
+			content = content.union(r)
+		}
+		t.ovEsc = t.ovEsc[:k]
 	}
 	if b.marker != nil {
 		m := b.marker
@@ -185,6 +313,7 @@ func (t *Tree) SetScroll(n *dom.Node, x, y float64) {
 	if t == nil {
 		return
 	}
+	t.scrollGen++ // hit results may change (HitState)
 	b := t.boxOf[n]
 	if n == nil || (t.doc != nil && (n == t.doc.DocumentElement() ||
 		// quirks mode: body is the scrolling element, unless it is its

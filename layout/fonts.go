@@ -40,10 +40,25 @@ type fontKey struct {
 	size    float64
 }
 
-var (
-	fontMu    sync.Mutex
-	fontCache = map[fontKey]*fontInfo{}
-)
+// fontCacheT caches matched fonts across layouts. There is one per font
+// database (text.FontDB.Attached), never a global one keyed by the
+// database: a document database holds the document's web fonts, whose load
+// callbacks reference the page, so a global cache kept closed pages alive.
+type fontCacheT struct {
+	mu sync.Mutex
+	m  map[fontKey]*fontInfo
+}
+
+type fontCacheID struct{}
+
+var nilDBFonts = &fontCacheT{m: map[fontKey]*fontInfo{}} // for a nil database
+
+func fontCacheOf(db *text.FontDB) *fontCacheT {
+	if db == nil {
+		return nilDBFonts
+	}
+	return db.Attached(fontCacheID{}, func() any { return &fontCacheT{m: map[fontKey]*fontInfo{}} }).(*fontCacheT)
+}
 
 func styleOf(cs *css.ComputedStyle) text.Style {
 	switch cs.FontStyle.Kind {
@@ -87,17 +102,18 @@ func (l *lctx) font(cs *css.ComputedStyle) *fontInfo {
 	if f := l.fontLocal[key]; f != nil {
 		return f
 	}
-	fontMu.Lock()
-	f := fontCache[key]
-	fontMu.Unlock()
+	fc := fontCacheOf(l.fonts)
+	fc.mu.Lock()
+	f := fc.m[key]
+	fc.mu.Unlock()
 	if f == nil {
 		f = newFontInfo(l.fonts, cs.FontFamily, w, styleOf(cs), st, size)
-		fontMu.Lock()
-		if len(fontCache) > 4096 {
-			clear(fontCache)
+		fc.mu.Lock()
+		if len(fc.m) > 4096 {
+			clear(fc.m)
 		}
-		fontCache[key] = f
-		fontMu.Unlock()
+		fc.m[key] = f
+		fc.mu.Unlock()
 	}
 	l.fontLocal[key] = f
 	return f

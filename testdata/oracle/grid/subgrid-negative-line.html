@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>subgrid rows: negative line numbers</title>
+<style>
+body{margin:8px;font:14px/1.2 "DejaVu Sans",sans-serif}
+#outer{display:grid;grid-template-columns:400px;grid-template-rows:repeat(6,30px);width:400px;background:#eee}
+#sub{display:grid;grid-template-rows:subgrid;grid-row:1 / span 5;background:#cde}
+#a{grid-row:1;background:#f88}
+#b{grid-row:2 / -1;background:#8c8;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:subgrid;column-gap:20px}
+#b > div{grid-row:1 / span 4;background:#48f;contain:inline-size}
+</style></head><body>
+<div id="outer"><div id="sub"><div id="a">A (row 1)</div><div id="b"><div id="c1">card 1</div><div id="c2">card 2</div></div></div></div>
+<p>Expected: green B spans rows 2-5 below red A, full 400px width; the two blue cards are 190px wide each.</p>
+</body></html>

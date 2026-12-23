@@ -131,20 +131,38 @@ func (d Display) String() string {
 	}
 	inl := d.Outer == DisplayOuterInline
 	if d.ListItem {
+		// canonical order: outside, inside, list-item (CSS Display 3 §2.8)
 		s := "list-item"
-		if inl {
-			s = "inline list-item"
-		}
 		if d.Inner == DisplayInnerFlowRoot {
-			s += " flow-root"
+			s = "flow-root list-item"
+		}
+		if inl {
+			s = "inline " + s
+		} else if d.Outer == DisplayOuterRunIn {
+			s = "run-in " + s
 		}
 		return s
 	}
+	if d.Outer == DisplayOuterRunIn {
+		switch d.Inner {
+		case DisplayInnerFlow:
+			return "run-in"
+		case DisplayInnerFlowRoot:
+			return "run-in flow-root"
+		case DisplayInnerTable:
+			return "run-in table"
+		case DisplayInnerFlex:
+			return "run-in flex"
+		case DisplayInnerGrid:
+			return "run-in grid"
+		case DisplayInnerRuby:
+			return "run-in ruby"
+		case DisplayInnerMath:
+			return "run-in math"
+		}
+	}
 	switch d.Inner {
 	case DisplayInnerFlow:
-		if d.Outer == DisplayOuterRunIn {
-			return "run-in"
-		}
 		if inl {
 			return "inline"
 		}
@@ -855,11 +873,26 @@ func cubicBezier(x1, y1, x2, y2, x float64) float64 {
 	}
 	bx := func(t float64) float64 { return 3*x1*t*(1-t)*(1-t) + 3*x2*t*t*(1-t) + t*t*t }
 	by := func(t float64) float64 { return 3*y1*t*(1-t)*(1-t) + 3*y2*t*t*(1-t) + t*t*t }
-	lo, hi := 0.0, 1.0
+	// Newton's method, then bisection where it does not converge; to
+	// near machine precision, as eased progress feeds rounded results
+	// (integers, snapped widths)
 	t := x
-	for i := 0; i < 50; i++ {
+	for i := 0; i < 8; i++ {
+		e := bx(t) - x
+		if math.Abs(e) < 1e-14 {
+			return by(t)
+		}
+		d := 3*x1*(1-t)*(1-3*t) + 3*x2*t*(2-3*t) + 3*t*t
+		if math.Abs(d) < 1e-9 {
+			break
+		}
+		t -= e / d
+	}
+	lo, hi := 0.0, 1.0
+	t = x
+	for i := 0; i < 64; i++ {
 		v := bx(t)
-		if math.Abs(v-x) < 1e-7 {
+		if math.Abs(v-x) < 1e-14 {
 			break
 		}
 		if v < x {
@@ -1008,6 +1041,22 @@ func (g GridTrackList) String() string {
 	}
 	names := func(n []string) string { return "[" + strings.Join(n, " ") + "]" }
 	for _, e := range g.Entries {
+		if g.Subgrid {
+			// a <line-name-list>: every [] is kept (one per line)
+			var in []string
+			for _, n := range e.LineNames {
+				in = append(in, names(n))
+			}
+			switch e.Repeat {
+			case RepeatCount:
+				parts = append(parts, "repeat("+strconv.Itoa(e.Count)+", "+strings.Join(in, " ")+")")
+			case RepeatAutoFill:
+				parts = append(parts, "repeat(auto-fill, "+strings.Join(in, " ")+")")
+			default:
+				parts = append(parts, in...)
+			}
+			continue
+		}
 		if e.Repeat == RepeatNone {
 			if len(e.LineNames) > 0 && len(e.LineNames[0]) > 0 {
 				parts = append(parts, names(e.LineNames[0]))
@@ -1177,6 +1226,26 @@ func (c ColorScheme) String() string {
 		s += " only"
 	}
 	return s
+}
+
+// UsedDark reports whether the used color scheme is dark (CSS Color
+// Adjustment §2.1): the user's preferred scheme when the element supports
+// it, else the first scheme of the list the UA supports (light or dark);
+// normal means light.
+func (c ColorScheme) UsedDark(prefersDark bool) bool {
+	first := ""
+	for _, s := range c.Schemes {
+		if s != "light" && s != "dark" {
+			continue
+		}
+		if (s == "dark") == prefersDark {
+			return prefersDark
+		}
+		if first == "" {
+			first = s
+		}
+	}
+	return first == "dark"
 }
 
 // HasDark reports whether the scheme list includes dark.

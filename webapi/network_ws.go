@@ -206,17 +206,17 @@ func (w *Window) installWebSocket() {
 		if !ok {
 			c.DOMError("SyntaxError", "Failed to construct 'WebSocket': The URL '"+c.Str(0)+"' is invalid.")
 		}
-		switch rec.scheme {
+		switch rec.Scheme {
 		case "http":
-			rec.scheme = "ws"
+			rec.Scheme = "ws"
 		case "https":
-			rec.scheme = "wss"
+			rec.Scheme = "wss"
 		case "ws", "wss":
 		default:
-			c.DOMError("SyntaxError", "Failed to construct 'WebSocket': The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. '"+rec.scheme+"' is not allowed.")
+			c.DOMError("SyntaxError", "Failed to construct 'WebSocket': The URL's scheme must be either 'http', 'https', 'ws', or 'wss'. '"+rec.Scheme+"' is not allowed.")
 		}
-		if rec.hasFrag {
-			c.DOMError("SyntaxError", "Failed to construct 'WebSocket': The URL contains a fragment identifier ('"+rec.frag+"'). Fragment identifiers are not allowed in WebSocket URLs.")
+		if rec.HasFragment {
+			c.DOMError("SyntaxError", "Failed to construct 'WebSocket': The URL contains a fragment identifier ('"+rec.Fragment+"'). Fragment identifiers are not allowed in WebSocket URLs.")
 		}
 		var protocols []string
 		if c.Has(1) {
@@ -246,6 +246,7 @@ func (w *Window) installWebSocket() {
 		ws := &webSocket{w: w, url: rec.String(), binaryType: "blob", origin: w.origin()}
 		ws.SetJSObject(c.This.Object())
 		c.This.Object().SetHost(ws)
+		w.bf.sockets++ // until wsFinish (back/forward cache blocker)
 		w.wsConnect(ws, target, protocols)
 		return js.Undefined
 	}, 1)
@@ -338,6 +339,7 @@ func (w *Window) wsFinish(ws *webSocket, clean bool, code int, reason string, wi
 	}
 	ws.closed = true
 	ws.state = wsClosed
+	w.bf.sockets--
 	if withError {
 		w.FireEvent(ws, "error", false, false)
 	}
@@ -371,7 +373,7 @@ func (w *Window) wsTargetURL(rec *urlRec) (*urlRec, error) {
 		return rec, nil
 	}
 	r2, ok := parseURL(out.String(), nil)
-	if !ok || (r2.scheme != "ws" && r2.scheme != "wss") {
+	if !ok || (r2.Scheme != "ws" && r2.Scheme != "wss") {
 		return nil, errors.New("invalid WebSocket URL from the host")
 	}
 	return r2, nil
@@ -419,7 +421,7 @@ func (w *Window) wsConnect(ws *webSocket, rec *urlRec, protocols []string) {
 		ua = w.opts.UserAgent
 	}
 	target, err := netload.ParseURL(rec.String())
-	hostHeader := rec.hostPort()
+	hostHeader := rec.HostPort()
 	// SameSite: the handshake is a subresource request of this document,
 	// so its cookie context is the document's site for cookies (the
 	// top-level site, or the null site for opaque origins and cross-site
@@ -445,7 +447,7 @@ func (w *Window) wsConnect(ws *webSocket, rec *urlRec, protocols []string) {
 		fail(err.Error())
 		return
 	}
-	hostKey := netHostKey(&url.URL{Scheme: rec.scheme, Host: hostHeader})
+	hostKey := netHostKey(&url.URL{Scheme: rec.Scheme, Host: hostHeader})
 	if !nb.wsAcquire(hostKey) {
 		cancel()
 		wc.abort()
@@ -811,7 +813,7 @@ func (c *wsConn) enqueuePong(p []byte) {
 
 func wsOrigin(u string) string {
 	if rec, ok := parseURL(u, nil); ok {
-		return rec.origin()
+		return rec.Origin()
 	}
 	return ""
 }

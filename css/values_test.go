@@ -42,7 +42,6 @@ func TestParseColorExact(t *testing.T) {
 		{"color(srgb 1 0.5 0)", 255, 128, 0, 255},
 		{"color(srgb-linear 0.2140 0.2140 0.2140)", 127, 127, 127, 255},
 		{"color(srgb-linear 0.2158 0.2158 0.2158)", 128, 128, 128, 255},
-		{"color(display-p3 1 0 0)", 255, 0, 0, 255},
 		{"color(xyz-d65 0.9505 1 1.089)", 255, 255, 255, 255},
 		{"color-mix(in srgb, red 50%, blue)", 128, 0, 128, 255},
 		{"color-mix(in srgb, red, blue 25%)", 191, 0, 64, 255},
@@ -72,7 +71,8 @@ func TestParseColorApprox(t *testing.T) {
 		{"oklab(0.628 0.2249 0.1258)", 255, 0, 0},
 		{"lab(54.29 80.81 69.89)", 255, 0, 0},
 		{"lch(87.73 119.78 136.02)", 0, 255, 0},
-		{"color(rec2020 0.7919 0.2310 0.0739)", 255, 0, 0},
+		{"color(rec2020 0.8235 0.3285 0.1810)", 255, 0, 0}, // BT.1886 gamma 2.4
+		{"color(display-p3 0.9175 0.2003 0.1386)", 255, 0, 0},
 		{"color(a98-rgb 0.8584 0 0)", 255, 0, 0},
 		{"color(prophoto-rgb 0.7023 0.2757 0.1036)", 255, 0, 0},
 		{"color-mix(in oklab, white, black)", 99, 99, 99},
@@ -96,10 +96,10 @@ func TestParseColorInvalid(t *testing.T) {
 	for _, s := range []string{
 		"", "redd", "#12", "#12345", "#ggg", "rgb(1, 2)", "rgb(1 2 3 4)", "rgb(1, 2 3)",
 		"rgb(10%, 20, 30)", "rgba(1,2,3,)", "hsl(1, 2, 3)x", "rgb(1 2 3 / )", "rgb(1, 2, 3, 4, 5)",
-		"color(foo 1 2 3)", "color-mix(in srgb, red)", "color-mix(in srgb, red, blue, lime)",
+		"color(foo 1 2 3)", "color-mix(in srgb)", "color-mix(in srgb, red 101%)",
 		"color-mix(in srgb red, blue)", "color-mix(in foo, red, blue)", "color-mix(in srgb longer hue, red, blue)",
 		"rgb(from red r g b alpha)", "color(from red foo r g b)", "lab(from red l a)", "color-mix()",
-		"color-mix(in srgb, red 0%, blue 0%)", "hwb(0, 0%, 0%)", "lab(1, 2, 3)",
+		"hwb(0, 0%, 0%)", "lab(1, 2, 3)",
 	} {
 		if c, ok := ParseColor(s); ok {
 			t.Errorf("ParseColor(%q) should fail, got %v", s, c)
@@ -140,9 +140,9 @@ func TestColorSpaceSerialization(t *testing.T) {
 		{"rgb(from red calc(r * 2) g b)", "color(srgb 2 0 0)"},
 		{"rgb(from red none g b)", "color(srgb none 0 0)"},
 		{"hsl(from red h calc(s * 2) l)", "color(srgb 1.5 -0.5 -0.5)"},
-		{"lab(from lab(50 none 30) l a b)", "lab(50 0 30)"},
-		{"lch(from lch(50 30 none) l c h)", "lch(50 30 0)"},
-		{"lab(from red l a b)", "lab(54.29 80.8198 69.8997)"},
+		{"lab(from lab(50 none 30) l a b)", "lab(50 none 30)"},
+		{"lch(from lch(50 30 none) l c h)", "lch(50 30 none)"},
+		{"lab(from red l a b)", "lab(54.2905 80.8049 69.891)"},
 		{"lab(50% 40% -30%)", "lab(50 50 -37.5)"},
 		{"lab(150 0 0)", "lab(100 0 0)"},
 		{"lch(50 -10 30)", "lch(50 0 30)"},
@@ -166,8 +166,8 @@ func TestColorSpaceSerialization(t *testing.T) {
 		{"light-dark(lab(50 40 30), red)", "lab(50 40 30)"},
 		{"hsl(120 100% 25%)", "rgb(0, 128, 0)"},
 		{"hwb(120 20% 30% / 0.4)", "rgba(51, 179, 51, 0.4)"},
-		{"rgb(none 128 255)", "rgb(0, 128, 255)"},
-		{"rgb(255 0 0 / none)", "rgba(255, 0, 0, 0)"},
+		{"rgb(none 128 255)", "color(srgb none 0.501961 1)"},
+		{"rgb(255 0 0 / none)", "color(srgb 1 0 0 / none)"},
 	} {
 		c, ok := ParseColor(tt.in)
 		if !ok {

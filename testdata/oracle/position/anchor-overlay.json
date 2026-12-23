@@ -1,0 +1,24 @@
+{
+  "title": "CSS anchor positioning (anchor-name, position-anchor, anchor(), position-area) places overlays next to their anchor",
+  "source": "dogfood reduction (github.com branch picker and every Primer AnchoredOverlay menu opens at the viewport's top-left corner)",
+  "probes": [
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#o",
+      "note": "expect left = button left, top = button bottom"
+    },
+    {
+      "layout": "#p",
+      "note": "position-area: bottom span-right"
+    },
+    {
+      "layout": "#q"
+    },
+    {
+      "js": "CSS.supports('anchor-name','--a')"
+    }
+  ],
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium (all support anchor positioning): our bug."
+}

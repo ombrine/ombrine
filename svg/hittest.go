@@ -65,7 +65,7 @@ func (r *renderer) hitNode(cx *ctx, n *dom.Node, ps *css.ComputedStyle, p geom.P
 		}
 		return r.hitViewport(cx, n, cs, geom.RectXYWH(x, y, w, h), nil, p)
 	case "use":
-		t := r.hrefElement(n)
+		t := r.useTarget(n)
 		if t == nil || cx.useDepth >= MaxUseDepth || r.active[t] || t.Contains(n) {
 			return nil
 		}
@@ -78,6 +78,7 @@ func (r *renderer) hitNode(cx *ctx, n *dom.Node, ps *css.ComputedStyle, p geom.P
 		}
 		r.active[t] = true
 		defer delete(r.active, t)
+		defer r.enterDoc(t)()
 		cc := *cx
 		cc.ctm = m
 		cc.useDepth++

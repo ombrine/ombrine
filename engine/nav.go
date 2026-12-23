@@ -51,6 +51,9 @@ type pendingNav struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	perf   *navPerf // navigation timing (perftiming.go)
+	// stream is the rest of a streamed HTML response (streamparse.go),
+	// set when the navigation completes; commit hands it to the document
+	stream *netload.Stream
 }
 
 // histEntry is one session history entry.
@@ -62,6 +65,8 @@ type histEntry struct {
 	docGen      uint64 // document that owns the entry (same-document traversal)
 	scrollX     float64
 	scrollY     float64
+	scrollSaved bool // scrollX/Y hold a persisted position (saveScroll)
+	emptyFrag   bool // url has an empty fragment (a bare trailing "#")
 	method      string
 	body        []byte
 	contentType string
@@ -72,6 +77,9 @@ type histEntry struct {
 	initiator *url.URL
 	initial   bool // the initial about:blank
 	size      int  // approximate retained bytes (pushHist, setHist)
+	// bfReasons is why the entry's document was not kept in (or was
+	// evicted from) the back/forward cache: notRestoredReasons (bfcache.go)
+	bfReasons []string
 }
 
 // Session history bounds: at most maxHistEntries entries and about
@@ -123,6 +131,9 @@ func (p *Page) trimHist() {
 	if drop > 0 {
 		p.hist = append([]*histEntry(nil), p.hist[drop:]...)
 		p.histIdx -= drop
+	}
+	if len(p.bf.entries) > 0 {
+		p.bfPrune() // documents whose entries were dropped (bfcache.go)
 	}
 }
 
@@ -200,6 +211,7 @@ func (p *Page) setLoading(v bool) {
 		return
 	}
 	p.loading = v
+	gcBoost(v) // gcboost.go
 	if p.cfg.OnLoading != nil {
 		p.cfg.OnLoading(v)
 	}
@@ -313,7 +325,7 @@ func (p *Page) navigate(req navRequest) {
 	// same-document fragment navigation
 	if !req.reload && !req.viewSource && !req.traversal && (req.method == "" || req.method == "GET") &&
 		p.cur != nil && strings.Contains(raw, "#") && sameDocURL(p.cur.url, u) && !p.cur.viewSource {
-		p.fragmentNavigate(u, req.replace)
+		p.fragmentNavigate(u, req.replace, emptyFragment(raw))
 		return
 	}
 	// a page-initiated navigation never cancels the user's pending one
@@ -367,8 +379,19 @@ func (p *Page) navigate(req navRequest) {
 				p.post("networking", func() { p.navDone(nav, nil, fmt.Errorf("internal error: %v", r)) })
 			}
 		}()
-		resp, err := nav.perf.fetch(loader, ctx, nreq)
-		p.post("networking", func() { p.navDone(nav, resp, err) })
+		resp, st, err := nav.perf.fetchStream(loader, ctx, nreq)
+		if st != nil && (resp.ContentType != "text/html" || req.viewSource) {
+			// only HTML documents are parsed as they arrive
+			rest, rerr := st.ReadAll()
+			resp.Body = append(resp.Body, rest...)
+			if rerr != nil {
+				resp, err = nil, rerr
+			}
+			st = nil
+		}
+		if !p.post("networking", func() { nav.stream = st; p.navDone(nav, resp, err) }) && st != nil {
+			st.Close()
+		}
 	}()
 }
 
@@ -391,6 +414,9 @@ func (p *Page) navDone(nav *pendingNav, resp *netload.Response, err error) {
 	}
 	p.mu.Unlock()
 	if !current {
+		if nav.stream != nil {
+			nav.stream.Close()
+		}
 		return
 	}
 	if errors.Is(err, context.Canceled) {
@@ -413,7 +439,15 @@ func sameDocURL(a, b *url.URL) bool {
 
 // commit replaces the current document with the navigation response.
 func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
-	defer nav.cancel()
+	streamed := false // the document took over the fetch (streamparse.go)
+	defer func() {
+		if !streamed {
+			if nav.stream != nil {
+				nav.stream.Close()
+			}
+			nav.cancel()
+		}
+	}()
 	req := nav.req
 	finalURL := nav.u
 	if resp != nil && resp.URL != nil {
@@ -421,11 +455,15 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 	}
 	if old := p.cur; old != nil {
 		p.saveScroll()
-		nav.perf.unload(old, finalURL) // old.unload(), timed
+		if !p.bfStore(old, req) { // kept in the back/forward cache (bfcache.go)?
+			nav.perf.unload(old, finalURL) // old.unload(), timed
+		}
 	}
 	// about:blank inherits the initiator's origin; error pages are opaque
 	p.perfNext = nav.perf.timing(req, resp, finalURL) // read by newDocIn (perftiming.go)
+	p.bfNotRestored(req)
 	ds := p.newDocIn(finalURL, nil, nil, sandboxFlags{}, req.source, err != nil)
+	p.bfCommitted(ds, resp, err)
 	ds.adoptResponseAddrSpace(resp, err)
 	ds.viewSource = req.viewSource
 	p.install(ds)
@@ -466,6 +504,9 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 	default:
 		p.pushHist(entry)
 	}
+	if len(p.bf.entries) > 0 {
+		p.bfPrune()
+	}
 	p.notifyHistory()
 	if errors.Is(err, errConfirmResubmit) {
 		ds.loadString(p.resubmitPageHTML(ds, finalURL), finalURL)
@@ -476,7 +517,10 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 		return
 	}
 	p.recordVisit(req, finalURL)
+	ds.navStream, ds.navCancel = nav.stream, nav.cancel
 	ds.loadResponse(resp)
+	streamed = ds.stream != nil
+	ds.navStream, ds.navCancel = nil, nil
 }
 
 // recordVisit adds a successful top-level navigation to the profile's
@@ -526,21 +570,28 @@ h1{font-size:22px;margin:0 0 12px} p{line-height:1.5} code{word-break:break-all;
 }
 
 // fragmentNavigate scrolls to a fragment without reloading.
-func (p *Page) fragmentNavigate(u *url.URL, replace bool) {
+// emptyFrag marks a URL ending in a bare "#" (an empty fragment: the top
+// of the document).
+func (p *Page) fragmentNavigate(u *url.URL, replace, emptyFrag bool) {
 	ds := p.cur
-	old := ds.url
+	old, oldEmpty, oldStr := ds.url, ds.emptyFrag, ds.urlString()
 	p.saveScroll()
-	ds.setURL(u)
-	entry := &histEntry{url: u, docGen: ds.gen}
+	ds.setURLFrag(u, emptyFrag)
+	entry := &histEntry{url: u, docGen: ds.gen, emptyFrag: ds.emptyFrag}
 	if replace && p.histIdx >= 0 {
 		p.setHist(p.histIdx, entry)
 	} else {
 		p.pushHist(entry) // bounded like every other history append
 	}
 	p.notifyHistory()
+	// HTML "navigate to a fragment": popstate (state null), scroll to
+	// the fragment, then hashchange as a task, as in Chromium and Firefox
+	if ps, ok := ds.win.(interface{ FirePopStateURL(state any, url string) }); ok {
+		ps.FirePopStateURL(nil, ds.urlString())
+	}
 	ds.scrollToFragment()
-	if old.Fragment != u.Fragment {
-		ds.fireHashChange(old.String(), u.String())
+	if old.Fragment != u.Fragment || oldEmpty != ds.emptyFrag {
+		ds.fireHashChange(oldStr, ds.urlString())
 	}
 }
 
@@ -549,6 +600,7 @@ func (p *Page) saveScroll() {
 		e := p.hist[p.histIdx]
 		if e.docGen == p.cur.gen {
 			e.scrollX, e.scrollY = p.cur.scrollX, p.cur.scrollY
+			e.scrollSaved = true
 		}
 	}
 }
@@ -577,11 +629,14 @@ func (p *Page) historyGoFrom(delta int, pageInit bool) {
 				p.setLoading(false)
 			}
 		}
-		oldURL := ds.url
+		oldURL, oldEmpty := ds.url, ds.emptyFrag
 		p.histIdx = idx
-		ds.setURL(e.url)
+		ds.setURLFrag(e.url, e.emptyFrag)
 		p.notifyHistory()
-		ds.fireTraversal(e, oldURL)
+		ds.fireTraversal(e, oldURL, oldEmpty)
+		return
+	}
+	if p.bfRestore(idx, pageInit) { // back/forward cache (bfcache.go)
 		return
 	}
 	if e.method == "POST" {
@@ -630,8 +685,9 @@ func (p *Page) pushState(state any, title, rawURL string, replace bool) error {
 	if ds == nil {
 		return errors.New("no document")
 	}
-	u := ds.url
+	u, emptyFrag := ds.url, ds.emptyFrag
 	if rawURL != "" {
+		emptyFrag = emptyFragment(rawURL)
 		nu, err := netload.Resolve(ds.baseURL(), rawURL)
 		if err != nil {
 			return &dom.DOMException{Name: "SecurityError", Message: "invalid URL"}
@@ -642,16 +698,16 @@ func (p *Page) pushState(state any, title, rawURL string, replace bool) error {
 		u = nu
 	}
 	p.saveScroll()
-	entry := &histEntry{url: u, state: state, hasState: true, docGen: ds.gen, title: title}
+	entry := &histEntry{url: u, state: state, hasState: true, docGen: ds.gen, title: title, emptyFrag: emptyFrag && u.Fragment == ""}
 	if replace && p.histIdx >= 0 {
 		old := p.hist[p.histIdx]
-		entry.scrollX, entry.scrollY = old.scrollX, old.scrollY
+		entry.scrollX, entry.scrollY, entry.scrollSaved = old.scrollX, old.scrollY, old.scrollSaved
 		entry.method, entry.body, entry.contentType, entry.initiator = old.method, old.body, old.contentType, old.initiator
 		p.setHist(p.histIdx, entry)
 	} else {
 		p.pushHist(entry)
 	}
-	ds.setURL(u)
+	ds.setURLFrag(u, emptyFrag)
 	p.notifyHistory()
 	return nil
 }

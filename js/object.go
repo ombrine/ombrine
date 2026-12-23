@@ -163,31 +163,58 @@ type transKey struct {
 }
 
 // Shape describes the layout of an object's named properties.
+//
+// Shapes along a transition chain share one props backing array (like
+// V8's descriptor arrays): the first child of a shape whose array has room
+// extends it in place (tail marks that the slot after len(props) is taken),
+// later siblings copy. A chain of n additions thus costs O(n) memory
+// instead of O(n^2). Shapes sharing an array also share its lookup index
+// (lin): entry i of the array is the same for all of them, so a key found
+// at i is valid for a shape exactly when i < len(props). Dictionary shapes
+// always own their array and index.
 type Shape struct {
 	props   []shapeProp
-	index   map[PropertyKey]int
-	trans   map[transKey]*Shape
+	lin     *shapeLineage
+	trans1k transKey // first transition (most shapes have one)
+	trans1  *Shape
+	trans   map[transKey]*Shape // further transitions
 	dict    bool
+	tail    bool  // props[len:len+1] of the backing array belongs to a child
+	own     int32 // props entries this shape added to the backing array
 	version uint32
 	deleted int
 	idxKeys int // number of array-index keys stored in the shape
 	enum    *enumCache
 }
 
+// shapeLineage is the lookup index of a props backing array, covering its
+// first n entries (built on demand for shapes with more than 8 props).
+type shapeLineage struct {
+	index map[PropertyKey]int
+	n     int
+}
+
 // enumCache lists a (non-dictionary) shape's enumerable string keys, for
-// for-in.
+// for-in and Object.keys/values/entries (vals are shared: copy them before
+// handing them to script).
 type enumCache struct {
-	keys []PropertyKey
-	vals []Value
+	keys     []PropertyKey
+	vals     []Value
+	slots    []int32 // slot of each key
+	accessor bool    // some of them are accessors
 }
 
 func (s *Shape) enumKeys() *enumCache {
 	if s.enum == nil {
 		e := &enumCache{}
-		for _, p := range s.props {
+		for i, p := range s.props {
 			if p.flags&(pEnumerable|pDeleted) == pEnumerable && p.key.sym == nil {
 				e.keys = append(e.keys, p.key)
 				e.vals = append(e.vals, wstr(p.key.name))
+				e.slots = append(e.slots, int32(i))
+				if p.flags&pAccessor != 0 {
+					e.accessor = true
+				}
 			}
 		}
 		s.enum = e
@@ -219,16 +246,10 @@ const maxShapeTransitions = 64
 func newRootShape() *Shape { return &Shape{} }
 
 func (s *Shape) lookup(k PropertyKey) int {
-	if s.index != nil {
-		if i, ok := s.index[k]; ok {
-			return i
-		}
-		return -1
-	}
 	n := len(s.props)
-	if n > 8 {
-		s.buildIndex()
-		if i, ok := s.index[k]; ok {
+	if n > 8 || (s.lin != nil && s.lin.index != nil) {
+		l := s.indexed()
+		if i, ok := l.index[k]; ok && i < n {
 			return i
 		}
 		return -1
@@ -242,36 +263,75 @@ func (s *Shape) lookup(k PropertyKey) int {
 	return -1
 }
 
-func (s *Shape) buildIndex() {
-	s.index = make(map[PropertyKey]int, len(s.props))
-	for i, p := range s.props {
-		if p.flags&pDeleted == 0 {
-			s.index[p.key] = i
-		}
+// indexed returns s's lineage with its index covering all of s.props.
+func (s *Shape) indexed() *shapeLineage {
+	l := s.lin
+	if l == nil {
+		l = &shapeLineage{}
+		s.lin = l
 	}
+	if l.index == nil {
+		l.index = make(map[PropertyKey]int, len(s.props))
+		l.n = 0
+	}
+	if l.n < len(s.props) {
+		for i := l.n; i < len(s.props); i++ {
+			if p := &s.props[i]; p.flags&pDeleted == 0 {
+				l.index[p.key] = i
+			}
+		}
+		l.n = len(s.props)
+	}
+	return l
 }
 
 // withProp returns the shape after adding key (non-dict shapes).
 func (s *Shape) withProp(k PropertyKey, f propFlags) *Shape {
 	tk := transKey{k, f}
-	if s.trans != nil {
-		if ns, ok := s.trans[tk]; ok {
-			return ns
+	if s.trans1 != nil {
+		if s.trans1k == tk {
+			return s.trans1
+		}
+		if s.trans != nil {
+			if ns, ok := s.trans[tk]; ok {
+				return ns
+			}
 		}
 	}
-	ns := &Shape{props: make([]shapeProp, len(s.props)+1), idxKeys: s.idxKeys}
-	copy(ns.props, s.props)
-	ns.props[len(s.props)] = shapeProp{k, f}
+	n := len(s.props)
+	ns := &Shape{idxKeys: s.idxKeys}
+	if !s.tail && n < cap(s.props) {
+		// extend the shared backing array in place
+		s.tail = true
+		ns.props = s.props[:n+1]
+		ns.lin = s.lin
+		ns.own = 1
+	} else {
+		c := n + 1
+		if n >= 4 {
+			c += n / 2
+		} else {
+			c += 2
+		}
+		ns.props = make([]shapeProp, n+1, c)
+		copy(ns.props, s.props)
+		ns.own = int32(n + 1)
+	}
+	ns.props[n] = shapeProp{k, f}
 	if k.sym == nil && maybeIndex(k.name) {
 		if _, ok := arrayIndex(k.name); ok {
 			ns.idxKeys++
 		}
 	}
-	if s.trans == nil {
-		s.trans = make(map[transKey]*Shape)
-	}
-	if len(s.trans) < 256 {
-		s.trans[tk] = ns
+	if s.trans1 == nil {
+		s.trans1k, s.trans1 = tk, ns
+	} else {
+		if s.trans == nil {
+			s.trans = make(map[transKey]*Shape)
+		}
+		if len(s.trans) < 255 {
+			s.trans[tk] = ns
+		}
 	}
 	return ns
 }
@@ -283,7 +343,8 @@ func (s *Shape) toDict() *Shape {
 			ns.props = append(ns.props, p)
 		}
 	}
-	ns.buildIndex()
+	ns.own = int32(cap(ns.props))
+	ns.indexed()
 	return ns
 }
 
@@ -568,11 +629,11 @@ func (o *Object) ordinaryGetOwn(k PropertyKey) (PropertyDescriptor, bool) {
 func (o *Object) addSlot(k PropertyKey, f propFlags, v Value) {
 	sh := o.shape
 	if sh.dict {
+		l := sh.indexed()
 		sh.props = append(sh.props, shapeProp{k, f})
-		if sh.index == nil {
-			sh.buildIndex()
-		}
-		sh.index[k] = len(sh.props) - 1
+		sh.own = int32(cap(sh.props))
+		l.index[k] = len(sh.props) - 1
+		l.n = len(sh.props)
 		sh.version++
 		if k.sym == nil && maybeIndex(k.name) {
 			if _, ok := arrayIndex(k.name); ok {
@@ -619,7 +680,7 @@ func (o *Object) removeSlot(s int) {
 	}
 	sh.props[s].flags = pDeleted
 	sh.props[s].key = PropertyKey{}
-	delete(sh.index, k)
+	delete(sh.indexed().index, k)
 	o.slots[s] = Undefined
 	sh.deleted++
 	sh.version++
@@ -633,8 +694,8 @@ func (o *Object) removeSlot(s int) {
 				ns = append(ns, o.slots[i])
 			}
 		}
-		nsh := &Shape{dict: true, props: np, idxKeys: sh.idxKeys, version: sh.version + 1}
-		nsh.buildIndex()
+		nsh := &Shape{dict: true, props: np, idxKeys: sh.idxKeys, version: sh.version + 1, own: int32(cap(np))}
+		nsh.indexed()
 		o.shape = nsh
 		o.slots = ns
 	}
@@ -847,6 +908,13 @@ func (o *Object) preventExtensions(rt *Runtime) (bool, error) {
 	}
 	if o.class == classTypedArray {
 		// fixed length typed arrays: fine
+	}
+	if h, ok := o.ex.(*hostExotic); ok {
+		if dh, ok := h.hooks.(HostDefineHooks); ok {
+			if ok, err := h.hookPreventExtensions(rt, dh); err != nil || !ok {
+				return ok, err
+			}
+		}
 	}
 	o.flags |= ofNonExtensible
 	return true, nil

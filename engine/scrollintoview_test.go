@@ -77,3 +77,43 @@ addEventListener('load',function(){
 		t.Errorf("frame scrollY/page scrollY/frame bottom/innerHeight = %q, want \"720 1100 600 600\"", got)
 	}
 }
+
+// TestScrollIntoViewFixedAncestor: focus() and scrollIntoView() on an
+// element inside a position:fixed box (its own transform included: the
+// wapo paywall drawer, the airbnb cookie banner) never scroll the
+// viewport, which cannot move the box; scroll containers inside it still
+// scroll. A fixed box inside a transformed ancestor scrolls with the
+// page, so the viewport does scroll for it. visibility:hidden elements
+// are not focusable (focus() neither focuses nor scrolls).
+func TestScrollIntoViewFixedAncestor(t *testing.T) {
+	got := sivResult(t, `<!doctype html><html><head><style>
+body{margin:0} .tall{height:5000px}
+.fx{position:fixed;left:0;right:0;height:120px}
+#d1{bottom:0;transform:translateY(100%)}
+#d2{top:720px;translate:0 0}
+#d2 .sc{overflow:auto;max-height:60px} #d2 .sc p{height:200px;margin:0}
+#d3{top:900px}
+#abs{position:absolute;top:2000px}
+#tr{transform:translateZ(0);margin-top:3000px;height:10px}
+#tr .fx{top:0}
+#hid{visibility:hidden;position:absolute;top:4000px}
+</style></head><body><div class=tall></div>
+<div class=fx id=d1><button id=b1>drawer</button></div>
+<div class=fx id=d2><div class=sc id=sc><p></p><button id=b2>banner</button></div></div>
+<div class=fx id=d3><div id=abs><button id=b3>abs in fixed</button></div></div>
+<div id=tr><div class=fx><button id=b4>fixed in transform</button></div></div>
+<button id=hid>hidden</button>
+<script>
+var out=[], $=function(i){return document.getElementById(i)};
+$('b1').focus(); out.push(scrollY, document.activeElement.id);
+$('b2').focus(); out.push(scrollY, $('sc').scrollTop>0);
+$('b3').focus(); out.push(scrollY);
+$('b1').scrollIntoView(); out.push(scrollY);
+$('hid').focus(); out.push(scrollY, document.activeElement.id);
+$('b4').scrollIntoView(); out.push(scrollY>2000);
+console.log('RESULT '+out.join(' '));
+</script></body></html>`)
+	if want := "0 b1 0 true 0 0 0 b3 true"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Inserting an iframe creates its initial about:blank document synchronously; a src navigation replaces it</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}iframe{width:20px;height:20px;border:0}</style></head>
+<body>
+<div id=host></div>
+<script>
+var log = [], R = {}, host = document.getElementById("host");
+function info(f) {
+  var d = f.contentDocument, w = f.contentWindow;
+  if (!d) return null;
+  return {url: d.URL, ready: d.readyState, sameDoc: w.document === d, html: d.documentElement && d.documentElement.outerHTML,
+    origin: w.origin === location.origin, href: w.location.href, compat: d.compatMode, type: d.contentType,
+    charset: d.characterSet, parent: w.parent === window, frameElement: w.frameElement === f};
+}
+// no src: the initial document loads during the insertion
+var f1 = document.createElement("iframe");
+f1.onload = function() { log.push("f1 load:" + f1.contentDocument.readyState) };
+log.push("append f1");
+host.appendChild(f1);
+log.push("appended f1");
+var d1 = f1.contentDocument, w1 = f1.contentWindow;
+R.noSrc = info(f1);
+// src="about:blank": no navigation either
+var f2 = document.createElement("iframe");
+f2.src = "about:blank";
+f2.onload = function() { log.push("f2 load") };
+log.push("append f2");
+host.appendChild(f2);
+log.push("appended f2");
+var d2 = f2.contentDocument;
+R.blankSrc = info(f2);
+// a real src: about:blank first, replaced when the navigation commits;
+// the initial document's load event does not fire
+var f3 = document.createElement("iframe");
+f3.src = "iframe-initial-about-blank-child.html";
+f3.onload = function() { log.push("f3 load:" + f3.contentDocument.URL.split("/").pop()) };
+log.push("append f3");
+host.appendChild(f3);
+log.push("appended f3");
+var d3 = f3.contentDocument;
+R.realSrc = info(f3);
+// content written into the initial document before the navigation commits
+d3.body.textContent = "temp";
+// removed and re-inserted: a new browsing context with a new document
+var f4 = document.createElement("iframe");
+host.appendChild(f4);
+var d4 = f4.contentDocument;
+f4.remove();
+R.removed = {doc: f4.contentDocument, win: f4.contentWindow};
+host.appendChild(f4);
+R.reinserted = {fresh: f4.contentDocument !== d4, url: f4.contentDocument && f4.contentDocument.URL};
+onload = function() {
+  R.afterLoad = {
+    f1same: f1.contentDocument === d1, f1win: f1.contentWindow === w1,
+    f2same: f2.contentDocument === d2,
+    f3replaced: f3.contentDocument !== d3, f3url: f3.contentDocument.URL.split("/").pop(),
+    f3text: f3.contentDocument.body.textContent.trim()
+  };
+  log.push("window load");
+};
+</script>
+</body></html>

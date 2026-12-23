@@ -1,0 +1,9 @@
+{
+  "title": "U+2028 LINE SEPARATOR is not a forced line break in HTML text (pre-wrap and normal white-space)",
+  "source": "dogfood round 2 (bsky.app: posts written on iOS contain U+2028 before paragraph breaks and show two extra blank lines per paragraph), rewritten",
+  "probes": [
+    {
+      "js": "['a','b','c'].map(function(id){return document.getElementById(id).getBoundingClientRect().height})"
+    }
+  ]
+}

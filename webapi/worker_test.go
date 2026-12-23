@@ -162,7 +162,8 @@ fetch("data.txt").then(function(r) { return r.text() }).then(function(t) {
 	})
 	e := workerEnv(t, s)
 	e.Run(`var log = []; new Worker("/w.js").onmessage = function(e) { log.push(e.data) };`)
-	if got := waitLog(t, e, 1); got != "hello data|hello data|null|number" {
+	// responseXML is [Exposed=Window]: not in workers
+	if got := waitLog(t, e, 1); got != "hello data|hello data|undefined|number" {
 		t.Errorf("got %s", got)
 	}
 }
@@ -417,5 +418,34 @@ var w = new Worker("/throw.js"); w.addEventListener("error", function(e) { log.p
 	}
 	if n := strings.Count(e.ConsoleText(), "RangeError: up"); n != 1 {
 		t.Errorf("printed %d times: %s", n, e.ConsoleText())
+	}
+}
+
+// Window-only setup that workers need too: WebIDL @@iterator on item()+length
+// interfaces (an "idb" upgrade handler iterating db.objectStoreNames threw),
+// geometry interfaces (no DOMMatrix strings, no DOMRectList), no
+// SharedArrayBuffer without cross-origin isolation.
+func TestWorkerIndexedIteratorsAndGeometry(t *testing.T) {
+	s := newWorkerServer(t, map[string]string{
+		"/w.js": js + "\n" + `
+var out = [typeof DOMStringList.prototype[Symbol.iterator], DOMStringList.prototype[Symbol.iterator] === Array.prototype.values,
+  typeof DOMRect, new DOMRect(1, 2, 3, 4).right, new DOMMatrix([1, 0, 0, 1, 5, 6]).f, typeof DOMRectList,
+  typeof SharedArrayBuffer];
+try { new DOMMatrix("scale(2)"); out.push("no-throw") } catch (e) { out.push(e.name) }
+var rq = indexedDB.open("dsl", 1);
+rq.onupgradeneeded = function() {
+  var db = rq.result; db.createObjectStore("a"); db.createObjectStore("b");
+  try { var n = []; for (var s of db.objectStoreNames) n.push(s); out.push(n.join("|")) } catch (e) { out.push("EXC " + e.name) }
+};
+rq.onsuccess = function() { postMessage(out.join(" ")) };
+rq.onerror = function() { postMessage("error " + rq.error) };
+`,
+	})
+	e := workerEnv(t, s)
+	e.Run(`var log = []; var w = new Worker("/w.js"); w.onmessage = function(e) { log.push(e.data) };`)
+	got := waitLog(t, e, 1)
+	want := "function true function 4 6 undefined undefined TypeError a|b"
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
 	}
 }

@@ -3,11 +3,13 @@ package regexp
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 	"unicode"
+	"unicode/utf16"
 )
 
 func TestGroupAPI(t *testing.T) {
@@ -278,6 +280,42 @@ func TestCanonicalizeLegacy(t *testing.T) {
 	for c, want := range cases {
 		if got := canonicalize(c, false); got != want {
 			t.Errorf("canonicalize(%U) = %U, want %U", c, got, want)
+		}
+	}
+}
+
+// TestClassStringBudget: v-mode properties of strings are expanded per
+// occurrence; repeating them must fail fast instead of allocating
+// gigabytes (URLPattern compiles every component with the v flag).
+func TestClassStringBudget(t *testing.T) {
+	enc := func(s string) []uint16 { return utf16.Encode([]rune(s)) }
+	ok := []string{`^\p{RGI_Emoji}+$`, `[\p{RGI_Emoji}--\q{abc}]`, `[\p{RGI_Emoji}&&\p{Basic_Emoji}]`,
+		`(?:\p{RGI_Emoji}|\p{RGI_Emoji_Flag_Sequence})`}
+	for _, s := range ok {
+		if _, err := Compile(enc(s), Flags{UnicodeSets: true, IgnoreCase: true}); err != nil {
+			t.Errorf("%s: %v", s, err)
+		}
+	}
+	r := strings.Repeat
+	for _, s := range []string{
+		"(" + r(`\p{RGI_Emoji}`, 5000) + ")",
+		"[" + r(`\p{RGI_Emoji}`, 5000) + "]",
+		"[" + r(`[\p{RGI_Emoji}]`, 5000) + "]",
+		`[\p{RGI_Emoji}` + r(`--\p{RGI_Emoji}`, 5000) + "]",
+		`[\p{RGI_Emoji}` + r(`&&\p{RGI_Emoji}`, 5000) + "]",
+		r(`(?:\p{RGI_Emoji})`, 5000),
+	} {
+		var m0, m1 runtime.MemStats
+		runtime.ReadMemStats(&m0)
+		start := time.Now()
+		_, err := Compile(enc(s), Flags{UnicodeSets: true, IgnoreCase: true})
+		d := time.Since(start)
+		runtime.ReadMemStats(&m1)
+		if err == nil {
+			t.Errorf("%.40s...: compiled", s)
+		}
+		if a := m1.TotalAlloc - m0.TotalAlloc; a > 256<<20 || d > 2*time.Second {
+			t.Errorf("%.40s...: %d MiB, %v", s, a>>20, d)
 		}
 	}
 }

@@ -16,7 +16,6 @@ import (
 	"sync"
 
 	"browser/js"
-	"browser/netload"
 )
 
 const (
@@ -64,7 +63,7 @@ type lockReq struct {
 }
 
 func (w *Window) installLocks() {
-	if w.wk != nil || !netload.IsPotentiallyTrustworthy(w.docURL()) {
+	if w.wk != nil || !w.secureContext() {
 		return // [SecureContext]
 	}
 	cl := &lockClient{w: w, id: newUUID(), helper: js.Undefined}
@@ -75,10 +74,10 @@ func (w *Window) installLocks() {
 	w.setToStringTag(lk.Proto(), "Lock")
 
 	lm := w.DefineClass("LockManager", "", nil, 0)
-	lm.Method("request", 2, func(c *Call) js.Value {
+	lm.PromiseMethod("request", 2, func(c *Call) js.Value {
 		return w.promiseCall(func() js.Value { return w.lockRequest(c, HostAs[*lockClient](c)) })
 	})
-	lm.Method("query", 0, func(c *Call) js.Value {
+	lm.PromiseMethod("query", 0, func(c *Call) js.Value {
 		return w.promiseCall(func() js.Value { return w.lockQuery(c, HostAs[*lockClient](c)) })
 	})
 	w.setToStringTag(lm.Proto(), "LockManager")
@@ -143,7 +142,7 @@ func (w *Window) lockRequest(c *Call, cl *lockClient) js.Value {
 			}
 		}
 		if v := c.Get(opts, "signal"); !v.IsUndefined() {
-			s, ok := ArgHostValue[*AbortSignal](v)
+			s, ok := w.abortSignalOf(v)
 			if !ok {
 				c.TypeError("Failed to read the 'signal' property from 'LockOptions': Failed to convert value to 'AbortSignal'.")
 			}

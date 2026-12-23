@@ -1,0 +1,20 @@
+{
+ "comment": "WPT expectations for pointerlock/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/pointerlock/idlharness.window.html": {
+   "fail": [
+    "Document interface: attribute onpointerlockchange",
+    "Document interface: attribute onpointerlockerror",
+    "Document interface: operation exitPointerLock()",
+    "Document interface: window.document must inherit property \"exitPointerLock()\" with the proper type",
+    "Document interface: window.document must inherit property \"onpointerlockchange\" with the proper type",
+    "Document interface: window.document must inherit property \"onpointerlockerror\" with the proper type",
+    "Element interface: calling requestPointerLock(optional PointerLockOptions) on window.document.documentElement with too few arguments must throw TypeError",
+    "Element interface: operation requestPointerLock(optional PointerLockOptions)",
+    "Element interface: window.document.documentElement must inherit property \"requestPointerLock(optional PointerLockOptions)\" with the proper type",
+    "ShadowRoot interface: attribute pointerLockElement"
+   ]
+  }
+ }
+}

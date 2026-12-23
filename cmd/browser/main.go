@@ -7,6 +7,11 @@
 //	browser -headless -w 1280 -h 800 -o out.png [-wait 2s] [-full] URL
 //	browser -headless -dump-dom URL
 //	browser -text [-cols 100] URL                   page as a text grid
+//	browser -lang fr-FR,fr [URL]                    preferred languages
+//
+// The GUI's navigator.languages / Accept-Language / Intl default locale
+// follow the OS locale; headless and -text runs use en-US so their output
+// does not depend on the machine ("-lang os" opts in).
 package main
 
 import (
@@ -24,6 +29,7 @@ import (
 
 	"browser/engine"
 	"browser/html"
+	"browser/internal/gctune"
 	"browser/netload"
 	"browser/platform"
 	"browser/profile"
@@ -31,6 +37,7 @@ import (
 )
 
 func main() {
+	gctune.Start(gctune.Config{}) // heap-goal floor + soft memory limit (internal/gctune)
 	headless := flag.Bool("headless", false, "render without a window and write a screenshot")
 	width := flag.Int("w", 1280, "viewport width (CSS px)")
 	height := flag.Int("h", 800, "viewport height (CSS px)")
@@ -48,12 +55,15 @@ func main() {
 	textCols := flag.Int("cols", 100, "text grid width in cells (-text)")
 	profileDir := flag.String("profile", "", "profile directory (cookies, history, bookmarks, cache, localStorage); default $XDG_DATA_HOME/browser-go/profile")
 	private := flag.Bool("private", false, "private browsing: in-memory profile, nothing is written to disk")
+	lang := flag.String("lang", "", "preferred languages as navigator.languages / Accept-Language, comma-separated (e.g. fr-FR,fr); \"os\" = the OS locale; default: the OS locale in the GUI, en-US headless")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: browser [flags] [URL or file]\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
 	target := strings.Join(flag.Args(), " ")
+	gui := !*textMode && !*headless && *out == "" && !*dumpDOM
+	netload.SetSystemLanguages(preferredLanguages(*lang, gui, platform.PreferredLanguages, netload.OSLanguages))
 
 	if *textMode {
 		if target == "" {
@@ -91,6 +101,24 @@ func main() {
 		fmt.Fprintln(os.Stderr, "browser:", runErr)
 		os.Exit(1)
 	}
+}
+
+// preferredLanguages resolves the -lang flag: an explicit list as given;
+// "os" (or no flag in the GUI) the OS locale, preferring the platform's
+// preferred-language list (macOS) over the locale environment; otherwise
+// en-US, so that headless output is reproducible.
+func preferredLanguages(flagVal string, gui bool, platformLangs, osLangs func() []string) []string {
+	flagVal = strings.TrimSpace(flagVal)
+	if flagVal == "os" || (flagVal == "" && gui) {
+		if l := platformLangs(); len(l) > 0 {
+			return netload.ExpandLanguages(l)
+		}
+		return osLangs()
+	}
+	if flagVal != "" {
+		return strings.Split(flagVal, ",")
+	}
+	return []string{"en-US", "en"}
 }
 
 // keep main() on the main OS thread (AppKit requirement on macOS)

@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>grid-template-columns: subgrid (blame view: info | line numbers | code)</title>
+<style>html,body{margin:0}body{font:14px/20px "DejaVu Sans Mono",monospace;color:#000;background:#fff}
+.outer{display:grid;grid-template-columns:250px auto 1fr;width:900px;position:absolute;left:10px;top:10px}
+.row{grid-column:span 3;display:grid;grid-template-columns:subgrid}
+.info{background:#eef;overflow:hidden;white-space:nowrap}
+.num{background:#efe;padding:0 8px;text-align:right}
+.code{white-space:pre;background:#fee}
+</style></head>
+<body><div class="outer">
+<div class="row" id=r1><div class="info" id=i1>Nov 9, 2016 Revert "Merge branch"</div><div class="num" id=n1>1</div><div class="code" id=c1># Runner</div></div>
+<div class="row" id=r2><div class="info" id=i2>Jan 27, 2015 Ready for release</div><div class="num" id=n2>1000</div><div class="code" id=c2>This is the repository of the runner.</div></div>
+</div></body></html>

@@ -9,7 +9,7 @@ import (
 // display
 
 var displayLegacy = map[string]Display{
-	"block": DisplayBlock, "inline": DisplayInline, "inline-block": DisplayInlineBlock,
+	"block": DisplayBlock, "flow": DisplayBlock, "inline": DisplayInline, "inline-block": DisplayInlineBlock,
 	"none": DisplayNone, "contents": DisplayContents, "flow-root": {Outer: DisplayOuterBlock, Inner: DisplayInnerFlowRoot},
 	"flex": DisplayFlex, "inline-flex": {Outer: DisplayOuterInline, Inner: DisplayInnerFlex},
 	"grid": DisplayGrid, "inline-grid": {Outer: DisplayOuterInline, Inner: DisplayInnerGrid},
@@ -744,6 +744,26 @@ func computeVerticalAlign(cx *computeCtx, v any) any {
 	return VerticalAlign{Keyword: VerticalAlignKeywordLength, Length: l, Specified: spec}
 }
 
+// validSymbolsFn validates symbols() arguments: <symbols-type>? <string>+
+// (the spec also allows <image>, which browsers reject), with at least two
+// symbols for alphabetic and numeric (CSS Counter Styles 3 §6.1).
+func validSymbolsFn(args []ComponentValue) bool {
+	p := newCur(args)
+	typ, _ := p.keyword("cyclic", "numeric", "alphabetic", "symbolic", "fixed")
+	n := 0
+	for !p.done() {
+		if c := p.peek(); c.Type != StringToken {
+			return false // images are not accepted (as in browsers)
+		}
+		p.i++
+		n++
+	}
+	if typ == "alphabetic" || typ == "numeric" {
+		return n >= 2
+	}
+	return n >= 1
+}
+
 func counterStyleItem(p *vcur) (CounterStyleRef, bool) {
 	c := p.peek()
 	if c == nil {
@@ -769,6 +789,9 @@ func counterStyleItem(p *vcur) (CounterStyleRef, bool) {
 		return CounterStyleRef{Str: c.Value, IsString: true}, true
 	case FunctionToken:
 		if c.IsFunction("symbols") {
+			if !validSymbolsFn(c.Children) {
+				return CounterStyleRef{}, false
+			}
 			p.i++
 			// approximate symbols() with its first string
 			for _, a := range c.Children {
@@ -1686,7 +1709,19 @@ func trackListP(p *vcur) (any, bool) {
 	var g GridTrackList
 	if _, ok := p.keyword("subgrid"); ok {
 		g.Subgrid = true
+		autoFill := false
 		for !p.done() {
+			if c := p.peek(); c != nil && c.IsFunction("repeat") {
+				// <name-repeat> = repeat( [ <integer [1,∞]> | auto-fill ], <line-names>+ )
+				e, ok := parseNameRepeat(c)
+				if !ok || autoFill && e.Repeat == RepeatAutoFill {
+					return nil, false
+				}
+				autoFill = autoFill || e.Repeat == RepeatAutoFill
+				p.i++
+				g.Entries = append(g.Entries, e)
+				continue
+			}
 			names, ok := lineNames(p)
 			if !ok {
 				return nil, false
@@ -1812,6 +1847,40 @@ func parseRepeat(c *ComponentValue) (GridTrackEntry, bool) {
 		return e, false
 	}
 	return e, true
+}
+
+// parseNameRepeat parses a <name-repeat> of a subgrid <line-name-list>:
+// an entry with Repeat (RepeatCount or RepeatAutoFill), its line names and
+// no tracks.
+func parseNameRepeat(c *ComponentValue) (GridTrackEntry, bool) {
+	parts := splitCommas(c.Children)
+	if len(parts) != 2 {
+		return GridTrackEntry{}, false
+	}
+	var e GridTrackEntry
+	cnt := &vcur{v: trimWS(parts[0])}
+	if _, ok := cnt.keyword("auto-fill"); ok {
+		e.Repeat = RepeatAutoFill
+	} else {
+		n, ok := parseIntegerCV(cnt.peek())
+		if !ok || n < 1 {
+			return e, false
+		}
+		cnt.i++
+		e.Repeat, e.Count = RepeatCount, min(n, 10000)
+	}
+	if !cnt.done() {
+		return e, false
+	}
+	body := &vcur{v: trimWS(parts[1])}
+	for !body.done() {
+		names, ok := lineNames(body)
+		if !ok {
+			return e, false
+		}
+		e.LineNames = append(e.LineNames, names)
+	}
+	return e, len(e.LineNames) > 0
 }
 
 func computeTrackSize(cx *computeCtx, t TrackSize) TrackSize {
@@ -2131,7 +2200,7 @@ func contentItem(p *vcur) (specContentItem, bool) {
 			if len(parts) > idx {
 				sp := &vcur{v: trimWS(parts[idx])}
 				st, ok := counterStyleItem(sp)
-				if !ok || !sp.done() || st.IsString {
+				if !ok || !sp.done() || (st.IsString && !sp.v[0].IsFunction("symbols")) {
 					return specContentItem{}, false
 				}
 				it.Style = st
@@ -2168,8 +2237,9 @@ func contentP(p *vcur) (any, bool) {
 	for !p.done() {
 		if p.delim("/") {
 			for !p.done() {
+				// alt text: strings, counters and attr() only
 				it, ok := contentItem(p)
-				if !ok || it.Kind == ContentImage {
+				if !ok || (it.Kind != ContentString && it.Kind != ContentCounter && it.Kind != ContentCounters && it.Kind != ContentAttr) {
 					return nil, false
 				}
 				s.alt = append(s.alt, it)

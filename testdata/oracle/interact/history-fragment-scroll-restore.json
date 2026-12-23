@@ -1,0 +1,84 @@
+{
+  "title": "Back/Forward between fragment entries of one document restores each entry's persisted scroll position (not the fragment's), keeps :target in step and fires popstate before hashchange",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#l1"
+    },
+    {
+      "do": "frames",
+      "n": 2
+    },
+    {
+      "do": "click",
+      "sel": "#sb"
+    },
+    {
+      "do": "frames",
+      "n": 2
+    },
+    {
+      "do": "click",
+      "sel": "#l2"
+    },
+    {
+      "do": "frames",
+      "n": 2
+    },
+    {
+      "do": "click",
+      "sel": "#bk"
+    },
+    {
+      "do": "until",
+      "cond": "location.hash === '#sec1'"
+    },
+    {
+      "do": "frames",
+      "n": 3
+    },
+    {
+      "do": "click",
+      "sel": "#fw"
+    },
+    {
+      "do": "until",
+      "cond": "location.hash === '#note1'"
+    },
+    {
+      "do": "frames",
+      "n": 3
+    },
+    {
+      "do": "click",
+      "sel": "#bk"
+    },
+    {
+      "do": "until",
+      "cond": "location.hash === '#sec1'"
+    },
+    {
+      "do": "frames",
+      "n": 3
+    }
+  ],
+  "probes": [
+    {
+      "js": "location.hash"
+    },
+    {
+      "js": "Math.round(scrollY)"
+    },
+    {
+      "js": "Math.round(document.getElementById('sec1').getBoundingClientRect().top)"
+    },
+    {
+      "js": "document.querySelector(':target') && document.querySelector(':target').id"
+    },
+    {
+      "js": "L.join(' ')"
+    }
+  ]
+}

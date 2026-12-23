@@ -22,7 +22,7 @@ func (d *Doc) URL() string {
 	if d.ds == nil {
 		return ""
 	}
-	return d.ds.url.String()
+	return d.ds.urlString()
 }
 
 // Layout returns an up-to-date layout tree.

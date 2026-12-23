@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"browser/dom"
 	"browser/imagecodec"
 	"browser/internal/geom"
 )
@@ -234,25 +235,99 @@ func (ds *docState) advanceAnimations(now time.Time) bool {
 	return changed
 }
 
-// markAnimDirty adds the boxes showing e to the repaint region.
+// markAnimDirty adds what shows e to the repaint region: the boxes of
+// the <img> elements, and the display items of the elements that use it
+// as a CSS image (layout.Tree.NodeInk). A frame change outside the
+// viewport only invalidates cached tiles (at the next frame, animOff):
+// it asks for no frame, so offscreen and hidden animations cost no
+// painting.
 func (ds *docState) markAnimDirty(e *imgEntry) {
-	if e.bgUse || ds.tree == nil {
+	if ds.tree == nil {
 		ds.animFull = true
 		return
+	}
+	if e.bgUse {
+		r, ok := ds.bgAnimRect(e)
+		if !ok {
+			ds.animFull = true
+			return
+		}
+		ds.addAnimRect(r)
 	}
 	for n, u := range ds.imgNodes {
 		if u != e.url || !n.IsConnected() {
 			continue
 		}
 		if r, ok := ds.tree.BorderBox(n); ok && !r.Empty() {
-			if ds.animRect.Empty() {
-				ds.animRect = r
-			} else {
-				ds.animRect = ds.animRect.Union(r)
-			}
+			ds.addAnimRect(r)
 		}
 	}
+}
+
+// maxBgNodes bounds the elements tracked per image used as a CSS image.
+const maxBgNodes = 64
+
+// addAnimRect records document rectangle r as showing a changed
+// animation frame: in the repaint region when it is in the viewport,
+// else as tiles to invalidate.
+func (ds *docState) addAnimRect(r geom.Rect) {
+	if r.Empty() {
+		return
+	}
+	vp := ds.viewport()
+	view := geom.RectXYWH(ds.scrollX, ds.scrollY, vp.W, vp.H)
+	if r.Max.X <= view.Min.X || r.Min.X >= view.Max.X || r.Max.Y <= view.Min.Y || r.Min.Y >= view.Max.Y {
+		if len(ds.animOff) >= 64 {
+			u := ds.animOff[0]
+			for _, o := range ds.animOff[1:] {
+				u = u.Union(o)
+			}
+			ds.animOff = append(ds.animOff[:0], u)
+		}
+		ds.animOff = append(ds.animOff, r)
+		return
+	}
+	if ds.animRect.Empty() {
+		ds.animRect = r
+	} else {
+		ds.animRect = ds.animRect.Union(r)
+	}
 	ds.animPending = true
+}
+
+// bgAnimRect returns the document region showing e as a CSS image (ok is
+// false when it is not known: too many users, SVG content, which paints
+// outside the display items, or elements with boxes but no items).
+func (ds *docState) bgAnimRect(e *imgEntry) (geom.Rect, bool) {
+	if e.bgMany {
+		return geom.Rect{}, false
+	}
+	nodes := make(map[*dom.Node]bool, len(e.bgNodes))
+	for n := range e.bgNodes {
+		if !n.IsConnected() {
+			delete(e.bgNodes, n)
+			continue
+		}
+		for a, d := n, 0; a != nil; a, d = a.Parent, d+1 {
+			if a.Namespace == dom.NamespaceSVG || d > 4096 {
+				return geom.Rect{}, false // inline SVG, foreignObject content
+			}
+		}
+		nodes[n] = true
+	}
+	if len(nodes) == 0 {
+		return geom.Rect{}, true
+	}
+	u, found := ds.tree.NodeInk(nodes)
+	for n := range nodes {
+		if found[n] {
+			continue
+		}
+		if _, ok := ds.tree.BorderBox(n); ok {
+			return geom.Rect{}, false
+		}
+	}
+	return u, true
 }
 
 // syncAnimBuffers copies the current frame of every animation into its
@@ -286,5 +361,11 @@ func (ds *docState) resumeAnimations() {
 func (ds *docState) takeAnimDirty() (r geom.Rect, full, pending bool) {
 	r, full, pending = ds.animRect, ds.animFull, ds.animPending || ds.animFull
 	ds.animRect, ds.animFull, ds.animPending = geom.Rect{}, false, false
+	if tc := &ds.p.tiles; tc.ds == ds {
+		for _, o := range ds.animOff {
+			tc.invalidate(o)
+		}
+	}
+	ds.animOff = ds.animOff[:0]
 	return
 }

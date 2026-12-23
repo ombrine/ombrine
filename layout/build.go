@@ -26,6 +26,7 @@ type builder struct {
 	// to the viewport, and its style with overflow: visible (buildTree)
 	body      *dom.Node
 	bodyStyle *css.ComputedStyle
+	snaps     incrSnaps // incremental.go
 }
 
 func (bd *builder) newBox(n *dom.Node, cs *css.ComputedStyle, kind boxKind) *Box {

@@ -62,6 +62,22 @@ type parser struct {
 	disjCount int
 	namedRefs []*node
 	depth     int
+	strWork   int // class-string work so far (chargeStrs)
+}
+
+// maxClassStrings bounds the work one pattern may spend on the strings of
+// v-mode classes (properties of strings such as \p{RGI_Emoji}, \q{...},
+// set operations on them): every string materialized, copied or turned
+// into a node costs its length plus one. Repeating \p{RGI_Emoji} (about
+// 3,700 strings) in a pattern otherwise allocated megabytes per
+// occurrence before the program-size check could stop it.
+const maxClassStrings = 1 << 17
+
+func (p *parser) chargeStrs(n int) {
+	p.strWork += n
+	if p.strWork > maxClassStrings {
+		p.fail("Regular expression too large")
+	}
 }
 
 func (p *parser) fail(msg string) { panic(&parseError{msg}) }
@@ -938,6 +954,11 @@ func (p *parser) parsePropertyEscape(negated, inClass bool) (charSet, [][]rune) 
 		p.fail("Invalid property name")
 	}
 	if isStr {
+		w := 0
+		for _, s := range strs {
+			w += len(s) + 1
+		}
+		p.chargeStrs(w)
 		if p.ic {
 			for i, s := range strs {
 				strs[i] = foldString(s)
@@ -1074,6 +1095,7 @@ func (p *parser) parseClassAtom() (rune, charSet, bool) {
 // ---- v-mode character classes (ClassSetExpression) ----
 
 func (p *parser) classNodeFromVal(v classVal) *node {
+	p.chargeStrs(len(v.strs))
 	n := &node{kind: nClass, set: v.set, ic: p.ic}
 	for _, s := range v.strs {
 		n.strs = append(n.strs, s)
@@ -1153,6 +1175,7 @@ func (p *parser) parseClassSetExpression() (classVal, bool) {
 				p.fail("Invalid character in character class")
 			}
 			op, m, _, _ := p.parseClassSetOperand()
+			p.chargeStrs(len(acc.strs) + len(op.strs))
 			acc = classVal{set: intersect(acc.set, op.set), strs: intersectStrs(acc.strs, op.strs)}
 			accMay = accMay && m
 		}
@@ -1165,6 +1188,7 @@ func (p *parser) parseClassSetExpression() (classVal, bool) {
 		for p.lookingAt("--") {
 			p.pos += 2
 			op, _, _, _ := p.parseClassSetOperand()
+			p.chargeStrs(len(acc.strs) + len(op.strs))
 			acc = classVal{set: subtract(acc.set, op.set), strs: subtractStrs(acc.strs, op.strs)}
 		}
 		if p.cur() != ']' {
@@ -1189,6 +1213,9 @@ func (p *parser) parseClassSetExpression() (classVal, bool) {
 			op = p.finishRange(ch)
 		}
 		mayStr = mayStr || m
+		if len(op.strs) > 0 {
+			p.chargeStrs(len(acc.strs) + len(op.strs))
+		}
 		acc = classVal{set: union(acc.set, op.set), strs: unionStrs(acc.strs, op.strs)}
 	}
 }

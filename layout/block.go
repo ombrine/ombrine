@@ -44,7 +44,7 @@ type blockResult struct {
 func (l *lctx) layoutInside(b *Box, f *bfc, bx, by, cbH, forcedH float64) blockResult {
 	l.depth++
 	defer func() { l.depth-- }()
-	if r, ok := l.cachedLayout(b, f, cbH, forcedH); ok {
+	if r, ok := l.cachedLayout(b, f, by, cbH, forcedH); ok {
 		return r // same inputs as the last layout of this subtree (incremental.go)
 	}
 	var res blockResult
@@ -59,6 +59,7 @@ func (l *lctx) layoutInside(b *Box, f *bfc, bx, by, cbH, forcedH float64) blockR
 		b.memo.cur = 0
 	}
 	b.mirrored = false
+	b.autoH = -1    // set by usedHeight
 	b.cellShift = 0 // content is positioned anew (unshifted)
 	l.work++
 	l.t.tick()
@@ -72,7 +73,7 @@ func (l *lctx) layoutInside(b *Box, f *bfc, bx, by, cbH, forcedH float64) blockR
 		res.bottom = marginPair{}.add(b.margin.Bottom)
 		return res
 	}
-	mark := l.layoutStart(b, f)
+	mark := l.layoutStart(b, f, by)
 	if b.vert != vertNone || isVerticalRoot(b) || isMulticol(b) {
 		// the layout moves content after the fact: nothing inside is
 		// reused (incremental.go)
@@ -80,7 +81,7 @@ func (l *lctx) layoutInside(b *Box, f *bfc, bx, by, cbH, forcedH float64) blockR
 		defer func() { l.noCache-- }()
 	}
 	defer func() { l.layoutDone(b, f, cbH, forcedH, res, mark) }()
-	b.hasBase = false
+	b.hasBase, b.lastOff = false, 0
 	switch b.kind {
 	case kindBlock, kindCell:
 		if b.vert != vertNone || isVerticalRoot(b) {
@@ -162,6 +163,14 @@ func hasInlineContent(b *Box) bool {
 	return false
 }
 
+// anonBlockFlow reports an anonymous block box in block flow: it is
+// ignored when its content resolves percentage heights (CSS 2.1 §10.1),
+// which then use its containing block's height.
+func anonBlockFlow(b *Box) bool {
+	return b.anon && b.pseudo == css.PseudoNone && b.kind == kindBlock && b.Parent != nil &&
+		(b.Parent.kind == kindBlock || b.Parent.kind == kindCell)
+}
+
 func (l *lctx) layoutBlockContainer(b *Box, f *bfc, bx, by, cbH, forcedH float64) blockResult {
 	own := b.establishesBFC()
 	if own || f == nil {
@@ -172,7 +181,7 @@ func (l *lctx) layoutBlockContainer(b *Box, f *bfc, bx, by, cbH, forcedH float64
 	childCBH := -1.0
 	if hasDef {
 		childCBH = defH
-	} else if l.quirksPercentCB(b) {
+	} else if l.quirksPercentCB(b) || anonBlockFlow(b) {
 		childCBH = cbH
 	}
 	var contentH float64
@@ -326,6 +335,9 @@ func (l *lctx) layoutFlowChildren(b *Box, f *bfc, bx, by, cbH float64, topCollap
 		}
 		cleared := false
 		clearY := 0.0
+		if c.Style.Clear != css.ClearNone || c.establishesBFC() {
+			f.noteQuery(by + cy + est) // clearance, float avoidance (incremental.go)
+		}
 		if cl := c.Style.Clear; cl != css.ClearNone && len(f.floats) > 0 {
 			cl = physicalClear(cl, b.Style.Direction)
 			fb := f.bottom(cl)
@@ -342,8 +354,17 @@ func (l *lctx) layoutFlowChildren(b *Box, f *bfc, bx, by, cbH float64, topCollap
 		nf := len(f.floats)
 		var r blockResult
 		placeX := func(avail, left float64) {
-			c.W = l.blockWidth(c, cw, avail)
+			c.W = l.blockWidthCB(c, cw, avail, cbH)
 			c.X = left + c.margin.Left
+		}
+		// placeBand places c in the band [lft, rgt] beside floats (a band
+		// without floats exactly as without any: cached layouts reuse it)
+		placeBand := func(lft, rgt float64) {
+			if lft == bx+cx && rgt == bx+cx+cw {
+				placeX(cw, cx)
+				return
+			}
+			placeX(rgt-lft, lft-bx)
 		}
 		layoutAt := func(yy float64) {
 			c.Y = cy + yy
@@ -354,14 +375,13 @@ func (l *lctx) layoutFlowChildren(b *Box, f *bfc, bx, by, cbH float64, topCollap
 			for i := 0; i < len(f.floats)+2; i++ {
 				// width available beside floats at this position
 				lft, rgt := f.band(by+cy+yy, math.Max(c.H, 1), bx+cx, bx+cx+cw)
-				avail := rgt - lft
 				resolve()
-				placeX(avail, lft-bx)
+				placeBand(lft, rgt)
 				layoutAt(yy)
 				lft2, rgt2 := f.band(by+cy+yy, math.Max(c.H, 1), bx+cx, bx+cx+cw)
 				if c.W+c.margin.H() <= rgt2-lft2+0.01 || (lft2 == bx+cx && rgt2 == bx+cx+cw) {
 					if lft2 != lft {
-						placeX(rgt2-lft2, lft2-bx)
+						placeBand(lft2, rgt2)
 						layoutAt(yy)
 					}
 					break
@@ -411,7 +431,7 @@ func (l *lctx) layoutFlowChildren(b *Box, f *bfc, bx, by, cbH float64, topCollap
 			resolve()
 			if avoid {
 				lft, rgt := f.band(by+cy+final, math.Max(c.H, 1), bx+cx, bx+cx+cw)
-				placeX(rgt-lft, lft-bx)
+				placeBand(lft, rgt)
 			} else {
 				placeX(cw, cx)
 			}
@@ -507,7 +527,7 @@ func physicalClear(c css.Clear, dir css.Direction) css.Clear {
 // [cx, cx+cw] (b at (bx,by) in BFC coordinates).
 func (l *lctx) layoutFloat(c *Box, f *bfc, bx, by, cx, cw, minY, cbH float64) {
 	l.resolveEdges(c, cw)
-	c.W = l.shrinkWidth(c, cw, cw)
+	c.W = l.shrinkWidthCB(c, cw, cw, cbH)
 	l.layoutInside(c, nil, 0, 0, cbH, -1)
 	if cl := c.Style.Clear; cl != css.ClearNone {
 		fb := f.bottom(physicalClear(cl, c.Style.Direction))
@@ -592,13 +612,38 @@ func (l *lctx) layoutMarker(b *Box) {
 		}
 	}
 	m.Y = fy - base
-	// align line fragments to the left of the line box
+	// align line fragments to the left of the line box: the marker was
+	// laid out in a huge box, where right / centred / RTL start alignment
+	// put its text far away
+	leftAligned := markerLeftAligned(m.Style)
 	for _, ln := range m.lines {
+		shift := ln.x
+		if !leftAligned && len(ln.frags) > 0 {
+			shift = ln.frags[0].x
+			for _, fr := range ln.frags[1:] {
+				shift = math.Min(shift, fr.x)
+			}
+		}
 		for _, fr := range ln.frags {
-			fr.x -= ln.x
+			fr.x -= shift
 		}
 		ln.x = 0
 	}
+}
+
+// markerLeftAligned reports whether an outside marker's lines start at
+// the left edge of its line box (where text-indent still applies).
+func markerLeftAligned(cs *css.ComputedStyle) bool {
+	rtl := cs.Direction == css.DirectionRtl
+	switch cs.TextAlign {
+	case css.TextAlignLeft, css.TextAlignWebkitLeft:
+		return true
+	case css.TextAlignStart, css.TextAlignMatchParent, css.TextAlignJustify:
+		return !rtl
+	case css.TextAlignEnd:
+		return rtl
+	}
+	return false
 }
 
 // firstBaseline returns the y of the first line box baseline in b (b's
@@ -645,6 +690,9 @@ func lastBaseline(b *Box) (float64, bool) {
 		}
 		if b.kind == kindFlex || b.kind == kindGrid || b.kind == kindTableWrapper {
 			if b.hasBase {
+				if b.kind != kindTableWrapper {
+					y += b.lastOff
+				}
 				return y + b.baseline, true
 			}
 			return 0, false

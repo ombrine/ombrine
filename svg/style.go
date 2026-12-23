@@ -163,14 +163,62 @@ var affectedCache = func() map[string][]string {
 }()
 
 // authorIndex maps presentation attribute names to the selectors of author
-// rules (currently applicable) that declare a competing property.
+// rules (currently applicable) that declare a competing property, bucketed
+// by the subject compound of each selector (id, else first class, else
+// type, else universal) like css.Engine's rule sets, so that authorSets
+// only matches the selectors that can apply to the element.
 type authorIndex struct {
-	byAttr map[string][]css.SelectorList
+	byAttr map[string]*selIndex
 	env    css.MediaEnv
 }
 
+// selIndex buckets selector lists. A list goes into the bucket of each of
+// its selectors; keys are ASCII-lowercased (a superset of the matches in
+// every mode: Matches makes the exact test).
+type selIndex struct {
+	last  css.SelectorList // most recently added list (consecutive duplicates)
+	byID  map[string][]css.SelectorList
+	byCls map[string][]css.SelectorList
+	byTag map[string][]css.SelectorList
+	univ  []css.SelectorList
+}
+
+func appendSel(m map[string][]css.SelectorList, k string, sel css.SelectorList) {
+	l := m[k]
+	if n := len(l); n > 0 && sameSelectorList(l[n-1], sel) {
+		return
+	}
+	m[k] = append(l, sel)
+}
+
+func (si *selIndex) add(sel css.SelectorList) {
+	if si.last != nil && sameSelectorList(si.last, sel) {
+		return
+	}
+	si.last = sel
+	for _, s := range sel {
+		if s == nil {
+			continue
+		}
+		f := s.SubjectFilter()
+		switch {
+		case f.Never:
+		case f.ID != "":
+			appendSel(si.byID, strings.ToLower(f.ID), sel)
+		case len(f.Classes) > 0:
+			appendSel(si.byCls, strings.ToLower(f.Classes[0]), sel)
+		case f.TypeRaw != "":
+			appendSel(si.byTag, strings.ToLower(f.TypeRaw), sel)
+		default:
+			if n := len(si.univ); n == 0 || !sameSelectorList(si.univ[n-1], sel) {
+				si.univ = append(si.univ, sel)
+			}
+		}
+	}
+}
+
 func buildAuthorIndex(sheets []*css.Stylesheet, env css.MediaEnv) *authorIndex {
-	ix := &authorIndex{byAttr: map[string][]css.SelectorList{}, env: env}
+	ix := &authorIndex{byAttr: map[string]*selIndex{}, env: env}
 	for _, s := range sheets {
 		ix.addSheet(s, 0)
 	}
@@ -190,11 +238,12 @@ func (ix *authorIndex) addSheet(s *css.Stylesheet, depth int) {
 func (ix *authorIndex) addDecls(sel css.SelectorList, decls []css.Declaration) {
 	for i := range decls {
 		for _, a := range affectedAttrs(decls[i].Name) {
-			l := ix.byAttr[a]
-			if n := len(l); n > 0 && sameSelectorList(l[n-1], sel) {
-				continue
+			si := ix.byAttr[a]
+			if si == nil {
+				si = &selIndex{byID: map[string][]css.SelectorList{}, byCls: map[string][]css.SelectorList{}, byTag: map[string][]css.SelectorList{}}
+				ix.byAttr[a] = si
 			}
-			ix.byAttr[a] = append(l, sel)
+			si.add(sel)
 		}
 	}
 }
@@ -256,9 +305,9 @@ type authorIndexEnt struct {
 	ix  *authorIndex
 }
 
-// cachedAuthorIndex returns the author index for r's current sheets. The
-// index is read-only once built.
-func cachedAuthorIndex(r *style.Resolver) *authorIndex {
+// cachedAuthorIndex returns the author index for r's current sheets and
+// their generation. The index is read-only once built.
+func cachedAuthorIndex(r *style.Resolver) (*authorIndex, uint64) {
 	sheets, gen := r.AuthorSheetsGen() // also syncs the resolver with the document
 	rules := 0
 	for _, sh := range sheets {
@@ -269,7 +318,7 @@ func cachedAuthorIndex(r *style.Resolver) *authorIndex {
 	if rules < 64 {
 		// cheap to build: keep the slots for pages with big sheets (SVG
 		// image documents get a fresh resolver per render)
-		return buildAuthorIndex(sheets, r.Engine.Media())
+		return buildAuthorIndex(sheets, r.Engine.Media()), gen
 	}
 	key := weak.Make(r.Engine)
 	c := &authorIndexCache
@@ -282,7 +331,7 @@ func cachedAuthorIndex(r *style.Resolver) *authorIndex {
 			copy(c.ents[1:i+1], c.ents[:i])
 			c.ents[0] = ent
 			c.mu.Unlock()
-			return ix
+			return ix, gen
 		}
 	}
 	c.mu.Unlock()
@@ -302,18 +351,39 @@ func cachedAuthorIndex(r *style.Resolver) *authorIndex {
 	copy(c.ents[1:], c.ents[:len(c.ents)-1])
 	c.ents[0] = authorIndexEnt{eng: key, gen: gen, ix: ix}
 	c.mu.Unlock()
-	return ix
+	return ix, gen
 }
 
 // authorSets reports whether a matching author rule declares a property
-// competing with presentation attribute attr on e.
-func (ix *authorIndex) authorSets(e css.Element, attr string) bool {
-	for _, sel := range ix.byAttr[attr] {
-		if sel.Matches(e) {
-			return true
+// competing with presentation attribute attr on element n (e is its
+// css.Element).
+func (ix *authorIndex) authorSets(n *dom.Node, e css.Element, attr string) bool {
+	si := ix.byAttr[attr]
+	if si == nil {
+		return false
+	}
+	match := func(l []css.SelectorList) bool {
+		for _, sel := range l {
+			if sel.Matches(e) {
+				return true
+			}
+		}
+		return false
+	}
+	if id := n.ID(); id != "" && len(si.byID) > 0 && match(si.byID[strings.ToLower(id)]) {
+		return true
+	}
+	if len(si.byCls) > 0 {
+		for _, c := range n.ClassList() {
+			if match(si.byCls[strings.ToLower(c)]) {
+				return true
+			}
 		}
 	}
-	return false
+	if len(si.byTag) > 0 && match(si.byTag[strings.ToLower(n.LocalName)]) {
+		return true
+	}
+	return match(si.univ)
 }
 
 // styler computes SVG element styles (with presentation attributes) on top
@@ -325,6 +395,22 @@ type styler struct {
 	decls map[string][]css.Declaration // "prop\x00value" -> parsed
 	dom   map[*dom.Node]*css.ComputedStyle
 	rd    *renderer // animated values (may be nil)
+
+	// cross-render cache of base styles (stylecache.go; nil: off) and the
+	// resolver generations it is validated against
+	shared      *sharedStyles
+	gen, lg, pg uint64
+}
+
+// share turns on the cross-render style cache (stylecache.go). Only for
+// resolvers that outlive the render (a page's): renders with a resolver
+// of their own would only churn it.
+func (st *styler) share() {
+	if st.r == nil {
+		return
+	}
+	st.shared = sharedStylesFor(st.r)
+	st.lg, st.pg = st.r.Settle()
 }
 
 type styleKey struct {
@@ -335,9 +421,9 @@ type styleKey struct {
 func newStyler(r *style.Resolver) *styler {
 	st := &styler{r: r, cache: map[styleKey]*css.ComputedStyle{}, decls: map[string][]css.Declaration{}, dom: map[*dom.Node]*css.ComputedStyle{}}
 	if r != nil {
-		st.ix = cachedAuthorIndex(r)
+		st.ix, st.gen = cachedAuthorIndex(r)
 	} else {
-		st.ix = &authorIndex{byAttr: map[string][]css.SelectorList{}}
+		st.ix = &authorIndex{byAttr: map[string]*selIndex{}}
 	}
 	return st
 }
@@ -408,36 +494,21 @@ func (st *styler) compute(n *dom.Node, parent *css.ComputedStyle) *css.ComputedS
 	} else {
 		el := style.Element(n)
 		var decls []css.Declaration
-		geo := geometryProps[n.LocalName]
-		for _, a := range n.Attrs {
-			if a.Namespace != "" {
-				continue
-			}
-			if !presentationSet[a.Name] {
-				isGeo := false
-				for _, g := range geo {
-					if g == a.Name {
-						isGeo = true
-						break
-					}
-				}
-				if !isGeo {
-					continue
-				}
-			}
-			d := st.presDecl(a.Name, a.Value)
-			if len(d) == 0 {
-				continue
-			}
-			if st.ix.authorSets(el, a.Name) {
-				continue
-			}
-			decls = append(decls, d...)
+		// cross-render cache (stylecache.go): only for elements of the
+		// resolver's document (not those of external <use> documents)
+		share := st.shared != nil && n.OwnerDocument == st.r.Doc
+		var sh *sharedStyle
+		if share {
+			sh = st.sharedBase(n, parent)
 		}
-		if s, ok := n.GetAttribute("style"); ok && s != "" {
-			decls = append(decls, st.styleAttr(s)...)
+		if sh != nil {
+			decls, cs = sh.decls, sh.base
+		} else {
+			decls, cs = st.computeBase(n, el, parent)
+			if share {
+				st.storeShared(n, parent, cs, decls)
+			}
 		}
-		cs = st.r.Engine.Compute(el, decls, parent, css.PseudoNone)
 		// CSS animations/transitions (style.Resolver.Override).
 		if st.r.Override != nil {
 			if o := st.r.Override(n, cs); o != nil {
@@ -465,6 +536,42 @@ func (st *styler) compute(n *dom.Node, parent *css.ComputedStyle) *css.ComputedS
 	}
 	st.cache[k] = cs
 	return cs
+}
+
+// computeBase returns the presentation attribute and style="" declarations
+// of n and its cascaded style under parent, before CSS animations and SMIL.
+func (st *styler) computeBase(n *dom.Node, el css.Element, parent *css.ComputedStyle) ([]css.Declaration, *css.ComputedStyle) {
+	var decls []css.Declaration
+	geo := geometryProps[n.LocalName]
+	for _, a := range n.Attrs {
+		if a.Namespace != "" {
+			continue
+		}
+		if !presentationSet[a.Name] {
+			isGeo := false
+			for _, g := range geo {
+				if g == a.Name {
+					isGeo = true
+					break
+				}
+			}
+			if !isGeo {
+				continue
+			}
+		}
+		d := st.presDecl(a.Name, a.Value)
+		if len(d) == 0 {
+			continue
+		}
+		if st.ix.authorSets(n, el, a.Name) {
+			continue
+		}
+		decls = append(decls, d...)
+	}
+	if s, ok := n.GetAttribute("style"); ok && s != "" {
+		decls = append(decls, st.styleAttr(s)...)
+	}
+	return decls, st.r.Engine.Compute(el, decls, parent, css.PseudoNone)
 }
 
 func (st *styler) styleAttr(s string) []css.Declaration {

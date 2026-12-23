@@ -23,10 +23,10 @@ func (pr provider) ElementImage(n *dom.Node) (image.Image, *dom.Document, bool) 
 	if n == nil || !n.IsHTMLElement("img") || ds.isSVGImageDoc(n.OwnerDocument) {
 		return nil, nil, false
 	}
-	sel, ok := ds.imgNodes[n]
-	if !ok {
+	sel, ok := ds.imgCurrent(n)
+	if !ok && !ds.lazyDeferred(n) {
 		ds.updateImage(n)
-		sel = ds.imgNodes[n]
+		sel, _ = ds.imgCurrent(n)
 	}
 	e := ds.images[sel]
 	if sel == "" || e == nil || e.state != imgOK {

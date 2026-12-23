@@ -1,0 +1,7 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>block-in-inline client rects: text around blocks, adjacent blocks, nested inline, inline padding</title><style>body{margin:0;font:16px/20px "DejaVu Sans"} .w{width:300px;margin-bottom:10px}</style></head><body>
+<div class=w><a id="d">before<div style="height:50px;margin:10px 20px">x</div>after</a></div>
+<div class=w><a id="e"><div style="height:30px">x</div><div style="height:30px">y</div></a></div>
+<div class=w><a id="f"><span><div style="height:40px">x</div></span></a></div>
+<div class=w><a id="g" style="padding:0 5px">t <div style="height:40px">x</div></a></div>
+</body></html>

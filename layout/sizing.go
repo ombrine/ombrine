@@ -101,6 +101,12 @@ func (t *Tree) viewportScrollbarSize() float64 {
 func (t *Tree) collectGutters() bool {
 	changed := false
 	walkBoxes(t.Root, func(b *Box) bool {
+		if b.nsub > 0 && b.sflags&subScroller == 0 {
+			// no scroll container inside (subtrees the layout did not
+			// change are walked too: pruneGutters may have dropped a
+			// gutter of the guess that they need)
+			return false
+		}
 		if b.Parent == nil || b.Node == nil || b.pseudo != css.PseudoNone || !b.isScrollContainer() || b.kind == kindTableWrapper {
 			return true
 		}
@@ -253,10 +259,17 @@ func (l *lctx) minMaxH(b *Box, cbH float64) (float64, float64) {
 // the width available (cbW reduced by floats for BFC roots). It also
 // resolves auto horizontal margins (b.margin).
 func (l *lctx) blockWidth(b *Box, cbW, avail float64) float64 {
+	return l.blockWidthCB(b, cbW, avail, -1)
+}
+
+// blockWidthCB is blockWidth with the containing block height cbH (< 0:
+// indefinite), which percentage (min-/max-)heights of a replaced box
+// resolve against before they transfer through its ratio.
+func (l *lctx) blockWidthCB(b *Box, cbW, avail, cbH float64) float64 {
 	cs := b.Style
 	_, autoR, _, autoL := autoMargins(cs)
 	if b.kind == kindReplaced {
-		w, _ := l.replacedSize(b, cbW, -1)
+		w, _ := l.replacedSize(b, cbW, cbH)
 		l.centerMargins(b, w, avail, autoL, autoR)
 		return w
 	}
@@ -282,6 +295,7 @@ func (l *lctx) blockWidth(b *Box, cbW, avail float64) float64 {
 		}
 		w = avail - b.margin.H()
 		w = math.Max(w, b.border.H()+b.padding.H())
+		lo, hi = transferredMinMaxW(b, cbH, lo, hi)
 		w = fc.ClampSize(w, lo, hi)
 		if w != avail-b.margin.H() {
 			l.centerMargins(b, w, avail, autoL, autoR)
@@ -345,8 +359,14 @@ func (l *lctx) centerMargins(b *Box, w, avail float64, autoL, autoR bool) {
 // shrinkWidth computes the shrink-to-fit border-box width (floats,
 // inline-blocks, abspos) for available width avail (margin box space).
 func (l *lctx) shrinkWidth(b *Box, cbW, avail float64) float64 {
+	return l.shrinkWidthCB(b, cbW, avail, -1)
+}
+
+// shrinkWidthCB is shrinkWidth with the containing block height cbH (see
+// blockWidthCB).
+func (l *lctx) shrinkWidthCB(b *Box, cbW, avail, cbH float64) float64 {
 	if b.kind == kindReplaced {
-		w, _ := l.replacedSize(b, cbW, -1)
+		w, _ := l.replacedSize(b, cbW, cbH)
 		return w
 	}
 	if b.kind == kindTableWrapper {
@@ -359,17 +379,57 @@ func (l *lctx) shrinkWidth(b *Box, cbW, avail float64) float64 {
 		w, ok = math.Max(avail-b.margin.H(), b.border.H()+b.padding.H()), true
 	}
 	if !ok {
-		mn, mx := l.contentWidths(b, cbW)
+		mn, mx := l.contentWidthsH(b, cbW, cbH)
 		a := avail - b.margin.H()
 		w = math.Min(math.Max(mn, a), mx)
+		lo, hi = transferredMinMaxW(b, cbH, lo, hi)
 	}
 	return clampf(fc.ClampSize(w, lo, hi))
+}
+
+// transferredMinMaxW narrows border-box width bounds lo/hi of a
+// non-replaced box with an aspect-ratio and auto width and height by its
+// min-/max-height transferred through the ratio (CSS Sizing 4 §5.1
+// transferred min/max sizes): an aspect-ratio box with max-height: 200px
+// is no wider than 200px times the ratio. cbH < 0 leaves percentage
+// heights out.
+func transferredMinMaxW(b *Box, cbH, lo, hi float64) (float64, float64) {
+	cs := b.Style
+	r := cs.AspectRatio.Ratio
+	if r <= 0 || !cs.Width.IsAuto() || !cs.Height.IsAuto() || b.kind == kindReplaced {
+		return lo, hi
+	}
+	bpW := b.border.H() + b.padding.H() - b.contentBoxGutterW()
+	bpV := b.border.V() + b.padding.V() - b.contentBoxGutterH()
+	conv := func(h float64) float64 {
+		if cs.BoxSizing == css.BoxSizingBorderBox {
+			return math.Max(h*r, bpW)
+		}
+		return math.Max(0, h-bpV)*r + bpW
+	}
+	hl, hh := fc.MinMaxHeight(cs, cbH, bpV)
+	if !math.IsInf(hh, 1) && !(cbH < 0 && cs.MaxHeight.HasPercent()) {
+		hi = math.Min(hi, math.Max(lo, conv(hh)))
+	}
+	if !cs.MinHeight.IsAuto() && hl > bpV && !(cbH < 0 && cs.MinHeight.HasPercent()) {
+		lo = math.Max(lo, math.Min(hi, conv(hl)))
+	}
+	return lo, hi
 }
 
 // replacedSize computes the used border-box size of a replaced box (CSS
 // 2.1 §10.3.2 / §10.6.2 with min/max per §10.4 table). cbH < 0 means
 // percentages heights are auto.
 func (l *lctx) replacedSize(b *Box, cbW, cbH float64) (float64, float64) {
+	return l.replacedSizeMode(b, cbW, cbH, false)
+}
+
+// replacedSizeMode is replacedSize; intrinsic computes the size for the
+// min-/max-content contribution, where a box with a ratio but no natural
+// size and no definite width or height is 0 wide (as in Blink and Gecko)
+// instead of filling the containing block (an icon <svg viewBox> in an
+// auto-width wrapper made the wrapper 300px wide).
+func (l *lctx) replacedSizeMode(b *Box, cbW, cbH float64, intrinsic bool) (float64, float64) {
 	r := l.natural(b)
 	cs := b.Style
 	bpw := b.border.H() + b.padding.H()
@@ -437,7 +497,9 @@ func (l *lctx) replacedSize(b *Box, cbW, cbH float64) (float64, float64) {
 			w, h = r.natH*ratio, r.natH
 		case ratio > 0:
 			// fill the containing block width
-			if cbW > 0 {
+			if intrinsic {
+				w = 0
+			} else if cbW >= 0 {
 				w = math.Max(0, cbW-b.margin.H()-bpw)
 			} else {
 				w = 300
@@ -565,6 +627,7 @@ func (l *lctx) quirksPercentCB(b *Box) bool {
 // usedHeight finishes the border-box height of b given its content height.
 func (l *lctx) usedHeight(b *Box, contentH, cbH, forcedH float64) float64 {
 	bp := b.border.V() + b.padding.V()
+	b.autoH = clampf(math.Max(contentH, 0) + bp)
 	if forcedH >= 0 {
 		return clampf(math.Max(forcedH, bp))
 	}

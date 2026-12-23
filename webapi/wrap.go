@@ -19,6 +19,63 @@ func (w *Window) Wrap(n *dom.Node) js.Value {
 			return wr.obj.Value()
 		}
 	}
+	// A node belongs to one realm, as in browsers: a node of another
+	// same-origin window's realm is seen through the membrane, with that
+	// realm's prototypes and functions (iframe.contentDocument, nodes
+	// moved between frames).
+	if prev != nil || n.OwnerDocument != w.doc {
+		if w.fr != nil {
+			if p := w.fr.nodeProxies[n]; p != nil {
+				return p.Value() // also once its realm's window closed
+			}
+		}
+		if hw := homeWindow(n); hw != nil && hw != w && w.sameOriginWith(hw) {
+			if o := hw.Wrap(n).Object(); o != nil && o.Host() == n {
+				return w.nodeProxy(hw, o, n)
+			}
+		}
+	}
+	return w.wrapLocal(n, prev)
+}
+
+// homeWindow returns the window whose realm owns n's wrapper: the window
+// of its oldest live wrapper, else the window of its node document, else
+// the window that first wrapped that document (documents created by
+// script). nil if none.
+func homeWindow(n *dom.Node) *Window {
+	if hw := oldestWrapper(n); hw != nil {
+		return hw
+	}
+	d := n.OwnerDocument
+	if n.Type == dom.DocumentNode {
+		d = n.AsDocument()
+	}
+	if d == nil {
+		return nil
+	}
+	if dw, _ := d.Window.(*Window); dw != nil && !dw.closed && dw.doc == d {
+		return dw
+	}
+	if &d.Node != n {
+		return oldestWrapper(&d.Node)
+	}
+	return nil
+}
+
+// oldestWrapper returns the window of n's oldest live wrapper.
+func oldestWrapper(n *dom.Node) *Window {
+	var hw *Window
+	l, _ := n.Wrapper.(*nodeWrapper)
+	for i := 0; l != nil && i < 8; l, i = l.next, i+1 {
+		if !l.w.closed {
+			hw = l.w
+		}
+	}
+	return hw
+}
+
+// wrapLocal creates w's own wrapper of n (prev is n's wrapper list).
+func (w *Window) wrapLocal(n *dom.Node, prev *nodeWrapper) js.Value {
 	if n.Type == dom.DocumentNode {
 		w.setInterruptHook(n.AsDocument())
 	}
@@ -28,6 +85,9 @@ func (w *Window) Wrap(n *dom.Node) js.Value {
 		o = w.rt.NewExoticObject(cl.JS, n, hooks)
 	} else {
 		o = w.rt.NewHostObject(cl.JS, n)
+	}
+	if cl.hasUnforgeable() {
+		cl.applyUnforgeable(o) // Document.location
 	}
 	if n.Type == dom.ElementNode && n.CEState() == dom.CECustom {
 		if def, ok := n.CEDefinition().(*ceDefinition); ok && def.w == w {
@@ -235,7 +295,7 @@ var svgClasses = [][2]string{
 	{"SVGTextContentElement", "SVGGraphicsElement"}, {"SVGTextPositioningElement", "SVGTextContentElement"},
 	{"SVGTextElement", "SVGTextPositioningElement"}, {"SVGTSpanElement", "SVGTextPositioningElement"},
 	{"SVGTextPathElement", "SVGTextContentElement"}, {"SVGImageElement", "SVGGraphicsElement"},
-	{"SVGUseElement", "SVGGraphicsElement"}, {"SVGDefsElement", "SVGGraphicsElement"}, {"SVGSymbolElement", "SVGElement"},
+	{"SVGUseElement", "SVGGraphicsElement"}, {"SVGDefsElement", "SVGGraphicsElement"}, {"SVGSymbolElement", "SVGGraphicsElement"},
 	{"SVGTitleElement", "SVGElement"}, {"SVGDescElement", "SVGElement"}, {"SVGGradientElement", "SVGElement"},
 	{"SVGLinearGradientElement", "SVGGradientElement"}, {"SVGRadialGradientElement", "SVGGradientElement"},
 	{"SVGStopElement", "SVGElement"}, {"SVGClipPathElement", "SVGElement"}, {"SVGMaskElement", "SVGElement"},
@@ -255,16 +315,16 @@ var htmlClasses = []struct {
 	attrs        []string
 }{
 	{"HTMLUnknownElement", "HTMLElement", nil},
-	{"HTMLAnchorElement", "HTMLElement", []string{"target", "download", "ping", "rel", "relList=rel:tokens", "hreflang", "type", "referrerPolicy=referrerpolicy", "coords", "charset", "name", "rev", "shape"}},
-	{"HTMLAreaElement", "HTMLElement", []string{"alt", "coords", "shape", "target", "download", "ping", "rel", "relList=rel:tokens", "referrerPolicy=referrerpolicy", "noHref=nohref:bool"}},
-	{"HTMLMediaElement", "HTMLElement", []string{"src:url", "crossOrigin=crossorigin:nenum:anonymous|use-credentials::anonymous", "preload", "autoplay:bool", "loop:bool", "controls:bool", "defaultMuted=muted:bool"}},
+	{"HTMLAnchorElement", "HTMLElement", []string{"target", "download", "ping", "rel", "relList=rel:tokens", "hreflang", "type", "referrerPolicy=referrerpolicy:enum:|no-referrer|no-referrer-when-downgrade|same-origin|origin|strict-origin|origin-when-cross-origin|strict-origin-when-cross-origin|unsafe-url::", "coords", "charset", "name", "rev", "shape"}},
+	{"HTMLAreaElement", "HTMLElement", []string{"alt", "coords", "shape", "target", "download", "ping", "rel", "relList=rel:tokens", "referrerPolicy=referrerpolicy:enum:|no-referrer|no-referrer-when-downgrade|same-origin|origin|strict-origin|origin-when-cross-origin|strict-origin-when-cross-origin|unsafe-url::", "noHref=nohref:bool", "hreflang", "type"}},
+	{"HTMLMediaElement", "HTMLElement", []string{"src:url", "crossOrigin=crossorigin:nenum:anonymous|use-credentials::anonymous", "preload:enum:none|metadata|auto:metadata:auto", "loading:enum:lazy|eager:eager:eager", "autoplay:bool", "loop:bool", "controls:bool", "defaultMuted=muted:bool"}},
 	{"HTMLAudioElement", "HTMLMediaElement", nil},
 	{"HTMLVideoElement", "HTMLMediaElement", []string{"width:ulong:0", "height:ulong:0", "poster:url", "playsInline=playsinline:bool"}},
 	{"HTMLBaseElement", "HTMLElement", []string{"target"}},
 	{"HTMLQuoteElement", "HTMLElement", []string{"cite:url"}},
-	{"HTMLBodyElement", "HTMLElement", []string{"text", "link", "vLink=vlink", "aLink=alink", "bgColor=bgcolor", "background"}},
+	{"HTMLBodyElement", "HTMLElement", []string{"text:lnull", "link:lnull", "vLink=vlink:lnull", "aLink=alink:lnull", "bgColor=bgcolor:lnull", "background"}},
 	{"HTMLBRElement", "HTMLElement", []string{"clear"}},
-	{"HTMLButtonElement", "HTMLElement", []string{"disabled:bool", "name", "type:enum:submit|reset|button:submit:submit", "value", "formAction=formaction:url", "formEnctype=formenctype:enum:application/x-www-form-urlencoded|multipart/form-data|text/plain::application/x-www-form-urlencoded", "formMethod=formmethod:enum:get|post|dialog::get", "formNoValidate=formnovalidate:bool", "formTarget=formtarget", "autofocus:bool", "popoverTargetAction=popovertargetaction"}},
+	{"HTMLButtonElement", "HTMLElement", []string{"disabled:bool", "name", "type:enum:submit|reset|button:submit:submit", "value", "formAction=formaction:formurl", "formEnctype=formenctype:enum:application/x-www-form-urlencoded|multipart/form-data|text/plain::application/x-www-form-urlencoded", "formMethod=formmethod:enum:get|post|dialog::get", "formNoValidate=formnovalidate:bool", "formTarget=formtarget", "autofocus:bool", "popoverTargetAction=popovertargetaction"}},
 	{"HTMLCanvasElement", "HTMLElement", nil},
 	{"HTMLTableCaptionElement", "HTMLElement", []string{"align"}},
 	{"HTMLTableColElement", "HTMLElement", []string{"span:ulongclamp:1:1:1000", "align", "ch=char", "chOff=charoff", "vAlign=valign", "width"}},
@@ -282,18 +342,18 @@ var htmlClasses = []struct {
 	{"HTMLHeadElement", "HTMLElement", nil},
 	{"HTMLHRElement", "HTMLElement", []string{"align", "color", "noShade=noshade:bool", "size", "width"}},
 	{"HTMLHtmlElement", "HTMLElement", []string{"version"}},
-	{"HTMLIFrameElement", "HTMLElement", []string{"src:url", "srcdoc", "name", "sandbox:tokens", "allow", "allowFullscreen=allowfullscreen:bool", "width", "height", "referrerPolicy=referrerpolicy", "loading:enum:lazy|eager:eager:eager", "align", "scrolling", "frameBorder=frameborder", "longDesc=longdesc:url", "marginHeight=marginheight", "marginWidth=marginwidth"}},
-	{"HTMLImageElement", "HTMLElement", []string{"alt", "src:url", "srcset", "sizes", "crossOrigin=crossorigin:nenum:anonymous|use-credentials::anonymous", "useMap=usemap", "isMap=ismap:bool", "referrerPolicy=referrerpolicy", "decoding:enum:sync|async|auto:auto:auto", "loading:enum:lazy|eager:eager:eager", "fetchPriority=fetchpriority:enum:high|low|auto:auto:auto", "name", "align", "border", "hspace:ulong:0", "vspace:ulong:0", "longDesc=longdesc:url", "lowsrc:url"}},
-	{"HTMLInputElement", "HTMLElement", []string{"accept", "alt", "autocomplete", "defaultChecked=checked:bool", "dirName=dirname", "disabled:bool", "formAction=formaction:url", "formEnctype=formenctype:enum:application/x-www-form-urlencoded|multipart/form-data|text/plain::application/x-www-form-urlencoded", "formMethod=formmethod:enum:get|post|dialog::get", "formNoValidate=formnovalidate:bool", "formTarget=formtarget", "height:ulong:0", "max", "maxLength=maxlength:longnn:-1", "min", "minLength=minlength:longnn:-1", "multiple:bool", "name", "pattern", "placeholder", "readOnly=readonly:bool", "required:bool", "size:ulongpos:20", "src:url", "step", "type:enum:hidden|text|search|tel|url|email|password|date|month|week|time|datetime-local|number|range|color|checkbox|radio|file|submit|image|reset|button:text:text", "defaultValue=value", "width:ulong:0", "align", "useMap=usemap", "autofocus:bool", "popoverTargetAction=popovertargetaction"}},
+	{"HTMLIFrameElement", "HTMLElement", []string{"src:url", "srcdoc", "name", "sandbox:tokens", "allow", "allowFullscreen=allowfullscreen:bool", "width", "height", "referrerPolicy=referrerpolicy:enum:|no-referrer|no-referrer-when-downgrade|same-origin|origin|strict-origin|origin-when-cross-origin|strict-origin-when-cross-origin|unsafe-url::", "loading:enum:lazy|eager:eager:eager", "align", "scrolling", "frameBorder=frameborder", "longDesc=longdesc:url", "marginHeight=marginheight:lnull", "marginWidth=marginwidth:lnull"}},
+	{"HTMLImageElement", "HTMLElement", []string{"alt", "src:url", "srcset", "sizes", "crossOrigin=crossorigin:nenum:anonymous|use-credentials::anonymous", "useMap=usemap", "isMap=ismap:bool", "referrerPolicy=referrerpolicy:enum:|no-referrer|no-referrer-when-downgrade|same-origin|origin|strict-origin|origin-when-cross-origin|strict-origin-when-cross-origin|unsafe-url::", "decoding:enum:sync|async|auto:auto:auto", "loading:enum:lazy|eager:eager:eager", "fetchPriority=fetchpriority:enum:high|low|auto:auto:auto", "name", "align", "border:lnull", "hspace:ulong:0", "vspace:ulong:0", "longDesc=longdesc:url", "lowsrc:url"}},
+	{"HTMLInputElement", "HTMLElement", []string{"accept", "alt", "autocomplete", "defaultChecked=checked:bool", "dirName=dirname", "disabled:bool", "formAction=formaction:formurl", "formEnctype=formenctype:enum:application/x-www-form-urlencoded|multipart/form-data|text/plain::application/x-www-form-urlencoded", "formMethod=formmethod:enum:get|post|dialog::get", "formNoValidate=formnovalidate:bool", "formTarget=formtarget", "height:ulong:0", "max", "maxLength=maxlength:longnn:-1", "min", "minLength=minlength:longnn:-1", "multiple:bool", "name", "pattern", "placeholder", "readOnly=readonly:bool", "required:bool", "size:ulongpos:20", "src:url", "step", "switch:bool", "type:enum:hidden|text|search|tel|url|email|password|date|month|week|time|datetime-local|number|range|color|checkbox|radio|file|submit|image|reset|button:text:text", "defaultValue=value", "width:ulong:0", "align", "useMap=usemap", "autofocus:bool", "popoverTargetAction=popovertargetaction"}},
 	{"HTMLLabelElement", "HTMLElement", []string{"htmlFor=for"}},
 	{"HTMLLegendElement", "HTMLElement", []string{"align"}},
 	{"HTMLLIElement", "HTMLElement", []string{"value:long:0", "type"}},
-	{"HTMLLinkElement", "HTMLElement", []string{"href:url", "crossOrigin=crossorigin:nenum:anonymous|use-credentials::anonymous", "rel", "relList=rel:tokens", "as", "media", "hreflang", "type", "sizes:tokens", "integrity", "referrerPolicy=referrerpolicy", "disabled:bool", "imageSrcset=imagesrcset", "imageSizes=imagesizes", "charset", "rev", "target", "fetchPriority=fetchpriority:enum:high|low|auto:auto:auto", "blocking:tokens"}},
+	{"HTMLLinkElement", "HTMLElement", []string{"href:url", "crossOrigin=crossorigin:nenum:anonymous|use-credentials::anonymous", "rel", "relList=rel:tokens", "as:enum:fetch|audio|document|embed|font|image|manifest|object|report|script|sharedworker|style|track|video|worker|xslt::", "media", "hreflang", "type", "sizes:tokens", "integrity", "referrerPolicy=referrerpolicy:enum:|no-referrer|no-referrer-when-downgrade|same-origin|origin|strict-origin|origin-when-cross-origin|strict-origin-when-cross-origin|unsafe-url::", "disabled:bool", "imageSrcset=imagesrcset", "imageSizes=imagesizes", "charset", "rev", "target", "fetchPriority=fetchpriority:enum:high|low|auto:auto:auto", "blocking:tokens"}},
 	{"HTMLMapElement", "HTMLElement", []string{"name"}},
 	{"HTMLMenuElement", "HTMLElement", []string{"compact:bool"}},
 	{"HTMLMetaElement", "HTMLElement", []string{"name", "httpEquiv=http-equiv", "content", "media", "scheme"}},
 	{"HTMLMeterElement", "HTMLElement", []string{"value:double:0", "min:double:0", "max:double:1", "low:double:0", "high:double:0", "optimum:double:0.5"}},
-	{"HTMLObjectElement", "HTMLElement", []string{"data:url", "type", "name", "useMap=usemap", "width", "height", "align", "archive", "code", "declare:bool", "hspace:ulong:0", "standby", "vspace:ulong:0", "codeBase=codebase:url", "codeType=codetype", "border"}},
+	{"HTMLObjectElement", "HTMLElement", []string{"data:url", "type", "name", "useMap=usemap", "width", "height", "align", "archive", "code", "declare:bool", "hspace:ulong:0", "standby", "vspace:ulong:0", "codeBase=codebase:url", "codeType=codetype", "border:lnull"}},
 	{"HTMLOListElement", "HTMLElement", []string{"reversed:bool", "start:long:1", "type", "compact:bool"}},
 	{"HTMLOptGroupElement", "HTMLElement", []string{"disabled:bool", "label"}},
 	{"HTMLOptionElement", "HTMLElement", []string{"disabled:bool", "defaultSelected=selected:bool"}},
@@ -303,25 +363,25 @@ var htmlClasses = []struct {
 	{"HTMLPictureElement", "HTMLElement", nil},
 	{"HTMLPreElement", "HTMLElement", []string{"width:long:0"}},
 	{"HTMLProgressElement", "HTMLElement", nil},
-	{"HTMLScriptElement", "HTMLElement", []string{"src:url", "type", "noModule=nomodule:bool", "defer:bool", "crossOrigin=crossorigin:nenum:anonymous|use-credentials::anonymous", "integrity", "referrerPolicy=referrerpolicy", "charset", "event", "htmlFor=for", "fetchPriority=fetchpriority:enum:high|low|auto:auto:auto", "blocking:tokens"}},
+	{"HTMLScriptElement", "HTMLElement", []string{"src:url", "type", "noModule=nomodule:bool", "defer:bool", "crossOrigin=crossorigin:nenum:anonymous|use-credentials::anonymous", "integrity", "referrerPolicy=referrerpolicy:enum:|no-referrer|no-referrer-when-downgrade|same-origin|origin|strict-origin|origin-when-cross-origin|strict-origin-when-cross-origin|unsafe-url::", "charset", "event", "htmlFor=for", "fetchPriority=fetchpriority:enum:high|low|auto:auto:auto", "blocking:tokens"}},
 	{"HTMLSelectElement", "HTMLElement", []string{"autocomplete", "disabled:bool", "multiple:bool", "name", "required:bool", "size:ulong:0", "autofocus:bool"}},
 	{"HTMLSlotElement", "HTMLElement", []string{"name"}},
 	{"HTMLSourceElement", "HTMLElement", []string{"src:url", "type", "srcset", "sizes", "media", "width:ulong:0", "height:ulong:0"}},
 	{"HTMLSpanElement", "HTMLElement", nil},
 	{"HTMLStyleElement", "HTMLElement", []string{"media", "type", "blocking:tokens"}},
-	{"HTMLTableElement", "HTMLElement", []string{"align", "border", "frame", "rules", "summary", "width", "bgColor=bgcolor", "cellPadding=cellpadding", "cellSpacing=cellspacing"}},
+	{"HTMLTableElement", "HTMLElement", []string{"align", "border", "frame", "rules", "summary", "width", "bgColor=bgcolor:lnull", "cellPadding=cellpadding:lnull", "cellSpacing=cellspacing:lnull"}},
 	{"HTMLTableSectionElement", "HTMLElement", []string{"align", "ch=char", "chOff=charoff", "vAlign=valign"}},
-	{"HTMLTableCellElement", "HTMLElement", []string{"colSpan=colspan:ulongclamp:1:1:1000", "rowSpan=rowspan:ulongclamp:1:0:65534", "headers", "scope:enum:row|col|rowgroup|colgroup::", "abbr", "align", "axis", "height", "width", "ch=char", "chOff=charoff", "noWrap=nowrap:bool", "vAlign=valign", "bgColor=bgcolor"}},
+	{"HTMLTableCellElement", "HTMLElement", []string{"colSpan=colspan:ulongclamp:1:1:1000", "rowSpan=rowspan:ulongclamp:1:0:65534", "headers", "scope:enum:row|col|rowgroup|colgroup::", "abbr", "align", "axis", "height", "width", "ch=char", "chOff=charoff", "noWrap=nowrap:bool", "vAlign=valign", "bgColor=bgcolor:lnull"}},
 	{"HTMLTemplateElement", "HTMLElement", []string{"shadowRootMode=shadowrootmode:enum:open|closed::"}},
-	{"HTMLTextAreaElement", "HTMLElement", []string{"autocomplete", "cols:ulongpos:20", "dirName=dirname", "disabled:bool", "maxLength=maxlength:longnn:-1", "minLength=minlength:longnn:-1", "name", "placeholder", "readOnly=readonly:bool", "required:bool", "rows:ulongpos:2", "wrap", "autofocus:bool"}},
+	{"HTMLTextAreaElement", "HTMLElement", []string{"autocomplete", "cols:ulongfb:20", "dirName=dirname", "disabled:bool", "maxLength=maxlength:longnn:-1", "minLength=minlength:longnn:-1", "name", "placeholder", "readOnly=readonly:bool", "required:bool", "rows:ulongfb:2", "wrap", "autofocus:bool"}},
 	{"HTMLTimeElement", "HTMLElement", []string{"dateTime=datetime"}},
 	{"HTMLTitleElement", "HTMLElement", nil},
-	{"HTMLTableRowElement", "HTMLElement", []string{"align", "ch=char", "chOff=charoff", "vAlign=valign", "bgColor=bgcolor"}},
+	{"HTMLTableRowElement", "HTMLElement", []string{"align", "ch=char", "chOff=charoff", "vAlign=valign", "bgColor=bgcolor:lnull"}},
 	{"HTMLTrackElement", "HTMLElement", []string{"kind:enum:subtitles|captions|descriptions|chapters|metadata:subtitles:metadata", "src:url", "srclang", "label", "default:bool"}},
 	{"HTMLUListElement", "HTMLElement", []string{"compact:bool", "type"}},
 	{"HTMLFrameSetElement", "HTMLElement", []string{"cols", "rows"}},
-	{"HTMLFrameElement", "HTMLElement", []string{"name", "scrolling", "src:url", "frameBorder=frameborder", "longDesc=longdesc:url", "noResize=noresize:bool", "marginHeight=marginheight", "marginWidth=marginwidth"}},
-	{"HTMLFontElement", "HTMLElement", []string{"color", "face", "size"}},
+	{"HTMLFrameElement", "HTMLElement", []string{"name", "scrolling", "src:url", "frameBorder=frameborder", "longDesc=longdesc:url", "noResize=noresize:bool", "marginHeight=marginheight:lnull", "marginWidth=marginwidth:lnull"}},
+	{"HTMLFontElement", "HTMLElement", []string{"color:lnull", "face", "size"}},
 	{"HTMLDirectoryElement", "HTMLElement", []string{"compact:bool"}},
 	{"HTMLMarqueeElement", "HTMLElement", []string{"behavior", "bgColor=bgcolor", "direction", "height", "hspace:ulong:0", "loop:long:-1", "scrollAmount=scrollamount:ulong:6", "scrollDelay=scrolldelay:ulong:85", "trueSpeed=truespeed:bool", "vspace:ulong:0", "width"}},
 }

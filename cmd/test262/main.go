@@ -427,7 +427,9 @@ func main() {
 	failures := flag.String("failures", "", "write failing tests and messages to this file")
 	depth := flag.Int("depth", 2, "directory depth of the summary (below test/)")
 	slow := flag.Duration("slow", 0, "report tests slower than this")
+	lazy := flag.String("lazy", "on", "lazy function compilation: on, off or verify (compare with eager code)")
 	flag.Parse()
+	js.SetLazyCompilation(*lazy != "off", *lazy == "verify")
 	if *root == "" {
 		fmt.Fprintln(os.Stderr, "usage: test262 -root <test262 checkout> [paths...]")
 		os.Exit(2)

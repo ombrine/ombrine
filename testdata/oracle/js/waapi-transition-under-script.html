@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>waapi-transition-under-script</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.tr { transition: opacity 1s 0.25s, margin-left 2s; }
+</style></head>
+<body>
+<div id="c2"></div><div id="c3"></div>
+<script>
+var out = window.out = [];
+function names(l) {
+  return l.map(function (x) { return x.constructor.name + ':' + (x.transitionProperty || x.id); }).join();
+}
+var c2 = document.getElementById('c2'), c3 = document.getElementById('c3');
+// a running script animation of opacity on the element
+var s1 = c2.animate({opacity: [0, 1]}, 100000); s1.id = 's1';
+getComputedStyle(c2).opacity;
+c2.className = 'tr';
+getComputedStyle(c2).opacity;
+c2.style.opacity = '0.5';
+c2.style.marginLeft = '10px';
+var l2 = c2.getAnimations();
+out.push(names(l2));
+var tr = l2.filter(function (x) { return x.transitionProperty === 'opacity'; })[0];
+out.push(tr ? JSON.stringify([tr.effect.getTiming().delay, tr.effect.getTiming().duration, tr.effect.getTiming().easing, tr.effect.getKeyframes().map(function (k) { return k.opacity; })]) : 'none');
+// a finished (fill: none) script animation does not count
+var s3 = c3.animate({opacity: [0, 1]}, {duration: 10, fill: 'none'}); s3.id = 's3'; s3.finish();
+getComputedStyle(c3).opacity;
+c3.className = 'tr';
+getComputedStyle(c3).opacity;
+c3.style.opacity = '0.5';
+out.push(names(c3.getAnimations()));
+// a cancelled one neither
+var c4 = document.createElement('div'); document.body.appendChild(c4);
+var s4 = c4.animate({opacity: [0, 1]}, 100000); s4.cancel();
+getComputedStyle(c4).opacity;
+c4.className = 'tr';
+getComputedStyle(c4).opacity;
+c4.style.opacity = '0.5';
+out.push(names(c4.getAnimations()));
+</script>
+</body></html>

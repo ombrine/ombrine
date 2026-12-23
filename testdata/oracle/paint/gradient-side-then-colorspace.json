@@ -1,0 +1,16 @@
+{
+  "title": "linear-gradient accepts a <side-or-corner> followed by a color-interpolation method ('to top in oklab'), as Tailwind v4 emits for every bg-linear-to-* utility",
+  "source": "dogfood round 2 (x.com logged-out profile: the bottom 'See NASA's full profile' fade overlay is not painted, so tweet text shows through the sign-up footer), rewritten",
+  "probes": [
+    {
+      "js": "[CSS.supports('background-image','linear-gradient(to top in oklab, red, blue)'), CSS.supports('background-image','linear-gradient(to right in srgb, red, blue)'), CSS.supports('background-image','repeating-linear-gradient(to left in oklch, red 0 10px, blue 20px)'), CSS.supports('background-image','linear-gradient(to top right in hsl longer hue, red, blue)')]"
+    },
+    {
+      "js": "[getComputedStyle(document.getElementById('A')).backgroundImage !== 'none', getComputedStyle(document.getElementById('hard')).backgroundImage !== 'none']"
+    },
+    {
+      "paint": "#ff00ff",
+      "note": "left half of #hard: [0,150,100,100]"
+    }
+  ]
+}

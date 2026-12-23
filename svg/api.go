@@ -57,6 +57,9 @@ func Render(c *gfx.Canvas, root *dom.Node, r *style.Resolver, res resource.Provi
 		return
 	}
 	rd := newRenderer(root, r, res)
+	if r != nil {
+		rd.st.share() // the caller's resolver: styles carry over between renders (stylecache.go)
+	}
 	c.Save()
 	defer c.Restore()
 	rd.renderRoot(c, root, c.Transform(), viewport)
@@ -368,6 +371,9 @@ func HitTestWith(root *dom.Node, r *style.Resolver, res resource.Provider, viewp
 		return nil
 	}
 	rd := newRenderer(root, r, res)
+	if r != nil {
+		rd.st.share() // stylecache.go
+	}
 	cx := &ctx{ctm: geom.Identity, vpW: viewport.W(), vpH: viewport.H()}
 	if root.LocalName != "svg" {
 		return rd.hitNode(cx, root, rd.st.styleOf(root.ParentElement()), p)

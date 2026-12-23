@@ -138,6 +138,8 @@ type Browser struct {
 	fsNoticeUntil time.Time
 	fsNoticeText  string
 	fsNoticeHost  string // host of the page that requested fullscreen ("" for F11)
+
+	zoomAcc float64 // Ctrl+wheel delta (chrome px) not yet turned into a zoom step (wheelzoom.go)
 }
 
 // Run opens the window and runs the browser until it is closed.
@@ -436,11 +438,18 @@ func (b *Browser) switchTab(i int) {
 		return
 	}
 	b.navSeq++
-	if old := b.cur(); old != nil && b.addrFocus {
+	old := b.cur()
+	if old != nil && b.addrFocus {
 		old.typed, old.editing = string(b.addr), true
 	}
 	b.active = i
 	t := b.tabs[i]
+	// background tabs stop painting and free their frame and tile
+	// buffers, pause animations and report visibilityState "hidden"
+	if old != nil && old != t {
+		old.page.SetVisible(false)
+	}
+	t.page.SetVisible(true)
 	if t.editing {
 		b.addr = []rune(t.typed)
 	} else {
@@ -604,20 +613,7 @@ func (b *Browser) handle(ev platform.Event) {
 	case platform.MouseEvent:
 		b.handleMouse(e)
 	case platform.WheelEvent:
-		if e.Mods.Ctrl() || accelMods(e.Mods) {
-			if e.DY < 0 {
-				b.zoom(1)
-			} else if e.DY > 0 {
-				b.zoom(-1)
-			}
-			return
-		}
-		if e.Y >= b.ch {
-			if t := b.cur(); t != nil {
-				e.Y -= b.ch
-				t.page.SendInput(e)
-			}
-		}
+		b.handleWheel(e)
 	case platform.KeyEvent:
 		b.handleKey(e)
 	case platform.CompositionEvent:

@@ -1445,6 +1445,9 @@ func (rt *Runtime) initTypedArrayIntrinsic() {
 		}
 		return Int(ta.length()), nil
 	})
+	if sl := proto.shape.lookup(wkey("length")); sl >= 0 {
+		rt.taLengthGetter = proto.slots[sl].ref.(*accessor).get
+	}
 	rt.defineGetterSym(proto, SymToStringTag, "[Symbol.toStringTag]", func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		ta := rt.thisTA(this)
 		if ta == nil {

@@ -59,6 +59,7 @@ type Chrome struct {
 	stderr   []string // last lines, for diagnostics
 
 	stopOnce sync.Once
+	onEvent  func(sessionID, method string, params json.RawMessage)
 }
 
 type cdpResponse struct {
@@ -88,6 +89,21 @@ var devtoolsRe = regexp.MustCompile(`DevTools listening on (ws://\S+)`)
 // LaunchChrome starts headless Chromium with a fresh profile directory
 // created under tmpRoot and connects to its browser DevTools endpoint.
 func LaunchChrome(exe, tmpRoot string) (*Chrome, error) {
+	return LaunchChromeOpts(exe, tmpRoot, ChromeOptions{})
+}
+
+// ChromeOptions adjusts LaunchChromeOpts (other dev tools, such as
+// internal/perfbench, reuse this client).
+type ChromeOptions struct {
+	// ExtraArgs are appended to the command line (before the start URL).
+	ExtraArgs []string
+	// OnEvent, if set, receives every DevTools event (sessionID is "" for
+	// browser-level events) on the reader goroutine; it must not block.
+	OnEvent func(sessionID, method string, params json.RawMessage)
+}
+
+// LaunchChromeOpts is LaunchChrome with options.
+func LaunchChromeOpts(exe, tmpRoot string, opts ChromeOptions) (*Chrome, error) {
 	if exe == "" {
 		return nil, errors.New("chromium not found")
 	}
@@ -127,8 +143,8 @@ func LaunchChrome(exe, tmpRoot string) (*Chrome, error) {
 		"--disable-smooth-scrolling",
 		"--password-store=basic",
 		"--use-mock-keychain",
-		"about:blank",
 	}
+	args = append(append(args, opts.ExtraArgs...), "about:blank")
 	cmd := exec.Command(exe, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
 	cmd.Stdout = io.Discard
@@ -138,12 +154,14 @@ func LaunchChrome(exe, tmpRoot string) (*Chrome, error) {
 	cmd.Env = append(os.Environ(), "CHROME_LOG_FILE=/dev/null")
 	errPipe, err := cmd.StderrPipe()
 	if err != nil {
+		removeProfile(profile)
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
+		removeProfile(profile)
 		return nil, err
 	}
-	c := &Chrome{cmd: cmd, profile: profile, pending: map[int64]chan cdpResponse{}, tabs: map[string]*Tab{}, done: make(chan struct{})}
+	c := &Chrome{cmd: cmd, profile: profile, pending: map[int64]chan cdpResponse{}, tabs: map[string]*Tab{}, done: make(chan struct{}), onEvent: opts.OnEvent}
 	registerLive(c)
 
 	urlCh := make(chan string, 1)
@@ -230,6 +248,9 @@ func (c *Chrome) readLoop() {
 			continue
 		}
 		if m.ID == 0 {
+			if c.onEvent != nil && m.Method != "" {
+				c.onEvent(m.SessionID, m.Method, m.Params)
+			}
 			if m.SessionID != "" && m.Method != "" {
 				c.mu.Lock()
 				t := c.tabs[m.SessionID]
@@ -308,7 +329,7 @@ func (c *Chrome) Call(ctx context.Context, sessionID, method string, params any,
 
 // Close shuts Chromium down: a polite Browser.close, then SIGTERM and
 // SIGKILL to the whole process group, then a sweep for any process still
-// using our profile directory. Idempotent.
+// using our profile directory, which is then removed. Idempotent.
 func (c *Chrome) Close() {
 	c.stopOnce.Do(func() {
 		c.mu.Lock()
@@ -353,6 +374,7 @@ func (c *Chrome) Close() {
 			c.ws.c.Close()
 		}
 		killByProfile(c.profile)
+		removeProfile(c.profile)
 		unregisterLive(c)
 	})
 }
@@ -407,6 +429,14 @@ func LiveProcesses(profile string) int {
 
 // Profile is the temporary profile directory of this instance.
 func (c *Chrome) Profile() string { return c.profile }
+
+// Pid is the process id of the browser process (0 if not running).
+func (c *Chrome) Pid() int {
+	if c.cmd == nil || c.cmd.Process == nil {
+		return 0
+	}
+	return c.cmd.Process.Pid
+}
 
 // Tab is one page target with a flattened session.
 type Tab struct {
@@ -473,6 +503,14 @@ func (c *Chrome) NewTab(ctx context.Context, width, height int) (*Tab, error) {
 func (t *Tab) call(ctx context.Context, method string, params, out any) error {
 	return t.c.Call(ctx, t.session, method, params, out)
 }
+
+// Call sends a DevTools command on the tab's session.
+func (t *Tab) Call(ctx context.Context, method string, params, out any) error {
+	return t.call(ctx, method, params, out)
+}
+
+// SessionID is the tab's flattened DevTools session id.
+func (t *Tab) SessionID() string { return t.session }
 
 // Navigate loads url in the tab.
 func (t *Tab) Navigate(ctx context.Context, url string) error {

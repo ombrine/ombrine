@@ -1,0 +1,9 @@
+{
+  "title": "absolutely positioned close button overflowing its wrapper inside a scroll container's padded header: no horizontal overflow",
+  "source": "dogfood2 shopping: shape of booking.com's Genius sign-in modal header (the live scrollbar came from unsized SVGs in an older tree, not from this); synthetic",
+  "probes": [
+    {
+      "js": "document.getElementById('out').textContent"
+    }
+  ]
+}

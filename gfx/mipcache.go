@@ -43,7 +43,7 @@ func (m *Mip) Bytes() int64 {
 }
 
 // SetMipCache installs a reduction cache (nil removes it).
-func (c *Canvas) SetMipCache(mc MipCache) { c.mips = mc }
+func (c *Canvas) SetMipCache(mc MipCache) { c.materialize(); c.mips = mc }
 
 // cachedMip returns the reduction of sr of img by 2^level from the
 // canvas' cache, computing and offering it on a miss. ok is false when
@@ -53,7 +53,20 @@ func (c *Canvas) cachedMip(img *image.RGBA, sr image.Rectangle, level int) (smal
 		return nil, mipInfo{}, false
 	}
 	key := MipKey{Src: img, Pix: &img.Pix[0], Rect: sr, Level: level}
-	m, cacheable := c.mips.LoadMip(key)
+	var m *Mip
+	var cacheable bool
+	if sm, ok := c.mips.(*syncMips); ok {
+		// stripes of a parallel Flush: one computes a missing
+		// reduction, the others wait for it (instead of each reducing
+		// the whole image)
+		var owner bool
+		m, cacheable, owner = sm.loadOrClaim(key)
+		if owner {
+			defer sm.release(key)
+		}
+	} else {
+		m, cacheable = c.mips.LoadMip(key)
+	}
 	if !cacheable {
 		return nil, mipInfo{}, false
 	}
@@ -68,4 +81,42 @@ func (c *Canvas) cachedMip(img *image.RGBA, sr image.Rectangle, level int) (smal
 	// a fresh header: callers adjust Rect
 	cp := *m.img
 	return &cp, m.k, true
+}
+
+// loadOrClaim returns the cached reduction for k, waiting while another
+// stripe computes it. On a miss with no computation in flight, the caller
+// becomes its owner (owner true): it must call release(k) when done,
+// whether it stored a reduction or not.
+func (s *syncMips) loadOrClaim(k MipKey) (m *Mip, cacheable, owner bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for {
+		m, cacheable = s.mc.LoadMip(k)
+		if !cacheable || m != nil && m.img != nil {
+			return m, cacheable, false
+		}
+		ch := s.flight[k]
+		if ch == nil {
+			if s.flight == nil {
+				s.flight = map[MipKey]chan struct{}{}
+			}
+			s.flight[k] = make(chan struct{})
+			return nil, true, true
+		}
+		s.mu.Unlock()
+		<-ch
+		s.mu.Lock()
+	}
+}
+
+// release ends the owner's computation of k (loadOrClaim) and wakes the
+// stripes waiting for it.
+func (s *syncMips) release(k MipKey) {
+	s.mu.Lock()
+	ch := s.flight[k]
+	delete(s.flight, k)
+	s.mu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
 }

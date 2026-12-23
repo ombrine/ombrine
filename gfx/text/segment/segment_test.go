@@ -285,3 +285,26 @@ func FuzzSegment(f *testing.F) {
 		_ = utf8.ValidString(s)
 	})
 }
+
+// Unicode 16 number rules (as ICU/Chromium): IS × NU keeps "doi:10.1016"
+// and "ISBN:978" together, PR × OP IS NU keeps "$(.5)", and LB15c breaks
+// before a decimal mark after a space ("subtract .5").
+func TestLineBreakISNumber(t *testing.T) {
+	for _, tc := range []struct {
+		s    string
+		want []int
+	}{
+		{"x doi:10.1016/0315", []int{2, 18}},
+		{"ISBN:978-0", []int{10}},
+		{"a.2 b", []int{4, 5}},
+		{"$(.5)", []int{5}},
+		{"equals .35 cents", []int{7, 11, 16}},
+		{"( .5", []int{4}},
+		{"a: b", []int{3, 4}},
+		{"10:30", []int{5}},
+	} {
+		if got := BreakOpportunities(tc.s); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("BreakOpportunities(%q) = %v, want %v", tc.s, got, tc.want)
+		}
+	}
+}

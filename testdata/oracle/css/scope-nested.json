@@ -1,0 +1,11 @@
+{
+  "title": "nested @scope: outer limits, :scope in nested root selectors, triple nesting, notion's theme pattern; dynamic invalidation",
+  "probes": [
+    {
+      "js": "window.before"
+    },
+    {
+      "js": "window.after"
+    }
+  ]
+}

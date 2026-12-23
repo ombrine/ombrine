@@ -1,0 +1,18 @@
+{
+ "comment": "WPT expectations for webcodecs/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/webcodecs/idlharness.https.any.html": {
+   "fail_others": true,
+   "pass": [
+    "idl_test validation"
+   ]
+  },
+  "/webcodecs/idlharness.https.any.worker.html": {
+   "fail_others": true,
+   "pass": [
+    "idl_test validation"
+   ]
+  }
+ }
+}

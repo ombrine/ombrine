@@ -335,6 +335,15 @@ func dlDiff(a, b *Tree, m map[*Box]*Box) string {
 			(x.box == nil) != (y.box == nil) || x.box != nil && m[x.box] != y.box {
 			return fmt.Sprintf("display item %d: kind %d %v box %s, want kind %d %v box %s", i, x.kind, x.rect, boxName(x.box), y.kind, y.rect, boxName(y.box))
 		}
+		// effect values and ink margins (memoized in the items: patched
+		// in place by RestylePaint) and world matrices
+		if x.blend != y.blend || x.mask != y.mask || !reflect.DeepEqual(x.filters, y.filters) || inkMargin(x) != inkMargin(y) {
+			return fmt.Sprintf("display item %d (box %s): effects or ink differ: blend %v mask %v filters %v ink %v, want %v %v %v %v",
+				i, boxName(x.box), x.blend, x.mask, x.filters, inkMargin(x), y.blend, y.mask, y.filters, inkMargin(y))
+		}
+		if mx, my := x.sp.worldMatrix(a.nextGen()), y.sp.worldMatrix(b.nextGen()); mx != my {
+			return fmt.Sprintf("display item %d (box %s): world matrix %v, want %v", i, boxName(x.box), mx, my)
+		}
 	}
 	return ""
 }

@@ -358,6 +358,7 @@ func TestDiskCacheWithLoader(t *testing.T) {
 	for _, path := range []string{"/cached", "/nostore", "/varycookie"} {
 		fetch(l, path, top)
 	}
+	p.DiskCache().flush() // saves are written in the background
 	if n := p.DiskCache().Len(); n != 1 {
 		t.Errorf("disk cache holds %d entries, want 1 (no-store and Vary: Cookie excluded)", n)
 	}
@@ -404,6 +405,7 @@ func TestDiskCacheBudgetAndCorruption(t *testing.T) {
 	save := func(i int, n int) {
 		c.Save(&netload.CachedResponse{Key: fmt.Sprintf("p\nhttps://x/%d", i), URL: fmt.Sprintf("https://x/%d", i),
 			Status: 200, Header: http.Header{"Content-Type": {"text/plain"}}, Body: bytes.Repeat([]byte{byte(i)}, n)})
+		c.flush() // saves are written in the background
 	}
 	for i := 0; i < 20; i++ {
 		save(i, 8<<10)

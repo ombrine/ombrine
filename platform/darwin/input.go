@@ -2,7 +2,11 @@ package darwin
 
 // Pure-Go mouse, wheel and cursor translation (no build tag).
 
-import "browser/platform/internal/ptypes"
+import (
+	"math"
+
+	"browser/platform/internal/ptypes"
+)
 
 // DOMButton maps NSEvent.buttonNumber (0 left, 1 right, 2 middle, 3/4
 // extra buttons) to the DOM MouseEvent.button value.
@@ -77,6 +81,26 @@ func WheelDeltas(dx, dy float64, precise bool, scale float64) (float64, float64)
 		return d
 	}
 	return conv(dx), conv(dy)
+}
+
+// MagnifyDelta converts a trackpad pinch (NSEvent magnification of a
+// magnifyWithEvent:, the scale change minus one) to the vertical delta,
+// in device pixels, of the Ctrl+wheel event it is delivered as, the way
+// Chrome does: 100*ln(scale) points, negative (as if scrolling up) when
+// zooming in. Pages cancel it to zoom their own content; otherwise the
+// browser zooms.
+func MagnifyDelta(magnification, scale float64) float64 {
+	if scale <= 0 || !finite(scale) {
+		scale = 1
+	}
+	if !finite(magnification) || magnification <= -1 {
+		return 0
+	}
+	d := -100 * math.Log1p(magnification) * scale
+	if d == 0 {
+		d = 0 // no negative zero
+	}
+	return math.Max(-maxWheelDelta, math.Min(maxWheelDelta, d))
 }
 
 // NSEventPhase values (scrollWheel: phase / momentumPhase).

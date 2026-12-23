@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>AbortSignal from another realm is accepted by Request/fetch</title>
+<iframe id="f" src="about:blank"></iframe>
+<pre id="out"></pre>
+<script>
+var r={};
+try{var ac=new f.contentWindow.AbortController();new Request('/x',{signal:ac.signal});r.request='ok'}catch(e){r.request=e.name}
+try{var ac2=new f.contentWindow.AbortController();fetch('data:text/plain,hi',{signal:ac2.signal}).catch(function(){});r.fetch='ok'}catch(e){r.fetch=e.name}
+try{var ac3=new f.contentWindow.AbortController();addEventListener('x',function(){},{signal:ac3.signal});r.listener='ok'}catch(e){r.listener=e.name}
+out.textContent=JSON.stringify(r);
+</script>

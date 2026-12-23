@@ -62,14 +62,27 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 	}
 	// 2. widths
 	total := 0.0
+	// the run of consecutive parts of one text item being measured
+	runIt, runFrom, runTo, runW := -1, 0, 0, 0.0
 	for k := range parts {
 		p := &parts[k]
 		it := &items[p.it]
+		if it.kind != itText {
+			runIt = -1
+		}
 		switch it.kind {
 		case itText:
-			// Blink snaps each text item's inline size up to its 1/64 px
-			// layout unit (LayoutUnit::FromFloatCeil)
-			p.w = ceilLU(it.textWidth(p.from, p.to))
+			// Blink snaps each text item's inline size on the line up to
+			// its 1/64 px layout unit (LayoutUnit::FromFloatCeil): the
+			// whole run, not each word of it, as intrinsic sizes do
+			// (runAcc), or an exactly fitting line overflows its
+			// shrink-to-fit box by a few units (spurious ellipsis)
+			if p.it != runIt || p.from != runTo {
+				runIt, runFrom, runW = p.it, p.from, 0
+			}
+			cw := ceilLU(it.textWidth(runFrom, p.to))
+			p.w = cw - runW
+			runW, runTo = cw, p.to
 		case itOpen, itClose:
 			p.w = it.edge
 		case itAtomic:

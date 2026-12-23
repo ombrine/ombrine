@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>U+2028 LINE SEPARATOR renders as a forced line break</title>
+<style>body{margin:0;font:15px/20px "DejaVu Sans"} div{width:400px;margin-bottom:10px}</style></head><body>
+<div id="a" style="white-space:pre-wrap;background:#eef"></div>
+<div id="b" style="white-space:pre-wrap;background:#efe"></div>
+<div id="c" style="background:#fee"></div>
+<script>
+// Post text as typed on some mobile keyboards: "\u2028\u2028" before the real "\n\n" paragraph break.
+document.getElementById('a').textContent = 'First line. \u2028\u2028\n\nSecond paragraph.';
+document.getElementById('b').textContent = 'First line.\n\nSecond paragraph.';
+document.getElementById('c').textContent = 'First \u2028 line, normal white-space';
+// Expected (Chromium, Firefox): a 60px tall (same as b), c 20px (one line).
+// Actual (browser-go): a 100px (two extra blank lines), c 40px.
+</script></body></html>

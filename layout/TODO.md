@@ -2,13 +2,37 @@
 
 ## Basic implementations (see README.md for details)
 
+- **CSS anchor positioning** (anchor.go): anchored abspos/fixed boxes are
+  placed after their containing block's content, anchors resolved by name
+  with the acceptable-anchor rules (inside the containing block, laid out
+  before the box; abspos queues sorted in tree order), position-area,
+  anchor()/anchor-size(), anchor-center, position-try-fallbacks (tactics,
+  @position-try, position-try-order; at most 16 options per layout; last
+  successful option remembered at rendering updates), position-visibility,
+  and scroll compensation by painting the box in its default anchor's
+  scroller's spatial node (fixed boxes anchored in the document: the root's
+  or a one-axis fixed node). Gaps: anchors in vertical writing-mode
+  containing blocks resolve in the logical space without mapping the
+  sides (anchor-position-writing-modes-001: 864 of 1296 subtests); anchors
+  under transforms use untransformed geometry; sticky anchors use their
+  unstuck position; fallback choice uses scroll 0 (not the scroll
+  snapshot); implicit anchors only for ::before/::after (no popover
+  invokers, no top layer, so popover-anchor tests fail); a scroll
+  container nested between the anchor and its nearest scroller is
+  compensated only through that nearest scroller's spatial chain; the
+  default scroll shift does not reach the inset-modified containing block
+  for the fallback decision.
+
 - **Multi-column layout** (multicol.go): content is laid out as one column
   and cut into line boxes and monolithic blocks, which are then moved into
   balanced columns. Gaps: a block that straddles a column break keeps
   only its first fragment's box (no box fragments in later columns, so no
   background, border or `box-decoration-break` there). Spanners must be
-  direct children. `break-before/after/inside` are ignored, as are RTL
-  column order and nested multicol fragmentation. Intrinsic sizes of
+  direct children. Forced column breaks (`break-before/after: column |
+  always`) and RTL column order are supported; `break-inside: avoid`,
+  page breaks and nested multicol fragmentation are ignored. A
+  non-monolithic block taller than its content (a specified height)
+  contributes only its lines' extent to the column height. Intrinsic sizes of
   multicol containers ignore the columns.
 - **Vertical writing modes** (vertical.go): orthogonal flow roots (a block
   container whose vertical writing-mode differs from its parent's) are
@@ -88,7 +112,28 @@
   cells nested inside the block, and has no `initial-letter`.
 - Selection painting covers text only. Replaced elements are not tinted,
   and selected line ends are not extended.
-- `background-clip: text` is approximated by the border box.
+- `background-clip: text` (bgcliptext.go) masks the text-clipped layers
+  with the glyph coverage of the box's text (own, descendants',
+  ::before/::after, atomic inline descendants), rendered per paint into a
+  device-space mask bounded by the box and the canvas clip. Gaps: text
+  decorations and text shadows are not part of the mask (the
+  -webkit-text-stroke area is, whatever its color, as in Blink); text of
+  nested scroll containers is not clipped by their overflow in the mask;
+  the mask is not cached across frames. `-webkit-text-fill-color` fills
+  glyphs (painttext.go).
+- `-webkit-text-stroke` (painttext.go): glyph outlines are stroked after
+  the fill (or before it with `paint-order: stroke`), miter joins limit 4,
+  text-shadow cast by the fill only (all as Chromium; oracle
+  paint/webkit-text-stroke). Gaps: selected text uses the ::selection
+  color for the fill and for a currentcolor stroke, but ignores
+  -webkit-text-fill-color/-webkit-text-stroke-* set in ::selection itself
+  (and an explicit element fill color that Blink would keep); color
+  glyphs (emoji) with a stroke are untested; strokes wider than 32
+  device px, or glyphs over 256 device px, skip the stroked-glyph mask
+  cache (gfx/text/strokemask.go) and stroke the run path on every paint;
+  symbols (list markers,
+  paintSymbol) and labels (drawLabel, form controls) are not stroked;
+  vertical-writing-mode text uses the same path but is untested.
 - `background-blend-mode` composites each layer with the backdrop below it,
   not only with the element's own lower layers.
 - Form controls are painted in a fixed light theme. `accent-color` is
@@ -178,6 +223,59 @@
   place of `HitTest` plus `BorderBox` (engine/frames.go frameAt).
 - style: animations need the `Resolver.Override` hook and
   `Resolver.InvalidateStyles` described in anim/README.md.
+
+- webapi (wpt-color-values, 2026-12-23): absolutely positioned boxes whose
+  containing block has a vertical writing mode get a wrong static/inset
+  position. In css/cssom/getComputedStyle-insets-absolute.html and -fixed
+  (about 48 subtests each, all `vertical-lr`/`vertical-rl` containers), a
+  box with `top: auto; bottom: 3px` inside a 184px-tall vertical-lr
+  container gets offsetTop 421 where 197 is expected, so the used insets
+  returned by getComputedStyle are off. getComputedStyle-insets-grid also
+  needs the grid area as the containing block of an abspos grid child.
+
+- css (wpt-calcsize, 2026-12-23): `calc-size()` (CSS Sizing 4 §7) now
+  parses and computes for width/height/min-*/max-*/logical sizes and
+  flex-basis (css/calc_size.go). Layout does not resolve it yet; today a
+  keyword-basis value behaves exactly like its basis keyword, which is
+  safe but wrong for anything but `calc-size(<kw>, size)`
+  (css/css-values/calc-size/*: calc-size-width/height/out-of-flow/
+  min-max-sizes/flex-*/aspect-ratio, ~150 subtests and ~20 reftests).
+  Representation (computed `css.Length`):
+  - `l.IsCalcSize()`: `l.Calc.Op == css.CalcSize`.
+  - `l.Unit` is what the value acts like: the basis keyword unit
+    (`UnitAuto`, `UnitMinContent`, `UnitMaxContent`, `UnitFitContent`,
+    `UnitStretch`, `UnitContent` for flex-basis) for a keyword basis
+    (also through nested calc-size() bases), `UnitCalc` for a
+    <length-percentage> or `any` basis.
+  - `UnitCalc` calc-size values need nothing: `Resolve`/`ResolvePx`/
+    `CalcNode.Eval` evaluate the calculation with size bound to the basis
+    and clamp at 0; `HasPercent` sees percentages in basis and calculation.
+    One difference: an `any` basis is always definite, so with an
+    indefinite percentage basis `calc-size(any, 31%)` resolves its
+    percentages against 0 (height 0px), not as auto (today the
+    `cbH < 0 && HasPercent()` paths make it auto); a <length-percentage>
+    basis such as `calc-size(50%, size)` does act like `calc(50%)` there.
+    Detect with `b, _ := l.CalcSizeBasis(); b.Unit == css.UnitNone`.
+  - Keyword basis: compute the used size S of the basis keyword as today
+    (auto / min-content / max-content / fit-content / stretch / content),
+    then `used := l.ResolveCalcSize(S, pctBase)` (finite, >= 0; pass
+    pctBase 0 when percentages are indefinite: the spec resolves
+    percentages in the calculation against 0 then). For all other
+    purposes (definiteness, margin collapsing, intrinsic-ness, aspect
+    ratio, table/flex/grid keyword handling) keep treating it as the
+    basis keyword. Apply it in specW/specH, minMaxW/H, flex `sizeKeyword`
+    / flex-basis, grid item sizing, abspos widths and intrinsic
+    contributions (calc-size() resolves to its calculation there too).
+  - `l.CalcSizeBasis()` returns the innermost basis as a Length (keyword
+    Length, px/%/UnitCalc Length, or `Unit: UnitNone` for `any`).
+  - Caution: `UnitFitContent` with a non-nil `Calc` used to mean only
+    `fit-content(<length-percentage>)`; check `!l.IsCalcSize()` before
+    treating `l.Calc` as the fit-content() argument (layout/flex/item.go
+    `sizeKeyword` returns (0, false) for calc-size(fit-content, ...) with
+    unknown available space instead of max-content).
+  - `@supports`/`CSS.supports()` answer false for calc-size() until this
+    lands (css/supports.go `hasCalcSize`, css/zz_sup_probe_test.go pins it);
+    remove that check when layout resolves calc-size().
 
 ## Bugs found in other packages
 
@@ -429,6 +527,20 @@ Fixed (inline/text/paint, 2026-12):
   and ::first-line styles on child spans and after atomic inlines.
 - Text item widths are ceiled to 1/64 px (`ceilLU`), as Blink does.
 
+## Requests from css (gradient color interpolation, 2026-12-23)
+
+- css.LinearGradient/RadialGradient/ConicGradient now carry the color
+  interpolation method: `Space` (canonical color space name from
+  `in <space>`, "" when omitted) and `Hue` ("" = shorter, else longer /
+  increasing / decreasing). rasterizeGradient ignores both and always
+  interpolates in sRGB. Per CSS Images 4 §3.1 / CSS Color 4 §12, when
+  `Space` is "" the default is srgb if every stop color is legacy
+  (`Color.IsLegacy()`), else oklab; otherwise interpolate premultiplied in
+  `Space` with the hue method (css/color.go has the conversions:
+  mixColors/colorSpace). The default-srgb case must stay as it is.
+- ColorStop.Angle (conic only) marks positions written as angles; Pos is
+  still a percentage of a turn, so painting needs no change for it.
+
 ## Requests from webapi
 
 Both done: `Tree.GridTracks` and `Tree.BoxEdges` (layout/query.go).
@@ -573,9 +685,14 @@ scrollable. Left:
   (`l.noCache`). Unprefixed `line-clamp` is not parsed (Chromium 156
   ignores it too). Blocks without lines after the clamp point still make
   `more` false (no ellipsis) — Blink treats any following content as cut.
-- Line breaking: "cherry-pick-3f2a" breaks after "cherry-" where
-  Chromium breaks after "pick-" (oracle: plain 260px div); a lone inline
-  span at the end of a long paragraph reports 2 client rects (Chromium 1).
+- (dogfix-dev: fixed. "cherry-pick-3f2a" now breaks after "pick-" like
+  Blink/WebKit: tailorBreaks adds the ASCII-table break between '-' and a
+  digit after an ASCII letter/digit (Firefox keeps UAX #14 HY x NU); an
+  inline box opening at a line's break starts the next line, so it no
+  longer reports an empty client rect at the previous line's end
+  (oracle inline/linebreak-hyphen-digit, inline/webkit-box-line-clamp-
+  inline-children). Not emulated: Blink also breaks between two hyphens
+  ("ab-|-12").)
 - (dogfix-layout-incremental: the stale frag style after a paint-only
   change on font-relative-units-metrics.html no longer reproduces; the
   page passes the differential on several seeds.)
@@ -610,7 +727,21 @@ How a Relayout reuses work (incremental.go has the full invariants):
   styles in place, overflow is recomputed when a transform changed, and
   it refuses (full Relayout) on anything it cannot prove: root/body,
   display changes, continuations, ::first-line, scroll/doc size or
-  viewport scrollbar changes. The display list is rebuilt lazily.
+  viewport scrollbar changes. The display list is patched in place
+  (perf-frames, `patchDisplayList`) when the swapped styles keep every
+  display-list structural property (`dlStyleEq`: stacking, effects,
+  clips, outline/background presence) and the spatial/clip nodes
+  reassign identically: ink memos are reset and effect pushes take the
+  new opacity/blend/filter/mask; anything else rebuilds lazily.
+  TestRestylePaintPatch checks patched trees against fresh layouts
+  (pixels and dlDiff, which now also compares blend, mask, filters, ink
+  margins and world matrices).
+- Image arrivals (perf-frames): `Tree.NoteImagesChanged` marks `<img>`
+  elements whose current image changed; the next Relayout(prev) does not
+  reuse their boxes (prebuild `imgs`, ancestors via `imgPath`) and the
+  carry-over keeps ancestors whose size did not move. Lists with
+  `list-style-image` are volatile. `ViewItems`/`ViewVolatile`/`NodeInk`
+  (damage.go) serve the engine's damage-driven direct paint.
 - Display list: after a Relayout it is built on first use
   (`Tree.displayList()`); Layout() without a previous tree still builds
   it eagerly because tests read `tr.dl`.
@@ -639,27 +770,461 @@ pkg.go.dev hover 370–382 → 75–78 ms per move (103 ms disabled); amazon.com
 hover 260–360 → 190–300 ms (noisy: tile repaint, JS and style dominate).
 
 Left:
-- The clean walk is O(document) on every Relayout (~10–20% of a forced
-  layout on big pages, mostly `Resolver.PseudoBox` lookups). Wanted from
-  style: a per-element style generation or dirty bit (set when the
-  computed style of the element or of one of its pseudo-elements is
-  recomputed), so the walk can stop at clean subtrees.
-- Whole-tree passes still run per layout: computeOverflow, spatial node
-  assignment, box index, subStats, prefetchImages, containerPass,
-  gutter collection. Making them incremental (dirty ancestors only) is
-  the next step for large pages; flex containers with many items
-  re-run the flex algorithm even when only one item changed.
+- (Done, perf-incremental-2: the clean walk stops at subtrees the style
+  change log says are unchanged, `Resolver.SubtreeChangedSince`; the
+  whole-tree passes skip unchanged subtrees, see the section below.)
+- Flex containers with many items re-run the flex algorithm even when
+  only one item changed.
 - css.DiffStyles: `visibility: collapse` should count as layout-affecting
   (table rows/columns); today RestylePaint relies on carry refusing it.
 - Counters other than list-item and quotes make a subtree volatile (never
   prebuilt); style changes that affect counters outside the subtree are
   handled by rebuilding.
-- The display list is rebuilt whole after each change (lazily); an
-  incremental display list would remove the paint side of hover cost
-  (amazon hover is dominated by tile repaint, JS and style, not layout).
+- The display list items are still rebuilt whole after each change
+  (lazily, cheap: ~0.1 ms per 1000 cards); positions and spatial/clip
+  nodes are incremental (assign). The band hashes (engine tile cache)
+  still hash every item of the visible bands after a change: item-level
+  damage from carry/RestylePaint would let them skip unchanged items.
 - display.go owns `buildDisplayList`; the lazy wrapper lives in
   incremental.go. If display.go is split, keep `displayList()` the only
   reader of `t.dl` outside tests.
 - A gfx/text note: glyph choice depends on the language (locl), so a box
   laid out for one language must not be carried into another; NoteMutation
   flags lang changes and moves across language regions (`langDirty`).
+
+## perf-incremental-2 (2026-12-23): incremental passes and tiles
+
+Whole-tree passes of a Relayout now stop at unchanged subtrees:
+- Clean walk (prebuild.go): `style.Resolver.ChangeEpoch` /
+  `SubtreeChangedSince` (style/changes.go) mark subtrees whose element
+  and pseudo styles did not change since the previous tree's epoch; the
+  walk stamps them clean without visiting (`deepen` hands the stamp to
+  children when the builder rejects a clean box for other reasons).
+- Carry marks kept subtrees (`Box.kept`, `Tree.keepPass`; swapStyles
+  marks the visited boxes of kept subtrees with style swaps, `sdiff`):
+  subStats, logicalizeVertical, the box index (`indexChanges`: the old
+  index minus removed boxes plus new ones), prefetchImages and
+  containerPass skip them (`sflags` subtree bits: vertical, container,
+  scroller, blend).
+- Overflow skips `cleanRoot` subtrees: a layout entry made in an
+  earlier pass, still valid, no escaping abspos, no style swap since the
+  overflow was computed (`swapAt` vs `ovSeq`).
+- Gutter collection skips subtrees without scroll containers only (a
+  clean-subtree skip was wrong: pruneGutters can drop a guessed gutter a
+  clean subtree needs; FuzzIncremental 21d87a7f92ff609a, d144015882fcb669).
+- assign (display.go) reuses each box's own spatial and clip nodes in
+  place (persistent root/fixed nodes and `spEnv` shared by the trees of a
+  lineage; paint generations are global, `paintGenSeq`) and skips the
+  descendants of a box whose outputs did not change and whose subtree's
+  layout entry is the one it had at the previous assign (`amade`), with
+  no escaping abspos, style swaps (`swapAt`), blending or vertical
+  writing modes below. Boxes moved after their layout was recorded
+  (table cell vertical-align `ShiftContent`, column fragmentation) call
+  `assignDirty`.
+- carrier.paintCompatible compares styles without custom properties
+  (they matter only through the properties using them, compared, and
+  descendants' styles) and memoizes pairs: on github, custom property
+  map comparison was 40–50% of forced layouts.
+- `isolation: isolate` without blending descendants no longer emits an
+  effect group (it paints the same); such a group around the whole page
+  (github) kept fixed content from the tile cache's viewport layer.
+- Textareas wrap only the lines down to the painted region (a code
+  view's hidden textarea holds the whole file: 15–19% of github frames).
+- Band hashes reuse the previous tree's style hashes (styles are
+  immutable; `oldStyleHashes`).
+- Tile cache split (bands.go): fixed content painted inside scrolling
+  content (amazon's flyout inside the nav bar) goes to the viewport layer
+  when its effect groups are homogeneous and nothing painted after it
+  overlaps it at the current scroll offset (`ScrollLayerSplitIn`,
+  `hoistable`). Volatile items carry state signatures
+  (`VolatileItems`: form control value/checkedness/attributes, inline
+  SVG subtree without outside references) so unchanged controls and
+  icons are not repainted on every content change.
+
+Checks: TestIncrementalDifferential (seeds 0–77), TestIncrRegressions,
+FuzzIncremental (corpus entries above plus 6bca87396db8a5f4, 83c03fff2dda8084),
+TestWrapTextBounded; engine TestTileCacheRandomMutations,
+TestTileCacheHoistedFixed, TestTileBandAddDirty.
+
+Lab (pc4, 16-thread Zen3), cards benchmarks before -> after:
+BenchmarkForcedLayout 25.0 -> 2.5 ms, PaintOnlyChange 23.1 -> 1.15 ms,
+RestylePaint 4.2 -> 0.48 ms, ScrollLinked 6.6 -> 1.1 ms.
+
+Left:
+- The display list items and band hashes are recomputed whole after a
+  change (see above).
+- Fixed content in an effect group that also holds scrolling content
+  (opacity, filters, blending) still forces direct painting.
+
+amazon.fr search workflow (flagship; home, type "dentifrice", results
+page wheel/hover, product page), second round:
+- The results and product pages restyled whole result subtrees on most
+  attribute changes: all :has() rules of a sheet shared one merged
+  invalidation set, and one of them (`.text\/x-APE-lightAds ...`) had a
+  `*` descendant set. css keeps :has() groups per argument now
+  (`RuleFeatureSet.HasRules`); style applies only the groups a change
+  concerns (`hasChange` in style/invalidate.go).
+- css.DiffStyles is generated code (styldiff_gen.go, ~30x faster than
+  reflection): layout's carry compares every rebuilt box's styles with
+  it (`paintCompatible`), which was 30% of the results page.
+- Item ink margins are memoized in the display list items and
+  translation-only document rects skip the corner products
+  (`xformRect`): band paints walk the whole list once per band.
+- style/changes.go no longer keeps detached nodes alive (connected nodes
+  only, removed subtrees forgotten, entries before the previous
+  ChangeEpoch pruned); TestChangeLogReleasesDetached.
+- Left: band paints still walk every display list item (a y-sorted or
+  per-stacking-context index would make them proportional to the band);
+  hover frames are now mostly raster (gfx) and GC.
+
+## Memory and allocation (memory-gc, Dec 2026)
+
+- Font and font-ratio caches (fonts.go, fontunits.go) and the foreignObject
+  cache (foreign.go) are now per FontDB / per document
+  (text.FontDB.Attached, dom.Document.Attached): global caches keyed by a
+  document's FontDB or nodes kept whole closed pages alive.
+- Allocation during load of en.wikipedia.org/wiki/France (lab): 4.4 GB
+  total, of which lineBreaker.run 2.26 GB cumulative (lineBreaker.finish
+  760 MB flat, sliceGlyphs 693 MB, segment 340 MB, run 455 MB),
+  dlBuilder.emit 366 MB, builder.newBox 294 MB. The GC spent 39% of
+  mutator+GC CPU on that load. Reusing line/glyph slices across lines (a
+  per-lctx arena or sync.Pool for line item buffers) would cut most of it.
+- Scrolling that page with the wheel allocated 767 MB for 30 wheel events
+  (frames 300 ms apart); not profiled separately yet (engine or layout).
+
+## From gfx (raster, perf round, 2026-12-23): paint-side costs
+
+engine now paints frames and tile bands through gfx's deferred parallel
+raster (`Canvas.BeginParallel`/`Flush`): layout's Paint records and the
+pixels are produced on all cores afterwards. What is left sequential is
+layout's own work while recording (amazon.fr results page, lab, par 16):
+- Band paints (`PaintScrollLayer` per 256-device-px band): ~60% of a band's
+  time is `painter.visibleItem` -> `inkMargin`/`docRect`/`TransformRect`
+  over the whole display list, once per band (16 bands = 16 full walks).
+  A y-sorted index or per-stacking-context ink bounds cached across bands
+  would make band paints proportional to their content.
+- `blurredFill` (box-shadow) rasterizes and blurs its mask at record time
+  (RasterizeMask + BlurAlpha, ~10% of a viewport paint on amazon.fr, blur
+  now multi-threaded inside gfx/filter). Outer shadows now come from the
+  per-document shadow mask cache (shadowcache.go, below), so only the
+  first paint of a shadow blurs; inset shadows still blur every paint.
+- `maskLayerAlpha` (mask.go) paints CSS mask images on its own canvas,
+  directly at record time (apple.com at DPR 2: radial-gradient masks are
+  ~30% of a band paint). `c.BeginParallel(n)` after `gfx.NewCanvas(img)` and
+  `c.Flush()` before reading the pixels would stripe it (n from the caller's
+  canvas or GOMAXPROCS; pixel-identical).
+- Concurrency: `Tree.Paint` must not run on two goroutines at once (painter
+  caches), so tiles are still painted one band after the other; a
+  concurrency-safe Paint (read-only tree during paint) would let the
+  engine record the next band while gfx rasterizes the current one.
+
+## cold-render (2026-12-23): first layout
+
+- sizecache.go: a block container laid out at a forced height equal to the
+  height its auto-height layout produced reuses that layout (cachedLayout,
+  incremental.go, calls sizeOnlyHit). Grid/flex measure-then-stretch no
+  longer lays out stretched items twice, and the item's single-entry `lc`
+  cache stops alternating between the two layouts across passes
+  (wikipedia: cold layout 880 -> 650 ms, warm 650 -> 445 ms on pc19).
+- Still costly on wikipedia: the scrollbar-gutter passes (collectGutters
+  finds overflow: auto dropdowns, a whole new layoutPass follows; Chromium
+  re-lays out only the scroll container) and float-heavy BFCs, whose
+  children miss cachedLayout whenever the BFC has any float
+  (`f.floats > 0`), so the second and third passes redo most of the article.
+- Style sharing is blocked by carrier.swap keyed by style pointer (see
+  css/TODO.md, cold-render).
+- lineBreaker.finish / sliceGlyphs allocate a fresh glyph slice per text
+  fragment (80-byte Glyph structs): ~20% of wikipedia layout time with GC.
+
+amazon-settle (2026-12-23), for the layout owners:
+- Image arrivals still lay out from scratch (engine passes prev=nil on
+  resGen bumps other than animations): on the amazon results page 3-5
+  from-scratch layouts per 2 s while lazy images arrive. The prebuild
+  cleanWalk (prebuild.go) only compares styles, attributes and children,
+  so a reused `<img>` subtree would keep its broken/loading box; checking
+  the element's current image (elementImage / res.Image vs ob.repl.img,
+  svgDoc, broken) in cleanWalk for kindReplaced `<img>` boxes (other
+  replaced kinds and pseudo/marker images are already volAny) would let
+  engine pass the previous tree after image arrivals. CSS background
+  images are read at paint time; check the display list does not cache
+  "not loaded" for them before relying on it.
+- Band hashing (bands.go hashReflect, reflection) is ~3% of the amazon
+  results scroll step after the restyle fixes (perf-incremental-2).
+
+## Hash-based reuse (review)
+
+- Fixed: the builder's subtree reuse (prebuild.go) and the carry-over
+  compared 32-bit unseeded FNV signatures of attributes (and 64-bit FNV
+  of pseudo-element style pointers and children; select option texts in
+  replaced.dsig): page-controlled collisions reused stale boxes. They now
+  compare exact snapshots (incremental.go "build-time snapshots").
+- Fixed: band hashes (bands.go hasher) were an unkeyed multiply-xorshift
+  chain with state-independent collisions and skipped values nested more
+  than 12 reflection levels deep (calc() in gradients, border-radius,
+  background-size). The hasher is keyed (hash/maphash, per-process seed),
+  hashReflect goes 64 levels deep and makes values beyond its depth or
+  work budget unique. Band validity still rests on that keyed 64-bit hash
+  (an exact comparison would keep every band's display items); its output
+  is never exposed to pages.
+- Allocation volume (GC costs ~1 CPU-s per GB allocated in the amazon-search
+  scenario; perf-gc-alloc): after presizing display list rebuilds, the top
+  allocation site is builder.newBox (6 GB per run, 20%): Box is 944 bytes
+  (1 KB size class). Moving the rarely used groups (grid tracks/names,
+  table data, multicol/vertical, scrolling, intrinsic-size caches, prebuild
+  snapshots) into lazily allocated side structs would roughly halve it.
+  Next: inline text (lineBreaker.finish frags, sliceGlyphs copies with
+  text.Glyph at 80 bytes, collectInline items, segment parts: ~5 GB),
+  layoutDone entries (0.5 GB), bandScan per-band item slices (0.4 GB, could
+  be presized from the band's previous items).
+- Block-in-inline margins (dogfood round 2, social): a block inside an inline
+  (`<div style="margin-bottom:10px"></div><a><p style="margin:12px 0">`) does
+  not collapse its margins with siblings outside the inline (ours: p at 342,
+  Chromium 332), so its client rects are offset too. The empty rects Blink
+  reports after such a block also sit below its bottom margin.
+- Intrinsic percentage basis (intrinsic.go lctx.mmH): only grid fit-content
+  (fc.ContentWidthsH from grid itemWidth) and shrink-to-fit boxes
+  (shrinkWidthCB) supply the percentage-resolution height; flex item
+  ContentWidths (flex/item.go cw) does not yet, so a block flex item holding
+  an image with a percentage max-height of the item's definite height uses
+  the image's natural width. The row-flex max-content of the item itself
+  does transfer its own cross min/max (flex.go contentMain).
+- Line clamp exact fit: lineBreaker.finish now snaps each text item's run on
+  a line (not each word) up to 1/64 px, matching runAcc; the dogfood
+  line-clamp-exact-fit and ellipsis-line-clamp-grid oracle cases pass. Any
+  remaining -webkit-box clamp probe is the dev-dogfix agent's.
+
+## dogfix-reference round 2 (2026-12-23): RTL markers/multicol, flex min, overflow
+
+- Done: outside markers of RTL lists (and of right/centre-aligned items)
+  were laid out right-aligned in their 1e6 px measuring box and painted a
+  million px away (block.go layoutMarker); RTL multicol column order and
+  forced column breaks (multicol.go); column flex items' content size
+  suggestion ignores their own height (fc.Result.ContentHeight, from
+  Box.autoH set in usedHeight); scrollable overflow drops abspos boxes of
+  the scroller (or the ICB) wholly above/left of the scroll origin, and
+  abspos boxes escaping a scroller/clipper count in their containing
+  block instead (overflow.go; ovUnreach forces recomputation of such
+  subtrees under cleanRoot).
+- Left: Chromium counts an in-flow child translated wholly left of a
+  scroller's origin (translateX(-100%)) in scrollWidth (700 vs our 300 in
+  a 300 px scroller); Firefox agrees, WebKit does not. Overflow from
+  escaping abspos boxes under a transformed or vertical-writing-mode
+  ancestor still goes to the tree parent (positions unknown there).
+- Overlap note for the incremental/perf agents: overflowOf now takes an
+  ovPos (scroller-relative and document position) and may revisit clean
+  subtrees whose ovUnreach is set.
+
+## dogfix-dev (2026-12-23): paint result caches (shadowcache.go, filtercache.go)
+
+- Outer box-shadow masks (blurred rounded rects) are cached per document
+  (`paintCacheT`, LRU bounded by `paintCacheBudget` = 32 MiB, one mask at
+  most `shadowMaskMaxPx` = 6M px) under their device-space size, sub-pixel
+  offset, device radii and blur deviation, and painted with FillMask at any
+  integer device offset. The cached mask covers the whole shadow, not the
+  clip, so tile bands and dirty regions share it; a shadow mostly outside
+  the clip is cached on its second use only. Non-axis-aligned transforms
+  and oversized masks take the uncached path. Pixels are identical to the
+  uncached path (TestShadowCacheMatchesUncached, ...BandsAndDeferred,
+  ...MostlyClipped). GitLab-style 1030x740 shadowed panel around a
+  scroller (repro box-shadow-reblur-per-scroll-frame, lab pc17): wheel
+  input->frame median 41.8 -> 18.4 ms at DPR 1 (no-shadow control 19.9),
+  121.6 -> 57.5 ms at DPR 2 (control 52.5).
+- `filter` effect groups: the filtered layer is cached in the same LRU,
+  keyed by the band hash of every item of the group plus base transform,
+  device clip bounds, dirty rect and selection; a hit copies it into the
+  pushed layer and skips the group's items (compositing unchanged, pixels
+  identical: TestFilterCacheMatchesUncached, TestFilterCacheInvalidation).
+  Layers under 64K px are not cached. Not cached (paint reads state the
+  item hash does not cover): groups containing replaced content (images:
+  animated display buffers change in place; frames, form controls, SVG),
+  CSS url()/image-set() images, masks, the canvas background, scrollbars.
+  News repro blur-repaint-input-latency (blur(40px) hero, spinning
+  square, lab pc17): 11.5-12 -> 33 frames/s; blur is gone from the
+  profile, the rest is full-frame compositing (damage-driven repaint is
+  the engine's part). Left: (1) blurred groups containing images: needs
+  an image content generation from the resource provider (e.g. a
+  per-image frame counter) to key on; (2) keys use absolute world
+  matrices, so a blurred layer that scrolls with the page misses on each
+  new offset (keying on transforms relative to the group plus the integer
+  device offset would let scrolling reuse it); (3) backdrop-filter is not
+  implemented at all (css parses it; the repro's glass panel paints
+  nothing behind it); (4) inset box-shadows are not cached.
+
+## dogfix-dev (2026-12-23): small mutations on large documents
+
+GitHub blame view (~40k elements, virtualized lines): each wheel step
+cost 1.5-1.7 s on lab pc17 (style ~3000 elements + relayout of nearly
+everything, 0.9-1 s). Root causes found and fixed (they are generic and
+likely also behind "every click relays out the whole document" on other
+sites — dogfix-reference / amazon product-page agents, please re-measure):
+- `langDirty` (incremental.go NoteMutation) was set for any added node
+  whose record target's Lang() differed from the document's: targets that
+  are detached (React/innerHTML builds rows off-document, Lang() is "")
+  and shadow roots (relative-time, Lang() "") qualified, so every step
+  disabled all reuse. Now only connected targets count, a lang attribute
+  on a detached element is ignored, and added subtrees that never had
+  boxes (`hadBoxes`) cannot have stale lang-dependent boxes.
+  TestDetachedBuildKeepsReuse.
+- dom: custom element upgrades (SetCEState) and attachShadow were
+  "unrecorded" document bumps, i.e. a full style flush each (GitHub
+  upgrades ~28 elements per step). They are now delivered to state
+  observers (dom.StateDefined / dom.StateFlatTree) and style scopes them
+  (style TestDefinedAndShadowAttachScoped).
+- style: a custom-property-only change of an inherited set (the wrapper's
+  inline `--blame-virt-total-size` on every step) dropped the whole
+  subtree; now only descendants whose declarations read a changed
+  property are recomputed, the others get the new set in place
+  (style/reinherit.go, css/customdep.go; pointers unchanged, so prebuild
+  keeps their boxes).
+- css/style: `.x > :first-child > :first-child` (featureless subject,
+  child combinators only) invalidated whole subtrees on every sibling
+  insertion; now only the reachable levels (FeatureFilter.MaxDepth,
+  style restyleLevels).
+Result (pc17, 25 wheel steps of 120px): 1.5-1.7 s -> mostly 30-60 ms per
+step with periodic 200-450 ms steps; relayout 0.9-1 s -> 20-60 ms; style
+~3000 -> ~600 computes on segment-insertion steps.
+Left: the remaining slow steps insert ~80-100 new segments (new boxes are
+laid out; style ~600 computes, about 70 elements with ::before/::after
+whose pseudo styles block the in-place rebase); blob view
+(github.com/.../blob/...) still alternates 20 ms / 300-1000 ms steps (not
+profiled yet).
+
+## Hit-testing index and solid border fast path (perf round, 2026-12-23)
+
+- hitindex.go: `hitBox` uses a lazy per-display-list index (items grouped
+  by spatial node, 128 px Y buckets in node-local coordinates, so scrolling
+  does not rebuild it; rebuilt when `t.dl` or `dl.gen` changes, so
+  `patchDisplayList` and display list rebuilds must keep bumping/replacing
+  them). Candidates are tested with the same predicate as the old scan, in
+  the same order (`hitItem`); `invertFast` replaces matrix inversion for
+  translation-only nodes (bit-identical). `HitInfo` answers node, cursor,
+  link and frame in one query; `HitState` (dl.gen, SetScroll count) lets
+  the engine memoize (engine/hitmemo.go). TestHitIndexDifferential
+  compares with the linear scan (`LAYOUT_HIT_SEED`, `LAYOUT_HIT_N`).
+  Lab probe (1000 cards): HitTest 230 us -> 1.2 us, mousemove with cursor
+  and link lookups 700 us -> 3.5 us.
+- paintborder.go: uniform rings go through `gfx.Canvas.FillRing` (straight
+  runs as rectangles, only the rounded corners rasterized; pixel-identical
+  to the even-odd fill for sides of at least one device pixel). Square
+  non-uniform borders paint a solid side with no visible neighbour as a
+  rectangle. Not done: sides with differently coloured neighbours still
+  clip each side's trapezoid and fill the ring (`sideClip`); square ones
+  could paint the trapezoids directly. FillRing corner rasterization is
+  now the main border cost.
+
+## dogfix-reference: click relayout on long pages (2026-12-23)
+
+Dogfood: every click on a long Wikipedia article (TOC link, footnote,
+Back) relaid most of the document. Done:
+- Float-aware layout cache (incremental.go `qRel`, floats.go
+  `noteQuery`/`maxBottom`): a box that does not establish a BFC was cached
+  only when its BFC had no float at all, so a floated sidebar or a single
+  floated thumbnail made everything after it uncacheable. Every float
+  query (line space, clearance, BFC-root avoidance, nextEdge,
+  hasFloatsBelow) now records its y, also when the BFC has no floats; a
+  layout is cached when no float reached down to its highest query, and
+  answers again while that holds at its new position (hits propagate the
+  recorded query to the enclosing layouts). lineSpace and block float
+  avoidance return the float-free answer exactly when a band has no float
+  (they computed `(x0+cw)-x0`, which differs from `cw` in the last bit).
+  Synthetic repro (float sidebar + 1500 paragraphs, lab pc17): layout per
+  click 1.2–1.35 s -> 42–80 ms; click to idle 1.56–1.74 s -> 0.28–0.56 s.
+  TestFloatAndStretchLayoutReuse.
+- sizecache.go: a cbH-only change no longer misses for blocks that do not
+  establish a BFC when their own sizes do not refer to cbH (not anonymous
+  blocks in block flow): the body of a stretched grid/flex item.
+Left (measured on he.wikipedia ירושלים, lab, footnote click: still
+~1.1–1.3 s of layout over 6–9 relayouts per click):
+- Each click runs 6–9 relayouts (mousedown :active/:focus, the click,
+  the fragment scroll's synchronous layout, :target, Vector's hashchange
+  class toggles, the frame). Each is incremental, but each walks the
+  ancestors of every change and re-runs the grid of the page.
+- Border-collapse tables are never carried (`shallowEq`: collapsedBorder
+  and `border-collapse: collapse` cells) nor prebuilt: all td/th of the
+  wikitables are rebuilt and laid out in every relayout (~3900 cell boxes
+  per footnote click), and their sections with them.
+- Table cells are measured (forcedH -1) and then laid out at the row
+  height: the single-entry cache thrashes between the two (~3000
+  cbH/forcedH misses per click). A second entry, or reusing the auto
+  layout when the content is top-aligned and nothing refers to the
+  forced height, would fix it (sizeOnlyHit only covers h == forcedH).
+- The many fresh boxes per relayout (p, section, figure, sup.mw-ref) need
+  a closer look: Parsoid's reference counters (`counter-increment:
+  mw-Ref`, `::after { content: counter() }`) make subtrees volatile for
+  prebuild; check whether carry also refuses them.
+- After layout: the hit index (hitindex.go) and the display list are
+  rebuilt after every relayout (~50 ms + ~55 ms per click on the repro);
+  tile repaint after the fragment scroll 150–270 ms (perf agents' area:
+  display.go, engine tile cache).
+
+## dogfix-subgrid (2026-12-23): CSS Grid 2 subgrid
+
+Done: `grid-template-columns/rows: subgrid [<line-name-list>]` (grid/subgrid.go,
+fc.Subgrid / fc.SubgridItem, fcglue `SubgridItems`/`SetSubgrid`). Subgridded axes
+adopt the parent's tracks, line names (also the clamped `-start`/`-end` lines of
+overlapping parent areas), and gaps (the subgrid's own gap overrides them). Subgrid
+items size the parent's tracks, with the extra margin/border/padding layer at the
+edges (hypothetical empty items included). Placement and negative line numbers are
+clamped to the subgrid's explicit lines, so no implicit tracks. Nesting depth is
+bounded by grid.maxSubgridDepth (16): deeper levels lay out as plain grids. Baseline
+groups are shared across subgrid levels. Resolved values are "subgrid [..]". Flex
+and grid containers now report their own last baseline (Box.lastOff), not the first.
+Oracle: testdata/oracle/grid/subgrid-*. WPT css/css-grid/subgrid: 35.9% -> 85.9%.
+
+Left:
+- Orthogonal subgrids: a grid item in a vertical writing mode is not a subgrid
+  (SubgridItems ok=false), nor is a subgrid inside a vertical grid root. WPT:
+  orthogonal-writing-mode-001..005, grid-gap-007/008/009, subgrid-stretch,
+  standalone-axis-size-010..013, repeat-auto-fill-003/006.
+- Baselines: justify-self baseline across subgrid levels is not shared; partial
+  subgrid-baseline-001/002/004/006/008/009 and baseline-001.
+- Percentage gaps of a nested subgrid resolve against an indefinite size while the
+  parent sizes its tracks (they resolve properly in the final layout).
+- Smaller WPT diffs: independent-formatting-context(-fieldset), line-names-012
+  (painting order), repeat-auto-fill-002/004, item-aspect-ratio-001,
+  subgrid-item-with-margin-left-auto.
+- grid-lanes/subgrid/* (8 tests) passed by chance before: `display: grid-lanes` is
+  not supported, and their references now render real subgrids.
+
+## dogfix-shopping (2026-12-23): dogfood round 2, shopping sites
+
+Fixed:
+- table.IntrinsicWidths: a fixed-layout table whose percentage width
+  cannot resolve (shrink-to-fit ancestor) now has min-content = the fixed
+  columns at zero space + spacing + border/padding (content ignored) and
+  max-content = 1e6 px (Blink kTableMaxWidth; Gecko nscoord_MAX), so the
+  flex item / float / inline-block holding it fills the offered space
+  (booking.com date-picker months 211 -> 281 px). Oracle
+  table/flex-item-pct-width-fixed, table/pct-fixed-intrinsic.
+- flex.contribution: an auto-width, non-replaced item with aspect-ratio
+  and a definite height contributes the transferred width (clamped by
+  min/max-height, then min/max-width), like layout/sizing.go ratioWidth
+  does for block flow (cdiscount.com header logo 0 -> 174.8 px). Oracle
+  flex/aspect-ratio-nested-intrinsic, flex/aspect-ratio-intrinsic-variants
+  (grid already did this).
+
+Checked, not layout bugs (Chromium shows the same with classic 15 px
+scrollbars; the dogfood reference ran with --hide-scrollbars):
+- ikea.com/fr results 3 columns instead of 4: `.plp-product-list` is an
+  inline-size container whose 4-column query needs ~890 px; 881 px with a
+  scrollbar, 896 px without.
+- amazon.fr product page "+75 px gap": an English-locale in-line ad slot
+  (desktop-detail-ilm, 55 px + 20 px margin) that Chromium in English
+  shows too; the horizontal scrollbar came from that ad placement being
+  sized 1280 px (innerWidth) on a 1265 px layout viewport.
+- booking.com Genius modal horizontal scrollbar and airbnb photo-grid
+  tiles shrinking after a modal: not reproducible on the current tree
+  (the old tree left the modal's SVGs at their 50 px / 592 px attribute
+  sizes; the grid stays 416 px with 208/200 px tiles as in Chromium).
+- layout/flex (not ours): `state.result` takes the container's first/last
+  baseline from the first/last item in order-modified document order. CSS Flexbox
+  §8.5 asks for the main-start-most / main-end-most item, so row-reverse and
+  column-reverse pick the wrong item. This is now visible because last baselines
+  are no longer the first baseline: WPT css-grid alignment/grid-align-baseline-flex-001
+  (7, 15, 31, 39, 47), -003 (13), and the matching css-flexbox flex-align-baseline-flex
+  tests. Fix: when st.dirRev, use items[end-1] for the first baseline and
+  items[start] for the last.
+- `baseline-source` is not implemented (css). An inline-block takes its last
+  baseline, so alignment/grid-container-baseline-inline-block-first-001 (which
+  uses `baseline-source: first`) fails now that a nested grid reports its real
+  last baseline.

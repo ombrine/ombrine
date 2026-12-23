@@ -2,8 +2,6 @@ package css
 
 import (
 	"fmt"
-	"math"
-	"sort"
 	"strings"
 )
 
@@ -53,7 +51,24 @@ func writeCVsSpecified(b *strings.Builder, v []ComponentValue, prev **Token, fn 
 		if *prev != nil && needsComment(**prev, cv.Token) {
 			b.WriteString("/**/")
 		}
-		if cv.Type == FunctionToken && isMathFunction(cv.Value) {
+		if (cv.Type == FunctionToken && isColorFunctionName(cv.Value)) || cv.Type == HashToken {
+			// colors in their declared-value form (color_parse.go)
+			if s, ok := specifiedColorString(cv); ok {
+				b.WriteString(s)
+				closer := Token{Type: RightParenToken}
+				*prev = &closer
+				continue
+			}
+		}
+		if cv.IsFunction("calc-size") {
+			if s, ok := specifiedCalcSize(cv); ok { // calc_size.go
+				b.WriteString(s)
+				closer := Token{Type: RightParenToken}
+				*prev = &closer
+				continue
+			}
+		}
+		if cv.Type == FunctionToken && (isMathFunction(cv.Value) || cv.IsFunction("anchor") || cv.IsFunction("anchor-size")) {
 			if s, ok := simplifiedMath(cv); ok {
 				b.WriteString(s)
 				closer := Token{Type: RightParenToken}
@@ -116,206 +131,47 @@ func writeCVsSpecified(b *strings.Builder, v []ComponentValue, prev **Token, fn 
 // simplifiedMath parses and simplifies one math function; ok=false leaves
 // it to plain token serialization.
 func simplifiedMath(fn *ComponentValue) (string, bool) {
-	n, _, ok := parseCalcFunc(fn, nil)
-	if !ok || n == nil {
+	return simplifiedMathWithKeywords(fn, nil)
+}
+
+// simplifiedMathWithKeywords is simplifiedMath where the idents in
+// keywords (lowercase; e.g. relative color channels) are symbolic <number>
+// leaves, serialized as written in lowercase.
+func simplifiedMathWithKeywords(fn *ComponentValue, keywords []string) (string, bool) {
+	n, ok := parseSpecifiedMath(fn, keywords)
+	if !ok {
 		return "", false
 	}
-	n = specSimplify(n, 0)
-	if n == nil || n.hasNonFinite() {
+	n = simplifyCalc(n, calcEnv{}, 0)
+	if n == nil {
 		return "", false
 	}
 	return n.String(), true
 }
 
-func (n *CalcNode) hasNonFinite() bool {
-	if n == nil {
-		return false
-	}
-	if n.Op == CalcValue {
-		return math.IsNaN(n.Value) || math.IsInf(n.Value, 0)
-	}
-	for _, a := range n.Args {
-		if a.hasNonFinite() {
-			return true
+// parseSpecifiedMath parses a math function without knowing the
+// property: percentages first mix with any one dimension, then (if that
+// fails) are typed as lengths, so calc(100% / 1px) still parses.
+func parseSpecifiedMath(fn *ComponentValue, keywords []string) (*CalcNode, bool) {
+	for _, pct := range [...]int8{pctLoose, tLength + 1} {
+		cp := &calcParser{keywords: keywords, pctAs: pct, anchor: true, anchorSize: true}
+		n, t, ok := cp.function(fn)
+		if ok && n != nil && t.cat() != catInvalid {
+			return n, true
 		}
 	}
-	return false
-}
-
-func calcVal(v float64, u Unit) *CalcNode { return &CalcNode{Op: CalcValue, Value: v, Unit: u} }
-
-// specSimplify simplifies a parsed calculation tree without context.
-func specSimplify(n *CalcNode, depth int) *CalcNode {
-	if n == nil || depth > maxSpecCalcDepth {
-		return n
-	}
-	if n.Op == CalcValue {
-		if n.Unit == UnitPercent || n.Unit == UnitNumber || n.Unit == UnitFr || n.Mode != 0 {
-			return n
-		}
-		if f, ok := canonicalFactor(n.Unit); ok {
-			return calcVal(n.Value*f, canonicalUnit(n.Unit.cat()))
-		}
-		return n
-	}
-	args := make([]*CalcNode, len(n.Args))
-	for i, a := range n.Args {
-		args[i] = specSimplify(a, depth+1)
-	}
-	switch n.Op {
-	case CalcNegate:
-		if len(args) != 1 || args[0] == nil {
-			break
-		}
-		return negateNode(args[0])
-	case CalcInvert:
-		if len(args) == 1 && args[0] != nil && args[0].Op == CalcValue && args[0].Unit == UnitNumber && args[0].Value != 0 {
-			return calcVal(1/args[0].Value, UnitNumber)
-		}
-	case CalcSum:
-		return sumNodes(args)
-	case CalcProduct:
-		k := 1.0
-		var rest []*CalcNode
-		for _, a := range args {
-			if a != nil && a.Op == CalcValue && a.Unit == UnitNumber && a.Mode == 0 {
-				k *= a.Value
-			} else {
-				rest = append(rest, a)
-			}
-		}
-		switch len(rest) {
-		case 0:
-			return calcVal(k, UnitNumber)
-		case 1:
-			return scaleNode(rest[0], k)
-		}
-		if k != 1 {
-			rest = append([]*CalcNode{calcVal(k, UnitNumber)}, rest...)
-		}
-		return &CalcNode{Op: CalcProduct, Args: rest}
-	case CalcMin, CalcMax, CalcClamp:
-		if u, ok := sameUnitValues(args); ok {
-			tmp := &CalcNode{Op: n.Op, Args: args}
-			var lc lengthCtx
-			return calcVal(tmp.eval(&lc, 100), u)
-		}
-	}
-	return &CalcNode{Op: n.Op, Mode: n.Mode, Value: n.Value, Unit: n.Unit, Args: args}
-}
-
-// sameUnitValues reports whether every non-nil arg is a plain value and
-// all share one unit.
-func sameUnitValues(args []*CalcNode) (Unit, bool) {
-	var u Unit
-	seen := false
-	for _, a := range args {
-		if a == nil {
-			continue
-		}
-		if a.Op != CalcValue || a.Mode != 0 {
-			return 0, false
-		}
-		if seen && a.Unit != u {
-			return 0, false
-		}
-		u, seen = a.Unit, true
-	}
-	return u, seen
-}
-
-func negateNode(a *CalcNode) *CalcNode {
-	switch {
-	case a.Op == CalcValue && a.Mode == 0:
-		return calcVal(-a.Value, a.Unit)
-	case a.Op == CalcSum:
-		terms := make([]*CalcNode, len(a.Args))
-		for i, t := range a.Args {
-			terms[i] = negateNode(t)
-		}
-		return sumNodes(terms)
-	case a.Op == CalcNegate && len(a.Args) == 1:
-		return a.Args[0]
-	}
-	return &CalcNode{Op: CalcNegate, Args: []*CalcNode{a}}
-}
-
-// scaleNode multiplies a simplified node by the number k.
-func scaleNode(a *CalcNode, k float64) *CalcNode {
-	if k == 1 || a == nil {
-		return a
-	}
-	switch {
-	case a.Op == CalcValue && a.Mode == 0:
-		return calcVal(a.Value*k, a.Unit)
-	case a.Op == CalcSum:
-		terms := make([]*CalcNode, len(a.Args))
-		for i, t := range a.Args {
-			terms[i] = scaleNode(t, k)
-		}
-		return sumNodes(terms)
-	case a.Op == CalcNegate && len(a.Args) == 1:
-		return scaleNode(a.Args[0], -k)
-	}
-	return &CalcNode{Op: CalcProduct, Args: []*CalcNode{calcVal(k, UnitNumber), a}}
-}
-
-// sumNodes flattens nested sums, combines like-unit values and sorts the
-// terms.
-func sumNodes(args []*CalcNode) *CalcNode {
-	var vals []*CalcNode
-	var others []*CalcNode
-	var add func(t *CalcNode, depth int)
-	add = func(t *CalcNode, depth int) {
-		switch {
-		case t == nil:
-			others = append(others, t)
-		case t.Op == CalcSum && depth < maxSpecCalcDepth:
-			for _, x := range t.Args {
-				add(x, depth+1)
-			}
-		case t.Op == CalcValue && t.Mode == 0:
-			for _, v := range vals {
-				if v.Unit == t.Unit {
-					v.Value += t.Value
-					return
-				}
-			}
-			vals = append(vals, calcVal(t.Value, t.Unit))
-		default:
-			others = append(others, t)
-		}
-	}
-	for _, a := range args {
-		add(a, 0)
-	}
-	rank := func(u Unit) int {
-		switch u {
-		case UnitNumber:
-			return 0
-		case UnitPercent:
-			return 1
-		}
-		return 2
-	}
-	sort.SliceStable(vals, func(i, j int) bool {
-		ri, rj := rank(vals[i].Unit), rank(vals[j].Unit)
-		if ri != rj {
-			return ri < rj
-		}
-		return asciiLower(vals[i].Unit.String()) < asciiLower(vals[j].Unit.String())
-	})
-	terms := append(vals, others...)
-	if len(terms) == 1 && terms[0] != nil {
-		return terms[0]
-	}
-	return &CalcNode{Op: CalcSum, Args: terms}
+	return nil, false
 }
 
 // specifiedLonghandString serializes the specified value of longhand d:
 // math functions simplified, and a lone unitless zero of a length-valued
 // property written as 0px (as Chromium does).
 func specifiedLonghandString(d *propDef, v []ComponentValue, base string) string {
+	if containsVar(v) {
+		// pending-substitution value (var()/attr()/if()): serialized as
+		// written, like a custom property (CSSOM, as Chromium)
+		return serializeCustomValue(v)
+	}
 	if d != nil && len(v) == 1 && v[0].Type == NumberToken && v[0].Num == 0 {
 		if pd := compileOne(d.name, v, false, base); len(pd) == 1 {
 			if l, ok := pd[0].value.(Length); ok && l.Unit == UnitPx {
@@ -327,14 +183,51 @@ func specifiedLonghandString(d *propDef, v []ComponentValue, base string) string
 		v = reorderShadows(v)
 	}
 	if d != nil {
+		v = lowerColorKeywords(d.name, v)
+	}
+	v = canonImageTokens(v) // gradients (gradient_specified.go)
+	if d != nil && d.specCanon && !hasFunctionToken(v) {
+		if pd := compileOne(d.name, v, false, base); len(pd) == 1 && pd[0].global == gNone {
+			if s, ok := pd[0].value.(string); ok {
+				return s // ignored_grammars.go
+			}
+		}
+	}
+	if d != nil {
 		switch d.name {
+		case "animation-range-start", "animation-range-end":
+			v = canonAnimRangeTokens(v, d.name == "animation-range-end") // animrange.go
+		case "background-repeat", "mask-repeat":
+			v = canonRepeatTokens(v) // position_tokens.go
+		case "box-shadow", "text-shadow":
+			v = zeroLengthsPx(v, true)
+		case "text-underline-position":
+			v = canonUnderlinePosition(v)
+		case "content":
+			v = canonContentTokens(v)
+		case "opacity", "fill-opacity", "stroke-opacity", "stop-opacity", "flood-opacity":
+			// <alpha-value> percentages serialize as numbers (CSS Color 4
+			// §5.1: "50%" -> "0.5")
+			if len(v) == 1 && v[0].Type == PercentageToken {
+				return FormatNumber(v[0].Num / 100)
+			}
+		case "clip-path", "shape-outside":
+			v = zeroLengthsPx(v, false)
 		case "grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end",
-			"grid-auto-flow", "grid-template-areas":
+			"grid-auto-flow", "grid-template-areas", "display", "text-decoration-line":
 			// canonical component order and normalized strings
 			if !hasFunctionToken(v) {
 				if pd := compileOne(d.name, v, false, base); len(pd) == 1 && pd[0].global == gNone {
 					if st, ok := pd[0].value.(fmt.Stringer); ok {
 						return st.String()
+					}
+				}
+			}
+		case "position-area", "position-try-fallbacks", "position-visibility":
+			if !hasFunctionToken(v) {
+				if pd := compileOne(d.name, v, false, base); len(pd) == 1 && pd[0].global == gNone {
+					if s, ok := anchorSpecifiedString(pd[0].value); ok { // anchor_props.go
+						return s
 					}
 				}
 			}

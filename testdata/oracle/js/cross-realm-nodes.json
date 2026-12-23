@@ -1,0 +1,10 @@
+{
+  "title": "Nodes of a same-origin iframe keep the iframe realm's prototypes, functions and exceptions; another realm's Function.prototype.toString shows source text",
+  "source": "original (WPT webidl/current-realm.html, dom/nodes/ParentNode-querySelector-All)",
+  "wait": "window.R && window.R.toStringCall",
+  "probes": [
+    {
+      "js": "R"
+    }
+  ]
+}

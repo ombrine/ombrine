@@ -244,6 +244,11 @@ func (op clipOp) ref(rc refClip, dst image.Rectangle) refClip {
 // under various transforms give the same coverage as the dense-mask
 // algorithm, also when re-applied (cache hits) after Restore.
 func TestClipFastPathsMatchReference(t *testing.T) {
+	// eager clips (lazy clips keep the edge bounds, which can include
+	// pixels whose coverage rounds to 0: TestLazyClipMatchesEager)
+	old := lazyMinArea
+	defer func() { lazyMinArea = old }()
+	lazyMinArea = 1 << 62
 	rng := rand.New(rand.NewSource(1))
 	dst := image.Rect(0, 0, 120, 100)
 	img := image.NewRGBA(dst)

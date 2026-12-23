@@ -136,6 +136,16 @@ func (w *Window) loadModuleSource(u string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if text, err, ok := w.takeModule(u); ok {
+		// fetched ahead with the graph (modulegraph.go)
+		if err != nil {
+			if err != errModuleFetch {
+				w.consoleOut("error", "Failed to load module script "+redactForConsole(pu)+": "+err.Error())
+			}
+			return "", errModuleFetch
+		}
+		return text, nil
+	}
 	ctx, cancel := context.WithTimeout(w.ctx, 30*time.Second)
 	defer cancel()
 	// the fetch runs on its own goroutine while this one, which blocks

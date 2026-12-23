@@ -36,6 +36,11 @@ const (
 	StateInvalid
 	StateTargetWithin
 	StateAutofill
+
+	// StateFlatTree is not a pseudo-class: it is delivered to state
+	// observers (AddStateObserver) when a shadow root is attached to the
+	// element, whose flat-tree children change then.
+	StateFlatTree
 )
 
 const storedStates = StateHover | StateActive | StateFocus | StateFocusVisible |
@@ -100,6 +105,9 @@ func (n *Node) SetState(s ElementState, on bool) {
 // setters built on it: hover, active, focus, focus-visible,
 // focus-within, visited, target) of an element of d, right after the
 // Version bump that change makes. changed holds the flags that flipped.
+// It is also called with StateDefined when a custom element's state
+// changes (:defined) and with StateFlatTree when a shadow root is
+// attached; those changes are recorded then (UnrecordedVersion).
 // The style resolver uses it to restyle only the elements whose matched
 // rules depend on the state. The returned function unregisters fn.
 func (d *Document) AddStateObserver(fn func(n *Node, changed ElementState)) (remove func()) {
@@ -117,6 +125,21 @@ func (d *Document) AddStateObserver(fn func(n *Node, changed ElementState)) (rem
 			}
 		}
 	}
+}
+
+// notifyState reports a change of computed state s of element n
+// (StateDefined, StateFlatTree) to the state observers, with a recorded
+// Version bump. Without observers it returns false and the caller makes
+// an unrecorded bump instead.
+func (d *Document) notifyState(n *Node, s ElementState) bool {
+	if d == nil || len(d.stateObs) == 0 {
+		return false
+	}
+	d.bump()
+	for _, o := range d.stateObs {
+		o.fn(n, s)
+	}
+	return true
 }
 
 type stateObserver struct {

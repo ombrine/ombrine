@@ -1,0 +1,253 @@
+package webapi
+
+// Back/forward cache support (HTML "fully active" and the bfcache
+// eligibility rules of Chromium). The engine keeps the documents of a page
+// it navigates away from alive and frozen when they are eligible; it asks
+// the window what blocks caching (BFCacheBlockers), freezes it (SetFrozen)
+// and fires the page transition events with persisted=true
+// (FirePageTransition).
+//
+// While a window is frozen no script runs in it: halted() reports true, so
+// script execution, callbacks, posted tasks, timers and microtask
+// checkpoints are refused (the engine also queues the tasks of frozen
+// documents instead of running them). An attempt to run script anyway, a
+// BroadcastChannel message, or an IndexedDB versionchange event aimed at a
+// frozen window asks the engine to evict the document from the cache
+// (BFCacheEvictor), as Chromium does. The page's dedicated workers are
+// frozen with it at their next task boundary.
+
+import (
+	"strings"
+	"sync"
+	"sync/atomic"
+
+	"browser/js"
+)
+
+// BFCacheEvictor is an optional Host extension: EvictFromBFCache asks the
+// engine to evict the window's (frozen) document from the back/forward
+// cache, with a NotRestoredReasons reason string. Goroutine-safe.
+type BFCacheEvictor interface {
+	EvictFromBFCache(reason string)
+}
+
+// bfWindowState is a window's back/forward cache state.
+type bfWindowState struct {
+	frozen    atomic.Bool  // the document is in the back/forward cache
+	evicted   atomic.Bool  // an eviction was requested (once per freeze)
+	fetches   atomic.Int32 // fetch() requests on the network
+	xhrs      atomic.Int32 // XMLHttpRequests on the network
+	sockets   int          // WebSockets not closed (loop goroutine)
+	jsNoStore atomic.Bool  // a fetch()/XHR response had Cache-Control: no-store
+	nrr       *js.Object   // the notRestoredReasons object (notRestoredReasons)
+}
+
+// frozenNow reports whether the window is frozen (goroutine-safe).
+func (w *Window) frozenNow() bool { return w.bf.frozen.Load() }
+
+// bfEvict asks the host to evict the frozen window's document
+// (goroutine-safe; once per freeze).
+func (w *Window) bfEvict(reason string) {
+	if !w.bf.frozen.Load() || !w.bf.evicted.CompareAndSwap(false, true) {
+		return
+	}
+	if ev, ok := w.host.(BFCacheEvictor); ok {
+		ev.EvictFromBFCache(reason)
+	}
+}
+
+// bfHalted is the frozen part of halted(): script must not run in a
+// frozen window; an attempt evicts the document.
+func (w *Window) bfHalted() bool {
+	if !w.bf.frozen.Load() {
+		return false
+	}
+	w.bfEvict("javascript-execution")
+	return true
+}
+
+// SetFrozen freezes or unfreezes the window for the back/forward cache.
+// The top-level window of a page also freezes the page's dedicated
+// workers (all frames share them).
+func (w *Window) SetFrozen(frozen bool) {
+	if w.closed || w.wk != nil {
+		return
+	}
+	w.bf.frozen.Store(frozen)
+	if !frozen {
+		w.bf.evicted.Store(false)
+	}
+	if w.msg != nil && w.msg.grp != nil {
+		w.msg.grp.setFrozen(frozen)
+	}
+}
+
+// FirePageTransition fires pageshow or pagehide with the given persisted
+// flag (the engine's bfcache path; FireLifecycle fires them with false).
+func (w *Window) FirePageTransition(name string, persisted bool) {
+	defer w.guard("FirePageTransition", w.depth)
+	if w.halted() || w.doc == nil {
+		return
+	}
+	w.FireEventData(w, name, "PageTransitionEvent", false, false, &EventData{Persisted: persisted})
+}
+
+// FireDocumentEvent fires a simple event at the document (Page Lifecycle
+// "freeze" and "resume").
+func (w *Window) FireDocumentEvent(name string) {
+	defer w.guard("FireDocumentEvent", w.depth)
+	if w.halted() || w.doc == nil {
+		return
+	}
+	w.FireEvent(w.doc, name, false, false)
+}
+
+// BFCacheBlockers returns why the window's document cannot enter the
+// back/forward cache now, as NotRestoredReasons reason strings (nil:
+// nothing in this window blocks it). Frames are asked separately.
+func (w *Window) BFCacheBlockers() []string {
+	if w.closed {
+		return []string{"masked"}
+	}
+	var r []string
+	if w.listeners.HasType("unload") {
+		// Chromium on desktop reports an unload listener as "masked" (the
+		// reason it would give, "unload-listener", is withheld)
+		r = append(r, "masked")
+	}
+	if w.bf.sockets > 0 {
+		r = append(r, "websocket")
+	}
+	if w.bf.fetches.Load() > 0 {
+		r = append(r, "outstanding-network-request-fetch")
+	}
+	if w.bf.xhrs.Load() > 0 {
+		r = append(r, "outstanding-network-request-xhr")
+	}
+	if w.idbBusy() {
+		r = append(r, "indexeddb-event")
+	}
+	return r
+}
+
+// idbBusy reports an unfinished IndexedDB transaction (a versionchange
+// upgrade included) or a pending open/delete request: they would hold
+// locks that other pages wait for while the document is frozen.
+func (w *Window) idbBusy() bool {
+	s := w.idb
+	if s == nil {
+		return false
+	}
+	for db := range s.dbs {
+		if db.upgradeTx != nil && db.upgradeTx.state != txFinished {
+			return true
+		}
+		for t := range db.txs {
+			if t.state != txFinished {
+				return true
+			}
+		}
+	}
+	if a := s.agent; a != nil {
+		a.mu.Lock()
+		n := len(a.reqs)
+		a.mu.Unlock()
+		if n > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// JSNetworkNoStore reports whether a fetch() or XMLHttpRequest of the
+// window received a response with Cache-Control: no-store (Chromium then
+// never restores a no-store document: "...-with-js-network-request").
+func (w *Window) JSNetworkNoStore() bool { return w.bf.jsNoStore.Load() }
+
+// noteNoStore records a fetch()/XHR response's Cache-Control.
+func (w *Window) noteNoStore(r *netResponse) {
+	if r == nil || r.header == nil {
+		return
+	}
+	if v, ok := r.header.getRaw("cache-control"); ok {
+		for _, d := range strings.Split(v, ",") {
+			if strings.EqualFold(strings.TrimSpace(d), "no-store") {
+				w.bf.jsNoStore.Store(true)
+			}
+		}
+	}
+}
+
+// trackNet counts a fetch()/XHR request on the network; the returned
+// function ends it (idempotent).
+func (w *Window) trackNet(initiator string) func() {
+	var c *atomic.Int32
+	switch initiator {
+	case "fetch":
+		c = &w.bf.fetches
+	case "xmlhttprequest":
+		c = &w.bf.xhrs
+	default:
+		return func() {}
+	}
+	c.Add(1)
+	var once sync.Once
+	return func() { once.Do(func() { c.Add(-1) }) }
+}
+
+// ---------------------------------------------------------------------------
+// Worker freezing (workerGroup is the page's worker budget, worker.go)
+
+// setFrozen freezes or thaws every worker of the group.
+func (g *workerGroup) setFrozen(frozen bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if frozen && g.thaw == nil {
+		g.thaw = make(chan struct{})
+	} else if !frozen && g.thaw != nil {
+		close(g.thaw)
+		g.thaw = nil
+	}
+}
+
+// frozenWait returns a channel closed when the group is thawed, or nil if
+// it is not frozen.
+func (g *workerGroup) frozenWait() <-chan struct{} {
+	if g == nil {
+		return nil
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.thaw
+}
+
+// notRestoredReasons is PerformanceNavigationTiming.notRestoredReasons:
+// null unless the engine reported reasons for a back_forward navigation;
+// otherwise a NotRestoredReasons object for the top-level document
+// (frames are not reported: children is empty).
+func (w *Window) notRestoredReasons() js.Value {
+	nr := w.perf.navHost.NotRestored
+	if nr == nil {
+		return js.Null
+	}
+	if w.bf.nrr == nil {
+		reasons := make([]js.Value, 0, len(nr.Reasons))
+		for _, r := range nr.Reasons {
+			d := w.PlainObject("reason", r)
+			w.callHelper("freeze", d.Value())
+			reasons = append(reasons, d.Value())
+		}
+		u := js.Null
+		if w.doc != nil {
+			u = Str(w.doc.URL)
+		}
+		ra := w.NewArray(reasons...)
+		w.callHelper("freeze", ra)
+		ch := w.NewArray()
+		w.callHelper("freeze", ch)
+		o := w.PlainObject("src", js.Null, "id", js.Null, "url", u, "name", js.Null, "reasons", ra, "children", ch)
+		w.callHelper("freeze", o.Value())
+		w.bf.nrr = o
+	}
+	return w.bf.nrr.Value()
+}

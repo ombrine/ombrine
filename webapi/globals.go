@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"browser/dom"
+	"browser/internal/whatwgurl"
 	"browser/js"
 	"browser/netload"
 )
@@ -26,34 +27,43 @@ func (w *Window) installWindow() {
 	wp.SetPrototype(w.eventTargetProto)
 	win.Proto().SetPrototype(wp)
 	w.setToStringTag(wp, "WindowProperties")
+	win.global = w.global // [Global]: members are own properties of window
 	g := w.global
 	self := func(c *Call) js.Value { return w.global.Value() }
-	// [LegacyUnforgeable] attributes as own accessors of the global.
-	g.DefineAccessor("window", w.Func("get window", 0, self), nil, true, false)
-	g.DefineAccessor("self", w.Func("get self", 0, self), w.Func("set self", 1, func(c *Call) js.Value {
-		w.global.DefineDataProperty("self", c.Arg(0), true, true, true)
-		return js.Undefined
-	}), true, true)
-	g.DefineAccessor("document", w.Func("get document", 0, func(c *Call) js.Value {
+	// [LegacyUnforgeable] attributes (window, document, location, top) are
+	// non-configurable own accessors of the global; [Replaceable] self is
+	// configurable. Their getters check `this` like any other attribute.
+	attr := func(name string, get Fn, set SetFn, configurable bool) {
+		var gf, sf *js.Object
+		gf = w.rt.NewFunction("get "+name, 0, w.wrapFn("Window."+name, win.branded(name, get)))
+		if set != nil {
+			sf = w.rt.NewFunction("set "+name, 1, w.wrapFn("Window."+name, win.branded(name, func(c *Call) js.Value {
+				set(c, c.Arg(0))
+				return js.Undefined
+			})))
+		}
+		g.DefineAccessor(name, gf, sf, true, configurable)
+	}
+	attr("window", self, nil, false)
+	attr("self", self, func(c *Call, v js.Value) { // [Replaceable]
+		if ok := c.Call(w.helper("createDataProp"), js.Undefined, c.This, js.String("self"), v); !ok.BoolValue() {
+			c.TypeError("Cannot redefine property: self")
+		}
+	}, true)
+	attr("document", func(c *Call) js.Value {
 		if w.doc == nil {
 			return js.Null
 		}
 		return w.Wrap(&w.doc.Node)
-	}), nil, true, false)
-	g.DefineAccessor("top", w.Func("get top", 0, func(c *Call) js.Value { return w.windowValue(w.topWindow()) }), nil, true, false)
+	}, nil, false)
+	attr("top", func(c *Call) js.Value { return w.windowValue(w.topWindow()) }, nil, false)
 
 	w.installLocation()
-	g.DefineAccessor("location", w.Func("get location", 0, func(c *Call) js.Value { return w.locationObj.Value() }),
-		w.Func("set location", 1, func(c *Call) js.Value {
-			c.Check(w.locationObj.Set(c.RT, "href", c.Arg(0)))
-			return js.Undefined
-		}), true, false)
+	attr("location", func(c *Call) js.Value { return w.locationObj.Value() }, func(c *Call, v js.Value) {
+		c.Check(w.locationObj.Set(c.RT, "href", v))
+	}, false)
 
-	replaceable := func(name string, get Fn) {
-		win.Prop(name, get, func(c *Call, v js.Value) {
-			w.global.DefineDataProperty(name, v, true, true, true)
-		})
-	}
+	replaceable := func(name string, get Fn) { win.Replaceable(name, get) }
 	replaceable("frames", self)
 	replaceable("parent", func(c *Call) js.Value {
 		if p := w.parentWindow(); p != nil {
@@ -63,14 +73,14 @@ func (w *Window) installWindow() {
 	})
 	replaceable("opener", func(c *Call) js.Value { return js.Null })
 	replaceable("length", func(c *Call) js.Value { return Int(len(w.frameElements())) })
-	replaceable("frameElement", func(c *Call) js.Value { return w.frameElementValue() })
+	win.Getter("frameElement", func(c *Call) js.Value { return w.frameElementValue() })
 	win.Getter("closed", func(c *Call) js.Value { return Bool(w.closed) })
 	win.Prop("name", func(c *Call) js.Value { return Str(w.targetName()) }, func(c *Call, v js.Value) { w.setTargetName(w.toStr(v)) })
 	win.Prop("status", func(c *Call) js.Value { return Str(w.status) }, func(c *Call, v js.Value) { w.status = w.toStr(v) })
-	win.Getter("origin", func(c *Call) js.Value { return Str(w.origin()) })
-	win.Getter("isSecureContext", func(c *Call) js.Value { return Bool(netload.IsPotentiallyTrustworthy(w.docURL())) })
+	replaceable("origin", func(c *Call) js.Value { return Str(w.origin()) })
+	win.Getter("isSecureContext", func(c *Call) js.Value { return Bool(w.secureContext()) })
 	win.Getter("crossOriginIsolated", func(c *Call) js.Value { return Bool(false) })
-	win.Getter("event", func(c *Call) js.Value { return js.Undefined })
+	replaceable("event", func(c *Call) js.Value { return w.curEvent })
 
 	vp := func() (float64, float64) { return w.host.Viewport() }
 	replaceable("innerWidth", func(c *Call) js.Value { x, _ := vp(); return Num(math.Floor(x)) })
@@ -137,6 +147,12 @@ func (w *Window) installWindow() {
 	win.Method("print", 0, func(c *Call) js.Value { return js.Undefined })
 	win.Method("open", 0, func(c *Call) js.Value {
 		u, target := c.StrOr(0, ""), c.StrOr(1, "_blank")
+		if u != "" {
+			// window open steps: a URL that does not parse throws
+			if _, err := w.resolveURLEnc(u); err != nil {
+				c.DOMError("SyntaxError", "Failed to execute 'open' on 'Window': Unable to open a window with invalid URL '"+u+"'.")
+			}
+		}
 		if wo, ok := w.host.(WindowOpener); ok {
 			wo.OpenWindow(u, target)
 		}
@@ -165,6 +181,7 @@ func (w *Window) installWindow() {
 	w.installConsole()
 	w.installPerformance(win)
 	w.installCrypto(win)
+	w.installBarProps(win)
 	w.installCustomElements(win)
 }
 
@@ -212,34 +229,54 @@ type locationHost struct{ w *Window }
 
 func (w *Window) installLocation() {
 	loc := w.DefineClass("Location", "", nil, 0)
-	cur := func() *url.URL { return w.docURL() }
-	get := func(name string, f func(u *url.URL) string) {
-		loc.Prop(name, func(c *Call) js.Value { return Str(f(cur())) }, func(c *Call, v js.Value) {
+	// cur is the document's URL record (the URL Standard's components;
+	// shared: never modified).
+	cur := func() *urlRec {
+		if w.wk == nil && w.doc != nil && strings.HasSuffix(w.doc.URL, "#") {
+			// an empty fragment ("#"), which *url.URL cannot carry
+			if r, ok := parseURL(w.doc.URL, nil); ok {
+				return r
+			}
+		}
+		if r := netload.RecordFromURL(w.docURL()); r != nil {
+			return r
+		}
+		r, _ := parseURL("about:blank", nil)
+		return r
+	}
+	get := func(name string, f func(u *urlRec) string) {
+		loc.UnforgeableProp(name, func(c *Call) js.Value { return Str(f(cur())) }, func(c *Call, v js.Value) {
 			w.setLocationPart(c, name, w.toStr(v))
 		})
 	}
-	get("href", func(u *url.URL) string { return u.String() })
-	get("protocol", func(u *url.URL) string { return u.Scheme + ":" })
-	get("host", func(u *url.URL) string { return u.Host })
-	get("hostname", func(u *url.URL) string { return u.Hostname() })
-	get("port", func(u *url.URL) string { return u.Port() })
-	get("pathname", urlPathname)
-	get("search", func(u *url.URL) string {
-		if u.RawQuery == "" {
-			return ""
+	get("href", (*urlRec).String)
+	get("protocol", (*urlRec).Protocol)
+	get("host", (*urlRec).HostPort)
+	get("hostname", (*urlRec).Hostname)
+	get("port", (*urlRec).PortString)
+	get("pathname", (*urlRec).PathString)
+	get("search", (*urlRec).Search)
+	get("hash", (*urlRec).Hash)
+	loc.UnforgeableProp("origin", func(c *Call) js.Value { return Str(w.origin()) }, nil)
+	// ancestorOrigins: a DOMStringList of the ancestor documents' origins,
+	// parent first ([SameObject])
+	var ancestors js.Value
+	loc.UnforgeableProp("ancestorOrigins", func(c *Call) js.Value {
+		if ancestors.IsObject() {
+			return ancestors
 		}
-		return "?" + u.RawQuery
-	})
-	get("hash", func(u *url.URL) string {
-		f := u.EscapedFragment()
-		if f == "" {
-			return ""
+		cl := w.classes["DOMStringList"]
+		if cl == nil {
+			return w.NewArray()
 		}
-		return "#" + f
-	})
-	loc.Getter("origin", func(c *Call) js.Value { return Str(w.origin()) })
-	loc.Getter("ancestorOrigins", func(c *Call) js.Value { return w.NewArray() })
-	loc.Method("assign", 1, func(c *Call) js.Value {
+		l := &domStringList{}
+		for p, i := w.parentWindow(), 0; p != nil && i < 64; p, i = p.parentWindow(), i+1 {
+			l.items = append(l.items, p.effOrigin().Serialize())
+		}
+		ancestors = w.rt.NewExoticObject(cl.JS, l, &domStringListHooks{l: l, proto: cl.Proto()}).Value()
+		return ancestors
+	}, nil)
+	loc.UnforgeableMethod("assign", 1, func(c *Call) js.Value {
 		c.Need(1)
 		u, err := w.resolveURLEnc(c.Str(0))
 		if err != nil {
@@ -248,7 +285,7 @@ func (w *Window) installLocation() {
 		w.navigate(u, false)
 		return js.Undefined
 	})
-	loc.Method("replace", 1, func(c *Call) js.Value {
+	loc.UnforgeableMethod("replace", 1, func(c *Call) js.Value {
 		c.Need(1)
 		u, err := w.resolveURLEnc(c.Str(0))
 		if err != nil {
@@ -257,90 +294,83 @@ func (w *Window) installLocation() {
 		w.navigate(u, true)
 		return js.Undefined
 	})
-	loc.Method("reload", 0, func(c *Call) js.Value {
-		w.host.Navigate(cur().String(), true)
+	loc.UnforgeableMethod("reload", 0, func(c *Call) js.Value {
+		w.host.Navigate(w.docURL().String(), true)
 		return js.Undefined
 	})
-	loc.Method("toString", 0, func(c *Call) js.Value { return Str(cur().String()) })
-	loc.Method("valueOf", 0, func(c *Call) js.Value { return c.This })
+	loc.UnforgeableMethod("toString", 0, func(c *Call) js.Value { return Str(cur().String()) })
+	loc.UnforgeableMethod("valueOf", 0, func(c *Call) js.Value { return c.This })
 	w.locationObj = w.rt.NewHostObject(loc.JS, &locationHost{w})
+	loc.applyUnforgeable(w.locationObj) // every Location member is [LegacyUnforgeable]
 }
 
-func urlPathname(u *url.URL) string {
-	if u.Opaque != "" {
-		return u.Opaque
-	}
-	p := u.EscapedPath()
-	if p == "" {
-		switch u.Scheme {
-		case "http", "https", "ws", "wss", "ftp", "file":
-			return "/"
-		}
-	}
-	return p
-}
-
+// setLocationPart implements the Location setters: the URL setter runs
+// on a copy of the document's URL record and the copy is navigated to.
 func (w *Window) setLocationPart(c *Call, part, v string) {
 	if part == "href" {
 		u, err := w.resolveURLEnc(v)
 		if err != nil {
-			c.TypeError("Failed to set the 'href' property on 'Location': '%s' is not a valid URL.", v)
+			c.DOMError("SyntaxError", "Failed to set the 'href' property on 'Location': '"+v+"' is not a valid URL.")
+		}
+		if u.Fragment == "" && strings.HasSuffix(strings.TrimRight(v, " \t\n\r\f"), "#") && u.Scheme != "javascript" {
+			w.navigateEmptyFragment(u)
+			return
 		}
 		w.navigate(u, false)
 		return
 	}
-	u := *w.docURL()
+	r := netload.RecordFromURL(w.docURL())
+	if r == nil {
+		return
+	}
+	cp := r.Clone()
 	switch part {
 	case "protocol":
-		u.Scheme = strings.TrimSuffix(strings.ToLower(v), ":")
-	case "host":
-		u.Host = v
-	case "hostname":
-		if p := u.Port(); p != "" {
-			u.Host = v + ":" + p
-		} else {
-			u.Host = v
+		if !whatwgurl.BasicParse(v+":", cp, whatwgurl.StateSchemeStart) {
+			c.DOMError("SyntaxError", "Failed to set the 'protocol' property on 'Location': '"+v+"' is an invalid protocol.")
+		}
+		if cp.Scheme != "http" && cp.Scheme != "https" {
+			return
+		}
+	case "host", "hostname", "pathname":
+		if cp.Opaque {
+			return
+		}
+		switch part {
+		case "host":
+			cp.SetHost(v)
+		case "hostname":
+			cp.SetHostname(v)
+		default:
+			cp.SetPathname(v)
 		}
 	case "port":
-		if v == "" {
-			u.Host = u.Hostname()
-		} else {
-			u.Host = u.Hostname() + ":" + v
+		if cp.CannotHaveCredentials() {
+			return
 		}
-	case "pathname":
-		if !strings.HasPrefix(v, "/") {
-			v = "/" + v
-		}
-		u.Path, u.RawPath = v, ""
-		if pu, err := url.Parse("http://x" + v); err == nil {
-			u.Path, u.RawPath = pu.Path, pu.RawPath
-		}
+		cp.SetPort(v)
 	case "search":
-		u.RawQuery = strings.TrimPrefix(v, "?")
-		u.ForceQuery = false
+		enc := ""
+		if w.doc != nil {
+			enc = w.doc.CharacterSet
+		}
+		cp.SetSearch(v, netload.QueryEncoder(enc))
 	case "hash":
-		v = strings.TrimPrefix(v, "#")
-		u.Fragment, u.RawFragment = "", ""
-		if f, err := url.PathUnescape(v); err == nil {
-			u.Fragment = f
-			u.RawFragment = v
-		} else {
-			u.Fragment = v
+		if v != "" && v[0] == '#' {
+			v = v[1:]
 		}
-		if v == "" {
+		cp.Fragment, cp.HasFragment = "", true
+		whatwgurl.BasicParse(v, cp, whatwgurl.StateFragment)
+		if r.HasFragment && cp.Fragment == r.Fragment {
+			return
+		}
+		if cp.Fragment == "" {
 			// location.hash = "" keeps an empty fragment marker
-			nu, _ := url.Parse(u.String() + "#")
-			if nu != nil {
-				w.navigate(nu, false)
-				return
-			}
+			w.navigateEmptyFragment(netload.URLFromRecord(cp))
+			return
 		}
 	}
-	nu, err := netload.ParseURL(u.String())
-	if err != nil {
-		c.TypeError("Invalid URL")
-	}
-	w.navigate(nu, false)
+	w.navigate(netload.URLFromRecord(cp), false)
 }
 
 // navigate performs a navigation; fragment-only changes are handled
@@ -365,6 +395,17 @@ func (w *Window) navigate(u *url.URL, replace bool) {
 	w.host.Navigate(u.String(), replace)
 }
 
+// navigateEmptyFragment navigates to u with an empty fragment ("#"),
+// which *url.URL cannot carry: the host gets the URL string with its "#"
+// (a same-document fragment navigation to the top of the document).
+func (w *Window) navigateEmptyFragment(u *url.URL) {
+	if sameExceptFragment(w.docURL(), u) {
+		w.fragmentNavigateTo(u, u.String()+"#", false)
+		return
+	}
+	w.navigate(u, false)
+}
+
 func sameExceptFragment(a, b *url.URL) bool {
 	x, y := *a, *b
 	x.Fragment, x.RawFragment, y.Fragment, y.RawFragment = "", "", "", ""
@@ -373,11 +414,16 @@ func sameExceptFragment(a, b *url.URL) bool {
 
 // fragmentNavigate implements "navigate to a fragment".
 func (w *Window) fragmentNavigate(u *url.URL, replace bool) {
+	w.fragmentNavigateTo(u, u.String(), replace)
+}
+
+// fragmentNavigateTo navigates to u serialized as nu (nu keeps the "#" of
+// an empty fragment).
+func (w *Window) fragmentNavigateTo(u *url.URL, nu string, replace bool) {
 	if w.doc == nil {
 		return
 	}
 	old := w.doc.URL
-	nu := u.String()
 	w.doc.URL = nu
 	w.historyState = nil
 	w.historyStateJS = js.Undefined
@@ -433,10 +479,16 @@ func (w *Window) PopState(state any, newURL string) {
 	w.historyStateJS = js.Undefined
 	sv := w.historyStateValue()
 	w.FireEventData(w, "popstate", "PopStateEvent", false, false, &EventData{Values: map[string]js.Value{"state": sv}})
-	ou, _ := url.Parse(old)
-	nu, _ := url.Parse(newURL)
-	if ou != nil && nu != nil && ou.Fragment != nu.Fragment && sameExceptFragment(ou, nu) {
+	ou, _ := netload.ParseURL(old)
+	nu, _ := netload.ParseURL(newURL)
+	fragChanged := ou != nil && nu != nil && ou.Fragment != nu.Fragment && sameExceptFragment(ou, nu)
+	if rh, ok := w.host.(TraversalRestoreHost); ok {
+		// HTML "restore persisted state": after popstate, before hashchange
+		rh.RestorePersistedState(w.scrollRestoration(), fragChanged)
+	} else if fragChanged {
 		w.scrollToFragment(nu.Fragment)
+	}
+	if fragChanged {
 		w.FireEventData(w, "hashchange", "HashChangeEvent", false, false, &EventData{OldURL: old, NewURL: newURL})
 	}
 	w.PerformMicrotaskCheckpoint()
@@ -628,7 +680,7 @@ func (w *Window) installNavigator(win *Class) {
 	obj := w.rt.NewHostObject(n.JS, &struct{ nav bool }{true})
 	w.navigatorObj = obj
 	win.Getter("navigator", func(c *Call) js.Value { return w.navigatorObj.Value() })
-	win.Getter("clientInformation", func(c *Call) js.Value { return w.navigatorObj.Value() })
+	win.Replaceable("clientInformation", func(c *Call) js.Value { return w.navigatorObj.Value() })
 }
 
 // ---------------------------------------------------------------------------
@@ -669,7 +721,7 @@ func (w *Window) installScreen(win *Class) {
 	t := &Target{}
 	w.screenObj = w.rt.NewHostObject(s.JS, t)
 	t.obj = w.screenObj
-	win.Getter("screen", func(c *Call) js.Value { return w.screenObj.Value() })
+	win.Replaceable("screen", func(c *Call) js.Value { return w.screenObj.Value() })
 
 	// visualViewport
 	vv := w.DefineClass("VisualViewport", "EventTarget", nil, 0)
@@ -684,11 +736,32 @@ func (w *Window) installScreen(win *Class) {
 	vt := &Target{}
 	w.visualViewport = w.rt.NewHostObject(vv.JS, vt)
 	vt.obj = w.visualViewport
-	win.Getter("visualViewport", func(c *Call) js.Value { return w.visualViewport.Value() })
+	win.Replaceable("visualViewport", func(c *Call) js.Value { return w.visualViewport.Value() })
 }
 
 // ---------------------------------------------------------------------------
 // Crypto
+
+// installBarProps defines the legacy Window members every browser has:
+// the BarProp attributes (locationbar ... toolbar; visible is true in a
+// browser window), window.external (External, whose methods do nothing)
+// and originAgentCluster (false: no origin-keyed agent clusters).
+func (w *Window) installBarProps(win *Class) {
+	type barProp struct{}
+	bp := w.DefineClass("BarProp", "", nil, 0)
+	bp.Getter("visible", func(c *Call) js.Value { HostAs[*barProp](c); return Bool(true) })
+	for _, k := range []string{"locationbar", "menubar", "personalbar", "scrollbars", "statusbar", "toolbar"} {
+		o := w.rt.NewHostObject(bp.JS, &barProp{})
+		win.Replaceable(k, func(c *Call) js.Value { return o.Value() })
+	}
+	type external struct{}
+	ex := w.DefineClass("External", "", nil, 0)
+	ex.Method("AddSearchProvider", 0, func(c *Call) js.Value { return js.Undefined })
+	ex.Method("IsSearchProviderInstalled", 0, func(c *Call) js.Value { return js.Undefined })
+	eo := w.rt.NewHostObject(ex.JS, &external{})
+	win.Replaceable("external", func(c *Call) js.Value { return eo.Value() })
+	win.Getter("originAgentCluster", func(c *Call) js.Value { return Bool(false) })
+}
 
 func (w *Window) installCrypto(win *Class) {
 	cr := w.DefineClass("Crypto", "", nil, 0)

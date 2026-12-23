@@ -20,14 +20,20 @@ func (w *Window) RegisterWindowOnlyCloneableForTest() {
 	})
 }
 
-// OwnedPortsForTest returns the number of message ports w owns.
+// OwnedPortsForTest returns the number of live message ports w owns.
 func (w *Window) OwnedPortsForTest() int {
 	msgMu.Lock()
 	defer msgMu.Unlock()
 	if w.msg == nil {
 		return 0
 	}
-	return len(w.msg.ports)
+	n := 0
+	for wp := range w.msg.ports {
+		if wp.Value() != nil {
+			n++
+		}
+	}
+	return n
 }
 
 // SetCloneNodeLimitForTest lowers the number of values one structured

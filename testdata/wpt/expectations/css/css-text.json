@@ -1283,7 +1283,7 @@
   "/css/css-text/overflow-wrap/overflow-wrap-normal-keep-all-001.html": {
    "status": "FAIL"
   },
-  "/css/css-text/parsing/hanging-punctuation-invalid.html": {
+  "/css/css-text/parsing/hanging-punctuation-valid.html": {
    "fail_others": true
   },
   "/css/css-text/parsing/hyphenate-character-computed.html": {
@@ -1293,17 +1293,6 @@
     "Property hyphenate-character value '\"=\"'",
     "Property hyphenate-character value '\"\\1400\"'",
     "Property hyphenate-character value 'auto'"
-   ]
-  },
-  "/css/css-text/parsing/hyphenate-character-invalid.html": {
-   "fail": [
-    "e.style['hyphenate-character'] = \"1400\" should not set the property value",
-    "e.style['hyphenate-character'] = \"U+1400\" should not set the property value",
-    "e.style['hyphenate-character'] = \"\\\"-\\\" \\\"=\\\"\" should not set the property value",
-    "e.style['hyphenate-character'] = \"auto auto\" should not set the property value",
-    "e.style['hyphenate-character'] = \"manual\" should not set the property value",
-    "e.style['hyphenate-character'] = \"none\" should not set the property value",
-    "e.style['hyphenate-character'] = \"normal\" should not set the property value"
    ]
   },
   "/css/css-text/parsing/hyphenate-limit-chars-computed.html": {
@@ -1326,11 +1315,6 @@
     "e.style['hyphenate-limit-lines'] = \"0\" should set the property value",
     "e.style['hyphenate-limit-lines'] = \"4\" should set the property value",
     "e.style['hyphenate-limit-lines'] = \"no-limit\" should set the property value"
-   ]
-  },
-  "/css/css-text/parsing/tab-size-computed.html": {
-   "fail": [
-    "Property tab-size value 'calc(10px + (sign(2cqw - 10px) * 5px))'"
    ]
   },
   "/css/css-text/parsing/text-align-all-valid.html": {
@@ -1357,9 +1341,6 @@
   "/css/css-text/parsing/text-autospace-computed.html": {
    "fail_others": true
   },
-  "/css/css-text/parsing/text-autospace-invalid.html": {
-   "fail_others": true
-  },
   "/css/css-text/parsing/text-autospace-size-computed.html": {
    "fail": [
     "Property text-autospace-size value '-0.25'",
@@ -1375,26 +1356,6 @@
     "e.style['text-autospace-size'] = \"0\" should set the property value",
     "e.style['text-autospace-size'] = \"0.5\" should set the property value",
     "e.style['text-autospace-size'] = \"calc(1 / 7)\" should set the property value"
-   ]
-  },
-  "/css/css-text/parsing/text-autospace-valid.html": {
-   "fail_others": true,
-   "pass": [
-    "e.style['text-autospace'] = \"auto\" should set the property value",
-    "e.style['text-autospace'] = \"ideograph-alpha ideograph-numeric insert\" should set the property value",
-    "e.style['text-autospace'] = \"ideograph-alpha ideograph-numeric replace\" should set the property value",
-    "e.style['text-autospace'] = \"ideograph-alpha ideograph-numeric\" should set the property value",
-    "e.style['text-autospace'] = \"ideograph-alpha insert\" should set the property value",
-    "e.style['text-autospace'] = \"ideograph-alpha replace\" should set the property value",
-    "e.style['text-autospace'] = \"ideograph-alpha\" should set the property value",
-    "e.style['text-autospace'] = \"ideograph-numeric insert\" should set the property value",
-    "e.style['text-autospace'] = \"ideograph-numeric replace\" should set the property value",
-    "e.style['text-autospace'] = \"ideograph-numeric\" should set the property value",
-    "e.style['text-autospace'] = \"no-autospace\" should set the property value",
-    "e.style['text-autospace'] = \"normal\" should set the property value",
-    "e.style['text-autospace'] = \"punctuation insert\" should set the property value",
-    "e.style['text-autospace'] = \"punctuation replace\" should set the property value",
-    "e.style['text-autospace'] = \"punctuation\" should set the property value"
    ]
   },
   "/css/css-text/parsing/text-fit-computed.html": {
@@ -1428,9 +1389,6 @@
     "Property text-spacing-trim value 'trim-both'",
     "Property text-spacing-trim value 'trim-start'"
    ]
-  },
-  "/css/css-text/parsing/text-spacing-trim-invalid.html": {
-   "fail_others": true
   },
   "/css/css-text/parsing/text-spacing-valid.html": {
    "fail_others": true
@@ -1539,14 +1497,15 @@
     "Property word-space-transform value 'space'"
    ]
   },
-  "/css/css-text/parsing/word-space-transform-invalid.html": {
+  "/css/css-text/parsing/word-space-transform-valid.html": {
    "fail": [
-    "e.style['word-space-transform'] = \"auto\" should not set the property value",
-    "e.style['word-space-transform'] = \"auto-phrase\" should not set the property value",
-    "e.style['word-space-transform'] = \"none auto-phrase\" should not set the property value",
-    "e.style['word-space-transform'] = \"normal\" should not set the property value",
-    "e.style['word-space-transform'] = \"space ideographic-space\" should not set the property value",
-    "e.style['word-space-transform'] = \"spaces\" should not set the property value"
+    "e.style['word-space-transform'] = \"auto-phrase ideographic-space\" should set the property value",
+    "e.style['word-space-transform'] = \"auto-phrase space\" should set the property value",
+    "e.style['word-space-transform'] = \"ideographic-space auto-phrase\" should set the property value",
+    "e.style['word-space-transform'] = \"ideographic-space\" should set the property value",
+    "e.style['word-space-transform'] = \"none\" should set the property value",
+    "e.style['word-space-transform'] = \"space auto-phrase\" should set the property value",
+    "e.style['word-space-transform'] = \"space\" should set the property value"
    ]
   },
   "/css/css-text/parsing/wrap-inside-computed.html": {

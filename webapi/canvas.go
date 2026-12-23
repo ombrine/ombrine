@@ -568,7 +568,7 @@ func (w *Window) installOffscreenCanvas() {
 		}
 		return w.newImageBitmap(img, clean)
 	})
-	cl.Method("convertToBlob", 0, func(c *Call) js.Value {
+	cl.PromiseMethod("convertToBlob", 0, func(c *Call) js.Value {
 		return w.promiseCall(func() js.Value {
 			s := sh(c)
 			mime := "image/png"

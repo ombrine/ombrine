@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>linear-gradient(to SIDE in COLORSPACE, ...) is dropped</title>
+<style>
+body{margin:0;font:14px/18px "DejaVu Sans"}
+.cell{position:relative;width:220px;height:120px;margin:6px;float:left;background:repeating-linear-gradient(#000 0 8px,#c00 8px 16px)}
+.ov{position:absolute;inset:0}
+/* Tailwind v4 style fade: what a sticky "log in" footer uses to fade the content under it */
+.a{background-image:linear-gradient(to top in oklab, #fff 52%, color-mix(in oklab, #fff 45%, transparent) 84%, transparent 100%)}
+.b{background-image:linear-gradient(to top, #fff 52%, color-mix(in oklab, #fff 45%, transparent) 84%, transparent 100%)}
+.c{background-image:linear-gradient(in oklab to top, #fff 52%, transparent 100%)}
+/* hard stops, for the paint probe */
+#hard{position:absolute;left:0;top:150px;width:200px;height:100px;background-image:linear-gradient(to right in oklab, #ff00ff 0 50%, #00ff00 50% 100%)}
+</style></head><body>
+<div class="cell"><div class="ov a" id="A"></div></div>
+<div class="cell"><div class="ov b" id="B"></div></div>
+<div class="cell"><div class="ov c" id="C"></div></div>
+<div id="hard"></div>
+<!-- Expected: all three cells show stripes fading to white at the bottom; #hard is magenta|green.
+     Actual (browser-go): A shows bare stripes (gradient dropped), B and C fade; #hard has no background. -->
+</body></html>

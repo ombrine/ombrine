@@ -103,8 +103,13 @@ test/built-ins pass) and the remaining failure groups are documented in
   errors that are thrown and caught without reading `stack` cost no
   source-position lookups. `Exception.Stack` is formatted when the
   exception is returned by a Runtime API method. `Error.stackTraceLimit`
-  is not honored, and `Error.captureStackTrace` ignores its second
-  argument and formats eagerly (its result is an own data property).
+  is not honored. `Error.captureStackTrace` is lazy too and has V8's
+  shape (an own `stack` accessor, header read on first access).
+  Differences from Chromium 156 left: Error instances get no own `stack`
+  accessor (ours is on Error.prototype; Chromium has an own accessor per
+  instance and none on the prototype), and an instance's header uses the
+  message at first read (Chromium: `e.message = 'b'` after `new
+  Error('a')` still gives "Error: a", while a later `e.name` change shows).
 - **for-in over a Proxy** does not re-check `has` for each key while
   iterating (like V8).
 - **Memory limit.** `SetMemoryLimit` is per Runtime (memacct.go).
@@ -156,20 +161,89 @@ test/built-ins pass) and the remaining failure groups are documented in
     and dense fast paths); int32 bitwise/shift ops are inlined;
   - the compiler reuses code buffers, avoids per-function maps for small
     constant/name pools and allocates inline caches on first run.
+  - js perf round 2 (2026-12-23):
+    - `run1` is a fast layer: pc, sp and the stack live in locals and are
+      written back only before calls, slow paths and throws (`vm.sp = sp;
+      f.pc = pc`); common opcodes and IC hits complete inline, misses
+      call out-of-line `slow*` helpers, and everything else goes to
+      `runSlow(op, err)`, the full instruction set plus throw handling
+      (`continue outer` / `goto called` reload the state). Keep values
+      that are live across a call out of the loop (reload after calls):
+      the Go register allocator otherwise spills them at the loop header
+      on every instruction. Interrupt checks (backward jumps, calls) and
+      memory charging are unchanged;
+    - `new` caches the constructor's "prototype" slot per shape
+      (`rt.ctorPrototype`, 2 entries); frames clear locals with `clear`;
+    - polymorphic put ICs: `propIC.poly` entries also serve stores (own
+      writable slot, or an add-property transition with an exact
+      prototype chain: `polyEntry.nshape`);
+    - memCheck skips the reflection walk while the whole process heap
+      (live + garbage, runtime/metrics) is under this runtime's limit
+      (usage clamped to the heap size): the walk cannot find more;
+    - JSON.parse builds each object at `}` in one go (presized slots,
+      `addSlot` for new non-index keys), arrays with an exact-size copy,
+      tracks ASCII while scanning strings, has an integer fast path;
+      JSON.stringify quotes keys without allocating, skips toJSON lookups
+      while no prototype defines one (`protosWithoutToJSON`), reads
+      plain-object slots and dense elements directly and formats integers
+      with strconv.AppendInt (1.8 MB YouTube-like payload, pc18: parse
+      13.5 -> 11.9 ms, 170k -> 104k allocs; stringify 26.2 -> 11.6 ms,
+      205k -> 25k allocs).
+  - js-exec perf round (2026-12-23):
+    - polymorphic get ICs: `propIC.poly` holds 4 more receivers (shape +
+      validated prototype chain, own or inherited data, getters, cached
+      absence), filled round-robin when the monomorphic entry misses on
+      another shape or on the same shape with another prototype (host
+      wrappers of different interfaces); typed-array `length` and plain
+      keys on typed arrays / mapped arguments objects use the ICs too;
+    - for-of and array destructuring over plain arrays (unmodified
+      %ArrayIteratorPrototype%.next) use a virtual iterator
+      (`opGetIteratorV`, `virtIterTag`): no iterator object;
+    - shapes share their property list along transition chains (the first
+      child extends the parent's backing array; `shapeLineage` holds one
+      lazily built index for the whole chain); single transitions need no
+      map. On the amazon.fr home page this cut shape memory from 32 MB to
+      8 MB;
+    - Object.keys/values/entries, object spread and Object.assign-like
+      copies take a shape-order fast path; `arguments` is one allocation;
+    - generators stepped by for-of/spread/destructuring/Array.from skip
+      the `{value, done}` result object (`generatorStep`); iterator
+      results are preshaped;
+    - promises: the object, its state and a native capability are one
+      allocation; reaction jobs are queue entries, not closures; `then`
+      skips SpeciesConstructor while %Promise.prototype%.constructor and
+      %Promise%[@@species] are intact (`promiseSpeciesIntact`);
+    - array builtins (map/filter/slice/concat/...) store results densely
+      (`createDataIdx`); callbacks skip HasProperty for dense elements;
+      re-entrant calls copy few arguments inline and pooled frames are
+      cleared field by field.
 - Remaining big-ticket items:
   - GC is 25–30% of run time on allocation-heavy code: a 24-byte `Value`
     (or NaN-boxing) would cut scan work but touches every `.kind` use;
-  - lazy function compilation (codegen only on first call) would roughly
-    halve startup compile time of large bundles; it needs regexp literal
-    validation moved into the analyzer and the parent compiler's scope
-    layout kept for the child;
-  - polymorphic (2–4 entry) property ICs: polymorphic sites refill the
-    monomorphic IC on every miss;
-  - register-based bytecode (or caching `sp`/stack in locals) to cut the
-    remaining stack traffic; the Go compiler limits inlining inside the
-    very large `run1`;
+  - script load (js-parse): see "Script load cost" below for what is
+    done (lazy compilation, code cache, off-thread compile) and what is
+    left;
+  - register-based bytecode to cut the remaining stack traffic (sp/pc
+    are locals now); `run1` still spills ~7 values at its loop header
+    (register pressure), and out-of-line opcodes cost ~3 ns each, so
+    moving more opcodes into `runSlow` is not free;
   - faster `Map`/`Set` string hashing and `"str" + number`; setter calls
     through the inline cache.
+  - getters and setters written in JS re-enter the VM (`callClosure` +
+    nested `run1`, about 150 ns each): calling them inline like
+    `opCall` does for plain closures would help accessor-heavy code;
+  - `super.x` (opGetSuper) and setters have no inline cache;
+  - re-entrant calls from builtins (forEach/map/sort callbacks, promise
+    reactions) pay enterCall + setupFrame + a nested dispatch loop each;
+    a per-builtin "call plain closure N times" fast path would cut that;
+  - closure-compilation / threaded code has not been prototyped: the
+    remaining gap to V8 jitless is 1.3x-4.8x (typical site code and vdom
+    are the worst), mostly dispatch and 32-byte `Value` traffic;
+  - GOGC: alloc-heavy benchmarks gain 5–10% with GOGC=400 (memory-gc's
+    call, it trades peak memory);
+  - amazon.fr: the JS VM itself (package js, flat) is about 3–7% of
+    the CPU of the amazon-search scenario; layout, paint, style and GC
+    dominate (see the perfbench scoreboard).
 
 ## Hardening: limits, and what is left (see `review_test.go`)
 A hostile script must not crash or hang the process. The limits that
@@ -477,3 +551,264 @@ after the fixes.
   scripting disabled (sandboxed frame without allow-scripts); a CSP
   `unsafe-eval` check would hook in the same place. Keep the two call
   sites if eval/Function compilation moves.
+
+## Perf round: who edits what (js-exec, js-parse, js-regexp-strings)
+- js-regexp-strings owns js/regexp/, js/internal/wtf8, jsstring.go,
+  builtins_string.go, builtins_regexp.go, builtins_regexp_legacy.go,
+  numconv.go and builtins_json.go. Other agents: please note needs here
+  instead of editing those files; I will do the same for vm*.go,
+  compiler*.go, object.go, value.go, runtime.go and syntax/.
+- Shared touch points (ask here first): string concatenation in vm_ops.go
+  (`+`/`+=` call `concatStrings`), property-key interning (object.go /
+  value.go), and the String.prototype method fast paths in the VM.
+- js-parse owns js/syntax/, compiler.go, compiler_expr.go, compiler_func.go,
+  scope.go, module.go, hostcompile.go, eval.go (compile side) and new
+  files for lazy compilation / code cache (codecache*.go, lazy*.go).
+  Lazy compilation needs a small hook in the call path (vm.go / function.go:
+  compile a function's body on first call, before frame setup) and in
+  closure creation; js-parse will keep that edit to a single call site
+  (`ensureCompiled`) and note it here before touching vm.go/function.go.
+- js-exec owns vm.go, vm_ops.go, bytecode.go (opcode set), object.go
+  (shapes, slots), function.go (closures, calls), value.go, generator.go,
+  promise.go, builtins_array.go/builtins_object.go/builtins_core.go fast
+  paths, memacct.go. Already done in js-parse's files (two one-line
+  edits, please keep): `forOfStmt` (non-await) and `arrayPattern` emit
+  `opGetIteratorV` instead of `opGetIterator`, and `stackEffect` lists it
+  (virtual array iterators, see `virtIterTag` in vm_ops.go). The lazy
+  compilation hook in `setupFrame`/`callClosure` (vm.go) is fine with me.
+
+## Script load cost (js-parse, perf round, 2026-12-23)
+- Lazy compilation (lazy.go). The whole script is parsed and analyzed at
+  load (early errors stay exact), but nested functions get a stub
+  FuncCode (`code.lazy`) holding the function's LazySpec (source span,
+  kind, parse context), the analyzer scopes around it (retained, pruned
+  of AST pointers and frozen: never written again) and a skip map.
+  On the first call `rt.compileLazy` re-parses just that function
+  (`syntax.ReparseFunction`), re-analyzes it inside the retained scopes
+  and compiles it into the stub in place. Hooks: `setupFrame` (vm.go),
+  `callClosure` and `newGenFrame` (generator.go) call
+  `ensureCompiled`; FuncCode has the `lazy` field (bytecode.go);
+  Runtime has `codeCachePart` (runtime.go).
+  - Skip data (like V8's preparse data): each function records its free
+    names, whether it uses this/new.target/super/eval/with and its
+    children, so a re-parse skips the text of nested functions that stay
+    lazy (`Parser.skip`, `skippedFunction` replays their effects): every
+    byte is re-parsed at most once.
+  - IIFEs (`(function(){...})()`, `!function(){}()`, `.call/.apply`),
+    module/class-field code and functions under 24 bytes compile eagerly.
+  - Regexp literals are validated by the analyzer (early errors), the
+    compiled program is reused by codegen (`analysis.regexps`).
+  - Verification: `lazyVerify` (on in `go test ./js` unless
+    JS_LAZY_VERIFY=0; `cmd/test262 -lazy verify`) also compiles every lazy
+    function eagerly and requires identical bytecode/constants/flags and
+    unchanged retained scopes. JS_LAZY=0 runs the tests eagerly;
+    `-ldflags=-X=browser/js.lazyLinkMode=off` builds an eager browser for
+    whole-browser comparisons. test262 99.40% in on and verify modes
+    (247 failures, none new).
+- Lexer: ASCII identifier fast path and keyword lookup by length/first
+  letter (no map lookup for most identifiers); parser hands out
+  Identifier/MemberExpr nodes from slabs; analyzer recursion without
+  defers, scope name maps allocated on first declaration.
+- Code cache (codecache.go), in memory, process-wide, LRU (128 MiB
+  default, `SetCodeCacheLimit`, `ClearCodeCache`). Off unless the
+  embedder calls `rt.SetCodeCachePartition(key)` (top-level site +
+  private marker: requested in webapi/engine TODO). A hit clones the
+  pristine master FuncCode tree (fresh inline caches, template objects,
+  regexp sites, strings, lazy stubs share only frozen scopes): 0.3-0.7 ms
+  instead of 30-60 ms for a 600-900 KB amazon bundle. Keyed by partition
+  + text hash, verified by comparing the whole text. Lazy stubs of cached
+  code are shared: the first runtime that compiles one publishes a
+  pristine copy (`lazyFunc.compiled`), later runtimes clone it.
+- Off-thread compilation (precompile.go): `PrecompileScript` on any
+  goroutine, `rt.RunPrecompiled(p)` adopts a copy (memory charged,
+  interrupts wired to the runtime). Integration requested in
+  engine/TODO.md.
+- Numbers (lab host, GOMAXPROCS=4 pinned, medians of 5; 113 real bundles,
+  25 MB; amazon = 14 scripts, 3.1 MB, from the amazon.fr recordings):
+  - all bundles: compile 2004-2256 -> 1327-1338 ms (-33..-41%), compile
+    then run top level 2402-2686 -> 1777-1832 ms (-24..-34%), compile
+    allocations 1042 -> 789 MB;
+  - amazon: compile 272-295 -> 170-172 ms, compile+run 315-347 ->
+    225-232 ms; Chromium/V8 on the same host 87.5 ms (2.6x, was 3.7x);
+    with a code-cache hit (second page of the site) compile is ~2 ms.
+    Caveat: most amazon scripts stop early in this harness (no AUI
+    framework), so few of their functions run; in amz_53563595 (runs
+    fully) 86% of the bytes are compiled again at first call and lazy is
+    only break-even (eval 78 -> 74 ms).
+  - whole browser, perfbench amazon-search on a lab host (instrumented
+    run, CPU profile phases): script_compile is ~250-300 ms of ~105 s
+    main-thread CPU (paint 73 s, gc 22 s, layout 11 s), eager 254 ms vs
+    lazy 296 ms (home 86/98, results 166/190; within sampling noise, but
+    lazy does not save CPU there: real pages call most of their
+    functions). Script compile is not where amazon's time goes.
+- Left (biggest first):
+  - done (js perf round 2, 2026-12-23): webapi `Options.CodeCachePartition`
+    (helper scripts use a fixed internal partition), engine passes the
+    top-level site (`docState.codeCachePartition`; "" in private
+    browsing and under opaque top-level origins) and compiles external
+    classic scripts on the fetch goroutine (`precompileAfter`, at most
+    GOMAXPROCS (2..16) at once), run in document order by
+    `Window.ExecutePrecompiled`. Module scripts (RunModule) and workers
+    do not use the cache yet;
+  - persistent code cache in the profile's disk cache: serialize
+    FuncCode trees (bytecode, constants, descriptors; lazy stubs need
+    their retained scopes serialized or re-derived by re-analyzing the
+    script) with a bounds-checked, fuzzed decoder, keyed by (URL, content
+    hash, engine version), partitioned and memory-only in private mode;
+  - lazy compilation costs a second parse + analysis of every function
+    that runs: on pages that call most of their code it is break-even
+    in CPU (it still helps time to first execution and memory). Options:
+    a preparser for lazy functions (scope tracking only, no AST, ~2x
+    cheaper than the full parse + analysis at load); keeping the analysis
+    of lazy functions (codegen only at first call, costs memory); or
+    eager-compile heuristics for code that runs at startup (e.g. module
+    factories passed to a loader);
+  - analyzer: fewer maps (small linear scope tables), `funcScope` and
+    `scope` allocation; regexp validation without building the program
+    (needs a validate-only entry in js/regexp).
+
+## Memory (memory-gc, Dec 2026)
+
+- Live heap on real pages (lab, after load): youtube.com JS 292 MB of
+  437 MB: Shape.withProp 42 MB + Shape.buildIndex 40 MB (shapes and their
+  lineage index maps), newCompiler 36 MB + compiler.finish 30 MB (bytecode
+  and compiler-owned tables still reachable after compilation),
+  compiler.name 14 MB + recordCallName 8.5 MB (call-site names), allocICs
+  10 MB, makeClosure 27 MB. Lazy compilation (js-parse) should remove most
+  of the compiler share for never-called functions; worth checking what
+  newCompiler allocates that stays live after finish().
+- Per window ~5.7 MB of shapes for the bindings (see webapi/TODO.md): a
+  prototype built by N successive defines creates N shapes plus an index
+  map; objects defined with many properties at once (host prototypes)
+  could start in dictionary mode or be built from a pre-sized shape.
+
+## Request from webapi (dom-bindings, perf round, 2026-12-23): polymorphic property ICs
+
+DOM-heavy code reads the same property at one site on wrappers of many
+interfaces (`node.firstChild`, `el.nodeType`, `el.parentNode` while
+walking a tree of div/span/a/Text nodes; framework reconcilers do this
+everywhere). Wrappers are host objects with the empty shape, so they only
+differ by prototype (HTMLDivElement.prototype vs HTMLSpanElement.prototype
+...), and the accessor lives 3-4 levels up (Node.prototype). The propIC is
+monomorphic, so such a site misses every time: `getPropSlow` ->
+`fillDeepIC` (refill) -> `o.get` -> `Shape.lookup` map probes per level.
+Profile of webapi `BenchmarkDOM/traverseSiblings` (firstChild/nextSibling/
+parentNode/nodeType walk over a mixed tree): getPropSlow 84% of CPU,
+fillDeepIC 29%, Shape.lookup 49% (runtime.mapaccess2 37%); the binding
+calls themselves are ~18%. pc19: 1.0 us per visited node vs 55 ns in
+Chromium. Asks, either would do:
+- a small polymorphic IC (2-4 entries of shape+proto chain) for get (and
+  for the call target of `obj.method()`), or
+- a per-(prototype, key) holder cache validated by a global "prototype
+  chain changed" epoch (V8 validity cells): a miss on the receiver's own
+  shape then costs one map probe, not one per level.
+Also: exotic host objects (document, window, NodeList, HTMLCollection,
+CSSStyleDeclaration, DOMStringMap) never use the IC (`o.ex != nil`): every
+`document.getElementById` runs the hook (defer/recover, enterCall) and then
+an uncached proto walk. webapi could declare per object whether its named
+properties override built-ins (only Document, HTMLFormElement,
+DOMStringMap and CSSStyleDeclaration-like objects do); for the others, a
+key found on the prototype chain could use the normal deep IC, with only
+index keys going to the hook.
+
+js-exec answer (2026-12-23): the first ask is done. `propIC.poly` caches 4
+more receivers, keyed by shape plus the validated prototype chain, so
+wrappers that share the empty shape and differ only by prototype each get
+their own entry (getters included). A micro walk over
+same-shape objects with 4 prototypes and an inherited getter runs 1.8x
+faster; the remaining cost there is the getter call itself. Exotic host
+objects (`o.ex != nil`) still skip the ICs: that needs the per-object
+"named properties do not shadow" declaration from webapi first.
+
+## Regexp and string performance (js-regexp-strings, 2026-12-23)
+What is in place:
+- Strings: a flat string made by `+` can sit at the start of an append
+  buffer (`jsString.buf`, jsstring.go); `s += t` appends in place while `s`
+  still ends the buffer's claimed bytes (claimed by CAS), so a `+=` loop
+  costs one 80-byte header per step plus amortized copying instead of a
+  rope node and a merged tail. Unbuffered left operands up to 4 KiB are
+  copied into a new buffer; larger ones still make rope nodes (whose short
+  tail is then buffered). Only used when one side is ASCII (no surrogate
+  halves join at the seam). The UTF-16 view `u` is now a pointer (length
+  `n`), and ASCII substrings share their parent's view, so a lexer that
+  slices off a token and runs a regexp on the rest no longer converts the
+  remaining text per token (JetStream OfflineAssembler: 12x faster).
+  Sharing is limited (security review P2, 2026-12-23: short slices of
+  huge strings pinned unaccounted arrays): a substring shares its
+  parent's arrays only if it is at least 64 bytes/units and at least 1/8
+  of the arrays (`subShareRatio`), else it is copied; a shared one records
+  the whole arrays (`jsString.bk`), and memacct.go `walkString` charges
+  them whole, once per Runtime (large regions are merged across sharers),
+  as it does append buffers. Unit arrays with more than 1/8 spare
+  capacity are recorded the same way. Tests: TestAuditSubstringAccounting
+  and TestSharedStringBackingAccounting (memcal_test.go).
+- RegExp builtins: compiled regexps are cached per Runtime by (source,
+  flags) for `RegExp(...)` (patterns up to 256 units, dropped after 32K
+  units of source); literal sites keep their source string; instances and
+  match arrays are built with precomputed shapes (one allocation each,
+  groups objects use a shape cached on the compiled regexp); `regexpMatch`
+  reuses one Match record (the legacy statics copy it); `flags` reads are
+  skipped when the instance and RegExp.prototype's flag getters are
+  pristine (`pristineFlags`); `split` with a pristine regexp searches with
+  the regexp itself instead of building a sticky splitter and trying every
+  position; `replace` with a string replacement streams the result, and
+  with a function keeps only match indices until the calls.
+Next (by profile):
+- the interpreter dominates most string benchmarks now (SunSpider base64,
+  tagcloud, json): js-exec territory;
+- `"str" + number` and number→string (`toString(36)`, `toFixed`) allocate
+  through big.Float paths in places (numconv.go);
+- regexp VM: compact instructions, lazy slot reset, byte-subject matching
+  (see js/regexp/TODO.md);
+- JSON.parse builds objects through createDataProperty one key at a time
+  (a per-parse shape cache for repeated key sets would help).
+
+## js/regexp class-string budget (wpt-url, 2026-12-23, URL review H2)
+
+js-regexp-strings had finished; wpt-url made a minimal edit to
+js/regexp/parser.go for the URL security review: `parser.strWork` and
+`chargeStrs` count the strings that properties of strings (`\p{RGI_Emoji}`),
+`\q{...}` and v-mode set operations materialize, copy or turn into class
+nodes, and a pattern fails with "Regular expression too large" past
+`maxClassStrings` (2^17 units, about 16 `\p{RGI_Emoji}`). Repeating
+`\p{RGI_Emoji}` used to cost about 4 MiB per occurrence (mostly the
+compiled program: each string becomes instructions of ~180 bytes) before
+the 2M-instruction program check stopped it; URLPattern compiles every
+component with the v flag. Test: js/regexp TestClassStringBudget.
+Open for js/regexp: the generic program limit still allows ~360 MB of
+instructions per compiled regexp outside JS heap accounting; a compact
+instruction encoding or a lower limit would shrink that.
+
+## Code cache review fixes (2026-12-23)
+
+- Shared lazy stubs (code cache masters and PrecompiledScripts, whose
+  clones share the lazyFunc and its retained scopes) are compiled under a
+  per-script mutex (`lazyShare.mu`): re-analysis wrote retained bindings
+  concurrently from several runtimes (data race). Tests:
+  TestCodeCacheSharedScopeRace, TestPrecompiledSharedScopeRace (-race).
+- Cache cost is now the walked size of the master (FuncCode tree, lazy
+  stubs, retained scopes) plus functions published later (codeCacheGrow);
+  it was 3 bytes per source byte, up to 35x under. TestCodeCacheAccounting.
+- PrecompileScript recovers panics (TestPrecompilePanic).
+- Open (semantics, eager and lazy alike): a function that references an
+  Annex B block function declared after it in the enclosing function
+  (`function F(){ function G(){ return typeof y } { function y(){} } return G() }`)
+  resolves `y` globally (spec: F's var binding, "function" after the
+  block); re-analysis of the lazily compiled G then finds the binding and
+  marks it captured after F was compiled, which lazyVerify reports as
+  "changed its enclosing scopes". Serialized now, but still wrong.
+
+## Error stacks (news dogfix, 2026-12-23)
+- Round-1 bug 2b (Error creation O(line length)) was already fixed by the
+  lazy `stackTrace` + `posIndex` column checkpoints: the dogfood repro now
+  takes 26 ms for 2000 caught errors from the end of a 2 MB line (was
+  7459 ms). The round-2 oracle "FAIL" was Chromium being the slow side
+  (DevTools attached), ours passed.
+- `Error.captureStackTrace` was the last eager path (formatted every frame
+  at the call). It now records the frames only and installs, like V8 /
+  Chromium 156, an own `stack` accessor (shared getter/setter, header
+  `name: message` computed on first read, then cached); the trace lives in
+  a private slot (`capturedStackKey`), errorStackString/inspect see it.
+  Also honours the constructorOpt argument and throws TypeError on
+  non-extensible objects and proxies (Chromium). Edits: errors.go and the
+  captureStackTrace closure in builtins_core.go (one call).

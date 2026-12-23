@@ -90,6 +90,19 @@ func KillAll() {
 	}
 }
 
+// removeProfile deletes a browser's temporary directory (about 110 MB for
+// Chromium). It retries: processes just sent SIGKILL may still be writing.
+func removeProfile(dir string) {
+	var err error
+	for i := 0; i < 20; i++ {
+		if err = os.RemoveAll(dir); err == nil {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	fmt.Fprintf(os.Stderr, "oracle: cannot remove profile %s: %v\n", dir, err)
+}
+
 // DefaultProfileRoot is where browser profiles go by default:
 // $ORACLE_TMP, else <user cache dir>/oracle-profiles, else "" (caller
 // picks a temp dir).

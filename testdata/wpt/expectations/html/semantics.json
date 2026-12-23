@@ -13,7 +13,62 @@
    ]
   },
   "/html/semantics/embedded-content/image-maps/image-map-processing-model/hash-name-reference.html": {
-   "fail_others": true
+   "fail": [
+    "HTML (quirks) IMG usemap=\" #space-before-hash-id\"",
+    "HTML (quirks) IMG usemap=\" #space-before-hash-name\"",
+    "HTML (quirks) IMG usemap=\"# \"",
+    "HTML (quirks) IMG usemap=\"# hash-space-id\"",
+    "HTML (quirks) IMG usemap=\"# hash-space-name\"",
+    "HTML (quirks) IMG usemap=\"#\\n\"",
+    "HTML (quirks) IMG usemap=\"#hash-id\"",
+    "HTML (quirks) IMG usemap=\"#hash-name\"",
+    "HTML (quirks) IMG usemap=\"#non-map-with-this-id\"",
+    "HTML (quirks) IMG usemap=\"#non-map-with-this-name\"",
+    "HTML (quirks) IMG usemap=\"#percent-escape-id-%42\"",
+    "HTML (quirks) IMG usemap=\"#percent-escape-name-%42\"",
+    "HTML (quirks) IMG usemap=\"#two-maps-with-this-id\"",
+    "HTML (quirks) IMG usemap=\"#two-maps-with-this-id-or-name\"",
+    "HTML (quirks) IMG usemap=\"#two-maps-with-this-name\"",
+    "HTML (quirks) IMG usemap=\"#two-maps-with-this-name-or-id\"",
+    "HTML (quirks) IMG usemap=\"http://example.org/#garbage-before-hash-id\"",
+    "HTML (quirks) IMG usemap=\"http://example.org/#garbage-before-hash-name\"",
+    "HTML (standards) IMG usemap=\" #space-before-hash-id\"",
+    "HTML (standards) IMG usemap=\" #space-before-hash-name\"",
+    "HTML (standards) IMG usemap=\"# \"",
+    "HTML (standards) IMG usemap=\"# hash-space-id\"",
+    "HTML (standards) IMG usemap=\"# hash-space-name\"",
+    "HTML (standards) IMG usemap=\"#\\n\"",
+    "HTML (standards) IMG usemap=\"#hash-id\"",
+    "HTML (standards) IMG usemap=\"#hash-name\"",
+    "HTML (standards) IMG usemap=\"#non-map-with-this-id\"",
+    "HTML (standards) IMG usemap=\"#non-map-with-this-name\"",
+    "HTML (standards) IMG usemap=\"#percent-escape-id-%42\"",
+    "HTML (standards) IMG usemap=\"#percent-escape-name-%42\"",
+    "HTML (standards) IMG usemap=\"#two-maps-with-this-id\"",
+    "HTML (standards) IMG usemap=\"#two-maps-with-this-id-or-name\"",
+    "HTML (standards) IMG usemap=\"#two-maps-with-this-name\"",
+    "HTML (standards) IMG usemap=\"#two-maps-with-this-name-or-id\"",
+    "HTML (standards) IMG usemap=\"http://example.org/#garbage-before-hash-id\"",
+    "HTML (standards) IMG usemap=\"http://example.org/#garbage-before-hash-name\"",
+    "XHTML img usemap=\" #space-before-hash-id\"",
+    "XHTML img usemap=\" #space-before-hash-name\"",
+    "XHTML img usemap=\"# \"",
+    "XHTML img usemap=\"# hash-space-id\"",
+    "XHTML img usemap=\"# hash-space-name\"",
+    "XHTML img usemap=\"#\\n\"",
+    "XHTML img usemap=\"#hash-id\"",
+    "XHTML img usemap=\"#hash-name\"",
+    "XHTML img usemap=\"#non-map-with-this-id\"",
+    "XHTML img usemap=\"#non-map-with-this-name\"",
+    "XHTML img usemap=\"#percent-escape-id-%42\"",
+    "XHTML img usemap=\"#percent-escape-name-%42\"",
+    "XHTML img usemap=\"#two-maps-with-this-id\"",
+    "XHTML img usemap=\"#two-maps-with-this-id-or-name\"",
+    "XHTML img usemap=\"#two-maps-with-this-name\"",
+    "XHTML img usemap=\"#two-maps-with-this-name-or-id\"",
+    "XHTML img usemap=\"http://example.org/#garbage-before-hash-id\"",
+    "XHTML img usemap=\"http://example.org/#garbage-before-hash-name\""
+   ]
   },
   "/html/semantics/embedded-content/the-area-element/area-coords.html": {
    "fail_others": true,
@@ -93,9 +148,6 @@
     "\u003csection tabindex=\"-1\" data-focusable=\"false\"\u003e",
     "\u003cspan tabindex=\"-1\" data-focusable=\"false\"\u003e"
    ]
-  },
-  "/html/semantics/embedded-content/the-canvas-element/canvas-descendants-focusability-006.html": {
-   "status": "ERROR"
   },
   "/html/semantics/embedded-content/the-canvas-element/security.pattern.fillStyle.sub.html": {
    "status": "TIMEOUT"
@@ -182,11 +234,6 @@
     "Intrinsic sizing of SVG embedded via \u003cembed\u003e should disappear on navigation"
    ]
   },
-  "/html/semantics/embedded-content/the-iframe-element/content_document_changes_only_after_load_matures.html": {
-   "fail": [
-    "contentDocument should only change after a load matures."
-   ]
-  },
   "/html/semantics/embedded-content/the-iframe-element/cross-origin-to-whom-part-2.window.html": {
    "fail": [
     "Test embed/frame/iframe/object nested document APIs for same origin-domain and cross origin-domain embedder document"
@@ -242,13 +289,6 @@
     "Append iframe element to its own child document"
    ]
   },
-  "/html/semantics/embedded-content/the-iframe-element/iframe-display-none-still-loads-images.html": {
-   "fail": [
-    "An image in a display:none iframe loads and reports its natural size",
-    "An image set immediately after a display:none iframe is shown loads",
-    "An image set in a rendered iframe loads"
-   ]
-  },
   "/html/semantics/embedded-content/the-iframe-element/iframe-initially-empty-is-updated.html": {
    "status": "FAIL"
   },
@@ -275,11 +315,6 @@
   "/html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy-case-insensitive.html": {
    "fail": [
     "A below-viewport iframe stays deferred when loading changes to 'LAZY'"
-   ]
-  },
-  "/html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy-in-script-disabled-iframe.html": {
-   "fail": [
-    "Iframes with loading='lazy' in script disabled iframe are not handled\n       as 'lazy'"
    ]
   },
   "/html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy-in-scroller-far.html": {
@@ -398,11 +433,6 @@
     "location.href = 'javascript:\"foo\"' should fire a load event"
    ]
   },
-  "/html/semantics/embedded-content/the-iframe-element/iframe_remove_src.html": {
-   "fail": [
-    "Test that removing the src attribute of an iframe loads about:blank\n  instead of whatever was loaded previously."
-   ]
-  },
   "/html/semantics/embedded-content/the-iframe-element/iframe_sandbox_allow_top_navigation-1.html": {
    "status": "TIMEOUT"
   },
@@ -468,11 +498,6 @@
   "/html/semantics/embedded-content/the-iframe-element/iframe_sandbox_popups_nonescaping-3.html": {
    "status": "TIMEOUT"
   },
-  "/html/semantics/embedded-content/the-iframe-element/same-origin-contextual-fragment.html": {
-   "fail": [
-    "\n      HTML5 Sandbox: an iframe with same-origin and no allow-scripts does not\n      run scripts from a contextual fragment.\n    "
-   ]
-  },
   "/html/semantics/embedded-content/the-iframe-element/sandbox-inherit-to-blank-document-unsandboxed-frame.html": {
    "fail": [
     "Popup do not inherit sandbox, because of 'allow-popups-to-escape-sandbox'. The document isn't sandboxed."
@@ -506,13 +531,6 @@
   },
   "/html/semantics/embedded-content/the-iframe-element/srcdoc_change_hash.html": {
    "status": "TIMEOUT"
-  },
-  "/html/semantics/embedded-content/the-iframe-element/srcdoc_process_attributes.html": {
-   "fail": [
-    "Adding `srcdoc` attribute triggers attributes processing",
-    "Removing `srcdoc` attribute triggers attributes processing",
-    "Setting `srcdoc` (via property) triggers attributes processing"
-   ]
   },
   "/html/semantics/embedded-content/the-img-element/adoption.html": {
    "status": "TIMEOUT",
@@ -585,9 +603,7 @@
   "/html/semantics/embedded-content/the-img-element/decode/image-decode-settlement-timing.html": {
    "fail": [
     "HTMLImageElement.prototype.decode(), settlement timing. Changing src rejects in a task.",
-    "HTMLImageElement.prototype.decode(), settlement timing. Changing src to a cached image rejects in a task.",
-    "HTMLImageElement.prototype.decode(), settlement timing. Loaded PNG image resolves in a task.",
-    "HTMLImageElement.prototype.decode(), settlement timing. Loaded SVG image resolves in a task."
+    "HTMLImageElement.prototype.decode(), settlement timing. Changing src to a cached image rejects in a task."
    ]
   },
   "/html/semantics/embedded-content/the-img-element/decode/image-decode-svg.tentative.html": {
@@ -623,11 +639,6 @@
     "width/height ignore transform"
    ]
   },
-  "/html/semantics/embedded-content/the-img-element/disconnected-image-loading-lazy.html": {
-   "fail": [
-    "loading=lazy for disconnected image"
-   ]
-  },
   "/html/semantics/embedded-content/the-img-element/empty-src-no-current-request.html": {
    "fail": [
     "Without srcset"
@@ -657,54 +668,9 @@
     "When a loading=lazy image is loaded, it loads relative to the document's base URL computed at parse-time."
    ]
   },
-  "/html/semantics/embedded-content/the-img-element/image-loading-lazy-below-viewport-dynamic.html": {
-   "fail": [
-    "Test that below viewport images with loading='lazy' and changed to loading='eager' load and do not block the window load event."
-   ]
-  },
-  "/html/semantics/embedded-content/the-img-element/image-loading-lazy-crossorigin-change.sub.html": {
-   "fail": [
-    "Test that when deferred image is loaded, it uses the latest crossorigin attribute."
-   ]
-  },
-  "/html/semantics/embedded-content/the-img-element/image-loading-lazy-different-crossorigin.html": {
-   "fail": [
-    "Lazyload images cannot load immediately from the list of available images if their tuple doesn't match other images in that list"
-   ]
-  },
-  "/html/semantics/embedded-content/the-img-element/image-loading-lazy-in-cross-origin-iframe-001.sub.html": {
-   "fail": [
-    "A below-viewport loading=lazy image in a cross origin iframe loads only\n       when scrolled into viewport"
-   ]
-  },
-  "/html/semantics/embedded-content/the-img-element/image-loading-lazy-in-cross-origin-iframe-002.sub.html": {
-   "fail": [
-    "A loading=lazy image in a below-viewport cross-origin iframe loads only\n       when the cross-origin iframe is scrolled into view"
-   ]
-  },
-  "/html/semantics/embedded-content/the-img-element/image-loading-lazy-in-scroller-far.html": {
-   "fail": [
-    "Test that lazy-loaded images do not load when far from viewport."
-   ]
-  },
-  "/html/semantics/embedded-content/the-img-element/image-loading-lazy-in-scroller-horizontal-far.html": {
-   "fail": [
-    "Test that lazy-loaded images do not load when far from viewport."
-   ]
-  },
-  "/html/semantics/embedded-content/the-img-element/image-loading-lazy-in-viewport-dynamic.html": {
-   "fail": [
-    "Test that in viewport images with loading='lazy' and changed to loading='eager' do not block the window load event."
-   ]
-  },
   "/html/semantics/embedded-content/the-img-element/image-loading-lazy-move-document.html": {
    "fail": [
     "Moving loading='lazy' image into another top level document"
-   ]
-  },
-  "/html/semantics/embedded-content/the-img-element/image-loading-lazy-move-into-script-disabled-iframe.html": {
-   "fail": [
-    "A loading='lazy' image starts loading when the element is moved into\n       an iframe where script is disabled"
    ]
   },
   "/html/semantics/embedded-content/the-img-element/image-loading-lazy-multiple-times.html": {
@@ -712,43 +678,11 @@
     "Images with loading='lazy' can be lazy loaded multiple times"
    ]
   },
-  "/html/semantics/embedded-content/the-img-element/image-loading-lazy-negative-margin.html": {
-   "fail": [
-    "A loading=lazy image that is pulled into an `overflow: hidden` area by a negative margin will not load because IntersectionObserver sees it as non-intersecting"
-   ]
-  },
-  "/html/semantics/embedded-content/the-img-element/image-loading-lazy-relevant-mutations.html": {
-   "status": "ERROR",
-   "fail": [
-    "Image crossOrigin mutation does not cause deferred loading=lazy images to be fetched",
-    "Image referrerPolicy mutation does not cause deferred loading=lazy images to be fetched",
-    "Image src mutation does not cause deferred loading=lazy images to be fetched",
-    "Images are lazyloaded"
-   ]
-  },
   "/html/semantics/embedded-content/the-img-element/image-loading-lazy-slow-aspect-ratio.html": {
    "status": "FAIL"
   },
   "/html/semantics/embedded-content/the-img-element/image-loading-lazy-slow.html": {
    "status": "FAIL"
-  },
-  "/html/semantics/embedded-content/the-img-element/image-loading-lazy-srcset.html": {
-   "fail": [
-    "loading='lazy' image with srcset"
-   ]
-  },
-  "/html/semantics/embedded-content/the-img-element/image-loading-lazy-to-eager.html": {
-   "fail": [
-    "Below-viewport images with loading='lazy' load when set to loading='eager' or the `loading` attribute is removed"
-   ]
-  },
-  "/html/semantics/embedded-content/the-img-element/image-loading-lazy.html": {
-   "fail": [
-    "Below-viewport blob URL images only load when in the viewport and do not block the window load event",
-    "Below-viewport data:url images only load when in the viewport and do not block the window load event",
-    "Below-viewport loading=lazy images only load when in the viewport and do not block the window load event",
-    "In-viewport loading=lazy images load immediately but do not block the window load event"
-   ]
   },
   "/html/semantics/embedded-content/the-img-element/image-loading-subpixel-clip.html": {
    "status": "FAIL"
@@ -758,11 +692,6 @@
     "currentSrc of img in nested picture element is correct",
     "currentSrc of img in nested picture element remains correct when the inner picture is removed from the document",
     "currentSrc of img in normally parented picture is correct"
-   ]
-  },
-  "/html/semantics/embedded-content/the-img-element/img-src-in-synthetic-document.html": {
-   "fail": [
-    "HTMLImageElement.src should return the string from the attribute in about:blank documents."
    ]
   },
   "/html/semantics/embedded-content/the-img-element/invalid-src.html": {
@@ -899,16 +828,6 @@
     "raster image with width/height attributes (when not rendered)",
     "raster image with width/height attributes (with srcset/1x)",
     "raster image with width/height attributes (with srcset/1x) (when not rendered)"
-   ]
-  },
-  "/html/semantics/embedded-content/the-img-element/not-rendered-below-viewport-image-loading-lazy.html": {
-   "fail": [
-    "Below-viewport loading=lazy not-rendered images should never load, even when scrolled into view"
-   ]
-  },
-  "/html/semantics/embedded-content/the-img-element/not-rendered-image-loading-lazy.html": {
-   "fail": [
-    "In-viewport loading=lazy not-rendered images should never load"
    ]
   },
   "/html/semantics/embedded-content/the-img-element/null-image-source.html": {
@@ -1113,11 +1032,6 @@
     "Neither the removing, moving, nor insertion steps for the source element track the previous 'next sibling' pointer when triggering relevant mutations for remaining child image elements of its old parent"
    ]
   },
-  "/html/semantics/embedded-content/the-img-element/srcset-natural-size-in-dynamic-iframe.html": {
-   "fail": [
-    "Image with srcset inserted into a dynamic iframe should have non-zero natural dimensions"
-   ]
-  },
   "/html/semantics/embedded-content/the-img-element/srcset/parse-a-srcset-attribute.html": {
    "status": "ERROR",
    "fail": [
@@ -1268,18 +1182,6 @@
     "\u003cimg srcset=\"//[\" src=\"/images/red.png\"\u003e",
     "\u003cimg srcset=\"//[\"\u003e",
     "\u003cimg srcset=\"//[, /images/red.png\"\u003e"
-   ]
-  },
-  "/html/semantics/embedded-content/the-img-element/update-the-image-data/lazy-out-of-band-load.html": {
-   "fail": [
-    "src = /images/green.png, below-viewport",
-    "src = /images/green.png, display-none",
-    "src = /images/not-found, below-viewport",
-    "src = /images/not-found, display-none",
-    "srcset = /images/green.png, below-viewport",
-    "srcset = /images/green.png, display-none",
-    "srcset = /images/not-found, below-viewport",
-    "srcset = /images/not-found, display-none"
    ]
   },
   "/html/semantics/embedded-content/the-img-element/update-the-image-data/src-then-lazy-load.html": {
@@ -1518,19 +1420,6 @@
    "fail": [
     "submit input element directionality",
     "submit textarea element directionality"
-   ]
-  },
-  "/html/semantics/forms/attributes-common-to-form-controls/formAction_document_address.html": {
-   "fail": [
-    "Check if button.formAction is the document's address when formaction content attribute is missing",
-    "Check if button.formAction is the document's new address when formaction content attribute is missing and pushState has been used",
-    "Check if input.formAction is the document's address when formaction content attribute is missing",
-    "Check if input.formAction is the document's new address when formaction content attribute is missing and pushState has been used"
-   ]
-  },
-  "/html/semantics/forms/attributes-common-to-form-controls/formaction.html": {
-   "fail": [
-    "On getting, when formaction is missing, the document's address must be returned"
    ]
   },
   "/html/semantics/forms/constraints/form-validation-validity-patternMismatch.html": {
@@ -1776,11 +1665,6 @@
     "Submit event is not blocked with no submit button when second input is type=week",
     "Submit event when pressing Enter in checkbox input with a submit button",
     "Submit event when pressing Enter in date input with a submit button"
-   ]
-  },
-  "/html/semantics/forms/form-submission-0/jsurl-form-submit.tentative.html": {
-   "fail": [
-    "Verifies that form submissions scheduled inside javascript: urls take precedence over the javascript: url's return value."
    ]
   },
   "/html/semantics/forms/form-submission-0/jsurl-navigation-then-form-submit.html": {
@@ -2111,30 +1995,6 @@
     "Verifies that trailing zeros in the milliseconds portion of the date strings are removed."
    ]
   },
-  "/html/semantics/forms/the-input-element/default-type.html": {
-   "fail": [
-    "Invalid type checKbox is treated as text (DOM)",
-    "Invalid type checKbox is treated as text (HTML)",
-    "Invalid type datetİme-local is treated as text (DOM)",
-    "Invalid type datetİme-local is treated as text (HTML)",
-    "Invalid type emaİl is treated as text (DOM)",
-    "Invalid type emaİl is treated as text (HTML)",
-    "Invalid type fİle is treated as text (DOM)",
-    "Invalid type fİle is treated as text (HTML)",
-    "Invalid type hİdden is treated as text (DOM)",
-    "Invalid type hİdden is treated as text (HTML)",
-    "Invalid type radİo is treated as text (DOM)",
-    "Invalid type radİo is treated as text (HTML)",
-    "Invalid type submİt is treated as text (DOM)",
-    "Invalid type submİt is treated as text (HTML)",
-    "Invalid type tİme is treated as text (DOM)",
-    "Invalid type tİme is treated as text (HTML)",
-    "Invalid type weeK is treated as text (DOM)",
-    "Invalid type weeK is treated as text (HTML)",
-    "Invalid type İmage is treated as text (DOM)",
-    "Invalid type İmage is treated as text (HTML)"
-   ]
-  },
   "/html/semantics/forms/the-input-element/defaultValue-clobbering.html": {
    "fail": [
     "Visible value and validity should not be affected when assigning to the defaultValue property for type=number."
@@ -2353,18 +2213,13 @@
   "/html/semantics/forms/the-input-element/input-type-change-submit.html": {
    "status": "TIMEOUT"
   },
-  "/html/semantics/forms/the-input-element/input-type-checkbox-switch-activation.window.html": {
-   "fail_others": true
-  },
   "/html/semantics/forms/the-input-element/input-type-checkbox-switch-drag.optional.window.html": {
-   "fail_others": true
-  },
-  "/html/semantics/forms/the-input-element/input-type-checkbox-switch.window.html": {
    "fail": [
-    "Cloning a switch control",
-    "switch IDL attribute, false",
-    "switch IDL attribute, getter",
-    "switch IDL attribute, setter"
+    "Dragging the thumb of a right-to-left switch from right to left toggles it",
+    "Dragging the thumb of a switch that is on to the other end and releasing outside the switch toggles it",
+    "Dragging the thumb of a vertical switch from top to bottom toggles it",
+    "Dragging the thumb to the other end and back does not fire a click event",
+    "Dragging the thumb to the other end and releasing outside the switch toggles it"
    ]
   },
   "/html/semantics/forms/the-input-element/input-valueasnumber.html": {
@@ -4432,12 +4287,7 @@
    "fail": [
     "Imported module, Blocked script download, crossorigin attribute with missing CORS ACAO header",
     "Imported module, Blocked script download, mismatched CORS ACAO header",
-    "Imported module, Blocked script download, missing CORS ACAO header",
-    "Imported module, Error in CORS-same-origin script",
-    "Root module, Blocked script download, crossorigin attribute with missing CORS ACAO header",
-    "Root module, Blocked script download, mismatched CORS ACAO header",
-    "Root module, Blocked script download, missing CORS ACAO header",
-    "Root module, Error in CORS-same-origin script"
+    "Imported module, Blocked script download, missing CORS ACAO header"
    ]
   },
   "/html/semantics/scripting-1/the-script-element/module/dynamic-import/basic-deferred-evaluation.tentative.html": {
@@ -4547,11 +4397,8 @@
    ]
   },
   "/html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-other-document.html": {
-   "status": "ERROR",
    "fail": [
     "eval should successfully import",
-    "inline event handlers triggered by JS should successfully import",
-    "reflected inline event handlers should successfully import",
     "setTimeout should successfully import",
     "the Function constructor should successfully import"
    ]
@@ -4567,9 +4414,6 @@
   "/html/semantics/scripting-1/the-script-element/module/errorhandling.html": {
    "status": "ERROR",
    "fail": [
-    "IFrame test: 'iframe_parseError_Dependent'",
-    "IFrame test: 'iframe_parseError_DependentMultiple'",
-    "IFrame test: 'iframe_parseError_Root'",
     "Module with imported non-script mimetype"
    ]
   },
@@ -4696,11 +4540,6 @@
   "/html/semantics/scripting-1/the-script-element/script-onload-insertion-point.html": {
    "fail": [
     "Test that the insertion point is defined in the load event of a parser-inserted script."
-   ]
-  },
-  "/html/semantics/scripting-1/the-script-element/script-referrerpolicy-idl.html": {
-   "fail": [
-    "Missing/invalid/null referrerPolicy should reflect as the empty string"
    ]
   },
   "/html/semantics/scripting-1/the-script-element/script-type-and-language-js-xhtml.xhtml": {

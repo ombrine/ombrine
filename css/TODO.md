@@ -61,10 +61,23 @@
   mutated; use `Get`/`Range`/`Names`/`Map`.
 - `@supports` / `CSS.supports()` report the properties in
   `unimplementedProps` (properties.go) as unsupported although they parse
-  (anchor positioning, scroll-driven animations, scroll snap,
+  (scroll-driven animations, scroll snap,
   scrollbar-gutter, initial-letter, field-sizing, backdrop-filter, zoom,
   shape-outside, -webkit-line-clamp, border-image, ...): pages then take
   their fallback path. Remove an entry when layout/paint implement it.
+- Anchor positioning (anchor.go, anchor_props.go): anchor-name,
+  anchor-scope, position-anchor, position-area, position-try-fallbacks /
+  -order / position-try, position-visibility, `@position-try` and
+  anchor() / anchor-size() (CalcAnchor / CalcAnchorSize leaves in insets,
+  margins and sizes; resolved by layout through
+  `ComputedStyle.ResolveAnchorFunctions`, invalid at computed-value time
+  outside abspos boxes). Gaps: no `CSSPositionTryRule` CSSOM in webapi
+  (rule type 23 exists, `cssRules` exposes it as a generic rule:
+  at-position-try-cssom.html, 265 subtests); anchor names and
+  `@position-try` names are not tree-scoped (layout prefers anchors of the
+  same tree); position-area / anchor() do not animate (discrete); the
+  `anchored()` container query (container-queries/at-container-anchored-*)
+  is unparsed; `anchor-scope` matches names, not tree-scoped names.
 - Property names and aliases match Chromium 156 (vendor_alias_test.go):
   no `-moz-`/`-o-`/`-ms-` aliases, no `-moz-`/`-o-` keyframes and no
   Safari-only properties (`-webkit-touch-callout`, `-webkit-hyphens`,
@@ -109,9 +122,9 @@
   not reproduced; lab()/color() conversions use Chromium's skcms D50
   matrices and match); a computed legacy color used as `currentcolor`
   inside color-mix() has lost its hsl()/hwb() hue (stored as RGBA bytes);
-  transitions/animations (`InterpolateColor`) interpolate in sRGB and
-  produce `rgb()` (Chromium interpolates non-legacy colors in oklab and
-  serializes `oklab()`); the `highlight` system color is
+  transitions/animations interpolate legacy colors in premultiplied sRGB
+  and others in Oklab (interp_values.go `interpColor`; `InterpolateColor`
+  is the older sRGB helper); the `highlight` system color is
   `rgba(0, 65, 198, 0.8)` in headless Chromium, ours `rgb(181, 213, 255)`.
 - Colors (cross-package, canvas): `css.ParseColor` now preserves the
   color space, so canvas `fillStyle`/`strokeStyle` getters return
@@ -151,7 +164,28 @@
   `Engine.FontUnitsUsed`). Without the hook, and for the root-relative
   rex/rch/rcap/ric, they still use fixed ratios (0.5/0.5/0.7/1 em).
   Container query and animation length contexts use the fixed ratios.
-- `attr()` is only supported inside `content`.
+- `attr()` (typed, css-values-5) and `if()` are arbitrary substitution
+  functions (substfuncs.go); `ident()` is not implemented (Chromium 156
+  does not ship it). Gaps:
+  - `revert` / `revert-layer` produced by a substitution act as `unset`
+    (a real revert needs the cascade's candidate list in `apply`).
+  - `attr(prefix|name)` with an `@namespace` prefix never matches (the
+    prefix map is not available at substitution time); `|name` works.
+  - `::part()` rules read attributes of the part element, not the host
+    (attr-pseudo-element-originating expects the host).
+  - Quirks-mode unitless lengths in `supports()` (if-supports-quirks).
+  - Registered-property tests depend on `CSS.registerProperty` (a stub in
+    webapi): attr-cycle 32/33, attr-security `--registered-*`.
+  - attr() taint is per token (`Token.Tainted`) and survives custom
+    properties and registered typed values; interpolation / transitions /
+    discrete animations do not carry it yet (attr-security-animation,
+    attr-security-transition-2/-discrete): animation code must taint its
+    output when an endpoint value is tainted (wpt-anim).
+  - style/ restyles an element and its pseudo-elements on any attribute
+    change when their styles applied attr() (`ComputedStyle.UsesAttr`).
+    Left in attr-pseudo-elem-invalidation*: getComputedStyle(el,
+    '::first-letter' / '::first-line') of an empty element returns ""
+    (webapi), and ::details-content is not recomputed.
 - Shadow DOM: `:host`, `:host()`, `:host-context()`, `::slotted()`,
   `::part()` (+ exportparts) and `:state()` match through the
   `ShadowElement`/`CustomStateElement` interfaces and per-scope rule sets
@@ -160,10 +194,12 @@
   apply); `:host` inside `:is()`/`:not()` nested in complex selectors is
   matched only in the subject compound. Unknown vendor pseudo-elements
   parse but never match.
-- Animations: `ApplyKeyframe` + interpolation helpers are provided; timeline
-  management (play state, iteration, fill) is left to the engine. Additive
-  composition, `animation-timeline`, scroll/view timelines are ignored.
-  Transition of discretely-animatable properties flips at 50%.
+- Animations: `ApplyKeyframe` + interpolation by computed-value type
+  (interp*.go: `InterpolateProperty`, `Interpolable`, `CompositeProperty`
+  add/accumulate, `AccumulateIteration`, stored-string properties such as
+  the gap decoration lists in interp_stored.go); timeline management is in
+  anim/. `animation-timeline`, scroll/view timelines are ignored.
+  Discretely animated properties flip at 50%.
 - Media queries: `update`, `overflow-*`, `environment-blending`,
   `video-*` features use fixed screen values; `(grid)` is false.
 - `@supports font-format(woff2)` is false (no brotli in the allowed deps);
@@ -346,9 +382,25 @@ style/neon_review_test.go, layout/neon_container_test.go, engine/neon_import_tes
   descendants). Sibling sets select any sibling in range, not only those
   matching the intermediate compounds (Blink keeps them).
 - styldiff.go: `DiffStyles` classifies changes (paint / layout / inherited)
-  by reflection over the ComputedStyle groups (only run for restyled
-  elements). `ComputedStyle.inheritsReset` marks styles that took a
+  over the ComputedStyle groups (restyled elements; layout's incremental
+  carry for every rebuilt box). The field comparison is generated
+  (styldiff_gen.go, ~30x faster than the reflection loops, which remain
+  the reference and the fallback): after changing InheritedStyle,
+  ResetStyle, RareResetStyle or the structs they hold (or
+  paintOnly/childVisible), run
+  `go test ./css -run TestStyleDiffGenerated -gen-styldiff`. A stale file
+  is detected by its type-shape signature (DiffStyles then uses
+  reflection, TestStyleDiffGenerated fails);
+  TestStyleDiffGenMatchesReflect checks both agree on random field
+  changes. `ComputedStyle.inheritsReset` marks styles that took a
   non-inherited property from the parent ('inherit').
+- invalidation.go: :has() pseudo-classes are also kept per argument
+  (`HasRules`, up to 1024 groups per feature set, merged by argument
+  text): style applies only the groups whose argument mentions a changed
+  feature (or that any mutation can flip), instead of the union of every
+  :has() of the sheets at every matching anchor (amazon search results:
+  a class change under any anchor dropped whole result subtrees because
+  some other :has() rule had a `*` descendant set).
 - registered.go (not done, from the custom-property fork): a registered
   non-inheriting typed @property (`--x: 1em`, inherits: false) is
   recomputed per element in `computeRegisteredTyped`, which stops custom
@@ -356,8 +408,18 @@ style/neon_review_test.go, layout/neon_container_test.go, engine/neon_import_tes
 - Compute still walks the declarations of every matched rule with custom
   properties even when the computed-custom cache hits (~15% of the 180 x 5k
   benchmark).
-- Nested `@scope` still uses the ancestor walk (scopememo.go handles
-  top-level @scope blocks).
+- DONE (2026-12-23, dogfood2 apps): nested `@scope` is memoized too
+  (scopememo.go keeps (root, parent-scope root) pairs per element). notion.so
+  nests its theme scopes in `@scope(.nds)`; the walk in isScopeRoot was 63% of
+  its main thread (event loop blocked up to 37 s on pc17; after: p50 0.1 ms,
+  p95 0.84 s; Pricing nav 4.7 s vs never). BenchmarkScopeNested 537 -> 51 ms.
+  Context-free typed custom values (`--tw-x: 0` under `@property`) are
+  memoized per Engine (registered.go typedCustom).
+  Left on notion (pc17 profile, 67 s run): buildCustom 24% (registered
+  defaults + typed values set per element and per ::before/::after by
+  Tailwind's `*,:before,:after{--tw-*}`, each building a new custom set),
+  layout's pseudoSig computing ::before/::after styles of every element
+  (17%), GC 30%.
 - supports.go: `at-rule(@scope)` answers false (Chromium true), so sites
   like notion apply their `@supports not at-rule(@scope)` fallback copy too.
 - Structural pseudo-classes: `RuleFeatureSet.ForPosition` (forward:
@@ -366,11 +428,308 @@ style/neon_review_test.go, layout/neon_container_test.go, engine/neon_import_tes
   restyles only matching siblings after an insertion or removal. Sibling
   combinators (+, ~) still drop the following siblings' subtrees on a
   child-list change (a per-inserted-element sibling set would scope it).
-- Cross-package (webapi): `cssomChanged` (insertRule/deleteRule/
-  selectorText/style edits) calls `Resolver.Invalidate()` plus
-  `Doc.BumpVersion()`, a full restyle per call; CSS-in-JS pages (nytimes:
-  ~1000 insertRule calls during load) pay it repeatedly. Wanted: a style
-  entry point taking the inserted/removed rule, invalidating through that
-  rule's own RuleFeatureSet (Blink's RuleSet diff), with the selector index
-  rebuilt lazily. style caches the feature sets per sheet and notices
-  in-place rule list edits, so only that part is missing.
+- Rule-level invalidation (DONE, perf-incremental-2, style/rulechange.go,
+  css/rulesubjects.go): CSSOM insertRule/deleteRule/addRule/removeRule,
+  selectorText and rule.style edits, replaceSync, sheet.disabled/media,
+  @media media and @keyframes edits go through
+  `Resolver.NoteRulesChanged(sheet, rules)`; `<style>` insertion/removal/
+  text and media changes, `<link>` sheets (SetLinkedSheet) and
+  adoptedStyleSheets re-collect the sheets and diff the old and new sheet
+  lists (`collectIncremental`). Either way only the cached elements that
+  are subjects of the changed rules (`css.RuleSubjectsOf`: features of
+  the subject compound; for ".a *"/".a > *" descendants/children of
+  elements with the features of the compound left of it; for @keyframes
+  the elements animated with them) are restyled at the next sync,
+  through flushRestyle (Settle/PaintChanges stay exact); the rules'
+  features are added to the sheet's invalidation sets. The rule index is
+  still rebuilt whole (lazily, once per sync) after an edit.
+  BenchmarkInsertRule (5k elements, 500 rules, insert + style pass):
+  130 ms -> 3.7 ms. Left: @import, named @layer blocks and @layer
+  statements, @property, @counter-style, @namespace, @scope,
+  ::slotted()/::part() rules, rules inserted into nested style rules,
+  edits of imported sheets and forced dark mode take the full path; a
+  featureless subject not narrowed by its left compound (":root",
+  ":is(...)", "&", "+ *") restyles every element (pointer stable, but a
+  full recompute); an incremental append to the rule index (no rebuild)
+  would make back-to-back insertRule + getComputedStyle pairs O(1) in the
+  rules.
+- nytimes load (perf-incremental-2 measurement): after rule-level
+  invalidation, CSSOM edits no longer drop styles (1055 -> ~50
+  `Invalidate` calls per load), but the number of style computations is
+  unchanged (~150k per load): ~650k `markRestyle` calls come from the
+  :has() anchor path (`childListChanged -> hasAnchors -> applySet ->
+  applyDesc`), recomputing ~60-80k styles in flushRestyle, and
+  `css.DiffStyles` (reflection) is ~30% of flushRestyle. Narrowing the
+  :has() descendant sets (Blink's per-argument invalidation) and a
+  hand-written DiffStyles are the next style wins there.
+  Both done since (per-argument :has() groups, generated DiffStyles).
+
+## wpt-math -> wpt-color-values
+
+- Done: `simplifiedMathWithKeywords(fn *ComponentValue, keywords []string)
+  (string, bool)` in calc_specified.go: idents in `keywords` (pass them
+  lowercase; matching is ASCII case-insensitive) are symbolic <number>
+  leaves; serialized as the lowercase ident. `calc(g * 2)` -> `calc(2 * g)`,
+  `calc(r / 2)` -> `calc(0.5 * r)` (as Chromium), `calc(alpha + 0.1)` ->
+  `calc(0.1 + alpha)`. `simplifiedMath(cv)` is the keyword-less form.
+- sibling-index()/sibling-count() in color channels (tree-counting
+  tests: `color(srgb calc(0.1 * sibling-index()) 0.5 0.5)`, gradient stops)
+  fail because color.go folds math with `n.simplify(&lengthCtx{})`, which
+  leaves tree-counting functions unresolved. Use `provisionalFold(n)`
+  (values.go) there instead: it counts them as 1 at parse time, and the
+  declaration is re-parsed at computed-value time with the element
+  (`needsComputeMath` / `resolveComputeMath`, calc.go), so the real index
+  ends up in the computed color.
+
+## Math functions: open items (wpt-math)
+
+- Tree-counting invalidation (perf-incremental-2): styles using
+  sibling-index()/sibling-count() (directly, through var(), or in
+  ::before/::after/::first-letter/::first-line) must be recomputed when an
+  earlier sibling is removed/inserted (sibling-index) or any sibling is
+  (sibling-count); today only selector-driven sibling invalidation exists
+  (tree-counting/sibling-function-invalidation.html: "after removal"
+  subtests). A per-style flag "uses tree counting" set from
+  `CalcNode.hasTreeCounting` in the cascade would let style restyle all
+  following siblings of the changed position.
+- Keyframes (wpt-anim): keyframe values are compiled once
+  (animation.go uses `propDecl.value`); declarations with
+  `propDecl.mathToks != nil` must be re-parsed per element with
+  `resolveComputeMath(decl.mathToks, &cx.lc)` like cascade.go `apply` does
+  (tree-counting/sibling-index-keyframe-*-dynamic.html).
+- Registered custom properties (`@property` typed <length>/<number>/...)
+  do not resolve sibling-index() (registered.go computeRegisteredTyped).
+- Math in @container size/style queries, @media and descriptors
+  (@font-face, @page) does not reject / resolve tree-counting functions.
+- `line-height: calc(10% / 1px)` (typed arithmetic with percentages
+  resolved against font-size) is not parsed: lineHeightP would need
+  `parseCalcFuncPct(c, catLength)` and accept catNumberPct as a number.
+- Negative calc() times (`animation-duration: calc(1s * -infinity)`) are
+  rejected at parse time by timeItem; calc() results should be accepted
+  and clamped at computed-value time.
+- calc() with fr / resolution in grid-template-* / image-resolution.
+
+## wpt-color-values -> wpt-anim
+
+- dynamic-range-limit (css/dynamic_range.go, `DynamicRangeLimit` field,
+  CSS Color HDR §3) is "animation type: by dynamic-range-limit-mix()":
+  interpolate the two computed shares linearly, `Standard` and
+  `Constrained` (percent; no-limit is the rest), i.e.
+  `DynamicRangeLimit{Standard: lerp(a.Standard, b.Standard, t), Constrained:
+  lerp(a.Constrained, b.Constrained, t)}`; the String() method gives the
+  expected serialization (css/css-color-hdr/interpolation.html, 34
+  subtests). Done (wpt-anim): interpAny `DynamicRangeLimit` case.
+- currentcolor-dependent colors (wpt-color-values): a computed Color whose
+  `ext.dep` is non-zero (color-mix()/relative color/light-dark()/
+  contrast-color() containing currentcolor) is re-resolved per element by
+  `finalizeColors` (`resolveColorDep(x, cs.Color)`). interp.go
+  `resolveCurrent` only handles the bare currentcolor keyword; transitions
+  between such colors should resolve both endpoints with
+  `resolveColorDep(x, endpointStyle.Color)`.
+
+## wpt-calcsize -> wpt-anim
+
+calc-size() and interpolate-size parse and compute (calc_size.go); their
+interpolation is not implemented (css/css-values/calc-size/animation/*,
+~3000 subtests; about 110 of them passed only by accident before calc-size()
+parsed, because the invalid expected value fell back to the same underlying
+value). Contract:
+- A computed calc-size() value is a `Length` with `IsCalcSize()`; `Calc` is
+  a `CalcSize` node, `Args[0]` the basis (a `CalcKeyword` leaf named as the
+  keyword, `Name == "any"` for any, a <length-percentage> tree, or a nested
+  `CalcSize`), `Args[1]` the calculation (a <length-percentage> tree whose
+  `size` keyword is a `CalcKeyword` leaf named "size"). `Length.Unit` is
+  the basis keyword unit, or `UnitCalc` for <length-percentage>/any bases.
+  Today `interpLength` treats keyword-unit calc-size values as discrete
+  (fine) but would mix `UnitCalc` ones into a calc() sum (wrong: guard with
+  `IsCalcSize()` first).
+- Before interpolating, `prepareCalcSize(n)` (calc_size.go) does "prepare
+  for interpolation": nested bases are substituted, a <length> basis
+  becomes `any`, a basis with % becomes `100%` (percentages
+  de-percentified to `size * N`), the calculation is simplified; ok=false
+  (substitution over 4096 nodes) means "cannot interpolate".
+- Two prepared values interpolate iff their bases are identical (same
+  keyword Name or both 100%) or one is `any` (the result takes the other
+  basis); the result's calculation is the interpolation of the two
+  calculations (`wa*A + wb*B`, e.g. via scaledCalcTerms; keep `size`
+  terms symbolic). Serialization matches the tests, e.g.
+  `calc-size(auto, 50px + (0.5 * size))`.
+- A plain value against a calc-size(): treat a <length-percentage> as
+  `calc-size(any, value)` and a sizing keyword as `calc-size(keyword, size)`.
+  calc-size(any, ...) always interpolates with a keyword; a bare keyword
+  and a bare <length-percentage> interpolate only when the element's
+  computed `ComputedStyle.InterpolateSize == InterpolateSizeAllowKeywords`
+  (inherited; for transitions, the after-change style), and never two
+  different keywords. `none` (max-*) never interpolates this way.
+- Clamping: calc-size() results are clamped at used-value time
+  (`evalCalcSize`), so interpolated negative calculations are fine.
+- interpolate-size itself is not animatable (discrete). It is still listed
+  in `unimplementedProps` (properties.go), so CSS.supports() answers false
+  (interpolate-size-computed.html, 2 subtests); remove it from that list
+  when keyword interpolation lands.
+
+## wpt-anim -> css / style / webapi
+
+- `@starting-style` (css-transitions starting-style-*.html, ~20 subtests
+  and reftests): the cascade needs a mode that also applies the rules
+  inside `@starting-style` (addRules skips them; index them with a flag
+  that normal matching ignores), and style.Resolver an entry point
+  computing that starting style for an element that has no before-change
+  style; anim.Timeline.Apply would then use it as `prev` when `prev` is
+  nil and the element has transitions.
+- Keyframe values are computed (clamped) before they composite: an
+  opacity keyframe `2` (replace) under `-2` (add) gives 1 instead of 0
+  (web-animations clamping-001.tentative.html: the clamp should apply to
+  the composited result). Needs unclamped computed values for keyframe styles
+  (ApplyKeyframe), e.g. a flag on computeCtx.
+- webapi CSSOM: setting `el.style.x` writes the serialization (6
+  decimals) to the style attribute and the cascade re-parses that text, so
+  `cubic-bezier(0, 1.8333333333333333, ...)` becomes `1.833333`: eased
+  progress then carries 2.5e-7 errors (interpolation tests round them
+  away: roundInt, roundTiny). Keeping the CSSOM block's parsed values
+  would avoid it.
+- webapi commitStyles writes resolved computed values (`matrix(...)` for
+  transforms); browsers write the animated value as specified
+  (`translateX(25px)`) (transform-interpolation-inline-value.html, 35).
+- About 8,900 interpolation subtests in the wpt-anim suites fail only
+  because `CSS.supports` rejects the property (unimplementedProps in
+  properties.go: offset-*, shape-outside, backdrop-filter, scrollbar-color,
+  text-emphasis-*, anchor positioning, ...). Interpolation needs no
+  change for most once they parse and compute (stored-string properties
+  animate discretely; add a case in interp_stored.go for interpolable
+  ones).
+
+## Perf notes from dom-bindings (2026-12-23)
+
+- dom-bindings added css/selector_query.go (`Selector.SubjectFilter`, the
+  subject compound's type/ID/classes for querySelector prefilters; see
+  style/query.go) and small matcher tweaks in match.go (`nextCandidate`
+  replaces a per-call closure; type selectors compare the local name before
+  the namespace/HTML checks). declblock.go: `shorthandsFor` uses a map built
+  once (was a scan of every shorthand per longhand per CssText), and
+  `Declarations()` reuses each entry's compiled Declaration
+  (`compiledEntry`) instead of recompiling every entry after any change.
+- For the tokenizer owner: `Tokenizer.intern` pre-sizes its table to 256
+  entries (`make(map[string]string, 256)`) on the first name of every
+  Tokenize call. Short inputs pay for it on each call: setting
+  `el.style.width = '10px'` allocates ~40 KB (webapi
+  BenchmarkDOM/styleSetGet: 40 KB/op, Tokenize+intern 15% of CPU). Sizing
+  the hint from the input length (or no hint below a few hundred bytes)
+  would avoid it.
+
+## Memory: ComputedStyle size (memory-gc, Dec 2026; for cold-render)
+
+- unsafe.Sizeof(ComputedStyle) = 5904 B (InheritedStyle 1160 B and
+  ResetStyle 4728 B embedded by value). Live heap after loading the
+  amazon.fr product page of the amazon-search scenario (lab replay): 375 MB
+  of ComputedStyle structs allocated in Engine.buildCustom (~63k styles),
+  45% of the page's heap; results page 138 MB, en.wikipedia.org/wiki/France
+  79 MB. Sharing ResetStyle (and InheritedStyle) by pointer with
+  copy-on-write when a property differs from the parent/initial value would
+  cut most of it (most elements keep initial reset values).
+- DiffStyles (styldiff.go) compares fields through reflection
+  (reflect.Value.Field/Equal, and reflect.DeepEqual on boxed copies for
+  non-comparable fields): 41 s of CPU (12% of all samples) in the
+  perf-harness amazon-search baseline (pc19), plus boxing allocations
+  (reflect.packEface 1.9 s). A generated comparator (go generate from the
+  same field tables) or a pointer-equality fast path on shared sub-structs
+  would remove it.
+- Allocation: collect() now reuses a scratch result buffer, collectSet's
+  candidate buffer is kept up to 64k entries, and sortEntries uses
+  slices.SortStableFunc (sort.SliceStable allocated a reflect swapper per
+  element): style benchmarks -26..-30% allocs/op, -6..-9% time
+  (ClassToggleBody/untracked, HoverToggle/untracked, AppendRestyle/full;
+  memory-gc, Dec 2026). Bytes/op are dominated by ComputedStyle (above).
+
+## cold-render (2026-12-23): first style resolution
+
+Done (css/style): attribute-keyed rule buckets (ruleSet.byAttr; elements
+that implement AttrNamesElement get only the rules for attributes they
+carry), touched-only cascade application in priority order (buildCustom
+walked all ~400 properties per element), lazy declaration compilation of
+author style rules (stylesheet.go lazyDecls: compiled on first match),
+tokenizer name interning and fewer token copies in the parser,
+PseudoBox/PseudoStyle negative caches gated by Engine.HasMatchingRules,
+the RareResetStyle group (computed.go: ~80 rarely set reset properties
+behind a copy-on-write pointer shared with the initial style; cs.ownRare()
+before writing one), and a negative :has() memo (hasmemo.go, kept in the
+ancestor-filter cache). amazon.fr search page: style 456 -> ~245 ms (pc19).
+
+Open, in order of size on the amazon pages:
+- Matched-properties cache / style sharing between siblings with the same
+  matched rules and parent style: not done because layout's carrier
+  (incremental.go `swap`, keyed by *ComputedStyle) patches fragments by
+  style pointer; two boxes sharing a style would be patched together. Needs
+  the swap keyed by box first (perf-incremental-2's area).
+- Parsing is ~25% of the remaining style time (2.4 MB of CSS on the results
+  page): selector parsing and SelectorText serialization in makeStyleRule
+  could also be made lazy (only needed for CSSOM and the rule feature set).
+- style.addSheetFeatures (RuleFeatureSet.AddSheet, invalidation features)
+  is ~20% of collectSheets on a cold load; it could be built lazily on the
+  first mutation after the load.
+- InheritedStyle (1160 B) is copied per element though only ~half the
+  elements inherit it unchanged: the same COW scheme as RareResetStyle
+  (with a parent-shared pointer) would cut allocation further.
+
+amazon-settle (2026-12-23): restyle storms on the amazon.fr search workflow
+- Fixed (invalidation.go): a :has() in an :is()/:where()/:not() argument
+  compound without features of its own took "every element" as anchors
+  and the widened set (every descendant) as invalidation:
+  `:is(.a-container:not(:has(... > .celwidget)) .ape-wrapper[data-slot-name=x])`
+  made every inserted div drop the whole document's styles (each ancestor
+  dropped its subtree). Now anchors come from the enclosing compound
+  (`anchorCtx`) and non-subject compounds of :is()/:where()/:not()
+  arguments get descendant sets with the argument's subject features
+  (`argSet`) instead of `widen` when the outer set has no sibling part.
+- Fixed: HasRules groups are keyed by argument and anchor filter: merging
+  `.card:has(.x) :has(.x)` (anchors: all elements, Self) with its .card
+  compound (Desc all) gave "all anchors, drop every descendant".
+- Left: `:nth-child(An+B of S)` and `:host-context()` still use the
+  widened sets.
+- Fixed (perf-frames, style/invalidate.go insertMovesForms): inserting or
+  removing a form control flushed every style when any sheet used a form
+  pseudo-class (amazon: `option:checked`, `:checked + .a-icon-radio`).
+  Now only the cross-element ones (`:valid`/`:invalid` of forms and
+  fieldsets, `:default`, `:indeterminate` of radio groups:
+  `selFeatures.formsCross`) flush on any control; with `:checked` alone
+  only options/optgroups/selects/datalists and radios flush (a select's
+  selected option, radio groups); other controls take the targeted path
+  (their own pseudo-classes are matched when they are styled).
+  TestFormInsertRandom compares both sheet kinds against a fresh resolver.
+  Left: attribute changes behind form states still flush (stateAttr).
+- DiffStyles: the generated comparison (styldiff_gen.go) is what the
+  amazon profiles of HEAD 166f588 lacked (reflect.Value.Equal 12% of CPU);
+  with the fixes above most diffs also short-circuit on pointer-equal
+  styles. layout/restyle.go transformChanged still uses reflect.DeepEqual
+  (animated transforms only; small).
+
+## Process-wide state (cross-document review)
+
+- Fixed: the cssText -> declarations memo behind lossless reparsing of
+  element.style (declblock.go DeclMemo) was process-wide and carried the
+  writer's base URL: identical style text in another document (another
+  origin) resolved url() against the writer's base and read its values.
+  It is now one memo per document (style.Resolver.InlineMemo, set on
+  element.style blocks by webapi) holding base-free declarations.
+- Left: colorDeps (color_parse.go) interns currentcolor-dependent colors
+  process-wide and never evicts; entries are a pure function of their key
+  (no cross-document data), but once 65535 distinct ones exist, later
+  documents resolve such colors eagerly (against black). Needs a
+  per-engine table or eviction.
+- Checked, per document or keyed by owner: customcache (per Engine),
+  scopememo / hasmemo (per Engine bloom cache), fontQueryEngine (no
+  document data), gfx/text shape cache (keyed by font DB, generation and
+  face IDs; shared timing only).
+
+## Custom-property rebase (dogfix-dev, 2026-12-23)
+
+customdep.go: every ComputedStyle records a bloom of the custom
+properties its matched declarations reference (`varRefs`, from
+var() in values and pending-substitution shorthands); style/reinherit.go
+uses CustomOnlyChange/ReadsCustom/RebaseCustom to give descendants a
+changed inherited custom set in place. Disabled (full restyle as before)
+when a container style() query was ever evaluated by the engine, when a
+changed name is @property-registered, and for animating/transitioning
+styles. Left: env()/attr() references are covered by attrDep/the diff
+only; a per-container style() dependency would let style queries keep
+the fast path.

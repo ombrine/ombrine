@@ -118,20 +118,6 @@
     "encodeInto() into SharedArrayBuffer with 𝌆A and destination length 3, offset 4, filler random"
    ]
   },
-  "/encoding/idlharness.any.html": {
-   "fail": [
-    "TextDecoder interface: operation decode(optional AllowSharedBufferSource, optional TextDecodeOptions)",
-    "TextEncoder interface: operation encode(optional USVString)",
-    "TextEncoder interface: operation encodeInto(USVString, Uint8Array)"
-   ]
-  },
-  "/encoding/idlharness.any.worker.html": {
-   "fail": [
-    "TextDecoder interface: operation decode(optional AllowSharedBufferSource, optional TextDecodeOptions)",
-    "TextEncoder interface: operation encode(optional USVString)",
-    "TextEncoder interface: operation encodeInto(USVString, Uint8Array)"
-   ]
-  },
   "/encoding/legacy-mb-japanese/shift_jis/sjis-decode-csshiftjis.html?1-1000": {
    "fail": [
     "U+80   80"
@@ -191,14 +177,15 @@
   },
   "/encoding/streams/invalid-realm.window.html": {
    "fail": [
-    "TextDecoderStream: close in detached realm should succeed",
-    "TextDecoderStream: write in detached realm should succeed",
-    "TextEncoderStream: close in detached realm should succeed",
-    "TextEncoderStream: write in detached realm should succeed"
+    "TextDecoderStream: write in detached realm should succeed"
    ]
   },
   "/encoding/streams/realms.window.html": {
-   "fail_others": true
+   "status": "ERROR",
+   "fail": [
+    "the result object when read is called after write should come from the same realm as the constructor of TextDecoderStream",
+    "the result object when write is called with a pending read should come from the same realm as the constructor of TextDecoderStream"
+   ]
   },
   "/encoding/textdecoder-copy.any.html": {
    "fail": [

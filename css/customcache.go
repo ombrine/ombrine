@@ -121,7 +121,7 @@ func (e *Engine) customCacheKey(ents []matched, parent *ComputedStyle, inline, h
 		if !m.ent.hasCustomDecls() {
 			continue
 		}
-		if k.n == maxCustomKeyEntries {
+		if k.n == maxCustomKeyEntries || m.ent.custom == 3 {
 			return k, false
 		}
 		k.ents[k.n] = m
@@ -140,12 +140,15 @@ func (ent *ruleEntry) hasCustomDecls() bool {
 		ent.custom = 1
 		for i := range ent.decls {
 			if ent.decls[i].id == 0 {
+				if ent.decls[i].elemDep {
+					ent.custom = 3 // attr() / if(): depends on the element
+					break
+				}
 				ent.custom = 2
-				break
 			}
 		}
 	}
-	return ent.custom == 2
+	return ent.custom >= 2
 }
 
 func (e *Engine) customCacheGet(k customKey) (*CustomProps, bool) {
@@ -256,7 +259,7 @@ func pendingKeyOf(d *propDef, decl *propDecl, custom *CustomProps) pendingKey {
 // pendingGet returns the cached global keyword and value of decl for d.
 func (e *Engine) pendingGet(d *propDef, decl *propDecl, custom *CustomProps) (globalKW, any, bool) {
 	e.customCacheCheck()
-	if len(decl.pending) == 0 || e.cc.pending == nil || customCacheOff {
+	if len(decl.pending) == 0 || e.cc.pending == nil || customCacheOff || decl.elemDep {
 		return 0, nil, false
 	}
 	pv, ok := e.cc.pending[pendingKeyOf(d, decl, custom)]
@@ -271,13 +274,27 @@ func (e *Engine) pendingGet(d *propDef, decl *propDecl, custom *CustomProps) (gl
 
 // pendingSubst substitutes var() in decl and parses the result for d
 // (unset when invalid at computed-value time), caching the outcome.
-func (e *Engine) pendingSubst(d *propDef, decl *propDecl, custom *CustomProps, budget *int) (globalKW, any) {
+func (e *Engine) pendingSubst(d *propDef, decl *propDecl, cs, parent *ComputedStyle, cx *computeCtx, budget *int) (globalKW, any) {
+	custom := cs.Custom
 	g := decl.global
 	var val any
 	var vals map[PropID]any
-	toks, ok := substituteVars(decl.pending, custom, budget, e.registered)
+	var toks []ComponentValue
+	var ok bool
+	if decl.elemDep {
+		toks, ok = newSubstCtx(e, custom, budget, cx, cx.el, parent.Custom).subst(decl.pending, 0)
+	} else {
+		toks, ok = substituteVars(decl.pending, custom, budget, e.registered)
+	}
+	if ok && taintedURL(toks, 0) {
+		ok = false // attr() security: attribute data must not reach a URL
+	}
+	mathDep := false // math depending on the element (calc.go): resolve, never cache
 	if ok {
 		toks = trimWS(toks)
+		if mathDep = needsComputeMath(toks); mathDep {
+			toks = resolveComputeMath(toks, computeMathLC(d, cx))
+		}
 		if decl.shorthand != 0 {
 			sd := propTable[decl.shorthand]
 			if g2 := parseGlobal(toks); g2 != gNone {
@@ -297,7 +314,7 @@ func (e *Engine) pendingSubst(d *propDef, decl *propDecl, custom *CustomProps, b
 	if !ok {
 		g, val, vals = gUnset, nil, nil
 	}
-	if len(decl.pending) > 0 && !customCacheOff && (ok || *budget >= 0) { // never cache a budget failure
+	if len(decl.pending) > 0 && !customCacheOff && !decl.elemDep && !mathDep && (ok || *budget >= 0) { // never cache a budget failure
 		if e.cc.pending == nil || len(e.cc.pending) >= maxPendingEntries {
 			e.cc.pending = make(map[pendingKey]pendingVal, 64)
 		}

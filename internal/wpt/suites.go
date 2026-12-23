@@ -17,7 +17,7 @@ var Suites = map[string][]string{
 	// test there runs into its (long) timeout.
 	"html": {"html/semantics/forms", "html/semantics/scripting-1", "html/semantics/embedded-content", "html/dom", "html/syntax",
 		"-html/semantics/embedded-content/media-elements"},
-	"apis":  {"url", "encoding", "console", "webidl"},
+	"apis":  {"url", "urlpattern", "encoding", "console", "webidl"},
 	"fetch": {"fetch/api/basic", "fetch/api/headers", "fetch/api/request", "fetch/api/response", "cors", "xhr"},
 	"misc":  {"FileAPI", "streams", "compression", "WebCryptoAPI", "workers", "webmessaging"},
 	"cssom": {"css/cssom", "css/css-syntax", "css/*/parsing"},

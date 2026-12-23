@@ -42,7 +42,7 @@ func (st *streamsRT) readPipeOptions(v js.Value) (pipeOptions, error) {
 		return o, err
 	}
 	if !sv.IsUndefined() {
-		sig, ok := hostOf[*AbortSignal](sv)
+		sig, ok := st.w.abortSignalOf(sv)
 		if !ok {
 			return o, TypeErr("Failed to read the 'signal' property from 'StreamPipeOptions': Failed to convert value to 'AbortSignal'.")
 		}

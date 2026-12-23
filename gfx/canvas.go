@@ -47,6 +47,10 @@ type layer struct {
 	mask       *image.Alpha
 	stackDepth int // len(stack) after the implicit save at push
 	noop       bool
+	phantom    bool // pushed while recording (deferred.go): no pixels yet
+	box        image.Rectangle
+	opIdx      int  // phantom: index of the push in the recording
+	shared     bool // img is part of a recording canvas' layer (deferred.go)
 }
 
 // Canvas draws onto a premultiplied *image.RGBA. A Canvas is not safe for
@@ -62,6 +66,8 @@ type Canvas struct {
 	mbuf       []uint8
 	sbuf       []uint8
 	zbuf       []uint8
+	rbuf       []uint8      // ring.go
+	rlines     []geom.Point // ring.go
 
 	// clipping (clip.go)
 	clips    clipCache
@@ -74,6 +80,14 @@ type Canvas struct {
 	stopping bool
 
 	mips MipCache // reductions of downscaled images (SetMipCache)
+
+	rec    *recorder // deferred mode (deferred.go)
+	resume int       // workers of a deferred session suspended until the layers are popped
+	// replaying a recording panicked (ReplayFailed)
+	replayFailed bool
+	// sharedLayer, while replaying a layer push, is the image the layer
+	// must use (deferred.go)
+	sharedLayer *image.RGBA
 }
 
 // interruptWork is the number of work units (pixels or edge rows, roughly
@@ -87,6 +101,7 @@ const interruptWork = 1 << 16
 // While the hook keeps reporting true, every later poll stops at once; the
 // canvas works normally again as soon as it reports false. nil removes it.
 func (c *Canvas) SetInterrupt(f func() bool) {
+	c.materialize()
 	c.intr, c.work, c.stopping = f, 0, false
 	if f == nil {
 		c.ras.stop = nil
@@ -139,14 +154,16 @@ func defaultState() state {
 }
 
 // Image returns the canvas' base image.
-func (c *Canvas) Image() *image.RGBA { return c.base }
+func (c *Canvas) Image() *image.RGBA { c.needPixels(); return c.base }
 
-// Target returns the image currently drawn into (a layer while one is pushed).
-func (c *Canvas) Target() *image.RGBA { return c.dst }
+// Target returns the image currently drawn into (a layer while one is
+// pushed; a layer's image must not be used after its PopLayer).
+func (c *Canvas) Target() *image.RGBA { c.needPixels(); return c.dst }
 
 // Reset restores the initial state, pops all layers (discarding them) and
 // clears the base image to transparent (canvas reset()).
 func (c *Canvas) Reset() {
+	c.materialize()
 	c.layers = nil
 	c.dst = c.base
 	c.stack = nil
@@ -158,6 +175,9 @@ func (c *Canvas) Reset() {
 
 // Save pushes the drawing state (transform, clip, alpha, operator, shadow).
 func (c *Canvas) Save() {
+	if c.rec != nil {
+		c.recState(func(c *Canvas) { c.Save() })
+	}
 	if len(c.stack) >= maxSaveDepth {
 		c.extraSaves++
 		return
@@ -168,6 +188,9 @@ func (c *Canvas) Save() {
 // Restore pops the drawing state. It never pops past the state saved by the
 // innermost PushLayer.
 func (c *Canvas) Restore() {
+	if c.rec != nil {
+		c.recState(func(c *Canvas) { c.Restore() })
+	}
 	if c.extraSaves > 0 {
 		c.extraSaves--
 		return
@@ -186,12 +209,17 @@ func (c *Canvas) Restore() {
 // SaveDepth returns the number of saved states.
 func (c *Canvas) SaveDepth() int { return len(c.stack) + c.extraSaves }
 
-func (c *Canvas) SetTransform(m geom.Matrix) { c.st.ctm = m }
-func (c *Canvas) Transform() geom.Matrix     { return c.st.ctm }
+func (c *Canvas) SetTransform(m geom.Matrix) {
+	if c.rec != nil {
+		c.recState(func(c *Canvas) { c.st.ctm = m })
+	}
+	c.st.ctm = m
+}
+func (c *Canvas) Transform() geom.Matrix { return c.st.ctm }
 
 // ConcatTransform post-multiplies the transform: m is applied first (canvas
 // transform()).
-func (c *Canvas) ConcatTransform(m geom.Matrix) { c.st.ctm = c.st.ctm.Mul(m) }
+func (c *Canvas) ConcatTransform(m geom.Matrix) { c.SetTransform(c.st.ctm.Mul(m)) }
 func (c *Canvas) Translate(x, y float64)        { c.ConcatTransform(geom.Translate(x, y)) }
 func (c *Canvas) Scale(x, y float64)            { c.ConcatTransform(geom.Scale(x, y)) }
 func (c *Canvas) Rotate(rad float64)            { c.ConcatTransform(geom.Rotate(rad)) }
@@ -200,6 +228,9 @@ func (c *Canvas) Rotate(rad float64)            { c.ConcatTransform(geom.Rotate(
 // ignored (canvas semantics).
 func (c *Canvas) SetGlobalAlpha(a float64) {
 	if a >= 0 && a <= 1 {
+		if c.rec != nil {
+			c.recState(func(c *Canvas) { c.st.alpha = a })
+		}
 		c.st.alpha = a
 	}
 }
@@ -207,6 +238,9 @@ func (c *Canvas) GlobalAlpha() float64 { return c.st.alpha }
 
 func (c *Canvas) SetCompositeOp(op CompositeOp) {
 	if op >= 0 && op < numOps {
+		if c.rec != nil {
+			c.recState(func(c *Canvas) { c.st.op = op })
+		}
 		c.st.op = op
 	}
 }
@@ -230,6 +264,9 @@ func (c *Canvas) SetShadow(s Shadow) {
 	s.Blur = math.Min(s.Blur, MaxShadowBlur)
 	s.OffsetX = math.Max(-MaxShadowOffset, math.Min(MaxShadowOffset, s.OffsetX))
 	s.OffsetY = math.Max(-MaxShadowOffset, math.Min(MaxShadowOffset, s.OffsetY))
+	if c.rec != nil {
+		c.recState(func(c *Canvas) { c.st.shadow = s })
+	}
 	c.st.shadow = s
 }
 func (c *Canvas) Shadow() Shadow { return c.st.shadow }
@@ -238,6 +275,9 @@ func (c *Canvas) Shadow() Shadow { return c.st.shadow }
 // DrawImageSmoothed: enabled selects quality (FilterBilinear or
 // FilterBicubic); disabled means nearest neighbor.
 func (c *Canvas) SetImageSmoothing(enabled bool, quality Filter) {
+	if c.rec != nil {
+		c.recState(func(c *Canvas) { c.SetImageSmoothing(enabled, quality) })
+	}
 	c.st.noSmoothing = !enabled
 	if quality == FilterNearest {
 		quality = FilterBilinear
@@ -503,13 +543,17 @@ func (c *Canvas) paintWithShadow(cv coverage, col premul, sh shader) {
 	area := cv.bounds.Intersect(cbox.Union(shadowSrc))
 	if area.Empty() {
 		if c.st.op.Unbounded() {
+			// both composites (shadow, then shape) of nothing: an
+			// unbounded operator applies to the clip twice, as when
+			// they are not empty
+			c.paintDirect(coverage{}, premul{}, nil, 255, c.st.op)
 			c.paintDirect(coverage{}, premul{}, nil, 255, c.st.op)
 		}
 		return
 	}
 	// Render A (no global alpha) over r.
 	renderA := func(r image.Rectangle) *image.RGBA {
-		a := image.NewRGBA(r)
+		a := newPooledRGBA(r)
 		_, sb := c.bufs(r.Dx())
 		cv.emit(r, func(y, x int, cov []uint8) {
 			n := len(cov)
@@ -531,16 +575,23 @@ func (c *Canvas) paintWithShadow(cv coverage, col premul, sh shader) {
 		// ~1e6 px offset allocated gigabytes). Render the two regions
 		// separately; A outside them cannot affect the visible result.
 		if !shadowArea.Empty() {
-			c.compositeShadow(renderA(shadowArea), pad, sigma, ox, oy)
+			a := renderA(shadowArea)
+			c.compositeShadow(a, pad, sigma, ox, oy)
+			putPix(a.Pix)
 		} else if c.st.op.Unbounded() {
 			c.paintDirect(coverage{}, premul{}, nil, 255, c.st.op)
 		}
 		if !direct.Empty() {
-			c.compositeImage(renderA(direct), c.alpha8(), c.st.op, nil, c.st.clip)
+			a := renderA(direct)
+			c.compositeImage(a, c.alpha8(), c.st.op, nil, c.st.clip)
+			putPix(a.Pix)
+		} else if c.st.op.Unbounded() {
+			c.paintDirect(coverage{}, premul{}, nil, 255, c.st.op)
 		}
 		return
 	}
 	a := renderA(area)
+	defer putPix(a.Pix)
 	if c.stopping {
 		return
 	}
@@ -561,7 +612,8 @@ func (c *Canvas) compositeShadow(a *image.RGBA, pad int, sigma float64, ox, oy i
 	s := c.st.shadow
 	area := a.Rect
 	sb2 := area.Inset(-pad)
-	alpha := image.NewAlpha(sb2)
+	alpha := &image.Alpha{Pix: getPix(sb2.Dx() * sb2.Dy()), Stride: sb2.Dx(), Rect: sb2}
+	defer putPix(alpha.Pix)
 	for y := area.Min.Y; y < area.Max.Y; y++ {
 		if c.shouldStop(area.Dx()) {
 			return
@@ -582,7 +634,8 @@ func (c *Canvas) compositeShadow(a *image.RGBA, pad int, sigma float64, ox, oy i
 		}
 	}
 	sc := toPremul(s.Color)
-	b := image.NewRGBA(sb2.Add(image.Pt(ox, oy)))
+	b := newPooledRGBA(sb2.Add(image.Pt(ox, oy)))
+	defer putPix(b.Pix)
 	for i, v := range alpha.Pix {
 		if i&0xfff == 0 && c.shouldStop(0x1000) {
 			return
@@ -679,6 +732,12 @@ func (c *Canvas) compositeImage(src *image.RGBA, alpha uint32, op CompositeOp, m
 
 // Fill fills p (user space) with paint using rule.
 func (c *Canvas) Fill(p *Path, rule FillRule, paint Paint) {
+	if c.rec != nil {
+		pb, ok := pathDeviceBounds(p, c.st.ctm)
+		q, pt := p.Clone(), c.recPaint(paint)
+		c.recDraw(func(c *Canvas) { c.Fill(q, rule, pt) }, pb, !ok, pathBytes(q)+paintBytes(paint))
+		return
+	}
 	cv, ok := c.pathCoverage(p, c.st.ctm, rule)
 	if !ok {
 		if c.st.op.Unbounded() {
@@ -694,6 +753,10 @@ func (c *Canvas) Fill(p *Path, rule FillRule, paint Paint) {
 // correctly; with s.NonScaling it is computed in device space.
 func (c *Canvas) Stroke(p *Path, s StrokeStyle, paint Paint) {
 	if !(s.Width > 0) {
+		return
+	}
+	if c.rec != nil {
+		c.recStroke(p, s, paint)
 		return
 	}
 	if s.NonScaling {
@@ -728,6 +791,12 @@ func (c *Canvas) Stroke(p *Path, s StrokeStyle, paint Paint) {
 // FillRect fills a user-space rectangle; axis-aligned transforms use exact
 // analytic coverage without path rasterization.
 func (c *Canvas) FillRect(r geom.Rect, paint Paint) {
+	if c.rec != nil {
+		b, ok := c.devBox(canonRect(r), 1)
+		pt := c.recPaint(paint)
+		c.recDraw(func(c *Canvas) { c.FillRect(r, pt) }, b, !ok, paintBytes(paint))
+		return
+	}
 	if r.W() < 0 || r.H() < 0 {
 		r = geom.Rect{Min: geom.Point{X: math.Min(r.Min.X, r.Max.X), Y: math.Min(r.Min.Y, r.Max.Y)},
 			Max: geom.Point{X: math.Max(r.Min.X, r.Max.X), Y: math.Max(r.Min.Y, r.Max.Y)}}
@@ -749,6 +818,12 @@ func (c *Canvas) FillRect(r geom.Rect, paint Paint) {
 
 // StrokeRect strokes a user-space rectangle.
 func (c *Canvas) StrokeRect(r geom.Rect, s StrokeStyle, paint Paint) {
+	if c.rec != nil {
+		p := &Path{}
+		p.Rect(r.Min.X, r.Min.Y, r.W(), r.H())
+		c.Stroke(p, s, paint)
+		return
+	}
 	p := &Path{}
 	p.Rect(r.Min.X, r.Min.Y, r.W(), r.H())
 	c.Stroke(p, s, paint)
@@ -757,6 +832,11 @@ func (c *Canvas) StrokeRect(r geom.Rect, s StrokeStyle, paint Paint) {
 // ClearRect clears a user-space rectangle to transparent black within the
 // clip, ignoring alpha, operator and shadow (canvas clearRect).
 func (c *Canvas) ClearRect(r geom.Rect) {
+	if c.rec != nil {
+		b, ok := c.devBox(canonRect(r), 1)
+		c.recDraw(func(c *Canvas) { c.ClearRect(r) }, b, !ok, 0)
+		return
+	}
 	saved := c.st
 	c.st.alpha, c.st.op, c.st.shadow = 1, Clear, Shadow{}
 	c.FillRect(r, color.NRGBA{0, 0, 0, 255})
@@ -767,6 +847,12 @@ func (c *Canvas) ClearRect(r geom.Rect) {
 // at its own Rect offset by (dx, dy), honoring clip/alpha/op/shadow.
 func (c *Canvas) FillMask(mask *image.Alpha, dx, dy int, paint Paint) {
 	if mask == nil {
+		return
+	}
+	if c.rec != nil {
+		pt := c.recPaint(paint)
+		c.recDraw(func(c *Canvas) { c.FillMask(mask, dx, dy, pt) }, mask.Rect.Add(image.Pt(dx, dy)), false,
+			c.rec.bufBytes(mask, len(mask.Pix))+paintBytes(paint))
 		return
 	}
 	c.paint(c.maskCoverage(mask, dx, dy), paint)
@@ -791,6 +877,12 @@ func (c *Canvas) DrawImageFilter(src image.Image, srcRect, dstRect geom.Rect, f 
 		return
 	}
 	img := ToRGBA(src)
+	orig := img
+	if c.rec != nil {
+		b, ok := c.devBox(canonRect(dstRect), 2)
+		c.recDraw(func(c *Canvas) { c.DrawImageFilter(img, srcRect, dstRect, f) }, b, !ok, c.rec.bufBytes(img, len(img.Pix)))
+		return
+	}
 	ib := img.Bounds()
 	// srcRect → integer sampling rect, clipped to the image
 	sr := image.Rect(int(math.Floor(srcRect.Min.X)), int(math.Floor(srcRect.Min.Y)),
@@ -884,6 +976,9 @@ func (c *Canvas) DrawImageFilter(src image.Image, srcRect, dstRect geom.Rect, f 
 	}
 	origToUser := geom.Matrix{A: sx, D: sy, E: dstRect.Min.X - srcRect.Min.X*sx, F: dstRect.Min.Y - srcRect.Min.Y*sy}
 	ur := origToUser.TransformRect(vis)
+	if c.drawScaledCached(orig, srcRect, dstRect, f, pat, ur) {
+		return // scalecache.go
+	}
 	c.FillRect(ur, pat)
 }
 
@@ -1068,6 +1163,10 @@ func (c *Canvas) PushLayerWith(o LayerOptions) {
 	if o.Opacity > 1 {
 		o.Opacity = 1
 	}
+	opIdx := 0
+	if c.rec != nil {
+		opIdx = c.recPushLayer(o)
+	}
 	// Save directly (not via Save) so the layer's restore point is exact
 	// even beyond maxSaveDepth.
 	c.stack = append(c.stack, c.st)
@@ -1081,9 +1180,22 @@ func (c *Canvas) PushLayerWith(o LayerOptions) {
 		c.layers = append(c.layers, l)
 		return
 	}
-	l.img = image.NewRGBA(box)
-	c.layers = append(c.layers, l)
-	c.dst = l.img
+	switch {
+	case c.rec != nil:
+		// recording: the state changes only (the replay has the pixels)
+		l.phantom, l.box, l.opIdx = true, box, opIdx
+		c.layers = append(c.layers, l)
+	case c.sharedLayer != nil:
+		// replaying a layer still open at the end of the recording: this
+		// stripe's rows of the image the recording canvas adopts
+		l.img, l.shared = c.sharedLayer.SubImage(box).(*image.RGBA), true
+		c.layers = append(c.layers, l)
+		c.dst = l.img
+	default:
+		l.img = newPooledRGBA(box)
+		c.layers = append(c.layers, l)
+		c.dst = l.img
+	}
 	// Inside the layer the clip is applied when compositing it back.
 	c.st.clip = &clipRegion{r: box}
 	c.st.alpha = 1
@@ -1098,16 +1210,30 @@ func (c *Canvas) PopLayer() {
 	if n == 0 {
 		return
 	}
+	if c.rec != nil {
+		c.recState(func(c *Canvas) { c.PopLayer() })
+	}
 	l := c.layers[n-1]
 	c.layers = c.layers[:n-1]
 	c.stack = c.stack[:l.stackDepth]
 	c.st = c.stack[len(c.stack)-1]
 	c.stack = c.stack[:len(c.stack)-1]
-	if l.noop {
+	if l.phantom && l.op.Unbounded() {
+		// compositing changes pixels even if nothing was drawn
+		c.recTouch(c.clipBox())
+	}
+	if l.noop || l.phantom {
 		return
 	}
 	c.dst = l.parent
 	c.compositeImage(l.img, uint32(l.opacity*255+0.5), l.op, l.mask, c.st.clip)
+	if !l.shared {
+		putPix(l.img.Pix) // Target's layer image is not valid after PopLayer
+	}
+	l.img = nil
+	if c.resume > 0 && len(c.layers) == 0 {
+		c.beginParallel(c.resume)
+	}
 }
 
 // LayerDepth returns the number of pushed layers.

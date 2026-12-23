@@ -212,6 +212,11 @@ func resolvePaint(p Paint, ctm geom.Matrix) (col premul, sh shader, solid bool) 
 	switch v := p.(type) {
 	case nil:
 		return premul{0, 0, 0, 255}, nil, true
+	case *resolvedPaint:
+		if v.ctm == ctm {
+			return v.col, v.sh, v.solid
+		}
+		return resolvePaint(v.orig, ctm)
 	case *LinearGradient:
 		if v == nil {
 			return premul{}, nil, false
@@ -628,6 +633,9 @@ func (s *patternShader) shade(x, y, n int, dst []uint8) {
 	v := s.inv.B*px + s.inv.D*py + s.inv.F - float64(s.ry0)
 	du, dv := s.inv.A, s.inv.B
 	const lim = 1 << 30
+	if dv == 0 && s.filter == FilterBilinear && s.bilinearRow(u, v, du, n, dst) {
+		return
+	}
 	for i := 0; i < n; i++ {
 		if !(u > -lim && u < lim && v > -lim && v < lim) {
 			dst[4*i], dst[4*i+1], dst[4*i+2], dst[4*i+3] = 0, 0, 0, 0
@@ -684,6 +692,77 @@ func (s *patternShader) bilinear(u, v float64) (uint32, uint32, uint32, uint32) 
 	b := (b00*w00 + b10*w10 + b01*w01 + b11*w11 + 32768) >> 16
 	a := (a00*w00 + a10*w10 + a01*w01 + a11*w11 + 32768) >> 16
 	return r, g, b, a
+}
+
+// bilinearRow is shade for a row of an axis-aligned bilinear pattern (v
+// constant along the row) whose two source rows are inside the image: the
+// row's vertical taps and weight are computed once and the pixels with all
+// four taps inside use them directly. The arithmetic is that of bilinear
+// (the vertical interpolation is factored out of the same integer sums).
+// It reports false when the row does not qualify.
+func (s *patternShader) bilinearRow(u, v, du float64, n int, dst []uint8) bool {
+	const lim = 1 << 30
+	if !(v > -lim && v < lim) {
+		return false
+	}
+	vv := v - 0.5
+	fv := math.Floor(vv)
+	iy := int(fv)
+	ir := s.img.Rect
+	py := iy + s.ry0
+	if iy < 0 || iy+1 >= s.h || py < ir.Min.Y || py+1 >= ir.Max.Y {
+		return false
+	}
+	wy := uint32((vv - fv) * 256)
+	wy0 := 256 - wy
+	o0 := (py - ir.Min.Y) * s.img.Stride
+	row0 := s.img.Pix[o0 : o0+4*ir.Dx()]
+	row1 := s.img.Pix[o0+s.img.Stride : o0+s.img.Stride+4*ir.Dx()]
+	// columns [xlo, xhi) of the sampling rect have both taps in the image
+	xlo := max(0, ir.Min.X-s.rx0)
+	xhi := min(s.w, ir.Max.X-s.rx0)
+	lastIx := math.MinInt
+	var c0r, c0g, c0b, c0a, c1r, c1g, c1b, c1a uint32
+	for i := 0; i < n; i++ {
+		d := dst[4*i : 4*i+4 : 4*i+4]
+		if !(u > -lim && u < lim) {
+			d[0], d[1], d[2], d[3] = 0, 0, 0, 0
+			u += du
+			continue
+		}
+		uu := u - 0.5
+		fu := math.Floor(uu)
+		ix := int(fu)
+		if ix < xlo || ix+1 >= xhi {
+			r, g, b, a := s.bilinear(u, v)
+			d[0], d[1], d[2], d[3] = uint8(r), uint8(g), uint8(b), uint8(a)
+			u += du
+			continue
+		}
+		wx := uint32((uu - fu) * 256)
+		if ix != lastIx {
+			// vertical interpolation of columns ix and ix+1
+			o := (ix + s.rx0 - ir.Min.X) * 4
+			t0 := row0[o : o+8 : o+8]
+			t1 := row1[o : o+8 : o+8]
+			c0r = uint32(t0[0])*wy0 + uint32(t1[0])*wy
+			c0g = uint32(t0[1])*wy0 + uint32(t1[1])*wy
+			c0b = uint32(t0[2])*wy0 + uint32(t1[2])*wy
+			c0a = uint32(t0[3])*wy0 + uint32(t1[3])*wy
+			c1r = uint32(t0[4])*wy0 + uint32(t1[4])*wy
+			c1g = uint32(t0[5])*wy0 + uint32(t1[5])*wy
+			c1b = uint32(t0[6])*wy0 + uint32(t1[6])*wy
+			c1a = uint32(t0[7])*wy0 + uint32(t1[7])*wy
+			lastIx = ix
+		}
+		wx0 := 256 - wx
+		d[0] = uint8((c0r*wx0 + c1r*wx + 32768) >> 16)
+		d[1] = uint8((c0g*wx0 + c1g*wx + 32768) >> 16)
+		d[2] = uint8((c0b*wx0 + c1b*wx + 32768) >> 16)
+		d[3] = uint8((c0a*wx0 + c1a*wx + 32768) >> 16)
+		u += du
+	}
+	return true
 }
 
 // cubic weights (Catmull-Rom, B=0 C=0.5)

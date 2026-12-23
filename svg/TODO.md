@@ -64,7 +64,15 @@
 - `vector-effect` values other than `non-scaling-stroke` (`non-scaling-size`, `non-rotation`, `fixed-position`) are ignored.
 - `pointer-events: bounding-box` uses the fill bbox. Hit testing on text uses glyph cells, not outlines.
 - `requiredFeatures` is ignored (SVG 2 behavior). `requiredExtensions` is true only for the XHTML namespace once foreignObject rendering is wired.
-- External references in `<use href="other.svg#id">`, paint servers, filters and clips in other documents are unsupported (by design).
+- External `<use href="sprite.svg#id">` is supported (external.go, dogfix round 2): the provider's optional
+  `ExternalDocuments` interface (engine/svgres.go) loads same-origin resource documents once per page; inside an
+  instance, local `url(#id)`/`href="#id"` references resolve in the external document, and external content loads
+  nothing (only data: images, no foreignObject, no further external documents). Gaps: the external document's own
+  `<style>` sheets are not applied (only the referencing document's rules and presentation attributes), `<use>`
+  inside `<clipPath>` and the hit test hook (`layout.SVGHitTest` has no provider, so a click on an external instance
+  hits the `<svg>` element) resolve same-document references only, and SVG-as-image documents never load external
+  `<use>` (as in browsers). Paint servers, filters, clips and masks referenced by URL from other documents
+  (`fill="url(other.svg#g)"`) are unsupported.
   `<image>` and `feImage` do load external rasters/SVGs through `resource.Provider`.
 - Self-referencing `<image href="self.svg">` renders up to `MaxImageDepth` levels deep; Chrome renders nothing.
 - XML: entity references declared in an external DTD are not expanded (see xml/TODO.md).
@@ -75,9 +83,18 @@
 
 - The author-rule index used to drop presentation attributes that an author rule overrides
   (style.go `authorIndex`) is cached per style engine and rebuilt only when
-  `css.Engine.IndexGeneration` changes (sheets, CSSOM edits, media). Per render, the styles of
-  the SVG's elements are still computed afresh (`styler.compute`, ~50 µs for a 1-path icon);
-  a per-element computed-style cache keyed on the resolver's invalidation would remove that too.
+  `css.Engine.IndexGeneration` changes (sheets, CSSOM edits, media). Its selectors are bucketed
+  by subject id/class/tag (`selIndex`), so `authorSets` only matches rules that can apply.
+- Base styles (cascade + presentation attributes + style="", before CSS animations and SMIL)
+  are kept across renders for the page's resolver (stylecache.go, `svg.Render`/`HitTestWith`
+  only): keyed by (element, parent style), valid while the resolver's Settle generations are
+  unchanged, or else while the resolver's own style object for the element is unchanged; the
+  element's attributes and the author sheet generation must match too. Host-page inherited
+  changes (color/currentColor, custom properties) reach it through the parent style key.
+  TestSVGStyleCacheDifferential checks pixels against fresh styles over random mutations.
+  Lab probe (400 inline icons, 5200 rules): viewport paint 36 ms -> 15.5 ms; what is left is
+  rasterization and `parsePathData` (~12%: the renderer's pathCache is per render; a
+  cross-render cache keyed by the d attribute string would remove it).
 - `RenderDocumentWith` creates a fresh `style.NewResolver` per call (re-parses the image's sheets);
   the engine caches SVG image rasters by size (engine/paintcache.go), so this only costs on a miss.
 
@@ -86,3 +103,15 @@
 - An accidental `go build ./cmd/svgrender` in the repo root left an 11 MB binary `/home/cde/browser-go/svgrender`.
   It is untracked and safe to delete. It was not removed because file deletion was not allowed.
 - `svg/dbg_test.go` is an empty placeholder left from debugging (contains only `package svg`). It can be deleted.
+
+## From gfx (raster, perf round, 2026-12-23)
+
+- (Done: stylecache.go, see Performance notes.) Inline `<svg>` icons are re-styled on every paint: `svg.Render` builds a
+  new `styler` per call, so `styler.compute` -> `authorIndex.authorSets`
+  -> `css.SelectorList.Matches` runs for every element of every icon in
+  every frame/band paint. That is ~10% of a viewport paint on the
+  amazon.fr home page and ~20% on github.com (lab profiles, par 16, where
+  it is the largest sequential item after layout's traversal). Caching
+  computed SVG styles per (document style generation, element) across
+  renders, or caching the rendered icon raster per size/style generation,
+  would remove it.

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSS anchor positioning: position-try-fallbacks with try tactics, @position-try rules and position-try-order</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}
+#cb{position:relative;width:300px;height:300px;background:#eee}
+#a{anchor-name:--a;position:absolute;left:220px;top:250px;width:40px;height:20px;background:#888}
+.t{position:absolute;position-anchor:--a;width:60px;height:30px;background:#c00}
+#f1{left:anchor(right);top:anchor(top);position-try-fallbacks:flip-inline}
+#f2{position-area:right;position-try-fallbacks:--l}
+@position-try --l { position-area: left; width: 30px }
+#f3{top:anchor(bottom);left:anchor(right);position-try-fallbacks:flip-block, flip-inline, flip-block flip-inline}
+#f4{position-area:bottom;position-try-fallbacks:flip-block}
+#f5{left:anchor(left);top:anchor(bottom);margin-top:5px;position-try-fallbacks:flip-block}
+#f6{position-area:right;width:100px;position-try:most-width flip-inline, --l}
+#f7{top:anchor(bottom);left:anchor(left);position-try-fallbacks:--none, flip-start}
+#n{left:anchor(right);top:anchor(top);width:200px;position-try-fallbacks:flip-inline}
+</style></head>
+<body><div id=cb><div id=a></div><div id=f1 class=t></div><div id=f2 class=t></div><div id=f3 class=t></div><div id=f4 class=t></div><div id=f5 class=t></div><div id=f6 class=t></div><div id=f7 class=t></div><div id=n class=t></div></div></body></html>

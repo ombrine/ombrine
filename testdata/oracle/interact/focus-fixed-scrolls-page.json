@@ -1,0 +1,8 @@
+{
+  "title": "focus() on a button in an off-screen position:fixed drawer does not scroll the document",
+  "source": "original",
+  "probes": [
+    { "js": "JSON.parse(document.getElementById('out').textContent)" },
+    { "js": "Math.round(scrollY)" }
+  ]
+}

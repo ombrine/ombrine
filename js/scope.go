@@ -1,6 +1,7 @@
 package js
 
 import (
+	"browser/js/regexp"
 	"browser/js/syntax"
 )
 
@@ -95,6 +96,7 @@ type scope struct {
 	annexB     []*syntax.Function // block functions also assigned to var scope
 	evalTarget bool               // sloppy eval may add vars here
 	catchPat   bool               // catch scope whose parameter is a pattern
+	pruned     bool               // syntax tree references dropped (kept by lazy functions)
 }
 
 type funcScope struct {
@@ -132,8 +134,17 @@ type funcScope struct {
 	evalVarSet    map[string]struct{}
 	evalAnnexB    []string         // sloppy eval: Annex B block function names (not also var/function names)
 	evalAnnexReg  map[string]int32 // compiler: register holding whether evalAnnexB[i] was declared
-	fieldInit     bool // synthetic class field initializer / static block
+	fieldInit     bool             // synthetic class field initializer / static block
 	class         *syntax.Class
+	// what nested functions need to be skipped when this function is
+	// compiled lazily (see skipData in lazy.go)
+	children []*funcScope
+	free     []freeRef      // references to bindings of enclosing functions
+	freeIdx  map[string]int // index into free (large lists)
+	out      outEffects
+	iife     bool      // called where it is defined: compiled eagerly
+	skip     *skipData // the function was skipped by a re-parse
+	frozen   bool      // kept by lazy stubs (compiled; must not change)
 }
 
 // analysis holds the results of scope analysis.
@@ -150,6 +161,10 @@ type analysis struct {
 	// end, instead of growing a fresh slice per function)
 	codeBufs [][]int32
 	lineBufs [][]pcPos
+	// lazy function stubs created by this compilation (see pruneLazy)
+	lazy []*FuncCode
+	// regular expression literals compiled (validated) by the analyzer
+	regexps map[*syntax.RegExpLiteral]any
 }
 
 type classInfo struct {
@@ -180,6 +195,7 @@ type analyzer struct {
 	// module analysis: the synthetic function wrapping the module body
 	moduleFunc *syntax.Function
 	moduleInfo *syntax.ModuleInfo
+	iife       *syntax.Function // function expression being called where it is defined
 }
 
 func newAnalysis(src *syntax.Source) *analysis {
@@ -197,7 +213,9 @@ func (an *analyzer) errorf(pos int, msg string) {
 }
 
 func (an *analyzer) pushScope(kind scopeKind, node syntax.Node) *scope {
-	s := &scope{kind: kind, parent: an.scope, fs: an.fs, names: map[string]*binding{}}
+	// names is allocated by the first declaration (most block scopes
+	// declare nothing)
+	s := &scope{kind: kind, parent: an.scope, fs: an.fs}
 	if node != nil {
 		an.a.scopes[node] = s
 	}
@@ -233,6 +251,9 @@ func (an *analyzer) declare(s *scope, name string, kind bindKind, pos int) *bind
 		return b
 	}
 	b := &binding{name: name, kind: kind, scope: s, declEnd: pos}
+	if s.names == nil {
+		s.names = make(map[string]*binding, 4)
+	}
 	s.names[name] = b
 	s.order = append(s.order, b)
 	return b
@@ -640,6 +661,9 @@ func resolveIn(s *scope, name string) resolution {
 			fs := s.fs
 			if fs.argsB == nil {
 				fs.argsB = &binding{name: "arguments", kind: bArguments, scope: s}
+				if s.names == nil {
+					s.names = map[string]*binding{}
+				}
 				s.names["arguments"] = fs.argsB
 				s.order = append(s.order, fs.argsB)
 			}
@@ -660,11 +684,18 @@ func resolveIn(s *scope, name string) resolution {
 func (an *analyzer) ref(name string, pos int) resolution {
 	r := resolveIn(an.scope, name)
 	if r.b != nil {
-		if r.crossFn || r.b.scope.dynamic {
+		// (written only when they change: lazy compilation re-analyzes
+		// functions inside retained scopes, which must stay unchanged)
+		if (r.crossFn || r.b.scope.dynamic) && !r.b.captured {
 			r.b.captured = true
 		}
-		if pos >= 0 && pos < r.b.declEnd {
+		if pos >= 0 && pos < r.b.declEnd && !r.b.earlyRef {
 			r.b.earlyRef = true
+		}
+		if r.crossFn && pos >= 0 {
+			for fs := an.fs; fs != nil && fs != r.b.scope.fs && !fs.frozen; fs = fs.parent {
+				fs.addFree(name, pos)
+			}
 		}
 	}
 	return r
@@ -672,7 +703,7 @@ func (an *analyzer) ref(name string, pos int) resolution {
 
 // markDynamic marks s and all ancestors as needing runtime name lookup.
 func markDynamic(s *scope) {
-	for ; s != nil; s = s.parent {
+	for ; s != nil && !s.dynamic; s = s.parent {
 		s.dynamic = true
 	}
 }
@@ -691,16 +722,19 @@ func (an *analyzer) useThis() {
 	if p == nil {
 		return
 	}
+	an.markOut(p, outThis)
 	if p != an.fs || p.derived || p.hasEval {
 		if p.thisB == nil {
 			p.thisB = &binding{name: "this", kind: bThis, scope: p.top}
 			p.top.order = append(p.top.order, p.thisB)
 		}
-		if p != an.fs {
+		if p != an.fs && !p.thisB.captured {
 			p.thisB.captured = true
 		}
 	}
-	p.usesThis = true
+	if !p.usesThis {
+		p.usesThis = true
+	}
 }
 
 func (an *analyzer) useNewTarget() {
@@ -708,11 +742,14 @@ func (an *analyzer) useNewTarget() {
 	if p == nil || p == an.fs {
 		return
 	}
+	an.markOut(p, outNewTarget)
 	if p.ntB == nil {
 		p.ntB = &binding{name: "new.target", kind: bNewTarget, scope: p.top}
 		p.top.order = append(p.top.order, p.ntB)
 	}
-	p.ntB.captured = true
+	if !p.ntB.captured {
+		p.ntB.captured = true
+	}
 }
 
 // ---- walking ----
@@ -740,9 +777,16 @@ func (an *analyzer) enter() {
 	}
 }
 
+// stmt, expr and pattern bound the recursion depth (enter). They restore
+// it without a defer: an error unwinds the whole analysis (analyzeProgram,
+// analyzeModule and compileLazyFunc recover and drop the analyzer).
 func (an *analyzer) stmt(st syntax.Stmt) {
 	an.enter()
-	defer func() { an.depth-- }()
+	an.stmt1(st)
+	an.depth--
+}
+
+func (an *analyzer) stmt1(st syntax.Stmt) {
 	switch s := st.(type) {
 	case *syntax.VarDecl:
 		if s.Kind == "var" {
@@ -870,6 +914,7 @@ func (an *analyzer) stmt(st syntax.Stmt) {
 	case *syntax.WithStmt:
 		an.expr(s.Object)
 		markDynamic(an.scope)
+		an.markDynamicOut()
 		an.pushScope(scWith, s)
 		an.stmt(s.Body)
 		an.popScope()
@@ -910,7 +955,11 @@ func (an *analyzer) forInOf(node syntax.Node, left syntax.Node, right syntax.Exp
 
 func (an *analyzer) pattern(p syntax.Pattern) {
 	an.enter()
-	defer func() { an.depth-- }()
+	an.pattern1(p)
+	an.depth--
+}
+
+func (an *analyzer) pattern1(p syntax.Pattern) {
 	switch x := p.(type) {
 	case *syntax.Identifier:
 		if an.inDecl {
@@ -956,19 +1005,42 @@ func (an *analyzer) exprs(list []syntax.Expr) {
 }
 
 func (an *analyzer) expr(e syntax.Expr) {
-	if an.inDecl {
-		// default values and computed keys inside a binding pattern
-		an.inDecl = false
-		defer func() { an.inDecl = true }()
+	switch x := e.(type) {
+	case *syntax.Identifier:
+		if !an.inDecl {
+			an.ref(x.Name, x.Start)
+			return
+		}
+	case *syntax.NumberLiteral, *syntax.StringLiteral, *syntax.BooleanLiteral, *syntax.NullLiteral:
+		return
 	}
+	inDecl := an.inDecl
+	// default values and computed keys inside a binding pattern
+	an.inDecl = false
 	an.enter()
-	defer func() { an.depth-- }()
+	an.expr1(e)
+	an.depth--
+	if inDecl {
+		an.inDecl = true
+	}
+}
+
+func (an *analyzer) expr1(e syntax.Expr) {
 	switch x := e.(type) {
 	case nil:
 	case *syntax.Identifier:
 		an.ref(x.Name, x.Start)
+	case *syntax.RegExpLiteral:
+		// validated here, not when code is generated: a regular
+		// expression literal's errors are early errors, and nested
+		// functions are compiled lazily
+		re := an.compileRegExp(x)
+		if an.a.regexps == nil {
+			an.a.regexps = map[*syntax.RegExpLiteral]any{}
+		}
+		an.a.regexps[x] = re
 	case *syntax.NumberLiteral, *syntax.StringLiteral, *syntax.BigIntLiteral, *syntax.BooleanLiteral,
-		*syntax.NullLiteral, *syntax.RegExpLiteral:
+		*syntax.NullLiteral:
 	case *syntax.PrivateName:
 	case *syntax.TemplateLiteral:
 		an.exprs(x.Exprs)
@@ -996,7 +1068,7 @@ func (an *analyzer) expr(e syntax.Expr) {
 		an.useThis()
 	case *syntax.SuperMember:
 		an.useThis()
-		an.thisProvider().usesSuper = true
+		an.useSuper()
 		if x.Computed {
 			an.expr(x.Property)
 		}
@@ -1051,24 +1123,16 @@ func (an *analyzer) expr(e syntax.Expr) {
 			// direct eval: everything visible must be addressable by name
 			an.fs.hasEval = true
 			markDynamic(an.scope)
+			an.markDynamicOut()
 			if vs := an.varScope(); vs != nil && !an.fs.strict {
 				vs.evalTarget = true
 			}
 			an.useThis()
 			p := an.thisProvider()
-			if p != nil && !p.isScript && !p.arrow && !p.isEval {
-				// arguments and new.target must be materialized for eval code
-				resolveIn(p.top, "arguments")
-				if p.argsB != nil {
-					p.argsB.captured = true
-				}
-				if p.ntB == nil {
-					p.ntB = &binding{name: "new.target", kind: bNewTarget, scope: p.top}
-					p.top.order = append(p.top.order, p.ntB)
-				}
-				p.ntB.captured = true
-			}
+			an.markOut(p, outEvalProvider)
+			an.evalProvider(p)
 		}
+		an.markIIFE(x.Callee)
 		an.expr(x.Callee)
 		an.exprs(x.Args)
 	case *syntax.NewExpr:
@@ -1098,10 +1162,37 @@ func (an *analyzer) expr(e syntax.Expr) {
 	}
 }
 
+// evalProvider materializes `arguments` and `new.target` of the function
+// that provides `this` to a direct eval (for the eval code).
+func (an *analyzer) evalProvider(p *funcScope) {
+	if p != nil && !p.isScript && !p.arrow && !p.isEval {
+		// arguments and new.target must be materialized for eval code
+		resolveIn(p.top, "arguments")
+		if p.argsB != nil && !p.argsB.captured {
+			p.argsB.captured = true
+		}
+		if p.ntB == nil {
+			p.ntB = &binding{name: "new.target", kind: bNewTarget, scope: p.top}
+			p.top.order = append(p.top.order, p.ntB)
+		}
+		if !p.ntB.captured {
+			p.ntB.captured = true
+		}
+	}
+}
+
 // function analyzes a nested function.
 func (an *analyzer) function(f *syntax.Function) {
+	if f.Skip != nil {
+		an.skippedFunction(f)
+		return
+	}
 	saveScope, saveFs := an.scope, an.fs
 	fs := &funcScope{node: f, parent: an.fs, strict: f.Strict, arrow: f.Kind == syntax.FuncArrow}
+	fs.iife = f == an.iife
+	if an.fs != nil && !an.fs.frozen {
+		an.fs.children = append(an.fs.children, fs)
+	}
 	fs.derived = f.Kind == syntax.FuncDerivedConstructor
 	fs.classCtor = f.Kind == syntax.FuncClassConstructor || fs.derived
 	fs.fieldInit = f.Kind == syntax.FuncClassFieldInit || f.Kind == syntax.FuncStaticBlock
@@ -1256,6 +1347,9 @@ func (an *analyzer) class(c *syntax.Class) {
 func (an *analyzer) fieldFunction(f *syntax.Function, members []*syntax.ClassMember) {
 	saveScope, saveFs := an.scope, an.fs
 	fs := &funcScope{node: f, parent: an.fs, strict: true, fieldInit: true}
+	if an.fs != nil && !an.fs.frozen {
+		an.fs.children = append(an.fs.children, fs)
+	}
 	an.a.funcs[f] = fs
 	an.fs = fs
 	top := an.pushScope(scFunction, f)
@@ -1339,4 +1433,20 @@ func (an *analyzer) finishModule(top *scope) {
 			b.captured = true
 		}
 	}
+}
+
+// compileRegExp compiles (and so validates) a regular expression literal.
+func (an *analyzer) compileRegExp(x *syntax.RegExpLiteral) any {
+	fl, err := regexp.ParseFlags(x.Flags)
+	if err != nil {
+		an.errorf(x.Start, "Invalid regular expression flags")
+	}
+	re, err := regexp.Compile(newFlatString(x.Pattern).units(), fl)
+	if err != nil {
+		if len(x.Pattern) > regexp.MaxPatternLength {
+			an.errorf(x.Start, "Invalid regular expression: "+err.Error())
+		}
+		an.errorf(x.Start, "Invalid regular expression: /"+x.Pattern+"/: "+err.Error())
+	}
+	return re
 }

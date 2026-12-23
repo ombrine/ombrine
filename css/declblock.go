@@ -19,6 +19,11 @@ type DeclarationBlock struct {
 	OnChange func()
 	// BaseURL resolves relative URLs when values are compiled.
 	BaseURL string
+	// Memo, when set, remembers the declarations behind each CssText()
+	// result so that ParseDeclarationsMemo with the same memo reparses
+	// that text losslessly. One memo per document (never shared across
+	// documents or origins): see DeclMemo.
+	Memo *DeclMemo
 }
 
 type dbEntry struct {
@@ -30,6 +35,13 @@ type dbEntry struct {
 	// longhand came from.
 	pendingSH  string
 	pendingVal []ComponentValue
+
+	// compiled form of the entry for Declarations() (valid when cok and
+	// cbase is the block's BaseURL); entries are replaced, never edited,
+	// so a changed value starts without it.
+	cdec  Declaration
+	cbase string
+	cok   bool
 }
 
 // ParseDeclarationBlock parses the contents of a style attribute.
@@ -204,7 +216,8 @@ func (b *DeclarationBlock) shorthandValue(d *propDef, skip map[string]bool) (str
 	important := false
 	pending := ""
 	var pendingVal []ComponentValue
-	for k, id := range d.longhands {
+	found := false // some longhand is present (absent ignored ones count as initial)
+	for _, id := range d.longhands {
 		ln := propTable[id].name
 		i := b.find(ln)
 		if i < 0 || (skip != nil && skip[ln]) {
@@ -215,7 +228,8 @@ func (b *DeclarationBlock) shorthandValue(d *propDef, skip map[string]bool) (str
 			return "", false, false
 		}
 		e := &b.entries[i]
-		if k == 0 {
+		if !found {
+			found = true
 			important = e.important
 			pending = e.pendingSH
 			pendingVal = e.pendingVal
@@ -228,6 +242,9 @@ func (b *DeclarationBlock) shorthandValue(d *propDef, skip map[string]bool) (str
 			}
 		}
 		vals[ln] = e.value
+	}
+	if !found {
+		return "", false, false
 	}
 	if pending != "" {
 		if pending == d.name {
@@ -329,8 +346,9 @@ func (b *DeclarationBlock) SetCssText(s string) {
 }
 
 var (
-	serializationShorthands []*propDef
-	serializationOnce       sync.Once
+	serializationShorthands   []*propDef
+	serializationOnce         sync.Once
+	serializationShorthandsOf map[string][]*propDef // read-only after serializationOnce
 )
 
 func shorthandsFor(longhand string) []*propDef {
@@ -347,17 +365,20 @@ func shorthandsFor(longhand string) []*propDef {
 		}
 		sort.SliceStable(l, func(i, j int) bool { return len(l[i].longhands) > len(l[j].longhands) })
 		serializationShorthands = l
-	})
-	var out []*propDef
-	for _, d := range serializationShorthands {
-		for _, id := range d.longhands {
-			if propTable[id].name == longhand {
-				out = append(out, d)
-				break
+		// longhand name -> shorthands containing it, in the order above
+		m := make(map[string][]*propDef)
+		for _, d := range l {
+			for _, id := range d.longhands {
+				name := propTable[id].name
+				if k := len(m[name]); k > 0 && m[name][k-1] == d {
+					continue
+				}
+				m[name] = append(m[name], d)
 			}
 		}
-	}
-	return out
+		serializationShorthandsOf = m
+	})
+	return serializationShorthandsOf[longhand]
 }
 
 // CssText serializes the block (CSSOM "serialize a CSS declaration block").
@@ -407,7 +428,73 @@ func (b *DeclarationBlock) CssText() string {
 		parts = append(parts, s+";")
 		done[e.name] = true
 	}
-	return strings.Join(parts, " ")
+	text := strings.Join(parts, " ")
+	if b.Memo != nil {
+		b.Memo.remember(text, b.Declarations(), b.BaseURL)
+	}
+	return text
+}
+
+// DeclMemo maps the cssText of recently serialized declaration blocks to
+// their declarations, so that ParseDeclarationsMemo of that text (an
+// element's style attribute written from element.style) yields the values
+// as set, not their serialization: serialization is lossy for some values
+// (colors in rgb() keep 8 bits, numbers 6 decimals), and browsers compute
+// style from the parsed values.
+//
+// A memo belongs to one document: the writer (DeclarationBlock.Memo) and
+// the reader (the document's style resolver) must share it, and nothing
+// else may. A process-wide memo would let one origin's style writes change
+// how another origin's identical style text parses. The stored
+// declarations are compiled without a base URL, exactly as
+// ParseDeclarations compiles them, so a hit never carries the writer's
+// base URL either. Bounded; safe for concurrent use.
+type DeclMemo struct {
+	mu sync.Mutex
+	m  map[string][]Declaration
+}
+
+// NewDeclMemo returns an empty memo.
+func NewDeclMemo() *DeclMemo { return &DeclMemo{} }
+
+const maxSerializedDecls = 256
+
+func (m *DeclMemo) remember(text string, ds []Declaration, base string) {
+	if m == nil || text == "" || len(text) > 1<<16 {
+		return
+	}
+	cp := make([]Declaration, 0, len(ds))
+	for i := range ds {
+		d := ds[i]
+		if base != "" {
+			// compiled against the block's base URL: recompile base-free
+			// so the memo answers exactly what ParseDeclarations would
+			d = Declaration{Name: d.Name, Value: d.Value, Important: d.Important}
+		}
+		d.compile()
+		if d.valid > 0 {
+			cp = append(cp, d)
+		}
+	}
+	m.mu.Lock()
+	if m.m == nil || len(m.m) >= maxSerializedDecls {
+		m.m = make(map[string][]Declaration)
+	}
+	m.m[text] = cp
+	m.mu.Unlock()
+}
+
+func (m *DeclMemo) lookup(text string) ([]Declaration, bool) {
+	if m == nil {
+		return nil, false
+	}
+	m.mu.Lock()
+	ds, ok := m.m[text]
+	m.mu.Unlock()
+	if !ok {
+		return nil, false
+	}
+	return append([]Declaration(nil), ds...), true
 }
 
 // Declarations returns the block as declarations for Engine.Compute.
@@ -416,9 +503,13 @@ func (b *DeclarationBlock) Declarations() []Declaration {
 		return b.decls
 	}
 	b.decls = b.decls[:0]
-	seenPending := map[string]bool{}
-	for _, e := range b.entries {
+	var seenPending map[string]bool
+	for i := range b.entries {
+		e := &b.entries[i]
 		if e.pendingSH != "" {
+			if seenPending == nil {
+				seenPending = map[string]bool{}
+			}
 			key := e.pendingSH
 			if e.important {
 				key += "!"
@@ -430,11 +521,23 @@ func (b *DeclarationBlock) Declarations() []Declaration {
 			b.decls = append(b.decls, Declaration{Name: e.pendingSH, Value: e.pendingVal, Important: e.important})
 			continue
 		}
-		b.decls = append(b.decls, Declaration{Name: e.name, Value: e.toks, Important: e.important})
+		b.decls = append(b.decls, b.compiledEntry(i))
 	}
 	for i := range b.decls {
-		b.decls[i].compileBase(b.BaseURL)
+		b.decls[i].compileBase(b.BaseURL) // pending-substitution entries
 	}
 	b.valid = true
 	return b.decls
+}
+
+// compiledEntry returns entry i as a compiled Declaration, compiling it at
+// most once per value and base URL.
+func (b *DeclarationBlock) compiledEntry(i int) Declaration {
+	e := &b.entries[i]
+	if !e.cok || e.cbase != b.BaseURL {
+		e.cdec = Declaration{Name: e.name, Value: e.toks, Important: e.important}
+		e.cdec.compileBase(b.BaseURL)
+		e.cbase, e.cok = b.BaseURL, true
+	}
+	return e.cdec
 }

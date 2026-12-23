@@ -27,10 +27,10 @@ func (w *Window) navigatorUA() string {
 }
 
 // navigatorLanguages is navigator.languages: Options.Language (plus its
-// base language) when set, else the loader's preferred languages, which
-// come from the OS locale (netload.SystemLanguages) unless the embedder
-// set Loader.AcceptLanguage, so that script and the Accept-Language header
-// agree.
+// base language) when set, else the loader's preferred languages
+// (netload.SystemLanguages: en-US, or the OS locale in the GUI) unless the
+// embedder set Loader.AcceptLanguage, so that script and the
+// Accept-Language header agree.
 func (w *Window) navigatorLanguages() []string {
 	if lang := w.opts.Language; lang != "" {
 		langs := []string{lang}
@@ -58,8 +58,11 @@ type uaData struct {
 
 func (w *Window) installUAData() {
 	nav := w.classes["Navigator"]
+	if w.wk != nil {
+		nav = w.classes["WorkerNavigator"]
+	}
 	ua := w.navigatorUA()
-	if nav == nil || !strings.Contains(ua, "Chrome/") || !netload.IsPotentiallyTrustworthy(w.docURL()) {
+	if nav == nil || !strings.Contains(ua, "Chrome/") || !w.secureContext() {
 		return
 	}
 	major := netload.ChromeMajorOf(ua)

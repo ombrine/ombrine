@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>waapi-composite-interp</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style></head>
+<body>
+<style>div{width:50px;height:10px;margin-left:10px;position:relative;opacity:0.5}#p{width:400px}
+@keyframes ml{to{margin-left:100px}}
+@keyframes mt{from{margin-top:10px;animation-composition:replace}to{margin-top:20px}}
+#d{animation:ml 1s linear -0.5s paused;animation-composition:add}
+#e{margin-top:5px;animation:mt 1s linear -0.5s paused;animation-composition:add}</style>
+<div id="p"><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div><div id="e"></div>
+<div id="f"></div><div id="g"></div><div id="h"></div><div id="i"></div><div id="j"></div></div>
+<script>
+function at(id, kf, opts, t) {
+  var a = document.getElementById(id).animate(kf, opts);
+  a.pause();
+  a.currentTime = t;
+  return a;
+}
+// composite add / accumulate onto the underlying value
+at('a', {marginLeft: ['0px', '100px']}, {duration: 1000, composite: 'add'}, 500);
+at('b', [{marginLeft: '0px', composite: 'replace'}, {marginLeft: '100px'}], {duration: 1000, composite: 'add'}, 500);
+at('c', {transform: ['translateX(10px) scale(2)', 'translateX(10px) scale(2)']}, {duration: 1000, composite: 'accumulate'}, 500);
+// mixed-unit lengths interpolate as calc()
+at('f', {left: ['10px', '20%']}, 1000, 500);
+at('g', {left: ['0px', 'calc(20% + 10px)']}, 1000, 500);
+// mismatched transform lists interpolate as matrices
+at('h', {transform: ['translateX(0px) scale(2)', 'scale(3) translateX(10px)']}, 1000, 500);
+// font-variation-settings match axes by tag
+at('i', {fontVariationSettings: ['"wdth" 1, "wght" 100', '"wght" 500, "wdth" 5']}, 1000, 250);
+// filters: the shorter list extends with initial values
+at('j', {filter: ['blur(10px)', 'blur(20px) brightness(3)']}, 1000, 500);
+</script>
+</body></html>

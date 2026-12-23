@@ -32,19 +32,20 @@ func FontRatios(db func() *text.FontDB) func(cs *css.ComputedStyle) css.FontRati
 			st = 100
 		}
 		key := ratioKey{d, d.Generation(), strings.Join(cs.FontFamily, "\x00"), w, styleOf(cs), st}
-		ratioMu.Lock()
-		r, ok := ratioCache[key]
-		ratioMu.Unlock()
+		rc := d.Attached(ratioCacheID{}, func() any { return &ratioCacheT{m: map[ratioKey]css.FontRatios{}} }).(*ratioCacheT)
+		rc.mu.Lock()
+		r, ok := rc.m[key]
+		rc.mu.Unlock()
 		if ok {
 			return r
 		}
 		r = measureRatios(d.Match(cs.FontFamily, w, styleOf(cs), st))
-		ratioMu.Lock()
-		if len(ratioCache) > 1024 {
-			clear(ratioCache)
+		rc.mu.Lock()
+		if len(rc.m) > 1024 {
+			clear(rc.m)
 		}
-		ratioCache[key] = r
-		ratioMu.Unlock()
+		rc.m[key] = r
+		rc.mu.Unlock()
 		return r
 	}
 }
@@ -58,10 +59,14 @@ type ratioKey struct {
 	stretch int
 }
 
-var (
-	ratioMu    sync.Mutex
-	ratioCache = map[ratioKey]css.FontRatios{}
-)
+// ratioCacheT caches font ratios per font database (text.FontDB.Attached;
+// see fontCacheT for why not globally).
+type ratioCacheT struct {
+	mu sync.Mutex
+	m  map[ratioKey]css.FontRatios
+}
+
+type ratioCacheID struct{}
 
 // measureRatios measures face in em; zero fields mean "unknown" (the css
 // package falls back to fixed ratios).

@@ -1,0 +1,20 @@
+{
+ "comment": "WPT expectations for scroll-to-text-fragment/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/scroll-to-text-fragment/idlharness.window.html": {
+   "fail": [
+    "Document interface: attribute fragmentDirective",
+    "Document interface: document must inherit property \"fragmentDirective\" with the proper type",
+    "FragmentDirective interface object length",
+    "FragmentDirective interface object name",
+    "FragmentDirective interface: existence and properties of interface object",
+    "FragmentDirective interface: existence and properties of interface prototype object",
+    "FragmentDirective interface: existence and properties of interface prototype object's \"constructor\" property",
+    "FragmentDirective interface: existence and properties of interface prototype object's @@unscopables property",
+    "FragmentDirective must be primary interface of document.fragmentDirective",
+    "Stringification of document.fragmentDirective"
+   ]
+  }
+ }
+}

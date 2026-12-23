@@ -202,8 +202,8 @@ func (w *Window) installFonts() {
 		return Str("loaded")
 	})
 	fsc.Getter("size", func(c *Call) js.Value { return Int(len(fsh(c).members())) })
-	fsc.Getter("ready", func(c *Call) js.Value { return fsh(c).readyPromise().Value() })
-	fsc.Method("load", 1, func(c *Call) js.Value {
+	fsc.PromiseGetter("ready", func(c *Call) js.Value { return fsh(c).readyPromise().Value() })
+	fsc.PromiseMethod("load", 1, func(c *Call) js.Value {
 		c.Need(1)
 		return fsh(c).load(c.Str(0), c.StrOr(1, " "))
 	})
@@ -352,8 +352,8 @@ func (w *Window) installFonts() {
 		})
 	}
 	ff.Getter("status", func(c *Call) js.Value { return Str(ffh(c).status().String()) })
-	ff.Getter("loaded", func(c *Call) js.Value { return w.fontSetState().loadedPromise(ffh(c)).Value() })
-	ff.Method("load", 0, func(c *Call) js.Value {
+	ff.PromiseGetter("loaded", func(c *Call) js.Value { return w.fontSetState().loadedPromise(ffh(c)).Value() })
+	ff.PromiseMethod("load", 0, func(c *Call) js.Value {
 		fo := ffh(c)
 		fs := w.fontSetState()
 		if !fo.initErr && fo.h.Status() == FontFaceUnloaded {

@@ -5,6 +5,7 @@ package darwin
 import (
 	"image"
 	"image/color"
+	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -590,5 +591,23 @@ func TestEventQueueBounded(t *testing.T) {
 	q.mu.Unlock()
 	if m, ok := last.(ptypes.MouseEvent); !ok || m.Kind != ptypes.MouseDown {
 		t.Fatalf("last %+v", last)
+	}
+}
+
+func TestMagnifyDelta(t *testing.T) {
+	// zooming in (positive magnification) is a negative (upward) delta
+	if d := MagnifyDelta(0.1, 1); d >= 0 || d < -9.6 || d > -9.4 {
+		t.Fatalf("zoom in %v", d)
+	}
+	if d := MagnifyDelta(-0.1, 2); d <= 0 {
+		t.Fatalf("zoom out %v", d)
+	}
+	for _, m := range []float64{0, -1, -5, math.NaN(), math.Inf(1)} {
+		if d := MagnifyDelta(m, 1); d != 0 {
+			t.Fatalf("MagnifyDelta(%v) = %v", m, d)
+		}
+	}
+	if d := MagnifyDelta(1e300, 1e300); d != -maxWheelDelta {
+		t.Fatalf("clamp %v", d)
 	}
 }

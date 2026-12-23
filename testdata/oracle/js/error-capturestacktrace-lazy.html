@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body>
+<script>
+// Error.captureStackTrace installs an own "stack" accessor whose value is
+// formatted on first read ("name: message" read then, not at the call).
+function cap(x, f) { Error.captureStackTrace(x, f); }
+var o = {name: 'N', message: 'm1'}; cap(o);
+var d = Object.getOwnPropertyDescriptor(o, 'stack');
+var shape = Object.keys(d).sort().join(',') + '|' + d.enumerable + '|' + d.configurable;
+var getterName = d.get.name + '/' + d.get.length;
+var o2 = {}; cap(o2);
+var shared = d.get === Object.getOwnPropertyDescriptor(o2, 'stack').get && d.set === Object.getOwnPropertyDescriptor(o2, 'stack').set;
+o.message = 'm2';
+var head = o.stack.split('\n')[0];
+o.message = 'm3';
+var cachedHead = o.stack.split('\n')[0];
+var hasFrames = /\n    at cap \(/.test(o.stack);
+o2.stack = 5;
+var assigned = [o2.stack, 'get' in Object.getOwnPropertyDescriptor(o2, 'stack')];
+var plainGet = String(d.get.call({}));
+var heads = [[], function fnObj() {}, {name: 3, message: {toString() { return 'TS'; }}}, {name: '', message: 'mm'},
+  {toString() { return 'ignored'; }}, {get name() { throw new Error('boom'); }}].map(function (x) { cap(x); return x.stack.split('\n')[0]; });
+var rejects = [Object.freeze({}), Object.seal({}), Object.preventExtensions({stack: 1}), new Proxy({}, {}), 1].map(function (x) {
+  try { cap(x); return 'ok'; } catch (e) { return e.name; }
+});
+function F2() { cap(this, F2); }
+function F3() { cap(this); }
+function wrap(C) { return new C().stack.split('\n').length; }
+var skipFrames = [wrap(F2), wrap(F3)];
+var notOnStack = {}; cap(notOnStack, function nope() {});
+var notOnStackStack = notOnStack.stack;
+var e = new Error('a'); cap(e); var errShape = Object.keys(Object.getOwnPropertyDescriptor(e, 'stack')).sort().join(',');
+var errHead = e.stack.split('\n')[0];
+var o5 = {}; cap(o5); delete o5.stack; var deleted = 'stack' in o5;
+</script>
+</body></html>

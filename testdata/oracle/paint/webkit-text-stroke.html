@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>-webkit-text-stroke and -webkit-text-fill-color paint on HTML text</title>
+<style>html,body{margin:0}body{background:#fff;color:#000;font:bold 100px/120px "DejaVu Sans",sans-serif}
+div{position:absolute;white-space:nowrap}
+#a{left:20px;top:0;color:#414141;-webkit-text-stroke:4px #0000ff}
+#b{left:200px;top:0;color:transparent;-webkit-text-stroke:3px #00c000}
+#c{left:20px;top:140px;font-size:60px;line-height:80px;color:#ff0000;-webkit-text-fill-color:#c000c0;-webkit-text-stroke:2px #ff8000}
+#d{left:400px;top:140px;font-size:60px;line-height:80px;color:#000;-webkit-text-fill-color:transparent;-webkit-text-stroke:3px #00c0c0}
+#e{left:20px;top:240px;color:#606060;-webkit-text-stroke:8px #c0c000;paint-order:stroke}
+#g{left:420px;top:0;color:transparent;-webkit-text-stroke:12px transparent;background:#0080ff;-webkit-background-clip:text;background-clip:text}
+#f{left:300px;top:240px;color:transparent;-webkit-text-stroke:6px #008000;text-shadow:40px 0 #ff00ff}
+</style></head>
+<body><div id="a">1</div><div id="b">23</div><div id="c">Fill</div><div id="d">Hollow</div><div id="e">O</div><div id="f">O</div><div id="g">O</div></body></html>

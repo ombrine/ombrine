@@ -1,6 +1,9 @@
 package gfx
 
-import "math"
+import (
+	"encoding/binary"
+	"math"
+)
 
 // CompositeOp is a Porter-Duff operator or a blend mode (canvas
 // globalCompositeOperation / CSS mix-blend-mode).
@@ -165,17 +168,38 @@ func srcOverSolid(dst []uint8, c premul, m []uint8, n int) {
 
 // srcOverSpan composites per-pixel premultiplied source colors.
 func srcOverSpan(dst, src []uint8, m []uint8, n int) {
-	for i := 0; i < n; i++ {
-		sp := src[4*i : 4*i+4 : 4*i+4]
-		s := unpack4(sp)
-		if m != nil {
-			cov := uint64(m[i])
-			if cov == 0 {
+	if n <= 0 {
+		return
+	}
+	dst, src = dst[:4*n], src[:4*n]
+	if m == nil {
+		for i := 0; i < n; i++ {
+			sv := binary.LittleEndian.Uint32(src[4*i:])
+			sa := sv >> 24
+			if sa == 255 {
+				binary.LittleEndian.PutUint32(dst[4*i:], sv)
 				continue
 			}
-			if cov != 255 {
-				s = mul4(s, cov)
+			if sv == 0 {
+				continue
 			}
+			r := spread4(sv) + mul4(spread4(binary.LittleEndian.Uint32(dst[4*i:])), uint64(255-sa))
+			// guard against invalid (non-premultiplied) sources overflowing a lane
+			if r&0xFF00FF00FF00FF00 != 0 {
+				r = clampLanes(r)
+			}
+			binary.LittleEndian.PutUint32(dst[4*i:], gather4(r))
+		}
+		return
+	}
+	m = m[:n]
+	for i, cv := range m {
+		if cv == 0 {
+			continue
+		}
+		s := unpack4(src[4*i : 4*i+4 : 4*i+4])
+		if cv != 255 {
+			s = mul4(s, uint64(cv))
 		}
 		if s == 0 {
 			continue
@@ -187,12 +211,24 @@ func srcOverSpan(dst, src []uint8, m []uint8, n int) {
 			continue
 		}
 		r := s + mul4(unpack4(d), 255-sa)
-		// guard against invalid (non-premultiplied) sources overflowing a lane
 		if r&0xFF00FF00FF00FF00 != 0 {
 			r = clampLanes(r)
 		}
 		pack4(d, r)
 	}
+}
+
+// spread4 is unpack4 of a little-endian 32-bit pixel.
+func spread4(v uint32) uint64 {
+	x := uint64(v)
+	x = (x | x<<16) & 0x0000FFFF0000FFFF
+	return (x | x<<8) & laneMask
+}
+
+// gather4 is the inverse of spread4 (lanes in [0,255]).
+func gather4(x uint64) uint32 {
+	x = (x | x>>8) & 0x0000FFFF0000FFFF
+	return uint32(x | x>>16)
 }
 
 func clampLanes(x uint64) uint64 {

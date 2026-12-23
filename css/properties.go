@@ -27,7 +27,20 @@ type propDef struct {
 	longhands []PropID // shorthands only
 	expand    expandFn
 	priority  uint8 // lower computes first
+	rare      bool  // the field is in ComputedStyle.RareResetStyle (copy on write)
 	ignored   bool  // accepted and validated but not stored
+	// stored: no ComputedStyle field; the computed value (a string or
+	// fmt.Stringer from compute) is kept in ComputedStyle.Extra, absent
+	// when equal to initial (storedProp; non-inherited only).
+	stored bool
+	// extraOverride: the compute function may record a computed value
+	// the field cannot represent in ComputedStyle.Extra (column-rule
+	// lists); it takes precedence in GetPropertyValue and is copied with
+	// the field.
+	extraOverride bool
+	// specCanon: parse returns the canonical specified serialization as a
+	// string (ignored_grammars.go), or rawCanon to keep the tokens.
+	specCanon bool
 	// unimplemented: parsed (CSSOM round-trips, the cascade accepts it)
 	// but without effect on rendering, so @supports and CSS.supports()
 	// report it unsupported and pages take their fallback path (sites
@@ -45,6 +58,10 @@ var (
 	propByName = map[string]*propDef{}
 	propAlias  = map[string]string{}
 	csType     = reflect.TypeOf(ComputedStyle{})
+	rareIndex  = func() []int {
+		f, _ := csType.FieldByName("RareResetStyle")
+		return f.Index
+	}()
 )
 
 // PropertyID returns the ID of a property name (aliases resolved), or 0.
@@ -143,10 +160,85 @@ func longhand(name string, inherited bool, initial, field string, parse parseFn,
 		}
 		d.field = f.Index
 		d.fieldType = f.Type
+		d.rare = len(f.Index) == 3 && f.Index[0] == rareIndex[0] && f.Index[1] == rareIndex[1]
 	} else {
 		d.ignored = true
 	}
 	return register(d)
+}
+
+// storedProp registers a non-inherited property without a ComputedStyle
+// field: compute returns its computed value as a string (or fmt.Stringer),
+// kept in ComputedStyle.Extra for getComputedStyle. initial must be the
+// computed serialization of the initial value.
+func storedProp(name, initial string, parse parseFn, compute computeFn) *propDef {
+	d := &propDef{name: name, initial: initial, parse: parse, compute: compute, priority: 5, stored: true}
+	return register(d)
+}
+
+// storedString converts a stored property's computed value to its
+// serialization; ok is false for nil.
+func storedString(v any) (string, bool) {
+	switch x := v.(type) {
+	case nil:
+		return "", false
+	case string:
+		return x, true
+	case interface{ String() string }:
+		return x.String(), true
+	}
+	return formatComputed(v), true
+}
+
+// ExtraProps is the computed-value storage of ComputedStyle.Extra: one
+// serialized value per property, absent meaning the initial value. It is
+// immutable (shared between styles): with returns a modified copy.
+type ExtraProps []extraKV
+
+type extraKV struct {
+	id PropID
+	v  string
+}
+
+func (e ExtraProps) get(id PropID) (string, bool) {
+	for _, x := range e {
+		if x.id == id {
+			return x.v, true
+		}
+	}
+	return "", false
+}
+
+// with returns e with id set to v (present) or removed (!present).
+func (e ExtraProps) with(id PropID, v string, present bool) ExtraProps {
+	i := -1
+	for k, x := range e {
+		if x.id == id {
+			i = k
+			break
+		}
+	}
+	switch {
+	case !present && i < 0:
+		return e
+	case !present:
+		out := make(ExtraProps, 0, len(e)-1)
+		out = append(out, e[:i]...)
+		out = append(out, e[i+1:]...)
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	case i >= 0 && e[i].v == v:
+		return e
+	}
+	out := make(ExtraProps, len(e), len(e)+1)
+	copy(out, e)
+	if i >= 0 {
+		out[i].v = v
+		return out
+	}
+	return append(out, extraKV{id, v})
 }
 
 // ignoredProp registers a property that is accepted (for @supports and
@@ -184,6 +276,9 @@ func ensureInit() { initOnce.Do(initProperties) }
 
 func initProperties() {
 	defineProperties()
+	defineGapProperties()
+	defineAnimRangeProperties()
+	defineIgnoredGrammars()
 	defineLogical()
 	defineShorthands()
 	for _, n := range unimplementedProps {
@@ -224,13 +319,10 @@ func initProperties() {
 // are cosmetic no-ops (font smoothing, tap highlight, text-size-adjust...)
 // where claiming support is harmless and matches Chromium.
 var unimplementedProps = []string{
-	// anchor positioning
-	"anchor-name", "anchor-scope", "position-anchor", "position-area",
-	"position-try-fallbacks", "position-try-order", "position-visibility",
 	// scroll-driven animations
 	"timeline-scope", "animation-timeline", "animation-range-start", "animation-range-end",
 	"scroll-timeline-name", "scroll-timeline-axis", "view-timeline-name", "view-timeline-axis",
-	"view-timeline-inset", "animation-composition",
+	"view-timeline-inset",
 	// scrolling
 	"scrollbar-gutter", "scrollbar-color", "scroll-snap-type", "scroll-snap-align", "scroll-snap-stop",
 	"overflow-clip-margin",
@@ -251,7 +343,7 @@ var unimplementedProps = []string{
 	"-webkit-text-stroke-width", "-webkit-text-stroke-color", "transform-style", "backface-visibility",
 	"border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat",
 	// MathML, misc
-	"math-style", "math-depth", "math-shift", "dynamic-range-limit", "reading-flow",
+	"math-style", "math-depth", "math-shift", "reading-flow",
 }
 
 // fieldOf returns the addressable field of cs for d.
@@ -260,6 +352,14 @@ func (d *propDef) fieldOf(cs *ComputedStyle) reflect.Value {
 }
 
 func (d *propDef) set(cs *ComputedStyle, v any) {
+	if d.stored {
+		s, ok := storedString(v)
+		cs.Extra = cs.Extra.with(d.id, s, ok && s != d.initial)
+		return
+	}
+	if d.rare && !d.ignored {
+		cs.ownRare()
+	}
 	if d.ignored || v == nil {
 		if !d.ignored && v == nil {
 			d.fieldOf(cs).Set(reflect.Zero(d.fieldType))
@@ -279,6 +379,12 @@ func (d *propDef) set(cs *ComputedStyle, v any) {
 }
 
 func (d *propDef) get(cs *ComputedStyle) any {
+	if d.stored {
+		if s, ok := cs.Extra.get(d.id); ok {
+			return s
+		}
+		return d.initial
+	}
 	if d.ignored {
 		return nil
 	}
@@ -286,8 +392,21 @@ func (d *propDef) get(cs *ComputedStyle) any {
 }
 
 func (d *propDef) copyFrom(dst, src *ComputedStyle) {
+	if d.stored || d.extraOverride {
+		s, ok := src.Extra.get(d.id)
+		dst.Extra = dst.Extra.with(d.id, s, ok)
+		if d.stored {
+			return
+		}
+	}
 	if d.ignored {
 		return
+	}
+	if d.rare {
+		if dst.RareResetStyle == src.RareResetStyle {
+			return // the same group (initial: both share the initial one)
+		}
+		dst.ownRare()
 	}
 	d.fieldOf(dst).Set(d.fieldOf(src))
 }
@@ -346,9 +465,20 @@ type propDecl struct {
 	value     any    // parsed specified value
 	global    globalKW
 	pending   []ComponentValue // contains var(): substitute at compute time
+	mathToks  []ComponentValue // math needing the element (calc.go needsComputeMath): re-parsed at compute time
 	shorthand PropID           // pending value belongs to this shorthand
 	important bool
+	elemDep   bool // pending uses attr() / if(): its substitution depends on the element (substfuncs.go)
 	base      string
+	refs      *NameBloom // custom properties the declaration reads (customdep.go), nil: none
+}
+
+// withRefs sets d.refs from its pending value (customdep.go).
+func (d propDecl) withRefs() propDecl {
+	if b := declRefs(d.custom, d.pending, d.global); !b.IsZero() {
+		d.refs = &b
+	}
+	return d
 }
 
 func containsVar(v []ComponentValue) bool {
@@ -356,7 +486,7 @@ func containsVar(v []ComponentValue) bool {
 		c := &v[i]
 		if c.Type == FunctionToken {
 			n := asciiLower(c.Value)
-			if n == "var" || n == "env" {
+			if n == "var" || n == "env" || n == "attr" || n == "if" {
 				return true
 			}
 		}
@@ -410,7 +540,7 @@ func compileDecls(ds []Declaration) []propDecl { return compileDeclsBase(ds, "")
 func compileOne(name string, value []ComponentValue, important bool, base string) []propDecl {
 	if isCustomPropertyName(name) {
 		v := trimWS(value)
-		return []propDecl{{custom: name, pending: v, global: parseGlobal(v), important: important}}
+		return []propDecl{propDecl{custom: name, pending: v, global: parseGlobal(v), important: important, elemDep: containsElemSubst(v, 0)}.withRefs()}
 	}
 	ensureInit()
 	def := lookupProp(name)
@@ -435,23 +565,35 @@ func compileOne(name string, value []ComponentValue, important bool, base string
 		return nil // only CSS-wide keywords are valid for all
 	}
 	if containsVar(value) {
+		dep := containsElemSubst(value, 0)
+		if dep && !validSubstArgs(value, 0) {
+			return nil
+		}
 		if def.isShorthand() {
 			out := make([]propDecl, 0, len(def.longhands))
 			for _, id := range def.longhands {
-				out = append(out, propDecl{id: id, pending: value, shorthand: def.id, important: important, base: base})
+				out = append(out, propDecl{id: id, pending: value, shorthand: def.id, important: important, base: base, elemDep: dep}.withRefs())
 			}
 			return out
 		}
-		return []propDecl{{id: def.id, pending: value, important: important, base: base}}
+		return []propDecl{propDecl{id: def.id, pending: value, important: important, base: base, elemDep: dep}.withRefs()}
 	}
 	if def.isShorthand() {
 		vals, ok := expandShorthand(def, value, base)
 		if !ok {
 			return nil
 		}
+		var mtoks map[PropID][]ComponentValue
+		if needsComputeMath(value) {
+			mtoks, _ = expandTokens(def, value, base)
+		}
 		out := make([]propDecl, 0, len(def.longhands))
 		for _, id := range def.longhands {
-			out = append(out, propDecl{id: id, value: vals[id], important: important})
+			pd := propDecl{id: id, value: vals[id], important: important}
+			if t := mtoks[id]; t != nil && needsComputeMath(t) {
+				pd.mathToks, pd.base = t, base
+			}
+			out = append(out, pd)
 		}
 		return out
 	}
@@ -459,7 +601,11 @@ func compileOne(name string, value []ComponentValue, important bool, base string
 	if !ok {
 		return nil
 	}
-	return []propDecl{{id: def.id, value: v, important: important}}
+	pd := propDecl{id: def.id, value: v, important: important}
+	if needsComputeMath(value) {
+		pd.mathToks, pd.base = value, base
+	}
+	return []propDecl{pd}
 }
 
 // expandShorthand expands and parses every longhand of a shorthand.
@@ -503,13 +649,14 @@ var initialStyle *ComputedStyle
 
 func buildInitialStyle() {
 	cs := &ComputedStyle{}
+	cs.RareResetStyle = &RareResetStyle{}
 	cs.FontSize = 16
 	cs.rootFontSize = 16
 	cx := &computeCtx{cs: cs, parent: cs, env: &MediaEnv{Width: 1024, Height: 768}}
 	cx.lc = lengthCtx{fontSize: 16, rootFontSize: 16, lineHeight: 19.2, rootLineHeight: 19.2, vw: 1024, vh: 768}
 	ordered := propsByPriority()
 	for _, d := range ordered {
-		if d.ignored {
+		if d.ignored || d.stored {
 			continue
 		}
 		v, ok := d.parseValue(d.initialTokens, "")
@@ -530,6 +677,7 @@ func buildInitialStyle() {
 	// Compute does for every element). Outline and column-rule widths
 	// keep their value (medium = 3px).
 	cs.BorderTopWidth, cs.BorderRightWidth, cs.BorderBottomWidth, cs.BorderLeftWidth = 0, 0, 0, 0
+	initialRare = cs.RareResetStyle
 	initialStyle = cs
 }
 
@@ -546,9 +694,22 @@ func propsByPriority() []*propDef {
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].priority < out[j].priority })
+	rank := make([]int32, len(propTable))
+	for i := range rank {
+		rank[i] = -1
+	}
+	for i, d := range out {
+		rank[d.id] = int32(i)
+	}
+	priorityRank = rank
 	priorityOrder = out
 	return out
 }
+
+// priorityRank is the index of each property in propsByPriority (-1 for
+// shorthands), so the cascade can visit only the properties that have a
+// winner, in priority order.
+var priorityRank []int32
 
 // GetPropertyValue serializes a computed value by property name (as
 // getComputedStyle does). Shorthands serialize from their longhands when
@@ -580,6 +741,18 @@ func (cs *ComputedStyle) GetPropertyValue(name string) string {
 	}
 	if d.ignored {
 		return d.initial
+	}
+	if d.stored {
+		s := d.get(cs).(string)
+		if s == "currentcolor" { // initial currentcolor (row-rule-color)
+			return formatComputed(cs.Color)
+		}
+		return s
+	}
+	if d.extraOverride {
+		if s, ok := cs.Extra.get(d.id); ok {
+			return s
+		}
 	}
 	if d.name == "line-height" && cs.LineHeight.Kind == LineHeightNumber {
 		// resolved value: numbers serialize as px (as browsers do)

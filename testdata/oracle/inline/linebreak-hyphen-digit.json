@@ -1,0 +1,8 @@
+{
+  "title": "a hyphen-minus after an ASCII letter or digit and before a digit is a break opportunity (Blink/WebKit ASCII line break table; UAX #14 LB25 keeps HY x NU only where the hyphen may be a minus sign); an inline box starting at the break starts the next line",
+  "source": "dogfood reduction (gitlab.com commit message 'cherry-pick-<code>sha</code>' under -webkit-line-clamp)",
+  "probes": [
+    {"js": "[...document.querySelectorAll('span,code')].map(e=>[...e.getClientRects()].map(r=>[Math.round(r.x),Math.round(r.y),Math.round(r.width)]))"}
+  ],
+  "second_opinion": "WebKit breaks like Chromium; Firefox keeps HY x NU (no break in abc-1234)"
+}

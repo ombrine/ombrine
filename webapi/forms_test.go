@@ -205,21 +205,21 @@ func TestFormsSubmitPOSTAndDialog(t *testing.T) {
 	if !strings.Contains(e.ConsoleText(), "POST") {
 		t.Errorf("expected a console warning, got %q", e.ConsoleText())
 	}
-	e.Run(`var closed = 0; d.addEventListener('close', function(){ closed++ }); d.showModal();`)
+	e.Run(`var closes = 0; d.addEventListener('close', function(){ closes++ }); d.showModal();`)
 	e.Expect(`d.open + ':' + (document.activeElement === ok)`, "true:true")
 	e.Expect(`(function(){ try { d.show() } catch (e) { return e.name } })()`, "InvalidStateError")
 	e.Run(`ok.click()`)
-	e.Expect(`d.open + ':' + d.returnValue + ':' + closed`, "false:yes:0")
+	e.Expect(`d.open + ':' + d.returnValue + ':' + closes`, "false:yes:0")
 	e.RunTasks()
-	e.Expect(`closed`, "1")
+	e.Expect(`closes`, "1")
 	e.Run(`d.show(); d.close('bye')`)
 	e.RunTasks()
-	e.Expect(`d.returnValue + ':' + closed`, "bye:2")
+	e.Expect(`d.returnValue + ':' + closes`, "bye:2")
 	e.Run(`d.show(); d.oncancel = function(ev){ ev.preventDefault() }; d.requestClose('x')`)
 	e.Expect(`d.open`, "true")
 	e.Run(`d.oncancel = null; d.requestClose('y')`)
 	e.RunTasks()
-	e.Expect(`d.open + d.returnValue + closed`, "falsey3")
+	e.Expect(`d.open + d.returnValue + closes`, "falsey3")
 	formsNoErrors(t, e)
 }
 
@@ -391,10 +391,11 @@ func TestFormsImage(t *testing.T) {
 	e.Expect(`img.naturalWidth + 'x' + img.naturalHeight + ':' + img.complete`, "7x9:true")
 	e.Expect(`var img2 = new Image(); img2.naturalWidth + ':' + img2.width`, "0:0")
 	e.Expect(`img2.width = 12; img2.getAttribute('width')`, "12")
-	e.Run(`var res = ''; img.decode().then(function(){ res = 'ok' });
-	       var img3 = new Image(); img3.src = 'broken.png'; img3.decode().catch(function(e){ res += ':' + e.name });
+	e.Run(`var res = '', res3 = ''; img.decode().then(function(){ res = 'ok' });
+	       var img3 = new Image(); img3.src = 'broken.png'; img3.decode().catch(function(e){ res3 = e.name });
 	       img3.dispatchEvent(new Event('error'));`)
-	e.Expect(`res + ':' + img3.complete`, "ok:EncodingError:true")
+	e.RunTasks() // a decoded image's promise settles in a task
+	e.Expect(`res + ':' + res3 + ':' + img3.complete`, "ok:EncodingError:true")
 	e.Expect(`Image.length + ':' + Image.name + ':' + (Image.prototype === HTMLImageElement.prototype)`, "0:Image:true")
 	e.Expect(`(function(){ try { Image() } catch (e) { return e.name } })()`, "TypeError")
 	// Rendered size from layout: width attribute 30, no image → 30 wide.

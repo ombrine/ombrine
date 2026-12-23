@@ -1218,27 +1218,5 @@ func PercentEncodeAfterEncoding(name, s string, inSet func(c byte) bool, spaceAs
 // "%26%23N%3B", as the URL parser's query state requires. A query
 // inherited from base is kept as is.
 func ResolveEncoding(base *url.URL, ref, enc string) (*url.URL, error) {
-	u, err := Resolve(base, ref)
-	enc = OutputEncoding(enc)
-	if err != nil || enc == "UTF-8" || !specialSchemes[u.Scheme] || u.Scheme == "ws" || u.Scheme == "wss" {
-		return u, err
-	}
-	p := preprocessURL(ref)
-	if i := strings.IndexByte(p, '#'); i >= 0 {
-		p = p[:i]
-	}
-	i := strings.IndexByte(p, '?')
-	if i < 0 {
-		return u, nil
-	}
-	u.RawQuery = PercentEncodeAfterEncoding(enc, p[i+1:], isSpecialQueryByte, false)
-	u.ForceQuery = u.RawQuery == ""
-	return u, nil
-}
-
-// isSpecialQueryByte reports whether c is in the special-query
-// percent-encode set (besides C0 controls and non-ASCII, which
-// PercentEncodeAfterEncoding always encodes).
-func isSpecialQueryByte(c byte) bool {
-	return c == ' ' || c == '"' || c == '#' || c == '<' || c == '>' || c == '\''
+	return resolveWith(base, ref, QueryEncoder(enc))
 }

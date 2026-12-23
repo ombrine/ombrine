@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Another realm's built-ins on this realm's typed arrays, symbols, collections and frozen objects</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}</style></head>
+<body>
+<script>
+// Pattern of challenge scripts (Cloudflare Turnstile): take pristine built-ins from a fresh iframe.
+var f=document.createElement("iframe");f.style.cssText="width:20px;height:20px;border:0";document.body.appendChild(f);
+var W=f.contentWindow;
+function t(fn){try{return fn()}catch(e){return "threw:"+e.name}}
+var u=new TextEncoder().encode("abc");
+W.eval("var wm=new WeakMap(),ws=new WeakSet(),key={};wm.set(key,'v');ws.add(key);var arr=[1,2];function poke(x){x[0]=120;return x}");
+window.R={
+  binary:t(function(){return [W.ArrayBuffer.isView(u),W.ArrayBuffer.isView(new DataView(u.buffer)),W.Object.prototype.toString.call(u),W.Uint8Array.prototype.join.call(u,"-"),new W.TextDecoder().decode(u)]}),
+  shared:t(function(){var r=W.poke(u);return [u[0],r===u]}),
+  symbols:t(function(){var a=W.Symbol(),b=W.Symbol("d"),o={};o[a]=1;o[b]=2;return [typeof a,a===b,o[a],o[b],Object.getOwnPropertySymbols(o).length]}),
+  collections:t(function(){return [WeakMap.prototype.get.call(W.wm,W.key),WeakSet.prototype.has.call(W.ws,W.key)]}),
+  freeze:t(function(){var fa=Object.freeze(W.arr);var p=[3,4];W.Object.freeze(p);return [fa===W.arr,W.Object.isFrozen(W.arr),Object.isFrozen(p)]}),
+  letOf:t(function(){var s=0;for(let of=0;of<3;of++)s+=of;return s})
+};
+</script>
+</body></html>

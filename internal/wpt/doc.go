@@ -40,7 +40,7 @@
 // running; this is how lab runs become expectations).
 //
 // Suites (suites.go): dom; html (semantics/forms, scripting-1,
-// embedded-content without media-elements, html/dom, html/syntax); apis (url, encoding, console,
+// embedded-content without media-elements, html/dom, html/syntax); apis (url, urlpattern, encoding, console,
 // webidl); fetch (fetch/api/{basic,headers,request,response}, cors, xhr);
 // misc (FileAPI, streams, compression, WebCryptoAPI, workers,
 // webmessaging); cssom (css/cssom, css/css-syntax, css/*/parsing); layout

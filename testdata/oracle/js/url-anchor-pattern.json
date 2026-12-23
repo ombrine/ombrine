@@ -1,0 +1,60 @@
+{
+  "title": "URL records shared by URL, a/area decomposition, base URLs, IDNA, URLSearchParams init and URLPattern",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.anchorGetters"
+    },
+    {
+      "js": "R.anchorCredentials"
+    },
+    {
+      "js": "R.anchorSetters"
+    },
+    {
+      "js": "R.anchorInvalid"
+    },
+    {
+      "js": "R.anchorNoHref"
+    },
+    {
+      "js": "R.anchorFile"
+    },
+    {
+      "js": "R.opaqueSpaces"
+    },
+    {
+      "js": "R.hosts"
+    },
+    {
+      "js": "R.searchParamsRecord"
+    },
+    {
+      "js": "R.searchParamsIterator"
+    },
+    {
+      "js": "R.searchSetterParams"
+    },
+    {
+      "js": "R.urlpattern"
+    },
+    {
+      "js": "R.urlpatternString"
+    },
+    {
+      "js": "R.urlpatternBase"
+    },
+    {
+      "js": "R.urlpatternErrors"
+    },
+    {
+      "js": "R.urlpatternIgnoreCase"
+    },
+    {
+      "js": "R.windowOpenInvalid"
+    },
+    {
+      "js": "R.webkitURL"
+    }
+  ]
+}

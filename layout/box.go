@@ -62,7 +62,7 @@ type Box struct {
 
 	// text boxes
 	text   string
-	domOff int        // byte offset of text in the DOM text node's data (::first-letter splits)
+	domOff int       // byte offset of text in the DOM text node's data (::first-letter splits)
 	symbol markerSym // ::marker text of list-style-type disc/circle/square (painted as a shape)
 
 	// IFC root data
@@ -71,6 +71,9 @@ type Box struct {
 	ifcRoot  *Box // for inline-level descendants: their IFC root
 	baseline float64
 	hasBase  bool
+	// lastOff is the last baseline of a flex or grid container relative
+	// to its first (baseline)
+	lastOff float64
 
 	// list marker (outside markers are laid out with the list item)
 	marker *Box
@@ -92,6 +95,7 @@ type Box struct {
 	gridCols, gridRows []float64  // used track sizes (GridTracks)
 	gridColNames       [][]string // line names of gridCols (GridLineNames)
 	gridRowNames       [][]string
+	subgrid            *fc.Subgrid // parent tracks when a subgrid (fcglue.go SetSubgrid)
 
 	// table data
 	colSpan, rowSpan int
@@ -103,11 +107,19 @@ type Box struct {
 	staticX, staticY float64 // static position relative to parent origin (abspos)
 	relX, relY       float64 // relative positioning offset applied
 
+	anc *anchorState // anchor positioning (anchor.go); nil: not anchored
+
 	// scrolling (scroll containers)
 	sbW, sbH         float64 // classic scrollbar gutters (included in padding.Right / padding.Bottom)
 	scrollX, scrollY float64
 	scrollW, scrollH float64 // scrollable overflow size (padding box based)
 	ovfl             geom4   // ink/scrollable overflow rect relative to border-box origin
+
+	// autoH is the border-box height the last layout gave b's contents
+	// before its height / min-height / max-height applied (Blink's
+	// intrinsic block size; the flex automatic minimum's content size
+	// suggestion); < 0 when that layout did not compute one
+	autoH float64
 
 	// cached intrinsic sizes (generation-tagged), keyed by the containing
 	// block width: one slot for an indefinite one (cbW < 0), one for the
@@ -122,8 +134,7 @@ type Box struct {
 	// incremental layout (incremental.go)
 	lc      *layoutEntry // inputs and result of the last layoutInside
 	reuse   *Box         // carry-over candidate (during carry only)
-	asig    uint32       // attribute signature of the element (build time)
-	lsig    uint32       // lang/xml:lang signature of the element (build time)
+	attrs   []dom.Attr   // the element's attributes but class, style and id (build time snapshot)
 	cpass   uint32       // carry pass that claimed this (old) box
 	cdesc   uint32       // carry pass that claimed a descendant of this (old) box
 	escMark uint64       // escSeq of the last escaping-abspos scan that saw it
@@ -131,15 +142,25 @@ type Box struct {
 	// flStyle is the element's ::first-line style when it applies (build)
 	flStyle *css.ComputedStyle
 	// subtree reuse by the builder (incremental.go prebuilt)
-	src        *css.ComputedStyle // the resolver's style of the element (build time)
-	psig, csig uint64             // pseudo-element styles, flat-tree children (build time)
-	nsub       int32              // boxes in the subtree (subStats)
-	hsub       int16              // height of the subtree (subStats)
-	vol        uint8              // why the builder may not reuse the subtree (subStats)
-	oldInline  bool               // (prebuilt) inline before the builder reused it
-	clean      uint32             // prebuild stamp of the walk that found the subtree unchanged
-	prebuilt   uint32             // prebuild stamp of the build that reused the subtree
-	oldPar     *Box               // (prebuilt) parent in the previous tree
+	src       *css.ComputedStyle // the resolver's style of the element (build time)
+	pse       *pseudoSnap        // pseudo-element styles (build time; nil: none)
+	kids      []childSnap        // flat-tree children (build time snapshot)
+	nsub      int32              // boxes in the subtree (subStats)
+	hsub      int16              // height of the subtree (subStats)
+	vol       uint8              // why the builder may not reuse the subtree (subStats)
+	oldInline bool               // (prebuilt) inline before the builder reused it
+	clean     uint32             // prebuild stamp of the walk that found the subtree unchanged
+	cleanDeep uint32             // prebuild stamp: unchanged since the previous build, descendants not visited
+	kept      uint32             // carry pass that placed this old subtree in the new tree (Tree.keepPass)
+	idxMark   uint32             // carry pass whose index update added this box (indexChanges)
+	swapAt    uint64             // assignSeq when a style in the subtree was last swapped (markSwaps)
+	ovSeq     uint64             // assignSeq when its overflow was last computed (overflowOf)
+	ovUnreach bool               // its overflow left out a box wholly in the unreachable overflow region (overflowOf)
+	aseq      uint64             // assignSeq of the last assign that reached the box (display.go)
+	amade     uint32             // its layout entry's pass then (lc.made; 0: none)
+	sflags    uint8              // what the subtree contains (subStats: sub* bits)
+	prebuilt  uint32             // prebuild stamp of the build that reused the subtree
+	oldPar    *Box               // (prebuilt) parent in the previous tree
 
 	// per-pass layout scratch
 	lastCBW float64
@@ -346,4 +367,5 @@ type layoutCacheEntry struct {
 	w, h, cbW, cbH float64
 	height, base   float64
 	lastBase       float64
+	autoH          float64 // Box.autoH of that layout
 }

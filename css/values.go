@@ -27,13 +27,33 @@ const (
 	UnitRic
 	UnitLh
 	UnitRlh
-	// viewport-relative (s/l/d variants fold to these)
+	// viewport-relative
 	UnitVw
 	UnitVh
 	UnitVi
 	UnitVb
 	UnitVmin
 	UnitVmax
+	// small/large/dynamic viewport variants (resolve like the v* units;
+	// kept apart for serialization), in UnitVw..UnitVmax order
+	UnitSvw
+	UnitSvh
+	UnitSvi
+	UnitSvb
+	UnitSvmin
+	UnitSvmax
+	UnitLvw
+	UnitLvh
+	UnitLvi
+	UnitLvb
+	UnitLvmin
+	UnitLvmax
+	UnitDvw
+	UnitDvh
+	UnitDvi
+	UnitDvb
+	UnitDvmin
+	UnitDvmax
 	// container-relative (resolved against the small viewport when no container)
 	UnitCqw
 	UnitCqh
@@ -79,9 +99,9 @@ var unitNames = map[string]Unit{
 	"ch": UnitCh, "rch": UnitRch, "cap": UnitCap, "rcap": UnitRcap, "ic": UnitIc, "ric": UnitRic,
 	"lh": UnitLh, "rlh": UnitRlh,
 	"vw": UnitVw, "vh": UnitVh, "vi": UnitVi, "vb": UnitVb, "vmin": UnitVmin, "vmax": UnitVmax,
-	"svw": UnitVw, "svh": UnitVh, "svi": UnitVi, "svb": UnitVb, "svmin": UnitVmin, "svmax": UnitVmax,
-	"lvw": UnitVw, "lvh": UnitVh, "lvi": UnitVi, "lvb": UnitVb, "lvmin": UnitVmin, "lvmax": UnitVmax,
-	"dvw": UnitVw, "dvh": UnitVh, "dvi": UnitVi, "dvb": UnitVb, "dvmin": UnitVmin, "dvmax": UnitVmax,
+	"svw": UnitSvw, "svh": UnitSvh, "svi": UnitSvi, "svb": UnitSvb, "svmin": UnitSvmin, "svmax": UnitSvmax,
+	"lvw": UnitLvw, "lvh": UnitLvh, "lvi": UnitLvi, "lvb": UnitLvb, "lvmin": UnitLvmin, "lvmax": UnitLvmax,
+	"dvw": UnitDvw, "dvh": UnitDvh, "dvi": UnitDvi, "dvb": UnitDvb, "dvmin": UnitDvmin, "dvmax": UnitDvmax,
 	"cqw": UnitCqw, "cqh": UnitCqh, "cqi": UnitCqi, "cqb": UnitCqb, "cqmin": UnitCqmin, "cqmax": UnitCqmax,
 	"cm": UnitCm, "mm": UnitMm, "q": UnitQ, "in": UnitIn, "pt": UnitPt, "pc": UnitPc,
 	"fr": UnitFr, "deg": UnitDeg, "rad": UnitRad, "grad": UnitGrad, "turn": UnitTurn,
@@ -93,7 +113,10 @@ var unitStrings = map[Unit]string{
 	UnitNumber: "", UnitPx: "px", UnitPercent: "%", UnitEm: "em", UnitRem: "rem", UnitEx: "ex",
 	UnitRex: "rex", UnitCh: "ch", UnitRch: "rch", UnitCap: "cap", UnitRcap: "rcap", UnitIc: "ic",
 	UnitRic: "ric", UnitLh: "lh", UnitRlh: "rlh", UnitVw: "vw", UnitVh: "vh", UnitVi: "vi",
-	UnitVb: "vb", UnitVmin: "vmin", UnitVmax: "vmax", UnitCqw: "cqw", UnitCqh: "cqh",
+	UnitVb: "vb", UnitVmin: "vmin", UnitVmax: "vmax",
+	UnitSvw: "svw", UnitSvh: "svh", UnitSvi: "svi", UnitSvb: "svb", UnitSvmin: "svmin", UnitSvmax: "svmax",
+	UnitLvw: "lvw", UnitLvh: "lvh", UnitLvi: "lvi", UnitLvb: "lvb", UnitLvmin: "lvmin", UnitLvmax: "lvmax",
+	UnitDvw: "dvw", UnitDvh: "dvh", UnitDvi: "dvi", UnitDvb: "dvb", UnitDvmin: "dvmin", UnitDvmax: "dvmax", UnitCqw: "cqw", UnitCqh: "cqh",
 	UnitCqi: "cqi", UnitCqb: "cqb", UnitCqmin: "cqmin", UnitCqmax: "cqmax", UnitCm: "cm",
 	UnitMm: "mm", UnitQ: "q", UnitIn: "in", UnitPt: "pt", UnitPc: "pc", UnitFr: "fr",
 	UnitDeg: "deg", UnitRad: "rad", UnitGrad: "grad", UnitTurn: "turn", UnitS: "s", UnitMs: "ms",
@@ -307,6 +330,8 @@ func (l Length) String() string {
 			return "0px"
 		}
 		return l.Calc.String()
+	case l.Calc != nil && l.Calc.Op == CalcSize:
+		return l.Calc.String()
 	case l.Unit == UnitFitContent && l.Calc != nil:
 		s := l.Calc.String()
 		if strings.HasPrefix(s, "calc(") && l.Calc.Op == CalcValue {
@@ -327,11 +352,17 @@ type lengthCtx struct {
 	vertical                   bool       // writing mode for vi/vb
 	cq                         *cqCtx     // container query units (nil: viewport)
 	fu                         *fontUnits // ex/ch/cap/ic from font metrics (nil: fixed ratios)
+	el                         Element    // element being styled: sibling-index() / sibling-count() (may be nil)
+	csize                      float64    // value of the calc-size() size keyword, when csizeOK
+	csizeOK                    bool
 }
 
 func (c *lengthCtx) toCanonical(v float64, u Unit) (float64, bool) {
 	if f, ok := canonicalFactor(u); ok {
 		return v * f, true
+	}
+	if u >= UnitSvw && u <= UnitDvmax {
+		u = UnitVw + (u-UnitSvw)%6
 	}
 	switch u {
 	case UnitEm:
@@ -402,6 +433,9 @@ func (c *lengthCtx) toCanonical(v float64, u Unit) (float64, bool) {
 
 // absolutize converts a specified length to its computed form.
 func (c *lengthCtx) absolutize(l Length) Length {
+	if l.IsCalcSize() {
+		return Length{Unit: l.Unit, Calc: simplifyCalc(l.Calc, calcEnv{lc: c}, 0)}
+	}
 	switch l.Unit {
 	case UnitPx, UnitPercent, UnitFr:
 		return l
@@ -529,17 +563,20 @@ func (p *vcur) rest() []ComponentValue { return trimWS(p.v[p.i:]) }
 type numFlags uint16
 
 const (
-	fNeg       numFlags = 1 << iota // negative values allowed
-	fPct                            // percentages allowed
-	fNum                            // unitless numbers allowed as px (SVG / quirks)
-	fFr                             // flex (fr) allowed
-	fNoZeroNum                      // unitless 0 not allowed
+	fNeg        numFlags = 1 << iota // negative values allowed
+	fPct                             // percentages allowed
+	fNum                             // unitless numbers allowed as px (SVG / quirks)
+	fFr                              // flex (fr) allowed
+	fNoZeroNum                       // unitless 0 not allowed
+	fAnchor                          // anchor() allowed (inset properties; anchor.go)
+	fAnchorSize                      // anchor-size() allowed (inset, margin and sizing properties)
 )
 
 func isMathFunction(name string) bool {
 	switch asciiLower(name) {
 	case "calc", "-webkit-calc", "-moz-calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign",
-		"sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp":
+		"sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp",
+		"progress", "sibling-index", "sibling-count":
 		return true
 	}
 	return false
@@ -583,10 +620,14 @@ func parseLengthCV(c *ComponentValue, f numFlags) (Length, bool) {
 		}
 		return Length{}, false
 	case FunctionToken:
-		if !isMathFunction(c.Value) {
+		if !isMathFunction(c.Value) && !(f&fAnchor != 0 && c.IsFunction("anchor")) && !(f&fAnchorSize != 0 && c.IsFunction("anchor-size")) {
 			return Length{}, false
 		}
-		n, cat, ok := parseCalcFunc(c, nil)
+		pct := catNumber
+		if f&fPct != 0 {
+			pct = catLength
+		}
+		n, cat, ok := parseCalcFuncPctA(c, pct, f&fAnchor != 0, f&fAnchorSize != 0)
 		if !ok {
 			return Length{}, false
 		}
@@ -631,6 +672,10 @@ func parseLengthCV(c *ComponentValue, f numFlags) (Length, bool) {
 // catLengthPercent is the category of a sum mixing lengths and percentages.
 const catLengthPercent unitCat = 200
 
+// catNumberPct is a number computed from percentages (calc(10% / 20%)):
+// valid only where percentages are.
+const catNumberPct unitCat = 201
+
 // parseNumberCV parses a <number> (including math functions).
 func parseNumberCV(c *ComponentValue) (float64, bool) {
 	if c == nil {
@@ -643,19 +688,33 @@ func parseNumberCV(c *ComponentValue) (float64, bool) {
 		if !isMathFunction(c.Value) {
 			return 0, false
 		}
-		n, cat, ok := parseCalcFunc(c, nil)
+		n, cat, ok := parseCalcFuncPct(c, catNumber)
 		if !ok || cat != catNumber {
 			return 0, false
 		}
-		var lc lengthCtx
-		lc.fontSize, lc.rootFontSize = 16, 16
-		v := n.simplify(&lc)
+		v := provisionalFold(n)
 		if v.Op != CalcValue {
 			return 0, false
 		}
 		return clampFinite(nanTo0(v.Value)), true
 	}
 	return 0, false
+}
+
+// provisionalFold evaluates a math function at parse time, with default
+// font metrics, a zero viewport and tree-counting functions as 1;
+// declarations whose value depends on the element are re-resolved at
+// computed-value time (see needsComputeMath).
+func provisionalFold(n *CalcNode) *CalcNode {
+	lc := lengthCtx{fontSize: 16, rootFontSize: 16, lineHeight: 16 * 1.2, rootLineHeight: 16 * 1.2}
+	return simplifyCalc(n, calcEnv{lc: &lc, provisional: true}, 0)
+}
+
+// provisionalFoldPct is provisionalFold where percentages are fractions
+// of 1 (<number> | <percentage> contexts).
+func provisionalFoldPct(n *CalcNode) *CalcNode {
+	lc := lengthCtx{fontSize: 16, rootFontSize: 16, lineHeight: 16 * 1.2, rootLineHeight: 16 * 1.2}
+	return simplifyCalc(n, calcEnv{lc: &lc, provisional: true, pctNumber: true}, 0)
 }
 
 // parseIntegerCV parses an <integer> (calc() results are rounded).
@@ -698,20 +757,17 @@ func parseNumberOrPercentCV(c *ComponentValue) (float64, bool) {
 		return c.Num / 100, true
 	}
 	if c.Type == FunctionToken && isMathFunction(c.Value) {
-		n, cat, ok := parseCalcFunc(c, nil)
+		n, cat, ok := parseCalcFuncPct(c, catNumber)
 		if !ok {
 			return 0, false
 		}
-		var lc lengthCtx
-		v := n.simplify(&lc)
-		if v.Op != CalcValue {
+		v := provisionalFoldPct(n)
+		if v.Op != CalcValue || v.Unit != UnitNumber {
 			return 0, false
 		}
 		switch cat {
-		case catNumber:
-			return nanTo0(v.Value), true
-		case catPercent:
-			return nanTo0(v.Value) / 100, true
+		case catNumber, catNumberPct, catPercent:
+			return clampFinite(nanTo0(v.Value)), true
 		}
 		return 0, false
 	}
@@ -741,14 +797,18 @@ func parseDimensionCV(c *ComponentValue, want unitCat, allowZeroNumber bool) (fl
 		if !isMathFunction(c.Value) {
 			return 0, false
 		}
-		n, cat, ok := parseCalcFunc(c, nil)
+		n, cat, ok := parseCalcFuncPct(c, catNumber)
 		if !ok || cat != want {
 			return 0, false
 		}
-		var lc lengthCtx
-		v := n.simplify(&lc)
+		v := provisionalFold(n)
 		if v.Op != CalcValue {
 			return 0, false
+		}
+		if want == catAngle {
+			// a multiple of 360deg: infinite angles act like 0deg
+			const bigAngle = 360 * 1e6
+			return math.Max(-bigAngle, math.Min(bigAngle, nanTo0(v.Value))), true
 		}
 		return clampFinite(nanTo0(v.Value)), true
 	}

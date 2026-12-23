@@ -468,7 +468,11 @@ func (w *Window) keyframesValue(kfs []waKeyframe) js.Value {
 func scriptKeyframes(kfs []waKeyframe) []anim.ScriptKeyframe {
 	out := make([]anim.ScriptKeyframe, 0, len(kfs))
 	for _, k := range kfs {
-		out = append(out, anim.ScriptKeyframe{Offset: k.computed, Easing: k.easing, Props: k.compiled})
+		sk := anim.ScriptKeyframe{Offset: k.computed, Easing: k.easing, Props: k.compiled}
+		if k.composite != "" && k.composite != "auto" {
+			sk.Composite, sk.HasComposite = compositeOp(k.composite), true
+		}
+		out = append(out, sk)
 	}
 	return out
 }

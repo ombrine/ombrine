@@ -27,6 +27,7 @@ type scrollDrag struct {
 
 type inputState struct {
 	hover      *dom.Node
+	hitMemo    hitMemo // last hit test (hitmemo.go)
 	mx, my     float64 // pointer, viewport CSS px
 	haveMouse  bool
 	buttons    int
@@ -145,6 +146,12 @@ func (p *Page) handleInput(ev platform.Event) {
 		ds.handleMouse(e)
 	case platform.WheelEvent:
 		ds.in.mods = e.Mods
+		if e.Mods.Ctrl() {
+			// Ctrl+wheel zooms (the browser's business, wheelzoom.go):
+			// the page sees the event but nothing scrolls
+			ds.zoomWheel(e)
+			break
+		}
 		ds.handleWheel(e)
 	case platform.KeyEvent:
 		kd := p.keyTarget()
@@ -179,7 +186,7 @@ func (ds *docState) hit(vx, vy float64) (*dom.Node, geom.Point) {
 	var n *dom.Node
 	var local geom.Point
 	if t != nil {
-		n, local = t.HitTest(vx+ds.scrollX, vy+ds.scrollY)
+		n, local = ds.hitNode(t, vx, vy)
 	}
 	for n != nil && n.Type != dom.ElementNode {
 		n = n.Parent
@@ -217,8 +224,11 @@ func (ds *docState) fireMouse(target *dom.Node, typ string, bubbles, cancelable 
 	}
 	iface := "MouseEvent"
 	cp := *d
-	if strings.HasPrefix(typ, "pointer") {
+	if strings.HasPrefix(typ, "pointer") || strings.HasSuffix(typ, "pointercapture") {
 		iface = "PointerEvent"
+		// the click count belongs to mouse and click events: pointer
+		// events report detail 0 (Pointer Events 3)
+		cp.Detail = 0
 		if typ != "pointerdown" && typ != "pointerup" {
 			// no button changed state (Pointer Events: button -1)
 			cp.Button = -1
@@ -629,8 +639,8 @@ func (ds *docState) updateCursorStatus() {
 	if t == nil {
 		return
 	}
-	x, y := in.mx+ds.scrollX, in.my+ds.scrollY
-	cur := platform.CursorFromCSS(t.CursorAt(x, y))
+	h := ds.hitInfo(t, in.mx, in.my)
+	cur := platform.CursorFromCSS(h.Cursor)
 	if in.popup != nil {
 		cur = platform.CursorDefault
 	}
@@ -641,7 +651,7 @@ func (ds *docState) updateCursorStatus() {
 		}
 	}
 	status := ""
-	if l := t.LinkAt(x, y); l != nil {
+	if l := h.Link; l != nil {
 		status = l.ResolveURLAttr("href")
 		if status == "" {
 			status, _ = l.GetAttribute("href")

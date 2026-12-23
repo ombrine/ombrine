@@ -160,6 +160,7 @@ type item struct {
 	lastRes    fc.Result
 	measOK     bool
 	measH      float64
+	measC      float64 // content height of the measurement (see fc.Result.ContentHeight)
 }
 
 // cw returns the cached, sanitized ContentWidths.
@@ -182,6 +183,7 @@ func (f *item) layout(w, h, cbW, cbH float64) fc.Result {
 	}
 	r := f.it.Layout(w, h, cbW, cbH)
 	r.Height = nonneg(r.Height)
+	r.ContentHeight = fc.Clamp(nonneg(r.ContentHeight))
 	if h >= 0 {
 		// A forced size is authoritative.
 		r.Height = h

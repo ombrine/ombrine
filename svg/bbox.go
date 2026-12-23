@@ -56,12 +56,13 @@ func (r *renderer) bboxContent(cx *ctx, n *dom.Node, cs *css.ComputedStyle, mode
 		vp, ok := r.imageRect(cx, n, cs, sp)
 		return vp, ok
 	case "use":
-		target := r.hrefElement(n)
+		target := r.useTarget(n)
 		if target == nil || cx.useDepth >= MaxUseDepth || r.active[target] || target.Contains(n) {
 			return geom.Rect{}, false
 		}
 		r.active[target] = true
 		defer delete(r.active, target)
+		defer r.enterDoc(target)()
 		sub := *cx
 		sub.useDepth++
 		sub.depth++

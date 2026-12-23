@@ -202,9 +202,11 @@ func (w *Window) installShadowDOM() {
 		}
 		w.shadowStateOf(n).adopted = w.NewArray(vals...)
 		if r := w.host.Resolver(); r != nil {
-			r.SetAdoptedSheets(n, sheets)
+			r.SetAdoptedSheets(n, sheets) // re-collected and diffed at the next sync
+			w.host.RequestRender()
+		} else {
+			w.cssomChanged()
 		}
-		w.cssomChanged()
 	})
 	sr.Method("getSelection", 0, func(c *Call) js.Value { return w.getSelection() })
 	sr.Method("elementFromPoint", 2, func(c *Call) js.Value {

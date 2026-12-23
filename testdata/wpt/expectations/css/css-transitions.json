@@ -2,6 +2,246 @@
  "comment": "WPT expectations for css/css-transitions/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
  "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
  "tests": {
+  "/css/css-transitions/AnimationEffect-getComputedTiming.tentative.html": {
+   "fail": [
+    "currentIteration of a finished transition",
+    "progress of a finished transition"
+   ]
+  },
+  "/css/css-transitions/CSSTransition-canceling.tentative.html": {
+   "fail": [
+    "After canceling a finished transition, it can still be re-used",
+    "After canceling a transition, it can still be re-used",
+    "After canceling a transition, updating transition properties doesn't make it live again",
+    "Animated style is cleared after canceling a running CSS transition"
+   ]
+  },
+  "/css/css-transitions/CSSTransition-currentTime.tentative.html": {
+   "fail": [
+    "Setting currentTime to null on a CSS transition throws",
+    "Skipping backwards through transition",
+    "Skipping forwards through transition",
+    "Transition reversing behavior respects currentTime and uses the transition's current position.",
+    "currentTime can be used to seek a CSS transition"
+   ]
+  },
+  "/css/css-transitions/CSSTransition-effect.tentative.html": {
+   "fail": [
+    "A transition with a replaced effect still exhibits the regular transition reversing behavior",
+    "After setting a new keyframe effect on a play-pending transition, the transition remains pending",
+    "After setting a new keyframe effect with a shorter duration, the transition becomes finished",
+    "After setting a transition's effect to null, it becomes finished",
+    "After setting a transition's effect to null, style is updated"
+   ]
+  },
+  "/css/css-transitions/CSSTransition-finished.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-transitions/CSSTransition-not-canceling.tentative.html": {
+   "fail": [
+    "Setting \"display: none\" with \"display\" set to transition using \"display 100s allow-discrete\" does not cancel running transitions",
+    "Setting \"display: none\" with \"display\" set to transition using \"display 100s, all allow-discrete 100s\" does not cancel running transitions"
+   ]
+  },
+  "/css/css-transitions/CSSTransition-ready.tentative.html": {
+   "fail": [
+    "ready promise is rejected when a transition is canceled by changing the transition property to something not interpolable",
+    "ready promise is rejected when a transition is canceled by updating transition-property"
+   ]
+  },
+  "/css/css-transitions/CSSTransition-startTime.tentative.html": {
+   "fail": [
+    "Seeking a transition using start time dispatches transition events",
+    "The start time can be set to seek a transition",
+    "The start time of a transition can be set",
+    "The start time of transitions is based on when they are generated"
+   ]
+  },
+  "/css/css-transitions/Document-getAnimations.tentative.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "CSS Transitions targetting (pseudo-)elements should have correct order after sorting",
+    "CSS Transitions targetting (pseudo-)elements should have correct order after sorting (::marker)",
+    "getAnimations for CSS Transitions sort by transition generation"
+   ]
+  },
+  "/css/css-transitions/Element-getAnimations.tentative.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "getAnimations sorts transitions by when they were generated"
+   ]
+  },
+  "/css/css-transitions/KeyframeEffect-getKeyframes.tentative.html": {
+   "fail": [
+    "KeyframeEffect.getKeyframes() returns expected frames for a custom property transition"
+   ]
+  },
+  "/css/css-transitions/KeyframeEffect-setKeyframes.tentative.html": {
+   "fail": [
+    "A transition with replaced kefyrames and composite 'add' exhibits normal reversing behavior, and the effect is not double counted when calculating the before change style",
+    "A transition with replaced keyframes animating a different property still exhibits normal reversing behavior  (reversing from the base value).",
+    "A transition with replaced keyframes animating nothing on a property being controlled by another modified transition exhibits normal reversing behavior and reverses from the other transition's current value.",
+    "A transition with replaced keyframes animating nothing still exhibits normal reversing behavior (reversing from the base value).",
+    "A transition with replaced keyframes animating the same property still exhibits normal reversing behavior.",
+    "Keyframes set using setKeyframes() are reflected in computed style for a running transition"
+   ]
+  },
+  "/css/css-transitions/KeyframeEffect-target.tentative.html": {
+   "fail": [
+    "effect.target from the script-generated animation should return the same CSSPseudoElement object as that from the CSS generated transition",
+    "effect.target should return the same CSSPseudoElement object each time"
+   ]
+  },
+  "/css/css-transitions/after-change-style-inherited-try-fallback.html": {
+   "fail": [
+    "Position fallback correctly applied to after-change style"
+   ]
+  },
+  "/css/css-transitions/after-change-style-inherited.html": {
+   "fail": [
+    "@container rules apply to after-change style",
+    "@starting-style rules should not apply to after-change style",
+    "Start .inner transition based on inherited after-change background-color from .outer (lime)",
+    "Start .inner transition based on inherited after-change color from .outer (lime)",
+    "Start inner transitions based on inherited after-change color and word-spacing from two different ancestors"
+   ]
+  },
+  "/css/css-transitions/all-interpolates-same-as-explicit-property.html": {
+   "fail": [
+    "transition:all interpolates the same as transition:the-actual-property 15"
+   ]
+  },
+  "/css/css-transitions/animations/animate-with-color-mix-variadic.html": {
+   "fail": [
+    "Transition from color-mix with one color and currentcolor to legacy rgb",
+    "Transition from color-mix with three colors and currentcolor to legacy rgb",
+    "Transition from color-mix with three colors to legacy rgb",
+    "Transition from legacy rgb to color-mix with one color and currentcolor",
+    "Transition from legacy rgb to color-mix with three colors",
+    "Transition from legacy rgb to color-mix with three colors and currentcolor"
+   ]
+  },
+  "/css/css-transitions/animations/animate-with-color-mix.html": {
+   "fail": [
+    "Transition from color-mix to legacy rgb",
+    "Transition from color-mix to srgb",
+    "Transition from color-mix with transparency to legacy rgba",
+    "Transition from legacy rgb to color-mix",
+    "Transition from legacy rgba to color-mix with transparency",
+    "Transition from srgb to color-mix"
+   ]
+  },
+  "/css/css-transitions/animations/change-duration-during-transition.html": {
+   "fail": [
+    "Transition duration change should not affect transition in progress"
+   ]
+  },
+  "/css/css-transitions/animations/move-after-transition.html": {
+   "fail": [
+    "Move after transition."
+   ]
+  },
+  "/css/css-transitions/animations/transition-end-event-shorthands.html": {
+   "fail": [
+    "Transition end events generated for transition on shorthand property"
+   ]
+  },
+  "/css/css-transitions/animations/transition-timing-function.html": {
+   "fail": [
+    "Ensure that transition easing functions are properly applied."
+   ]
+  },
+  "/css/css-transitions/color-mix-interrupted-transition-serialization.tentative.html": {
+   "fail": [
+    "Typed OM serializes an overshooting step in an interrupted currentcolor transition",
+    "Typed OM serializes interrupted currentcolor transitions as nested color-mix() calls"
+   ]
+  },
+  "/css/css-transitions/currentcolor-animation-001.html": {
+   "fail": [
+    "Transition does not occur when the value is currentcolor and color changes"
+   ]
+  },
+  "/css/css-transitions/currentcolor-interrupted-transition.html": {
+   "fail": [
+    "1 interrupted transition(s) involving currentcolor resolve correctly",
+    "2 interrupted transition(s) involving currentcolor resolve correctly",
+    "3 interrupted transition(s) involving currentcolor resolve correctly",
+    "60 interrupted transition(s) involving currentcolor resolve correctly"
+   ]
+  },
+  "/css/css-transitions/custom-property-and-allow-discrete.html": {
+   "fail": [
+    "It is possible to transition an unregistered custom property using \"transition-behavior: allows-discrete\"",
+    "It is possible to transition an unregistered custom property using \"transition-behavior: allows-discrete\" when setting \"transition-property\" in the style change that yields the transition"
+   ]
+  },
+  "/css/css-transitions/disconnected-element-001.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-transitions/display-none-cancels-finished-transition.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-transitions/display-none-exit-transition-not-cancelled.tentative.html": {
+   "fail": [
+    "A display:none exit transition runs to completion and fires transitionend"
+   ]
+  },
+  "/css/css-transitions/display-none-transition-finished.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "Closing dialog allow-discrete transitions finish cleanly without canceling",
+    "Completed display transition finishes while still-running sibling transition cancels",
+    "Hiding popover allow-discrete transitions finish cleanly without canceling",
+    "Light-dismissing popover via pointer click finishes allow-discrete transitions without canceling",
+    "On-demand style flush to display:none after popover transitions reach end does not cancel them",
+    "On-demand style flush to display:none after transitions reach end does not cancel them"
+   ]
+  },
+  "/css/css-transitions/event-dispatch.tentative.html": {
+   "fail_others": true,
+   "pass": [
+    "Active -\u003e Idle, no delay (display: none)",
+    "Active -\u003e Idle, with negative delay (display: none)",
+    "Before -\u003e Idle (display: none)",
+    "Call Animation.cancel after canceling transition.",
+    "Call Animation.cancel after restarting transition immediately",
+    "Idle -\u003e Before",
+    "Idle -\u003e Pending or Before",
+    "Replacing a running transition and forcing to flush the style together should get the correct event order",
+    "Replacing a running transition should get transitioncancel earlier than transitionrun and transitionstart"
+   ]
+  },
+  "/css/css-transitions/events-006.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-transitions/events-008.html": {
+   "fail": [
+    "transitionend event has animation property and its value is the corresponding CSSTransition object",
+    "transitionrun event has animation property and its value is the corresponding CSSTransition object",
+    "transitionstart event has animation property and its value is the corresponding CSSTransition object"
+   ]
+  },
+  "/css/css-transitions/idlharness-2.html": {
+   "fail_others": true,
+   "pass": [
+    "CSSTransition interface object length",
+    "CSSTransition interface object name",
+    "CSSTransition interface: attribute transitionProperty",
+    "CSSTransition interface: existence and properties of interface object",
+    "CSSTransition interface: existence and properties of interface prototype object",
+    "CSSTransition interface: existence and properties of interface prototype object's \"constructor\" property",
+    "CSSTransition interface: existence and properties of interface prototype object's @@unscopables property",
+    "idl_test setup",
+    "idl_test validation"
+   ]
+  },
+  "/css/css-transitions/non-rendered-element-002.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-transitions/non-rendered-element-004.tentative.html": {
+   "status": "TIMEOUT"
+  },
   "/css/css-transitions/parsing/starting-style-parsing.html": {
    "fail": [
     "@starting-style () is not valid",
@@ -28,7 +268,6 @@
   },
   "/css/css-transitions/parsing/transition-timing-function-computed.html": {
    "fail": [
-    "Property transition-timing-function value 'steps(calc(2 * sibling-index()), jump-none)'",
     "Property transition-timing-function value 'steps(calc(2 * sign(1em - 1000px)), jump-none)'",
     "Property transition-timing-function value 'steps(calc(2 * sign(1em - 1000px)), start)'",
     "Property transition-timing-function value 'steps(sibling-index(), jump-none)'"
@@ -41,6 +280,272 @@
     "e.style['transition-timing-function'] = \"steps(2, end)\" should set the property value",
     "e.style['transition-timing-function'] = \"steps(2, jump-end)\" should set the property value",
     "e.style['transition-timing-function'] = \"steps(sibling-index(), jump-none)\" should set the property value"
+   ]
+  },
+  "/css/css-transitions/properties-value-001.html": {
+   "fail": [
+    "color color(rgba) / events",
+    "text-decoration-inset auto-length(keyword) / events",
+    "text-decoration-inset auto-length(keyword) / values",
+    "text-decoration-inset length(cm) / events",
+    "text-decoration-inset length(cm) / values",
+    "text-decoration-inset length(em) / events",
+    "text-decoration-inset length(em) / values",
+    "text-decoration-inset length(ex) / events",
+    "text-decoration-inset length(ex) / values",
+    "text-decoration-inset length(in) / events",
+    "text-decoration-inset length(in) / values",
+    "text-decoration-inset length(mm) / events",
+    "text-decoration-inset length(mm) / values",
+    "text-decoration-inset length(pc) / events",
+    "text-decoration-inset length(pc) / values",
+    "text-decoration-inset length(pt) / events",
+    "text-decoration-inset length(pt) / values",
+    "text-decoration-inset length(px) / events",
+    "text-decoration-inset length(px) / values",
+    "text-decoration-inset percentage(%) / events",
+    "text-decoration-inset percentage(%) / values",
+    "visibility visibility(keyword) / events",
+    "visibility visibility(keyword) / values"
+   ]
+  },
+  "/css/css-transitions/properties-value-002.html": {
+   "fail": [
+    "vertical-align vertical(keyword) / events",
+    "vertical-align vertical(keyword) / values"
+   ]
+  },
+  "/css/css-transitions/properties-value-003.html": {
+   "fail": [
+    "background-image image(data) / events",
+    "background-image image(data) / values",
+    "background-image image(gradient) / events",
+    "background-image image(gradient) / values",
+    "background-image image(url) / events",
+    "background-image image(url) / values",
+    "background-size background-size(keyword) / events",
+    "background-size background-size(keyword) / values",
+    "column-height length(cm) / events",
+    "column-height length(cm) / values",
+    "column-height length(em) / events",
+    "column-height length(em) / values",
+    "column-height length(ex) / events",
+    "column-height length(ex) / values",
+    "column-height length(in) / events",
+    "column-height length(in) / values",
+    "column-height length(mm) / events",
+    "column-height length(mm) / values",
+    "column-height length(pc) / events",
+    "column-height length(pc) / values",
+    "column-height length(pt) / events",
+    "column-height length(pt) / values",
+    "column-height length(px) / events",
+    "column-height length(px) / values",
+    "display display(block to inline-block) / events",
+    "display display(block to inline-block) / values",
+    "display display(static to absolute) / events",
+    "display display(static to absolute) / values",
+    "object-view-box object-view-box(inset) / events",
+    "object-view-box object-view-box(inset) / values",
+    "object-view-box object-view-box(rect) / events",
+    "object-view-box object-view-box(rect) / values",
+    "object-view-box object-view-box(xywh) / events",
+    "object-view-box object-view-box(xywh) / values",
+    "position position(absolute to fixed) / events",
+    "position position(absolute to fixed) / values",
+    "position position(relative to absolute) / events",
+    "position position(relative to absolute) / values",
+    "position position(static to absolute) / events",
+    "position position(static to absolute) / values"
+   ]
+  },
+  "/css/css-transitions/properties-value-implicit-001.html": {
+   "fail": [
+    "text-decoration-inset length-em(em) / events",
+    "text-decoration-inset length-em(em) / values"
+   ]
+  },
+  "/css/css-transitions/properties-value-inherit-001.html": {
+   "fail": [
+    "font-size length(em) / values",
+    "font-size percentage(%) / values",
+    "text-decoration-inset auto-length(keyword) / events",
+    "text-decoration-inset auto-length(keyword) / values",
+    "text-decoration-inset length(cm) / events",
+    "text-decoration-inset length(cm) / values",
+    "text-decoration-inset length(em) / events",
+    "text-decoration-inset length(em) / values",
+    "text-decoration-inset length(ex) / events",
+    "text-decoration-inset length(ex) / values",
+    "text-decoration-inset length(in) / events",
+    "text-decoration-inset length(in) / values",
+    "text-decoration-inset length(mm) / events",
+    "text-decoration-inset length(mm) / values",
+    "text-decoration-inset length(pc) / events",
+    "text-decoration-inset length(pc) / values",
+    "text-decoration-inset length(pt) / events",
+    "text-decoration-inset length(pt) / values",
+    "text-decoration-inset length(px) / events",
+    "text-decoration-inset length(px) / values",
+    "text-decoration-inset percentage(%) / events",
+    "text-decoration-inset percentage(%) / values",
+    "visibility visibility(keyword) / events",
+    "visibility visibility(keyword) / values"
+   ]
+  },
+  "/css/css-transitions/properties-value-inherit-002.html": {
+   "fail": [
+    "text-decoration-inset auto-length(keyword) / events",
+    "text-decoration-inset auto-length(keyword) / values",
+    "text-decoration-inset length(cm) / events",
+    "text-decoration-inset length(cm) / values",
+    "text-decoration-inset length(em) / events",
+    "text-decoration-inset length(em) / values",
+    "text-decoration-inset length(ex) / events",
+    "text-decoration-inset length(ex) / values",
+    "text-decoration-inset length(in) / events",
+    "text-decoration-inset length(in) / values",
+    "text-decoration-inset length(mm) / events",
+    "text-decoration-inset length(mm) / values",
+    "text-decoration-inset length(pc) / events",
+    "text-decoration-inset length(pc) / values",
+    "text-decoration-inset length(pt) / events",
+    "text-decoration-inset length(pt) / values",
+    "text-decoration-inset length(px) / events",
+    "text-decoration-inset length(px) / values",
+    "text-decoration-inset percentage(%) / events",
+    "text-decoration-inset percentage(%) / values",
+    "visibility visibility(keyword) / events",
+    "visibility visibility(keyword) / values"
+   ]
+  },
+  "/css/css-transitions/properties-value-inherit-003.html": {
+   "fail": [
+    "text-decoration-inset length-em(em) / events",
+    "text-decoration-inset length-em(em) / values"
+   ]
+  },
+  "/css/css-transitions/pseudo-element-transform.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-transitions/pseudo-elements-001.html": {
+   "fail": [
+    "transition padding-left on :after / values",
+    "transition padding-left on :after, changing content / values",
+    "transition padding-left on :before / values",
+    "transition padding-left on :before, changing content / values"
+   ]
+  },
+  "/css/css-transitions/pseudo-elements-002.html": {
+   "fail": [
+    "Check that transitions run on a pseudo element whose ancestor changes display type."
+   ]
+  },
+  "/css/css-transitions/starting-style-cascade.html": {
+   "fail": [
+    "@starting-style with higher specificity",
+    "Starting style inheriting from parent's after-change style",
+    "Starting style inheriting from parent's after-change style while ancestor is transitioning",
+    "Starting style inheriting from parent's after-change style while parent transitioning"
+   ]
+  },
+  "/css/css-transitions/starting-style-name-defining-rules.html": {
+   "fail": [
+    "@keyframes and @layer in @starting-style apply",
+    "Load @font-face from @starting-style rule"
+   ]
+  },
+  "/css/css-transitions/starting-style-revert-layer-cascade.html": {
+   "fail": [
+    "Chained revert-layer inside @starting-style rolls back through layers to an @starting-style declaration",
+    "revert-layer inside @starting-style rolls back to a lower layer's @starting-style declaration"
+   ]
+  },
+  "/css/css-transitions/starting-style-rule-basic.html": {
+   "fail": [
+    "Triggered transition from display:none to display:block",
+    "Triggered transition from first style update",
+    "Triggered transition on DOM insertion"
+   ]
+  },
+  "/css/css-transitions/starting-style-rule-pseudo-elements.html": {
+   "fail": [
+    "Triggered transition from display:none to display:block",
+    "Triggered transition from first style update",
+    "Triggered transition on DOM insertion"
+   ]
+  },
+  "/css/css-transitions/starting-style-size-container.html": {
+   "fail": [
+    "Triggered transition from first style update based on up-to-date container query",
+    "Triggered transition from the display change inside the up-to-date container query"
+   ]
+  },
+  "/css/css-transitions/transition-base-response-001.html": {
+   "fail": [
+    "em units respond to font-size transition",
+    "ex units respond to font-size transition"
+   ]
+  },
+  "/css/css-transitions/transition-base-response-002.html": {
+   "fail": [
+    "Transitioning font-size on root affects rem units"
+   ]
+  },
+  "/css/css-transitions/transition-base-response-003.html": {
+   "fail": [
+    "Identical elements are all responsive to font-size transition"
+   ]
+  },
+  "/css/css-transitions/transition-behavior-events.html": {
+   "fail": [
+    "transitionstart events"
+   ]
+  },
+  "/css/css-transitions/transition-behavior.html": {
+   "fail": [
+    "transition-behavior:allow-discrete should animate for values fallback to discrete animations.",
+    "transition-behavior:normal should cancel the running transitions whose animation values are not interpolatable"
+   ]
+  },
+  "/css/css-transitions/transition-cancel-elapsed-time-on-removal.html": {
+   "fail": [
+    "transitioncancel elapsedTime is non-zero when element is removed mid-transition"
+   ]
+  },
+  "/css/css-transitions/transition-events-with-document-change.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-transitions/transitioncancel-001.html": {
+   "fail": [
+    "transitioncancel should be fired if the element is made display:none during the transition"
+   ]
+  },
+  "/css/css-transitions/transitioncancel-002.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-transitions/transitionevent-interface.html": {
+   "fail": [
+    "TransitionEventInit animation property sets value",
+    "elapsedTime cannot be set to 'sample'",
+    "elapsedTime cannot be set to -Infinity",
+    "elapsedTime cannot be set to Infinity",
+    "elapsedTime cannot be set to NaN",
+    "elapsedTime cannot be set to [0.5, 1.0]",
+    "elapsedTime cannot be set to an object"
+   ]
+  },
+  "/css/css-transitions/ua-important-002.tentative.html": {
+   "status": "ERROR",
+   "fail": [
+    "Transitions can't override UA !important declarations on fullscreen elements"
+   ]
+  },
+  "/css/css-transitions/unregistered-custom-property-transition.html": {
+   "fail": [
+    "first value -\u003e unset transition with allow-discrete",
+    "retargeting a running transition with allow-discrete",
+    "unset -\u003e first value transition with allow-discrete"
    ]
   }
  }

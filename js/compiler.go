@@ -71,6 +71,7 @@ type compiler struct {
 	evalCtx    *evalContext
 	classStack []*classCtx
 	optEnd     *label
+	noLazy     bool // compile nested functions eagerly (lazyVerify references)
 }
 
 type classCtx struct {
@@ -122,7 +123,7 @@ func stackEffect(op int32, args []int32) int {
 		opRestArgs, opArgc, opGetMethod, opIterStep, opIterCallNext, opDestructStep, opDestructRest, opForInNext,
 		opNewPrivateName, opGetImport, opImportMeta, opResolveName, opGetRef, opDeclareEvalFuncB:
 		return 1
-	case opDup2, opGetNameThis, opGetIterator, opGetAsyncIterator:
+	case opDup2, opGetNameThis, opGetIterator, opGetAsyncIterator, opGetIteratorV:
 		return 2
 	case opPutElem, opDefineField, opDefineMethod, opDefPrivate, opReturnDerived, opCallInit, opPutPrivate, opPutSuper:
 		return -2
@@ -442,6 +443,7 @@ func compileProgram(prog *syntax.Program, ec *evalContext) (fc *FuncCode, err er
 	c.emit(opGetLocal, int32(c.complReg))
 	c.emit(opReturn)
 	c.finish()
+	pruneLazy(an)
 	return c.fc, nil
 }
 
@@ -1229,7 +1231,7 @@ func (c *compiler) forOfStmt(s *syntax.ForOfStmt, labels []string) {
 	if s.Await {
 		c.emit(opGetAsyncIterator)
 	} else {
-		c.emit(opGetIterator)
+		c.emit(opGetIteratorV)
 	}
 	r := c.allocRegs(3)
 	c.emit(opPutLocal, int32(r+1))

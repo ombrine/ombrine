@@ -168,6 +168,7 @@ const (
 
 	opGetIterator      // obj -> iter next
 	opGetAsyncIterator // obj -> iter next
+	opGetIteratorV     // obj -> iter next (plain arrays: virtual iterator, see virtIterTag)
 	opIterStep         // r doneT : -> value (or jump)
 	opIterClose        // r
 	opIterCloseQuiet   // r
@@ -281,7 +282,7 @@ var opInfo = [numOps]opDesc{
 	opJumpIfNotUndef: {"jumpifnotundef", 1}, opJumpIfEqInt: {"jumpifeqint", 3},
 	opThrow: {"throw", 0}, opTryEnter: {"tryenter", 1}, opTryExit: {"tryexit", 0}, opThrowRef: {"throwref", 1},
 	opThrowConst: {"throwconst", 1}, opThrowTypeError: {"throwtypeerror", 1}, opCheckCoercible: {"checkcoercible", 0},
-	opGetIterator: {"getiterator", 0}, opGetAsyncIterator: {"getasynciterator", 0}, opIterStep: {"iterstep", 2},
+	opGetIterator: {"getiterator", 0}, opGetAsyncIterator: {"getasynciterator", 0}, opGetIteratorV: {"getiteratorv", 0}, opIterStep: {"iterstep", 2},
 	opIterClose: {"iterclose", 1}, opIterCloseQuiet: {"itercloseq", 1}, opIterCallNext: {"itercallnext", 1},
 	opIterResult: {"iterresult", 1}, opDestructStep: {"destructstep", 1}, opDestructRest: {"destructrest", 1},
 	opDestructClose: {"destructclose", 1}, opForInStart: {"forinstart", 0}, opForInNext: {"forinnext", 2},
@@ -380,6 +381,32 @@ type propIC struct {
 	hver    uint32
 	trans   *transIC // add-property transition cache (put sites)
 	deep    *protoIC // property found deeper in the prototype chain (get sites)
+	poly    *polyIC  // further receiver shapes (get sites; see getPropSlow)
+}
+
+// polyIC caches property reads for receiver shapes other than the one in
+// the monomorphic propIC fields (filled round-robin).
+type polyIC struct {
+	e    [4]polyEntry
+	next uint8
+}
+
+// polyEntry caches reading a property from ordinary objects of one shape:
+// an own property (chain.n == 0), one found on the prototype chain
+// (validated by the identity and shape of every object on the path; the
+// holder is chain.protos[chain.n-1]), or an absent one (slot < 0: the path
+// ends with a null prototype). Accessors are called with the receiver.
+//
+// Put sites use the same entries for further receiver shapes (see
+// putPropSlow): nshape == nil caches a store into the own writable data
+// slot slot, nshape != nil an add-property transition to nshape, valid
+// while the prototype chain is exactly chain (ending with null).
+type polyEntry struct {
+	shape   *Shape
+	version uint32
+	slot    int32
+	chain   protoIC
+	nshape  *Shape
 }
 
 // protoIC caches a property found on a prototype at depth 1..maxTransProtos
@@ -472,6 +499,10 @@ type FuncCode struct {
 	moduleFuncs []moduleFunc  // module body: hoisted function declarations
 	ics         []propIC
 	gics        []globalIC
+	// lazy is set while the body is not compiled yet (see lazy.go): the
+	// fields above beyond the function's static shape are empty until
+	// Runtime.ensureCompiled runs, which every frame setup does first.
+	lazy *lazyFunc
 }
 
 // codeUnit is what all functions compiled from one source share.

@@ -306,6 +306,12 @@ func (g *grid) place() {
 	for i, it := range g.items {
 		rp := g.rowT.resolveAxis(it.cs.GridRowStart, it.cs.GridRowEnd)
 		cp := g.colT.resolveAxis(it.cs.GridColumnStart, it.cs.GridColumnEnd)
+		if g.subRows {
+			rp = clampSubgridPos(rp, g.rowT.nExplicit)
+		}
+		if g.subCols {
+			cp = clampSubgridPos(cp, g.colT.nExplicit)
+		}
 		if colFlow {
 			maj[i], mnr[i] = cp, rp
 		} else {

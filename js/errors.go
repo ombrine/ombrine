@@ -184,7 +184,7 @@ func (rt *Runtime) makeException(v Value) *Exception {
 	if v.kind == KindObject && v.obj().class == classError {
 		o := v.obj()
 		e.errObj = o
-		if hasStackNoSide(o) {
+		if rt.hasStackNoSide(o) {
 			return e
 		}
 	}
@@ -193,9 +193,12 @@ func (rt *Runtime) makeException(v Value) *Exception {
 }
 
 // hasStackNoSide reports whether errorStackString(o) is non-empty.
-func hasStackNoSide(o *Object) bool {
+func (rt *Runtime) hasStackNoSide(o *Object) bool {
 	if st, ok := o.getOwnDataNoSide(wkey("stack")); ok && st.kind == KindString {
 		return st.str().n != 0
+	}
+	if rt.capturedStackNoSide(o) != nil {
+		return true
 	}
 	_, ok := o.internal.(*errorTrace)
 	return ok
@@ -264,6 +267,19 @@ func (rt *Runtime) attachStack(o *Object) {
 func (rt *Runtime) errorStackString(o *Object) string {
 	if st, ok := o.getOwnDataNoSide(wkey("stack")); ok && st.kind == KindString {
 		return st.str().GoString()
+	}
+	if cs := rt.capturedStackNoSide(o); cs != nil {
+		if cs.done {
+			if cs.val.kind == KindString {
+				return cs.val.str().GoString()
+			}
+			return ""
+		}
+		head := rt.describeValue(o.Value())
+		if trace := cs.trace.String(); trace != "" {
+			return head + "\n" + trace
+		}
+		return head
 	}
 	if t, ok := o.internal.(*errorTrace); ok {
 		head := rt.describeValue(o.Value())
@@ -388,4 +404,164 @@ func (t *stackTrace) String() string {
 // captureStack renders the current JS call stack.
 func (rt *Runtime) captureStack(skip int) string {
 	return rt.snapshotStack(skip).String()
+}
+
+// errorToString is Error.prototype.toString's algorithm on o: "name:
+// message", with name defaulting to "Error" and either part dropped when
+// empty. It may run user code (getters, toString).
+func (rt *Runtime) errorToString(o *Object) (*jsString, error) {
+	nv, err := o.getV(rt, wkey("name"))
+	if err != nil {
+		return nil, err
+	}
+	name := newFlatString("Error")
+	if nv.kind != KindUndefined {
+		if name, err = rt.toString(nv); err != nil {
+			return nil, err
+		}
+	}
+	mv, err := o.getV(rt, wkey("message"))
+	if err != nil {
+		return nil, err
+	}
+	msg := emptyString
+	if mv.kind != KindUndefined {
+		if msg, err = rt.toString(mv); err != nil {
+			return nil, err
+		}
+	}
+	if name.n == 0 {
+		return msg, nil
+	}
+	if msg.n == 0 {
+		return name, nil
+	}
+	return concatStrings(concatStrings(name, newFlatString(": ")), msg), nil
+}
+
+// capturedStackKey is the private slot where Error.captureStackTrace keeps
+// the trace it recorded (a *capturedStack); script cannot name it.
+var capturedStackKey = &privateName{desc: "[[CapturedStack]]"}
+
+// capturedStack is the state behind the "stack" accessor that
+// Error.captureStackTrace installs: the frames recorded at the call, and
+// the value once formatted (on the first read, as V8 does) or assigned.
+type capturedStack struct {
+	trace *stackTrace
+	val   Value
+	done  bool
+	busy  bool // formatting: re-entrant reads (from name/message getters) see undefined
+}
+
+func capturedStackOf(o *Object) *capturedStack {
+	if i := o.findPriv(capturedStackKey); i >= 0 {
+		cs, _ := o.x.priv[i].value.ref.(*capturedStack)
+		return cs
+	}
+	return nil
+}
+
+// captureStackTrace implements Error.captureStackTrace(target, ctorOpt).
+// Like V8 it records the frames only and installs an own "stack" accessor
+// that formats them on first read, so libraries that call it from every
+// error constructor pay no source-position lookups unless the stack is
+// read. Frames above and including the topmost call of ctorOpt are left
+// out (none are left when ctorOpt is not on the stack).
+func (rt *Runtime) captureStackTrace(args []Value) (Value, error) {
+	t := arg(args, 0)
+	if t.kind != KindObject {
+		return Undefined, rt.typeError("Invalid argument")
+	}
+	o := t.obj()
+	if _, ok := o.ex.(*proxyHandler); ok || !o.extensible() {
+		return Undefined, rt.typeError("Cannot define property stack, object is not extensible")
+	}
+	var trace *stackTrace
+	if f := arg(args, 1); f.kind == KindObject && f.obj().isCallable() {
+		trace = rt.snapshotStackAbove(f.obj())
+	} else {
+		trace = rt.snapshotStack(0)
+	}
+	if rt.capturedStackGet == nil {
+		rt.capturedStackGet = rt.newNativeFunc("", 0, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
+			if this.kind != KindObject {
+				return Undefined, nil
+			}
+			o := this.obj()
+			cs := capturedStackOf(o)
+			if cs == nil || cs.busy {
+				return Undefined, nil
+			}
+			if !cs.done {
+				cs.busy = true
+				head, err := rt.errorToString(o)
+				cs.busy = false
+				if err != nil {
+					exc, ok := err.(*Exception)
+					if !ok {
+						return Undefined, err
+					}
+					head = newFlatString("<error: " + rt.describeValue(exc.Value) + ">")
+				}
+				if tr := cs.trace.String(); tr != "" {
+					head = concatStrings(head, newFlatString("\n"+tr))
+				}
+				cs.val, cs.done, cs.trace = strVal(head), true, nil
+			}
+			return cs.val, nil
+		})
+		rt.capturedStackSet = rt.newNativeFunc("", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
+			if this.kind != KindObject {
+				return Undefined, rt.typeError("stack setter called on non-object")
+			}
+			if cs := capturedStackOf(this.obj()); cs != nil {
+				cs.val, cs.done, cs.trace = arg(args, 0), true, nil
+				return Undefined, nil
+			}
+			return Undefined, rt.definePropertyOrThrow(this.obj(), wkey("stack"), dataDesc(arg(args, 0), true, false, true))
+		})
+	}
+	cs := &capturedStack{trace: trace}
+	if i := o.findPriv(capturedStackKey); i >= 0 {
+		o.x.priv[i].value = Value{kind: kindInternal, ref: cs}
+	} else {
+		o.ext().priv = append(o.ext().priv, privEntry{name: capturedStackKey, value: Value{kind: kindInternal, ref: cs}})
+	}
+	err := rt.definePropertyOrThrow(o, wkey("stack"), PropertyDescriptor{
+		Get: rt.capturedStackGet.Value(), Set: rt.capturedStackSet.Value(), Configurable: true,
+		HasGet: true, HasSet: true, HasEnumerable: true, HasConfigurable: true})
+	return Undefined, err
+}
+
+// snapshotStackAbove records the frames below the topmost call of fn
+// (Error.captureStackTrace's constructorOpt); empty when fn is not on the
+// stack.
+func (rt *Runtime) snapshotStackAbove(fn *Object) *stackTrace {
+	frames := rt.vm.frames
+	skip := 0
+	for i := len(frames) - 1; i >= 0; i-- {
+		if frames[i].code != nil {
+			skip++
+		}
+		if frames[i].fn == fn {
+			return rt.snapshotStack(skip)
+		}
+	}
+	return &stackTrace{done: true}
+}
+
+// capturedStackNoSide returns o's captured stack when its own "stack"
+// property is still the accessor Error.captureStackTrace installed.
+func (rt *Runtime) capturedStackNoSide(o *Object) *capturedStack {
+	if o.x == nil || len(o.x.priv) == 0 || rt.capturedStackGet == nil {
+		return nil
+	}
+	s := o.shape.lookup(wkey("stack"))
+	if s < 0 || o.shape.props[s].flags&pAccessor == 0 {
+		return nil
+	}
+	if a, ok := o.slots[s].ref.(*accessor); !ok || a.get != rt.capturedStackGet {
+		return nil
+	}
+	return capturedStackOf(o)
 }

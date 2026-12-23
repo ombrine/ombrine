@@ -1,0 +1,14 @@
+{
+  "title": "-webkit-line-clamp:2 + text-overflow:ellipsis in a shrink-to-fit box whose text exactly fits one line: no ellipsis (the magenta last word must be painted)",
+  "source": "dogfood round 2 (youtube.com search results: every video title is cut with '\u2026' although it fits, e.g. 'Golang Tutorial for Beginners | Full Go Cour\u2026'), rewritten",
+  "tolerance": 2,
+  "probes": [
+    {
+      "layout": "#t1"
+    },
+    {
+      "paint": "#ff00ff",
+      "note": "the word END at the end of #t1 must be visible, not replaced by an ellipsis"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "title": "An AbortSignal created in a same-origin iframe is accepted by the parent's Request, fetch and addEventListener",
+  "source": "original",
+  "probes": [
+    { "js": "JSON.parse(document.getElementById('out').textContent)" }
+  ]
+}

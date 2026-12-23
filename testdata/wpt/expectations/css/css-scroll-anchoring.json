@@ -6,12 +6,6 @@
    "fail": [
     "Property overflow-anchor value 'none'"
    ]
-  },
-  "/css/css-scroll-anchoring/parsing/overflow-anchor-invalid.html": {
-   "fail": [
-    "e.style['overflow-anchor'] = \"all\" should not set the property value",
-    "e.style['overflow-anchor'] = \"auto none\" should not set the property value"
-   ]
   }
  }
 }

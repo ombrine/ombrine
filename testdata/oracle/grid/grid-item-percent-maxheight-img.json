@@ -1,0 +1,12 @@
+{
+  "title": "Percentage max-height resolves inside a grid item whose height:100% is definite (grid area)",
+  "source": "original",
+  "probes": [
+    {
+      "layout": "#i"
+    },
+    {
+      "layout": ".item"
+    }
+  ]
+}

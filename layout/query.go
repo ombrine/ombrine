@@ -2,6 +2,8 @@ package layout
 
 import (
 	"math"
+	"sort"
+	"sync/atomic"
 
 	"browser/css"
 	"browser/dom"
@@ -12,7 +14,17 @@ import (
 
 // queryGen returns a fresh generation for spatial matrix caching.
 func (t *Tree) queryGen() int {
-	t.paintGen++
+	return t.nextGen()
+}
+
+// paintGenSeq numbers spatial matrix generations across all trees: the
+// spatial nodes of carried boxes outlive their tree, so a per-tree count
+// could repeat the generation a node cached its matrix for.
+var paintGenSeq atomic.Int64
+
+// nextGen returns a fresh generation for spatial matrix caching.
+func (t *Tree) nextGen() int {
+	t.paintGen = int(paintGenSeq.Add(1))
 	return t.paintGen
 }
 
@@ -92,7 +104,7 @@ func (t *Tree) ClientRects(n *dom.Node) []geom.Rect {
 	}
 	if b.kind == kindInline {
 		var out []geom.Rect
-		for _, r := range inlineRects(b) {
+		for _, r := range inlineClientRects(b) {
 			out = append(out, t.docRectOf(b, r, gen))
 		}
 		if len(out) == 0 {
@@ -109,6 +121,107 @@ func (t *Tree) ClientRects(n *dom.Node) []geom.Rect {
 	return []geom.Rect{t.docRectOf(b, borderRect(b), gen)}
 }
 
+// inlineClientRects returns the fragments of inline box b for CSSOM View
+// queries, in document layout coordinates. When b holds block-level
+// boxes (block-in-inline), the anonymous blocks wrapping them are
+// fragments of b too, as in Blink: one rect per run of blocks with no line
+// content between them, spanning the IFC root's content width and the
+// blocks' border boxes. b's empty line fragments around them become
+// empty rects at the top of the first and the bottom of the last block.
+func inlineClientRects(b *Box) []geom.Rect {
+	rs := inlineRects(b)
+	root := b.ifcRoot
+	if root == nil || root.ifc == nil {
+		return rs
+	}
+	x0, w := root.ax+root.contentX(), root.contentW()
+	// tops of the lines with content, to split runs of blocks
+	var lineTops []float64
+	var blocks []geom.Rect
+	for i := range root.ifc.items {
+		it := &root.ifc.items[i]
+		if it.kind != itBlock || it.box == nil || !inlineAncestor(it.box, b, root) {
+			continue
+		}
+		if lineTops == nil {
+			lineTops = make([]float64, 0, len(root.lines))
+			for _, ln := range root.lines {
+				if ln.hasContent {
+					lineTops = append(lineTops, root.ay+ln.y)
+				}
+			}
+		}
+		c := it.box
+		r := geom.RectXYWH(x0, c.ay-c.relY, w, c.H)
+		if n := len(blocks); n > 0 && !lineBetween(lineTops, blocks[n-1].Max.Y, r.Min.Y) {
+			blocks[n-1] = blocks[n-1].Union(r)
+			continue
+		}
+		if len(blocks) >= 1<<16 {
+			break
+		}
+		blocks = append(blocks, r)
+	}
+	if len(blocks) == 0 {
+		return rs
+	}
+	out := make([]geom.Rect, 0, len(rs)+len(blocks))
+	var before, after bool
+	for _, r := range rs {
+		if r.W() > 0 {
+			out = append(out, r)
+		}
+	}
+	for _, ln := range root.lines {
+		for _, fr := range ln.frags {
+			if fr.kind == fragBox && fr.box == b && fr.w <= 0 {
+				before = before || fr.startEdge
+				after = after || fr.endEdge && !fr.startEdge
+			}
+		}
+	}
+	out = append(out, blocks...)
+	if before {
+		out = append(out, geom.RectXYWH(x0, blocks[0].Min.Y, 0, 0))
+	}
+	if after {
+		out = append(out, geom.RectXYWH(x0, blocks[len(blocks)-1].Max.Y, 0, 0))
+	}
+	// document order: by top edge (line fragments and blocks do not
+	// overlap; an empty rect sorts before the block starting there)
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Min.Y != out[j].Min.Y {
+			return out[i].Min.Y < out[j].Min.Y
+		}
+		return out[i].H() < out[j].H() && out[i].Min.Y < out[j].Max.Y
+	})
+	return out
+}
+
+// lineBetween reports whether a content line starts in [y0, y1).
+func lineBetween(tops []float64, y0, y1 float64) bool {
+	for _, t := range tops {
+		if t >= y0-0.01 && t < y1-0.01 {
+			return true
+		}
+	}
+	return false
+}
+
+// inlineAncestor reports whether inline box b is an ancestor of block c
+// inside IFC root root, with only inline boxes between them.
+func inlineAncestor(c, b, root *Box) bool {
+	for x, n := c.Parent, 0; x != nil && x != root && n < maxLayoutDepth; x, n = x.Parent, n+1 {
+		if x == b {
+			return true
+		}
+		if x.kind != kindInline {
+			return false
+		}
+	}
+	return false
+}
+
 // Offset implements offsetParent / offsetLeft / offsetTop / offsetWidth /
 // offsetHeight (layout positions, ignoring transforms and scrolling).
 func (t *Tree) Offset(n *dom.Node) (parent *dom.Node, r geom.Rect) {
@@ -121,7 +234,7 @@ func (t *Tree) Offset(n *dom.Node) (parent *dom.Node, r geom.Rect) {
 	}
 	var x, y, w, h float64
 	if b.kind == kindInline {
-		rs := inlineRects(b)
+		rs := inlineClientRects(b)
 		if len(rs) > 0 {
 			u := rs[0]
 			for _, q := range rs[1:] {
@@ -245,53 +358,7 @@ func (t *Tree) hitBox(x, y float64) (*Box, geom.Point, *dom.Node) {
 	if t == nil || t.displayList() == nil || !finite(x) || !finite(y) {
 		return nil, geom.Point{}, nil
 	}
-	gen := t.queryGen()
-	pt := geom.Pt(x, y)
-	items := t.dl.items
-	for i := len(items) - 1; i >= 0; i-- {
-		it := &items[i]
-		if !it.hit || it.box == nil {
-			continue
-		}
-		b := it.box
-		if it.kind == dText {
-			cs := it.fr.style
-			if cs == nil || cs.Visibility != css.VisibilityVisible || cs.PointerEvents == css.PointerEventsNone {
-				continue
-			}
-		} else if !hittable(b) {
-			continue
-		}
-		inv, ok := it.sp.worldMatrix(gen).Invert()
-		if !ok {
-			continue
-		}
-		lp := inv.Apply(pt)
-		if !rectContains(it.rect, lp) {
-			continue
-		}
-		if it.kind == dBox || it.kind == dReplaced {
-			radii := borderRadii(b.Style, b.W, b.H)
-			if !radii.IsZero() && !inRoundRect(it.rect, radii, lp) {
-				continue
-			}
-		}
-		if !t.inClipChain(it.clip, pt, gen) {
-			continue
-		}
-		local := geom.Pt(lp.X-b.ax, lp.Y-b.ay)
-		if it.kind == dReplaced && b.repl != nil && b.repl.kind == replSVG && SVGHitTest != nil && b.Node != nil {
-			g := makeGeom(b.Style, borderRect(b), b.border, b.padding)
-			if n := SVGHitTest(b.Node, t.r, g.content, lp); n != nil {
-				return b, local, n
-			}
-		}
-		if ib := blockInInlineAt(b, local); ib != nil {
-			return ib, geom.Pt(lp.X-ib.ax, lp.Y-ib.ay), nil
-		}
-		return b, local, nil
-	}
-	return nil, geom.Point{}, nil
+	return t.hitBoxIndexed(x, y) // hitindex.go
 }
 
 // blockInInlineAt returns the inline box whose block-in-inline row (the
@@ -359,11 +426,11 @@ func inRoundRect(r geom.Rect, radii gfx.CornerRadii, p geom.Point) bool {
 
 func (t *Tree) inClipChain(c *clipNode, pt geom.Point, gen int) bool {
 	for n := 0; c != nil && n < 1024; c, n = c.parent, n+1 {
-		inv, ok := c.sp.worldMatrix(gen).Invert()
+		inv, ok := invertFast(c.sp.worldMatrix(gen))
 		if !ok {
 			return false
 		}
-		lp := inv.Apply(pt)
+		lp := applyInv(inv, pt)
 		if !rectContains(c.rect, lp) {
 			return false
 		}
@@ -380,6 +447,10 @@ func (t *Tree) inClipChain(c *clipNode, pt geom.Point, gen int) bool {
 // CursorAt returns the CSS cursor keyword for the point (document coords).
 func (t *Tree) CursorAt(x, y float64) string {
 	b, _, inner := t.hitBox(x, y)
+	return t.cursorOf(b, inner)
+}
+
+func (t *Tree) cursorOf(b *Box, inner *dom.Node) string {
 	if b == nil {
 		return "default"
 	}
@@ -389,9 +460,6 @@ func (t *Tree) CursorAt(x, y float64) string {
 	}
 	if cs == nil {
 		cs = b.Style
-		if b.kind == kindText && b.Parent != nil {
-			cs = b.Style
-		}
 	}
 	k := cs.Cursor.Kind
 	if k != css.CursorKindAuto {
@@ -414,6 +482,10 @@ func (t *Tree) CursorAt(x, y float64) string {
 // LinkAt returns the link element (a/area with href) at the point.
 func (t *Tree) LinkAt(x, y float64) *dom.Node {
 	b, _, inner := t.hitBox(x, y)
+	return linkOf(b, inner)
+}
+
+func linkOf(b *Box, inner *dom.Node) *dom.Node {
 	var n *dom.Node
 	if inner != nil {
 		n = inner
@@ -431,6 +503,51 @@ func (t *Tree) LinkAt(x, y float64) *dom.Node {
 		}
 	}
 	return nil
+}
+
+// HitInfo is what HitTest, CursorAt and LinkAt return for one point.
+type HitInfo struct {
+	Node   *dom.Node  // HitTest
+	Local  geom.Point // HitTest's point in the node's border-box coordinates
+	Cursor string     // CursorAt
+	Link   *dom.Node  // LinkAt
+	// FrameAt
+	Frame   *dom.Node
+	FX, FY  float64
+	FrameOK bool
+}
+
+// HitInfo hit-tests document point (x, y) once and returns the results of
+// HitTest, CursorAt, LinkAt and FrameAt there (the engine needs them all
+// for every pointer move).
+func (t *Tree) HitInfo(x, y float64) HitInfo {
+	b, lp, inner := t.hitBox(x, y)
+	h := HitInfo{Cursor: t.cursorOf(b, inner), Link: linkOf(b, inner)}
+	h.Frame, h.FX, h.FY, h.FrameOK = frameOf(b, lp, inner)
+	switch {
+	case inner != nil:
+		h.Node, h.Local = inner, lp
+	case b != nil:
+		h.Node, h.Local = nodeOf(b), lp
+	case t != nil && t.doc != nil:
+		if de := t.doc.DocumentElement(); de != nil {
+			h.Node, h.Local = de, geom.Pt(x, y)
+		}
+	}
+	return h
+}
+
+// HitState identifies the layout state hit results depend on besides the
+// DOM (dom.Document.Version) and the point: the display list generation
+// and the scroll offsets set through SetScroll. Two queries of the same
+// tree at the same point with equal HitStates (and an unchanged DOM)
+// return the same results. ok is false when the display list is still to
+// be built (nothing can be concluded).
+func (t *Tree) HitState() (st [2]uint64, ok bool) {
+	if t == nil || t.dlLazy || t.dl == nil {
+		return st, false
+	}
+	return [2]uint64{uint64(t.dl.gen), t.scrollGen}, true
 }
 
 // GridTracks returns the used sizes (px, in track order, implicit and
@@ -459,6 +576,24 @@ func (t *Tree) GridLineNames(n *dom.Node) (cols, rows [][]string, ok bool) {
 		return nil, nil, false
 	}
 	return b.gridColNames, b.gridRowNames, true
+}
+
+// GridSubgridAxes reports whether grid container n is laid out as a
+// subgrid (CSS Grid 2 §9) in its column and row axes; its GridTracks are
+// then the adopted parent tracks and GridLineNames its own
+// <line-name-list> names.
+func (t *Tree) GridSubgridAxes(n *dom.Node) (cols, rows bool) {
+	if t == nil || n == nil {
+		return false, false
+	}
+	b := t.boxOf[n]
+	if b == nil || b.kind != kindGrid || b.subgrid == nil || b.abspos || b.Parent == nil || b.Parent.kind != kindGrid {
+		return false, false
+	}
+	sg, cs := b.subgrid, b.Style
+	cols = sg.Cols != nil && len(sg.Cols.Names) >= 2 && cs.GridTemplateColumns.Subgrid
+	rows = sg.Rows != nil && len(sg.Rows.Names) >= 2 && cs.GridTemplateRows.Subgrid
+	return cols, rows
 }
 
 // BoxEdges returns the used margins, borders and paddings of n's principal
@@ -508,6 +643,10 @@ func (t *Tree) FrameAt(x, y float64) (frame *dom.Node, fx, fy float64, ok bool) 
 		return nil, 0, 0, false
 	}
 	b, lp, inner := t.hitBox(x, y)
+	return frameOf(b, lp, inner)
+}
+
+func frameOf(b *Box, lp geom.Point, inner *dom.Node) (frame *dom.Node, fx, fy float64, ok bool) {
 	if b == nil || inner != nil || b.repl == nil || b.repl.kind != replIframe || b.Node == nil {
 		return nil, 0, 0, false
 	}

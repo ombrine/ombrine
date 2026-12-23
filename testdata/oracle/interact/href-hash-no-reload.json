@@ -1,0 +1,40 @@
+{
+  "title": "Clicking a link with href=\"#\" is a same-document fragment navigation: no reload, scroll to top, URL keeps \"#\", hashchange fires",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#s"
+    },
+    {
+      "do": "frames",
+      "n": 2
+    },
+    {
+      "do": "click",
+      "sel": "#a"
+    },
+    {
+      "do": "wait",
+      "ms": 300
+    }
+  ],
+  "probes": [
+    {
+      "js": "window.state"
+    },
+    {
+      "js": "sessionStorage.loads"
+    },
+    {
+      "js": "location.hash === '' && location.href.slice(-1)"
+    },
+    {
+      "js": "Math.round(scrollY)"
+    },
+    {
+      "js": "L.join(' ')"
+    }
+  ]
+}

@@ -1,12 +1,16 @@
 package layout
 
 import (
+	"encoding/binary"
+	"hash/maphash"
 	"math"
 	"reflect"
+	"strings"
 	"sync"
 	"sync/atomic"
 
 	"browser/css"
+	"browser/dom"
 	"browser/gfx"
 	"browser/internal/geom"
 	"browser/layout/fc"
@@ -41,14 +45,30 @@ import (
 
 // ScrollLayerSplit reports whether the display list can be painted as a
 // scrolling layer plus a viewport layer (PaintScrollLayer,
-// PaintViewportLayer).
+// PaintViewportLayer) at every scroll offset.
 func (t *Tree) ScrollLayerSplit() bool {
 	_, ok := t.layerSplit()
-	return ok
+	return ok && t.split.vp == nil
+}
+
+// ScrollLayerSplitIn is ScrollLayerSplit for the viewport scrolled to show
+// document rectangle view (the tree's current scroll offset): viewport
+// layer content that is painted below scrolling content (a fixed box
+// inside a header that paints over it) can still be painted on top when
+// nothing painted after it overlaps it at this scroll offset.
+func (t *Tree) ScrollLayerSplitIn(view geom.Rect) bool {
+	if _, ok := t.layerSplit(); !ok {
+		return false
+	}
+	if t.split.vp == nil {
+		return true
+	}
+	return t.hoistable(view)
 }
 
 // PaintScrollLayer paints the scrolling layer of the part of the document
-// intersecting dirty (like Paint). Valid only when ScrollLayerSplit is true.
+// intersecting dirty (like Paint). Valid only when ScrollLayerSplit(In) is
+// true.
 func (t *Tree) PaintScrollLayer(c *gfx.Canvas, dirty geom.Rect) {
 	if t == nil || c == nil || t.displayList() == nil {
 		return
@@ -57,11 +77,12 @@ func (t *Tree) PaintScrollLayer(c *gfx.Canvas, dirty geom.Rect) {
 	if !ok {
 		return
 	}
-	t.paintRange(c, dirty, 0, k)
+	t.paintLayer(c, dirty, 0, k, t.split.vp, false)
 }
 
 // PaintViewportLayer paints the viewport layer (fixed and viewport-sticky
-// content, viewport scrollbars). Valid only when ScrollLayerSplit is true.
+// content, viewport scrollbars). Valid only when ScrollLayerSplit(In) is
+// true.
 func (t *Tree) PaintViewportLayer(c *gfx.Canvas, dirty geom.Rect) {
 	if t == nil || c == nil || t.displayList() == nil {
 		return
@@ -70,16 +91,25 @@ func (t *Tree) PaintViewportLayer(c *gfx.Canvas, dirty geom.Rect) {
 	if !ok {
 		return
 	}
-	t.paintRange(c, dirty, k, len(t.dl.items))
+	if t.split.vp != nil {
+		k = 0
+	}
+	t.paintLayer(c, dirty, k, len(t.dl.items), t.split.vp, true)
 }
 
 type splitInfo struct {
 	gen int
 	k   int
 	ok  bool
+	// vp marks the viewport-layer items when they are interleaved with
+	// scrolling-layer items (nil: the items from k on). k is then the
+	// number of items and first the index of the first viewport item.
+	vp    []bool
+	first int
 }
 
-// layerSplit returns the index of the first viewport-layer item.
+// layerSplit returns the index of the first viewport-layer item (the
+// number of items when split.vp marks them).
 func (t *Tree) layerSplit() (int, bool) {
 	if t == nil || t.displayList() == nil {
 		return 0, false
@@ -87,9 +117,15 @@ func (t *Tree) layerSplit() (int, bool) {
 	if t.split.gen == t.dl.gen && t.split.gen != 0 {
 		return t.split.k, t.split.ok
 	}
+	t.split = splitInfo{gen: t.dl.gen}
 	k, ok := t.computeSplit()
-	t.split = splitInfo{gen: t.dl.gen, k: k, ok: ok}
+	t.split.k, t.split.ok = k, ok
 	return k, ok
+}
+
+// viewportItem reports whether display item it moves with the viewport.
+func viewportItem(it *ditem) bool {
+	return spViewportDependent(it.sp) || clipViewportDependent(it.clip)
 }
 
 func (t *Tree) computeSplit() (int, bool) {
@@ -100,51 +136,170 @@ func (t *Tree) computeSplit() (int, bool) {
 		if it.kind == dPop {
 			continue
 		}
-		if spViewportDependent(it.sp) || clipViewportDependent(it.clip) {
+		if viewportItem(it) {
 			k = i
 			break
 		}
 	}
+	if !scrollLayerOK(items[:k], nil) {
+		return 0, false
+	}
 	depth := 0
 	for i := 0; i < k; i++ {
-		it := &items[i]
-		switch it.kind {
+		switch items[i].kind {
 		case dPush:
 			depth++
-			for _, f := range it.filters {
-				if f.Kind == css.FilterBlur || f.Kind == css.FilterDropShadow {
-					return 0, false
-				}
-			}
 		case dPop:
 			depth--
-		case dCanvas:
-			if fixedBackground(it.bgBox) {
-				return 0, false
-			}
-		case dBox:
-			if fixedBackground(it.box) {
-				return 0, false
-			}
-		case dInlineBox:
-			if fixedBackground(it.box) {
-				return 0, false
-			}
 		}
 	}
 	if depth != 0 {
-		return 0, false
+		return t.hoistSplit(k)
 	}
 	for i := k; i < len(items); i++ {
 		it := &items[i]
 		if it.kind == dPop {
 			continue
 		}
-		if !spViewportDependent(it.sp) && !clipViewportDependent(it.clip) {
-			return 0, false
+		if !viewportItem(it) {
+			return t.hoistSplit(k)
 		}
 	}
 	return k, true
+}
+
+// scrollLayerOK reports whether the scrolling-layer items (those not
+// marked in vp) can be cached in bands: blurs and fixed backgrounds
+// cannot.
+func scrollLayerOK(items []ditem, vp []bool) bool {
+	for i := range items {
+		if vp != nil && vp[i] {
+			continue
+		}
+		it := &items[i]
+		switch it.kind {
+		case dPush:
+			for _, f := range it.filters {
+				if f.Kind == css.FilterBlur || f.Kind == css.FilterDropShadow {
+					return false
+				}
+			}
+		case dCanvas:
+			if fixedBackground(it.bgBox) {
+				return false
+			}
+		case dBox, dInlineBox:
+			if fixedBackground(it.box) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// hoistSplit marks the viewport-layer items of a display list in which
+// they are interleaved with scrolling-layer items (split.vp). Every
+// effect group must hold items of one layer only, and the viewport
+// layer's groups must composite source-over without filters or masks
+// (painted later than their place in the list, over content that does
+// not overlap them: hoistable).
+func (t *Tree) hoistSplit(first int) (int, bool) {
+	items := t.dl.items
+	vp := make([]bool, len(items))
+	var stack []int
+	for i := range items {
+		it := &items[i]
+		switch it.kind {
+		case dPop:
+			if len(stack) == 0 {
+				return 0, false
+			}
+			vp[i] = vp[stack[len(stack)-1]]
+			stack = stack[:len(stack)-1]
+			continue
+		case dHit:
+			vp[i] = viewportItem(it)
+			continue
+		}
+		v := viewportItem(it)
+		if len(stack) > 0 && vp[stack[len(stack)-1]] != v {
+			return 0, false
+		}
+		vp[i] = v
+		if it.kind == dPush {
+			if v && (len(it.filters) > 0 || it.mask || it.blend != gfx.SourceOver) {
+				return 0, false
+			}
+			stack = append(stack, i)
+		}
+	}
+	if len(stack) != 0 || !scrollLayerOK(items, vp) {
+		return 0, false
+	}
+	t.split.vp, t.split.first = vp, first
+	return len(items), true
+}
+
+// hoistable reports whether painting the viewport layer over the whole
+// scrolling layer gives the pixels of painting the display list in order
+// for the viewport showing document rectangle view: no viewport item is
+// overlapped there by a scrolling-layer item painted after it.
+func (t *Tree) hoistable(view geom.Rect) bool {
+	items, vp := t.dl.items, t.split.vp
+	if len(vp) != len(items) || !finiteRect(view) {
+		return false
+	}
+	gen := t.nextGen()
+	const pad = 2 // CSS px: pixels both items touch
+	ink := func(it *ditem) (geom.Rect, bool) {
+		r := it.rect
+		m := inkMargin(it) + pad
+		r = geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)}
+		r = xformRect(it.sp.worldMatrix(gen), r)
+		return r, finiteRect(r)
+	}
+	// backwards: rs holds the scrolling items after position i
+	var rs []geom.Rect
+	var bbox geom.Rect
+	checks := 0
+	for i := len(items) - 1; i >= t.split.first; i-- {
+		it := &items[i]
+		if it.kind == dPop || it.kind == dPush || it.kind == dHit {
+			continue
+		}
+		r, ok := ink(it)
+		if !ok {
+			return false
+		}
+		if !rectsIntersect(r, view) {
+			continue
+		}
+		r = r.Intersect(view)
+		if !vp[i] {
+			if len(rs) >= 4096 {
+				return false
+			}
+			if len(rs) == 0 {
+				bbox = r
+			} else {
+				bbox = bbox.Union(r)
+			}
+			rs = append(rs, r)
+			continue
+		}
+		if len(rs) == 0 || !rectsIntersect(r, bbox) {
+			continue
+		}
+		for _, s := range rs {
+			if checks++; checks > 1<<20 {
+				return false
+			}
+			if rectsIntersect(r, s) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func fixedBackground(b *Box) bool {
@@ -164,7 +319,7 @@ func fixedBackground(b *Box) bool {
 func spViewportDependent(sp *spatial) bool {
 	for s, n := sp, 0; s != nil && n < 10000; s, n = s.parent, n+1 {
 		switch s.kind {
-		case spFixed:
+		case spFixed, spFixedX, spFixedY:
 			return true
 		case spSticky:
 			if stickyScroller(s.box) == nil {
@@ -265,8 +420,7 @@ func (t *Tree) bandScan(bandHeight float64, bands []int, bandItems [][]BandItem)
 	if !ok || !(bandHeight >= 1) {
 		return nil
 	}
-	t.paintGen++
-	gen := t.paintGen
+	gen := t.nextGen()
 	if t.styleHashes == nil {
 		t.styleHashes = map[*css.ComputedStyle]uint64{}
 	}
@@ -286,8 +440,12 @@ func (t *Tree) bandScan(bandHeight float64, bands []int, bandItems [][]BandItem)
 	// effect stack: hash of the open groups
 	stack := []uint64{0}
 	items := t.dl.items[:k]
+	vp := t.split.vp
 	for i := range items {
 		it := &items[i]
+		if vp != nil && vp[i] {
+			continue
+		}
 		switch it.kind {
 		case dHit:
 			continue
@@ -313,7 +471,7 @@ func (t *Tree) bandScan(bandHeight float64, bands []int, bandItems [][]BandItem)
 				ink = docInk(it, wm)
 			}
 			r = geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)}
-			d := wm.TransformRect(r)
+			d := xformRect(wm, r)
 			if cb, ok := clipDocBounds(it.clip, gen, clipMemo); ok && finiteRect(d) {
 				// an item clipped out of a band paints nothing there (a
 				// running animation in a hidden carousel slide must not
@@ -526,24 +684,171 @@ func clipDocBounds(c *clipNode, gen int, memo map[*clipNode]clipBound) (geom.Rec
 // do not cover that state: repaint these rectangles whenever it may have
 // changed, and with every new tree.
 func (t *Tree) VolatileRects() []geom.Rect {
+	vs := t.VolatileItems()
+	out := make([]geom.Rect, len(vs))
+	for i, v := range vs {
+		out[i] = v.Rect
+	}
+	return out
+}
+
+// VolatileRect is a VolatileItems entry.
+type VolatileRect struct {
+	Rect geom.Rect
+	// Sig summarises the outside state the item paints from when that
+	// state is known to the tree (form controls: value, checkedness,
+	// attributes, label): while an item keeps its rectangle and
+	// signature its pixels do not change. 0: unknown (canvas bitmaps,
+	// frame documents, inline SVG), repaint whenever it may have changed.
+	Sig uint64
+}
+
+// VolatileItems is VolatileRects with state signatures.
+func (t *Tree) VolatileItems() []VolatileRect {
 	k, ok := t.layerSplit()
 	if !ok {
 		return nil
 	}
-	t.paintGen++
-	gen := t.paintGen
-	var out []geom.Rect
+	gen := t.nextGen()
+	var out []VolatileRect
+	vp := t.split.vp
 	for i := range t.dl.items[:k] {
 		it := &t.dl.items[i]
-		if !volatileItem(it) {
+		if vp != nil && vp[i] || !volatileItem(it) {
 			continue
 		}
 		r := it.rect
 		m := inkMargin(it)
 		r = geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)}
-		out = append(out, it.sp.worldMatrix(gen).TransformRect(r))
+		out = append(out, VolatileRect{Rect: it.sp.worldMatrix(gen).TransformRect(r), Sig: t.volatileSig(it, gen)})
 	}
 	return out
+}
+
+// volatileSig returns the signature of what form control item it paints
+// from outside the tree (paintReplaced reads the node's value,
+// checkedness and attributes, and the ::placeholder color), with the
+// item's own hash (geometry, style, label); 0 for other kinds.
+// svgSig is volatileSig for an inline <svg>: RenderSVG paints the
+// element subtree with the resolver's styles, so a signature of the
+// nodes, attributes, text and computed style objects (immutable) covers
+// it, unless something in it refers outside the subtree (url(),
+// href, markers, masks) or animates without changing the DOM (SMIL):
+// those, and large subtrees, get 0.
+func (t *Tree) svgSig(it *ditem, gen int) uint64 {
+	root := it.box.Node
+	if t.r == nil || root == nil || root.Namespace != dom.NamespaceSVG {
+		return 0
+	}
+	if t.styleHashes == nil {
+		t.styleHashes = map[*css.ComputedStyle]uint64{}
+	}
+	var h hasher
+	h.reset()
+	t.hashItem(&h, it, gen)
+	count := 0
+	for n := root; n != nil; {
+		if count++; count > 2048 {
+			return 0
+		}
+		switch n.Type {
+		case dom.ElementNode:
+			switch n.LocalName {
+			case "animate", "set", "animateTransform", "animateMotion", "animateColor", "use", "foreignObject",
+				"script", "image", "feImage", "a":
+				return 0
+			}
+			h.ws(n.LocalName)
+			h.wu(uint64(n.State))
+			for _, a := range n.Attrs {
+				if a.Name == "href" || strings.Contains(a.Value, "url(") {
+					return 0
+				}
+				h.ws(a.Name)
+				h.ws(a.Value)
+			}
+			if n != root {
+				cs := t.r.Style(n)
+				if cs != nil && (cs.Fill.Kind == css.PaintURL || cs.Stroke.Kind == css.PaintURL || cs.MarkerStart != "" ||
+					cs.MarkerMid != "" || cs.MarkerEnd != "" || cs.ClipPath.Kind == css.ShapeURL || cs.MaskLayers() != nil) {
+					return 0
+				}
+				if cs != nil {
+					for _, f := range cs.Filter {
+						if f.Kind == css.FilterURL {
+							return 0
+						}
+					}
+				}
+				h.wu(identity(cs))
+			}
+		case dom.TextNode, dom.CDATASectionNode:
+			h.ws(n.Data)
+		}
+		// next in document order within root
+		if n.FirstChild != nil {
+			n = n.FirstChild
+			continue
+		}
+		for n != root && n.NextSibling == nil {
+			n = n.Parent
+		}
+		if n == root {
+			break
+		}
+		n = n.NextSibling
+	}
+	if v := h.Sum64(); v != 0 {
+		return v
+	}
+	return 1
+}
+
+func (t *Tree) volatileSig(it *ditem, gen int) uint64 {
+	b := it.box
+	if b == nil || b.repl == nil || b.Node == nil {
+		return 0
+	}
+	r := b.repl
+	switch r.kind {
+	case replTextInput, replTextarea, replButton, replFile, replSelect, replCheckbox, replRadio,
+		replRange, replColor, replMeter, replProgress:
+	case replSVG:
+		return t.svgSig(it, gen)
+	default:
+		return 0
+	}
+	if t.styleHashes == nil {
+		t.styleHashes = map[*css.ComputedStyle]uint64{}
+	}
+	var h hasher
+	h.reset()
+	t.hashItem(&h, it, gen)
+	n := b.Node
+	h.ws(n.Value())
+	if n.Checked() {
+		h.wb(1)
+	}
+	if n.Indeterminate() {
+		h.wb(2)
+	}
+	attrs := n.Attrs
+	if len(attrs) > 256 {
+		return 0
+	}
+	for _, a := range attrs {
+		h.ws(a.Name)
+		h.ws(a.Value)
+	}
+	if r.isPlace && t.r != nil {
+		if ps := t.r.PseudoStyle(n, css.PseudoPlaceholder); ps != nil {
+			writeColor(&h, ps.Color)
+		}
+	}
+	if v := h.Sum64(); v != 0 {
+		return v
+	}
+	return 1
 }
 
 // volatileItem reports items painting state read at paint time.
@@ -606,7 +911,9 @@ func (t *Tree) hashItem(h *hasher, it *ditem, gen int) {
 		h.wb(1)
 	}
 	if len(it.filters) > 0 {
+		h.steps = 0
 		hashReflect(h, reflect.ValueOf(it.filters), 0)
+		h.unhashable()
 	}
 	writeF(h, it.ox)
 	writeF(h, it.oy)
@@ -664,6 +971,9 @@ func (t *Tree) hashBox(h *hasher, b *Box) {
 		}
 		if r.isPlace {
 			h.wb(1)
+		}
+		if (r.kind == replVideo || r.kind == replAudio) && b.Node != nil && b.Node.HasAttribute("controls") {
+			h.wb(3) // paintReplaced draws the controls bar (not volatile)
 		}
 	}
 	if tr := b.tableRes; tr != nil {
@@ -761,6 +1071,11 @@ func (t *Tree) styleHash(cs *css.ComputedStyle) uint64 {
 	if v, ok := t.styleHashes[cs]; ok {
 		return v
 	}
+	if v, ok := t.oldStyleHashes[cs]; ok {
+		// computed styles are immutable: the previous tree's hash holds
+		t.styleHashes[cs] = v
+		return v
+	}
 	var h hasher
 	h.reset()
 	plan := stylePlan()
@@ -769,6 +1084,9 @@ func (t *Tree) styleHash(cs *css.ComputedStyle) uint64 {
 		f := v0.Field(path[0]).Field(path[1])
 		hashReflect(&h, f, 2)
 	}
+	// too deep or large to hash: a hash of its own (the pointer keeps it
+	// in styleHashes and oldStyleHashes: computed styles are immutable)
+	h.unhashable()
 	v := h.Sum64()
 	t.styleHashes[cs] = v
 	return v
@@ -842,11 +1160,34 @@ func stylePlan() [][2]int {
 	return stylePlanIdx
 }
 
+// Bounds of hashReflect: past them a value is not hashed but marked
+// (hasher.over), and the caller makes its hash unique (unhashable), so that
+// nothing deep in a value (calc() trees nest) goes unseen.
+const (
+	reflectMaxDepth = 64
+	reflectBudget   = 1 << 16
+)
+
+// hashNonce makes hashes that must not match any other unique.
+var hashNonce atomic.Uint64
+
+// unhashable is called after hashReflect: when it ran out of budget, the
+// hash is made unique (the value is treated as changed).
+func (h *hasher) unhashable() {
+	if h.over {
+		h.wu(0xdeadbeef)
+		h.wu(hashNonce.Add(1))
+		h.over = false
+	}
+}
+
 // hashReflect hashes a value structurally. Maps (custom properties, already
-// substituted) and functions are skipped; pointers are followed to a
-// bounded depth.
+// substituted) and functions are skipped; pointers are followed. Values
+// deeper than reflectMaxDepth or larger than reflectBudget set h.over
+// (the caller calls unhashable).
 func hashReflect(h *hasher, v reflect.Value, depth int) {
-	if depth > 12 {
+	if h.steps++; depth > reflectMaxDepth || h.steps > reflectBudget {
+		h.over = true
 		return
 	}
 	switch v.Kind() {
@@ -929,15 +1270,36 @@ func writeEdges(h *hasher, e fc.Edges) {
 	writeF(h, e.Left)
 }
 
-// hasher is a small non-cryptographic 64-bit hash over words.
-type hasher struct{ v uint64 }
+// hasher is a keyed 64-bit hash over words, built on hash/maphash with a
+// random per-process seed. Band hashes decide whether cached pixels are
+// reused, so page content must not be able to make two different paints
+// hash the same: the previous unkeyed multiply-xorshift chain had
+// collisions that hold for every state (flip bit 63 of one word and bits
+// 63 and 34 of the next). Words fill a block whose first word is the
+// chained state; a full block is hashed (maphash.Bytes) into the next
+// state.
+type hasher struct {
+	n   int // bytes of buf in use (the state takes the first 8)
+	buf [128]byte
+	// hashReflect's budget (reflectBudget) and whether it ran out
+	steps int
+	over  bool
+}
 
-func (h *hasher) reset() { h.v = 0x9e3779b97f4a7c15 }
+var hasherSeed = maphash.MakeSeed()
+
+func (h *hasher) reset() {
+	binary.LittleEndian.PutUint64(h.buf[:], 0x9e3779b97f4a7c15)
+	h.n, h.steps, h.over = 8, 0, false
+}
 
 func (h *hasher) wu(x uint64) {
-	h.v ^= x
-	h.v *= 0xff51afd7ed558ccd
-	h.v ^= h.v >> 29
+	if h.n >= len(h.buf) {
+		binary.LittleEndian.PutUint64(h.buf[:], maphash.Bytes(hasherSeed, h.buf[:]))
+		h.n = 8
+	}
+	binary.LittleEndian.PutUint64(h.buf[h.n:], x)
+	h.n += 8
 }
 
 func (h *hasher) wb(b byte) { h.wu(uint64(b) | 0x100) }
@@ -956,13 +1318,7 @@ func (h *hasher) ws(s string) {
 	h.wu(x)
 }
 
-func (h *hasher) Sum64() uint64 {
-	v := h.v
-	v ^= v >> 33
-	v *= 0xc4ceb9fe1a85ec53
-	v ^= v >> 33
-	return v
-}
+func (h *hasher) Sum64() uint64 { return maphash.Bytes(hasherSeed, h.buf[:h.n]) }
 
 func writeColor(h *hasher, c css.Color) {
 	h.wb(c.R)

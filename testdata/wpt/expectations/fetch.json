@@ -317,11 +317,6 @@
   "/fetch/api/request/destination/fetch-destination.https.html": {
    "fail_others": true
   },
-  "/fetch/api/request/multi-globals/construct-in-detached-frame.window.html": {
-   "fail": [
-    "creating a request from another request in a detached realm should work"
-   ]
-  },
   "/fetch/api/request/request-bad-port.any.html": {
    "fail": [
     "Request on a port that is not bad should succeed through the proxy."
@@ -410,16 +405,6 @@
     "Request.isHistoryNavigation is reset with non-empty RequestInit",
     "Request.isReloadNavigation is reset with non-empty RequestInit",
     "Request.mode is reset with non-empty RequestInit when it's \"navigate\""
-   ]
-  },
-  "/fetch/api/response/response-arraybuffer-realm.window.html": {
-   "fail": [
-    "realm of the ArrayBuffer from Response arrayBuffer()"
-   ]
-  },
-  "/fetch/api/response/response-blob-realm.any.html": {
-   "fail": [
-    "realm of the Uint8Array from Response bytes()"
    ]
   },
   "/fetch/api/response/response-consume-empty.any.html": {

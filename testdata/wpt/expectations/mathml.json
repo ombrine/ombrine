@@ -1,0 +1,22 @@
+{
+ "comment": "WPT expectations for mathml/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/mathml/idlharness.window.html": {
+   "fail": [
+    "MathMLAnchorElement interface object length",
+    "MathMLAnchorElement interface object name",
+    "MathMLAnchorElement interface: attribute href",
+    "MathMLAnchorElement interface: attribute target",
+    "MathMLAnchorElement interface: existence and properties of interface object",
+    "MathMLAnchorElement interface: existence and properties of interface prototype object",
+    "MathMLAnchorElement interface: existence and properties of interface prototype object's \"constructor\" property",
+    "MathMLAnchorElement interface: existence and properties of interface prototype object's @@unscopables property",
+    "MathMLAnchorElement interface: objects.a must inherit property \"href\" with the proper type",
+    "MathMLAnchorElement interface: objects.a must inherit property \"target\" with the proper type",
+    "MathMLAnchorElement must be primary interface of objects.a",
+    "Stringification of objects.a"
+   ]
+  }
+ }
+}

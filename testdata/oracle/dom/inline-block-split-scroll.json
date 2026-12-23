@@ -1,0 +1,12 @@
+{
+  "title": "scrollIntoView() and focus() scrolling on an <a> wrapping a block use the block's rect",
+  "source": "original",
+  "probes": [
+    {
+      "js": "JSON.parse(document.getElementById('out').textContent).scrollIntoViewStart"
+    },
+    {
+      "js": "JSON.parse(document.getElementById('out').textContent).focusY"
+    }
+  ]
+}

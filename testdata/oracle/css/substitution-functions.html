@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>substitution-functions</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#a{width:attr(data-w px);height:attr(data-h type(<length>),7px);color:attr(data-c type(<color>),red)}
+#b{--x:3;width:if(style(--x:3):40px;else:10px);height:if(style(--x>5):40px;else:12px);color:if(media(min-width:1px):green;else:red)}
+#c{--t:attr(data-t);--u:attr(data-u type(*),fb);--v:if(style(--missing):a;else:b)}
+#d::before{content:attr(data-label)}
+</style></head>
+<body>
+<div id=a data-w="30" data-h="abc" data-c="blue"></div>
+<div id=b></div>
+<div id=c data-t="hi" data-u="var(--t) 2"></div>
+<div id=d data-label="label"></div>
+</body></html>

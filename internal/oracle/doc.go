@@ -46,7 +46,8 @@
 // profile directory (default: <user cache dir>/oracle-profiles, or
 // $ORACLE_TMP / -tmp); the group is killed on exit, on panic and on
 // SIGINT/SIGTERM (KillAll), and any process still carrying the profile
-// directory or the run's token is killed as a fallback.
+// directory or the run's token is killed as a fallback. Close then removes
+// the profile directory (only an uncatchable SIGKILL or crash leaves one).
 //
 // # Cases and probes
 //

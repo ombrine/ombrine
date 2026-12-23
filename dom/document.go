@@ -3,8 +3,23 @@ package dom
 import (
 	"net/url"
 	"strings"
+	"sync"
 	"weak"
+
+	"browser/internal/whatwgurl"
 )
+
+// Attached returns the value stored in the document under key, storing
+// mk() first if there is none. Other packages keep per-document caches
+// here (layout's foreignObject trees): a process-wide cache keyed by a
+// document's nodes would keep closed pages alive. Safe for concurrent use.
+func (d *Document) Attached(key any, mk func() any) any {
+	if v, ok := d.attach.Load(key); ok {
+		return v
+	}
+	v, _ := d.attach.LoadOrStore(key, mk())
+	return v
+}
 
 // QuirksMode is the document mode.
 type QuirksMode int
@@ -82,9 +97,14 @@ type Document struct {
 	active  *Node
 	target  *Node
 
-	idCache        map[string]*Node
-	idCacheVersion uint64
-	idCacheValid   bool
+	// attach holds per-document values of other packages (Attached)
+	attach sync.Map
+
+	ids idIndex // id -> element map for getElementById (idindex.go)
+
+	// selCache caches parsed selectors for the querySelector family
+	// (query.go), bounded by maxSelCache entries.
+	selCache map[string]selCacheEntry
 
 	// Base URL cache: valid while the document URL and baseGen are
 	// unchanged. baseGen is bumped when a <base> element is inserted or
@@ -114,6 +134,9 @@ type Document struct {
 	// CustomElements receives custom element reaction triggers (webapi).
 	CustomElements CustomElementHooks
 	ceDefsAnywhere bool // a custom element was adopted into this document
+	// ceAny: some node of this document has custom element data (ceData);
+	// until then insertion and removal skip the custom element walks.
+	ceAny          bool
 	hasShadowRoots bool
 	scopeHint      scopeHint // shadow.go
 	// OnSelectionChange, if set, is called after every change of the
@@ -449,28 +472,13 @@ func (d *Document) SetBody(b *Node) error {
 }
 
 // GetElementByID returns the first element in tree order whose id is id.
-// The lookup uses a cache that is rebuilt after mutations.
+// The lookup uses an index kept up to date from mutation records
+// (idindex.go).
 func (d *Document) GetElementByID(id string) *Node {
 	if id == "" {
 		return nil
 	}
-	if !d.idCacheValid || d.idCacheVersion != d.Version {
-		m := make(map[string]*Node)
-		d.Descendants(func(x *Node) bool {
-			if x.Type == ElementNode {
-				if v, ok := x.getAttrNoNS("id"); ok && v != "" {
-					if _, dup := m[v]; !dup {
-						m[v] = x
-					}
-				}
-			}
-			return true
-		})
-		d.idCache = m
-		d.idCacheVersion = d.Version
-		d.idCacheValid = true
-	}
-	return d.idCache[id]
+	return d.ids.lookup(d, id)
 }
 
 // GetElementByID on an arbitrary node (DocumentFragment.getElementById):
@@ -564,11 +572,16 @@ func (d *Document) SetReadyState(s string) { d.ReadyState = s }
 // ---------------------------------------------------------------------------
 // URLs
 
-// documentURL parses d.URL.
+// documentURL parses d.URL with the browser's URL parser ("" is
+// about:blank; a URL that does not parse gives an opaque URL, never
+// another document's URL).
 func (d *Document) documentURL() *url.URL {
-	u, err := url.Parse(d.URL)
-	if err != nil || d.URL == "" {
-		u, _ = url.Parse("about:blank")
+	if d.URL == "" {
+		return &url.URL{Scheme: "about", Opaque: "blank"}
+	}
+	u, ok := whatwgurl.ParseNetURL(nil, d.URL)
+	if !ok {
+		return &url.URL{Scheme: "about", Opaque: "invalid"}
 	}
 	return u
 }
@@ -584,7 +597,7 @@ func (d *Document) BaseURL() *url.URL {
 	}
 	docURL := d.documentURL()
 	if d.FallbackBaseURL != "" && (d.URL == "about:srcdoc" || d.URL == "about:blank" || d.URL == "") {
-		if fb, err := url.Parse(d.FallbackBaseURL); err == nil {
+		if fb, ok := whatwgurl.ParseNetURL(nil, d.FallbackBaseURL); ok {
 			docURL = fb
 		}
 	}
@@ -593,7 +606,8 @@ func (d *Document) BaseURL() *url.URL {
 		d.Descendants(func(x *Node) bool {
 			if x.IsHTMLElement("base") {
 				if href, ok := x.getAttrNoNS("href"); ok {
-					if r, err := docURL.Parse(TrimASCIIWhitespace(href)); err == nil {
+					// the browser's WHATWG URL parser, as everywhere else
+					if r, ok := whatwgurl.ParseNetURL(docURL, href); ok {
 						base = r
 					}
 					return false
@@ -639,14 +653,21 @@ func (d *Document) baseTreeChanged(n *Node) {
 // BaseURI implements Node.baseURI.
 func (n *Node) BaseURI() string { return n.OwnerDocument.BaseURL().String() }
 
-// ResolveURL parses s relative to the document base URL. ok is false if s
-// cannot be parsed.
+// ResolveURL parses s relative to the document base URL with the
+// browser's URL parser and returns the result in the form document URLs
+// have (whatwgurl NetURL, as netload produces). ok is false if s cannot
+// be parsed.
 func (d *Document) ResolveURL(s string) (string, bool) {
-	u, err := d.BaseURL().Parse(TrimASCIIWhitespace(s))
-	if err != nil {
+	r, ok := whatwgurl.ParseRef(d.BaseURL(), s)
+	if !ok {
 		return "", false
 	}
-	return u.String(), true
+	if r.HasFragment && r.Fragment == "" {
+		// an empty fragment ("#"), which *url.URL drops: href="#" is a
+		// fragment navigation, and a.href keeps the "#"
+		return r.NetURL().String() + "#", true
+	}
+	return r.NetURL().String(), true
 }
 
 // ---------------------------------------------------------------------------

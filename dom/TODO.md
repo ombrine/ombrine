@@ -108,15 +108,34 @@
   tree one node at a time quadratic (each insertion's IsConnected, and the
   subtree walks of webapi's insertion hooks), though each call is linear.
   A cached root/connected bit per node would fix it; not done.
-- `Document.GetElementByID` rebuilds its whole-document id map on the first
-  call after any mutation (`idCacheVersion != Version`), so a script that
-  alternates insertions and `getElementById` is quadratic (4000 rounds of
-  append + lookup: ~1.1 s). webapi's named-property index (webapi/wrap.go)
-  is now maintained incrementally from mutation records and no longer has
-  this problem; the same reconcile-on-record approach (or per-id lazy
-  invalidation) would fix GetElementByID. Noted by dogfix-webapi-perf.
+- (done, dom-bindings) `Document.GetElementByID` used to rebuild its
+  whole-document id map on the first call after any mutation (quadratic
+  for alternating insertions and lookups). The index (idindex.go) is now
+  updated from the document's mutation records (queueChildList/queueAttr)
+  and only rebuilt when UnrecordedVersion moves; `TestIDIndexRandomMutations`
+  checks it against a tree walk.
 - (dogfix-style) `Document.AddStateObserver` reports stored state flips;
   computed states (checked, disabled, :defined, custom :state(), form
   validity) still change through attribute records or `BumpVersion`
   without a record, which makes the style resolver flush everything. A
   record for `.checked`/`.value`/defined changes would let it scope those.
+
+## Perf notes (dom-bindings, 2026-12-23)
+
+- querySelector family (query.go): parsed selectors are cached per
+  document (`ParseSelectorHook`, set by style/query.go; 256 entries,
+  cleared when full); a selector whose every match carries one ID is
+  answered from the ID index when the root is in the document tree and the
+  ID is unique (`QueryHints`).
+- Custom element walks on insert/remove (`hasCECandidate`) are skipped
+  until some node of the document has custom element data (`ceAny`).
+- DOMTokenList updates of `class` prime the class cache with the new set
+  instead of re-parsing the attribute.
+- style/query.go (dom-bindings) holds the querySelector glue for style
+  (`parseQuerySelector`, prefilters) and `Resolver.SheetsGeneration`
+  (bumped in style.go `sheetsChanged`), which webapi uses to cache
+  `document.styleSheets`.
+- Ideas not done: a per-node "connected" bit (IsConnected and Root() are
+  O(depth)); moving doctype/PI-only fields of Node (Target, Name,
+  PublicID, SystemID, TemplateContent, Host) to rareData would shrink
+  Node from 272 to ~190 bytes (cross-package API change).

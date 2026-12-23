@@ -67,6 +67,7 @@ func (w *Window) installWebAnimations() {
 			}
 			e := s.newEffect(c.This.Object())
 			e.target, e.pseudo, e.composite, e.timing = src.target, src.pseudo, src.composite, src.timing
+			e.iterComp = src.iterComp
 			e.keyframes = append([]waKeyframe(nil), src.keyframes...)
 			if src.css != nil {
 				e.timing = src.timing
@@ -127,7 +128,21 @@ func (w *Window) installWebAnimations() {
 	ke.Prop("composite", func(c *Call) js.Value { return Str(effectOf(c).composite) }, func(c *Call, v js.Value) {
 		s := w.toStr(v)
 		if s == "replace" || s == "add" || s == "accumulate" {
-			effectOf(c).composite = s
+			e := effectOf(c)
+			if e.composite != s {
+				e.composite = s
+				e.changed()
+			}
+		}
+	})
+	ke.Prop("iterationComposite", func(c *Call) js.Value { return Str(effectOf(c).iterComp) }, func(c *Call, v js.Value) {
+		s := w.toStr(v)
+		if s == "replace" || s == "accumulate" {
+			e := effectOf(c)
+			if e.iterComp != s {
+				e.iterComp = s
+				e.changed()
+			}
 		}
 	})
 	ke.Method("getKeyframes", 0, func(c *Call) js.Value { return w.keyframesValue(effectOf(c).keyframes) })
@@ -428,6 +443,7 @@ func (c *Call) initEffect(e *waEffect, target *dom.Node, keyframes js.Value, opt
 		e.pseudo = c.normalizePseudo(opts.pseudo)
 	}
 	e.composite = opts.composite
+	e.iterComp = opts.iterComp
 	e.target = target
 	e.keyframes = c.processKeyframes(keyframes)
 	e.gen++

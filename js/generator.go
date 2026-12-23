@@ -40,6 +40,9 @@ type generator struct {
 func (rt *Runtime) newGenFrame(fn *Object, this Value, args []Value) (*generator, error) {
 	vm := rt.vm
 	code := fn.fn.code
+	if err := rt.ensureCompiled(code); err != nil {
+		return nil, err
+	}
 	base := vm.sp
 	if err := vm.ensure(base + len(args) + code.nparams + code.nlocals + code.maxStack + 2); err != nil {
 		return nil, err
@@ -217,11 +220,34 @@ func (rt *Runtime) generatorResume(this Value, v Value, mode int, method string)
 	return rt.iterResult(res, false).Value(), nil
 }
 
+// generatorStep is the original %GeneratorPrototype%.next(undefined)
+// followed by IteratorComplete and IteratorValue on its result (as
+// iterStepValues does), without allocating the result object.
+func (rt *Runtime) generatorStep(g *generator) (Value, bool, error) {
+	switch g.state {
+	case genExecuting:
+		return Undefined, true, rt.typeError("Generator is already running")
+	case genCompleted:
+		return Undefined, true, nil
+	}
+	res, err := g.resume(rt, Undefined, resumeNext)
+	if err != nil {
+		return Undefined, true, err
+	}
+	if g.state == genCompleted {
+		return Undefined, true, nil
+	}
+	if g.lastOp == opYieldRaw {
+		return rt.iterResultValues(res) // yield*: the inner iterator's result
+	}
+	return res, false, nil
+}
+
 func (rt *Runtime) initGenerators() {
 	// %GeneratorFunction.prototype.prototype% = generatorProto
 	gp := rt.generatorProto
 	gp.proto = rt.iteratorProto
-	rt.defineMethod(gp, "next", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
+	rt.genNext = rt.defineMethod(gp, "next", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		return rt.generatorResume(this, arg(args, 0), resumeNext, "Generator.prototype.next")
 	})
 	rt.defineMethod(gp, "return", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {

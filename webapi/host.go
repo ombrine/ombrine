@@ -200,6 +200,14 @@ type ImageStater interface {
 	ImageState(n *dom.Node) ImageState
 }
 
+// ImageCurrentURLer reports the URL of an <img> element's current request
+// (img.currentSrc): the source the host's "update the image data"
+// selected (srcset candidate, <picture> <source>), "" if none was
+// selected; ok is false if the host has no record for n.
+type ImageCurrentURLer interface {
+	ImageCurrentURL(n *dom.Node) (u string, ok bool)
+}
+
 // WebSocketURLHost is an optional Host extension applying the network
 // policy of `new WebSocket(url)` before webapi connects: it returns the
 // URL to connect to (ws: becomes wss: for HSTS hosts) or an error (one
@@ -212,6 +220,17 @@ type ImageStater interface {
 // called on the event-loop goroutine.
 type WebSocketURLHost interface {
 	WebSocketURL(u *url.URL) (*url.URL, error)
+}
+
+// TraversalRestoreHost is an optional Host extension called by
+// Window.PopState right after popstate (and before hashchange) of a
+// same-document history traversal: HTML "restore persisted state". The
+// host restores the entry's persisted scroll position when
+// scrollRestoration is "auto" and one was saved, scrolls to the fragment
+// otherwise (fragmentChanged), and updates :target. Without it webapi
+// scrolls to the new fragment when it changed.
+type TraversalRestoreHost interface {
+	RestorePersistedState(scrollRestoration string, fragmentChanged bool)
 }
 
 // SVGTimelineHost is an optional Host extension giving script access to

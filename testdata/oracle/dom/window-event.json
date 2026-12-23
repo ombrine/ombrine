@@ -1,0 +1,9 @@
+{
+  "title": "window.event during dispatch: nested, shadow tree, inline handler, MessagePort, timer",
+  "source": "original",
+  "probes": [
+    { "js": "R.sync" },
+    { "js": "R.port" },
+    { "js": "R.timer" }
+  ]
+}

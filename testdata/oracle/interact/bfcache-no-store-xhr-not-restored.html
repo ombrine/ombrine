@@ -1,0 +1,21 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>A Cache-Control: no-store page whose XMLHttpRequest got a no-store response is not kept in the back/forward cache</title></head><body style="font:16px DejaVu Sans">
+<button id="go" style="font-size:20px">go to the next page</button><p id="s"></p>
+<script>
+if (location.search === '?next') {
+  addEventListener('load', function () { setTimeout(function () { history.back(); }, 150); });
+} else {
+  // a no-store page whose XHR got a no-store response is never restored by Chromium
+  // ("response-cache-control-no-store-with-js-network-request"); without
+  // one, Chromium 156 may restore it (its CCNS policy), which we do not
+  window.fetched = false;
+  var x = new XMLHttpRequest(); x.open('GET', location.href); x.onloadend = function () { window.fetched = true; }; x.send();
+  var rec = function (s) { sessionStorage.setItem('bflog', (sessionStorage.getItem('bflog') || '') + s + ' '); };
+  addEventListener('pageshow', function (e) { rec('show:' + e.persisted); });
+  addEventListener('pagehide', function (e) { rec('hide:' + e.persisted); });
+  document.getElementById('go').addEventListener('click', function () {
+    window.state = 'kept';
+    sessionStorage.setItem('bflog', '');
+    setTimeout(function () { location.href = '?next'; }, 100);
+  });
+}
+</script></body></html>

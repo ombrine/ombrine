@@ -220,7 +220,9 @@ func (n *Node) AttachShadow(init ShadowRootInit) (*Node, error) {
 	}
 	n.rareData().shadowRoot = sr
 	doc.hasShadowRoots = true
-	doc.bumpUnrecorded()
+	if !doc.notifyState(n, StateFlatTree) {
+		doc.bumpUnrecorded()
+	}
 	return sr, nil
 }
 
@@ -953,11 +955,11 @@ func (n *Node) ClickFocusTarget() *Node {
 type CEState uint8
 
 const (
-	CEUncustomized CEState = iota // plain element (the zero value)
-	CEUndefined                   // valid custom element name or is value, not upgraded yet
-	CEFailed                      // constructor threw
-	CEPrecustomized               // being constructed/upgraded
-	CECustom                      // upgraded
+	CEUncustomized  CEState = iota // plain element (the zero value)
+	CEUndefined                    // valid custom element name or is value, not upgraded yet
+	CEFailed                       // constructor threw
+	CEPrecustomized                // being constructed/upgraded
+	CECustom                       // upgraded
 )
 
 func (s CEState) String() string {
@@ -1026,6 +1028,9 @@ func (n *Node) ceData() *ceData {
 	r := n.rareData()
 	if r.ce == nil {
 		r.ce = &ceData{}
+		if n.OwnerDocument != nil {
+			n.OwnerDocument.ceAny = true
+		}
 	}
 	return r.ce
 }
@@ -1044,8 +1049,8 @@ func (n *Node) SetCEState(s CEState) {
 		return
 	}
 	n.ceData().state = s
-	if n.OwnerDocument != nil {
-		n.OwnerDocument.bumpUnrecorded()
+	if d := n.OwnerDocument; d != nil && !d.notifyState(n, StateDefined) {
+		d.bumpUnrecorded()
 	}
 }
 

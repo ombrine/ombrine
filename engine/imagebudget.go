@@ -440,6 +440,11 @@ func (p *Page) makeImageRoom(need int64, keep *imgEntry) bool {
 		procImageBytes.Load()+need <= procImageBudget.Load() {
 		return true
 	}
+	// then the bitmaps of documents in the back/forward cache (bfcache.go)
+	if p.bfTrimImages() && p.mem.imgBytes.Load()+need <= pageImageBudget.Load() &&
+		procImageBytes.Load()+need <= procImageBudget.Load() {
+		return true
+	}
 	var cs []cand
 	for _, d := range p.allDocs() {
 		for _, e := range d.images {

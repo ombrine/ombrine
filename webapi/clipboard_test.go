@@ -3,6 +3,7 @@ package webapi_test
 import (
 	"testing"
 
+	jsrt "browser/js"
 	"browser/webapi/webapitest"
 )
 
@@ -130,4 +131,149 @@ func TestWindowNamedAccessFrames(t *testing.T) {
 		`typeof window.byname`, "undefined",
 		`window.d.localName`, "div",
 	)
+}
+
+// External review 2026-12-23 reproduction: a custom thenable kept the
+// fulfillment callback of clipboard.write and called it again after the
+// user activation was gone, overwriting the system clipboard.
+func TestAuditClipboardRepeatedCompletion(t *testing.T) {
+	e := secureEnv(t, `<p>test</p>`)
+	e.Activation = true
+	e.Run(`var complete; navigator.clipboard.write([new ClipboardItem({'text/plain': {then: function(ok) { complete = ok; ok('first'); }}})]);`)
+	e.RunTasks()
+	if e.Clipboard != "first" {
+		t.Fatalf("setup failed: %q", e.Clipboard)
+	}
+	e.Activation = false
+	e.Clipboard = "user replacement"
+	e.Run(`complete('second')`)
+	e.RunTasks()
+	if e.Clipboard != "user replacement" {
+		t.Fatalf("clipboard changed without new authorization: %q", e.Clipboard)
+	}
+}
+
+// One clipboard.write call writes at most once, whatever a thenable
+// ClipboardItem value does with the callbacks it is given (they are the
+// one-shot resolving functions of a promise, observed with the original
+// Promise.prototype.then).
+func TestClipboardThenableSettlesOnce(t *testing.T) {
+	e := secureEnv(t, `<p>x</p>`)
+	e.Activation = true
+	// repeated fulfill: the first value wins, the write settles once
+	e.Run(`var r = [], keep = {};
+		function item(fn) { return new ClipboardItem({'text/plain': {then: fn}}) }
+		navigator.clipboard.write([item(function(ok, err) { keep.ok1 = ok; ok('one'); ok('two'); err(new Error('late')) })])
+			.then(function() { r.push('ok') }, function(e) { r.push(e.name) })`)
+	e.RunTasks()
+	check(t, e, `r.join()`, "ok")
+	if e.Clipboard != "one" {
+		t.Fatalf("repeated fulfill: clipboard %q, want one", e.Clipboard)
+	}
+	e.Run(`keep.ok1('three')`)
+	e.RunTasks()
+	if e.Clipboard != "one" {
+		t.Fatalf("retained fulfill wrote again: %q", e.Clipboard)
+	}
+	// reject then fulfill: nothing is written, the write rejects once
+	e.Clipboard = "before"
+	e.Run(`r = [];
+		navigator.clipboard.write([item(function(ok, err) { keep.ok2 = ok; err(new Error('no')); ok('after-reject') })])
+			.then(function() { r.push('ok') }, function(e) { r.push(e.name) })`)
+	e.RunTasks()
+	check(t, e, `r.join()`, "NotAllowedError")
+	e.Run(`keep.ok2('later')`)
+	e.RunTasks()
+	if e.Clipboard != "before" {
+		t.Fatalf("reject then fulfill: clipboard %q, want before", e.Clipboard)
+	}
+	// a then that throws after fulfilling does not undo or repeat it
+	e.Run(`r = [];
+		navigator.clipboard.write([item(function(ok) { ok('thrown'); throw new Error('x') })])
+			.then(function() { r.push('ok') }, function(e) { r.push(e.name) })`)
+	e.RunTasks()
+	check(t, e, `r.join()`, "ok")
+	if e.Clipboard != "thrown" {
+		t.Fatalf("then throwing after fulfill: clipboard %q", e.Clipboard)
+	}
+	// getType settles once as well
+	e.Run(`r = []; var gi = item(function(ok) { keep.ok3 = ok; ok('g1'); ok('g2') });
+		gi.getType('text/plain').then(function(b) { return b.text() }).then(function(s) { r.push(s) });
+		gi.getType('text/plain').then(function(b) { return b.text() }).then(function(s) { r.push(s) })`)
+	e.RunTasks()
+	check(t, e, `r.join()`, "g1,g1")
+	// Promise.prototype.then replaced by the page is not used to observe
+	// the value
+	e.Clipboard = "before"
+	e.Run(`r = []; var origThen = Promise.prototype.then;
+		Promise.prototype.then = function(a, b) { r.push('hooked'); return origThen.call(this, a, b) };
+		navigator.clipboard.write([new ClipboardItem({'text/plain': Promise.resolve('via-promise')})]);
+		Promise.prototype.then = origThen`)
+	e.RunTasks()
+	if e.Clipboard != "via-promise" {
+		t.Fatalf("promise value: clipboard %q", e.Clipboard)
+	}
+	check(t, e, `r.join()`, "")
+	noErrors(t, e)
+}
+
+// The activation checked by write() authorizes that one write: a value
+// that arrives after the activation expired is still written once (as in
+// Chromium; promise-valued ClipboardItems exist for data that arrives
+// later), but the retained callbacks never write again.
+func TestClipboardFulfillAfterActivationExpires(t *testing.T) {
+	e := secureEnv(t, `<p>x</p>`)
+	e.Activation = true
+	e.Clipboard = "before"
+	e.Run(`var r = [], late;
+		navigator.clipboard.write([new ClipboardItem({'text/plain': {then: function(ok) { late = ok }}})])
+			.then(function() { r.push('ok') }, function(e) { r.push(e.name) })`)
+	e.RunTasks()
+	if e.Clipboard != "before" {
+		t.Fatalf("written before the value arrived: %q", e.Clipboard)
+	}
+	e.Activation = false
+	e.Run(`late('deferred')`)
+	e.RunTasks()
+	check(t, e, `r.join()`, "ok")
+	if e.Clipboard != "deferred" {
+		t.Fatalf("deferred value: clipboard %q", e.Clipboard)
+	}
+	e.Clipboard = "user copy"
+	e.Run(`late('again')`)
+	e.RunTasks()
+	if e.Clipboard != "user copy" {
+		t.Fatalf("retained callback wrote after the activation expired: %q", e.Clipboard)
+	}
+	// a new write without activation is refused outright
+	e.Run(`r = []; navigator.clipboard.write([new ClipboardItem({'text/plain': 'nope'})]).then(function() { r.push('ok') }, function(e) { r.push(e.name) })`)
+	e.RunTasks()
+	check(t, e, `r.join()`, "NotAllowedError")
+	if e.Clipboard != "user copy" {
+		t.Fatalf("write without activation: clipboard %q", e.Clipboard)
+	}
+}
+
+// A completion that arrives after the document was torn down (its window
+// closed, e.g. the frame removed or navigated) never reaches the system
+// clipboard, even when another realm calls the retained callback.
+func TestClipboardFulfillAfterTeardown(t *testing.T) {
+	e := secureEnv(t, `<p>x</p>`)
+	e.Activation = true
+	e.Clipboard = "before"
+	e.Run(`var late; navigator.clipboard.write([new ClipboardItem({'text/plain': {then: function(ok) { late = ok }}})]).catch(function() {})`)
+	e.RunTasks()
+	late := e.Eval(`late`)
+	if !late.IsCallable() {
+		t.Fatal("thenable not called")
+	}
+	e.W.Close()
+	rt := e.W.Runtime()
+	if _, err := rt.Call(late, jsrt.Undefined, jsrt.String("after-teardown")); err != nil {
+		t.Fatalf("calling the retained callback: %v", err)
+	}
+	rt.RunJobs()
+	if e.Clipboard != "before" {
+		t.Fatalf("clipboard written after teardown: %q", e.Clipboard)
+	}
 }

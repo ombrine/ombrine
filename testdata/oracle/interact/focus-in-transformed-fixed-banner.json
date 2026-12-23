@@ -1,0 +1,8 @@
+{
+  "title": "focus() on a button inside a transformed position:fixed banner must not scroll the viewport",
+  "source": "dogfood2 shopping: airbnb.fr cookie banner (slide-in transform) focuses its button and ours scrolls the page 140-480px; synthetic",
+  "probes": [
+    {"js": "Math.round(scrollY)"},
+    {"js": "document.activeElement && document.activeElement.id"}
+  ]
+}

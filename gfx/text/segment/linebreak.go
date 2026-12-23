@@ -1,7 +1,9 @@
 package segment
 
 // Line breaking: UAX #14 (Unicode 15.1) with the "regex number" tailoring of
-// UAX #14 §8.2 example 7 (the variant exercised by LineBreakTest.txt).
+// UAX #14 §8.2 example 7 (the variant exercised by LineBreakTest.txt), plus
+// the Unicode 16 number rules browsers (ICU) follow: LB15c SP ÷ IS NU and
+// LB25 IS × NU, PR/PO × OP IS NU ("doi:10.1016" stays together).
 
 type lbClass uint8
 
@@ -284,7 +286,9 @@ func lbDecide(k int, a, b lbClass, rawPrev lbClass, ucls func(int) lbClass, uflg
 	if b == lbEX {
 		return false, false
 	}
-	if (b == lbCL || b == lbCP || b == lbIS || b == lbSY) && a != lbNU {
+	// (LB15c, Unicode 16: SP ÷ IS NU, checked after LB14 below.)
+	spISNU := a == lbSP && b == lbIS && k+1 < nu && ucls(k+1) == lbNU
+	if (b == lbCL || b == lbCP || b == lbIS || b == lbSY) && a != lbNU && !spISNU {
 		return false, false
 	}
 	pc := lbXX
@@ -294,6 +298,10 @@ func lbDecide(k int, a, b lbClass, rawPrev lbClass, ucls func(int) lbClass, uflg
 	// LB14: OP SP* ×
 	if pc == lbOP {
 		return false, false
+	}
+	// LB15c: SP ÷ IS NU ("subtract .5")
+	if spISNU {
+		return true, false
 	}
 	// LB15a: (sot|BK|CR|LF|NL|OP|QU|GL|SP|ZW) QU_Pi SP* ×
 	if pc == lbQU && uflg(prev)&lbfPi != 0 {
@@ -363,13 +371,15 @@ func lbDecide(k int, a, b lbClass, rawPrev lbClass, ucls func(int) lbClass, uflg
 	if (a == lbPR || a == lbPO) && (b == lbAL || b == lbHL) || (a == lbAL || a == lbHL) && (b == lbPR || b == lbPO) {
 		return false, false
 	}
-	// LB25 (regex number tailoring)
+	// LB25 (regex number tailoring; plus the Unicode 16 "IS? NU" forms:
+	// PR × OP IS NU, IS × NU, as in ICU/Chromium: "doi:10.1016", "$(.5)")
 	if a == lbPR || a == lbPO {
-		if b == lbNU || (b == lbOP || b == lbHY) && k+1 < nu && ucls(k+1) == lbNU {
+		if b == lbNU || (b == lbOP || b == lbHY) && k+1 < nu && (ucls(k+1) == lbNU ||
+			ucls(k+1) == lbIS && k+2 < nu && ucls(k+2) == lbNU) {
 			return false, false
 		}
 	}
-	if (a == lbOP || a == lbHY) && b == lbNU {
+	if (a == lbOP || a == lbHY || a == lbIS) && b == lbNU {
 		return false, false
 	}
 	switch b {

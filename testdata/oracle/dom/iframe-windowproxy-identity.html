@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>iframe.contentWindow is the same WindowProxy before and after the frame navigates</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}iframe{width:20px;height:20px;border:0}</style></head>
+<body>
+<script>
+var R = {};
+var f = document.createElement("iframe");
+f.src = "iframe-initial-about-blank-child.html";
+document.body.appendChild(f);
+var w = f.contentWindow;
+onload = function() {
+  R = {url: f.contentDocument.URL.split("/").pop(), sameProxy: f.contentWindow === w, framesSame: window.frames[0] === w};
+};
+</script>
+</body></html>

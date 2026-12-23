@@ -1,0 +1,16 @@
+{
+  "title": "getBoundingClientRect()/getClientRects() of an inline element split by block-level children include the anonymous block boxes (block-in-inline)",
+  "source": "dogfood round 2 (instagram.com profile grid, tiktok.com explore grid, twitch.tv preview cards: card links report 0-width rects), rewritten",
+  "tolerance": 1,
+  "probes": [
+    {
+      "js": "(function(){var r=document.getElementById('a').getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)})()"
+    },
+    {
+      "js": "(function(){var r=document.getElementById('b').getBoundingClientRect();return [r.width,r.height].map(Math.round)})()"
+    },
+    {
+      "js": "(function(){var r=document.getElementById('c').getBoundingClientRect();return [r.width,r.height].map(Math.round)})()"
+    }
+  ]
+}

@@ -10,14 +10,6 @@
     "Property text-size-adjust value 'calc(10% * sibling-index())'",
     "Property text-size-adjust value 'none'"
    ]
-  },
-  "/css/css-size-adjust/parsing/text-size-adjust-invalid.html": {
-   "fail": [
-    "e.style['text-size-adjust'] = \"-100%\" should not set the property value",
-    "e.style['text-size-adjust'] = \"0\" should not set the property value",
-    "e.style['text-size-adjust'] = \"10px\" should not set the property value",
-    "e.style['text-size-adjust'] = \"reverse\" should not set the property value"
-   ]
   }
  }
 }

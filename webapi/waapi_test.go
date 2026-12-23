@@ -339,7 +339,7 @@ func TestWAAPIGetAnimations(t *testing.T) {
 	</style><div id=p><div id=c1></div><div id=c2></div></div>`)
 	check(t, e,
 		`var p = document.getElementById('p'), c1 = document.getElementById('c1'), c2 = document.getElementById('c2');
-		 var s1 = c2.animate({opacity: [0, 1]}, 1000), s2 = p.animate({opacity: [0, 1]}, 1000);
+		 var s1 = c2.animate({width: ['0px', '10px']}, 1000), s2 = p.animate({opacity: [0, 1]}, 1000);
 		 c1.className = 'anim';
 		 var l = document.getAnimations(); l.map(x => Object.getPrototypeOf(x).constructor.name + ':' + (x.animationName || x.id || x.effect.target.id)).join()`,
 		"CSSAnimation:spin,CSSAnimation:slide,Animation:c2,Animation:p",
@@ -362,6 +362,12 @@ func TestWAAPIGetAnimations(t *testing.T) {
 		"CSSTransition:margin-left,CSSTransition:opacity,Animation:",
 		`var tr = l2[1]; [tr.effect.getTiming().delay, tr.effect.getTiming().duration, tr.effect.getTiming().easing, JSON.stringify(tr.effect.getKeyframes().map(k => k.opacity))].join()`,
 		`250,1000,ease,["1","0.5"]`,
+		// a running script animation of the property starts no transition
+		// (Chromium, Firefox and WebKit; oracle js/waapi-transition-under-script)
+		`var c3 = document.createElement('div'); p.appendChild(c3); c3.animate({opacity: [0, 1]}, 1000);
+		 getComputedStyle(c3).opacity; c3.className = 'tr'; getComputedStyle(c3).opacity; c3.style.opacity = '0.5';
+		 c3.getAnimations().map(x => Object.getPrototypeOf(x).constructor.name).join()`,
+		"Animation",
 	)
 	e.Run(`c1.className = ''`)
 	e.Frame()

@@ -233,6 +233,49 @@ func BenchmarkScopeNotion(b *testing.B) {
 	})
 }
 
+// nestedScopeSheet is notion.so's theme pattern (2026-12): design tokens in
+// @scope blocks nested in @scope(.nds), with universal-ish subjects
+// (":scope", "[data-display-mode]") that every element tries.
+func nestedScopeSheet() string {
+	var sb strings.Builder
+	sb.WriteString("@scope(.surface){*,:before,:after{--tw-a:0;--tw-b:0}")
+	for _, mode := range []string{"dark", "light", "high", "low"} {
+		fmt.Fprintf(&sb, "@scope(:scope[data-mode=%[1]s],[data-mode=%[1]s]) to ([data-mode]){"+
+			":where(:scope:where([data-mode=%[1]s])):is(:scope,[data-mode]),:scope,[data-mode]{--c-%[1]s:1}"+
+			".aa_primary{--d-%[1]s:1}}", mode)
+	}
+	sb.WriteString("}")
+	return sb.String()
+}
+
+func BenchmarkScopeNested(b *testing.B) {
+	for _, memo := range []bool{true, false} {
+		b.Run(fmt.Sprintf("memo=%v", memo), func(b *testing.B) {
+			root, _ := notionTree(40, 40)
+			n := 0
+			var mark func(e *tElem)
+			mark = func(e *tElem) {
+				if n++; n%5 == 0 && e.tag == "div" {
+					e.attrs["data-mode"] = []string{"dark", "light", "high", "low"}[n/5%4]
+				}
+				for _, k := range e.kids {
+					mark(k)
+				}
+			}
+			mark(root)
+			eng := NewEngine(DefaultUAStylesheet())
+			eng.noScopeMemo = !memo
+			eng.SetSheets([]*Stylesheet{ParseStylesheet(nestedScopeSheet(), "", OriginAuthor)})
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				eng.ResetAncestorCache()
+				computeTree(eng, root)
+			}
+		})
+	}
+}
+
 func TestScopeMemoMatchesWalk(t *testing.T) {
 	sheet := `
 @scope (.r) to (.l) { .x { --a: 1 } :scope > .x { --b: 1 } :scope { --c: 1 } }
@@ -244,6 +287,11 @@ func TestScopeMemoMatchesWalk(t *testing.T) {
 @scope (:not(.l)) to (.r) { .s { --l: 1 } }
 @scope (.r) { @scope (.s) to (.l) { .x { --m: 1 } } }
 @scope (.r) to (.x) { .x { --n: 1 } :scope.x { --o: 1 } }
+@scope (.r) to (.l) { @scope (.s) { .x { --p: 1 } } }
+@scope (.r) to (:scope > .l) { @scope (:scope .s) to (.l) { .x { --q: 1 } :scope .x { --r: 1 } } }
+@scope (.s) { @scope (:scope > .r, .x) to (:scope .l) { .x { --s: 1 } } }
+@scope (.r) { @scope (.s) { @scope (.r) to (.l) { .x { --t: 1 } :scope { --u: 1 } } } }
+@scope (.r) to (.l:not(:scope)) { @scope (:scope.s, .s) { .x { --v: 1 } } }
 `
 	classes := []string{"", "r", "l", "x", "s", "r s", "l x", "r x", "s x", "r l"}
 	seen := map[string]bool{}
@@ -293,7 +341,7 @@ func TestScopeMemoMatchesWalk(t *testing.T) {
 		}
 	}
 	// every rule matched somewhere, except --n (its subject is a limit)
-	if len(seen) != 14 || seen["--n"] {
+	if len(seen) != 21 || seen["--n"] {
 		t.Errorf("only %d distinct selectors matched: %v", len(seen), seen)
 	}
 }

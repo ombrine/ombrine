@@ -166,6 +166,46 @@ func (w *Window) liveCollection(root *dom.Node, filter func(*dom.Node) bool) js.
 	return w.newNodeList(w.classes["HTMLCollection"], &nodeList{live: dom.NewCollection(root, filter)}, true)
 }
 
+// liveColCache holds a node's recently returned getElementsByTagName /
+// getElementsByClassName collections, so that repeated calls return the
+// same object (as in browsers) instead of building a new collection and
+// wrapper each time. Bounded: the oldest entry is replaced.
+type liveColCache struct {
+	w    *Window
+	ents [8]liveColEntry
+	next int
+}
+
+type liveColEntry struct {
+	key string
+	doc *dom.Document // the node document the filter was made for
+	obj *js.Object
+}
+
+const maxLiveColKey = 256
+
+func (w *Window) cachedLiveCollection(n *dom.Node, key string, mk func() js.Value) js.Value {
+	if len(key) > maxLiveColKey {
+		return mk()
+	}
+	cc, _ := n.UserData("webapi.livecols").(*liveColCache)
+	if cc == nil || cc.w != w {
+		cc = &liveColCache{w: w}
+		n.SetUserData("webapi.livecols", cc)
+	}
+	for i := range cc.ents {
+		if e := &cc.ents[i]; e.obj != nil && e.key == key && e.doc == n.OwnerDocument {
+			return e.obj.Value()
+		}
+	}
+	v := mk()
+	if o := v.Object(); o != nil {
+		cc.ents[cc.next] = liveColEntry{key: key, doc: n.OwnerDocument, obj: o}
+		cc.next = (cc.next + 1) % len(cc.ents)
+	}
+	return v
+}
+
 // HTMLCollection wraps a dom.Collection as a JS HTMLCollection (cl may
 // name a subclass such as HTMLOptionsCollection).
 func (w *Window) HTMLCollection(className string, col *dom.Collection) js.Value {
@@ -217,7 +257,7 @@ func (w *Window) copyArrayMethods(cl *Class, names ...string) {
 		}
 	}
 	vals, _ := ap.Object().Get(w.rt, "values")
-	cl.Proto().SetKey(w.rt, js.SymKey(js.SymIterator), vals)
+	cl.Proto().DefineDataPropertyKey(js.SymKey(js.SymIterator), vals, true, false, true)
 }
 
 func (w *Window) installCollections() {

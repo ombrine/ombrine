@@ -22,6 +22,7 @@ func (w *Window) installNetwork() {
 	w.net = &netState{}
 	w.initNetHelpers()
 	w.installURL()
+	w.installURLPattern()
 	w.installEncoding()
 	w.installBlob()
 	w.installFormData()

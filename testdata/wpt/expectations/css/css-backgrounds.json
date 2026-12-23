@@ -1542,13 +1542,6 @@
     "e.style['background-clip'] = \"text border-area\" should set the property value"
    ]
   },
-  "/css/css-backgrounds/parsing/background-color-valid.html": {
-   "fail": [
-    "e.style['background-color'] = \"#00FF00\" should set the property value",
-    "e.style['background-color'] = \"currentColor\" should set the property value",
-    "e.style['background-color'] = \"rgb(100%, 100%, 0%)\" should set the property value"
-   ]
-  },
   "/css/css-backgrounds/parsing/background-computed.html": {
    "fail": [
     "Property background-clip value 'border-area text'",
@@ -1560,41 +1553,19 @@
   },
   "/css/css-backgrounds/parsing/background-image-computed.sub.html": {
    "fail": [
-    "Property background-image value 'conic-gradient(red 0%, gold 100%)'",
-    "Property background-image value 'conic-gradient(white -50%, black 150%)'",
-    "Property background-image value 'light-dark(none, none)'",
-    "Property background-image value 'radial-gradient(10px at 1lh 1lh, red, blue)'",
-    "Property background-image value 'radial-gradient(10px at 20px 30px, rgb(255, 0, 0), rgb(0, 0, 255))'",
-    "Property background-image value 'radial-gradient(circle 10px, red, blue)'",
-    "Property background-image value 'radial-gradient(circle calc(-0.5em + 10px) at calc(-1em + 10px) calc(-2em + 10px), red, blue)'"
+    "Property background-image value 'light-dark(none, none)'"
    ]
   },
   "/css/css-backgrounds/parsing/background-image-valid.html": {
-   "fail_others": true,
-   "pass": [
-    "e.style['background-image'] = \"linear-gradient(10deg, red 0%, 25%, blue)\" should set the property value",
-    "e.style['background-image'] = \"linear-gradient(red 0%)\" should set the property value",
-    "e.style['background-image'] = \"linear-gradient(red 10px, blue 20px)\" should set the property value",
-    "e.style['background-image'] = \"linear-gradient(red)\" should set the property value",
-    "e.style['background-image'] = \"linear-gradient(to top, red, blue)\" should set the property value",
-    "e.style['background-image'] = \"none\" should set the property value",
-    "e.style['background-image'] = \"none, url(\\\"http://www.example.com/\\\")\" should set the property value",
-    "e.style['background-image'] = \"radial-gradient(circle closest-side, red, blue)\" should set the property value",
-    "e.style['background-image'] = \"radial-gradient(circle, red, blue)\" should set the property value",
-    "e.style['background-image'] = \"radial-gradient(closest-side, red, blue)\" should set the property value",
-    "e.style['background-image'] = \"radial-gradient(red, blue)\" should set the property value",
-    "e.style['background-image'] = \"repeating-linear-gradient(red, blue)\" should set the property value",
-    "e.style['background-image'] = \"repeating-radial-gradient(red, blue)\" should set the property value",
-    "e.style['background-image'] = \"url(\\\"http://www.example.com/\\\")\" should set the property value"
-   ]
-  },
-  "/css/css-backgrounds/parsing/background-position-valid.html": {
-   "fail_others": true,
-   "pass": [
-    "e.style['background-position'] = \"-2% -3%\" should set the property value",
-    "e.style['background-position'] = \"0% 0%\" should set the property value",
-    "e.style['background-position'] = \"20% 0%\" should set the property value",
-    "e.style['background-position'] = \"left 12px top 13px\" should set the property value"
+   "fail": [
+    "e.style['background-image'] = \"cross-fade( 1% red, green)\" should set the property value",
+    "e.style['background-image'] = \"cross-fade(1% red , green)\" should set the property value",
+    "e.style['background-image'] = \"cross-fade(1% red, green )\" should set the property value",
+    "e.style['background-image'] = \"cross-fade(50% url(http://www.example.com), 50% url(http://www.example.com))\" should set the property value",
+    "e.style['background-image'] = \"cross-fade(blue, linear-gradient(90deg, rgb(2, 0, 36) 0%, rgb(0, 212, 255) 100%))\" should set the property value",
+    "e.style['background-image'] = \"cross-fade(red 1%, cross-fade(red 2%, green))\" should set the property value",
+    "e.style['background-image'] = \"cross-fade(red 33%, white 33%, blue)\" should set the property value",
+    "e.style['background-image'] = \"light-dark(image(blue), url(\\\"b.png\\\"))\" should set the property value"
    ]
   },
   "/css/css-backgrounds/parsing/background-position-x-computed.html": {
@@ -1621,11 +1592,6 @@
     "e.style['background-position-y'] = \"x-start\" should not set the property value"
    ]
   },
-  "/css/css-backgrounds/parsing/background-repeat-valid.html": {
-   "fail": [
-    "e.style['background-repeat'] = \"round round\" should set the property value"
-   ]
-  },
   "/css/css-backgrounds/parsing/background-shorthand-serialization.html": {
    "fail": [
     "background-size with non-initial background-position",
@@ -1634,18 +1600,9 @@
     "border-area text sets background-clip",
     "border-area text sets background-origin to border-box",
     "horizontal offset from an edge with the initial vertical offset",
-    "multiple backgrounds with varying values",
     "text border-area serializes as border-area text",
     "the serialized shorthand parses back to itself",
     "vertical offset from an edge with the initial horizontal offset"
-   ]
-  },
-  "/css/css-backgrounds/parsing/background-shorthand.html": {
-   "fail": [
-    "e.style['background'] = \"purple url(\\\"https://example.com/\\\") no-repeat 12px\" should set background-position",
-    "e.style['background'] = \"purple url(\\\"https://example.com/\\\") repeat center\" should set background-position",
-    "e.style['background'] = \"purple url(\\\"https://example.com/\\\") repeat-x top left\" should set background-position",
-    "e.style['background'] = \"purple url(\\\"https://example.com/\\\") round left 50px\" should set background-position"
    ]
   },
   "/css/css-backgrounds/parsing/background-size-computed.html": {
@@ -1682,29 +1639,6 @@
     "e.style['background'] = \"border-area\" should set background-position",
     "e.style['background'] = \"border-area\" should set background-repeat",
     "e.style['background'] = \"border-area\" should set background-size"
-   ]
-  },
-  "/css/css-backgrounds/parsing/box-shadow-valid.html": {
-   "fail_others": true,
-   "pass": [
-    "e.style['box-shadow'] = \"1px -2px inset, red -3px 4px\" should set the property value",
-    "e.style['box-shadow'] = \"1px 1px calc(-1px)\" should set the property value",
-    "e.style['box-shadow'] = \"1px 1px calc(1em - 2px)\" should set the property value",
-    "e.style['box-shadow'] = \"1px 2px\" should set the property value",
-    "e.style['box-shadow'] = \"4px -4px green inset\" should set the property value",
-    "e.style['box-shadow'] = \"4px -4px inset green\" should set the property value",
-    "e.style['box-shadow'] = \"4px -4px inset\" should set the property value",
-    "e.style['box-shadow'] = \"4px 4px green\" should set the property value",
-    "e.style['box-shadow'] = \"green -4px 4px\" should set the property value",
-    "e.style['box-shadow'] = \"green 4px -4px inset\" should set the property value",
-    "e.style['box-shadow'] = \"green inset 4px -4px\" should set the property value",
-    "e.style['box-shadow'] = \"inset 1px -2px, -3px 4px red\" should set the property value",
-    "e.style['box-shadow'] = \"inset 1px 2px red\" should set the property value",
-    "e.style['box-shadow'] = \"inset 4px -4px green\" should set the property value",
-    "e.style['box-shadow'] = \"inset 4px -4px\" should set the property value",
-    "e.style['box-shadow'] = \"inset green 4px -4px\" should set the property value",
-    "e.style['box-shadow'] = \"none\" should set the property value",
-    "e.style['box-shadow'] = \"red 1px 2px 3px -4px inset\" should set the property value"
    ]
   },
   "/css/css-backgrounds/subpixel-repeat-no-repeat-mix.html": {

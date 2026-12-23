@@ -84,12 +84,12 @@ sub, sup { line-height: normal; font-size: smaller; }
 ruby { display: ruby; }
 rt { display: ruby-text; }
 rt { font-size: 50%; }
-:link { color: #0000EE; }
-:visited { color: #551A8B; }
-:link:active, :visited:active { color: #FF0000; }
+:link { color: LinkText; }
+:visited { color: VisitedText; }
+:link:active, :visited:active { color: ActiveText; }
 :link, :visited { text-decoration: underline; cursor: pointer; }
 :focus-visible { outline: auto; }
-mark { background: yellow; color: black; }
+mark { background: Mark; color: MarkText; }
 abbr[title], acronym[title] { text-decoration: dotted underline; }
 ins, u { text-decoration: underline; }
 del, s, strike { text-decoration: line-through; }

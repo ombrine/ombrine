@@ -784,6 +784,13 @@ func (p *Parser) createElement(t *token, ns string, intendedParent *dom.Node) *d
 	}
 	if ns == dom.NamespaceHTML {
 		switch t.name {
+		case "link", "style":
+			// created by the document's parser: implicitly potentially
+			// render-blocking and script-blocking (HTML); fragment
+			// parsing (innerHTML) creates neither
+			if !p.fragment {
+				el.SetParserInserted(true)
+			}
 		case "input", "button", "select", "textarea", "fieldset", "object", "output", "img":
 			if p.form != nil && !p.parsingTemplateContents() && p.context == nil {
 				if _, hasForm := t.attr("form"); !hasForm || t.name == "img" {
@@ -883,6 +890,11 @@ func (p *Parser) insertText(s string) {
 		prev = parent.LastChild
 	}
 	if prev != nil && prev == p.pendText {
+		if p.pendBuf.Len() == 0 {
+			// second token into the same node: start buffering (the
+			// node holds the first one as is)
+			p.pendBuf.WriteString(prev.Data)
+		}
 		p.pendBuf.WriteString(s)
 		return
 	}
@@ -898,8 +910,9 @@ func (p *Parser) insertText(s string) {
 	}
 	tn := p.doc.CreateTextNode(s)
 	insertAt(parent, before, tn)
+	// buffered only when another token coalesces into it (copying every
+	// text, inline scripts included, cost a copy of the whole document)
 	p.pendText = tn
-	p.pendBuf.WriteString(s)
 }
 
 // flushPendingText stores buffered text into its Text node.
@@ -907,7 +920,7 @@ func (p *Parser) flushPendingText() {
 	if p.pendText == nil {
 		return
 	}
-	if p.pendBuf.Len() != len(p.pendText.Data) {
+	if p.pendBuf.Len() != 0 && p.pendBuf.Len() != len(p.pendText.Data) {
 		p.pendText.SetDataFast(p.pendBuf.String())
 	}
 	p.pendText = nil

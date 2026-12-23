@@ -39,7 +39,7 @@ func defineProperties() {
 		}
 		pc := cx.parent.Color
 		pc.Current = false
-		return sc.resolve(pc, cx.dark)
+		return sc.resolveCtx(pc, cx.dark, &cx.lc)
 	})
 	d.priority, d.animatable = 3, true
 	longhand("font-family", inh, "serif", "FontFamily", fontFamilyP, nil).priority = 1
@@ -168,22 +168,35 @@ func defineProperties() {
 		return lengthP(fPct, "auto")(p)
 	})
 	en("text-underline-position", inh, "auto", "TextUnderlinePosition", func(p *vcur) (any, bool) {
-		var res TextUnderlinePosition
-		got := false
+		// auto | [ from-font | under ] || [ left | right ]
+		if _, ok := p.keyword("auto"); ok {
+			return enumIndex[TextUnderlinePosition](textUnderlinePositionNames, "auto"), true
+		}
+		vert, side := "", ""
 		for !p.done() {
-			k, ok := p.keyword("auto", "under", "left", "right", "from-font")
+			k, ok := p.keyword("under", "from-font", "left", "right")
 			if !ok {
 				return nil, false
 			}
-			if k == "auto" && got {
-				return nil, false
+			if k == "left" || k == "right" {
+				if side != "" {
+					return nil, false
+				}
+				side = k
+			} else {
+				if vert != "" {
+					return nil, false
+				}
+				vert = k
 			}
-			if !got || k == "under" {
-				res = enumIndex[TextUnderlinePosition](textUnderlinePositionNames, k)
-			}
-			got = true
 		}
-		return res, got
+		if vert == "" {
+			vert = side
+		}
+		if vert == "" {
+			return nil, false
+		}
+		return enumIndex[TextUnderlinePosition](textUnderlinePositionNames, vert), true
 	})
 	lp("text-underline-offset", inh, "auto", "TextUnderlineOffset", lengthP(fNeg|fPct, "auto"))
 	en("text-decoration-skip-ink", inh, "auto", "TextDecorationSkipInk", enumP[TextDecorationSkipInk](textDecorationSkipInkNames, nil))
@@ -250,6 +263,8 @@ func defineProperties() {
 	en("forced-color-adjust", inh, "auto", "ForcedColorAdjust", enumP[ForcedColorAdjust](forcedColorAdjustNames, nil))
 	en("print-color-adjust", inh, "economy", "PrintColorAdjust", enumP[PrintColorAdjust](printColorAdjustNames, nil))
 	alias("-webkit-print-color-adjust", "print-color-adjust")
+	d = longhand("dynamic-range-limit", inh, "no-limit", "DynamicRangeLimit", dynamicRangeLimitP, computeDynamicRangeLimit)
+	d.format = func(v any) string { return v.(DynamicRangeLimit).String() }
 	en("resize", reset, "none", "Resize", enumP[Resize](resizeNames, nil))
 	en("appearance", reset, "none", "Appearance", func(p *vcur) (any, bool) {
 		id, ok := p.ident()
@@ -289,17 +304,18 @@ func defineProperties() {
 	ignoredProp("overflow-anchor", reset, "auto", nil)
 	ignoredProp("overflow-clip-margin", reset, "0px", nil)
 	ignoredProp("speak", inh, "auto", nil)
-	ignoredProp("interpolate-size", inh, "numeric-only", nil)
+	en("interpolate-size", inh, "numeric-only", "InterpolateSize", enumP[InterpolateSize](interpolateSizeNames, nil))
 	ignoredProp("field-sizing", reset, "fixed", nil)
 	ignoredProp("view-transition-name", reset, "none", nil)
 	ignoredProp("view-transition-class", reset, "none", nil)
-	ignoredProp("anchor-name", reset, "none", nil)
-	ignoredProp("anchor-scope", reset, "none", nil)
-	ignoredProp("position-anchor", reset, "auto", nil)
-	ignoredProp("position-area", reset, "none", nil)
-	ignoredProp("position-try-fallbacks", reset, "none", nil)
-	ignoredProp("position-try-order", reset, "normal", nil)
-	ignoredProp("position-visibility", reset, "anchors-visible", nil)
+	// anchor positioning (anchor_props.go)
+	en("anchor-name", reset, "none", "AnchorName", dashedListP(false))
+	en("anchor-scope", reset, "none", "AnchorScope", dashedListP(true))
+	en("position-anchor", reset, "normal", "PositionAnchor", positionAnchorP)
+	en("position-area", reset, "none", "PositionArea", positionAreaP)
+	en("position-try-fallbacks", reset, "none", "PositionTryFallbacks", positionTryFallbacksP)
+	en("position-try-order", reset, "normal", "PositionTryOrder", enumP[PositionTryOrder](positionTryOrderNames, nil))
+	en("position-visibility", reset, "anchor-visible", "PositionVisibility", positionVisibilityTypedP)
 	ignoredProp("timeline-scope", reset, "none", nil)
 	ignoredProp("animation-timeline", reset, "auto", nil)
 	ignoredProp("animation-range-start", reset, "normal", nil)
@@ -328,7 +344,6 @@ func defineProperties() {
 	ignoredProp("math-depth", inh, "0", nil)
 	ignoredProp("math-shift", inh, "normal", nil)
 	ignoredProp("initial-letter", reset, "normal", nil)
-	ignoredProp("dynamic-range-limit", inh, "no-limit", nil)
 	ignoredProp("reading-flow", reset, "normal", nil)
 	ignoredProp("-webkit-box-flex", reset, "0", nil)
 	ignoredProp("-webkit-box-ordinal-group", reset, "1", nil)
@@ -424,20 +439,20 @@ func defineProperties() {
 	en("box-sizing", reset, "content-box", "BoxSizing", enumP[BoxSizing](boxSizingNames, nil))
 	alias("-webkit-box-sizing", "box-sizing")
 	for _, n := range []struct{ name, field string }{{"width", "Width"}, {"height", "Height"}, {"min-width", "MinWidth"}, {"min-height", "MinHeight"}} {
-		lp(n.name, reset, "auto", n.field, sizeP(false)).animatable = true
+		lp(n.name, reset, "auto", n.field, sizePF(false, fAnchorSize)).animatable = true
 	}
-	lp("max-width", reset, "none", "MaxWidth", sizeP(true)).animatable = true
-	lp("max-height", reset, "none", "MaxHeight", sizeP(true)).animatable = true
+	lp("max-width", reset, "none", "MaxWidth", sizePF(true, fAnchorSize)).animatable = true
+	lp("max-height", reset, "none", "MaxHeight", sizePF(true, fAnchorSize)).animatable = true
 	for _, side := range []string{"Top", "Right", "Bottom", "Left"} {
 		ls := lower(side)
-		lp("margin-"+ls, reset, "0", "Margin"+side, lengthP(fNeg|fPct, "auto")).animatable = true
+		lp("margin-"+ls, reset, "0", "Margin"+side, lengthP(fNeg|fPct|fAnchorSize, "auto")).animatable = true
 		lp("padding-"+ls, reset, "0", "Padding"+side, lengthP(fPct)).animatable = true
 		d := longhand("border-"+ls+"-width", reset, "medium", "Border"+side+"Width", borderWidthP, computeBorderWidth)
 		d.animatable = true
 		d.format = func(v any) string { return FormatNumber(v.(float64)) + "px" }
 		en("border-"+ls+"-style", reset, "none", "Border"+side+"Style", enumP[BorderStyle](borderStyleNames, nil, "auto"))
 		col("border-"+ls+"-color", reset, "currentcolor", "Border"+side+"Color")
-		lp(ls, reset, "auto", side, lengthP(fNeg|fPct, "auto")).animatable = true
+		lp(ls, reset, "auto", side, lengthP(fNeg|fPct|fAnchor|fAnchorSize, "auto")).animatable = true
 	}
 	for _, c := range []struct{ name, field string }{{"top-left", "TopLeft"}, {"top-right", "TopRight"}, {"bottom-right", "BottomRight"}, {"bottom-left", "BottomLeft"}} {
 		longhand("border-"+c.name+"-radius", reset, "0", "Border"+c.field+"Radius", radiusP, computeRadius).animatable = true
@@ -565,6 +580,13 @@ func defineProperties() {
 		if _, ok := p.keyword("content"); ok {
 			return Length{Unit: UnitContent}, true
 		}
+		if c := p.peek(); c != nil && c.IsFunction("calc-size") {
+			l, ok := parseCalcSizeLength(c, calcSizeBasisKeywords) // calc_size.go
+			if ok {
+				p.i++
+			}
+			return l, ok
+		}
 		return sizeP(false)(p)
 	}).animatable = true
 	en("order", reset, "0", "Order", intP(math.MinInt32)).animatable = true
@@ -673,7 +695,7 @@ func defineProperties() {
 	en("animation-direction", reset, "normal", "AnimationDirection", listP(enumItem[AnimationDirection](animationDirectionNames, nil)))
 	en("animation-fill-mode", reset, "none", "AnimationFillMode", listP(enumItem[AnimationFillMode](animationFillModeNames, nil)))
 	en("animation-play-state", reset, "running", "AnimationPlayState", listP(enumItem[AnimationPlayState](animationPlayStateNames, nil)))
-	ignoredProp("animation-composition", reset, "replace", nil)
+	en("animation-composition", reset, "replace", "AnimationComposition", listP(enumItem[CompositeOperation](compositeOperationNames, nil)))
 	for _, n := range []string{"transition-property", "transition-duration", "transition-timing-function", "transition-delay",
 		"animation-name", "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
 		"animation-direction", "animation-fill-mode", "animation-play-state"} {

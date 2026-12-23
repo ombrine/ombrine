@@ -170,6 +170,13 @@ type placed struct {
 }
 
 func drawMasked(c *gfx.Canvas, run ShapedRun, origin geom.Point, paint gfx.Paint, m geom.Matrix) {
+	drawMaskedFn(c, run, origin, paint, m, glyphMask, 0)
+}
+
+// drawMaskedFn composites the per-glyph masks returned by maskFn (pad:
+// how far they may reach beyond the glyph box, for culling).
+func drawMaskedFn(c *gfx.Canvas, run ShapedRun, origin geom.Point, paint gfx.Paint, m geom.Matrix,
+	maskFn func(f Face, g GlyphID, devSize float64, sub int) *image.Alpha, pad int) {
 	s := m.A
 	// Region worth rendering: clip bounds, extended for shadows.
 	cb := c.ClipBounds()
@@ -201,10 +208,10 @@ func drawMasked(c *gfx.Canvas, run ShapedRun, origin geom.Point, paint gfx.Paint
 		devSize := g.Size * s
 		// cheap cull before rasterizing: glyph box ≈ ±devSize around pen
 		est := image.Rect(int(ix)-int(devSize)-2, iy-int(devSize*1.5)-2, int(ix)+int(devSize*2)+2, iy+int(devSize)+2)
-		if !est.Overlaps(clipR) {
+		if !est.Inset(-pad).Overlaps(clipR) {
 			continue
 		}
-		mask := glyphMask(g.Face, g.ID, devSize, sub)
+		mask := maskFn(g.Face, g.ID, devSize, sub)
 		if mask.Rect.Empty() {
 			continue
 		}
@@ -253,6 +260,9 @@ func StrokeText(c *gfx.Canvas, run ShapedRun, origin geom.Point, style gfx.Strok
 	if len(run) == 0 {
 		return
 	}
+	if strokeMasked(c, run, origin, style, paint) { // strokemask.go
+		return
+	}
 	c.Stroke(run.Path(origin), style, paint)
 }
 
@@ -261,5 +271,6 @@ func ClearGlyphCache() {
 	glyphMasks.mu.Lock()
 	clear(glyphMasks.m)
 	glyphMasks.mu.Unlock()
+	clearStrokeMasks()
 	clearBitmapCache()
 }

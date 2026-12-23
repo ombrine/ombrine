@@ -2,103 +2,1650 @@
  "comment": "WPT expectations for css/css-anchor-position/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
  "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
  "tests": {
-  "/css/css-anchor-position/parsing/anchor-scope-computed.html": {
-   "fail_others": true,
-   "pass": [
-    "Property anchor-scope has initial value none"
-   ]
+  "/css/css-anchor-position/anchor-abspos-to-fixedpos-002.html": {
+   "status": "FAIL"
   },
-  "/css/css-anchor-position/parsing/anchor-scope-parsing.html": {
+  "/css/css-anchor-position/anchor-abspos-to-fixedpos-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-center-htb-vrl.html": {
    "fail": [
-    "e.style['anchor-scope'] = \"--a --b\" should not set the property value",
-    "e.style['anchor-scope'] = \"--a none\" should not set the property value",
-    "e.style['anchor-scope'] = \"a, b, c\" should not set the property value",
-    "e.style['anchor-scope'] = \"none --a\" should not set the property value",
-    "e.style['anchor-scope'] = \"none all\" should not set the property value"
+    ".target 10",
+    ".target 3",
+    ".target 4",
+    ".target 5",
+    ".target 7",
+    ".target 8",
+    ".target 9"
    ]
   },
-  "/css/css-anchor-position/parsing/position-try-computed.html": {
+  "/css/css-anchor-position/anchor-center-no-default-static-position.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-center-overflow-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-center-overflow-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-center-overflow-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-center-overflow-004.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-center-overflow-005.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-center-safe.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-center-scroll-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-center-scroll-vertical-wm-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-center-visibility-change.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-center-vrl-htb.html": {
+   "fail": [
+    ".target 1",
+    ".target 10",
+    ".target 3",
+    ".target 4",
+    ".target 5",
+    ".target 7",
+    ".target 8",
+    ".target 9"
+   ]
+  },
+  "/css/css-anchor-position/anchor-center-vrl-vrl.html": {
+   "fail": [
+    ".target 1",
+    ".target 10",
+    ".target 3",
+    ".target 4",
+    ".target 5",
+    ".target 7",
+    ".target 8",
+    ".target 9"
+   ]
+  },
+  "/css/css-anchor-position/anchor-fallback-scroll-axis.html": {
+   "fail": [
+    "Horizontal overflow fallback"
+   ]
+  },
+  "/css/css-anchor-position/anchor-getComputedStyle-001.html": {
+   "fail": [
+    "Mixed writing modes and directions"
+   ]
+  },
+  "/css/css-anchor-position/anchor-getComputedStyle-002.html": {
+   "fail": [
+    "getComputedStyle() with fragmented containing block in inline layout"
+   ]
+  },
+  "/css/css-anchor-position/anchor-getComputedStyle-004.html": {
+   "fail": [
+    "'auto' inset properties resolve to 0px when position-area is non-initial"
+   ]
+  },
+  "/css/css-anchor-position/anchor-ident-function.html": {
+   "fail": [
+    "Property anchor-name value '--tl, ident(\"--myident\" calc(42 * sign(1em - 1px)))'",
+    "Property anchor-name value 'ident(\"--myident\" calc(42 * sign(1em - 1px)))'",
+    "Property anchor-name value 'ident(\"--myident\" calc(42 * sign(1em - 1px))), ident(\"--myident\" calc(42 * sign(1em - 1px)))'",
+    "Property anchor-scope value '--tl, ident(\"--myident\" calc(42 * sign(1em - 1px)))'",
+    "Property anchor-scope value 'ident(\"--myident\" calc(42 * sign(1em - 1px)))'",
+    "Property anchor-scope value 'ident(\"--myident\" calc(42 * sign(1em - 1px))), ident(\"--myident\" calc(42 * sign(1em - 1px)))'",
+    "Property position-anchor value 'ident(\"--myident\" calc(42 * sign(1em - 1px)))'"
+   ]
+  },
+  "/css/css-anchor-position/anchor-in-popover.html": {
+   "fail": [
+    ".target 1",
+    ".target 2"
+   ]
+  },
+  "/css/css-anchor-position/anchor-inherited.html": {
+   "fail": [
+    ".child 1"
+   ]
+  },
+  "/css/css-anchor-position/anchor-invalid-fallback.html": {
+   "fail": [
+    "Element can use \u003clength\u003e fallback for max size with percentage"
+   ]
+  },
+  "/css/css-anchor-position/anchor-name-001.html": {
+   "fail": [
+    ".target 2"
+   ]
+  },
+  "/css/css-anchor-position/anchor-name-dynamic-reflow-root.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-anchor-position/anchor-name-in-shadow.html": {
+   "fail": [
+    "anchor() in shadow tree should not match host anchor-name"
+   ]
+  },
+  "/css/css-anchor-position/anchor-name-inline-001.html": {
+   "fail": [
+    ".target 2",
+    ".target 6"
+   ]
+  },
+  "/css/css-anchor-position/anchor-name-multicol-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-name-multicol-004.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-name-shadow-higher-tree-rules.html": {
+   "fail": [
+    "document ::part() rule through exportparts cannot see anchor-name in intermediate shadow tree"
+   ]
+  },
+  "/css/css-anchor-position/anchor-name-shadow-lower-tree.html": {
+   "fail": [
+    "anchor() outside a shadow tree cannot reference an anchor-name defined in a lower shadow tree"
+   ]
+  },
+  "/css/css-anchor-position/anchor-position-003.html": {
+   "fail": [
+    ".target 2"
+   ]
+  },
+  "/css/css-anchor-position/anchor-position-area-block-center-scroll.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-grid-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-inline-001.html": {
+   "status": "ERROR"
+  },
+  "/css/css-anchor-position/anchor-position-inline-002.html": {
+   "status": "ERROR"
+  },
+  "/css/css-anchor-position/anchor-position-inline-003.html": {
+   "status": "ERROR"
+  },
+  "/css/css-anchor-position/anchor-position-inline-004.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-inline-008.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-multicol-001.html": {
+   "fail": [
+    ".target 2"
+   ]
+  },
+  "/css/css-anchor-position/anchor-position-multicol-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-multicol-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-multicol-004.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-multicol-006.html": {
+   "fail": [
+    ".target 1",
+    ".target 3"
+   ]
+  },
+  "/css/css-anchor-position/anchor-position-multicol-007.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-multicol-008.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-multicol-012.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-multicol-013.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-multicol-014.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-multicol-015.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-multicol-016.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-multicol-017.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-multicol-colspan-001.html": {
+   "fail": [
+    ".target 2",
+    ".target 3",
+    ".target 4",
+    ".target 5"
+   ]
+  },
+  "/css/css-anchor-position/anchor-position-multicol-colspan-002.html": {
+   "fail": [
+    ".target 1",
+    ".target 2"
+   ]
+  },
+  "/css/css-anchor-position/anchor-position-multicol-colspan-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-multicol-fixed-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-multicol-nested-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-top-layer-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-top-layer-004.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-top-layer-005.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-top-layer-006.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-position-writing-modes-001.html": {
+   "fail": [
+    "1000: vrl-ltr/vlr-rtl/vrl-ltr/vrl-ltr",
+    "1001: vrl-ltr/vlr-rtl/vrl-ltr/vrl-rtl",
+    "1002: vrl-ltr/vlr-rtl/vrl-rtl/htb-ltr",
+    "1003: vrl-ltr/vlr-rtl/vrl-rtl/htb-rtl",
+    "1004: vrl-ltr/vlr-rtl/vrl-rtl/vlr-ltr",
+    "1005: vrl-ltr/vlr-rtl/vrl-rtl/vlr-rtl",
+    "1006: vrl-ltr/vlr-rtl/vrl-rtl/vrl-ltr",
+    "1007: vrl-ltr/vlr-rtl/vrl-rtl/vrl-rtl",
+    "1008: vrl-ltr/vrl-ltr/htb-ltr/htb-ltr",
+    "1009: vrl-ltr/vrl-ltr/htb-ltr/htb-rtl",
+    "1010: vrl-ltr/vrl-ltr/htb-ltr/vlr-ltr",
+    "1011: vrl-ltr/vrl-ltr/htb-ltr/vlr-rtl",
+    "1012: vrl-ltr/vrl-ltr/htb-ltr/vrl-ltr",
+    "1013: vrl-ltr/vrl-ltr/htb-ltr/vrl-rtl",
+    "1014: vrl-ltr/vrl-ltr/htb-rtl/htb-ltr",
+    "1015: vrl-ltr/vrl-ltr/htb-rtl/htb-rtl",
+    "1016: vrl-ltr/vrl-ltr/htb-rtl/vlr-ltr",
+    "1017: vrl-ltr/vrl-ltr/htb-rtl/vlr-rtl",
+    "1018: vrl-ltr/vrl-ltr/htb-rtl/vrl-ltr",
+    "1019: vrl-ltr/vrl-ltr/htb-rtl/vrl-rtl",
+    "1020: vrl-ltr/vrl-ltr/vlr-ltr/htb-ltr",
+    "1021: vrl-ltr/vrl-ltr/vlr-ltr/htb-rtl",
+    "1022: vrl-ltr/vrl-ltr/vlr-ltr/vlr-ltr",
+    "1023: vrl-ltr/vrl-ltr/vlr-ltr/vlr-rtl",
+    "1024: vrl-ltr/vrl-ltr/vlr-ltr/vrl-ltr",
+    "1025: vrl-ltr/vrl-ltr/vlr-ltr/vrl-rtl",
+    "1026: vrl-ltr/vrl-ltr/vlr-rtl/htb-ltr",
+    "1027: vrl-ltr/vrl-ltr/vlr-rtl/htb-rtl",
+    "1028: vrl-ltr/vrl-ltr/vlr-rtl/vlr-ltr",
+    "1029: vrl-ltr/vrl-ltr/vlr-rtl/vlr-rtl",
+    "1030: vrl-ltr/vrl-ltr/vlr-rtl/vrl-ltr",
+    "1031: vrl-ltr/vrl-ltr/vlr-rtl/vrl-rtl",
+    "1044: vrl-ltr/vrl-rtl/htb-ltr/htb-ltr",
+    "1045: vrl-ltr/vrl-rtl/htb-ltr/htb-rtl",
+    "1046: vrl-ltr/vrl-rtl/htb-ltr/vlr-ltr",
+    "1047: vrl-ltr/vrl-rtl/htb-ltr/vlr-rtl",
+    "1048: vrl-ltr/vrl-rtl/htb-ltr/vrl-ltr",
+    "1049: vrl-ltr/vrl-rtl/htb-ltr/vrl-rtl",
+    "1050: vrl-ltr/vrl-rtl/htb-rtl/htb-ltr",
+    "1051: vrl-ltr/vrl-rtl/htb-rtl/htb-rtl",
+    "1052: vrl-ltr/vrl-rtl/htb-rtl/vlr-ltr",
+    "1053: vrl-ltr/vrl-rtl/htb-rtl/vlr-rtl",
+    "1054: vrl-ltr/vrl-rtl/htb-rtl/vrl-ltr",
+    "1055: vrl-ltr/vrl-rtl/htb-rtl/vrl-rtl",
+    "1056: vrl-ltr/vrl-rtl/vlr-ltr/htb-ltr",
+    "1057: vrl-ltr/vrl-rtl/vlr-ltr/htb-rtl",
+    "1058: vrl-ltr/vrl-rtl/vlr-ltr/vlr-ltr",
+    "1059: vrl-ltr/vrl-rtl/vlr-ltr/vlr-rtl",
+    "1060: vrl-ltr/vrl-rtl/vlr-ltr/vrl-ltr",
+    "1061: vrl-ltr/vrl-rtl/vlr-ltr/vrl-rtl",
+    "1062: vrl-ltr/vrl-rtl/vlr-rtl/htb-ltr",
+    "1063: vrl-ltr/vrl-rtl/vlr-rtl/htb-rtl",
+    "1064: vrl-ltr/vrl-rtl/vlr-rtl/vlr-ltr",
+    "1065: vrl-ltr/vrl-rtl/vlr-rtl/vlr-rtl",
+    "1066: vrl-ltr/vrl-rtl/vlr-rtl/vrl-ltr",
+    "1067: vrl-ltr/vrl-rtl/vlr-rtl/vrl-rtl",
+    "1080: vrl-rtl/htb-ltr/htb-ltr/htb-ltr",
+    "1081: vrl-rtl/htb-ltr/htb-ltr/htb-rtl",
+    "1082: vrl-rtl/htb-ltr/htb-ltr/vlr-ltr",
+    "1083: vrl-rtl/htb-ltr/htb-ltr/vlr-rtl",
+    "1084: vrl-rtl/htb-ltr/htb-ltr/vrl-ltr",
+    "1085: vrl-rtl/htb-ltr/htb-ltr/vrl-rtl",
+    "1086: vrl-rtl/htb-ltr/htb-rtl/htb-ltr",
+    "1087: vrl-rtl/htb-ltr/htb-rtl/htb-rtl",
+    "1088: vrl-rtl/htb-ltr/htb-rtl/vlr-ltr",
+    "1089: vrl-rtl/htb-ltr/htb-rtl/vlr-rtl",
+    "1090: vrl-rtl/htb-ltr/htb-rtl/vrl-ltr",
+    "1091: vrl-rtl/htb-ltr/htb-rtl/vrl-rtl",
+    "1092: vrl-rtl/htb-ltr/vlr-ltr/htb-ltr",
+    "1093: vrl-rtl/htb-ltr/vlr-ltr/htb-rtl",
+    "1094: vrl-rtl/htb-ltr/vlr-ltr/vlr-ltr",
+    "1095: vrl-rtl/htb-ltr/vlr-ltr/vlr-rtl",
+    "1096: vrl-rtl/htb-ltr/vlr-ltr/vrl-ltr",
+    "1097: vrl-rtl/htb-ltr/vlr-ltr/vrl-rtl",
+    "1098: vrl-rtl/htb-ltr/vlr-rtl/htb-ltr",
+    "1099: vrl-rtl/htb-ltr/vlr-rtl/htb-rtl",
+    "1100: vrl-rtl/htb-ltr/vlr-rtl/vlr-ltr",
+    "1101: vrl-rtl/htb-ltr/vlr-rtl/vlr-rtl",
+    "1102: vrl-rtl/htb-ltr/vlr-rtl/vrl-ltr",
+    "1103: vrl-rtl/htb-ltr/vlr-rtl/vrl-rtl",
+    "1104: vrl-rtl/htb-ltr/vrl-ltr/htb-ltr",
+    "1105: vrl-rtl/htb-ltr/vrl-ltr/htb-rtl",
+    "1106: vrl-rtl/htb-ltr/vrl-ltr/vlr-ltr",
+    "1107: vrl-rtl/htb-ltr/vrl-ltr/vlr-rtl",
+    "1108: vrl-rtl/htb-ltr/vrl-ltr/vrl-ltr",
+    "1109: vrl-rtl/htb-ltr/vrl-ltr/vrl-rtl",
+    "1110: vrl-rtl/htb-ltr/vrl-rtl/htb-ltr",
+    "1111: vrl-rtl/htb-ltr/vrl-rtl/htb-rtl",
+    "1112: vrl-rtl/htb-ltr/vrl-rtl/vlr-ltr",
+    "1113: vrl-rtl/htb-ltr/vrl-rtl/vlr-rtl",
+    "1114: vrl-rtl/htb-ltr/vrl-rtl/vrl-ltr",
+    "1115: vrl-rtl/htb-ltr/vrl-rtl/vrl-rtl",
+    "1116: vrl-rtl/htb-rtl/htb-ltr/htb-ltr",
+    "1117: vrl-rtl/htb-rtl/htb-ltr/htb-rtl",
+    "1118: vrl-rtl/htb-rtl/htb-ltr/vlr-ltr",
+    "1119: vrl-rtl/htb-rtl/htb-ltr/vlr-rtl",
+    "1120: vrl-rtl/htb-rtl/htb-ltr/vrl-ltr",
+    "1121: vrl-rtl/htb-rtl/htb-ltr/vrl-rtl",
+    "1122: vrl-rtl/htb-rtl/htb-rtl/htb-ltr",
+    "1123: vrl-rtl/htb-rtl/htb-rtl/htb-rtl",
+    "1124: vrl-rtl/htb-rtl/htb-rtl/vlr-ltr",
+    "1125: vrl-rtl/htb-rtl/htb-rtl/vlr-rtl",
+    "1126: vrl-rtl/htb-rtl/htb-rtl/vrl-ltr",
+    "1127: vrl-rtl/htb-rtl/htb-rtl/vrl-rtl",
+    "1128: vrl-rtl/htb-rtl/vlr-ltr/htb-ltr",
+    "1129: vrl-rtl/htb-rtl/vlr-ltr/htb-rtl",
+    "1130: vrl-rtl/htb-rtl/vlr-ltr/vlr-ltr",
+    "1131: vrl-rtl/htb-rtl/vlr-ltr/vlr-rtl",
+    "1132: vrl-rtl/htb-rtl/vlr-ltr/vrl-ltr",
+    "1133: vrl-rtl/htb-rtl/vlr-ltr/vrl-rtl",
+    "1134: vrl-rtl/htb-rtl/vlr-rtl/htb-ltr",
+    "1135: vrl-rtl/htb-rtl/vlr-rtl/htb-rtl",
+    "1136: vrl-rtl/htb-rtl/vlr-rtl/vlr-ltr",
+    "1137: vrl-rtl/htb-rtl/vlr-rtl/vlr-rtl",
+    "1138: vrl-rtl/htb-rtl/vlr-rtl/vrl-ltr",
+    "1139: vrl-rtl/htb-rtl/vlr-rtl/vrl-rtl",
+    "1140: vrl-rtl/htb-rtl/vrl-ltr/htb-ltr",
+    "1141: vrl-rtl/htb-rtl/vrl-ltr/htb-rtl",
+    "1142: vrl-rtl/htb-rtl/vrl-ltr/vlr-ltr",
+    "1143: vrl-rtl/htb-rtl/vrl-ltr/vlr-rtl",
+    "1144: vrl-rtl/htb-rtl/vrl-ltr/vrl-ltr",
+    "1145: vrl-rtl/htb-rtl/vrl-ltr/vrl-rtl",
+    "1146: vrl-rtl/htb-rtl/vrl-rtl/htb-ltr",
+    "1147: vrl-rtl/htb-rtl/vrl-rtl/htb-rtl",
+    "1148: vrl-rtl/htb-rtl/vrl-rtl/vlr-ltr",
+    "1149: vrl-rtl/htb-rtl/vrl-rtl/vlr-rtl",
+    "1150: vrl-rtl/htb-rtl/vrl-rtl/vrl-ltr",
+    "1151: vrl-rtl/htb-rtl/vrl-rtl/vrl-rtl",
+    "1152: vrl-rtl/vlr-ltr/htb-ltr/htb-ltr",
+    "1153: vrl-rtl/vlr-ltr/htb-ltr/htb-rtl",
+    "1154: vrl-rtl/vlr-ltr/htb-ltr/vlr-ltr",
+    "1155: vrl-rtl/vlr-ltr/htb-ltr/vlr-rtl",
+    "1156: vrl-rtl/vlr-ltr/htb-ltr/vrl-ltr",
+    "1157: vrl-rtl/vlr-ltr/htb-ltr/vrl-rtl",
+    "1158: vrl-rtl/vlr-ltr/htb-rtl/htb-ltr",
+    "1159: vrl-rtl/vlr-ltr/htb-rtl/htb-rtl",
+    "1160: vrl-rtl/vlr-ltr/htb-rtl/vlr-ltr",
+    "1161: vrl-rtl/vlr-ltr/htb-rtl/vlr-rtl",
+    "1162: vrl-rtl/vlr-ltr/htb-rtl/vrl-ltr",
+    "1163: vrl-rtl/vlr-ltr/htb-rtl/vrl-rtl",
+    "1164: vrl-rtl/vlr-ltr/vlr-ltr/htb-ltr",
+    "1165: vrl-rtl/vlr-ltr/vlr-ltr/htb-rtl",
+    "1166: vrl-rtl/vlr-ltr/vlr-ltr/vlr-ltr",
+    "1167: vrl-rtl/vlr-ltr/vlr-ltr/vlr-rtl",
+    "1168: vrl-rtl/vlr-ltr/vlr-ltr/vrl-ltr",
+    "1169: vrl-rtl/vlr-ltr/vlr-ltr/vrl-rtl",
+    "1170: vrl-rtl/vlr-ltr/vlr-rtl/htb-ltr",
+    "1171: vrl-rtl/vlr-ltr/vlr-rtl/htb-rtl",
+    "1172: vrl-rtl/vlr-ltr/vlr-rtl/vlr-ltr",
+    "1173: vrl-rtl/vlr-ltr/vlr-rtl/vlr-rtl",
+    "1174: vrl-rtl/vlr-ltr/vlr-rtl/vrl-ltr",
+    "1175: vrl-rtl/vlr-ltr/vlr-rtl/vrl-rtl",
+    "1176: vrl-rtl/vlr-ltr/vrl-ltr/htb-ltr",
+    "1177: vrl-rtl/vlr-ltr/vrl-ltr/htb-rtl",
+    "1178: vrl-rtl/vlr-ltr/vrl-ltr/vlr-ltr",
+    "1179: vrl-rtl/vlr-ltr/vrl-ltr/vlr-rtl",
+    "1180: vrl-rtl/vlr-ltr/vrl-ltr/vrl-ltr",
+    "1181: vrl-rtl/vlr-ltr/vrl-ltr/vrl-rtl",
+    "1182: vrl-rtl/vlr-ltr/vrl-rtl/htb-ltr",
+    "1183: vrl-rtl/vlr-ltr/vrl-rtl/htb-rtl",
+    "1184: vrl-rtl/vlr-ltr/vrl-rtl/vlr-ltr",
+    "1185: vrl-rtl/vlr-ltr/vrl-rtl/vlr-rtl",
+    "1186: vrl-rtl/vlr-ltr/vrl-rtl/vrl-ltr",
+    "1187: vrl-rtl/vlr-ltr/vrl-rtl/vrl-rtl",
+    "1188: vrl-rtl/vlr-rtl/htb-ltr/htb-ltr",
+    "1189: vrl-rtl/vlr-rtl/htb-ltr/htb-rtl",
+    "1190: vrl-rtl/vlr-rtl/htb-ltr/vlr-ltr",
+    "1191: vrl-rtl/vlr-rtl/htb-ltr/vlr-rtl",
+    "1192: vrl-rtl/vlr-rtl/htb-ltr/vrl-ltr",
+    "1193: vrl-rtl/vlr-rtl/htb-ltr/vrl-rtl",
+    "1194: vrl-rtl/vlr-rtl/htb-rtl/htb-ltr",
+    "1195: vrl-rtl/vlr-rtl/htb-rtl/htb-rtl",
+    "1196: vrl-rtl/vlr-rtl/htb-rtl/vlr-ltr",
+    "1197: vrl-rtl/vlr-rtl/htb-rtl/vlr-rtl",
+    "1198: vrl-rtl/vlr-rtl/htb-rtl/vrl-ltr",
+    "1199: vrl-rtl/vlr-rtl/htb-rtl/vrl-rtl",
+    "1200: vrl-rtl/vlr-rtl/vlr-ltr/htb-ltr",
+    "1201: vrl-rtl/vlr-rtl/vlr-ltr/htb-rtl",
+    "1202: vrl-rtl/vlr-rtl/vlr-ltr/vlr-ltr",
+    "1203: vrl-rtl/vlr-rtl/vlr-ltr/vlr-rtl",
+    "1204: vrl-rtl/vlr-rtl/vlr-ltr/vrl-ltr",
+    "1205: vrl-rtl/vlr-rtl/vlr-ltr/vrl-rtl",
+    "1206: vrl-rtl/vlr-rtl/vlr-rtl/htb-ltr",
+    "1207: vrl-rtl/vlr-rtl/vlr-rtl/htb-rtl",
+    "1208: vrl-rtl/vlr-rtl/vlr-rtl/vlr-ltr",
+    "1209: vrl-rtl/vlr-rtl/vlr-rtl/vlr-rtl",
+    "1210: vrl-rtl/vlr-rtl/vlr-rtl/vrl-ltr",
+    "1211: vrl-rtl/vlr-rtl/vlr-rtl/vrl-rtl",
+    "1212: vrl-rtl/vlr-rtl/vrl-ltr/htb-ltr",
+    "1213: vrl-rtl/vlr-rtl/vrl-ltr/htb-rtl",
+    "1214: vrl-rtl/vlr-rtl/vrl-ltr/vlr-ltr",
+    "1215: vrl-rtl/vlr-rtl/vrl-ltr/vlr-rtl",
+    "1216: vrl-rtl/vlr-rtl/vrl-ltr/vrl-ltr",
+    "1217: vrl-rtl/vlr-rtl/vrl-ltr/vrl-rtl",
+    "1218: vrl-rtl/vlr-rtl/vrl-rtl/htb-ltr",
+    "1219: vrl-rtl/vlr-rtl/vrl-rtl/htb-rtl",
+    "1220: vrl-rtl/vlr-rtl/vrl-rtl/vlr-ltr",
+    "1221: vrl-rtl/vlr-rtl/vrl-rtl/vlr-rtl",
+    "1222: vrl-rtl/vlr-rtl/vrl-rtl/vrl-ltr",
+    "1223: vrl-rtl/vlr-rtl/vrl-rtl/vrl-rtl",
+    "1224: vrl-rtl/vrl-ltr/htb-ltr/htb-ltr",
+    "1225: vrl-rtl/vrl-ltr/htb-ltr/htb-rtl",
+    "1226: vrl-rtl/vrl-ltr/htb-ltr/vlr-ltr",
+    "1227: vrl-rtl/vrl-ltr/htb-ltr/vlr-rtl",
+    "1228: vrl-rtl/vrl-ltr/htb-ltr/vrl-ltr",
+    "1229: vrl-rtl/vrl-ltr/htb-ltr/vrl-rtl",
+    "1230: vrl-rtl/vrl-ltr/htb-rtl/htb-ltr",
+    "1231: vrl-rtl/vrl-ltr/htb-rtl/htb-rtl",
+    "1232: vrl-rtl/vrl-ltr/htb-rtl/vlr-ltr",
+    "1233: vrl-rtl/vrl-ltr/htb-rtl/vlr-rtl",
+    "1234: vrl-rtl/vrl-ltr/htb-rtl/vrl-ltr",
+    "1235: vrl-rtl/vrl-ltr/htb-rtl/vrl-rtl",
+    "1236: vrl-rtl/vrl-ltr/vlr-ltr/htb-ltr",
+    "1237: vrl-rtl/vrl-ltr/vlr-ltr/htb-rtl",
+    "1238: vrl-rtl/vrl-ltr/vlr-ltr/vlr-ltr",
+    "1239: vrl-rtl/vrl-ltr/vlr-ltr/vlr-rtl",
+    "1240: vrl-rtl/vrl-ltr/vlr-ltr/vrl-ltr",
+    "1241: vrl-rtl/vrl-ltr/vlr-ltr/vrl-rtl",
+    "1242: vrl-rtl/vrl-ltr/vlr-rtl/htb-ltr",
+    "1243: vrl-rtl/vrl-ltr/vlr-rtl/htb-rtl",
+    "1244: vrl-rtl/vrl-ltr/vlr-rtl/vlr-ltr",
+    "1245: vrl-rtl/vrl-ltr/vlr-rtl/vlr-rtl",
+    "1246: vrl-rtl/vrl-ltr/vlr-rtl/vrl-ltr",
+    "1247: vrl-rtl/vrl-ltr/vlr-rtl/vrl-rtl",
+    "1260: vrl-rtl/vrl-rtl/htb-ltr/htb-ltr",
+    "1261: vrl-rtl/vrl-rtl/htb-ltr/htb-rtl",
+    "1262: vrl-rtl/vrl-rtl/htb-ltr/vlr-ltr",
+    "1263: vrl-rtl/vrl-rtl/htb-ltr/vlr-rtl",
+    "1264: vrl-rtl/vrl-rtl/htb-ltr/vrl-ltr",
+    "1265: vrl-rtl/vrl-rtl/htb-ltr/vrl-rtl",
+    "1266: vrl-rtl/vrl-rtl/htb-rtl/htb-ltr",
+    "1267: vrl-rtl/vrl-rtl/htb-rtl/htb-rtl",
+    "1268: vrl-rtl/vrl-rtl/htb-rtl/vlr-ltr",
+    "1269: vrl-rtl/vrl-rtl/htb-rtl/vlr-rtl",
+    "1270: vrl-rtl/vrl-rtl/htb-rtl/vrl-ltr",
+    "1271: vrl-rtl/vrl-rtl/htb-rtl/vrl-rtl",
+    "1272: vrl-rtl/vrl-rtl/vlr-ltr/htb-ltr",
+    "1273: vrl-rtl/vrl-rtl/vlr-ltr/htb-rtl",
+    "1274: vrl-rtl/vrl-rtl/vlr-ltr/vlr-ltr",
+    "1275: vrl-rtl/vrl-rtl/vlr-ltr/vlr-rtl",
+    "1276: vrl-rtl/vrl-rtl/vlr-ltr/vrl-ltr",
+    "1277: vrl-rtl/vrl-rtl/vlr-ltr/vrl-rtl",
+    "1278: vrl-rtl/vrl-rtl/vlr-rtl/htb-ltr",
+    "1279: vrl-rtl/vrl-rtl/vlr-rtl/htb-rtl",
+    "1280: vrl-rtl/vrl-rtl/vlr-rtl/vlr-ltr",
+    "1281: vrl-rtl/vrl-rtl/vlr-rtl/vlr-rtl",
+    "1282: vrl-rtl/vrl-rtl/vlr-rtl/vrl-ltr",
+    "1283: vrl-rtl/vrl-rtl/vlr-rtl/vrl-rtl",
+    "648: vlr-rtl/htb-ltr/htb-ltr/htb-ltr",
+    "649: vlr-rtl/htb-ltr/htb-ltr/htb-rtl",
+    "650: vlr-rtl/htb-ltr/htb-ltr/vlr-ltr",
+    "651: vlr-rtl/htb-ltr/htb-ltr/vlr-rtl",
+    "652: vlr-rtl/htb-ltr/htb-ltr/vrl-ltr",
+    "653: vlr-rtl/htb-ltr/htb-ltr/vrl-rtl",
+    "654: vlr-rtl/htb-ltr/htb-rtl/htb-ltr",
+    "655: vlr-rtl/htb-ltr/htb-rtl/htb-rtl",
+    "656: vlr-rtl/htb-ltr/htb-rtl/vlr-ltr",
+    "657: vlr-rtl/htb-ltr/htb-rtl/vlr-rtl",
+    "658: vlr-rtl/htb-ltr/htb-rtl/vrl-ltr",
+    "659: vlr-rtl/htb-ltr/htb-rtl/vrl-rtl",
+    "660: vlr-rtl/htb-ltr/vlr-ltr/htb-ltr",
+    "661: vlr-rtl/htb-ltr/vlr-ltr/htb-rtl",
+    "662: vlr-rtl/htb-ltr/vlr-ltr/vlr-ltr",
+    "663: vlr-rtl/htb-ltr/vlr-ltr/vlr-rtl",
+    "664: vlr-rtl/htb-ltr/vlr-ltr/vrl-ltr",
+    "665: vlr-rtl/htb-ltr/vlr-ltr/vrl-rtl",
+    "666: vlr-rtl/htb-ltr/vlr-rtl/htb-ltr",
+    "667: vlr-rtl/htb-ltr/vlr-rtl/htb-rtl",
+    "668: vlr-rtl/htb-ltr/vlr-rtl/vlr-ltr",
+    "669: vlr-rtl/htb-ltr/vlr-rtl/vlr-rtl",
+    "670: vlr-rtl/htb-ltr/vlr-rtl/vrl-ltr",
+    "671: vlr-rtl/htb-ltr/vlr-rtl/vrl-rtl",
+    "672: vlr-rtl/htb-ltr/vrl-ltr/htb-ltr",
+    "673: vlr-rtl/htb-ltr/vrl-ltr/htb-rtl",
+    "674: vlr-rtl/htb-ltr/vrl-ltr/vlr-ltr",
+    "675: vlr-rtl/htb-ltr/vrl-ltr/vlr-rtl",
+    "676: vlr-rtl/htb-ltr/vrl-ltr/vrl-ltr",
+    "677: vlr-rtl/htb-ltr/vrl-ltr/vrl-rtl",
+    "678: vlr-rtl/htb-ltr/vrl-rtl/htb-ltr",
+    "679: vlr-rtl/htb-ltr/vrl-rtl/htb-rtl",
+    "680: vlr-rtl/htb-ltr/vrl-rtl/vlr-ltr",
+    "681: vlr-rtl/htb-ltr/vrl-rtl/vlr-rtl",
+    "682: vlr-rtl/htb-ltr/vrl-rtl/vrl-ltr",
+    "683: vlr-rtl/htb-ltr/vrl-rtl/vrl-rtl",
+    "684: vlr-rtl/htb-rtl/htb-ltr/htb-ltr",
+    "685: vlr-rtl/htb-rtl/htb-ltr/htb-rtl",
+    "686: vlr-rtl/htb-rtl/htb-ltr/vlr-ltr",
+    "687: vlr-rtl/htb-rtl/htb-ltr/vlr-rtl",
+    "688: vlr-rtl/htb-rtl/htb-ltr/vrl-ltr",
+    "689: vlr-rtl/htb-rtl/htb-ltr/vrl-rtl",
+    "690: vlr-rtl/htb-rtl/htb-rtl/htb-ltr",
+    "691: vlr-rtl/htb-rtl/htb-rtl/htb-rtl",
+    "692: vlr-rtl/htb-rtl/htb-rtl/vlr-ltr",
+    "693: vlr-rtl/htb-rtl/htb-rtl/vlr-rtl",
+    "694: vlr-rtl/htb-rtl/htb-rtl/vrl-ltr",
+    "695: vlr-rtl/htb-rtl/htb-rtl/vrl-rtl",
+    "696: vlr-rtl/htb-rtl/vlr-ltr/htb-ltr",
+    "697: vlr-rtl/htb-rtl/vlr-ltr/htb-rtl",
+    "698: vlr-rtl/htb-rtl/vlr-ltr/vlr-ltr",
+    "699: vlr-rtl/htb-rtl/vlr-ltr/vlr-rtl",
+    "700: vlr-rtl/htb-rtl/vlr-ltr/vrl-ltr",
+    "701: vlr-rtl/htb-rtl/vlr-ltr/vrl-rtl",
+    "702: vlr-rtl/htb-rtl/vlr-rtl/htb-ltr",
+    "703: vlr-rtl/htb-rtl/vlr-rtl/htb-rtl",
+    "704: vlr-rtl/htb-rtl/vlr-rtl/vlr-ltr",
+    "705: vlr-rtl/htb-rtl/vlr-rtl/vlr-rtl",
+    "706: vlr-rtl/htb-rtl/vlr-rtl/vrl-ltr",
+    "707: vlr-rtl/htb-rtl/vlr-rtl/vrl-rtl",
+    "708: vlr-rtl/htb-rtl/vrl-ltr/htb-ltr",
+    "709: vlr-rtl/htb-rtl/vrl-ltr/htb-rtl",
+    "710: vlr-rtl/htb-rtl/vrl-ltr/vlr-ltr",
+    "711: vlr-rtl/htb-rtl/vrl-ltr/vlr-rtl",
+    "712: vlr-rtl/htb-rtl/vrl-ltr/vrl-ltr",
+    "713: vlr-rtl/htb-rtl/vrl-ltr/vrl-rtl",
+    "714: vlr-rtl/htb-rtl/vrl-rtl/htb-ltr",
+    "715: vlr-rtl/htb-rtl/vrl-rtl/htb-rtl",
+    "716: vlr-rtl/htb-rtl/vrl-rtl/vlr-ltr",
+    "717: vlr-rtl/htb-rtl/vrl-rtl/vlr-rtl",
+    "718: vlr-rtl/htb-rtl/vrl-rtl/vrl-ltr",
+    "719: vlr-rtl/htb-rtl/vrl-rtl/vrl-rtl",
+    "792: vlr-rtl/vrl-ltr/htb-ltr/htb-ltr",
+    "793: vlr-rtl/vrl-ltr/htb-ltr/htb-rtl",
+    "794: vlr-rtl/vrl-ltr/htb-ltr/vlr-ltr",
+    "795: vlr-rtl/vrl-ltr/htb-ltr/vlr-rtl",
+    "796: vlr-rtl/vrl-ltr/htb-ltr/vrl-ltr",
+    "797: vlr-rtl/vrl-ltr/htb-ltr/vrl-rtl",
+    "798: vlr-rtl/vrl-ltr/htb-rtl/htb-ltr",
+    "799: vlr-rtl/vrl-ltr/htb-rtl/htb-rtl",
+    "800: vlr-rtl/vrl-ltr/htb-rtl/vlr-ltr",
+    "801: vlr-rtl/vrl-ltr/htb-rtl/vlr-rtl",
+    "802: vlr-rtl/vrl-ltr/htb-rtl/vrl-ltr",
+    "803: vlr-rtl/vrl-ltr/htb-rtl/vrl-rtl",
+    "804: vlr-rtl/vrl-ltr/vlr-ltr/htb-ltr",
+    "805: vlr-rtl/vrl-ltr/vlr-ltr/htb-rtl",
+    "806: vlr-rtl/vrl-ltr/vlr-ltr/vlr-ltr",
+    "807: vlr-rtl/vrl-ltr/vlr-ltr/vlr-rtl",
+    "808: vlr-rtl/vrl-ltr/vlr-ltr/vrl-ltr",
+    "809: vlr-rtl/vrl-ltr/vlr-ltr/vrl-rtl",
+    "810: vlr-rtl/vrl-ltr/vlr-rtl/htb-ltr",
+    "811: vlr-rtl/vrl-ltr/vlr-rtl/htb-rtl",
+    "812: vlr-rtl/vrl-ltr/vlr-rtl/vlr-ltr",
+    "813: vlr-rtl/vrl-ltr/vlr-rtl/vlr-rtl",
+    "814: vlr-rtl/vrl-ltr/vlr-rtl/vrl-ltr",
+    "815: vlr-rtl/vrl-ltr/vlr-rtl/vrl-rtl",
+    "816: vlr-rtl/vrl-ltr/vrl-ltr/htb-ltr",
+    "817: vlr-rtl/vrl-ltr/vrl-ltr/htb-rtl",
+    "818: vlr-rtl/vrl-ltr/vrl-ltr/vlr-ltr",
+    "819: vlr-rtl/vrl-ltr/vrl-ltr/vlr-rtl",
+    "820: vlr-rtl/vrl-ltr/vrl-ltr/vrl-ltr",
+    "821: vlr-rtl/vrl-ltr/vrl-ltr/vrl-rtl",
+    "822: vlr-rtl/vrl-ltr/vrl-rtl/htb-ltr",
+    "823: vlr-rtl/vrl-ltr/vrl-rtl/htb-rtl",
+    "824: vlr-rtl/vrl-ltr/vrl-rtl/vlr-ltr",
+    "825: vlr-rtl/vrl-ltr/vrl-rtl/vlr-rtl",
+    "826: vlr-rtl/vrl-ltr/vrl-rtl/vrl-ltr",
+    "827: vlr-rtl/vrl-ltr/vrl-rtl/vrl-rtl",
+    "828: vlr-rtl/vrl-rtl/htb-ltr/htb-ltr",
+    "829: vlr-rtl/vrl-rtl/htb-ltr/htb-rtl",
+    "830: vlr-rtl/vrl-rtl/htb-ltr/vlr-ltr",
+    "831: vlr-rtl/vrl-rtl/htb-ltr/vlr-rtl",
+    "832: vlr-rtl/vrl-rtl/htb-ltr/vrl-ltr",
+    "833: vlr-rtl/vrl-rtl/htb-ltr/vrl-rtl",
+    "834: vlr-rtl/vrl-rtl/htb-rtl/htb-ltr",
+    "835: vlr-rtl/vrl-rtl/htb-rtl/htb-rtl",
+    "836: vlr-rtl/vrl-rtl/htb-rtl/vlr-ltr",
+    "837: vlr-rtl/vrl-rtl/htb-rtl/vlr-rtl",
+    "838: vlr-rtl/vrl-rtl/htb-rtl/vrl-ltr",
+    "839: vlr-rtl/vrl-rtl/htb-rtl/vrl-rtl",
+    "840: vlr-rtl/vrl-rtl/vlr-ltr/htb-ltr",
+    "841: vlr-rtl/vrl-rtl/vlr-ltr/htb-rtl",
+    "842: vlr-rtl/vrl-rtl/vlr-ltr/vlr-ltr",
+    "843: vlr-rtl/vrl-rtl/vlr-ltr/vlr-rtl",
+    "844: vlr-rtl/vrl-rtl/vlr-ltr/vrl-ltr",
+    "845: vlr-rtl/vrl-rtl/vlr-ltr/vrl-rtl",
+    "846: vlr-rtl/vrl-rtl/vlr-rtl/htb-ltr",
+    "847: vlr-rtl/vrl-rtl/vlr-rtl/htb-rtl",
+    "848: vlr-rtl/vrl-rtl/vlr-rtl/vlr-ltr",
+    "849: vlr-rtl/vrl-rtl/vlr-rtl/vlr-rtl",
+    "850: vlr-rtl/vrl-rtl/vlr-rtl/vrl-ltr",
+    "851: vlr-rtl/vrl-rtl/vlr-rtl/vrl-rtl",
+    "852: vlr-rtl/vrl-rtl/vrl-ltr/htb-ltr",
+    "853: vlr-rtl/vrl-rtl/vrl-ltr/htb-rtl",
+    "854: vlr-rtl/vrl-rtl/vrl-ltr/vlr-ltr",
+    "855: vlr-rtl/vrl-rtl/vrl-ltr/vlr-rtl",
+    "856: vlr-rtl/vrl-rtl/vrl-ltr/vrl-ltr",
+    "857: vlr-rtl/vrl-rtl/vrl-ltr/vrl-rtl",
+    "858: vlr-rtl/vrl-rtl/vrl-rtl/htb-ltr",
+    "859: vlr-rtl/vrl-rtl/vrl-rtl/htb-rtl",
+    "860: vlr-rtl/vrl-rtl/vrl-rtl/vlr-ltr",
+    "861: vlr-rtl/vrl-rtl/vrl-rtl/vlr-rtl",
+    "862: vlr-rtl/vrl-rtl/vrl-rtl/vrl-ltr",
+    "863: vlr-rtl/vrl-rtl/vrl-rtl/vrl-rtl",
+    "864: vrl-ltr/htb-ltr/htb-ltr/htb-ltr",
+    "865: vrl-ltr/htb-ltr/htb-ltr/htb-rtl",
+    "866: vrl-ltr/htb-ltr/htb-ltr/vlr-ltr",
+    "867: vrl-ltr/htb-ltr/htb-ltr/vlr-rtl",
+    "868: vrl-ltr/htb-ltr/htb-ltr/vrl-ltr",
+    "869: vrl-ltr/htb-ltr/htb-ltr/vrl-rtl",
+    "870: vrl-ltr/htb-ltr/htb-rtl/htb-ltr",
+    "871: vrl-ltr/htb-ltr/htb-rtl/htb-rtl",
+    "872: vrl-ltr/htb-ltr/htb-rtl/vlr-ltr",
+    "873: vrl-ltr/htb-ltr/htb-rtl/vlr-rtl",
+    "874: vrl-ltr/htb-ltr/htb-rtl/vrl-ltr",
+    "875: vrl-ltr/htb-ltr/htb-rtl/vrl-rtl",
+    "876: vrl-ltr/htb-ltr/vlr-ltr/htb-ltr",
+    "877: vrl-ltr/htb-ltr/vlr-ltr/htb-rtl",
+    "878: vrl-ltr/htb-ltr/vlr-ltr/vlr-ltr",
+    "879: vrl-ltr/htb-ltr/vlr-ltr/vlr-rtl",
+    "880: vrl-ltr/htb-ltr/vlr-ltr/vrl-ltr",
+    "881: vrl-ltr/htb-ltr/vlr-ltr/vrl-rtl",
+    "882: vrl-ltr/htb-ltr/vlr-rtl/htb-ltr",
+    "883: vrl-ltr/htb-ltr/vlr-rtl/htb-rtl",
+    "884: vrl-ltr/htb-ltr/vlr-rtl/vlr-ltr",
+    "885: vrl-ltr/htb-ltr/vlr-rtl/vlr-rtl",
+    "886: vrl-ltr/htb-ltr/vlr-rtl/vrl-ltr",
+    "887: vrl-ltr/htb-ltr/vlr-rtl/vrl-rtl",
+    "888: vrl-ltr/htb-ltr/vrl-ltr/htb-ltr",
+    "889: vrl-ltr/htb-ltr/vrl-ltr/htb-rtl",
+    "890: vrl-ltr/htb-ltr/vrl-ltr/vlr-ltr",
+    "891: vrl-ltr/htb-ltr/vrl-ltr/vlr-rtl",
+    "892: vrl-ltr/htb-ltr/vrl-ltr/vrl-ltr",
+    "893: vrl-ltr/htb-ltr/vrl-ltr/vrl-rtl",
+    "894: vrl-ltr/htb-ltr/vrl-rtl/htb-ltr",
+    "895: vrl-ltr/htb-ltr/vrl-rtl/htb-rtl",
+    "896: vrl-ltr/htb-ltr/vrl-rtl/vlr-ltr",
+    "897: vrl-ltr/htb-ltr/vrl-rtl/vlr-rtl",
+    "898: vrl-ltr/htb-ltr/vrl-rtl/vrl-ltr",
+    "899: vrl-ltr/htb-ltr/vrl-rtl/vrl-rtl",
+    "900: vrl-ltr/htb-rtl/htb-ltr/htb-ltr",
+    "901: vrl-ltr/htb-rtl/htb-ltr/htb-rtl",
+    "902: vrl-ltr/htb-rtl/htb-ltr/vlr-ltr",
+    "903: vrl-ltr/htb-rtl/htb-ltr/vlr-rtl",
+    "904: vrl-ltr/htb-rtl/htb-ltr/vrl-ltr",
+    "905: vrl-ltr/htb-rtl/htb-ltr/vrl-rtl",
+    "906: vrl-ltr/htb-rtl/htb-rtl/htb-ltr",
+    "907: vrl-ltr/htb-rtl/htb-rtl/htb-rtl",
+    "908: vrl-ltr/htb-rtl/htb-rtl/vlr-ltr",
+    "909: vrl-ltr/htb-rtl/htb-rtl/vlr-rtl",
+    "910: vrl-ltr/htb-rtl/htb-rtl/vrl-ltr",
+    "911: vrl-ltr/htb-rtl/htb-rtl/vrl-rtl",
+    "912: vrl-ltr/htb-rtl/vlr-ltr/htb-ltr",
+    "913: vrl-ltr/htb-rtl/vlr-ltr/htb-rtl",
+    "914: vrl-ltr/htb-rtl/vlr-ltr/vlr-ltr",
+    "915: vrl-ltr/htb-rtl/vlr-ltr/vlr-rtl",
+    "916: vrl-ltr/htb-rtl/vlr-ltr/vrl-ltr",
+    "917: vrl-ltr/htb-rtl/vlr-ltr/vrl-rtl",
+    "918: vrl-ltr/htb-rtl/vlr-rtl/htb-ltr",
+    "919: vrl-ltr/htb-rtl/vlr-rtl/htb-rtl",
+    "920: vrl-ltr/htb-rtl/vlr-rtl/vlr-ltr",
+    "921: vrl-ltr/htb-rtl/vlr-rtl/vlr-rtl",
+    "922: vrl-ltr/htb-rtl/vlr-rtl/vrl-ltr",
+    "923: vrl-ltr/htb-rtl/vlr-rtl/vrl-rtl",
+    "924: vrl-ltr/htb-rtl/vrl-ltr/htb-ltr",
+    "925: vrl-ltr/htb-rtl/vrl-ltr/htb-rtl",
+    "926: vrl-ltr/htb-rtl/vrl-ltr/vlr-ltr",
+    "927: vrl-ltr/htb-rtl/vrl-ltr/vlr-rtl",
+    "928: vrl-ltr/htb-rtl/vrl-ltr/vrl-ltr",
+    "929: vrl-ltr/htb-rtl/vrl-ltr/vrl-rtl",
+    "930: vrl-ltr/htb-rtl/vrl-rtl/htb-ltr",
+    "931: vrl-ltr/htb-rtl/vrl-rtl/htb-rtl",
+    "932: vrl-ltr/htb-rtl/vrl-rtl/vlr-ltr",
+    "933: vrl-ltr/htb-rtl/vrl-rtl/vlr-rtl",
+    "934: vrl-ltr/htb-rtl/vrl-rtl/vrl-ltr",
+    "935: vrl-ltr/htb-rtl/vrl-rtl/vrl-rtl",
+    "936: vrl-ltr/vlr-ltr/htb-ltr/htb-ltr",
+    "937: vrl-ltr/vlr-ltr/htb-ltr/htb-rtl",
+    "938: vrl-ltr/vlr-ltr/htb-ltr/vlr-ltr",
+    "939: vrl-ltr/vlr-ltr/htb-ltr/vlr-rtl",
+    "940: vrl-ltr/vlr-ltr/htb-ltr/vrl-ltr",
+    "941: vrl-ltr/vlr-ltr/htb-ltr/vrl-rtl",
+    "942: vrl-ltr/vlr-ltr/htb-rtl/htb-ltr",
+    "943: vrl-ltr/vlr-ltr/htb-rtl/htb-rtl",
+    "944: vrl-ltr/vlr-ltr/htb-rtl/vlr-ltr",
+    "945: vrl-ltr/vlr-ltr/htb-rtl/vlr-rtl",
+    "946: vrl-ltr/vlr-ltr/htb-rtl/vrl-ltr",
+    "947: vrl-ltr/vlr-ltr/htb-rtl/vrl-rtl",
+    "948: vrl-ltr/vlr-ltr/vlr-ltr/htb-ltr",
+    "949: vrl-ltr/vlr-ltr/vlr-ltr/htb-rtl",
+    "950: vrl-ltr/vlr-ltr/vlr-ltr/vlr-ltr",
+    "951: vrl-ltr/vlr-ltr/vlr-ltr/vlr-rtl",
+    "952: vrl-ltr/vlr-ltr/vlr-ltr/vrl-ltr",
+    "953: vrl-ltr/vlr-ltr/vlr-ltr/vrl-rtl",
+    "954: vrl-ltr/vlr-ltr/vlr-rtl/htb-ltr",
+    "955: vrl-ltr/vlr-ltr/vlr-rtl/htb-rtl",
+    "956: vrl-ltr/vlr-ltr/vlr-rtl/vlr-ltr",
+    "957: vrl-ltr/vlr-ltr/vlr-rtl/vlr-rtl",
+    "958: vrl-ltr/vlr-ltr/vlr-rtl/vrl-ltr",
+    "959: vrl-ltr/vlr-ltr/vlr-rtl/vrl-rtl",
+    "960: vrl-ltr/vlr-ltr/vrl-ltr/htb-ltr",
+    "961: vrl-ltr/vlr-ltr/vrl-ltr/htb-rtl",
+    "962: vrl-ltr/vlr-ltr/vrl-ltr/vlr-ltr",
+    "963: vrl-ltr/vlr-ltr/vrl-ltr/vlr-rtl",
+    "964: vrl-ltr/vlr-ltr/vrl-ltr/vrl-ltr",
+    "965: vrl-ltr/vlr-ltr/vrl-ltr/vrl-rtl",
+    "966: vrl-ltr/vlr-ltr/vrl-rtl/htb-ltr",
+    "967: vrl-ltr/vlr-ltr/vrl-rtl/htb-rtl",
+    "968: vrl-ltr/vlr-ltr/vrl-rtl/vlr-ltr",
+    "969: vrl-ltr/vlr-ltr/vrl-rtl/vlr-rtl",
+    "970: vrl-ltr/vlr-ltr/vrl-rtl/vrl-ltr",
+    "971: vrl-ltr/vlr-ltr/vrl-rtl/vrl-rtl",
+    "972: vrl-ltr/vlr-rtl/htb-ltr/htb-ltr",
+    "973: vrl-ltr/vlr-rtl/htb-ltr/htb-rtl",
+    "974: vrl-ltr/vlr-rtl/htb-ltr/vlr-ltr",
+    "975: vrl-ltr/vlr-rtl/htb-ltr/vlr-rtl",
+    "976: vrl-ltr/vlr-rtl/htb-ltr/vrl-ltr",
+    "977: vrl-ltr/vlr-rtl/htb-ltr/vrl-rtl",
+    "978: vrl-ltr/vlr-rtl/htb-rtl/htb-ltr",
+    "979: vrl-ltr/vlr-rtl/htb-rtl/htb-rtl",
+    "980: vrl-ltr/vlr-rtl/htb-rtl/vlr-ltr",
+    "981: vrl-ltr/vlr-rtl/htb-rtl/vlr-rtl",
+    "982: vrl-ltr/vlr-rtl/htb-rtl/vrl-ltr",
+    "983: vrl-ltr/vlr-rtl/htb-rtl/vrl-rtl",
+    "984: vrl-ltr/vlr-rtl/vlr-ltr/htb-ltr",
+    "985: vrl-ltr/vlr-rtl/vlr-ltr/htb-rtl",
+    "986: vrl-ltr/vlr-rtl/vlr-ltr/vlr-ltr",
+    "987: vrl-ltr/vlr-rtl/vlr-ltr/vlr-rtl",
+    "988: vrl-ltr/vlr-rtl/vlr-ltr/vrl-ltr",
+    "989: vrl-ltr/vlr-rtl/vlr-ltr/vrl-rtl",
+    "990: vrl-ltr/vlr-rtl/vlr-rtl/htb-ltr",
+    "991: vrl-ltr/vlr-rtl/vlr-rtl/htb-rtl",
+    "992: vrl-ltr/vlr-rtl/vlr-rtl/vlr-ltr",
+    "993: vrl-ltr/vlr-rtl/vlr-rtl/vlr-rtl",
+    "994: vrl-ltr/vlr-rtl/vlr-rtl/vrl-ltr",
+    "995: vrl-ltr/vlr-rtl/vlr-rtl/vrl-rtl",
+    "996: vrl-ltr/vlr-rtl/vrl-ltr/htb-ltr",
+    "997: vrl-ltr/vlr-rtl/vrl-ltr/htb-rtl",
+    "998: vrl-ltr/vlr-rtl/vrl-ltr/vlr-ltr",
+    "999: vrl-ltr/vlr-rtl/vrl-ltr/vlr-rtl"
+   ]
+  },
+  "/css/css-anchor-position/anchor-position-writing-modes-002.html": {
+   "fail": [
+    "relpos vlr-ltr/target vlr-ltr/left: anchor(--a1 self-end)",
+    "relpos vlr-ltr/target vlr-ltr/left: anchor(--a1 self-start)",
+    "relpos vlr-ltr/target/left: anchor(--a1 end)",
+    "relpos vlr-ltr/target/left: anchor(--a1 start)",
+    "relpos vlr-rtl/target vlr-rtl/left: anchor(--a1 self-end)",
+    "relpos vlr-rtl/target vlr-rtl/left: anchor(--a1 self-start)",
+    "relpos vlr-rtl/target/left: anchor(--a1 end)",
+    "relpos vlr-rtl/target/left: anchor(--a1 start)"
+   ]
+  },
+  "/css/css-anchor-position/anchor-query-custom-property-registration.html": {
+   "fail": [
+    "anchor() cannot be used as \u003clength-percentage\u003e initial value",
+    "anchor() cannot be used as \u003clength\u003e initial value",
+    "anchor-size() cannot be used as \u003clength-percentage\u003e initial value",
+    "anchor-size() cannot be used as \u003clength\u003e initial value"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scope-display-contents.tentative.html": {
+   "fail": [
+    "anchor-scope:--a scopes only --a",
+    "anchor-scope:--a scopes only --a (both out-of-flow and in-flow anchors)",
+    "anchor-scope:--a scopes only --a (both out-of-flow and in-flow anchors, reverse)",
+    "anchor-scope:--a scopes only --a (out-of-flow anchors)",
+    "anchor-scope:--a,--b scopes --a and --b",
+    "anchor-scope:--b scopes only --b",
+    "anchor-scope:all on sibling",
+    "anchor-scope:all scopes multiple names"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scope-shadow-names.html": {
+   "fail": [
+    "anchor-scope in ::part() affects slotted-in element"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-003.html": {
+   "fail": [
+    "Scrolling should work in fragmented containing block"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-006.html": {
+   "fail": [
+    "#target1 is scroll-adjusted in x axis only",
+    "#target2 is scroll-adjusted in y axis only",
+    "#target3 is scroll-adjusted in neither axis"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-008.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-011.html": {
+   "fail": [
+    "Scrolling the anchor's scroller updates the positioned element's scroller's scrollHeight on scroll end"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-012.html": {
+   "fail": [
+    "Switching position fallbacks after scrolling updates the scroller's scrollHeight"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-chained-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-chained-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-chained-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-chained-004.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-chained-fallback.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-composited-scrolling-paint-001.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-anchor-position/anchor-scroll-implicit-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-implicit-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-js-expose.html": {
+   "fail": [
+    "Element.getBoundingClientRect() returns the actual rendered location",
+    "Element.offset* return adjusted offsets",
+    "Range.getBoundingClientRect() returns the actual rendered location"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-nested.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-overflow-hidden.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-position-try-001.html": {
+   "fail": [
+    "Scroll back up so that both the first and second options fit.",
+    "Scroll bottom-right to make the first two options overflow",
+    "Scroll further down, making the first fallback position overflow by 1px"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-position-try-002.html": {
+   "fail": [
+    "Should use the second fallback position after scrolling left"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-position-try-003.html": {
+   "fail": [
+    "Should use the second fallback position after scrolling up"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-position-try-004.html": {
+   "fail": [
+    "Should use the first fallback position at the initial scroll offsets",
+    "Should use the second fallback position after scrolling viewport down",
+    "Should use the third fallback position after scrolling the vrl scroller left"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-position-try-005.html": {
+   "fail": [
+    "Should use the second fallback position after scrolling left"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-position-try-006.html": {
+   "fail": [
+    "Should still use the second position option as long as it fits",
+    "Should use the first position option with enough space below and right",
+    "Should use the second position option with enough space right",
+    "Should use the third position option with enough space below, and not enough above"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-position-try-007.html": {
+   "fail": [
+    "Should stay at initial position, since it still fits",
+    "Should use the first position option with enough space left and below",
+    "Should use the last position option initially",
+    "Should use the second position option with enough space below (and not enough above)",
+    "Should use the third position option with enough space left"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-position-try-008.html": {
+   "fail": [
+    "Should use the first fallback position with enough space left and above",
+    "Should use the last fallback position initially",
+    "Should use the second fallback position with enough space above",
+    "Should use the third fallback position with enough space left"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-position-try-009.html": {
+   "fail": [
+    "Should use the first fallback position with enough space right and below",
+    "Should use the last fallback position initially",
+    "Should use the second fallback position with enough space below",
+    "Should use the third fallback position with enough space right"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-position-try-010.html": {
+   "fail": [
+    "Should use the first fallback position with enough space right and above",
+    "Should use the last fallback position initially",
+    "Should use the second fallback position with enough space above",
+    "Should use the third fallback position with enough space right"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-position-try-011.html": {
+   "fail": [
+    "Should use the first fallback position with enough space above and right",
+    "Should use the second fallback position with enough space right",
+    "Should use the third fallback position with enough space above"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-position-try-012.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-position-try-013.html": {
+   "fail": [
+    "anchor-scroll-position-try-013 1"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-position-try-014.html": {
+   "fail": [
+    "anchor-scroll-position-try-014 1"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-position-try-015.tentative.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-position-try-016.html": {
+   "fail": [
+    "Scroll to end of page, anchored should be at bottom left position"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-single-axis-default-anchor.html": {
+   "fail": [
+    "inner scrollable in x only: #outer's y scroll is still compensated",
+    "inner scrollable in y only: #outer's x scroll is still compensated"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-single-axis-mixed-anchor.html": {
+   "fail": [
+    "inner scrollable in both axes: anchors have different nearest x scroll containers; only y scroll is compensated",
+    "inner scrollable in x only: anchors have different nearest x scroll containers; only y scroll is compensated",
+    "inner scrollable in y only: anchors share outer for x; both axes are compensated"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-single-axis.html": {
+   "fail": [
+    "inner scrollable in both axes: anchors have different nearest scroll containers; no scroll compensation",
+    "inner scrollable in x only: anchors share outer for y; y scroll is compensated",
+    "inner scrollable in y only: anchors share outer for x; x scroll is compensated"
+   ]
+  },
+  "/css/css-anchor-position/anchor-scroll-to-sticky-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-to-sticky-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-to-sticky-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-to-sticky-004.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-to-sticky-005.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-to-sticky-006.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-to-sticky-multiple.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-update-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-update-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-update-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-update-004.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-update-007.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-update-009.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-scroll-update-010.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/anchor-size-writing-modes-001.html": {
+   "fail": [
+    ".target 13",
+    ".target 14",
+    ".target 15",
+    ".target 16",
+    ".target 17",
+    ".target 18",
+    ".target 19",
+    ".target 20",
+    ".target 21",
+    ".target 22"
+   ]
+  },
+  "/css/css-anchor-position/anchor-transition-002.html": {
+   "fail": [
+    "Transition with anchor names defined in different tree scopes"
+   ]
+  },
+  "/css/css-anchor-position/anchor-transition-003.html": {
+   "fail": [
+    "Transition with anchor names defined in three different tree scopes"
+   ]
+  },
+  "/css/css-anchor-position/anchor-transition-default.html": {
+   "fail": [
+    "Transition when position-anchor changes"
+   ]
+  },
+  "/css/css-anchor-position/anchor-transition-eval.html": {
+   "fail": [
+    "Transition when the result of anchor() changes",
+    "Transition when the result of anchor-size() changes"
+   ]
+  },
+  "/css/css-anchor-position/anchor-transition-name.html": {
+   "fail": [
+    "Transition when the dereferenced anchor name changes"
+   ]
+  },
+  "/css/css-anchor-position/anchor-typed-om.html": {
+   "fail": [
+    "anchor() computes to pixels",
+    "anchor-size() computes to pixels"
+   ]
+  },
+  "/css/css-anchor-position/anchored-transition-display-none-001.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-anchor-position/anchored-transition-display-none-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/at-position-try-cssom.html": {
    "fail_others": true
   },
-  "/css/css-anchor-position/parsing/position-try-fallbacks-computed.html": {
+  "/css/css-anchor-position/at-position-try-invalidation-shadow-dom.html": {
+   "status": "ERROR"
+  },
+  "/css/css-anchor-position/auto-inset-margin-getComputedStyle.html": {
+   "fail": [
+    "align-self: anchor-center  with valid anchor sets insets to zero",
+    "align-self: anchor-center  with valid anchor sets margins to zero",
+    "justify-self: anchor-center  with valid anchor sets insets to zero",
+    "justify-self: anchor-center  with valid anchor sets margins to zero",
+    "position-area with valid anchor sets insets to zero",
+    "position-area with valid anchor sets margins to zero"
+   ]
+  },
+  "/css/css-anchor-position/chained-anchor-scrolled.html": {
+   "fail": [
+    "#b top should be at #a bottom"
+   ]
+  },
+  "/css/css-anchor-position/container-queries/anchored-child-transition.html": {
+   "fail": [
+    "Start transition of scale property on anchored child"
+   ]
+  },
+  "/css/css-anchor-position/container-queries/anchored-fallback-basic.html": {
+   "fail": [
+    "@container anchored() with fallback applied",
+    "@container anchored() without applied fallback"
+   ]
+  },
+  "/css/css-anchor-position/container-queries/anchored-fallback-color-change.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/container-queries/anchored-fallback-display-change.html": {
+   "fail": [
+    "@container anchored() with fallback applied",
+    "@container anchored() without applied fallback"
+   ]
+  },
+  "/css/css-anchor-position/container-queries/anchored-fallback-implicit-any.html": {
+   "fail": [
+    "@container anchored(fallback: \u003cposition-area\u003e) querying single axis with implicit 'any'"
+   ]
+  },
+  "/css/css-anchor-position/container-queries/anchored-fallback-name.html": {
+   "fail": [
+    "@container anchored(fallback) matching name",
+    "@container anchored(fallback) matching name with tactics, but not name"
+   ]
+  },
+  "/css/css-anchor-position/container-queries/anchored-fallback-position-area-any.html": {
+   "fail": [
+    "@container anchored(fallback: \u003cposition-area\u003e) querying 'any'"
+   ]
+  },
+  "/css/css-anchor-position/container-queries/anchored-fallback-position-area-wm.html": {
+   "fail": [
+    "@container anchored(fallback) with 'block-end inline-end' fallback applied",
+    "@container anchored(fallback) with 'self-block-end self-inline-start' fallback applied"
+   ]
+  },
+  "/css/css-anchor-position/container-queries/anchored-fallback-position-area.html": {
+   "fail": [
+    "@container anchored(fallback) with \u003cposition-area\u003e fallback applied"
+   ]
+  },
+  "/css/css-anchor-position/container-queries/anchored-fallback-scroll.html": {
+   "fail": [
+    "@container anchored() applies fallback after scrolling down",
+    "@container anchored() without applied fallback at initial scroll position"
+   ]
+  },
+  "/css/css-anchor-position/container-queries/anchored-fallback-style-containment.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/container-queries/anchored-fallback-tree-scope.html": {
+   "fail": [
+    "Inner scope query should match fallback set in outer scope for :host",
+    "Outer scope query should match fallback set in inner scope via ::part"
+   ]
+  },
+  "/css/css-anchor-position/container-queries/anchored-fallback-try-tactic.html": {
+   "fail": [
+    "@container anchored(fallback) matching flip-block",
+    "@container anchored(fallback) matching flip-inline flip-block",
+    "@container anchored(fallback) matching flip-x flip-y"
+   ]
+  },
+  "/css/css-anchor-position/container-queries/at-container-anchored-parsing-any.html": {
+   "fail": [
+    "Query condition should be valid: anchored(fallback: any any)",
+    "Query condition should be valid: anchored(fallback: any self-start)",
+    "Query condition should be valid: anchored(fallback: any top)",
+    "Query condition should be valid: anchored(fallback: any)",
+    "Query condition should be valid: anchored(fallback: center any)",
+    "Query condition should be valid: anchored(fallback: inline-end any)"
+   ]
+  },
+  "/css/css-anchor-position/container-queries/at-container-anchored-parsing.html": {
+   "fail": [
+    "Query condition should be valid: (anchored(fallback: inline-start block-end))",
+    "Query condition should be valid: anchored(fallback)",
+    "Query condition should be valid: anchored(fallback: flip-x flip-y flip-start flip-block flip-inline)",
+    "Query condition should be valid: anchored(fallback: none)",
+    "Query condition should be valid: anchored(not ((fallback: --foo) or (fallback: --bar flip-inline)))"
+   ]
+  },
+  "/css/css-anchor-position/container-queries/at-container-anchored-serialization.html": {
+   "fail": [
+    "Boolean context",
+    "Logical with 'or'",
+    "No value - invalid, serializes as \u003cgeneral-enclosed\u003e",
+    "Normalize spaces",
+    "Not an anchored() function with space before '('"
+   ]
+  },
+  "/css/css-anchor-position/container-queries/container-type-anchored-computed.html": {
+   "fail": [
+    "Property container-type value 'anchored size'",
+    "Property container-type value 'anchored'",
+    "Property container-type value 'inline-size anchored'"
+   ]
+  },
+  "/css/css-anchor-position/container-queries/container-type-anchored-parsing.html": {
+   "fail": [
+    "e.style['container-type'] = \"anchored inline-size\" should set the property value",
+    "e.style['container-type'] = \"anchored\" should set the property value",
+    "e.style['container-type'] = \"size anchored\" should set the property value"
+   ]
+  },
+  "/css/css-anchor-position/grid-lanes-position-area-basic.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/grid-position-area-basic.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/idlharness.html": {
    "fail_others": true,
    "pass": [
-    "Property position-try-fallbacks has initial value none"
+    "idl_test setup",
+    "idl_test validation"
    ]
   },
-  "/css/css-anchor-position/parsing/position-try-fallbacks-parsing.html": {
+  "/css/css-anchor-position/inherit-height-from-fallback.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/last-successful-change-try-rule.html": {
    "fail": [
-    "e.style['position-try-fallbacks'] = \"--bar flip-block --foo\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"--foo --bar\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"--foo 123\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"--foo left\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"--foo, none\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"-foo\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"flip-block flip-block\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"flip-block flip-inline flip-inline\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"flip-block, flip-inline flip-inline\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"flip-inline --bar flip-block\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"flip-inline --foo\" should set the property value",
-    "e.style['position-try-fallbacks'] = \"flip-inline flip-start --foo\" should set the property value",
-    "e.style['position-try-fallbacks'] = \"flip-start 123\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"flip-start left\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"flip-y --foo\" should set the property value",
-    "e.style['position-try-fallbacks'] = \"flip-y flip-start --foo\" should set the property value",
-    "e.style['position-try-fallbacks'] = \"flip-y flip-y\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"foo\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"left --foo \" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"left flip-start\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"none, flip-start\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"none, flip-x\" should not set the property value",
-    "e.style['position-try-fallbacks'] = \"start start\" should set the property value",
-    "e.style['position-try-fallbacks'] = \"top left\" should set the property value"
+    "No successful position, last successful invalidated by @position-try change"
    ]
   },
-  "/css/css-anchor-position/parsing/position-try-order-computed.html": {
+  "/css/css-anchor-position/last-successful-pseudo-element-basic.html": {
    "fail": [
-    "Property position-try-order does not inherit",
-    "Property position-try-order value 'most-block-size'",
-    "Property position-try-order value 'most-height'",
-    "Property position-try-order value 'most-inline-size'",
-    "Property position-try-order value 'most-width'",
-    "Property position-try-order value 'normal'"
+    "Base position without fallback now successful"
    ]
   },
-  "/css/css-anchor-position/parsing/position-try-order-parsing.html": {
+  "/css/css-anchor-position/last-successful-pseudo-element-fallbacks.html": {
    "fail": [
-    "e.style['position-try-order'] = \"most-block-size most-inline-size\" should not set the property value",
-    "e.style['position-try-order'] = \"most-block-size, most-inline-size\" should not set the property value",
-    "e.style['position-try-order'] = \"normal most-inline-size\" should not set the property value"
+    "No successful position, last successful invalidated by position-try-fallbacks change"
    ]
   },
-  "/css/css-anchor-position/parsing/position-try-parsing.html": {
-   "fail_others": true,
-   "pass": [
-    "e.style['position-try'] = \"flip-block most-height\" should not set the property value",
-    "e.style['position-try'] = \"most-height, flip-start\" should not set the property value",
-    "e.style['position-try'] = \"none normal\" should not set the property value",
-    "e.style['position-try'] = \"normal --foo, most-width --bar\" should not set the property value"
+  "/css/css-anchor-position/popover-anchor-backdrop-transition.html": {
+   "fail": [
+    "Anchored popover ::backdrop transitioning opacity with @starting-style"
    ]
   },
-  "/css/css-anchor-position/parsing/position-visibility-computed.html": {
+  "/css/css-anchor-position/popover-implicit-anchor.html": {
+   "fail": [
+    "Popover invokers form an implicit anchor reference"
+   ]
+  },
+  "/css/css-anchor-position/position-anchor-match-parent-dynamic.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-anchor-match-parent-rendering.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-anchor-match-parent-shadow.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-area-alignment-inset-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-area-anchor-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-area-computed-insets.html": {
+   "fail": [
+    "position-area does not affect insets at computed value time"
+   ]
+  },
+  "/css/css-anchor-position/position-area-overflow-icb-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-area-overflow-icb-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-area-overflow-icb-004-ltr.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-area-overflow-icb-004-rtl.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-area-overflow-icb-007-ltr.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-area-overflow-icb-007-rtl.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-area-overflow-icb-008-ltr.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-area-overflow-icb-008-rtl.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-area-percents-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-area-scroll-adjust.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-area-scrolling-001.tentative.html": {
+   "fail": [
+    "Initial scroll position",
+    "Redisplay at 40,60",
+    "Scroll to 40,60"
+   ]
+  },
+  "/css/css-anchor-position/position-area-scrolling-002.tentative.html": {
+   "fail": [
+    "Reattach at 40,60",
+    "Redisplay at 40,60",
+    "Scroll to 40,60"
+   ]
+  },
+  "/css/css-anchor-position/position-area-scrolling-003.tentative.html": {
+   "fail": [
+    "Initial scroll position",
+    "Redisplay at 40,60",
+    "Scroll to 40,60"
+   ]
+  },
+  "/css/css-anchor-position/position-area-scrolling-005.html": {
+   "fail": [
+    "Scroll to 0,0",
+    "Scroll to 100,200",
+    "Scroll to 200,100",
+    "Scroll to 200,200",
+    "Scroll to 40,60"
+   ]
+  },
+  "/css/css-anchor-position/position-area-scrolling-006.html": {
+   "fail": [
+    "Scroll to 100",
+    "Scroll to 150",
+    "Scroll to 500",
+    "Scroll to the bottom"
+   ]
+  },
+  "/css/css-anchor-position/position-area-scrolling-007.html": {
+   "fail": [
+    "Scroll down to 0,150",
+    "Scroll right to 50,150",
+    "Scroll up to 50,0"
+   ]
+  },
+  "/css/css-anchor-position/position-area-scrolling-008.html": {
+   "fail": [
+    "Scroll down to (0, 100) shrinks top and grows bottom once stopped",
+    "Scroll up to (0, 50) grows top back and shrinks bottom once stopped"
+   ]
+  },
+  "/css/css-anchor-position/position-area-visibility-change.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-try-003.html": {
+   "fail": [
+    ".anchored 3"
+   ]
+  },
+  "/css/css-anchor-position/position-try-backdrop.html": {
+   "fail": [
+    "::backdrop can use position-try-fallbacks"
+   ]
+  },
+  "/css/css-anchor-position/position-try-cascade-layer-reorder.html": {
+   "fail": [
+    "When in different layers, the rule of each name in the highest layer wins"
+   ]
+  },
+  "/css/css-anchor-position/position-try-fallbacks-003.html": {
+   "fail": [
+    "redisplay at 100",
+    "scroll back to 0",
+    "scroll back to 100",
+    "scroll to 100",
+    "scroll to 101",
+    "scroll to 200",
+    "scroll to 300"
+   ]
+  },
+  "/css/css-anchor-position/position-try-fallbacks-multicol-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-try-fallbacks-multicol-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-try-ident-function.html": {
+   "fail": [
+    "Property position-try value 'ident(\"--myident\" calc(42 * sign(1em - 1px)))'",
+    "Property position-try value 'most-width ident(\"--myident\" calc(42 * sign(1em - 1px)))'",
+    "Property position-try-fallbacks value 'flip-block, ident(\"--myident\" calc(42 * sign(1em - 1px)))'",
+    "Property position-try-fallbacks value 'ident(\"--myident\" calc(42 * sign(1em - 1px)))'"
+   ]
+  },
+  "/css/css-anchor-position/position-try-initial-transition.html": {
+   "fail": [
+    "No transition for initial style with @position-try"
+   ]
+  },
+  "/css/css-anchor-position/position-try-order-logical.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-try-rule-caching-001.html": {
+   "fail": [
+    "Modifying one sheet containing @position-try rule doesn't affect another sheet"
+   ]
+  },
+  "/css/css-anchor-position/position-try-rule-caching-002.html": {
+   "fail": [
+    "Modifying one sheet containing @position-try rule doesn't affect another sheet"
+   ]
+  },
+  "/css/css-anchor-position/position-try-switch-to-fixed-anchor.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-try-transition-basic.html": {
+   "fail": [
+    "Transition when @position-try is unapplied"
+   ]
+  },
+  "/css/css-anchor-position/position-try-transition-flip.html": {
+   "fail": [
+    "Transition to a flipped state",
+    "Transition to an unflipped state"
+   ]
+  },
+  "/css/css-anchor-position/position-try-tree-scoped.html": {
+   "fail": [
+    "@position-try from same scope as ::slotted() rule",
+    "@position-try from same scope as :host rule",
+    "Document position-try-fallbacks does not match @position-try in #inner_host scope",
+    "Document position-try-fallbacks does not match @position-try in #outer_host scope",
+    "Outer position-try-fallbacks does not match @position-try in #inner_host scope"
+   ]
+  },
+  "/css/css-anchor-position/position-try-typed-om.html": {
+   "fail": [
+    "Effects of position-try-fallbacks are visible in the computed values"
+   ]
+  },
+  "/css/css-anchor-position/position-visibility-anchor-valid.tentative.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-visibility-anchor-visible-chained-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-visibility-anchor-visible-chained-004.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-visibility-anchor-visible-clip.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-visibility-anchor-visible-cross-document-implicit.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-visibility-anchor-visible-transform.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-visibility-anchor-visible-with-position.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-visibility-no-overflow-nested.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-visibility-no-overflow-scroll-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-visibility-no-overflow-scroll.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/position-visibility-no-overflow-without-anchor.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/scroll-to-anchored-fixed-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/scroll-to-anchored-fixed-004.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/scrollable-containing-block-position-area.html": {
+   "fail": [
+    ".target 1",
+    ".target 2",
+    ".target 3",
+    ".target 4"
+   ]
+  },
+  "/css/css-anchor-position/scrollable-containing-block-size.html": {
    "fail_others": true
   },
-  "/css/css-anchor-position/parsing/position-visibility-parsing.html": {
-   "fail_others": true,
-   "pass": [
-    "e.style['position-visibility'] = \"always\" should set the property value",
-    "e.style['position-visibility'] = \"anchor-valid anchor-visible no-overflow\" should set the property value",
-    "e.style['position-visibility'] = \"anchor-valid anchor-visible\" should set the property value",
-    "e.style['position-visibility'] = \"anchor-valid no-overflow\" should set the property value",
-    "e.style['position-visibility'] = \"anchor-valid\" should set the property value",
-    "e.style['position-visibility'] = \"anchor-visible no-overflow\" should set the property value",
-    "e.style['position-visibility'] = \"anchor-visible\" should set the property value",
-    "e.style['position-visibility'] = \"inherit\" should set the property value",
-    "e.style['position-visibility'] = \"initial\" should set the property value",
-    "e.style['position-visibility'] = \"no-overflow\" should set the property value",
-    "e.style['position-visibility'] = \"revert\" should set the property value",
-    "e.style['position-visibility'] = \"unset\" should set the property value"
+  "/css/css-anchor-position/scrollable-containing-block-validity.html": {
+   "fail": [
+    ".target 2"
    ]
+  },
+  "/css/css-anchor-position/transform-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/transform-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/transform-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/transform-004.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/transform-005.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/transform-006.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/transform-007.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/transform-008.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/transform-009.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/transform-010.html": {
+   "fail": [
+    "Animation being updated"
+   ]
+  },
+  "/css/css-anchor-position/transform-011.html": {
+   "fail": [
+    "Animation being updated"
+   ]
+  },
+  "/css/css-anchor-position/transform-013.html": {
+   "fail": [
+    "Animation being updated"
+   ]
+  },
+  "/css/css-anchor-position/transform-014.html": {
+   "fail": [
+    "Animation being updated"
+   ]
+  },
+  "/css/css-anchor-position/transform-015.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-anchor-position/transform-016.html": {
+   "fail": [
+    "Animation being updated"
+   ]
+  },
+  "/css/css-anchor-position/transform-017.html": {
+   "fail": [
+    "Animation being updated"
+   ]
+  },
+  "/css/css-anchor-position/transform-018.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/transform-019.html": {
+   "fail": [
+    "Scrolled transformed scroller with anchor inside"
+   ]
+  },
+  "/css/css-anchor-position/transform-020.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/transform-021.html": {
+   "fail": [
+    "Scrolled transformed scroller with anchor inside"
+   ]
+  },
+  "/css/css-anchor-position/transform-022.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/transform-023.html": {
+   "fail": [
+    "Chained anchors"
+   ]
+  },
+  "/css/css-anchor-position/transform-024.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/transform-025.html": {
+   "fail": [
+    "Animation being updated"
+   ]
+  },
+  "/css/css-anchor-position/transform-026.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/transform-027.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/transform-028.html": {
+   "status": "FAIL"
+  },
+  "/css/css-anchor-position/try-tactic-position-area.html": {
+   "fail": [
+    ", position-area:x-start y-start, rtl horizontal-tb",
+    "flip-block, position-area:start end, rtl horizontal-tb",
+    "flip-block, position-area:x-start y-start, rtl horizontal-tb",
+    "flip-inline, position-area:start end, rtl horizontal-tb",
+    "flip-inline, position-area:x-start y-start, rtl horizontal-tb"
+   ]
+  },
+  "/css/css-anchor-position/try-tactic-wm.html": {
+   "fail": [
+    "flip-block sideways-rl ltr",
+    "flip-inline sideways-lr ltr",
+    "flip-inline vertical-lr ltr",
+    "flip-x sideways-rl ltr",
+    "flip-y sideways-lr ltr",
+    "flip-y vertical-lr ltr"
+   ]
+  },
+  "/css/css-anchor-position/under-invalidation.html": {
+   "status": "FAIL"
   }
  }
 }

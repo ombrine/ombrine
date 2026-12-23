@@ -71,6 +71,9 @@ type Token struct {
 	Repr   string
 	IsInt  bool // number type flag "integer"
 	HashID bool // hash type flag "id"
+	// Tainted marks a token produced by attr() substitution (css-values-5
+	// attr() security: such tokens must not end up in a URL).
+	Tainted bool
 	// Unicode range bounds (UnicodeRangeToken only).
 	RangeStart, RangeEnd rune
 }
@@ -125,6 +128,9 @@ type Tokenizer struct {
 	// indentation strings many times).
 	ws    map[string]string
 	wsBuf []byte
+	// names interns ident-like names (intern); nb is consumeName's buffer
+	names map[string]string
+	nb    []byte
 }
 
 // NewTokenizer returns a tokenizer over src (preprocessing is applied).
@@ -140,9 +146,11 @@ func NewTokenizerOpts(src string, opts TokenizerOptions) *Tokenizer {
 // Tokenize returns all tokens of src, excluding the final EOF token.
 func Tokenize(src string) []Token {
 	t := NewTokenizer(src)
-	// minified CSS has about one token per 2-3 bytes; pre-size to avoid
-	// repeated growth on big sheets (capped: the hint is not a limit)
-	n := len(src)/2 + 8
+	// real sheets have about one token per 5-6 bytes (amazon, wikipedia;
+	// minified CSS included); pre-size to avoid repeated growth on big
+	// sheets without zeroing far more than is used (capped: the hint is
+	// not a limit)
+	n := len(src)/5 + 8
 	if n > 1<<20 {
 		n = 1 << 20
 	}
@@ -358,20 +366,58 @@ func hexVal(r rune) int {
 }
 
 func (t *Tokenizer) consumeName() string {
-	t.sb.Reset()
+	nb := t.nb[:0]
 	for t.pos < len(t.in) {
 		c := t.in[t.pos]
-		if isName(c) {
-			t.sb.WriteRune(c)
+		if c < utf8.RuneSelf && isName(c) {
+			nb = append(nb, byte(c))
+			t.pos++
+		} else if isName(c) {
+			nb = utf8.AppendRune(nb, c)
 			t.pos++
 		} else if validEscape(c, t.at(1)) {
 			t.pos++
-			t.sb.WriteRune(t.consumeEscape())
+			nb = utf8.AppendRune(nb, t.consumeEscape())
 		} else {
 			break
 		}
 	}
-	return t.sb.String()
+	t.nb = nb
+	return t.intern(nb)
+}
+
+// internMinInput is the input length (runes) from which a tokenizer
+// keeps its own table of names seen before: below it (style attributes,
+// el.style writes, media and supports strings, insertRule texts) names
+// rarely repeat enough to pay for the map.
+const internMinInput = 2048
+
+// intern returns b as a string. Common CSS names (properties, keywords,
+// units, functions, pseudo-classes, tag names) come from a static
+// read-only table without allocating; in larger inputs other short names
+// seen before in this input are shared too (names repeat a lot:
+// classes, custom properties); that table is bounded.
+func (t *Tokenizer) intern(b []byte) string {
+	if len(b) > 48 {
+		return string(b)
+	}
+	if s, ok := staticNames()[string(b)]; ok {
+		return s
+	}
+	if len(t.in) < internMinInput {
+		return string(b)
+	}
+	if s, ok := t.names[string(b)]; ok {
+		return s
+	}
+	s := string(b)
+	if t.names == nil {
+		t.names = map[string]string{}
+	}
+	if len(t.names) < 1<<14 {
+		t.names[s] = s
+	}
+	return s
 }
 
 // internWS returns the whitespace run ws (ASCII) as a string, reusing
@@ -626,6 +672,10 @@ func SerializeIdent(s string) string {
 }
 
 func writeIdent(b *strings.Builder, s string) {
+	if plainIdent(s) {
+		b.WriteString(s)
+		return
+	}
 	rs := []rune(s)
 	if len(rs) == 1 && rs[0] == '-' {
 		b.WriteString("\\-")
@@ -648,6 +698,28 @@ func writeIdent(b *strings.Builder, s string) {
 			b.WriteRune(r)
 		}
 	}
+}
+
+// plainIdent reports whether s serializes as itself: ASCII letters,
+// digits, '-' and '_' only, not starting with a digit or "-digit", and
+// not "-" alone (the cases writeIdent escapes).
+func plainIdent(s string) bool {
+	if s == "" || s == "-" {
+		return s == ""
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || c == '-':
+		case c >= '0' && c <= '9':
+			if i == 0 || i == 1 && s[0] == '-' {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func writeHexEscape(b *strings.Builder, r rune) {

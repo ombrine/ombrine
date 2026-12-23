@@ -78,6 +78,15 @@ type Function struct {
 	Class *Class // for class constructors / field initializers: owning class
 	// computed by the parser
 	NumParams int // "length": params before the first default/rest
+	// ParamsPos is the offset of the parameter list's '(' (non-arrow
+	// functions); Ctx is the parser state the function was parsed in.
+	// Both let ReparseFunction parse the function again on its own.
+	ParamsPos int
+	Ctx       ParseCtx
+	// Skip is set when a re-parse skipped the function's parameters and
+	// body (see ReparseFunction): only the span, name, kind and Skip's
+	// summary are known.
+	Skip *SkipFunc
 }
 
 // Text returns the function's source text.

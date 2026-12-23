@@ -179,6 +179,28 @@ func (rt *Runtime) memCheck(extra int64) bool {
 	if m.walking {
 		return true
 	}
+	// The walk measures what this Runtime can reach, which is part of the
+	// process heap. When the whole heap (live objects plus garbage not yet
+	// swept) fits in the limit, the walk cannot fail: skip it (it costs
+	// ~1 ms per MB of JS heap, and the watcher's heap figure includes
+	// garbage, so on big pages it used to fire after ordinary GC swings).
+	// The usage figure becomes an upper bound (last measurement plus what
+	// was charged since, at most the heap).
+	if h := heapObjectBytes(); h+extra <= rt.memLimit {
+		u := m.live + m.alloc + m.inflight
+		if u > h {
+			u = h
+		}
+		m.live = u - m.inflight
+		if m.live < 0 {
+			m.live = 0
+		}
+		m.alloc = 0
+		m.usage.Store(u)
+		m.walkHeap.Store(h)
+		rt.setTrigger(u)
+		return true
+	}
 	n, ok := rt.measure()
 	if !ok {
 		// interrupted: the termination is already on its way
@@ -736,11 +758,22 @@ func (w *memWalker) walkString(s *jsString) {
 		w.str(s.left)
 		w.str(s.right)
 	}
-	if len(s.s) > 0 {
+	// Arrays shared between strings (append buffers, substrings that
+	// share their parent's data) are charged whole: large regions are
+	// merged across sharers, small ones are counted per string.
+	switch {
+	case s.bk != nil && s.bk.b != nil:
+		w.region(unsafe.Pointer(unsafe.SliceData(s.bk.b)), int64(cap(s.bk.b)))
+	case s.buf != nil:
+		w.region(unsafe.Pointer(unsafe.SliceData(s.buf.b)), int64(cap(s.buf.b)))
+	case len(s.s) > 0:
 		w.region(unsafe.Pointer(unsafe.StringData(s.s)), int64(len(s.s)))
 	}
-	if cap(s.u) > 0 {
-		w.region(unsafe.Pointer(unsafe.SliceData(s.u)), int64(cap(s.u))*2)
+	switch {
+	case s.bk != nil && s.bk.u != nil:
+		w.region(unsafe.Pointer(unsafe.SliceData(s.bk.u)), int64(cap(s.bk.u))*2)
+	case s.u != nil:
+		w.region(unsafe.Pointer(s.u), int64(s.n)*2)
 	}
 }
 
@@ -758,16 +791,27 @@ func (w *memWalker) walkEnv(e *Env) {
 }
 
 func (w *memWalker) walkShape(s *Shape) {
-	w.total += sizeShape + int64(cap(s.props))*sizeShapeProp
-	for i := range s.props {
+	// a props backing array is shared along a transition chain: count the
+	// entries this shape added (and the shared index once, with the
+	// shape that indexed its last entry)
+	own := int(s.own)
+	if own > len(s.props) {
+		w.total += int64(own-len(s.props)) * sizeShapeProp // spare capacity
+		own = len(s.props)
+	}
+	w.total += sizeShape + int64(own)*sizeShapeProp
+	for i := len(s.props) - own; i < len(s.props); i++ {
 		k := s.props[i].key
 		w.total += int64(len(k.name))
 		if k.sym != nil {
 			w.sym(k.sym)
 		}
 	}
-	if s.index != nil {
-		w.total += mapBytes(int64(len(s.index)), sizeKey+8)
+	if l := s.lin; l != nil && l.index != nil && (s.dict || l.n == len(s.props)) {
+		w.total += mapBytes(int64(len(l.index)), sizeKey+8)
+	}
+	if s.trans1 != nil {
+		w.shape(s.trans1)
 	}
 	if s.trans != nil {
 		w.total += mapBytes(int64(len(s.trans)), sizeKey+8+8)

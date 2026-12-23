@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>quadratic regex must not throw</title>
+<pre id="out"></pre>
+<script>
+// An ad library's "does this look like an e-mail address" check on a long targeting string
+// (no spaces, no '@'): O(n^2) backtracking, which every browser finishes in a few ms.
+var parts=[];for(var i=1;parts.join(',').length<4088;i++)parts.push('list_'+i);
+var s=parts.join(',').slice(0,4088);
+var res, t0=performance.now();
+try{res=/\S+(@|%40)\S+\.\S+/.test(s)}catch(e){res=String(e)}
+var res2;try{res2=/\S+(@|%40)\S+\.\S+/.test(s+s)}catch(e){res2=String(e)}
+out.textContent=JSON.stringify({len:s.length,res:res,res8k:res2});
+</script>

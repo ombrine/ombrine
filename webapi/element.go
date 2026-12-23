@@ -29,8 +29,8 @@ func (w *Window) installElement() {
 	e.Prop("id", func(c *Call) js.Value { return Str(el(c).ID()) }, func(c *Call, v js.Value) { el(c).SetAttribute("id", w.toStr(v)) })
 	e.Prop("className", func(c *Call) js.Value { return Str(el(c).GetAttr("class")) },
 		func(c *Call, v js.Value) { el(c).SetAttribute("class", w.toStr(v)) })
-	e.Prop("classList", func(c *Call) js.Value { return w.tokenList(el(c), "class") },
-		func(c *Call, v js.Value) { el(c).SetAttribute("class", w.toStr(v)) })
+	e.PutForwards("classList", func(c *Call) js.Value { return w.tokenList(el(c), "class") }, "value")
+	e.Unscopable("slot")
 	e.Prop("slot", func(c *Call) js.Value { return Str(el(c).GetAttr("slot")) },
 		func(c *Call, v js.Value) { el(c).SetAttribute("slot", w.toStr(v)) })
 	e.Method("hasAttributes", 0, func(c *Call) js.Value { return Bool(el(c).HasAttributes()) })
@@ -252,8 +252,16 @@ func (w *Window) installElement() {
 		_, ok := w.clientRect(el(c))
 		return Bool(ok)
 	})
-	e.Method("requestFullscreen", 0, func(c *Call) js.Value {
-		return w.RejectedPromise(DOMErr("NotSupportedError", "Fullscreen is not supported."))
+	e.Handlers("fullscreenchange", "fullscreenerror")
+	e.PromiseMethod("requestFullscreen", 0, func(c *Call) js.Value {
+		n := el(c)
+		if fh, ok := w.host.(FullscreenHost); ok && n.OwnerDocument == w.doc {
+			if err := fh.RequestFullscreen(n); err != nil {
+				return w.RejectedPromise(err)
+			}
+			return w.ResolvedPromise(js.Undefined)
+		}
+		return w.RejectedPromise(TypeErr("Fullscreen is not supported."))
 	})
 	e.Method("setPointerCapture", 1, func(c *Call) js.Value {
 		c.Need(1)
@@ -293,8 +301,13 @@ func (w *Window) installElement() {
 
 	w.installHTMLElement()
 	w.installSVGElement()
-	w.DefineClass("MathMLElement", "Element", nil, 0)
-	w.inlineStyleMixin(w.classes["MathMLElement"])
+	me := w.DefineClass("MathMLElement", "Element", nil, 0)
+	w.inlineStyleMixin(me)
+	// MathMLElement includes GlobalEventHandlers and HTMLOrSVGElement
+	me.Getter("dataset", func(c *Call) js.Value { return w.dataset(c.Node()) })
+	me.Reflect("nonce:nonce", "autofocus:bool")
+	w.focusMixin(me)
+	me.Handlers(globalHandlerNames...)
 }
 
 func finiteOr(f, def float64) float64 {
@@ -310,9 +323,9 @@ func finiteOr(f, def float64) float64 {
 func (w *Window) installHTMLElement() {
 	he := w.DefineClass("HTMLElement", "Element", w.htmlElementCtor("HTMLElement"), 0)
 	el := func(c *Call) *dom.Node { return c.Node() }
-	he.Reflect("title", "lang", "accessKey=accesskey", "nonce", "autofocus:bool", "inert:bool",
+	he.Reflect("title", "lang", "accessKey=accesskey", "nonce:nonce", "autofocus:bool", "inert:bool",
 		"dir:enum:ltr|rtl|auto::", "translate=translate:enum:yes|no:yes:yes",
-		"autocapitalize", "enterKeyHint=enterkeyhint", "inputMode=inputmode", "popover:nenum:auto|manual|hint::manual")
+		"autocapitalize", "enterKeyHint=enterkeyhint:enum:enter|done|go|next|previous|search|send::", "inputMode=inputmode:enum:none|text|tel|url|email|numeric|decimal|search::", "popover:nenum:auto|manual|hint::manual")
 	// translate is a boolean IDL attribute backed by an enumerated attribute.
 	he.Prop("translate", func(c *Call) js.Value {
 		for n := el(c); n != nil; n = n.ParentElement() {
@@ -488,6 +501,7 @@ func (w *Window) installSVGElement() {
 		return js.Null
 	})
 	se.Getter("dataset", func(c *Call) js.Value { return w.dataset(c.Node()) })
+	se.Reflect("nonce:nonce", "autofocus:bool") // HTMLOrSVGElement
 	w.focusMixin(se)
 	w.inlineStyleMixin(se)
 	se.Handlers(globalHandlerNames...)
@@ -516,8 +530,8 @@ func (w *Window) installSVGElement() {
 		p, _ := svg.PointAtLength(c.Node(), w.host.Resolver(), c.Num(0))
 		return w.newDOMPoint(p.X, p.Y)
 	})
-	sgeo.Method("isPointInFill", 1, func(c *Call) js.Value { return Bool(false) })
-	sgeo.Method("isPointInStroke", 1, func(c *Call) js.Value { return Bool(false) })
+	sgeo.Method("isPointInFill", 0, func(c *Call) js.Value { return Bool(false) })
+	sgeo.Method("isPointInStroke", 0, func(c *Call) js.Value { return Bool(false) })
 	ssvg := w.classes["SVGSVGElement"]
 	ssvg.Method("createSVGPoint", 0, func(c *Call) js.Value { return w.newDOMPoint(0, 0) })
 	ssvg.Method("createSVGMatrix", 0, func(c *Call) js.Value { return w.newDOMMatrix(geom.Identity) })
@@ -698,11 +712,16 @@ func (w *Window) Focus(n *dom.Node) {
 }
 
 // focusRendered reports whether n is being rendered (no display:none on
-// it or an ancestor in the flat tree), a condition for being focusable.
+// it or an ancestor in the flat tree) and visible (visibility:hidden or
+// collapse elements are not focusable in browsers), a condition for
+// being focusable.
 func (w *Window) focusRendered(n *dom.Node) bool {
 	r := w.host.Resolver()
 	if r == nil {
 		return true
+	}
+	if cs := r.Style(n); cs != nil && cs.Visibility != css.VisibilityVisible {
+		return false
 	}
 	for x, i := n, 0; x != nil && x.Type == dom.ElementNode && i < 4096; x, i = x.FlatTreeParent(), i+1 {
 		if cs := r.Style(x); cs == nil || cs.Display.IsNone() {
@@ -780,6 +799,21 @@ func (w *Window) layoutTree() layoutTree {
 		return nil
 	}
 	return t
+}
+
+// FullscreenHost is implemented by hosts that implement element
+// fullscreen (the engine) for the window's document. Without it
+// requestFullscreen rejects and fullscreenEnabled is false.
+type FullscreenHost interface {
+	// RequestFullscreen makes el fullscreen; an error rejects the promise.
+	RequestFullscreen(el *dom.Node) error
+	// ExitFullscreen leaves fullscreen; an error (not in fullscreen)
+	// rejects the promise.
+	ExitFullscreen() error
+	// FullscreenElement is document.fullscreenElement (nil: none).
+	FullscreenElement() *dom.Node
+	// FullscreenEnabled is document.fullscreenEnabled.
+	FullscreenEnabled() bool
 }
 
 // PointerCaptureHost is implemented by hosts that dispatch pointer input

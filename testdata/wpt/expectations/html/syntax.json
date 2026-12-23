@@ -25,7 +25,6 @@
   },
   "/html/syntax/parsing/adoption-agency-remove-steps.html": {
    "fail": [
-    "Adoption agency cycle removal updates Selection",
     "Adoption agency cycle removal updates live Range",
     "Adoption agency removal fires slotchange event on previously assigned slot",
     "Adoption agency removal updates NodeIterator",

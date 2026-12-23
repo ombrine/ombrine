@@ -43,6 +43,7 @@ func viewMethods() []method {
 		{"mouseExited:", mouseHandler("mouseExited:", ptypes.MouseLeave), ev},
 		{"cursorUpdate:", viewCursorUpdate, ev},
 		{"scrollWheel:", viewScrollWheel, ev},
+		{"magnifyWithEvent:", viewMagnify, ev},
 
 		{"keyDown:", viewKeyDown, ev},
 		{"keyUp:", viewKeyUp, ev},
@@ -196,6 +197,27 @@ func viewScrollWheel(self, cmd, ev uintptr) {
 	x, y := w.location(ev)
 	w.q.push(ptypes.WheelEvent{X: x, Y: y, DX: ddx, DY: ddy, DeltaMode: ptypes.DeltaPixel,
 		Mods: ModsFromFlags(eventFlags(ev))})
+}
+
+// viewMagnify delivers a trackpad pinch step as Ctrl+wheel (as browsers
+// do): the page may cancel it to zoom its own content, otherwise the
+// browser zooms.
+func viewMagnify(self, cmd, ev uintptr) {
+	defer recoverCallback("magnifyWithEvent:")
+	w := windowFor(self)
+	if w == nil || ev == 0 {
+		return
+	}
+	w.mu.Lock()
+	s := w.scale
+	w.mu.Unlock()
+	dy := MagnifyDelta(msgF64(ev, "magnification"), s)
+	if dy == 0 {
+		return
+	}
+	x, y := w.location(ev)
+	w.q.push(ptypes.WheelEvent{X: x, Y: y, DY: dy, DeltaMode: ptypes.DeltaPixel,
+		Mods: ModsFromFlags(eventFlags(ev)) | ptypes.ModCtrl})
 }
 
 // --- keyboard -------------------------------------------------------------

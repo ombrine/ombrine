@@ -84,9 +84,19 @@ func (j *CookieJar) clock() time.Time {
 	return time.Now()
 }
 
+// canonicalHost is the cookie host of u. A trailing dot is kept:
+// "example.com." is another host (and origin) than "example.com", so the
+// two never share host-only or __Host- cookies.
 func canonicalHost(u *url.URL) string {
-	h := strings.ToLower(u.Hostname())
-	return strings.TrimSuffix(h, ".")
+	return strings.ToLower(u.Hostname())
+}
+
+// cutDot splits a trailing dot off a domain.
+func cutDot(d string) (base, dot string) {
+	if strings.HasSuffix(d, ".") {
+		return d[:len(d)-1], "."
+	}
+	return d, ""
 }
 
 func isIPHost(h string) bool { return net.ParseIP(h) != nil }
@@ -97,19 +107,21 @@ func registrableDomain(host string) string {
 	if host == "" || isIPHost(host) {
 		return host
 	}
-	d, err := publicsuffix.EffectiveTLDPlusOne(host)
+	base, dot := cutDot(host)
+	d, err := publicsuffix.EffectiveTLDPlusOne(base)
 	if err != nil {
 		return host
 	}
-	return d
+	return d + dot
 }
 
 func isPublicSuffix(d string) bool {
 	if isIPHost(d) {
 		return false
 	}
-	ps, _ := publicsuffix.PublicSuffix(d)
-	return ps == d
+	base, _ := cutDot(d) // "com." is a public suffix too
+	ps, _ := publicsuffix.PublicSuffix(base)
+	return ps == base
 }
 
 // SameSite reports whether a and b are schemefully same-site.
@@ -224,13 +236,20 @@ func (j *CookieJar) setOneP(u *url.URL, c *http.Cookie, ctx CookieContext) (ok, 
 	if len(c.Name)+len(c.Value) > maxSize || (c.Name == "" && c.Value == "") {
 		return false, false
 	}
+	// A nameless cookie may not pose as a prefixed one (RFC 6265bis 5.7
+	// step 20): "Cookie: __Host-x=evil" would be indistinguishable.
+	if c.Name == "" {
+		if lv := strings.ToLower(c.Value); strings.HasPrefix(lv, "__secure-") || strings.HasPrefix(lv, "__host-") {
+			return false, false
+		}
+	}
 	secureURL := cookieURLSecure(u)
 	if ctx.FromScript && c.HttpOnly {
 		return false, false
 	}
 	// Domain attribute.
 	domain, hostOnly := host, true
-	if d := strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(c.Domain), "."), "."); d != "" {
+	if d := strings.TrimPrefix(strings.ToLower(c.Domain), "."); d != "" && d != "." {
 		if isPublicSuffix(d) {
 			if d != host {
 				return false, false
@@ -521,15 +540,9 @@ func (j *CookieJar) SetDocumentCookie(u, siteForCookies *url.URL, line string) b
 	if len(line) > 2*DefaultMaxCookieSize {
 		return false
 	}
-	c, err := http.ParseSetCookie(line)
-	if err != nil {
-		// Nameless cookies ("=value" or "value") are allowed by browsers.
-		if !strings.Contains(strings.SplitN(line, ";", 2)[0], "=") {
-			c, err = http.ParseSetCookie("=" + line)
-		}
-		if err != nil {
-			return false
-		}
+	c := parseSetCookie(line) // RFC 6265bis parsing, nameless cookies included
+	if c == nil {
+		return false
 	}
 	ok, p := j.setOneP(u, c, CookieContext{SiteForCookies: siteForCookies, FromScript: true})
 	if p {

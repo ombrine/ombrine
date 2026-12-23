@@ -174,6 +174,7 @@ func (w *Window) installNode() {
 
 // parentNodeMixin adds the ParentNode mixin members.
 func (w *Window) parentNodeMixin(cl *Class) {
+	cl.Unscopable("prepend", "append", "replaceChildren")
 	cl.Getter("children", func(c *Call) js.Value { return w.children(c.Node()) })
 	cl.Getter("firstElementChild", func(c *Call) js.Value { return w.Wrap(c.Node().FirstElementChild()) })
 	cl.Getter("lastElementChild", func(c *Call) js.Value { return w.Wrap(c.Node().LastElementChild()) })
@@ -199,7 +200,10 @@ func (w *Window) parentNodeMixin(cl *Class) {
 	cl.Method("getElementsByTagName", 1, func(c *Call) js.Value {
 		c.Need(1)
 		x := c.Node()
-		return w.liveCollection(x, dom.TagNameFilter(x.OwnerDocument, c.Str(0)))
+		name := c.Str(0)
+		return w.cachedLiveCollection(x, "t:"+name, func() js.Value {
+			return w.liveCollection(x, dom.TagNameFilter(x.OwnerDocument, name))
+		})
 	})
 	cl.Method("getElementsByTagNameNS", 2, func(c *Call) js.Value {
 		c.Need(2)
@@ -212,12 +216,16 @@ func (w *Window) parentNodeMixin(cl *Class) {
 	cl.Method("getElementsByClassName", 1, func(c *Call) js.Value {
 		c.Need(1)
 		x := c.Node()
-		return w.liveCollection(x, dom.ClassNameFilter(x.OwnerDocument, c.Str(0)))
+		names := c.Str(0)
+		return w.cachedLiveCollection(x, "c:"+names, func() js.Value {
+			return w.liveCollection(x, dom.ClassNameFilter(x.OwnerDocument, names))
+		})
 	})
 }
 
 // childNodeMixin adds the ChildNode mixin members.
 func (w *Window) childNodeMixin(cl *Class) {
+	cl.Unscopable("before", "after", "replaceWith", "remove")
 	cl.Method("before", 0, func(c *Call) js.Value { c.Check(c.Node().Before(c.nodeArgs()...)); return js.Undefined })
 	cl.Method("after", 0, func(c *Call) js.Value { c.Check(c.Node().After(c.nodeArgs()...)); return js.Undefined })
 	cl.Method("replaceWith", 0, func(c *Call) js.Value {

@@ -124,6 +124,10 @@ type Config struct {
 	// OnFavicon receives the decoded favicon (at most 64x64) of the
 	// top-level document, nil when a new document has none (yet).
 	OnFavicon func(img image.Image)
+
+	// Tracer receives event-loop spans (performance tooling, trace.go).
+	// nil (the default) costs one nil check per span.
+	Tracer Tracer
 }
 
 // Page is one browsing context (a tab).
@@ -175,6 +179,7 @@ type Page struct {
 	dirty     bool // something changed visually
 	scrolled  bool // the top-level viewport scrolled (nothing else changed)
 	tiles     tileCache
+	direct    directCache // what a direct paint left in frame (damage.go)
 	prevFrame *image.RGBA // last presented frame (dirty-rect computation)
 	lastFrame time.Time
 	sched     renderSched // rendering-step scheduling (render.go)
@@ -200,6 +205,8 @@ type Page struct {
 	storage map[string]*memStorage // localStorage by storage key (page lifetime; storagekey.go)
 	session map[string]*memStorage
 	buckets *memBuckets // in-memory storage buckets (no profile, opaque top level; storagekey.go)
+
+	bf bfState // back/forward cache (bfcache.go)
 }
 
 // NewPage creates a page showing about:blank and starts its event loop.
@@ -376,7 +383,10 @@ func (p *Page) SetVisible(visible bool) {
 		if visible {
 			p.dirty = true
 		} else {
-			p.tiles.reset() // free the band pixels of background tabs
+			// free the band pixels and frame buffers of background tabs
+			// (nothing is painted while hidden; renderStep)
+			p.tiles.reset()
+			p.frame, p.prevFrame = nil, nil
 		}
 	})
 }
@@ -513,6 +523,9 @@ func (p *Page) Close() {
 func (p *Page) loop() {
 	defer close(p.done)
 	defer p.shutdown()
+	if t := p.cfg.Tracer; t != nil {
+		t.LoopStart()
+	}
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()
 	for {
@@ -614,6 +627,9 @@ func (p *Page) runTask(t task) {
 	if t.gen != 0 {
 		ds = p.docs[t.gen]
 		if ds == nil || ds.unloaded || !ds.current() {
+			if ds != nil && !ds.unloaded {
+				p.bfDefer(ds, t) // a frozen document's task waits (bfcache.go)
+			}
 			return
 		}
 	}
@@ -678,6 +694,10 @@ func (p *Page) runTimers(now time.Time) bool {
 
 // safely runs fn, converting a panic into a logged error.
 func (p *Page) safely(what string, fn func()) {
+	if t := p.cfg.Tracer; t != nil {
+		t.Begin(what)
+		defer t.End(what)
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			p.panics++
@@ -698,6 +718,7 @@ func trimStack(b []byte) string {
 
 // shutdown runs on the loop goroutine when the page closes.
 func (p *Page) shutdown() {
+	p.bfFlush("masked")
 	if ds := p.cur; ds != nil {
 		p.safely("close", func() { ds.destroy() })
 		p.cur = nil

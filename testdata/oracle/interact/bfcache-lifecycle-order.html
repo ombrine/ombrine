@@ -1,0 +1,22 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Page lifecycle events around a back/forward cache round trip, and a timer that falls due while the page is frozen</title></head><body style="font:16px DejaVu Sans">
+<button id="go" style="font-size:20px">go to the next page</button><p id="s"></p>
+<script>
+if (location.search === '?next') {
+  addEventListener('load', function () { setTimeout(function () { history.back(); }, 300); });
+} else {
+  window.log = [];
+  addEventListener('pageshow', function (e) { log.push('pageshow:' + e.persisted); });
+  addEventListener('pagehide', function (e) {
+    log.push('pagehide:' + e.persisted);
+    // due while the page is frozen (the next page stays 300 ms)
+    setTimeout(function () { log.push('timer'); }, 50);
+  });
+  document.addEventListener('visibilitychange', function () { log.push('visibilitychange:' + document.visibilityState); });
+  document.addEventListener('freeze', function () { log.push('freeze'); });
+  document.addEventListener('resume', function () { log.push('resume'); });
+  document.getElementById('go').addEventListener('click', function () {
+    log.length = 0;
+    setTimeout(function () { location.href = '?next'; }, 50);
+  });
+}
+</script></body></html>

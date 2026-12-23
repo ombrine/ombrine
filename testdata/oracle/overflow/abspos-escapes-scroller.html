@@ -1,0 +1,12 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+body{margin:0;font:16px/20px DejaVu Sans}
+.wrap{position:relative;width:700px;margin-left:50px}
+nav{display:flex;white-space:nowrap;overflow:auto;padding:8px;height:20px}
+nav::before,nav::after{content:"";position:absolute;height:35px;width:19px}
+nav::before{left:0} nav::after{right:0}
+#far{position:absolute;left:1500px;top:30px;width:100px;height:2000px}
+.clip{overflow:hidden;height:50px}
+</style></head>
+<body><div class="wrap"><nav id="n"><a href="#">Private</a> <a href="#">France</a></nav>
+<div class="clip" id="c"><div id="far"></div></div></div>
+</body></html>

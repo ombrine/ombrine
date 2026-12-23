@@ -429,7 +429,6 @@ func (p *parser) consumeQualifiedRule(c pctx, nested bool) Rule {
 }
 
 func (p *parser) makeStyleRule(prelude []ComponentValue, c pctx) Rule {
-	text := SerializeValue(prelude)
 	var sels SelectorList
 	var err error
 	if c.parent != nil {
@@ -437,7 +436,11 @@ func (p *parser) makeStyleRule(prelude []ComponentValue, c pctx) Rule {
 	} else {
 		sels, err = parseSelectorList(prelude, p.selCtx(), nil)
 	}
-	rule := &StyleRule{SelectorText: text, Selectors: sels, Parent: c.parent}
+	text := prelude
+	if err == nil {
+		text = canonSelectorTokens(prelude, 0) // selector_canon.go
+	}
+	rule := &StyleRule{SelectorText: SerializeValue(text), Selectors: sels, Parent: c.parent}
 	inner := pctx{depth: c.depth, parent: rule}
 	items := p.consumeBlock(inner)
 	if err != nil {
@@ -456,13 +459,25 @@ func (p *parser) fillStyleRule(rule *StyleRule, items []blockItem) {
 				continue
 			}
 			nd := &NestedDeclarationsRule{Decls: it.decls, Parent: rule}
-			nd.parsed = p.compileDecls(nd.Decls)
+			p.deferDecls(&nd.lazy, &nd.parsed, nd.Decls)
 			rule.Rules = append(rule.Rules, nd)
 			continue
 		}
 		rule.Rules = append(rule.Rules, it.rule)
 	}
-	rule.parsed = p.compileDecls(rule.Decls)
+	p.deferDecls(&rule.lazy, &rule.parsed, rule.Decls)
+}
+
+// deferDecls compiles ds into *parsed, or (author and user sheets) marks
+// them to be compiled on first match. UA sheets are shared by every page
+// and are compiled now.
+func (p *parser) deferDecls(l *lazyDecls, parsed *[]propDecl, ds []Declaration) {
+	if p.sheet == nil || p.sheet.Origin == OriginUA || len(ds) == 0 {
+		*parsed = p.compileDecls(ds)
+		return
+	}
+	l.base = p.sheet.BaseURL
+	l.pending.Store(true)
 }
 
 func (p *parser) makeKeyframe(prelude []ComponentValue, items []blockItem) Rule {
@@ -576,7 +591,7 @@ func (p *parser) groupBodyMode(c pctx, rulesOnly bool) []Rule {
 			continue
 		}
 		nd := &NestedDeclarationsRule{Decls: it.decls, Parent: c.parent}
-		nd.parsed = p.compileDecls(nd.Decls)
+		p.deferDecls(&nd.lazy, &nd.parsed, nd.Decls)
 		rules = append(rules, nd)
 	}
 	return rules
@@ -724,7 +739,7 @@ func (p *parser) interpretAtRule(name string, prelude []ComponentValue, hasBlock
 			p.errors++
 			return nil
 		}
-		return p.makeFontFace(p.declBody(c))
+		return p.makeFontFace(withoutTreeCounting(p.declBody(c)))
 	case "keyframes", "-webkit-keyframes": // Chromium has no -moz-/-o- keyframes
 		if !hasBlock || len(prelude) != 1 {
 			p.skipBody(c, hasBlock)
@@ -758,7 +773,7 @@ func (p *parser) interpretAtRule(name string, prelude []ComponentValue, hasBlock
 		if !hasBlock {
 			return nil
 		}
-		return &PageRule{Selector: SerializeValue(prelude), Decls: p.declBody(c)}
+		return &PageRule{Selector: SerializeValue(prelude), Decls: withoutTreeCounting(p.declBody(c))}
 	case "property":
 		if !hasBlock || len(prelude) != 1 || prelude[0].Type != IdentToken || !isCustomPropertyName(prelude[0].Value) {
 			p.skipBody(c, hasBlock)
@@ -793,12 +808,20 @@ func (p *parser) interpretAtRule(name string, prelude []ComponentValue, hasBlock
 			return nil
 		}
 		return pr
+	case "position-try":
+		pr := trimWS(prelude)
+		if !hasBlock || len(pr) != 1 || !isDashedIdent(&pr[0]) {
+			p.skipBody(c, hasBlock)
+			p.errors++
+			return nil
+		}
+		return newPositionTryRule(pr[0].Value, withoutTreeCounting(p.declBody(c))) // anchor_props.go
 	case "counter-style":
 		if !hasBlock || len(prelude) != 1 || prelude[0].Type != IdentToken {
 			p.skipBody(c, hasBlock)
 			return nil
 		}
-		return &CounterStyleRule{Name: prelude[0].Value, Decls: p.declBody(c)}
+		return &CounterStyleRule{Name: prelude[0].Value, Decls: withoutTreeCounting(p.declBody(c))}
 	case "charset":
 		return nil
 	}
@@ -982,6 +1005,16 @@ func removeImport(s *Stylesheet, ir *ImportRule) {
 // ParseDeclarations parses a declaration list (e.g. a style="" attribute).
 // Only valid declarations are returned; each is pre-compiled.
 func ParseDeclarations(src string) []Declaration {
+	return ParseDeclarationsMemo(src, nil)
+}
+
+// ParseDeclarationsMemo is ParseDeclarations, answering text that a
+// DeclarationBlock sharing memo serialized with the declarations it was
+// serialized from (see DeclMemo). A nil memo parses.
+func ParseDeclarationsMemo(src string, memo *DeclMemo) []Declaration {
+	if ds, ok := memo.lookup(src); ok {
+		return ds
+	}
 	p := newParser(src)
 	items := p.consumeBlockContents(pctx{depth: 1})
 	var out []Declaration
@@ -1052,17 +1085,30 @@ func writeCVs(b *strings.Builder, v []ComponentValue, prev **Token) {
 			b.WriteString("/**/")
 		}
 		cv.Token.write(b)
-		t := cv.Token
-		*prev = &t
+		*prev = &cv.Token // v outlives the serialization: no copy
 		switch cv.Type {
 		case FunctionToken, LeftParenToken, LeftBracketToken, LeftBraceToken:
 			*prev = nil
 			writeCVs(b, trimWS(cv.Children), prev)
-			closer := Token{Type: mirror(cv.Type)}
+			closer := closerToken(cv.Type)
 			closer.write(b)
-			*prev = &closer
+			*prev = closer
 		}
 	}
+}
+
+var closerTokens = [...]Token{{Type: RightParenToken}, {Type: RightBracketToken}, {Type: RightBraceToken}}
+
+// closerToken returns the (shared, read-only) closing token of a block or
+// function opened by t.
+func closerToken(t TokenType) *Token {
+	switch mirror(t) {
+	case RightBracketToken:
+		return &closerTokens[1]
+	case RightBraceToken:
+		return &closerTokens[2]
+	}
+	return &closerTokens[0]
 }
 
 func needsComment(a, b Token) bool {

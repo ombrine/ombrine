@@ -23,11 +23,23 @@ func (it *item) Style() *css.ComputedStyle { return it.b.Style }
 
 func (it *item) ContentWidths(cbW float64) (float64, float64) { return it.l.contentWidths(it.b, cbW) }
 
+// ContentWidthsH implements fc.HeightAwareWidths: the intrinsic widths
+// with percentage heights resolved against cbH (< 0: indefinite).
+func (it *item) ContentWidthsH(cbW, cbH float64) (float64, float64) {
+	return it.l.contentWidthsH(it.b, cbW, cbH)
+}
+
 // CompressedMinContent implements fc.Compressible.
 func (it *item) CompressedMinContent() (float64, bool) { return compressedMin(it.b) }
 
 func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 	l, b := it.l, it.b
+	if l.mmHOK {
+		// a measurement inside intrinsic sizing: its own layout does not
+		// inherit the intrinsic percentage basis
+		defer l.setBasisH(l.mmH, l.mmHOK)
+		l.setBasisH(0, false)
+	}
 	kcbH := cbH
 	if !dependsOnCBH(b.Style) && !wrappedDependsOnCBH(b) {
 		kcbH = -2 // the result does not depend on the containing block height
@@ -66,9 +78,13 @@ func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 						l.pend = append(l.pend, b)
 					}
 					b.pend, b.pendCBH = true, cbH
+					// the subtree changed outside the layouts of its
+					// ancestors that are not being laid out (a grid
+					// measuring the items of a subgrid)
+					touchUp(b.Parent)
 				}
 				l.logEsc(b)
-				return fc.Result{Height: e.height, Baseline: e.base, LastBaseline: e.lastBase}
+				return e.result()
 			}
 		}
 	}
@@ -91,8 +107,9 @@ func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 					l.pend = append(l.pend, b)
 				}
 				b.pend, b.pendCBH = true, cbH
+				touchUp(b.Parent)
 				l.replayEsc(b)
-				return fc.Result{Height: e.height, Baseline: e.base, LastBaseline: e.lastBase}
+				return e.result()
 			}
 		}
 	}
@@ -101,8 +118,13 @@ func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 	}
 	b.pend = false
 	res := it.layout(w, h, cbW, cbH)
-	l.storeEntry(b, layoutCacheEntry{gen: l.gen, pass: l.pass, w: w, h: h, cbW: cbW, cbH: kcbH, height: res.Height, base: res.Baseline, lastBase: res.LastBaseline})
+	l.storeEntry(b, layoutCacheEntry{gen: l.gen, pass: l.pass, w: w, h: h, cbW: cbW, cbH: kcbH, height: res.Height, base: res.Baseline, lastBase: res.LastBaseline, autoH: b.autoH})
 	return res
+}
+
+// result returns the cached layout result.
+func (e *layoutCacheEntry) result() fc.Result {
+	return fc.Result{Height: e.height, Baseline: e.base, LastBaseline: e.lastBase, ContentHeight: e.autoH, HasContentHeight: e.autoH >= 0}
 }
 
 // storeEntry records a layout result in b's memo as its current state.
@@ -164,6 +186,9 @@ func (it *item) layout(w, h, cbW, cbH float64) fc.Result {
 	}
 	l.layoutInside(b, nil, 0, 0, cbH, h)
 	res := fc.Result{Height: b.H, Baseline: math.NaN(), LastBaseline: math.NaN()}
+	if b.kind != kindReplaced && b.autoH >= 0 {
+		res.ContentHeight, res.HasContentHeight = b.autoH, true
+	}
 	if fb, ok := boxFirstBaseline(b); ok {
 		res.Baseline = fb
 	}
@@ -171,6 +196,34 @@ func (it *item) layout(w, h, cbW, cbH float64) fc.Result {
 		res.LastBaseline = lb
 	}
 	return res
+}
+
+// SubgridItems implements fc.SubgridItem: a grid container can be a
+// subgrid unless it establishes an independent formatting context
+// (containment, container queries, content-visibility; CSS Grid 2 §9).
+// Orthogonal (vertical) grid containers are not subgrids yet.
+func (it *item) SubgridItems() ([]fc.Item, bool) {
+	b := it.b
+	cs := b.Style
+	if b.kind != kindGrid || b.abspos || b.vert != vertNone || isVerticalRoot(b) ||
+		cs.Contain&(css.ContainLayout|css.ContainPaint) != 0 || cs.ContainerType != css.ContainerTypeNormal ||
+		cs.ContentVisibility != css.ContentVisibilityVisible {
+		return nil, false
+	}
+	return it.l.fcItems(b), true
+}
+
+// SetSubgrid implements fc.SubgridItem. New tracks drop the memoized
+// layouts of the box: they are not part of the memo key.
+func (it *item) SetSubgrid(s *fc.Subgrid) {
+	b := it.b
+	if b.subgrid.Equal(s) {
+		return
+	}
+	b.subgrid = s
+	if m := b.memo; m != nil {
+		m.cache, m.prev, m.cur = [6]layoutCacheEntry{}, [6]layoutCacheEntry{}, 0
+	}
 }
 
 func (it *item) SetPosition(x, y float64) {
@@ -225,7 +278,9 @@ func boxFirstBaseline(b *Box) (float64, bool) {
 
 func boxLastBaseline(b *Box) (float64, bool) {
 	switch b.kind {
-	case kindFlex, kindGrid, kindTableWrapper:
+	case kindFlex, kindGrid:
+		return b.baseline + b.lastOff, b.hasBase
+	case kindTableWrapper:
 		return b.baseline, b.hasBase
 	case kindReplaced:
 		return 0, false
@@ -280,6 +335,9 @@ func (l *lctx) layoutGrid(b *Box, cbH, forcedH float64) {
 			l.registerAbs(k)
 		}
 	}
+	if b.Parent != nil && b.Parent.kind == kindGrid && !b.abspos {
+		c.Subgrid = b.subgrid
+	}
 	res := grid.Layout(c, l.fcItems(b))
 	b.gridAbs = res.AbsArea
 	b.gridCols, b.gridRows = res.Columns, res.Rows
@@ -292,6 +350,10 @@ func (l *lctx) finishFC(b *Box, res fc.ContainerResult, cbH, forcedH float64) {
 	if !math.IsNaN(res.Baseline) {
 		b.baseline = b.contentY() + res.Baseline
 		b.hasBase = true
+		b.lastOff = 0
+		if !math.IsNaN(res.LastBaseline) {
+			b.lastOff = res.LastBaseline - res.Baseline
+		}
 	}
 	cw := b.contentW()
 	ch := -1.0
@@ -341,6 +403,7 @@ func (c *cellItem) ShiftContent(dy float64) {
 		return
 	}
 	shiftContent(b, delta)
+	assignDirty(b) // its cached layout entry stays: assign must see the move
 }
 
 func (c *cellItem) SetPosition(x, y float64) { c.gx, c.gy = x, y }

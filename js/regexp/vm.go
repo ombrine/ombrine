@@ -301,7 +301,22 @@ func (m *machine) run(start int) int {
 				break
 			}
 			fallthrough
-		case opCharSet, opClass, opAny, opDot:
+		case opClass:
+			if !in.back && !m.re.unicode {
+				if pos < n && in.cls.match(rune(inp[pos])) {
+					pos++
+					pc++
+				} else {
+					ok = false
+				}
+				break
+			}
+			var np int
+			if np, ok = m.matchOne(in, pos); ok {
+				pos = np
+				pc++
+			}
+		case opCharSet, opAny, opDot:
 			var np int
 			if np, ok = m.matchOne(in, pos); ok {
 				pos = np
@@ -332,6 +347,11 @@ func (m *machine) run(start int) int {
 				pc++
 			}
 		case opSplit:
+			if g := in.guard; g != nil && (pos >= n || !g.match(rune(inp[pos]))) {
+				// branch x cannot match here
+				pc = in.y
+				break
+			}
 			m.push(bt{kind: btChoice, pc: int32(in.y), a: int32(pos)})
 			pc = in.x
 		case opJmp:
@@ -531,10 +551,14 @@ func (m *machine) run(start int) int {
 							p--
 						}
 					}
-					if p == lim || star.follow == nil {
+					if p == lim {
 						break
 					}
-					if _, good := m.matchOne(star.follow, p); good {
+					if star.follow != nil {
+						if _, good := m.matchOne(star.follow, p); good {
+							break
+						}
+					} else if fs := star.followSet; fs == nil || fs.match(rune(inp[p])) {
 						break
 					}
 					m.steps++

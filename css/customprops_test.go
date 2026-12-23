@@ -178,3 +178,50 @@ func BenchmarkCustomPropsRegistered(b *testing.B) {
 		})
 	}
 }
+
+// TestRegisteredTypedMemo: context-free typed values are memoized across
+// elements (shared result), font-relative ones are not.
+func TestRegisteredTypedMemo(t *testing.T) {
+	eng := NewEngine(DefaultUAStylesheet())
+	eng.SetSheets([]*Stylesheet{ParseStylesheet(`
+@property --l { syntax: "<length>"; inherits: false; initial-value: 0px }
+@property --c { syntax: "<color>"; inherits: false; initial-value: red }
+@property --n { syntax: "<integer>"; inherits: false; initial-value: 0 }
+.a { --l: 1in; --c: #00ff00; --n: 2.0 }
+.e { --l: 2em }
+.big { font-size: 20px }
+.bad { --n: 1.5 }
+`, "", OriginAuthor)})
+	root := E("div", "")
+	x := E("div", "class=a")
+	y := E("div", "class=a.big")
+	e1 := E("div", "class=e")
+	e2 := E("div", "class=e.big")
+	bad := E("div", "class=bad")
+	rcs := eng.Compute(root, nil, nil, PseudoNone)
+	get := func(el *tElem, name string) string {
+		return eng.Compute(el, nil, rcs, PseudoNone).GetPropertyValue(name)
+	}
+	for i := 0; i < 2; i++ { // second round: memo hits
+		for _, el := range []*tElem{x, y} {
+			if v := get(el, "--l"); v != "96px" {
+				t.Errorf("--l = %q", v)
+			}
+			if v := get(el, "--c"); v != "rgb(0, 255, 0)" {
+				t.Errorf("--c = %q", v)
+			}
+		}
+		if v := get(e1, "--l"); v != "32px" {
+			t.Errorf("--l: 2em at 16px = %q", v)
+		}
+		if v := get(e2, "--l"); v != "40px" {
+			t.Errorf("--l: 2em at 20px = %q", v)
+		}
+		if v := get(bad, "--n"); v != "0" {
+			t.Errorf("invalid --n = %q, want the initial value", v)
+		}
+	}
+	if len(eng.typedMemo) == 0 {
+		t.Error("typed values were not memoized")
+	}
+}

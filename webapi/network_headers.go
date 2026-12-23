@@ -348,7 +348,7 @@ func (c *Call) fillHeaders(h *headers, v js.Value) {
 		return
 	}
 	if o := v.Object(); o != nil {
-		if src, ok := o.Host().(*headers); ok {
+		if src, ok := dataHost(o).(*headers); ok { // any same-origin realm's
 			for _, kv := range src.list {
 				c.Check(h.add(kv.name, kv.value))
 			}

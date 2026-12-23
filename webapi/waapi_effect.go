@@ -22,6 +22,7 @@ type waEffect struct {
 	target    *dom.Node
 	pseudo    string
 	composite string
+	iterComp  string // iterationComposite: replace or accumulate
 	keyframes []waKeyframe
 	gen       uint64 // bumped when keyframes or target change
 
@@ -38,7 +39,7 @@ type waEffect struct {
 }
 
 func (st *waState) newEffect(obj *js.Object) *waEffect {
-	e := &waEffect{st: st, timing: defaultTiming(), composite: "replace"}
+	e := &waEffect{st: st, timing: defaultTiming(), composite: "replace", iterComp: "replace"}
 	if obj == nil {
 		obj = st.w.rt.NewHostObject(st.w.classes["KeyframeEffect"].JS, e)
 	} else {
@@ -54,7 +55,20 @@ func (e *waEffect) scriptEffect() *anim.ScriptEffect {
 		e.seGen = e.gen
 	}
 	e.se.Target = e.target
+	e.se.Composite = compositeOp(e.composite)
+	e.se.Accumulate = e.iterComp == "accumulate"
 	return e.se
+}
+
+// compositeOp maps a CompositeOperation string.
+func compositeOp(s string) css.CompositeOperation {
+	switch s {
+	case "add":
+		return css.CompositeAdd
+	case "accumulate":
+		return css.CompositeAccumulate
+	}
+	return css.CompositeReplace
 }
 
 // properties lists the effect's target properties (longhands).
@@ -222,6 +236,7 @@ func (c *Call) applyTiming(t *effectTiming, in timingInput) {
 type effectOptions struct {
 	timing      timingInput
 	composite   string
+	iterComp    string
 	pseudo      string
 	hasPseudo   bool
 	id          string
@@ -232,7 +247,7 @@ type effectOptions struct {
 // readEffectOptions converts an options argument; animate selects the
 // KeyframeAnimationOptions members (id, timeline).
 func (c *Call) readEffectOptions(v js.Value, animate bool) effectOptions {
-	o := effectOptions{composite: "replace"}
+	o := effectOptions{composite: "replace", iterComp: "replace"}
 	if v.IsNullish() {
 		return o
 	}
@@ -249,6 +264,13 @@ func (c *Call) readEffectOptions(v js.Value, animate bool) effectOptions {
 			c.TypeError("Failed to read the 'composite' property from 'KeyframeEffectOptions': The provided value '%s' is not a valid enum value of type CompositeOperation.", s)
 		}
 		o.composite = s
+	}
+	if cv := c.Get(dict, "iterationComposite"); !cv.IsUndefined() {
+		s := c.W.toStr(cv)
+		if s != "replace" && s != "accumulate" {
+			c.TypeError("Failed to read the 'iterationComposite' property from 'KeyframeEffectOptions': The provided value '%s' is not a valid enum value of type IterationCompositeOperation.", s)
+		}
+		o.iterComp = s
 	}
 	if pv := c.Get(dict, "pseudoElement"); !pv.IsNullish() {
 		o.pseudo, o.hasPseudo = c.W.toStr(pv), true

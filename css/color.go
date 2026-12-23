@@ -101,9 +101,13 @@ const (
 	csSRGB
 	csSRGBLinear
 	csDisplayP3
+	csDisplayP3Linear
 	csA98
 	csProPhoto
 	csRec2020
+	csRec2100PQ     // CSS Color HDR
+	csRec2100HLG    // CSS Color HDR
+	csRec2100Linear // CSS Color HDR
 	csXYZD50
 	csXYZD65
 	csLab
@@ -115,8 +119,8 @@ const (
 	numColorSpaces
 )
 
-var colorSpaceNames = [numColorSpaces]string{"", "srgb", "srgb-linear", "display-p3", "a98-rgb",
-	"prophoto-rgb", "rec2020", "xyz-d50", "xyz-d65", "lab", "lch", "oklab", "oklch", "hsl", "hwb"}
+var colorSpaceNames = [numColorSpaces]string{"", "srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb",
+	"prophoto-rgb", "rec2020", "rec2100-pq", "rec2100-hlg", "rec2100-linear", "xyz-d50", "xyz-d65", "lab", "lch", "oklab", "oklch", "hsl", "hwb"}
 
 func colorSpaceByName(n string) (colorSpace, bool) {
 	if n == "xyz" {
@@ -177,6 +181,11 @@ func analogOf(s colorSpace, i int) uint8 {
 type colorExt struct {
 	space colorSpace
 	none  uint8 // bit i: component i is none; bit 3: alpha is none
+	// dep (non-zero) indexes colorDeps: the color depends on currentcolor
+	// (color-mix(), relative color, light-dark() or contrast-color() with
+	// currentcolor inside), so its computed value keeps that form: it is
+	// re-resolved against each inheriting element's color.
+	dep uint16
 	c     [3]float32
 	alpha float32
 }
@@ -184,6 +193,8 @@ type colorExt struct {
 func (e colorExt) String() string {
 	var b strings.Builder
 	switch e.space {
+	case csHSL, csHWB:
+		return e.hslString()
 	case csLab, csLCH, csOklab, csOklch:
 		b.WriteString(colorSpaceNames[e.space])
 		b.WriteByte('(')
@@ -212,6 +223,37 @@ func (e colorExt) String() string {
 	return b.String()
 }
 
+// hslString serializes an hsl()/hwb() color with missing components in
+// the modern syntax (CSS Color 4 §16.2.2): hue as a number of degrees, the
+// other components as percentages.
+func (e colorExt) hslString() string {
+	var b strings.Builder
+	b.WriteString(colorSpaceNames[e.space])
+	b.WriteByte('(')
+	for i := 0; i < 3; i++ {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		switch {
+		case e.none&(1<<i) != 0:
+			b.WriteString("none")
+		case i == 0:
+			b.WriteString(formatColorNum(float64(e.c[0])))
+		default:
+			b.WriteString(formatColorNum(float64(e.c[i]) * 100))
+			b.WriteByte('%')
+		}
+	}
+	if e.none&8 != 0 {
+		b.WriteString(" / none")
+	} else if e.alpha != 1 {
+		b.WriteString(" / ")
+		b.WriteString(formatColorNum(float64(e.alpha)))
+	}
+	b.WriteByte(')')
+	return b.String()
+}
+
 // formatColorNum formats a color component like Chromium: 6 significant
 // digits; fixed notation with trailing zeros removed, or exponential
 // notation ("1.23457e+6", "1.00000e-7") outside 1e-7..1e6.
@@ -219,8 +261,13 @@ func formatColorNum(v float64) string {
 	if v == 0 || math.IsNaN(v) {
 		return "0"
 	}
-	if math.IsInf(v, 0) {
-		v = math.Copysign(math.MaxFloat32, v)
+	if math.IsInf(v, 0) || math.Abs(v) >= math.MaxFloat32 {
+		// unbounded components (lch/oklch chroma) keep an infinite value
+		// (stored as ±MaxFloat32)
+		if v > 0 {
+			return "calc(infinity)"
+		}
+		return "calc(-infinity)"
 	}
 	s := strconv.FormatFloat(v, 'e', 5, 64)
 	i := strings.IndexByte(s, 'e')
@@ -334,16 +381,28 @@ func toF32(x float64) float32 {
 	return float32(x)
 }
 
-// toColor returns the computed Color: gamut-clipped sRGB channels plus,
-// for non-legacy spaces, the space and components for serialization.
+func (v cval) hasMissing() bool {
+	return math.IsNaN(v.c[0]) || math.IsNaN(v.c[1]) || math.IsNaN(v.c[2]) || math.IsNaN(v.a)
+}
+
+// toColor returns the computed Color: the sRGB channels used for painting
+// (gamut-mapped per CSS Color 4 §13.2) plus, for colors that do not
+// serialize as rgb()/rgba(), the space and components for serialization.
+// Legacy colors with missing components keep their space (color(srgb),
+// hsl() or hwb() forms); hsl/hwb results without missing components
+// become srgb.
 func (v cval) toColor() Color {
-	if v.leg {
-		return v.srgb().toColor()
+	missing := v.hasMissing()
+	if v.leg && !missing {
+		// legacy colors serialize as rgb(); hsl()/hwb() with saturation
+		// above 100% can be out of gamut and are gamut mapped like any
+		// other color
+		return v.paintSRGB().toColor()
 	}
-	if v.sp == csHSL || v.sp == csHWB {
+	if (v.sp == csHSL || v.sp == csHWB) && !missing {
 		v = convertColor(v, csSRGB)
 	}
-	col := v.srgb().toColor()
+	col := v.paintSRGB().toColor()
 	if v.sp != csLegacy && v.sp < numColorSpaces {
 		e := colorExt{space: v.sp}
 		for i := range v.c {
@@ -363,725 +422,68 @@ func (v cval) toColor() Color {
 	return col
 }
 
-// ---------------------------------------------------------------------------
-// specified colors
-
-type specColorKind uint8
-
-const (
-	scLiteral specColorKind = iota
-	scCurrent
-	scMix
-	scLightDark
-	scSystem
-	scRelative
-)
-
-// specColor is a specified color that may depend on currentcolor or the
-// color scheme and is resolved at computed-value time.
-type specColor struct {
-	kind   specColorKind
-	v      cval // literal
-	system string
-	// color-mix
-	space  colorSpace
-	hue    string
-	a, b   *specColor // mix operands; light-dark branches; a = relative origin
-	pa, pb float64    // NaN when omitted
-	// relative color: function name and the arguments after the origin
-	fn   string
-	args []ComponentValue
-}
-
-func (s *specColor) resolve(current Color, dark bool) Color {
-	return s.resolveV(colorV(current), dark).toColor()
-}
-
-func (s *specColor) resolveV(current cval, dark bool) cval {
-	if s == nil {
-		return transparentV
+// paintSRGB returns the sRGB color used to paint v: in-gamut colors are
+// used as is (clipped), out-of-gamut colors are gamut-mapped by reducing
+// OKLCh chroma (CSS Color 4 §13.2.2, binary search with deltaEOK).
+func (v cval) paintSRGB() rgbaF {
+	f := v.srgb()
+	const eps = 1e-5
+	in := func(f rgbaF) bool {
+		return f.r >= -eps && f.r <= 1+eps && f.g >= -eps && f.g <= 1+eps && f.b >= -eps && f.b <= 1+eps
 	}
-	switch s.kind {
-	case scCurrent:
-		return current
-	case scLightDark:
-		if dark {
-			return s.b.resolveV(current, dark)
-		}
-		return s.a.resolveV(current, dark)
-	case scSystem:
-		if dark {
-			if v, ok := darkSystemColors[s.system]; ok {
-				return hexV(v)
-			}
-		}
-		return hexV(systemColors[s.system])
-	case scMix:
-		return mixColors(s.space, s.hue, s.a.resolveV(current, dark), s.b.resolveV(current, dark), s.pa, s.pb)
-	case scRelative:
-		o := s.a.resolveV(current, dark)
-		if v, ok := evalColorFunc(s.fn, s.args, &o); ok {
-			return v
-		}
-		return transparentV
+	if in(f) || v.sp == csLegacy || math.IsNaN(f.r+f.g+f.b) || math.IsInf(f.r+f.g+f.b, 0) {
+		return f
 	}
-	return s.v
-}
-
-func (s *specColor) isLiteral() bool { return s.kind == scLiteral }
-
-// ParseColor parses a CSS color string (no currentcolor/system-dependent
-// result: those resolve against black / light scheme).
-func ParseColor(s string) (Color, bool) {
-	cvs := trimWS(ParseComponentValues(s))
-	if len(cvs) != 1 {
-		return Color{}, false
+	lch := convertCoords(v.sp, csOklch, v.coords())
+	a := f.a
+	// lightness at the ends (within the standardized OKLab ε of 1e-5)
+	// maps to white or black
+	if lch[0] >= 1-1e-5 {
+		return rgbaF{1, 1, 1, a}
 	}
-	sc, ok := parseColorCV(&cvs[0])
-	if !ok {
-		return Color{}, false
+	if lch[0] <= 1e-5 {
+		return rgbaF{0, 0, 0, a}
 	}
-	if sc.kind == scCurrent {
-		return CurrentColor, true
+	clip := func(f rgbaF) rgbaF {
+		return rgbaF{math.Max(0, math.Min(1, f.r)), math.Max(0, math.Min(1, f.g)), math.Max(0, math.Min(1, f.b)), f.a}
 	}
-	return sc.resolve(Black, false), true
-}
-
-func parseColorCV(c *ComponentValue) (*specColor, bool) {
-	return parseColorDepth(c, 0)
-}
-
-const maxColorDepth = 16
-
-func parseColorDepth(c *ComponentValue, depth int) (*specColor, bool) {
-	if c == nil || depth > maxColorDepth {
-		return nil, false
+	toSRGB := func(c [3]float64) rgbaF {
+		x := convertCoords(csOklch, csSRGB, c)
+		return rgbaF{x[0], x[1], x[2], a}
 	}
-	switch c.Type {
-	case IdentToken:
-		name := asciiLower(c.Value)
-		if v, ok := namedColors[name]; ok {
-			return &specColor{v: hexV(v)}, true
-		}
-		switch name {
-		case "transparent":
-			return &specColor{v: transparentV}, true
-		case "currentcolor":
-			return &specColor{kind: scCurrent}, true
-		}
-		if _, ok := systemColors[name]; ok {
-			return &specColor{kind: scSystem, system: name}, true
-		}
-		return nil, false
-	case HashToken:
-		f, ok := parseHexColor(c.Value)
-		if !ok {
-			return nil, false
-		}
-		return &specColor{v: legacyV(f)}, true
-	case FunctionToken:
-		return parseColorFunction(c, depth)
+	deltaEOK := func(f rgbaF, c [3]float64) float64 {
+		p := convertCoords(csSRGB, csOklab, [3]float64{f.r, f.g, f.b})
+		q := polarToRect(c)
+		return math.Sqrt((p[0]-q[0])*(p[0]-q[0]) + (p[1]-q[1])*(p[1]-q[1]) + (p[2]-q[2])*(p[2]-q[2]))
 	}
-	return nil, false
-}
-
-func parseHexColor(h string) (rgbaF, bool) {
-	for _, r := range h {
-		if !isHex(r) {
-			return rgbaF{}, false
-		}
+	const jnd = 0.02
+	cur := lch
+	clipped := clip(toSRGB(cur))
+	if deltaEOK(clipped, cur) < jnd {
+		return clipped
 	}
-	d := func(i int) float64 { return float64(hexVal(rune(h[i]))) }
-	switch len(h) {
-	case 3:
-		return rgbaF{d(0) * 17 / 255, d(1) * 17 / 255, d(2) * 17 / 255, 1}, true
-	case 4:
-		return rgbaF{d(0) * 17 / 255, d(1) * 17 / 255, d(2) * 17 / 255, d(3) * 17 / 255}, true
-	case 6:
-		return rgbaF{(d(0)*16 + d(1)) / 255, (d(2)*16 + d(3)) / 255, (d(4)*16 + d(5)) / 255, 1}, true
-	case 8:
-		return rgbaF{(d(0)*16 + d(1)) / 255, (d(2)*16 + d(3)) / 255, (d(4)*16 + d(5)) / 255, (d(6)*16 + d(7)) / 255}, true
-	}
-	return rgbaF{}, false
-}
-
-// channel kinds for modern syntax parsing
-type chanArg struct {
-	val     float64
-	isPct   bool
-	isNone  bool
-	isAngle bool
-	ok      bool
-}
-
-func readChannel(c *ComponentValue, vars map[string]float64) chanArg {
-	if c == nil {
-		return chanArg{}
-	}
-	switch c.Type {
-	case NumberToken:
-		return chanArg{val: c.Num, ok: true}
-	case PercentageToken:
-		return chanArg{val: c.Num, isPct: true, ok: true}
-	case DimensionToken:
-		u, ok := unitNames[asciiLower(c.Unit)]
-		if ok && u.cat() == catAngle {
-			f, _ := canonicalFactor(u)
-			return chanArg{val: c.Num * f, isAngle: true, ok: true}
-		}
-	case IdentToken:
-		n := asciiLower(c.Value)
-		if n == "none" {
-			return chanArg{isNone: true, ok: true}
-		}
-		if vars != nil {
-			if v, ok := vars[n]; ok {
-				return chanArg{val: v, ok: true}
-			}
-		}
-	case FunctionToken:
-		if isMathFunction(c.Value) {
-			n, cat, ok := parseCalcFunc(c, vars)
-			if !ok {
-				return chanArg{}
-			}
-			var lc lengthCtx
-			s := n.simplify(&lc)
-			if s.Op != CalcValue {
-				return chanArg{}
-			}
-			switch cat {
-			case catNumber:
-				return chanArg{val: nanTo0(s.Value), ok: true}
-			case catPercent:
-				return chanArg{val: nanTo0(s.Value), isPct: true, ok: true}
-			case catAngle:
-				return chanArg{val: nanTo0(s.Value), isAngle: true, ok: true}
-			}
-		}
-	}
-	return chanArg{}
-}
-
-// colorArgs splits function arguments into channels and alpha, detecting
-// legacy comma syntax. Returns channels, alpha (nil when absent), legacy.
-func colorArgs(v []ComponentValue) (chans []*ComponentValue, alpha *ComponentValue, legacy bool, ok bool) {
-	v = trimWS(v)
-	hasComma := false
-	for _, c := range v {
-		if c.Type == CommaToken {
-			hasComma = true
-			break
-		}
-	}
-	if hasComma {
-		parts := splitCommas(v)
-		for _, p := range parts {
-			p = trimWS(p)
-			if len(p) != 1 {
-				return nil, nil, false, false
-			}
-			cv := p[0]
-			chans = append(chans, &cv)
-		}
-		if len(chans) == 4 {
-			alpha = chans[3]
-			chans = chans[:3]
-		}
-		if len(chans) != 3 {
-			return nil, nil, false, false
-		}
-		return chans, alpha, true, true
-	}
-	slash := false
-	for i := range v {
-		c := &v[i]
-		if c.Type == WhitespaceToken {
+	lo, hi := 0.0, lch[1]
+	loIn := true
+	for i := 0; hi-lo > 1e-7 && i < 64; i++ {
+		cur[1] = (lo + hi) / 2
+		x := toSRGB(cur)
+		if loIn && in(x) {
+			lo = cur[1]
 			continue
 		}
-		if c.Delim('/') {
-			if slash {
-				return nil, nil, false, false
-			}
-			slash = true
-			continue
-		}
-		if slash {
-			if alpha != nil {
-				return nil, nil, false, false
-			}
-			alpha = c
-			continue
-		}
-		chans = append(chans, c)
-	}
-	if slash && alpha == nil {
-		return nil, nil, false, false
-	}
-	return chans, alpha, false, true
-}
-
-// alphaValue returns the alpha in [0,1]; NaN for none.
-func alphaValue(c *ComponentValue, vars map[string]float64) (float64, bool) {
-	if c == nil {
-		if vars != nil {
-			if a, ok := vars["alpha"]; ok {
-				return a, true
-			}
-		}
-		return 1, true
-	}
-	ch := readChannel(c, vars)
-	if !ch.ok || ch.isAngle {
-		return 0, false
-	}
-	if ch.isNone {
-		return math.NaN(), true
-	}
-	if ch.isPct {
-		return clamp01(ch.val / 100), true
-	}
-	return clamp01(ch.val), true
-}
-
-func clamp01(v float64) float64 {
-	if math.IsNaN(v) {
-		return 0
-	}
-	return math.Max(0, math.Min(1, v))
-}
-
-func parseColorFunction(c *ComponentValue, depth int) (*specColor, bool) {
-	name := asciiLower(c.Value)
-	switch name {
-	case "color-mix":
-		return parseColorMix(c, depth)
-	case "light-dark":
-		parts := splitCommas(c.Children)
-		if len(parts) != 2 {
-			return nil, false
-		}
-		var cs [2]*specColor
-		for i, p := range parts {
-			p = trimWS(p)
-			if len(p) != 1 {
-				return nil, false
-			}
-			sc, ok := parseColorDepth(&p[0], depth+1)
-			if !ok {
-				return nil, false
-			}
-			cs[i] = sc
-		}
-		return &specColor{kind: scLightDark, a: cs[0], b: cs[1]}, true
-	case "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color":
-	default:
-		return nil, false
-	}
-	args := c.Children
-	// relative color syntax: fn(from <color> ...)
-	if t := trimWS(args); len(t) > 0 && t[0].Type == IdentToken && strings.EqualFold(t[0].Value, "from") {
-		cur := newCur(t[1:])
-		origin, ok := parseColorDepth(cur.next(), depth+1)
-		if !ok {
-			return nil, false
-		}
-		rest := cur.rest()
-		if origin.kind == scLiteral {
-			v, ok := evalColorFunc(name, rest, &origin.v)
-			if !ok {
-				return nil, false
-			}
-			return &specColor{v: v}, true
-		}
-		// The origin depends on currentcolor or the color scheme: validate
-		// now against a placeholder and evaluate at computed-value time.
-		ph := legacyV(rgbaF{0, 0, 0, 1})
-		if _, ok := evalColorFunc(name, rest, &ph); !ok {
-			return nil, false
-		}
-		return &specColor{kind: scRelative, fn: name, args: rest, a: origin}, true
-	}
-	v, ok := evalColorFunc(name, args, nil)
-	if !ok {
-		return nil, false
-	}
-	return &specColor{v: v}, true
-}
-
-// evalColorFunc evaluates the arguments of a color function. origin is
-// the origin color of relative color syntax (nil otherwise).
-func evalColorFunc(name string, args []ComponentValue, origin *cval) (cval, bool) {
-	if name == "color" {
-		return parseColorSpaceFunc(args, origin)
-	}
-	var vars map[string]float64
-	if origin != nil {
-		vars = relativeVars(name, *origin)
-	}
-	chans, alpha, legacy, ok := colorArgs(args)
-	if !ok || len(chans) != 3 {
-		return cval{}, false
-	}
-	if legacy && vars != nil {
-		return cval{}, false
-	}
-	a, ok := alphaValue(alpha, vars)
-	if !ok {
-		return cval{}, false
-	}
-	var ch [3]chanArg
-	for i := range chans {
-		ch[i] = readChannel(chans[i], vars)
-		if !ch[i].ok {
-			return cval{}, false
-		}
-		if legacy && ch[i].isNone {
-			return cval{}, false
-		}
-	}
-	v := func(i int) float64 {
-		if ch[i].isNone {
-			return 0
-		}
-		return ch[i].val
-	}
-	// Relative rgb()/hsl()/hwb() compute to color(srgb ...) and are not
-	// clamped; plain ones are legacy sRGB colors (none counts as zero).
-	rel := origin != nil
-	finishRGB := func(r, g, b float64) cval {
-		return cval{sp: csSRGB, c: [3]float64{r, g, b}, a: a}
-	}
-	// legacyIn returns a legacy color in space sp, keeping missing
-	// components (only the modern syntax allows none).
-	legacyIn := func(sp colorSpace, c [3]float64) cval {
-		out := cval{sp: sp, leg: true, c: c, a: a}
-		for i := 0; i < 3; i++ {
-			if ch[i].isNone {
-				out.c[i] = math.NaN()
-			}
-		}
-		return out
-	}
-	switch name {
-	case "rgb", "rgba":
-		if legacy && (ch[0].isPct != ch[1].isPct || ch[1].isPct != ch[2].isPct) {
-			return cval{}, false
-		}
-		var out [3]float64
-		for i := 0; i < 3; i++ {
-			if ch[i].isAngle {
-				return cval{}, false
-			}
-			x := v(i)
-			if ch[i].isPct {
-				x = x * 255 / 100
-			}
-			if !rel {
-				x = math.Max(0, math.Min(255, x))
-			}
-			out[i] = x / 255
-		}
-		if !rel {
-			return legacyIn(csSRGB, out), true
-		}
-		res := finishRGB(out[0], out[1], out[2])
-		for i := 0; i < 3; i++ {
-			if ch[i].isNone {
-				res.c[i] = math.NaN()
-			}
-		}
-		return res, true
-	case "hsl", "hsla":
-		if ch[1].isAngle || ch[2].isAngle || ch[0].isPct {
-			return cval{}, false
-		}
-		if legacy && (!ch[1].isPct || !ch[2].isPct) {
-			return cval{}, false
-		}
-		if !rel {
-			return legacyIn(csHSL, [3]float64{normHue(v(0)), clamp01(v(1) / 100), clamp01(v(2) / 100)}), true
-		}
-		r, g, b := hslToRGB(v(0), v(1)/100, v(2)/100)
-		return finishRGB(r, g, b), true
-	case "hwb":
-		if legacy || ch[1].isAngle || ch[2].isAngle || ch[0].isPct {
-			return cval{}, false
-		}
-		if !rel {
-			return legacyIn(csHWB, [3]float64{normHue(v(0)), clamp01(v(1) / 100), clamp01(v(2) / 100)}), true
-		}
-		r, g, b := hwbToRGB(v(0), v(1)/100, v(2)/100)
-		return finishRGB(r, g, b), true
-	case "lab", "oklab", "lch", "oklch":
-		if legacy {
-			return cval{}, false
-		}
-		sp, _ := colorSpaceByName(name)
-		ok := name == "oklab" || name == "oklch"
-		maxL, scaleAB := 100.0, 125.0
-		if ok {
-			maxL, scaleAB = 1, 0.4
-		}
-		if name == "lch" {
-			scaleAB = 150
-		}
-		if ch[0].isAngle || ch[1].isAngle {
-			return cval{}, false
-		}
-		out := cval{sp: sp, a: a}
-		// lightness
-		L := v(0)
-		if ch[0].isPct {
-			L = v(0) / 100 * maxL
-		}
-		out.c[0] = math.Max(0, math.Min(maxL, L))
-		// a / chroma
-		b1 := v(1)
-		if ch[1].isPct {
-			b1 = v(1) / 100 * scaleAB
-		}
-		if sp == csLab || sp == csOklab {
-			if ch[2].isAngle {
-				return cval{}, false
-			}
-			b2 := v(2)
-			if ch[2].isPct {
-				b2 = v(2) / 100 * scaleAB
-			}
-			out.c[1], out.c[2] = b1, b2
+		clipped = clip(x)
+		e := deltaEOK(clipped, cur)
+		if e < jnd {
+			// CSS Color 4 returns as soon as JND - E < ε; searching on
+			// until the interval is tiny keeps nearby inputs (rounded
+			// conversions of the same color) on the same result
+			loIn = false
+			lo = cur[1]
 		} else {
-			if ch[2].isPct {
-				return cval{}, false
-			}
-			out.c[1] = math.Max(0, b1)
-			out.c[2] = normHue(v(2))
-		}
-		for i := 0; i < 3; i++ {
-			if ch[i].isNone {
-				out.c[i] = math.NaN()
-			}
-		}
-		return out, true
-	}
-	return cval{}, false
-}
-
-func normHue(h float64) float64 {
-	if math.IsNaN(h) || math.IsInf(h, 0) {
-		return 0
-	}
-	h = math.Mod(h, 360)
-	if h < 0 {
-		h += 360
-	}
-	if h >= 360 {
-		h = 0
-	}
-	return h
-}
-
-func parseColorSpaceFunc(args []ComponentValue, origin *cval) (cval, bool) {
-	chans, alpha, legacy, ok := colorArgs(args)
-	if !ok || legacy || len(chans) != 4 || chans[0].Type != IdentToken {
-		return cval{}, false
-	}
-	space, ok := colorSpaceByName(asciiLower(chans[0].Value))
-	if !ok || !space.predefined() {
-		return cval{}, false
-	}
-	var vars map[string]float64
-	if origin != nil {
-		o := cval{sp: space, a: origin.a, c: convertCoords(origin.sp, space, origin.coords())}
-		vars = map[string]float64{"alpha": nanTo0f(o.a)}
-		names := [3]string{"r", "g", "b"}
-		if space == csXYZD50 || space == csXYZD65 {
-			names = [3]string{"x", "y", "z"}
-		}
-		for i, n := range names {
-			vars[n] = nanTo0f(o.c[i])
+			hi = cur[1]
 		}
 	}
-	a, ok := alphaValue(alpha, vars)
-	if !ok {
-		return cval{}, false
-	}
-	out := cval{sp: space, a: a}
-	for i := 0; i < 3; i++ {
-		ch := readChannel(chans[i+1], vars)
-		if !ch.ok || ch.isAngle {
-			return cval{}, false
-		}
-		switch {
-		case ch.isNone:
-			out.c[i] = math.NaN()
-		case ch.isPct:
-			out.c[i] = ch.val / 100
-		default:
-			out.c[i] = ch.val
-		}
-	}
-	return out, true
-}
-
-// relativeVars returns the channel keyword values of origin in the
-// function's space for relative color syntax (missing components are 0).
-func relativeVars(fn string, o cval) map[string]float64 {
-	m := map[string]float64{"alpha": nanTo0f(o.a)}
-	set := func(sp colorSpace, names [3]string, scale [3]float64) {
-		c := convertCoords(o.sp, sp, o.coords())
-		for i, n := range names {
-			m[n] = c[i] * scale[i]
-		}
-	}
-	switch fn {
-	case "rgb", "rgba":
-		set(csSRGB, [3]string{"r", "g", "b"}, [3]float64{255, 255, 255})
-	case "hsl", "hsla":
-		set(csHSL, [3]string{"h", "s", "l"}, [3]float64{1, 100, 100})
-	case "hwb":
-		set(csHWB, [3]string{"h", "w", "b"}, [3]float64{1, 100, 100})
-	case "lab":
-		set(csLab, [3]string{"l", "a", "b"}, [3]float64{1, 1, 1})
-	case "lch":
-		set(csLCH, [3]string{"l", "c", "h"}, [3]float64{1, 1, 1})
-	case "oklab":
-		set(csOklab, [3]string{"l", "a", "b"}, [3]float64{1, 1, 1})
-	case "oklch":
-		set(csOklch, [3]string{"l", "c", "h"}, [3]float64{1, 1, 1})
-	}
-	return m
-}
-
-func hueDeg(rad float64) float64 {
-	d := rad * 180 / math.Pi
-	if d < 0 {
-		d += 360
-	}
-	return d
-}
-
-func parseColorMix(c *ComponentValue, depth int) (*specColor, bool) {
-	parts := splitCommas(c.Children)
-	// "[in <space> [<hue-method> hue]?]?" (default: in oklab)
-	space, hue := csOklab, "shorter"
-	cur := newCur(parts[0])
-	if f := cur.peek(); len(parts) == 3 || f != nil && f.Type == IdentToken && strings.EqualFold(f.Value, "in") {
-		if len(parts) != 3 {
-			return nil, false
-		}
-		if _, ok := cur.keyword("in"); !ok {
-			return nil, false
-		}
-		name, ok := cur.ident()
-		if !ok {
-			return nil, false
-		}
-		if space, ok = colorSpaceByName(name); !ok {
-			return nil, false
-		}
-		if !cur.done() {
-			h, ok := cur.keyword("shorter", "longer", "increasing", "decreasing")
-			if !ok || space.hueIndex() < 0 {
-				return nil, false
-			}
-			if _, ok := cur.keyword("hue"); !ok {
-				return nil, false
-			}
-			hue = h
-		}
-		if !cur.done() {
-			return nil, false
-		}
-		parts = parts[1:]
-	}
-	if len(parts) != 2 {
-		return nil, false
-	}
-	m := &specColor{kind: scMix, space: space, hue: hue, pa: math.NaN(), pb: math.NaN()}
-	for i := 0; i < 2; i++ {
-		var col *specColor
-		pct := math.NaN()
-		pc := newCur(parts[i])
-		for !pc.done() {
-			x := pc.next()
-			if x.Type == PercentageToken || (x.Type == FunctionToken && isMathFunction(x.Value)) {
-				if !math.IsNaN(pct) {
-					return nil, false
-				}
-				ch := readChannel(x, nil)
-				if !ch.ok || !ch.isPct {
-					return nil, false
-				}
-				pct = ch.val
-				if pct < 0 || pct > 100 {
-					return nil, false
-				}
-				continue
-			}
-			if col != nil {
-				return nil, false
-			}
-			sc, ok := parseColorDepth(x, depth+1)
-			if !ok {
-				return nil, false
-			}
-			col = sc
-		}
-		if col == nil {
-			return nil, false
-		}
-		if i == 0 {
-			m.a, m.pa = col, pct
-		} else {
-			m.b, m.pb = col, pct
-		}
-	}
-	if !math.IsNaN(m.pa) && !math.IsNaN(m.pb) && m.pa+m.pb == 0 {
-		return nil, false
-	}
-	if m.a.kind == scLiteral && m.b.kind == scLiteral {
-		return &specColor{v: mixColors(space, hue, m.a.v, m.b.v, m.pa, m.pb)}, true
-	}
-	return m, true
-}
-
-// validMixSpace reports whether s names a color interpolation space.
-func validMixSpace(s string) bool {
-	_, ok := colorSpaceByName(s)
-	return ok
-}
-
-func isPolarSpace(s string) bool { return s == "hsl" || s == "hwb" || s == "lch" || s == "oklch" }
-
-// mixColors implements color-mix() interpolation with premultiplied alpha.
-// Mixes in hsl/hwb produce srgb results.
-func mixColors(space colorSpace, hueMethod string, c1, c2 cval, p1, p2 float64) cval {
-	switch {
-	case math.IsNaN(p1) && math.IsNaN(p2):
-		p1, p2 = 50, 50
-	case math.IsNaN(p1):
-		p1 = 100 - p2
-	case math.IsNaN(p2):
-		p2 = 100 - p1
-	}
-	sum := p1 + p2
-	if !(sum > 0) {
-		return transparentV
-	}
-	alphaMult := 1.0
-	if sum < 100 {
-		alphaMult = sum / 100
-	}
-	t := p2 / sum
-	res := interpolateInSpace(space, hueMethod, convertColor(c1, space), convertColor(c2, space), t)
-	if !math.IsNaN(res.a) {
-		res.a = clamp01(res.a * alphaMult)
-	}
-	if space == csHSL || space == csHWB {
-		res = convertColor(res, csSRGB)
-	}
-	return res
+	return clipped
 }
 
 // interpolateInSpace interpolates two colors already converted to space,
@@ -1166,47 +568,99 @@ func fixupHue(a, b float64, method string) (float64, float64) {
 	return a, b
 }
 
-// Chroma at or below which the hue of a color converted to lch/oklch is
-// powerless (missing), as in Chromium.
-const achromaticChroma = 0.02 + 1e-9
-
-// convertColor converts v to space `to`: powerless hues become missing and
-// missing components carry forward into analogous components.
+// convertColor converts v to space `to` (CSS Color 4 §4.4 and §13.4):
+// powerless hues of the result become missing (their chroma set to zero
+// when within ε), and missing components carry forward into analogous
+// components; when every component of the analogous set that remains
+// (components without individual analogs) is missing, all components of
+// the remaining set of the result are missing.
 func convertColor(v cval, to colorSpace) cval {
-	if v.sp == to {
-		v.leg = false
+	from := v.sp
+	if from == csLegacy {
+		from = csSRGB
+	}
+	if from == to {
+		v.sp, v.leg = to, false
 		return v
 	}
-	out := cval{sp: to, a: v.a, c: convertCoords(v.sp, to, v.coords())}
-	switch to {
-	case csHSL:
-		if out.c[1] == 0 || out.c[2] <= 0 || out.c[2] >= 1 {
-			out.c[0] = math.NaN()
-		}
-	case csHWB:
-		if out.c[1]+out.c[2] >= 1 {
-			out.c[0] = math.NaN()
-		}
-	case csLCH, csOklch:
-		if out.c[1] <= achromaticChroma {
-			out.c[2] = math.NaN()
+	// powerless components of the origin are missing (§13 step 2), and
+	// the colorfulness of a powerless hue is zeroed (§4.4.1)
+	powerless(&v, from)
+	out := cval{sp: to, a: v.a, c: convertCoords(from, to, v.coords())}
+	if to == csHSL {
+		// hsl(): saturation is meaningless at lightness 0 or 1 (ε 1e-5)
+		if l := out.c[2]; math.Abs(l) <= 1e-5 || math.Abs(1-l) < 1e-5 {
+			out.c[1] = 0
 		}
 	}
+	powerless(&out, to)
+	var fromMatched, toMatched [3]bool
 	for i := 0; i < 3; i++ {
-		if !math.IsNaN(v.c[i]) {
-			continue
-		}
-		k := analogOf(v.sp, i)
+		k := analogOf(from, i)
 		if k == anNone {
 			continue
 		}
 		for j := 0; j < 3; j++ {
 			if analogOf(to, j) == k {
+				fromMatched[i], toMatched[j] = true, true
+				if math.IsNaN(v.c[i]) {
+					out.c[j] = math.NaN()
+				}
+			}
+		}
+	}
+	rest, allMissing := 0, true
+	for i := 0; i < 3; i++ {
+		if !fromMatched[i] {
+			rest++
+			if !math.IsNaN(v.c[i]) {
+				allMissing = false
+			}
+		}
+	}
+	if rest > 0 && allMissing {
+		for j := 0; j < 3; j++ {
+			if !toMatched[j] {
 				out.c[j] = math.NaN()
 			}
 		}
 	}
 	return out
+}
+
+// powerless marks the powerless hue of v (space sp) as missing and then
+// zeroes a colorfulness within ε (hsl saturation, lch/oklch chroma; hwb:
+// whiteness + blackness within ε of 100% is normalized to 100%), per CSS
+// Color 4 §4.4.1. A missing hue stays missing.
+func powerless(v *cval, sp colorSpace) {
+	switch sp {
+	case csHSL:
+		if s := v.c[1]; s <= 1e-5 {
+			v.c[0] = math.NaN()
+			if s > 0 {
+				v.c[1] = 0
+			}
+		}
+	case csHWB:
+		w, b := v.c[1], v.c[2]
+		if w+b >= 1-1e-5 {
+			v.c[0] = math.NaN()
+			if w+b < 1 {
+				v.c[2] = 1 - w
+			}
+		}
+	case csLCH, csOklch:
+		eps := 0.0015
+		if sp == csOklch {
+			eps = 0.000004
+		}
+		if c := v.c[1]; c <= eps {
+			v.c[2] = math.NaN()
+			if c > 0 {
+				v.c[1] = 0
+			}
+		}
+	}
 }
 
 func isSRGBFamily(s colorSpace) bool {
@@ -1348,6 +802,15 @@ func rgbToHSL(r, g, b float64) (h, s, l float64) {
 		}
 		h *= 60
 	}
+	// very out-of-gamut colors can produce a negative saturation: rotate
+	// the hue by 180 and use a positive saturation (CSS Color 4 sample code)
+	if s < 0 {
+		h += 180
+		s = -s
+	}
+	if h >= 360 {
+		h -= 360
+	}
 	return
 }
 
@@ -1357,12 +820,42 @@ func hwbToRGB(h, w, bl float64) (float64, float64, float64) {
 		return g, g, g
 	}
 	r, g, b := hslToRGB(h, 1, 0.5)
-	k := 1 - w - bl
-	return r*k + w, g*k + w, b*k + w
+	// x*(1-w-b) + w, arranged so a fully saturated channel gives exactly
+	// 1-b (hwb(120 30% 50%) has green 0.5, not 0.49999...)
+	f := func(x float64) float64 { return w*(1-x) + x*(1-bl) }
+	return f(r), f(g), f(b)
+}
+
+// rgbToHue is the hue of an sRGB color in degrees (0 for grays), without
+// the negative-saturation rotation of rgbToHSL.
+func rgbToHue(r, g, b float64) float64 {
+	mx := math.Max(r, math.Max(g, b))
+	mn := math.Min(r, math.Min(g, b))
+	d := mx - mn
+	if d == 0 {
+		return 0
+	}
+	var h float64
+	switch mx {
+	case r:
+		h = (g - b) / d
+		if g < b {
+			h += 6
+		}
+	case g:
+		h = (b-r)/d + 2
+	default:
+		h = (r-g)/d + 4
+	}
+	h *= 60
+	if h >= 360 {
+		h -= 360
+	}
+	return h
 }
 
 func rgbToHWB(r, g, b float64) (h, w, bl float64) {
-	h, _, _ = rgbToHSL(r, g, b)
+	h = rgbToHue(r, g, b)
 	w = math.Min(r, math.Min(g, b))
 	bl = 1 - math.Max(r, math.Max(g, b))
 	return
@@ -1428,40 +921,46 @@ func (m mat3) inverse() mat3 {
 	}
 }
 
-// Chromium converts between color spaces through XYZ-D50 using Skia's
-// (skcms) D50-adapted primaries matrices; these reproduce its lab(), lch()
-// and color() results.
+// Conversion matrices of CSS Color 4 §18 "Sample code for color
+// conversions" (rgb spaces to XYZ in their own white point, Bradford
+// D65<->D50, CIE Lab with the D50 white, OKLab).
 var (
-	skcmsSRGBD50 = mat3{ // SkNamedGamut::kSRGB
-		{0.436065674, 0.385147095, 0.143066406},
-		{0.222488403, 0.716873169, 0.060607910},
-		{0.013916016, 0.097076416, 0.714096069},
+	linSRGBToXYZ = mat3{
+		{506752.0 / 1228815, 87881.0 / 245763, 12673.0 / 70218},
+		{87098.0 / 409605, 175762.0 / 245763, 12673.0 / 175545},
+		{7918.0 / 409605, 87881.0 / 737289, 1001167.0 / 1053270},
 	}
-	skcmsP3D50 = mat3{ // SkNamedGamut::kDisplayP3
-		{0.515102, 0.291965, 0.157153},
-		{0.241182, 0.692236, 0.0665819},
-		{-0.00104941, 0.0418818, 0.784378},
+	linP3ToXYZ = mat3{
+		{608311.0 / 1250200, 189793.0 / 714400, 198249.0 / 1000160},
+		{35783.0 / 156275, 247089.0 / 357200, 198249.0 / 2500400},
+		{0, 32229.0 / 714400, 5220557.0 / 5000800},
 	}
-	skcmsAdobeD50 = mat3{ // SkNamedGamut::kAdobeRGB
-		{0.60974, 0.20528, 0.14919},
-		{0.31111, 0.62567, 0.06322},
-		{0.01947, 0.06087, 0.74457},
+	linA98ToXYZ = mat3{
+		{573536.0 / 994567, 263643.0 / 1420810, 187206.0 / 994567},
+		{591459.0 / 1989134, 6239551.0 / 9945670, 374412.0 / 4972835},
+		{53769.0 / 1989134, 351524.0 / 4972835, 4929758.0 / 4972835},
 	}
-	skcmsRec2020D50 = mat3{ // SkNamedGamut::kRec2020
-		{0.673459, 0.165661, 0.125100},
-		{0.279033, 0.675338, 0.0456288},
-		{-0.00193139, 0.0299794, 0.797162},
+	linRec2020ToXYZ = mat3{
+		{63426534.0 / 99577255, 20160776.0 / 139408157, 47086771.0 / 278816314},
+		{26158966.0 / 99577255, 472592308.0 / 697040785, 8267143.0 / 139408157},
+		{0, 19567812.0 / 697040785, 295819943.0 / 278816314},
 	}
 	proPhotoD50 = mat3{
-		{0.7976749, 0.1351917, 0.0313534},
-		{0.2880402, 0.7118741, 0.0000857},
-		{0, 0, 0.8252100},
+		{0.79776664490064230, 0.13518129740053308, 0.03134773412839220},
+		{0.28807482881940130, 0.71183523424187300, 0.00008993693872564},
+		{0, 0, 0.82510460251046020},
 	}
-	// Bradford adaptation from D65 (x 0.3127, y 0.3290) to the D50 white
-	// below, as Chromium does for xyz-d65 and OKLab.
-	d65ToD50 = bradford([3]float64{0.3127 / 0.3290, 1, (1 - 0.3127 - 0.3290) / 0.3290}, d50White)
-	d50ToD65 = d65ToD50.inverse()
-	d50White = [3]float64{0.9642, 1, 0.8251} // Chromium's D50 white for Lab
+	d65ToD50 = mat3{
+		{1.0479297925449969, 0.022946870601609652, -0.05019226628920524},
+		{0.02962780877005599, 0.9904344267538799, -0.017073799063418826},
+		{-0.009243040646204504, 0.015055191490298152, 0.7518742814281371},
+	}
+	d50ToD65 = mat3{
+		{0.955473421488075, -0.02309845494876471, 0.06325924320057072},
+		{-0.0283697093338637, 1.0099953980813041, 0.021041441191917323},
+		{0.012314014864481998, -0.020507649298898964, 1.330365926242124},
+	}
+	d50White = [3]float64{0.3457 / 0.3585, 1, (1 - 0.3457 - 0.3585) / 0.3585}
 
 	// OKLab (CSS Color 4): XYZ-D65 -> LMS, and LMS^(1/3) -> OKLab.
 	xyzToLMS = mat3{
@@ -1474,8 +973,16 @@ var (
 		{1.9779985324311684, -2.4285922420485799, 0.4505937096174110},
 		{0.0259040424655478, 0.7827717124575296, -0.8086757549230774},
 	}
-	lmsToXYZ   = xyzToLMS.inverse()
-	oklabToLMS = lmsToOklab.inverse()
+	lmsToXYZ = mat3{
+		{1.2268798758459243, -0.5578149944602171, 0.2813910456659647},
+		{-0.0405757452148008, 1.1122868032803170, -0.0717110580655164},
+		{-0.0763729366746601, -0.4214933324022432, 1.5869240198367816},
+	}
+	oklabToLMS = mat3{
+		{1, 0.3963377773761749, 0.2158037573099136},
+		{1, -0.1055613458156586, -0.0638541728258133},
+		{1, -0.0894841775298119, -1.2914855480194092},
+	}
 )
 
 type rgbSpace struct {
@@ -1506,30 +1013,80 @@ func init() {
 		}
 		return 16 * x
 	}
-	const al, be = 1.09929682680944, 0.018053968510807
-	r2020Lin := func(x float64) float64 {
-		a := math.Abs(x)
-		if a < be*4.5 {
-			return x / 4.5
-		}
-		return math.Copysign(math.Pow((a+al-1)/al, 1/0.45), x)
-	}
-	r2020Gam := func(x float64) float64 {
-		a := math.Abs(x)
-		if a > be {
-			return math.Copysign(al*math.Pow(a, 0.45)-(al-1), x)
-		}
-		return 4.5 * x
-	}
+	// rec2020 uses the BT.1886 reference EOTF (pure gamma 2.4, extended
+	// to negative values), as CSS Color 4 specifies
+	r2020Lin := func(x float64) float64 { return math.Copysign(math.Pow(math.Abs(x), 2.4), x) }
+	r2020Gam := func(x float64) float64 { return math.Copysign(math.Pow(math.Abs(x), 1/2.4), x) }
 	add := func(name string, m mat3, d50 bool, toLin, fromLin func(float64) float64) {
 		rgbSpaces[name] = &rgbSpace{toXYZ: m, fromXYZ: m.inverse(), d50: d50, toLin: toLin, fromLin: fromLin}
 	}
-	add("srgb", skcmsSRGBD50, true, srgbToLinear, linearToSRGB)
-	add("srgb-linear", skcmsSRGBD50, true, ident, ident)
-	add("display-p3", skcmsP3D50, true, srgbToLinear, linearToSRGB)
-	add("a98-rgb", skcmsAdobeD50, true, gammaA98, invA98)
+	add("srgb", linSRGBToXYZ, false, srgbToLinear, linearToSRGB)
+	add("srgb-linear", linSRGBToXYZ, false, ident, ident)
+	add("display-p3", linP3ToXYZ, false, srgbToLinear, linearToSRGB)
+	add("display-p3-linear", linP3ToXYZ, false, ident, ident)
+	add("a98-rgb", linA98ToXYZ, false, gammaA98, invA98)
 	add("prophoto-rgb", proPhotoD50, true, proLin, proGam)
-	add("rec2020", skcmsRec2020D50, true, r2020Lin, r2020Gam)
+	add("rec2020", linRec2020ToXYZ, false, r2020Lin, r2020Gam)
+	// CSS Color HDR §11: BT.2100 primaries; linear light 1.0 is the
+	// 203 cd/m2 diffuse white
+	add("rec2100-linear", linRec2020ToXYZ, false, ident, ident)
+	add("rec2100-pq", linRec2020ToXYZ, false, pqDecode, pqEncode)
+	add("rec2100-hlg", linRec2020ToXYZ, false, hlgDecode, hlgEncode)
+}
+
+// PQ (SMPTE ST 2084) and HLG (BT.2100) transfer functions of CSS Color HDR
+// §11.2 and §11.3, relative to a 203 cd/m2 media white.
+const (
+	pqN    = 2610.0 / 16384
+	pqM    = 2523.0 / 32
+	pqC1   = 3424.0 / 4096
+	pqC2   = 2413.0 / 128
+	pqC3   = 2392.0 / 128
+	pqYw   = 203.0
+	hlgA   = 0.17883277
+	hlgB   = 0.28466892
+	hlgC   = 0.55991073
+	hlgMul = 3.7743
+)
+
+func pqDecode(x float64) float64 {
+	if !(x > 0) {
+		return 0
+	}
+	e := math.Pow(x, 1/pqM)
+	d := pqC2 - pqC3*e
+	if d <= 0 {
+		return 10000 / pqYw * 1e3 // beyond the curve's domain: very bright
+	}
+	return math.Pow(math.Max(e-pqC1, 0)/d, 1/pqN) * 10000 / pqYw
+}
+
+func pqEncode(x float64) float64 {
+	y := math.Max(x*pqYw/10000, 0)
+	yn := math.Pow(y, pqN)
+	return math.Pow((pqC1+pqC2*yn)/(1+pqC3*yn), pqM)
+}
+
+func hlgDecode(x float64) float64 {
+	a := math.Abs(x)
+	var v float64
+	if a <= 0.5 {
+		v = a * a / 3
+	} else {
+		v = (math.Exp((a-hlgC)/hlgA) + hlgB) / 12
+	}
+	return math.Copysign(v*hlgMul, x)
+}
+
+func hlgEncode(x float64) float64 {
+	a := math.Abs(x) / hlgMul
+	var v float64
+	if a <= 1.0/12 {
+		v = math.Sqrt(3 * a)
+	} else {
+		v = hlgA*math.Log(12*a-hlgB) + hlgC
+	}
+	return math.Copysign(v, x)
 }
 
 func spaceToXYZ65(space string, c [3]float64) (float64, float64, float64) {

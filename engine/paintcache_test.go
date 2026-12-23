@@ -33,13 +33,13 @@ func TestPaintCacheReuse(t *testing.T) {
 		t.Fatalf("svg background pixel %v", got)
 	}
 	type snap struct {
-		mips, svgs int
-		bytes      int64
-		imgs       map[svgRasterKey]any
+		mips, svgs, scaled int
+		bytes              int64
+		imgs               map[svgRasterKey]any
 	}
 	take := func(d *Doc) snap {
 		pc := &d.ds.pcache
-		s := snap{len(pc.mips), len(pc.svgs), pc.bytes, map[svgRasterKey]any{}}
+		s := snap{len(pc.mips), len(pc.svgs), len(pc.scaled), pc.bytes, map[svgRasterKey]any{}}
 		for k, e := range pc.svgs {
 			s.imgs[k] = e.img
 		}
@@ -48,8 +48,8 @@ func TestPaintCacheReuse(t *testing.T) {
 	var first snap
 	tp.do(func(d *Doc) {
 		first = take(d)
-		if first.mips < 1 || first.svgs < 2 {
-			t.Fatalf("after paint: %s, want a reduction and two SVG rasters", d.ds.paintCacheStats())
+		if first.mips < 1 || first.svgs < 2 || first.scaled < 1 {
+			t.Fatalf("after paint: %s, want a reduction, a resampled photo and two SVG rasters", d.ds.paintCacheStats())
 		}
 		if pg, _, _ := d.ds.p.imageBudgetStats(); pg < first.bytes+800*800*4 {
 			t.Errorf("page image bytes %d do not include the cache (%d)", pg, first.bytes)
@@ -67,7 +67,7 @@ func TestPaintCacheReuse(t *testing.T) {
 	tp.pixel(0, 0)
 	tp.do(func(d *Doc) {
 		now := take(d)
-		if now.mips != first.mips || now.svgs != first.svgs || now.bytes != first.bytes {
+		if now.mips != first.mips || now.svgs != first.svgs || now.scaled != first.scaled || now.bytes != first.bytes {
 			t.Errorf("repaint changed the cache: %+v -> %+v", first, now)
 		}
 		for k, img := range first.imgs {
@@ -80,8 +80,8 @@ func TestPaintCacheReuse(t *testing.T) {
 		e := entryOf(d, "big")
 		e.lastUse = 0
 		d.ds.evictImage(e)
-		if n := len(d.ds.pcache.mips); n != 0 {
-			t.Errorf("%d reductions left after the source was discarded", n)
+		if n := len(d.ds.pcache.mips) + len(d.ds.pcache.scaled); n != 0 {
+			t.Errorf("%d reductions or resampled copies left after the source was discarded", n)
 		}
 		if pg, _, _ := d.ds.p.imageBudgetStats(); pg != pg0-800*800*4-(first.bytes-d.ds.pcache.bytes) {
 			t.Errorf("bytes after discard %d (before %d)", pg, pg0)

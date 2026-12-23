@@ -464,9 +464,13 @@ func (n *Node) ClassList() []string {
 // classSetMin is the class count from which HasClass uses a map.
 const classSetMin = 9
 
-func (r *rareData) setClasses(src string) {
+func (r *rareData) setClasses(src string) { r.setClassList(src, orderedSetParse(src)) }
+
+// setClassList caches list, the ordered set of src (not retained by the
+// caller), as the class list.
+func (r *rareData) setClassList(src string, list []string) {
 	r.classSrc = src
-	r.classList = orderedSetParse(src)
+	r.classList = list
 	r.classValid = true
 	r.classBloom = 0
 	for _, c := range r.classList {
@@ -631,7 +635,18 @@ func (t TokenList) update(set []string) {
 	if !has && len(set) == 0 {
 		return
 	}
-	t.El.SetAttribute(t.Attr, strings.Join(set, " "))
+	v := strings.Join(set, " ")
+	t.El.SetAttribute(t.Attr, v)
+	if t.Attr == "class" && t.El.Type == ElementNode {
+		// set is already the ordered set of v: prime the class cache
+		// instead of re-parsing v at the next lookup
+		if cur, ok := t.El.getAttrNoNS("class"); ok && cur == v {
+			r := t.El.rareData()
+			if !r.classValid || r.classSrc != cur {
+				r.setClassList(cur, set)
+			}
+		}
+	}
 }
 
 // Add implements DOMTokenList.add.

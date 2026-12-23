@@ -3,9 +3,8 @@
  "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
  "tests": {
   "/webidl/current-realm.html": {
-   "fail_others": true,
-   "pass": [
-    "getContext webgl"
+   "fail": [
+    "getElementsByTagNameNS"
    ]
   },
   "/webidl/ecmascript-binding/allow-resizable.html": {
@@ -20,11 +19,15 @@
    ]
   },
   "/webidl/ecmascript-binding/constructors.html": {
-   "fail_others": true,
-   "pass": [
-    "Normal constructor in parent window",
-    "Realm for constructed objects",
-    "Subclass constructor in parent window"
+   "fail": [
+    "Constructor in child window with bad NewTarget from child window that's a bound parent window function",
+    "Constructor in child window with bad NewTarget from child window that's a proxy for a parent window function",
+    "Constructor in child window with bad NewTarget from parent window",
+    "Constructor in child window with normal NewTarget from parent window",
+    "Constructor in parent window with bad NewTarget from child window",
+    "Constructor in parent window with bad NewTarget from parent window that's a bound child window function",
+    "Constructor in parent window with bad NewTarget from parent window that's a proxy for a child window function",
+    "Constructor in parent window with normal NewTarget from child window"
    ]
   },
   "/webidl/ecmascript-binding/default-toJSON-cross-realm.html": {
@@ -82,22 +85,6 @@
     "new DOMException() with no arguments has a stack property that is a string"
    ]
   },
-  "/webidl/ecmascript-binding/es-exceptions/exceptions.html": {
-   "fail": [
-    "In iframe: Object.getPrototypeOf(exception) === DOMException.prototype",
-    "In iframe: Object.prototype.toString.call(exception) === \"[object DOMException]\"",
-    "In iframe: exception.code === DOMException.HIERARCHY_REQUEST_ERR"
-   ]
-  },
-  "/webidl/ecmascript-binding/global-immutable-prototype.any.html": {
-   "status": "ERROR",
-   "fail": [
-    "Setting to a different prototype"
-   ]
-  },
-  "/webidl/ecmascript-binding/global-immutable-prototype.any.worker.html": {
-   "status": "ERROR"
-  },
   "/webidl/ecmascript-binding/global-object-implicit-this-value-cross-realm.html": {
    "fail": [
     "Cross-realm global object's getter called on null / undefined",
@@ -108,40 +95,10 @@
     "Cross-realm global object's setter throws when called on incompatible object"
    ]
   },
-  "/webidl/ecmascript-binding/global-object-implicit-this-value.any.html": {
-   "fail": [
-    "Global object's getter throws when called on incompatible object",
-    "Global object's getter throws when called on incompatible object (document.all)",
-    "Global object's operation throws when called on incompatible object (document.all)",
-    "Global object's setter throws when called on incompatible object",
-    "Global object's setter works when called on null / undefined"
-   ]
-  },
-  "/webidl/ecmascript-binding/global-object-implicit-this-value.any.worker.html": {
-   "fail": [
-    "Global object's setter throws when called on incompatible object",
-    "Global object's setter works when called on null / undefined"
-   ]
-  },
-  "/webidl/ecmascript-binding/interface-prototype-object.html": {
-   "fail": [
-    "[Unscopable] extended attribute makes @@unscopables object on the prototype object, whose prototype is null."
-   ]
-  },
   "/webidl/ecmascript-binding/invalid-this-value-cross-realm.html": {
    "fail": [
     "Cross-realm getter throws when called on incompatible object",
-    "Cross-realm operation throws when called on incompatible object",
     "Cross-realm setter throws when called on incompatible object"
-   ]
-  },
-  "/webidl/ecmascript-binding/legacy-callback-interface-object.html": {
-   "fail": [
-    "Must be a function according to typeof",
-    "Must have an own length property with value zero and the correct descriptors",
-    "Must have an own name property equal to the interface name and with the correct descriptors",
-    "Must have the correct [[Prototype]]",
-    "instanceof must throw but only when we don't bail out early"
    ]
   },
   "/webidl/ecmascript-binding/legacy-factor-function-subclass.window.html": {
@@ -167,41 +124,8 @@
     "must throw when assigning to a numeric property on an object which implements a indexed property getter but not a setter in strict mode"
    ]
   },
-  "/webidl/ecmascript-binding/no-regexp-special-casing.any.html": {
-   "fail": [
-    "Conversion to a sequence works"
-   ]
-  },
-  "/webidl/ecmascript-binding/no-regexp-special-casing.any.worker.html": {
-   "fail": [
-    "Conversion to a sequence works"
-   ]
-  },
-  "/webidl/ecmascript-binding/put-forwards.html": {
-   "fail": [
-    "Exception propagation from getter of [PutForwards] attribute",
-    "Exception propagation from setter of [PutForwards] target attribute",
-    "Overriding getter of [PutForwards] attribute",
-    "Overriding setter of [PutForwards] target attribute",
-    "Overriding target of [PutForwards] attribute",
-    "TypeError when getter of [PutForwards] attribute returns non-object"
-   ]
-  },
-  "/webidl/ecmascript-binding/replaceable-setter-throws-if-defineownproperty-fails.html": {
-   "fail": [
-    "window.event setter throws TypeError if called on non-configurable non-writable data property",
-    "window.innerWidth setter throws TypeError if called on non-configurable accessor property",
-    "window.length setter throws TypeError if called on non-configurable non-writable data property",
-    "window.origin setter throws TypeError if called on non-configurable accessor property",
-    "window.outerHeight setter throws TypeError if called on non-configurable non-writable data property",
-    "window.parent setter throws TypeError if called on non-configurable accessor property",
-    "window.screen setter throws TypeError if called on non-configurable non-writable data property",
-    "window.self setter throws TypeError if called on non-configurable accessor property"
-   ]
-  },
   "/webidl/ecmascript-binding/sequence-conversion.html": {
    "fail": [
-    "An array with an overridden %ArrayIterator%.prototype.next",
     "An array with an overridden Symbol.iterator",
     "An array with an overridden Symbol.iterator on the prototype",
     "An object with an overriden Symbol.iterator"
@@ -212,38 +136,15 @@
     "Object attribute setter called with undefined should behave in the same way as no arguments",
     "Object attribute setter should treat no arguments as undefined",
     "[LegacyLenientSetter] setter called with undefined should behave in the same way as no arguments",
-    "[LegacyLenientSetter] setter should treat no arguments as undefined",
-    "[LegacyLenientThis] setter should not throw even if this value is invalid, regardless of the arguments count",
-    "[Replaceable] setter called with other value should just work",
-    "[Replaceable] setter called with undefined should behave in the same way as no arguments",
-    "[Replaceable] setter should treat no arguments as undefined"
+    "[LegacyLenientSetter] setter should treat no arguments as undefined"
    ]
   },
   "/webidl/ecmascript-binding/window-named-properties-object.html": {
-   "fail_others": true
-  },
-  "/webidl/idlharness.any.html": {
-   "fail": [
-    "QuotaExceededError interface object length",
-    "QuotaExceededError interface object name",
-    "QuotaExceededError interface: attribute quota",
-    "QuotaExceededError interface: attribute requested",
-    "QuotaExceededError interface: existence and properties of interface object",
-    "QuotaExceededError interface: existence and properties of interface prototype object",
-    "QuotaExceededError interface: existence and properties of interface prototype object's \"constructor\" property",
-    "QuotaExceededError interface: existence and properties of interface prototype object's @@unscopables property"
-   ]
-  },
-  "/webidl/idlharness.any.worker.html": {
-   "fail": [
-    "QuotaExceededError interface object length",
-    "QuotaExceededError interface object name",
-    "QuotaExceededError interface: attribute quota",
-    "QuotaExceededError interface: attribute requested",
-    "QuotaExceededError interface: existence and properties of interface object",
-    "QuotaExceededError interface: existence and properties of interface prototype object",
-    "QuotaExceededError interface: existence and properties of interface prototype object's \"constructor\" property",
-    "QuotaExceededError interface: existence and properties of interface prototype object's @@unscopables property"
+   "fail_others": true,
+   "pass": [
+    "[[Get]]",
+    "[[Get]] (named property visibility algorithm)",
+    "[[Set]] (Reflect.set)"
    ]
   }
  }

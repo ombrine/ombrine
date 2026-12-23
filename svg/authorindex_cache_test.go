@@ -36,9 +36,9 @@ func TestAuthorIndexCached(t *testing.T) {
 	img := draw()
 	wantPx(t, img, 5, 5, blue, 2)
 	wantPx(t, img, 15, 5, red, 2)
-	ix := cachedAuthorIndex(rs)
+	ix, _ := cachedAuthorIndex(rs)
 	draw()
-	if cachedAuthorIndex(rs) != ix {
+	if ix2, _ := cachedAuthorIndex(rs); ix2 != ix {
 		t.Fatal("author index rebuilt without any change")
 	}
 
@@ -57,7 +57,7 @@ func TestAuthorIndexCached(t *testing.T) {
 	// sheet text replaced through the DOM
 	doc.GetElementByID("st").SetTextContent(".a { fill: blue }")
 	wantPx(t, draw(), 5, 5, blue, 2)
-	if cachedAuthorIndex(rs) == ix {
+	if ix2, _ := cachedAuthorIndex(rs); ix2 == ix {
 		t.Fatal("author index not rebuilt after changes")
 	}
 }

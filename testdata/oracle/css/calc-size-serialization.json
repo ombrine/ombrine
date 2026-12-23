@@ -1,0 +1,23 @@
+{
+  "title": "calc-size(): specified and computed serialization, keyword basis acts as the keyword",
+  "probes": [
+    {
+      "js": "(function(e){var v=['calc-size(auto, size)','calc-size(min-content, size * 2)','calc-size(fit-content, 50% + size / 2)','calc-size(any, 50px + 30%)','calc-size(calc-size(2in, 30px), 25em)','calc-size(calc(10px + 1em), size - 2px)','calc-size(auto, size * 0.5 + size)','calc-size(auto, (size + 1px) * 2)','calc-size(auto, sign(1em - 10px) * size)','calc-size(auto, 0)','calc-size(any, size)','calc-size(none, size)'];var r=[];for(var i=0;i<v.length;i++){e.style.cssText='';e.style.width=v[i];r.push(e.style.width+' | '+getComputedStyle(e).width)}return r})(document.getElementById('h'))"
+    },
+    {
+      "js": "(function(e){var r=[];['max-width','flex-basis','max-height'].forEach(function(p){['calc-size(auto, size)','calc-size(content, size)','calc-size(max-content, size / 2)'].forEach(function(v){e.style.cssText='';e.style.setProperty(p,v);r.push(p+': '+e.style.getPropertyValue(p))})});return r})(document.getElementById('h'))"
+    },
+    {
+      "css": "#a",
+      "prop": "width"
+    },
+    {
+      "css": "#b",
+      "prop": "width"
+    },
+    {
+      "css": "#c",
+      "prop": "width"
+    }
+  ]
+}

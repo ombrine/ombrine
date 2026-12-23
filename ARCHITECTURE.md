@@ -35,6 +35,9 @@ images, fonts, network data) is parsed by memory-safe Go code.
 | `gfx/text` | 1 | Font loading (own hardened sfnt parser in gfx/text/sfnt), glyph outlines → gfx paths, shaping, line metrics |
 | `netload` | 1 | Resource loading: http(s), file, data:, about:; cookies; charset sniffing |
 | `internal/brotli`, `internal/zstd` | netload | Pure-Go Brotli (copy of gfx/text's) and Zstandard (RFC 8878) decoders with output/window caps |
+| `internal/whatwgurl` | netload | The single WHATWG URL parser: basic URL parser with state overrides, host parser (IPv4/IPv6/opaque, UTS #46 domain to ASCII), serializer, origins, URL API setters, x-www-form-urlencoded; `NetURL` converts records to `*url.URL`. netload.Resolve, dom base URLs and the URL/Location/hyperlink bindings all use it |
+| `internal/urlpattern` | netload | URLPattern (tokenizer, pattern parser, constructor string parser, canonicalization via whatwgurl, matching with js/regexp under step limits); bound in webapi/urlpattern.go |
+| `internal/gctune` | memory | Process GC policy for `cmd/browser`: heap-goal floor (GOGC raised while the live heap is small: faster start-up), soft memory limit at 70% of RAM, idle release of free heap pages; GOGC/GOMEMLIMIT env override |
 | `profile` | netload | On-disk user profile: persistent cookies, HSTS, HTTP disk cache, localStorage, history, bookmarks; in-memory private mode |
 | `platform` | 1 | Window abstraction; `platform/x11` (pure-Go X11 wire protocol), `platform/headless` |
 | `style` | done | dom↔css glue: css.Element wrapper, querySelector hook, sheet collection, cached ComputedStyle per node |
@@ -46,6 +49,7 @@ images, fonts, network data) is parsed by memory-safe Go code.
 | `engine` | 3 | Page pipeline: load → parse → script → style → layout → paint; navigation |
 | `cmd/browser` | 3 | GUI browser (X11) and `-headless -o out.png URL` screenshot mode |
 | `internal/wpt`, `cmd/wpt` | test | web-platform-tests runner: pure-Go wptserve substitute, testharness/reftest/crashtest harness on headless `engine` pages, expectations in `testdata/wpt/` (see testdata/wpt/README.md); developer tool, linux-only, never linked into the browser |
+| `internal/perfbench`, `cmd/perfbench` | perf | speed comparison with Chromium: record/replay of real sites and named scenarios (amazon-search), per-phase CPU (engine.Tracer spans, pprof), public benchmarks; developer tool, linux-only, may use os/exec like internal/oracle, never linked into the browser; data in ~/.cache/perfbench |
 
 ## Contracts
 
@@ -275,6 +279,8 @@ func Measure(...) width; line breaking helper: BreakOpportunities(s string) []in
 ```go
 type Loader struct{ Client *http.Client; Jar http.CookieJar; ... }
 func (l *Loader) Fetch(ctx context.Context, req Request) (*Response, error)  // http, https, file, data:, about:blank; redirects; size limits; timeouts
+func (l *Loader) FetchStream(ctx context.Context, req Request) (*Response, *Stream, error) // returns at headers + first bytes; Stream.Next yields the rest (gzip/deflate/identity; br/zstd/cache hits come back whole, stream nil); same limits; caller must Close
+func (l *Loader) Multiplexed(u *url.URL) bool  // origin seen speaking HTTP/2 (scheduler hint)
 type Response struct{ URL *url.URL; Status int; Header http.Header; Body []byte; ContentType, Charset string }
 func DecodeHTML(body []byte, contentType string) (string, error)   // BOM / meta charset prescan / Content-Type → UTF-8 via x/text
 func DecodeText(body []byte, label string) (string, error)
@@ -309,6 +315,8 @@ func StyleSheetNodes(doc) []*dom.Node; IsStylesheetLink(n) bool
 ```
 func (r *Resolver) NoteMutation(dom.MutationRecord); NoteState(n *dom.Node, changed dom.ElementState)  // feed from dom observers
 func (r *Resolver) Settle() (layoutGen, paintGen uint64); PaintChanges() []*dom.Node
+func (r *Resolver) RestyleElements(nodes []*dom.Node)  // recompute + diff at the next sync (animated values: paint-only changes keep layoutGen)
+func (r *Resolver) ChangeEpoch() uint64; SubtreeChangedSince(n *dom.Node, epoch uint64) bool  // style change log (layout's clean walk)
 ```
 Incremental invalidation (style/invalidate.go): owners that feed the
 document's mutation records (`Document.AddObserver`) and element state
@@ -321,6 +329,12 @@ container. `Settle` returns generations: a layout tree
 built from the resolver stays valid while both are unchanged, and when
 only the paint generation moved, `PaintChanges` lists the elements whose
 style changed in paint-level properties only (`css.DiffStyles`).
+The change log (style/changes.go) tags every element whose computed
+style or pseudo-element styles were dropped or replaced, and its style
+tree (`dom.StyleParent`) ancestors, with the current epoch: `SubtreeChangedSince(n, e)` is
+false only when nothing at or below n changed since `ChangeEpoch()`
+returned e (conservatively true after full invalidations, without
+incremental invalidation, or when the log overflows).
 
 ### Resources provided to layout/svg by the engine
 ```go

@@ -8,6 +8,7 @@ import (
 	"browser/dom"
 	htmlp "browser/html"
 	"browser/internal/origin"
+	"browser/profile"
 	"browser/webapi"
 )
 
@@ -26,12 +27,14 @@ type webWindow struct {
 
 func newWebWindow(h *host) scriptWindow {
 	p := h.ds.p
-	w := webapi.NewWindow(webHost{h}, webapi.Options{
-		TimeLimit:        p.cfg.ScriptTimeLimit,
-		UserAgent:        p.loader.UserAgent,
-		DevicePixelRatio: p.dpr,
-	})
 	ds := h.ds
+	ds.ccPart = ds.codeCachePartition()
+	w := webapi.NewWindow(webHost{h}, webapi.Options{
+		TimeLimit:          p.cfg.ScriptTimeLimit,
+		UserAgent:          p.loader.UserAgent,
+		DevicePixelRatio:   p.dpr,
+		CodeCachePartition: ds.ccPart,
+	})
 	w.OnScriptInserted = func(el *dom.Node) { ds.prepareScript(el, false) }
 	w.OnImageRequest = func(el *dom.Node) { ds.updateImage(el) }
 	w.OnStylesheetChange = func(el *dom.Node) { ds.linkChanged(el) }
@@ -47,10 +50,27 @@ func newWebWindow(h *host) scriptWindow {
 	return &webWindow{Window: w, h: h}
 }
 
+// codeCachePartition is the document's partition of the JS code cache:
+// its top-level site, like the HTTP cache and storage partitions, so that
+// compile timing cannot tell a page which scripts another site loaded. ""
+// (no code cache) under an opaque top-level origin and in private
+// browsing (an in-memory profile), which then shares nothing with normal
+// windows.
+func (ds *docState) codeCachePartition() string {
+	if prof := ds.p.cfg.Profile; prof != nil && prof.InMemory() {
+		return ""
+	}
+	top := ds.top().org
+	if top.IsOpaque() {
+		return ""
+	}
+	return profile.SiteOf(top.Serialize())
+}
+
 // FrameWindow, FrameDocument and FrameOriginKey implement
 // webapi.FrameHost (iframe.contentWindow/contentDocument, window.frames).
 func (h webHost) FrameWindow(el *dom.Node) *webapi.Window {
-	if c := h.ds.frames[el]; c != nil && !c.unloaded {
+	if c := h.frameChild(el); c != nil {
 		if w, ok := c.win.(*webWindow); ok {
 			return w.Window
 		}
@@ -59,17 +79,45 @@ func (h webHost) FrameWindow(el *dom.Node) *webapi.Window {
 }
 
 func (h webHost) FrameDocument(el *dom.Node) *dom.Document {
-	if c := h.ds.frames[el]; c != nil && !c.unloaded {
+	if c := h.frameChild(el); c != nil {
 		return c.doc
 	}
 	return nil
 }
 
 func (h webHost) FrameOriginKey(el *dom.Node) string {
-	if c := h.ds.frames[el]; c != nil && !c.unloaded {
+	if c := h.frameChild(el); c != nil {
 		return c.originKey()
 	}
 	return ""
+}
+
+// frameChild returns the live browsing context nested in frame element
+// el. el is usually in h's own document, but a window may also hold
+// wrappers of the elements of other documents of the page (a frame
+// element inside a same-origin frame's document, reached through
+// iframe.contentDocument): such an element is looked up in the document
+// that contains it. Callers check the origin of the result.
+func (h webHost) frameChild(el *dom.Node) *docState {
+	ds := h.ds
+	if c := ds.frames[el]; c != nil {
+		if c.unloaded {
+			return nil
+		}
+		return c
+	}
+	if el == nil || el.OwnerDocument == nil || el.OwnerDocument == ds.doc || ds.p == nil {
+		return nil
+	}
+	for _, d := range ds.p.allDocs() {
+		if d.doc == el.OwnerDocument {
+			if c := d.frames[el]; c != nil && !c.unloaded {
+				return c
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 func (w *webWindow) CanvasBitmap(n *dom.Node) *image.RGBA {
@@ -90,6 +138,20 @@ func (w *webWindow) FireScroll(n *dom.Node) { w.Window.FireScroll(n) }
 
 // webHost adapts *host to webapi.Host and its optional extensions.
 type webHost struct{ *host }
+
+// RestorePersistedState implements webapi.TraversalRestoreHost: called
+// from Window.PopState between popstate and hashchange.
+// (The window cannot see the fragment change: the engine sets the
+// document URL first, so fireTraversal's own flag is used.)
+func (h webHost) RestorePersistedState(mode string, _ bool) {
+	ds := h.ds
+	e := ds.traversal
+	if e == nil {
+		return
+	}
+	ds.traversal = nil
+	ds.restoreTraversal(e, mode, ds.traversalFragChanged)
+}
 
 func (h webHost) PushState(state any, title, url string, replace bool) {
 	_ = h.host.PushState(state, title, url, replace)
@@ -185,6 +247,10 @@ func (h webHost) ImageState(n *dom.Node) webapi.ImageState {
 	}
 	return webapi.ImageUnknown
 }
+
+// ImageCurrentURL reports the URL of an <img>'s current request
+// (img.currentSrc), as updateImage selected it.
+func (h webHost) ImageCurrentURL(n *dom.Node) (string, bool) { return h.ds.imgCurrentURL(n) }
 
 // adaptEvent converts the engine's event details to webapi.EventData.
 func adaptEvent(ev *dom.Event) {

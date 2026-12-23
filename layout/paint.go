@@ -40,6 +40,11 @@ type effect struct {
 	it      *ditem
 	pushed  bool
 	clipped bool
+	// filtered layer cache (filtercache.go): hit means the layer holds
+	// the cached result and the group's items are skipped; store keeps
+	// the result under fkey at pop
+	hit, store bool
+	fkey       filterKey
 }
 
 // Paint paints the part of the document intersecting dirty (document
@@ -56,14 +61,19 @@ func (t *Tree) Paint(c *gfx.Canvas, dirty geom.Rect) {
 // paintRange paints display items [lo, hi). The range must not split an
 // effect group (see layerSplit).
 func (t *Tree) paintRange(c *gfx.Canvas, dirty geom.Rect, lo, hi int) {
+	t.paintLayer(c, dirty, lo, hi, nil, false)
+}
+
+// paintLayer is paintRange for the items i with vp[i] == want (all of
+// them when vp is nil). Effect groups hold items of one layer only.
+func (t *Tree) paintLayer(c *gfx.Canvas, dirty geom.Rect, lo, hi int, vp []bool, want bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			// never let a painting bug take down the browser
 			t.err = fmt.Errorf("paint panic: %v\n%s", r, debug.Stack())
 		}
 	}()
-	t.paintGen++
-	p := &painter{t: t, c: c, base: c.Transform(), gen: t.paintGen, dirty: dirty}
+	p := &painter{t: t, c: c, base: c.Transform(), gen: t.nextGen(), dirty: dirty}
 	if s := t.Selection; s != nil {
 		p.sel = t.resolveRange(s.StartNode, s.StartOffset, s.EndNode, s.EndOffset)
 	}
@@ -73,9 +83,15 @@ func (t *Tree) paintRange(c *gfx.Canvas, dirty geom.Rect, lo, hi int) {
 	c.Save()
 	depth := c.SaveDepth()
 	items := t.dl.items[lo:hi]
+	if vp != nil {
+		vp = vp[lo:hi]
+	}
 	p.items = items
 	for i := range items {
 		it := &items[i]
+		if vp != nil && vp[i] != want {
+			continue
+		}
 		switch it.kind {
 		case dPush:
 			p.push(it, i)
@@ -115,7 +131,7 @@ func (p *painter) world(sp *spatial) geom.Matrix {
 
 // docRect maps a rect in sp's space to document coordinates (bounding box).
 func (p *painter) docRect(sp *spatial, r geom.Rect) geom.Rect {
-	return sp.worldMatrix(p.gen).TransformRect(r)
+	return xformRect(sp.worldMatrix(p.gen), r)
 }
 
 func (p *painter) visibleItem(it *ditem) bool {
@@ -129,8 +145,25 @@ func (p *painter) visibleItem(it *ditem) bool {
 	return rectsIntersect(d, p.dirty)
 }
 
-// inkMargin returns how far an item may paint outside its rect.
+// inkMargin returns how far an item may paint outside its rect
+// (memoized in the item: items are rebuilt whenever styles change).
 func inkMargin(it *ditem) float64 {
+	if it.inkP1 == 0 {
+		it.inkP1 = computeInkMargin(it) + 1
+	}
+	return it.inkP1 - 1
+}
+
+// xformRect is m.TransformRect(r), without the corner products for the
+// translations that most items' spaces are (same result).
+func xformRect(m geom.Matrix, r geom.Rect) geom.Rect {
+	if m.A == 1 && m.B == 0 && m.C == 0 && m.D == 1 && finiteRect(r) {
+		return geom.Rect{Min: geom.Pt(r.Min.X+m.E, r.Min.Y+m.F), Max: geom.Pt(r.Max.X+m.E, r.Max.Y+m.F)}
+	}
+	return m.TransformRect(r)
+}
+
+func computeInkMargin(it *ditem) float64 {
 	b := it.box
 	if b == nil {
 		return 0
@@ -154,6 +187,9 @@ func inkMargin(it *ditem) float64 {
 		}
 		if it.fr.font != nil {
 			m += it.fr.font.size // glyph overhang and decorations
+		}
+		if sw := cs.WebkitTextStrokeWidth; sw > 0 && !math.IsInf(sw, 0) {
+			m += 2 * sw // stroke half-width, miter joins up to limit 4
 		}
 		for _, s := range cs.BoxShadow {
 			m = math.Max(m, math.Abs(s.OffsetX)+math.Abs(s.OffsetY)+s.Blur*1.5+math.Max(0, s.Spread))
@@ -285,8 +321,21 @@ func (p *painter) push(it *ditem, idx int) {
 			return
 		}
 	}
+	var fk filterKey
+	cacheable := false
+	if bounded && len(it.filters) > 0 {
+		fk, cacheable = p.filterKeyFor(it, idx)
+	}
 	p.c.PushLayerWith(gfx.LayerOptions{Opacity: it.opacity, Op: it.blend, Mask: mask})
 	e.pushed = true
+	if cacheable {
+		if p.filterCacheHit(fk) {
+			e.hit = true
+			p.skipping = 1
+		} else {
+			e.store, e.fkey = true, fk
+		}
+	}
 	p.effects = append(p.effects, e)
 }
 
@@ -451,7 +500,15 @@ func (p *painter) pop() {
 			return
 		}
 		if n := len(p.effects); n > 0 {
+			e := p.effects[n-1]
 			p.effects = p.effects[:n-1]
+			if e.hit {
+				// the layer holds the cached filtered result
+				p.c.PopLayer()
+				if e.clipped {
+					p.c.Restore()
+				}
+			}
 		}
 		return
 	}
@@ -465,6 +522,9 @@ func (p *painter) pop() {
 	if e.pushed {
 		if len(e.it.filters) > 0 {
 			p.applyFilters(e.it)
+			if e.store {
+				p.filterCacheStore(e.fkey)
+			}
 		}
 		p.c.PopLayer()
 	}

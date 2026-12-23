@@ -107,7 +107,7 @@ func TestNetURLSetters(t *testing.T) {
 		{`u.href = "http://new.test/"; u.searchParams.toString() + u.host`, "new.test"},
 		{`(function(){try{u.href = "bad"}catch(e){return e.name}})()`, "TypeError"},
 		{`var m = new URL("mailto:x"); m.host = "h"; m.href`, "mailto:x"},
-		{`var d = new URL("data:x  #f"); d.hash = ""; d.href`, "data:x"},
+		{`var d = new URL("data:x  #f"); d.hash = ""; d.href`, "data:x %20"},
 	}
 	for _, c := range cases {
 		e.Expect(c.expr, c.want)
@@ -887,4 +887,77 @@ func TestNetWebSocket(t *testing.T) {
 type wsMsg struct {
 	data []byte
 	typ  byte
+}
+
+func TestNetURLSearchParamsInit(t *testing.T) {
+	e := netEnv(t, "", "")
+	e.Expect(`[...new URLSearchParams({"\uD835x": "1", "xx": "2", "\uD83Dx": "3"})].join("|")`, "\uFFFDx,3|xx,2")
+	e.Expect(`var p = new URLSearchParams("a=b"); p[Symbol.iterator] = function*(){ yield ["c", "d"]; }; new URLSearchParams(p).toString()`, "c=d")
+	e.Expect(`var u = new URL("sc:space    #f"); u.searchParams.delete("x"); u.href`, "sc:space   %20#f")
+	e.Expect(`var u2 = new URL("https://h/?a"); u2.search = "\ttest"; [...u2.searchParams.keys()].join()`, "test")
+	e.Expect(`var bu = URL.createObjectURL(new Blob(["x"])); new URL(bu).origin === location.origin`, "true")
+}
+
+// TestNetHyperlinkDecomposition: a/area URL decomposition reads and
+// writes the WHATWG URL record of the href (shared parser with URL).
+func TestNetHyperlinkDecomposition(t *testing.T) {
+	e := netEnv(t, "http://example.test/dir/page.html", "")
+	e.Run(`function A(h){var a=document.createElement("a");a.href=h;return a}`)
+	cases := []struct{ expr, want string }{
+		{`A("https://test:@test").href`, "https://test@test/"},
+		{`A("x?a b#c d").href`, "http://example.test/dir/x?a%20b#c%20d"},
+		{`A("http://h/a|b^{}").pathname`, "/a|b%5E%7B%7D"},
+		{`A("#\u0001x").hash`, "#%01x"},
+		{`var a=A("http://h.test/p?x#y"); a.protocol="https"; a.host="o.test:81"; a.pathname="a b/../c"; a.search="z=1 2"; a.hash="h h"; a.href`, "https://o.test:81/c?z=1%202#h%20h"},
+		{`var b=A("http://[::1"); b.hostname="x"; b.getAttribute("href") + "|" + b.protocol + "|" + b.host`, "http://[::1|:|"},
+		{`A("http://a.b.c.XN--pokxncvks/").host`, "a.b.c.xn--pokxncvks"},
+		{`A("file://localhost/C|/x").href`, "file:///C:/x"},
+		{`A("blob:https://a.test/u").origin`, "https://a.test"},
+		{`(function(){try{open("http://[::1")}catch(e){return e.name}})()`, "SyntaxError"},
+		{`webkitURL === URL`, "true"},
+	}
+	for _, c := range cases {
+		e.Expect(c.expr, c.want)
+	}
+}
+
+// TestNetBaseElementWHATWG: <base href> is parsed by the URL parser, also
+// for non-special bases net/url cannot represent.
+func TestNetBaseElementWHATWG(t *testing.T) {
+	e := netEnv(t, "http://example.test/", `<!doctype html><base href="a://"><a id=x href="t.html">x</a>`)
+	e.Expect(`document.getElementById("x").href`, "a:///t.html")
+	e2 := netEnv(t, "http://example.test/", `<!doctype html><base href="non-spec:/..//p"><a id=x href="">x</a>`)
+	e2.Expect(`document.getElementById("x").href`, "non-spec:/.//p")
+}
+
+// TestNetDocURLNeverFallsBack (URL review H3, M2): the window's document
+// URL is read with the browser's URL parser; a document URL that does not
+// parse never turns into about:blank (a secure context).
+func TestNetDocURLNeverFallsBack(t *testing.T) {
+	e := netEnv(t, "http://example.test/", "")
+	for _, s := range []string{
+		"data:text/html,\x01<script>1</script>", // raw control byte (older data: URLs)
+		"http://a%7Bb%7D/p",                     // net/url's serialization of host a{b}
+		"not a url",
+	} {
+		e.W.Document().URL = s
+		e.Expect(`isSecureContext + "|" + (location.href === "about:blank")`, "false|false")
+	}
+	e.W.Document().URL = "http://a%7Bb%7D/p"
+	e.Expect(`location.hostname`, "a{b}")
+	e.W.Document().URL = "https://example.test/"
+	e.Expect(`isSecureContext`, "true")
+}
+
+// TestNetSearchParamsURLLimit (URL review M8): URLSearchParams of a URL
+// cannot make its href longer than the URL parser accepts.
+func TestNetSearchParamsURLLimit(t *testing.T) {
+	e := netEnv(t, "http://example.test/", "")
+	e.Expect(`var u = new URL("https://h.test/"), big = "x".repeat(3 << 20), r = [];
+		for (var i = 0; i < 4; i++) { try { u.searchParams.append("a", big); r.push("ok") } catch (e) { r.push(e.name) } }
+		try { u.searchParams.set("b", big + big) } catch (e) { r.push(e.name) }
+		r.join() + "|" + u.searchParams.size + "|" + (URL.parse(u.href) !== null) + "|" + (u.href.length < (8 << 20))`,
+		"ok,ok,RangeError,RangeError,RangeError|2|true|true")
+	e.Expect(`var q = new URLSearchParams("b=1&\u00e9=2&a=3&b=0&\ud83d\ude00=4&\uffff=5"); q.sort(); q.toString()`,
+		"a=3&b=1&b=0&%C3%A9=2&%F0%9F%98%80=4&%EF%BF%BF=5")
 }

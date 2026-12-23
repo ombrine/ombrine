@@ -15,8 +15,7 @@
   "/css/css-lists/parsing/counter-increment-valid.html": {
    "fail": [
     "e.style['counter-increment'] = \"chapter\" should set the property value",
-    "e.style['counter-increment'] = \"first -1 second third 99\" should set the property value",
-    "e.style['counter-increment'] = \"section calc(10 + (5 * sign(2cqw - 10px)))\" should set the property value"
+    "e.style['counter-increment'] = \"first -1 second third 99\" should set the property value"
    ]
   },
   "/css/css-lists/parsing/counter-reset-valid.html": {
@@ -25,15 +24,13 @@
     "e.style['counter-reset'] = \"chapter reversed(chapter)\" should set the property value",
     "e.style['counter-reset'] = \"chapter\" should set the property value",
     "e.style['counter-reset'] = \"first -1 second third 99\" should set the property value",
-    "e.style['counter-reset'] = \"reversed(chapter) 9 chapter\" should set the property value",
-    "e.style['counter-reset'] = \"section calc(10 + (5 * sign(2cqw - 10px)))\" should set the property value"
+    "e.style['counter-reset'] = \"reversed(chapter) 9 chapter\" should set the property value"
    ]
   },
   "/css/css-lists/parsing/counter-set-valid.html": {
    "fail": [
     "e.style['counter-set'] = \"chapter\" should set the property value",
-    "e.style['counter-set'] = \"first -1 second third 99\" should set the property value",
-    "e.style['counter-set'] = \"section calc(10 + (5 * sign(2cqw - 10px)))\" should set the property value"
+    "e.style['counter-set'] = \"first -1 second third 99\" should set the property value"
    ]
   },
   "/css/css-lists/parsing/list-style-computed.sub.html": {
@@ -46,15 +43,7 @@
   },
   "/css/css-lists/parsing/list-style-image-computed.sub.html": {
    "fail": [
-    "Property list-style-image value 'conic-gradient(gold calc(100% / 2), #f06 calc(360deg * 4 / 5))'",
-    "Property list-style-image value 'radial-gradient(10px at 20px 30px, rgb(255, 0, 0), rgb(0, 0, 255))'",
-    "Property list-style-image value 'radial-gradient(circle calc(-0.5em + 10px) at calc(-1em + 10px) calc(-2em + 10px), rgb(255, 0, 0), rgb(0, 0, 255))'"
-   ]
-  },
-  "/css/css-lists/parsing/list-style-invalid.html": {
-   "fail": [
-    "e.style['list-style'] = \"symbols(fixed)\" should not set the property value",
-    "e.style['list-style'] = \"symbols(numeric \\\"a\\\")\" should not set the property value"
+    "Property list-style-image value 'conic-gradient(gold calc(100% / 2), #f06 calc(360deg * 4 / 5))'"
    ]
   },
   "/css/css-lists/parsing/list-style-type-computed.html": {
@@ -67,16 +56,6 @@
     "Property list-style-type value 'symbols(numeric \"first\" \"second\")'"
    ]
   },
-  "/css/css-lists/parsing/list-style-type-invalid.html": {
-   "fail": [
-    "e.style['list-style-type'] = \"symbols(\\\"s\\\" symbolic)\" should not set the property value",
-    "e.style['list-style-type'] = \"symbols(alphabetic \\\"a\\\")\" should not set the property value",
-    "e.style['list-style-type'] = \"symbols(cyclic)\" should not set the property value",
-    "e.style['list-style-type'] = \"symbols(fixed url(\\\"https://example.com\\\"))\" should not set the property value",
-    "e.style['list-style-type'] = \"symbols(numeric \\\"n\\\")\" should not set the property value",
-    "e.style['list-style-type'] = \"symbols(repeating '○' '●')\" should not set the property value"
-   ]
-  },
   "/css/css-lists/parsing/list-style-type-valid.html": {
    "fail": [
     "e.style['list-style-type'] = \"symbols(symbolic \\\"string\\\")\" should set the property value"
@@ -84,7 +63,6 @@
   },
   "/css/css-lists/parsing/list-style-valid.html": {
    "fail": [
-    "e.style['list-style'] = \"disc radial-gradient(circle, #006, #00a 90%, #0000af 100%,white 100%) inside\" should set the property value",
     "e.style['list-style'] = \"outside outside\" should set the property value",
     "e.style['list-style'] = \"symbols(symbolic \\\"a\\\")\" should set the property value"
    ]

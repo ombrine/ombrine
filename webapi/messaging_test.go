@@ -1,6 +1,7 @@
 package webapi_test
 
 import (
+	"runtime"
 	"testing"
 	"time"
 
@@ -197,5 +198,60 @@ w.postMessage({d: new ImageData(3, 1), f: new File(["x"], "f.bin"), b: oc.transf
 w.postMessage({t: new EventTarget()});`)
 	if got := waitLog(t, e, 2); got != "true,3,true,f.bin,true,4,messageerror:null:MessageEvent" {
 		t.Errorf("got %s", got)
+	}
+}
+
+// HTML "Ports and garbage collection": a message posted on a channel that
+// script no longer references is still delivered, a listening port stays
+// alive while its entangled peer is reachable, and ports nothing can
+// reach any more (closed, or neither side referenced) are collectable.
+func TestMessagePortGarbageCollection(t *testing.T) {
+	e := msgEnv(t, "http://a.test/")
+	// the handlers come from a factory: closures created inside the IIFE
+	// would capture its scope, and with it every channel
+	e.Run(`var log = [];
+function logTo(tag) { return function(e) { log.push(tag + ":" + e.data) } }
+(function() {
+  // the channel is dropped right after posting
+  var a = new MessageChannel();
+  a.port1.onmessage = logTo("a");
+  a.port2.postMessage(1);
+  // started (addEventListener + start) with a queued message
+  var b = new MessageChannel();
+  b.port2.addEventListener("message", logTo("b"));
+  b.port1.postMessage(2);
+  b.port2.start();
+  // only the sending side stays referenced; it posts after the GC
+  var c = new MessageChannel();
+  c.port2.onmessage = logTo("c");
+  window.keep = c.port1;
+})();`)
+	for i := 0; i < 3; i++ {
+		runtime.GC()
+	}
+	e.Run(`keep.postMessage(3)`)
+	if got := waitLog(t, e, 3); got != "a:1,b:2,c:3" {
+		t.Errorf("got %s", got)
+	}
+
+	// unreachable ports must not stay owned by the window forever
+	e.Run(`(function() {
+  for (var i = 0; i < 300; i++) {
+    var m = new MessageChannel();
+    if (i % 3 == 0) { m.port1.close() }
+    else if (i % 3 == 1) { m.port1.onmessage = logTo("unused") }
+  }
+})();`)
+	e.RunTasks()
+	var n int
+	for i := 0; i < 20; i++ {
+		runtime.GC()
+		if n = e.W.OwnedPortsForTest(); n <= 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n > 2 { // keep.port1 and its peer
+		t.Errorf("window still owns %d ports after GC", n)
 	}
 }

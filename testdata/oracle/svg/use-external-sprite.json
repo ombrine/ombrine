@@ -1,0 +1,11 @@
+{
+  "title": "same-origin external <use href=file.svg#id> renders the referenced symbol (sprite fetched once, local url(#id) resolves in the sprite, currentColor from the use)",
+  "source": "dogfood reduction (gitlab.com icon sprite), rewritten",
+  "wait": "document.readyState==='complete'",
+  "probes": [
+    {"paint": "#00a000"},
+    {"paint": "#0000c0"},
+    {"paint": "#c000c0"},
+    {"paint": "#c00000"}
+  ]
+}

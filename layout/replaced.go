@@ -64,7 +64,7 @@ type replaced struct {
 	sized      bool
 	label      string // text shown by buttons/inputs/selects
 	isPlace    bool   // label is a placeholder
-	dsig       uint32 // DOM content the natural size depends on (incremental.go)
+	dom        string // DOM content the natural size depends on (incremental.go replDOM)
 }
 
 // replacedKind classifies replaced elements.
@@ -200,7 +200,7 @@ func (bd *builder) initReplaced(b *Box, k replKind) {
 	case replFile:
 		r.label = "No file chosen"
 	}
-	r.dsig = replSig(n, k) // incremental.go
+	r.dom = replDOM(n, k) // incremental.go
 }
 
 func firstSrcset(s string) string {

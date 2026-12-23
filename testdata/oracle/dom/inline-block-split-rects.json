@@ -1,0 +1,8 @@
+{
+  "title": "getBoundingClientRect/getClientRects of an inline <a> that wraps a block (<a><h2>..</h2></a>) include the block part",
+  "source": "original",
+  "probes": [
+    { "js": "(function(){var b=document.getElementById('a1').getBoundingClientRect();return [Math.round(b.left),Math.round(b.top),Math.round(b.width),Math.round(b.height)]})()" },
+    { "js": "[].map.call(document.getElementById('a1').getClientRects(),function(x){return [Math.round(x.left),Math.round(x.top),Math.round(x.width),Math.round(x.height)]})" }
+  ]
+}

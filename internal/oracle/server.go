@@ -133,6 +133,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	v, isVirtual := s.virtual[p]
 	s.mu.Unlock()
 	if c != nil {
+		if c.Spec.Cacheable {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(injectMonitor(c.HTML))
 		return

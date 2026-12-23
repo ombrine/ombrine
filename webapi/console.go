@@ -207,6 +207,9 @@ func (w *Window) consoleEmit(level string, msg string) {
 
 func (w *Window) installConsole() {
 	con := w.rt.NewObject()
+	// the console namespace's [[Prototype]] is an empty object inheriting
+	// from Object.prototype (Console Standard, as in browsers)
+	con.SetPrototype(w.rt.NewObject())
 	cs := &w.consoleState
 	cs.counts = map[string]int{}
 	cs.timers = map[string]time.Time{}

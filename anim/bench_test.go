@@ -96,3 +96,92 @@ func itoa(i int) string {
 	}
 	return s
 }
+
+// Per-frame cost of running animations that interpolate typed values
+// (transform lists, colors, shadows, filters, mixed-unit lengths): the
+// interpolation hot path.
+//
+//	go test ./anim -run '^$' -bench Interp
+func BenchmarkFrameInterpolation(b *testing.B) {
+	var sb strings.Builder
+	sb.WriteString(`<style>
+	@keyframes k {
+	  from { transform: translateX(0px) rotate(0deg) scale(1); color: rgb(0, 0, 0); box-shadow: 0 0 2px red; filter: blur(0px); left: 10px }
+	  to { transform: translateX(100px) rotate(90deg) scale(2); color: oklch(0.7 0.1 200); box-shadow: 4px 4px 8px blue; filter: blur(4px) brightness(2); left: 20% }
+	}
+	@keyframes m { from { transform: rotate(10deg) translate(5px) } to { transform: scale(2) skewX(10deg) } }
+	.a { position: relative; animation: k 1s linear infinite }
+	.b { animation: m 1s linear infinite }
+	</style><body>`)
+	for i := 0; i < 300; i++ {
+		sb.WriteString(`<div class=a></div><div class=b></div>`)
+	}
+	doc := html.ParseString(sb.String(), html.ParseOptions{})
+	r := style.NewResolver(doc)
+	tl := New()
+	r.Override = tl.Apply
+	tl.SetResolver(r)
+	var all []*dom.Node
+	doc.Walk(func(n *dom.Node) bool {
+		if n.Type == dom.ElementNode {
+			all = append(all, n)
+		}
+		return true
+	})
+	restyle := func() {
+		for _, n := range all {
+			r.Style(n)
+		}
+	}
+	restyle()
+	now := time.Duration(0)
+	tl.Update(doc, r, now)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		now += 16 * time.Millisecond
+		if tl.Update(doc, r, now) {
+			r.InvalidateElements(tl.Dirty())
+		}
+		restyle()
+	}
+}
+
+// Style changes on elements with `transition: all` (every animatable
+// longhand is compared, changed ones checked for interpolability).
+func BenchmarkTransitionAllStart(b *testing.B) {
+	var sb strings.Builder
+	sb.WriteString(`<style>.t { transition: all 1s; width: 10px; color: red } .t.on { width: 20px; color: blue }</style><body>`)
+	for i := 0; i < 1000; i++ {
+		sb.WriteString(`<div class=t></div>`)
+	}
+	doc := html.ParseString(sb.String(), html.ParseOptions{})
+	r := style.NewResolver(doc)
+	tl := New()
+	r.Override = tl.Apply
+	tl.SetResolver(r)
+	var all []*dom.Node
+	doc.Walk(func(n *dom.Node) bool {
+		if n.Type == dom.ElementNode && n.GetAttr("class") == "t" {
+			all = append(all, n)
+		}
+		return true
+	})
+	for _, n := range all {
+		r.Style(n)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		cls := "t on"
+		if i%2 == 1 {
+			cls = "t"
+		}
+		for _, n := range all {
+			n.SetAttribute("class", cls)
+		}
+		r.InvalidateStyles()
+		for _, n := range all {
+			r.Style(n)
+		}
+		tl.Update(doc, r, time.Duration(i+1)*time.Millisecond)
+	}
+}

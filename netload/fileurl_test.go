@@ -41,7 +41,7 @@ func TestFileURLToPathWindows(t *testing.T) {
 		"file:///C:\\x\\y.html":                     `C:\x\y.html`,
 		"file:///C:/x%5Cy.html":                     `C:\x\y.html`,
 		"file://server/share/x/y.html":              `\\server\share\x\y.html`,
-		"file://Server.example/share/":              `\\Server.example\share\`,
+		"file://Server.example/share/":              `\\server.example\share\`, // hosts are lowercased (UNC names are case-insensitive)
 		"file:////server/share/x":                   `\\server\share\x`,
 		"file:///Users/x/a.html":                    `\Users\x\a.html`,
 		"file:///C:/console.txt":                    `C:\console.txt`,

@@ -3,7 +3,6 @@ package webapi
 import (
 	"strings"
 
-	"browser/dom"
 	"browser/js"
 )
 
@@ -270,8 +269,11 @@ func (c *directClone) clone(v js.Value, depth int) (js.Value, error) {
 // RegisterCloneable types) through its serialized form.
 func (c *directClone) platformObject(o *js.Object, h any, v js.Value) (js.Value, error) {
 	w := c.w
-	if de, ok := h.(*dom.DOMException); ok {
+	if de, ok := domExceptionOf(h); ok {
 		r := w.newDOMException(de.Name, de.Message)
+		if q, ok := h.(*quotaExceededError); ok {
+			w.setQuota(r, q)
+		}
 		c.memo[o] = r
 		return r, nil
 	}

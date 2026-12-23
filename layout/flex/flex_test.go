@@ -532,6 +532,30 @@ func TestIntrinsicWidths(t *testing.T) {
 	check(t, "empty", mn+mx, 0)
 }
 
+// An empty auto-width item with aspect-ratio and a definite height
+// contributes its transferred width (cdiscount.com header logo: 0 px wide
+// inside content-sized flex wrappers).
+func TestIntrinsicWidthsAspectRatio(t *testing.T) {
+	ar := func(h float64, more ...func(*css.ComputedStyle)) *fake {
+		return newFake(0, 0, 0, append([]func(*css.ComputedStyle){func(cs *css.ComputedStyle) {
+			cs.AspectRatio = css.AspectRatio{Ratio: 4.6, W: 4.6, H: 1}
+			cs.Height = css.Px(h)
+		}}, more...)...)
+	}
+	mn, mx := IntrinsicWidths(container(0, fc.Indefinite), items(ar(38)))
+	check(t, "ratio min", mn, 174.8)
+	check(t, "ratio max", mx, 174.8)
+	// content-box ratio plus horizontal padding; max-height clamps the height
+	mn, _ = IntrinsicWidths(container(0, fc.Indefinite), items(ar(38, func(cs *css.ComputedStyle) {
+		cs.PaddingLeft = css.Px(5)
+		cs.MaxHeight = css.Px(20)
+	})))
+	check(t, "ratio padding", mn, 92+5)
+	// percentage heights are indefinite here: content widths
+	_, mx = IntrinsicWidths(container(0, fc.Indefinite), items(ar(38, func(cs *css.ComputedStyle) { cs.Height = css.Pct(50) })))
+	check(t, "ratio pct height", mx, 0)
+}
+
 func TestGarbageInput(t *testing.T) {
 	nan, inf := math.NaN(), math.Inf(1)
 	mods := []func(*css.ComputedStyle){

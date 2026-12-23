@@ -1,0 +1,8 @@
+{
+  "title": "-webkit-line-clamp:1 title in a max-content-sized box shows its whole text (no clamp, no ellipsis)",
+  "source": "original",
+  "probes": [
+    {"js": "['t1','t2','t3','t4'].map(function(i){var e=document.getElementById(i);var r=document.createRange();r.selectNodeContents(e);return [i,Math.round(r.getBoundingClientRect().width)]})"},
+    {"pixels": true, "clip": [0, 50, 500, 200]}
+  ]
+}

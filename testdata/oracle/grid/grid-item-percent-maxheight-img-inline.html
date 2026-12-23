@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>percentage max-height inside a grid item with height:100%</title>
+<style>body{margin:0;font:14px sans-serif}
+.c{display:grid;justify-items:center;align-items:center;grid-template-rows:minmax(0,1fr);height:240px;padding:0 96px;background:#eee}
+.item{grid-area:1/1;height:100%;max-height:230px;margin:0 48px;text-align:center;outline:2px solid red}
+img{max-height:100%;max-width:100%;object-fit:contain;width:auto;vertical-align:bottom}
+</style></head><body>
+<p>Expected (Chromium, Firefox): the 1000x400 image is limited to the red 230px-tall grid item (img 575x230).
+Actual (browser-go): max-height:100% is ignored, the image is 400px tall and overflows the box (google.com doodle overlaps the search box).</p>
+<div class="c"><div class="item"><div style="height:calc(100% - 400px)"></div><a href="#"><picture><img id="i" width="1000" height="400" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1000' height='400'%3E%3Crect width='1000' height='400' fill='%2399c'/%3E%3Ccircle cx='500' cy='200' r='190' fill='%23c33'/%3E%3C/svg%3E"></picture></a></div></div>
+<p id="out"></p>
+<script>onload=function(){var r=document.getElementById('i').getBoundingClientRect();document.getElementById('out').textContent='img '+Math.round(r.width)+'x'+Math.round(r.height)}</script>
+</body></html>

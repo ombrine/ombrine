@@ -1,0 +1,8 @@
+{
+  "title": "CSS transitions start on an element whose script animation animates the same property (before-change style excludes script animations), and after finished or cancelled ones",
+  "probes": [
+    {
+      "js": "window.out"
+    }
+  ]
+}

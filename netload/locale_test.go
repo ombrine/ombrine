@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -65,7 +66,7 @@ func TestAcceptLanguage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if want := AcceptLanguageOf(SystemLanguages()); got != want {
-		t.Errorf("default Accept-Language %q, want the OS locale's %q", got, want)
+		t.Errorf("default Accept-Language %q, want the process-wide %q", got, want)
 	}
 	l.AcceptLanguage = "de-DE,de;q=0.9"
 	if _, err := l.Fetch(context.Background(), Request{URL: mustURL(t, srv.URL+"/"), Dest: DestDocument}); err != nil {
@@ -73,6 +74,59 @@ func TestAcceptLanguage(t *testing.T) {
 	}
 	if got != "de-DE,de;q=0.9" || !reflect.DeepEqual(l.Languages(), []string{"de-DE", "de"}) {
 		t.Errorf("explicit Accept-Language: header %q, Languages %v", got, l.Languages())
+	}
+}
+
+// The process-wide list is en-US whatever the environment says (headless
+// runs and tests are reproducible); the GUI installs OSLanguages, and the
+// Accept-Language header and Loader.Languages (navigator.languages) follow.
+func TestSystemLanguages(t *testing.T) {
+	defer SetSystemLanguages(nil)
+	t.Setenv("LANGUAGE", "")
+	t.Setenv("LC_ALL", "")
+	t.Setenv("LC_MESSAGES", "")
+	t.Setenv("LANG", "fr_FR.UTF-8@euro")
+	SetSystemLanguages(nil)
+	if got := SystemLanguages(); !reflect.DeepEqual(got, []string{"en-US", "en"}) {
+		t.Errorf("default %v, want en-US,en", got)
+	}
+	osl := OSLanguages()
+	if !reflect.DeepEqual(osl, []string{"fr-FR", "fr", "en-US", "en"}) && runtime.GOOS != "windows" {
+		t.Errorf("OSLanguages with LANG=fr_FR.UTF-8@euro: %v", osl)
+	}
+	t.Setenv("LANG", "C")
+	if got := OSLanguages(); !reflect.DeepEqual(got, []string{"en-US", "en"}) && runtime.GOOS != "windows" {
+		t.Errorf("OSLanguages with LANG=C: %v", got)
+	}
+
+	SetSystemLanguages(osl)
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Header.Get("Accept-Language") }))
+	defer srv.Close()
+	l := &Loader{}
+	if _, err := l.Fetch(context.Background(), Request{URL: mustURL(t, srv.URL+"/"), Dest: DestDocument}); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		if got != "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7" || !reflect.DeepEqual(l.Languages(), []string{"fr-FR", "fr", "en-US", "en"}) {
+			t.Errorf("OS locale fr_FR: Accept-Language %q, Languages %v", got, l.Languages())
+		}
+	}
+
+	// explicit lists are kept as given (canonicalized, deduplicated, capped)
+	for _, c := range []struct {
+		in   []string
+		want []string
+	}{
+		{[]string{"de-de", " fr", "de-DE", "C", "x-bad"}, []string{"de-DE", "fr"}},
+		{[]string{"", "POSIX"}, []string{"en-US", "en"}},
+		{strings.Split(strings.Repeat("aa,bb,cc,dd,", 20), ","), []string{"aa", "bb", "cc", "dd"}},
+		{strings.Split("aa,ab,ac,ad,ae,af,ag,ah,ai,aj", ","), []string{"aa", "ab", "ac", "ad", "ae", "af", "ag", "ah"}},
+	} {
+		SetSystemLanguages(c.in)
+		if got := SystemLanguages(); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("SetSystemLanguages(%q): %v, want %v", c.in, got, c.want)
+		}
 	}
 }
 

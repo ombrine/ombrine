@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>background-clip:text clips to the glyphs of the box's text and ::before content (icon-font gradient icon)</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.g{position:absolute;left:20px;top:20px;font:40px/80px "DejaVu Sans",sans-serif;padding:0 20px;
+ -webkit-background-clip:text;background-clip:text;background-color:#c00000;background-image:linear-gradient(90deg,#c00000,#c00000);
+ color:#0000;-webkit-text-fill-color:transparent;display:inline}
+.g::before{content:"."}
+.h{position:absolute;left:20px;top:140px;font:40px/80px "DejaVu Sans",sans-serif;padding:0 20px;
+ -webkit-background-clip:text;background-clip:text;background-image:linear-gradient(90deg,#00c000,#00c000);color:transparent}
+.e{position:absolute;left:300px;top:20px;width:200px;height:80px;-webkit-background-clip:text;background-clip:text;background-color:#0000c0}
+.d{position:absolute;left:300px;top:140px;font:bold 60px/80px "DejaVu Sans",sans-serif;color:#000;-webkit-text-fill-color:transparent;
+ -webkit-background-clip:text;background-clip:text;background-image:linear-gradient(#c0c000,#c0c000)}
+</style></head>
+<body><span class="g" id="a"></span><div class="h" id="b">.</div><div class="e" id="c"></div><div class="d" id="d"><span>H</span></div></body></html>

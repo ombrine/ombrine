@@ -2,6 +2,55 @@
  "comment": "WPT expectations for css/css-fonts/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
  "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
  "tests": {
+  "/css/css-fonts/discrete-no-interpolation.html": {
+   "fail": [
+    "CSS Animations: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (-0.3) should be [initial]",
+    "CSS Animations: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0) should be [initial]",
+    "CSS Animations: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.3) should be [initial]",
+    "CSS Animations: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.5) should be [historical-forms]",
+    "CSS Animations: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.6) should be [historical-forms]",
+    "CSS Animations: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (1) should be [historical-forms]",
+    "CSS Animations: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (1.5) should be [historical-forms]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (-0.3) should be [initial]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0) should be [initial]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.3) should be [initial]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.5) should be [historical-forms]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.6) should be [historical-forms]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (1) should be [historical-forms]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (1.5) should be [historical-forms]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (-0.3) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.3) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.5) should be [historical-forms]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.6) should be [historical-forms]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (1) should be [historical-forms]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (1.5) should be [historical-forms]",
+    "CSS Transitions with transition: all: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (-0.3) should be [historical-forms]",
+    "CSS Transitions with transition: all: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0) should be [historical-forms]",
+    "CSS Transitions with transition: all: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.3) should be [historical-forms]",
+    "CSS Transitions with transition: all: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.5) should be [historical-forms]",
+    "CSS Transitions with transition: all: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.6) should be [historical-forms]",
+    "CSS Transitions with transition: all: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (1) should be [historical-forms]",
+    "CSS Transitions with transition: all: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (1.5) should be [historical-forms]",
+    "CSS Transitions: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (-0.3) should be [historical-forms]",
+    "CSS Transitions: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0) should be [historical-forms]",
+    "CSS Transitions: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.3) should be [historical-forms]",
+    "CSS Transitions: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.5) should be [historical-forms]",
+    "CSS Transitions: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.6) should be [historical-forms]",
+    "CSS Transitions: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (1) should be [historical-forms]",
+    "CSS Transitions: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (1.5) should be [historical-forms]",
+    "Web Animations: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (-0.3) should be [initial]",
+    "Web Animations: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0) should be [initial]",
+    "Web Animations: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.3) should be [initial]",
+    "Web Animations: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.5) should be [historical-forms]",
+    "Web Animations: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (0.6) should be [historical-forms]",
+    "Web Animations: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (1) should be [historical-forms]",
+    "Web Animations: property \u003cfont-variant-alternates\u003e from [initial] to [historical-forms] at (1.5) should be [historical-forms]"
+   ]
+  },
+  "/css/css-fonts/font-stretch-interpolation-math-functions.html": {
+   "fail_others": true
+  },
   "/css/css-fonts/parsing/font-computed.html": {
    "fail": [
     "Property font value '100 normal normal italic medium/normal Non-Generic Example Family Name'",
@@ -132,8 +181,12 @@
    "fail": [
     "font-stretch: 75% 125% is valid",
     "font-stretch: auto is valid",
+    "font-width and font-stretch address the same descriptor",
+    "font-width: 125% is valid",
     "font-width: 75% 125% is valid",
-    "font-width: auto is valid"
+    "font-width: auto is valid",
+    "font-width: condensed is valid",
+    "font-width: normal is valid"
    ]
   },
   "/css/css-fonts/parsing/font-family-computed.html": {
@@ -175,23 +228,6 @@
     "Property font-language-override value '\"KSW\"'",
     "Property font-language-override value '\"en  \"'",
     "Property font-language-override value 'normal'"
-   ]
-  },
-  "/css/css-fonts/parsing/font-language-override-invalid.html": {
-   "fail": [
-    "e.style['font-language-override'] = \"\\\"ENG  \\\"\" should not set the property value",
-    "e.style['font-language-override'] = \"\\\"\\\"\" should not set the property value",
-    "e.style['font-language-override'] = \"\\\"turkish\\\"\" should not set the property value",
-    "e.style['font-language-override'] = \"\\\"xøx\\\"\" should not set the property value",
-    "e.style['font-language-override'] = \"auto\" should not set the property value",
-    "e.style['font-language-override'] = \"normal \\\"ksw\\\"\" should not set the property value"
-   ]
-  },
-  "/css/css-fonts/parsing/font-language-override-valid.html": {
-   "fail": [
-    "e.style['font-language-override'] = \"\\\" en \\\"\" should set the property value",
-    "e.style['font-language-override'] = \"\\\"ENG \\\"\" should set the property value",
-    "e.style['font-language-override'] = \"\\\"en  \\\"\" should set the property value"
    ]
   },
   "/css/css-fonts/parsing/font-palette-computed.html": {
@@ -247,7 +283,6 @@
   "/css/css-fonts/parsing/font-size-adjust-valid.html": {
    "fail": [
     "e.style['font-size-adjust'] = \"cap-height calc(-0.5)\" should set the property value",
-    "e.style['font-size-adjust'] = \"cap-height calc(10 + (sign(20cqw - 10px) * 5))\" should set the property value",
     "e.style['font-size-adjust'] = \"cap-height from-font\" should set the property value",
     "e.style['font-size-adjust'] = \"ch-width from-font\" should set the property value",
     "e.style['font-size-adjust'] = \"ex-height 0.5\" should set the property value",
@@ -275,8 +310,7 @@
    "fail": [
     "e.style['font-style'] = \"oblique 0deg\" should set the property value",
     "e.style['font-style'] = \"oblique calc(-100deg)\" should set the property value",
-    "e.style['font-style'] = \"oblique calc(100deg)\" should set the property value",
-    "e.style['font-style'] = \"oblique calc(30deg + (sign(2cqw - 10px) * 5deg))\" should set the property value"
+    "e.style['font-style'] = \"oblique calc(100deg)\" should set the property value"
    ]
   },
   "/css/css-fonts/parsing/font-synthesis-computed.html": {
@@ -374,36 +408,37 @@
   "/css/css-fonts/parsing/font-weight-valid.html": {
    "fail": [
     "e.style['font-weight'] = \"calc(-100)\" should set the property value",
-    "e.style['font-weight'] = \"calc(0)\" should set the property value",
-    "e.style['font-weight'] = \"calc(100 + (sign(20cqw - 10px) * 5))\" should set the property value"
+    "e.style['font-weight'] = \"calc(0)\" should set the property value"
    ]
   },
   "/css/css-fonts/parsing/font-width-computed.html": {
-   "fail": [
-    "Property font-stretch value 'calc(-100%)'",
-    "Property font-stretch value 'calc(0%)'",
-    "Property font-stretch value 'calc(100% + (sign(20cqw - 10px) * 5%))'",
-    "Property font-stretch value 'calc(100% + 100%)'",
-    "Property font-stretch value 'calc(100%)'",
-    "Property font-width value 'calc(-100%)'",
-    "Property font-width value 'calc(0%)'",
-    "Property font-width value 'calc(100% + (sign(20cqw - 10px) * 5%))'",
-    "Property font-width value 'calc(100% + 100%)'",
-    "Property font-width value 'calc(100%)'"
+   "fail_others": true,
+   "pass": [
+    "Property font-stretch value '234.5%'",
+    "Property font-stretch value 'condensed'",
+    "Property font-stretch value 'expanded'",
+    "Property font-stretch value 'extra-condensed'",
+    "Property font-stretch value 'extra-expanded'",
+    "Property font-stretch value 'normal'",
+    "Property font-stretch value 'semi-condensed'",
+    "Property font-stretch value 'semi-expanded'",
+    "Property font-stretch value 'ultra-condensed'",
+    "Property font-stretch value 'ultra-expanded'"
    ]
   },
   "/css/css-fonts/parsing/font-width-valid.html": {
-   "fail": [
-    "e.style['font-stretch'] = \"calc(-100%)\" should set the property value",
-    "e.style['font-stretch'] = \"calc(0%)\" should set the property value",
-    "e.style['font-stretch'] = \"calc(100% + (sign(20cqw - 10px) * 5%))\" should set the property value",
-    "e.style['font-stretch'] = \"calc(100% + 100%)\" should set the property value",
-    "e.style['font-stretch'] = \"calc(100%)\" should set the property value",
-    "e.style['font-width'] = \"calc(-100%)\" should set the property value",
-    "e.style['font-width'] = \"calc(0%)\" should set the property value",
-    "e.style['font-width'] = \"calc(100% + (sign(20cqw - 10px) * 5%))\" should set the property value",
-    "e.style['font-width'] = \"calc(100% + 100%)\" should set the property value",
-    "e.style['font-width'] = \"calc(100%)\" should set the property value"
+   "fail_others": true,
+   "pass": [
+    "e.style['font-stretch'] = \"234.5%\" should set the property value",
+    "e.style['font-stretch'] = \"condensed\" should set the property value",
+    "e.style['font-stretch'] = \"expanded\" should set the property value",
+    "e.style['font-stretch'] = \"extra-condensed\" should set the property value",
+    "e.style['font-stretch'] = \"extra-expanded\" should set the property value",
+    "e.style['font-stretch'] = \"normal\" should set the property value",
+    "e.style['font-stretch'] = \"semi-condensed\" should set the property value",
+    "e.style['font-stretch'] = \"semi-expanded\" should set the property value",
+    "e.style['font-stretch'] = \"ultra-condensed\" should set the property value",
+    "e.style['font-stretch'] = \"ultra-expanded\" should set the property value"
    ]
   },
   "/css/css-fonts/parsing/palette-mix-computed.html": {

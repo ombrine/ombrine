@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>URL records shared by URL, a/area decomposition, base URLs, IDNA, URLSearchParams init and URLPattern</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<a id="a" href="https://u:p@Example.COM:8080/a b/c?q=1#f">x</a>
+<script>
+function h(s,b){try{return new URL(s,b).href}catch(e){return e.name}}
+function A(href){var a=document.createElement("a");a.href=href;return a}
+T("anchorGetters",function(){var a=document.getElementById("a");return [a.href,a.protocol,a.username,a.password,a.host,a.hostname,a.port,a.pathname,a.search,a.hash,a.origin]});
+T("anchorCredentials",function(){return [A("https://test:@test").href,A("https://:@test").href,A("non-special://test:@test/x").href]});
+T("anchorSetters",function(){var a=A("http://h.test/p?x#y");var r=[];a.protocol="https";r.push(a.href);a.host="other.test:81";r.push(a.href);a.hostname="h2.test";r.push(a.href);a.port="";r.push(a.href);a.pathname="a b/../c";r.push(a.href);a.search="z=1 2";r.push(a.href);a.hash="h h";r.push(a.href);a.username="me";a.password="pw";r.push(a.href);a.protocol="foo";r.push(a.href);return r});
+T("anchorInvalid",function(){var a=A("http://[::1");return [a.href,a.protocol,a.host,a.origin,(a.hostname="x",a.getAttribute("href"))]});
+T("anchorNoHref",function(){var a=document.createElement("a");return [a.href,a.protocol,a.host,a.pathname]});
+T("anchorFile",function(){return [A("file:/example.com/").href,A("file://example:1/").href,A("file://h.test/x").href]});
+// Chromium 156 does not encode a space before ?/# in opaque paths yet
+// (URL Standard 2025; WPT url-constructor checks it), so not probed here.
+T("opaqueSpaces",function(){return [h("mailto:a b"),h("javascript:alert(\" \u0001 \u03b2 \")")]});
+T("hosts",function(){return ["http://ExAmPlE.CoM/","http://bücher.test/","http://faß.test/","http://0x7f.1/","http://[::ffff:1.2.3.4]/","http://a.b.c.xn--pokxncvks/","http://xn--zca.test/","file://xn--/p","sc://ñ/"].map(function(s){return h(s)})});
+T("searchParamsRecord",function(){return [String(new URLSearchParams({"a\u0000b":"1","c\uD83D":"2","d\u1234":"3"})),String(new URLSearchParams("%FE%FF=1")),new URLSearchParams("%FE%FF").keys().next().value.length]});
+T("searchParamsIterator",function(){var p=new URLSearchParams("a=b");p[Symbol.iterator]=function*(){yield ["c","d"]};return String(new URLSearchParams(p))});
+T("searchSetterParams",function(){var u=new URL("https://h/?a");u.search="\tx=1";return [u.search,[...u.searchParams.keys()].join()]});
+T("urlpattern",function(){var p=new URLPattern({pathname:"/books/:id(\\d+)"});var m=p.exec("https://example.com/books/123");return [p.pathname,p.protocol,p.test("https://e.com/books/x"),m&&m.pathname.groups.id,m&&m.pathname.input]});
+T("urlpatternString",function(){var p=new URLPattern("https://*.example.com/:a/*?q=:v#h");var m=p.exec("https://www.example.com/x/y/z?q=1#h");return [p.hostname,p.pathname,p.search,p.hash,m&&m.hostname.groups[0],m&&m.pathname.groups.a,m&&m.pathname.groups[0],m&&m.search.groups.v]});
+T("urlpatternBase",function(){var p=new URLPattern("../x/:y","https://example.com/a/b/c");return [p.protocol,p.hostname,p.pathname,p.test("https://example.com/a/x/1")]});
+T("urlpatternErrors",function(){var r=[];["(","https://[","/:id(\\d+","{"].forEach(function(s){try{new URLPattern(s);r.push("ok")}catch(e){r.push(e.name)}});return r});
+T("urlpatternIgnoreCase",function(){var p=new URLPattern({pathname:"/ABC"},{ignoreCase:true});return [p.test({pathname:"/abc"}),new URLPattern({pathname:"/ABC"}).test({pathname:"/abc"}),p.hasRegExpGroups,new URLPattern({pathname:"/(\\d+)"}).hasRegExpGroups]});
+T("windowOpenInvalid",function(){try{window.open("http://[::1");return "no throw"}catch(e){return e.name}});
+T("webkitURL",function(){return [typeof webkitURL, webkitURL===URL]});
+</script>
+</body></html>

@@ -91,6 +91,7 @@ func (r *Resolver) dropContainerDeps(n *dom.Node) bool {
 	if _, ok := r.pseudo[n]; ok {
 		delete(r.pseudo, n)
 		r.layoutChanged()
+		r.noteChanged(n)
 	}
 	if _, ok := r.cache[n]; !ok {
 		// uncached: so are its flat-tree descendants (style() caches
@@ -134,6 +135,7 @@ func (r *Resolver) dropContainerDeps(n *dom.Node) bool {
 			}
 			delete(r.cache, x)
 			delete(r.pseudo, x)
+			r.noteChanged(x)
 			dropped = true
 			if x.LocalName == "slot" && x.Namespace == dom.NamespaceHTML {
 				addSlot(x)

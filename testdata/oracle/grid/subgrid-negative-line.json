@@ -1,0 +1,11 @@
+{
+  "title": "Negative grid-row line in a row-subgridded grid resolves against the subgrid's inherited lines (notion.com pricing headers)",
+  "source": "original",
+  "probes": [
+    {"layout": "#a"},
+    {"layout": "#b"},
+    {"layout": "#c1"},
+    {"layout": "#c2"},
+    {"css": "#sub", "prop": "grid-template-columns"}
+  ]
+}

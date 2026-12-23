@@ -376,12 +376,14 @@ func (p *Page) settingsPage(q url.Values, action func() bool) string {
 					prof.History().Clear()
 				case "cookies":
 					prof.Cookies().Clear()
+					bfSiteDataCleared()
 				case "cache":
 					prof.Cache().Clear()
 				case "hsts":
 					prof.HSTS().Clear()
 				case "sitedata":
 					prof.ClearAllSiteData()
+					bfSiteDataCleared()
 				}
 			}
 			_ = prof.Flush()

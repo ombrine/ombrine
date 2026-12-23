@@ -8,6 +8,7 @@ package layout
 import (
 	"fmt"
 	"image"
+	"maps"
 	"math"
 	"runtime/debug"
 	"sync/atomic"
@@ -44,6 +45,9 @@ type Tree struct {
 	scrollY float64
 	docW    float64
 	docH    float64
+	ovEsc   []ovEscape // computeOverflow: escaped abspos overflow awaiting its containing block
+
+	anchorMem *anchorMem // last successful position options (anchor.go), shared along the lineage
 
 	lc       *lctx // fonts for painting
 	paintGen int
@@ -61,7 +65,10 @@ type Tree struct {
 	// tiled paint cache support (bands.go)
 	split       splitInfo
 	styleHashes map[*css.ComputedStyle]uint64
-	nonce       uint64
+	// oldStyleHashes are the previous tree's (read only: styles carry
+	// over between layouts, their hashes too)
+	oldStyleHashes map[*css.ComputedStyle]uint64
+	nonce          uint64
 
 	textMaps map[*Box]*textMap // text offset maps (selection queries)
 	order    map[*dom.Node]int // DOM preorder index (selection queries)
@@ -77,6 +84,15 @@ type Tree struct {
 	// incremental layout (incremental.go)
 	old       *Box               // previous tree's root (first pass of a Relayout)
 	oldIdx    map[*dom.Node]*Box // previous tree's principal boxes
+	oldEpoch  uint64             // previous tree's epoch
+	oldImg    map[*dom.Node]bool // <img> elements whose image changed since the previous tree (NoteImagesChanged)
+	imgDirty  map[*dom.Node]bool // NoteImagesChanged since this layout
+	epoch     uint64             // resolver change epoch the boxes were built at (style.Resolver.ChangeEpoch)
+	keepPass  uint32             // carry pass of this layout pass (Box.kept; 0: nothing kept)
+	geo       uint32             // layout pass whose clean roots the whole-tree passes skip (cleanRoot; 0 outside layoutWith)
+	env       *spEnv             // shared with the trees of the same lineage (display.go)
+	rootSp    *spatial           // root and fixed spatial nodes of the lineage
+	fixedSp   *spatial
 	guessed   map[*dom.Node]uint8
 	fresh     bool               // never carry boxes (differential test oracle)
 	consumed  bool               // boxes were carried into a newer tree
@@ -95,6 +111,8 @@ type Tree struct {
 	dlLazy    bool                           // the display list items are still to be built (lazyDisplayList)
 	reused    int                            // subtrees the builder reused (statistics)
 	hits      int                            // layout cache hits (statistics)
+	hix       *hitIndex                      // hit-test index of dl (hitindex.go)
+	scrollGen uint64                         // counts SetScroll calls (HitState)
 }
 
 // lctx carries per-layout state.
@@ -116,6 +134,16 @@ type lctx struct {
 	quirks    bool // quirks-mode document (body/html fill and percentage height quirks)
 
 	clamp *clampState // active -webkit-line-clamp context (lineclamp.go)
+
+	anchors *anchorIndex // anchor names and tree order of this pass (anchor.go; built on first use)
+
+	// mmH is the percentage-resolution height (containing block content
+	// height) of the box whose intrinsic widths are being computed, when
+	// mmHOK (intrinsic.go basisH): replaced descendants resolve
+	// percentage (min-/max-)heights against it, as Blink's min/max sizes
+	// use the percentage resolution block size.
+	mmH   float64
+	mmHOK bool
 
 	// incremental layout (incremental.go)
 	noCache   int    // > 0 inside multicol containers / vertical roots
@@ -162,8 +190,16 @@ func layoutWith(doc *dom.Document, r *style.Resolver, res resource.Provider, vp 
 	t.quirks = doc.Mode == dom.Quirks
 	t.fresh = fresh
 	if prev != nil && !fresh {
+		if prev.doc == doc {
+			t.anchorMem = prev.anchorMem // anchor.go
+		}
 		if prev.reusable(doc, r, res, vp) {
-			t.old, t.oldIdx = prev.Root, prev.boxOf
+			t.old, t.oldIdx, t.oldEpoch = prev.Root, prev.boxOf, prev.epoch
+			t.oldImg = prev.imgDirty
+			// carried boxes keep their spatial nodes, which reach the tree
+			// through the lineage's env (assign points it at t)
+			t.env, t.rootSp, t.fixedSp = prev.env, prev.rootSp, prev.fixedSp
+			t.oldStyleHashes = prev.styleHashes
 			t.svgCache, t.svgCacheBytes = prev.svgCache, prev.svgCacheBytes
 			t.prevAnon, t.prevProp = prev.anon, prev.prop
 			prev.consumed = true
@@ -196,6 +232,7 @@ func layoutWith(doc *dom.Document, r *style.Resolver, res resource.Provider, vp 
 			}
 		}
 		tr.poll = nil // queries on the finished tree must never poll
+		tr.geo = 0    // later whole-tree passes (RestylePaint) see changes no layout made
 	}()
 	// Classic (space-reserving) scrollbars need a second pass when an
 	// overflow: auto container turns out to overflow, or when the guess
@@ -281,19 +318,26 @@ func layoutWith(doc *dom.Document, r *style.Resolver, res resource.Provider, vp 
 func (t *Tree) layoutPass(vsbKnown bool) {
 	// the boxes of the previous pass (or of the previous tree) are
 	// carried into this one where nothing changed (incremental.go)
-	old, oldIdx := t.Root, t.boxOf
+	old, oldIdx, since := t.Root, t.boxOf, t.epoch
+	var imgs map[*dom.Node]bool // (later passes: no image changed since the previous pass)
 	if old == nil {
-		old, oldIdx = t.old, t.oldIdx
+		old, oldIdx, since, imgs = t.old, t.oldIdx, t.oldEpoch, t.oldImg
 	}
-	t.old, t.oldIdx = nil, nil
+	t.old, t.oldIdx, t.oldImg = nil, nil, nil
 	if t.fresh || t.noReuse || t.lc != nil && t.lc.degraded > 0 {
 		old = nil
 	}
 	t.Root, t.boxOf, t.dl, t.textMaps = nil, map[*dom.Node]*Box{}, nil, nil
 	t.tick()
 	t.pre = nil
+	t.epoch = 0
+	if t.r != nil && t.doc != nil && t.buildRoot == nil {
+		// what changes after this point is reported to the next layout
+		// (prebuild.go: unchanged subtrees are not visited)
+		t.epoch = t.r.ChangeEpoch()
+	}
 	if old != nil && t.buildRoot == nil {
-		t.pre = t.prepareReuse(old, oldIdx) // prebuild.go
+		t.pre = t.prepareReuse(old, oldIdx, since, imgs) // prebuild.go
 	}
 	vp := t.vp
 	bd := &builder{t: t, r: t.r}
@@ -303,6 +347,7 @@ func (t *Tree) layoutPass(vsbKnown bool) {
 	} else {
 		root = bd.buildTree(t.doc)
 	}
+	t.keepPass = 0
 	if root != nil && old != nil && t.buildRoot == nil {
 		root = t.carry(root, old, oldIdx)
 	}
@@ -322,8 +367,8 @@ func (t *Tree) layoutPass(vsbKnown bool) {
 			t.vsb = t.viewportScrollbarSize() // most large documents overflow
 		}
 	}
-	t.indexBoxes()
-	t.prefetchImages()
+	t.indexBoxes(old, oldIdx)
+	t.prefetchImages(nil)
 	lvp := vp
 	lvp.W = math.Max(0, vp.W-t.vsb)
 	l := &lctx{t: t, r: t.r, res: t.res, fonts: t.res.Fonts(), vp: lvp, fontLocal: map[fontKey]*fontInfo{}, gen: 1, absq: map[*Box][]*Box{}, icb: root}
@@ -335,11 +380,15 @@ func (t *Tree) layoutPass(vsbKnown bool) {
 	l.fontGen = l.fonts.Generation()
 	l.pass = lpassSeq.Add(1)
 	t.lc = l
+	t.geo = 0
 	l.layoutRoot(root)
 	l.settlePending(0)
 	l.clearUnlaid()
+	if !t.fresh {
+		t.geo = l.pass // unchanged subtrees are skipped below (cleanRoot)
+	}
 	t.computeOverflow()
-	subStats(root, 0) // prebuild.go
+	t.subStats(root, 0) // prebuild.go
 }
 
 func clampVP(v, def float64) float64 {
@@ -353,8 +402,15 @@ func clampVP(v, def float64) float64 {
 }
 
 // indexBoxes records the principal box of every node (first box in tree
-// order that is not a pseudo-element box).
-func (t *Tree) indexBoxes() {
+// order that is not a pseudo-element box). With the previous tree old
+// (index oldIdx) it updates a copy of the old index instead: the entries
+// of the old boxes this pass did not keep are dropped and those of the
+// new boxes added, so only the changed parts of both trees are visited.
+func (t *Tree) indexBoxes(old *Box, oldIdx map[*dom.Node]*Box) {
+	if old != nil && t.keepPass != 0 && len(oldIdx) > 0 && t.indexChanges(old, oldIdx) {
+		return
+	}
+	t.boxOf = map[*dom.Node]*Box{}
 	walkBoxes(t.Root, func(b *Box) bool {
 		t.tick()
 		if b.Node != nil && b.pseudo == css.PseudoNone {
@@ -364,6 +420,58 @@ func (t *Tree) indexBoxes() {
 		}
 		return true
 	})
+}
+
+// indexChanges is the incremental part of indexBoxes. It returns false
+// (t.boxOf is then rebuilt) when it cannot tell the principal box of a
+// node: an element with several boxes (inline continuations) split
+// between kept and rebuilt parts.
+func (t *Tree) indexChanges(old *Box, oldIdx map[*dom.Node]*Box) bool {
+	idx := maps.Clone(oldIdx)
+	keep := t.keepPass
+	var inl []*dom.Node
+	walkBoxes(old, func(b *Box) bool {
+		t.tick()
+		if b.kept == keep {
+			return false // in the new tree, with its subtree
+		}
+		if n := b.Node; n != nil && b.pseudo == css.PseudoNone && idx[n] == b {
+			delete(idx, n)
+			if b.kind == kindInline {
+				inl = append(inl, n)
+			}
+		}
+		return true
+	})
+	ok := true
+	walkBoxes(t.Root, func(b *Box) bool {
+		t.tick()
+		if !ok || b.kept == keep {
+			return false
+		}
+		if n := b.Node; n != nil && b.pseudo == css.PseudoNone {
+			if e, have := idx[n]; have {
+				if e.idxMark != keep {
+					ok = false // also in a kept subtree: which comes first?
+				}
+				return true
+			}
+			idx[n] = b
+			b.idxMark = keep
+		}
+		return true
+	})
+	for _, n := range inl {
+		if _, have := idx[n]; !have && n.IsConnected() {
+			if cs := t.r.Style(n); cs != nil && !cs.Display.IsNone() {
+				ok = false // its other boxes may lie in a kept subtree
+			}
+		}
+	}
+	if ok {
+		t.boxOf = idx
+	}
+	return ok
 }
 
 // walkBoxes visits b and its descendants in pre-order (iteratively).
@@ -394,7 +502,7 @@ func walkBoxes(b *Box, fn func(*Box) bool) {
 func (l *lctx) layoutRoot(root *Box) {
 	cbW, cbH := l.vp.W, l.vp.H
 	l.resolveEdges(root, cbW)
-	root.W = l.blockWidth(root, cbW, cbW)
+	root.W = l.blockWidthCB(root, cbW, cbW, cbH)
 	f := &bfc{}
 	res := l.layoutInside(root, f, 0, 0, cbH, -1)
 	root.X = root.margin.Left

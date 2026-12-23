@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dombench</title>
+<body>
+<script src="dombench.js"></script>
+<script>
+// Chromium: chromium --headless --dump-dom file:///.../dombench.html
+// prints "name ns/op" lines in <pre id=out>.
+DOMBENCH_setup();
+var res = DOMBENCH_time(300);
+DOMBENCH_root.remove();
+var pre = document.createElement('pre');
+pre.id = 'out';
+pre.textContent = res;
+document.body.appendChild(pre);
+</script>

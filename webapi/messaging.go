@@ -21,6 +21,15 @@ package webapi
 // are portCores too, whose targets are the Worker object and the worker's
 // global scope.
 //
+// Lifetime (HTML "Ports and garbage collection"): nothing roots a port
+// for being owned. Its JS object and core are kept alive by script
+// references, by the entangled peer (peer.peer, then target: a listening
+// port lives while its peer is reachable), by the delivery tasks queued
+// for its messages, and while in transit by the message carrying it. A
+// port that no task, peer or script can reach is collected with its
+// queue; the owner only keeps a weak index (msgState.ports) to close its
+// live ports when it closes.
+//
 // Locking: msgMu guards every portCore field and the BroadcastChannel
 // registry. It is held only for bookkeeping, never while JS runs.
 // Window.Post may be called with msgMu held (host task queues take their
@@ -32,6 +41,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"weak"
 
 	"golang.org/x/net/publicsuffix"
 
@@ -57,8 +67,35 @@ type msgState struct {
 	wks  []*workerHandle // live dedicated workers created by this agent
 	grp  *workerGroup    // the page's worker budget (worker.go)
 	// ports owned by this agent (msgMu): closed with it, so that their
-	// entangled peers in other agents stop referencing it
-	ports map[*portCore]struct{}
+	// entangled peers in other agents stop referencing it. Weak: owning
+	// a port does not keep it alive (see Lifetime above).
+	ports      map[weak.Pointer[portCore]]struct{}
+	portsSwept int // len(ports) after the last sweep of collected entries
+}
+
+// addPortLocked records pc as owned, sweeping the entries of collected
+// ports once the index has doubled since the last sweep (amortized O(1)).
+// msgMu held.
+func (ms *msgState) addPortLocked(pc *portCore) {
+	if ms.ports == nil {
+		ms.ports = map[weak.Pointer[portCore]]struct{}{}
+	}
+	if len(ms.ports) >= 2*max(ms.portsSwept, 32) {
+		for wp := range ms.ports {
+			if wp.Value() == nil {
+				delete(ms.ports, wp)
+			}
+		}
+		ms.portsSwept = len(ms.ports)
+	}
+	ms.ports[weak.Make(pc)] = struct{}{}
+}
+
+// removePortLocked forgets pc. msgMu held.
+func (ms *msgState) removePortLocked(pc *portCore) {
+	if ms != nil && ms.ports != nil {
+		delete(ms.ports, weak.Make(pc))
+	}
 }
 
 // msgDead reports whether messages to w must be dropped (goroutine-safe).
@@ -173,8 +210,8 @@ func (pc *portCore) setOwner(w *Window, target dom.EventTarget) {
 		return
 	}
 	msgMu.Lock()
-	if o := pc.owner; o != nil && o.msg != nil {
-		delete(o.msg.ports, pc)
+	if o := pc.owner; o != nil {
+		o.msg.removePortLocked(pc)
 	}
 	pc.owner, pc.target = w, target
 	pc.gen++
@@ -182,10 +219,7 @@ func (pc *portCore) setOwner(w *Window, target dom.EventTarget) {
 	pc.enabled = false
 	dead := false
 	if w != nil && w.msg != nil && !pc.closed {
-		if w.msg.ports == nil {
-			w.msg.ports = map[*portCore]struct{}{}
-		}
-		w.msg.ports[pc] = struct{}{}
+		w.msg.addPortLocked(pc)
 		dead = w.msg.dead.Load() // closeMessaging may have run already
 	}
 	msgMu.Unlock()
@@ -220,8 +254,8 @@ func closePorts(ps []*portCore) {
 			}
 			dropped = pc.queue
 			pc.queue = nil
-			if o := pc.owner; o != nil && o.msg != nil {
-				delete(o.msg.ports, pc)
+			if o := pc.owner; o != nil {
+				o.msg.removePortLocked(pc)
 			}
 		}
 		msgMu.Unlock()
@@ -419,8 +453,10 @@ func (w *Window) closeMessaging() {
 	}
 	ms.bcs = nil
 	ports := make([]*portCore, 0, len(ms.ports))
-	for pc := range ms.ports {
-		ports = append(ports, pc)
+	for wp := range ms.ports {
+		if pc := wp.Value(); pc != nil {
+			ports = append(ports, pc)
+		}
 	}
 	ms.ports = nil
 	msgMu.Unlock()
@@ -531,6 +567,12 @@ func (w *Window) installBroadcastChannel() {
 		msgMu.Unlock()
 		for _, x := range dests {
 			x := x
+			if x.w.frozenNow() {
+				// a message to a page in the back/forward cache evicts
+				// it (Chromium); it is never delivered
+				x.w.bfEvict("broadcastchannel-message")
+				continue
+			}
 			x.w.Post("posted-message", func() {
 				msgMu.Lock()
 				closed := x.closed

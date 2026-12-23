@@ -26,6 +26,12 @@ func serializeComputedShorthand(name string, v map[string]string, cs *ComputedSt
 		}
 		return strings.Join(parts, " ")
 	}
+	// gap decorations (gaps.go): Chromium omits only the components equal
+	// to the initial value as written (medium/currentcolor never match a
+	// computed value)
+	if s, ok := serializeGapShorthand(name, v, true); ok {
+		return s
+	}
 	switch name {
 	case "border-top", "border-right", "border-bottom", "border-left",
 		"border-block-start", "border-block-end", "border-inline-start", "border-inline-end":
@@ -57,13 +63,6 @@ func serializeComputedShorthand(name string, v map[string]string, cs *ComputedSt
 		return side
 	case "outline":
 		return all("outline-color", "outline-style", "outline-width")
-	case "column-rule":
-		// Chromium omits only the components equal to the initial value
-		// as written (medium/currentcolor never match a computed value).
-		if v["column-rule-style"] == "none" {
-			return all("column-rule-width", "column-rule-color")
-		}
-		return all("column-rule-width", "column-rule-style", "column-rule-color")
 	case "list-style":
 		return all("list-style-position", "list-style-image", "list-style-type")
 	case "flex-flow":

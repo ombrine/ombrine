@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strings"
 
+	"browser/internal/whatwgurl"
 	"browser/netload"
 )
 
@@ -42,8 +43,8 @@ func docAddrSpace(l *netload.Loader, u *url.URL, creator *docState, failed bool)
 		if creator != nil {
 			return inherit()
 		}
-		if inner, err := url.Parse(u.Opaque); err == nil && l != nil && (inner.Scheme == "http" || inner.Scheme == "https") {
-			return l.HostAddressSpace(inner.Hostname())
+		if inner := whatwgurl.BlobInner(u); inner != nil && l != nil {
+			return l.HostAddressSpace(inner.NetURL().Hostname())
 		}
 	}
 	return netload.AddressPublic // data:, internal pages, other schemes

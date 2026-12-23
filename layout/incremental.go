@@ -1,6 +1,8 @@
 package layout
 
 import (
+	"math"
+	"strconv"
 	"sync/atomic"
 
 	"browser/css"
@@ -39,8 +41,11 @@ import (
 //     again with the same inputs returns the recorded result without
 //     touching its subtree, like Blink's LayoutNG layout result cache.
 //     Boxes that do not establish a block formatting context are cached
-//     only when no float of the enclosing BFC is present and their layout
-//     added none (floats are the only outside state block layout reads).
+//     only when their layout added no float and no float of the
+//     enclosing BFC reached down to the highest float query (line space,
+//     clearance, float avoidance) their subtree made (floats are the only
+//     outside state block layout reads): qRel, bfc.noteQuery. Content
+//     below the floats of a long article is reused.
 //     The flex/grid/table item memo (fcglue lcache) and intrinsic sizes
 //     (contentWidths, keyed by the containing block width) survive across
 //     layouts on carried boxes in the same way. Absolutely positioned
@@ -77,6 +82,13 @@ type layoutEntry struct {
 	h       float64 // outputs restored on a hit (callers may reset them)
 	base    float64
 	hasBase bool
+	lastOff float64
+	// qRel is the highest float query of the layout of a box that does
+	// not establish a BFC, relative to its border-box top (+Inf: none):
+	// the entry answers while no float of the enclosing BFC reaches below
+	// that position (the queries all answered "no float" when recorded,
+	// and answer the same at any position where that still holds)
+	qRel float64
 	// esc are the absolutely positioned descendants whose containing
 	// block is outside the box, queued during that layout (replayed on a
 	// cache hit, and by fc item memo hits)
@@ -96,6 +108,31 @@ func Relayout(prev *Tree, doc *dom.Document, r *style.Resolver, res resource.Pro
 	return layoutWith(doc, r, res, vp, prev, nil, false)
 }
 
+// NoteImagesChanged records that the current image of the <img> elements
+// nodes changed (an image arrived, a cached image became current) for the
+// next Relayout: their old boxes are not reused as they are (prebuild.go;
+// the carry-over compares the rebuilt boxes' images). Other elements'
+// images (CSS images, generated content, list markers, form controls)
+// are read at paint time or make their subtrees volatile. Too many nodes
+// make the next Relayout start from scratch.
+func (t *Tree) NoteImagesChanged(nodes []*dom.Node) {
+	if t == nil || len(nodes) == 0 {
+		return
+	}
+	if len(t.imgDirty)+len(nodes) > 4096 {
+		t.noReuse = true
+		return
+	}
+	if t.imgDirty == nil {
+		t.imgDirty = map[*dom.Node]bool{}
+	}
+	for _, n := range nodes {
+		if n != nil {
+			t.imgDirty[n] = true
+		}
+	}
+}
+
 // NoteMutation records a DOM mutation of the tree's document for the next
 // Relayout. Optional: Relayout compares the rebuilt box tree with the old
 // one, so records only make it notice changes that leave no trace in the
@@ -104,14 +141,15 @@ func (t *Tree) NoteMutation(rec dom.MutationRecord) {
 	if t == nil {
 		return
 	}
-	if rec.Type == dom.MutationAttributes && (rec.AttributeName == "lang") {
+	if rec.Type == dom.MutationAttributes && rec.AttributeName == "lang" && (rec.Target == nil || rec.Target.IsConnected()) {
+		// (a detached element has no boxes; inserting it checks again)
 		t.langDirty = true
 	}
 	if rec.Type == dom.MutationChildList && len(rec.RemovedNodes) > 0 && !t.langDirty {
 		// nodes leaving a region whose language differs from the
 		// document's: inserted again elsewhere (a move), their boxes were
 		// laid out for that language
-		if tg := rec.Target; tg != nil && tg.OwnerDocument != nil {
+		if tg := rec.Target; tg != nil && tg.OwnerDocument != nil && tg.IsConnected() {
 			if de := tg.OwnerDocument.DocumentElement(); de != nil && tg.Lang() != de.Lang() {
 				if t.langLeft == nil {
 					t.langLeft = map[*dom.Node]bool{}
@@ -126,20 +164,53 @@ func (t *Tree) NoteMutation(rec dom.MutationRecord) {
 		}
 	}
 	if rec.Type == dom.MutationChildList && len(rec.AddedNodes) > 0 {
+		// Only nodes that already have boxes (moves) can bring boxes laid
+		// out for another language: freshly created ones are built for
+		// the language they are inserted into. (github's blame view and
+		// relative-time shadow trees insert new nodes where the language
+		// differs from the document's on every scroll step.)
+		other := false // inserted where the language differs from the document's
 		for _, n := range rec.AddedNodes {
-			if n.Type == dom.ElementNode && (n.HasAttribute("lang") || n.HasAttributeNS(dom.NamespaceXML, "lang")) || t.langLeft[n] {
+			if t.langLeft[n] {
 				t.langDirty = true
+			} else if n.Type == dom.ElementNode && (n.HasAttribute("lang") || n.HasAttributeNS(dom.NamespaceXML, "lang")) {
+				other = true
 			}
 		}
 		// a subtree inserted (or moved) where the language differs from
 		// the document's: its boxes may have been laid out for another
-		// language (inline.go reads the language of the IFC roots)
-		if tg := rec.Target; tg != nil && tg.OwnerDocument != nil && !t.langDirty {
+		// language (inline.go reads the language of the IFC roots).
+		// Insertions into a detached subtree (a row built with innerHTML
+		// before it is appended) have no boxes yet: the language they
+		// end up in is checked when that subtree is inserted
+		if tg := rec.Target; tg != nil && tg.OwnerDocument != nil && !t.langDirty && !other && tg.IsConnected() {
 			if de := tg.OwnerDocument.DocumentElement(); de != nil && tg.Lang() != de.Lang() {
-				t.langDirty = true
+				other = true
 			}
 		}
+		if other && !t.langDirty && t.hadBoxes(rec.AddedNodes) {
+			t.langDirty = true
+		}
 	}
+}
+
+// hadBoxes reports whether an element of the subtrees nodes has a box in
+// t (or the subtrees are too large to tell cheaply).
+func (t *Tree) hadBoxes(nodes []*dom.Node) bool {
+	count := 0
+	found := false
+	for _, n := range nodes {
+		n.WalkShadowIncluding(func(x *dom.Node) bool {
+			if count++; count > 4096 || t.boxOf[x] != nil {
+				found = true
+			}
+			return !found
+		})
+		if found {
+			return true
+		}
+	}
+	return false
 }
 
 // layoutGuess is the initial scrollbar guess of a layout: the viewport
@@ -199,12 +270,21 @@ type carrier struct {
 	up map[*Box][]*css.ComputedStyle
 	// swap maps old styles of carried boxes to their new (paint-level
 	// different) styles; roots are the line box owners to patch
-	swap  map[*css.ComputedStyle]*css.ComputedStyle
-	roots map[*Box]bool
+	swap    map[*css.ComputedStyle]*css.ComputedStyle
+	roots   map[*Box]bool
+	swapped []swapRec          // the boxes whose style was swapped, with their old style
+	scratch *css.ComputedStyle // paintCompatible
+	pcMemo  map[[2]*css.ComputedStyle]bool
 	// pre is the stamp of the boxes the builder reused (prebuild);
 	// replaced lists the new boxes replaced by old ones then
 	pre      uint32
 	replaced map[*Box]bool
+}
+
+// swapRec is a box whose style a paint-level change replaced.
+type swapRec struct {
+	b   *Box
+	old *css.ComputedStyle
 }
 
 var carryPass atomic.Uint32
@@ -220,6 +300,7 @@ func (t *Tree) carry(nroot, oroot *Box, oldIdx map[*dom.Node]*Box) *Box {
 		pass = carryPass.Add(1)
 	}
 	c := &carrier{t: t, oldIdx: oldIdx, pass: pass, up: map[*Box][]*css.ComputedStyle{}}
+	t.keepPass = pass
 	if p := t.pre; p != nil {
 		c.pre = p.stamp
 		for _, r := range p.roots {
@@ -250,8 +331,32 @@ func (t *Tree) carry(nroot, oroot *Box, oldIdx map[*dom.Node]*Box) *Box {
 		}
 	}
 	c.patch()
+	c.markSwaps()
 	t.carried += c.n
 	return r
+}
+
+// markSwaps stamps the boxes whose style was swapped and their ancestors
+// (Box.swapAt): their subtrees are not unchanged even when their layout
+// is (cleanRoot), since paint-level properties such as transforms count
+// in overflow and in the spatial tree.
+func (c *carrier) markSwaps() {
+	if len(c.swapped) == 0 {
+		return
+	}
+	seq := assignSeq.Add(1)
+	for _, sw := range c.swapped {
+		for a, n := sw.b, 0; a != nil && a.swapAt != seq && n < maxBoxDepth+64; a, n = a.Parent, n+1 {
+			a.swapAt = seq
+		}
+		if sw.b.Style.MixBlendMode != sw.old.MixBlendMode {
+			// sflags (subStats) record blend modes: conservatively
+			for a, n := sw.b, 0; a != nil && n < maxBoxDepth+64; a, n = a.Parent, n+1 {
+				a.sflags |= subBlend
+			}
+		}
+	}
+	c.swapped = c.swapped[:0]
 }
 
 // sameKey reports whether nb and ob are boxes of the same origin.
@@ -279,7 +384,7 @@ func (c *carrier) match(nb, ob *Box, depth int) bool {
 	eq := ob != nil && c.shallowEq(nb, ob)
 	sdiff := eq && nb.Style != ob.Style
 	lang := false
-	if ob != nil && nb.lsig != ob.lsig {
+	if ob != nil && !sameLang(nb.attrs, ob.attrs) {
 		c.lang++
 		lang = true
 	}
@@ -381,7 +486,7 @@ func (c *carrier) shallowEq(nb, ob *Box) bool {
 	}
 	if nb.inline != ob.inline || nb.float != ob.float || nb.abspos != ob.abspos || nb.fixed != ob.fixed ||
 		nb.text != ob.text || nb.symbol != ob.symbol || nb.colSpan != ob.colSpan || nb.rowSpan != ob.rowSpan ||
-		nb.asig != ob.asig || nb.lsig != ob.lsig || !sameFL(nb.flStyle, ob.flStyle) {
+		!sameAttrs(nb.attrs, ob.attrs) || !sameFL(nb.flStyle, ob.flStyle) {
 		return false
 	}
 	if ob.vert != vertNone || ob.collapsedBorder || ob.mirrored {
@@ -393,10 +498,46 @@ func (c *carrier) shallowEq(nb, ob *Box) bool {
 	if (nb.repl == nil) != (ob.repl == nil) || nb.repl != nil && !replEq(nb.repl, ob.repl) {
 		return false
 	}
-	if nb.Style != ob.Style && !paintCompatible(ob.Style, nb.Style) {
+	if nb.Style != ob.Style && !c.paintCompatible(ob.Style, nb.Style) {
 		return false
 	}
 	return true
+}
+
+// paintCompatible is paintCompatible without comparing custom properties:
+// they only matter through the properties that use them (compared) and
+// the styles of descendants (compared at their boxes). Pages with
+// hundreds of inherited custom properties (design systems) made the map
+// comparison most of a forced layout.
+func (c *carrier) paintCompatible(a, b *css.ComputedStyle) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	// boxes share computed styles (siblings with the same rules): the
+	// answer for a pair is memoized for the pass
+	key := [2]*css.ComputedStyle{a, b}
+	if ok, found := c.pcMemo[key]; found {
+		return ok
+	}
+	var ok bool
+	if a.Custom == b.Custom {
+		ok = paintCompatible(a, b)
+	} else {
+		if c.scratch == nil {
+			c.scratch = new(css.ComputedStyle)
+		}
+		*c.scratch = *b
+		c.scratch.Custom = a.Custom
+		ok = paintCompatible(a, c.scratch)
+		*c.scratch = css.ComputedStyle{} // keep nothing alive
+	}
+	if c.pcMemo == nil {
+		c.pcMemo = map[[2]*css.ComputedStyle]bool{}
+	}
+	if len(c.pcMemo) < 1<<16 {
+		c.pcMemo[key] = ok
+	}
+	return ok
 }
 
 // paintCompatible reports whether a box laid out with style a has the
@@ -442,7 +583,7 @@ func fixedCBStyle(cs *css.ComputedStyle) bool {
 
 func replEq(a, b *replaced) bool {
 	return a.kind == b.kind && a.url == b.url && a.img == b.img && a.svgDoc == b.svgDoc && a.broken == b.broken &&
-		a.alt == b.alt && a.label == b.label && a.isPlace == b.isPlace && a.dsig == b.dsig
+		a.alt == b.alt && a.label == b.label && a.isPlace == b.isPlace && a.dom == b.dom
 }
 
 // apply performs the replacements decided by match, top-down, checking
@@ -458,6 +599,7 @@ func (c *carrier) apply(nb *Box, unlaid bool) *Box {
 		} else {
 			clearLayout(nb, 0)
 		}
+		nb.kept = c.pass
 		return nb
 	}
 	if ob := nb.reuse; ob != nil {
@@ -482,6 +624,8 @@ func (c *carrier) apply(nb *Box, unlaid bool) *Box {
 			}
 			dropOuterIFC(ob)
 			c.n++
+			ob.kept = c.pass
+			ob.sdiff = nb.sdiff // its styles changed (paint level): keptStyles
 			return ob
 		}
 	}
@@ -674,20 +818,27 @@ func (l *lctx) cacheable(b *Box) bool {
 
 // cachedLayout returns b's recorded result when b is laid out again with
 // the same inputs.
-func (l *lctx) cachedLayout(b *Box, f *bfc, cbH, forcedH float64) (blockResult, bool) {
+func (l *lctx) cachedLayout(b *Box, f *bfc, by, cbH, forcedH float64) (blockResult, bool) {
 	e := b.lc
 	if e == nil || !e.valid || !l.cacheable(b) {
 		return blockResult{}, false
 	}
-	if f != nil && len(f.floats) > 0 && !b.establishesBFC() {
-		return blockResult{}, false
+	nonBFC := f != nil && !b.establishesBFC()
+	if nonBFC && len(f.floats) > 0 && f.maxBottom() > by+e.qRel {
+		return blockResult{}, false // a float reaches the subtree's float queries
 	}
-	if e.w != b.W || e.cbH != cbH || e.forcedH != forcedH || e.cbW != b.lastCBW || e.margin != b.margin ||
+	if e.w != b.W || e.cbW != b.lastCBW || e.margin != b.margin ||
 		e.border != b.border || e.padding != b.padding || e.sbW != b.sbW || e.sbH != b.sbH {
 		return blockResult{}, false
 	}
+	if (e.cbH != cbH || e.forcedH != forcedH) && !l.sizeOnlyHit(b, e, cbH, forcedH) {
+		return blockResult{}, false // sizecache.go
+	}
+	if nonBFC {
+		f.noteQuery(by + e.qRel) // the queries the reused layout made, for the enclosing boxes
+	}
 	l.hits++
-	b.H, b.baseline, b.hasBase = e.h, e.base, e.hasBase
+	b.H, b.baseline, b.hasBase, b.lastOff = e.h, e.base, e.hasBase, e.lastOff
 	b.ipass = l.pass
 	if e.made != l.pass {
 		e.hit = l.pass
@@ -792,7 +943,7 @@ func (l *lctx) clearUncovered(c *Box) {
 func clearLayout(b *Box, depth int) {
 	b.X, b.Y, b.W, b.H = 0, 0, 0, 0
 	b.margin, b.border, b.padding = fc.Edges{}, fc.Edges{}, fc.Edges{}
-	b.lines, b.ifc, b.baseline, b.hasBase = nil, nil, 0, false
+	b.lines, b.ifc, b.baseline, b.hasBase, b.lastOff = nil, nil, 0, false, 0
 	b.mc, b.vmat, b.mirrored = nil, geom.Matrix{}, false
 	b.gridAbs, b.gridCols, b.gridRows = nil, nil, nil
 	b.tableRes, b.cellShift, b.collapsedBorder = nil, 0, false
@@ -847,9 +998,10 @@ type layoutMark struct {
 	pend     int
 	degraded int
 	floats   int
+	by, qMin float64 // border-box top, the enclosing layout's float queries (bfc.qMin)
 }
 
-func (l *lctx) layoutStart(b *Box, f *bfc) layoutMark {
+func (l *lctx) layoutStart(b *Box, f *bfc, by float64) layoutMark {
 	if b.lc != nil {
 		b.lc.valid = false
 	}
@@ -860,6 +1012,8 @@ func (l *lctx) layoutStart(b *Box, f *bfc) layoutMark {
 	l.active = append(l.active, m.pend)
 	if f != nil {
 		m.floats = len(f.floats)
+		m.by, m.qMin = by, f.qMin
+		f.qMin = math.Inf(1)
 	}
 	return m
 }
@@ -891,8 +1045,18 @@ func (l *lctx) layoutDone(b *Box, f *bfc, cbH, forcedH float64, res blockResult,
 		}
 	}
 	e.valid = l.degraded == m.degraded && l.cacheable(b)
-	if e.valid && m.floats >= 0 && !b.establishesBFC() && (m.floats > 0 || len(f.floats) != m.floats) {
-		e.valid = false // floats of the enclosing BFC took part
+	e.qRel = math.Inf(1)
+	if m.floats >= 0 {
+		q := f.qMin
+		f.qMin = math.Min(m.qMin, q) // the enclosing layout depends on these queries too
+		if e.valid && !b.establishesBFC() {
+			// floats of the enclosing BFC took part: added by the
+			// subtree, or reaching down to one of its float queries
+			if len(f.floats) != m.floats || (m.floats > 0 && f.maxBottom() > q) {
+				e.valid = false
+			}
+			e.qRel = q - m.by
+		}
 	}
 	if !e.valid {
 		return
@@ -900,7 +1064,7 @@ func (l *lctx) layoutDone(b *Box, f *bfc, cbH, forcedH float64, res blockResult,
 	e.w, e.cbH, e.forcedH, e.cbW = b.W, cbH, forcedH, b.lastCBW
 	e.margin, e.border, e.padding, e.sbW, e.sbH = b.margin, b.border, b.padding, b.sbW, b.sbH
 	e.res = res
-	e.h, e.base, e.hasBase = b.H, b.baseline, b.hasBase
+	e.h, e.base, e.hasBase, e.lastOff = b.H, b.baseline, b.hasBase, b.lastOff
 }
 
 // settlePending lays out the boxes whose measurement (item.Layout) was
@@ -1012,79 +1176,302 @@ func (t *Tree) pruneGutters() bool {
 }
 
 // ---------------------------------------------------------------------------
-// build-time signatures
+// build-time snapshots
+//
+// What the carry-over and the builder's subtree reuse (prebuild.go)
+// compare beyond the style pointers is recorded exactly, not as hashes:
+// a hash collision (attribute values are page-controlled, and a 32-bit
+// unseeded FNV pair is found in about a second) would reuse stale boxes.
+// Snapshots share the strings of the DOM (no copying), are taken over from
+// the previous tree's box when they still match (no allocation in a
+// relayout of unchanged elements) and are otherwise carved out of small
+// chunks (snapChunk: a reused subtree pins little memory).
 
-const (
-	fnvOffset = 2166136261
-	fnvPrime  = 16777619
-)
+// snapChunk is the entries per allocation of snapshot storage.
+const snapChunk = 64
 
-func fnvString(h uint32, s string) uint32 {
-	for i := 0; i < len(s); i++ {
-		h ^= uint32(s[i])
-		h *= fnvPrime
-	}
-	h ^= 0xff
-	h *= fnvPrime
-	return h
+// maxSnapKids bounds the flat-tree children recorded per element; an
+// element with more never matches (its subtree is not reused).
+const maxSnapKids = 1 << 16
+
+// childSnap records one flat-tree child: its identity (which implies its
+// type) and, for character data, its data.
+type childSnap struct {
+	n    *dom.Node
+	data string
 }
 
-// attrSigs returns signatures of element n's attributes: asig covers the
-// attributes layout may read (all but class, style and id, which only
-// matter through the computed style), lsig its lang / xml:lang.
-func attrSigs(n *dom.Node) (asig, lsig uint32) {
-	asig, lsig = fnvOffset, fnvOffset
+// overflowKids is the snapshot of an element with more than maxSnapKids
+// children: a nil node matches no child.
+var overflowKids = []childSnap{{}}
+
+// pseudoSnap records the pseudo-element styles the builder reads for an
+// element: ::before, ::after, ::first-letter, ::marker (list items only)
+// and the ::first-line style it gives its first line.
+type pseudoSnap [5]*css.ComputedStyle
+
+// incrSnaps is the builder's snapshot storage.
+type incrSnaps struct {
+	attrs []dom.Attr
+	kids  []childSnap
+	// the attribute snapshot of the element of the previous box (an
+	// element can have several boxes)
+	lastN     *dom.Node
+	lastAttrs []dom.Attr
+}
+
+func (s *incrSnaps) attrSlice(k int) []dom.Attr {
+	if cap(s.attrs)-len(s.attrs) < k {
+		s.attrs = make([]dom.Attr, 0, max(snapChunk, k))
+	}
+	i := len(s.attrs)
+	s.attrs = s.attrs[:i+k]
+	return s.attrs[i : i+k : i+k]
+}
+
+func (s *incrSnaps) kidSlice(k int) []childSnap {
+	if cap(s.kids)-len(s.kids) < k {
+		s.kids = make([]childSnap, 0, max(snapChunk, k))
+	}
+	i := len(s.kids)
+	s.kids = s.kids[:i+k]
+	return s.kids[i : i+k : i+k]
+}
+
+// layoutAttr reports whether layout may read attribute a: all but class,
+// style and id, which only matter through the computed style.
+func layoutAttr(a *dom.Attr) bool {
+	if a.Namespace != "" {
+		return true
+	}
+	switch a.Name {
+	case "class", "style", "id":
+		return false
+	}
+	return true
+}
+
+func langAttr(a *dom.Attr) bool {
+	return a.Name == "lang" && (a.Namespace == "" || a.Namespace == dom.NamespaceXML)
+}
+
+// snapAttrs returns the layout attributes of n (layoutAttr), nil when
+// there are none.
+func (s *incrSnaps) snapAttrs(n *dom.Node) []dom.Attr {
+	k := 0
+	for i := range n.Attrs {
+		if layoutAttr(&n.Attrs[i]) {
+			k++
+		}
+	}
+	if k == 0 {
+		return nil
+	}
+	out := s.attrSlice(k)
+	j := 0
+	for i := range n.Attrs {
+		if a := &n.Attrs[i]; layoutAttr(a) {
+			out[j] = *a
+			j++
+		}
+	}
+	return out
+}
+
+// attrsMatch reports whether n's layout attributes are snap.
+func attrsMatch(n *dom.Node, snap []dom.Attr) bool {
+	j := 0
 	for i := range n.Attrs {
 		a := &n.Attrs[i]
-		if a.Namespace == "" {
-			switch a.Name {
-			case "class", "style", "id":
-				continue
-			case "lang":
-				lsig = fnvString(fnvString(lsig, a.Name), a.Value)
-				continue
-			}
-		} else if a.Name == "lang" && a.Namespace == dom.NamespaceXML {
-			lsig = fnvString(fnvString(lsig, "xml:lang"), a.Value)
+		if !layoutAttr(a) {
 			continue
 		}
-		asig = fnvString(fnvString(fnvString(asig, a.Namespace), a.Name), a.Value)
+		if j >= len(snap) || *a != snap[j] {
+			return false
+		}
+		j++
 	}
-	return asig, lsig
+	return j == len(snap)
 }
 
-// replSig hashes the DOM content (other than the element's attributes) a
-// replaced element's natural size depends on: the option labels of a
-// select.
-func replSig(n *dom.Node, k replKind) uint32 {
-	if k != replSelect {
-		return 0
+// sameAttrs compares two attribute snapshots.
+func sameAttrs(x, y []dom.Attr) bool {
+	if len(x) != len(y) {
+		return false
 	}
-	h := uint32(fnvOffset)
+	if len(x) == 0 || &x[0] == &y[0] {
+		return true
+	}
+	for i := range x {
+		if x[i] != y[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// sameLang compares the lang / xml:lang attributes of two attribute
+// snapshots.
+func sameLang(x, y []dom.Attr) bool {
+	if len(x) == len(y) && (len(x) == 0 || &x[0] == &y[0]) {
+		return true
+	}
+	i, j := 0, 0
+	for {
+		for i < len(x) && !langAttr(&x[i]) {
+			i++
+		}
+		for j < len(y) && !langAttr(&y[j]) {
+			j++
+		}
+		if i == len(x) || j == len(y) {
+			return i == len(x) && j == len(y)
+		}
+		if x[i].Namespace != y[j].Namespace || x[i].Value != y[j].Value {
+			return false
+		}
+		i, j = i+1, j+1
+	}
+}
+
+func charData(c *dom.Node) bool {
+	switch c.Type {
+	case dom.TextNode, dom.CDATASectionNode, dom.CommentNode, dom.ProcessingInstructionNode:
+		return true
+	}
+	return false
+}
+
+// snapKids records the flat-tree children of n.
+func (s *incrSnaps) snapKids(n *dom.Node) []childSnap {
+	k := 0
+	for range dom.FlatTreeChildren(n) {
+		if k++; k > maxSnapKids {
+			return overflowKids
+		}
+	}
+	if k == 0 {
+		return nil
+	}
+	out := s.kidSlice(k)
+	j := 0
+	for c := range dom.FlatTreeChildren(n) {
+		if j == k {
+			return overflowKids // changed while iterating (cannot happen)
+		}
+		out[j].n = c
+		if charData(c) {
+			out[j].data = c.Data
+		}
+		j++
+	}
+	if j != k {
+		return overflowKids
+	}
+	return out
+}
+
+// kidsMatch reports whether the flat-tree children of n are snap.
+func kidsMatch(n *dom.Node, snap []childSnap) bool {
+	j := 0
+	for c := range dom.FlatTreeChildren(n) {
+		if j >= len(snap) || snap[j].n != c {
+			return false
+		}
+		if charData(c) && snap[j].data != c.Data {
+			return false
+		}
+		j++
+	}
+	return j == len(snap)
+}
+
+// readPseudo returns the pseudo-element styles the builder reads for
+// element n with style cs (fl: its ::first-line style when it applies).
+func readPseudo(r *style.Resolver, n *dom.Node, cs, fl *css.ComputedStyle) pseudoSnap {
+	p := pseudoSnap{r.PseudoBox(n, css.PseudoBefore), r.PseudoBox(n, css.PseudoAfter),
+		r.PseudoBox(n, css.PseudoFirstLetter), nil, fl}
+	if cs.Display.ListItem {
+		p[3] = r.PseudoStyle(n, css.PseudoMarker)
+	}
+	return p
+}
+
+// pseudoMatch reports whether the pseudo-element styles of n are those
+// recorded in snap (nil: none).
+func pseudoMatch(r *style.Resolver, n *dom.Node, cs, fl *css.ComputedStyle, snap *pseudoSnap) bool {
+	p := readPseudo(r, n, cs, fl)
+	if snap == nil {
+		return p == pseudoSnap{}
+	}
+	return p == *snap
+}
+
+// replDOM returns the DOM content (other than the element's attributes) a
+// replaced element's natural size depends on: the option labels of a
+// select, length-prefixed (compared exactly by replEq).
+func replDOM(n *dom.Node, k replKind) string {
+	if k != replSelect {
+		return ""
+	}
+	var b []byte
 	for i, o := range n.Options() {
 		if i > 4096 {
+			b = append(b, "\xff\xff"...) // more than recorded: never equal to a shorter list
 			break
 		}
-		h = fnvString(h, o.OptionText())
+		t := o.OptionText()
+		b = strconv.AppendInt(b, int64(len(t)), 10)
+		b = append(b, ':')
+		b = append(b, t...)
 	}
-	return h
+	return string(b)
 }
 
 // incrSigs records what the carry-over compares of element n's box b
 // beyond its style: attributes, and the ::first-line style it gives its
-// first line (firstLineStyle reads it during layout).
+// first line (firstLineStyle reads it during layout); for the element's
+// principal box also what the builder's subtree reuse compares
+// (prebuild): pseudo-element styles and flat-tree children.
 func (bd *builder) incrSigs(b *Box, n *dom.Node) {
-	b.asig, b.lsig = attrSigs(n)
+	var ob *Box // the previous tree's box of n (its snapshots may still hold)
+	if p := bd.t.pre; p != nil {
+		if x := p.idx[n]; x != nil && x.Node == n {
+			ob = x
+		}
+	}
+	s := &bd.snaps
+	switch {
+	case s.lastN == n:
+		b.attrs = s.lastAttrs
+	case ob != nil && attrsMatch(n, ob.attrs):
+		b.attrs = ob.attrs
+	default:
+		b.attrs = s.snapAttrs(n)
+	}
+	s.lastN, s.lastAttrs = n, b.attrs
 	b.src = b.Style
 	if bd.r != nil {
-		if ps := bd.r.PseudoStyle(n, css.PseudoFirstLine); ps != nil && pseudoMatches(bd.r, n, css.PseudoFirstLine) {
+		if ps := bd.r.PseudoBox(n, css.PseudoFirstLine); ps != nil {
 			b.flStyle = ps
 		}
 		if b.Style != nil && b.Style == bd.r.Style(n) {
 			// the element's principal box: what the builder's reuse
 			// of its subtree compares (prebuild)
-			b.psig = pseudoSig(bd.r, n, b.Style, b.flStyle)
-			b.csig = childSig(n)
+			p := readPseudo(bd.r, n, b.Style, b.flStyle)
+			switch {
+			case p == pseudoSnap{}:
+				b.pse = nil
+			case ob != nil && ob.pse != nil && *ob.pse == p:
+				b.pse = ob.pse
+			default:
+				b.pse = &p
+			}
+			if ob != nil && kidsMatch(n, ob.kids) {
+				b.kids = ob.kids
+			} else {
+				b.kids = s.snapKids(n)
+			}
 		}
 	}
 }
@@ -1174,12 +1561,19 @@ func noLayoutKids(b *Box) bool {
 // equal new subtree nb where they differ (paint level only), and records
 // the owners of the line boxes whose fragments refer to the old styles.
 func (c *carrier) swapStyles(nb, ob *Box, depth int) {
+	if c.t.keepPass == c.pass {
+		// a box of a kept subtree whose descendants the whole-tree
+		// passes may visit (keptTree, keptStyles): the subtrees below
+		// boxes without style changes are kept as they were
+		ob.kept, ob.sdiff = c.pass, nb.sdiff
+	}
 	if nb.Style != ob.Style {
 		if c.swap == nil {
 			c.swap = map[*css.ComputedStyle]*css.ComputedStyle{}
 			c.roots = map[*Box]bool{}
 		}
 		c.swap[ob.Style] = nb.Style
+		c.swapped = append(c.swapped, swapRec{b: ob, old: ob.Style})
 		ob.Style = nb.Style
 		ob.src = nb.src
 		// the fragments of ob are in the lines of its IFC root (inline
@@ -1250,9 +1644,7 @@ func (t *Tree) lazyDisplayList() {
 		t.dlLazy = false
 		return
 	}
-	db := &dlBuilder{t: t}
-	db.rootSp = &spatial{kind: spRoot, t: t}
-	db.fixedSp = &spatial{kind: spFixed, parent: db.rootSp, t: t}
+	db := t.newDLBuilder()
 	db.assign()
 	t.dlLazy = true
 }
@@ -1284,4 +1676,40 @@ func (t *Tree) ReuseStats() (carried, reused, hits int) {
 		hits = t.lc.hits
 	}
 	return t.carried, t.reused, hits
+}
+
+// ---------------------------------------------------------------------------
+// skipping unchanged subtrees in the whole-tree passes
+
+// keptTree reports whether b is the root of an old subtree that the
+// current layout pass placed in the new tree unchanged in structure (box
+// tree shape and layout-level styles; paint-level styles may differ, see
+// keptStyles). Data that depends only on that (subStats, the index of
+// boxes, writing modes) is still valid for the whole subtree.
+func (t *Tree) keptTree(b *Box) bool {
+	return t.keepPass != 0 && b.kept == t.keepPass
+}
+
+// keptStyles is keptTree with unchanged styles too.
+func (t *Tree) keptStyles(b *Box) bool {
+	return t.keptTree(b) && !b.sdiff
+}
+
+// cleanRoot reports whether the subtree of b is unchanged in geometry by
+// the current layout pass (Tree.geo; 0: unknown, never): b's recorded
+// layout (its layout cache entry) was made in an earlier pass and is
+// still valid (it was answered from the cache, or an ancestor's was, or
+// a measurement memo kept the subtree as it was; touchUp invalidates the
+// entry when something lays out or moves one of its descendants, and
+// boxes that freshKids reset are either laid out again or cleared), no
+// absolutely positioned descendant escapes to a containing block outside
+// (it may have been placed again), and no style in it was swapped since
+// its overflow was computed (swapAt, ovSeq). b's own position may have changed. Per-box results computed
+// from the geometry of the subtree (overflow, scroll sizes, scrollbar
+// gutters) are still valid for its descendants.
+func (t *Tree) cleanRoot(b *Box) bool {
+	e := b.lc
+	pass := t.geo
+	return pass != 0 && e != nil && e.valid && e.made != pass && len(e.esc) == 0 && b.inLay == 0 &&
+		b.swapAt <= b.ovSeq
 }

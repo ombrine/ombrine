@@ -561,23 +561,28 @@ func (sc *shapeCtx) fallbackMarkPosition() {
 	buf := sc.buf
 	info, pos := buf.Info, buf.Pos
 	base := -1
+	baseExt := false // the extents of base are known (looked up at its first mark)
 	var bx0, by0, bx1, by1 float64
 	var top, bottom float64
 	for i := range info {
 		if !info[i].isMark() || !info[i].isUnicodeMark() {
 			if ok := !info[i].isMark(); ok {
-				base = i
-				var has bool
-				bx0, by0, bx1, by1, has = sc.ext.Extents(info[i].Glyph)
-				if !has {
-					base = -1
-				}
-				top, bottom = by1, by0
+				base, baseExt = i, false
 			}
 			continue
 		}
 		if base < 0 || info[i].ccc == 0 {
 			continue
+		}
+		if !baseExt {
+			var has bool
+			bx0, by0, bx1, by1, has = sc.ext.Extents(info[base].Glyph)
+			if !has {
+				base = -1
+				continue
+			}
+			baseExt = true
+			top, bottom = by1, by0
 		}
 		mx0, my0, mx1, my1, ok := sc.ext.Extents(info[i].Glyph)
 		if !ok {

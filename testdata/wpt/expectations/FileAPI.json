@@ -2,9 +2,6 @@
  "comment": "WPT expectations for FileAPI/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
  "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
  "tests": {
-  "/FileAPI/Blob-methods-from-detached-frame.html": {
-   "status": "TIMEOUT"
-  },
   "/FileAPI/BlobURL/opaque-origin.html": {
    "fail": [
     "Blob URL created from data URL shared worker should have 'null' origin"
@@ -13,30 +10,19 @@
   "/FileAPI/FileReaderSync.worker.html": {
    "status": "ERROR"
   },
-  "/FileAPI/blob/Blob-constructor-dom.window.html": {
-   "fail": [
-    "Passing platform objects for blobParts should throw a TypeError."
-   ]
-  },
   "/FileAPI/blob/Blob-constructor-large-part.tentative.window.html": {
    "status": "TIMEOUT"
   },
   "/FileAPI/blob/Blob-constructor.any.html": {
    "fail": [
     "Arguments should be evaluated from left to right.",
-    "Changes to the blobParts array should be reflected in the returned Blob (pop).",
-    "Changes to the blobParts array should be reflected in the returned Blob (unshift).",
-    "Getters and value conversions should happen in order until an exception is thrown.",
-    "Passing non-objects, Dates and RegExps for blobParts should throw a TypeError."
+    "Getters and value conversions should happen in order until an exception is thrown."
    ]
   },
   "/FileAPI/blob/Blob-constructor.any.worker.html": {
    "fail": [
     "Arguments should be evaluated from left to right.",
-    "Changes to the blobParts array should be reflected in the returned Blob (pop).",
-    "Changes to the blobParts array should be reflected in the returned Blob (unshift).",
-    "Getters and value conversions should happen in order until an exception is thrown.",
-    "Passing non-objects, Dates and RegExps for blobParts should throw a TypeError."
+    "Getters and value conversions should happen in order until an exception is thrown."
    ]
   },
   "/FileAPI/blob/Blob-slice.any.html": {
@@ -143,31 +129,13 @@
    "fail": [
     "Blob interface: new Blob([\"TEST\"]) must inherit property \"textStream()\" with the proper type",
     "Blob interface: new File([\"myFileBits\"], \"myFileName\") must inherit property \"textStream()\" with the proper type",
-    "Blob interface: operation arrayBuffer()",
-    "Blob interface: operation bytes()",
-    "Blob interface: operation slice(optional long long, optional long long, optional DOMString)",
-    "Blob interface: operation stream()",
-    "Blob interface: operation text()",
-    "Blob interface: operation textStream()",
-    "FileList interface: operation item(unsigned long)",
-    "FileReader interface: operation abort()",
-    "FileReader interface: operation readAsArrayBuffer(Blob)",
-    "FileReader interface: operation readAsBinaryString(Blob)",
-    "FileReader interface: operation readAsDataURL(Blob)",
-    "FileReader interface: operation readAsText(Blob, optional DOMString)",
-    "URL interface: operation createObjectURL((Blob or MediaSource))",
-    "URL interface: operation revokeObjectURL(DOMString)"
+    "Blob interface: operation textStream()"
    ]
   },
   "/FileAPI/idlharness.any.worker.html": {
    "fail": [
     "Blob interface: new Blob([\"TEST\"]) must inherit property \"textStream()\" with the proper type",
     "Blob interface: new File([\"myFileBits\"], \"myFileName\") must inherit property \"textStream()\" with the proper type",
-    "Blob interface: operation arrayBuffer()",
-    "Blob interface: operation bytes()",
-    "Blob interface: operation slice(optional long long, optional long long, optional DOMString)",
-    "Blob interface: operation stream()",
-    "Blob interface: operation text()",
     "Blob interface: operation textStream()",
     "FileList interface object length",
     "FileList interface object name",
@@ -177,11 +145,6 @@
     "FileList interface: existence and properties of interface prototype object's \"constructor\" property",
     "FileList interface: existence and properties of interface prototype object's @@unscopables property",
     "FileList interface: operation item(unsigned long)",
-    "FileReader interface: operation abort()",
-    "FileReader interface: operation readAsArrayBuffer(Blob)",
-    "FileReader interface: operation readAsBinaryString(Blob)",
-    "FileReader interface: operation readAsDataURL(Blob)",
-    "FileReader interface: operation readAsText(Blob, optional DOMString)",
     "FileReaderSync interface object length",
     "FileReaderSync interface object name",
     "FileReaderSync interface: existence and properties of interface object",
@@ -191,37 +154,16 @@
     "FileReaderSync interface: operation readAsArrayBuffer(Blob)",
     "FileReaderSync interface: operation readAsBinaryString(Blob)",
     "FileReaderSync interface: operation readAsDataURL(Blob)",
-    "FileReaderSync interface: operation readAsText(Blob, optional DOMString)",
-    "URL interface: operation createObjectURL((Blob or MediaSource))",
-    "URL interface: operation revokeObjectURL(DOMString)"
+    "FileReaderSync interface: operation readAsText(Blob, optional DOMString)"
    ]
   },
   "/FileAPI/idlharness.html": {
    "fail": [
-    "Blob interface: operation arrayBuffer()",
-    "Blob interface: operation bytes()",
-    "Blob interface: operation slice(optional long long, optional long long, optional DOMString)",
-    "Blob interface: operation stream()",
-    "Blob interface: operation text()",
-    "Blob interface: operation textStream()",
-    "FileList interface: calling item(unsigned long) on document.querySelector(\"#fileChooser\").files with too few arguments must throw TypeError",
-    "FileList interface: operation item(unsigned long)",
-    "FileReader interface: operation abort()",
-    "FileReader interface: operation readAsArrayBuffer(Blob)",
-    "FileReader interface: operation readAsBinaryString(Blob)",
-    "FileReader interface: operation readAsDataURL(Blob)",
-    "FileReader interface: operation readAsText(Blob, optional DOMString)",
-    "URL interface: operation createObjectURL((Blob or MediaSource))",
-    "URL interface: operation revokeObjectURL(DOMString)"
+    "Blob interface: operation textStream()"
    ]
   },
   "/FileAPI/idlharness.worker.html": {
    "fail": [
-    "Blob interface: operation arrayBuffer()",
-    "Blob interface: operation bytes()",
-    "Blob interface: operation slice(optional long long, optional long long, optional DOMString)",
-    "Blob interface: operation stream()",
-    "Blob interface: operation text()",
     "Blob interface: operation textStream()",
     "FileList interface object length",
     "FileList interface object name",
@@ -231,11 +173,6 @@
     "FileList interface: existence and properties of interface prototype object's \"constructor\" property",
     "FileList interface: existence and properties of interface prototype object's @@unscopables property",
     "FileList interface: operation item(unsigned long)",
-    "FileReader interface: operation abort()",
-    "FileReader interface: operation readAsArrayBuffer(Blob)",
-    "FileReader interface: operation readAsBinaryString(Blob)",
-    "FileReader interface: operation readAsDataURL(Blob)",
-    "FileReader interface: operation readAsText(Blob, optional DOMString)",
     "FileReaderSync interface object length",
     "FileReaderSync interface object name",
     "FileReaderSync interface: calling readAsArrayBuffer(Blob) on new FileReaderSync() with too few arguments must throw TypeError",
@@ -255,9 +192,7 @@
     "FileReaderSync interface: operation readAsDataURL(Blob)",
     "FileReaderSync interface: operation readAsText(Blob, optional DOMString)",
     "FileReaderSync must be primary interface of new FileReaderSync()",
-    "Stringification of new FileReaderSync()",
-    "URL interface: operation createObjectURL((Blob or MediaSource))",
-    "URL interface: operation revokeObjectURL(DOMString)"
+    "Stringification of new FileReaderSync()"
    ]
   },
   "/FileAPI/reading-data-section/filereader_abort.any.html": {

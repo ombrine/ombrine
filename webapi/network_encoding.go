@@ -295,7 +295,7 @@ func nodeDocEncoding(n *dom.Node) string {
 // UTF-8 URL parser, with the document's encoding (XMLHttpRequest.open
 // "encoding-parses" its URL).
 func (w *Window) encodeRecQuery(rec *urlRec, input string) {
-	if w.doc == nil || rec == nil || !rec.hasQuery || !rec.special() || rec.scheme == "ws" || rec.scheme == "wss" {
+	if w.doc == nil || rec == nil || !rec.HasQuery || !rec.Special() || rec.Scheme == "ws" || rec.Scheme == "wss" {
 		return
 	}
 	enc := netload.OutputEncoding(w.doc.CharacterSet)
@@ -311,5 +311,5 @@ func (w *Window) encodeRecQuery(rec *urlRec, input string) {
 	if i < 0 {
 		return
 	}
-	rec.query = netload.PercentEncodeAfterEncoding(enc, input[i+1:], func(c byte) bool { return inSpecialQuerySet(rune(c)) }, false)
+	rec.Query = netload.PercentEncodeAfterEncoding(enc, input[i+1:], func(c byte) bool { return inSpecialQuerySet(rune(c)) }, false)
 }

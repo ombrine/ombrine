@@ -1,0 +1,16 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Items of a row subgrid share the parent's baseline groups</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}
+#g{display:grid;grid-template-columns:100px 100px 100px;align-items:baseline;width:300px;position:absolute;left:10px;top:10px}
+#s{grid-column:2 / 4;grid-row:1 / 3;display:grid;grid-template-rows:subgrid;grid-template-columns:subgrid;padding-top:13px;border-top:4px solid #000}
+#a{font-size:30px;line-height:40px;background:#f88}
+#b{background:#8c8}
+#c{font-size:12px;background:#48f}
+#e{grid-row:2;align-self:last baseline;padding-bottom:9px;background:#ccc}
+#f{grid-column:1;grid-row:2;align-self:last baseline;height:60px;background:#c8c}
+</style></head><body>
+<div id=g><div id=a>Ag</div>
+<div id=s><div id=b>Bg</div><div id=c>Cg</div><div id=e>Eg</div></div>
+<div id=f></div>
+</div>
+</body></html>

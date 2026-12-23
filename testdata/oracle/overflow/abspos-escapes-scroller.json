@@ -1,0 +1,10 @@
+{
+  "title": "Abspos boxes whose containing block is outside a scroll container or clipper neither scroll nor count in its scrollable overflow; they count in their containing block's",
+  "source": "dogfood reduction (search results filter bar with gradient ::before/::after, spurious horizontal scrollbar)",
+  "probes": [
+    {"js": "[document.getElementById('n').scrollWidth, document.getElementById('n').clientWidth, document.getElementById('n').scrollHeight, document.getElementById('n').clientHeight]"},
+    {"js": "[document.getElementById('c').scrollWidth, document.getElementById('c').scrollHeight]"},
+    {"js": "[document.documentElement.scrollWidth, document.documentElement.scrollHeight]"},
+    {"layout": "#far"}
+  ]
+}

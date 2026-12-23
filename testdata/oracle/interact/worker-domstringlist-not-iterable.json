@@ -1,0 +1,16 @@
+{
+  "title": "DOMStringList (and other item()+length interfaces) get %Array.prototype.values% as @@iterator in worker globals too",
+  "source": "dogfood round 2 (mastodon.social: emoji database upgrade in a worker throws '[object Object] is not iterable', the versionchange transaction aborts, 3 AbortErrors), rewritten",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "until",
+      "cond": "window.R !== null"
+    }
+  ],
+  "probes": [
+    {
+      "js": "window.R"
+    }
+  ]
+}

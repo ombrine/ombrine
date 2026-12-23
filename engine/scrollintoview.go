@@ -75,7 +75,13 @@ func (ds *docState) scrollRectIntoView(from *dom.Node, r geom.Rect, o webapi.Scr
 			bodyPropagates = true
 		}
 	}
-	needPositioned := false // inside an abspos box: only positioned ancestors contain it
+	// need says which ancestors contain the boxes walked so far (and so
+	// can move them by scrolling): inside an abspos box only positioned
+	// ancestors and fixed containing blocks do; inside a fixed box only
+	// fixed containing blocks (transform, filter, containment, ...) do,
+	// and without one the box is fixed to the viewport. A fixed box's
+	// own transform does not change its containing block.
+	need := containAny
 	first := true
 	for n, depth := from, 0; n != nil && depth < maxScrollIntoViewDepth; n, depth = n.FlatTreeParent(), depth+1 {
 		if n.Type != dom.ElementNode {
@@ -90,26 +96,32 @@ func (ds *docState) scrollRectIntoView(from *dom.Node, r geom.Rect, o webapi.Scr
 		if n == root {
 			break
 		}
-		if !isFrom && !(n == body && bodyPropagates) && ds.scrollsInto(n, cs, needPositioned) {
+		if !isFrom && !(n == body && bodyPropagates) && scrollsInto(cs, need) {
 			if ds.alignIn(t, n, cs, &r, o) && o.NearestContainer {
 				return
 			}
 		}
+		if !isFrom && containsDescendants(cs, need) {
+			need = containAny
+		}
 		switch cs.Position {
 		case css.PositionFixed:
-			if !hasTransform(cs) {
-				return // fixed to the viewport: scrolling cannot move it
-			}
-			needPositioned = false
+			need = containFixed
 		case css.PositionAbsolute:
-			needPositioned = true
-		case css.PositionStatic:
-		default:
-			needPositioned = false
+			need = containPositioned
 		}
-		if needPositioned && cs.Position == css.PositionStatic && !!hasTransform(cs) {
-			needPositioned = false // a transform contains abspos descendants
+		if need == containFixed && t.AnchoredInDocument(n) {
+			// a fixed box anchored in the document scrolls with it
+			// (layout anchor positioning): only the viewport moves it
+			need = containPositioned
+			break
 		}
+	}
+	if need == containFixed {
+		// fixed to the viewport: scrolling the viewport cannot move it
+		// (nor reveal it), and the frame itself is visible as far as
+		// the viewport is
+		return
 	}
 	// the viewport
 	_, _, cw, ch := t.ScrollInfo(nil)
@@ -144,19 +156,36 @@ func (ds *docState) scrollRectIntoView(from *dom.Node, r geom.Rect, o webapi.Scr
 	p.scrollRectIntoView(el, r, o, frameDepth+1)
 }
 
-// scrollsInto reports whether n is a scroll container that scrollIntoView
-// scrolls (overflow hidden too: it is programmatically scrollable).
-func (ds *docState) scrollsInto(n *dom.Node, cs *css.ComputedStyle, needPositioned bool) bool {
+// Which ancestors contain the boxes walked so far (scrollRectIntoView).
+const (
+	containAny        = iota
+	containPositioned // inside an abspos box
+	containFixed      // inside a fixed box
+)
+
+// containsDescendants reports whether a box styled cs is the containing
+// block of the positioned descendants need describes.
+func containsDescendants(cs *css.ComputedStyle, need int) bool {
+	switch need {
+	case containPositioned:
+		return cs.Position != css.PositionStatic || establishesFixedCB(cs)
+	case containFixed:
+		return establishesFixedCB(cs)
+	}
+	return true
+}
+
+// scrollsInto reports whether a box styled cs is a scroll container that
+// scrollIntoView scrolls (overflow hidden too: it is programmatically
+// scrollable) for the walked boxes (need).
+func scrollsInto(cs *css.ComputedStyle, need int) bool {
 	sc := func(o css.Overflow) bool {
 		return o == css.OverflowAuto || o == css.OverflowScroll || o == css.OverflowHidden
 	}
 	if !sc(cs.OverflowX) && !sc(cs.OverflowY) {
 		return false
 	}
-	if needPositioned && cs.Position == css.PositionStatic && !hasTransform(cs) {
-		return false // does not contain the abspos target
-	}
-	return true
+	return containsDescendants(cs, need) // else it does not contain the target
 }
 
 // alignIn scrolls container n so that r is aligned in its scrollport and
@@ -231,10 +260,25 @@ func alignDeltas(r, port geom.Rect, cs *css.ComputedStyle, o webapi.ScrollIntoVi
 	return dx, dy
 }
 
-// hasTransform reports whether cs establishes a containing block for
-// fixed and absolutely positioned descendants by a transform.
-func hasTransform(cs *css.ComputedStyle) bool {
-	return len(cs.Transform) > 0 || !cs.Translate.None || !cs.Rotate.None || !cs.Scale.None
+// establishesFixedCB reports whether cs makes a box the containing block
+// of fixed (and absolutely) positioned descendants (as layout's
+// establishesFixedCB).
+func establishesFixedCB(cs *css.ComputedStyle) bool {
+	if len(cs.Transform) > 0 || !cs.Translate.None || !cs.Rotate.None || !cs.Scale.None {
+		return true
+	}
+	if len(cs.Filter) > 0 || !cs.Perspective.IsNone() && cs.Perspective.Unit != 0 && cs.Perspective.Unit != css.UnitNone {
+		return true
+	}
+	if cs.Contain&(css.ContainLayout|css.ContainPaint) != 0 || cs.ContentVisibility != css.ContentVisibilityVisible {
+		return true
+	}
+	for _, w := range cs.WillChange {
+		if w == "transform" || w == "filter" || w == "perspective" {
+			return true
+		}
+	}
+	return false
 }
 
 // syncFrameSize brings a frame's viewport size up to date with its frame

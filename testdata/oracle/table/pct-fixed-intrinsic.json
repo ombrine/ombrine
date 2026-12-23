@@ -1,0 +1,8 @@
+{
+  "title": "fixed-layout percentage-width table: min-content = fixed columns, max-content = 1e6 px (shrink-to-fit ancestors fill the space)",
+  "source": "dogfood2 shopping: booking.com date picker; Blink kTableMaxWidth; synthetic",
+  "probes": [
+    {"js": "[i1,i2,j1,j2,f1,ib,k1,k2,m1,n1].map(function(e){return e.getBoundingClientRect().width.toFixed(1)}).join(' ')"},
+    {"js": "[a,b,c].map(function(e){return e.getBoundingClientRect().width.toFixed(1)}).join(' ')", "note": "min-content ignores cell content"}
+  ]
+}

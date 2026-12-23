@@ -74,6 +74,21 @@ type FontDB struct {
 	parent *FontDB
 	// DefaultFamily is used when no family in a list matches (CSS UA default).
 	DefaultFamily string
+
+	attach sync.Map // per-database values of other packages (Attached)
+}
+
+// Attached returns the value stored in db under key, storing mk() first
+// if there is none. Other packages keep their per-database caches here
+// (layout's matched-font cache): a global cache keyed by a document
+// database would keep that document's web fonts, and through their load
+// callbacks the whole page, alive after the page closed.
+func (db *FontDB) Attached(key any, mk func() any) any {
+	if v, ok := db.attach.Load(key); ok {
+		return v
+	}
+	v, _ := db.attach.LoadOrStore(key, mk())
+	return v
 }
 
 type fallbackKey struct {

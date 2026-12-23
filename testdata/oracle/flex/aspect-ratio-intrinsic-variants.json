@@ -1,0 +1,7 @@
+{
+  "title": "aspect-ratio item with a definite height: intrinsic width contributions in content-sized flex containers",
+  "source": "dogfood2 shopping: cdiscount.com header logo; synthetic",
+  "probes": [
+    {"js": "Array.from({length:16},function(_,i){var e=document.getElementById('v'+(i+1));return e?(i+1)+':'+e.getBoundingClientRect().width.toFixed(1)+'x'+e.getBoundingClientRect().height.toFixed(1)+'/'+e.parentNode.getBoundingClientRect().width.toFixed(1):''}).join(' ')"}
+  ]
+}

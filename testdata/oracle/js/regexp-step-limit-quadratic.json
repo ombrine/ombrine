@@ -1,0 +1,7 @@
+{
+  "title": "A quadratic-backtracking regex on a 4 KB string completes (returns false) instead of throwing RangeError",
+  "source": "original",
+  "probes": [
+    { "js": "JSON.parse(document.getElementById('out').textContent)" }
+  ]
+}

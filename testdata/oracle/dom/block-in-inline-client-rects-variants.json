@@ -1,0 +1,16 @@
+{
+  "title": "getClientRects/getBoundingClientRect/offset* of inlines split by blocks: line fragments, one rect per run of blocks (border boxes, full content width), empty rects at the block edges",
+  "tolerance": 1,
+  "probes": [
+    {
+      "js": "['d','e','f','g'].map(function(i){return [].map.call(document.getElementById(i).getClientRects(),function(r){return [r.x,r.y,r.width,r.height].map(Math.round)})})"
+    },
+    {
+      "js": "['d','e','f','g'].map(function(i){var r=document.getElementById(i).getBoundingClientRect();return [r.x,r.y,r.width,r.height].map(Math.round)})"
+    },
+    {
+      "js": "['d','e','f','g'].map(function(i){var e=document.getElementById(i);return [e.offsetLeft,e.offsetTop,e.offsetWidth,e.offsetHeight]})"
+    }
+  ],
+  "source": "dogfood round 2 (instagram/tiktok/twitch card links), rewritten"
+}

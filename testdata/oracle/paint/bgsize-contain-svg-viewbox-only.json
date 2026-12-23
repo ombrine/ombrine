@@ -1,0 +1,11 @@
+{
+  "title": "background-size: contain with a viewBox-only SVG (ratio, no intrinsic size) is sized by the ratio and positioned at the right",
+  "source": "original",
+  "probes": [
+    {
+      "paint": "#00ff00",
+      "note": "expected about [295,10,13,20] (13x20 bar at the right edge); ours paints it in the middle"
+    }
+  ],
+  "tolerance": 1
+}

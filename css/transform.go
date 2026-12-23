@@ -32,6 +32,7 @@ const (
 	TfSkewY
 	TfMatrix3d
 	TfPerspective
+	TfInterp // deferred matrix interpolation (Interp; interp_transform.go)
 )
 
 var transformNames = map[string]TransformKind{
@@ -44,15 +45,16 @@ var transformNames = map[string]TransformKind{
 
 var transformStrings = []string{"matrix", "translate", "translateX", "translateY", "translateZ", "translate3d",
 	"scale", "scaleX", "scaleY", "scaleZ", "scale3d", "rotate", "rotateX", "rotateY", "rotateZ", "rotate3d",
-	"skew", "skewX", "skewY", "matrix3d", "perspective"}
+	"skew", "skewX", "skewY", "matrix3d", "perspective", "matrix3d"}
 
 // TransformFunc is one transform function. Translation (and perspective)
 // arguments are in L; numeric arguments (scale factors, angles in degrees,
 // matrix entries, rotate3d axis) in N.
 type TransformFunc struct {
-	Kind TransformKind
-	L    [3]Length
-	N    []float64
+	Kind   TransformKind
+	L      [3]Length
+	N      []float64
+	Interp *TransformInterp // TfInterp only
 }
 
 // TransformList is a computed transform (nil = none).
@@ -72,6 +74,9 @@ func (t TransformList) String() string {
 func (f TransformFunc) String() string {
 	var args []string
 	switch f.Kind {
+	case TfInterp:
+		// box-dependent: serialized for a zero-size box
+		return f.Matrix4(0, 0).cssString()
 	case TfTranslate:
 		args = []string{f.L[0].String(), f.L[1].String()}
 	case TfTranslateX, TfTranslateY, TfTranslateZ, TfPerspective:
@@ -155,6 +160,9 @@ func (f TransformFunc) Matrix(w, h float64) geom.Matrix {
 		return geom.SkewX(rad(n(0)))
 	case TfSkewY:
 		return geom.SkewY(rad(n(0)))
+	case TfInterp:
+		m := f.Matrix4(w, h)
+		return geom.Matrix{A: m[0], B: m[1], C: m[4], D: m[5], E: m[12], F: m[13]}
 	}
 	return geom.Identity
 }
@@ -165,6 +173,10 @@ func (t TransformList) Has3D() bool {
 		switch f.Kind {
 		case TfTranslateZ, TfTranslate3d, TfScaleZ, TfScale3d, TfRotateX, TfRotateY, TfRotate3d, TfMatrix3d, TfPerspective:
 			return true
+		case TfInterp:
+			if tfIs3D(f) {
+				return true
+			}
 		}
 	}
 	return false
@@ -392,157 +404,17 @@ func parseTransformFunc(c *ComponentValue) (specTransform, bool) {
 // ---------------------------------------------------------------------------
 // interpolation
 
-// InterpolateTransform interpolates two computed transform lists for a box
-// of size w×h. Matching function lists interpolate per function; otherwise
-// the 2D matrices are decomposed and interpolated.
+// InterpolateTransform interpolates two computed transform lists (CSS
+// Transforms 2; see interp_transform.go). w and h are unused: matrix
+// interpolations that depend on the reference box are deferred.
 func InterpolateTransform(a, b TransformList, t, w, h float64) TransformList {
-	if len(a) == 0 && len(b) == 0 {
-		return nil
+	if l, ok := interpTransformList(a, b, t); ok {
+		return l
 	}
-	// none <-> list: use identity functions
-	if len(a) == 0 {
-		a = identityLike(b)
+	if t < 0.5 {
+		return a
 	}
-	if len(b) == 0 {
-		b = identityLike(a)
-	}
-	if len(a) == len(b) {
-		same := true
-		for i := range a {
-			if a[i].Kind != b[i].Kind {
-				same = false
-				break
-			}
-		}
-		if same {
-			out := make(TransformList, len(a))
-			for i := range a {
-				f := TransformFunc{Kind: a[i].Kind}
-				for k := 0; k < 3; k++ {
-					f.L[k] = InterpolateLength(a[i].L[k], b[i].L[k], t)
-				}
-				n := len(a[i].N)
-				if len(b[i].N) < n {
-					n = len(b[i].N)
-				}
-				f.N = make([]float64, n)
-				for k := 0; k < n; k++ {
-					f.N[k] = a[i].N[k] + (b[i].N[k]-a[i].N[k])*t
-				}
-				out[i] = f
-			}
-			return out
-		}
-	}
-	ma, mb := a.Matrix(w, h), b.Matrix(w, h)
-	da, db := decompose2D(ma), decompose2D(mb)
-	m := recompose2D(interpDecomp(da, db, t))
-	return TransformList{{Kind: TfMatrix, N: []float64{m.A, m.B, m.C, m.D, m.E, m.F}}}
-}
-
-func identityLike(l TransformList) TransformList {
-	out := make(TransformList, len(l))
-	for i, f := range l {
-		g := TransformFunc{Kind: f.Kind}
-		for k := range g.L {
-			g.L[k] = Px(0)
-		}
-		switch f.Kind {
-		case TfScale, TfScaleX, TfScaleY, TfScaleZ, TfScale3d:
-			g.N = make([]float64, len(f.N))
-			for k := range g.N {
-				g.N[k] = 1
-			}
-		case TfMatrix:
-			g.N = []float64{1, 0, 0, 1, 0, 0}
-		case TfMatrix3d:
-			g.N = []float64{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}
-		case TfRotate3d:
-			g.N = []float64{f.N[0], f.N[1], f.N[2], 0}
-		case TfPerspective:
-			g.L[0] = LengthNone
-		default:
-			g.N = make([]float64, len(f.N))
-		}
-		out[i] = g
-	}
-	return out
-}
-
-type decomp2D struct{ tx, ty, sx, sy, angle, m11, m12, m21, m22 float64 }
-
-// decompose2D follows the CSS Transforms 1 2D decomposition algorithm.
-func decompose2D(m geom.Matrix) decomp2D {
-	row0x, row0y := m.A, m.B
-	row1x, row1y := m.C, m.D
-	d := decomp2D{tx: m.E, ty: m.F}
-	d.sx = math.Hypot(row0x, row0y)
-	d.sy = math.Hypot(row1x, row1y)
-	det := row0x*row1y - row0y*row1x
-	if det < 0 {
-		if row0x < row1y {
-			d.sx = -d.sx
-		} else {
-			d.sy = -d.sy
-		}
-	}
-	if d.sx != 0 {
-		row0x /= d.sx
-		row0y /= d.sx
-	}
-	if d.sy != 0 {
-		row1x /= d.sy
-		row1y /= d.sy
-	}
-	d.angle = math.Atan2(row0y, row0x)
-	if d.angle != 0 {
-		sn, cs := -row0y, row0x
-		m11, m12 := row0x, row0y
-		m21, m22 := row1x, row1y
-		row0x = cs*m11 + sn*m21
-		row0y = cs*m12 + sn*m22
-		row1x = -sn*m11 + cs*m21
-		row1y = -sn*m12 + cs*m22
-	}
-	d.m11, d.m12, d.m21, d.m22 = row0x, row0y, row1x, row1y
-	return d
-}
-
-func interpDecomp(a, b decomp2D, t float64) decomp2D {
-	if (a.sx < 0 && b.sy < 0) || (a.sy < 0 && b.sx < 0) {
-		a.sx, a.sy = -a.sx, -a.sy
-		if a.angle < 0 {
-			a.angle += math.Pi
-		} else {
-			a.angle -= math.Pi
-		}
-	}
-	if a.angle == 0 {
-		a.angle = 2 * math.Pi
-	}
-	if b.angle == 0 {
-		b.angle = 2 * math.Pi
-	}
-	if math.Abs(a.angle-b.angle) > math.Pi {
-		if a.angle > b.angle {
-			a.angle -= 2 * math.Pi
-		} else {
-			b.angle -= 2 * math.Pi
-		}
-	}
-	l := func(x, y float64) float64 { return x + (y-x)*t }
-	return decomp2D{l(a.tx, b.tx), l(a.ty, b.ty), l(a.sx, b.sx), l(a.sy, b.sy), l(a.angle, b.angle),
-		l(a.m11, b.m11), l(a.m12, b.m12), l(a.m21, b.m21), l(a.m22, b.m22)}
-}
-
-func recompose2D(d decomp2D) geom.Matrix {
-	m := geom.Matrix{A: d.m11, B: d.m12, C: d.m21, D: d.m22, E: d.tx, F: d.ty}
-	// translate is in E/F; apply rotation then scale
-	s, c := math.Sin(d.angle), math.Cos(d.angle)
-	r := geom.Matrix{A: c, B: s, C: -s, D: c}
-	inner := geom.Matrix{A: m.A, B: m.B, C: m.C, D: m.D}
-	res := geom.Translate(d.tx, d.ty).Mul(r).Mul(inner).Mul(geom.Scale(d.sx, d.sy))
-	return res
+	return b
 }
 
 // Matrix4 is a 4×4 transform matrix in CSS matrix3d() order (column-major:
@@ -576,9 +448,15 @@ func (m Matrix4) IsAffine() bool {
 }
 
 // Matrix4 returns the full 3D matrix of the list for a w×h reference box.
-func (t TransformList) Matrix4(w, h float64) Matrix4 {
+func (t TransformList) Matrix4(w, h float64) Matrix4 { return t.matrix4d(w, h, 0) }
+
+func (t TransformList) matrix4d(w, h float64, depth int) Matrix4 {
 	m := Identity4
 	for _, f := range t {
+		if f.Kind == TfInterp {
+			m = m.Mul(f.Interp.matrix4(w, h, depth))
+			continue
+		}
 		m = m.Mul(f.Matrix4(w, h))
 	}
 	return m
@@ -610,6 +488,8 @@ func (f TransformFunc) Matrix4(w, h float64) Matrix4 {
 	}
 	m := Identity4
 	switch f.Kind {
+	case TfInterp:
+		return f.Interp.matrix4(w, h, 0)
 	case TfMatrix:
 		m[0], m[1], m[4], m[5], m[12], m[13] = n(0), n(1), n(2), n(3), n(4), n(5)
 	case TfMatrix3d:

@@ -3,6 +3,7 @@ package layout
 import (
 	"math"
 	"sort"
+	"sync/atomic"
 
 	"browser/css"
 	"browser/gfx"
@@ -16,11 +17,25 @@ import (
 type spatial struct {
 	parent *spatial
 	kind   spKind
+	role   uint8       // which of its box's own nodes it is (0: root, fixed)
 	m      geom.Matrix // spTransform: full matrix in parent space
-	box    *Box        // spScroll / spSticky
-	t      *Tree
+	box    *Box        // the box that created it (spScroll / spSticky: the scroller / sticky box)
+	env    *spEnv
 	gen    int
 	world  geom.Matrix
+}
+
+// spEnv gives spatial nodes their tree. Nodes outlive the tree that
+// created them (incremental layout carries boxes and their nodes into the
+// next tree), so they reach the current tree through an env shared by the
+// trees of one document lineage (assign points it at the newest one).
+type spEnv struct {
+	t     *Tree
+	items int // length of the lineage's last display list (presizes the next)
+
+	// fixed boxes anchored in the document on one axis (anchor.go):
+	// cancel the viewport scroll on the other axis only
+	fixedX, fixedY *spatial
 }
 
 type spKind uint8
@@ -31,6 +46,8 @@ const (
 	spScroll
 	spFixed
 	spSticky
+	spFixedX // spFixed for the horizontal scroll offset only
+	spFixedY
 )
 
 func (s *spatial) worldMatrix(gen int) geom.Matrix {
@@ -49,9 +66,13 @@ func (s *spatial) worldMatrix(gen int) geom.Matrix {
 	case spScroll:
 		local = geom.Translate(-s.box.scrollX, -s.box.scrollY)
 	case spFixed:
-		local = geom.Translate(s.t.scrollX, s.t.scrollY)
+		local = geom.Translate(s.env.t.scrollX, s.env.t.scrollY)
+	case spFixedX:
+		local = geom.Translate(s.env.t.scrollX, 0)
+	case spFixedY:
+		local = geom.Translate(0, s.env.t.scrollY)
 	case spSticky:
-		dx, dy := s.t.stickyOffset(s.box)
+		dx, dy := s.env.t.stickyOffset(s.box)
 		local = geom.Translate(dx, dy)
 	}
 	w := local
@@ -72,6 +93,8 @@ type clipNode struct {
 	depth  int
 	path   *gfx.Path // clip-path shape (absolute layout coords); rect is its bounds
 	rule   gfx.FillRule
+	owner  *Box  // the box that created it
+	role   uint8 // which of its owner's clips it is
 }
 
 func newClip(parent *clipNode, sp *spatial, r geom.Rect, radii gfx.CornerRadii) *clipNode {
@@ -101,6 +124,8 @@ const (
 // ditem is a display item.
 type ditem struct {
 	kind dkind
+	hit  bool
+	mask bool // dPush: apply mask-image / clip-path: url() at the group
 	box  *Box
 	sp   *spatial
 	clip *clipNode
@@ -108,13 +133,12 @@ type ditem struct {
 	fr   *frag
 	ox   float64 // frag origin (absolute) for inline fragments
 	oy   float64
-	hit  bool
 	// effects
 	opacity float64
 	blend   gfx.CompositeOp
 	filters []css.FilterFunc
-	mask    bool // dPush: apply mask-image / clip-path: url() at the group
-	bgBox   *Box // dCanvas: box whose background is painted
+	bgBox   *Box    // dCanvas: box whose background is painted
+	inkP1   float64 // inkMargin + 1 (0: not computed yet)
 }
 
 type displayList struct {
@@ -139,9 +163,12 @@ func (t *Tree) buildDisplayList() {
 		t.dl = &displayList{}
 		return
 	}
-	db := &dlBuilder{t: t}
-	db.rootSp = &spatial{kind: spRoot, t: t}
-	db.fixedSp = &spatial{kind: spFixed, parent: db.rootSp, t: t}
+	db := t.newDLBuilder()
+	if n := t.env.items; n > 0 {
+		// rebuilds (every new layout, animation frames) used to grow the
+		// list from nil, allocating several times its final size
+		db.items = make([]ditem, 0, n+n/16+8)
+	}
 	db.assign()
 	db.canvasBg = db.findCanvasBg()
 	if db.canvasBg != nil {
@@ -155,6 +182,21 @@ func (t *Tree) buildDisplayList() {
 		gen = t.dl.gen + 1
 	}
 	t.dl = &displayList{items: db.items, gen: gen}
+	t.env.items = len(db.items)
+}
+
+// newDLBuilder returns a display list builder for t, with the tree's
+// root and fixed spatial nodes (created once per document lineage: the
+// nodes of carried boxes point at them).
+func (t *Tree) newDLBuilder() *dlBuilder {
+	if t.env == nil {
+		t.env = &spEnv{t: t}
+	}
+	if t.rootSp == nil {
+		t.rootSp = &spatial{kind: spRoot, env: t.env}
+		t.fixedSp = &spatial{kind: spFixed, parent: t.rootSp, env: t.env}
+	}
+	return &dlBuilder{t: t, rootSp: t.rootSp, fixedSp: t.fixedSp}
 }
 
 // findCanvasBg returns the box whose background paints the canvas (root, or
@@ -240,10 +282,20 @@ func isLayer(b *Box) bool {
 }
 
 // assign computes absolute positions and spatial/clip nodes for every box.
+//
+// It is incremental: the spatial and clip nodes a box creates (its own
+// nodes: sticky, transform, scroll, vertical writing mode, clip, clip-path
+// and overflow clips) are reused across calls and layouts, updated in
+// place, so the nodes of boxes below keep pointing at valid parents. A box
+// whose outputs (absolute position, stacking context flag, node pointers
+// and own node structure) are what they were at its previous assign and
+// whose subtree did not change since then (assignClean) keeps its
+// descendants' values without visiting them.
 func (db *dlBuilder) assign() {
 	t := db.t
 	root := t.Root
-	type entry struct{ b *Box }
+	t.env.t = t
+	seq := assignSeq.Add(1)
 	stack := []*Box{root}
 	scs := []*Box{nil} // nearest ancestor stacking context of each stack entry
 	for len(stack) > 0 {
@@ -262,12 +314,18 @@ func (db *dlBuilder) assign() {
 				if cb == nil {
 					if b.fixed {
 						baseSp = db.fixedSp
+						if b.anc != nil && (b.anc.docX || b.anc.docY) {
+							baseSp = db.anchorDocSp(b.anc) // follows its anchor in the document (anchor.go)
+						}
 					} else {
 						baseSp = db.rootSp
 					}
 					baseClip = nil
 				} else {
 					baseSp, baseClip = cb.csp, cb.cclip
+				}
+				if b.anc != nil && b.anc.scroll != nil && b.anc.scroll.csp != nil {
+					baseSp = b.anc.scroll.csp // follows its anchor's scroller (anchor.go)
 				}
 			} else if b.kind == kindMarker {
 				baseSp, baseClip = b.Parent.sp, b.Parent.clip
@@ -277,9 +335,15 @@ func (db *dlBuilder) assign() {
 		} else {
 			baseSp = db.rootSp
 		}
+		// the previous outputs and own nodes
+		oax, oay, osc := b.ax, b.ay, b.sc
+		osp, oclip, ocsp, occlip := b.sp, b.clip, b.csp, b.cclip
+		var own ownNodes
+		own.collect(b)
+		changed := false // an own node's structure (parent pointers) changed
+
 		b.ax, b.ay = px+b.X, py+b.Y
 		b.sc = isStackingContext(b)
-		b.isoGroup = false
 		if b.Style.MixBlendMode != css.BlendModeNormal && b.kind != kindText {
 			// CSS Compositing 1 §3: every stacking context is an isolated
 			// group, so a blend mode only mixes with the content of the
@@ -291,18 +355,19 @@ func (db *dlBuilder) assign() {
 		}
 		b.sp, b.clip = baseSp, baseClip
 		if b.Style.Position == css.PositionSticky {
-			b.sp = &spatial{kind: spSticky, parent: b.sp, box: b, t: t}
+			b.sp = own.spatial(b, spRoleSticky, spSticky, b.sp, geom.Matrix{}, &changed)
 		}
 		if hasTransform(b.Style) && b.kind != kindInline && b.kind != kindText {
-			b.sp = &spatial{kind: spTransform, parent: b.sp, m: transformMatrix(b), t: t}
+			b.sp = own.spatial(b, spRoleTransform, spTransform, b.sp, transformMatrix(b), &changed)
 		}
 		b.csp, b.cclip = b.sp, b.clip
 		if b.abspos && !b.Style.Clip.Auto {
-			b.clip = newClip(b.clip, b.sp, clipRectProp(b), gfx.CornerRadii{})
+			b.clip = own.clip(b, clipRoleProp, newClip(b.clip, b.sp, clipRectProp(b), gfx.CornerRadii{}), &changed)
 			b.cclip = b.clip
 		}
 		if b.Style.ClipPath.Kind != css.ShapeNone {
 			if cn := clipPathNode(b, b.clip, b.sp); cn != nil {
+				cn = own.clip(b, clipRolePath, cn, &changed)
 				b.clip = cn
 				b.cclip = cn
 			}
@@ -321,16 +386,28 @@ func (db *dlBuilder) assign() {
 			if b.kind == kindReplaced {
 				r, radii = contentBoxClip(b)
 			}
-			b.cclip = newClip(b.cclip, b.sp, r, radii)
+			b.cclip = own.clip(b, clipRoleOverflow, newClip(b.cclip, b.sp, r, radii), &changed)
 		}
 		if b.Parent != nil && b.isScrollContainer() {
-			b.csp = &spatial{kind: spScroll, parent: b.sp, box: b, t: t}
+			b.csp = own.spatial(b, spRoleScroll, spScroll, b.sp, geom.Matrix{}, &changed)
 		}
 		if b.vert != vertNone {
 			// vertical writing mode: the logical content space rotates
 			m := geom.Translate(b.ax, b.ay).Mul(b.vmat).Mul(geom.Translate(-b.ax, -b.ay))
-			b.csp = &spatial{kind: spTransform, parent: b.csp, m: m, t: t}
+			b.csp = own.spatial(b, spRoleVertical, spTransform, b.csp, m, &changed)
 		}
+		prev := b.aseq
+		b.aseq = seq
+		if prev != 0 && !changed && b.ax == oax && b.ay == oay && b.sc == osc && b.sp == osp && b.clip == oclip &&
+			b.csp == ocsp && b.cclip == occlip && db.assignClean(b, prev) {
+			// nothing below can come out differently: keep it
+			continue
+		}
+		b.amade = 0
+		if b.lc != nil && b.lc.valid {
+			b.amade = b.lc.made
+		}
+		b.isoGroup = false // set again by blending descendants
 		kidSC := scAnc
 		if b.sc {
 			kidSC = b
@@ -344,7 +421,98 @@ func (db *dlBuilder) assign() {
 			scs = append(scs, kidSC)
 		}
 	}
-	_ = entry{}
+}
+
+// assignSeq numbers assign calls (Box.aseq; swapSeq shares the counter).
+var assignSeq atomic.Uint64
+
+// assignClean reports whether nothing in b's subtree changed since its
+// previous assign (number prev), so its descendants' positions and nodes
+// are still those computed then: its recorded layout is the one it had
+// then and is valid (touchUp invalidates it when a descendant is laid
+// out or moved), no absolutely positioned descendant escapes to a
+// containing block outside (its base nodes are not b's), no style in it
+// was swapped since (paint-level changes such as transforms alter nodes),
+// and nothing in it blends with a stacking context outside (isoGroup).
+func (db *dlBuilder) assignClean(b *Box, prev uint64) bool {
+	e := b.lc
+	if e == nil || !e.valid || e.made != b.amade || b.amade == 0 || len(e.esc) > 0 || b.inLay != 0 {
+		return false
+	}
+	if b.swapAt > prev || b.sflags&(subBlend|subVert) != 0 || b.nsub <= 0 {
+		return false // (vertical writing modes: logicalizeVertical moves boxes after layout)
+	}
+	return true
+}
+
+// assignDirty records that the boxes below b moved after their layout
+// was recorded (table cell vertical alignment, column fragmentation):
+// assign must visit b and its ancestors again.
+func assignDirty(b *Box) {
+	for n := 0; b != nil && n < maxBoxDepth+64; b, n = b.Parent, n+1 {
+		b.amade = 0
+	}
+}
+
+// Spatial and clip node roles (the own nodes of a box).
+const (
+	spRoleSticky uint8 = 1 + iota
+	spRoleTransform
+	spRoleScroll
+	spRoleVertical
+)
+
+const (
+	clipRoleProp uint8 = 1 + iota
+	clipRolePath
+	clipRoleOverflow
+)
+
+// ownNodes are the nodes a box created at its previous assign.
+type ownNodes struct {
+	sps   [5]*spatial
+	clips [4]*clipNode
+}
+
+func (o *ownNodes) collect(b *Box) {
+	for x, n := b.csp, 0; x != nil && x.box == b && x.role != 0 && n < 8; x, n = x.parent, n+1 {
+		o.sps[x.role] = x
+	}
+	for x, n := b.cclip, 0; x != nil && x.owner == b && x.role != 0 && n < 8; x, n = x.parent, n+1 {
+		o.clips[x.role] = x
+	}
+}
+
+// spatial returns b's own spatial node of the given role, reused when b
+// had one, with the given parent and matrix.
+func (o *ownNodes) spatial(b *Box, role uint8, kind spKind, parent *spatial, m geom.Matrix, changed *bool) *spatial {
+	s := o.sps[role]
+	if s == nil || s.kind != kind {
+		*changed = true
+		return &spatial{kind: kind, parent: parent, m: m, box: b, env: parent.env, role: role}
+	}
+	if s.parent != parent {
+		*changed = true
+		s.parent = parent
+	}
+	s.m, s.env, s.gen = m, parent.env, 0
+	return s
+}
+
+// clip returns n as b's own clip node of the given role: b's previous
+// node, updated to n's values, when it had one.
+func (o *ownNodes) clip(b *Box, role uint8, n *clipNode, changed *bool) *clipNode {
+	n.owner, n.role = b, role
+	c := o.clips[role]
+	if c == nil {
+		*changed = true
+		return n
+	}
+	if c.parent != n.parent || c.sp != n.sp {
+		*changed = true
+	}
+	*c = *n
+	return c
 }
 
 // transformMatrix returns b's transform in absolute layout coordinates.
@@ -491,6 +659,9 @@ func (db *dlBuilder) collect(sc *Box) (neg, zero, pos []*Box) {
 	for len(stack) > 0 {
 		x := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
+		if x.anc != nil && x.anc.hidden {
+			continue // position-visibility (anchor.go)
+		}
 		if x.sc {
 			z := zOf(x)
 			switch {
@@ -552,7 +723,13 @@ func (db *dlBuilder) pushEffects(b *Box) bool {
 	blend := blendOp(cs.MixBlendMode)
 	masked := b.kind != kindInline && b.kind != kindText && (cs.ClipPath.Kind == css.ShapeURL || cs.MaskLayers() != nil)
 	clipped := cs.ClipPath.Kind != css.ShapeNone && b.kind != kindInline && b.kind != kindText
-	if op >= 1 && blend == gfx.SourceOver && len(cs.Filter) == 0 && cs.Isolation != css.IsolationIsolate && !masked && !clipped && !b.isoGroup {
+	// isolation: isolate needs a group only when something inside blends
+	// (isoGroup, set for every stacking context with blending
+	// descendants): an opaque source-over group of content that does not
+	// blend paints what its content paints (and as a layer it would keep
+	// the tile cache from moving fixed content in it to the viewport
+	// layer: Tree.ScrollLayerSplitIn)
+	if op >= 1 && blend == gfx.SourceOver && len(cs.Filter) == 0 && !masked && !clipped && !b.isoGroup {
 		return false
 	}
 	db.emit(ditem{kind: dPush, box: b, sp: b.sp, clip: b.clip, opacity: math.Min(op, 1), blend: blend, filters: cs.Filter, rect: borderRect(b), mask: masked})

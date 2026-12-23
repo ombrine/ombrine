@@ -1,0 +1,7 @@
+{
+  "title": "custom property changes on an ancestor (set and removed with style.setProperty) reach every descendant: inherited sets, var() users, own custom properties chaining them, inherit keywords, ::before and transitioned elements",
+  "source": "dogfood round 2 (github blame view sets --blame-virt-total-size on its wrapper on every scroll step; regression test for the inherited-only restyle)",
+  "probes": [
+    {"js": "window.__res"}
+  ]
+}

@@ -1,0 +1,15 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>An unload handler keeps a page out of the back/forward cache</title></head><body style="font:16px DejaVu Sans">
+<button id="go" style="font-size:20px">go to the next page</button><p id="s"></p>
+<script>
+if (location.search === '?next') {
+  addEventListener('load', function () { setTimeout(function () { history.back(); }, 150); });
+} else {
+  addEventListener('unload', function () { sessionStorage.setItem('unloaded', '1'); });
+  addEventListener('pageshow', function (e) { window.shown = 'pageshow:' + e.persisted; });
+  document.getElementById('go').addEventListener('click', function () {
+    window.state = 'kept';
+    sessionStorage.removeItem('unloaded');
+    setTimeout(function () { location.href = '?next'; }, 100);
+  });
+}
+</script></body></html>

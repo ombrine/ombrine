@@ -249,13 +249,21 @@ func (w *Window) installTraversal() {
 	}, 1)
 	_ = sr
 
-	// NodeFilter
-	nf := w.rt.NewObject()
-	for k, v := range map[string]float64{"FILTER_ACCEPT": 1, "FILTER_REJECT": 2, "FILTER_SKIP": 3,
-		"SHOW_ALL": 0xFFFFFFFF, "SHOW_ELEMENT": 1, "SHOW_ATTRIBUTE": 2, "SHOW_TEXT": 4, "SHOW_CDATA_SECTION": 8,
-		"SHOW_ENTITY_REFERENCE": 0x10, "SHOW_ENTITY": 0x20, "SHOW_PROCESSING_INSTRUCTION": 0x40, "SHOW_COMMENT": 0x80,
-		"SHOW_DOCUMENT": 0x100, "SHOW_DOCUMENT_TYPE": 0x200, "SHOW_DOCUMENT_FRAGMENT": 0x400, "SHOW_NOTATION": 0x800} {
-		nf.DefineDataProperty(k, Num(v), false, true, false)
+	// NodeFilter: a legacy callback interface object (WebIDL 3.7.2), a
+	// function that throws when called, with the constants and no
+	// prototype property.
+	nf := w.Func("NodeFilter", 0, func(c *Call) js.Value {
+		c.TypeError("Illegal constructor")
+		return js.Undefined
+	})
+	for _, kv := range []struct {
+		k string
+		v float64
+	}{{"FILTER_ACCEPT", 1}, {"FILTER_REJECT", 2}, {"FILTER_SKIP", 3},
+		{"SHOW_ALL", 0xFFFFFFFF}, {"SHOW_ELEMENT", 1}, {"SHOW_ATTRIBUTE", 2}, {"SHOW_TEXT", 4}, {"SHOW_CDATA_SECTION", 8},
+		{"SHOW_ENTITY_REFERENCE", 0x10}, {"SHOW_ENTITY", 0x20}, {"SHOW_PROCESSING_INSTRUCTION", 0x40}, {"SHOW_COMMENT", 0x80},
+		{"SHOW_DOCUMENT", 0x100}, {"SHOW_DOCUMENT_TYPE", 0x200}, {"SHOW_DOCUMENT_FRAGMENT", 0x400}, {"SHOW_NOTATION", 0x800}} {
+		nf.DefineDataProperty(kv.k, Num(kv.v), false, true, false)
 	}
 	w.global.DefineDataProperty("NodeFilter", nf.Value(), true, false, true)
 

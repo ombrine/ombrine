@@ -1,7 +1,8 @@
-// Package imagecodec decodes PNG/APNG, JPEG, GIF, WebP, BMP and ICO/CUR
-// images with decoders written from scratch in pure Go for untrusted
-// network input. No stdlib or x/image decoders are used; DEFLATE, LZW,
-// Huffman, VP8/VP8L and the IDCT are all implemented in internal packages.
+// Package imagecodec decodes PNG/APNG, JPEG, GIF, WebP, AVIF, BMP and
+// ICO/CUR images with decoders written from scratch in pure Go for
+// untrusted network input. No stdlib or x/image decoders are used;
+// DEFLATE, LZW, Huffman, VP8/VP8L, AV1, the IDCT and the HEIF container
+// are all implemented in internal packages.
 //
 // Safety model:
 //   - Dimensions are checked against Limits before any pixel buffer is
@@ -27,6 +28,7 @@ import (
 	"image"
 	"io"
 
+	"browser/imagecodec/internal/avif"
 	"browser/imagecodec/internal/bmp"
 	"browser/imagecodec/internal/common"
 	"browser/imagecodec/internal/gif"
@@ -79,6 +81,7 @@ const (
 	FormatWebP = "webp"
 	FormatBMP  = "bmp"
 	FormatICO  = "ico" // also CUR
+	FormatAVIF = "avif"
 )
 
 type codec struct {
@@ -97,10 +100,13 @@ var codecs = map[string]codec{
 	FormatWebP: {webp.DecodeConfig, webp.Decode, webp.DecodeAll, webp.Orientation},
 	FormatBMP:  {bmp.DecodeConfig, bmp.Decode, bmp.DecodeAll, noOrientation},
 	FormatICO:  {bmp.DecodeICOConfig, bmp.DecodeICO, bmp.DecodeICOAll, noOrientation},
+	FormatAVIF: {avif.DecodeConfig, avif.Decode, avif.DecodeAll, avif.Orientation},
 }
 
 // Sniff identifies the image format from its first bytes (at least 12
-// bytes are needed for WebP; fewer suffice for the others). It returns one
+// bytes are needed for WebP and AVIF; fewer suffice for the others; AVIF
+// files whose major brand is not avif/avis are recognized from the
+// compatible brands when the whole ftyp box is present). It returns one
 // of the Format* names, or "" if unknown.
 func Sniff(header []byte) string {
 	h := header
@@ -115,6 +121,8 @@ func Sniff(header []byte) string {
 		return FormatWebP
 	case len(h) >= 2 && h[0] == 'B' && h[1] == 'M':
 		return FormatBMP
+	case avif.Sniff(h): // before ICO: an ftyp box of 256 bytes starts 00 00 01 00
+		return FormatAVIF
 	case len(h) >= 4 && h[0] == 0 && h[1] == 0 && (h[2] == 1 || h[2] == 2) && h[3] == 0:
 		return FormatICO
 	}
@@ -264,7 +272,8 @@ func DecodeBytes(data []byte, o Options) (m image.Image, format string, err erro
 }
 
 // DecodeAll decodes all frames of an animated image (APNG, GIF, animated
-// WebP), composed onto the full canvas. Still images yield one frame. On
+// WebP), composed onto the full canvas. Still images yield one frame, and
+// so do animated AVIF files for now (their first frame). On
 // truncated input the frames decoded so far are returned with an error
 // wrapping ErrTruncated; when a frame limit is hit, the frames within the
 // limit are returned with an error wrapping ErrLimit.
@@ -311,7 +320,8 @@ func DecodeAllBytes(data []byte, o Options) (a *Animation, format string, err er
 // Orientation returns the EXIF orientation (1..8, as defined by EXIF/TIFF)
 // stored in a JPEG (APP1), WebP (EXIF chunk) or PNG (eXIf chunk), or 1 if
 // there is none. The decoders never rotate; callers apply it (CSS
-// image-orientation: from-image).
+// image-orientation: from-image). AVIF is the exception: its irot/imir
+// properties are applied by the decoder and Orientation reports 1.
 //
 //	1 normal            2 mirror horizontal
 //	3 rotate 180        4 mirror vertical

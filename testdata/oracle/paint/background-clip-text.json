@@ -1,0 +1,28 @@
+{
+  "title": "background-clip:text clips the background to the glyphs (own text, descendants' text, ::before content); -webkit-text-fill-color:transparent shows it",
+  "source": "dogfood reduction (learn.microsoft.com sparkle / Ask Learn icons render as solid gradient squares; gradient headlines)",
+  "tolerance": 1,
+  "probes": [
+    {
+      "paint": "#c00000",
+      "note": "inline span whose only text is ::before content: expect a small box around the '.' glyph, not the whole 80px-tall inline box"
+    },
+    {
+      "paint": "#00c000",
+      "note": "block with a text child (tolerance: glyph antialiasing puts the '.' 1px lower in ours even as plain text)"
+    },
+    {
+      "paint": "#0000c0",
+      "note": "no text: nothing is painted"
+    },
+    {
+      "paint": "#c0c000",
+      "note": "descendant span text, color black but -webkit-text-fill-color transparent: the gradient shows through the 'H'"
+    },
+    {
+      "paint": "#000000",
+      "note": "the black color is not used to fill the glyphs"
+    }
+  ],
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agreed with Chromium on the first two probes (round-2 dogfood); the other probes are checked against Chromium only."
+}

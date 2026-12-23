@@ -163,6 +163,13 @@ func (p *painter) paintCanvasBackground(it *ditem) {
 // (background-origin).
 func (p *painter) paintBackground(b *Box, cs *css.ComputedStyle, paintG, posG boxGeom, canvas *geom.Rect) {
 	layers := cs.BackgroundLayers()
+	// background-clip: text layers are painted through a mask of the
+	// box's glyphs (nil: no visible text, nothing to paint)
+	var textMask *image.Alpha
+	textClip := canvas == nil && usesTextClip(cs)
+	if textClip {
+		textMask = p.textClipMask(b, paintG.border)
+	}
 	// color, clipped to the bottom layer's clip area
 	if !cs.BackgroundColor.IsTransparent() {
 		clip := css.BoxAreaBorderBox
@@ -175,8 +182,11 @@ func (p *painter) paintBackground(b *Box, cs *css.ComputedStyle, paintG, posG bo
 		if canvas != nil {
 			p.c.FillRect(*canvas, solid(cs.BackgroundColor))
 		} else if clip == css.BoxAreaText {
-			// background-clip: text is approximated by the border box
-			p.fillRound(paintG.border, paintG.rBorder, solid(cs.BackgroundColor))
+			if textMask != nil {
+				p.c.PushMask(textMask)
+				p.fillRound(paintG.border, paintG.rBorder, solid(cs.BackgroundColor))
+				p.c.PopMask()
+			}
 		} else {
 			r, radii := paintG.area(clip)
 			p.fillRound(r, radii, solid(cs.BackgroundColor))
@@ -196,6 +206,14 @@ func (p *painter) paintBackground(b *Box, cs *css.ComputedStyle, paintG, posG bo
 			vx, vy := p.t.scrollX, p.t.scrollY
 			cvw, cvh := p.t.clientVP()
 			posR = geom.RectXYWH(vx, vy, cvw, cvh)
+		}
+		if textClip && l.Clip == css.BoxAreaText {
+			if textMask != nil {
+				p.c.PushMask(textMask)
+				p.paintBgLayer(b, l, paintG.border, paintG.rBorder, posR)
+				p.c.PopMask()
+			}
+			continue
 		}
 		p.paintBgLayer(b, l, clipR, clipRadii, posR)
 	}
@@ -256,6 +274,72 @@ func (p *painter) resolveImage(b *Box, im css.Image) (image.Image, css.Image, fl
 	return nil, nil, 0, 0, false
 }
 
+// bgImageSize returns the concrete size of a background image for
+// background-size sz in a pw x ph positioning area (CSS Backgrounds 3
+// §3.9 and the CSS Images 3 default sizing algorithm). natW/natH are the
+// natural width/height (<= 0: none) and ratio the natural ratio (0:
+// none): an SVG with only a viewBox has a ratio but no natural size, so
+// contain fits that ratio into the area instead of filling it.
+func bgImageSize(sz css.BgSize, pw, ph, natW, natH, ratio float64) (float64, float64) {
+	hasW, hasH := natW > 0, natH > 0
+	if ratio <= 0 && hasW && hasH {
+		ratio = natW / natH
+	}
+	switch sz.Kind {
+	case css.BgSizeCover, css.BgSizeContain:
+		if ratio <= 0 {
+			return pw, ph
+		}
+		w, h := pw, pw/ratio
+		if (sz.Kind == css.BgSizeContain) == (h > ph) {
+			w, h = ph*ratio, ph
+		}
+		return w, h
+	}
+	w, okW := fc.Length(sz.W, pw)
+	h, okH := fc.Length(sz.H, ph)
+	switch {
+	case okW && okH:
+		return w, h
+	case okW:
+		switch {
+		case ratio > 0:
+			return w, w / ratio
+		case hasH:
+			return w, natH
+		}
+		return w, ph
+	case okH:
+		switch {
+		case ratio > 0:
+			return h * ratio, h
+		case hasW:
+			return natW, h
+		}
+		return pw, h
+	}
+	switch {
+	case hasW && hasH:
+		return natW, natH
+	case hasW && ratio > 0:
+		return natW, natW / ratio
+	case hasH && ratio > 0:
+		return natH * ratio, natH
+	case hasW:
+		return natW, ph
+	case hasH:
+		return pw, natH
+	case ratio > 0:
+		// no natural size but a ratio: contain in the area
+		w, h := pw, pw/ratio
+		if h > ph {
+			w, h = ph*ratio, ph
+		}
+		return w, h
+	}
+	return pw, ph
+}
+
 // svgImage is an SVG document used as a CSS image.
 type svgImage struct {
 	css.URLImage
@@ -269,70 +353,18 @@ func (p *painter) paintBgLayer(b *Box, l css.BackgroundLayer, clipR geom.Rect, c
 		return
 	}
 	var svgDoc *dom.Document
-	hasNat := img != nil
 	ratio := 0.0
-	if hasNat && natH > 0 {
+	if img != nil && natH > 0 {
 		ratio = natW / natH
 	}
 	if sv, isSVG := grad.(*svgImage); isSVG {
 		grad = nil
 		svgDoc = sv.doc
 		natW, natH, ratio = svgNaturalSize(svgDoc)
-		hasNat = natW > 0 && natH > 0
 	}
 	pw, ph := posR.W(), posR.H()
 	// background-size
-	var tw, th float64
-	switch l.Size.Kind {
-	case css.BgSizeCover, css.BgSizeContain:
-		if !hasNat || ratio == 0 {
-			tw, th = pw, ph
-		} else {
-			sx, sy := pw/natW, ph/natH
-			s := math.Max(sx, sy)
-			if l.Size.Kind == css.BgSizeContain {
-				s = math.Min(sx, sy)
-			}
-			tw, th = natW*s, natH*s
-		}
-	default:
-		w, okW := fc.Length(l.Size.W, pw)
-		h, okH := fc.Length(l.Size.H, ph)
-		switch {
-		case okW && okH:
-			tw, th = w, h
-		case okW:
-			tw = w
-			if ratio > 0 {
-				th = w / ratio
-			} else if hasNat {
-				th = natH
-			} else {
-				th = ph
-			}
-		case okH:
-			th = h
-			if ratio > 0 {
-				tw = h * ratio
-			} else if hasNat {
-				tw = natW
-			} else {
-				tw = pw
-			}
-		default:
-			if hasNat {
-				tw, th = natW, natH
-			} else if ratio > 0 {
-				// no natural size but a ratio: contain
-				tw, th = pw, pw/ratio
-				if th > ph {
-					tw, th = ph*ratio, ph
-				}
-			} else {
-				tw, th = pw, ph
-			}
-		}
-	}
+	tw, th := bgImageSize(l.Size, pw, ph, natW, natH, ratio)
 	if l.Repeat.X == css.RepeatStyleRound && tw > 0 {
 		n := math.Max(1, math.Round(pw/tw))
 		nw := pw / n
@@ -811,7 +843,11 @@ func (t *Tree) resolveURL(url string) string {
 // backgrounds, masks, list-style and border images) used by a box, so that
 // the engine starts loading them at layout time instead of at the first
 // paint.
-func (t *Tree) prefetchImages() {
+//
+// Subtrees kept from the previous tree with their styles (keptStyles) were
+// seen by an earlier call and are skipped. only, when non-nil, lists the
+// boxes to look at instead (those whose style changed).
+func (t *Tree) prefetchImages(only []*Box) {
 	if t.res == nil || t.Root == nil {
 		return
 	}
@@ -843,10 +879,13 @@ func (t *Tree) prefetchImages() {
 			}
 		}
 	}
-	walkBoxes(t.Root, func(b *Box) bool {
+	visit := func(b *Box) bool {
 		cs := b.Style
 		if cs == nil || b.kind == kindText {
 			return true
+		}
+		if only == nil && t.keptStyles(b) {
+			return false
 		}
 		for _, im := range cs.BackgroundImage {
 			touch(nil, im, 0)
@@ -855,5 +894,12 @@ func (t *Tree) prefetchImages() {
 			touch(nil, im, 0)
 		}
 		return true
-	})
+	}
+	if only == nil {
+		walkBoxes(t.Root, visit)
+		return
+	}
+	for _, b := range only {
+		visit(b)
+	}
 }

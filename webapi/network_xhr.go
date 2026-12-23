@@ -257,15 +257,15 @@ func (w *Window) installXHR() {
 		if len(c.Args) >= 3 {
 			async = c.Bool(2)
 		}
-		user, pass := rec.username, rec.password
-		userSet := rec.includesCredentials()
+		user, pass := rec.Username, rec.Password
+		userSet := rec.IncludesCredentials()
 		if len(c.Args) >= 4 && !c.Arg(3).IsNullish() {
 			user, userSet = pctEncodeString(c.Str(3), inUserinfoSet), true
 		}
 		if len(c.Args) >= 5 && !c.Arg(4).IsNullish() {
 			pass, userSet = pctEncodeString(c.Str(4), inUserinfoSet), true
 		}
-		rec.username, rec.password = "", ""
+		rec.Username, rec.Password = "", ""
 		if !async && (x.timeout != 0 || x.responseType != "") {
 			c.DOMError("InvalidAccessError", "Failed to execute 'open' on 'XMLHttpRequest': Synchronous requests must not set a timeout or responseType.")
 		}

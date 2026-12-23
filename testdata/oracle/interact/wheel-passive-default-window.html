@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Wheel listeners on window, document and body are passive by default</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<div id="t" style="height:5000px;background:linear-gradient(#fff,#ccc)"></div>
+<script>var sc=0;addEventListener("scroll",function(){sc++});
+function h(name){return function(e){e.preventDefault();log(name+":"+e.defaultPrevented)}}
+addEventListener("wheel",h("win"));
+document.addEventListener("wheel",h("doc"),{capture:true});
+document.documentElement.addEventListener("wheel",h("html"),{once:false});
+document.body.addEventListener("wheel",h("body"));
+</script>
+</body></html>

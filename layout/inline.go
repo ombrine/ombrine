@@ -82,7 +82,7 @@ func (l *lctx) collectInline(root *Box) *ifcData {
 			c.ifcRoot = root
 			switch {
 			case c.kind == kindText:
-				s := processWS(c.text, c.Style, &prevSpace)
+				s := lineSeparatorsToZWSP(processWS(c.text, c.Style, &prevSpace))
 				if s == "" {
 					continue
 				}
@@ -167,20 +167,53 @@ func (l *lctx) collectInline(root *Box) *ifcData {
 	return d
 }
 
-// tailorBreaks drops the break opportunities that Blink's ASCII line
-// break table forbids although UAX #14 allows them: after a solidus
-// before an ASCII letter or digit (URLs and paths stay unbroken).
+// tailorBreaks applies Blink's (and WebKit's) ASCII line break table
+// where it differs from UAX #14: no break after a solidus before an
+// ASCII letter or digit (URLs and paths stay unbroken), and a break
+// between a hyphen-minus and an ASCII digit when the hyphen follows an
+// ASCII letter or digit ("ABCD-1234", "2024-12-01"; UAX #14 LB25 keeps
+// HY × NU, which Blink applies only where the hyphen may be a minus sign).
 func tailorBreaks(para string, br []text.Break) []text.Break {
-	out := br[:0:0]
-	drop := false
-	for _, b := range br {
+	var out []text.Break
+	changed := false
+	q := 0 // scan position for hyphens
+	nextHyphen := func() int {
+		for q < len(para) {
+			i := strings.IndexByte(para[q:], '-')
+			if i < 0 {
+				q = len(para)
+				return -1
+			}
+			p := q + i
+			q = p + 1
+			if p > 0 && p+1 < len(para) && isASCIIAlnum(para[p-1]) && para[p+1] >= '0' && para[p+1] <= '9' {
+				return p + 1
+			}
+		}
+		return -1
+	}
+	add := nextHyphen()
+	for i, b := range br {
+		for add >= 0 && add <= b.Pos {
+			if add < b.Pos {
+				if !changed {
+					out, changed = append(make([]text.Break, 0, len(br)+4), br[:i]...), true
+				}
+				out = append(out, text.Break{Pos: add})
+			}
+			add = nextHyphen()
+		}
 		if !b.Mandatory && b.Pos > 0 && b.Pos < len(para) && para[b.Pos-1] == '/' && isASCIIAlnum(para[b.Pos]) {
-			drop = true
+			if !changed {
+				out, changed = append(make([]text.Break, 0, len(br)), br[:i]...), true
+			}
 			continue
 		}
-		out = append(out, b)
+		if changed {
+			out = append(out, b)
+		}
 	}
-	if !drop {
+	if !changed {
 		return br
 	}
 	return out
@@ -225,6 +258,20 @@ func (d *ifcData) breakSpaces(br []text.Break) []text.Break {
 func isASCIIAlnum(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
+
+// lineSeparatorsToZWSP renders U+2028 LINE SEPARATOR and U+2029
+// PARAGRAPH SEPARATOR as U+200B (same UTF-8 length, so offsets are kept):
+// UAX #14 makes them mandatory breaks (BK), but CSS Text only forces breaks
+// at segment breaks (LF), and Chromium and Firefox render them as an
+// invisible soft wrap opportunity that nowrap suppresses.
+func lineSeparatorsToZWSP(s string) string {
+	if !strings.Contains(s, "\u2028") && !strings.Contains(s, "\u2029") {
+		return s
+	}
+	return lineSepReplacer.Replace(s)
+}
+
+var lineSepReplacer = strings.NewReplacer("\u2028", "\u200b", "\u2029", "\u200b")
 
 // processWS applies white-space processing to s.
 func processWS(s string, cs *css.ComputedStyle, prevSpace *bool) string {
@@ -445,8 +492,9 @@ func (l *lctx) shapeItems(d *ifcData) {
 			for k < len(glyphs) && glyphs[k].Cluster < end {
 				k++
 			}
-			g := make(text.Glyphs, k-k0)
-			copy(g, glyphs[k0:k])
+			// glyphs is ours (text.Shape returns a copy of cached
+			// results): each member keeps its own disjoint part
+			g := glyphs[k0:k:k]
 			base := mt.start - gs + off
 			x := 0.0
 			for q := range g {
@@ -1159,7 +1207,7 @@ func (l *lctx) layoutAtomic(it *inlineItem, cw, cbH float64) {
 	c := it.box
 	c.lastCBW = cw
 	l.resolveEdges(c, cw)
-	c.W = l.shrinkWidth(c, cw, cw)
+	c.W = l.shrinkWidthCB(c, cw, cw, cbH)
 	l.layoutInside(c, nil, 0, 0, cbH, -1)
 	it.w = c.marginBoxW()
 	base, ok := atomicBaseline(c)
@@ -1201,10 +1249,14 @@ const eps = 0.01
 
 func (lb *lineBreaker) lineSpace(y, h float64) (float64, float64) {
 	if len(lb.f.floats) == 0 {
+		lb.f.noteQuery(lb.by + lb.cy + y) // the answer a cached layout reuses (incremental.go)
 		return 0, lb.cw
 	}
 	x0 := lb.bx + lb.cx
 	l, r := lb.f.band(lb.by+lb.cy+y, h, x0, x0+lb.cw)
+	if l == x0 && r == x0+lb.cw {
+		return 0, lb.cw // no float here: exactly the float-free answer (cached layouts reuse it)
+	}
 	return l - x0, r - x0
 }
 
@@ -1451,7 +1503,9 @@ func (lb *lineBreaker) segment(i, off, np int) (ps []part, ni, noff int, w, trai
 			}
 			goto done
 		case itOpen:
-			if it.start >= np && np > off {
+			// an inline box opening at the break goes to the next line
+			// (also when this segment's text ends exactly there)
+			if it.start >= np && (np > off || len(ps) > 0) {
 				goto done
 			}
 			ps = append(ps, part{it: i, from: it.start, to: it.start})
@@ -1610,7 +1664,7 @@ func (lb *lineBreaker) placeFloatInline(fi int, used, avail float64) bool {
 	l := lb.l
 	l.resolveEdges(c, lb.cw)
 	c.lastCBW = lb.cw
-	c.W = l.shrinkWidth(c, lb.cw, lb.cw)
+	c.W = l.shrinkWidthCB(c, lb.cw, lb.cw, lb.cbH)
 	l.layoutInside(c, nil, 0, 0, lb.cbH, -1)
 	if used+c.marginBoxW() <= avail+eps || used == 0 {
 		lb.placeFloatAt(fi, lb.by+lb.cy+lb.y)
@@ -1653,7 +1707,7 @@ func (lb *lineBreaker) blockInInline(it *inlineItem) {
 	l := lb.l
 	l.resolveEdges(c, lb.cw)
 	c.lastCBW = lb.cw // percentages resolve against the block container
-	c.W = l.blockWidth(c, lb.cw, lb.cw)
+	c.W = l.blockWidthCB(c, lb.cw, lb.cw, lb.cbH)
 	ox, oy := inlineOrigin(c.Parent, lb.root)
 	lb.y += c.margin.Top
 	c.X = lb.cx + c.margin.Left - ox

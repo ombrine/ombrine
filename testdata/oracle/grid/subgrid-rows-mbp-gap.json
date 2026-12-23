@@ -1,0 +1,13 @@
+{
+  "title": "Row subgrid items size the parent rows with the subgrid's margin/border/padding and gap difference",
+  "source": "original",
+  "probes": [
+    {"layout": "#x"},
+    {"layout": "#s"},
+    {"layout": "#s1"},
+    {"layout": "#s2"},
+    {"layout": "#s3"},
+    {"css": "#g", "prop": "grid-template-rows"},
+    {"css": "#s", "prop": "grid-template-rows"}
+  ]
+}

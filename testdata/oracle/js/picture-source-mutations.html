@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<title>picture: source selection and relevant mutations</title>
+<style>body{margin:8px} picture,img{display:block} img{margin:2px}</style></head>
+<body>
+<picture id="a"><source srcset="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAFUlEQVR42mM4oaFBNmIY1TyqmRACAC1t2sEtaResAAAAAElFTkSuQmCC" media="(max-width: 500px)"><source srcset="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAK0lEQVR42u3NMQ0AAAgDsMlBBGKRigw4mvRvavpExGKxWCwWi8VisVj8N15qDML9QBXY8wAAAABJRU5ErkJggg=="><img alt="a"></picture>
+<div id="bh"></div>
+<picture id="c"><source srcset="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAK0lEQVR42u3NMQ0AAAgDsMlBBGKRigw4mvRvavpExGKxWCwWi8VisVj8N15qDML9QBXY8wAAAABJRU5ErkJggg=="><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAFUlEQVR42mM4oaFBNmIY1TyqmRACAC1t2sEtaResAAAAAElFTkSuQmCC" alt="c"></picture>
+<picture id="d"><img alt="d"></picture>
+<picture id="e"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAFUlEQVR42mM4oaFBNmIY1TyqmRACAC1t2sEtaResAAAAAElFTkSuQmCC" alt="e"></picture>
+<picture id="f"><source srcset="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAK0lEQVR42u3NMQ0AAAgDsMlBBGKRigw4mvRvavpExGKxWCwWi8VisVj8N15qDML9QBXY8wAAAABJRU5ErkJggg=="><img alt="f"></picture>
+<picture id="g"><source srcset="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAK0lEQVR42u3NMQ0AAAgDsMlBBGKRigw4mvRvavpExGKxWCwWi8VisVj8N15qDML9QBXY8wAAAABJRU5ErkJggg=="><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAFUlEQVR42mM4oaFBNmIY1TyqmRACAC1t2sEtaResAAAAAElFTkSuQmCC" alt="g"></picture>
+<picture id="h"><source srcset="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAK0lEQVR42u3NMQ0AAAgDsMlBBGKRigw4mvRvavpExGKxWCwWi8VisVj8N15qDML9QBXY8wAAAABJRU5ErkJggg=="><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAFUlEQVR42mM4oaFBNmIY1TyqmRACAC1t2sEtaResAAAAAElFTkSuQmCC" alt="h"></picture>
+<picture id="i"><source srcset="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAK0lEQVR42u3NMQ0AAAgDsMlBBGKRigw4mvRvavpExGKxWCwWi8VisVj8N15qDML9QBXY8wAAAABJRU5ErkJggg=="></picture><img id="im" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAFUlEQVR42mM4oaFBNmIY1TyqmRACAC1t2sEtaResAAAAAElFTkSuQmCC" alt="i">
+<script>
+var S="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABQAAAAKCAIAAAA7N+mxAAAAFUlEQVR42mM4oaFBNmIY1TyqmRACAC1t2sEtaResAAAAAElFTkSuQmCC", L="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACgAAAAeCAIAAADRv8uKAAAAK0lEQVR42u3NMQ0AAAgDsMlBBGKRigw4mvRvavpExGKxWCwWi8VisVj8N15qDML9QBXY8wAAAABJRU5ErkJggg==", N="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADIAAAAUCAIAAABAqPnNAAAAK0lEQVR42mPQsDkxCBHDqLNGnTXqrFFnjTpr1Fmjzhp11qizRp016iz8CABq/ZQdV27mlgAAAABJRU5ErkJggg==";
+function src(attrs){var s=document.createElement('source');for(var k in attrs)s.setAttribute(k,attrs[k]);return s}
+function img(id){return document.querySelector('#'+id+' img')}
+// B: built by script (React-like), img last
+var p=document.createElement('picture');p.id='b';
+p.appendChild(src({srcset:S,media:'(max-width: 500px)'}));
+p.appendChild(src({srcset:L,width:'40',height:'30'}));
+var bi=document.createElement('img');bi.alt='b';p.appendChild(bi);
+document.getElementById('bh').appendChild(p);
+// E: a source after the img is not a candidate
+document.getElementById('e').appendChild(src({srcset:L}));
+setTimeout(function(){
+  // D: lazy pattern, sources inserted before the img later
+  var d=document.getElementById('d');
+  d.insertBefore(src({srcset:S,media:'(max-width: 500px)'}),img('d'));
+  d.insertBefore(src({srcset:L,width:'40',height:'30'}),img('d'));
+  // F: the source's srcset changes
+  document.querySelector('#f source').setAttribute('srcset',N);
+  // G: the source is removed: the img's src is used
+  var g=document.querySelector('#g source');g.parentNode.removeChild(g);
+  // H: the source's type becomes unsupported
+  document.querySelector('#h source').setAttribute('type','image/x-unknown');
+  // I: the img moves into the picture after its source
+  document.getElementById('i').appendChild(document.getElementById('im'));
+  document.title='inserted';
+},50);
+function which(u){return u===S?'S':u===L?'L':u===N?'N':u===''?'':'other'}
+</script>
+</body></html>

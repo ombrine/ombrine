@@ -1,0 +1,19 @@
+{
+  "title": "Inline <svg> with a viewBox but no width/height, in a block with a definite height (flex item, width auto): width comes from the height through the viewBox ratio (24x24), not the 300px default",
+  "source": "dogfood round 2 (linkedin.com/jobs guest page: the search-switcher caret icon is drawn as a ~300px black triangle over the job list, the search inputs are squeezed), rewritten",
+  "probes": [
+    {
+      "layout": "#s"
+    },
+    {
+      "layout": "#i"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "paint": "#ff00ff"
+    }
+  ],
+  "tolerance": 1
+}

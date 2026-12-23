@@ -1,0 +1,20 @@
+{
+  "title": "Back to a cacheable page restores it from the back/forward cache: pagehide and pageshow fire with persisted=true, JS state survives, the navigation entry stays 'navigate' with null notRestoredReasons",
+  "source": "original",
+  "kind": "interact",
+  "cacheable": true,
+  "steps": [
+    {"do": "click", "sel": "#go"},
+    {"do": "wait", "ms": 700},
+    {"do": "until", "cond": "location.search === '' && document.readyState === 'complete' && window.log && log.length > 1"},
+    {"do": "wait", "ms": 100},
+    {"do": "frames", "n": 2}
+  ],
+  "probes": [
+    {"js": "window.state || 'reloaded'"},
+    {"js": "log.join(' ')"},
+    {"js": "performance.getEntriesByType('navigation')[0].type"},
+    {"js": "performance.getEntriesByType('navigation')[0].notRestoredReasons"},
+    {"js": "document.getElementById('s').textContent"}
+  ]
+}

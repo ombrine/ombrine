@@ -71,8 +71,11 @@ func (e *Engine) computeRegisteredTyped(cs, parent *ComputedStyle, cx *computeCt
 		if len(r.InitialValue) > 0 && &r.InitialValue[0] == &v[0] {
 			continue
 		}
-		out, ok := computeTypedCustom(kind, v, cx)
+		out, ok := e.typedCustom(kind, v, cx)
 		if ok {
+			if len(out) > 0 && &out[0] != &v[0] && anyTainted(v, 0) {
+				out = taintCopy(out, 0) // keep attr() taint (substfuncs.go)
+			}
 			m.set(name, out)
 			continue
 		}
@@ -86,6 +89,72 @@ func (e *Engine) computeRegisteredTyped(cs, parent *ComputedStyle, cx *computeCt
 		}
 	}
 	cs.Custom = m.result()
+}
+
+// typedKey identifies a single-token typed value whose computed form does
+// not depend on the element (see typedCustom).
+type typedKey struct {
+	kind regSyntax
+	typ  TokenType
+	val  string
+	num  float64
+	unit string
+}
+
+// maxTypedMemo bounds Engine.typedMemo (dropped whole when full).
+const maxTypedMemo = 4096
+
+// typedCustom is computeTypedCustom, memoized for plain tokens whose
+// computed value is context-free (numbers, absolute lengths, percentages,
+// angles, times, hex colors). Frameworks register dozens of typed
+// properties and set them on every element and pseudo-element (Tailwind's
+// "*, ::before, ::after { --tw-...: 0 }"), which reparsed each value per
+// element. Memoized results are shared: values are immutable once stored.
+func (e *Engine) typedCustom(kind regSyntax, v []ComponentValue, cx *computeCtx) ([]ComponentValue, bool) {
+	t := trimWS(v)
+	if len(t) != 1 || len(t[0].Children) != 0 || t[0].Tainted || !typedContextFree(kind, &t[0].Token) {
+		return computeTypedCustom(kind, v, cx)
+	}
+	k := typedKey{kind, t[0].Type, t[0].Value, t[0].Num, t[0].Unit}
+	if out, ok := e.typedMemo[k]; ok {
+		return out, out != nil
+	}
+	out, ok := computeTypedCustom(kind, v, cx)
+	if ok && len(out) > 0 && &out[0] == &v[0] {
+		return out, ok // the value itself: nothing to share
+	}
+	if e.typedMemo == nil || len(e.typedMemo) >= maxTypedMemo {
+		e.typedMemo = make(map[typedKey][]ComponentValue, 64)
+	}
+	if !ok {
+		out = nil
+	}
+	e.typedMemo[k] = out
+	return out, ok
+}
+
+// typedContextFree reports whether the computed value of token t for
+// syntax kind is independent of the element (font size, viewport, colors).
+func typedContextFree(kind regSyntax, t *Token) bool {
+	switch kind {
+	case regNumber, regInteger:
+		return t.Type == NumberToken
+	case regAngle, regTime:
+		return t.Type == DimensionToken
+	case regLength, regLengthPercentage, regPercentage:
+		switch t.Type {
+		case NumberToken, PercentageToken:
+			return true
+		case DimensionToken:
+			switch strings.ToLower(t.Unit) {
+			case "px", "cm", "mm", "q", "in", "pt", "pc":
+				return true
+			}
+		}
+	case regColor:
+		return t.Type == HashToken
+	}
+	return false
 }
 
 func computeTypedCustom(kind regSyntax, v []ComponentValue, cx *computeCtx) ([]ComponentValue, bool) {

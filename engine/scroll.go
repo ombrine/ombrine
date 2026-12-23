@@ -100,6 +100,7 @@ func scrollableStyle(o css.Overflow) bool {
 // in the requested direction, else the viewport. It reports whether
 // anything scrolled.
 func (ds *docState) scrollBy(start *dom.Node, dx, dy float64) bool {
+	ds.cancelRestoreScroll() // the user scrolls: a pending restoration would jump
 	t := ds.layoutTree()
 	if t == nil {
 		return false
@@ -326,6 +327,7 @@ func (ds *docState) barPress(n *dom.Node, vertical bool, pos, track, total, cur,
 }
 
 func (ds *docState) dragScroll() {
+	ds.cancelRestoreScroll()
 	d := ds.in.drag
 	ptr := ds.in.my
 	if !d.vertical {

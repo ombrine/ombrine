@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>window.event during dispatch: nested, shadow tree, inline handler, MessagePort, timer</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+</head>
+<body>
+<div id="d">x</div>
+<script>
+window.R={sync:[],port:[],timer:"pending"};
+var L=R.sync, d=document.getElementById("d");
+L.push("initial:"+String(window.event));
+d.addEventListener("foo",function(ev){L.push("foo:"+(window.event===ev));d.dispatchEvent(new Event("bar"));L.push("after-nested:"+(window.event===ev))});
+d.addEventListener("bar",function(ev){L.push("bar:"+(window.event===ev))});
+d.dispatchEvent(new Event("foo"));
+L.push("outside:"+String(window.event));
+var host=document.createElement("div");document.body.appendChild(host);
+var sr=host.attachShadow({mode:"open"}),inner=document.createElement("span");sr.appendChild(inner);
+inner.addEventListener("s",function(){L.push("shadow:"+String(window.event))});
+host.addEventListener("s",function(ev){L.push("host:"+(window.event===ev))});
+inner.dispatchEvent(new Event("s",{bubbles:true,composed:true}));
+d.setAttribute("onclick","R.sync.push('inline:'+(window.event===event)+':'+window.event.type)");
+d.click();
+L.push("descriptor:"+typeof Object.getOwnPropertyDescriptor(window,"event").get);
+var mc=new MessageChannel();
+mc.port2.onmessage=function(ev){R.port.push("port:"+(window.event===ev)+":"+window.event.type)};
+mc.port1.postMessage(1);
+setTimeout(function(){R.timer=String(window.event)},0);
+</script>
+</body></html>

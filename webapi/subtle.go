@@ -46,7 +46,6 @@ import (
 
 	"browser/dom"
 	"browser/js"
-	"browser/netload"
 )
 
 const (
@@ -141,7 +140,7 @@ func (w *Window) installSubtleCrypto() {
 		}
 		return s.wrapKeyObj(ck.k)
 	})
-	if !netload.IsPotentiallyTrustworthy(w.docURL()) {
+	if !w.secureContext() {
 		// crypto.randomUUID is [SecureContext] too (Chromium hides it)
 		if cr := w.classes["Crypto"]; cr != nil {
 			cr.Proto().Delete(w.rt, "randomUUID")
@@ -167,7 +166,7 @@ func (w *Window) installSubtleCrypto() {
 	s.method1(sc, "encapsulateBits", 2, s.encapsulateBits)
 	s.method1(sc, "decapsulateKey", 6, s.decapsulateKey)
 	s.method1(sc, "decapsulateBits", 3, s.decapsulateBits)
-	sc.JS.StaticMethod("supports", 2, w.wrapFn("SubtleCrypto.supports", s.supports))
+	sc.defineOp(sc.Ctor(), "supports", 2, w.wrapFn("SubtleCrypto.supports", s.supports))
 	// WebIDL operations are enumerable (js.Class.Method defines them
 	// non-enumerable).
 	for _, name := range []string{"encrypt", "decrypt", "sign", "verify", "digest", "generateKey", "deriveKey",
@@ -217,7 +216,7 @@ func (s *subtleState) installCryptoKey() {
 func (s *subtleState) method1(cl *Class, name string, length int, body Fn) {
 	w := s.w
 	full := "SubtleCrypto." + name
-	cl.JS.Method(name, length, w.wrapFn(full, func(c *Call) (ret js.Value) {
+	cl.defineOp(cl.Proto(), name, length, w.wrapFn(full, func(c *Call) (ret js.Value) {
 		c.Name = full
 		defer func() {
 			if r := recover(); r != nil {

@@ -49,13 +49,13 @@ func (w *Window) newBlob(b *blobData) js.Value {
 	return w.rt.NewHostObject(w.classes[cl].JS, b).Value()
 }
 
-// blobOf returns the blob behind a JS value.
+// blobOf returns the blob behind a JS value (of any same-origin realm).
 func blobOf(v js.Value) (*blobData, bool) {
 	o := v.Object()
 	if o == nil {
 		return nil, false
 	}
-	b, ok := o.Host().(*blobData)
+	b, ok := dataHost(o).(*blobData) // a same-origin iframe's Blob too
 	return b, ok
 }
 
@@ -173,17 +173,17 @@ func (w *Window) installBlob() {
 		}
 		return w.newBlob(&blobData{data: data, typ: typ})
 	})
-	bl.Method("text", 0, func(c *Call) js.Value {
+	bl.PromiseMethod("text", 0, func(c *Call) js.Value {
 		return w.ResolvedPromise(Str(decodeUTF8BOM(bh(c).data)))
 	})
-	bl.Method("arrayBuffer", 0, func(c *Call) js.Value {
+	bl.PromiseMethod("arrayBuffer", 0, func(c *Call) js.Value {
 		v, err := w.NewArrayBuffer(bh(c).data)
 		if err != nil {
 			return w.RejectedPromise(err)
 		}
 		return w.ResolvedPromise(v)
 	})
-	bl.Method("bytes", 0, func(c *Call) js.Value {
+	bl.PromiseMethod("bytes", 0, func(c *Call) js.Value {
 		v, err := w.NewUint8Array(bh(c).data)
 		if err != nil {
 			return w.RejectedPromise(err)
@@ -462,16 +462,38 @@ func (w *Window) registerBlobURL(b *blobData) (string, error) {
 	}
 	blobStore.m[u] = &blobURLEntry{blob: b, origin: origin, key: org.Key()}
 	blobStore.bytes += int64(len(b.data))
+	if w.blobURLs == nil {
+		w.blobURLs = map[string]bool{}
+	}
+	w.blobURLs[u] = true
 	return u, nil
+}
+
+// revokeOwnBlobURLs removes the blob URLs this global registered (File
+// API: when a global is destroyed, its blob URL entries are removed).
+// Without it every closed page's blobs stayed in the process-wide store.
+func (w *Window) revokeOwnBlobURLs() {
+	if len(w.blobURLs) == 0 {
+		return
+	}
+	blobStore.Lock()
+	for u := range w.blobURLs {
+		if e := blobStore.m[u]; e != nil {
+			blobStore.bytes -= int64(len(e.blob.data))
+			delete(blobStore.m, u)
+		}
+	}
+	blobStore.Unlock()
+	w.blobURLs = nil
 }
 
 // revokeBlobURL implements URL.revokeObjectURL.
 func (w *Window) revokeBlobURL(s string) {
 	rec, ok := parseURL(s, nil)
-	if !ok || rec.scheme != "blob" {
+	if !ok || rec.Scheme != "blob" {
 		return
 	}
-	key := rec.serialize(true)
+	key := rec.Serialize(true)
 	blobStore.Lock()
 	defer blobStore.Unlock()
 	e := blobStore.m[key]
@@ -480,6 +502,22 @@ func (w *Window) revokeBlobURL(s string) {
 	}
 	blobStore.bytes -= int64(len(e.blob.data))
 	delete(blobStore.m, key)
+	delete(w.blobURLs, key)
+}
+
+// urlOrigin is the origin of a URL record as the URL API serializes it:
+// a registered blob: URL has its creator's origin (blob URL entry), any
+// other URL its own.
+func (w *Window) urlOrigin(r *urlRec) string {
+	if r.Scheme == "blob" {
+		blobStore.Lock()
+		e := blobStore.m[r.Serialize(true)]
+		blobStore.Unlock()
+		if e != nil {
+			return e.origin
+		}
+	}
+	return r.Origin()
 }
 
 // lookupBlobURL resolves a blob URL (fragment ignored).

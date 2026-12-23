@@ -102,7 +102,7 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 	// The host and path go into a raw request line and Host header:
 	// callers may pass a *url.URL that net/url accepted with spaces or
 	// controls in it (ParseURL never produces one).
-	if !requestLineSafe(u.Host) || !requestLineSafe(u.EscapedPath()) || !requestLineSafe(u.RawQuery) {
+	if !netHostOK(u.Host) || !requestLineSafe(u.Host) || !requestLineSafe(u.EscapedPath()) || !requestLineSafe(u.RawQuery) {
 		return nil, ErrInvalidURL
 	}
 	if _, has := ctx.Deadline(); !has {
@@ -241,7 +241,7 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 	if err != nil {
 		return nil, err
 	}
-	hreq, err := http.NewRequest("GET", httpURL.String(), nil)
+	hreq, err := httpRequest(context.Background(), "GET", &httpURL)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidURL, err)
 	}
@@ -267,7 +267,7 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 		return nil, wsErr("unexpected extensions")
 	}
 	if l.Jar != nil {
-		if cks := resp.Cookies(); len(cks) > 0 {
+		if cks := responseCookies(resp.Header); len(cks) > 0 {
 			if j, ok := l.Jar.(*CookieJar); ok {
 				j.SetCookiesFromResponse(&httpURL, cks, cctx)
 			} else if SameSite(&httpURL, cctx.SiteForCookies) {
@@ -394,7 +394,7 @@ func (l *Loader) wsConnect(ctx context.Context, class netClass, target *url.URL,
 	ctx, _ = withDialInfo(ctx)
 	var pu *url.URL
 	if proxy != nil {
-		preq, err := http.NewRequestWithContext(ctx, "GET", target.String(), nil)
+		preq, err := httpRequest(ctx, "GET", target)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrInvalidURL, err)
 		}

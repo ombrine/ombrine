@@ -1,0 +1,1156 @@
+{
+ "comment": "WPT expectations for css/css-conditional/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/css-conditional/at-media-dynamic-001.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-conditional/at-supports-038.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/at-supports-039.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/at-supports-font-tech-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/at-supports-matches.html": {
+   "fail": [
+    "Matching @supports rule",
+    "Non matching @supports rule"
+   ]
+  },
+  "/css/css-conditional/at-supports-namespace-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/at-supports-namespace-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/at-supports-selector-004.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/at-supports-selector-details-content-before.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/at-supports-selector-details-content.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/at-supports-selector-detecting-invalid-in-logical-combinations.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/at-supports-selector-picker-icon.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/at-supports-selector-picker.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/at-supports-selector-webkit-slider-thumb.tentative.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/container-queries/animation-container-size.html": {
+   "fail": [
+    "Animation affects container query evaluation"
+   ]
+  },
+  "/css/css-conditional/container-queries/animation-container-type-dynamic.html": {
+   "fail": [
+    "Animated container creating new container"
+   ]
+  },
+  "/css/css-conditional/container-queries/animation-custom-property-style-query.html": {
+   "fail": [
+    "Style query re-evaluates when an animation changes a custom property on the container"
+   ]
+  },
+  "/css/css-conditional/container-queries/animation-nested-animation.html": {
+   "fail": [
+    "Animated container can create inner animation"
+   ]
+  },
+  "/css/css-conditional/container-queries/animation-nested-transition.html": {
+   "fail": [
+    "Animated container size triggers transition"
+   ]
+  },
+  "/css/css-conditional/container-queries/aspect-ratio-feature-evaluation.html": {
+   "fail": [
+    "@container query with aspect-ratio change after resize"
+   ]
+  },
+  "/css/css-conditional/container-queries/at-container-parsing.html": {
+   "fail": [
+    "@container rule should be valid: @container (width), name (height) {} {}",
+    "@container rule should be valid: @container (width),(height)  , (inline-size \u003e 20px) {} {}",
+    "@container rule should be valid: @container (width: 100px), (height: 100px) {} {}",
+    "@container rule should be valid: @container container, container2 {} {}",
+    "Query condition should be valid: (calc(10px + 10em) \u003c width \u003c max(30px, 30em))",
+    "Query condition should be valid: (calc(10px + 10em) \u003c width)"
+   ]
+  },
+  "/css/css-conditional/container-queries/at-container-serialization.html": {
+   "fail_others": true,
+   "pass": [
+    "@container conditionText serialization: (  100px \u003e= width \u003e= 10px  )",
+    "@container conditionText serialization: (10px \u003c width \u003c 100px)",
+    "@container conditionText serialization: (10px \u003c=  width  \u003c=  100px)",
+    "@container conditionText serialization: (calc(1em + 1px) \u003e= width \u003e= max(10em, 10px))",
+    "@container conditionText serialization: (min-width:  100px)",
+    "@container conditionText serialization: (width \u003c 100px)",
+    "@container conditionText serialization: (width \u003c= 100px)",
+    "@container conditionText serialization: (width \u003e 100px)"
+   ]
+  },
+  "/css/css-conditional/container-queries/at-container-style-parsing.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/at-container-style-serialization.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/canvas-as-container-005.html": {
+   "fail": [
+    "Focusable after container size change"
+   ]
+  },
+  "/css/css-conditional/container-queries/canvas-as-container-006.html": {
+   "fail": [
+    "Focusable after container size change"
+   ]
+  },
+  "/css/css-conditional/container-queries/comma-separated-invalidation.html": {
+   "fail": [
+    "First @container rule matches after container-name change",
+    "Second @container rule matches after container-type change"
+   ]
+  },
+  "/css/css-conditional/container-queries/comma-separated-skip-invalid.html": {
+   "fail": [
+    "Should allow \u003cgeneral-enclosed\u003e but match the valid query"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-for-cue.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-conditional/container-queries/container-for-shadow-dom.html": {
+   "fail": [
+    "A :host::part rule should match containers in the originating element tree",
+    "Container name set inside a shadow tree should match query using ::part on the outside",
+    "Match container for ::before in ::part selector's originating element tree",
+    "Match container for ::before in ::slotted selector's originating element tree",
+    "Match container for ::part selector's originating element tree for exportparts",
+    "Match container in ::part selector's originating element tree",
+    "Match container in ::slotted selector's originating element tree",
+    "Should match container inside shadow tree for ::part()"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-for-slot-descendants.html": {
+   "fail": [
+    "Container size change in the parent shadow tree invalidates the shadow tree of a slotted element"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-ident-function.html": {
+   "fail": [
+    "Property container value '--c ident(\"--myident\" calc(42 * sign(1em - 1px))) / size'",
+    "Property container value 'ident(\"--myident\" calc(42 * sign(1em - 1px)))'",
+    "Property container-name value '--c ident(\"--myident\" calc(42 * sign(1em - 1px)))'",
+    "Property container-name value 'ident(\"--myident\" calc(42 * sign(1em - 1px)))'"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-inner-at-rules.html": {
+   "fail": [
+    "@keyframes is defined regardless of evaluation"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-longhand-animation-type.html": {
+   "fail": [
+    "Reference variable is applied",
+    "container-name is not animatable",
+    "container-type is not animatable"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-name-computed.html": {
+   "fail": [
+    "Property container-name value '\\!escaped'"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-name-invalidation.html": {
+   "fail": [
+    "Changing a named container invalidates relevant descendants",
+    "Changing container-name invalidates relevant descendants"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-nested.html": {
+   "fail": [
+    "Implicit outer invalidation",
+    "Named inner invalidation"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-rule-cssom.html": {
+   "fail": [
+    ".conditions",
+    ".conditions without name",
+    ".conditions without query",
+    "containerName and containerQuery",
+    "containerName without query",
+    "containerQuery without name",
+    "multiple conditions",
+    "style()"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-selection-unknown-features.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/container-size-invalidation.html": {
+   "fail": [
+    "Children respond to changes in container size",
+    "Descendants respond to changes in container size"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-size-nested-invalidation.html": {
+   "fail": [
+    "Queries that skip a container are invalidated correctly"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-size-shadow-invalidation.html": {
+   "fail": [
+    "Host container child invalidated with container in shadow tree",
+    "Non-host container child invalidated with container in shadow tree"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-type-containment.html": {
+   "fail": [
+    "container-type:inline-size turns on layout containment",
+    "container-type:inline/size turns on style containment",
+    "container-type:size turns on full size containment"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-type-layout-invalidation.html": {
+   "fail": [
+    "Changing container-type invalidates layout"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-units-animation.html": {
+   "fail_others": true
+  },
+  "/css/css-conditional/container-queries/container-units-auto.html": {
+   "fail": [
+    "Resolving cqh against a auto height size container should be 0"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-units-computational-independence.html": {
+   "fail": [
+    "Container relative unit cqb is not computationally independent",
+    "Container relative unit cqh is not computationally independent",
+    "Container relative unit cqi is not computationally independent",
+    "Container relative unit cqmax is not computationally independent",
+    "Container relative unit cqmin is not computationally independent",
+    "Container relative unit cqw is not computationally independent"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-units-in-at-container-dynamic.html": {
+   "fail": [
+    "Query with container-relative units are responsive to changes"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-units-in-at-container-fallback.html": {
+   "fail": [
+    "Use small viewport size as fallback"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-units-in-at-container.html": {
+   "fail_others": true
+  },
+  "/css/css-conditional/container-queries/container-units-ineligible-container.html": {
+   "fail": [
+    "display: contents",
+    "display: inline",
+    "display: none",
+    "display: table",
+    "display: table-cell"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-units-invalidation.html": {
+   "fail": [
+    "cqb respond when selected container changes block-size",
+    "cqi respond when selected container changes inline-size"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-units-small-viewport-fallback.html": {
+   "fail": [
+    "Use small viewport size as fallback"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-units-svglength.html": {
+   "fail": [
+    "CSS Container Queries Test: container-relative units in SVGLength",
+    "Can modify value with container-relative units",
+    "calc() with container-relative units can be resolved",
+    "cqi,cqb can be resolved",
+    "cqmin,cqmax can be resolved",
+    "cqw,cqh can be resolved",
+    "unitType with container-relative units"
+   ]
+  },
+  "/css/css-conditional/container-queries/container-units-typed-om.html": {
+   "fail_others": true
+  },
+  "/css/css-conditional/container-queries/counters-flex-circular.html": {
+   "fail": [
+    "The container query should match the layed out width",
+    "The size of the flex item #2 should be given by its contents"
+   ]
+  },
+  "/css/css-conditional/container-queries/custom-layout-container-001.https.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/container-queries/custom-property-style-queries.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/custom-property-style-query-change.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/custom-property-style-query-multiline-var.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/deep-nested-inline-size-containers.html": {
+   "fail": [
+    "Test that all container widths match"
+   ]
+  },
+  "/css/css-conditional/container-queries/dialog-backdrop-create.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/container-queries/display-contents-dynamic-style-queries.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/display-contents-style-query-descendant-restyle.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/font-relative-units-dynamic.html": {
+   "fail": [
+    "cap units respond to changes",
+    "rcap units respond to changes"
+   ]
+  },
+  "/css/css-conditional/container-queries/font-relative-units.html": {
+   "fail": [
+    "cap relative inline-size",
+    "ch relative inline-size",
+    "ex relative inline-size",
+    "rcap relative inline-size",
+    "rch relative inline-size",
+    "rex relative inline-size"
+   ]
+  },
+  "/css/css-conditional/container-queries/get-animations.html": {
+   "fail": [
+    "Calling getAnimations updates layout of parent frame if needed"
+   ]
+  },
+  "/css/css-conditional/container-queries/idlharness.html": {
+   "fail_others": true,
+   "pass": [
+    "CSSContainerRule interface object length",
+    "CSSContainerRule interface object name",
+    "CSSContainerRule interface: attribute containerName",
+    "CSSContainerRule interface: existence and properties of interface object",
+    "CSSContainerRule interface: existence and properties of interface prototype object",
+    "CSSContainerRule interface: existence and properties of interface prototype object's \"constructor\" property",
+    "CSSContainerRule interface: existence and properties of interface prototype object's @@unscopables property",
+    "CSSContainerRule interface: sheet.cssRules[0] must inherit property \"containerName\" with the proper type",
+    "CSSContainerRule interface: sheet.cssRules[0].cssRules[0] must inherit property \"containerName\" with the proper type",
+    "CSSContainerRule must be primary interface of sheet.cssRules[0]",
+    "CSSContainerRule must be primary interface of sheet.cssRules[0].cssRules[0]",
+    "Element includes ChildNode: member names are unique",
+    "Element includes NonDocumentTypeChildNode: member names are unique",
+    "Element includes ParentNode: member names are unique",
+    "Element includes Slottable: member names are unique",
+    "Partial interface Element: member names are unique",
+    "Partial interface Element: original interface defined",
+    "Stringification of sheet.cssRules[0]",
+    "Stringification of sheet.cssRules[0].cssRules[0]",
+    "idl_test setup",
+    "idl_test validation"
+   ]
+  },
+  "/css/css-conditional/container-queries/iframe-in-container-invalidation.html": {
+   "fail": [
+    "@container-dependent elements respond to size changes of an @container-dependent iframe"
+   ]
+  },
+  "/css/css-conditional/container-queries/iframe-invalidation.html": {
+   "fail": [
+    "@container-dependent elements respond to iframe size changes"
+   ]
+  },
+  "/css/css-conditional/container-queries/ineligible-containment.html": {
+   "fail": [
+    "Changing containment eligibility invalidates style",
+    "Container ineligible for containment"
+   ]
+  },
+  "/css/css-conditional/container-queries/inline-size-bfc-floats.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/container-queries/layout-dependent-focus.html": {
+   "fail": [
+    "Verify that onblur is called on hidden input"
+   ]
+  },
+  "/css/css-conditional/container-queries/multiple-conditions-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/container-queries/multiple-size-containers-comma-separated-queries.html": {
+   "fail": [
+    "Should match the named outer container for width \u003e 400px"
+   ]
+  },
+  "/css/css-conditional/container-queries/multiple-style-containers-comma-separated-queries.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/nested-query-containers.html": {
+   "fail_others": true
+  },
+  "/css/css-conditional/container-queries/nested-size-style-container-invalidation.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/percentage-padding-orthogonal.html": {
+   "fail": [
+    "#container height measured with 499px width. Both container children visible",
+    "#container height measured with 500px width. Both container children visible",
+    "#container width 399px after padding is applied. #second is removed from the rendering",
+    "#container width 399x after padding is applied. #second is removed from the rendering",
+    "#container width 400px after padding is applied.",
+    "#container width 400px after padding is applied. #second is removed from the rendering"
+   ]
+  },
+  "/css/css-conditional/container-queries/pseudo-elements-001.html": {
+   "fail": [
+    "Pseudo-element ::marker responds to container size changes",
+    "Pseudo-elements ::before and ::after respond to container size changes"
+   ]
+  },
+  "/css/css-conditional/container-queries/pseudo-elements-005.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/pseudo-elements-008.html": {
+   "fail": [
+    "Originating element container for ::backdrop"
+   ]
+  },
+  "/css/css-conditional/container-queries/pseudo-elements-009.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/container-queries/pseudo-elements-010.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/container-queries/pseudo-elements-011.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/container-queries/pseudo-elements-012.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/container-queries/query-evaluation-style-range-negative.html": {
+   "fail_others": true,
+   "pass": [
+    "style(--x \u003c= -2)",
+    "style(-1 \u003c -1)",
+    "style(-1 \u003c -2)",
+    "style(-1 \u003c= -2 \u003c= -3)",
+    "style(-1 \u003c= -2 \u003c= 1)",
+    "style(-1 \u003c= -2)",
+    "style(-1 = -2)",
+    "style(5 \u003e= -3 \u003e= -1)"
+   ]
+  },
+  "/css/css-conditional/container-queries/query-evaluation-style.html": {
+   "fail_others": true,
+   "pass": [
+    "style((--baz: qux) and (--baz: qux))",
+    "style((--baz: qux) and (--foo: bar) and (--foo: bar))",
+    "style((--baz: qux) or ((--baz: qux) and (--foo: bar)))",
+    "style((--baz: qux) or (--baz: qux))",
+    "style((--baz: qux) or (--foo: bar) or (--foo: bar))",
+    "style((--baz: qux) or (not ((--baz: qux) and (--foo: bar))))",
+    "style((--baz: qux))",
+    "style((--foo: bar) and (--baz: qux) and (--foo: bar))",
+    "style((--foo: bar) and (--foo: bar) and (--baz: qux))",
+    "style((--foo: bar) and (--foo: bar) and (--foo: bar))",
+    "style((--foo: bar) and (--foo: bar) and (unknown))",
+    "style((--foo: bar) and (--foo: bar))",
+    "style((--foo: bar) and (not ((--baz: qux) or (--foo: bar))))",
+    "style((--foo: bar) and (unknown) and (--foo: bar))",
+    "style((--foo: bar) or (--baz: qux) or (--foo: bar))",
+    "style((--foo: bar) or (--foo: bar) or (--baz: qux))",
+    "style((--foo: bar) or (--foo: bar) or (--foo: bar))",
+    "style((--foo: bar) or (--foo: bar))",
+    "style((--foo: bar))",
+    "style((unknown) and (--foo: bar) and (--foo: bar))",
+    "style((unknown))",
+    "style(--length \u003e 3)",
+    "style(--number \u003e 3px)",
+    "style(--x + 1 \u003e= --y)",
+    "style(--x \u003e= --y + 1)",
+    "style(--x \u003e= 3ms)",
+    "style(--x \u003e= calc(--y + 1))",
+    "style(0 = 0deg)",
+    "style(0px \u003e env(safe-area-inset-bottom))",
+    "style(1em \u003c= 1px)",
+    "style(1px \u003c attr(plugh, \"5px\") \u003c 10px)",
+    "style(1px \u003c attr(xyzzy) \u003c 10px)",
+    "style(1px \u003e= 1%) or style(1px \u003c= 1%)",
+    "style(3em \u003e 3deg)",
+    "style(3px \u003e 3)",
+    "style(3px \u003e 3px)",
+    "style(calc(--x + 1) \u003e= --y)",
+    "style(not ((--foo: bar) and (--baz: qux)))",
+    "style(not ((--foo: bar) and (--foo: bar)))",
+    "style(not (--baz: qux))",
+    "style(not (--foo: bar))",
+    "unknown((--foo: bar))"
+   ]
+  },
+  "/css/css-conditional/container-queries/query-evaluation.html": {
+   "fail": [
+    "((unknown) or (height) or (width))",
+    "((unknown) or (width) or (width))",
+    "((width) or (unknown) or (width))",
+    "((width) or (width) or (unknown))"
+   ]
+  },
+  "/css/css-conditional/container-queries/query-style-color-powerless.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/query-style-color.html": {
+   "status": "FAIL"
+  },
+  "/css/css-conditional/container-queries/registered-color-style-queries.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/scroll-state/at-container-scrollable-parsing.html": {
+   "fail_others": true,
+   "pass": [
+    "Query condition should be valid but unknown: scroll-state(scrollable: auto)",
+    "Query condition should be valid but unknown: scroll-state(scrollable: true)",
+    "Query condition should be valid but unknown: scroll-state(scrollable:)",
+    "Query condition should be valid but unknown: scroll-state(style(scrollable: left))",
+    "Query condition should be valid but unknown: style(scroll-state(scrollable: left))"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/at-container-scrollable-serialization.html": {
+   "fail": [
+    "Boolean context",
+    "Logical with 'or'",
+    "No value - invalid, serializes as \u003cgeneral-enclosed\u003e",
+    "Normalize spaces",
+    "Not a scroll-state function with space before '('"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/at-container-scrolled-parsing.html": {
+   "fail_others": true,
+   "pass": [
+    "Query condition should be valid but unknown: scroll-state(scrolled: auto)",
+    "Query condition should be valid but unknown: scroll-state(scrolled: true)",
+    "Query condition should be valid but unknown: scroll-state(scrolled:)",
+    "Query condition should be valid but unknown: scroll-state(style(scrolled: left))",
+    "Query condition should be valid but unknown: style(scroll-state(scrolled: left))"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/at-container-scrolled-serialization.html": {
+   "fail": [
+    "Boolean context",
+    "Logical with 'or'",
+    "No value - invalid, serializes as \u003cgeneral-enclosed\u003e",
+    "Normalize spaces",
+    "Not a scroll-state function with space before '('"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/at-container-snapped-parsing.html": {
+   "fail_others": true,
+   "pass": [
+    "Query condition should be valid but unknown: scroll-state(snapped: auto)",
+    "Query condition should be valid but unknown: scroll-state(snapped: true)",
+    "Query condition should be valid but unknown: scroll-state(snapped:)",
+    "Query condition should be valid but unknown: scroll-state(style(snapped: inline))",
+    "Query condition should be valid but unknown: style(scroll-state(snapped: inline))"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/at-container-snapped-serialization.html": {
+   "fail": [
+    "Boolean context",
+    "Logical with 'or'",
+    "No value - invalid, serializes as \u003cgeneral-enclosed\u003e",
+    "Normalize spaces",
+    "Not a scroll-state function with space before '('"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/at-container-stuck-parsing.html": {
+   "fail_others": true,
+   "pass": [
+    "Query condition should be valid but unknown: scroll-state(--foo)",
+    "Query condition should be valid but unknown: scroll-state(stuck: auto)",
+    "Query condition should be valid but unknown: scroll-state(stuck: true)",
+    "Query condition should be valid but unknown: scroll-state(stuck:)",
+    "Query condition should be valid but unknown: scroll-state(style(stuck: top))",
+    "Query condition should be valid but unknown: style(scroll-state(stuck: top))"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/at-container-stuck-serialization.html": {
+   "fail": [
+    "Boolean context",
+    "Logical with 'or'",
+    "No value - invalid, serializes as \u003cgeneral-enclosed\u003e",
+    "Normalize spaces",
+    "Not a scroll-state function with space before '('"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/container-type-scroll-state-computed.html": {
+   "fail": [
+    "Property container-type value 'inline-size scroll-state'",
+    "Property container-type value 'scroll-state size'"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/container-type-scroll-state-parsing.html": {
+   "fail": [
+    "e.style['container-type'] = \"scroll-state inline-size\" should set the property value",
+    "e.style['container-type'] = \"size scroll-state\" should set the property value"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/multiple-scroll-state-containers-comma-separated-queries.html": {
+   "fail": [
+    "Match the #combined outer container which is also a size container",
+    "Should match the named outer container for scroll-state(scrollable)"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-initially-scrollable.html": {
+   "fail_others": true
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-initially-snapped.html": {
+   "fail": [
+    "Check that scroll-state(snapped: block) matches"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-initially-stuck.html": {
+   "fail": [
+    "Check that scroll-state(stuck: bottom) matches"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-query-with-var.html": {
+   "fail": [
+    "Matching --match-registered",
+    "Matching --match-unknown-fallback",
+    "Matching --match-unregistered"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-axis.html": {
+   "fail": [
+    "Horizontal scroller with orthogonal writing mode",
+    "Vertical scroller with orthogonal writing mode"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-body-001.html": {
+   "fail": [
+    "Check that scroll-state(scrollable) matches both top and bottom in a middle position",
+    "Check that scroll-state(scrollable) matches both top when scrolled to the end",
+    "Check that scroll-state(scrollable) matches bottom before scroll"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-change.html": {
+   "fail": [
+    "Check that scroll-state(scrollable) matches both top and bottom in a middle position",
+    "Check that scroll-state(scrollable) matches both top when scrolled to the end",
+    "Check that scroll-state(scrollable) matches bottom before scroll"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-container-type-change.html": {
+   "fail": [
+    "Check scroll-state(scrollable) initially matching",
+    "Check scroll-state(scrollable) not matching when container-type is removed",
+    "Check scroll-state(scrollable) not matching when overflow is hidden",
+    "Check scroll-state(scrollable) not matching when overflow is removed",
+    "Check scroll-state(scrollable) per-axis matching when overflow-x is hidden"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-layout-change-002.html": {
+   "fail": [
+    "Check scroll-state(scrollable) initially matching"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-layout-change.html": {
+   "fail": [
+    "Check scroll-state(scrollable) initially matching",
+    "Check scroll-state(scrollable) not matching after layout change no longer causing overflow"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-pseudo.html": {
+   "fail": [
+    "::before/::after matching after content starts scrollable #scroller"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-root.html": {
+   "fail": [
+    "Check that scroll-state(scrollable) matches both top and bottom in a middle position",
+    "Check that scroll-state(scrollable) matches both top when scrolled to the end",
+    "Check that scroll-state(scrollable) matches bottom before scroll"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrollable-wm.html": {
+   "fail_others": true
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-arrow-key-scroll.html": {
+   "fail": [
+    "Arrow key press scroll"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-home-end-scroll.html": {
+   "fail": [
+    "End key scroll is an absolute scroll",
+    "Home key scroll is an absolute scroll"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-hv.html": {
+   "fail": [
+    "Check that scroll-state(scrolled) horizontal state is persisted across vertical scroll event",
+    "Check that scroll-state(scrolled) state before scrolling",
+    "Check that scroll-state(scrolled) vertical state is persisted across horizontal scroll event"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-keyboard-scroll-on-body.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-keyboard-scroll-on-root.html": {
+   "fail": [
+    "Spacebar scroll on root"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-multiple-scrollers.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-programmatic-absolute-scrolls.html": {
+   "fail": [
+    "Check that scroll-state(scrolled) state before scrolling",
+    "scrollTo scrolls should not affect scroll-state(scrolled)",
+    "scrollTop and scrollLeft scrolls should not affect scroll-state(scrolled)"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-programmatic-relative-scrolls.html": {
+   "fail": [
+    "Check that scroll-state(scrolled) state before scrolling",
+    "Relative scroll followed by absolute scroll should change scroll scrolled",
+    "Scrolling up when scrollbar is on the top should not change  scroll-state(scrolled)",
+    "scroll-state(scrolled) after scrolling bottom",
+    "scroll-state(scrolled) after scrolling left",
+    "scroll-state(scrolled) after scrolling right",
+    "scroll-state(scrolled) after scrolling top"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-pu-pd-scroll.html": {
+   "fail": [
+    "PageUp key scroll",
+    "PageUp key shouldn't scroll when scroller is already on top"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-spacebar-scroll.html": {
+   "fail": [
+    "Spacebar scroll"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-user-touch-scroll.html": {
+   "fail": [
+    "Fling gesture scroll is a relative scroll",
+    "Panning gesture scroll is a relative scroll"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-wheel-scroll.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-scrolled-wm.html": {
+   "fail_others": true
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-snapped-both.html": {
+   "fail": [
+    "Check that scroll-state(snapped: block) matches"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-snapped-change.html": {
+   "fail": [
+    "Check that scroll-state(snapped: block) matches on #target1 before scroll",
+    "Check that scroll-state(snapped: block) matches on #target2 after scroll"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-snapped-container-type-change.html": {
+   "fail": [
+    "Check scroll-state(snapped) initially matching",
+    "Check scroll-state(snapped) not matching when container-type is removed",
+    "Check scroll-state(snapped) not matching when scroll-snap-align is removed",
+    "Check scroll-state(snapped) not matching when scroll-snap-type is removed"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-snapped-layout-change.html": {
+   "fail": [
+    "scroll-state(snapped) matching after relative position changed"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-snapped-none.html": {
+   "fail": [
+    "Check scroll-state(snapped:none) and scroll-state(snapped) for non-snapping container"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-snapped-pseudo.html": {
+   "fail": [
+    "::before/::after depending on snapped query"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-snapped-snap-changing.html": {
+   "fail": [
+    "Initially snapped to #snapped1, scroll-state() styling #target1",
+    "scroll-state(snapped) matching #snapped2 while scrolling"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-snapped-wm.html": {
+   "fail": [
+    "Check scroll-state(snapped) matching dynamically changing to horizontal writing-mode",
+    "Check scroll-state(snapped) matching for vertical writing-mode"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-stuck-container-type-change.html": {
+   "fail": [
+    "Check that scroll-state(stuck: bottom) evaluation changes with container-type changes"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-stuck-layout-change.html": {
+   "fail": [
+    "@container: scroll-state(stuck) layout change 1"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-stuck-pseudo.html": {
+   "fail": [
+    "::before/::after depending on stuck query"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-stuck-snapshot-after-scroll.tentative.html": {
+   "fail": [
+    "Test that stuck state is updated in the resizeObserver loop"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-stuck-snapshot.tentative.html": {
+   "fail": [
+    "Test that the stuck state is updated in the resizeObserver loop"
+   ]
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-stuck-writing-direction.html": {
+   "fail_others": true
+  },
+  "/css/css-conditional/container-queries/scroll-state/scroll-state-target-query-change.html": {
+   "fail": [
+    "scroll-state(snapped) queried for #snapped after adding class to #target"
+   ]
+  },
+  "/css/css-conditional/container-queries/sibling-layout-dependency.html": {
+   "fail": [
+    "Sibling style mutation",
+    "Sibling style mutation, ancestor is affected",
+    "Sibling style mutation, parent is affected",
+    "Sibling text mutation"
+   ]
+  },
+  "/css/css-conditional/container-queries/size-query-with-var.html": {
+   "fail": [
+    "Matching --match-registered",
+    "Matching --match-registered-number-zero",
+    "Matching --match-unknown-fallback",
+    "Matching --match-unregistered",
+    "Matching --match-unregistered-number-zero"
+   ]
+  },
+  "/css/css-conditional/container-queries/style-container-for-shadow-dom.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/style-container-invalidation-inheritance.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/style-container-size-unit-invalidation.html": {
+   "fail": [
+    "Changing :root font-family invalidates style() query using rch",
+    "Changing :root line-height invalidates style() query using rlh",
+    "Changing writing-mode invalidates style() query using cqi",
+    "Resizing outer size container to 150px matches range style() query and if()",
+    "Resizing outer size container to 200px matches equality style() query"
+   ]
+  },
+  "/css/css-conditional/container-queries/style-container-viewport-unit-invalidation.html": {
+   "fail": [
+    "Changing writing-mode invalidates style() query using vi"
+   ]
+  },
+  "/css/css-conditional/container-queries/style-not-sharing-float.html": {
+   "fail": [
+    "Check that style is not sharing in the case of Container Queries"
+   ]
+  },
+  "/css/css-conditional/container-queries/style-query-attr-change-svg.html": {
+   "fail": [
+    "Changing viewBox to '10 10 10 10' in container makes target color green",
+    "Changing viewbox to ' ' in container does not affect target"
+   ]
+  },
+  "/css/css-conditional/container-queries/style-query-change-with-ancestor-zoom.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/style-query-container-name-change.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/style-query-custom-attr-braces-change.html": {
+   "fail": [
+    "Changing data-typed to 'correct' in container makes target color green",
+    "Changing data-untyped to 'correct' in container makes target color green"
+   ]
+  },
+  "/css/css-conditional/container-queries/style-query-custom-attr-change-named-container.html": {
+   "fail": [
+    "Changing myAttribute to 'correct' in named container makes target color green"
+   ]
+  },
+  "/css/css-conditional/container-queries/style-query-custom-attr-change.html": {
+   "fail": [
+    "Changing myAttribute to 'correct' in container makes target color green"
+   ]
+  },
+  "/css/css-conditional/container-queries/style-query-custom-attr-nested-name-change.html": {
+   "fail": [
+    "named: Changing the attribute named by var(--name) toggles matching",
+    "named: Changing the attribute newly named by var(--name) toggles matching",
+    "unnamed: Changing the attribute named by var(--name) toggles matching",
+    "unnamed: Changing the attribute newly named by var(--name) toggles matching"
+   ]
+  },
+  "/css/css-conditional/container-queries/style-query-guaranteed-invalid.tentative.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/style-query-no-cycle.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/style-query-registered-custom-invalid.tentative.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/style-query-registered-custom-removed-initial.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/style-query-registered-custom-root-relative-units-change.html": {
+   "fail": [
+    "assert_implements_style_container_queries()"
+   ]
+  },
+  "/css/css-conditional/container-queries/style-query-unset-on-root.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/style-query-with-unknown-width.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/style-range-dynamic.html": {
+   "fail": [
+    "After changing container font-family to TallLineHeight",
+    "After increasing container font-size for em",
+    "After increasing container font-size for lh1",
+    "After increasing container line-height",
+    "After increasing root font-size",
+    "After increasing root line-height"
+   ]
+  },
+  "/css/css-conditional/container-queries/style-range-var-in-function-change.html": {
+   "status": "ERROR"
+  },
+  "/css/css-conditional/container-queries/svg-foreignobject-child-container.html": {
+   "fail": [
+    "#inner querying #container inside foreignObject"
+   ]
+  },
+  "/css/css-conditional/container-queries/top-layer-dialog.html": {
+   "fail": [
+    "#container changed to 200px",
+    "Container changes width while dialog is in top layer"
+   ]
+  },
+  "/css/css-conditional/container-queries/top-layer-nested-dialog.html": {
+   "fail": [
+    "@container queries start matching"
+   ]
+  },
+  "/css/css-conditional/container-queries/var-evaluation.html": {
+   "fail": [
+    "inline-size with var-substitution"
+   ]
+  },
+  "/css/css-conditional/container-queries/viewport-units-dynamic.html": {
+   "fail": [
+    "CSS Container Queries Test: @container-dependent elements respond to viewport unit changes"
+   ]
+  },
+  "/css/css-conditional/idlharness.html": {
+   "fail": [
+    "CSSSupportsRule interface: attribute matches",
+    "CSSSupportsRule interface: cssSupportsRule must inherit property \"matches\" with the proper type"
+   ]
+  },
+  "/css/css-conditional/js/001.html": {
+   "fail": [
+    "'and' arguments in @supports serialize in the correct order and with extra parentheses",
+    "'or' arguments in @supports serialize in the correct order and with extra parentheses",
+    "@keyframes nested in @supports serialize properly",
+    "Insertion @supports rules into another @supports rule works",
+    "Rule insertion works in nested @supports rules",
+    "nested @supports serialize properly"
+   ]
+  },
+  "/css/css-conditional/js/CSS-supports-CSSStyleDeclaration.html": {
+   "fail": [
+    "-webkit-backface-visibility: _camel_cased_attribute v. CSS.supports",
+    "-webkit-backface-visibility: _dashed_attribute v. CSS.supports",
+    "-webkit-backface-visibility: _webkit_cased_attribute v. CSS.supports",
+    "-webkit-border-image: _camel_cased_attribute v. CSS.supports",
+    "-webkit-border-image: _dashed_attribute v. CSS.supports",
+    "-webkit-border-image: _webkit_cased_attribute v. CSS.supports",
+    "-webkit-line-clamp: _camel_cased_attribute v. CSS.supports",
+    "-webkit-line-clamp: _dashed_attribute v. CSS.supports",
+    "-webkit-line-clamp: _webkit_cased_attribute v. CSS.supports",
+    "-webkit-text-stroke-color: _camel_cased_attribute v. CSS.supports",
+    "-webkit-text-stroke-color: _dashed_attribute v. CSS.supports",
+    "-webkit-text-stroke-color: _webkit_cased_attribute v. CSS.supports",
+    "-webkit-text-stroke-width: _camel_cased_attribute v. CSS.supports",
+    "-webkit-text-stroke-width: _dashed_attribute v. CSS.supports",
+    "-webkit-text-stroke-width: _webkit_cased_attribute v. CSS.supports",
+    "-webkit-text-stroke: _camel_cased_attribute v. CSS.supports",
+    "-webkit-text-stroke: _dashed_attribute v. CSS.supports",
+    "-webkit-text-stroke: _webkit_cased_attribute v. CSS.supports",
+    "-webkit-transform-style: _camel_cased_attribute v. CSS.supports",
+    "-webkit-transform-style: _dashed_attribute v. CSS.supports",
+    "-webkit-transform-style: _webkit_cased_attribute v. CSS.supports",
+    "backdrop-filter: _camel_cased_attribute v. CSS.supports",
+    "backdrop-filter: _dashed_attribute v. CSS.supports",
+    "backface-visibility: _camel_cased_attribute v. CSS.supports",
+    "backface-visibility: _dashed_attribute v. CSS.supports",
+    "border-image-outset: _camel_cased_attribute v. CSS.supports",
+    "border-image-outset: _dashed_attribute v. CSS.supports",
+    "border-image-repeat: _camel_cased_attribute v. CSS.supports",
+    "border-image-repeat: _dashed_attribute v. CSS.supports",
+    "border-image-slice: _camel_cased_attribute v. CSS.supports",
+    "border-image-slice: _dashed_attribute v. CSS.supports",
+    "border-image-source: _camel_cased_attribute v. CSS.supports",
+    "border-image-source: _dashed_attribute v. CSS.supports",
+    "border-image-width: _camel_cased_attribute v. CSS.supports",
+    "border-image-width: _dashed_attribute v. CSS.supports",
+    "border-image: _camel_cased_attribute v. CSS.supports",
+    "border-image: _dashed_attribute v. CSS.supports",
+    "contain-intrinsic-size: _camel_cased_attribute v. CSS.supports",
+    "contain-intrinsic-size: _dashed_attribute v. CSS.supports",
+    "font-language-override: _camel_cased_attribute v. CSS.supports",
+    "font-language-override: _dashed_attribute v. CSS.supports",
+    "font-variant-alternates: _camel_cased_attribute v. CSS.supports",
+    "font-variant-alternates: _dashed_attribute v. CSS.supports",
+    "offset-anchor: _camel_cased_attribute v. CSS.supports",
+    "offset-anchor: _dashed_attribute v. CSS.supports",
+    "offset-distance: _camel_cased_attribute v. CSS.supports",
+    "offset-distance: _dashed_attribute v. CSS.supports",
+    "offset-path: _camel_cased_attribute v. CSS.supports",
+    "offset-path: _dashed_attribute v. CSS.supports",
+    "offset-rotate: _camel_cased_attribute v. CSS.supports",
+    "offset-rotate: _dashed_attribute v. CSS.supports",
+    "ruby-align: _camel_cased_attribute v. CSS.supports",
+    "ruby-align: _dashed_attribute v. CSS.supports",
+    "ruby-position: _camel_cased_attribute v. CSS.supports",
+    "ruby-position: _dashed_attribute v. CSS.supports",
+    "scroll-snap-align: _camel_cased_attribute v. CSS.supports",
+    "scroll-snap-align: _dashed_attribute v. CSS.supports",
+    "scroll-snap-stop: _camel_cased_attribute v. CSS.supports",
+    "scroll-snap-stop: _dashed_attribute v. CSS.supports",
+    "scroll-snap-type: _camel_cased_attribute v. CSS.supports",
+    "scroll-snap-type: _dashed_attribute v. CSS.supports",
+    "scrollbar-color: _camel_cased_attribute v. CSS.supports",
+    "scrollbar-color: _dashed_attribute v. CSS.supports",
+    "shape-image-threshold: _camel_cased_attribute v. CSS.supports",
+    "shape-image-threshold: _dashed_attribute v. CSS.supports",
+    "shape-margin: _camel_cased_attribute v. CSS.supports",
+    "shape-margin: _dashed_attribute v. CSS.supports",
+    "shape-outside: _camel_cased_attribute v. CSS.supports",
+    "shape-outside: _dashed_attribute v. CSS.supports",
+    "text-emphasis-color: _camel_cased_attribute v. CSS.supports",
+    "text-emphasis-color: _dashed_attribute v. CSS.supports",
+    "text-emphasis-position: _camel_cased_attribute v. CSS.supports",
+    "text-emphasis-position: _dashed_attribute v. CSS.supports",
+    "text-emphasis-style: _camel_cased_attribute v. CSS.supports",
+    "text-emphasis-style: _dashed_attribute v. CSS.supports",
+    "transform-style: _camel_cased_attribute v. CSS.supports",
+    "transform-style: _dashed_attribute v. CSS.supports",
+    "zoom: _camel_cased_attribute v. CSS.supports"
+   ]
+  },
+  "/css/css-conditional/js/CSS-supports-L4.html": {
+   "fail": [
+    "selector() function doesn't accept a selector list",
+    "selector() with forgiving :is, 1 arg",
+    "selector() with forgiving :is, multiple args",
+    "selector() with forgiving :where, 1 arg",
+    "selector() with forgiving :where, multiple args"
+   ]
+  },
+  "/css/css-conditional/js/CSS-supports-L5.html": {
+   "fail": [
+    "font-tech() function accepts a known technology"
+   ]
+  },
+  "/css/css-conditional/js/CSS-supports-details-content-pseudo-parsing.html": {
+   "fail": [
+    "selector() function accepts ::details-content",
+    "selector() function accepts ::details-content followed by ::before",
+    "selector() function accepts ::details-content followed by ::first-line",
+    "selector() function accepts ::details-content followed by :lang()",
+    "selector() function accepts ::details-content followed by a state pseudo-class"
+   ]
+  },
+  "/css/css-conditional/js/CSS-supports-selector-detecting-invalid-in-logical-combinations.html": {
+   "fail": [
+    ":has() always fails inside :has()",
+    ":is(), :where() or :has() always fails without argument",
+    "Invalid selector can be detected with CSS.supports() even if it is dropped by forgiving parsing",
+    "Some pseudo elements always fail inside :is(), :where(), :has()"
+   ]
+  },
+  "/css/css-conditional/js/CSS-supports-selector-picker.html": {
+   "fail": [
+    "::picker(select) pseudo-element is supported",
+    "::picker(select) without element is supported",
+    "::picker-icon pseudo-element is supported",
+    "::picker-icon without element is supported"
+   ]
+  },
+  "/css/css-conditional/js/conditional-CSSGroupingRule.html": {
+   "fail": [
+    "insertRule into @media updates length",
+    "insertRule into @supports updates length",
+    "insertRule into empty @media at bad index",
+    "insertRule into empty @supports at bad index",
+    "insertRule of @import into @media",
+    "insertRule of @import into @supports",
+    "insertRule of valid @media rule followed by garbage into @media",
+    "insertRule of valid @media rule followed by garbage into @supports",
+    "insertRule of valid style rule followed by garbage into @media",
+    "insertRule of valid style rule followed by garbage into @supports"
+   ]
+  },
+  "/css/css-conditional/js/supports-at-rule.html": {
+   "fail": [
+    "@supports at-rule 7"
+   ]
+  },
+  "/css/css-conditional/js/supports-conditionText.html": {
+   "fail": [
+    "conditionText getter for @supports (color : red) or ( color:blue )"
+   ]
+  },
+  "/css/css-conditional/match-container-change-event.tentative.html": {
+   "fail_others": true
+  },
+  "/css/css-conditional/match-container.tentative.html": {
+   "fail_others": true
+  }
+ }
+}

@@ -334,8 +334,10 @@ func toUint32(f float64) uint32 {
 }
 
 func toUint32Slow(f float64) uint32 {
-	if f >= -2147483648 && f < 0 {
-		return uint32(int32(f))
+	if f > -9.2e18 && f < 9.2e18 {
+		// int64(f) is exact (truncated toward zero), and its low 32 bits
+		// are the result modulo 2^32
+		return uint32(int64(f))
 	}
 	if f != f || math.IsInf(f, 0) {
 		return 0

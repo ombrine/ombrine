@@ -1,0 +1,31 @@
+{
+  "title": "Rows with grid-template-columns: subgrid share the parent grid's columns (blame view layout)",
+  "source": "dogfood reduction (gitlab.com blame view: the blame info column collapses to one letter and code lines overlap)",
+  "probes": [
+    {
+      "layout": "#r1"
+    },
+    {
+      "layout": "#i1",
+      "note": "expect 250px wide"
+    },
+    {
+      "layout": "#n1",
+      "note": "auto column sized by the widest number (1000) across both subgrids"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#n2"
+    },
+    {
+      "layout": "#c2"
+    },
+    {
+      "css": "#r1",
+      "prop": "grid-template-columns"
+    }
+  ],
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium (WebKit within 2px): our bug."
+}

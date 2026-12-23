@@ -1,14 +1,17 @@
 package netload
 
 import (
+	"context"
 	"errors"
 	"net"
+	"net/http"
 	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
-	"golang.org/x/net/idna"
+	"browser/internal/whatwgurl"
 )
 
 // maxURLLen bounds URL strings we parse (data: URLs have their own cap).
@@ -19,8 +22,6 @@ var (
 )
 
 var specialSchemes = map[string]bool{"http": true, "https": true, "ws": true, "wss": true, "ftp": true, "file": true}
-
-var defaultPorts = map[string]string{"http": "80", "https": "443", "ws": "80", "wss": "443", "ftp": "21"}
 
 // urlScheme returns the scheme of s (lowercased) if s starts with a
 // WHATWG scheme followed by ':', else "".
@@ -65,23 +66,6 @@ func isHex(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
 }
 
-// fixPercent escapes '%' signs not followed by two hex digits (which
-// net/url rejects but WHATWG URLs keep verbatim).
-func fixPercent(s string) string {
-	if !strings.Contains(s, "%") {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] == '%' && !(i+2 < len(s) && isHex(s[i+1]) && isHex(s[i+2])) {
-			b.WriteString("%25")
-			continue
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
-}
-
 // encodeSet percent-encodes bytes of s that are C0 controls, space, '"',
 // '<', '>', '`' (when frag), DEL or non-ASCII (UTF-8 bytes).
 func encodeSet(s string, frag bool) string {
@@ -111,182 +95,104 @@ func encodeSet(s string, frag bool) string {
 	return b.String()
 }
 
-// ParseURL parses an absolute URL with WHATWG-style leniency.
+// ParseURL parses an absolute URL (WHATWG URL Standard).
 func ParseURL(s string) (*url.URL, error) {
 	return Resolve(nil, s)
 }
 
-// Resolve parses ref relative to base (which may be nil for absolute
-// refs) following WHATWG URL basics: whitespace stripping, backslashes as
-// slashes for special schemes, scheme-relative and same-scheme relative
-// references, lowercase hosts with IDNA, default port removal, dot-segment
-// removal and percent-encoding of spaces and non-ASCII.
+// Resolve parses ref relative to base (nil for none) with the WHATWG URL
+// parser (internal/whatwgurl, shared with the URL API) and converts the
+// record to a *url.URL. data: URLs keep their own parser and larger size
+// cap (data.go).
 func Resolve(base *url.URL, ref string) (*url.URL, error) {
+	return resolveWith(base, ref, nil)
+}
+
+func resolveWith(base *url.URL, ref string, qe whatwgurl.QueryEncoder) (*url.URL, error) {
 	if len(ref) > maxDataURLLen {
 		return nil, ErrInvalidURL
 	}
 	ref = preprocessURL(ref)
-	scheme, rest := urlScheme(ref)
-	if scheme == "data" {
-		return parseDataURLString(ref)
+	if scheme, _ := urlScheme(ref); scheme == "data" {
+		return parseDataURLString(ref) // larger size cap (data.go)
 	}
+	rec, err := resolveRecord(base, ref, qe)
+	if err != nil {
+		return nil, err
+	}
+	return URLFromRecord(rec), nil
+}
+
+// ResolveRecord parses ref against base with the WHATWG URL parser and
+// returns the URL record, encoding the query with the document encoding
+// enc ("" or UTF-8: UTF-8). The URL API, Location and hyperlink bindings
+// read components from the record; Resolve and ResolveEncoding convert
+// the same record for loading.
+func ResolveRecord(base *url.URL, ref, enc string) (*whatwgurl.URL, error) {
+	return resolveRecord(base, ref, QueryEncoder(enc))
+}
+
+func resolveRecord(base *url.URL, ref string, qe whatwgurl.QueryEncoder) (*whatwgurl.URL, error) {
 	if len(ref) > maxURLLen {
 		return nil, ErrInvalidURL
 	}
-	baseSpecial := base != nil && specialSchemes[strings.ToLower(base.Scheme)]
-	special := specialSchemes[scheme] || (scheme == "" && baseSpecial)
-	if special {
-		// Backslashes count as slashes before the query/fragment.
-		end := strings.IndexAny(ref, "?#")
-		if end < 0 {
-			end = len(ref)
-		}
-		if strings.Contains(ref[:end], "\\") {
-			ref = strings.ReplaceAll(ref[:end], "\\", "/") + ref[end:]
-			scheme, rest = urlScheme(ref)
-		}
-		if scheme != "" && base != nil && strings.EqualFold(base.Scheme, scheme) && scheme != "file" && !strings.HasPrefix(rest, "//") {
-			// "http:foo" relative to an http base is a relative reference.
-			ref = rest
-			scheme = ""
-		} else if scheme != "" && scheme != "file" && specialSchemes[scheme] && !strings.HasPrefix(rest, "//") {
-			// "http:/example.com/x" or "http:example.com": special
-			// authority-ignore-slashes state.
-			ref = scheme + "://" + strings.TrimLeft(rest, "/")
-		}
-	}
-	if scheme == "file" {
-		ref = fileDriveURL(ref)
-	}
-	if base == nil && scheme == "" {
-		return nil, ErrInvalidURL
-	}
-	// Normalize query/fragment encoding before handing to net/url.
-	fixed := fixPercent(ref)
-	frag := ""
-	if i := strings.IndexByte(fixed, '#'); i >= 0 {
-		frag = fixed[i+1:]
-		fixed = fixed[:i]
-	}
-	if i := strings.IndexByte(fixed, '?'); i >= 0 {
-		fixed = fixed[:i+1] + encodeSet(fixed[i+1:], false)
-	}
-	var u *url.URL
-	var err error
+	var b *whatwgurl.URL
 	if base != nil {
-		u, err = base.Parse(fixed)
-	} else {
-		u, err = url.Parse(fixed)
-		if err == nil {
-			u = (&url.URL{}).ResolveReference(u) // removes dot segments
-		}
+		b = RecordFromURL(base)
 	}
-	if err != nil {
+	rec, ok := whatwgurl.ParseEncoded(ref, b, qe)
+	if !ok {
 		return nil, ErrInvalidURL
 	}
-	u.Fragment, u.RawFragment = "", ""
-	if frag != "" {
-		raw := encodeSet(frag, true)
-		f, ferr := url.PathUnescape(raw)
-		if ferr != nil {
-			f = raw
-		}
-		u.Fragment, u.RawFragment = f, raw
-	}
-	if err := normalizeURL(u); err != nil {
-		return nil, err
-	}
-	return u, nil
+	return rec, nil
 }
 
-// normalizeURL lowercases/IDNA-encodes the host of special URLs, removes
-// default ports and ensures a "/" path.
-func normalizeURL(u *url.URL) error {
-	u.Scheme = strings.ToLower(u.Scheme)
-	if !specialSchemes[u.Scheme] {
+// QueryEncoder returns the URL parser's query encoder for the document
+// encoding enc (nil for UTF-8).
+func QueryEncoder(enc string) whatwgurl.QueryEncoder {
+	enc = OutputEncoding(enc)
+	if enc == "UTF-8" {
 		return nil
 	}
-	if u.Opaque != "" {
-		// e.g. "http:foo" without base; treat as host.
-		return ErrInvalidURL
-	}
-	host, port := u.Host, ""
-	if h, p, err := net.SplitHostPort(u.Host); err == nil {
-		host, port = h, p
-	} else if strings.HasSuffix(u.Host, ":") {
-		host = strings.TrimSuffix(u.Host, ":")
-	}
-	if port != "" {
-		n, err := strconv.Atoi(port)
-		if err != nil || n < 0 || n > 65535 {
-			return ErrInvalidURL
+	return func(buf string, special bool) string {
+		set := &whatwgurl.QuerySet
+		if special {
+			set = &whatwgurl.SpecialQuerySet
 		}
-		port = strconv.Itoa(n)
-		if defaultPorts[u.Scheme] == port {
-			port = ""
-		}
+		return PercentEncodeAfterEncoding(enc, buf, func(c byte) bool { return set.Has(rune(c)) }, false)
 	}
-	if u.Scheme != "file" {
-		if host == "" {
-			return ErrInvalidURL
-		}
-		if strings.HasPrefix(host, "[") || net.ParseIP(host) != nil {
-			// IP literal: keep as is (lowercase).
-			host = strings.ToLower(host)
-		} else {
-			h, err := url.PathUnescape(host)
-			if err != nil {
-				return ErrInvalidURL
-			}
-			ascii, err := idna.Lookup.ToASCII(strings.ToLower(h))
-			if err != nil {
-				// Be lenient with underscores and similar (common in practice).
-				ascii, err = idna.Punycode.ToASCII(strings.ToLower(h))
-				if err != nil {
-					return ErrInvalidURL
-				}
-			}
-			if strings.ContainsAny(ascii, " #%/:<>?@[\\]^|") {
-				return ErrInvalidURL
-			}
-			host = ascii
-			if endsInNumber(host) {
-				// WHATWG IPv4 parser (after IDNA, as in the spec):
-				// 0x7f000001, 2130706433, 0177.0.0.1 and 127.1 all mean
-				// 127.0.0.1, and a proxy or resolver would read them so;
-				// any other host ending in a number is invalid.
-				ip, ok := parseIPv4Number(host)
-				if !ok {
-					return ErrInvalidURL
-				}
-				host = ip.String()
-			}
-		}
-	} else if strings.EqualFold(host, "localhost") {
-		host = ""
-	}
-	// Forbidden host code points that the checks above do not cover: C0
-	// controls, space and DEL (e.g. smuggled in as "%250d" or in an IPv6
-	// zone). Such a host must never become an origin or cookie host.
-	for i := 0; i < len(host); i++ {
-		if host[i] <= 0x20 || host[i] == 0x7f {
-			return ErrInvalidURL
-		}
-	}
-	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
-		host = "[" + host + "]"
-	}
-	if port != "" {
-		u.Host = host + ":" + port
-	} else {
-		u.Host = host
-	}
-	if u.Path == "" {
-		u.Path = "/"
-		u.RawPath = ""
-	}
-	return nil
 }
+
+// baseCache remembers the record of the last base URL: documents resolve
+// many references against one base.
+var baseCache atomic.Pointer[baseCacheEntry]
+
+type baseCacheEntry struct {
+	key string
+	rec *whatwgurl.URL // never modified (the parser copies what it takes)
+}
+
+// RecordFromURL returns the URL record of u (its serialization parsed
+// again; nil if that fails, e.g. for a hand-built URL). The record may be
+// shared: Clone it before modifying it.
+func RecordFromURL(u *url.URL) *whatwgurl.URL {
+	if u == nil {
+		return nil
+	}
+	s := u.String()
+	if e := baseCache.Load(); e != nil && e.key == s {
+		return e.rec
+	}
+	rec, ok := whatwgurl.Parse(s, nil)
+	if !ok {
+		return nil
+	}
+	baseCache.Store(&baseCacheEntry{key: s, rec: rec})
+	return rec
+}
+
+// URLFromRecord converts a URL record to a *url.URL (whatwgurl.URL.NetURL).
+func URLFromRecord(rec *whatwgurl.URL) *url.URL { return rec.NetURL() }
 
 // endsInNumber implements the WHATWG URL "ends in a number checker" on
 // a lowercase ASCII host: its last label (ignoring one trailing dot) is
@@ -395,15 +301,74 @@ func Origin(u *url.URL) string {
 	if u == nil {
 		return "null"
 	}
-	switch strings.ToLower(u.Scheme) {
+	switch s := strings.ToLower(u.Scheme); s {
 	case "http", "https", "ws", "wss", "ftp":
-		return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+		h, p := u.Hostname(), u.Port()
+		if h == "" {
+			return "null"
+		}
+		if strings.Contains(h, ":") {
+			h = "[" + h + "]"
+		}
+		if p != "" && p != defaultPortOf(s) {
+			h += ":" + p
+		}
+		return s + "://" + strings.ToLower(h)
 	case "blob":
-		if inner, err := url.Parse(u.Opaque); err == nil && u.Opaque != "" {
-			return Origin(inner)
+		if inner := whatwgurl.BlobInner(u); inner != nil {
+			return inner.Origin()
 		}
 	}
 	return "null"
+}
+
+func defaultPortOf(scheme string) string {
+	if p := whatwgurl.DefaultPort(scheme); p >= 0 {
+		return strconv.Itoa(p)
+	}
+	return ""
+}
+
+// netHostOK reports whether host (u.Host: hostname and port) contains only
+// bytes an HTTP Host header may carry (net/http's rule). The URL parser
+// accepts a few more in domains ('{', '}', '`', '"'); such URLs are not
+// loaded: the request would fail after DNS and dialing, and net/url
+// cannot express their host in a serialization.
+func netHostOK(host string) bool {
+	if host == "" {
+		return false
+	}
+	for i := 0; i < len(host); i++ {
+		c := host[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case strings.IndexByte("-._~!$&'()*+,;=:[]%", c) >= 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// httpRequest builds the net/http request for u without serializing and
+// re-parsing it (net/url would not give back the same URL for every URL
+// the URL parser produces).
+func httpRequest(ctx context.Context, method string, u *url.URL) (*http.Request, error) {
+	if !netHostOK(u.Host) {
+		return nil, ErrInvalidURL
+	}
+	req, err := http.NewRequestWithContext(ctx, method, "", nil)
+	if err != nil {
+		return nil, err
+	}
+	c := *u
+	if c.User != nil {
+		uc := *c.User
+		c.User = &uc
+	}
+	req.URL = &c
+	req.Host = c.Host
+	return req, nil
 }
 
 // SameOrigin reports whether a and b have the same (tuple) origin.
@@ -419,24 +384,31 @@ func StripFragment(u *url.URL) *url.URL {
 	return &c
 }
 
-// IsPotentiallyTrustworthy reports whether u is a secure context URL
-// (https, wss, file, localhost/loopback; a blob: URL by the URL it was
-// created under, whose origin it has: blob:https://a.example/<uuid> is).
+// IsPotentiallyTrustworthy reports whether u is a potentially
+// trustworthy URL (Secure Contexts): https, wss, file, localhost and
+// loopback http/ws, about:blank and about:srcdoc, and a blob: URL whose
+// inner http(s) URL is trustworthy (blob:https://a.example/<uuid>). An
+// about:blank or about:srcdoc document is a secure context only if its
+// ancestors are too: callers with a frame tree check that (webapi
+// Window.secureContext); other about: URLs are not trustworthy.
 func IsPotentiallyTrustworthy(u *url.URL) bool {
 	if u == nil {
 		return false
 	}
 	switch strings.ToLower(u.Scheme) {
-	case "https", "wss", "file", "about":
+	case "https", "wss", "file":
 		return true
-	case "blob":
-		inner, err := url.Parse(u.Opaque)
-		if u.Opaque == "" || err != nil || strings.EqualFold(inner.Scheme, "blob") {
-			return false
+	case "about":
+		p := u.Opaque
+		if p == "" {
+			p = u.Path
 		}
-		return IsPotentiallyTrustworthy(inner)
+		return u.Host == "" && u.User == nil && (p == "blank" || p == "srcdoc")
+	case "blob":
+		inner := whatwgurl.BlobInner(u)
+		return inner != nil && IsPotentiallyTrustworthy(inner.NetURL())
 	case "http", "ws":
-		h := strings.ToLower(u.Hostname())
+		h := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".") // "localhost." too
 		if h == "localhost" || strings.HasSuffix(h, ".localhost") {
 			return true
 		}

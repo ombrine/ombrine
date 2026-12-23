@@ -277,7 +277,7 @@ func (n *Node) insert(node, child *Node, suppress bool) {
 		slotInsertionSteps(n, c)
 	}
 	doc.bump()
-	if doc.CustomElements != nil || doc.ceDefsAnywhere {
+	if (doc.CustomElements != nil || doc.ceDefsAnywhere) && doc.ceAny {
 		var cands []*Node
 		for _, c := range nodes {
 			if c.Parent == n && hasCECandidate(c, false) {
@@ -357,7 +357,7 @@ func (n *Node) remove(suppress bool) {
 		doc.iteratorsPreRemove(n)
 	}
 	prev, next := n.PrevSibling, n.NextSibling
-	wasConnected := (doc.CustomElements != nil || doc.ceDefsAnywhere) && hasCECandidate(n, true) && parent.IsConnected()
+	wasConnected := (doc.CustomElements != nil || doc.ceDefsAnywhere) && doc.ceAny && hasCECandidate(n, true) && parent.IsConnected()
 	n.unlink()
 	doc.baseTreeChanged(n)
 	optionListChanged(parent, n)
@@ -387,6 +387,9 @@ func (d *Document) adopt(node *Node) {
 		if x.rare != nil && x.rare.shadow != nil {
 			d.hasShadowRoots = true
 		}
+		if x.rare != nil && x.rare.ce != nil {
+			d.ceAny = true
+		}
 		if x.Type == ElementNode && x.CEState() == CECustom {
 			customs = append(customs, x)
 			d.ceDefsAnywhere = true
@@ -398,6 +401,9 @@ func (d *Document) adopt(node *Node) {
 			owner := d.templateContentsOwner()
 			x.TemplateContent.Walk(func(y *Node) bool {
 				y.OwnerDocument = owner
+				if y.rare != nil && y.rare.ce != nil {
+					owner.ceAny = true
+				}
 				return true
 			})
 		}

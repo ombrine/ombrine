@@ -605,6 +605,9 @@ func TestGarbage(t *testing.T) {
 	var its []*item
 	for i := 0; i < 50; i++ {
 		it := newItem("", nan, math.Inf(1), nan)
+		// Compute's result may share the initial style's rare group
+		// (grid placement lives there): modify a clone.
+		it.st = it.st.Clone()
 		it.st.GridColumnStart = css.GridLine{Line: 100000}
 		it.st.GridRowStart = css.GridLine{Line: -1000000000}
 		it.st.GridRowEnd = css.GridLine{Span: true, Line: 1 << 40}
@@ -813,5 +816,23 @@ func TestResultLineNames(t *testing.T) {
 			t.Errorf("ColumnNames = %q, want %q", r.ColumnNames, want)
 			break
 		}
+	}
+}
+
+// TestGarbage modifies item styles from css.Engine.Compute; a write that
+// reached the initial style's shared rare group (grid placement, grid
+// templates) would break every later style in the process.
+func TestGarbageLeavesSharedStylesIntact(t *testing.T) {
+	init := css.InitialStyle()
+	for i := 0; i < 2; i++ {
+		TestGarbage(t)
+		s := style("")
+		if s.GridColumnStart != init.GridColumnStart || s.GridRowStart != init.GridRowStart || s.GridRowEnd != init.GridRowEnd {
+			t.Fatalf("run %d: shared initial grid placement modified: %+v %+v %+v", i, s.GridColumnStart, s.GridRowStart, s.GridRowEnd)
+		}
+		a, b := newItem("", 10, 10, 20), newItem("", 10, 10, 20)
+		run(container("grid-template-columns: 1fr 2fr", 300, -1), a, b)
+		checkBox(t, "a", a, 0, 0, 100, 20)
+		checkBox(t, "b", b, 100, 0, 200, 20)
 	}
 }

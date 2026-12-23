@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>math-functions</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#p{width:300px;font-size:20px}
+#p>div{position:relative;height:5px;z-index:calc(sibling-index() * 10);width:calc(10px * sibling-count() + 1px * sibling-index());
+  rotate:atan2(1em, -1em);opacity:progress(1em, 0px, 40px);transition-delay:calc(1s * sign(1em - 16px))}
+#q{text-indent:min(1em, 10%)}
+</style></head>
+<body>
+<div id=p><div id=a></div><div id=b></div><div id=c></div></div>
+<div id=q></div>
+<div id=s style="width:calc(1px * NaN);height:min(1px + 1em);margin-top:clamp(none, 2px, 3em);rotate:calc(sibling-index() * 2rad * pi);z-index:calc(pow(2, sign(1em - 18px)))"></div>
+</body></html>

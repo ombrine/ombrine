@@ -1,4 +1,4 @@
-// Package grid implements CSS Grid Layout Level 2 (without subgrid) on top of the
+// Package grid implements CSS Grid Layout Level 2 on top of the
 // formatting-context contract in package layout/fc.
 //
 // Supported: explicit grids from grid-template-rows/columns (fixed,
@@ -8,7 +8,8 @@
 // (row/column, sparse/dense, order-modified document order); implicit
 // tracks sized by grid-auto-rows/columns; the track sizing algorithm
 // (§11); gaps; content distribution (justify/align-content); self
-// alignment (justify/align-self incl. baseline and auto margins); rtl.
+// alignment (justify/align-self incl. baseline and auto margins); rtl;
+// subgrids (subgrid.go).
 package grid
 
 import (
@@ -63,6 +64,12 @@ type gItem struct {
 	x, y  float64 // content-box relative, physical
 	areaY float64
 	areaH float64
+
+	// subgrids (subgrid.go)
+	sub              fc.SubgridItem // non-nil: the item is a subgrid
+	subItems         []fc.Item
+	subCols, subRows bool // its subgridded axes
+	flip             bool // its inline direction is opposite to ours
 }
 
 type grid struct {
@@ -78,6 +85,28 @@ type grid struct {
 
 	cols, rows       []track
 	colBase, rowBase int // explicit-relative line index of track 0
+
+	// subgrids (subgrid.go)
+	sg               *fc.Subgrid // tracks inherited from the parent grid
+	subCols, subRows bool        // own axes adopted from the parent
+	depth            int         // subgrid nesting depth
+	colPos           []float64   // column positions once resolved
+	baseMax          map[bkey]float64 // row baseline-sharing groups incl. subgrid items
+}
+
+// bkey identifies a row baseline-sharing group: the row of single-row
+// items aligned by their first or last baseline.
+type bkey struct {
+	row  int
+	last bool
+}
+
+// bEntry is a baseline-aligned item's offset in its group (first: from
+// the row start to its baseline; last: from its baseline to the row end).
+type bEntry struct {
+	idx int // index into the row contributions
+	key bkey
+	v   float64
 }
 
 func finiteOr(v, def float64) float64 {
@@ -152,6 +181,11 @@ func newGrid(c fc.Container, items []fc.Item, intrinsic bool) *grid {
 		cs = css.InitialStyle()
 	}
 	g := &grid{c: c, cs: cs, rtl: cs.Direction == css.DirectionRtl, intrinsic: intrinsic}
+	if sg := c.Subgrid; sg != nil {
+		g.sg, g.depth = sg, sg.Depth
+		g.subCols = sg.Cols != nil && len(sg.Cols.Names) >= 2 && isSubgridList(cs.GridTemplateColumns)
+		g.subRows = sg.Rows != nil && len(sg.Rows.Names) >= 2 && isSubgridList(cs.GridTemplateRows)
+	}
 
 	colAvail, colMin, colMax, colPct := c.ContentW, 0.0, inf, c.ContentW
 	if intrinsic {
@@ -162,13 +196,28 @@ func newGrid(c fc.Container, items []fc.Item, intrinsic bool) *grid {
 		g.colGap = fc.Gap(cs.ColumnGap, c.ContentW)
 	}
 	g.rowGap = fc.Gap(cs.RowGap, c.ContentH)
+	// a subgrid's normal gap is its parent's (§9)
+	if g.subCols && cs.ColumnGap.IsNormal() {
+		g.colGap = g.sg.Cols.Gap
+	}
+	if g.subRows && cs.RowGap.IsNormal() {
+		g.rowGap = g.sg.Rows.Gap
+	}
 
 	nca, ca := areaLinesFor(cs.GridTemplateAreas, true)
 	nra, ra := areaLinesFor(cs.GridTemplateAreas, false)
-	g.colT = buildTemplate(cs.GridTemplateColumns, cs.GridAutoColumns, nca, ca, templateSpace{
-		avail: colAvail, minAvail: colMin, maxAvail: colMax, pctBase: colPct, gap: g.colGap})
-	g.rowT = buildTemplate(cs.GridTemplateRows, cs.GridAutoRows, nra, ra, templateSpace{
-		avail: c.ContentH, minAvail: c.MinH, maxAvail: c.MaxH, pctBase: c.ContentH, gap: g.rowGap})
+	if g.subCols {
+		g.colT = buildSubgridTemplate(cs.GridTemplateColumns, g.sg.Cols.Names, ca)
+	} else {
+		g.colT = buildTemplate(cs.GridTemplateColumns, cs.GridAutoColumns, nca, ca, templateSpace{
+			avail: colAvail, minAvail: colMin, maxAvail: colMax, pctBase: colPct, gap: g.colGap})
+	}
+	if g.subRows {
+		g.rowT = buildSubgridTemplate(cs.GridTemplateRows, g.sg.Rows.Names, ra)
+	} else {
+		g.rowT = buildTemplate(cs.GridTemplateRows, cs.GridAutoRows, nra, ra, templateSpace{
+			avail: c.ContentH, minAvail: c.MinH, maxAvail: c.MaxH, pctBase: c.ContentH, gap: g.rowGap})
+	}
 
 	g.items = make([]*gItem, 0, len(items))
 	for _, it := range items {
@@ -179,12 +228,23 @@ func newGrid(c fc.Container, items []fc.Item, intrinsic bool) *grid {
 		if st == nil {
 			st = css.InitialStyle()
 		}
-		g.items = append(g.items, &gItem{it: it, cs: st, pctPad: hasPctPadding(st)})
+		gi := &gItem{it: it, cs: st, pctPad: hasPctPadding(st)}
+		if g.depth < maxSubgridDepth && (isSubgridList(st.GridTemplateColumns) || isSubgridList(st.GridTemplateRows)) {
+			if si, ok := it.(fc.SubgridItem); ok {
+				if kids, ok := si.SubgridItems(); ok {
+					gi.sub, gi.subItems = si, kids
+					gi.subCols, gi.subRows = isSubgridList(st.GridTemplateColumns), isSubgridList(st.GridTemplateRows)
+					gi.flip = (st.Direction == css.DirectionRtl) != g.rtl
+				}
+			}
+		}
+		g.items = append(g.items, gi)
 	}
 	// order-modified document order
 	sort.SliceStable(g.items, func(i, j int) bool { return g.items[i].cs.Order < g.items[j].cs.Order })
 
 	g.place()
+	g.clampToSubgrid()
 
 	rowBase, rowEnd := 0, g.rowT.nExplicit
 	colBase, colEnd := 0, g.colT.nExplicit
@@ -213,6 +273,23 @@ func newGrid(c fc.Container, items []fc.Item, intrinsic bool) *grid {
 	for _, it := range g.items {
 		it.jk, it.jSafe = g.resolveJustify(it)
 		it.ak, it.aSafe = g.resolveAlign(it)
+		// an item whose block size depends on an intrinsic or flexible
+		// row it spans does not take part in baseline alignment (CSS
+		// Grid §11.5 step 1 note; Align §9.3): its fallback applies
+		if (it.ak == alBaseline || it.ak == alLastBaseline) && g.baselineCyclic(it) {
+			if it.ak == alBaseline {
+				it.ak = alStart
+			} else {
+				it.ak = alEnd
+			}
+		}
+		// a subgrid is stretched in its subgridded axes (§9)
+		if it.subCols {
+			it.jk, it.jSafe = alStretch, false
+		}
+		if it.subRows {
+			it.ak, it.aSafe = alStretch, false
+		}
 	}
 	return g
 }
@@ -252,7 +329,12 @@ func (g *grid) contentWidths(it *gItem, cbW float64) (float64, float64) {
 	if it.cwHave && it.cwKey == cbW {
 		return it.cwMin, it.cwMax
 	}
-	mn, mx := it.it.ContentWidths(cbW)
+	var mn, mx float64
+	if it.subRows && !it.subCols {
+		mn, mx = g.rowSubgridWidths(it, cbW)
+	} else {
+		mn, mx = it.it.ContentWidths(cbW)
+	}
 	mn = math.Max(0, fc.Clamp(mn))
 	mx = math.Max(mn, fc.Clamp(mx))
 	it.cwHave, it.cwKey, it.cwMin, it.cwMax = true, cbW, mn, mx
@@ -278,6 +360,12 @@ func validRatio(r float64) bool { return r > 0 && !math.IsInf(r, 0) }
 func (g *grid) colAxItems() []axItem {
 	out := make([]axItem, len(g.items))
 	for k, it := range g.items {
+		if it.subCols {
+			// a subgrid is empty for sizing its subgridded axis: its
+			// items contribute instead (adoptCols)
+			out[k] = axItem{s: it.c0, e: it.c0, minSpec: -1}
+			continue
+		}
 		cs := it.cs
 		bp := fc.BorderPadding(cs, -1)
 		bpH := bp.H()
@@ -335,7 +423,7 @@ func (g *grid) colAxItems() []axItem {
 		}
 		out[k] = a
 	}
-	return out
+	return g.adoptCols(out)
 }
 
 // contentKeywordSize resolves a min-content, max-content or fit-content
@@ -362,20 +450,33 @@ func isStretchContent(a css.Alignment) bool {
 	return a.Keyword == css.AlignKeywordNormal || a.Keyword == css.AlignKeywordStretch
 }
 
-func (g *grid) layout() fc.ContainerResult {
-	c := g.c
-	// 1. Columns.
+// resolveCols sizes the columns (or adopts a column subgrid's tracks)
+// and returns their logical positions.
+func (g *grid) resolveCols() []float64 {
+	if g.givenCols() {
+		g.colPos = adoptTracks(g.cols, g.sg.Cols, g.colGap)
+		return g.colPos
+	}
 	ax := g.colAxItems()
-	g.sizeCols(ax, cLayout, c.ContentW, isStretchContent(g.cs.JustifyContent))
-	colPos := trackPositions(g.cols, g.colGap, c.ContentW, g.cs.JustifyContent, true, g.rtl)
+	g.sizeCols(ax, cLayout, g.c.ContentW, isStretchContent(g.cs.JustifyContent))
+	g.colPos = trackPositions(g.cols, g.colGap, g.c.ContentW, g.cs.JustifyContent, true, g.rtl)
+	return g.colPos
+}
 
-	// 2. Rows, measuring items at their column-area widths.
+// rowAxItems computes the row-axis contributions of the items, measured
+// at their column-area widths; the items of row subgrids are adopted.
+func (g *grid) rowAxItems(colPos []float64) ([]axItem, []bEntry) {
 	rax := make([]axItem, len(g.items))
-	shims := make([]shim, len(g.items))
+	var ents []bEntry
 	for k, it := range g.items {
 		cs := it.cs
+		if it.subRows {
+			rax[k] = axItem{s: it.r0, e: it.r0, minSpec: -1}
+			continue
+		}
 		areaW := areaSize(g.cols, colPos, it.c0, it.c1)
 		w := g.itemWidth(it, areaW, fc.Indefinite)
+		g.setSubgrid(it, colPos, nil)
 		res := it.it.Layout(w, fc.Indefinite, areaW, fc.Indefinite)
 		h := math.Max(0, fc.Clamp(res.Height))
 		bpV := fc.BorderPadding(cs, areaW).V()
@@ -391,27 +492,60 @@ func (g *grid) layout() fc.ContainerResult {
 			a.minSpec = lo + mv
 		}
 		rax[k] = a
-		shims[k] = shim{h: h, m: m, base: finiteOr(res.Baseline, math.NaN()), last: finiteOr(res.LastBaseline, math.NaN())}
-	}
-	g.baselineShims(rax, shims)
-	maxA := c.MaxH
-	if maxA < c.MinH {
-		maxA = c.MinH
-	}
-	rs := &sizer{tr: g.rows, items: rax, gap: g.rowGap, constraint: cLayout, avail: c.ContentH, minAvail: c.MinH, maxAvail: maxA}
-	rs.run(isStretchContent(g.cs.AlignContent))
-	sumRows := rs.sumBase() + rs.totalGaps()
-	contentH := c.ContentH
-	if contentH < 0 {
-		contentH = fc.Clamp(fc.ClampSize(sumRows, c.MinH, c.MaxH))
-		if g.resolvePctRows(contentH) {
-			// percentage rows behaved as auto for the intrinsic height and
-			// now resolve against it (CSS Grid §7.2.1)
-			rs = &sizer{tr: g.rows, items: rax, gap: g.rowGap, constraint: cLayout, avail: contentH, minAvail: contentH, maxAvail: contentH}
-			rs.run(isStretchContent(g.cs.AlignContent))
+		if it.r1-it.r0 == 1 {
+			base, last := synthBaselines(it.ak, finiteOr(res.Baseline, math.NaN()), finiteOr(res.LastBaseline, math.NaN()), h)
+			switch {
+			case it.ak == alBaseline && !math.IsNaN(base):
+				ents = append(ents, bEntry{k, bkey{it.r0, false}, m.Top + base})
+			case it.ak == alLastBaseline && !math.IsNaN(last):
+				ents = append(ents, bEntry{k, bkey{it.r0, true}, h - last + m.Bottom})
+			}
 		}
 	}
-	rowPos := trackPositions(g.rows, g.rowGap, contentH, g.cs.AlignContent, false, false)
+	for _, it := range g.items {
+		if it.subRows {
+			rax, ents = g.adoptRows(rax, ents, it, colPos)
+		}
+	}
+	return rax, ents
+}
+
+func (g *grid) layout() fc.ContainerResult {
+	c := g.c
+	// 1. Columns.
+	colPos := g.resolveCols()
+
+	// 2. Rows, measuring items at their column-area widths.
+	var rowPos []float64
+	contentH := c.ContentH
+	if g.givenRows() {
+		// a row subgrid: the parent's rows
+		rowPos = adoptTracks(g.rows, g.sg.Rows, g.rowGap)
+		g.inheritBaselines()
+		if contentH < 0 {
+			contentH = fc.Clamp(math.Max(0, g.sg.Rows.End[len(g.rows)-1]))
+		}
+	} else {
+		rax, ents := g.rowAxItems(colPos)
+		g.baselineShims(rax, ents)
+		maxA := c.MaxH
+		if maxA < c.MinH {
+			maxA = c.MinH
+		}
+		rs := &sizer{tr: g.rows, items: rax, gap: g.rowGap, constraint: cLayout, avail: c.ContentH, minAvail: c.MinH, maxAvail: maxA}
+		rs.run(isStretchContent(g.cs.AlignContent))
+		sumRows := rs.sumBase() + rs.totalGaps()
+		if contentH < 0 {
+			contentH = fc.Clamp(fc.ClampSize(sumRows, c.MinH, c.MaxH))
+			if g.resolvePctRows(contentH) {
+				// percentage rows behaved as auto for the intrinsic height and
+				// now resolve against it (CSS Grid §7.2.1)
+				rs = &sizer{tr: g.rows, items: rax, gap: g.rowGap, constraint: cLayout, avail: contentH, minAvail: contentH, maxAvail: contentH}
+				rs.run(isStretchContent(g.cs.AlignContent))
+			}
+		}
+		rowPos = trackPositions(g.rows, g.rowGap, contentH, g.cs.AlignContent, false, false)
+	}
 
 	// 3. Lay out and align items.
 	for _, it := range g.items {
@@ -522,64 +656,72 @@ func (g *grid) absAreaFunc(colPos, rowPos []float64) func(cs *css.ComputedStyle)
 	cols, rows := g.cols, g.rows
 	colT, rowT := g.colT, g.rowT
 	cb, rb := g.colBase, g.rowBase
+	rtl, w := g.rtl, g.c.ContentW
 	return func(cs *css.ComputedStyle) fc.AbsArea {
 		var a fc.AbsArea
 		if cs == nil {
 			return a
 		}
 		a.X0, a.X1, a.HasX0, a.HasX1 = edges(colT, cb, cols, colPos, cs.GridColumnStart, cs.GridColumnEnd)
+		if rtl {
+			// column positions are logical: mirror them into the
+			// physical content box (an auto edge stays auto)
+			a.X0, a.X1, a.HasX0, a.HasX1 = w-a.X1, w-a.X0, a.HasX1, a.HasX0
+		}
 		a.Y0, a.Y1, a.HasY0, a.HasY1 = edges(rowT, rb, rows, rowPos, cs.GridRowStart, cs.GridRowEnd)
 		return a
 	}
 }
 
-// shim records an item's measured block-axis metrics for baseline shims.
-type shim struct {
-	h          float64
-	m          fc.Edges
-	base, last float64
+// baselineCyclic reports whether an item's block size refers to its
+// grid area (a percentage) while a row it spans is intrinsically sized or
+// flexible.
+func (g *grid) baselineCyclic(it *gItem) bool {
+	cs := it.cs
+	if !cs.Height.HasPercent() && !cs.MinHeight.HasPercent() && !cs.MaxHeight.HasPercent() {
+		return false
+	}
+	for r := it.r0; r < it.r1 && r < len(g.rows); r++ {
+		t := &g.rows[r]
+		if isIntrinsicMin(t) || isIntrinsicMax(t) || t.maxK == kFlex {
+			return true
+		}
+	}
+	return false
+}
+
+// synthBaselines synthesizes the baseline of a baseline-aligned item that
+// has none from its border box (its bottom edge, CSS Align §9.1).
+func synthBaselines(k alignKind, first, last, h float64) (float64, float64) {
+	if k == alBaseline && math.IsNaN(first) {
+		first = h
+	}
+	if k == alLastBaseline && math.IsNaN(last) {
+		last = h
+	}
+	return first, last
 }
 
 // baselineShims adds to the row contributions of baseline-aligned items
-// (spanning one row) the offset baseline alignment will give them, so that
-// rows are tall enough (§11.5 step 1).
-func (g *grid) baselineShims(rax []axItem, sh []shim) {
-	type key struct {
-		row  int
-		last bool
+// (spanning one row, subgrid items included) the offset baseline
+// alignment will give them, so that rows are tall enough (§11.5 step 1),
+// and records the groups' offsets.
+func (g *grid) baselineShims(rax []axItem, ents []bEntry) {
+	if len(ents) == 0 {
+		return
 	}
-	val := func(k int) (key, float64, bool) {
-		it := g.items[k]
-		if it.r1-it.r0 != 1 {
-			return key{}, 0, false
-		}
-		s := sh[k]
-		switch it.ak {
-		case alBaseline:
-			if !math.IsNaN(s.base) {
-				return key{it.r0, false}, s.m.Top + s.base, true
-			}
-		case alLastBaseline:
-			if !math.IsNaN(s.last) {
-				return key{it.r0, true}, s.h - s.last + s.m.Bottom, true
-			}
-		}
-		return key{}, 0, false
-	}
-	maxv := map[key]float64{}
-	for k := range g.items {
-		if kk, v, ok := val(k); ok {
-			if old, have := maxv[kk]; !have || v > old {
-				maxv[kk] = v
-			}
+	g.baseMax = map[bkey]float64{}
+	for _, e := range ents {
+		if old, have := g.baseMax[e.key]; !have || e.v > old {
+			g.baseMax[e.key] = e.v
 		}
 	}
-	for k := range g.items {
-		if kk, v, ok := val(k); ok {
-			d := maxv[kk] - v
-			rax[k].minC += d
-			rax[k].maxC += d
-			rax[k].sugg += d
+	for _, e := range ents {
+		if e.idx >= 0 && e.idx < len(rax) {
+			d := g.baseMax[e.key] - e.v
+			rax[e.idx].minC += d
+			rax[e.idx].maxC += d
+			rax[e.idx].sugg += d
 		}
 	}
 }
@@ -597,6 +739,10 @@ func (g *grid) itemWidth(it *gItem, areaW, areaH float64) float64 {
 	cs := it.cs
 	bp := fc.BorderPadding(cs, areaW)
 	m, auto := fc.Margins(cs, areaW)
+	if it.subCols {
+		// stretched; its width properties are ignored (§9)
+		return math.Max(0, areaW-m.H())
+	}
 	lo, hi := fc.MinMaxWidth(cs, areaW, bp.H())
 	if w, ok := fc.Width(cs, areaW, bp.H()); ok {
 		return fc.ClampSize(w, lo, hi)
@@ -620,7 +766,21 @@ func (g *grid) itemWidth(it *gItem, areaW, areaH float64) float64 {
 			return fc.ClampSize(avail, lo, hi)
 		}
 	}
-	mn, mx := g.contentWidths(it, areaW)
+	var mn, mx float64
+	if areaH >= 0 {
+		// fit-content in a known area: percentage heights inside the
+		// item resolve against the area height (an image capped by
+		// max-height: 100% of a height: 100% item is narrower)
+		cw := areaW
+		if !it.pctPad {
+			cw = fc.Indefinite
+		}
+		mn, mx = fc.ContentWidthsH(it.it, cw, areaH)
+		mn = math.Max(0, fc.Clamp(mn))
+		mx = math.Max(mn, fc.Clamp(mx))
+	} else {
+		mn, mx = g.contentWidths(it, areaW)
+	}
 	return fc.ClampSize(math.Min(mx, math.Max(mn, avail)), lo, hi)
 }
 
@@ -637,12 +797,15 @@ func (g *grid) layoutItem(it *gItem, colPos, rowPos []float64) {
 	it.m, it.autoM = m, auto
 	bpV := fc.BorderPadding(cs, areaW).V()
 	h := fc.Indefinite
-	if it.ak == alStretch && !auto[0] && !auto[2] {
+	if it.subRows {
+		h = math.Max(0, areaH-m.V()) // stretched (§9)
+	} else if it.ak == alStretch && !auto[0] && !auto[2] {
 		if _, ok := fc.Height(cs, areaH, bpV); !ok && cs.Height.IsAuto() {
 			lo, hi := fc.MinMaxHeight(cs, areaH, bpV)
 			h = fc.ClampSize(math.Max(0, areaH-m.V()), lo, hi)
 		}
 	}
+	g.setSubgrid(it, colPos, rowPos)
 	res := it.it.Layout(w, h, areaW, areaH)
 	res.Height = math.Max(0, fc.Clamp(res.Height))
 	if h >= 0 {
@@ -650,6 +813,7 @@ func (g *grid) layoutItem(it *gItem, colPos, rowPos []float64) {
 	}
 	res.Baseline = finiteOr(res.Baseline, math.NaN())
 	res.LastBaseline = finiteOr(res.LastBaseline, math.NaN())
+	res.Baseline, res.LastBaseline = synthBaselines(it.ak, res.Baseline, res.LastBaseline, res.Height)
 	it.res, it.w, it.h = res, w, res.Height
 
 	// Inline axis (logical: start = left in ltr, right in rtl).
@@ -711,6 +875,16 @@ func (g *grid) alignBaselines() {
 	if len(maxv) == 0 {
 		return
 	}
+	// groups shared with subgrid items or with the parent grid
+	for bk, v := range g.baseMax {
+		k := key{bk.row, bk.last}
+		if bk.last {
+			k.row++ // keyed by the end line here
+		}
+		if old, have := maxv[k]; have && v > old {
+			maxv[k] = v
+		}
+	}
 	for _, it := range g.items {
 		k, _, ok := part(it)
 		if !ok {
@@ -719,7 +893,7 @@ func (g *grid) alignBaselines() {
 		if !k.last {
 			it.y = it.areaY + maxv[k] - it.res.Baseline
 		} else {
-			it.y = it.areaY + it.areaH - maxv[k] - (it.h - it.res.LastBaseline)
+			it.y = it.areaY + it.areaH - maxv[k] - it.res.LastBaseline
 		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"math"
+	"runtime"
 
 	"browser/dom"
 	"browser/gfx"
@@ -34,11 +35,17 @@ import (
 //     subresource arrivals (ds.loadGen) drop the whole cache;
 //   - content that painting reads outside the layout tree (canvas
 //     bitmaps, frame documents, form control values, inline SVG):
-//     layout.Tree.VolatileRects, on every content change and new tree;
+//     layout.Tree.VolatileItems, on every content change and new tree
+//     (form controls only when their rectangle or state signature
+//     changed);
 //   - viewport size, zoom and horizontal scroll changes drop the cache.
 //
-// When the display list cannot be split (fixed content interleaved with
-// scrolling content, filters, background-attachment: fixed) or the scroll
+// Fixed content interleaved with scrolling content (a fixed flyout inside
+// a header whose later content paints over it) is painted in the viewport
+// layer, on top, in frames where nothing painted after it overlaps it
+// (layout.Tree.ScrollLayerSplitIn). When the display list cannot be split
+// (fixed content overlapped by later scrolling content, effect groups
+// mixing both, filters, background-attachment: fixed) or the scroll
 // offset is not a whole number of device pixels, the frame is painted
 // directly as before. Cached rendering is pixel-identical to direct
 // rendering (TestTileCachePixelEquality).
@@ -55,7 +62,7 @@ type tileBand struct {
 	img   *image.RGBA // (0,0)-(w,tileBandDev)
 	hash  uint64
 	valid bool
-	dirty image.Rectangle // band-local region to repaint (valid bands)
+	dirty []image.Rectangle // band-local disjoint regions to repaint (valid bands; addDirty)
 	used  uint64
 
 	// layout tree and element scroll generation the hash was computed
@@ -63,8 +70,17 @@ type tileBand struct {
 	// then (to repaint only what a new tree changes)
 	tree      *layout.Tree
 	scrollGen uint64
-	items     []layout.BandItem
+	items     []layout.BandItem // nil past maxBandItems
+	// the last paint's parallel rasterization failed (ensureAll)
+	failed bool
 }
+
+// maxBandItems bounds the display items kept per band for partial
+// repaints (layout.BandItem is 40 bytes); a band with more is repainted
+// whole when it changes.
+const maxBandItems = 4096
+
+func bandItemBytes(items []layout.BandItem) int { return 40 * cap(items) }
 
 type tileCache struct {
 	ds      *docState
@@ -76,8 +92,15 @@ type tileCache struct {
 	bytes   int
 	clock   uint64
 	sel     []geom.Rect
-	// vtree is the last tree whose volatile rects were invalidated
+	// vtree is the last tree whose volatile rects were invalidated, vsigs
+	// its form control items (painted with that state)
 	vtree *layout.Tree
+	vsigs map[layout.VolatileRect]bool
+	// scratch backs the image of multi-region paints (paintRegions)
+	scratch []uint8
+	// free holds band images of the bands dropped by the last
+	// invalidation reset (recycle), cleared and reused by newBand
+	free []*image.RGBA
 
 	// statistics (tests and benchmarks)
 	stats tileStats
@@ -85,6 +108,7 @@ type tileCache struct {
 
 type tileStats struct {
 	frames, direct            int // tiled / directly painted frames
+	damaged                   int // direct frames that repainted only what changed (damage.go)
 	bandsPainted, bandsReused int
 	regionsPainted            int
 	regionPixels              int // device pixels of the painted regions
@@ -95,6 +119,44 @@ func (tc *tileCache) reset() {
 	*tc = tileCache{stats: stats}
 }
 
+// maxFreeBands bounds the band images kept across a recycle.
+const maxFreeBands = 8
+
+// recycle is reset for a cache about to be refilled (the page is being
+// painted): up to maxFreeBands band images and the scratch buffer are kept
+// for reuse instead of being allocated again. They hold pixels of the
+// previous state, possibly of another document: newBand clears a band
+// image before use, and paintRegions overwrites the scratch fully.
+func (tc *tileCache) recycle() {
+	free, scratch, w := tc.free, tc.scratch, tc.w
+	for _, b := range tc.bands {
+		if len(free) >= maxFreeBands {
+			break
+		}
+		if b.img != nil {
+			free = append(free, b.img)
+		}
+	}
+	tc.reset()
+	tc.free, tc.scratch, tc.w = free, scratch, w
+}
+
+// newBand returns a new invalid band of the cache's width, reusing a
+// recycled image (cleared) when one fits.
+func (tc *tileCache) newBand() *tileBand {
+	r := image.Rect(0, 0, tc.w, tileBandDev)
+	for len(tc.free) > 0 {
+		img := tc.free[len(tc.free)-1]
+		tc.free[len(tc.free)-1] = nil
+		tc.free = tc.free[:len(tc.free)-1]
+		if img.Rect == r && img.Stride == 4*tc.w {
+			clear(img.Pix)
+			return &tileBand{img: img}
+		}
+	}
+	return &tileBand{img: image.NewRGBA(r)}
+}
+
 // paintTiled renders the frame of ds from the tile cache into p.frame.
 // content reports changes other than viewport scrolling since the last
 // frame. ok is false when the frame must be painted directly.
@@ -103,15 +165,16 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	dpr := p.dpr
 	w, h := p.devW, p.devH
 	sxf, syf := ds.scrollX*dpr, ds.scrollY*dpr
-	if p.cfg.NoTileCache || w <= 0 || h <= 0 || !(dpr > 0) ||
+	if p.cfg.NoTileCache || forceDirectPaint || w <= 0 || h <= 0 || !(dpr > 0) ||
 		sxf != math.Trunc(sxf) || syf != math.Trunc(syf) || sxf < 0 || syf < 0 || sxf > 1<<28 || syf > 1<<28 ||
-		int64(w)*tileBandDev*4 > int64(tileBudget)/4 || !tree.ScrollLayerSplit() {
+		int64(w)*tileBandDev*4 > int64(tileBudget)/4 ||
+		!tree.ScrollLayerSplitIn(geom.RectXYWH(ds.scrollX, ds.scrollY, float64(w)/dpr, float64(h)/dpr)) {
 		tc.reset()
 		return false
 	}
 	sxDev, syDev := int(sxf), int(syf)
 	if tc.ds != ds || tc.w != w || tc.dpr != dpr || tc.sxDev != sxDev || tc.loadGen != ds.loadGen || animFull || tc.bands == nil {
-		tc.reset()
+		tc.recycle()
 		tc.ds, tc.w, tc.dpr, tc.sxDev, tc.loadGen = ds, w, dpr, sxDev, ds.loadGen
 		tc.bands = map[int]*tileBand{}
 	}
@@ -119,10 +182,19 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	if content || tc.vtree != tree {
 		// canvas, frame, form control and inline SVG content is not
 		// covered by the band hashes: repaint it whenever it may have
-		// changed (any new layout included)
-		for _, r := range tree.VolatileRects() {
-			tc.invalidate(r)
+		// changed (any new layout included), except form controls whose
+		// rectangle and state signature are those of the last frame
+		vs := tree.VolatileItems()
+		seen := make(map[layout.VolatileRect]bool, len(vs))
+		for _, v := range vs {
+			if v.Sig == 0 || !tc.vsigs[v] {
+				tc.invalidate(v.Rect)
+			}
+			if v.Sig != 0 {
+				seen[v] = true
+			}
 		}
+		tc.vsigs = seen
 		tc.vtree = tree
 	}
 	if !animRect.Empty() {
@@ -165,7 +237,7 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 		for j, i := range check {
 			b := tc.bands[i]
 			if b == nil {
-				b = &tileBand{img: image.NewRGBA(image.Rect(0, 0, tc.w, tileBandDev))}
+				b = tc.newBand()
 				tc.bands[i] = b
 				tc.bytes += len(b.img.Pix)
 			}
@@ -182,18 +254,23 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 					for _, r := range rects {
 						tc.invalidateBand(i, b, r)
 					}
-					if b.dirty.Dx()*b.dirty.Dy() > b.img.Rect.Dx()*b.img.Rect.Dy()*3/4 {
+					if dirtyArea(b.dirty) > b.img.Rect.Dx()*b.img.Rect.Dy()*3/4 {
 						b.valid = false
 					}
 				} else {
 					b.valid = false
 				}
 			}
+			if len(items) > maxBandItems {
+				items = nil
+			}
+			tc.bytes += bandItemBytes(items) - bandItemBytes(b.items)
 			b.hash, b.tree, b.scrollGen, b.items = h, tree, ds.elemScrollGen, items
 		}
 	}
+	tc.ensureAll(ds, tree, first, last)
 	for i := first; i <= last; i++ {
-		b := tc.ensure(ds, tree, i)
+		b := tc.bands[i]
 		b.used = tc.clock
 		y0, y1 := max(i*tileBandDev, syDev), min((i+1)*tileBandDev, syDev+h)
 		for y := y0; y < y1; y++ {
@@ -220,40 +297,175 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	c.SetTransform(geom.Scale(dpr, dpr))
 	ds.paintPopup(c)
 	tc.stats.frames++
+	p.direct.valid = false // frame no longer what a direct paint left (damage.go)
 	return true
 }
 
-// ensure returns band i, painted and up to date.
-func (tc *tileCache) ensure(ds *docState, tree *layout.Tree, i int) *tileBand {
-	b := tc.bands[i]
-	if b == nil {
-		b = &tileBand{img: image.NewRGBA(image.Rect(0, 0, tc.w, tileBandDev))}
-		tc.bands[i] = b
-		tc.bytes += len(b.img.Pix)
+// ensureAll paints the missing, invalid and dirty parts of bands
+// first..last. Everything to repaint is painted with one layout paint
+// (one display-list walk, one parallel rasterization) over a scratch
+// image spanning those bands, clipped to the union of the regions.
+func (tc *tileCache) ensureAll(ds *docState, tree *layout.Tree, first, last int) {
+	var jobs []bandRegion
+	for i := first; i <= last; i++ {
+		b := tc.bands[i]
+		if b == nil {
+			b = tc.newBand()
+			tc.bands[i] = b
+			tc.bytes += len(b.img.Pix)
+		}
+		switch {
+		case !b.valid:
+			jobs = append(jobs, bandRegion{i, b, b.img.Rect})
+			tc.stats.bandsPainted++
+		case len(b.dirty) > 0:
+			for _, r := range b.dirty {
+				jobs = append(jobs, bandRegion{i, b, r})
+				tc.stats.regionsPainted++
+				tc.stats.regionPixels += r.Dx() * r.Dy()
+			}
+		default:
+			tc.stats.bandsReused++
+		}
 	}
-	if !b.valid {
-		tc.paintBand(ds, tree, i, b, b.img.Rect)
-		b.valid, b.dirty = true, image.Rectangle{}
-		tc.stats.bandsPainted++
-		return b
+	var failed []bandRegion
+	switch {
+	case len(jobs) == 1 || !batchBandPaints:
+		for _, j := range jobs {
+			if !tc.paintBand(ds, tree, j.i, j.b, j.r, rasterWorkers()) {
+				failed = append(failed, j)
+			}
+		}
+	case len(jobs) > 1:
+		if !tc.paintRegions(ds, tree, jobs) {
+			failed = jobs
+		}
 	}
-	if !b.dirty.Empty() {
-		tc.paintBand(ds, tree, i, b, b.dirty)
-		tc.stats.regionsPainted++
-		tc.stats.regionPixels += b.dirty.Dx() * b.dirty.Dy()
-		b.dirty = image.Rectangle{}
-		return b
+	for _, j := range jobs {
+		j.b.valid, j.b.dirty = true, j.b.dirty[:0]
 	}
-	tc.stats.bandsReused++
-	return b
+	// A panic while rasterizing in parallel leaves a region partially
+	// painted: repaint it directly (where the painter contains panics as
+	// in an uncached frame) and paint the band again in the next frame,
+	// once; if that fails too, the direct paint is kept.
+	retry := map[*tileBand]bool{}
+	for _, j := range failed {
+		tc.paintBand(ds, tree, j.i, j.b, j.r, 1)
+		retry[j.b] = !j.b.failed
+	}
+	for _, j := range jobs {
+		b := j.b
+		r, ok := retry[b]
+		b.failed = ok && r
+		if b.failed {
+			b.valid = false
+		}
+	}
 }
 
-// paintBand paints region (band-local device pixels) of band i.
-func (tc *tileCache) paintBand(ds *docState, tree *layout.Tree, i int, b *tileBand, region image.Rectangle) {
+// replayFailed reports whether a canvas' parallel rasterization panicked
+// (a variable for tests).
+var replayFailed = (*gfx.Canvas).ReplayFailed
+
+// batchBandPaints makes ensureAll paint all regions of a frame at once
+// (a variable for tests and comparisons).
+var batchBandPaints = true
+
+// bandRegion is a region (band-local device pixels) of band i to repaint.
+type bandRegion struct {
+	i int
+	b *tileBand
+	r image.Rectangle
+}
+
+// paintRegions paints several band regions (in band order) with one
+// layout paint into tc.scratch, then copies them into their bands.
+// ok is false when rasterization failed (the regions may be partially
+// painted).
+func (tc *tileCache) paintRegions(ds *docState, tree *layout.Tree, jobs []bandRegion) (ok bool) {
+	i0, i1 := jobs[0].i, jobs[len(jobs)-1].i
+	w, hh := tc.w, (i1-i0+1)*tileBandDev
+	if n := 4 * w * hh; cap(tc.scratch) < n {
+		tc.scratch = make([]uint8, n)
+	}
+	img := &image.RGBA{Pix: tc.scratch[:4*w*hh], Stride: 4 * w, Rect: image.Rect(0, 0, w, hh)}
+	// the scratch starts as the bands' current pixels (white where there
+	// is no band): painting sees what a band paint would see outside its
+	// region
+	for i := i0; i <= i1; i++ {
+		rows := img.Pix[(i-i0)*tileBandDev*img.Stride : (i-i0+1)*tileBandDev*img.Stride]
+		if b := tc.bands[i]; b != nil {
+			copy(rows, b.img.Pix)
+		} else {
+			for k := range rows {
+				rows[k] = 0xff
+			}
+		}
+	}
+	var clip gfx.Path
+	var u image.Rectangle
+	area := 0
+	for _, j := range jobs {
+		r := j.r.Intersect(j.b.img.Rect).Add(image.Pt(0, (j.i-i0)*tileBandDev))
+		if r.Empty() {
+			continue
+		}
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			row := img.Pix[img.PixOffset(r.Min.X, y):img.PixOffset(r.Max.X, y)]
+			for k := range row {
+				row[k] = 0xff
+			}
+		}
+		clip.Rect(float64(r.Min.X), float64(r.Min.Y), float64(r.Dx()), float64(r.Dy()))
+		u = u.Union(r)
+		area += r.Dx() * r.Dy()
+	}
+	if u.Empty() {
+		return true
+	}
+	dpr := tc.dpr
+	c := gfx.NewCanvas(img)
+	c.SetMipCache(ds.mipCache())
+	switch {
+	case area == u.Dx()*u.Dy() && u == img.Rect:
+	case area == u.Dx()*u.Dy():
+		// the regions (disjoint) tile their bounds: a rectangle
+		c.ClipRect(geom.Rect{Min: geom.Pt(float64(u.Min.X), float64(u.Min.Y)), Max: geom.Pt(float64(u.Max.X), float64(u.Max.Y))})
+	default:
+		c.ClipPath(&clip, gfx.NonZero)
+	}
+	c.SetTransform(geom.Matrix{A: dpr, D: dpr, E: -float64(tc.sxDev), F: -float64(i0 * tileBandDev)})
+	top := float64(i0*tileBandDev+u.Min.Y) / dpr
+	bot := float64(i0*tileBandDev+u.Max.Y) / dpr
+	left := float64(tc.sxDev+u.Min.X) / dpr
+	right := float64(tc.sxDev+u.Max.X) / dpr
+	c.BeginParallel(rasterWorkers())
+	c.Save()
+	tree.PaintScrollLayer(c, geom.Rect{Min: geom.Pt(left, top-layout.BandMargin), Max: geom.Pt(right, bot+layout.BandMargin)})
+	c.Restore()
+	c.Flush()
+	if replayFailed(c) {
+		return false
+	}
+	for _, j := range jobs {
+		r := j.r.Intersect(j.b.img.Rect)
+		off := (j.i - i0) * tileBandDev
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			copy(j.b.img.Pix[j.b.img.PixOffset(r.Min.X, y):j.b.img.PixOffset(r.Max.X, y)],
+				img.Pix[img.PixOffset(r.Min.X, y+off):img.PixOffset(r.Max.X, y+off)])
+		}
+	}
+	return true
+}
+
+// paintBand paints region (band-local device pixels) of band i,
+// rasterizing on up to workers goroutines. ok is false when parallel
+// rasterization failed (the region may be partially painted).
+func (tc *tileCache) paintBand(ds *docState, tree *layout.Tree, i int, b *tileBand, region image.Rectangle, workers int) (ok bool) {
 	img := b.img
 	region = region.Intersect(img.Rect)
 	if region.Empty() {
-		return
+		return true
 	}
 	for y := region.Min.Y; y < region.Max.Y; y++ {
 		row := img.Pix[img.PixOffset(region.Min.X, y):img.PixOffset(region.Max.X, y)]
@@ -274,9 +486,26 @@ func (tc *tileCache) paintBand(ds *docState, tree *layout.Tree, i int, b *tileBa
 	bot := float64(i*tileBandDev+region.Max.Y) / dpr
 	left := float64(tc.sxDev+region.Min.X) / dpr
 	right := float64(tc.sxDev+region.Max.X) / dpr
+	c.BeginParallel(workers)
 	c.Save()
 	tree.PaintScrollLayer(c, geom.Rect{Min: geom.Pt(left, top-layout.BandMargin), Max: geom.Pt(right, bot+layout.BandMargin)})
 	c.Restore()
+	c.Flush()
+	return workers < 2 || !replayFailed(c)
+}
+
+// parallelRaster enables striped parallel rasterization of band and
+// frame paints (gfx.Canvas.BeginParallel: layout records the band's
+// drawing on the event loop, then the stripes are rasterized on all
+// cores; pixel-identical to direct painting). A variable for tests.
+var parallelRaster = true
+
+// rasterWorkers returns the rasterization goroutines for one paint.
+func rasterWorkers() int {
+	if !parallelRaster {
+		return 1
+	}
+	return runtime.GOMAXPROCS(0)
 }
 
 // recheck makes the next tiled frame of ds verify every cached band's
@@ -320,8 +549,61 @@ func (tc *tileCache) invalidateBand(i int, b *tileBand, r geom.Rect) {
 	}
 	local := image.Rect(x0, y0-top, x1, y1-top).Intersect(b.img.Rect)
 	if !local.Empty() {
-		b.dirty = b.dirty.Union(local)
+		b.addDirty(local)
 	}
+}
+
+// maxDirtyRects bounds the separately repainted regions of a band.
+const maxDirtyRects = 8
+
+// addDirty adds r to the band's dirty regions, keeping them disjoint:
+// regions r overlaps (or touches) are merged with it, and past
+// maxDirtyRects the two regions whose union adds the least area are.
+// Repainting a few small regions costs less than their bounding box
+// (hover changes far apart in one band, form controls in a row).
+func (b *tileBand) addDirty(r image.Rectangle) {
+	for {
+		merged := false
+		for i := 0; i < len(b.dirty); i++ {
+			d := b.dirty[i]
+			if d.Min.X <= r.Max.X && r.Min.X <= d.Max.X && d.Min.Y <= r.Max.Y && r.Min.Y <= d.Max.Y {
+				r = r.Union(d)
+				b.dirty[i] = b.dirty[len(b.dirty)-1]
+				b.dirty = b.dirty[:len(b.dirty)-1]
+				merged = true
+				break
+			}
+		}
+		if !merged {
+			break
+		}
+	}
+	b.dirty = append(b.dirty, r)
+	for len(b.dirty) > maxDirtyRects {
+		bi, bj, best := 0, 1, -1
+		for i := range b.dirty {
+			for j := i + 1; j < len(b.dirty); j++ {
+				u := b.dirty[i].Union(b.dirty[j])
+				if add := u.Dx()*u.Dy() - b.dirty[i].Dx()*b.dirty[i].Dy() - b.dirty[j].Dx()*b.dirty[j].Dy(); best < 0 || add < best {
+					bi, bj, best = i, j, add
+				}
+			}
+		}
+		u := b.dirty[bi].Union(b.dirty[bj])
+		b.dirty[bj] = b.dirty[len(b.dirty)-1]
+		b.dirty = b.dirty[:len(b.dirty)-1]
+		b.dirty[bi] = b.dirty[len(b.dirty)-1]
+		b.dirty = b.dirty[:len(b.dirty)-1]
+		b.addDirty(u) // the union may overlap others
+	}
+}
+
+func dirtyArea(rs []image.Rectangle) int {
+	a := 0
+	for _, r := range rs {
+		a += r.Dx() * r.Dy()
+	}
+	return a
 }
 
 func finiteRectE(r geom.Rect) bool {
@@ -350,7 +632,7 @@ func (tc *tileCache) evict(first, last int) {
 		if !found {
 			return
 		}
-		tc.bytes -= len(tc.bands[victim].img.Pix)
+		tc.bytes -= len(tc.bands[victim].img.Pix) + bandItemBytes(tc.bands[victim].items)
 		delete(tc.bands, victim)
 	}
 }

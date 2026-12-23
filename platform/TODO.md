@@ -21,13 +21,12 @@ pixels; `ScaleFactor()` is device px per CSS px. See ui/TODO.md
 "Requests from platform" for how the ui should use these.
 
 ## Requests from netload (preferred languages)
-- navigator.languages / Accept-Language come from `netload.SystemLanguages()`
-  (netload/locale.go): LANGUAGE/LC_ALL/LC_MESSAGES/LANG on Unix,
-  GetUserDefaultLocaleName on Windows. macOS GUI apps launched from Finder
-  get no LANG, so they fall back to en-US: platform/darwin should read
-  `CFLocaleCopyPreferredLanguages()` (or `[NSLocale preferredLanguages]`)
-  through purego and pass the list to `netload.SetSystemLanguages` before
-  the first page loads (e.g. from darwin's Open; cmd/browser imports it).
+- Done: `platform.PreferredLanguages()` (locale_darwin.go: `[NSLocale
+  preferredLanguages]` via platform/darwin; nil elsewhere, where netload
+  reads LANGUAGE/LC_ALL/LC_MESSAGES/LANG or the Windows UI languages).
+  cmd/browser feeds it to `netload.SetSystemLanguages` for the GUI. Not yet
+  verified on a real Mac (pc3 VM): check a French macOS gets
+  navigator.languages `fr-FR,fr,en-US,en`.
 
 ## Shared internals
 - `platform/internal/keysym`: keysym <-> Unicode, keysym names (generated
@@ -188,3 +187,12 @@ NSDraggingDestination/NSDraggingSource on macOS): an event for an external
 drag entering/moving over/leaving/dropping on the window (with the offered
 MIME types and, on drop, text/uri-list/plain data), and a call to start an
 OS drag with plain text/URL data when a page drag leaves the window.
+
+## Trackpad pinch as Ctrl+wheel (dogfix ctrl-wheel-not-delivered, 2026-12-23)
+The UI asks the page before zooming on Ctrl+wheel, and pinch must arrive the same way (as in browsers).
+Done: macOS `magnifyWithEvent:` -> WheelEvent with ModCtrl, DY = -100*ln(1+magnification) device px
+(`darwin.MagnifyDelta`, Chrome's mapping); Windows WM_MOUSEWHEEL with MK_CONTROL sets ModCtrl even when
+the Ctrl key state does not show it (precision touchpad pinch). Gaps: Wayland has no
+zwp_pointer_gestures_v1 pinch support, X11 no XInput 2.4 gesture events (only real Ctrl+wheel zooms
+there); Windows WM_GESTURE/pointer-input pinch (non-precision touchpads, touch screens) is not handled;
+macOS smart zoom (two-finger double tap) is not mapped. Nothing checked on real hardware yet.

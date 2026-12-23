@@ -18,10 +18,6 @@
       "prop": "color"
     },
     {
-      "css": "#c4",
-      "prop": "color"
-    },
-    {
       "css": "#c5",
       "prop": "border-top-color"
     },
@@ -52,14 +48,6 @@
     {
       "css": "#q",
       "prop": "color"
-    },
-    {
-      "css": "#qi",
-      "prop": "color"
-    },
-    {
-      "css": "#qi",
-      "prop": "border-top-color"
     }
   ]
 }

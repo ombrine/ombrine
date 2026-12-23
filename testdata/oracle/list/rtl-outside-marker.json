@@ -1,0 +1,11 @@
+{
+  "title": "Outside list markers of RTL lists are painted at the right; centred LTR items keep theirs at the left",
+  "source": "dogfood reduction (RTL encyclopedia reference lists)",
+  "tolerance": 1,
+  "probes": [
+    {"paint": "#ff0000", "note": "decimal markers right of the RTL content box"},
+    {"paint": "#0000ff", "note": "disc markers right of the RTL content box"},
+    {"paint": "#00aa00", "note": "text-align:center must not move an outside marker"},
+    {"layout": "#o li span"}
+  ]
+}

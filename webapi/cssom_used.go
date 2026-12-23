@@ -73,6 +73,9 @@ func (s *styleDecl) usedValue(name string) (string, bool) {
 		}
 		return css.SerializeShorthand(name, vals), true
 	}
+	if name == "min-width" || name == "min-height" {
+		return s.minSizeAuto(name == "min-width")
+	}
 	if !resolvedLonghands[name] {
 		return "", false
 	}
@@ -102,6 +105,11 @@ func (s *styleDecl) usedValue(name string) (string, bool) {
 	}
 	if !boxTransformed(b) {
 		u.flat = true
+	} else if x, y, ok := layoutPos(t, s.el); ok {
+		// under a transform, offsets and margins use untransformed layout
+		// coordinates (as for offsetLeft/offsetTop)
+		u.bb = geom.RectXYWH(x, y, b.W, b.H)
+		u.layoutPos = true
 	} else {
 		// untransformed border-box size; the position stays approximate
 		u.bb = geom.RectXYWH(bb.Min.X, bb.Min.Y, b.W, b.H)
@@ -162,6 +170,44 @@ func (s *styleDecl) usedValue(name string) (string, bool) {
 // the early returns of usedValue's helpers (padding, margin, offset), as
 // Blink's IsLayoutDependent does: scripts that poll such values must not
 // force a layout per read.
+// minSizeAuto is the resolved value of min-width/min-height: auto
+// (CSS Sizing 3 §3.2, as Chromium): 0px, except that boxes with a
+// non-default aspect-ratio and flex/grid items keep auto; without a box
+// (display: none on the element or an ancestor) it is always 0px.
+func (s *styleDecl) minSizeAuto(width bool) (string, bool) {
+	cs := s.computedStyle()
+	if cs == nil {
+		return "", false
+	}
+	l := cs.MinHeight
+	if width {
+		l = cs.MinWidth
+	}
+	if l.Unit != css.UnitAuto || l.Calc != nil {
+		return "", false
+	}
+	r := s.w.host.Resolver()
+	if r == nil {
+		return "", false
+	}
+	n := s.el
+	for depth := 0; n != nil && depth < 4096; depth++ {
+		if st := r.Style(n); st != nil && st.Display.Outer == css.DisplayOuterNone {
+			return "0px", true
+		}
+		n = n.ParentElement()
+	}
+	if ar := cs.AspectRatio; !ar.Auto || ar.Ratio != 0 || ar.W != 0 || ar.H != 0 {
+		return "auto", true
+	}
+	if p := s.el.ParentElement(); p != nil {
+		if ps := r.Style(p); ps != nil && (ps.Display.Inner == css.DisplayInnerFlex || ps.Display.Inner == css.DisplayInnerGrid) {
+			return "auto", true
+		}
+	}
+	return "0px", true
+}
+
 func layoutIndependent(name string, cs *css.ComputedStyle) bool {
 	if cs.Display.Outer == css.DisplayOuterNone {
 		return true // no box
@@ -217,6 +263,9 @@ type usedBox struct {
 	cs   *css.ComputedStyle
 	bb   geom.Rect // border box, document coordinates
 	flat bool      // no transform on the box or its ancestors
+	// layoutPos: bb's position is in untransformed layout coordinates
+	// (a transformed ancestor; see layoutPos)
+	layoutPos bool
 
 	cbDone bool
 	cb     cbInfo
@@ -325,9 +374,44 @@ func (u *usedBox) contentRect(p *layout.Box) cbInfo {
 	return cbInfo{r: geom.RectXYWH(0, 0, w, h)}
 }
 
+// layoutPos returns the border-box origin of n's box in untransformed
+// layout coordinates, from the offsetParent chain of Tree.Offset (which
+// ignores transforms and scrolling).
+func layoutPos(t *layout.Tree, n *dom.Node) (x, y float64, ok bool) {
+	for depth := 0; n != nil && depth < 256; depth++ {
+		p, r := t.Offset(n)
+		if t.BoxOf(n) == nil {
+			return 0, 0, false
+		}
+		x += r.Min.X
+		y += r.Min.Y
+		if p == nil {
+			return x, y, true
+		}
+		pb := t.BoxOf(p)
+		if pb == nil || pb.Style == nil {
+			return 0, 0, false
+		}
+		if p.IsHTMLElement("body") && pb.Style.Position == css.PositionStatic {
+			return x, y, true // Offset reports document coordinates here
+		}
+		// r is relative to p's padding edge
+		x += pb.Style.BorderLeftWidth
+		y += pb.Style.BorderTopWidth
+		n = p
+	}
+	return 0, 0, false
+}
+
 // paddingRect is box p's padding box.
 func (u *usedBox) paddingRect(p *layout.Box) cbInfo {
 	st := p.Style
+	if p.Node != nil && u.layoutPos && st != nil && u.t.BoxOf(p.Node) == p {
+		if x, y, ok := layoutPos(u.t, p.Node); ok {
+			r := geom.RectXYWH(x, y, p.W, p.H)
+			return cbInfo{r: r.Inset(st.BorderTopWidth, st.BorderRightWidth, st.BorderBottomWidth, st.BorderLeftWidth), posOK: true}
+		}
+	}
 	if p.Node != nil {
 		if r, ok := u.t.BorderBox(p.Node); ok && st != nil {
 			if !u.flat {
@@ -525,6 +609,10 @@ func (u *usedBox) offset(sd boxSide) (string, bool) {
 		return "", false
 	}
 	cb := u.containingBlock()
+	if pos == css.PositionSticky {
+		// sticky offsets resolve against the nearest scrollport
+		cb = u.stickyScrollport()
+	}
 	base := cb.r.H()
 	if sd.horizontal() {
 		base = cb.r.W()
@@ -554,6 +642,17 @@ func (u *usedBox) offset(sd boxSide) (string, bool) {
 	}
 }
 
+// stickyScrollport is the content box of the nearest scroll container
+// ancestor (the viewport if none), against which sticky offsets resolve.
+func (u *usedBox) stickyScrollport() cbInfo {
+	for q := u.b.Parent; q != nil; q = q.Parent {
+		if q.Node != nil && u.t.BoxOf(q.Node) == q && u.t.IsScrollContainer(q.Node) {
+			return u.contentRect(q)
+		}
+	}
+	return u.viewportRect(false)
+}
+
 // gridTrackSizer is an optional layout.Tree method (requested in
 // layout/TODO.md): the used sizes of a grid container's columns and rows
 // (implicit tracks included), in px.
@@ -567,6 +666,36 @@ type gridLineNamer interface {
 	GridLineNames(n *dom.Node) (cols, rows [][]string, ok bool)
 }
 
+// gridSubgridder is an optional layout.Tree method: whether a grid
+// container is a subgrid in its column / row axis.
+type gridSubgridder interface {
+	GridSubgridAxes(n *dom.Node) (cols, rows bool)
+}
+
+// subgridLines serializes the resolved value of a subgridded axis with n
+// tracks: subgrid followed by the subgrid's own names of each line.
+func (u *usedBox) subgridLines(cols bool, n int) string {
+	var names [][]string
+	if gn, ok := any(u.t).(gridLineNamer); ok {
+		if cn, rn, ok := gn.GridLineNames(u.el); ok {
+			names = rn
+			if cols {
+				names = cn
+			}
+		}
+	}
+	var sb strings.Builder
+	sb.WriteString("subgrid")
+	for i := 0; i <= n; i++ {
+		sb.WriteString(" [")
+		if i < len(names) {
+			sb.WriteString(strings.Join(names[i], " "))
+		}
+		sb.WriteString("]")
+	}
+	return sb.String()
+}
+
 func (u *usedBox) gridTracks(cols bool) (string, bool) {
 	if !u.cs.Display.IsGridContainer() {
 		return "", false
@@ -575,7 +704,7 @@ func (u *usedBox) gridTracks(cols bool) (string, bool) {
 	if cols {
 		list = u.cs.GridTemplateColumns
 	}
-	if list.Subgrid || list.Masonry {
+	if list.Masonry {
 		return "", false
 	}
 	if g, ok := any(u.t).(gridTrackSizer); ok {
@@ -584,6 +713,16 @@ func (u *usedBox) gridTracks(cols bool) (string, bool) {
 			sizes := r
 			if cols {
 				sizes = c
+			}
+			if list.Subgrid {
+				sc, sr := false, false
+				if sa, ok := any(u.t).(gridSubgridder); ok {
+					sc, sr = sa.GridSubgridAxes(u.el)
+				}
+				if cols && sc || !cols && sr {
+					return u.subgridLines(cols, len(sizes)), true
+				}
+				list = css.GridTrackList{} // not a subgrid: behaves as none
 			}
 			if len(sizes) == 0 {
 				return "none", true

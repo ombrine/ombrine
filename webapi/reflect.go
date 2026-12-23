@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -14,6 +15,9 @@ import (
 // Each spec is "idlName[=attr][:kind[:args...]]":
 //
 //	title                        DOMString
+//	border:lnull                 DOMString, [LegacyNullToEmptyString]
+//	nonce:nonce                  [CryptographicNonce] slot (setter leaves the attribute)
+//	formAction=formaction:formurl  URL, document URL when missing or empty
 //	htmlFor=for                  DOMString reflecting "for"
 //	href:url                     URL resolved against the base URL
 //	hidden:bool                  boolean attribute
@@ -21,6 +25,7 @@ import (
 //	maxLength=maxlength:longnn:-1  long limited to non-negative (IndexSizeError)
 //	hspace:ulong:0               unsigned long
 //	size:ulongpos:20             unsigned long limited to > 0
+//	cols:ulongfb:20              unsigned long limited to > 0 with fallback
 //	colSpan:ulongclamp:1:1:1000  unsigned long clamped to [min,max]
 //	value:double:0               double
 //	type:enum:a|b|c:missing:invalid  enumerated (limited to known values)
@@ -56,9 +61,41 @@ func (cl *Class) reflectOne(spec string) {
 	case "":
 		cl.Prop(name, func(c *Call) js.Value { return Str(el(c).GetAttr(attr)) },
 			func(c *Call, v js.Value) { c.Check(el(c).SetAttributeChecked(attr, w.toStr(v))) })
-	case "url":
-		cl.Prop(name, func(c *Call) js.Value { return Str(w.reflectURL(el(c), attr)) },
-			func(c *Call, v js.Value) { el(c).SetAttribute(attr, w.toStr(v)) })
+	case "lnull":
+		cl.Prop(name, func(c *Call) js.Value { return Str(el(c).GetAttr(attr)) },
+			func(c *Call, v js.Value) {
+				s := ""
+				if !v.IsNull() {
+					s = w.toStr(v)
+				}
+				c.Check(el(c).SetAttributeChecked(attr, s))
+			})
+	case "nonce":
+		// HTML 2.6.x "nonce attributes": the IDL attribute reads and writes
+		// the element's [[CryptographicNonce]] slot; a content attribute
+		// change resets it (attrChanged), an IDL write leaves the attribute.
+		cl.Prop(name, func(c *Call) js.Value {
+			n := el(c)
+			if s, ok := n.UserData(nonceSlotKey).(*string); ok && s != nil {
+				return Str(*s)
+			}
+			return Str(n.GetAttr(attr))
+		}, func(c *Call, v js.Value) {
+			s := w.toStr(v)
+			el(c).SetUserData(nonceSlotKey, &s)
+		})
+	case "url", "formurl":
+		form := kind == "formurl"
+		cl.Prop(name, func(c *Call) js.Value {
+			n := el(c)
+			if form && n.GetAttr(attr) == "" {
+				if n.OwnerDocument != nil {
+					return Str(n.OwnerDocument.URL)
+				}
+				return Str("")
+			}
+			return Str(w.reflectURL(n, attr))
+		}, func(c *Call, v js.Value) { el(c).SetAttribute(attr, w.toStr(v)) })
 	case "bool":
 		cl.Prop(name, func(c *Call) js.Value { return Bool(el(c).HasAttribute(attr)) },
 			func(c *Call, v js.Value) { el(c).SetBoolAttr(attr, c.RT.ToBoolean(v)) })
@@ -82,10 +119,10 @@ func (cl *Class) reflectOne(spec string) {
 			}
 			el(c).SetAttribute(attr, strconv.Itoa(int(n)))
 		})
-	case "ulong", "ulongpos", "ulongclamp":
+	case "ulong", "ulongpos", "ulongfb", "ulongclamp":
 		def, _ := strconv.Atoi(arg(0))
 		lo, hi := 0, math.MaxInt32
-		if kind == "ulongpos" {
+		if kind == "ulongpos" || kind == "ulongfb" {
 			lo = 1
 		}
 		if kind == "ulongclamp" {
@@ -98,6 +135,9 @@ func (cl *Class) reflectOne(spec string) {
 				return Int(def)
 			}
 			n, ok := parseHTMLInt(v)
+			if ok && n > math.MaxInt32 && kind == "ulongclamp" {
+				return Int(hi) // parsed, above max: clamped
+			}
 			if !ok || n < 0 || n > math.MaxInt32 {
 				return Int(def)
 			}
@@ -121,6 +161,9 @@ func (cl *Class) reflectOne(spec string) {
 			n := toUint32(w.toNum(v))
 			if kind == "ulongpos" && n == 0 {
 				c.DOMError("IndexSizeError", "The value provided is 0, which is an invalid size.")
+			}
+			if kind == "ulongfb" && n == 0 {
+				n = uint32(def)
 			}
 			if n > math.MaxInt32 {
 				n = uint32(def)
@@ -158,7 +201,7 @@ func (cl *Class) reflectOne(spec string) {
 				}
 				return Str(missing)
 			}
-			lv := strings.ToLower(v)
+			lv := dom.ASCIILower(v)
 			for _, k := range values {
 				if lv == k {
 					return Str(k)
@@ -169,19 +212,22 @@ func (cl *Class) reflectOne(spec string) {
 			}
 			return Str(invalid)
 		}, func(c *Call, v js.Value) {
-			if nullable && v.IsNull() {
+			if nullable && v.IsNullish() { // DOMString?: undefined converts to null
 				el(c).RemoveAttribute(attr)
 				return
 			}
 			el(c).SetAttribute(attr, w.toStr(v))
 		})
 	case "tokens":
-		cl.Prop(name, func(c *Call) js.Value { return w.tokenList(el(c), attr) },
-			func(c *Call, v js.Value) { el(c).SetAttribute(attr, w.toStr(v)) })
+		cl.PutForwards(name, func(c *Call) js.Value { return w.tokenList(el(c), attr) }, "value")
 	default:
 		panic("webapi: bad reflect kind " + spec)
 	}
 }
+
+// nonceSlotKey is the dom user-data key of an element's
+// [[CryptographicNonce]] slot once script set the nonce IDL attribute.
+const nonceSlotKey = "webapi.nonce"
 
 // nodeBaseURL returns n's base URL (cached for the window's document).
 func (w *Window) nodeBaseURL(n *dom.Node) string {
@@ -197,17 +243,22 @@ func (w *Window) reflectURL(n *dom.Node, attr string) string {
 	if !ok {
 		return ""
 	}
+	rec, err := netload.ResolveRecord(w.nodeDocBase(n), v, nodeDocEncoding(n))
+	if err != nil {
+		return v
+	}
+	return rec.String()
+}
+
+// nodeDocBase is the base URL of n's node document.
+func (w *Window) nodeDocBase(n *dom.Node) *url.URL {
 	base := w.baseURL()
 	if n.OwnerDocument != nil && n.OwnerDocument != w.doc {
 		if b := n.OwnerDocument.BaseURL(); b != nil {
 			base = b
 		}
 	}
-	u, err := netload.ResolveEncoding(base, v, nodeDocEncoding(n))
-	if err != nil {
-		return v
-	}
-	return u.String()
+	return base
 }
 
 // parseHTMLInt implements the HTML rules for parsing integers.
@@ -287,6 +338,9 @@ func isHTMLSpace(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c =
 
 // formatJSNumber formats like Number.prototype.toString.
 func formatJSNumber(f float64) string {
+	if f == 0 {
+		return "0" // ToString(-0) is "0"
+	}
 	if f == math.Trunc(f) && math.Abs(f) < 1e21 {
 		return strconv.FormatFloat(f, 'f', -1, 64)
 	}

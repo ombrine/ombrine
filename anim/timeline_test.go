@@ -305,3 +305,45 @@ func TestUpdateVisitsOnlyActive(t *testing.T) {
 		t.Errorf("events: %s", f.eventTypes())
 	}
 }
+
+// Keyframe styles computed for one base style are reused for a new but
+// equal base (an animated element is restyled on every frame), and
+// recomputed when the media environment changes (viewport units).
+func TestKeyframeStylesReusedForEqualBase(t *testing.T) {
+	f := setup(t, `<style>@keyframes grow { from { width: 10vw } to { width: 20vw } }
+	#a { animation: grow 1s linear }</style><div id=a></div>`)
+	f.r.Engine.SetMedia(css.MediaEnv{Width: 1000, Height: 600})
+	f.r.InvalidateStyles()
+	f.at(0)
+	f.at(500)
+	if w := f.style("a").Width.Value; !near(w, 150) {
+		t.Fatalf("width at 500ms = %v, want 150", w)
+	}
+	st := f.tl.elems[f.doc.GetElementByID("a")]
+	if st == nil || len(st.anims) != 1 || len(st.anims[0].kfStyles) != 2 {
+		t.Fatalf("no animation state")
+	}
+	kf := st.anims[0].kfStyles[0]
+	f.at(750)
+	if w := f.style("a").Width.Value; !near(w, 175) {
+		t.Fatalf("width at 750ms = %v, want 175", w)
+	}
+	if st.anims[0].kfStyles[0] != kf {
+		t.Errorf("keyframe styles recomputed for an equal base style")
+	}
+	// the restyle after Update reuses the values Update composed
+	f.flush()
+	f.tl.Update(f.doc, f.r, 760*time.Millisecond)
+	composed := st.animated
+	f.r.InvalidateStyles()
+	f.flush()
+	if got := f.style("a"); got != composed || !near(got.Width.Value, 176) {
+		t.Errorf("restyle at 760ms composed again (or wrong width %v)", got.Width.Value)
+	}
+	f.r.Engine.SetMedia(css.MediaEnv{Width: 2000, Height: 600})
+	f.r.InvalidateStyles()
+	f.at(800)
+	if w := f.style("a").Width.Value; !near(w, 360) {
+		t.Errorf("width at 800ms after resize = %v, want 360", w)
+	}
+}

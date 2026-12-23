@@ -118,6 +118,9 @@ func (t *Tree) logicalizeVertical(root *Box) {
 		it := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
 		b, k := it.b, it.k
+		if k == vertNone && t.keptTree(b) && b.nsub > 0 && b.sflags&subVert == 0 {
+			continue // an unchanged subtree without vertical writing modes
+		}
 		kidK := k
 		if k == vertNone {
 			if isVerticalRoot(b) {
@@ -229,7 +232,7 @@ func (l *lctx) layoutVertical(b *Box, cbH, forcedH float64) blockResult {
 	default:
 		b.vmat = geom.Matrix{A: 0, B: 1, C: -1, D: 0, E: ox + cw, F: oy}
 	}
-	b.hasBase = false
+	b.hasBase, b.lastOff = false, 0
 	return simpleMargins(b)
 }
 

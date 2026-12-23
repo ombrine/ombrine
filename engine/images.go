@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"image"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -51,9 +52,15 @@ type imgEntry struct {
 	nodes  []*dom.Node // <img> elements waiting for load/error
 	anim   *animState  // animated GIF/APNG/WebP (img is its display buffer)
 	bgUse  bool        // also used by CSS/SVG (not only <img> elements)
+	// bgNodes are the elements whose painting asked for the image by URL
+	// (CSS images, SVG <image>): an animation repaints their items
+	// (anim.go); bgMany: too many to track
+	bgNodes map[*dom.Node]bool
+	bgMany  bool
 
-	// rasterGen is ds.resGen when raster was made: a data: subresource of
-	// the SVG that finished loading since then re-renders it
+	// rasterGen is ds.loadGen when raster was made: a data: subresource of
+	// the SVG (or a font) that finished loading since then re-renders it
+	// (not ds.resGen, which moves on every CSS animation frame)
 	rasterGen  uint64
 	rasterCost int64 // decoded bytes charged for raster
 
@@ -150,7 +157,11 @@ func (ds *docState) startImageMode(rawURL string, mode webapi.CORSSetting) *imgE
 		e.state = imgBroken
 		return e
 	}
-	ds.addBlocker()
+	// a lazy image's load does not delay the load event (lazyimg.go)
+	block := !ds.lazy.starting
+	if block {
+		ds.addBlocker()
+	}
 	var res decoded
 	hook := func(f *future) {
 		// worker goroutine: decode off the loop
@@ -202,18 +213,19 @@ func (ds *docState) startImageMode(rawURL string, mode webapi.CORSSetting) *imgE
 		} else {
 			e.state = imgBroken
 		}
-		ds.resGen++
-		ds.loadGen++
 		ds.p.dirty = true
 		nodes := e.nodes
 		e.nodes = nil
 		for _, n := range nodes {
 			if ds.imgPending[n] == u {
 				// the pending request completed: it becomes current
-				ds.imgNodes[n] = u
+				ds.setImgCurrent(n, u)
 				delete(ds.imgPending, n)
 			}
-			if ds.imgNodes[n] == u {
+		}
+		ds.imageArrived(e)
+		for _, n := range nodes {
+			if cur, had := ds.imgCurrent(n); had && cur == u {
 				if ok {
 					ds.fireSimple(n, "load")
 				} else {
@@ -221,7 +233,9 @@ func (ds *docState) startImageMode(rawURL string, mode webapi.CORSSetting) *imgE
 				}
 			}
 		}
-		ds.removeBlocker()
+		if block {
+			ds.removeBlocker()
+		}
 	}, dropped)
 	return e
 }
@@ -258,15 +272,20 @@ func (ds *docState) decodeAfter(inner *future, hook func(*future)) *future {
 // mode; changing it later calls updateImage again (a new load), it never
 // changes the provenance of bytes already loaded.
 func (ds *docState) updateImage(n *dom.Node) {
+	if ds.deferLazyImage(n) {
+		return // lazyimg.go: loads once near the viewport
+	}
 	raw := ds.selectImageSource(n)
 	mode := webapi.CrossOriginSetting(n)
 	u := ""
 	if raw != "" {
 		u = imageKey(raw, mode)
 	}
-	old, had := ds.imgNodes[n]
+	old, had := ds.imgCurrent(n)
+	shown := ds.shownImage(old)
 	delete(ds.imgPending, n)
 	if had && old == u {
+		ds.setImgCurrent(n, u) // inserted: back into the registry (imgnode.go)
 		return
 	}
 	if had && old != "" && u != "" {
@@ -284,11 +303,11 @@ func (ds *docState) updateImage(n *dom.Node) {
 			}
 		}
 	}
-	ds.imgNodes[n] = u
+	ds.setImgCurrent(n, u)
 	if u == "" {
 		if n.HasAttribute("src") || n.HasAttribute("srcset") {
 			ds.post("dom-manipulation", func() {
-				if ds.imgNodes[n] == "" {
+				if cur, ok := ds.imgCurrent(n); ok && cur == "" {
 					ds.fireSimple(n, "error")
 				}
 			})
@@ -303,7 +322,7 @@ func (ds *docState) updateImage(n *dom.Node) {
 		ok := e.state == imgOK
 		ds.addBlocker()
 		ds.post("dom-manipulation", func() {
-			if ds.imgNodes[n] == u {
+			if cur, had := ds.imgCurrent(n); had && cur == u {
 				if ok {
 					ds.fireSimple(n, "load")
 				} else {
@@ -312,6 +331,70 @@ func (ds *docState) updateImage(n *dom.Node) {
 			}
 			ds.removeBlocker()
 		})
+	}
+	if ds.shownImage(u) != shown {
+		// what the element displays changed (a cached image became
+		// current, or a loaded one gave way to a request): its boxes are
+		// built again (a request start alone changes nothing: loading
+		// and broken images are laid out alike)
+		ds.imgChanged(n)
+	}
+}
+
+// shownImage returns what an <img> element whose current request is key
+// displays (layout reads it through provider.ElementImage): the image or
+// SVG document of a loaded entry, nothing otherwise.
+func (ds *docState) shownImage(key string) shownImg {
+	if e := ds.images[key]; key != "" && e != nil && e.state == imgOK {
+		return shownImg{e.img, e.svg}
+	}
+	return shownImg{}
+}
+
+type shownImg struct {
+	img image.Image
+	svg *dom.Document
+}
+
+// imgChanged records that what <img> element n displays changed: the next
+// layout builds its boxes again and reuses the rest of the tree
+// (layout.Tree.NoteImagesChanged).
+func (ds *docState) imgChanged(n *dom.Node) {
+	if len(ds.imgDirty) >= 4096 {
+		ds.imgDirtyAll = true
+	} else {
+		ds.imgDirty = append(ds.imgDirty, n)
+	}
+	ds.imgGen++
+	ds.resGen++
+	ds.p.dirty = true
+}
+
+// imageArrived updates layout and cached paint after entry e finished
+// loading (or failed): the <img> elements showing it are laid out again,
+// and the elements using it as a CSS image repainted (their items: the
+// URL's users are known from provider.Image, as for animations). Unknown
+// users (an SVG image document's resources, too many elements) drop the
+// cached paint (loadGen).
+func (ds *docState) imageArrived(e *imgEntry) {
+	for n, u := range ds.imgNodes {
+		if u == e.url && n.IsConnected() {
+			ds.imgChanged(n)
+		}
+	}
+	if !e.bgUse && e.svg == nil {
+		return
+	}
+	if e.svg == nil && ds.tree != nil {
+		if r, ok := ds.bgAnimRect(e); ok {
+			ds.addAnimRect(r)
+			// layout reads some of them too (list markers, generated
+			// content): their elements' boxes are built again
+			for n := range e.bgNodes {
+				ds.imgChanged(n)
+			}
+			return
+		}
 	}
 	ds.resGen++
 	ds.loadGen++
@@ -425,37 +508,178 @@ func imageTypeSupported(t string) bool {
 // selectImageSource picks the URL for an <img> (srcset/sizes by DPR,
 // <picture><source>), resolved to an absolute URL.
 func (ds *docState) selectImageSource(n *dom.Node) string {
+	img := imgSourceAttrsOf(n)
+	var sources []imgSourceAttrs
+	if par := n.Parent; par != nil && par.IsHTMLElement("picture") {
+		// only the <source> siblings that precede the img are candidates
+		// (bounded: siblings past maxPictureWalk are not looked at)
+		i := 0
+		for c := par.FirstChild; c != nil && c != n && i < maxPictureWalk; c = c.NextSibling {
+			i++
+			if c.IsHTMLElement("source") {
+				sources = append(sources, imgSourceAttrsOf(c))
+			}
+		}
+	}
+	return ds.chooseImageSource(sources, img, ds.baseURL())
+}
+
+// maxPictureWalk bounds the sibling walks over a <picture>'s children
+// (source selection, relevant mutations): real pictures have a handful of
+// <source> elements, script must not make every insertion quadratic.
+const maxPictureWalk = 256
+
+// sourceMedia returns the parsed media query list of a <source media>
+// value, cached per document (bounded): relevant mutations select a
+// picture's source again on every source insertion.
+func (ds *docState) sourceMedia(m string) css.MediaQueryList {
+	if q, ok := ds.srcMedia[m]; ok {
+		return q
+	}
+	q := css.ParseMediaQueryList(m)
+	if ds.srcMedia == nil || len(ds.srcMedia) >= 256 {
+		ds.srcMedia = map[string]css.MediaQueryList{}
+	}
+	if len(m) <= 1024 {
+		ds.srcMedia[m] = q
+	}
+	return q
+}
+
+// pictureSourcesChanged runs the HTML "relevant mutations" of the <img>
+// elements of a <picture> after a <source> child at the position of from
+// was inserted, removed or had a selection attribute changed: the img
+// siblings from on (those that follow the source; earlier ones never see
+// it as a candidate) select their source again ("update the image data").
+// from is the source itself, or the sibling after a removed one.
+func (ds *docState) pictureSourcesChanged(from *dom.Node) {
+	i := 0
+	for c := from; c != nil && i < maxPictureWalk; c = c.NextSibling {
+		i++
+		if c.IsHTMLElement("img") && c.IsConnected() {
+			ds.updateImage(c)
+		}
+	}
+}
+
+// pictureChildrenChanged handles a childList record of a connected
+// <picture>: a <source> inserted or removed changes the selection of the
+// imgs after it (inserted imgs select theirs in nodeInserted).
+func (ds *docState) pictureChildrenChanged(m dom.MutationRecord) {
+	first := (*dom.Node)(nil)
+	for _, n := range m.AddedNodes {
+		if n.IsHTMLElement("source") && n.Parent == m.Target {
+			first = n // the earliest inserted source: imgs after it
+			break
+		}
+	}
+	if first == nil {
+		for _, n := range m.RemovedNodes {
+			if n.IsHTMLElement("source") {
+				first = m.NextSibling // the imgs that followed it
+				break
+			}
+		}
+		if first == nil || first.Parent != m.Target {
+			return
+		}
+	}
+	ds.pictureSourcesChanged(first)
+}
+
+// pictureSourceAttr reports whether a change of attribute name of a
+// <source> element changes the source selection of its <picture>'s img.
+func pictureSourceAttr(name string) bool {
+	switch name {
+	case "srcset", "sizes", "media", "type", "width", "height":
+		return true
+	}
+	return false
+}
+
+// inPictureWithSource reports whether img n is in a <picture> with a
+// preceding <source> (its selection may depend on media queries).
+func inPictureWithSource(n *dom.Node) bool {
+	par := n.Parent
+	if par == nil || !par.IsHTMLElement("picture") {
+		return false
+	}
+	i := 0
+	for c := par.FirstChild; c != nil && c != n && i < maxPictureWalk; c = c.NextSibling {
+		i++
+		if c.IsHTMLElement("source") {
+			return true
+		}
+	}
+	return false
+}
+
+// imgCurrentURL returns the URL of the current request of <img> n (its
+// currentSrc: the source updateImage selected, srcset candidate or
+// <picture> source included); ok is false if the engine has no request
+// record for n.
+func (ds *docState) imgCurrentURL(n *dom.Node) (string, bool) {
+	key, ok := ds.imgCurrent(n)
+	if !ok {
+		return "", false
+	}
+	for _, p := range [...]string{"cors-anonymous ", "cors-credentials "} {
+		if strings.HasPrefix(key, p) {
+			return key[len(p):], true
+		}
+	}
+	return key, true
+}
+
+// imgSourceAttrs are the attributes of an <img> or <source> that select
+// an image source (src only for <img>).
+type imgSourceAttrs struct {
+	srcset, sizes, media, typ, src       string
+	hasSrcset, hasSizes, hasType, hasSrc bool
+}
+
+func imgSourceAttrsOf(n *dom.Node) imgSourceAttrs {
+	var a imgSourceAttrs
+	a.srcset, a.hasSrcset = n.GetAttribute("srcset")
+	a.sizes, a.hasSizes = n.GetAttribute("sizes")
+	a.media, _ = n.GetAttribute("media")
+	a.typ, a.hasType = n.GetAttribute("type")
+	a.src, a.hasSrc = n.GetAttribute("src")
+	return a
+}
+
+// chooseImageSource is the source selection of selectImageSource from
+// attribute values (the preload scanner calls it with scanned markup):
+// the first matching <source> of a <picture>, else the <img>'s srcset
+// and src, by density for the device pixel ratio.
+func (ds *docState) chooseImageSource(sources []imgSourceAttrs, img imgSourceAttrs, base *url.URL) string {
 	dpr := ds.p.dpr
 	var cands []srcCandidate
-	sizes, _ := n.GetAttribute("sizes")
-	if par := n.Parent; par != nil && par.IsHTMLElement("picture") {
+	sizes := img.sizes
+	if len(sources) > 0 {
 		env := ds.mediaEnv()
-		for c := par.FirstChild; c != nil && c != n; c = c.NextSibling {
-			if !c.IsHTMLElement("source") {
+		for _, c := range sources {
+			if !c.hasSrcset || strings.TrimSpace(c.srcset) == "" {
 				continue
 			}
-			ss, ok := c.GetAttribute("srcset")
-			if !ok || strings.TrimSpace(ss) == "" {
+			if m := c.media; strings.TrimSpace(m) != "" && !ds.sourceMedia(m).Matches(&env) {
 				continue
 			}
-			if m, ok := c.GetAttribute("media"); ok && strings.TrimSpace(m) != "" && !css.ParseMediaQueryList(m).Matches(&env) {
+			if c.hasType && !imageTypeSupported(c.typ) {
 				continue
 			}
-			if t, ok := c.GetAttribute("type"); ok && !imageTypeSupported(t) {
-				continue
-			}
-			cands = parseSrcset(ss)
-			if s, ok := c.GetAttribute("sizes"); ok {
-				sizes = s
+			cands = parseSrcset(c.srcset)
+			if c.hasSizes {
+				sizes = c.sizes
 			}
 			break
 		}
 	}
 	if len(cands) == 0 {
-		if ss, ok := n.GetAttribute("srcset"); ok {
-			cands = parseSrcset(ss)
+		if img.hasSrcset {
+			cands = parseSrcset(img.srcset)
 		}
-		if src, ok := n.GetAttribute("src"); ok && strings.TrimSpace(src) != "" {
+		if src := img.src; img.hasSrc && strings.TrimSpace(src) != "" {
 			hasOne := false
 			for _, c := range cands {
 				if c.width == 0 && c.density == 1 {
@@ -496,7 +720,7 @@ func (ds *docState) selectImageSource(n *dom.Node) string {
 			}
 		}
 	}
-	u, err := netload.ResolveEncoding(ds.baseURL(), cands[best].url, ds.doc.CharacterSet)
+	u, err := netload.ResolveEncoding(base, cands[best].url, ds.doc.CharacterSet)
 	if err != nil {
 		return ""
 	}
@@ -517,10 +741,10 @@ func (pr provider) Image(n *dom.Node, u string) (image.Image, bool) {
 		return svgImageProvider{inner: pr}.Image(n, u)
 	}
 	if n != nil && n.IsHTMLElement("img") {
-		sel, ok := ds.imgNodes[n]
-		if !ok {
+		sel, ok := ds.imgCurrent(n)
+		if !ok && !ds.lazyDeferred(n) {
 			ds.updateImage(n)
-			sel = ds.imgNodes[n]
+			sel, _ = ds.imgCurrent(n)
 		}
 		if e := ds.images[sel]; e != nil && e.state == imgOK && e.img != nil {
 			ds.useImage(e)
@@ -539,6 +763,16 @@ func (pr provider) Image(n *dom.Node, u string) (image.Image, bool) {
 	}
 	e := ds.startImage(abs)
 	e.bgUse = true
+	if n != nil && !e.bgMany && !e.bgNodes[n] {
+		if len(e.bgNodes) >= maxBgNodes {
+			e.bgMany, e.bgNodes = true, nil
+		} else {
+			if e.bgNodes == nil {
+				e.bgNodes = map[*dom.Node]bool{}
+			}
+			e.bgNodes[n] = true
+		}
+	}
 	if e.state == imgOK && e.img != nil {
 		ds.useImage(e) // a discarded bitmap is decoded again when painted
 		return e.img, true
@@ -663,8 +897,11 @@ func (pr provider) PaintFrame(c *gfx.Canvas, n *dom.Node, content geom.Rect) boo
 // imageState returns the state of an <img>'s current request, or -1 if the
 // engine has no request for it (no source).
 func (ds *docState) imageState(n *dom.Node) imgState {
-	u, ok := ds.imgNodes[n]
+	u, ok := ds.imgCurrent(n)
 	if !ok || u == "" {
+		if _, lazy := ds.lazy.pending[n]; lazy {
+			return imgLoading // deferred (lazyimg.go): not complete
+		}
 		return -1
 	}
 	if e := ds.images[u]; e != nil {
@@ -678,7 +915,7 @@ func (ds *docState) imageFor(n *dom.Node) image.Image {
 	if n == nil {
 		return nil
 	}
-	u, ok := ds.imgNodes[n]
+	u, ok := ds.imgCurrent(n)
 	if !ok {
 		return nil
 	}
@@ -697,7 +934,7 @@ func (ds *docState) imageFor(n *dom.Node) image.Image {
 		return e.img
 	}
 	if e.svg != nil {
-		if e.raster == nil || e.rasterGen != ds.resGen || ds.svgImageClock(e.svg).animated {
+		if e.raster == nil || e.rasterGen != ds.loadGen || ds.svgImageClock(e.svg).animated {
 			w, h := 300, 150
 			if root := e.svg.DocumentElement(); root != nil {
 				if iw, ih, _, ok := svg.IntrinsicSize(root, nil); ok && iw > 0 && ih > 0 {
@@ -707,7 +944,7 @@ func (ds *docState) imageFor(n *dom.Node) image.Image {
 			if img := ds.animatedSVGRaster(e.svg, w, h); img != nil {
 				return img // animated SVG: current frame (smil.go)
 			}
-			e.rasterGen = ds.resGen
+			e.rasterGen = ds.loadGen
 			// the cached raster is charged to the image budget
 			ds.releaseImageBytes(e.rasterCost)
 			e.raster, e.rasterCost = nil, 0

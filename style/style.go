@@ -48,16 +48,26 @@ func (e el) HasClass(name string) bool          { return e.a.HasClass(name) }
 func (e el) Classes() []string                  { return e.a.Node().ClassList() }
 func (e el) Attr(name string) (string, bool)    { return e.a.Attr(name) }
 func (e el) AttrNS(ns, l string) (string, bool) { return e.a.AttrNS(ns, l) }
-func (e el) Parent() css.Element                { return wrap(e.a.Parent()) }
-func (e el) PrevElementSibling() css.Element    { return wrap(e.a.PrevElementSibling()) }
-func (e el) NextElementSibling() css.Element    { return wrap(e.a.NextElementSibling()) }
-func (e el) FirstElementChild() css.Element     { return wrap(e.a.FirstElementChild()) }
-func (e el) LastElementChild() css.Element      { return wrap(e.a.LastElementChild()) }
-func (e el) IsRoot() bool                       { return e.a.IsRoot() }
-func (e el) IsEmpty() bool                      { return e.a.IsEmpty() }
-func (e el) State(s css.ElementState) bool      { return e.a.StateByName(s.String()) }
-func (e el) Lang() string                       { return e.a.Lang() }
-func (e el) IsHTML() bool                       { return e.a.IsHTML() }
+
+// EachAttrName implements css.AttrNamesElement (attribute rule buckets).
+func (e el) EachAttrName(fn func(name string)) {
+	for _, a := range e.a.Node().Attrs {
+		fn(a.Name)
+		if a.Prefix != "" {
+			fn(a.Prefix + ":" + a.Name) // [xlink\:href] tests the qualified name
+		}
+	}
+}
+func (e el) Parent() css.Element             { return wrap(e.a.Parent()) }
+func (e el) PrevElementSibling() css.Element { return wrap(e.a.PrevElementSibling()) }
+func (e el) NextElementSibling() css.Element { return wrap(e.a.NextElementSibling()) }
+func (e el) FirstElementChild() css.Element  { return wrap(e.a.FirstElementChild()) }
+func (e el) LastElementChild() css.Element   { return wrap(e.a.LastElementChild()) }
+func (e el) IsRoot() bool                    { return e.a.IsRoot() }
+func (e el) IsEmpty() bool                   { return e.a.IsEmpty() }
+func (e el) State(s css.ElementState) bool   { return e.a.StateByName(s.String()) }
+func (e el) Lang() string                    { return e.a.Lang() }
+func (e el) IsHTML() bool                    { return e.a.IsHTML() }
 
 // InstallSelectorHook wires dom's querySelector family to the css selector
 // engine. Safe to call more than once.
@@ -77,6 +87,7 @@ func InstallSelectorHook() {
 			return e != nil && list.MatchesContext(e, ctx)
 		}), nil
 	}
+	dom.ParseSelectorHook = parseQuerySelector // query.go
 }
 
 func init() { InstallSelectorHook() }
@@ -87,6 +98,8 @@ func init() { InstallSelectorHook() }
 type Resolver struct {
 	Doc    *dom.Document
 	Engine *css.Engine
+
+	sheetsGen uint64 // bumped by sheetsChanged (query.go SheetsGeneration)
 
 	// Override, if set, post-processes every computed element style before
 	// it is cached and before descendants inherit from it. It returns cs
@@ -103,6 +116,8 @@ type Resolver struct {
 	// InvalidateStyles (or Invalidate) after changing it.
 	ForcedDark bool
 
+	tryCache map[tryKey]tryEntry // position-try styles (anchor.go)
+
 	version  uint64 // doc.Version the cache corresponds to
 	bloomVer uint64 // doc.Version of the engine's ancestor filter cache
 
@@ -116,6 +131,8 @@ type Resolver struct {
 	featCache   map[*css.Stylesheet]*sheetFeat
 	oldFeat     map[*css.Stylesheet]*sheetFeat // previous featCache during a collection
 	restyle     map[*dom.Node]bool             // cached elements to recompute (value: pseudo-element styles may change too)
+	ruleInval   []ruleInval                    // subjects of inserted/removed rules to restyle at the next sync (rulechange.go)
+	sheetDiff   sheetDiffState                 // sheet sets of the last collection (rulechange.go)
 
 	// change tracking for the owner (Settle, PaintChanges)
 	layoutGen  uint64
@@ -125,11 +142,25 @@ type Resolver struct {
 	cache  map[*dom.Node]*css.ComputedStyle
 	pseudo map[*dom.Node]*pseudoSet
 	inline map[string][]css.Declaration
+	// inlineMemo is this document's css.DeclMemo: element.style blocks
+	// of the document serialize into it (InlineMemo) and inlineDecls
+	// reparses from it. Never shared with another document.
+	inlineMemo *css.DeclMemo
 
 	linked        map[*dom.Node]*css.Stylesheet // <link> element -> parsed sheet
 	styleCache    map[*dom.Node]styleSheetEntry
 	sheetsVersion uint64
 	extra         []*css.Stylesheet // e.g. adopted / injected sheets
+
+	// sheetNodeList caches StyleSheetNodes(Doc) (SheetNodes): valid
+	// while every mutation since it was built reached NoteMutation and
+	// none touched a sheet node (sheetNodesGen counts those, and every
+	// full flush).
+	sheetNodeList  []*dom.Node
+	sheetNodesOK   bool
+	sheetNodesGen  uint64
+	sheetNodesAt   uint64 // sheetNodesGen of sheetNodeList
+	sheetNodesUnre uint64 // Doc.UnrecordedVersion() of sheetNodeList
 
 	// shadow DOM (shadow.go)
 	adopted    map[*dom.Node][]*css.Stylesheet // shadow root -> adoptedStyleSheets
@@ -145,6 +176,9 @@ type Resolver struct {
 	// container query sizes from the latest layout (container.go)
 	containerSizes map[*dom.Node][2]float64
 	containerDeps  bool // styles have depended on container queries
+
+	// changes records what changed for incremental consumers (changes.go)
+	changes changeLog
 }
 
 // pseudoSet caches the pseudo-element styles of one element, indexed by
@@ -167,6 +201,7 @@ func NewResolver(doc *dom.Document) *Resolver {
 		linked:     map[*dom.Node]*css.Stylesheet{},
 		styleCache: map[*dom.Node]styleSheetEntry{},
 		inline:     map[string][]css.Declaration{},
+		inlineMemo: css.NewDeclMemo(),
 	}
 	eng.Containers = (*containerHost)(r)
 	eng.Interrupt = func() bool { return r.Doc.Interrupted() }
@@ -187,21 +222,45 @@ func (r *Resolver) SetMedia(m css.MediaEnv) {
 // SetLinkedSheet records the parsed sheet for a <link rel=stylesheet>
 // element (nil removes it).
 func (r *Resolver) SetLinkedSheet(link *dom.Node, s *css.Stylesheet) {
+	old := r.linked[link]
 	if s == nil {
 		delete(r.linked, link)
 	} else {
 		r.linked[link] = s
 	}
-	r.sheetsVersion = 0
-	r.Invalidate()
+	if old != nil && old == s {
+		r.recordChangedSheet(s) // its media changed in place
+	}
+	r.sheetsChanged()
+}
+
+// sheetsChanged notes a change of the sheet set made outside the
+// document's records: the next sync re-collects the sheets and restyles
+// what the added and removed sheets can affect (rulechange.go), or drops
+// every style when the cache is not tracked incrementally.
+func (r *Resolver) sheetsChanged() {
+	r.sheetsDirty = true
+	r.sheetNodesGen++
+	r.sheetsGen++ // query.go SheetsGeneration
+	r.Engine.Invalidate()
+}
+
+// bumpVersion bumps Doc.Version for a change the resolver accounts for
+// itself (so the owner re-renders without a full style flush).
+func (r *Resolver) bumpVersion() {
+	tracked := r.Doc.UnrecordedVersion() == r.unrec
+	r.Doc.BumpVersion()
+	if tracked {
+		r.unrec = r.Doc.UnrecordedVersion()
+	}
 }
 
 // SetExtraSheets sets additional author sheets appended after the
 // document's own (constructed/adopted sheets, user-agent injected CSS).
 func (r *Resolver) SetExtraSheets(s []*css.Stylesheet) {
 	r.extra = s
-	r.sheetsVersion = 0
-	r.Invalidate()
+	r.sheetsChanged()
+	r.bumpVersion()
 }
 
 // InvalidateStyles drops the cached computed styles but keeps the parsed
@@ -210,7 +269,9 @@ func (r *Resolver) InvalidateStyles() {
 	r.cache = map[*dom.Node]*css.ComputedStyle{}
 	r.pseudo = map[*dom.Node]*pseudoSet{}
 	r.restyle = nil
+	r.ruleInval = nil
 	r.layoutChanged()
+	r.noteAllChanged()
 }
 
 // Invalidate drops all cached computed styles.
@@ -218,7 +279,9 @@ func (r *Resolver) Invalidate() {
 	r.cache = map[*dom.Node]*css.ComputedStyle{}
 	r.pseudo = map[*dom.Node]*pseudoSet{}
 	r.restyle = nil
+	r.ruleInval = nil
 	r.layoutChanged()
+	r.noteAllChanged()
 	r.version = r.Doc.Version
 	r.Engine.Invalidate()
 }
@@ -233,27 +296,63 @@ func (r *Resolver) sync() {
 		r.Engine.ResetAncestorCache()
 		r.bloomVer = v
 	}
-	if v == r.version && r.sheetsVersion == v && r.sheetsVersion != 0 && !r.sheetsDirty {
+	if v == r.version && r.sheetsVersion == v && r.sheetsVersion != 0 && !r.sheetsDirty && len(r.restyle) == 0 {
 		return
 	}
-	tracked := r.incr && r.clean && r.unrec == r.Doc.UnrecordedVersion() && !r.sheetsDirty
-	if tracked && r.sheetsVersion != 0 {
-		r.version = v // the records kept the cache up to date
-		if len(r.restyle) > 0 {
-			r.flushRestyle()
+	tracked := r.incr && r.clean && r.unrec == r.Doc.UnrecordedVersion()
+	if tracked && r.sheetsVersion != 0 && (!r.sheetsDirty || r.collectIncremental()) {
+		// the records (and rule changes, rulechange.go) kept the cache
+		// up to date, but for the elements queued for restyling
+		r.applyRuleInval()
+		if r.clean {
+			r.version = v
+			if len(r.restyle) > 0 {
+				r.flushRestyle()
+			}
+			return
 		}
-		return
 	}
 	if r.sheetsVersion != v || r.sheetsVersion == 0 || r.sheetsDirty {
 		r.collectSheets()
 		r.sheetsVersion = v
 	}
+	r.sheetDiff.changed, r.sheetDiff.tooMany = nil, false
 	r.cache = map[*dom.Node]*css.ComputedStyle{}
 	r.pseudo = map[*dom.Node]*pseudoSet{}
 	r.restyle = nil
+	r.ruleInval = nil
 	r.layoutChanged()
+	r.noteAllChanged()
 	r.version = v
 	r.clean, r.unrec, r.sheetsDirty = true, r.Doc.UnrecordedVersion(), false
+	r.sheetNodesGen++ // records may have been dropped while !clean
+}
+
+// SheetNodes returns StyleSheetNodes(r.Doc), cached across mutations
+// that cannot change it (the records say no sheet node was inserted,
+// removed or changed). The slice must not be modified.
+func (r *Resolver) SheetNodes() []*dom.Node {
+	r.sync()
+	if r.sheetNodesOK && r.incr && r.clean && r.sheetNodesAt == r.sheetNodesGen &&
+		r.sheetNodesUnre == r.Doc.UnrecordedVersion() {
+		return r.sheetNodeList
+	}
+	nodes := StyleSheetNodes(r.Doc)
+	r.sheetNodeList, r.sheetNodesOK = nodes, r.incr && r.clean
+	r.sheetNodesAt, r.sheetNodesUnre = r.sheetNodesGen, r.Doc.UnrecordedVersion()
+	return nodes
+}
+
+// SheetsKey returns a value that stays the same while SheetNodes and
+// Sheets return the same lists (and the sheets' URLs keep their base),
+// so callers can cache what they derive from them; 0 means unknown
+// (derive again).
+func (r *Resolver) SheetsKey() uint64 {
+	r.SheetNodes()
+	if !r.sheetNodesOK {
+		return 0
+	}
+	return r.sheetNodesGen
 }
 
 // StyleSheetNodes returns <style> and <link rel=stylesheet> elements in
@@ -332,6 +431,7 @@ func (r *Resolver) collectSheets() {
 				ent.sheet.Media = css.ParseMediaQueryList(media)
 			}
 			r.styleCache[n] = ent
+			r.recordChangedSheet(ent.sheet)
 		}
 		sheets = append(sheets, ent.sheet)
 	}
@@ -342,6 +442,10 @@ func (r *Resolver) collectSheets() {
 	}
 	sheets = append(sheets, r.extra...)
 	r.authorSheets = sheets
+	r.sheetDiff.doc = sheets
+	r.sheetDiff.scopes = nil
+	r.sheetDiff.quirks = r.Doc.Mode == dom.Quirks
+	r.sheetDiff.valid = true
 	r.sheetDarkVer = 0
 	r.Engine.SetSheets(sheets)
 	r.Engine.SetQuirks(r.Doc.Mode == dom.Quirks)
@@ -375,9 +479,8 @@ func (r *Resolver) AuthorSheetsGen() ([]*css.Stylesheet, uint64) {
 
 // Sheets returns the author sheets currently in effect.
 func (r *Resolver) Sheets() []*css.Stylesheet {
-	r.sync()
 	var out []*css.Stylesheet
-	for _, n := range StyleSheetNodes(r.Doc) {
+	for _, n := range r.SheetNodes() {
 		if n.LocalName == "link" {
 			if s := r.linked[n]; s != nil {
 				out = append(out, s)
@@ -403,9 +506,19 @@ func (r *Resolver) inlineDecls(n *dom.Node) []css.Declaration {
 	if len(r.inline) > 4096 {
 		r.inline = map[string][]css.Declaration{}
 	}
-	d := css.ParseDeclarations(s)
+	d := css.ParseDeclarationsMemo(s, r.inlineMemo)
 	r.inline[s] = d
 	return d
+}
+
+// InlineMemo returns the memo that this document's inline style
+// declaration blocks (element.style) must use as DeclarationBlock.Memo so
+// that their serialized cssText restyles with the values as set.
+func (r *Resolver) InlineMemo() *css.DeclMemo {
+	if r == nil {
+		return nil
+	}
+	return r.inlineMemo
 }
 
 // Style returns the computed style of n. For text and other non-element
@@ -495,7 +608,10 @@ func (r *Resolver) PseudoStyle(n *dom.Node, p css.PseudoElement) *css.ComputedSt
 		return nil
 	}
 	set := r.pseudo[n]
-	if set != nil && set[p] != nil {
+	if set != nil && set[p] != nil && set[p] != noPseudoBox {
+		if set[p] == noPseudo {
+			return nil
+		}
 		return set[p]
 	}
 	base := r.style(n, 0)
@@ -503,34 +619,58 @@ func (r *Resolver) PseudoStyle(n *dom.Node, p css.PseudoElement) *css.ComputedSt
 	if r.ForcedDark && cs != nil && !r.darkSkip {
 		cs = darken(cs)
 	}
-	if cs == nil {
-		return nil
-	}
 	if set == nil {
 		set = &pseudoSet{}
 		r.pseudo[n] = set
+	}
+	if cs == nil {
+		set[p] = noPseudo
+		return nil
 	}
 	set[p] = cs
 	return cs
 }
 
-// PseudoBox is PseudoStyle for box generation of ::before/::after: it
-// returns nil without computing a style when no rule targets that
-// pseudo-element of n (the computed content would be none). Use
-// PseudoStyle where a style is needed regardless (getComputedStyle).
-// Matching is cheap; computing the style is what costs (on a 5k-element
-// page about 40% of style resolution goes into ::before/::after styles
-// that generate no box).
+// noPseudo marks a pseudoSet slot whose pseudo-element has no style (no
+// rule targets it, or content computes to none), so PseudoBox and
+// PseudoStyle do not match again until the entry is dropped (it is
+// dropped with the element's other pseudo styles). It is an initial
+// style, so readers of the set that only test style properties
+// (usesAttr, animations) see nothing.
+var noPseudo = css.InitialStyle()
+
+// noPseudoBox marks a ::before/::after slot that no rule targets:
+// PseudoBox answers nil, PseudoStyle computes (and replaces it).
+var noPseudoBox = css.InitialStyle()
+
+// PseudoBox is PseudoStyle for rendering: for every pseudo-element but
+// ::marker it returns nil without computing a style when no rule targets
+// that pseudo-element of n (::before/::after: the computed content would
+// be none; ::first-letter, ::first-line, ::selection: nothing applies).
+// The answer is cached with the pseudo styles. Use PseudoStyle where a
+// style is needed regardless (getComputedStyle). Matching is cheap;
+// computing the style is what costs (on a 5k-element page about 40% of
+// style resolution goes into ::before/::after styles that generate no
+// box).
 func (r *Resolver) PseudoBox(n *dom.Node, p css.PseudoElement) *css.ComputedStyle {
-	if p == css.PseudoBefore || p == css.PseudoAfter {
+	if p != css.PseudoMarker && p <= css.PseudoUnsupported {
 		r.sync()
 		if n == nil || n.Type != dom.ElementNode || !r.Engine.HasPseudoRules(p) {
 			return nil
 		}
 		if set := r.pseudo[n]; set != nil && set[p] != nil {
+			if set[p] == noPseudo || set[p] == noPseudoBox {
+				return nil
+			}
 			return set[p]
 		}
-		if len(r.Engine.MatchedSelectors(Element(n), p)) == 0 {
+		if !r.Engine.HasMatchingRules(Element(n), p) {
+			set := r.pseudo[n]
+			if set == nil {
+				set = &pseudoSet{}
+				r.pseudo[n] = set
+			}
+			set[p] = noPseudoBox
 			return nil
 		}
 	}

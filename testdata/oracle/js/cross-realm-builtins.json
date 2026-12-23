@@ -1,0 +1,12 @@
+{
+  "title": "Another realm's built-ins on this realm's typed arrays, symbols, collections and frozen objects",
+  "source": "original (Cloudflare Turnstile challenge: bing, stackoverflow, canva dogfood)",
+  "probes": [
+    {"js": "R.binary"},
+    {"js": "R.shared"},
+    {"js": "R.symbols"},
+    {"js": "R.collections"},
+    {"js": "R.freeze"},
+    {"js": "R.letOf"}
+  ]
+}

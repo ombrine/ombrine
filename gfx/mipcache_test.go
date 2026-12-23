@@ -91,6 +91,44 @@ func TestMipCachePixelEquality(t *testing.T) {
 	}
 }
 
+// The stripes of a parallel Flush share one MipCache: an image drawn
+// across all of them is reduced once (the others wait for it), and the
+// pixels are those of a direct draw.
+func TestMipCacheParallelSingleReduction(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 1600, 1200))
+	for i := range src.Pix {
+		src.Pix[i] = uint8(i * 7)
+	}
+	for i := 3; i < len(src.Pix); i += 4 {
+		src.Pix[i] = 0xff
+	}
+	draw := func(mc MipCache, workers int) *image.RGBA {
+		img := image.NewRGBA(image.Rect(0, 0, 400, 300))
+		c := NewCanvas(img)
+		c.SetMipCache(mc)
+		c.BeginParallel(workers)
+		for k := 0; k < 3; k++ {
+			c.FillRect(geom.RectXYWH(0, 0, 400, 300), SolidRGBA(255, 255, 255, 255))
+			c.DrawImageFilter(src, geom.RectXYWH(0, 0, 1600, 1200), geom.RectXYWH(0, 0, 400, 300), FilterBilinear)
+		}
+		c.Flush()
+		return img
+	}
+	want := draw(nil, 1)
+	for round := 0; round < 4; round++ {
+		mc := &mapMipCache{m: map[MipKey]*Mip{}}
+		got := draw(mc, 8)
+		if mc.stores != 1 {
+			t.Errorf("round %d: %d reductions stored, want 1", round, mc.stores)
+		}
+		for i := range want.Pix {
+			if want.Pix[i] != got.Pix[i] {
+				t.Fatalf("round %d: byte %d differs: %d vs %d", round, i, want.Pix[i], got.Pix[i])
+			}
+		}
+	}
+}
+
 func BenchmarkDrawImageDownscaleCached(b *testing.B) {
 	src := image.NewRGBA(image.Rect(0, 0, 2400, 1600))
 	for i := range src.Pix {

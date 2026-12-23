@@ -5,7 +5,7 @@ package regexp
 
 import (
 	"context"
-	"sync"
+	"sync/atomic"
 )
 
 // DefaultStepLimit is the step budget applied to newly compiled regexps.
@@ -40,7 +40,14 @@ type Regexp struct {
 	prefix    []uint16
 	firstSet  *classMatcher
 	anchored  bool
-	pool      sync.Pool
+	// leadStar is the program's first instruction when it is a forward
+	// unbounded single-character loop (see search).
+	leadStar *inst
+	// spare is a cached matcher (most uses are single-threaded, so one
+	// cached machine avoids sync.Pool overhead; concurrent callers
+	// allocate their own).
+	spare atomic.Pointer[machine]
+	aux   atomic.Pointer[any]
 }
 
 // Match is the result of a successful Exec.
@@ -50,8 +57,41 @@ type Match struct {
 	Indices [][2]int
 	// Names maps each group name to its group index. With duplicate named
 	// groups (in different alternatives) it maps to the group that
-	// participated, or the first such group if none did.
+	// participated, or the first such group if none did. ExecInto leaves
+	// it nil; use GroupIndex.
 	Names map[string]int
+
+	re *Regexp
+}
+
+// GroupIndex returns the group index for a group name (with duplicate
+// named groups, the group that participated, or the first such group),
+// or -1 if the regexp has no group of that name.
+func (m *Match) GroupIndex(name string) int {
+	if m.Names != nil {
+		if g, ok := m.Names[name]; ok {
+			return g
+		}
+		return -1
+	}
+	if m.re == nil {
+		return -1
+	}
+	return m.re.GroupIndexOf(m.Indices, name)
+}
+
+// GroupIndexOf is Match.GroupIndex for a match given by its Indices.
+func (re *Regexp) GroupIndexOf(indices [][2]int, name string) int {
+	gs := re.nameIdx[name]
+	if len(gs) == 0 {
+		return -1
+	}
+	for _, g := range gs {
+		if g < len(indices) && indices[g][0] >= 0 {
+			return g
+		}
+	}
+	return gs[0]
 }
 
 // Compile parses and compiles a pattern given as UTF-16 code units.
@@ -102,6 +142,7 @@ func Compile(pattern []uint16, flags Flags) (*Regexp, error) {
 		re.nameIdx[nm] = append(re.nameIdx[nm], i)
 	}
 	re.anchored = anchoredStart(res.root)
+	re.leadStar = leadingStar(re.prog)
 	re.prefix = c.literalPrefix(res.root)
 	if len(re.prefix) == 0 {
 		if set, nullable, ok := c.first(res.root, 0); ok && !nullable && len(set) > 0 {
@@ -109,6 +150,31 @@ func Compile(pattern []uint16, flags Flags) (*Regexp, error) {
 		}
 	}
 	return re, nil
+}
+
+// leadingStar returns the forward unbounded single-character loop every
+// match attempt starts with, or nil. The loop may be wrapped in a capturing
+// group as long as no backreference reads that group (the only thing that
+// would make the rest of the match depend on where the attempt started).
+func leadingStar(prog []inst) *inst {
+	in := &prog[0]
+	if in.op == opSave && len(prog) > 2 && prog[2].op == opSave && prog[2].r == in.r+1 && in.r%2 == 0 {
+		g := in.r / 2
+		for i := range prog {
+			if prog[i].op == opBackref {
+				for _, r := range prog[i].refs {
+					if r == g {
+						return nil
+					}
+				}
+			}
+		}
+		in = &prog[1]
+	}
+	if in.op == opStar && !in.back && in.max < 0 {
+		return in
+	}
+	return nil
 }
 
 // MustCompile is a convenience for tests: pattern and flags as Go strings.
@@ -142,6 +208,22 @@ func (re *Regexp) GroupNames() []string { return append([]string(nil), re.names.
 // appearance (the property order of the match's groups object).
 func (re *Regexp) NamedGroups() []string { return append([]string(nil), re.named...) }
 
+// NamedGroupsShared is NamedGroups without the copy: the caller must not
+// modify the result.
+func (re *Regexp) NamedGroupsShared() []string { return re.named }
+
+// Aux returns the value stored by SetAux (nil if none).
+func (re *Regexp) Aux() any {
+	if p := re.aux.Load(); p != nil {
+		return *p
+	}
+	return nil
+}
+
+// SetAux stores an arbitrary value with the regexp (the JS engine caches
+// the shape of its match groups object there).
+func (re *Regexp) SetAux(v any) { re.aux.Store(&v) }
+
 // SetStepLimit sets the per-Exec step budget; n <= 0 disables it.
 func (re *Regexp) SetStepLimit(n int64) { re.stepLimit = n }
 
@@ -163,20 +245,44 @@ func (re *Regexp) SetInterrupt(f func() bool) { re.interrupt = f }
 // ExecErr to distinguish). If the regexp is sticky, the match must begin
 // exactly at start; otherwise later positions are tried.
 func (re *Regexp) Exec(input []uint16, start int) *Match {
-	m, _ := re.exec(nil, input, start)
+	m, _ := re.execNew(nil, input, start)
 	return m
 }
 
 // ExecErr is like Exec but reports ErrStepLimit, ErrBacktrackLimit,
 // ErrInterrupted or ErrInputTooLong.
 func (re *Regexp) ExecErr(input []uint16, start int) (*Match, error) {
-	return re.exec(nil, input, start)
+	return re.execNew(nil, input, start)
 }
 
 // ExecContext is like ExecErr but also aborts with ErrInterrupted when ctx
 // is done.
 func (re *Regexp) ExecContext(ctx context.Context, input []uint16, start int) (*Match, error) {
-	return re.exec(ctx, input, start)
+	return re.execNew(ctx, input, start)
+}
+
+// ExecInto is like ExecErr but stores the result in dst (reusing its
+// Indices storage) instead of allocating a Match; it reports whether the
+// regexp matched. dst.Names is left nil (use GroupIndex). dst is not
+// modified when there is no match.
+func (re *Regexp) ExecInto(dst *Match, input []uint16, start int) (bool, error) {
+	return re.exec(nil, input, start, dst)
+}
+
+func (re *Regexp) execNew(ctx context.Context, input []uint16, start int) (*Match, error) {
+	m := &Match{}
+	ok, err := re.exec(ctx, input, start, m)
+	if !ok || err != nil {
+		return nil, err
+	}
+	if len(re.named) > 0 {
+		names := make(map[string]int, len(re.named))
+		for _, nm := range re.named {
+			names[nm] = m.GroupIndex(nm)
+		}
+		m.Names = names
+	}
+	return m, nil
 }
 
 // MatchString reports whether the regexp matches the Go string s
@@ -186,8 +292,8 @@ func (re *Regexp) MatchString(s string) bool {
 }
 
 func (re *Regexp) getMachine() *machine {
-	if v := re.pool.Get(); v != nil {
-		return v.(*machine)
+	if m := re.spare.Swap(nil); m != nil {
+		return m
 	}
 	return &machine{re: re, slots: make([]int, re.nslots)}
 }
@@ -198,25 +304,31 @@ func (re *Regexp) putMachine(m *machine) {
 	if cap(m.stack) > 1<<16 {
 		m.stack = nil
 	}
-	re.pool.Put(m)
+	re.spare.Store(m)
 }
 
-func (re *Regexp) exec(ctx context.Context, input []uint16, start int) (*Match, error) {
+func (re *Regexp) exec(ctx context.Context, input []uint16, start int, dst *Match) (bool, error) {
 	n := len(input)
 	if n > MaxInputLength {
-		return nil, ErrInputTooLong
+		return false, ErrInputTooLong
 	}
 	if start < 0 {
 		start = 0
 	}
 	if start > n {
-		return nil, nil
+		return false, nil
 	}
 	if re.unicode && start > 0 && start < n && isLow(rune(input[start])) && isHigh(rune(input[start-1])) {
 		start--
 	}
 	m := re.getMachine()
-	defer re.putMachine(m)
+	ok, err := re.search(m, ctx, input, start, dst)
+	re.putMachine(m)
+	return ok, err
+}
+
+func (re *Regexp) search(m *machine, ctx context.Context, input []uint16, start int, dst *Match) (bool, error) {
+	n := len(input)
 	m.input = input
 	m.steps = 0
 	m.nextCheck = checkEvery
@@ -226,15 +338,25 @@ func (re *Regexp) exec(ctx context.Context, input []uint16, start int) (*Match, 
 	m.ctx = ctx
 	m.err = nil
 	if ctx != nil && ctx.Err() != nil {
-		return nil, ErrInterrupted
+		return false, ErrInterrupted
 	}
 	sticky := re.flags.Sticky
 	for pos := start; pos <= n; {
 		if !sticky {
-			if re.anchored && pos != 0 {
-				break
-			}
-			if len(re.prefix) > 0 {
+			if re.anchored {
+				// ^ (not multiline) only matches at 0: check the
+				// first-character filters there instead of scanning
+				if pos != 0 {
+					break
+				}
+				if len(re.prefix) > 0 {
+					if len(re.prefix) > n || indexFrom(input[:len(re.prefix)], re.prefix, 0) != 0 {
+						break
+					}
+				} else if re.firstSet != nil && (n == 0 || !re.firstSet.match(rune(input[0]))) {
+					break
+				}
+			} else if len(re.prefix) > 0 {
 				pos = indexFrom(input, re.prefix, pos)
 				if pos < 0 {
 					break
@@ -254,13 +376,32 @@ func (re *Regexp) exec(ctx context.Context, input []uint16, start int) (*Match, 
 		}
 		end := m.run(pos)
 		if m.err != nil {
-			return nil, m.err
+			return false, m.err
 		}
 		if end >= 0 {
-			return re.buildMatch(m, pos, end), nil
+			re.fillMatch(dst, m, pos, end)
+			return true, nil
 		}
 		if sticky {
 			break
+		}
+		if ls := re.leadStar; ls != nil {
+			// The match attempt at pos began with a loop over the run
+			// [pos, e) of characters it accepts and tried every end in
+			// it; the state after the loop is the same whatever the
+			// start, so the attempts at pos+1..e would only retry a
+			// subset of those ends: skip them (keeps \S+@\S+ and .*x
+			// linear instead of quadratic).
+			e := pos
+			for e < n {
+				np, ok := m.matchOne(ls.sub, e)
+				if !ok {
+					break
+				}
+				e = np
+			}
+			m.steps += int64(e - pos)
+			pos = e
 		}
 		if re.unicode && pos+1 < n && isHigh(rune(input[pos])) && isLow(rune(input[pos+1])) {
 			pos += 2
@@ -269,10 +410,10 @@ func (re *Regexp) exec(ctx context.Context, input []uint16, start int) (*Match, 
 		}
 		m.steps++
 		if m.steps >= m.nextCheck && !m.poll() {
-			return nil, m.err
+			return false, m.err
 		}
 	}
-	return nil, nil
+	return false, nil
 }
 
 // indexFrom finds the first occurrence of lit in s at or after from.
@@ -294,30 +435,21 @@ outer:
 	return -1
 }
 
-func (re *Regexp) buildMatch(m *machine, start, end int) *Match {
-	idx := make([][2]int, re.ncap+1)
-	idx[0] = [2]int{start, end}
+func (re *Regexp) fillMatch(dst *Match, m *machine, start, end int) {
+	idx := dst.Indices[:0]
+	if cap(idx) < re.ncap+1 {
+		idx = make([][2]int, 0, re.ncap+1)
+	}
+	idx = append(idx, [2]int{start, end})
 	for g := 1; g <= re.ncap; g++ {
 		s, e := m.slots[2*g], m.slots[2*g+1]
 		if s >= 0 && e >= 0 {
-			idx[g] = [2]int{s, e}
+			idx = append(idx, [2]int{s, e})
 		} else {
-			idx[g] = [2]int{-1, -1}
+			idx = append(idx, [2]int{-1, -1})
 		}
 	}
-	res := &Match{Indices: idx}
-	if len(re.named) > 0 {
-		res.Names = make(map[string]int, len(re.named))
-		for _, nm := range re.named {
-			gs := re.nameIdx[nm]
-			res.Names[nm] = gs[0]
-			for _, g := range gs {
-				if idx[g][0] >= 0 {
-					res.Names[nm] = g
-					break
-				}
-			}
-		}
-	}
-	return res
+	dst.Indices = idx
+	dst.Names = nil
+	dst.re = re
 }

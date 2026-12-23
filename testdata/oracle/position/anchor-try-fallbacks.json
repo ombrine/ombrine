@@ -1,0 +1,15 @@
+{
+  "title": "position-try-fallbacks: the first option that fits wins (flip tactics, @position-try, position-try-order), else the base style",
+  "probes": [
+    {"layout": "#f1"},
+    {"layout": "#f2"},
+    {"layout": "#f3"},
+    {"layout": "#f4"},
+    {"layout": "#f5"},
+    {"layout": "#f6"},
+    {"layout": "#f7"},
+    {"layout": "#n"},
+    {"js": "getComputedStyle(document.getElementById('f3')).positionTryFallbacks"},
+    {"js": "getComputedStyle(document.getElementById('f6')).positionTryOrder"}
+  ]
+}

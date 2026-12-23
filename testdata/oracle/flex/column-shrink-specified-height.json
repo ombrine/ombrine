@@ -1,0 +1,24 @@
+{
+  "title": "Column flex item with a specified height shrinks (automatic minimum size = min(content, specified))",
+  "source": "dogfood reduction (government site result cards)",
+  "probes": [
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#f1"
+    },
+    {
+      "layout": "#c2"
+    },
+    {
+      "layout": "#f2"
+    },
+    {
+      "layout": "#c3"
+    },
+    {
+      "layout": "#f3"
+    }
+  ]
+}

@@ -110,10 +110,10 @@ func (d *Document) bumpUnrecorded() {
 
 // UnrecordedVersion counts the Version bumps that observers cannot
 // account for: changes described by no MutationRecord (form values and
-// checkedness, shadow root attachment, slot assignment, custom element
-// state, BumpVersion calls, records dropped past the observer recursion
-// limit) and element state changes made while no state observer is
-// registered. Every other bump belongs to a mutation record delivered to
+// checkedness, shadow root attachment and custom element state while no
+// state observer is registered, slot assignment, custom states,
+// BumpVersion calls, records dropped past the observer recursion limit)
+// and element state changes made while no state observer is registered. Every other bump belongs to a mutation record delivered to
 // the observers (several bumps may share one record, as for innerHTML or
 // replaceChildren) or to a change of nodes outside any tree observers have
 // seen (fresh clones). Incremental consumers such as the style resolver
@@ -121,6 +121,7 @@ func (d *Document) bumpUnrecorded() {
 func (d *Document) UnrecordedVersion() uint64 { return d.unrecorded }
 
 func (d *Document) queueChildList(target *Node, added, removed []*Node, prev, next *Node) {
+	d.ids.noteChildList(d, target, added, removed)
 	if len(d.observers) == 0 {
 		return
 	}
@@ -132,6 +133,7 @@ func (d *Document) queueChildList(target *Node, added, removed []*Node, prev, ne
 }
 
 func (d *Document) queueAttr(target *Node, local, ns, old string, hadOld bool) {
+	d.ids.noteAttr(d, target, local, ns, old, hadOld)
 	if len(d.observers) == 0 {
 		return
 	}

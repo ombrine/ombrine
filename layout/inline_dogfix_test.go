@@ -224,3 +224,66 @@ func TestFieldBidiText(t *testing.T) {
 		t.Errorf("ltr end offset %v, want 50", v)
 	}
 }
+
+// The inline-end edges of the last inline box on a line belong to that
+// line's max-content width: the end-of-paragraph break must not move them
+// to a line of their own (dogfood round 2: github's "go / src /"
+// breadcrumb wrapped, every shrink-to-fit box ending in a padded span was
+// one padding too narrow).
+func TestMaxContentKeepsTrailingInlineEnd(t *testing.T) {
+	const pre = reset + `<style>.sep{padding:0 8px}h1{display:inline-block;font-size:16px;margin:0}</style>`
+	cases := []string{
+		`<div id=a style="position:absolute"><span class=sep>/</span><h1>src</h1><span class=sep>/</span></div>`,
+		`<div id=a style="position:absolute"><span class=sep>/</span><span>src</span><span class=sep>/</span></div>`,
+		`<div id=a style="position:absolute"><h1>src</h1><span class=sep>/</span></div>`,
+		`<div id=a style="position:absolute"><span class=sep><h1>src</h1></span></div>`,
+		`<div style="display:flex"><div id=a><span class=sep>/</span><h1>src</h1><span class=sep>/</span></div></div>`,
+	}
+	for _, h := range cases {
+		p := layoutHTML(t, pre+h, 800, 600)
+		b := p.tr.BoxOf(p.doc.GetElementByID("a"))
+		if len(b.lines) > 1 || b.H > 30 {
+			t.Errorf("%s: wrapped (h=%v, %d lines)", h, b.H, len(b.lines))
+		}
+		// the content must fit: no line wider than the box
+		for _, ln := range b.lines {
+			if ln.width > b.W+0.01 {
+				t.Errorf("%s: line %v wider than box %v", h, ln.width, b.W)
+			}
+		}
+	}
+}
+
+// Blink/WebKit break between a hyphen-minus and a digit when the hyphen
+// follows a letter or digit ("cherry-pick-3f2a"), not after a hyphen that
+// may be a minus sign (dogfood: gitlab commit message clamp).
+func TestTailorBreaksHyphenDigit(t *testing.T) {
+	cases := []struct {
+		s    string
+		want []int
+	}{
+		{"pick-3f2a", []int{5, 9}},
+		{"xx -12", []int{3, 6}},
+		{"ab--12", []int{6}}, // (Blink also breaks between the hyphens)
+		{"a-$12", []int{2, 5}},
+		{"1-2/a/b-", []int{2, 8}},
+		{"x-1", []int{2, 3}},
+	}
+	for _, c := range cases {
+		br := tailorBreaks(c.s, text.LineBreaks(c.s, text.LineBreakOptions{}))
+		var got []int
+		for _, b := range br {
+			got = append(got, b.Pos)
+		}
+		if len(got) != len(c.want) {
+			t.Errorf("%q: breaks %v, want %v", c.s, got, c.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Errorf("%q: breaks %v, want %v", c.s, got, c.want)
+				break
+			}
+		}
+	}
+}

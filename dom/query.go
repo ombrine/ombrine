@@ -92,14 +92,128 @@ func (f SelectorFunc) Match(el *Node) bool { return f(el) }
 // CompileSelector parses a selector list. It is nil until the engine/webapi
 // wires it to the css package (css.ParseSelector + ElementAdapter); the
 // error must be a *DOMException SyntaxError for invalid selectors.
-// scope is the element for :scope (may be nil).
+// scope is the element for :scope (may be nil). ParseSelectorHook, when
+// set, is used instead.
 var CompileSelector func(selectors string, scope *Node) (Selector, error)
 
+// ParsedSelector is a parsed selector list that does not depend on the
+// :scope element, so that it can be cached per document.
+type ParsedSelector interface {
+	// Bind returns a matcher for one query whose :scope element is scope
+	// (may be nil).
+	Bind(scope *Node) Selector
+}
+
+// QueryHints may be implemented by the Selector returned by Bind to let
+// queries skip the tree walk.
+type QueryHints interface {
+	// QueryID returns an ID that every element the selector matches
+	// carries (compared case-sensitively), or "".
+	QueryID() string
+}
+
+// ParseSelectorHook parses a selector list for the querySelector family
+// (set by the style package). The error must be a *DOMException
+// SyntaxError for invalid selectors. Results are cached per document.
+var ParseSelectorHook func(selectors string) (ParsedSelector, error)
+
+type selCacheEntry struct {
+	p   ParsedSelector
+	err error
+}
+
+// maxSelCache bounds a document's selector cache (it is cleared when full).
+const maxSelCache = 256
+
+// maxCachedSelectorLen is the longest selector text that is cached.
+const maxCachedSelectorLen = 1024
+
 func compile(sel string, scope *Node) (Selector, error) {
+	if ParseSelectorHook != nil {
+		var d *Document
+		if scope != nil {
+			d = scope.OwnerDocument
+		}
+		p, err := parseSelectorCached(d, sel)
+		if err != nil {
+			return nil, err
+		}
+		return p.Bind(scope), nil
+	}
 	if CompileSelector == nil {
 		return nil, newErr("NotSupportedError", "selector engine not available")
 	}
 	return CompileSelector(sel, scope)
+}
+
+func parseSelectorCached(d *Document, sel string) (ParsedSelector, error) {
+	if d == nil || len(sel) > maxCachedSelectorLen {
+		return ParseSelectorHook(sel)
+	}
+	if e, ok := d.selCache[sel]; ok {
+		return e.p, e.err
+	}
+	p, err := ParseSelectorHook(sel)
+	if d.selCache == nil || len(d.selCache) >= maxSelCache {
+		d.selCache = make(map[string]selCacheEntry)
+	}
+	d.selCache[sel] = selCacheEntry{p, err}
+	return p, err
+}
+
+// queryRootDoc returns the document whose ID map covers root's
+// descendants: root's node document when root is in its document tree
+// (not in a shadow tree or a disconnected subtree), else nil.
+func queryRootDoc(root *Node) *Document {
+	d := root.OwnerDocument
+	if d == nil {
+		return nil
+	}
+	if root.Type == DocumentNode {
+		if root == &d.Node {
+			return d
+		}
+		return nil
+	}
+	if root.Root() != &d.Node {
+		return nil
+	}
+	return d
+}
+
+// idCandidate returns, for a selector whose matches all carry one ID, the
+// single element of root's subtree that can match (nil if none); ok is
+// false when the ID map cannot answer (several elements with that ID, or
+// root outside its document tree).
+func idCandidate(root *Node, s Selector) (cand *Node, ok bool) {
+	h, isH := s.(QueryHints)
+	if !isH {
+		return nil, false
+	}
+	id := h.QueryID()
+	if id == "" {
+		return nil, false
+	}
+	d := queryRootDoc(root)
+	if d == nil {
+		return nil, false
+	}
+	if !d.ids.usable(d) {
+		// Building the index costs more than one walk: build it only
+		// when a second ID query comes before the next mutation.
+		if d.ids.queryMiss != d.Version+1 {
+			d.ids.queryMiss = d.Version + 1
+			return nil, false
+		}
+	}
+	n, ok := d.ids.unique(d, id)
+	if !ok {
+		return nil, false
+	}
+	if n == nil || n == root || !root.IsInclusiveAncestorOf(n) {
+		return nil, true
+	}
+	return n, true
 }
 
 // QuerySelector implements ParentNode.querySelector.
@@ -107,6 +221,12 @@ func (n *Node) QuerySelector(sel string) (*Node, error) {
 	s, err := compile(sel, n)
 	if err != nil {
 		return nil, err
+	}
+	if c, ok := idCandidate(n, s); ok {
+		if c != nil && s.Match(c) {
+			return c, nil
+		}
+		return nil, nil
 	}
 	return n.QuerySelectorFunc(s.Match), nil
 }
@@ -116,6 +236,12 @@ func (n *Node) QuerySelectorAll(sel string) ([]*Node, error) {
 	s, err := compile(sel, n)
 	if err != nil {
 		return nil, err
+	}
+	if c, ok := idCandidate(n, s); ok {
+		if c != nil && s.Match(c) {
+			return []*Node{c}, nil
+		}
+		return nil, nil
 	}
 	return n.collectDesc(s.Match), nil
 }

@@ -79,6 +79,20 @@ x/image/webp, x/image/bmp). Stdlib encoders/decoders appear only in
 - Fallback attempts stop once the entries tried so far add up to
   `Limits.MaxPixels` decoded pixels (entries may alias one payload).
 
+## AVIF
+- Container, grids, alpha, transforms and YUV->RGB in internal/avif; the
+  AV1 decoder in internal/avif/av1. Details and open items:
+  internal/avif/TODO.md.
+- Animated AVIF is decoded as a still: the first frame of the image
+  sequence track (with its alpha track) or the primary item, chosen by
+  the major brand as libavif/Chromium do; `DecodeAll` returns one frame.
+  No partial images: any error (truncation included) yields no image.
+- TestCorpus fails on 0-byte PNGs in testdata/avif (generator leftovers
+  of the vectors agent, listed in internal/avif/TODO.md); they need
+  deleting, which agents may not do.
+- irot/imir are applied by the decoder; `Orientation` reports 1.
+- No colour management (ICC, PQ/HLG transfer, wide-gamut primaries).
+
 ## General
 - `Limits.MaxTotalFramePixels` is enforced by `DecodeAll` for still images
   too (a one-frame result larger than the limit is ErrLimit); `Decode` of

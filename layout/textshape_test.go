@@ -223,7 +223,7 @@ func TestGlyphOffsetsKept(t *testing.T) {
 	tr := &Tree{}
 	tr.hashFrag(h1, fr)
 	tr.hashFrag(h2, fr2)
-	if h1.v == h2.v {
+	if h1.Sum64() == h2.Sum64() {
 		t.Error("band hash ignores glyph YOffset")
 	}
 }

@@ -19,6 +19,10 @@ func (w *Window) installHTML() {
 			cl.Reflect(hc.attrs...)
 		}
 	}
+	// HTMLBodyElement and HTMLFrameSetElement include WindowEventHandlers
+	// (handlerTarget forwards them to the window).
+	w.classes["HTMLBodyElement"].Handlers(windowHandlerNames...)
+	w.classes["HTMLFrameSetElement"].Handlers(windowHandlerNames...)
 	// Hyperlinks: href reflection (URL decomposition is added by the
 	// network bindings).
 	w.classes["HTMLAnchorElement"].Reflect("href:url")

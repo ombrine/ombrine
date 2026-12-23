@@ -2,17 +2,448 @@
  "comment": "WPT expectations for css/css-animations/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
  "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
  "tests": {
-  "/css/css-animations/parsing/animation-composition-computed.tentative.html": {
+  "/css/css-animations/AnimationEffect-getComputedTiming.tentative.html": {
    "fail": [
-    "Property animation-composition value 'replace, add, accumulate'"
+    "Progress of a non-integral repeating zero-duration animation with reversing direction",
+    "currentIteration of a finitely repeating zero-duration animation",
+    "currentIteration of an animation with a non-integral iteration count",
+    "currentIteration of an animation with an integral iteration count",
+    "currentIteration of an infinitely repeating zero-duration animation",
+    "progress of a finitely repeating zero-duration animation",
+    "progress of a non-integral repeating animation with alternate direction",
+    "progress of a non-integral repeating animation with alternate-reversing direction",
+    "progress of a non-integral repeating zero-duration animation",
+    "progress of a non-integral repeating zero-duration animation with alternate direction",
+    "progress of a non-integral repeating zero-duration animation with alternate-reverse direction",
+    "progress of an animation with different fill modes",
+    "progress of an infinitely repeating zero-duration animation",
+    "progress of an integral repeating animation with normal direction"
    ]
   },
-  "/css/css-animations/parsing/animation-composition-invalid.tentative.html": {
+  "/css/css-animations/AnimationEffect-updateTiming.tentative.html": {
    "fail": [
-    "e.style['animation-composition'] = \"add replace\" should not set the property value",
-    "e.style['animation-composition'] = \"add, initial\" should not set the property value",
-    "e.style['animation-composition'] = \"auto\" should not set the property value",
-    "e.style['animation-composition'] = \"initial, add\" should not set the property value"
+    "AnimationEffect properties that do not map to animation-* properties should not be changed when animation-* style is updated",
+    "AnimationEffect.updateTiming() does override to changes from animation-* properties if there is an error",
+    "AnimationEffect.updateTiming({ delay, fill }) causes changes to the animation-delay and animation-fill-mode to be ignored",
+    "AnimationEffect.updateTiming({ duration }) causes changes to the animation-duration to be ignored",
+    "AnimationEffect.updateTiming({ iterations, direction }) causes changes to the animation-iteration-count and animation-direction to be ignored"
+   ]
+  },
+  "/css/css-animations/CSSAnimation-canceling.tentative.html": {
+   "fail": [
+    "After canceling an animation, it can still be re-used",
+    "After canceling an animation, it can still be seeked",
+    "After canceling an animation, updating animation properties doesn't make it live again",
+    "After canceling an animation, updating animation-play-state doesn't make it live again",
+    "Animated style is cleared after canceling a filling CSS animation",
+    "Animated style is cleared after canceling a running CSS animation"
+   ]
+  },
+  "/css/css-animations/CSSAnimation-effect.tentative.html": {
+   "fail": [
+    "A play-pending animation's effect whose effect is replaced still exits the pending state",
+    "After replacing a finished animation's effect with a longer one it fires an animationstart event",
+    "CSS animation events are dispatched at the original element even after setting an effect with a different target element",
+    "Replacing an animation's effect with a shorter one that should have already finished, the animation finishes immediately",
+    "Replacing an animation's effect with an effect that targets a different property should update both properties",
+    "Replacing the effect of a CSSAnimation causes subsequent changes to corresponding animation-* properties to be ignored",
+    "Setting a null effect on a running animation fires an animationend event",
+    "Setting animation-composition sets the composite property on the effect"
+   ]
+  },
+  "/css/css-animations/CSSAnimation-finished.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-animations/CSSAnimation-getCurrentTime.tentative.html": {
+   "fail": [
+    "Setting currentTime to null on a CSS animation throws",
+    "currentTime can be used to seek a CSS animation"
+   ]
+  },
+  "/css/css-animations/CSSAnimation-pausing.tentative.html": {
+   "fail": [
+    "Setting the current time completes a pending pause",
+    "Setting the startTime to non-null does NOT override the animation-play-state if the animation is already running",
+    "Setting the startTime to null overrides animation-play-state if the animation is already running",
+    "pause() overrides animation-play-state",
+    "play() does NOT override the animation-play-state if there was an error",
+    "reverse() does NOT override animation-play-state if the animation is already running"
+   ]
+  },
+  "/css/css-animations/CSSAnimation-playState.tentative.html": {
+   "fail": [
+    "Animation returns correct playState when canceled",
+    "Animation returns correct playState when paused",
+    "Animation.playState updates when paused by script"
+   ]
+  },
+  "/css/css-animations/CSSAnimation-ready.tentative.html": {
+   "fail": [
+    "A new ready promise is created when setting animation-play-state: paused",
+    "A new ready promise is created when setting animation-play-state: running",
+    "ready promise is rejected when an animation is canceled by resetting the animation property",
+    "ready promise is rejected when an animation is canceled by updating the animation property"
+   ]
+  },
+  "/css/css-animations/CSSAnimation-startTime.tentative.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "The start time can be set to seek a CSS animation",
+    "The start time of a CSS animation can be set"
+   ]
+  },
+  "/css/css-animations/Document-getAnimations.tentative.html": {
+   "fail": [
+    "CSS Animations canceled via the API are not returned",
+    "CSS Animations targetting (pseudo-)elements should have correct order after sorting",
+    "CSS Animations targetting (pseudo-)elements should have correct order after sorting (::marker)",
+    "Finished but not filling CSS Animations are not returned",
+    "Order of CSS Animations - free animation vs CSS Transitions",
+    "Order of CSS Animations - free animations",
+    "Order of CSS Animations - markup-bound vs free animations",
+    "pseudo element with replaced target does not affect animation ordering"
+   ]
+  },
+  "/css/css-animations/Element-getAnimations-dynamic-changes.tentative.html": {
+   "fail": [
+    "Animation state is preserved when interleaving animations in list",
+    "Animations are removed from the start of the list while preserving the state of existing Animations",
+    "Animations preserve their startTime when changed",
+    "Only the startTimes of existing animations are preserved"
+   ]
+  },
+  "/css/css-animations/Element-getAnimations.tentative.html": {
+   "fail": [
+    "getAnimations for CSS Animations that are canceled",
+    "getAnimations for CSS Animations where the @keyframes rule is added later",
+    "getAnimations returns objects with the same identity",
+    "{ subtree: true } on a leaf element returns the element's animations and its pseudo-elements' animations",
+    "{ subtree: true } on an element with a child returns animations from the element, its pseudo-elements, its child and its child pseudo-elements"
+   ]
+  },
+  "/css/css-animations/KeyframeEffect-getKeyframes-cross-document.html": {
+   "fail": [
+    "CSSAnimation.effect.getKeyframes() flushes pending slot reassignment for a cross-document target",
+    "CSSAnimation.effect.getKeyframes() flushes style across sibling iframes",
+    "CSSAnimation.effect.getKeyframes() flushes style after owning element is moved into a child iframe",
+    "CSSAnimation.effect.getKeyframes() flushes style for a cross-document target in a child iframe",
+    "CSSAnimation.effect.getKeyframes() flushes style for a cross-document target inside a display-locked container",
+    "CSSAnimation.effect.getKeyframes() flushes style for a target in a display-locked subtree"
+   ]
+  },
+  "/css/css-animations/KeyframeEffect-getKeyframes-non-css-animation.html": {
+   "fail": [
+    "KeyframeEffect.getKeyframes() does not return computed CSS keyframes after detaching effect from a CSSAnimation",
+    "KeyframeEffect.getKeyframes() does not return computed CSS keyframes after moving effect from a CSSAnimation to an Animation",
+    "KeyframeEffect.getKeyframes() does not return computed CSS keyframes after re-attaching a detached effect to a CSSAnimation",
+    "KeyframeEffect.getKeyframes() does not synthesize empty keyframes when target has no computed style"
+   ]
+  },
+  "/css/css-animations/KeyframeEffect-getKeyframes.tentative.html": {
+   "fail_others": true,
+   "pass": [
+    "KeyframeEffect.getKeyframes() returns animation-wide easing for var() keyframe easing",
+    "KeyframeEffect.getKeyframes() returns expected frames for a simple animation",
+    "KeyframeEffect.getKeyframes() returns expected frames for an animation with different properties on different keyframes, all with the same easing function",
+    "KeyframeEffect.getKeyframes() returns expected frames for an animation with different properties on different keyframes, with a different easing function on each",
+    "KeyframeEffect.getKeyframes() returns frames with expected composite values, when the composite is set on the effect using animation-composition on the element",
+    "KeyframeEffect.getKeyframes() returns frames with expected easing values, when the easing comes from animation-timing-function on the element",
+    "KeyframeEffect.getKeyframes() returns frames with expected easing values, when the easing is specified on each keyframe",
+    "KeyframeEffect.getKeyframes() returns frames with expected easing values, when the easing is specified on some keyframes"
+   ]
+  },
+  "/css/css-animations/KeyframeEffect-setKeyframes.tentative.html": {
+   "fail": [
+    "KeyframeEffect.setKeyframes() causes subsequent changes to @keyframes rules to be ignored",
+    "KeyframeEffect.setKeyframes() causes subsequent changes to animation-timing-function to be ignored",
+    "KeyframeEffect.setKeyframes() should NOT cause subsequent changes to @keyframes rules to be ignored if it threw"
+   ]
+  },
+  "/css/css-animations/KeyframeEffect-target.tentative.html": {
+   "fail": [
+    "effect.target from the script-generated animation should return the same CSSPseudoElement object as that from the CSS generated animation",
+    "effect.target should return the same CSSPseudoElement object each time"
+   ]
+  },
+  "/css/css-animations/animate-bg-color-with-change-during-delay.html": {
+   "status": "FAIL"
+  },
+  "/css/css-animations/animate-with-background-color-hsla-to-legacy-rgb.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-animations/animate-with-background-color-oklch-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-animations/animate-with-background-color-oklch-002.html": {
+   "fail": [
+    "Animate from legacy rgb to color-mix oklch",
+    "Animate from legacy rgb to oklch"
+   ]
+  },
+  "/css/css-animations/animate-with-color-mix-2.html": {
+   "fail": [
+    "animate-with-color-mix-2"
+   ]
+  },
+  "/css/css-animations/animate-with-color-mix.html": {
+   "fail": [
+    "Animate from color-mix with transparency to legacy rgba",
+    "Animate from legacy rgb to neutral keyframe with color-mix",
+    "Animate from legacy rgba to color-mix with transparency",
+    "Animate from neutral keyframe with color-mix to legacy rgb",
+    "Animate from neutral keyframe with color-mix to srgb",
+    "Animate from srgb to neutral keyframe with color-mix"
+   ]
+  },
+  "/css/css-animations/animate-with-relative-color.html": {
+   "fail": [
+    "Animate from absolute oklch to relative oklch",
+    "Animate from color keyword to relative rgb"
+   ]
+  },
+  "/css/css-animations/animation-base-response-001.html": {
+   "fail": [
+    "em units respond to font-size animation",
+    "ex units respond to font-size animation",
+    "var() references respond to custom property animation"
+   ]
+  },
+  "/css/css-animations/animation-base-response-002.html": {
+   "fail": [
+    "Animated font-size on root affects rem units"
+   ]
+  },
+  "/css/css-animations/animation-base-response-003.html": {
+   "fail": [
+    "Identical elements are all responsive to font-size animation"
+   ]
+  },
+  "/css/css-animations/animation-base-response-004.html": {
+   "fail": [
+    "Base is responsive to font-affecting appearing via setKeyframes"
+   ]
+  },
+  "/css/css-animations/animation-base-response-005.html": {
+   "fail": [
+    "CSS animation of accent-color updates registered AccentColor",
+    "Web animation of accent-color updates registered AccentColor",
+    "Web animation of appearance on select updates dependent styles",
+    "Web animation of color updates registered AccentColor when accent-color is currentcolor"
+   ]
+  },
+  "/css/css-animations/animation-composition-keyframes.html": {
+   "fail": [
+    "animation-composition: accumulate of property filter",
+    "animation-composition: accumulate of property width",
+    "animation-composition: add of property filter",
+    "animation-composition: add of property width",
+    "animation-composition: replace of property filter",
+    "animation-composition: replace of property width"
+   ]
+  },
+  "/css/css-animations/animation-composition.html": {
+   "fail": [
+    "animation-composition: accumulate of property filter",
+    "animation-composition: accumulate of property width",
+    "animation-composition: add of property filter",
+    "animation-composition: add of property width",
+    "animation-composition: replace of property filter",
+    "animation-composition: replace of property width"
+   ]
+  },
+  "/css/css-animations/animation-css-variable-dependent-property.html": {
+   "fail": [
+    "Dependent property updates correctly"
+   ]
+  },
+  "/css/css-animations/animation-css-variable-in-keyframe-adjusted.html": {
+   "fail": [
+    "Animations reflect changes to variables on element",
+    "Animations reflect changes to variables on parent element"
+   ]
+  },
+  "/css/css-animations/animation-delay-010.html": {
+   "status": "FAIL"
+  },
+  "/css/css-animations/animation-delay-011.html": {
+   "status": "FAIL"
+  },
+  "/css/css-animations/animation-delay-012.html": {
+   "status": "FAIL"
+  },
+  "/css/css-animations/animation-fill-mode-forwards-multiple-iterations.html": {
+   "fail": [
+    "A finished 'fade-in 0.4s 3 forwards' animation applies its end value",
+    "A finished 'fade-in 0.8s 6 forwards' animation applies its end value",
+    "A finished 'fade-in 100ms 3 forwards' animation applies its end value",
+    "A finished 'fade-in 200ms 6 forwards' animation applies its end value"
+   ]
+  },
+  "/css/css-animations/animation-important-001.html": {
+   "fail": [
+    "Custom property animations appearing via setKeyframes do not override important declarations",
+    "Important rules override animations",
+    "Important rules override animations (::before)",
+    "Non-overriden interpolations are observable",
+    "Standard property animations appearing via setKeyframes do not override important declarations"
+   ]
+  },
+  "/css/css-animations/animation-important-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-animations/animation-important-with-transition.html": {
+   "fail": [
+    "!important overrides animation but not transition on the same element",
+    "!important overrides animation even when a CSS transition is concurrently running",
+    "!important overrides animation when no transition is running",
+    "!important overrides multiple animated properties even with a concurrent transition"
+   ]
+  },
+  "/css/css-animations/animation-name-in-nested-shadow.html": {
+   "status": "FAIL"
+  },
+  "/css/css-animations/animation-name-in-shadow-part-inner-match.html": {
+   "status": "FAIL"
+  },
+  "/css/css-animations/animation-restarted-after-changing-iteration-count-after-completion.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-animations/animationevent-interface.html": {
+   "fail": [
+    "AnimationEventInit animation property sets value",
+    "elapsedTime cannot be set to 'sample'",
+    "elapsedTime cannot be set to -Infinity",
+    "elapsedTime cannot be set to Infinity",
+    "elapsedTime cannot be set to NaN",
+    "elapsedTime cannot be set to [0.5, 1.0]",
+    "elapsedTime cannot be set to an object"
+   ]
+  },
+  "/css/css-animations/animationevent-marker-pseudoelement.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-animations/animationevent-pseudoelement.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-animations/animationevent-types.html": {
+   "fail": [
+    "animationend event is instanceof AnimationEvent",
+    "animationiteration event is instanceof AnimationEvent",
+    "animationstart event is instanceof AnimationEvent"
+   ]
+  },
+  "/css/css-animations/cancel-events-on-remove.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-animations/computed-style-animation-parsing.html": {
+   "fail": [
+    "Test an animation name that is the same as a possible animation direction.",
+    "Test an animation name that is the same as a possible animation fill-mode.",
+    "Test an animation name that is the same as a possible animation timing-function.",
+    "Test an animation name that is the same as a possible running state."
+   ]
+  },
+  "/css/css-animations/dialog-animation.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-animations/dialog-backdrop-animation.html": {
+   "fail": [
+    "CSS Animations on a \u003cdialog\u003e ::backdrop are canceled and restarted as the dialog is hidden and shown"
+   ]
+  },
+  "/css/css-animations/display-interpolation.html": {
+   "fail": [
+    "CSS Animations: property \u003cdisplay\u003e from [block] to [none] at (0.9) should be [block]",
+    "CSS Animations: property \u003cdisplay\u003e from [none] to [block] at (0.1) should be [block]",
+    "CSS Transitions with transition: all: property \u003cdisplay\u003e from [block] to [none] at (-1) should be [block]",
+    "CSS Transitions with transition: all: property \u003cdisplay\u003e from [block] to [none] at (0) should be [block]",
+    "CSS Transitions with transition: all: property \u003cdisplay\u003e from [block] to [none] at (0.1) should be [block]",
+    "CSS Transitions with transition: all: property \u003cdisplay\u003e from [block] to [none] at (0.9) should be [block]",
+    "CSS Transitions: property \u003cdisplay\u003e from [block] to [none] at (-1) should be [block]",
+    "CSS Transitions: property \u003cdisplay\u003e from [block] to [none] at (0) should be [block]",
+    "CSS Transitions: property \u003cdisplay\u003e from [block] to [none] at (0.1) should be [block]",
+    "CSS Transitions: property \u003cdisplay\u003e from [block] to [none] at (0.9) should be [block]",
+    "Web Animations: property \u003cdisplay\u003e from [block] to [none] at (0.9) should be [block]",
+    "Web Animations: property \u003cdisplay\u003e from [none] to [block] at (0.1) should be [block]"
+   ]
+  },
+  "/css/css-animations/display-none-ancestor-does-not-cancel-subframe-animations.html": {
+   "fail": [
+    "Changing an ancestor's display type does not restart animations inside a subframe",
+    "Hiding and showing an ancestor does not restart animations inside a subframe"
+   ]
+  },
+  "/css/css-animations/display-none-animation-finished.html": {
+   "fail": [
+    "CSS animation keeping display:none element visible finishes without canceling",
+    "On-demand style flush to display:none after CSS animation reaches end does not cancel it"
+   ]
+  },
+  "/css/css-animations/display-none-cancels-finished-animation.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-animations/display-none-dont-cancel-pseudo.tentative.html": {
+   "fail": [
+    "A CSS Animation on a pseudo-element animating to \"display: none\" with \"fill: forwards\" remains active after animation completion."
+   ]
+  },
+  "/css/css-animations/display-none-dont-cancel.tentative.html": {
+   "fail": [
+    "A CSS variable of display:none animating to display:inline should be inline for the whole animation.",
+    "Animating a variable of \"none\" which gets set to display elsewhere should not cancel the animation.",
+    "display:none animating to display:inline should be inline for the whole animation."
+   ]
+  },
+  "/css/css-animations/display-none-prevents-starting-in-subtree.html": {
+   "fail": [
+    "Elements in a \"display: none\" tree cannot start CSS Animations."
+   ]
+  },
+  "/css/css-animations/display-none-to-display-block-dont-cancel.tentative.html": {
+   "fail": [
+    "display:none animating to display:block should be block for the whole animation."
+   ]
+  },
+  "/css/css-animations/display-none-to-display-block.html": {
+   "status": "FAIL"
+  },
+  "/css/css-animations/event-dispatch.tentative.html": {
+   "fail_others": true,
+   "pass": [
+    "Active -\u003e Idle, display: none",
+    "Redundant change, before -\u003e active, then back",
+    "Redundant change, before -\u003e after, then back",
+    "Replacing a running animation should get animationcancel earlier than animationstart",
+    "The cancel event should be fired before the new start event if both have the same position in the animation list",
+    "The cancel event with an earlier position in animation list should be fired earlier",
+    "The order of the cancel events follows the relative positions in the animation list at the point when they were cancelled"
+   ]
+  },
+  "/css/css-animations/event-order.tentative.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-animations/inherited-animation-opacity.html": {
+   "status": "FAIL"
+  },
+  "/css/css-animations/jump-start-animation-before-phase.html": {
+   "status": "FAIL"
+  },
+  "/css/css-animations/keyframes-tree-scoped-property-with-var.html": {
+   "status": "FAIL"
+  },
+  "/css/css-animations/keyframes-unrelated-custom-property.html": {
+   "fail": [
+    "Unrelated custom properties do not conflict with each other"
+   ]
+  },
+  "/css/css-animations/missing-values-first-keyframe.html": {
+   "fail": [
+    "Missing property values in the first keyframe are correctly interpolated from a neutral keyframe value"
+   ]
+  },
+  "/css/css-animations/missing-values-last-keyframe.html": {
+   "fail": [
+    "Missing property values in the last keyframe are correctly interpolated from a neutral keyframe value"
    ]
   },
   "/css/css-animations/parsing/animation-duration-computed.html": {
@@ -58,67 +489,61 @@
   "/css/css-animations/parsing/animation-range-end-computed.html": {
    "fail_others": true
   },
-  "/css/css-animations/parsing/animation-range-end-invalid.html": {
-   "fail_others": true
-  },
-  "/css/css-animations/parsing/animation-range-end-valid.html": {
-   "fail": [
-    "e.style['animation-range-end'] = \"0\" should set the property value",
-    "e.style['animation-range-end'] = \"cover 100%\" should set the property value",
-    "e.style['animation-range-end'] = \"exit 1%, cover 2%, contain 100%\" should set the property value"
-   ]
-  },
-  "/css/css-animations/parsing/animation-range-shorthand-end-zero-offset.html": {
-   "fail": [
-    "e.style['animation-range'] = \"cover 50% exit 0%\" should set the property value",
-    "e.style['animation-range'] = \"entry 0% exit 0%\" should set the property value",
-    "e.style['animation-range'] = \"entry 0% exit 100%\" should set the property value",
-    "e.style['animation-range'] = \"normal cover 0%\" should set the property value",
-    "e.style['animation-range'] = \"normal cover 100%\" should set the property value",
-    "e.style['animation-range'] = \"normal exit 50%\" should set the property value"
-   ]
-  },
   "/css/css-animations/parsing/animation-range-shorthand.html": {
-   "fail_others": true,
-   "pass": [
-    "e.style['animation-range'] = \"#ff0000\" should not set the property value",
-    "e.style['animation-range'] = \"-1s\" should not set the property value",
-    "e.style['animation-range'] = \"0s entry 50%\" should not set the property value",
-    "e.style['animation-range'] = \"0s, 1s 2s 3s\" should not set the property value",
-    "e.style['animation-range'] = \"100% thing\" should not set the property value",
-    "e.style['animation-range'] = \"1s / 2s\" should not set the property value",
-    "e.style['animation-range'] = \"1s 2s 3s\" should not set the property value",
-    "e.style['animation-range'] = \"1s 2s\" should not set the property value",
-    "e.style['animation-range'] = \"1s 2s, 3s\" should not set the property value",
-    "e.style['animation-range'] = \"1s\" should not set the property value",
-    "e.style['animation-range'] = \"1s, 2px\" should not set the property value",
-    "e.style['animation-range'] = \"1s, 2s 3s\" should not set the property value",
-    "e.style['animation-range'] = \"1s, 2s\" should not set the property value",
-    "e.style['animation-range'] = \"1s, 2s, 3s\" should not set the property value",
-    "e.style['animation-range'] = \"entry 50% 0s\" should not set the property value",
-    "e.style['animation-range'] = \"normal foo normal 100%\" should not set the property value",
-    "e.style['animation-range'] = \"normal normal 100%\" should not set the property value",
-    "e.style['animation-range'] = \"red\" should not set the property value",
-    "e.style['animation-range'] = \"thing 0%\" should not set the property value",
-    "e.style['animation-range'] = \"thing 100%\" should not set the property value",
-    "e.style['animation-range'] = \"thing 100px\" should not set the property value",
-    "e.style['animation-range'] = \"thing 42%\" should not set the property value",
-    "e.style['animation-range'] = \"thing\" should not set the property value"
+   "fail": [
+    "Property animation-range value '0% 100%'",
+    "Property animation-range value '10% calc(70% + 10% * sign(100em - 1px))'",
+    "Property animation-range value '10% normal'",
+    "Property animation-range value '100px normal'",
+    "Property animation-range value '100px'",
+    "Property animation-range value '10em exit 20em'",
+    "Property animation-range value 'contain 0% contain 100%'",
+    "Property animation-range value 'contain 50%'",
+    "Property animation-range value 'contain'",
+    "Property animation-range value 'cover 0% cover 100%'",
+    "Property animation-range value 'cover 50% entry 50%, contain 50% exit 50%'",
+    "Property animation-range value 'cover 50%'",
+    "Property animation-range value 'cover'",
+    "Property animation-range value 'entry 0% entry 100%'",
+    "Property animation-range value 'entry 10em exit 20em'",
+    "Property animation-range value 'entry 50% exit 50%'",
+    "Property animation-range value 'entry 50%'",
+    "Property animation-range value 'entry 50px exit 100px'",
+    "Property animation-range value 'entry calc(10% - 10%) entry calc(50% + 50%)'",
+    "Property animation-range value 'entry normal'",
+    "Property animation-range value 'entry'",
+    "Property animation-range value 'entry, exit'",
+    "Property animation-range value 'entry-crossing 0% entry-crossing 100%'",
+    "Property animation-range value 'entry-crossing 50%'",
+    "Property animation-range value 'entry-crossing'",
+    "Property animation-range value 'exit 0% exit 100%'",
+    "Property animation-range value 'exit 50%'",
+    "Property animation-range value 'exit calc(10% + 50px)'",
+    "Property animation-range value 'exit'",
+    "Property animation-range value 'exit-crossing 0% exit-crossing 100%'",
+    "Property animation-range value 'exit-crossing 50%'",
+    "Property animation-range value 'exit-crossing'",
+    "Property animation-range value 'normal 100px'",
+    "Property animation-range value 'normal normal'",
+    "Property animation-range value 'normal'",
+    "e.style['animation-range'] = \"10%\" should not set unrelated longhands",
+    "e.style['animation-range'] = \"100px\" should not set unrelated longhands",
+    "e.style['animation-range'] = \"contain 100% contain 0%\" should not set unrelated longhands",
+    "e.style['animation-range'] = \"contain\" should not set unrelated longhands",
+    "e.style['animation-range'] = \"cover\" should not set unrelated longhands",
+    "e.style['animation-range'] = \"entry 0%, exit\" should not set unrelated longhands",
+    "e.style['animation-range'] = \"entry 10% exit 20%\" should not set unrelated longhands",
+    "e.style['animation-range'] = \"entry calc(10% + 10px) exit 20px\" should not set unrelated longhands",
+    "e.style['animation-range'] = \"entry, exit\" should not set unrelated longhands",
+    "e.style['animation-range'] = \"exit calc(10% + 50px)\" should not set unrelated longhands",
+    "e.style['animation-range'] = \"normal entry 10%\" should not set unrelated longhands",
+    "e.style['animation-range'] = \"normal entry 100%\" should not set unrelated longhands",
+    "e.style['animation-range'] = \"normal normal\" should not set unrelated longhands",
+    "e.style['animation-range'] = \"normal\" should not set unrelated longhands"
    ]
   },
   "/css/css-animations/parsing/animation-range-start-computed.html": {
    "fail_others": true
-  },
-  "/css/css-animations/parsing/animation-range-start-invalid.html": {
-   "fail_others": true
-  },
-  "/css/css-animations/parsing/animation-range-start-valid.html": {
-   "fail": [
-    "e.style['animation-range-start'] = \"0\" should set the property value",
-    "e.style['animation-range-start'] = \"cover 0%\" should set the property value",
-    "e.style['animation-range-start'] = \"cover calc(sign(100em - 1px) * 1%)\" should set the property value",
-    "e.style['animation-range-start'] = \"exit 1%, cover 2%, contain 0%\" should set the property value"
-   ]
   },
   "/css/css-animations/parsing/animation-shorthand.html": {
    "fail": [
@@ -163,6 +588,65 @@
    "fail": [
     "invalid: @keyframes \"\" { }"
    ]
+  },
+  "/css/css-animations/responsive/column-rule-color-001.html": {
+   "fail": [
+    "column-rule-color responds to inherited changes"
+   ]
+  },
+  "/css/css-animations/responsive/column-width-001.html": {
+   "fail": [
+    "column-width responds to inherited changes"
+   ]
+  },
+  "/css/css-animations/responsive/fill-forwards-viewport-units.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-animations/retarget-animation-style-update.html": {
+   "fail": [
+    "Cancelling a retargeted CSSAnimation via animation-name updates target style",
+    "Cancelling a retargeted CSSTransition driving overlay updates popover immediately",
+    "Cancelling a retargeted CSSTransition via transition-property updates target style",
+    "Mutating @keyframes of a retargeted CSSAnimation updates target style",
+    "Updating timing of a retargeted CSSAnimation via CSS updates target style"
+   ]
+  },
+  "/css/css-animations/revert-rule-keyframes-dynamic.html": {
+   "fail": [
+    "revert-rule in keyframes, reverted-to value changing (custom property)",
+    "revert-rule in keyframes, reverted-to value changing (standard property)"
+   ]
+  },
+  "/css/css-animations/revert-rule-keyframes.html": {
+   "fail": [
+    "revert-rule in keyframes (--x)",
+    "revert-rule in keyframes (width)"
+   ]
+  },
+  "/css/css-animations/stability/animation-event-destroy-renderer.html?animationiteration": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-animations/stability/animation-event-destroy-renderer.html?animationstart": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-animations/svg-color-visited-currentcolor.html": {
+   "fail": [
+    "flood-color currentColor animation resolves to unvisited link color",
+    "lighting-color currentColor animation resolves to unvisited link color",
+    "stop-color currentColor animation resolves to unvisited link color"
+   ]
+  },
+  "/css/css-animations/text-decoration-inset-auto.html": {
+   "fail_others": true,
+   "pass": [
+    "Additive composition of auto and a length produces a length"
+   ]
+  },
+  "/css/css-animations/translation-animation-on-important-property.html": {
+   "status": "FAIL"
+  },
+  "/css/css-animations/translation-animation-subpixel-offset.html": {
+   "status": "FAIL"
   }
  }
 }

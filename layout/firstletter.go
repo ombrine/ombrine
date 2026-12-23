@@ -22,8 +22,8 @@ import (
 
 // firstLetter splits off the ::first-letter of block container b.
 func (bd *builder) firstLetter(b *Box, n *dom.Node) {
-	ps := bd.r.PseudoStyle(n, css.PseudoFirstLetter)
-	if ps == nil || ps.Display.IsNone() || !pseudoMatches(bd.r, n, css.PseudoFirstLetter) {
+	ps := bd.r.PseudoBox(n, css.PseudoFirstLetter)
+	if ps == nil || ps.Display.IsNone() {
 		return
 	}
 	tb, _ := findFirstText(b, 0)
@@ -134,7 +134,7 @@ func pseudoMatches(r *style.Resolver, n *dom.Node, p css.PseudoElement) bool {
 	if r == nil || r.Engine == nil || n == nil {
 		return false
 	}
-	return len(r.Engine.MatchedSelectors(style.Element(n), p)) > 0
+	return r.Engine.HasMatchingRules(style.Element(n), p)
 }
 
 // findFirstText returns the text box holding the first typographic letter
@@ -197,7 +197,7 @@ func (l *lctx) firstLineStyle(root *Box) (fl, origin *css.ComputedStyle) {
 	b := root
 	for depth := 0; b != nil && depth < 32; depth++ {
 		if b.Node != nil && !b.anon && b.pseudo == css.PseudoNone && b.Node.Type == dom.ElementNode && b.isBlockContainer() {
-			if ps := l.r.PseudoStyle(b.Node, css.PseudoFirstLine); ps != nil && pseudoMatches(l.r, b.Node, css.PseudoFirstLine) {
+			if ps := l.r.PseudoBox(b.Node, css.PseudoFirstLine); ps != nil {
 				return ps, b.Style
 			}
 		}
@@ -225,6 +225,16 @@ func firstLineDerived(s, fl, bs *css.ComputedStyle) *css.ComputedStyle {
 	d := s.Clone()
 	if fl.Color != bs.Color {
 		d.Color = fl.Color
+	}
+	// currentcolor fill/stroke follow d.Color at paint time
+	if f := fl.WebkitTextFillColor; !f.Current && f != bs.WebkitTextFillColor {
+		d.WebkitTextFillColor = f
+	}
+	if f := fl.WebkitTextStrokeColor; !f.Current && f != bs.WebkitTextStrokeColor {
+		d.WebkitTextStrokeColor = f
+	}
+	if fl.WebkitTextStrokeWidth != bs.WebkitTextStrokeWidth {
+		d.WebkitTextStrokeWidth = fl.WebkitTextStrokeWidth
 	}
 	if fl.FontSize != bs.FontSize {
 		d.FontSize = fl.FontSize

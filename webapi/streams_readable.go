@@ -975,7 +975,7 @@ func (st *streamsRT) installReadable() {
 	st.rsCl = rs
 	sh := func(c *Call) *readableStream { return HostAs[*readableStream](c) }
 	rs.Getter("locked", func(c *Call) js.Value { return Bool(sh(c).locked()) })
-	rs.Method("cancel", 0, func(c *Call) js.Value {
+	rs.PromiseMethod("cancel", 0, func(c *Call) js.Value {
 		s := sh(c)
 		if s.locked() {
 			return st.rejected(st.typeError("Failed to execute 'cancel' on 'ReadableStream': Cannot cancel a locked stream")).Value()
@@ -1035,7 +1035,7 @@ func (st *streamsRT) installReadable() {
 		st.markHandled(p)
 		return rd.obj.Value()
 	})
-	rs.Method("pipeTo", 1, func(c *Call) js.Value {
+	rs.PromiseMethod("pipeTo", 1, func(c *Call) js.Value {
 		s := sh(c)
 		ws, ok := hostOf[*writableStream](c.Arg(0))
 		if !ok || !st.wsCl.Is(c.Arg(0).Object()) {
@@ -1100,7 +1100,7 @@ func (st *streamsRT) installReadable() {
 		}
 		return x.ongoing.Value()
 	})
-	it.Method("return", 1, func(c *Call) js.Value {
+	it.MethodOptArgs("return", 1, func(c *Call) js.Value {
 		x := iterOf(c)
 		if x == nil {
 			return st.rejected(st.typeError("Illegal invocation")).Value()
@@ -1137,8 +1137,8 @@ func (st *streamsRT) installReadable() {
 		}
 		return r
 	}
-	dr.Getter("closed", func(c *Call) js.Value { return drh(c).closed.p.Value() })
-	dr.Method("read", 0, func(c *Call) js.Value {
+	dr.PromiseGetter("closed", func(c *Call) js.Value { return drh(c).closed.p.Value() })
+	dr.PromiseMethod("read", 0, func(c *Call) js.Value {
 		r := drh(c)
 		if r.stream == nil {
 			return st.rejected(st.typeError("Failed to execute 'read' on 'ReadableStreamDefaultReader': This readable stream reader has been released and cannot be used to read from its previous owner stream")).Value()
@@ -1154,7 +1154,7 @@ func (st *streamsRT) installReadable() {
 		}
 		return js.Undefined
 	})
-	dr.Method("cancel", 0, func(c *Call) js.Value {
+	dr.PromiseMethod("cancel", 0, func(c *Call) js.Value {
 		r := drh(c)
 		if r.stream == nil {
 			return st.rejected(st.typeError("Failed to execute 'cancel' on 'ReadableStreamDefaultReader': This readable stream reader has been released and cannot be used to cancel its previous owner stream")).Value()

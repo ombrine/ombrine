@@ -48,6 +48,9 @@ func clipsOverflow(cs *css.ComputedStyle) bool {
 
 // renderForeignObject renders a <foreignObject> through the layout hook.
 func (r *renderer) renderForeignObject(cx *ctx, n *dom.Node, cs *css.ComputedStyle) {
+	if r.ext != nil {
+		return // external resource documents load nothing (svg/external.go)
+	}
 	box, ok := r.foreignBox(cx, cs)
 	if !ok {
 		return
@@ -83,6 +86,9 @@ func (r *renderer) renderForeignObject(cx *ctx, n *dom.Node, cs *css.ComputedSty
 
 // hitForeignObject hit-tests a <foreignObject> (m: user space → device).
 func (r *renderer) hitForeignObject(cx *ctx, n *dom.Node, cs *css.ComputedStyle, p geom.Point) *dom.Node {
+	if r.ext != nil {
+		return nil // not rendered in external resource documents
+	}
 	box, ok := r.foreignBox(cx, cs)
 	if !ok {
 		return nil

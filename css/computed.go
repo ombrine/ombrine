@@ -31,6 +31,11 @@ type ComputedStyle struct {
 	// (InheritsReset; style invalidation must then restyle this element
 	// whenever its parent's style changes).
 	inheritsReset bool
+	// attrDep: a declaration using attr() / if() was applied (UsesAttr)
+	attrDep bool
+	// varRefs: the custom properties the matched declarations read
+	// (customdep.go)
+	varRefs NameBloom
 }
 
 // InheritedStyle groups inherited properties.
@@ -99,6 +104,8 @@ type InheritedStyle struct {
 	ImageRendering    ImageRendering
 	ForcedColorAdjust ForcedColorAdjust
 	PrintColorAdjust  PrintColorAdjust
+	InterpolateSize   InterpolateSize
+	DynamicRangeLimit DynamicRangeLimit
 
 	// SVG inherited properties
 	Fill                      Paint
@@ -144,14 +151,14 @@ func (cs *ComputedStyle) OriginalDisplayInline() bool { return cs.origInline }
 
 // ResetStyle groups non-inherited properties.
 type ResetStyle struct {
-	Display   Display
+	Display Display
 	// origInline records an inline-level display before blockification
 	// (see OriginalDisplayInline).
 	origInline bool
-	Position  Position
-	Float     Float
-	Clear     Clear
-	BoxSizing BoxSizing
+	Position   Position
+	Float      Float
+	Clear      Clear
+	BoxSizing  BoxSizing
 
 	Width, Height       Length
 	MinWidth, MinHeight Length
@@ -177,8 +184,6 @@ type ResetStyle struct {
 
 	// scroll-margin-* (absolute lengths) and scroll-padding-* (auto or a
 	// length-percentage): used when scrolling a target into view
-	ScrollMarginTop, ScrollMarginRight, ScrollMarginBottom, ScrollMarginLeft     Length
-	ScrollPaddingTop, ScrollPaddingRight, ScrollPaddingBottom, ScrollPaddingLeft Length
 
 	ZIndex       ZIndex
 	OverflowX    Overflow
@@ -204,19 +209,6 @@ type ResetStyle struct {
 
 	VerticalAlign VerticalAlign
 
-	Transform          TransformList
-	TransformOrigin    TransformOrigin
-	TransformBox       TransformBox
-	TransformStyle     TransformStyle
-	Translate          Translate
-	Rotate             Rotate
-	Scale              Scale
-	Perspective        Length // none or px
-	PerspectiveOrigin  Position2D
-	BackfaceVisibility BackfaceVisibility
-
-	BoxShadow []Shadow
-
 	FlexDirection FlexDirection
 	FlexWrap      FlexWrap
 	FlexGrow      float64
@@ -233,6 +225,77 @@ type ResetStyle struct {
 	RowGap         Length // normal or length
 	ColumnGap      Length
 
+	TableLayout TableLayout
+
+	Content          Content
+	CounterReset     []CounterOp
+	CounterIncrement []CounterOp
+
+	OutlineWidth  float64
+	OutlineStyle  BorderStyle // includes auto
+	OutlineColor  Color
+	OutlineOffset float64
+
+	TransitionProperty       []string  // "all", "none" or property names
+	TransitionDuration       []float64 // seconds
+	TransitionTimingFunction []TimingFunction
+	TransitionDelay          []float64
+	TransitionBehavior       []TransitionBehavior
+
+	ColumnRuleColor Color
+
+	Appearance Appearance
+	UserSelect UserSelect
+
+	BreakBefore BreakValue
+	BreakAfter  BreakValue
+	BreakInside BreakValue
+
+	UnicodeBidi        UnicodeBidi
+	BoxDecorationBreak BoxDecorationBreak
+	Zoom               float64
+
+	// legacy -webkit-box
+	BoxOrient BoxOrient
+	BoxAlign  BoxAlign
+	BoxPack   BoxPack
+
+	// SVG non-inherited
+
+	// RareResetStyle holds the non-inherited properties that few
+	// elements set (grid, transforms, masks, animations, SVG geometry, ...).
+	// It is shared with the initial style until the cascade writes one of
+	// its properties (copy on write, ownRare); Clone copies it. Code
+	// outside the cascade must only write rare fields of a style it got
+	// from Clone or InitialStyle.
+	*RareResetStyle
+
+	// Extra holds computed values of non-inherited properties that have
+	// no field of their own (storedProp), as their serialization, and the
+	// list forms of column-rule-width/style/color (see ExtraProps).
+	Extra ExtraProps
+}
+
+// RareResetStyle groups rarely set non-inherited properties (see
+// ResetStyle.RareResetStyle). Fields are promoted: cs.Transform reads
+// cs.ResetStyle.RareResetStyle.Transform.
+type RareResetStyle struct {
+	ScrollMarginTop, ScrollMarginRight, ScrollMarginBottom, ScrollMarginLeft     Length
+	ScrollPaddingTop, ScrollPaddingRight, ScrollPaddingBottom, ScrollPaddingLeft Length
+
+	Transform          TransformList
+	TransformOrigin    TransformOrigin
+	TransformBox       TransformBox
+	TransformStyle     TransformStyle
+	Translate          Translate
+	Rotate             Rotate
+	Scale              Scale
+	Perspective        Length // none or px
+	PerspectiveOrigin  Position2D
+	BackfaceVisibility BackfaceVisibility
+
+	BoxShadow []Shadow
+
 	GridTemplateColumns GridTrackList
 	GridTemplateRows    GridTrackList
 	GridTemplateAreas   GridTemplateAreas
@@ -244,17 +307,7 @@ type ResetStyle struct {
 	GridColumnStart     GridLine
 	GridColumnEnd       GridLine
 
-	TableLayout TableLayout
-
-	Content          Content
-	CounterReset     []CounterOp
-	CounterIncrement []CounterOp
-	CounterSet       []CounterOp
-
-	OutlineWidth  float64
-	OutlineStyle  BorderStyle // includes auto
-	OutlineColor  Color
-	OutlineOffset float64
+	CounterSet []CounterOp
 
 	Filter         []FilterFunc
 	BackdropFilter []FilterFunc
@@ -274,12 +327,6 @@ type ResetStyle struct {
 	MixBlendMode   BlendMode
 	Isolation      Isolation
 
-	TransitionProperty       []string  // "all", "none" or property names
-	TransitionDuration       []float64 // seconds
-	TransitionTimingFunction []TimingFunction
-	TransitionDelay          []float64
-	TransitionBehavior       []TransitionBehavior
-
 	AnimationName           []string // "none" entries allowed
 	AnimationDuration       []float64
 	AnimationTimingFunction []TimingFunction
@@ -288,6 +335,7 @@ type ResetStyle struct {
 	AnimationDirection      []AnimationDirection
 	AnimationFillMode       []AnimationFillMode
 	AnimationPlayState      []AnimationPlayState
+	AnimationComposition    []CompositeOperation
 
 	WillChange        WillChange
 	Contain           Containment
@@ -299,7 +347,6 @@ type ResetStyle struct {
 	ColumnWidth     Length
 	ColumnRuleWidth float64
 	ColumnRuleStyle BorderStyle
-	ColumnRuleColor Color
 	ColumnFill      ColumnFill
 	ColumnSpan      ColumnSpan
 
@@ -307,30 +354,14 @@ type ResetStyle struct {
 	ObjectPosition Position2D
 
 	Resize              Resize
-	Appearance          Appearance
-	UserSelect          UserSelect
 	TouchAction         TouchActions
 	ScrollBehavior      ScrollBehavior
 	OverscrollBehaviorX OverscrollBehavior
 	OverscrollBehaviorY OverscrollBehavior
 	ScrollbarWidth      ScrollbarWidth
 	AspectRatio         AspectRatio
+	LineClamp           IntOrAuto // Auto = none
 
-	BreakBefore BreakValue
-	BreakAfter  BreakValue
-	BreakInside BreakValue
-
-	UnicodeBidi        UnicodeBidi
-	BoxDecorationBreak BoxDecorationBreak
-	Zoom               float64
-
-	// legacy -webkit-box
-	LineClamp IntOrAuto // Auto = none
-	BoxOrient BoxOrient
-	BoxAlign  BoxAlign
-	BoxPack   BoxPack
-
-	// SVG non-inherited
 	StopColor         Color
 	StopOpacity       float64
 	FloodColor        Color
@@ -343,6 +374,15 @@ type ResetStyle struct {
 	X, Y, Cx, Cy, R   Length
 	Rx, Ry            Length // auto allowed
 	D                 string // path data, "" = none
+
+	// anchor positioning (anchor_props.go)
+	AnchorName           []string // nil = none
+	AnchorScope          []string // nil = none, ["all"] = all
+	PositionAnchor       PositionAnchor
+	PositionArea         PositionArea
+	PositionTryFallbacks []PositionTryOption // nil = none
+	PositionTryOrder     PositionTryOrder
+	PositionVisibility   PositionVisibility
 }
 
 // BorderTop etc. return a border side.
@@ -509,8 +549,25 @@ func cycle[T any](s []T, i int, def T) T {
 // treated as immutable).
 func (cs *ComputedStyle) Clone() *ComputedStyle {
 	c := *cs
+	if cs.RareResetStyle != nil {
+		r := *cs.RareResetStyle
+		c.RareResetStyle = &r
+	}
 	return &c
 }
+
+// ownRare gives cs its own copy of the rare reset group if it still
+// shares the initial style's (copy on write in the cascade).
+func (cs *ComputedStyle) ownRare() {
+	if cs.RareResetStyle == initialRare {
+		r := *initialRare
+		cs.RareResetStyle = &r
+	}
+}
+
+// initialRare is the initial style's rare reset group, shared (read-only)
+// by every style that sets none of its properties.
+var initialRare *RareResetStyle
 
 // InitialStyle returns a fresh copy of the initial computed style.
 func InitialStyle() *ComputedStyle {

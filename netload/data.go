@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/url"
 	"strings"
+
+	"browser/internal/whatwgurl"
 )
 
 // maxDataURLLen bounds the serialized length of a data: URL.
@@ -19,27 +21,54 @@ type DataURL struct {
 	Data     []byte
 }
 
-// parseDataURLString builds a *url.URL for a data: URL without
-// validating escapes (net/url would reject e.g. "%zz"). Everything after
-// "data:" up to '#' is kept verbatim in Opaque.
+// parseDataURLString parses a data: URL (s preprocessed, scheme "data").
+// URLs up to the URL parser's input limit go through the parser; longer
+// opaque ones (up to maxDataURLLen) are split here with the same
+// percent-encoding the parser applies to an opaque path, query and
+// fragment (raw control bytes never reach the *url.URL: net/url.Parse of
+// its String() must succeed wherever the browser re-parses document URLs).
 func parseDataURLString(s string) (*url.URL, error) {
-	_, rest := urlScheme(s)
-	u := &url.URL{Scheme: "data"}
-	if i := strings.IndexByte(rest, '#'); i >= 0 {
-		frag := rest[i+1:]
-		rest = rest[:i]
-		raw := encodeSet(frag, true)
-		f, err := url.PathUnescape(raw)
-		if err != nil {
-			f = raw
+	var rec *whatwgurl.URL
+	if len(s) <= whatwgurl.MaxInput {
+		r, ok := whatwgurl.Parse(s, nil)
+		if !ok || r.Scheme != "data" {
+			return nil, ErrInvalidURL
 		}
-		u.Fragment, u.RawFragment = f, raw
+		rec = r
+	} else {
+		_, rest := urlScheme(s)
+		if strings.HasPrefix(rest, "/") {
+			return nil, ErrInvalidURL // hierarchical: only the parser handles those
+		}
+		rec = splitOpaqueDataURL(rest)
 	}
-	if rest == "" {
+	if rec.Opaque && rec.OpaquePath == "" && !rec.HasQuery {
 		return nil, ErrBadDataURL
 	}
-	u.Opaque = rest
-	return u, nil
+	return rec.NetURL(), nil
+}
+
+// splitOpaqueDataURL builds the record the URL parser produces for
+// "data:"+rest when rest does not start with '/' (opaque path state).
+func splitOpaqueDataURL(rest string) *whatwgurl.URL {
+	rec := &whatwgurl.URL{Scheme: "data", Port: -1, Opaque: true}
+	if i := strings.IndexByte(rest, '#'); i >= 0 {
+		rec.Fragment = whatwgurl.PercentEncode(rest[i+1:], &whatwgurl.FragmentSet)
+		rec.HasFragment = true
+		rest = rest[:i]
+	}
+	path := rest
+	if i := strings.IndexByte(rest, '?'); i >= 0 {
+		path = rest[:i]
+		rec.Query = whatwgurl.PercentEncode(rest[i+1:], &whatwgurl.QuerySet)
+		rec.HasQuery = true
+	}
+	sp := ""
+	if (rec.HasQuery || rec.HasFragment) && strings.HasSuffix(path, " ") {
+		path, sp = path[:len(path)-1], "%20" // a space before '?' or '#'
+	}
+	rec.OpaquePath = whatwgurl.PercentEncode(path, &whatwgurl.C0ControlSet) + sp
+	return rec
 }
 
 // dataURLBody returns the part of a data: URL after "data:" without the

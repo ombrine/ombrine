@@ -222,7 +222,7 @@ func (w *Window) installPerformance(win *Class) {
 	w.performanceObj = w.rt.NewHostObject(p.JS, t)
 	t.obj = w.performanceObj
 	ps.target = t
-	win.Getter("performance", func(c *Call) js.Value { return w.performanceObj.Value() })
+	win.Replaceable("performance", func(c *Call) js.Value { return w.performanceObj.Value() })
 	w.installPerfCommon() // resource timing, PerformanceObserver (perf_timeline.go)
 	// windows only: navigation timing, timing, navigation (installPerfTimeline)
 }

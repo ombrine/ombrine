@@ -131,6 +131,14 @@ func (wk *workerScope) runLoop() {
 	defer timer.Stop()
 	var nextFrame time.Time
 	for !h.terminated.Load() && !wk.closing && !w.closed {
+		if thaw := h.group.frozenWait(); thaw != nil {
+			// the page is in the back/forward cache: nothing runs
+			select {
+			case <-thaw:
+			case <-l.stop:
+			}
+			continue
+		}
 		if fn := l.pop(); fn != nil {
 			func() {
 				defer func() {
@@ -452,7 +460,7 @@ func (w *Window) importScript(u *url.URL) (string, string, bool, error) {
 var workerOnlyHidden = []string{"UIEvent", "MouseEvent", "PointerEvent", "WheelEvent", "DragEvent", "KeyboardEvent",
 	"FocusEvent", "InputEvent", "CompositionEvent", "HashChangeEvent", "PopStateEvent", "PageTransitionEvent",
 	"SubmitEvent", "FormDataEvent", "AnimationEvent", "TransitionEvent", "BeforeUnloadEvent", "StorageEvent",
-	"MediaQueryListEvent", "ToggleEvent", "ClipboardEvent", "CanvasRenderingContext2D"}
+	"MediaQueryListEvent", "ToggleEvent", "ClipboardEvent", "CanvasRenderingContext2D", "DOMRectList"}
 
 // safeInstall runs an optional installer; a failure (an installer that
 // assumes a document) leaves its interfaces out instead of breaking the
@@ -472,12 +480,16 @@ func (w *Window) installWorkerScope() {
 	wgs := w.DefineClass("WorkerGlobalScope", "EventTarget", nil, 0)
 	dws := w.DefineClass("DedicatedWorkerGlobalScope", "WorkerGlobalScope", nil, 0)
 	w.global.SetPrototype(dws.Proto())
+	// DedicatedWorkerGlobalScope is the [Global] interface: its members
+	// (and its mixins') are own properties of the global; WorkerGlobalScope
+	// members stay on WorkerGlobalScope.prototype.
+	dws.global = w.global
 	w.eventTargetProto = w.classes["EventTarget"].Proto()
 	// shared installers add WindowOrWorkerGlobalScope members to "Window"
 	w.classes["Window"] = wgs
 
 	wgs.Getter("self", func(c *Call) js.Value { return w.global.Value() })
-	wgs.Getter("origin", func(c *Call) js.Value { return Str(w.origin()) })
+	wgs.Replaceable("origin", func(c *Call) js.Value { return Str(w.origin()) })
 	wgs.Getter("isSecureContext", func(c *Call) js.Value { return Bool(wk.secure) })
 	wgs.Getter("crossOriginIsolated", func(c *Call) js.Value { return Bool(false) })
 	w.installGlobalCommon(wgs, "WorkerGlobalScope")
@@ -486,7 +498,8 @@ func (w *Window) installWorkerScope() {
 		v, _ := wgs.Proto().Get(w.rt, k)
 		wgs.Proto().Delete(w.rt, k)
 		if strings.HasSuffix(k, "AnimationFrame") && v.IsObject() {
-			dws.Proto().DefineDataProperty(k, v, true, true, true) // DedicatedWorkerGlobalScope only
+			// AnimationFrameProvider is included in DedicatedWorkerGlobalScope
+			w.global.DefineDataProperty(k, v, true, true, true)
 		}
 	}
 	wgs.Handlers("error", "languagechange", "offline", "online", "rejectionhandled", "unhandledrejection")
@@ -521,7 +534,7 @@ func (w *Window) installWorkerScope() {
 		return js.Undefined
 	})
 
-	dws.Getter("name", func(c *Call) js.Value { return Str(wk.name) })
+	dws.Replaceable("name", func(c *Call) js.Value { return Str(wk.name) })
 	dws.Method("postMessage", 1, func(c *Call) js.Value {
 		c.Need(1)
 		m, err := w.serializeMessage(c.Arg(0), c.postOptions())
@@ -550,9 +563,20 @@ func (w *Window) installWorkerScope() {
 	w.safeInstall("navigator.storage", func() { w.installStorageManager(w.classes["WorkerNavigator"]) })
 	w.safeInstall("navigator.permissions", func() { w.installPermissions(w.classes["WorkerNavigator"]) })       // clipboard.go
 	w.safeInstall("navigator.connection", func() { w.installNetworkInformation(w.classes["WorkerNavigator"]) }) // clipboard.go
+	w.safeInstall("geometry", w.installGeometry)                                                                // DOMRect, DOMPoint, DOMMatrix
+	w.safeInstall("navigator.userAgentData", w.installUAData)
+	w.installIsolation() // no SharedArrayBuffer without cross-origin isolation, as in windows
 	for _, k := range workerOnlyHidden {
 		w.global.Delete(w.rt, k)
 	}
+	// [Exposed=Window] members of interfaces exposed in workers
+	if x := w.classes["XMLHttpRequest"]; x != nil {
+		x.Proto().Delete(w.rt, "responseXML")
+	}
+	// @@iterator for item()+length interfaces (DOMStringList, FileList...),
+	// after every installer, as in Window.install
+	w.addIndexedIterators()
+	w.installProtoGuards()
 }
 
 func (w *Window) installWorkerLocation(wgs *Class) {
@@ -569,28 +593,28 @@ func (w *Window) installWorkerLocation(wgs *Class) {
 		loc.Getter(name, func(c *Call) js.Value { return Str(f(rec())) })
 	}
 	str("href", func(r *urlRec) string { return r.String() })
-	str("origin", func(r *urlRec) string { return r.origin() })
-	str("protocol", func(r *urlRec) string { return r.scheme + ":" })
-	str("host", func(r *urlRec) string { return r.hostPort() })
-	str("hostname", func(r *urlRec) string { return r.host })
+	str("origin", func(r *urlRec) string { return r.Origin() })
+	str("protocol", func(r *urlRec) string { return r.Scheme + ":" })
+	str("host", func(r *urlRec) string { return r.HostPort() })
+	str("hostname", func(r *urlRec) string { return r.Host })
 	str("port", func(r *urlRec) string {
-		if r.port < 0 {
+		if r.Port < 0 {
 			return ""
 		}
-		return itoa(r.port)
+		return itoa(r.Port)
 	})
-	str("pathname", func(r *urlRec) string { return r.pathString() })
+	str("pathname", func(r *urlRec) string { return r.PathString() })
 	str("search", func(r *urlRec) string {
-		if !r.hasQuery || r.query == "" {
+		if !r.HasQuery || r.Query == "" {
 			return ""
 		}
-		return "?" + r.query
+		return "?" + r.Query
 	})
 	str("hash", func(r *urlRec) string {
-		if !r.hasFrag || r.frag == "" {
+		if !r.HasFragment || r.Fragment == "" {
 			return ""
 		}
-		return "#" + r.frag
+		return "#" + r.Fragment
 	})
 	loc.Method("toString", 0, func(c *Call) js.Value { return Str(rec().String()) })
 	wk.locObj = w.rt.NewHostObject(loc.JS, wk)

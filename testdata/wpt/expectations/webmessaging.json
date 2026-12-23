@@ -7,22 +7,10 @@
     "Tasks enqueued on the port-message-queue of an enabled port,\n  are transferred along with the port, when the transfer happens in the same task\n  during which postMessage is called"
    ]
   },
-  "/webmessaging/MessageEvent.any.html": {
-   "fail": [
-    "initMessageEvent with no arguments"
-   ]
-  },
-  "/webmessaging/MessageEvent.any.worker.html": {
-   "fail": [
-    "initMessageEvent with no arguments"
-   ]
-  },
   "/webmessaging/broadcastchannel/detached-iframe.html": {
    "fail": [
     "BroadcastChannel messages from detached iframe to parent should be ignored (BC created after detaching)",
     "BroadcastChannel messages from detached iframe to parent should be ignored (BC created before detaching)",
-    "BroadcastChannel messages from parent to detached iframe should be ignored (BC created after detaching)",
-    "BroadcastChannel messages from parent to detached iframe should be ignored (BC created before detaching)",
     "BroadcastChannel messages within detached iframe should be ignored (BCs created after detaching)",
     "BroadcastChannel messages within detached iframe should be ignored (BCs created before detaching)"
    ]
@@ -66,11 +54,6 @@
     "A getter can detach the port's iframe during postMessage()"
    ]
   },
-  "/webmessaging/message-channels/detached-iframe.window.html": {
-   "fail": [
-    "MessageChannel created from a detached iframe should not send messages (remove before create)"
-   ]
-  },
   "/webmessaging/message-channels/messageerror-listener-gc.html": {
    "fail": [
     "Entangled MessagePort with only a messageerror listener (addEventListener('messageerror')) receives messageerror after garbage collection",
@@ -87,27 +70,11 @@
     "user activation messagechannel test"
    ]
   },
-  "/webmessaging/messageerror.html": {
-   "fail": [
-    "The default value of onmessageerror is null",
-    "The onmessageerror content attribute must be compiled into the onmessageerror property"
-   ]
-  },
   "/webmessaging/multi-globals/broadcastchannel-current.sub.html": {
    "status": "ERROR"
   },
   "/webmessaging/multi-globals/broadcastchannel-incumbent.sub.html": {
    "status": "ERROR"
-  },
-  "/webmessaging/multi-globals/messageport-current.html": {
-   "fail": [
-    "Making the current page become non-active must prevent message transmission"
-   ]
-  },
-  "/webmessaging/multi-globals/messageport-incumbent.html": {
-   "fail": [
-    "Making the incumbent page become non-active must not prevent message transmission"
-   ]
   },
   "/webmessaging/postMessage_CryptoKey_insecure.sub.html": {
    "status": "TIMEOUT"
@@ -152,11 +119,6 @@
   "/webmessaging/with-ports/010.html": {
    "fail": [
     "undefined"
-   ]
-  },
-  "/webmessaging/with-ports/027.html": {
-   "fail": [
-    "Old-style array objects"
    ]
   },
   "/webmessaging/without-ports/010.html": {

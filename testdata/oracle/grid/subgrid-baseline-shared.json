@@ -1,0 +1,12 @@
+{
+  "title": "Items of a row subgrid share the parent's first/last baseline-sharing groups (subgrid border/padding included)",
+  "source": "original",
+  "probes": [
+    {"layout": "#a"},
+    {"layout": "#s"},
+    {"layout": "#b"},
+    {"layout": "#c"},
+    {"layout": "#e"},
+    {"layout": "#f"}
+  ]
+}

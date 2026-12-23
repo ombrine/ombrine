@@ -225,8 +225,11 @@ func (ds *docState) frameInserted(el *dom.Node) {
 	// navigation (no src, or about:blank): the initial document finishes
 	// and its load event fires at the element during the insertion, as in
 	// browsers (a form submitted to a just-appended frame must not see
-	// that load later). The posted parse task then finds it done.
-	if ds.frameNavs[el] == nil && ds.frames[el] == child && !child.unloaded {
+	// that load later). The posted parse task then finds it done. With a
+	// src/srcdoc navigation pending, the initial document is complete at
+	// once too (readyState, as in Chromium), but its load event does not
+	// reach the element (frameLoaded).
+	if ds.frames[el] == child && !child.unloaded {
 		// the element's onload content attribute must be registered
 		// first (the window's mutation hook runs after ours)
 		if sh, ok := ds.win.(interface{ ScanHandlers(*dom.Node) }); ok {
@@ -358,8 +361,8 @@ func (ds *docState) navigateFrame(el *dom.Node, req navRequest) {
 		return
 	}
 	// same-document fragment navigation
-	if req.srcdoc == nil && req.method == "" && !req.reload && u.Fragment != "" && sameDocURL(child.url, u) {
-		child.setURL(u)
+	if req.srcdoc == nil && req.method == "" && !req.reload && strings.Contains(req.url, "#") && sameDocURL(child.url, u) {
+		child.setURLFrag(u, emptyFragment(req.url))
 		child.scrollToFragment()
 		return
 	}
@@ -598,7 +601,8 @@ func (ds *docState) frameAt(vx, vy float64) (*docState, geom.Rect) {
 	if t == nil {
 		return nil, geom.Rect{}
 	}
-	n, fx, fy, ok := t.FrameAt(vx+ds.scrollX, vy+ds.scrollY)
+	hi := ds.hitInfo(t, vx, vy) // also serves the hit test that follows (hitmemo.go)
+	n, fx, fy, ok := hi.Frame, hi.FX, hi.FY, hi.FrameOK
 	if !ok || !isFrameElement(n) {
 		return nil, geom.Rect{}
 	}

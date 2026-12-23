@@ -37,16 +37,19 @@ func (c *compiler) expr(e syntax.Expr) {
 		c.emit(opNull)
 	case *syntax.RegExpLiteral:
 		site := &regexpSite{pattern: x.Pattern, flags: x.Flags}
-		fl, err := regexp.ParseFlags(x.Flags)
-		if err != nil {
-			c.errorf(x.Start, "Invalid regular expression flags")
-		}
-		re, err := regexp.Compile(newFlatString(x.Pattern).units(), fl)
-		if err != nil {
-			if len(x.Pattern) > regexp.MaxPatternLength {
-				c.errorf(x.Start, "Invalid regular expression: "+err.Error())
+		// the analyzer compiled it; code compiled twice (finally
+		// blocks) gets its own copy
+		re, ok := c.an.regexps[x]
+		if ok {
+			delete(c.an.regexps, x)
+		} else {
+			fl, err := regexp.ParseFlags(x.Flags)
+			if err == nil {
+				re, err = regexp.Compile(newFlatString(x.Pattern).units(), fl)
 			}
-			c.errorf(x.Start, "Invalid regular expression: /"+x.Pattern+"/: "+err.Error())
+			if err != nil {
+				c.errorf(x.Start, "Invalid regular expression: /"+x.Pattern+"/: "+err.Error())
+			}
 		}
 		site.compiled = re
 		c.fc.regexps = append(c.fc.regexps, site)

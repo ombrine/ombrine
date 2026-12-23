@@ -232,9 +232,9 @@ func (e *Engine) scopedPseudoRules(p PseudoElement) bool {
 	if p < 0 || int(p) >= len(e.pseudoScoped) {
 		return e.scanScopedPseudoRules(p)
 	}
-	if e.pseudoScopedVer != [2]uint64{e.scopeVer, e.indexGen} {
+	if e.pseudoScopedVer != [2]uint64{e.scopeVer, e.rulesGen} {
 		e.pseudoScoped = [len(e.pseudoScoped)]int8{}
-		e.pseudoScopedVer = [2]uint64{e.scopeVer, e.indexGen}
+		e.pseudoScopedVer = [2]uint64{e.scopeVer, e.rulesGen}
 	}
 	switch e.pseudoScoped[p] {
 	case 1:
@@ -275,8 +275,11 @@ func (e *Engine) collect(el Element, pseudo PseudoElement) []matched {
 	if se != nil {
 		scopeKey = se.TreeScope()
 	}
-	ctx := &MatchContext{Quirks: e.quirks, Interrupt: e.Interrupt}
-	var out []matched
+	ctx := &MatchContext{Quirks: e.quirks, Interrupt: e.Interrupt, hasMemo: &e.bloom.has}
+	// reuse Compute's result buffer (nil while a Compute up the stack
+	// holds it: container-query callbacks re-enter)
+	out := e.matchedBuf[:0]
+	e.matchedBuf = nil
 	if scopeKey == nil {
 		out = e.collectSet(e.index[pseudo], el, ctx, 0, out)
 	} else {
@@ -295,6 +298,7 @@ func (e *Engine) collect(el Element, pseudo PseudoElement) []matched {
 			hctx := ctx.sub(e.quirks, el)
 			for _, ent := range set.host {
 				if ent.sel.PseudoElement == pseudo && e.entryMatches(ent, el, hctx) {
+					ent.fetchDecls()
 					out = append(out, matched{ent: ent, ctx: hostRank})
 				}
 			}
@@ -320,6 +324,7 @@ func (e *Engine) collect(el Element, pseudo PseudoElement) []matched {
 				ok := matchSubList(ent.sel.Slotted, el, pctx)
 				sctx.join(pctx)
 				if ok && e.entryMatches(ent, slot, sctx) {
+					ent.fetchDecls()
 					out = append(out, matched{ent: ent, ctx: rank})
 				}
 			}
@@ -346,6 +351,7 @@ func (e *Engine) collect(el Element, pseudo PseudoElement) []matched {
 				if !e.entryMatches(ent, host, hctx) || !matchPartSimples(ent.sel, el, hctx) {
 					continue
 				}
+				ent.fetchDecls()
 				out = append(out, matched{ent: ent, ctx: rank})
 			}
 			if ctx.join(hctx) {

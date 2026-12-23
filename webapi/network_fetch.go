@@ -468,7 +468,7 @@ func (w *Window) bodyValue(data []byte, h *headers, kind string) (js.Value, erro
 func (w *Window) bodyMixin(cl *Class, get func(c *Call) (*body, *headers)) {
 	for _, k := range []string{"text", "json", "arrayBuffer", "blob", "formData", "bytes"} {
 		kind := k
-		cl.Method(kind, 0, func(c *Call) js.Value {
+		cl.PromiseMethod(kind, 0, func(c *Call) js.Value {
 			b, h := get(c)
 			return w.consumeBody(b, h, kind)
 		})
@@ -548,7 +548,7 @@ func (w *Window) buildRequest(c *Call, input, init js.Value) *request {
 		if !ok {
 			c.TypeError("Failed to construct 'Request': Failed to parse URL from %s", w.toStr(input))
 		}
-		if rec.includesCredentials() {
+		if rec.IncludesCredentials() {
 			c.TypeError("Failed to construct 'Request': Request cannot be constructed from a URL that includes credentials: %s", rec.String())
 		}
 		r.url = rec.String()
@@ -629,8 +629,8 @@ func (w *Window) buildRequest(c *Call, input, init js.Value) *request {
 			if v.IsNull() {
 				fallbackSignal = nil
 			} else {
-				s, ok := v.Object().Host().(*AbortSignal)
-				if v.Object() == nil || !ok {
+				s, ok := w.abortSignalOf(v)
+				if !ok {
 					c.TypeError("Failed to construct 'Request': Failed to read the 'signal' property from 'RequestInit': Failed to convert value to 'AbortSignal'.")
 				}
 				fallbackSignal = s
@@ -907,7 +907,7 @@ func (w *Window) installFetch() {
 	})
 
 	// fetch()
-	w.classes["Window"].Method("fetch", 1, func(c *Call) js.Value {
+	w.classes["Window"].PromiseMethod("fetch", 1, func(c *Call) js.Value {
 		// Argument errors reject the returned promise instead of throwing.
 		var r *request
 		var argErr error

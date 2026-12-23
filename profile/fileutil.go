@@ -22,6 +22,13 @@ const (
 // directory, fsync and rename, so readers see either the old or the new
 // contents, never a partial file.
 func writeFileAtomic(path string, data []byte) error {
+	return writeFileAtomicOpt(path, data, true)
+}
+
+// writeFileAtomicOpt is writeFileAtomic; without sync it skips both
+// fsyncs (the rename stays atomic, but the new contents may be lost in a
+// crash: for data that can be fetched again, such as cache entries).
+func writeFileAtomicOpt(path string, data []byte, sync bool) error {
 	dir := filepath.Dir(path)
 	var rnd [8]byte
 	rand.Read(rnd[:])
@@ -31,7 +38,7 @@ func writeFileAtomic(path string, data []byte) error {
 		return err
 	}
 	_, err = f.Write(data)
-	if err == nil {
+	if err == nil && sync {
 		err = f.Sync()
 	}
 	if cerr := f.Close(); err == nil {
@@ -43,6 +50,9 @@ func writeFileAtomic(path string, data []byte) error {
 	if err != nil {
 		os.Remove(tmp)
 		return err
+	}
+	if !sync {
+		return nil
 	}
 	if d, err := os.Open(dir); err == nil {
 		d.Sync() // best effort: persist the rename

@@ -24,6 +24,7 @@ func webWin(d *Doc) *webapi.Window {
 func TestWebWorkerMessagingAndNavigation(t *testing.T) {
 	s := newServer(t, map[string]string{
 		"/p": `<!doctype html><title>p</title><iframe src="/f"></iframe><script>
+addEventListener("unload", function() {}); // not kept in the back/forward cache
 var w = new Worker("/w.js");
 w.onmessage = function(e) { if (e.data === 1) console.log("worker:" + e.data) };
 var mc = new MessageChannel();

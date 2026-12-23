@@ -1,0 +1,81 @@
+{
+  "title": "Back to a fragment entry of an earlier document restores that entry's persisted scroll position (not the fragment's) and sets :target; Forward restores the other document's",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#l1"
+    },
+    {
+      "do": "frames",
+      "n": 2
+    },
+    {
+      "do": "click",
+      "sel": "#sb"
+    },
+    {
+      "do": "frames",
+      "n": 2
+    },
+    {
+      "do": "click",
+      "sel": "#other"
+    },
+    {
+      "do": "wait",
+      "ms": 600
+    },
+    {
+      "do": "until",
+      "cond": "location.search === '?other' && document.readyState === 'complete'"
+    },
+    {
+      "do": "frames",
+      "n": 2
+    },
+    {
+      "do": "click",
+      "sel": "#sb"
+    },
+    {
+      "do": "frames",
+      "n": 2
+    },
+    {
+      "do": "click",
+      "sel": "#bk"
+    },
+    {
+      "do": "wait",
+      "ms": 600
+    },
+    {
+      "do": "until",
+      "cond": "location.search === '' && document.readyState === 'complete'"
+    },
+    {
+      "do": "wait",
+      "ms": 200
+    },
+    {
+      "do": "frames",
+      "n": 3
+    }
+  ],
+  "probes": [
+    {
+      "js": "location.hash"
+    },
+    {
+      "js": "Math.round(scrollY)"
+    },
+    {
+      "js": "Math.round(document.getElementById('sec1').getBoundingClientRect().top)"
+    },
+    {
+      "js": "document.querySelector(':target') && document.querySelector(':target').id"
+    }
+  ]
+}

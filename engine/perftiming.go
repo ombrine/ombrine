@@ -51,6 +51,17 @@ func (np *navPerf) fetch(l *netload.Loader, ctx context.Context, req netload.Req
 	return resp, err
 }
 
+// fetchStream is fetch through netload.FetchStream (a streamed HTML
+// document, streamparse.go); the timing ends with the response headers.
+func (np *navPerf) fetchStream(l *netload.Loader, ctx context.Context, req netload.Request) (*netload.Response, *netload.Stream, error) {
+	if np == nil {
+		return l.FetchStream(ctx, req)
+	}
+	resp, st, err := l.FetchStream(np.nt.Context(ctx), req)
+	np.nt.Finish(resp)
+	return resp, st, err
+}
+
 // unload runs old.unload(), recording the unload event times when the old
 // document is same-origin with the navigation's final URL.
 func (np *navPerf) unload(old *docState, final *url.URL) {
@@ -170,7 +181,7 @@ func (ds *docState) urlsSameOrigin(list []string) bool {
 		return false
 	}
 	for _, s := range list {
-		u, err := url.Parse(s)
+		u, err := netload.ParseURL(s)
 		if err != nil {
 			return false
 		}

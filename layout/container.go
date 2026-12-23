@@ -28,7 +28,20 @@ func (t *Tree) containerPass() bool {
 	}
 	var sizes map[*dom.Node][2]float64
 	rot := map[*Box]bool{}
-	for n, b := range t.boxOf {
+	// the principal boxes of size containers (subStats records which
+	// subtrees hold any)
+	var list []*Box
+	walkBoxes(t.Root, func(b *Box) bool {
+		if b.nsub > 0 && b.sflags&subContainer == 0 {
+			return false
+		}
+		if n := b.Node; n != nil && b.pseudo == css.PseudoNone && t.boxOf[n] == b {
+			list = append(list, b)
+		}
+		return true
+	})
+	for _, b := range list {
+		n := b.Node
 		cs := b.Style
 		if cs == nil || (cs.ContainerType != css.ContainerTypeSize && cs.ContainerType != css.ContainerTypeInlineSize) {
 			continue

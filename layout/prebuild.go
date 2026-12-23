@@ -2,7 +2,6 @@ package layout
 
 import (
 	"sync/atomic"
-	"unsafe"
 
 	"browser/css"
 	"browser/dom"
@@ -43,13 +42,23 @@ type prebuild struct {
 	stamp uint32
 	idx   map[*dom.Node]*Box // the old tree's principal boxes
 	roots []*Box             // the old boxes the builder reused
+	// imgs are the <img> elements whose image changed since the old
+	// boxes were built (Tree.NoteImagesChanged), imgPath them and their
+	// flat-tree ancestors (whose subtrees changed)
+	imgs, imgPath map[*dom.Node]bool
 }
 
 var prebuildSeq atomic.Uint32
 
 // prepareReuse marks the old boxes (tree old, index idx) whose subtrees
 // the builder may reuse.
-func (t *Tree) prepareReuse(old *Box, idx map[*dom.Node]*Box) *prebuild {
+//
+// since is the resolver change epoch the old boxes were built at (0:
+// unknown): subtrees in which nothing changed since then
+// (style.Resolver.SubtreeChangedSince) are marked without visiting their
+// descendants (cleanDeep; the builder marks the children of such a box
+// when it cannot reuse the box itself).
+func (t *Tree) prepareReuse(old *Box, idx map[*dom.Node]*Box, since uint64, imgs map[*dom.Node]bool) *prebuild {
 	if t.r == nil || t.doc == nil || old == nil || len(idx) == 0 {
 		return nil
 	}
@@ -62,15 +71,24 @@ func (t *Tree) prepareReuse(old *Box, idx map[*dom.Node]*Box) *prebuild {
 		st = prebuildSeq.Add(1)
 	}
 	p := &prebuild{stamp: st, idx: idx}
-	w := cleanWalk{t: t, r: t.r, p: p}
+	if len(imgs) > 0 {
+		p.imgs, p.imgPath = imgs, map[*dom.Node]bool{}
+		for n := range imgs {
+			for a, d := n, 0; a != nil && d <= maxBoxDepth+64 && !p.imgPath[a]; a, d = a.FlatTreeParent(), d+1 {
+				p.imgPath[a] = true
+			}
+		}
+	}
+	w := cleanWalk{t: t, r: t.r, p: p, since: since}
 	w.visit(root, 0, false)
 	return p
 }
 
 type cleanWalk struct {
-	t *Tree
-	r *style.Resolver
-	p *prebuild
+	t     *Tree
+	r     *style.Resolver
+	p     *prebuild
+	since uint64
 }
 
 // visit reports whether the subtree of element n builds the boxes of
@@ -98,18 +116,27 @@ func (w *cleanWalk) visit(n *dom.Node, depth int, under bool) bool {
 	}
 	ok := ob != nil && ob.Node == n && !ob.anon && ob.pseudo == css.PseudoNone && ob.src == cs && ob.vol&volAny == 0 &&
 		!cs.Display.IsContents() && n.ShadowRoot() == nil && !n.IsHTMLElement("slot")
+	if ok && !under && w.since != 0 && !w.p.imgPath[n] && !w.r.SubtreeChangedSince(n, w.since) &&
+		cs.WritingMode == css.WritingModeHorizontalTb && w.r.PseudoBox(n, css.PseudoFirstLetter) == nil {
+		// nothing in the subtree changed since the old boxes were built:
+		// they are what the builder would build again
+		ob.clean, ob.cleanDeep = w.p.stamp, w.p.stamp
+		return true
+	}
+	if ok && w.p.imgs[n] {
+		ok = false // its image changed: built again (and compared by the carry-over)
+	}
 	if ok {
-		a, l := attrSigs(n)
-		ok = a == ob.asig && l == ob.lsig
+		ok = attrsMatch(n, ob.attrs)
 	}
 	var fl *css.ComputedStyle
 	if ok {
-		if ps := w.r.PseudoStyle(n, css.PseudoFirstLine); ps != nil && pseudoMatches(w.r, n, css.PseudoFirstLine) {
+		if ps := w.r.PseudoBox(n, css.PseudoFirstLine); ps != nil {
 			fl = ps
 		}
-		ok = pseudoSig(w.r, n, cs, fl) == ob.psig && childSig(n) == ob.csig
+		ok = pseudoMatch(w.r, n, cs, fl, ob.pse) && kidsMatch(n, ob.kids)
 	}
-	under = under || cs.WritingMode != css.WritingModeHorizontalTb || w.r.PseudoStyle(n, css.PseudoFirstLetter) != nil
+	under = under || cs.WritingMode != css.WritingModeHorizontalTb || w.r.PseudoBox(n, css.PseudoFirstLetter) != nil
 	if ob != nil && ob.kind == kindReplaced && ob.Node == n {
 		// the DOM children of a replaced element are its content,
 		// not boxes (subStats decides which ones may be reused)
@@ -137,19 +164,19 @@ func (bd *builder) prebuilt(c *dom.Node, cs *css.ComputedStyle, parent *Box) *Bo
 		return nil
 	}
 	ob := p.idx[c]
-	if ob == nil || ob.clean != p.stamp || ob.prebuilt == p.stamp || ob.src != cs || ob.Style == nil || ob.nsub <= 0 || ob.vol != 0 {
+	if ob == nil || ob.clean != p.stamp || ob.prebuilt == p.stamp || ob.src != cs || ob.Style == nil {
 		return nil
 	}
-	if c == bd.body || c.IsHTMLElement("body") || cs.Display.Outer == css.DisplayOuterInternal {
-		return nil
+	if ob.nsub <= 0 || ob.vol != 0 || c == bd.body || c.IsHTMLElement("body") || cs.Display.Outer == css.DisplayOuterInternal {
+		return bd.deepen(c, cs, ob)
 	}
 	switch ob.kind {
 	case kindBlock, kindFlex, kindGrid, kindTableWrapper, kindReplaced:
 	default:
-		return nil // inline boxes may have continuations; internal boxes
+		return bd.deepen(c, cs, ob) // inline boxes may have continuations; internal boxes
 	}
 	if parent.depth+1+int(ob.hsub) > maxBoxDepth || bd.nboxes+int(ob.nsub) > maxBoxes {
-		return nil
+		return bd.deepen(c, cs, ob)
 	}
 	ob.oldPar, ob.oldInline = ob.Parent, ob.inline
 	ob.prebuilt = p.stamp
@@ -159,6 +186,50 @@ func (bd *builder) prebuilt(c *dom.Node, cs *css.ComputedStyle, parent *Box) *Bo
 	bd.nboxes += int(ob.nsub)
 	p.roots = append(p.roots, ob)
 	return ob
+}
+
+// deepen is called when the builder builds element c (style cs, old box
+// ob) instead of reusing ob's subtree: when the clean walk did not visit
+// c's descendants (cleanDeep), it marks the old boxes of c's flat-tree
+// children as the walk would have (they are unchanged too). Returns nil.
+func (bd *builder) deepen(c *dom.Node, cs *css.ComputedStyle, ob *Box) *Box {
+	p := bd.t.pre
+	if ob.cleanDeep != p.stamp {
+		return nil
+	}
+	ob.cleanDeep = 0
+	if cs.WritingMode != css.WritingModeHorizontalTb || bd.r.PseudoBox(c, css.PseudoFirstLetter) != nil {
+		return nil // the walk marks nothing below these (under)
+	}
+	bd.deepenKids(c, 0)
+	return nil
+}
+
+func (bd *builder) deepenKids(c *dom.Node, depth int) {
+	p := bd.t.pre
+	for k := range dom.FlatTreeChildren(c) {
+		if k.Type != dom.ElementNode {
+			continue
+		}
+		ks := bd.r.Style(k)
+		if ks == nil || ks.Display.IsNone() {
+			continue
+		}
+		if ks.Display.IsContents() {
+			// its children are built into c's box
+			if depth < 32 && k.ShadowRoot() == nil && !k.IsHTMLElement("slot") &&
+				ks.WritingMode == css.WritingModeHorizontalTb && bd.r.PseudoBox(k, css.PseudoFirstLetter) == nil {
+				bd.deepenKids(k, depth+1)
+			}
+			continue
+		}
+		kb := p.idx[k]
+		if kb == nil || kb.Node != k || kb.anon || kb.pseudo != css.PseudoNone || kb.src != ks || kb.vol&volAny != 0 ||
+			k.ShadowRoot() != nil || k.IsHTMLElement("slot") {
+			continue
+		}
+		kb.clean, kb.cleanDeep = p.stamp, p.stamp
+	}
 }
 
 // Box.vol bits.
@@ -172,32 +243,71 @@ const (
 	volListRoot
 )
 
-// subStats records the size, height and reusability of every subtree.
-func subStats(b *Box, depth int) {
+// Box.sflags bits: what a subtree contains (subStats).
+const (
+	subVert      uint8 = 1 << iota // a box with a vertical writing mode
+	subContainer                   // a size container (container-type size / inline-size)
+	subScroller                    // a scroll container
+	subBlend                       // a box with mix-blend-mode
+)
+
+// boxFlags returns the sflags bits of b itself.
+func boxFlags(b *Box) uint8 {
+	cs := b.Style
+	if cs == nil {
+		return 0
+	}
+	var f uint8
+	if cs.WritingMode != css.WritingModeHorizontalTb || b.vert != vertNone {
+		f |= subVert
+	}
+	if cs.ContainerType == css.ContainerTypeSize || cs.ContainerType == css.ContainerTypeInlineSize {
+		f |= subContainer
+	}
+	if cs.OverflowX != css.OverflowVisible || cs.OverflowY != css.OverflowVisible {
+		f |= subScroller
+	}
+	if cs.MixBlendMode != css.BlendModeNormal {
+		f |= subBlend
+	}
+	return f
+}
+
+// subStats records the size, height, reusability and contents (sflags)
+// of every subtree. Subtrees the layout pass kept from the previous tree
+// keep what was recorded for them (keptStyles: sflags read paint-level
+// properties).
+func (t *Tree) subStats(b *Box, depth int) {
+	if t.keptStyles(b) && b.nsub > 0 {
+		return
+	}
 	if depth > maxBoxDepth+64 {
-		b.nsub, b.hsub, b.vol = 1, 0, volAny
+		b.nsub, b.hsub, b.vol, b.sflags = 1, 0, volAny, 0xff
 		return
 	}
 	n, h := int32(1), int16(0)
 	self := boxVolatile(b)
 	vol := self
+	fl := boxFlags(b)
 	for _, k := range b.Kids {
-		subStats(k, depth+1)
+		t.subStats(k, depth+1)
 		n += k.nsub
 		if k.hsub >= h {
 			h = k.hsub + 1
 		}
 		vol |= k.vol &^ volListRoot // the scope of a child list ends with b
+		fl |= k.sflags
 	}
 	if m := b.marker; m != nil {
-		subStats(m, depth+1)
+		t.subStats(m, depth+1)
 		n += m.nsub
 		vol |= m.vol &^ volListRoot
+		fl |= m.sflags
 	}
 	if self&volListRoot != 0 {
 		vol &^= volList // the list items inside count with this list
 	}
-	b.nsub, b.hsub, b.vol = n, h, vol
+	b.nsub, b.hsub, b.vol, b.sflags = n, h, vol, fl
 }
 
 // boxVolatile reports why the builder may not reuse a subtree because
@@ -265,63 +375,10 @@ func boxVolatile(b *Box) uint8 {
 	if cs.Display.ListItem || len(cs.CounterIncrement) > 0 {
 		v |= volList
 	}
+	if cs.Display.ListItem && cs.ListStyleImage != nil {
+		// the marker is an image or a bullet depending on whether the
+		// image is loaded (an arrival is not reported for it)
+		return volAny
+	}
 	return v
-}
-
-const (
-	fnv64Offset = 14695981039346656037
-	fnv64Prime  = 1099511628211
-)
-
-func mix64(h, v uint64) uint64 {
-	for i := 0; i < 8; i++ {
-		h ^= v & 0xff
-		h *= fnv64Prime
-		v >>= 8
-	}
-	return h
-}
-
-func fnv64String(h uint64, s string) uint64 {
-	for i := 0; i < len(s); i++ {
-		h ^= uint64(s[i])
-		h *= fnv64Prime
-	}
-	h ^= 0xff
-	h *= fnv64Prime
-	return h
-}
-
-func ptrBits[T any](p *T) uint64 { return uint64(uintptr(unsafe.Pointer(p))) }
-
-// pseudoSig hashes the identity of the pseudo-element styles the builder
-// reads for element n with style cs (fl: its ::first-line style when it
-// applies).
-func pseudoSig(r *style.Resolver, n *dom.Node, cs, fl *css.ComputedStyle) uint64 {
-	h := uint64(fnv64Offset)
-	h = mix64(h, ptrBits(r.PseudoBox(n, css.PseudoBefore)))
-	h = mix64(h, ptrBits(r.PseudoBox(n, css.PseudoAfter)))
-	h = mix64(h, ptrBits(r.PseudoStyle(n, css.PseudoFirstLetter)))
-	if cs.Display.ListItem {
-		h = mix64(h, ptrBits(r.PseudoStyle(n, css.PseudoMarker)))
-	}
-	return mix64(h, ptrBits(fl))
-}
-
-// childSig hashes the flat-tree children of n: their identity and type,
-// and the data of character data.
-func childSig(n *dom.Node) uint64 {
-	h := uint64(fnv64Offset)
-	i := 0
-	for c := range dom.FlatTreeChildren(n) {
-		if i++; i > 1<<20 {
-			break
-		}
-		h = mix64(h, ptrBits(c)^uint64(c.Type)<<56)
-		switch c.Type {
-		case dom.TextNode, dom.CDATASectionNode, dom.CommentNode, dom.ProcessingInstructionNode:
-			h = fnv64String(h, c.Data)
-		}
-	}
-	return h
 }

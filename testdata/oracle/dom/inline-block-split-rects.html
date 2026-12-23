@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8">
+<style>body{margin:0;font:16px sans-serif} .card{position:relative;width:400px;margin:20px} h2{margin:0;font-size:24px}</style>
+<div class="card"><a id="a1" href="#x"><h2><span>Hezbollah supporters block many roads</span></h2></a></div>
+<div class="card"><a id="a2" href="#y"><span>Inline span link text here</span></a></div>
+<pre id="out"></pre>
+<script>
+function r(e){var b=e.getBoundingClientRect();return [Math.round(b.left),Math.round(b.top),Math.round(b.width),Math.round(b.height)]}
+out.textContent=JSON.stringify({a1:r(a1),a1rects:[...a1.getClientRects()].map(x=>[Math.round(x.left),Math.round(x.top),Math.round(x.width),Math.round(x.height)]),a2:r(a2),a1text:a1.innerText.length});
+</script>

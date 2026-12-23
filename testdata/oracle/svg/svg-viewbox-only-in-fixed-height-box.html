@@ -1,0 +1,17 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>inline SVG with only a viewBox, inside a fixed-height block in a flex row, is sized 300x300</title>
+<style>
+body{margin:0;font:14px/20px "DejaVu Sans"}
+.bar{width:300px;display:flex}
+button{display:flex;height:40px;padding:0 6px 0 8px;border:0;background:#eee;align-items:stretch}
+/* icon wrapper pattern: unknown element, block, fixed 24px height, min 24x24 */
+icon{display:block;min-height:24px;min-width:24px;height:24px;margin:auto 0}
+svg{fill:#ff00ff}
+input{flex:1;min-width:0}
+</style></head><body>
+<div class="bar"><button id="b"><span style="margin:auto">Jobs</span><icon id="i"><svg id="s" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 16L5 9h14z"/></svg></icon></button><input value="search terms"></div>
+<!-- Expected (Chromium, Firefox): the caret svg is 24x24 (width from the 24px height through the viewBox ratio),
+     the button is 66px wide and the input keeps the rest of the bar.
+     Actual (browser-go): svg 300x300 (default object width), icon 300px wide, the button overflows the bar and a
+     300px caret triangle is painted over the content below. -->
+</body></html>

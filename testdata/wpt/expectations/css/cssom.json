@@ -68,11 +68,6 @@
     "setter throws SyntaxError for invalid selector"
    ]
   },
-  "/css/cssom/CSSKeyframeRule.html": {
-   "fail": [
-    "CSSKeyframeRule: style property has [PutForwards]"
-   ]
-  },
   "/css/cssom/CSSKeyframesRule-appendRule-invalid.html": {
    "fail": [
     "appendRule with trailing at-rule after keyframe block is silently ignored",
@@ -110,11 +105,6 @@
     "CSSScopeRule.type is 0 (no constant defined)"
    ]
   },
-  "/css/cssom/CSSStyleDeclaration-iterator.html": {
-   "fail": [
-    "CSSStyleDeclaration should expose Symbol.iterator"
-   ]
-  },
   "/css/cssom/CSSStyleRule-set-selectorText-namespace.html": {
    "fail": [
     "CSSStyleRule: selectorText value: | *.style1  | isMatch: false",
@@ -135,12 +125,6 @@
     "CSSStyleRule: selectorText value: |:first-letter| isMatch: false",
     "CSSStyleRule: selectorText value: |:first-line| isMatch: false",
     "CSSStyleRule: selectorText value: |[|lang]| isMatch: true"
-   ]
-  },
-  "/css/cssom/CSSStyleRule.html": {
-   "fail": [
-    "Assigning to CSSStyleRule.style assigns to cssText; CSSStyleRule.style returns the same object",
-    "CSSStyleRule's style has [PutForwards]"
    ]
   },
   "/css/cssom/CSSStyleSheet-constructable-baseURL.html": {
@@ -169,14 +153,7 @@
   "/css/cssom/CSSStyleSheet-constructable.html": {
    "status": "ERROR",
    "fail": [
-    "Stylesheet constructed on iframe cannot be used in the main Document",
-    "Stylesheets constructed on the main Document cannot be used in iframes"
-   ]
-  },
-  "/css/cssom/CSSStyleSheet-modify-after-removal.html": {
-   "fail": [
-    "Modify constructed sheet from removed iframe",
-    "Modify sheet from removed iframe"
+    "Stylesheet constructed on iframe cannot be used in the main Document"
    ]
   },
   "/css/cssom/CSSStyleSheet-replace-detach-old-rules.html": {
@@ -238,11 +215,6 @@
     "style elements fire load events properly"
    ]
   },
-  "/css/cssom/MediaList.html": {
-   "fail": [
-    "CSSOM - MediaList interface"
-   ]
-  },
   "/css/cssom/MutationObserver-style.html": {
    "fail": [
     "Updating style property with the same value does not trigger an observation callback"
@@ -301,8 +273,7 @@
   "/css/cssom/base-uri.html": {
    "fail": [
     "KeyframeEffect constructor",
-    "KeyframeEffect.setKeyframes",
-    "setProperty"
+    "KeyframeEffect.setKeyframes"
    ]
   },
   "/css/cssom/caretPositionFromPoint-audioVideo.html": {
@@ -381,7 +352,10 @@
    ]
   },
   "/css/cssom/computed-style-004.html": {
-   "status": "ERROR"
+   "fail": [
+    "Check that the initial width is 100px.",
+    "Check that the resolved width of the inner div is affected by changing the width of outer iframe."
+   ]
   },
   "/css/cssom/computed-style-in-subframe-reflects-owner-document.html": {
    "fail": [
@@ -407,10 +381,7 @@
   },
   "/css/cssom/cssimportrule.html": {
    "fail": [
-    "CSSImportRule : MediaList mediaText attribute should be updated due to [PutForwards]",
     "CSSImportRule.styleSheet is null for a false supports condition",
-    "CSSStyleDeclaration cssText attribute should be updated due to [PutForwards]",
-    "StyleSheet : MediaList mediaText attribute should be updated due to [PutForwards]",
     "Values of CSSImportRule attributes"
    ]
   },
@@ -479,14 +450,6 @@
     "Removing an inherited property preserves registered properties with initial values"
    ]
   },
-  "/css/cssom/cssstyledeclaration-setter-declarations.html": {
-   "fail": [
-    "longhand property setter should update only the decoarations being set",
-    "property setter should update only the declaration being set",
-    "setProperty with longhand should update only the declaration being set",
-    "setProperty with shorthand should update only the declarations being set"
-   ]
-  },
   "/css/cssom/cssstyledeclaration-setter-logical.html": {
    "fail": [
     "newly set declaration should be after all declarations in the same logical property group but have different logical kind"
@@ -536,11 +499,6 @@
     "font: menu serialization"
    ]
   },
-  "/css/cssom/getComputedStyle-animations-replaced-into-ib-split.html": {
-   "fail": [
-    "getComputedStyle() should return animation styles for nodes just inserted into the document, even if they're in an IB-split"
-   ]
-  },
   "/css/cssom/getComputedStyle-detached-subtree.html": {
    "fail": [
     "getComputedStyle returns no style for descendant outside the flat tree",
@@ -561,12 +519,6 @@
   },
   "/css/cssom/getComputedStyle-insets-absolute.html": {
    "fail": [
-    "horizontal-tb ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "horizontal-tb ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
-    "horizontal-tb ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "horizontal-tb ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "horizontal-tb ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
-    "horizontal-tb ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "horizontal-tb ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
     "horizontal-tb ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
     "horizontal-tb ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
@@ -574,17 +526,9 @@
     "horizontal-tb ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
     "horizontal-tb ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "horizontal-tb ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "horizontal-tb ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
     "horizontal-tb ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "horizontal-tb ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "horizontal-tb ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
     "horizontal-tb ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "horizontal-tb rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "horizontal-tb rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
-    "horizontal-tb rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "horizontal-tb rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "horizontal-tb rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
-    "horizontal-tb rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "horizontal-tb rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
     "horizontal-tb rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
     "horizontal-tb rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
@@ -592,17 +536,9 @@
     "horizontal-tb rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
     "horizontal-tb rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "horizontal-tb rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "horizontal-tb rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
     "horizontal-tb rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "horizontal-tb rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "horizontal-tb rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
     "horizontal-tb rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "vertical-lr ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-lr ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
-    "vertical-lr ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "vertical-lr ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-lr ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
-    "vertical-lr ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-lr ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
     "vertical-lr ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
     "vertical-lr ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
@@ -610,17 +546,9 @@
     "vertical-lr ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
     "vertical-lr ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-lr ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-lr ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
     "vertical-lr ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-lr ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-lr ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
     "vertical-lr ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "vertical-lr rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-lr rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
-    "vertical-lr rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "vertical-lr rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-lr rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
-    "vertical-lr rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-lr rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
     "vertical-lr rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
     "vertical-lr rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
@@ -628,17 +556,9 @@
     "vertical-lr rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
     "vertical-lr rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-lr rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-lr rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
     "vertical-lr rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-lr rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-lr rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
     "vertical-lr rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "vertical-rl ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-rl ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
-    "vertical-rl ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "vertical-rl ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-rl ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
-    "vertical-rl ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-rl ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
     "vertical-rl ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
     "vertical-rl ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
@@ -646,17 +566,9 @@
     "vertical-rl ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
     "vertical-rl ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-rl ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-rl ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
     "vertical-rl ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-rl ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-rl ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
     "vertical-rl ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "vertical-rl rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-rl rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
-    "vertical-rl rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "vertical-rl rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-rl rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
-    "vertical-rl rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-rl rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
     "vertical-rl rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
     "vertical-rl rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
@@ -664,21 +576,13 @@
     "vertical-rl rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
     "vertical-rl rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-rl rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-rl rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
     "vertical-rl rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-rl rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-rl rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
     "vertical-rl rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value"
    ]
   },
   "/css/cssom/getComputedStyle-insets-fixed.html": {
    "fail": [
-    "horizontal-tb ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "horizontal-tb ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
-    "horizontal-tb ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "horizontal-tb ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "horizontal-tb ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
-    "horizontal-tb ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "horizontal-tb ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
     "horizontal-tb ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
     "horizontal-tb ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
@@ -686,17 +590,9 @@
     "horizontal-tb ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
     "horizontal-tb ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "horizontal-tb ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "horizontal-tb ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
     "horizontal-tb ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "horizontal-tb ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "horizontal-tb ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
     "horizontal-tb ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "horizontal-tb rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "horizontal-tb rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
-    "horizontal-tb rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "horizontal-tb rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "horizontal-tb rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
-    "horizontal-tb rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "horizontal-tb rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
     "horizontal-tb rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
     "horizontal-tb rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
@@ -704,17 +600,9 @@
     "horizontal-tb rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
     "horizontal-tb rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "horizontal-tb rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "horizontal-tb rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
     "horizontal-tb rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "horizontal-tb rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "horizontal-tb rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
     "horizontal-tb rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "vertical-lr ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-lr ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
-    "vertical-lr ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "vertical-lr ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-lr ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
-    "vertical-lr ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-lr ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
     "vertical-lr ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
     "vertical-lr ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
@@ -722,17 +610,9 @@
     "vertical-lr ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
     "vertical-lr ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-lr ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-lr ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
     "vertical-lr ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-lr ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-lr ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
     "vertical-lr ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "vertical-lr rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-lr rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
-    "vertical-lr rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "vertical-lr rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-lr rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
-    "vertical-lr rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-lr rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
     "vertical-lr rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
     "vertical-lr rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
@@ -740,17 +620,9 @@
     "vertical-lr rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
     "vertical-lr rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-lr rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-lr rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
     "vertical-lr rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-lr rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-lr rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
     "vertical-lr rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "vertical-rl ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-rl ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
-    "vertical-rl ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "vertical-rl ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-rl ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
-    "vertical-rl ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-rl ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
     "vertical-rl ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
     "vertical-rl ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
@@ -758,17 +630,9 @@
     "vertical-rl ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
     "vertical-rl ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-rl ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-rl ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
     "vertical-rl ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-rl ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-rl ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
     "vertical-rl ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "vertical-rl rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-rl rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
-    "vertical-rl rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
-    "vertical-rl rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-rl rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
-    "vertical-rl rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-rl rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
     "vertical-rl rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
     "vertical-rl rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
@@ -776,10 +640,8 @@
     "vertical-rl rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
     "vertical-rl rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-rl rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-rl rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
     "vertical-rl rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
     "vertical-rl rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
-    "vertical-rl rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
     "vertical-rl rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value"
    ]
   },
@@ -796,82 +658,6 @@
    "fail": [
     "OOF with left auto right fixed in relpos inline container with mixed directions",
     "OOF with left fixed right auto in relpos inline container with mixed directions"
-   ]
-  },
-  "/css/cssom/getComputedStyle-insets-sticky-container-for-abspos.html": {
-   "fail": [
-    "horizontal-tb ltr inside horizontal-tb ltr - Percentages are absolutized into pixels",
-    "horizontal-tb ltr inside horizontal-tb ltr - calc() is absolutized into pixels",
-    "horizontal-tb ltr inside horizontal-tb rtl - Percentages are absolutized into pixels",
-    "horizontal-tb ltr inside horizontal-tb rtl - calc() is absolutized into pixels",
-    "horizontal-tb ltr inside vertical-lr ltr - Percentages are absolutized into pixels",
-    "horizontal-tb ltr inside vertical-lr ltr - calc() is absolutized into pixels",
-    "horizontal-tb ltr inside vertical-lr rtl - Percentages are absolutized into pixels",
-    "horizontal-tb ltr inside vertical-lr rtl - calc() is absolutized into pixels",
-    "horizontal-tb ltr inside vertical-rl ltr - Percentages are absolutized into pixels",
-    "horizontal-tb ltr inside vertical-rl ltr - calc() is absolutized into pixels",
-    "horizontal-tb ltr inside vertical-rl rtl - Percentages are absolutized into pixels",
-    "horizontal-tb ltr inside vertical-rl rtl - calc() is absolutized into pixels",
-    "horizontal-tb rtl inside horizontal-tb ltr - Percentages are absolutized into pixels",
-    "horizontal-tb rtl inside horizontal-tb ltr - calc() is absolutized into pixels",
-    "horizontal-tb rtl inside horizontal-tb rtl - Percentages are absolutized into pixels",
-    "horizontal-tb rtl inside horizontal-tb rtl - calc() is absolutized into pixels",
-    "horizontal-tb rtl inside vertical-lr ltr - Percentages are absolutized into pixels",
-    "horizontal-tb rtl inside vertical-lr ltr - calc() is absolutized into pixels",
-    "horizontal-tb rtl inside vertical-lr rtl - Percentages are absolutized into pixels",
-    "horizontal-tb rtl inside vertical-lr rtl - calc() is absolutized into pixels",
-    "horizontal-tb rtl inside vertical-rl ltr - Percentages are absolutized into pixels",
-    "horizontal-tb rtl inside vertical-rl ltr - calc() is absolutized into pixels",
-    "horizontal-tb rtl inside vertical-rl rtl - Percentages are absolutized into pixels",
-    "horizontal-tb rtl inside vertical-rl rtl - calc() is absolutized into pixels",
-    "vertical-lr ltr inside horizontal-tb ltr - Percentages are absolutized into pixels",
-    "vertical-lr ltr inside horizontal-tb ltr - calc() is absolutized into pixels",
-    "vertical-lr ltr inside horizontal-tb rtl - Percentages are absolutized into pixels",
-    "vertical-lr ltr inside horizontal-tb rtl - calc() is absolutized into pixels",
-    "vertical-lr ltr inside vertical-lr ltr - Percentages are absolutized into pixels",
-    "vertical-lr ltr inside vertical-lr ltr - calc() is absolutized into pixels",
-    "vertical-lr ltr inside vertical-lr rtl - Percentages are absolutized into pixels",
-    "vertical-lr ltr inside vertical-lr rtl - calc() is absolutized into pixels",
-    "vertical-lr ltr inside vertical-rl ltr - Percentages are absolutized into pixels",
-    "vertical-lr ltr inside vertical-rl ltr - calc() is absolutized into pixels",
-    "vertical-lr ltr inside vertical-rl rtl - Percentages are absolutized into pixels",
-    "vertical-lr ltr inside vertical-rl rtl - calc() is absolutized into pixels",
-    "vertical-lr rtl inside horizontal-tb ltr - Percentages are absolutized into pixels",
-    "vertical-lr rtl inside horizontal-tb ltr - calc() is absolutized into pixels",
-    "vertical-lr rtl inside horizontal-tb rtl - Percentages are absolutized into pixels",
-    "vertical-lr rtl inside horizontal-tb rtl - calc() is absolutized into pixels",
-    "vertical-lr rtl inside vertical-lr ltr - Percentages are absolutized into pixels",
-    "vertical-lr rtl inside vertical-lr ltr - calc() is absolutized into pixels",
-    "vertical-lr rtl inside vertical-lr rtl - Percentages are absolutized into pixels",
-    "vertical-lr rtl inside vertical-lr rtl - calc() is absolutized into pixels",
-    "vertical-lr rtl inside vertical-rl ltr - Percentages are absolutized into pixels",
-    "vertical-lr rtl inside vertical-rl ltr - calc() is absolutized into pixels",
-    "vertical-lr rtl inside vertical-rl rtl - Percentages are absolutized into pixels",
-    "vertical-lr rtl inside vertical-rl rtl - calc() is absolutized into pixels",
-    "vertical-rl ltr inside horizontal-tb ltr - Percentages are absolutized into pixels",
-    "vertical-rl ltr inside horizontal-tb ltr - calc() is absolutized into pixels",
-    "vertical-rl ltr inside horizontal-tb rtl - Percentages are absolutized into pixels",
-    "vertical-rl ltr inside horizontal-tb rtl - calc() is absolutized into pixels",
-    "vertical-rl ltr inside vertical-lr ltr - Percentages are absolutized into pixels",
-    "vertical-rl ltr inside vertical-lr ltr - calc() is absolutized into pixels",
-    "vertical-rl ltr inside vertical-lr rtl - Percentages are absolutized into pixels",
-    "vertical-rl ltr inside vertical-lr rtl - calc() is absolutized into pixels",
-    "vertical-rl ltr inside vertical-rl ltr - Percentages are absolutized into pixels",
-    "vertical-rl ltr inside vertical-rl ltr - calc() is absolutized into pixels",
-    "vertical-rl ltr inside vertical-rl rtl - Percentages are absolutized into pixels",
-    "vertical-rl ltr inside vertical-rl rtl - calc() is absolutized into pixels",
-    "vertical-rl rtl inside horizontal-tb ltr - Percentages are absolutized into pixels",
-    "vertical-rl rtl inside horizontal-tb ltr - calc() is absolutized into pixels",
-    "vertical-rl rtl inside horizontal-tb rtl - Percentages are absolutized into pixels",
-    "vertical-rl rtl inside horizontal-tb rtl - calc() is absolutized into pixels",
-    "vertical-rl rtl inside vertical-lr ltr - Percentages are absolutized into pixels",
-    "vertical-rl rtl inside vertical-lr ltr - calc() is absolutized into pixels",
-    "vertical-rl rtl inside vertical-lr rtl - Percentages are absolutized into pixels",
-    "vertical-rl rtl inside vertical-lr rtl - calc() is absolutized into pixels",
-    "vertical-rl rtl inside vertical-rl ltr - Percentages are absolutized into pixels",
-    "vertical-rl rtl inside vertical-rl ltr - calc() is absolutized into pixels",
-    "vertical-rl rtl inside vertical-rl rtl - Percentages are absolutized into pixels",
-    "vertical-rl rtl inside vertical-rl rtl - calc() is absolutized into pixels"
    ]
   },
   "/css/cssom/getComputedStyle-logical-enumeration.html": {
@@ -933,26 +719,10 @@
     "getComputedStyle.call creates CSSStyleDeclaration in the receiver Window's realm"
    ]
   },
-  "/css/cssom/getComputedStyle-resolved-min-size-auto.html": {
-   "fail": [
-    "Resolved value of min-width \u0026 min-height 'auto' keyword behaves as expected on element with id=\"block-box\"",
-    "Resolved value of min-width \u0026 min-height 'auto' keyword behaves as expected on element with id=\"display-none\"",
-    "Resolved value of min-width \u0026 min-height 'auto' keyword behaves as expected on element with id=\"display-none-subtree-flex-item\"",
-    "Resolved value of min-width \u0026 min-height 'auto' keyword behaves as expected on element with id=\"display-none-subtree-grid-item\"",
-    "Resolved value of min-width \u0026 min-height 'auto' keyword behaves as expected on element with id=\"display-none-subtree-valid-aspect-ratio\"",
-    "Resolved value of min-width \u0026 min-height 'auto' keyword behaves as expected on element with id=\"display-none-valid-aspect-ratio\"",
-    "Resolved value of min-width \u0026 min-height 'auto' keyword behaves as expected on element with id=\"inline-box\""
-   ]
-  },
   "/css/cssom/getComputedStyle-ruby-width-height.html": {
    "fail": [
     "Resolved width and height of rt are the computed values",
     "Resolved width and height of ruby are the computed values"
-   ]
-  },
-  "/css/cssom/getComputedStyle-sticky-pos-percent.html": {
-   "fail": [
-    "Sticky element's top property percentage value should be resolved against the div with overflow: hidden"
    ]
   },
   "/css/cssom/grouping-rule-no-nested-declarations.html": {
@@ -962,10 +732,6 @@
   },
   "/css/cssom/idlharness.html": {
    "fail": [
-    "CSS namespace: operation escape(CSSOMString)",
-    "CSSGroupingRule interface: operation deleteRule(unsigned long)",
-    "CSSGroupingRule interface: operation insertRule(CSSOMString, optional unsigned long)",
-    "CSSImportRule interface: attribute media",
     "CSSMarginRule interface object length",
     "CSSMarginRule interface object name",
     "CSSMarginRule interface: attribute name",
@@ -1012,7 +778,6 @@
     "CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property \"pageOrientation\" with the proper type",
     "CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property \"size\" with the proper type",
     "CSSPageDescriptors must be primary interface of sheet.cssRules[2].style",
-    "CSSPageRule interface: attribute style",
     "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"CHARSET_RULE\" with the proper type",
     "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"FONT_FACE_RULE\" with the proper type",
     "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"IMPORT_RULE\" with the proper type",
@@ -1025,17 +790,11 @@
     "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"parentRule\" with the proper type",
     "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"parentStyleSheet\" with the proper type",
     "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"type\" with the proper type",
-    "CSSRuleList interface: operation item(unsigned long)",
     "CSSStyleDeclaration interface: calling getPropertyPriority(CSSOMString) on sheet.cssRules[2].cssRules[0].style with too few arguments must throw TypeError",
     "CSSStyleDeclaration interface: calling getPropertyValue(CSSOMString) on sheet.cssRules[2].cssRules[0].style with too few arguments must throw TypeError",
     "CSSStyleDeclaration interface: calling item(unsigned long) on sheet.cssRules[2].cssRules[0].style with too few arguments must throw TypeError",
     "CSSStyleDeclaration interface: calling removeProperty(CSSOMString) on sheet.cssRules[2].cssRules[0].style with too few arguments must throw TypeError",
     "CSSStyleDeclaration interface: calling setProperty(CSSOMString, CSSOMString, optional CSSOMString) on sheet.cssRules[2].cssRules[0].style with too few arguments must throw TypeError",
-    "CSSStyleDeclaration interface: operation getPropertyPriority(CSSOMString)",
-    "CSSStyleDeclaration interface: operation getPropertyValue(CSSOMString)",
-    "CSSStyleDeclaration interface: operation item(unsigned long)",
-    "CSSStyleDeclaration interface: operation removeProperty(CSSOMString)",
-    "CSSStyleDeclaration interface: operation setProperty(CSSOMString, CSSOMString, optional CSSOMString)",
     "CSSStyleDeclaration interface: sheet.cssRules[2].cssRules[0].style must inherit property \"cssText\" with the proper type",
     "CSSStyleDeclaration interface: sheet.cssRules[2].cssRules[0].style must inherit property \"getPropertyPriority(CSSOMString)\" with the proper type",
     "CSSStyleDeclaration interface: sheet.cssRules[2].cssRules[0].style must inherit property \"getPropertyValue(CSSOMString)\" with the proper type",
@@ -1061,19 +820,6 @@
     "CSSStyleProperties must be primary interface of sheet.cssRules[4].style",
     "CSSStyleProperties must be primary interface of style_element.style",
     "CSSStyleProperties must be primary interface of svg_element.style",
-    "CSSStyleRule interface: attribute style",
-    "CSSStyleSheet interface: calling replace(USVString) on sheet with too few arguments must throw TypeError",
-    "CSSStyleSheet interface: operation addRule(optional DOMString, optional DOMString, optional unsigned long)",
-    "CSSStyleSheet interface: operation deleteRule(unsigned long)",
-    "CSSStyleSheet interface: operation insertRule(CSSOMString, optional unsigned long)",
-    "CSSStyleSheet interface: operation removeRule(optional unsigned long)",
-    "CSSStyleSheet interface: operation replace(USVString)",
-    "CSSStyleSheet interface: operation replaceSync(USVString)",
-    "MediaList interface: calling item(unsigned long) on sheet.media with too few arguments must throw TypeError",
-    "MediaList interface: operation appendMedium(CSSOMString)",
-    "MediaList interface: operation deleteMedium(CSSOMString)",
-    "MediaList interface: operation item(unsigned long)",
-    "MediaList interface: stringifier",
     "ProcessingInstruction interface: attribute sheet",
     "ProcessingInstruction interface: xmlss_pi must inherit property \"sheet\" with the proper type",
     "Stringification of getComputedStyle(svg_element)",
@@ -1082,17 +828,7 @@
     "Stringification of sheet.cssRules[2].style",
     "Stringification of sheet.cssRules[4].style",
     "Stringification of style_element.style",
-    "Stringification of svg_element.style",
-    "StyleSheet interface: attribute media",
-    "StyleSheetList interface: operation item(unsigned long)",
-    "Window interface: calling getComputedStyle(Element, optional CSSOMString?) on window with too few arguments must throw TypeError",
-    "Window interface: operation getComputedStyle(Element, optional CSSOMString?)",
-    "Window interface: window must inherit property \"getComputedStyle(Element, optional CSSOMString?)\" with the proper type"
-   ]
-  },
-  "/css/cssom/insertRule-across-context.html": {
-   "fail": [
-    "The constructor of inserted rule object must be from iframe"
+    "Stringification of svg_element.style"
    ]
   },
   "/css/cssom/insertRule-import-no-index.html": {
@@ -1145,23 +881,12 @@
   },
   "/css/cssom/selectorSerialize.html": {
    "fail": [
-    ":nth-child serialization produces canonical form",
-    "escaped character (\\) in element name with any namespace without default",
-    "single pseudo (simple) selector \":nth-last-of-type\" which accepts arguments in the sequence of simple selectors that is not a universal selector",
-    "single pseudo (simple) selector \"nth-child\" which accepts arguments in the sequence of simple selectors that is not a universal selector",
-    "single pseudo (simple) selector \"nth-last-child\" which accepts arguments in the sequence of simple selectors that is not a universal selector",
-    "single pseudo (simple) selector \"nth-of-child\" which accepts arguments in the sequence of simple selectors that is not a universal selector"
+    "escaped character (\\) in element name with any namespace without default"
    ]
   },
   "/css/cssom/selectorText-modification-restyle-002.html": {
    "fail": [
     "Check that color changes correctly after shadow stylesheet selector and #container class is changed."
-   ]
-  },
-  "/css/cssom/serialize-all-longhands.html": {
-   "fail": [
-    "Computed style",
-    "Specified style"
    ]
   },
   "/css/cssom/serialize-media-rule.html": {
@@ -1204,75 +929,6 @@
   },
   "/css/cssom/serialize-values.html": {
    "fail": [
-    "background-position: -.1em bottom",
-    "background-position: -.1em center",
-    "background-position: -.1em top",
-    "background-position: -.5% bottom",
-    "background-position: -.5% center",
-    "background-position: -.5% top",
-    "background-position: -0px bottom",
-    "background-position: -0px center",
-    "background-position: -0px top",
-    "background-position: -1px bottom",
-    "background-position: -1px center",
-    "background-position: -1px top",
-    "background-position: -5% bottom",
-    "background-position: -5% center",
-    "background-position: -5% top",
-    "background-position: .1em bottom",
-    "background-position: .1em center",
-    "background-position: .1em top",
-    "background-position: .5% bottom",
-    "background-position: .5% center",
-    "background-position: .5% top",
-    "background-position: 0px bottom",
-    "background-position: 0px center",
-    "background-position: 0px top",
-    "background-position: 1px bottom",
-    "background-position: 1px center",
-    "background-position: 1px top",
-    "background-position: 5% bottom",
-    "background-position: 5% center",
-    "background-position: 5% top",
-    "background-position: center -.1em",
-    "background-position: center -.5%",
-    "background-position: center -0px",
-    "background-position: center -1px",
-    "background-position: center -5%",
-    "background-position: center .1em",
-    "background-position: center .5%",
-    "background-position: center 0px",
-    "background-position: center 1px",
-    "background-position: center 5%",
-    "background-position: center bottom",
-    "background-position: center center",
-    "background-position: center top",
-    "background-position: left -.1em",
-    "background-position: left -.5%",
-    "background-position: left -0px",
-    "background-position: left -1px",
-    "background-position: left -5%",
-    "background-position: left .1em",
-    "background-position: left .5%",
-    "background-position: left 0px",
-    "background-position: left 1px",
-    "background-position: left 5%",
-    "background-position: left bottom",
-    "background-position: left center",
-    "background-position: left top",
-    "background-position: right -.1em",
-    "background-position: right -.5%",
-    "background-position: right -0px",
-    "background-position: right -1px",
-    "background-position: right -5%",
-    "background-position: right .1em",
-    "background-position: right .5%",
-    "background-position: right 0px",
-    "background-position: right 1px",
-    "background-position: right 5%",
-    "background-position: right bottom",
-    "background-position: right center",
-    "background-position: right top",
     "baseline-shift: bottom",
     "baseline-shift: center",
     "baseline-shift: top",
@@ -1280,18 +936,7 @@
     "baseline-source: first",
     "baseline-source: inherit",
     "baseline-source: last",
-    "content: attr( |bar )",
-    "content: attr( |foo ,  \"\" )",
-    "content: attr(|bar)",
-    "content: attr(|bar, \"fallback\")",
-    "content: counter(par-num, decimal)",
     "font-family: 'Lucida Grande'"
-   ]
-  },
-  "/css/cssom/serialize-variable-reference-whitespace.html": {
-   "fail": [
-    "Longhand set to a color through an IDL attribute is trimmed",
-    "Whitespace inside a variable reference is preserved"
    ]
   },
   "/css/cssom/setproperty-null-undefined.html": {
@@ -1321,49 +966,6 @@
     "style attribute: {}color: red; z-index: 1",
     "style attribute: } color: red; z-index: 1",
     "style attribute: }; z-index: 1"
-   ]
-  },
-  "/css/cssom/style-background-position-longhands.html": {
-   "fail": [
-    "background-position sets background-position-x and background-position-y"
-   ]
-  },
-  "/css/cssom/style-background-position.html": {
-   "fail": [
-    "1 value",
-    "2 values",
-    "3 values",
-    "4 values",
-    "Multiple background positions"
-   ]
-  },
-  "/css/cssom/style-background-repeat.html": {
-   "fail": [
-    "2 values"
-   ]
-  },
-  "/css/cssom/style-background-shorthand-overwrite.html": {
-   "fail": [
-    "overwrite, specified",
-    "without overwrite, specified"
-   ]
-  },
-  "/css/cssom/style-backgroundcolor-oklch.html": {
-   "fail": [
-    "Setting style.backgroundColor using oklch()"
-   ]
-  },
-  "/css/cssom/style-color-values.html": {
-   "fail": [
-    "Color function",
-    "Hex color notation",
-    "System color keyword"
-   ]
-  },
-  "/css/cssom/style-color.html": {
-   "fail": [
-    "Setting a color with a nil value and percentages should update the style",
-    "Setting an hsl color should update the style"
    ]
   },
   "/css/cssom/style-cssText-mutations.html": {
@@ -1406,8 +1008,7 @@
   },
   "/css/cssom/system-color-lowercase.html": {
    "fail": [
-    "Color with inherit keyword, with system color applied to parent",
-    "Color with upper cased letter"
+    "Color with inherit keyword, with system color applied to parent"
    ]
   },
   "/css/cssom/ttwf-cssom-doc-ext-load-count.html": {

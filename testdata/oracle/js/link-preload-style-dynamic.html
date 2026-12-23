@@ -1,0 +1,24 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>script-inserted link rel=preload as=style fires load</title></head>
+<body>
+<p>React 19 (Next.js app router) inserts <code>&lt;link rel=preload as=style&gt;</code> for a lazily loaded
+component's stylesheet and holds the transition commit until it fires load or error (decathlon.fr search
+facets stayed skeletons when it never fired).</p>
+<pre id="out"></pre>
+<script>
+var ev = {};
+function add(id, attrs) {
+  var l = document.createElement('link');
+  for (var k in attrs) l.setAttribute(k, attrs[k]);
+  ev[id] = 'none';
+  l.onload = function () { ev[id] = 'load'; };
+  l.onerror = function () { ev[id] = 'error'; };
+  document.head.appendChild(l);
+}
+add('style', {rel: 'preload', as: 'style', href: 'link-preload-style-dynamic.css'});
+add('missing', {rel: 'preload', as: 'style', href: 'link-preload-style-missing.css'});
+add('badtype', {rel: 'preload', as: 'style', type: 'text/plain', href: 'link-preload-style-dynamic.css?t'});
+add('badas', {rel: 'preload', as: 'bogus', href: 'link-preload-style-dynamic.css?a'});
+add('nomedia', {rel: 'preload', as: 'style', media: 'print', href: 'link-preload-style-dynamic.css?m'});
+</script>
+</body></html>

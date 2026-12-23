@@ -198,6 +198,7 @@ func LaunchFirefox(exe, tmpRoot string) (RefBrowser, error) {
 		return nil, err
 	}
 	if err := writeFirefoxPrefs(profile); err != nil {
+		removeProfile(profile)
 		return nil, err
 	}
 	var tb [8]byte
@@ -216,9 +217,11 @@ func LaunchFirefox(exe, tmpRoot string) (RefBrowser, error) {
 	)
 	errPipe, err := cmd.StderrPipe()
 	if err != nil {
+		removeProfile(profile)
 		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
+		removeProfile(profile)
 		return nil, err
 	}
 	f := &Firefox{cmd: cmd, profile: profile, token: token, pending: map[int64]chan bidiResponse{},
@@ -521,6 +524,7 @@ func (f *Firefox) Close() {
 		}
 		killByEnvToken(ffTokenVar + "=" + f.token)
 		killByProfile(f.profile)
+		removeProfile(f.profile)
 		unregisterLive(f)
 	})
 }

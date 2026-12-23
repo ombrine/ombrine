@@ -1,0 +1,8 @@
+{
+  "title": "script-inserted link rel=preload as=style fires load / error (React 19 suspensey stylesheets)",
+  "source": "dogfood2 shopping: decathlon.fr search results facets never hydrated; synthetic",
+  "probes": [
+    {"js": "JSON.stringify(ev)"},
+    {"js": "getComputedStyle(document.body).color", "note": "a preload does not apply the stylesheet"}
+  ]
+}

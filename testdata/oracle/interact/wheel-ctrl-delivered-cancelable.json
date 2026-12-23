@@ -1,0 +1,50 @@
+{
+  "title": "A Ctrl+wheel reaches the page as a cancelable wheel event with ctrlKey; a non-passive listener's preventDefault cancels it, preventDefault in a (default-passive) window listener is ignored",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "wheel",
+      "sel": "#c",
+      "dy": -100,
+      "mods": [
+        "Control"
+      ]
+    },
+    {
+      "do": "wheel",
+      "sel": "#c",
+      "dy": 100,
+      "mods": [
+        "Control"
+      ]
+    },
+    {
+      "do": "wheel",
+      "sel": "#d",
+      "dy": 100,
+      "mods": [
+        "Control"
+      ]
+    },
+    {
+      "do": "frames",
+      "n": 4
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "z"
+    },
+    {
+      "js": "[scrollY, sc]",
+      "note": "The page cannot scroll: headless Chromium scrolls on an uncanceled Ctrl+wheel where headful browsers zoom (and so do we)"
+    },
+    {
+      "js": "[innerWidth, devicePixelRatio, visualViewport.scale]"
+    }
+  ]
+}

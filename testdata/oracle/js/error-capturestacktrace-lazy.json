@@ -1,0 +1,21 @@
+{
+  "title": "Error.captureStackTrace: own lazy stack accessor (V8 shape), constructorOpt, non-extensible targets",
+  "source": "dogfood news round 2: error-stack-long-line-slow (captureStackTrace was the last eager stack path)",
+  "probes": [
+    {"js": "shape"},
+    {"js": "getterName"},
+    {"js": "shared"},
+    {"js": "head"},
+    {"js": "cachedHead"},
+    {"js": "hasFrames"},
+    {"js": "assigned"},
+    {"js": "plainGet"},
+    {"js": "heads"},
+    {"js": "rejects"},
+    {"js": "skipFrames"},
+    {"js": "notOnStackStack"},
+    {"js": "errShape"},
+    {"js": "errHead"},
+    {"js": "deleted"}
+  ]
+}

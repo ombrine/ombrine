@@ -42,12 +42,18 @@ type docState struct {
 	h         *host
 	scripting bool
 	removeObs func()
+	ccPart    string // JS code cache partition (webapi_glue.go codeCachePartition)
 
 	// parsing
-	parser       *htmlp.Parser
-	parsing      bool // parser is active (not closed)
-	parseSrc     string
-	parsePos     int
+	parser   *htmlp.Parser
+	parsing  bool // parser is active (not closed)
+	parseSrc string
+	parsePos int
+	stream   *docStream // the HTML still arriving (streamparse.go)
+	// navStream/navCancel: a streamed navigation response being
+	// committed (Page.commit -> loadResponse)
+	navStream    *netload.Stream
+	navCancel    func()
 	parseDone    bool
 	aborted      bool
 	scriptDepth  int
@@ -65,8 +71,13 @@ type docState struct {
 
 	// subresources
 	preloads map[preloadKey]*future
-	sheets   map[*dom.Node]*sheetLoad
-	imports  map[*css.ImportRule]*sheetLoad
+	// linkPreloads: the request each <link rel=preload/modulepreload>
+	// started (preloadlink.go)
+	linkPreloads map[*dom.Node]linkPreloadState
+	// corsPreloads are the CORS-mode speculative fetches (scripts.go)
+	corsPreloads map[corsPreloadKey]*corsPreload
+	sheets       map[*dom.Node]*sheetLoad
+	imports      map[*css.ImportRule]*sheetLoad
 	// sheetProv maps every style sheet object parsed from a fetched
 	// response (<link> and @import) to its load, whose provenance
 	// (recorded when the response arrived) decides CSSOM cssRules access
@@ -74,6 +85,8 @@ type docState struct {
 	// svgImageDocs are the SVG documents loaded as images (restricted
 	// resource mode, engine/images.go)
 	svgImageDocs map[*dom.Document]bool
+	srcMedia     map[string]css.MediaQueryList // parsed <source media> (sourceMedia, images.go)
+	svgRes       map[string]*svgResEntry       // external SVG resource documents by URL (svgres.go)
 	importScan   bool
 	fontsSeen    map[string]bool
 	fontScan     bool
@@ -81,16 +94,23 @@ type docState struct {
 	images       map[string]*imgEntry
 	imgNodes     map[*dom.Node]string
 	imgPending   map[*dom.Node]string // pending image requests (imageKey) of <img> elements
+	lazy         lazyState            // deferred loading=lazy images (lazyimg.go)
+	owner        *nodeOwner           // the document's identity in node user data (imgnode.go)
 	resCount     int
 	resBytes     int64
 	resGen       uint64
 	animGen      uint64 // the resGen bumps made by animated styles (render.go)
 	loadGen      uint64 // subresource arrivals read at paint time (tile cache)
+	imgGen       uint64 // the resGen bumps made by <img> display changes (images.go imgChanged)
+	imgDirty     []*dom.Node
+	imgDirtyAll  bool // too many imgDirty: lay out from scratch
+	treeImg      uint64
 
 	// animated images
 	anims       []*imgEntry
 	animPixels  atomic.Int64 // decoded frame pixels (budget, worker goroutines)
 	animRect    geom.Rect    // pending repaint region (document coordinates)
+	animOff     []geom.Rect  // frames changed outside the viewport: cached tiles to invalidate (anim.go)
 	animFull    bool         // pending full repaint
 	animPending bool
 	mem         docMem // decoded image/font bytes charged (imagebudget.go)
@@ -115,11 +135,15 @@ type docState struct {
 	frameRes   uint64
 
 	// viewport + scrolling
-	scrollX, scrollY float64
-	elemScroll       map[*dom.Node][2]float64
-	elemScrollGen    uint64 // bumped by element scrolling (tile cache)
-	restoreScroll    *[2]float64
-	fragmentPending  bool
+	scrollX, scrollY     float64
+	elemScroll           map[*dom.Node][2]float64
+	elemScrollGen        uint64      // bumped by element scrolling (tile cache)
+	restoreScroll        *[2]float64 // persisted scroll position still to restore (traversal, reload)
+	restoreDone          bool        // restoreScroll was applied or cancelled
+	traversal            *histEntry  // same-document traversal in progress (fireTraversal)
+	traversalFragChanged bool
+	emptyFrag            bool // url has an empty fragment (setURLFrag)
+	fragmentPending      bool
 
 	// input state
 	in inputState
@@ -145,6 +169,7 @@ type docState struct {
 	lastActivation time.Time               // last activation notification (user activation, engine/activation.go)
 	opaque         bool                    // org.IsOpaque() (kept for tests and logging)
 	unloading      bool                    // in beforeunload, pagehide or unload: no dialogs (navui.go jsDialog)
+	bf             docBF                   // main resource facts for the back/forward cache (bfcache.go)
 }
 
 func (p *Page) newDoc(u *url.URL) *docState {
@@ -253,6 +278,7 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 	ds.chainStyleInterrupt() // Abandon (hang.go)
 	ds.res.ForcedDark = p.dark
 	ds.res.SetMedia(ds.mediaEnv())
+	ds.installTimeline() // before any style is computed (animations.go)
 	doc.ActivationHook = ds.activation
 	doc.OnSelectionChange = func() { p.dirty = true }
 	removeMut := doc.AddObserver(ds.onMutation)
@@ -350,16 +376,41 @@ func (ds *docState) baseURL() *url.URL {
 	return ds.url
 }
 
-func (ds *docState) setURL(u *url.URL) {
+func (ds *docState) setURL(u *url.URL) { ds.setURLFrag(u, false) }
+
+// setURLFrag sets the document's URL; emptyFrag marks a URL with an empty
+// (non-null) fragment, a bare trailing "#", which *url.URL cannot carry:
+// the document URL string keeps the "#".
+func (ds *docState) setURLFrag(u *url.URL, emptyFrag bool) {
 	ds.url = u
-	ds.doc.URL = u.String()
+	ds.emptyFrag = emptyFrag && u.Fragment == ""
+	ds.doc.URL = ds.urlString()
 	if ds.parent == nil {
-		ds.p.setURL(u.String())
+		ds.p.setURL(ds.doc.URL)
 	}
 }
 
+// urlString serializes the document's URL, with the "#" of an empty
+// fragment.
+func (ds *docState) urlString() string {
+	if ds.emptyFrag {
+		return ds.url.String() + "#"
+	}
+	return ds.url.String()
+}
+
+// emptyFragment reports whether the URL string raw ends in an empty
+// fragment (its first "#" is its last character, ignoring the leading and
+// trailing C0 controls and spaces and the tabs and newlines the URL parser
+// strips).
+func emptyFragment(raw string) bool {
+	raw = strings.TrimRight(raw, "\x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\x0c\r\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f ")
+	i := strings.IndexByte(raw, '#')
+	return i >= 0 && i == len(raw)-1
+}
+
 func (ds *docState) checkpoint() {
-	if ds.unloaded {
+	if ds.unloaded || ds.bf.frozen {
 		return
 	}
 	ds.win.PerformMicrotaskCheckpoint()
@@ -451,6 +502,8 @@ func (ds *docState) loadResponse(resp *netload.Response) {
 	switch {
 	case isXMLDocMIME(ct):
 		ds.loadXML(resp, ct) // xmldoc.go
+	case (ct == "" || ct == "text/html") && ds.navStream != nil:
+		ds.loadStream(resp, ds.navStream, ds.navCancel) // streamparse.go
 	case ct == "" || ct == "text/html":
 		src, enc, err := netload.DecodeHTMLParent(resp.Body, header, ds.parentEncoding(), ds.url.Scheme == "file")
 		if err != nil {
@@ -533,23 +586,44 @@ func (ds *docState) loadString(src string, u *url.URL) {
 }
 
 func (ds *docState) parseStep() {
+	if ds.stream != nil {
+		ds.stream.queued = false
+	}
 	if ds.unloaded || ds.aborted || ds.parseDone {
 		return
 	}
-	end := ds.parsePos + parseChunk
-	if end >= len(ds.parseSrc) {
-		end = len(ds.parseSrc)
-	} else {
-		end = chunkEnd(ds.parseSrc, ds.parsePos, end)
-	}
-	chunk := ds.parseSrc[ds.parsePos:end]
-	ds.parsePos = end
-	ds.p.safely("parser", func() { ds.parser.Write(chunk) })
-	if ds.unloaded || ds.aborted {
-		return
+	waiting := ds.streamWaiting()
+	if avail := len(ds.parseSrc); ds.parsePos < avail {
+		end := ds.parsePos + parseChunk
+		switch {
+		case end < avail:
+			end = chunkEnd(ds.parseSrc, ds.parsePos, end)
+		case waiting:
+			// more is coming: stop after the last complete tag (chunkEnd)
+			i := strings.LastIndexByte(ds.parseSrc[ds.parsePos:], '>')
+			if i < 0 {
+				return // streamData queues the next step
+			}
+			end = ds.parsePos + i + 1
+		default:
+			end = avail
+		}
+		chunk := ds.parseSrc[ds.parsePos:end]
+		ds.parsePos = end
+		ds.p.safely("parser", func() { ds.parser.Write(chunk) })
+		if ds.unloaded || ds.aborted {
+			return
+		}
 	}
 	if ds.parsePos < len(ds.parseSrc) {
-		ds.post("networking", ds.parseStep)
+		if ds.stream != nil {
+			ds.queueParse()
+		} else {
+			ds.post("networking", ds.parseStep)
+		}
+		return
+	}
+	if waiting {
 		return
 	}
 	ds.p.safely("parser close", func() { ds.parser.Close() })
@@ -588,6 +662,9 @@ func (ds *docState) abortParsing() {
 	ds.parsing = false
 	ds.parseDone = true
 	ds.parseSrc = ""
+	if ds.stream != nil {
+		ds.stream.done = true // the fetch ends with ds.ctx (streamparse.go)
+	}
 	ds.doc.SetReadyState("complete")
 	ds.loadFired = true
 	ds.loadFiredAtomic.Store(true)
@@ -620,7 +697,9 @@ func (ds *docState) afterDeferred() {
 	ds.dclFired = true
 	ds.win.FireLifecycle("DOMContentLoaded")
 	ds.checkpoint()
-	if ds.fragmentPending || ds.url.Fragment != "" {
+	if ds.restoreScroll != nil || ds.restoreDone {
+		ds.updateTarget() // a traversal or reload restores its scroll position instead
+	} else if ds.fragmentPending || ds.url.Fragment != "" {
 		ds.scrollToFragment()
 	}
 	ds.checkLoad()
@@ -658,8 +737,14 @@ func (ds *docState) checkLoad() {
 	ds.win.FireLifecycle("pageshow")
 	ds.checkpoint()
 	if ds.restoreScroll != nil {
-		ds.scrollTo(ds.restoreScroll[0], ds.restoreScroll[1])
-		ds.restoreScroll = nil
+		// not restored while loading (the document was too short): now,
+		// clamped
+		ds.updateTarget()
+		r := ds.restoreScroll
+		ds.restoreScroll, ds.restoreDone = nil, true
+		ds.scrollTo(r[0], r[1])
+	} else if ds.restoreDone {
+		// restored early, or cancelled by the user's scrolling
 	} else if ds.url.Fragment != "" {
 		ds.scrollToFragment()
 	}
@@ -715,7 +800,7 @@ func (ds *docState) scrollToFragment() {
 	frag := ds.url.Fragment
 	if frag == "" || strings.EqualFold(frag, "top") {
 		ds.doc.SetTarget(nil)
-		if frag != "" {
+		if frag != "" || ds.emptyFrag { // "#" and "#top": the top of the document
 			ds.scrollTo(0, 0)
 		}
 		return
@@ -743,12 +828,32 @@ func (ds *docState) fireHashChange(oldURL, newURL string) {
 	})
 }
 
-// fireTraversal handles a same-document history traversal.
-func (ds *docState) fireTraversal(e *histEntry, oldURL *url.URL) {
+// fireTraversal handles a same-document history traversal (HTML
+// "update document for history step application"): popstate, then
+// "restore persisted state" (restoreTraversal), then hashchange when the
+// fragment changed.
+func (ds *docState) fireTraversal(e *histEntry, oldURL *url.URL, oldEmptyFrag bool) {
+	fragChanged := (oldURL.Fragment != e.url.Fragment || oldEmptyFrag != e.emptyFrag) && sameDocURL(oldURL, e.url)
+	oldStr, newStr := oldURL.String(), e.url.String()
+	if oldEmptyFrag {
+		oldStr += "#"
+	}
+	if e.emptyFrag {
+		newStr += "#"
+	}
 	if ps, ok := ds.win.(interface{ FirePopStateURL(state any, url string) }); ok {
-		ps.FirePopStateURL(e.state, e.url.String())
-		if e.url.Fragment == "" || !sameDocURL(oldURL, e.url) {
-			ds.scrollTo(e.scrollX, e.scrollY)
+		// the webapi window calls back RestorePersistedState right after
+		// popstate; ds.url is already the entry's URL, so it sees no
+		// fragment change and leaves hashchange to us
+		ds.traversal, ds.traversalFragChanged = e, fragChanged
+		ps.FirePopStateURL(e.state, newStr)
+		if ds.traversal == e {
+			// the window did not call back (closed, or no hook): restore now
+			ds.traversal = nil
+			ds.restoreTraversal(e, "auto", fragChanged)
+		}
+		if fragChanged {
+			ds.fireHashChange(oldStr, newStr)
 		}
 		return
 	}
@@ -759,10 +864,67 @@ func (ds *docState) fireTraversal(e *histEntry, oldURL *url.URL) {
 		ev.Detail = e.state
 		ds.win.DispatchEvent(nil, ev)
 	}
-	if oldURL.Fragment != e.url.Fragment && sameDocURL(oldURL, e.url) {
-		ds.fireHashChange(oldURL.String(), e.url.String())
+	ds.restoreTraversal(e, "auto", fragChanged)
+	if fragChanged {
+		ds.fireHashChange(oldStr, newStr)
 	}
-	ds.scrollTo(e.scrollX, e.scrollY)
+}
+
+// restoreTraversal is HTML "restore persisted state" for a same-document
+// traversal to e: with scrollRestoration "auto" the entry's persisted
+// scroll position is restored; without one (or with "manual") a changed
+// fragment is scrolled to. :target follows the entry's fragment, as in
+// Chromium and Firefox.
+func (ds *docState) restoreTraversal(e *histEntry, mode string, fragChanged bool) {
+	if mode != "manual" && e.scrollSaved {
+		ds.updateTarget()
+		ds.scrollTo(e.scrollX, e.scrollY)
+		return
+	}
+	if fragChanged {
+		ds.scrollToFragment()
+		return
+	}
+	if mode != "manual" {
+		ds.scrollTo(e.scrollX, e.scrollY)
+	}
+}
+
+// tryRestoreScroll restores the persisted scroll position of a traversal
+// or reload as soon as the document is tall (and wide) enough to reach it
+// without clamping, as Chromium does: called after each layout while the
+// document loads; the load event restores what is left, clamped.
+func (ds *docState) tryRestoreScroll(t *layout.Tree) {
+	r := ds.restoreScroll
+	if r == nil || ds.unloaded || t == nil {
+		return
+	}
+	vp := ds.viewport()
+	w, h := t.DocumentSize()
+	if h-vp.H < r[1] || (r[0] > 0 && w-vp.W < r[0]) {
+		return // not tall enough yet: retry after the next layout
+	}
+	ds.restoreScroll, ds.restoreDone = nil, true
+	ds.updateTarget()
+	ds.scrollTo(r[0], r[1])
+}
+
+// cancelRestoreScroll drops a pending scroll restoration: the user
+// scrolled the document before it could be applied.
+func (ds *docState) cancelRestoreScroll() {
+	if ds.restoreScroll != nil {
+		ds.restoreScroll, ds.restoreDone = nil, true
+	}
+}
+
+// updateTarget sets the document's target element (:target) from its
+// URL's fragment without scrolling.
+func (ds *docState) updateTarget() {
+	if f := ds.url.Fragment; f == "" || strings.EqualFold(f, "top") {
+		ds.doc.SetTarget(nil)
+		return
+	}
+	ds.doc.SetTarget(ds.fragmentTarget())
 }
 
 // ---------------------------------------------------------------------------
@@ -792,6 +954,9 @@ func (ds *docState) onMutation(m dom.MutationRecord) {
 		}
 		if t := m.Target; t != nil && t.Type == dom.ElementNode {
 			ds.childrenChanged(t)
+			if t.IsHTMLElement("picture") && t.IsConnected() {
+				ds.pictureChildrenChanged(m)
+			}
 		}
 	case dom.MutationCharacterData:
 		if t := m.Target; t != nil && t.Parent != nil {
@@ -846,6 +1011,9 @@ func (ds *docState) nodeInserted(root *dom.Node) {
 				if !n.ParserInserted() {
 					ds.prepareScript(n, false)
 				}
+			case "use":
+				ds.useChanged(n) // external sprite (svgres.go)
+				ds.smilNoteInserted(n)
 			default:
 				ds.smilNoteInserted(n)
 			}
@@ -883,8 +1051,9 @@ func (ds *docState) nodeRemoved(root *dom.Node) {
 		case n.IsHTMLElement("style"):
 			ds.styleChanged()
 		case n.IsHTMLElement("img"):
-			delete(ds.imgNodes, n)
+			ds.parkImg(n) // the element keeps its current request (imgnode.go)
 			delete(ds.imgPending, n)
+			delete(ds.lazy.pending, n)
 		case isFrameElement(n):
 			ds.frameRemoved(n)
 		}
@@ -913,12 +1082,21 @@ func (ds *docState) attrChanged(n *dom.Node, name string) {
 	switch {
 	case n.IsHTMLElement("img") && (name == "src" || name == "srcset" || name == "sizes"):
 		ds.updateImage(n)
-	case n.IsHTMLElement("link") && (name == "href" || name == "rel" || name == "media" || name == "disabled"):
+	case n.IsHTMLElement("source") && pictureSourceAttr(name) && n.Parent != nil && n.Parent.IsHTMLElement("picture"):
+		ds.pictureSourcesChanged(n.NextSibling) // relevant mutation of the imgs after it
+	case n.IsHTMLElement("img") && name == "loading" && ds.lazyDeferred(n):
+		if v, _ := n.GetAttribute("loading"); !strings.EqualFold(strings.TrimSpace(v), "lazy") {
+			ds.startLazy(n) // no longer lazy (lazyimg.go)
+		}
+	case n.IsHTMLElement("link") && (name == "href" || name == "rel" || name == "media" || name == "disabled" ||
+		name == "as" || name == "crossorigin" || name == "type"):
 		ds.linkChanged(n)
 	case n.IsHTMLElement("script") && name == "src" && !n.ParserInserted() && !n.ScriptAlreadyStarted():
 		ds.prepareScript(n, false)
 	case n.IsHTMLElement("style") && (name == "media" || name == "type"):
 		ds.styleChanged()
+	case n.Namespace == dom.NamespaceSVG && n.LocalName == "use" && name == "href":
+		ds.useChanged(n) // external sprite (svgres.go)
 	case isFrameElement(n) && (name == "src" || name == "srcdoc"):
 		if ds.frames[n] == nil {
 			ds.frameInserted(n)
@@ -958,7 +1136,7 @@ func (ds *docState) viewportChanged() {
 	ds.res.SetMedia(ds.mediaEnv())
 	ds.tree = nil
 	for n := range ds.imgNodes {
-		if n.HasAttribute("srcset") {
+		if n.HasAttribute("srcset") || inPictureWithSource(n) {
 			ds.updateImage(n)
 		}
 	}

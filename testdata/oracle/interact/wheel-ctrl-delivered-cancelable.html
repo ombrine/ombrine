@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Ctrl+wheel is dispatched to the page; a non-passive listener cancels it</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#c{width:300px;height:200px;background:#ddf}#d{width:300px;height:200px;background:#fdd}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<div id="c"></div><div id="d"></div>
+<script>var z=1,sc=0;addEventListener("scroll",function(){sc++});
+document.getElementById("c").addEventListener("wheel",function(e){
+  if(e.ctrlKey){e.preventDefault();z*=e.deltaY<0?2:0.5}
+  log("c:"+e.ctrlKey+":"+e.cancelable+":"+e.defaultPrevented+":"+Math.sign(e.deltaY));
+},{passive:false});
+addEventListener("wheel",function(e){
+  log("win:"+nm(e.target)+":"+e.ctrlKey+":"+e.defaultPrevented);
+});
+</script>
+</body></html>

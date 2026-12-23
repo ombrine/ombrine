@@ -74,6 +74,12 @@ type selFeatures struct {
 	sibling bool // + and ~ combinators (also matches inside :nth-child(2n+1) etc.)
 	nthOf   bool // :nth-child(An+B of S)
 	forms   bool // form state that depends on other elements (:valid, :default, ...)
+	// formsCross: the form pseudo-classes whose match on an element moves
+	// when another control is inserted or removed (form and fieldset
+	// validity, default buttons, radio groups); checked: :checked (an
+	// option's selectedness depends on the other options of its select)
+	formsCross bool
+	checked    bool
 }
 
 func (f *selFeatures) or(o selFeatures) {
@@ -86,6 +92,8 @@ func (f *selFeatures) or(o selFeatures) {
 	f.sibling = f.sibling || o.sibling
 	f.nthOf = f.nthOf || o.nthOf
 	f.forms = f.forms || o.forms
+	f.formsCross = f.formsCross || o.formsCross
+	f.checked = f.checked || o.checked
 }
 
 func (f *selFeatures) scanSelector(sel string) {
@@ -130,6 +138,15 @@ func (f *selFeatures) scanSelector(sel string) {
 			f.forms = true
 			break
 		}
+	}
+	for _, p := range [...]string{":valid", ":invalid", ":default", ":indeterminate"} {
+		if strings.Contains(sel, p) {
+			f.formsCross = true
+			break
+		}
+	}
+	if strings.Contains(sel, ":checked") {
+		f.checked = true
 	}
 }
 
@@ -392,7 +409,13 @@ func (fs *featSets) hasArgState(s css.ElementState) bool {
 // comment at the top of invalidate.go); resolvers that never get records
 // drop all cached styles on every Doc.Version change.
 func (r *Resolver) NoteMutation(rec dom.MutationRecord) {
+	if !r.incr {
+		r.noteAllChanged() // nothing was recorded before
+	}
 	r.incr = true
+	if rec.Target != nil {
+		r.noteChanged(rec.Target) // changes.go
+	}
 	r.layoutChanged()
 	if !r.clean {
 		return
@@ -400,9 +423,6 @@ func (r *Resolver) NoteMutation(rec dom.MutationRecord) {
 	if r.Doc.UnrecordedVersion() != r.unrec || r.feat.full || r.fs.full {
 		r.clean = false // unexplained changes in between: full flush
 		return
-	}
-	if r.sheetsDirty {
-		return // full flush pending anyway
 	}
 	switch rec.Type {
 	case dom.MutationChildList:
@@ -438,6 +458,20 @@ func sheetNode(n *dom.Node) bool {
 	return false
 }
 
+// sheetNodeChanged notes a change of a sheet node (sheetNode): <style>
+// and <link> changes re-collect the sheets at the next sync, which
+// restyles only what added and removed sheets can affect
+// (collectIncremental); <base> (sheet URLs) and <meta name=color-scheme>
+// (forced dark) changes take the full path.
+func (r *Resolver) sheetNodeChanged(n *dom.Node) {
+	r.sheetNodesGen++ // SheetNodes
+	if n.Namespace == dom.NamespaceHTML && (n.LocalName == "base" || n.LocalName == "meta") {
+		r.clean = false
+		return
+	}
+	r.sheetsDirty = true
+}
+
 // sheetAttr reports whether changing attribute name of n can change the
 // style sheets in effect.
 func sheetAttr(n *dom.Node, name string) bool {
@@ -458,6 +492,27 @@ func sheetAttr(n *dom.Node, name string) bool {
 
 // formNode reports whether n takes part in form state that other
 // elements' pseudo-classes depend on.
+// insertMovesForms reports whether inserting or removing form node n
+// may change which form pseudo-classes other elements match: the
+// pseudo-classes of the inserted element itself are matched when it is
+// styled (amazon's result pages insert buttons and inputs styled by
+// `:checked + .a-icon-radio` and `option:checked` rules: no flush).
+func (r *Resolver) insertMovesForms(n *dom.Node) bool {
+	if r.feat.formsCross {
+		return true
+	}
+	if !r.feat.checked {
+		return false
+	}
+	switch n.LocalName {
+	case "option", "optgroup", "select", "datalist":
+		return true // the selected option of a select
+	case "input":
+		return n.InputType() == "radio" // radio groups
+	}
+	return false
+}
+
 func formNode(n *dom.Node) bool {
 	if n.Type != dom.ElementNode || n.Namespace != dom.NamespaceHTML {
 		return false
@@ -475,25 +530,34 @@ func content(n *dom.Node) bool {
 }
 
 // scanInserted inspects an inserted or removed subtree for nodes that
-// need a full flush.
+// need a full flush. It also keeps the change log (changes.go): the
+// elements of a connected inserted subtree are recorded, the nodes of a
+// removed one forgotten.
 func (r *Resolver) scanInserted(root *dom.Node) {
 	count := 0
+	connected := root.IsConnected()
 	root.WalkShadowIncluding(func(n *dom.Node) bool {
 		count++
 		if count > 100000 {
 			r.clean = false
+			r.noteAllChanged() // also releases the log's entries
 			return false
+		}
+		if !connected {
+			r.forgetChanged(n)
+		} else if n.Type == dom.ElementNode {
+			r.tagChanged(n)
 		}
 		if n.Type != dom.ElementNode {
 			return n.Type == dom.DocumentFragmentNode
 		}
 		switch {
 		case sheetNode(n):
-			r.sheetsDirty = true
-		case r.feat.forms && formNode(n):
+			r.sheetNodeChanged(n)
+		case r.feat.forms && formNode(n) && r.insertMovesForms(n):
 			r.clean = false
 		}
-		return r.clean && !r.sheetsDirty
+		return r.clean
 	})
 }
 
@@ -504,8 +568,11 @@ func (r *Resolver) childListChanged(rec *dom.MutationRecord) {
 		return
 	}
 	if sheetNode(t) {
-		r.sheetsDirty = true // <style> text
-		return
+		r.sheetNodeChanged(t) // <style> text
+		if !r.clean {
+			return
+		}
+		// element children still match selectors
 	}
 	elems := false
 	addedContent, removedContent := false, false
@@ -529,13 +596,19 @@ func (r *Resolver) childListChanged(rec *dom.MutationRecord) {
 			removedContent = true
 		}
 	}
-	if !r.clean || r.sheetsDirty || t.Type != dom.ElementNode && t.Type != dom.DocumentFragmentNode {
+	if !r.clean || t.Type != dom.ElementNode && t.Type != dom.DocumentFragmentNode {
 		return
 	}
-	if r.fs.usesHas() && (r.fs.anyChild || r.hasArgNodes(rec.AddedNodes) || r.hasArgNodes(rec.RemovedNodes)) {
-		// the inserted or removed elements can flip :has() of t, its
-		// ancestors and (sibling arguments) preceding siblings
-		r.hasAnchors(t, rec.PreviousSibling)
+	if r.fs.usesHas() {
+		hc := hasChange{child: true}
+		if r.hasArgNodes(rec.AddedNodes) || r.hasArgNodes(rec.RemovedNodes) {
+			hc.nodes = r.nodeFeatures(rec.AddedNodes, rec.RemovedNodes)
+		}
+		if r.fs.anyChild || hc.nodes != nil {
+			// the inserted or removed elements can flip :has() of t, its
+			// ancestors and (sibling arguments) preceding siblings
+			r.hasAnchors(t, rec.PreviousSibling, &hc)
+		}
 	}
 	if r.feat.empty && t.Type == dom.ElementNode && (addedContent || removedContent) {
 		if r.emptyFlipped(t, rec.AddedNodes, addedContent) {
@@ -655,10 +728,19 @@ func (r *Resolver) attrChanged(rec *dom.MutationRecord) {
 		return
 	}
 	if sheetAttr(n, name) {
-		r.sheetsDirty = true
-		return
+		// the sheet set is re-collected (and diffed) at the next sync;
+		// the attribute can still matter for selectors
+		r.sheetNodeChanged(n)
+		if !r.clean {
+			return
+		}
 	}
-	if r.feat.nthOf || r.feat.forms && formNode(n) {
+	if r.feat.nthOf || r.feat.forms && formNode(n) && (stateAttr(name) || name == "id") {
+		// form state that depends on other elements (:valid of a form,
+		// :default, radio groups) moves with the attributes behind
+		// pseudo-classes and with form ids (form owners); class, style,
+		// aria-*, data-* changes on controls (amazon search results)
+		// take the targeted path
 		r.clean = false
 		return
 	}
@@ -668,6 +750,7 @@ func (r *Resolver) attrChanged(rec *dom.MutationRecord) {
 	}
 	fs := &r.fs
 	hasArg := false // the change can flip :has() anchors
+	var hc hasChange
 	switch {
 	case rec.AttributeNamespace != "" || stateAttr(name) || n.Namespace == dom.NamespaceHTML && n.LocalName == "table":
 		// xml:lang, xlink:href, attributes behind pseudo-classes (form
@@ -680,7 +763,7 @@ func (r *Resolver) attrChanged(rec *dom.MutationRecord) {
 				r.dropSubtree(s)
 			}
 		}
-		hasArg = true
+		hasArg, hc.all = true, true
 	case name == "class":
 		old := ""
 		if rec.HasOldValue {
@@ -695,12 +778,13 @@ func (r *Resolver) attrChanged(rec *dom.MutationRecord) {
 					r.applySet(n, f.ForClass(lc))
 				}
 			}
-			if !hasArg && fs.hasArg(func(h *css.FeatureFilter) bool { return h.HasClass(c) || h.HasClass(lc) }) {
+			if p := func(h *css.FeatureFilter) bool { return h.HasClass(c) || h.HasClass(lc) }; fs.hasArg(p) {
 				hasArg = true
+				hc.preds = append(hc.preds, p)
 			}
 		})
 		r.applyAttrSets(n, "class")
-		hasArg = hasArg || fs.hasArg(func(h *css.FeatureFilter) bool { return h.HasAttr("class") })
+		hc.attr(fs, "class", &hasArg)
 	case name == "id":
 		old := ""
 		if rec.HasOldValue {
@@ -718,23 +802,44 @@ func (r *Resolver) attrChanged(rec *dom.MutationRecord) {
 					r.applySet(n, f.ForID(lid))
 				}
 			}
-			if !hasArg && fs.hasArg(func(h *css.FeatureFilter) bool { return h.HasID(id) || h.HasID(lid) }) {
+			if p := func(h *css.FeatureFilter) bool { return h.HasID(id) || h.HasID(lid) }; fs.hasArg(p) {
 				hasArg = true
+				hc.preds = append(hc.preds, p)
 			}
 		}
 		r.applyAttrSets(n, "id")
-		hasArg = hasArg || fs.hasArg(func(h *css.FeatureFilter) bool { return h.HasAttr("id") })
+		hc.attr(fs, "id", &hasArg)
 	default:
 		// style, presentational hints, attributes read by the UA sheet:
 		// the element itself, plus whatever attribute selectors say
 		r.markRestyle(n, false)
 		lname := asciiLower(name)
 		r.applyAttrSets(n, lname)
-		hasArg = fs.hasArg(func(h *css.FeatureFilter) bool { return h.HasAttr(lname) })
+		hc.attr(fs, lname, &hasArg)
+	}
+	if r.usesAttr(n) {
+		// attr() in the element's or its pseudo-elements' styles
+		r.markRestyle(n, true)
 	}
 	if fs.usesHas() && (hasArg || fs.anyMut) {
-		r.hasAnchors(n.Parent, n.PrevSibling)
+		r.hasAnchors(n.Parent, n.PrevSibling, &hc)
 	}
+}
+
+// usesAttr reports whether the cached style of n or of one of its
+// pseudo-elements applied attr() (css.ComputedStyle.UsesAttr).
+func (r *Resolver) usesAttr(n *dom.Node) bool {
+	if r.cache[n].UsesAttr() {
+		return true
+	}
+	if set := r.pseudo[n]; set != nil {
+		for _, cs := range set {
+			if cs.UsesAttr() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // applyAttrSets applies the attribute sets of every sheet for attribute
@@ -832,11 +937,13 @@ func (r *Resolver) charDataChanged(n *dom.Node, old string) {
 		return
 	}
 	if sheetNode(p) {
-		r.sheetsDirty = true
-		return
+		r.sheetNodeChanged(p)
+		if !r.clean {
+			return
+		}
 	}
 	if r.fs.usesHas() && r.fs.anyMut {
-		r.hasAnchors(p, n.PrevSibling)
+		r.hasAnchors(p, n.PrevSibling, &hasChange{})
 	}
 	if !n.IsText() || !r.feat.empty {
 		return
@@ -895,6 +1002,7 @@ func (r *Resolver) dropTree(n *dom.Node) (slot bool) {
 		}
 		delete(r.cache, x)
 		delete(r.pseudo, x)
+		r.noteChanged(x)
 		dropped = true
 		return true
 	})
@@ -917,6 +1025,27 @@ func (r *Resolver) InvalidateElements(nodes []*dom.Node) {
 	}
 }
 
+// RestyleElements queues the given elements for recomputation at the
+// next sync, like a targeted restyle after a record: each new style is
+// compared with the cached one (css.DiffStyles), unchanged elements keep
+// theirs, descendants are dropped only when they can inherit the
+// difference, and a change of paint-level properties only is reported
+// through PaintChanges instead of moving the layout generation. For
+// changes the document's records do not describe, such as animated
+// values (Override results) moving on every frame. Without incremental
+// invalidation it is InvalidateElements.
+func (r *Resolver) RestyleElements(nodes []*dom.Node) {
+	if !r.incr || !r.clean {
+		r.InvalidateElements(nodes)
+		return
+	}
+	for _, n := range nodes {
+		if n != nil && n.Type == dom.ElementNode {
+			r.markRestyle(n, false)
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Invalidation sets (css.RuleFeatureSet) and targeted restyles
 
@@ -925,8 +1054,19 @@ func (r *Resolver) InvalidateElements(nodes []*dom.Node) {
 // dom.Document.AddStateObserver observer). With it, :hover, :focus,
 // :active, ... changes restyle only the elements whose matched rules
 // depend on them; without it every such change drops every cached style.
+// dom also reports custom element state changes (StateDefined: restyled
+// like the stored states) and shadow root attachment (StateFlatTree: the
+// host's flat-tree children change, so its boxes do; no style changes
+// until the shadow tree gets content, whose insertions are recorded).
 func (r *Resolver) NoteState(n *dom.Node, changed dom.ElementState) {
+	if !r.incr {
+		r.noteAllChanged() // nothing was recorded before
+	}
 	r.incr = true
+	if changed&dom.StateFlatTree != 0 && n != nil {
+		r.noteChanged(n) // changes.go (detached hosts have no boxes)
+		r.layoutChanged()
+	}
 	if !r.clean {
 		return
 	}
@@ -934,8 +1074,11 @@ func (r *Resolver) NoteState(n *dom.Node, changed dom.ElementState) {
 		r.clean = false
 		return
 	}
-	if r.sheetsDirty || n == nil || n.Type != dom.ElementNode {
+	if n == nil || n.Type != dom.ElementNode || changed&^dom.StateFlatTree == 0 {
 		return
+	}
+	if changed&^(dom.StateDefined|dom.StateFlatTree) == 0 && !n.IsConnected() {
+		return // (:defined of a detached element: nothing of it is cached)
 	}
 	if r.feat.nthOf {
 		r.clean = false // :nth-child(An+B of S): siblings' indexes can change
@@ -943,6 +1086,7 @@ func (r *Resolver) NoteState(n *dom.Node, changed dom.ElementState) {
 	}
 	fs := &r.fs
 	hasArg := false
+	var hc hasChange
 	for _, m := range stateMap {
 		if changed&m.dom == 0 {
 			continue
@@ -953,6 +1097,7 @@ func (r *Resolver) NoteState(n *dom.Node, changed dom.ElementState) {
 			}
 			if fs.hasArgState(s) {
 				hasArg = true
+				hc.states = append(hc.states, s)
 			}
 		}
 		if m.dom == dom.StateTarget {
@@ -976,11 +1121,14 @@ func (r *Resolver) NoteState(n *dom.Node, changed dom.ElementState) {
 					r.applyState(a, st)
 				}
 			}
-			hasArg = hasArg || fs.hasArgState(css.StateTargetWithin)
+			if fs.hasArgState(css.StateTargetWithin) {
+				hasArg = true
+				hc.states = append(hc.states, css.StateTargetWithin)
+			}
 		}
 	}
 	if fs.usesHas() && (hasArg || fs.anyMut) {
-		r.hasAnchors(n.Parent, n.PrevSibling)
+		r.hasAnchors(n.Parent, n.PrevSibling, &hc)
 	}
 }
 
@@ -995,6 +1143,7 @@ var stateMap = [...]struct {
 	{dom.StateFocusWithin, []css.ElementState{css.StateFocusWithin}},
 	{dom.StateVisited, []css.ElementState{css.StateVisited, css.StateLink}},
 	{dom.StateTarget, []css.ElementState{css.StateTarget}},
+	{dom.StateDefined, []css.ElementState{css.StateDefined}},
 }
 
 // applyState applies the sets of a state change on element e: the ones
@@ -1063,14 +1212,173 @@ func (r *Resolver) hasArgNodes(nodes []*dom.Node) bool {
 	return false
 }
 
-// hasAnchors invalidates the possible :has() anchors affected by a change
-// below parent (an element, or nil): parent and its ancestors and, when a
-// :has() argument has sibling relations, the preceding siblings of sib
-// (inclusive) and of every ancestor.
-func (r *Resolver) hasAnchors(parent, sib *dom.Node) {
+// hasChange describes a change for :has() invalidation by the argument
+// features it touched. A :has() group (css.HasRule) is concerned when
+// its argument mentions one of them, when any mutation can flip it, or
+// when all is set.
+type hasChange struct {
+	all    bool                            // every group (features not tracked)
+	preds  []func(*css.FeatureFilter) bool // feature tests on an argument filter
+	states []css.ElementState              // changed element states
+	child  bool                            // an element was inserted or removed
+	nodes  *featureBag                     // features of inserted/removed subtrees
+}
+
+// attr adds a change of attribute name (ASCII lowercase) and sets
+// *hasArg when a :has() argument of some sheet mentions it.
+func (hc *hasChange) attr(fs *featSets, name string, hasArg *bool) {
+	p := func(h *css.FeatureFilter) bool { return h.HasAttr(name) }
+	if fs.hasArg(p) {
+		*hasArg = true
+		hc.preds = append(hc.preds, p)
+	}
+}
+
+func (hc *hasChange) concerns(h *css.HasRule) bool {
+	if hc.all || h.AnyMut || hc.child && h.AnyChild {
+		return true
+	}
+	for _, p := range hc.preds {
+		if p(&h.Args) {
+			return true
+		}
+	}
+	for _, s := range hc.states {
+		if h.States[s] {
+			return true
+		}
+	}
+	return hc.nodes != nil && hc.nodes.selectedBy(&h.Args)
+}
+
+// featureBag holds the features (tags, ids, classes, attribute names) of
+// the elements of some subtrees, in the forms matchesFilter looks up.
+type featureBag struct {
+	all                       bool // too many to keep: every filter selects them
+	tags, ids, classes, attrs map[string]struct{}
+}
+
+// maxBagFeatures bounds a featureBag.
+const maxBagFeatures = 1024
+
+func (b *featureBag) add(m *map[string]struct{}, k string, n *int) {
+	if *m == nil {
+		*m = map[string]struct{}{}
+	}
+	if _, ok := (*m)[k]; !ok {
+		(*m)[k] = struct{}{}
+		*n++
+	}
+}
+
+func (b *featureBag) selectedBy(f *css.FeatureFilter) bool {
+	if b.all || f.All() {
+		return true
+	}
+	if f.Empty() {
+		return false
+	}
+	if f.UsesTags() {
+		for k := range b.tags {
+			if f.HasTag(k) {
+				return true
+			}
+		}
+	}
+	if f.UsesIDs() {
+		for k := range b.ids {
+			if f.HasID(k) {
+				return true
+			}
+		}
+	}
+	if f.UsesClasses() {
+		for k := range b.classes {
+			if f.HasClass(k) {
+				return true
+			}
+		}
+	}
+	if f.UsesAttrs() {
+		for k := range b.attrs {
+			if f.HasAttr(k) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// nodeFeatures collects the features of the elements of the subtrees.
+func (r *Resolver) nodeFeatures(lists ...[]*dom.Node) *featureBag {
+	b := &featureBag{}
+	q := r.quirks()
+	count, n := 0, 0
+	for _, nodes := range lists {
+		for _, root := range nodes {
+			root.WalkShadowIncluding(func(x *dom.Node) bool {
+				if count++; count > 100000 || n > maxBagFeatures {
+					b.all = true
+					return false
+				}
+				if x.Type != dom.ElementNode {
+					return x.Type == dom.DocumentFragmentNode
+				}
+				b.add(&b.tags, asciiLower(x.LocalName), &n)
+				if id := x.ID(); id != "" {
+					b.add(&b.ids, id, &n)
+					if q {
+						b.add(&b.ids, asciiLower(id), &n)
+					}
+				}
+				for _, c := range x.ClassList() {
+					b.add(&b.classes, c, &n)
+					if q {
+						b.add(&b.classes, asciiLower(c), &n)
+					}
+				}
+				for i := range x.Attrs {
+					b.add(&b.attrs, asciiLower(x.Attrs[i].Name), &n)
+				}
+				return true
+			})
+			if b.all {
+				return b
+			}
+		}
+	}
+	return b
+}
+
+// hasAnchors invalidates the possible :has() anchors affected by change
+// hc below parent (an element, or nil): parent and its ancestors and,
+// when a concerned :has() argument has sibling relations, the preceding
+// siblings of sib (inclusive) and of every ancestor. Only the :has()
+// groups hc concerns are applied (all of a sheet's :has() when it could
+// not keep groups).
+func (r *Resolver) hasAnchors(parent, sib *dom.Node, hc *hasChange) {
+	type anchorSet struct {
+		anchors *css.FeatureFilter
+		set     *css.InvalidationSet
+	}
+	var sets []anchorSet
 	sibling := false
 	for _, f := range r.fs.has {
-		sibling = sibling || f.HasSibling()
+		rules, ok := f.HasRules()
+		if !ok {
+			sets = append(sets, anchorSet{f.HasAnchors(), f.HasInvalidation()})
+			sibling = sibling || f.HasSibling()
+			continue
+		}
+		for _, h := range rules {
+			if hc.concerns(h) {
+				sets = append(sets, anchorSet{&h.Anchors, &h.Set})
+				sibling = sibling || h.Sibling
+			}
+		}
+	}
+	if len(sets) == 0 {
+		return
 	}
 	steps := 0
 	check := func(x *dom.Node) bool {
@@ -1081,9 +1389,9 @@ func (r *Resolver) hasAnchors(parent, sib *dom.Node) {
 		if x.Type != dom.ElementNode {
 			return true
 		}
-		for _, f := range r.fs.has {
-			if r.matchesFilter(x, f.HasAnchors()) {
-				r.applySet(x, f.HasInvalidation())
+		for _, a := range sets {
+			if r.matchesFilter(x, a.anchors) {
+				r.applySet(x, a.set)
 			}
 		}
 		return r.clean
@@ -1095,8 +1403,24 @@ func (r *Resolver) hasAnchors(parent, sib *dom.Node) {
 			}
 		}
 	}
+	// On the ancestor chain, the descendants of an anchor are descendants
+	// of every anchor above it: each set's descendant part is applied
+	// once, at its topmost matching ancestor (with anchors that select
+	// every element, applying it at each ancestor walked the document
+	// once per ancestor, or dropped it whole once per ancestor).
+	top := make([]*dom.Node, len(sets))
 	for a := parent; a != nil && a.Type == dom.ElementNode; a = a.Parent {
-		if !check(a) {
+		if steps++; steps > maxAnchorWalk {
+			r.clean = false
+			return
+		}
+		for i, as := range sets {
+			if r.matchesFilter(a, as.anchors) {
+				r.applySetParts(a, as.set, false)
+				top[i] = a
+			}
+		}
+		if !r.clean {
 			return
 		}
 		if sibling {
@@ -1105,6 +1429,11 @@ func (r *Resolver) hasAnchors(parent, sib *dom.Node) {
 					return
 				}
 			}
+		}
+	}
+	for i, as := range sets {
+		if top[i] != nil && r.clean {
+			r.applyDesc(top[i], &as.set.Desc, as.set.Pseudo)
 		}
 	}
 }
@@ -1145,6 +1474,12 @@ func (r *Resolver) matchesFilter(x *dom.Node, f *css.FeatureFilter) bool {
 
 // applySet applies an invalidation set for a feature change on element e.
 func (r *Resolver) applySet(e *dom.Node, s *css.InvalidationSet) {
+	r.applySetParts(e, s, true)
+}
+
+// applySetParts is applySet; desc false leaves out the set's descendant
+// part (the caller applies it at an ancestor of e).
+func (r *Resolver) applySetParts(e *dom.Node, s *css.InvalidationSet, desc bool) {
 	if s == nil || !r.clean {
 		return
 	}
@@ -1155,7 +1490,9 @@ func (r *Resolver) applySet(e *dom.Node, s *css.InvalidationSet) {
 	if s.Self {
 		r.markRestyle(e, s.Pseudo)
 	}
-	r.applyDesc(e, &s.Desc, s.Pseudo)
+	if desc {
+		r.applyDesc(e, &s.Desc, s.Pseudo)
+	}
 	if s.SibMax == 0 {
 		return
 	}
@@ -1182,6 +1519,10 @@ func (r *Resolver) applyDesc(e *dom.Node, f *css.FeatureFilter, pseudo bool) {
 	if _, ok := r.cache[e]; !ok {
 		return // no cached descendants (invariant)
 	}
+	if d := f.MaxDepth(); d > 0 {
+		r.restyleLevels(e, d, pseudo, 0) // "x:first-child > *"
+		return
+	}
 	if f.All() {
 		r.dropDescendants(e)
 		return
@@ -1207,6 +1548,50 @@ func (r *Resolver) applyDesc(e *dom.Node, f *css.FeatureFilter, pseudo bool) {
 		}
 		return r.clean
 	})
+}
+
+// restyleLevels restyles (recomputes and compares) the cached elements
+// down to levels below e in the shadow-including tree, as matched by a
+// depth-limited descendant filter (css.FeatureFilter.MaxDepth).
+func (r *Resolver) restyleLevels(e *dom.Node, levels int, pseudo bool, steps int) int {
+	visit := func(c *dom.Node) {
+		if !r.clean {
+			return
+		}
+		if c.Type == dom.DocumentFragmentNode { // (shadow root)
+			for x := c.FirstChild; x != nil && r.clean; x = x.NextSibling {
+				if x.Type == dom.ElementNode {
+					steps = r.restyleLevel(x, levels, pseudo, steps)
+				}
+			}
+			return
+		}
+		if c.Type == dom.ElementNode {
+			steps = r.restyleLevel(c, levels, pseudo, steps)
+		}
+	}
+	if sr := e.ShadowRoot(); sr != nil {
+		visit(sr)
+	}
+	for c := e.FirstChild; c != nil && r.clean; c = c.NextSibling {
+		visit(c)
+	}
+	return steps
+}
+
+func (r *Resolver) restyleLevel(x *dom.Node, levels int, pseudo bool, steps int) int {
+	if _, ok := r.cache[x]; !ok {
+		return steps // no cached descendants (invariant)
+	}
+	if steps++; steps > maxAnchorWalk {
+		r.dropSubtree(x) // past the budget: no filtering
+		return steps
+	}
+	r.markRestyle(x, pseudo)
+	if levels > 1 {
+		steps = r.restyleLevels(x, levels-1, pseudo, steps)
+	}
+	return steps
 }
 
 // dropDescendants drops the cached styles of e's shadow-including
@@ -1300,6 +1685,7 @@ func (r *Resolver) flushRestyle() {
 			// boxes may appear, disappear or change in any way
 			delete(r.pseudo, e)
 			r.layoutChanged()
+			r.noteChanged(e)
 		}
 		ch := css.DiffStyles(old, cs)
 		if ch == 0 {
@@ -1307,8 +1693,13 @@ func (r *Resolver) flushRestyle() {
 		}
 		delete(r.pseudo, e) // they inherit from e's style
 		r.cache[e] = cs
+		r.noteChanged(e)
 		if ch&css.StyleInherited != 0 || r.ForcedDark && parent == nil {
-			r.dropDescendants(e)
+			if names, ok := css.CustomOnlyChange(old, cs); ok && !r.ForcedDark && r.Engine.CustomRebaseSafe(&names) {
+				r.reinheritCustom(e, old.Custom, cs.Custom, &names) // reinherit.go
+			} else {
+				r.dropDescendants(e)
+			}
 		} else {
 			r.dropInheritingChildren(e)
 		}
@@ -1347,6 +1738,7 @@ func (r *Resolver) dropInheritingChildren(e *dom.Node) {
 // layoutChanged records a change that may affect layout (Settle).
 func (r *Resolver) layoutChanged() {
 	r.layoutGen++
+	clear(r.paintNodes) // the backing array must not keep removed elements alive
 	r.paintNodes = r.paintNodes[:0]
 }
 

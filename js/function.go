@@ -16,6 +16,8 @@ type NativeFunc func(rt *Runtime, this Value, args []Value) (Value, error)
 
 type funcData struct {
 	kind      funcKind
+	plain     bool  // closure callable inline by the VM
+	instSlots uint8 // constructors: named properties instances end up with (slots presizing)
 	native    nativeFn
 	code      *FuncCode
 	env       *Env
@@ -23,8 +25,6 @@ type funcData struct {
 	fields    *Object    // class instance field initializer
 	lexFunc   *Object    // arrows: enclosing non-arrow function
 	bound     *boundFunc // fkBound
-	plain     bool       // closure callable inline by the VM
-	instSlots uint8      // constructors: named properties instances end up with (slots presizing)
 	hostClass *Class
 }
 
@@ -118,6 +118,39 @@ func (rt *Runtime) closureShapes() *closureShapeSet {
 		}
 	}
 	return rt.clShapes
+}
+
+// ctorPrototype returns the own "prototype" data property of the
+// constructor fo for an inline [[Construct]] (getOwnDataNoSide). The slot
+// is cached per shape: ordinary functions share closureShapes().withProto
+// and class constructors a few shapes, so this avoids a lookup per new.
+func (rt *Runtime) ctorPrototype(fo *Object) (Value, bool) {
+	sh := fo.shape
+	c := &rt.ctorProto
+	for i := range c.shape {
+		if c.shape[i] == sh && c.ver[i] == sh.version {
+			return fo.slots[c.slot[i]], true
+		}
+	}
+	k := wkey("prototype")
+	s := sh.lookup(k)
+	if s < 0 || sh.props[s].flags&pAccessor != 0 || fo.ex != nil {
+		return fo.getOwnDataNoSide(k)
+	}
+	if !sh.dict {
+		i := c.next % uint8(len(c.shape))
+		c.next = i + 1
+		c.shape[i], c.ver[i], c.slot[i] = sh, sh.version, int32(s)
+	}
+	return fo.slots[s], true
+}
+
+// ctorProtoCache is the per-shape slot cache of ctorPrototype.
+type ctorProtoCache struct {
+	shape [2]*Shape
+	ver   [2]uint32
+	slot  [2]int32
+	next  uint8
 }
 
 // Closures are allocated as one block: the function object, its own
@@ -274,6 +307,16 @@ func (rt *Runtime) call(fn *Object, this Value, args []Value) (Value, error) {
 	case fkNative:
 		if err := rt.enterCall(); err != nil {
 			return Undefined, err
+		}
+		if this.kind == KindObject {
+			if h, ok := this.obj().ex.(*hostExotic); ok {
+				if fw, ok := h.hooks.(HostCallForwarder); ok {
+					if v, handled, err := h.hookForward(rt, fw, fn, args); handled {
+						rt.callDepth--
+						return v, err
+					}
+				}
+			}
 		}
 		inNative, inflight := rt.mem.inNative, rt.mem.inflight
 		rt.mem.inNative = true

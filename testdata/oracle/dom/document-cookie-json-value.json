@@ -1,0 +1,9 @@
+{
+  "title": "document.cookie accepts values containing double quotes (JSON consent cookies)",
+  "source": "original (dogfood: service-public.fr Orejime consent cookie)",
+  "probes": [
+    {
+      "js": "document.cookie.split('; ').filter(function(s){return s.indexOf('zz')===0}).sort()"
+    }
+  ]
+}

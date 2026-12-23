@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Clicking a link with href="#" must not reload the page</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#a{position:absolute;left:20px;top:20px;display:block;width:120px;height:30px;background:#036;color:#fff}</style>
+<script>sessionStorage.loads=String((+sessionStorage.loads||0)+1);window.state="fresh";var L=[];addEventListener("hashchange",function(e){L.push("hash:"+e.newURL.slice(-1)+":"+e.oldURL.slice(-1))});addEventListener("popstate",function(){L.push("pop")})</script>
+</head>
+<body>
+<a id=a href="#">Toggle</a><button id=s style="position:fixed;top:60px;left:20px" onclick="scrollTo(0,500)">down</button><div style="height:3000px"></div>
+<script>document.getElementById('a').addEventListener('click',function(){window.state="clicked"})</script>
+</body></html>

@@ -1,0 +1,13 @@
+{
+  "title": "math functions: tree counting, relative units in non-length math, simplification",
+  "probes": [
+    {"css": "#a", "prop": "z-index"},
+    {"css": "#c", "prop": "z-index"},
+    {"css": "#b", "prop": "width"},
+    {"css": "#b", "prop": "rotate"},
+    {"css": "#b", "prop": "opacity"},
+    {"css": "#b", "prop": "transition-delay"},
+    {"css": "#q", "prop": "text-indent"},
+    {"js": "document.getElementById('s').style.cssText"}
+  ]
+}

@@ -23,6 +23,9 @@ import (
 //     never change in place (a discarded bitmap gets a new buffer, which is a
 //     new key, and evictImage drops its reductions). Canvas bitmaps,
 //     animation buffers and other sources are refused.
+//   - scaled: resampled pixels of those bitmaps drawn at a device size and
+//     position (gfx.ScaledCache): the bilinear/bicubic resampling of every
+//     photo on every repaint. Same sources and invalidation as mips.
 //   - svgs: rasters of SVG image documents by device size (DPR included),
 //     valid while ds.loadGen is unchanged (bumped when an image or web font
 //     finishes loading: a data: subresource of the SVG or a font it uses;
@@ -40,10 +43,11 @@ var (
 )
 
 type paintCache struct {
-	srcs  map[*image.RGBA]*imgEntry // bitmaps whose reductions may be cached
-	mips  map[gfx.MipKey]*paintCacheEnt
-	svgs  map[svgRasterKey]*paintCacheEnt
-	bytes int64
+	srcs   map[*image.RGBA]*imgEntry // bitmaps whose reductions may be cached
+	mips   map[gfx.MipKey]*paintCacheEnt
+	scaled map[gfx.ScaledKey]*paintCacheEnt
+	svgs   map[svgRasterKey]*paintCacheEnt
+	bytes  int64
 }
 
 type svgRasterKey struct {
@@ -53,6 +57,7 @@ type svgRasterKey struct {
 
 type paintCacheEnt struct {
 	mip     *gfx.Mip
+	scaled  *gfx.Scaled
 	img     *image.RGBA
 	gen     uint64 // ds.loadGen of an SVG raster
 	cost    int64
@@ -80,12 +85,18 @@ func (ds *docState) mipCache() gfx.MipCache { return docMipCache{ds} }
 
 type docMipCache struct{ ds *docState }
 
+// cacheableSource reports whether the paint derived from bitmap src with
+// pixel buffer pix may be cached.
+func (pc *paintCache) cacheableSource(ds *docState, src *image.RGBA, pix *uint8) bool {
+	e := pc.srcs[src]
+	return e != nil && !ds.unloaded && !e.evicted && e.anim == nil && e.rgba == src && e.rgba.Stride != 0 &&
+		len(e.rgba.Pix) != 0 && &e.rgba.Pix[0] == pix
+}
+
 func (m docMipCache) LoadMip(k gfx.MipKey) (*gfx.Mip, bool) {
 	ds := m.ds
 	pc := &ds.pcache
-	e := pc.srcs[k.Src]
-	if e == nil || ds.unloaded || e.evicted || e.anim != nil || e.rgba != k.Src || e.rgba.Stride == 0 ||
-		len(e.rgba.Pix) == 0 || &e.rgba.Pix[0] != k.Pix {
+	if !pc.cacheableSource(ds, k.Src, k.Pix) {
 		return nil, false
 	}
 	if ent := pc.mips[k]; ent != nil {
@@ -104,6 +115,31 @@ func (m docMipCache) StoreMip(k gfx.MipKey, mip *gfx.Mip) {
 	ent := &paintCacheEnt{mip: mip}
 	if pc.add(ds, ent, mip.Bytes()) {
 		pc.mips[k] = ent
+	}
+}
+
+func (m docMipCache) LoadScaled(k gfx.ScaledKey) (*gfx.Scaled, bool) {
+	ds := m.ds
+	pc := &ds.pcache
+	if !pc.cacheableSource(ds, k.Src, k.Pix) {
+		return nil, false
+	}
+	if ent := pc.scaled[k]; ent != nil {
+		ent.lastUse = ds.p.mem.tick
+		return ent.scaled, true
+	}
+	return nil, true
+}
+
+func (m docMipCache) StoreScaled(k gfx.ScaledKey, s *gfx.Scaled) {
+	ds := m.ds
+	pc := &ds.pcache
+	if pc.scaled == nil {
+		pc.scaled = map[gfx.ScaledKey]*paintCacheEnt{}
+	}
+	ent := &paintCacheEnt{scaled: s}
+	if pc.add(ds, ent, s.Bytes()) {
+		pc.scaled[k] = ent
 	}
 }
 
@@ -147,7 +183,7 @@ func (pc *paintCache) add(ds *docState, ent *paintCacheEnt, cost int64) bool {
 	if cost <= 0 || cost > paintCacheMax/4 || ds.unloaded {
 		return false
 	}
-	for pc.bytes+cost > paintCacheMax || len(pc.mips)+len(pc.svgs) >= paintCacheEntries {
+	for pc.bytes+cost > paintCacheMax || len(pc.mips)+len(pc.scaled)+len(pc.svgs) >= paintCacheEntries {
 		if !pc.evictLRU(ds, ^uint64(0)) {
 			return false
 		}
@@ -177,40 +213,55 @@ func (pc *paintCache) drop(ds *docState, ent *paintCacheEnt) {
 // "before". It reports whether one was dropped.
 func (pc *paintCache) evictLRU(ds *docState, before uint64) bool {
 	var (
-		best    *paintCacheEnt
-		bestMip gfx.MipKey
-		bestSVG svgRasterKey
-		isMip   bool
+		best       *paintCacheEnt
+		bestMip    gfx.MipKey
+		bestScaled gfx.ScaledKey
+		bestSVG    svgRasterKey
+		kind       int // 0 mip, 1 scaled, 2 svg
 	)
 	for k, e := range pc.mips {
 		if e.lastUse < before && (best == nil || e.lastUse < best.lastUse) {
-			best, bestMip, isMip = e, k, true
+			best, bestMip, kind = e, k, 0
+		}
+	}
+	for k, e := range pc.scaled {
+		if e.lastUse < before && (best == nil || e.lastUse < best.lastUse) {
+			best, bestScaled, kind = e, k, 1
 		}
 	}
 	for k, e := range pc.svgs {
 		if e.lastUse < before && (best == nil || e.lastUse < best.lastUse) {
-			best, bestSVG, isMip = e, k, false
+			best, bestSVG, kind = e, k, 2
 		}
 	}
 	if best == nil {
 		return false
 	}
 	pc.drop(ds, best)
-	if isMip {
+	switch kind {
+	case 0:
 		delete(pc.mips, bestMip)
-	} else {
+	case 1:
+		delete(pc.scaled, bestScaled)
+	default:
 		delete(pc.svgs, bestSVG)
 	}
 	return true
 }
 
-// dropSource drops the reductions of bitmap src (its pixels were
-// discarded).
+// dropSource drops the reductions and resampled copies of bitmap src (its
+// pixels were discarded).
 func (pc *paintCache) dropSource(ds *docState, src *image.RGBA) {
 	for k, e := range pc.mips {
 		if k.Src == src {
 			pc.drop(ds, e)
 			delete(pc.mips, k)
+		}
+	}
+	for k, e := range pc.scaled {
+		if k.Src == src {
+			pc.drop(ds, e)
+			delete(pc.scaled, k)
 		}
 	}
 }
@@ -235,5 +286,5 @@ func (p *Page) trimPaintCaches(need int64) bool {
 // paintCacheStats reports a document's cache entries and bytes (tests).
 func (ds *docState) paintCacheStats() string {
 	pc := &ds.pcache
-	return "mips=" + strconv.Itoa(len(pc.mips)) + " svgs=" + strconv.Itoa(len(pc.svgs)) + " bytes=" + strconv.FormatInt(pc.bytes, 10)
+	return "mips=" + strconv.Itoa(len(pc.mips)) + " scaled=" + strconv.Itoa(len(pc.scaled)) + " svgs=" + strconv.Itoa(len(pc.svgs)) + " bytes=" + strconv.FormatInt(pc.bytes, 10)
 }

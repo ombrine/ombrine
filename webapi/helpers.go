@@ -15,7 +15,85 @@ const AF = Array.from, OTS = Object.prototype.toString, isView = ArrayBuffer.isV
 const apply = Function.prototype.apply, AB = ArrayBuffer;
 const ESt = Error.prototype.toString;
 const abLen = Object.getOwnPropertyDescriptor(AB.prototype, "byteLength").get;
+const RDP = Reflect.defineProperty, RSet = Reflect.set, SymIt = Symbol.iterator, TE = TypeError;
+const call = Function.prototype.call.bind(Function.prototype.call);
+const ROK = Reflect.ownKeys, RGOPD = Reflect.getOwnPropertyDescriptor, RA = Reflect.apply;
 return {
+  // runs member k of interface prototype (or [Global]) p on self, an
+  // object of this realm, for a call from another realm (binding.go
+  // forwardForeign); [LegacyUnforgeable] members are own properties of self
+  forward: (p, k, setter, self, args) => {
+    const d = RGOPD(p, k) || RGOPD(self, k);
+    if (!d) throw new TE("Illegal invocation");
+    if ("value" in d) return RA(d.value, self, args);
+    if (setter) { if (d.set) RA(d.set, self, [args[0]]); return undefined; }
+    return d.get ? RA(d.get, self, []) : undefined;
+  },
+  // the own string-keyed accessor properties of o, flattened as
+  // [key, get, set, enumerable, configurable, ...] (cross-window membrane)
+  ownAccessors: (o) => {
+    const r = [];
+    for (const k of ROK(o)) {
+      if (typeof k !== "string") continue;
+      const d = RGOPD(o, k);
+      if (d && (d.get || d.set)) r.push(k, d.get, d.set, !!d.enumerable, !!d.configurable);
+    }
+    return r;
+  },
+  // the ECMAScript built-in functions reachable from the global
+  // constructors and namespaces, flattened as [path, fn, ...] (membrane
+  // forwarding of built-ins called on another realm's objects, frames.go)
+  builtins: (g) => {
+    const r = [], seen = new Set();
+    const add = (path, f) => { if (typeof f === "function" && !seen.has(f)) { seen.add(f); r.push(path, f); } };
+    const walk = (path, o) => {
+      if (o === null || (typeof o !== "object" && typeof o !== "function")) return;
+      for (const k of ROK(o)) {
+        const d = RGOPD(o, k);
+        if (!d) continue;
+        const kn = typeof k === "string" ? k : "@" + String(k);
+        if ("value" in d) add(path + "." + kn, d.value);
+        else { add("get " + path + "." + kn, d.get); add("set " + path + "." + kn, d.set); }
+      }
+    };
+    const names = ["Object", "Function", "Array", "String", "Number", "Boolean", "Symbol", "BigInt", "Date", "RegExp",
+      "Error", "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry", "Promise", "ArrayBuffer",
+      "SharedArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array",
+      "Int32Array", "Uint32Array", "Float16Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array",
+      "Reflect", "JSON", "Math", "Atomics", "Iterator"];
+    for (const n of names) {
+      const d = RGOPD(g, n);
+      const c = d && d.value;
+      if (!c) continue;
+      add(n, c);
+      walk(n, c);
+      if (typeof c === "function" && c.prototype) walk(n + ".prototype", c.prototype);
+    }
+    const TA = Object.getPrototypeOf(Int8Array);
+    walk("%TypedArray%", TA);
+    walk("%TypedArray%.prototype", TA.prototype);
+    return r;
+  },
+  // Set(o, k, v, false): a refused assignment is not an error
+  setNoThrow: (o, k, v) => RSet(o, k, v),
+  // CreateDataProperty: false when o refuses the definition
+  createDataProp: (o, k, v) => RDP(o, k, {value: v, writable: true, enumerable: true, configurable: true}),
+  // WebIDL sequence<T> conversion (3.2.27): GetMethod(V, @@iterator) once,
+  // then iterate; at most max values.
+  sequence: (v, max) => {
+    const m = v[SymIt];
+    if (typeof m !== "function") throw new TE("The object must have a callable @@iterator property.");
+    const it = call(m, v);
+    if (it === null || (typeof it !== "object" && typeof it !== "function")) throw new TE("Result of the Symbol.iterator method is not an object");
+    const next = it.next, out = [];
+    for (;;) {
+      const r = call(next, it);
+      if (r === null || (typeof r !== "object" && typeof r !== "function")) throw new TE("Iterator result is not an object");
+      if (r.done) return out;
+      if (out.length >= max) return out; // our resource cap: the rest is ignored
+      out[out.length] = r.value;
+    }
+  },
   arrayFrom: (x) => AF(x),
   tag: (v) => OTS.call(v),
   isView: (v) => isView(v),
@@ -70,6 +148,7 @@ func (w *Window) initHelpers() {
 		panic("webapi: helper script failed: " + err.Error())
 	}
 	w.helpers = v.Object()
+	w.captureIterIntrinsics()
 }
 
 // helper returns a helper function by name.

@@ -29,6 +29,7 @@ type MatchContext struct {
 	scopeRoot Element // @scope root for the rule being matched
 	nthCache  map[nthKey]int
 	nestMemo  map[nestKey]bool
+	hasMemo   *hasMemo // negative :has() results (hasmemo.go); nil: none
 }
 
 // nthKey caches sibling indexes. An "of S" count depends on S's matching
@@ -194,18 +195,8 @@ func matchComplex(s *Selector, idx int, e Element, ctx *MatchContext) matchResul
 	if comb == CombNextSibling || comb == CombSubsequentSibling {
 		notFound = mrRestartDescendant
 	}
-	next := func(x Element) Element {
-		if ctx.ScopeHost != nil && sameElement(x, ctx.ScopeHost) {
-			return nil
-		}
-		switch comb {
-		case CombChild, CombDescendant:
-			return parentOf(x)
-		default:
-			return prevOf(x)
-		}
-	}
-	cand := next(e)
+	up := comb == CombChild || comb == CombDescendant
+	cand := nextCandidate(e, up, ctx)
 	for {
 		if cand == nil {
 			return notFound
@@ -219,8 +210,21 @@ func matchComplex(s *Selector, idx int, e Element, ctx *MatchContext) matchResul
 		case r == mrRestartDescendant && comb == CombSubsequentSibling:
 			return r
 		}
-		cand = next(cand)
+		cand = nextCandidate(cand, up, ctx)
 	}
+}
+
+// nextCandidate steps from x to the next element a combinator can reach:
+// the parent (up) or the previous sibling. Combinators do not leave the
+// shadow tree through the featureless scope host.
+func nextCandidate(x Element, up bool, ctx *MatchContext) Element {
+	if ctx.ScopeHost != nil && sameElement(x, ctx.ScopeHost) {
+		return nil
+	}
+	if up {
+		return parentOf(x)
+	}
+	return prevOf(x)
 }
 
 func matchCompound(c *compound, e Element, ctx *MatchContext) bool {
@@ -262,13 +266,17 @@ func matchSimple(s *simple, e Element, ctx *MatchContext) bool {
 	case skUniversal:
 		return matchNS(s, e)
 	case skType:
+		ln := e.LocalName()
+		if ln != s.name && ln != s.nameRaw {
+			return false // cheap reject before the namespace and HTML checks
+		}
 		if !matchNS(s, e) {
 			return false
 		}
 		if isHTML(e) {
-			return e.LocalName() == s.name
+			return ln == s.name
 		}
-		return e.LocalName() == s.nameRaw
+		return ln == s.nameRaw
 	case skID:
 		id := e.ID()
 		if ctx.Quirks {
@@ -765,6 +773,21 @@ func matchHas(list SelectorList, e Element, ctx *MatchContext) bool {
 					return false
 				}
 			}
+			continue
+		}
+		if ctx.memoUsable(e) && monotoneHas(s) {
+			if ctx.hasMemo.knownNo(s, e) {
+				continue
+			}
+			for c := firstOf(e); c != nil; c = nextOf(c) {
+				if hasSearch(s, c, ctx, true) {
+					return true
+				}
+				if ctx.steps > maxMatchSteps {
+					return false
+				}
+			}
+			ctx.hasMemo.noteNo(s, e)
 			continue
 		}
 		for c := firstOf(e); c != nil; c = nextOf(c) {

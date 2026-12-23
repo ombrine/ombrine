@@ -22,6 +22,25 @@ type bfc struct {
 	botL, botR float64 // lowest left / right float bottom edge; -Inf if none
 	liveY      float64 // floats with bottom <= liveY are not in live
 	live       []fl    // floats with bottom > liveY, in insertion order
+
+	// qMin is the highest (smallest) y of the float queries made since
+	// the innermost open layoutStart on this BFC (incremental.go: a
+	// non-BFC box is cached when no float reaches down to its queries).
+	qMin float64
+}
+
+// noteQuery records a float query at y (incremental layout, qMin): also
+// made when the BFC has no floats, whose answer a cached layout reuses.
+func (f *bfc) noteQuery(y float64) {
+	if f != nil && y < f.qMin {
+		f.qMin = y
+	}
+}
+
+// maxBottom returns the lowest float bottom edge (-Inf without floats).
+func (f *bfc) maxBottom() float64 {
+	f.sync()
+	return math.Max(f.botL, f.botR)
 }
 
 type fl struct {
@@ -101,6 +120,7 @@ func (f *bfc) bottom(clear css.Clear) float64 {
 // band returns the horizontal space [left, right] available at vertical
 // band [y, y+h) within container edges [x0, x1].
 func (f *bfc) band(y, h, x0, x1 float64) (float64, float64) {
+	f.noteQuery(y)
 	left, right := x0, x1
 	if h <= 0 {
 		h = 0.01
@@ -120,6 +140,7 @@ func (f *bfc) band(y, h, x0, x1 float64) (float64, float64) {
 
 // nextEdge returns the smallest float bottom edge > y (or +Inf).
 func (f *bfc) nextEdge(y float64) float64 {
+	f.noteQuery(y)
 	best := math.Inf(1)
 	for _, p := range f.candidates(y) {
 		b := p.y + p.h
@@ -132,6 +153,7 @@ func (f *bfc) nextEdge(y float64) float64 {
 
 // hasFloatsBelow reports whether any float extends below y.
 func (f *bfc) hasFloatsBelow(y float64) bool {
+	f.noteQuery(y)
 	f.sync()
 	return math.Max(f.botL, f.botR) > y
 }

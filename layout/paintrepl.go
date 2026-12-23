@@ -278,7 +278,25 @@ func (p *painter) paintInputText(b *Box, r geom.Rect, label string, placeholder,
 	}
 	lh := p.t.lc.lineHeight(cs, f)
 	y := r.Min.Y + (lh-(f.ascent+f.descent))/2 + f.ascent
-	for _, line := range wrapText(p, cs, label, r.W()) {
+	// only the lines that start inside the field are drawn: wrapping the
+	// rest (a code view's whole file in a hidden textarea) is wasted
+	maxLines := maxWrapLines
+	if lh > 0 {
+		bottom := r.Max.Y
+		// nor those below the region being painted (a tile band of a
+		// tall field), with a margin for glyphs reaching up into it
+		if inv, ok := b.sp.worldMatrix(p.gen).Invert(); ok && finiteRect(p.dirty) {
+			if d := inv.TransformRect(p.dirty); finiteRect(d) {
+				bottom = math.Min(bottom, d.Max.Y+2*lh+f.ascent+f.descent)
+			}
+		}
+		if k := (bottom-y+f.ascent)/lh + 1; k >= 0 && k < float64(maxLines) {
+			maxLines = int(k) + 1
+		} else if k < 0 {
+			maxLines = 1
+		}
+	}
+	for _, line := range wrapText(p, cs, label, r.W(), maxLines) {
 		if y-f.ascent > r.Max.Y {
 			break
 		}
@@ -347,24 +365,54 @@ func (l *lctx) shapeBidiLine(cs *css.ComputedStyle, f *fontInfo, s string, rtl b
 }
 
 // wrapText splits s into lines at newlines and (greedily) at spaces.
-func wrapText(p *painter, cs *css.ComputedStyle, s string, w float64) []string {
+// maxWrapLines bounds the lines of a wrapped form control text.
+const maxWrapLines = 10001
+
+// wrapText breaks s into lines of at most width w (words that do not fit
+// get a line of their own), at most about maxLines of them.
+func wrapText(p *painter, cs *css.ComputedStyle, s string, w float64, maxLines int) []string {
 	var out []string
-	for _, para := range strings.Split(s, "\n") {
-		words := strings.SplitAfter(para, " ")
+	rest := s
+	for {
+		para := rest
+		nl := strings.IndexByte(rest, '\n')
+		if nl >= 0 {
+			para = rest[:nl]
+		}
+		// the words as strings.SplitAfter(para, " ") gives them (with
+		// the empty last one)
+		if para == "" || p.labelWidth(cs, strings.TrimRight(para, " ")) <= w {
+			// it fits (every line of code in a code view's textarea)
+			out = append(out, para)
+			if len(out) >= maxLines || nl < 0 {
+				return out
+			}
+			rest = rest[nl+1:]
+			continue
+		}
 		line := ""
-		for _, wd := range words {
+		for last := false; !last; {
+			wd := para
+			if i := strings.IndexByte(para, ' '); i >= 0 {
+				wd, para = para[:i+1], para[i+1:]
+			} else {
+				last = true
+			}
 			if line != "" && p.labelWidth(cs, strings.TrimRight(line+wd, " ")) > w {
 				out = append(out, line)
+				if len(out) >= maxLines {
+					return out
+				}
 				line = ""
 			}
 			line += wd
 		}
 		out = append(out, line)
-		if len(out) > 10000 {
-			break
+		if len(out) >= maxLines || nl < 0 {
+			return out
 		}
+		rest = rest[nl+1:]
 	}
-	return out
 }
 
 func (p *painter) paintBrokenImage(b *Box, r geom.Rect) {

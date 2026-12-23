@@ -1,0 +1,16 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Back restores the page from the back/forward cache: pagehide and pageshow have persisted=true and the JS state survives</title></head><body style="font:16px DejaVu Sans">
+<button id="go" style="font-size:20px">go to the next page</button><p id="s"></p>
+<script>
+if (location.search === '?next') {
+  document.getElementById('s').textContent = 'next page: going back';
+  addEventListener('load', function () { setTimeout(function () { history.back(); }, 150); });
+} else {
+  window.log = [];
+  addEventListener('pageshow', function (e) { log.push('show:' + e.persisted); document.getElementById('s').textContent = log.join(' '); });
+  addEventListener('pagehide', function (e) { log.push('hide:' + e.persisted); });
+  document.getElementById('go').addEventListener('click', function () {
+    window.state = 'kept';
+    setTimeout(function () { location.href = '?next'; }, 100);
+  });
+}
+</script></body></html>

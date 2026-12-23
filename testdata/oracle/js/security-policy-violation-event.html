@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>SecurityPolicyViolationEvent: constructor, init dictionary, attributes, untrusted dispatch, worker exposure</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<p id="out">running</p>
+<script>
+window.done=false;
+var C=SecurityPolicyViolationEvent,P=C.prototype;
+var attrs=["documentURI","referrer","blockedURI","violatedDirective","effectiveDirective","originalPolicy","disposition","sourceFile","statusCode","lineNumber","columnNumber","sample"];
+function vals(e){return attrs.map(function(k){return e[k]}).join("|")}
+T("shape",function(){return [typeof C,C.length,Object.getPrototypeOf(P)===Event.prototype,Object.getOwnPropertyNames(P).filter(function(k){return k!=="constructor"}).join()].join(" ")});
+// the startup probe of a widely used consent manager
+T("consentProbe",function(){var g=function(K,t){return typeof (Object.getOwnPropertyDescriptor(new K(t||""),"isTrusted")||{}).get};return [g(Event),g(UIEvent),g(C,"securitypolicyviolation")].join()});
+T("defaults",function(){var e=new C("x");return vals(e)+" "+e.isTrusted+" "+e.type});
+T("full",function(){return vals(new C("y",{documentURI:"https://a.test/p",referrer:"https://r.test/",blockedURI:"https://x.test/a.js",violatedDirective:"script-src",effectiveDirective:"script-src-elem",originalPolicy:"script-src 'self'",sourceFile:"https://a.test/s.js",sample:"alert(1)",disposition:"report",statusCode:70000,lineNumber:12,columnNumber:34}))});
+T("desc",function(){var d=Object.getOwnPropertyDescriptor(P,"blockedURI");return [typeof d.get,typeof d.set,d.enumerable,d.configurable].join()});
+T("readonly",function(){var e=new C("x",{sample:"s"});e.sample="t";return e.sample+","+e.hasOwnProperty("sample")});
+T("tag",function(){return Object.prototype.toString.call(new C("x"))});
+T("badDisposition",function(){new C("x",{disposition:"nope"});return "ok"});
+T("noType",function(){new C();return "ok"});
+T("call",function(){C("x");return "ok"});
+T("nonObject",function(){new C("x",5);return "ok"});
+T("illegal",function(){return Object.getOwnPropertyDescriptor(P,"blockedURI").get.call(new Event("x"))});
+T("order",function(){var l=[];new C("x",new Proxy({},{get:function(t,k){l.push(String(k))}}));return l.join()});
+T("createEvent",function(){document.createEvent("SecurityPolicyViolationEvent");return "ok"});
+T("handlers",function(){return ["onsecuritypolicyviolation" in window,"onsecuritypolicyviolation" in document,"onsecuritypolicyviolation" in document.body,String(document.body.onsecuritypolicyviolation)].join()});
+T("dispatch",function(){var got=[];var h=function(e){got.push((e.currentTarget.nodeName||"window")+":"+e.isTrusted+":"+e.blockedURI)};
+  window.addEventListener("securitypolicyviolation",h);document.addEventListener("securitypolicyviolation",h);document.body.onsecuritypolicyviolation=h;
+  document.body.dispatchEvent(new C("securitypolicyviolation",{bubbles:true,blockedURI:"u"}));return got.join(" ")});
+var w=new Worker(URL.createObjectURL(new Blob(["postMessage(typeof SecurityPolicyViolationEvent+','+(typeof SecurityPolicyViolationEvent==='function'&&new SecurityPolicyViolationEvent('x',{disposition:'report'}).disposition))"],{type:"text/javascript"})));
+w.onmessage=function(e){R.worker=e.data;window.done=true};
+setTimeout(function(){window.done=true},2000);
+document.getElementById("out").textContent="done";
+</script>
+</body></html>

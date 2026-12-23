@@ -14,6 +14,24 @@ import (
 // contentWidths returns b's min-content and max-content border-box widths
 // ignoring its own width/min-width/max-width (fc.Item semantics).
 func (l *lctx) contentWidths(b *Box, cbW float64) (float64, float64) {
+	// the percentage-resolution height of b (see lctx.mmH): b's results
+	// depend on it only when b's own sizes are percentages of it; its
+	// definite content height is the basis of its children
+	basis, hasBasis := l.mmH, l.mmHOK
+	if b.kind == kindInline || anonBlockFlow(b) {
+		// inline boxes and anonymous blocks pass their basis on to their
+		// content
+		if hasBasis {
+			return l.contentWidthsUncached(b, cbW, basis)
+		}
+	} else if hasBasis && dependsOnCBH(b.Style) {
+		defer l.setBasisH(basis, hasBasis)
+		l.setBasisH(l.childBasisH(b, basis))
+		return l.contentWidthsUncached(b, cbW, basis)
+	} else if ch, ok := l.childBasisH(b, -1); ok || hasBasis {
+		defer l.setBasisH(basis, hasBasis)
+		l.setBasisH(ch, ok)
+	}
 	// cached per containing block width (keyed, so that results do not
 	// depend on the order of the queries: incremental.go)
 	if cbW < 0 {
@@ -23,6 +41,50 @@ func (l *lctx) contentWidths(b *Box, cbW float64) (float64, float64) {
 	} else if b.mmGen2 == l.gen && b.mmCBW2 == cbW {
 		return b.mmMin2, b.mmMax2
 	}
+	mn, mx := l.contentWidthsUncached(b, cbW, -1)
+	l.storeMM(b, cbW, mn, mx)
+	return mn, mx
+}
+
+// setBasisH sets the percentage-resolution height of intrinsic sizing.
+func (l *lctx) setBasisH(h float64, ok bool) { l.mmH, l.mmHOK = h, ok }
+
+// childBasisH returns the percentage-resolution height b gives its
+// children during intrinsic sizing (its definite content height), given
+// its own basis cbH (< 0: none). Grid items and table content resolve
+// against their own areas: none.
+func (l *lctx) childBasisH(b *Box, cbH float64) (float64, bool) {
+	switch b.kind {
+	case kindBlock, kindFlex, kindCell:
+	default:
+		return 0, false
+	}
+	if b.Style.Height.IsAuto() {
+		return 0, false
+	}
+	h, ok := l.specH(b, cbH)
+	if !ok {
+		return 0, false
+	}
+	lo, hi := l.minMaxH(b, cbH)
+	bp := fc.Border(b.Style).V() + fc.Padding(b.Style, 0).V()
+	return math.Max(0, fc.ClampSize(h, lo, hi)-bp), true
+}
+
+// contentWidthsH is contentWidths for a box whose percentage-resolution
+// height is cbH (< 0: indefinite).
+func (l *lctx) contentWidthsH(b *Box, cbW, cbH float64) (float64, float64) {
+	if cbH < 0 && !l.mmHOK {
+		return l.contentWidths(b, cbW)
+	}
+	defer l.setBasisH(l.mmH, l.mmHOK)
+	l.setBasisH(cbH, cbH >= 0)
+	return l.contentWidths(b, cbW)
+}
+
+// contentWidthsUncached computes contentWidths; basisH (< 0: none) is
+// b's percentage-resolution height.
+func (l *lctx) contentWidthsUncached(b *Box, cbW, basisH float64) (float64, float64) {
 	l.depth++
 	defer func() { l.depth-- }()
 	if l.depth > maxLayoutDepth {
@@ -45,7 +107,6 @@ func (l *lctx) contentWidths(b *Box, cbW float64) (float64, float64) {
 	if inlineSizeContained(b) {
 		// size / inline-size containment (container-type, contain): the
 		// content does not contribute to the intrinsic inline size
-		l.storeMM(b, cbW, bp, bp)
 		return bp, bp
 	}
 	switch b.kind {
@@ -58,7 +119,9 @@ func (l *lctx) contentWidths(b *Box, cbW float64) (float64, float64) {
 		if b.Style.Width.HasPercent() {
 			sizeCBW = -1 // a percentage width behaves as auto here
 		}
-		w, _ := l.replacedSize(b, sizeCBW, -1)
+		// a ratio-only box contributes 0, except as a flex item, whose
+		// content-based flex basis fills the container (as in Blink)
+		w, _ := l.replacedSizeMode(b, sizeCBW, basisH, b.Parent == nil || b.Parent.kind != kindFlex)
 		b.border, b.padding, b.margin = saved, savedP, savedM
 		// the min-content size of a replaced element is its natural size
 		// even when it is compressible (contribution applies that, and
@@ -69,7 +132,6 @@ func (l *lctx) contentWidths(b *Box, cbW float64) (float64, float64) {
 		if cw, ok := compressedMin(b); ok && compressibleControl(b.repl.kind) {
 			mn = math.Min(compressedClamp(b.Style, cw), mx)
 		}
-		l.storeMM(b, cbW, mn, mx)
 		return mn, mx
 	case kindBlock, kindCell, kindMarker:
 		if hasInlineContent(b) {
@@ -130,7 +192,6 @@ func (l *lctx) contentWidths(b *Box, cbW float64) (float64, float64) {
 	}
 	mn = clampf(mn + bp)
 	mx = clampf(math.Max(mx+bp, mn))
-	l.storeMM(b, cbW, mn, mx)
 	return mn, mx
 }
 
@@ -305,11 +366,29 @@ func (l *lctx) ifcMinMax(root *Box, cbW float64) (float64, float64) {
 		}
 		addRun(it, a+prev, b)
 	}
+	// A break opportunity at the end of a text item or atomic inline is
+	// taken only after the closing edges that follow it: the inline-end
+	// padding/border/margin of a box stays on the line of its last
+	// content (the end of the paragraph is such a break too, so the last
+	// span's end padding must not start a line of its own).
+	var pendAllowed, pendMandatory bool
+	takePending := func() {
+		if pendAllowed {
+			closeSeg()
+		}
+		if pendMandatory {
+			closeLine()
+		}
+		pendAllowed, pendMandatory = false, false
+	}
 	k := 0
 	for i := range d.items {
 		it := &d.items[i]
 		seg.flush()
 		line.flush()
+		if it.kind != itClose {
+			takePending()
+		}
 		switch it.kind {
 		case itText, itBR:
 			if it.kind == itText {
@@ -323,6 +402,12 @@ func (l *lctx) ifcMinMax(root *Box, cbW float64) (float64, float64) {
 						addText(it, pos, bpos)
 					}
 					pos = bpos
+				}
+				if bpos == it.end && it.kind == itText {
+					pendAllowed = pendAllowed || d.allowed[k]
+					pendMandatory = pendMandatory || d.breaks[k].Mandatory
+					k++
+					continue
 				}
 				if d.allowed[k] {
 					closeSeg()
@@ -351,7 +436,10 @@ func (l *lctx) ifcMinMax(root *Box, cbW float64) (float64, float64) {
 			seg.edge(cmn)
 			line.edge(cmx)
 			for k < len(d.breaks) && d.breaks[k].Pos <= it.end {
-				if d.breaks[k].Pos > it.start {
+				if d.breaks[k].Pos == it.end {
+					pendAllowed = pendAllowed || d.allowed[k]
+					pendMandatory = pendMandatory || d.breaks[k].Mandatory
+				} else if d.breaks[k].Pos > it.start {
 					if d.allowed[k] {
 						closeSeg()
 					}

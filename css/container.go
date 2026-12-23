@@ -203,7 +203,8 @@ func (e *Engine) evalContainer(a Element, cs *ComputedStyle, cond *MediaConditio
 		}
 		if lc == nil {
 			lc = &lengthCtx{fontSize: cs.FontSize, rootFontSize: cs.RootFontSize(), lineHeight: cs.LineHeightPx(),
-				rootLineHeight: cs.rootLineHeightPx(), vw: e.media.Width, vh: e.media.Height, vertical: vert}
+				rootLineHeight: cs.rootLineHeightPx(), vw: e.media.Width, vh: e.media.Height, vertical: vert,
+				el: a} // sibling-index() counts the query container
 		}
 		r, ok := evalSizeFeature(f, iw, ih, lc)
 		if !ok {
@@ -211,7 +212,34 @@ func (e *Engine) evalContainer(a Element, cs *ComputedStyle, cond *MediaConditio
 		}
 		return boolTri(r)
 	}, func(sf *StyleFeature) tri {
-		return evalStyleFeature(cs, sf)
+		e.styleQueries = true // (CustomRebaseSafe)
+		q := *sf
+		if containsVar(sf.Value) {
+			// var() / attr() in the query value resolve against the
+			// container (substfuncs.go)
+			budget := maxVarBudget
+			v, ok := newSubstCtx(e, cs.Custom, &budget, nil, a, nil).subst(sf.Value, 0)
+			if !ok {
+				return triFalse
+			}
+			q.Value = trimWS(v)
+		}
+		if r := e.registered[sf.Name]; r != nil && !sf.Boolean {
+			// a registered property's query value is computed with its
+			// syntax, as the property's own value (css-conditional-5)
+			if kind := registeredSyntaxKind(r.Syntax); kind != regAny {
+				cx := &computeCtx{cs: cs, parent: cs, env: &e.media, el: a,
+					lc: lengthCtx{fontSize: cs.FontSize, rootFontSize: cs.RootFontSize(), lineHeight: cs.LineHeightPx(),
+						rootLineHeight: cs.rootLineHeightPx(), vw: e.media.Width, vh: e.media.Height, vertical: vert, el: a}}
+				cx.dark = cs.ColorScheme.UsedDark(e.media.PrefersDark)
+				out, ok := computeTypedCustom(kind, q.Value, cx)
+				if !ok {
+					return triFalse
+				}
+				q.Value = out
+			}
+		}
+		return evalStyleFeature(cs, &q)
 	}) == triTrue
 }
 

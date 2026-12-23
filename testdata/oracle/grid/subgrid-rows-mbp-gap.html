@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Row subgrid items size the parent rows with the subgrid's margin/border/padding and gap difference</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}
+#g{display:grid;grid-template-columns:100px 100px 100px;grid-template-rows:auto auto auto;row-gap:10px;width:300px;position:absolute;left:10px;top:10px;background:#eee}
+#s{grid-column:2 / 4;grid-row:1 / 4;display:grid;grid-template-rows:subgrid;grid-template-columns:subgrid;padding:5px 0 7px 6px;border-bottom:3px solid #000;margin-top:2px;row-gap:4px;background:#cde}
+#x{height:20px;background:#f88}
+#s1{height:40px;background:#8c8}
+#s2{height:30px;grid-column:2;background:#48f}
+#s3{height:25px;background:#fc8}
+</style></head><body>
+<div id=g><div id=x></div>
+<div id=s><div id=s1></div><div id=s2></div><div id=s3 style="grid-row:3"></div></div></div>
+</body></html>

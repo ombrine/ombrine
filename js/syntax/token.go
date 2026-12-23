@@ -186,6 +186,34 @@ var keywords = map[string]Keyword{
 	"constructor": KwConstructor,
 }
 
+// kwIndex lists the keywords by length and first letter (all keywords
+// are lowercase ASCII, 2 to 11 bytes long).
+type kwEntry struct {
+	s string
+	k Keyword
+}
+
+var kwIndex = func() (ix [12][26][]kwEntry) {
+	for s, k := range keywords {
+		ix[len(s)][s[0]-'a'] = append(ix[len(s)][s[0]-'a'], kwEntry{s, k})
+	}
+	return
+}()
+
+// lookupKeyword returns the keyword s spells (KwNone if none) without a
+// map lookup for the common cases (short or capitalized identifiers).
+func lookupKeyword(s string) Keyword {
+	if len(s) < 2 || len(s) > 11 || s[0] < 'a' || s[0] > 'z' {
+		return KwNone
+	}
+	for _, e := range kwIndex[len(s)][s[0]-'a'] {
+		if e.s == s {
+			return e.k
+		}
+	}
+	return KwNone
+}
+
 // IsReserved reports whether the keyword is always reserved.
 func (k Keyword) IsReserved() bool { return k > KwNone && k < kwLastReserved }
 

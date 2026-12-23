@@ -506,6 +506,49 @@ type HostHooks interface {
 	OwnKeys(rt *Runtime) []PropertyKey
 }
 
+// HostDefineHooks is an optional HostHooks extension: DefineOwn handles
+// [[DefineOwnProperty]] for keys the object does not hold itself, with
+// the full descriptor (Object.freeze and Object.defineProperty on a
+// forwarding proxy change the attributes of the target's property).
+// handled false falls back to the default (a value-only descriptor goes
+// to SetOwn, anything else defines an ordinary own property); ok is the
+// [[DefineOwnProperty]] result. PreventExtensions is called by
+// [[PreventExtensions]] before the object itself becomes non-extensible.
+// SetIntegrity runs Object.freeze (frozen) or Object.seal for the whole
+// object (the target's keys, non-enumerable ones included); the object
+// itself is then made non-extensible.
+type HostDefineHooks interface {
+	DefineOwn(rt *Runtime, key PropertyKey, d PropertyDescriptor) (handled, ok bool, err error)
+	PreventExtensions(rt *Runtime) (bool, error)
+	SetIntegrity(rt *Runtime, frozen bool) (bool, error)
+}
+
+// SetIntegrity runs SetIntegrityLevel(o, frozen ? frozen : sealed).
+func (o *Object) SetIntegrity(rt *Runtime, frozen bool) (bool, error) {
+	return rt.setIntegrity(o, frozen)
+}
+
+// PreventExtensions runs o.[[PreventExtensions]]().
+func (o *Object) PreventExtensions(rt *Runtime) (bool, error) {
+	return o.preventExtensions(rt)
+}
+
+// HostCallForwarder is an optional HostHooks extension for objects that
+// stand for an object of another Runtime: ForwardNative is called before
+// a native function runs with the object as `this`. handled true replaces
+// the call (the forwarder runs the matching built-in of the target's own
+// Runtime on the target: brand checks such as WeakMap.prototype.get's then
+// see the real object); false runs fn as usual.
+type HostCallForwarder interface {
+	ForwardNative(rt *Runtime, fn *Object, args []Value) (v Value, handled bool, err error)
+}
+
+// DefineOwnProperty runs o.[[DefineOwnProperty]](key, d) (no exception
+// when it returns false).
+func (o *Object) DefineOwnProperty(rt *Runtime, key PropertyKey, d PropertyDescriptor) (bool, error) {
+	return o.defineOwnProperty(rt, key, d)
+}
+
 type hostExotic struct {
 	hooks HostHooks
 }
@@ -550,6 +593,14 @@ func (h *hostExotic) getOwn(rt *Runtime, o *Object, k PropertyKey) (PropertyDesc
 }
 
 func (h *hostExotic) defineOwn(rt *Runtime, o *Object, k PropertyKey, d PropertyDescriptor) (bool, error) {
+	if dh, ok := h.hooks.(HostDefineHooks); ok {
+		if _, own := o.ordinaryGetOwn(k); !own {
+			handled, res, err := h.hookDefine(rt, dh, k, d)
+			if err != nil || handled {
+				return res, err
+			}
+		}
+	}
 	if d.HasValue && !d.isAccessor() {
 		if _, ok := o.ordinaryGetOwn(k); !ok {
 			handled, err := h.hookSet(rt, k, d.Value)
@@ -559,6 +610,70 @@ func (h *hostExotic) defineOwn(rt *Runtime, o *Object, k PropertyKey, d Property
 		}
 	}
 	return rt.ordinaryDefineOwn(o, k, d)
+}
+
+func (h *hostExotic) hookDefine(rt *Runtime, dh HostDefineHooks, k PropertyKey, d PropertyDescriptor) (handled, res bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if ie, isIE := r.(*InterruptedError); isIE {
+				err = ie
+				return
+			}
+			err = rt.internalError(r)
+		}
+	}()
+	if err := rt.enterCall(); err != nil {
+		return false, false, err
+	}
+	defer func() { rt.callDepth-- }()
+	return dh.DefineOwn(rt, k, d)
+}
+
+func (h *hostExotic) hookForward(rt *Runtime, fw HostCallForwarder, fn *Object, args []Value) (v Value, handled bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if ie, isIE := r.(*InterruptedError); isIE {
+				v, handled, err = Undefined, true, ie
+				return
+			}
+			v, handled, err = Undefined, true, rt.internalError(r)
+		}
+	}()
+	return fw.ForwardNative(rt, fn, args)
+}
+
+func (h *hostExotic) hookIntegrity(rt *Runtime, dh HostDefineHooks, frozen bool) (res bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if ie, isIE := r.(*InterruptedError); isIE {
+				err = ie
+				return
+			}
+			err = rt.internalError(r)
+		}
+	}()
+	if err := rt.enterCall(); err != nil {
+		return false, err
+	}
+	defer func() { rt.callDepth-- }()
+	return dh.SetIntegrity(rt, frozen)
+}
+
+func (h *hostExotic) hookPreventExtensions(rt *Runtime, dh HostDefineHooks) (res bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if ie, isIE := r.(*InterruptedError); isIE {
+				err = ie
+				return
+			}
+			err = rt.internalError(r)
+		}
+	}()
+	if err := rt.enterCall(); err != nil {
+		return false, err
+	}
+	defer func() { rt.callDepth-- }()
+	return dh.PreventExtensions(rt)
 }
 
 func (h *hostExotic) hookSet(rt *Runtime, k PropertyKey, v Value) (handled bool, err error) {

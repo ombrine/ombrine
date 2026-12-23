@@ -52,6 +52,12 @@ func (rt *Runtime) compileInterrupted() error {
 // compileScript parses and compiles a classic script.
 func (rt *Runtime) compileScript(name, src string) (*FuncCode, error) {
 	source := rt.newSource(name, src)
+	key, cache := rt.codeCacheKey(src)
+	if cache {
+		if code := codeCacheGet(key, src, source); code != nil {
+			return code, nil
+		}
+	}
 	prog, err := syntax.ParseScript(source, syntax.ParseOptions{})
 	if err != nil {
 		return nil, rt.convertCompileError(err)
@@ -59,6 +65,9 @@ func (rt *Runtime) compileScript(name, src string) (*FuncCode, error) {
 	code, err := compileProgram(prog, nil)
 	if err != nil {
 		return nil, rt.convertCompileError(err)
+	}
+	if cache {
+		codeCachePut(key, src, code)
 	}
 	return code, nil
 }

@@ -1,9 +1,11 @@
 package css
 
 import (
+	"cmp"
 	"math"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"sync/atomic"
@@ -44,24 +46,41 @@ type Engine struct {
 
 	index      map[PseudoElement]*ruleSet
 	dirty      bool
-	docSet     *indexSet // document scope: index + ::part() rules
-	uaSet      *indexSet // UA and user rules only (for elements in shadow trees)
+	docSet     *indexSet    // document scope: index + ::part() rules
+	candBuf    []*ruleEntry // collectSet scratch
+	matchedBuf []matched    // collect result scratch (Compute; taken while in use)
+	rankBuf    []int32      // buildCustom scratch
+	uaSet      *indexSet    // UA and user rules only (for elements in shadow trees)
 	targets    []*indexSet
 	scoped     bool // building a shadow tree scope's index
 	scopes     map[any]*scopeEntry
 	scopeSets  map[string]*sharedIndex
 	scopeVer   uint64
 	indexGen   uint64 // incremented by every index rebuild (scopeEntry.gen)
+	// rulesGen changes with every rebuild and every incremental rule
+	// change (ruleincr.go): IndexGeneration.
+	rulesGen uint64
+	// authorRoot is the author origin's unlayered layer of the document
+	// index, and sheetBase the order before each author sheet's first
+	// entry (-1: the sheet is listed twice), for incremental rule
+	// changes (ruleincr.go); sheetLive records the sheets whose rules
+	// were indexed (enabled, media matching).
+	authorRoot *layerNode
+	sheetBase  map[*Stylesheet]int
+	sheetLive  map[*Stylesheet]bool
 	keyframes  map[string]*KeyframesRule
 	fontFaces  []*FontFaceRule
 	registered map[string]*PropertyRule
 	pages      []*PageRule
 
+	positionTry map[string]*PositionTryRule // @position-try rules by name (anchor_props.go)
+
 	// scopedPseudoRules cache: 1 yes, -1 no, 0 unknown; valid for
-	// {scopeVer, indexGen} = pseudoScopedVer
+	// {scopeVer, rulesGen} = pseudoScopedVer
 	pseudoScoped    [PseudoUnsupported + 1]int8
 	pseudoScopedVer [2]uint64
 	noScopeMemo     bool // tests: match @scope by the ancestor walk only
+	typedMemo       map[typedKey][]ComponentValue // context-free typed custom values (registered.go)
 
 	// Interrupt, if set, is polled while matching rules (see
 	// MatchContext.Interrupt): long matching stops early, with rules left
@@ -81,6 +100,7 @@ type Engine struct {
 	curPseudo        PseudoElement // pseudo-element being matched
 	usesContainers   bool
 	containerPending bool
+	styleQueries     bool // a container style() query was evaluated (CustomRebaseSafe)
 }
 
 // MediaEnv returns the current media environment.
@@ -131,7 +151,7 @@ func (e *Engine) Invalidate() { e.dirty = true; e.bloom = bloomCache{} }
 // changed. Callers use it to cache data derived from the sheets.
 func (e *Engine) IndexGeneration() uint64 {
 	e.ensureIndex()
-	return e.indexGen
+	return e.rulesGen
 }
 
 // Keyframes returns the @keyframes rule for name (nil if none).
@@ -181,20 +201,33 @@ type ruleEntry struct {
 	scopeRef   bool // sel references :scope or & (inside @scope)
 	containers []*ContainerRule
 	hashes     []uint32
-	seen       uint64 // collect epoch (dedupe)
-	custom     int8   // declares custom properties: 0 unknown, 1 no, 2 yes (customcache.go)
+	seen       uint64     // collect epoch (dedupe)
+	lazy       declSource // decls not fetched yet (compiled on first match)
+	custom     int8       // declares custom properties: 0 unknown, 1 no, 2 yes (customcache.go)
 }
 
 type ruleSet struct {
-	byID      map[string][]*ruleEntry
-	byClass   map[string][]*ruleEntry
-	byTag     map[string][]*ruleEntry
+	byID    map[string][]*ruleEntry
+	byClass map[string][]*ruleEntry
+	byTag   map[string][]*ruleEntry
+	// byAttr buckets rules whose rightmost compound has no id, class or
+	// type but an attribute selector, by ASCII-lowercased attribute local
+	// name (amazon: [data-a-badge-color], [data-a-selector], ...).
+	byAttr    map[string][]*ruleEntry
 	universal []*ruleEntry
 	count     int
 }
 
 func newRuleSet() *ruleSet {
-	return &ruleSet{byID: map[string][]*ruleEntry{}, byClass: map[string][]*ruleEntry{}, byTag: map[string][]*ruleEntry{}}
+	return &ruleSet{byID: map[string][]*ruleEntry{}, byClass: map[string][]*ruleEntry{}, byTag: map[string][]*ruleEntry{}, byAttr: map[string][]*ruleEntry{}}
+}
+
+// AttrNamesElement may be implemented by an Element to list its attribute
+// local names (any case); the rule index then only tries the attribute
+// bucketed rules of attributes the element has. Without it every such
+// rule is tried.
+type AttrNamesElement interface {
+	EachAttrName(fn func(name string))
 }
 
 type layerNode struct {
@@ -244,8 +277,10 @@ func (e *Engine) ensureIndex() {
 	e.uaSet = newIndexSet()
 	e.scopeSets = nil
 	e.indexGen++
+	e.rulesGen++
 	e.scoped = false
 	e.keyframes = map[string]*KeyframesRule{}
+	e.positionTry = map[string]*PositionTryRule{}
 	e.fontFaces = nil
 	e.registered = map[string]*PropertyRule{}
 	e.pages = nil
@@ -257,11 +292,30 @@ func (e *Engine) ensureIndex() {
 	// object reachable twice (a cycle or a shared DAG) would otherwise be
 	// walked once per path, 2^depth times.
 	imported := map[*Stylesheet]bool{}
+	e.authorRoot, e.sheetBase, e.sheetLive = nil, nil, nil
 	addSheets := func(origin Origin, sheets []*Stylesheet) {
 		root := &layerNode{}
+		if origin == OriginAuthor {
+			e.authorRoot = root
+			e.sheetBase = make(map[*Stylesheet]int, len(sheets))
+			e.sheetLive = make(map[*Stylesheet]bool, len(sheets))
+		}
 		for _, s := range sheets {
+			if origin == OriginAuthor && s != nil {
+				// a gap before each sheet: rules inserted at its start
+				// (ruleincr.go) order after the previous sheet's
+				order += orderStride
+				if _, dup := e.sheetBase[s]; dup {
+					e.sheetBase[s] = -1
+				} else {
+					e.sheetBase[s] = order
+				}
+			}
 			if s == nil || s.Disabled || !s.Media.Matches(&e.media) {
 				continue
+			}
+			if origin == OriginAuthor {
+				e.sheetLive[s] = true
 			}
 			e.addRules(s.Rules, buildCtx{origin: origin, layer: root, anon: &anon, imported: imported}, &order, 0)
 		}
@@ -289,7 +343,7 @@ func (e *Engine) addRules(rules []Rule, bc buildCtx, order *int, depth int) {
 	for _, r := range rules {
 		switch r := r.(type) {
 		case *StyleRule:
-			e.addStyle(r.Selectors, r.parsed, bc, order)
+			e.addStyleLazy(r.Selectors, r, r.Decls, &r.lazy, r.parsed, bc, order)
 			if sels := webkitScrollbarHiders(r); sels != nil {
 				e.addStyle(sels, scrollbarNoneDecls(), bc, order)
 			}
@@ -298,7 +352,7 @@ func (e *Engine) addRules(rules []Rule, bc buildCtx, order *int, depth int) {
 			}
 		case *NestedDeclarationsRule:
 			if r.Parent != nil {
-				e.addStyle(r.Parent.Selectors, r.parsed, bc, order)
+				e.addStyleLazy(r.Parent.Selectors, r, r.Decls, &r.lazy, r.parsed, bc, order)
 			}
 		case *MediaRule:
 			if r.Media.Matches(&e.media) {
@@ -347,6 +401,10 @@ func (e *Engine) addRules(rules []Rule, bc buildCtx, order *int, depth int) {
 			if _, exists := e.keyframes[r.Name]; !e.scoped || !exists {
 				e.keyframes[r.Name] = r
 			}
+		case *PositionTryRule:
+			if _, exists := e.positionTry[r.Name]; !e.scoped || !exists {
+				e.positionTry[r.Name] = r
+			}
 		case *FontFaceRule:
 			if !e.scoped {
 				e.fontFaces = append(e.fontFaces, r)
@@ -378,13 +436,42 @@ func (e *Engine) layerFor(bc buildCtx, name []string) *layerNode {
 	return l
 }
 
+// fetchDecls compiles the entry's declarations if they are pending.
+func (ent *ruleEntry) fetchDecls() {
+	if ent.lazy != nil {
+		ent.decls = ent.lazy.compiledDecls()
+		ent.lazy = nil
+	}
+}
+
+// declSource is a rule whose declarations may still be uncompiled
+// (lazyDecls).
+type declSource interface{ compiledDecls() []propDecl }
+
+// addStyleLazy is addStyle for a rule whose declarations may be compiled
+// lazily: the entries compile them when they first match.
+func (e *Engine) addStyleLazy(sels SelectorList, src declSource, raw []Declaration, l *lazyDecls, decls []propDecl, bc buildCtx, order *int) {
+	if !l.pending.Load() {
+		e.addStyle(sels, src.compiledDecls(), bc, order)
+		return
+	}
+	if len(raw) == 0 {
+		return
+	}
+	e.addStyleSrc(sels, nil, src, bc, order)
+}
+
 func (e *Engine) addStyle(sels SelectorList, decls []propDecl, bc buildCtx, order *int) {
 	if len(decls) == 0 {
 		return
 	}
-	*order++
+	e.addStyleSrc(sels, decls, nil, bc, order)
+}
+
+func (e *Engine) addStyleSrc(sels SelectorList, decls []propDecl, src declSource, bc buildCtx, order *int) {
+	*order += orderStride
 	for _, sel := range sels {
-		ent := &ruleEntry{sel: sel, decls: decls, origin: bc.origin, layer: bc.layer, order: *order,
+		ent := &ruleEntry{sel: sel, decls: decls, lazy: src, origin: bc.origin, layer: bc.layer, order: *order,
 			scope: bc.scope, containers: bc.containers}
 		if bc.scope != nil {
 			ent.scopeRef = selectorReferencesScope(sel)
@@ -408,7 +495,7 @@ func addToRuleSet(rs *ruleSet, ent *ruleEntry, quirks bool) {
 	{
 		rs.count++
 		// bucket by the rightmost compound
-		var id, class, tag string
+		var id, class, tag, attr string
 		for _, s := range sel.compounds[0].simples {
 			switch s.kind {
 			case skID:
@@ -419,6 +506,10 @@ func addToRuleSet(rs *ruleSet, ent *ruleEntry, quirks bool) {
 				}
 			case skType:
 				tag = s.name
+			case skAttr:
+				if attr == "" && s.name != "" {
+					attr = asciiLower(s.name)
+				}
 			}
 		}
 		switch {
@@ -436,6 +527,8 @@ func addToRuleSet(rs *ruleSet, ent *ruleEntry, quirks bool) {
 			rs.byClass[k] = append(rs.byClass[k], ent)
 		case tag != "":
 			rs.byTag[tag] = append(rs.byTag[tag], ent)
+		case attr != "":
+			rs.byAttr[attr] = append(rs.byAttr[attr], ent)
 		default:
 			rs.universal = append(rs.universal, ent)
 		}
@@ -518,6 +611,7 @@ func ancestorHashes(sel *Selector) []uint32 {
 type bloomCache struct {
 	cur, old map[Element]*bloomFilter
 	scopes   scopeMemo // @scope roots per element (scopememo.go)
+	has      hasMemo   // negative :has() results (hasmemo.go)
 }
 
 // bloomGen is the size of one generation of the bloom cache.
@@ -630,7 +724,15 @@ func (e *Engine) collectSet(rs *ruleSet, el Element, ctx *MatchContext, ctxRank 
 	if rs == nil {
 		return out
 	}
-	var cands []*ruleEntry
+	// scratch buffer, taken while in use (Compute can re-enter through
+	// container-query callbacks)
+	cands := e.candBuf[:0]
+	e.candBuf = nil
+	defer func() {
+		if cap(cands) <= 1<<16 {
+			e.candBuf = cands[:0]
+		}
+	}()
 	if id := el.ID(); id != "" {
 		k := id
 		if e.quirks {
@@ -658,6 +760,21 @@ func (e *Engine) collectSet(rs *ruleSet, el Element, ctx *MatchContext, ctxRank 
 		tag = asciiLower(tag)
 	}
 	cands = append(cands, rs.byTag[tag]...)
+	if len(rs.byAttr) > 0 {
+		if an, ok := el.(AttrNamesElement); ok {
+			an.EachAttrName(func(name string) {
+				if l, ok := rs.byAttr[name]; ok {
+					cands = append(cands, l...)
+				} else if hasUpperASCII(name) {
+					cands = append(cands, rs.byAttr[asciiLower(name)]...)
+				}
+			})
+		} else {
+			for _, l := range rs.byAttr {
+				cands = append(cands, l...)
+			}
+		}
+	}
 	cands = append(cands, rs.universal...)
 	if len(cands) == 0 {
 		return out
@@ -690,6 +807,7 @@ func (e *Engine) collectSet(rs *ruleSet, el Element, ctx *MatchContext, ctxRank 
 			}
 			continue
 		}
+		ent.fetchDecls()
 		out = append(out, matched{ent: ent, ctx: ctxRank})
 	}
 	return out
@@ -755,7 +873,10 @@ func (e *Engine) scopedMatchAux(ent *ruleEntry, el Element, ctx, aux *MatchConte
 	}
 	if roots, ok := e.liveRoots(sc, el, aux); ok {
 		// memoized roots (scopememo.go), nearest first
-		for _, r := range roots {
+		for i, r := range roots {
+			if i > 0 && sameElement(r, roots[i-1]) {
+				continue // a nested scope's root, listed once per parent root
+			}
 			if !explicit {
 				if !sameElement(r, el) { // the implicit ":scope " prefix needs a proper ancestor
 					return !aux.stopped
@@ -843,6 +964,9 @@ func isScopeRoot(sc *scopeInfo, r, el Element, aux *MatchContext, depth int) boo
 	if depth > maxRuleDepth {
 		return false
 	}
+	if sc.root != nil && !sc.rootRef && !scopeSelMatches(sc.root, r, nil, aux) {
+		return false // the root selector does not depend on R: test it first
+	}
 	start := parentOf(r)
 	if sc.rootRef {
 		start = r
@@ -921,22 +1045,33 @@ func (e *Engine) MatchedSelectors(el Element, pseudo PseudoElement) []string {
 	return out
 }
 
+// HasMatchingRules reports whether any rule matches el (or its
+// pseudo-element): len(MatchedSelectors(el, pseudo)) > 0 without
+// building the list.
+func (e *Engine) HasMatchingRules(el Element, pseudo PseudoElement) bool {
+	e.ensureIndex()
+	return len(e.collect(el, pseudo)) > 0
+}
+
+// sortEntries orders matched rules by cascade precedence (stable).
+// slices.SortStableFunc, not sort.SliceStable: the latter allocates a
+// reflection-based swapper on every call (once per element styled).
 func sortEntries(ents []matched) {
-	sort.SliceStable(ents, func(i, j int) bool {
-		a, b := ents[i].ent, ents[j].ent
-		if ents[i].ctx != ents[j].ctx {
-			return ents[i].ctx > ents[j].ctx
+	slices.SortStableFunc(ents, func(x, y matched) int {
+		a, b := x.ent, y.ent
+		if x.ctx != y.ctx {
+			return cmp.Compare(y.ctx, x.ctx)
 		}
 		if a.origin != b.origin {
-			return a.origin < b.origin
+			return cmp.Compare(a.origin, b.origin)
 		}
 		if a.layer.rank != b.layer.rank {
-			return a.layer.rank < b.layer.rank
+			return cmp.Compare(a.layer.rank, b.layer.rank)
 		}
 		if a.sel.Specificity != b.sel.Specificity {
-			return a.sel.Specificity < b.sel.Specificity
+			return cmp.Compare(a.sel.Specificity, b.sel.Specificity)
 		}
-		return a.order < b.order
+		return cmp.Compare(a.order, b.order)
 	})
 }
 
@@ -1012,12 +1147,21 @@ const hintLayerRank = math.MinInt32 + 1
 // style attribute declarations (may be nil). parent is the parent element's
 // computed style (nil for the root). For pseudo != PseudoNone the style of
 // that pseudo-element is computed, with parent being el's computed style.
+// The result may share its rare reset group with the initial style (see
+// ResetStyle.RareResetStyle): callers that modify it must Clone it first.
 func (e *Engine) Compute(el Element, inline []Declaration, parent *ComputedStyle, pseudo PseudoElement) *ComputedStyle {
+	return e.compute(el, inline, parent, pseudo, nil)
+}
+
+// compute is Compute; try holds the declarations of an @position-try rule
+// (ComputeTry), which win over author normal declarations.
+func (e *Engine) compute(el Element, inline []Declaration, parent *ComputedStyle, pseudo PseudoElement, try []propDecl) *ComputedStyle {
 	e.ensureIndex()
 	if isNilElement(el) {
 		return InitialStyle()
 	}
 	ents := e.collect(el, pseudo)
+	defer e.putMatched(ents)
 	sortEntries(ents)
 
 	n := len(propTable)
@@ -1034,8 +1178,12 @@ func (e *Engine) Compute(el Element, inline []Declaration, parent *ComputedStyle
 	var ck customKey
 	ckOK, customHit := false, false // customcache.go
 
+	var refs NameBloom // custom properties the matched declarations read (customdep.go)
 	consider := func(c candidate) {
 		d := c.decl
+		if d.refs != nil {
+			refs.or(d.refs)
+		}
 		if d.id == 0 {
 			if customHit {
 				return // the computed set comes from the cache
@@ -1103,6 +1251,11 @@ func (e *Engine) Compute(el Element, inline []Declaration, parent *ComputedStyle
 					decl: d, origin: OriginAuthor, layer: inlineLayerRank})
 			}
 		}
+		for i := range try {
+			// the position fallback origin: above author normal, below
+			// author !important (level 4 is otherwise unused)
+			f(candidate{key: cascadeKey{level: 4, order: i}, decl: &try[i], origin: OriginAuthor})
+		}
 	}
 	var cached *CustomProps
 	if ck, ckOK = e.customCacheKey(ents, parent, inline, hints); ckOK {
@@ -1120,13 +1273,17 @@ func (e *Engine) Compute(el Element, inline []Declaration, parent *ComputedStyle
 		customWin = resolveCustomReverts(all)
 		ckOK = false
 	}
-	if customHit {
-		return e.buildCustom(el, parent, pseudo, nil, cached, true, nil)
+	var cs *ComputedStyle
+	switch {
+	case customHit:
+		cs = e.buildCustom(el, parent, pseudo, nil, cached, true, nil)
+	case ckOK:
+		cs = e.buildCustom(el, parent, pseudo, customWin, nil, false, &ck)
+	default:
+		cs = e.build(el, parent, pseudo, customWin)
 	}
-	if ckOK {
-		return e.buildCustom(el, parent, pseudo, customWin, nil, false, &ck)
-	}
-	return e.build(el, parent, pseudo, customWin)
+	cs.varRefs = refs
+	return cs
 }
 
 // resolveReverts recomputes winners for properties whose candidates
@@ -1213,7 +1370,13 @@ func (e *Engine) buildCustom(el Element, parent *ComputedStyle, pseudo PseudoEle
 		e.applyRegisteredDefaults(cs, parent, isRoot)
 		e.cc.degraded = false
 		if len(customWin) > 0 {
-			cs.Custom = e.computeCustom(cs.Custom, parent, customWin)
+			cs.Custom = e.computeCustomEl(cs.Custom, parent, customWin, el)
+			for _, c := range customWin {
+				if c.decl.elemDep {
+					cs.attrDep = true
+					break
+				}
+			}
 		}
 		if store != nil && !e.cc.degraded {
 			e.customCachePut(*store, cs.Custom)
@@ -1223,7 +1386,7 @@ func (e *Engine) buildCustom(el Element, parent *ComputedStyle, pseudo PseudoEle
 	rfs := parent.RootFontSize()
 	rlh := parent.rootLineHeightPx()
 	cx.lc = lengthCtx{fontSize: parent.FontSize, rootFontSize: rfs, lineHeight: parent.LineHeightPx(), rootLineHeight: rlh,
-		vw: e.media.Width, vh: e.media.Height}
+		vw: e.media.Width, vh: e.media.Height, el: el}
 	if e.Containers != nil && !isRoot {
 		cx.lc.cq = &cqCtx{e: e, el: el, pseudo: pseudo}
 	}
@@ -1241,7 +1404,7 @@ func (e *Engine) buildCustom(el Element, parent *ComputedStyle, pseudo PseudoEle
 			stage++
 			switch stage {
 			case 2: // after font-family, writing-mode, color-scheme
-				cx.dark = e.media.PrefersDark && cs.ColorScheme.HasDark()
+				cx.dark = cs.ColorScheme.UsedDark(e.media.PrefersDark)
 				cx.lc.vertical = cs.WritingMode != WritingModeHorizontalTb
 			case 3: // after font-size
 				if cs.fontSizeKW > 0 {
@@ -1269,27 +1432,73 @@ func (e *Engine) buildCustom(el Element, parent *ComputedStyle, pseudo PseudoEle
 		}
 	}
 	budget := maxVarBudget
-	mapped := false
-	for _, d := range propsByPriority() {
-		if d.priority > 1 {
-			if !mapped {
-				// direction and writing-mode are known: resolve logical
-				// properties to physical ones
-				mapped = true
-				e.mapLogical(cs)
-			}
-			advance(uint8(minInt(int(d.priority), 4)))
-		}
-		w := &e.winners[d.id]
-		if !w.set {
+	// Visit only the properties with a winner (e.touched), in priority
+	// order: the ones of priority <= 1 first, then (once direction and
+	// writing-mode are known) the logical properties are mapped to
+	// physical ones, which can add winners, and the rest follow.
+	order := propsByPriority()
+	ranks := e.touchedRanks(e.rankBuf[:0], e.touched)
+	e.rankBuf = nil
+	i := 0
+	for ; i < len(ranks) && order[ranks[i]].priority <= 1; i++ {
+		if i > 0 && ranks[i] == ranks[i-1] {
 			continue
 		}
-		e.apply(d, w.cand.decl, cs, parent, cx, &budget)
+		d := order[ranks[i]]
+		e.applyWinner(d, cs, parent, cx, &budget)
 	}
+	n0 := len(e.touched)
+	e.mapLogical(cs)
+	if len(e.touched) > n0 {
+		ranks = e.touchedRanks(ranks, e.touched[n0:])
+	}
+	for ; i < len(ranks); i++ {
+		if i > 0 && ranks[i] == ranks[i-1] {
+			continue
+		}
+		d := order[ranks[i]]
+		advance(uint8(minInt(int(d.priority), 4)))
+		e.applyWinner(d, cs, parent, cx, &budget)
+	}
+	e.rankBuf = ranks[:0]
 	advance(4)
 	fixup(cs, parent, isRoot, pseudo)
 	e.computeRegisteredTyped(cs, parent, cx)
 	return cs
+}
+
+// applyWinner applies the cascade winner of d, if any.
+func (e *Engine) applyWinner(d *propDef, cs, parent *ComputedStyle, cx *computeCtx, budget *int) {
+	w := &e.winners[d.id]
+	if !w.set {
+		return
+	}
+	if w.cand.decl.elemDep {
+		cs.attrDep = true
+	}
+	e.apply(d, w.cand.decl, cs, parent, cx, budget)
+}
+
+// touchedRanks adds the priority ranks of ids to the sorted rank list
+// ranks (insertion sort: the lists are short) and returns it.
+func (e *Engine) touchedRanks(ranks []int32, ids []PropID) []int32 {
+	for _, id := range ids {
+		r := int32(-1)
+		if int(id) < len(priorityRank) {
+			r = priorityRank[id]
+		}
+		if r < 0 {
+			continue
+		}
+		j := len(ranks)
+		ranks = append(ranks, r)
+		for j > 0 && ranks[j-1] > r {
+			ranks[j] = ranks[j-1]
+			j--
+		}
+		ranks[j] = r
+	}
+	return ranks
 }
 
 func minInt(a, b int) int {
@@ -1316,7 +1525,11 @@ func (e *Engine) apply(d *propDef, decl *propDecl, cs, parent *ComputedStyle, cx
 		if pg, pv, hit := e.pendingGet(d, decl, cs.Custom); hit {
 			g, val = pg, pv
 		} else {
-			g, val = e.pendingSubst(d, decl, cs.Custom, budget)
+			g, val = e.pendingSubst(d, decl, cs, parent, cx, budget)
+		}
+	} else if decl.mathToks != nil && g == gNone {
+		if v, ok := d.parseValue(resolveComputeMath(decl.mathToks, computeMathLC(d, cx)), decl.base); ok {
+			val = v // math depending on the element (calc.go)
 		}
 	}
 	switch g {
@@ -1425,6 +1638,7 @@ func fixup(cs, parent *ComputedStyle, isRoot bool, pseudo PseudoElement) {
 			cs.Content.Kind = ContentNone
 		}
 	}
+	fixupAnchors(cs) // anchor.go
 	finalizeColors(cs)
 }
 
@@ -1515,6 +1729,12 @@ func (e *Engine) applyRegisteredDefaults(cs, parent *ComputedStyle, isRoot bool)
 }
 
 func (e *Engine) computeCustom(inherited *CustomProps, parent *ComputedStyle, wins map[string]candidate) *CustomProps {
+	return e.computeCustomEl(inherited, parent, wins, nil)
+}
+
+// computeCustomEl is computeCustom for element el (read by attr(); nil
+// when unknown).
+func (e *Engine) computeCustomEl(inherited *CustomProps, parent *ComputedStyle, wins map[string]candidate, el Element) *CustomProps {
 	m := &customEdit{src: inherited}
 	// scratch maps (the Engine is not reentrant; the guard covers the
 	// animation path calling in from an Override)
@@ -1542,24 +1762,23 @@ func (e *Engine) computeCustom(inherited *CustomProps, parent *ComputedStyle, wi
 	} else {
 		raw, state = map[string]*propDecl{}, map[string]uint8{}
 	}
-	for name, c := range wins {
-		d := c.decl
-		switch d.global {
+	// applyGlobal applies a CSS-wide keyword (also one an attr() or if()
+	// substituted)
+	applyGlobal := func(name string, g globalKW) {
+		switch g {
 		case gInherit:
 			if v, ok := parent.Custom.Get(name); ok {
 				m.set(name, v)
 			} else {
 				m.del(name)
 			}
-			continue
 		case gInitial:
 			if r, ok := e.registered[name]; ok && r.HasInitial {
 				m.set(name, r.InitialValue)
 			} else {
 				m.del(name)
 			}
-			continue
-		case gUnset, gRevert, gRevertLayer:
+		default: // unset, revert, revert-layer
 			if r, ok := e.registered[name]; ok && !r.Inherits {
 				if r.HasInitial {
 					m.set(name, r.InitialValue)
@@ -1571,9 +1790,17 @@ func (e *Engine) computeCustom(inherited *CustomProps, parent *ComputedStyle, wi
 			} else {
 				m.del(name)
 			}
+		}
+	}
+	anyDep := false
+	for name, c := range wins {
+		d := c.decl
+		if d.global != gNone {
+			applyGlobal(name, d.global)
 			continue
 		}
 		raw[name] = d
+		anyDep = anyDep || d.elemDep
 		if len(raw) > maxCustomProps {
 			break
 		}
@@ -1588,6 +1815,20 @@ func (e *Engine) computeCustom(inherited *CustomProps, parent *ComputedStyle, wi
 	budget := maxVarBudget
 	fresh := 0 // fresh tokens kept by this element (see retainCustom)
 	var resolve func(name string, depth int)
+	var store func(name string, d *propDecl, mo *substMemo, out []ComponentValue, ok, memo bool)
+	var sc *substCtx
+	if anyDep {
+		// lazy lookups for attr() / if(): resolve a reference on first use;
+		// a property on the resolution stack (a cycle) or invalid reads as
+		// missing
+		look := &lazyCustom{m: m, ensure: func(n string) bool {
+			if _, isRaw := raw[n]; isRaw {
+				resolve(n, len(stack))
+			}
+			return state[n]&(visiting|invalid) == 0
+		}}
+		sc = newSubstCtx(e, look, &budget, e.provisionalCtx(parent, el), el, parent.Custom)
+	}
 	resolve = func(name string, depth int) {
 		st := state[name]
 		switch {
@@ -1610,6 +1851,28 @@ func (e *Engine) computeCustom(inherited *CustomProps, parent *ComputedStyle, wi
 		d := raw[name]
 		toks := d.pending
 		hasVar := containsVar(toks)
+		if hasVar && d.elemDep {
+			// attr() / if(): references are resolved as the substitution
+			// meets them (lazy), so unused fallbacks and branches add no
+			// dependencies
+			state[name] = st | visiting
+			stack = append(stack, name)
+			attrs, cyc := sc.attrs, sc.cycle // attr() cycles are per property
+			sc.attrs, sc.cycle = nil, -1
+			out, ok := sc.subst(toks, 0)
+			sc.attrs, sc.cycle = attrs, cyc
+			stack = stack[:len(stack)-1]
+			st = state[name]&^visiting | done
+			state[name] = st
+			if st&invalid == 0 && ok {
+				if g := parseGlobal(trimWS(out)); g != gNone {
+					applyGlobal(name, g)
+					return
+				}
+			}
+			store(name, d, nil, out, ok && st&invalid == 0, false)
+			return
+		}
 		if hasVar {
 			state[name] = st | visiting
 			stack = append(stack, name)
@@ -1646,11 +1909,18 @@ func (e *Engine) computeCustom(inherited *CustomProps, parent *ComputedStyle, wi
 			return
 		}
 		out, ok := substituteVars(toks, m, &budget, e.registered)
+		store(name, d, mo, out, ok, true)
+	}
+	// store records the substitution out of d (ok=false: invalid at
+	// computed-value time), memoizing it when memo is set.
+	store = func(name string, d *propDecl, mo *substMemo, out []ComponentValue, ok, memo bool) {
 		if ok {
 			if iv, had := inherited.Get(name); had && tokensEqual(iv, trimWS(out), 0) {
 				// the parent computed the same value: share it, so an
 				// unchanged child keeps its parent's set
-				e.memoStore(d, mo, m, iv)
+				if memo {
+					e.memoStore(d, mo, m, iv)
+				}
 				m.set(name, iv)
 				return
 			}
@@ -1669,7 +1939,9 @@ func (e *Engine) computeCustom(inherited *CustomProps, parent *ComputedStyle, wi
 			return
 		}
 		out = trimWS(out)
-		e.memoStore(d, mo, m, out)
+		if memo {
+			e.memoStore(d, mo, m, out)
+		}
 		m.set(name, out)
 	}
 	// deterministic order
@@ -1733,91 +2005,24 @@ type customLookup interface {
 func (c *CustomProps) get(name string) ([]ComponentValue, bool) { return c.Get(name) }
 
 func substituteVars(v []ComponentValue, custom customLookup, budget *int, reg map[string]*PropertyRule) ([]ComponentValue, bool) {
-	return substDepth(v, custom, budget, 0)
+	sc := substCtx{custom: custom, budget: budget, reg: reg, cycle: -1}
+	return sc.subst(v, 0)
 }
 
-func substDepth(v []ComponentValue, custom customLookup, budget *int, depth int) ([]ComponentValue, bool) {
-	if depth > maxCVDepth {
-		return nil, false
+func hasUpperASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; c >= 'A' && c <= 'Z' {
+			return true
+		}
 	}
-	out := make([]ComponentValue, 0, len(v))
-	for i := range v {
-		c := v[i]
-		*budget--
-		if *budget < 0 {
-			return nil, false
-		}
-		if c.Type == FunctionToken {
-			name := asciiLower(c.Value)
-			if name == "var" || name == "env" {
-				args := c.Children
-				// name, optional comma + fallback
-				j := 0
-				for j < len(args) && args[j].Type == WhitespaceToken {
-					j++
-				}
-				if j >= len(args) || args[j].Type != IdentToken {
-					return nil, false
-				}
-				ref := args[j].Value
-				j++
-				for j < len(args) && args[j].Type == WhitespaceToken {
-					j++
-				}
-				var fallback []ComponentValue
-				hasFallback := false
-				if j < len(args) {
-					if args[j].Type != CommaToken {
-						if name == "env" {
-							// env() may have integer indices; ignore
-							for j < len(args) && args[j].Type != CommaToken {
-								j++
-							}
-						}
-						if j >= len(args) || args[j].Type != CommaToken {
-							return nil, false
-						}
-					}
-					fallback = args[j+1:]
-					hasFallback = true
-				}
-				var val []ComponentValue
-				found := false
-				if name == "var" {
-					if !isCustomPropertyName(ref) {
-						return nil, false
-					}
-					val, found = custom.get(ref)
-				} else if s, ok := envDefaults[asciiLower(ref)]; ok {
-					val, found = ParseComponentValues(s), true
-				}
-				if found {
-					*budget -= countTokens(val)
-					if *budget < 0 {
-						return nil, false
-					}
-					out = append(out, val...)
-					continue
-				}
-				if !hasFallback {
-					return nil, false
-				}
-				fb, ok := substDepth(fallback, custom, budget, depth+1)
-				if !ok {
-					return nil, false
-				}
-				out = append(out, trimWS(fb)...)
-				continue
-			}
-		}
-		if len(c.Children) > 0 {
-			ch, ok := substDepth(c.Children, custom, budget, depth+1)
-			if !ok {
-				return nil, false
-			}
-			c.Children = ch
-		}
-		out = append(out, c)
+	return false
+}
+
+// putMatched returns a collect result to the scratch buffer once Compute is
+// done with it (matched entries are not retained past Compute).
+func (e *Engine) putMatched(ents []matched) {
+	if cap(ents) <= 1<<12 {
+		clear(ents)
+		e.matchedBuf = ents[:0]
 	}
-	return out, true
 }

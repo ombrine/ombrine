@@ -209,7 +209,7 @@ func FuzzSetCookie(f *testing.F) {
 			for _, ln := range ls {
 				resp.Header.Add("Set-Cookie", ln)
 			}
-			j.SetCookiesFromResponse(u, resp.Cookies(), ctx)
+			j.SetCookiesFromResponse(u, responseCookies(resp.Header), ctx)
 			for _, ln := range ls {
 				j.SetDocumentCookie(u, site, ln)
 			}

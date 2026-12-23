@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"browser/internal/whatwgurl"
 )
 
 // acceptFor returns the Accept header for a destination.
@@ -68,19 +70,22 @@ type hop struct {
 	fromCache  bool
 	proto      string
 	space      AddressSpace // of the server address connected to (see Response)
+	stream     *Stream      // the rest of the body (FetchStream)
 }
 
 // nullSite is a "site for cookies" that is cross-site with every URL
 // (an opaque origin).
 var nullSite = &url.URL{Scheme: "data"}
 
-// siteURL returns the URL whose site u belongs to (the inner URL for
-// blob: URLs, which have their creator's origin).
+// siteURL returns the URL whose site u belongs to: the inner http(s) URL
+// for blob: URLs, which have their creator's origin, and nullSite for
+// other blob: URLs (opaque origin).
 func siteURL(u *url.URL) *url.URL {
-	if u != nil && strings.EqualFold(u.Scheme, "blob") && u.Opaque != "" {
-		if inner, err := url.Parse(u.Opaque); err == nil {
-			return inner
+	if u != nil && strings.EqualFold(u.Scheme, "blob") {
+		if inner := whatwgurl.BlobInner(u); inner != nil {
+			return inner.NetURL()
 		}
+		return nullSite
 	}
 	return u
 }
@@ -263,7 +268,7 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 		final.Fragment, final.RawFragment = fragment, rawFragment
 		resp := &Response{URL: &final, URLList: urlList, Status: h.status, StatusText: h.statusText,
 			Header: h.header, Body: h.body, Redirected: redirects > 0, FromCache: h.fromCache, Proto: h.proto, Method: method,
-			AddressSpace: h.space}
+			AddressSpace: h.space, stream: h.stream}
 		resp.finishType()
 		return resp, nil
 	}
@@ -277,10 +282,13 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	// connection pool, localnet.go); the dial info tells its dialer
 	// whether the connection goes to a proxy and records the address
 	// the request was sent to.
+	if !netHostOK(u.Host) {
+		return nil, ErrInvalidURL
+	}
 	class := l.netClassFor(req, u, method, redirected)
 	ctx, di := withDialInfo(ctx)
-	ctx = httptrace.WithClientTrace(ctx, di.trace())
-	hreq, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
+	ctx = httptrace.WithClientTrace(ctx, l.muxTrace(di.trace(), u))
+	hreq, err := httpRequest(ctx, method, u)
 	if err != nil {
 		return nil, fmt.Errorf("netload: %w", err)
 	}
@@ -299,7 +307,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 		}
 		hreq.Header[http.CanonicalHeaderKey(k)] = append([]string(nil), vs...)
 	}
-	hreq.Header.Set("Accept-Encoding", acceptEncoding)
+	hreq.Header.Set("Accept-Encoding", acceptEncodingFor(req.Dest))
 	l.setClientHintHeaders(hreq.Header, req, u) // clienthints.go
 	if referrer != nil {
 		if ref := ReferrerFor(req.ReferrerPolicy, referrer, u); ref != "" {
@@ -380,12 +388,20 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	}
 
 	reqTime := now()
-	hresp, err := l.httpClient(class).Do(hreq)
+	hresp, err := l.doShared(hreq, class, u, body)
 	if err != nil {
 		return nil, fmt.Errorf("netload: %w", err)
 	}
-	defer hresp.Body.Close()
+	handedOff := false // the body belongs to a Stream
+	defer func() {
+		if !handedOff {
+			hresp.Body.Close()
+		}
+	}()
 	respTime := now()
+	if hresp.ProtoMajor == 2 {
+		l.mux.add(muxKey(u.Scheme, u.Host))
+	}
 
 	// Strict-Transport-Security counts only over https with a verified
 	// certificate chain (RFC 6797 section 8.1).
@@ -396,7 +412,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	}
 
 	if useCookies {
-		if cs := hresp.Cookies(); len(cs) > 0 {
+		if cs := responseCookies(hresp.Header); len(cs) > 0 {
 			if j, ok := l.Jar.(*CookieJar); ok {
 				j.SetCookiesFromResponse(u, cs, cctx)
 			} else {
@@ -414,6 +430,35 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 
 	var data []byte
 	noBody := method == "HEAD" || hresp.StatusCode == 204 || hresp.StatusCode == 304 || (hresp.StatusCode >= 100 && hresp.StatusCode < 200)
+	if !noBody && req.stream && hresp.ContentLength <= limit {
+		codings := parseContentEncoding(hresp.Header.Values("Content-Encoding"))
+		redirect := isRedirectStatus(hresp.StatusCode) && hresp.Header.Get("Location") != "" && req.Redirect != RedirectManual
+		if streamable(codings) && !redirect {
+			if len(codings) > 0 {
+				hresp.Header.Del("Content-Encoding")
+				hresp.Header.Del("Content-Length")
+			}
+			var store func([]byte)
+			var maxStore int64
+			if method == "GET" && mode != CacheNoStore {
+				store, maxStore = l.cacheStoreFunc(cache, partition, u, hreq.Header, hresp.StatusCode, hresp.Header, reqTime, respTime, di.space())
+			}
+			pre, st, err := l.streamHop(hresp, codings, limit, store, maxStore)
+			if err != nil {
+				if errors.Is(err, ErrTooLarge) || errors.Is(err, ErrDecompressionBomb) {
+					return nil, err
+				}
+				return nil, fmt.Errorf("netload: %s: %w", u.Redacted(), err)
+			}
+			if cache != nil && method != "GET" && method != "HEAD" && hresp.StatusCode < 400 {
+				cache.Invalidate(u)
+			}
+			h := &hop{status: hresp.StatusCode, statusText: http.StatusText(hresp.StatusCode), header: hresp.Header, body: pre, proto: hresp.Proto,
+				space: di.space(), stream: st}
+			handedOff = st != nil
+			return h, nil
+		}
+	}
 	if !noBody {
 		if hresp.ContentLength > limit {
 			return nil, ErrTooLarge
@@ -446,6 +491,30 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 		}
 	}
 	return h, nil
+}
+
+// doShared sends hreq for a request of network class class, trying the
+// connection pools of stricter classes first (transportClasses).
+func (l *Loader) doShared(hreq *http.Request, class netClass, u *url.URL, body []byte) (*http.Response, error) {
+	if l.client != nil {
+		return l.client.Do(hreq)
+	}
+	classes := l.transportClasses(class, u.Hostname())
+	for i, c := range classes {
+		r := hreq
+		if i > 0 {
+			r = hreq.Clone(hreq.Context())
+			if body != nil {
+				r.Body = readCloser{bytes.NewReader(body)}
+			}
+		}
+		resp, err := l.clients[c].Do(r)
+		if err != nil && i < len(classes)-1 && refusedByClass(err) && hreq.Context().Err() == nil {
+			continue
+		}
+		return resp, err
+	}
+	return nil, errors.New("netload: no transport") // not reached: classes ends with class
 }
 
 type readCloser struct{ *bytes.Reader }

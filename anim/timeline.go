@@ -79,7 +79,10 @@ type Timeline struct {
 	running bool
 	dirty   []*dom.Node // elements whose effect changed in the last Update
 	scratch []orderEntry
-	allProp []string
+	allProp []string // "all": interpolable longhands
+	allDisc []string // "all" with allow-discrete: every animatable longhand
+	// allSet and allDiscSet hold allProp and allDisc as sets
+	allSet, allDiscSet map[string]bool
 
 	script *scriptLayer // script-driven effects (script.go)
 }
@@ -111,6 +114,34 @@ type elemState struct {
 	// time (finished or paused animations) leave the per-frame list.
 	live    bool
 	inOrder bool
+
+	// the base style and timeline time of the last compose
+	composedBase *css.ComputedStyle
+	composedAt   time.Duration
+}
+
+// stateSig identifies the animations and transitions of an element and
+// their pending flags (Apply skips composing again when it is unchanged).
+type stateSig struct {
+	anims, trans [4]any
+	nA, nT       int
+	pending      bool
+}
+
+// sig returns st's stateSig; ok is false for elements with more than 4
+// animations or transitions (not tracked).
+func (st *elemState) sig() (s stateSig, ok bool) {
+	if len(st.anims) > len(s.anims) || len(st.trans) > len(s.trans) {
+		return s, false
+	}
+	for i, a := range st.anims {
+		s.anims[i] = a
+	}
+	for i, t := range st.trans {
+		s.trans[i] = t
+	}
+	s.nA, s.nT, s.pending = len(st.anims), len(st.trans), st.pending()
+	return s, true
 }
 
 // pending reports whether a start time or play-state change waits for the
@@ -154,6 +185,7 @@ type animation struct {
 	dir               css.AnimationDirection
 	fill              css.AnimationFillMode
 	tf                css.TimingFunction
+	comp              css.CompositeOperation // animation-composition
 
 	ph       phase
 	lastIter int
@@ -161,6 +193,10 @@ type animation struct {
 	kfBase   *css.ComputedStyle
 	kfStyles []*css.ComputedStyle
 	kfList   []css.KeyframeEntry
+	// what kfStyles were computed from besides kfBase (kfReusable)
+	kfParent *css.ComputedStyle
+	kfIdx    uint64
+	kfURL    string
 }
 
 type transition struct {
@@ -250,10 +286,21 @@ func (tl *Timeline) Apply(n *dom.Node, base *css.ComputedStyle) *css.ComputedSty
 		st = &elemState{}
 	}
 	st.base = base
+	sig, sigOK := st.sig()
 	if prev != nil && (trans || len(st.trans) > 0) {
 		tl.startTransitions(n, st, prev, base)
 	}
 	tl.syncAnimations(n, st, base)
+	if sigOK && !fresh && st.animated != nil && st.composedBase != nil && st.composedAt == tl.now {
+		// the element was restyled because its animated values moved
+		// (Update composed them at this time): an equal base style with
+		// unchanged animations and transitions composes to the same
+		// values, already in st.animated
+		if s2, ok := st.sig(); ok && s2 == sig && css.DiffStyles(st.composedBase, base) == 0 {
+			tl.running = tl.running || st.live
+			return st.animated
+		}
+	}
 	if len(st.anims) == 0 && len(st.trans) == 0 && len(st.props) == 0 {
 		if !fresh {
 			tl.drop(n, st)
@@ -285,7 +332,7 @@ func (tl *Timeline) overlay(st *elemState, base *css.ComputedStyle) *css.Compute
 	}
 	out := base.Clone()
 	for _, p := range st.props {
-		css.InterpolateProperty(p, st.animated, st.animated, out, 0)
+		css.CopyProperty(p, st.animated, out)
 	}
 	return out
 }
@@ -612,6 +659,7 @@ func (tl *Timeline) compose(n *dom.Node, st *elemState) bool {
 	st.trans = keep
 	st.live = tl.running
 	tl.running = wasRunning || st.live
+	st.composedBase, st.composedAt = base, tl.now
 	st.inher = false
 	if len(props) == 0 {
 		st.props, st.animated = nil, nil
@@ -663,9 +711,44 @@ func (tl *Timeline) ancestorAnimatesInherited(n *dom.Node) bool {
 // ---------------------------------------------------------------------------
 // transitions
 
-// expandProps returns the longhands named by a transition-property entry.
-func (tl *Timeline) expandProps(name string) []string {
+// expandProps returns the longhands named by a transition-property entry
+// (discrete: transition-behavior is allow-discrete, so "all" covers the
+// discretely animatable longhands too).
+// lists reports whether transition-property entry name (expanded to
+// props) lists p.
+func (tl *Timeline) lists(name string, discrete bool, props []string, p string) bool {
 	if name == "all" || strings.EqualFold(name, "all") {
+		set := &tl.allSet
+		if discrete {
+			set = &tl.allDiscSet
+		}
+		if *set == nil {
+			*set = make(map[string]bool, len(props))
+			for _, q := range props {
+				(*set)[q] = true
+			}
+		}
+		return (*set)[p]
+	}
+	for _, q := range props {
+		if q == p {
+			return true
+		}
+	}
+	return false
+}
+
+func (tl *Timeline) expandProps(name string, discrete bool) []string {
+	if name == "all" || strings.EqualFold(name, "all") {
+		if discrete {
+			if tl.allDisc == nil {
+				tl.allDisc = css.TransitionableProperties()
+				if len(tl.allDisc) > maxAllProperties {
+					tl.allDisc = tl.allDisc[:maxAllProperties]
+				}
+			}
+			return tl.allDisc
+		}
 		if tl.allProp == nil {
 			tl.allProp = css.AnimatableProperties()
 			if len(tl.allProp) > maxAllProperties {
@@ -705,17 +788,24 @@ func (tl *Timeline) findTrans(st *elemState, prop string) *transition {
 // transition-property changed value between prev and base (typed
 // comparisons of only those properties).
 func (tl *Timeline) transitionChange(prev, base *css.ComputedStyle) bool {
-	for _, name := range base.TransitionProperty {
+	for i, name := range base.TransitionProperty {
 		if name == "none" {
 			continue
 		}
-		for _, p := range tl.expandProps(name) {
+		for _, p := range tl.expandProps(name, allowDiscrete(base, i)) {
 			if !sameValue(p, prev, base) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// allowDiscrete reports whether the i-th transition of cs has
+// transition-behavior: allow-discrete.
+func allowDiscrete(cs *css.ComputedStyle, i int) bool {
+	l := cs.TransitionBehavior
+	return len(l) > 0 && l[i%len(l)] == css.TransitionBehaviorAllowDiscrete
 }
 
 func (tl *Timeline) startTransitions(n *dom.Node, st *elemState, prev, base *css.ComputedStyle) {
@@ -728,26 +818,41 @@ func (tl *Timeline) startTransitions(n *dom.Node, st *elemState, prev, base *css
 		tf         css.TimingFunction
 		discrete   bool
 	}
-	specs := map[string]spec{}
+	var specs map[string]spec
 	var order []string
-	for i, name := range base.TransitionProperty {
-		if name == "none" {
-			continue
-		}
-		s := spec{delay: at(base.TransitionDelay, i), dur: math.Max(0, at(base.TransitionDuration, i)), tf: atTF(base.TransitionTimingFunction, i)}
-		if len(base.TransitionBehavior) > 0 {
-			s.discrete = base.TransitionBehavior[i%len(base.TransitionBehavior)] == css.TransitionBehaviorAllowDiscrete
-		}
-		for _, p := range tl.expandProps(name) {
-			if _, ok := specs[p]; !ok {
-				order = append(order, p)
+	var one spec // the spec of every property when a single entry lists them
+	single := len(base.TransitionProperty) == 1 && base.TransitionProperty[0] != "none"
+	if single {
+		// the common case (transition: all, or one property): no map
+		one = spec{delay: at(base.TransitionDelay, 0), dur: math.Max(0, at(base.TransitionDuration, 0)), tf: atTF(base.TransitionTimingFunction, 0)}
+		one.discrete = allowDiscrete(base, 0)
+		order = tl.expandProps(base.TransitionProperty[0], one.discrete)
+	} else {
+		specs = map[string]spec{}
+		for i, name := range base.TransitionProperty {
+			if name == "none" {
+				continue
 			}
-			specs[p] = s // later entries win
+			s := spec{delay: at(base.TransitionDelay, i), dur: math.Max(0, at(base.TransitionDuration, i)), tf: atTF(base.TransitionTimingFunction, i)}
+			s.discrete = allowDiscrete(base, i)
+			for _, p := range tl.expandProps(name, s.discrete) {
+				if _, ok := specs[p]; !ok {
+					order = append(order, p)
+				}
+				specs[p] = s // later entries win
+			}
 		}
+	}
+	listed := func(p string) bool {
+		if !single {
+			_, ok := specs[p]
+			return ok
+		}
+		return tl.lists(base.TransitionProperty[0], one.discrete, order, p)
 	}
 	// running transitions of properties no longer listed are cancelled
 	for _, t := range st.trans {
-		if _, ok := specs[t.prop]; !ok && t.ph != phaseDone {
+		if !listed(t.prop) && t.ph != phaseDone {
 			if !t.pending {
 				tl.emit(TransitionCancel, n, t.prop, t.elapsed(tl.now))
 			}
@@ -756,12 +861,20 @@ func (tl *Timeline) startTransitions(n *dom.Node, st *elemState, prev, base *css
 	}
 	inherChecked, inherAni := false, false
 	for _, p := range order {
-		s := specs[p]
+		s := one
+		if !single {
+			s = specs[p]
+		}
 		running := tl.findTrans(st, p)
 		if running == nil && sameValue(p, prev, base) {
 			continue // nothing changed, nothing running
 		}
-		if !s.discrete && !css.IsAnimatable(p) {
+		if css.IsNotAnimatable(p) {
+			continue
+		}
+		if running == nil && tl.scriptAnimates(n, p, base) {
+			// a script animation covers both the before- and after-change
+			// value: the change starts no transition (as in browsers)
 			continue
 		}
 		if css.IsInherited(p) {
@@ -791,6 +904,17 @@ func (tl *Timeline) startTransitions(n *dom.Node, st *elemState, prev, base *css
 			}
 		}
 		if s.dur+s.delay <= 0 || s.dur <= 0 && s.delay <= 0 || sameValue(p, before, base) {
+			continue
+		}
+		if !s.discrete && !css.Interpolable(p, before, base) {
+			// not transitionable (CSS Transitions 2 §3): the value changes
+			// at once; a running transition to another value is cancelled
+			if running != nil {
+				if !running.pending {
+					tl.emit(TransitionCancel, n, p, running.elapsed(tl.now))
+				}
+				running.ph = phaseDone
+			}
 			continue
 		}
 		if len(st.trans) >= maxTransPerElem {
@@ -843,6 +967,19 @@ func (t *transition) outputProgress(now time.Duration) float64 {
 	return t.tf.Eval(x)
 }
 
+// eased returns the eased progress tf(x), rounded to 1e-6: timing
+// functions serialized with 6 decimals (inline styles set through the
+// CSSOM are re-parsed from their serialization) carry errors of ~1e-7
+// that would otherwise flip rounded results (integers, 8-bit colors,
+// snapped widths) at exact halves.
+func eased(tf css.TimingFunction, x float64) float64 {
+	y := tf.Eval(x)
+	if math.IsNaN(y) || math.IsInf(y, 0) || math.Abs(y) > 1e9 {
+		return y
+	}
+	return math.Round(y*1e6) / 1e6
+}
+
 // sampleTransition writes the transition's value into out and reports
 // whether it contributes this frame. Pending transitions are sampled at
 // their start without phase changes (their events come with the next
@@ -859,7 +996,7 @@ func (tl *Timeline) sampleTransition(n *dom.Node, t *transition, out *css.Comput
 		return true
 	}
 	if t.pending {
-		css.InterpolateProperty(t.prop, t.from, t.to, out, t.tf.Eval(math.Min(1, local/math.Max(t.dur, 1e-9))))
+		css.InterpolateProperty(t.prop, t.from, t.to, out, eased(t.tf, math.Min(1, local/math.Max(t.dur, 1e-9))))
 		tl.running = true
 		return true
 	}
@@ -872,7 +1009,7 @@ func (tl *Timeline) sampleTransition(n *dom.Node, t *transition, out *css.Comput
 		tl.emit(TransitionEnd, n, t.prop, t.dur)
 		return false
 	}
-	css.InterpolateProperty(t.prop, t.from, t.to, out, t.tf.Eval(local/t.dur))
+	css.InterpolateProperty(t.prop, t.from, t.to, out, eased(t.tf, local/t.dur))
 	tl.running = true
 	return true
 }
@@ -935,6 +1072,10 @@ func (tl *Timeline) syncAnimations(n *dom.Node, st *elemState, base *css.Compute
 			a.fill = base.AnimationFillMode[i%len(base.AnimationFillMode)]
 		}
 		a.tf = atTF(base.AnimationTimingFunction, i)
+		a.comp = css.CompositeReplace
+		if l := base.AnimationComposition; len(l) > 0 {
+			a.comp = l[i%len(l)]
+		}
 		paused := false
 		if len(base.AnimationPlayState) > 0 {
 			paused = base.AnimationPlayState[i%len(base.AnimationPlayState)] == css.AnimationPlayStatePaused
@@ -1078,7 +1219,7 @@ func (tl *Timeline) applyKeyframes(a *animation, base *css.ComputedStyle, parent
 	if a.rule == nil || tl.res == nil {
 		return
 	}
-	if a.kfBase != base || a.kfStyles == nil {
+	if a.kfStyles == nil || a.kfBase != base && !a.kfReusable(tl.res.Engine, base, parent) {
 		a.kfList = a.rule.Sorted()
 		if len(a.kfList) > maxKeyframes {
 			a.kfList = a.kfList[:maxKeyframes]
@@ -1088,8 +1229,9 @@ func (tl *Timeline) applyKeyframes(a *animation, base *css.ComputedStyle, parent
 		for i, e := range a.kfList {
 			a.kfStyles[i] = tl.res.Engine.ApplyKeyframe(base, par, e.Keyframe)
 		}
-		a.kfBase = base
+		a.kfParent, a.kfIdx, a.kfURL = par, tl.res.Engine.IndexGeneration(), tl.res.Engine.BaseURL
 	}
+	a.kfBase = base
 	type stop struct {
 		off float64
 		cs  *css.ComputedStyle
@@ -1114,11 +1256,13 @@ func (tl *Timeline) applyKeyframes(a *animation, base *css.ComputedStyle, parent
 	}
 	for _, name := range order {
 		stops := props[name]
+		// implicit keyframes hold the underlying value: out, where the
+		// lower animations of the stack already wrote theirs
 		if stops[0].off > 0 {
-			stops = append([]stop{{0, base, nil}}, stops...)
+			stops = append([]stop{{0, out, nil}}, stops...)
 		}
 		if stops[len(stops)-1].off < 1 {
-			stops = append(stops, stop{1, base, nil})
+			stops = append(stops, stop{1, out, nil})
 		}
 		// the segment containing p
 		i := 0
@@ -1143,7 +1287,40 @@ func (tl *Timeline) applyKeyframes(a *animation, base *css.ComputedStyle, parent
 				tf = k
 			}
 		}
-		css.InterpolateProperty(name, s0.cs, s1.cs, out, tf.Eval(local))
+		c0, c1 := a.composite(name, s0.cs, s0.kf, out), a.composite(name, s1.cs, s1.kf, out)
+		css.InterpolateProperty(name, c0, c1, out, eased(tf, local))
 		add(name)
 	}
+}
+
+// kfReusable reports whether the keyframe styles computed for a.kfBase
+// are those base would give: base and the parent style are equal to the
+// ones they were computed from (a new base pointer is the rule on every
+// frame: the element is restyled because its animated values moved) and
+// neither the style sheets nor the media environment changed.
+func (a *animation) kfReusable(e *css.Engine, base *css.ComputedStyle, parent func() *css.ComputedStyle) bool {
+	if a.kfBase == nil || a.kfIdx != e.IndexGeneration() || a.kfURL != e.BaseURL || css.DiffStyles(a.kfBase, base) != 0 {
+		return false
+	}
+	p := parent()
+	return p == a.kfParent || p != nil && a.kfParent != nil && css.DiffStyles(a.kfParent, p) == 0
+}
+
+// composite returns the keyframe value cs of property name composited onto
+// the underlying value per the keyframe's (or the animation's)
+// animation-composition; cs itself for replace and implicit keyframes.
+func (a *animation) composite(name string, cs *css.ComputedStyle, kf *css.Keyframe, under *css.ComputedStyle) *css.ComputedStyle {
+	if kf == nil || cs == under {
+		return cs
+	}
+	op := a.comp
+	if k, ok := kf.Composition(); ok {
+		op = k
+	}
+	if op == css.CompositeReplace {
+		return cs
+	}
+	out := cs.Clone()
+	css.CompositeProperty(name, under, cs, out, op)
+	return out
 }

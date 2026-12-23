@@ -1,0 +1,31 @@
+{
+ "comment": "WPT expectations for uievents/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/uievents/idlharness.window.html": {
+   "fail": [
+    "CompositionEvent interface: calling initCompositionEvent(DOMString, optional boolean, optional boolean, optional WindowProxy?, optional DOMString) on new CompositionEvent(\"event\") with too few arguments must throw TypeError",
+    "CompositionEvent interface: new CompositionEvent(\"event\") must inherit property \"initCompositionEvent(DOMString, optional boolean, optional boolean, optional WindowProxy?, optional DOMString)\" with the proper type",
+    "CompositionEvent interface: operation initCompositionEvent(DOMString, optional boolean, optional boolean, optional WindowProxy?, optional DOMString)",
+    "Stringification of (() =\u003e { const ev = document.createEvent(\"TextEvent\"); ev.initTextEvent(\"event\"); return ev; })()",
+    "TextEvent interface object length",
+    "TextEvent interface object name",
+    "TextEvent interface: (() =\u003e { const ev = document.createEvent(\"TextEvent\"); ev.initTextEvent(\"event\"); return ev; })() must inherit property \"data\" with the proper type",
+    "TextEvent interface: (() =\u003e { const ev = document.createEvent(\"TextEvent\"); ev.initTextEvent(\"event\"); return ev; })() must inherit property \"initTextEvent(DOMString, optional boolean, optional boolean, optional Window?, optional DOMString)\" with the proper type",
+    "TextEvent interface: attribute data",
+    "TextEvent interface: calling initTextEvent(DOMString, optional boolean, optional boolean, optional Window?, optional DOMString) on (() =\u003e { const ev = document.createEvent(\"TextEvent\"); ev.initTextEvent(\"event\"); return ev; })() with too few arguments must throw TypeError",
+    "TextEvent interface: existence and properties of interface object",
+    "TextEvent interface: existence and properties of interface prototype object",
+    "TextEvent interface: existence and properties of interface prototype object's \"constructor\" property",
+    "TextEvent interface: existence and properties of interface prototype object's @@unscopables property",
+    "TextEvent interface: operation initTextEvent(DOMString, optional boolean, optional boolean, optional Window?, optional DOMString)",
+    "TextEvent must be primary interface of (() =\u003e { const ev = document.createEvent(\"TextEvent\"); ev.initTextEvent(\"event\"); return ev; })()",
+    "UIEvent interface: (() =\u003e { const ev = document.createEvent(\"TextEvent\"); ev.initTextEvent(\"event\"); return ev; })() must inherit property \"detail\" with the proper type",
+    "UIEvent interface: (() =\u003e { const ev = document.createEvent(\"TextEvent\"); ev.initTextEvent(\"event\"); return ev; })() must inherit property \"initUIEvent(DOMString, optional boolean, optional boolean, optional Window?, optional long)\" with the proper type",
+    "UIEvent interface: (() =\u003e { const ev = document.createEvent(\"TextEvent\"); ev.initTextEvent(\"event\"); return ev; })() must inherit property \"view\" with the proper type",
+    "UIEvent interface: (() =\u003e { const ev = document.createEvent(\"TextEvent\"); ev.initTextEvent(\"event\"); return ev; })() must inherit property \"which\" with the proper type",
+    "UIEvent interface: calling initUIEvent(DOMString, optional boolean, optional boolean, optional Window?, optional long) on (() =\u003e { const ev = document.createEvent(\"TextEvent\"); ev.initTextEvent(\"event\"); return ev; })() with too few arguments must throw TypeError"
+   ]
+  }
+ }
+}

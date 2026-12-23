@@ -127,6 +127,10 @@ type Options struct {
 	NoParse bool // the HTML is set as innerHTML of body instead of parsed as a document
 	// Scripts: when true, scripts in the HTML are executed during parsing.
 	Scripts bool
+	// WrapHost, if set, returns the host given to the window in place of
+	// the test host (to add optional host interfaces such as
+	// webapi.FrameHost).
+	WrapHost func(h *Host) webapi.Host
 }
 
 // New parses src as an HTML document and creates a window for it. Inline
@@ -187,7 +191,11 @@ func New(t testing.TB, src string, opts ...Options) *Env {
 			env.runParserScript(el)
 		},
 	})
-	env.W = webapi.NewWindow(h, o.Window)
+	var wh webapi.Host = h
+	if o.WrapHost != nil {
+		wh = o.WrapHost(h)
+	}
+	env.W = webapi.NewWindow(wh, o.Window)
 	h.SetCanvasSource(env.W.CanvasBitmap)
 	env.W.SetParser(p)
 	doc.ReadyState = "loading"
@@ -393,6 +401,7 @@ func (e *Env) RunTasks() int {
 			return n
 		}
 		fn := e.tasks[0]
+		e.tasks[0] = nil // the backing array must not keep a run task alive
 		e.tasks = e.tasks[1:]
 		e.mu.Unlock()
 		fn()

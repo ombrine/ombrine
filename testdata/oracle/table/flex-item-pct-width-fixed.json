@@ -1,0 +1,10 @@
+{
+  "title": "flex item holding a width:100% table-layout:fixed table shares the row (date picker months)",
+  "source": "dogfood2 shopping: booking.com date picker months are 211px instead of 281px, weekday labels cramped; synthetic",
+  "probes": [
+    {"layout": "#m1"},
+    {"layout": "#m2"},
+    {"layout": "#a1", "note": "control: table-layout:auto, 217px in all engines"},
+    {"js": "document.getElementById('out').textContent"}
+  ]
+}

@@ -73,6 +73,7 @@ func (l *lctx) layoutAbsFor(cb *Box) {
 			return
 		}
 		delete(l.absq, cb)
+		l.sortAnchored(q) // anchor.go: anchors before the boxes they place
 		for _, c := range q {
 			l.layoutAbs(c, cb)
 		}
@@ -117,6 +118,19 @@ func offsetTo(p, a *Box) (float64, float64) {
 
 // layoutAbs lays out absolutely positioned box c (CSS 2.1 §10.3.7, §10.6.4).
 func (l *lctx) layoutAbs(c *Box, cb *Box) {
+	if anchorRelevant(c.Style) {
+		l.layoutAnchored(c, cb) // anchor.go
+		return
+	}
+	c.anc = nil
+	l.layoutAbsBox(c, cb, nil)
+}
+
+// layoutAbsBox is layoutAbs; ap, when set, places an anchored box
+// (anchor.go): position-area, anchor functions, self-alignment and
+// anchor-center, and it receives whether the box overflows its
+// inset-modified containing block.
+func (l *lctx) layoutAbsBox(c *Box, cb *Box, ap *anchorPlace) {
 	rx, ry, cbW, cbH := l.cbRect(cb)
 	prx, pry := rx, ry // the padding box origin
 	if cb != nil && cb.kind == kindGrid && cb.gridAbs != nil {
@@ -140,6 +154,12 @@ func (l *lctx) layoutAbs(c *Box, cb *Box) {
 		}
 		rx, ry, cbW, cbH = x0, y0, math.Max(0, x1-x0), math.Max(0, y1-y0)
 	}
+	ocx0, ocx1, ocy0, ocy1 := rx, rx+cbW, ry, ry+cbH // before position-area
+	if ap != nil {
+		rx, ry, cbW, cbH = ap.setCB(rx, ry, cbW, cbH)
+		c.Style = ap.zeroAutos(ap.resolveStyle(c.Style))
+		ap.eff = c.Style
+	}
 	px, py := offsetTo(c.Parent, cb)
 	sx := px + c.staticX - rx // static position relative to the CB padding box
 	sy := py + c.staticY - ry
@@ -160,6 +180,87 @@ func (l *lctx) layoutAbs(c *Box, cb *Box) {
 	top, okT := fc.Length(cs.Top, cbH)
 	bottom, okB := fc.Length(cs.Bottom, cbH)
 	rtl := c.Parent != nil && c.Parent.Style.Direction == css.DirectionRtl
+	// anchored boxes: position-area and anchor-center make auto insets
+	// and margins 0 and align the box in its inset-modified containing
+	// block (alignedX/Y; acX/Y: anchor-center, within acLo..acHi)
+	var alignedX, alignedY, acX, acY bool
+	var fx, fy float64
+	var acLoX, acHiX, acLoY, acHiY float64
+	var acCX, acCY float64 // anchor-center: the anchor's center
+	var imX0, imX1, imY0, imY1 float64
+	if ap != nil {
+		autoX := ap.area.on || ap.alignX.kind == alignAnchorCenter
+		autoY := ap.area.on || ap.alignY.kind == alignAnchorCenter
+		if autoX {
+			if !okL {
+				left, okL = 0, true
+			}
+			if !okR {
+				right, okR = 0, true
+			}
+			autoML, autoMR = false, false
+		}
+		if autoY {
+			if !okT {
+				top, okT = 0, true
+			}
+			if !okB {
+				bottom, okB = 0, true
+			}
+			autoMT, autoMB = false, false
+		}
+		imX0, imX1, imY0, imY1 = 0, cbW, 0, cbH
+		if okL {
+			imX0 = left
+		}
+		if okR {
+			imX1 = cbW - right
+		}
+		if okT {
+			imY0 = top
+		}
+		if okB {
+			imY1 = cbH - bottom
+		}
+		if okL && okR {
+			switch ap.alignX.kind {
+			case alignFactor:
+				alignedX, fx = true, ap.alignX.f
+			case alignAnchorCenter:
+				alignedX, acX = true, true
+				acCX = ap.anchorCenter(true)
+				acLoX, acHiX = left, cbW-right
+			}
+		}
+		if okT && okB {
+			switch ap.alignY.kind {
+			case alignFactor:
+				alignedY, fy = true, ap.alignY.f
+			case alignAnchorCenter:
+				alignedY, acY = true, true
+				acCY = ap.anchorCenter(false)
+				acLoY, acHiY = top, cbH-bottom
+			}
+		}
+	}
+	// keep clamps an aligned margin box of size sz at offset v inside
+	// its inset-modified containing block when it overflows it: within
+	// the anchor-center range, or the containing block before
+	// position-area (as Chromium does: safe alignment)
+	keep := func(v, sz, imLo, imHi float64, ac bool, acLo, acHi, oLo, oHi float64, unsafe bool) float64 {
+		lo, hi := imLo, imHi
+		if ac {
+			lo, hi = acLo, acHi
+		} else if ap.area.on && !unsafe {
+			lo, hi = oLo, oHi
+		} else {
+			return v
+		}
+		if v >= imLo && v+sz <= imHi || sz > hi-lo {
+			return v
+		}
+		return math.Max(lo, math.Min(v, hi-sz))
+	}
 
 	// horizontal
 	var w float64
@@ -215,6 +316,8 @@ func (l *lctx) layoutAbs(c *Box, cb *Box) {
 				w = specW
 			}
 		}
+	case !okW && okL && okR && alignedX:
+		w = l.shrinkWidth(c, cbW, math.Max(0, cbW-left-right))
 	case !okW && okL && okR:
 		w = cbW - left - right - mh
 		w = math.Max(w, c.border.H()+c.padding.H())
@@ -236,6 +339,8 @@ func (l *lctx) layoutAbs(c *Box, cb *Box) {
 		default:
 			free := cbW - left - right - w - mh
 			switch {
+			case alignedX && !autoML && !autoMR:
+				// aligned below
 			case autoML && autoMR:
 				if free < 0 && !rtl {
 					c.margin.Right += free
@@ -255,6 +360,14 @@ func (l *lctx) layoutAbs(c *Box, cb *Box) {
 		}
 	}
 	c.W = clampf(w)
+	if alignedX {
+		free := cbW - left - right - c.W - c.margin.H()
+		left += free * fx
+		if acX {
+			left = acCX - (c.W+c.margin.H())/2
+		}
+		left = keep(left, c.W+c.margin.H(), imX0, imX1, acX, acLoX, acHiX, ocx0-rx, ocx1-rx, ap.alignX.unsafe)
+	}
 	fax, fay, fcStatic := flexStaticAlign(c)
 	var srw, srh float64 // static position rectangle (flex container content box)
 	if gridStatic {
@@ -282,7 +395,7 @@ func (l *lctx) layoutAbs(c *Box, cb *Box) {
 		okH = true
 	}
 	mv := c.margin.V()
-	if !okH && okT && okB {
+	if !okH && okT && okB && !alignedY {
 		forced = cbH - top - bottom - mv
 		loH, hiH := l.minMaxH(c, cbH)
 		forced = fc.ClampSize(math.Max(forced, c.border.V()+c.padding.V()), loH, hiH)
@@ -330,6 +443,20 @@ func (l *lctx) layoutAbs(c *Box, cb *Box) {
 		case autoMB:
 			c.margin.Bottom += free
 		}
+	}
+	if alignedY {
+		free := cbH - top - bottom - h - c.margin.V()
+		top += free * fy
+		if acY {
+			top = acCY - (h+c.margin.V())/2
+		}
+		top = keep(top, h+c.margin.V(), imY0, imY1, acY, acLoY, acHiY, ocy0-ry, ocy1-ry, ap.alignY.unsafe)
+	}
+	if ap != nil {
+		const eps = 0.01
+		x1, y1 := left+c.W+c.margin.H(), top+h+c.margin.V()
+		ap.overflow = imX1 < imX0 || imY1 < imY0 || left < imX0-eps || x1 > imX1+eps || top < imY0-eps || y1 > imY1+eps
+		ap.imcbW, ap.imcbH = math.Max(0, imX1-imX0), math.Max(0, imY1-imY0)
 	}
 	c.X = rx + left + c.margin.Left - px
 	c.Y = ry + top + c.margin.Top - py

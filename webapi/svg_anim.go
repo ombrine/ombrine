@@ -334,7 +334,7 @@ func (w *Window) installSVGAnimation() {
 		return w.memberValue(evh(c), dataOf(c), evMember{"view", 'w', ""})
 	})
 	te.Getter("detail", func(c *Call) js.Value { return Int(dataOf(c).Detail) })
-	te.Method("initTimeEvent", 3, func(c *Call) js.Value {
+	te.Method("initTimeEvent", 1, func(c *Call) js.Value {
 		e, d := evh(c), dataOf(c)
 		c.Need(3)
 		view := c.Arg(1)

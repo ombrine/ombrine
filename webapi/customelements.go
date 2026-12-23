@@ -621,7 +621,7 @@ func (w *Window) installCustomElements(win *Class) {
 		}
 		return js.Null
 	})
-	ce.Method("whenDefined", 1, func(c *Call) js.Value {
+	ce.PromiseMethod("whenDefined", 1, func(c *Call) js.Value {
 		name := c.Str(0)
 		if !dom.IsValidCustomElementName(name) {
 			return w.RejectedPromise(DOMErr("SyntaxError", "'"+name+"' is not a valid custom element name"))

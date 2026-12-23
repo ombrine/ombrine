@@ -114,7 +114,9 @@ func TestRuleFeatureSetHas(t *testing.T) {
 
 func TestRuleFeatureSetWidening(t *testing.T) {
 	f := featuresOf(t, `:is(.a .b) .c { color: red } .s:not(.t ~ .u) { color: red } .p { & .q { color: red } } ::slotted(.z) { color: red } x-a::part(foo):hover { color: red } :host(.on) p { color: red }`)
-	if s := f.ForClass("a"); s == nil || !s.Desc.All() {
+	if s := f.ForClass("a"); s == nil || s.Desc.All() || !s.Desc.HasClass("c") {
+		// the .c descendants of the .b descendants of an .a element
+		// are its .c descendants
 		t.Errorf(":is(.a .b) .c: .a %+v", s)
 	}
 	if s := f.ForClass("b"); s == nil || !s.Desc.HasClass("c") {

@@ -97,12 +97,38 @@ func contribution(it fc.Item) (float64, float64) {
 	}
 	if w, ok := f.widthProp(fc.Indefinite, -1); ok {
 		mn, mx = w, w
+	} else if w, ok := f.ratioWidth(); ok {
+		mn, mx = w, w
 	}
 	lo, hi := f.minMaxWidth(fc.Indefinite, -1)
 	mn = fc.ClampSize(mn, lo, hi)
 	mx = fc.ClampSize(mx, lo, hi)
 	mh := f.m.H()
 	return nonneg(mn + mh), nonneg(mx + mh)
+}
+
+// ratioWidth returns the border-box width an auto-width, non-replaced item
+// with an aspect ratio takes from its definite height (CSS Sizing 4 §5.1;
+// percentage heights are indefinite here), clamped by min-/max-height.
+// The layout package's block-flow contribution does the same (ratioWidth
+// in layout/sizing.go).
+func (f *item) ratioWidth() (float64, bool) {
+	cs := f.cs
+	r := sanitizeRatio(cs.AspectRatio.Ratio)
+	if r <= 0 || !cs.Width.IsAuto() || f.it.IsReplaced() {
+		return 0, false
+	}
+	bpH, bpV := f.bp.H(), f.bp.V()
+	h, ok := fc.Height(cs, fc.Indefinite, bpV)
+	if !ok {
+		return 0, false
+	}
+	lo, hi := fc.MinMaxHeight(cs, fc.Indefinite, bpV)
+	h = fc.ClampSize(h, lo, hi)
+	if cs.BoxSizing == css.BoxSizingBorderBox {
+		return nonneg(math.Max(h*r, bpH)), true
+	}
+	return nonneg(math.Max(0, h-bpV)*r + bpH), true
 }
 
 // ---------------------------------------------------------------------------
@@ -414,8 +440,21 @@ func (st *state) measure(f *item) float64 {
 	if !f.measOK {
 		r := f.layout(f.colW, fc.Indefinite, st.cbW, st.cbH)
 		f.measH, f.measOK = r.Height, true
+		f.measC = r.Height
+		if r.HasContentHeight {
+			f.measC = r.ContentHeight
+		}
 	}
 	return f.measH
+}
+
+// measureContent returns the content-based height of an item in a column
+// container: its contents' height at the pre-line cross size, ignoring the
+// item's own height / min-height / max-height (the content size
+// suggestion of §4.5).
+func (st *state) measureContent(f *item) float64 {
+	st.measure(f)
+	return f.measC
 }
 
 // definiteCross returns the item's definite border-box cross size: its
@@ -446,6 +485,20 @@ func (st *state) contentMain(f *item) float64 {
 	}
 	if st.row {
 		_, mx := f.cw(st.cbW)
+		if f.ratio > 0 {
+			// the cross min/max sizes transfer through the ratio (CSS
+			// Sizing 4 §5.1): an image with max-height: 80% of a definite
+			// container height is narrower than its natural width
+			lo := 0.0
+			if !f.cs.MinHeight.IsAuto() {
+				lo = st.transfer(f, f.minCross)
+			}
+			hi := math.Inf(1)
+			if !math.IsInf(f.maxCross, 1) {
+				hi = st.transfer(f, f.maxCross)
+			}
+			mx = fc.ClampSize(mx, lo, hi)
+		}
 		return mx
 	}
 	return st.measure(f)
@@ -488,7 +541,7 @@ func (st *state) autoMinMain(f *item) float64 {
 	if st.row {
 		content, _ = f.cw(st.cbW)
 	} else {
-		content = st.measure(f)
+		content = st.measureContent(f)
 	}
 	if f.ratio > 0 {
 		if !minCrossProp.IsAuto() {

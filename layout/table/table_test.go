@@ -371,6 +371,28 @@ func TestFixedLayoutSpanAndEqual(t *testing.T) {
 	eq(t, "grown width", res.Width, 300+300+51+0+0+12)
 }
 
+// A fixed-layout table with a percentage width against an indefinite
+// containing block (shrink-to-fit ancestor, e.g. a booking.com date-picker
+// month in a flex row): min-content = fixed columns + spacing, content
+// ignored; max-content = 1e6 like Blink, so the ancestor fills the space.
+func TestFixedLayoutPercentWidthIntrinsic(t *testing.T) {
+	a := cell(200, 300, 10).withStyle(func(s *css.ComputedStyle) { s.Width = css.Px(50) })
+	b := cell(200, 300, 10)
+	tb := &Table{
+		Style:  tableStyle(2, func(s *css.ComputedStyle) { s.TableLayout = css.TableLayoutFixed; s.Width = css.Pct(100) }),
+		Groups: []RowGroup{body([]Slot{a.slot(), b.slot()})},
+	}
+	min, max := IntrinsicWidths(tb, -1)
+	eq(t, "min", min, 50+6)
+	eq(t, "max", max, pctFixedTableMax)
+	// auto layout keeps the content-based widths
+	tb.Style.TableLayout = css.TableLayoutAuto
+	_, max = IntrinsicWidths(tb, -1)
+	if max >= pctFixedTableMax {
+		t.Errorf("auto layout max = %v", max)
+	}
+}
+
 // ---------------------------------------------------------------------------
 // heights
 

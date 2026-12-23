@@ -67,6 +67,13 @@ func TestParseValid(t *testing.T) {
 		"new a.b.C(); new new X()(); new X;",
 		"x = (async) => async",
 		"async\nfunction f(){}",
+		// a variable named of (obfuscated code: Cloudflare challenges)
+		"for (let of = 0; of < 3; of++);",
+		"for (let of, b; ;) break;",
+		"for (let of;;) break;",
+		"for (let of of []);",
+		"for (let of in {});",
+		"for (const of of []);",
 	}
 	for _, src := range valid {
 		if src == "x = new.target" {
@@ -105,6 +112,8 @@ func TestParseInvalid(t *testing.T) {
 		"this.#x",
 		"let let = 1",
 		"for (let of x) ;",
+		"for (let of x of []) ;",
+		"for (let of = 0 of []) ;",
 		"x = `\\unicode`",
 		"a?.b = 1",
 		"new a?.b()",

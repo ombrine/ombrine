@@ -2,6 +2,8 @@ package js
 
 import (
 	"strings"
+	"sync/atomic"
+	"unsafe"
 
 	"browser/js/internal/wtf8"
 )
@@ -13,14 +15,101 @@ const MaxStringLength = 1 << 28
 // stored as canonical WTF-8 (ASCII fast path) with a lazily computed UTF-16
 // view for non-ASCII strings, or as a rope (concatenation tree) that is
 // flattened on demand.
+//
+// A flat string made by concatenation may live at the start of an append
+// buffer (buf): then s += t appends t in place when s still ends where
+// the buffer's claimed bytes end, so building a string piece by piece
+// costs one small allocation per step plus amortized copying, instead of
+// a rope node per step. Bytes of a buffer are written once, before any
+// string covers them, so strings stay immutable.
 type jsString struct {
 	s           string
-	u           []uint16
+	u           *uint16 // UTF-16 view (n units), lazily computed; see units()
 	left, right *jsString
-	n           int // length in UTF-16 code units
-	nb          int // length in bytes (WTF-8)
+	buf         *strBuf     // s is a prefix of buf.b (flat strings only)
+	bk          *strBacking // arrays s.s / s.u point into, when shared (see Substring)
+	n           int         // length in UTF-16 code units
+	nb          int         // length in bytes (WTF-8)
 	ascii       bool
 }
+
+// strBuf is an append buffer shared by the strings that are prefixes of
+// it. used counts the bytes claimed by strings (claimed with a CAS, so
+// strings shared between goroutines stay safe); b never grows.
+type strBuf struct {
+	used atomic.Int64
+	b    []byte
+}
+
+// strBacking records the whole arrays a substring's data lives in when
+// it shares them with the string it was cut from, so that the memory
+// walker charges each array whole, once per Runtime, while any sharer
+// keeps it alive (memacct.go walkString). b is the byte array s.s points
+// into and u the unit array s.u points into; nil means the string's own
+// data (len(s.s) bytes, n units).
+type strBacking struct {
+	b []byte
+	u []uint16
+}
+
+// A substring shares its parent's arrays only if it covers at least
+// 1/subShareRatio of them and at least subShareMin bytes (units for
+// non-ASCII strings); smaller ones are copied, so a short piece never
+// pins a large array (and the charge for a shared array stays within
+// subShareRatio times the sharers' own sizes).
+const (
+	subShareRatio = 8
+	subShareMin   = 64
+)
+
+// byteBacking returns the whole byte array s.s lies in (s is flat).
+func (s *jsString) byteBacking() []byte {
+	switch {
+	case s.bk != nil && s.bk.b != nil:
+		return s.bk.b
+	case s.buf != nil:
+		return s.buf.b
+	}
+	return unsafe.Slice(unsafe.StringData(s.s), len(s.s))
+}
+
+// unitBacking returns the whole array s.u lies in, or nil.
+func (s *jsString) unitBacking() []uint16 {
+	switch {
+	case s.u == nil:
+		return nil
+	case s.bk != nil && s.bk.u != nil:
+		return s.bk.u
+	}
+	return unsafe.Slice(s.u, s.n)
+}
+
+// sharedBacking returns a backing record for (b, u), reusing s's when it
+// describes the same arrays (s's own record may be replaced: both
+// describe arrays s lies in).
+func (s *jsString) sharedBacking(b []byte, u []uint16) *strBacking {
+	if x := s.bk; x != nil && sameBytes(x.b, b) && sameUnits(x.u, u) {
+		return x
+	}
+	x := &strBacking{b: b, u: u}
+	if s.left == nil {
+		s.bk = x
+	}
+	return x
+}
+
+func sameBytes(a, b []byte) bool {
+	return len(a) == len(b) && unsafe.SliceData(a) == unsafe.SliceData(b)
+}
+
+func sameUnits(a, b []uint16) bool {
+	return len(a) == len(b) && unsafe.SliceData(a) == unsafe.SliceData(b)
+}
+
+// strBufStart is the largest unbuffered left operand that s + t copies
+// into a new append buffer, and the largest right operand appended to a
+// buffer (larger ones make rope nodes instead).
+const strBufStart = 4096
 
 var (
 	emptyString = &jsString{ascii: true}
@@ -53,8 +142,11 @@ func newStringFromUnits(u []uint16) *jsString {
 	}
 	s := wtf8.FromUTF16(u)
 	st := newFlatString(s)
-	if !st.ascii {
-		st.u = u
+	if !st.ascii && len(u) > 0 {
+		st.u = unsafe.SliceData(u)
+		if c := cap(u); c-len(u) > len(u)/subShareRatio {
+			st.bk = &strBacking{u: u[:c]} // charge the spare capacity too
+		}
 	}
 	return st
 }
@@ -102,21 +194,22 @@ func (s *jsString) flat() string {
 // units returns the UTF-16 code units (cached for non-ASCII strings).
 func (s *jsString) units() []uint16 {
 	if s.u != nil {
-		return s.u
+		return unsafe.Slice(s.u, s.n)
 	}
 	f := s.flat()
+	var u []uint16
 	if s.ascii {
-		u := make([]uint16, len(f))
+		u = make([]uint16, len(f))
 		for i := 0; i < len(f); i++ {
 			u[i] = uint16(f[i])
 		}
-		s.u = u
-		return u
+	} else {
+		u = wtf8.AppendToUTF16(make([]uint16, 0, s.n), f)
 	}
-	if s.u == nil {
-		s.u = wtf8.ToUTF16(f)
+	if len(u) > 0 {
+		s.u = unsafe.SliceData(u)
 	}
-	return s.u
+	return u
 }
 
 // At returns the UTF-16 code unit at index i (0 <= i < Len()).
@@ -207,10 +300,42 @@ func (s *jsString) Substring(from, to int) *jsString {
 		return emptyString
 	}
 	if s.ascii {
-		return newFlatString(s.flat()[from:to])
+		if to-from == 1 {
+			return strCache[s.flat()[from]]
+		}
+		f := s.flat()
+		size := to - from
+		bb := s.byteBacking()
+		if size < subShareMin || size*subShareRatio < len(bb) {
+			return &jsString{s: strings.Clone(f[from:to]), n: size, nb: size, ascii: true}
+		}
+		r := &jsString{s: f[from:to], n: size, nb: size, ascii: true}
+		var ub []uint16
+		if ub = s.unitBacking(); ub != nil && size*subShareRatio >= len(ub) {
+			// share the UTF-16 view too (a lexer that slices off one
+			// token at a time and runs regexps on the rest would
+			// otherwise convert the remaining text for every token)
+			r.u = (*uint16)(unsafe.Add(unsafe.Pointer(s.u), 2*from))
+		} else {
+			ub = nil
+		}
+		if len(bb) > size || len(ub) > size {
+			r.bk = s.sharedBacking(bb, ub)
+		}
+		return r
 	}
 	u := s.units()
-	return newStringFromUnits(append([]uint16(nil), u[from:to]...))
+	size := to - from
+	ub := s.unitBacking()
+	if size < subShareMin || size*subShareRatio < len(ub) {
+		return newStringFromUnits(append([]uint16(nil), u[from:to]...))
+	}
+	// share the units (they are immutable); the WTF-8 form is built now
+	r := newStringFromUnits(u[from:to:to])
+	if r.u != nil && len(ub) > size {
+		r.bk = &strBacking{u: ub}
+	}
+	return r
 }
 
 // IndexOf finds sub in s starting at from; -1 if absent.
@@ -295,13 +420,38 @@ func concatStrings(a, b *jsString) *jsString {
 		return a
 	}
 	nb := a.nb + b.nb
+	n, ascii := a.n+b.n, a.ascii && b.ascii
+	// (a.ascii || b.ascii: no surrogate halves join at the seam, so the
+	// bytes simply concatenate)
+	// Append buffers are for adding small pieces (s + s style doubling
+	// stays a rope, so it costs no memory until flattened).
+	if a.left == nil && (a.ascii || b.ascii) && b.nb <= strBufStart {
+		if a.buf != nil {
+			if r := a.extend(b, n, nb, ascii); r != nil {
+				return r
+			}
+		} else if nb > 48 && a.nb <= strBufStart {
+			return newBufString(a.s, b.flat(), n, nb, ascii)
+		}
+	}
+	if a.left != nil && a.right.buf != nil && (a.right.ascii || b.ascii) && b.nb <= strBufStart {
+		r := a.right
+		if t := r.extend(b, r.n+b.n, r.nb+b.nb, r.ascii && b.ascii); t != nil {
+			return &jsString{left: a.left, right: t, n: n, nb: nb, ascii: ascii}
+		}
+	}
 	if nb <= 48 {
 		return newFlatStringKnown(wtf8.Concat(a.flat(), b.flat()), a.n+b.n, a.ascii && b.ascii)
 	}
 	// keep left-deep ropes from s += "x" loops compact by merging short tails
 	if a.left != nil && a.right.left == nil && b.left == nil && a.right.nb+b.nb <= 64 {
 		r := a.right
-		merged := newFlatStringKnown(wtf8.Concat(r.s, b.flat()), r.n+b.n, r.ascii && b.ascii)
+		var merged *jsString
+		if r.ascii || b.ascii {
+			merged = newBufString(r.s, b.s, r.n+b.n, r.nb+b.nb, r.ascii && b.ascii)
+		} else {
+			merged = newFlatStringKnown(wtf8.Concat(r.s, b.flat()), r.n+b.n, false)
+		}
 		return &jsString{left: a.left, right: merged, n: a.n + b.n, nb: nb, ascii: a.ascii && b.ascii}
 	}
 	// and right-deep ropes from s = "x" + s loops likewise
@@ -311,6 +461,43 @@ func concatStrings(a, b *jsString) *jsString {
 		return &jsString{left: merged, right: b.right, n: a.n + b.n, nb: nb, ascii: a.ascii && b.ascii}
 	}
 	return &jsString{left: a, right: b, n: a.n + b.n, nb: nb, ascii: a.ascii && b.ascii}
+}
+
+// extend returns a+b appended in place in a's buffer (or moved to a
+// larger buffer when it is full), or nil if a no longer ends its buffer's
+// claimed bytes. a is flat and buffered, and a or b is ASCII.
+func (a *jsString) extend(b *jsString, n, nb int, ascii bool) *jsString {
+	buf := a.buf
+	if buf.used.Load() != int64(a.nb) {
+		return nil
+	}
+	bs := b.flat()
+	if nb > cap(buf.b) {
+		return newBufString(a.s, bs, n, nb, ascii)
+	}
+	if !buf.used.CompareAndSwap(int64(a.nb), int64(nb)) {
+		return nil
+	}
+	copy(buf.b[a.nb:nb], bs)
+	return &jsString{s: unsafe.String(unsafe.SliceData(buf.b), nb), buf: buf, n: n, nb: nb, ascii: ascii}
+}
+
+// newBufString returns the flat string as+bs (nb bytes, n units) at the
+// start of a new append buffer.
+func newBufString(as, bs string, n, nb int, ascii bool) *jsString {
+	c := 2 * nb
+	if nb > 1<<24 {
+		c = nb + nb/4
+	}
+	if c < 64 {
+		c = 64
+	}
+	b := make([]byte, 0, c)
+	b = append(b, as...)
+	b = append(b, bs...)
+	buf := &strBuf{b: b[:c]}
+	buf.used.Store(int64(nb))
+	return &jsString{s: unsafe.String(unsafe.SliceData(b), nb), buf: buf, n: n, nb: nb, ascii: ascii}
 }
 
 func newFlatStringKnown(s string, n int, ascii bool) *jsString {
@@ -339,6 +526,19 @@ func (b *stringBuilder) appendStr(s *jsString) {
 		b.buf = wtf8.AppendString(b.buf, f)
 	}
 	b.n += s.n
+}
+
+// appendSub appends units [from, to) of s.
+func (b *stringBuilder) appendSub(s *jsString, from, to int) {
+	if from >= to {
+		return
+	}
+	if s.ascii {
+		b.buf = append(b.buf, s.flat()[from:to]...)
+		b.n += to - from
+		return
+	}
+	b.appendUnits(s.units()[from:to])
 }
 
 func (b *stringBuilder) appendASCII(s string) {

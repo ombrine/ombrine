@@ -63,8 +63,8 @@ func (r *Resolver) SetAdoptedSheets(root *dom.Node, sheets []*css.Stylesheet) {
 	} else {
 		r.adopted[root] = append([]*css.Stylesheet(nil), sheets...)
 	}
-	r.sheetsVersion = 0
-	r.Invalidate()
+	r.sheetsChanged()
+	r.bumpVersion()
 }
 
 // ShadowRoots returns the shadow roots of the document's connected shadow
@@ -165,6 +165,12 @@ func (r *Resolver) collectScopeSheets() {
 		}
 		for _, s := range sheets {
 			r.addSheetFeatures(s)
+		}
+		if len(sheets) > 0 {
+			if r.sheetDiff.scopes == nil {
+				r.sheetDiff.scopes = map[any][]*css.Stylesheet{}
+			}
+			r.sheetDiff.scopes[root] = sheets
 		}
 		r.Engine.SetScopeSheets(root, sheets)
 	}

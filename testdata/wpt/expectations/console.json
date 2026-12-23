@@ -12,19 +12,6 @@
     "console.countReset resets counts and logs a message for missing labels"
    ]
   },
-  "/console/console-is-a-namespace.any.html": {
-   "fail": [
-    "The prototype chain must be correct"
-   ]
-  },
-  "/console/console-is-a-namespace.any.worker.html": {
-   "fail": [
-    "The prototype chain must be correct"
-   ]
-  },
-  "/console/console-log-large-array.any.html": {
-   "status": "TIMEOUT"
-  },
   "/console/console-log-large-array.any.worker.html": {
    "status": "TIMEOUT"
   },
@@ -57,16 +44,6 @@
   "/console/console-timing-missing-label-warnings.tentative.html": {
    "fail": [
     "Missing-label timeLog/timeEnd produce observable warning output"
-   ]
-  },
-  "/console/idlharness.any.html": {
-   "fail": [
-    "console namespace: [[Prototype]] is Object.prototype"
-   ]
-  },
-  "/console/idlharness.any.worker.html": {
-   "fail": [
-    "console namespace: [[Prototype]] is Object.prototype"
    ]
   }
  }

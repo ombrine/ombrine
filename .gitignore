@@ -11,3 +11,10 @@
 /oracle
 /scratchpad/
 /wpt
+/after1/
+
+# debugging probes (never commit)
+zz*
+/perfbench
+/test262
+/perfbench-*

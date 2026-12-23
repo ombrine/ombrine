@@ -33,6 +33,7 @@ type clipRegion struct {
 	mask   []uint8
 	stride int
 	segs   []clipSeg
+	lazy   *lazyMask // coverage rasterized on demand (lazyclip.go)
 }
 
 // clipSeg is a band of rows of a clipRegion sharing one coverage row. The
@@ -46,7 +47,7 @@ type clipSeg struct {
 
 // masked reports whether the clip has per-pixel coverage.
 func (cr *clipRegion) masked() bool {
-	return cr != nil && (cr.mask != nil || cr.segs != nil)
+	return cr != nil && (cr.mask != nil || cr.segs != nil || cr.lazy != nil)
 }
 
 // row returns the coverage of pixels [x0, x0+n) of row y (inside r), or
@@ -58,6 +59,9 @@ func (cr *clipRegion) row(y, x0, n int) []uint8 {
 	if cr.mask != nil {
 		off := (y-cr.r.Min.Y)*cr.stride + (x0 - cr.r.Min.X)
 		return cr.mask[off : off+n]
+	}
+	if cr.lazy != nil {
+		return cr.lazy.row(y, x0, n)
 	}
 	if cr.segs == nil {
 		return nil
@@ -84,6 +88,9 @@ func (cr *clipRegion) seg(y int) *clipSeg {
 // bytes estimates the memory held by the clip's coverage.
 func (cr *clipRegion) bytes() int {
 	n := 64 + len(cr.mask)
+	if cr.lazy != nil {
+		n += cr.lazy.bytes()
+	}
 	for _, s := range cr.segs {
 		n += 32 + len(s.cov)
 	}
@@ -95,6 +102,8 @@ func (cr *clipRegion) bytes() int {
 func (cr *clipRegion) crop(nb image.Rectangle) *clipRegion {
 	out := &clipRegion{r: nb}
 	switch {
+	case cr.lazy != nil:
+		out.lazy = cr.lazy // addressed in absolute coordinates
 	case cr.mask != nil:
 		out.mask = cr.mask[(nb.Min.Y-cr.r.Min.Y)*cr.stride+(nb.Min.X-cr.r.Min.X):]
 		out.stride = cr.stride
@@ -231,6 +240,23 @@ func hashPath(p *Path) uint64 {
 // other rectangles under axis-aligned transforms get row-band coverage
 // (no per-pixel mask). Both give the same pixels as ClipPath.
 func (c *Canvas) ClipRect(r geom.Rect) {
+	c.clipRect(r)
+	c.recClip()
+}
+
+// recClip records the clip just computed (deferred mode).
+func (c *Canvas) recClip() {
+	if c.rec != nil {
+		// the clip is already computed: the operation is idempotent, so
+		// a recording rasterized by recReserve may start with it
+		res := c.st.clip
+		if c.recReserve(c.rec.clipBytes(res)) {
+			c.rec.ops = append(c.rec.ops, recOp{fn: func(c *Canvas) { c.st.clip = res }})
+		}
+	}
+}
+
+func (c *Canvas) clipRect(r geom.Rect) {
 	m := c.st.ctm
 	if m.B == 0 && m.C == 0 {
 		d := m.TransformRect(r)
@@ -247,7 +273,7 @@ func (c *Canvas) ClipRect(r geom.Rect) {
 	p := &c.rectPath
 	p.Reset()
 	p.Rect(r.Min.X, r.Min.Y, r.W(), r.H())
-	c.ClipPath(p, NonZero)
+	c.clipPath(p, NonZero)
 }
 
 func isInt(v float64) bool { return math.Abs(v-math.Round(v)) < 1e-6 }
@@ -289,7 +315,7 @@ func (c *Canvas) intersectClipRect(ir image.Rectangle) {
 func (c *Canvas) clipRectAA(r geom.Rect) bool {
 	m := c.st.ctm
 	old := c.st.clip
-	if old != nil && old.mask != nil || m.A == 0 || m.D == 0 ||
+	if old != nil && (old.mask != nil || old.lazy != nil) || m.A == 0 || m.D == 0 ||
 		!finite(m.A) || !finite(m.D) || !finite(m.E) || !finite(m.F) {
 		return false
 	}
@@ -456,6 +482,11 @@ func (c *Canvas) clipRectAA(r geom.Rect) bool {
 // ClipPath intersects the clip with p (in user space) filled with rule,
 // using an anti-aliased coverage mask.
 func (c *Canvas) ClipPath(p *Path, rule FillRule) {
+	c.clipPath(p, rule)
+	c.recClip()
+}
+
+func (c *Canvas) clipPath(p *Path, rule FillRule) {
 	k := c.clipKey(clipKindPath)
 	k.m, k.rule = c.st.ctm, rule
 	if !p.Empty() {
@@ -478,6 +509,16 @@ func (c *Canvas) ClipPath(p *Path, rule FillRule) {
 	}
 	w := box.Dx()
 	n := w * box.Dy()
+	if n >= lazyMinArea && c.intr == nil {
+		// large: rasterize the rows drawing uses, when it uses them
+		res := emptyClip
+		if lm := newLazyMask(p, c.st.ctm, rule, box, c.st.clip); lm != nil {
+			res = &clipRegion{r: lm.box, lazy: lm}
+		}
+		c.clips.put(k, p, res)
+		c.st.clip = res
+		return
+	}
 	if cap(c.clipBuf) < n {
 		c.clipBuf = make([]uint8, n)
 	}

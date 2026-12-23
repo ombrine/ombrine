@@ -43,7 +43,7 @@ func (h *host) Navigate(rawURL string, replace bool) {
 	if u, err := netload.Resolve(ds.baseURL(), rawURL); err == nil && ds.parent == nil && ds == ds.p.cur &&
 		strings.Contains(rawURL, "#") && sameDocURL(ds.url, u) {
 		// fragment navigations are synchronous
-		ds.p.fragmentNavigate(u, replace)
+		ds.p.fragmentNavigate(u, replace, emptyFragment(rawURL))
 		return
 	}
 	init := ds.url

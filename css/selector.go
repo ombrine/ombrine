@@ -140,6 +140,44 @@ var pseudoElementNames = map[string]PseudoElement{
 	"-moz-selection": PseudoSelection, "-webkit-file-upload-button": PseudoFileSelectorButton,
 }
 
+// view-transition pseudo-element kinds (Selector.vtPseudo).
+const (
+	vtRoot  = 1
+	vtNamed = 2
+)
+
+// validPTNameAndClass validates the argument of a named view-transition
+// pseudo-element: <pt-name-selector> <pt-class-selector>? |
+// <pt-class-selector>, where <pt-name-selector> is * or a <custom-ident>
+// and <pt-class-selector> is ['.' <custom-ident>]+ with no whitespace
+// inside (css-view-transitions-2 §3).
+func validPTNameAndClass(args []ComponentValue) bool {
+	v := trimWS(args)
+	if len(v) == 0 {
+		return false
+	}
+	i := 0
+	switch {
+	case v[0].Delim('*'):
+		i = 1
+	case v[0].Type == IdentToken:
+		if _, ok := customIdentCV(&v[0], "default"); !ok {
+			return false
+		}
+		i = 1
+	}
+	for i < len(v) {
+		if !v[i].Delim('.') || i+1 >= len(v) || v[i+1].Type != IdentToken {
+			return false
+		}
+		if _, ok := customIdentCV(&v[i+1], "default"); !ok {
+			return false
+		}
+		i += 2
+	}
+	return true
+}
+
 func (p PseudoElement) String() string {
 	for k, v := range pseudoElementNames {
 		if v == p && !strings.HasPrefix(k, "-") {
@@ -311,6 +349,11 @@ type Selector struct {
 	// webkitScrollbar: the pseudo-element is ::-webkit-scrollbar
 	// (PseudoUnsupported; see webkitscrollbar.go)
 	webkitScrollbar bool
+	// vtPseudo marks a view-transition pseudo-element (PseudoUnsupported:
+	// valid and supported, never generated): vtRoot for ::view-transition,
+	// vtNamed for the functional ones (which may be followed by
+	// :only-child).
+	vtPseudo uint8
 
 	// Slotted is the argument of a ::slotted() pseudo-element (one
 	// compound selector per entry); the compounds then describe the slot.
@@ -675,6 +718,9 @@ func (sp *selParser) compound(sel *Selector) (compound, PseudoElement, error) {
 					name := asciiLower(n.Value)
 					if p, ok := pseudoElementNames[name]; ok {
 						pe = p
+					} else if name == "view-transition" && !sel.IsShadowPseudo() {
+						pe = PseudoUnsupported
+						sel.vtPseudo = vtRoot
 					} else if strings.HasPrefix(name, "-webkit-") || strings.HasPrefix(name, "-moz-") {
 						pe = PseudoUnsupported
 						// never matches, but hiding it hides the originating
@@ -688,8 +734,15 @@ func (sp *selParser) compound(sel *Selector) (compound, PseudoElement, error) {
 				if n.Type == FunctionToken {
 					name := asciiLower(n.Value)
 					switch name {
-					case "highlight", "cue", "view-transition-group", "view-transition-image-pair", "view-transition-old", "view-transition-new":
+					case "highlight", "cue":
 						pe = PseudoUnsupported
+						continue
+					case "view-transition-group", "view-transition-image-pair", "view-transition-old", "view-transition-new":
+						if sel.IsShadowPseudo() || !validPTNameAndClass(n.Children) {
+							return c, pe, ErrInvalidSelector
+						}
+						pe = PseudoUnsupported
+						sel.vtPseudo = vtNamed
 						continue
 					}
 				}
@@ -706,6 +759,16 @@ func (sp *selParser) compound(sel *Selector) (compound, PseudoElement, error) {
 					}
 					pe = pseudoElementNames[name]
 					continue
+				}
+				if sel.vtPseudo != 0 {
+					// view-transition pseudo-elements take no user-action
+					// pseudo-classes; the named ones accept :only-child
+					// (which never matches: the pseudo-element is never
+					// generated)
+					if sel.vtPseudo == vtNamed && name == "only-child" {
+						continue
+					}
+					return c, pe, ErrInvalidSelector
 				}
 				if pe != PseudoNone || sel.IsShadowPseudo() {
 					// only user-action pseudo-classes may follow a pseudo-element

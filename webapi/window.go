@@ -50,6 +50,14 @@ type Options struct {
 	MaxWorkers        int
 	WorkerMemoryLimit int64
 	WorkerTimeLimit   time.Duration
+
+	// CodeCachePartition is the window's partition of the process-wide JS
+	// code cache (js.Runtime.SetCodeCachePartition): the embedder passes
+	// the top-level site, "" (no cache) for opaque top-level origins and
+	// private browsing, so that compile timing cannot reveal which scripts
+	// another site (or a normal window) loaded. Precompiled scripts run by
+	// ExecutePrecompiled must use the same key.
+	CodeCachePartition string
 }
 
 // DefaultTimeLimit is the default per-entry script time limit.
@@ -65,11 +73,23 @@ type Window struct {
 	classes map[string]*Class
 	sabCtor js.Value // the hidden SharedArrayBuffer constructor (isolation.go)
 	helpers *js.Object
+	// docURL cache: the parsed document URL for docURLKey
+	docURLKey string
+	docURLVal *url.URL
+	// intrinsics for the sequence<T> fast path (captureIterIntrinsics)
+	arrayValues, arrayIterProto *js.Object
+	arrayIterNext               js.Value
+	importDepth                 int         // importProto recursion (frames.go)
+	fnIntrinsics                [3]js.Value // Function.prototype.toString, call, apply (frames.go)
 
 	hostPoll hostPollState // interrupt polling inside host work (hostinterrupt.go)
+	callFree []*Call       // recycled Call records (binding.go wrapFn)
+
+	docSheets docSheetsCache // cssom.go documentSheets
 
 	listeners dom.ListenerList
 	handlers  map[string]*handlerSlot
+	curEvent  js.Value // window.event: the event a listener of this realm is handling (events.go invoke)
 
 	depth          int  // nesting of JS entries from Go
 	inCheckpoint   bool // performing a microtask checkpoint
@@ -79,6 +99,8 @@ type Window struct {
 	timeOrigin time.Time
 	timers     timerState
 	raf        rafState
+
+	blobURLs map[string]bool // blob: URLs this global registered (revoked on Close; network_blob.go)
 
 	currentScript *dom.Node
 	parser        *html.Parser
@@ -125,6 +147,7 @@ type Window struct {
 	selRangeObj      *js.Object
 	fr               *frameState // frame tree, WindowProxies, membrane (frames.go)
 	imports          *importMap  // registered import maps (importmap.go)
+	mods             modMap      // module graph fetches (modulegraph.go)
 	inlineModules    int
 	name, status     string
 	pendingScroll    map[*dom.Node]bool
@@ -163,6 +186,10 @@ type Window struct {
 
 	nb       *netBudget  // page network budget (netbudget.go); set on the top window and on workers
 	stopPass atomic.Bool // Interrupt was called: the current timer/rAF pass stops (timers.go)
+
+	cspViolations atomic.Int32 // securitypolicyviolation events queued (cspviolation.go)
+
+	bf bfWindowState // back/forward cache (bfcache.go)
 }
 
 type rejection struct {
@@ -257,14 +284,22 @@ func newWindowCore(h Host, opts Options) *Window {
 		w.pendingRejects = append(w.pendingRejects, rejection{p, reason})
 	})
 	w.rt.SetModuleHost(&moduleLoader{w: w})
+	// the helper scripts are the same in every window and not page
+	// controlled: they share one internal partition
+	w.rt.SetCodeCachePartition(helperCodeCachePartition)
 	w.initHelpers()
 	// the clone helpers capture intrinsics before page script can touch
 	// them (clone.go)
 	if _, err := w.cloneHelpers(); err != nil {
 		panic(err.Error())
 	}
+	w.rt.SetCodeCachePartition(opts.CodeCachePartition)
 	return w
 }
+
+// helperCodeCachePartition is the code cache partition of webapi's own
+// scripts (no site key can collide with it: those are URLs).
+const helperCodeCachePartition = "\x00webapi-internal"
 
 // install defines every interface and global.
 func (w *Window) install() {
@@ -280,6 +315,7 @@ func (w *Window) install() {
 	w.installMessaging() // MessageChannel, BroadcastChannel, Worker (messaging.go, worker.go)
 	w.installCanvas()    // canvas 2D
 	w.installExtAPIs()   // ext_install.go: streams, crypto.subtle, Web Animations, ...
+	w.addIndexedIterators()
 
 	// immutable prototypes of WindowProxy / cross-origin Location
 	w.installProtoGuards()
@@ -346,7 +382,7 @@ func (w *Window) Closed() bool { return w.closed }
 // or it is a worker being terminated (terminate runs on another
 // goroutine; Close follows on the worker's own once its JS returns).
 func (w *Window) halted() bool {
-	return w.closed || (w.wk != nil && w.wk.h.terminated.Load())
+	return w.closed || (w.wk != nil && w.wk.h.terminated.Load()) || w.bfHalted()
 }
 
 // Close tears the window down: timers and callbacks are dropped and
@@ -363,6 +399,7 @@ func (w *Window) Close() {
 	}
 	w.closeMessaging() // workers, ports, broadcast channels (messaging.go)
 	w.idbClose()       // IndexedDB connections and transactions (idb.go)
+	w.revokeOwnBlobURLs()
 	w.rt.Interrupt("window closed")
 	w.timers = timerState{}
 	w.raf = rafState{}
@@ -393,8 +430,25 @@ func (w *Window) exit() {
 	w.depth--
 	if w.depth == 0 {
 		w.PerformMicrotaskCheckpoint()
+		w.drainClosedJobs()
 		w.noteEntryEnd()
 	}
+}
+
+// drainClosedJobs runs the promise jobs of a closed window's realm (a
+// removed frame) after another window called into it: the realm stays
+// usable (frames.go), and its promises must settle, though the window
+// gets no more tasks and fires no unhandledrejection events.
+func (w *Window) drainClosedJobs() {
+	if !w.closed || w.wk != nil || w.inCheckpoint {
+		return
+	}
+	w.inCheckpoint = true
+	defer func() { w.inCheckpoint = false }()
+	for i := 0; i < 1000 && w.rt.PendingJobs(); i++ {
+		_ = w.rt.RunJobsErr()
+	}
+	w.pendingRejects = nil
 }
 
 // ExecuteScript runs a classic script. el is the script element
@@ -413,6 +467,35 @@ func (w *Window) ExecuteScript(el *dom.Node, src, url string) {
 	}
 	w.enter()
 	_, err := w.rt.RunScript(url, src)
+	if external {
+		w.ignoreDestructiveWrites--
+	}
+	w.currentScript = prev
+	if err != nil {
+		w.reportException(err)
+	}
+	w.exit()
+}
+
+// ExecutePrecompiled runs a classic script compiled off the loop by
+// js.PrecompileScript(url, src, ...) (with the window's code cache
+// partition), like ExecuteClassicScript(el, src, url, muted).
+func (w *Window) ExecutePrecompiled(el *dom.Node, p *js.PrecompiledScript, url string, muted bool) {
+	defer w.guard("ExecuteScript", w.depth)
+	if w.halted() || w.scriptingDisabled() {
+		return
+	}
+	if muted {
+		w.muteScriptURL(url)
+	}
+	prev := w.currentScript
+	w.currentScript = el
+	external := el != nil && el.HasAttribute("src")
+	if external {
+		w.ignoreDestructiveWrites++
+	}
+	w.enter()
+	_, err := w.rt.RunPrecompiled(p)
 	if external {
 		w.ignoreDestructiveWrites--
 	}
@@ -725,13 +808,42 @@ func (w *Window) docURL() *url.URL {
 		u := *w.wk.url
 		return &u
 	}
-	if w.doc != nil {
-		if u, err := url.Parse(w.doc.URL); err == nil {
-			return u
+	if w.doc != nil && w.doc.URL != "" {
+		// The browser's URL parser (net/url disagrees with it, and a
+		// fallback to about:blank would make the document a secure
+		// context); cached per document URL, callers get a copy.
+		if w.docURLKey != w.doc.URL || w.docURLVal == nil {
+			u, err := netload.ParseURL(w.doc.URL)
+			if err != nil {
+				u = &url.URL{Scheme: "about", Opaque: "invalid"} // opaque, not trustworthy
+			}
+			w.docURLKey, w.docURLVal = w.doc.URL, u
+		}
+		u := *w.docURLVal
+		return &u
+	}
+	return &url.URL{Scheme: "about", Opaque: "blank"}
+}
+
+// secureContext reports whether w is a secure context (HTML "secure
+// context"): a worker has its creator's flag; a window is one when its
+// top-level creation URL is potentially trustworthy. A top-level
+// about:blank (or about:srcdoc) document with a tuple origin, such as a
+// popup's initial document, takes it from that origin, i.e. from its
+// creator.
+func (w *Window) secureContext() bool {
+	if w.wk != nil {
+		return w.wk.secure
+	}
+	top := w.topWindow()
+	u := top.docURL()
+	if strings.EqualFold(u.Scheme, "about") {
+		if o := top.effOrigin(); !o.IsOpaque() {
+			ou, err := netload.ParseURL(o.Serialize())
+			return err == nil && netload.IsPotentiallyTrustworthy(ou)
 		}
 	}
-	u, _ := url.Parse("about:blank")
-	return u
+	return netload.IsPotentiallyTrustworthy(u)
 }
 
 // baseURL is the base URL for resolving relative URLs (dom caches the
@@ -765,7 +877,7 @@ type moduleLoader struct{ w *Window }
 func (m *moduleLoader) ResolveModule(spec, referrer string) (string, error) {
 	base := m.w.baseURL()
 	if referrer != "" {
-		if u, err := url.Parse(referrer); err == nil && u.IsAbs() {
+		if u, err := netload.ParseURL(referrer); err == nil {
 			base = u
 		}
 	}

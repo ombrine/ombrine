@@ -1,0 +1,11 @@
+{
+  "title": "UAX #14 (Unicode 16) IS × NU: no line break between ':' and a following digit, 'doi:10.1016/...' stays together",
+  "source": "original (dogfood: Wikipedia citation 'doi:10.1016/...' split at the line end)",
+  "probes": [
+    {"js": "document.getElementById('d').getBoundingClientRect().top === document.getElementById('s').getBoundingClientRect().top", "note": "'doi:' must be on the same line as the number"},
+    {"layout": "#w"},
+    {"layout": "#m1", "note": "min-content: no break opportunity inside"},
+    {"layout": "#m2"},
+    {"layout": "#m3"}
+  ]
+}

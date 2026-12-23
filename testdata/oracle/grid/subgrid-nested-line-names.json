@@ -1,0 +1,13 @@
+{
+  "title": "Nested and rtl subgrids inherit the parent's line names (area names clamped); own line-name-list and implicit span",
+  "source": "original",
+  "probes": [
+    {"layout": "#x"},
+    {"layout": "#y"},
+    {"layout": "#l"},
+    {"layout": "#z"},
+    {"layout": "#w"},
+    {"css": "#l", "prop": "grid-template-columns"},
+    {"css": "#n", "prop": "grid-template-columns"}
+  ]
+}

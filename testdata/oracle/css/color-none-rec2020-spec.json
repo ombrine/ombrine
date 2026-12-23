@@ -1,0 +1,32 @@
+{
+  "title": "none components keep their modern form; rec2020 uses the BT.1886 gamma (current CSS Color 4)",
+  "source": "original",
+  "probes": [
+    {
+      "css": "#n0",
+      "prop": "color"
+    },
+    {
+      "css": "#n1",
+      "prop": "color"
+    },
+    {
+      "css": "#n2",
+      "prop": "color"
+    },
+    {
+      "css": "#n3",
+      "prop": "color"
+    },
+    {
+      "css": "#n4",
+      "prop": "color"
+    },
+    {
+      "css": "#n5",
+      "prop": "color"
+    }
+  ],
+  "known_failure": "css: by design. Current CSS Color 4 (and WPT css/css-color/parsing/color-computed-none.html, rec2020-gamma-*.html) keeps missing components in the computed value (rgb(none ...) -> color(srgb none ...), lab(from lab(50 none 30) l a b) keeps none) and defines rec2020 with a pure 2.4 gamma; Chromium 156 still resolves none to 0 and uses the BT.2020 OETF.",
+  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium (older spec text); WPT follows the current spec, as we do (2026-12-23)."
+}

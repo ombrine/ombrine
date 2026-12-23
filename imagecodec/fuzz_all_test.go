@@ -24,7 +24,7 @@ func fuzzSeeds(t testing.TB) [][]byte {
 		}
 		ext := strings.ToLower(filepath.Ext(p))
 		switch ext {
-		case ".png", ".apng", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".cur":
+		case ".png", ".apng", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".ico", ".cur", ".avif":
 		default:
 			return nil
 		}
@@ -137,7 +137,7 @@ func FuzzDecodeAll(f *testing.F) {
 	})
 }
 
-var fuzzFormats = []string{FormatPNG, FormatJPEG, FormatGIF, FormatWebP, FormatBMP, FormatICO}
+var fuzzFormats = []string{FormatPNG, FormatJPEG, FormatGIF, FormatWebP, FormatBMP, FormatICO, FormatAVIF}
 
 // FuzzFormatEntryPoints calls one format decoder's config/decode/all/
 // orientation entry points directly (no sniffing, no panic recovery), so

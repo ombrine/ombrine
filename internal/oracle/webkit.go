@@ -192,6 +192,7 @@ func (wk *WebKit) Close() {
 		}
 		wg.Wait()
 		webkitKillByToken("ORACLE_WEBKIT_TOKEN=" + wk.token)
+		removeProfile(wk.root)
 		unregisterLive(wk)
 	})
 }

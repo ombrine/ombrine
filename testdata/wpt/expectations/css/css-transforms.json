@@ -2,15 +2,47 @@
  "comment": "WPT expectations for css/css-transforms/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
  "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
  "tests": {
+  "/css/css-transforms/animation/backface-visibility-no-interpolation.html": {
+   "fail_others": true
+  },
+  "/css/css-transforms/animation/rotate-interpolation.html": {
+   "fail": [
+    "CSS Animations: property \u003crotate\u003e from [1 1 0 90deg] to [0 1 1 135deg] at (-1) should be [0.67 -0.06 -0.74 124.97deg]",
+    "CSS Animations: property \u003crotate\u003e from [45deg] to [-1 1 0 60deg] at (2) should be [-0.637897 0.637897 -0.431479 124.975deg]",
+    "CSS Transitions with transition: all: property \u003crotate\u003e from [1 1 0 90deg] to [0 1 1 135deg] at (-1) should be [0.67 -0.06 -0.74 124.97deg]",
+    "CSS Transitions with transition: all: property \u003crotate\u003e from [45deg] to [-1 1 0 60deg] at (2) should be [-0.637897 0.637897 -0.431479 124.975deg]",
+    "CSS Transitions: property \u003crotate\u003e from [1 1 0 90deg] to [0 1 1 135deg] at (-1) should be [0.67 -0.06 -0.74 124.97deg]",
+    "CSS Transitions: property \u003crotate\u003e from [45deg] to [-1 1 0 60deg] at (2) should be [-0.637897 0.637897 -0.431479 124.975deg]",
+    "Web Animations: property \u003crotate\u003e from [1 1 0 90deg] to [0 1 1 135deg] at (-1) should be [0.67 -0.06 -0.74 124.97deg]",
+    "Web Animations: property \u003crotate\u003e from [45deg] to [-1 1 0 60deg] at (2) should be [-0.637897 0.637897 -0.431479 124.975deg]"
+   ]
+  },
+  "/css/css-transforms/animation/transform-interpolation-computed-value.html": {
+   "fail_others": true
+  },
+  "/css/css-transforms/animation/transform-interpolation-inline-value.html": {
+   "fail_others": true,
+   "pass": [
+    "Interpolation between matrix(2, 0, 0, 2, 10, 30) and matrix(4, 0, 0, 6, 14, 10) gives the correct computed value halfway according to commitStyles.",
+    "Interpolation between matrix3d(1, 0, 0, 0, 0, 4, 0, 0, 0, 0, 1, 0, 5, 10, 4, 1) and matrix3d(3, 0, 0, 0, 0, 2, 0, 0, 0, 0, 3, 0, -11, 2, 2, 1) gives the correct computed value halfway according to commitStyles.",
+    "Interpolation between matrix3d(1, 0, 0, 3, 0, 1, 0, 2, 0, 0, 1, 8, 0, 0, 0, 1) and matrix3d(1, 0, 0, 5, 0, 1, 0, 8, 0, 0, 1, 14, 0, 0, 0, 1) gives the correct computed value halfway according to commitStyles.",
+    "Interpolation between translate(0%, 50%) and translate(50%, 100%) gives the correct computed value halfway according to commitStyles.",
+    "Interpolation between translate(50%) and translate(100%, 50%) gives the correct computed value halfway according to commitStyles.",
+    "Interpolation between translateX(0%) and translateX(50%) gives the correct computed value halfway according to commitStyles."
+   ]
+  },
+  "/css/css-transforms/animation/transform-interpolation-rotate3d-180deg-near-x-axis.html": {
+   "fail": [
+    "decompose4() recovers the correct quaternion y component near a 180deg rotation about the X axis"
+   ]
+  },
+  "/css/css-transforms/animation/transform-non-invertible-discrete-interpolation.html": {
+   "status": "FAIL"
+  },
   "/css/css-transforms/parsing/backface-visibility-computed.html": {
    "fail": [
     "Property backface-visibility value 'hidden'",
     "Property backface-visibility value 'visible'"
-   ]
-  },
-  "/css/css-transforms/parsing/perspective-computed.html": {
-   "fail": [
-    "Property perspective value 'calc(10px + (5px * sign(20cqw - 10px)))'"
    ]
   },
   "/css/css-transforms/parsing/perspective-origin-valid.html": {
@@ -23,11 +55,6 @@
     "e.style['perspective-origin'] = \"left\" should set the property value",
     "e.style['perspective-origin'] = \"top center\" should set the property value",
     "e.style['perspective-origin'] = \"top\" should set the property value"
-   ]
-  },
-  "/css/css-transforms/parsing/perspective-valid.html": {
-   "fail": [
-    "e.style['perspective'] = \"calc(10px + (5px * sign(2cqw - 10px)))\" should set the property value"
    ]
   },
   "/css/css-transforms/parsing/rotate-parsing-computed.html": {
@@ -51,18 +78,6 @@
     "e.style['rotate'] = \"none\" should set the property value",
     "e.style['rotate'] = \"x 400grad\" should set the property value",
     "e.style['rotate'] = \"y 400grad\" should set the property value"
-   ]
-  },
-  "/css/css-transforms/parsing/scale-parsing-computed.html": {
-   "fail": [
-    "Property scale value '2 calc(300% * sign(1em - 1px)'",
-    "Property scale value 'calc(1 + sign(1em - 1px))'",
-    "Property scale value 'calc(2 * sign(1em - 1px)) calc(3)'",
-    "Property scale value 'calc(2 * sign(1em - 1px))'",
-    "Property scale value 'calc(200% * sign(1em - 1px)) 3'",
-    "Property scale value 'calc(200% * sign(1em - 1px))'",
-    "Property scale value 'calc(200%) calc(300% * sign(1em - 1px))'",
-    "Property scale value 'calc(200%) calc(300%) calc(400% * sign(1em - 1px))'"
    ]
   },
   "/css/css-transforms/parsing/scale-parsing-valid.html": {

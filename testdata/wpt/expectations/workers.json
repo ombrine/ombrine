@@ -393,16 +393,6 @@
     "Creating a module worker from a blob URL works immediately before revoking."
    ]
   },
-  "/workers/modules/dedicated-worker-import-blob-url.any.html": {
-   "fail": [
-    "eval(import())."
-   ]
-  },
-  "/workers/modules/dedicated-worker-import-blob-url.any.worker.html": {
-   "fail": [
-    "eval(import())."
-   ]
-  },
   "/workers/modules/dedicated-worker-import-csp.html": {
    "status": "TIMEOUT"
   },
@@ -413,14 +403,12 @@
   },
   "/workers/modules/dedicated-worker-import-data-url.any.html": {
    "fail": [
-    "Static import (redirect).",
-    "eval(import())."
+    "Static import (redirect)."
    ]
   },
   "/workers/modules/dedicated-worker-import-data-url.any.worker.html": {
    "fail": [
-    "Static import (redirect).",
-    "eval(import())."
+    "Static import (redirect)."
    ]
   },
   "/workers/modules/dedicated-worker-import-failure.html": {
@@ -493,11 +481,7 @@
    ]
   },
   "/workers/name-property.html": {
-   "status": "ERROR",
-   "fail": [
-    "name property is replaceable for DedicatedWorkerGlobalScope",
-    "name property value for DedicatedWorkerGlobalScope"
-   ]
+   "status": "ERROR"
   },
   "/workers/postMessage_block.https.html": {
    "fail": [
@@ -574,11 +558,6 @@
   "/workers/semantics/navigation/001.html": {
    "fail": [
     "navigating"
-   ]
-  },
-  "/workers/semantics/navigation/002.html": {
-   "fail": [
-    "navigating 2"
    ]
   },
   "/workers/semantics/reporting-errors/001.html": {
@@ -710,11 +689,6 @@
   "/workers/worker-performance.worker.html": {
    "fail": [
     "Resource timing seems to work in workers"
-   ]
-  },
-  "/workers/worker-url-encoding.html": {
-   "fail": [
-    "Worker URL is parsed using document encoding"
    ]
   }
  }

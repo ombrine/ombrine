@@ -37,6 +37,7 @@ type rasterizer struct {
 	// scratch for sortByBand
 	counts []int
 	sorted []rline
+	active []int // scratch for render
 	// stop, if set, counts units of work (edge rows, pixels) and reports
 	// whether rendering must be abandoned (Canvas.SetInterrupt).
 	stop func(units int) bool
@@ -188,7 +189,8 @@ func (r *rasterizer) render(rule FillRule, fn spanFunc) {
 		r.minX[i] = math.MaxInt32
 		r.maxX[i] = -1
 	}
-	var active []int
+	active := r.active[:0]
+	defer func() { r.active = active[:0] }()
 	next := 0
 	for by := 0; by < H; by += bandH {
 		bh := bandH
@@ -477,12 +479,14 @@ func pathDeviceBounds(p *Path, m geom.Matrix) (image.Rectangle, bool) {
 // covering bounds. Useful for custom effects (box shadows, SVG masks).
 func RasterizeMask(p *Path, m geom.Matrix, rule FillRule, bounds image.Rectangle) *image.Alpha {
 	mask := image.NewAlpha(bounds)
-	var r rasterizer
 	pb, ok := pathDeviceBounds(p, m)
 	if !ok {
 		return mask
 	}
 	box := pb.Intersect(bounds)
+	r := rasPool.Get().(*rasterizer)
+	defer rasPool.Put(r)
+	r.stop = nil
 	r.rasterizePath(p, m, rule, box, func(y, x int, cov []uint8) {
 		off := mask.PixOffset(x, y)
 		copy(mask.Pix[off:off+len(cov)], cov)

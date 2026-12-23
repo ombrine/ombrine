@@ -6,6 +6,15 @@ func (rt *Runtime) toObjectArg(v Value) (*Object, error) {
 
 // setIntegrity implements SetIntegrityLevel (sealed or frozen).
 func (rt *Runtime) setIntegrity(o *Object, frozen bool) (bool, error) {
+	if h, ok := o.ex.(*hostExotic); ok {
+		if dh, ok := h.hooks.(HostDefineHooks); ok {
+			if ok, err := h.hookIntegrity(rt, dh, frozen); err != nil || !ok {
+				return ok, err
+			}
+			o.flags |= ofNonExtensible
+			return true, nil
+		}
+	}
 	ok, err := o.preventExtensions(rt)
 	if err != nil || !ok {
 		return false, err
@@ -98,6 +107,27 @@ func (rt *Runtime) testIntegrity(o *Object, frozen bool) (bool, error) {
 
 // enumerableOwn implements EnumerableOwnProperties (kind 0 keys, 1 values, 2 entries).
 func (rt *Runtime) enumerableOwn(o *Object, kind int) ([]Value, error) {
+	if o.ex == nil && len(o.elems) == 0 && !o.shape.dict && o.shape.idxKeys == 0 {
+		// ordinary object with named properties only: the shape's cached
+		// enumerable keys (in property order, which is OwnPropertyKeys
+		// order without index keys)
+		if e := o.shape.enumKeys(); kind == 0 || !e.accessor {
+			out := make([]Value, len(e.vals))
+			switch kind {
+			case 0:
+				copy(out, e.vals)
+			case 1:
+				for i, s := range e.slots {
+					out[i] = o.slots[s]
+				}
+			default:
+				for i, s := range e.slots {
+					out[i] = rt.NewArray(e.vals[i], o.slots[s]).Value()
+				}
+			}
+			return out, nil
+		}
+	}
 	keys, err := o.ownKeys(rt)
 	if err != nil {
 		return nil, err

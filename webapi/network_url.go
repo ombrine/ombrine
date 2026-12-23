@@ -6,6 +6,7 @@ import (
 	"sort"
 	"unicode/utf16"
 
+	"browser/internal/whatwgurl"
 	"browser/js"
 )
 
@@ -22,29 +23,46 @@ type searchParams struct {
 	url  *urlHost // associated URL (nil if none)
 }
 
-// update implements the URLSearchParams "update" steps.
-func (sp *searchParams) update() {
+// update implements the URLSearchParams "update" steps. It reports
+// false, leaving the URL as it was, when the new query would make the
+// URL longer than the URL parser accepts (whatwgurl.MaxInput): the href
+// must always parse again.
+func (sp *searchParams) update() bool {
 	if sp.url == nil {
-		return
+		return true
 	}
 	s := serializeURLEncoded(sp.list)
-	if s == "" {
-		sp.url.rec.query, sp.url.rec.hasQuery = "", false
-		sp.url.rec.stripTrailingSpacesFromOpaquePath()
-	} else {
-		sp.url.rec.query, sp.url.rec.hasQuery = s, true
+	r := sp.url.rec
+	if len(s) > whatwgurl.MaxInput || len(r.Serialize(false))-len(r.Query)+len(s) > whatwgurl.MaxInput {
+		return false
 	}
+	r.Query, r.HasQuery = s, s != ""
+	return true
 }
 
-// utf16Less compares strings by UTF-16 code units.
-func utf16Less(a, b string) bool {
-	ua, ub := utf16.Encode([]rune(a)), utf16.Encode([]rune(b))
-	for i := 0; i < len(ua) && i < len(ub); i++ {
-		if ua[i] != ub[i] {
-			return ua[i] < ub[i]
-		}
+// sortByName stably sorts pairs by name in UTF-16 code unit order,
+// encoding each name once.
+func sortByName(list []kvPair) {
+	type keyed struct {
+		key []uint16
+		kv  kvPair
 	}
-	return len(ua) < len(ub)
+	ks := make([]keyed, len(list))
+	for i, kv := range list {
+		ks[i] = keyed{utf16.Encode([]rune(kv.name)), kv}
+	}
+	sort.SliceStable(ks, func(i, j int) bool {
+		a, b := ks[i].key, ks[j].key
+		for k := 0; k < len(a) && k < len(b); k++ {
+			if a[k] != b[k] {
+				return a[k] < b[k]
+			}
+		}
+		return len(a) < len(b)
+	})
+	for i := range ks {
+		list[i] = ks[i].kv
+	}
 }
 
 // maxParamPairs bounds URLSearchParams / Headers / FormData list sizes
@@ -60,8 +78,8 @@ func (w *Window) newURLObject(rec *urlRec) js.Value {
 
 func (w *Window) initURLHost(h *urlHost) {
 	h.query = &searchParams{url: h}
-	if h.rec.hasQuery {
-		h.query.list = parseURLEncoded(h.rec.query)
+	if h.rec.HasQuery {
+		h.query.list = parseURLEncoded(h.rec.Query)
 	}
 	h.qobj = w.rt.NewHostObject(w.classes["URLSearchParams"].JS, h.query)
 }
@@ -72,9 +90,6 @@ func (c *Call) pairsFromInit(v js.Value, what string) ([]kvPair, bool) {
 	o := v.Object()
 	if o == nil {
 		return nil, false
-	}
-	if sp, ok := o.Host().(*searchParams); ok {
-		return append([]kvPair(nil), sp.list...), true
 	}
 	it, err := o.GetKey(c.RT, js.SymKey(js.SymIterator))
 	c.Check(err)
@@ -95,10 +110,23 @@ func (c *Call) pairsFromInit(v js.Value, what string) ([]kvPair, bool) {
 		})
 		return out, true
 	}
-	keys, err := o.Keys(c.RT)
+	// record<ByteString/USVString, ...>: own enumerable string keys, read
+	// by their original key; a key repeated after USVString conversion
+	// (lone surrogates become U+FFFD) keeps its first position and takes
+	// the last value.
+	keys, err := o.EnumerableOwnKeys(c.RT)
 	c.Check(err)
+	idx := map[string]int{}
 	for _, k := range keys {
-		out = append(out, kvPair{k, c.W.toStr(c.Get(o, k))})
+		v, err := o.GetKey(c.RT, k)
+		c.Check(err)
+		name, val := k.String(), c.W.toStr(v)
+		if i, ok := idx[name]; ok {
+			out[i].value = val
+			continue
+		}
+		idx[name] = len(out)
+		out = append(out, kvPair{name, val})
 	}
 	return out, true
 }
@@ -116,9 +144,16 @@ func (w *Window) installURL() {
 		w.initURLHost(h)
 		return js.Undefined
 	}, 1)
+	if w.wk == nil {
+		// [LegacyWindowAlias=webkitURL]
+		w.global.DefineDataProperty("webkitURL", u.Ctor().Value(), true, false, true)
+	}
 	uh := func(c *Call) *urlHost { return HostAs[*urlHost](c) }
 	str := func(f func(r *urlRec) string) Fn {
 		return func(c *Call) js.Value { return Str(f(uh(c).rec)) }
+	}
+	set := func(f func(r *urlRec, v string)) SetFn {
+		return func(c *Call, v js.Value) { f(uh(c).rec, w.toStr(v)) }
 	}
 	u.Prop("href", str(func(r *urlRec) string { return r.String() }), func(c *Call, v js.Value) {
 		h := uh(c)
@@ -128,110 +163,24 @@ func (w *Window) installURL() {
 		}
 		h.rec = rec
 		h.query.list = nil
-		if rec.hasQuery {
-			h.query.list = parseURLEncoded(rec.query)
+		if rec.HasQuery {
+			h.query.list = parseURLEncoded(rec.Query)
 		}
 	})
-	u.Getter("origin", str(func(r *urlRec) string { return r.origin() }))
-	u.Prop("protocol", str(func(r *urlRec) string { return r.scheme + ":" }), func(c *Call, v js.Value) {
+	u.Getter("origin", str(func(r *urlRec) string { return w.urlOrigin(r) }))
+	u.Prop("protocol", str((*urlRec).Protocol), set((*urlRec).SetProtocol))
+	u.Prop("username", str(func(r *urlRec) string { return r.Username }), set((*urlRec).SetUsername))
+	u.Prop("password", str(func(r *urlRec) string { return r.Password }), set((*urlRec).SetPassword))
+	u.Prop("host", str((*urlRec).HostPort), set((*urlRec).SetHost))
+	u.Prop("hostname", str((*urlRec).Hostname), set((*urlRec).SetHostname))
+	u.Prop("port", str((*urlRec).PortString), set((*urlRec).SetPort))
+	u.Prop("pathname", str((*urlRec).PathString), set((*urlRec).SetPathname))
+	u.Prop("search", str((*urlRec).Search), func(c *Call, v js.Value) {
 		h := uh(c)
-		basicParse(w.toStr(v)+":", nil, h.rec, stSchemeStart)
-	})
-	u.Prop("username", str(func(r *urlRec) string { return r.username }), func(c *Call, v js.Value) {
-		r := uh(c).rec
-		if r.cannotHaveCredentials() {
-			return
-		}
-		r.username = pctEncodeString(w.toStr(v), inUserinfoSet)
-	})
-	u.Prop("password", str(func(r *urlRec) string { return r.password }), func(c *Call, v js.Value) {
-		r := uh(c).rec
-		if r.cannotHaveCredentials() {
-			return
-		}
-		r.password = pctEncodeString(w.toStr(v), inUserinfoSet)
-	})
-	u.Prop("host", str(func(r *urlRec) string { return r.hostPort() }), func(c *Call, v js.Value) {
-		r := uh(c).rec
-		if r.opaque {
-			return
-		}
-		setURLComponent(r, w.toStr(v), stHost)
-	})
-	u.Prop("hostname", str(func(r *urlRec) string { return r.host }), func(c *Call, v js.Value) {
-		r := uh(c).rec
-		if r.opaque {
-			return
-		}
-		setURLComponent(r, w.toStr(v), stHostname)
-	})
-	u.Prop("port", str(func(r *urlRec) string {
-		if r.port < 0 {
-			return ""
-		}
-		return itoa(r.port)
-	}), func(c *Call, v js.Value) {
-		r := uh(c).rec
-		if r.cannotHaveCredentials() {
-			return
-		}
-		s := w.toStr(v)
-		if s == "" {
-			r.port = -1
-			return
-		}
-		setURLComponent(r, s, stPort)
-	})
-	u.Prop("pathname", str(func(r *urlRec) string { return r.pathString() }), func(c *Call, v js.Value) {
-		r := uh(c).rec
-		if r.opaque {
-			return
-		}
-		r.path = nil
-		setURLComponent(r, w.toStr(v), stPathStart)
-	})
-	u.Prop("search", str(func(r *urlRec) string {
-		if !r.hasQuery || r.query == "" {
-			return ""
-		}
-		return "?" + r.query
-	}), func(c *Call, v js.Value) {
-		h := uh(c)
-		r := h.rec
-		s := w.toStr(v)
-		if s == "" {
-			r.query, r.hasQuery = "", false
-			h.query.list = nil
-			r.stripTrailingSpacesFromOpaquePath()
-			return
-		}
-		if s[0] == '?' {
-			s = s[1:]
-		}
-		r.query, r.hasQuery = "", true
-		setURLComponent(r, s, stQuery)
-		h.query.list = parseURLEncoded(s)
+		h.query.list = parseURLEncoded(h.rec.SetSearch(w.toStr(v), nil))
 	})
 	u.Getter("searchParams", func(c *Call) js.Value { return uh(c).qobj.Value() })
-	u.Prop("hash", str(func(r *urlRec) string {
-		if !r.hasFrag || r.frag == "" {
-			return ""
-		}
-		return "#" + r.frag
-	}), func(c *Call, v js.Value) {
-		r := uh(c).rec
-		s := w.toStr(v)
-		if s == "" {
-			r.frag, r.hasFrag = "", false
-			r.stripTrailingSpacesFromOpaquePath()
-			return
-		}
-		if s[0] == '#' {
-			s = s[1:]
-		}
-		r.frag, r.hasFrag = "", true
-		setURLComponent(r, s, stFragment)
-	})
+	u.Prop("hash", str((*urlRec).Hash), set((*urlRec).SetHash))
 	u.Method("toString", 0, str(func(r *urlRec) string { return r.String() }))
 	u.Method("toJSON", 0, str(func(r *urlRec) string { return r.String() }))
 	u.Static("canParse", 1, func(c *Call) js.Value {
@@ -249,7 +198,7 @@ func (w *Window) installURL() {
 	})
 	u.Static("createObjectURL", 1, func(c *Call) js.Value {
 		c.Need(1)
-		b, ok := ArgHost[*blobData](c, 0)
+		b, ok := blobOf(c.Arg(0))
 		if !ok {
 			c.TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.")
 		}
@@ -288,7 +237,10 @@ func (w *Window) installURL() {
 			c.RangeError("too many parameters")
 		}
 		h.list = append(h.list, kvPair{c.Str(0), c.Str(1)})
-		h.update()
+		if !h.update() {
+			h.list = h.list[:len(h.list)-1]
+			c.RangeError("URL too long")
+		}
 		return js.Undefined
 	})
 	sp.Method("delete", 1, func(c *Call) js.Value {
@@ -351,6 +303,10 @@ func (w *Window) installURL() {
 		c.Need(2)
 		h := sph(c)
 		name, val := c.Str(0), c.Str(1)
+		var old []kvPair
+		if h.url != nil {
+			old = append(old, h.list...)
+		}
 		found := false
 		out := h.list[:0]
 		for _, kv := range h.list {
@@ -367,12 +323,15 @@ func (w *Window) installURL() {
 		if !found {
 			h.list = append(h.list, kvPair{name, val})
 		}
-		h.update()
+		if !h.update() {
+			h.list = old
+			c.RangeError("URL too long")
+		}
 		return js.Undefined
 	})
 	sp.Method("sort", 0, func(c *Call) js.Value {
 		h := sph(c)
-		sort.SliceStable(h.list, func(i, j int) bool { return utf16Less(h.list[i].name, h.list[j].name) })
+		sortByName(h.list)
 		h.update()
 		return js.Undefined
 	})
@@ -425,12 +384,6 @@ func (w *Window) pairIterators(cl *Class, list func(c *Call) []kvPair) {
 	cl.Method("entries", 0, mk(2))
 	cl.Method("keys", 0, mk(0))
 	cl.Method("values", 0, mk(1))
-}
-
-// setURLComponent runs the basic URL parser in place with a state
-// override (failures keep partial updates, as specified).
-func setURLComponent(r *urlRec, s string, st urlState) {
-	basicParse(s, nil, r, st)
 }
 
 func itoa(i int) string {

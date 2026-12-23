@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>WebIDL: Window members are own properties of the global, [LegacyUnforgeable], [Replaceable], [PutForwards], operations enumerable, promise operations reject</title>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<script>
+function D(o,k){var d=Object.getOwnPropertyDescriptor(o,k);if(!d)return "none";return [("value" in d)?"data":"accessor",!!d.enumerable,!!d.configurable,("writable" in d)?!!d.writable:typeof d.set]}
+T("windowOwn",function(){return ["window","document","location","top","self","name","closed","crypto","origin","alert","fetch","setTimeout"].map(function(k){return k+":"+D(window,k)})});
+T("notOnProto",function(){return ["name","alert","document"].map(function(k){return Object.getOwnPropertyDescriptor(Window.prototype,k)===undefined})});
+T("varName",function(){return [typeof window.closed,typeof window.status]});
+T("locUnforgeable",function(){return ["href","assign","toString"].map(function(k){return k+":"+D(location,k)}).concat([D(Location.prototype,"href")])});
+T("docLocation",function(){return D(document,"location")});
+T("isTrusted",function(){var e=new Event("x");return [D(e,"isTrusted"),D(Event.prototype,"isTrusted")]});
+T("replaceable",function(){var a=window.screen;window.screen=5;var b=window.screen;window.origin="o";return [typeof a,b,D(window,"screen"),window.origin]});
+T("putForwards",function(){var d=document.createElement("div");d.style="color: red";d.classList="a b";return [d.getAttribute("style"),d.className,D(HTMLElement.prototype,"style")]});
+T("ops",function(){return [D(Node.prototype,"appendChild"),D(Crypto.prototype,"getRandomValues"),D(NodeList.prototype,Symbol.iterator),D(CSS,"escape")]});
+T("lengths",function(){return [Node.prototype.appendChild.length,Document.prototype.createElement.length,EventTarget.prototype.addEventListener.length,Element.prototype.getAttribute.length,window.fetch.length,Object.getOwnPropertyDescriptor(Node.prototype,"nodeType").get.name]});
+T("arity",function(){try{document.createElement()}catch(e){return e.name}});
+T("unscopables",function(){var u=Element.prototype[Symbol.unscopables];return [Object.getPrototypeOf(u),Object.keys(u).sort().join(),Object.keys(Document.prototype[Symbol.unscopables]).sort().join()]});
+T("nodeFilter",function(){return [typeof NodeFilter,NodeFilter.length,NodeFilter.name,"prototype" in NodeFilter,NodeFilter.SHOW_ELEMENT,Object.getPrototypeOf(NodeFilter)===Function.prototype]});
+T("quota",function(){try{crypto.getRandomValues(new Uint8Array(65537))}catch(e){return [e.constructor.name,e instanceof DOMException,e.name,e.code,e.quota,e.requested]}});
+T("quotaCtor",function(){var q=new QuotaExceededError("m",{quota:2,requested:5});return [q.quota,q.requested,q.message,q.code,Object.getPrototypeOf(QuotaExceededError)===DOMException,QuotaExceededError.length]});
+T("console",function(){var p=Object.getPrototypeOf(console);return [Reflect.ownKeys(p).length,Object.getPrototypeOf(p)===Object.prototype]});
+T("barProps",function(){return [typeof locationbar,locationbar.visible,Object.getPrototypeOf(toolbar)===BarProp.prototype,D(window,"menubar"),typeof external.AddSearchProvider,external.IsSearchProviderInstalled(),typeof originAgentCluster]});
+T("protoImmutable",function(){var r=[];try{Object.setPrototypeOf(window,{});r.push("set")}catch(e){r.push(e.name)}r.push(Reflect.setPrototypeOf(Window.prototype,{}));return r});
+</script>
+<script>var closed = 1, status = "s";</script>
+<script>T("varAfter",function(){return [typeof closed,status]});</script>
+<script>
+T("promiseReject",function(){var b=Blob.prototype.text.call({});b.catch(function(e){R.promiseRejectReason=e.name});return Object.prototype.toString.call(b)});
+</script>
+</body></html>

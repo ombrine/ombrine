@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"strings"
 	"unicode"
@@ -64,6 +65,9 @@ type EventData struct {
 
 	// Values holds any/object-typed members by attribute name.
 	Values map[string]js.Value
+
+	// CSP holds the SecurityPolicyViolationEvent attributes (cspviolation.go).
+	CSP *CSPViolation
 
 	// Drag is the drag data store of a DragEvent dispatched by the host
 	// (its dataTransfer is created on first access).
@@ -259,17 +263,33 @@ func (w *Window) forgetEvent(ev *dom.Event) {
 
 // invoke is the dom.InvokeFunc calling JS listeners.
 func (w *Window) invoke(l *dom.Listener, ev *dom.Event) {
+	if owner, ok := l.Owner.(*Window); ok && owner != w {
+		// a listener added by another (same-origin) window runs in that
+		// window's runtime (also when the event was dispatched by a
+		// function of a removed frame's realm)
+		owner.invoke(l, ev)
+		return
+	}
 	if w.closed {
 		return
 	}
-	if owner, ok := l.Owner.(*Window); ok && owner != w {
-		// a listener added by another (same-origin) window runs in that
-		// window's runtime
-		owner.invoke(l, ev)
+	if cb, ok := l.Callback.(*js.Object); ok && w.closedRealmObject(cb) {
+		// the callback's realm is a removed frame's: its document is not
+		// fully active, so the callback does not run (HTML "prepare to
+		// run script")
 		return
 	}
 	evObj := w.wrapEvent(ev)
 	this := w.TargetValue(ev.CurrentTarget)
+	// DOM "inner invoke": window.event is the event while a listener of this
+	// realm runs, whatever the target (MessagePort, XHR, ...), but is left
+	// alone for listeners in shadow trees. React reads it to pick the update
+	// priority of state changes made from native listeners.
+	prevEvent := w.curEvent
+	if !ev.InShadowTree() {
+		w.curEvent = evObj
+	}
+	defer func() { w.curEvent = prevEvent }()
 	switch cb := l.Callback.(type) {
 	case *js.Object:
 		fn := cb.Value()
@@ -313,6 +333,7 @@ func (w *Window) wrapEvent(ev *dom.Event) js.Value {
 		cl = w.classes["Event"]
 	}
 	o := w.rt.NewHostObject(cl.JS, ev)
+	cl.applyUnforgeable(o) // isTrusted
 	if ev.Detail == nil {
 		d = &EventData{}
 		ev.Detail = d
@@ -323,6 +344,18 @@ func (w *Window) wrapEvent(ev *dom.Event) js.Value {
 		w.eventWrappers[ev] = o
 	}
 	return o.Value()
+}
+
+// eventCtorLength is the constructor's length: 2 when the init
+// dictionary is required (it has required members).
+func eventCtorLength(name string) int {
+	switch name {
+	case "PromiseRejectionEvent", "FormDataEvent":
+		return 2
+	case "BeforeUnloadEvent":
+		return 0 // no constructor
+	}
+	return 1
 }
 
 func (w *Window) isEventClass(cl *Class) bool {
@@ -381,7 +414,7 @@ func (w *Window) activateSlot(s *handlerSlot) {
 	if s.listener != nil {
 		return
 	}
-	s.listener = &dom.Listener{Type: s.typ, Callback: s, Owner: w}
+	s.listener = &dom.Listener{Type: s.typ, Callback: s, Owner: w, Passive: defaultPassive(s.typ, s.target)}
 	s.target.Listeners().Add(s.listener)
 }
 
@@ -486,8 +519,8 @@ func (w *Window) runHandler(s *handlerSlot, ev *dom.Event, this, evObj js.Value)
 	if s.pending {
 		w.compileSlot(s)
 	}
-	if !s.fn.IsCallable() {
-		return
+	if !s.fn.IsCallable() || w.closedRealmObject(s.fn.Object()) {
+		return // see invoke: a removed frame's function does not run
 	}
 	var ret js.Value
 	var ok bool
@@ -561,7 +594,11 @@ func (cl *Class) Handlers(names ...string) *Class {
 	w := cl.W
 	for _, n := range names {
 		typ := n
-		cl.Prop("on"+typ, func(c *Call) js.Value {
+		def := cl.Prop
+		if lenientThisHandlers[typ] && (typ != "readystatechange" || cl.Name == "Document") {
+			def = cl.LenientProp
+		}
+		def("on"+typ, func(c *Call) js.Value {
 			return w.EventHandler(w.handlerTarget(c, typ), typ)
 		}, func(c *Call, v js.Value) {
 			w.SetEventHandler(w.handlerTarget(c, typ), typ, v)
@@ -569,6 +606,11 @@ func (cl *Class) Handlers(names ...string) *Class {
 	}
 	return cl
 }
+
+// lenientThisHandlers are the [LegacyLenientThis] event handler
+// attributes (GlobalEventHandlers onmouseenter/onmouseleave, Document
+// onreadystatechange).
+var lenientThisHandlers = map[string]bool{"mouseenter": true, "mouseleave": true, "readystatechange": true}
 
 // handlerTarget maps `this` to the target owning handler typ (body and
 // frameset forward window handlers to the window).
@@ -694,10 +736,47 @@ var domExceptionConsts = []struct {
 	{"INVALID_NODE_TYPE_ERR", 24}, {"DATA_CLONE_ERR", 25},
 }
 
-// newDOMException creates a JS DOMException object.
+// newDOMException creates a JS DOMException object. The name
+// "QuotaExceededError" creates a QuotaExceededError instance (WebIDL: the
+// DOMException name is deprecated in favour of the interface) with null
+// quota and requested.
 func (w *Window) newDOMException(name, msg string) js.Value {
-	o := w.rt.NewHostObject(w.classes["DOMException"].JS, &dom.DOMException{Name: name, Message: msg})
+	var o *js.Object
+	if name == "QuotaExceededError" && w.classes["QuotaExceededError"] != nil {
+		o = w.rt.NewHostObject(w.classes["QuotaExceededError"].JS, &quotaExceededError{DOMException: dom.DOMException{Name: name, Message: msg}})
+	} else {
+		o = w.rt.NewHostObject(w.classes["DOMException"].JS, &dom.DOMException{Name: name, Message: msg})
+	}
 	return o.Value()
+}
+
+// quotaExceededError is the host of QuotaExceededError objects.
+type quotaExceededError struct {
+	dom.DOMException
+	quota, requested float64
+	hasQuota, hasReq bool
+}
+
+// setQuota copies the quota and requested amount of q into the
+// QuotaExceededError v (structured clone).
+func (w *Window) setQuota(v js.Value, q *quotaExceededError) {
+	if o := v.Object(); o != nil {
+		if e, ok := o.Host().(*quotaExceededError); ok {
+			e.quota, e.requested, e.hasQuota, e.hasReq = q.quota, q.requested, q.hasQuota, q.hasReq
+		}
+	}
+}
+
+// domExceptionOf returns the DOMException behind a DOMException or
+// QuotaExceededError host value.
+func domExceptionOf(h any) (*dom.DOMException, bool) {
+	switch e := h.(type) {
+	case *dom.DOMException:
+		return e, true
+	case *quotaExceededError:
+		return &e.DOMException, true
+	}
+	return nil, false
 }
 
 // NewDOMException is the exported form of newDOMException.
@@ -715,12 +794,64 @@ func (w *Window) installCore() {
 			de.Proto().SetPrototype(ep.Object())
 		}
 	}
-	de.Getter("name", func(c *Call) js.Value { return Str(HostAs[*dom.DOMException](c).Name) })
-	de.Getter("message", func(c *Call) js.Value { return Str(HostAs[*dom.DOMException](c).Message) })
-	de.Getter("code", func(c *Call) js.Value { return Int(HostAs[*dom.DOMException](c).Code()) })
+	deOf := func(c *Call) *dom.DOMException {
+		if e, ok := domExceptionOf(c.Host()); ok {
+			return e
+		}
+		c.TypeError("Illegal invocation")
+		return nil
+	}
+	de.Getter("name", func(c *Call) js.Value { return Str(deOf(c).Name) })
+	de.Getter("message", func(c *Call) js.Value { return Str(deOf(c).Message) })
+	de.Getter("code", func(c *Call) js.Value { return Int(deOf(c).Code()) })
 	for _, k := range domExceptionConsts {
 		de.Const(k.name, float64(k.code))
 	}
+	// QuotaExceededError (WebIDL 4.4): a DOMException subclass carrying the
+	// quota and the requested amount.
+	qe := w.DefineClass("QuotaExceededError", "DOMException", func(c *Call) js.Value {
+		e := &quotaExceededError{DOMException: dom.DOMException{Name: "QuotaExceededError", Message: c.StrOr(0, "")}}
+		if v := c.Arg(1); !v.IsNullish() {
+			o := v.Object()
+			if o == nil {
+				c.TypeError("Failed to construct 'QuotaExceededError': The provided value is not of type 'QuotaExceededErrorOptions'.")
+			}
+			num := func(k string) (float64, bool) {
+				x := c.Get(o, k)
+				if x.IsUndefined() {
+					return 0, false
+				}
+				f := w.toNum(x)
+				if math.IsNaN(f) || math.IsInf(f, 0) {
+					c.TypeError("Failed to construct 'QuotaExceededError': The provided double value is non-finite.")
+				}
+				if f < 0 {
+					c.RangeError("Failed to construct 'QuotaExceededError': The %s must be non-negative.", k)
+				}
+				return f, true
+			}
+			e.quota, e.hasQuota = num("quota")
+			e.requested, e.hasReq = num("requested")
+			if e.hasQuota && e.hasReq && e.requested < e.quota {
+				c.RangeError("Failed to construct 'QuotaExceededError': The requested amount must not be less than the quota.")
+			}
+		}
+		c.This.Object().SetHost(e)
+		return js.Undefined
+	}, 0)
+	qeOf := func(c *Call) *quotaExceededError { return HostAs[*quotaExceededError](c) }
+	qe.Getter("quota", func(c *Call) js.Value {
+		if e := qeOf(c); e.hasQuota {
+			return Num(e.quota)
+		}
+		return js.Null
+	})
+	qe.Getter("requested", func(c *Call) js.Value {
+		if e := qeOf(c); e.hasReq {
+			return Num(e.requested)
+		}
+		return js.Null
+	})
 
 	// EventTarget
 	et := w.DefineClass("EventTarget", "", func(c *Call) js.Value {
@@ -742,12 +873,13 @@ func (w *Window) installCore() {
 		if o := c.Arg(2).Object(); o != nil {
 			l.Capture = c.RT.ToBoolean(c.Get(o, "capture"))
 			l.Once = c.RT.ToBoolean(c.Get(o, "once"))
-			l.Passive = c.RT.ToBoolean(c.Get(o, "passive"))
+			if pv := c.Get(o, "passive"); pv.IsUndefined() {
+				l.Passive = defaultPassive(typ, t)
+			} else {
+				l.Passive = c.RT.ToBoolean(pv)
+			}
 			if sv := c.Get(o, "signal"); !sv.IsUndefined() {
-				var s *AbortSignal
-				if so := sv.Object(); so != nil {
-					s, _ = so.Host().(*AbortSignal)
-				}
+				s, _ := w.abortSignalOf(sv)
 				if s == nil {
 					c.TypeError("Failed to read the 'signal' property from 'AddEventListenerOptions': Failed to convert value to 'AbortSignal'.")
 				}
@@ -755,6 +887,7 @@ func (w *Window) installCore() {
 			}
 		} else {
 			l.Capture = c.Bool(2)
+			l.Passive = defaultPassive(typ, t)
 		}
 		if cb.IsNullish() {
 			return js.Undefined
@@ -801,6 +934,7 @@ func (w *Window) installCore() {
 	})
 
 	w.installEventClasses()
+	w.installSecurityPolicyViolationEvent()
 	w.installAbort()
 }
 
@@ -892,7 +1026,7 @@ func (w *Window) installEventClasses() {
 	ev.Getter("cancelable", func(c *Call) js.Value { return Bool(evh(c).Cancelable) })
 	ev.Getter("composed", func(c *Call) js.Value { return Bool(evh(c).Composed) })
 	ev.Getter("defaultPrevented", func(c *Call) js.Value { return Bool(evh(c).DefaultPrevented()) })
-	ev.Getter("isTrusted", func(c *Call) js.Value { return Bool(evh(c).IsTrusted) })
+	ev.UnforgeableProp("isTrusted", func(c *Call) js.Value { return Bool(evh(c).IsTrusted) }, nil)
 	ev.Getter("timeStamp", func(c *Call) js.Value { return Num(evh(c).TimeStamp) })
 	ev.Prop("returnValue", func(c *Call) js.Value { return Bool(!evh(c).DefaultPrevented()) },
 		func(c *Call, v js.Value) { evh(c).SetReturnValue(c.RT.ToBoolean(v)) })
@@ -957,7 +1091,7 @@ func (w *Window) installEventClasses() {
 			}
 			c.This.Object().SetHost(e)
 			return js.Undefined
-		}, 1)
+		}, eventCtorLength(ec.name))
 		for _, m := range ec.members {
 			m := m
 			cl.Getter(m.name, func(c *Call) js.Value { return w.memberValue(evh(c), dataOf(c), m) })
@@ -1024,7 +1158,7 @@ func (w *Window) installEventClasses() {
 		return Bool(false)
 	}
 	me.Method("getModifierState", 1, modState)
-	me.Method("initMouseEvent", 15, func(c *Call) js.Value {
+	me.Method("initMouseEvent", 1, func(c *Call) js.Value {
 		e, d := evh(c), dataOf(c)
 		e.InitEvent(c.Str(0), c.Bool(1), c.Bool(2))
 		e.Interface = "MouseEvent"
@@ -1108,8 +1242,18 @@ func (w *Window) initMember(c *Call, e *dom.Event, d *EventData, m evMember, dic
 	}
 	switch m.kind {
 	case 'v':
-		if m.name == "ports" && v.IsUndefined() {
-			v = w.NewArray()
+		if m.name == "ports" {
+			// sequence<MessagePort>, exposed as a FrozenArray
+			var ports []js.Value
+			if !v.IsUndefined() {
+				for _, p := range c.Sequence(v) {
+					if po := p.Object(); po == nil || !w.isClass(po, "MessagePort") {
+						c.TypeError("Failed to construct 'MessageEvent': Failed to read the 'ports' property from 'MessageEventInit': Failed to convert value to 'MessagePort'.")
+					}
+					ports = append(ports, p)
+				}
+			}
+			v = w.frozenArray(ports)
 		}
 		if v.IsUndefined() && (m.name == "data" || m.name == "detail" || m.name == "state" || m.name == "source" ||
 			m.name == "dataTransfer" || m.name == "clipboardData" || m.name == "storageArea" || m.name == "formData") {
@@ -1202,7 +1346,7 @@ func (w *Window) memberValue(e *dom.Event, d *EventData, m evMember) js.Value {
 			}
 			switch m.name {
 			case "ports":
-				return w.NewArray()
+				return w.frozenArray(nil)
 			case "error", "reason", "promise":
 				return js.Undefined
 			}
@@ -1262,6 +1406,46 @@ type AbortSignal struct {
 	dependent  bool
 	sources    []*AbortSignal
 	dependents []*AbortSignal
+	// mirrors: signals of other same-origin realms that follow this one
+	// (abortSignalOf), one per window
+	mirrors []*AbortSignal
+}
+
+// abortSignalOf converts v to an AbortSignal of w's realm: v's own host,
+// or, for w's membrane proxy of an AbortSignal of another same-origin
+// realm (an iframe's AbortController), a signal of w that follows it.
+// Brand checks do not depend on the realm; the mirror keeps every value
+// in its own runtime (abort reasons are imported through the membrane).
+func (w *Window) abortSignalOf(v js.Value) (*AbortSignal, bool) {
+	o := v.Object()
+	if o == nil {
+		return nil, false
+	}
+	if s, ok := o.Host().(*AbortSignal); ok {
+		return s, true
+	}
+	h, from := w.foreignHost(o)
+	src, ok := h.(*AbortSignal)
+	if !ok || src.w != from {
+		return nil, false
+	}
+	for _, m := range src.mirrors {
+		if m.w == w {
+			return m, true
+		}
+	}
+	m := w.NewAbortSignal()
+	if src.Aborted {
+		m.Aborted, m.Reason = true, w.importValue(from, src.Reason)
+		return m, true
+	}
+	src.mirrors = append(src.mirrors, m)
+	src.AddAlgorithm(func() {
+		w.enter()
+		m.Abort(w.importValue(from, src.Reason))
+		w.exit()
+	})
+	return m, true
 }
 
 // AddAlgorithm registers fn to run when the signal aborts.
@@ -1351,9 +1535,8 @@ func (w *Window) installAbort() {
 		s := w.NewAbortSignal()
 		var srcs []*AbortSignal
 		for _, v := range c.Sequence(c.Arg(0)) {
-			o := v.Object()
-			src, ok := o.Host().(*AbortSignal)
-			if o == nil || !ok {
+			src, ok := w.abortSignalOf(v)
+			if !ok {
 				c.TypeError("Failed to convert value to 'AbortSignal'.")
 			}
 			srcs = append(srcs, src)

@@ -121,7 +121,7 @@ func (w *Window) installGeometry() {
 		k := k
 		pro.Getter(k.n, func(c *Call) js.Value { return Num(*k.f(ph(c))) })
 	}
-	pro.Method("matrixTransform", 1, func(c *Call) js.Value {
+	pro.Method("matrixTransform", 0, func(c *Call) js.Value {
 		p := ph(c)
 		m := geom.Identity
 		if mh, ok := ArgHost[*matrixHost](c, 0); ok {
@@ -272,6 +272,9 @@ func (w *Window) parseMatrixInit(c *Call) *matrixHost {
 	a := c.Arg(0)
 	switch {
 	case a.IsString():
+		if w.wk != nil {
+			c.TypeError("Failed to construct 'DOMMatrix': DOMMatrix can't be constructed with strings on workers.")
+		}
 		if m, ok := parseTransformList(a.StringValue()); ok {
 			h.m = m
 		} else if a.StringValue() != "" && a.StringValue() != "none" {

@@ -45,15 +45,44 @@ type DiskCache struct {
 	lru    *list.List            // front = most recently used
 	size   int64
 	closed bool
+
+	// Saves are written by one background goroutine (writer), so the
+	// fetch path never waits for the disk: queue holds the entries to
+	// write in order, pending the latest queued one per key (Load serves
+	// it from memory until it is on disk). cond signals new work and a
+	// drained queue.
+	pending    map[string]*pendingSave
+	queue      []*pendingSave
+	queueBytes int64
+	writerOn   bool
+	cond       *sync.Cond
 }
 
 type diskEntry struct {
-	key  string
-	url  string
-	file string
-	size int64
-	elem *list.Element
+	key     string
+	url     string
+	file    string
+	size    int64
+	elem    *list.Element
+	touched time.Time // file modification time last set (LRU order across restarts)
 }
+
+// pendingSave is an entry waiting to be written.
+type pendingSave struct {
+	key, url, file string
+	data           []byte
+	superseded     bool // a later Save of the key replaces it
+	deleted        bool // Delete/DeleteURL/Clear removed it
+}
+
+const (
+	// maxSaveQueue and maxSaveQueueBytes bound the entries waiting to be
+	// written; Saves beyond them are dropped (the cache is best effort).
+	maxSaveQueue      = 256
+	maxSaveQueueBytes = 32 << 20
+	// touchInterval rate-limits the modification time updates of Load.
+	touchInterval = 10 * time.Minute
+)
 
 type diskMeta struct {
 	Key          string            `json:"key"`
@@ -79,7 +108,9 @@ func OpenDiskCache(dir string, maxBytes int64) (*DiskCache, error) {
 	if err := ensureDir(dir); err != nil {
 		return nil, err
 	}
-	c := &DiskCache{dir: dir, maxBytes: maxBytes, index: map[string]*diskEntry{}, lru: list.New()}
+	c := &DiskCache{dir: dir, maxBytes: maxBytes, index: map[string]*diskEntry{}, lru: list.New(),
+		pending: map[string]*pendingSave{}}
+	c.cond = sync.NewCond(&c.mu)
 	des, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
@@ -108,7 +139,7 @@ func OpenDiskCache(dir string, maxBytes int64) (*DiskCache, error) {
 			os.Remove(path)
 			continue
 		}
-		all = append(all, found{&diskEntry{key: m.Key, url: m.URL, file: name, size: info.Size()}, info.ModTime()})
+		all = append(all, found{&diskEntry{key: m.Key, url: m.URL, file: name, size: info.Size(), touched: info.ModTime()}, info.ModTime()})
 	}
 	// Oldest first, so PushFront leaves the newest at the front.
 	sortFound := func(a, b found) int { return a.mtime.Compare(b.mtime) }
@@ -141,6 +172,7 @@ func readDiskMeta(path string, fileSize int64) (*diskMeta, bool) {
 	return m, ok
 }
 
+// parseDiskHeader reads an entry's magic and metadata from r.
 func parseDiskHeader(r io.Reader, fileSize int64) (*diskMeta, int64, bool) {
 	var hdr [len(diskCacheMagic) + 4]byte
 	if _, err := io.ReadFull(r, hdr[:]); err != nil || string(hdr[:len(diskCacheMagic)]) != diskCacheMagic {
@@ -168,13 +200,28 @@ func parseDiskHeader(r io.Reader, fileSize int64) (*diskMeta, int64, bool) {
 // Load returns the entry for key, verifying it on disk.
 func (c *DiskCache) Load(key string) (*netload.CachedResponse, bool) {
 	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return nil, false
+	}
+	if p := c.pending[key]; p != nil {
+		// not written yet: served from the queued bytes
+		data := p.data
+		c.mu.Unlock()
+		return readDiskEntryFrom(bytes.NewReader(data), int64(len(data)), key)
+	}
 	e := c.index[key]
-	if e == nil || c.closed {
+	if e == nil {
 		c.mu.Unlock()
 		return nil, false
 	}
 	c.lru.MoveToFront(e.elem)
 	path := filepath.Join(c.dir, e.file)
+	now := time.Now()
+	touch := now.Sub(e.touched) > touchInterval
+	if touch {
+		e.touched = now
+	}
 	c.mu.Unlock()
 
 	r, ok := readDiskEntry(path, key)
@@ -186,8 +233,9 @@ func (c *DiskCache) Load(key string) (*netload.CachedResponse, bool) {
 		c.mu.Unlock()
 		return nil, false
 	}
-	now := time.Now()
-	os.Chtimes(path, now, now) // LRU position across restarts (best effort)
+	if touch {
+		os.Chtimes(path, now, now) // LRU position across restarts (best effort, rate-limited)
+	}
 	return r, true
 }
 
@@ -201,7 +249,12 @@ func readDiskEntry(path, key string) (*netload.CachedResponse, bool) {
 	if err != nil {
 		return nil, false
 	}
-	m, _, ok := parseDiskHeader(f, info.Size())
+	return readDiskEntryFrom(f, info.Size(), key)
+}
+
+// readDiskEntryFrom decodes and verifies an entry of size bytes from f.
+func readDiskEntryFrom(f io.Reader, size int64, key string) (*netload.CachedResponse, bool) {
+	m, _, ok := parseDiskHeader(f, size)
 	if !ok || m.Key != key {
 		return nil, false
 	}
@@ -243,22 +296,89 @@ func (c *DiskCache) Save(r *netload.CachedResponse) {
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed {
-		return
+	if c.closed || len(c.queue) >= maxSaveQueue || c.queueBytes+total > maxSaveQueueBytes {
+		return // dropped: the disk is behind (the memory cache still has it)
 	}
-	if err := writeFileAtomic(filepath.Join(c.dir, name), buf.Bytes()); err != nil {
-		return
+	if old := c.pending[r.Key]; old != nil {
+		old.superseded = true
 	}
-	if old := c.index[r.Key]; old != nil {
-		c.lru.Remove(old.elem)
-		delete(c.index, r.Key)
-		c.size -= old.size
+	p := &pendingSave{key: r.Key, url: r.URL, file: name, data: buf.Bytes()}
+	c.pending[r.Key] = p
+	c.queue = append(c.queue, p)
+	c.queueBytes += total
+	if !c.writerOn {
+		c.writerOn = true
+		go c.writer()
 	}
-	e := &diskEntry{key: r.Key, url: r.URL, file: name, size: total}
-	e.elem = c.lru.PushFront(e)
-	c.index[r.Key] = e
-	c.size += total
-	c.evictLocked()
+	c.cond.Broadcast()
+}
+
+// writer writes the queued saves in order (one goroutine per cache,
+// running while there is work or until close), then records them in the
+// index. A cache entry needs no fsync: a crash loses at most recent
+// entries, and the atomic rename never exposes a partial file (a torn
+// file fails verification and is dropped).
+func (c *DiskCache) writer() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for {
+		if len(c.queue) == 0 {
+			c.writerOn = false
+			c.cond.Broadcast() // drained
+			return
+		}
+		p := c.queue[0]
+		c.queue[0] = nil
+		c.queue = c.queue[1:]
+		c.queueBytes -= int64(len(p.data))
+		if p.superseded || p.deleted {
+			continue
+		}
+		path := filepath.Join(c.dir, p.file)
+		c.mu.Unlock()
+		err := writeFileAtomicOpt(path, p.data, false)
+		c.mu.Lock()
+		if c.pending[p.key] == p {
+			delete(c.pending, p.key)
+		}
+		if err != nil || p.superseded {
+			continue // a later save of the key writes the same file
+		}
+		if p.deleted {
+			os.Remove(path)
+			continue
+		}
+		if old := c.index[p.key]; old != nil {
+			c.lru.Remove(old.elem)
+			delete(c.index, p.key)
+			c.size -= old.size
+		}
+		size := int64(len(p.data))
+		e := &diskEntry{key: p.key, url: p.url, file: p.file, size: size, touched: time.Now()}
+		e.elem = c.lru.PushFront(e)
+		c.index[p.key] = e
+		c.size += size
+		c.evictLocked()
+	}
+}
+
+// flush waits until the queued saves are written.
+func (c *DiskCache) flush() {
+	c.mu.Lock()
+	for c.writerOn {
+		c.cond.Wait()
+	}
+	c.mu.Unlock()
+}
+
+// cancelPendingLocked drops the queued saves matching f.
+func (c *DiskCache) cancelPendingLocked(f func(*pendingSave) bool) {
+	for k, p := range c.pending {
+		if f(p) {
+			p.deleted = true
+			delete(c.pending, k)
+		}
+	}
 }
 
 func (c *DiskCache) evictLocked() {
@@ -278,6 +398,10 @@ func (c *DiskCache) removeLocked(e *diskEntry) {
 func (c *DiskCache) Delete(key string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if p := c.pending[key]; p != nil {
+		p.deleted = true
+		delete(c.pending, key)
+	}
 	if e := c.index[key]; e != nil && !c.closed {
 		c.removeLocked(e)
 	}
@@ -290,6 +414,7 @@ func (c *DiskCache) DeleteURL(url string) {
 	if c.closed {
 		return
 	}
+	c.cancelPendingLocked(func(p *pendingSave) bool { return p.url == url })
 	for _, e := range c.index {
 		if e.url == url {
 			c.removeLocked(e)
@@ -304,6 +429,7 @@ func (c *DiskCache) Clear() {
 	if c.closed {
 		return
 	}
+	c.cancelPendingLocked(func(*pendingSave) bool { return true })
 	for _, e := range c.index {
 		c.removeLocked(e)
 	}
@@ -323,8 +449,13 @@ func (c *DiskCache) Size() int64 {
 	return c.size
 }
 
+// close stops accepting changes after writing the queued saves (bounded
+// by the queue limits).
 func (c *DiskCache) close() {
 	c.mu.Lock()
 	c.closed = true
+	for c.writerOn {
+		c.cond.Wait()
+	}
 	c.mu.Unlock()
 }

@@ -285,6 +285,10 @@ func defineShorthands() {
 		}
 		m := tokMap{}
 		for i, c := range corners {
+			if SerializeValue(h[i]) == SerializeValue(v[i]) {
+				m[pid(c)] = h[i] // a circular corner serializes once
+				continue
+			}
 			t := append(append([]ComponentValue{}, h[i]...), ComponentValue{Token: Token{Type: WhitespaceToken, Value: " "}})
 			m[pid(c)] = append(t, v[i]...)
 		}
@@ -342,10 +346,8 @@ func defineShorthands() {
 		m := tokMap{}
 		return m, anyOrder(p, []string{"outline-width", "outline-style", "outline-color"}, m, nil)
 	})
-	reg("column-rule", []string{"column-rule-width", "column-rule-style", "column-rule-color"}, func(p *vcur) (tokMap, bool) {
-		m := tokMap{}
-		return m, anyOrder(p, []string{"column-rule-width", "column-rule-style", "column-rule-color"}, m, nil)
-	})
+	registerGapShorthands(reg) // column-rule, row-rule, rule, rule-inset, ... (gaps.go)
+	registerAnimRangeShorthand(reg)
 	alias("-webkit-column-rule", "column-rule")
 	reg("text-decoration", []string{"text-decoration-line", "text-decoration-thickness", "text-decoration-style", "text-decoration-color"}, func(p *vcur) (tokMap, bool) {
 		m := tokMap{}
@@ -543,6 +545,19 @@ func defineShorthands() {
 		return m, anyOrder(p, []string{"text-wrap-mode", "text-wrap-style"}, m, nil)
 	})
 
+	// position-try: <'position-try-order'>? <'position-try-fallbacks'>
+	reg("position-try", []string{"position-try-order", "position-try-fallbacks"}, func(p *vcur) (tokMap, bool) {
+		m := tokMap{pid("position-try-order"): identCV("normal")}
+		if t, ok := tryLonghand(p, "position-try-order"); ok {
+			m[pid("position-try-order")] = t
+		}
+		t, ok := tryLonghand(p, "position-try-fallbacks")
+		if !ok || !p.done() {
+			return nil, false
+		}
+		m[pid("position-try-fallbacks")] = t
+		return m, true
+	})
 	reg("marker", []string{"marker-start", "marker-mid", "marker-end"}, func(p *vcur) (tokMap, bool) {
 		t, ok := tryLonghand(p, "marker-start")
 		if !ok || !p.done() {
@@ -582,12 +597,12 @@ func defineShorthands() {
 	reg("background-position", []string{"background-position-x", "background-position-y"}, func(p *vcur) (tokMap, bool) {
 		var xs, ys [][]ComponentValue
 		for {
-			pos, ok := parsePosition(p)
-			if !ok {
+			start := p.i
+			if _, ok := parsePosition(p); !ok {
 				return nil, false
 			}
-			xs = append(xs, lengthTokens(pos.x))
-			ys = append(ys, lengthTokens(pos.y))
+			x, y := positionAxisTokens(p.v[start:p.i])
+			xs, ys = append(xs, x), append(ys, y)
 			if !p.comma() {
 				break
 			}
@@ -598,12 +613,12 @@ func defineShorthands() {
 	reg("mask-position", []string{"mask-position-x", "mask-position-y"}, func(p *vcur) (tokMap, bool) {
 		var xs, ys [][]ComponentValue
 		for {
-			pos, ok := parsePosition(p)
-			if !ok {
+			start := p.i
+			if _, ok := parseGradientPosition(p); !ok {
 				return nil, false
 			}
-			xs = append(xs, lengthTokens(pos.x))
-			ys = append(ys, lengthTokens(pos.y))
+			x, y := positionAxisTokens(p.v[start:p.i])
+			xs, ys = append(xs, x), append(ys, y)
 			if !p.comma() {
 				break
 			}
@@ -735,8 +750,8 @@ func expandBackground(p *vcur) (tokMap, bool) {
 			}
 			if l.posx == nil {
 				save := p.i
-				if pos, ok := parsePosition(p); ok {
-					l.posx, l.posy = lengthTokens(pos.x), lengthTokens(pos.y)
+				if _, ok := parsePosition(p); ok {
+					l.posx, l.posy = positionAxisTokens(p.v[save:p.i])
 					if p.delim("/") {
 						start := p.i
 						if _, ok := bgSizeItem(p); !ok {
@@ -852,8 +867,8 @@ func expandMask(p *vcur) (tokMap, bool) {
 			}
 			if l.posx == nil {
 				save := p.i
-				if pos, ok := parsePosition(p); ok {
-					l.posx, l.posy = lengthTokens(pos.x), lengthTokens(pos.y)
+				if _, ok := parseGradientPosition(p); ok {
+					l.posx, l.posy = positionAxisTokens(p.v[save:p.i])
 					if p.delim("/") {
 						start := p.i
 						if _, ok := bgSizeItem(p); !ok {
@@ -874,19 +889,24 @@ func expandMask(p *vcur) (tokMap, bool) {
 				p.i = start
 			}
 			if gotBoxes < 2 {
+				// one box sets origin and clip, two set origin then
+				// clip; no-clip (a clip value only) may come first
 				if k, ok := p.keyword(boxes...); ok {
-					if gotBoxes == 0 {
+					switch {
+					case l.origin == nil:
 						l.origin = identCV(k)
-						l.clip = identCV(k)
-					} else {
+						if gotBoxes == 0 {
+							l.clip = identCV(k)
+						}
+					default:
 						l.clip = identCV(k)
 					}
 					gotBoxes++
 					continue
 				}
-				if k, ok := p.keyword("no-clip"); ok {
+				if k, ok := p.keyword("no-clip"); ok && (gotBoxes == 0 || l.origin != nil) {
 					l.clip = identCV(k)
-					gotBoxes = 2
+					gotBoxes++
 					continue
 				}
 			}
@@ -1511,6 +1531,12 @@ func serializeShorthand(name string, v map[string]string) string {
 		}
 		return strings.Join(parts, " ")
 	}
+	if s, ok := serializeGapShorthand(name, v, false); ok {
+		return s
+	}
+	if name == "animation-range" {
+		return serializeAnimRange(v["animation-range-start"], v["animation-range-end"])
+	}
 	switch name {
 	case "margin", "padding", "inset", "border-width", "border-style", "border-color", "scroll-margin", "scroll-padding":
 		ln := d.longhands
@@ -1565,8 +1591,6 @@ func serializeShorthand(name string, v map[string]string) string {
 		return hs + " / " + vs
 	case "outline":
 		return joinNonInitial("outline-color", "outline-style", "outline-width")
-	case "column-rule":
-		return joinNonInitial("column-rule-width", "column-rule-style", "column-rule-color")
 	case "text-decoration":
 		return joinNonInitial("text-decoration-line", "text-decoration-thickness", "text-decoration-style", "text-decoration-color")
 	case "-webkit-text-stroke":
@@ -1588,6 +1612,11 @@ func serializeShorthand(name string, v map[string]string) string {
 		return g("white-space-collapse") + " " + g("text-wrap-mode")
 	case "text-wrap":
 		return joinNonInitial("text-wrap-mode", "text-wrap-style")
+	case "position-try":
+		if o := g("position-try-order"); o != "normal" {
+			return o + " " + g("position-try-fallbacks")
+		}
+		return g("position-try-fallbacks")
 	case "marker":
 		if g("marker-start") == g("marker-mid") && g("marker-mid") == g("marker-end") {
 			return g("marker-start")
@@ -1701,6 +1730,8 @@ func serializeShorthand(name string, v map[string]string) string {
 		return strings.Join(parts, ", ")
 	case "background":
 		return serializeBackground(v)
+	case "mask":
+		return serializeMask(v) // mask_serialize.go
 	case "font":
 		return serializeFont(v)
 	case "font-variant":

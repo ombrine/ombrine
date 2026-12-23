@@ -228,11 +228,14 @@ document.title = 'done';
 // bytes, not only by count; the current entry always stays.
 func TestNeonHistoryByteBudget(t *testing.T) {
 	old := maxHistBytes
-	maxHistBytes = 4 << 20
+	maxHistBytes = 1 << 20
 	t.Cleanup(func() { maxHistBytes = old })
-	tp := newWebPage(t)
+	// each pushState parses its 25 KB URL: under the race detector the
+	// loop can outlast the test pages' 5 s script time limit, which cut
+	// it short (a flake, not a data race)
+	tp := newWebPage(t, func(c *Config) { c.ScriptTimeLimit = 5 * time.Second * raceSlowdown })
 	tp.load("about:blank")
-	tp.Eval(`var pad = 'B'.repeat(100 << 10); for (var i = 0; i < 150; i++) history.pushState(null, '', '#' + i + pad)`)
+	tp.Eval(`var pad = 'B'.repeat(25 << 10); for (var i = 0; i < 150; i++) history.pushState(null, '', '#' + i + pad)`)
 	tp.idle()
 	tp.do(func(d *Doc) {
 		p := d.ds.p
@@ -305,9 +308,9 @@ func TestNeonInvalidPageNavigation(t *testing.T) {
 }
 
 // TestNeonPreloadDestination (finding 9): a preload is reused only for its
-// own destination (the scanner sees a stylesheet link in an attribute
-// value: the script must not get that Sec-Fetch-Dest: style response),
-// and markup inside <template> (and other raw-text or inert elements) is
+// own destination (a style preload of the script's URL: the script must
+// not get that Sec-Fetch-Dest: style response), and markup inside
+// <template>, attribute values (and other raw-text or inert elements) is
 // not preloaded.
 func TestNeonPreloadDestination(t *testing.T) {
 	sites := newReSites(t, map[string]reRoute{
@@ -315,7 +318,8 @@ func TestNeonPreloadDestination(t *testing.T) {
 <template><link rel="stylesheet" href="/t.css"></template>
 <textarea><script src="/ta.js"></script></textarea>
 <script>/* <link rel=stylesheet href="/s.css"> */</script>
-</head><body><div title='<link rel=stylesheet href="/asset">'></div>
+<link rel=preload as=style href="/asset">
+</head><body><div title='<link rel=stylesheet href="/attr.css">'></div>
 <script src="/asset"></script></body></html>`},
 		"A/asset": {fn: func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("Sec-Fetch-Dest") != "script" {
@@ -337,27 +341,30 @@ func TestNeonPreloadDestination(t *testing.T) {
 	if len(dests) != 2 || dests[1] != "script" && dests[0] != "script" {
 		t.Errorf("/asset fetched with destinations %v, want style (preload) and script", dests)
 	}
-	for _, p := range []string{"/t.css", "/ta.js", "/s.css"} {
+	for _, p := range []string{"/t.css", "/ta.js", "/s.css", "/attr.css"} {
 		if n := len(sites.seen("A", "", p)); n != 0 {
 			t.Errorf("%s fetched %d times (inert or raw-text markup)", p, n)
 		}
 	}
 }
 
-// TestNeonSkipTemplateNesting: skipTemplate finds the matching end tag.
+// TestNeonSkipTemplateNesting: nested templates keep their contents
+// inert until the outermost one ends, in linear time.
 func TestNeonSkipTemplateNesting(t *testing.T) {
-	src := `a<template>b</template>c</template>d`
-	if i := skipTemplate(src, 0); src[i:] != `</template>d` {
-		t.Errorf("nested: %q", src[i:])
+	tp := newTestPage(t, true)
+	tp.load("about:blank")
+	got := scanForTest(t, tp, `a<template>b<template><img src=/in.png></template><img src=/in2.png></template><img src=/out.png>`, 1)
+	if len(got) != 1 || !strings.HasSuffix(got[0], "/out.png") {
+		t.Errorf("nested: %q", got)
 	}
-	if i := skipTemplate("<template><template>", 0); i != len("<template><template>") {
-		t.Errorf("unterminated: %d", i)
+	if got := scanForTest(t, tp, "<template><template><img src=/x.png>", 1); len(got) != 0 {
+		t.Errorf("unterminated: %q", got)
 	}
 	big := strings.Repeat("<template>", 100000) + "</template>"
 	start := time.Now()
-	skipTemplate(big, 0)
-	if d := time.Since(start); d > time.Second {
-		t.Errorf("skipTemplate took %v", d)
+	scanForTest(t, tp, big, 1)
+	if d := time.Since(start); d > time.Second*raceSlowdown {
+		t.Errorf("scan took %v", d)
 	}
 }
 

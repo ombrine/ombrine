@@ -153,6 +153,9 @@ func IntrinsicWidths(t *Table, cbW float64) (minContent, maxContent float64) {
 		w, _ := g.widths(cbW, fc.Indefinite)
 		return w, w
 	}
+	if !hasSpec && g.cs.TableLayout == css.TableLayoutFixed && g.cs.Width.HasPercent() {
+		return g.pctFixedIntrinsic(cbW)
+	}
 	mn, mx := gridMinMax(g.visConstraints())
 	sp := g.spacingH()
 	tmin, tmax := nonNeg(mn+sp+bpH), nonNeg(mx+sp+bpH)
@@ -166,6 +169,32 @@ func IntrinsicWidths(t *Table, cbW float64) (minContent, maxContent float64) {
 	}
 	tmax = math.Max(fc.ClampSize(tmax, lo, hi), tmin)
 	return tmin, nonNeg(tmax)
+}
+
+// pctFixedTableMax is the max-content width Blink gives a fixed-layout table
+// whose percentage width cannot resolve (kTableMaxWidth); Gecko uses
+// nscoord_MAX. Shrink-to-fit ancestors (flex items, floats, inline-blocks)
+// therefore fill the space they are offered, as `width: 100%` intends.
+const pctFixedTableMax = 1e6
+
+// pctFixedIntrinsic returns the intrinsic widths of a fixed-layout table
+// with a percentage width against an indefinite containing block: the
+// min-content width is what the fixed algorithm gives with no space at all
+// (the specified column / first-row cell widths, plus spacing, border and
+// padding; content is ignored), the max-content width is pctFixedTableMax.
+func (g *grid) pctFixedIntrinsic(cbW float64) (float64, float64) {
+	bpH := g.bp.H()
+	sum := 0.0
+	for _, v := range g.fixedColumns(0) {
+		sum += v
+	}
+	mn := nonNeg(sum + g.spacingH() + bpH)
+	lo, hi := fc.MinMaxWidth(g.cs, cbW, bpH)
+	if lo > mn {
+		mn = nonNeg(lo)
+	}
+	mx := math.Max(fc.ClampSize(pctFixedTableMax, lo, hi), mn)
+	return mn, nonNeg(mx)
 }
 
 func sanitizeBase(v float64) float64 {

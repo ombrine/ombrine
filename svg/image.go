@@ -14,6 +14,12 @@ import (
 // resolveURL resolves a URL attribute value against the document base.
 func (r *renderer) resolveURL(u string) string {
 	u = strings.TrimSpace(u)
+	if r.ext != nil {
+		if s, ok := r.ext.ResolveURL(u); ok {
+			return s
+		}
+		return u
+	}
 	if r.doc != nil {
 		if s, ok := r.doc.ResolveURL(u); ok {
 			return s
@@ -24,7 +30,7 @@ func (r *renderer) resolveURL(u string) string {
 
 // loadImage fetches a raster image through the resource provider.
 func (r *renderer) loadImage(n *dom.Node, u string) (image.Image, bool) {
-	if u == "" {
+	if u == "" || !r.extAllowsURL(u) {
 		return nil, false
 	}
 	img, ok := r.res.Image(n, r.resolveURL(u))
@@ -36,7 +42,7 @@ func (r *renderer) loadImage(n *dom.Node, u string) (image.Image, bool) {
 
 // loadSVGImage fetches a standalone SVG document through the provider.
 func (r *renderer) loadSVGImage(u string) (*dom.Document, bool) {
-	if u == "" || r.imgDepth >= MaxImageDepth {
+	if u == "" || r.imgDepth >= MaxImageDepth || !r.extAllowsURL(u) {
 		return nil, false
 	}
 	doc, ok := r.res.SVGImage(r.resolveURL(u))

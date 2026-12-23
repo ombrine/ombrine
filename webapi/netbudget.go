@@ -550,6 +550,14 @@ func (b *netBudget) wsRelease(host string) {
 // Cancel the returned ticket (and ctx) to abort.
 func (w *Window) fetchScheduled(ctx context.Context, nr *netRequest, initiator string, deliver func(func()), done func(*netResponse, error)) *netTicket {
 	idempotent := nr.method == "" || nr.method == "GET" || nr.method == "HEAD"
+	// on the network until done is queued (back/forward cache blocker)
+	netDone := w.trackNet(initiator)
+	deliver0 := deliver
+	deliver = func(fn func()) { netDone(); deliver0(fn) }
+	if initiator == "fetch" || initiator == "xmlhttprequest" {
+		done0 := done
+		done = func(r *netResponse, err error) { w.noteNoStore(r); done0(r, err) }
+	}
 	return w.schedule(netHostKey(nr.url), len(nr.body), func(t *netTicket) {
 		if ctx.Err() != nil {
 			t.finish(nil)

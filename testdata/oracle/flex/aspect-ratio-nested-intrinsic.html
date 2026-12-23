@@ -1,0 +1,19 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>aspect-ratio box with definite height: intrinsic width</title>
+<style>
+body{margin:8px;font:14px sans-serif}
+.logo{aspect-ratio:4.6/1;height:38px;width:auto;background:#36f}
+.row{display:flex;width:600px;background:#eee;margin-bottom:8px}
+.item{display:flex;align-items:center;flex:0 1 auto}
+.ib{display:inline-block;background:#eee}
+</style></head><body>
+<p>Each blue bar should be 175px wide (38px &times; 4.6), as in cdiscount.com's header logo.</p>
+<div class="row" id="c1"><div class="item"><a class="item" style="height:100%"><div class="logo" id="a"></div></a></div><span>text after</span></div>
+<div class="row" id="c2"><div class="logo" id="b"></div><span>direct flex item</span></div>
+<div class="ib"><div class="logo" id="c"></div></div> inline-block
+<div style="float:left;background:#eee"><div class="logo" id="d"></div></div>
+<pre id="out" style="clear:both"></pre>
+<script>
+var r = ['a','b','c','d'].map(function (id) { return id + '=' + Math.round(document.getElementById(id).getBoundingClientRect().width); }).join(' ');
+document.getElementById('out').textContent = r; console.log('RESULT ' + r);
+</script></body></html>

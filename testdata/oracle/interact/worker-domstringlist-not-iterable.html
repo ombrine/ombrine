@@ -1,0 +1,18 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>DOMStringList is not iterable inside a worker</title></head><body>
+<pre id="o">pending</pre>
+<script>
+// An IndexedDB upgrade handler running in a dedicated worker iterates db.objectStoreNames with for...of
+// (the pattern the "idb" helper library + a chat app's emoji database use).
+var src = "var out={};" +
+  "out.iter=typeof DOMStringList.prototype[Symbol.iterator];" +
+  "var rq=indexedDB.open('dsl-'+Math.random(),1);" +
+  "rq.onupgradeneeded=function(){var db=rq.result;db.createObjectStore('a');db.createObjectStore('b');" +
+  " try{var n=[];for(var s of db.objectStoreNames)n.push(s);out.forOf=n.join('|')}catch(e){out.forOf='EXC '+e.name}};" +
+  "rq.onsuccess=function(){postMessage(out)};rq.onerror=function(){out.err=String(rq.error);postMessage(out)};";
+window.R = null;
+var w = new Worker(URL.createObjectURL(new Blob([src], {type: 'text/javascript'})));
+w.onmessage = function (e) { window.R = e.data; document.getElementById('o').textContent = JSON.stringify(e.data); };
+// Expected (Chromium): {"iter":"function","forOf":"a|b"}
+// Actual (browser-go): {"iter":"undefined","forOf":"EXC TypeError"}  (on the main thread it works)
+</script></body></html>

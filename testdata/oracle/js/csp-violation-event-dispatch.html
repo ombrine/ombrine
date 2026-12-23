@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline'; img-src 'self'; style-src 'nonce-abc' 'report-sample'">
+<title>CSP violation events: a blocked script, image and inline style fire securitypolicyviolation (document or element target), bubbling to the window</title>
+<style nonce="abc">html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={log:[]};window.done=false;
+window.addEventListener("securitypolicyviolation",function(e){
+  R.log.push([e.target.id||e.target.nodeName,e.isTrusted,e.bubbles,e.composed,e.cancelable,e.blockedURI,e.effectiveDirective,e.violatedDirective,e.disposition,e.documentURI===location.href,e.statusCode,e.sample,e instanceof SecurityPolicyViolationEvent].join("|"));
+});
+</script>
+</head>
+<body>
+<style id="st">#i{width:5px}</style>
+<script id="s" src="data:text/javascript,window.ran=1"></script>
+<img id="i" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
+<script>
+var sync=R.log.length;
+R.ran=typeof window.ran;
+setTimeout(function(){R.sync=sync;window.done=true},200);
+</script>
+</body></html>

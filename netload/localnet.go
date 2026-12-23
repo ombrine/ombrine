@@ -340,7 +340,7 @@ func (h *hostSpaces) record(host string, s AddressSpace) {
 }
 
 func normHost(host string) string {
-	return strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
+	return strings.ToLower(strings.TrimRight(strings.Trim(host, "[]"), ".")) // "localhost.." too
 }
 
 // HostAddressSpace returns the address space of a URL host as an
@@ -424,6 +424,45 @@ func (l *Loader) netClassFor(req *Request, target *url.URL, method string, redir
 		return classPrivate
 	}
 	return classPublic
+}
+
+// transportClasses returns the transports a request of logical class c
+// to host tries, in order. A connection may serve every class whose
+// address rules its peer passes, so a less restricted request (a typed
+// or clicked navigation) first tries the pool of the class its
+// subresources will use: the most restricted class that admits the
+// host's known address space. The document's connection is then reused
+// by the page's own requests instead of a second TCP+TLS handshake on
+// the critical path (Chrome shares one pool). A dial refused by a
+// stricter class (ErrLocalNetworkAccess, ErrCloudMetadata: refused
+// before any byte is sent) moves on to the next class; the last one is
+// always c itself. The cache partition stays c's.
+func (l *Loader) transportClasses(c netClass, host string) []netClass {
+	start := classPublic
+	if l.AllowPrivateNetwork {
+		start = classPage
+	} else {
+		switch l.HostAddressSpace(host) {
+		case AddressPrivate:
+			start = classPrivate
+		case AddressLoopback:
+			start = classPage
+		}
+	}
+	if start <= c {
+		return []netClass{c}
+	}
+	out := make([]netClass, 0, 4)
+	for k := start; k > c; k-- {
+		out = append(out, k)
+	}
+	return append(out, c)
+}
+
+// refusedByClass reports whether err is a connection refused by a
+// network class's address rules (nothing was sent).
+func refusedByClass(err error) bool {
+	return errors.Is(err, ErrLocalNetworkAccess) || errors.Is(err, ErrCloudMetadata)
 }
 
 // cacheTag is appended to the HTTP cache partition of a request of

@@ -38,7 +38,7 @@ func (h webHost) InvalidateAnimationStyles(nodes []*dom.Node) {
 	if nodes == nil {
 		ds.res.InvalidateStyles()
 	} else {
-		ds.res.InvalidateElements(nodes)
+		ds.res.RestyleElements(nodes)
 	}
 	ds.resGen++
 	ds.animGen++ // styles only (render.go)

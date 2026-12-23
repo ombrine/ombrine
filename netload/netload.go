@@ -33,7 +33,7 @@ const (
 	DefaultMaxScriptSize   = 16 << 20
 	DefaultMaxRedirects    = 20
 	DefaultTimeout         = 60 * time.Second
-	DefaultAcceptLanguage  = "en-US,en;q=0.9" // fallback; the default comes from the OS locale (locale.go)
+	DefaultAcceptLanguage  = "en-US,en;q=0.9" // default; the GUI follows the OS locale (locale.go)
 	maxResponseHeaderBytes = 256 << 10
 	dialTimeout            = 15 * time.Second
 	tlsHandshakeTimeout    = 15 * time.Second
@@ -148,6 +148,8 @@ type Request struct {
 	// document, if the caller knows it. Unknown means: derived from the
 	// initiator URL (localnet.go, Loader.HostAddressSpace).
 	InitiatorAddressSpace AddressSpace
+
+	stream bool // FetchStream (stream.go)
 }
 
 // Response is a loaded resource. Non-2xx HTTP statuses are returned as
@@ -182,6 +184,8 @@ type Response struct {
 	// of a POST and a 303 redirect turn it into "GET". Empty for
 	// non-HTTP responses.
 	Method string
+
+	stream *Stream // the rest of the body (FetchStream)
 }
 
 // OK reports a 2xx status.
@@ -317,6 +321,7 @@ type Loader struct {
 	clients [numClasses]*http.Client // default transports by network class
 	dialers [numClasses]*guardDialer
 	spaces  hostSpaces
+	mux     muxHosts // origins seen speaking HTTP/2 (connhints.go)
 	schemes sync.Map // string -> SchemeHandler
 }
 
@@ -446,12 +451,22 @@ func (l *Loader) Fetch(ctx context.Context, req Request) (*Response, error) {
 		timeout = DefaultTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	streaming := false
+	defer func() {
+		if !streaming {
+			cancel()
+		}
+	}()
 	limit := l.bodyLimit(&req)
 	scheme := strings.ToLower(req.URL.Scheme)
 	switch scheme {
 	case "http", "https":
-		return l.fetchHTTP(ctx, &req, limit)
+		resp, err := l.fetchHTTP(ctx, &req, limit)
+		if resp != nil && resp.stream != nil {
+			// the timeout keeps running until the stream is closed
+			resp.stream.cancel, streaming = cancel, true
+		}
+		return resp, err
 	case "data":
 		d, err := decodeDataURL(req.URL, limit)
 		if err != nil {

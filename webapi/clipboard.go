@@ -16,6 +16,11 @@ package webapi
 //     host grants it (ClipboardReadPermitter); there is no prompt UI yet.
 //     execCommand('paste') is never enabled for pages.
 //   - Text is capped at maxClipboardText.
+//   - Every system clipboard access happens while the document is fully
+//     active (clipboardWrite/clipboardRead), and one write() call writes
+//     at most once: ClipboardItem values are resolved through a promise of
+//     this realm with one-shot resolving functions (clipboardValueText),
+//     never by handing page code a callback that performs the write.
 
 import (
 	"strings"
@@ -82,10 +87,13 @@ func (w *Window) clipboardReadState() string {
 	return "denied"
 }
 
-// clipboardWrite writes text (activation already checked).
+// clipboardWrite writes text (activation already checked). A window
+// whose document is no longer fully active (closed, navigated away, or in
+// a removed frame) never writes, even from a completion that was
+// authorized before.
 func (w *Window) clipboardWrite(text string) error {
 	ch, ok := w.host.(ClipboardHost)
-	if !ok {
+	if !ok || !w.fullyActive() {
 		return DOMErr("NotAllowedError", "Write permission denied.")
 	}
 	if len(text) > maxClipboardText {
@@ -99,7 +107,7 @@ func (w *Window) clipboardWrite(text string) error {
 
 func (w *Window) clipboardRead() (string, error) {
 	ch, ok := w.host.(ClipboardHost)
-	if !ok || w.clipboardReadState() != "granted" {
+	if !ok || !w.fullyActive() || w.clipboardReadState() != "granted" {
 		return "", DOMErr("NotAllowedError", "Read permission denied.")
 	}
 	s, err := ch.ReadClipboard()
@@ -394,8 +402,17 @@ func (w *Window) installClipboard() {
 		return
 	}
 	w.installDataTransfer()
-	if !netload.IsPotentiallyTrustworthy(w.docURL()) {
+	if !w.secureContext() {
 		return // [SecureContext]
+	}
+	// %Promise% and %Promise.prototype.then%, read before page script
+	// runs (clipboardValueText)
+	var promiseThen clipboardPromise
+	if pv, _ := w.global.Get(w.rt, "Promise"); pv.IsObject() {
+		promiseThen.ctor = pv.Object()
+		if proto, _ := pv.Object().Get(w.rt, "prototype"); proto.IsObject() {
+			promiseThen.then, _ = proto.Object().Get(w.rt, "then")
+		}
 	}
 	ci := w.DefineClass("ClipboardItem", "", func(c *Call) js.Value {
 		c.Need(1)
@@ -437,7 +454,7 @@ func (w *Window) installClipboard() {
 			return w.RejectedPromise(DOMErr("NotFoundError", "The type was not found"))
 		}
 		p, resolve, reject := w.NewPromise()
-		w.clipboardValueText(v, func(s string, err error) {
+		w.clipboardValueText(promiseThen, v, func(s string, err error) {
 			if err != nil {
 				reject(w.ErrorValue(err))
 				return
@@ -457,7 +474,7 @@ func (w *Window) installClipboard() {
 
 	cb := w.DefineClass("Clipboard", "EventTarget", nil, 0)
 	cb.Handlers("clipboardchange")
-	cb.Method("writeText", 1, func(c *Call) js.Value {
+	cb.PromiseMethod("writeText", 1, func(c *Call) js.Value {
 		c.Need(1)
 		s := c.Str(0)
 		if !w.hasTransientActivation() {
@@ -468,14 +485,14 @@ func (w *Window) installClipboard() {
 		}
 		return w.ResolvedPromise(js.Undefined)
 	})
-	cb.Method("readText", 0, func(c *Call) js.Value {
+	cb.PromiseMethod("readText", 0, func(c *Call) js.Value {
 		s, err := w.clipboardRead()
 		if err != nil {
 			return w.RejectedPromise(err)
 		}
 		return w.ResolvedPromise(Str(s))
 	})
-	cb.Method("write", 1, func(c *Call) js.Value {
+	cb.PromiseMethod("write", 1, func(c *Call) js.Value {
 		c.Need(1)
 		items := c.Sequence(c.Arg(0))
 		if !w.hasTransientActivation() {
@@ -503,7 +520,7 @@ func (w *Window) installClipboard() {
 			resolve(js.Undefined)
 			return p.Value()
 		}
-		w.clipboardValueText(text, func(s string, err error) {
+		w.clipboardValueText(promiseThen, text, func(s string, err error) {
 			if err == nil {
 				err = w.clipboardWrite(s)
 			}
@@ -515,7 +532,7 @@ func (w *Window) installClipboard() {
 		})
 		return p.Value()
 	})
-	cb.Method("read", 0, func(c *Call) js.Value {
+	cb.PromiseMethod("read", 0, func(c *Call) js.Value {
 		s, err := w.clipboardRead()
 		if err != nil {
 			return w.RejectedPromise(err)
@@ -530,38 +547,87 @@ func (w *Window) installClipboard() {
 	nav.Getter("clipboard", func(c *Call) js.Value { return obj.Value() })
 }
 
+// clipboardPromise holds the realm's original %Promise% and
+// %Promise.prototype.then%.
+type clipboardPromise struct {
+	ctor *js.Object
+	then js.Value
+}
+
 // clipboardValueText resolves a ClipboardItem value (string, Blob or a
-// promise of either) to text and calls done once.
-func (w *Window) clipboardValueText(v js.Value, done func(string, error)) {
+// promise of either) to text and calls done at most once.
+//
+// An object value is converted like a WebIDL Promise<T>, with
+// PromiseResolve(%Promise%, v): a native promise of this realm is used as
+// is, anything else resolves a fresh promise whose resolving functions
+// are one-shot, so a thenable cannot settle it twice and a throw after
+// settling is ignored. The result is observed with the original
+// Promise.prototype.then (a page replacement is never used). Page code
+// therefore never gets a callback that reaches done, and done (which may
+// write the system clipboard) is also guarded by a settled flag that is
+// set before it runs.
+func (w *Window) clipboardValueText(intr clipboardPromise, v js.Value, done func(string, error)) {
+	settled := false
+	finish := func(s string, err error) {
+		if settled {
+			return
+		}
+		settled = true
+		done(s, err)
+	}
 	conv := func(v js.Value) {
 		if b, _, ok := w.blobBytesOf(v); ok {
 			if len(b) > maxClipboardText {
-				done("", DOMErr("DataError", "The data is too large for the clipboard."))
+				finish("", DOMErr("DataError", "The data is too large for the clipboard."))
 				return
 			}
-			done(strings.ToValidUTF8(string(b), "\uFFFD"), nil)
+			finish(strings.ToValidUTF8(string(b), "\uFFFD"), nil)
 			return
 		}
 		if v.IsObject() && !v.IsString() {
-			done("", DOMErr("DataError", "Failed to read or decode ClipboardItemData for type text/plain."))
+			finish("", DOMErr("DataError", "Failed to read or decode ClipboardItemData for type text/plain."))
 			return
 		}
-		done(w.toStr(v), nil)
+		finish(w.toStr(v), nil)
 	}
-	if o := v.Object(); o != nil {
-		if th, err := o.Get(w.rt, "then"); err == nil && th.IsCallable() {
-			onOK := w.Func("", 1, func(c *Call) js.Value { conv(c.Arg(0)); return js.Undefined })
-			onErr := w.Func("", 1, func(c *Call) js.Value {
-				done("", DOMErr("NotAllowedError", "The ClipboardItem promise was rejected."))
-				return js.Undefined
-			})
-			if _, err := w.rt.Call(th, v, onOK.Value(), onErr.Value()); err != nil {
-				done("", err)
-			}
-			return
+	o := v.Object()
+	if o == nil {
+		conv(v)
+		return
+	}
+	if !intr.then.IsCallable() {
+		finish("", DOMErr("NotAllowedError", "The ClipboardItem promise was rejected."))
+		return
+	}
+	p, err := w.clipboardPromiseResolve(intr, o)
+	if err != nil {
+		finish("", err)
+		return
+	}
+	onOK := w.Func("", 1, func(c *Call) js.Value { conv(c.Arg(0)); return js.Undefined })
+	onErr := w.Func("", 1, func(c *Call) js.Value {
+		finish("", DOMErr("NotAllowedError", "The ClipboardItem promise was rejected."))
+		return js.Undefined
+	})
+	if _, err := w.rt.Call(intr.then, p.Value(), onOK.Value(), onErr.Value()); err != nil {
+		finish("", err)
+	}
+}
+
+// clipboardPromiseResolve is PromiseResolve(%Promise%, o).
+func (w *Window) clipboardPromiseResolve(intr clipboardPromise, o *js.Object) (*js.Object, error) {
+	if s, _ := w.rt.PromiseState(o); s != "" {
+		c, err := o.Get(w.rt, "constructor")
+		if err != nil {
+			return nil, err
+		}
+		if intr.ctor != nil && c.Object() == intr.ctor {
+			return o, nil
 		}
 	}
-	conv(v)
+	p, resolve, _ := w.rt.NewPromise()
+	resolve(o.Value()) // a thenable's then runs in a job, with one-shot resolving functions
+	return p, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -606,7 +672,7 @@ func (w *Window) installPermissions(navClass *Class) {
 	ps.Getter("state", func(c *Call) js.Value { return Str(ph(c).state) })
 	ps.Handlers("change")
 	pc := w.DefineClass("Permissions", "", nil, 0)
-	pc.Method("query", 1, func(c *Call) js.Value {
+	pc.PromiseMethod("query", 1, func(c *Call) js.Value {
 		c.Need(1)
 		o := c.Obj(0)
 		if o == nil {

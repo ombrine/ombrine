@@ -1,0 +1,20 @@
+{
+ "comment": "WPT expectations for navigation-timing/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/navigation-timing/idlharness.window.html": {
+   "fail": [
+    "Partial interface AudioWorkletGlobalScope: original interface defined",
+    "PerformanceTimingConfidence interface object length",
+    "PerformanceTimingConfidence interface object name",
+    "PerformanceTimingConfidence interface: attribute randomizedTriggerRate",
+    "PerformanceTimingConfidence interface: attribute value",
+    "PerformanceTimingConfidence interface: existence and properties of interface object",
+    "PerformanceTimingConfidence interface: existence and properties of interface prototype object",
+    "PerformanceTimingConfidence interface: existence and properties of interface prototype object's \"constructor\" property",
+    "PerformanceTimingConfidence interface: existence and properties of interface prototype object's @@unscopables property",
+    "PerformanceTimingConfidence interface: operation toJSON()"
+   ]
+  }
+ }
+}

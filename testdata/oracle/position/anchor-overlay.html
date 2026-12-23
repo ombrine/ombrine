@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>CSS anchor positioning: a fixed overlay tethered to its button (Primer AnchoredOverlay)</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#b{anchor-name:--btn;margin:200px 0 0 300px;width:120px;height:32px;display:block}
+#o{position:fixed;position-anchor:--btn;top:anchor(bottom);left:anchor(left);width:100px;height:50px;background:#c00}
+#p{position:absolute;position-anchor:--btn;position-area:bottom span-right;width:100px;height:40px;background:#00c}
+#q{position:fixed;position-anchor:--btn;top:calc(anchor(bottom) + 4px);left:anchor(right);position-try-fallbacks:flip-block;width:60px;height:30px;background:#0c0}
+</style></head>
+<body><button id=b>master</button><div id=o></div><div id=p></div><div id=q></div></body></html>

@@ -206,7 +206,7 @@ func (c *SupportsCondition) Eval() bool {
 		// elements) are reported unsupported
 		sels, _ := parseSelectorList(c.Selector, nil, nil)
 		for _, s := range sels {
-			if s.PseudoElement == PseudoUnsupported {
+			if s.PseudoElement == PseudoUnsupported && s.vtPseudo == 0 {
 				return false
 			}
 		}
@@ -230,6 +230,9 @@ func SupportsDeclaration(name string, value []ComponentValue) bool {
 	}
 	if internalProps[asciiLower(name)] {
 		return false
+	}
+	if hasCalcSize(value) {
+		return false // parsed but layout does not resolve it yet (calc_size.go)
 	}
 	d := Declaration{Name: asciiLower(name), Value: trimWS(value)}
 	d.compile()

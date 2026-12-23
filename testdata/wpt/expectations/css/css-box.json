@@ -15,20 +15,6 @@
     "Compositing Web Animations: property \u003cmargin-bottom\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]"
    ]
   },
-  "/css/css-box/animation/margin-interpolation.html": {
-   "fail": [
-    "CSS Transitions with transition: all: property \u003cmargin\u003e from neutral to [20px] at (-0.3) should be [33px]",
-    "CSS Transitions with transition: all: property \u003cmargin\u003e from neutral to [20px] at (0) should be [30px]",
-    "CSS Transitions with transition: all: property \u003cmargin\u003e from neutral to [20px] at (0.3) should be [27px]",
-    "CSS Transitions with transition: all: property \u003cmargin\u003e from neutral to [20px] at (0.6) should be [24px]",
-    "CSS Transitions with transition: all: property \u003cmargin\u003e from neutral to [20px] at (1.5) should be [15px]",
-    "CSS Transitions: property \u003cmargin\u003e from neutral to [20px] at (-0.3) should be [33px]",
-    "CSS Transitions: property \u003cmargin\u003e from neutral to [20px] at (0) should be [30px]",
-    "CSS Transitions: property \u003cmargin\u003e from neutral to [20px] at (0.3) should be [27px]",
-    "CSS Transitions: property \u003cmargin\u003e from neutral to [20px] at (0.6) should be [24px]",
-    "CSS Transitions: property \u003cmargin\u003e from neutral to [20px] at (1.5) should be [15px]"
-   ]
-  },
   "/css/css-box/animation/margin-left-composition.html": {
    "fail_others": true,
    "pass": [
@@ -73,32 +59,6 @@
    "pass": [
     "Compositing CSS Animations: property \u003cpadding-bottom\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]",
     "Compositing Web Animations: property \u003cpadding-bottom\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]"
-   ]
-  },
-  "/css/css-box/animation/padding-interpolation.html": {
-   "fail": [
-    "CSS Animations: property \u003cpadding\u003e from [0px] to [10px] at (-0.3) should be [0px]",
-    "CSS Animations: property \u003cpadding\u003e from [initial] to [20px] at (-0.3) should be [0px]",
-    "CSS Animations: property \u003cpadding\u003e from [unset] to [20px] at (-0.3) should be [0px]",
-    "CSS Transitions with transition: all: property \u003cpadding\u003e from [0px] to [10px] at (-0.3) should be [0px]",
-    "CSS Transitions with transition: all: property \u003cpadding\u003e from [initial] to [20px] at (-0.3) should be [0px]",
-    "CSS Transitions with transition: all: property \u003cpadding\u003e from [unset] to [20px] at (-0.3) should be [0px]",
-    "CSS Transitions with transition: all: property \u003cpadding\u003e from neutral to [20px] at (-0.3) should be [7px]",
-    "CSS Transitions with transition: all: property \u003cpadding\u003e from neutral to [20px] at (0) should be [10px]",
-    "CSS Transitions with transition: all: property \u003cpadding\u003e from neutral to [20px] at (0.3) should be [13px]",
-    "CSS Transitions with transition: all: property \u003cpadding\u003e from neutral to [20px] at (0.6) should be [16px]",
-    "CSS Transitions with transition: all: property \u003cpadding\u003e from neutral to [20px] at (1.5) should be [25px]",
-    "CSS Transitions: property \u003cpadding\u003e from [0px] to [10px] at (-0.3) should be [0px]",
-    "CSS Transitions: property \u003cpadding\u003e from [initial] to [20px] at (-0.3) should be [0px]",
-    "CSS Transitions: property \u003cpadding\u003e from [unset] to [20px] at (-0.3) should be [0px]",
-    "CSS Transitions: property \u003cpadding\u003e from neutral to [20px] at (-0.3) should be [7px]",
-    "CSS Transitions: property \u003cpadding\u003e from neutral to [20px] at (0) should be [10px]",
-    "CSS Transitions: property \u003cpadding\u003e from neutral to [20px] at (0.3) should be [13px]",
-    "CSS Transitions: property \u003cpadding\u003e from neutral to [20px] at (0.6) should be [16px]",
-    "CSS Transitions: property \u003cpadding\u003e from neutral to [20px] at (1.5) should be [25px]",
-    "Web Animations: property \u003cpadding\u003e from [0px] to [10px] at (-0.3) should be [0px]",
-    "Web Animations: property \u003cpadding\u003e from [initial] to [20px] at (-0.3) should be [0px]",
-    "Web Animations: property \u003cpadding\u003e from [unset] to [20px] at (-0.3) should be [0px]"
    ]
   },
   "/css/css-box/animation/padding-left-composition.html": {

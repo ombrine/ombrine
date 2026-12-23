@@ -1,0 +1,27 @@
+{
+  "title": "preventDefault in wheel listeners on window, document, the root element and body registered without passive is ignored (passive by default): the page still scrolls",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "wheel",
+      "at": [
+        400,
+        400
+      ],
+      "dy": 300
+    },
+    {
+      "do": "frames",
+      "n": 4
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "scrollY"
+    }
+  ]
+}

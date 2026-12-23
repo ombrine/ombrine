@@ -1,0 +1,17 @@
+{
+  "title": "SecurityPolicyViolationEvent: constructor, init dictionary, attributes, untrusted dispatch, worker exposure",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.shape"},
+    {"js": "R.consentProbe"},
+    {"js": "R.defaults"},
+    {"js": "R.full"},
+    {"js": "[R.desc, R.readonly, R.tag]"},
+    {"js": "[R.badDisposition, R.noType, R.call, R.nonObject, R.illegal, R.createEvent]"},
+    {"js": "R.order"},
+    {"js": "R.handlers"},
+    {"js": "R.dispatch"},
+    {"js": "R.worker"}
+  ]
+}

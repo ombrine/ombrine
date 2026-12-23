@@ -20,6 +20,10 @@ type promiseReaction struct {
 	onRej Value
 	goFn  func(v Value, rejected bool) error
 	ref   any // what goFn keeps alive (memory accounting)
+	// the settled value, once the reaction is queued (a reaction is queued
+	// at most once: see enqueueReaction)
+	val      Value
+	rejected bool
 }
 
 // promiseCap is a PromiseCapability record. When p is set, resolution
@@ -32,9 +36,25 @@ type promiseCap struct {
 	done    *bool
 }
 
+// promiseObj allocates a promise object and its state together.
+type promiseObj struct {
+	o Object
+	p promise
+}
+
 func (rt *Runtime) newPromiseObject(proto *Object) *Object {
 	rt.alloc(allocObject)
-	return &Object{shape: rt.emptyShape, proto: proto, class: classPromise, internal: &promise{}}
+	x := &promiseObj{}
+	x.o = Object{shape: rt.emptyShape, proto: proto, class: classPromise, internal: &x.p}
+	return &x.o
+}
+
+// nativeCapObj allocates a native promise, its state and its capability
+// record together.
+type nativeCapObj struct {
+	promiseObj
+	c    promiseCap
+	done bool
 }
 
 func promiseOf(o *Object) *promise {
@@ -46,9 +66,11 @@ func promiseOf(o *Object) *promise {
 }
 
 func (rt *Runtime) newNativeCap() *promiseCap {
-	p := rt.newPromiseObject(rt.promiseProto)
-	done := false
-	return &promiseCap{promise: p.Value(), p: p, done: &done}
+	rt.alloc(allocObject)
+	x := &nativeCapObj{}
+	x.o = Object{shape: rt.emptyShape, proto: rt.promiseProto, class: classPromise, internal: &x.p}
+	x.c = promiseCap{promise: x.o.Value(), p: &x.o, done: &x.done}
+	return &x.c
 }
 
 func (rt *Runtime) capResolve(c *promiseCap, v Value) error {
@@ -222,7 +244,8 @@ func (rt *Runtime) rejectPromise(o *Object, v Value) {
 }
 
 func (rt *Runtime) enqueueReaction(r *promiseReaction, v Value, rejected bool) {
-	rt.enqueue(func() error { return rt.runReaction(r, v, rejected) })
+	r.val, r.rejected = v, rejected
+	rt.jobs = append(rt.jobs, job{r: r})
 }
 
 func (rt *Runtime) runReaction(r *promiseReaction, v Value, rejected bool) error {
@@ -460,19 +483,26 @@ func (rt *Runtime) initPromise() {
 	rt.defineGetterSym(ctor, SymSpecies, "[Symbol.species]", func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		return this, nil
 	})
+	if sl := ctor.shape.lookup(SymKey(SymSpecies)); sl >= 0 {
+		rt.promiseSpecies = ctor.slots[sl].ref.(*accessor).get
+	}
 
 	rt.promiseThen = rt.defineMethod(proto, "then", 2, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		p := rt.thisPromise(this)
 		if p == nil {
 			return Undefined, rt.typeError("Method Promise.prototype.then called on incompatible receiver %s", rt.describeValue(this))
 		}
-		c, err := rt.speciesConstructor(p, rt.promiseCtor)
-		if err != nil {
-			return Undefined, err
-		}
-		cap, err := rt.newPromiseCapability(c.Value())
-		if err != nil {
-			return Undefined, err
+		var cap *promiseCap
+		if rt.promiseSpeciesIntact(p) {
+			cap = rt.newNativeCap()
+		} else {
+			c, err := rt.speciesConstructor(p, rt.promiseCtor)
+			if err != nil {
+				return Undefined, err
+			}
+			if cap, err = rt.newPromiseCapability(c.Value()); err != nil {
+				return Undefined, err
+			}
 		}
 		rt.performThen(p, arg(args, 0), arg(args, 1), cap, nil)
 		return cap.promise, nil
@@ -720,4 +750,38 @@ func (rt *Runtime) capRejectFn(cap *promiseCap) Value {
 	return rt.newNativeFunc("", 1, func(rt *Runtime, _ Value, a []Value, _ *Object) (Value, error) {
 		return Undefined, rt.capReject(cap, arg(a, 0))
 	}).Value()
+}
+
+// promiseSpeciesIntact reports whether SpeciesConstructor(p, %Promise%) is
+// %Promise% without observable lookups: p is ordinary without own
+// properties, its prototype is %Promise.prototype% whose "constructor" is
+// %Promise%, whose @@species is the original getter (slot positions are
+// cached per shape and version; the values are checked every time).
+func (rt *Runtime) promiseSpeciesIntact(p *Object) bool {
+	pp, pc := rt.promiseProto, rt.promiseCtor
+	if p.proto != pp || p.shape != rt.emptyShape || p.ex != nil || pp.ex != nil || pc.ex != nil || rt.promiseSpecies == nil {
+		return false
+	}
+	c := &rt.psCache
+	if c.ps != pp.shape || c.pver != pp.shape.version || c.cs != pc.shape || c.cver != pc.shape.version {
+		s1 := pp.shape.lookup(wkey("constructor"))
+		s2 := pc.shape.lookup(SymKey(SymSpecies))
+		if s1 < 0 || s2 < 0 || pp.shape.props[s1].flags&pAccessor != 0 || pc.shape.props[s2].flags&pAccessor == 0 {
+			return false
+		}
+		c.ps, c.pver, c.cs, c.cver, c.pslot, c.cslot = pp.shape, pp.shape.version, pc.shape, pc.shape.version, int32(s1), int32(s2)
+	}
+	if v := pp.slots[c.pslot]; v.kind != KindObject || v.ref.(*Object) != pc {
+		return false
+	}
+	a, ok := pc.slots[c.cslot].ref.(*accessor)
+	return ok && a.get == rt.promiseSpecies
+}
+
+// promiseSpeciesCache remembers where %Promise.prototype%.constructor and
+// %Promise%[@@species] live (see promiseSpeciesIntact).
+type promiseSpeciesCache struct {
+	ps, cs       *Shape
+	pver, cver   uint32
+	pslot, cslot int32
 }

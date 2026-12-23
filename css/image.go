@@ -12,6 +12,13 @@ type Image interface {
 	isImage()
 }
 
+// ColorImage is image(<color>), a solid-color image (the computed value
+// of none inside light-dark(), CSS Color 5 §8).
+type ColorImage struct{ Color Color }
+
+func (*ColorImage) isImage()         {}
+func (c *ColorImage) String() string { return "image(" + c.Color.String() + ")" }
+
 // URLImage is url(...).
 type URLImage struct{ URL string }
 
@@ -25,6 +32,54 @@ type ColorStop struct {
 	Color Color
 	Pos   Length
 	Hint  bool
+	// Angle marks a conic stop position given as an angle (Pos still holds
+	// a percentage of a turn); it only affects serialization.
+	Angle bool
+}
+
+// interpolationString serializes a gradient's color interpolation method
+// ("in <space> [<hue> hue]"), or "" when it is the default: srgb for
+// gradients whose colors are all legacy, oklab otherwise (CSS Images 4
+// §3.1), with shorter hue interpolation.
+func interpolationString(space, hue string, stops []ColorStop) string {
+	if space == "" {
+		return ""
+	}
+	if hue == "" && (space == "srgb" || space == "oklab") {
+		legacy := true
+		for _, s := range stops {
+			if !s.Hint && !s.Color.IsLegacy() {
+				legacy = false
+				break
+			}
+		}
+		if (space == "srgb") == legacy {
+			return ""
+		}
+	}
+	return interpolationText(space, hue)
+}
+
+func interpolationText(space, hue string) string {
+	if hue != "" {
+		return "in " + space + " " + hue + " hue"
+	}
+	return "in " + space
+}
+
+// joinFirst joins non-empty gradient prelude components with spaces.
+func joinFirst(parts ...string) string {
+	out := ""
+	for _, p := range parts {
+		if p == "" {
+			continue
+		}
+		if out != "" {
+			out += " "
+		}
+		out += p
+	}
+	return out
 }
 
 // LinearGradient is linear-gradient() / repeating-linear-gradient().
@@ -37,7 +92,11 @@ type LinearGradient struct {
 	CornerX  int // -1 left, +1 right
 	CornerY  int // -1 top, +1 bottom
 	Stops    []ColorStop
-	Space    string // interpolation color space ("" = srgb)
+	// Space is the interpolation color space given with "in" (canonical
+	// name, "" when omitted: srgb if all colors are legacy, else oklab);
+	// Hue the hue interpolation method for polar spaces ("" = shorter).
+	Space string
+	Hue   string
 }
 
 func (*LinearGradient) isImage() {}
@@ -77,6 +136,7 @@ func (g *LinearGradient) String() string {
 	} else if g.Angle != 180 {
 		first = FormatNumber(g.Angle) + "deg"
 	}
+	first = joinFirst(first, interpolationString(g.Space, g.Hue, g.Stops))
 	return name + joinGradient(first, g.Stops, false) + ")"
 }
 
@@ -92,7 +152,7 @@ func joinGradient(first string, stops []ColorStop, conic bool) string {
 		}
 		p := s.Color.String()
 		if s.Pos.Unit != UnitAuto {
-			if conic && s.Pos.Unit == UnitPercent {
+			if conic && s.Angle && s.Pos.Unit == UnitPercent {
 				p += " " + FormatNumber(s.Pos.Value*3.6) + "deg"
 			} else {
 				p += " " + s.Pos.String()
@@ -132,7 +192,8 @@ type RadialGradient struct {
 	RX, RY    Length // explicit size (circle uses RX)
 	Position  Position2D
 	Stops     []ColorStop
-	Space     string
+	Space     string // as LinearGradient
+	Hue       string
 }
 
 func (*RadialGradient) isImage() {}
@@ -143,8 +204,8 @@ func (g *RadialGradient) String() string {
 		name = "repeating-radial-gradient("
 	}
 	var p []string
-	if g.Shape == RadialCircle {
-		p = append(p, "circle")
+	if g.Shape == RadialCircle && g.Extent != ExtentExplicit {
+		p = append(p, "circle") // a single explicit size implies circle
 	}
 	if g.Extent == ExtentExplicit {
 		p = append(p, g.RX.String())
@@ -157,7 +218,8 @@ func (g *RadialGradient) String() string {
 	if !(g.Position.X == Pct(50) && g.Position.Y == Pct(50)) {
 		p = append(p, "at "+g.Position.String())
 	}
-	return name + joinGradient(strings.Join(p, " "), g.Stops, false) + ")"
+	p = append(p, interpolationString(g.Space, g.Hue, g.Stops))
+	return name + joinGradient(joinFirst(p...), g.Stops, false) + ")"
 }
 
 // ConicGradient is conic-gradient() / repeating-conic-gradient().
@@ -166,7 +228,8 @@ type ConicGradient struct {
 	From      float64 // degrees
 	Position  Position2D
 	Stops     []ColorStop // positions as % of a turn
-	Space     string
+	Space     string      // as LinearGradient
+	Hue       string
 }
 
 func (*ConicGradient) isImage() {}
@@ -183,7 +246,8 @@ func (g *ConicGradient) String() string {
 	if !(g.Position.X == Pct(50) && g.Position.Y == Pct(50)) {
 		p = append(p, "at "+g.Position.String())
 	}
-	return name + joinGradient(strings.Join(p, " "), g.Stops, true) + ")"
+	p = append(p, interpolationString(g.Space, g.Hue, g.Stops))
+	return name + joinGradient(joinFirst(p...), g.Stops, true) + ")"
 }
 
 // ImageSetOption is one image-set() candidate.
@@ -239,10 +303,13 @@ type specStop struct {
 	pos   Length
 	pos2  Length // second position (double-position stops); UnitAuto if absent
 	hint  bool
+	// ang/ang2: conic position given as an angle (pos/pos2 hold % of a turn)
+	ang, ang2 bool
 }
 
 type specImage struct {
-	kind      uint8 // 0 url, 1 linear, 2 radial, 3 conic, 4 image-set
+	kind      uint8 // 0 url, 1 linear, 2 radial, 3 conic, 4 image-set, 5 light-dark
+	ld        [2]*specImage // light-dark(): light, dark (nil = none)
 	url       string
 	repeating bool
 	angle     float64
@@ -255,6 +322,7 @@ type specImage struct {
 	from      float64
 	stops     []specStop
 	space     string
+	hue       string
 	set       []specSetOpt
 }
 
@@ -272,16 +340,25 @@ func (s *specImage) compute(cx *computeCtx) Image {
 	case 0:
 		return &URLImage{URL: cx.resolveURL(s.url)}
 	case 1:
-		return &LinearGradient{Repeating: s.repeating, Angle: s.angle, ToCorner: s.toCorner, CornerX: s.cx, CornerY: s.cy, Stops: computeStops(s.stops, cx), Space: s.space}
+		return &LinearGradient{Repeating: s.repeating, Angle: s.angle, ToCorner: s.toCorner, CornerX: s.cx, CornerY: s.cy, Stops: computeStops(s.stops, cx), Space: s.space, Hue: s.hue}
 	case 2:
-		g := &RadialGradient{Repeating: s.repeating, Shape: s.shape, Extent: s.extent, Position: s.pos.compute(cx), Stops: computeStops(s.stops, cx), Space: s.space}
+		g := &RadialGradient{Repeating: s.repeating, Shape: s.shape, Extent: s.extent, Position: s.pos.compute(cx), Stops: computeStops(s.stops, cx), Space: s.space, Hue: s.hue}
 		if s.extent == ExtentExplicit {
 			g.RX = cx.length(s.rx)
 			g.RY = cx.length(s.ry)
 		}
 		return g
 	case 3:
-		return &ConicGradient{Repeating: s.repeating, From: s.from, Position: s.pos.compute(cx), Stops: computeStops(s.stops, cx), Space: s.space}
+		return &ConicGradient{Repeating: s.repeating, From: s.from, Position: s.pos.compute(cx), Stops: computeStops(s.stops, cx), Space: s.space, Hue: s.hue}
+	case 5:
+		img := s.ld[0]
+		if cx.dark {
+			img = s.ld[1]
+		}
+		if img == nil {
+			return &ColorImage{Color: Transparent}
+		}
+		return img.compute(cx)
 	case 4:
 		set := &ImageSet{}
 		for _, o := range s.set {
@@ -296,13 +373,13 @@ func computeStops(st []specStop, cx *computeCtx) []ColorStop {
 	out := make([]ColorStop, 0, len(st))
 	for _, s := range st {
 		if s.hint {
-			out = append(out, ColorStop{Hint: true, Pos: cx.length(s.pos)})
+			out = append(out, ColorStop{Hint: true, Pos: cx.length(s.pos), Angle: s.ang})
 			continue
 		}
 		c := cx.color(s.color)
-		out = append(out, ColorStop{Color: c, Pos: cx.length(s.pos)})
+		out = append(out, ColorStop{Color: c, Pos: cx.length(s.pos), Angle: s.ang})
 		if s.pos2.Unit != UnitAuto {
-			out = append(out, ColorStop{Color: c, Pos: cx.length(s.pos2)})
+			out = append(out, ColorStop{Color: c, Pos: cx.length(s.pos2), Angle: s.ang2})
 		}
 	}
 	return out
@@ -354,8 +431,39 @@ func parseImage(p *vcur) (*specImage, bool) {
 			p.i++
 		}
 		return img, ok
+	case "light-dark":
+		img, ok := parseLightDarkImage(c.Children, p.base)
+		if ok {
+			p.i++
+		}
+		return img, ok
 	}
 	return nil, false
+}
+
+// parseLightDarkImage parses light-dark(<image> | none, <image> | none)
+// (CSS Color 5 §8). Nesting is bounded by the tokenizer's block depth.
+func parseLightDarkImage(v []ComponentValue, base string) (*specImage, bool) {
+	parts := splitCommas(v)
+	if len(parts) != 2 {
+		return nil, false
+	}
+	s := &specImage{kind: 5}
+	for i, part := range parts {
+		cur := &vcur{v: part, base: base}
+		if _, ok := cur.keyword("none"); ok {
+			if !cur.done() {
+				return nil, false
+			}
+			continue
+		}
+		img, ok := parseImage(cur)
+		if !ok || !cur.done() {
+			return nil, false
+		}
+		s.ld[i] = img
+	}
+	return s, true
 }
 
 func parseImageSet(v []ComponentValue, base string) (*specImage, bool) {
@@ -397,9 +505,12 @@ func parseImageSet(v []ComponentValue, base string) (*specImage, bool) {
 // parseColorStops parses <color-stop-list> (angles allowed for conic).
 func parseColorStops(parts [][]ComponentValue, conic bool) ([]specStop, bool) {
 	var stops []specStop
+	isAng := false // set by parsePos: the last position was an angle
 	parsePos := func(c *ComponentValue) (Length, bool) {
+		isAng = false
 		if conic {
 			if a, ok := parseAngleCV(c, true); ok {
+				isAng = true
 				return Pct(a / 3.6), true
 			}
 			if c.Type == PercentageToken {
@@ -424,7 +535,7 @@ func parseColorStops(parts [][]ComponentValue, conic bool) ([]specStop, bool) {
 					if lastWasHint {
 						return nil, false
 					}
-					stops = append(stops, specStop{hint: true, pos: l})
+					stops = append(stops, specStop{hint: true, pos: l, ang: isAng})
 					lastWasHint = true
 					continue
 				}
@@ -443,9 +554,9 @@ func parseColorStops(parts [][]ComponentValue, conic bool) ([]specStop, bool) {
 			if l, ok := parsePos(c); ok {
 				cur.i++
 				if st.pos.Unit == UnitAuto {
-					st.pos = l
+					st.pos, st.ang = l, isAng
 				} else if st.pos2.Unit == UnitAuto {
-					st.pos2 = l
+					st.pos2, st.ang2 = l, isAng
 				} else {
 					return nil, false
 				}
@@ -478,22 +589,57 @@ func parseColorStops(parts [][]ComponentValue, conic bool) ([]specStop, bool) {
 	return stops, true
 }
 
-func parseInterpolation(cur *vcur) (string, bool) {
+// parseInterpolation parses an optional <color-interpolation-method>
+// ("in <space> [<hue> hue]"). It sets g.space to the canonical space name
+// (xyz is xyz-d65) and g.hue to the hue method ("" for shorter); found
+// reports whether one was present.
+func parseInterpolation(cur *vcur, g *specImage) (found, ok bool) {
 	if _, ok := cur.keyword("in"); !ok {
-		return "", true
+		return false, true
 	}
 	sp, ok := cur.ident()
-	if !ok || !validMixSpace(sp) {
-		return "", false
+	if !ok {
+		return false, false
 	}
+	cs, ok := colorSpaceByName(sp)
+	if !ok {
+		return false, false
+	}
+	sp = colorSpaceNames[cs]
+	hue := ""
 	if isPolarSpace(sp) {
-		if _, ok := cur.keyword("shorter", "longer", "increasing", "decreasing"); ok {
+		if k, ok := cur.keyword("shorter", "longer", "increasing", "decreasing"); ok {
 			if _, ok := cur.keyword("hue"); !ok {
-				return "", false
+				return false, false
+			}
+			if k != "shorter" {
+				hue = k
 			}
 		}
 	}
-	return sp, true
+	g.space, g.hue = sp, hue
+	return true, true
+}
+
+// parseGradientPosition parses a <position> (gradients, mask-position): the 3-value
+// form is only valid in background-position.
+func parseGradientPosition(p *vcur) (specPosition, bool) {
+	start := p.i
+	pos, ok := parsePosition(p)
+	if !ok {
+		return pos, false
+	}
+	n := 0
+	for _, c := range p.v[start:p.i] {
+		if c.Type != WhitespaceToken {
+			n++
+		}
+	}
+	if n == 3 {
+		p.i = start
+		return specPosition{}, false
+	}
+	return pos, true
 }
 
 func parseLinearGradient(v []ComponentValue, repeating, legacy bool, base string) (*specImage, bool) {
@@ -501,12 +647,11 @@ func parseLinearGradient(v []ComponentValue, repeating, legacy bool, base string
 	g := &specImage{kind: 1, repeating: repeating, angle: 180}
 	first := newCur(trimWS(parts[0]))
 	consumed := false
-	if sp, ok := parseInterpolation(first); !ok {
+	hasInterp, ok := parseInterpolation(first, g)
+	if !ok {
 		return nil, false
-	} else if sp != "" {
-		g.space = sp
-		consumed = true
 	}
+	consumed = hasInterp
 	if c := first.peek(); c != nil {
 		if a, ok := parseAngleCV(c, true); ok {
 			first.i++
@@ -545,6 +690,9 @@ func parseLinearGradient(v []ComponentValue, repeating, legacy bool, base string
 			for i := 0; i < 2 && !first.done(); i++ {
 				k, ok := first.keyword("top", "bottom", "left", "right")
 				if !ok {
+					if i > 0 {
+						break // "to top in oklab": the interpolation method follows
+					}
 					return nil, false
 				}
 				switch k {
@@ -576,13 +724,12 @@ func parseLinearGradient(v []ComponentValue, repeating, legacy bool, base string
 			setDirection(g, x, y)
 			consumed = true
 		}
-		if g.space == "" {
-			if sp, ok := parseInterpolation(first); !ok {
+		if !hasInterp {
+			found, ok := parseInterpolation(first, g)
+			if !ok {
 				return nil, false
-			} else if sp != "" {
-				g.space = sp
-				consumed = true
 			}
+			consumed = consumed || found
 		}
 	}
 	if consumed {
@@ -623,10 +770,23 @@ func parseRadialGradient(v []ComponentValue, repeating, legacy bool) (*specImage
 	consumed := false
 	shapeSet, sizeSet := false, false
 	var sizes []Length
+	// The grammar is [[<shape> || <size>]? [at <position>]?] ||
+	// <color-interpolation-method>: group tracks the first part (0 not
+	// started, 1 shape/size seen, 2 position seen, 3 closed by "in").
+	group, hasInterp, lenRun := 0, false, false
 	for !first.done() {
 		c := first.peek()
+		wasLen := lenRun
+		lenRun = false
 		if c.Type == IdentToken {
 			k := asciiLower(c.Value)
+			switch k {
+			case "circle", "ellipse", "closest-side", "closest-corner", "farthest-side", "farthest-corner", "contain", "cover":
+				if group >= 2 || (!legacy && (k == "contain" || k == "cover")) {
+					return nil, false
+				}
+				group = 1
+			}
 			switch k {
 			case "circle", "ellipse":
 				if shapeSet {
@@ -651,8 +811,12 @@ func parseRadialGradient(v []ComponentValue, repeating, legacy bool) (*specImage
 				consumed = true
 				continue
 			case "at":
+				if group >= 2 {
+					return nil, false
+				}
+				group = 2
 				first.i++
-				pos, ok := parsePosition(first)
+				pos, ok := parseGradientPosition(first)
 				if !ok {
 					return nil, false
 				}
@@ -660,16 +824,25 @@ func parseRadialGradient(v []ComponentValue, repeating, legacy bool) (*specImage
 				consumed = true
 				continue
 			case "in":
-				sp, ok := parseInterpolation(first)
-				if !ok {
+				if hasInterp {
 					return nil, false
 				}
-				g.space = sp
+				if _, ok := parseInterpolation(first, g); !ok {
+					return nil, false
+				}
+				hasInterp = true
+				if group > 0 {
+					group = 3
+				}
 				consumed = true
 				continue
 			}
 		}
 		if l, ok := parseLengthCV(c, fPct); ok && !sizeSet {
+			if group >= 2 || (len(sizes) > 0 && !wasLen) {
+				return nil, false
+			}
+			group, lenRun = 1, true
 			first.i++
 			sizes = append(sizes, l)
 			consumed = true
@@ -757,8 +930,15 @@ func parseConicGradient(v []ComponentValue, repeating bool) (*specImage, bool) {
 	g.pos = specPosition{x: Pct(50), y: Pct(50)}
 	first := newCur(trimWS(parts[0]))
 	consumed := false
+	// [[from <angle>]? [at <position>]?] || <color-interpolation-method>;
+	// group: 0 not started, 1 from seen, 2 position seen, 3 closed by "in".
+	group, hasInterp := 0, false
 	for !first.done() {
 		if _, ok := first.keyword("from"); ok {
+			if group >= 1 {
+				return nil, false
+			}
+			group = 1
 			a, ok := parseAngleCV(first.next(), true)
 			if !ok {
 				return nil, false
@@ -768,7 +948,11 @@ func parseConicGradient(v []ComponentValue, repeating bool) (*specImage, bool) {
 			continue
 		}
 		if _, ok := first.keyword("at"); ok {
-			pos, ok := parsePosition(first)
+			if group >= 2 {
+				return nil, false
+			}
+			group = 2
+			pos, ok := parseGradientPosition(first)
 			if !ok {
 				return nil, false
 			}
@@ -777,11 +961,16 @@ func parseConicGradient(v []ComponentValue, repeating bool) (*specImage, bool) {
 			continue
 		}
 		if c := first.peek(); c.Type == IdentToken && strings.EqualFold(c.Value, "in") {
-			sp, ok := parseInterpolation(first)
-			if !ok {
+			if hasInterp {
 				return nil, false
 			}
-			g.space = sp
+			if _, ok := parseInterpolation(first, g); !ok {
+				return nil, false
+			}
+			hasInterp = true
+			if group > 0 {
+				group = 3
+			}
 			consumed = true
 			continue
 		}

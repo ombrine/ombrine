@@ -1,6 +1,7 @@
 package js
 
 import (
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -121,6 +122,38 @@ func TestMemChurnNotTerminated(t *testing.T) {
 		t.Fatalf("result %v", v)
 	}
 	t.Logf("10M objects in %v, %d walks, last %v", time.Since(start), rt.mem.walks, rt.mem.lastDur)
+}
+
+// While the whole process heap is under a runtime's limit, memCheck skips
+// the reflection walk (it could not find more); the limit still holds once
+// the heap grows past it.
+func TestMemCheckSkipsWalkUnderHeap(t *testing.T) {
+	runtime.GC()
+	h := heapObjectBytes()
+	rt := New()
+	rt.SetMemoryLimit(h + 512<<20)
+	rt.SetTimeLimit(60 * time.Second)
+	if _, err := rt.RunScript("keep.js", `var keep = []; for (var i = 0; i < 200000; i++) keep.push({i: i, s: "k" + i}); keep.length`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		if !rt.memCheck(0) {
+			t.Fatal("memCheck failed far under the limit")
+		}
+	}
+	if rt.mem.walks != 0 {
+		t.Errorf("%d walks while the heap was under the limit", rt.mem.walks)
+	}
+	if u := rt.MemoryUsage(); u <= 0 || u > heapObjectBytes()+1<<20 {
+		t.Errorf("usage %d not bounded by the heap", u)
+	}
+	small := New()
+	small.SetMemoryLimit(16 << 20)
+	small.SetTimeLimit(60 * time.Second)
+	_, err := small.RunScript("grow.js", `var a = []; for (;;) a.push({x: [1, 2, 3], s: "v" + a.length})`)
+	if !IsInterrupted(err) {
+		t.Fatalf("growth past a small limit: %v", err)
+	}
 }
 
 // A long-running page holding a lot near its limit keeps working.

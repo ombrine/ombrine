@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Max-content width drops the inline-end padding of the last inline box (breadcrumb wraps)</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+.row{display:flex;align-items:center;flex-wrap:wrap;position:absolute;left:10px}
+.sep{padding:0 8px}
+h1{display:inline-block;font-size:16px;font-weight:600;margin:0}
+button{width:28px;height:28px;margin-left:8px;flex-shrink:0}
+</style></head>
+<body>
+<div class="row" style="top:10px"><nav><a href="#">go</a></nav><div id=f1><span class=sep>/</span><h1>src</h1><span class=sep>/</span></div><button></button></div>
+<div class="row" style="top:60px"><nav><a href="#">go</a></nav><div id=f2>
+  <span class=sep>/</span>
+  <h1>src</h1>
+  <span class=sep>/</span>
+</div><button></button></div>
+<div style="position:absolute;top:110px;left:10px;display:flex"><div style="display:flex"><div id=f3><span class=sep>/</span><h1>src</h1><span class=sep>/</span></div></div></div>
+<div id=f4 style="position:absolute;top:160px;left:10px"><span class=sep>/</span><h1>src</h1><span class=sep>/</span></div>
+<div id=f5 style="position:absolute;top:210px;left:10px"><span class=sep>/</span><span>src</span><span class=sep>/</span></div>
+<div id=f6 style="position:absolute;top:260px;left:10px"><span class=sep>/</span><h1>src</h1></div>
+<div id=f7 style="position:absolute;top:310px;left:10px"><h1>src</h1><span class=sep>/</span></div>
+</body></html>

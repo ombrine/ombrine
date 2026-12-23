@@ -32,12 +32,6 @@
   "/cors/preflight-cache-partitioning.sub.window.html": {
    "status": "TIMEOUT"
   },
-  "/cors/redirect-userinfo.htm": {
-   "fail": [
-    "Allow redirect without userinfo (:@ is trimmed during URL parsing)",
-    "Allow redirect without userinfo (@ is trimmed during URL parsing)"
-   ]
-  },
   "/cors/response-headers.htm": {
    "fail_others": true
   },

@@ -27,6 +27,14 @@ type sheetLoad struct {
 	prov    *fetchProv         // provenance of a CORS-mode fetch (nil: no-cors)
 	sheet   *css.Stylesheet    // <link>: the applied sheet (nil until loaded or on error)
 	media   string             // <link>: media attribute the sheet was last evaluated with
+	// parsed is the sheet parsed from the response on the fetch worker
+	// (parseSheetOffLoop), set before sl.fut completes; parsedOK tells it
+	// was attempted (else applySheet parses on the loop)
+	parsed   *css.Stylesheet
+	parsedOK bool
+	// <link>: whether the pending load blocks rendering / parser
+	// scripts (sheetBlocking); decided when the load starts
+	renderBlock, scriptBlock bool
 	// provenance recorded when the response arrived (applySheet):
 	// finalURL is the URL of the last redirect hop, clean reports that
 	// the response was same-origin with the document's effective origin
@@ -90,6 +98,7 @@ func (ds *docState) linkChanged(n *dom.Node) {
 	if hasToken(relL, "icon") || hasToken(relL, "shortcut") {
 		return // favicons are not shown
 	}
+	ds.linkPreload(n, relL) // rel=preload / modulepreload (preloadlink.go)
 	if !style.IsStylesheetLink(n) || n.HasAttribute("disabled") {
 		if sl := ds.sheets[n]; sl != nil {
 			delete(ds.sheets, n)
@@ -128,17 +137,36 @@ func (ds *docState) linkChanged(n *dom.Node) {
 		}
 	}
 	sl := &sheetLoad{link: n, href: u.String(), cors: cors}
+	sl.renderBlock, sl.scriptBlock = ds.sheetBlocking(n)
 	if cors != webapi.CORSNone {
 		// <link crossorigin>: CORS request; a failed CORS check fails
 		// the load (provenance decides CSSOM cssRules access)
 		sl.prov = &fetchProv{}
-		sl.fut = ds.fetchCORS(u, netload.DestStyle, cors, sl.prov)
+		sl.fut = ds.parseSheetOffLoop(sl, ds.fetchCORS(u, netload.DestStyle, cors, sl.prov))
 	} else {
-		sl.fut = ds.fetchSub(u, netload.DestStyle)
+		sl.fut = ds.parseSheetOffLoop(sl, ds.fetchSub(u, netload.DestStyle))
 	}
 	ds.sheets[n] = sl
 	ds.addBlocker()
 	ds.onDone(sl.fut, "networking", func() { ds.applySheet(sl) })
+}
+
+// sheetBlocking reports whether a <link rel=stylesheet> starting to load
+// blocks rendering and parser-blocking scripts (HTML "implicitly
+// potentially render-blocking", "contributes a script-blocking style
+// sheet"): only links created by the document's parser do (or, for
+// rendering, ones with blocking=render), and only when their media
+// matches. Script-inserted sheets (SPA routes, consent and ad scripts),
+// print sheets and the media=print onload async-CSS idiom block neither.
+// Documents from the XML parser keep blocking on every sheet (it does not
+// mark links as parser-created).
+func (ds *docState) sheetBlocking(n *dom.Node) (render, script bool) {
+	if m := linkMedia(n); m != "" && !ds.mediaMatches(m) {
+		return false, false
+	}
+	parser := n.ParserInserted() || !ds.doc.IsHTML
+	render = parser || hasToken(strings.ToLower(n.GetAttr("blocking")), "render")
+	return render, parser
 }
 
 // linkMedia returns a <link>'s media attribute, trimmed ("" when absent:
@@ -168,8 +196,40 @@ func (ds *docState) updateLinkMedia(sl *sheetLoad) {
 	ds.sheetsChanged()
 }
 
-// applySheet parses a fetched sheet and hands it to the resolver. It is
-// idempotent (the parser-blocking path may apply it before the task).
+// parseSheetOffLoop returns a future that completes like fut once the
+// response's sheet was decoded and parsed on a worker goroutine (into
+// sl.parsed), so the event loop only installs it (applySheet, still in
+// the order the loads complete and the parser asks for them). The
+// environment encoding is the document's when the fetch starts. Parsing
+// is pure (css.ParseStylesheet shares no mutable state) and bounded by
+// the parser's own limits; a panic leaves the parse to applySheet.
+func (ds *docState) parseSheetOffLoop(sl *sheetLoad, fut *future) *future {
+	env := ds.doc.CharacterSet
+	return ds.decodeAfter(fut, func(f *future) {
+		resp := f.resp
+		if f.err != nil || resp == nil || !resp.OK() {
+			return
+		}
+		if resp.NoSniff && responseMIME(resp) != "text/css" {
+			return // refused by the strict MIME check: don't bother
+		}
+		defer func() {
+			if recover() != nil {
+				sl.parsed, sl.parsedOK = nil, false
+			}
+		}()
+		src, derr := netload.DecodeCSS(resp.Body, resp.Charset, env)
+		if derr != nil {
+			src = netload.DecodeUTF8(resp.Body)
+		}
+		sl.parsed = css.ParseStylesheet(src, resp.URL.String(), css.OriginAuthor)
+		sl.parsedOK = true
+	})
+}
+
+// applySheet installs a fetched sheet (parsed on the fetch worker, or
+// here) in the resolver. It is idempotent (the parser-blocking path may
+// apply it before the task).
 func (ds *docState) applySheet(sl *sheetLoad) {
 	if sl.applied || ds.unloaded {
 		return
@@ -189,12 +249,17 @@ func (ds *docState) applySheet(sl *sheetLoad) {
 	}
 	if err == nil && resp != nil && resp.OK() && mimeOK {
 		ds.accountBytes(resp)
-		// environment encoding: the document's (css-syntax "decode")
-		src, derr := netload.DecodeCSS(resp.Body, resp.Charset, ds.doc.CharacterSet)
-		if derr != nil {
-			src = netload.DecodeUTF8(resp.Body)
+		if sl.parsedOK {
+			sheet = sl.parsed
+		} else {
+			// environment encoding: the document's (css-syntax "decode")
+			src, derr := netload.DecodeCSS(resp.Body, resp.Charset, ds.doc.CharacterSet)
+			if derr != nil {
+				src = netload.DecodeUTF8(resp.Body)
+			}
+			sheet = css.ParseStylesheet(src, resp.URL.String(), css.OriginAuthor)
 		}
-		sheet = css.ParseStylesheet(src, resp.URL.String(), css.OriginAuthor)
+		sl.parsed = nil
 	}
 	if sheet == nil && sl.imp != nil {
 		sheet = css.ParseStylesheet("", sl.href, css.OriginAuthor)
@@ -255,7 +320,7 @@ func (ds *docState) loadImports(sheet *css.Stylesheet, depth int, chain []string
 			continue
 		}
 		sl := &sheetLoad{imp: imp, href: u.String(), depth: depth, chain: chain}
-		sl.fut = ds.fetchSub(u, netload.DestStyle)
+		sl.fut = ds.parseSheetOffLoop(sl, ds.fetchSub(u, netload.DestStyle))
 		ds.imports[imp] = sl
 		ds.addBlocker()
 		ds.onDone(sl.fut, "networking", func() { ds.applySheet(sl) })
@@ -271,7 +336,7 @@ func importCycle(u *url.URL, chain []string) bool {
 		if s == want {
 			return true
 		}
-		if p, err := url.Parse(s); err == nil {
+		if p, err := netload.ParseURL(s); err == nil {
 			p.Fragment, p.RawFragment = "", ""
 			if p.String() == want {
 				return true
@@ -300,7 +365,9 @@ func (ds *docState) styleChanged() {
 // sheetsChanged is called whenever the set of sheets changed.
 func (ds *docState) sheetsChanged() {
 	ds.p.dirty = true
-	ds.tree = nil
+	// sheetGen is part of the layout cache key: the next layout reuses
+	// the subtrees of the current tree whose styles did not change (the
+	// resolver restyles only what added or removed sheets can affect)
 	ds.sheetGen++
 	if ds.fontScan {
 		return

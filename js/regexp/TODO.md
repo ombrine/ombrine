@@ -23,10 +23,30 @@
 - Limits: step budget (`SetStepLimit`, `DefaultStepLimit` = 200M, about 1 s),
   interrupt hook (`SetInterrupt`), `ExecContext`, backtrack-stack bound
   (`SetStackLimit`, `DefaultStackLimit` = 8M entries, about 128 MB), nesting
-  depth 500, program size 2M instructions.
+  depth 500, program size 2M instructions, and a class-string budget
+  (`maxClassStrings`, parser.go: 2^17 units of strings materialized by
+  properties of strings, `\q{}` and v-mode set operations per pattern;
+  about 16 `\p{RGI_Emoji}` occurrences, added for the URL review H2:
+  URLPattern compiles with the v flag).
 - Scan acceleration: literal prefix search, first-code-unit set filter,
-  `^`-anchored early exit, and follow-char skipping when a greedy
-  single-character loop gives back characters.
+  `^`-anchored regexps try position 0 only (checking the prefix / first
+  set there instead of scanning the input), follow-char skipping when a
+  greedy single-character loop gives back characters (the next
+  instruction, or the first-code-unit set of the rest of the sequence when
+  that cannot match empty: `\S+(@|%40)` gives back one step per char),
+  and alternation guards (an `opSplit` skips a branch whose first code
+  units cannot match the next input unit; first-set computation for guards
+  and follow sets is capped at 2^16 node visits per pattern).
+- Leading-loop skip: when every attempt starts with an unbounded forward
+  single-character loop (optionally inside a capture group that no
+  backreference reads), a failed attempt at pos skips the whole run the
+  loop accepts, since later starts in it only retry a subset of the loop's
+  ends. Makes `\S+@\S+\.\S+`, `.*x`, `[^,]+,y` linear instead of O(n^2)
+  (dogfood: verge/aljazeera/guardian e-mail detectors on 4 KB strings hit
+  the JS 50M step budget; now ~0.2 ms).
+- Per-exec overhead: one cached machine per Regexp (atomic swap; concurrent
+  callers allocate their own), and `ExecInto` reuses the caller's Match
+  (no allocation per match; `Names` is left nil, use `GroupIndex`).
 
 ## Known gaps
 - Unicode data versions are mixed. gc, sc and most binary properties come from
@@ -51,7 +71,19 @@
   identical.
 - Performance: no memoization or linear-time fallback, so pathological patterns
   hit the step limit. No Boyer-Moore. Patterns like `(\w+)\s+cat` on large text
-  run at about 15 MB/s.
+  run at about 15 MB/s. Next steps (by profile, Octane regexp and
+  tokenizers): a compact instruction encoding (`inst` is ~200 bytes),
+  lazy slot reset per start position, guards on loop entry (opRepStart)
+  like the alternation guards, and matching ASCII/Latin-1 subjects as
+  bytes (the JS side converts ASCII strings to UTF-16 once per string and
+  shares the view with substrings).
+- Superlinear patterns whose loop is not the first instruction (e.g.
+  `,\S+(@|%40)\S+`) are still O(n^2) like in V8; the JS budget (50M steps,
+  js/runtime.go) is fixed, so such a pattern throws RangeError from about
+  20K units of comma-dense input where V8 just spends some ms. Not seen on sites yet;
+  options if it shows up: a required-literal prefilter (reject in O(n) when
+  a mandatory literal/set never occurs after pos), or scaling the budget
+  with input length in package js.
 - No `RegExp.escape` / `lastIndex` / `flags` / `source` escaping. Those belong to
   the JS engine's RegExp builtin.
 

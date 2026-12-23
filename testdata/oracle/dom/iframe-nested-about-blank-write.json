@@ -1,0 +1,10 @@
+{
+  "title": "An iframe inserted into another iframe's initial about:blank document has its own about:blank document at once; scripts written with document.open/write run in order",
+  "source": "original (JetStream driver BrowserScripts.run)",
+  "wait": "window.innerVar !== undefined",
+  "probes": [
+    {"js": "R"},
+    {"js": "log"},
+    {"js": "[window.innerVar, window.innerOrder]"}
+  ]
+}

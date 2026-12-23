@@ -21,29 +21,6 @@
     "e.style['text-decoration-line'] = \"spelling-error overline\" should not set the property value"
    ]
   },
-  "/css/css-text-decor/parsing/text-decoration-line-valid.html": {
-   "fail_others": true,
-   "pass": [
-    "e.style['text-decoration-line'] = \"blink\" should set the property value",
-    "e.style['text-decoration-line'] = \"grammar-error\" should set the property value",
-    "e.style['text-decoration-line'] = \"line-through blink\" should set the property value",
-    "e.style['text-decoration-line'] = \"line-through\" should set the property value",
-    "e.style['text-decoration-line'] = \"none\" should set the property value",
-    "e.style['text-decoration-line'] = \"overline blink\" should set the property value",
-    "e.style['text-decoration-line'] = \"overline line-through blink\" should set the property value",
-    "e.style['text-decoration-line'] = \"overline line-through\" should set the property value",
-    "e.style['text-decoration-line'] = \"overline\" should set the property value",
-    "e.style['text-decoration-line'] = \"spelling-error\" should set the property value",
-    "e.style['text-decoration-line'] = \"underline blink\" should set the property value",
-    "e.style['text-decoration-line'] = \"underline line-through blink\" should set the property value",
-    "e.style['text-decoration-line'] = \"underline line-through\" should set the property value",
-    "e.style['text-decoration-line'] = \"underline overline blink\" should set the property value",
-    "e.style['text-decoration-line'] = \"underline overline line-through blink\" should set the property value",
-    "e.style['text-decoration-line'] = \"underline overline line-through\" should set the property value",
-    "e.style['text-decoration-line'] = \"underline overline\" should set the property value",
-    "e.style['text-decoration-line'] = \"underline\" should set the property value"
-   ]
-  },
   "/css/css-text-decor/parsing/text-decoration-skip-spaces-computed.html": {
    "fail": [
     "Property text-decoration-skip-spaces value 'all'",
@@ -61,11 +38,6 @@
     "e.style['text-decoration-skip-spaces'] = \"none\" should set the property value",
     "e.style['text-decoration-skip-spaces'] = \"start end\" should set the property value",
     "e.style['text-decoration-skip-spaces'] = \"start\" should set the property value"
-   ]
-  },
-  "/css/css-text-decor/parsing/text-decoration-valid.html": {
-   "fail": [
-    "e.style['text-decoration'] = \"double overline underline\" should set the property value"
    ]
   },
   "/css/css-text-decor/parsing/text-emphasis-computed.html": {
@@ -90,20 +62,6 @@
     "Property text-emphasis-position value 'under'"
    ]
   },
-  "/css/css-text-decor/parsing/text-emphasis-position-invalid.html": {
-   "fail": [
-    "e.style['text-emphasis-position'] = \"auto auto\" should not set the property value",
-    "e.style['text-emphasis-position'] = \"auto left\" should not set the property value",
-    "e.style['text-emphasis-position'] = \"left over right\" should not set the property value",
-    "e.style['text-emphasis-position'] = \"over auto\" should not set the property value",
-    "e.style['text-emphasis-position'] = \"under right over\" should not set the property value"
-   ]
-  },
-  "/css/css-text-decor/parsing/text-emphasis-position-valid.html": {
-   "fail": [
-    "e.style['text-emphasis-position'] = \"right under\" should set the property value"
-   ]
-  },
   "/css/css-text-decor/parsing/text-emphasis-style-computed-vertical-lr.html": {
    "fail_others": true
   },
@@ -114,21 +72,6 @@
    "fail": [
     "Property text-underline-position value 'from-font left'",
     "Property text-underline-position value 'under left'"
-   ]
-  },
-  "/css/css-text-decor/parsing/text-underline-position-invalid.html": {
-   "fail": [
-    "e.style['text-underline-position'] = \"auto from-font\" should not set the property value",
-    "e.style['text-underline-position'] = \"auto under\" should not set the property value",
-    "e.style['text-underline-position'] = \"left right\" should not set the property value",
-    "e.style['text-underline-position'] = \"right under left\" should not set the property value",
-    "e.style['text-underline-position'] = \"under from-font\" should not set the property value"
-   ]
-  },
-  "/css/css-text-decor/parsing/text-underline-position-valid.html": {
-   "fail": [
-    "e.style['text-underline-position'] = \"right from-font\" should set the property value",
-    "e.style['text-underline-position'] = \"right under\" should set the property value"
    ]
   }
  }

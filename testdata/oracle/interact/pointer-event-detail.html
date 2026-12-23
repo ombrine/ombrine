@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>pointerdown/pointerup detail is 0</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+#b,#c{display:block;width:200px;height:60px}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}</script>
+</head>
+<body>
+<button id="b">click</button>
+<div id="c" style="background:#ddd">capture</div>
+<script>["pointerover","pointerenter","pointermove","pointerdown","pointerup","mousedown","mouseup","click","dblclick"].forEach(function(t){document.getElementById("b").addEventListener(t,function(e){log(t+":"+e.detail)})});
+var c=document.getElementById("c");
+c.addEventListener("pointerdown",function(e){c.setPointerCapture(e.pointerId)});
+["gotpointercapture","lostpointercapture"].forEach(function(t){c.addEventListener(t,function(e){log(t+":"+e.detail+":"+(e instanceof PointerEvent)+":"+e.pointerId)})});
+</script>
+</body></html>

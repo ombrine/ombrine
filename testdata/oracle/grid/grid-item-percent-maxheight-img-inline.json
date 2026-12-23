@@ -1,0 +1,1 @@
+{"title":"Percentage max-height of an inline image (in a > picture) inside a height:100% grid item with justify-items:center","source":"dogfood round 2 (google.com home doodle overlapping the search box)","probes":[{"layout":"#i"},{"layout":".item"},{"js":"document.getElementById('out').textContent"}]}

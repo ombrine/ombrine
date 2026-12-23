@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A document wheel listener with passive:false cancels scrolling</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<div id="t" style="height:5000px;background:linear-gradient(#fff,#ccc)"></div>
+<script>
+document.addEventListener("wheel",function(e){e.preventDefault();log("doc:"+e.defaultPrevented)},{passive:false});
+document.getElementById("t").addEventListener("wheel",function(e){e.preventDefault();log("t:"+e.defaultPrevented)});
+</script>
+</body></html>

@@ -1,0 +1,11 @@
+{
+  "title": "aspect-ratio box with definite height inside a content-sized flex container (cdiscount logo)",
+  "source": "dogfood2 shopping: cdiscount.com header logo collapses to 0px wide; synthetic",
+  "probes": [
+    {"layout": "#a"},
+    {"layout": "#b", "note": "control: direct item of a definite-width flex row"},
+    {"layout": "#c", "note": "control: inline-block shrink-to-fit"},
+    {"layout": "#d", "note": "control: float shrink-to-fit"},
+    {"js": "document.getElementById('out').textContent"}
+  ]
+}

@@ -51,9 +51,16 @@ func (p *painter) paintBorder(cs *css.ComputedStyle, g boxGeom) {
 	}
 	st := sides[0].style
 	is3D := st == css.BorderStyleInset || st == css.BorderStyleOutset || st == css.BorderStyleGroove || st == css.BorderStyleRidge
+	square := !uniform && g.rBorder.IsZero() && g.rPadding.IsZero()
 	for i := 0; i < 4; i++ {
 		s := sides[i]
 		if !s.visible() {
+			continue
+		}
+		if square && s.style == css.BorderStyleSolid && sides[(i+1)%4].w == 0 && sides[(i+3)%4].w == 0 {
+			// a solid side whose neighbors have no width (a separator
+			// line): its trapezoid is a rectangle
+			p.c.FillRect(sideRect(g, i), solid(s.color))
 			continue
 		}
 		p.c.Save()
@@ -69,6 +76,21 @@ func (p *painter) paintBorder(cs *css.ComputedStyle, g boxGeom) {
 			break
 		}
 	}
+}
+
+// sideRect returns the band of side i (0 top, 1 right, 2 bottom, 3 left)
+// between the border and padding edges, across the whole border box.
+func sideRect(g boxGeom, i int) geom.Rect {
+	o, in := g.border, g.padding
+	switch i {
+	case 0:
+		return geom.Rect{Min: o.Min, Max: geom.Pt(o.Max.X, in.Min.Y)}
+	case 1:
+		return geom.Rect{Min: geom.Pt(in.Max.X, o.Min.Y), Max: o.Max}
+	case 2:
+		return geom.Rect{Min: geom.Pt(o.Min.X, in.Max.Y), Max: o.Max}
+	}
+	return geom.Rect{Min: o.Min, Max: geom.Pt(in.Min.X, o.Max.Y)}
 }
 
 // sideClip returns the trapezoid of side i (0 top, 1 right, 2 bottom,
@@ -107,16 +129,14 @@ func sideClip(g boxGeom, i int) *gfx.Path {
 	return p
 }
 
-// ring fills the area between an outer and an inner rounded rectangle.
+// ring fills the area between an outer and an inner rounded rectangle
+// (gfx.FillRing: the even-odd fill of both, with the straight parts
+// covered without the path rasterizer).
 func (p *painter) ring(outer geom.Rect, ro gfx.CornerRadii, inner geom.Rect, ri gfx.CornerRadii, paint gfx.Paint) {
 	if outer.Empty() {
 		return
 	}
-	path := roundRectPath(outer, ro)
-	if !inner.Empty() {
-		path.Append(roundRectPath(inner, ri), geom.Identity)
-	}
-	p.c.Fill(path, gfx.EvenOdd, paint)
+	p.c.FillRing(outer, ro, inner, ri, paint)
 }
 
 // insetGeom returns the rect/radii of the border box inset by fractions of
@@ -410,7 +430,7 @@ func (p *painter) paintOuterShadows(cs *css.ComputedStyle, g boxGeom) {
 			continue
 		}
 		radii := spreadRadii(g.rBorder, s.Spread)
-		p.blurredFill(roundRectPath(r, radii), gfx.NonZero, s.Blur/2, s.Color)
+		p.blurredRRect(r, radii, s.Blur/2, s.Color)
 	}
 	p.c.Restore()
 }

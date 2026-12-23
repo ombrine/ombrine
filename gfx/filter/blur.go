@@ -115,9 +115,28 @@ func (p *blurPlan) apply1D(src, tmp []uint16, n, nch int) []uint16 {
 // applyRows blurs a 2D buffer vertically: rows of rowLen uint16 values, h rows.
 // Returns the buffer holding the result.
 func (p *blurPlan) applyRows(src, tmp []uint16, rowLen, h int) []uint16 {
+	if rowLen*h < parallelMin || rowLen < 2*parallelCols {
+		return p.applyCols(src, tmp, rowLen, h, 0, rowLen)
+	}
+	// columns are independent: split them between goroutines (each
+	// writes only its columns of both buffers, so the buffer the result
+	// ends in is the same for all)
+	var res []uint16
+	parallelFor(rowLen, parallelCols, func(c0, c1 int) {
+		r := p.applyCols(src, tmp, rowLen, h, c0, c1)
+		if c0 == 0 {
+			res = r
+		}
+	})
+	return res
+}
+
+// applyCols is applyRows for columns [c0, c1) of every row.
+func (p *blurPlan) applyCols(src, tmp []uint16, rowLen, h, c0, c1 int) []uint16 {
+	n := c1 - c0
 	if p.kernel != nil {
 		k := (len(p.kernel) - 1) / 2
-		acc := make([]int64, rowLen)
+		acc := make([]int64, n)
 		for y := 0; y < h; y++ {
 			for i := range acc {
 				acc[i] = 0
@@ -128,19 +147,19 @@ func (p *blurPlan) applyRows(src, tmp []uint16, rowLen, h int) []uint16 {
 					continue
 				}
 				w := p.kernel[j+k]
-				row := src[yy*rowLen : yy*rowLen+rowLen]
+				row := src[yy*rowLen+c0 : yy*rowLen+c1]
 				for i, v := range row {
 					acc[i] += w * int64(v)
 				}
 			}
-			out := tmp[y*rowLen : y*rowLen+rowLen]
+			out := tmp[y*rowLen+c0 : y*rowLen+c1]
 			for i := range out {
 				out[i] = uint16((acc[i] + 32768) >> 16)
 			}
 		}
 		return tmp
 	}
-	sum := make([]uint64, rowLen)
+	sum := make([]uint64, n)
 	for _, bx := range p.boxes {
 		lo, hi := bx[0], bx[1]
 		d := hi - lo + 1
@@ -150,18 +169,18 @@ func (p *blurPlan) applyRows(src, tmp []uint16, rowLen, h int) []uint16 {
 			sum[i] = 0
 		}
 		for j := max(lo, 0); j <= hi && j < h; j++ {
-			row := src[j*rowLen : j*rowLen+rowLen]
+			row := src[j*rowLen+c0 : j*rowLen+c1]
 			for i, v := range row {
 				sum[i] += uint64(v)
 			}
 		}
 		for y := 0; y < h; y++ {
-			out := tmp[y*rowLen : y*rowLen+rowLen]
+			out := tmp[y*rowLen+c0 : y*rowLen+c1]
 			o, in := y+lo, y+hi+1
 			switch {
 			case o >= 0 && o < h && in >= 0 && in < h:
-				ro := src[o*rowLen : o*rowLen+rowLen]
-				ri := src[in*rowLen : in*rowLen+rowLen]
+				ro := src[o*rowLen+c0 : o*rowLen+c1]
+				ri := src[in*rowLen+c0 : in*rowLen+c1]
 				for i := range out {
 					v := sum[i]
 					out[i] = uint16(((v + half) * inv) >> 32)
@@ -172,13 +191,13 @@ func (p *blurPlan) applyRows(src, tmp []uint16, rowLen, h int) []uint16 {
 					out[i] = uint16(((sum[i] + half) * inv) >> 32)
 				}
 				if o >= 0 && o < h {
-					ro := src[o*rowLen : o*rowLen+rowLen]
+					ro := src[o*rowLen+c0 : o*rowLen+c1]
 					for i, v := range ro {
 						sum[i] -= uint64(v)
 					}
 				}
 				if in >= 0 && in < h {
-					ri := src[in*rowLen : in*rowLen+rowLen]
+					ri := src[in*rowLen+c0 : in*rowLen+c1]
 					for i, v := range ri {
 						sum[i] += uint64(v)
 					}
@@ -221,45 +240,52 @@ func GaussianBlur(src *image.RGBA, r image.Rectangle, stdDevX, stdDevY float64, 
 	rowLen := w * 4
 	bufA := make([]uint16, rowLen*ph)
 	bufB := make([]uint16, rowLen*ph)
-	line := make([]uint16, pw*4)
-	ltmp := make([]uint16, pw*4)
-	for yy := 0; yy < ph; yy++ {
-		y := r.Min.Y - my + yy
-		sy, ok := mapCoord(y, src.Rect.Min.Y, src.Rect.Max.Y, edge)
-		if !ok {
-			// Row outside the source (edgeMode none): it blurs to zero and
-			// bufA is already zeroed. Skipping these keeps huge deviations on
-			// small inputs cheap (the padding is ~3*sigma rows each side).
-			continue
-		}
-		// build padded row
-		for i := range line {
-			line[i] = 0
-		}
-		{
-			for xx := 0; xx < pw; xx++ {
-				x := r.Min.X - mx + xx
-				sx, ok := mapCoord(x, src.Rect.Min.X, src.Rect.Max.X, edge)
-				if !ok {
-					continue
+	rows := func(y0, y1 int) {
+		line := make([]uint16, pw*4)
+		ltmp := make([]uint16, pw*4)
+		for yy := y0; yy < y1; yy++ {
+			y := r.Min.Y - my + yy
+			sy, ok := mapCoord(y, src.Rect.Min.Y, src.Rect.Max.Y, edge)
+			if !ok {
+				// Row outside the source (edgeMode none): it blurs to zero and
+				// bufA is already zeroed. Skipping these keeps huge deviations on
+				// small inputs cheap (the padding is ~3*sigma rows each side).
+				continue
+			}
+			// build padded row
+			for i := range line {
+				line[i] = 0
+			}
+			{
+				for xx := 0; xx < pw; xx++ {
+					x := r.Min.X - mx + xx
+					sx, ok := mapCoord(x, src.Rect.Min.X, src.Rect.Max.X, edge)
+					if !ok {
+						continue
+					}
+					si := (sy-src.Rect.Min.Y)*src.Stride + (sx-src.Rect.Min.X)*4
+					p := src.Pix[si : si+4 : si+4]
+					line[xx*4] = uint16(p[0]) * 257
+					line[xx*4+1] = uint16(p[1]) * 257
+					line[xx*4+2] = uint16(p[2]) * 257
+					line[xx*4+3] = uint16(p[3]) * 257
 				}
-				si := (sy-src.Rect.Min.Y)*src.Stride + (sx-src.Rect.Min.X)*4
-				p := src.Pix[si : si+4 : si+4]
-				line[xx*4] = uint16(p[0]) * 257
-				line[xx*4+1] = uint16(p[1]) * 257
-				line[xx*4+2] = uint16(p[2]) * 257
-				line[xx*4+3] = uint16(p[3]) * 257
+			}
+			res := line
+			if !px.none() {
+				res = px.apply1D(line, ltmp, pw, 4)
+			}
+			copy(bufA[yy*rowLen:yy*rowLen+rowLen], res[mx*4:mx*4+rowLen])
+			// apply1D may have swapped buffers; keep line/ltmp distinct
+			if &res[0] == &ltmp[0] {
+				line, ltmp = ltmp, line
 			}
 		}
-		res := line
-		if !px.none() {
-			res = px.apply1D(line, ltmp, pw, 4)
-		}
-		copy(bufA[yy*rowLen:yy*rowLen+rowLen], res[mx*4:mx*4+rowLen])
-		// apply1D may have swapped buffers; keep line/ltmp distinct
-		if &res[0] == &ltmp[0] {
-			line, ltmp = ltmp, line
-		}
+	}
+	if rowLen*ph < parallelMin {
+		rows(0, ph)
+	} else {
+		parallelFor(ph, max(1, parallelMin/(4*pw)), rows)
 	}
 	res := bufA
 	if !py.none() {
@@ -292,20 +318,29 @@ func BlurAlpha(a *image.Alpha, sigma float64) {
 		return
 	}
 	w, h := a.Rect.Dx(), a.Rect.Dy()
-	buf := make([]uint16, w*h)
-	tmp := make([]uint16, w*h)
-	line := make([]uint16, w)
-	ltmp := make([]uint16, w)
-	for y := 0; y < h; y++ {
-		row := a.Pix[y*a.Stride : y*a.Stride+w]
-		for x, v := range row {
-			line[x] = uint16(v) * 257
+	buf := getU16(w * h)
+	tmp := getU16(w * h)
+	defer putU16(buf)
+	defer putU16(tmp)
+	rows := func(y0, y1 int) {
+		line := make([]uint16, w)
+		ltmp := make([]uint16, w)
+		for y := y0; y < y1; y++ {
+			row := a.Pix[y*a.Stride : y*a.Stride+w]
+			for x, v := range row {
+				line[x] = uint16(v) * 257
+			}
+			res := p.apply1D(line, ltmp, w, 1)
+			copy(buf[y*w:y*w+w], res)
+			if &res[0] == &ltmp[0] {
+				line, ltmp = ltmp, line
+			}
 		}
-		res := p.apply1D(line, ltmp, w, 1)
-		copy(buf[y*w:y*w+w], res)
-		if &res[0] == &ltmp[0] {
-			line, ltmp = ltmp, line
-		}
+	}
+	if w*h < parallelMin {
+		rows(0, h)
+	} else {
+		parallelFor(h, max(1, parallelMin/(4*w)), rows)
 	}
 	res := p.applyRows(buf, tmp, w, h)
 	for y := 0; y < h; y++ {
