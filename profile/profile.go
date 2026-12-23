@@ -107,6 +107,9 @@ type Profile struct {
 	hsts  *netload.HSTS
 	cache *netload.Cache
 	disk  *DiskCache
+	// net is the DNS and TLS session cache state of the profile's
+	// loaders (memory only; no TLS resumption in private profiles)
+	net *netload.NetworkState
 
 	cookieSaver *saver
 	hstsSaver   *saver
@@ -127,6 +130,7 @@ func OpenInMemory() *Profile {
 		jar:   netload.NewCookieJar(),
 		hsts:  netload.NewHSTS(),
 		cache: netload.NewCache(0),
+		net:   netload.NewNetworkState(false),
 	}
 	p.storage = newStorageSet("", 0)
 	p.sm = newStorageManager(p, "", 0)
@@ -162,7 +166,7 @@ func Open(opts Options) (*Profile, error) {
 		delay = DefaultSaveDelay
 	}
 	p := &Profile{dir: dir, lockFile: lf, jar: netload.NewCookieJar(), hsts: netload.NewHSTS(),
-		cache: netload.NewCache(opts.MemoryCacheBytes)}
+		cache: netload.NewCache(opts.MemoryCacheBytes), net: netload.NewNetworkState(true)}
 
 	p.loadCookies()
 	p.cookieSaver = newSaver(delay, p.saveCookies)
@@ -234,11 +238,18 @@ func (p *Profile) ConfigureLoader(l *netload.Loader) {
 	l.Jar = p.jar
 	l.Cache = p.cache
 	l.HSTS = p.hsts
+	l.Net = p.net
 	if p.dir != "" {
 		// pages may never read the profile through file: URLs
 		l.ProtectedPaths = append(l.ProtectedPaths, p.dir)
 	}
 }
+
+// ClearNetworkState forgets the cached DNS answers and TLS sessions of
+// the profile's loaders and closes their idle and preconnected
+// connections (part of clearing cookies and site data: these would
+// otherwise let a site recognize a returning browser).
+func (p *Profile) ClearNetworkState() { p.net.Clear() }
 
 // NewLoader returns a netload.Loader using this profile's state. Several
 // loaders (e.g. one per tab) may share a profile.
@@ -257,6 +268,7 @@ func (p *Profile) Flush() error {
 // lock. The profile stays usable afterwards, but nothing more is written.
 func (p *Profile) Close() error {
 	p.closeOnce.Do(func() {
+		p.net.CloseConnections() // every partition's idle and preconnected connections
 		errs := []error{p.cookieSaver.close(), p.hstsSaver.close(), p.storage.close(), p.sm.close(), p.history.close(), p.bookmarks.close()}
 		if p.disk != nil {
 			p.disk.close()

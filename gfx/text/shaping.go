@@ -31,11 +31,11 @@ func Shape(face Face, size float64, s string, opts ShapeOptions) Glyphs {
 	}
 	mf, _ := face.(*MatchedFace)
 	var key shapeKey
-	cached := false
+	var cache *shapeCache
 	if mf != nil {
-		key, cached = shapeCacheKey(mf, size, s, opts) // shapecache.go
-		if cached {
-			if g, ok := shapes.get(key); ok {
+		if k, ok := shapeCacheKey(mf, size, s, opts); ok { // shapecache.go
+			key, cache = k, shapeCacheFor(mf)
+			if g, ok := cache.get(key); ok {
 				return g
 			}
 		}
@@ -43,8 +43,8 @@ func Shape(face Face, size float64, s string, opts ShapeOptions) Glyphs {
 	sh := shaperPool.Get().(*shaper)
 	defer shaperPool.Put(sh)
 	g := sh.shape(face, size, s, opts)
-	if cached {
-		shapes.put(key, g)
+	if cache != nil {
+		cache.put(key, g)
 	}
 	return g
 }

@@ -162,6 +162,28 @@ func (bd *builder) initReplaced(b *Box, k replKind) {
 			}
 			bd.loadImage(b, n, u)
 		}
+	default:
+		r.label, r.isPlace = controlLabel(n, k)
+	}
+	r.dom = replDOM(n, k) // incremental.go
+}
+
+// isControl reports the replaced kinds of form controls: what the builder
+// reads of them is their attributes and controlLabel (their value,
+// checkedness and selectedness are read again when painting).
+func isControl(k replKind) bool {
+	switch k {
+	case replTextInput, replCheckbox, replRadio, replButton, replRange, replColor, replFile, replSelect,
+		replTextarea, replMeter, replProgress:
+		return true
+	}
+	return false
+}
+
+// controlLabel returns the text a form control of kind k shows (its
+// label) and whether it is the placeholder.
+func controlLabel(n *dom.Node, k replKind) (string, bool) {
+	switch k {
 	case replButton:
 		v, ok := n.GetAttribute("value")
 		if !ok {
@@ -172,35 +194,45 @@ func (bd *builder) initReplaced(b *Box, k replKind) {
 				v = "Reset"
 			}
 		}
-		r.label = v
+		return v, false
 	case replTextInput:
 		v := n.Value()
 		if v == "" {
 			if p, ok := n.GetAttribute("placeholder"); ok {
-				v = strings.ReplaceAll(p, "\n", "")
-				r.isPlace = true
+				return strings.ReplaceAll(p, "\n", ""), true
 			}
 		} else if n.InputType() == "password" {
 			v = strings.Repeat("\u25cf", len([]rune(v)))
 		}
-		r.label = v
+		return v, false
 	case replTextarea:
 		v := n.Value()
 		if v == "" {
 			if p, ok := n.GetAttribute("placeholder"); ok {
-				v = p
-				r.isPlace = true
+				return p, true
 			}
 		}
-		r.label = v
+		return v, false
 	case replSelect:
 		if opt := n.SelectedOption(); opt != nil {
-			r.label = opt.OptionText()
+			return opt.OptionText(), false
 		}
 	case replFile:
-		r.label = "No file chosen"
+		return "No file chosen", false
 	}
-	r.dom = replDOM(n, k) // incremental.go
+	return "", false
+}
+
+// controlMatches reports whether the replaced box b of form control n
+// is what initReplaced would build now (the builder's subtree reuse,
+// prebuild.go).
+func controlMatches(n *dom.Node, b *Box) bool {
+	r := b.repl
+	if r == nil || !isControl(r.kind) {
+		return false
+	}
+	l, p := controlLabel(n, r.kind)
+	return l == r.label && p == r.isPlace && replDOM(n, r.kind) == r.dom
 }
 
 func firstSrcset(s string) string {

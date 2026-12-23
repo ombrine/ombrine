@@ -43,7 +43,7 @@ func CrossOriginSetting(el *dom.Node) CORSSetting {
 // scriptFetch is the result of fetching a script.
 type scriptFetch struct {
 	text  string
-	url   string // final response URL
+	url   string // final response URL (request URL when muted)
 	muted bool   // cross-origin classic script without CORS: errors are muted
 }
 
@@ -114,7 +114,14 @@ func (sc scriptFetchCtx) fetch(ctx context.Context, u *url.URL, module bool, cor
 	if err != nil {
 		text = netload.DecodeUTF8(resp.Body)
 	}
-	return &scriptFetch{text: text, url: resp.URL.String(), muted: resp.Tainting == secfetch.Opaque}, nil
+	sf := &scriptFetch{text: text, url: resp.URL.String(), muted: resp.Tainting == secfetch.Opaque}
+	if sf.muted {
+		// HTML "create a classic script": a muted script is named by its
+		// request URL, so that stack traces do not reveal where a
+		// cross-origin redirect led
+		sf.url = u.String()
+	}
+	return sf, nil
 }
 
 // errModuleFetch is the only error a failed module fetch exposes to
@@ -145,6 +152,9 @@ func (w *Window) loadModuleSource(u string) (string, error) {
 			return "", errModuleFetch
 		}
 		return text, nil
+	}
+	if !w.freezeGate() { // a worker of a page in the back/forward cache
+		return "", errWorkerTerminated
 	}
 	ctx, cancel := context.WithTimeout(w.ctx, 30*time.Second)
 	defer cancel()

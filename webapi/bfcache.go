@@ -13,13 +13,22 @@ package webapi
 // documents instead of running them). An attempt to run script anyway, a
 // BroadcastChannel message, or an IndexedDB versionchange event aimed at a
 // frozen window asks the engine to evict the document from the cache
-// (BFCacheEvictor), as Chromium does. The page's dedicated workers are
-// frozen with it at their next task boundary.
+// (BFCacheEvictor), as Chromium does.
+//
+// The page's dedicated workers are frozen with it: a worker parks at its
+// next task boundary, and one that starts network activity (fetch, XHR,
+// sendBeacon, WebSocket, importScripts, a font load) while frozen is
+// parked inside that call until the page is thawed or evicted. Chromium
+// pauses a worker even inside a long task (a V8 interrupt); script here
+// cannot be suspended mid-task, so a worker still running script
+// workerFreezeGrace after the freeze evicts the page from the cache
+// instead, which terminates the worker.
 
 import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"browser/js"
 )
@@ -78,9 +87,21 @@ func (w *Window) SetFrozen(frozen bool) {
 		w.bf.evicted.Store(false)
 	}
 	if w.msg != nil && w.msg.grp != nil {
-		w.msg.grp.setFrozen(frozen)
+		g := w.msg.grp
+		gen := g.setFrozen(frozen)
+		if frozen {
+			time.AfterFunc(workerFreezeGrace, func() {
+				if g.busyAfterFreeze(gen) {
+					w.bfEvict("masked")
+				}
+			})
+		}
 	}
 }
+
+// workerFreezeGrace is how long the dedicated workers of a page entering
+// the back/forward cache may take to park before the page is evicted.
+const workerFreezeGrace = 100 * time.Millisecond
 
 // FirePageTransition fires pageshow or pagehide with the given persisted
 // flag (the engine's bfcache path; FireLifecycle fires them with false).
@@ -198,15 +219,75 @@ func (w *Window) trackNet(initiator string) func() {
 // ---------------------------------------------------------------------------
 // Worker freezing (workerGroup is the page's worker budget, worker.go)
 
-// setFrozen freezes or thaws every worker of the group.
-func (g *workerGroup) setFrozen(frozen bool) {
+// setFrozen freezes or thaws every worker of the group. It returns the
+// freeze generation.
+func (g *workerGroup) setFrozen(frozen bool) uint64 {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if frozen && g.thaw == nil {
 		g.thaw = make(chan struct{})
+		g.freezes++
 	} else if !frozen && g.thaw != nil {
 		close(g.thaw)
 		g.thaw = nil
+	}
+	return g.freezes
+}
+
+// busyAfterFreeze reports whether the group is still in freeze
+// generation gen and a worker of it may still be running script.
+func (g *workerGroup) busyAfterFreeze(gen uint64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.thaw != nil && g.freezes == gen && g.running > 0
+}
+
+// enterRun and leaveRun bracket the stretches in which a worker goroutine
+// may run script (everything but waiting for tasks, for a thaw, or in
+// freezeGate).
+func (g *workerGroup) enterRun() {
+	g.mu.Lock()
+	g.running++
+	g.mu.Unlock()
+}
+
+func (g *workerGroup) leaveRun() {
+	g.mu.Lock()
+	if g.running > 0 {
+		g.running--
+	}
+	g.mu.Unlock()
+}
+
+// errWorkerTerminated is the error of a worker request abandoned because
+// the worker was terminated while parked in freezeGate.
+var errWorkerTerminated = &netError{msg: "the worker was terminated"}
+
+// freezeGate parks a worker goroutine that is about to start network
+// activity while its page is in the back/forward cache, until the page is
+// thawed or the worker terminated (Chromium pauses frozen workers; a
+// worker must not keep sending credentialed requests for a page the user
+// left). It reports false if the worker was terminated. No-op outside
+// workers. Worker goroutine.
+func (w *Window) freezeGate() bool {
+	if w.wk == nil {
+		return true
+	}
+	h := w.wk.h
+	for {
+		if h.terminated.Load() {
+			return false
+		}
+		thaw := h.group.frozenWait()
+		if thaw == nil {
+			return true
+		}
+		h.group.leaveRun()
+		select {
+		case <-thaw:
+		case <-h.loop.stop:
+		}
+		h.group.enterRun()
 	}
 }
 

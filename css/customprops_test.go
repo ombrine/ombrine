@@ -1,6 +1,7 @@
 package css
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -223,5 +224,39 @@ func TestRegisteredTypedMemo(t *testing.T) {
 	}
 	if len(eng.typedMemo) == 0 {
 		t.Error("typed values were not memoized")
+	}
+}
+
+// customDecls: merged name sets are duplicate-free, and changed()
+// reports only declared names whose values differ.
+func TestCustomDecls(t *testing.T) {
+	a := customDeclsOf(slices.Values([]string{"--a", "--c"}), 2)
+	b := customDeclsOf(slices.Values([]string{"--b", "--c", "--d"}), 3)
+	m := mergeCustomDecls(a, b)
+	got := slices.Clone(m.names)
+	slices.Sort(got)
+	if strings.Join(got, ",") != "--a,--b,--c,--d" || !slices.IsSorted(m.bits) {
+		t.Errorf("merged %v %v", m.names, m.bits)
+	}
+	if mergeCustomDecls(nil, b) != b || mergeCustomDecls(a, nil) != a || mergeCustomDecls(a, a) != a {
+		t.Errorf("merge with nil or itself allocated")
+	}
+	old := NewCustomProps(map[string][]ComponentValue{"--a": cv("1px"), "--c": cv("2px"), "--x": cv("3px")})
+	cur := NewCustomProps(map[string][]ComponentValue{"--a": cv("1px"), "--c": cv("2px"), "--x": cv("4px")})
+	var names NameBloom
+	names.Add("--x")
+	for _, n := range m.names {
+		names.Add(n) // every declared name is a bloom candidate
+	}
+	if m.changed(&names, old, cur) {
+		t.Errorf("unchanged declared values reported as changed")
+	}
+	cur2 := NewCustomProps(map[string][]ComponentValue{"--a": cv("1px"), "--c": cv("5px"), "--x": cv("3px")})
+	if !m.changed(&names, old, cur2) {
+		t.Errorf("changed --c not reported")
+	}
+	var none NameBloom
+	if m.changed(&none, old, cur2) || (*customDecls)(nil).changed(&names, old, cur2) {
+		t.Errorf("changed without candidates")
 	}
 }

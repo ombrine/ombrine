@@ -50,26 +50,29 @@ func registeredSyntaxKind(s string) regSyntax {
 
 // computeRegisteredTyped converts the element's typed registered custom
 // properties to computed values. Inherited values (shared with the parent)
-// and unchanged initial values are already computed and skipped.
+// and unchanged initial values are already computed and skipped. Only
+// the names whose value can differ from the parent's are visited when
+// the sets' layers tell them (registeredCandidates): every element
+// otherwise paid O(number of @property rules).
 func (e *Engine) computeRegisteredTyped(cs, parent *ComputedStyle, cx *computeCtx) {
-	if len(e.registered) == 0 || cs.Custom.Len() == 0 {
+	if len(e.registered) == 0 || cs.Custom.Len() == 0 || cs.Custom == parent.Custom {
 		return
 	}
 	m := customEdit{src: cs.Custom}
-	for name, r := range e.registered {
+	one := func(name string, r *PropertyRule) {
 		kind := registeredSyntaxKind(r.Syntax)
 		if kind == regAny {
-			continue
+			return
 		}
 		v, ok := cs.Custom.Get(name)
 		if !ok || len(v) == 0 {
-			continue
+			return
 		}
 		if pv, _ := parent.Custom.Get(name); len(pv) > 0 && &pv[0] == &v[0] {
-			continue
+			return
 		}
 		if len(r.InitialValue) > 0 && &r.InitialValue[0] == &v[0] {
-			continue
+			return
 		}
 		out, ok := e.typedCustom(kind, v, cx)
 		if ok {
@@ -77,7 +80,7 @@ func (e *Engine) computeRegisteredTyped(cs, parent *ComputedStyle, cx *computeCt
 				out = taintCopy(out, 0) // keep attr() taint (substfuncs.go)
 			}
 			m.set(name, out)
-			continue
+			return
 		}
 		// invalid at computed-value time: behaves as unset
 		if pv, has := parent.Custom.Get(name); r.Inherits && has {
@@ -88,7 +91,99 @@ func (e *Engine) computeRegisteredTyped(cs, parent *ComputedStyle, cx *computeCt
 			m.del(name)
 		}
 	}
+	if own, pown, ok := registeredCandidates(cs.Custom, parent.Custom); ok && len(own)+len(pown) < len(e.registered) {
+		for name := range own {
+			if r := e.registered[name]; r != nil {
+				one(name, r)
+			}
+		}
+		for name := range pown {
+			if _, dup := own[name]; !dup {
+				if r := e.registered[name]; r != nil {
+					one(name, r)
+				}
+			}
+		}
+	} else {
+		for name, r := range e.registered {
+			one(name, r)
+		}
+	}
 	cs.Custom = m.result()
+}
+
+// registeredCandidates returns the own layers that hold every name whose
+// value in c can differ from its value in p: c's own layer when c is
+// layered over p, both own layers when c and p share a base. ok is false
+// when the layers do not tell.
+func registeredCandidates(c, p *CustomProps) (own, pown map[string]customVal, ok bool) {
+	if c == nil || c.base == nil {
+		return nil, nil, false
+	}
+	if c.base == p {
+		return c.own, nil, true
+	}
+	if p != nil && c.base == p.base {
+		return c.own, p.own, true
+	}
+	return nil, nil, false
+}
+
+// regDefaultsMemo remembers custom property sets that hold the defaults
+// of the registered properties (applyRegisteredDefaults): every
+// non-inherited one at its initial value (absent without one), every
+// inherited one with an initial value present. Sets are immutable, so
+// the answer only depends on the registry: the memo lives in the
+// Engine's bloomCache, dropped when the index (and so the registry) is
+// rebuilt.
+type regDefaultsMemo struct {
+	clean map[*CustomProps]bool
+}
+
+const maxRegDefaultsMemo = 4096
+
+func (m *regDefaultsMemo) mark(c *CustomProps) {
+	if m.clean == nil || len(m.clean) >= maxRegDefaultsMemo {
+		m.clean = make(map[*CustomProps]bool, 16)
+	}
+	m.clean[c] = true
+}
+
+// registeredDefaultsFast applies the registered-property defaults to a
+// non-root element's inherited set cs.Custom when that set, or the base
+// it is layered over, is known to hold them: then only the names of its
+// own layer can need a change. It reports false when it did nothing (the
+// caller walks the whole registry).
+func (e *Engine) registeredDefaultsFast(cs *ComputedStyle) bool {
+	m := &e.bloom.reg
+	src := cs.Custom
+	if m.clean[src] {
+		return true
+	}
+	if src == nil || src.base == nil || !m.clean[src.base] || len(src.own) >= len(e.registered) {
+		return false
+	}
+	ed := customEdit{src: src}
+	for name := range src.own {
+		r := e.registered[name]
+		if r == nil {
+			continue
+		}
+		if r.Inherits {
+			if _, ok := src.Get(name); !ok && r.HasInitial {
+				ed.set(name, r.InitialValue)
+			}
+			continue
+		}
+		if r.HasInitial {
+			ed.set(name, r.InitialValue)
+		} else {
+			ed.del(name)
+		}
+	}
+	cs.Custom = ed.result()
+	m.mark(cs.Custom)
+	return true
 }
 
 // typedKey identifies a single-token typed value whose computed form does

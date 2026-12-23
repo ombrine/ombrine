@@ -12,13 +12,29 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
-// Cookie limits.
+// Cookie limits. A registrable domain (eTLD+1, the PSL private section
+// included) holding more than MaxPerDomain cookies is purged to 5/6 of it
+// (Chromium: 180 -> 150) by priority, Secure-ness and recency; a jar
+// holding more than MaxTotal is purged by 1/10 of it, first of cookies not
+// used for cookieSafeAge, then from the registrable domains holding the
+// most cookies, so one site cannot flush the others' cookies.
 const (
 	DefaultMaxCookiesPerDomain = 180
 	DefaultMaxCookiesTotal     = 3000
 	DefaultMaxCookieSize       = 4096 // name + value bytes
 	maxCookiePathLen           = 1024
 	maxCookieAge               = 400 * 24 * time.Hour
+	cookieSafeAge              = 30 * 24 * time.Hour // Chromium kSafeFromGlobalPurgeDays
+)
+
+// CookiePriority is the Priority attribute of a cookie (Chromium): the
+// per-domain purge keeps quotas of medium and high priority cookies.
+type CookiePriority int8
+
+const (
+	CookiePriorityMedium CookiePriority = 0 // the default
+	CookiePriorityLow    CookiePriority = -1
+	CookiePriorityHigh   CookiePriority = 1
 )
 
 // Cookie is a stored cookie (RFC 6265bis storage model).
@@ -31,6 +47,7 @@ type Cookie struct {
 	HttpOnly    bool
 	SameSite    http.SameSite // 0 / SameSiteDefaultMode are treated as Lax
 	Persistent  bool
+	Priority    CookiePriority
 	Expires     time.Time // zero for session cookies
 	Created     time.Time
 	LastAccess  time.Time
@@ -239,7 +256,7 @@ func (j *CookieJar) setOneP(u *url.URL, c *http.Cookie, ctx CookieContext) (ok, 
 	// A nameless cookie may not pose as a prefixed one (RFC 6265bis 5.7
 	// step 20): "Cookie: __Host-x=evil" would be indistinguishable.
 	if c.Name == "" {
-		if lv := strings.ToLower(c.Value); strings.HasPrefix(lv, "__secure-") || strings.HasPrefix(lv, "__host-") {
+		if lv := strings.ToLower(c.Value); strings.HasPrefix(lv, "__secure-") || strings.HasPrefix(lv, "__host-") || strings.HasPrefix(lv, "__http-") {
 			return false, false
 		}
 	}
@@ -261,6 +278,13 @@ func (j *CookieJar) setOneP(u *url.URL, c *http.Cookie, ctx CookieContext) (ok, 
 			if isIPHost(host) && d != host {
 				return false, false
 			}
+			// The Domain must name the host's own registrable domain or a
+			// subdomain of it (Chromium, Firefox): a tenant of a private
+			// public suffix (evil.s3.amazonaws.com, registrable domain
+			// itself) may not set cookies for amazonaws.com.
+			if registrableDomain(d) != registrableDomain(host) {
+				return false, false
+			}
 			domain, hostOnly = d, d == host && isIPHost(host)
 		}
 	}
@@ -279,6 +303,12 @@ func (j *CookieJar) setOneP(u *url.URL, c *http.Cookie, ctx CookieContext) (ok, 
 		return false, false
 	}
 	if strings.HasPrefix(lname, "__host-") && (!c.Secure || !secureURL || !hostOnly || path != "/") {
+		return false, false
+	}
+	// __Http- and __Host-Http- cookies come from a Set-Cookie header only
+	// and are HttpOnly and Secure (RFC 6265bis, Chromium): a server can
+	// trust that no script planted them.
+	if (strings.HasPrefix(lname, "__http-") || strings.HasPrefix(lname, "__host-http-")) && (ctx.FromScript || !c.HttpOnly || !c.Secure || !secureURL) {
 		return false, false
 	}
 	if c.SameSite == http.SameSiteNoneMode && !c.Secure {
@@ -337,7 +367,7 @@ func (j *CookieJar) setOneP(u *url.URL, c *http.Cookie, ctx CookieContext) (ok, 
 	}
 	nc := &Cookie{Name: c.Name, Value: c.Value, Domain: domain, Path: path, HostOnly: hostOnly,
 		Secure: c.Secure, HttpOnly: c.HttpOnly, SameSite: c.SameSite, Persistent: persistent,
-		Expires: expires, Created: now, LastAccess: now}
+		Priority: httpCookiePriority(c), Expires: expires, Created: now, LastAccess: now}
 	if old != nil {
 		nc.Created, nc.seq = old.Created, old.seq
 	} else {
@@ -357,7 +387,8 @@ func (j *CookieJar) setOneP(u *url.URL, c *http.Cookie, ctx CookieContext) (ok, 
 	return true, persistent || (old != nil && old.Persistent) || j.count < before
 }
 
-// enforceLimits evicts expired, then least recently used cookies.
+// enforceLimits applies the per-domain cap to reg and the jar-wide cap
+// (Chromium's CookieMonster garbage collection).
 func (j *CookieJar) enforceLimits(reg string, now time.Time) {
 	maxPer, maxTotal := j.MaxPerDomain, j.MaxTotal
 	if maxPer <= 0 {
@@ -366,58 +397,209 @@ func (j *CookieJar) enforceLimits(reg string, now time.Time) {
 	if maxTotal <= 0 {
 		maxTotal = DefaultMaxCookiesTotal
 	}
-	bucket := j.byDomain[reg]
-	if len(bucket) > maxPer {
+	if len(j.byDomain[reg]) > maxPer {
 		j.purgeExpired(now)
-		bucket = j.byDomain[reg]
-		for len(bucket) > maxPer {
-			j.evictLRU(bucket)
+		if b := j.byDomain[reg]; len(b) > maxPer {
+			j.purgeDomain(b, maxPer)
 		}
 	}
 	if j.count > maxTotal {
 		j.purgeExpired(now)
-		for j.count > maxTotal {
-			var oldest *Cookie
-			var ob map[string]*Cookie
-			for _, b := range j.byDomain {
-				for _, c := range b {
-					if oldest == nil || c.LastAccess.Before(oldest.LastAccess) {
-						oldest, ob = c, b
-					}
-				}
-			}
-			if oldest == nil {
-				break
-			}
-			delete(ob, cookieID(oldest.Name, oldest.Domain, oldest.Path))
-			j.count--
+		if j.count > maxTotal {
+			j.purgeGlobal(maxTotal, now)
 		}
 	}
 }
 
-// evictLRU removes the least recently used cookie of a domain bucket.
-// Non-Secure cookies go first (RFC 6265bis section 5.7, eviction
-// priority): otherwise an insecure origin of the domain (or a network
-// attacker speaking plain http for it) could flood the bucket to push out
-// the site's Secure cookies and then plant its own cookie of that name.
-func (j *CookieJar) evictLRU(bucket map[string]*Cookie) {
-	var oldest *Cookie
+// cookiePurgeRound is one round of the per-domain purge: cookies of a
+// priority, Secure ones spared or not.
+type cookiePurgeRound struct {
+	prio          CookiePriority
+	protectSecure bool
+}
+
+// cookiePurgeRounds is Chromium's per-domain purge order. Non-Secure
+// cookies go before Secure ones of the same priority (RFC 6265bis 5.7):
+// otherwise an insecure origin of the domain (or a network attacker
+// speaking plain http for it) could flood the bucket to push out the
+// site's Secure cookies and then plant its own cookie of that name.
+var cookiePurgeRounds = [...]cookiePurgeRound{
+	{CookiePriorityLow, true},
+	{CookiePriorityLow, false},
+	{CookiePriorityMedium, true},
+	{CookiePriorityHigh, true},
+	{CookiePriorityMedium, false},
+	{CookiePriorityHigh, false},
+}
+
+// cookieQuota is the number of the most recently used cookies of a
+// priority the per-domain purge keeps (Chromium: 30 low, 50 medium, 70
+// high of 180), scaled to maxPer.
+func cookieQuota(p CookiePriority, maxPer int) int {
+	switch p {
+	case CookiePriorityLow:
+		return maxPer * 30 / 180
+	case CookiePriorityHigh:
+		return maxPer * 70 / 180
+	}
+	return maxPer * 50 / 180
+}
+
+// lruCookies returns the cookies of bucket, least recently used first.
+func lruCookies(bucket map[string]*Cookie) []*Cookie {
+	out := make([]*Cookie, 0, len(bucket))
 	for _, c := range bucket {
-		switch {
-		case oldest == nil:
-			oldest = c
-		case c.Secure != oldest.Secure:
-			if !c.Secure {
-				oldest = c
+		out = append(out, c)
+	}
+	sort.Slice(out, func(a, b int) bool {
+		if !out[a].LastAccess.Equal(out[b].LastAccess) {
+			return out[a].LastAccess.Before(out[b].LastAccess)
+		}
+		return out[a].seq < out[b].seq
+	})
+	return out
+}
+
+func (j *CookieJar) removeCookie(bucket map[string]*Cookie, c *Cookie) {
+	id := cookieID(c.Name, c.Domain, c.Path)
+	if bucket[id] == c {
+		delete(bucket, id)
+		j.count--
+	}
+}
+
+// purgeDomain purges a registrable domain's bucket that holds more than
+// maxPer cookies down to 5/6 of maxPer, in Chromium's order
+// (PurgeLeastRecentMatches per cookiePurgeRounds, with quotas).
+func (j *CookieJar) purgeDomain(bucket map[string]*Cookie, maxPer int) {
+	keep := maxPer - maxPer/6
+	goal := len(bucket) - keep
+	lru := lruCookies(bucket)
+	gone := make([]bool, len(lru))
+	for _, r := range cookiePurgeRounds {
+		if goal <= 0 {
+			return
+		}
+		quota := cookieQuota(r.prio, maxPer)
+		n, secure := 0, 0
+		for i, c := range lru {
+			if !gone[i] && c.Priority == r.prio {
+				n++
+				if c.Secure {
+					secure++
+				}
 			}
-		case c.LastAccess.Before(oldest.LastAccess) ||
-			(c.LastAccess.Equal(oldest.LastAccess) && c.seq < oldest.seq):
-			oldest = c
+		}
+		if n <= quota {
+			continue // the quota of this priority is kept
+		}
+		deletable := n - quota
+		if r.protectSecure {
+			deletable = n - max(secure, quota)
+		}
+		for i, c := range lru {
+			if goal <= 0 || deletable <= 0 {
+				break
+			}
+			if gone[i] || c.Priority != r.prio || (r.protectSecure && c.Secure) {
+				continue
+			}
+			gone[i] = true
+			j.removeCookie(bucket, c)
+			goal--
+			deletable--
 		}
 	}
-	if oldest != nil {
-		delete(bucket, cookieID(oldest.Name, oldest.Domain, oldest.Path))
-		j.count--
+	// the quotas add up to the target, so this is only a backstop
+	for i, c := range lru {
+		if goal <= 0 {
+			break
+		}
+		if !gone[i] {
+			gone[i] = true
+			j.removeCookie(bucket, c)
+			goal--
+		}
+	}
+}
+
+// purgeRank orders a domain's cookies for the jar-wide purge fallback:
+// the round of cookiePurgeRounds that would remove the cookie.
+func purgeRank(c *Cookie) int {
+	for i, r := range cookiePurgeRounds {
+		if c.Priority == r.prio && (!r.protectSecure || !c.Secure) {
+			return i
+		}
+	}
+	return len(cookiePurgeRounds)
+}
+
+// purgeGlobal purges a jar that holds more than maxTotal cookies by a
+// tenth of maxTotal. As in Chromium, cookies not used for cookieSafeAge go
+// first, non-Secure before Secure, least recently used first. Chromium
+// stops there (the jar may grow past its cap); a hard cap needs more, and
+// plain LRU would let one page flush every other site's cookies (one
+// navigation through a redirect chain of 17 registrable domains setting
+// 180 cookies each), so the rest comes from the registrable domain that
+// holds the most cookies, in the per-domain purge order.
+func (j *CookieJar) purgeGlobal(maxTotal int, now time.Time) {
+	goal := j.count - (maxTotal - maxTotal/10)
+	safe := now.Add(-cookieSafeAge)
+	type old struct {
+		c *Cookie
+		b map[string]*Cookie
+	}
+	var stale []old
+	for _, b := range j.byDomain {
+		for _, c := range b {
+			if c.LastAccess.Before(safe) {
+				stale = append(stale, old{c, b})
+			}
+		}
+	}
+	sort.Slice(stale, func(a, b int) bool {
+		x, y := stale[a].c, stale[b].c
+		if x.Secure != y.Secure {
+			return !x.Secure
+		}
+		if !x.LastAccess.Equal(y.LastAccess) {
+			return x.LastAccess.Before(y.LastAccess)
+		}
+		return x.seq < y.seq
+	})
+	for _, o := range stale {
+		if goal <= 0 {
+			break
+		}
+		j.removeCookie(o.b, o.c)
+		goal--
+	}
+	for goal > 0 {
+		var big map[string]*Cookie
+		for _, b := range j.byDomain {
+			if len(b) > len(big) {
+				big = b
+			}
+		}
+		if len(big) == 0 {
+			break
+		}
+		var victim *Cookie
+		vr := 0
+		for _, c := range big {
+			r := purgeRank(c)
+			if victim == nil || r < vr || (r == vr && (c.LastAccess.Before(victim.LastAccess) ||
+				(c.LastAccess.Equal(victim.LastAccess) && c.seq < victim.seq))) {
+				victim, vr = c, r
+			}
+		}
+		j.removeCookie(big, victim)
+		goal--
+	}
+	for reg, b := range j.byDomain {
+		if len(b) == 0 {
+			delete(j.byDomain, reg)
+		}
 	}
 }
 
@@ -602,8 +784,11 @@ func (j *CookieJar) Import(cookies []Cookie) {
 	}
 	touched := map[string]bool{}
 	for _, c := range cookies {
-		domain := strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(c.Domain), "."), ".")
-		if domain == "" || len(domain) > 253 || strings.ContainsAny(domain, "/ \t\r\n@;") ||
+		// a trailing dot is kept: "example.com." is another host than
+		// "example.com" (canonicalHost)
+		domain := strings.TrimPrefix(strings.ToLower(c.Domain), ".")
+		if domain == "" || domain == "." || strings.HasSuffix(domain, "..") || len(domain) > 254 ||
+			strings.ContainsAny(domain, "/ \t\r\n@;") ||
 			len(c.Name)+len(c.Value) > maxSize || (c.Name == "" && c.Value == "") ||
 			strings.ContainsAny(c.Name, ";=\r\n\x00") || strings.ContainsAny(c.Value, ";\r\n\x00") ||
 			c.Path == "" || c.Path[0] != '/' || len(c.Path) > maxCookiePathLen ||
@@ -615,6 +800,12 @@ func (j *CookieJar) Import(cookies []Cookie) {
 		}
 		if !c.HostOnly && isPublicSuffix(domain) {
 			continue
+		}
+		if !importPrefixOK(&c) {
+			continue
+		}
+		if c.Priority < CookiePriorityLow || c.Priority > CookiePriorityHigh {
+			c.Priority = CookiePriorityMedium
 		}
 		nc := c
 		nc.Domain = domain
@@ -644,4 +835,40 @@ func (j *CookieJar) Import(cookies []Cookie) {
 	for reg := range touched {
 		j.enforceLimits(reg, now)
 	}
+}
+
+// importPrefixOK checks a saved cookie against the cookie name prefix
+// rules setOneP enforces (a nameless one may not pose as prefixed).
+func importPrefixOK(c *Cookie) bool {
+	n := strings.ToLower(c.Name)
+	if c.Name == "" {
+		n = strings.ToLower(c.Value)
+		return !strings.HasPrefix(n, "__secure-") && !strings.HasPrefix(n, "__host-") && !strings.HasPrefix(n, "__http-")
+	}
+	switch {
+	case strings.HasPrefix(n, "__host-") && (!c.Secure || !c.HostOnly || c.Path != "/"):
+		return false
+	case strings.HasPrefix(n, "__secure-") && !c.Secure:
+		return false
+	case (strings.HasPrefix(n, "__http-") || strings.HasPrefix(n, "__host-http-")) && (!c.Secure || !c.HttpOnly):
+		return false
+	}
+	return true
+}
+
+// httpCookiePriority returns the Priority attribute parseSetCookie kept in
+// c.Unparsed ("Priority=low" / "Priority=high").
+func httpCookiePriority(c *http.Cookie) CookiePriority {
+	p := CookiePriorityMedium
+	for _, a := range c.Unparsed {
+		switch a {
+		case "Priority=low":
+			p = CookiePriorityLow
+		case "Priority=high":
+			p = CookiePriorityHigh
+		case "Priority=medium":
+			p = CookiePriorityMedium
+		}
+	}
+	return p
 }

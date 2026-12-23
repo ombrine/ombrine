@@ -429,8 +429,32 @@ func (n *Node) attributeChanged(local, ns, value string, removed bool) {
 
 // ID returns the id attribute.
 func (n *Node) ID() string {
+	if n.rare != nil {
+		v, _ := n.attrNoNSAt("id", &n.rare.idAt)
+		return v
+	}
 	v, _ := n.getAttrNoNS("id")
 	return v
+}
+
+// attrNoNSAt is getAttrNoNS with a remembered position (*at: index+1, 0
+// unknown): selector matching reads the class and id attributes of an
+// element again and again, and a position check is cheaper than a scan of
+// a long attribute list. (Attributes are unique by namespace and local
+// name, so the attribute found at the position is the one a scan finds.)
+func (n *Node) attrNoNSAt(local string, at *int32) (string, bool) {
+	if i := int(*at) - 1; i >= 0 && i < len(n.Attrs) && n.Attrs[i].Name == local && n.Attrs[i].Namespace == "" {
+		return n.Attrs[i].Value, true
+	}
+	for i := range n.Attrs {
+		if n.Attrs[i].Name == local && n.Attrs[i].Namespace == "" {
+			if i < 1<<30 {
+				*at = int32(i + 1)
+			}
+			return n.Attrs[i].Value, true
+		}
+	}
+	return "", false
 }
 
 // SetID sets the id attribute.
@@ -438,6 +462,10 @@ func (n *Node) SetID(id string) { n.SetAttribute("id", id) }
 
 // ClassName returns the class attribute.
 func (n *Node) ClassName() string {
+	if n.rare != nil {
+		v, _ := n.attrNoNSAt("class", &n.rare.classAt)
+		return v
+	}
 	v, _ := n.getAttrNoNS("class")
 	return v
 }
@@ -450,11 +478,17 @@ func (n *Node) ClassList() []string {
 	if n.Type != ElementNode {
 		return nil
 	}
-	src, ok := n.getAttrNoNS("class")
+	r := n.rare
+	if r == nil {
+		if _, ok := n.getAttrNoNS("class"); !ok {
+			return nil
+		}
+		r = n.rareData()
+	}
+	src, ok := n.attrNoNSAt("class", &r.classAt)
 	if !ok {
 		return nil
 	}
-	r := n.rareData()
 	if !r.classValid || r.classSrc != src {
 		r.setClasses(src)
 	}
@@ -504,11 +538,17 @@ func (n *Node) HasClass(name string) bool {
 	if n.Type != ElementNode {
 		return false
 	}
-	src, ok := n.getAttrNoNS("class")
+	r := n.rare
+	if r == nil {
+		if _, ok := n.getAttrNoNS("class"); !ok {
+			return false
+		}
+		r = n.rareData()
+	}
+	src, ok := n.attrNoNSAt("class", &r.classAt)
 	if !ok {
 		return false
 	}
-	r := n.rareData()
 	if !r.classValid || r.classSrc != src {
 		r.setClasses(src)
 	}

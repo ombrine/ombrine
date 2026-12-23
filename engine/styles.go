@@ -99,6 +99,7 @@ func (ds *docState) linkChanged(n *dom.Node) {
 		return // favicons are not shown
 	}
 	ds.linkPreload(n, relL) // rel=preload / modulepreload (preloadlink.go)
+	ds.linkHint(n, relL)    // rel=preconnect / dns-prefetch (hints.go)
 	if !style.IsStylesheetLink(n) || n.HasAttribute("disabled") {
 		if sl := ds.sheets[n]; sl != nil {
 			delete(ds.sheets, n)
@@ -138,13 +139,14 @@ func (ds *docState) linkChanged(n *dom.Node) {
 	}
 	sl := &sheetLoad{link: n, href: u.String(), cors: cors}
 	sl.renderBlock, sl.scriptBlock = ds.sheetBlocking(n)
+	prio := sheetPrio(ds, n)
 	if cors != webapi.CORSNone {
 		// <link crossorigin>: CORS request; a failed CORS check fails
 		// the load (provenance decides CSSOM cssRules access)
 		sl.prov = &fetchProv{}
-		sl.fut = ds.parseSheetOffLoop(sl, ds.fetchCORS(u, netload.DestStyle, cors, sl.prov))
+		sl.fut = ds.parseSheetOffLoop(sl, ds.fetchCORSPrio(u, netload.DestStyle, cors, sl.prov, prio))
 	} else {
-		sl.fut = ds.parseSheetOffLoop(sl, ds.fetchSub(u, netload.DestStyle))
+		sl.fut = ds.parseSheetOffLoop(sl, ds.fetchSubPrio(u, netload.DestStyle, prio))
 	}
 	ds.sheets[n] = sl
 	ds.addBlocker()
@@ -167,6 +169,18 @@ func (ds *docState) sheetBlocking(n *dom.Node) (render, script bool) {
 	parser := n.ParserInserted() || !ds.doc.IsHTML
 	render = parser || hasToken(strings.ToLower(n.GetAttr("blocking")), "render")
 	return render, parser
+}
+
+// sheetPrio is the fetch priority of a <link rel=stylesheet>: the
+// lowest when its media does not match (a print sheet, the media=print
+// async-CSS idiom), as in browsers, so it neither competes with the
+// render-blocking sheets nor holds back images (fetch.go counts only
+// higher-priority sheets as pending style sheets).
+func sheetPrio(ds *docState, n *dom.Node) int {
+	if m := linkMedia(n); m != "" && !ds.mediaMatches(m) {
+		return prioLowest
+	}
+	return prioFor(netload.DestStyle)
 }
 
 // linkMedia returns a <link>'s media attribute, trimmed ("" when absent:

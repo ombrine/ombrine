@@ -75,6 +75,15 @@
 
 ## Known gaps in webapi
 
+- Script run from a mutation record in the middle of a DOM operation (from dom, security review P1-6):
+  `onMutation` runs a not-yet-run inline `<script>` from the childList record of the *removal* of one
+  of its children (`maybeRunScript` on any childList record of the script), i.e. inside the removal
+  half of a node move. dom now re-validates the insertion afterwards (Chromium's
+  RecheckNodeInsertionStructuralPrereq; the move is abandoned or throws), so the tree can no longer
+  become cyclic, but the script still observes a half-done operation. Chromium only prepares a script
+  from children-changed on child *insertion*, and runs it after the outermost DOM operation; consider
+  restricting `maybeRunScript` to records with added nodes and deferring it until the dom call returns.
+
 - WindowProxy identity: proxies are cached per target Window
   (frames.go windowValue), not per browsing context, so
   `iframe.contentWindow` (and `frames[i]`) is a different object after
@@ -90,6 +99,12 @@
 - No `storage` event. No SharedWorker or service workers (deliberately
   absent: `typeof SharedWorker === "undefined"`, no
   `navigator.serviceWorker`).
+- Back/forward cache and workers: script cannot be suspended mid-task
+  (Chromium pauses frozen workers with a V8 interrupt). A frozen page's
+  worker parks at its next task boundary or inside its next network call
+  (freezeGate); one still running script 100 ms after the freeze gets the
+  page evicted (bfcache.go). A js Runtime pause hook would let a long
+  task be frozen in place instead.
 - Workers: the script is fetched with destination "script", because
   netload has no "worker" destination (see Requests for netload).
   WebSocket in a worker applies webapi's own Mixed Content / HSTS check
@@ -197,9 +212,9 @@
   MLKEM768-X25519 and MLKEM1024-P384, encapsulate*/decapsulate*,
   getPublicKey, `SubtleCrypto.supports()` and the raw-* formats; AES
   accepts 192-bit keys (Chromium refuses them, the spec and WPT do not).
-  **Needs a decision** (the Go standard library lacks the primitive, so
-  they fail with NotSupportedError like unknown names; implementing them
-  means hand-written crypto or a new dependency such as x/crypto):
+  **Decided (2026-12-23): Go standard library only for now.** These stay
+  NotSupportedError like unknown names (the standard library lacks the
+  primitive; no hand-written crypto, no x/crypto):
   ML-KEM-512, SLH-DSA (all parameter sets), ChaCha20-Poly1305 (crypto/hpke
   has it but keeps it private), AES-OCB, Argon2d/Argon2i/Argon2id,
   TurboSHAKE128/256 and KangarooTwelve (KT128/KT256; 12-round Keccak is
@@ -553,6 +568,21 @@ Found with the engine stress tests (`BROWSER_STRESS=1 CGO_ENABLED=1 go test
   heap limit: js has no external-memory charge (requested in
   js/TODO.md). Blob/ArrayBuffer copies made from a consumed body are
   then outside both.
+- (2026-12-23, security review P2-8/P3-9) Now charged to the page budget:
+  script-built Blob/File bytes (`netBudget.allocCharged`, charged before
+  allocation; a slice shares its parent only while it covers at least half
+  of it, else copies), blob URL entries (8192 per page; the store counts the
+  bytes an entry pins), queued BroadcastChannel deliveries (data + 256 bytes
+  per destination task, at most maxPortQueue per destination channel),
+  IndexedDB values staged by a transaction (released when it ends; a
+  transaction staging more than the bucket quota fails put/add/update with
+  QuotaExceededError), Web Crypto jobs queued off the loop (input copy and
+  output; a job that does not fit runs at once on the loop). Left: Blobs deserialized
+  from IndexedDB (`idb_value.go` stBlob, `bytes.Clone`) and Blobs built
+  by FormData parsing are not charged; a full budget whose charges were
+  dropped by script less than 100 ms earlier fails a synchronous Blob
+  allocation instead of collecting again (rate limit of the synchronous
+  collection, `syncGCInterval`).
 - Not scheduled yet: webapi's own dynamic-script fetches (only when the
   engine sets no `OnScriptInserted`), worker script/importScripts/module
   fetches (synchronous on the worker goroutine, one at a time), and
@@ -933,3 +963,20 @@ the sources from that map. Remaining: dynamic import() and import maps
 registered after a prefetch started (the prefetch resolves with the
 import map at that moment; LoadModule refetches if the URL differs).
 
+
+## Image decode admission (image security fixes, 2026-12-23)
+engine now admits every page image decode through a process-wide
+scheduler (engine/decodesched.go: slots + working bytes, per-page share)
+and charges the decoder's real working set (imagecodec.DecodeInfo
+WorkingBytes, e.g. ~10-20 B/px for AVIF) before decoding; decodes can be
+stopped (imagecodec.Options.Stop). createImageBitmap(blob)
+(canvas_image.go decodeImageBytes) still uses its own decodeSem (2 per
+process), charges nothing for the working set and cannot be stopped when
+the document goes away. Needs: an engine hook (e.g. on the host
+interface) to acquire the shared decode admission with DecodeInfo's
+WorkingBytes and the document's stop, instead of decodeSem.
+
+## Request from engine (compositor-thread scrolling, threadscroll agent, 2026-12-23)
+- A per-document count of registered wheel/mousewheel listeners (and of non-passive ones), exposed to
+  the engine: engine/compositor.go recomputes wheel regions by walking the box tree; with a zero count
+  it could skip the walk (most pages).

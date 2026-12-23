@@ -876,6 +876,15 @@ type moduleLoader struct{ w *Window }
 
 func (m *moduleLoader) ResolveModule(spec, referrer string) (string, error) {
 	base := m.w.baseURL()
+	if referrer != "" && m.w.mutedScript(referrer) {
+		// HTML "create a classic script": the base URL of a script with
+		// muted errors is about:blank, against which no relative
+		// specifier resolves (and no import map scope matches)
+		if strings.HasPrefix(spec, "/") || strings.HasPrefix(spec, "./") || strings.HasPrefix(spec, "../") {
+			return "", fmt.Errorf("Failed to resolve module specifier %q", spec)
+		}
+		referrer = "about:blank"
+	}
 	if referrer != "" {
 		if u, err := netload.ParseURL(referrer); err == nil {
 			base = u

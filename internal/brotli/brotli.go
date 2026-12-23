@@ -1,8 +1,9 @@
 // Package brotli implements a pure-Go decoder for the Brotli compressed data
-// format (RFC 7932). It decodes whole in-memory streams only, with a caller
-// supplied cap on the decompressed size. It is used by netload for the
-// "br" Content-Encoding; gfx/text keeps its own copy for WOFF2 (see
-// README.md).
+// format (RFC 7932): Decode for whole in-memory streams and Reader for
+// incremental decoding (reader.go), both with a caller supplied cap on
+// the decompressed size. It is used by netload for the "br"
+// Content-Encoding; gfx/text keeps its own copy (whole streams only) for
+// WOFF2 (see README.md).
 package brotli
 
 import (
@@ -11,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 )
 
 //go:embed dictionary.bin
@@ -70,32 +72,95 @@ type bitReader struct {
 	pos   int // virtual byte position (may run past len(src) by padding)
 	val   uint64
 	nbits uint
+	pad   int // zero bytes loaded past the end of the input
+
+	// Streaming input (Reader): src is a window of the input that refill
+	// replaces; r == nil means src is the whole input.
+	r   io.Reader
+	buf []byte
+	eof bool  // r has no more data
+	err error // read error from r (not io.EOF)
 }
 
-func (br *bitReader) fill() {
+// fill loads input bytes until val holds more than 56 bits. Past the end
+// of the input it loads zero padding (overrun reports consuming it). In
+// streaming mode it stops at the end of the buffered input once val holds
+// at least need bits, so it never waits for input that is not needed yet
+// (a flushed prefix of a stream decodes before the rest arrives).
+func (br *bitReader) fill(need uint) {
 	for br.nbits <= 56 {
 		var b byte
-		if br.pos < len(br.src) {
+		switch {
+		case br.pos < len(br.src):
 			b = br.src[br.pos]
+			br.pos++
+		case br.r == nil:
+			br.pos++
+			br.pad++
+		default:
+			if br.nbits >= need {
+				return
+			}
+			if br.refill() {
+				continue
+			}
+			br.pad++
 		}
 		br.val |= uint64(b) << br.nbits
-		br.pos++
 		br.nbits += 8
 	}
 }
+
+// refill reads the next piece of a streamed input into src; false at the
+// end of the input (or on a read error, kept in err).
+func (br *bitReader) refill() bool {
+	if br.r == nil || br.eof {
+		return false
+	}
+	if br.buf == nil {
+		br.buf = make([]byte, readBufSize)
+	}
+	for tries := 0; tries < 100; tries++ {
+		n, err := br.r.Read(br.buf)
+		if err != nil {
+			br.eof = true
+			if err != io.EOF {
+				br.err = err
+			}
+		}
+		if n > 0 {
+			br.src, br.pos = br.buf[:n], 0
+			return true
+		}
+		if br.eof {
+			return false
+		}
+	}
+	br.eof, br.err = true, io.ErrNoProgress
+	return false
+}
+
+// drained reports whether a streamed input has no buffered byte left
+// (the next refill may block).
+func (br *bitReader) drained() bool { return br.r != nil && br.pos >= len(br.src) }
 
 // bitPos returns the number of bits consumed so far.
 func (br *bitReader) bitPos() int { return br.pos*8 - int(br.nbits) }
 
 // overrun reports whether more bits were consumed than the input holds.
-func (br *bitReader) overrun() bool { return br.bitPos() > len(br.src)*8 }
+func (br *bitReader) overrun() bool {
+	if br.r == nil {
+		return br.bitPos() > len(br.src)*8
+	}
+	return br.pad*8 > int(br.nbits)
+}
 
 func (br *bitReader) read(n uint) uint32 {
 	if n == 0 {
 		return 0
 	}
 	if br.nbits < n {
-		br.fill()
+		br.fill(n)
 	}
 	v := uint32(br.val & (1<<n - 1))
 	br.val >>= n
@@ -105,7 +170,7 @@ func (br *bitReader) read(n uint) uint32 {
 
 func (br *bitReader) peek(n uint) uint32 {
 	if br.nbits < n {
-		br.fill()
+		br.fill(n)
 	}
 	return uint32(br.val & (1<<n - 1))
 }
@@ -117,8 +182,7 @@ func (br *bitReader) skip(n uint) {
 
 // alignZero skips to the next byte boundary; the padding must be zero.
 func (br *bitReader) alignZero() bool {
-	pad := uint((8 - br.bitPos()%8) % 8)
-	return br.read(pad) == 0
+	return br.read(br.nbits%8) == 0
 }
 
 // seekByte resets the reader to an absolute byte position (must be aligned).
@@ -126,6 +190,33 @@ func (br *bitReader) seekByte(p int) {
 	br.pos = p
 	br.val = 0
 	br.nbits = 0
+	br.pad = 0
+}
+
+// takeAligned returns up to n input bytes at a byte boundary: first the
+// whole bytes held in val, then buffered input, refilling (blocking) only
+// when nothing is buffered. It returns nil at the end of the input. The
+// slice is valid until the next call.
+func (br *bitReader) takeAligned(n int, tmp *[8]byte) []byte {
+	if real := int(br.nbits/8) - br.pad; br.nbits >= 8 && real > 0 {
+		k := min(n, real)
+		for i := 0; i < k; i++ {
+			tmp[i] = byte(br.val)
+			br.val >>= 8
+			br.nbits -= 8
+		}
+		return tmp[:k]
+	}
+	if br.pad > 0 {
+		return nil
+	}
+	if br.pos >= len(br.src) && !br.refill() {
+		return nil
+	}
+	k := min(n, len(br.src)-br.pos)
+	s := br.src[br.pos : br.pos+k]
+	br.pos += k
+	return s
 }
 
 // ---------------------------------------------------------------------------
@@ -225,12 +316,21 @@ func (h *huffman) decode(br *bitReader) int {
 		return int(h.single)
 	}
 	if br.nbits < maxCodeLen {
-		br.fill()
+		br.fill(0)
 	}
 	e := h.table[br.val&(1<<rootBits-1)]
-	if l := e & 0xff; l != 0 {
+	if l := e & 0xff; l != 0 && uint(l) <= br.nbits {
 		br.skip(uint(l))
 		return int(e >> 8)
+	}
+	if br.nbits < maxCodeLen {
+		// streaming: the code continues in input not buffered yet
+		br.fill(maxCodeLen)
+		e = h.table[br.val&(1<<rootBits-1)]
+		if l := e & 0xff; l != 0 {
+			br.skip(uint(l))
+			return int(e >> 8)
+		}
 	}
 	// Slow canonical decode, bit by bit (MSB of code first).
 	code, first, index := 0, 0, 0

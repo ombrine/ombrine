@@ -295,7 +295,10 @@ func (w *Window) installLocation() {
 		return js.Undefined
 	})
 	loc.UnforgeableMethod("reload", 0, func(c *Call) js.Value {
-		w.host.Navigate(w.docURL().String(), true)
+		// A real reload (HTML "reload" the navigable): navigation type
+		// "reload" and the reload cache mode, not a replace navigation.
+		// The host's HistoryGo(0) reloads this window's own navigable.
+		w.host.HistoryGo(0)
 		return js.Undefined
 	})
 	loc.UnforgeableMethod("toString", 0, func(c *Call) js.Value { return Str(cur().String()) })

@@ -168,6 +168,7 @@ func (t *axisTemplate) resolveAxis(sl, el css.GridLine) axisPos {
 		return p
 	}
 	// Limit the grid: clamp lines, keeping at least one track.
+	maxLine := t.limit()
 	p.s = clampInt(p.s, -maxLine, maxLine)
 	p.e = clampInt(p.e, -maxLine, maxLine)
 	if p.s >= p.e {
@@ -324,6 +325,7 @@ func (g *grid) place() {
 			minorBase = mnr[i].s
 		}
 	}
+	maxLine := min(g.colT.limit(), g.rowT.limit())
 	o := &occupancy{base: majorBase, budget: 20_000_000}
 	placed := make([]bool, n)
 

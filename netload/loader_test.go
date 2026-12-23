@@ -244,7 +244,8 @@ func TestCookieJarRules(t *testing.T) {
 		now = now.Add(time.Second)
 		set("https://cap.example/", fmt.Sprintf("k%d=v", i))
 	}
-	if n := strings.Count(hdr("https://cap.example/"), "="); n != 10 {
+	// over the cap the domain is purged to 5/6 of it (Chromium: 180 -> 150)
+	if n := strings.Count(hdr("https://cap.example/"), "="); n != 9 {
 		t.Errorf("per-domain cap: %d cookies", n)
 	}
 	if !strings.Contains(hdr("https://cap.example/"), "k24=v") || strings.Contains(hdr("https://cap.example/"), "k0=v") {

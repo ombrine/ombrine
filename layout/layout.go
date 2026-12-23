@@ -48,6 +48,7 @@ type Tree struct {
 	ovEsc   []ovEscape // computeOverflow: escaped abspos overflow awaiting its containing block
 
 	anchorMem *anchorMem // last successful position options (anchor.go), shared along the lineage
+	anchored  bool       // an anchor-positioned box was laid out in this tree's lineage (RestylePaint)
 
 	lc       *lctx // fonts for painting
 	paintGen int
@@ -59,15 +60,22 @@ type Tree struct {
 	svgCache      map[svgRasterKey]*image.RGBA // rasterized SVG CSS images
 	svgCacheBytes int
 
+	// grid memory (gridmem.go): estimated bytes the grid containers'
+	// track data keeps alive, and the pass that last recounted it
+	gridBytes   int
+	gridRecount uint32
+
 	// Selection, when set, is highlighted by Paint (::selection colors).
 	Selection *Selection
 
 	// tiled paint cache support (bands.go)
 	split       splitInfo
 	styleHashes map[*css.ComputedStyle]uint64
-	// oldStyleHashes are the previous tree's (read only: styles carry
-	// over between layouts, their hashes too)
-	oldStyleHashes map[*css.ComputedStyle]uint64
+	// oldStyleHashes are the hashes of earlier trees of the lineage, the
+	// newest first (read only: styles carry over between layouts, their
+	// hashes too). Trees that hashed nothing (layouts forced by script
+	// between frames) are skipped, so their next tree keeps the cache.
+	oldStyleHashes [2]map[*css.ComputedStyle]uint64
 	nonce          uint64
 
 	textMaps map[*Box]*textMap // text offset maps (selection queries)
@@ -88,6 +96,8 @@ type Tree struct {
 	oldImg    map[*dom.Node]bool // <img> elements whose image changed since the previous tree (NoteImagesChanged)
 	imgDirty  map[*dom.Node]bool // NoteImagesChanged since this layout
 	epoch     uint64             // resolver change epoch the boxes were built at (style.Resolver.ChangeEpoch)
+	unrec     uint64             // the document's UnrecordedVersion then (form control state; prebuild.go)
+	oldUnrec  uint64             // the previous tree's unrec
 	keepPass  uint32             // carry pass of this layout pass (Box.kept; 0: nothing kept)
 	geo       uint32             // layout pass whose clean roots the whole-tree passes skip (cleanRoot; 0 outside layoutWith)
 	env       *spEnv             // shared with the trees of the same lineage (display.go)
@@ -126,6 +136,8 @@ type lctx struct {
 	fontGen   uint64 // generation of fonts when this layout started
 	gen       int
 	absq      map[*Box][]*Box // containing block → pending abspos boxes
+	absIn     map[*Box]*Box   // pending abspos box → the containing block it is queued with (registerAbs)
+	tracks    *trackMeter     // tracks of the grid layouts in progress (gridmem.go)
 	fixedq    []*Box
 	icb       *Box // root box (initial containing block owner)
 	depth     int
@@ -192,15 +204,22 @@ func layoutWith(doc *dom.Document, r *style.Resolver, res resource.Provider, vp 
 	if prev != nil && !fresh {
 		if prev.doc == doc {
 			t.anchorMem = prev.anchorMem // anchor.go
+			t.anchored = prev.anchored
+		}
+		// style hashes depend on the (immutable) styles only
+		if len(prev.styleHashes) == 0 {
+			t.oldStyleHashes = prev.oldStyleHashes
+		} else {
+			t.oldStyleHashes = [2]map[*css.ComputedStyle]uint64{prev.styleHashes, prev.oldStyleHashes[0]}
 		}
 		if prev.reusable(doc, r, res, vp) {
-			t.old, t.oldIdx, t.oldEpoch = prev.Root, prev.boxOf, prev.epoch
+			t.old, t.oldIdx, t.oldEpoch, t.oldUnrec = prev.Root, prev.boxOf, prev.epoch, prev.unrec
 			t.oldImg = prev.imgDirty
 			// carried boxes keep their spatial nodes, which reach the tree
 			// through the lineage's env (assign points it at t)
 			t.env, t.rootSp, t.fixedSp = prev.env, prev.rootSp, prev.fixedSp
-			t.oldStyleHashes = prev.styleHashes
 			t.svgCache, t.svgCacheBytes = prev.svgCache, prev.svgCacheBytes
+			t.gridBytes = prev.gridBytes // carried grid boxes keep their tracks
 			t.prevAnon, t.prevProp = prev.anon, prev.prop
 			prev.consumed = true
 		}
@@ -318,10 +337,10 @@ func layoutWith(doc *dom.Document, r *style.Resolver, res resource.Provider, vp 
 func (t *Tree) layoutPass(vsbKnown bool) {
 	// the boxes of the previous pass (or of the previous tree) are
 	// carried into this one where nothing changed (incremental.go)
-	old, oldIdx, since := t.Root, t.boxOf, t.epoch
+	old, oldIdx, since, unrec := t.Root, t.boxOf, t.epoch, t.unrec
 	var imgs map[*dom.Node]bool // (later passes: no image changed since the previous pass)
 	if old == nil {
-		old, oldIdx, since, imgs = t.old, t.oldIdx, t.oldEpoch, t.oldImg
+		old, oldIdx, since, imgs, unrec = t.old, t.oldIdx, t.oldEpoch, t.oldImg, t.oldUnrec
 	}
 	t.old, t.oldIdx, t.oldImg = nil, nil, nil
 	if t.fresh || t.noReuse || t.lc != nil && t.lc.degraded > 0 {
@@ -336,8 +355,11 @@ func (t *Tree) layoutPass(vsbKnown bool) {
 		// (prebuild.go: unchanged subtrees are not visited)
 		t.epoch = t.r.ChangeEpoch()
 	}
+	if t.doc != nil {
+		t.unrec = t.doc.UnrecordedVersion()
+	}
 	if old != nil && t.buildRoot == nil {
-		t.pre = t.prepareReuse(old, oldIdx, since, imgs) // prebuild.go
+		t.pre = t.prepareReuse(old, oldIdx, since, imgs, since == 0 || unrec != t.unrec) // prebuild.go
 	}
 	vp := t.vp
 	bd := &builder{t: t, r: t.r}

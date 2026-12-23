@@ -69,11 +69,22 @@ type docState struct {
 	loadFiredAtomic atomic.Bool
 	intr            atomic.Value // interrupter of the script window
 
+	// pl bounds the memory of unconsumed preloads (preloadbudget.go)
+	pl preloadMem
+	// openStyles: <style> elements the parser has not closed (styleblock.go)
+	openStyles []*dom.Node
+
 	// subresources
 	preloads map[preloadKey]*future
 	// linkPreloads: the request each <link rel=preload/modulepreload>
 	// started (preloadlink.go)
 	linkPreloads map[*dom.Node]linkPreloadState
+	// hints: origins of <link rel=preconnect/dns-prefetch> and Link
+	// header hints already started (hints.go), with their kind
+	hints map[string]bool
+	// preloadNoCompile: the preload being started is for a module
+	// script (no early classic compile, scripts.go)
+	preloadNoCompile bool
 	// renderBlockScripts counts blocking=render module scripts whose
 	// graph is being fetched (modgraph.go)
 	renderBlockScripts int
@@ -96,9 +107,10 @@ type docState struct {
 	wfonts       *docFonts // web fonts and the document font database (webfonts.go)
 	images       map[string]*imgEntry
 	imgNodes     map[*dom.Node]string
-	imgPending   map[*dom.Node]string // pending image requests (imageKey) of <img> elements
-	lazy         lazyState            // deferred loading=lazy images (lazyimg.go)
-	owner        *nodeOwner           // the document's identity in node user data (imgnode.go)
+	imgByKey     map[string]map[*dom.Node]struct{} // imgNodes by request key (imgnode.go)
+	imgPending   map[*dom.Node]string              // pending image requests (imageKey) of <img> elements
+	lazy         lazyState                         // deferred loading=lazy images (lazyimg.go)
+	owner        *nodeOwner                        // the document's identity in node user data (imgnode.go)
 	resCount     int
 	resBytes     int64
 	resGen       uint64
@@ -141,6 +153,7 @@ type docState struct {
 	scrollX, scrollY     float64
 	elemScroll           map[*dom.Node][2]float64
 	elemScrollGen        uint64      // bumped by element scrolling (tile cache)
+	wheel                wheelState  // wheel regions for the compositor (compositor.go)
 	restoreScroll        *[2]float64 // persisted scroll position still to restore (traversal, reload)
 	restoreDone          bool        // restoreScroll was applied or cancelled
 	traversal            *histEntry  // same-document traversal in progress (fireTraversal)
@@ -207,6 +220,7 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 		base = parent.ctx
 	}
 	ctx, cancel := context.WithCancel(base)
+	ctx = withDocBytes(ctx, &docBytes{}) // fetch.go: this document's own byte cap
 	scripting := p.cfg.ScriptingEnabled && windowFactory != nil
 	// realm: the document gets a script window. A sandboxed frame without
 	// allow-scripts still has one (as in browsers: a same-origin parent
@@ -502,6 +516,7 @@ func (ds *docState) loadResponse(resp *netload.Response) {
 		return
 	}
 	header := resp.Header.Get("Content-Type")
+	ds.linkHeaderHints(resp) // Link: rel=preconnect / dns-prefetch (hints.go)
 	switch {
 	case isXMLDocMIME(ct):
 		ds.loadXML(resp, ct) // xmldoc.go
@@ -558,6 +573,8 @@ const parseChunk = 64 << 10
 // setParser tells the script window about the active parser
 // (document.write).
 func (ds *docState) setParser() {
+	ds.res.StyleOpen = ds.styleOpen // styleblock.go
+	ds.flushOpenStyles()
 	if ps, ok := ds.win.(interface{ SetParser(*htmlp.Parser) }); ok {
 		ps.SetParser(ds.parser)
 	}
@@ -595,6 +612,7 @@ func (ds *docState) parseStep() {
 	if ds.unloaded || ds.aborted || ds.parseDone {
 		return
 	}
+	defer ds.flushOpenStyles() // <style> elements the chunk closed (styleblock.go)
 	waiting := ds.streamWaiting()
 	if avail := len(ds.parseSrc); ds.parsePos < avail {
 		end := ds.parsePos + parseChunk
@@ -672,6 +690,7 @@ func (ds *docState) abortParsing() {
 	ds.loadFired = true
 	ds.loadFiredAtomic.Store(true)
 	ds.fontsEnvironmentReady()
+	ds.flushOpenStyles()
 }
 
 // finishParsing runs "the end": readyState=interactive, deferred scripts,
@@ -737,6 +756,7 @@ func (ds *docState) checkLoad() {
 	ds.setReadyState("complete")
 	ds.win.FireLifecycle("load")
 	ds.checkpoint()
+	ds.schedulePreloadSweep() // unconsumed preloads expire (preloadbudget.go)
 	ds.win.FireLifecycle("pageshow")
 	ds.checkpoint()
 	if ds.restoreScroll != nil {

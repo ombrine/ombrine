@@ -18,7 +18,8 @@ func PredictCfL(chroma []uint16, cstride int, luma []uint16, lstride int, startX
 	if txSz < 0 || txSz >= TX_SIZES_ALL || subX < 0 || subX > 1 || subY < 0 || subY > 1 ||
 		!validBitDepth(bitDepth) || cstride <= 0 || lstride <= 0 || cstride > maxCoord ||
 		lstride > maxCoord || startX < 0 || startY < 0 || startX > maxCoord || startY > maxCoord ||
-		maxLumaW < 1<<subX || maxLumaH < 1<<subY || maxLumaW > 2*maxCoord || maxLumaH > 2*maxCoord {
+		maxLumaW < 1<<subX || maxLumaH < 1<<subY || maxLumaW > 2*maxCoord || maxLumaH > 2*maxCoord ||
+		!fitsIndex(startY+64, cstride) || !fitsIndex(maxLumaH+2, lstride) {
 		return
 	}
 	if alpha == 0 {

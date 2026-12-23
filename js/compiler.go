@@ -115,7 +115,8 @@ func stackEffect(op int32, args []int32) int {
 		opJumpIfFalse, opJumpIfTrue, opThrow, opArrayPush, opArraySpread, opDefineFieldName, opCopyData, opSetProtoLit,
 		opGetElem, opDeleteElem, opIn, opPrivateIn, opGetSuper, opGetPrivate, opSetHome, opSetClassFields, opThrowSuperTwice,
 		opAdd, opSub, opMul, opDiv, opMod, opExp, opBitAnd, opBitOr, opBitXor, opShl, opSar, opShr,
-		opEq, opNe, opSeq, opSne, opLt, opGt, opLe, opGe, opInstanceOf, opReturn, opPutProp, opImportCall, opPutRef:
+		opEq, opNe, opSeq, opSne, opLt, opGt, opLe, opGe, opInstanceOf, opReturn, opPutProp, opImportCall, opPutRef,
+		opCaseJump:
 		return -1
 	case opDup, opPick, opUndef, opNull, opTrue, opFalse, opEmpty, opInt, opConst, opGetLocal, opGetLocalChk,
 		opGetArg, opGetEnv, opGetEnvChk, opGetGlobal, opGetGlobalTypeof, opGetName, opTypeofName, opDeleteName,
@@ -642,7 +643,13 @@ func (c *compiler) envDepth(b *binding) int32 {
 // ---- variable access ----
 
 func (c *compiler) resolve(name string) resolution {
-	return resolveIn(c.scope, name)
+	r := resolveIn(c.scope, name)
+	if r.crossFn && (r.b.loc == locReg || r.b.loc == locArg) {
+		// the analysis did not see this reference (the binding would be
+		// captured): a register index is only valid in its own frame
+		c.errorf(0, "internal error: "+name+" resolves to a register of an enclosing function")
+	}
+	return r
 }
 
 func (c *compiler) needsTDZCheck(b *binding, r resolution, pos int) bool {
@@ -1535,10 +1542,11 @@ func (c *compiler) switchStmt(s *syntax.SwitchStmt, labels []string) {
 			defaultIdx = i
 			continue
 		}
-		c.emit(opGetLocal, int32(r))
+		// one instruction compares the case value with the discriminant
+		// (=== has no side effects, so operand order does not matter):
+		// obfuscated code dispatches through switches of hundreds of cases
 		c.expr(cs.Test)
-		c.emit(opSeq)
-		c.emitJumpOp(opJumpIfTrue, caseLabels[i])
+		c.emitJumpOp(opCaseJump, caseLabels[i], int32(r))
 	}
 	if defaultIdx >= 0 {
 		c.jump(caseLabels[defaultIdx])

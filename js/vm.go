@@ -37,6 +37,7 @@ type vm struct {
 	handlers []handler
 	pool     []*frame
 	reentry  int
+	kics     *[keyedICs]keyedIC // getelem with string keys (see keyedGet)
 }
 
 func newVM(rt *Runtime) *vm {
@@ -440,6 +441,43 @@ outer:
 				e.slots[insns[pc+2]] = stack[sp]
 				pc += 3
 				continue
+			case opFEnvBitXor, opFEnvChkBitXor:
+				e := f.env
+				for d := insns[pc+1]; d > 0; d-- {
+					e = e.parent
+				}
+				// (a number is never the TDZ marker)
+				if v, a := e.slots[insns[pc+2]], stack[sp-1]; v.kind == KindNumber && a.kind == KindNumber {
+					if x, y := a.num, v.num; x >= -9007199254740992 && x <= 9007199254740992 && y >= -9007199254740992 && y <= 9007199254740992 {
+						stack[sp-1] = Value{kind: KindNumber, num: float64(int32(int64(x)) ^ int32(int64(y)))}
+						if op == opFEnvBitXor {
+							pc += 4
+						} else {
+							pc += 5
+						}
+						continue
+					}
+				}
+			case opFEnvJumpTK:
+				e := f.env
+				for d := insns[pc+1]; d > 0; d-- {
+					e = e.parent
+				}
+				v := e.slots[insns[pc+2]]
+				if t, ok := fastTruthy(v); ok {
+					if t {
+						stack[sp] = v
+						sp++
+						pc = int(insns[pc+4])
+					} else {
+						pc += 5
+					}
+					continue
+				}
+				stack[sp] = v
+				sp++
+				pc += 3
+				continue
 			case opGetEnvChk:
 				e := f.env
 				for d := insns[pc+1]; d > 0; d-- {
@@ -775,8 +813,11 @@ outer:
 				}
 			case opBitAnd, opBitOr, opBitXor, opShl, opSar, opShr:
 				if a, b := stack[sp-2], stack[sp-1]; a.kind == KindNumber && b.kind == KindNumber {
-					if x, y := a.num, b.num; x >= -2147483648 && x <= 2147483647 && y >= -2147483648 && y <= 2147483647 {
-						xi, yi := int32(x), int32(y)
+					// |x|, |y| <= 2^53: ToInt32 is truncation then wrapping to
+					// 32 bits, which int32(int64(x)) does (uint32 values of
+					// hash code reach 2^32)
+					if x, y := a.num, b.num; x >= -9007199254740992 && x <= 9007199254740992 && y >= -9007199254740992 && y <= 9007199254740992 {
+						xi, yi := int32(int64(x)), int32(int64(y))
 						var r float64
 						switch op {
 						case opBitAnd:
@@ -887,6 +928,23 @@ outer:
 					pc += 2
 				}
 				continue
+			case opCaseJump:
+				eq, ok := fastStrictEquals(stack[sp-1], stack[f.lb+int(insns[pc+1])])
+				if !ok {
+					break
+				}
+				if !eq {
+					sp--
+					stack[sp] = Value{}
+					pc += 3
+					continue
+				}
+				if t := int(insns[pc+2]); t > pc || rt.interruptFlag.Load() == 0 {
+					sp--
+					stack[sp] = Value{}
+					pc = t
+					continue
+				}
 			case opJumpIfEqInt:
 				if lv := stack[f.lb+int(insns[pc+1])]; lv.kind == KindNumber && lv.num == float64(insns[pc+2]) {
 					pc = int(insns[pc+3])
@@ -1124,8 +1182,8 @@ outer:
 					continue
 				}
 			case opBitNot:
-				if a := stack[sp-1]; a.kind == KindNumber && a.num >= -2147483648 && a.num <= 2147483647 {
-					stack[sp-1] = Value{kind: KindNumber, num: float64(^int32(a.num))}
+				if a := stack[sp-1]; a.kind == KindNumber && a.num >= -9007199254740992 && a.num <= 9007199254740992 {
+					stack[sp-1] = Value{kind: KindNumber, num: float64(^int32(int64(a.num)))}
 					pc++
 					continue
 				}
@@ -1778,11 +1836,24 @@ redispatch:
 		pc += 2
 
 	case opNewObject:
+		// literals and closures allocate in straight-line code with no
+		// back edge or call to poll at: stop here once the entry is
+		// interrupted (e.g. by the memory limit hit in a long literal)
+		if rt.interruptFlag.Load() != 0 {
+			if err = rt.checkInterrupt(); err != nil {
+				goto throw
+			}
+		}
 		rt.alloc(allocObject)
 		o := newObjectSlots(rt.emptyShape, rt.objectProto, int(insns[pc+1]))
 		vm.push(Value{kind: KindObject, ref: o})
 		pc += 2
 	case opNewArray:
+		if rt.interruptFlag.Load() != 0 {
+			if err = rt.checkInterrupt(); err != nil {
+				goto throw
+			}
+		}
 		n := int(insns[pc+1])
 		rt.alloc(allocObject + 32*n)
 		vm.push(rt.newArray(n).Value())
@@ -1919,6 +1990,11 @@ redispatch:
 		pc += 2
 
 	case opClosure:
+		if rt.interruptFlag.Load() != 0 {
+			if err = rt.checkInterrupt(); err != nil {
+				goto throw
+			}
+		}
 		vm.push(rt.makeClosure(code.funcs[insns[pc+1]], f.env, f.fn).Value())
 		pc += 2
 	case opClass:
@@ -2704,6 +2780,21 @@ redispatch:
 		} else {
 			pc += 4
 		}
+	case opCaseJump:
+		vm.sp--
+		v := vm.stack[vm.sp]
+		vm.stack[vm.sp] = Value{}
+		if strictEquals(v, vm.stack[f.lb+int(insns[pc+1])]) {
+			t := int(insns[pc+2])
+			if t <= pc && rt.interruptFlag.Load() != 0 {
+				if err = rt.checkInterrupt(); err != nil {
+					goto throw
+				}
+			}
+			pc = t
+		} else {
+			pc += 3
+		}
 
 	case opThrow:
 		var v Value
@@ -2944,6 +3035,12 @@ redispatch:
 			}
 		}
 		op = opThis
+		goto redispatch
+	case opFEnvJumpTK, opFEnvBitXor:
+		op = opGetEnv
+		goto redispatch
+	case opFEnvChkBitXor:
+		op = opGetEnvChk
 		goto redispatch
 	case opFArgGetProp, opFLocalGetProp:
 		var a Value
@@ -3553,6 +3650,14 @@ func fastStrictEquals(a, b Value) (eq, ok bool) {
 			return true, true
 		} else if as.n != bs.n {
 			return false, true
+		} else if as.left == nil && bs.left == nil {
+			// both flat: compare the bytes here (switch statements over
+			// string cases compare same-length strings in a row; the
+			// first byte settles most of them without a memequal call)
+			if a, b := as.s, bs.s; len(a) != len(b) || len(a) > 0 && a[0] != b[0] {
+				return false, true
+			}
+			return as.s == bs.s, true
 		}
 	}
 	return false, false

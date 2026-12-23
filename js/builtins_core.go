@@ -21,6 +21,11 @@ func (rt *Runtime) functionToString(fo *Object) *jsString {
 		}
 	}
 	name := ""
+	if fd != nil && fd.kind == fkBound {
+		// "bound f" is not a PropertyName: the NativeFunction syntax
+		// allows no name here (V8 prints this too)
+		return newStringFromGo("function () { [native code] }")
+	}
 	if v, ok := fo.getOwnDataNoSide(wkey("name")); ok && v.kind == KindString {
 		name = v.str().GoString()
 	}

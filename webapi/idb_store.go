@@ -3,6 +3,10 @@ package webapi
 // IndexedDB object stores, indexes, cursors and key ranges.
 
 import (
+	"math"
+	"runtime"
+	"sync/atomic"
+
 	"browser/dom"
 	"browser/js"
 	"browser/profile/idb"
@@ -153,12 +157,72 @@ func (c *Call) cloneForStore(t *idbTxn, v js.Value) *sval {
 	return s
 }
 
-func (c *Call) encodeStored(s *sval) []byte {
+// encodeStored encodes a value to store in t (op of iface: error
+// messages) and stages its bytes in t.
+func (c *Call) encodeStored(t *idbTxn, op, iface string, s *sval) []byte {
+	t.stageCheck(c, op, iface, 0)
 	b, err := encodeSval(s)
 	if err != nil {
 		c.DOMError("DataCloneError", "Failed to execute on 'IDBObjectStore': The value could not be cloned for storage.")
 	}
+	t.stageCheck(c, op, iface, int64(cap(b)))
 	return b
+}
+
+// Staged values: a value written by put/add/update is held in Go memory
+// (the request, then the backend transaction) until the transaction
+// ends, and the quota is only checked at commit. The staged bytes are
+// charged to the page budget until then, and a transaction that stages
+// more than the bucket's whole quota (it cannot commit, overwrites
+// aside) fails the write with QuotaExceededError instead of growing.
+
+// idbStageQuery is the staged size from which a transaction looks up the
+// bucket quota.
+const idbStageQuery = 8 << 20
+
+// idbStage is the page budget charge of a transaction's staged values.
+type idbStage struct {
+	nb *netBudget
+	n  atomic.Int64
+}
+
+func (s *idbStage) release() {
+	if n := s.n.Swap(0); n > 0 {
+		s.nb.uncharge(n)
+	}
+}
+
+// stageCheck stages n more bytes in t (n = 0: only checks that t is not
+// already over its limit), throwing QuotaExceededError when they do not
+// fit.
+func (t *idbTxn) stageCheck(c *Call, op, iface string, n int64) {
+	fail := func() {
+		c.DOMError("QuotaExceededError", "Failed to execute '"+op+"' on '"+iface+"': The values written by the transaction exceed the storage quota.")
+	}
+	if t.stageLimit < 0 {
+		fail()
+	}
+	if n <= 0 {
+		return
+	}
+	if t.stage == nil {
+		t.stage = &idbStage{nb: t.w.netBudget()}
+		runtime.AddCleanup(t, (*idbStage).release, t.stage)
+	}
+	staged := t.stage.n.Load() + n
+	if staged > idbStageQuery && t.stageLimit == 0 {
+		t.stageLimit = math.MaxInt64
+		if b := t.w.storageBucket(); b != nil {
+			if _, quota := b.Estimate(); quota > 0 {
+				t.stageLimit = quota
+			}
+		}
+	}
+	if t.stageLimit > 0 && staged > t.stageLimit || !t.stage.nb.chargeSync(n) {
+		t.stageLimit = -1 // every later write fails too
+		fail()
+	}
+	t.stage.n.Add(n)
 }
 
 // ---------------------------------------------------------------------------
@@ -342,7 +406,7 @@ func (w *Window) installIDBStore() {
 					key = &k
 				}
 			}
-			data := c.encodeStored(sv)
+			data := c.encodeStored(t, name, "IDBObjectStore", sv)
 			id := h.id
 			return t.add(h.value(), func() (js.Value, error) {
 				k, err := t.bt.Put(id, data, key, noOverwrite)
@@ -827,7 +891,7 @@ func (w *Window) installIDBCursor() {
 			}
 		}
 		key = &pk
-		data := c.encodeStored(sv)
+		data := c.encodeStored(t, "update", "IDBCursor", sv)
 		id := h.id
 		return t.add(cur.obj.Value(), func() (js.Value, error) {
 			k, err := t.bt.Put(id, data, key, false)

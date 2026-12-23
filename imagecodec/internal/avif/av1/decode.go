@@ -136,6 +136,13 @@ func (d *decoder) decode(data []byte) (*Frame, error) {
 	outRefresh := 0 // refresh_frame_flags of the frame in out
 	nextTile := 0
 	hasExt := false
+	// framesStarted counts startFrame calls. Only the first frame is ever
+	// decoded, so a second frame-sized allocation means a hostile stream
+	// (e.g. temporal delimiter + frame header pairs repeated without tile
+	// data): the work of one Decode call stays one frame, not one frame
+	// per few input bytes.
+	framesStarted := 0
+	var seqPayload []byte // the active sequence header OBU's payload
 	err := walkOBUs(data, func(obuType int, payload []byte, truncated bool) (bool, error) {
 		if truncated {
 			// A partial frame is never shown.
@@ -151,13 +158,26 @@ func (d *decoder) decode(data []byte) (*Frame, error) {
 		}
 		switch obuType {
 		case OBU_SEQUENCE_HEADER:
+			if seenFrameHeader {
+				// Between a frame header and its last tile group the
+				// frame state was sized from the active sequence header;
+				// a repeat must be identical (7.5), a change is invalid.
+				if string(payload) == string(seqPayload) {
+					return true, nil
+				}
+				return false, errFormat("sequence header changes inside a frame")
+			}
 			s, err := parseSequenceHeader(&bitReader{data: payload})
 			if err != nil {
 				return false, err
 			}
-			d.seq = s
+			d.seq, seqPayload = s, payload
 		case OBU_TEMPORAL_DELIMITER:
-			seenFrameHeader = false
+			if seenFrameHeader {
+				// A temporal unit cannot end while a frame still waits
+				// for tile groups (7.5).
+				return false, errFormat("temporal delimiter inside a frame")
+			}
 		case OBU_FRAME_HEADER, OBU_REDUNDANT_FRAME_HEADER, OBU_FRAME:
 			if d.seq == nil {
 				return false, errFormat("frame before sequence header")
@@ -184,6 +204,10 @@ func (d *decoder) decode(data []byte) (*Frame, error) {
 				// must be shown by show_existing_frame.
 				return false, errUnsupported("more than one frame before the first shown frame")
 			}
+			if framesStarted > 0 {
+				return false, errUnsupported("more than one frame")
+			}
+			framesStarted++
 			seenFrameHeader = true
 			if err := d.startFrame(); err != nil {
 				return false, err
@@ -297,15 +321,18 @@ func (d *decoder) tileGroup(data []byte, nextTile *int) (bool, error) {
 			if pos+f.TileSizeBytes > len(data) {
 				return false, common.Errorf(common.ErrTruncated, "av1: truncated tile size")
 			}
-			tileSize := 0
+			// le(TileSizeBytes) + 1 in 64 bits: with 4 size bytes the value
+			// does not fit a 32-bit int.
+			var size64 uint64
 			for i := 0; i < f.TileSizeBytes; i++ {
-				tileSize |= int(data[pos+i]) << uint(8*i)
+				size64 |= uint64(data[pos+i]) << uint(8*i)
 			}
-			tileSize++
+			size64++
 			pos += f.TileSizeBytes
-			if tileSize > len(data)-pos {
+			if size64 > uint64(len(data)-pos) {
 				return false, common.Errorf(common.ErrTruncated, "av1: truncated tile")
 			}
+			tileSize := int(size64)
 			tileData = data[pos : pos+tileSize]
 			pos += tileSize
 		}
@@ -341,6 +368,9 @@ func (d *decoder) finishFrame() (*Frame, error) {
 		MatrixCoefficients:      s.matrix_coefficients,
 		FullRange:               s.color_range,
 		ChromaSamplePosition:    s.chroma_sample_position,
+	}
+	if d.opt.Stop != nil && d.opt.Stop() {
+		return nil, common.ErrStopped
 	}
 	d.applyFilmGrain(fr)
 	return fr, nil

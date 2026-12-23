@@ -5,6 +5,7 @@ import (
 	"image"
 	"math"
 	"runtime"
+	"slices"
 
 	"browser/dom"
 	"browser/gfx"
@@ -73,6 +74,24 @@ type tileBand struct {
 	items     []layout.BandItem // nil past maxBandItems
 	// the last paint's parallel rasterization failed (ensureAll)
 	failed bool
+	// shared: img was published to the compositor (compositor.go) and
+	// must not be written again; own() replaces it before a repaint
+	shared bool
+}
+
+// own makes the band's image writable before a repaint: a shared image
+// is replaced by a copy (partial repaints keep the other pixels) or, for
+// a full repaint, a fresh image.
+func (tc *tileCache) own(b *tileBand, full bool) {
+	if !b.shared {
+		return
+	}
+	old := b.img
+	b.img = image.NewRGBA(old.Rect)
+	if !full {
+		copy(b.img.Pix, old.Pix)
+	}
+	b.shared = false
 }
 
 // maxBandItems bounds the display items kept per band for partial
@@ -87,6 +106,9 @@ type tileCache struct {
 	w       int
 	dpr     float64
 	sxDev   int
+	syDev   int          // offset of the last tiled frame (device px)
+	up      bool         // the last scroll went up (prepainted bands go first that way)
+	ptree   *layout.Tree // tree of the last tiled frame
 	loadGen uint64
 	bands   map[int]*tileBand
 	bytes   int
@@ -133,7 +155,7 @@ func (tc *tileCache) recycle() {
 		if len(free) >= maxFreeBands {
 			break
 		}
-		if b.img != nil {
+		if b.img != nil && !b.shared {
 			free = append(free, b.img)
 		}
 	}
@@ -170,6 +192,7 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 		int64(w)*tileBandDev*4 > int64(tileBudget)/4 ||
 		!tree.ScrollLayerSplitIn(geom.RectXYWH(ds.scrollX, ds.scrollY, float64(w)/dpr, float64(h)/dpr)) {
 		tc.reset()
+		p.comp.invalidate()
 		return false
 	}
 	sxDev, syDev := int(sxf), int(syf)
@@ -217,11 +240,56 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	}
 	ds.syncAnimBuffers()
 	// bitmaps discarded by the image budget, in the bands about to be shown
-	ds.prepareImages(geom.RectXYWH(ds.scrollX, ds.scrollY-bandCSS, float64(w)/dpr, float64(h)/dpr+2*bandCSS))
+	// (and those prepainted for the compositor)
+	imgMargin := bandCSS
+	if p.threadedScroll() && ds.parent == nil && prepaintOn {
+		imgMargin = prepaintBands * bandCSS
+	}
+	ds.prepareImages(geom.RectXYWH(ds.scrollX, ds.scrollY-imgMargin, float64(w)/dpr, float64(h)/dpr+2*imgMargin))
 	ds.framesPainted = map[*dom.Node]bool{}
 	first, last := syDev/tileBandDev, (syDev+h-1)/tileBandDev
 	tc.clock++
 	frame := p.frame
+	// Bands around the viewport are kept rasterized for compositor-side
+	// scrolling (compositor.go): at most prepaintPerFrame of them are
+	// painted per frame, nearest first, in the direction of the last
+	// scroll first.
+	if syDev != tc.syDev {
+		tc.up = syDev < tc.syDev
+		tc.syDev = syDev
+	}
+	var pre []int
+	// while layout keeps changing (loading), bands verified against the
+	// previous tree must be hashed again: one band per frame, ahead only
+	budget, ahead := prepaintPerFrame, false
+	if tree != tc.ptree {
+		budget, ahead = 1, true
+		tc.ptree = tree
+	}
+	if p.threadedScroll() && ds.parent == nil && prepaintOn {
+		_, docH := tree.DocumentSize()
+		lastDoc := int(math.Ceil(docH*dpr)) / tileBandDev
+		// ahead: prepaintBands bands; behind (usually just scrolled
+		// past): one
+		fwd, back := last+1, first-1
+		step := 1
+		if tc.up {
+			fwd, back, step = first-1, last+1, -1
+		}
+		var cand [prepaintBands + 1]int
+		cand[0], cand[1] = fwd, back
+		for d := 1; d < prepaintBands; d++ {
+			cand[d+1] = fwd + d*step
+		}
+		for j, i := range cand {
+			if i < 0 || i > lastDoc || len(pre) >= budget || ahead && j == 1 {
+				continue
+			}
+			if b := tc.bands[i]; b == nil || !b.valid || len(b.dirty) > 0 || b.tree != tree || b.scrollGen != ds.elemScrollGen {
+				pre = append(pre, i)
+			}
+		}
+	}
 	// Visible bands not verified against this tree and element scroll
 	// state are hashed: a cached band whose hash changed is repainted, a
 	// band about to be painted records its hash. Bands out of view are
@@ -232,6 +300,12 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 			check = append(check, i)
 		}
 	}
+	for _, i := range pre {
+		if b := tc.bands[i]; b == nil || !b.valid || b.tree != tree || b.scrollGen != ds.elemScrollGen {
+			check = append(check, i)
+		}
+	}
+	slices.Sort(check)
 	if len(check) > 0 {
 		hs, its := tree.BandItemsFor(bandCSS, check)
 		for j, i := range check {
@@ -268,7 +342,7 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 			b.hash, b.tree, b.scrollGen, b.items = h, tree, ds.elemScrollGen, items
 		}
 	}
-	tc.ensureAll(ds, tree, first, last)
+	tc.ensureAll(ds, tree, first, last, pre)
 	for i := first; i <= last; i++ {
 		b := tc.bands[i]
 		b.used = tc.clock
@@ -279,7 +353,12 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 			copy(frame.Pix[fo:fo+4*w], b.img.Pix[bo:bo+4*w])
 		}
 	}
-	tc.evict(first, last)
+	evictFirst, evictLast := first, last
+	if p.threadedScroll() && ds.parent == nil && prepaintOn {
+		// (bands prepainted in earlier frames stay too)
+		evictFirst, evictLast = first-prepaintBands, last+prepaintBands
+	}
+	tc.evict(evictFirst, evictLast)
 
 	// viewport layer and overlays, as in paintInto
 	vw, vh := float64(w)/dpr, float64(h)/dpr
@@ -298,6 +377,7 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	ds.paintPopup(c)
 	tc.stats.frames++
 	p.direct.valid = false // frame no longer what a direct paint left (damage.go)
+	p.commitCompositor(ds, tree, !content && animRect.Empty() && !animFull)
 	return true
 }
 
@@ -305,9 +385,15 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 // first..last. Everything to repaint is painted with one layout paint
 // (one display-list walk, one parallel rasterization) over a scratch
 // image spanning those bands, clipped to the union of the regions.
-func (tc *tileCache) ensureAll(ds *docState, tree *layout.Tree, first, last int) {
+func (tc *tileCache) ensureAll(ds *docState, tree *layout.Tree, first, last int, extra []int) {
 	var jobs []bandRegion
+	idx := make([]int, 0, last-first+1+len(extra))
 	for i := first; i <= last; i++ {
+		idx = append(idx, i)
+	}
+	idx = append(idx, extra...)
+	slices.Sort(idx)
+	for _, i := range idx {
 		b := tc.bands[i]
 		if b == nil {
 			b = tc.newBand()
@@ -316,9 +402,11 @@ func (tc *tileCache) ensureAll(ds *docState, tree *layout.Tree, first, last int)
 		}
 		switch {
 		case !b.valid:
+			tc.own(b, true)
 			jobs = append(jobs, bandRegion{i, b, b.img.Rect})
 			tc.stats.bandsPainted++
 		case len(b.dirty) > 0:
+			tc.own(b, false)
 			for _, r := range b.dirty {
 				jobs = append(jobs, bandRegion{i, b, r})
 				tc.stats.regionsPainted++
@@ -663,16 +751,9 @@ func rectsEqual(a, b []geom.Rect) bool {
 	return true
 }
 
-// frameDiff returns the bounding box of the pixels of p.frame that differ
-// from the last delivered frame and records the frame as delivered.
-func (p *Page) frameDiff() image.Rectangle {
-	f := p.frame
-	if p.prevFrame == nil || p.prevFrame.Rect != f.Rect {
-		p.prevFrame = image.NewRGBA(f.Rect)
-		copy(p.prevFrame.Pix, f.Pix)
-		return f.Rect
-	}
-	prev := p.prevFrame
+// diffRect returns the bounding box of the pixels of f that differ from
+// prev (same bounds).
+func diffRect(prev, f *image.RGBA) image.Rectangle {
 	w, h := f.Rect.Dx(), f.Rect.Dy()
 	n := 4 * w
 	y0, y1, x0, x1 := -1, -1, w, 0
@@ -704,10 +785,5 @@ func (p *Page) frameDiff() image.Rectangle {
 	if y0 < 0 {
 		return image.Rectangle{}
 	}
-	r := image.Rect(x0, y0, x1, y1)
-	for y := r.Min.Y; y < r.Max.Y; y++ {
-		o := y*f.Stride + 4*r.Min.X
-		copy(prev.Pix[o:o+4*r.Dx()], f.Pix[o:o+4*r.Dx()])
-	}
-	return r
+	return image.Rect(x0, y0, x1, y1)
 }

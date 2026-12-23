@@ -165,6 +165,36 @@ type analysis struct {
 	lazy []*FuncCode
 	// regular expression literals compiled (validated) by the analyzer
 	regexps map[*syntax.RegExpLiteral]any
+	// freeLeft is the number of free-name entries (funcScope.free) the
+	// analysis may still record. A reference is recorded in every
+	// function between it and its binding, so the lists grow as nesting
+	// depth x names; past the budget the lists are dropped and the
+	// analysis compiles every function eagerly (lazy stubs need them).
+	freeLeft int
+}
+
+// Free-name budget of an analysis: freeBudgetMin entries plus
+// freeBudgetPerByte per byte of the analyzed text (real bundles stay far
+// below one entry per byte).
+const (
+	freeBudgetMin     = 1 << 16
+	freeBudgetPerByte = 1
+)
+
+func freeBudget(textLen int) int { return freeBudgetMin + freeBudgetPerByte*textLen }
+
+// lazyOff reports whether the analysis went over its free-name budget
+// (lazy compilation is then off for the functions it compiles).
+func (a *analysis) lazyOff() bool { return a.freeLeft < 0 }
+
+// dropFree releases the free-name lists of the analysis once it is over
+// budget.
+func (a *analysis) dropFree() {
+	for _, fs := range a.funcs {
+		if !fs.frozen {
+			fs.free, fs.freeIdx = nil, nil
+		}
+	}
 }
 
 type classInfo struct {
@@ -200,10 +230,11 @@ type analyzer struct {
 
 func newAnalysis(src *syntax.Source) *analysis {
 	return &analysis{
-		scopes:  map[syntax.Node]*scope{},
-		funcs:   map[*syntax.Function]*funcScope{},
-		classes: map[*syntax.Class]*classInfo{},
-		src:     src,
+		scopes:   map[syntax.Node]*scope{},
+		funcs:    map[*syntax.Function]*funcScope{},
+		classes:  map[*syntax.Class]*classInfo{},
+		src:      src,
+		freeLeft: freeBudget(len(src.Text)),
 	}
 }
 
@@ -581,7 +612,14 @@ func (an *analyzer) hoistBlockStmt(st syntax.Stmt, s *scope) {
 						an.fs.evalAnnexB = append(an.fs.evalAnnexB, name)
 					}
 				} else if _, ok := vs.names[name]; !ok {
-					an.declare(vs, name, bVar, d.Func.Name.Start)
+					b := an.declare(vs, name, bVar, d.Func.Name.Start)
+					// The var binding appears only now, when its block is
+					// analyzed: functions analyzed earlier that refer to
+					// the name resolved it as a global, so they did not
+					// mark it captured, but code generation resolves them
+					// to this binding. Keep it in the environment (a
+					// register would be read in the wrong frame).
+					b.captured, b.earlyRef = true, true // (earlier references are early ones, as re-analysis finds)
 				}
 				s.annexB = append(s.annexB, d.Func)
 			}
@@ -692,9 +730,14 @@ func (an *analyzer) ref(name string, pos int) resolution {
 		if pos >= 0 && pos < r.b.declEnd && !r.b.earlyRef {
 			r.b.earlyRef = true
 		}
-		if r.crossFn && pos >= 0 {
+		if r.crossFn && pos >= 0 && !an.a.lazyOff() {
 			for fs := an.fs; fs != nil && fs != r.b.scope.fs && !fs.frozen; fs = fs.parent {
-				fs.addFree(name, pos)
+				if fs.addFree(name, pos) {
+					if an.a.freeLeft--; an.a.lazyOff() {
+						an.a.dropFree()
+						break
+					}
+				}
 			}
 		}
 	}
@@ -1141,7 +1184,16 @@ func (an *analyzer) expr1(e syntax.Expr) {
 	case *syntax.MemberExpr:
 		an.expr(x.Object)
 		if x.Computed {
-			an.expr(x.Property)
+			if name, span, ok := staticMemberKey(x.Property); ok {
+				// o["k"] and o[`k`] are o.k: every compile path (get,
+				// call, assignment, delete) then uses the named
+				// instruction and its inline cache (obfuscated code
+				// writes all its property accesses this way)
+				x.Property = &syntax.Identifier{Span: span, Name: name}
+				x.Computed = false
+			} else {
+				an.expr(x.Property)
+			}
 		}
 	case *syntax.OptionalChain:
 		an.expr(x.X)
@@ -1449,4 +1501,27 @@ func (an *analyzer) compileRegExp(x *syntax.RegExpLiteral) any {
 		an.errorf(x.Start, "Invalid regular expression: /"+x.Pattern+"/: "+err.Error())
 	}
 	return re
+}
+
+// staticMemberKey returns the property name of a computed member key that
+// is a string literal or a template literal without substitutions, unless
+// it is an array index (those keep the element access path).
+func staticMemberKey(e syntax.Expr) (string, syntax.Span, bool) {
+	var s string
+	var span syntax.Span
+	switch k := e.(type) {
+	case *syntax.StringLiteral:
+		s, span = k.Value, k.Span
+	case *syntax.TemplateLiteral:
+		if len(k.Exprs) != 0 || len(k.Quasis) != 1 || !k.Quasis[0].CookedValid {
+			return "", span, false
+		}
+		s, span = k.Quasis[0].Cooked, k.Span
+	default:
+		return "", span, false
+	}
+	if _, isIdx := arrayIndex(s); isIdx {
+		return "", span, false
+	}
+	return s, span, true
 }

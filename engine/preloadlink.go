@@ -147,12 +147,14 @@ func (ds *docState) preloadFuture(u interface{ String() string }, dest netload.D
 		return f
 	}
 	ds.startPreload(pu, dest, cors, prioFor(dest), "")
-	key := preloadKey{dest, pu.String()}
+	key := preloadKey{dest, preloadKeyURL(pu)}
 	if cors != webapi.CORSNone {
 		if pre := ds.corsPreloads[corsPreloadKey{key, corsCred(cors)}]; pre != nil {
+			ds.markLinkPreload(pre.fut)
 			return pre.fut
 		}
 	} else if f := ds.preloads[key]; f != nil {
+		ds.markLinkPreload(f)
 		return f
 	}
 	// the consumer already took the speculative fetch (or the limits

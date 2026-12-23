@@ -18,13 +18,23 @@
   callback that is never scheduled on that page. MessagePort was cleared:
   it never dropped messages.)
 
-- js / webapi: MotionMark does not finish in ours: "TypeError: [object
-  Object] is not iterable" at resources/runner/results.js:280:53, which
-  is `new Set(animationSamplesData.map(...))`. The array is derived from
-  samples that the test iframe recorded. Hypothesis: arrays (or their
-  Symbol.iterator) from another realm do not iterate in ours, while the
-  spec says well-known symbols are shared by all realms. To check:
-  `new Set(frames[0].eval('[1,2]'))`.
+- webapi (svg): MotionMark does not finish in ours (66e7aef). Error:
+  "this.stage.element.createSVGTransform is not a function" in
+  tests/core/resources/suits.js:83 (the Suits test). The fix is
+  SVGSVGElement.createSVGTransform plus the SVGTransform setters it needs
+  (setTranslate/setRotate/setScale). Under 166f588 it failed later:
+  "TypeError: [object Object] is not iterable" at
+  resources/runner/results.js:280:53, which is `new Set(array.map(...))`
+  over samples recorded in the test iframe. That could be cross-realm
+  array iteration; check again once Suits runs.
+- style (HEAD 66e7aef): in amazon-search "scroll results during load",
+  Resolver.NoteMutation -> childListChanged -> hasAnchors (the :has()
+  invalidation on each DOM insert) takes 2.8 s, 17% of the window. Most
+  of it is applySetParts/applyDesc walking descendants
+  (dom.WalkShadowIncluding plus FlatTreeChildren, which allocates).
+  Profile: runs/2026-12-23-66e7aef-amazon/amazon-search/ours-cpu-0-step04.pprof.
+- layout (HEAD 66e7aef): layout.hashReflect with reflect.Value.Field and
+  NumField costs about 1.2 s in the same window.
 
 ## Harness
 
@@ -32,12 +42,28 @@
   "Accepter" banner) and no variant step (the recorded product has none).
   Re-recording a session that gets the banner would bring the consent step
   back, at the cost of a new baseline.
-- JetStream: the nested-iframe fix that lets its driver run in ours is in
-  the working tree, not in the HEAD the 2026-12-23b baseline measured.
-  Re-baseline JetStream for ours once it is committed.
+- JetStream: with 66e7aef, ours runs 60 of 65 tests. Failures:
+  - Sunspider and bomb-workers: "bad vector sum for CubeSize = 20;
+    expected 2889.0000000000045 but got 2889.0000000000086". This looks
+    like floating-point summation in Math, or a missing double rounding
+    (js).
+  - WSL and typescript-lib: timeout after 5 min (slow, not hung?).
+  - source-map-wtb: needs WebAssembly, which is out of scope.
+- amazon-search "scroll results during load": wheel scrolling from 1 s
+  after the results page's first-contentful-paint entry, without waiting
+  for quiet. It needs PerformancePaintTiming in ours (webapi has it). Kept
+  alongside the post-quiet "scroll results" step for comparison.
 - MotionMark: check how stable it is in ours once scrolling and animation
   frames are fast enough.
 - (perf-gc-alloc, done) The child calls gctune.Start like cmd/browser
   (runtime_tuning.go; left out of trees without internal/gctune). Per-step
   runtime/metrics (allocated MB, GC CPU, GC cycles, live heap) are in each
   step's "runtime" and in the scenario's runtime table.
+
+## Request from engine (compositor-thread scrolling, threadscroll agent, 2026-12-23)
+- "ours" input-to-frame latency is measured with JS on the page's event loop (rAF + task, then
+  scrollY), so frames presented by the engine's compositor goroutine while the loop is busy (wheel
+  scrolls, engine/compositor.go) do not count. A presented-frame metric would time SendInput to the first
+  OnFrame whose content reflects the input (e.g. an engine hook reporting the scroll offset of each
+  presented frame); Chromium's equivalent is the presentation timestamp of the frame containing the
+  scroll update. The lab measurement of that round instrumented SendInput/OnFrame by hand.

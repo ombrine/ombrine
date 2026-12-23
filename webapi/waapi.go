@@ -47,6 +47,12 @@ const waStateKey = "webapi.waapi"
 const (
 	waMaxTracked = 20000 // animations processed per frame
 	waMaxEvents  = 10000 // queued animation events
+	// waEventPassBudget bounds the wall time of one frame's animation
+	// event dispatch (checked between events): the events left over wait
+	// for the next frame, so that input, rendering, Stop and Close
+	// interleave with handlers that run long (each has its own script
+	// time limit), as for timers and animation frame callbacks.
+	waEventPassBudget = 16 * time.Millisecond
 )
 
 type waEvent struct {
@@ -374,7 +380,7 @@ func changedTargets(old, cur map[*waAnimation]sampleRec) []*dom.Node {
 // requestAnimationFrame callbacks, and CommitAnimations after them.
 func (w *Window) UpdateAnimations(nowMS float64) {
 	st := w.waState(false)
-	if st == nil || w.closed {
+	if st == nil || w.halted() {
 		return
 	}
 	defer w.guard("UpdateAnimations", w.depth)
@@ -454,6 +460,7 @@ func (st *waState) dispatchEvents() {
 	// events queued by listeners go out with the next frame
 	evs := st.events
 	st.events = nil
+	w := st.w
 	sort.SliceStable(evs, func(i, j int) bool {
 		a, b := evs[i].when, evs[j].when
 		if a.ok != b.ok {
@@ -464,9 +471,29 @@ func (st *waState) dispatchEvents() {
 		}
 		return evs[i].position < evs[j].position
 	})
-	for _, e := range evs {
+	w.stopPass.Store(false)
+	start := time.Now()
+	for i, e := range evs {
+		if w.halted() {
+			return
+		}
+		if i > 0 && (w.stopPass.Load() || time.Since(start) >= waEventPassBudget) {
+			// interrupted (Stop, Close, a terminated handler) or over the
+			// pass budget: the rest goes out with the next frame, ahead
+			// of the events queued meanwhile
+			rest := append(evs[i:len(evs):len(evs)], st.events...)
+			if len(rest) > waMaxEvents {
+				rest = rest[:waMaxEvents]
+			}
+			for j := range rest {
+				rest[j].position = j
+			}
+			st.events = rest
+			st.scheduleFrame()
+			return
+		}
 		e.a.dispatch(e.typ, e.cur, e.tl)
-		st.w.PerformMicrotaskCheckpoint()
+		w.PerformMicrotaskCheckpoint()
 	}
 }
 

@@ -100,10 +100,20 @@ func (c *compiler) expr(e syntax.Expr) {
 	case *syntax.ImportMeta:
 		c.emit(opImportMeta)
 	case *syntax.UnaryExpr:
+		if v, ok := foldNumber(x, 0); ok {
+			c.pushNumber(v)
+			return
+		}
 		c.unaryExpr(x)
 	case *syntax.UpdateExpr:
 		c.updateExpr(x)
-	case *syntax.BinaryExpr, *syntax.LogicalExpr:
+	case *syntax.BinaryExpr:
+		if v, ok := foldNumber(x, 0); ok {
+			c.pushNumber(v)
+			return
+		}
+		c.operatorChain(x)
+	case *syntax.LogicalExpr:
 		c.operatorChain(x)
 	case *syntax.PrivateInExpr:
 		c.loadPrivateName(x.Name)
@@ -380,6 +390,59 @@ func (c *compiler) objectLiteral(x *syntax.ObjectLiteral) {
 	}
 }
 
+// foldNumber evaluates at compile time an expression made only of number
+// literals and the numeric unary (- + ~) and binary (+ - * / % ** & | ^ <<
+// >> >>>) operators, which cannot have side effects or throw. Obfuscators
+// write their constants as such expressions (2840^~-63736^41253), which
+// otherwise cost an instruction per operator at every evaluation. Each
+// operation is evaluated alone and rounded (float64 conversions), as the
+// interpreter does it.
+func foldNumber(e syntax.Expr, depth int) (float64, bool) {
+	if depth > 40 {
+		return 0, false
+	}
+	switch x := e.(type) {
+	case *syntax.NumberLiteral:
+		return x.Value, true
+	case *syntax.ParenExpr:
+		return foldNumber(x.X, depth+1)
+	case *syntax.UnaryExpr:
+		if x.Op != "-" && x.Op != "+" && x.Op != "~" {
+			return 0, false
+		}
+		v, ok := foldNumber(x.X, depth+1)
+		if !ok {
+			return 0, false
+		}
+		switch x.Op {
+		case "-":
+			return float64(-v), true
+		case "~":
+			return float64(^toInt32(v)), true
+		}
+		return v, true
+	case *syntax.BinaryExpr:
+		switch x.Op {
+		case "+", "-", "*", "/", "%", "**", "&", "|", "^", "<<", ">>", ">>>":
+		default:
+			return 0, false
+		}
+		a, ok := foldNumber(x.L, depth+1)
+		if !ok {
+			return 0, false
+		}
+		b, ok := foldNumber(x.R, depth+1)
+		if !ok {
+			return 0, false
+		}
+		if x.Op == "+" {
+			return float64(a + b), true
+		}
+		return numBinop(binaryOp(x.Op), a, b), true // as the interpreter computes it
+	}
+	return 0, false
+}
+
 func (c *compiler) unaryExpr(x *syntax.UnaryExpr) {
 	switch x.Op {
 	case "typeof":
@@ -400,6 +463,10 @@ func (c *compiler) unaryExpr(x *syntax.UnaryExpr) {
 	case "delete":
 		c.deleteExpr(x.X)
 	case "void":
+		if _, ok := foldNumber(x.X, 0); ok {
+			c.emit(opUndef) // void 0: nothing to evaluate
+			return
+		}
 		c.expr(x.X)
 		c.emit(opPop)
 		c.emit(opUndef)

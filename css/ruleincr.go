@@ -183,72 +183,97 @@ func containsRule(rules []Rule, r Rule, depth int) bool {
 	return false
 }
 
-// bucketOf returns the index list holding entries for sel in the document
-// index set (as indexSet.add/addToRuleSet place them) and a function that
-// stores an updated list back. rs is the pseudo-element's rule set (nil for
-// the host/slotted/parts lists or when absent and create is false).
-func (e *Engine) bucketOf(sel *Selector, create bool) (list []*ruleEntry, rs *ruleSet, store func([]*ruleEntry)) {
+// otherList returns the host/slotted/parts list of the document index
+// set holding entries for sel, with a function storing an updated list
+// back, or ok false for a selector of the rule sets (as indexSet.add
+// places them).
+func (e *Engine) otherList(sel *Selector) (list []*ruleEntry, store func([]*ruleEntry), ok bool) {
 	s := e.docSet
 	switch {
 	case sel.Parts != nil:
-		return s.parts, nil, func(l []*ruleEntry) { s.parts = l }
+		return s.parts, func(l []*ruleEntry) { s.parts = l }, true
 	case sel.Slotted != nil:
-		return s.slotted, nil, func(l []*ruleEntry) { s.slotted = l }
+		return s.slotted, func(l []*ruleEntry) { s.slotted = l }, true
 	case compoundHasHost(&sel.compounds[0], 0):
-		return s.host, nil, func(l []*ruleEntry) { s.host = l }
+		return s.host, func(l []*ruleEntry) { s.host = l }, true
 	}
-	rs = s.byPseudo[sel.PseudoElement]
+	return nil, nil, false
+}
+
+// eachSelEntry calls fn for the document index entries of selector sel
+// (an entry in several buckets once per bucket).
+func (e *Engine) eachSelEntry(sel *Selector, fn func(*ruleEntry)) {
+	if list, _, ok := e.otherList(sel); ok {
+		for _, ent := range list {
+			if ent.sel == sel {
+				fn(ent)
+			}
+		}
+		return
+	}
+	rs := e.docSet.byPseudo[sel.PseudoElement]
 	if rs == nil {
-		if !create {
-			return nil, nil, nil
+		return
+	}
+	var buf [4]bucketKey
+	for _, k := range bucketKeys(sel, e.quirks, buf[:0]) {
+		for _, r := range rs.bucket(k) {
+			if r.ent.sel == sel {
+				fn(r.ent)
+			}
 		}
+	}
+}
+
+// removeSelEntries drops the document index entries of selector sel.
+func (e *Engine) removeSelEntries(sel *Selector) {
+	if list, store, ok := e.otherList(sel); ok {
+		kept := list[:0:0]
+		for _, ent := range list {
+			if ent.sel != sel {
+				kept = append(kept, ent)
+			}
+		}
+		if len(kept) != len(list) {
+			store(kept) // a fresh slice: nothing else sees the old one change
+		}
+		return
+	}
+	rs := e.docSet.byPseudo[sel.PseudoElement]
+	if rs == nil {
+		return
+	}
+	var buf [4]bucketKey
+	for i, k := range bucketKeys(sel, e.quirks, buf[:0]) {
+		list := rs.bucket(k)
+		kept := list[:0:0]
+		for _, r := range list {
+			if r.ent.sel != sel {
+				kept = append(kept, r)
+			}
+		}
+		if removed := len(list) - len(kept); removed > 0 {
+			rs.setBucket(k, kept) // a fresh slice (see above)
+			if i == 0 {
+				rs.count -= removed // each entry is in every bucket of its keys once
+			}
+		}
+	}
+}
+
+// insertEntry adds ent to the document index set.
+func (e *Engine) insertEntry(ent *ruleEntry) {
+	if list, store, ok := e.otherList(ent.sel); ok {
+		store(append(list, ent))
+		return
+	}
+	s := e.docSet
+	rs := s.byPseudo[ent.sel.PseudoElement]
+	if rs == nil {
 		rs = newRuleSet()
-		s.byPseudo[sel.PseudoElement] = rs
+		s.byPseudo[ent.sel.PseudoElement] = rs
 	}
-	var id, class, tag, attr string
-	for _, x := range sel.compounds[0].simples {
-		switch x.kind {
-		case skID:
-			id = x.name
-		case skClass:
-			if class == "" {
-				class = x.name
-			}
-		case skType:
-			tag = x.name
-		case skAttr:
-			if attr == "" && x.name != "" {
-				attr = asciiLower(x.name)
-			}
-		}
-	}
-	var m map[string][]*ruleEntry
-	var k string
-	switch {
-	case id != "":
-		m, k = rs.byID, id
-		if e.quirks {
-			k = asciiLower(k)
-		}
-	case class != "":
-		m, k = rs.byClass, class
-		if e.quirks {
-			k = asciiLower(k)
-		}
-	case tag != "":
-		m, k = rs.byTag, tag
-	case attr != "":
-		m, k = rs.byAttr, attr
-	default:
-		return rs.universal, rs, func(l []*ruleEntry) { rs.universal = l }
-	}
-	return m[k], rs, func(l []*ruleEntry) {
-		if len(l) == 0 {
-			delete(m, k)
-		} else {
-			m[k] = l
-		}
-	}
+	addToRuleSet(rs, ent, e.quirks)
 }
 
 // ruleOrders returns the smallest and largest order of the index entries
@@ -274,13 +299,10 @@ func (e *Engine) ruleOrders(r Rule) (lo, hi int, has bool) {
 			if sel == nil || len(sel.compounds) == 0 {
 				continue
 			}
-			list, _, _ := e.bucketOf(sel, false)
-			for _, ent := range list {
-				if ent.sel == sel {
-					has = true
-					lo, hi = min(lo, ent.order), max(hi, ent.order)
-				}
-			}
+			e.eachSelEntry(sel, func(ent *ruleEntry) {
+				has = true
+				lo, hi = min(lo, ent.order), max(hi, ent.order)
+			})
 		}
 		for _, c := range sub {
 			walk(c, depth+1)
@@ -309,27 +331,7 @@ func (e *Engine) removeRuleEntries(r Rule, depth int) {
 		if sel == nil || len(sel.compounds) == 0 {
 			continue
 		}
-		list, rs, store := e.bucketOf(sel, false)
-		if store == nil {
-			continue
-		}
-		kept := list[:0:0]
-		removed := 0
-		for _, ent := range list {
-			if ent.sel == sel {
-				removed++
-				continue
-			}
-			kept = append(kept, ent)
-		}
-		if removed == 0 {
-			continue
-		}
-		store(kept) // a fresh slice: nothing else sees the old one change
-
-		if rs != nil {
-			rs.count -= removed
-		}
+		e.removeSelEntries(sel)
 	}
 	for _, c := range sub {
 		e.removeRuleEntries(c, depth+1)
@@ -408,30 +410,14 @@ func (e *Engine) insertRuleEntries(sheet *Stylesheet, base, pos int, r Rule) boo
 	}
 	var all []*ruleEntry
 	for _, rs := range tmp.byPseudo {
-		for _, l := range rs.byID {
-			all = append(all, l...)
-		}
-		for _, l := range rs.byClass {
-			all = append(all, l...)
-		}
-		for _, l := range rs.byTag {
-			all = append(all, l...)
-		}
-		for _, l := range rs.byAttr {
-			all = append(all, l...)
-		}
-		all = append(all, rs.universal...)
+		rs.eachEntry(func(ent *ruleEntry) { all = append(all, ent) })
 	}
 	all = append(append(append(all, tmp.host...), tmp.slotted...), tmp.parts...)
 	for _, ent := range all {
 		ent.order = prev + ent.order/orderStride*step
 	}
 	for _, ent := range all {
-		list, rs, store := e.bucketOf(ent.sel, true)
-		store(append(list, ent))
-		if rs != nil {
-			rs.count++
-		}
+		e.insertEntry(ent)
 	}
 	return true
 }

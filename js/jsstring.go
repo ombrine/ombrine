@@ -419,6 +419,13 @@ func concatStrings(a, b *jsString) *jsString {
 	if b.n == 0 {
 		return a
 	}
+	// A rope's nb is only an upper bound: flattening joins a lone high and
+	// a lone low surrogate at an inner seam into one 4-byte sequence. The
+	// append-buffer paths below write exactly a.nb+b.nb bytes, so b (small
+	// there) is flattened first to make its byte length exact.
+	if b.left != nil && b.nb <= strBufStart && (a.ascii || b.ascii) && (a.left == nil || a.right.buf != nil) {
+		b.flat()
+	}
 	nb := a.nb + b.nb
 	n, ascii := a.n+b.n, a.ascii && b.ascii
 	// (a.ascii || b.ascii: no surrogate halves join at the seam, so the

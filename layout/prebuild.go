@@ -30,9 +30,14 @@ import (
 // reads (::before, ::after, ::first-letter, ::first-line) are those the
 // old box recorded (incrSigs), and the subtree holds nothing whose boxes
 // depend on more than that (subStats: counters, quotes and list items,
-// whose values depend on the rest of the document; form controls and
-// other replaced elements with state outside the DOM; images still
-// loading; vertical writing modes, collapsed table borders, ...). An
+// whose values depend on the rest of the document; replaced elements
+// with state outside the DOM other than form controls; images still
+// loading; vertical writing modes, collapsed table borders, ...). Form
+// controls are reused when what the builder reads of their state outside
+// the DOM (controlLabel: value, selected option) is unchanged: subtrees
+// holding controls are visited (not skipped as unchanged) when such state
+// may have changed since the old boxes were built (dom.Document.
+// UnrecordedVersion). An
 // element under a ::first-letter or vertical-writing-mode ancestor is
 // never reused (the builder and logicalizeVertical change such boxes
 // after building them), nor are display: contents elements, shadow hosts
@@ -46,6 +51,9 @@ type prebuild struct {
 	// boxes were built (Tree.NoteImagesChanged), imgPath them and their
 	// flat-tree ancestors (whose subtrees changed)
 	imgs, imgPath map[*dom.Node]bool
+	// ctlDirty: form control state (values, selectedness) may have
+	// changed since the old boxes were built
+	ctlDirty bool
 }
 
 var prebuildSeq atomic.Uint32
@@ -58,7 +66,7 @@ var prebuildSeq atomic.Uint32
 // (style.Resolver.SubtreeChangedSince) are marked without visiting their
 // descendants (cleanDeep; the builder marks the children of such a box
 // when it cannot reuse the box itself).
-func (t *Tree) prepareReuse(old *Box, idx map[*dom.Node]*Box, since uint64, imgs map[*dom.Node]bool) *prebuild {
+func (t *Tree) prepareReuse(old *Box, idx map[*dom.Node]*Box, since uint64, imgs map[*dom.Node]bool, ctlDirty bool) *prebuild {
 	if t.r == nil || t.doc == nil || old == nil || len(idx) == 0 {
 		return nil
 	}
@@ -70,7 +78,7 @@ func (t *Tree) prepareReuse(old *Box, idx map[*dom.Node]*Box, since uint64, imgs
 	if st == 0 {
 		st = prebuildSeq.Add(1)
 	}
-	p := &prebuild{stamp: st, idx: idx}
+	p := &prebuild{stamp: st, idx: idx, ctlDirty: ctlDirty}
 	if len(imgs) > 0 {
 		p.imgs, p.imgPath = imgs, map[*dom.Node]bool{}
 		for n := range imgs {
@@ -116,7 +124,7 @@ func (w *cleanWalk) visit(n *dom.Node, depth int, under bool) bool {
 	}
 	ok := ob != nil && ob.Node == n && !ob.anon && ob.pseudo == css.PseudoNone && ob.src == cs && ob.vol&volAny == 0 &&
 		!cs.Display.IsContents() && n.ShadowRoot() == nil && !n.IsHTMLElement("slot")
-	if ok && !under && w.since != 0 && !w.p.imgPath[n] && !w.r.SubtreeChangedSince(n, w.since) &&
+	if ok && !under && w.since != 0 && !w.p.imgPath[n] && (ob.sflags&subControl == 0 || !w.p.ctlDirty) && !w.r.SubtreeChangedSince(n, w.since) &&
 		cs.WritingMode == css.WritingModeHorizontalTb && w.r.PseudoBox(n, css.PseudoFirstLetter) == nil {
 		// nothing in the subtree changed since the old boxes were built:
 		// they are what the builder would build again
@@ -140,6 +148,9 @@ func (w *cleanWalk) visit(n *dom.Node, depth int, under bool) bool {
 	if ob != nil && ob.kind == kindReplaced && ob.Node == n {
 		// the DOM children of a replaced element are its content,
 		// not boxes (subStats decides which ones may be reused)
+		if ok && ob.repl != nil && isControl(ob.repl.kind) {
+			ok = controlMatches(n, ob)
+		}
 		if ok && !under {
 			ob.clean = w.p.stamp
 		}
@@ -241,14 +252,19 @@ const (
 	// way round): the subtree is not reused, a larger one may be
 	volList
 	volListRoot
+	// the subtree holds cells of a border-collapse table outside it: their
+	// borders come from their neighbours (resolved by the table's layout),
+	// so they are not reused unless the whole table is
+	volCollapse
 )
 
 // Box.sflags bits: what a subtree contains (subStats).
 const (
 	subVert      uint8 = 1 << iota // a box with a vertical writing mode
 	subContainer                   // a size container (container-type size / inline-size)
-	subScroller                    // a scroll container
+	subScroller                    // a scroll container that may need scrollbar gutters (overflow: auto; collectGutters)
 	subBlend                       // a box with mix-blend-mode
+	subControl                     // a form control (isControl)
 )
 
 // boxFlags returns the sflags bits of b itself.
@@ -264,11 +280,14 @@ func boxFlags(b *Box) uint8 {
 	if cs.ContainerType == css.ContainerTypeSize || cs.ContainerType == css.ContainerTypeInlineSize {
 		f |= subContainer
 	}
-	if cs.OverflowX != css.OverflowVisible || cs.OverflowY != css.OverflowVisible {
+	if (cs.OverflowX == css.OverflowAuto || cs.OverflowY == css.OverflowAuto) && cs.ScrollbarWidth != css.ScrollbarWidthNone {
 		f |= subScroller
 	}
 	if cs.MixBlendMode != css.BlendModeNormal {
 		f |= subBlend
+	}
+	if b.repl != nil && isControl(b.repl.kind) {
+		f |= subControl
 	}
 	return f
 }
@@ -307,7 +326,34 @@ func (t *Tree) subStats(b *Box, depth int) {
 	if self&volListRoot != 0 {
 		vol &^= volList // the list items inside count with this list
 	}
+	if b.kind == kindTableWrapper {
+		vol &^= volCollapse // the table resolves its collapsed borders itself
+	}
 	b.nsub, b.hsub, b.vol, b.sflags = n, h, vol, fl
+}
+
+// replStable reports replaced boxes that the builder builds from the
+// element's attributes and style only (and controlLabel for form
+// controls), as subtree reuse requires: <img> elements (image changes are
+// reported: NoteImagesChanged), form controls, inline SVG roots (natural
+// size from their attributes and font size; their content is painted
+// from the DOM), canvases (natural size from attributes; the bitmap is
+// read when painting), frames, embeds and audio (fixed natural sizes; the
+// content is painted by the embedder). Not video posters and image
+// inputs, whose images layout loads itself.
+func replStable(b *Box) bool {
+	r := b.repl
+	switch {
+	case r == nil:
+		return true
+	case isControl(r.kind):
+		return true
+	case r.kind == replImage:
+		return b.Node != nil && b.Node.IsHTMLElement("img")
+	case r.kind == replSVG, r.kind == replCanvas, r.kind == replIframe, r.kind == replEmbed, r.kind == replAudio:
+		return true
+	}
+	return false
 }
 
 // boxVolatile reports why the builder may not reuse a subtree because
@@ -315,20 +361,20 @@ func (t *Tree) subStats(b *Box, depth int) {
 // of lists inside the subtree, and quotes, depend on the document order
 // of everything before them.
 func boxVolatile(b *Box) uint8 {
-	if b.vert != vertNone || b.collapsedBorder || b.mirrored || b.pseudo == css.PseudoFirstLetter {
+	if b.vert != vertNone || b.mirrored || b.pseudo == css.PseudoFirstLetter {
 		return volAny
 	}
-	if b.kind == kindCell && b.Style != nil && b.Style.BorderCollapse == css.BorderCollapseCollapse {
-		return volAny
+	var v uint8
+	if b.collapsedBorder || b.kind == kindCell && b.Style != nil && b.Style.BorderCollapse == css.BorderCollapseCollapse {
+		v = volCollapse
 	}
-	if r := b.repl; r != nil && (r.kind != replImage || b.Node == nil || !b.Node.IsHTMLElement("img")) {
-		return volAny // state outside the DOM (form controls, frames, media, canvas)
+	if r := b.repl; r != nil && !replStable(b) {
+		return volAny // state outside the DOM (a video poster, an <input type=image>)
 	}
 	cs := b.Style
 	if cs == nil {
 		return volAny
 	}
-	var v uint8
 	if b.pseudo != css.PseudoNone || b.kind == kindMarker {
 		for _, it := range cs.Content.Items {
 			switch it.Kind {
@@ -348,7 +394,7 @@ func boxVolatile(b *Box) uint8 {
 	}
 	n := b.Node
 	if n == nil || b.anon || b.kind == kindText || n.Type != dom.ElementNode {
-		return 0 // anonymous boxes have no counter properties; text shares its parent's style
+		return v // anonymous boxes have no counter properties; text shares its parent's style
 	}
 	if n.IsHTMLElement("q") {
 		return volAny

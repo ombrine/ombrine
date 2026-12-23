@@ -17,7 +17,10 @@ const (
 	MaxHSTSAge = 365 * 24 * time.Hour
 	// DefaultMaxHSTSEntries bounds the dynamic HSTS store.
 	DefaultMaxHSTSEntries = 10000
-	maxSTSHeaderLen       = 1024
+	// maxHSTSPerSite bounds the dynamic entries of one registrable domain
+	// (an includeSubDomains entry of the domain covers any number of hosts).
+	maxHSTSPerSite  = 64
+	maxSTSHeaderLen = 1024
 )
 
 //go:embed hsts_preload.txt
@@ -79,9 +82,67 @@ type HSTS struct {
 	// persist them.
 	OnChange func()
 
-	mu  sync.Mutex
-	dyn map[string]HSTSEntry
-	now func() time.Time
+	mu   sync.Mutex
+	dyn  map[string]HSTSEntry
+	site map[string]map[string]struct{} // registrable domain -> hosts in dyn
+	// bySize groups the registrable domains of site by their entry count
+	// (index: count, at most maxHSTSPerSite+1), for eviction.
+	bySize    []map[string]struct{}
+	lastSweep time.Time // last purge of expired entries (enforceLimitLocked)
+	now       func() time.Time
+}
+
+// resizeLocked moves reg from the size group from to to.
+func (h *HSTS) resizeLocked(reg string, from, to int) {
+	if from > 0 && from < len(h.bySize) {
+		delete(h.bySize[from], reg)
+	}
+	if to > 0 {
+		for len(h.bySize) <= to {
+			h.bySize = append(h.bySize, map[string]struct{}{})
+		}
+		h.bySize[to][reg] = struct{}{}
+	}
+}
+
+// putLocked adds or replaces the entry of e.Host.
+func (h *HSTS) putLocked(e HSTSEntry) {
+	if h.dyn == nil {
+		h.dyn = map[string]HSTSEntry{}
+	}
+	if h.site == nil {
+		h.site = map[string]map[string]struct{}{}
+	}
+	h.dyn[e.Host] = e
+	reg := registrableDomain(e.Host)
+	hosts := h.site[reg]
+	if hosts == nil {
+		hosts = map[string]struct{}{}
+		h.site[reg] = hosts
+	}
+	if _, ok := hosts[e.Host]; !ok {
+		hosts[e.Host] = struct{}{}
+		h.resizeLocked(reg, len(hosts)-1, len(hosts))
+	}
+}
+
+// delLocked removes the entry of host, if any.
+func (h *HSTS) delLocked(host string) bool {
+	if _, ok := h.dyn[host]; !ok {
+		return false
+	}
+	delete(h.dyn, host)
+	reg := registrableDomain(host)
+	if hosts := h.site[reg]; hosts != nil {
+		if _, ok := hosts[host]; ok {
+			delete(hosts, host)
+			h.resizeLocked(reg, len(hosts)+1, len(hosts))
+		}
+		if len(hosts) == 0 {
+			delete(h.site, reg)
+		}
+	}
+	return true
 }
 
 // NewHSTS returns an empty store using the built-in preload list.
@@ -198,20 +259,15 @@ func (h *HSTS) ProcessHeader(u *url.URL, values []string) bool {
 	h.mu.Lock()
 	changed := false
 	if maxAge == 0 {
-		if _, had := h.dyn[host]; had {
-			delete(h.dyn, host)
-			changed = true
-		}
+		changed = h.delLocked(host)
 	} else {
-		if h.dyn == nil {
-			h.dyn = map[string]HSTSEntry{}
-		}
 		old, had := h.dyn[host]
 		e := HSTSEntry{Host: host, IncludeSubdomains: sub, Expires: now.Add(maxAge)}
-		h.dyn[host] = e
+		h.putLocked(e)
 		// Refreshing an unchanged policy by less than a minute is not
 		// worth a store write.
 		changed = !had || old.IncludeSubdomains != sub || e.Expires.Sub(old.Expires) > time.Minute
+		h.enforceSiteLimitLocked(registrableDomain(host), host)
 		h.enforceLimitLocked(now)
 	}
 	h.mu.Unlock()
@@ -221,6 +277,40 @@ func (h *HSTS) ProcessHeader(u *url.URL, values []string) bool {
 	return changed
 }
 
+// enforceSiteLimitLocked keeps at most maxHSTSPerSite entries of
+// registrable domain reg, evicting the soonest expiring other than keep
+// (the entry just learned).
+func (h *HSTS) enforceSiteLimitLocked(reg, keep string) {
+	for len(h.site[reg]) > maxHSTSPerSite {
+		victim := h.soonestLocked(h.site[reg], keep)
+		if victim == "" {
+			return
+		}
+		h.delLocked(victim)
+	}
+}
+
+// soonestLocked returns the host of hosts whose entry expires first,
+// skipping keep.
+func (h *HSTS) soonestLocked(hosts map[string]struct{}, keep string) string {
+	var victim string
+	var soonest time.Time
+	for k := range hosts {
+		if k == keep {
+			continue
+		}
+		if e := h.dyn[k]; victim == "" || e.Expires.Before(soonest) {
+			victim, soonest = k, e.Expires
+		}
+	}
+	return victim
+}
+
+// enforceLimitLocked bounds the store: expired entries go first (swept at
+// most once a minute), then the soonest expiring entry of a registrable
+// domain holding the most entries. Plain "soonest expiry" order let one
+// attacker domain with many long-lived entries (one wildcard certificate)
+// flush the policies of every other site.
 func (h *HSTS) enforceLimitLocked(now time.Time) {
 	limit := h.MaxEntries
 	if limit <= 0 {
@@ -229,20 +319,27 @@ func (h *HSTS) enforceLimitLocked(now time.Time) {
 	if len(h.dyn) <= limit {
 		return
 	}
-	for k, e := range h.dyn {
-		if !e.Expires.After(now) {
-			delete(h.dyn, k)
+	if now.Sub(h.lastSweep) >= time.Minute || now.Before(h.lastSweep) {
+		h.lastSweep = now
+		for k, e := range h.dyn {
+			if !e.Expires.After(now) {
+				h.delLocked(k)
+			}
 		}
 	}
 	for len(h.dyn) > limit {
-		var victim string
-		var soonest time.Time
-		for k, e := range h.dyn {
-			if victim == "" || e.Expires.Before(soonest) {
-				victim, soonest = k, e.Expires
+		var big map[string]struct{}
+		for n := len(h.bySize) - 1; n > 0 && big == nil; n-- {
+			for reg := range h.bySize[n] {
+				big = h.site[reg]
+				break
 			}
 		}
-		delete(h.dyn, victim)
+		victim := h.soonestLocked(big, "")
+		if victim == "" {
+			return
+		}
+		h.delLocked(victim)
 	}
 }
 
@@ -264,7 +361,7 @@ func (h *HSTS) ShouldUpgrade(host string) bool {
 	for d := host; d != ""; d = parentDomain(d) {
 		if e, ok := h.dyn[d]; ok {
 			if !e.Expires.After(now) {
-				delete(h.dyn, d)
+				h.delLocked(d)
 			} else if first || e.IncludeSubdomains {
 				return true
 			}
@@ -331,9 +428,7 @@ func (h *HSTS) Import(entries []HSTSEntry) {
 	now := h.clock()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.dyn == nil {
-		h.dyn = map[string]HSTSEntry{}
-	}
+	touched := map[string]bool{}
 	for _, e := range entries {
 		host := normalizeHSTSHost(e.Host)
 		if host == "" || isIPHost(host) || len(host) > 253 || strings.ContainsAny(host, "/ \t\r\n:@") || !e.Expires.After(now) {
@@ -343,7 +438,11 @@ func (h *HSTS) Import(entries []HSTSEntry) {
 			e.Expires = now.Add(MaxHSTSAge)
 		}
 		e.Host = host
-		h.dyn[host] = e
+		h.putLocked(e)
+		touched[registrableDomain(host)] = true
+	}
+	for reg := range touched {
+		h.enforceSiteLimitLocked(reg, "")
 	}
 	h.enforceLimitLocked(now)
 }
@@ -352,8 +451,7 @@ func (h *HSTS) Import(entries []HSTSEntry) {
 func (h *HSTS) Delete(host string) {
 	host = normalizeHSTSHost(host)
 	h.mu.Lock()
-	_, had := h.dyn[host]
-	delete(h.dyn, host)
+	had := h.delLocked(host)
 	h.mu.Unlock()
 	if had && h.OnChange != nil {
 		h.OnChange()
@@ -364,7 +462,7 @@ func (h *HSTS) Delete(host string) {
 func (h *HSTS) Clear() {
 	h.mu.Lock()
 	had := len(h.dyn) > 0
-	h.dyn = nil
+	h.dyn, h.site, h.bySize = nil, nil, nil
 	h.mu.Unlock()
 	if had && h.OnChange != nil {
 		h.OnChange()

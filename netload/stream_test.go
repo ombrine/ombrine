@@ -17,6 +17,7 @@ import (
 // gzip-encoded with a flush after the head.
 func streamServer(t *testing.T, pause time.Duration) (*httptest.Server, string) {
 	brBody := readTestdata(t, "html.br")
+	brZstBody := readTestdata(t, "html.br.zst")
 	head := "<!DOCTYPE html><html><head><title>x</title></head><body>" + strings.Repeat("a", 3000)
 	tail := strings.Repeat("<p>tail</p>", 2000) + "</body></html>"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -28,6 +29,11 @@ func streamServer(t *testing.T, pause time.Duration) (*httptest.Server, string) 
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Content-Encoding", "br")
 			w.Write(brBody)
+			return
+		case "/brzst":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Encoding", "br, zstd")
+			w.Write(brZstBody)
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -147,9 +153,113 @@ func TestFetchStreamCacheAndWhole(t *testing.T) {
 	if err != nil || st != nil || string(resp.Body) != want {
 		t.Errorf("cache hit: err %v stream %v", err, st != nil)
 	}
+	raw := readTestdata(t, "html.raw")
 	resp, st, err = l.FetchStream(context.Background(), Request{URL: mustURL(t, srv.URL+"/br"), Dest: DestDocument})
-	if raw := readTestdata(t, "html.raw"); err != nil || st != nil || !bytes.Equal(resp.Body, raw) {
-		t.Errorf("br: err %v stream %v", err, st != nil)
+	if err != nil || st == nil {
+		t.Fatalf("br: err %v stream %v", err, st != nil)
+	}
+	if rest, err := st.ReadAll(); err != nil || !bytes.Equal(append(resp.Body, rest...), raw) {
+		t.Errorf("br: err %v, body mismatch", err)
+	}
+	// nested codings are read whole
+	resp, st, err = l.FetchStream(context.Background(), Request{URL: mustURL(t, srv.URL+"/brzst"), Dest: DestDocument})
+	if err != nil || st != nil || !bytes.Equal(resp.Body, raw) {
+		t.Errorf("br, zstd: err %v stream %v", err, st != nil)
+	}
+}
+
+// br and zstd documents stream: the part the server flushed before a
+// pause is handed over before the rest arrives; bombs and truncation
+// behave as with gzip.
+func TestFetchStreamBrotliZstd(t *testing.T) {
+	head, rest := readTestdata(t, "flush.head.txt"), readTestdata(t, "flush.rest.txt")
+	parts := map[string][2][]byte{
+		"br":   {readTestdata(t, "flush.part1.br"), readTestdata(t, "flush.part2.br")},
+		"zstd": {readTestdata(t, "flush.head.zst"), readTestdata(t, "flush.rest.zst")},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		enc := strings.TrimPrefix(r.URL.Path, "/")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if strings.HasSuffix(enc, "bomb") {
+			enc = strings.TrimSuffix(enc, "bomb")
+			w.Header().Set("Content-Encoding", enc)
+			b := map[string]string{"br": "zeros40m.br", "zstd": "zeros40m.zst"}[enc]
+			w.Write(readTestdata(t, b))
+			return
+		}
+		cut := strings.HasSuffix(enc, "cut")
+		enc = strings.TrimSuffix(enc, "cut")
+		w.Header().Set("Content-Encoding", enc)
+		p := parts[enc]
+		w.Write(p[0])
+		w.(http.Flusher).Flush()
+		select {
+		case <-time.After(400 * time.Millisecond):
+		case <-r.Context().Done():
+			return
+		}
+		if cut {
+			w.Write(p[1][:len(p[1])/2])
+			return
+		}
+		w.Write(p[1])
+	}))
+	t.Cleanup(srv.Close)
+	for _, enc := range []string{"br", "zstd"} {
+		l := NewLoader()
+		start := time.Now()
+		resp, st, err := l.FetchStream(context.Background(), Request{URL: mustURL(t, srv.URL+"/"+enc), Dest: DestDocument})
+		if err != nil || st == nil {
+			t.Fatalf("%s: err %v stream %v", enc, err, st != nil)
+		}
+		if d := time.Since(start); d > 300*time.Millisecond {
+			t.Errorf("%s: FetchStream took %v: the flushed head did not stream", enc, d)
+		}
+		got := append([]byte(nil), resp.Body...)
+		for len(got) < len(head) {
+			b, err := st.Next()
+			if err != nil {
+				t.Fatalf("%s: %v", enc, err)
+			}
+			got = append(got, b...)
+		}
+		if d := time.Since(start); d > 300*time.Millisecond {
+			t.Errorf("%s: the head took %v", enc, d)
+		}
+		more, err := st.ReadAll()
+		if err != nil {
+			t.Fatalf("%s: %v", enc, err)
+		}
+		if got = append(got, more...); !bytes.Equal(got, append(append([]byte(nil), head...), rest...)) {
+			t.Errorf("%s: body mismatch (%d bytes)", enc, len(got))
+		}
+
+		// a truncated body ends as if complete with what arrived
+		resp, st, err = l.FetchStream(context.Background(), Request{URL: mustURL(t, srv.URL+"/"+enc+"cut"), Dest: DestDocument})
+		if err != nil || st == nil {
+			t.Fatalf("%s cut: err %v stream %v", enc, err, st != nil)
+		}
+		more, err = st.ReadAll()
+		all := append(append([]byte(nil), resp.Body...), more...)
+		if err != nil || len(all) < len(head) || !bytes.HasPrefix(append(append([]byte(nil), head...), rest...), all) {
+			t.Errorf("%s cut: err %v, %d bytes", enc, err, len(all))
+		}
+
+		// a bomb fails with ErrDecompressionBomb (ratio) or ErrTooLarge
+		_, st, err = l.FetchStream(context.Background(), Request{URL: mustURL(t, srv.URL+"/"+enc+"bomb"), Dest: DestDocument})
+		if err == nil && st != nil {
+			_, err = st.ReadAll()
+		}
+		if !errors.Is(err, ErrDecompressionBomb) {
+			t.Errorf("%s bomb: err = %v, want ErrDecompressionBomb", enc, err)
+		}
+		_, st, err = l.FetchStream(context.Background(), Request{URL: mustURL(t, srv.URL+"/"+enc+"bomb"), Dest: DestDocument, MaxBodySize: 1 << 20})
+		if err == nil && st != nil {
+			_, err = st.ReadAll()
+		}
+		if !errors.Is(err, ErrTooLarge) && !errors.Is(err, ErrDecompressionBomb) {
+			t.Errorf("%s bomb, 1 MiB limit: err = %v", enc, err)
+		}
 	}
 }
 

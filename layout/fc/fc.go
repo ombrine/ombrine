@@ -155,6 +155,54 @@ type Container struct {
 	// container is a subgrid (set by the parent through SubgridItem); nil
 	// otherwise, in which case grid-template-*: subgrid behaves as none.
 	Subgrid *Subgrid
+
+	// Tracks (grid containers), when set, meters the tracks of the grid
+	// containers being laid out at once (nested in each other's items).
+	Tracks *TrackMeter
+}
+
+// TrackMeter bounds the tracks of the grid containers whose layouts are in
+// progress at the same time: a grid laid out inside the item of another
+// keeps the other's tracks alive, so nested grids at the track clamp
+// would hold depth x clamp tracks. A grid that does not fit is laid out
+// with a smaller line clamp. The zero value refuses everything; nil
+// allows everything.
+type TrackMeter struct {
+	Live, Max int
+}
+
+// Take reserves n tracks and reports whether they fit.
+func (m *TrackMeter) Take(n int) bool {
+	if m == nil {
+		return true
+	}
+	if m.Live+n > m.Max {
+		return false
+	}
+	m.Live += n
+	return true
+}
+
+// Force reserves n tracks whether or not they fit.
+func (m *TrackMeter) Force(n int) {
+	if m != nil {
+		m.Live += n
+	}
+}
+
+// Put releases n tracks.
+func (m *TrackMeter) Put(n int) {
+	if m != nil {
+		m.Live -= n
+	}
+}
+
+// Room returns the number of tracks still available (0 when none).
+func (m *TrackMeter) Room() int {
+	if m == nil {
+		return math.MaxInt32
+	}
+	return max(0, m.Max-m.Live)
 }
 
 // Subgrid passes a parent grid's tracks to a grid item that is a subgrid

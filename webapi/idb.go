@@ -1042,6 +1042,8 @@ type idbTxn struct {
 	deletedStores []*idbStore
 	openReq       *idbRequest // versionchange: the open request
 	prevSchema    *idb.Schema // versionchange: restored on abort
+	stage         *idbStage   // page budget charge of the staged values (idb_store.go)
+	stageLimit    int64       // staged bytes allowed (0: not looked up yet, < 0: exceeded)
 }
 
 func (s *idbState) newTxn(db *idbDB, bt *idb.Txn, mode idb.Mode, scope []string, durability string) *idbTxn {
@@ -1211,6 +1213,9 @@ func (t *idbTxn) commit() {
 func (t *idbTxn) finish() {
 	t.state = txFinished
 	t.queue = nil
+	if t.stage != nil {
+		t.stage.release() // the backend transaction dropped its values
+	}
 	t.s.agent.forgetTxn(t.bt)
 	db := t.db
 	delete(db.txs, t)

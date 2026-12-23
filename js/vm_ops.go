@@ -3,6 +3,7 @@ package js
 import (
 	"math"
 	"math/big"
+	"unsafe"
 
 	"browser/js/syntax"
 )
@@ -988,8 +989,56 @@ func (vm *vm) putPrimitiveProp(ov Value, k PropertyKey, v Value, strict bool) er
 	return nil
 }
 
+// keyedIC is an inline cache for o[k] where k is a string value: element
+// access sites have no cache of their own, so the VM keeps a small table
+// of them keyed by the key string's identity. Obfuscated code reads most
+// properties through keys kept in variables (o[k], k = decode("...")),
+// which are the same string object on every evaluation.
+type keyedIC struct {
+	key *jsString
+	ic  propIC
+}
+
+const keyedICs = 128
+
+// keyedGet reads ov[kv] for an object or string ov and a string kv that is
+// not an array index or "length" through the keyed caches; ok is false if
+// it does not apply.
+func (vm *vm) keyedGet(ov, kv Value) (v Value, ok bool, err error) {
+	ks := kv.ref.(*jsString)
+	name := ks.flat()
+	if maybeIndex(name) || name == "length" {
+		return Value{}, false, nil
+	}
+	t := vm.kics
+	if t == nil {
+		t = new([keyedICs]keyedIC)
+		vm.kics = t
+	}
+	e := &t[(uintptr(unsafe.Pointer(ks))>>4)&(keyedICs-1)]
+	if e.key != ks {
+		*e = keyedIC{key: ks}
+	}
+	k := PropertyKey{name: name}
+	if ov.kind == KindObject {
+		o := ov.ref.(*Object)
+		if v, ok := icGet(o, &e.ic); ok {
+			return v, true, nil
+		}
+		v, err = vm.getPropSlow(o, k, &e.ic)
+		return v, true, err
+	}
+	v, err = vm.getPrimitiveProp(ov, k, &e.ic)
+	return v, true, err
+}
+
 func (vm *vm) getElem(ov, kv Value) (Value, error) {
 	rt := vm.rt
+	if kv.kind == KindString && (ov.kind == KindObject || ov.kind == KindString) {
+		if v, ok, err := vm.keyedGet(ov, kv); ok {
+			return v, err
+		}
+	}
 	if ov.kind == KindString && kv.kind == KindNumber {
 		s := ov.str()
 		if i := int(kv.num); float64(i) == kv.num && i >= 0 && i < s.n {

@@ -35,7 +35,12 @@ import (
 // Every entry is charged to the document's image budget and is evictable:
 // the cache keeps at most paintCacheMax bytes (least recently used entries
 // go first), and makeImageRoom drops cached paint before it discards any
-// decoded bitmap.
+// decoded bitmap. An entry is never evicted for another entry of the same
+// paint pass (that would only make the pass compute both, and on the next
+// pass again): what does not fit is not cached, and the canvas is told so
+// before it computes anything (Load* answer cacheable=false), so it
+// reduces or resamples only the part it paints, as without a cache, in
+// every raster stripe.
 
 var (
 	paintCacheMax     = pick64(96<<20, 24<<20) // bytes per document
@@ -48,6 +53,10 @@ type paintCache struct {
 	scaled map[gfx.ScaledKey]*paintCacheEnt
 	svgs   map[svgRasterKey]*paintCacheEnt
 	bytes  int64
+	// curBytes is the cost of the entries used in paint pass curTick
+	// (pageMem.tick): they are not evicted to store another entry
+	curTick  uint64
+	curBytes int64
 }
 
 type svgRasterKey struct {
@@ -100,10 +109,10 @@ func (m docMipCache) LoadMip(k gfx.MipKey) (*gfx.Mip, bool) {
 		return nil, false
 	}
 	if ent := pc.mips[k]; ent != nil {
-		ent.lastUse = ds.p.mem.tick
+		pc.touch(ds, ent)
 		return ent.mip, true
 	}
-	return nil, true
+	return nil, pc.canStore(ds, k.Bytes())
 }
 
 func (m docMipCache) StoreMip(k gfx.MipKey, mip *gfx.Mip) {
@@ -125,10 +134,10 @@ func (m docMipCache) LoadScaled(k gfx.ScaledKey) (*gfx.Scaled, bool) {
 		return nil, false
 	}
 	if ent := pc.scaled[k]; ent != nil {
-		ent.lastUse = ds.p.mem.tick
+		pc.touch(ds, ent)
 		return ent.scaled, true
 	}
-	return nil, true
+	return nil, pc.canStore(ds, k.Bytes())
 }
 
 func (m docMipCache) StoreScaled(k gfx.ScaledKey, s *gfx.Scaled) {
@@ -157,7 +166,7 @@ func (ds *docState) svgRaster(doc *dom.Document, w, h int) *image.RGBA {
 	k := svgRasterKey{doc, w, h}
 	if ent := pc.svgs[k]; ent != nil {
 		if ent.gen == ds.loadGen {
-			ent.lastUse = ds.p.mem.tick
+			pc.touch(ds, ent)
 			return ent.img
 		}
 		pc.drop(ds, ent)
@@ -177,28 +186,60 @@ func (ds *docState) svgRaster(doc *dom.Document, w, h int) *image.RGBA {
 	return img
 }
 
-// add charges ent (cost bytes), making room in the cache first. It reports
-// whether ent may be stored.
-func (pc *paintCache) add(ds *docState, ent *paintCacheEnt, cost int64) bool {
+// syncTick starts the accounting of a new paint pass.
+func (pc *paintCache) syncTick(ds *docState) {
+	if t := ds.p.mem.tick; pc.curTick != t {
+		pc.curTick, pc.curBytes = t, 0
+	}
+}
+
+// touch records that ent is used in the current paint pass.
+func (pc *paintCache) touch(ds *docState, ent *paintCacheEnt) {
+	pc.syncTick(ds)
+	if ent.lastUse != pc.curTick {
+		ent.lastUse = pc.curTick
+		pc.curBytes += ent.cost
+	}
+}
+
+// canStore reports whether add would accept an entry of cost bytes now:
+// it fits next to the entries used in this paint pass, and in the page
+// and process image budgets once older entries are dropped.
+func (pc *paintCache) canStore(ds *docState, cost int64) bool {
 	if cost <= 0 || cost > paintCacheMax/4 || ds.unloaded {
 		return false
 	}
+	pc.syncTick(ds)
+	if pc.curBytes+cost > paintCacheMax {
+		return false
+	}
+	old := pc.bytes - pc.curBytes // evictable for this entry
+	return ds.p.mem.imgBytes.Load()+cost-old <= pageImageBudget.Load() &&
+		procImageBytes.Load()+cost-old <= procImageBudget.Load()
+}
+
+// add charges ent (cost bytes), making room in the cache first (from
+// entries not used in this paint pass). It reports whether ent may be
+// stored.
+func (pc *paintCache) add(ds *docState, ent *paintCacheEnt, cost int64) bool {
+	if !pc.canStore(ds, cost) {
+		return false
+	}
 	for pc.bytes+cost > paintCacheMax || len(pc.mips)+len(pc.scaled)+len(pc.svgs) >= paintCacheEntries {
-		if !pc.evictLRU(ds, ^uint64(0)) {
+		if !pc.evictLRU(ds, pc.curTick) {
 			return false
 		}
 	}
-	if !ds.reserveImageBytes(cost) {
-		// the page is near its budget: make room from this cache only
-		// (decoded bitmaps matter more than cached paint)
-		for !ds.reserveImageBytes(cost) {
-			if !pc.evictLRU(ds, ds.p.mem.tick) {
-				return false
-			}
+	// near the page budget: make room from this cache only (decoded
+	// bitmaps matter more than cached paint)
+	for !ds.reserveImageBytes(cost) {
+		if !pc.evictLRU(ds, pc.curTick) {
+			return false
 		}
 	}
-	ent.cost, ent.lastUse = cost, ds.p.mem.tick
+	ent.cost, ent.lastUse = cost, 0
 	pc.bytes += cost
+	pc.touch(ds, ent)
 	return true
 }
 
@@ -206,6 +247,9 @@ func (pc *paintCache) add(ds *docState, ent *paintCacheEnt, cost int64) bool {
 func (pc *paintCache) drop(ds *docState, ent *paintCacheEnt) {
 	ds.releaseImageBytes(ent.cost)
 	pc.bytes -= ent.cost
+	if ent.lastUse == pc.curTick {
+		pc.curBytes -= ent.cost
+	}
 	ent.cost = 0
 }
 

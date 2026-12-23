@@ -90,6 +90,10 @@ type netBudget struct {
 	lastGC   time.Time
 	gcBusy   bool
 
+	lastSyncGC time.Time // chargeSync
+	sinceGC    int64     // bytes charged by chargeSync since lastSyncGC
+	blobURLs   int       // blob URL store entries registered by the page
+
 	ws     int
 	wsHost map[string]int
 }
@@ -154,6 +158,11 @@ type netTicket struct {
 func (w *Window) schedule(host string, reqBytes int, run func(t *netTicket), reject func(error)) *netTicket {
 	b := w.netBudget()
 	t := &netTicket{b: b, owner: w, host: host, reqBytes: int64(reqBytes), need: netMinReserve, run: run, reject: reject}
+	if !w.freezeGate() { // a worker of a page in the back/forward cache
+		t.state = ticketDone
+		reject(errWorkerTerminated)
+		return t
+	}
 	b.mu.Lock()
 	if len(b.queue) >= netMaxQueued {
 		b.mu.Unlock()
@@ -449,6 +458,81 @@ func (b *netBudget) tryCharge(n int64) bool {
 	}
 	b.held += n
 	return true
+}
+
+// syncGCInterval rate-limits the synchronous collections of allocCharged.
+const syncGCInterval = 100 * time.Millisecond
+
+// allocCharged returns a zeroed n-byte buffer charged to b until its
+// backing array is garbage (script-built Blob/File bytes, which neither
+// the JS heap walk nor any other budget sees). The bytes are charged
+// (chargeSync) before they are allocated. It reports false when they do
+// not fit.
+func (b *netBudget) allocCharged(n int) ([]byte, bool) {
+	if n <= 0 {
+		return nil, true
+	}
+	if !b.chargeSync(int64(n)) {
+		return nil, false
+	}
+	buf := make([]byte, n)
+	c := &netCharge{b: b, n: int64(n)}
+	runtime.AddCleanup(&buf[0], (*netCharge).release, c)
+	return buf, true
+}
+
+// chargeSync charges n bytes (to be returned with uncharge). When they
+// do not fit and charged buffers exist, one synchronous collection
+// (rate-limited) gives the cleanups of dropped buffers a chance to
+// return their charges first.
+func (b *netBudget) chargeSync(n int64) bool {
+	if n <= 0 {
+		return true
+	}
+	for try := 0; ; try++ {
+		b.mu.Lock()
+		if b.held+b.reserved+n <= b.limit {
+			b.held += n
+			b.sinceGC += n
+			b.mu.Unlock()
+			return true
+		}
+		// only charges (dropped buffers) can be collected; collect again
+		// before the interval only if enough was charged since the last
+		// collection to make room
+		short := b.held + b.reserved + n - b.limit
+		garbage := b.held >= short && (b.sinceGC >= short || time.Since(b.lastSyncGC) >= syncGCInterval)
+		if try > 0 || !garbage {
+			b.mu.Unlock()
+			return false
+		}
+		b.lastSyncGC = time.Now()
+		b.sinceGC = 0
+		b.mu.Unlock()
+		b.syncCollect(n)
+	}
+}
+
+// syncCollect runs a collection and waits briefly (cleanups run on
+// their own goroutine) until n bytes are free.
+func (b *netBudget) syncCollect(n int64) {
+	runtime.GC()
+	deadline := time.NewTimer(50 * time.Millisecond)
+	defer deadline.Stop()
+	for {
+		b.mu.Lock()
+		ok := b.held+b.reserved+n <= b.limit
+		ch := b.changed
+		b.mu.Unlock()
+		if ok {
+			return
+		}
+		select {
+		case <-ch:
+		case <-deadline.C:
+			return
+		}
+	}
 }
 
 // uncharge returns n bytes charged with tryCharge.

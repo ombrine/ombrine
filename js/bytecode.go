@@ -203,6 +203,7 @@ const (
 	opGetRef            // nameK : ref -> ref value
 	opPutRef            // nameK strict : ref v -> v
 	opToPropertyKeyObj  // obj key -> obj key' (TypeError first if obj is nullish)
+	opCaseJump          // r t : v -> ; jump to t if v === locals[r] (switch case test)
 
 	// Superinstructions. The peephole pass (fuse) overwrites the opcode of
 	// the first instruction of a common pair; the operands and the second
@@ -229,6 +230,9 @@ const (
 	opFSneJumpF         // [sne][jumpiffalse t]
 	opFSeqJumpT         // [seq][jumpiftrue t]
 	opFSneJumpT         // [sne][jumpiftrue t]
+	opFEnvJumpTK        // [getenv d i][jumpiftruekeep t] (lazy init: x || (x = ...))
+	opFEnvBitXor        // [getenv d i][bitxor] (obfuscated constants: 0x3f8e493e ^ key)
+	opFEnvChkBitXor     // [getenvchk d i k][bitxor]
 
 	numOps
 )
@@ -292,7 +296,8 @@ var opInfo = [numOps]opDesc{
 	opDebugger: {"debugger", 0}, opCheckThisInit: {"checkthisinit", 0}, opThrowSuperTwice: {"throwsupertwice", 0},
 	opLoopHint: {"loophint", 0}, opInitFields: {"initfields", 0}, opJumpIfNullishCall: {"jumpifnullishcall", 1},
 	opGetImport: {"getimport", 2}, opImportCall: {"importcall", 0}, opImportMeta: {"importmeta", 0},
-	opResolveName: {"resolvename", 1}, opGetRef: {"getref", 1}, opPutRef: {"putref", 2}, opToPropertyKeyObj: {"topropertykeyobj", 0},
+	opResolveName: {"resolvename", 1}, opGetRef: {"getref", 1}, opPutRef: {"putref", 2},
+	opToPropertyKeyObj: {"topropertykeyobj", 0}, opCaseJump: {"casejump", 2},
 	opFThisGetProp: {"f:this+getprop", 0}, opFArgGetProp: {"f:getarg+getprop", 1}, opFLocalGetProp: {"f:getlocal+getprop", 1},
 	opFLocalLocal: {"f:getlocal+getlocal", 1}, opFLocalInt: {"f:getlocal+int", 1}, opFArgLocal: {"f:getarg+getlocal", 1},
 	opFLocalArg: {"f:getlocal+getarg", 1}, opFArgArg: {"f:getarg+getarg", 1}, opFArgInt: {"f:getarg+int", 1},
@@ -300,6 +305,7 @@ var opInfo = [numOps]opDesc{
 	opFLtJumpF: {"f:lt+jumpiffalse", 0}, opFGtJumpF: {"f:gt+jumpiffalse", 0}, opFLeJumpF: {"f:le+jumpiffalse", 0},
 	opFGeJumpF: {"f:ge+jumpiffalse", 0}, opFSeqJumpF: {"f:seq+jumpiffalse", 0}, opFSneJumpF: {"f:sne+jumpiffalse", 0},
 	opFSeqJumpT: {"f:seq+jumpiftrue", 0}, opFSneJumpT: {"f:sne+jumpiftrue", 0},
+	opFEnvJumpTK: {"f:getenv+jumpiftruekeep", 2}, opFEnvBitXor: {"f:getenv+bitxor", 2}, opFEnvChkBitXor: {"f:getenvchk+bitxor", 3},
 }
 
 // fusedOps maps an instruction pair to its superinstruction.
@@ -311,6 +317,7 @@ var fusedOps = map[[2]int32]int32{
 	{opLt, opJumpIfFalse}: opFLtJumpF, {opGt, opJumpIfFalse}: opFGtJumpF, {opLe, opJumpIfFalse}: opFLeJumpF,
 	{opGe, opJumpIfFalse}: opFGeJumpF, {opSeq, opJumpIfFalse}: opFSeqJumpF, {opSne, opJumpIfFalse}: opFSneJumpF,
 	{opSeq, opJumpIfTrue}: opFSeqJumpT, {opSne, opJumpIfTrue}: opFSneJumpT,
+	{opGetEnv, opJumpIfTrueKeep}: opFEnvJumpTK, {opGetEnv, opBitXor}: opFEnvBitXor, {opGetEnvChk, opBitXor}: opFEnvChkBitXor,
 }
 
 // fuseNext[first] lists the superinstructions starting with first.

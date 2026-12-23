@@ -254,8 +254,8 @@ func (ds *docState) markAnimDirty(e *imgEntry) {
 		}
 		ds.addAnimRect(r)
 	}
-	for n, u := range ds.imgNodes {
-		if u != e.url || !n.IsConnected() {
+	for n := range ds.imgNodesOf(e.url) {
+		if !n.IsConnected() {
 			continue
 		}
 		if r, ok := ds.tree.BorderBox(n); ok && !r.Empty() {

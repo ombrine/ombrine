@@ -467,12 +467,11 @@ func (t *Tree) bandScan(bandHeight float64, bands []int, bandItems [][]BandItem)
 			r := it.rect
 			m := inkMargin(it) + BandMargin
 			wm := it.sp.worldMatrix(gen)
-			if bandItems != nil {
-				ink = docInk(it, wm)
-			}
 			r = geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)}
 			d := xformRect(wm, r)
-			if cb, ok := clipDocBounds(it.clip, gen, clipMemo); ok && finiteRect(d) {
+			cb, clipped := clipDocBounds(it.clip, gen, clipMemo)
+			clipped = clipped && finiteRect(d)
+			if clipped {
 				// an item clipped out of a band paints nothing there (a
 				// running animation in a hidden carousel slide must not
 				// invalidate the bands its unclipped box spans)
@@ -480,15 +479,21 @@ func (t *Tree) bandScan(bandHeight float64, bands []int, bandItems [][]BandItem)
 					continue
 				}
 				d = d.Intersect(cb)
-				if bandItems != nil {
-					if ink = ink.Intersect(cb); ink.Empty() {
-						ink = geom.Rect{Min: ink.Min, Max: ink.Min}
-					}
-				}
 			}
 			if finiteRect(d) {
 				lo = max(lo, int(math.Max(math.Floor(d.Min.Y/bandHeight), -1<<40)))
 				hi = min(hi, int(math.Min(math.Floor(d.Max.Y/bandHeight), 1<<40)))
+			}
+			if lo > hi {
+				continue // (before the ink: most items are in no listed band)
+			}
+			if bandItems != nil {
+				ink = docInk(it, wm)
+				if clipped {
+					if ink = ink.Intersect(cb); ink.Empty() {
+						ink = geom.Rect{Min: ink.Min, Max: ink.Min}
+					}
+				}
 			}
 		}
 		if lo > hi {
@@ -912,7 +917,14 @@ func (t *Tree) hashItem(h *hasher, it *ditem, gen int) {
 	}
 	if len(it.filters) > 0 {
 		h.steps = 0
-		hashReflect(h, reflect.ValueOf(it.filters), 0)
+		if styleHashGenOK() {
+			filtersHashGen(h, &it.filters)
+			if h.steps > reflectBudget {
+				h.over = true
+			}
+		} else {
+			hashReflect(h, reflect.ValueOf(it.filters), 0)
+		}
 		h.unhashable()
 	}
 	writeF(h, it.ox)
@@ -1071,18 +1083,26 @@ func (t *Tree) styleHash(cs *css.ComputedStyle) uint64 {
 	if v, ok := t.styleHashes[cs]; ok {
 		return v
 	}
-	if v, ok := t.oldStyleHashes[cs]; ok {
-		// computed styles are immutable: the previous tree's hash holds
-		t.styleHashes[cs] = v
-		return v
+	for _, m := range t.oldStyleHashes {
+		if v, ok := m[cs]; ok {
+			// computed styles are immutable: an earlier tree's hash holds
+			t.styleHashes[cs] = v
+			return v
+		}
 	}
 	var h hasher
 	h.reset()
-	plan := stylePlan()
-	v0 := reflect.ValueOf(cs).Elem()
-	for _, path := range plan {
-		f := v0.Field(path[0]).Field(path[1])
-		hashReflect(&h, f, 2)
+	if styleHashGenOK() {
+		// stylehash_gen.go: hashReflect's words and steps without reflection
+		styleHashGen(&h, cs)
+		if h.steps > reflectBudget {
+			h.over = true
+		}
+	} else {
+		v0 := reflect.ValueOf(cs).Elem()
+		for _, path := range stylePlan() {
+			hashReflect(&h, v0.Field(path[0]).Field(path[1]), 2)
+		}
 	}
 	// too deep or large to hash: a hash of its own (the pointer keeps it
 	// in styleHashes and oldStyleHashes: computed styles are immutable)

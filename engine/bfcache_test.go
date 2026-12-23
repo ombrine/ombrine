@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"browser/profile"
+	"browser/webapi"
 )
 
 // bfServer serves pages by path; a body may start with header lines
@@ -505,5 +506,111 @@ func TestBFCacheNoStore(t *testing.T) {
 	}
 	if got := notRestored(tp); got != `"response-cache-control-no-store"` {
 		t.Errorf("notRestoredReasons = %s", got)
+	}
+}
+
+// A dedicated worker inside a long task when its page enters the cache:
+// one that makes requests is parked in its next request (none reaches the
+// network while frozen) and resumes after Back; one that only spins
+// cannot be parked and gets the page evicted, which terminates it.
+func TestBFCacheBusyWorkerParkedOrEvicted(t *testing.T) {
+	pages := bfPages(`<script>var w = new Worker('/w.js'); w.onmessage = function(e) { window.up = 1; };</script>`)
+	pages["/w.js"] = `postMessage(1); for (;;) { var x = new XMLHttpRequest(); x.open('GET', '/beacon', false); try { x.send(); } catch (e) {} }`
+	pages["/beacon"] = `ok`
+	pages["/spin"] = `<!doctype html><script>for (var i = 0; i < 2; i++) new Worker('/spin.js').onmessage = function() { window.up = (window.up || 0) + 1; };</script>`
+	pages["/spin.js"] = `postMessage(1); for (;;) {}`
+	s := newBFServer(t, pages)
+	up := func(d *Doc) float64 {
+		w := webWin(d)
+		if w == nil {
+			return 0
+		}
+		v, err := w.Eval("window.up || 0")
+		if err != nil {
+			return 0
+		}
+		return v.Float()
+	}
+	tp := newWebPage(t)
+	tp.Navigate(s.URL + "/a")
+	tp.waitFor("worker up", func(d *Doc) bool { return d.ds.loadFired && up(d) == 1 })
+	tp.Navigate(s.URL + "/b")
+	tp.waitFor("/b", func(d *Doc) bool { return strings.HasSuffix(d.URL(), "/b") && d.ds.loadFired })
+	time.Sleep(50 * time.Millisecond)
+	n0 := s.hit("/beacon")
+	time.Sleep(300 * time.Millisecond)
+	if n := s.hit("/beacon") - n0; n != 0 {
+		t.Errorf("a frozen page's worker made %d requests", n)
+	}
+	if n := bfLen(tp); n != 1 {
+		t.Fatalf("a worker parked in a request got the page evicted (cache %d)", n)
+	}
+	n1 := s.hit("/beacon")
+	tp.Back()
+	tp.waitFor("back to /a", func(d *Doc) bool { return strings.HasSuffix(d.URL(), "/a") })
+	deadline := time.Now().Add(testTimeout)
+	for s.hit("/beacon") == n1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the worker did not resume after Back")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	tp.Navigate(s.URL + "/spin")
+	tp.waitFor("spinning workers", func(d *Doc) bool {
+		return strings.HasSuffix(d.URL(), "/spin") && up(d) == 2
+	})
+	var spin *webapi.Window
+	tp.do(func(d *Doc) { spin = webWin(d) })
+	tp.Navigate(s.URL + "/c")
+	tp.waitFor("/c", func(d *Doc) bool { return strings.HasSuffix(d.URL(), "/c") && d.ds.loadFired })
+	for spin.LiveWorkers() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("spinning workers of a cached page still alive: %d", spin.LiveWorkers())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// history.pushState() in the pagehide (or unload) handler of the document
+// a traversal leaves is ignored: it must not truncate the entries under
+// the traversal (the target index was out of range afterwards and every
+// later navigation panicked).
+func TestBFCachePushStateInPagehideDuringTraversal(t *testing.T) {
+	for _, unload := range []bool{false, true} {
+		extra := ""
+		if unload {
+			extra = `addEventListener('unload', function() {});` // not cacheable: unloaded instead
+		}
+		pages := map[string]string{
+			"/a": `<!doctype html><title>A</title><p>a</p>`,
+			"/x": `<!doctype html><title>X</title><p>x</p>`,
+			"/c": `<!doctype html><title>C</title><p>c</p>`,
+			"/b": `<!doctype html><title>B</title><script>` + extra + `addEventListener('pagehide', function() { if (window.arm) history.pushState(null, '', '/b2'); });</script><p>b</p>`,
+		}
+		s := newBFServer(t, pages)
+		tp := newWebPage(t)
+		tp.load(s.URL + "/b")
+		tp.load(s.URL + "/x")
+		tp.load(s.URL + "/a")
+		tp.goBackTo("/x")
+		tp.goBackTo("/b")
+		tp.Eval(`window.arm = 1; history.go(2)`)
+		tp.waitFor("forward to /a", func(d *Doc) bool { return strings.HasSuffix(d.URL(), "/a") && d.ds.loadFired })
+		tp.idle()
+		var idx, n int
+		tp.do(func(d *Doc) { idx, n = d.ds.p.histIdx, len(d.ds.p.hist) })
+		if idx != 2 || n != 3 {
+			t.Errorf("unload=%v: history index %d of %d after the traversal, want 2 of 3", unload, idx, n)
+		}
+		tp.load(s.URL + "/c")
+		if got := evalJS(tp, `[location.pathname, history.length, document.title]`); got != `["/c",4,"C"]` {
+			t.Errorf("unload=%v: after a navigation: %s", unload, got)
+		}
+		tp.do(func(d *Doc) {
+			if d.ds.p.panics != 0 {
+				t.Errorf("unload=%v: %d panics", unload, d.ds.p.panics)
+			}
+		})
 	}
 }

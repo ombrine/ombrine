@@ -36,6 +36,9 @@ type ComputedStyle struct {
 	// varRefs: the custom properties the matched declarations read
 	// (customdep.go)
 	varRefs NameBloom
+	// customDecl: the custom properties the matched declarations set
+	// (customdep.go), nil: none
+	customDecl *customDecls
 }
 
 // InheritedStyle groups inherited properties.

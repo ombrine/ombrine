@@ -547,7 +547,7 @@ func (db *FontDB) matchFamily(fam string, weight int, style Style, stretch int) 
 // matchDocument is Match for a document database.
 func (db *FontDB) matchDocument(families []string, weight int, style Style, stretch int) Face {
 	root := db.parent
-	mf := &MatchedFace{db: root, weight: weight, style: style, stretch: stretch}
+	mf := &MatchedFace{db: root, doc: db, weight: weight, style: style, stretch: stretch}
 	for _, fam := range families {
 		if sf := db.webFamily(fam, weight, style, stretch); sf != nil {
 			mf.list = append(mf.list, sf)

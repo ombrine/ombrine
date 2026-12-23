@@ -376,6 +376,7 @@ func (p *Page) settingsPage(q url.Values, action func() bool) string {
 					prof.History().Clear()
 				case "cookies":
 					prof.Cookies().Clear()
+					prof.ClearNetworkState() // DNS, TLS sessions, connections
 					bfSiteDataCleared()
 				case "cache":
 					prof.Cache().Clear()

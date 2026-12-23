@@ -8,10 +8,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"time"
 	"unicode/utf8"
+
+	"browser/internal/brotli"
+	"browser/internal/zstd"
 )
 
 // Streaming responses.
@@ -63,16 +67,15 @@ func (c *countReader) Read(p []byte) (int, error) {
 	return k, err
 }
 
-// streamable reports whether codings can be decoded incrementally. The
-// brotli and zstd decoders work on whole buffers, so such bodies (and
-// nested codings) are read whole.
+// streamable reports whether codings can be decoded incrementally: one
+// layer of any supported coding (nested codings are read whole).
 func streamable(codings []string) bool {
 	switch len(codings) {
 	case 0:
 		return true
 	case 1:
 		switch codings[0] {
-		case "gzip", "x-gzip", "deflate":
+		case "gzip", "x-gzip", "deflate", "br", "zstd":
 			return true
 		}
 	}
@@ -88,7 +91,7 @@ func newStream(body io.ReadCloser, codings []string, limit int64) *Stream {
 	if len(codings) == 1 {
 		coding = codings[0]
 	}
-	s.r = &lazyDecoder{coding: coding, src: raw}
+	s.r = &lazyDecoder{coding: coding, src: raw, limit: limit}
 	return s
 }
 
@@ -96,6 +99,7 @@ func newStream(body io.ReadCloser, codings []string, limit int64) *Stream {
 type lazyDecoder struct {
 	coding string
 	src    io.Reader
+	limit  int64 // decoded size cap (br, zstd stop before producing more)
 	r      io.Reader
 }
 
@@ -121,11 +125,19 @@ func (d *lazyDecoder) Read(p []byte) (int, error) {
 			} else {
 				d.r = flate.NewReader(br)
 			}
+		case "br":
+			d.r = brotli.NewReader(d.src, d.limit)
+		case "zstd":
+			d.r = zstd.NewReader(d.src, zstd.Options{MaxOutput: int(min(d.limit, math.MaxInt)), MaxWindow: zstdMaxWindow})
 		default:
 			return 0, ErrUnsupportedEncoding
 		}
 	}
-	return d.r.Read(p)
+	n, err := d.r.Read(p)
+	if err != nil && (errors.Is(err, brotli.ErrTooLarge) || errors.Is(err, zstd.ErrTooLarge)) {
+		err = ErrTooLarge // the decoder's cap is the body limit
+	}
+	return n, err
 }
 
 // read reads decoded bytes into p, enforcing the limits.

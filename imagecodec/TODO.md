@@ -109,3 +109,10 @@ x/image/webp, x/image/bmp). Stdlib encoders/decoders appear only in
 - No streaming/incremental pixel decoding API (input is buffered fully up
   to `Limits.MaxInputBytes`); partial images are produced from whatever
   prefix is available.
+- `DecodeInfo` reports `WorkingBytes`, the decoder's peak working memory
+  estimate (AVIF: padded 16-bit planes, superres/grain copies, grid and
+  alpha canvases, conversions; other formats: a plain 2x-output
+  estimate). Only AVIF is modelled precisely; JPEG progressive
+  coefficient buffers and WebP lossless transforms use the generic
+  estimate. `Options.Stop` is polled by AVIF/AV1 only (per superblock row
+  and between post-filter stages); other decoders run to the end.

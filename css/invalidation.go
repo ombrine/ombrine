@@ -81,6 +81,31 @@ func (f *FeatureFilter) UsesIDs() bool     { return len(f.ids) > 0 }
 func (f *FeatureFilter) UsesTags() bool    { return len(f.tags) > 0 }
 func (f *FeatureFilter) UsesAttrs() bool   { return len(f.attrs) > 0 }
 
+// Feature kinds of FeatureFilter.Each.
+const (
+	FeatureTag = iota
+	FeatureID
+	FeatureClass
+	FeatureAttr
+)
+
+// Each calls fn with every entry of the filter (in the forms HasTag,
+// HasID, HasClass and HasAttr look up); it does not report All.
+func (f *FeatureFilter) Each(fn func(kind int, name string)) {
+	for k := range f.tags {
+		fn(FeatureTag, k)
+	}
+	for k := range f.ids {
+		fn(FeatureID, k)
+	}
+	for k := range f.classes {
+		fn(FeatureClass, k)
+	}
+	for k := range f.attrs {
+		fn(FeatureAttr, k)
+	}
+}
+
 func addKey(m *map[string]struct{}, k string) {
 	if *m == nil {
 		*m = map[string]struct{}{}
@@ -224,27 +249,34 @@ type RuleFeatureSet struct {
 	states  map[ElementState]*StateInvalidation
 
 	// :has() support
-	has         InvalidationSet // what a flip of a :has() anchor invalidates
-	hasArgs     FeatureFilter   // features inside :has() arguments (tags: elements whose insertion matters)
-	hasStates   map[ElementState]bool
-	hasAnchors  FeatureFilter // positive features of the compounds containing :has()
-	usesHas     bool
-	hasSibling  bool                // some :has() argument relates the anchor to siblings
-	hasAnyChild bool                // an argument compound has no feature: any inserted/removed element can flip anchors
-	hasAdjacent bool                // an argument uses "+": inserting or removing any element can break or make adjacency
-	hasAnyMut   bool                // an argument uses untracked features (structural pseudo-classes, ...): any mutation can flip anchors
-	hasRules    []*HasRule          // the same, per :has() argument (HasRules)
-	hasRuleIdx  map[string]*HasRule // argument text -> its group
-	hasRuleOver bool                // too many groups: HasRules reports !ok
+	has          InvalidationSet // what a flip of a :has() anchor invalidates
+	hasArgs      FeatureFilter   // features inside :has() arguments (tags: elements whose insertion matters)
+	hasStates    map[ElementState]bool
+	hasAnchors   FeatureFilter // positive features of the compounds containing :has()
+	usesHas      bool
+	hasSibling   bool                  // some :has() argument relates the anchor to siblings
+	hasAnyChild  bool                  // an argument compound has no feature: any inserted/removed element can flip anchors
+	hasAdjacent  bool                  // an argument uses "+": inserting or removing any element can break or make adjacency
+	hasAnyMut    bool                  // an argument uses untracked features (structural pseudo-classes, ...): any mutation can flip anchors
+	hasIns       FeatureFilter         // insertions and removals that can flip anchors carry one of these (HasRule.Ins)
+	hasInsStates map[ElementState]bool // ... or (insertions) an element in one of these states
+	hasInsAny    bool                  // any insertion or removal can flip anchors
+	hasOuter     bool                  // an argument relates elements to ones outside the anchor's subtree (HasRule.Outer)
+	hasRules     []*HasRule            // the same, per :has() argument (HasRules)
+	hasRuleIdx   map[string]*HasRule   // argument text -> its group
+	hasRuleOver  bool                  // too many groups: HasRules reports !ok
 
 	// structural pseudo-classes: pos[PosForward] for those counting from
 	// the start (:first-child, :nth-child, :*-of-type, :only-*), whose
 	// result changes for following siblings of an inserted or removed
 	// element, pos[PosBackward] for those counting from the end;
 	// posAll[d] is set when not only the adjacent element sibling can
-	// change (:nth-*, :*-of-type).
+	// change (:nth-*, :*-of-type); posNth[d] when that is not only
+	// because of :*-of-type (which only siblings of the changed elements'
+	// types can change).
 	pos    [2]*StateInvalidation
 	posAll [2]bool
+	posNth [2]bool
 
 	full     bool // gave up (depth/budget): every change is a full invalidation
 	budget   int
@@ -352,6 +384,15 @@ func (f *RuleFeatureSet) HasAnchors() *FeatureFilter { return &f.hasAnchors }
 // following siblings (anchors may then be preceding siblings of the
 // changed element or of its ancestors).
 func (f *RuleFeatureSet) HasSibling() bool { return f.hasSibling }
+
+// HasInsertFeatures, HasInsertStates and HasInsertAny are the merged
+// insertion conditions of the :has() arguments (see HasRule.Ins).
+func (f *RuleFeatureSet) HasInsertFeatures() *FeatureFilter      { return &f.hasIns }
+func (f *RuleFeatureSet) HasInsertStates() map[ElementState]bool { return f.hasInsStates }
+func (f *RuleFeatureSet) HasInsertAny() bool                     { return f.hasInsAny || f.hasAnyMut }
+
+// HasOuter is the merged HasRule.Outer.
+func (f *RuleFeatureSet) HasOuter() bool { return f.hasOuter }
 
 // HasAnyChild reports whether inserting or removing any element can flip
 // a :has() anchor; HasAnyMutation whether any mutation (attributes, text,
@@ -669,12 +710,26 @@ func (f *RuleFeatureSet) ForPosition(dir int) (*StateInvalidation, bool) {
 	return f.pos[dir], f.posAll[dir]
 }
 
+// PosOfTypeOnly reports whether the siblings other than the adjacent
+// element that can change in direction dir (ForPosition) are only those
+// of the types of the inserted or removed elements: every selector that
+// makes them change is a :*-of-type one.
+func (f *RuleFeatureSet) PosOfTypeOnly(dir int) bool {
+	return f.posAll[dir] && !f.posNth[dir]
+}
+
 func (f *RuleFeatureSet) addPos(dir int, all bool, set *InvalidationSet, c *compound) {
+	f.addPosKind(dir, all, all, set, c)
+}
+
+// addPosKind is addPos; nth is false for :*-of-type (PosOfTypeOnly).
+func (f *RuleFeatureSet) addPosKind(dir int, all, nth bool, set *InvalidationSet, c *compound) {
 	if f.pos[dir] == nil {
 		f.pos[dir] = &StateInvalidation{}
 	}
 	f.pos[dir].add(c, set)
 	f.posAll[dir] = f.posAll[dir] || all
+	f.posNth[dir] = f.posNth[dir] || nth
 }
 
 func (f *RuleFeatureSet) addSimple(x *simple, set *InvalidationSet, c *compound, depth int) {
@@ -718,12 +773,12 @@ func (f *RuleFeatureSet) addSimple(x *simple, set *InvalidationSet, c *compound,
 			f.addPos(PosForward, false, set, c)
 			f.addPos(PosBackward, false, set, c)
 		case pcFirstOfType, pcNthOfType:
-			f.addPos(PosForward, true, set, c)
+			f.addPosKind(PosForward, true, false, set, c)
 		case pcLastOfType, pcNthLastOfType:
-			f.addPos(PosBackward, true, set, c)
+			f.addPosKind(PosBackward, true, false, set, c)
 		case pcOnlyOfType:
-			f.addPos(PosForward, true, set, c)
-			f.addPos(PosBackward, true, set, c)
+			f.addPosKind(PosForward, true, false, set, c)
+			f.addPosKind(PosBackward, true, false, set, c)
 		case pcNot, pcIs, pcWhere:
 			f.addArgs(x.sub, set, c, depth)
 		case pcNthChild, pcNthLastChild:
@@ -844,7 +899,7 @@ func (f *RuleFeatureSet) addNesting(l SelectorList, set *InvalidationSet, depth 
 	}
 	for d, st := range nf.set.pos {
 		if st != nil {
-			f.addPos(d, nf.set.posAll[d], use, nil)
+			f.addPosKind(d, nf.set.posAll[d], nf.set.posNth[d], use, nil)
 		}
 	}
 	if nf.set.usesHas {
@@ -902,6 +957,12 @@ func (f *RuleFeatureSet) mergeHas(o *RuleFeatureSet, set *InvalidationSet) {
 	f.has.merge(set)
 	f.hasArgs.merge(&o.hasArgs)
 	f.hasAnchors.merge(&o.hasAnchors)
+	f.hasIns.merge(&o.hasIns)
+	for k := range o.hasInsStates {
+		f.addInsState(k)
+	}
+	f.hasInsAny = f.hasInsAny || o.hasInsAny
+	f.hasOuter = f.hasOuter || o.hasOuter
 	for k := range o.hasStates {
 		if f.hasStates == nil {
 			f.hasStates = map[ElementState]bool{}
@@ -931,8 +992,30 @@ type HasRule struct {
 	Sibling  bool                  // the argument relates the anchor to its following siblings
 	AnyChild bool                  // inserting or removing any element can flip the match
 	AnyMut   bool                  // any mutation (attributes, text, state) can flip the match
-	key      string
+
+	// Ins, InsStates and InsAny say which insertions and removals of
+	// subtrees can flip the match: those of a subtree with an element
+	// selected by Ins or, for insertions, an element in one of
+	// InsStates (a removal clears focus and hover before it is
+	// reported: any removal then); any with InsAny (AnyMut included).
+	Ins       FeatureFilter
+	InsStates map[ElementState]bool
+	InsAny    bool
+	// Outer: the argument has sub-selectors with combinators
+	// (":has(.d:not(.c .d))"), whose other elements can lie outside the
+	// anchor's subtree: a feature change on an element can flip anchors
+	// at and below it, not only above.
+	Outer bool
+	// Sels identifies the :has() pseudo-classes of the group by the
+	// first selector of their argument lists (as Engine.OnHas reports
+	// them).
+	Sels []*Selector
+	key  string
 }
+
+// Key returns a text that identifies the group (its argument and
+// anchors), stable across rebuilds of the feature sets.
+func (h *HasRule) Key() string { return h.key }
 
 // maxHasRules bounds the :has() groups of one feature set; past it
 // HasRules reports !ok and consumers use the merged sets.
@@ -965,8 +1048,15 @@ func (f *RuleFeatureSet) addHasRule(key string, h *HasRule, set *InvalidationSet
 			f.hasRules, f.hasRuleIdx = nil, nil
 			return
 		}
-		g = &HasRule{key: key, Sibling: h.Sibling, AnyChild: h.AnyChild, AnyMut: h.AnyMut}
+		g = &HasRule{key: key, Sibling: h.Sibling, AnyChild: h.AnyChild, AnyMut: h.AnyMut, InsAny: h.InsAny || h.AnyMut, Outer: h.Outer}
 		g.Args.merge(&h.Args)
+		g.Ins.merge(&h.Ins)
+		for k := range h.InsStates {
+			if g.InsStates == nil {
+				g.InsStates = map[ElementState]bool{}
+			}
+			g.InsStates[k] = true
+		}
 		for k := range h.States {
 			if g.States == nil {
 				g.States = map[ElementState]bool{}
@@ -981,7 +1071,14 @@ func (f *RuleFeatureSet) addHasRule(key string, h *HasRule, set *InvalidationSet
 	}
 	g.Anchors.merge(&h.Anchors)
 	g.Set.merge(set)
+	if len(g.Sels) < maxHasSels {
+		g.Sels = append(g.Sels, h.Sels...)
+	}
 }
+
+// maxHasSels bounds HasRule.Sels (past it Engine.OnHas consumers do not
+// find later occurrences: they must treat unknown ones as any group).
+const maxHasSels = 1 << 12
 
 // addHas records a :has() argument list found in compound c, whose
 // features have the invalidation set set: into the merged :has() fields
@@ -1010,7 +1107,9 @@ func (f *RuleFeatureSet) addHas(args SelectorList, set *InvalidationSet, c *comp
 	}
 	key += "\x00" + g.hasAnchors.key()
 	f.addHasRule(key, &HasRule{Args: g.hasArgs, States: g.hasStates, Anchors: g.hasAnchors, Set: g.has,
-		Sibling: g.hasSibling, AnyChild: g.hasAnyChild || g.hasAdjacent || g.hasAnyMut, AnyMut: g.hasAnyMut}, nil)
+		Sibling: g.hasSibling, AnyChild: g.hasAnyChild || g.hasAdjacent || g.hasAnyMut, AnyMut: g.hasAnyMut,
+		Ins: g.hasIns, InsStates: g.hasInsStates, InsAny: g.hasInsAny || g.hasAnyMut, Outer: g.hasOuter,
+		Sels: args[:min(len(args), 1):min(len(args), 1)]}, nil)
 }
 
 func (f *RuleFeatureSet) addHasMerged(args SelectorList, set *InvalidationSet, c *compound, depth int) {
@@ -1036,10 +1135,15 @@ func (f *RuleFeatureSet) addHasMerged(args SelectorList, set *InvalidationSet, c
 				f.hasSibling = true
 			}
 		}
+		// this argument's features alone (insertion conditions below)
+		merged := f.hasArgs
+		f.hasArgs = FeatureFilter{}
+		featureless, adjacent := false, false
 		for i := range s.compounds {
 			cc := &s.compounds[i]
 			if i+1 < len(s.compounds) && cc.comb == CombNextSibling {
 				f.hasAdjacent = true
+				adjacent = true
 			}
 			positive := false
 			for j := range cc.simples {
@@ -1050,9 +1154,165 @@ func (f *RuleFeatureSet) addHasMerged(args SelectorList, set *InvalidationSet, c
 			anchor := len(cc.simples) == 1 && cc.simples[0].kind == skHasAnchor
 			if !positive && !anchor {
 				f.hasAnyChild = true
+				featureless = true
+			}
+		}
+		own := f.hasArgs
+		f.hasArgs = merged
+		f.hasArgs.merge(&own)
+		f.addHasIns(s, &own, featureless || adjacent, depth)
+	}
+}
+
+// addHasIns records what an inserted or removed subtree must contain for
+// argument s (with features own, see hasArgSimple) to flip an anchor
+// (HasRule.Ins). When every combinator after the anchor's is a
+// descendant or child combinator, and the anchor's is not "+", every
+// chain from an anchor to a subject runs down to the subject: an
+// insertion or removal that makes or breaks one carries the subject
+// along, so only the subject compound's features matter (".a .b": the
+// inserted subtree has a .b; a lone <div> inserted under ".a" cannot
+// flip "div.a .b" anchors). Otherwise ("~" between compounds: inserting
+// an .a before an existing .b flips ":has(.a ~ .b)") any compound's
+// element may be the inserted one: all of own, or anything when a
+// compound has no feature or "+" adjacency is involved (any inserted
+// element can come between). Sub-selectors with combinators (":not(.a ~
+// .b)", ":is(.a .b)") can relate the subject to elements outside the
+// subtree: they take the second path.
+func (f *RuleFeatureSet) addHasIns(s *Selector, own *FeatureFilter, featureless bool, depth int) {
+	n := len(s.compounds)
+	subjectOnly := n >= 2 && s.compounds[n-2].comb != CombNextSibling
+	for i := 0; subjectOnly && i < n-2; i++ {
+		if c := s.compounds[i].comb; c != CombDescendant && c != CombChild {
+			subjectOnly = false
+		}
+	}
+	for i := 0; i < n; i++ {
+		if complexSimples(s.compounds[i].simples, depth+1) {
+			subjectOnly = false
+			f.hasOuter = true
+		}
+	}
+	if !subjectOnly {
+		if featureless || n < 2 {
+			f.hasInsAny = true
+			return
+		}
+		f.hasIns.merge(own)
+		return
+	}
+	var ff FeatureFilter
+	if subjectIns(&s.compounds[0], &ff, depth+1) {
+		f.hasIns.merge(&ff)
+		return
+	}
+	found := false
+	for i := range s.compounds[0].simples {
+		x := &s.compounds[0].simples[i]
+		if x.kind != skPseudoClass {
+			continue
+		}
+		switch x.pc {
+		case pcState:
+			f.addInsState(x.state)
+			found = true
+		case pcLink, pcVisited, pcAnyLink:
+			f.addInsState(StateLink)
+			f.addInsState(StateVisited)
+			found = true
+		}
+	}
+	if !found {
+		f.hasInsAny = true
+	}
+}
+
+func (f *RuleFeatureSet) addInsState(s ElementState) {
+	if f.hasInsStates == nil {
+		f.hasInsStates = map[ElementState]bool{}
+	}
+	f.hasInsStates[s] = true
+}
+
+// complexSimples reports whether a simple of the list has sub-selectors
+// that can relate its element to other elements (combinators, nested
+// :has(), nesting, :host-context()).
+func complexSimples(simples []simple, depth int) bool {
+	if depth > maxSelectorDepth+4 {
+		return true
+	}
+	for i := range simples {
+		x := &simples[i]
+		switch x.kind {
+		case skNesting:
+			return true
+		case skPseudoClass:
+			switch x.pc {
+			case pcHas, pcHostFn, pcHostContext, pcHost, pcScope:
+				return true
+			}
+			for _, sub := range x.sub {
+				if sub == nil {
+					continue
+				}
+				if len(sub.compounds) != 1 || complexSimples(sub.compounds[0].simples, depth+1) {
+					return true
+				}
 			}
 		}
 	}
+	return false
+}
+
+// subjectIns adds to ff features one of which every element matching
+// compound c has (types, ids, classes, attribute names, and those of
+// :is()/:where() when each branch has some); it reports whether it
+// found any.
+func subjectIns(c *compound, ff *FeatureFilter, depth int) bool {
+	if depth > maxSelectorDepth+4 {
+		return false
+	}
+	found := false
+	for i := range c.simples {
+		x := &c.simples[i]
+		switch x.kind {
+		case skType:
+			addKey(&ff.tags, x.name)
+			found = true
+		case skID:
+			addKey(&ff.ids, x.name)
+			found = true
+		case skClass:
+			addKey(&ff.classes, x.name)
+			found = true
+		case skAttr:
+			addKey(&ff.attrs, asciiLower(x.name))
+			if x.nameRaw != "" {
+				addKey(&ff.attrs, asciiLower(x.nameRaw))
+			}
+			found = true
+		case skPseudoClass:
+			if x.pc != pcIs && x.pc != pcWhere || len(x.sub) == 0 {
+				continue
+			}
+			var bf FeatureFilter
+			ok := true
+			for _, b := range x.sub {
+				if b == nil {
+					continue // an invalid branch of a forgiving list matches nothing
+				}
+				if len(b.compounds) != 1 || !subjectIns(&b.compounds[0], &bf, depth+1) {
+					ok = false
+					break
+				}
+			}
+			if ok && !bf.Empty() {
+				ff.merge(&bf)
+				found = true
+			}
+		}
+	}
+	return found
 }
 
 // hasArgSimple collects one simple selector of a :has() argument; it

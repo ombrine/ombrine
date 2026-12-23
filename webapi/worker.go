@@ -43,10 +43,12 @@ const (
 // workerGroup is a page's worker budget, shared by its windows and
 // (nested) workers.
 type workerGroup struct {
-	mu   sync.Mutex
-	n    int
-	max  int
-	thaw chan struct{} // non-nil while frozen (back/forward cache, bfcache.go)
+	mu      sync.Mutex
+	n       int
+	max     int
+	thaw    chan struct{} // non-nil while frozen (back/forward cache, bfcache.go)
+	running int           // worker goroutines that may be running script (bfcache.go)
+	freezes uint64        // freeze generation (bfcache.go)
 }
 
 func (g *workerGroup) acquire() bool {

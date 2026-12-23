@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"io"
 
 	"browser/imagecodec/internal/avif"
@@ -235,6 +236,65 @@ func DecodeConfigOptions(r io.Reader, o Options) (cfg image.Config, format strin
 			chunk *= 2
 		}
 	}
+}
+
+// Info is what an image's headers tell before it is decoded (DecodeInfo).
+type Info struct {
+	image.Config
+	Format string
+	// WorkingBytes estimates the peak memory DecodeBytes needs for the
+	// first frame: the returned image and the decoder's own buffers, not
+	// the input. Callers can admit a decode by it before anything is
+	// allocated.
+	WorkingBytes int64
+}
+
+// DecodeInfo returns the size, color model and format of an in-memory
+// image, as DecodeConfigOptions does, and an estimate of the memory
+// decoding it takes.
+func DecodeInfo(data []byte, o Options) (info Info, err error) {
+	defer guard(&err)
+	o = o.Norm()
+	cfg, format, err := DecodeConfigOptions(bytes.NewReader(data), o)
+	if err != nil {
+		return Info{Format: format}, err
+	}
+	info = Info{Config: cfg, Format: format, WorkingBytes: plainWorkingBytes(cfg, format)}
+	if format == FormatAVIF {
+		// AV1 planes are padded 16-bit samples, grids and alpha planes
+		// add canvases: the container knows.
+		ws, err := avif.WorkingSet(data, o)
+		if err != nil {
+			return Info{Format: format}, err
+		}
+		info.WorkingBytes = ws
+	}
+	return info, nil
+}
+
+// plainWorkingBytes estimates the decode memory of formats whose decoders
+// hold about one intermediate copy of the picture (scanlines, planes)
+// besides the result; progressive JPEG also keeps every coefficient.
+func plainWorkingBytes(cfg image.Config, format string) int64 {
+	px := int64(cfg.Width) * int64(cfg.Height)
+	bpp := int64(4)
+	switch cfg.ColorModel {
+	case color.GrayModel, color.AlphaModel:
+		bpp = 1
+	case color.Gray16Model, color.Alpha16Model:
+		bpp = 2
+	case color.RGBA64Model, color.NRGBA64Model:
+		bpp = 8
+	default:
+		if _, ok := cfg.ColorModel.(color.Palette); ok {
+			bpp = 1
+		}
+	}
+	n := 2 * bpp * px
+	if format == FormatJPEG {
+		n += 6 * px // int16 coefficients of three full-size components
+	}
+	return n + 64<<10
 }
 
 // Decode decodes the first frame of an image. On truncated input it

@@ -74,9 +74,10 @@ type preloadScanner struct {
 	work     int      // bytes tokenized, re-reads of held text included (maxScanWork)
 	done     bool     // nothing more to scan (plaintext, CSP, a hold too long, budgets)
 
-	ns       []scanNS // namespace frames (svg, math, HTML integration points)
-	template int      // depth of open <template> elements (inert contents)
-	refPol   string   // the document referrer policy from <meta name=referrer>
+	ns        []scanNS // namespace frames (svg, math, HTML integration points)
+	template  int      // depth of open <template> elements (inert contents)
+	tableSeen bool     // a <table> start tag was seen (a later <base> may be foster-parented)
+	refPol    string   // the document referrer policy from <meta name=referrer>
 
 	inPicture  bool
 	picComplex bool // something other than <source> came first in the <picture>
@@ -174,7 +175,10 @@ func (ds *docState) scanPreloads(sc *preloadScanner, src string, from int, final
 		c := text[start+1]
 		switch {
 		case c == '!':
-			end, ok := skipMarkupDecl(text, start, !sc.inHTML())
+			// CDATA sections are allowed when the adjusted current node
+			// is foreign: anywhere inside svg/math, integration points
+			// included (startTag stops at HTML elements opened there)
+			end, ok := skipMarkupDecl(text, start, len(sc.ns) > 0)
 			if !ok {
 				return hold(start)
 			}
@@ -257,33 +261,56 @@ func (ds *docState) scanPreloads(sc *preloadScanner, src string, from int, final
 // startTag updates the namespace, template and picture state for a start
 // tag and reports whether the element is an HTML element outside a
 // template (a candidate for preloading).
+//
+// Foreign content is followed exactly or not at all (sc.done): every open
+// svg/MathML element is a frame, so end tags are matched as the tree
+// builder matches them; an <svg> or <math> start tag inside the other
+// namespace stays in that namespace (it is no integration point); and
+// inside an HTML integration point only void HTML elements are followed
+// (an open HTML element there changes how later end tags, CDATA sections
+// and mglyph/malignmark are handled).
 func (sc *preloadScanner) startTag(t *scanTag) bool {
+	if n := len(sc.ns); n > 0 && sc.inHTML() {
+		// HTML content of an integration point
+		top := sc.ns[n-1].name
+		if (t.name == "mglyph" || t.name == "malignmark") && isMathTextIP(top) {
+			sc.done = true // a MathML element: foreign content again
+			return false
+		}
+		if t.name != "svg" && t.name != "math" && !isVoidHTML(t.name) {
+			sc.done = true
+			return false
+		}
+	}
 	if !sc.inHTML() {
 		if !breaksOutOfForeign(t) {
-			top := sc.ns[len(sc.ns)-1].ns
-			push := uint8(255)
+			top := sc.ns[len(sc.ns)-1]
+			push, name := top.ns, t.name
 			switch {
 			case t.selfClosing:
-			case top == nsSVGFrame && (t.name == "foreignobject" || t.name == "desc" || t.name == "title"):
+				push = 255
+			case top.ns == nsSVGFrame && (t.name == "foreignobject" || t.name == "desc" || t.name == "title"):
 				push = nsHTMLFrame
-			case top == nsMathFrame && (t.name == "mi" || t.name == "mo" || t.name == "mn" || t.name == "ms" || t.name == "mtext"):
+			case top.ns == nsMathFrame && isMathTextIP(t.name):
 				push = nsHTMLFrame
-			case top == nsMathFrame && t.name == "annotation-xml":
+			case top.ns == nsMathFrame && t.name == "annotation-xml":
 				if enc, _ := t.attr("encoding"); strings.EqualFold(enc, "text/html") || strings.EqualFold(enc, "application/xhtml+xml") {
 					push = nsHTMLFrame
 				}
-			case t.name == "svg":
-				push = nsSVGFrame
-			case t.name == "math":
-				push = nsMathFrame
+			case top.ns == nsMathFrame && top.name == "annotation-xml" && t.name == "svg":
+				push = nsSVGFrame // HTML "tree construction dispatcher"
 			}
 			if push != 255 {
-				sc.pushNS(push, t.name)
+				sc.pushNS(push, name)
 			}
 			return false
 		}
 		for !sc.inHTML() {
 			sc.ns = sc.ns[:len(sc.ns)-1]
+		}
+		if len(sc.ns) > 0 && !isVoidHTML(t.name) {
+			sc.done = true // an HTML element opened in an integration point
+			return false
 		}
 	}
 	switch t.name {
@@ -301,12 +328,37 @@ func (sc *preloadScanner) startTag(t *scanTag) bool {
 		sc.template++
 		sc.pictureChild(t)
 		return false
+	case "frameset":
+		sc.done = true // the body's content is dropped (frameset mode)
+		return false
+	case "table":
+		sc.tableSeen = true
 	}
 	if sc.template > 0 {
 		return false
 	}
 	sc.pictureChild(t)
 	return true
+}
+
+// isMathTextIP reports MathML text integration points.
+func isMathTextIP(name string) bool {
+	switch name {
+	case "mi", "mo", "mn", "ms", "mtext":
+		return true
+	}
+	return false
+}
+
+// isVoidHTML reports HTML elements the tree builder pops at once (void
+// elements, and image, which becomes img).
+func isVoidHTML(name string) bool {
+	switch name {
+	case "area", "base", "basefont", "bgsound", "br", "col", "embed", "frame", "hr", "image", "img", "input",
+		"keygen", "link", "meta", "param", "source", "track", "wbr":
+		return true
+	}
+	return false
 }
 
 func (sc *preloadScanner) pushNS(ns uint8, name string) {
@@ -331,12 +383,27 @@ func (sc *preloadScanner) endTag(t *scanTag) {
 		for !sc.inHTML() {
 			sc.ns = sc.ns[:len(sc.ns)-1]
 		}
+		if len(sc.ns) > 0 {
+			sc.done = true // HTML rules inside an integration point
+			return
+		}
 	}
-	if n := len(sc.ns); n > 0 && sc.ns[n-1].name == t.name {
-		sc.ns = sc.ns[:n-1]
-		return
-	}
-	if !sc.inHTML() {
+	if len(sc.ns) > 0 {
+		// the current node is foreign (startTag stops at HTML elements
+		// in integration points): HTML "any other end tag" in foreign
+		// content pops to the nearest open element of that name through
+		// foreign elements only; reaching HTML content hands the token
+		// to the HTML rules, which the scanner does not simulate
+		for i := len(sc.ns) - 1; i >= 0; i-- {
+			if sc.ns[i].name == t.name {
+				sc.ns = sc.ns[:i]
+				return
+			}
+			if i == 0 || sc.ns[i-1].ns == nsHTMLFrame {
+				sc.done = true
+				return
+			}
+		}
 		return
 	}
 	switch t.name {
@@ -382,6 +449,12 @@ func (ds *docState) scanElement(sc *preloadScanner, t *scanTag) {
 	switch name {
 	case "base":
 		if href, ok := t.attr("href"); ok && !sc.baseSeen {
+			if sc.tableSeen {
+				// in a table it may be foster-parented ahead of an
+				// earlier one in tree order: the base URL is unknown
+				sc.done = true
+				return
+			}
 			sc.baseSeen = true
 			if !t.exact("href") {
 				sc.done = true // the base URL is unknown: nothing can be resolved
@@ -404,7 +477,7 @@ func (ds *docState) scanElement(sc *preloadScanner, t *scanTag) {
 				return
 			}
 			if p := metaReferrerPolicy(content); p != "" {
-				sc.refPol = p
+				sc.refPol = p // (scanRefOK)
 			}
 		}
 		return
@@ -472,12 +545,24 @@ func (ds *docState) scanElement(sc *preloadScanner, t *scanTag) {
 		if hasToken(rel, "icon") || hasToken(rel, "shortcut") {
 			return // linkChanged: not loaded
 		}
+		if pre := hasToken(rel, "preconnect"); pre || hasToken(rel, "dns-prefetch") {
+			// resource hints (hints.go): the connection is warmed while
+			// the parser is still behind
+			if h, ok := t.attr("href"); ok && strings.TrimSpace(h) != "" {
+				if u, err := netload.ResolveEncoding(sc.base, strings.TrimSpace(h), ds.doc.CharacterSet); err == nil {
+					ds.startHint(u, pre, scanCORS(t))
+				}
+			}
+		}
 		switch {
 		case hasToken(rel, "stylesheet") && !hasToken(rel, "alternate"):
 			if _, ok := t.attr("disabled"); ok {
 				return // linkChanged: a disabled sheet is not fetched
 			}
 			dest = netload.DestStyle
+			if m, _ := t.attr("media"); strings.TrimSpace(m) != "" && !ds.mediaMatches(m) {
+				prio = prioLowest // as linkChanged (styles.go sheetPrio)
+			}
 		case hasToken(rel, "preload"):
 			if _, ok := t.attr("imagesrcset"); ok {
 				return // the source would be chosen from imagesrcset
@@ -544,6 +629,9 @@ func (ds *docState) scanElement(sc *preloadScanner, t *scanTag) {
 		if err != nil || !preloadScheme(pu) || subresourceAllowed(ds.policyURL(), pu) != nil {
 			return
 		}
+		if !ds.scanRefOK(sc, t, pu) {
+			return
+		}
 		sc.nImg++
 		ds.scanStart(sc, pu, netload.DestImage, scanCORS(t), prioFor(netload.DestImage), sc.referrerPolicy(t))
 		return
@@ -561,7 +649,14 @@ func (ds *docState) scanElement(sc *preloadScanner, t *scanTag) {
 	if prio < 0 {
 		prio = prioFor(dest)
 	}
+	if !ds.scanRefOK(sc, t, u) {
+		return
+	}
+	// a module script's preload is not compiled as a classic script
+	// (scripts.go compileWhenFetched)
+	ds.preloadNoCompile = name == "script" && scanScriptKind(t) == "module"
 	ds.scanStart(sc, u, dest, cors, prio, sc.referrerPolicy(t))
+	ds.preloadNoCompile = false
 }
 
 func preloadScheme(u *url.URL) bool {
@@ -588,6 +683,33 @@ func (sc *preloadScanner) referrerPolicy(t *scanTag) string {
 		}
 	}
 	return sc.refPol
+}
+
+// scanRefOK reports whether u may be preloaded with t's referrer policy.
+// A policy taken from a speculatively seen <meta name=referrer> is never
+// allowed to send more than the default policy would (a <meta> the
+// scanner saw where the tree builder does not, such as in text, would
+// otherwise leak the page URL cross-origin): such a resource is left to
+// its consumer, which fetches it with the policy the parser installs.
+func (ds *docState) scanRefOK(sc *preloadScanner, t *scanTag, u *url.URL) bool {
+	p := sc.referrerPolicy(t)
+	if p == "" || p != sc.refPol || referrerAtLeastDefault(p) || ds.url == nil {
+		return true
+	}
+	if v, ok := t.attr("referrerpolicy"); ok && netload.ParseReferrerPolicy(v) == p {
+		return true // the element's own attribute
+	}
+	return len(netload.ReferrerFor(p, ds.url, u)) <= len(netload.ReferrerFor(netload.PolicyStrictOriginWhenCrossOrigin, ds.url, u))
+}
+
+// referrerAtLeastDefault reports referrer policies that never send more
+// than strict-origin-when-cross-origin, the default.
+func referrerAtLeastDefault(p string) bool {
+	switch p {
+	case netload.PolicyNoReferrer, netload.PolicySameOrigin, netload.PolicyStrictOrigin, netload.PolicyStrictOriginWhenCrossOrigin:
+		return true
+	}
+	return false
 }
 
 // metaReferrerPolicy maps a <meta name=referrer> content value to a

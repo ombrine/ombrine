@@ -34,11 +34,45 @@ func (rt *Runtime) newSource(name, src string) *syntax.Source {
 	// compiled code (bytecode, constants, line tables) is charged ahead
 	rt.alloc(len(src)*8 + 512)
 	source := syntax.NewSource(name, src)
-	source.Interrupt = rt.interruptPending
+	source.Interrupt = rt.compilePoll
 	return source
 }
 
 func (rt *Runtime) interruptPending() bool { return rt.interruptFlag.Load() == flagInterrupt }
+
+// compilePoll is the interrupt hook of the sources a Runtime compiles
+// (polled once per 1024 tokens or syntax tree nodes). Besides the
+// interrupt, it charges the transient memory of the compilation: the
+// syntax tree and the analysis are reachable from no root, so the walk
+// cannot see them, and they cost 40-190 bytes per poll (about 30-160
+// bytes per source byte). Between beginCompile and its end the charge is
+// held as memory of a running native, so a compilation that does not fit
+// the limit is terminated instead of growing the process heap.
+func (rt *Runtime) compilePoll() bool {
+	if rt.interruptFlag.Load() == flagInterrupt {
+		return true
+	}
+	if rt.memLimit > 0 {
+		rt.alloc(1024 * compileBytesPerPoll)
+		return rt.interruptFlag.Load() == flagInterrupt
+	}
+	return false
+}
+
+// compileBytesPerPoll is the transient memory charged per poll of the
+// parser, analyzer and compiler (about half of what they allocate on real
+// bundles: part of it is garbage before the compilation ends).
+const compileBytesPerPoll = 32
+
+// beginCompile marks a compilation: until the returned function runs,
+// what compilePoll charges counts as memory in flight (released at the
+// end, when the syntax tree becomes garbage).
+func (rt *Runtime) beginCompile() func() {
+	m := &rt.mem
+	inNative, inflight := m.inNative, m.inflight
+	m.inNative = true
+	return func() { m.inNative, m.inflight = inNative, inflight }
+}
 
 // compileInterrupted is the error for a parse or compile that was stopped
 // through the source's interrupt hook.
@@ -51,6 +85,7 @@ func (rt *Runtime) compileInterrupted() error {
 
 // compileScript parses and compiles a classic script.
 func (rt *Runtime) compileScript(name, src string) (*FuncCode, error) {
+	defer rt.beginCompile()()
 	source := rt.newSource(name, src)
 	key, cache := rt.codeCacheKey(src)
 	if cache {
@@ -141,6 +176,7 @@ func (rt *Runtime) compileEval(src string, ctx *evalContext) (*FuncCode, error) 
 	if err := rt.ensureCanCompileStrings(); err != nil {
 		return nil, err
 	}
+	defer rt.beginCompile()()
 	source := rt.newSource("eval", src)
 	opts := syntax.ParseOptions{
 		Strict:             ctx.strict,
@@ -195,14 +231,17 @@ func (rt *Runtime) createDynamicFunction(args []Value, nt *Object, async, gen bo
 	if err := rt.ensureCanCompileStrings(); err != nil {
 		return Undefined, err
 	}
-	fn, err := syntax.ParseFunctionPartsInterruptible("anonymous", strings.Join(params, ","), body, async, gen, rt.interruptPending)
+	endCompile := rt.beginCompile()
+	fn, err := syntax.ParseFunctionPartsInterruptible("anonymous", strings.Join(params, ","), body, async, gen, rt.compilePoll)
 	if err != nil {
+		endCompile()
 		return Undefined, rt.syntaxErrorException(err)
 	}
 	fn.Name = nil
 	fexpr := &syntax.FunctionExpr{Span: fn.Span, Func: fn}
 	prog := &syntax.Program{Span: fn.Span, Body: []syntax.Stmt{&syntax.ExprStmt{Span: fn.Span, X: fexpr}}, Source: fn.Source}
 	code, err := compileProgram(prog, nil)
+	endCompile()
 	if err != nil {
 		return Undefined, rt.syntaxErrorException(err)
 	}

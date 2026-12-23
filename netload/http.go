@@ -163,6 +163,24 @@ func cachePartition(req *Request, target *url.URL) string {
 	return partitionSite(top) + " " + frameSite
 }
 
+// netPartition returns the network partition key of a request to
+// target, which keys the DNS and TLS session caches (netstate.go) and
+// preconnected connections: the top-level site, plus a marker when the
+// request comes from (or is) a frame of another site, like Chromium's
+// NetworkAnonymizationKey (top frame site, is-cross-site). "" for an
+// opaque top-level site (file:, data:, about: ...): no shared state.
+func netPartition(req *Request, target *url.URL) string {
+	cp := cachePartition(req, target)
+	top, frame, _ := strings.Cut(cp, " ")
+	if !strings.Contains(top, "://") {
+		return ""
+	}
+	if frame != top {
+		return top + " cross-site"
+	}
+	return top
+}
+
 func (l *Loader) credentialsAllowed(req *Request, target *url.URL) bool {
 	switch req.Credentials {
 	case CredentialsOmit:
@@ -287,6 +305,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	}
 	class := l.netClassFor(req, u, method, redirected)
 	ctx, di := withDialInfo(ctx)
+	di.partition = netPartition(req, u)
 	ctx = httptrace.WithClientTrace(ctx, l.muxTrace(di.trace(), u))
 	hreq, err := httpRequest(ctx, method, u)
 	if err != nil {
@@ -314,7 +333,8 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 			hreq.Header.Set("Referer", ref)
 		}
 	}
-	useCookies := l.Jar != nil && l.credentialsAllowed(req, u)
+	useCookiesAllowed := l.credentialsAllowed(req, u) // else the uncredentialed pool (pools.go)
+	useCookies := l.Jar != nil && useCookiesAllowed
 	cctx := l.cookieContext(req, u, method)
 	if useCookies {
 		var ch string
@@ -388,7 +408,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	}
 
 	reqTime := now()
-	hresp, err := l.doShared(hreq, class, u, body)
+	hresp, err := l.doShared(hreq, class, di.partition, !useCookiesAllowed, u, body)
 	if err != nil {
 		return nil, fmt.Errorf("netload: %w", err)
 	}
@@ -493,9 +513,11 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	return h, nil
 }
 
-// doShared sends hreq for a request of network class class, trying the
-// connection pools of stricter classes first (transportClasses).
-func (l *Loader) doShared(hreq *http.Request, class netClass, u *url.URL, body []byte) (*http.Response, error) {
+// doShared sends hreq for a request of network class class in network
+// partition part (credentialed or not: anon), trying the connection pools
+// of stricter classes first (transportClasses); every pool is the
+// partition's own (pools.go).
+func (l *Loader) doShared(hreq *http.Request, class netClass, part string, anon bool, u *url.URL, body []byte) (*http.Response, error) {
 	if l.client != nil {
 		return l.client.Do(hreq)
 	}
@@ -508,7 +530,7 @@ func (l *Loader) doShared(hreq *http.Request, class netClass, u *url.URL, body [
 				r.Body = readCloser{bytes.NewReader(body)}
 			}
 		}
-		resp, err := l.clients[c].Do(r)
+		resp, err := l.pool(part, c, anon).client.Do(r)
 		if err != nil && i < len(classes)-1 && refusedByClass(err) && hreq.Context().Err() == nil {
 			continue
 		}

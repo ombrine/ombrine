@@ -733,3 +733,61 @@ changed name is @property-registered, and for animating/transitioning
 styles. Left: env()/attr() references are covered by attrDep/the diff
 only; a per-container style() dependency would let style queries keep
 the fast path.
+
+## Security review fixes (secfix-css, 2026-12-23)
+
+- Fixed: `sibling-index()`/`sibling-count()` walked the sibling list per
+  occurrence (O(K x N^2), uninterruptible). sibindex.go memoizes them per
+  element in the Engine's bloomCache (dropped by ResetAncestorCache):
+  O(N) walks per sibling list per tree state, in any styling order.
+- Fixed: `simplifySum` merged each value by scanning every term
+  (quadratic in sums of unresolved terms); it now keeps one position per
+  unit.
+- Fixed: registered custom properties cost O(#@property) per element:
+  computeRegisteredTyped visits only the own layers of the custom sets
+  when they tell which names changed, and applyRegisteredDefaults skips
+  sets known to hold the defaults (regDefaultsMemo).
+- Fixed (selector matching): `:nth-child()` / `:nth-last-child()` /
+  `:nth-of-type()` / `:nth-last-of-type()` with N siblings were quadratic
+  (40000 `<p>` with `p:nth-child(2n+1)`: ~20 s). Plain indexes (no
+  "of S") are now cached per element like Blink's NthIndexCache
+  (`nthMemo` in match.go): per tree state in the engine's bloomCache
+  during style passes (dropped by ResetAncestorCache), per MatchContext
+  otherwise; a walk stops at the nearest cached sibling and records every
+  sibling it passed, and an of-type walk passing 64 other-type siblings
+  indexes the whole list at once (distinct tag names). Tests:
+  TestNthIndexLinear, TestNthIndexContextLinear (hop bounds). Left:
+  `:nth-child(An+B of S)` keeps its per-context cache (selector side
+  effects); a single querySelectorAll over a huge list is linear only
+  within one MatchContext.
+
+## Matching / allocation pass (2026-12-23)
+
+- Done: rule index buckets for :root, rare and common element states,
+  :any-link and :is()/:where() whose arguments all have a key (an entry
+  may sit in several buckets, deduped by epoch); ruleRef carries the
+  rightmost compound's bloom hashes inline; attribute buckets are scanned
+  through an engine-owned callback so MatchContext stays on the stack;
+  plain nth indexes shared across a style pass; PseudoContentRules lets
+  style skip computing ::before/::after styles whose matched rules set no
+  `content`; HasPseudoRules memoized per rules generation. dom keeps
+  position hints for the id/class attributes.
+- Left: ComputedStyle is 3208 bytes, 8 over the 3200 size class (every
+  style costs 3456). Shrinking varRefs (NameBloom [4]uint64) or putting
+  it behind a pointer (customdep.go) gets it back; moving BorderImage*
+  (288 bytes) to the rare struct reaches 3072 but changes the field
+  layout that layout's generated style hash (layout/stylehash_gen.go)
+  depends on: coordinate with layout.
+- Left: a matched-properties cache / restyle reuse. In the tracked
+  amazon benchmarks 99.9% (hover) and 95% (html class toggle) of
+  flushRestyle recomputations produce a style equal to the old one.
+  Storing an exact key of the matched inputs (matched declaration blocks,
+  parent style, engine generation) in ComputedStyle would let
+  flushRestyle keep the old pointer, but element-dependent inputs must
+  be excluded first (attr(), sibling-index()/count(), cq units, font
+  units, presentational hints, element-type adjustments in compute).
+  Layout assumes style pointers are unique per box (carrier swap/patch),
+  so the cache must not share one pointer between elements.
+- For style (invalidation owner): FeatureFilter.HasClass/HasAttr map
+  lookups in matchesFilter are ~25% of the hover benchmark; a bloom
+  fast-reject in front of the maps would cut most of it.

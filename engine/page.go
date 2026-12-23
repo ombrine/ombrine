@@ -60,6 +60,10 @@ type Config struct {
 	// NoTileCache disables the tiled paint cache: every frame repaints
 	// the whole viewport (debugging, reference rendering in tests).
 	NoTileCache bool
+	// NoThreadedScroll disables compositor-side scrolling
+	// (compositor.go): every wheel and scrollbar scroll then waits for
+	// the event loop.
+	NoThreadedScroll bool
 
 	// ForcedDark starts the page in forced dark reading mode (see
 	// SetForcedDark).
@@ -67,7 +71,9 @@ type Config struct {
 
 	// OnFrame receives a finished frame in device pixels. img is only
 	// valid during the call (copy what you need); dirty is the changed
-	// region.
+	// region. Unlike the other callbacks it may also run on the page's
+	// compositor goroutine (threaded scrolling, compositor.go); calls
+	// never overlap, and must not call into the Page.
 	OnFrame   func(img *image.RGBA, dirty image.Rectangle)
 	OnTitle   func(title string)
 	OnURL     func(url string)
@@ -134,8 +140,11 @@ type Config struct {
 type Page struct {
 	cfg    Config
 	loader *netload.Loader
-	fonts  *text.FontDB
-	fetch  *fetcher
+	// ownLoader: the page made its loader (no Config.Loader): its
+	// connections close with the page
+	ownLoader bool
+	fonts     *text.FontDB
+	fetch     *fetcher
 
 	perfNext *navTimingData // navigation timing of the committing document (perftiming.go)
 
@@ -155,9 +164,19 @@ type Page struct {
 	// (nil: none); later wheel events with the same modifiers and delta
 	// mode add their deltas to it (wheel coalescing, SendInput).
 	pendingWheel *platform.WheelEvent
+	// asyncWheel is the queued wheel event the compositor already
+	// scrolled for (dispatched non-cancelable; coalesced like
+	// pendingWheel); discrete counts the queued input tasks other than
+	// pointer moves and those (the compositor declines while any is
+	// queued, so that they are hit-tested at the offset they were aimed
+	// at).
+	asyncWheel *platform.WheelEvent
+	discrete   int
+	// comp is the compositor-side scrolling state (compositor.go)
+	comp compositor
 
 	running atomic.Pointer[docState] // for cross-goroutine Stop/interrupt
-	ab      pageAbandon               // Abandon (hang.go)
+	ab      pageAbandon              // Abandon (hang.go)
 	// busySince is when the loop started its current task (UnixNano, 0
 	// while idle) and taskDoc the document whose task or timers run
 	// (hang.go)
@@ -165,34 +184,36 @@ type Page struct {
 	taskDoc   atomic.Pointer[docState]
 
 	// loop-goroutine state
-	cur       *docState
-	docs      map[uint64]*docState // live documents (top-level and frames) by generation
-	focusDoc  *docState            // frame with keyboard focus (nil: top-level)
-	gen       uint64
-	hist      []*histEntry
-	histIdx   int
-	nav       *pendingNav
-	devW      int
-	devH      int
-	dpr       float64
-	frame     *image.RGBA
-	dirty     bool // something changed visually
-	scrolled  bool // the top-level viewport scrolled (nothing else changed)
-	tiles     tileCache
-	direct    directCache // what a direct paint left in frame (damage.go)
-	prevFrame *image.RGBA // last presented frame (dirty-rect computation)
-	lastFrame time.Time
-	sched     renderSched // rendering-step scheduling (render.go)
-	loading   bool
-	title     string
-	urlStr    string
-	cursor    platform.Cursor
-	status    string
-	frames    uint64
-	panics    int
-	busyUntil time.Time // last time a task ran (idle detection)
-	hidden    bool      // page not visible (tab in background): animations pause
-	dark      bool      // forced dark reading mode (dark.go)
+	cur      *docState
+	docs     map[uint64]*docState // live documents (top-level and frames) by generation
+	focusDoc *docState            // frame with keyboard focus (nil: top-level)
+	gen      uint64
+	hist     []*histEntry
+	histIdx  int
+	nav      *pendingNav
+	devW     int
+	devH     int
+	dpr      float64
+	frame    *image.RGBA
+	dirty    bool // something changed visually
+	scrolled bool // the top-level viewport scrolled (nothing else changed)
+	tiles    tileCache
+	direct   directCache // what a direct paint left in frame (damage.go)
+	// viewport layer captures for the compositor (compositor.go)
+	vlScratch, barScratch *image.RGBA
+	vlLast                vlCache
+	lastFrame             time.Time
+	sched                 renderSched // rendering-step scheduling (render.go)
+	loading               bool
+	title                 string
+	urlStr                string
+	cursor                platform.Cursor
+	status                string
+	frames                uint64
+	panics                int
+	busyUntil             time.Time // last time a task ran (idle detection)
+	hidden                bool      // page not visible (tab in background): animations pause
+	dark                  bool      // forced dark reading mode (dark.go)
 
 	// timer fairness (iterate): tasks run and time of the last timer pass
 	tasksSinceTimers int
@@ -223,6 +244,7 @@ func NewPage(cfg Config) *Page {
 	if cfg.ScriptTimeLimit <= 0 {
 		cfg.ScriptTimeLimit = defaultScriptTimeLimit
 	}
+	ownLoader := cfg.Loader == nil
 	switch {
 	case cfg.Loader == nil && cfg.Profile != nil:
 		cfg.Loader = cfg.Profile.NewLoader()
@@ -244,21 +266,23 @@ func NewPage(cfg Config) *Page {
 		cfg.Fonts = sharedFonts()
 	}
 	p := &Page{
-		cfg:     cfg,
-		loader:  cfg.Loader,
-		fonts:   cfg.Fonts,
-		fetch:   newFetcher(cfg.Loader),
-		wake:    make(chan struct{}, 1),
-		quit:    make(chan struct{}),
-		done:    make(chan struct{}),
-		dark:    cfg.ForcedDark,
-		devW:    cfg.Width,
-		devH:    cfg.Height,
-		dpr:     cfg.DPR,
-		histIdx: -1,
-		storage: map[string]*memStorage{},
-		session: map[string]*memStorage{},
+		cfg:       cfg,
+		loader:    cfg.Loader,
+		ownLoader: ownLoader,
+		fonts:     cfg.Fonts,
+		fetch:     newFetcher(cfg.Loader),
+		wake:      make(chan struct{}, 1),
+		quit:      make(chan struct{}),
+		done:      make(chan struct{}),
+		dark:      cfg.ForcedDark,
+		devW:      cfg.Width,
+		devH:      cfg.Height,
+		dpr:       cfg.DPR,
+		histIdx:   -1,
+		storage:   map[string]*memStorage{},
+		session:   map[string]*memStorage{},
 	}
+	p.comp.p = p
 	go p.loop()
 	p.post("navigation", func() { p.loadBlank() })
 	return p
@@ -355,6 +379,7 @@ func (p *Page) SetZoom(dpr float64) {
 	}
 	p.post("rendering", func() {
 		p.dpr = dpr
+		p.comp.invalidate()
 		if p.cur != nil {
 			p.cur.viewportChanged()
 		}
@@ -385,8 +410,10 @@ func (p *Page) SetVisible(visible bool) {
 		} else {
 			// free the band pixels and frame buffers of background tabs
 			// (nothing is painted while hidden; renderStep)
+			p.comp.invalidate()
+			p.comp.dropPresented()
 			p.tiles.reset()
-			p.frame, p.prevFrame = nil, nil
+			p.frame = nil
 		}
 	})
 }
@@ -409,8 +436,12 @@ func (p *Page) SetVisible(visible bool) {
 func (p *Page) SendInput(ev platform.Event) {
 	p.inputMu.Lock()
 	defer p.inputMu.Unlock()
+	if p.threadedScroll() && p.compositorInput(ev) {
+		return
+	}
 	if me, ok := ev.(platform.MouseEvent); ok && me.Kind == platform.MouseMove {
 		p.pendingWheel = nil
+		p.asyncWheel = nil
 		if p.pendingMove != nil {
 			*p.pendingMove = me
 			return
@@ -432,6 +463,7 @@ func (p *Page) SendInput(ev platform.Event) {
 	}
 	if we, ok := ev.(platform.WheelEvent); ok {
 		p.pendingMove = nil
+		p.asyncWheel = nil
 		if pw := p.pendingWheel; pw != nil && pw.Mods == we.Mods && pw.DeltaMode == we.DeltaMode {
 			// the queued wheel event scrolls by the sum, from the latest
 			// pointer position
@@ -442,15 +474,18 @@ func (p *Page) SendInput(ev platform.Event) {
 		}
 		slot := &we
 		p.pendingWheel = slot
-		if !p.post("user-interaction", func() {
+		if p.post("user-interaction", func() {
 			p.inputMu.Lock()
 			e := *slot
 			if p.pendingWheel == slot {
 				p.pendingWheel = nil
 			}
+			p.discrete--
 			p.inputMu.Unlock()
 			p.handleInput(e)
 		}) {
+			p.discrete++
+		} else {
 			p.pendingWheel = nil
 		}
 		return
@@ -459,7 +494,60 @@ func (p *Page) SendInput(ev platform.Event) {
 	// one queued before this event
 	p.pendingMove = nil
 	p.pendingWheel = nil
-	p.post("user-interaction", func() { p.handleInput(ev) })
+	p.asyncWheel = nil
+	if p.post("user-interaction", func() {
+		p.inputMu.Lock()
+		p.discrete--
+		p.inputMu.Unlock()
+		p.handleInput(ev)
+	}) {
+		p.discrete++
+	}
+}
+
+// compositorInput lets the compositor handle a wheel event or a
+// viewport scrollbar drag without the event loop (compositor.go). It
+// reports whether ev was consumed. p.inputMu is held.
+func (p *Page) compositorInput(ev platform.Event) bool {
+	switch e := ev.(type) {
+	case platform.WheelEvent:
+		if e.Mods.Ctrl() || p.discrete > 0 || p.pendingWheel != nil {
+			return false
+		}
+		if !p.comp.wheel(e) {
+			return false
+		}
+		p.pendingMove = nil
+		if aw := p.asyncWheel; aw != nil && aw.Mods == e.Mods && aw.DeltaMode == e.DeltaMode {
+			aw.X, aw.Y = e.X, e.Y
+			aw.DX += e.DX
+			aw.DY += e.DY
+			return true
+		}
+		slot := &e
+		p.asyncWheel = slot
+		if !p.post("user-interaction", func() {
+			p.inputMu.Lock()
+			e := *slot
+			if p.asyncWheel == slot {
+				p.asyncWheel = nil
+			}
+			p.inputMu.Unlock()
+			if ds := p.cur; ds != nil && !ds.unloaded {
+				ds.in.mods = e.Mods
+				ds.asyncWheel(e)
+			}
+		}) {
+			p.asyncWheel = nil
+		}
+		return true
+	case platform.MouseEvent:
+		if p.discrete > 0 && !p.comp.dragging() {
+			return false
+		}
+		return p.comp.mouse(e)
+	}
+	return false
 }
 
 // Eval runs JavaScript in the current document (for tests and tooling).
@@ -546,6 +634,7 @@ func (p *Page) iterate(timer *time.Timer) bool {
 	default:
 	}
 	p.markBusy()
+	p.syncCompositorScroll() // compositor.go: script and hit tests see the offset shown
 	// Timers (and animated image frames) are task sources like any other:
 	// while the queue never drains (a postMessage/MessageChannel loop,
 	// streams of network tasks) they still get a turn at least every
@@ -727,6 +816,11 @@ func (p *Page) shutdown() {
 	p.mu.Lock()
 	p.queue.reset()
 	p.mu.Unlock()
+	if p.ownLoader {
+		// every partition's idle and preconnected connections (a shared
+		// loader's belong to its owner: Profile.Close closes them)
+		p.loader.CloseIdleConnections()
+	}
 }
 
 // invalidate marks the frame dirty so the next rendering step repaints.

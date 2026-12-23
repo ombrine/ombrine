@@ -141,6 +141,8 @@ type rareData struct {
 	classValid bool
 	classBloom uint64              // classBit of every class (HasClass fast rejection)
 	classSet   map[string]struct{} // for long class lists
+	classAt    int32               // position+1 of the class attribute last seen (attrNoNSAt)
+	idAt       int32               // same for the id attribute
 
 	adapter *ElementAdapter
 

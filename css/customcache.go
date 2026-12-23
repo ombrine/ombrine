@@ -61,7 +61,7 @@ type substMemo struct {
 
 type customCache struct {
 	index   *indexSet // e.docSet the caches belong to
-	sets    map[customKey]*CustomProps
+	sets    map[customKey]customCacheVal
 	cost    int // map entries of the cached sets' own layers
 	memo    map[*propDecl]*substMemo
 	pending map[pendingKey]pendingVal
@@ -151,26 +151,33 @@ func (ent *ruleEntry) hasCustomDecls() bool {
 	return ent.custom >= 2
 }
 
-func (e *Engine) customCacheGet(k customKey) (*CustomProps, bool) {
-	e.customCacheCheck()
-	cs, ok := e.cc.sets[k]
-	return cs, ok
+// customCacheVal is a cached custom cascade result: the computed set and
+// the names the element's declarations set (customDecls).
+type customCacheVal struct {
+	set  *CustomProps
+	decl *customDecls
 }
 
-func (e *Engine) customCachePut(k customKey, c *CustomProps) {
+func (e *Engine) customCacheGet(k customKey) (customCacheVal, bool) {
+	e.customCacheCheck()
+	v, ok := e.cc.sets[k]
+	return v, ok
+}
+
+func (e *Engine) customCachePut(k customKey, v customCacheVal) {
 	e.customCacheCheck()
 	cost := 1
-	if c != nil {
+	if c := v.set; c != nil {
 		cost += len(c.own)
 	}
 	if e.cc.sets == nil || len(e.cc.sets) >= maxCustomCacheEntries || e.cc.cost+cost > maxCustomCacheCost {
-		e.cc.sets = make(map[customKey]*CustomProps, 64)
+		e.cc.sets = make(map[customKey]customCacheVal, 64)
 		e.cc.cost = 0
 	}
 	if _, ok := e.cc.sets[k]; !ok {
 		e.cc.cost += cost
 	}
-	e.cc.sets[k] = c
+	e.cc.sets[k] = v
 }
 
 // memoLookup returns the memoized substitution of d if its references

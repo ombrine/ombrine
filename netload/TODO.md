@@ -41,9 +41,10 @@
   and zstd (internal/zstd, own RFC 8878 decoder, window capped at 8 MiB per
   RFC 9659, dictionaries rejected); `Accept-Encoding: gzip, deflate, br,
   zstd`. At most 2 nested layers; decompressed output capped by the body
-  limit and aborted when > 10 MiB and > 100x the compressed size (br/zstd
-  decode whole buffers and are handed min(limit, ratio cap) as their
-  output cap, so they stop without allocating past it).
+  limit and aborted when > 10 MiB and > 100x the compressed size (whole
+  bodies: br/zstd are handed min(limit, ratio cap) as their output cap, so
+  they stop without allocating past it; streamed bodies: the incremental
+  readers are capped at the limit and Stream checks the ratio per chunk).
 - HTTP/2: the default transport negotiates h2 via ALPN
   (ForceAttemptHTTP2, needed because of the custom dialer/TLS config) and
   falls back to HTTP/1.1. Body caps and the Fetch timeout apply per stream
@@ -73,11 +74,21 @@
 - Referer: policies implemented; https→http never gets a Referer (stricter
   than spec, even for unsafe-url and loopback targets); file:/data:/about:
   referrers never sent.
-- Cookies: own CookieJar (public-suffix checks, 4 KiB per cookie, 180 per
-  registrable domain, 3000 total with LRU eviction, 400-day max age,
-  Secure/HttpOnly/SameSite (Lax by default), __Secure-/__Host- prefixes,
-  "leave secure cookies alone"). HttpOnly is recorded; DocumentCookie /
-  SetDocumentCookie implement document.cookie semantics for webapi.
+- Cookies: own CookieJar (public-suffix checks, a Domain attribute must
+  share the host's registrable domain incl. the PSL private section, 4 KiB
+  per cookie, 400-day max age, Secure/HttpOnly/SameSite (Lax by default),
+  __Secure-/__Host-/__Http-/__Host-Http- prefixes, "leave secure cookies
+  alone"). Limits as Chromium's CookieMonster: over 180 per registrable
+  domain the domain is purged to 150 by Priority attribute, Secure-ness
+  and recency with quotas; over 3000 in all the jar is purged by 300,
+  first of cookies unused for 30 days, then from the registrable domains
+  holding the most cookies (Chromium has no hard cap there). HttpOnly is
+  recorded; DocumentCookie / SetDocumentCookie implement document.cookie
+  semantics for webapi.
+- HSTS dynamic store: at most 64 entries per registrable domain and 10000
+  in all, evicting from the domains holding the most entries. A flood
+  from 10000+ distinct registrable domains can still flush other entries
+  (Chromium's store is unbounded).
 - Sniffing bounded: MIME sniffing reads 1445 bytes, meta prescan 1024
   bytes, UTF-8 autodetection 64 KiB.
 - HTTP cache is partitioned by (top-level site, frame site), so a
@@ -129,7 +140,8 @@
   target URL.
 - Cookie jar persistence lives in package profile; Partitioned (CHIPS)
   attribute ignored; no 2-minute "Lax+POST" exception for default-Lax
-  cookies.
+  cookies. Request for profile: persist `Cookie.Priority` (cookies.json
+  drops it, so restored cookies are medium priority).
 - URL parsing builds on net/url: queries are always UTF-8 percent-encoded
   (no document-charset query encoding), "%zz" in paths serializes as
   "%25zz", percent-encoded hosts are refused. WHATWG IPv4 numbers
@@ -316,18 +328,125 @@ neon_review_test.go (and engine/addrspace_test.go, internal/origin).
   under the body limit, the ratio limit and the fetch timeout (which keeps
   running until Close); a complete cacheable body is stored at the end.
   `TextDecoder` decodes a byte stream incrementally (split sequences, BOM).
-  Gaps: br and zstd bodies (and nested codings) are read whole because
-  internal/brotli and internal/zstd decode whole buffers; a streaming
-  brotli decoder would let br HTML stream too (amazon sends gzip). Interim
-  (perf round 2026-12-23): top-level navigations send `Accept-Encoding:
-  gzip, deflate` (decode.go acceptEncodingFor), so documents always stream;
-  restore br/zstd for them once the decoders stream. This
-  also gives webapi a body reader for the request above, for gzip and
-  identity bodies.
-- Ideas not done (measure first): `<link rel=preconnect>` / dns-prefetch
-  (net/http has no "dial ahead" API: needs a dialer-level warm pool per
-  class), a DNS cache in the guard dialer, TLS session resumption
-  (tls.ClientSessionCache keyed per class; check privacy with partitioned
-  pools first), RFC 9218 `Priority` request headers (Chrome sends them;
-  servers like Cloudflare honor urgency), HTTP/2 connection coalescing
-  across hosts sharing an IP and certificate (x/net/http2 does not).
+  br and zstd stream too (network-latency round, below); only nested
+  codings are read whole. This also gives webapi a body reader for the
+  request above.
+- Ideas not done (measure first): RFC 9218 `Priority` request headers
+  (Chrome sends them; servers like Cloudflare honor urgency), HTTP/2
+  connection coalescing across hosts sharing an IP and certificate
+  (x/net/http2 does not). Done since: see "Network latency" below.
+
+## Network latency (netlat round, 2026-12-23)
+- Streaming br/zstd: `brotli.Reader` (internal/brotli/reader.go: state
+  machine over meta-blocks/commands, window ring grown lazily up to the
+  stream's window + 64 KiB, literals/copies/uncompressed blocks produced
+  in pieces, returns output as soon as the buffered input is used up, so a
+  flushed prefix decodes before the rest arrives; the bit reader never
+  reads ahead for bits it does not need) and `zstd.Reader`
+  (internal/zstd/reader.go: block by block, history compacted to the
+  frame window, grown by doubling, incremental XXH64). Both cap the output
+  (the body limit; Stream adds the ratio limit per chunk), report
+  truncation as ErrTruncated+io.ErrUnexpectedEOF (rendered like truncated
+  gzip) and source errors as is. Differential fuzz targets FuzzReader
+  (both packages) check them against the whole-buffer decoders under any
+  chunking. Navigations send `gzip, deflate, br, zstd` again. The
+  whole-body path (decodeContent) still uses the whole-buffer decoders.
+- Resource hints (preconnect.go; engine/hints.go): `Loader.Preconnect`
+  dials (+TLS) in the dialer of the first transport class the document's
+  requests will try and parks the connection under (server, partition)
+  for warmIdle (10s); a request arriving while the preconnect runs waits
+  for it; 16 parked and 8 in flight per class; http(s) only, Mixed
+  Content/HSTS/bad ports/proxy/opaque-partition checks first; every dial
+  passes the class's address rules. `PrefetchDNS` fills the DNS cache.
+  The engine takes them from markup (preload scanner and connected
+  `<link>`), and from `Link` response headers of documents (RFC 8288
+  parser, 8 KiB / 32 links), 6 preconnects and 16 prefetches per document,
+  each origin once (per credentials mode).
+- DNS cache (netstate.go `DNSCache`, in `NetworkState`): keyed by
+  (network partition, host); 60s for answers (the system resolver gives
+  no TTLs; Chromium also keeps system-resolver answers a minute), 10s for
+  NXDOMAIN, failures/timeouts not cached; 1000 entries (expired first,
+  then random); concurrent lookups of a key share one query (detached
+  from the first caller's cancellation, 15s cap); 32 lookups at once;
+  partition "" (opaque top-level) bypasses it. The dialer now resolves
+  itself (cache in front of `LookupIP` or `net.DefaultResolver`) and races
+  the two address families (300ms fallback delay, per-address time split
+  like net.Dialer); the address checks still run in ControlContext on
+  every connect.
+- TLS session resumption: class transports set `DialTLSContext`
+  (guardDialer.dialTLS, the transport's TLSClientConfig, own handshake
+  timeout); the session cache view is per network partition
+  (`TLSSessionCache`, one LRU of 1024 keyed "partition\x00server name");
+  off when `NetworkState.TLS` is nil (private profiles). Proxied requests
+  are TLS'd by the transport through the tunnel, without resumption.
+- Network partition key (`netPartition`): top-level site + " cross-site"
+  when the frame (or iframe target) is another site; mirrors Chromium's
+  NetworkAnonymizationKey. Chromium's session key also has the
+  destination IP and privacy mode (not here).
+- Profile: one `NetworkState` per profile (`ConfigureLoader` sets
+  `Loader.Net`), without TLS resumption for in-memory profiles;
+  `Profile.ClearNetworkState` (also from ClearSiteData/ClearAllSiteData and
+  the settings page's "cookies" clearing) empties both caches and closes
+  idle and preconnected connections of the loaders registered (weak refs).
+- Partitioned connection pools (pools.go, follow-up round): one
+  http.Transport + guardDialer per (network partition, network class,
+  credentialed or not), so idle and open connections, HTTP/2 sessions,
+  preconnected connections, DNS answers and TLS sessions are never shared
+  across top-level sites, between a site and its cross-site frames, or
+  between credentialed and uncredentialed requests (Chromium's privacy
+  mode; TLS sessions are keyed by it too). The dialer takes its partition
+  from the pool, not the request, so a dial can no longer be handed to a
+  request of another partition. Bounds: 48 pools (LRU; unused 5 min ->
+  retired: idle connections closed, the rest close when idle), 6
+  connections per host per pool (MaxConnsPerHost, Chromium's per-group
+  limit), 32 per host over all pools and 256 in total per loader (at a cap
+  the idle connections of retired and least recently used pools are
+  closed first, then the dial waits). Opaque top-level sites get pools
+  that keep nothing (DisableKeepAlives). Clear retires every pool.
+  Preconnect honours crossorigin (anonymous warms the uncredentialed
+  pool). WebSockets dial through their partition's dialer.
+  `NetworkState.CloseConnections` (Profile.Close) and
+  `Loader.CloseIdleConnections` (engine Page.Close for a loader the page
+  made itself) close every partition's idle and preconnected connections.
+  Note the per-pool cap of 6: a page holding 6 hanging requests to one
+  HTTP/1.1 host stalls its further requests there (as in Chromium);
+  engine/netlimits_test.go TestWebGoroutineLeakAfterClose was changed
+  to hang its 320 requests on a second server for that reason.
+- Left:
+  - Per-loader state still shared across partitions: `muxHosts` (origins
+    seen speaking HTTP/2: a scheduling hint for the engine) and
+    `hostSpaces` (address space a host name was reached at, used to pick
+    the transport class). Neither carries a connection or a secret, but a
+    page could time the difference; partition them if it matters.
+  - The HTTP cache partition key (cachePartition) and the network
+    partition differ in form (top + frame site vs top + cross-site bit);
+    fine, both follow Chromium.
+  - Preconnect does not open a second socket for HTTP/1.1 servers
+    (Chromium may), and the transport's own dial is not joined with a
+    preconnect that starts after it.
+  - No TTLs (would need our own resolver; see the TLS/DNS decision below).
+  - The brotli Reader is ~1.5x slower than Decode (580 vs 890 MB/s on
+    the html vector, laptop: per-literal ring writes); fine for documents.
+
+## Decision: TLS and DNS on macOS and Windows (2026-12-23)
+Use our implementation where it is the more secure one.
+- TLS: keep Go crypto/tls (memory-safe record and handshake parsing in our
+  process) rather than SChannel or Network.framework. Certificate
+  verification already goes through the OS verifier on both systems (Go's
+  default for SystemCertPool), which gives enterprise roots and policy
+  plus revocation; keep that.
+- DNS: keep the OS resolver (Go's default without cgo: libSystem on macOS,
+  GetAddrInfoW on Windows). The pure-Go resolver is not more secure there:
+  it has no system configuration source, so it would bypass VPN split
+  DNS, system DoH/DoT and mDNS and send queries in the clear to whichever
+  server it guessed. The OS resolver parses responses in a system service,
+  not in our process. Reconsider if we add our own DoH (memory-safe and
+  encrypted).
+
+## Request from engine (secfix load budgets, 2026-12-23)
+- Every HTTP-cache hit copies the cached body (http.go cache read path),
+  so N fetches of one cached 8 MiB response hold N copies. The engine now
+  caps the bytes a document receives (engine/fetch.go docBytes) and the
+  unconsumed preloads it keeps (engine/preloadbudget.go), but sharing the
+  cached bytes (immutable []byte handed out read-only) would remove the
+  amplification at the source.

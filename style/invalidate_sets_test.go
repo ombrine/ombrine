@@ -39,6 +39,39 @@ func fieldDiff(a, b *css.ComputedStyle) string {
 	return strings.Join(out, "; ")
 }
 
+// styleSeeds returns the seeds a randomized test runs: 1..def (short with
+// -short), then the regression seeds (past failures) outside that range.
+// STYLE_SEEDS=N runs 1..N and STYLE_SEEDS=A-B runs A..B (sweeps split
+// across processes), each with the regression seeds; STYLE_SEED=N runs
+// seed N alone.
+func styleSeeds(def, short int64, regress ...int64) []int64 {
+	if s := os.Getenv("STYLE_SEED"); s != "" {
+		var one int64
+		fmt.Sscan(s, &one)
+		return []int64{one}
+	}
+	lo, hi := int64(1), def
+	if testing.Short() {
+		hi = short
+	}
+	if s := os.Getenv("STYLE_SEEDS"); s != "" {
+		if _, err := fmt.Sscanf(s, "%d-%d", &lo, &hi); err != nil {
+			lo = 1
+			fmt.Sscan(s, &hi)
+		}
+	}
+	var out []int64
+	for seed := lo; seed <= hi; seed++ {
+		out = append(out, seed)
+	}
+	for _, seed := range regress {
+		if seed < lo || seed > hi {
+			out = append(out, seed)
+		}
+	}
+	return out
+}
+
 func newFullyTracked(doc *dom.Document) *Resolver {
 	r := NewResolver(doc)
 	doc.AddObserver(r.NoteMutation)
@@ -142,19 +175,10 @@ em:first-of-type { margin-right: 31px }
 func TestInvalidationSetsRandom(t *testing.T) {
 	tags := []string{"div", "span", "p", "section", "em"}
 	classes := []string{"a", "b", "c", "d", "e", "f", "g", "h", "k"}
-	seeds := int64(40)
-	if s := os.Getenv("STYLE_SEEDS"); s != "" {
-		fmt.Sscan(s, &seeds)
-	}
-	if testing.Short() {
-		seeds = 10
-	}
-	first := int64(1)
-	if s := os.Getenv("STYLE_SEED"); s != "" {
-		fmt.Sscan(s, &first)
-		seeds = first
-	}
-	for seed := first; seed <= seeds; seed++ {
+	// regression seeds: 330 (an element declaring a custom property with
+	// the value it inherited shares its parent's set and must not take
+	// the parent's next set in place, reinherit.go)
+	for _, seed := range styleSeeds(40, 10, 330) {
 		rng := rand.New(rand.NewSource(seed))
 		sheet := setsCSS
 		if seed%3 != 0 {
@@ -864,7 +888,7 @@ input:in-range + span { margin-right: 7px } [data-x] + span { padding-top: 8px }
 fieldset:invalid > legend { color: rgb(9,0,0) } .a ~ .ok { margin-bottom: 10px }`
 	attrs := []string{"class", "data-x", "required", "value", "id", "form", "name", "min", "max", "type", "checked", "placeholder", "title"}
 	vals := []string{"", "a", "k", "f1", "f2", "3", "number", "checkbox", "x"}
-	for seed := int64(1); seed <= 30; seed++ {
+	for _, seed := range styleSeeds(30, 30) {
 		rng := rand.New(rand.NewSource(seed))
 		doc := html.ParseString(`<!DOCTYPE html><style>`+sheet+`</style><body class=k>`+
 			`<form id=f1><fieldset><legend>l</legend><input id=i1 required><span>s</span><input id=i2 type=number min=1 max=5 value=3><span>t</span></fieldset>`+
@@ -916,7 +940,7 @@ input:indeterminate + span { margin-top: 11px } option:checked { padding-left: 1
 		`<input type=radio name=r>`, `<option selected>o</option>`, `<option>p</option>`, `<button>b</button>`, `<span class=ico>i</span>`,
 		`<select><option>x</option><option selected>y</option></select>`, `<input type=number min=1 max=3 value=5>`, `<span>s</span>`}
 	for si, sheet := range sheets {
-		for seed := int64(1); seed <= 25; seed++ {
+		for _, seed := range styleSeeds(25, 25) {
 			rng := rand.New(rand.NewSource(seed))
 			doc := html.ParseString(`<!DOCTYPE html><style>`+sheet+`</style><body class=k>`+
 				`<form id=f1><input required><span>s</span><input type=radio name=r><span class=ico>i</span><select id=s1><option>a</option><option>b</option></select>`+
@@ -1166,4 +1190,60 @@ func TestPositionalChildDepth(t *testing.T) {
 	k.SetAttribute("class", "")
 	styleAll(doc, r)
 	compareAll(t, "class k removed", doc, r)
+}
+
+// Restyles that keep an element's cached style (the recomputed one is
+// equal) or give it its parent's new custom-property set in place
+// (reinherit.go) must leave it with the dependencies of the rules it
+// matches now.
+func TestRestyleKeepsDependencies(t *testing.T) {
+	t.Run("declared custom property", func(t *testing.T) {
+		// div.k declares --v with the value it inherits, so it shares
+		// its parent's set; the parent dropping --v must not take it
+		// from div.k too
+		doc := html.ParseString(`<!DOCTYPE html><html class=k><style>.k { --v: 3px } .k > .e { margin-left: var(--v) }</style>`+
+			`<body><div id=d class=k><p id=p class=e>x</p></div></body></html>`, html.ParseOptions{})
+		r := newFullyTracked(doc)
+		styleAll(doc, r)
+		doc.DocumentElement().SetAttribute("class", "")
+		styleAll(doc, r)
+		if v, ok := r.Style(doc.GetElementByID("d")).Custom.Get("--v"); !ok || len(v) == 0 {
+			t.Errorf("div.k lost its own --v")
+		}
+		compareAll(t, "root .k removed", doc, r)
+	})
+	t.Run("var() of a newly matched rule", func(t *testing.T) {
+		// .k .e starts matching while --v is unset (the margin stays
+		// 0): the kept style must record that it reads --v
+		doc := html.ParseString(`<!DOCTYPE html><style>.k .e { margin-bottom: var(--v) } .v { --v: 3px }</style>`+
+			`<body><div id=d><span id=s class=e>x</span></div></body>`, html.ParseOptions{})
+		r := newFullyTracked(doc)
+		styleAll(doc, r)
+		d := doc.GetElementByID("d")
+		d.SetAttribute("class", "k")
+		styleAll(doc, r)
+		d.SetAttribute("class", "k v")
+		styleAll(doc, r)
+		if mb := r.Style(doc.GetElementByID("s")).MarginBottom; mb != css.Px(3) {
+			t.Errorf("margin-bottom %v, want 3px", mb)
+		}
+		compareAll(t, "--v set", doc, r)
+	})
+	t.Run("attr() of a newly matched rule", func(t *testing.T) {
+		// class changes restyle only what selectors reach, plus the
+		// elements whose style applied attr()
+		doc := html.ParseString(`<!DOCTYPE html><style>[data-on] { margin-left: attr(class px) }</style>`+
+			`<body><div id=d class=0>x</div></body>`, html.ParseOptions{})
+		r := newFullyTracked(doc)
+		styleAll(doc, r)
+		d := doc.GetElementByID("d")
+		d.SetAttribute("data-on", "")
+		styleAll(doc, r)
+		d.SetAttribute("class", "5")
+		styleAll(doc, r)
+		if ml := r.Style(d).MarginLeft; ml != css.Px(5) {
+			t.Errorf("margin-left %v, want 5px", ml)
+		}
+		compareAll(t, "data-w changed", doc, r)
+	})
 }

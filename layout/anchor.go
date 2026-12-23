@@ -60,6 +60,40 @@ const maxAnchorChain = 32
 type anchorIndex struct {
 	order map[*Box]int32
 	names map[string][]*Box // tree order
+	// cands memoizes the candidate filter of anchorTarget per name,
+	// containing block and tree scope; work counts the box steps of
+	// anchor lookups against budget (beyond it lookups find nothing:
+	// a hostile page degrades instead of making layout quadratic)
+	cands  map[anchorCandKey]*anchorCands
+	work   int
+	budget int
+}
+
+// anchorCandKey identifies a filtered candidate list (anchorCands).
+type anchorCandKey struct {
+	name  string
+	qcb   *Box
+	scope *dom.Node // tree scope of the candidates (when !any)
+	any   bool      // candidates of every tree scope
+}
+
+// anchorCands are the boxes with an anchor name that can anchor some
+// abspos box of containing block qcb, in tree order, with thr[i] the
+// largest tree order of an abspos box on the path from boxes[i] up to qcb
+// that qcb lays out (-1: none): boxes[i] can anchor q only if
+// thr[i] < order(q), since it is laid out from the same queue
+// (acceptableAnchor). sufMin[i] = min(thr[i:]).
+type anchorCands struct {
+	boxes  []*Box
+	thr    []int32
+	sufMin []int32
+}
+
+// anchorSpend charges n steps to the anchor lookup budget of the pass and
+// reports whether it is still available.
+func (ix *anchorIndex) anchorSpend(n int) bool {
+	ix.work += n
+	return ix.work <= ix.budget
 }
 
 func (l *lctx) anchorIdx() *anchorIndex {
@@ -83,8 +117,106 @@ func (l *lctx) anchorIdx() *anchorIndex {
 		}
 		return true
 	})
+	ix.budget = 32*int(n) + 1<<20
 	l.anchors = ix
 	return ix
+}
+
+// anchorThreshold is the q-independent part of acceptableAnchor(a, q,
+// qcb): ok reports whether a lies inside qcb and no abspos box on its path
+// is laid out after qcb's abspos boxes; thr is the largest tree order of
+// the abspos boxes on the path that qcb lays out (-1: none).
+func (l *lctx) anchorThreshold(ix *anchorIndex, a, qcb *Box) (thr int32, ok bool) {
+	thr = -1
+	if a == nil || a == qcb || a.Style == nil {
+		return thr, false
+	}
+	n := 0
+	for p := a; p != nil && n < maxBoxDepth+64; p, n = p.Parent, n+1 {
+		if p == qcb {
+			ix.anchorSpend(n)
+			return thr, true
+		}
+		if p.abspos {
+			pc := absCB(p)
+			switch {
+			case pc == qcb:
+				if o := ix.order[p]; o > thr {
+					thr = o
+				}
+			case qcb != nil && !isDescendant(pc, qcb):
+				ix.anchorSpend(n + maxBoxDepth)
+				return thr, false
+			}
+			n += 8 // absCB / isDescendant walks
+		}
+	}
+	ix.anchorSpend(n)
+	return thr, qcb == nil
+}
+
+// anchorCandsFor returns the memoized candidate list of key k.
+func (l *lctx) anchorCandsFor(ix *anchorIndex, k anchorCandKey) *anchorCands {
+	if c := ix.cands[k]; c != nil {
+		return c
+	}
+	c := &anchorCands{}
+	all := ix.names[k.name]
+	if qcb := k.qcb; qcb != nil {
+		// only boxes inside qcb can be acceptable: a range of the
+		// tree-ordered list, between qcb and its last descendant
+		lo, ok := ix.order[qcb]
+		last, n := qcb, 0
+		for ; n < maxBoxDepth+64; n++ {
+			if len(last.Kids) > 0 {
+				last = last.Kids[len(last.Kids)-1]
+			} else if last.marker != nil {
+				last = last.marker
+			} else {
+				break
+			}
+		}
+		ix.anchorSpend(n)
+		hi, ok2 := ix.order[last]
+		if ok && ok2 {
+			i := sort.Search(len(all), func(i int) bool { return ix.order[all[i]] > lo })
+			j := sort.Search(len(all), func(i int) bool { return ix.order[all[i]] > hi })
+			all = all[i:max(i, j)]
+		}
+	}
+	for _, a := range all {
+		if !ix.anchorSpend(1) {
+			break
+		}
+		if !k.any && anchorScope(a) != k.scope {
+			continue
+		}
+		thr, ok := l.anchorThreshold(ix, a, k.qcb)
+		if !ok {
+			continue
+		}
+		c.boxes = append(c.boxes, a)
+		c.thr = append(c.thr, thr)
+	}
+	c.sufMin = make([]int32, len(c.thr))
+	m := int32(math.MaxInt32)
+	for i := len(c.thr) - 1; i >= 0; i-- {
+		m = min(m, c.thr[i])
+		c.sufMin[i] = m
+	}
+	if ix.cands == nil {
+		ix.cands = map[anchorCandKey]*anchorCands{}
+	}
+	ix.cands[k] = c
+	return c
+}
+
+// anchorScope is the tree scope (shadow root, nil: the document) of b.
+func anchorScope(b *Box) *dom.Node {
+	if b.Node == nil {
+		return nil
+	}
+	return b.Node.ContainingShadowRoot()
 }
 
 // anchorRelevant reports whether the placement of abspos box c depends on
@@ -115,7 +247,9 @@ func (l *lctx) acceptableAnchor(a, q, qcb *Box) bool {
 	}
 	ix := l.anchorIdx()
 	inCB := qcb == nil
-	for p, n := a, 0; p != nil && n < maxBoxDepth+64; p, n = p.Parent, n+1 {
+	n := 0
+	defer func() { ix.anchorSpend(n) }()
+	for p := a; p != nil && n < maxBoxDepth+64; p, n = p.Parent, n+1 {
 		if p == q {
 			return false // a descendant of q
 		}
@@ -175,33 +309,61 @@ func hasAnchorName(b *Box, name string) bool {
 // anchorTarget returns the target anchor of name for q: the nearest
 // acceptable ancestor with the name, else the last acceptable box with it
 // in tree order.
+//
+// The candidates are filtered once per name, containing block and scope
+// (anchorCandsFor) and searched by tree order, so that N anchors and N
+// boxes anchored to them are not O(N^2) per pass; every answer is checked
+// with acceptableAnchor itself.
 func (l *lctx) anchorTarget(name string, q, qcb *Box) *Box {
 	ix := l.anchorIdx()
-	cands := ix.names[name]
-	if len(cands) == 0 {
+	if len(ix.names[name]) == 0 || !ix.anchorSpend(1) {
 		return nil
 	}
 	// names are tree-scoped: prefer anchors in q's tree (document or
 	// shadow tree); an anchor in another tree is used only when none is
 	// (styles from ::part / ::slotted rules name across trees)
-	scope := func(b *Box) *dom.Node {
-		if b.Node == nil {
-			return nil
-		}
-		return b.Node.ContainingShadowRoot()
+	qs := anchorScope(q)
+	qo, hasQ := ix.order[q]
+	if !hasQ {
+		qo = math.MaxInt32
 	}
-	qs := scope(q)
 	for pass := 0; pass < 2; pass++ {
-		for p, n := q.Parent, 0; p != nil && n < maxBoxDepth+64; p, n = p.Parent, n+1 {
-			if hasAnchorName(p, name) && !p.anon && (pass == 1 || scope(p) == qs) && l.acceptableAnchor(p, q, qcb) && !scopedOut(p, q, name) {
-				return p
+		// an ancestor at or above qcb is never acceptable
+		for p, n := q.Parent, 0; p != nil && p != qcb && n < maxBoxDepth+64; p, n = p.Parent, n+1 {
+			if !ix.anchorSpend(1) {
+				return nil
+			}
+			if hasAnchorName(p, name) && !p.anon && (pass == 1 || anchorScope(p) == qs) {
+				if l.acceptableAnchor(p, q, qcb) && !scopedOut(p, q, name) {
+					return p
+				}
 			}
 		}
-		for i := len(cands) - 1; i >= 0; i-- {
-			a := cands[i]
-			if (pass == 1 || scope(a) == qs) && l.acceptableAnchor(a, q, qcb) && !scopedOut(a, q, name) {
+		c := l.anchorCandsFor(ix, anchorCandKey{name: name, qcb: qcb, scope: qs, any: pass == 1})
+		// the last candidate i with thr[i] < qo, then the ones before it
+		hi := len(c.boxes)
+		for hi > 0 {
+			// largest i < hi with sufMin[i] < qo: sufMin is non-decreasing
+			i := sort.Search(hi, func(j int) bool { return c.sufMin[j] >= qo }) - 1
+			if i < 0 {
+				break
+			}
+			// sufMin[i] < qo and sufMin[i+1] >= qo (or i+1 == hi, whose
+			// own suffix minimum may be lower: find the real one)
+			for i >= 0 && c.thr[i] >= qo {
+				if !ix.anchorSpend(1) {
+					return nil
+				}
+				i--
+			}
+			if i < 0 || !ix.anchorSpend(1) {
+				break
+			}
+			a := c.boxes[i]
+			if l.acceptableAnchor(a, q, qcb) && !scopedOut(a, q, name) {
 				return a
 			}
+			hi = i
 		}
 	}
 	return nil
@@ -1073,6 +1235,9 @@ func (l *lctx) layoutAnchored(c, cb *Box) {
 		c.anc = nil
 		l.layoutAbsBox(c, cb, nil)
 		return
+	}
+	if l.t != nil {
+		l.t.anchored = true // RestylePaint: anchors' visibility is layout input
 	}
 	defer func() { c.Style = orig }()
 	base := orig

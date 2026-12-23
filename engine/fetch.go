@@ -24,6 +24,27 @@ const (
 
 var errResourceLimit = errors.New("engine: per-page resource limit reached")
 
+// docBytes counts the response body bytes a document's fetches received.
+// It rides in the document's context (docState.ctx, which every fetch
+// job carries): the fetcher adds each body when the fetch completes and
+// fails a queued job without fetching once the count reached
+// maxBytesPerDoc. The loop-side checks (resCount/resBytes) only run when
+// a fetch is queued, so a burst queued before any response arrived (100
+// images of a 16 KiB gzip body inflating to 8 MiB each) used to get past
+// the cap many times over.
+type docBytes struct{ n atomic.Int64 }
+
+type docBytesKey struct{}
+
+func withDocBytes(ctx context.Context, b *docBytes) context.Context {
+	return context.WithValue(ctx, docBytesKey{}, b)
+}
+
+func docBytesOf(ctx context.Context) *docBytes {
+	b, _ := ctx.Value(docBytesKey{}).(*docBytes)
+	return b
+}
+
 // future is the result of an asynchronous fetch. It may be waited on
 // synchronously (parser-blocking scripts) or observed with then().
 type future struct {
@@ -32,6 +53,10 @@ type future struct {
 	err  error
 	url  string
 	nt   *netTimer // resource timing (perftiming.go)
+	// early: the compile of a preloaded classic script started when its
+	// fetch completes (scripts.go compileWhenFetched); set before the
+	// future is shared
+	early *earlyCompile
 }
 
 func newFuture(u string) *future {
@@ -196,7 +221,9 @@ func (f *fetcher) startFunc(ctx context.Context, u *url.URL, dest netload.Destin
 func (f *fetcher) queue(j *fetchJob) {
 	j.host = hostKey(j.req.URL)
 	j.prio = min(max(j.prio, 0), numPrio-1)
-	j.style = j.req.Dest == netload.DestStyle
+	// a style sheet fetched at low priority (non-matching media) blocks
+	// nothing, so it does not hold back the delayable jobs
+	j.style = j.req.Dest == netload.DestStyle && j.prio > prioLow
 	f.inflight.Add(1)
 	f.mu.Lock()
 	f.waiting[j.prio] = append(f.waiting[j.prio], j)
@@ -338,7 +365,11 @@ func (f *fetcher) pump() {
 func (f *fetcher) run(j *fetchJob) {
 	var resp *netload.Response
 	var err error
-	if err = j.ctx.Err(); err == nil {
+	nb := docBytesOf(j.ctx)
+	if err = j.ctx.Err(); err == nil && nb != nil && nb.n.Load() >= maxBytesPerDoc {
+		err = errResourceLimit
+	}
+	if err == nil {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
@@ -367,6 +398,9 @@ func (f *fetcher) run(j *fetchJob) {
 			f.proto[j.host] = p
 		}
 		f.mu.Unlock()
+	}
+	if nb != nil && resp != nil {
+		nb.n.Add(int64(len(resp.Body)))
 	}
 	f.mu.Lock()
 	if j.admitted {

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/binary"
 	"errors"
 	"net/url"
 	"sync"
@@ -511,34 +512,91 @@ func (df *docFonts) fetch(u *url.URL, cb func([]byte, bool, error)) {
 	ff.waiters = append(ff.waiters, cb)
 }
 
+// fontDecodeSem bounds the web font decodes (WOFF/WOFF2 inflation and
+// sfnt validation, up to woff.MaxDecodedSize each plus the validator's
+// tables) running at once on worker goroutines, process-wide.
+var fontDecodeSem = make(chan struct{}, 2)
+
+// declaredFontSize is the decoded size font data announces before it is
+// decoded: the totalSfntSize of a WOFF or WOFF2 header, the length of
+// anything else (sfnt data decodes to itself).
+func declaredFontSize(b []byte) int64 {
+	if len(b) >= 20 {
+		switch binary.BigEndian.Uint32(b) {
+		case 0x774F4646, 0x774F4632: // 'wOFF', 'wOF2'
+			return max(int64(binary.BigEndian.Uint32(b[16:])), 1)
+		}
+	}
+	return int64(len(b))
+}
+
+// decodeFontBudgeted decodes web font data (and validates it if
+// validate), charging the decoded size to the document's font budget
+// (maxDocFontBytes, then page and process: imagebudget.go) before
+// decoding: data whose header announces more than the budget has room
+// for is not inflated at all. A decoder output larger than announced must
+// fit as well. On success the document holds a reservation of exactly
+// len(raw), which the caller keeps (df.bytes) or releases; on failure
+// nothing stays reserved. Goroutine-safe.
+func decodeFontBudgeted(ds *docState, body []byte, validate bool) (raw []byte, err error) {
+	held := declaredFontSize(body)
+	if held > maxDocFontBytes || !ds.reserveFontBytes(held) {
+		return nil, errFontLimit
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			raw, err = nil, errors.New("font decoder failed")
+		}
+		if err != nil {
+			ds.releaseFontBytes(held)
+			raw = nil
+		}
+	}()
+	raw, err = text.DecodeWebFont(body)
+	if err == nil && raw == nil {
+		err = errors.New("font decoder failed")
+	}
+	if err == nil && validate {
+		err = text.ValidateWebFont(raw)
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch n := int64(len(raw)); {
+	case n > held:
+		if !ds.reserveFontBytes(n - held) {
+			return nil, errFontLimit
+		}
+		held = n
+	case n < held:
+		ds.releaseFontBytes(held - n)
+		held = n
+	}
+	return raw, nil
+}
+
 // decodeFontOffLoop returns a future that completes like fut after the
 // font data was decoded (WOFF/WOFF2 to sfnt) and validated on a worker
 // goroutine (ff.dec), so the event loop only registers it. Both steps are
 // pure and bounded by the decoder's own limits; a panic is a decode
-// failure.
+// failure. The decoded size is charged to the document before decoding
+// (decodeFontBudgeted), and fontDecodeSem keeps the number of decodes in
+// flight small: a document naming hundreds of fonts that inflate to tens
+// of MiB each used to inflate them all at once.
 func decodeFontOffLoop(ds *docState, ff *fontFetch, prov *fetchProv, fut *future) *future {
 	return ds.decodeAfter(fut, func(f *future) {
 		r := f.resp
 		if f.err != nil || r == nil || !r.OK() || len(r.Body) == 0 || prov.tainting == secfetch.Opaque {
 			return // completeFetch reports the error
 		}
-		defer func() {
-			if recover() != nil {
-				ff.dec, ff.decErr = nil, errors.New("font decoder failed")
-			}
-			ff.decOK = true
-		}()
-		raw, err := text.DecodeWebFont(r.Body)
-		if err == nil && raw == nil {
-			err = errors.New("font decoder failed")
+		select {
+		case fontDecodeSem <- struct{}{}:
+		case <-ds.ctx.Done():
+			return
 		}
-		if err == nil {
-			err = text.ValidateWebFont(raw)
-		}
-		if err != nil {
-			raw = nil
-		}
-		ff.dec, ff.decErr = raw, err
+		defer func() { <-fontDecodeSem }()
+		ff.dec, ff.decErr = decodeFontBudgeted(ds, r.Body, true)
+		ff.decOK = true
 	})
 }
 
@@ -557,21 +615,17 @@ func (df *docFonts) completeFetch(ff *fontFetch, fut *future, prov *fetchProv) {
 	}
 	if err == nil {
 		df.ds.accountBytes(r)
+		// decoded (WOFF/WOFF2-decompressed) font data is charged to the
+		// per-document, page and process budgets before decoding
+		// (decodeFontBudgeted): a successful decode holds its bytes
 		var raw []byte
 		if ff.decOK {
 			raw, err = ff.dec, ff.decErr
 			ff.dec = nil
 			ff.valid = err == nil
 		} else {
-			df.ds.p.safely("font", func() { raw, err = text.DecodeWebFont(r.Body) })
-		}
-		if err == nil && raw == nil {
 			err = errors.New("font decoder failed")
-		}
-		if err == nil && (df.bytes+int64(len(raw)) > maxDocFontBytes || !df.ds.reserveFontBytes(int64(len(raw)))) {
-			// per document, then page and process budgets of decoded
-			// (WOFF/WOFF2-decompressed) font data (imagebudget.go)
-			err = errFontLimit
+			df.ds.p.safely("font", func() { raw, err = decodeFontBudgeted(df.ds, r.Body, false) })
 		}
 		if err == nil {
 			df.bytes += int64(len(raw))
@@ -641,13 +695,7 @@ func (h *host) NewFontFace(rule *css.FontFaceRule, data []byte, hasData bool) we
 	f := &webFace{df: df, rule: rule}
 	switch {
 	case hasData:
-		raw, err := text.DecodeWebFont(data)
-		if err == nil {
-			err = text.ValidateWebFont(raw)
-		}
-		if err == nil && (df.bytes+int64(len(raw)) > maxDocFontBytes || !h.ds.reserveFontBytes(int64(len(raw)))) {
-			err = errFontLimit
-		}
+		raw, err := decodeFontBudgeted(h.ds, data, true)
 		if err != nil {
 			f.status, f.errName = webapi.FontFaceError, "SyntaxError"
 		} else {

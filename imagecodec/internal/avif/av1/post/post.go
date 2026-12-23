@@ -53,6 +53,10 @@ type LrUnit struct {
 // MiRows*MiCols entries indexed row*MiCols+col (row and col in units of 4x4
 // luma samples).
 type Frame struct {
+	// Stop, if set, is polled between the filter stages (and planes);
+	// when it returns true Apply returns common.ErrStopped.
+	Stop func() bool
+
 	// Geometry (frame header / sequence header values).
 	MiRows, MiCols int // must equal 2*((FrameHeight+7)>>3), 2*((FrameWidth+7)>>3)
 	FrameWidth     int // coded (downscaled) width
@@ -343,8 +347,12 @@ func Apply(f *Frame) (planes [3][]uint16, strides [3]int, err error) {
 	if err = f.validate(); err != nil {
 		return planes, strides, err
 	}
+	stopped := func() bool { return f.Stop != nil && f.Stop() }
 	if f.LoopFilterLevel[0] != 0 || f.LoopFilterLevel[1] != 0 {
 		loopFilterFrame(f)
+	}
+	if stopped() {
+		return [3][]uint16{}, [3]int{}, common.ErrStopped
 	}
 	var lines [3]*lrLines
 	lr := f.usesLr()
@@ -358,11 +366,17 @@ func Apply(f *Frame) (planes [3][]uint16, strides [3]int, err error) {
 	if f.CdefEnabled {
 		cdefFrame(f)
 	}
+	if stopped() {
+		return [3][]uint16{}, [3]int{}, common.ErrStopped
+	}
 	for p := 0; p < f.NumPlanes; p++ {
 		planes[p], strides[p] = f.CurrFrame[p], f.Stride[p]
 	}
 	if f.UseSuperres {
 		for p := 0; p < f.NumPlanes; p++ {
+			if stopped() {
+				return [3][]uint16{}, [3]int{}, common.ErrStopped
+			}
 			planes[p], strides[p] = upscalePlane(f, p)
 			if lines[p] != nil {
 				lines[p].upscale(f, p)
@@ -371,6 +385,9 @@ func Apply(f *Frame) (planes [3][]uint16, strides [3]int, err error) {
 	}
 	if lr {
 		for p := 0; p < f.NumPlanes; p++ {
+			if stopped() {
+				return [3][]uint16{}, [3]int{}, common.ErrStopped
+			}
 			if lines[p] != nil {
 				restorePlane(f, p, planes[p], strides[p], lines[p])
 			}

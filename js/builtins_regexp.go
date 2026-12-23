@@ -760,6 +760,11 @@ func (rt *Runtime) initRegExp() {
 				if err := rt.checkInterrupt(); err != nil {
 					return Undefined, err
 				}
+				// the matches collected so far: a slot (with append
+				// growth) and a string each
+				if err := rt.chargeMem(0x1000 * int(2*sizeValue+sizeString)); err != nil {
+					return Undefined, err
+				}
 			}
 		}
 		if out == nil {

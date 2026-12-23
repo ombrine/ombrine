@@ -50,8 +50,11 @@ type hitGroup struct {
 	items  []int32 // all items, in paint order (build scratch for large groups)
 	always []int32 // items tested for every point in the group, in paint order
 	y0, bh float64 // bucket origin and height
-	offs   []int32 // bucket b holds ents[offs[b]:offs[b+1]] (paint order)
-	ents   []int32
+	// bounds of the items' rects: no item contains a point outside
+	// (rectContains), so the group is skipped for such points
+	bx0, by0, bx1, by1 float64
+	offs               []int32 // bucket b holds ents[offs[b]:offs[b+1]] (paint order)
+	ents               []int32
 }
 
 // hitList is a run of candidate items of one group, in paint order.
@@ -99,6 +102,16 @@ func finiteY(r geom.Rect) bool { return finite(r.Min.Y) && finite(r.Max.Y) }
 
 // build buckets the group's items by vertical extent.
 func (g *hitGroup) build(items []ditem) {
+	g.bx0, g.by0 = math.Inf(1), math.Inf(1)
+	g.bx1, g.by1 = math.Inf(-1), math.Inf(-1)
+	for _, i := range g.items {
+		r := items[i].rect
+		if r.Min.X != r.Min.X || r.Min.Y != r.Min.Y || r.Max.X != r.Max.X || r.Max.Y != r.Max.Y {
+			continue // NaN: contains no point
+		}
+		g.bx0, g.by0 = math.Min(g.bx0, r.Min.X), math.Min(g.by0, r.Min.Y)
+		g.bx1, g.by1 = math.Max(g.bx1, r.Max.X), math.Max(g.by1, r.Max.Y)
+	}
 	if len(g.items) <= hitSmallGroup {
 		g.always, g.items = g.items, nil
 		return
@@ -187,6 +200,9 @@ func (g *hitGroup) bucket(y float64, nb int) int {
 // candidates appends the lists of items of the group that may contain
 // local point lp.
 func (g *hitGroup) candidates(out []hitList, gi int32, lp geom.Point) []hitList {
+	if !(lp.X >= g.bx0 && lp.X < g.bx1 && lp.Y >= g.by0 && lp.Y < g.by1) {
+		return out
+	}
 	if len(g.always) > 0 {
 		out = append(out, hitList{g.always, gi})
 	}

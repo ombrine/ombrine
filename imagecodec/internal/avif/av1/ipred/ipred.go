@@ -13,6 +13,8 @@
 package ipred
 
 import (
+	"math"
+
 	. "browser/imagecodec/internal/avif/av1/spec"
 )
 
@@ -50,10 +52,12 @@ const (
 	// spare; the largest index read is w+h-1 (directional maxBaseX).
 	edgeLen = edgeOff + 128 + 16
 
-	// maxCoord bounds every coordinate and stride so that index arithmetic
-	// can never overflow an int, even on 32-bit platforms (2^14 * 2^14 +
-	// slack < 2^31).
-	maxCoord = 1 << 14
+	// maxCoord bounds every coordinate and stride: AV1 frames are at most
+	// 65536 samples per side, plus the core's padding. It must not be
+	// smaller than any plane the core allocates, or blocks of a valid
+	// frame would silently not be predicted. Index products are checked
+	// separately (fitsIndex), for 32-bit platforms.
+	maxCoord = 1 << 17
 )
 
 // Predictor holds reusable scratch buffers. The zero value is ready to use.
@@ -84,6 +88,13 @@ func round2Signed(x int, n uint) int {
 
 func validBitDepth(bd int) bool { return bd == 8 || bd == 10 || bd == 12 }
 
+// fitsIndex reports whether rows*stride (both non-negative) fits an int,
+// so that sample indices up to it cannot overflow. A plane that large
+// cannot exist, so this never rejects a real block.
+func fitsIndex(rows, stride int) bool {
+	return uint64(rows)*uint64(stride) <= uint64(math.MaxInt)
+}
+
 // Predict writes the w x h prediction into buf (the whole plane,
 // CurrFrame[plane]; sample (x,y) is buf[y*stride+x]). It reads the already
 // reconstructed neighbours from buf exactly as the spec does. Parameters
@@ -106,7 +117,8 @@ func (p *Predictor) Predict(buf []uint16, stride int, prm *Params) {
 	maxX, maxY := prm.MaxX, prm.MaxY
 	haveLeft, haveAbove := prm.HaveLeft, prm.HaveAbove
 	if stride <= 0 || stride > maxCoord || x < 0 || y < 0 || maxX < x || maxY < y ||
-		maxX > maxCoord || maxY > maxCoord || (haveLeft && x == 0) || (haveAbove && y == 0) {
+		maxX > maxCoord || maxY > maxCoord || (haveLeft && x == 0) || (haveAbove && y == 0) ||
+		!fitsIndex(maxY+2*64, stride) {
 		return
 	}
 	aboveLimit := x + w - 1

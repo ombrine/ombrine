@@ -875,6 +875,7 @@ func (p *Profile) ClearSiteData(site string) {
 	match := func(top, origin string) bool { return top == site || SiteOf(origin) == site }
 	p.sm.wipeMatching(func(k StorageKey) bool { return match(k.TopSite, k.Origin) })
 	p.storage.clearMatching(match)
+	p.ClearNetworkState() // not per site: all of it
 }
 
 // ClearOriginData deletes the IndexedDB databases and localStorage of
@@ -888,11 +889,13 @@ func (p *Profile) ClearOriginData(origin string) {
 }
 
 // ClearAllSiteData deletes all IndexedDB databases and localStorage of
-// the profile.
+// the profile, and its network state (DNS and TLS session caches, idle
+// connections).
 func (p *Profile) ClearAllSiteData() {
 	p.sm.wipeMatching(func(StorageKey) bool { return true })
 	p.sm.wipeOrphans()
 	p.storage.clearMatching(func(string, string) bool { return true })
+	p.ClearNetworkState()
 }
 
 // bookmarkedSite reports whether some bookmark belongs to site.

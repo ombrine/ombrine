@@ -15,9 +15,9 @@ func TestTileCacheReplayFailure(t *testing.T) {
 	if runtime.GOMAXPROCS(0) < 2 {
 		t.Skip("needs parallel rasterization")
 	}
-	oldPar, oldHook := parallelRaster, replayFailed
-	parallelRaster = true
-	t.Cleanup(func() { parallelRaster, replayFailed = oldPar, oldHook })
+	oldPar, oldHook, oldPre := parallelRaster, replayFailed, prepaintOn
+	parallelRaster, prepaintOn = true, false // (bands painted ahead would fail too)
+	t.Cleanup(func() { parallelRaster, replayFailed, prepaintOn = oldPar, oldHook, oldPre })
 	s := newServer(t, tilePages)
 	tp := newTestPage(t, false)
 	tp.load(s.URL + "/plain")

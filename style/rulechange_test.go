@@ -3,7 +3,6 @@ package style
 import (
 	"fmt"
 	"math/rand"
-	"os"
 	"strings"
 	"testing"
 
@@ -60,20 +59,11 @@ var rulePool = []string{
 func TestRuleChangeRandom(t *testing.T) {
 	tags := []string{"div", "span", "p", "section", "em"}
 	classes := []string{"a", "b", "c", "d", "e", "f", "g", "h", "k", "n"}
-	seeds := int64(60)
-	if s := os.Getenv("STYLE_SEEDS"); s != "" {
-		fmt.Sscan(s, &seeds)
-	}
-	if testing.Short() {
-		seeds = 15
-	}
-	first := int64(1)
-	if s := os.Getenv("STYLE_SEED"); s != "" {
-		fmt.Sscan(s, &first)
-		seeds = first
-	}
 	incr, total := 0, 0
-	for seed := first; seed <= seeds; seed++ {
+	// regression seeds: 71 (a restyle that computes an equal style keeps
+	// the old one, which must take the new matched rules' var()
+	// dependencies, css.ComputedStyle.KeepDeps)
+	for _, seed := range styleSeeds(60, 15, 71) {
 		rng := rand.New(rand.NewSource(seed))
 		pick := func() string { return rulePool[rng.Intn(len(rulePool))] }
 		var init []string

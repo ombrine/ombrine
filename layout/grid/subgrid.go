@@ -105,7 +105,11 @@ func buildSubgridTemplate(list css.GridTrackList, inherited [][]string, areaLine
 			for len(t.lines) <= i {
 				t.lines = append(t.lines, nil)
 			}
-			t.lines[i] = append(t.lines[i], ns...)
+			if t.lines[i] == nil {
+				t.lines[i] = ns[:len(ns):len(ns)] // shared with the style; an append copies
+			} else {
+				t.lines[i] = append(t.lines[i], ns...)
+			}
 		}
 		add(i, ns)
 	}
@@ -144,6 +148,27 @@ func buildSubgridTemplate(list css.GridTrackList, inherited [][]string, areaLine
 // (inclusive; implicit lines have none), sorted per line.
 func (t *axisTemplate) lineNamesRange(lo, hi int) [][]string {
 	out := make([][]string, hi-lo+1)
+	// one backing array for all the lines (exact capacities: an append
+	// to a line copies it)
+	cnt := make([]int32, len(out))
+	total := 0
+	for _, lines := range t.names {
+		for i := sort.SearchInts(lines, lo); i < len(lines) && lines[i] <= hi; i++ {
+			cnt[lines[i]-lo]++
+			total++
+		}
+	}
+	if total == 0 {
+		return out
+	}
+	back := make([]string, total)
+	off := 0
+	for i, c := range cnt {
+		if c > 0 {
+			out[i] = back[off : off : off+int(c)]
+			off += int(c)
+		}
+	}
 	for nm, lines := range t.names {
 		for i := sort.SearchInts(lines, lo); i < len(lines) && lines[i] <= hi; i++ {
 			out[lines[i]-lo] = append(out[lines[i]-lo], nm)

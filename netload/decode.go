@@ -28,18 +28,10 @@ const (
 // acceptEncoding is the Accept-Encoding request header value.
 const acceptEncoding = "gzip, deflate, br, zstd"
 
-// acceptEncodingDoc is the Accept-Encoding of top-level navigations: only
-// the codings Stream decodes incrementally (streamable), so a document
-// always parses as it arrives (preload scan, first paint before the last
-// byte). internal/brotli and internal/zstd decode whole buffers; drop
-// this once they stream (netload/TODO.md "Streaming").
-const acceptEncodingDoc = "gzip, deflate"
-
 // acceptEncodingFor returns the Accept-Encoding header for a destination.
+// Every destination gets every coding: all of them decode incrementally
+// (stream.go), so a br or zstd document parses as it arrives.
 func acceptEncodingFor(d Destination) string {
-	if d == DestDocument {
-		return acceptEncodingDoc
-	}
 	return acceptEncoding
 }
 

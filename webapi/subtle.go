@@ -246,9 +246,38 @@ type jwkJSON []byte
 // run performs job (now or on a worker, by mode) and returns a promise
 // settled with its result.
 func (s *subtleState) run(mode cryptoMode, job func(ctx context.Context) (any, error)) js.Value {
+	return s.runN(mode, 0, job)
+}
+
+// subtleJobCharge holds the page budget charge of a queued job.
+type subtleJobCharge struct{ c *netCharge }
+
+// runN is run for a job that holds about held bytes of Go memory (its
+// copy of the input data, its output) while it is queued or running off
+// the event loop: they are charged to the page budget meanwhile. A job
+// that does not fit runs at once on the event loop instead
+// (backpressure: its bytes are then held only during the call), so that
+// queued jobs on big inputs cannot grow without bound and none fails.
+func (s *subtleState) runN(mode cryptoMode, held int64, job func(ctx context.Context) (any, error)) js.Value {
 	w := s.w
+	var jc *subtleJobCharge
+	if mode != modeSync && held > 0 {
+		nb := w.netBudget()
+		if nb.chargeSync(held) {
+			jc = &subtleJobCharge{c: &netCharge{b: nb, n: held}}
+			// a job dropped with a closed window returns the bytes too
+			runtime.AddCleanup(jc, (*netCharge).release, jc.c)
+		} else {
+			mode = modeSync
+		}
+	}
 	p, resolve, reject := w.NewPromise()
 	ctx := w.ctx
+	done := func() {
+		if jc != nil {
+			jc.c.release()
+		}
+	}
 	if mode == modeSync {
 		res, err := safeCrypto(ctx, job)
 		if err == nil {
@@ -268,21 +297,25 @@ func (s *subtleState) run(mode cryptoMode, job func(ctx context.Context) (any, e
 	}
 	q.push(func() {
 		if ctx.Err() != nil {
+			done()
 			return
 		}
 		if heavy {
 			select {
 			case subtleHeavySem <- struct{}{}:
 			case <-ctx.Done():
+				done()
 				return
 			}
 			defer func() { <-subtleHeavySem }()
 		}
 		res, err := safeCrypto(ctx, job)
 		if ctx.Err() != nil {
+			done()
 			return
 		}
 		w.Post("crypto", func() {
+			done()
 			if err != nil {
 				reject(w.ErrorValue(err))
 				return
@@ -455,7 +488,7 @@ func (s *subtleState) encryptDecrypt(c *Call, enc bool) js.Value {
 	p := s.normalize(c, c.Arg(0), op)
 	data := s.bytesOf(dv)
 	c.Check(canUse(p, key, use))
-	return s.run(opMode(p.name, key, len(data)), func(ctx context.Context) (any, error) {
+	return s.runN(opMode(p.name, key, len(data)), 2*int64(len(data)), func(ctx context.Context) (any, error) {
 		if enc {
 			return doEncrypt(p, key, data)
 		}
@@ -470,7 +503,7 @@ func (s *subtleState) sign(c *Call) js.Value {
 	p := s.normalize(c, c.Arg(0), opSign)
 	data := s.bytesOf(dv)
 	c.Check(canUse(p, key, useSign))
-	return s.run(outMode(opMode(p.name, key, len(data)), p), func(ctx context.Context) (any, error) { return doSign(p, key, data) })
+	return s.runN(outMode(opMode(p.name, key, len(data)), p), int64(len(data)), func(ctx context.Context) (any, error) { return doSign(p, key, data) })
 }
 
 func (s *subtleState) verify(c *Call) js.Value {
@@ -482,7 +515,7 @@ func (s *subtleState) verify(c *Call) js.Value {
 	sig := s.bytesOf(sv)
 	data := s.bytesOf(dv)
 	c.Check(canUse(p, key, useVerify))
-	return s.run(outMode(opMode(p.name, key, len(data)), p), func(ctx context.Context) (any, error) {
+	return s.runN(outMode(opMode(p.name, key, len(data)), p), int64(len(data)+len(sig)), func(ctx context.Context) (any, error) {
 		return doVerify(p, key, sig, data)
 	})
 }
@@ -492,7 +525,7 @@ func (s *subtleState) digest(c *Call) js.Value {
 	dv := s.bufferArg(c, 1)
 	p := s.normalize(c, c.Arg(0), opDigest)
 	data := s.bytesOf(dv)
-	return s.run(outMode(dataMode(len(data)), p), func(ctx context.Context) (any, error) { return doDigest(p, data) })
+	return s.runN(outMode(dataMode(len(data)), p), int64(len(data)), func(ctx context.Context) (any, error) { return doDigest(p, data) })
 }
 
 func (s *subtleState) generateKey(c *Call) js.Value {

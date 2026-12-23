@@ -401,7 +401,9 @@ add('p6',{rel:'preload',as:'style',href:'/a.css',media:'(max-width: 1px)'});
 	tp := newWebPage(t)
 	tp.load(srv.URL + "/")
 	tp.idle()
-	got := evalJS(tp, `ev`)
+	// keys sorted: the events of different URLs fire in fetch completion
+	// order (networking tasks), and object keys keep insertion order
+	got := evalJS(tp, `(function(){var o={};Object.keys(ev).sort().forEach(function(k){o[k]=ev[k]});return o})()`)
 	want := `{"p0":"load","p1":"load","p2":"load","p3":"load","p5":"error"}`
 	if got != want {
 		t.Errorf("events %s, want %s", got, want)

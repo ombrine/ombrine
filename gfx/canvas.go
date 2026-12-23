@@ -536,11 +536,10 @@ func (c *Canvas) paintWithShadow(cv coverage, col premul, sh shader) {
 		return
 	}
 	sigma := s.Blur / 2
-	pad := int(math.Ceil(sigma*3)) + 1
 	// Region of A that can influence the visible clip either directly or
 	// through the shadow.
 	ox, oy := int(math.Round(s.OffsetX)), int(math.Round(s.OffsetY))
-	shadowSrc := cbox.Add(image.Pt(-ox, -oy)).Inset(-pad)
+	shadowSrc := cbox.Add(image.Pt(-ox, -oy)).Inset(-shadowReach(sigma))
 	area := cv.bounds.Intersect(cbox.Union(shadowSrc))
 	if area.Empty() {
 		if c.st.op.Unbounded() {
@@ -577,7 +576,7 @@ func (c *Canvas) paintWithShadow(cv coverage, col premul, sh shader) {
 		// separately; A outside them cannot affect the visible result.
 		if !shadowArea.Empty() {
 			a := renderA(shadowArea)
-			c.compositeShadow(a, pad, sigma, ox, oy)
+			c.compositeShadow(a, sigma, ox, oy)
 			putPix(a.Pix)
 		} else if c.st.op.Unbounded() {
 			c.paintDirect(coverage{}, premul{}, nil, 255, c.st.op)
@@ -596,7 +595,7 @@ func (c *Canvas) paintWithShadow(cv coverage, col premul, sh shader) {
 	if c.stopping {
 		return
 	}
-	c.compositeShadow(a, pad, sigma, ox, oy)
+	c.compositeShadow(a, sigma, ox, oy)
 	c.compositeImage(a, c.alpha8(), c.st.op, nil, c.st.clip)
 }
 
@@ -605,51 +604,6 @@ func rectPixels(r image.Rectangle) float64 {
 		return 0
 	}
 	return float64(r.Dx()) * float64(r.Dy())
-}
-
-// compositeShadow draws shadow B: the alpha of a, blurred, colored and
-// offset by (ox, oy) (fractional offsets are rounded to whole pixels).
-func (c *Canvas) compositeShadow(a *image.RGBA, pad int, sigma float64, ox, oy int) {
-	s := c.st.shadow
-	area := a.Rect
-	sb2 := area.Inset(-pad)
-	alpha := &image.Alpha{Pix: getPix(sb2.Dx() * sb2.Dy()), Stride: sb2.Dx(), Rect: sb2}
-	defer putPix(alpha.Pix)
-	for y := area.Min.Y; y < area.Max.Y; y++ {
-		if c.shouldStop(area.Dx()) {
-			return
-		}
-		ao := a.PixOffset(area.Min.X, y)
-		mo := alpha.PixOffset(area.Min.X, y)
-		for x := 0; x < area.Dx(); x++ {
-			alpha.Pix[mo+x] = a.Pix[ao+4*x+3]
-		}
-	}
-	if sigma > 0 {
-		if c.Interrupted() {
-			return
-		}
-		BlurAlpha(alpha, sigma)
-		if c.Interrupted() {
-			return
-		}
-	}
-	sc := toPremul(s.Color)
-	b := newPooledRGBA(sb2.Add(image.Pt(ox, oy)))
-	defer putPix(b.Pix)
-	for i, v := range alpha.Pix {
-		if i&0xfff == 0 && c.shouldStop(0x1000) {
-			return
-		}
-		if v == 0 {
-			continue
-		}
-		b.Pix[4*i] = mul255(uint32(sc[0]), uint32(v))
-		b.Pix[4*i+1] = mul255(uint32(sc[1]), uint32(v))
-		b.Pix[4*i+2] = mul255(uint32(sc[2]), uint32(v))
-		b.Pix[4*i+3] = mul255(uint32(sc[3]), uint32(v))
-	}
-	c.compositeImage(b, c.alpha8(), c.st.op, nil, c.st.clip)
 }
 
 // compositeImage composites a premultiplied image (positioned by its Rect in

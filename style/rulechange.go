@@ -81,7 +81,9 @@ func (r *Resolver) NoteRulesChanged(sheet *css.Stylesheet, rules []css.Rule) boo
 	}
 	e.feat.or(sf)
 	r.feat.or(sf)
-	e.rf.AddSheet(tmp)
+	if r.noteRuleEdit(e, sheet, rules) {
+		e.rf.AddSheet(tmp)
+	}
 	r.fs.refresh()
 	// the flattened rule list goes stale: the next collection rescans the
 	// sheet (re-flattening it here made N inserts into one sheet O(N^2))
@@ -93,6 +95,78 @@ func (r *Resolver) NoteRulesChanged(sheet *css.Stylesheet, rules []css.Rule) boo
 	r.unrec = r.Doc.UnrecordedVersion() // accounted for by the pending restyle
 	r.addRuleInval(&subj)
 	return true
+}
+
+// Edits noted incrementally keep the features of removed rules in the
+// sheet's feature set, and with them the rule objects (the set records
+// the throwaway sheet of each edit): insertRule/deleteRule churn held
+// every removed rule for the life of the sheet. Once the weight of the
+// noted rules outgrows the sheet's own (plus ruleEditSlack), the set is
+// rebuilt from the sheet as it is, which drops them; each rebuild costs
+// at most the weight noted since the last one.
+var ruleEditSlack = 4096 // (a variable for tests)
+
+// noteRuleEdit accounts for an incremental edit of sheet (e its features)
+// with rules. It reports whether the caller must add the rules'
+// features to e.rf; false when it rebuilt e.rf from the sheet instead
+// (the rules already in it are included, the removed ones gone).
+func (r *Resolver) noteRuleEdit(e *sheetFeat, sheet *css.Stylesheet, rules []css.Rule) bool {
+	if e.weight == 0 {
+		e.weight = 1 + ruleWeight(sheet.Rules, 0, map[*css.Stylesheet]bool{})
+	}
+	e.edits += 1 + ruleWeight(rules, 0, map[*css.Stylesheet]bool{})
+	if e.edits <= ruleEditSlack+2*e.weight {
+		return true
+	}
+	rf := css.NewRuleFeatureSet()
+	rf.AddSheet(sheet)
+	*e.rf = *rf // the same set stays in r.fs
+	var sf selFeatures
+	sf.scanSheet(sheet)
+	e.feat = sf
+	r.feat.or(sf)
+	e.edits, e.weight = 0, 1+ruleWeight(sheet.Rules, 0, map[*css.Stylesheet]bool{})
+	return false
+}
+
+// ruleWeight approximates the memory of rules: rule objects, selectors
+// and declarations, nested and imported ones included (bounded depth;
+// an imported sheet counts once).
+func ruleWeight(rules []css.Rule, depth int, seen map[*css.Stylesheet]bool) int {
+	if depth > maxScanDepth {
+		return 0
+	}
+	n := 0
+	for _, r := range rules {
+		n++
+		var sub []css.Rule
+		switch r := r.(type) {
+		case *css.StyleRule:
+			n += len(r.Selectors) + len(r.Decls)
+			sub = r.Rules
+		case *css.MediaRule:
+			sub = r.Rules
+		case *css.SupportsRule:
+			sub = r.Rules
+		case *css.LayerBlockRule:
+			sub = r.Rules
+		case *css.ContainerRule:
+			sub = r.Rules
+		case *css.ScopeRule:
+			sub = r.Rules
+		case *css.StartingStyleRule:
+			sub = r.Rules
+		case *css.ImportRule:
+			if r.Sheet != nil && !seen[r.Sheet] {
+				seen[r.Sheet] = true
+				sub = r.Sheet.Rules
+			}
+		}
+		if len(sub) > 0 {
+			n += ruleWeight(sub, depth+1, seen)
+		}
+	}
+	return n
 }
 
 func (r *Resolver) addRuleInval(subj *css.RuleSubjects) {

@@ -315,11 +315,14 @@ type Loader struct {
 	// made by the default transport (tests, custom DNS). Every address
 	// it returns is still checked when connecting.
 	LookupIP func(ctx context.Context, host string) ([]netip.Addr, error)
+	// Net holds the DNS cache and the TLS session cache (netstate.go),
+	// shared by the loaders of a profile. If nil the loader gets its
+	// own, with TLS session resumption. Not used with a supplied Client.
+	Net *NetworkState
 
 	once    sync.Once
-	client  *http.Client             // a supplied Client (no address checks)
-	clients [numClasses]*http.Client // default transports by network class
-	dialers [numClasses]*guardDialer
+	client  *http.Client // a supplied Client (no address checks)
+	pools   poolSet      // connection pools by partition and class (pools.go)
 	spaces  hostSpaces
 	mux     muxHosts // origins seen speaking HTTP/2 (connhints.go)
 	schemes sync.Map // string -> SchemeHandler
@@ -361,20 +364,13 @@ func (l *Loader) init() {
 			l.client = &c
 			return
 		}
-		for i := range l.clients {
-			g := newGuardDialer(netClass(i), &l.spaces, l.LookupIP)
-			l.dialers[i] = g
-			l.clients[i] = &http.Client{Transport: newClassTransport(g), CheckRedirect: noRedirect}
+		if l.Net == nil {
+			l.Net = NewNetworkState(true)
 		}
+		l.Net.register(l)
+		l.pools.newPool = l.newPool
+		l.pools.limits.relieve = l.pools.relieve
 	})
-}
-
-// httpClient returns the client for a request of network class c.
-func (l *Loader) httpClient(c netClass) *http.Client {
-	if l.client != nil {
-		return l.client
-	}
-	return l.clients[c]
 }
 
 // RegisterScheme registers a scheme handler on this loader only.

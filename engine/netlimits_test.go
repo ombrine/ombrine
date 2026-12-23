@@ -110,6 +110,7 @@ func TestWebGoroutineLeakAfterClose(t *testing.T) {
 		case <-r.Context().Done():
 		}
 	})
+	var hangBase string // set before the page loads
 	mux.Handle("/ws", websocket.Handler(func(c *websocket.Conn) { io.Copy(io.Discard, c) }))
 	mux.HandleFunc("/w.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/javascript")
@@ -118,8 +119,9 @@ func TestWebGoroutineLeakAfterClose(t *testing.T) {
 	mux.HandleFunc("/p", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		io.WriteString(w, `<!DOCTYPE html><script>
-for (var i = 0; i < 300; i++) fetch("/hang?" + i).catch(function(){});
-for (var i = 0; i < 20; i++) { var x = new XMLHttpRequest(); x.open("GET", "/hang?x" + i); x.send(); }
+var hang = "`+hangBase+`/hang?";
+for (var i = 0; i < 300; i++) fetch(hang + i).catch(function(){});
+for (var i = 0; i < 20; i++) { var x = new XMLHttpRequest(); x.open("GET", hang + "x" + i); x.send(); }
 var opened = 0;
 for (var i = 0; i < 5; i++) { var s = new WebSocket("ws://" + location.host + "/ws"); s.onopen = function(){ if (++opened === 5) console.log("ws:open") }; }
 var wk = new Worker("/w.js"); wk.onmessage = function(e){ console.log("worker:" + e.data) };
@@ -128,6 +130,12 @@ setInterval(function(){}, 0);
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
+	// the hanging requests go to another server: they hold every
+	// connection netload allows per host and pool (6, as Chromium), so on
+	// the page's own server they would stall the worker script's fetch
+	hangSrv := httptest.NewServer(mux)
+	defer hangSrv.Close()
+	hangBase = hangSrv.URL
 	tp := newWebPage(t)
 	tp.Navigate(srv.URL + "/p")
 	tp.waitFor("sockets and worker", func(d *Doc) bool { return tp.logs.has("log ws:open") && tp.logs.has("log worker:up") })

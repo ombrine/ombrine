@@ -130,9 +130,11 @@ func (r *Resolver) dropContainerDeps(n *dom.Node) bool {
 			if x.Type != dom.ElementNode {
 				return x.Type == dom.DocumentFragmentNode
 			}
-			if _, ok := r.cache[x]; !ok {
+			cs, ok := r.cache[x]
+			if !ok {
 				return false
 			}
+			r.notePrev(x, cs) // an equal new style keeps this pointer (prev)
 			delete(r.cache, x)
 			delete(r.pseudo, x)
 			r.noteChanged(x)

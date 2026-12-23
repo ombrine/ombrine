@@ -24,11 +24,15 @@ const MaxBlobSize = 512 << 20
 // blobData is the host of Blob and File objects. data is immutable.
 type blobData struct {
 	data         []byte
+	backing      int // size of the array data points into, if larger than cap(data) (shared slice)
 	typ          string
 	isFile       bool
 	name         string
 	lastModified float64 // ms since epoch
 }
+
+// pinned is the number of bytes b keeps alive.
+func (b *blobData) pinned() int { return max(b.backing, cap(b.data)) }
 
 // normalizeBlobType implements the Blob type normalization: types with
 // characters outside U+0020..U+007E become "", others are lowercased.
@@ -59,7 +63,11 @@ func blobOf(v js.Value) (*blobData, bool) {
 	return b, ok
 }
 
-// blobParts implements "process blob parts".
+// blobParts implements "process blob parts". The parts are converted
+// first (which may run script) and the bytes copied afterwards, as the
+// IDL conversion of the sequence precedes the processing; the result is
+// allocated once, charged to the page's network budget (script-built
+// Blob bytes live in Go memory that no JS heap limit sees).
 func (c *Call) blobParts(v js.Value, native bool) []byte {
 	if v.IsUndefined() {
 		return nil
@@ -67,27 +75,61 @@ func (c *Call) blobParts(v js.Value, native bool) []byte {
 	if !v.IsObject() {
 		c.TypeError("The provided value cannot be converted to a sequence.")
 	}
-	var out []byte
+	var parts [][]byte
+	var strs []string // parts[i] == nil && strs[i] != "": a string part
+	total := 0
+	add := func(b []byte, s string) {
+		if len(b)+len(s) == 0 {
+			return
+		}
+		parts = append(parts, b)
+		strs = append(strs, s)
+		total += len(b) + len(s)
+		if total > MaxBlobSize {
+			c.RangeError("Blob size exceeds the limit")
+		}
+	}
 	c.iterate(v, 1<<24, func(x js.Value) {
 		if b, ok := blobOf(x); ok {
-			out = append(out, b.data...)
+			add(b.data, "")
 		} else if bs, ok := c.W.bufferSource(x); ok {
-			if len(out)+len(bs) > MaxBlobSize {
+			if len(bs) > MaxBlobSize {
 				c.RangeError("Blob size exceeds the limit")
 			}
-			out = append(out, bs...) // copies the live bytes
+			add(bs, "") // the live bytes, copied below
 		} else {
 			s := c.W.toStr(x)
 			if native {
 				s = strings.ReplaceAll(s, "\r\n", "\n")
 				s = strings.ReplaceAll(s, "\r", "\n")
 			}
-			out = append(out, s...)
-		}
-		if len(out) > MaxBlobSize {
-			c.RangeError("Blob size exceeds the limit")
+			add(nil, s)
 		}
 	})
+	return c.W.blobAlloc(c, total, func(out []byte) {
+		n := 0
+		for i, p := range parts {
+			if p != nil {
+				n += copy(out[n:], p)
+			} else {
+				n += copy(out[n:], strs[i])
+			}
+		}
+	})
+}
+
+// blobAlloc allocates the n bytes of a script-built Blob, charged to the
+// page budget, and fills them with fill; it throws a RangeError when the
+// budget is exhausted.
+func (w *Window) blobAlloc(c *Call, n int, fill func([]byte)) []byte {
+	if n == 0 {
+		return nil
+	}
+	out, ok := w.netBudget().allocCharged(n)
+	if !ok {
+		c.RangeError("Blob allocation failed: the page's memory budget is exhausted")
+	}
+	fill(out)
 	return out
 }
 
@@ -168,10 +210,22 @@ func (w *Window) installBlob() {
 			typ = normalizeBlobType(c.Str(2))
 		}
 		var data []byte
-		if end > start {
-			data = b.data[start:end:end]
+		backing := 0
+		if n := end - start; n > 0 {
+			// share the parent's bytes (immutable) unless that would pin
+			// more than twice the slice: then copy, so that a small slice
+			// of a big Blob does not keep (and hide) the whole parent
+			// alive. A copy that does not fit the budget shares instead.
+			if pin := b.pinned(); 2*n >= pin {
+				data, backing = b.data[start:end:end], pin
+			} else if buf, ok := w.netBudget().allocCharged(n); ok {
+				copy(buf, b.data[start:end])
+				data = buf
+			} else {
+				data, backing = b.data[start:end:end], pin
+			}
 		}
-		return w.newBlob(&blobData{data: data, typ: typ})
+		return w.newBlob(&blobData{data: data, backing: backing, typ: typ})
 	})
 	bl.PromiseMethod("text", 0, func(c *Call) js.Value {
 		return w.ResolvedPromise(Str(decodeUTF8BOM(bh(c).data)))
@@ -416,6 +470,7 @@ func decodeWithBOM(data []byte, label string) string {
 // blob: URL store (process-wide, shared by all windows and loaders).
 
 type blobURLEntry struct {
+	nb     *netBudget // the registering page's (per-page entry count)
 	blob   *blobData
 	origin string // serialized creator origin ("null" for opaque origins)
 	key    string // creator origin key (origin.Origin.Key; unique for opaque origins)
@@ -427,10 +482,15 @@ var blobStore = struct {
 	bytes int64
 }{m: map[string]*blobURLEntry{}}
 
-// maxBlobURLs and maxBlobURLBytes bound the blob URL store.
+// maxBlobURLs and maxBlobURLBytes bound the blob URL store (process-wide
+// backstops); maxBlobURLsPerPage is one page's share of the entries, so
+// that a page cannot make URL.createObjectURL fail in other pages. The
+// bytes an entry pins stay charged to the budget of the page that built
+// them (blobAlloc, response bodies) while the entry lives.
 const (
-	maxBlobURLs     = 1 << 16
-	maxBlobURLBytes = 2 << 30
+	maxBlobURLs        = 1 << 18
+	maxBlobURLsPerPage = 8192
+	maxBlobURLBytes    = 2 << 30
 )
 
 var blobSchemeOnce sync.Once
@@ -455,13 +515,20 @@ func (w *Window) registerBlobURL(b *blobData) (string, error) {
 	org := w.effOrigin()
 	origin := org.Serialize()
 	u := "blob:" + origin + "/" + newUUID()
+	nb := w.netBudget()
 	blobStore.Lock()
 	defer blobStore.Unlock()
-	if len(blobStore.m) >= maxBlobURLs || blobStore.bytes+int64(len(b.data)) > maxBlobURLBytes {
+	nb.mu.Lock()
+	full := nb.blobURLs >= maxBlobURLsPerPage
+	nb.mu.Unlock()
+	if full || len(blobStore.m) >= maxBlobURLs || blobStore.bytes+int64(b.pinned()) > maxBlobURLBytes {
 		return "", DOMErr("QuotaExceededError", "Too many blob URLs.")
 	}
-	blobStore.m[u] = &blobURLEntry{blob: b, origin: origin, key: org.Key()}
-	blobStore.bytes += int64(len(b.data))
+	blobStore.m[u] = &blobURLEntry{nb: nb, blob: b, origin: origin, key: org.Key()}
+	blobStore.bytes += int64(b.pinned())
+	nb.mu.Lock()
+	nb.blobURLs++
+	nb.mu.Unlock()
 	if w.blobURLs == nil {
 		w.blobURLs = map[string]bool{}
 	}
@@ -479,7 +546,7 @@ func (w *Window) revokeOwnBlobURLs() {
 	blobStore.Lock()
 	for u := range w.blobURLs {
 		if e := blobStore.m[u]; e != nil {
-			blobStore.bytes -= int64(len(e.blob.data))
+			e.forgetLocked()
 			delete(blobStore.m, u)
 		}
 	}
@@ -500,9 +567,19 @@ func (w *Window) revokeBlobURL(s string) {
 	if e == nil || e.key != w.originKey() {
 		return
 	}
-	blobStore.bytes -= int64(len(e.blob.data))
+	e.forgetLocked()
 	delete(blobStore.m, key)
 	delete(w.blobURLs, key)
+}
+
+// forgetLocked uncounts a removed entry. blobStore locked.
+func (e *blobURLEntry) forgetLocked() {
+	blobStore.bytes -= int64(e.blob.pinned())
+	if e.nb != nil {
+		e.nb.mu.Lock()
+		e.nb.blobURLs--
+		e.nb.mu.Unlock()
+	}
 }
 
 // urlOrigin is the origin of a URL record as the URL API serializes it:

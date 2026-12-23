@@ -1,0 +1,1234 @@
+package engine
+
+import (
+	"bytes"
+	"image"
+	"math"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"browser/css"
+	"browser/dom"
+	"browser/gfx"
+	"browser/internal/geom"
+	"browser/layout"
+	"browser/platform"
+)
+
+// Threaded (compositor-side) scrolling of the top-level root scroller.
+//
+// The event loop (the "main thread") may be busy for a long time: parser
+// and XHR insertions restyling a large document, timers forcing style and
+// layout, long scripts. As in Chromium, a wheel or scrollbar scroll of the
+// root scroller does not wait for it: SendInput (on the caller's
+// goroutine, the ui goroutine in the browser) moves the compositor's
+// scroll offset at once and a compositor goroutine composites the bands
+// the tile cache already rasterized (tiles.go) at the new offset and
+// presents the frame (OnFrame). The loop learns about the scroll on its
+// next turn (syncCompositorScroll, before every task, timer pass and
+// rendering step): it applies the delta to the document, which queues the
+// scroll event, and its next rendering step runs IntersectionObserver,
+// lazy loading and rasterizes the newly exposed bands. The wheel event
+// itself is dispatched to the page afterwards, non-cancelable (Chromium's
+// non-blocking wheel events), as a coalesced input task.
+//
+// Commit. After every tiled frame the loop publishes what the compositor
+// needs (compCommit): the band images (immutable from then on: the tile
+// cache copies a shared band before repainting it), the viewport layer
+// (position:fixed content) painted into a transparent image, a model of
+// the viewport scrollbar (repainted by the compositor at each offset: see
+// compBar), the scroll range, and the regions where a wheel event must go
+// through the loop. Any frame the loop paints without the tile cache, a
+// scroll the loop makes itself (script, a wheel it handles), a resize,
+// zoom or navigation drops the commit; the next tiled frame makes a new
+// one.
+//
+// What still goes through the loop (as in Chromium, observable behaviour
+// matched):
+//   - wheel events over a region with a non-passive wheel or mousewheel
+//     listener on the target chain (listeners on window, document, root
+//     and body are passive by default; an explicit passive:false there
+//     sends every wheel event to the loop): the page may cancel them;
+//   - wheel events over nested scroll containers and frames (the loop
+//     picks the scroller and applies scroll chaining and
+//     overscroll-behavior), horizontal deltas, Ctrl+wheel (zoom);
+//   - offsets where viewport-sticky content would move relative to the
+//     viewport (the commit carries the range of offsets around its own
+//     where every such box stays put: stickyRange), engine overlays
+//     (text field caret, IME, select popups), fractional device offsets;
+//   - everything while discrete input (clicks, keys) is still queued, so
+//     that it is hit-tested at the offset it was aimed at.
+//
+// The engine has no scroll snapping, scroll-driven animations, smooth
+// user scrolling or scroll anchoring yet; when those land, the commit
+// must decline (or model them) like the sticky range. Keyboard scrolling
+// stays on the loop, as in Chromium (keydown must be dispatched, and
+// may be canceled, before the scroll).
+//
+// Missing bands (scrolled past what the loop rasterized) are shown as
+// white checkerboard until the loop paints them; the tile cache
+// pre-rasterizes bands around the viewport (prepaintBands) to make that
+// rare.
+//
+// Presentation. Every frame, from the loop (deliver) or the compositor,
+// is presented under compositor.mu, so OnFrame calls never overlap and
+// the offsets shown never go back: a loop frame is replaced by a
+// compositor frame of the same commit when the compositor has scrolled
+// further meanwhile.
+
+// compositor is the page's compositor-side scrolling state.
+type compositor struct {
+	p  *Page
+	mu sync.Mutex
+
+	c   *compCommit // nil: no fast path
+	gen uint64      // bumped by every commit and invalidation
+
+	// pend: root scroll (CSS px, vertical) applied by the compositor and
+	// not yet taken by the loop; infl: taken by the loop, not yet in a
+	// commit. The compositor shows c.sy + infl + pend.
+	pend, infl float64
+	pendDS     *docState // document pend belongs to
+	has        atomic.Bool
+
+	drag *compDrag // viewport scrollbar thumb drag handled here
+
+	// compositor goroutine
+	started bool
+	wake    chan struct{}
+	buf     *image.RGBA // compositor frame buffer
+	want    bool        // a frame at the current offset is wanted
+
+	// presentation (guarded by mu)
+	prev *image.RGBA // last presented frame (dirty rectangles)
+
+	stats compStats
+}
+
+// compStats are counters for tests and benchmarks.
+type compStats struct {
+	fast     int            // wheel events scrolled by the compositor
+	declined map[string]int // reasons the fast path was not taken
+	frames   int            // frames presented by the compositor goroutine
+	checker  int            // compositor frames with missing bands
+	replaced int            // loop frames replaced by a compositor frame
+	drags    int            // scrollbar drag moves handled here
+	commits  map[string]int // commits by reason the fast path is declined ("" usable)
+}
+
+func (s *compStats) decline(why string) {
+	if s.declined == nil {
+		s.declined = map[string]int{}
+	}
+	s.declined[why]++
+}
+
+// compCommit is what the loop publishes for the compositor. Everything
+// in it is immutable once published.
+type compCommit struct {
+	ds      *docState // identity only: never dereferenced off the loop
+	gen     uint64
+	w, h    int
+	dpr     float64
+	sx, sy  float64 // committed viewport scroll offset (CSS px)
+	maxY    float64 // largest root scroll offset
+	vw, vh  float64 // viewport size (CSS px)
+	bands   map[int]*image.RGBA
+	vl      *image.RGBA // viewport layer pixels (premultiplied), nil if empty
+	vlAt    image.Point // device position of vl in the frame
+	bar     compBar
+	regions []compRegion
+	// lo, hi: the root offsets (CSS px) the commit's viewport layer is
+	// valid for (viewport-sticky content stays put)
+	lo, hi float64
+	noFast string // non-empty: why the fast path is declined
+}
+
+// compRegion is a rectangle where wheel events go through the loop, in
+// document coordinates (CSS px) or, for fixed content, viewport
+// coordinates.
+type compRegion struct {
+	r        geom.Rect
+	viewport bool
+}
+
+// compDrag is a viewport scrollbar thumb drag handled by the compositor.
+type compDrag struct {
+	startPtr, startScr, ratio float64
+}
+
+// threadedScroll reports whether compositor-side scrolling is enabled.
+func (p *Page) threadedScroll() bool { return !p.cfg.NoThreadedScroll && !p.cfg.NoTileCache }
+
+// invalidate drops the commit (loop goroutine): the next tiled frame
+// makes a new one.
+func (cp *compositor) invalidate() {
+	cp.mu.Lock()
+	if cp.c != nil {
+		cp.c = nil
+		cp.gen++
+	}
+	d := cp.drag
+	cp.drag = nil
+	cp.mu.Unlock()
+	cp.handOver(d)
+}
+
+// handOver gives a scrollbar drag the compositor can no longer handle to
+// the loop's own scrollbar dragging (loop goroutine): the following
+// moves and the release go to the loop.
+func (cp *compositor) handOver(d *compDrag) {
+	if d == nil || cp.p.cur == nil {
+		return
+	}
+	cp.p.cur.in.drag = &scrollDrag{vertical: true, startPos: d.startPtr, startScr: d.startScr, ratio: d.ratio}
+}
+
+// ---------------------------------------------------------------------------
+// Input (SendInput's goroutine, p.inputMu held)
+
+// wheel scrolls the root scroller by e if the compositor can; it reports
+// whether it did (then the wheel event must be dispatched to the page
+// non-cancelable, by the caller).
+func (cp *compositor) wheel(e platform.WheelEvent) bool {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	c := cp.c
+	switch {
+	case c == nil:
+		cp.stats.decline("no commit")
+		return false
+	case c.noFast != "":
+		cp.stats.decline(c.noFast)
+		return false
+	case cp.drag != nil:
+		cp.stats.decline("drag")
+		return false
+	}
+	dx, dy := e.DX, e.DY
+	switch e.DeltaMode {
+	case platform.DeltaLine:
+		dx, dy = dx*lineScroll, dy*lineScroll
+	case platform.DeltaPage:
+		dx, dy = dx*c.vw, dy*c.vh
+	}
+	if dx != 0 || math.IsNaN(dy) || math.IsInf(dy, 0) {
+		cp.stats.decline("horizontal")
+		return false
+	}
+	cur := c.sy + cp.infl + cp.pend
+	vx, vy := float64(e.X)/c.dpr, float64(e.Y)/c.dpr
+	if c.inRegion(vx, vy, c.sx+vx, cur+vy) {
+		cp.stats.decline("region")
+		return false
+	}
+	ny := math.Max(0, math.Min(cur+dy, c.maxY))
+	if d := ny * c.dpr; d != math.Trunc(d) {
+		cp.stats.decline("fractional")
+		return false
+	}
+	if ny < c.lo || ny > c.hi {
+		cp.stats.decline("sticky range")
+		return false
+	}
+	cp.stats.fast++
+	if ny != cur {
+		cp.scrollLocked(c, ny-cur)
+	}
+	return true
+}
+
+// scrollLocked moves the compositor offset by d (CSS px, already
+// clamped) and asks for a frame. cp.mu is held.
+func (cp *compositor) scrollLocked(c *compCommit, d float64) {
+	cp.pend += d
+	cp.pendDS = c.ds
+	cp.has.Store(true)
+	cp.want = true
+	cp.startLocked()
+	select {
+	case cp.wake <- struct{}{}:
+	default:
+	}
+}
+
+// mouse handles mouse events of a viewport scrollbar drag (press on the
+// thumb or track, moves while dragging, release). It reports whether it
+// consumed e (the loop never sees it: the loop's own scrollbar handling
+// dispatches no page events for these either).
+func (cp *compositor) mouse(e platform.MouseEvent) bool {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	c := cp.c
+	if d := cp.drag; d != nil {
+		switch e.Kind {
+		case platform.MouseMove:
+			if c == nil {
+				cp.drag = nil
+				return true // the drag ends with the commit; swallow the move
+			}
+			v := d.startScr + (float64(e.Y)/c.dpr-d.startPtr)*d.ratio
+			ny := math.Max(0, math.Min(v, c.maxY))
+			ny = math.Round(ny*c.dpr) / c.dpr // whole device pixels: the bands stay usable
+			if ny < c.lo || ny > c.hi {
+				// sticky content would move: the loop drags from here
+				// (queued before this move)
+				cp.drag = nil
+				cp.p.post("user-interaction", func() { cp.handOver(d) })
+				return false
+			}
+			if cur := c.sy + cp.infl + cp.pend; ny != cur {
+				cp.scrollLocked(c, ny-cur)
+				cp.stats.drags++
+			}
+			return true
+		case platform.MouseUp:
+			cp.drag = nil
+			return true
+		}
+		return false
+	}
+	if e.Kind != platform.MouseDown || e.Button != platform.ButtonLeft || c == nil || c.noFast != "" || !c.bar.show {
+		return false
+	}
+	vx, vy := float64(e.X)/c.dpr, float64(e.Y)/c.dpr
+	if vx < c.vw-scrollbarHitW || vx > c.vw || vy < 0 || vy > c.vh {
+		return false
+	}
+	// as docState.startScrollbarDrag and barPress for the viewport's
+	// vertical bar
+	cur := c.sy + cp.infl + cp.pend
+	track, total := c.vh, c.maxY+c.vh
+	if total <= track+0.5 {
+		return false
+	}
+	th := math.Max(20, track*track/total)
+	tpos := (track - th) * cur / (total - track)
+	if vy >= tpos && vy <= tpos+th {
+		cp.drag = &compDrag{startPtr: vy, startScr: cur, ratio: (total - track) / math.Max(1, track-th)}
+		return true
+	}
+	page := track * 0.875
+	ny := cur + page
+	if vy < tpos {
+		ny = cur - page
+	}
+	ny = math.Max(0, math.Min(ny, c.maxY))
+	if d := ny * c.dpr; d != math.Trunc(d) || ny < c.lo || ny > c.hi {
+		return false
+	}
+	if ny != cur {
+		cp.scrollLocked(c, ny-cur)
+	}
+	return true
+}
+
+// dragging reports whether a compositor scrollbar drag is active.
+func (cp *compositor) dragging() bool {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	return cp.drag != nil
+}
+
+func (c *compCommit) inRegion(vx, vy, docX, docY float64) bool {
+	for i := range c.regions {
+		r := &c.regions[i]
+		x, y := docX, docY
+		if r.viewport {
+			x, y = vx, vy
+		}
+		if x >= r.r.Min.X && x < r.r.Max.X && y >= r.r.Min.Y && y < r.r.Max.Y {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------------------------------------------------------------------------
+// The loop's side
+
+// syncCompositorScroll applies the scroll the compositor made since the
+// loop last looked (loop goroutine). Called before every task, timer
+// pass and rendering step, so script, hit testing and painting see the
+// offset the user sees.
+func (p *Page) syncCompositorScroll() {
+	cp := &p.comp
+	if !cp.has.Load() {
+		return
+	}
+	cp.mu.Lock()
+	d, ds := cp.pend, cp.pendDS
+	cp.pend, cp.pendDS = 0, nil
+	cp.has.Store(false)
+	if ds == p.cur && ds != nil {
+		cp.infl += d
+	}
+	cp.mu.Unlock()
+	if d == 0 || ds == nil || ds != p.cur || ds.unloaded {
+		return
+	}
+	ds.applyCompositorScroll(d)
+}
+
+// applyCompositorScroll moves the viewport by dy CSS px without bringing
+// layout up to date (the loop may be in the middle of loading: a later
+// layout keeps the offset, clamped then).
+func (ds *docState) applyCompositorScroll(dy float64) {
+	ds.cancelRestoreScroll() // the user scrolled
+	t := ds.tree
+	if t == nil {
+		return
+	}
+	vp := ds.viewport()
+	_, h := t.DocumentSize()
+	y := math.Max(0, math.Min(ds.scrollY+dy, h-vp.H))
+	if math.IsNaN(y) {
+		y = 0
+	}
+	t.SetScroll(nil, ds.scrollX, y)
+	x, y := t.ScrollPosition(nil)
+	if x == ds.scrollX && y == ds.scrollY {
+		return
+	}
+	ds.scrollX, ds.scrollY = x, y
+	ds.pendingScroll(nil)
+	ds.p.scrolled = true
+}
+
+// mainScrolled is called when the loop scrolls the top-level viewport
+// itself (script, a wheel event it handled, scroll restoration): the
+// commit's offset is stale until the next tiled frame.
+func (p *Page) mainScrolled() { p.comp.invalidate() }
+
+// asyncWheel dispatches a wheel event the compositor already scrolled
+// for: non-cancelable, at the element under the pointer, nothing
+// scrolls (loop goroutine).
+func (ds *docState) asyncWheel(e platform.WheelEvent) {
+	in := &ds.in
+	dpr := ds.p.dpr
+	in.mx, in.my = float64(e.X)/dpr, float64(e.Y)/dpr
+	if in.popup != nil {
+		in.popup = nil
+		ds.p.dirty = true
+	}
+	target, local := ds.hit(in.mx, in.my)
+	d := ds.mouseDetail(0, local)
+	d.DeltaX, d.DeltaY, d.DeltaMode = e.DX, e.DY, e.DeltaMode
+	ds.dispatch(target, mouseEvent("wheel", true, false, d, "WheelEvent"))
+	if ds.current() {
+		ds.updateCursorStatus()
+	}
+}
+
+// prepaintBands is the number of bands kept rasterized above and below
+// the viewport for the compositor (painted at most prepaintPerFrame per
+// rendering step).
+const (
+	prepaintBands    = 3
+	prepaintPerFrame = 2
+)
+
+// prepaintOn enables the bands painted ahead (a variable for tests that
+// count band paints).
+var prepaintOn = true
+
+// vlCache remembers the last captured viewport layer: a frame that only
+// scrolled the viewport (no content, animation or element scroll
+// change) within the offsets it is valid for (lo, hi: viewport-sticky
+// content stays put) keeps it; the scrollbar is modelled.
+type vlCache struct {
+	tree      *layout.Tree
+	dgen      int
+	escGen    uint64
+	loadGen   uint64
+	sx        float64
+	w, h      int
+	dpr       float64
+	vl        *image.RGBA
+	at        image.Point
+	bar       compBar
+	lo, hi    float64
+	ok, valid bool
+}
+
+// commitCompositor publishes the tiled frame just painted for the
+// compositor (loop goroutine, end of paintTiled). scrollOnly reports
+// that nothing but the viewport offset changed since the last frame.
+func (p *Page) commitCompositor(ds *docState, tree *layout.Tree, scrollOnly bool) {
+	cp := &p.comp
+	if !p.threadedScroll() || ds.parent != nil {
+		cp.invalidate()
+		return
+	}
+	tc := &p.tiles
+	w, h, dpr := p.devW, p.devH, p.dpr
+	vp := ds.viewport()
+	_, sh, _, ch := tree.ScrollInfo(nil)
+	c := &compCommit{ds: ds, w: w, h: h, dpr: dpr, sx: ds.scrollX, sy: ds.scrollY,
+		maxY: math.Max(0, sh-ch), vw: vp.W, vh: vp.H}
+	if ds.overlaysActive() {
+		c.noFast = "overlays"
+	}
+	if c.noFast == "" {
+		wi := ds.wheelInfo(tree)
+		c.regions = wi.regions
+		if wi.all {
+			c.noFast = "blocking listener"
+		}
+	}
+	if c.noFast == "" {
+		ux, uy := ds.viewportUserScrollable(tree)
+		_ = ux
+		if !uy {
+			c.noFast = "not scrollable"
+		}
+	}
+	if c.noFast == "" {
+		vc := &p.vlLast
+		if !(scrollOnly && vc.valid && vc.tree == tree && vc.dgen == tree.DisplayGen() && vc.escGen == ds.elemScrollGen &&
+			vc.loadGen == ds.loadGen && vc.sx == ds.scrollX && vc.w == w && vc.h == h && vc.dpr == dpr &&
+			ds.scrollY >= vc.lo && ds.scrollY <= vc.hi) {
+			vl, at, bar, ok := p.captureViewportLayer(ds, tree)
+			lo, hi := 0.0, c.maxY
+			if st := ds.wheel.sticky; len(st) > 0 {
+				lo, hi = ds.stickyRange(tree, st, c.maxY)
+			}
+			*vc = vlCache{tree: tree, dgen: tree.DisplayGen(), escGen: ds.elemScrollGen, loadGen: ds.loadGen, sx: ds.scrollX,
+				w: w, h: h, dpr: dpr, vl: vl, at: at, bar: bar, lo: lo, hi: hi, ok: ok, valid: true}
+		}
+		c.vl, c.vlAt, c.bar, c.lo, c.hi = vc.vl, vc.at, vc.bar, vc.lo, vc.hi
+		if !vc.ok {
+			c.noFast = "scrollbar"
+		}
+	}
+	if c.noFast == "" {
+		c.bands = make(map[int]*image.RGBA, len(tc.bands))
+		for i, b := range tc.bands {
+			if b.valid && len(b.dirty) == 0 && b.tree == tree && b.scrollGen == ds.elemScrollGen && !b.failed {
+				b.shared = true
+				c.bands[i] = b.img
+			}
+		}
+	}
+	cp.mu.Lock()
+	if cp.stats.commits == nil {
+		cp.stats.commits = map[string]int{}
+	}
+	cp.stats.commits[c.noFast]++
+	cp.gen++
+	c.gen = cp.gen
+	cp.c = c
+	cp.infl = 0
+	var d *compDrag
+	if cp.drag != nil && c.noFast != "" {
+		d, cp.drag = cp.drag, nil
+	}
+	cp.mu.Unlock()
+	cp.handOver(d)
+}
+
+// present hands a frame painted by the loop to OnFrame (loop
+// goroutine). When the compositor scrolled further since the loop took
+// its delta, a compositor frame of the new commit is presented instead.
+func (p *Page) present(frame *image.RGBA) {
+	cp := &p.comp
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	if c := cp.c; c != nil && c.noFast == "" && cp.pend != 0 && cp.pendDS == c.ds && c.ds == p.cur {
+		cp.want = true
+		cp.stats.replaced++
+		cp.startLocked()
+		select {
+		case cp.wake <- struct{}{}:
+		default:
+		}
+		return
+	}
+	cp.presentLocked(frame)
+}
+
+// presentLocked diffs frame against the last presented frame and calls
+// OnFrame with the changed region (cp.mu held).
+func (cp *compositor) presentLocked(frame *image.RGBA) {
+	if dirty := cp.diffLocked(frame); !dirty.Empty() && cp.p.cfg.OnFrame != nil {
+		cp.p.cfg.OnFrame(frame, dirty)
+	}
+}
+
+// dropPresented forgets the last presented frame (hidden pages free it).
+func (cp *compositor) dropPresented() {
+	cp.mu.Lock()
+	cp.prev = nil
+	cp.mu.Unlock()
+}
+
+// diffLocked returns the bounding box of the pixels of f that differ
+// from the last presented frame and records f as presented.
+func (cp *compositor) diffLocked(f *image.RGBA) image.Rectangle {
+	if cp.prev == nil || cp.prev.Rect != f.Rect {
+		cp.prev = image.NewRGBA(f.Rect)
+		copy(cp.prev.Pix, f.Pix)
+		return f.Rect
+	}
+	r := diffRect(cp.prev, f)
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		o := y*f.Stride + 4*r.Min.X
+		copy(cp.prev.Pix[o:o+4*r.Dx()], f.Pix[o:o+4*r.Dx()])
+	}
+	return r
+}
+
+// startLocked starts the compositor goroutine (cp.mu held).
+func (cp *compositor) startLocked() {
+	if cp.started {
+		return
+	}
+	cp.started = true
+	cp.wake = make(chan struct{}, 1)
+	go cp.run()
+}
+
+// run is the compositor goroutine: it composites a frame whenever the
+// offset moved, until the page closes.
+func (cp *compositor) run() {
+	for {
+		select {
+		case <-cp.p.done:
+			return
+		case <-cp.wake:
+		}
+		cp.frame()
+	}
+}
+
+// frame composites and presents one frame at the compositor offset.
+func (cp *compositor) frame() {
+	defer func() {
+		if r := recover(); r != nil {
+			cp.mu.Lock()
+			cp.c = nil // never retry a commit that panicked
+			cp.gen++
+			cp.mu.Unlock()
+		}
+	}()
+	for tries := 0; tries < 4; tries++ {
+		cp.mu.Lock()
+		c := cp.c
+		if !cp.want || c == nil || c.noFast != "" {
+			cp.want = false
+			cp.mu.Unlock()
+			return
+		}
+		y := c.sy + cp.infl + cp.pend
+		gen := cp.gen
+		buf := cp.buf
+		cp.mu.Unlock()
+		if buf == nil || buf.Rect.Dx() != c.w || buf.Rect.Dy() != c.h {
+			buf = image.NewRGBA(image.Rect(0, 0, c.w, c.h))
+		}
+		missing := c.compose(buf, y)
+		cp.mu.Lock()
+		cp.buf = buf
+		if cp.gen != gen || cp.c != c || c.sy+cp.infl+cp.pend != y {
+			cp.mu.Unlock()
+			continue // a new commit or offset arrived meanwhile: again
+		}
+		cp.want = false
+		cp.stats.frames++
+		if missing {
+			cp.stats.checker++
+		}
+		cp.presentLocked(buf)
+		cp.mu.Unlock()
+		return
+	}
+	select { // still moving: try again
+	case cp.wake <- struct{}{}:
+	default:
+	}
+}
+
+// compose paints the frame of commit c at root offset y (CSS px) into
+// dst. It reports whether bands were missing (painted white).
+func (c *compCommit) compose(dst *image.RGBA, y float64) (missing bool) {
+	sy := int(math.Round(y * c.dpr))
+	w, h := c.w, c.h
+	for row := 0; row < h; {
+		docRow := sy + row
+		i := docRow / tileBandDev
+		bandEnd := (i + 1) * tileBandDev
+		n := min(bandEnd-docRow, h-row)
+		b := c.bands[i]
+		for k := 0; k < n; k++ {
+			do := (row + k) * dst.Stride
+			if b != nil {
+				bo := (docRow + k - i*tileBandDev) * b.Stride
+				copy(dst.Pix[do:do+4*w], b.Pix[bo:bo+4*w])
+			} else {
+				fillRow(dst.Pix[do : do+4*w])
+			}
+		}
+		if b == nil {
+			missing = true
+		}
+		row += n
+	}
+	if c.vl != nil {
+		compositeOver(dst, c.vl, c.vlAt)
+	}
+	if c.bar.show {
+		cv := gfx.NewCanvas(dst)
+		c.bar.paint(cv, c.dpr, c.sx, y)
+	}
+	return missing
+}
+
+func fillRow(row []uint8) {
+	for i := range row {
+		row[i] = 0xff
+	}
+}
+
+// compositeOver draws the premultiplied image src at at over dst
+// (source-over).
+func compositeOver(dst, src *image.RGBA, at image.Point) {
+	r := src.Rect.Add(at).Intersect(dst.Rect)
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		so := src.PixOffset(r.Min.X-at.X, y-at.Y)
+		do := dst.PixOffset(r.Min.X, y)
+		s := src.Pix[so : so+4*r.Dx()]
+		d := dst.Pix[do : do+4*r.Dx()]
+		for i := 0; i < len(s); i += 4 {
+			a := uint32(s[i+3])
+			switch a {
+			case 0:
+			case 255:
+				d[i], d[i+1], d[i+2], d[i+3] = s[i], s[i+1], s[i+2], 255
+			default:
+				ia := 255 - a
+				d[i] = s[i] + uint8((uint32(d[i])*ia+127)/255)
+				d[i+1] = s[i+1] + uint8((uint32(d[i+1])*ia+127)/255)
+				d[i+2] = s[i+2] + uint8((uint32(d[i+2])*ia+127)/255)
+				d[i+3] = uint8(a + (uint32(d[i+3])*ia+127)/255)
+			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Viewport layer and scrollbar
+
+// captureViewportLayer paints the viewport layer (fixed content and the
+// viewport scrollbars) of the tiled frame just painted into a transparent
+// image, and removes the vertical scrollbar from it after checking that
+// the compositor's model paints it identically (ok false: it does not;
+// the commit then declines). vl is nil when nothing else is painted.
+func (p *Page) captureViewportLayer(ds *docState, tree *layout.Tree) (vl *image.RGBA, at image.Point, bar compBar, ok bool) {
+	w, h, dpr := p.devW, p.devH, p.dpr
+	img := p.vlScratch
+	if img == nil || img.Rect.Dx() != w || img.Rect.Dy() != h {
+		img = image.NewRGBA(image.Rect(0, 0, w, h))
+		p.vlScratch = img
+	} else {
+		clear(img.Pix)
+	}
+	vw, vh := float64(w)/dpr, float64(h)/dpr
+	c := gfx.NewCanvas(img)
+	c.SetMipCache(ds.mipCache())
+	c.SetTransform(geom.Scale(dpr, dpr).Mul(geom.Translate(-ds.scrollX, -ds.scrollY)))
+	c.Save()
+	tree.PaintViewportLayer(c, geom.RectXYWH(ds.scrollX, ds.scrollY-layout.BandMargin, vw, vh+2*layout.BandMargin))
+	c.Restore()
+
+	bar = viewportBar(ds, tree)
+	if bar.show {
+		dev := bar.devRect(dpr, w, h)
+		ref := p.barScratch
+		if ref == nil || ref.Rect != img.Rect {
+			ref = image.NewRGBA(img.Rect)
+			p.barScratch = ref
+		} else {
+			for y := dev.Min.Y; y < dev.Max.Y; y++ {
+				clear(ref.Pix[ref.PixOffset(dev.Min.X, y):ref.PixOffset(dev.Max.X, y)])
+			}
+		}
+		tx, ty := tree.ScrollPosition(nil) // what layout painted the bar for
+		bar.paint(gfx.NewCanvas(ref), dpr, tx, ty)
+		for y := dev.Min.Y; y < dev.Max.Y; y++ {
+			a := img.Pix[img.PixOffset(dev.Min.X, y):img.PixOffset(dev.Max.X, y)]
+			b := ref.Pix[ref.PixOffset(dev.Min.X, y):ref.PixOffset(dev.Max.X, y)]
+			if string(a) != string(b) {
+				return nil, image.Point{}, bar, false
+			}
+		}
+		for y := dev.Min.Y; y < dev.Max.Y; y++ {
+			clear(img.Pix[img.PixOffset(dev.Min.X, y):img.PixOffset(dev.Max.X, y)])
+		}
+	}
+	r := alphaBounds(img)
+	if r.Empty() {
+		return nil, image.Point{}, bar, true
+	}
+	vl = image.NewRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		copy(vl.Pix[(y-r.Min.Y)*vl.Stride:(y-r.Min.Y)*vl.Stride+4*r.Dx()], img.Pix[img.PixOffset(r.Min.X, y):img.PixOffset(r.Max.X, y)])
+	}
+	return vl, r.Min, bar, true
+}
+
+// alphaBounds returns the bounding box of the pixels of img with a
+// non-zero alpha.
+func alphaBounds(img *image.RGBA) image.Rectangle {
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	y0, y1, x0, x1 := -1, -1, w, 0
+	zero := make([]byte, 4*w)
+	for y := 0; y < h; y++ {
+		row := img.Pix[y*img.Stride : y*img.Stride+4*w]
+		if bytes.Equal(row, zero) { // (most rows: a fast compare)
+			continue
+		}
+		first := -1
+		for i := 3; i < len(row); i += 4 {
+			if row[i] != 0 {
+				first = i / 4
+				break
+			}
+		}
+		if first < 0 {
+			continue
+		}
+		if y0 < 0 {
+			y0 = y
+		}
+		y1 = y + 1
+		x0 = min(x0, first)
+		for i := len(row) - 1; i >= 3; i -= 4 {
+			if row[i] != 0 {
+				x1 = max(x1, i/4+1)
+				break
+			}
+		}
+	}
+	if y0 < 0 {
+		return image.Rectangle{}
+	}
+	return image.Rect(x0, y0, x1, y1)
+}
+
+// compBar models the viewport's vertical scrollbar as layout paints it
+// (layout/paintrepl.go paintViewportScrollbars: classic bars in a
+// gutter, or overlay bars). captureViewportLayer verifies the model
+// against layout's own pixels at every commit, so a change in layout's
+// scrollbar painting makes the compositor decline instead of drawing a
+// wrong bar.
+type compBar struct {
+	show    bool
+	classic bool    // gutter bar of width vsb (else an overlay bar)
+	vsb     float64 // classic gutter width
+	vw, vh  float64 // viewport size
+	cvh     float64 // client height
+	docH    float64
+}
+
+// Scrollbar geometry and colors (layout/paintrepl.go).
+const overlayBarW = 8.0
+
+var (
+	barTrack = gfx.Solid{R: 241, G: 241, B: 241, A: 255}
+	barThumb = gfx.Solid{R: 193, G: 193, B: 193, A: 255}
+	barArrow = gfx.Solid{R: 80, G: 80, B: 80, A: 255}
+)
+
+// viewportBar returns the model of the viewport's vertical scrollbar.
+func viewportBar(ds *docState, t *layout.Tree) compBar {
+	if t.Root == nil || t.Root.Style == nil {
+		return compBar{}
+	}
+	cs := t.Root.Style
+	vp := ds.viewport()
+	if cs.ScrollbarWidth == css.ScrollbarWidthNone || vp.NoScrollbars {
+		return compBar{}
+	}
+	_, docH, cvw, cvh := t.ScrollInfo(nil)
+	vsb := vp.W - cvw
+	showY := docH > cvh+0.5 && cs.OverflowY != css.OverflowHidden && cs.OverflowY != css.OverflowClip
+	if cs.OverflowY == css.OverflowScroll {
+		showY = true
+	}
+	b := compBar{vw: vp.W, vh: vp.H, cvh: cvh, docH: docH, vsb: vsb}
+	if vsb > 0 {
+		b.show, b.classic = true, true
+		return b
+	}
+	b.show = showY && vp.H > 2*overlayBarW
+	return b
+}
+
+// devRect is the device rectangle the bar paints in.
+func (b *compBar) devRect(dpr float64, w, h int) image.Rectangle {
+	x0 := b.vw - overlayBarW
+	if b.classic {
+		x0 = b.vw - b.vsb
+	}
+	r := image.Rect(int(math.Floor(x0*dpr)), 0, w, h)
+	return r.Intersect(image.Rect(0, 0, w, h))
+}
+
+// paint paints the bar for root offset (sx, sy) as layout does: the
+// same transform (the canvas base matrix times the fixed spatial node's
+// translation) and the same drawing calls.
+func (b *compBar) paint(c *gfx.Canvas, dpr, sx, sy float64) {
+	m := geom.Scale(dpr, dpr).Mul(geom.Translate(-sx, -sy)).Mul(geom.Translate(sx, sy))
+	c.SetTransform(m)
+	if b.classic {
+		track := geom.Rect{Min: geom.Pt(b.vw-b.vsb, 0), Max: geom.Pt(b.vw, b.vh)}
+		classicVBar(c, track, b.cvh, b.docH, sy)
+		return
+	}
+	ch, sh := b.vh, b.docH
+	track := geom.Rect{Min: geom.Pt(b.vw-overlayBarW, 0), Max: geom.Pt(b.vw, b.vh)}
+	c.FillRect(track, gfx.Solid{R: 0, G: 0, B: 0, A: 18})
+	th := math.Max(20, ch*ch/sh)
+	ty := 0.0
+	if sh > ch {
+		ty = (ch - th) * sy / (sh - ch)
+	}
+	thumb := geom.RectXYWH(track.Min.X+1.5, ty+1.5, overlayBarW-3, th-3)
+	path := gfx.NewPath()
+	path.RoundRect(thumb.Min.X, thumb.Min.Y, thumb.W(), thumb.H(), gfx.UniformRadii((overlayBarW-3)/2))
+	c.Fill(path, gfx.NonZero, gfx.Solid{R: 0, G: 0, B: 0, A: 110})
+}
+
+// classicVBar is layout's classicBar for a vertical track.
+func classicVBar(c *gfx.Canvas, track geom.Rect, client, total, pos float64) {
+	if track.Empty() {
+		return
+	}
+	c.FillRect(track, barTrack)
+	thick, length := track.W(), track.H()
+	btn := math.Min(thick, length/2)
+	arrow := func(cx, cy float64, up bool) {
+		s := thick * 0.22
+		path := gfx.NewPath()
+		if up {
+			path.MoveTo(cx-s, cy+s/2)
+			path.LineTo(cx+s, cy+s/2)
+			path.LineTo(cx, cy-s/2)
+		} else {
+			path.MoveTo(cx-s, cy-s/2)
+			path.LineTo(cx+s, cy-s/2)
+			path.LineTo(cx, cy+s/2)
+		}
+		path.Close()
+		c.Fill(path, gfx.NonZero, barArrow)
+	}
+	if btn >= 6 {
+		arrow(track.Min.X+thick/2, track.Min.Y+btn/2, true)
+		arrow(track.Min.X+thick/2, track.Max.Y-btn/2, false)
+	}
+	avail := length - 2*btn
+	if total <= client+0.5 || avail < 10 {
+		return
+	}
+	tl := math.Max(math.Min(avail, 17), avail*client/total)
+	off := 0.0
+	if total > client {
+		off = (avail - tl) * pos / (total - client)
+	}
+	const inset = 2.0
+	c.FillRect(geom.RectXYWH(track.Min.X+inset, track.Min.Y+btn+off, thick-2*inset, tl), barThumb)
+}
+
+// ---------------------------------------------------------------------------
+// Wheel regions
+
+// wheelState caches the wheel regions of a tree (docState.wheelInfo).
+type wheelState struct {
+	tree     *layout.Tree
+	dgen     int
+	ver      uint64
+	frames   int
+	at       time.Time
+	regions  []compRegion
+	all      bool        // wheel events must all go through the loop
+	sticky   []*dom.Node // viewport-sticky elements
+	anyWheel bool
+}
+
+// wheelRefresh bounds how long listener changes without DOM changes can
+// go unnoticed by the regions (listeners added by script do not bump the
+// document version).
+const wheelRefresh = 250 * time.Millisecond
+
+// maxWheelRegions bounds the regions of a commit; past it every wheel
+// event goes through the loop.
+const maxWheelRegions = 2048
+
+// maxRegionBoxes bounds the boxes walked per refresh.
+const maxRegionBoxes = 400000
+
+// wheelInfo returns the wheel regions of tree (cached).
+func (ds *docState) wheelInfo(t *layout.Tree) *wheelState {
+	ws := &ds.wheel
+	if ws.tree == t && ws.dgen == t.DisplayGen() && ws.ver == ds.doc.Version && ws.frames == len(ds.frames) && time.Since(ws.at) < wheelRefresh {
+		return ws
+	}
+	// a fresh regions slice: published commits keep the old one
+	*ws = wheelState{tree: t, dgen: t.DisplayGen(), ver: ds.doc.Version, frames: len(ds.frames), at: time.Now()}
+	ds.computeWheelRegions(t, ws)
+	return ws
+}
+
+// wheelListeners reports whether l has wheel listeners, and whether one
+// of them is blocking (not passive).
+func wheelListeners(l *dom.ListenerList) (any, blocking bool) {
+	if l == nil || l.Len() == 0 {
+		return false, false
+	}
+	if !l.HasType("wheel") && !l.HasType("mousewheel") {
+		return false, false
+	}
+	for _, x := range l.All() {
+		if x.Removed || x.Type != "wheel" && x.Type != "mousewheel" {
+			continue
+		}
+		any = true
+		if !x.Passive {
+			blocking = true
+		}
+	}
+	return any, blocking
+}
+
+type listenerTarget interface{ Listeners() *dom.ListenerList }
+
+// computeWheelRegions walks the box tree: nested scroll containers,
+// frames and the boxes below elements with blocking wheel listeners are
+// regions; viewport-sticky boxes are noted.
+func (ds *docState) computeWheelRegions(t *layout.Tree, ws *wheelState) {
+	if lt, ok := ds.win.(listenerTarget); ok {
+		a, b := wheelListeners(lt.Listeners())
+		ws.anyWheel = ws.anyWheel || a
+		ws.all = ws.all || b
+	}
+	for _, n := range []*dom.Node{&ds.doc.Node, ds.doc.DocumentElement(), ds.doc.Body()} {
+		if n != nil {
+			a, b := wheelListeners(n.Listeners())
+			ws.anyWheel = ws.anyWheel || a
+			ws.all = ws.all || b
+		}
+	}
+	if ws.all || t.Root == nil {
+		return
+	}
+	if len(ws.sticky) >= maxSticky {
+		ws.all = true
+	}
+	root, body := ds.doc.DocumentElement(), ds.doc.Body()
+	type entry struct {
+		b        *layout.Box
+		scroller bool // inside a nested scroll container
+		fixed    bool // inside position:fixed content
+		block    int  // region index of the blocking-listener subtree, -1
+	}
+	stack := []entry{{b: t.Root, block: -1}}
+	boxes := 0
+	// add appends a region and returns its index; fixed content gets a
+	// second region with its viewport position right after it (and keeps
+	// the document one, in case it is fixed to a transformed ancestor)
+	add := func(r geom.Rect, fixed bool) int {
+		if r.Empty() || !finiteRectE(r) {
+			return -1
+		}
+		ws.regions = append(ws.regions, compRegion{r: r})
+		i := len(ws.regions) - 1
+		if fixed {
+			ws.regions = append(ws.regions, compRegion{r: shiftRect(r, -ds.scrollX, -ds.scrollY), viewport: true})
+		}
+		return i
+	}
+	for len(stack) > 0 {
+		e := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if boxes++; boxes > maxRegionBoxes || len(ws.regions) > maxWheelRegions {
+			ws.all = true
+			return
+		}
+		b, n := e.b, e.b.Node
+		scroller, fixed, block := e.scroller, e.fixed, e.block
+		if n != nil && n.Type == dom.ElementNode && b.Style != nil {
+			cs := b.Style
+			// (overflow visible both ways: never a scroll container;
+			// saves the box lookup for most elements)
+			isSC := (cs.OverflowX != css.OverflowVisible || cs.OverflowY != css.OverflowVisible) && t.IsScrollContainer(n)
+			if cs.Position == css.PositionFixed {
+				fixed = true
+			}
+			if cs.Position == css.PositionSticky && !scroller && len(ws.sticky) < maxSticky {
+				ws.sticky = append(ws.sticky, n)
+			}
+			var bb geom.Rect
+			var bbOK bool
+			border := func() (geom.Rect, bool) {
+				if !bbOK {
+					bb, bbOK = t.BorderBox(n)
+					if !bbOK {
+						bb = geom.Rect{}
+					}
+					bbOK = true
+				}
+				return bb, !bb.Empty()
+			}
+			if n != root {
+				// blocking listeners on n, or on elements between n and
+				// its parent box (display: contents, slots)
+				blocking := false
+				stop := (*dom.Node)(nil)
+				if b.Parent != nil {
+					stop = b.Parent.Node
+				}
+				for x, k := n, 0; x != nil && x != stop && x.Type == dom.ElementNode && x != root && x != body && k < 32; x, k = x.FlatTreeParent(), k+1 {
+					// (root and body listeners are passive by default and
+					// were checked above)
+					a, bl := wheelListeners(x.Listeners())
+					ws.anyWheel = ws.anyWheel || a
+					if bl {
+						blocking = true
+						break
+					}
+				}
+				if blocking && block < 0 {
+					if r, ok := border(); ok {
+						block = add(r, fixed)
+					}
+				}
+				if _, isFrame := ds.frames[n]; isFrame {
+					if r, ok := border(); ok {
+						add(r, fixed)
+					}
+				}
+				if isSC {
+					sw, sh, cw, ch := t.ScrollInfo(n)
+					user := (scrollableStyle(cs.OverflowY) && sh > ch+0.5) || (scrollableStyle(cs.OverflowX) && sw > cw+0.5)
+					contain := cs.OverscrollBehaviorX != css.OverscrollBehaviorAuto || cs.OverscrollBehaviorY != css.OverscrollBehaviorAuto
+					if user || contain {
+						if r, ok := border(); ok {
+							add(r, fixed)
+						}
+					}
+				}
+			}
+			if block >= 0 && n != root && n != body {
+				// grow the subtree's region over this box
+				if r, ok := border(); ok {
+					reg := &ws.regions[block]
+					reg.r = reg.r.Union(r)
+					if fixed && block+1 < len(ws.regions) && ws.regions[block+1].viewport {
+						ws.regions[block+1].r = ws.regions[block+1].r.Union(shiftRect(r, -ds.scrollX, -ds.scrollY))
+					}
+				}
+			}
+			if isSC {
+				scroller = true
+			}
+		}
+		for i := len(b.Kids) - 1; i >= 0; i-- {
+			if k := b.Kids[i]; k != nil {
+				stack = append(stack, entry{b: k, scroller: scroller, fixed: fixed, block: block})
+			}
+		}
+	}
+}
+
+func shiftRect(r geom.Rect, dx, dy float64) geom.Rect {
+	return geom.Rect{Min: geom.Pt(r.Min.X+dx, r.Min.Y+dy), Max: geom.Pt(r.Max.X+dx, r.Max.Y+dy)}
+}
+
+// maxSticky bounds the viewport-sticky elements a commit probes; past it
+// every wheel event goes through the loop.
+const maxSticky = 64
+
+// stickyRange returns the root scroll offsets around the current one
+// for which every viewport-sticky element stays put relative to the
+// viewport or stays out of it (loop goroutine; the viewport layer
+// captured at the current offset is then valid). A sticky box's
+// viewport position never increases as the offset grows (it scrolls
+// up, sticks, then scrolls up with the end of its containing block), so
+// an element in the same state (at the same position, or below the
+// viewport, or above it) at two offsets is in that state in between:
+// the range is found by probing offsets (layout.Tree.SetScroll, restored
+// afterwards) at doubling distances, then bisecting to half a band.
+func (ds *docState) stickyRange(t *layout.Tree, nodes []*dom.Node, maxY float64) (lo, hi float64) {
+	sx, sy := t.ScrollPosition(nil)
+	defer t.SetScroll(nil, sx, sy)
+	vh := ds.viewport().H
+	const ink = float64(layout.BandMargin) // shadows and outlines around the box
+	// state of an element at an offset: 1 below the viewport, 2 above
+	// it, else 0 and its viewport position
+	type pos struct {
+		state int
+		y, x  float64
+	}
+	at := func(y float64) []pos {
+		t.SetScroll(nil, sx, y)
+		_, ay := t.ScrollPosition(nil)
+		out := make([]pos, len(nodes))
+		for i, n := range nodes {
+			r, ok := t.BorderBox(n)
+			switch {
+			case !ok:
+				out[i] = pos{state: 3, y: math.NaN()} // never equal: no range
+			case r.Min.Y-ay-ink > vh:
+				out[i] = pos{state: 1}
+			case r.Max.Y-ay+ink < 0:
+				out[i] = pos{state: 2}
+			default:
+				out[i] = pos{y: r.Min.Y - ay, x: r.Min.X}
+			}
+		}
+		return out
+	}
+	ref := at(sy)
+	same := func(y float64) bool {
+		ps := at(y)
+		for i := range ps {
+			if ps[i] != ref[i] {
+				return false
+			}
+		}
+		return true
+	}
+	const step = float64(tileBandDev) / 2
+	search := func(dir float64, limit float64) float64 {
+		if limit <= 0 {
+			return 0
+		}
+		good, bad := 0.0, limit
+		for d := step; ; d *= 2 {
+			if d >= limit {
+				if same(sy + dir*limit) {
+					return limit
+				}
+				break
+			}
+			if !same(sy + dir*d) {
+				bad = d
+				break
+			}
+			good = d
+		}
+		for bad-good > step {
+			mid := math.Round((good + bad) / 2) // whole CSS px
+			if same(sy + dir*mid) {
+				good = mid
+			} else {
+				bad = mid
+			}
+		}
+		return good
+	}
+	hi = sy + search(1, maxY-sy)
+	lo = sy - search(-1, sy)
+	return lo, hi
+}

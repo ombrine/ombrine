@@ -3,6 +3,7 @@ package netload
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -229,5 +230,35 @@ func TestHSTSIgnoredWithoutVerifiedChain(t *testing.T) {
 	}
 	if l.HSTS.ShouldUpgrade("insecure.test") {
 		t.Error("STS learned over an unverified connection")
+	}
+}
+
+// One registrable domain with many long-lived entries cannot flush other
+// sites' HSTS policies.
+func TestHSTSEvictionIsPerSite(t *testing.T) {
+	h := &HSTS{DisablePreload: true}
+	h.ProcessHeader(mustURL(t, "https://bank.example/"), []string{"max-age=15768000"})
+	for i := 0; i < 3*DefaultMaxHSTSEntries; i++ {
+		h.ProcessHeader(mustURL(t, fmt.Sprintf("https://h%d.attacker.example/", i)), []string{"max-age=31536000"})
+	}
+	if !h.ShouldUpgrade("bank.example") {
+		t.Error("bank.example's policy was evicted")
+	}
+	if n := len(h.Entries()); n > maxHSTSPerSite+1 {
+		t.Errorf("%d entries kept, want at most %d", n, maxHSTSPerSite+1)
+	}
+	// the store cap: many sites, the biggest loses first
+	h2 := &HSTS{DisablePreload: true, MaxEntries: 100}
+	h2.ProcessHeader(mustURL(t, "https://bank.example/"), []string{"max-age=60"})
+	for s := 0; s < 50; s++ {
+		for i := 0; i < 3; i++ {
+			h2.ProcessHeader(mustURL(t, fmt.Sprintf("https://h%d.site%d.example/", i, s)), []string{"max-age=31536000"})
+		}
+	}
+	if n := len(h2.Entries()); n != 100 {
+		t.Errorf("store holds %d entries, cap 100", n)
+	}
+	if !h2.ShouldUpgrade("bank.example") {
+		t.Error("the soonest expiring entry of a small site went before those of big sites")
 	}
 }

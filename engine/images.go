@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"browser/css"
 	"browser/dom"
@@ -74,9 +75,18 @@ type imgEntry struct {
 	full     int64
 	evicted  bool
 	lastUse  uint64 // pageMem.tick of the last paint that used it
-	failed   bool   // the last re-decode failed (at failRel, failTick)
+	failed   bool   // the last re-decode found no room (at failRel, failTick)
 	failRel  uint64
 	failTick uint64
+	// decode cost (decodesched.go): working memory admitted per decode,
+	// the format, and how long the last decode took (0: never decoded)
+	work      int64
+	format    string
+	decodeDur time.Duration
+	// broken: decoding enc failed (corrupt or hostile data, or over a
+	// limit); it is never tried again (the result would be the same)
+	decodeBroken bool
+	decoding     bool // a re-decode runs on a worker goroutine
 }
 
 // decoded is the result of decoding an image on a worker goroutine.
@@ -93,6 +103,9 @@ type decoded struct {
 	enc      []byte      // encoded bytes (re-decode)
 	deferred bool        // did not fit: size only (w, h), decode at paint
 	w, h     int
+	work     int64         // admitted decode working memory
+	format   string        // imagecodec format name
+	dur      time.Duration // decode time (0 when deferred)
 }
 
 // decodeImage decodes image bytes on a worker goroutine. Animated images
@@ -377,8 +390,8 @@ func (ds *docState) imgChanged(n *dom.Node) {
 // users (an SVG image document's resources, too many elements) drop the
 // cached paint (loadGen).
 func (ds *docState) imageArrived(e *imgEntry) {
-	for n, u := range ds.imgNodes {
-		if u == e.url && n.IsConnected() {
+	for n := range ds.imgNodesOf(e.url) {
+		if n.IsConnected() {
 			ds.imgChanged(n)
 		}
 	}
@@ -747,7 +760,7 @@ func (pr provider) Image(n *dom.Node, u string) (image.Image, bool) {
 			sel, _ = ds.imgCurrent(n)
 		}
 		if e := ds.images[sel]; e != nil && e.state == imgOK && e.img != nil {
-			ds.useImage(e)
+			ds.useImage(e, false)
 			return e.img, true
 		}
 		return nil, false
@@ -774,7 +787,7 @@ func (pr provider) Image(n *dom.Node, u string) (image.Image, bool) {
 		}
 	}
 	if e.state == imgOK && e.img != nil {
-		ds.useImage(e) // a discarded bitmap is decoded again when painted
+		ds.useImage(e, false) // a discarded bitmap is decoded again when painted
 		return e.img, true
 	}
 	return nil, false
@@ -925,7 +938,7 @@ func (ds *docState) imageFor(n *dom.Node) image.Image {
 	}
 	if e.rgba != nil {
 		// decoded again if discarded; the caller keeps the pixels it got
-		if !ds.useImage(e) {
+		if !ds.useImage(e, true) {
 			return nil
 		}
 		return rgbaSnapshot(e.rgba)

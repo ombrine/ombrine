@@ -1,6 +1,8 @@
 package avif
 
 import (
+	"slices"
+
 	"browser/imagecodec/internal/common"
 )
 
@@ -14,6 +16,7 @@ const (
 	maxProperties  = 1 << 14 // boxes in ipco
 	maxAssocs      = 1 << 16 // property associations over all items
 	maxRefs        = 1 << 16 // item reference targets over all iref entries
+	maxRefBoxes    = 1 << 15 // reference boxes in iref (empty ones too)
 	maxExtents     = 1 << 14 // iloc extents over all items
 	maxGridDim     = 256     // rows or columns of an image grid
 	maxBrands      = 256     // compatible brands looked at in ftyp
@@ -41,12 +44,19 @@ type item struct {
 	loc       *itemLoc
 	props     []propAssoc
 	ipmaSeen  bool
+	pos       int // index in meta.items (file order)
 }
 
-type itemRef struct {
-	typ  string
-	from uint32
-	to   []uint32
+// refKey selects the references of one type from (or to) one item.
+type refKey struct {
+	typ string
+	id  uint32
+}
+
+// refEdge is one reference of type typ from item from to item to.
+type refEdge struct {
+	typ      string
+	from, to uint32
 }
 
 type meta struct {
@@ -55,9 +65,14 @@ type meta struct {
 	items      []*item
 	byID       map[uint32]*item
 	props      []property
-	refs       []itemRef
-	idat       []byte
-	hasIdat    bool
+	// Item references (iref), indexed so that every lookup is a map
+	// access: refsOut lists the targets from an item in file order,
+	// refsIn the sources referring to an item, refSet every edge.
+	refsOut map[refKey][]uint32
+	refsIn  map[refKey][]uint32
+	refSet  map[refEdge]struct{}
+	idat    []byte
+	hasIdat bool
 }
 
 // file is a parsed AVIF file.
@@ -350,7 +365,7 @@ func (m *meta) parseIinf(b []byte) error {
 		if id == 0 {
 			return common.Errorf(common.ErrFormat, "avif: item id 0")
 		}
-		itm := &item{id: id, typ: typ, hidden: flags&1 != 0, protected: prot != 0}
+		itm := &item{id: id, typ: typ, hidden: flags&1 != 0, protected: prot != 0, pos: len(m.items)}
 		m.items = append(m.items, itm)
 		m.byID[id] = itm
 	}
@@ -596,7 +611,7 @@ func (m *meta) parseIref(b []byte) error {
 	if ver == 1 {
 		idSize = 4
 	}
-	total := 0
+	total, boxes := 0, 0
 	it := boxIter{b: r.b}
 	for {
 		bx, ok := it.next()
@@ -612,15 +627,29 @@ func (m *meta) parseIref(b []byte) error {
 		if !er.ok() || n*idSize > er.left() {
 			return common.Errorf(common.ErrFormat, "avif: short %q reference", bx.typ[:])
 		}
+		// Boxes count too, empty ones included.
+		boxes++
 		total += n
-		if total > maxRefs {
+		if total > maxRefs || boxes > maxRefBoxes {
 			return common.Errorf(common.ErrLimit, "avif: more than %d item references", maxRefs)
 		}
-		ref := itemRef{typ: string(bx.typ[:]), from: from, to: make([]uint32, n)}
-		for i := range ref.to {
-			ref.to[i] = uint32(er.uN(idSize))
+		if m.refsOut == nil {
+			m.refsOut = map[refKey][]uint32{}
+			m.refsIn = map[refKey][]uint32{}
+			m.refSet = map[refEdge]struct{}{}
 		}
-		m.refs = append(m.refs, ref)
+		typ := string(bx.typ[:])
+		out := refKey{typ, from}
+		for i := 0; i < n; i++ {
+			to := uint32(er.uN(idSize))
+			m.refsOut[out] = append(m.refsOut[out], to)
+			e := refEdge{typ, from, to}
+			if _, dup := m.refSet[e]; !dup {
+				m.refSet[e] = struct{}{}
+				in := refKey{typ, to}
+				m.refsIn[in] = append(m.refsIn[in], from)
+			}
+		}
 	}
 	if it.err != nil {
 		return it.err
@@ -632,31 +661,32 @@ func (m *meta) parseIref(b []byte) error {
 }
 
 // refsFrom returns the targets of all references of type typ from item id,
-// in file order (several boxes of one type are concatenated).
+// in file order (several boxes of one type are concatenated). The result
+// must not be modified.
 func (m *meta) refsFrom(typ string, id uint32) []uint32 {
-	var out []uint32
-	for _, r := range m.refs {
-		if r.typ == typ && r.from == id {
-			out = append(out, r.to...)
-		}
-	}
-	return out
+	return m.refsOut[refKey{typ, id}]
 }
 
 // hasRef reports whether a reference of type typ goes from item from to
 // item to.
 func (m *meta) hasRef(typ string, from, to uint32) bool {
-	for _, r := range m.refs {
-		if r.typ != typ || r.from != from {
-			continue
-		}
-		for _, t := range r.to {
-			if t == to {
-				return true
-			}
+	_, ok := m.refSet[refEdge{typ, from, to}]
+	return ok
+}
+
+// itemsReferring returns the items with a reference of type typ to item
+// id, each once, in file (iinf) order. Unknown source ids are skipped.
+func (m *meta) itemsReferring(typ string, id uint32) []*item {
+	froms := m.refsIn[refKey{typ, id}]
+	out := make([]*item, 0, len(froms))
+	for _, f := range froms {
+		if itm := m.byID[f]; itm != nil {
+			out = append(out, itm)
 		}
 	}
-	return false
+	// refsIn holds each source once; order by position in iinf
+	slices.SortFunc(out, func(a, b *item) int { return a.pos - b.pos })
+	return out
 }
 
 // prop returns the first property of the given type associated with itm

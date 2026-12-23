@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"runtime"
@@ -56,9 +57,10 @@ func (ds *docState) fetchSub(u *url.URL, dest netload.Destination) *future {
 // reused preload keeps the priority it was started with.
 func (ds *docState) fetchSubPrio(u *url.URL, dest netload.Destination, prio int) *future {
 	key := u.String()
-	pk := preloadKey{dest, key}
+	pk := preloadKey{dest, preloadKeyURL(u)}
 	if f, ok := ds.preloads[pk]; ok {
 		delete(ds.preloads, pk)
+		ds.untrackPreload(f)
 		return f
 	}
 	if ds.resCount >= maxResourcesPerDoc || ds.resBytes >= maxBytesPerDoc {
@@ -135,7 +137,7 @@ func (ds *docState) startPreload(u *url.URL, dest netload.Destination, cors weba
 	if ds.resCount >= maxResourcesPerDoc || ds.resBytes >= maxBytesPerDoc {
 		return false
 	}
-	key := preloadKey{dest, u.String()}
+	key := preloadKey{dest, preloadKeyURL(u)}
 	if cors != webapi.CORSNone {
 		ck := corsPreloadKey{key, corsCred(cors)}
 		if _, ok := ds.corsPreloads[ck]; ok {
@@ -146,7 +148,15 @@ func (ds *docState) startPreload(u *url.URL, dest netload.Destination, cors weba
 		}
 		pre := &corsPreload{prov: &fetchProv{}}
 		pre.fut = ds.fetchCORSPolicy(u, dest, cors, pre.prov, prio, refPolicy)
+		if dest == netload.DestScript {
+			ds.compileWhenFetched(pre.fut)
+		}
 		ds.corsPreloads[ck] = pre
+		ds.trackPreload(pre.fut, func() {
+			if ds.corsPreloads[ck] == pre {
+				delete(ds.corsPreloads, ck)
+			}
+		})
 		return true
 	}
 	if _, ok := ds.preloads[key]; ok {
@@ -155,7 +165,16 @@ func (ds *docState) startPreload(u *url.URL, dest netload.Destination, cors weba
 	ds.resCount++
 	req := ds.subRequest(u, dest)
 	req.ReferrerPolicy = refPolicy
-	ds.preloads[key] = ds.trackRes(ds.p.fetch.startObservedPrio(ds.ctx, req, prio, ds.mixedContentObserver(u, dest)), dest, false)
+	f := ds.trackRes(ds.p.fetch.startObservedPrio(ds.ctx, req, prio, ds.mixedContentObserver(u, dest)), dest, false)
+	if dest == netload.DestScript {
+		ds.compileWhenFetched(f)
+	}
+	ds.preloads[key] = f
+	ds.trackPreload(f, func() {
+		if ds.preloads[key] == f {
+			delete(ds.preloads, key)
+		}
+	})
 	return true
 }
 
@@ -174,13 +193,15 @@ type corsPreload struct {
 // takeCORSPreload returns the preloaded fetch for a CORS fetch, or nil.
 // Its provenance is copied to prov before the returned future resolves.
 func (ds *docState) takeCORSPreload(u *url.URL, dest netload.Destination, cors webapi.CORSSetting, prov *fetchProv) *future {
-	ck := corsPreloadKey{preloadKey{dest, u.String()}, corsCred(cors)}
+	ck := corsPreloadKey{preloadKey{dest, preloadKeyURL(u)}, corsCred(cors)}
 	pre, ok := ds.corsPreloads[ck]
 	if !ok {
 		return nil
 	}
 	delete(ds.corsPreloads, ck)
+	ds.untrackPreload(pre.fut)
 	out := newFuture(pre.fut.url)
+	out.early = pre.fut.early
 	go func() {
 		<-pre.fut.done // the fetcher resolves it, also when ds.ctx ends
 		if prov != nil {
@@ -376,7 +397,7 @@ func (ds *docState) prepareScript(el *dom.Node, parserInserted bool) {
 		}
 	case parserInserted && !async:
 		// parser-blocking: wait synchronously
-		ok := fut.wait(ds.ctx, blockingScriptTimeout)
+		ok := ds.waitBlocking(fut, blockingScriptTimeout) // interruptible inside document.write (blockwait.go)
 		if !ok {
 			return
 		}
@@ -448,7 +469,16 @@ func (ds *docState) execFetched(ps *pendingScript) {
 			muted = !ds.noCORSClean(resp)
 		}
 	}
-	ds.runScriptWith(ps.el, src, resp.URL.String(), ps.module, muted, pre)
+	name := resp.URL.String()
+	if muted && ps.url != name {
+		// HTML "create a classic script": a muted script is known to page
+		// script by its request URL (stack traces, Error.captureStackTrace
+		// and error positions would otherwise reveal where a cross-origin
+		// redirect led); its import() base is about:blank (webapi). The
+		// off-loop compilation used the response URL: compile again.
+		name, pre = ps.url, nil
+	}
+	ds.runScriptWith(ps.el, src, name, ps.module, muted, pre)
 	ds.fireSimple(ps.el, "load")
 }
 
@@ -459,44 +489,116 @@ func (ds *docState) execFetched(ps *pendingScript) {
 // page (js.PrecompileScript needs no runtime); it uses the document's
 // code cache partition, and the window adopts a copy of it. The encoding
 // is decided as execFetched decides it (with the document's encoding when
-// the fetch starts; execFetched decodes again if that changed).
+// the fetch starts; execFetched decodes again if that changed). A
+// preloaded script whose compile started when its preload completed
+// (compileWhenFetched) uses that result.
 func (ds *docState) precompileAfter(ps *pendingScript, fut *future) *future {
+	if e := fut.early; e != nil && e.part == ds.ccPart {
+		out := newFuture(fut.url)
+		ctx := ds.ctx
+		go func() {
+			for _, ch := range []chan struct{}{fut.done, e.done} {
+				select {
+				case <-ch:
+				case <-ctx.Done():
+					out.resolve(nil, ctx.Err())
+					return
+				}
+			}
+			if e.pre != nil && e.resp == fut.resp {
+				ps.pre, ps.preSrc, ps.preLabel = e.pre, e.src, e.label
+				if h := earlyCompileUsed; h != nil {
+					h(fut.url)
+				}
+			}
+			out.resolve(fut.resp, fut.err)
+		}()
+		return out
+	}
 	env := ds.doc.CharacterSet
 	part := ds.ccPart
 	ctx := ds.ctx
 	return ds.decodeAfter(fut, func(f *future) {
-		resp := f.resp
-		if f.err != nil || resp == nil || !resp.OK() || resp.URL == nil {
-			return
+		if pre, src, label := compileClassic(ctx, f.resp, f.err, env, part); pre != nil {
+			ps.pre, ps.preSrc, ps.preLabel = pre, src, label
 		}
-		if blocked, _ := scriptMIMEBlocked(resp); blocked {
-			return
-		}
+	})
+}
+
+// earlyCompileUsed, if set (tests), is called when a script uses the
+// compile its preload started.
+var earlyCompileUsed func(url string)
+
+// earlyCompile is the off-loop compile of a preloaded classic script,
+// started when the preload's fetch completes (before the <script> that
+// will use it is parsed).
+type earlyCompile struct {
+	done  chan struct{}
+	part  string // code cache partition it was compiled for
+	resp  *netload.Response
+	pre   *js.PrecompiledScript // nil: not compiled (failed fetch, MIME, panic)
+	src   string
+	label string
+}
+
+// compileWhenFetched starts compiling the classic script that fut
+// preloads as soon as the fetch completes. precompileAfter picks the
+// result up when the consuming <script> comes, in the same document
+// (same code cache partition, checked).
+func (ds *docState) compileWhenFetched(fut *future) {
+	if !ds.scripting || ds.preloadNoCompile || fut == nil || fut.early != nil {
+		return
+	}
+	e := &earlyCompile{done: make(chan struct{}), part: ds.ccPart}
+	fut.early = e
+	env := ds.doc.CharacterSet
+	ctx := ds.ctx
+	go func() {
+		defer close(e.done)
 		select {
-		case precompileSem <- struct{}{}:
+		case <-fut.done:
 		case <-ctx.Done():
 			return
 		}
-		defer func() {
-			<-precompileSem
-			if recover() != nil {
-				ps.pre = nil // execFetched decodes and compiles it on the loop
-			}
-		}()
-		label := resp.Charset
-		if label == "" {
-			label = env
+		e.resp = fut.resp
+		e.pre, e.src, e.label = compileClassic(ctx, fut.resp, fut.err, env, e.part)
+	}()
+}
+
+// compileClassic decodes and compiles a fetched classic script off the
+// loop (bounded by precompileSem); nil if the response is no runnable
+// script or compiling failed.
+func compileClassic(ctx context.Context, resp *netload.Response, err error, env, part string) (pre *js.PrecompiledScript, src, label string) {
+	if err != nil || resp == nil || !resp.OK() || resp.URL == nil {
+		return nil, "", ""
+	}
+	if blocked, _ := scriptMIMEBlocked(resp); blocked {
+		return nil, "", ""
+	}
+	select {
+	case precompileSem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, "", ""
+	}
+	defer func() {
+		<-precompileSem
+		if recover() != nil {
+			pre = nil // execFetched decodes and compiles it on the loop
 		}
-		src, derr := netload.DecodeText(resp.Body, label)
-		if derr != nil {
-			src = netload.DecodeUTF8(resp.Body)
-		}
-		p := js.PrecompileScript(resp.URL.String(), src, js.PrecompileOptions{
-			CodeCachePartition: part,
-			Interrupt:          func() bool { return ctx.Err() != nil },
-		})
-		ps.pre, ps.preSrc, ps.preLabel = p, src, label
+	}()
+	label = resp.Charset
+	if label == "" {
+		label = env
+	}
+	src, derr := netload.DecodeText(resp.Body, label)
+	if derr != nil {
+		src = netload.DecodeUTF8(resp.Body)
+	}
+	pre = js.PrecompileScript(resp.URL.String(), src, js.PrecompileOptions{
+		CodeCachePartition: part,
+		Interrupt:          func() bool { return ctx.Err() != nil },
 	})
+	return pre, src, label
 }
 
 // precompileSem bounds the scripts being compiled off the loop at once,
@@ -610,7 +712,7 @@ func (ds *docState) waitForSheets() {
 		if d <= 0 {
 			return
 		}
-		if sl.fut.wait(ds.ctx, d) {
+		if ds.waitBlocking(sl.fut, d) {
 			ds.applySheet(sl)
 		}
 	}
@@ -638,6 +740,7 @@ func (ds *docState) documentWrite(s string) bool {
 	// document.open() semantics on a loaded document: replace content.
 	ds.documentOpen()
 	ds.parser.Write(s)
+	ds.flushOpenStyles()
 	return true
 }
 
@@ -690,4 +793,5 @@ func (ds *docState) documentClose() {
 	ds.p.safely("document.close", func() { ds.parser.Close() })
 	ds.parseDone = true
 	ds.parsing = false
+	ds.flushOpenStyles()
 }

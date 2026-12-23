@@ -26,6 +26,7 @@ import (
 // c.OffsetX/OffsetY). Items are given in DOM order; auto-placement uses order-modified document order.
 func Layout(c fc.Container, items []fc.Item) fc.ContainerResult {
 	g := newGrid(c, items, false)
+	defer c.Tracks.Put(g.taken)
 	return g.layout()
 }
 
@@ -33,6 +34,7 @@ func Layout(c fc.Container, items []fc.Item) fc.ContainerResult {
 // container's content box (c.ContentW is ignored).
 func IntrinsicWidths(c fc.Container, items []fc.Item) (minContent, maxContent float64) {
 	g := newGrid(c, items, true)
+	defer c.Tracks.Put(g.taken)
 	ax := g.colAxItems()
 	mn := g.sizeCols(ax, cMinContent, -1, false)
 	mx := g.sizeCols(ax, cMaxContent, -1, false)
@@ -87,12 +89,18 @@ type grid struct {
 	colBase, rowBase int // explicit-relative line index of track 0
 
 	// subgrids (subgrid.go)
-	sg               *fc.Subgrid // tracks inherited from the parent grid
-	subCols, subRows bool        // own axes adopted from the parent
-	depth            int         // subgrid nesting depth
-	colPos           []float64   // column positions once resolved
+	sg               *fc.Subgrid      // tracks inherited from the parent grid
+	subCols, subRows bool             // own axes adopted from the parent
+	depth            int              // subgrid nesting depth
+	colPos           []float64        // column positions once resolved
 	baseMax          map[bkey]float64 // row baseline-sharing groups incl. subgrid items
+
+	taken int // tracks reserved in c.Tracks
 }
+
+// minLim is the smallest line clamp a grid gets when its tracks do not fit
+// in its fc.TrackMeter.
+const minLim = 16
 
 // bkey identifies a row baseline-sharing group: the row of single-row
 // items aligned by their first or last baseline.
@@ -204,21 +212,6 @@ func newGrid(c fc.Container, items []fc.Item, intrinsic bool) *grid {
 		g.rowGap = g.sg.Rows.Gap
 	}
 
-	nca, ca := areaLinesFor(cs.GridTemplateAreas, true)
-	nra, ra := areaLinesFor(cs.GridTemplateAreas, false)
-	if g.subCols {
-		g.colT = buildSubgridTemplate(cs.GridTemplateColumns, g.sg.Cols.Names, ca)
-	} else {
-		g.colT = buildTemplate(cs.GridTemplateColumns, cs.GridAutoColumns, nca, ca, templateSpace{
-			avail: colAvail, minAvail: colMin, maxAvail: colMax, pctBase: colPct, gap: g.colGap})
-	}
-	if g.subRows {
-		g.rowT = buildSubgridTemplate(cs.GridTemplateRows, g.sg.Rows.Names, ra)
-	} else {
-		g.rowT = buildTemplate(cs.GridTemplateRows, cs.GridAutoRows, nra, ra, templateSpace{
-			avail: c.ContentH, minAvail: c.MinH, maxAvail: c.MaxH, pctBase: c.ContentH, gap: g.rowGap})
-	}
-
 	g.items = make([]*gItem, 0, len(items))
 	for _, it := range items {
 		if it == nil {
@@ -243,14 +236,47 @@ func newGrid(c fc.Container, items []fc.Item, intrinsic bool) *grid {
 	// order-modified document order
 	sort.SliceStable(g.items, func(i, j int) bool { return g.items[i].cs.Order < g.items[j].cs.Order })
 
-	g.place()
-	g.clampToSubgrid()
+	// The explicit grid and placement, at the line clamp that fits in the
+	// track meter (fc.TrackMeter): the grids nested in each other's items
+	// share it.
+	var rowBase, rowEnd, colBase, colEnd int
+	for lim := maxLine; ; {
+		nca, ca := areaLinesFor(cs.GridTemplateAreas, true, lim)
+		nra, ra := areaLinesFor(cs.GridTemplateAreas, false, lim)
+		if g.subCols {
+			g.colT = buildSubgridTemplate(cs.GridTemplateColumns, g.sg.Cols.Names, ca)
+		} else {
+			g.colT = buildTemplate(cs.GridTemplateColumns, cs.GridAutoColumns, nca, ca, templateSpace{
+				avail: colAvail, minAvail: colMin, maxAvail: colMax, pctBase: colPct, gap: g.colGap, lim: lim})
+		}
+		if g.subRows {
+			g.rowT = buildSubgridTemplate(cs.GridTemplateRows, g.sg.Rows.Names, ra)
+		} else {
+			g.rowT = buildTemplate(cs.GridTemplateRows, cs.GridAutoRows, nra, ra, templateSpace{
+				avail: c.ContentH, minAvail: c.MinH, maxAvail: c.MaxH, pctBase: c.ContentH, gap: g.rowGap, lim: lim})
+		}
 
-	rowBase, rowEnd := 0, g.rowT.nExplicit
-	colBase, colEnd := 0, g.colT.nExplicit
-	for _, it := range g.items {
-		rowBase, rowEnd = min(rowBase, it.r0), max(rowEnd, it.r1)
-		colBase, colEnd = min(colBase, it.c0), max(colEnd, it.c1)
+		g.place()
+		g.clampToSubgrid()
+
+		rowBase, rowEnd = 0, g.rowT.nExplicit
+		colBase, colEnd = 0, g.colT.nExplicit
+		for _, it := range g.items {
+			rowBase, rowEnd = min(rowBase, it.r0), max(rowEnd, it.r1)
+			colBase, colEnd = min(colBase, it.c0), max(colEnd, it.c1)
+		}
+		need := (colEnd - colBase) + (rowEnd - rowBase)
+		if c.Tracks.Take(need) {
+			g.taken = need
+			break
+		}
+		if lim <= minLim {
+			c.Tracks.Force(need)
+			g.taken = need
+			break
+		}
+		// at most 2*lim tracks per axis
+		lim = max(minLim, min(lim/2, c.Tracks.Room()/4))
 	}
 	g.cols = make([]track, colEnd-colBase)
 	for i := range g.cols {
@@ -609,66 +635,91 @@ func trackSizes(tr []track) []float64 {
 	return out
 }
 
+// absAxis is what the grid-area resolver of absolutely positioned
+// children keeps of one axis: the line-name index, and the start and end
+// position of each track. It keeps no tracks nor templates (sized by the
+// number of tracks: a page could keep megabytes alive per container).
+type absAxis struct {
+	t        *axisTemplate // names and nExplicit only
+	base     int
+	pos, end []float64
+}
+
+func newAbsAxis(t *axisTemplate, base int, tr []track, pos []float64) absAxis {
+	ax := absAxis{t: &axisTemplate{names: t.names, nExplicit: t.nExplicit, lim: t.lim}, base: base}
+	if len(pos) != len(tr) || len(tr) == 0 {
+		return ax
+	}
+	ax.pos = pos
+	ax.end = make([]float64, len(tr))
+	for i := range tr {
+		ax.end[i] = pos[i] + tr[i].base
+	}
+	return ax
+}
+
+// edges resolves one axis of an abspos child's grid area.
+func (ax *absAxis) edges(sl, el css.GridLine) (lo, hi float64, hasLo, hasHi bool) {
+	sk, ek := classify(sl), classify(el)
+	n := len(ax.pos)
+	if (sk != lkLine && ek != lkLine) || n == 0 {
+		return
+	}
+	p := ax.t.resolveAxis(sl, el)
+	if !p.def {
+		return
+	}
+	startEdge := func(line int) (float64, bool) {
+		i := line - ax.base
+		if i < 0 || i > n {
+			return 0, false
+		}
+		if i == n {
+			return ax.end[i-1], true
+		}
+		return ax.pos[i], true
+	}
+	endEdge := func(line int) (float64, bool) {
+		i := line - ax.base
+		if i < 0 || i > n {
+			return 0, false
+		}
+		if i == 0 {
+			return ax.pos[0], true
+		}
+		return ax.end[i-1], true
+	}
+	if sk != lkAuto {
+		lo, hasLo = startEdge(p.s)
+	}
+	if ek != lkAuto {
+		hi, hasHi = endEdge(p.e)
+	}
+	if hasLo && hasHi && hi < lo {
+		lo, hi = hi, lo // RTL track positions
+	}
+	return
+}
+
 // absAreaFunc returns the resolver of grid areas for absolutely positioned
 // children (§9.1): auto lines, spans against auto lines and lines outside
 // the grid resolve to the padding edge.
 func (g *grid) absAreaFunc(colPos, rowPos []float64) func(cs *css.ComputedStyle) fc.AbsArea {
-	edges := func(t *axisTemplate, base int, tr []track, pos []float64, sl, el css.GridLine) (lo, hi float64, hasLo, hasHi bool) {
-		sk, ek := classify(sl), classify(el)
-		if (sk != lkLine && ek != lkLine) || len(tr) == 0 || len(pos) != len(tr) {
-			return
-		}
-		p := t.resolveAxis(sl, el)
-		if !p.def {
-			return
-		}
-		startEdge := func(line int) (float64, bool) {
-			i := line - base
-			if i < 0 || i > len(tr) {
-				return 0, false
-			}
-			if i == len(tr) {
-				return pos[i-1] + tr[i-1].base, true
-			}
-			return pos[i], true
-		}
-		endEdge := func(line int) (float64, bool) {
-			i := line - base
-			if i < 0 || i > len(tr) {
-				return 0, false
-			}
-			if i == 0 {
-				return pos[0], true
-			}
-			return pos[i-1] + tr[i-1].base, true
-		}
-		if sk != lkAuto {
-			lo, hasLo = startEdge(p.s)
-		}
-		if ek != lkAuto {
-			hi, hasHi = endEdge(p.e)
-		}
-		if hasLo && hasHi && hi < lo {
-			lo, hi = hi, lo // RTL track positions
-		}
-		return
-	}
-	cols, rows := g.cols, g.rows
-	colT, rowT := g.colT, g.rowT
-	cb, rb := g.colBase, g.rowBase
+	cx := newAbsAxis(g.colT, g.colBase, g.cols, colPos)
+	rx := newAbsAxis(g.rowT, g.rowBase, g.rows, rowPos)
 	rtl, w := g.rtl, g.c.ContentW
 	return func(cs *css.ComputedStyle) fc.AbsArea {
 		var a fc.AbsArea
 		if cs == nil {
 			return a
 		}
-		a.X0, a.X1, a.HasX0, a.HasX1 = edges(colT, cb, cols, colPos, cs.GridColumnStart, cs.GridColumnEnd)
+		a.X0, a.X1, a.HasX0, a.HasX1 = cx.edges(cs.GridColumnStart, cs.GridColumnEnd)
 		if rtl {
 			// column positions are logical: mirror them into the
 			// physical content box (an auto edge stays auto)
 			a.X0, a.X1, a.HasX0, a.HasX1 = w-a.X1, w-a.X0, a.HasX1, a.HasX0
 		}
-		a.Y0, a.Y1, a.HasY0, a.HasY1 = edges(rowT, rb, rows, rowPos, cs.GridRowStart, cs.GridRowEnd)
+		a.Y0, a.Y1, a.HasY0, a.HasY1 = rx.edges(cs.GridRowStart, cs.GridRowEnd)
 		return a
 	}
 }

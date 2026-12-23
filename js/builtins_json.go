@@ -4,6 +4,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unsafe"
 
 	"browser/js/internal/wtf8"
 )
@@ -239,6 +240,7 @@ func (p *jsonParser) object() (Value, error) {
 	}
 	p.i++
 	base := len(p.kv)
+	var o *Object // built early for objects of more than jsonFlushMembers members
 	p.ws()
 	if p.i < len(p.s) && p.s[p.i] == '}' {
 		p.i++
@@ -263,6 +265,23 @@ func (p *jsonParser) object() (Value, error) {
 		if err != nil {
 			return Undefined, err
 		}
+		if len(p.kv)-base >= jsonFlushMembers {
+			// a large object: move the members into it now, so that the
+			// stack stays small (with duplicate keys the object itself
+			// stays small too)
+			if o == nil {
+				o = p.buildObject(p.kv[base:])
+			} else {
+				p.addMembers(o, p.kv[base:])
+			}
+			clear(p.kv[base:])
+			p.kv = p.kv[:base]
+		}
+		if len(p.kv) == cap(p.kv) {
+			if err := p.growKV(); err != nil {
+				return Undefined, err
+			}
+		}
 		p.kv = append(p.kv, jsonMember{k, v})
 		p.ws()
 		if p.i < len(p.s) && p.s[p.i] == ',' {
@@ -272,7 +291,11 @@ func (p *jsonParser) object() (Value, error) {
 		if p.i < len(p.s) && p.s[p.i] == '}' {
 			p.i++
 			p.depth--
-			o := p.buildObject(p.kv[base:])
+			if o == nil {
+				o = p.buildObject(p.kv[base:])
+			} else {
+				p.addMembers(o, p.kv[base:])
+			}
 			clear(p.kv[base:])
 			p.kv = p.kv[:base]
 			return o.Value(), nil
@@ -281,12 +304,46 @@ func (p *jsonParser) object() (Value, error) {
 	}
 }
 
+// growKV and growVals double the member and element stacks, charging the
+// new backing array before it is allocated: they hold every member of the
+// objects being parsed until the closing brace (with duplicate keys the
+// finished object stays small, so nothing else would be charged).
+func (p *jsonParser) growKV() error {
+	c := 2*cap(p.kv) + 16
+	if err := p.rt.chargeMem(c * int(unsafe.Sizeof(jsonMember{}))); err != nil {
+		return err
+	}
+	kv := make([]jsonMember, len(p.kv), c)
+	copy(kv, p.kv)
+	p.kv = kv
+	return nil
+}
+
+func (p *jsonParser) growVals() error {
+	c := 2*cap(p.vals) + 16
+	if err := p.rt.chargeMem(c * int(sizeValue)); err != nil {
+		return err
+	}
+	vals := make([]Value, len(p.vals), c)
+	copy(vals, p.vals)
+	p.vals = vals
+	return nil
+}
+
 // buildObject creates the object with members kv (CreateDataProperty in
 // order: a later duplicate key overwrites the earlier value).
 func (p *jsonParser) buildObject(kv []jsonMember) *Object {
 	rt := p.rt
-	rt.alloc(allocObject + 32*len(kv))
+	rt.alloc(allocObject)
 	o := newObjectSlots(rt.emptyShape, rt.objectProto, len(kv))
+	p.addMembers(o, kv)
+	return o
+}
+
+// addMembers adds the members kv to o in order.
+func (p *jsonParser) addMembers(o *Object, kv []jsonMember) {
+	rt := p.rt
+	rt.alloc(32 * len(kv))
 	for i := range kv {
 		k := PropertyKey{name: kv[i].k}
 		if !maybeIndex(k.name) && o.shape.lookup(k) < 0 {
@@ -295,8 +352,11 @@ func (p *jsonParser) buildObject(kv []jsonMember) *Object {
 			rt.createDataProperty(o, k, kv[i].v)
 		}
 	}
-	return o
 }
+
+// jsonFlushMembers is the member count from which an object being parsed
+// is created before its closing brace and filled in batches.
+const jsonFlushMembers = 4096
 
 // array parses an array (p.s[p.i] == '['), outside track mode.
 func (p *jsonParser) array() (Value, error) {
@@ -319,6 +379,11 @@ func (p *jsonParser) array() (Value, error) {
 		}
 		if len(p.vals)-base >= maxDenseElems {
 			return Undefined, p.rt.rangeError("Invalid array length")
+		}
+		if len(p.vals) == cap(p.vals) {
+			if err := p.growVals(); err != nil {
+				return Undefined, err
+			}
 		}
 		p.vals = append(p.vals, v)
 		p.ws()

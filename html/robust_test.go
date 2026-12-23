@@ -121,12 +121,50 @@ func TestAttrLimits(t *testing.T) {
 }
 
 func TestControlCharsStripped(t *testing.T) {
-	doc := ParseString("a\x01b\x7fc\uFDD0d&#x1;e", ParseOptions{})
+	doc := ParseString("a\x01b\x7fc\uFDD0d&#x1;e", ParseOptions{StripControlChars: true})
 	if got := doc.Body().TextContent(); got != "abcde" {
 		t.Fatalf("got %q", got)
 	}
-	doc = ParseString("a\x01b", ParseOptions{KeepControlChars: true})
+	doc = ParseString("a\x01b", ParseOptions{})
 	if got := doc.Body().TextContent(); got != "a\x01b" {
 		t.Fatalf("spec mode got %q", got)
+	}
+}
+
+// TestControlCharsInNames: by default control characters stay in tag and
+// attribute names (parse errors only, as in the spec and browsers), so
+// "<scr\x01ipt>" is an unknown element, not a script, and an end tag with
+// one does not close a raw-text element.
+func TestControlCharsInNames(t *testing.T) {
+	doc := ParseString("<scr\x01ipt>a()</scr\x01ipt><img src=x one\x01rror=b()><script>c()</scr\x01ipt>d()</script>", ParseOptions{})
+	body := doc.Body()
+	var scripts, unknown int
+	var walk func(n *dom.Node)
+	walk = func(n *dom.Node) {
+		if n.Type == dom.ElementNode {
+			switch n.LocalName {
+			case "script":
+				scripts++
+				if got := n.TextContent(); got != "c()</scr\x01ipt>d()" {
+					t.Errorf("script text %q", got)
+				}
+			case "scr\x01ipt":
+				unknown++
+			case "img":
+				if _, ok := n.GetAttribute("onerror"); ok {
+					t.Errorf("img got an onerror attribute")
+				}
+				if _, ok := n.GetAttribute("one\x01rror"); !ok {
+					t.Errorf("img lost its one\\x01rror attribute")
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(body)
+	if scripts != 1 || unknown != 1 {
+		t.Fatalf("scripts=%d unknown=%d, want 1 and 1", scripts, unknown)
 	}
 }

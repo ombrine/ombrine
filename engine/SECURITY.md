@@ -626,6 +626,18 @@ when stdout is a terminal.
   passes are pinned, and images beyond the budget stay blank (no thrash).
   CSS and SVG images re-decode at paint time; canvas `drawImage` and
   `createImageBitmap` re-decode on demand and keep their own reference.
+- Decode admission (`engine/decodesched.go`): every page image decode
+  (arrival, paint-time redecode, animation) holds one of
+  min(max(GOMAXPROCS, 2), 8) process-wide slots and charges the decoder's
+  working set (`imagecodec.DecodeInfo`, e.g. AVIF padded planes, grid and
+  alpha canvases) against 1 GiB (256 MiB on 32-bit); one page gets at most
+  all slots but one and half the bytes, and waiting pages are served
+  round-robin. Decodes stop when the document goes away. A paint-time
+  redecode runs on the event loop only when it is estimated under 30 ms;
+  slower ones run on a worker and the image appears when done. A redecode
+  that fails is never retried. Images in bands prepainted ahead of the
+  viewport are decoded only when they fit the budget without discarding
+  anything, and are not pinned, so they never keep a visible image blank.
 - Web fonts: 128 MiB per page and 512 MiB per process, counted after
   WOFF/WOFF2 decompression, besides the 64 MiB per-document cap (fetched
   fonts and `new FontFace(data)`).

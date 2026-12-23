@@ -139,3 +139,14 @@
   O(depth)); moving doctype/PI-only fields of Node (Target, Name,
   PublicID, SystemID, TemplateContent, Host) to rareData would shrink
   Node from 272 to ~190 bytes (cross-package API change).
+- From style (:has() invalidation work): `WalkShadowIncluding` allocates
+  its stack slice on every call (`[]*Node{n}` grown by append); style's
+  invalidation walks (`applyDesc`, `dropTree`, `scanInserted`,
+  `insArgNodes`) call it once per mutation record, mostly on one-node
+  subtrees. A small fixed array for the first levels (or a fast path for
+  leaves) would make those calls allocation-free.
+
+## Request from engine (compositor-thread scrolling, threadscroll agent, 2026-12-23)
+- A non-allocating listener check, e.g. `(*Node).HasListener(typ string) (any, nonPassive bool)` or
+  `ListenersIfAny() *ListenerList` returning nil without rare data: engine/compositor.go walks every box
+  for wheel listeners and `Listeners()` allocates rare data for each element it asks.

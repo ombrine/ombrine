@@ -6,9 +6,8 @@ import (
 	"testing"
 )
 
-// Top-level navigations advertise only the codings Stream decodes
-// incrementally, so documents always stream; other requests keep br and
-// zstd.
+// Every request, top-level navigations included, advertises br and zstd:
+// all codings decode incrementally, so documents still stream.
 func TestAcceptEncodingNavigation(t *testing.T) {
 	got := map[string]string{}
 	l := reviewLoader(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -21,7 +20,7 @@ func TestAcceptEncodingNavigation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	want := map[string]string{"/doc": "gzip, deflate", "/frame": "gzip, deflate, br, zstd",
+	want := map[string]string{"/doc": "gzip, deflate, br, zstd", "/frame": "gzip, deflate, br, zstd",
 		"/css": "gzip, deflate, br, zstd", "/xhr": "gzip, deflate, br, zstd"}
 	for p, w := range want {
 		if got[p] != w {

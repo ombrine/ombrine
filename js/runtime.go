@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"weak"
 
 	"golang.org/x/text/collate"
 )
@@ -105,7 +106,7 @@ type Runtime struct {
 	moduleHost      ModuleHost
 	fromAsyncFn     *Object
 	modules         map[string]*moduleRecord
-	timer           *time.Timer
+	timer           *limitTimer
 	apiDepth        int
 	memLimit        int64
 	mem             memStats
@@ -279,6 +280,22 @@ func heapObjectBytes() int64 {
 	return 0
 }
 
+// heapObjectBytesRecent is heapObjectBytes read at most about once per
+// millisecond (runtime/metrics.Read aggregates per-P statistics, a few
+// microseconds), for the baseline an entry records.
+func heapObjectBytesRecent(t time.Time) int64 {
+	now := t.UnixNano()
+	if at := heapRecentAt.Load(); now-at < int64(time.Millisecond) && now >= at {
+		return heapRecent.Load()
+	}
+	h := heapObjectBytes()
+	heapRecent.Store(h)
+	heapRecentAt.Store(now)
+	return h
+}
+
+var heapRecent, heapRecentAt atomic.Int64
+
 func liveHeapBytes() int64 {
 	s := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
 	metrics.Read(s)
@@ -298,110 +315,172 @@ func (rt *Runtime) Global() *Object { return rt.global }
 // enterAPI is called at every public entry point.
 func (rt *Runtime) enterAPI() {
 	if rt.apiDepth == 0 {
+		var now time.Time
+		if rt.timeLimit > 0 || rt.memLimit > 0 {
+			now = time.Now()
+		}
 		rt.interruptMu.Lock()
 		rt.entryEpoch++
 		epoch := rt.entryEpoch
-		rt.interruptMu.Unlock()
 		if rt.timeLimit > 0 {
-			d := rt.timeLimit
-			rt.timer = time.AfterFunc(d, func() { rt.interruptEntry(epoch, "time limit exceeded") })
+			rt.armTimeLimit(epoch, now)
 		}
+		rt.interruptMu.Unlock()
 		if rt.memLimit > 0 {
-			rt.startMemWatch(epoch)
+			rt.startMemWatch(epoch, now)
 		}
 	}
 	rt.apiDepth++
 }
 
+// The limit timers stay armed across entries: an outermost entry (every
+// event handler, timer callback, promise job and call into another
+// frame's realm) only records its epoch and deadline, and the timer, when
+// it fires, checks whether that entry is still running. Starting and
+// stopping a timer per entry cost about a microsecond, which pages
+// calling across realms millions of times paid on every call.
+
+// limitTimer is the time limit timer of a Runtime. Its fields are guarded
+// by Runtime.interruptMu.
+type limitTimer struct {
+	t        *time.Timer
+	armed    bool
+	entry    uint64    // epoch of the entry it watches
+	deadline time.Time // when that entry exceeds the time limit
+}
+
+// armTimeLimit starts the time limit of the entry epoch. rt.interruptMu
+// is held.
+func (rt *Runtime) armTimeLimit(epoch uint64, now time.Time) {
+	lt := rt.timer
+	if lt == nil {
+		lt = &limitTimer{}
+		rt.timer = lt
+	}
+	d := rt.timeLimit
+	lt.entry = epoch
+	lt.deadline = now.Add(d)
+	if lt.armed {
+		return // fires for an earlier entry, then re-arms for this one
+	}
+	lt.armed = true
+	if lt.t == nil {
+		// the timer holds the Runtime weakly: an armed timer must not keep
+		// a discarded Runtime (and its heap) alive until it fires
+		wp := weak.Make(rt)
+		lt.t = time.AfterFunc(d, func() {
+			if rt := wp.Value(); rt != nil {
+				rt.timeLimitFired()
+			}
+		})
+	} else {
+		lt.t.Reset(d)
+	}
+}
+
+func (rt *Runtime) timeLimitFired() {
+	rt.interruptMu.Lock()
+	defer rt.interruptMu.Unlock()
+	lt := rt.timer
+	if lt.entry != rt.entryEpoch {
+		lt.armed = false // that entry returned; none is running
+		return
+	}
+	if rem := time.Until(lt.deadline); rem > 0 {
+		lt.t.Reset(rem) // a later entry: wait for its deadline
+		return
+	}
+	lt.armed = false
+	rt.interruptReason = "time limit exceeded"
+	rt.interruptFlag.Store(flagInterrupt)
+}
+
 // memWatch periodically samples the live heap while script code runs, so
 // that loops making many small allocations (which are not individually
 // charged) are still terminated when the heap exceeds the memory limit.
+// Like the time limit timer it stays armed across entries; entry is the
+// epoch of the entry it watches.
 type memWatch struct {
-	mu      sync.Mutex
-	stopped bool
-	t       *time.Timer
+	mu    sync.Mutex
+	t     *time.Timer
+	armed bool
+	entry uint64
 }
 
 const memWatchInterval = 25 * time.Millisecond
 
-// interruptEntry interrupts the engine entry identified by epoch. The limit
-// timers use it so that a timer firing just as its entry returns cannot
-// terminate the next, unrelated entry.
-func (rt *Runtime) interruptEntry(epoch uint64, reason any) {
-	rt.interruptMu.Lock()
-	if rt.entryEpoch == epoch {
-		rt.interruptReason = reason
-		rt.interruptFlag.Store(flagInterrupt)
-	}
-	rt.interruptMu.Unlock()
-}
-
-func (rt *Runtime) startMemWatch(epoch uint64) {
-	w := &memWatch{}
-	limit := rt.memLimit
-	rt.mem.walkHeap.Store(heapObjectBytes())
+func (rt *Runtime) startMemWatch(epoch uint64, now time.Time) {
+	rt.mem.walkHeap.Store(heapObjectBytesRecent(now))
 	registerActive(rt)
-	var tick func()
-	tick = func() {
-		w.mu.Lock()
-		defer w.mu.Unlock()
-		if w.stopped {
-			return
-		}
-		ceilingCheck()
-		// Ask the Runtime to measure itself when the process heap has grown
-		// a lot since its last measurement: some allocation was not
-		// charged (or another Runtime is allocating; the request is cheap
-		// and rate-limited by the cost of the previous walk).
-		growth := heapObjectBytes() - rt.mem.walkHeap.Load()
-		min := limit / 4
-		if min < 32<<20 {
-			min = 32 << 20
-		}
-		if growth > min {
-			now := time.Now().UnixNano()
-			gap := 10 * rt.mem.walkDur.Load()
-			if gap < int64(100*time.Millisecond) {
-				gap = int64(100 * time.Millisecond)
-			}
-			if now-rt.mem.walkReqAt.Load() > gap {
-				rt.mem.walkReqAt.Store(now)
-				rt.interruptMu.Lock()
-				if rt.entryEpoch == epoch {
-					rt.interruptFlag.CompareAndSwap(0, flagMemCheck)
-				}
-				rt.interruptMu.Unlock()
-			}
-		}
-		w.t = time.AfterFunc(memWatchInterval, tick)
+	w := rt.memWatch
+	if w == nil {
+		w = &memWatch{}
+		rt.memWatch = w
 	}
-	// (tick also assigns w.t, from the timer goroutine, and may already be
-	// running by the time AfterFunc returns)
 	w.mu.Lock()
-	w.t = time.AfterFunc(memWatchInterval, tick)
+	w.entry = epoch
+	if !w.armed {
+		w.armed = true
+		if w.t == nil {
+			wp := weak.Make(rt) // (see armTimeLimit)
+			w.t = time.AfterFunc(memWatchInterval, func() {
+				if rt := wp.Value(); rt != nil {
+					rt.memWatchTick()
+				}
+			})
+		} else {
+			w.t.Reset(memWatchInterval)
+		}
+	}
 	w.mu.Unlock()
-	rt.memWatch = w
 }
 
-func (w *memWatch) stop() {
+func (rt *Runtime) memWatchTick() {
+	rt.interruptMu.Lock()
+	cur := rt.entryEpoch
+	rt.interruptMu.Unlock()
+	w := rt.memWatch
 	w.mu.Lock()
-	w.stopped = true
-	if w.t != nil {
-		w.t.Stop()
+	defer w.mu.Unlock()
+	epoch := w.entry
+	if epoch != cur {
+		w.armed = false // no entry is running
+		return
 	}
-	w.mu.Unlock()
+	limit := rt.memLimit
+	ceilingCheck()
+	// Ask the Runtime to measure itself when the process heap has grown
+	// a lot since its last measurement: some allocation was not
+	// charged (or another Runtime is allocating; the request is cheap
+	// and rate-limited by the cost of the previous walk).
+	growth := heapObjectBytes() - rt.mem.walkHeap.Load()
+	min := limit / 4
+	if min < 32<<20 {
+		min = 32 << 20
+	}
+	if growth > min {
+		now := time.Now().UnixNano()
+		gap := 10 * rt.mem.walkDur.Load()
+		if gap < int64(100*time.Millisecond) {
+			gap = int64(100 * time.Millisecond)
+		}
+		if now-rt.mem.walkReqAt.Load() > gap {
+			rt.mem.walkReqAt.Store(now)
+			rt.interruptMu.Lock()
+			if rt.entryEpoch == epoch {
+				rt.interruptFlag.CompareAndSwap(0, flagMemCheck)
+			}
+			rt.interruptMu.Unlock()
+		}
+	}
+	w.t.Reset(memWatchInterval)
 }
 
 func (rt *Runtime) exitAPI() {
 	rt.apiDepth--
 	if rt.apiDepth == 0 {
-		if rt.timer != nil {
-			rt.timer.Stop()
-			rt.timer = nil
-		}
-		if rt.memWatch != nil {
-			rt.memWatch.stop()
-			rt.memWatch = nil
+		// (the limit timers notice the epoch bump below)
+		if rt.memLimit > 0 || rt.memWatch != nil {
 			unregisterActive(rt)
 		}
 		rt.mem.inNative = false

@@ -29,6 +29,17 @@ type axisTemplate struct {
 	repEnd    int
 	autoFit   bool
 	areas     map[string][2]int // named areas' [start, end] lines (subgrids inherit them clamped)
+	lim       int               // line clamp (limit); 0 = maxLine
+}
+
+// limit is the line clamp of the axis: lines are clamped to
+// [-limit, limit] and there are at most limit explicit tracks. It is
+// maxLine unless the grid did not fit in its fc.TrackMeter.
+func (t *axisTemplate) limit() int {
+	if t.lim > 0 {
+		return min(t.lim, maxLine)
+	}
+	return maxLine
 }
 
 // sizeAt returns the sizing function of the track at line coordinate coord
@@ -53,13 +64,15 @@ type templateSpace struct {
 	avail, minAvail, maxAvail float64
 	pctBase                   float64 // percentage base for track sizes (-1 = indefinite)
 	gap                       float64
+	lim                       int // line clamp (axisTemplate.lim)
 }
 
 // buildTemplate expands a track list into explicit tracks and line names.
 // areaTracks/areaLines describe grid-template-areas along this axis
 // (areaLines maps an area name to its [start, end) explicit lines).
 func buildTemplate(list css.GridTrackList, auto []css.TrackSize, areaTracks int, areaLines map[string][2]int, sp templateSpace) *axisTemplate {
-	t := &axisTemplate{names: map[string][]int{}, auto: auto, repStart: -1, repEnd: -1}
+	t := &axisTemplate{names: map[string][]int{}, auto: auto, repStart: -1, repEnd: -1, lim: sp.lim}
+	maxExplicit := t.limit()
 	if len(t.auto) > maxExplicit {
 		t.auto = t.auto[:maxExplicit]
 	}
@@ -68,7 +81,11 @@ func buildTemplate(list css.GridTrackList, auto []css.TrackSize, areaTracks int,
 			for len(t.lines) <= line {
 				t.lines = append(t.lines, nil)
 			}
-			t.lines[line] = append(t.lines[line], ns...)
+			if t.lines[line] == nil {
+				t.lines[line] = ns[:len(ns):len(ns)] // shared with the style; an append copies
+			} else {
+				t.lines[line] = append(t.lines[line], ns...)
+			}
 		}
 		for _, n := range ns {
 			if n == "" {
@@ -193,6 +210,10 @@ func repeatSize(ts css.TrackSize, base float64) (float64, bool) {
 
 // autoRepeatCount implements §7.2.3.2.
 func autoRepeatCount(list css.GridTrackList, autoIdx int, sp templateSpace) int {
+	maxExplicit := maxLine
+	if sp.lim > 0 {
+		maxExplicit = min(sp.lim, maxLine)
+	}
 	fixed, nonRep := 0.0, 0
 	for i, e := range list.Entries {
 		if i == autoIdx {
@@ -249,7 +270,7 @@ func autoRepeatCount(list css.GridTrackList, autoIdx int, sp templateSpace) int 
 
 // areaLinesFor extracts the [start,end) explicit lines of each named area
 // along one axis, and the number of tracks the areas define.
-func areaLinesFor(a css.GridTemplateAreas, cols bool) (int, map[string][2]int) {
+func areaLinesFor(a css.GridTemplateAreas, cols bool, maxExplicit int) (int, map[string][2]int) {
 	if a.None {
 		return 0, nil
 	}

@@ -182,6 +182,9 @@ type tFile struct {
 	refs    []tRef
 	extra   [][]byte // extra top-level boxes after meta
 	noMdat  bool
+	// shareProps stores identical property boxes once in ipco, with
+	// 16-bit indexes in ipma (files with thousands of items)
+	shareProps bool
 }
 
 func ess(b []byte) tProp { return tProp{b, true} }
@@ -288,19 +291,37 @@ func (f tFile) buildMeta(mdatOff int) []byte {
 	var ipma [][]byte
 	ipma = append(ipma, be32(len(f.items)))
 	idx := 0
+	shared := map[string]int{}
 	for _, it := range f.items {
 		ipma = append(ipma, be16(it.id), []byte{byte(len(it.props))})
 		for _, p := range it.props {
-			ipco = append(ipco, p.box)
-			idx++
-			v := byte(idx)
+			i, ok := shared[string(p.box)]
+			if !ok || !f.shareProps {
+				ipco = append(ipco, p.box)
+				idx++
+				i = idx
+				shared[string(p.box)] = i
+			}
+			if f.shareProps {
+				v := i
+				if p.essential {
+					v |= 0x8000
+				}
+				ipma = append(ipma, be16(v))
+				continue
+			}
+			v := byte(i)
 			if p.essential {
 				v |= 0x80
 			}
 			ipma = append(ipma, []byte{v})
 		}
 	}
-	parts = append(parts, mkbox("iprp", mkbox("ipco", ipco...), mkfull("ipma", 0, 0, ipma...)))
+	ipmaFlags := 0
+	if f.shareProps {
+		ipmaFlags = 1
+	}
+	parts = append(parts, mkbox("iprp", mkbox("ipco", ipco...), mkfull("ipma", 0, ipmaFlags, ipma...)))
 	if len(idat) > 0 {
 		parts = append(parts, mkbox("idat", idat))
 	}

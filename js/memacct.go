@@ -179,6 +179,13 @@ func (rt *Runtime) memCheck(extra int64) bool {
 	if m.walking {
 		return true
 	}
+	if rt.interruptFlag.Load() == flagInterrupt {
+		// the entry is being terminated already: a walk would only be cut
+		// short (and redone on every later allocation, each costing time
+		// proportional to the live heap, until the VM next polls)
+		rt.rearmAfterAbort()
+		return true
+	}
 	// The walk measures what this Runtime can reach, which is part of the
 	// process heap. When the whole heap (live objects plus garbage not yet
 	// swept) fits in the limit, the walk cannot fail: skip it (it costs
@@ -204,6 +211,7 @@ func (rt *Runtime) memCheck(extra int64) bool {
 	n, ok := rt.measure()
 	if !ok {
 		// interrupted: the termination is already on its way
+		rt.rearmAfterAbort()
 		return true
 	}
 	m.live = n
@@ -212,6 +220,18 @@ func (rt *Runtime) memCheck(extra int64) bool {
 	m.usage.Store(u)
 	rt.setTrigger(u)
 	return u+extra <= rt.memLimit
+}
+
+// rearmAfterAbort paces the next memory check after one that did not
+// measure because the entry is being terminated: the charges since the
+// last walk are kept in live (the figure stays an upper bound) and the
+// next check comes after another trigger's worth of charges, not on the
+// very next allocation.
+func (rt *Runtime) rearmAfterAbort() {
+	m := &rt.mem
+	m.live += m.alloc
+	m.alloc = 0
+	rt.setTrigger(m.live + m.inflight)
 }
 
 // setTrigger paces the next walk after a measurement of u bytes.

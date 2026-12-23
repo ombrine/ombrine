@@ -260,8 +260,13 @@ func TestLocationHistory(t *testing.T) {
 		{URL: "http://example.test:8080/abs"},
 		{URL: "http://x.test/", Replace: true},
 		{URL: "http://example.test:8080/dir/page.html?z=2#frag"},
-		{URL: "http://example.test:8080/dir/page.html?q=1#frag", Replace: true},
 	}
+	// location.reload() is a real reload of this navigable, not a replace
+	// navigation (navigation type "reload", reload cache mode).
+	if got := e.HistoryGos; len(got) != 1 || got[0] != 0 {
+		t.Errorf("location.reload: history gos %v, want [0]", got)
+	}
+	e.HistoryGos = nil
 	if len(e.Navigations) != len(want) {
 		t.Fatalf("navigations %v", e.Navigations)
 	}

@@ -95,7 +95,19 @@ type Options struct {
 	// NoFancyUpsampling disables smooth (triangle filter) chroma upsampling
 	// in JPEG and lossy WebP, using pixel replication instead.
 	NoFancyUpsampling bool
+	// Stop, if set, is polled by long-running decoders (AVIF: between
+	// items and tiles, per superblock row and between post-filter
+	// stages); when it returns true the decode fails with an error
+	// wrapping ErrLimit. It must be safe to call from the decoding
+	// goroutine.
+	Stop func() bool
 }
+
+// Stopped reports whether o asks a running decode to stop.
+func (o *Options) Stopped() bool { return o.Stop != nil && o.Stop() }
+
+// ErrStopped is the error of a decode ended by Options.Stop.
+var ErrStopped = Errorf(ErrLimit, "decode stopped")
 
 // Norm returns o with normalized limits.
 func (o Options) Norm() Options {

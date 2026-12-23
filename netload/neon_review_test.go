@@ -436,7 +436,7 @@ func TestNeonWebSocketURLValidation(t *testing.T) {
 			}
 		}()
 		bad := &url.URL{Scheme: "http", Host: "127.0.0.1:8080", Path: "/", RawQuery: "a\nb"}
-		if _, err := l.wsConnect(context.Background(), classPage, bad, "127.0.0.1:8080"); err == nil {
+		if _, err := l.wsConnect(context.Background(), classPage, "", bad, "127.0.0.1:8080"); err == nil {
 			t.Error("wsConnect accepted an invalid URL")
 		}
 	}()

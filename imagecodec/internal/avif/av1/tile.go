@@ -130,6 +130,9 @@ func (d *decoder) decodeTile() {
 	}
 	sbSize4 := Num_4x4_Blocks_Wide[sbSize]
 	for r := t.MiRowStart; r < t.MiRowEnd; r += sbSize4 {
+		if d.opt.Stop != nil && d.opt.Stop() {
+			d.fail(common.ErrStopped)
+		}
 		// clear_left_context()
 		for p := 0; p < s.NumPlanes; p++ {
 			clear(t.LeftLevelContext[p])

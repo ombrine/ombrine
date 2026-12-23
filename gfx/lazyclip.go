@@ -25,6 +25,10 @@ const (
 	// lazyMaxLines bounds the edges a lazy clip keeps (bigger paths are
 	// rasterized at once, with the interrupt polling of the eager path)
 	lazyMaxLines = 1 << 18
+	// lazyIndexSlack is the edge and bucket memory a lazy clip may keep
+	// beyond the size of the eager (box-sized) mask; past it the clip is
+	// rasterized at once (see newLazyMask)
+	lazyIndexSlack = 16 << 10
 )
 
 type lazyMask struct {
@@ -34,6 +38,7 @@ type lazyMask struct {
 	lines  []geom.Point
 	bucket [][]int32 // per chunk: indices of the lines crossing its rows
 	chunks []lazyChunk
+	nidx   int // bucket entries (sum of len(bucket[i]))
 }
 
 type lazyChunk struct {
@@ -43,9 +48,22 @@ type lazyChunk struct {
 
 var rasPool = sync.Pool{New: func() any { return new(rasterizer) }}
 
-// newLazyMask flattens p under m for box; nil when the path has no edges
-// in box or is too big to keep.
-func newLazyMask(p *Path, m geom.Matrix, rule FillRule, box image.Rectangle, old *clipRegion) *lazyMask {
+// newLazyMask flattens p under m for box. It returns nil when the path has
+// no edges in box, and eager when the caller should rasterize the clip at
+// once instead: a lazy mask keeps its edges plus, per chunk of rows, the
+// indices of the edges crossing it, which for a path of many tall edges
+// (a 20000-point zigzag polygon over a narrow box: megabytes) is far more
+// than the box-sized mask the eager path keeps. Recording and the clip
+// cache charge what a lazy mask holds (bytes), but a page can repeat such
+// clips, so the index may not exceed the eager mask by more than
+// lazyIndexSlack.
+func newLazyMask(p *Path, m geom.Matrix, rule FillRule, box image.Rectangle, old *clipRegion) (lm *lazyMask, eager bool) {
+	if 32*len(p.pts) > box.Dx()*box.Dy()+lazyIndexSlack {
+		// about an edge per point (fewer when culled or horizontal,
+		// more for curves): most likely too many edges for the box
+		// (decided before flattening, which eager does again)
+		return nil, true
+	}
 	cull := geom.Rect{Min: geom.Point{X: float64(box.Min.X), Y: float64(box.Min.Y)}, Max: geom.Point{X: float64(box.Max.X), Y: float64(box.Max.Y)}}
 	var lines []geom.Point
 	tooMany := false
@@ -59,8 +77,11 @@ func newLazyMask(p *Path, m geom.Matrix, rule FillRule, box image.Rectangle, old
 		}
 		lines = append(lines, a, b)
 	})
-	if tooMany || len(lines) == 0 {
-		return nil
+	if tooMany {
+		return nil, true
+	}
+	if len(lines) == 0 {
+		return nil, false
 	}
 	// The eager path shrinks a clip to the bounds of its nonzero coverage,
 	// and painters size layers and effect regions from ClipBounds; the
@@ -75,26 +96,56 @@ func newLazyMask(p *Path, m geom.Matrix, rule FillRule, box image.Rectangle, old
 		int(math.Ceil(clampCoord(maxX))), int(math.Ceil(clampCoord(maxY))))
 	box = box.Intersect(eb)
 	if box.Empty() {
-		return nil
+		return nil, false
 	}
 	nc := (box.Dy() + lazyRows - 1) / lazyRows
-	lm := &lazyMask{box: box, rule: rule, lines: lines, bucket: make([][]int32, nc), chunks: make([]lazyChunk, nc)}
-	if old.masked() {
-		lm.old = old
-	}
-	for k := 0; k < len(lines); k += 2 {
+	// chunk range [c0, c1) of the edge at lines[k] (empty outside box)
+	span := func(k int) (int, int) {
 		a, b := lines[k], lines[k+1]
 		y0, y1 := math.Min(a.Y, b.Y), math.Max(a.Y, b.Y)
 		if !(y1 > float64(box.Min.Y)) || !(y0 < float64(box.Max.Y)) {
-			continue
+			return 0, 0
 		}
-		c0 := int(math.Floor(math.Max(y0, float64(box.Min.Y)))) - box.Min.Y
-		c1 := int(math.Ceil(math.Min(y1, float64(box.Max.Y)))) - box.Min.Y
-		for c := c0 / lazyRows; c <= (c1-1)/lazyRows && c < nc; c++ {
+		r0 := int(math.Floor(math.Max(y0, float64(box.Min.Y)))) - box.Min.Y
+		r1 := int(math.Ceil(math.Min(y1, float64(box.Max.Y)))) - box.Min.Y
+		return r0 / lazyRows, min((r1-1)/lazyRows+1, nc)
+	}
+	// size the index before building it
+	nidx := 0
+	counts := make([]int32, nc)
+	for k := 0; k < len(lines); k += 2 {
+		c0, c1 := span(k)
+		for c := c0; c < c1; c++ {
+			counts[c]++
+		}
+		nidx += max(c1-c0, 0)
+	}
+	if lazyIndexBytes(len(lines), nidx, nc) > box.Dx()*box.Dy()+lazyIndexSlack {
+		return nil, true
+	}
+	lm = &lazyMask{box: box, rule: rule, lines: lines, bucket: make([][]int32, nc), chunks: make([]lazyChunk, nc), nidx: nidx}
+	if old.masked() {
+		lm.old = old
+	}
+	// one backing array for all buckets, each sized exactly
+	idx := make([]int32, 0, nidx)
+	for c, n := range counts {
+		lm.bucket[c] = idx[len(idx) : len(idx) : len(idx)+int(n)]
+		idx = idx[:len(idx)+int(n)]
+	}
+	for k := 0; k < len(lines); k += 2 {
+		c0, c1 := span(k)
+		for c := c0; c < c1; c++ {
 			lm.bucket[c] = append(lm.bucket[c], int32(k))
 		}
 	}
-	return lm
+	return lm, false
+}
+
+// lazyIndexBytes is the memory of the edges (npts points) and the chunk
+// index (nidx entries over nc chunks) of a lazy mask.
+func lazyIndexBytes(npts, nidx, nc int) int {
+	return 16*npts + 4*nidx + (24+32)*nc
 }
 
 // row returns the coverage of pixels [x0, x0+n) of row y (inside box).
@@ -135,10 +186,16 @@ func (lm *lazyMask) render(i int) []uint8 {
 	return pix
 }
 
-// bytes estimates the memory a lazy mask holds or may hold (a quarter of
-// its area: callers rarely touch all of it).
+// bytes estimates the memory a lazy mask holds or may hold: its edges and
+// chunk index plus a quarter of its area (callers rarely touch all of it;
+// fullBytes counts all of it).
 func (lm *lazyMask) bytes() int {
-	return lm.box.Dx()*lm.box.Dy()/4 + 16*len(lm.lines) + 32*len(lm.chunks)
+	return lm.box.Dx()*lm.box.Dy()/4 + lazyIndexBytes(len(lm.lines), lm.nidx, len(lm.chunks))
+}
+
+// fullBytes is bytes with every chunk rasterized.
+func (lm *lazyMask) fullBytes() int {
+	return lm.box.Dx()*lm.box.Dy() + lazyIndexBytes(len(lm.lines), lm.nidx, len(lm.chunks))
 }
 
 // lazyMinArea is the clip box area from which path clips are lazy

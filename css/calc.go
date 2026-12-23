@@ -184,7 +184,7 @@ func (n *CalcNode) evalD(c *lengthCtx, base float64, depth int) float64 {
 		}
 		return v
 	case CalcSiblingIndex, CalcSiblingCount:
-		return float64(treeCount(c.el, n.Op))
+		return float64(treeCountCached(c.sib, c.el, n.Op))
 	case CalcKeyword:
 		return c.keywordValue(n)
 	case CalcSize:
@@ -580,7 +580,7 @@ func simplifyCalc(n *CalcNode, env calcEnv, depth int) *CalcNode {
 			return calcVal(1, UnitNumber)
 		}
 		if env.lc != nil && env.lc.el != nil {
-			return calcVal(float64(treeCount(env.lc.el, n.Op)), UnitNumber)
+			return calcVal(float64(treeCountCached(env.lc.sib, env.lc.el, n.Op)), UnitNumber)
 		}
 		return n
 	case CalcKeyword:
@@ -708,6 +708,11 @@ func foldableUnit(args []*CalcNode) (Unit, bool) {
 // simplifySum flattens nested sums and combines values of the same unit.
 func simplifySum(args []*CalcNode, depth int) *CalcNode {
 	var terms []*CalcNode
+	// nums holds the positions of the numeric terms, one per unit: a
+	// value merges into it in O(units), not by scanning every term
+	// (quadratic in sums of many unresolved terms)
+	var numBuf [8]int
+	nums := numBuf[:0]
 	var add func(t *CalcNode, d int)
 	add = func(t *CalcNode, d int) {
 		if t != nil && t.Op == CalcSum && d < maxCalcDepth {
@@ -717,12 +722,13 @@ func simplifySum(args []*CalcNode, depth int) *CalcNode {
 			return
 		}
 		if t.isNum() {
-			for i, v := range terms {
-				if v.isNum() && v.Unit == t.Unit {
+			for _, i := range nums {
+				if v := terms[i]; v.Unit == t.Unit {
 					terms[i] = calcVal(v.Value+t.Value, v.Unit)
 					return
 				}
 			}
+			nums = append(nums, len(terms))
 		}
 		terms = append(terms, t)
 	}

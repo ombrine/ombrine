@@ -113,3 +113,38 @@ func TestSubstringSharesUnits(t *testing.T) {
 		t.Fatal("non-ASCII shared substring")
 	}
 }
+
+// A rope whose flattening joins a surrogate pair at an inner seam has an
+// upper-bound byte length; appending it to an ASCII string through the
+// append-buffer paths (new buffer, in-place extend, rope tail) must not
+// trust that bound (it used to leave two NUL bytes past the end).
+func TestStringAppendBufferRopeSeam(t *testing.T) {
+	rt := New()
+	src := `
+var tail = "x".repeat(100) + "\ud83d\ude00" + "y".repeat(100);
+function rope() { return ("x".repeat(100) + "\ud83d") + ("\ude00" + "y".repeat(100)); }
+var out = [];
+// new buffer
+var s1 = "A".repeat(10) + rope(), w1 = "A".repeat(10) + tail;
+// extend in place
+var a = "A".repeat(5); a += "AAAAA" + "B".repeat(60);
+var w2 = a + tail, s2 = a + rope();
+// rope with a buffered right tail
+var t = "Z".repeat(5000) + ("A".repeat(60) + "B");
+var w3 = t + tail, s3 = t + rope();
+[[s1, w1], [s2, w2], [s3, w3]].forEach(function (p, i) {
+	var s = p[0], w = p[1];
+	if (s !== w || s.length !== w.length || s.indexOf("\0") !== -1 ||
+	    JSON.stringify(s) !== JSON.stringify(w) || Object.keys({[s]: 1})[0] !== w ||
+	    !(s + "!").endsWith("y!"))
+		out.push("case " + i + ": " + JSON.stringify(s.slice(-6)));
+});
+out.join("; ")`
+	v, err := rt.RunScript("seam.js", src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rt.ToGoString(v); got != "" {
+		t.Fatal(got)
+	}
+}

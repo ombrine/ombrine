@@ -133,10 +133,12 @@ func (wk *workerScope) runLoop() {
 	for !h.terminated.Load() && !wk.closing && !w.closed {
 		if thaw := h.group.frozenWait(); thaw != nil {
 			// the page is in the back/forward cache: nothing runs
+			h.group.leaveRun()
 			select {
 			case <-thaw:
 			case <-l.stop:
 			}
+			h.group.enterRun()
 			continue
 		}
 		if fn := l.pop(); fn != nil {
@@ -180,11 +182,13 @@ func (wk *workerScope) runLoop() {
 			}
 		}
 		timer.Reset(d)
+		h.group.leaveRun() // idle: the loop checks for a freeze before running anything
 		select {
 		case <-l.wake:
 		case <-timer.C:
 		case <-l.stop:
 		}
+		h.group.enterRun()
 	}
 }
 
@@ -254,6 +258,8 @@ func (h *workerHost) Console(level, s string) {
 // script, then run the event loop.
 func (h *workerHandle) run() {
 	defer h.finish()
+	h.group.enterRun() // may run script until it waits (bfcache.go)
+	defer h.group.leaveRun()
 	var w *Window
 	defer func() {
 		if r := recover(); r != nil {
@@ -344,6 +350,9 @@ func (w *Window) fetchWorkerScript() (string, *url.URL, error) {
 	if ld == nil {
 		return "", nil, fmt.Errorf("no loader")
 	}
+	if !w.freezeGate() {
+		return "", nil, errWorkerTerminated
+	}
 	ctx, cancel := context.WithTimeout(w.ctx, workerFetchTimeout)
 	defer cancel()
 	resp, err := secfetch.Fetch(ctx, ld, secfetch.Request{URL: u, Dest: netload.DestScript, Mode: secfetch.SameOrigin,
@@ -415,7 +424,8 @@ func moduleGraphError(rt *js.Runtime, err error) bool {
 
 // importScript fetches one importScripts() URL: "no-cors" mode, a
 // JavaScript MIME type required for HTTP(S) responses. It returns the
-// source, the response URL and whether the response is opaque (its
+// source, the URL to name the script by (the response URL, or the request
+// URL for an opaque response) and whether the response is opaque (its
 // errors are muted).
 func (w *Window) importScript(u *url.URL) (string, string, bool, error) {
 	org := w.effOrigin()
@@ -429,6 +439,9 @@ func (w *Window) importScript(u *url.URL) (string, string, bool, error) {
 	ld := w.host.Loader()
 	if ld == nil {
 		return "", "", false, fmt.Errorf("no loader")
+	}
+	if !w.freezeGate() {
+		return "", "", false, errWorkerTerminated
 	}
 	ctx, cancel := context.WithTimeout(w.ctx, workerFetchTimeout)
 	defer cancel()
@@ -446,10 +459,13 @@ func (w *Window) importScript(u *url.URL) (string, string, bool, error) {
 		return "", "", false, fmt.Errorf("non-JavaScript MIME type %q", resp.Header.Get("Content-Type"))
 	}
 	final := u.String()
-	if resp.URL != nil {
+	muted := resp.Tainting == secfetch.Opaque
+	if resp.URL != nil && !muted {
+		// (a muted script keeps its request URL: script must not learn
+		// where a cross-origin redirect led, e.g. from stack traces)
 		final = resp.URL.String()
 	}
-	return decodeUTF8BOM(resp.Body), final, resp.Tainting == secfetch.Opaque, nil
+	return decodeUTF8BOM(resp.Body), final, muted, nil
 }
 
 // ---------------------------------------------------------------------------

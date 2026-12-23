@@ -731,9 +731,9 @@ func (w *Window) sheetObject(s *css.Stylesheet, owner *dom.Node, ownerRule *rule
 		return o.Value()
 	}
 	h := &sheetHost{w: w, sheet: s, owner: owner, ownerRule: ownerRule}
-	// anything that is not an inline <style> sheet counts as fetched
-	// (fail closed)
-	h.fetched = ownerRule != nil || owner == nil || owner.LocalName == "link"
+	// anything that is not the very sheet parsed from an inline
+	// <style>'s text counts as fetched (fail closed)
+	h.fetched = ownerRule != nil || owner == nil || !w.inlineSheet(s, owner)
 	h.originClean() // record the provenance now if the host knows it
 	o := w.rt.NewHostObject(w.classes["CSSStyleSheet"].JS, h)
 	w.sheetObjs[s] = o
@@ -822,7 +822,6 @@ func (w *Window) deleteRule(c *Call, sheet *sheetHost, parent *ruleHost, list *[
 	w.rulesChanged(sheet, parent, r)
 }
 
-// documentSheets maps the resolver's author sheets to their owner nodes.
 // docSheetsCache memoizes documentSheets: document.styleSheets reads
 // (length, then each index, often in a loop) would otherwise walk the
 // document twice per access. The result depends only on the document
@@ -836,83 +835,50 @@ type docSheetsCache struct {
 	key    uint64 // style.Resolver.SheetsKey
 	gen    uint64
 	url    string
-	sheets []*css.Stylesheet
-	nodes  []*dom.Node
+	sheets []style.SheetOwner
 }
 
-// documentSheets returns the document's style sheets in order with their
-// owner nodes. The slices are shared: callers must not modify them.
-func (w *Window) documentSheets() ([]*css.Stylesheet, []*dom.Node) {
+// documentSheets returns the document's style sheets in order, each with
+// the owner node the resolver took it from (style.SheetOwners: never
+// paired by position). The slice is shared: callers must not modify it.
+func (w *Window) documentSheets() []style.SheetOwner {
 	r := w.host.Resolver()
-	if r == nil || w.doc == nil {
-		return nil, nil
+	if r == nil || w.doc == nil || r.Doc != w.doc {
+		// the resolver styles another document: none of its sheets
+		// belongs to this one
+		return nil
 	}
 	c := &w.docSheets
 	url := w.doc.URL
 	// key: the resolver's sheet lists did not change (style.SheetsKey),
 	// whatever else the document's mutations did
-	var key uint64
-	if r.Doc == w.doc {
-		key = r.SheetsKey()
-	}
+	key := r.SheetsKey()
 	if c.ok && c.res == r && c.doc == w.doc && (c.ver == w.doc.Version || key != 0 && c.key == key) && c.gen == r.SheetsGeneration() && c.url == url {
-		return c.sheets, c.nodes
+		return c.sheets
 	}
-	s, n := w.computeDocumentSheets(r)
-	*c = docSheetsCache{ok: true, res: r, doc: w.doc, ver: w.doc.Version, key: key, gen: r.SheetsGeneration(), url: url, sheets: s, nodes: n}
-	return s, n
-}
-
-func (w *Window) computeDocumentSheets(r *style.Resolver) ([]*css.Stylesheet, []*dom.Node) {
-	sheets := r.Sheets()
-	var nodes []*dom.Node
-	if r.Doc == w.doc {
-		nodes = r.SheetNodes()
-	} else {
-		nodes = style.StyleSheetNodes(w.doc)
-	}
-	var cand []*dom.Node
-	for _, n := range nodes {
-		if n.LocalName == "style" {
-			if t, ok := n.GetAttribute("type"); ok && t != "" && !strings.EqualFold(strings.TrimSpace(t), "text/css") {
-				continue
-			}
-		}
-		cand = append(cand, n)
-	}
-	var outS []*css.Stylesheet
-	var outN []*dom.Node
-	si := 0
-	for ci, n := range cand {
-		if si >= len(sheets) {
-			break
-		}
-		if n.LocalName == "link" {
-			remainingNodes := len(cand) - ci
-			remainingSheets := len(sheets) - si
-			href := n.ResolveURLAttr("href")
-			if remainingSheets < remainingNodes && sheets[si].BaseURL != href {
-				continue // link not loaded
-			}
-		}
-		outS = append(outS, sheets[si])
-		outN = append(outN, n)
-		si++
-	}
-	return outS, outN
+	s := r.SheetOwners()
+	*c = docSheetsCache{ok: true, res: r, doc: w.doc, ver: w.doc.Version, key: key, gen: r.SheetsGeneration(), url: url, sheets: s}
+	return s
 }
 
 func (w *Window) sheetForNode(n *dom.Node) js.Value {
 	if !n.IsConnected() {
 		return js.Null
 	}
-	sheets, nodes := w.documentSheets()
-	for i, x := range nodes {
-		if x == n {
-			return w.sheetObject(sheets[i], n, nil)
+	for _, o := range w.documentSheets() {
+		if o.Node == n {
+			return w.sheetObject(o.Sheet, n, nil)
 		}
 	}
 	return js.Null
+}
+
+// inlineSheet reports whether s is the sheet parsed from the text of the
+// <style> element n (decided by identity in the resolver, never from n's
+// tag or position).
+func (w *Window) inlineSheet(s *css.Stylesheet, n *dom.Node) bool {
+	r := w.host.Resolver()
+	return r != nil && r.InlineSheet(s, n)
 }
 
 // originClean reports whether a style sheet's rules may be read
@@ -1098,23 +1064,23 @@ func (w *Window) installStyleSheets() {
 	w.copyArrayMethods(ssl)
 	ssl.Method("item", 1, func(c *Call) js.Value {
 		c.Need(1)
-		sheets, nodes := w.documentSheets()
+		sheets := w.documentSheets()
 		i := int(c.ULong(0))
 		if i >= len(sheets) {
 			return js.Null
 		}
-		return w.sheetObject(sheets[i], nodes[i], nil)
+		return w.sheetObject(sheets[i].Sheet, sheets[i].Node, nil)
 	})
 	w.classes["Document"].Getter("styleSheets", func(c *Call) js.Value {
 		if w.styleSheetList == nil {
-			w.styleSheetList = w.NewList(ssl, &lenHost{func() int { s, _ := w.documentSheets(); return len(s) }}, &ListHooks{
-				Length: func() int { s, _ := w.documentSheets(); return len(s) },
+			w.styleSheetList = w.NewList(ssl, &lenHost{func() int { return len(w.documentSheets()) }}, &ListHooks{
+				Length: func() int { return len(w.documentSheets()) },
 				Item: func(i int) js.Value {
-					sheets, nodes := w.documentSheets()
+					sheets := w.documentSheets()
 					if i < 0 || i >= len(sheets) {
 						return js.Null
 					}
-					return w.sheetObject(sheets[i], nodes[i], nil)
+					return w.sheetObject(sheets[i].Sheet, sheets[i].Node, nil)
 				},
 			})
 		}

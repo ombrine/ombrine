@@ -48,3 +48,27 @@ func BenchmarkCustomProps180x5k(b *testing.B) {
 		}
 	}
 }
+
+// BenchmarkCustomPropReinherit: a script sets a custom property on the
+// root of customPropsDoc on every frame (--scroll-y). Every element
+// re-declares 180 custom properties with the values it inherits (sharing
+// its parent's set), none of them the changed one: the elements that do
+// not read it take the new set in place (reinherit.go) instead of being
+// recomputed. (--vw shares its bloom bit with declared names: the
+// declared-name check must be exact.)
+func BenchmarkCustomPropReinherit(b *testing.B) {
+	for _, name := range []string{"--scroll-y", "--vh", "--vw"} {
+		b.Run(name, func(b *testing.B) {
+			doc := customPropsDoc(5000)
+			r := newFullyTracked(doc)
+			styleAll(doc, r)
+			root := doc.DocumentElement()
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				root.SetAttribute("style", fmt.Sprintf("%s: %dpx", name, i))
+				styleAll(doc, r)
+			}
+		})
+	}
+}

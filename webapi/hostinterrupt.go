@@ -140,3 +140,39 @@ func (w *Window) hostHook(f func() js.Value) (js.Value, bool, error) {
 	}
 	return v, true, nil
 }
+
+// AwaitBlocking waits up to d for done while the event loop is blocked on
+// the engine's behalf (its parser waiting for a parser-blocking script or
+// a script-blocking style sheet). Inside script (document.write wrote
+// the element) the wait polls for an interrupt (Stop, page close, the
+// script time limit), as a synchronous XHR does, and gives up on one.
+// It reports whether done closed. Owning goroutine only.
+func (w *Window) AwaitBlocking(done <-chan struct{}, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	if w.hostPoll.calls == 0 && w.depth == 0 {
+		select {
+		case <-done:
+			return true
+		case <-t.C:
+			return false
+		}
+	}
+	if w.hostPoll.intr != nil {
+		return false
+	}
+	tick := time.NewTicker(blockingPoll)
+	defer tick.Stop()
+	for {
+		select {
+		case <-done:
+			return true
+		case <-t.C:
+			return false
+		case <-tick.C:
+			if w.pollInterrupt() {
+				return false
+			}
+		}
+	}
+}

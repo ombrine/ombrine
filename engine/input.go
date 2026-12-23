@@ -173,6 +173,7 @@ func (p *Page) resize(w, h int) {
 	if w == p.devW && h == p.devH {
 		return
 	}
+	p.comp.invalidate()
 	p.devW, p.devH = w, h
 	if p.cur != nil {
 		p.cur.viewportChanged()

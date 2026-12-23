@@ -790,13 +790,14 @@ instruction encoding or a lower limit would shrink that.
   stubs, retained scopes) plus functions published later (codeCacheGrow);
   it was 3 bytes per source byte, up to 35x under. TestCodeCacheAccounting.
 - PrecompileScript recovers panics (TestPrecompilePanic).
-- Open (semantics, eager and lazy alike): a function that references an
+- Fixed (2026-12-23, external review P3-7): a function that references an
   Annex B block function declared after it in the enclosing function
   (`function F(){ function G(){ return typeof y } { function y(){} } return G() }`)
-  resolves `y` globally (spec: F's var binding, "function" after the
-  block); re-analysis of the lazily compiled G then finds the binding and
-  marks it captured after F was compiled, which lazyVerify reports as
-  "changed its enclosing scopes". Serialized now, but still wrong.
+  resolved `y` globally in the analysis but to F's register at code
+  generation (reading/writing G's own frame). The Annex B var binding is
+  now always captured (and earlyRef), and `compiler.resolve` refuses a
+  register binding of another function (internal error, never a wrong
+  frame). TestAnnexBLateBlockFunctionCaptured.
 
 ## Error stacks (news dogfix, 2026-12-23)
 - Round-1 bug 2b (Error creation O(line length)) was already fixed by the
@@ -812,3 +813,57 @@ instruction encoding or a lower limit would shrink that.
   Also honours the constructorOpt argument and throws TypeError on
   non-extensible objects and proxies (Chromium). Edits: errors.go and the
   captureStackTrace closure in builtins_core.go (one call).
+
+## External security review fixes (2026-12-23)
+Tests in `js/limits_escape_test.go` (plus TestStringAppendBufferRopeSeam).
+- memCheck does not walk while the entry is already being terminated and
+  re-arms the trigger after an aborted walk (it used to walk on every
+  allocation); opNewObject/opNewArray/opClosure poll the interrupt, so long
+  literals and declaration prologues stop at the limit.
+- Compile memory: the sources' interrupt hook (`compilePoll`) charges 32
+  bytes per poll as memory in flight between beginCompile and its end
+  (real bundles allocate 55-90 bytes per poll); the syntax tree is
+  reachable from no root, so it was only bounded by the time limit.
+- Lazy-compilation free-name lists have a per-analysis budget (64K + 1 per
+  source byte; real bundles use < 0.03 per byte); past it the analysis
+  compiles eagerly.
+- JSON.parse charges its member/element stack growth and fills objects of
+  more than 4096 members in batches; `match(/g/)` charges its results.
+- URI encode/decode/unescape poll and charge by iteration count.
+- concatStrings flattens a small rope before the append-buffer paths (a
+  rope's byte length is an upper bound when a surrogate pair joins inside).
+
+## Cloudflare challenge CPU (turnstile perf, 2026-12-23)
+Measured on stackoverflow.com's managed challenge and the Turnstile widget
+of dash.cloudflare.com/login, with an instrumented build that counts
+instructions per function and opcode, slow-layer fallbacks, native calls
+and throws. The time goes to interpreting obfuscated code. There was no
+exception storm (about 2.5k throws per attempt) and no probe failing and
+retrying, but the patterns hit slow paths:
+- `switch` over string cases with `case x||(x=decode("...")):` labels
+  (the proof-of-work hash dispatches through about 110 cases): the
+  discriminant was reloaded for each case, `===` on two equal-length flat
+  strings fell back to the slow layer, and `x||(...)` took two
+  instructions. Now `opCaseJump` (one instruction per case test), flat
+  string compare in `fastStrictEquals`, and `f:getenv+jumpiftruekeep`.
+- Bitwise ops on uint32 values (>= 2^31, everywhere in hash code) fell
+  back to the slow layer: the fast layer now takes |x| <= 2^53.
+- Constants written as `2840^~-63736^41253`, `void(…)` and `K ^ key`:
+  number-only operator trees are folded at compile time (`foldNumber`,
+  evaluated with the interpreter's own `numBinop`), `void <constant>` is
+  one `undef`, and `[getenv(chk)][bitxor]` are fused.
+- `o["k"]` / ``o[`k`]`` are compiled as `o.k` (analyzer rewrite,
+  `staticMemberKey`); `o[k]` with a string-valued k goes through a small
+  VM-wide keyed inline cache (`keyedGet`) instead of a map lookup per read.
+- Every outermost entry (each event, timer, microtask checkpoint and
+  call into another frame's realm) started and stopped two timers and read
+  runtime/metrics: about 1.5 µs, 11% of the challenge's CPU. The limit
+  timers now stay armed across entries and check the entry epoch when they
+  fire (they hold the Runtime weakly); the heap baseline is read at most
+  once per millisecond.
+Left (interpreter-wide, for the register-VM work): plain dispatch is still
+most of the time (an attempt of the Turnstile widget is ~20 s here, ~2 s in
+Chromium), then GC (~20%: array literals per call in the obfuscator's call
+proxies, `[a,b,c]` then `t[0]`), then `newarray` always running in the
+slow layer. The widget fails and retries here, and so does headless
+Chromium on the same page (not a perf problem).

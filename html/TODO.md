@@ -13,18 +13,18 @@
   with both scripting modes): 3902/3904 in spec-compatible mode. The only
   failure is tests1.dat:1129, a 1041-byte attribute name dropped by
   `Limits.MaxAttrNameLen` (1 KiB).
-- html5lib tokenizer tests: 7042/7042 in spec-compatible mode
-  (`KeepControlChars`). 4 tests are skipped because their input contains
+- html5lib tokenizer tests: 7042/7042 in the default (spec) mode. 4 tests are skipped because their input contains
   lone surrogates, which Go strings can't represent.
 
 ## Deliberate drops (policy: drop pathological input)
-All of these are configurable through `ParseOptions.Limits` and
-`ParseOptions.KeepControlChars`:
-- Control characters (except tab/LF/FF/CR) and Unicode noncharacters are
-  stripped from input text and from numeric character references. NUL
-  becomes U+FFFD or is dropped, as the spec says. This fails 7
-  entities01.dat tests ×2 (e.g. `&#x0081;`, `&#x10FFFE;`) and 267 tokenizer
-  tests. All of them pass with `KeepControlChars: true`.
+All of these are configurable through `ParseOptions.Limits`:
+- Control characters and noncharacters are kept, as the spec says (parse
+  errors only); NUL becomes U+FFFD or is dropped. They used to be stripped
+  before tokenising, which turned `<scr\x01ipt>` into a live script and
+  `one\x01rror=` into an event handler (markup a sanitizer rightly treats as
+  inert), and put the parser out of step with the preload scanner. The old
+  policy remains as the opt-in `ParseOptions.StripControlChars` (no engine
+  caller); text rendering ignores the characters (gfx/text shaping).
 - Open-element depth limit is 512. Deeper start tags are ignored (their
   text goes to the deepest allowed element). Raw-text elements (script,
   style, textarea, title, ...) are always inserted, so the tokenizer state

@@ -583,6 +583,7 @@ func runIncremental(src string, seed int64, steps int, vp Viewport, paint bool, 
 	// LAYOUT_INCR_NOPAINT set, the other steps are those of runs made
 	// before they existed (lab replays)
 	prng := rand.New(rand.NewSource(seed ^ 0x5eed))
+	crng := rand.New(rand.NewSource(seed ^ 0xc7e1))
 	noPaint := os.Getenv("LAYOUT_INCR_NOPAINT") != ""
 	doc := html.ParseString(src, html.ParseOptions{})
 	r := style.NewResolver(doc)
@@ -650,6 +651,12 @@ func runIncremental(src string, seed int64, steps int, vp Viewport, paint bool, 
 			for i := 0; i < n; i++ {
 				log = append(log, fmt.Sprintf("step %d: %s", s, m.mutate()))
 			}
+			// form control state (not a DOM mutation), from its own source
+			if crng.Intn(3) == 0 {
+				if d := controlStep(crng, m); d != "" {
+					log = append(log, fmt.Sprintf("step %d: %s", s, d))
+				}
+			}
 		}
 		g := tr.guess()
 		if incrTrace != nil {
@@ -700,13 +707,165 @@ func runIncremental(src string, seed int64, steps int, vp Viewport, paint bool, 
 	return ""
 }
 
+// controlStep changes the state of a random form control (value,
+// checkedness, selectedness: no mutation record) and returns its
+// description ("" when there is none).
+func controlStep(rng *rand.Rand, m *mutator) string {
+	els, _ := m.nodes()
+	var ctls []*dom.Node
+	for _, e := range els {
+		if e.IsHTMLElement("input") || e.IsHTMLElement("textarea") || e.IsHTMLElement("select") {
+			ctls = append(ctls, e)
+		}
+	}
+	if len(ctls) == 0 {
+		return ""
+	}
+	c := ctls[rng.Intn(len(ctls))]
+	switch {
+	case c.IsHTMLElement("select"):
+		opts := c.Options()
+		if len(opts) == 0 {
+			return ""
+		}
+		i := rng.Intn(len(opts))
+		c.SetSelectedIndex(i)
+		return fmt.Sprintf("<select>.selectedIndex = %d", i)
+	case rng.Intn(3) == 0:
+		c.SetChecked(!c.Checked())
+		return "<input>.checked toggled"
+	default:
+		v := incrWords[rng.Intn(len(incrWords))]
+		_ = c.SetValue(v)
+		return fmt.Sprintf("<%s>.value = %q", c.LocalName, v)
+	}
+}
+
+// controlsPage: product cards with form controls (an add-to-basket
+// submit input, a quantity select, a text field) in a wrapping flex grid.
+func controlsPage(n int) string {
+	var sb strings.Builder
+	sb.WriteString(`<!doctype html><style>
+body{font:13px sans-serif;margin:8px}
+.grid{display:flex;flex-wrap:wrap;gap:8px}
+.card{width:180px;border:1px solid #ddd;padding:6px}
+.btn{position:relative;display:inline-block;background:#fd0;border-radius:8px}
+.btn input{position:absolute;inset:0;opacity:.01}
+input[type=text]{width:120px}
+</style><form><div class="grid">`)
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&sb, `<div class="card"><div class="t">Item %d</div><span class="btn"><input type="submit" value="Add %d"><span>Add to basket</span></span>`, i, i)
+		switch i % 4 {
+		case 0:
+			sb.WriteString(`<select><option>1</option><option>2</option><option>a longer quantity</option></select>`)
+		case 1:
+			sb.WriteString(`<input type="text" placeholder="note"><label><input type="checkbox"> gift</label>`)
+		case 2:
+			sb.WriteString(`<textarea rows="2" placeholder="review"></textarea>`)
+		default:
+			sb.WriteString(`<input type="radio" name="r"><input type="range"><input type="color">`)
+		}
+		sb.WriteString(`</div>`)
+	}
+	sb.WriteString(`</div></form>`)
+	return sb.String()
+}
+
+// collapsePage: border-collapse tables (with differing cell, row, column
+// and table borders, spans and a nested table) between paragraphs.
+func collapsePage(n int) string {
+	var sb strings.Builder
+	sb.WriteString(`<!doctype html><style>
+body{font:13px sans-serif;margin:8px}
+table{border-collapse:collapse;border:3px solid #333;margin:6px 0}
+td,th{border:1px solid #999;padding:2px 4px}
+tr.hot td{border-bottom:4px double red}
+col.w{border-left:5px solid blue}
+td.thick{border:6px groove green}
+table.sep{border-collapse:separate;border-spacing:2px}
+</style>`)
+	for i := 0; i < n; i++ {
+		fmt.Fprintf(&sb, `<p>Paragraph %d before the table.</p><table><colgroup><col><col class="w"><col></colgroup><thead><tr><th>A</th><th>B</th><th>C</th></tr></thead><tbody>`, i)
+		for r := 0; r < 4; r++ {
+			cls := ""
+			if r == 1 {
+				cls = ` class="hot"`
+			}
+			fmt.Fprintf(&sb, `<tr%s><td>r%dc0</td><td class="%s">r%d c1 text</td><td>`, cls, r, map[bool]string{true: "thick"}[r == 2], r)
+			if r == 3 && i%2 == 0 {
+				sb.WriteString(`<table class="sep"><tr><td>in</td><td>ner</td></tr></table>`)
+			} else {
+				fmt.Fprintf(&sb, `%d`, r*i)
+			}
+			sb.WriteString(`</td></tr>`)
+		}
+		sb.WriteString(`<tr><td colspan="2">span</td><td rowspan="1">end</td></tr></tbody></table>`)
+	}
+	return sb.String()
+}
+
+// A border-collapse table in which nothing changed is reused as a whole
+// (its cells take their borders from their neighbours: never one by one).
+func TestCollapseTableReuse(t *testing.T) {
+	doc, r := incrDoc(collapsePage(4))
+	vp := Viewport{W: 800, H: 600, DPR: 1}
+	tr := Layout(doc, r, resource.Null{}, vp)
+	var tables, ps []*dom.Node
+	doc.Walk(func(n *dom.Node) bool {
+		if n.IsHTMLElement("table") && n.Parent != nil && n.Parent.IsHTMLElement("body") {
+			tables = append(tables, n)
+		}
+		if n.IsHTMLElement("p") {
+			ps = append(ps, n)
+		}
+		return true
+	})
+	check := func(what string) {
+		t.Helper()
+		oracle := layoutWith(doc, r, resource.Null{}, vp, nil, nil, true)
+		if d := treeDiff(tr, oracle); d != "" {
+			t.Fatalf("%s: %s", what, d)
+		}
+		if !bytes.Equal(paintTree(tr, 800, 600), paintTree(oracle, 800, 600)) {
+			t.Fatalf("%s: pixels differ", what)
+		}
+	}
+	before := tr.boxOf[tables[2]]
+	ps[0].FirstChild.SetData("Changed paragraph text that is a good deal longer and wraps onto another line at this width, or two.")
+	tr = Relayout(tr, doc, r, resource.Null{}, vp)
+	if tr.boxOf[tables[2]] != before {
+		t.Fatalf("unchanged collapse table not reused")
+	}
+	check("outside")
+	// a change inside a table: its cells' borders are resolved again
+	var cell *dom.Node
+	tables[1].Walk(func(n *dom.Node) bool {
+		if cell == nil && n.IsHTMLElement("td") {
+			cell = n
+		}
+		return true
+	})
+	cell.SetAttribute("style", "border:7px solid orange")
+	tr = Relayout(tr, doc, r, resource.Null{}, vp)
+	check("cell border")
+	cell.SetAttribute("style", "")
+	tr = Relayout(tr, doc, r, resource.Null{}, vp)
+	check("cell border removed")
+	tables[3].SetAttribute("style", "width:500px")
+	tr = Relayout(tr, doc, r, resource.Null{}, vp)
+	check("table width")
+	doc.Body().SetAttribute("style", "margin:20px")
+	tr = Relayout(tr, doc, r, resource.Null{}, vp)
+	check("body margin")
+}
+
 // incrTrace observes runIncremental (debugging): before each Relayout
 // (ntr == nil) and after it.
 var incrTrace func(step int, doc *dom.Document, prev, ntr, oracle *Tree)
 
 // incrPages returns the documents of the differential tests.
 func incrPages(t testing.TB) map[string]string {
-	pages := map[string]string{"cards": cardsPage(40)}
+	pages := map[string]string{"cards": cardsPage(40), "controls": controlsPage(24), "collapse": collapsePage(6)}
 	files, _ := filepath.Glob("testdata/*.html")
 	more, _ := filepath.Glob("../testdata/oracle/*/*.html")
 	files = append(files, more...)
@@ -776,4 +935,54 @@ func FuzzIncremental(f *testing.F) {
 			t.Fatalf("%s (w=%v): %s", name, w, d)
 		}
 	})
+}
+
+// Subtrees holding form controls are reused by the builder, and a
+// control whose value or selected option changed (no mutation record) is
+// built again.
+func TestControlSubtreeReuse(t *testing.T) {
+	doc, r := incrDoc(controlsPage(24))
+	vp := Viewport{W: 1000, H: 600, DPR: 1}
+	tr := Layout(doc, r, resource.Null{}, vp)
+	var text, sel *dom.Node
+	doc.Walk(func(n *dom.Node) bool {
+		if text == nil && n.IsHTMLElement("input") && n.InputType() == "text" {
+			text = n
+		}
+		if sel == nil && n.IsHTMLElement("select") {
+			sel = n
+		}
+		return true
+	})
+	// an unrelated change: the cards are reused
+	card := text.Parent
+	before := tr.boxOf[card]
+	doc.Body().AppendChild(doc.CreateTextNode("tail"))
+	tr = Relayout(tr, doc, r, resource.Null{}, vp)
+	if tr.reused == 0 || tr.boxOf[card] != before {
+		t.Fatalf("card with controls not reused (%d subtrees reused)", tr.reused)
+	}
+	check := func(what string) {
+		t.Helper()
+		oracle := layoutWith(doc, r, resource.Null{}, vp, nil, nil, true)
+		if d := treeDiff(tr, oracle); d != "" {
+			t.Fatalf("%s: %s", what, d)
+		}
+		if !bytes.Equal(paintTree(tr, 1000, 600), paintTree(oracle, 1000, 600)) {
+			t.Fatalf("%s: pixels differ", what)
+		}
+	}
+	check("append")
+	_ = text.SetValue("typed text")
+	tr = Relayout(tr, doc, r, resource.Null{}, vp)
+	if b := tr.boxOf[text]; b == nil || b.repl == nil || b.repl.label != "typed text" {
+		t.Fatalf("text input label not updated")
+	}
+	check("value")
+	sel.SetSelectedIndex(2)
+	tr = Relayout(tr, doc, r, resource.Null{}, vp)
+	if b := tr.boxOf[sel]; b == nil || b.repl == nil || b.repl.label != "a longer quantity" {
+		t.Fatalf("select label not updated")
+	}
+	check("select")
 }

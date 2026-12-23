@@ -1,6 +1,7 @@
 package style
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -259,6 +260,9 @@ type sheetFeat struct {
 	feat  selFeatures
 	rf    *css.RuleFeatureSet
 	rules []css.Rule // nil: too large to check, never reused
+	// rule edits noted incrementally since rf was built and the weight
+	// of the sheet then (rulechange.go noteRuleEdit; 0: not measured yet)
+	edits, weight int
 }
 
 // maxFlatRules bounds the rule objects recorded per cached sheet.
@@ -330,11 +334,36 @@ func (e *sheetFeat) sameRules(s *css.Stylesheet) bool {
 // featSets is the list of feature sets in effect (UA first, then one per
 // sheet) with their aggregated :has() flags.
 type featSets struct {
-	all      []*css.RuleFeatureSet
-	has      []*css.RuleFeatureSet // the ones using :has()
-	full     bool
-	anyChild bool // some :has() can flip on any inserted/removed element
-	anyMut   bool // some :has() can flip on any mutation
+	all    []*css.RuleFeatureSet
+	has    []*css.RuleFeatureSet // the ones using :has()
+	full   bool
+	anyMut bool // some :has() can flip on any mutation
+	// insertion conditions (css.HasRule.Ins): insAny, some :has() can
+	// flip on any inserted or removed subtree; insStates, the states
+	// that make an inserted element matter
+	insAny    bool
+	insStates []css.ElementState
+	// the :has() groups: merged, sheets that could not keep groups
+	// (their merged sets apply to every change); rules, every group;
+	// for insertions and removals, insAlways (any can flip them),
+	// insState (state conditions) and insFeat (feature conditions
+	// only)
+	merged                       []*css.RuleFeatureSet
+	rules                        []*css.HasRule
+	insAlways, insState, insFeat []*css.HasRule
+	// insIdx indexes insFeat by the features of their Ins filters
+	insIdx map[featKey][]*css.HasRule
+	// ruleBits holds the hasMark bits of the groups (hasGroupBits),
+	// hasBits those of the :has() argument lists (css.HasRule.Sels)
+	ruleBits map[*css.HasRule][2]uint64
+	hasBits  map[*css.Selector][2]uint64
+	scratch  []anchorSet // hasAnchors
+}
+
+// featKey is a feature (css.FeatureTag... and name) of insIdx.
+type featKey struct {
+	kind int
+	name string
 }
 
 func (r *Resolver) beginFeatures() {
@@ -376,8 +405,48 @@ func (fs *featSets) add(f *css.RuleFeatureSet) {
 	fs.full = fs.full || f.Full()
 	if f.UsesHas() {
 		fs.has = append(fs.has, f)
-		fs.anyChild = fs.anyChild || f.HasAnyChild()
 		fs.anyMut = fs.anyMut || f.HasAnyMutation()
+		fs.insAny = fs.insAny || f.HasInsertAny()
+		for st := range f.HasInsertStates() {
+			if !slices.Contains(fs.insStates, st) {
+				fs.insStates = append(fs.insStates, st)
+			}
+		}
+		rules, ok := f.HasRules()
+		if !ok {
+			fs.merged = append(fs.merged, f)
+		}
+		for _, h := range rules {
+			fs.rules = append(fs.rules, h)
+			if fs.hasBits == nil {
+				fs.ruleBits = map[*css.HasRule][2]uint64{}
+				fs.hasBits = map[*css.Selector][2]uint64{}
+			}
+			b := hasGroupBits(h)
+			if b != ([2]uint64{}) {
+				fs.ruleBits[h] = b
+			}
+			for _, s := range h.Sels {
+				// (zero bits: known, nothing beyond the anchor)
+				x := fs.hasBits[s]
+				fs.hasBits[s] = [2]uint64{x[0] | b[0], x[1] | b[1]}
+			}
+			switch {
+			case h.InsAny || h.AnyMut:
+				fs.insAlways = append(fs.insAlways, h)
+			case len(h.InsStates) > 0:
+				fs.insState = append(fs.insState, h)
+			case !h.Ins.Empty():
+				fs.insFeat = append(fs.insFeat, h)
+				if fs.insIdx == nil {
+					fs.insIdx = map[featKey][]*css.HasRule{}
+				}
+				h.Ins.Each(func(kind int, name string) {
+					k := featKey{kind, name}
+					fs.insIdx[k] = append(fs.insIdx[k], h)
+				})
+			}
+		}
 	}
 }
 
@@ -545,6 +614,7 @@ func (r *Resolver) scanInserted(root *dom.Node) {
 		}
 		if !connected {
 			r.forgetChanged(n)
+			delete(r.hasEval, n) // its dependents are dropped with it
 		} else if n.Type == dom.ElementNode {
 			r.tagChanged(n)
 		}
@@ -574,7 +644,7 @@ func (r *Resolver) childListChanged(rec *dom.MutationRecord) {
 		}
 		// element children still match selectors
 	}
-	elems := false
+	elems, removedElems := false, false
 	addedContent, removedContent := false, false
 	for _, n := range rec.AddedNodes {
 		r.scanInserted(n)
@@ -590,7 +660,7 @@ func (r *Resolver) childListChanged(rec *dom.MutationRecord) {
 		r.scanInserted(n)
 		r.dropSubtree(n)
 		if n.Type == dom.ElementNode {
-			elems = true
+			elems, removedElems = true, true
 		}
 		if content(n) {
 			removedContent = true
@@ -599,14 +669,20 @@ func (r *Resolver) childListChanged(rec *dom.MutationRecord) {
 	if !r.clean || t.Type != dom.ElementNode && t.Type != dom.DocumentFragmentNode {
 		return
 	}
-	if r.fs.usesHas() {
-		hc := hasChange{child: true}
-		if r.hasArgNodes(rec.AddedNodes) || r.hasArgNodes(rec.RemovedNodes) {
+	if r.fs.usesHas() && (elems || r.fs.anyMut) {
+		// the inserted or removed elements can flip :has() of t, its
+		// ancestors and (sibling arguments) preceding siblings: only
+		// when the subtrees carry what a :has() argument needs
+		// (css.HasRule.Ins; text alone flips only the arguments any
+		// mutation can flip, :empty)
+		hc := hasChange{child: true, removed: removedElems}
+		if r.insArgNodes(rec.AddedNodes) || r.insArgNodes(rec.RemovedNodes) {
 			hc.nodes = r.nodeFeatures(rec.AddedNodes, rec.RemovedNodes)
 		}
-		if r.fs.anyChild || hc.nodes != nil {
-			// the inserted or removed elements can flip :has() of t, its
-			// ancestors and (sibling arguments) preceding siblings
+		if len(r.fs.insStates) > 0 && !hc.removed {
+			hc.insStates = r.insertedStates(rec.AddedNodes)
+		}
+		if r.fs.insAny || hc.nodes != nil || len(hc.insStates) > 0 || hc.removed && len(r.fs.insStates) > 0 {
 			r.hasAnchors(t, rec.PreviousSibling, &hc)
 		}
 	}
@@ -625,10 +701,10 @@ func (r *Resolver) childListChanged(rec *dom.MutationRecord) {
 			r.dropSubtree(s)
 		}
 	} else if r.feat.first {
-		r.applyPositional(css.PosForward, next)
+		r.applyPositional(css.PosForward, next, rec)
 	}
 	if r.feat.last || r.feat.nthLast {
-		r.applyPositional(css.PosBackward, prev)
+		r.applyPositional(css.PosBackward, prev, rec)
 	}
 }
 
@@ -640,28 +716,56 @@ func (r *Resolver) childListChanged(rec *dom.MutationRecord) {
 // compound requires are restyled (recomputed and compared, not dropped
 // with their subtrees); when no sheet uses :nth-*() or :*-of-type in that
 // direction only the nearest element sibling can change.
-func (r *Resolver) applyPositional(dir int, start *dom.Node) {
+//
+// When only :*-of-type selectors reach past the nearest element (as the
+// UA sheet's details > summary:first-of-type, in every document), only the
+// siblings of the inserted or removed elements' types (rec) can change
+// beyond it, and when the sets require tags none of those types has, the
+// walk stops there: emptying a list one child at a time is then not
+// quadratic.
+func (r *Resolver) applyPositional(dir int, start *dom.Node, rec *dom.MutationRecord) {
 	var sets []*css.StateInvalidation
-	all := false
+	all, ofType := false, true
 	for _, f := range r.fs.all {
 		if st, a := f.ForPosition(dir); st != nil {
 			sets = append(sets, st)
 			all = all || a
+			if a && !f.PosOfTypeOnly(dir) {
+				ofType = false
+			}
 		}
 	}
 	if len(sets) == 0 {
 		return
 	}
+	var types map[string]bool // ofType: the changed elements' types
+	if all && ofType && rec != nil {
+		types = map[string]bool{}
+		for _, l := range [2][]*dom.Node{rec.AddedNodes, rec.RemovedNodes} {
+			for _, n := range l {
+				if n.Type == dom.ElementNode {
+					types[asciiLower(n.LocalName)] = true
+				}
+			}
+		}
+		if !posTagsMeet(sets, types) {
+			all = false // the nearest element only (:first-child etc.)
+		}
+	}
 	steps := 0
+	first := true
 	for s := start; s != nil && r.clean; {
 		if s.Type == dom.ElementNode {
 			if steps++; steps > maxAnchorWalk {
 				r.clean = false
 				return
 			}
-			for _, st := range sets {
-				r.applyState(s, st)
+			if first || types == nil || types[asciiLower(s.LocalName)] {
+				for _, st := range sets {
+					r.applyState(s, st)
+				}
 			}
+			first = false
 			if !all {
 				return
 			}
@@ -672,6 +776,23 @@ func (r *Resolver) applyPositional(dir int, start *dom.Node) {
 			s = s.PrevSibling
 		}
 	}
+}
+
+// posTagsMeet reports whether an element of one of types could be in the
+// invalidation sets: false only when every set requires a tag (no Any,
+// ID, class or attribute entries) and none of types is one.
+func posTagsMeet(sets []*css.StateInvalidation, types map[string]bool) bool {
+	for _, st := range sets {
+		if st.Any != nil || len(st.ByID) > 0 || len(st.ByClass) > 0 || len(st.ByAttr) > 0 {
+			return true
+		}
+		for tag := range types {
+			if st.ByTag[tag] != nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // emptyChanged handles a flip of t's :empty state: t's own style changes,
@@ -822,6 +943,7 @@ func (r *Resolver) attrChanged(rec *dom.MutationRecord) {
 		r.markRestyle(n, true)
 	}
 	if fs.usesHas() && (hasArg || fs.anyMut) {
+		hc.self = n
 		r.hasAnchors(n.Parent, n.PrevSibling, &hc)
 	}
 }
@@ -943,7 +1065,7 @@ func (r *Resolver) charDataChanged(n *dom.Node, old string) {
 		}
 	}
 	if r.fs.usesHas() && r.fs.anyMut {
-		r.hasAnchors(p, n.PrevSibling, &hasChange{})
+		r.hasAnchors(p, n.PrevSibling, &hasChange{self: p})
 	}
 	if !n.IsText() || !r.feat.empty {
 		return
@@ -990,15 +1112,22 @@ func (r *Resolver) dropTree(n *dom.Node) (slot bool) {
 	default:
 		return false
 	}
+	// styles of a removed subtree are not kept for reuse (see prev):
+	// that would keep the detached nodes alive
+	keep := n.IsConnected()
 	n.WalkShadowIncluding(func(x *dom.Node) bool {
 		if x.Type != dom.ElementNode {
 			return x.Type == dom.DocumentFragmentNode || x.Type == dom.DocumentNode
 		}
-		if _, ok := r.cache[x]; !ok {
+		cs, ok := r.cache[x]
+		if !ok {
 			return false
 		}
 		if x.LocalName == "slot" && x.Namespace == dom.NamespaceHTML {
 			slot = true
+		}
+		if keep {
+			r.notePrev(x, cs)
 		}
 		delete(r.cache, x)
 		delete(r.pseudo, x)
@@ -1128,6 +1257,7 @@ func (r *Resolver) NoteState(n *dom.Node, changed dom.ElementState) {
 		}
 	}
 	if fs.usesHas() && (hasArg || fs.anyMut) {
+		hc.self = n
 		r.hasAnchors(n.Parent, n.PrevSibling, &hc)
 	}
 }
@@ -1183,9 +1313,10 @@ func (r *Resolver) applyState(e *dom.Node, st *css.StateInvalidation) {
 // maxAnchorWalk bounds the elements one :has() anchor walk visits.
 const maxAnchorWalk = 1 << 16
 
-// hasArgNodes reports whether one of the subtrees has an element whose
-// features occur in :has() arguments.
-func (r *Resolver) hasArgNodes(nodes []*dom.Node) bool {
+// insArgNodes reports whether one of the subtrees has an element whose
+// features can make its insertion or removal flip a :has() anchor
+// (css.HasRule.Ins).
+func (r *Resolver) insArgNodes(nodes []*dom.Node) bool {
 	found := false
 	count := 0
 	for _, root := range nodes {
@@ -1198,7 +1329,7 @@ func (r *Resolver) hasArgNodes(nodes []*dom.Node) bool {
 				return x.Type == dom.DocumentFragmentNode
 			}
 			for _, f := range r.fs.has {
-				if r.matchesFilter(x, f.HasArgFeatures()) {
+				if r.matchesFilter(x, f.HasInsertFeatures()) {
 					found = true
 					break
 				}
@@ -1212,6 +1343,35 @@ func (r *Resolver) hasArgNodes(nodes []*dom.Node) bool {
 	return false
 }
 
+// insertedStates returns the states of r.fs.insStates that an element of
+// the inserted subtrees is in.
+func (r *Resolver) insertedStates(nodes []*dom.Node) []css.ElementState {
+	var out []css.ElementState
+	count := 0
+	for _, root := range nodes {
+		root.WalkShadowIncluding(func(x *dom.Node) bool {
+			if count++; count > 100000 {
+				out = r.fs.insStates // too large to scan: assume all
+				return false
+			}
+			if x.Type != dom.ElementNode {
+				return x.Type == dom.DocumentFragmentNode
+			}
+			e := Element(x)
+			for _, st := range r.fs.insStates {
+				if !slices.Contains(out, st) && e.State(st) {
+					out = append(out, st)
+				}
+			}
+			return len(out) < len(r.fs.insStates)
+		})
+		if len(out) == len(r.fs.insStates) {
+			break
+		}
+	}
+	return out
+}
+
 // hasChange describes a change for :has() invalidation by the argument
 // features it touched. A :has() group (css.HasRule) is concerned when
 // its argument mentions one of them, when any mutation can flip it, or
@@ -1222,6 +1382,13 @@ type hasChange struct {
 	states []css.ElementState              // changed element states
 	child  bool                            // an element was inserted or removed
 	nodes  *featureBag                     // features of inserted/removed subtrees
+	// child records: removed, elements were removed; insStates, the
+	// css.HasRule.InsStates states found in the inserted subtrees
+	removed   bool
+	insStates []css.ElementState
+	// self is the element whose attributes, state or text changed:
+	// css.HasRule.Outer anchors can lie at and below it
+	self *dom.Node
 }
 
 // attr adds a change of attribute name (ASCII lowercase) and sets
@@ -1235,8 +1402,19 @@ func (hc *hasChange) attr(fs *featSets, name string, hasArg *bool) {
 }
 
 func (hc *hasChange) concerns(h *css.HasRule) bool {
-	if hc.all || h.AnyMut || hc.child && h.AnyChild {
+	if hc.all || h.AnyMut {
 		return true
+	}
+	if hc.child {
+		if h.InsAny || hc.nodes != nil && hc.nodes.selectedBy(&h.Ins) {
+			return true
+		}
+		for s := range h.InsStates {
+			if hc.removed || slices.Contains(hc.insStates, s) {
+				return true
+			}
+		}
+		return false
 	}
 	for _, p := range hc.preds {
 		if p(&h.Args) {
@@ -1248,7 +1426,7 @@ func (hc *hasChange) concerns(h *css.HasRule) bool {
 			return true
 		}
 	}
-	return hc.nodes != nil && hc.nodes.selectedBy(&h.Args)
+	return false
 }
 
 // featureBag holds the features (tags, ids, classes, attribute names) of
@@ -1355,30 +1533,105 @@ func (r *Resolver) nodeFeatures(lists ...[]*dom.Node) *featureBag {
 // when a concerned :has() argument has sibling relations, the preceding
 // siblings of sib (inclusive) and of every ancestor. Only the :has()
 // groups hc concerns are applied (all of a sheet's :has() when it could
-// not keep groups).
+// not keep groups), on preceding siblings only the groups with sibling
+// arguments (other anchors are ancestors of the change), and only at
+// elements where a :has() was evaluated for a cached style
+// (noteHasEval), for the dependents it was evaluated for.
 func (r *Resolver) hasAnchors(parent, sib *dom.Node, hc *hasChange) {
-	type anchorSet struct {
-		anchors *css.FeatureFilter
-		set     *css.InvalidationSet
+	if len(r.hasEval) == 0 {
+		return // no cached style depends on a :has()
 	}
-	var sets []anchorSet
-	sibling := false
-	for _, f := range r.fs.has {
-		rules, ok := f.HasRules()
-		if !ok {
-			sets = append(sets, anchorSet{f.HasAnchors(), f.HasInvalidation()})
-			sibling = sibling || f.HasSibling()
-			continue
+	if parent == nil && sib == nil {
+		// (a change in a detached tree: no anchors but at hc.self)
+		if _, ok := r.cache[hc.self]; !ok || hc.self == nil {
+			return
 		}
-		for _, h := range rules {
+	}
+	sets := r.fs.scratch[:0]
+	sibling, outer := false, false
+	addSet := func(anchors *css.FeatureFilter, set *css.InvalidationSet, sib, out bool, bits [2]uint64) {
+		sets = append(sets, anchorSet{anchors, set, sib, out, bits})
+		sibling = sibling || sib
+		outer = outer || out
+	}
+	add := func(h *css.HasRule) {
+		addSet(&h.Anchors, &h.Set, h.Sibling, h.Outer, r.fs.ruleBits[h])
+	}
+	for _, f := range r.fs.merged {
+		addSet(f.HasAnchors(), f.HasInvalidation(), f.HasSibling(), f.HasOuter(), allHasBits)
+	}
+	if hc.child && !hc.all {
+		// insertions and removals: only the groups whose insertion
+		// conditions can hold (css.HasRule.Ins)
+		for _, h := range r.fs.insAlways {
+			add(h)
+		}
+		if b := hc.nodes; b != nil && b.all {
+			for _, h := range r.fs.insFeat {
+				add(h)
+			}
+		} else if b != nil {
+			// the groups whose Ins filter has a feature of the bag
+			// (featureBag.selectedBy, through the index)
+			first := len(sets)
+			look := func(kind int, m map[string]struct{}) {
+				for name := range m {
+					for _, h := range r.fs.insIdx[featKey{kind, name}] {
+						dup := false
+						for _, a := range sets[first:] {
+							if a.set == &h.Set {
+								dup = true
+								break
+							}
+						}
+						if !dup {
+							add(h)
+						}
+					}
+				}
+			}
+			look(css.FeatureTag, b.tags)
+			look(css.FeatureID, b.ids)
+			look(css.FeatureClass, b.classes)
+			look(css.FeatureAttr, b.attrs)
+		}
+		for _, h := range r.fs.insState {
+			if (hc.removed || len(hc.insStates) > 0 || hc.nodes != nil) && hc.concerns(h) {
+				add(h)
+			}
+		}
+	} else {
+		for _, h := range r.fs.rules {
 			if hc.concerns(h) {
-				sets = append(sets, anchorSet{&h.Anchors, &h.Set})
-				sibling = sibling || h.Sibling
+				add(h)
 			}
 		}
 	}
+	r.fs.scratch = sets[:0]
 	if len(sets) == 0 {
 		return
+	}
+	if outer {
+		// the anchors can lie at and below the changed element; after an
+		// insertion or removal, in the subtrees of its siblings too
+		// (":has(.d:not(.a ~ .p .d))"): no targeted path for those
+		if hc.self == nil {
+			r.clean = false
+			return
+		}
+		if !r.outerAnchors(hc.self, func(x *dom.Node) {
+			m, ok := r.hasEval[x]
+			if !ok {
+				return
+			}
+			for _, a := range sets {
+				if a.outer && r.matchesFilter(x, a.anchors) {
+					r.applyHasSet(x, a.set, m.self, m.otherOf(a.bits), true)
+				}
+			}
+		}) {
+			return
+		}
 	}
 	steps := 0
 	check := func(x *dom.Node) bool {
@@ -1389,9 +1642,13 @@ func (r *Resolver) hasAnchors(parent, sib *dom.Node, hc *hasChange) {
 		if x.Type != dom.ElementNode {
 			return true
 		}
+		m, ok := r.hasEval[x]
+		if !ok {
+			return true
+		}
 		for _, a := range sets {
-			if r.matchesFilter(x, a.anchors) {
-				r.applySet(x, a.set)
+			if a.sibling && r.matchesFilter(x, a.anchors) {
+				r.applyHasSet(x, a.set, m.self, m.otherOf(a.bits), true)
 			}
 		}
 		return r.clean
@@ -1408,20 +1665,30 @@ func (r *Resolver) hasAnchors(parent, sib *dom.Node, hc *hasChange) {
 	// once, at its topmost matching ancestor (with anchors that select
 	// every element, applying it at each ancestor walked the document
 	// once per ancestor, or dropped it whole once per ancestor).
-	top := make([]*dom.Node, len(sets))
+	var topBuf [8]*dom.Node
+	top := topBuf[:]
+	if len(sets) > len(top) {
+		top = make([]*dom.Node, len(sets))
+	}
+	top = top[:len(sets)]
 	for a := parent; a != nil && a.Type == dom.ElementNode; a = a.Parent {
 		if steps++; steps > maxAnchorWalk {
 			r.clean = false
 			return
 		}
-		for i, as := range sets {
-			if r.matchesFilter(a, as.anchors) {
-				r.applySetParts(a, as.set, false)
-				top[i] = a
+		if m, ok := r.hasEval[a]; ok {
+			for i, as := range sets {
+				if r.matchesFilter(a, as.anchors) {
+					other := m.otherOf(as.bits)
+					r.applyHasSet(a, as.set, m.self, other, false)
+					if other {
+						top[i] = a
+					}
+				}
 			}
-		}
-		if !r.clean {
-			return
+			if !r.clean {
+				return
+			}
 		}
 		if sibling {
 			for s := a.PrevSibling; s != nil; s = s.PrevSibling {
@@ -1436,6 +1703,139 @@ func (r *Resolver) hasAnchors(parent, sib *dom.Node, hc *hasChange) {
 			r.applyDesc(top[i], &as.set.Desc, as.set.Pseudo)
 		}
 	}
+}
+
+// anchorSet is one :has() group (or a sheet's merged :has() sets) to
+// apply in hasAnchors; bits are the group's hasMark bits.
+type anchorSet struct {
+	anchors *css.FeatureFilter
+	set     *css.InvalidationSet
+	sibling bool
+	outer   bool
+	bits    [2]uint64
+}
+
+// hasMark (Resolver.hasEval) records the :has() evaluations at an
+// element: self, one was evaluated for the element's own style; other,
+// the groups (css.HasRule, by hasGroupBits) evaluated there for other
+// elements' styles (descendants, following siblings and their
+// descendants).
+type hasMark struct {
+	self  bool
+	other [2]uint64
+}
+
+func (m hasMark) otherOf(bits [2]uint64) bool {
+	return m.other[0]&bits[0] != 0 || m.other[1]&bits[1] != 0
+}
+
+// allHasBits stands for any :has() group.
+var allHasBits = [2]uint64{^uint64(0), ^uint64(0)}
+
+// hasGroupBits returns the hasMark bit of a :has() group whose
+// invalidation set reaches beyond the anchor (descendant or sibling
+// parts; none for the others: a flip invalidates only the anchor). The
+// bit hashes the group's key, so that it stays the same across sheet
+// collections (marks outlive them); groups may share a bit.
+func hasGroupBits(h *css.HasRule) [2]uint64 {
+	s := &h.Set
+	if !s.Full && s.Desc.Empty() && s.SibMax == 0 {
+		return [2]uint64{}
+	}
+	x := uint64(14695981039346656037) // FNV-1a
+	k := h.Key()
+	for i := 0; i < len(k); i++ {
+		x ^= uint64(k[i])
+		x *= 1099511628211
+	}
+	var b [2]uint64
+	b[(x>>6)&1] = 1 << (x & 63)
+	return b
+}
+
+// noteHasEval is the css.Engine.OnHas hook: a :has() (argument list
+// starting with arg) was evaluated at anchor while the style of element
+// styled was computed. Only such anchors can have cached styles
+// depending on their :has() matches (an element whose :has() was never
+// evaluated, because the rest of the selectors failed first, flips no
+// cached style): hasAnchors skips the rest, applies the anchor part of
+// the invalidation sets only when the anchor was the element styled,
+// and the parts reaching other elements only for the groups evaluated
+// for them. Marks live until the cache is emptied or the element is
+// removed.
+func (r *Resolver) noteHasEval(anchor, styled css.Element, arg *css.Selector) {
+	n := Node(anchor)
+	if n == nil {
+		return
+	}
+	m, ok := r.hasEval[n]
+	if Node(styled) == n {
+		if m.self {
+			return
+		}
+		m.self = true
+	} else {
+		b, known := r.fs.hasBits[arg]
+		if !known {
+			b = allHasBits // (a sheet whose groups are not kept)
+		}
+		if b == ([2]uint64{}) || ok && m.other[0]&b[0] == b[0] && m.other[1]&b[1] == b[1] {
+			return // (nothing beyond the anchor, or known)
+		}
+		m.other[0] |= b[0]
+		m.other[1] |= b[1]
+	}
+	if r.hasEval == nil {
+		r.hasEval = map[*dom.Node]hasMark{}
+	}
+	r.hasEval[n] = m
+}
+
+// applyHasSet applies the invalidation set s of a :has() flip at anchor
+// e: its Self part when a :has() was evaluated for e's own style (self),
+// the rest when for other elements' (other; desc false leaves out the
+// descendant part: the caller applies it at an ancestor of e).
+func (r *Resolver) applyHasSet(e *dom.Node, s *css.InvalidationSet, self, other, desc bool) {
+	if s == nil || !r.clean || !self && !other {
+		return
+	}
+	if s.Full {
+		r.clean = false
+		return
+	}
+	if s.Self && self {
+		r.markRestyle(e, s.Pseudo)
+	}
+	if !other {
+		return
+	}
+	if desc {
+		r.applyDesc(e, &s.Desc, s.Pseudo)
+	}
+	r.applySibs(e, s)
+}
+
+// outerAnchors calls fn for e and its cached shadow-including
+// descendants (uncached ones have no style that could depend on a
+// :has()); past maxAnchorWalk elements it gives up with a full flush and
+// reports false.
+func (r *Resolver) outerAnchors(e *dom.Node, fn func(x *dom.Node)) bool {
+	count := 0
+	e.WalkShadowIncluding(func(x *dom.Node) bool {
+		if x.Type != dom.ElementNode {
+			return x.Type == dom.DocumentFragmentNode
+		}
+		if _, ok := r.cache[x]; !ok {
+			return false
+		}
+		if count++; count > maxAnchorWalk {
+			r.clean = false
+			return false
+		}
+		fn(x)
+		return r.clean
+	})
+	return r.clean
 }
 
 // matchesFilter reports whether element x has a feature selected by f.
@@ -1493,6 +1893,11 @@ func (r *Resolver) applySetParts(e *dom.Node, s *css.InvalidationSet, desc bool)
 	if desc {
 		r.applyDesc(e, &s.Desc, s.Pseudo)
 	}
+	r.applySibs(e, s)
+}
+
+// applySibs applies the sibling parts of set s for a change on e.
+func (r *Resolver) applySibs(e *dom.Node, s *css.InvalidationSet) {
 	if s.SibMax == 0 {
 		return
 	}
@@ -1689,6 +2094,7 @@ func (r *Resolver) flushRestyle() {
 		}
 		ch := css.DiffStyles(old, cs)
 		if ch == 0 {
+			old.KeepDeps(cs) // the new matched rules' var()/attr() dependencies
 			continue
 		}
 		delete(r.pseudo, e) // they inherit from e's style

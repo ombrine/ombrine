@@ -186,8 +186,9 @@ func (rt *Runtime) initGlobals() {
 	uriFn("unescape", func(rt *Runtime, s *jsString) (*jsString, error) {
 		b := newStringBuilder()
 		n := s.n
-		for i := 0; i < n; i++ {
-			if err := rt.tickBuilder(i, b); err != nil {
+		for i, it := 0, 0; i < n; i, it = i+1, it+1 {
+			// (it counts iterations: i skips over escapes)
+			if err := rt.tickBuilder(it, b); err != nil {
 				return nil, err
 			}
 			c := s.At(i)
@@ -233,8 +234,9 @@ func (rt *Runtime) uriEncode(s *jsString, unescaped string) (*jsString, error) {
 	b := newStringBuilder()
 	const hex = "0123456789ABCDEF"
 	n := s.n
-	for k := 0; k < n; k++ {
-		if err := rt.tickBuilder(k, b); err != nil {
+	for k, it := 0, 0; k < n; k, it = k+1, it+1 {
+		// (it counts iterations: k skips the low half of a pair)
+		if err := rt.tickBuilder(it, b); err != nil {
 			return nil, err
 		}
 		c := s.At(k)
@@ -272,7 +274,9 @@ func (rt *Runtime) uriEncode(s *jsString, unescaped string) (*jsString, error) {
 }
 
 // tickBuilder is the per-iteration check of the string transcoding loops:
-// every 64K iterations it polls for interrupts and bounds the output.
+// every 64K iterations it polls for interrupts, charges the output and
+// bounds its length. i must count iterations (not an index that can skip
+// ahead, or the check may never fire).
 func (rt *Runtime) tickBuilder(i int, b *stringBuilder) error {
 	if i&0xffff != 0xffff {
 		return nil
@@ -322,12 +326,10 @@ func (rt *Runtime) uriDecode(s *jsString, reserved string) (*jsString, error) {
 	b := newStringBuilder()
 	n := s.n
 	bad := func() (*jsString, error) { return nil, rt.newError(URIError, "URI malformed") }
-	for k := 0; k < n; k++ {
-		if k&0xffff == 0xffff || k&0xffff == 0xfffe || k&0xffff == 0xfffd {
-			// (k advances by up to 3 per iteration)
-			if err := rt.checkInterrupt(); err != nil {
-				return nil, err
-			}
+	for k, it := 0, 0; k < n; k, it = k+1, it+1 {
+		// (it counts iterations: k skips over escape sequences)
+		if err := rt.tickBuilder(it, b); err != nil {
+			return nil, err
 		}
 		c := s.At(k)
 		if c != '%' {

@@ -4,10 +4,12 @@
 // and the optional XXH64 content checksum. Dictionaries are not
 // supported (a frame naming a dictionary is rejected).
 //
-// It decodes whole in-memory inputs only. Every input is treated as
-// hostile: the decompressed size is capped by the caller, the window size
-// is capped (8 MiB by default, the HTTP limit of RFC 9659), all table
-// sizes are bounded and malformed input yields an error, never a panic.
+// DecodeOptions decodes whole in-memory inputs; Reader (reader.go)
+// decodes a stream block by block as it arrives, keeping only the window.
+// Every input is treated as hostile: the decompressed size is capped by
+// the caller, the window size is capped (8 MiB by default, the HTTP limit
+// of RFC 9659), all table sizes are bounded and malformed input yields an
+// error, never a panic.
 package zstd
 
 import (
@@ -66,7 +68,7 @@ func DecodeOptions(src []byte, o Options) (out []byte, err error) {
 			out, err = nil, fmt.Errorf("%w (internal: %v)", ErrFormat, r)
 		}
 	}()
-	d := &decoder{maxOut: max(o.MaxOutput, 0), maxWindow: o.MaxWindow}
+	d := &decoder{maxOut: int64(max(o.MaxOutput, 0)), maxWindow: o.MaxWindow}
 	if d.maxWindow <= 0 {
 		d.maxWindow = DefaultMaxWindow
 	}
@@ -105,102 +107,120 @@ func DecodeOptions(src []byte, o Options) (out []byte, err error) {
 }
 
 type decoder struct {
+	// out holds the output: everything (DecodeOptions) or the window of
+	// the current frame plus bytes not yet returned (Reader). base is the
+	// absolute output position of out[0].
 	out       []byte
-	maxOut    int
+	base      int64
+	maxOut    int64
 	maxWindow int
 
 	// Per-frame state.
-	frameStart int
-	window     int
-	rep        [3]int
-	huff       huffTable
-	haveHuff   bool
-	llT        *fseTable // previous tables for Repeat mode (nil: none)
-	ofT        *fseTable
-	mlT        *fseTable
-	llTab      fseTable
-	ofTab      fseTable
-	mlTab      fseTable
-	llRLE      fseTable
-	ofRLE      fseTable
-	mlRLE      fseTable
-	scratch    fseTable
-	litBuf     []byte
+	frameStart  int64 // absolute output position where the frame began
+	window      int
+	hasChecksum bool
+	fcs         uint64
+	fcsSize     int
+	hash        xxh64
+	rep         [3]int
+	huff        huffTable
+	haveHuff    bool
+	llT         *fseTable // previous tables for Repeat mode (nil: none)
+	ofT         *fseTable
+	mlT         *fseTable
+	llTab       fseTable
+	ofTab       fseTable
+	mlTab       fseTable
+	llRLE       fseTable
+	ofRLE       fseTable
+	mlRLE       fseTable
+	scratch     fseTable
+	litBuf      []byte
 }
+
+// total is the number of bytes produced so far.
+func (d *decoder) total() int64 { return d.base + int64(len(d.out)) }
 
 // emit appends p to the output, enforcing the size cap.
 func (d *decoder) emit(p []byte) error {
-	if len(p) > d.maxOut-len(d.out) {
+	if int64(len(p)) > d.maxOut-d.total() {
 		return ErrTooLarge
 	}
 	d.out = append(d.out, p...)
 	return nil
 }
 
-// frame decodes one frame (after the magic number) and returns the bytes
-// consumed.
-func (d *decoder) frame(src []byte) (int, error) {
-	if len(src) < 1 {
-		return 0, ErrTruncated
+// frameHeaderSize returns the size of a frame header (after the magic
+// number) from its first byte.
+func frameHeaderSize(fhd byte) int {
+	n := 1
+	single := fhd&0x20 != 0
+	if !single {
+		n++
 	}
-	fhd := src[0]
+	n += [4]int{0, 1, 2, 4}[fhd&3]
+	fcsSize := [4]int{0, 2, 4, 8}[fhd>>6]
+	if fhd>>6 == 0 && single {
+		fcsSize = 1
+	}
+	return n + fcsSize
+}
+
+// startFrame parses a frame header (h, frameHeaderSize(h[0]) bytes) and
+// resets the per-frame state. reserve preallocates from the declared
+// content size (whole-input decoding).
+func (d *decoder) startFrame(h []byte, reserve bool) error {
+	if len(h) < 1 || len(h) < frameHeaderSize(h[0]) {
+		return ErrTruncated
+	}
+	fhd := h[0]
 	p := 1
 	fcsFlag := fhd >> 6
 	single := fhd&0x20 != 0
 	if fhd&0x08 != 0 {
-		return 0, errCorrupt("reserved frame header bit set")
+		return errCorrupt("reserved frame header bit set")
 	}
-	hasChecksum := fhd&0x04 != 0
+	d.hasChecksum = fhd&0x04 != 0
 	didFlag := fhd & 3
 
 	var window uint64
 	if !single {
-		if p >= len(src) {
-			return 0, ErrTruncated
-		}
-		wd := src[p]
+		wd := h[p]
 		p++
 		wlog := 10 + uint(wd>>3)
 		base := uint64(1) << wlog
 		window = base + (base/8)*uint64(wd&7)
 	}
 	didSize := [4]int{0, 1, 2, 4}[didFlag]
-	if p+didSize > len(src) {
-		return 0, ErrTruncated
-	}
 	var did uint32
 	for i := 0; i < didSize; i++ {
-		did |= uint32(src[p+i]) << (8 * i)
+		did |= uint32(h[p+i]) << (8 * i)
 	}
 	p += didSize
 	if did != 0 {
-		return 0, ErrDictionary
+		return ErrDictionary
 	}
 	fcsSize := [4]int{0, 2, 4, 8}[fcsFlag]
 	if fcsFlag == 0 && single {
 		fcsSize = 1
 	}
-	if p+fcsSize > len(src) {
-		return 0, ErrTruncated
-	}
 	var fcs uint64
 	for i := 0; i < fcsSize; i++ {
-		fcs |= uint64(src[p+i]) << (8 * i)
+		fcs |= uint64(h[p+i]) << (8 * i)
 	}
 	if fcsSize == 2 {
 		fcs += 256
 	}
-	p += fcsSize
 	if single {
 		window = fcs
 	}
 	if window > uint64(d.maxWindow) {
-		return 0, ErrWindowTooLarge
+		return ErrWindowTooLarge
 	}
-	if fcsSize > 0 && fcs > uint64(d.maxOut-len(d.out)) {
-		return 0, ErrTooLarge
+	if fcsSize > 0 && fcs > uint64(d.maxOut-d.total()) {
+		return ErrTooLarge
 	}
-	if fcsSize > 0 {
+	if fcsSize > 0 && reserve {
 		// Reserve modestly: the declared size comes from the input.
 		if want := int(min(fcs, maxPrealloc)); cap(d.out)-len(d.out) < want {
 			n := make([]byte, len(d.out), len(d.out)+want)
@@ -208,74 +228,123 @@ func (d *decoder) frame(src []byte) (int, error) {
 			d.out = n
 		}
 	}
-
-	d.frameStart = len(d.out)
+	d.fcs, d.fcsSize = fcs, fcsSize
+	d.frameStart = d.total()
 	d.window = int(window)
 	d.rep = [3]int{1, 4, 8}
 	d.haveHuff = false
 	d.llT, d.ofT, d.mlT = nil, nil, nil
-	blockMax := min(d.window, maxBlockSize)
+	d.hash.reset()
+	return nil
+}
 
+// blockMax is the largest block size of the current frame.
+func (d *decoder) blockMax() int { return min(d.window, maxBlockSize) }
+
+// parseBlockHeader splits a 3-byte block header and checks the size.
+func (d *decoder) parseBlockHeader(b []byte) (last bool, btype uint32, bsize int, err error) {
+	bh := uint32(b[0]) | uint32(b[1])<<8 | uint32(b[2])<<16
+	last = bh&1 != 0
+	btype = (bh >> 1) & 3
+	bsize = int(bh >> 3)
+	if bsize > d.blockMax() {
+		return false, 0, 0, errCorrupt("block larger than maximum block size")
+	}
+	if btype == 3 {
+		return false, 0, 0, errCorrupt("reserved block type")
+	}
+	return last, btype, bsize, nil
+}
+
+// blockPayloadSize is the number of input bytes after the header of a
+// block of type btype and size bsize.
+func blockPayloadSize(btype uint32, bsize int) int {
+	if btype == 1 {
+		return 1
+	}
+	return bsize
+}
+
+// block decodes one block from its payload.
+func (d *decoder) block(btype uint32, bsize int, payload []byte) error {
+	start := len(d.out)
+	switch btype {
+	case 0: // raw
+		if err := d.emit(payload[:bsize]); err != nil {
+			return err
+		}
+	case 1: // RLE
+		if int64(bsize) > d.maxOut-d.total() {
+			return ErrTooLarge
+		}
+		b := payload[0]
+		for i := 0; i < bsize; i++ {
+			d.out = append(d.out, b)
+		}
+	case 2: // compressed
+		if err := d.compressedBlock(payload[:bsize]); err != nil {
+			return err
+		}
+	}
+	if d.hasChecksum {
+		d.hash.write(d.out[start:])
+	}
+	return nil
+}
+
+// endFrame checks the content size and the checksum (sum: the 4 checksum
+// bytes, when the frame has one).
+func (d *decoder) endFrame(sum []byte) error {
+	if d.fcsSize > 0 && uint64(d.total()-d.frameStart) != d.fcs {
+		return errCorrupt("frame content size mismatch")
+	}
+	if d.hasChecksum && binary.LittleEndian.Uint32(sum) != uint32(d.hash.sum64()) {
+		return ErrChecksum
+	}
+	return nil
+}
+
+// frame decodes one frame (after the magic number) and returns the bytes
+// consumed.
+func (d *decoder) frame(src []byte) (int, error) {
+	if len(src) < 1 || len(src) < frameHeaderSize(src[0]) {
+		return 0, ErrTruncated
+	}
+	p := frameHeaderSize(src[0])
+	if err := d.startFrame(src[:p], true); err != nil {
+		return 0, err
+	}
 	for {
 		if p+3 > len(src) {
 			return 0, ErrTruncated
 		}
-		bh := uint32(src[p]) | uint32(src[p+1])<<8 | uint32(src[p+2])<<16
+		last, btype, bsize, err := d.parseBlockHeader(src[p:])
+		if err != nil {
+			return 0, err
+		}
 		p += 3
-		last := bh&1 != 0
-		btype := (bh >> 1) & 3
-		bsize := int(bh >> 3)
-		if bsize > blockMax {
-			return 0, errCorrupt("block larger than maximum block size")
+		n := blockPayloadSize(btype, bsize)
+		if p+n > len(src) {
+			return 0, ErrTruncated
 		}
-		switch btype {
-		case 0: // raw
-			if p+bsize > len(src) {
-				return 0, ErrTruncated
-			}
-			if err := d.emit(src[p : p+bsize]); err != nil {
-				return 0, err
-			}
-			p += bsize
-		case 1: // RLE
-			if p+1 > len(src) {
-				return 0, ErrTruncated
-			}
-			if bsize > d.maxOut-len(d.out) {
-				return 0, ErrTooLarge
-			}
-			b := src[p]
-			for i := 0; i < bsize; i++ {
-				d.out = append(d.out, b)
-			}
-			p++
-		case 2: // compressed
-			if p+bsize > len(src) {
-				return 0, ErrTruncated
-			}
-			if err := d.compressedBlock(src[p : p+bsize]); err != nil {
-				return 0, err
-			}
-			p += bsize
-		default:
-			return 0, errCorrupt("reserved block type")
+		if err := d.block(btype, bsize, src[p:p+n]); err != nil {
+			return 0, err
 		}
+		p += n
 		if last {
 			break
 		}
 	}
-	content := d.out[d.frameStart:]
-	if fcsSize > 0 && uint64(len(content)) != fcs {
-		return 0, errCorrupt("frame content size mismatch")
-	}
-	if hasChecksum {
+	var sum []byte
+	if d.hasChecksum {
 		if p+4 > len(src) {
 			return 0, ErrTruncated
 		}
-		if binary.LittleEndian.Uint32(src[p:]) != uint32(xxhash64(content)) {
-			return 0, ErrChecksum
-		}
+		sum = src[p : p+4]
 		p += 4
+	}
+	if err := d.endFrame(sum); err != nil {
+		return 0, err
 	}
 	return p, nil
 }
@@ -593,10 +662,10 @@ func (d *decoder) sequences(b []byte, lits []byte) error {
 			return err
 		}
 		litPos += ll
-		if off > len(d.out)-d.frameStart || off > d.window {
+		if int64(off) > d.total()-d.frameStart || off > d.window || off > len(d.out) {
 			return errCorrupt("match offset beyond window")
 		}
-		if ml > d.maxOut-len(d.out) {
+		if int64(ml) > d.maxOut-d.total() {
 			return ErrTooLarge
 		}
 		if len(d.out)+ml-blockStart > maxBlockSize {

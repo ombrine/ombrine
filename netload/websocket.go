@@ -156,7 +156,7 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 	addr := net.JoinHostPort(hostname, port)
 	class := l.netClassFor(freq, u, "GET", false)
 
-	conn, err := l.wsConnect(ctx, class, &httpURL, addr)
+	conn, err := l.wsConnect(ctx, class, netPartition(freq, &httpURL), &httpURL, addr)
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +373,7 @@ func (l *Loader) wsTLSConfig(host string) *tls.Config {
 // wsConnect returns a TCP connection to addr (the WebSocket server),
 // directly or tunnelled through the HTTP(S) proxy the loader's transport
 // would use for target.
-func (l *Loader) wsConnect(ctx context.Context, class netClass, target *url.URL, addr string) (net.Conn, error) {
+func (l *Loader) wsConnect(ctx context.Context, class netClass, part string, target *url.URL, addr string) (net.Conn, error) {
 	proxy := http.ProxyFromEnvironment
 	dial := func(ctx context.Context, network, a string) (net.Conn, error) {
 		return (&net.Dialer{Timeout: dialTimeout}).DialContext(ctx, network, a)
@@ -387,7 +387,9 @@ func (l *Loader) wsConnect(ctx context.Context, class netClass, target *url.URL,
 			}
 		}
 	} else {
-		g = l.dialers[class]
+		// the partition's dialer (DNS cache, connection caps); the
+		// connection itself is never pooled
+		g = l.pool(part, class, false).dialer
 		proxy = g.proxyFunc(http.ProxyFromEnvironment)
 		dial = g.DialContext
 	}

@@ -18,7 +18,7 @@ func ParseFragment(r io.Reader, context *dom.Node) ([]*dom.Node, error) {
 }
 
 // ParseFragmentString is ParseFragment over a string with options (Limits,
-// KeepControlChars, OnError). If context is nil a <body> context in a new
+// StripControlChars, OnError). If context is nil a <body> context in a new
 // document is used. ScriptingEnabled is taken from the context's document.
 func ParseFragmentString(s string, context *dom.Node, opts ParseOptions) []*dom.Node {
 	var owner *dom.Document

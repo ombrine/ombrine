@@ -114,6 +114,6 @@ func (rt *Runtime) adoptPrecompiled(p *PrecompiledScript) (*FuncCode, error) {
 	// pristine, so it can be run again, in any runtime.
 	rt.alloc(len(p.src)*8 + 512)
 	source := syntax.NewSource(p.name, p.src)
-	source.Interrupt = rt.interruptPending
+	source.Interrupt = rt.compilePoll // (lazy compilations of its functions)
 	return cloneCode(p.code, source, &codeUnit{}), nil
 }

@@ -74,6 +74,12 @@ func bfSiteDataCleared() { bfClearEpoch.Add(1) }
 type bfState struct {
 	entries []*bfEntry // oldest first
 	timer   *time.Timer
+	// leaving is set while the outgoing document of a navigation or
+	// traversal runs its pagehide/freeze/unload handlers: the traversal's
+	// target index is computed, so history mutations of that script are
+	// ignored (Page.pushState), as Chromium ignores them from a document
+	// it has left.
+	leaving int
 }
 
 // bfEntry is one cached top-level document and its frames.
@@ -503,8 +509,20 @@ func (p *Page) bfRestore(idx int, pageInit bool) bool {
 	ds := be.ds
 	if old := p.cur; old != nil {
 		p.saveScroll()
-		if !p.bfStore(old, navRequest{traversal: true, histIdx: idx, pageInit: pageInit}) {
-			old.unload()
+		p.whileLeaving(func() {
+			if !p.bfStore(old, navRequest{traversal: true, histIdx: idx, pageInit: pageInit}) {
+				old.unload()
+			}
+		})
+	}
+	// the outgoing document's handlers ran script: never keep a stale
+	// index (history mutations are ignored meanwhile; this is the backstop)
+	if idx >= len(p.hist) || p.hist[idx] != e {
+		if i := slices.Index(p.hist, e); i >= 0 {
+			idx = i
+		} else {
+			p.pushHist(e)
+			idx = p.histIdx
 		}
 	}
 	p.install(ds)
@@ -525,6 +543,14 @@ func (p *Page) bfRestore(idx int, pageInit bool) bool {
 	}
 	p.bfArm()
 	return true
+}
+
+// whileLeaving runs fn, which hides or unloads the outgoing document of a
+// navigation, with history mutations ignored (bfState.leaving).
+func (p *Page) whileLeaving(fn func()) {
+	p.bf.leaving++
+	defer func() { p.bf.leaving-- }()
+	fn()
 }
 
 // bfThaw makes a restored tree live again (be is out of the cache and its

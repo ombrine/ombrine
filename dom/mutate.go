@@ -113,8 +113,7 @@ func (n *Node) preInsert(node, child *Node) error {
 	if ref == node {
 		ref = node.NextSibling
 	}
-	n.insert(node, ref, false)
-	return nil
+	return abandoned(n.insert(node, ref, false))
 }
 
 // InsertBefore implements Node.insertBefore.
@@ -219,13 +218,16 @@ func (n *Node) ReplaceChild(node, child *Node) error {
 	} else {
 		added = []*Node{node}
 	}
-	n.insert(node, ref, true)
+	err := n.insert(node, ref, true)
+	if err != nil {
+		added = nil // nothing was inserted; the removal of child stands
+	}
 	n.OwnerDocument.queueChildList(n, added, removed, prev, ref)
-	return nil
+	return abandoned(err)
 }
 
 // replaceAll implements "replace all" with node (may be nil).
-func (n *Node) replaceAll(node *Node) {
+func (n *Node) replaceAll(node *Node) error {
 	removed := n.ChildNodes()
 	var added []*Node
 	if node != nil {
@@ -238,39 +240,89 @@ func (n *Node) replaceAll(node *Node) {
 	for _, c := range removed {
 		c.remove(true)
 	}
+	var err error
 	if node != nil {
-		n.insert(node, nil, true)
+		if err = n.insert(node, nil, true); err != nil {
+			added = nil
+		}
 	}
 	if len(added) > 0 || len(removed) > 0 {
 		n.OwnerDocument.queueChildList(n, added, removed, nil, nil)
 	}
+	return abandoned(err)
 }
 
 // insert implements the DOM "insert" algorithm (no validity checks).
-func (n *Node) insert(node, child *Node, suppress bool) {
+//
+// The removal half of the operation (taking the fragment's children out, or
+// node out of its old parent when it is moved) delivers a mutation record
+// synchronously, and the embedder may run script from it (a not-yet-run
+// inline script whose child was removed, the unload handlers of a removed
+// frame). That script can re-insert the nodes, move child elsewhere, or put
+// the parent inside the node being inserted. As Chromium does after
+// CollectChildrenAndRemoveFromOldParent (RecheckNodeInsertionStructuralPrereq),
+// the insertion is validated again once the removal is done: linking a node
+// that already has a parent or before a child of another parent would
+// corrupt the sibling lists (a cycle that turns every later tree walk into
+// an endless loop). The error is errInsertAbandoned (callers report success,
+// nothing is inserted) or a DOMException.
+func (n *Node) insert(node, child *Node, suppress bool) error {
 	doc := n.OwnerDocument
 	var nodes []*Node
-	if node.Type == DocumentFragmentNode {
+	isFrag := node.Type == DocumentFragmentNode
+	if isFrag {
 		nodes = node.ChildNodes()
 		if len(nodes) == 0 {
-			return
+			return nil
 		}
 		for _, c := range nodes {
 			c.remove(true)
 		}
 		node.OwnerDocument.queueChildList(node, nil, nodes, nil, nil)
+		if err := n.recheckInsert(nodes, child); err != nil {
+			return err
+		}
+		doc = n.OwnerDocument
 	} else {
 		nodes = []*Node{node}
 	}
+	shifted := false
 	if child != nil && len(doc.ranges) > 0 {
 		doc.rangesInsert(n, child.Index(), len(nodes))
+		shifted = true
 	}
 	prev := n.LastChild
 	if child != nil {
 		prev = child.PrevSibling
 	}
+	if !isFrag && node.Parent != nil {
+		// "adopt" step 2: remove node from its old parent. Done here rather
+		// than inside adopt so that the insertion can be re-validated
+		// before anything is linked.
+		node.remove(false)
+		if err := n.recheckInsert(nodes, child); err != nil {
+			if shifted {
+				n.OwnerDocument.rangesClamp(n)
+			}
+			return err
+		}
+		doc = n.OwnerDocument
+		if prev != nil && prev != node && prev.Parent != n {
+			// script moved the previous sibling: describe the current one
+			prev = n.LastChild
+			if child != nil {
+				prev = child.PrevSibling
+			}
+		}
+	}
 	for _, c := range nodes {
+		// c has no parent now, so adopt removes nothing and delivers no
+		// record: no script runs between the re-validation and the last
+		// link (custom element reactions are only enqueued).
 		doc.adopt(c)
+		if c.Parent != nil || (child != nil && child.Parent != n) {
+			continue // unreachable, kept as a backstop against cycles
+		}
 		n.link(c, child)
 		doc.baseTreeChanged(c)
 		optionListChanged(n, c)
@@ -293,6 +345,89 @@ func (n *Node) insert(node, child *Node, suppress bool) {
 	if !suppress {
 		doc.queueChildList(n, nodes, nil, prev, child)
 	}
+	return nil
+}
+
+// errInsertAbandoned reports an insertion given up because script that ran
+// during its removal half inserted one of the nodes somewhere else. Like
+// Chromium (and Firefox), the DOM methods do not throw for it: the node
+// simply stays where the script put it.
+var errInsertAbandoned = newErr("HierarchyRequestError", "the node was inserted elsewhere while it was being moved")
+
+// abandoned maps errInsertAbandoned to success for the DOM methods.
+func abandoned(err error) error {
+	if err == errInsertAbandoned {
+		return nil
+	}
+	return err
+}
+
+// recheckInsert re-validates the insertion of nodes (all removed from their
+// old parents) into n before child, after script may have run (see insert).
+func (n *Node) recheckInsert(nodes []*Node, child *Node) error {
+	for _, c := range nodes {
+		if c.Parent != nil {
+			return errInsertAbandoned
+		}
+	}
+	if n.Type == DocumentNode {
+		// the document's doctype and element child may have changed
+		for _, c := range nodes {
+			switch c.Type {
+			case ElementNode:
+				if n.hasElementChild() ||
+					(child != nil && child.Parent == n && (child.Type == DocumentTypeNode || doctypeFollowing(child))) {
+					return hierarchyErr("document can have only one element child")
+				}
+			case DocumentTypeNode:
+				if n.hasDoctypeChild() ||
+					(child != nil && child.Parent == n && elementPreceding(child)) ||
+					(child == nil && n.hasElementChild()) {
+					return hierarchyErr("misplaced doctype")
+				}
+			}
+		}
+	} else {
+		// The nodes have no parent, so one of them can only be a
+		// host-including inclusive ancestor of n by being the root of
+		// n's host-including chain.
+		root := n
+		for {
+			if root.Parent != nil {
+				root = root.Parent
+			} else if root.Type == DocumentFragmentNode && root.Host != nil {
+				root = root.Host
+			} else {
+				break
+			}
+		}
+		for _, c := range nodes {
+			if c == root {
+				return hierarchyErr("the new child is an ancestor of the parent")
+			}
+		}
+	}
+	if child != nil && child.Parent != n {
+		return newErr("NotFoundError", "the reference child is no longer a child of this node")
+	}
+	return nil
+}
+
+// rangesClamp keeps the live ranges' offsets in n within its length after
+// an insertion that shifted them was abandoned.
+func (d *Document) rangesClamp(n *Node) {
+	if len(d.ranges) == 0 {
+		return
+	}
+	l := n.Length()
+	d.eachRange(func(r *Range) {
+		if r.startNode == n && r.startOffset > l {
+			r.startOffset = l
+		}
+		if r.endNode == n && r.endOffset > l {
+			r.endOffset = l
+		}
+	})
 }
 
 // link inserts c (which has no parent) into n before child (nil = append).
@@ -372,14 +507,21 @@ func (n *Node) remove(suppress bool) {
 	}
 }
 
-// adopt implements "adopt node into document".
-func (d *Document) adopt(node *Node) {
+// adopt implements "adopt node into document". The removal from the old
+// parent delivers a record that may run script; if that script inserted
+// node somewhere again, the adoption is refused (as Chromium's
+// Document::adoptNode does): changing the node document of a subtree that
+// sits in another document's tree would break the tree invariants.
+func (d *Document) adopt(node *Node) error {
 	if node.Parent != nil {
 		node.remove(false)
+		if node.Parent != nil {
+			return hierarchyErr("unable to remove the node from its original parent")
+		}
 	}
 	old := node.OwnerDocument
 	if old == d {
-		return
+		return nil
 	}
 	var customs []*Node
 	node.WalkShadowIncluding(func(x *Node) bool {
@@ -435,6 +577,7 @@ func (d *Document) adopt(node *Node) {
 			}
 		}
 	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -507,8 +650,7 @@ func (n *Node) ReplaceChildren(items ...any) error {
 	if err := EnsurePreInsertValidity(node, n, nil); err != nil {
 		return err
 	}
-	n.replaceAll(node)
-	return nil
+	return n.replaceAll(node)
 }
 
 // Before implements ChildNode.before.
@@ -646,6 +788,9 @@ func (n *Node) Normalize() {
 		for c := node.NextSibling; c != nil && c.Type == TextNode; {
 			next := c.NextSibling
 			c.remove(false)
+			if next != nil && next.PrevSibling != node {
+				break // script run by the removal record moved things around
+			}
 			c = next
 		}
 	}

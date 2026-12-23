@@ -157,3 +157,61 @@ func BenchmarkScrollLinked(b *testing.B) {
 	b.ReportMetric(float64(t.carried), "carried")
 	b.ReportMetric(float64(t.hits), "hits")
 }
+
+// resultCard is a search-result card in the shape of a large shopping
+// site's: nested sections, a rating SVG, a price, a list, an
+// add-to-basket submit input over a styled button, overflow: hidden.
+func resultCard(i int) string {
+	return fmt.Sprintf(`<div class="card" id="r%d"><div class="in"><div class="img"><img alt="" width="200" height="200"></div>`+
+		`<h2><a href="#r%d"><span>Product %d, a fairly long product title that wraps onto two lines</span></a></h2>`+
+		`<div class="row"><svg width="80" height="16" viewBox="0 0 80 16"><rect width="64" height="16" fill="orange"/></svg><span class="cnt">(%d)</span></div>`+
+		`<div class="row"><span class="price"><span class="off">%d,99 €</span><span aria-hidden="true">%d<sup>99</sup></span></span></div>`+
+		`<ul class="feat"><li>Feature one</li><li>Feature two</li></ul>`+
+		`<form><span class="btn"><input type="submit" value="Add"><span>Add to basket</span></span></form></div></div>`, i, i, i, 37*i%997, i%90, i%90)
+}
+
+const resultCSS = `<!doctype html><style>
+body{font:14px sans-serif;margin:0}
+header{height:60px;background:#232f3e;color:#fff}
+.grid{display:flex;flex-wrap:wrap;gap:12px;padding:12px}
+.card{width:240px;border:1px solid #ddd;border-radius:8px;overflow:hidden}
+.in{padding:8px}.img{text-align:center}h2{font-size:15px;margin:4px 0}
+.row{display:flex;align-items:center;gap:4px}.price{font-size:20px}.off{position:absolute;left:-9999px}
+.feat{margin:4px 0;padding-left:18px;color:#555}
+.btn{position:relative;display:inline-block;background:#ffd814;border-radius:20px;padding:4px 12px}
+.btn input{position:absolute;inset:0;opacity:.01;width:100%}
+</style><header>Search</header><div class="grid" id="g">`
+
+// BenchmarkAppendResults: result cards arrive one at a time while a
+// script reads geometry after each (a forced layout) and every fourth
+// arrival is rendered (band hashes of the visible bands), as on a search
+// results page that is still loading. One op is one arrival.
+func BenchmarkAppendResults(b *testing.B) {
+	var sb strings.Builder
+	sb.WriteString(resultCSS)
+	for i := 0; i < 60; i++ {
+		sb.WriteString(resultCard(i))
+	}
+	sb.WriteString(`</div>`)
+	doc, r := incrDoc(sb.String())
+	vp := Viewport{W: 1280, H: 800, DPR: 1}
+	t := Layout(doc, r, resource.Null{}, vp)
+	g := doc.GetElementByID("g")
+	bands := []int{0, 1, 2, 3}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		frag := html.ParseString(resultCard(1000+i), html.ParseOptions{})
+		card := frag.Body().FirstChild
+		frag.Body().RemoveChild(card)
+		if c, err := doc.AdoptNode(card); err == nil {
+			g.AppendChild(c)
+		}
+		t = Relayout(t, doc, r, resource.Null{}, vp)
+		t.BorderBox(card)
+		if i%4 == 3 {
+			t.BandItemsFor(256, bands)
+		}
+	}
+	b.ReportMetric(float64(t.reused), "reused")
+}

@@ -250,6 +250,7 @@ func (p *Page) loadBlank() {
 
 // install makes ds the current document.
 func (p *Page) install(ds *docState) {
+	p.comp.invalidate()
 	p.cur = ds
 	p.running.Store(ds)
 	p.urlStr = ds.url.String()
@@ -455,9 +456,11 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 	}
 	if old := p.cur; old != nil {
 		p.saveScroll()
-		if !p.bfStore(old, req) { // kept in the back/forward cache (bfcache.go)?
-			nav.perf.unload(old, finalURL) // old.unload(), timed
-		}
+		p.whileLeaving(func() { // req.histIdx stays valid (bfcache.go)
+			if !p.bfStore(old, req) { // kept in the back/forward cache (bfcache.go)?
+				nav.perf.unload(old, finalURL) // old.unload(), timed
+			}
+		})
 	}
 	// about:blank inherits the initiator's origin; error pages are opaque
 	p.perfNext = nav.perf.timing(req, resp, finalURL) // read by newDocIn (perftiming.go)
@@ -684,6 +687,12 @@ func (p *Page) pushState(state any, title, rawURL string, replace bool) error {
 	ds := p.cur
 	if ds == nil {
 		return errors.New("no document")
+	}
+	if p.bf.leaving > 0 {
+		// pagehide/unload of a document being navigated away from: the
+		// navigation's history index is already computed (Chromium drops
+		// such updates of a document it has left)
+		return nil
 	}
 	u, emptyFrag := ds.url, ds.emptyFrag
 	if rawURL != "" {

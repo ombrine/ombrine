@@ -188,9 +188,37 @@ func (x *idIndex) noteChildList(d *Document, target *Node, added, removed []*Nod
 			eachID(r, x.removed)
 		}
 	}
+	// The added nodes are consecutive siblings in tree order and eachID
+	// visits each subtree in tree order, so a later occurrence of an id
+	// within this record follows the earlier one: only the first
+	// occurrence needs a tree-order comparison with first[id]. (Comparing
+	// every occurrence made one innerHTML of N same-id elements quadratic.)
+	var one string // the only id seen so far (avoids a map for one id)
+	var seen map[string]bool
+	place := func(id string, e *Node) {
+		if id == "" {
+			return
+		}
+		if id == one || seen[id] {
+			if !x.dirty[id] && x.first[id] != e {
+				x.setDup(id)
+			}
+			return
+		}
+		x.added(id, e)
+		switch {
+		case one == "":
+			one = id
+		default:
+			if seen == nil {
+				seen = make(map[string]bool)
+			}
+			seen[id] = true
+		}
+	}
 	for _, a := range added {
 		if inDocTree(d, a) {
-			eachID(a, x.added)
+			eachID(a, place)
 		}
 	}
 }

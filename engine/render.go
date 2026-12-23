@@ -442,9 +442,7 @@ func (p *Page) renderStep() {
 // last delivered frame (nothing when no pixel changed).
 func (p *Page) deliver() {
 	p.frames++
-	if dirty := p.frameDiff(); !dirty.Empty() {
-		p.cfg.OnFrame(p.frame, dirty)
-	}
+	p.present(p.frame) // compositor.go
 }
 
 // paintFrame paints the viewport into the page's frame buffer.

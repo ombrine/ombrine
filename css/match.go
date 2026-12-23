@@ -28,8 +28,14 @@ type MatchContext struct {
 	stopped   bool    // Interrupt reported true
 	scopeRoot Element // @scope root for the rule being matched
 	nthCache  map[nthKey]int
+	nthShared *nthMemo // plain sibling indexes shared across contexts (nil: none)
+	nthPlain  *nthMemo // plain sibling indexes of this context (when nthShared is nil)
 	nestMemo  map[nestKey]bool
 	hasMemo   *hasMemo // negative :has() results (hasmemo.go); nil: none
+
+	// Engine.OnHas, and the element whose rules are being matched
+	onHas  func(anchor, styled Element, arg *Selector)
+	styled Element
 }
 
 // nthKey caches sibling indexes. An "of S" count depends on S's matching
@@ -73,7 +79,7 @@ func (ctx *MatchContext) step() {
 // a ::slotted() argument) that shares ctx's interrupt state and poll
 // counter; fold it back with join.
 func (ctx *MatchContext) sub(quirks bool, host Element) *MatchContext {
-	return &MatchContext{Quirks: quirks, ScopeHost: host, Interrupt: ctx.Interrupt, total: ctx.total, stopped: ctx.stopped}
+	return &MatchContext{Quirks: quirks, ScopeHost: host, Interrupt: ctx.Interrupt, total: ctx.total, stopped: ctx.stopped, onHas: ctx.onHas, styled: ctx.styled}
 }
 
 // join folds the poll counter and interrupt state of a sub context back
@@ -486,9 +492,39 @@ func sameType(a, b Element) bool {
 	return a.LocalName() == b.LocalName() && a.Namespace() == b.Namespace()
 }
 
+// nthMemo caches plain sibling indexes (:nth-child() without "of S",
+// :nth-of-type() and the like) across the contexts of a style pass. It
+// lives in the ancestor-filter cache (bloomCache) and is dropped with it
+// whenever elements change. Indexes "of S" stay per context: they match
+// selectors, whose side effects (:has() tracking) must not be skipped.
+type nthMemo struct {
+	m [2][2]map[Element]int32 // [last][ofType]
+}
+
+// maxNthMemo bounds the entries of a plain index cache (past it, the map
+// starts again: answers stay exact).
+const maxNthMemo = 1 << 20
+
 // nthIndex returns the 1-based index of e among siblings (from the end when
 // last), counting only same-type siblings or those matching of.
+//
+// Plain indexes (no "of S") are cached per element (ctx.nthShared during
+// a style pass, else per context) and computed like Blink's NthIndexCache:
+// the walk from e stops at the first sibling (of e's type, for ofType)
+// whose index is cached, and records the index of every sibling it
+// walked over, so N siblings cost O(N) steps in total in any order
+// (40000 siblings with p:nth-child(2n+1) used to take ~20 s).
 func nthIndex(e Element, last, ofType bool, of SelectorList, ctx *MatchContext) int {
+	if len(of) == 0 && comparableElement(e) {
+		memo := ctx.nthShared
+		if memo == nil {
+			if ctx.nthPlain == nil {
+				ctx.nthPlain = &nthMemo{}
+			}
+			memo = ctx.nthPlain
+		}
+		return memo.index(e, last, ofType, ctx)
+	}
 	cacheable := reflect.TypeOf(e).Comparable()
 	var key nthKey
 	if cacheable && len(of) > 0 {
@@ -514,6 +550,122 @@ func nthIndex(e Element, last, ofType bool, of SelectorList, ctx *MatchContext) 
 		}
 	}
 	return n
+}
+
+// index is nthIndex without "of S", from the cache.
+func (memo *nthMemo) index(e Element, last, ofType bool, ctx *MatchContext) int {
+	m := memo.m[b2i(last)][b2i(ofType)]
+	if v, ok := m[e]; ok {
+		return int(v)
+	}
+	step := prevOf
+	if last {
+		step = nextOf
+	}
+	// counted: siblings walked over that count (same type for ofType)
+	// before reaching the list's end or a counting sibling with a cached
+	// index (base)
+	counted, base, walked := 0, 0, 0
+	for x := step(e); x != nil; x = step(x) {
+		ctx.step()
+		if ctx.steps > maxMatchSteps {
+			return 1 + counted // budget spent: a partial count, not cached
+		}
+		if ofType && !sameType(x, e) {
+			// many siblings of other types (distinct tag names) would make
+			// every walk run to the list's end: index all types at once
+			if walked++; walked == nthFillAfter {
+				if n, ok := memo.fillTypes(e, last, ctx); ok {
+					return n
+				}
+			}
+			continue
+		}
+		if comparableElement(x) {
+			if v, ok := m[x]; ok {
+				base = int(v)
+				break
+			}
+		}
+		counted++
+	}
+	n := base + counted + 1
+	if m == nil || len(m)+counted+1 > maxNthMemo {
+		m = make(map[Element]int32, 64)
+		memo.m[b2i(last)][b2i(ofType)] = m
+	}
+	// record e and the counting siblings walked over (the walk above
+	// took as many steps)
+	m[e] = int32(n)
+	k := n
+	for x := step(e); x != nil && k > base+1; x = step(x) {
+		if ofType && !sameType(x, e) {
+			continue
+		}
+		k--
+		if comparableElement(x) {
+			m[x] = int32(k)
+		}
+	}
+	return n
+}
+
+// nthFillAfter is the number of other-type siblings an :nth-of-type()
+// walk passes before fillTypes indexes the whole sibling list.
+const nthFillAfter = 64
+
+// fillTypes records the of-type index (from the end when last) of every
+// element in e's sibling list, in one pass, and returns e's. ok is false
+// when the list is too long for the cache or the step budget ran out
+// (nothing usable recorded).
+func (memo *nthMemo) fillTypes(e Element, last bool, ctx *MatchContext) (int, bool) {
+	back, fwd := prevOf, nextOf // towards the counting start, away from it
+	if last {
+		back, fwd = nextOf, prevOf
+	}
+	start, size := e, 1
+	for x := back(e); x != nil; x = back(x) {
+		ctx.step()
+		if ctx.steps > maxMatchSteps || size >= maxNthMemo/2 {
+			return 0, false
+		}
+		start = x
+		size++
+	}
+	for x := fwd(e); x != nil; x = fwd(x) {
+		ctx.step()
+		if ctx.steps > maxMatchSteps || size >= maxNthMemo/2 {
+			return 0, false
+		}
+		size++
+	}
+	m := memo.m[b2i(last)][1]
+	if m == nil || len(m)+size > maxNthMemo {
+		m = make(map[Element]int32, size)
+		memo.m[b2i(last)][1] = m
+	}
+	type typeKey struct{ local, ns string }
+	counts := make(map[typeKey]int32)
+	n := 0
+	for x := start; x != nil; x = fwd(x) {
+		k := typeKey{x.LocalName(), x.Namespace()}
+		c := counts[k] + 1
+		counts[k] = c
+		if comparableElement(x) {
+			m[x] = c
+		}
+		if x == e {
+			n = int(c)
+		}
+	}
+	return n, n > 0
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func nthIndexUncached(e Element, last, ofType bool, of SelectorList, ctx *MatchContext) int {
@@ -738,6 +890,9 @@ func elementDir(e Element) string {
 }
 
 func matchHas(list SelectorList, e Element, ctx *MatchContext) bool {
+	if ctx.onHas != nil && len(list) > 0 {
+		ctx.onHas(e, ctx.styled, list[0])
+	}
 	saved := ctx.hasAnchor
 	defer func() { ctx.hasAnchor = saved }()
 	for _, s := range list {

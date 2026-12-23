@@ -412,6 +412,11 @@ func (w *Window) wsConnect(ws *webSocket, rec *urlRec, protocols []string) {
 	nb := w.netBudget()
 	wc := newWSConn(nb, cancel)
 	ws.conn = wc
+	if !w.freezeGate() { // a worker of a page in the back/forward cache, terminated meanwhile
+		cancel()
+		wc.abort()
+		return
+	}
 	ld := w.host.Loader()
 	if ld == nil {
 		ld = &netload.Loader{} // usable zero value: no cookies, no HSTS

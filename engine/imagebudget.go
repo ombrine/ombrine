@@ -3,11 +3,11 @@ package engine
 import (
 	"bytes"
 	"image"
-	"math"
 	"sort"
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"browser/gfx"
 	"browser/imagecodec"
@@ -94,6 +94,10 @@ type pageMem struct {
 	tick    uint64 // paint passes of the top-level document (prepareImages)
 	evicted int    // image entries holding a placeholder, all documents
 	relGen  uint64 // bumped when image bytes are released (retry gate)
+	// decodes of the page's documents running now (decodesched.go;
+	// guarded by decodes.mu)
+	decSlots int
+	decBytes int64
 }
 
 // docMem is a document's accountants (docState.mem).
@@ -135,6 +139,30 @@ func (a *memAcct) reserve(n int64, page *atomic.Int64, pageMax int64, proc *atom
 	return true
 }
 
+// reserveUpTo is reserve with a cap on the accountant's own total (a
+// per-document budget, checked under the same lock).
+func (a *memAcct) reserveUpTo(n, own int64, page *atomic.Int64, pageMax int64, proc *atomic.Int64, procMax int64) bool {
+	if n <= 0 {
+		return true
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.closed || a.bytes+n > own {
+		return false
+	}
+	if page.Add(n) > pageMax {
+		page.Add(-n)
+		return false
+	}
+	if proc.Add(n) > procMax {
+		proc.Add(-n)
+		page.Add(-n)
+		return false
+	}
+	a.bytes += n
+	return true
+}
+
 func (a *memAcct) release(n int64, page, proc *atomic.Int64) {
 	if n <= 0 {
 		return
@@ -150,6 +178,13 @@ func (a *memAcct) release(n int64, page, proc *atomic.Int64) {
 	a.bytes -= n
 	page.Add(-n)
 	proc.Add(-n)
+}
+
+// isClosed reports whether the accountant's document went away.
+func (a *memAcct) isClosed() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.closed
 }
 
 func (a *memAcct) close(page, proc *atomic.Int64) {
@@ -173,7 +208,11 @@ func (ds *docState) releaseImageBytes(n int64) {
 }
 
 func (ds *docState) reserveFontBytes(n int64) bool {
-	return ds.mem.font.reserve(n, &ds.p.mem.fontBytes, pageFontBudget.Load(), &procFontBytes, procFontBudget.Load())
+	return ds.mem.font.reserveUpTo(n, maxDocFontBytes, &ds.p.mem.fontBytes, pageFontBudget.Load(), &procFontBytes, procFontBudget.Load())
+}
+
+func (ds *docState) releaseFontBytes(n int64) {
+	ds.mem.font.release(n, &ds.p.mem.fontBytes, &procFontBytes)
 }
 
 // releaseMemBudgets returns every byte the document holds (destroy).
@@ -195,14 +234,27 @@ func stillLimits() imagecodec.Limits {
 	}
 }
 
-// rasterSize returns the decoded size in bytes of the first frame from the
-// image header (0, false if the header is unusable).
-func rasterSize(b []byte) (w, h int, n int64, ok bool) {
-	cfg, _, err := imagecodec.DecodeConfigOptions(bytes.NewReader(b), imagecodec.Options{Limits: stillLimits()})
-	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
-		return 0, 0, 0, false
+// rasterInfo returns what the image header tells about the first frame:
+// its size, its decoded size in bytes, the working memory a decode takes
+// (the decoder's estimate plus the conversion to RGBA) and the format.
+// ok is false if the header is unusable.
+func rasterInfo(b []byte) (w, h int, n, work int64, format string, ok bool) {
+	info, err := imagecodec.DecodeInfo(b, imagecodec.Options{Limits: stillLimits()})
+	if err != nil || info.Width <= 0 || info.Height <= 0 {
+		return 0, 0, 0, 0, info.Format, false
 	}
-	return cfg.Width, cfg.Height, int64(cfg.Width) * int64(cfg.Height) * 4, true
+	n = int64(info.Width) * int64(info.Height) * 4
+	return info.Width, info.Height, n, info.WorkingBytes + n, info.Format, true
+}
+
+// decodeStop returns the Stop hook of ds's decodes: they end when the
+// document goes away (its accountant is closed at destroy), or, with
+// loading, when its loading is stopped.
+func (ds *docState) decodeStop(loading bool) func() bool {
+	acct, ctx := &ds.mem.img, ds.ctx
+	return func() bool {
+		return loading && ctx.Err() != nil || acct.isClosed()
+	}
 }
 
 // toRGBA returns m as *image.RGBA (premultiplied, what painting uses).
@@ -233,7 +285,7 @@ func (ds *docState) decodeBudgeted(resp *netload.Response) decoded {
 		_, doc, ok := decodeStill(resp)
 		return decoded{svg: doc, ok: ok}
 	}
-	w, h, size, ok := rasterSize(b)
+	w, h, size, work, format, ok := rasterInfo(b)
 	if !ok {
 		return ds.decodeUnsized(b)
 	}
@@ -252,7 +304,13 @@ func (ds *docState) decodeBudgeted(resp *netload.Response) decoded {
 			px = lim // the display buffer counts too
 		}
 		if px > 0 && ds.reserveImageBytes(px*4+size) {
-			a := decodeAnimatedLimit(b, &ds.animPixels, px)
+			// the frames are charged above; the decoder's own canvas
+			// and scratch are admitted as working memory
+			var a *animState
+			if t, ok := acquireDecode(&ds.p.mem, 2*size, ds.decodeStop(true)); ok {
+				a = decodeAnimatedLimit(b, &ds.animPixels, px)
+				t.release()
+			}
 			// frames are within px (MaxTotalFramePixels); the display
 			// buffer is one more frame
 			if a != nil {
@@ -264,14 +322,23 @@ func (ds *docState) decodeBudgeted(resp *netload.Response) decoded {
 			ds.releaseImageBytes(px*4 + size)
 		}
 	}
-	// the decoder's working memory (its own bitmap before conversion to
-	// RGBA, scanline buffers) is charged while it runs, so concurrent
-	// decodes stay within the budget too; an image that does not fit is
-	// decoded when it is painted, one at a time on the event loop
+	// the bitmap and the decoder's own copy of it are charged to the
+	// page while the decoder runs, and its whole working memory to the
+	// process-wide decode admission (decodesched.go), so concurrent
+	// decodes stay within both; an image that does not fit is decoded
+	// when it is painted
 	if !ds.reserveImageBytes(2 * size) {
-		return decoded{ok: true, deferred: true, w: w, h: h, full: size, enc: b}
+		return decoded{ok: true, deferred: true, w: w, h: h, full: size, enc: b, work: work, format: format}
 	}
-	m := decodeRaster(b)
+	t, admitted := acquireDecode(&ds.p.mem, work, ds.decodeStop(true))
+	if !admitted {
+		ds.releaseImageBytes(2 * size)
+		return decoded{}
+	}
+	t0 := time.Now()
+	m := decodeRasterStop(b, ds.decodeStop(true))
+	dur := time.Since(t0)
+	t.release()
 	ds.releaseImageBytes(size)
 	if m == nil {
 		ds.releaseImageBytes(size)
@@ -281,20 +348,27 @@ func (ds *docState) decodeBudgeted(resp *netload.Response) decoded {
 		// a decoder whose bitmap differs from its header: charge the truth
 		if got > size && !ds.reserveImageBytes(got-size) {
 			ds.releaseImageBytes(size)
-			return decoded{ok: true, deferred: true, w: m.Rect.Dx(), h: m.Rect.Dy(), full: got, enc: b}
+			return decoded{ok: true, deferred: true, w: m.Rect.Dx(), h: m.Rect.Dy(), full: got, enc: b, work: work, format: format, dur: dur}
 		}
 		if got < size {
 			ds.releaseImageBytes(size - got)
 		}
 		size = got
 	}
-	return decoded{img: m, rgba: m, ok: true, cost: size, full: size, enc: b}
+	return decoded{img: m, rgba: m, ok: true, cost: size, full: size, enc: b, work: work, format: format, dur: dur}
 }
 
 // decodeUnsized decodes a still image whose header gives no size (the
 // codec limits bound the bitmap), then charges it.
 func (ds *docState) decodeUnsized(b []byte) decoded {
-	m := decodeRaster(b)
+	// unknown working memory: admitted at the most one decode may take
+	work := decodeBytes / 2
+	t, admitted := acquireDecode(&ds.p.mem, work, ds.decodeStop(true))
+	if !admitted {
+		return decoded{}
+	}
+	m := decodeRasterStop(b, ds.decodeStop(true))
+	t.release()
 	if m == nil {
 		return decoded{}
 	}
@@ -303,19 +377,26 @@ func (ds *docState) decodeUnsized(b []byte) decoded {
 		return decoded{}
 	}
 	if !ds.reserveImageBytes(size) {
-		return decoded{ok: true, deferred: true, w: m.Rect.Dx(), h: m.Rect.Dy(), full: size, enc: b}
+		return decoded{ok: true, deferred: true, w: m.Rect.Dx(), h: m.Rect.Dy(), full: size, enc: b, work: work}
 	}
-	return decoded{img: m, rgba: m, ok: true, cost: size, full: size, enc: b}
+	return decoded{img: m, rgba: m, ok: true, cost: size, full: size, enc: b, work: work}
 }
 
 // decodeRaster decodes the first frame as *image.RGBA (nil on failure).
-func decodeRaster(b []byte) (m *image.RGBA) {
+func decodeRaster(b []byte) *image.RGBA { return decodeRasterStop(b, nil) }
+
+// rasterDecodes counts still image decodes (tests, diagnostics).
+var rasterDecodes atomic.Int64
+
+// decodeRasterStop is decodeRaster with a Stop hook (imagecodec.Options).
+func decodeRasterStop(b []byte, stop func() bool) (m *image.RGBA) {
+	rasterDecodes.Add(1)
 	defer func() {
 		if recover() != nil {
 			m = nil
 		}
 	}()
-	img, _, err := imagecodec.DecodeBytes(b, imagecodec.Options{Limits: stillLimits()})
+	img, _, err := imagecodec.DecodeBytes(b, imagecodec.Options{Limits: stillLimits(), Stop: stop})
 	if err != nil || img == nil {
 		return nil
 	}
@@ -334,6 +415,7 @@ func placeholderRGBA(w, h int) *image.RGBA {
 // installDecoded stores a still raster decode result in e.
 func (ds *docState) installDecoded(e *imgEntry, res decoded) {
 	e.enc, e.full = res.enc, res.full
+	e.work, e.format, e.decodeDur = res.work, res.format, res.dur
 	if res.deferred {
 		e.rgba = placeholderRGBA(res.w, res.h)
 		e.img = e.rgba
@@ -363,26 +445,135 @@ func (ds *docState) evictImage(e *imgEntry) {
 	ds.p.mem.relGen++
 }
 
+// syncDecodeMax is the longest decode redecode runs on the event loop at
+// paint time; longer ones run on a worker goroutine and the image shows
+// when they finish.
+var syncDecodeMax = newAtomicInt64(int64(30 * time.Millisecond)) // ns; tests change it
+
+func newAtomicInt64(v int64) *atomic.Int64 {
+	var a atomic.Int64
+	a.Store(v)
+	return &a
+}
+
+// decodeNsPerPixel is a conservative decode cost by format, for images
+// never decoded yet (deferred on arrival).
+func decodeNsPerPixel(format string) int64 {
+	switch format {
+	case imagecodec.FormatAVIF:
+		return 500 // AV1 intra decode, post filters, film grain
+	case imagecodec.FormatWebP, imagecodec.FormatJPEG:
+		return 25
+	}
+	return 15
+}
+
+// cheapDecode reports whether decoding e again on the event loop is short
+// enough (syncDecodeMax).
+func (e *imgEntry) cheapDecode() bool {
+	// the estimate by format, or the time the last decode took (wall
+	// time: it can only make a decode count as cheap, so that a decode
+	// slowed down by a busy machine does not move small images off the
+	// loop and blank them for a frame)
+	limit := time.Duration(syncDecodeMax.Load())
+	px := e.full / 4
+	return time.Duration(px*decodeNsPerPixel(e.format)) <= limit || e.decodeDur > 0 && e.decodeDur <= limit
+}
+
 // redecode decodes a discarded bitmap again, making room in the page's
 // budget if needed. It reports whether e now holds its pixels. precise
-// (only outside painting) invalidates just the tiles of e's boxes.
-func (ds *docState) redecode(e *imgEntry, precise bool) bool {
+// (only outside painting) invalidates just the tiles of e's boxes. A
+// cheap decode (cheapDecode) runs on the event loop, so the image is in
+// the frame being painted; a slower one runs on a worker goroutine
+// (redecodeAsync) unless now is set (canvas drawImage wants the pixels
+// at once). Bytes that failed to decode are never decoded again.
+func (ds *docState) redecode(e *imgEntry, precise, now bool) bool {
+	return ds.redecodeIn(e, precise, now, true)
+}
+
+// redecodeIn is redecode; without room it only decodes if the bytes fit
+// the budget as it is (nothing is discarded for it).
+func (ds *docState) redecodeIn(e *imgEntry, precise, now, room bool) bool {
 	if e.rgba == nil || !e.evicted {
 		return e.rgba != nil
+	}
+	if e.decodeBroken || e.decoding {
+		return false
 	}
 	if e.failed && e.failRel == ds.p.mem.relGen && e.failTick == ds.p.mem.tick {
 		return false // already failed in this paint pass, nothing released since
 	}
 	need := e.full
-	if !ds.reserveImageBytes(need) && !(ds.p.makeImageRoom(need, e) && ds.reserveImageBytes(need)) {
+	if !ds.reserveImageBytes(need) && !(room && ds.p.makeImageRoom(need, e) && ds.reserveImageBytes(need)) {
+		if !room {
+			return false
+		}
 		e.failed, e.failRel, e.failTick = true, ds.p.mem.relGen, ds.p.mem.tick
 		return false
 	}
-	var m *image.RGBA
-	ds.p.safely("image decode", func() { m = decodeRaster(e.enc) })
+	if now || e.cheapDecode() {
+		t := forceAcquireDecode(&ds.p.mem, e.work)
+		var m *image.RGBA
+		t0 := time.Now()
+		ds.p.safely("image decode", func() { m = decodeRaster(e.enc) })
+		e.decodeDur = max(time.Since(t0), 1)
+		t.release()
+		return ds.finishRedecode(e, m, need, precise)
+	}
+	ds.redecodeAsync(e, need)
+	return false
+}
+
+// redecodeAsync decodes e on a worker goroutine (need bytes are reserved)
+// and installs the bitmap from a task of the document.
+func (ds *docState) redecodeAsync(e *imgEntry, need int64) {
+	e.decoding = true
+	enc, work := e.enc, e.work
+	pm := &ds.p.mem
+	stop := ds.decodeStop(false)
+	go func() {
+		var m *image.RGBA
+		var dur time.Duration
+		stopped := true
+		if t, ok := acquireDecode(pm, work, stop); ok {
+			t0 := time.Now()
+			m = decodeRasterStop(enc, stop)
+			dur = max(time.Since(t0), 1)
+			t.release()
+			stopped = m == nil && stop()
+		}
+		install := func() {
+			e.decoding = false
+			if stopped || ds.unloaded {
+				ds.releaseImageBytes(need)
+				return
+			}
+			e.decodeDur = dur
+			ds.finishRedecode(e, m, need, true)
+		}
+		// the task of a frozen (back/forward cached) document waits; one
+		// that cannot be queued (a flooded queue) is retried for a while
+		for i := 0; !ds.post("networking", install); i++ {
+			if i >= 100 || stop() {
+				ds.releaseImageBytes(need)
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
+}
+
+// finishRedecode installs the result m of decoding e again (need bytes
+// reserved) and reports whether e now holds its pixels. A failed decode
+// marks the bytes broken: they are not decoded again.
+func (ds *docState) finishRedecode(e *imgEntry, m *image.RGBA, need int64, precise bool) bool {
+	if !e.evicted || e.rgba == nil {
+		ds.releaseImageBytes(need)
+		return e.rgba != nil
+	}
 	if m == nil || m.Rect.Dx() != e.rgba.Rect.Dx() || m.Rect.Dy() != e.rgba.Rect.Dy() || int64(len(m.Pix)) > need {
 		ds.releaseImageBytes(need)
-		e.failed, e.failRel, e.failTick = true, ds.p.mem.relGen, ds.p.mem.tick
+		e.decodeBroken = true
 		return false
 	}
 	ds.releaseImageBytes(need - int64(len(m.Pix)))
@@ -406,8 +597,8 @@ func (ds *docState) imageRedecoded(e *imgEntry, precise bool) {
 		p.tiles.invalidate(geom.Rect{Min: geom.Pt(-1e9, -1e9), Max: geom.Pt(1e9, 1e9)})
 		return
 	}
-	for n, u := range ds.imgNodes {
-		if u != e.url || !n.IsConnected() {
+	for n := range ds.imgNodesOf(e.url) {
+		if !n.IsConnected() {
 			continue
 		}
 		if r, ok := ds.tree.BorderBox(n); ok && !r.Empty() {
@@ -495,6 +686,13 @@ func (p *Page) underImagePressure() bool {
 // coordinates): it records which <img> bitmaps are painted (LRU) and
 // decodes discarded ones in the region. Cheap when the page is not under
 // memory pressure.
+//
+// Only the images within half a viewport of what is shown are pinned
+// and may discard others to get their pixels back. The rest of region
+// (bands prepainted for scrolling ahead, compositor.go) is speculative,
+// as in Chromium, where prepaint tiles yield to visible ones under memory
+// pressure: those images are decoded only if they fit the budget as it
+// is, and are not pinned, so they never keep a visible image blank.
 func (ds *docState) prepareImages(region geom.Rect) {
 	p := ds.p
 	if ds.parent == nil {
@@ -506,33 +704,49 @@ func (ds *docState) prepareImages(region geom.Rect) {
 	// a margin of half a viewport above and below
 	vp := ds.viewport()
 	m := vp.H / 2
-	region = geom.Rect{Min: geom.Pt(math.Inf(-1), region.Min.Y-m), Max: geom.Pt(math.Inf(1), region.Max.Y+m)}
-	var want []*imgEntry
+	lo, hi := region.Min.Y-m, region.Max.Y+m
+	coreLo, coreHi := max(lo, ds.scrollY-m), min(hi, ds.scrollY+vp.H+m)
+	tick := p.mem.tick
+	var want, ahead []*imgEntry
 	for n, u := range ds.imgNodes {
 		e := ds.images[u]
 		if e == nil || e.rgba == nil || e.state != imgOK || !n.IsConnected() {
 			continue
 		}
 		r, ok := ds.tree.BorderBox(n)
-		if !ok || r.Max.Y < region.Min.Y || r.Min.Y > region.Max.Y {
+		if !ok || r.Max.Y < lo || r.Min.Y > hi {
 			continue
 		}
-		if e.lastUse != p.mem.tick {
-			e.lastUse = p.mem.tick
+		if r.Max.Y < coreLo || r.Min.Y > coreHi {
+			// prepaint only: more recent than unused bitmaps, not pinned
+			if tick > 2 && e.lastUse < tick-2 {
+				e.lastUse = tick - 2
+			}
+			if e.evicted {
+				ahead = append(ahead, e)
+			}
+			continue
+		}
+		if e.lastUse != tick {
+			e.lastUse = tick
 			if e.evicted {
 				want = append(want, e)
 			}
 		}
 	}
 	for _, e := range want {
-		ds.redecode(e, true)
+		ds.redecode(e, true, false)
+	}
+	for _, e := range ahead {
+		ds.redecodeIn(e, true, false, false)
 	}
 }
 
 // useImage is called when e's bitmap is requested outside layout (paint
 // of CSS/SVG images, canvas): it records the use and decodes a discarded
-// bitmap. It reports whether e holds its pixels.
-func (ds *docState) useImage(e *imgEntry) bool {
+// bitmap (now: right away, for canvas, see redecode). It reports whether e
+// holds its pixels.
+func (ds *docState) useImage(e *imgEntry, now bool) bool {
 	if e.rgba == nil {
 		return true
 	}
@@ -543,7 +757,7 @@ func (ds *docState) useImage(e *imgEntry) bool {
 	}
 	e.lastUse = ds.p.mem.tick
 	if e.evicted {
-		return ds.redecode(e, false)
+		return ds.redecode(e, false, now)
 	}
 	return true
 }

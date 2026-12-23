@@ -275,7 +275,7 @@ func (e *Engine) collect(el Element, pseudo PseudoElement) []matched {
 	if se != nil {
 		scopeKey = se.TreeScope()
 	}
-	ctx := &MatchContext{Quirks: e.quirks, Interrupt: e.Interrupt, hasMemo: &e.bloom.has}
+	ctx := &MatchContext{Quirks: e.quirks, Interrupt: e.Interrupt, hasMemo: &e.bloom.has, nthShared: &e.bloom.nth, onHas: e.OnHas, styled: el}
 	// reuse Compute's result buffer (nil while a Compute up the stack
 	// holds it: container-query callbacks re-enter)
 	out := e.matchedBuf[:0]

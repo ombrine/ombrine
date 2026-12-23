@@ -38,6 +38,7 @@ func (ds *docState) scrollTo(x, y float64) {
 	ds.pendingScroll(nil)
 	if ds.parent == nil {
 		ds.p.scrolled = true // the tile cache composites; no content change
+		ds.p.mainScrolled()  // the compositor's commit is behind (compositor.go)
 	} else {
 		ds.p.dirty = true
 	}

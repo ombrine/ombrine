@@ -381,7 +381,8 @@ Left (requests to other packages):
   `imgEntry.bgNodes`, 64 max), offscreen frames go to `animOff` and only
   invalidate their tiles instead of dropping the cache. Left: a scroll
   without a split still repaints the whole viewport (blit by dy + exposed
-  strip + fixed items would fix it); offscreen GIFs still decode frames.
+  strip + fixed items would fix it: see "Compositor-thread scrolling",
+  phase 2); offscreen GIFs still decode frames.
 - x.com (logged-out profile) is painted directly on every scroll frame
   (`paintFrame -> paintInto`, not the tile cache): the display list does
   not split into scrolling/viewport layers there (see "Tile cache" above;
@@ -391,6 +392,7 @@ Left (requests to other packages):
 
 ---
 ## Security review requests (2026-12-22, from SECURITY_STATUS.md top 10)
+- From dom (security review P1-6): `frameRemoved` unloads a removed frame (pagehide/unload handlers run) synchronously from the removal record, which can be the removal half of a node move. dom now re-validates the insertion after that record (the tree cannot become cyclic any more), but the handlers still see a half-done DOM operation. Chromium disconnects child frames before it touches the tree (ChildFrameDisconnector) and forbids script during the tree change; consider deferring the unload to after the outermost DOM call.
 - [Top 1] file: documents need an opaque origin per document, or at least cross-origin treatment for fetch/XHR, so a local HTML file cannot read other files (see netload/TODO.md).
 - [Top 3] DONE (navui.go): page-initiated navigations never cancel a pending browser-initiated one; OnURL reports the pending browser-initiated URL or the committed URL and is re-sent on every commit, cancel and Navigate call.
 - [Top 4] DONE (mimecheck.go): strict stylesheet MIME (quirks same-origin exception) and classic-script nosniff/image/audio/video/csv blocking.
@@ -887,9 +889,10 @@ Done: `wheelzoom.go` (`Page.SendZoomWheel`: dispatch at the innermost frame, can
 canceled); `SendInput` Ctrl+wheel is dispatched without scrolling too (headful browsers zoom instead);
 webapi applies the DOM default-passive rule (wheel/mousewheel/touchstart/touchmove on window, document,
 root, body). Pointer events report detail 0 and got/lostpointercapture are PointerEvents. Left:
-- No legacy `mousewheel` event; wheel events are always cancelable (Chromium dispatches non-blocking,
-  cancelable=false, when only passive listeners exist, and after an uncanceled first event of a scroll
-  sequence - wheel scroll latching).
+- No legacy `mousewheel` event. Wheel events scrolled by the compositor (compositor.go: no blocking
+  listener on the target chain) are dispatched afterwards with cancelable=false, as Chromium does; those
+  that go through the loop are always cancelable (no wheel scroll latching: Chromium makes the rest of a
+  sequence non-blocking after an uncanceled first event).
 
 ## Back/forward cache (bfcache agent, 2026-12-23)
 
@@ -990,4 +993,178 @@ boxes and the viewport layer of tiles.go go into D). The ui could then shift its
 platform could CopyArea the window by dy and send only the exposed strip (X11 CopyArea needs
 GraphicsExpose handling for obscured parts; Wayland/Windows/macOS have no server-side copy, so they
 would only save our-side copies). Expected saving ~1 ms/frame at DPR 1, ~3–4 ms at DPR 2.
+(Not done by the threadscroll round either: see "Compositor-thread scrolling", phase 3.)
 
+
+## Load budgets (secfix load agent, 2026-12-23)
+Done: web font decodes charged before inflating and run two at a time
+(webfonts.go decodeFontBudgeted, fontDecodeSem); per-document byte cap
+enforced when a queued fetch starts (fetch.go docBytes); unconsumed
+preloads counted, evicted past 64 MiB / 512 entries and dropped 3 s
+after load with Chromium's warning, keys without fragment
+(preloadbudget.go); inline <style> parsed when the parser closes it
+(styleblock.go); parser-blocking waits inside document.write end at an
+interrupt (blockwait.go); preload scanner fails closed in foreign content
+it cannot follow and never preloads with a <meta> referrer policy that
+sends more than the default (preloadscan.go).
+Open:
+- The image cache is keyed by URL with fragment and keeps the encoded
+  bytes of every still image for re-decode, but the image budget counts
+  only bitmaps: `<img src=/big#1>`..`#100` hold 100 copies (bounded now
+  by the per-document byte cap, 256 MiB). Count len(enc) against the
+  image budget, and share entries across fragments for raster images
+  (SVG fragments select views, so they must stay distinct).
+- The parser still blocks the event loop while it waits for a
+  parser-blocking script (up to 30 s; inside document.write the wait now
+  ends at an interrupt). HTML pauses the parser instead and returns to
+  the event loop.
+
+## Network latency round (2026-12-23)
+Done: `<link rel=preconnect>` / `dns-prefetch` from the preload scanner,
+connected links and the document's `Link` headers (hints.go: http(s)
+only, 6 preconnects / 16 DNS prefetches per document, each origin once;
+netload.Loader.Preconnect/PrefetchDNS apply the address/Mixed Content/
+partition rules). A preloaded classic script (`<link rel=preload
+as=script>` or the preload scanner) starts compiling when its fetch
+completes (scripts.go compileWhenFetched); precompileAfter uses that
+compile only for the same response and the same code cache partition.
+A `<link rel=stylesheet>` whose media does not match is fetched at
+prioLowest and does not count as a pending sheet (styles.go sheetPrio,
+fetch.go). TestLinkPreloadElements compared events across different URLs
+in arrival order (a networking task per fetch completion, so the order is
+genuinely unordered): it now compares them by key.
+Open:
+- amazon.fr search "readyState complete, then loading" (investigated):
+  not an engine bug. Traced by polling Page.Eval every 20 ms from a fresh
+  page: about:blank (complete) stays the active document until the
+  response commits (+160 ms, readyState loading, new timeOrigin); that
+  first document is amazon's HTTP 202 interstitial (1990 bytes, a script
+  that sets a cookie and calls location.reload(true)); it reaches
+  complete (+205 ms), stays the active document while the reload is
+  fetched, and the reloaded real page commits at +435 ms (loading, new
+  timeOrigin, status 200). The old document is never shown as the new
+  one and the new one is not exposed before commit. Two follow-ups:
+  - webapi (not engine): `location.reload()` (webapi/globals.go) calls
+    `host.Navigate(docURL, true)`, a replace navigation, instead of a
+    reload: PerformanceNavigationTiming.type reads "navigate" instead of
+    "reload" and the request is not sent with the reload cache mode
+    (engine's navRequest.reload sets netload.CacheNoCache). The engine
+    already has the hook: `host.HistoryGo(0)` (engine/host.go) calls
+    `host.Reload`, which does both (top level: reloadFrom(true), with
+    the POST resubmit prompt; frames: navigate with reload). Change
+    location.reload to call `w.host.HistoryGo(0)` (or add Reload to the
+    Host interface).
+  - Measuring: the interstitial costs every cookie-less amazon search
+    load ~300-450 ms before the real page starts; the netlat timings are
+    those of the reloaded document (its own timeOrigin).
+- Preconnect hints are not re-checked against CSP (browsers don't either)
+  and crossorigin is ignored (netload has one pool for both).
+- Image decode admission (2026-12-23, decodesched.go): every page image
+  decode (arrival, paint-time redecode, animations) takes a process-wide
+  slot and charges its working set (imagecodec.DecodeInfo); slow
+  redecodes (estimated over syncDecodeMax) run on a worker and install
+  via a networking task; a redecode that fails marks the entry
+  decodeBroken and is never retried. Not yet through it: favicons
+  (favicon.go, small: 4096x4096 cap) and webapi createImageBitmap (own
+  semaphore; see webapi/TODO.md).
+- From layout (amazon.fr results during load, 2026-12-23): layoutTree
+  passes prev=nil to layout.Relayout whenever resGen moved for something
+  other than images (a web font or SVG document arriving), which lays the
+  page out from scratch and also drops layout's per-lineage caches (style
+  hashes of the tile cache's band hashes, anchor memo). Seen once per load
+  window on amazon (res 54->70 with img 47->62). Layout cannot carry boxes
+  across a font change, but a variant that keeps the caches (e.g.
+  Relayout(prev, ...) with a "no box reuse" flag) would avoid rehashing
+  every style on the next frame. Layout side: layout/TODO.md "Layout perf:
+  amazon.fr results scrolled while loading".
+
+## Compositor-thread scrolling (threadscroll agent, 2026-12-23)
+Done (compositor.go, design in its header comment): wheel and viewport-scrollbar scrolls (press, drag,
+track paging) of the top-level root scroller no longer wait for the event loop. SendInput moves the
+compositor offset and a compositor goroutine composites the bands the tile cache already rasterized,
+the viewport layer (fixed content, captured transparent once per commit) and a replica of the viewport
+scrollbar (verified against layout's pixels at commit time) and presents the frame; the loop applies the
+delta at its next turn (`syncCompositorScroll`, without relayout), fires scroll events / IO / lazy
+loading as for any scroll, and dispatches the wheel event afterwards with cancelable=false. Band images
+are copy-on-write once committed (`tileBand.shared`); bands around the viewport are pre-rasterized
+(`prepaintBands` ahead in the last scroll direction, one behind; 2 per frame, 1 while layout keeps
+changing, 3 when no task is queued, as the page may render no further frame); missing bands show
+white. Under
+image-budget pressure a prepainted band beyond the image margin may hold placeholders until its images
+are decoded again (which invalidates it). Declines (event goes through the loop, as
+before): no usable commit (any non-tiled frame, loop-made scroll, resize, zoom, navigation), non-passive
+wheel listeners on the target chain (passive by default on window/document/root/body), nested scroll
+containers / overscroll-behavior / frames under the pointer, horizontal deltas, Ctrl, fractional device
+offsets, offsets where a viewport-sticky box would move (`stickyRange` probes the layout tree at
+commit time), engine overlays (caret, IME, popups), discrete input still queued (hit-testing order),
+`Config.NoThreadedScroll`. Tests: compositor_test.go (busy loop: frame at new offset in ~2 ms; pixel
+equality with the loop's frame incl. scrollbars and a stuck sticky header; listener/nested/sticky
+declines; click order; scrollbar drag; checkerboard; -race stress).
+Measured (lab, perfbench amazon-search, ours, 3 runs each, base vs this change): wheel SendInput to
+the presented frame containing the scroll (OnFrame, hand-instrumented) during load p50 114-143 ms ->
+1-2 ms, p95 531-874 -> 109-113 ms; after quiet p50 97-98 -> 1 ms, p95 131-147 -> 2 ms (product page:
+direct paint, unchanged). perfbench's own JS-observed metric is unchanged within noise (it waits for a
+main-thread rAF + task); its p50 after quiet is ~10 ms higher (111 -> 125 ms, medians of 8 runs),
+from the main-thread cost below.
+Left, in order of value:
+- Main-thread cost: on amazon results scrolling the rendering step costs ~20% more (5-7% of the
+  loop's CPU): mostly `BandItemsFor` hashing the prepainted band again whenever layout produced a new
+  tree (amazon relayouts continuously), plus commits (wheel-region walk, viewport-layer capture,
+  ~2%). Prepaint could move to idle turns of the loop (after the frame is delivered, only when no task
+  is queued, then republish the commit with the extra bands: bands are document-space, so the copy
+  keeps sy/infl), or hash pre bands at most every N ms while the tree keeps changing.
+- Missing bands are only rasterized by the loop, so a fling past the pre-rasterized bands shows white
+  until the loop is free. Off-loop raster needs an immutable recording of the scrolling layer that does
+  not reference layout boxes or the resource provider (gfx/TODO.md, layout/TODO.md); then the
+  compositor can raster missing bands on workers from the last commit's recording.
+- perfbench measures input-to-frame with JS on the main thread (rAF + task, then scrollY), so the
+  compositor's frames do not show in it; see internal/perfbench/TODO.md for a presented-frame metric
+  (the lab measurement for this round instrumented OnFrame instead).
+- Nested scrollers (and frames) always go through the loop: needs per-scroller layers (the display
+  list split per scroll container) and scroll chaining / overscroll-behavior on the compositor side.
+- Keyboard scrolling stays on the loop (as in Chromium: keydown is dispatched, cancelable, first).
+  Chromium does scroll on the compositor after an uncanceled keydown; we could hand the loop's
+  computed delta to the compositor only when the loop is about to be busy, but it is the loop anyway.
+- Sticky: the compositor does not position sticky boxes; it declines outside the range where none
+  moves. Exporting sticky constraints from layout (layout/TODO.md) would let it model them (Chromium's
+  sticky position constraints on the compositor).
+- When scroll snapping, smooth user scrolling, scroll anchoring or scroll-driven animations land, the
+  commit must decline (set `noFast`) or model them; overscroll-behavior on the root is ignored (no
+  rubber-banding either way).
+- `computeWheelRegions` reads `Node.Listeners()`, which allocates rare data for every element with a
+  box (dom/TODO.md asks for a non-allocating check); a webapi counter of wheel listeners per document
+  would skip the walk on most pages (webapi/TODO.md).
+- Phase 2, scroll blit for direct paint (damage.go): a direct frame scrolled by dy device rows could be
+  shifted in place and only the exposed strip, the old and new rectangles of items that do not move
+  with the viewport offset (fixed, sticky, viewport scrollbars, `background-attachment: fixed`) and the
+  usual item diff repainted. Needs from layout a per-item flag "moves with the viewport scroll" (or
+  ViewItems hashes that exclude the viewport translation for scrolling items, plus the doc rectangles
+  of the others at both offsets); computing it in the engine by comparing ViewItems at both offsets
+  cannot classify the root canvas item (ink = everything) and fails on items culled at one offset only.
+- Phase 3, scroll presentation (see "Scroll presentation" above): OnFrame variant "previous frame
+  moved by dy + damage D" so ui shifts its back buffer and X11 CopyAreas the window (GraphicsExpose
+  handling); the compositor knows dy exactly for its frames (prev commit offset vs new), so it is the
+  natural producer once the platform side exists.
+
+
+## Request from webapi (Speedometer 3 correctness check, 2026-12-23): stale frame viewport
+
+- A frame document's geometry queries (clientWidth, getBoundingClientRect,
+  getComputedStyle widths, matchMedia, ResizeObserver's first size) use
+  `ds.frameW/frameH` as last set by the parent's rendering step
+  (`updateFrameSizes`/`paintInFrame`). A freshly created iframe keeps the
+  300x150 default until the parent renders, so script that runs in the frame
+  between its load event and the next parent frame sees a 300px wide viewport.
+  Browsers update the parent's layout first ("update the rendering" of the
+  frame's container document is part of a layout flush of a nested
+  document). Seen in Speedometer Charts-chartjs, iteration 2 (cached
+  resources, no rendering between the frame's load and the first step):
+  Chart.js sized its canvas 284x142 (300 - 2*8px body margin) instead of
+  784x392 inside an 800px wide frame; Chromium always draws 784x392.
+  Suggested fix: call `ds.syncFrameSize(0)` (engine/scrollintoview.go) at the
+  start of the layout flush used for script geometry queries of a frame
+  document (and before its media query evaluation), not only in
+  scrollIntoView.
+
+## Compositor: prepaint image arrivals (from the image security fixer, 2026-12-23)
+When a prepaint-margin image finishes decoding later, imagebudget invalidates its tiles as before. If the compositor keeps its own copies of prepainted bands (engine/compositor.go), those copies must be dropped on that invalidation too, or a stale placeholder band can be shown while scrolling. Verify and add a test.

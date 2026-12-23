@@ -1,5 +1,12 @@
 package css
 
+import (
+	"iter"
+	"maps"
+	"math/bits"
+	"slices"
+)
+
 // Custom-property dependencies for inherited-only restyles.
 //
 // When an element's style changes only in its custom properties (a
@@ -59,6 +66,108 @@ func declRefs(custom string, pending []ComponentValue, global globalKW) (b NameB
 		b.Add(custom)
 	}
 	return b
+}
+
+// customDecls is the set of custom properties an element's matched
+// declarations set (immutable; shared by the styles computed from the
+// same rule entries through the custom-set cache).
+//
+// The cascade shares the parent's *CustomProps when the element's custom
+// declarations leave every value as inherited (".k { --v: 3px }" under a
+// parent with --v: 3px), so cs.Custom == parent.Custom does not mean the
+// element declares nothing: when the parent's --v changes, such an
+// element keeps its own value and must not take the parent's new set in
+// place (RebaseCustom). The names are kept exactly, and a candidate is
+// confirmed by comparing its old and new values: pages declare ~180
+// custom properties on every element (customcache.go), and a bloom test
+// alone would send every inherited-only restyle of a name sharing a bit
+// with one of them down the full path.
+type customDecls struct {
+	bloom NameBloom
+	bits  []uint8  // bloom bit of each name (nameBit as w<<6 | bit), ascending
+	names []string // in the order of bits
+}
+
+// newCustomDecls returns the names of the custom properties in win (the
+// custom cascade's winners), nil for none.
+func newCustomDecls(win map[string]candidate) *customDecls {
+	if len(win) == 0 {
+		return nil
+	}
+	return customDeclsOf(maps.Keys(win), len(win))
+}
+
+// customDeclsOf builds the set of the n distinct names of seq (any order;
+// seq is iterated twice), sorted by bloom bit with a counting sort (the
+// root of a page can declare thousands).
+func customDeclsOf(seq iter.Seq[string], n int) *customDecls {
+	d := &customDecls{bits: make([]uint8, n), names: make([]string, n)}
+	var start [257]int32
+	for name := range seq {
+		b := declBit(name)
+		d.bloom[b>>6] |= 1 << (b & 63)
+		start[int(b)+1]++
+	}
+	for b := 1; b < len(start); b++ {
+		start[b] += start[b-1]
+	}
+	for name := range seq {
+		b := declBit(name)
+		k := start[b]
+		start[b]++
+		d.bits[k], d.names[k] = b, name
+	}
+	return d
+}
+
+// declBit is nameBit as one number (w<<6 | bit).
+func declBit(name string) uint8 {
+	w, m := nameBit(name)
+	return uint8(w<<6 | bits.TrailingZeros64(m))
+}
+
+// changed reports whether d holds a property whose value differs between
+// old and new (names: the bloom of those that may differ).
+func (d *customDecls) changed(names *NameBloom, old, new *CustomProps) bool {
+	if d == nil || !d.bloom.Intersects(names) {
+		return false
+	}
+	for w := range names {
+		for set := names[w] & d.bloom[w]; set != 0; set &= set - 1 {
+			bit := uint8(w<<6 | bits.TrailingZeros64(set))
+			k, _ := slices.BinarySearch(d.bits, bit)
+			for ; k < len(d.bits) && d.bits[k] == bit; k++ {
+				n := d.names[k]
+				a, okA := old.Get(n)
+				b, okB := new.Get(n)
+				if okA != okB || okA && !sameCV(a, b) && !tokensEqual(a, b, 0) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// mergeCustomDecls returns the union of a and b.
+func mergeCustomDecls(a, b *customDecls) *customDecls {
+	switch {
+	case a == nil || a == b:
+		return b
+	case b == nil:
+		return a
+	}
+	seen := make(map[string]bool, len(a.names)+len(b.names))
+	names := make([]string, 0, len(a.names)+len(b.names))
+	for _, l := range [2][]string{a.names, b.names} {
+		for _, n := range l {
+			if !seen[n] {
+				seen[n] = true
+				names = append(names, n)
+			}
+		}
+	}
+	return customDeclsOf(slices.Values(names), len(names))
 }
 
 // maxCustomDiff bounds the custom properties CustomOnlyChange compares.
@@ -124,21 +233,61 @@ func (cs *ComputedStyle) ReadsCustom(names *NameBloom) bool {
 	return cs.varRefs.Intersects(names)
 }
 
-// RebaseCustom gives cs, which inherits its whole custom-property set
-// from its parent (cs.Custom == old: it declares none of its own), the
-// parent's new set, in place. It is only for the style resolver's
-// inherited-only restyle: the caller has checked (ReadsCustom) that no
-// other computed value of cs depends on the change. Styles are otherwise
-// immutable; layout and painting never read Custom. Returns false (and
-// changes nothing) when cs.Custom is not old, or when cs has animations
-// or transitions (their keyframes and before-change styles can read
-// custom properties).
-func (cs *ComputedStyle) RebaseCustom(old, new *CustomProps) bool {
+// KeepDeps is for a style resolver that keeps cs as an element's style
+// in place of fresh, a recomputation of the same element that DiffStyles
+// found equal: the dependencies cs records for invalidation (the custom
+// properties its declarations read or set, attr() use) are not computed
+// values and DiffStyles ignores them, but fresh can have more (a newly
+// matching ".k .e { margin-bottom: var(--v) }" whose var() is still
+// unset computes the same margin), and later restyles decide from them
+// what to recompute. They are merged into cs, which only makes those
+// decisions more conservative.
+func (cs *ComputedStyle) KeepDeps(fresh *ComputedStyle) {
+	if cs == nil || fresh == nil || cs == fresh {
+		return
+	}
+	cs.varRefs.or(&fresh.varRefs)
+	cs.attrDep = cs.attrDep || fresh.attrDep
+	cs.customDecl = mergeCustomDecls(cs.customDecl, fresh.customDecl)
+}
+
+// RebaseCustom gives cs, whose custom-property set is its parent's
+// (cs.Custom == old), the parent's new set, in place; names is the bloom
+// of the properties whose values differ between old and new
+// (CustomOnlyChange). It is only for the style resolver's inherited-only
+// restyle: the caller has checked (ReadsCustom) that no other computed
+// value of cs reads a changed property. Styles are otherwise immutable;
+// layout and painting never read Custom. Returns false (and changes
+// nothing) when cs.Custom is not old, when cs declares a changed property
+// itself (its own value wins over the parent's new one: see customDecls),
+// or when cs has animations or transitions (their keyframes and
+// before-change styles can read custom properties).
+func (cs *ComputedStyle) RebaseCustom(old, new *CustomProps, names *NameBloom, memo *RebaseMemo) bool {
 	if cs == nil || cs.Custom != old || cs.animates() {
 		return false
 	}
+	if d := cs.customDecl; d != nil && d.bloom.Intersects(names) {
+		if memo == nil {
+			memo = &RebaseMemo{}
+		}
+		if memo.decl != d || memo.old != old || memo.new != new {
+			*memo = RebaseMemo{decl: d, old: old, new: new, changed: d.changed(names, old, new)}
+		}
+		if memo.changed {
+			return false
+		}
+	}
 	cs.Custom = new
 	return true
+}
+
+// RebaseMemo remembers RebaseCustom's last declared-property check: the
+// styles of one inherited-only restyle mostly share their declared-name
+// sets (customcache.go) and their old and new sets. nil is allowed.
+type RebaseMemo struct {
+	decl     *customDecls
+	old, new *CustomProps
+	changed  bool
 }
 
 // animates reports whether cs declares an animation or a transition with

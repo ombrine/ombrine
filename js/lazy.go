@@ -105,18 +105,19 @@ const (
 	outEvalProvider                        // ... whose `this` comes from an enclosing function
 )
 
-// addFree records a reference to name, bound in an enclosing function.
-func (fs *funcScope) addFree(name string, pos int) {
+// addFree records a reference to name, bound in an enclosing function. It
+// reports whether that added an entry (a name not referenced before).
+func (fs *funcScope) addFree(name string, pos int) bool {
 	if fs.freeIdx != nil {
 		if i, ok := fs.freeIdx[name]; ok {
 			fs.free[i].pos = min(fs.free[i].pos, pos)
-			return
+			return false
 		}
 	} else {
 		for i := range fs.free {
 			if fs.free[i].name == name {
 				fs.free[i].pos = min(fs.free[i].pos, pos)
-				return
+				return false
 			}
 		}
 		if len(fs.free) >= 8 {
@@ -130,6 +131,7 @@ func (fs *funcScope) addFree(name string, pos int) {
 		fs.freeIdx[name] = len(fs.free)
 	}
 	fs.free = append(fs.free, freeRef{name, pos})
+	return true
 }
 
 // markDynamicOut records that the current function (and so all that
@@ -250,7 +252,7 @@ func (c *compiler) lazyOK(f *syntax.Function, fs *funcScope) bool {
 // lazy compilation is not switched off for the compiler).
 func (c *compiler) lazyCandidate(fs *funcScope) bool {
 	f := fs.node
-	if !lazyEnabled || f == nil || fs.iife || fs.isModule || fs.fieldInit || f.Source != c.an.src || f.End-f.Start < lazyMinSize {
+	if !lazyEnabled || f == nil || c.an.lazyOff() || fs.iife || fs.isModule || fs.fieldInit || f.Source != c.an.src || f.End-f.Start < lazyMinSize {
 		return false
 	}
 	switch f.Kind {
@@ -376,7 +378,9 @@ func (rt *Runtime) compileLazy(code *FuncCode) error {
 	if lazyVerify {
 		digest = scopeDigest(lz.outer, lz.outerFs)
 	}
+	endCompile := rt.beginCompile()
 	res, err := compileLazyFunc(code.source, lz, code.name, code.unit)
+	endCompile()
 	if err != nil {
 		return rt.syntaxErrorException(err)
 	}
@@ -426,6 +430,7 @@ func compileLazyFunc(src *syntax.Source, lz *lazyFunc, name string, unit *codeUn
 		return nil, err
 	}
 	a := newAnalysis(src)
+	a.freeLeft = freeBudget(lz.spec.End - lz.spec.Start)
 	an := &analyzer{a: a, scope: lz.outer, fs: lz.outerFs}
 	defer func() {
 		if r := recover(); r != nil {

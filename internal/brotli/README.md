@@ -8,6 +8,15 @@ Brotli implementation, owned by gfx/text). Go `internal/` visibility rules
 prevent netload from importing that package, so the code was duplicated
 rather than moved while other agents own gfx/text.
 
+**Streaming decoder (2026-12-23):** this copy also has `Reader` (reader.go), an
+incremental decoder (bounded by the window plus 64 KiB, output cap) that netload
+uses for streamed documents. To support it the bit reader in brotli.go gained a
+streaming mode (`fill(need)`, `refill`, `takeAligned`, `pad`) and `huffman.decode`
+retries with more input when a code is longer than the bits buffered; `Decode`
+behaves as before. gfx/text's copy does not need these changes (WOFF2 decodes
+whole buffers), so the two copies now differ in brotli.go too; consolidate onto
+this one.
+
 **Planned consolidation:** gfx/text should switch its import to
 `browser/internal/brotli` and delete `gfx/text/internal/brotli`. Until then,
 fixes to either copy must be applied to both (`diff -r` the two directories;

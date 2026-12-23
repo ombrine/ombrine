@@ -475,6 +475,27 @@ type bcChannel struct {
 	name   string
 	key    string
 	closed bool // msgMu
+	// pending counts the delivery tasks posted to this channel and not
+	// yet run (msgMu): at most maxPortQueue, like a port's queue.
+	pending int
+}
+
+// bcTaskBytes is the Go memory charged per queued BroadcastChannel
+// delivery besides the shared message data.
+const bcTaskBytes = 256
+
+// bcPost is one BroadcastChannel message on its way to its destinations:
+// the sender's page budget is charged for the data and the delivery
+// tasks until the last task ran or was dropped with its window.
+type bcPost struct {
+	left   atomic.Int32
+	charge *netCharge
+}
+
+func (p *bcPost) done() {
+	if p.left.Add(-1) == 0 {
+		p.charge.release()
+	}
 }
 
 var bcRegistry = map[string][]*bcChannel{} // msgMu
@@ -565,18 +586,49 @@ func (w *Window) installBroadcastChannel() {
 			}
 		}
 		msgMu.Unlock()
+		if len(dests) == 0 {
+			return js.Undefined
+		}
+		// the queued data is Go memory outside every JS heap (a busy or
+		// never-returning receiver, e.g. a worker in a loop): charge it
+		// to the sender's page budget until delivered, as ports do
+		bp := &bcPost{}
+		if n := m.bytes + int64(len(dests))*bcTaskBytes; n > 0 {
+			nb := w.netBudget()
+			if !nb.tryCharge(n) {
+				w.consoleOut("warn", "BroadcastChannel.postMessage: the message was dropped: too much data is waiting to be received (the page's message buffer budget is exhausted).")
+				return js.Undefined
+			}
+			bp.charge = &netCharge{b: nb, n: n}
+			// tasks dropped with a closed window return the bytes too
+			runtime.AddCleanup(bp, func(c *netCharge) { c.release() }, bp.charge)
+		}
+		bp.left.Store(int32(len(dests)))
 		for _, x := range dests {
 			x := x
 			if x.w.frozenNow() {
 				// a message to a page in the back/forward cache evicts
 				// it (Chromium); it is never delivered
 				x.w.bfEvict("broadcastchannel-message")
+				bp.done()
+				continue
+			}
+			msgMu.Lock()
+			full := x.pending >= maxPortQueue
+			if !full {
+				x.pending++
+			}
+			msgMu.Unlock()
+			if full {
+				bp.done() // the receiver is not keeping up: dropped
 				continue
 			}
 			x.w.Post("posted-message", func() {
 				msgMu.Lock()
+				x.pending--
 				closed := x.closed
 				msgMu.Unlock()
+				bp.done() // deserialized into the receiver's JS heap from here on
 				if !closed {
 					x.w.deliverMessage(x, &message{data: m.data}, org, js.Null)
 				}

@@ -45,13 +45,16 @@ func absCB(c *Box) *Box {
 func (l *lctx) registerAbs(c *Box) {
 	l.absLog = append(l.absLog, c) // incremental.go: escaping abspos of cached subtrees
 	cb := absCB(c)
-	q := l.absq[cb]
-	for _, x := range q {
-		if x == c {
-			return
-		}
+	// duplicate check by set, not by a scan of the queue: N abspos
+	// siblings would make every pass O(N^2)
+	if l.absIn == nil {
+		l.absIn = map[*Box]*Box{}
 	}
-	l.absq[cb] = append(q, c)
+	if x, ok := l.absIn[c]; ok && x == cb {
+		return
+	}
+	l.absIn[c] = cb
+	l.absq[cb] = append(l.absq[cb], c)
 }
 
 func (l *lctx) isAbsCB(b *Box) bool { return len(l.absq[b]) > 0 }
@@ -73,6 +76,11 @@ func (l *lctx) layoutAbsFor(cb *Box) {
 			return
 		}
 		delete(l.absq, cb)
+		for _, c := range q {
+			if l.absIn[c] == cb {
+				delete(l.absIn, c)
+			}
+		}
 		l.sortAnchored(q) // anchor.go: anchors before the boxes they place
 		for _, c := range q {
 			l.layoutAbs(c, cb)

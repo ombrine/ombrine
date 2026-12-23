@@ -78,6 +78,7 @@ type Parser struct {
 	module         bool        // module goal: await is reserved
 	mod            *ModuleInfo // module declarations being collected
 	skip           map[int]*SkipFunc
+	dropBody       bool // ParseModuleRequests: keep no statement trees
 }
 
 // ParseScript parses a classic script (or eval code).

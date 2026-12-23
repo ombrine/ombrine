@@ -761,6 +761,7 @@ func (db *FontDB) Generation() uint64 {
 // faces of the remaining families, used for per-character fallback.
 type MatchedFace struct {
 	db      *FontDB
+	doc     *FontDB // the document database of a document match (else nil)
 	primary Face
 	list    []Face
 	weight  int

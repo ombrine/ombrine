@@ -65,6 +65,13 @@ type Scaled struct {
 // maxScaledBytes bounds one entry.
 const maxScaledBytes = 16 << 20
 
+// Bytes returns the memory an entry for k holds (what Scaled.Bytes will
+// report), so that a cache can decide before allocating it.
+func (k ScaledKey) Bytes() int64 {
+	rows := int64(max(k.Y1-k.Y0, 0))
+	return 4*int64(max(k.W, 0))*rows + 4*rows
+}
+
 func newScaled(k ScaledKey) *Scaled {
 	return &Scaled{w: k.W, y0: k.Y0, pix: make([]uint8, 4*k.W*(k.Y1-k.Y0)), state: make([]atomic.Uint32, k.Y1-k.Y0)}
 }
@@ -176,11 +183,20 @@ func (s *syncMips) LoadScaled(k ScaledKey) (*Scaled, bool) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.refused[k] {
+		return nil, false
+	}
 	ent, cacheable := sc.LoadScaled(k)
 	if cacheable && ent == nil {
 		// one entry per key for all stripes: create and offer it here
 		ent = newScaled(k)
 		sc.StoreScaled(k, ent)
+		if got, _ := sc.LoadScaled(k); got != ent {
+			// not kept: each stripe would allocate its own whole entry;
+			// they draw through the plain shader instead
+			s.refuse(k)
+			return nil, false
+		}
 	}
 	return ent, cacheable
 }

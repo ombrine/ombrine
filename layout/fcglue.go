@@ -210,6 +210,12 @@ func (it *item) SubgridItems() ([]fc.Item, bool) {
 		cs.ContentVisibility != css.ContentVisibilityVisible {
 		return nil, false
 	}
+	if !it.l.gridRoom(1) {
+		// beyond the grid memory budget (gridmem.go): not a subgrid,
+		// and no stale tracks of an earlier layout either
+		it.SetSubgrid(nil)
+		return nil, false
+	}
 	return it.l.fcItems(b), true
 }
 
@@ -217,10 +223,9 @@ func (it *item) SubgridItems() ([]fc.Item, bool) {
 // layouts of the box: they are not part of the memo key.
 func (it *item) SetSubgrid(s *fc.Subgrid) {
 	b := it.b
-	if b.subgrid.Equal(s) {
+	if !it.l.setSubgrid(b, s) {
 		return
 	}
-	b.subgrid = s
 	if m := b.memo; m != nil {
 		m.cache, m.prev, m.cur = [6]layoutCacheEntry{}, [6]layoutCacheEntry{}, 0
 	}
@@ -305,7 +310,7 @@ func (l *lctx) container(b *Box, cbH, forcedH float64) fc.Container {
 	bp := b.border.V() + b.padding.V()
 	lo, hi := l.minMaxH(b, cbH)
 	c := fc.Container{Style: b.Style, ContentW: b.contentW(), ContentH: -1, MinH: math.Max(0, lo-bp), MaxH: hi - bp,
-		OffsetX: b.contentX(), OffsetY: b.contentY()}
+		OffsetX: b.contentX(), OffsetY: b.contentY(), Tracks: l.gridMeter()}
 	if has {
 		c.ContentH = defH
 	}
@@ -339,9 +344,7 @@ func (l *lctx) layoutGrid(b *Box, cbH, forcedH float64) {
 		c.Subgrid = b.subgrid
 	}
 	res := grid.Layout(c, l.fcItems(b))
-	b.gridAbs = res.AbsArea
-	b.gridCols, b.gridRows = res.Columns, res.Rows
-	b.gridColNames, b.gridRowNames = res.ColumnNames, res.RowNames
+	l.setGridResult(b, res) // gridmem.go
 	l.finishFC(b, res, cbH, forcedH)
 }
 

@@ -164,7 +164,7 @@ func (l *lctx) contentWidthsUncached(b *Box, cbW, basisH float64) (float64, floa
 		}
 	case kindFlex, kindGrid:
 		items := l.fcItems(b)
-		c := fc.Container{Style: b.Style, ContentW: -1, ContentH: -1, MaxH: math.Inf(1)}
+		c := fc.Container{Style: b.Style, ContentW: -1, ContentH: -1, MaxH: math.Inf(1), Tracks: l.gridMeter()}
 		if b.kind == kindFlex {
 			mn, mx = flex.IntrinsicWidths(c, items)
 		} else {

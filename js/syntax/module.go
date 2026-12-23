@@ -80,6 +80,24 @@ func ParseModule(src *Source) (prog *Program, err error) {
 	return prog, nil
 }
 
+// ParseModuleRequests parses module code like ParseModule but returns
+// only its static module requests, in source order. Each top-level
+// statement's tree is dropped once it is parsed, so memory stays bounded
+// by the largest statement instead of growing with the whole module
+// (module graph prefetching only needs the import list). It fails when
+// ParseModule would.
+func ParseModuleRequests(src *Source) (reqs []ModuleRequest, err error) {
+	p := newParser(src, ParseOptions{Strict: true})
+	p.module = true
+	p.lex.htmlComments = false
+	p.fn.async = true
+	p.mod = &ModuleInfo{}
+	p.dropBody = true
+	defer p.recoverErr(&err)
+	p.parseModuleProgram()
+	return p.mod.Requests, nil
+}
+
 func (p *Parser) parseModuleProgram() *Program {
 	p.next()
 	prog := &Program{Source: p.src, Strict: true, Module: p.mod}
@@ -92,6 +110,14 @@ func (p *Parser) parseModuleProgram() *Program {
 		exported[name] = true
 	}
 	for p.tok.Type != TEOF {
+		if p.dropBody {
+			// requests only: forget the statements parsed so far (the
+			// node-keyed side tables only matter inside a statement)
+			clear(prog.Body)
+			prog.Body = prog.Body[:0]
+			clear(p.parens)
+			clear(p.trailingSpread)
+		}
 		switch {
 		case p.isKw(KwImport) && !p.tok.Escaped:
 			nt := p.peek()

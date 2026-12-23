@@ -70,7 +70,9 @@
   blur on 33-row stripes blurs ~4x the rows of a direct paint (BenchmarkPageParallel:
   only 2.3x faster on 12 threads, compositeShadow 59% of CPU). Computing the blurred
   alpha of a recorded shadow op once (sync.Once per op, shared like lazy clips) would fix
-  it. layout's box-shadows don't use SetShadow (blurredFill blurs at record time), so this
+  it. Memory is bounded (shadowblur.go): only the clip box's part of a shadow is computed,
+  in row bands of at most 4 M pixels, and blurs above sigma 32 run on a grid downsampled
+  to sigma ~16 (a 1000 px text-shadow used to need ~150 MiB of temporaries per stripe). layout's box-shadows don't use SetShadow (blurredFill blurs at record time), so this
   matters for canvas 2D and text-shadow. Without a mip cache (SetMipCache), every stripe
   also builds its own DrawImage mipmaps.
 - Not done: text.drawMasked looks up/rasterizes glyph masks and merges a run's glyphs
@@ -79,7 +81,9 @@
   placed glyphs) would move that part to the stripes.
 - Gradient colors come from a 1024-entry LUT (hard stops are smeared over ~1/1024 of the
   gradient length); no dithering.
-- Shadow offsets are rounded to whole device pixels; shadow blur uses gfx/filter.BlurAlpha.
+- Shadow offsets are rounded to whole device pixels; shadow blur uses gfx/filter.BlurAlpha,
+  on a downsampled grid with bilinear upsampling above sigma 32 (within 3/255 of the full
+  resolution blur; Skia downsamples large blurs too).
 - DrawImage mipmaps are rebuilt per call (no cache across calls; the reduction covers only
   the part of the source around the clip box, `mipWindow`); box-filter reduction only. A
   cache keyed by image would need to know which images are immutable (decoded images
@@ -328,9 +332,12 @@ tests fail on the pre-fix code (32-bit ones under GOARCH=386) and pass on amd64 
 ## cold-render (2026-12-23): text shaping
 
 - gfx/text/shapecache.go: Shape results for MatchedFace faces are cached
-  process-wide (key: font DB + generation, matched style, fallback chain face
-  IDs, size, options, text; two generations of 8 MB; texts up to 2 KB; calls
-  with font features or variations bypass it). FlushShapeCache drops it.
+  per document font database (attached to it; root-database matches share one
+  process cache) (key: font DB + generation, matched style, fallback chain face
+  IDs, size, options, text; two generations of 8 MB per cache, 48 MB for all
+  caches together; texts up to 2 KB; calls with font features or variations
+  bypass it). FlushShapeCache drops them all. A process-wide cache kept destroyed
+  documents' web fonts alive and leaked cross-document timing.
   Relayouts of amazon-sized pages hit fully; wikipedia-sized pages exceed
   the budget (Glyph is 80 bytes: a compact cached form would fit 2-3x more).
 - ot fallbackMarkPosition (fonts without GPOS marks) looked up the
@@ -355,3 +362,9 @@ tests fail on the pre-fix code (32-bit ones under GOARCH=386) and pass on amd64 
   `rasterizer.render` now reuses its `active` scratch slice (it was
   allocated on every call). Corner rasterization (addLine/accumulate)
   is what is left of the border cost.
+
+## Request from engine (compositor-thread scrolling, threadscroll agent, 2026-12-23)
+- A detachable, immutable recording ("picture") of draw calls that can be replayed into any band from
+  another goroutine after the recording canvas is gone (the deferred recording of BeginParallel/Flush
+  is close; it would need to own its images/paths and be clipped per replay). engine/compositor.go would
+  raster missing bands from the last commit's picture instead of showing white until the loop paints.

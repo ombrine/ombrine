@@ -28,6 +28,19 @@ type MipKey struct {
 	Level int
 }
 
+// Bytes returns the memory a reduction for k holds (what Mip.Bytes will
+// report), so that a cache can decide before it is computed.
+func (k MipKey) Bytes() int64 {
+	w, h := k.Rect.Dx(), k.Rect.Dy()
+	if w <= 0 || h <= 0 {
+		return 0
+	}
+	for l := 0; l < k.Level && (w > 1 || h > 1); l++ {
+		w, h = (w+1)/2, (h+1)/2
+	}
+	return 4 * int64(w) * int64(h)
+}
+
 // Mip is a cached reduction. It is read-only.
 type Mip struct {
 	img *image.RGBA
@@ -76,7 +89,11 @@ func (c *Canvas) cachedMip(img *image.RGBA, sr image.Rectangle, level int) (smal
 			return nil, mipInfo{}, false
 		}
 		m = &Mip{img: small, k: k}
-		c.mips.StoreMip(key, m)
+		if sm, ok := c.mips.(*syncMips); ok {
+			sm.storeOwned(key, m)
+		} else {
+			c.mips.StoreMip(key, m)
+		}
 	}
 	// a fresh header: callers adjust Rect
 	cp := *m.img
@@ -91,6 +108,10 @@ func (s *syncMips) loadOrClaim(k MipKey) (m *Mip, cacheable, owner bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for {
+		if s.refused[k] {
+			// the cache did not keep it: reduce only the part needed
+			return nil, false, false
+		}
 		m, cacheable = s.mc.LoadMip(k)
 		if !cacheable || m != nil && m.img != nil {
 			return m, cacheable, false
@@ -107,6 +128,26 @@ func (s *syncMips) loadOrClaim(k MipKey) (m *Mip, cacheable, owner bool) {
 		<-ch
 		s.mu.Lock()
 	}
+}
+
+// storeOwned offers the owner's reduction for k to the cache and notes a
+// refusal, so that the stripes waiting for k do not reduce the whole image
+// again one after the other.
+func (s *syncMips) storeOwned(k MipKey, m *Mip) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.mc.StoreMip(k, m)
+	if got, cacheable := s.mc.LoadMip(k); cacheable && got != m {
+		s.refuse(k)
+	}
+}
+
+// refuse records that the cache does not keep k in this Flush (s.mu held).
+func (s *syncMips) refuse(k any) {
+	if s.refused == nil {
+		s.refused = map[any]bool{}
+	}
+	s.refused[k] = true
 }
 
 // release ends the owner's computation of k (loadOrClaim) and wakes the

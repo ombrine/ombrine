@@ -96,6 +96,20 @@ type layoutEntry struct {
 	// hit is the lctx.pass of the last cache hit on a layout made in an
 	// earlier pass (made: the pass of the layout recorded)
 	hit, made uint32
+	// style is the style of an anchor-positioned box when the layout
+	// was recorded (nil for other boxes): such a box is laid out with
+	// resolved styles (anchor functions, position-try options) whose
+	// sizes may differ from one layout to the next (sameSizing)
+	style *css.ComputedStyle
+}
+
+// sameSizing reports whether styles a and b give a box laid out at the
+// same width the same layout as far as the properties position-try
+// options and anchor functions may change go (sizes; insets and margins
+// are inputs of the entry or outside the box's layout).
+func sameSizing(a, b *css.ComputedStyle) bool {
+	return a == b || a != nil && b != nil && a.Height == b.Height && a.MinHeight == b.MinHeight && a.MaxHeight == b.MaxHeight &&
+		a.Width == b.Width && a.MinWidth == b.MinWidth && a.MaxWidth == b.MaxWidth
 }
 
 // Relayout lays out doc like Layout, reusing the boxes and layout results
@@ -279,6 +293,50 @@ type carrier struct {
 	// replaced lists the new boxes replaced by old ones then
 	pre      uint32
 	replaced map[*Box]bool
+	// kidIdx indexes the children of old parents with many children by
+	// sameKey fields (find), built on first use
+	kidIdx map[*Box]map[kidKey]*Box
+}
+
+// kidKey holds the fields sameKey compares.
+type kidKey struct {
+	node   *dom.Node
+	kind   boxKind
+	pseudo css.PseudoElement
+	anon   bool
+	domOff int
+}
+
+func keyOf(b *Box) kidKey {
+	return kidKey{b.Node, b.kind, b.pseudo, b.anon, b.domOff}
+}
+
+// oldKid returns the first child of op with k's key: an index for parents
+// with many children, so that replacing all N children of one element is
+// not O(N^2).
+func (c *carrier) oldKid(k, op *Box) *Box {
+	if len(op.Kids) <= 32 {
+		for _, ok := range op.Kids {
+			if sameKey(k, ok) {
+				return ok
+			}
+		}
+		return nil
+	}
+	ix := c.kidIdx[op]
+	if ix == nil {
+		ix = make(map[kidKey]*Box, len(op.Kids))
+		for _, ok := range op.Kids {
+			if kk := keyOf(ok); ix[kk] == nil {
+				ix[kk] = ok
+			}
+		}
+		if c.kidIdx == nil {
+			c.kidIdx = map[*Box]map[kidKey]*Box{}
+		}
+		c.kidIdx[op] = ix
+	}
+	return ix[keyOf(k)]
 }
 
 // swapRec is a box whose style a paint-level change replaced.
@@ -433,22 +491,16 @@ func (c *carrier) match(nb, ob *Box, depth int) bool {
 // counterpart is op, possibly nil) corresponds to, or nil.
 func (c *carrier) find(k *Box, op *Box) *Box {
 	if op != nil && len(op.Kids) <= 32 {
-		for _, ok := range op.Kids {
-			if sameKey(k, ok) {
-				return ok
-			}
+		if ok := c.oldKid(k, op); ok != nil {
+			return ok
 		}
 	}
 	if k.Node != nil && !k.anon {
 		if ob := c.oldIdx[k.Node]; ob != nil && sameKey(k, ob) {
 			return ob
 		}
-		if op != nil {
-			for _, ok := range op.Kids {
-				if sameKey(k, ok) {
-					return ok
-				}
-			}
+		if op != nil && len(op.Kids) > 32 {
+			return c.oldKid(k, op)
 		}
 		return nil
 	}
@@ -499,6 +551,11 @@ func (c *carrier) shallowEq(nb, ob *Box) bool {
 		return false
 	}
 	if nb.Style != ob.Style && !c.paintCompatible(ob.Style, nb.Style) {
+		return false
+	}
+	if c.t.anchored && nb.Style != ob.Style && nb.Style.Visibility != ob.Style.Visibility {
+		// position-visibility: anchors-visible hides the boxes whose
+		// default anchor is invisible (anchor.go): laid out again
 		return false
 	}
 	return true
@@ -828,7 +885,8 @@ func (l *lctx) cachedLayout(b *Box, f *bfc, by, cbH, forcedH float64) (blockResu
 		return blockResult{}, false // a float reaches the subtree's float queries
 	}
 	if e.w != b.W || e.cbW != b.lastCBW || e.margin != b.margin ||
-		e.border != b.border || e.padding != b.padding || e.sbW != b.sbW || e.sbH != b.sbH {
+		e.border != b.border || e.padding != b.padding || e.sbW != b.sbW || e.sbH != b.sbH ||
+		(e.style != nil || b.anc != nil) && !sameSizing(e.style, b.Style) {
 		return blockResult{}, false
 	}
 	if (e.cbH != cbH || e.forcedH != forcedH) && !l.sizeOnlyHit(b, e, cbH, forcedH) {
@@ -875,6 +933,10 @@ func (l *lctx) freshKids(b *Box) {
 				continue
 			}
 			k.X, k.Y, k.W, k.H = 0, 0, 0, 0
+			// the static position too: b's layout (it follows) gives
+			// it again when it places k; a parent that places nothing
+			// (a table column) leaves it as on a fresh box
+			k.staticX, k.staticY = 0, 0
 			if laidOut(k) {
 				l.resetList = append(l.resetList, k)
 			} else if depth < maxBoxDepth {
@@ -949,7 +1011,8 @@ func clearLayout(b *Box, depth int) {
 	b.tableRes, b.cellShift, b.collapsedBorder = nil, 0, false
 	if depth > 0 {
 		// the static position of a box that is not laid out is still
-		// the one its parent's layout (it ran) gave it
+		// the one its parent's layout (it ran) gave it, or zero when
+		// that layout placed nothing (freshKids reset it before)
 		b.staticX, b.staticY = 0, 0
 	}
 	b.relX, b.relY = 0, 0
@@ -1062,6 +1125,10 @@ func (l *lctx) layoutDone(b *Box, f *bfc, cbH, forcedH float64, res blockResult,
 		return
 	}
 	e.w, e.cbH, e.forcedH, e.cbW = b.W, cbH, forcedH, b.lastCBW
+	e.style = nil
+	if b.anc != nil {
+		e.style = b.Style // (anchored boxes only: no old styles kept alive)
+	}
 	e.margin, e.border, e.padding, e.sbW, e.sbH = b.margin, b.border, b.padding, b.sbW, b.sbH
 	e.res = res
 	e.h, e.base, e.hasBase, e.lastOff = b.H, b.baseline, b.hasBase, b.lastOff

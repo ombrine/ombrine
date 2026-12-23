@@ -56,6 +56,8 @@ type imageDesc struct {
 	alphaTrack *trackInfo
 
 	alpha *item // alpha auxiliary image item, or nil
+	// alphaItemGrid is the grid of alpha when that item is a grid.
+	alphaItemGrid *gridInfo
 	// alphaGrid is set instead of alpha when a color grid has no alpha
 	// item of its own but every tile has one: the alpha tiles then form
 	// a grid with the color grid's layout (as libavif does).
@@ -241,8 +243,8 @@ func (d *decoder) describe() (*imageDesc, error) {
 
 	// Alpha: an auxiliary image ('auxl' reference to the primary item) with
 	// an alpha auxC type.
-	for _, a := range m.items {
-		if a == itm || (a.typ != "av01" && a.typ != "grid") || !m.hasRef("auxl", a.id, itm.id) {
+	for _, a := range m.itemsReferring("auxl", itm.id) {
+		if a == itm || (a.typ != "av01" && a.typ != "grid") {
 			continue
 		}
 		p := m.prop(a, "auxC")
@@ -261,9 +263,11 @@ func (d *decoder) describe() (*imageDesc, error) {
 			break
 		}
 		if a.typ == "grid" {
-			if _, err := d.parseGrid(a); err != nil {
+			g, err := d.parseGrid(a)
+			if err != nil {
 				return nil, err
 			}
+			desc.alphaItemGrid = g
 		}
 		desc.alpha = a
 		desc.alphaPremul = m.hasRef("prem", itm.id, a.id)
@@ -286,8 +290,8 @@ func (d *decoder) describe() (*imageDesc, error) {
 func (d *decoder) alphaFor(id uint32) []*item {
 	m := d.f.meta
 	var out []*item
-	for _, a := range m.items {
-		if a.id == id || !m.hasRef("auxl", a.id, id) {
+	for _, a := range m.itemsReferring("auxl", id) {
+		if a.id == id {
 			continue
 		}
 		if p := m.prop(a, "auxC"); p != nil && isAlphaURN(p.auxType) {
@@ -462,9 +466,16 @@ func (d *decoder) parseGrid(itm *item) (*gridInfo, error) {
 	return g, nil
 }
 
+// frameSlack is how much larger than an item's declared size its AV1
+// frame may be (it is cropped).
+const frameSlack = 64
+
 // decodeFrame decodes one AV1 payload whose reconstruction must be at
 // least w x h (it is cropped to that size).
 func (d *decoder) decodeFrame(data []byte, cfg *av1Config, w, h int) (*planar, error) {
+	if d.o.Stopped() {
+		return nil, common.ErrStopped
+	}
 	charge := max(int64(w)*int64(h), minTileCharged)
 	if charge > d.pixBudget {
 		return nil, common.Errorf(common.ErrLimit, "avif: decoded pixels exceed budget")
@@ -479,14 +490,21 @@ func (d *decoder) decodeFrame(data []byte, cfg *av1Config, w, h int) (*planar, e
 		buf = append(buf, cfg.configOBUs...)
 		data = append(buf, data...)
 	}
+	// AV1 ISOBMFF binding 2.3.4: av1C must match the sequence header.
+	// Checked again on the decoded frame below; checking the header first
+	// spares a whole decode of a frame that would be refused.
+	if si, err := av1.ParseSequenceHeader(data); err == nil {
+		if si.BitDepth != cfg.bitDepth() || si.Mono != cfg.mono || (!si.Mono && (si.SubX != cfg.subX || si.SubY != cfg.subY)) {
+			return nil, common.Errorf(common.ErrFormat, "avif: av1C does not match the AV1 sequence header")
+		}
+	}
 	// The frame may be somewhat larger than the item's declared size
 	// (it is cropped), but not arbitrarily so.
-	const slack = 64
 	l := d.l
-	l.MaxWidth = min(l.MaxWidth, w+slack)
-	l.MaxHeight = min(l.MaxHeight, h+slack)
-	l.MaxPixels = min(l.MaxPixels, int64(w+slack)*int64(h+slack))
-	fr, err := decodeAV1(data, av1.Options{Limits: l})
+	l.MaxWidth = min(l.MaxWidth, w+frameSlack)
+	l.MaxHeight = min(l.MaxHeight, h+frameSlack)
+	l.MaxPixels = min(l.MaxPixels, int64(w+frameSlack)*int64(h+frameSlack))
+	fr, err := decodeAV1(data, av1.Options{Limits: l, Stop: d.o.Stop})
 	if err != nil {
 		return nil, err
 	}
@@ -503,7 +521,7 @@ func (d *decoder) decodeFrame(data []byte, cfg *av1Config, w, h int) (*planar, e
 	if p.w < w || p.h < h {
 		return nil, common.Errorf(common.ErrFormat, "avif: decoded frame %dx%d smaller than the declared %dx%d", p.w, p.h, w, h)
 	}
-	if p.w > w+slack || p.h > h+slack {
+	if p.w > w+frameSlack || p.h > h+frameSlack {
 		return nil, common.Errorf(common.ErrFormat, "avif: decoded frame %dx%d much larger than the declared %dx%d", p.w, p.h, w, h)
 	}
 	// AV1 ISOBMFF binding 2.3.4: av1C must match the sequence header.
@@ -723,6 +741,92 @@ func DecodeConfig(data []byte, o common.Options) (image.Config, error) {
 	}
 	w, h := desc.finalSize()
 	return image.Config{ColorModel: desc.colorModel(), Width: w, Height: h}, nil
+}
+
+// WorkingSet estimates the peak memory, in bytes, that Decode needs for
+// data (the returned image included, the input excluded), from the
+// container alone. Callers use it to admit a decode before it allocates.
+func WorkingSet(data []byte, o common.Options) (int64, error) {
+	d, err := newDecoder(data, o)
+	if err != nil {
+		return 0, err
+	}
+	desc, err := d.describe()
+	if err != nil {
+		return 0, err
+	}
+	return desc.workingSet(d.f.meta), nil
+}
+
+// frameWorkingSet estimates the memory av1.Decode holds for a w x h frame
+// of format cfg, and how much of it the returned frame keeps: planes of
+// 16-bit samples padded to whole 128x128 superblocks plus a 160-sample
+// margin (frame.go), unpadded copies made by superres and film grain,
+// and about 32 bytes of mode info per 4x4 block.
+func frameWorkingSet(w, h int, cfg *av1Config) (peak, kept int64) {
+	w, h = w+frameSlack, h+frameSlack // the frame may be that much larger
+	pw := int64((w+127)&^127 + 160)
+	ph := int64((h+127)&^127 + 160)
+	chroma := func(n int64) int64 { // chroma samples per n luma samples
+		if cfg.mono {
+			return 0
+		}
+		return 2 * (n >> uint(cfg.subX+cfg.subY))
+	}
+	padded := 2 * (pw*ph + chroma(pw*ph))
+	px := int64(w) * int64(h)
+	plain := 2 * (px + chroma(px))
+	return padded + 2*plain + 2*px + 1<<20, padded
+}
+
+// workingSet estimates the peak memory of decoding desc (see WorkingSet):
+// the color decode, then the alpha decode while the color planes are
+// kept, then the conversion to an image and the transforms.
+func (desc *imageDesc) workingSet(m *meta) int64 {
+	px := int64(desc.w) * int64(desc.h)
+	// one picture's decode: a single frame, or a grid canvas plus one tile
+	// decode at a time
+	pic := func(g *gridInfo, cfg *av1Config, lumaOnly bool) (peak, kept int64) {
+		if g == nil {
+			return frameWorkingSet(desc.w, desc.h, cfg)
+		}
+		canvas := 2 * px
+		if !cfg.mono && !lumaOnly {
+			canvas += 4 * (px >> uint(cfg.subX+cfg.subY))
+		}
+		tp, _ := frameWorkingSet(g.tileW, g.tileH, cfg)
+		return canvas + tp, canvas
+	}
+	cp, ck := pic(desc.grid, &desc.av1, false)
+	var ap, ak int64
+	switch {
+	case desc.alphaTrack != nil:
+		ap, ak = frameWorkingSet(desc.w, desc.h, &desc.alphaTrack.av1)
+	case desc.alphaGrid != nil:
+		if c := m.prop(desc.alphaGrid.tiles[0], "av1C"); c != nil {
+			ap, ak = pic(desc.alphaGrid, &c.av1, true)
+		}
+	case desc.alphaItemGrid != nil:
+		if c := m.prop(desc.alphaItemGrid.tiles[0], "av1C"); c != nil {
+			ap, ak = pic(desc.alphaItemGrid, &c.av1, true)
+		}
+	case desc.alpha != nil:
+		if c := m.prop(desc.alpha, "av1C"); c != nil {
+			ap, ak = frameWorkingSet(desc.w, desc.h, &c.av1)
+		}
+	}
+	out := 4 * px // the converted image (NRGBA or RGBA)
+	conv := out
+	if desc.angle != 0 || desc.mirror {
+		conv += out // a transformed copy
+	}
+	if desc.clap {
+		conv += out
+	}
+	// plus an eighth for the garbage of finished tile decodes and
+	// allocator slack (measured peaks are within that)
+	peak := max(cp, ck+ap, ck+ak+conv)
+	return peak + peak/8
 }
 
 // Decode decodes the primary image (or, for image sequences without one,

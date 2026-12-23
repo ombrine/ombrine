@@ -54,13 +54,13 @@ func (ds *docState) imgCurrent(n *dom.Node) (string, bool) {
 // setImgCurrent records u as the current request of n.
 func (ds *docState) setImgCurrent(n *dom.Node, u string) {
 	if n.IsConnected() {
-		ds.imgNodes[n] = u
+		ds.registerImg(n, u)
 		if n.UserData(imgReqKey) != nil {
 			n.SetUserData(imgReqKey, nil)
 		}
 		return
 	}
-	delete(ds.imgNodes, n)
+	ds.unregisterImg(n)
 	n.SetUserData(imgReqKey, &imgNodeReq{owner: ds.nodeOwner(), u: u})
 }
 
@@ -71,6 +71,52 @@ func (ds *docState) parkImg(n *dom.Node) {
 	if !ok {
 		return
 	}
-	delete(ds.imgNodes, n)
+	ds.unregisterImg(n)
 	n.SetUserData(imgReqKey, &imgNodeReq{owner: ds.nodeOwner(), u: u})
+}
+
+// registerImg and unregisterImg maintain ds.imgNodes together with its
+// index by request key, ds.imgByKey: work for one image (its arrival, a
+// re-decode, an animation frame) visits the elements showing that image,
+// not every <img> of the document.
+func (ds *docState) registerImg(n *dom.Node, u string) {
+	if old, ok := ds.imgNodes[n]; ok {
+		if old == u {
+			return
+		}
+		ds.unindexImg(n, old)
+	}
+	ds.imgNodes[n] = u
+	set := ds.imgByKey[u]
+	if set == nil {
+		if ds.imgByKey == nil {
+			ds.imgByKey = map[string]map[*dom.Node]struct{}{}
+		}
+		set = map[*dom.Node]struct{}{}
+		ds.imgByKey[u] = set
+	}
+	set[n] = struct{}{}
+}
+
+func (ds *docState) unregisterImg(n *dom.Node) {
+	if old, ok := ds.imgNodes[n]; ok {
+		ds.unindexImg(n, old)
+		delete(ds.imgNodes, n)
+	}
+}
+
+func (ds *docState) unindexImg(n *dom.Node, u string) {
+	if set := ds.imgByKey[u]; set != nil {
+		delete(set, n)
+		if len(set) == 0 {
+			delete(ds.imgByKey, u)
+		}
+	}
+}
+
+// imgNodesOf returns the registered (connected when registered) <img>
+// elements whose current request is key u. The map must not be modified;
+// callers that change the registry while iterating copy it first.
+func (ds *docState) imgNodesOf(u string) map[*dom.Node]struct{} {
+	return ds.imgByKey[u]
 }

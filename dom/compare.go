@@ -48,18 +48,34 @@ func (n *Node) CompareDocumentPosition(other *Node) int {
 		return DocumentPositionContains | DocumentPositionPreceding
 	}
 	// a[i] and b[j] are siblings
-	for x := a[i].NextSibling; x != nil; x = x.NextSibling {
-		if x == b[j] {
-			return DocumentPositionFollowing
-		}
+	if siblingPrecedes(a[i], b[j]) {
+		return DocumentPositionFollowing
 	}
 	return DocumentPositionPreceding
 }
 
+// siblingPrecedes reports whether x comes before y, two distinct children
+// of the same parent. It walks forward from both at once, so the cost is
+// bounded by the distance between them or by the length of the later one's
+// tail, whichever is shorter (a walk from x alone would cost the whole tail
+// when y is before x: quadratic for the ID index, which compares a node
+// appended late with an earlier one).
+func siblingPrecedes(x, y *Node) bool {
+	for px, py := x.NextSibling, y.NextSibling; ; {
+		if px == y || py == nil {
+			return true
+		}
+		if py == x || px == nil {
+			return false
+		}
+		px, py = px.NextSibling, py.NextSibling
+	}
+}
+
 // Precedes reports whether n is before other in tree order (same tree).
 func (n *Node) Precedes(other *Node) bool {
-	return n.CompareDocumentPosition(other)&DocumentPositionFollowing != 0 &&
-		n.CompareDocumentPosition(other)&DocumentPositionDisconnected == 0
+	p := n.CompareDocumentPosition(other)
+	return p&DocumentPositionFollowing != 0 && p&DocumentPositionDisconnected == 0
 }
 
 func shallowEqual(a, b *Node) bool {

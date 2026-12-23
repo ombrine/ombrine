@@ -353,7 +353,9 @@ func (d *Document) AdoptNode(n *Node) (*Node, error) {
 		}
 		return n, nil
 	}
-	d.adopt(n)
+	if err := d.adopt(n); err != nil {
+		return nil, err
+	}
 	return n, nil
 }
 

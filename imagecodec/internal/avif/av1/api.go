@@ -23,6 +23,10 @@ type Options struct {
 	// NoFilmGrain skips film grain synthesis even when the bitstream
 	// signals apply_grain.
 	NoFilmGrain bool
+	// Stop, if set, is polled once per superblock row and between the
+	// post-filter stages; when it returns true Decode fails with
+	// common.ErrStopped.
+	Stop func() bool
 }
 
 // Frame is a decoded picture: planar samples (one uint16 per sample for

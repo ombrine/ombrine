@@ -55,6 +55,7 @@ func (d *decoder) postFilter() ([3][]uint16, [3]int, error) {
 		pf.CurrFrame[p] = fs.planes[p].pix
 		pf.Stride[p] = fs.planes[p].stride
 	}
+	pf.Stop = d.opt.Stop
 	return post.Apply(pf)
 }
 

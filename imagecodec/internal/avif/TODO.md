@@ -179,3 +179,14 @@
   generators in dav1d_test.go document the inputs. dav1d's LR kernels skip the bottom context rows for
   stripes shorter than 8 or odd heights, so those generated cases are restricted to what decode can produce.
 - Spec package: SUPERRES_SCALE_MASK is defined locally in post.go (missing from av1/spec).
+- Hostile-input bounds (2026-12-23): one frame per Decode (a second frame
+  header or a temporal delimiter inside a frame is an error, so repeated
+  headers cannot allocate a frame each); a sequence header inside a frame
+  must repeat the active one; tile sizes are checked in 64-bit before int
+  conversion (32-bit hosts); item references are indexed by map (refsOut,
+  refsIn, refSet), iref boxes capped separately (maxRefBoxes); av1C is
+  checked against the sequence header before decoding. WorkingSet gives
+  the peak decode memory (measured peaks: 18-20 B/px for grids with
+  alpha, ~1.7 KiB per row for 1-px-wide 4:4:4 12-bit); still open is
+  reducing it (8-bit sample planes, less padding for narrow frames,
+  decoding grid tiles straight into the canvas).

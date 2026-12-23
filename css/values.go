@@ -349,11 +349,13 @@ type lengthCtx struct {
 	fontSize, rootFontSize     float64
 	lineHeight, rootLineHeight float64
 	vw, vh                     float64
-	vertical                   bool       // writing mode for vi/vb
-	cq                         *cqCtx     // container query units (nil: viewport)
-	fu                         *fontUnits // ex/ch/cap/ic from font metrics (nil: fixed ratios)
-	el                         Element    // element being styled: sibling-index() / sibling-count() (may be nil)
-	csize                      float64    // value of the calc-size() size keyword, when csizeOK
+	vertical                   bool          // writing mode for vi/vb
+	cq                         *cqCtx        // container query units (nil: viewport)
+	fu                         *fontUnits    // ex/ch/cap/ic from font metrics (nil: fixed ratios)
+	el                         Element       // element being styled: sibling-index() / sibling-count() (may be nil)
+	sib                        *siblingCache // memo for el's sibling-index() / sibling-count() (may be nil; sibindex.go)
+	calcMemo                   *calcMemo     // stable computed calc nodes (may be nil; absolutize)
+	csize                      float64       // value of the calc-size() size keyword, when csizeOK
 	csizeOK                    bool
 }
 
@@ -446,6 +448,17 @@ func (c *lengthCtx) absolutize(l Length) Length {
 				return Pct(clampFinite(nanTo0(n.Value)))
 			}
 			return Px(clampFinite(nanTo0(n.Value)))
+		}
+		// the same computed tree as last time from this specified node:
+		// keep the earlier node, so that recomputing a style gives an
+		// equal Length (DiffStyles compares the pointers) and an unchanged
+		// style keeps its pointer (style.Resolver.reuse)
+		if c.calcMemo != nil && n != l.Calc {
+			if m := c.calcMemo.m[l.Calc]; m != nil && calcNodeEqual(n, m, 0) {
+				n = m
+			} else {
+				c.calcMemo.put(l.Calc, n)
+			}
 		}
 		return Length{Unit: UnitCalc, Calc: n}
 	case UnitNumber:
@@ -865,4 +878,38 @@ func ParseLength(s string) (Length, bool) {
 		return Length{}, false
 	}
 	return parseLengthCV(&v[0], fNeg|fPct)
+}
+
+// calcNodeEqual reports whether a and b are the same calc tree (bounded
+// depth: deeper trees compare unequal).
+func calcNodeEqual(a, b *CalcNode, depth int) bool {
+	if a == b {
+		return true
+	}
+	if a == nil || b == nil || depth > 32 || a.Op != b.Op || a.Value != b.Value || a.Unit != b.Unit ||
+		a.Mode != b.Mode || a.Name != b.Name || len(a.Args) != len(b.Args) {
+		return false
+	}
+	for i := range a.Args {
+		if !calcNodeEqual(a.Args[i], b.Args[i], depth+1) {
+			return false
+		}
+	}
+	return true
+}
+
+// calcMemo maps specified calc nodes to the node last computed from each
+// (lengthCtx.absolutize), per Engine.
+type calcMemo struct {
+	m map[*CalcNode]*CalcNode
+}
+
+// maxCalcMemo bounds a calcMemo (past it, it starts again).
+const maxCalcMemo = 1 << 14
+
+func (cm *calcMemo) put(spec, computed *CalcNode) {
+	if cm.m == nil || len(cm.m) >= maxCalcMemo {
+		cm.m = make(map[*CalcNode]*CalcNode, 64)
+	}
+	cm.m[spec] = computed
 }

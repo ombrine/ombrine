@@ -65,9 +65,31 @@ func (e el) FirstElementChild() css.Element  { return wrap(e.a.FirstElementChild
 func (e el) LastElementChild() css.Element   { return wrap(e.a.LastElementChild()) }
 func (e el) IsRoot() bool                    { return e.a.IsRoot() }
 func (e el) IsEmpty() bool                   { return e.a.IsEmpty() }
-func (e el) State(s css.ElementState) bool   { return e.a.StateByName(s.String()) }
-func (e el) Lang() string                    { return e.a.Lang() }
-func (e el) IsHTML() bool                    { return e.a.IsHTML() }
+func (e el) State(s css.ElementState) bool {
+	if s >= 0 && int(s) < len(domStates) {
+		if d := domStates[s]; d != 0 {
+			return e.a.State(d)
+		}
+	}
+	return e.a.StateByName(s.String())
+}
+
+// domStates maps css element states to dom's (0: none; State then falls
+// back to the name lookup), so that matching does not look states up by
+// name.
+var domStates = func() (t [64]dom.ElementState) {
+	for i := range t {
+		if name := css.ElementState(i).String(); name != "" {
+			if d, ok := dom.StateByName(name); ok {
+				t[i] = d
+			}
+		}
+	}
+	return t
+}()
+
+func (e el) Lang() string { return e.a.Lang() }
+func (e el) IsHTML() bool { return e.a.IsHTML() }
 
 // InstallSelectorHook wires dom's querySelector family to the css selector
 // engine. Safe to call more than once.
@@ -107,6 +129,14 @@ type Resolver struct {
 	// implements it (CSS animations and transitions).
 	Override func(n *dom.Node, cs *css.ComputedStyle) *css.ComputedStyle
 
+	// StyleOpen, if set, reports whether a <style> element is still open
+	// in the HTML parser. Its text is neither read nor parsed until the
+	// parser pops it (HTML "update a style block"; Chromium processes a
+	// parser-created <style> when its children are parsed): a sheet
+	// streamed in many chunks used to be parsed again for every chunk.
+	// The owner calls StyleBlocksUpdated once such an element is closed.
+	StyleOpen func(n *dom.Node) bool
+
 	// ForcedDark enables the forced dark reading mode (dark.go): a
 	// post-cascade pass that remaps text, background, border, outline,
 	// shadow and SVG fill/stroke colours by brightness, keeping hue and
@@ -141,11 +171,23 @@ type Resolver struct {
 
 	cache  map[*dom.Node]*css.ComputedStyle
 	pseudo map[*dom.Node]*pseudoSet
-	inline map[string][]css.Declaration
+	// prev holds dropped styles (dropTree, full flushes) until their
+	// elements are computed again: a new style equal to the dropped one
+	// (css.DiffStyles) is replaced by the old pointer, so layout, which
+	// keys subtree reuse on style pointers, keeps the subtree. Entries
+	// live through at most two syncs (rotatePrev), so removed nodes are
+	// not kept alive for long.
+	prev    [2]map[*dom.Node]*css.ComputedStyle
+	prevVer uint64 // Doc.Version at the last rotatePrev
+	inline  map[string][]css.Declaration
 	// inlineMemo is this document's css.DeclMemo: element.style blocks
 	// of the document serialize into it (InlineMemo) and inlineDecls
 	// reparses from it. Never shared with another document.
 	inlineMemo *css.DeclMemo
+
+	// hasEval flags the elements at which a :has() was evaluated since
+	// the cache was last emptied (invalidate.go noteHasEval)
+	hasEval map[*dom.Node]hasMark
 
 	linked        map[*dom.Node]*css.Stylesheet // <link> element -> parsed sheet
 	styleCache    map[*dom.Node]styleSheetEntry
@@ -205,6 +247,7 @@ func NewResolver(doc *dom.Document) *Resolver {
 	}
 	eng.Containers = (*containerHost)(r)
 	eng.Interrupt = func() bool { return r.Doc.Interrupted() }
+	eng.OnHas = r.noteHasEval
 	hc := &hintCache{m: map[string][]css.Declaration{}}
 	eng.PresentationalHints = func(e css.Element) []css.Declaration {
 		return hc.parse(Hints(Node(e)))
@@ -245,6 +288,12 @@ func (r *Resolver) sheetsChanged() {
 	r.Engine.Invalidate()
 }
 
+// StyleBlocksUpdated notes that <style> elements StyleOpen reported as
+// open were closed by the parser: the next sync re-collects the sheets.
+func (r *Resolver) StyleBlocksUpdated() {
+	r.sheetsChanged()
+}
+
 // bumpVersion bumps Doc.Version for a change the resolver accounts for
 // itself (so the owner re-renders without a full style flush).
 func (r *Resolver) bumpVersion() {
@@ -266,8 +315,10 @@ func (r *Resolver) SetExtraSheets(s []*css.Stylesheet) {
 // InvalidateStyles drops the cached computed styles but keeps the parsed
 // sheets and the selector index (cheap; used after animated values change).
 func (r *Resolver) InvalidateStyles() {
+	r.keepPrev()
 	r.cache = map[*dom.Node]*css.ComputedStyle{}
 	r.pseudo = map[*dom.Node]*pseudoSet{}
+	r.hasEval = nil
 	r.restyle = nil
 	r.ruleInval = nil
 	r.layoutChanged()
@@ -276,8 +327,10 @@ func (r *Resolver) InvalidateStyles() {
 
 // Invalidate drops all cached computed styles.
 func (r *Resolver) Invalidate() {
+	r.keepPrev()
 	r.cache = map[*dom.Node]*css.ComputedStyle{}
 	r.pseudo = map[*dom.Node]*pseudoSet{}
+	r.hasEval = nil
 	r.restyle = nil
 	r.ruleInval = nil
 	r.layoutChanged()
@@ -299,6 +352,10 @@ func (r *Resolver) sync() {
 	if v == r.version && r.sheetsVersion == v && r.sheetsVersion != 0 && !r.sheetsDirty && len(r.restyle) == 0 {
 		return
 	}
+	if v != r.prevVer {
+		r.rotatePrev()
+		r.prevVer = v
+	}
 	tracked := r.incr && r.clean && r.unrec == r.Doc.UnrecordedVersion()
 	if tracked && r.sheetsVersion != 0 && (!r.sheetsDirty || r.collectIncremental()) {
 		// the records (and rule changes, rulechange.go) kept the cache
@@ -317,8 +374,10 @@ func (r *Resolver) sync() {
 		r.sheetsVersion = v
 	}
 	r.sheetDiff.changed, r.sheetDiff.tooMany = nil, false
+	r.keepPrev()
 	r.cache = map[*dom.Node]*css.ComputedStyle{}
 	r.pseudo = map[*dom.Node]*pseudoSet{}
+	r.hasEval = nil
 	r.restyle = nil
 	r.ruleInval = nil
 	r.layoutChanged()
@@ -400,16 +459,24 @@ func (r *Resolver) collectSheets() {
 	var sheets []*css.Stylesheet
 	seen := map[*dom.Node]bool{}
 	for _, n := range StyleSheetNodes(r.Doc) {
-		seen[n] = true
 		if n.LocalName == "link" {
 			if s := r.linked[n]; s != nil && mediaAttrOK(n) {
 				sheets = append(sheets, s)
 			}
 			continue
 		}
-		if t, ok := n.GetAttribute("type"); ok && t != "" && !strings.EqualFold(strings.TrimSpace(t), "text/css") {
+		if !styleTypeCSS(n) {
+			continue // its cached sheet (if any) is dropped below
+		}
+		if r.StyleOpen != nil && r.StyleOpen(n) {
+			// still being parsed: keep what it had (normally nothing)
+			if ent, ok := r.styleCache[n]; ok {
+				seen[n] = true
+				sheets = append(sheets, ent.sheet)
+			}
 			continue
 		}
+		seen[n] = true
 		text := n.TextContent()
 		media, _ := n.GetAttribute("media")
 		if strings.TrimSpace(media) == "" {
@@ -477,19 +544,58 @@ func (r *Resolver) AuthorSheetsGen() ([]*css.Stylesheet, uint64) {
 	return r.authorSheets, r.Engine.IndexGeneration()
 }
 
+// styleTypeCSS reports whether a <style> element's type attribute makes
+// it a CSS style sheet (absent, empty or text/css).
+func styleTypeCSS(n *dom.Node) bool {
+	t, ok := n.GetAttribute("type")
+	return !ok || t == "" || strings.EqualFold(strings.TrimSpace(t), "text/css")
+}
+
 // Sheets returns the author sheets currently in effect.
 func (r *Resolver) Sheets() []*css.Stylesheet {
 	var out []*css.Stylesheet
+	for _, o := range r.SheetOwners() {
+		out = append(out, o.Sheet)
+	}
+	return append(out, r.extra...)
+}
+
+// SheetOwner is a document style sheet with the element it belongs to.
+// Inline is true when Sheet was parsed from Node's own text (a <style>
+// element), false when it is a fetched <link> sheet.
+type SheetOwner struct {
+	Sheet  *css.Stylesheet
+	Node   *dom.Node
+	Inline bool
+}
+
+// SheetOwners returns the document's own style sheets (those of
+// SheetNodes; not the extra sheets) in tree order, each paired with its
+// owner element from the same map entry the sheet comes from. CSSOM code
+// must take owners from here, never by matching positions of separately
+// derived lists: a mispairing would hand a fetched sheet out as inline.
+func (r *Resolver) SheetOwners() []SheetOwner {
+	var out []SheetOwner
 	for _, n := range r.SheetNodes() {
 		if n.LocalName == "link" {
 			if s := r.linked[n]; s != nil {
-				out = append(out, s)
+				out = append(out, SheetOwner{Sheet: s, Node: n})
 			}
-		} else if e, ok := r.styleCache[n]; ok {
-			out = append(out, e.sheet)
+		} else if e, ok := r.styleCache[n]; ok && styleTypeCSS(n) {
+			out = append(out, SheetOwner{Sheet: e.sheet, Node: n, Inline: true})
 		}
 	}
-	return append(out, r.extra...)
+	return out
+}
+
+// InlineSheet reports whether s is the sheet parsed from the text of the
+// <style> element n in this resolver's document.
+func (r *Resolver) InlineSheet(s *css.Stylesheet, n *dom.Node) bool {
+	if s == nil || n == nil {
+		return false
+	}
+	e, ok := r.styleCache[n]
+	return ok && e.sheet == s
 }
 
 func (r *Resolver) inlineDecls(n *dom.Node) []css.Declaration {
@@ -572,11 +678,60 @@ func (r *Resolver) style(n *dom.Node, _ int) *css.ComputedStyle {
 			}
 			return parent
 		}
-		cs := r.computeOne(e, parent)
+		cs := r.reuse(e, r.computeOne(e, parent))
 		r.cache[e] = cs
 		parent = cs
 	}
 	return parent
+}
+
+// keepPrev records every cached style as dropped (see prev), before a
+// full flush empties the cache.
+func (r *Resolver) keepPrev() {
+	if len(r.cache) == 0 {
+		return
+	}
+	if len(r.prev[0]) > 0 {
+		r.prev[1] = r.prev[0]
+	}
+	r.prev[0] = r.cache
+}
+
+// rotatePrev ages the dropped styles at the first sync after a document
+// change: those dropped before the previous such sync are forgotten.
+func (r *Resolver) rotatePrev() {
+	if len(r.prev[0]) == 0 && len(r.prev[1]) == 0 {
+		return
+	}
+	r.prev[1], r.prev[0] = r.prev[0], nil
+}
+
+// notePrev records the dropped style of element x (see prev).
+func (r *Resolver) notePrev(x *dom.Node, cs *css.ComputedStyle) {
+	if r.prev[0] == nil {
+		r.prev[0] = map[*dom.Node]*css.ComputedStyle{}
+	}
+	r.prev[0][x] = cs
+}
+
+// reuse returns the dropped style of e in place of its new style cs when
+// the two are equal (css.DiffStyles), with cs's dependencies merged in
+// (KeepDeps), as flushRestyle keeps the style of a restyled element.
+func (r *Resolver) reuse(e *dom.Node, cs *css.ComputedStyle) *css.ComputedStyle {
+	var old *css.ComputedStyle
+	for i := range r.prev {
+		if o, ok := r.prev[i][e]; ok {
+			delete(r.prev[i], e)
+			if old == nil {
+				old = o
+			}
+		}
+	}
+	if old == nil || old == cs || cs == nil || css.DiffStyles(old, cs) != 0 {
+		return cs
+	}
+	old.KeepDeps(cs)
+	return old
 }
 
 // computeOne computes the style of element e from its parent's style.
@@ -646,7 +801,8 @@ var noPseudoBox = css.InitialStyle()
 // PseudoBox is PseudoStyle for rendering: for every pseudo-element but
 // ::marker it returns nil without computing a style when no rule targets
 // that pseudo-element of n (::before/::after: the computed content would
-// be none; ::first-letter, ::first-line, ::selection: nothing applies).
+// be none, as it is too when none of the matched rules declares content;
+// ::first-letter, ::first-line, ::selection: nothing applies).
 // The answer is cached with the pseudo styles. Use PseudoStyle where a
 // style is needed regardless (getComputedStyle). Matching is cheap;
 // computing the style is what costs (on a 5k-element page about 40% of
@@ -662,9 +818,20 @@ func (r *Resolver) PseudoBox(n *dom.Node, p css.PseudoElement) *css.ComputedStyl
 			if set[p] == noPseudo || set[p] == noPseudoBox {
 				return nil
 			}
+			if (p == css.PseudoBefore || p == css.PseudoAfter) && set[p].Content.Kind == css.ContentNone {
+				return nil // computed by PseudoStyle: no box either way
+			}
 			return set[p]
 		}
-		if !r.Engine.HasMatchingRules(Element(n), p) {
+		var has bool
+		if p == css.PseudoBefore || p == css.PseudoAfter {
+			// matched rules without a content declaration: content
+			// computes to none, no box (and no style to compute)
+			_, has = r.Engine.PseudoContentRules(Element(n), p)
+		} else {
+			has = r.Engine.HasMatchingRules(Element(n), p)
+		}
+		if !has {
 			set := r.pseudo[n]
 			if set == nil {
 				set = &pseudoSet{}

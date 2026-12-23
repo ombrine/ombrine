@@ -374,11 +374,13 @@ func (r *recorder) clipBytes(cr *clipRegion) int {
 	for _, s := range cr.segs {
 		n += len(s.cov)
 	}
+	n = r.bufBytes(cr, n)
 	if cr.lazy != nil {
-		// rasterized on demand: at most a byte per pixel
-		n += cr.r.Dx() * cr.r.Dy()
+		// edges and chunk index, plus chunks rasterized on demand (at
+		// most a byte per pixel); cropped clips share the mask
+		n += r.bufBytes(cr.lazy, cr.lazy.fullBytes())
 	}
-	return r.bufBytes(cr, n)
+	return n
 }
 
 // paintBytes estimates the bytes of recPaint(p).
@@ -513,6 +515,10 @@ type syncMips struct {
 	mu     sync.Mutex
 	mc     MipCache
 	flight map[MipKey]chan struct{} // reductions being computed by a stripe (mipcache.go)
+	// refused holds the MipKeys and ScaledKeys whose results the cache
+	// did not keep during this Flush: the other stripes do not compute
+	// them whole again (mipcache.go, scalecache.go)
+	refused map[any]bool
 }
 
 func (s *syncMips) LoadMip(k MipKey) (*Mip, bool) {

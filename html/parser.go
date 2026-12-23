@@ -104,9 +104,12 @@ type ParseOptions struct {
 	OnScript func(script *dom.Node)
 	// Limits bounds resource usage; zero fields use defaults.
 	Limits Limits
-	// KeepControlChars disables the policy of stripping control characters
-	// and noncharacters from the input (the spec keeps them).
-	KeepControlChars bool
+	// StripControlChars removes C0/C1 control characters (except tab, LF,
+	// FF, CR and NUL) and noncharacters from the input. Off by default: the
+	// spec and browsers keep them (a parse error only), so "<scr\x01ipt>" is
+	// an unknown element and "java\x01script:" no javascript: URL. Stripping
+	// would turn markup a sanitizer treats as inert into live script.
+	StripControlChars bool
 	// OnError, if set, receives parse errors (spec error codes) with 1-based
 	// line and column.
 	OnError func(code string, line, col int)
@@ -221,7 +224,7 @@ func newParser(doc *dom.Document, opts ParseOptions) *Parser {
 		scripting:      opts.ScriptingEnabled,
 		insertionPoint: -1,
 	}
-	t := newTokenizer(lim, opts.KeepControlChars)
+	t := newTokenizer(lim, !opts.StripControlChars)
 	t.emitFn = p.processToken
 	t.cdataAllowed = func() bool {
 		n := p.adjustedCurrentNode()
@@ -373,6 +376,22 @@ func (p *Parser) DocumentWrite(s string) bool {
 	p.tok.run()
 	p.tok.limit = saved
 	return true
+}
+
+// IsOpen reports whether n is on the parser's stack of open elements: the
+// parser may still append children to it (HTML "update a style block"
+// waits until the parser pops a <style> element). False once parsing
+// finished or stopped.
+func (p *Parser) IsOpen(n *dom.Node) bool {
+	if n == nil || p.done || p.stopped {
+		return false
+	}
+	for i := len(p.oe) - 1; i >= 0; i-- {
+		if p.oe[i] == n {
+			return true
+		}
+	}
+	return false
 }
 
 // InsertionPoint reports whether the parser currently has a defined

@@ -69,7 +69,7 @@ func styleAll(doc *dom.Document, r *Resolver) {
 func TestIncrementalInvalidationRandom(t *testing.T) {
 	tags := []string{"p", "li", "div", "span", "em", "i", "ul"}
 	classes := []string{"", "a", "b", "x", "y", "z"}
-	for seed := int64(1); seed <= 30; seed++ {
+	for _, seed := range styleSeeds(30, 30) {
 		rng := rand.New(rand.NewSource(seed))
 		sheet := invalidateCSS
 		if seed%2 == 0 {
@@ -231,5 +231,34 @@ func BenchmarkAppendRestyle(b *testing.B) {
 				styleAll(doc, r)
 			}
 		})
+	}
+}
+
+// TestDroppedStylesKeepPointers: descendants whose cached styles were
+// dropped (an ancestor's inherited style changed) and that compute to an
+// equal style get their old style pointer back, as the restyled element
+// itself does (layout keys subtree reuse on style pointers); full
+// flushes do the same, and changed styles still get new values.
+func TestDroppedStylesKeepPointers(t *testing.T) {
+	doc := html.ParseString(`<!DOCTYPE html><style>.on { color: rgb(0, 0, 1) } .on p { color: black } .on i { color: green }</style><body><div id=d><p id=p><span id=s>t</span></p><i id=i>x</i></div></body>`, html.ParseOptions{})
+	r := newTracked(doc)
+	styleAll(doc, r)
+	d, p, s, i := doc.GetElementByID("d"), doc.GetElementByID("p"), doc.GetElementByID("s"), doc.GetElementByID("i")
+	oldD, oldP, oldS, oldI := r.Style(d), r.Style(p), r.Style(s), r.Style(i)
+	d.SetAttribute("class", "on")
+	if r.Style(d) == oldD || r.Style(d).Color == oldD.Color {
+		t.Fatal("restyled div kept its style")
+	}
+	if r.Style(p) != oldP || r.Style(s) != oldS {
+		t.Errorf("equal descendant styles got new pointers: p %v, span %v", r.Style(p) != oldP, r.Style(s) != oldS)
+	}
+	if r.Style(i) == oldI || r.Style(i).Color == oldI.Color {
+		t.Error("changed descendant style was reused")
+	}
+	// a full flush keeps equal styles too
+	oldP, oldI = r.Style(p), r.Style(i)
+	r.InvalidateStyles()
+	if r.Style(p) != oldP || r.Style(i) != oldI {
+		t.Error("full flush: equal styles got new pointers")
 	}
 }

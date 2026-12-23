@@ -204,7 +204,7 @@ func (e *Engine) evalContainer(a Element, cs *ComputedStyle, cond *MediaConditio
 		if lc == nil {
 			lc = &lengthCtx{fontSize: cs.FontSize, rootFontSize: cs.RootFontSize(), lineHeight: cs.LineHeightPx(),
 				rootLineHeight: cs.rootLineHeightPx(), vw: e.media.Width, vh: e.media.Height, vertical: vert,
-				el: a} // sibling-index() counts the query container
+				el: a, sib: &e.bloom.sib} // sibling-index() counts the query container
 		}
 		r, ok := evalSizeFeature(f, iw, ih, lc)
 		if !ok {
@@ -230,7 +230,7 @@ func (e *Engine) evalContainer(a Element, cs *ComputedStyle, cond *MediaConditio
 			if kind := registeredSyntaxKind(r.Syntax); kind != regAny {
 				cx := &computeCtx{cs: cs, parent: cs, env: &e.media, el: a,
 					lc: lengthCtx{fontSize: cs.FontSize, rootFontSize: cs.RootFontSize(), lineHeight: cs.LineHeightPx(),
-						rootLineHeight: cs.rootLineHeightPx(), vw: e.media.Width, vh: e.media.Height, vertical: vert, el: a}}
+						rootLineHeight: cs.rootLineHeightPx(), vw: e.media.Width, vh: e.media.Height, vertical: vert, el: a, sib: &e.bloom.sib}}
 				cx.dark = cs.ColorScheme.UsedDark(e.media.PrefersDark)
 				out, ok := computeTypedCustom(kind, q.Value, cx)
 				if !ok {

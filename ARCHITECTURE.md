@@ -34,7 +34,7 @@ images, fonts, network data) is parsed by memory-safe Go code.
 | `imagecodec` | 1 | Our own PNG/APNG, JPEG, GIF, WebP, BMP, ICO decoders + own inflate (no stdlib/x decoders); strict limits, fuzzed |
 | `gfx/text` | 1 | Font loading (own hardened sfnt parser in gfx/text/sfnt), glyph outlines → gfx paths, shaping, line metrics |
 | `netload` | 1 | Resource loading: http(s), file, data:, about:; cookies; charset sniffing |
-| `internal/brotli`, `internal/zstd` | netload | Pure-Go Brotli (copy of gfx/text's) and Zstandard (RFC 8878) decoders with output/window caps |
+| `internal/brotli`, `internal/zstd` | netload | Pure-Go Brotli (copy of gfx/text's, plus an incremental Reader) and Zstandard (RFC 8878, whole-buffer and incremental Reader) decoders with output/window caps |
 | `internal/whatwgurl` | netload | The single WHATWG URL parser: basic URL parser with state overrides, host parser (IPv4/IPv6/opaque, UTS #46 domain to ASCII), serializer, origins, URL API setters, x-www-form-urlencoded; `NetURL` converts records to `*url.URL`. netload.Resolve, dom base URLs and the URL/Location/hyperlink bindings all use it |
 | `internal/urlpattern` | netload | URLPattern (tokenizer, pattern parser, constructor string parser, canonicalization via whatwgurl, matching with js/regexp under step limits); bound in webapi/urlpattern.go |
 | `internal/gctune` | memory | Process GC policy for `cmd/browser`: heap-goal floor (GOGC raised while the live heap is small: faster start-up), soft memory limit at 70% of RAM, idle release of free heap pages; GOGC/GOMEMLIMIT env override |
@@ -279,8 +279,11 @@ func Measure(...) width; line breaking helper: BreakOpportunities(s string) []in
 ```go
 type Loader struct{ Client *http.Client; Jar http.CookieJar; ... }
 func (l *Loader) Fetch(ctx context.Context, req Request) (*Response, error)  // http, https, file, data:, about:blank; redirects; size limits; timeouts
-func (l *Loader) FetchStream(ctx context.Context, req Request) (*Response, *Stream, error) // returns at headers + first bytes; Stream.Next yields the rest (gzip/deflate/identity; br/zstd/cache hits come back whole, stream nil); same limits; caller must Close
+func (l *Loader) FetchStream(ctx context.Context, req Request) (*Response, *Stream, error) // returns at headers + first bytes; Stream.Next yields the rest (gzip/deflate/br/zstd/identity; nested codings and cache hits come back whole, stream nil); same limits; caller must Close
 func (l *Loader) Multiplexed(u *url.URL) bool  // origin seen speaking HTTP/2 (scheduler hint)
+func (l *Loader) Preconnect(ctx, req Request) error / PrefetchDNS(ctx, req Request) error // <link rel=preconnect/dns-prefetch>: warm a connection / DNS entry in the class and network partition of req (preconnect.go)
+// Loader.Net *NetworkState: DNS cache + TLS session cache, partitioned by top-level site (+cross-site bit); profile shares one per profile, none of TLS in private profiles; Profile.ClearNetworkState / ClearAllSiteData flush it
+// connection pools (pools.go): one transport per (network partition, class, credentialed or not); nothing is reused across top-level sites; LRU of 48, 6/host/pool, 32/host, 256 total per loader
 type Response struct{ URL *url.URL; Status int; Header http.Header; Body []byte; ContentType, Charset string }
 func DecodeHTML(body []byte, contentType string) (string, error)   // BOM / meta charset prescan / Content-Type → UTF-8 via x/text
 func DecodeText(body []byte, label string) (string, error)

@@ -233,8 +233,8 @@ func TestTreeConstructionEmbedded(t *testing.T) {
 
 // TestHTML5LibTreeConstruction runs an external html5lib/WPT
 // tree-construction directory given by $HTML5LIB_TREE (skipped otherwise).
-// It reports pass rates for the default (policy) configuration and for the
-// spec-compatible configuration (KeepControlChars).
+// It reports pass rates for the default (spec) configuration and for the
+// legacy stripping policy (StripControlChars).
 func TestHTML5LibTreeConstruction(t *testing.T) {
 	dir := os.Getenv("HTML5LIB_TREE")
 	if dir == "" {
@@ -249,8 +249,8 @@ func TestHTML5LibTreeConstruction(t *testing.T) {
 		}
 		all = append(all, tests...)
 	}
-	spec := runTreeTests(t, all, ParseOptions{KeepControlChars: true}, false)
-	policy := runTreeTests(t, all, ParseOptions{}, false)
+	spec := runTreeTests(t, all, ParseOptions{}, false)
+	policy := runTreeTests(t, all, ParseOptions{StripControlChars: true}, false)
 	t.Logf("spec-compatible: %d/%d passed (%.2f%%)", spec.pass, spec.total, 100*float64(spec.pass)/float64(spec.total))
 	t.Logf("default policy : %d/%d passed (%.2f%%)", policy.pass, policy.total, 100*float64(policy.pass)/float64(policy.total))
 	out := os.Getenv("HTML5LIB_FAILURES")

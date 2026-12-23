@@ -117,6 +117,12 @@ func parseSetCookie(line string) *http.Cookie {
 			}
 		case "partitioned":
 			c.Partitioned = true
+		case "priority": // Chromium; kept for CookieJar (httpCookiePriority)
+			v := strings.ToLower(aval)
+			if v != "low" && v != "high" {
+				v = "medium" // the last Priority wins; unknown values mean the default
+			}
+			c.Unparsed = append(c.Unparsed[:0], "Priority="+v)
 		}
 	}
 	return c
@@ -183,7 +189,7 @@ func parseCookieDate(s string) (time.Time, bool) {
 	}
 	var (
 		foundTime, foundDay, foundMonth, foundYear bool
-		hour, minute, second, day, month, year    int
+		hour, minute, second, day, month, year     int
 	)
 	for tokens := 0; s != "" && tokens < cookieDateMaxTokens; {
 		for s != "" && cookieDateDelim(s[0]) {

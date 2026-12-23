@@ -28,7 +28,8 @@
 //
 // Each page run starts a fresh browser: a fresh Chromium with a new
 // profile (site isolation off, so the page and its iframes share one
-// renderer as in our engine), or a fresh child process of this binary
+// renderer as in our engine; workers and any remaining out-of-process
+// frames are auto-attached so their requests are seen to finish), or a fresh child process of this binary
 // running engine.Page in-process (ours.go). Both report, relative to
 // navigation start: first paint, first contentful paint, the load event,
 // and the time until the page is quiet (scenario.go waitQuiet: the start

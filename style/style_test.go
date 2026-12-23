@@ -81,9 +81,16 @@ func TestPseudoBoxAndCache(t *testing.T) {
 	if r.PseudoStyle(a, css.PseudoBefore) != before || r.PseudoBox(a, css.PseudoBefore) != before {
 		t.Fatal("pseudo style not cached")
 	}
-	// matched rule without content: a style (content none), as PseudoStyle
-	if after := r.PseudoBox(a, css.PseudoAfter); after == nil || after.Content.Kind != css.ContentNone {
+	// matched rule without content: content computes to none, no box;
+	// PseudoStyle still computes the style
+	if after := r.PseudoBox(a, css.PseudoAfter); after != nil {
 		t.Fatalf("::after of .x = %+v", after)
+	}
+	if after := r.PseudoStyle(a, css.PseudoAfter); after == nil || after.Content.Kind != css.ContentNone || after.Color.String() != "rgb(255, 0, 0)" {
+		t.Fatalf("PseudoStyle(::after of .x) = %+v", after)
+	}
+	if r.PseudoBox(a, css.PseudoAfter) != nil {
+		t.Fatal("PseudoBox after PseudoStyle: content none, still no box")
 	}
 	// no rule targets b::before: no box, but PseudoStyle still computes
 	// one (getComputedStyle(b, "::before").content == "none")

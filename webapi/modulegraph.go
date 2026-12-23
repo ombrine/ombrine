@@ -3,6 +3,7 @@ package webapi
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"browser/js/syntax"
@@ -36,6 +37,15 @@ import (
 // window (beyond them nothing more is prefetched), modFetchPerHost
 // fetches in flight per HTTP/1.1 origin (modFetchConcurrency for HTTP/2), maxModRequests imports considered per module. A
 // consumed entry drops its text and keeps only its import list.
+//
+// Finding a module's imports parses it (syntax.ParseModuleRequests, which
+// keeps no statement trees). The parses run through modScanSem, a
+// process-wide semaphore, so many module scripts at once (a page can
+// insert thousands) neither start a goroutine each that parses at the
+// same time nor take the CPU; a window charges the source bytes queued
+// for parsing to scanQueued (at most maxModScanQueue) before queueing,
+// and sources over maxModScanSrc, or without import/export syntax, are
+// not parsed: LoadModule fetches what the prefetch missed.
 
 const (
 	maxModEntries       = 2000
@@ -43,7 +53,13 @@ const (
 	modFetchConcurrency = 16 // per origin speaking HTTP/2
 	modFetchPerHost     = 6  // per HTTP/1.1 origin, as browsers
 	maxModRequests      = 1000
+	maxModScanSrc       = 8 << 20  // larger sources are not scanned for imports
+	maxModScanQueue     = 32 << 20 // per window: source bytes queued for a scan
+	modScanSlots        = 2        // import scans running at once, process-wide
 )
+
+// modScanSem bounds the import scans running at once in the process.
+var modScanSem = make(chan struct{}, modScanSlots)
 
 // modEntry is one module of the map.
 type modEntry struct {
@@ -64,6 +80,9 @@ type modMap struct {
 	entries map[string]*modEntry
 	bytes   int                      // unconsumed source bytes
 	sem     map[string]chan struct{} // per origin (scheme://host)
+	// scanQueued is the source bytes of PrefetchModuleGraph scans queued
+	// or running (loop goroutine only)
+	scanQueued int
 }
 
 // PrefetchModuleGraph fetches the modules reachable from the module at
@@ -74,15 +93,30 @@ type modMap struct {
 func (w *Window) PrefetchModuleGraph(url, src string, done func()) {
 	g := &graphWalk{w: w, done: done, seen: map[string]bool{url: true}}
 	g.pending++
+	m := &w.mods
+	if !mayHaveRequests(src) || len(src) > maxModScanSrc || m.scanQueued+len(src) > maxModScanQueue {
+		// nothing to prefetch, or over the limits (LoadModule fetches
+		// the imports): done in a later task, as after a scan
+		w.host.PostTask("networking", g.finish)
+		return
+	}
+	m.scanQueued += len(src)
 	ctx := w.ctx
 	go func() {
-		reqs := moduleRequests(ctx, url, src)
-		w.host.PostTask("networking", func() {
-			if !w.halted() {
-				g.expand(url, reqs)
+		var reqs []string
+		defer func() {
+			if r := recover(); r != nil {
+				reqs = nil
 			}
-			g.finish()
-		})
+			w.host.PostTask("networking", func() {
+				m.scanQueued -= len(src)
+				if !w.halted() {
+					g.expand(url, reqs)
+				}
+				g.finish()
+			})
+		}()
+		reqs = moduleRequests(ctx, url, src)
 	}()
 }
 
@@ -205,22 +239,31 @@ func (w *Window) modFetch(u string) *modEntry {
 				}
 			})
 		}()
-		select {
-		case sem <- struct{}{}:
-		case <-ctx.Done():
-			e.err = ctx.Err()
-			return
-		}
-		defer func() { <-sem }()
-		fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		sf, err := fetch(fctx)
+		text, err := func() (string, error) {
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+			defer func() { <-sem }()
+			fctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			defer cancel()
+			sf, err := fetch(fctx)
+			if err != nil {
+				return "", err
+			}
+			return sf.text, nil
+		}()
 		if err != nil {
 			e.err = err
 			return
 		}
-		e.text = sf.text
-		e.reqs = moduleRequests(ctx, u, sf.text)
+		// scanned after the origin's fetch slot is released (the scan
+		// waits for modScanSem); the text is charged to m.bytes
+		e.text = text
+		if len(text) <= maxModScanSrc {
+			e.reqs = moduleRequests(ctx, u, text)
+		}
 	}()
 	return e
 }
@@ -245,20 +288,36 @@ func (w *Window) takeModule(u string) (text string, err error, ok bool) {
 	return text, err, true
 }
 
+// mayHaveRequests reports whether module source src can have static
+// module requests (import declarations, export ... from): without the
+// words there is nothing to parse for.
+func mayHaveRequests(src string) bool {
+	return strings.Contains(src, "import") || strings.Contains(src, "export") && strings.Contains(src, "from")
+}
+
 // moduleRequests returns the static import specifiers of a module (none
-// if it does not parse: linking reports the error). Safe on any
-// goroutine.
+// if it does not parse: linking reports the error, nor when ctx ends
+// first). It waits for a modScanSem slot. Safe on any goroutine.
 func moduleRequests(ctx context.Context, url, src string) []string {
-	s := syntax.NewSource(url, src)
-	s.Interrupt = func() bool { return ctx.Err() != nil }
-	prog, err := syntax.ParseModule(s)
-	if err != nil || prog == nil || prog.Module == nil {
+	if !mayHaveRequests(src) {
 		return nil
 	}
-	n := min(len(prog.Module.Requests), maxModRequests)
+	select {
+	case modScanSem <- struct{}{}:
+	case <-ctx.Done():
+		return nil
+	}
+	defer func() { <-modScanSem }()
+	s := syntax.NewSource(url, src)
+	s.Interrupt = func() bool { return ctx.Err() != nil }
+	reqs, err := syntax.ParseModuleRequests(s)
+	if err != nil {
+		return nil
+	}
+	n := min(len(reqs), maxModRequests)
 	out := make([]string, n)
 	for i := range out {
-		out[i] = prog.Module.Requests[i].Specifier
+		out[i] = reqs[i].Specifier
 	}
 	return out
 }

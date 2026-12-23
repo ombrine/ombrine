@@ -511,13 +511,16 @@ func (c *Canvas) clipPath(p *Path, rule FillRule) {
 	n := w * box.Dy()
 	if n >= lazyMinArea && c.intr == nil {
 		// large: rasterize the rows drawing uses, when it uses them
-		res := emptyClip
-		if lm := newLazyMask(p, c.st.ctm, rule, box, c.st.clip); lm != nil {
-			res = &clipRegion{r: lm.box, lazy: lm}
+		// (unless the edges would cost more than the mask: eager below)
+		if lm, eager := newLazyMask(p, c.st.ctm, rule, box, c.st.clip); !eager {
+			res := emptyClip
+			if lm != nil {
+				res = &clipRegion{r: lm.box, lazy: lm}
+			}
+			c.clips.put(k, p, res)
+			c.st.clip = res
+			return
 		}
-		c.clips.put(k, p, res)
-		c.st.clip = res
-		return
 	}
 	if cap(c.clipBuf) < n {
 		c.clipBuf = make([]uint8, n)

@@ -111,7 +111,7 @@ func TestPaintCacheBudget(t *testing.T) {
 		}
 		c.get(shadowKey{w: 0}) // keep the first one recent
 	}
-	if c.lru.Len() != 10 || c.get(shadowKey{w: 0}) == nil || c.get(shadowKey{w: 49}) == nil || c.get(shadowKey{w: 40}) != nil {
+	if c.lru.Len() != paintCacheBudget/(1000+paintCacheEntryOverhead) || c.get(shadowKey{w: 0}) == nil || c.get(shadowKey{w: 49}) == nil || c.get(shadowKey{w: 40}) != nil {
 		t.Fatalf("LRU state: %d entries", c.lru.Len())
 	}
 	c.put(shadowKey{w: -1}, mk(6000), 6000) // over half the budget: not cached

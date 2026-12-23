@@ -2,6 +2,7 @@ package webapi
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
@@ -210,9 +211,35 @@ func (w *Window) runParserScriptElement(el *dom.Node) {
 		w.runScriptElement(el) // fires error from a task
 		return
 	}
+	if w.hostPoll.intr != nil {
+		return // the writing script was already interrupted
+	}
 	ctx, cancel := context.WithTimeout(w.ctx, parserBlockingTimeout)
 	defer cancel()
-	sf, err := w.scriptFetcher(u, false, CrossOriginSetting(el))(ctx)
+	// the fetch runs on its own goroutine while the event loop, blocked
+	// inside document.write, watches for an interrupt of the writing
+	// script (Stop, page close, the script time limit:
+	// hostinterrupt.go), as a synchronous XHR does
+	type result struct {
+		sf  *scriptFetch
+		err error
+	}
+	ch := make(chan result, 1)
+	fetch := w.scriptFetcher(u, false, CrossOriginSetting(el))
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				ch <- result{nil, fmt.Errorf("internal error: %v", r)}
+			}
+		}()
+		sf, err := fetch(ctx)
+		ch <- result{sf, err}
+	}()
+	r, ok := awaitInterruptible(w, ch, cancel)
+	if !ok {
+		return // terminated: the script neither runs nor fires events
+	}
+	sf, err := r.sf, r.err
 	if err != nil {
 		w.consoleOut("error", "Failed to load script "+redactForConsole(u)+": "+err.Error())
 		w.FireEvent(el, "error", false, false)
