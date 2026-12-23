@@ -2,7 +2,8 @@
 // directly over a unix or TCP socket (no Xlib, no cgo, no third-party X
 // library). It implements a browser top-level window: MIT-MAGIC-COOKIE-1
 // authentication, setup parsing, window creation with ICCCM/EWMH
-// properties, PutImage presentation (chunked, BIG-REQUESTS), keyboard
+// properties, MIT-SHM presentation on local servers (else PutImage,
+// chunked, BIG-REQUESTS), keyboard
 // mapping to DOM key values and text, cursor-font cursors and the
 // CLIPBOARD selection.
 //
@@ -48,6 +49,11 @@ var (
 // keyRepeatMark is stored in the (unused) last byte of a KeyPress event
 // that the reader identified as an auto-repeat.
 const keyRepeatMark = 0xA5
+
+// errMissingReply is delivered to a cookie whose request got no reply
+// although a later request did. For a request without a reply sent
+// "checked" (see sendChecked) it means success.
+var errMissingReply = errors.New("x11: missing reply")
 
 // ErrClosed is returned for requests on a closed connection.
 var ErrClosed = errors.New("x11: connection closed")
@@ -555,6 +561,19 @@ func (c *conn) maxRequestBytes() int {
 // without copying (used for image data); len(r.b)+len(tail) must be a
 // multiple of 4.
 func (c *conn) send(r *req, tail []byte, wantReply bool) (*cookie, error) {
+	return c.sendOOB(r, tail, nil, wantReply)
+}
+
+// sendOOB is send with ancillary data (SCM_RIGHTS file descriptors)
+// written together with the request; oob needs a unix socket.
+func (c *conn) sendOOB(r *req, tail, oob []byte, wantReply bool) (*cookie, error) {
+	var uc *net.UnixConn
+	if len(oob) > 0 {
+		var ok bool
+		if uc, ok = c.nc.(*net.UnixConn); !ok || len(tail) > 0 {
+			return nil, errors.New("x11: cannot pass file descriptors on this connection")
+		}
+	}
 	total := len(r.b) + len(tail)
 	if total%4 != 0 {
 		return nil, errors.New("x11: internal error: unpadded request")
@@ -605,10 +624,56 @@ func (c *conn) send(r *req, tail []byte, wantReply bool) (*cookie, error) {
 		c.lastReplySeq = c.seq
 		c.addPending(ck)
 	}
+	if uc != nil {
+		if err := c.writeOOB(uc, hdr, oob); err != nil {
+			return nil, err
+		}
+		return ck, nil
+	}
 	if err := c.write(hdr, tail); err != nil {
 		return nil, err
 	}
 	return ck, nil
+}
+
+// writeOOB writes a request with ancillary data (called with wmu).
+func (c *conn) writeOOB(uc *net.UnixConn, b, oob []byte) error {
+	uc.SetWriteDeadline(time.Now().Add(writeTimeout))
+	n, _, err := uc.WriteMsgUnix(b, oob, nil)
+	if err == nil && n < len(b) {
+		_, err = uc.Write(b[n:])
+	}
+	if err != nil {
+		c.shutdown(fmt.Errorf("x11: write: %w", err))
+		return ErrClosed
+	}
+	return nil
+}
+
+// sendChecked sends a request that has no reply in a way that reports
+// its X error: the request is registered like one expecting a reply and
+// followed by a GetInputFocus. Waiting on the returned cookie yields the
+// request's *Error, or errMissingReply (success) once the GetInputFocus
+// reply arrives. oob may carry file descriptors (unix sockets only).
+func (c *conn) sendChecked(r *req, oob []byte) (*cookie, error) {
+	ck, err := c.sendOOB(r, nil, oob, true)
+	if err != nil {
+		return nil, err
+	}
+	// The fence's own reply is not awaited (its cookie channel is
+	// buffered, so the reader never blocks on it).
+	if _, err := c.send(newReq(opGetInputFocus, 0, 0), nil, true); err != nil {
+		return nil, err
+	}
+	return ck, nil
+}
+
+// checkedResult interprets the outcome of a cookie from sendChecked.
+func checkedResult(data []byte, err error) error {
+	if err == errMissingReply || (err == nil && data != nil) {
+		return nil
+	}
+	return err
 }
 
 func (c *conn) addPending(ck *cookie) {
@@ -803,7 +868,7 @@ func (c *conn) takeForReply(seq uint16) *cookie {
 		if uint16(ck.seq) == seq {
 			for _, old := range c.pending[:i] {
 				if !old.discard {
-					old.ch <- replyResult{err: errors.New("x11: missing reply")}
+					old.ch <- replyResult{err: errMissingReply}
 				}
 			}
 			c.pending = c.pending[i+1:]

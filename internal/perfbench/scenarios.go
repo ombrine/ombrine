@@ -32,6 +32,11 @@ var (
 	}
 )
 
+// amzResultsFCP1s is true once the search results document is 1 s past
+// its first contentful paint.
+const amzResultsFCP1s = `(function(){if(location.pathname.indexOf('/s')!==0)return false;` +
+	`var e=performance.getEntriesByName('first-contentful-paint')[0];return !!e&&performance.now()-e.startTime>=1000;})()`
+
 // Scenarios are the named multi-step workflows (-scenario).
 //
 // amazon-search has no cookie-consent or variant step: the recorded
@@ -43,7 +48,13 @@ var Scenarios = map[string]Scenario{
 		Steps: []Step{
 			{Name: "load home", Do: "load", URL: "https://www.amazon.fr/", Quiet: true},
 			{Name: "type query", Do: "type", Sel: "#twotabsearchtextbox", Alt: []string{`input[name="field-keywords"]`}, Type: "dentifrice", Pace: 300 * time.Millisecond, Quiet: true},
-			{Name: "submit search", Do: "key", Key: "Enter", Nav: true, Quiet: true},
+			// scrolling while the results page is still loading (users scroll
+			// right away): from 1 s after its first contentful paint
+			{Name: "submit search", Do: "key", Key: "Enter", Nav: true},
+			{Name: "results FCP + 1 s", Do: "waitjs", Text: amzResultsFCP1s, Timeout: 30 * time.Second, Poll: 50 * time.Millisecond},
+			{Name: "scroll results during load", Do: "wheel", N: 25, Delta: 100, Pace: 30 * time.Millisecond},
+			{Name: "results settle", Do: "quiet", Quiet: true},
+			{Name: "results top before scroll", Do: "scrolltop"},
 			{Name: "scroll results", Do: "wheel", N: 25, Delta: 100, Pace: 30 * time.Millisecond},
 			{Name: "results top", Do: "scrolltop"},
 			{Name: "hover results", Do: "hover", Sel: amzResultLink[0], Alt: amzResultLink[1:], N: 5, Pace: 200 * time.Millisecond},

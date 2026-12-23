@@ -3,7 +3,6 @@
 package windows
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -14,6 +13,7 @@ import (
 	"time"
 	"unsafe"
 
+	"browser/platform/internal/pixconv"
 	"browser/platform/internal/ptypes"
 )
 
@@ -624,11 +624,7 @@ func (w *Window) Present(img *image.RGBA, dirty image.Rectangle) error {
 			so := img.PixOffset(r.Min.X, y)
 			src := img.Pix[so : so+4*dx]
 			do := (y*w.dibW + r.Min.X) * 4
-			dst := w.bits[do : do+4*dx]
-			for i := 0; i < len(src); i += 4 {
-				v := binary.LittleEndian.Uint32(src[i:]) // A B G R (bytes R,G,B,A)
-				binary.LittleEndian.PutUint32(dst[i:], 0xFF000000|v&0x0000FF00|(v&0xFF)<<16|(v>>16)&0xFF)
-			}
+			pixconv.RGBAToBGRX(w.bits[do:do+4*dx], src)
 		}
 		if w.valid.Empty() {
 			w.valid = r

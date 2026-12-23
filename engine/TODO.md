@@ -646,7 +646,7 @@ reuse compiled bundles instead of compiling them again.
   GOMAXPROCS, 2..16, at once), then run in the usual order through
   `ExecutePrecompiled`; if the encoding decided at run time differs, it
   is decoded and compiled again on the loop. Test: codecache_test.go.
-  amazon-search (pc5, instrumented run, 2 rounds): JS compile CPU on the
+  amazon-search (a lab host, instrumented run, 2 rounds): JS compile CPU on the
   loop goroutine, home 280 -> 280 ms, results 485 -> 310 ms, product
   762 -> 518 ms. What is left on the loop is mostly lazy compilation of
   functions on first call plus inline scripts. Preloaded scripts
@@ -778,7 +778,7 @@ reuse compiled bundles instead of compiling them again.
   Resolver.Sheets() and webapi documentSheets (Resolver.SheetsKey) use
   it. amazon.fr reads document.styleSheets after nearly every mutation,
   which walked the DOM twice per call (10.5 s of a 328 s amazon-search
-  profile on pc19). Bench, 15k-node document with one unrelated
+  lab profile). Bench, 15k-node document with one unrelated
   attribute change per call: Sheets() 244 us -> 7.4 us.
 - preloadlink.go: `<link rel=preload>` (as=style/script/image/font/
   fetch, type and media checks, crossorigin) and `rel=modulepreload`
@@ -824,7 +824,7 @@ amazon-settle (2026-12-23):
   background-position shimmer) animate forever and animated images used
   as CSS backgrounds set `animFull` (markAnimDirty: bgUse), which drops the
   whole tile cache on every image frame. Per frame after the restyle fixes
-  (pick-variant step, 30 s, pc18): renderStep 6.7 s = paintTiled 2.5 s
+  (pick-variant step, 30 s, a lab host): renderStep 6.7 s = paintTiled 2.5 s
   (layerSplit -> buildDisplayList 1.9 s: RestylePaint's lazyDisplayList
   rebuilds the whole display list for a paint-only change of 7 boxes) +
   paintFrame 2.5 s (direct full-viewport paint when paintTiled declines)
@@ -976,3 +976,18 @@ Not done / gaps:
   document URL string. Not yet: a cross-document navigation to "page#"
   commits without the "#" (commit builds the entry from finalURL), and
   scrollRestoration is per window, not per entry.
+
+## Scroll presentation (from platform, present-perf agent, 2026-12-23)
+X11 now presents through MIT-SHM (platform/x11/shm.go): a full 1280x800 frame costs ~1.5 ms
+(encode into shared memory ~0.9 ms + server copy ~0.6 ms; was 5–7 ms over the socket), 2560x1600
+~5 ms (was 20–25 ms). A wheel scroll still reports the whole viewport dirty (damage.go: "a scroll ...
+repaint[s] the whole frame"), so every scrolled frame is also copied three more times on our side:
+OnFrame into the tab image (engine goroutine, ui/browser.go), into the ui back buffer, and into the
+segment. Possible next step, only worth it once engine scroll latency is in the tens of ms (amazon
+results scroll is seconds today, so presentation is < 1% there): report scrolls as "frame = previous
+frame with rect R moved by dy, plus damage D" (OnFrame variant or an extra callback; fixed/sticky
+boxes and the viewport layer of tiles.go go into D). The ui could then shift its back buffer and the
+platform could CopyArea the window by dy and send only the exposed strip (X11 CopyArea needs
+GraphicsExpose handling for obscured parts; Wayland/Windows/macOS have no server-side copy, so they
+would only save our-side copies). Expected saving ~1 ms/frame at DPR 1, ~3–4 ms at DPR 2.
+

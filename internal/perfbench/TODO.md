@@ -18,6 +18,14 @@
   callback that is never scheduled on that page. MessagePort was cleared:
   it never dropped messages.)
 
+- js / webapi: MotionMark does not finish in ours: "TypeError: [object
+  Object] is not iterable" at resources/runner/results.js:280:53, which
+  is `new Set(animationSamplesData.map(...))`. The array is derived from
+  samples that the test iframe recorded. Hypothesis: arrays (or their
+  Symbol.iterator) from another realm do not iterate in ours, while the
+  spec says well-known symbols are shared by all realms. To check:
+  `new Set(frames[0].eval('[1,2]'))`.
+
 ## Harness
 
 - amazon-search: no cookie-consent step (the recording session got no

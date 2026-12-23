@@ -316,6 +316,7 @@ func (ds *docState) prepareScript(el *dom.Node, parserInserted bool) {
 		case module:
 			ds.asyncCount++
 			ps := &pendingScript{el: el, src: src, url: ds.url.String(), module: true}
+			ds.startModuleGraph(ps)
 			ds.post("dom-manipulation", func() {
 				ds.whenModuleReady(ps, func() {
 					ds.asyncCount--

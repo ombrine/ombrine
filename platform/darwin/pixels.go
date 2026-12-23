@@ -6,6 +6,8 @@ import (
 	"image"
 	"image/draw"
 	"math"
+
+	"browser/platform/internal/pixconv"
 )
 
 // SwizzleToBGRA converts a w×h block of RGBA pixels (src, row stride
@@ -32,9 +34,7 @@ func SwizzleToBGRA(dst []byte, dstStride int, src []byte, srcStride, w, h int, o
 		s := src[so : so+4*w : so+4*w]
 		d := dst[do : do+4*w : do+4*w]
 		if opaque {
-			for i := 0; i+3 < len(s); i += 4 {
-				d[i], d[i+1], d[i+2], d[i+3] = s[i+2], s[i+1], s[i], 0xFF
-			}
+			pixconv.RGBAToBGRX(d, s)
 		} else {
 			for i := 0; i+3 < len(s); i += 4 {
 				d[i], d[i+1], d[i+2], d[i+3] = s[i+2], s[i+1], s[i], s[i+3]

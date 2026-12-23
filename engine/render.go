@@ -131,6 +131,9 @@ func (ds *docState) renderBlocked() bool {
 			return true
 		}
 	}
+	if ds.scriptRenderBlocked() {
+		return true
+	}
 	return ds.doc.Body() == nil && !ds.parseDone
 }
 
@@ -285,7 +288,7 @@ func (p *Page) lightStep() {
 		}
 		d.fireScrollEvents()
 		d.updateWebAnimations() // waapi.go: before animation frame callbacks
-		if d.win.HasAnimationFrameCallbacks() {
+		if d.win.HasAnimationFrameCallbacks() && !d.scriptRenderBlocked() {
 			ts := float64(time.Since(d.start).Microseconds()) / 1000
 			d.win.RunAnimationFrameCallbacks(ts)
 			d.checkpoint()
@@ -315,7 +318,7 @@ func (p *Page) renderStep() {
 		}
 		d.fireScrollEvents()
 		d.updateWebAnimations() // waapi.go: before animation frame callbacks
-		if d.win.HasAnimationFrameCallbacks() {
+		if d.win.HasAnimationFrameCallbacks() && !d.scriptRenderBlocked() {
 			ts := float64(time.Since(d.start).Microseconds()) / 1000
 			d.win.RunAnimationFrameCallbacks(ts)
 			d.checkpoint()

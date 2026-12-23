@@ -40,6 +40,7 @@ type aggStep struct {
 	idleMain       float64   // median ms/s, -1 none
 	idleProc       float64
 	phases         map[string]float64
+	spanPh         map[string]float64 // ours, instrumented run
 	skipped, error string
 	why            string // cap reason
 }
@@ -139,6 +140,7 @@ func aggregate(runs []RunResult, browser string) *agg {
 			a.trunc = max(a.trunc, s.ProfTruncated)
 			if i < len(a.steps) {
 				a.steps[i].phases = s.Phases
+				a.steps[i].spanPh = s.SpanPhases
 			}
 		}
 	}
@@ -539,6 +541,33 @@ func writeScenarioDetail(b *strings.Builder, sr ScenarioResult, base *Results, f
 				break
 			}
 			w("| %s | %s | %.0f%% |\n", strings.Replace(e.k, "/", " / ", 1), fmtMS(e.v), 100*e.v/max(tot, 1))
+		}
+	}
+	if len(o.spanPh) > 0 {
+		w("\nOurs, top tasks / phases per step (instrumented run, ms):\n\n| step | CPU | top entries |\n|---|---|---|\n")
+		for _, st := range o.steps {
+			if len(st.spanPh) == 0 {
+				continue
+			}
+			type kv struct {
+				k string
+				v float64
+			}
+			var l []kv
+			tot := 0.0
+			for k, v := range st.spanPh {
+				l = append(l, kv{k, v})
+				tot += v
+			}
+			sort.Slice(l, func(i, j int) bool { return l[i].v > l[j].v })
+			var parts []string
+			for i, e := range l {
+				if i >= 5 {
+					break
+				}
+				parts = append(parts, fmt.Sprintf("%s %s (%.0f%%)", strings.Replace(e.k, "/", " / ", 1), fmtMS(e.v), 100*e.v/max(tot, 1)))
+			}
+			w("| %s | %s | %s |\n", st.name, fmtMS(tot), strings.Join(parts, "; "))
 		}
 	}
 	if len(o.cover) > 0 {

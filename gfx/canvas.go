@@ -68,6 +68,7 @@ type Canvas struct {
 	zbuf       []uint8
 	rbuf       []uint8      // ring.go
 	rlines     []geom.Point // ring.go
+	rpath      Path         // ring.go
 
 	// clipping (clip.go)
 	clips    clipCache

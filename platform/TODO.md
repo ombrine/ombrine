@@ -25,10 +25,14 @@ pixels; `ScaleFactor()` is device px per CSS px. See ui/TODO.md
   preferredLanguages]` via platform/darwin; nil elsewhere, where netload
   reads LANGUAGE/LC_ALL/LC_MESSAGES/LANG or the Windows UI languages).
   cmd/browser feeds it to `netload.SetSystemLanguages` for the GUI. Not yet
-  verified on a real Mac (pc3 VM): check a French macOS gets
+  verified on a real Mac (a lab host VM): check a French macOS gets
   navigator.languages `fr-FR,fr,en-US,en`.
 
 ## Shared internals
+- `platform/internal/pixconv`: RGBA → BGRX / XRGB row conversion (x11,
+  wayland, windows, darwin).
+- `platform/internal/shmfile`: sealed memfd creation (wayland wl_shm, x11
+  MIT-SHM).
 - `platform/internal/keysym`: keysym <-> Unicode, keysym names (generated
   from keysymdef.h + XF86keysym.h), DOM key values, evdev -> DOM code.
 - `platform/internal/compose`: Compose file parser + sequence state machine
@@ -74,7 +78,19 @@ Set `BROWSER_X11_QUIET=1` / `BROWSER_WAYLAND_QUIET=1` to silence logging,
 - HiDPI: `ScaleFactor()` = Xft.dpi/96 from RESOURCE_MANAGER (clamped 0.5–8,
   `$BROWSER_SCALE` overrides); live changes emit `ScaleEvent`. RANDR
   per-monitor DPI is not used.
-- No MIT-SHM (requires SysV shm syscalls) — PutImage over the socket only.
+- Presentation (shm.go): MIT-SHM on local (unix socket) servers: a sealed
+  memfd via ShmAttachFd (MIT-SHM 1.2), else SysV shmget/shmat (amd64, arm64,
+  arm, loong64, mips64x, riscv64), else PutImage (TCP/remote, extension
+  missing, attach refused, any X error or fault). Two segments alternate;
+  each ShmPutImage is sent checked (GetInputFocus fence) and confirmed
+  before its segment is rewritten. Pixels are converted straight into the
+  segment (platform/internal/pixconv, two pixels per 64-bit word). A failed
+  ShmPutImage turns shm off and reports the rect as an ExposeEvent.
+  `BROWSER_X11_NOSHM=1` forces PutImage. Full-window Present at 1280x800:
+  5–7 ms with the old PutImage path, ~1.5 ms with shm (2560x1600: 20–25 ms
+  → ~5 ms); measure with TestX11PresentTiming (BROWSER_X11_TIMING=1).
+- No CopyArea scrolling yet: a scrolled frame re-sends the whole viewport
+  (see engine/TODO.md "Scroll presentation" for what it would need).
 - Clipboard: CLIPBOARD and PRIMARY with UTF8_STRING/STRING/TEXT/TARGETS and
   INCR both ways. Reads capped at 4 MiB for a single property and 64 MiB
   over INCR; served text up to 64 MiB; at most 8 concurrent INCR sends, idle

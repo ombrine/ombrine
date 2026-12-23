@@ -112,6 +112,8 @@ type Step struct {
 	// FailOnError (waitjs): give up a minute into the step if the page
 	// threw an uncaught error meanwhile (drivers that report errors).
 	FailOnError bool
+	// Poll (waitjs) is the polling interval (default 500 ms).
+	Poll time.Duration
 }
 
 // Scenario is a named sequence of steps.
@@ -380,7 +382,11 @@ func runStep(ctx context.Context, d Driver, st Step, o runOpts) (sr StepResult) 
 				err = fmt.Errorf("timed out after %s waiting for %s; page: %s", lim, st.Text, page)
 				break
 			}
-			sleepCtx(ctx, 500*time.Millisecond)
+			poll := st.Poll
+			if poll <= 0 {
+				poll = 500 * time.Millisecond
+			}
+			sleepCtx(ctx, poll)
 		}
 		sr.Quiet = ms(time.Since(start))
 	case "evaljs":

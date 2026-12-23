@@ -1,6 +1,9 @@
 package engine
 
 import (
+	"strings"
+	"time"
+
 	"browser/internal/secfetch"
 	"browser/netload"
 )
@@ -55,12 +58,22 @@ func (ds *docState) startModuleGraph(ps *pendingScript) {
 		src, url = s, resp.URL.String()
 	}
 	ps.graph = graphPending
+	// a blocking=render module script keeps rendering blocked until it
+	// runs (HTML "render-blocking"): it runs in the task its graph
+	// completes in, so no frame comes in between
+	block := ps.el != nil && hasToken(strings.ToLower(ps.el.GetAttr("blocking")), "render") && !ds.loadFired
+	if block {
+		ds.renderBlockScripts++
+	}
 	mg.PrefetchModuleGraph(url, src, func() {
 		ps.graph = graphReady
 		ws := ps.graphWait
 		ps.graphWait = nil
 		for _, f := range ws {
 			f()
+		}
+		if block {
+			ds.renderBlockScripts--
 		}
 	})
 }
@@ -75,4 +88,12 @@ func (ds *docState) whenModuleReady(ps *pendingScript, fn func()) {
 		return
 	}
 	ps.graphWait = append(ps.graphWait, fn)
+}
+
+// scriptRenderBlocked reports whether a blocking=render module script is
+// still fetching its graph: the document is render-blocked, so neither
+// painting nor animation frame callbacks happen (bounded like stylesheet
+// render blocking).
+func (ds *docState) scriptRenderBlocked() bool {
+	return ds.renderBlockScripts > 0 && !ds.loadFired && time.Since(ds.start) < renderBlockLimit
 }

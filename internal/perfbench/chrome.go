@@ -28,10 +28,11 @@ var chromeTraceCategories = []string{
 
 // chromeDriver drives one Chromium tab (Driver).
 type chromeDriver struct {
-	ch      *oracle.Chrome
-	tab     *oracle.Tab
-	session atomic.Value // string
-	ps      *procSampler
+	ch       *oracle.Chrome
+	tab      *oracle.Tab
+	session  atomic.Value    // string
+	children map[string]bool // attached worker / iframe sessions (under mu)
+	ps       *procSampler
 
 	mu       sync.Mutex
 	inflight map[string]inflightReq
@@ -49,6 +50,25 @@ type chromeDriver struct {
 	busyMu       sync.Mutex
 }
 
+// autoAttach attaches to a target's workers and out-of-process iframes
+// without pausing them.
+var autoAttach = map[string]any{"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true}
+
+// ownSession reports whether events of sessionID belong to the page: its
+// own session or one of its attached children.
+func (cd *chromeDriver) ownSession(sessionID string) bool {
+	s, _ := cd.session.Load().(string)
+	if s == "" {
+		return false
+	}
+	if sessionID == s {
+		return true
+	}
+	cd.mu.Lock()
+	defer cd.mu.Unlock()
+	return cd.children[sessionID]
+}
+
 func (cd *chromeDriver) onEvent(sessionID, method string, params json.RawMessage) {
 	if method == "Tracing.tracingComplete" {
 		var p struct {
@@ -61,10 +81,49 @@ func (cd *chromeDriver) onEvent(sessionID, method string, params json.RawMessage
 		}
 		return
 	}
-	if s, _ := cd.session.Load().(string); s == "" || sessionID != s {
+	if !cd.ownSession(sessionID) {
 		return
 	}
 	switch method {
+	case "Target.attachedToTarget":
+		// a worker or out-of-process iframe of the page: its network
+		// events arrive on its own session (auto-attach, flatten)
+		var p struct {
+			SessionID  string `json:"sessionId"`
+			TargetInfo struct {
+				Type string `json:"type"`
+			} `json:"targetInfo"`
+		}
+		json.Unmarshal(params, &p)
+		if p.SessionID == "" {
+			return
+		}
+		cd.mu.Lock()
+		if len(cd.children) < 200 {
+			cd.children[p.SessionID] = true
+		}
+		cd.mu.Unlock()
+		if ch := cd.ch; ch != nil {
+			go func(sid, typ string) {
+				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer cancel()
+				ch.Call(ctx, sid, "Network.enable", nil, nil)
+				if typ == "iframe" || typ == "page" {
+					ch.Call(ctx, sid, "Target.setAutoAttach", autoAttach, nil)
+				}
+				ch.Call(ctx, sid, "Runtime.runIfWaitingForDebugger", nil, nil)
+			}(p.SessionID, p.TargetInfo.Type)
+		}
+		return
+	case "Target.detachedFromTarget":
+		var p struct {
+			SessionID string `json:"sessionId"`
+		}
+		json.Unmarshal(params, &p)
+		cd.mu.Lock()
+		delete(cd.children, p.SessionID)
+		cd.mu.Unlock()
+		return
 	case "Network.requestWillBeSent":
 		var p struct {
 			RequestID string `json:"requestId"`
@@ -249,7 +308,7 @@ func runChrome(ctx context.Context, cfg chromeRunConfig, sc Scenario, run int) (
 	res = RunResult{Browser: "chromium", Scenario: sc.Name, Run: run, Instrumented: cfg.Instrumented}
 	start := time.Now()
 	defer func() { res.WallSecs = time.Since(start).Seconds() }()
-	cd := &chromeDriver{inflight: map[string]inflightReq{}, traceCh: make(chan string, 1), instrumented: cfg.Instrumented, outDir: cfg.OutDir}
+	cd := &chromeDriver{inflight: map[string]inflightReq{}, children: map[string]bool{}, traceCh: make(chan string, 1), instrumented: cfg.Instrumented, outDir: cfg.OutDir}
 	cd.session.Store("")
 	var args []string
 	if cfg.Server != nil {
@@ -284,6 +343,7 @@ func runChrome(ctx context.Context, cfg chromeRunConfig, sc Scenario, run int) (
 		{"Performance.enable", map[string]any{"timeDomain": "threadTicks"}},
 		{"Network.setBypassServiceWorker", map[string]any{"bypass": true}},
 		{"Network.setUserAgentOverride", map[string]any{"userAgent": RecordUA, "acceptLanguage": "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7", "platform": "Linux x86_64"}},
+		{"Target.setAutoAttach", autoAttach},
 	} {
 		if err := tab.Call(ctx, c.m, c.p, nil); err != nil {
 			// threadTicks may be unsupported: fall back to the default

@@ -698,10 +698,10 @@ scrollable. Left:
   page passes the differential on several seeds.)
 
 - Oracle note (coordinator): the `#cs` probe (10cap, default sans-serif) was removed from
-  testdata/oracle/fonts/font-relative-units-metrics.json because it is environment-dependent: on lab pc4
+  testdata/oracle/fonts/font-relative-units-metrics.json because it is environment-dependent: on lab host
   Chromium gives 300px and we give 292px (cap ratio 0.75 vs 0.73), while it matched on the laptop. Likely
   a different default sans-serif face on that host (our font matching vs fontconfig). Investigate the
-  sans-serif face choice on pc4 and restore the probe.
+  sans-serif face choice on a lab host and restore the probe.
 
 ## dogfix-layout-incremental (2026-12-23): layout reuse
 
@@ -846,7 +846,7 @@ FuzzIncremental (corpus entries above plus 6bca87396db8a5f4, 83c03fff2dda8084),
 TestWrapTextBounded; engine TestTileCacheRandomMutations,
 TestTileCacheHoistedFixed, TestTileBandAddDirty.
 
-Lab (pc4, 16-thread Zen3), cards benchmarks before -> after:
+Lab (a lab host, 16-thread Zen3), cards benchmarks before -> after:
 BenchmarkForcedLayout 25.0 -> 2.5 ms, PaintOnlyChange 23.1 -> 1.15 ms,
 RestylePaint 4.2 -> 0.48 ms, ScrollLinked 6.6 -> 1.1 ms.
 
@@ -925,7 +925,7 @@ layout's own work while recording (amazon.fr results page, lab, par 16):
   incremental.go, calls sizeOnlyHit). Grid/flex measure-then-stretch no
   longer lays out stretched items twice, and the item's single-entry `lc`
   cache stops alternating between the two layouts across passes
-  (wikipedia: cold layout 880 -> 650 ms, warm 650 -> 445 ms on pc19).
+  (wikipedia: cold layout 880 -> 650 ms, warm 650 -> 445 ms on a lab host).
 - Still costly on wikipedia: the scrollbar-gutter passes (collectGutters
   finds overflow: auto dropdowns, a whole new layoutPass follows; Chromium
   re-lays out only the scroll container) and float-heavy BFCs, whose
@@ -1026,7 +1026,7 @@ amazon-settle (2026-12-23), for the layout owners:
   and oversized masks take the uncached path. Pixels are identical to the
   uncached path (TestShadowCacheMatchesUncached, ...BandsAndDeferred,
   ...MostlyClipped). GitLab-style 1030x740 shadowed panel around a
-  scroller (repro box-shadow-reblur-per-scroll-frame, lab pc17): wheel
+  scroller (repro box-shadow-reblur-per-scroll-frame, lab host): wheel
   input->frame median 41.8 -> 18.4 ms at DPR 1 (no-shadow control 19.9),
   121.6 -> 57.5 ms at DPR 2 (control 52.5).
 - `filter` effect groups: the filtered layer is cached in the same LRU,
@@ -1039,7 +1039,7 @@ amazon-settle (2026-12-23), for the layout owners:
   animated display buffers change in place; frames, form controls, SVG),
   CSS url()/image-set() images, masks, the canvas background, scrollbars.
   News repro blur-repaint-input-latency (blur(40px) hero, spinning
-  square, lab pc17): 11.5-12 -> 33 frames/s; blur is gone from the
+  square, lab host): 11.5-12 -> 33 frames/s; blur is gone from the
   profile, the rest is full-frame compositing (damage-driven repaint is
   the engine's part). Left: (1) blurred groups containing images: needs
   an image content generation from the resource provider (e.g. a
@@ -1053,7 +1053,7 @@ amazon-settle (2026-12-23), for the layout owners:
 ## dogfix-dev (2026-12-23): small mutations on large documents
 
 GitHub blame view (~40k elements, virtualized lines): each wheel step
-cost 1.5-1.7 s on lab pc17 (style ~3000 elements + relayout of nearly
+cost 1.5-1.7 s on lab host (style ~3000 elements + relayout of nearly
 everything, 0.9-1 s). Root causes found and fixed (they are generic and
 likely also behind "every click relays out the whole document" on other
 sites — dogfix-reference / amazon product-page agents, please re-measure):
@@ -1080,7 +1080,7 @@ sites — dogfix-reference / amazon product-page agents, please re-measure):
   child combinators only) invalidated whole subtrees on every sibling
   insertion; now only the reachable levels (FeatureFilter.MaxDepth,
   style restyleLevels).
-Result (pc17, 25 wheel steps of 120px): 1.5-1.7 s -> mostly 30-60 ms per
+Result (a lab host, 25 wheel steps of 120px): 1.5-1.7 s -> mostly 30-60 ms per
 step with periodic 200-450 ms steps; relayout 0.9-1 s -> 20-60 ms; style
 ~3000 -> ~600 computes on segment-insertion steps.
 Left: the remaining slow steps insert ~80-100 new segments (new boxes are
@@ -1127,7 +1127,7 @@ Back) relaid most of the document. Done:
   recorded query to the enclosing layouts). lineSpace and block float
   avoidance return the float-free answer exactly when a band has no float
   (they computed `(x0+cw)-x0`, which differs from `cw` in the last bit).
-  Synthetic repro (float sidebar + 1500 paragraphs, lab pc17): layout per
+  Synthetic repro (float sidebar + 1500 paragraphs, lab host): layout per
   click 1.2–1.35 s -> 42–80 ms; click to idle 1.56–1.74 s -> 0.28–0.56 s.
   TestFloatAndStretchLayoutReuse.
 - sizecache.go: a cbH-only change no longer misses for blocks that do not

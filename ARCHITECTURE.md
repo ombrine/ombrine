@@ -298,7 +298,7 @@ type Window interface {
 func Open(title string, w, h int) (Window, error)   // picks x11 when $DISPLAY set; error otherwise
 ```
 `platform/x11` speaks the X11 wire protocol directly over the unix socket
-(MIT-MAGIC-COOKIE auth from ~/.Xauthority, PutImage in chunks/BIG-REQUESTS,
+(MIT-MAGIC-COOKIE auth from ~/.Xauthority, MIT-SHM shared-memory present on local servers, else PutImage in chunks/BIG-REQUESTS,
 keymap → keysym → text, WM_DELETE_WINDOW, clipboard optional). No xgb, no Xlib.
 `platform/headless` renders into memory for tests and screenshots.
 

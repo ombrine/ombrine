@@ -74,6 +74,9 @@ type docState struct {
 	// linkPreloads: the request each <link rel=preload/modulepreload>
 	// started (preloadlink.go)
 	linkPreloads map[*dom.Node]linkPreloadState
+	// renderBlockScripts counts blocking=render module scripts whose
+	// graph is being fetched (modgraph.go)
+	renderBlockScripts int
 	// corsPreloads are the CORS-mode speculative fetches (scripts.go)
 	corsPreloads map[corsPreloadKey]*corsPreload
 	sheets       map[*dom.Node]*sheetLoad

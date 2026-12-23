@@ -186,7 +186,7 @@ test/built-ins pass) and the remaining failure groups are documented in
       JSON.stringify quotes keys without allocating, skips toJSON lookups
       while no prototype defines one (`protosWithoutToJSON`), reads
       plain-object slots and dense elements directly and formats integers
-      with strconv.AppendInt (1.8 MB YouTube-like payload, pc18: parse
+      with strconv.AppendInt (1.8 MB YouTube-like payload, a lab host: parse
       13.5 -> 11.9 ms, 170k -> 104k allocs; stringify 26.2 -> 11.6 ms,
       205k -> 25k allocs).
   - js-exec perf round (2026-12-23):
@@ -695,7 +695,7 @@ monomorphic, so such a site misses every time: `getPropSlow` ->
 Profile of webapi `BenchmarkDOM/traverseSiblings` (firstChild/nextSibling/
 parentNode/nodeType walk over a mixed tree): getPropSlow 84% of CPU,
 fillDeepIC 29%, Shape.lookup 49% (runtime.mapaccess2 37%); the binding
-calls themselves are ~18%. pc19: 1.0 us per visited node vs 55 ns in
+calls themselves are ~18%. a lab host: 1.0 us per visited node vs 55 ns in
 Chromium. Asks, either would do:
 - a small polymorphic IC (2-4 entries of shape+proto chain) for get (and
   for the call target of `obj.method()`), or

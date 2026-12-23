@@ -4,6 +4,8 @@ import (
 	"errors"
 	"image"
 	"math/bits"
+
+	"browser/platform/internal/pixconv"
 )
 
 // pixfmt describes how to encode pixels for a TrueColor/DirectColor
@@ -85,47 +87,42 @@ func (pf *pixfmt) pixel(r, g, b uint8) uint32 {
 }
 
 // encode converts rect r of img to ZPixmap data in dst (resized as
-// needed); rows are stride-padded. Pixels outside img are black.
+// needed); rows are stride-padded. r must lie within img.
 func (pf *pixfmt) encode(dst []byte, img *image.RGBA, r image.Rectangle) []byte {
-	w, h := r.Dx(), r.Dy()
-	stride := pf.stride(w)
-	n := stride * h
+	stride := pf.stride(r.Dx())
+	n := stride * r.Dy()
 	if cap(dst) < n {
 		dst = make([]byte, n)
 	}
 	dst = dst[:n]
+	pf.encodeInto(dst, stride, img, r)
+	return dst
+}
+
+// encodeInto writes rect r of img (r within img) as ZPixmap rows of the
+// given stride (>= pf.stride(r.Dx())) to dst, which must hold
+// stride*r.Dy() bytes. Row padding bytes are zeroed.
+func (pf *pixfmt) encodeInto(dst []byte, stride int, img *image.RGBA, r image.Rectangle) {
+	w, h := r.Dx(), r.Dy()
+	bpp := pf.bpp / 8
 	for y := 0; y < h; y++ {
 		row := dst[y*stride : (y+1)*stride]
-		sy := r.Min.Y + y
-		srcOff := img.PixOffset(r.Min.X, sy)
+		srcOff := img.PixOffset(r.Min.X, r.Min.Y+y)
 		src := img.Pix[srcOff : srcOff+4*w]
 		switch pf.fast {
 		case 1:
-			for x := 0; x < w; x++ {
-				s := src[4*x : 4*x+4 : 4*x+4]
-				d := row[4*x : 4*x+4 : 4*x+4]
-				d[0], d[1], d[2], d[3] = s[2], s[1], s[0], 0xff
-			}
+			pixconv.RGBAToBGRX(row[:4*w], src)
 		case 2:
-			for x := 0; x < w; x++ {
-				s := src[4*x : 4*x+4 : 4*x+4]
-				d := row[4*x : 4*x+4 : 4*x+4]
-				d[0], d[1], d[2], d[3] = 0xff, s[0], s[1], s[2]
-			}
+			pixconv.RGBAToXRGB(row[:4*w], src)
 		default:
-			bpp := pf.bpp / 8
 			for x := 0; x < w; x++ {
 				s := src[4*x : 4*x+4]
 				p := pf.pixel(s[0], s[1], s[2])
-				d := row[x*bpp : x*bpp+bpp]
-				putPixel(d, p, bpp, pf.msbFirst)
+				putPixel(row[x*bpp:x*bpp+bpp], p, bpp, pf.msbFirst)
 			}
 		}
-		for i := pf.bpp / 8 * w; i < stride; i++ {
-			row[i] = 0
-		}
+		clear(row[bpp*w:])
 	}
-	return dst
 }
 
 func putPixel(d []byte, p uint32, bpp int, msb bool) {

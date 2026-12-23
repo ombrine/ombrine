@@ -1100,12 +1100,18 @@
    "fail_others": true
   },
   "/html/semantics/embedded-content/the-img-element/srcset/select-an-image-source-cached.optional.html": {
-   "status": "TIMEOUT",
    "fail": [
+    "keeps element's already-loaded 2x candidate when iframe zoom decreases from 2 to 1",
+    "keeps element's already-loaded 2x srcset candidate when an uncached src (1x default source) is set",
+    "keeps element's already-loaded default src (1x) when srcset adds an uncached sub-1x candidate matching zoomed-out DPR",
+    "keeps element's already-loaded higher-density srcset candidate when an uncached 1x candidate is added",
+    "keeps element's already-loaded src when srcset is added with that URL at higher density",
+    "keeps element's already-loaded wider w-descriptor candidate when sizes shrinks",
     "picture: prefers already-loaded higher-density source candidate over uncached DPR-matching candidate",
     "prefers already-loaded higher-density candidate over uncached DPR-matching candidate",
     "prefers already-loaded higher-density candidate when multiple higher-density candidates are cached",
     "prefers already-loaded higher-density candidate without fetching even higher uncached candidate",
+    "prefers higher-density candidate preloaded via \u003clink rel=preload as=image\u003e",
     "prefers higher-density data: URL candidate over uncached DPR-matching candidate",
     "w descriptors: prefers already-loaded higher-density candidate over uncached DPR-matching candidate"
    ]

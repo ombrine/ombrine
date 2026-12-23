@@ -24,7 +24,11 @@ func (c *Canvas) FillRing(outer geom.Rect, ro CornerRadii, inner geom.Rect, ri C
 	if outer.Empty() {
 		return
 	}
-	path := ringPath(outer, ro, inner, ri)
+	// the canvas' scratch path: coverage and Fill are done with it when
+	// they return (the recording case returned above)
+	path := &c.rpath
+	path.Reset()
+	addRingPath(path, outer, ro, inner, ri)
 	cv, ok := c.ringCoverage(path, outer, ro, inner, ri)
 	if !ok {
 		c.Fill(path, EvenOdd, paint)
@@ -35,11 +39,15 @@ func (c *Canvas) FillRing(outer geom.Rect, ro CornerRadii, inner geom.Rect, ri C
 
 func ringPath(outer geom.Rect, ro CornerRadii, inner geom.Rect, ri CornerRadii) *Path {
 	p := NewPath()
+	addRingPath(p, outer, ro, inner, ri)
+	return p
+}
+
+func addRingPath(p *Path, outer geom.Rect, ro CornerRadii, inner geom.Rect, ri CornerRadii) {
 	addRoundRect(p, outer, ro)
 	if !inner.Empty() {
 		addRoundRect(p, inner, ri)
 	}
-	return p
 }
 
 func addRoundRect(p *Path, r geom.Rect, radii CornerRadii) {

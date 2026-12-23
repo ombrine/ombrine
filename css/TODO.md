@@ -411,11 +411,11 @@ style/neon_review_test.go, layout/neon_container_test.go, engine/neon_import_tes
 - DONE (2026-12-23, dogfood2 apps): nested `@scope` is memoized too
   (scopememo.go keeps (root, parent-scope root) pairs per element). notion.so
   nests its theme scopes in `@scope(.nds)`; the walk in isScopeRoot was 63% of
-  its main thread (event loop blocked up to 37 s on pc17; after: p50 0.1 ms,
+  its main thread (event loop blocked up to 37 s on a lab host; after: p50 0.1 ms,
   p95 0.84 s; Pricing nav 4.7 s vs never). BenchmarkScopeNested 537 -> 51 ms.
   Context-free typed custom values (`--tw-x: 0` under `@property`) are
   memoized per Engine (registered.go typedCustom).
-  Left on notion (pc17 profile, 67 s run): buildCustom 24% (registered
+  Left on notion (a lab host profile, 67 s run): buildCustom 24% (registered
   defaults + typed values set per element and per ::before/::after by
   Tailwind's `*,:before,:after{--tw-*}`, each building a new custom set),
   layout's pseudoSig computing ::before/::after styles of every element
@@ -630,7 +630,7 @@ value). Contract:
 - DiffStyles (styldiff.go) compares fields through reflection
   (reflect.Value.Field/Equal, and reflect.DeepEqual on boxed copies for
   non-comparable fields): 41 s of CPU (12% of all samples) in the
-  perf-harness amazon-search baseline (pc19), plus boxing allocations
+  perf-harness amazon-search baseline (a lab host), plus boxing allocations
   (reflect.packEface 1.9 s). A generated comparator (go generate from the
   same field tables) or a pointer-equality fast path on shared sub-structs
   would remove it.
@@ -653,7 +653,7 @@ PseudoBox/PseudoStyle negative caches gated by Engine.HasMatchingRules,
 the RareResetStyle group (computed.go: ~80 rarely set reset properties
 behind a copy-on-write pointer shared with the initial style; cs.ownRare()
 before writing one), and a negative :has() memo (hasmemo.go, kept in the
-ancestor-filter cache). amazon.fr search page: style 456 -> ~245 ms (pc19).
+ancestor-filter cache). amazon.fr search page: style 456 -> ~245 ms (a lab host).
 
 Open, in order of size on the amazon pages:
 - Matched-properties cache / style sharing between siblings with the same

@@ -3,89 +3,21 @@
 package wayland
 
 import (
-	"errors"
 	"fmt"
 	"image"
-	"os"
-	"runtime"
 	"syscall"
-	"unsafe"
-)
 
-// memfd_create flags and fcntl sealing constants (not in package syscall).
-const (
-	mfdCloexec      = 0x1
-	mfdAllowSealing = 0x2
-	fAddSeals       = 1033
-	sealShrink      = 0x2
-	sealSeal        = 0x1
-	oTmpfile        = 0x410000
+	"browser/platform/internal/pixconv"
+	"browser/platform/internal/shmfile"
 )
-
-// memfdSyscall returns the memfd_create syscall number (package syscall's
-// tables are frozen before it was added on most architectures).
-func memfdSyscall() uintptr {
-	switch runtime.GOARCH {
-	case "amd64":
-		return 319
-	case "386":
-		return 356
-	case "arm":
-		return 385
-	case "arm64", "riscv64", "loong64":
-		return 279
-	case "ppc64", "ppc64le":
-		return 360
-	case "s390x":
-		return 350
-	case "mips64", "mips64le":
-		return 5314
-	case "mips", "mipsle":
-		return 4354
-	}
-	return 0
-}
 
 // createAnonFile returns an anonymous, close-on-exec file of the given
-// size: a sealed memfd, or an O_TMPFILE in $XDG_RUNTIME_DIR on kernels
-// without memfd_create.
+// size (a memfd sealed against shrinking when the kernel allows).
 func createAnonFile(size int) (int, error) {
-	if size <= 0 {
-		return -1, errors.New("wayland: bad shm size")
+	fd, err := shmfile.Create(size, false)
+	if err != nil {
+		return -1, fmt.Errorf("wayland: %w", err)
 	}
-	fd := -1
-	if nr := memfdSyscall(); nr != 0 {
-		name := []byte("browser-go-shm\x00")
-		r, _, e := syscall.Syscall(nr, uintptr(unsafe.Pointer(&name[0])), mfdCloexec|mfdAllowSealing, 0)
-		runtime.KeepAlive(name)
-		if e == 0 {
-			fd = int(r)
-		}
-	}
-	if fd < 0 {
-		dir := os.Getenv("XDG_RUNTIME_DIR")
-		if dir == "" {
-			dir = os.TempDir()
-		}
-		var err error
-		fd, err = syscall.Open(dir, syscall.O_RDWR|oTmpfile|syscall.O_CLOEXEC, 0600)
-		if err != nil {
-			return -1, fmt.Errorf("wayland: cannot create shared memory: %w", err)
-		}
-	}
-	for {
-		err := syscall.Ftruncate(fd, int64(size))
-		if err == syscall.EINTR {
-			continue
-		}
-		if err != nil {
-			syscall.Close(fd)
-			return -1, fmt.Errorf("wayland: ftruncate: %w", err)
-		}
-		break
-	}
-	// The compositor may not shrink the file under us (best effort).
-	syscall.Syscall(syscall.SYS_FCNTL, uintptr(fd), fAddSeals, sealShrink|sealSeal)
 	return fd, nil
 }
 
@@ -188,13 +120,7 @@ func (b *shmBuffer) copyFrom(img *image.RGBA, r image.Rectangle) {
 			}
 			si := img.PixOffset(src.Min.X, y)
 			s := img.Pix[si : si+src.Dx()*4]
-			d := row[src.Min.X*4 : src.Max.X*4]
-			for i := 0; i+3 < len(s) && i+3 < len(d); i += 4 {
-				d[i] = s[i+2]
-				d[i+1] = s[i+1]
-				d[i+2] = s[i]
-				d[i+3] = 0xff
-			}
+			pixconv.RGBAToBGRX(row[src.Min.X*4:src.Max.X*4], s)
 			x = src.Max.X
 		}
 		for ; x < r.Max.X; x++ {

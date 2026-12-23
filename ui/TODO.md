@@ -96,3 +96,14 @@ ignored). Small deltas (pinch, high-resolution wheels) accumulate to one step pe
   non-passive wheel listener; an engine query "any blocking wheel listener under the pointer" would let
   the UI zoom at once on such pages.
 - Ctrl+wheel over the toolbar still zooms (Chromium ignores it there).
+
+## Requests from platform (present-perf agent, 2026-12-23)
+- Present runs on the ui goroutine (render → win.Present), so its cost adds to every frame's
+  input-to-pixels latency and delays the next input/frame there (not the engine goroutine). X11 now
+  uses MIT-SHM (~1.5 ms per full 1280x800 frame, was 5–7 ms). Each page frame is still copied twice
+  before Present: OnFrame copies the dirty rect into t.img (engine goroutine, under t.mu), and
+  paintPage/paintPageRect copies it into b.buf. Presenting page rects from t.img directly would need
+  an offset-aware Present (image origin ≠ window origin); not worth it until scroll latency is low.
+  See engine/TODO.md "Scroll presentation" for CopyArea scrolling.
+- A failed MIT-SHM frame comes back as an ExposeEvent (repaint), like a server expose.
+

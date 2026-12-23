@@ -44,6 +44,7 @@ type Window struct {
 
 	presentMu sync.Mutex
 	buf       []byte
+	shm       shmState // MIT-SHM (shm.go), guarded by presentMu
 
 	events  chan ptypes.Event
 	closing chan struct{}
@@ -332,12 +333,14 @@ func (w *Window) Close() error {
 	}
 	w.c.close()
 	<-w.done
+	w.shmRelease()
 	return nil
 }
 
 // Present copies the dirty region of img (image coordinates are window
-// coordinates) to the window using PutImage, split into chunks that fit
-// the maximum request length.
+// coordinates) to the window: through MIT-SHM shared memory when the
+// server allows it (shm.go), else with PutImage, split into chunks that
+// fit the maximum request length.
 func (w *Window) Present(img *image.RGBA, dirty image.Rectangle) error {
 	if img == nil {
 		return errors.New("x11: nil image")
@@ -348,6 +351,9 @@ func (w *Window) Present(img *image.RGBA, dirty image.Rectangle) error {
 	}
 	w.presentMu.Lock()
 	defer w.presentMu.Unlock()
+	if handled, err := w.shmPresent(img, r); handled {
+		return err
+	}
 	c := w.c
 	// PutImage header (+4 for big request), and up to 3 bytes of request
 	// padding when rows are not multiples of 4 bytes (scanline pad 8/16).

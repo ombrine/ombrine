@@ -308,7 +308,7 @@ The real weaknesses are elsewhere:
    (300k text nodes 25 s → 0.15 s); layout line breaking/shaping in
    pieces, glyph slicing and long-word cutting made linear, float lists
    pruned (400k-word paragraph over 180 s → 5 s, 100k floats 22 s →
-   4.4 s). Interrupt latency measured end to end on pc20 (interrupt 300 ms
+   4.4 s). Interrupt latency measured end to end on a lab host (interrupt 300 ms
    into the call): style/css 1–45 ms, querySelectorAll with `:has` /
    nth-of 1–27 ms (was over 120 s uninterrupted), Range 0 ms, canvas fill
    / clip / Path2D 80–100 ms, stroke / dash / isPointIn* /

@@ -106,7 +106,7 @@ runs appended in bulk; named character references looked up without
 allocating; the tree builder buffers a Text node's data only when a
 second token coalesces into it (it used to copy every text, inline
 scripts included). amazon.fr home 10.1 -> 5.9 ms, 21.8k -> 11.0k allocs;
-search page 36.8 -> 26.9 ms, 246k -> 113k allocs (pc18, GOMAXPROCS=4).
+search page 36.8 -> 26.9 ms, 246k -> 113k allocs (a lab host, GOMAXPROCS=4).
 Left, measured: the rune buffer itself (4 bytes per input byte, zeroed:
 ~12% of the time on a 2.3 MB page) -> a byte-based tokenizer (L); the
 per-node dom insert (observers, the `[]*Node{node}` record slice) is ~5%
