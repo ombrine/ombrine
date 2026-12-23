@@ -25,7 +25,9 @@ func DefaultDir() string {
 		cfg = filepath.Join(home, ".config")
 	}
 	if data := readUserDirs(filepath.Join(cfg, "user-dirs.dirs")); data != nil {
-		if d := parseUserDirsDownload(data, home); d != "" {
+		// xdg-user-dirs points a missing folder at $HOME itself; like
+		// Chromium, never drop downloads loose into the home directory
+		if d := parseUserDirsDownload(data, home); d != "" && d != home {
 			return d
 		}
 	}

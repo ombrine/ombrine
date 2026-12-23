@@ -135,11 +135,7 @@ func srcOverSolid(dst []uint8, c premul, m []uint8, n int) {
 			fillSolid(dst[:4*n], c)
 			return
 		}
-		ia := 255 - ca
-		for i := 0; i < n; i++ {
-			d := dst[4*i : 4*i+4 : 4*i+4]
-			pack4(d, s+mul4(unpack4(d), ia))
-		}
+		srcOverSolidRun(dst, c, n)
 		return
 	}
 	m = m[:n]
@@ -148,12 +144,14 @@ func srcOverSolid(dst []uint8, c premul, m []uint8, n int) {
 		if cov == 0 {
 			continue
 		}
-		if cov == 255 && ca == 255 {
-			j := i + 1
-			for j < n && m[j] == 255 {
-				j++
+		if cov == 255 {
+			// a run of full coverage (the inside of a rectangle or clip)
+			j := run255(m, i+1)
+			if ca == 255 {
+				fillSolid(dst[4*i:4*j], c)
+			} else {
+				srcOverSolidRun(dst[4*i:4*j], c, j-i)
 			}
-			fillSolid(dst[4*i:4*j], c)
 			i = j - 1
 			continue
 		}
@@ -163,6 +161,51 @@ func srcOverSolid(dst []uint8, c premul, m []uint8, n int) {
 			sc = mul4(s, cov)
 		}
 		pack4(d, sc+mul4(unpack4(d), 255-(sc>>48)))
+	}
+}
+
+// run255 returns the end of the run of 255s in m starting at i, scanning
+// eight bytes at a time.
+func run255(m []uint8, i int) int {
+	for i+8 <= len(m) && binary.LittleEndian.Uint64(m[i:]) == ^uint64(0) {
+		i += 8
+	}
+	for i < len(m) && m[i] == 255 {
+		i++
+	}
+	return i
+}
+
+// srcOverSolidRun composites the translucent premultiplied color c over n
+// pixels at full coverage, two pixels per 64-bit step (the arithmetic of
+// mul4: 16-bit lanes holding red/blue and green/alpha of two pixels).
+func srcOverSolidRun(dst []uint8, c premul, n int) {
+	dst = dst[:4*n]
+	ia := uint64(255 - c[3])
+	if c[0] > c[3] || c[1] > c[3] || c[2] > c[3] {
+		// not premultiplied: a lane could carry into its neighbor
+		s := unpack4(c[:])
+		for i := 0; i < n; i++ {
+			d := dst[4*i : 4*i+4 : 4*i+4]
+			pack4(d, s+mul4(unpack4(d), ia))
+		}
+		return
+	}
+	s1 := uint64(binary.LittleEndian.Uint32(c[:]))
+	s2 := s1 | s1<<32
+	i := 0
+	for ; i+8 <= len(dst); i += 8 {
+		v := binary.LittleEndian.Uint64(dst[i:])
+		rb := (v&laneMask)*ia + 0x0080008000800080
+		rb = ((rb + ((rb >> 8) & laneMask)) >> 8) & laneMask
+		ag := ((v>>8)&laneMask)*ia + 0x0080008000800080
+		ag = ((ag + ((ag >> 8) & laneMask)) >> 8) & laneMask
+		// s + d×(1-sa) ≤ 255 per channel for a premultiplied s: no carries
+		binary.LittleEndian.PutUint64(dst[i:], (rb|ag<<8)+s2)
+	}
+	if i < len(dst) {
+		d := dst[i : i+4 : i+4]
+		pack4(d, unpack4(c[:])+mul4(unpack4(d), ia))
 	}
 }
 
@@ -204,10 +247,7 @@ func srcOverSpan(dst, src []uint8, m []uint8, n int) {
 		if cv == 255 {
 			// a run of full coverage (the inside of a rectangle, image or
 			// clip): as without a mask (same arithmetic)
-			j := i + 1
-			for j < n && m[j] == 255 {
-				j++
-			}
+			j := run255(m, i+1)
 			if j-i >= 8 && spanRuns {
 				srcOverSpan(dst[4*i:4*j], src[4*i:4*j], nil, j-i)
 				i = j
@@ -547,6 +587,38 @@ func blendBounded(op CompositeOp, dst []uint8, solid premul, src []uint8, m []ui
 		}
 		return
 	}
+	if op == Clear {
+		clearSpan(dst, m, n)
+		return
+	}
+	blendGeneric(op, dst, solid, src, m, n)
+}
+
+// clearSpan applies the Clear operator: runs of full coverage are zeroed
+// directly, partial coverage goes through the generic blend.
+func clearSpan(dst []uint8, m []uint8, n int) {
+	if m == nil {
+		clear(dst[:4*n])
+		return
+	}
+	m = m[:n]
+	for i := 0; i < n; {
+		switch m[i] {
+		case 0:
+			i++
+		case 255:
+			j := run255(m, i+1)
+			clear(dst[4*i : 4*j])
+			i = j
+		default:
+			blendGeneric(Clear, dst[4*i:4*i+4], premul{}, nil, m[i:i+1], 1)
+			i++
+		}
+	}
+}
+
+// blendGeneric is blendBounded for any operator, in floating point.
+func blendGeneric(op CompositeOp, dst []uint8, solid premul, src []uint8, m []uint8, n int) {
 	sp := loadPix(solid[:])
 	for i := 0; i < n; i++ {
 		cov := float32(1)

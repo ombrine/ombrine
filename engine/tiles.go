@@ -6,6 +6,7 @@ import (
 	"math"
 	"runtime"
 	"slices"
+	"time"
 
 	"browser/dom"
 	"browser/gfx"
@@ -149,12 +150,16 @@ const maxBandItems = 4096
 func bandItemBytes(items []layout.BandItem) int { return 40 * cap(items) }
 
 type tileCache struct {
-	ds      *docState
-	w       int
-	dpr     float64
-	sxDev   int
-	syDev   int          // offset of the last tiled frame (device px)
-	up      bool         // the last scroll went up (prepainted bands go first that way)
+	ds    *docState
+	w     int
+	dpr   float64
+	sxDev int
+	syDev int  // offset of the last tiled frame (device px)
+	up    bool // the last scroll went up (prepainted bands go first that way)
+	// speed: recent scroll speed (device px/s, smoothed) as of speedAt;
+	// fast scrolls prepaint further ahead (prepaintAhead)
+	speed   float64
+	speedAt time.Time
 	ptree   *layout.Tree // tree of the last tiled frame
 	loadGen uint64
 	bands   map[int]*tileBand
@@ -181,12 +186,26 @@ type tileCache struct {
 type tileStats struct {
 	frames, direct            int // tiled / directly painted frames
 	damaged                   int // direct frames that repainted only what changed (damage.go)
+	blits                     int // direct frames shifted for a scroll (damage.go scrollBlit)
 	bandsPainted, bandsReused int
 	regionsPainted            int
 	regionPixels              int // device pixels of the painted regions
 	// stationary tiled frames (vpcache.go): recomposited in part, and
 	// unchanged (nothing painted)
 	vpRegions, vpSkipped int
+	// fallback counts the frames not painted from the tile cache (and
+	// so without compositor scrolling) by reason
+	fallback map[string]int
+}
+
+// countFallback records why a frame was not tiled.
+func (s *tileStats) countFallback(why string) {
+	if s.fallback == nil {
+		s.fallback = map[string]int{}
+	}
+	if len(s.fallback) < 64 {
+		s.fallback[why]++
+	}
 }
 
 func (tc *tileCache) reset() {
@@ -240,10 +259,24 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	dpr := p.dpr
 	w, h := p.devW, p.devH
 	sxf, syf := ds.scrollX*dpr, ds.scrollY*dpr
-	if p.cfg.NoTileCache || forceDirectPaint || w <= 0 || h <= 0 || !(dpr > 0) ||
-		sxf != math.Trunc(sxf) || syf != math.Trunc(syf) || sxf < 0 || syf < 0 || sxf > 1<<28 || syf > 1<<28 ||
-		int64(w)*tileBandDev*4 > int64(tileBudget)/4 ||
-		!tree.ScrollLayerSplitIn(geom.RectXYWH(ds.scrollX, ds.scrollY, float64(w)/dpr, float64(h)/dpr)) {
+	why := ""
+	switch {
+	case p.cfg.NoTileCache || forceDirectPaint:
+		why = "disabled"
+	case w <= 0 || h <= 0 || !(dpr > 0):
+		why = "empty viewport"
+	case sxf != math.Trunc(sxf) || syf != math.Trunc(syf) || sxf < 0 || syf < 0 || sxf > 1<<28 || syf > 1<<28:
+		why = "fractional scroll offset"
+	case int64(w)*tileBandDev*4 > int64(tileBudget)/4:
+		why = "viewport too wide"
+	case !tree.ScrollLayerSplitIn(geom.RectXYWH(ds.scrollX, ds.scrollY, float64(w)/dpr, float64(h)/dpr)):
+		why = tree.SplitFailure()
+		if why == "" {
+			why = "no layer split"
+		}
+	}
+	if why != "" {
+		tc.stats.countFallback(why)
 		tc.reset()
 		p.comp.invalidate()
 		p.vpc.invalidate() // (vpcache.go)
@@ -302,10 +335,22 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	// scrolling (compositor.go): at most prepaintPerFrame of them are
 	// painted per frame, nearest first, in the direction of the last
 	// scroll first.
+	now := time.Now()
 	if syDev != tc.syDev {
-		tc.up = syDev < tc.syDev
+		up := syDev < tc.syDev
+		if dt := now.Sub(tc.speedAt).Seconds(); dt > 0 && dt < 0.5 && up == tc.up {
+			v := math.Abs(float64(syDev-tc.syDev)) / math.Max(dt, 0.008)
+			tc.speed = 0.5*tc.speed + 0.5*v
+		} else {
+			tc.speed = 0
+		}
+		tc.speedAt = now
+		tc.up = up
 		tc.syDev = syDev
+	} else if now.Sub(tc.speedAt) > 500*time.Millisecond {
+		tc.speed = 0
 	}
+	nAhead := prepaintAhead(tc.speed)
 	var pre []int
 	// while layout keeps changing (loading), bands verified against the
 	// previous tree must be hashed again: one band per frame, ahead only;
@@ -319,6 +364,10 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	if p.queueLen() == 0 {
 		budget = prepaintIdle
 	}
+	if nAhead > prepaintBands {
+		// a fast scroll outruns one band per frame
+		budget = max(budget, prepaintPerFrame)
+	}
 	if p.threadedScroll() && ds.parent == nil && prepaintOn {
 		_, docH := tree.DocumentSize()
 		lastDoc := int(math.Ceil(docH*dpr)) / tileBandDev
@@ -329,12 +378,12 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 		if tc.up {
 			fwd, back, step = first-1, last+1, -1
 		}
-		var cand [prepaintBands + 1]int
+		var cand [prepaintMaxAhead + 1]int
 		cand[0], cand[1] = fwd, back
-		for d := 1; d < prepaintBands; d++ {
+		for d := 1; d < nAhead; d++ {
 			cand[d+1] = fwd + d*step
 		}
-		for j, i := range cand {
+		for j, i := range cand[:nAhead+1] {
 			if i < 0 || i > lastDoc || ahead && j == 1 {
 				continue
 			}
@@ -407,6 +456,11 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	if p.threadedScroll() && ds.parent == nil && prepaintOn {
 		// (bands prepainted in earlier frames stay too)
 		evictFirst, evictLast = first-prepaintBands, last+prepaintBands
+		if tc.up {
+			evictFirst = first - nAhead
+		} else {
+			evictLast = last + nAhead
+		}
 	}
 	if p.recompositeStationary(ds, tree, bandDevs, bandOK, animRect) {
 		tc.evict(evictFirst, evictLast)

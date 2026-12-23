@@ -1,0 +1,17 @@
+v=0
+o=- 496046130793573418 2 IN IP4 127.0.0.1
+s=-
+t=0 0
+a=group:BUNDLE 0
+a=extmap-allow-mixed
+a=msid-semantic: WMS
+m=application 9 UDP/DTLS/SCTP webrtc-datachannel
+c=IN IP4 0.0.0.0
+a=ice-ufrag:fUpW
+a=ice-pwd:nXpNHJgAzswpYTHiybKDZqn2
+a=ice-options:trickle
+a=fingerprint:sha-256 7C:DA:8F:60:E3:FD:68:3F:54:AC:36:B9:0F:D1:49:A3:D0:BF:75:99:F3:47:04:53:4A:5F:D6:22:D8:10:4D:C4
+a=setup:actpass
+a=mid:0
+a=sctp-port:5000
+a=max-message-size:262144

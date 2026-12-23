@@ -68,13 +68,14 @@ type urlIndex struct {
 	stale    int      // postings that may no longer match their entry
 	dead     int      // nil entries
 	pending  map[string]time.Time
+	recent   map[string]time.Time // every typed URL of the last pendingTypedTTL (redirect sources)
 	mark     []uint32
 	markGen  uint32
 }
 
 func (x *urlIndex) reset() {
-	pending := x.pending
-	*x = urlIndex{pending: pending}
+	pending, recent := x.pending, x.recent
+	*x = urlIndex{pending: pending, recent: recent}
 }
 
 // lowerURL returns the lower-cased URL without its scheme and the end of
@@ -182,21 +183,42 @@ func (x *urlIndex) dropVisit(v Visit) {
 // markTyped counts a typed navigation to u; it reports whether the count
 // changed now (else u waits for its visit).
 func (x *urlIndex) markTyped(u string, now time.Time) bool {
+	x.recent = rememberTyped(x.recent, u, now)
 	if e := x.entry(u); e != nil {
 		e.typed++
 		e.fhour = 0
 		return true
 	}
-	if x.pending == nil {
-		x.pending = map[string]time.Time{}
+	x.pending = rememberTyped(x.pending, u, now)
+	return false
+}
+
+// rememberTyped adds u to a bounded map of recently typed URLs, dropping
+// expired entries (and older ones when it is full).
+func rememberTyped(m map[string]time.Time, u string, now time.Time) map[string]time.Time {
+	if m == nil {
+		m = map[string]time.Time{}
 	}
-	for k, t := range x.pending {
-		if now.Sub(t) > pendingTypedTTL || len(x.pending) >= maxPendingTyped {
-			delete(x.pending, k)
+	for k, t := range m {
+		if now.Sub(t) > pendingTypedTTL || len(m) >= maxPendingTyped {
+			delete(m, k)
 		}
 	}
-	x.pending[u] = now
-	return false
+	m[u] = now
+	return m
+}
+
+// takeRecentTyped reports (once) whether u was typed within
+// pendingTypedTTL before t: the source of a redirect chain whose
+// destination is being visited (History.AddRedirected).
+func (x *urlIndex) takeRecentTyped(u string, t time.Time) bool {
+	tt, ok := x.recent[u]
+	if !ok {
+		return false
+	}
+	delete(x.recent, u)
+	delete(x.pending, u)
+	return t.Sub(tt) <= pendingTypedTTL
 }
 
 // takePendingTyped applies a typed mark that waited for the visit of u.
@@ -642,4 +664,81 @@ func clipRunesBytes(s string, n int) string {
 		return s
 	}
 	return truncTitle(s[:n])
+}
+
+// maxTopSites bounds TopSites.
+const maxTopSites = 32
+
+// TopSite is one most-visited site (the new tab page's shortcut tiles).
+type TopSite struct {
+	URL   string
+	Title string
+	Score float64
+}
+
+// TopSites returns up to n of the most visited http(s) sites, best first,
+// like Chromium's most-visited tiles: history entries are grouped by host
+// (without "www."), a host scores the frecency of all its entries, and its
+// tile opens the site root when it was visited, else the host's most
+// frecent page.
+func (h *History) TopSites(n int) []TopSite {
+	n = min(n, maxTopSites)
+	if n <= 0 {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	nowMs := time.Now().UnixMilli()
+	type site struct {
+		best, root *urlEntry
+		bestF      float64
+		score      float64
+	}
+	sites := map[string]*site{}
+	for _, e := range h.idx.ents {
+		if e == nil || !(strings.HasPrefix(e.url, "https://") || strings.HasPrefix(e.url, "http://")) {
+			continue
+		}
+		host := strings.TrimPrefix(e.lowURL[:e.hostEnd], "www.")
+		if host == "" {
+			continue
+		}
+		f := frecency(e, nowMs)
+		if f <= 0 {
+			continue
+		}
+		s := sites[host]
+		if s == nil { // at most one per entry: bounded by MaxHistoryVisits
+			s = &site{}
+			sites[host] = s
+		}
+		s.score += f
+		if f > s.bestF {
+			s.best, s.bestF = e, f
+		}
+		if e.hostEnd >= len(e.lowURL)-1 {
+			s.root = e // "host" or "host/"
+		}
+	}
+	out := make([]TopSite, 0, min(n, len(sites)))
+	for _, s := range sites {
+		e := s.best
+		if s.root != nil {
+			e = s.root
+		}
+		ts := TopSite{URL: e.url, Title: e.title, Score: s.score}
+		if ts.Title == "" {
+			ts.Title = s.best.title
+		}
+		i := sort.Search(len(out), func(i int) bool { return out[i].Score < ts.Score || out[i].Score == ts.Score && out[i].URL > ts.URL })
+		if i >= n {
+			continue
+		}
+		if len(out) < n {
+			out = append(out, TopSite{})
+		}
+		copy(out[i+1:], out[i:len(out)-1])
+		out[i] = ts
+	}
+	return out
 }

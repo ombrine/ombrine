@@ -1,6 +1,9 @@
 package download
 
-import "time"
+import (
+	"strconv"
+	"time"
+)
 
 // Automatic downloads (Chromium's DownloadRequestLimiter): a page may
 // start one download without a user gesture; after that, each download
@@ -28,8 +31,44 @@ type tabLimit struct {
 
 type limiter struct {
 	tabs    map[any]*tabLimit
-	sites   map[string]bool // origin -> the user's answer
+	sites   map[string]bool // origin (or a tab's own key) -> the user's answer
 	waiters map[string][]func(bool)
+	tabIDs  map[any]int64 // tab -> its own permission key (tabKey)
+	nextTab int64
+}
+
+// noTabKey is the key of page-initiated downloads with neither a web
+// origin nor a tab: always asked, the answer is never kept.
+const noTabKey = "\x00tab:none"
+
+// tabKey returns the permission key private to tab, for downloads whose
+// initiator and top level have no web origin (limiterKey): the answer
+// lasts as long as the tab (ForgetTab) and covers nothing else.
+func (l *limiter) tabKey(tab any) string {
+	if tab == nil {
+		return noTabKey
+	}
+	if l.tabIDs == nil {
+		l.tabIDs = map[any]int64{}
+	}
+	id, ok := l.tabIDs[tab]
+	if !ok {
+		if len(l.tabIDs) >= maxLimiterTabs {
+			for k, old := range l.tabIDs {
+				delete(l.tabIDs, k)
+				delete(l.sites, tabKeyString(old))
+				break
+			}
+		}
+		l.nextTab++
+		id = l.nextTab
+		l.tabIDs[tab] = id
+	}
+	return tabKeyString(id)
+}
+
+func tabKeyString(id int64) string {
+	return "\x00tab:" + strconv.FormatInt(id, 10)
 }
 
 // check decides for a page-initiated download of tab (whose last user
@@ -96,13 +135,21 @@ func (l *limiter) answer(origin string, allow bool) []func(bool) {
 			break
 		}
 	}
-	l.sites[origin] = allow
+	if origin != noTabKey {
+		l.sites[origin] = allow
+	}
 	ws := l.waiters[origin]
 	delete(l.waiters, origin)
 	return ws
 }
 
-func (l *limiter) forget(tab any) { delete(l.tabs, tab) }
+func (l *limiter) forget(tab any) {
+	delete(l.tabs, tab)
+	if id, ok := l.tabIDs[tab]; ok {
+		delete(l.sites, tabKeyString(id))
+		delete(l.tabIDs, tab)
+	}
+}
 
 // SiteDecision reports the session's automatic-download decision for an
 // origin (ok=false: none).

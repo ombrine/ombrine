@@ -810,10 +810,48 @@ func (c *Canvas) ClearRect(r geom.Rect) {
 		c.recDraw(func(c *Canvas) { c.ClearRect(r) }, b, !ok, 0)
 		return
 	}
+	if c.vec == nil && c.clearRectFast(r) {
+		return
+	}
 	saved := c.st
 	c.st.alpha, c.st.op, c.st.shadow = 1, Clear, Shadow{}
 	c.FillRect(r, color.NRGBA{0, 0, 0, 255})
 	c.st = saved
+}
+
+// clearRectFast zeroes the rows of r directly when an axis-aligned
+// transform maps it onto whole device pixels (within 1/512 of a pixel,
+// where the analytic coverage rounds to 0 or 255 anyway) and the clip is a
+// plain rectangle. It reports false when the generic path must run.
+func (c *Canvas) clearRectFast(r geom.Rect) bool {
+	m := c.st.ctm
+	if m.B != 0 || m.C != 0 || c.st.clip.masked() {
+		return false
+	}
+	d := canonRect(m.TransformRect(canonRect(r)))
+	if !finitePt(d.Min) || !finitePt(d.Max) {
+		return false
+	}
+	var e [4]int
+	for i, v := range [4]float64{d.Min.X, d.Min.Y, d.Max.X, d.Max.Y} {
+		v = clampCoord(v)
+		rv := math.Round(v)
+		if math.Abs(v-rv) > 1.0/512 {
+			return false
+		}
+		e[i] = int(rv)
+	}
+	box := image.Rect(e[0], e[1], e[2], e[3]).Intersect(c.clipBox())
+	if box.Empty() {
+		return true
+	}
+	dst := c.dst
+	w := 4 * box.Dx()
+	for y := box.Min.Y; y < box.Max.Y; y++ {
+		off := dst.PixOffset(box.Min.X, y)
+		clear(dst.Pix[off : off+w])
+	}
+	return true
 }
 
 // FillMask paints paint through an alpha mask positioned in device space

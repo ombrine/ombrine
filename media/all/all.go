@@ -22,5 +22,6 @@ import (
 
 	// video codecs
 	_ "browser/media/codec/video/av1"
+	_ "browser/media/codec/video/vp8"
 	_ "browser/media/codec/video/vp9"
 )

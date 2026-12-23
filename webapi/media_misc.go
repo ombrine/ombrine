@@ -32,15 +32,6 @@ type mediaMetadata struct {
 	artObj               js.Value
 }
 
-// smoothPixelRate is the decode rate (pixels per second) up to which our
-// software decoders are reported smooth; above it YouTube and others pick
-// a lower rendition.
-var smoothPixelRate = map[string]float64{
-	"vp8": 1920 * 1080 * 30,
-	"vp9": 1280 * 720 * 30,
-	"av1": 854 * 480 * 30,
-}
-
 func (w *Window) installMediaMisc() {
 	nav := w.classes["Navigator"]
 	if nav == nil {
@@ -104,10 +95,9 @@ func (w *Window) installMediaMisc() {
 				width := w.toNum(get(o, "width"))
 				height := w.toNum(get(o, "height"))
 				fps := w.toNum(get(o, "framerate"))
-				if math.IsNaN(fps) || fps <= 0 {
-					fps = 30
-				}
-				if lim, ok := smoothPixelRate[canon]; ok && width*height*fps > lim {
+				// above what our software decoders sustain, YouTube and
+				// others pick a lower rendition or another codec
+				if !support.Smooth(canon, width, height, fps) {
 					smooth = false
 				}
 			}

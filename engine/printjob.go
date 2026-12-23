@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +26,12 @@ func (p *Page) beginPrintSession() {
 	if ds == nil || ds.unloaded {
 		return
 	}
+	if old := p.printDoc; old != nil && old != ds {
+		// the previous session's document is gone (navigated away):
+		// that session is over
+		p.endPrintSessionOf(old, true)
+	}
+	p.printDoc = ds
 	ds.printSession++
 	if ds.printSession == 1 {
 		ds.firePrintEvent("beforeprint")
@@ -32,16 +39,56 @@ func (p *Page) beginPrintSession() {
 	}
 }
 
+// endPrintSession ends a session of the document the session was opened
+// on (not whatever document is current now: PS-2 of security review 3).
 func (p *Page) endPrintSession() {
-	ds := p.cur
-	if ds == nil || ds.printSession == 0 {
+	if ds := p.printDoc; ds != nil {
+		p.endPrintSessionOf(ds, false)
+	}
+}
+
+func (p *Page) endPrintSessionOf(ds *docState, all bool) {
+	if ds.printSession == 0 {
 		return
 	}
 	ds.printSession--
-	if ds.printSession == 0 && !ds.unloaded {
+	if all {
+		ds.printSession = 0
+	}
+	if ds.printSession > 0 {
+		return
+	}
+	ds.printPrev = nil
+	if p.printDoc == ds {
+		p.printDoc = nil
+	}
+	// a document that is no longer current (navigated away, maybe in the
+	// back/forward cache) gets no afterprint: its script must not run
+	if !ds.unloaded && ds == p.cur {
 		ds.firePrintEvent("afterprint")
 	}
 }
+
+// printPreviewJob is the laid-out print job behind the last preview of a
+// print session. Printing from the preview prints exactly that job
+// (Chromium prints the preview document, it does not lay the page out
+// again), so a page cannot change what is printed after the user saw the
+// preview.
+type printPreviewJob struct {
+	id  uint64
+	s   PrintSettings // normalized, PreviewJob cleared
+	job *printJob
+}
+
+// ErrPrintPreviewStale is returned by PrintToPDF when
+// PrintSettings.PreviewJob does not name the session's last preview (the
+// settings changed, a newer preview was rendered, or the session ended).
+var ErrPrintPreviewStale = errors.New("engine: the print preview is out of date")
+
+// ErrPrintDocumentChanged is returned while a print session is open on a
+// document that is no longer the page's current document (the page
+// navigated): the preview must be closed.
+var ErrPrintDocumentChanged = errors.New("engine: the page changed while printing")
 
 func (ds *docState) firePrintEvent(name string) {
 	if ds.win == nil {
@@ -159,6 +206,7 @@ type printJob struct {
 	selected       []int
 	fonts          *text.FontDB
 	links          []printLink
+	env            css.MediaEnv // the print media environment of the layout
 }
 
 type printLink struct {
@@ -367,12 +415,20 @@ func (p *Page) layoutForPrint(ds *docState, s PrintSettings) (*printJob, error) 
 		paperW, paperH = paperH, paperW
 	}
 	// the print media environment first: @media print @page rules
+	// the scrolled elements' anchors in the screen layout (printscroll.go)
+	var anchors []printScrollAnchor
+	ds.p.safely("layout", func() { anchors = ds.printScrollAnchors(ds.layoutTree()) })
 	env := css.MediaEnv{Width: paperW, Height: paperH, DPR: 1, Print: true, NoScripting: !ds.scripting}
 	ds.printMedia = &env
+	// the print styles start no transitions or animations (they would be
+	// captured at their start values) and the screen styles they leave
+	// stay the before-change styles
+	ds.anim.SetSuspended(true)
 	ds.res.SetMedia(env)
 	evalMediaQueries(ds)
 	defer func() {
 		ds.printMedia = nil
+		ds.anim.SetSuspended(false)
 		ds.res.SetMedia(ds.mediaEnv())
 		evalMediaQueries(ds)
 		// the screen tree is laid out afresh (its styles were dropped)
@@ -450,6 +506,8 @@ func (p *Page) layoutForPrint(ds *docState, s PrintSettings) (*printJob, error) 
 		break
 	}
 	job.scale = scale
+	job.env = env
+	ds.p.safely("layout", func() { applyPrintScroll(t, anchors) })
 	pageH := func(i int) float64 {
 		m := marginsOf(i)
 		return math.Max(1, (paperH-m[0]-m[2])/scale)
@@ -543,6 +601,23 @@ func parsePageRanges(s string, n int) ([]int, error) {
 	return out, nil
 }
 
+// printLinkAllowed reports whether a link target may become a link
+// action in a generated PDF (PS-5 of security review 3): web links
+// (http, https), mailto, links into the printed document itself, and
+// file: links only from a file: document. A web page cannot navigate to
+// file:, ftp: or tel: targets itself, so its PDF does not carry them
+// either (UNC file:// links leak credentials in some PDF viewers).
+func printLinkAllowed(ds *docState, u *url.URL) bool {
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "mailto":
+		return true
+	case "file":
+		return ds.url != nil && ds.url.Scheme == "file"
+	}
+	_, same := sameDocFragment(ds.url, u.String())
+	return same
+}
+
 // collectLinks finds the hyperlinks of the document (for PDF link
 // annotations).
 func collectLinks(ds *docState, t *layout.Tree) []printLink {
@@ -563,6 +638,9 @@ func collectLinks(ds *docState, t *layout.Tree) []printLink {
 			}
 			ru, err := netload.Resolve(ds.baseURL(), strings.TrimSpace(href))
 			if err != nil || ru == nil {
+				return true
+			}
+			if !printLinkAllowed(ds, ru) {
 				return true
 			}
 			u := ru.String()
@@ -706,22 +784,66 @@ func (job *printJob) info() PrintInfo {
 		PageHeight: job.paperH, Title: job.title, URL: job.url}
 }
 
+// Print preview bitmap budget (PS-4 of security review 3): a page bitmap
+// is at most maxPreviewW device px wide and maxPreviewPixels in area (the
+// scale is lowered for a huge @page size; the UI draws the bitmaps at its
+// thumbnail width anyway), and one PrintPreview returns at most
+// maxPreviewBytes of bitmaps (fewer pages, PrintInfo.Truncated).
+const (
+	maxPreviewW      = 2400
+	maxPreviewPixels = 4 << 20
+	maxPreviewBytes  = 192 << 20
+)
+
+// previewScale clamps the preview scale (device px per CSS px) for a
+// paper of w x h CSS px.
+func previewScale(w, h, scale float64) float64 {
+	if !(scale > 0) || scale > 4 {
+		scale = 1
+	}
+	if w*scale > maxPreviewW {
+		scale = maxPreviewW / w
+	}
+	if a := w * scale * h * scale; a > maxPreviewPixels {
+		scale *= math.Sqrt(maxPreviewPixels / a)
+	}
+	return scale
+}
+
+// previewKey is the settings a preview job was laid out with, for the
+// comparison with the settings of the print that uses it.
+func previewKey(s PrintSettings) PrintSettings {
+	k := s.normalized()
+	k.PreviewJob = 0
+	return k
+}
+
 func (p *Page) printImages(ds *docState, s PrintSettings, scale float64, maxPages int) ([]*image.RGBA, PrintInfo, error) {
 	job, err := p.layoutForPrint(ds, s)
 	if err != nil {
 		return nil, PrintInfo{}, err
 	}
-	if !(scale > 0) || scale > 4 {
-		scale = 1
+	scale = previewScale(job.paperW, job.paperH, scale)
+	info := job.info()
+	if ds.printSession > 0 && p.printDoc == ds {
+		// keep the job: printing from this preview prints it
+		p.printSeq++
+		ds.printPrev = &printPreviewJob{id: p.printSeq, s: previewKey(s), job: job}
+		info.PreviewJob = p.printSeq
 	}
 	w := int(math.Ceil(job.paperW * scale))
 	h := int(math.Ceil(job.paperH * scale))
-	if w < 1 || h < 1 || w*h > 40<<20 {
-		return nil, job.info(), errors.New("engine: preview too large")
+	if w < 1 || h < 1 || w*h > maxPreviewPixels+2*(w+h) {
+		return nil, info, errors.New("engine: preview too large")
 	}
 	var out []*image.RGBA
+	total := 0
 	for k, i := range job.selected {
 		if maxPages > 0 && k >= maxPages {
+			break
+		}
+		if total += w * h * 4; k > 0 && total > maxPreviewBytes {
+			info.Truncated = true
 			break
 		}
 		img := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -733,5 +855,5 @@ func (p *Page) printImages(ds *docState, s PrintSettings, scale float64, maxPage
 		p.safely("paint", func() { job.drawPage(c, i, k+1, len(job.selected)) })
 		out = append(out, img)
 	}
-	return out, job.info(), nil
+	return out, info, nil
 }

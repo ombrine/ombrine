@@ -11,6 +11,7 @@ is device pixels, on Wayland logical pixels.
 | Interface | x11 | wayland | headless |
 |---|---|---|---|
 | `Clipboard` (Read/WriteClipboard) | CLIPBOARD, INCR both ways | wl_data_device | yes |
+| `WriteClipboardImage(png []byte)` (ui "Copy image") | CLIPBOARD as image/png (TARGETS + image/png, INCR) | no | no |
 | `PrimarySelection` (Read/WritePrimary) | PRIMARY | zwp_primary_selection_v1 (if offered) | no |
 | `Scaler` (ScaleFactor) + `ScaleEvent` | Xft.dpi/96, `$BROWSER_SCALE` | output scale / preferred_buffer_scale / fractional-scale-v1 | no |
 | `Fullscreener` (SetFullscreen, IsFullscreen) | _NET_WM_STATE (or resize to screen without a WM) | xdg_toplevel.set_fullscreen | no |
@@ -377,3 +378,316 @@ empty, selection across text leaves is clipped to the first leaf, the hub
 is never set inactive when the screen reader quits, x11/wayland windows
 have no ScreenPositioner (window coordinates are reported as screen
 coordinates).
+
+## Image clipboard (featfix, 2026-12-23)
+- platform/x11 `WriteClipboardImage` serves CLIPBOARD as image/png only;
+  the ui offers "Copy image" on windows that implement it. Open: Wayland
+  (wl_data_source offering image/png), Windows (CF_DIB / "PNG" format) and
+  macOS (NSPasteboardTypePNG) are missing.
+
+## Capture (videoconferencing seat CAPTURE, 2026-12-23)
+API: `platform/internal/ptypes/capture.go` (types, errors, limits,
+`BestVideoFormat`, `Watchers`, `CaptureClock`), re-exported and dispatched
+by `platform/capture.go`: `Devices`, `WatchDevices`, `OpenCamera`,
+`OpenAudioInput`, `ScreenCapture`, `RequestOSCapturePermission`, plus
+`SetCaptureBackend` / `UseFakeCapture` to install synthetic devices.
+Native backends: `capture_unix.go` (V4L2 `platform/v4l2`, PulseAudio record
+in `platform/pulse`, X11 `platform/x11/capture*.go`, Wayland via the
+ScreenCast portal + `platform/pipewire`), `capture_windows.go`
+(`platform/windows/capture_*_windows.go`, `devices_windows.go`),
+`capture_darwin.go` (`platform/darwin/capture_*_darwin.go`, `tcc_darwin.go`).
+Status per backend is kept in the subsections below.
+
+### Synthetic devices (platform/headless/capture.go)
+- `fake-camera-0` (I420 bars + bouncing box, any size 16..4096 at 1..120
+  fps, or a looped 4:2:0 .y4m), `fake-mic-0` (440 Hz tone, 1 kHz burst for
+  the first 50 ms of every second, or a looped/resampled .wav),
+  `fake-screen-0` / `fake-window-0` (BGRA scrolling text), `fake-speaker-0`
+  (audio output, enumeration only). Labels are Chromium's fake-device labels.
+- Frame counter + capture time (Unix ms) as a block code in the top-left
+  corner: `headless.DrawMarker` / `ReadMarker` / `ReadMarkerBGRA` (cell =
+  width/40, survives scaling and lossy coding). Use them in interop checks.
+- Exact timing under `headless.ManualClock` (`WaitSleepers` to sync);
+  `CaptureSet.Unplug/Plug/Deny` simulate hot-plug and OS revocation.
+- Request for the cmd/browser owner: map Chromium's switches
+  `--use-fake-device-for-media-stream`, `--use-file-for-fake-video-capture=`
+  and `--use-file-for-fake-audio-capture=` to
+  `platform.UseFakeCapture(headless.CaptureOptions{VideoFile, AudioFile})`
+  before the first page loads (the engine owner does the same for headless
+  test pages that opt in).
+
+### V4L2 cameras (platform/v4l2, platform/internal/mjpeg)
+- `v4l2.Devices()`, `v4l2.Open(id, want)`, `v4l2.Watch(fn)`: raw ioctls +
+  mmap streaming (4 buffers), ppoll with a wake pipe so Close is immediate,
+  stall restart (STREAMOFF/ON) after a 1 s poll timeout, at most 3 in a row,
+  then ErrDeviceLost; ENODEV/EIO -> ErrDeviceLost. Single-planar capture
+  only: YUYV, UYVY, NV12, NV21, YU12, YV12 (delivered as I420) as-is, MJPEG
+  decoded to I420 by `platform/internal/mjpeg` (Annex K tables injected when
+  the camera omits DHT; baseline only, <= 4 scans, SOF size must equal the
+  negotiated size, <= 4096x2304).
+- Ids: `v4l2:/dev/v4l/by-id/...` when udev made the link, else
+  `v4l2:/dev/videoN`; Open also accepts `v4l2:/dev/videoN` for a by-id node.
+  GroupID: sysfs path of the USB device without "/sys"
+  (`/devices/pci0000:00/.../usb3/3-1`, interface component dropped), falling
+  back to `v4l2-bus:<bus_info>`. The PulseAudio source backend should derive
+  the same string from a source's `sysfs.path` property (strip from the
+  "/sound/" component and the trailing USB interface `x-y:1.N`) so a
+  webcam's microphone groups with its camera.
+- Gaps: multi-planar-only devices (MIPI/libcamera) are skipped (they need the
+  PipeWire camera portal); no V4L2 controls (exposure, zoom); stepwise /
+  continuous sizes are offered as a fixed list of common sizes; MJPEG decode
+  goes RGB-free through stdlib image/jpeg (one allocation per frame):
+  switching to imagecodec needs a decode-into-YCbCr entry point (see the
+  design's imagecodec request); a libc built with 64-bit time_t would use a
+  different v4l2_buffer layout on 386/arm, this package always uses the
+  32-bit time_t ABI (accepted by every kernel).
+
+### PulseAudio record / sources / subscribe (platform/pulse, Capture/recording)
+- `pulse.OpenRecord(cfg) (*RecordStream, error)`, `pulse.Devices()`,
+  `pulse.Watch(fn) (cancel, error)` in record.go, sources.go, subscribe.go.
+  Record stream: CREATE_RECORD_STREAM float32le at the requested
+  rate/channels (server resamples; an s16le reply is converted, anything
+  else is ErrCaptureFormat), 10 ms fragsize + ADJUST_LATENCY, memblocks into
+  a 1 s ring (oldest frames dropped, misaligned packets carried), Read with
+  io.ReadFull semantics, GET_RECORD_LATENCY every 100 ms (latency + server
+  liveness), killed/moved/suspended events, disconnect -> ErrDeviceLost.
+  Voice sets media.role=phone + filter.want=echo-cancel; Processing reports
+  EchoCancelled only when the source's driver is module-echo-cancel.
+- Privacy: a microphone stream never records a monitor source (default
+  source being a monitor -> ErrDeviceNotFound at open, ErrDeviceLost if
+  moved onto one later), a loopback stream never a real input; a named
+  source that disappears ends the stream instead of continuing on the
+  source the server rescued it to (a user move while it exists is kept).
+- GroupID: the ALSA card's sysfs.path cut to the device path (same string
+  as the V4L2 backend), else "pulse:bus:<device.bus_path>", else
+  "pulse:card:<index>". PipeWire null devices report none.
+- Measured on a private PipeWire 1.4.2 (null sink/sources): 10.67 ms packets
+  (one quantum), click on the sink -> Read returned it median 5.9 ms (max
+  8.2 ms); default-source change followed in 11 ms; watcher notified 105 ms
+  after (100 ms coalescing); server kill seen in < 1 ms, watcher reconnect
+  ~250 ms after restart. Private PulseAudio 17: 10.0 ms packets, monitor
+  clock 47999.8 Hz, echo-cancel source detected.
+- Changes to shared files (playback behaviour unchanged, its tests green):
+  conn.go gained a memblock hook (`setMemblock`; nil keeps discarding,
+  SHM-flagged blocks are always discarded) read into its own bounded
+  buffer, and per-connection reply/write timeouts captured in newConn
+  (background goroutines no longer read the package variables).
+- Gaps: Watch fails when no server is reachable at the first call (it does
+  not wait for a server started later); loopback binds to the monitor of
+  the sink that was default at open (it does not follow default-sink
+  changes); PipeWire's echo-cancel module is not detected (no reliable
+  marker in pipewire-pulse's source info); module-null-source delivers ~1.5x
+  real time on PulseAudio 17 (parec too), so virtual-source clock numbers
+  there are meaningless.
+
+### X11 screen and window capture (platform/x11/capture*.go)
+- `x11.NewScreenCapturer(win ptypes.Window) (ptypes.ScreenCapturer, error)`:
+  own connections (a control one for Sources/Thumbnail, closed after 5 s
+  idle, and one per Open), never the window's. No display -> ErrNoCapture.
+  Sources: RandR 1.5 monitors (`x11:monitor:<n>`, titles from the monitor
+  name atom; the root window as "Screen" without RandR 1.5), then
+  `_NET_CLIENT_LIST` windows (`x11:window:0x<xid>`; fallback: viewable root
+  children with WM_STATE, or with a name when no WM runs), titles
+  _NET_WM_NAME / WM_NAME, without the given window and without every
+  window of this process (_NET_WM_PID + WM_CLIENT_MACHINE), at most
+  MaxDisplaySources. `Open("")` is the primary monitor.
+- Frames: PixBGRA, opaque. Monitors: ShmGetImage of the root region
+  (sealed memfd + ShmAttachFd, else SysV), else GetImage in <= 8 MB row
+  chunks. Windows: XComposite redirect (automatic) + NameWindowPixmap,
+  renamed after ConfigureNotify/MapNotify, so covered windows are captured;
+  without Composite GetImage of the on-screen part. Cursor: XFixes
+  GetCursorImage blended in. Depth 24/32 TrueColor in either byte order
+  (others ErrCaptureFormat). Window destroyed, server gone, or a broken
+  reply -> ErrDeviceLost; a RandR change follows the monitor (gone ->
+  ErrDeviceLost).
+- Measured under Xvfb (Zen3 lab host, 1920x1080x24): 1280x720 0.6 ms/frame
+  with SHM, 1.9 ms with GetImage; 1920x1080 2.0 ms SHM, 4.4 ms GetImage.
+- Request for the x11 owner: keep the display name a Window was opened
+  with (e.g. `func (w *Window) DisplayName() string`). capture.go now
+  rebuilds it from the socket's peer address (`/tmp/.X11-unix/X<n>`,
+  launchd paths, TCP port - 6000) and falls back to $DISPLAY.
+- Gaps: no XDamage (every tick grabs a frame, unchanged or not); one
+  segment per capture (the grab and the conversion are serial); windows of
+  a non-EWMH reparenting WM are only found through WM_STATE on root
+  children; Xinerama-only servers (no RandR 1.5) offer the whole root.
+
+### Wayland screen capture and camera portal (platform/pipewire, xdgportal)
+- `platform/pipewire`: pure-Go PipeWire native-protocol consumer (Linux;
+  other systems return ErrNoCapture). `Consume(fd, nodeID, want)` takes
+  ownership of a connected PipeWire socket fd, creates a client-node
+  input stream, negotiates video/raw (BGRx BGRA RGBx RGBA NV12 I420 YUY2
+  UYVY xRGB xBGR RGB, no modifiers: DmaBuf is refused, MemFd/MemPtr only),
+  maps buffers read-only (unsealed memfds are copied before delivery,
+  SIGBUS turns into ErrDeviceLost), honours chunk offset/stride/size and
+  SPA_META_VideoCrop, and processes graph cycles through the activation
+  records (layout of PipeWire 1.x in `activation.go`; a size mismatch is
+  ErrNoCapture). Node removed / daemon gone -> ErrDeviceLost.
+  `ConsumeWith(fd, node, want, Options)`, `ListVideoSources(fd)`.
+  Without a session manager it links itself (link-factory) after
+  `Options.LinkFallback` (2 s).
+- `pipewire.NewPortalScreenCapturer(parentWindow)` is the Wayland
+  `ptypes.ScreenCapturer`: SystemPicker true, no Sources, `Open("", fps,
+  cursor)` runs the ScreenCast portal (dialog, up to 5 min) and consumes
+  the first stream; the portal session closes when the capture ends.
+  Request for the seat owner: return it from `capture_unix.go` when the
+  window is a Wayland window (or `WAYLAND_DISPLAY` is set and there is no
+  X11 window), with `parentWindow` = `"wayland:" + <xdg-foreign handle>`,
+  or `"x11:" + hex xid` for an X11 window under XWayland/X11 portals.
+- `platform/internal/xdgportal`: `DialPortal` / `PortalConn` (session bus
+  with NEGOTIATE_UNIX_FD), `StartScreenCast`, `ScreenCastSession`,
+  `IsCameraPresent`, `AccessCamera`, `OpenCameraPipeWireRemote`. Cancel ->
+  ErrCaptureDenied, no portal -> ErrNoCapture; every wait has a timeout.
+- Request for the dbus owner (platform/internal/dbus): native fd passing
+  (NEGOTIATE_UNIX_FD in auth, a `Fds []int` on Message, UNIX_FDS header
+  field). `xdgportal/pipewirefd.go` currently wraps the connection's
+  net.Conn, renames the UNIX_FDS field so the decoder accepts the message
+  and keeps reply fds by reply serial; it can go once dbus does this.
+- Request for the wayland owner: export the toplevel with
+  zxdg_exporter_v2 (xdg-foreign) and expose the handle (e.g.
+  `func (w *Window) ExportHandle() (string, error)`), so portal dialogs are
+  parented to the browser window. Without it the parent is "" (the dialog
+  is not modal to the browser window).
+- Camera portal (`xdgportal/camera.go`): out of scope (project stops at
+  M4); only the three thin calls exist (`IsCameraPresent`, `AccessCamera`,
+  `OpenCameraPipeWireRemote`), unit-tested against a fake bus, not wired
+  anywhere. A later consumer would pass the fd to `ListVideoSources` /
+  `Consume`.
+- Verified: against a private PipeWire 1.4.2 daemon with a videotestsrc
+  node (UYVY and RGB 320x240 at 25 fps, first frame ~0.5 s after connect,
+  which is the link fallback; 30 frames at 25.0 fps), the recorded exchange
+  replays in `TestReplayRecordedSession`; fd negotiation against a real
+  dbus-daemon. NOT verified: a real portal on a Wayland desktop, a
+  compositor's stream (BGRx with VideoCrop, MemFd buffers), cursor modes.
+- Manual live test of the portal flow (Wayland desktop with
+  xdg-desktop-portal and its GNOME or KDE backend, PipeWire running; not
+  on a machine whose desktop is in use by someone else):
+  1. `go test -c -o /tmp/pw.test ./platform/pipewire/` on that machine.
+  2. In a terminal of the Wayland session: `BROWSER_PORTAL_SCREENCAST=1
+     /tmp/pw.test -test.run TestLivePortal -test.v`.
+  3. The portal dialog appears: pick a monitor, then confirm. Expect
+     "negotiated WxH@F BGRA" (or RGBA/NV12), 30 frames (move the mouse if
+     the screen is still), a PNG of the first frame written to the path in
+     the log (`BROWSER_PORTAL_PNG_DIR=<dir>` keeps it), and PASS.
+  4. Run again and press Cancel in the dialog: expect ErrCaptureDenied.
+  5. Run again with `BROWSER_PORTAL_HOLD=60`, pick a window, and close
+     that window while capturing: expect "capture ended: ... device lost"
+     within about a second, and PASS.
+  6. Repeat 2-3 with `BROWSER_PORTAL_CURSOR=1` and check the cursor is
+     drawn into the PNG.
+  Private daemons for automated runs: the config used for the recorded
+  exchange is a PipeWire config with modules protocol-native,
+  spa-node-factory, client-node, link-factory and access (socket
+  unrestricted, no session manager), a support.node.driver node and a
+  `videotestsrc` spa-node-factory object (node.name test-video,
+  media.class Video/Source, node.driver true); run `pipewire -c <conf>`
+  with its own XDG_RUNTIME_DIR and set BROWSER_PIPEWIRE_TEST_SOCKET to
+  `<dir>/pipewire-0` for `TestLiveDaemon`. For a private dbus-daemon use a
+  config without `<servicedir>` (the stock session config activates the
+  real portal services).
+- Gaps: one stream per session (the portal's `multiple` is false); no
+  persist_mode/restore tokens (dialog every time); a compositor that only
+  offers DmaBuf buffers fails negotiation (ErrNoCapture; GNOME, KDE and
+  wlroots also offer MemFd when the consumer advertises no modifier);
+  cursor metadata mode (SPA_META_Cursor) is not used (embedded only); no
+  damage-driven frame skipping; the activation record is checked by size
+  and the v1 fields are written only when the server reports
+  server_version >= 1, tested against PipeWire 1.4 only.
+
+### macOS (platform/darwin: capture_*_darwin.go, tcc_darwin.go)
+- `platform/capture_darwin.go` returns `darwin.Capture()`; everything
+  OS-specific (purego) is in platform/darwin; status, verification and
+  gaps in platform/darwin/TODO.md "Capture".
+- Microphone: AudioQueue input (float32 at the requested rate/channels,
+  `kAudioQueueProperty_CurrentDevice` for "coreaudio:<UID>"), bounded ring.
+  Devices: CoreAudio (inputs, outputs, defaults, listeners). Cameras:
+  AVFoundation ("avf:<uniqueID>"), NV12 from AVCaptureVideoDataOutput.
+  Screens: ScreenCaptureKit with our own picker (SystemPicker false),
+  BGRA, thumbnails via SCScreenshotManager. TCC via AVCaptureDevice /
+  CGRequestScreenCaptureAccess.
+- Request for the cmd/browser / packaging owner (design decision D8):
+  real camera/microphone use needs a signed .app bundle whose Info.plist
+  has `NSCameraUsageDescription` and `NSMicrophoneUsageDescription` (macOS
+  kills a bundle that prompts without them; the backend refuses with
+  ErrCaptureDenied instead), optionally `NSCameraUseContinuityCameraDeviceType`
+  (Continuity Camera). Screen recording needs no key, but the grant takes
+  effect only after the app restarts: the UI should say so when
+  ScreenCapturer.Sources returns ErrCaptureDenied.
+- Request for the engine/UI owner: call `RequestOSCapturePermission` off the
+  page loop; it can block up to two minutes while the system prompt waits
+  for the user.
+- API notes for the seat owner: there is no DeviceKind for screens, so the
+  screen-recording prompt is raised by `ScreenCapturer.Sources`/`Open`
+  (CGRequestScreenCaptureAccess shows it once per app and returns at once).
+
+### Windows (platform/windows: capture_*_windows.go, devices_windows.go, capture_portable.go)
+- `windows.Capture() *CaptureBackend` (the native backend, wired in
+  `capture_windows.go`). Pure syscall + hand-built COM vtables; portable
+  parts (GUIDs, vtable slots checked against the SDK method order, struct
+  layouts for amd64/386, WAVEFORMATEX codec + PCM converter, MF type
+  decoding, frame-buffer layout, capture ring, ids, window filter, pointer
+  compositing, thumbnails) are tested on every OS; fuzz targets
+  `FuzzWASAPIFormat`, `FuzzMFSampleLayout`, `FuzzPointerShape`.
+- Audio (WASAPI): ids `wasapi:<endpoint id>` for inputs and outputs,
+  friendly names, container id as GroupID (none for built-in devices),
+  engine format when the endpoint exposes it. Shared, event-driven stream
+  on its own locked COM thread; float32 at the requested rate via
+  AUTOCONVERTPCM, else the mix format converted by our code; Voice = default
+  communications device + Communications category, Processing from
+  IAudioEffectsManager only (all false when it is unavailable); Loopback =
+  render endpoint, silence filled while nothing plays; a loopback request
+  naming a capture endpoint (or the reverse) is ErrDeviceNotFound.
+  AUDCLNT_E_DEVICE_INVALIDATED -> ErrDeviceLost, E_ACCESSDENIED ->
+  ErrCaptureDenied. A `""` stream stays on the device it opened (it does not
+  follow default-device changes).
+- Cameras (Media Foundation): ids `mf:<symbolic link>`, `""` = first camera
+  (also marked Default); Formats are left empty in Devices (listing needs
+  activating the device). Source reader with converters disabled, native
+  NV12/YUY2/UYVY/I420/RGB32/MJPG types only, MJPG decoded by
+  `platform/internal/mjpeg` and delivered as I420 (undecodable frames are
+  dropped). Async ReadSample (hand-built IMFSourceReaderCallback in a fixed
+  pool of 64 refcounted objects): no frame for 10 s (first) / 5 s -> ErrDeviceLost.
+- Screens: monitors `win:monitor:<k>` (\\.\DISPLAYk, title "Screen k"),
+  windows `win:window:<hwnd>`; DXGI desktop duplication (DuplicateOutput1,
+  else DuplicateOutput; other adapters probed; ACCESS_LOST re-creates; no
+  frame within 3 s -> GDI) with BitBlt fallback; windows via
+  PrintWindow(PW_RENDERFULLCONTENT); a closed window -> ErrDeviceLost. Window
+  frames follow resizes (RawFrame.Format changes, Format() does not).
+- Notifications: IMMNotificationClient (audio), CM_Register_Notification on
+  KSCATEGORY_VIDEO_CAMERA/KSCATEGORY_VIDEO (cameras), 2 s poll fallback,
+  150 ms coalescing. RequestOSCapturePermission reads the ConsentStore
+  (HKLM/HKCU webcam|microphone Value, HKCU ...\NonPackaged Value).
+- Tested on a Windows 11 24H2 VM (GPU-PV + indirect display, no microphone,
+  no camera; amd64 and 386 test binaries): enumeration, zero cameras,
+  loopback of our own WASAPI tone (both the autoconvert and the mix-format
+  paths), consent Deny -> ErrCaptureDenied, audio service restart while
+  streaming -> ErrDeviceLost + watcher notified, device re-enabled ->
+  watcher notified, GDI monitor capture (29.9 fps at 1080p for 60 s with a
+  loopback stream alongside), window capture + close -> ErrDeviceLost.
+- Not tested on real hardware: cameras (MF capture, MJPEG, Lock2D paths,
+  device removal), microphones (capture endpoint, Voice/communications,
+  effects query, privacy denial at open), desktop duplication frames (that
+  VM's duplication loses access on every frame, so the GDI fallback was what
+  ran), pointer compositing, monitor rotation (the RawFrame.Rotation mapping
+  follows the DXGI docs, unverified), multi-monitor, arm64.
+- Gaps: no Windows.Graphics.Capture (occluded/minimised windows capture as
+  whatever PrintWindow draws; minimised windows are skipped); cameras have no
+  GroupID or Facing; a `""` audio stream does not follow default changes;
+  DPI: capture threads switch to per-monitor awareness themselves, but
+  Sources' window bounds are physical pixels too (the picker must not mix
+  them with logical coordinates).
+
+## WheelEvent: precise deltas (engine request, 2026-12-23)
+- The engine animates mouse-wheel scrolls (smooth scrolling) but not touchpad scrolls, as Chromium
+  does with hasPreciseScrollingDeltas. The backends do not say which a delta is; the engine guesses
+  from the size (under 40 px: precise). Wanted: a `Precise bool` on ptypes.WheelEvent (X11 XI2
+  smooth-scroll valuators vs button 4-7, Wayland axis source finger vs wheel, macOS
+  hasPreciseScrollingDeltas, Windows WM_MOUSEWHEEL multiples of WHEEL_DELTA vs touchpad drivers).
+
+## From RX (rtc/audiodevice), 2026-12-23
+- Low-latency output for calls: rtc/audiodevice opens 48 kHz stereo with TargetLatency 20 ms and
+  paces its render loop on the blocking Write. pulse honours TargetLatency; please confirm or add
+  it in the WASAPI and CoreAudio backends (shared-mode event-driven buffer of about 20 ms), and keep
+  Latency() current, since it feeds the echo canceller's delay estimate.
+- Echo reference for other browser audio: while a call is active, the media-element and Web Audio
+  output should also be handed to `audiodevice.Engine.AddRenderReference(pcm, rate, channels)`
+  (a tap where those streams are written; any rate and channel count, 10-20 ms chunks).

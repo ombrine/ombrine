@@ -278,6 +278,31 @@ func (h *History) Add(url, title string, t time.Time) {
 	}
 }
 
+// AddRedirected records a visit of url reached through server redirects
+// from the requested URL from (Chromium's redirect chain): a typed mark
+// waiting for from (MarkTyped of "wikipedia.org" that redirected to
+// "www.wikipedia.org") counts as typed for url too, so the destination
+// can be completed inline like the address the user typed. The redirect
+// source itself gets no visit (Chromium hides chain sources from the
+// history list). from == url or "" is Add.
+func (h *History) AddRedirected(from, url, title string, t time.Time) {
+	h.Add(url, title, t)
+	if from == "" || from == url || len(from) > maxHistoryURL || url == "" || len(url) > maxHistoryURL {
+		return
+	}
+	if t.IsZero() {
+		t = time.Now()
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.idx.takeRecentTyped(from, t) {
+		return
+	}
+	if h.idx.markTyped(url, t) {
+		h.appendLocked(journalRecord{Op: "y", URL: url})
+	}
+}
+
 // MarkTyped records that url was typed (or picked from the suggestions)
 // in the address bar: typed URLs rank higher in Suggest and may be
 // completed inline. The visit itself is recorded when the navigation

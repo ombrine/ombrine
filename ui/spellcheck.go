@@ -36,9 +36,13 @@ import (
 // profile's dictionaries.
 //
 // Right clicks the page does not cancel open the context menu
-// (engine.Config.OnContextMenu): spelling suggestions, Add to dictionary,
-// the edit commands for fields, link and image commands, or
-// Back/Forward/Reload/Print for the page.
+// (engine.Config.OnContextMenu), with Chromium's entries: spelling
+// suggestions, Add to dictionary and the edit commands for fields; link
+// commands (new tab / window / private window, Save link as, Copy link
+// address); image commands (new tab, Save image as, Copy image, Copy
+// image address); Copy / Search for / Print for a selection; and
+// Back/Forward/Reload, Save as, Print and View page source for the page
+// (ctxmenu.go has the helpers).
 
 // spellPrefsKey is the prefs section of the spell checker.
 const spellPrefsKey = "spellcheck"
@@ -70,7 +74,9 @@ var newSpellManager = func(prof *profile.Profile, injected bool) *spell.Manager 
 	if prof != nil && prof.Dir() != "" {
 		cfg.Dir = prof.Dir()
 	} else if d, err := profile.DefaultDir(); err == nil {
-		cfg.ExtraDirs = append([]string{filepath.Join(d, "Dictionaries")}, cfg.ExtraDirs...)
+		// verified copies only: a profile directory is never a trusted
+		// system dictionary directory (PS-6 of security review 3)
+		cfg.ProfileDirs = []string{filepath.Join(d, "Dictionaries")}
 	}
 	cfg.Logf = func(f string, a ...any) { fmt.Fprintf(os.Stderr, "spell: "+f+"\n", a...) }
 	return spell.NewManager(cfg)
@@ -335,6 +341,16 @@ func (b *Browser) pageMenuEntries(t *tab, m engine.ContextMenu) []menuEntry {
 					b.switchTab(cur) // background tab, as in Chromium
 				}
 			}},
+			menuEntry{label: "Open link in new window", disabled: !b.canOpenWindows(), act: func() {
+				b.openLinkInNewWindow(engine.NewTabRequest{URL: link, Initiator: m.FrameURL})
+			}},
+		)
+		if b.canOpenPrivateLink(link) {
+			es = append(es, menuEntry{label: "Open link in private window", act: func() { b.openLinkInPrivateWindow(link) }})
+		}
+		sep()
+		es = append(es,
+			menuEntry{label: "Save link as…", disabled: b.dl.m == nil || !downloadableURL(link), act: func() { b.saveURL(link, m) }},
 			menuEntry{label: "Copy link address", disabled: b.clip == nil, act: func() { _ = b.clip.WriteClipboard(link) }},
 		)
 		sep()
@@ -349,14 +365,21 @@ func (b *Browser) pageMenuEntries(t *tab, m engine.ContextMenu) []menuEntry {
 					b.switchTab(cur)
 				}
 			}},
-			menuEntry{label: "Save image as…", disabled: b.dl.m == nil || !downloadableURL(img), act: func() { b.saveImage(img, m) }},
-			menuEntry{label: "Copy image address", disabled: b.clip == nil, act: func() { _ = b.clip.WriteClipboard(img) }},
+			menuEntry{label: "Save image as…", disabled: b.dl.m == nil || !downloadableURL(img), act: func() { b.saveURL(img, m) }},
 		)
+		if ic := b.imageClipboard(); ic != nil {
+			id, page := m.ID, t.page
+			es = append(es, menuEntry{label: "Copy image", disabled: !m.ImageLoaded, act: func() { copyImageToClipboard(page, id, ic) }})
+		}
+		es = append(es, menuEntry{label: "Copy image address", disabled: b.clip == nil, act: func() { _ = b.clip.WriteClipboard(img) }})
 		sep()
 	}
 	switch {
 	case m.Editable:
 		es = append(es,
+			menuEntry{label: "Undo", hint: accelLabel(false, "Z"), disabled: !m.CanUndo, act: cmd(engine.CmdUndo, "")},
+			menuEntry{label: "Redo", hint: redoLabel(), disabled: !m.CanRedo, act: cmd(engine.CmdRedo, "")},
+			menuEntry{sep: true},
 			menuEntry{label: "Cut", hint: accelLabel(false, "X"), disabled: !m.CanCut, act: cmd(engine.CmdCut, "")},
 			menuEntry{label: "Copy", hint: accelLabel(false, "C"), disabled: !m.CanCopy, act: cmd(engine.CmdCopy, "")},
 			menuEntry{label: "Paste", hint: accelLabel(false, "V"), disabled: !m.CanPaste, act: cmd(engine.CmdPaste, "")},
@@ -369,17 +392,28 @@ func (b *Browser) pageMenuEntries(t *tab, m engine.ContextMenu) []menuEntry {
 			es = append(es, menuEntry{label: "Spell check", sub: func() []menuEntry { return b.spellSubmenu(sm) }})
 		}
 	case m.Selection != "":
+		// Chromium: Copy, Search <engine> for "…", Print…
+		q := strings.Join(strings.Fields(m.Selection), " ")
 		es = append(es, menuEntry{label: "Copy", hint: accelLabel(false, "C"), act: cmd(engine.CmdCopy, "")})
+		if q != "" {
+			es = append(es, menuEntry{label: b.searchSelectionLabel(q), disabled: len(b.tabs) >= maxTabs, act: func() {
+				b.openSearchTab(q)
+			}})
+		}
+		es = append(es, menuEntry{label: "Print…", hint: accelLabel(false, "P"), act: func() { b.openPrint(t, false) }})
 	case m.LinkURL == "" && m.ImageURL == "":
 		es = append(es,
 			menuEntry{label: "Back", hint: altLabel("←"), disabled: !t.back, act: func() { b.userAction(t).Back() }},
 			menuEntry{label: "Forward", hint: altLabel("→"), disabled: !t.fwd, act: func() { b.userAction(t).Forward() }},
 			menuEntry{label: "Reload", hint: accelLabel(false, "R"), act: func() { b.reloadTab(t) }},
 			menuEntry{sep: true},
+			menuEntry{label: "Save as…", hint: accelLabel(false, "S"), disabled: !b.canSavePage(t), act: func() { b.savePage(t) }},
 			menuEntry{label: "Print…", hint: accelLabel(false, "P"), act: func() { b.openPrint(t, false) }},
-			menuEntry{label: "Select all", hint: accelLabel(false, "A"), act: cmd(engine.CmdSelectAll, "")},
+			menuEntry{sep: true},
+			menuEntry{label: "View page source", hint: accelLabel(false, "U"), disabled: !canViewSource(t.url), act: func() { b.viewSource(t) }},
 		)
 	}
+	es = b.epickMenuEntry(t, m, es) // picker.go
 	for len(es) > 0 && es[len(es)-1].sep {
 		es = es[:len(es)-1]
 	}
@@ -432,15 +466,17 @@ func downloadableURL(s string) bool {
 	return err == nil && (u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "data")
 }
 
-// saveImage downloads the image (a browser-initiated download).
-func (b *Browser) saveImage(img string, m engine.ContextMenu) {
-	u, err := url.Parse(img)
+// saveURL downloads a link or image of the page m was opened on (a
+// browser-initiated download: "Save link as…", "Save image as…").
+func (b *Browser) saveURL(raw string, m engine.ContextMenu) {
+	u, err := url.Parse(raw)
 	if err != nil || b.dl.m == nil {
 		return
 	}
-	req := download.Request{URL: u, UserInitiated: true}
+	req := download.Request{URL: u, UserInitiated: true, SaveAs: true}
 	if fu, err := url.Parse(m.FrameURL); err == nil && (fu.Scheme == "http" || fu.Scheme == "https") {
 		req.Initiator = fu
+		req.Frame = m.FrameURL != m.PageURL
 	}
 	if pu, err := url.Parse(m.PageURL); err == nil && (pu.Scheme == "http" || pu.Scheme == "https") {
 		req.TopLevel = pu
@@ -456,9 +492,9 @@ func init() {
 		Render: renderSpellSettings, Action: spellSettingsAction})
 }
 
-var spellSettingsTmpl = htmltemplate.Must(htmltemplate.New("spell").Parse(`<form action="about:settings" method="get">{{.C.Hidden}}<input type="hidden" name="op" value="toggle">
+var spellSettingsTmpl = htmltemplate.Must(htmltemplate.New("spell").Parse(`<form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}<input type="hidden" name="op" value="toggle">
 <div class="opt"><span class="lab">Check spelling when you type text on web pages<div class="desc">Misspelled words in text fields are underlined in red; right-click one for suggestions. Dictionaries are downloaded once from the LibreOffice dictionaries project and verified; your text never leaves this computer.</div></span><input type="checkbox" name="on"{{if .On}} checked{{end}}></div>
-<div class="btns"><input type="submit" value="Save"></div></form>
+</form>
 <table class="sites" style="margin-top:8px"><tr><th>Language</th><th>Dictionary</th><th>Licence</th><th>Status</th><th></th></tr>
 {{range .Langs}}<tr><td>{{.Name}} <span class="desc">({{.Lang}})</span></td><td>{{.ID}}</td><td>{{.License}}</td><td>{{.Status}}</td>
 <td><form action="about:settings" method="get" style="margin:0">{{$.C.Hidden}}<input type="hidden" name="op" value="remove-lang"><input type="hidden" name="lang" value="{{.Lang}}"><input type="submit" value="Remove"></form></td></tr>

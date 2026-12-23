@@ -14,14 +14,14 @@ func establishesFixedCB(b *Box) bool {
 	if len(cs.Transform) > 0 || !cs.Translate.None || !cs.Rotate.None || !cs.Scale.None {
 		return true
 	}
-	if len(cs.Filter) > 0 || !cs.Perspective.IsNone() && cs.Perspective.Unit != 0 && cs.Perspective.Unit != css.UnitNone {
+	if len(cs.Filter) > 0 || len(cs.BackdropFilter) > 0 || !cs.Perspective.IsNone() && cs.Perspective.Unit != 0 && cs.Perspective.Unit != css.UnitNone {
 		return true
 	}
 	if cs.Contain&(css.ContainLayout|css.ContainPaint) != 0 || cs.ContentVisibility != css.ContentVisibilityVisible {
 		return true // layout/paint containment (content-visibility implies both)
 	}
 	for _, w := range cs.WillChange {
-		if w == "transform" || w == "filter" || w == "perspective" {
+		if w == "transform" || w == "filter" || w == "backdrop-filter" || w == "perspective" {
 			return true
 		}
 	}

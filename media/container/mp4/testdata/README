@@ -14,3 +14,5 @@ pcm_ipcm_short.mp4    pcm_s16le in ISO MP4 (ipcm + pcmC), 8 kHz 0.3 s
 dash_v.mp4, dash_a.mp4  `ffmpeg -f dash -dash_segment_type mp4 -seg_duration 0.5` VP9 / Opus representations,
                       init segment + media segments concatenated (MSE byte streams)
 h264_sar_color.mp4    libx264 setsar=4/3, colr nclx (full range, BT.709 matrix), pasp
+av1_aac_emptymoov.mp4 libaom-av1 + aac, -movflags frag_keyframe+empty_moov+default_base_moof: empty av1C box
+                      (regression: the AV1 track was dropped)

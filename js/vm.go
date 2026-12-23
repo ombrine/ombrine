@@ -938,6 +938,19 @@ outer:
 					pc++
 					continue
 				}
+			case opEq, opNe:
+				// == / != on the shapes minified code is full of (0==(f&x),
+				// null!=e, a==b on strings): no conversions involved
+				if eq, ok := fastLooseEquals(stack[sp-2], stack[sp-1]); ok {
+					if op == opNe {
+						eq = !eq
+					}
+					sp--
+					stack[sp-1] = Bool(eq)
+					stack[sp] = Value{}
+					pc++
+					continue
+				}
 			case opLt, opGt, opLe, opGe:
 				if a, b := stack[sp-2], stack[sp-1]; a.kind == KindNumber && b.kind == KindNumber {
 					var r bool
@@ -1049,6 +1062,13 @@ outer:
 					sp--
 					pc += 2
 				}
+				continue
+			case opSwitchScan:
+				// (forward jumps only)
+				pc = vm.switchTarget(f, f.code.switches[insns[pc+2]], stack, stack[f.lb+int(insns[pc+1])], 0)
+				continue
+			case opSwitchResume:
+				pc = vm.switchTarget(f, f.code.switches[insns[pc+2]], stack, stack[f.lb+int(insns[pc+1])], int(insns[pc+3]))
 				continue
 			case opCaseJump:
 				eq, ok := fastStrictEquals(stack[sp-1], stack[f.lb+int(insns[pc+1])])
@@ -1404,6 +1424,10 @@ redispatch:
 	switch op {
 	case opNop, opLoopHint, opDebugger:
 		pc++
+	case opSwitchScan:
+		pc = vm.switchTarget(f, code.switches[insns[pc+2]], vm.stack, vm.stack[f.lb+int(insns[pc+1])], 0)
+	case opSwitchResume:
+		pc = vm.switchTarget(f, code.switches[insns[pc+2]], vm.stack, vm.stack[f.lb+int(insns[pc+1])], int(insns[pc+3]))
 	case opPop:
 		vm.sp--
 		vm.stack[vm.sp] = Value{}
@@ -3756,6 +3780,32 @@ func fastStrictEquals(a, b Value) (eq, ok bool) {
 		}
 	}
 	return false, false
+}
+
+// fastLooseEquals is IsLooselyEqual for the operand pairs that need no
+// conversion: equal kinds (strict equality), undefined/null against each
+// other, and undefined/null against any other primitive or a plain object
+// (false; an [[IsHTMLDDA]] object equals them). ok is false for the pairs
+// that convert (number/string, booleans, objects to primitives, bigints).
+func fastLooseEquals(a, b Value) (eq, ok bool) {
+	if a.kind == b.kind {
+		return fastStrictEquals(a, b)
+	}
+	an, bn := a.IsNullish(), b.IsNullish()
+	if !an && !bn {
+		return false, false
+	}
+	if an && bn {
+		return true, true
+	}
+	if !an {
+		a, b = b, a
+	}
+	// a is nullish, b is not
+	if b.kind == KindObject {
+		return b.ref.(*Object).flags&ofHTMLDDA != 0, true
+	}
+	return false, true
 }
 
 // icGet returns o's property through a get-site inline cache: an own data

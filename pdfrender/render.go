@@ -17,12 +17,14 @@
 package pdfrender
 
 import (
+	"container/list"
 	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"math"
 	"sync"
+	"weak"
 
 	"browser/gfx"
 	"browser/gfx/text"
@@ -42,6 +44,9 @@ type Options struct {
 	// Fonts provides substitutes for fonts that are not embedded. nil
 	// uses text.NewFontDB() lazily.
 	Fonts *text.FontDB
+	// Memory, when set, is charged for the parsed fonts and decoded
+	// images the renderer caches (both caches also have their own caps).
+	Memory Memory
 }
 
 // Renderer renders the pages of one document. Its methods are safe for
@@ -51,8 +56,11 @@ type Renderer struct {
 	doc  *pdfread.Document
 	opts Options
 
-	mu    sync.Mutex
-	fonts map[pdfread.Object]*pdfFont // keyed by Ref (or the dict pointer for direct fonts)
+	mu        sync.Mutex
+	fonts     map[pdfread.Object]*pdfFont // keyed by Ref (or the dict pointer for direct fonts)
+	fontLRU   *list.List                  // cached fonts, most recently used first (fontcache.go)
+	fontBytes int64
+	progs     map[progKey]weak.Pointer[fontProgram]
 
 	ocOnce sync.Once
 	ocOff  map[pdfread.Ref]bool // optional content groups off by default (optcontent.go)
@@ -62,7 +70,10 @@ type Renderer struct {
 
 // New returns a renderer for doc.
 func New(doc *pdfread.Document, opts Options) *Renderer {
-	return &Renderer{doc: doc, opts: opts, fonts: map[pdfread.Object]*pdfFont{}, imgs: newImageCache(96 << 20)}
+	ic := newImageCache(96 << 20)
+	ic.mem = opts.Memory
+	return &Renderer{doc: doc, opts: opts, fonts: map[pdfread.Object]*pdfFont{}, fontLRU: list.New(),
+		progs: map[progKey]weak.Pointer[fontProgram]{}, imgs: ic}
 }
 
 // Document returns the renderer's document.

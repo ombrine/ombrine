@@ -27,7 +27,8 @@ package engine
 // reason is recorded on its history entries for notRestoredReasons):
 // more than bfMaxEntries entries per page, more than bfPageBudget bytes
 // per page or bfProcBudget in the process (JS heap, decoded images and
-// fonts, DOM), bfTimeout after it was frozen, process memory pressure,
+// fonts, DOM; the JS heaps are measured before an entry is evicted for
+// that: bfMeasure), bfTimeout after it was frozen, process memory pressure,
 // too many queued tasks, an attempt to run script in it, a
 // BroadcastChannel message or an IndexedDB versionchange event for it
 // (webapi/bfcache.go), cookies or site data cleared (about:settings), its
@@ -59,6 +60,13 @@ var (
 	bfMaxDeferred = 4096 // tasks queued for a frozen document before it is evicted
 	bfPageBudget  = pick64(384<<20, 96<<20)
 	bfProcBudget  = pick64(1<<30, 192<<20)
+	// an entry over a byte budget is measured (JS heap reachability walk,
+	// off the event loop) bfMeasureWait after that is found, before it is
+	// evicted
+	bfMeasureWait = 50 * time.Millisecond
+	// bfWalkHook, if set, runs on the walking goroutine before a walk
+	// (tests)
+	bfWalkHook func()
 )
 
 var (
@@ -80,6 +88,9 @@ type bfState struct {
 	// ignored (Page.pushState), as Chromium ignores them from a document
 	// it has left.
 	leaving int
+	// measuring: a measurement of the entries' JS heaps is scheduled
+	// (bfMeasure)
+	measuring bool
 }
 
 // bfEntry is one cached top-level document and its frames.
@@ -94,6 +105,13 @@ type bfEntry struct {
 	epoch    uint64
 	// prefersDark is prefers-color-scheme when frozen (colorscheme.go)
 	prefersDark bool
+	// measured: bytes counts the JS heaps as measured after freezing, not
+	// the allocation estimate (bfMeasure)
+	measured bool
+	// walk is non-nil while a goroutine measures the entry's JS heaps
+	// (closed when done; walkJS is then the result)
+	walk   chan struct{}
+	walkJS int64
 }
 
 // docBF is what the cache needs to know about a top-level document's
@@ -229,6 +247,9 @@ func (p *Page) bfBlockers(top *docState, e *histEntry) []string {
 				add(s)
 			}
 		}
+		for _, s := range p.captureBFBlockers(d) { // capture.go: live camera/microphone/screen
+			add(s)
+		}
 	}
 	return r
 }
@@ -310,13 +331,29 @@ func (p *Page) bfFreeze(top *docState) {
 }
 
 // bfBytes estimates the memory a frozen document keeps alive: its JS heap,
-// decoded images and fonts, and DOM.
+// decoded images and fonts, and DOM. The JS heap figure is the runtime's
+// last measurement plus everything charged since, garbage included (a
+// large overestimate on script-heavy pages: amazon.fr results, 330 MB
+// charged for 90 MB reachable); bfMeasure walks the heap instead.
 func (d *docState) bfBytes() int64 {
 	var n int64
-	if r, ok := d.win.(interface{ Runtime() *js.Runtime }); ok && r.Runtime() != nil {
-		n += r.Runtime().MemoryUsage()
+	if rt := d.bfRuntime(); rt != nil {
+		n += rt.MemoryUsage()
 	}
-	n += d.mem.img.held() + d.mem.font.held()
+	return n + d.bfHostBytes()
+}
+
+// bfRuntime returns the document's script runtime, or nil.
+func (d *docState) bfRuntime() *js.Runtime {
+	if r, ok := d.win.(interface{ Runtime() *js.Runtime }); ok {
+		return r.Runtime()
+	}
+	return nil
+}
+
+// bfHostBytes is bfBytes without the JS heap.
+func (d *docState) bfHostBytes() int64 {
+	n := d.mem.img.held() + d.mem.font.held()
 	nodes := 0
 	for c := &d.doc.Node; c != nil && nodes < 1<<22; c = c.NextInTree(&d.doc.Node) {
 		nodes++
@@ -346,9 +383,99 @@ func (p *Page) bfEnforce() {
 		if len(p.bf.entries) <= bfMaxEntries && page <= bfPageBudget && bfProcBytes.Load() <= bfProcBudget {
 			break
 		}
+		if len(p.bf.entries) <= bfMaxEntries && slices.ContainsFunc(p.bf.entries, func(be *bfEntry) bool { return !be.measured }) {
+			// over a byte budget by the estimates: measure first
+			if !p.bf.measuring {
+				p.bfMeasureLater(0)
+			}
+			break
+		}
 		p.bfEvict(p.bf.entries[0], "cache-limit")
 	}
 	p.bfArm()
+}
+
+// bfMeasureLater schedules bfMeasure.
+func (p *Page) bfMeasureLater(try int) {
+	p.bf.measuring = true
+	time.AfterFunc(bfMeasureWait, func() { p.post("bfcache", func() { p.bfMeasure(try) }) })
+}
+
+// bfMeasure starts measuring the JS heaps of the unmeasured entries.
+//
+// The reachability walk costs about 2.5 ms per MB (234-400 ms on the
+// amazon.fr results page), too long for the event loop, so it runs on a
+// goroutine of its own: a cached runtime is frozen and nothing else uses
+// it (no script runs in a frozen window, its tasks are queued on the entry,
+// and what would run script evicts it through the loop first). The loop
+// waits for the walk before it touches the runtime again: bfEvict and
+// bfRestore call bfWaitWalk. The result is applied on the loop
+// (bfWalked), which enforces the budgets again.
+func (p *Page) bfMeasure(int) {
+	p.bf.measuring = false
+	for _, be := range p.bf.entries {
+		if be.measured || be.walk != nil {
+			continue
+		}
+		var rts []*js.Runtime
+		for _, d := range bfTree(be.ds) {
+			if !d.unloaded {
+				if rt := d.bfRuntime(); rt != nil {
+					rts = append(rts, rt)
+				}
+			}
+		}
+		done := make(chan struct{})
+		be.walk = done
+		go func() {
+			if h := bfWalkHook; h != nil {
+				h()
+			}
+			var n int64
+			for _, rt := range rts {
+				n += rt.MeasureMemory()
+			}
+			be.walkJS = n
+			close(done)
+			p.post("bfcache", func() { p.bfWalked(be, done) })
+		}()
+	}
+}
+
+// bfWalked applies a finished measurement of be (loop goroutine).
+func (p *Page) bfWalked(be *bfEntry, done chan struct{}) {
+	if be.walk != done || !slices.Contains(p.bf.entries, be) {
+		return // evicted or restored meanwhile (bfWaitWalk)
+	}
+	be.walk = nil
+	var n int64
+	for _, d := range bfTree(be.ds) {
+		if !d.unloaded {
+			n += d.bfHostBytes()
+		}
+	}
+	n += be.walkJS
+	bfProcBytes.Add(n - be.bytes)
+	be.bytes, be.measured = n, true
+	p.bfEnforce()
+}
+
+// bfWaitWalk waits for a measurement of be in progress (before the loop
+// uses or destroys its runtimes); abort cuts it short (eviction: the
+// result is not needed).
+func (p *Page) bfWaitWalk(be *bfEntry, abort bool) {
+	if be.walk == nil {
+		return
+	}
+	if abort {
+		for _, d := range bfTree(be.ds) {
+			if rt := d.bfRuntime(); rt != nil && !d.unloaded {
+				rt.Interrupt(nil) // the walk polls it (the runtime is destroyed next)
+			}
+		}
+	}
+	<-be.walk
+	be.walk = nil
 }
 
 // bfMemPressure reports process memory pressure: the Go heap near the soft
@@ -416,6 +543,7 @@ func (p *Page) bfEvict(be *bfEntry, reason string) {
 	}
 	p.bf.entries = slices.Delete(p.bf.entries, i, i+1)
 	bfProcBytes.Add(-be.bytes)
+	p.bfWaitWalk(be, true)
 	p.bfSetReasons(be.ds.gen, []string{reason})
 	be.deferred = nil
 	be.focus = nil
@@ -508,6 +636,7 @@ func (p *Page) bfRestore(idx int, pageInit bool) bool {
 	i := slices.Index(p.bf.entries, be)
 	p.bf.entries = slices.Delete(p.bf.entries, i, i+1)
 	bfProcBytes.Add(-be.bytes)
+	p.bfWaitWalk(be, false) // (its runtimes are about to run script)
 	ds := be.ds
 	if old := p.cur; old != nil {
 		p.saveScroll()

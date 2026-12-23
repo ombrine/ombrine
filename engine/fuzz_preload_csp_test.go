@@ -76,7 +76,13 @@ func fuzzScan(d *Doc, markup string, pieces int) []string {
 // scanner, whole and streamed in pieces. It must stay linear and never
 // panic. With FUZZ_PRELOAD_DIFF=1 the whole and streamed scans must also
 // request the same resources (budgets aside, they normally agree).
-func FuzzPreloadScan(f *testing.F) {
+func FuzzPreloadScan(f *testing.F) { fuzzPreloadScan(f, os.Getenv("FUZZ_PRELOAD_DIFF") == "1") }
+
+// FuzzPreloadScanDiff is FuzzPreloadScan with the whole-vs-streamed
+// differential check always on.
+func FuzzPreloadScanDiff(f *testing.F) { fuzzPreloadScan(f, true) }
+
+func fuzzPreloadScan(f *testing.F, diff bool) {
 	for _, s := range []string{
 		`<img src=a.png srcset="b.png 2x, c.png 300w" sizes="50vw"><base href="/sub/"><script src=x.js async></script>`,
 		`<picture><source srcset=s.webp type=image/webp media="(min-width:10px)"><img src=f.jpg></picture>`,
@@ -89,7 +95,6 @@ func FuzzPreloadScan(f *testing.F) {
 	} {
 		f.Add(s, uint8(7))
 	}
-	diff := os.Getenv("FUZZ_PRELOAD_DIFF") == "1"
 	f.Fuzz(func(t *testing.T, src string, pieces uint8) {
 		if len(src) > 1<<18 {
 			return

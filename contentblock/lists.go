@@ -139,6 +139,12 @@ func HTTPFetcher(l *netload.Loader) FetchFunc {
 		if resp.URL != nil && resp.URL.Scheme != "https" {
 			return nil, errors.New("contentblock: list redirected away from https")
 		}
+		for _, h := range resp.URLList {
+			// every hop: a cleartext hop could choose the final URL
+			if h == nil || h.Scheme != "https" {
+				return nil, errors.New("contentblock: list redirected through http")
+			}
+		}
 		return resp.Body, nil
 	}
 }

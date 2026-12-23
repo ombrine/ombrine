@@ -63,6 +63,11 @@ func addrInput(t *tab, typed string) string {
 // applyURL applies an OnURL update of t (UI goroutine).
 func (b *Browser) applyURL(t *tab, s string) {
 	t.url = s
+	if t.print != nil {
+		// re-render the preview: it closes if the page navigated to
+		// another document (engine.ErrPrintDocumentChanged; print.go)
+		b.schedulePrintRender(t, printDebounce)
+	}
 	b.siteZoomOnURL(t, s) // settings.go
 	if b.cur() == t && !b.addrFocus {
 		b.addr = addrText(s)

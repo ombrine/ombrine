@@ -89,8 +89,11 @@ type LinearGradient struct {
 	// ToCorner is set, the angle depends on the box: use AngleFor.
 	Angle    float64
 	ToCorner bool
-	CornerX  int // -1 left, +1 right
-	CornerY  int // -1 top, +1 bottom
+	// CornerX / CornerY name the corner of "to <corner>"; without
+	// ToCorner, a non-zero one is the side of "to <side>" (kept for
+	// serialization, as in Blink; Angle holds its angle).
+	CornerX int // -1 left, +1 right
+	CornerY int // -1 top, +1 bottom
 	Stops    []ColorStop
 	// Space is the interpolation color space given with "in" (canonical
 	// name, "" when omitted: srgb if all colors are legacy, else oklab);
@@ -132,6 +135,10 @@ func (g *LinearGradient) String() string {
 		first = "to " + strings.TrimSpace(x+" "+y)
 		if g.CornerX != 0 && g.CornerY != 0 {
 			first = "to " + x + " " + y
+		}
+	} else if g.CornerX != 0 || g.CornerY != 0 {
+		if g.CornerX != 0 || g.CornerY != 1 { // "to bottom" is the default
+			first = "to " + map[int]string{-1: "left", 1: "right"}[g.CornerX] + map[int]string{-1: "top", 1: "bottom"}[g.CornerY]
 		}
 	} else if g.Angle != 180 {
 		first = FormatNumber(g.Angle) + "deg"
@@ -722,6 +729,9 @@ func parseLinearGradient(v []ComponentValue, repeating, legacy bool, base string
 				return nil, false
 			}
 			setDirection(g, x, y)
+			if !g.toCorner {
+				g.cx, g.cy = x, y // "to <side>" serializes as such
+			}
 			consumed = true
 		}
 		if !hasInterp {

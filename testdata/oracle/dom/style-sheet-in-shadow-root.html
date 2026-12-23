@@ -1,0 +1,29 @@
+<!doctype html><meta charset=utf-8><title>style.sheet in shadow roots</title>
+<pre id=out></pre>
+<script>
+var R={};
+function t(name, mode, text, connectFirst) {
+  var host=document.createElement('div');
+  var root=mode?host.attachShadow({mode:mode}):host;
+  var wrap=document.createElement('div'); root.appendChild(wrap);
+  var st=document.createElement('style'); if(text) st.textContent=text;
+  if(connectFirst){document.body.append(host); wrap.appendChild(st);} else {wrap.appendChild(st); document.body.append(host);}
+  var ok;
+  try{ st.sheet.insertRule('.x{color:red}'); ok='ok rules='+st.sheet.cssRules.length; }catch(e){ ok='EXC '+e.message; }
+  R[name]=ok;
+}
+t('doc-empty', null, '', false);
+t('closed-shadow-empty', 'closed', '', false);
+t('open-shadow-empty', 'open', '', false);
+t('closed-shadow-text', 'closed', 'p{margin:0}', false);
+t('open-shadow-empty-connect-first', 'open', '', true);
+(function(){
+  var h=document.createElement('div'); document.body.append(h);
+  var r=h.attachShadow({mode:'closed'}); r.innerHTML='<style></style><p class=x>p</p>';
+  var h2=document.createElement('div'); document.body.append(h2);
+  var r2=h2.attachShadow({mode:'open'}); r2.innerHTML='<style></style><p class=x>q</p>';
+  r.querySelector('style').sheet.insertRule('.x{color:rgb(1, 2, 3)}');
+  R.applied=getComputedStyle(r.querySelector('p')).color+' '+getComputedStyle(r2.querySelector('p')).color+' '+r.styleSheets.length+' '+(r.styleSheets[0]===r.querySelector('style').sheet)+' '+(r.querySelector('style').sheet!==r2.querySelector('style').sheet);
+})();
+document.getElementById('out').textContent=JSON.stringify(R,null,1);
+</script>

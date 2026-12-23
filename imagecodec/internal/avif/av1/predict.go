@@ -204,7 +204,6 @@ func (d *decoder) predictInter(plane, x, y, w, h, candRow, candCol int) {
 	f := &d.fh
 	t := &d.tile
 	fs := d.frame
-	mp := &d.mvp
 	ib := t.scratch
 	o := d.miIndex(candRow, candCol)
 	rf := fs.RefFrames[o]
@@ -221,14 +220,6 @@ func (d *decoder) predictInter(plane, x, y, w, h, candRow, candCol int) {
 		}
 	}
 	postRound := 2*FILTER_BITS - (round0 + round1)
-	if plane == 0 && t.motion_mode == LOCALWARP {
-		n := min(mp.NumSamples, LEAST_SQUARES_SAMPLES_MAX)
-		t.LocalWarpParams, t.LocalValid = mc.WarpEstimation(mp.CandList[:n],
-			Block_Width[t.MiSize], Block_Height[t.MiSize], t.MiRow, t.MiCol, t.Mv[0])
-		if t.LocalValid {
-			_, _, _, _, t.LocalValid = mc.SetupShear(&t.LocalWarpParams)
-		}
-	}
 	subX, subY := 0, 0
 	if plane > 0 {
 		subX, subY = s.subsampling_x, s.subsampling_y
@@ -314,6 +305,20 @@ func (d *decoder) predictInter(plane, x, y, w, h, candRow, candCol int) {
 	}
 	if t.motion_mode == OBMC {
 		d.overlappedMotionCompensation(plane, w, h, round0, round1)
+	}
+}
+
+// localWarpParams computes LocalWarpParams / LocalValid of a LOCALWARP
+// block (the warp estimation step of 7.11.3.1, done once per block when
+// its mode info is complete; the parameters only depend on the block).
+func (d *decoder) localWarpParams() {
+	t := &d.tile
+	mp := &d.mvp
+	n := min(mp.NumSamples, LEAST_SQUARES_SAMPLES_MAX)
+	t.LocalWarpParams, t.LocalValid = mc.WarpEstimation(mp.CandList[:n],
+		Block_Width[t.MiSize], Block_Height[t.MiSize], t.MiRow, t.MiCol, t.Mv[0])
+	if t.LocalValid {
+		_, _, _, _, t.LocalValid = mc.SetupShear(&t.LocalWarpParams)
 	}
 }
 

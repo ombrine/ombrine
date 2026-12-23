@@ -1,0 +1,12 @@
+{
+  "title": "HTMLStyleElement.sheet is a CSSStyleSheet for a connected <style> inside a shadow root (insertRule works)",
+  "source": "dogfood: a consent manager calls style.sheet.insertRule() on a <style> in its closed shadow root",
+  "probes": [
+    {"js": "R['doc-empty']"},
+    {"js": "R['closed-shadow-empty']"},
+    {"js": "R['open-shadow-empty']"},
+    {"js": "R['closed-shadow-text']"},
+    {"js": "R['open-shadow-empty-connect-first']"},
+    {"js": "R.applied"}
+  ]
+}

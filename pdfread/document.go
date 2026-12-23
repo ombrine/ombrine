@@ -2,6 +2,7 @@ package pdfread
 
 import (
 	"bytes"
+	"container/list"
 	"errors"
 	"fmt"
 	"sort"
@@ -37,7 +38,10 @@ type Document struct {
 	xref        map[int]xrefEntry
 	trailer     Dict
 	cache       map[int]Object
-	objStms     map[int]*objStm
+	objStms     map[int]*objStm // nil value: being parsed or failed
+	objStmLRU   *list.List      // decoded object streams, most recently used first (values: stream numbers)
+	objStmBytes int             // decoded bytes held by objStms
+	structBytes int64           // object and xref stream bytes decoded over the document's life
 	loading     map[int]bool // objects being parsed (cycle detection)
 	recovered   bool         // xref rebuilt by scanning
 	pendingStms []int        // object streams found by recovery, not yet registered
@@ -51,6 +55,13 @@ type Document struct {
 	pages     []Ref // page objects in document order
 	pageDicts []Dict
 	pagesErr  error
+	pageIdx   map[Ref]int // page object -> index (first occurrence)
+
+	destsOnce sync.Once
+	destsIdx  map[string]Object // the catalog's /Names /Dests name tree, indexed once
+
+	outlineOnce sync.Once
+	outline     []*OutlineItem
 
 	// Warnings collects recoverable problems (bounded), for diagnostics.
 	warnMu   sync.Mutex
@@ -67,9 +78,23 @@ type objStm struct {
 	data []byte
 	offs map[int]int // object number -> offset in data
 	err  error
+	elem *list.Element
 }
 
 const (
+	// Structural stream budgets (object streams and xref streams are
+	// decoded outside any render budget, on behalf of the document):
+	// one object stream decodes to at most maxObjStmBytes (real ones are
+	// well under 1 MiB); decoded object streams are kept in an LRU of
+	// maxObjStmCacheBytes (objects parsed from them are cached on their
+	// own); one xref stream decodes to at most maxXrefStmBytes; and all
+	// of them together may decode maxStructDecoded bytes over the
+	// document's life, after which further object streams fail.
+	maxObjStmBytes      = 16 << 20
+	maxObjStmCacheBytes = 64 << 20
+	maxXrefStmBytes     = 64 << 20
+	maxStructDecoded    = 512 << 20
+
 	defaultMaxObjects = 4 << 20
 	maxXrefSections   = 1024
 	maxRefChain       = 32
@@ -86,7 +111,8 @@ func Open(data []byte, opts Options) (doc *Document, err error) {
 			doc, err = nil, fmt.Errorf("%w: internal error: %v", ErrFormat, r)
 		}
 	}()
-	d := &Document{data: data, cache: map[int]Object{}, objStms: map[int]*objStm{}, loading: map[int]bool{}}
+	d := &Document{data: data, cache: map[int]Object{}, loading: map[int]bool{}}
+	d.resetObjStmsLocked()
 	d.maxObjs = opts.MaxObjects
 	if d.maxObjs <= 0 {
 		d.maxObjs = defaultMaxObjects
@@ -116,7 +142,7 @@ func Open(data []byte, opts Options) (doc *Document, err error) {
 		}
 		d.mu.Lock()
 		d.cache = map[int]Object{}
-		d.objStms = map[int]*objStm{}
+		d.resetObjStmsLocked()
 		var err error
 		if d.recovered {
 			err = d.finishRecoveryLocked()
@@ -305,7 +331,7 @@ func (d *Document) readXrefStream(pos int) (Dict, error) {
 		return nil, err
 	}
 	s.plain = true // xref streams are never encrypted
-	data, err := d.decode(s, nil, false)
+	data, err := d.decodeStructural(s, maxXrefStmBytes)
 	if err != nil && len(data) == 0 {
 		return nil, err
 	}
@@ -393,7 +419,7 @@ func (d *Document) recoverLocked() error {
 	data := d.data
 	d.xref = map[int]xrefEntry{}
 	d.cache = map[int]Object{}
-	d.objStms = map[int]*objStm{}
+	d.resetObjStmsLocked()
 	trailer := Dict{}
 	var stmNums []int
 	pos := 0
@@ -765,15 +791,44 @@ func (d *Document) nextEndstream(pos int) int {
 	return -1
 }
 
-// objStmLocked returns the parsed object stream num (cached).
+// resetObjStmsLocked drops every decoded object stream.
+func (d *Document) resetObjStmsLocked() {
+	d.objStms = map[int]*objStm{}
+	d.objStmLRU = list.New()
+	d.objStmBytes = 0
+}
+
+// decodeStructural decodes an object or xref stream under its own budget
+// (at most max bytes) and the document's lifetime budget for structural
+// streams (PDF-1 of security review 3: these used to be decoded with no
+// budget, 256 MiB per filter stage, and retained).
+func (d *Document) decodeStructural(s *Stream, max int64) ([]byte, error) {
+	left := maxStructDecoded - d.structBytes
+	if left <= 0 {
+		return nil, errors.Join(ErrBudget, errors.New("structural streams decoded too many bytes"))
+	}
+	b := &Budget{MaxDecoded: min(max, left)}
+	data, err := d.decode(s, b, false)
+	d.structBytes += b.decoded.Load()
+	if errors.Is(err, ErrBudget) {
+		return nil, err
+	}
+	return data, err
+}
+
+// objStmLocked returns the parsed object stream num (cached in a
+// byte-bounded LRU; nil when it cannot be decoded).
 func (d *Document) objStmLocked(num int) *objStm {
 	if os, ok := d.objStms[num]; ok {
+		if os != nil && os.elem != nil {
+			d.objStmLRU.MoveToFront(os.elem)
+		}
 		return os
 	}
 	if len(d.objStms) > 1<<16 {
-		d.objStms = map[int]*objStm{}
+		d.resetObjStmsLocked()
 	}
-	d.objStms[num] = nil // cycle guard
+	d.objStms[num] = nil // cycle guard (and the cached failure)
 	e, ok := d.xref[num]
 	if !ok || e.kind != 1 {
 		return nil
@@ -782,8 +837,11 @@ func (d *Document) objStmLocked(num int) *objStm {
 	if !ok {
 		return nil
 	}
-	data, err := d.decode(s, nil, false)
+	data, err := d.decodeStructural(s, maxObjStmBytes)
 	if err != nil && len(data) == 0 {
+		if errors.Is(err, ErrBudget) {
+			d.warn("object stream %d: %v", num, err)
+		}
 		return nil
 	}
 	n, _ := Int(s.Dict["N"])
@@ -805,6 +863,20 @@ func (d *Document) objStmLocked(num int) *objStm {
 		}
 	}
 	d.objStms[num] = os
+	os.elem = d.objStmLRU.PushFront(num)
+	d.objStmBytes += len(data)
+	// evict the least recently used streams over the budget (not this
+	// one): they are decoded again if one of their objects is needed
+	// and not cached
+	for d.objStmBytes > maxObjStmCacheBytes && d.objStmLRU.Len() > 1 {
+		el := d.objStmLRU.Back()
+		old := el.Value.(int)
+		d.objStmLRU.Remove(el)
+		if o := d.objStms[old]; o != nil {
+			d.objStmBytes -= len(o.data)
+		}
+		delete(d.objStms, old)
+	}
 	return os
 }
 

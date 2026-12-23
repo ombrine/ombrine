@@ -10,7 +10,9 @@ Implemented in `engine/policy.go` (`navigationAllowed`,
 `netload` adds its own `file:` check (`Loader.FilePolicy`, default: only
 browser-initiated requests, or subresources and frames of `file:`
 documents, never their fetch/XHR) as a second layer; see "Local files and
-network access" below.
+network access" below. A top-level `file:` navigation that the table
+below allows from an internal page is sent to `netload` without an
+initiator (it is the browser's own, like a typed URL; engine/nav.go).
 
 **Browser-initiated** loads have no initiator document: address bar
 (`Page.Navigate`), command line, history traversal and reload. They may
@@ -37,7 +39,7 @@ subresources.
 | `about:search`, `about:history`, `about:bookmarks`, `about:settings` | blocked, except from an internal page (result paging, links between internal pages) | blocked |
 | other `about:*` (internal pages) | blocked | blocked |
 | `data:` | **blocked** (as Chrome: no renderer-initiated top-level data: navigation) | allowed |
-| `file:` | only from a `file:` document or an internal page (history/bookmark entries) | only from a `file:` document |
+| `file:` | only from a `file:` document or an internal page (history/bookmark entries; about:downloads opening a download's folder when no file manager can) | only from a `file:` document |
 | `view-source:` | blocked | blocked |
 | anything else (`chrome:`, `ftp:`, ...) | blocked | blocked |
 
@@ -285,17 +287,70 @@ opaque origin and are unreachable from web content (navigation table
 above).
 
 Actions that change the profile — removing a history entry or a
-bookmark, clearing browsing data — need both
+bookmark, changing a setting, clearing browsing data, acting on a
+download — are never URLs. On about:history, about:bookmarks,
+about:settings and about:downloads they go through the **internal page
+channel** (`engine/internalchannel.go`), a privileged path inside the
+engine that only these documents can use:
 
-* an internal page as the navigation's initiator (top-level), and
-* a single-use 128-bit random token embedded in the page that offered the
-  action (`newActionToken`/`consumeActionToken`, at most 64 outstanding).
+* Only a document in `channelPages`, top-level, committed from the
+  internal page generator (not an error page, interstitial or
+  view-source), has channel state (`docState.ipage`). Web content cannot
+  load, frame or navigate to these pages (tables above), and they run no
+  script, so the only events in them are the engine's trusted input
+  events; `nullWindow` calls only the engine's Go listeners.
+* The channel is entered only from the engine's own form submission
+  (`submitForm` → `ipageSubmit`, for a form of that document whose action
+  is the same page and that is POST or carries an `op`/`do` entry) and
+  from the trusted `change` event of a control in a
+  `data-apply="change"` form (settings apply per control). The engine
+  runs the page's action with the form's entries and the view parameters
+  of the URL (a per-page allowlist), rebuilds the page from its template
+  and updates the live DOM in place. Nothing is fetched, no history entry
+  is made, and the URL keeps no token or action parameter: a typed,
+  pasted, bookmarked, reloaded or history-traversed URL only shows a
+  view. Action parameters in a URL are ignored.
+* A submission needs transient user activation (a real press or key,
+  or an assistive technology's press action). Buttons marked
+  `data-guard` (confirmations of destructive actions: Clear data, Remove
+  all history of a site, Delete folder, Open a dangerous file) ignore
+  activations made less than 500 ms after the page was shown or after the
+  in-place update that inserted them (Chromium's input protection: no
+  double-click clickjacking), and consume the activation.
+* Every channel action and applied change (not only `data-guard`
+  buttons) ignores input made less than 500 ms after the page was shown
+  or after a live refresh (about:downloads) inserted, moved or removed
+  elements (`channelInputOK`, like Chromium's
+  InputEventActivationProtector). Without it a web page that shares the
+  tab's history calls `history.back()` on mousedown and the second click
+  of a double click lands on "Delete this day", a settings control or
+  "Keep" of a dangerous download (security review 3 IC-1), and a
+  download started by another tab pushes the rows of about:downloads
+  under the pointer (IC-2). An ignored change re-renders the form from
+  the profile, so the control never shows a value that was not applied.
+  Tests: `TestSec3BackClickInternalActions`, `TestSec3DownloadsRowShift`.
+* Results are toasts (fixed position: nothing shifts under the pointer)
+  and confirmations are modal dialogs; Escape presses the dialog's
+  `data-cancel` button.
 
-A typed, pasted, bookmarked, reloaded or history-traversed action URL
-therefore does nothing ("link expired"). Clearing browsing data is a
-two-step form (choose → confirm). Clearing covers history, cookies, the
-HTTP cache (memory + disk) and learned HSTS entries (the preload list
-stays); localStorage cannot be cleared yet (no profile API).
+Clearing browsing data is a dialog (about:settings#clear-data, opened by
+Ctrl+Shift+Delete) with Chromium's time ranges (last hour, 24 hours,
+7 days, 4 weeks, all time) and kinds: browsing history and download
+history by time; cookies by creation time, plus the stored data
+(localStorage, IndexedDB) of every site that set one of them or was
+visited in the range, and the network state; the HTTP cache (memory +
+disk) and learned HSTS entries (the preload list stays) have no usable
+times and are cleared entirely. Passwords and addresses are cleared on
+about:passwords and about:addresses.
+
+`about:passwords` and `about:addresses` (internalpages_passwords.go) still
+use the older scheme: an internal page as the navigation's initiator plus
+a single-use 128-bit random token embedded in the page
+(`newActionToken`/`consumeActionToken`, at most 64 outstanding). They adopt
+the channel by adding their builder to `channelPages` (calling it with
+the submitted form and a token check that is true for `ic.Action`) and
+their view parameters to `viewKeys`, and by dropping the token inputs;
+their POST forms then never navigate, so no body reaches session history.
 
 localStorage comes from the profile for tuple origins (keyed by the
 serialized effective origin); opaque origins have no storage and `file:`
@@ -310,8 +365,9 @@ warning. `internal/secfetch` applies netload's in-Fetch upgrades (mixed
 content autoupgrade, HSTS) before deciding tainting, so CORS/tainting and
 `Location` resolution use the URL actually fetched. WebSocket URLs are
 checked by the host extension `WebSocketURL` (engine/profilewire.go;
-webapi must call it, see webapi/TODO.md). Headless and text modes never
-open the on-disk profile.
+webapi must call it, see webapi/TODO.md). Headless mode and `-dump` never
+open the on-disk profile; the interactive text mode (`-text`, tui) opens
+it like the GUI (`-private`: in memory).
 
 ### Saved passwords and form autofill (engine/autofill.go)
 
@@ -392,9 +448,14 @@ Engine rules:
   it opens by itself (the page chooses when an offer fires): keys go on to
   the page until the user clicks into it; its buttons and Enter ignore
   input for 500 ms after it appears or changes. Saves run off the UI
-  goroutine.
+  goroutine. Without a keyring, Save keeps the login in memory (offered
+  for filling in this session, never dropped silently: a full list is an
+  error) and the bubble asks right away for a primary password, or for an
+  explicit second confirmation to store without encryption; closing it
+  keeps the login pending and the key icon brings the choice back.
 * `about:passwords` and `about:addresses` follow the profile-page rules
-  above (internal initiator + single-use token). Secret-carrying forms
+  above (internal initiator + single-use token; the channel once they
+  adopt it). Secret-carrying forms
   are POSTed; the engine zeroes and drops the body before the history
   entry is created, so reload, history and session restore never repeat
   them. Passwords appear in the page only in the response to a
@@ -694,8 +755,113 @@ as a browser-initiated POST. view-source reloads of a POST result use GET.
 `engine.TerminalSafe` escapes C0 controls except newline and tab, DEL, C1
 controls and bidi formatting characters (`\xNN`, `\u{NNNN}`) and replaces
 invalid UTF-8. It is applied to console output written to stderr (ui,
-cmd/browser, engine `Verbose`) and to text-mode and `-dump-dom` output
+cmd/browser, engine `Verbose`) and to `-dump` and `-dump-dom` output
 when stdout is a terminal.
+
+The interactive text mode (tui, tui/vt, platform/term) draws untrusted
+text (page text, titles, URLs, link labels, form values, option labels,
+alert/confirm/prompt messages, download names) only through
+`vt.Screen.Set`/`Text`, never by writing strings to the terminal:
+
+- Every rune goes through `vt.SafeRune`: C0 (including ESC, CR, LF, BS,
+  TAB), DEL, C1 (U+0080-U+009F, so 8-bit CSI/OSC/DCS), U+2028/2029,
+  surrogates, invalid runes and noncharacters become U+FFFD; format
+  characters (Cf: bidi embeddings, overrides and isolates, ZWJ, tag
+  characters) are dropped or replaced. A page therefore cannot emit
+  CSI/OSC/DCS sequences (cursor moves, colour changes, OSC 52 clipboard
+  writes, OSC 8 links, title changes, terminal queries whose replies would
+  be typed into the TUI) nor reorder the status line with bidi controls.
+  Bidi text is reordered by the layout (UAX #9) before it reaches the
+  grid, so the terminal receives visual order and needs no controls.
+- Combining marks are kept only after a base character, at most four
+  (no unbounded zalgo stacks); widths come from one table
+  (`vt.RuneWidth`, matching the cell font's `text.CellWidth`), and every
+  run of changed cells starts with an absolute cursor position, so a
+  width disagreement with the terminal cannot shift later output into
+  the status line or title bar.
+- The only escape sequences written are the Screen's own (SGR, CUP,
+  private modes for the alternate screen, mouse, bracketed paste, focus
+  and synchronized output). The window title is not set from the page.
+- Input: the decoder bounds pastes (`vt.MaxPaste`, 1 MiB) and pending
+  escape sequences; pasted text is cleaned (controls become spaces) before
+  it reaches a form field. Terminal settings are restored on exit and on
+  panics (`term.Restore`).
+- Origin (UI-01): the title row always starts with the page's real origin
+  (`tui/origin.go`: host for https, `http://host` otherwise, inner origin
+  of blob:, ASCII only, cut on the left so the registrable end of a long
+  host shows) in inverted bar colours, before the page title; the status
+  line marks link targets (`-> URL`) so that they cannot pass for the
+  location.
+- JS dialogs show the page's origin ("<origin> says", cut on the left),
+  are modal, and name the ways out on their frame: Esc cancels, Ctrl-C
+  cancels and blocks the page's further dialogs until the user navigates
+  (typed address, link/button activation, back/forward/reload keys; a
+  document the page loads itself, e.g. `alert(); location.reload()`, does
+  not end the block), Ctrl-Q quits. Other keys are ignored for 500 ms
+  after a page's dialog opens (Chromium's InputEventActivationProtector),
+  and only Enter/y mean OK.
+- `<a download>` and the `d` key go through the engine (click handling,
+  `Doc.TextDownload` = the GUI's Alt+click): its link-download rules
+  (schemes, same origin, sandbox, initiator frame, limiter) apply.
+- Non-UTF-8 terminals (T-5): when LC_ALL/LC_CTYPE/LANG is not UTF-8
+  (`engine.TerminalUTF8`; Windows consoles are switched to UTF-8), the
+  Screen writes ASCII only (`Screen.SetASCII`) and `TerminalSafe`
+  escapes every non-ASCII character, since UTF-8 continuation bytes
+  0x80-0x9F are C1 controls (CSI, OSC) to such a terminal.
+- While the TUI owns the terminal, stderr and the log package go to a
+  bounded buffer written through `TerminalSafe` after the TUI has left;
+  engine panic lines are sanitised too.
+- Tests: tui/vt (unit, `FuzzDecoder`, `FuzzScreen`: no foreign escape
+  sequences or controls in the output), tui `TestTUIEscapes` (a page
+  with ESC/CSI/OSC/RLO/C1 in its text and title through the whole TUI)
+  and `TestSec3*` (origin row, dialog loops and keys, download attribute,
+  ASCII mode).
+
+### Clipboard (engine/clipevents.go, clipboard_glue.go)
+
+- Pages read the clipboard only in the paste event of the user's own paste
+  command (Ctrl/⌘+V, context menu), at the focused document; the event's
+  DataTransfer is read-only and reads nothing once the event is over.
+  navigator.clipboard reads stay denied (no permission prompt yet).
+- Writes: the user's copy/cut events (page data set with setData, or the
+  selection), and script writes under transient activation
+  (webapi/clipboard.go). Every format is size-capped; the non-text formats
+  of the last copy are kept in process (16 MiB in all) and offered to a
+  paste only while the system clipboard still holds that copy's text.
+- The default paste into contenteditable inserts HTML only through an
+  allow list (pasteKeepTags/pasteAttrs): no script, style sheets, frames,
+  plugins, form controls, SVG/MathML, comments, ids, classes or event
+  handler attributes; links keep http(s)/mailto/tel/relative URLs and
+  images http(s)/data:image/relative sources. Paste size and node count
+  are bounded (cePasteLimit, pasteNodeLimit).
+- document.execCommand editing commands edit only the focused text
+  control or the editing host of the selection, nest at most 4 deep, and
+  fire no beforeinput.
+
+## Downloads (engine/downloads.go, package download; security review 3 DL-1..DL-7)
+
+- The engine passes the initiating document's effective origin
+  (`download.Request.InitiatorOrigin`; about:blank/srcdoc inherit their
+  creator's) with every download.
+- `<a download=NAME>`: the name applies only when every URL of the
+  response's redirect chain is same-origin with the initiator (data:
+  bodies keep it); otherwise Content-Disposition / the URL name the file,
+  as in Chromium (DL-1, `TestSec3DLRedirectName`).
+- The automatic-download permission is keyed like Chromium's
+  DownloadRequestLimiter: the initiator's origin, else the tab's
+  top-level origin; with no web origin at all (a data: or about:blank
+  top level) the answer lasts for that tab only. The prompt names that
+  site (DL-2, `TestSec3DLSrcdocPromptOrigin`).
+- Dangerous-file warning and Open refusal also look at the declared type
+  and the content (PE, ELF, Mach-O, .deb, RPM; scripts, .desktop and
+  Flatpak references when the name has no document extension); Open
+  re-reads the file's first bytes (DL-3, `download.DangerOfContent`).
+- A private profile's partial files are removed when it closes (DL-4);
+  the recorded referrer (list, mark of the web) is the Referer the
+  request carried under its referrer policy (DL-5).
+- Without a download manager (headless, embedders) a download response
+  is refused, never rendered (DL-7, `TestSec3DLNoManagerAttachment`),
+  like Chromium's headless default download behaviour "deny".
 
 ## Decoded image and web font budgets (SECURITY_STATUS.md top 6)
 
@@ -786,26 +952,412 @@ resource bounds are the defence, as for the image decoders.
   nothing (TestPDFViewerUntrustedClickIgnored).
 - Text from the PDF enters the DOM as text nodes and escaped attributes
   only (title, outline, text layer).
-- Budgets per render (pdfread.Budget): 20 M operators, 256 MiB decoded
-  stream bytes (128 MiB for text extraction; checked while inflating),
-  64 M image pixels, 2000 fonts, a 60 s deadline, and an interrupt
-  polled every 4096 operators that fires when the page is no longer
-  wanted or the document goes away. Recursion (forms, patterns, Type 3
-  glyphs, soft masks, annotation appearances) is capped at depth 12,
-  page trees and outlines at depth 64 with cycle detection, xref chains
-  at 1024 sections, objects at 4 M, PostScript calculator programs at
-  64 K tokens with a 100-entry stack and no loops, sampled functions at
-  4 M samples, CMaps at 128 K entries, tiling cells at 4 M pixels, mesh
+- Budgets per task (pdfread.Budget; one task is one page render or one
+  page's text extraction, not the document): 20 M operators, 256 MiB
+  decoded stream bytes (128 MiB for text extraction; checked while
+  inflating), 64 M image pixels, 4 G painted device pixels (fills,
+  strokes, text and shadings by clipped bounding box, blended or
+  soft-masked paints x4), 2000 fonts, a 60 s deadline (20 s for text and
+  print), and an interrupt that fires when the page is no longer wanted
+  or the document goes away. Deadline and interrupt are checked on every
+  batch of 64 operators and before every paint, so a task stops within
+  about one paint operation (they used to be polled per 4096 operators:
+  review 3 PDF-3). Recursion (forms, patterns, Type 3 glyphs, soft
+  masks, annotation appearances) is capped at depth 12, page trees and
+  outlines at depth 64 with cycle detection, xref chains at 1024
+  sections, xref entries at 4 M, PostScript calculator programs at 64 K
+  tokens with a 100-entry stack and no loops, sampled functions at 4 M
+  samples, CMaps at 128 K entries, tiling cells at 4 M pixels, mesh
   shadings per budget. CCITT, JBIG2 and JPX decoders check output sizes
   before allocating. Font programs: pdffont caps (64 MiB program, 65536
-  glyphs, charstring operation budgets).
-- Memory: page bitmaps are at most 16 M pixels (deeper zooms are
-  upscaled), at most two render workers, an LRU of 192 MiB of bitmaps per
-  viewer and a 96 MiB decoded-image cache per document. These are not
-  charged to the page image budget (imagebudget.go) yet.
+  glyphs, charstring operation budgets). A nil Budget charges nothing
+  (decoding then stops only at 256 MiB per filter stage); nothing on the
+  viewer's paths uses one.
+- Document structure (outside any task budget, run by `pdfread.Open` and
+  the viewer on the event loop): object streams decode to at most
+  16 MiB each and are kept in a 64 MiB LRU per document, xref streams to
+  64 MiB, and all of them together to 512 MiB over the document's life
+  (they used to be decoded with no budget and retained: review 3 PDF-1).
+  The outline is computed once (10000 items), named destinations are
+  resolved through an index of the /Dests name tree built once, page
+  references through a map, and name trees are bounded at 1 M entries
+  visited (review 3 PDF-5). `Open`, the page tree and the outline still
+  run synchronously and cannot be interrupted; their cost is bounded by
+  these caps, not by time.
+- Memory: page bitmaps are at most 16 M pixels and at most 8 viewports
+  of device pixels (1 M pixels minimum), whatever the zoom the URL
+  fragment asks for, so tiny or invisible frames get small bitmaps;
+  deeper zooms are upscaled. Each viewer has an LRU of 192 MiB of
+  bitmaps, and the bitmaps, the renderer's decoded-image cache (96 MiB
+  per document) and its parsed-font cache (64 MiB per document, by
+  bytes: programs shared between font objects that use one stream,
+  TrueType programs cut to their table directory, glyph outlines
+  counted) are charged to the page and process image budgets
+  (imagebudget.go); a bitmap that does not fit is dropped and not
+  requested again until image bytes are released in the page (review 3
+  PDF-2, PDF-4). At most two render workers per viewer and at most 2-4
+  page renders at once in the process. Print bitmaps (print and print
+  preview) are rendered on the event loop at print resolution with a
+  20 s deadline, up to 96 MiB per viewer, and are not charged yet.
+- Downloads: the toolbar's Download button of a viewer in a frame is a
+  download of that frame's document (refused in a frame sandboxed
+  without allow-downloads, subject to the automatic-downloads limiter);
+  only a top-level viewer's button is browser-initiated. Link targets
+  (annotations and outline) are http(s) URLs with a host and without
+  credentials, or mailto, and carry `rel="noopener noreferrer"`
+  (review 3 PDF-6, PDF-7).
 - Hostile structure is never fatal: broken xref tables are rebuilt by
   scanning, damaged content streams render up to the damage, and every
   render/text extraction recovers from panics into an error.
 - Fuzz targets: pdfread FuzzOpen/FuzzFilters/FuzzContent, pdfrender
   FuzzRender/FuzzPSCalculator/FuzzCMap, plus the pdffont, ccitt, jbig2
   and jpx targets.
+
+## New tab page (engine/newtabpage.go)
+
+`about:newtab` is an internal page like the others (no scripts, opaque
+origin, web content cannot navigate to or frame it: "other about:*" in the
+policy table). It is built from a fixed html/template: tile titles are
+escaped, tile links are http(s) URLs without credentials, favicons are
+inlined as `data:image/png` URLs encoded from the profile's raw favicon
+pixels (no decoder involved), and the search form's action is the
+profile's search engine URL (validated http(s) template) or
+`about:search`. It has no actions and no tokens. Private profiles
+(`profile.Profile.Private`) get only a static explainer, never history.
+`Page.RestoreHistory` (engine/sessionhist.go) only restores http, https,
+file and about: entries (as profile sessions do) and loads the current
+entry as a browser-initiated traversal: no initiator, so internal-page
+actions are never triggered by a restored URL.
+
+## Agent control (MCP) (packages mcp, agent; engine/agentapi*.go; ui/agent*.go)
+
+The browser embeds a Model Context Protocol server so AI agents can
+drive and inspect it (user documentation: MCP.md). It is a remote-control
+surface on the user's browser, so it is off unless explicitly started,
+and every capability is scoped, bounded and logged.
+
+### Modes and isolation
+
+- **Isolated (stdio, `browser -mcp`)**: the agent launches the browser
+  and talks over the process's stdin/stdout; no socket is opened. The
+  default profile is a fresh in-memory profile (nothing read from or
+  written to disk); `-profile DIR` uses that profile explicitly. Headless
+  unless `-headed`, which shows the "controlled by an agent" bar.
+- **Attached (Streamable HTTP)**: lets an agent drive the user's running
+  GUI browser and profile. Off by default; enabled in about:settings
+  ("AI agent control"), which only internal-page channel submissions with
+  a user gesture can change. The listener binds 127.0.0.1 only
+  (`mcp.ListenLoopback`).
+
+### Attached-mode transport checks (mcp/http.go)
+
+Every request must carry `Authorization: Bearer <token>`; the token is
+32 random bytes, shown only in about:settings (an internal page: no
+scripts, opaque origin, not readable by agent tools), compared in
+constant time, regenerable. Requests with an `Origin` header are refused
+(403): every fetch a web page makes carries one, so pages, including
+ours, cannot reach the endpoint even with a leaked token through CORS
+tricks. `Host` must be `127.0.0.1:<port>`, `localhost:<port>` or
+`[::1]:<port>` (DNS rebinding). Only `POST` with `Content-Type:
+application/json` is accepted (no CORS simple requests; no CORS headers
+are ever sent). netload's local network protection independently blocks
+public pages from loopback.
+
+### Sessions, approval and scopes
+
+- Each new agent session in attached mode needs the user's approval in a
+  chrome-modal dialog (trusted input only, 1 s input guard, 2 min timeout
+  = deny). The client's self-reported name is shown as unverified; it is
+  never a security input. Legacy (initialize-based) clients get one
+  approval per protocol session; stateless (2026-07-28) clients get a
+  grant keyed by token + client label that ends on Stop, Disconnect,
+  15 minutes of inactivity or browser exit.
+- Scopes: `inspect` (read pages), `interact` (navigate, tabs, input,
+  dialogs, emulation), `eval` (JavaScript), `storage` / `storage.write`
+  (cookies and Web Storage; sensitive request/response headers such as
+  Cookie and Set-Cookie are hidden from network inspection without
+  `storage`), `upload` (files from one configured folder),
+  `browser_data` (history, bookmarks, downloads), `all_tabs` (tabs the
+  agent did not open). Attached approval grants inspect + interact; the
+  others are opt-in checkboxes or a later per-scope prompt. Isolated
+  sessions default to inspect, interact, eval, storage, storage.write
+  (`-mcp-scopes`); upload needs `-mcp-upload-dir`; browser_data needs an
+  explicit `-profile` and scope.
+- While a session is live, every window shows a persistent bar in the
+  browser chrome (outside the page area, so pages cannot draw or cover
+  it) with the client label, an action count, Activity and Stop; Stop
+  ends every session at once. Agent-owned tabs are marked in the tab
+  strip.
+
+### Untrusted page content
+
+Everything derived from a page (snapshots, text, titles, URLs, console
+messages, network data, evaluation results, dialog messages) is
+returned inside `<untrusted-page-content id="R">…</untrusted-page-content
+id="R">` blocks with a fresh random id per block; the tag name inside the
+payload is defanged, and control and bidi formatting characters are
+stripped (agent/untrusted.go). The server instructions tell the model to
+treat such blocks as data. Page content has no way to issue MCP calls:
+there is no JavaScript binding, stdio belongs to the parent process, and
+the HTTP endpoint is closed to pages as described above.
+
+### No internal pages, no local files
+
+Navigation tools accept only http(s), about:blank (and data: in
+isolated mode); `file:` needs `-mcp-allow-file`. Reading tools refuse
+tabs showing internal pages (`about:*` other than blank/srcdoc,
+`view-source:`, `chrome:`): about:settings, about:passwords and the
+others can never be read or driven by an agent, and tab lists hide their
+titles and URLs. Uploads read only regular files inside the configured
+folder after symlink resolution (`..`, absolute paths and links leaving
+it are refused), at most 50 MB per call.
+
+### Limits
+
+Per-message size (4 MiB) and JSON depth (64) caps, bounded concurrent
+and queued requests per session, a token-bucket rate limit on tool calls,
+result size caps (text 100k chars by default, 1M max; screenshots at
+most 4096 px per side and 5 MB; network bodies 256 KiB for the newest
+100 text responses; eval results 256 KiB), bounded waits (wait_for 60 s,
+CPU profiles 30 s, one at a time), bounded recorder rings (1000 console
+messages, 1000 requests per tab), 16 popup tabs in the headless browser.
+The JSON-RPC decoder, stdio server and HTTP handler are fuzzed
+(mcp FuzzDecode, FuzzServeStdio, FuzzHTTP).
+
+### Audit log
+
+Every tool call, allowed or refused, and every permission decision is
+logged (time, session, client label, tool, redacted arguments, target
+URL, outcome, duration): typed text and form values are logged as
+lengths, evaluated sources cut at 200 characters. The log is kept in
+memory (1000 entries), printed to stderr in stdio mode (and appended to
+`-mcp-log FILE`), shown in about:settings and the indicator's Activity
+view in attached mode, and readable by the agent as
+`browser-go://audit-log`.
+
+## Hardware and OS video codecs (media/codec/video/hw)
+
+Video decode and encode for H.264 and HEVC go to the operating system's
+codecs, which run native code in the browser process (no sandbox). The Go
+side treats them as an untrusted, fallible parser of untrusted input:
+
+- **Native surface.** Windows: Media Foundation transforms (mfplat.dll,
+  the Microsoft H.264/HEVC/VP9/AV1 decoder MFTs and the H.264 encoder MFT,
+  plus the GPU driver's DXVA path through d3d11.dll) called through
+  `syscall` and COM vtables (`media/codec/video/hw/mf`). macOS:
+  VideoToolbox, CoreMedia, CoreVideo and CoreFoundation through purego
+  (`platform/darwin/vt`, adapter `media/codec/video/hw/vt`). Linux: VA-API
+  and V4L2 (the Linux seat's `platform/vaapi`, `platform/v4l2m2m`). No cgo.
+  `BROWSER_HWCODEC=off` disables every OS codec (pure-Go VP9/AV1 decoders
+  remain; H.264/HEVC then have no decoder), `=software` keeps only OS
+  software codecs, `=hardware` only GPU paths.
+- **Pre-parsing.** Before any byte reaches an OS decoder, a pure-Go parser
+  (`media/codec/video/h264`, `media/codec/video/hevc`, fuzzed) splits NAL
+  units with caps (16 MiB per NAL, 4096 NALs per access unit, 1024 slices
+  per picture), parses every SPS/PPS and slice header with range checks,
+  and rejects: dimensions over the media caps (`video.Options` limits) or
+  the level's MaxFS, unknown levels and profiles, more than 16 reference
+  frames, bit depths and chroma formats the backend does not declare,
+  data partitioning, slice groups (FMO), slices of different pictures in
+  one access unit (except the two fields of one frame), and non-key starts. SEI, SVC/MVC and reserved NAL units
+  are dropped, not forwarded. The decoder only sees re-framed, validated
+  access units with the parameter sets the parser accepted.
+- **Containment.** Each backend call runs with a deadline (5 s; probes
+  3 s, and start-up waits at most 300 ms for them): a wedged session is abandoned and the
+  stream fails over to the next backend or fails with ErrUnsupported.
+  Panics in Go adapter code are recovered. Backend output is checked
+  (NV12 plane bounds against the locked buffer size, pitch, frame size
+  against the validated SPS, at most 64 frames per input); encoder output
+  is re-validated by the same parser (Constrained Baseline when
+  negotiated, NAL size limit for packetization-mode 0) before it is sent.
+- **Memory.** Decoded frames are copied out of OS buffers (CPU readback)
+  and charged to a process-wide budget (1 GiB, 256 MiB on 32-bit; the
+  engine can install its image budget with `hw.SetAccountant`); a frame
+  that does not fit fails the decode. Charges are refunded on
+  `Frame.Release` or by a GC cleanup.
+- **Residual risk.** A memory-safety bug in an OS or driver decoder fed
+  a valid-looking stream is outside Go's control; the pre-parser narrows
+  the reachable syntax but cannot verify the macroblock layer. Hardware
+  paths add the GPU driver to the attack surface. Users who need to avoid
+  it set `BROWSER_HWCODEC=off`.
+
+## WebRTC, capture and permissions (engine/permissions.go, permpolicy.go, capture.go, rtc.go, tabcapture.go; ui/permission.go, capturebar.go, screenpicker.go)
+
+Camera, microphone and screen capture and RTCPeerConnection (videoconferencing
+design, section b'; guideline IDs BG-02, UI-02, UI-03, MEDIA-01). Owner:
+PERM-UI.
+
+### Exposure
+
+- Everything is behind the WebRTC pref (`rtc.Prefs.Enabled`, profile prefs
+  section "webrtc", about:settings "Camera, microphone and WebRTC"), off by
+  default until the M2 gate and a security review (D5). Pages without a
+  profile use `SetDefaultRTCPrefs` (tests, demos).
+- `navigator.mediaDevices` only in secure contexts: the document and every
+  ancestor must have a non-opaque, potentially trustworthy origin
+  (`secureContextChain`; http://localhost and 127.0.0.1 count). Opaque
+  origins (sandboxed frames without allow-same-origin, data:), internal
+  pages, view-source and the PDF viewer get no capture and no
+  RTCPeerConnection (`webHost.CaptureAvailable`, `webHost.RTCEnv`).
+- RTCPeerConnection: secure contexts only unless the user turns on
+  "Allow calls on insecure pages" (D3, stricter than Chromium). Without an
+  installed network (`SetRTCNet`) the global is hidden.
+
+### Permission flow (engine/capture.go, permissions.go)
+
+1. **Requester binding.** Checked for the calling document at call time:
+   current (fully active, not unloading), secure context chain,
+   Permissions Policy (below), a top-level origin. Results are delivered
+   as tasks of that document only while it is still current; tracks opened
+   for a document that went away are stopped, never handed out.
+2. **Whose permission.** The top-level origin's: a delegated frame asks
+   with `PermissionRequest.Origin` (the frame) and `TopOrigin`; the prompt
+   names the top-level origin and says which embedded origin asks.
+   Decisions are stored per top-level origin (serialized origin, not
+   site) for camera and microphone (allow/block) in the profile prefs
+   section "mediaPermissions" (bounded: 400 origins, 200 embargo records,
+   64 KiB; hostile or malformed entries are dropped on load). Private
+   profiles keep prefs in memory, so nothing reaches disk. "Allow this
+   time" grants the current document only (and, for the ICE address
+   policy, the page's top-level origin until the page closes). Display
+   capture is never remembered.
+3. **No UI means no.** `Config.OnPermissionRequest` nil denies
+   (headless, tests, embedders). Prompts are drawn by the browser
+   (ui/permission.go: bubble under the address bar; ui/screenpicker.go:
+   tab-modal picker), never in page content; the origin is the address
+   bar's form (punycode, ASCII only); device labels and window titles are
+   stripped of control and bidi characters and clipped. Input is ignored
+   for 500 ms after a prompt appears or changes layout
+   (`permInputDelay`, Chromium's InputEventActivationProtector); the bubble
+   takes no keys until clicked, its keyboard default is Block, Enter never
+   allows; Escape dismisses. Only the selected tab's prompt is shown.
+4. **Abuse limits.** A hidden tab does not prompt (requests wait in a
+   per-page queue of at most 8 until the tab is shown, and are dropped if
+   their document goes away; `PermissionRequest.Cancel` withdraws a shown
+   prompt). One prompt per page at a time; a request asking no more than a
+   pending one shares its answer. Three dismissals for an origin and kind
+   embargo it for 7 days (denied as "Permission dismissed" without UI;
+   about:settings shows and resets it). At most 5 prompts per document per
+   minute. After a denial or dismissal the document needs transient
+   activation to prompt again. getDisplayMedia needs and consumes transient
+   activation (the engine consumes it in `RequestDisplayCapture`).
+   getUserMedia may prompt without a gesture from the visible tab
+   (pre-join pages ask on load), as in Chromium.
+5. **Devices.** Enumeration, OS permission (`platform.RequestOSCapturePermission`,
+   only after our prompt was accepted; an OS refusal is NotAllowedError
+   "Permission denied by system") and opening run off the page loop with
+   recover. No device of a requested kind: NotFoundError before any prompt.
+   `enumerateDevices` before permission returns one entry per kind with
+   empty id, label and group; after permission, labels and ids that are
+   HMAC-SHA256(profile salt, top-level origin, backend id), so ids differ
+   across origins; the salt is random per profile (per session in private
+   profiles) and is rotated by `ResetMediaDeviceIDs` (about:settings; to be
+   called when cookies and site data are cleared, engine/TODO.md). A
+   deviceId constraint only matches the calling origin's ids. devicechange
+   reaches documents of a visible page or holding a live capture; others
+   get it when the page is shown.
+6. **Indicators and revocation.** The capture registry (`pageCapture`,
+   its own mutex) tracks every opened source per document; the indicator
+   state (`Config.OnCaptureState`, `Page.CaptureState`) is derived from
+   sources that have not ended, so it clears only when the device is
+   really closed. The UI shows a badge on the tab (background tabs too),
+   an address-bar capture icon with Stop, and a persistent "Sharing ..."
+   bar with Stop sharing; none of it is page-controlled.
+   `Page.StopCapture`/`StopDisplayCapture` stop the sources from outside
+   the page (tracks end, no way to refuse). Navigation, frame removal and
+   page close end the document's captures and withdraw its prompts
+   (`captureDocGone` from `docState.destroy`, `captureClose` from
+   `Page.Close`); a document with a live capture or a pending prompt is
+   kept out of the back/forward cache.
+
+### Permissions Policy (engine/permpolicy.go)
+
+`camera`, `microphone` and `display-capture` have the default allowlist
+'self'. A cross-origin frame needs `allow="camera"` (etc.) on its frame
+element at every level; a feature disabled in a document is disabled in
+its descendants. The `Permissions-Policy` header (Structured Field
+dictionary) restricts a document, and a feature it declares must list a
+child's origin for delegation to that child. 'src' is the frame's declared
+origin (src URL's origin; parent's for srcdoc/about:blank; opaque for
+sandboxed frames without allow-same-origin), so a delegated frame that
+navigates to another origin loses the feature. Parsing is bounded (32 KiB
+of header, 256 members, 64 allowlist entries) and fuzzed
+(`FuzzPermissionsPolicyHeader`, `FuzzAllowAttribute`); a header that does
+not parse is ignored with a console error (Chromium). Deviations: the
+allow attribute is read when the check runs, not snapshotted at
+navigation (only the parent, which must already hold the feature, can
+change it); Feature-Policy is not supported. navigator.permissions.query
+reports "denied" for a policy-disabled feature.
+
+### Display capture
+
+"This tab" (`tabcapture.go`) copies the page's own rendered frames (page
+content only, no browser chrome; 15 fps by default, at most 30, frames up
+to 3840 px) and needs no OS capture; it is muted while the tab is hidden.
+It exposes cross-origin frame content of the tab, which is why it is
+confirmed in the picker every time and never remembered. OS screens and
+windows come from `platform.ScreenCapture` (titles shown only in the
+browser picker; the page gets "screen:0:0" / "window:<id>:0" labels), or
+the OS picker on Wayland/macOS.
+
+### Network policy (engine/rtc.go)
+
+`pc.Env.Policy` is recomputed at gathering time from the prefs
+(`rtc.Prefs.BasePolicy`): without camera or microphone permission for the
+top-level origin only the default route with mDNS host names (RFC 8828
+mode 2); with it, all interfaces; "public address only" and "relay or
+proxy only" prefs; with a proxy configured, relay over the proxy only
+(D4). `Policy.Block` refuses port 0, Fetch bad ports for STUN/TURN
+servers, cloud metadata addresses, loopback destinations unless the
+document is loopback, and private-address servers named by a public
+document; host names are rechecked on the resolved address by rtc/ice.
+Each page has a level of the WebRTC resource budget (`rtc.Budget`, page
+caps of `rtc.DefaultLimits`).
+
+### Residual risks
+
+- Hooks the UI relies on run in the browser process with no sandbox; a
+  memory-safety bug in a capture backend reaches everything (design b').
+- The ICE address policy grant from "Allow this time" lasts until the page
+  closes, not until the document goes away.
+- Hidden tabs that hold a live capture keep it (as in Chromium); only the
+  indicator and Stop are offered.
+
+## Printing and spell checking (engine/print*.go, ui/print*.go, spell, internal/ipp; security review 3 PS-1..PS-7)
+
+- Spell-check language: the page's `lang` reaches the checker only if it
+  can be a language tag (at most 35 bytes of `[A-Za-z0-9_-]`,
+  engine/spellcheck.go `spellLangTag`, also for the context menu), and
+  `spell.NormalizeLang` reduces it to the primary subtag plus region
+  before dictionary selection. The checker's result cache is keyed by the
+  selected dictionary set (a short index), never the lang string, and is
+  bounded by entries (50000) and key bytes (4 MiB) as a two-generation
+  LRU; words over 256 bytes are not cached.
+- What is printed is what was previewed: a print session is bound to the
+  document it opened on (`Page.printDoc`). Each preview inside a session
+  keeps its laid-out job; the UI prints with
+  `PrintSettings.PreviewJob`, which renders that job (no new layout) and
+  fails with `ErrPrintPreviewStale` if the settings differ or a newer
+  preview exists. After the page navigates, previews and prints fail with
+  `ErrPrintDocumentChanged` and the UI closes the preview (it re-renders on
+  every URL change); the old document gets no afterprint and its session
+  count is reset. Save is unavailable while the preview of the current
+  settings is loading (Chromium disables Print then).
+- Keyjacking: Save/Print ignores activation (Enter, Space, click) for 500
+  ms after the preview opens or the remembered printer gets selected
+  (Chromium's InputEventActivationProtector interval); an ignored attempt
+  restarts the interval, so a held or hammered key never prints.
+  window.print() rules unchanged (sandbox without allow-modals, unload,
+  1/s engine limit, UI throttle 3 then backoff); no activation required,
+  as in Chromium.
+- Preview bitmaps: at most 2400 device px wide and 4 M px per page (the
+  scale is lowered for a huge @page size; the UI also derives the scale
+  from the job's page width), at most 192 MiB per PrintPreview call
+  (fewer pages, `PrintInfo.Truncated`).
+- Generated PDFs carry link actions only for http, https, mailto, links
+  into the printed document, and file: links of file: documents.
+- Remaining: the per-call bitmap budget is not a process-wide budget
+  (several tabs can each hold a preview); Save as PDF does not go through
+  download.Manager (no DirAllowed check before writing, no
+  mark-of-the-web); `$CUPS_SERVER` may name a remote host spoken to over
+  plain HTTP; the page title is the job name in private windows too.

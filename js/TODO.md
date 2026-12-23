@@ -915,3 +915,83 @@ slow layer (both addressed since: `opArrayLit` builds such a literal in
 one allocation, and `newarray` has a fast case). The widget fails and
 retries here, and so does headless Chromium on the same page (not a perf
 problem).
+
+## Allocation (gcgap, 2026-12-23)
+
+- Done: keyed stores (`o[k] = v`, vm.putElem) that would create a new,
+  uncached shape on an object with >= keyedDictProps (16) named
+  properties turn it into a dictionary first (Object.noteKeyedAdd; V8
+  does the same past ~12 out-of-object keyed adds). discord.com built
+  ~6M one-off shapes per run (withProp + lookup index rebuilds +
+  props copies, ~4 GB). TestKeyedDict.
+- Done: Object.keys/values/entries on dictionaries walk the props
+  directly (enumerableDict) instead of ownKeys + a descriptor per key;
+  keys of a dictionary listed twice at the same Shape.version are cached
+  (Shape.enum/enumVer, dictListed marker).
+- Left (discord, after the above): dictionary growth in addSlot (props,
+  index map, slots: ~1.9 GB, maps built key by key, often copies of big
+  maps via for-in loops); objects with < 16 keyed props still make
+  one-off shapes (2.4M per run); Object.keys still allocates a jsString
+  per key and call for unchanged-then-changed dictionaries
+  (PropertyKey.toValue/wstr); propIC.addPoly allocates a 488-byte polyIC
+  per site going polymorphic (0.5 GB); newFlatString/newFlatStringKnown
+  ~1.8 GB over the 9 heavy perfbench scenarios; newObjectSlots 1.1 GB;
+  makeClosure 0.6 GB; js/syntax slabs 0.6 GB.
+- Done (gcgap round 2): non-ASCII strings made from UTF-16 units
+  (Substring of a non-ASCII string, newStringFromUnits: fromCharCode,
+  case mapping, ...) keep only the units; `left == unitsLeaf` marks them
+  (so every `left == nil` flat-string fast path skips them) and flat()
+  builds the WTF-8 on first use; nb is exact (wtf8LenOfUnits). Compare,
+  IndexOf, At, units and stringBuilder.appendStr work on the units
+  directly; concatStrings converts its operands first. TestUnitsOnlyStrings;
+  test262 failure list unchanged. Like ropes, a units-only string is
+  converted lazily without synchronization: strings handed to another
+  goroutine should be flat (codecache copies its constants with flat()).
+- Left (code metadata diet, Fable's item 6, not started: codecache.go,
+  lazy.go and bytecode.go were being edited by another agent): cloneCode
+  could share the immutable part of FuncCode and copy only the mutable
+  fields; an uncalled function could be a small stub instead of a 544-byte
+  FuncCode + lazyFunc + frontier (-60-80 MB live at amazon's peak).
+
+## Memory-accounting walk stalls on big pages (dogfix3-freeze, 2026-12-23)
+
+- memacct.go's fast path skips the reachability walk only while the whole
+  process heap (heapObjectBytes, garbage included) fits in the runtime's
+  1 GiB limit. On tumblr/twitch the driver's process heap is ~1.2 GB
+  (images, layout, garbage), so walks run on the main thread: one walk
+  measured live=371 MB in 1.26 s (tumblr post open, inside the 4 s freeze);
+  twitch Back: 2.2 s of memWalker.run in a 7.9 s popstate handler. Ideas:
+  a cheaper walker (the seen map and reflect walking of host objects
+  dominate), deferring the walk to the end of the task when charges alone
+  (live + alloc) are still under the limit, or a bound that does not
+  count other tabs' and the engine's memory.
+
+## Interaction freezes and Cloudflare challenges (dogfix3-freeze, 2026-12-23)
+
+Done: `==`/`!=` fast path in run1 (fastLooseEquals; they always went to
+the slow layer before); switch dispatch tables (opSwitchScan /
+opSwitchResume, vm_switch.go) for switches with >= 4 scannable cases
+(constants, variables, `X || (X = ...)`, `K ^ v`, `A[k]` on dense arrays),
+with constant maps from 12 constant cases and resume after a generic case.
+
+Leftovers:
+- npmjs.com Versions tab, click in the search box: 12-14 s of plain JS.
+  ~1026 popover components each listen for document mousedown/focus and
+  call setState outside React's batching, so one event runs ~1026 sync
+  re-renders of ~1500 fibers (1.5M performUnitOfWork, 21.5M calls, ~700M
+  bytecode dispatches at ~18 ns each). The eq/switch work cuts 5-8%; the
+  rest is interpreter speed (dispatch cost, call setup, property ICs).
+- Cloudflare Turnstile (stackoverflow after the precursor, codepen, canva)
+  runs single JS tasks of 5-17 s with a flat profile (string decoder,
+  1.8B dispatches over 68 s on codepen): volume, not one pathological
+  builtin. Turnstile's brunhild.challenges.cloudflare.com is IPv6-only in
+  the lab (fetch fails, the widget retries). Engine-side mitigation: run
+  cross-origin iframes (the challenge widget) on their own event loop so
+  they do not freeze the top page (engine TODO, not js).
+- The membrane's GetOwn for cross-frame access (webapi membraneHooks via
+  hostExotic.get) was ~3.5% of codepen's Turnstile CPU.
+- Compiler ideas from the counters: fuse dup+pop and `x == null`
+  compares; a `getenv; int; getenv+bitxor; getelem` superinstruction for
+  obfuscated `T[K ^ v]` string-table reads (52M getelem in one SO run).
+- Memory-accounting walk (section above): ~1.8% of CPU on the SO challenge
+  load, absent from the npm and codepen profiles.

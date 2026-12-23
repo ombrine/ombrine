@@ -1,0 +1,71 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>rtc loopback</title>
+<style>
+body { font: 13px sans-serif; margin: 8px; }
+video { width: 320px; height: 180px; background: #000; margin: 2px; }
+#log { font: 11px monospace; white-space: pre-wrap; max-height: 40vh; overflow: auto; }
+</style>
+<h3>loopback</h3>
+<div id="videos"></div>
+<pre id="log"></pre>
+<script src="common.js"></script>
+<script>
+'use strict';
+// loopback.html: two RTCPeerConnections in one page. pc1 sends the local
+// (fake or real) audio and video and offers; pc2 receives and answers;
+// both share a negotiated data channel (id 0) for ping/RTT. The report has
+// the same shape as call.html's, with conns {pc1, pc2}.
+CFG.peer = Q.get('peer') || 'loopback';
+const e1 = { pc: new RTCPeerConnection({ iceServers: iceServers() }), prev: null };
+const e2 = { pc: new RTCPeerConnection({ iceServers: iceServers() }), prev: null };
+const pc1 = e1.pc, pc2 = e2.pc;
+pc1.onicecandidate = ({ candidate }) => { if (candidate) pc2.addIceCandidate(candidate).catch(e => log('pc2 addIceCandidate', e)); };
+pc2.onicecandidate = ({ candidate }) => { if (candidate) pc1.addIceCandidate(candidate).catch(e => log('pc1 addIceCandidate', e)); };
+pc1.onconnectionstatechange = () => log('pc1', pc1.connectionState);
+pc2.onconnectionstatechange = () => log('pc2', pc2.connectionState);
+pc2.ontrack = (ev) => {
+  if (ev.track.kind === 'video' && !e2.video) {
+    const v = document.createElement('video');
+    v.autoplay = true; v.muted = true; v.playsInline = true;
+    v.srcObject = new MediaStream([ev.track]);
+    document.getElementById('videos').appendChild(v);
+    v.play().catch(e => log('video play', e));
+    e2.video = new VideoCheck(v);
+  } else if (ev.track.kind === 'audio' && !e2.audio) {
+    const a = document.createElement('audio');
+    a.autoplay = true; a.srcObject = new MediaStream([ev.track]);
+    document.body.appendChild(a);
+    a.play().catch(e => log('audio play', e));
+    e2.audio = new AudioCheck(new MediaStream([ev.track]));
+  }
+};
+if (CFG.dc) {
+  e1.dc = attachPing(pc1.createDataChannel('ping', { negotiated: true, id: 0 }));
+  e2.dc = attachPing(pc2.createDataChannel('ping', { negotiated: true, id: 0 }));
+}
+
+async function reportLoop() {
+  const rep = { ready: true, page: 'loopback', ua: navigator.userAgent, room: CFG.room, peer: CFG.peer, time: Date.now(),
+                conns: { pc1: await pcReport(e1), pc2: await pcReport(e2) }, log: LOG.slice(-20) };
+  latestReport = rep;
+  postReport(rep);
+}
+
+(async () => {
+  let stream = null;
+  try { stream = await getMedia(CFG.audio, CFG.video); } catch (e) { log('getMedia failed', e); }
+  if (stream) for (const t of stream.getTracks()) {
+    const tr = pc1.addTransceiver(t, { direction: 'sendonly', streams: [stream] });
+    if (t.kind === 'video' && CFG.codec) preferCodec(tr, CFG.codec);
+  }
+  try {
+    await pc1.setLocalDescription(await pc1.createOffer());
+    await pc2.setRemoteDescription(pc1.localDescription);
+    await pc2.setLocalDescription(await pc2.createAnswer());
+    await pc1.setRemoteDescription(pc2.localDescription);
+    log('negotiated');
+  } catch (e) { log('negotiation failed', e); }
+  setInterval(reportLoop, 1000);
+})();
+</script>

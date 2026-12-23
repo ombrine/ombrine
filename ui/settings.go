@@ -237,7 +237,7 @@ func (b *Browser) openStartupTabs() {
 			if i == s.Active {
 				active = len(b.tabs) - 1
 			}
-			t.page.Navigate(st.URL) // like Chromium, every restored tab loads
+			b.restoreTabHistory(t, st) // tabsession.go: like Chromium, every restored tab loads, with its back/forward list
 			opened++
 		}
 	case profile.StartupHome:
@@ -247,8 +247,9 @@ func (b *Browser) openStartupTabs() {
 		}
 	}
 	if b.cfg.Home != "" || opened == 0 {
-		b.newTab(b.cfg.Home)
+		t := b.newTab(b.cfg.Home)
 		if b.cfg.Home == "" {
+			b.loadNewTabPage(t) // newtab.go
 			b.focusAddress()
 		}
 		return
@@ -264,7 +265,7 @@ func (b *Browser) sessionSnapshot() profile.Session {
 	var s profile.Session
 	groups := map[*tabGroup]int{}
 	for i, t := range b.tabs {
-		if t.url == "" || t.url == "about:blank" {
+		if isNewTabURL(t.url) { // newtab.go
 			continue
 		}
 		if i == b.active {

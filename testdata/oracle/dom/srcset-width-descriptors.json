@@ -1,0 +1,13 @@
+{
+  "title": "img srcset with width descriptors: the src attribute is not a candidate; natural size is density-corrected",
+  "source": "dogfood: a shopping site's framework image cards downloaded the 3000px src for every card instead of the 320/640w candidate",
+  "probes": [
+    {"js": "[cur('a'), cur('b'), cur('c'), cur('d'), cur('e')]"},
+    {"js": "['a','b','c','d','e'].map(function(i){var e=document.getElementById(i);return [e.naturalWidth,e.naturalHeight]})"},
+    {"layout": "#a"},
+    {"layout": "#b"},
+    {"layout": "#c"},
+    {"layout": "#d"},
+    {"layout": "#e"}
+  ]
+}

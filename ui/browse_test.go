@@ -566,3 +566,62 @@ type engineFindResult struct {
 	final         bool
 	count         string
 }
+
+// F3 with the find bar closed (after Escape) reopens it and moves on from
+// the match Escape left selected, as in Chrome (not back to the first
+// match in view); Ctrl+F reopens on that same match; Shift+F3 goes back.
+func TestUIFindF3AfterEscape(t *testing.T) {
+	srv := browsePagesServer(t)
+	h := startBrowse(t, Config{Profile: profile.OpenInMemory(), Home: srv.URL + "/find"})
+	h.waitTitle("Page find")
+	res := func() (r engineFindResult) {
+		h.call(func() {
+			if f := h.b.curFind(); f != nil && f.open {
+				r = engineFindResult{f.res.Active, f.res.Total, f.res.Final, f.countText()}
+			}
+		})
+		return
+	}
+	h.key("f", "f", platform.ModCtrl)
+	h.typeText("alpha")
+	waitUntil(t, "4 matches", func() bool { r := res(); return r.final && r.total == 4 && r.active == 1 })
+	h.key("Enter", "", 0)
+	waitUntil(t, "next", func() bool { return res().active == 2 })
+	h.key("Escape", "", 0)
+	h.key("F3", "", 0)
+	waitUntil(t, "F3 after Escape: 3/4", func() bool { r := res(); return r.final && r.total == 4 && r.active == 3 })
+	h.key("Escape", "", 0)
+	h.key("f", "f", platform.ModCtrl)
+	waitUntil(t, "Ctrl+F after Escape keeps 3/4", func() bool { r := res(); return r.final && r.total == 4 && r.active == 3 })
+	h.key("Escape", "", 0)
+	h.key("F3", "", platform.ModShift)
+	waitUntil(t, "Shift+F3 after Escape: 2/4", func() bool { r := res(); return r.final && r.total == 4 && r.active == 2 })
+}
+
+// Find, Escape, Enter follows the link the match is in (Chromium focuses
+// the active match's focusable ancestor when the find session ends), not
+// the button focused before (gov.uk "Menu").
+func TestUIFindEscapeEnterFollowsLink(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		if r.URL.Path == "/dest" {
+			fmt.Fprint(w, `<title>Destination</title><p>Destination reached`)
+			return
+		}
+		fmt.Fprint(w, `<title>Start</title><body style="margin:0"><button autofocus>Menu</button>
+<p>Some text. <a href="/dest">Benefits</a> and more text.</p>`)
+	}))
+	t.Cleanup(srv.Close)
+	h := startBrowse(t, Config{Profile: profile.OpenInMemory(), Home: srv.URL + "/"})
+	h.waitTitle("Start")
+	h.key("f", "f", platform.ModCtrl)
+	h.typeText("Benefits")
+	waitUntil(t, "1/1", func() bool {
+		ok := false
+		h.call(func() { f := h.b.curFind(); ok = f != nil && f.res.Final && f.res.Total == 1 && f.res.Active == 1 })
+		return ok
+	})
+	h.key("Escape", "", 0)
+	h.key("Enter", "", 0)
+	h.waitTitle("Destination")
+}

@@ -865,6 +865,13 @@ func (w *Window) sheetForNode(n *dom.Node) js.Value {
 	if !n.IsConnected() {
 		return js.Null
 	}
+	if n.ContainingShadowRoot() != nil {
+		// a shadow tree's own sheet (not among the document's)
+		if r := w.host.Resolver(); r != nil && w.doc != nil && r.Doc == w.doc {
+			return w.sheetObject(r.ShadowStyleSheet(n), n, nil)
+		}
+		return js.Null
+	}
 	for _, o := range w.documentSheets() {
 		if o.Node == n {
 			return w.sheetObject(o.Sheet, n, nil)

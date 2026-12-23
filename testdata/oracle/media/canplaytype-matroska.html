@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<title>canPlayType / isTypeSupported for Matroska</title>
+<script>
+var types = [];
+['video/x-matroska', 'audio/x-matroska'].forEach(function (c) {
+  ['', 'vp8', 'vp9', 'vp09.00.10.08', 'av01.0.05M.08', 'opus', 'vorbis', 'hev1.1.6.L93.B0', 'hvc1.1.6.L93.B0', 'mp4a.40.2', 'mp3',
+   'mp4a.6B', 'flac', '1', 'pcm', 'theora', 'mp4a.69', 'vp9, opus'].forEach(function (k) {
+    types.push(k ? c + '; codecs="' + k + '"' : c);
+  });
+});
+var a = document.createElement('audio'), v = document.createElement('video');
+var R = types.map(function (t) {
+  return [t, v.canPlayType(t), a.canPlayType(t), MediaSource.isTypeSupported(t)];
+});
+</script>

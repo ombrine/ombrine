@@ -84,6 +84,7 @@ type Tree struct {
 	split       splitInfo
 	styleHashes map[*css.ComputedStyle]uint64
 	vmemo       [2]*viewMemo // ViewItems, ViewportItems (damage.go)
+	splitWhy    string       // SplitFailure (bands.go)
 	// oldStyleHashes are the hashes of earlier trees of the lineage, the
 	// newest first (read only: styles carry over between layouts, their
 	// hashes too). Trees that hashed nothing (layouts forced by script

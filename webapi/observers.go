@@ -395,9 +395,13 @@ type intersectionObserver struct {
 	root       *dom.Node
 	rootMargin [4]float64
 	marginText string
-	thresholds []float64
-	targets    []*intersectionTarget
-	queued     []js.Value
+	// scrollMargin expands the scrollports of the scroll containers
+	// between the targets and the root (and a scroll container root)
+	scrollMargin [4]float64
+	scrollText   string
+	thresholds   []float64
+	targets      []*intersectionTarget
+	queued       []js.Value
 }
 
 // boxSizes returns the border box and content box of el (document coords).
@@ -521,7 +525,7 @@ func (w *Window) installIntersectionObserver() {
 		if !fn.IsCallable() {
 			c.TypeError("Failed to construct 'IntersectionObserver': parameter 1 is not of type 'Function'.")
 		}
-		o := &intersectionObserver{callback: fn, obj: c.This.Object(), thresholds: []float64{0}, marginText: "0px 0px 0px 0px"}
+		o := &intersectionObserver{callback: fn, obj: c.This.Object(), thresholds: []float64{0}, marginText: "0px 0px 0px 0px", scrollText: "0px 0px 0px 0px"}
 		if oo := c.Obj(1); oo != nil {
 			if v := c.Get(oo, "root"); !v.IsNullish() {
 				n := w.nodeOf(v)
@@ -538,6 +542,13 @@ func (w *Window) installIntersectionObserver() {
 					c.DOMError("SyntaxError", "Failed to construct 'IntersectionObserver': rootMargin must be specified in pixels or percent.")
 				}
 				o.rootMargin, o.marginText = m, text
+			}
+			if v := c.Get(oo, "scrollMargin"); !v.IsUndefined() {
+				m, text, ok := parseRootMargin(w.toStr(v))
+				if !ok {
+					c.DOMError("SyntaxError", "Failed to construct 'IntersectionObserver': scrollMargin must be specified in pixels or percent.")
+				}
+				o.scrollMargin, o.scrollText = m, text
 			}
 			if v := c.Get(oo, "threshold"); !v.IsUndefined() {
 				var ts []float64
@@ -571,6 +582,7 @@ func (w *Window) installIntersectionObserver() {
 		return js.Null
 	})
 	io.Getter("rootMargin", func(c *Call) js.Value { return Str(ioh(c).marginText) })
+	io.Getter("scrollMargin", func(c *Call) js.Value { return Str(ioh(c).scrollText) })
 	io.Getter("thresholds", func(c *Call) js.Value {
 		var vals []js.Value
 		for _, t := range ioh(c).thresholds {
@@ -642,6 +654,85 @@ type intersectionEntry struct {
 	rootBounds, bounding, inter js.Value
 	isIntersecting              bool
 	ratio                       float64
+}
+
+// ioRootRect returns the root intersection rectangle of o (client
+// coordinates): the viewport for the implicit root, else the root's
+// scrollport when it clips its overflow (expanded by scrollMargin when it
+// is a scroll container, as Chromium does), or its border box; then
+// expanded by rootMargin.
+func (w *Window) ioRootRect(o *intersectionObserver) (geom.Rect, bool) {
+	var r geom.Rect
+	if o.root == nil {
+		vw, vh := w.host.Viewport()
+		r = geom.RectXYWH(0, 0, vw, vh)
+	} else {
+		rr, ok := w.clientRect(o.root)
+		if !ok {
+			return geom.Rect{}, false
+		}
+		r = rr
+		if w.docWindow(o.root) == nil {
+			if c, ok := w.layoutTree().OwnClip(o.root); ok {
+				sx, sy := w.host.Scroll()
+				r = c.Rect.Translate(-sx, -sy)
+				if c.Scroll {
+					r = expandMargin(r, o.scrollMargin)
+				}
+			}
+		}
+	}
+	return expandMargin(r, o.rootMargin), true
+}
+
+// ioClip clips target (client coordinates) by the overflow clips on el's
+// containing block chain below o's root, each scroll container's
+// scrollport expanded by o's scrollMargin (step 3 of "compute the
+// intersection"). ok is false when nothing of target is left.
+func (w *Window) ioClip(o *intersectionObserver, el *dom.Node, target geom.Rect) (geom.Rect, bool) {
+	if w.docWindow(el) != nil {
+		return target, true
+	}
+	clips, _ := w.layoutTree().ClipChain(el, o.root)
+	if len(clips) == 0 {
+		return target, true
+	}
+	sx, sy := w.host.Scroll()
+	r := target
+	for _, c := range clips {
+		cr := c.Rect.Translate(-sx, -sy)
+		if c.Scroll {
+			cr = expandMargin(cr, o.scrollMargin)
+		}
+		var ok bool
+		if r, ok = intersectEdgeInclusive(r, cr, c.ClipX, c.ClipY); !ok {
+			return geom.Rect{}, false
+		}
+	}
+	return r, true
+}
+
+// expandMargin grows r by margins m (top right bottom left, px or
+// percentages of r's size, see parseRootMargin).
+func expandMargin(r geom.Rect, m [4]float64) geom.Rect {
+	w, h := r.W(), r.H()
+	r.Min.Y -= resolveMargin(m[0], h)
+	r.Max.X += resolveMargin(m[1], w)
+	r.Max.Y += resolveMargin(m[2], h)
+	r.Min.X -= resolveMargin(m[3], w)
+	return r
+}
+
+// intersectEdgeInclusive intersects a with b on the given axes; ok is
+// false when they do not even touch (edge-adjacent rects intersect).
+func intersectEdgeInclusive(a, b geom.Rect, x, y bool) (geom.Rect, bool) {
+	if x {
+		a.Min.X, a.Max.X = math.Max(a.Min.X, b.Min.X), math.Min(a.Max.X, b.Max.X)
+	}
+	if y {
+		a.Min.Y, a.Max.Y = math.Max(a.Min.Y, b.Min.Y), math.Min(a.Max.Y, b.Max.Y)
+	}
+	return a, a.Max.X >= a.Min.X && a.Max.Y >= a.Min.Y
 }
 
 func sortFloats(a []float64) {
@@ -804,22 +895,10 @@ func (w *Window) runIntersectionObservers() {
 	for _, o := range append([]*intersectionObserver(nil), w.rendering.intersection...) {
 		var entries []js.Value
 		for _, t := range o.targets {
-			var rootRect geom.Rect
-			vw, vh := w.host.Viewport()
-			if o.root != nil {
-				rr, ok := w.clientRect(o.root)
-				if !ok {
-					continue
-				}
-				rootRect = rr
-			} else {
-				rootRect = geom.RectXYWH(0, 0, vw, vh)
+			rootRect, ok := w.ioRootRect(o)
+			if !ok {
+				continue
 			}
-			m := o.rootMargin
-			rootRect.Min.Y -= resolveMargin(m[0], rootRect.H())
-			rootRect.Max.X += resolveMargin(m[1], rootRect.W())
-			rootRect.Max.Y += resolveMargin(m[2], rootRect.H())
-			rootRect.Min.X -= resolveMargin(m[3], rootRect.W())
 			target, ok := w.clientRect(t.el)
 			inRoot := true
 			if o.root != nil && !o.root.Contains(t.el) {
@@ -828,11 +907,10 @@ func (w *Window) runIntersectionObservers() {
 			var inter geom.Rect
 			isect := false
 			if ok && inRoot && t.el.IsConnected() {
-				inter = geom.Rect{
-					Min: geom.Point{X: math.Max(target.Min.X, rootRect.Min.X), Y: math.Max(target.Min.Y, rootRect.Min.Y)},
-					Max: geom.Point{X: math.Min(target.Max.X, rootRect.Max.X), Y: math.Min(target.Max.Y, rootRect.Max.Y)},
+				inter, isect = w.ioClip(o, t.el, target)
+				if isect {
+					inter, isect = intersectEdgeInclusive(inter, rootRect, true, true)
 				}
-				isect = inter.Max.X >= inter.Min.X && inter.Max.Y >= inter.Min.Y
 				if !isect {
 					inter = geom.Rect{}
 				}

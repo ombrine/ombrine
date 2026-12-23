@@ -1,0 +1,11 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>linear-gradient 'to right' serialized as 90deg in computed style</title>
+<style>
+#a{width:100px;height:20px;background-image:linear-gradient(to right in oklab, red, blue)}
+#b{width:100px;height:20px;background-image:linear-gradient(to right, red, blue)}
+#c{width:100px;height:20px;background-image:linear-gradient(to top left, red, blue)}
+</style></head><body>
+<div id="a"></div><div id="b"></div><div id="c"></div>
+<div id="d" style="width:100px;height:20px;background-image:repeating-linear-gradient(to left, red, blue 10px)"></div>
+<div id="e" style="width:100px;height:20px;background-image:linear-gradient(to bottom, red, blue)"></div>
+</body></html>

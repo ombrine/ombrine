@@ -161,7 +161,7 @@ type oursDriver struct {
 	profPaths    map[int]string
 	profCPU      map[int]time.Duration // process CPU of each profiled interval
 	rtCur        int                   // step of the open runtime-metrics interval (-1 none)
-	rt0          [4]float64
+	rt0          [9]float64
 	rtBy         map[int]StepRuntime
 	profCPU0     time.Duration
 }
@@ -324,11 +324,45 @@ var rtSamples = []metrics.Sample{
 	{Name: "/cpu/classes/gc/total:cpu-seconds"},
 	{Name: "/gc/cycles/total:gc-cycles"},
 	{Name: "/gc/heap/live:bytes"},
+	{Name: "/cpu/classes/gc/mark/assist:cpu-seconds"},
+	{Name: "/cpu/classes/gc/mark/dedicated:cpu-seconds"},
+	{Name: "/cpu/classes/gc/mark/idle:cpu-seconds"},
+	{Name: "/cpu/classes/gc/pause:cpu-seconds"},
+	{Name: "/gc/heap/allocs:objects"},
 }
 
-func rtRead() [4]float64 {
+// settleWait is how long after the last step the child reads its
+// settled resident size.
+const settleWait = 6 * time.Second
+
+// maxSTW returns the upper bound (ms) of the highest non-empty bucket of
+// the stop-the-world GC pause histogram.
+func maxSTW() float64 {
+	s := []metrics.Sample{{Name: "/sched/pauses/total/gc:seconds"}}
+	metrics.Read(s)
+	if s[0].Value.Kind() != metrics.KindFloat64Histogram {
+		return 0
+	}
+	h := s[0].Value.Float64Histogram()
+	for i := len(h.Counts) - 1; i >= 0; i-- {
+		if h.Counts[i] > 0 {
+			ub := h.Buckets[i+1]
+			if math.IsInf(ub, 1) {
+				ub = h.Buckets[i]
+			}
+			return math.Round(ub*1e5) / 100
+		}
+	}
+	return 0
+}
+
+// rtLive is the index of the live heap in rtSamples (a level, not a
+// counter).
+const rtLive = 3
+
+func rtRead() [9]float64 {
 	metrics.Read(rtSamples)
-	var v [4]float64
+	var v [9]float64
 	for i, s := range rtSamples {
 		switch s.Value.Kind() {
 		case metrics.KindUint64:
@@ -346,10 +380,14 @@ func (od *oursDriver) rtStep(i int) {
 	now := rtRead()
 	if od.rtCur >= 0 {
 		d := now
-		for k := 0; k < 3; k++ {
-			d[k] -= od.rt0[k]
+		for k := range d {
+			if k != rtLive {
+				d[k] -= od.rt0[k]
+			}
 		}
-		od.rtBy[od.rtCur] = StepRuntime{AllocMB: math.Round(d[0]/1e5) / 10, GCCPU: math.Round(d[1] * 1e3), GCCycles: int(d[2]), LiveMB: math.Round(now[3]/1e5) / 10}
+		msec := func(s float64) float64 { return math.Round(s*1e4) / 10 }
+		od.rtBy[od.rtCur] = StepRuntime{AllocMB: math.Round(d[0]/1e5) / 10, GCCPU: math.Round(d[1] * 1e3), GCCycles: int(d[2]), LiveMB: math.Round(now[3]/1e5) / 10,
+			Assist: msec(d[4]), Dedicated: msec(d[5]), Idle: msec(d[6]), Pause: msec(d[7]), AllocObjs: math.Round(d[8]/1e4) / 100}
 	}
 	od.rtCur, od.rt0 = i, now
 }
@@ -448,6 +486,9 @@ func childRun(cfg childConfig) (res RunResult) {
 		// (WSL, typescript-lib) run for minutes here: let the step timeouts
 		// bound runs instead of the engine's 30 s default.
 		ScriptTimeLimit: 15 * time.Minute,
+		// Chromium does not animate CDP wheel events (precise pixel
+		// deltas): wheel scrolls jump here too
+		NoSmoothScroll: true,
 	})
 	defer od.p.Close()
 	ictx, ic := context.WithTimeout(context.Background(), 10*time.Second)
@@ -463,6 +504,9 @@ func childRun(cfg childConfig) (res RunResult) {
 	ctx, cancel := context.WithTimeout(context.Background(), total)
 	defer cancel()
 	runScenario(ctx, od, cfg.Scenario, o, &res)
+	// why the page scrolled on the loop (no tile cache, declined wheel
+	// events): engine ScrollStats, in the run's stderr log
+	od.p.Do(ctx, func(d *engine.Doc) { fmt.Fprintf(os.Stderr, "scroll-stats: %s\n", d.ScrollStats()) })
 	if ff, ns := od.firstFrame.Load(), od.navStart.Load(); ff != 0 && ns != 0 {
 		res.FirstFrame = ms(time.Duration(ff - ns))
 	}
@@ -474,6 +518,11 @@ func childRun(cfg childConfig) (res RunResult) {
 	ct.mu.Unlock()
 	od.mu.Unlock()
 	res.PeakRSSKB = statusKB(0, "status", "VmHWM")
+	res.MaxSTWms = maxSTW()
+	// steady state: the page is quiet after its last step; what the GC
+	// policy keeps resident a few seconds later
+	time.Sleep(settleWait)
+	res.SettledRSSKB = statusKB(0, "status", "VmRSS")
 	if cfg.Instrumented && cfg.OutDir != "" {
 		// Whole-run allocation profile (runtime default sampling, one
 		// sample per 512 KB): go tool pprof -sample_index=alloc_space.
@@ -502,6 +551,7 @@ func childRun(cfg childConfig) (res RunResult) {
 					res.Steps[i].Phases = scaleMS(st.phases, f)
 					res.Steps[i].SpanPhases = scaleMS(st.spanPh, f)
 					res.Steps[i].ProfTruncated = math.Round(st.truncated*1000) / 1000
+					res.Steps[i].MainAlloc = math.Round(st.mainAlloc*f*10) / 10
 				}
 			}
 		}
@@ -555,8 +605,8 @@ func runOurs(ctx context.Context, cfg oursRunConfig, sc Scenario, run int) (res 
 		}
 	}
 	if cmd.ProcessState != nil {
-		if ru, ok := cmd.ProcessState.SysUsage().(*syscall.Rusage); ok && ru.Maxrss > res.PeakRSSKB {
-			res.PeakRSSKB = ru.Maxrss
+		if ru, ok := cmd.ProcessState.SysUsage().(*syscall.Rusage); ok && int64(ru.Maxrss) > res.PeakRSSKB {
+			res.PeakRSSKB = int64(ru.Maxrss) // int32 on 32-bit
 		}
 	}
 	if !found {

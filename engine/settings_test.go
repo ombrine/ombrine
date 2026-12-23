@@ -52,85 +52,65 @@ func TestSettingsPageSections(t *testing.T) {
 	})
 }
 
-func TestSettingsActionsNeedToken(t *testing.T) {
+func TestSettingsSectionActions(t *testing.T) {
 	prof := profile.OpenInMemory()
 	ps := prof.Prefs()
 	tp := newTestPage(t, false, withProfile(prof))
 	tp.load("about:settings")
-	token := formToken(tp)
-	if len(token) != 32 {
-		t.Fatalf("token %q", token)
+	if len(formToken(tp)) != 0 {
+		t.Fatal("about:settings still embeds a token")
 	}
-	act := "about:settings?do=save&section=privacy&js=block&images=allow&cookies3p=block&gpc=on&token="
-
-	// typed (browser-initiated, no internal initiator): refused
-	tp.load(act + token)
-	if p := ps.Get(); !p.JavaScript || p.GPC {
-		t.Fatalf("typed URL changed settings: %+v", p)
-	}
-	if !strings.Contains(docText(tp), "expired") {
-		t.Errorf("refusal not reported: %q", docText(tp))
-	}
-	// from the page with a wrong token: refused
-	navFromPage(tp, act+strings.Repeat("0", 32))
-	if p := ps.Get(); !p.JavaScript {
-		t.Fatal("wrong token accepted")
-	}
-	// from the page with its token: applied
-	token = formToken(tp)
-	navFromPage(tp, act+token)
+	ipAct(tp, section("privacy"), map[string]string{"js": "block", "images": "allow", "cookies3p": "block", "gpc": "on"}, "")
 	if p := ps.Get(); p.JavaScript || !p.GPC || p.ThirdPartyCookies != profile.CookiesBlock {
 		t.Fatalf("settings not applied: %+v", p)
 	}
-	// replay of a consumed token: refused
-	ps.Update(func(p *profile.Prefs) { p.GPC = false })
-	navFromPage(tp, act+token)
-	if ps.Get().GPC {
-		t.Fatal("consumed token reused")
-	}
 
 	// search engine, custom template validation
-	navFromPage(tp, "about:settings?do=save&section=search&engine=custom&custom=javascript%3Aalert(%25s)&token="+formToken(tp))
+	ipAct(tp, section("search"), map[string]string{"engine": "custom", "custom": "javascript:alert(%s)"}, "")
 	if ps.Get().SearchEngine != "internal" {
 		t.Fatal("invalid custom search URL accepted")
 	}
-	navFromPage(tp, "about:settings?do=save&section=search&engine=bing&custom=&token="+formToken(tp))
+	ipAct(tp, section("search"), map[string]string{"engine": "bing", "custom": ""}, "")
 	if ps.Get().SearchEngine != "bing" {
 		t.Fatalf("search engine = %q", ps.Get().SearchEngine)
 	}
 	// startup + appearance
-	navFromPage(tp, "about:settings?do=save&section=startup&startup=restore&home=example.com&token="+formToken(tp))
+	ipAct(tp, section("startup"), map[string]string{"startup": "restore", "home": "example.com"}, "")
 	if p := ps.Get(); p.StartupMode != profile.StartupRestore || p.HomePage != "https://example.com" {
 		t.Fatalf("startup = %+v", p)
 	}
-	navFromPage(tp, "about:settings?do=save&section=appearance&theme=dark&zoom=125&forceddark=on&token="+formToken(tp))
+	ipAct(tp, section("appearance"), map[string]string{"theme": "dark", "zoom": "125", "forceddark": "on", "bookmarksbar": ""}, "")
 	if p := ps.Get(); p.Theme != "dark" || p.DefaultZoom != 1.25 || !p.ForcedDark || p.ShowBookmarksBar {
 		t.Fatalf("appearance = %+v", p)
 	}
 
-	// site settings: add, edit, remove
-	navFromPage(tp, "about:settings?do=save&section=sites&op=add&site=www.example.org&js=allow&images=&token="+formToken(tp))
+	// site settings: add, edit (per control), remove
+	ipAct(tp, allOf(section("sites"), formWith("op", "add")), map[string]string{"site": "www.example.org", "js": "allow"}, "")
 	if ss, ok := ps.Site("https://example.org"); !ok || ss.JavaScript != profile.ToggleAllow {
 		t.Fatalf("site add: %+v %v", ss, ok)
 	}
 	if !strings.Contains(docText(tp), "example.org") {
 		t.Fatal("site not listed")
 	}
-	navFromPage(tp, "about:settings?do=save&section=sites&site=https://example.org&js=block&images=block&popups=&cb=&zoom=150&token="+formToken(tp))
-	if ss, _ := ps.Site("https://example.org"); ss.JavaScript != profile.ToggleBlock || ss.Images != profile.ToggleBlock || ss.Zoom != 1.5 {
+	row := allOf(section("sites"), formWith("op", "remove"))
+	ipChange(tp, row, "js", "block")
+	ipChange(tp, row, "zoom", "150")
+	if ss, _ := ps.Site("https://example.org"); ss.JavaScript != profile.ToggleBlock || ss.Zoom != 1.5 {
 		t.Fatalf("site edit: %+v", ss)
 	}
-	rm := findHref(tp, "about:settings?do=save")
-	if !strings.Contains(rm, "op=remove") {
-		t.Fatalf("no remove link: %q", rm)
-	}
-	navFromPage(tp, rm)
+	ipAct(tp, row, nil, "op=remove")
 	if _, ok := ps.Site("https://example.org"); ok {
 		t.Fatal("site not removed")
 	}
+	if !strings.Contains(toastText(tp), "Removed the settings of") {
+		t.Fatalf("toast %q", toastText(tp))
+	}
 	// an unknown section is refused
-	navFromPage(tp, "about:settings?do=save&section=nope&token="+formToken(tp))
-	if !strings.Contains(docText(tp), "Unknown settings section") {
+	tp.do(func(d *Doc) {
+		d.ds.notifyActivation()
+		d.ds.ipageRun(url.Values{"do": {"save"}, "section": {"nope"}}, false, nil)
+	})
+	if !strings.Contains(toastText(tp), "Unknown settings section") {
 		t.Fatal("unknown section not reported")
 	}
 }
@@ -141,7 +121,7 @@ func TestSettingsSectionRegistration(t *testing.T) {
 		Render: func(c *SettingsContext) htmltemplate.HTML {
 			return htmltemplate.HTML(`<form action="about:settings">` + string(c.Hidden()) + `<p>hello <b>x</b></p></form>`)
 		},
-		Action: func(c *SettingsContext, f url.Values) string { called++; return "test done " + f["v"][0] },
+		Action: func(c *SettingsContext, f url.Values) string { called++; return "test done " + f.Get("v") },
 	})
 	defer func() {
 		settingsReg.mu.Lock()
@@ -154,8 +134,12 @@ func TestSettingsSectionRegistration(t *testing.T) {
 	if !strings.Contains(docText(tp), "Test section") || !strings.Contains(docText(tp), "hello x") {
 		t.Fatalf("section missing: %q", docText(tp))
 	}
-	navFromPage(tp, "about:settings?do=save&section=zz-test&v=1&token="+formToken(tp))
-	if called != 1 || !strings.Contains(docText(tp), "test done 1") {
+	ipAct(tp, section("zz-test"), nil, "")
+	tp.do(func(d *Doc) { // values beyond the form's controls
+		d.ds.notifyActivation()
+		d.ds.ipageRun(url.Values{"do": {"save"}, "section": {"zz-test"}, "v": {"1"}}, false, nil)
+	})
+	if called != 2 || !strings.Contains(docText(tp), "test done 1") {
 		t.Fatalf("action called %d times; %q", called, docText(tp))
 	}
 	// panicking sections do not break the page

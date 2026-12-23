@@ -1,0 +1,385 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>rtc probe</title>
+<pre id="out">running</pre>
+<script>
+// rtcinterop probe page: records the WebRTC API surface and the answers
+// to the feature-detection checks the conferencing services make, so that
+// our engine's answers can be diffed against Chromium's
+// (cmd/rtcinterop probe -diff). Plain ES2017: no optional chaining, no
+// nullish coalescing, nothing engine-specific. Output must be
+// deterministic: ids, ICE credentials, fingerprints, SSRCs, CNAMEs and
+// timestamps are replaced by placeholders here, in the page, so the same
+// normalisation applies to every engine. Every probe is isolated
+// (try/catch) and every async probe has a 5 s timeout.
+'use strict';
+var PROBE_VERSION = 1;
+var R = {};
+
+function errStr(e) {
+  if (e && typeof e === 'object' && 'name' in e) return String(e.name) + ': ' + String(e.message);
+  return 'thrown: ' + String(e);
+}
+function timeout(p, ms) {
+  return new Promise(function (res, rej) {
+    var t = setTimeout(function () { rej(new Error('timeout')); }, ms);
+    Promise.resolve(p).then(function (v) { clearTimeout(t); res(v); }, function (e) { clearTimeout(t); rej(e); });
+  });
+}
+async function probe(name, fn) {
+  try { R[name] = await timeout(fn(), 5000); }
+  catch (e) { R[name] = { error: e && e.message === 'timeout' ? 'timeout' : errStr(e) }; }
+}
+// throws: "ok" when fn succeeds, else "Name: message" of the exception or
+// rejection.
+async function throws(fn) {
+  try { await timeout(fn(), 5000); return 'ok'; } catch (e) { return e && e.message === 'timeout' ? 'timeout' : errStr(e); }
+}
+function sorted(a) { return Array.prototype.slice.call(a).sort(); }
+function has(obj, name) { try { return !!obj && name in obj; } catch (e) { return false; } }
+
+// ---- normalisation ----
+function normSDP(sdp) {
+  if (typeof sdp !== 'string') return sdp;
+  var ssrcs = {}, nssrc = 0, ids = {}, nid = 0;
+  function ssrc(v) { if (!(v in ssrcs)) ssrcs[v] = '<ssrc' + (++nssrc) + '>'; return ssrcs[v]; }
+  function id(v) { if (v === '-') return v; if (!(v in ids)) ids[v] = '<id' + (++nid) + '>'; return ids[v]; }
+  return sdp.split(/\r?\n/).filter(function (l) { return l !== ''; }).map(function (l) {
+    var m;
+    if ((m = /^o=(\S+) (\d+) (\d+) (.*)$/.exec(l))) return 'o=' + m[1] + ' <sess> ' + m[3] + ' ' + m[4];
+    if (/^a=ice-ufrag:/.test(l)) return 'a=ice-ufrag:<ufrag>';
+    if (/^a=ice-pwd:/.test(l)) return 'a=ice-pwd:<pwd>';
+    if ((m = /^a=fingerprint:(\S+) /.exec(l))) return 'a=fingerprint:' + m[1] + ' <fp>';
+    if ((m = /^a=ssrc:(\d+) cname:/.exec(l))) return 'a=ssrc:' + ssrc(m[1]) + ' cname:<cname>';
+    if ((m = /^a=ssrc:(\d+) msid:(\S+)(?: (\S+))?$/.exec(l))) return 'a=ssrc:' + ssrc(m[1]) + ' msid:' + id(m[2]) + (m[3] ? ' ' + id(m[3]) : '');
+    if ((m = /^a=ssrc:(\d+) (.*)$/.exec(l))) return 'a=ssrc:' + ssrc(m[1]) + ' ' + m[2];
+    if ((m = /^a=ssrc-group:(\S+) (.*)$/.exec(l))) return 'a=ssrc-group:' + m[1] + ' ' + m[2].split(' ').map(ssrc).join(' ');
+    if ((m = /^a=msid:(\S+)(?: (\S+))?$/.exec(l))) return 'a=msid:' + id(m[1]) + (m[2] ? ' ' + id(m[2]) : '');
+    if ((m = /^a=msid-semantic: ?WMS(.*)$/.exec(l))) return 'a=msid-semantic: WMS' + m[1].split(' ').map(function (s) { return s ? ' ' + id(s) : ''; }).join('');
+    if ((m = /^a=candidate:(.*)$/.exec(l))) return 'a=candidate:<candidate>';
+    return l;
+  });
+}
+function mlines(sdp) {
+  return normSDP(sdp).filter(function (l) { return /^m=/.test(l); }).map(function (l) { return l.split(' ').slice(0, 3).join(' '); });
+}
+function normParams(p) {
+  if (!p || typeof p !== 'object') return p;
+  var o = JSON.parse(JSON.stringify(p));
+  if ('transactionId' in o) o.transactionId = '<tid>';
+  if (o.rtcp && 'cname' in o.rtcp) o.rtcp.cname = '<cname>';
+  return o;
+}
+function shape(C) {
+  if (typeof C !== 'function') return null;
+  var proto = C.prototype, parent = null;
+  try { var pp = Object.getPrototypeOf(proto); parent = pp && pp.constructor ? pp.constructor.name : null; } catch (e) {}
+  return { proto: sorted(Object.getOwnPropertyNames(proto)), statics: sorted(Object.getOwnPropertyNames(C)), parent: parent, length: C.length };
+}
+function caps(cls, kind) {
+  var c = window[cls] && window[cls].getCapabilities ? window[cls].getCapabilities(kind) : undefined;
+  return c === undefined ? 'undefined' : c;
+}
+function h264Profiles(c) {
+  if (!c || !c.codecs) return [];
+  return sorted(c.codecs.filter(function (x) { return /h264/i.test(x.mimeType); }).map(function (x) {
+    var m = /profile-level-id=([0-9a-fA-F]+)/.exec(x.sdpFmtpLine || ''); var p = /packetization-mode=(\d)/.exec(x.sdpFmtpLine || '');
+    return (m ? m[1].toLowerCase() : '?') + '/pm' + (p ? p[1] : '0');
+  }));
+}
+function scalability(c) {
+  var out = {};
+  if (!c || !c.codecs) return out;
+  c.codecs.forEach(function (x) { if (x.scalabilityModes) out[x.mimeType + (x.sdpFmtpLine ? ';' + x.sdpFmtpLine : '')] = x.scalabilityModes.length; });
+  return out;
+}
+var GARBAGE_CAND = 'candidate:842163049 1 udp 1677729535 192.0.2.1 46154 typ srflx raddr 10.0.0.1 rport 46154 generation 0 ufrag abcd network-cost 999';
+
+async function main() {
+  // ---- interface shapes ----
+  ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCSessionDescription', 'RTCIceCandidate', 'RTCRtpTransceiver',
+   'RTCRtpSender', 'RTCRtpReceiver', 'RTCDataChannel', 'RTCDtlsTransport', 'RTCIceTransport', 'RTCSctpTransport',
+   'RTCCertificate', 'RTCDTMFSender', 'RTCStatsReport', 'RTCError', 'RTCErrorEvent', 'RTCPeerConnectionIceEvent',
+   'RTCPeerConnectionIceErrorEvent', 'RTCTrackEvent', 'RTCDataChannelEvent', 'RTCDTMFToneChangeEvent',
+   'RTCRtpScriptTransform', 'RTCRtpScriptTransformer', 'RTCEncodedVideoFrame', 'RTCEncodedAudioFrame',
+   'RTCIdentityAssertion', 'RTCIceCandidatePair', 'MediaStream', 'MediaStreamTrack', 'MediaStreamTrackEvent',
+   'MediaDevices', 'InputDeviceInfo', 'MediaDeviceInfo', 'CanvasCaptureMediaStreamTrack', 'MediaStreamTrackProcessor',
+   'MediaStreamTrackGenerator', 'ImageCapture', 'MediaRecorder', 'AudioWorkletNode', 'MediaStreamAudioSourceNode',
+   'MediaStreamAudioDestinationNode'].forEach(function (n) { R['iface.' + n] = shape(window[n]); });
+  R['iface.webkitRTCPeerConnection.sameAsRTCPeerConnection'] = window.webkitRTCPeerConnection === window.RTCPeerConnection;
+  R['iface.RTCRtpSender.prototype.keys'] = window.RTCRtpSender ? sorted(Object.keys(RTCRtpSender.prototype)) : null;
+  R['iface.RTCRtpReceiver.prototype.keys'] = window.RTCRtpReceiver ? sorted(Object.keys(RTCRtpReceiver.prototype)) : null;
+  if (!window.RTCPeerConnection) return;
+
+  // ---- defaults of a fresh connection ----
+  var pc = new RTCPeerConnection();
+  await probe('pc.getConfiguration', function () {
+    var c = pc.getConfiguration(); c.certificates = (c.certificates || []).length; return c;
+  });
+  await probe('pc.initialState', function () {
+    return { signalingState: pc.signalingState, iceGatheringState: pc.iceGatheringState, iceConnectionState: pc.iceConnectionState,
+             connectionState: pc.connectionState, canTrickleIceCandidates: pc.canTrickleIceCandidates,
+             localDescription: pc.localDescription, remoteDescription: pc.remoteDescription, sctp: pc.sctp,
+             senders: pc.getSenders().length, transceivers: pc.getTransceivers().length };
+  });
+  var dc = null;
+  await probe('dc.defaults', function () {
+    pc.addTransceiver('audio'); pc.addTransceiver('video');
+    dc = pc.createDataChannel('x');
+    return { label: dc.label, id: dc.id, readyState: dc.readyState, binaryType: dc.binaryType, ordered: dc.ordered,
+             maxRetransmits: dc.maxRetransmits, maxPacketLifeTime: dc.maxPacketLifeTime, protocol: dc.protocol,
+             negotiated: dc.negotiated, bufferedAmount: dc.bufferedAmount, bufferedAmountLowThreshold: dc.bufferedAmountLowThreshold,
+             priority: dc.priority === undefined ? 'undefined' : dc.priority, reliable: dc.reliable === undefined ? 'undefined' : dc.reliable,
+             ownProperties: Object.getOwnPropertyNames(dc) };
+  });
+  await probe('dc.unorderedNoRetransmits', function () {
+    var d = pc.createDataChannel('webex', { ordered: false, maxRetransmits: 0 });
+    return { ordered: d.ordered, maxRetransmits: d.maxRetransmits, maxPacketLifeTime: d.maxPacketLifeTime };
+  });
+  var offer = null;
+  await probe('offer.shape', async function () {
+    offer = await pc.createOffer();
+    return { keys: Object.keys(offer), toString: Object.prototype.toString.call(offer), type: offer.type };
+  });
+  R['offer.sdp'] = offer ? normSDP(offer.sdp) : null;
+  await probe('offer.setLocalDescription', async function () {
+    await pc.setLocalDescription(offer);
+    return { toString: Object.prototype.toString.call(pc.localDescription), signalingState: pc.signalingState,
+             sameSdp: pc.localDescription.sdp === offer.sdp, pendingIsLocal: pc.pendingLocalDescription === pc.localDescription,
+             transceivers: pc.getTransceivers().map(function (t) { return { mid: t.mid, direction: t.direction, currentDirection: t.currentDirection, stopped: t.stopped }; }) };
+  });
+  await probe('sender.audio.getParameters', function () { return normParams(pc.getSenders()[0].getParameters()); });
+  await probe('sender.video.getParameters', function () { return normParams(pc.getSenders()[1].getParameters()); });
+  await probe('receiver.audio.getParameters', function () { return normParams(pc.getReceivers()[0].getParameters()); });
+  await probe('sender.audio.dtmf', function () { var d = pc.getSenders()[0].dtmf; return d ? { toString: String(d), canInsertDTMF: d.canInsertDTMF, toneBuffer: d.toneBuffer } : String(d); });
+  await probe('sender.video.dtmf', function () { return String(pc.getSenders()[1].dtmf); });
+  await probe('stats.types', async function () {
+    var st = await pc.getStats(), out = {};
+    st.forEach(function (s) { out[s.type] = sorted(Object.keys(s)); });
+    return out;
+  });
+  R['caps.sender.audio'] = caps('RTCRtpSender', 'audio');
+  R['caps.sender.video'] = caps('RTCRtpSender', 'video');
+  R['caps.receiver.audio'] = caps('RTCRtpReceiver', 'audio');
+  R['caps.receiver.video'] = caps('RTCRtpReceiver', 'video');
+  R['caps.sender.bogus'] = caps('RTCRtpSender', 'foo');
+
+  // ---- RTCIceCandidate parsing ----
+  await probe('candidate.parse', function () {
+    var c = new RTCIceCandidate({ candidate: GARBAGE_CAND, sdpMid: '0' }), f = {};
+    for (var k in c) if (typeof c[k] !== 'function') f[k] = c[k];
+    return { toJSON: c.toJSON(), fields: f };
+  });
+  await probe('candidate.endOfCandidates', function () {
+    var c = new RTCIceCandidate({ candidate: '', sdpMid: '0' }); return c.toJSON();
+  });
+
+  // ---- errors of common invalid calls ----
+  var E = {};
+  E.candidateEmptyInit = await throws(function () { return new RTCIceCandidate({}); });
+  E.iceServerTurnNoCredentials = await throws(function () { return new RTCPeerConnection({ iceServers: [{ urls: 'turn:example.invalid' }] }); });
+  E.iceServerBadScheme = await throws(function () { return new RTCPeerConnection({ iceServers: [{ urls: 'http://example.invalid' }] }); });
+  E.iceServerEmptyUrls = await throws(function () { return new RTCPeerConnection({ iceServers: [{ urls: [] }] }); });
+  E.iceServerStunWithQuery = await throws(function () { return new RTCPeerConnection({ iceServers: [{ urls: 'stun:example.invalid?transport=udp' }] }); });
+  E.badBundlePolicy = await throws(function () { return new RTCPeerConnection({ bundlePolicy: 'foo' }); });
+  E.badIceTransportPolicy = await throws(function () { return new RTCPeerConnection({ iceTransportPolicy: 'foo' }); });
+  E.badRtcpMuxPolicy = await throws(function () { return new RTCPeerConnection({ rtcpMuxPolicy: 'negotiate' }); });
+  E.iceCandidatePoolSize256 = await throws(function () { return new RTCPeerConnection({ iceCandidatePoolSize: 256 }); });
+  E.closedCreateOffer = await throws(async function () { var p = new RTCPeerConnection(); p.close(); await p.createOffer(); });
+  E.closedCreateDataChannel = await throws(function () { var p = new RTCPeerConnection(); p.close(); p.createDataChannel('x'); });
+  E.closedAddTransceiver = await throws(function () { var p = new RTCPeerConnection(); p.close(); p.addTransceiver('audio'); });
+  E.addTransceiverBadKind = await throws(function () { new RTCPeerConnection().addTransceiver('foo'); });
+  E.addTransceiverBadDirection = await throws(function () { new RTCPeerConnection().addTransceiver('audio', { direction: 'foo' }); });
+  E.setRemoteAnswerInStable = await throws(async function () { await new RTCPeerConnection().setRemoteDescription({ type: 'answer', sdp: '' }); });
+  E.setRemoteGarbageOffer = await throws(async function () {
+    try { await new RTCPeerConnection().setRemoteDescription({ type: 'offer', sdp: 'garbage' }); }
+    catch (e) { throw { name: e.name, message: e.message + ' [' + Object.getPrototypeOf(e).constructor.name + ' errorDetail=' + e.errorDetail + ' sdpLineNumber=' + e.sdpLineNumber + ']' }; }
+  });
+  E.rollbackInStable = await throws(async function () { await new RTCPeerConnection().setLocalDescription({ type: 'rollback' }); });
+  E.addIceCandidateNoRemote = await throws(async function () { await new RTCPeerConnection().addIceCandidate({ candidate: 'candidate:1 1 udp 1 192.0.2.1 5 typ host', sdpMid: '0' }); });
+  E.sessionDescriptionBadType = await throws(function () { return new RTCSessionDescription({ type: 'bogus' }); });
+  E.dcBothLimits = await throws(function () { pc.createDataChannel('y', { maxRetransmits: 1, maxPacketLifeTime: 1 }); });
+  E.dcNegotiatedNoId = await throws(function () { pc.createDataChannel('y', { negotiated: true }); });
+  E.dcId65535 = await throws(function () { pc.createDataChannel('y', { negotiated: true, id: 65535 }); });
+  E.dcLabelTooLong = await throws(function () { pc.createDataChannel('y'.repeat(65536)); });
+  E.dcProtocolTooLong = await throws(function () { pc.createDataChannel('y', { protocol: 'p'.repeat(65536) }); });
+  E.dcSendConnecting = await throws(function () { dc.send('x'); });
+  E.dcBinaryTypeBad = await throws(function () { dc.binaryType = 'foo'; if (dc.binaryType !== 'arraybuffer') throw new Error('binaryType became ' + dc.binaryType); });
+  E.illegalInvocation = await throws(function () { RTCRtpSender.prototype.getParameters.call({}); });
+  E.setCodecPreferencesBogus = await throws(function () {
+    pc.getTransceivers()[0].setCodecPreferences([{ mimeType: 'audio/bogus', clockRate: 1 }]);
+  });
+  E.setParametersWithoutGet = await throws(async function () {
+    var p = new RTCPeerConnection(), s = p.addTransceiver('video').sender;
+    await s.setParameters({ encodings: [{}], transactionId: 'x', codecs: [], headerExtensions: [], rtcp: {} });
+  });
+  E.replaceTrackWrongKind = await throws(async function () {
+    var p = new RTCPeerConnection(), s = p.addTransceiver('audio').sender;
+    var cv = document.createElement('canvas'); cv.width = 16; cv.height = 16; cv.getContext('2d');
+    var vt = cv.captureStream ? cv.captureStream(1).getVideoTracks()[0] : null;
+    if (!vt) throw new Error('no canvas captureStream');
+    await s.replaceTrack(vt);
+  });
+  E.newRTCPeerConnectionWithoutNew = await throws(function () { return RTCPeerConnection(); });
+  R['errors'] = E;
+
+  // ---- legacy shapes still used by services ----
+  var L = {};
+  L.createOfferCallbackOfferToReceiveAudio = await throws(async function () {
+    var p = new RTCPeerConnection();
+    var o = await new Promise(function (res, rej) { var r = p.createOffer(res, rej, { offerToReceiveAudio: 1 }); if (r && r.then) r.catch(rej); });
+    L.createOfferCallbackOfferToReceiveAudioMlines = mlines(o.sdp);
+  });
+  L.createOfferCallbackMandatory = await throws(async function () {
+    var p = new RTCPeerConnection();
+    var o = await new Promise(function (res, rej) { p.createOffer(res, rej, { mandatory: { OfferToReceiveAudio: true, OfferToReceiveVideo: true } }); });
+    L.createOfferCallbackMandatoryMlines = mlines(o.sdp);
+  });
+  L.createOfferCallbackReturn = await throws(async function () {
+    var p = new RTCPeerConnection();
+    var r = await new Promise(function (res, rej) { var v = p.createOffer(function () { res(v); }, rej); });
+    L.createOfferCallbackReturnValue = String(r);
+  });
+  L.createOfferOptionsOfferToReceiveVideo = await throws(async function () {
+    var o = await new RTCPeerConnection().createOffer({ offerToReceiveVideo: true });
+    L.createOfferOptionsOfferToReceiveVideoMlines = mlines(o.sdp);
+  });
+  L.createOfferOptionsOfferToReceiveBoth = await throws(async function () {
+    var o = await new RTCPeerConnection().createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
+    L.createOfferOptionsOfferToReceiveBothMlines = mlines(o.sdp);
+  });
+  L.ctorGoogOptional = await throws(function () { return new RTCPeerConnection({ iceServers: [{ urls: 'stun:example.invalid' }] }, { optional: [{ googIPv6: true }, { googDscp: true }, { googCpuOveruseDetection: true }] }); });
+  L.ctorMandatoryConstraints = await throws(function () { return new RTCPeerConnection({}, { mandatory: { DtlsSrtpKeyAgreement: true } }); });
+  L.sdpSemanticsPlanB = await throws(function () { L.sdpSemanticsPlanBConfig = new RTCPeerConnection({ sdpSemantics: 'plan-b' }).getConfiguration().sdpSemantics; });
+  L.sdpSemanticsUnifiedPlan = await throws(function () { L.sdpSemanticsUnifiedPlanConfig = new RTCPeerConnection({ sdpSemantics: 'unified-plan' }).getConfiguration().sdpSemantics; });
+  L.getStatsCallback = await throws(async function () {
+    var p = new RTCPeerConnection();
+    L.getStatsCallbackResult = await new Promise(function (res, rej) {
+      var r = p.getStats(function (x) { res('callback ' + Object.prototype.toString.call(x)); });
+      if (r && r.then) r.then(function (x) { res('promise ' + Object.prototype.toString.call(x)); }, rej);
+    });
+  });
+  L.addStreamPresent = has(RTCPeerConnection.prototype, 'addStream');
+  L.removeStreamPresent = has(RTCPeerConnection.prototype, 'removeStream');
+  L.getLocalStreamsPresent = has(RTCPeerConnection.prototype, 'getLocalStreams');
+  L.onaddstreamPresent = has(RTCPeerConnection.prototype, 'onaddstream');
+  L.createDTMFSenderPresent = has(RTCPeerConnection.prototype, 'createDTMFSender');
+  L.dataChannelReliablePresent = window.RTCDataChannel ? has(RTCDataChannel.prototype, 'reliable') : null;
+  R['legacy'] = L;
+
+  // ---- certificates ----
+  await probe('cert.ecdsa', async function () {
+    var c = await RTCPeerConnection.generateCertificate({ name: 'ECDSA', namedCurve: 'P-256' });
+    return { expiresDays: Math.round((c.expires - Date.now()) / 86400000), fingerprints: c.getFingerprints().map(function (f) { return f.algorithm + ':' + f.value.length; }) };
+  });
+  await probe('cert.rsa', async function () {
+    var c = await RTCPeerConnection.generateCertificate({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' });
+    return { expiresDays: Math.round((c.expires - Date.now()) / 86400000) };
+  });
+  R['errors.cert.unsupported'] = await throws(function () { return RTCPeerConnection.generateCertificate({ name: 'Ed25519' }); });
+
+  // ---- feature detection used by the services ----
+  var md = navigator.mediaDevices, S = RTCRtpSender.prototype, RR = RTCRtpReceiver.prototype, vcaps = caps('RTCRtpSender', 'video');
+  var video = document.createElement('video');
+  var D = {
+    'common.RTCPeerConnection': typeof window.RTCPeerConnection,
+    'common.isSecureContext': window.isSecureContext,
+    'common.mediaDevices': typeof md,
+    'common.getUserMedia': has(md, 'getUserMedia'),
+    'common.enumerateDevices': has(md, 'enumerateDevices'),
+    'common.getDisplayMedia': has(md, 'getDisplayMedia'),
+    'common.legacyNavigatorGetUserMedia': has(navigator, 'getUserMedia'),
+    'common.webkitGetUserMedia': has(navigator, 'webkitGetUserMedia'),
+    // Jitsi BrowserCapabilities
+    'jitsi.supportsInsertableStreams': has(S, 'createEncodedStreams'),
+    'jitsi.supportsEncodedTransform': typeof window.RTCRtpScriptTransform === 'function',
+    'jitsi.supportsCodecPreferences': !!(window.RTCRtpTransceiver && has(RTCRtpTransceiver.prototype, 'setCodecPreferences') && window.RTCRtpReceiver && typeof RTCRtpReceiver.getCapabilities !== 'undefined'),
+    'jitsi.supportsReceiverStats': Object.keys(RR).indexOf('getSynchronizationSources') > -1,
+    'jitsi.supportsDeviceChangeEvent': !!md && typeof md.ondevicechange !== 'undefined',
+    'jitsi.supportsSetSinkId': has(HTMLMediaElement.prototype, 'setSinkId'),
+    'jitsi.supportsPerformanceObserverLongtask': typeof window.PerformanceObserver !== 'undefined' && !!PerformanceObserver.supportedEntryTypes && PerformanceObserver.supportedEntryTypes.indexOf('longtask') > -1,
+    'jitsi.createScriptProcessor': typeof window.AudioContext !== 'undefined' && has(AudioContext.prototype, 'createScriptProcessor'),
+    'jitsi.scalabilityModes': scalability(vcaps),
+    'jitsi.setParameters': has(S, 'setParameters'),
+    // Whereby desktop support screen
+    'whereby.canPlayType.webmVp8Vorbis': video.canPlayType('video/webm; codecs="vp8, vorbis"'),
+    'whereby.canPlayType.designLiteral': video.canPlayType('video/webm; codecs="vp8", vorbis'),
+    // Google Meet
+    'meet.createEncodedStreams': has(S, 'createEncodedStreams'),
+    'meet.receiverCreateEncodedStreams': has(RR, 'createEncodedStreams'),
+    'meet.RTCRtpScriptTransform': typeof window.RTCRtpScriptTransform,
+    'meet.senderTransform': has(S, 'transform'),
+    'meet.setCodecPreferences': window.RTCRtpTransceiver ? has(RTCRtpTransceiver.prototype, 'setCodecPreferences') : false,
+    'meet.headerExtensionsToNegotiate': window.RTCRtpTransceiver ? has(RTCRtpTransceiver.prototype, 'setHeaderExtensionsToNegotiate') : false,
+    'meet.WebAssembly.validate': typeof (window.WebAssembly && WebAssembly.validate),
+    'meet.audioWorklet': typeof window.BaseAudioContext !== 'undefined' && has(BaseAudioContext.prototype, 'audioWorklet'),
+    'meet.MediaStreamTrackProcessor': typeof window.MediaStreamTrackProcessor,
+    'meet.VideoFrame': typeof window.VideoFrame,
+    'meet.VideoEncoder': typeof window.VideoEncoder,
+    'meet.VideoDecoder': typeof window.VideoDecoder,
+    'meet.AudioEncoder': typeof window.AudioEncoder,
+    'meet.jitterBufferTarget': has(RR, 'jitterBufferTarget'),
+    'meet.playoutDelayHint': has(RR, 'playoutDelayHint'),
+    'meet.generateKeyFrame': has(S, 'generateKeyFrame'),
+    'meet.requestVideoFrameCallback': has(HTMLVideoElement.prototype, 'requestVideoFrameCallback'),
+    // Microsoft Teams
+    'teams.SharedWorker': typeof window.SharedWorker,
+    'teams.Worker': typeof window.Worker,
+    'teams.h264SenderProfiles': h264Profiles(vcaps),
+    'teams.h264ReceiverProfiles': h264Profiles(caps('RTCRtpReceiver', 'video')),
+    'teams.setLocalDescriptionLength': RTCPeerConnection.prototype.setLocalDescription.length,
+    // Webex
+    'webex.senderGetStats': has(S, 'getStats'),
+    'webex.rtxInCaps': !!(vcaps && vcaps.codecs && vcaps.codecs.some(function (c) { return /rtx/i.test(c.mimeType); })),
+    'webex.h264InCaps': !!(vcaps && vcaps.codecs && vcaps.codecs.some(function (c) { return /h264/i.test(c.mimeType); })),
+    // Discord
+    'discord.WebAssembly': typeof window.WebAssembly,
+    'discord.AudioWorkletNode': typeof window.AudioWorkletNode,
+    'discord.RTCRtpScriptTransform': typeof window.RTCRtpScriptTransform,
+    // media plumbing the test pages and services use
+    'media.canvasCaptureStream': has(HTMLCanvasElement.prototype, 'captureStream'),
+    'media.srcObject': has(HTMLMediaElement.prototype, 'srcObject'),
+    'media.supportedConstraints': md && md.getSupportedConstraints ? sorted(Object.keys(md.getSupportedConstraints())) : null,
+    'media.MediaRecorder.webmVp8Opus': typeof window.MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus'),
+    'media.MediaRecorder.webmVp9': typeof window.MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('video/webm;codecs=vp9'),
+    'media.MediaRecorder.mp4H264': typeof window.MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('video/mp4;codecs=avc1'),
+    'media.canPlayType.mp4H264': video.canPlayType('video/mp4; codecs="avc1.42E01E"'),
+    'media.canPlayType.webmVp9Opus': video.canPlayType('video/webm; codecs="vp9, opus"'),
+  };
+  R['detect'] = D;
+  await probe('detect.enumerateDevicesBeforePermission', async function () {
+    var ds = await md.enumerateDevices();
+    return ds.map(function (d) { return { kind: d.kind, labelEmpty: d.label === '', deviceIdEmpty: d.deviceId === '', proto: Object.prototype.toString.call(d) }; });
+  });
+  await probe('detect.permissions', async function () {
+    var out = {};
+    for (var n of ['camera', 'microphone']) {
+      try { out[n] = (await navigator.permissions.query({ name: n })).state; } catch (e) { out[n] = errStr(e); }
+    }
+    return out;
+  });
+  await probe('gum.tracks', async function () {
+    var s = await md.getUserMedia({ audio: true, video: true });
+    var out = {};
+    s.getTracks().forEach(function (t) {
+      out[t.kind] = { settings: sorted(Object.keys(t.getSettings())), capabilities: t.getCapabilities ? sorted(Object.keys(t.getCapabilities())) : null,
+                      constraints: sorted(Object.keys(t.getConstraints())), contentHint: t.contentHint, readyState: t.readyState,
+                      muted: t.muted, enabled: t.enabled, toString: Object.prototype.toString.call(t) };
+      t.stop();
+    });
+    return out;
+  });
+  await probe('detect.enumerateDevicesAfterPermission', async function () {
+    var ds = await md.enumerateDevices(), out = {};
+    ds.forEach(function (d) { out[d.kind] = (out[d.kind] || 0) + 1; });
+    return out;
+  });
+}
+
+main().catch(function (e) { R.fatal = errStr(e); }).then(function () {
+  window.__probeResult = { version: PROBE_VERSION, userAgent: navigator.userAgent, answers: R };
+  window.__probeDone = true;
+  document.getElementById('out').textContent = JSON.stringify(window.__probeResult, null, 1);
+  document.title = 'done';
+});
+</script>

@@ -182,6 +182,9 @@ func checkFile(name string, data []byte, pr *probe) string {
 		tick := time.Duration(num * 1e9 / den)
 		if p.PTS != nil {
 			want := time.Duration(*p.PTS * num * 1e9 / den)
+			// ffmpeg subtracts CodecDelay (Opus) from block timestamps;
+			// we keep them unshifted, as Chromium does.
+			want += tracks[si].CodecDelay
 			if diff := s.PTS - want; diff > tick || diff < -tick {
 				return fmt.Sprintf("packet %d: pts %v, ffprobe %v", i, s.PTS, want)
 			}

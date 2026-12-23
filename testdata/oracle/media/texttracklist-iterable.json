@@ -1,0 +1,8 @@
+{
+  "title": "TextTrackList is iterable (for...of video.textTracks, Array.from; @@iterator is %Array.prototype.values%)",
+  "probes": [
+    {"js": "r"},
+    {"js": "hasIter"},
+    {"js": "[TextTrackList.prototype[Symbol.iterator] === Array.prototype.values, Array.from(v.textTracks, function (t) { return t.kind + ':' + t.label; }).join(), [...v.textTracks][0] === v.textTracks[0]]"}
+  ]
+}

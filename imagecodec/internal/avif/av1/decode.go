@@ -341,7 +341,11 @@ func (d *decoder) tileGroup(data []byte, nextTile *int) (bool, error) {
 		jobs = append(jobs, tileJob{num: tileNum, data: tileData})
 	}
 	d.tileJobs = jobs
-	if d.threads > 1 && len(jobs) > 1 {
+	if d.usePipeline() {
+		if err := d.decodeTilesPipelined(jobs); err != nil {
+			return false, err
+		}
+	} else if d.threads > 1 && len(jobs) > 1 {
 		if err := d.decodeTilesParallel(jobs); err != nil {
 			return false, err
 		}

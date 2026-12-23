@@ -46,9 +46,9 @@ func genFile(o genOpts) ([]byte, []media.Sample) {
 			kids = append(kids, simpleBlock(1, int16(v*100), flags, data))
 			exp = append(exp, media.Sample{Track: 1, PTS: time.Duration(ts+int64(v*100)) * time.Millisecond, Duration: 100 * time.Millisecond, Key: v == 0, Data: data})
 			for ; a < (v+1)*5; a++ {
-				data := []byte(fmt.Sprintf("a%d.%d", c, a))
+				data := []byte(fmt.Sprintf("\xf8a%d.%d", c, a)) // Opus TOC: CELT 20 ms, 1 frame
 				kids = append(kids, simpleBlock(2, int16(a*20), 0x80, data))
-				exp = append(exp, media.Sample{Track: 2, PTS: time.Duration(ts+int64(a*20))*time.Millisecond - 6500*time.Microsecond, Key: true, Data: data})
+				exp = append(exp, media.Sample{Track: 2, PTS: time.Duration(ts+int64(a*20)) * time.Millisecond, Duration: 20 * time.Millisecond, Key: true, Data: data})
 			}
 		}
 		if o.unknownCluster {
@@ -474,5 +474,18 @@ func TestSegmentLargeElementByteWise(t *testing.T) {
 	}
 	if d := time.Since(start); d > 10*time.Second {
 		t.Fatalf("took %v", d)
+	}
+}
+
+func TestOpusDuration(t *testing.T) {
+	ms := time.Millisecond
+	for _, tc := range []struct {
+		p    []byte
+		want time.Duration
+	}{{[]byte{0xF8}, 20 * ms}, {[]byte{0x08}, 20 * ms}, {[]byte{0x19}, 120 * ms}, {[]byte{0x83, 0x03}, 7500 * time.Microsecond},
+		{[]byte{0x1B, 0x03}, 0}, {[]byte{0x03}, 0}, {nil, 0}, {[]byte{0x6B, 0x06}, 120 * ms}} {
+		if got := opusDuration(tc.p); got != tc.want {
+			t.Errorf("%x: %v, want %v", tc.p, got, tc.want)
+		}
 	}
 }

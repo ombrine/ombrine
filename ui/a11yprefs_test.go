@@ -64,7 +64,40 @@ func TestCaretBrowsingAndMediaPrefs(t *testing.T) {
 		}
 		return s
 	}
+	// F7 asks first, as Chrome: Escape keeps caret browsing off
+	dialogTitle := func() string {
+		ch := make(chan string, 1)
+		b.postUser(func() {
+			if d := b.cur().dialog; d != nil {
+				ch <- d.title
+			} else {
+				ch <- ""
+			}
+		})
+		return <-ch
+	}
+	waitDialog := func(want string) {
+		t.Helper()
+		for i := 0; i < 250 && dialogTitle() != want; i++ {
+			time.Sleep(20 * time.Millisecond)
+		}
+		if got := dialogTitle(); got != want {
+			t.Fatalf("dialog %q, want %q", got, want)
+		}
+	}
 	key("F7", 0)
+	waitDialog(caretDialogTitle)
+	key("Escape", 0)
+	waitDialog("")
+	on := true
+	inPage(func(d *engine.Doc) { on = d.CaretBrowsing() })
+	if on {
+		t.Fatal("caret browsing on after Cancel")
+	}
+	key("F7", 0)
+	waitDialog(caretDialogTitle)
+	key("Enter", 0) // Turn on
+	waitDialog("")
 	if got := caret(); got != "Hello caret@0" {
 		t.Fatalf("caret after F7: %s", got)
 	}
@@ -76,7 +109,7 @@ func TestCaretBrowsingAndMediaPrefs(t *testing.T) {
 	// a new tab starts with caret browsing on
 	key("t", platform.ModCtrl)
 	time.Sleep(200 * time.Millisecond)
-	on := false
+	on = false
 	inPage(func(d *engine.Doc) { on = d.CaretBrowsing() })
 	if !on {
 		t.Errorf("new tab without caret browsing")

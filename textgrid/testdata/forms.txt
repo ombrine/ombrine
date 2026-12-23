@@ -1,0 +1,17 @@
+ Name: [Ada_________________] Email: [you@example.com____]
+
+ Password: [******______________]
+
+ [x] Remember [ ] Spam
+
+ (*) One ( ) Two
+
+ Pick: [Medium  v]
+
+ ┌──────────────────────┐
+ │Some                  │
+ │text                  │
+ │                      │
+ └──────────────────────┘
+
+ [Send] [Clear] [Disabled]

@@ -187,7 +187,7 @@ func TestSpellContextMenuFlow(t *testing.T) {
 	waitUntil(t, "menu closed", func() bool { return len(menuLabels(t, b)) == 0 })
 
 	// the settings section turns checking off
-	c := &engine.SettingsContext{Profile: prof, Prefs: prof.Prefs(), Token: "x"}
+	c := &engine.SettingsContext{Profile: prof, Prefs: prof.Prefs()}
 	html := string(renderSpellSettings(c))
 	for _, want := range []string{"English (United States)", "wrld", "Add a language", "LicenseRef-SCOWL"} {
 		if !strings.Contains(html, want) {

@@ -133,8 +133,10 @@
 - ShadowRoot has no `onslotchange` handler property (use addEventListener)
   and no `fullscreenElement`/`pointerLockElement`.
 - Selection: a single range (dom.Selection). The engine renders it and
-  copies it. `Selection.modify` is a no-op, `execCommand` implements only
-  copy/cut (clipboard.go; editing commands and `designMode` are stubs),
+  copies it. `Selection.modify` is a no-op, `execCommand` implements
+  copy/cut (clipboard.go) and, through EditCommandHost (editcmd.go, the
+  engine), insertText/insertHTML/delete/forwardDelete; the other editing
+  commands and `designMode` are stubs,
   and selections inside text controls are not reflected in
   `getSelection()`.
 - Frames: WindowProxy objects for other windows are per-runtime proxies.
@@ -708,9 +710,9 @@ Regression tests: `webapi/neon_review_test.go` (each fails before the fix).
   permission prompt UI yet: engine/TODO.md), so readText/read reject with
   NotAllowedError. Only text/plain is supported for write/read;
   ClipboardItem accepts other types but write() rejects them. execCommand
-  copy/cut fire a ClipboardEvent with a minimal DataTransfer (no items,
-  no files); execCommand('paste') is never enabled. The engine's own
-  Ctrl+C/Ctrl+X do not give their copy event a clipboardData (engine/TODO.md).
+  copy/cut fire a ClipboardEvent with a DataTransfer (string items only, no
+  files); execCommand('paste') is never enabled. The engine's user
+  copy/cut/paste events share the DataTransfer (EventData.Drag).
 - navigator.permissions.query: clipboard-write "granted", clipboard-read
   per host (default "denied"), every other PermissionName "denied" (the
   features are not implemented; Chromium answers "prompt"). Change events
@@ -969,9 +971,16 @@ hosts can use dataHost, stateful ones need a mirror like abortSignalOf.
 modulegraph.go fetches a module script's static import graph ahead of
 linking (concurrently, event loop free; PrefetchModuleGraph, also used by
 <link rel=modulepreload> through PreloadModule); loadModuleSource takes
-the sources from that map. Remaining: dynamic import() and import maps
-registered after a prefetch started (the prefetch resolves with the
-import map at that moment; LoadModule refetches if the URL differs).
+the sources from that map. Dynamic import() now goes through the same
+map (dogfix3-freeze, 2026-12-23: js.AsyncModuleHost, prefetchDynamic): the
+import() job waits for the graph in a later task instead of blocking the
+loop on LoadModule for each module in turn (archive.org was blank for
+~5 s, a lazily imported page module chain fetched serially inside one
+microtask checkpoint). TestDynamicImportDoesNotBlockLoop. Remaining:
+import maps registered after a prefetch started (the prefetch resolves
+with the import map at that moment; LoadModule refetches if the URL
+differs), and a module whose map entry was consumed without being
+compiled (a parse error) is refetched synchronously by a later import().
 
 
 ## Image decode admission (image security fixes, 2026-12-23)
@@ -1079,3 +1088,88 @@ belong to containers, see media/TODO.md) and webapi/media_test.go.
   rendering uses simple positioning (no line/position snapping avoidance
   between overlapping cues), `audioTracks`/`videoTracks` lists are
   read-only single entries (no switching between multiple tracks).
+
+## postMessage per-task cost (dogfix3-freeze, 2026-12-23)
+
+- BenchmarkYieldTask* (messaging_bench_test.go, a lab host): MessageChannel
+  ~10 µs and 29 allocations per message, window.postMessage ~10 µs (was
+  24 µs and 27 KB: the structured clone allocated a 128-sval block for
+  every message; blocks now grow from 2), setTimeout(0) ~2 µs. Not a
+  bottleneck for React's 5 ms slices; remaining per-message allocations:
+  a frozen empty `ports` array (Object.freeze turns it into a dictionary)
+  and the EventData Values map per MessageEvent.
+
+## scroll behavior: smooth (engine request, 2026-12-23)
+- scrollTo/scrollBy/scrollIntoView({behavior:'smooth'}) and CSS scroll-behavior:smooth scroll
+  instantly (scrollintoview.go). The engine now animates wheel scrolls on the compositor
+  (compositor.go scrollAnim, Chromium's curve); once the engine has a loop-side smooth scroll
+  entry point (engine/TODO.md), route behavior:'smooth' (and reduced motion: instant) to it.
+
+## Capture and WebRTC host contract (PERM-UI requests, 2026-12-23)
+The engine implements `CaptureHost`, `CaptureIDHost` (`PageDeviceID`) and `RTCHost` on every
+document's host (engine/capture.go, rtc.go):
+- WEB-MEDIA (mediadevices.go `installMediaDevices`): also require the optional
+  `interface{ CaptureAvailable() bool }` to return true before installing navigator.mediaDevices.
+  It is false while the WebRTC pref is off (D5) and for opaque/insecure documents; without the
+  check the interface is visible with the pref off (requests still fail with NotAllowedError).
+- WEB-MEDIA: getDisplayMedia: the engine consumes the transient activation in
+  RequestDisplayCapture (webHost does not implement ActivationConsumer); keep the binding's
+  hasTransientActivation pre-check, do not add another consumer.
+- WEB-MEDIA: the engine's built-in capture sources (engine/tabcapture.go) are placeholders; register
+  your platform adapters (media/mstream/capturesrc) with `engine.SetCaptureSources` (interface
+  `engine.CaptureSources`: Camera, Microphone, Display). Tracks are created by the engine with
+  `mstream.NewTrack`; mstream's refcount stops the source after the last track (clones included),
+  the engine observes `Source.OnEnded` for the indicators.
+- webapi owner (clipboard.go `permissionState`): answer "camera", "microphone" and
+  "display-capture" from `CaptureHost.PermissionState(name)` when the host implements it (it
+  returns "granted", "denied" or "prompt"; today these names are always "denied"); fire `change`
+  on PermissionStatus objects when the state changes (the engine can add a notification hook if
+  needed).
+- API-INTEROP: close every RTCPeerConnection of a window in `Window.Close` (the engine calls it
+  when a document is destroyed: navigation, frame removal, tab close) and report "webrtc" from
+  `BFCacheBlockers` while a peer connection is open.
+
+## WEB-MEDIA (seat 12) requests, 2026-12-23
+Exact patch (applies cleanly today; tested in a scratch copy with the srcObject tests in
+media_stream_src_test.go, which skip until it lands):
+- ext_install.go, after `w.installWebAudio()`: `w.installMediaCapture()` (MediaStream,
+  MediaStreamTrack, navigator.mediaDevices, Web Audio stream nodes, canvas.captureStream; must run
+  before `installRTC` so the RTC bindings find the MediaStream classes).
+- media.go `selectResourceStable`, "object" case, after `m.currentSrc = ""`:
+  `if m.attachMediaStream() { return }`.
+- media.go `teardown()`, first line: `m.detachMediaStream()`.
+- media.go `VideoFrame`, after the `m, ok := ...` line:
+  `if ok && m.w == w { if img, gen, live := w.liveVideoFrame(m); live { return img, gen } }`.
+- media.go `autoplayAllowed()`, first line: `if m.srcIsMediaStream() { return true }`
+  (Chromium exempts MediaStream playback from the autoplay policy).
+- media.go `seek()`, first line: `if m.srcIsMediaStream() { return }` (not seekable).
+- media.go: `m.liveSync()` at the top of `startPlayback()`, after `m.player.Pause()` in
+  `pause()`, and after each of the three `player.SetVolume(...)` calls (MediaCommand "volume",
+  setMuted, the volume setter) — it passes play state and volume to the live player.
+- media.go `mediaClose()`, first line: `w.closeLiveMedia()`.
+- Note (media.go owner): Chromium resolves the play() promise after `canplaythrough`; ours
+  resolves between `playing` and `canplaythrough` (notifyPlaying queues the resolution before
+  setReadyState fires canplaythrough). Seen with srcObject; probably the same for files.
+- canvas owner (canvas_image.go, `case h.IsHTMLElement("video")` returns an empty source):
+  drawImage/createImageBitmap/texImage of a `<video>` should use `w.VideoFrame(h)` (works for
+  files and MediaStreams; origin-clean unless the media is cross-origin without CORS). Design
+  b.2 needs live video drawn to canvas (background effects).
+- canvas owner: a cheap "bitmap changed" generation on `surface` would let canvas.captureStream
+  skip its per-tick byte comparison of the bitmap.
+
+## API-INTEROP (seat 13, WebRTC bindings) requests, 2026-12-23
+The bindings are in webapi/rtc_*.go (owned by seat 13) and are tested through test hooks
+(rtc_export_test.go). Three lines in webapi-owner files expose them to pages:
+- ext_install.go, after WEB-MEDIA's `w.installMediaCapture()` (which must come first so the RTC
+  bindings use the real MediaStream classes): `w.installRTC() // rtc_install.go: RTCPeerConnection, ...`.
+  It defines nothing unless the host implements `RTCHost` and `RTCEnv()` returns non-nil (the
+  engine returns nil while the WebRTC pref is off), so feature detection fails cleanly.
+- window.go `Close()`, next to `w.mediaClose()` (before `w.rt.Interrupt`): `w.rtcClose()` (closes
+  every RTCPeerConnection of the window without events: navigation, frame removal, tab close).
+- bfcache.go `BFCacheBlockers()`: `if w.rtcBlocksBFCache() { r = append(r, "webrtc") }` (Chromium
+  blocks the back/forward cache while a peer connection is open; closed ones do not block, see the
+  WPT back-forward-cache-with-*-webrtc-connection tests).
+- events.go `domExceptionOf`: RTCError subclasses DOMException but its host is `*rtcErrorHost`
+  (it embeds dom.DOMException). rtc_events.go shadows name/message/code getters on
+  RTCError.prototype for now; accepting `interface{ DOMException() *dom.DOMException }` hosts there
+  would let the inherited getters (and structured clone of RTCError) work as they are.

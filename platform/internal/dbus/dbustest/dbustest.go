@@ -60,6 +60,8 @@ func New(t testing.TB) *Bus {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Not t.TempDir: socket paths must stay under the 108-byte sun_path limit.
+	t.Cleanup(func() { os.RemoveAll(dir) })
 	path := filepath.Join(dir, "bus")
 	ln, err := net.Listen("unix", path)
 	if err != nil {

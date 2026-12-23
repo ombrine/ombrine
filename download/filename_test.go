@@ -325,3 +325,33 @@ func TestUniqueName(t *testing.T) {
 		t.Errorf("empty name: %q", got)
 	}
 }
+
+// An image named after its URL gets the extension of the format it is:
+// a WebP served for a .jpg URL is saved as .webp.
+func TestImageExtensionFromContentType(t *testing.T) {
+	u := func(s string) *url.URL { p, _ := url.Parse(s); return p }
+	webp := []byte("RIFF\x10\x00\x00\x00WEBPVP8 ....")
+	cases := []struct {
+		in   NameInput
+		body []byte
+		want string
+	}{
+		{NameInput{URL: u("https://cdn.example/photo.jpg"), MIME: "image/webp"}, nil, "photo.webp"},
+		{NameInput{URL: u("https://cdn.example/photo.jpg"), MIME: "image/jpeg"}, webp, "photo.webp"},
+		{NameInput{URL: u("https://cdn.example/photo.jpg"), MIME: "application/octet-stream"}, webp, "photo.webp"},
+		{NameInput{URL: u("https://cdn.example/photo.jpeg"), MIME: "image/jpeg"}, nil, "photo.jpeg"},
+		{NameInput{URL: u("https://cdn.example/photo.JPG"), MIME: "image/avif"}, nil, "photo.avif"},
+		{NameInput{URL: u("https://cdn.example/photo"), MIME: "image/webp"}, nil, "photo.webp"},
+		{NameInput{URL: u("https://cdn.example/report.pdf"), MIME: "image/webp"}, nil, "report.pdf"}, // not an image extension
+		{NameInput{URL: u("https://cdn.example/a.jpg"), MIME: "text/html"}, webp, "a.jpg"},           // HTML is not re-sniffed
+		{NameInput{Disposition: `attachment; filename="x.jpg"`, MIME: "image/webp"}, nil, "x.jpg"},   // the server's explicit name wins
+		{NameInput{URL: u("https://cdn.example/a.png"), MIME: "image/x-unknown"}, nil, "a.png"},
+	}
+	for _, c := range cases {
+		in := c.in
+		in.MIME = nameMIME(in.MIME, c.body)
+		if got := SuggestFilename(in); got != c.want {
+			t.Errorf("%+v body %d: %q, want %q", c.in, len(c.body), got, c.want)
+		}
+	}
+}

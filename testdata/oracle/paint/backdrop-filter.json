@@ -1,0 +1,17 @@
+{
+  "title": "backdrop-filter filters what is painted behind the element inside its border box (blur, grayscale); CSS.supports reports it",
+  "source": "dogfood reduction (video and social site translucent headers blurring the content scrolled under them)",
+  "probes": [
+    {
+      "js": "[CSS.supports('backdrop-filter','blur(10px)'), getComputedStyle(document.getElementById('header')).backdropFilter]"
+    },
+    {
+      "paint": "#ff00ff",
+      "note": "every magenta stripe is under #header and gets blurred"
+    },
+    {
+      "paint": "#00ff00",
+      "note": "only the right half of the green stripes keeps its colour"
+    }
+  ]
+}

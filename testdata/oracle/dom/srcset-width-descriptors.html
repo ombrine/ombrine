@@ -1,0 +1,15 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>srcset with width descriptors plus src</title></head>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}img{vertical-align:top}</style>
+<body>
+<!-- framework pattern (e.g. Next.js images): src is the LARGEST variant, srcset lists w descriptors -->
+<!-- a's URLs are its own: Chromium may prefer a candidate another img already loaded -->
+<img id="a" alt="" width="300" height="30" sizes="300px" srcset="res-srcset-w320.png?a 320w, res-srcset-w640.png?a 640w, res-srcset-w3000.png?a 3000w" src="res-srcset-w3000.png?a">
+<img id="b" alt="" width="300" height="30" sizes="(min-width: 1200px) 33vw, 50vw" srcset="res-srcset-w320.png 320w, res-srcset-w640.png 640w, res-srcset-w3000.png 3000w" src="res-srcset-w3000.png">
+<img id="c" alt="" width="300" height="30" srcset="res-srcset-w640.png 1x, res-srcset-w3000.png 2x" src="res-srcset-w3000.png">
+<img id="d" alt="" srcset="res-srcset-w640.png 2x">
+<img id="e" alt="" sizes="160px" srcset="res-srcset-w320.png 320w, res-srcset-w3000.png 3000w">
+<script>
+window.cur = function (id) { return (document.getElementById(id).currentSrc || '').split('/').pop(); };
+</script>
+</body></html>

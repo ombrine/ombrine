@@ -17,6 +17,19 @@ type ModuleHost interface {
 	LoadModule(url string) (source string, err error)
 }
 
+// AsyncModuleHost is an optional extension of ModuleHost for import():
+// PrefetchModule starts fetching the module at url (a ResolveModule
+// result) and the modules of its static import graph without blocking,
+// and calls done on the goroutine that runs the Runtime once they are
+// fetched or failed, after which LoadModule returns their sources without
+// waiting. It reports false when it cannot (limits), and then must not
+// call done: import() loads the graph synchronously as without the
+// extension. Without it, import() blocks its job on LoadModule for every
+// module of the graph, one after another.
+type AsyncModuleHost interface {
+	PrefetchModule(url string, done func()) bool
+}
+
 // SetModuleHost installs the module loader used by static imports and
 // dynamic import(). Without a host, importing other modules fails with a
 // TypeError.
@@ -699,7 +712,7 @@ func (rt *Runtime) dynamicImport(code *FuncCode, spec, options Value) Value {
 		return cap.promise
 	}
 	specifier := s.GoString()
-	rt.enqueue(func() error {
+	load := func() error {
 		m, err := rt.hostLoad(specifier, referrer, 0)
 		if err == nil {
 			err = rt.linkModule(m, 0)
@@ -728,6 +741,19 @@ func (rt *Runtime) dynamicImport(code *FuncCode, spec, options Value) Value {
 			return rt.capResolve(cap, ns.Value())
 		})
 		return nil
+	}
+	rt.enqueue(func() error {
+		// HostLoadImportedModule is asynchronous: with a host that can
+		// fetch ahead, the graph is fetched while the event loop runs
+		// and loaded (from the host's cache) in a later job
+		if ah, ok := rt.moduleHost.(AsyncModuleHost); ok {
+			if url, err := rt.moduleHost.ResolveModule(specifier, referrer); err == nil && rt.modules[url] == nil {
+				if ah.PrefetchModule(url, func() { rt.enqueue(load) }) {
+					return nil
+				}
+			}
+		}
+		return load()
 	})
 	return cap.promise
 }

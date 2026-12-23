@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"math"
 	"sort"
 	"time"
 	"unicode"
@@ -8,6 +9,7 @@ import (
 
 	"browser/css"
 	"browser/dom"
+	"browser/gfx"
 	"browser/internal/geom"
 
 	"golang.org/x/text/unicode/norm"
@@ -26,6 +28,16 @@ import (
 // content has no boxes, visibility:hidden text is skipped (the text
 // around it joins), generated content (::before, list markers) is not
 // searchable, a <br> is a space.
+//
+// Content the layout skipped but find in page reveals is searched too, as
+// Chromium does: the subtree of a hidden=until-found element (its
+// content-visibility: hidden box has no children) and the children of a
+// closed <details> other than its summary. That text comes from the DOM
+// (computed display decides the paragraph breaks: anything but inline
+// flow and display: contents is a break; display: none and
+// visibility: hidden text is skipped), at most maxFindHiddenNodes nodes
+// per search; the matches are ordinary TextMatches (Hidden tells them
+// apart: they have no rectangles until revealed).
 //
 // Matching folds both sides the same way: white space runs (including
 // no-break spaces) become one space, soft hyphens and zero-width spaces
@@ -50,6 +62,13 @@ const DefaultMaxMatches = 1000
 // maxBoxDepth already; this guards against cycles in a corrupt tree).
 const maxFindStack = 4 * maxBoxDepth
 
+// maxFindHiddenNodes bounds the DOM nodes visited in revealable hidden
+// content per search; maxFindHiddenDepth bounds the nesting walked.
+const (
+	maxFindHiddenNodes = 1 << 17
+	maxFindHiddenDepth = 256
+)
+
 // TextMatch is a match found by FindText: a DOM range whose boundary
 // points are in text nodes (offsets in UTF-16 code units).
 type TextMatch struct {
@@ -57,6 +76,7 @@ type TextMatch struct {
 	StartOffset int
 	EndNode     *dom.Node
 	EndOffset   int
+	Hidden      bool // in revealable hidden content (hidden=until-found, closed <details>)
 }
 
 // FindTextOptions configures a search.
@@ -79,6 +99,9 @@ type TextFinder struct {
 	done    bool
 
 	stack []findFrame
+	// revealable hidden content searched (DOM walks)
+	hiddenSeen  map[*dom.Node]bool
+	hiddenNodes int
 	// the paragraph segment being collected (one IFC part between
 	// separators)
 	segChars []segChar
@@ -91,15 +114,22 @@ type findFrame struct {
 	b   *Box
 	ifc bool // iterating b.ifc items (else b.Kids)
 	i   int
+	// revealable content to search from the DOM when the frame ends
+	// (hidden=until-found element, closed <details> minus skip)
+	hidden, skip *dom.Node
 }
 
-// segChar is one source character of a segment: its text box (nil for a
-// <br>) and byte range in the IFC paragraph.
+// segChar is one source character of a segment: its text box and byte
+// range in the IFC paragraph, or (revealable hidden content) its text
+// node and UTF-16 range; neither for a <br>.
 type segChar struct {
-	box *Box
-	off int32
-	n   int32
+	box  *Box
+	node *dom.Node
+	off  int32
+	n    int32
 }
+
+func (c *segChar) isBR() bool { return c.box == nil && c.node == nil }
 
 // NewTextFinder prepares a search of query in t. An empty query (after
 // folding) finds nothing.
@@ -180,7 +210,7 @@ func (f *TextFinder) Step(deadline time.Time) (done bool) {
 			}
 			if d == nil || top.i >= len(items) {
 				f.flush()
-				f.stack = f.stack[:len(f.stack)-1]
+				f.pop()
 				continue
 			}
 			it := &items[top.i]
@@ -202,7 +232,7 @@ func (f *TextFinder) Step(deadline time.Time) (done bool) {
 			continue
 		}
 		if top.i >= len(b.Kids) {
-			f.stack = f.stack[:len(f.stack)-1]
+			f.pop()
 			continue
 		}
 		k := b.Kids[top.i]
@@ -220,7 +250,141 @@ func (f *TextFinder) push(b *Box) {
 	if b == nil || len(f.stack) >= maxFindStack {
 		return
 	}
-	f.stack = append(f.stack, findFrame{b: b, ifc: b.ifc != nil && len(b.lines) > 0})
+	fr := findFrame{b: b, ifc: b.ifc != nil && len(b.lines) > 0}
+	if n := b.Node; n != nil && n.Type == dom.ElementNode && b.Style != nil && f.t.r != nil {
+		switch {
+		case b.Style.ContentVisibility == css.ContentVisibilityHidden && len(b.Kids) == 0 && b.ifc == nil && IsUntilFound(n):
+			fr.hidden = n
+		case n.IsHTMLElement("details") && !n.HasAttribute("open"):
+			fr.hidden = n
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				if c.IsHTMLElement("summary") {
+					fr.skip = c
+					break
+				}
+			}
+		}
+	}
+	f.stack = append(f.stack, fr)
+}
+
+// pop ends the top frame, searching its revealable hidden content.
+func (f *TextFinder) pop() {
+	fr := f.stack[len(f.stack)-1]
+	f.stack = f.stack[:len(f.stack)-1]
+	if fr.hidden == nil || f.hiddenSeen[fr.hidden] {
+		return
+	}
+	if f.hiddenSeen == nil {
+		f.hiddenSeen = map[*dom.Node]bool{}
+	}
+	f.hiddenSeen[fr.hidden] = true
+	f.flush()
+	f.walkHidden(fr.hidden, fr.skip, 0)
+	f.flush()
+}
+
+// IsUntilFound reports whether n is an element with hidden=until-found.
+func IsUntilFound(n *dom.Node) bool {
+	if n == nil || n.Type != dom.ElementNode {
+		return false
+	}
+	v, ok := n.GetAttribute("hidden")
+	return ok && len(v) == len("until-found") && asciiEqualFold(v, "until-found")
+}
+
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		x, y := a[i], b[i]
+		if 'A' <= x && x <= 'Z' {
+			x += 'a' - 'A'
+		}
+		if 'A' <= y && y <= 'Z' {
+			y += 'a' - 'A'
+		}
+		if x != y {
+			return false
+		}
+	}
+	return true
+}
+
+// walkHidden searches the DOM text of n's flat tree children (but skip),
+// content the layout skipped (see the overview).
+func (f *TextFinder) walkHidden(n, skip *dom.Node, depth int) {
+	if depth > maxFindHiddenDepth || n.IsHTMLElement("template") {
+		return
+	}
+	for c := range dom.FlatTreeChildren(n) {
+		if f.capped || f.hiddenNodes >= maxFindHiddenNodes {
+			return
+		}
+		f.hiddenNodes++
+		if c == skip {
+			continue
+		}
+		switch c.Type {
+		case dom.TextNode:
+			if cs := f.t.r.Style(c); cs == nil || cs.Visibility == css.VisibilityVisible {
+				f.addDOMText(c)
+			}
+		case dom.ElementNode:
+			cs := f.t.r.Style(c)
+			if cs == nil || cs.Display.IsNone() {
+				continue
+			}
+			if c.IsHTMLElement("br") {
+				f.segChars = append(f.segChars, segChar{})
+				if len(f.folded) == 0 || f.folded[len(f.folded)-1] != ' ' {
+					f.folded = append(f.folded, ' ')
+					f.src = append(f.src, int32(len(f.segChars)-1))
+				}
+				continue
+			}
+			if c.Namespace == dom.NamespaceHTML {
+				switch c.Data {
+				case "select", "textarea", "input", "button", "img", "iframe", "object", "embed", "video", "audio", "canvas", "meter", "progress":
+					f.flush()
+					continue // replaced elements and form controls: no searchable DOM text
+				}
+			}
+			brk := !cs.Display.IsContents() && !cs.Display.IsInlineFlow()
+			if brk {
+				f.flush()
+			}
+			f.walkHidden(c, nil, depth+1) // (nested closed <details>: all of it, summary first in DOM order)
+			if brk {
+				f.flush()
+			}
+		}
+	}
+}
+
+// addDOMText appends the text of text node n (revealable hidden content)
+// to the segment.
+func (f *TextFinder) addDOMText(n *dom.Node) {
+	s := n.Data
+	space := len(f.folded) > 0 && f.folded[len(f.folded)-1] == ' '
+	u := int32(0)
+	for i := 0; i < len(s); {
+		r, sz := utf8.DecodeRuneInString(s[i:])
+		w := int32(1)
+		if r >= 0x10000 {
+			w = 2
+		}
+		f.segChars = append(f.segChars, segChar{node: n, off: u, n: w})
+		k := int32(len(f.segChars) - 1)
+		m := len(f.folded)
+		f.folded = f.foldAppend(f.folded, r, &space)
+		for ; m < len(f.folded); m++ {
+			f.src = append(f.src, k)
+		}
+		i += sz
+		u += w
+	}
 }
 
 // addText appends the visible DOM text of item it (IFC root root) to the
@@ -378,22 +542,31 @@ func (f *TextFinder) match(s, e int) (TextMatch, bool) {
 	if e < len(src) {
 		ce = int(src[e]) - 1
 	}
-	for cs <= ce && f.segChars[cs].box == nil {
+	for cs <= ce && f.segChars[cs].isBR() {
 		cs++
 	}
-	for ce >= cs && f.segChars[ce].box == nil {
+	for ce >= cs && f.segChars[ce].isBR() {
 		ce--
 	}
 	if cs > ce {
 		return TextMatch{}, false
 	}
 	a, z := f.segChars[cs], f.segChars[ce]
-	tma, tmz := f.t.textMapOf(a.box), f.t.textMapOf(z.box)
-	if tma == nil || tmz == nil {
+	var m TextMatch
+	if a.node != nil {
+		m.StartNode, m.StartOffset, m.Hidden = a.node, int(a.off), true
+	} else if tm := f.t.textMapOf(a.box); tm != nil {
+		m.StartNode, m.StartOffset = a.box.Node, tm.domOf(int(a.off))
+	} else {
 		return TextMatch{}, false
 	}
-	m := TextMatch{StartNode: a.box.Node, StartOffset: tma.domOf(int(a.off)),
-		EndNode: z.box.Node, EndOffset: tmz.domOf(int(z.off + z.n))}
+	if z.node != nil {
+		m.EndNode, m.EndOffset, m.Hidden = z.node, int(z.off+z.n), true
+	} else if tm := f.t.textMapOf(z.box); tm != nil {
+		m.EndNode, m.EndOffset = z.box.Node, tm.domOf(int(z.off+z.n))
+	} else {
+		return TextMatch{}, false
+	}
 	if m.StartNode == m.EndNode && m.EndOffset <= m.StartOffset {
 		return TextMatch{}, false
 	}
@@ -453,6 +626,10 @@ type hlIndex struct {
 	dmgGrow float64
 	dmgKey  [3]uint64
 	dmgOK   bool
+
+	ticks   []ScrollTick // ViewportTicks cache
+	ticksAt [3]uint64
+	ticksOK bool
 }
 
 type hlLocal struct {
@@ -481,7 +658,7 @@ func (t *Tree) highlights() *hlIndex {
 		// only the active highlight changed (find next): keep the
 		// resolved spans and rectangles
 		x := *old
-		x.gen, x.active, x.dmg, x.dmgOK = t.HighlightGen, nil, nil, false
+		x.gen, x.active, x.dmg, x.dmgOK, x.ticks, x.ticksOK = t.HighlightGen, nil, nil, false, nil, false
 		x.docKey[0] = t.HighlightGen
 		for i, h := range t.Highlights {
 			if h.Active {
@@ -660,13 +837,16 @@ func (t *Tree) HighlightDamage(grow float64) []geom.Rect {
 	if x.dmgOK && x.dmgGrow == grow && x.dmgKey == x.docKey {
 		return x.dmg
 	}
-	out := make([]geom.Rect, len(rs))
+	out := make([]geom.Rect, len(rs), len(rs)+1)
 	for i, hr := range rs {
 		g := grow
 		if x.active[int32(hr.Index)] {
 			g += 1.0 / 1024
 		}
 		out[i] = hr.Rect.Inset(-g, -g, -g, -g)
+	}
+	if r, ok := t.tickDamage(); ok {
+		out = append(out, r)
 	}
 	x.dmg, x.dmgGrow, x.dmgKey, x.dmgOK = out, grow, x.docKey, true
 	return out
@@ -708,4 +888,109 @@ func (t *Tree) highlightLocal(x *hlIndex) []hlLocal {
 		return out[i].r.Min.Y < out[j].r.Min.Y || out[i].r.Min.Y == out[j].r.Min.Y && out[i].r.Min.X < out[j].r.Min.X
 	})
 	return out
+}
+
+// ---------------------------------------------------------------------------
+// scrollbar tick marks
+
+// ScrollTick is a find-in-page match mark on the viewport's vertical
+// scrollbar: Y is the document y of the top of the match's first
+// rectangle; Active marks the active match.
+type ScrollTick struct {
+	Y      float64
+	Active bool
+}
+
+// Tick mark colors (Chromium paints yellow marks across the track; the
+// active match's mark uses the active highlight color).
+var (
+	tickColor       = css.Color{R: 238, G: 190, B: 0, A: 255}
+	activeTickColor = css.Color{R: 255, G: 128, B: 0, A: 255}
+)
+
+// ViewportTicks returns the scrollbar tick marks of Tree.Highlights, one
+// per highlight that has rectangles (matches in hidden content have
+// none), in highlight order. Cached with the highlight rectangles; nil
+// without highlights.
+func (t *Tree) ViewportTicks() []ScrollTick {
+	if t == nil || len(t.Highlights) == 0 {
+		return nil
+	}
+	rs := t.HighlightRects()
+	x := t.hl
+	if x == nil || len(rs) == 0 {
+		return nil
+	}
+	if x.ticksOK && x.ticksAt == x.docKey {
+		return x.ticks
+	}
+	out := make([]ScrollTick, 0, len(rs))
+	last := -1
+	for _, hr := range rs {
+		if hr.Index == last {
+			continue // the first rectangle of each highlight (sorted by index, then y)
+		}
+		last = hr.Index
+		y := hr.Rect.Min.Y
+		if y != y || y < 0 {
+			y = 0
+		}
+		out = append(out, ScrollTick{Y: y, Active: x.active[int32(hr.Index)]})
+	}
+	x.ticks, x.ticksAt, x.ticksOK = out, x.docKey, true
+	return out
+}
+
+// tickDamage returns the document rectangle of the viewport's vertical
+// scrollbar when it shows tick marks (HighlightDamage), its left edge
+// moved by a fraction of a pixel that depends on the marks, so that a
+// change of the marks alone changes the damage list.
+func (t *Tree) tickDamage() (geom.Rect, bool) {
+	ticks := t.ViewportTicks()
+	if len(ticks) == 0 {
+		return geom.Rect{}, false
+	}
+	var h uint64 = 14695981039346656037
+	for _, tk := range ticks {
+		h = (h ^ math.Float64bits(tk.Y)) * 1099511628211
+		if tk.Active {
+			h = (h ^ 1) * 1099511628211
+		}
+	}
+	w := math.Max(t.vsb, scrollbarW) + 2
+	eps := float64(h%1021+1) / (1 << 20)
+	return geom.Rect{Min: geom.Pt(t.scrollX+t.vp.W-w-eps, t.scrollY), Max: geom.Pt(t.scrollX+t.vp.W, t.scrollY+t.vp.H)}, true
+}
+
+// paintTicks paints tick marks on the vertical scrollbar track tr of a
+// scroller whose content is total px tall: a 2 px mark across the track
+// at the proportional position of each tick (Chromium's
+// ScrollbarTheme::PaintTickmarks), the active one last (on top).
+func paintTicks(c *gfx.Canvas, tr geom.Rect, ticks []ScrollTick, total float64) {
+	if total <= 0 || tr.H() < 4 || tr.W() < 2 {
+		return
+	}
+	const h = 2.0
+	mark := func(tk ScrollTick, col css.Color) {
+		y := tr.Min.Y + math.Floor(tr.H()*tk.Y/total)
+		y = math.Max(tr.Min.Y, math.Min(y, tr.Max.Y-h))
+		c.FillRect(geom.Rect{Min: geom.Pt(tr.Min.X+1, y), Max: geom.Pt(tr.Max.X-1, y+h)}, solid(col))
+	}
+	active := -1
+	prev := math.Inf(-1)
+	for i, tk := range ticks {
+		if tk.Active {
+			active = i
+			continue
+		}
+		if y := math.Floor(tr.H() * tk.Y / total); y == prev {
+			continue // same pixel row as the previous mark
+		} else {
+			prev = y
+		}
+		mark(tk, tickColor)
+	}
+	if active >= 0 {
+		mark(ticks[active], activeTickColor)
+	}
 }

@@ -59,8 +59,12 @@ type Frame struct {
 	Duration time.Duration
 	Color    media.ColorInfo
 
-	release atomic.Pointer[func()]
+	// release is shared by copies of the frame (a Frame may be copied by
+	// value; the planes are released once, by whichever copy goes first).
+	release *frameRelease
 }
+
+type frameRelease struct{ fn atomic.Pointer[func()] }
 
 // ChromaSize returns the size of the U/V planes.
 func (f *Frame) ChromaSize() (w, h int) {
@@ -82,10 +86,12 @@ func (f *Frame) HighBitDepth() bool { return f.Y16 != nil }
 // before the frame is returned.
 func (f *Frame) SetRelease(fn func()) {
 	if fn == nil {
-		f.release.Store(nil)
+		f.release = nil
 		return
 	}
-	f.release.Store(&fn)
+	r := &frameRelease{}
+	r.fn.Store(&fn)
+	f.release = r
 }
 
 // Release tells the decoder the consumer no longer reads the planes, so
@@ -93,10 +99,10 @@ func (f *Frame) SetRelease(fn func()) {
 // frame must not be read afterwards. Not calling it is also correct
 // (the buffers are then garbage collected).
 func (f *Frame) Release() {
-	if f == nil {
+	if f == nil || f.release == nil {
 		return
 	}
-	if p := f.release.Swap(nil); p != nil {
+	if p := f.release.fn.Swap(nil); p != nil {
 		(*p)()
 	}
 }

@@ -1538,23 +1538,41 @@ func (c *compiler) switchStmt(s *syntax.SwitchStmt, labels []string) {
 	end := c.newLabel()
 	caseLabels := make([]*label, len(s.Cases))
 	defaultIdx := -1
+	// the leading side-effect-free case tests run as one table scan
+	// (vm_switch.go); the generic tests follow it
+	var sb *switchTableBuilder
+	scanAt := -1
+	if c.switchScanWorthIt(s.Cases) {
+		sb = &switchTableBuilder{allConst: true}
+		scanAt = c.emit(opSwitchScan, int32(r), 0)
+	}
 	for i, cs := range s.Cases {
 		caseLabels[i] = c.newLabel()
 		if cs.Test == nil {
 			defaultIdx = i
 			continue
 		}
+		if sb != nil {
+			testL := c.newLabel()
+			c.bind(testL)
+			sb.add(c, i, cs.Test, testL)
+		}
 		// one instruction compares the case value with the discriminant
 		// (=== has no side effects, so operand order does not matter):
 		// obfuscated code dispatches through switches of hundreds of cases
 		c.expr(cs.Test)
 		c.emitJumpOp(opCaseJump, caseLabels[i], int32(r))
+		if sb != nil {
+			// back to the table scan with the next case
+			c.emit(opSwitchResume, int32(r), 0, int32(len(sb.cases)))
+			sb.resumes = append(sb.resumes, len(c.code)-2)
+		}
 	}
+	noMatch := end
 	if defaultIdx >= 0 {
-		c.jump(caseLabels[defaultIdx])
-	} else {
-		c.jump(end)
+		noMatch = caseLabels[defaultIdx]
 	}
+	c.jump(noMatch)
 	c.ctl = &control{kind: ctlSwitch, parent: c.ctl, labels: labels, breakL: end, iterReg: -1}
 	for i, cs := range s.Cases {
 		c.bind(caseLabels[i])
@@ -1562,6 +1580,14 @@ func (c *compiler) switchStmt(s *syntax.SwitchStmt, labels []string) {
 	}
 	c.popCtl()
 	c.bind(end)
+	if sb != nil {
+		c.fc.switches = append(c.fc.switches, sb.finish(caseLabels, noMatch))
+		ti := int32(len(c.fc.switches) - 1)
+		c.code[scanAt+2] = ti
+		for _, at := range sb.resumes {
+			c.code[at] = ti
+		}
+	}
 	c.exitScope(ss)
 	c.freeRegs(r)
 }

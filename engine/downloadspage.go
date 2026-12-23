@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"browser/download"
+	"browser/netload"
 	"browser/profile"
 )
 
@@ -22,17 +23,17 @@ import (
 // fixed html/template (every value escaped), runs without scripts in an
 // opaque origin and can only be opened from the address bar (Ctrl+J) or
 // another internal page. Its actions (pause, resume, cancel, retry,
-// keep, discard, remove, open, show in folder, clear) are links that
-// carry a single-use token and run only for navigations started by an
-// internal page (internalpages.go), so web content can never drive them.
-// While downloads are in progress the page refreshes itself every second
-// (meta refresh to the plain about:downloads URL: an action never
-// repeats).
+// keep, discard, remove, open, show in folder, clear) are buttons of the
+// page's own forms, handled in the document by the internal page channel
+// (internalchannel.go): no navigation, no token, and web content can
+// never drive them. While downloads are in progress the channel updates
+// the page in place every second (no reload: scroll position and focus
+// stay).
 
 const maxDownloadRows = 500
 
 var downloadsTemplate = htmltemplate.Must(htmltemplate.New("downloads").Parse(`<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Downloads</title>{{if .Refresh}}<meta http-equiv="refresh" content="1; url={{.Self}}">{{end}}<style>` + internalCSS + `
+<html><head><meta charset="utf-8"><title>Downloads</title><style>` + internalCSS + `
 .dl{display:flex;gap:14px;align-items:flex-start;padding:12px 0;border-bottom:1px solid #eee}
 .dl .ic{flex:none;width:36px;height:44px;border:1px solid #bbb;border-radius:3px;background:#f4f6f8;font-size:10px;color:#555;text-align:center;line-height:44px;overflow:hidden}
 .dl .bd{flex:1;min-width:0}
@@ -45,6 +46,9 @@ var downloadsTemplate = htmltemplate.Must(htmltemplate.New("downloads").Parse(`<
 .dl .acts{margin-top:6px;font-size:13px}
 .dl .acts a{margin-right:14px;color:#1a73e8;text-decoration:none}
 .dl .acts a.danger{color:#b00}
+.dl .acts button.link{margin-right:14px}
+.dl form.bd{margin:0}
+.dl button.nm{font-size:15px;word-break:break-all}
 .bar{height:4px;background:#e3e6ea;border-radius:2px;margin-top:6px;overflow:hidden;max-width:420px}
 .bar div{height:4px;background:#1a73e8}
 .tools{display:flex;gap:16px;align-items:center;margin:10px 0;color:#555;font-size:13px}
@@ -52,46 +56,46 @@ var downloadsTemplate = htmltemplate.Must(htmltemplate.New("downloads").Parse(`<
 <header><h1>Downloads</h1><nav><a href="about:history">History</a><a href="about:bookmarks">Bookmarks</a><a href="about:downloads">Downloads</a><a href="about:settings">Settings</a></nav>
 <form action="about:downloads" method="get"><input type="text" name="q" value="{{.Q}}" placeholder="Search downloads"><input type="submit" value="Search"></form></header>
 <main>
-{{if .Msg}}<p class="msg">{{.Msg}}</p>{{end}}
-{{if .Warn}}<div class="warn">{{.Warn}}{{if .Confirm}} <a href="{{.Confirm}}">Open anyway</a> · <a href="about:downloads">Cancel</a>{{end}}</div>{{end}}
 {{if .NoManager}}<p class="note">Downloads are not available in this window.</p>{{else}}
-<div class="tools"><span>Saving to <b>{{.Dir}}</b>{{if .Ask}} (asking where to save each file){{end}} · <a href="about:settings#downloads">Change</a></span>{{if .Clear}}<a href="{{.Clear}}">Clear all</a>{{end}}</div>
+<div class="tools"><span>Saving to <b>{{.Dir}}</b>{{if .Ask}} (asking where to save each file){{end}} · <a href="about:settings#downloads">Change</a></span>{{if .Clear}}<form class="inl" action="about:downloads" method="post"><button type="submit" class="link" name="do" value="clear">Clear all</button></form>{{end}}</div>
 {{if .Private}}<p class="note">Downloads of this private window are not kept in the download history.</p>{{end}}
 {{if not .Rows}}<p class="note">{{if .Q}}No downloads match <b>{{.Q}}</b>.{{else}}Files you download appear here.{{end}}</p>{{end}}
-{{range .Rows}}{{if .Day}}<div class="day">{{.Day}}</div>{{end}}<div class="dl"><div class="ic">{{.Ext}}</div><div class="bd">
-{{if .Open}}<a class="nm" href="{{.Open}}">{{.Name}}</a>{{else}}<span class="nm{{if .Off}} off{{end}}">{{.Name}}</span>{{end}}
+{{range .Rows}}{{if .Day}}<div class="day" id="day-{{.DayKey}}">{{.Day}}</div>{{end}}<div class="dl" id="dl{{.ID}}"><div class="ic">{{.Ext}}</div><form class="bd" action="about:downloads" method="post"><input type="hidden" name="id" value="{{.ID}}">
+{{if .Open}}<button type="submit" class="link nm" name="do" value="open">{{.Name}}</button>{{else}}<span class="nm{{if .Off}} off{{end}}">{{.Name}}</span>{{end}}
 <div class="src">{{.Source}}</div>
 <div class="st{{if .Error}} err{{end}}">{{.Status}}</div>
 {{if .Progress}}<div class="bar"><div style="width:{{.Progress}}%"></div></div>{{end}}
 {{if .Warning}}<div class="wn">{{.Warning}}</div>{{end}}
-<div class="acts">{{range .Acts}}<a href="{{.Link}}"{{if .Danger}} class="danger"{{end}}>{{.Label}}</a>{{end}}</div>
-</div></div>
+<div class="acts">{{range .Acts}}<button type="submit" class="link{{if .Danger}} danger{{end}}" name="do" value="{{.Do}}">{{.Label}}</button>{{end}}</div>
+</form></div>
 {{end}}
 {{if .Truncated}}<p class="note">Showing the {{.Shown}} most recent downloads.</p>{{end}}
 {{end}}
-</main></body></html>`))
+</main>
+{{if .ConfirmID}}<div class="modal"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h2 id="dlgt">Open this file?</h2><p>{{.Warn}}</p>
+<form action="about:downloads" method="post"><input type="hidden" name="id" value="{{.ConfirmID}}"><div class="acts2"><button type="submit" name="do" value="dismiss" data-cancel autofocus>Cancel</button><button type="submit" class="primary" name="do" value="openconfirmed" data-guard>Open anyway</button></div></form></div></div>{{end}}
+{{if .Msg}}<div id="toast" class="toast" role="status">{{.Msg}}</div>{{end}}
+</body></html>`))
 
 type dlAct struct {
-	Label  string
-	Link   htmltemplate.URL
-	Danger bool
+	Label, Do string
+	Danger    bool
 }
 
 type dlRow struct {
-	Day, Ext, Name, Source, Status, Warning string
-	Open                                    htmltemplate.URL
-	Off, Error                              bool
-	Progress                                int // percent (0: no bar)
-	Acts                                    []dlAct
+	ID                                              int64
+	Day, DayKey, Ext, Name, Source, Status, Warning string
+	Open, Off, Error                                bool
+	Progress                                        int // percent (0: no bar)
+	Acts                                            []dlAct
 }
 
 type dlPage struct {
 	Q, Msg, Warn, Dir string
-	Confirm, Clear    htmltemplate.URL
-	Self              htmltemplate.URL
+	ConfirmID         int64 // the dangerous file whose opening needs confirming
+	Clear             bool
 	NoManager         bool
 	Private, Ask      bool
-	Refresh           bool
 	Rows              []dlRow
 	Truncated         bool
 	Shown             int
@@ -199,23 +203,53 @@ func extLabel(name string) string {
 // shellMu serializes the OS file-manager calls started from the page.
 var shellMu sync.Mutex
 
-func (p *Page) downloadsPage(q url.Values, action func() bool) string {
-	d := dlPage{Q: strings.TrimSpace(q.Get("q")), Self: "about:downloads"}
-	if len(d.Q) > 512 {
-		d.Q = d.Q[:512]
+// showFolderWait is how long "Show in folder" waits for the OS before the
+// page is rendered (a later failure still opens the folder in a tab).
+const showFolderWait = 700 * time.Millisecond
+
+// showFolderFallback handles a failed "Show in folder": no file manager
+// could be reached, so the folder's file: listing opens in a new tab (as a
+// navigation from this internal page, policy.go), and the message for the
+// page says so.
+func (p *Page) showFolderFallback(dm *download.Manager, id int64, err error) string {
+	p.console("warn", "Show in folder: "+err.Error())
+	it, ok := dm.Get(id)
+	if !ok || it.Path == "" || errors.Is(err, download.ErrMissing) {
+		return "Could not show the file: " + strings.TrimPrefix(err.Error(), "download: ")
 	}
-	if d.Q != "" {
-		d.Self = htmltemplate.URL("about:downloads?" + url.Values{"q": {d.Q}}.Encode())
+	dir := filepath.Dir(it.Path)
+	if p.cfg.OnNewTab == nil {
+		return "No file manager could be opened. The file is in " + dir + "."
+	}
+	p.cfg.OnNewTab(NewTabRequest{URL: netload.FilePathToURL(dir), Initiator: "about:downloads"})
+	return "No file manager could be opened, so the folder " + dir + " is shown in a new tab."
+}
+
+// downloadsPage builds about:downloads. View parameter: q (search).
+// Actions (ic.Action, through the channel): do=pause|resume|retry|cancel|
+// keep|discard|remove|show|open|openconfirmed|dismiss&id=, do=clear.
+func (p *Page) downloadsPage(q url.Values, ic *ipCtx) string {
+	d := dlPage{Q: strings.TrimSpace(q.Get("q"))}
+	if len(d.Q) > 512 {
+		d.Q = clipUTF8(d.Q, 512)
 	}
 	dm := p.cfg.Downloads
 	if dm == nil {
 		d.NoManager = true
 		return renderDownloads(d)
 	}
-	if do := q.Get("do"); do != "" {
-		d.Msg, d.Warn, d.Confirm = p.downloadAction(dm, do, q, action)
+	if do := q.Get("do"); do != "" && ic.Action {
+		var confirm bool
+		d.Msg, d.Warn, confirm = p.downloadAction(dm, do, q)
+		if confirm {
+			d.ConfirmID, _ = strconv.ParseInt(q.Get("id"), 10, 64)
+		} else if d.Warn != "" {
+			d.Msg, d.Warn = d.Warn, ""
+		}
 	}
-	dm.Refresh()
+	if !ic.Tick {
+		dm.Refresh() // files deleted meanwhile (stat calls: not on every live refresh)
+	}
 	d.Dir = dm.DownloadDir()
 	if d.Dir == "" {
 		d.Dir = "(no Downloads folder)"
@@ -225,23 +259,9 @@ func (p *Page) downloadsPage(q url.Values, action func() bool) string {
 		d.Ask = prof.Prefs().Get().AskWhereToSave
 	}
 	items := dm.List()
-	token := newActionToken()
-	link := func(do string, id int64) htmltemplate.URL {
-		v := url.Values{"do": {do}, "token": {token}}
-		if id != 0 {
-			v.Set("id", strconv.FormatInt(id, 10))
-		}
-		if d.Q != "" {
-			v.Set("q", d.Q)
-		}
-		return htmltemplate.URL("about:downloads?" + v.Encode())
-	}
 	q0 := strings.ToLower(d.Q)
 	lastDay := ""
 	for _, it := range items {
-		if it.State.Active() || it.State == download.StatePaused && it.CanPause == false && it.Waiting == "" {
-			d.Refresh = d.Refresh || it.State == download.StateInProgress
-		}
 		if q0 != "" && !strings.Contains(strings.ToLower(it.Name+" "+it.URL), q0) {
 			continue
 		}
@@ -253,10 +273,10 @@ func (p *Page) downloadsPage(q url.Values, action func() bool) string {
 		if name == "" {
 			name = displayTitle("", it.URL)
 		}
-		r := dlRow{Ext: extLabel(name), Name: name, Source: it.URL, Status: DownloadStatus(it), Warning: DownloadWarning(it)}
+		r := dlRow{ID: it.ID, Ext: extLabel(name), Name: name, Source: it.URL, Status: DownloadStatus(it), Warning: DownloadWarning(it)}
 		if t := it.Start.Local(); !it.Start.IsZero() {
 			if day := t.Format("Monday, 2 January 2006"); day != lastDay {
-				r.Day, lastDay = day, day
+				r.Day, r.DayKey, lastDay = day, t.Format("2006-01-02"), day
 			}
 		}
 		r.Error = it.State == download.StateFailed || it.State == download.StateBlocked
@@ -265,7 +285,7 @@ func (p *Page) downloadsPage(q url.Values, action func() bool) string {
 			r.Progress = int(min(100, max(1, it.Received*100/it.Total)))
 		}
 		add := func(label, do string, danger bool) {
-			r.Acts = append(r.Acts, dlAct{Label: label, Link: link(do, it.ID), Danger: danger})
+			r.Acts = append(r.Acts, dlAct{Label: label, Do: do, Danger: danger})
 		}
 		switch it.State {
 		case download.StateInProgress:
@@ -286,9 +306,7 @@ func (p *Page) downloadsPage(q url.Values, action func() bool) string {
 			add("Discard", "discard", true)
 		case download.StateComplete:
 			if !it.Missing {
-				if !it.Executable {
-					r.Open = link("open", it.ID)
-				}
+				r.Open = !it.Executable
 				add("Show in folder", "show", false)
 			}
 			add("Remove from list", "remove", false)
@@ -305,23 +323,13 @@ func (p *Page) downloadsPage(q url.Values, action func() bool) string {
 		d.Rows = append(d.Rows, r)
 	}
 	d.Shown = len(d.Rows)
-	if len(items) > 0 {
-		d.Clear = link("clear", 0)
-	}
-	if d.Confirm != "" {
-		// the confirmation link needs its own token (each is single use)
-		id, _ := strconv.ParseInt(q.Get("id"), 10, 64)
-		d.Confirm = htmltemplate.URL("about:downloads?" + url.Values{"do": {"openconfirmed"}, "id": {strconv.FormatInt(id, 10)}, "token": {newActionToken()}}.Encode())
-	}
+	d.Clear = len(items) > 0
 	return renderDownloads(d)
 }
 
-// downloadAction runs one verified action. confirm is non-empty when
-// opening needs the user's confirmation.
-func (p *Page) downloadAction(dm *download.Manager, do string, q url.Values, action func() bool) (msg, warn string, confirm htmltemplate.URL) {
-	if !action() {
-		return "This link has expired; nothing was changed.", "", ""
-	}
+// downloadAction runs one verified action. confirm is set when opening
+// needs the user's confirmation (warn holds the question).
+func (p *Page) downloadAction(dm *download.Manager, do string, q url.Values) (msg, warn string, confirm bool) {
 	id, _ := strconv.ParseInt(q.Get("id"), 10, 64)
 	var err error
 	switch do {
@@ -339,28 +347,40 @@ func (p *Page) downloadAction(dm *download.Manager, do string, q url.Values, act
 		err = dm.Discard(id)
 	case "remove":
 		err = dm.Remove(id)
+	case "dismiss":
 	case "clear":
 		dm.ClearHistory()
-		return "Cleared the download list (the files were kept).", "", ""
+		return "Cleared the download list (the files were kept).", "", false
 	case "show":
+		res := make(chan error, 1)
 		go func() {
 			shellMu.Lock()
 			defer shellMu.Unlock()
-			if err := dm.ShowInFolder(id); err != nil {
-				p.console("warn", "Show in folder: "+err.Error())
-			}
+			res <- dm.ShowInFolder(id)
 		}()
-		return "", "", ""
+		select {
+		case err := <-res:
+			if err != nil {
+				return p.showFolderFallback(dm, id, err), "", false
+			}
+		case <-time.After(showFolderWait):
+			go func() {
+				if err := <-res; err != nil {
+					p.post("downloads", func() { p.showFolderFallback(dm, id, err) })
+				}
+			}()
+		}
+		return "", "", false
 	case "open", "openconfirmed":
 		it, ok := dm.Get(id)
 		if !ok {
-			return "", "", ""
+			return "", "", false
 		}
 		switch err := dm.Open(id, false); {
 		case errors.Is(err, download.ErrNeedsConfirm) && do == "open":
-			return "", it.Name + ": this type of file can harm your computer. Open it with its default application?", "confirm"
+			return "", it.Name + ": this type of file can harm your computer. Open it with its default application?", true
 		case errors.Is(err, download.ErrExecutable):
-			return "", it.Name + ": " + err.Error() + ".", ""
+			return "", it.Name + ": " + err.Error() + ".", false
 		case errors.Is(err, download.ErrNeedsConfirm):
 			go func() {
 				shellMu.Lock()
@@ -369,18 +389,18 @@ func (p *Page) downloadAction(dm *download.Manager, do string, q url.Values, act
 					p.console("warn", "Open download: "+err.Error())
 				}
 			}()
-			return "", "", ""
+			return "", "", false
 		case err != nil:
-			return "", it.Name + ": " + err.Error(), ""
+			return "", it.Name + ": " + err.Error(), false
 		}
-		return "", "", ""
+		return "", "", false
 	default:
-		return "Unknown action.", "", ""
+		return "Unknown action.", "", false
 	}
 	if err != nil && !errors.Is(err, download.ErrBusy) {
-		return err.Error(), "", ""
+		return err.Error(), "", false
 	}
-	return "", "", ""
+	return "", "", false
 }
 
 func renderDownloads(d dlPage) string {
@@ -395,10 +415,10 @@ func renderDownloads(d dlPage) string {
 // download manager exists, replacing the placeholder).
 var registerDownloadSettings sync.Once
 
-var downloadSettingsTemplate = htmltemplate.Must(htmltemplate.New("s-downloads").Parse(`<form action="about:settings" method="get">{{.C.Hidden}}
+var downloadSettingsTemplate = htmltemplate.Must(htmltemplate.New("s-downloads").Parse(`<form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}
 <div class="opt"><span class="lab">Location<div class="desc">Folder for downloaded files. Empty: your Downloads folder ({{.Default}}).</div><input type="text" class="wide" name="dir" value="{{.Dir}}" placeholder="{{.Default}}"></span></div>
 <div class="opt"><span class="lab">Ask where to save each file before downloading</span><input type="checkbox" name="ask"{{if .Ask}} checked{{end}}></div>
-<div class="btns"><input type="submit" value="Save"></div></form>
+</form>
 <p class="note"><a href="about:downloads">Show downloads</a> (Ctrl+J)</p>`))
 
 func downloadSettingsSection() SettingsSection {

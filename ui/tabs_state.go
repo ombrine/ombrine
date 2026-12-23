@@ -33,6 +33,12 @@ type tabExt struct {
 	siteFor    string    // URL site was computed for (tab.siteKey)
 	site       string
 
+	// sess is the page's session history (oldest first) and sessIdx its
+	// current entry, as last reported by the engine (tabsession.go): the
+	// tab's back/forward entries in the saved session
+	sess    []engine.SessionEntry
+	sessIdx int
+
 	lastActive time.Time     // last time the tab was the active tab (discard.go)
 	disc       *discardState // non-nil while discarded
 	checking   bool          // a discard check is running for the tab

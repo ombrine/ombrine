@@ -272,6 +272,7 @@ func (cs *ComputedStyle) KeepDeps(fresh *ComputedStyle) {
 	}
 	cs.varRefs.or(&fresh.varRefs)
 	cs.attrDep = cs.attrDep || fresh.attrDep
+	cs.fontDep = cs.fontDep || fresh.fontDep
 	cs.customDecl = mergeCustomDecls(cs.customDecl, fresh.customDecl)
 	cs.adoptKey(fresh) // matchcache.go
 }

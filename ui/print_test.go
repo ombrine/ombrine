@@ -272,6 +272,9 @@ func startPrintHarness(t *testing.T, win interface {
 	}
 	oldPrinters := Printers
 	Printers = nil // no system print server in tests
+	oldDelay := printActivationDelay
+	printActivationDelay = 0 // tests press Enter right away (sec3_print_test.go covers the delay)
+	t.Cleanup(func() { printActivationDelay = oldDelay })
 	t.Cleanup(func() { Printers = oldPrinters })
 	dir := t.TempDir()
 	prefs := profile.DefaultPrefs()

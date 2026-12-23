@@ -237,3 +237,68 @@ func BenchmarkSuggest100k(b *testing.B) {
 		})
 	}
 }
+
+// A typed address that redirected (wikipedia.org -> www.wikipedia.org)
+// counts as typed for the destination, which can then be completed
+// inline from the host without "www." (Chromium's redirect chains).
+func TestHistoryTypedRedirect(t *testing.T) {
+	dir := t.TempDir()
+	p, err := Open(Options{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := p.History()
+	h.MarkTyped("https://wikipedia.org/")
+	h.AddRedirected("https://wikipedia.org/", "https://www.wikipedia.org/", "Wikipedia", time.Time{})
+	if _, typed, _ := h.URLInfo("https://www.wikipedia.org/"); typed != 1 {
+		t.Fatalf("destination typed count: %d", typed)
+	}
+	if v, _, _ := h.URLInfo("https://wikipedia.org/"); v != 0 {
+		t.Errorf("redirect source got %d visits", v)
+	}
+	s := h.Suggest("wik", 3)
+	if len(s) == 0 || s[0].URL != "https://www.wikipedia.org/" || !s[0].Inline || s[0].Typed != 1 {
+		t.Errorf("suggest: %+v", s)
+	}
+	// the mark is used once: a later untyped redirect from the same URL
+	// adds no typed credit
+	h.AddRedirected("https://wikipedia.org/", "https://www.wikipedia.org/", "", time.Time{})
+	if _, typed, _ := h.URLInfo("https://www.wikipedia.org/"); typed != 1 {
+		t.Errorf("typed count after an untyped redirect: %d", typed)
+	}
+	// persisted in the journal
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p, err = Open(Options{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if _, typed, _ := p.History().URLInfo("https://www.wikipedia.org/"); typed != 1 {
+		t.Errorf("typed count after reopening: %d", typed)
+	}
+}
+
+func TestHistoryTopSites(t *testing.T) {
+	h := OpenInMemory().History()
+	now := time.Now()
+	add := func(u, title string, n int) {
+		for i := 0; i < n; i++ {
+			h.Add(u, title, now.Add(-time.Duration(i)*time.Hour))
+		}
+	}
+	add("https://www.wikipedia.org/", "Wikipedia", 2)
+	add("https://wikipedia.org/wiki/A", "A", 3) // same site without www
+	add("https://news.example/story/1", "Story", 4)
+	add("https://news.example/story/2", "Story 2", 1)
+	add("https://rare.example/", "Rare", 1)
+	add("file:///tmp/x.html", "Local", 9)
+	got := h.TopSites(2)
+	if len(got) != 2 || got[0].URL != "https://news.example/story/1" || got[1].URL != "https://www.wikipedia.org/" || got[1].Title != "Wikipedia" {
+		t.Fatalf("top sites: %+v", got)
+	}
+	if all := h.TopSites(10); len(all) != 3 || all[2].URL != "https://rare.example/" {
+		t.Fatalf("all top sites: %+v", all)
+	}
+}

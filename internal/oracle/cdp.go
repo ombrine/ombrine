@@ -345,7 +345,7 @@ func (c *Chrome) Close() {
 			close(exited)
 		}()
 		if c.ws != nil {
-			req, _ := json.Marshal(map[string]any{"id": 1 << 40, "method": "Browser.close", "params": struct{}{}})
+			req, _ := json.Marshal(map[string]any{"id": int64(1) << 40, "method": "Browser.close", "params": struct{}{}})
 			c.ws.WriteText(req)
 		}
 		pgid := 0

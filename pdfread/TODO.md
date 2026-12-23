@@ -15,3 +15,10 @@
   (DecodeImageData) for the image decoders; JBIG2 text regions with
   refinement and halftones are decoded by pdfread/jbig2 (see its doc).
 - Fuzz targets: FuzzOpen, FuzzFilters, FuzzContent (fuzz_test.go).
+- `Open`, the page tree, outline and annotation lookups run synchronously
+  (the viewer calls them on the event loop) and take no Budget: their
+  cost is bounded by the structural caps (object/xref stream bytes,
+  outline items, name-tree entries), not by time or an interrupt. An
+  `Options.Interrupt` plus running `open()` off the event loop behind the
+  viewer's load blocker would close that (security review 3, PDF-1/PDF-5
+  suggestion 4).

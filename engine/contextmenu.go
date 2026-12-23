@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"image"
+	"image/draw"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -28,7 +30,9 @@ type ContextMenu struct {
 	FrameURL string // the document clicked (== PageURL outside frames)
 	LinkURL  string // absolute URL of the link under the pointer ("" if none)
 	LinkText string
-	ImageURL string // absolute URL of the image under the pointer
+	ImageURL string // absolute URL of the image under the pointer (its currentSrc)
+	// ImageLoaded: the image is decoded (Page.ContextImage can copy it).
+	ImageLoaded bool
 	// Selection is the selected text (page or field; at most 4 KiB).
 	Selection string
 
@@ -38,6 +42,8 @@ type ContextMenu struct {
 	CanPaste     bool
 	CanDelete    bool
 	CanSelectAll bool
+	CanUndo      bool // the field has edits to undo / redo
+	CanRedo      bool
 
 	// Misspelled is the misspelled word clicked ("" if none), with up to
 	// five corrections, best first.
@@ -54,6 +60,8 @@ const (
 	CmdDelete    = "delete"
 	CmdSelectAll = "selectall"
 	CmdReplace   = "replace" // arg: the correction
+	CmdUndo      = "undo"
+	CmdRedo      = "redo"
 )
 
 type ctxMenuState struct {
@@ -63,6 +71,7 @@ type ctxMenuState struct {
 	text   string // the field's text when the menu opened
 	word   [2]int // misspelled word (byte range in text); word[1] == 0: none
 	segs   []spellSeg
+	img    *dom.Node // the <img> under the pointer (nil if none)
 	opened time.Time
 }
 
@@ -88,10 +97,15 @@ func (ds *docState) openContextMenu(target *dom.Node) {
 		}
 		m.LinkText = clipText(strings.Join(strings.Fields(l.TextContent()), " "), 200)
 	}
+	ms := ctxMenuState{id: m.ID, opened: time.Now()}
 	if target.IsHTMLElement("img") {
 		m.ImageURL = target.ResolveURLAttr("src")
+		if u, ok := ds.imgCurrentURL(target); ok && u != "" {
+			m.ImageURL = u // currentSrc (srcset / <picture>), as Chromium
+		}
+		ms.img = target
+		m.ImageLoaded = ds.ctxImage(target) != nil
 	}
-	ms := ctxMenuState{id: m.ID, opened: time.Now()}
 	in := &ds.in
 	f := focusableAncestor(target)
 	host := editingHost(target)
@@ -130,7 +144,8 @@ func (ds *docState) openContextMenu(target *dom.Node) {
 		if s0 != s1 && !password {
 			m.Selection = clipText(string(r[s0:s1]), 4096)
 		}
-		m.SpellLang = f.Lang()
+		m.SpellLang = spellLangTag(f.Lang())
+		m.CanUndo, m.CanRedo = ds.ctxUndoState(f)
 	case host != nil:
 		if ds.doc.Focused() != host {
 			ds.focus(host, false)
@@ -164,7 +179,8 @@ func (ds *docState) openContextMenu(target *dom.Node) {
 		m.CanDelete = m.CanCut
 		m.CanPaste = p.cfg.Clipboard != nil
 		m.CanSelectAll = true
-		m.SpellLang = host.Lang()
+		m.SpellLang = spellLangTag(host.Lang())
+		m.CanUndo, m.CanRedo = ds.ctxUndoState(host)
 	default:
 		m.Selection = clipText(ds.selectedText(), 4096)
 		m.CanCopy = m.Selection != ""
@@ -195,6 +211,78 @@ func (ds *docState) openContextMenu(target *dom.Node) {
 			}
 		})
 	}()
+}
+
+// ctxUndoState reports whether n's edit history has steps to undo and
+// redo (editundo.go).
+func (ds *docState) ctxUndoState(n *dom.Node) (undo, redo bool) {
+	st := &ds.in.undo
+	if st.node != n {
+		return false, false
+	}
+	if isTextControl(n) {
+		if n.Value() != st.tcAfter {
+			return false, false // changed by script: the history is dropped
+		}
+		return len(st.tc) > 0, len(st.tcRe) > 0
+	}
+	if st.ceDirty {
+		return false, false
+	}
+	return len(st.ce) > 0, len(st.ceRe) > 0
+}
+
+// ctxImage returns the decoded image of <img> n (nil while it loads,
+// for SVG images and broken ones).
+func (ds *docState) ctxImage(n *dom.Node) image.Image {
+	if n == nil || !n.IsConnected() || n.OwnerDocument != ds.doc {
+		return nil
+	}
+	img, _, ok := provider{ds: ds}.ElementImage(n)
+	if !ok || img == nil {
+		return nil
+	}
+	return img
+}
+
+// maxCopyImagePixels bounds the bitmap copied by "Copy image" (web
+// images decode to at most 24 MP).
+const maxCopyImagePixels = 32 << 20
+
+// ContextImage calls fn (on the page goroutine) with a copy of the
+// decoded image under the pointer of context menu id, or nil if there is
+// none (any more). Goroutine-safe; fn must not block.
+func (p *Page) ContextImage(id uint64, fn func(*image.RGBA)) {
+	if fn == nil {
+		return
+	}
+	ok := p.post("user-interaction", func() {
+		for _, ds := range p.allDocs() {
+			if ds.ctxMenu.id == id && id != 0 && ds.current() {
+				fn(copyRGBA(ds.ctxImage(ds.ctxMenu.img)))
+				return
+			}
+		}
+		fn(nil)
+	})
+	if !ok {
+		fn(nil)
+	}
+}
+
+// copyRGBA returns a copy of img as RGBA (nil for nil or oversized
+// images).
+func copyRGBA(img image.Image) *image.RGBA {
+	if img == nil {
+		return nil
+	}
+	b := img.Bounds()
+	if b.Empty() || int64(b.Dx())*int64(b.Dy()) > maxCopyImagePixels {
+		return nil
+	}
+	out := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	draw.Draw(out, out.Rect, img, b.Min, draw.Src)
+	return out
 }
 
 func clipText(s string, n int) string {
@@ -260,8 +348,12 @@ func (p *Page) ContextCommand(id uint64, cmd, arg string) {
 func (ds *docState) contextCommand(cmd, arg string) {
 	ms := ds.ctxMenu
 	n := ms.node
+	accel := platform.ModCtrl
+	if ds.p.macKeys() {
+		accel = platform.ModMeta // the macOS bindings (editkeys.go) use ⌘
+	}
 	ctrl := func(key string) platform.KeyEvent {
-		return platform.KeyEvent{Key: key, Mods: platform.ModCtrl, Down: true}
+		return platform.KeyEvent{Key: key, Mods: accel, Down: true}
 	}
 	if n == nil {
 		switch cmd {
@@ -294,6 +386,9 @@ func (ds *docState) contextCommand(cmd, arg string) {
 			ds.editKey(n, ctrl("v"), false)
 		case CmdSelectAll:
 			ds.editKey(n, ctrl("a"), false)
+		case CmdUndo, CmdRedo:
+			ds.syncEdit(n)
+			ds.tcHistory(n, cmd == CmdRedo)
 		case CmdDelete:
 			r := ds.syncEdit(n)
 			if s0, s1 := ds.in.selection(); s0 != s1 {
@@ -323,6 +418,8 @@ func (ds *docState) contextCommand(cmd, arg string) {
 		ds.ceKey(n, ctrl("v"), false)
 	case CmdSelectAll:
 		ds.ceKey(n, ctrl("a"), false)
+	case CmdUndo, CmdRedo:
+		ds.ceHistory(n, cmd == CmdRedo)
 	case CmdDelete:
 		if !ds.doc.Selection().IsCollapsed() {
 			ds.ceDelete(n, false, false, "deleteContentBackward")

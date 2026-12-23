@@ -882,15 +882,36 @@ func (f *RuleFeatureSet) addArgs(l SelectorList, set *InvalidationSet, c *compou
 // through a descendant or child combinator (".a .b" in ":is(.a .b)"),
 // the elements a feature change on E can affect are E's descendants
 // matching subj (when the subject itself is affected, set.Self) and
-// set's descendants of those, which are E's descendants too. Other
-// cases (sibling relations, sets with siblings) are widened.
+// set's descendants of those, which are E's descendants too. Through a
+// sibling combinator they are E's following siblings matching subj (or
+// their descendants) and the descendants of those siblings. Sets with
+// siblings of their own are widened.
 func argSet(s *Selector, i int, set *InvalidationSet, subj *FeatureFilter) *InvalidationSet {
 	if set.Full || set.SibMax != 0 {
 		return set.widen(hasSiblingComb(s))
 	}
 	p := positionSet1(s, i, subj)
-	if p.SibMax != 0 || p.Self {
+	if p.Self {
 		return set.widen(hasSiblingComb(s))
+	}
+	if p.SibMax != 0 {
+		// a sibling relation (".peer:active ~ *" in Tailwind's
+		// ":is(:where(.peer):active ~ *)"): the subject is a following
+		// sibling of E (or a descendant of one) matching subj, and set's
+		// descendants are below it. Widening here made every :hover and
+		// :active change on the ancestor chain drop the whole document.
+		w := &InvalidationSet{Pseudo: set.Pseudo, SibMax: p.SibMax}
+		if set.Self {
+			w.Sib.merge(&p.Sib)
+			w.SibDesc.merge(&p.SibDesc)
+		}
+		if !set.Desc.Empty() {
+			w.SibDesc.merge(&set.Desc)
+			if !p.SibDesc.Empty() {
+				w.SibDesc.merge(&FeatureFilter{all: true}) // descendants of descendants
+			}
+		}
+		return w
 	}
 	w := &InvalidationSet{Self: set.Self, Pseudo: set.Pseudo}
 	if set.Self {

@@ -216,7 +216,7 @@ func (w *Window) queueScrollEvent(n *dom.Node) {
 		delete(w.pendingScroll, key)
 		if n == nil {
 			if w.doc != nil {
-				w.FireEvent(w.doc, "scroll", true, false)
+				w.FireEvent(&w.doc.Node, "scroll", true, false)
 			}
 			return
 		}

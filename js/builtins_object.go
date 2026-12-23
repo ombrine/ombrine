@@ -105,6 +105,61 @@ func (rt *Runtime) testIntegrity(o *Object, frozen bool) (bool, error) {
 	return true, nil
 }
 
+// dictListed marks a dictionary shape listed once at its version
+// (Shape.enumVer) without caching its keys yet.
+var dictListed = &enumCache{}
+
+// enumerableDict is enumerableOwn for a dictionary-shaped ordinary object
+// without index keys or elements; ok is false when a value is an accessor
+// (kind 1 and 2 then take the general path).
+func (rt *Runtime) enumerableDict(o *Object, kind int) (out []Value, ok bool) {
+	sh := o.shape
+	if kind == 0 {
+		// keys of a dictionary that did not change since the last call
+		// (objects used as maps are listed over and over): its cached
+		// key strings
+		if e := sh.enum; e != nil && sh.enumVer == sh.version {
+			if e != dictListed {
+				return append([]Value(nil), e.vals...), true
+			}
+			// listed twice unchanged: cache from now on
+			defer func() {
+				sh.enum = &enumCache{vals: append([]Value(nil), out...)}
+			}()
+		} else {
+			sh.enum, sh.enumVer = dictListed, sh.version
+		}
+	}
+	props := sh.props
+	n := 0
+	for i := range props {
+		p := &props[i]
+		if p.flags&(pEnumerable|pDeleted) != pEnumerable || p.key.sym != nil {
+			continue
+		}
+		if kind != 0 && p.flags&pAccessor != 0 {
+			return nil, false
+		}
+		n++
+	}
+	out = make([]Value, 0, n)
+	for i := range props {
+		p := &props[i]
+		if p.flags&(pEnumerable|pDeleted) != pEnumerable || p.key.sym != nil {
+			continue
+		}
+		switch kind {
+		case 0:
+			out = append(out, wstr(p.key.name))
+		case 1:
+			out = append(out, o.slots[i])
+		default:
+			out = append(out, rt.NewArray(wstr(p.key.name), o.slots[i]).Value())
+		}
+	}
+	return out, true
+}
+
 // enumerableOwn implements EnumerableOwnProperties (kind 0 keys, 1 values, 2 entries).
 func (rt *Runtime) enumerableOwn(o *Object, kind int) ([]Value, error) {
 	if o.ex == nil && len(o.elems) == 0 && !o.shape.dict && o.shape.idxKeys == 0 {
@@ -125,6 +180,15 @@ func (rt *Runtime) enumerableOwn(o *Object, kind int) ([]Value, error) {
 					out[i] = rt.NewArray(e.vals[i], o.slots[s]).Value()
 				}
 			}
+			return out, nil
+		}
+	}
+	if o.ex == nil && len(o.elems) == 0 && o.shape.dict && o.shape.idxKeys == 0 {
+		// dictionary with named properties only (objects used as maps):
+		// its props are in insertion order, which is OwnPropertyKeys
+		// order without index keys; reading them runs no script unless
+		// values of accessors are asked for
+		if out, ok := rt.enumerableDict(o, kind); ok {
 			return out, nil
 		}
 	}

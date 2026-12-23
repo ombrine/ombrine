@@ -274,3 +274,44 @@ func TestHighlightRectsScroll(t *testing.T) {
 		t.Errorf("after scrolling by 100: %v (was %v)", r1, y0)
 	}
 }
+
+// Revealable hidden content is searchable as in Chromium: the subtree of
+// a hidden=until-found element (content-visibility: hidden, no boxes)
+// and the closed part of a <details>; display:none and plain
+// content-visibility: hidden content is not.
+func TestFindTextRevealable(t *testing.T) {
+	cases := []struct {
+		src    string
+		want   []string
+		hidden []bool
+	}{
+		{`<p>needle</p><div hidden=until-found>a needle<b>s</b> <span style="display:none">needle</span></div>`,
+			[]string{"needle", "needle"}, []bool{false, true}},
+		// across inline elements, never across blocks
+		{`<div hidden=until-found>nee<i>dle</i><p>nee</p>dle</div>`, []string{"needle"}, []bool{true}},
+		// MediaWiki's collapsed navbox rows: display:block rows in a table
+		{`<table><tr><th>needle</th></tr><tr hidden=until-found style="display:block"><td>a needle</td></tr></table>`,
+			[]string{"needle", "needle"}, []bool{false, true}},
+		// closed details: the summary is rendered, the rest revealable
+		{`<details><summary>needle</summary><p>more needle</p>needle</details>`,
+			[]string{"needle", "needle", "needle"}, []bool{false, true, true}},
+		{`<details open><summary>x</summary>needle</details>`, []string{"needle"}, []bool{false}},
+		// not revealable
+		{`<div hidden>needle</div><div style="content-visibility:hidden">needle</div>`, nil, nil},
+		{`<table><tr hidden><td>needle</td></tr><tbody hidden><tr><td>needle</td></tr></tbody></table>`, nil, nil},
+		{`<div hidden=until-found><p style="visibility:hidden">needle</p><script>needle</script></div>`, nil, nil},
+	}
+	for _, c := range cases {
+		p := layoutHTML(t, `<!doctype html><body>`+c.src, 800, 600)
+		ms, _ := p.tr.FindText("needle", FindTextOptions{})
+		var got []string
+		var hid []bool
+		for _, m := range ms {
+			got = append(got, matchText(m))
+			hid = append(hid, m.Hidden)
+		}
+		if fmt.Sprintf("%q %v", got, hid) != fmt.Sprintf("%q %v", c.want, c.hidden) {
+			t.Errorf("%s: %q %v, want %q %v", c.src, got, hid, c.want, c.hidden)
+		}
+	}
+}

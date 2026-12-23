@@ -94,6 +94,12 @@ type container struct {
 	// noCodecs: the implied codec is the only one and a codecs
 	// parameter is not accepted (Chromium's audio/flac, audio/aac)
 	noCodecs bool
+	// mkv: Matroska (progressive only); the legacy "vp9" name is
+	// rejected as in MP4 (Chromium accepts it in WebM only)
+	mkv bool
+	// mseNoCodecs: the MSE byte stream format takes no codecs parameter
+	// (Chromium: isTypeSupported('audio/mpeg; codecs="mp3"') is false)
+	mseNoCodecs bool
 }
 
 var containers = map[string]container{
@@ -106,7 +112,7 @@ var containers = map[string]container{
 	"video/ogg":       {format: "ogg", video: true, codecs: []string{media.CodecOpus, media.CodecVorbis, media.CodecFLAC}},
 	"audio/ogg":       {format: "ogg", codecs: []string{media.CodecOpus, media.CodecVorbis, media.CodecFLAC}},
 	"application/ogg": {format: "ogg", codecs: []string{media.CodecOpus, media.CodecVorbis, media.CodecFLAC}},
-	"audio/mpeg":      {format: "mp3", codecs: []string{media.CodecMP3}, implied: media.CodecMP3, mse: true},
+	"audio/mpeg":      {format: "mp3", codecs: []string{media.CodecMP3}, implied: media.CodecMP3, mse: true, mseNoCodecs: true},
 	"audio/mp3":       {format: "mp3", codecs: []string{media.CodecMP3}, implied: media.CodecMP3},
 	"audio/x-mp3":     {format: "mp3", codecs: []string{media.CodecMP3}, implied: media.CodecMP3},
 	"audio/aac":       {format: "adts", codecs: []string{media.CodecAAC}, implied: media.CodecAAC, mse: true, noCodecs: true},
@@ -114,10 +120,11 @@ var containers = map[string]container{
 	"audio/wav":       {format: "wav", codecs: []string{media.CodecPCM}},
 	"audio/x-wav":     {format: "wav", codecs: []string{media.CodecPCM}},
 	// (no audio/wave: Chromium answers "")
-	// Matroska: "maybe" without codecs, "" with any (Chromium 156)
-	"video/x-matroska": {format: "webm", video: true, codecs: []string{media.CodecVP8, media.CodecVP9, media.CodecAV1, media.CodecOpus, media.CodecVorbis}, noCodecs: true},
-	// (unlike video/x-matroska, Chromium accepts a codecs parameter here)
-	"audio/x-matroska": {format: "webm", codecs: []string{media.CodecOpus, media.CodecVorbis}},
+	// Matroska: progressive only (isTypeSupported false), "maybe"
+	// without codecs; Chromium 156 accepts these codecs (not HEVC)
+	"video/x-matroska": {format: "webm", video: true, mkv: true, codecs: []string{media.CodecVP8, media.CodecVP9, media.CodecAV1, media.CodecH264,
+		media.CodecOpus, media.CodecVorbis, media.CodecAAC, media.CodecMP3, media.CodecFLAC, media.CodecPCM}},
+	"audio/x-matroska": {format: "webm", mkv: true, codecs: []string{media.CodecOpus, media.CodecVorbis, media.CodecAAC, media.CodecMP3, media.CodecFLAC, media.CodecPCM}},
 }
 
 var (
@@ -289,7 +296,7 @@ func IsTypeSupported(t string) bool {
 	if len(codecs) == 0 && c.implied == "" {
 		return false // Chromium: webm/mp4 byte streams need their codecs named
 	}
-	if len(codecs) > 0 && c.noCodecs {
+	if len(codecs) > 0 && (c.noCodecs || c.mseNoCodecs) {
 		return false
 	}
 	for _, e := range codecs {
@@ -308,10 +315,11 @@ func IsTypeSupported(t string) bool {
 	return true
 }
 
-// legacyInMP4: the legacy "vp9"/"vp8" names are not accepted in MP4
-// (Chromium).
+// legacyInMP4: the legacy "vp9"/"vp8" names are not accepted in MP4,
+// nor "vp9" in Matroska (Chromium).
 func legacyInMP4(c container, e string) bool {
-	return c.format == "mp4" && (strings.EqualFold(e, "vp9") || strings.EqualFold(e, "vp8") || strings.EqualFold(e, "vp9.0") || strings.EqualFold(e, "vp8.0"))
+	vp9 := strings.EqualFold(e, "vp9") || strings.EqualFold(e, "vp9.0")
+	return c.format == "mp4" && (vp9 || strings.EqualFold(e, "vp8") || strings.EqualFold(e, "vp8.0")) || c.mkv && vp9
 }
 
 // TrackPlayable reports whether a decoder exists for a parsed track.
@@ -368,4 +376,32 @@ func lookup(essence string) (container, bool) {
 	defer testMu.RUnlock()
 	c, ok := containers[essence]
 	return c, ok
+}
+
+// Smooth answers MediaCapabilities.decodingInfo's smooth for software
+// video decoding of codec (canonical name) at width x height and fps.
+// Measured on a 16-thread Zen 3 with 8 decoder threads: VP9 1080p30
+// decodes at ~165 fps (8-bit) / ~123 fps (10-bit), AV1 1080p at ~71 fps
+// and 720p at ~107 fps. VP9 is smooth up to 1080p60 and 1440p30; AV1 up
+// to 1080p30 (720p60 too), so pages pick VP9 for 1080p60 and nothing
+// above 1080p in AV1. Codecs without an entry (VP8, hardware H.264/HEVC)
+// are reported smooth.
+func Smooth(codec string, width, height, fps float64) bool {
+	if !(fps > 0) {
+		fps = 30
+	}
+	if !(width > 0) || !(height > 0) {
+		return true // no size given
+	}
+	long, short := max(width, height), min(width, height)
+	rate := width * height * fps
+	switch codec {
+	case media.CodecVP9:
+		return long <= 2560 && short <= 1440 && rate <= 1920*1080*60
+	case media.CodecAV1:
+		return long <= 1920 && short <= 1080 && rate <= 1920*1080*30
+	case media.CodecVP8:
+		return rate <= 1920*1080*60
+	}
+	return true
 }

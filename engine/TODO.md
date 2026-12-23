@@ -67,8 +67,8 @@
   closed on page shutdown (dropped with the page).
 - contenteditable (editable.go): plain editing only. Missing: undo/redo
   (historyUndo/Redo; Ctrl+Z does nothing), formatting commands and
-  execCommand on editing hosts, document.designMode, rich paste
-  (text/html; paste is plain text with <br> line breaks), Enter in an empty
+  execCommand on editing hosts other than insertText/insertHTML/delete/
+  forwardDelete (clipevents.go), document.designMode, Enter in an empty
   list item does not end the list, plaintext-only inserts <br> rather than
   "\n", no goal-x for Up/Down, caret movement is logical (no bidi visual
   order), no vertical writing modes, the caret is not drawn for an empty
@@ -572,11 +572,17 @@ before its fix).
   prompt (per-origin, remembered in the profile), implement
   `ClipboardReadPermission() string` ("granted" after the user allowed it,
   "prompt" before).
-- Ctrl+C/Ctrl+X (selection.go copySelection, edit.go text fields): the copy
-  event has no clipboardData, so a listener's setData + preventDefault is
-  ignored, and text fields fire no copy/cut event at all. webapi's
-  execClipboardCommand shows the expected shape (ClipboardEvent with a
-  DataTransfer; write the listener's text/plain when canceled).
+- Done (clipevents.go): user Ctrl/⌘+C/X/V and the context menu fire
+  copy/cut/paste ClipboardEvents with clipboardData in text controls,
+  contenteditable and the page; paste inserts sanitized HTML into
+  contenteditable. Gaps: the platform clipboard is text only, so the
+  formats of a copy (text/html, page formats) only survive within this
+  process (richClip) and HTML copied in other applications pastes as
+  text; no image/file items on paste (DataTransfer.files is empty, items
+  are strings only); the default copy's text/html wraps the selection in
+  its inline formatting ancestors but inlines no computed style; the
+  HTML insertion splits only the caret's block (pasting <li>s into a list
+  item nests blocks rather than merging lists).
 - Scroll into view (scrollintoview.go): scrollIntoView()/focus()/fragment
   navigation scroll every scroll container ancestor (overflow
   auto/scroll/hidden; abspos/fixed containing-block aware), then the
@@ -1145,16 +1151,12 @@ Left, in order of value:
 - When scroll snapping, smooth user scrolling, scroll anchoring or scroll-driven animations land, the
   commit must decline (set `noFast`) or model them; overscroll-behavior on the root is ignored (no
   rubber-banding either way).
-- `computeWheelRegions` reads `Node.Listeners()`, which allocates rare data for every element with a
-  box (dom/TODO.md asks for a non-allocating check); a webapi counter of wheel listeners per document
-  would skip the walk on most pages (webapi/TODO.md).
-- Phase 2, scroll blit for direct paint (damage.go): a direct frame scrolled by dy device rows could be
-  shifted in place and only the exposed strip, the old and new rectangles of items that do not move
-  with the viewport offset (fixed, sticky, viewport scrollbars, `background-attachment: fixed`) and the
-  usual item diff repainted. Needs from layout a per-item flag "moves with the viewport scroll" (or
-  ViewItems hashes that exclude the viewport translation for scrolling items, plus the doc rectangles
-  of the others at both offsets); computing it in the engine by comparing ViewItems at both offsets
-  cannot classify the root canvas item (ink = everything) and fails on items culled at one offset only.
+- DONE (compositor round 2, see "Quiet pages and scroll blit" below): wheel regions cached on
+  geometry and `dom.WheelListenerGen`, non-allocating listener reads; phase 2 (scroll blit for direct
+  paint).
+- Wheel regions are still walked from scratch for every new layout tree (amazon results while
+  loading: ~45 ms per scroll-during-load step); an incremental walk would need layout to report
+  which boxes changed.
 - Phase 3, scroll presentation (see "Scroll presentation" above): OnFrame variant "previous frame
   moved by dy + damage D" so ui shifts its back buffer and X11 CopyAreas the window (GraphicsExpose
   handling); the compositor knows dy exactly for its frames (prev commit offset vs new), so it is the
@@ -1280,22 +1282,32 @@ old/new lists with `rectsChanged` (symmetric difference for long lists). Leftove
   (download.Manager.StartResponse); `<a download>` (same origin, blob: of
   the same origin, data:) and Alt+click save links; sandboxed frames
   without allow-downloads are blocked with a console error.
-  downloadspage.go: about:downloads (token actions) and the Downloads
-  section of about:settings.
+  downloadspage.go: about:downloads (channel actions, internalchannel.go)
+  and the Downloads section of about:settings.
 - Gap: a download from an iframe navigation goes through the complete-body
   fetch (50 MB DestIframe limit) instead of the stream handover.
-- Gap: download history is not cleared by "Clear browsing data"
-  (profile ClearBrowsingData has no hook for download.Manager.ClearHistory).
+- Done: "Clear browsing data" clears download history by time range
+  (settings_sections.go clearBrowsingData: Manager.ClearHistory for all
+  time, Remove per finished item otherwise).
 - Gap: window.open()/target=_blank download navigations open a tab that is
   closed again (OnDownloadInEmptyTab) rather than never shown.
 
 ## Printing (print.go, printjob.go, printpdf.go)
 - Leftovers: @page size with PreferCSSPageSize=false is ignored (Chromium lays out at the CSS size
   and scales to the paper); @page margin boxes and named pages; iframes print their screen-media
-  layout (their own print layout is not done); switching media restyles the document twice per
-  print job, which may start CSS transitions on elements whose print and screen styles differ
-  (Chromium never animates print styles); window.print() does not block the script (Chromium's
+  layout (their own print layout is not done); window.print() does not block the script (Chromium's
   does); the PDF is not tagged (Chromium writes tagged PDFs) and has no outline from headings.
+- Done (dogfood round 3): print styles start no transitions or animations (anim.Timeline
+  SetSuspended around the print restyle); element scroll offsets carry over to print layout, an
+  offset at a child's start staying at that child (snapped carousels: cdiscount product images
+  printed blank, printscroll.go); prepareForPrint waits for loading <img> images instead of page
+  idleness (BeginPrint's lazy images were not waited for in the GUI).
+- Left (dogfood round 3, unreduced): zalando product pages render their gallery by script per
+  breakpoint (matchMedia), so the print breakpoint's gallery is not in the DOM when print layout
+  runs; booking's open date picker prints without its white background over the hero, its day grid
+  collapses and the right edge clips. scroll-snap-type is not kept in computed styles (css ignored
+  property), so printscroll.go treats any offset at a child's start as snapped. Clipped text
+  (overflow) is still written to the PDF text layer (Chromium culls it).
 
 ## Session history menu (feat-browse, 2026-12-23)
 engine/sessionhist.go: `Page.SessionHistory(fn)` (entries + current index, on the page loop) and
@@ -1429,18 +1441,371 @@ main 18.1 -> 9.8 s, paint 16.6 -> 7.0 s; stripe paint 23.0 -> 13.9 s, main 17.7 
 paint 26.7 -> 14.2 s, process CPU 47.4 -> 33.9 s (gfx: tall stretched images now use the scaled
 cache; opaque source-over runs are copied).
 Left, in order of value:
-- Per-frame cost of a rendering step that changes nothing visible (offscreen infinite animations;
-  Chromium does not even produce these frames). On spiegel, 9 s of 30 s: `computeWheelRegions` in
-  every commit (3.1 s; when vpSame and the tree only had paint patches outside wheel-listener
-  boxes, the last regions still hold), `ViewportItems` (2.6 s: spiegel's document does not scroll,
-  an inner scroller does, so all 12K items are viewport-layer items; per-scroller layers (see
-  compositor section) would make them a scrolling layer), `present` diffing the whole unchanged
-  frame (0.7 s; paintTiled knows when the stationary frame is unchanged: a hint would skip the
-  diff), rendering observers (0.85 s, webapi). Ticking offscreen animations whose effect cannot be
-  seen at a low rate (as Blink throttles them) would remove the frames altogether.
+- DONE (compositor round 2, see "Quiet pages and scroll blit" below): the per-frame wheel regions,
+  ViewportItems / ViewportVolatile scans and present diff of unchanged frames. Left: rendering
+  observers (webapi); ticking offscreen animations whose effect cannot be seen at a low rate (as
+  Blink throttles them) would remove the frames altogether.
 - discord: a JS rAF mutates the DOM inside blur groups every frame, so paintDamaged declines
   (fragile union ~ the viewport) and the whole frame is repainted. Blur groups could be repainted as
   their damage grown by the blur radius instead of declining. JS itself is ~11 s of the 30 s.
 - stripe: no layer split (direct path); each frame still repaints ~126K px from a JS rAF and a CSS
   spinner; `groupBounds` (layout/paint.go) is recomputed per paint (2.5 s): a memo across paints
   keyed by display list generation and device transform would remove it.
+
+## Allocation (gcgap, 2026-12-23)
+
+- Done: band images replaced by own() after being published to the
+  compositor are retired and reused once the compositor can no longer
+  read them (tileCache.retired, compositor.using/releasedLocked); every
+  repaint of a published band allocated a fresh band image (ikea: ~0.8
+  GB per run, 0.15 GB on amazon-search).
+- Seen while measuring (not from this change: also without it, and on
+  the tree before the gcgap edits): mdn-array's "click" step now fails
+  with "no frame within 10s" in perfbench (it passed earlier today with
+  p50 31 ms); probably the in-progress present/damage changes in
+  compositor.go.
+
+## Quiet pages and scroll blit (compositor round 2, 2026-12-23)
+Spiegel is not an inner-scroller page: while the Sourcepoint message is open, `html.sp-message-open`
+makes `<body>` position:fixed (32952 px tall) under an overflow:hidden root, so the document cannot
+scroll at all (Chromium neither) and all ~12K items sit under the fixed spatial node, i.e. in the
+viewport layer. No root-scroller promotion applies there; what made every frame expensive was
+per-frame work that does not depend on that classification:
+- compositor.go: a commit checks "not scrollable" (root overflow hidden or no scroll range) before
+  the wheel regions, so such pages never walk their boxes. `wheelInfo` caches the regions on the tree,
+  `Tree.GeometryGen` (paint-only RestylePaint patches such as offscreen animations keep it),
+  `dom.WheelListenerGen`, the frame count and (at most every 250 ms) the element scroll generation,
+  with a 1 s safety refresh; listener reads use `Node.ListenersIfAny` (no rare data allocation).
+- layout damage.go: ViewItems / ViewportItems are memoized and brought up to date with the items
+  patched since (layout/TODO.md "Paint-side memos"); volatile items are indexed.
+- present: the partial paint paths (vpcache.go recompositeStationary, damage.go paintDamaged) record
+  the device rectangle they changed (`Page.frameDmg`); when the previously delivered frame was the
+  loop's last painted one (`compositor.prevLoop`, `prevSeq` = `Page.paintSeq`), present diffs only
+  inside it (nothing for an unchanged frame). Compositor frames and loop frames replaced by one
+  clear `prevLoop`. TestPartialPresent / TestPartialPresentAfterCompositorFrames apply the dirty
+  rectangles to a mirror like the ui and require it to equal the frame (mutation-checked).
+- Phase 2, scroll blit (damage.go `scrollBlit`): a direct frame scrolled vertically by a whole
+  number of device rows (less than 60% of the frame, whole device offset) is shifted in place
+  (`shiftRows`) and only the exposed rows plus what differs between the ViewItems summaries of both
+  offsets are repainted: fixed and viewport-sticky content, the viewport scrollbar strips, fixed
+  backgrounds (their hashes mix in the offset) and content changes. Groups with blur/drop-shadow in
+  view decline (not shift-invariant at the frame edges). `recordDirect` now describes frames painted
+  while scrolling too. Damage rectangles of a blit are added with `addLoose` (no bounding-box merge of
+  the header, the exposed strip and the scrollbar strip); paintDevRects whitens per cluster, so
+  clusters may overlap. TestScrollBlit compares every frame with a full paint (classic and overlay
+  scrollbars, DPR 1 and 2, fixed background, sticky, blur; mutation-checked).
+- Root-scroller promotion (an inner scroller filling the viewport treated as the document scroller,
+  Chromium's implicit root scroller) is not done: none of the measured pages needs it. It needs layout
+  to split the display list around that scroller's scroll node (an underlay for what paints below its
+  content, its content in bands of its own scroll space, the rest on top), the tile cache to composite
+  three layers, and the compositor to scroll an element (scroll events, its own scrollbar model and
+  sticky range).
+Measured (perfbench, 3 runs, medians; base rerun / new): guardian quiet 1375 -> 1176 ms, idle
+151 -> 78 ms/s; spiegel idle 164 -> 95 ms/s; amazon-search scroll during load p50/p95 81/269 ->
+70/248 ms, product-step ViewItems 365 -> 75 ms (pprof). stripe and discord stay busy (their
+own animations), unchanged.
+
+### Threaded scrolling fallbacks, smooth scrolling (same round, dogfood round 3)
+- Why social and shopping sites scroll on the loop: every frame is painted directly (no tile cache,
+  so no commit: the compositor declines with "no commit"). Debug builds on bsky, mastodon, tumblr:
+  bsky: full-viewport transparent fixed portal containers and bordered fixed columns painted below
+  positioned feed content (hoistable overlap) — fixed: layout boxInkParts models boxes that paint at
+  most a border (TestHoistBorderOnly, TestHoistBorderOnlyFixed). mastodon: a blur filter
+  (content-warning conceal); tumblr: drop-shadow filters — still a fallback (below).
+- Fallback reasons are now counted: tileStats.fallback, layout Tree.SplitFailure, public
+  Doc.ScrollStats (tiled/direct frames, fallback reasons, declined wheel reasons, checkerboard
+  frames, animations); perfbench writes a `scroll-stats:` line to each ours run's stderr log.
+- Smooth wheel scrolling on the compositor (scrollAnim, Chromium's curve and inverse-delta
+  duration, retargeting keeps the speed; Config.NoSmoothScroll, prefers-reduced-motion; deltas
+  under 40 px jump). Left: wheel scrolls the loop makes itself (declined wheel events, nested
+  scrollers) still jump; scrollTo/scrollBy/scrollIntoView({behavior:'smooth'}) are instant
+  (webapi/scrollintoview.go; an engine smooth-scroll entry point driving the same scrollAnim
+  from the loop would serve both: wanted); the platform backends do not say whether a wheel
+  delta is precise (touchpad) — the 40 px threshold stands in (ptypes.WheelEvent needs a
+  Precise flag: platform TODO).
+- Checkerboarding on fast threaded scrolls: bands ahead now grow with the scroll speed
+  (prepaintAhead: what 0.4 s of the scroll covers, up to 12 bands; at least 2 prepainted per
+  frame while fast). Not measured on booking/decathlon/zalando yet.
+- DONE (first step): blur and drop-shadow groups that paint nothing visible (hidden content,
+  transparent boxes, a 0x0 SVG, content offscreen at negative coordinates: cnn's hidden blurred
+  div, the verge's filter SVG) no longer turn the tile cache off (layout inertFilterGroup;
+  TestInertFilterGroups, TestInertFiltersKeepTiles).
+- LEFT: bsky still falls back: a fixed column whose border lies under opaque feed content painted
+  after it — a real overlap that two layers cannot express (Chromium promotes the overlapping
+  content to a third composited layer). A "scrolling content above the viewport layer" third layer
+  (bands for it, composited over the viewport layer) would cover it.
+- LEFT: page goes white while the compositor scrolls during a long script (cnn, dogfood news #3):
+  the compositor only has the bands the loop rasterized (prepaint ahead plus visible), and nothing
+  rasterizes while the loop runs a script. Chromium rasterizes on raster threads from the
+  committed display list. Here that needs an immutable display list snapshot per commit (the loop
+  patches the display list in place: RestylePaint) so that a raster goroutine can paint missing
+  bands; cheaper steps: keep prepainting further ahead while idle (no rendering step is scheduled
+  for prepaint alone today), or a low-resolution whole-document band set shown stretched.
+- LEFT, the big one: visible blur and drop-shadow in the scrolling layer turn the tile cache off for
+  the whole page (layout scrollLayerWhy). Bands cannot hold them because the painter bounds a filter
+  group's layer by the canvas clip (band or viewport), so a blur near the band edge misses what is
+  beyond it — and the full-viewport reference paint has the same viewport-edge dependence (which
+  is why direct damage treats them as fragile). Plan: paint filter groups viewport-independently
+  (layer = the group's ink grown by the filter margin, clipped by the group's own clip chain only,
+  capped in area; layout paint.go push/groupBounds + gfx layers larger than the target), after
+  which bands may hold them (paint bands whose rows meet such a group with the group's full
+  extent) and damage tracking no longer needs the fragile rule. Chromium composites the filtered
+  element as its own layer; the same effect, with rasterization in bands.
+
+
+## about:passwords / about:addresses: move to the privileged internal-page channel
+- These pages (internalpages_passwords.go) still perform actions through POSTed forms carrying a
+  single-use token (`newActionToken`/`consumeActionToken`) plus an internal-initiator check. When the
+  privileged internal-page channel that replaces token URLs lands (engine/SECURITY.md), port their
+  actions (setup-pp, plaintext, unlock, protect-plain, retry, reveal, export, import, edit/delete,
+  address edits) to it and drop the tokens here. Keep: secrets never in URLs or history, reveal and
+  export behind the primary password when one is set.
+
+## Internal page channel (featfix-pages, 2026-12-23)
+- internalchannel.go: about:history/bookmarks/settings/downloads act
+  through an in-document channel (form submissions and data-apply="change"
+  controls handled by the engine, DOM morphed in place; toasts, modal
+  dialogs, data-guard input protection). No action URLs or tokens remain
+  on these pages.
+- Left for the security-fix agent: about:passwords and about:addresses
+  (and the "Autofill and passwords" settings section, which still has a
+  Save button: add data-apply="change" to its form and drop the button)
+  still use token POST navigations; adopting the channel = an entry in
+  channelPages + viewKeys, forms without token inputs (engine/SECURITY.md).
+- "Clear browsing data": the HTTP cache and HSTS have no per-entry times
+  exposed by netload, so they are cleared entirely for every time range;
+  site storage has no modification times (profile), so a ranged clear
+  deletes the storage of sites that set a cookie or were visited in the
+  range. netload/profile could expose entry times for exact ranges.
+- The browser does not remember the dialog's last time range and kinds
+  (Chromium keeps them in prefs): would need profile.Prefs fields.
+- Rows removed by an action lose focus (the focused Remove button goes
+  away); Chromium moves focus to the next row.
+- downloadspage.go: while moving the actions to the channel, the "show"
+  case of downloadAction was rewritten from the downloads agent's
+  showFolderWait/showFolderFallback version (same logic, now returning
+  (msg, warn, confirm)); downloads agent: please re-check it.
+
+## From layout (dogfix3-layout, 2026-12-23): backdrop-filter
+
+- layout paints backdrop-filter (layout/backdrop.go) by filtering the
+  canvas target under the element at its push. That is only correct when
+  what lies below was painted into the same target in the same pass:
+  Tree.ScrollLayerSplit(In) is now false for any display list with a
+  backdrop-filter element (no tile/band caching, no viewport-layer
+  hoisting), and layout.ViewItems widens the damage rect of every item
+  painted under such an element to the element's whole border box. A
+  compositor that caches fixed/sticky content as a separate layer
+  (vpcache, compositor.go) must not composite a backdrop-filter element
+  from a cache over freshly scrolled content: it has to repaint it over
+  the current frame (or fall back like the split does). YouTube's
+  masthead and x.com's sticky header take this path on every scroll.
+
+## React scheduler / MessageChannel freezes (dogfix3-freeze, 2026-12-23)
+
+- Fixed: mutations of disconnected nodes (React's render phase builds the
+  new tree off-document in 5 ms slices yielded through MessageChannel) no
+  longer dirty the page: rendering steps and the layout cache compare
+  docState.renderVer() (connected mutation records + element state
+  changes + unrecorded bumps) instead of doc.Version. tumblr post open:
+  45 slices each followed by a 50-60 ms full rendering step (style walk,
+  relayout prepareReuse, paint) are gone; frame after the URL change 5.1-5.7 s
+  -> 3.9-4.6 s (lab host). Tests: TestDetachedDOMNoRenderSteps,
+  TestMessageLoopStillRenders (schedyield_test.go).
+- Left, plain JS volume (no scheduling fix helps): tumblr ~1.9 s of React
+  render/commit in posted-message tasks plus ~1 s of memory-accounting walk
+  (js/TODO.md); twitch Back: one 7.4-7.9 s popstate handler (synchronous
+  React route render) of which ~2.2 s is the memory walk; youtube watch/Back:
+  2-4 s rendering steps = rAF callbacks (Polymer, ~3 s JS) + a full direct
+  repaint with blur filters (~2 s, layout applyFilters/GaussianBlur).
+- A rendering step with real changes still costs 10-60 ms on these pages
+  (layout prepareReuse walks the whole tree calling Style; svg.Render
+  rebuilds svg.cachedAuthorIndex per inline SVG paint, 0.5 s of the tumblr
+  post window): see layout/svg owners.
+
+## Typing over costly backgrounds (dogfix3-freeze, 2026-12-23)
+
+- Done: damage-tracked direct frames no longer repaint the whole viewport
+  while a text field, editing host or caret-browsing caret is shown
+  (overlaydmg.go). netflix.com/fr email field: raster CPU while typing
+  94.6 s -> 1.8 s per 60 keys, in-page key->frame median 94 -> 54 ms; the
+  rest is the site's React input handlers (~32 ms/key in js vm.run1) and
+  requestIdleCallback work.
+- Select popups and spelling markers inside editing hosts still repaint
+  whole direct frames (overlayBounds declines); bound them too.
+- Tiled path: vpcache.go recompositeStationary and compositor.go still
+  decline while ds.overlaysActive() (each frame copies the visible bands
+  and repaints the viewport layer). overlayBounds/overlayState could let
+  them repaint only the overlay rectangles (compositor owner).
+- spotify.com search typing (155-400 ms/key) is mostly JS (55%), style
+  recalc with :has() (16%) and GC (16-21%); no paint problem.
+
+## Blocking wheel listeners and rAF-heavy pages (dogfix3-freeze, 2026-12-23)
+
+- Done: a blocking wheel event (non-passive listener) the page does not
+  cancel is scrolled by the compositor as soon as the loop dispatched it
+  (compositor.ackedWheel, Chromium's ack-then-compositor-scroll), instead
+  of the loop scrolling and painting after its next rendering step (which
+  runs the page's rAF callbacks first). The rest of that scroll sequence
+  (wheel events within wheelLatch = 500 ms of the previous one) is
+  dispatched non-cancelable and scrolled by the compositor at once, as
+  Chromium's wheel latching does. Commits with a window/document-level
+  blocking listener now carry bands and regions (compCommit.blocking).
+  Probe page (150 ms rAF + passive:false window listener, a lab host): wheel ->
+  frame p50 303 ms -> 150 ms (ack only) -> 22 ms (with latching; the first
+  notch of a burst still waits for the running task). Tests:
+  TestCompositorBlockingListenerAck.
+- Left: latched events over a nested scroller still go through the loop
+  (dispatched cancelable; Chromium keeps the sequence latched to the root
+  scroller there). Wheel events over an element-level blocking listener
+  inside a nested scroller go through the loop as before.
+- Left, JS volume: bing.com's settled-scroll jank is the MSN feed's FAST
+  element rendering that scrolling triggers (custom element
+  connectedCallbacks: one cs-carousel 3.7 s, cs-content-card 2.3 s/40
+  calls, inside FAST's rAF update queue: 8.4 s of rAF callbacks in 13
+  calls during a 25-notch burst; 181 rAF callbacks in 15 s, i.e. we do not
+  run rAF more often than Chromium). Profile: js vm.run1, polymorphic
+  property ICs, dictionary lookups (js owner). The first notch of each
+  burst waits behind that work.
+- Left, the bigger bing.com cause: its frames never use the tile cache,
+  so there is no compositor commit at all (every wheel declines "no
+  commit" and waits for the loop: ack and latching cannot help). Fallback
+  reasons on the settled home page: "fixed content overlapped by
+  scrolling content" (37), "no layer split" (30), "fixed content with a
+  filter, mask or blend mode below scrolling content" (6) per run
+  (layout/bands.go split; layout + compositor owners).
+
+## From HWCODEC (seat 10, 2026-12-23): decoded video surfaces in the image budget
+- `media/codec/video/hw` charges every decoded frame from an OS/hardware decoder to an accountant
+  (default: its own 1 GiB process budget, 256 MiB on 32-bit). To count video surfaces in the engine's
+  process-wide decoded-image budget, call `hw.SetAccountant(a)` at start-up with an adapter over
+  engine/imagebudget.go implementing `Charge(n int64) bool` / `Refund(n int64)` (see hw/frame.go).
+
+## srcset selection (dogfix3, images.go chooseImageSource)
+- Done: with width descriptors the src is not a candidate; srcset
+  descriptors are validated (w or x, h only with w); the chosen
+  candidate's density divides the natural size (layout through
+  resource.ImageDensityProvider, naturalWidth through
+  webapi.ImageDensityHost). Gaps: `sizes` lengths are px/vw/em/rem only
+  (no calc(), no sizes=auto for lazy images: falls back to 100vw); the
+  pick is "smallest density >= DPR" (no preference for an already cached
+  larger candidate); an image over the decode budget reports
+  naturalWidth 0 although its header size is known.
+
+## Camera, microphone, display capture and WebRTC wiring (PERM-UI, seat 14, 2026-12-23)
+
+Files: permissions.go (types, stored decisions, embargo), permpolicy.go (Permissions Policy),
+capture.go (webapi.CaptureHost, prompt flow, capture registry, StopCapture), tabcapture.go ("this
+tab" source and built-in platform-capture adapters), rtc.go (webapi.RTCHost, network policy,
+about:settings section "media"). Policy: engine/SECURITY.md "WebRTC, capture and permissions".
+
+Hooks added in files owned by others (one line each, commented with the PERM-UI file name):
+- page.go: `Config.OnPermissionRequest`, `Config.OnCaptureState` (contract b.6); the
+  `capt pageCapture` field of Page; `p.captureClose()` in `Close`; `defer p.captureVisible(visible)`
+  in `SetVisible`.
+- doc.go: `ds.p.captureDocGone(ds)` in `destroy`; `ds.notePermissionsPolicy(resp.Header)` in
+  `loadResponse`.
+- bfcache.go: `p.captureBFBlockers(d)` in `bfBlockers` (live capture or pending prompt).
+
+Requests:
+- settings_sections.go `clearBrowsingData`: when "cookies and other site data" is cleared (all
+  time or a range), call `ResetMediaDeviceIDs(prof.Prefs())` (device ids must rotate with site
+  data, design b' 7); clearing a site's data could also call `ClearMediaPermissions(ps, origin)`.
+- webHost must not implement webapi.ActivationConsumer: `RequestDisplayCapture` checks and
+  consumes the activation itself (if it is ever implemented, drop the check in capture.go).
+- Open (PERM-UI): the "Allow this time" grant used by the ICE address policy (`grantTops`) lasts
+  for the page, not the document; tab audio for display capture is not captured (ShareAudio is
+  ignored); tab capture renders nothing while the tab is hidden (muted); the built-in sources in
+  tabcapture.go are placeholders until WEB-MEDIA's capture adapters register with
+  `SetCaptureSources`; `rtcBlocked` does not consult the content blocker (needs a netload
+  `Blocker` kind "webrtc", design e.5).
+
+## Agent automation API (agentapi*.go, MCP effort, 2026-12-23): requests to other packages
+
+- webapi: no Go API sets the files of `<input type=file>` (formsFileList
+  is unexported; FormData and form submission send empty files).
+  `Doc.AgentSetFiles` works around it by defining own `files`/`value`
+  accessors on the element's wrapper with `File` objects made in the page
+  realm, so page script sees `input.files`, but `new FormData(form)` and
+  native form submission still carry no file data. Wanted:
+  `func (w *Window) SetInputFiles(n *dom.Node, files []webapi.FileData)`
+  (name, type, bytes, lastModified) storing a real FileList for the
+  `files` getter and the "filename" value mode, with FormData and the
+  engine's form submission (multipart/form-data) including the bytes.
+- webapi: no Go accessor for the navigation timing marks the Window
+  records (domContentLoadedEventStart, loadEventStart): `AgentNavTiming`
+  reads them through `performance.timing` in the realm (page script can
+  shadow it; absent without scripting). Wanted:
+  `func (w *Window) NavigationMarks() (dcl, load time.Time)` or the engine
+  recording DOMContentLoaded/load times in docState itself.
+- a11y/axtree: a collapsed `<select>` has no option children (Chromium
+  exposes them under the MenuListPopup); the agent snapshot lists them
+  from the DOM itself (agentSelectOptionNodes).
+- cmd/browser owner: with `--use-fake-ui-for-media-stream` and a temporary test profile only
+  (refuse it otherwise), set `Config.OnPermissionRequest = engine.AutoAcceptPermissions`; with
+  `--use-fake-device-for-media-stream` call `platform.UseFakeCapture` (CAPTURE). The interop harness
+  pages (API-INTEROP) use the same hook.
+- WEB-MEDIA (seat 12) requests to PERM-UI, 2026-12-23:
+  - Default `currentCaptureSources()` to `capturesrc.Sources{}` (media/mstream/capturesrc; it
+    implements `CaptureSources` structurally and cannot import engine) instead of the
+    tabcapture.go placeholders. It runs constraint selection within the chosen device, opens the
+    selected native format and makes `mstream.NewTrack` apply the selected size/frame rate
+    (crop-and-scale, decimation) through `mstream.InitialTrackSource`. Overconstrained devices
+    return `*mstream.OverconstrainedError` (openErr already maps it).
+  - `pickDevice`: choose among devices with `capturesrc.SelectSettings(devs, kind, c)` (Chromium's
+    full selection: facingMode, resolution, frame rate, groupId, advanced sets) after mapping
+    page-hashed deviceId/groupId constraint values back to backend ids; the prompt's choice still
+    wins. Today only deviceId is considered.
+  - Tab/window/screen capture: `capturesrc.Sources.Display(vc, label, surface, c)` scales down
+    for max/ideal width/height/frameRate and reports displaySurface/logicalSurface.
+  - Optional: call `webapi.Window.StopMediaCapture()` when a document is torn down if the registry
+    ever misses a source (it stops every non-remote, non-generated source the window holds).
+
+## From LEAD-PC (WebRTC, 2026-12-23)
+- netreal.go landed: call `engine.SetRTCNet(pc.SystemNet())` at start-up (cmd/browser or the engine
+  owner's init) to expose RTCPeerConnection when the pref is on.
+- Env.MDNS: one process-wide responder, `mdns.Open(pc.SystemNet(), mdns.LimitsFrom(rtc.DefaultLimits()))`
+  (SystemNet implements mdns.MulticastNet); nil MDNS works but host candidates then carry raw
+  addresses only where the policy allows them. Close it at exit.
+- Remote audio playout: the remote track's Source implements
+  `GetAudio(now time.Time, out []float32) bool` (audiodevice.PullSource: 10 ms, 48 kHz stereo).
+  Media elements playing a remote audio track should register it with `Env.Audio.AddPlayout`
+  (WEB-MEDIA); audio sinks of the track receive each pulled chunk.
+- a11y/axtree: `builder.posInSet` walks all siblings for every list item
+  (quadratic): a fresh tree of a page with one 20000-item `<ul>` takes
+  ~20 s (`Doc.BuildA11yTree`, hence an agent snapshot; screen readers
+  pay it on the first full update too). Repro: TestAgentSnapshotHuge with
+  20000 items. Wanted: compute positions once per parent (cache keyed by
+  parent and tree generation).
+
+## Back/forward cache on amazon.fr (dogfix3-freeze, 2026-12-23)
+
+- Done: the results page was evicted as "cache-limit" on every Back
+  (Chromium restores it, notRestoredReasons null): the per-page byte
+  budget (384 MB) counted the JS heap as Runtime.MemoryUsage, i.e. the
+  last measurement plus everything charged since, garbage included
+  (330-450 MB charged for 90-130 MB reachable). Entries over a byte budget
+  are now measured (MeasureMemory, on a goroutine of its own: the cached
+  runtime is frozen; eviction and restore wait for the walk) before
+  eviction (bfcache.go bfMeasure; TestBFCacheMeasuresBeforeBudgetEviction,
+  TestBFCacheMeasureOffLoop). Live: 5/5 runs restored (JS state, scroll
+  1027, no refetch), was 0/5; Back to first frame on an idle lab host
+  161-166 ms (was 217-245 ms, a reload).
+- Left: on a loaded lab host Back to the first frame is still ~0.45-0.7 s
+  either way: amazon's pageshow handler (~110 ms JS) forces a broad
+  restyle + layout (130-280 ms, most elements recomputed: find what
+  invalidates them on restore), then overdue timers run a 2.4 s promise
+  chain. Chromium shows the cached frame at once (its compositor keeps the
+  surface); we could present the frozen document's last frame (or paint
+  from its retained layout tree) before pageshow handlers run.
+- The heap walk costs ~2.5 ms/MB (234-400 ms of a core on amazon, off the
+  loop); a cheaper live-size figure from the JS accounting would avoid it.
+  A restore that comes while a walk runs waits for it.
+- A page left before its load event (amazon results while still loading
+  subframes) is not cached ("loading", "outstanding-network-request-
+  others"); check Chromium's rule for subframes still loading.
+- SPA navigation profiling (2026-12-23): after the style fixes, notion pricing (~214
+  posted-message React tasks ≈ 5 s, TreeWalker+NodeFilter callbacks 2.4 s) and vercel
+  pricing (~250 posted-message tasks ≈ 1.5–2.8 s) are dominated by plain JS execution.
+  discord first paint is 0.5 s with 6 cores but 1.4 s with GOMAXPROCS=2: profile the
+  constrained case (blur filter raster sync, script compile).

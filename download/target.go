@@ -143,8 +143,12 @@ func (j *job) prepareTarget(ctx context.Context, gen int, resp *netload.Response
 	if ready {
 		return nil
 	}
+	suggested := ""
+	if suggestedNameAllowed(&j.req, resp) {
+		suggested = j.req.Suggested
+	}
 	name := SuggestFilename(NameInput{Disposition: resp.Header.Get("Content-Disposition"), URL: resp.URL,
-		Suggested: j.req.Suggested, MIME: resp.ContentType})
+		Suggested: suggested, MIME: nameMIME(resp.ContentType, resp.Body)})
 	m.mu.Lock()
 	keepName := j.it.Name != "" // a retried download keeps its name
 	if keepName {
@@ -152,15 +156,26 @@ func (j *job) prepareTarget(ctx context.Context, gen int, resp *netload.Response
 	}
 	m.mu.Unlock()
 	warn := WarnNone
+	head := resp.Body
+	if len(head) > sniffLen {
+		head = head[:sniffLen]
+	}
+	execContent := false
 	if DangerOf(name) != DangerNone {
 		warn = WarnDangerous
+	} else if DangerOfContent(name, resp.ContentType, head) != DangerNone ||
+		DangerOfContent(name, resp.Header.Get("Content-Type"), nil) != DangerNone {
+		warn, execContent = WarnDangerous, true
 	}
 	if insecureDownload(j.req.Initiator, resp) {
 		warn = WarnInsecure
 	}
 	dir := m.downloadDir()
 	overwrite := false
-	if !keepName && m.cfg.AskSave != nil && m.cfg.AskWhereToSave != nil && m.cfg.AskWhereToSave() {
+	if !keepName && m.cfg.AskSave != nil && (j.req.SaveAs || m.cfg.AskWhereToSave != nil && m.cfg.AskWhereToSave()) {
+		// the dialog opens in the downloads folder: create it on demand
+		// first, as Chromium does (a missing ~/Downloads)
+		_, _ = m.prepareDir(dir)
 		path, ok, err := j.askSave(ctx, gen, dir, name)
 		if err != nil {
 			return err
@@ -232,6 +247,7 @@ func (j *job) prepareTarget(ctx context.Context, gen int, resp *netload.Response
 		j.dir, j.tmp, j.overwrite = cdir, tmp, overwrite
 		j.it.Name, j.it.Path = final, target
 		j.it.Warning = warn
+		j.execContent = execContent
 		m.mu.Unlock()
 		m.notify()
 		return nil
@@ -366,6 +382,41 @@ func (m *Manager) unreserveLocked(j *job) {
 	if j.tmp != "" {
 		delete(m.reserved, pathKey(j.tmp))
 	}
+}
+
+// suggestedNameAllowed reports whether the download attribute's name
+// may name resp. As in Chromium, the attribute is honoured for
+// same-origin responses only: when a redirect leaves the initiator's
+// origin the suggested name is dropped and the response names the file
+// (Content-Disposition, URL), so a page cannot choose the extension of
+// another origin's content (reflected file download). data: bodies keep
+// it; a blob: URL must have the initiator's origin. A name suggested by
+// the browser itself (no initiator: the PDF viewer's Save) always
+// applies.
+func suggestedNameAllowed(req *Request, resp *netload.Response) bool {
+	if req.Suggested == "" {
+		return false
+	}
+	if req.Initiator == nil && req.InitiatorOrigin == "" {
+		return true
+	}
+	urls := resp.URLList
+	if len(urls) == 0 {
+		urls = []*url.URL{resp.URL}
+	}
+	org := initiatorOrigin(req)
+	for _, u := range urls {
+		if u == nil {
+			return false
+		}
+		if strings.EqualFold(u.Scheme, "data") {
+			continue
+		}
+		if org == "" || webOrigin(u) != org {
+			return false
+		}
+	}
+	return true
 }
 
 // insecureDownload reports Chromium's insecure (mixed content) download:

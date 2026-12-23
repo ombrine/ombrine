@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"image"
 	"net/url"
 	"strconv"
 
@@ -182,6 +183,19 @@ func (b *Browser) shieldItems() []popItem {
 			count = strconv.Itoa(blocked) + " requests blocked on this page"
 		}
 		items = append(items, popItem{kind: itemAction, id: "cbcount", label: count, disabled: true})
+	}
+	if t := b.pop.tab; t != nil && t.page != nil && b.hasTab(t) && active {
+		items = append(items, popItem{kind: itemSep},
+			popItem{kind: itemLink, id: "cbpick", label: "Block element…", act: func() {
+				b.closePopup()
+				b.startEPick(t, image.Point{}, false) // picker.go
+			}},
+			popItem{kind: itemLink, id: "cblog", label: "Request log (details)", act: func() {
+				b.closePopup()
+				if id := t.page.ContentBlockLogID(); id != 0 {
+					b.newTab("about:blocked?page=" + strconv.FormatUint(id, 10))
+				}
+			}})
 	}
 	items = append(items, popItem{kind: itemSep},
 		popItem{kind: itemLink, id: "cbsettings", label: "Content blocking settings", act: func() {

@@ -85,6 +85,30 @@ const (
 	printMaxDests       = 64
 )
 
+// printActivationDelay protects the preview's default action (Save /
+// Print) from input that was meant for the page: like Chromium's
+// InputEventActivationProtector (500 ms, used for its browser dialogs),
+// an activation sooner than this after the preview opened or its
+// destination changed is ignored, and an ignored attempt restarts the
+// interval (a held or hammered Enter key never prints). PS-3 of security
+// review 3. Tests set it to 0.
+var printActivationDelay = 500 * time.Millisecond
+
+// protectPrint (re)starts the activation protection of pp.
+func (pp *printPreview) protectPrint(now time.Time) {
+	pp.protectUntil = now.Add(printActivationDelay)
+}
+
+// printActivationAllowed reports whether input may activate Save now;
+// a refused attempt extends the protection.
+func (pp *printPreview) printActivationAllowed(now time.Time) bool {
+	if now.Before(pp.protectUntil) {
+		pp.protectPrint(now)
+		return false
+	}
+	return true
+}
+
 // paperSize is a paper size of the Paper size menu (portrait, CSS px).
 type paperSize struct {
 	name string
@@ -272,6 +296,10 @@ type printPreview struct {
 	mono      bool
 	scripted  bool // opened by window.print()
 
+	// protectUntil: Save is not activated by input before this time
+	// (printActivationAllowed)
+	protectUntil time.Time
+
 	// input state (printdraw.go)
 	focus     string // focused control id
 	drop      string // control whose menu is open
@@ -361,6 +389,7 @@ func (b *Browser) openPrint(t *tab, scripted bool) {
 		pp.scaleF.set("100")
 	}
 	pp.focus = "save"
+	pp.protectPrint(time.Now())
 	t.print = pp
 	printBackendFor(t).BeginPrint()
 	if Printers != nil {
@@ -387,6 +416,7 @@ func (b *Browser) openPrint(t *tab, scripted bool) {
 					pp.dests = append(pp.dests, d)
 					if d.ID == pp.opts.Dest {
 						pp.destIdx = len(pp.dests) - 1
+						pp.protectPrint(time.Now()) // the destination just changed
 					}
 				}
 				b.printDirty(t)
@@ -665,6 +695,12 @@ func (b *Browser) startPrintRender(t *tab, gen uint64) {
 	pp.cancel = cancel
 	l := b.printLayout(pp)
 	pw, _ := pp.paper()
+	if pp.info.PageWidth > pw {
+		// the page size of the last render (an @page size wins over the
+		// paper; PS-4 of security review 3: a 50in @page size must not
+		// get a 50in-wide thumbnail bitmap)
+		pw = pp.info.PageWidth
+	}
 	// device px per CSS px so a page is printThumbW chrome px wide
 	scale := printThumbW(l.pane.W()) * b.scale / pw
 	scale = math.Max(0.05, math.Min(scale, 2))
@@ -675,6 +711,12 @@ func (b *Browser) startPrintRender(t *tab, gen uint64) {
 		cancel()
 		b.postUser(func() {
 			if t.print != pp || pp.gen != gen {
+				return
+			}
+			if errors.Is(err, engine.ErrPrintDocumentChanged) {
+				// the page navigated: the preview no longer shows it
+				// (Chromium closes print preview when the page navigates)
+				b.closePrint(t)
 				return
 			}
 			pp.loading = false
@@ -724,17 +766,33 @@ func (b *Browser) printSave(t *tab) {
 	if pp == nil || pp.saving {
 		return
 	}
+	if !pp.printActivationAllowed(time.Now()) {
+		return
+	}
+	if pp.loading || pp.err != nil || len(pp.pages) == 0 {
+		// as in Chromium, Print is not available until the preview of
+		// the current settings is shown: what is printed is what was
+		// previewed (PS-2 of security review 3)
+		return
+	}
 	s, err := pp.settings()
 	if err != nil {
 		pp.msg = err.Error()
 		b.printDirty(t)
 		return
 	}
+	// print the previewed job, not the document as it is now
+	s.PreviewJob = pp.info.PreviewJob
 	pp.saving, pp.msg = true, ""
 	dest := pp.dests[min(pp.destIdx, len(pp.dests)-1)]
 	pp.opts.Dest = dest.ID
-	title := cleanDialogText(t.title, true)
-	name := pdfFileName(title, t.url)
+	// the title and URL of the previewed document (what is printed)
+	rawTitle, rawURL := t.title, t.url
+	if pp.info.PreviewJob != 0 {
+		rawTitle, rawURL = clipRunes(pp.info.Title, maxTitleDisplay), pp.info.URL
+	}
+	title := cleanDialogText(rawTitle, true)
+	name := pdfFileName(title, rawURL)
 	dir := b.downloadDir()
 	page := printBackendFor(t)
 	copies, twoSided, mono := pp.copies.String(), pp.twoSided, pp.mono
@@ -760,7 +818,17 @@ func (b *Browser) printSave(t *tab) {
 				return
 			}
 			pp.saving = false
-			if err != nil {
+			switch {
+			case errors.Is(err, engine.ErrPrintDocumentChanged):
+				b.closePrint(t)
+				return
+			case errors.Is(err, engine.ErrPrintPreviewStale):
+				// the preview is out of date: show the current one first
+				pp.msg = "The preview changed. Check it and try again."
+				b.settingsChanged(t, false)
+				pp.msg = "The preview changed. Check it and try again."
+				return
+			case err != nil:
 				pp.msg = "Could not print: " + clipRunes(cleanDialogText(err.Error(), true), 160)
 				b.printDirty(t)
 				return

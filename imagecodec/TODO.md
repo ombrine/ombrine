@@ -116,3 +116,38 @@ x/image/webp, x/image/bmp). Stdlib encoders/decoders appear only in
   coefficient buffers and WebP lossless transforms use the generic
   estimate. `Options.Stop` is polled by AVIF/AV1 only (per superblock row
   and between post-filter stages); other decoders run to the end.
+
+## Requests from media/codec/video (camera MJPEG capture)
+
+`video.ConvertToI420` decodes `PixMJPEG` webcam frames with
+`imagecodec.DecodeBytes` (limits = the declared frame size). Two gaps:
+
+- **Default Huffman tables.** UVC webcams send MJPEG frames without DHT
+  segments (the AVI1 convention: decoders assume the standard tables of
+  ITU-T T.81 Annex K.3). Our decoder rejects them ("jpeg: missing DC
+  Huffman table 0"). media/codec/video works around this today by
+  inserting the Annex K tables before SOS (`withDefaultDHT` in convert.go);
+  native support would remove that copy.
+  Request: when a scan references a table that was never defined, install
+  the Annex K luminance/chrominance DC/AC tables (as libjpeg's
+  jpeg_std_huff_tables / FFmpeg's mjpeg decoder do), at least for baseline
+  frames.
+- **Decode into YCbCr.** The decoder always converts to RGBA (fancy
+  upsampling + YCbCr->RGB), and the video path converts straight back to
+  limited-range I420: ~10 ms per 720p frame on a lab Zen3 core, about
+  5 MB and 8000 allocations a frame. Request: an entry point that returns
+  the planar component data without colour conversion, e.g.
+  `DecodeYCbCr(data []byte, o Options) (*image.YCbCr, error)` for
+  YCbCr JPEGs (4:4:4 / 4:2:2 / 4:2:0 / 4:4:0 / 4:1:1, Rect at (0,0),
+  `ErrUnsupported` for CMYK/RGB/grayscale is fine), ideally decoding into a
+  caller-provided image when its planes are big enough so steady-state
+  capture allocates nothing. `video.convertImage` already handles
+  `*image.YCbCr` (full-range to limited-range mapping, 2x2 chroma
+  averaging per subsampling ratio) and `*image.Gray`.
+
+## AVIF decode throughput (dogfix3 shopping stalls, 2026-12-23)
+- Not a main-loop stall (decodes run in engine's off-loop decodeAfter
+  workers), but av1.Decode is the largest non-JS CPU cost on image-heavy
+  shops: IKEA results ~3.2-3.4 s of 13.5 s CPU (23-25%), Decathlon 9.0 s
+  of 34 s (26%). It competes with the main thread on small machines and
+  delays images. Worth profiling avif/av1 (decodePixels) for hot loops.

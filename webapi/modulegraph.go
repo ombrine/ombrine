@@ -142,6 +142,34 @@ func (w *Window) PreloadModule(url string, done func(ok bool)) {
 	})
 }
 
+// prefetchDynamic implements js.AsyncModuleHost for import(): it fetches
+// the module at url and its static import graph into the module map and
+// calls done on the event loop when they are all in, so the import()
+// job then links from the map without blocking the loop on the network
+// (it would otherwise wait for each module of the graph in turn). false
+// when the map is full: import() then fetches synchronously. Called on
+// the event loop.
+func (w *Window) prefetchDynamic(url string, done func()) bool {
+	if w.halted() {
+		return false
+	}
+	e := w.modFetch(url)
+	if e == nil {
+		return false
+	}
+	// done queues the import() job; the checkpoint runs it where the
+	// host's task does not end with one (worker loops)
+	g := &graphWalk{w: w, done: func() { done(); w.PerformMicrotaskCheckpoint() }, seen: map[string]bool{url: true}}
+	g.pending++
+	g.whenFinished(e, func() {
+		if e.err == nil && !w.halted() {
+			g.expand(url, e.reqs)
+		}
+		g.finish()
+	})
+	return true
+}
+
 // graphWalk tracks one graph prefetch.
 type graphWalk struct {
 	w       *Window

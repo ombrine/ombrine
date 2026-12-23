@@ -17,3 +17,16 @@
   `profile.DefaultDir()` directly, so a private window opened before the
   first regular launch after the upgrade does not see the old profile's
   filter lists.
+
+## Request from LEAD-PC (WebRTC, 2026-12-23)
+- WebRTC prefs (design decisions D3/D4/D5) live in a feature-owned extra section, no profile change
+  needed: `rtc.PrefsKey` ("webrtc") read with `PrefStore.Extra`, decoded by `rtc.ParsePrefs`,
+  written with `rtc.Prefs.Marshal` + `SetExtra`. Defaults: `Enabled` false (WebRTC off until the M2
+  gate and a security review), secure contexts only, no direct UDP with a proxy, IP handling
+  "default". PERM-UI may promote these to typed `Prefs` fields with the settings UI; if so, keep
+  reading the extra section once for migration. Camera/microphone `SiteSettings` and the device-id
+  salt are PERM-UI's requests (design e.5).
+- PERM-UI (2026-12-23): no profile change needed. Camera/microphone decisions, embargo records and
+  the device-id salt live in the feature-owned extra section "mediaPermissions" (engine/permissions.go,
+  bounded below the 64 KiB extra limit; keyed by serialized origin, not site, as Chromium does), and
+  the WebRTC prefs stay in "webrtc".

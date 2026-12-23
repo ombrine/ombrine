@@ -112,3 +112,37 @@ func TestBoostExpires(t *testing.T) {
 		t.Errorf("after the boost: GOGC %d (boosted %v), want the normal %d", pct, boosted, normal())
 	}
 }
+
+func TestDefaultBoostMax(t *testing.T) {
+	for _, c := range []struct{ total, want int64 }{
+		{0, 256 << 20},
+		{1 << 30, 128 << 20},
+		{4 << 30, 256 << 20},
+		{8 << 30, 512 << 20},
+		{64 << 30, 512 << 20},
+	} {
+		if got := defaultBoostMax(c.total); got != c.want {
+			t.Errorf("defaultBoostMax(%d) = %d, want %d", c.total, got, c.want)
+		}
+	}
+}
+
+func TestPhysicalProcs(t *testing.T) {
+	for _, c := range []struct{ cur, logical, cores, want int }{
+		{12, 12, 6, 6},
+		{16, 16, 8, 8},
+		{8, 8, 8, 8},   // no SMT
+		{4, 12, 6, 2},  // cgroup / affinity limited
+		{3, 12, 6, 2},  // rounded up
+		{1, 12, 6, 1},  // never more than allowed
+		{12, 0, 0, 12}, // unknown topology
+		{40, 40, 20, 20},
+	} {
+		if got := physicalProcs(c.cur, c.logical, c.cores); got != c.want {
+			t.Errorf("physicalProcs(%d, %d, %d) = %d, want %d", c.cur, c.logical, c.cores, got, c.want)
+		}
+	}
+	if l, c := cpuCounts(); l < 0 || c < 0 || c > l {
+		t.Errorf("cpuCounts = %d, %d", l, c)
+	}
+}

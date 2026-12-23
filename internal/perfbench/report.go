@@ -706,15 +706,28 @@ func mdEscape(s string) string {
 }
 
 // writeRuntimeTable writes ours' Go runtime activity per step (median over
-// the timing runs): allocation, GC CPU, GC cycles and live heap.
+// the timing runs): allocation, GC CPU and its split, GC cycles and live
+// heap; then the per-run totals and, from the instrumented run, the
+// event-loop CPU spent in the allocator.
 func writeRuntimeTable(b *strings.Builder, runs []RunResult) {
-	type acc struct{ alloc, gc, cyc, live []float64 }
+	type acc struct{ alloc, objs, gc, assist, ded, idle, pause, cyc, live []float64 }
 	var names []string
 	by := map[string]*acc{}
+	var tot acc // per timing run
+	var settled, stw []float64
+	var mainAlloc, mainCPU float64
 	for _, r := range runs {
-		if r.Browser != "ours" || r.Instrumented {
+		if r.Browser != "ours" {
 			continue
 		}
+		if r.Instrumented {
+			for _, st := range r.Steps {
+				mainAlloc += st.MainAlloc
+				mainCPU += st.MainCPU
+			}
+			continue
+		}
+		var t StepRuntime
 		for _, st := range r.Steps {
 			if st.Runtime == nil {
 				continue
@@ -725,19 +738,67 @@ func writeRuntimeTable(b *strings.Builder, runs []RunResult) {
 				by[st.Name] = a
 				names = append(names, st.Name)
 			}
-			a.alloc = append(a.alloc, st.Runtime.AllocMB)
-			a.gc = append(a.gc, st.Runtime.GCCPU)
-			a.cyc = append(a.cyc, float64(st.Runtime.GCCycles))
-			a.live = append(a.live, st.Runtime.LiveMB)
+			rt := st.Runtime
+			a.alloc = append(a.alloc, rt.AllocMB)
+			a.objs = append(a.objs, rt.AllocObjs)
+			a.gc = append(a.gc, rt.GCCPU)
+			a.assist = append(a.assist, rt.Assist)
+			a.ded = append(a.ded, rt.Dedicated)
+			a.idle = append(a.idle, rt.Idle)
+			a.pause = append(a.pause, rt.Pause)
+			a.cyc = append(a.cyc, float64(rt.GCCycles))
+			a.live = append(a.live, rt.LiveMB)
+			t.AllocMB += rt.AllocMB
+			t.AllocObjs += rt.AllocObjs
+			t.GCCPU += rt.GCCPU
+			t.Assist += rt.Assist
+			t.Dedicated += rt.Dedicated
+			t.Idle += rt.Idle
+			t.Pause += rt.Pause
+			t.GCCycles += rt.GCCycles
+			t.LiveMB = max(t.LiveMB, rt.LiveMB)
 		}
+		tot.alloc = append(tot.alloc, t.AllocMB)
+		tot.objs = append(tot.objs, t.AllocObjs)
+		tot.gc = append(tot.gc, t.GCCPU)
+		tot.assist = append(tot.assist, t.Assist)
+		tot.ded = append(tot.ded, t.Dedicated)
+		tot.idle = append(tot.idle, t.Idle)
+		tot.pause = append(tot.pause, t.Pause)
+		tot.cyc = append(tot.cyc, float64(t.GCCycles))
+		tot.live = append(tot.live, t.LiveMB)
+		if r.SettledRSSKB > 0 {
+			settled = append(settled, float64(r.SettledRSSKB)/1024)
+		}
+		stw = append(stw, r.MaxSTWms)
 	}
 	if len(names) == 0 {
 		return
 	}
-	fmt.Fprintf(b, "Ours, Go runtime per step (median of the timing runs; GC CPU counts all threads):\n\n| step | allocated MB | GC CPU ms | GC cycles | live heap MB |\n|---|---|---|---|---|\n")
+	fmt.Fprintf(b, "Ours, Go runtime per step (median of the timing runs). GC CPU counts all threads: assist (allocating goroutines, the main thread among them), dedicated and idle-priority background mark workers (idle: spare CPU only), pauses:\n\n")
+	fmt.Fprintf(b, "| step | allocated MB | objects M | GC CPU ms | assist | dedicated | idle | pause | GC cycles | live heap MB |\n|---|---|---|---|---|---|---|---|---|---|\n")
+	row := func(n string, a *acc, live string) {
+		fmt.Fprintf(b, "| %s | %.0f | %.2f | %s | %s | %s | %s | %s | %.0f | %s |\n", n, median(a.alloc), median(a.objs), fmtMS(median(a.gc)),
+			fmtMS(median(a.assist)), fmtMS(median(a.ded)), fmtMS(median(a.idle)), fmtMS(median(a.pause)), median(a.cyc), live)
+	}
 	for _, n := range names {
 		a := by[n]
-		fmt.Fprintf(b, "| %s | %.0f | %s | %.0f | %.0f |\n", n, median(a.alloc), fmtMS(median(a.gc)), median(a.cyc), median(a.live))
+		row(n, a, fmt.Sprintf("%.0f", median(a.live)))
 	}
+	row("**run (median of run totals)**", &tot, fmt.Sprintf("max %.0f", median(tot.live)))
 	fmt.Fprintf(b, "\n")
+	var notes []string
+	if len(stw) > 0 {
+		notes = append(notes, fmt.Sprintf("longest stop-the-world pause %.2f ms (median over runs)", median(stw)))
+	}
+	if len(settled) > 0 {
+		notes = append(notes, fmt.Sprintf("resident size %v after the last step %.0f MB", settleWait, median(settled)))
+	}
+	if mainAlloc > 0 {
+		notes = append(notes, fmt.Sprintf("event-loop CPU in the allocator (mallocgc, instrumented run, booked under the phases above) %s of %s main CPU (%.1f%%)",
+			fmtMS(mainAlloc), fmtMS(mainCPU), 100*mainAlloc/max(mainCPU, 1)))
+	}
+	if len(notes) > 0 {
+		fmt.Fprintf(b, "%s.\n\n", strings.Join(notes, "; "))
+	}
 }

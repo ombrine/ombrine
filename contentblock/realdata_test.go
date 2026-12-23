@@ -8,6 +8,7 @@ package contentblock
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/json"
 	"net/url"
 	"os"
@@ -19,6 +20,8 @@ import (
 	"time"
 
 	"golang.org/x/net/publicsuffix"
+
+	"browser/netload"
 )
 
 func realLists(t testing.TB) map[string][]byte {
@@ -267,5 +270,100 @@ func TestRealBuckets(t *testing.T) {
 	t.Logf("buckets %d, noTok %d", len(bs), len(ix.noTok))
 	for _, id := range ix.noTok {
 		t.Logf("notok: %q", e.pattern(&e.filters[id]))
+	}
+}
+
+// BenchmarkRealDecide measures the whole per-request path of the
+// Service (page lookup, Check, removeparam, request log).
+func BenchmarkRealDecide(b *testing.B) {
+	arch := os.Getenv("CONTENTBLOCK_ARCHIVES")
+	if arch == "" {
+		b.Skip("CONTENTBLOCK_ARCHIVES not set")
+	}
+	e, _ := buildReal(b)
+	s := New(Options{})
+	s.eng.Store(e)
+	type rq struct {
+		ctx context.Context
+		req *netload.Request
+	}
+	var reqs []rq
+	for _, p := range strings.Split(arch, ",") {
+		page, rs := archiveRequests(b, p)
+		top, _ := url.Parse(page)
+		ctx := WithPage(context.Background(), s.NewPage(top, nil))
+		for _, r := range rs {
+			u, err := url.Parse(r.r.URL)
+			if err != nil {
+				continue
+			}
+			dest := netload.DestEmpty
+			switch r.r.Type {
+			case TypeScript:
+				dest = netload.DestScript
+			case TypeImage:
+				dest = netload.DestImage
+			case TypeStylesheet:
+				dest = netload.DestStyle
+			case TypeFont:
+				dest = netload.DestFont
+			case TypeSubdocument:
+				dest = netload.DestIframe
+			}
+			reqs = append(reqs, rq{ctx, &netload.Request{URL: u, Dest: dest, Initiator: top, TopLevel: top}})
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		r := reqs[i%len(reqs)]
+		s.Decide(r.ctx, r.req, r.req.URL)
+	}
+}
+
+// BenchmarkRealBlock measures Service.Block (the pre-Decide path).
+func BenchmarkRealBlock(b *testing.B) {
+	arch := os.Getenv("CONTENTBLOCK_ARCHIVES")
+	if arch == "" {
+		b.Skip("CONTENTBLOCK_ARCHIVES not set")
+	}
+	e, _ := buildReal(b)
+	s := New(Options{})
+	s.eng.Store(e)
+	type rq struct {
+		ctx context.Context
+		req *netload.Request
+	}
+	var reqs []rq
+	for _, p := range strings.Split(arch, ",") {
+		page, rs := archiveRequests(b, p)
+		top, _ := url.Parse(page)
+		ctx := WithPage(context.Background(), s.NewPage(top, nil))
+		for _, r := range rs {
+			u, err := url.Parse(r.r.URL)
+			if err != nil {
+				continue
+			}
+			dest := netload.DestEmpty
+			switch r.r.Type {
+			case TypeScript:
+				dest = netload.DestScript
+			case TypeImage:
+				dest = netload.DestImage
+			case TypeStylesheet:
+				dest = netload.DestStyle
+			case TypeFont:
+				dest = netload.DestFont
+			case TypeSubdocument:
+				dest = netload.DestIframe
+			}
+			reqs = append(reqs, rq{ctx, &netload.Request{URL: u, Dest: dest, Initiator: top, TopLevel: top}})
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		r := reqs[i%len(reqs)]
+		s.Block(r.ctx, r.req, r.req.URL, netload.BlockFetch)
 	}
 }

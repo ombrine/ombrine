@@ -225,6 +225,38 @@ func callProtector(f func() ([]byte, error)) ([]byte, error) {
 	}
 }
 
+// multiUnprotector is implemented by keyrings that can hold several keys
+// for one vault (platform/keyring.MultiUnprotector).
+type multiUnprotector interface {
+	UnprotectAll(id string, blob []byte) ([][]byte, error)
+}
+
+// callProtectorAll is callProtector for UnprotectAll.
+func callProtectorAll(f func() ([][]byte, error)) ([][]byte, error) {
+	type res struct {
+		keys [][]byte
+		err  error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		k, err := f()
+		ch <- res{k, err}
+	}()
+	t := time.NewTimer(protectorTimeout)
+	defer t.Stop()
+	select {
+	case r := <-ch:
+		return r.keys, r.err
+	case <-t.C:
+		go func() {
+			for _, k := range (<-ch).keys {
+				zero(k)
+			}
+		}()
+		return nil, ErrKeyringTimeout
+	}
+}
+
 // deleteKeyringItem removes the keyring item of vault id when the
 // protector stores keys in the keyring (best effort, bounded).
 func deleteKeyringItem(prot Protector, id string) {
@@ -378,6 +410,26 @@ func Open(dir string, opts Options) *Vault {
 		if opts.Protector == nil || opts.Protector.Name() != hdr.Backend {
 			v.state, v.err = StateLocked, fmt.Errorf("%w (%s)", ErrNoKeyring, hdr.Backend)
 			return v
+		}
+		if m, ok := opts.Protector.(multiUnprotector); ok && len(hdr.KCV) > 0 {
+			// the keyring may hold several items for this vault (a stray
+			// duplicate, a restored keyring): keep the key that belongs
+			if keys, err := callProtectorAll(func() ([][]byte, error) { return m.UnprotectAll(hdr.ID, hdr.Blob) }); err == nil && len(keys) > 0 {
+				var key []byte
+				for _, k := range keys {
+					if key == nil && len(k) == 32 && hmac.Equal(keyCheck(k), hdr.KCV) {
+						key = k
+						continue
+					}
+					zero(k)
+				}
+				if key == nil {
+					v.state, v.err = StateLocked, ErrKeyMismatch
+					return v
+				}
+				v.openWith(key, hdrBytes, body)
+				return v
+			}
 		}
 		key, err := callProtector(func() ([]byte, error) { return opts.Protector.Unprotect(hdr.ID, hdr.Blob) })
 		if err != nil || len(key) != 32 {
@@ -1408,9 +1460,22 @@ func (v *Vault) SaveLogin(origin, username, password string, generated bool) err
 	l := Login{ID: newID(), Origin: o, Username: username, Password: password, Generated: generated, Created: now, Changed: now}
 	v.mu.Lock()
 	if v.state == StateNeedsSetup {
-		if len(v.pending) < pendingMaxCount {
-			v.pending = append(v.pending, l)
+		// kept in memory until the user sets the vault up; never dropped
+		// silently: a login of the same origin and user is replaced, and
+		// a full list is an error the caller shows
+		for i := range v.pending {
+			if p := &v.pending[i]; p.Origin == o && p.Username == username {
+				l.ID, l.Created = p.ID, p.Created
+				*p = l
+				v.mu.Unlock()
+				return ErrNeedsSetup
+			}
 		}
+		if len(v.pending) >= pendingMaxCount {
+			v.mu.Unlock()
+			return ErrTooMany
+		}
+		v.pending = append(v.pending, l)
 		v.mu.Unlock()
 		return ErrNeedsSetup
 	}

@@ -1,5 +1,11 @@
 package engine
 
+import (
+	"strings"
+
+	"browser/netload"
+)
+
 // Session history list for the browser UI's back/forward button menus
 // (long press or right click shows the tab's history, as in Chrome).
 
@@ -7,6 +13,7 @@ package engine
 type SessionEntry struct {
 	URL   string
 	Title string
+	Post  bool // the entry's document is the result of a POST
 }
 
 // maxSessionMenu bounds the entries SessionHistory reports.
@@ -28,6 +35,7 @@ func (p *Page) SessionHistory(fn func(entries []SessionEntry, current int)) {
 				se.URL = e.url.String()
 			}
 			se.Title = e.title
+			se.Post = e.method == "POST"
 			if i == p.histIdx && p.title != "" {
 				se.Title = p.title
 			}
@@ -47,4 +55,61 @@ func (p *Page) GoToOffset(delta int) {
 		return
 	}
 	p.post("navigation", func() { p.historyGo(delta) })
+}
+
+// maxRestoreTitle bounds the title of a restored entry.
+const maxRestoreTitle = 1 << 10
+
+// RestoreHistory gives the page the session history entries (oldest
+// first) of a restored tab and loads entry current as a history
+// traversal (session restore, a tab discarded by the memory saver coming
+// back): Back and Forward work as before, and, as for any traversal, the
+// load is not recorded as a new visit in the profile's history. Entries
+// whose URL a session may not restore (anything but http, https, file
+// and internal about: pages) are dropped; POST entries are restored as
+// their URL (never re-POSTed). Call it on a new page, before anything
+// else navigated it.
+func (p *Page) RestoreHistory(entries []SessionEntry, current int) {
+	if len(entries) > maxHistEntries {
+		lo := min(max(0, current-maxHistEntries/2), len(entries)-maxHistEntries)
+		entries, current = entries[lo:lo+maxHistEntries], current-lo
+	}
+	es := append([]SessionEntry(nil), entries...)
+	p.stopHungScript()
+	p.post("navigation", func() {
+		var hist []*histEntry
+		cur := 0
+		for i, e := range es {
+			u, err := netload.ParseURL(e.URL)
+			if err != nil || u == nil || !restorableURL(u.Scheme) {
+				continue
+			}
+			he := &histEntry{url: u, title: clipUTF8(e.Title, maxRestoreTitle)}
+			he.size = histEntrySize(he)
+			if i <= current {
+				cur = len(hist)
+			}
+			hist = append(hist, he)
+		}
+		if len(hist) == 0 {
+			return
+		}
+		p.cancelNav()
+		p.hist, p.histIdx = hist, cur
+		p.trimHist()
+		p.notifyHistory()
+		e := p.hist[p.histIdx]
+		p.navigate(navRequest{url: e.url.String(), histIdx: p.histIdx, traversal: true})
+		p.notifyURL(true)
+	})
+}
+
+// restorableURL reports whether a restored session may load a URL of
+// this scheme (the schemes profile.Session keeps).
+func restorableURL(scheme string) bool {
+	switch strings.ToLower(scheme) {
+	case "http", "https", "file", "about":
+		return true
+	}
+	return false
 }

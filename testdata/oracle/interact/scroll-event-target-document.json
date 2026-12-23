@@ -1,0 +1,14 @@
+{
+  "title": "the scroll event fired for viewport scrolling targets the Document (event.target is document, never null)",
+  "source": "dogfood: a shopping site reads e.target.id in a capturing document scroll listener",
+  "kind": "interact",
+  "steps": [
+    {"do": "wheel", "at": [400, 400], "dy": 300},
+    {"do": "frames", "n": 4},
+    {"do": "wait", "ms": 200}
+  ],
+  "probes": [
+    {"js": "window.result()"},
+    {"js": "scrollY > 0"}
+  ]
+}

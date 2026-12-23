@@ -857,3 +857,80 @@ the fast path.
   would make them cheap.
 - Left: on a hit matching still runs (collect + sort): with most
   restyles now hits, matching is the bulk of the style phase.
+
+## Allocation (gcgap, 2026-12-23)
+
+- Done: `ComputedStyle.CloneSharedRare` (rareShared flag, ownRare copies
+  a shared group before a setter writes a rare property): anim composes a
+  clone of the base style per animated element and frame and almost never
+  writes a rare property, but Clone copied the 3184-byte RareResetStyle
+  every time (ikea: 2.2 -> 1.0 GB per run). SameStyle ignores the flag.
+  TestCloneSharedRare. Only for copies written through the property
+  setters; plain Clone still deep-copies (layout/style/engine clones
+  assign fields directly).
+- Left: `ownRare` in the cascade copies the whole 3184-byte rare group
+  when an element sets any rare property (0.8 GB over the 9 heavy
+  perfbench scenarios; transform, box-shadow, filter, animation-*,
+  grid-* are in it). Splitting it into a few groups by usage (grid,
+  animation, mask, svg, scroll, transform/effects) would cut most of it;
+  it changes the field paths that layout/stylehash_gen.go hashes, so
+  coordinate with layout. buildCustom's own ComputedStyle allocation is
+  the largest css site (1.7 GB); addStyleSrc ruleEntry (0.7 GB),
+  Tokenize (0.7 GB), addToRuleSet (0.4 GB) follow.
+- Left (gcgap round 2, Fable's item 5, not started: cascade.go and
+  ruleincr.go were being edited by another agent): rule index rebuilds
+  (ensureIndex) allocate 1.1 GB over the 9 heavy perfbench scenarios
+  (addStyleSrc ruleEntry 0.7 GB, addToRuleSet 0.4 GB); 80% of them run
+  from compute after SetSheets/Invalidate marked the index dirty, 17%
+  from FontFaces. Two steps: (1) appending a sheet at the end of the
+  author sheets (the common case while a page loads) could add its
+  entries like UpdateRules does for inserted rules instead of rebuilding;
+  (2) per-sheet immutable rule sets keyed by sheet content, base URL and
+  origin, shared across the documents of a session (iframes, the next
+  page of the same site), copy-on-write on CSSOM mutation; layer ranks
+  and cascade order would then be assigned per document over the list of
+  sets.
+- Numbers (busy lab host, interleaved). Amazon microbenchmarks, ms/op
+  and MB/op, start of this pass -> now (now with NoMatchCache):
+  full style 255/61.0 -> 146/14.3 (255/59.6); subtree restyle
+  287/68.4 -> 187/21.6 (316/70.4); tracked hover 156/18.3 -> 113/3.7
+  (148/17.7); JS class toggle 186/24.8 -> 127/5.3 (178/24.9); a
+  <style> added then hover 180/23.8 -> 142/10.5 (169/23.6).
+  perfbench, same tree with the cache off -> on, 3 runs each (style
+  phase of the profiled run; main CPU median): ikea total style 28.6 ->
+  17.5 s, scroll main 8.3 -> 2.9 s, hover 2.1 -> 1.4 s, click 3.0 -> 1.5 s,
+  load 24.1 -> 21.8 s. amazon-search total style 26.7 -> 23.5 s;
+  scroll results during load style 3.8 -> 2.9 s, main 14.6 -> 13.3 s,
+  alloc 3.4 -> 3.0 GB; results FCP + 1 s about unchanged (1.7 s main,
+  mostly first computations); type query style 2.1 -> 1.6 s; hover
+  results style 0.69 -> 0.51 s, main 1.41 -> 1.33 s.
+
+## Request from contentblock (2026-12-23)
+- The rule index has no attribute buckets: a user-origin sheet of
+  attribute selectors (`[id^="div-gpt-ad"]`, `a[href^="https://x/"]`) is
+  matched against every element (or every `<a>`). contentblock now keys
+  most of them itself and injects only those whose attribute appears, but
+  bucketing rules by attribute name (as Blink does) would make the ~100
+  remaining always-injected selectors nearly free. Also,
+  `Engine.SetUserSheets` rebuilds the whole index; an append path for
+  user sheets would make adding hiding rules mid-load cheaper.
+
+## Atomic CSS class buckets (dogfix3 shopping stalls, 2026-12-23)
+- Done: a compound with several classes is keyed on the class with the
+  fewest index entries so far (`rarestClass`, ruleindex.go); removal and
+  CSSOM lookups try every class of the compound (`lookupKeys`). airbnb's
+  8.5k `.dir.atm_*` rules were all keyed on `dir` (on every element):
+  css collect was 58 s of an 82 s run, max loop stall 21.7 s -> 1.0 s.
+- Left: the choice depends on insertion order (a class that is rare when
+  a rule is added can grow large later; nothing rebalances). If a site
+  shows it, key on a per-sheet class frequency computed before insertion.
+
+## Style invalidation leftovers (SPA navigation profiling, 2026-12-23)
+- Unrecorded form-state changes (a real checkbox/radio toggle, form values) still make the
+  resolver (style package) do a full flush: `Document.UnrecordedVersion` carries no element. A
+  dom-side `notifyState(n, StateChecked)` would need layout (`prebuild ctlDirty`) and a11y to stop
+  relying on the unrecorded counter first; vercel blog pages toggle a few per navigation.
+- `:nth-child(... of S)` dependencies (`NthOfDeps`) fall back to a full flush for subjects using
+  pseudo-classes other than :not/:is/:where/states/links (`All`); refine if a site needs it.
+- svg image documents (`engine imageFor` -> svg.RenderDocument) create a fresh resolver per
+  render (notion: ~36 in 12 s); cache or reuse them.

@@ -185,6 +185,11 @@ func (ds *docState) startImageMode(rawURL string, mode webapi.CORSSetting) *imgE
 			}
 		}()
 		res = ds.decodeBudgeted(f.resp)
+		if res.svg != nil && pu.Fragment != "" {
+			// sprite.svg#icon: the entry is keyed by the whole URL, so
+			// its document is its own (svg/fragment.go)
+			svg.ApplyFragment(res.svg, pu.EscapedFragment())
+		}
 	}
 	var fut *future
 	var prov *fetchProv
@@ -246,6 +251,9 @@ func (ds *docState) startImageMode(rawURL string, mode webapi.CORSSetting) *imgE
 					ds.fireSimple(n, "error")
 				}
 			}
+		}
+		if !ok {
+			ds.cbImagesFailed(u, fut.err, nodes) // blocked: collapse (contentblock.go)
 		}
 		if block {
 			ds.removeBlocker()
@@ -334,6 +342,9 @@ func (ds *docState) updateImage(n *dom.Node) {
 		e.nodes = append(e.nodes, n)
 	default:
 		ok := e.state == imgOK
+		if !ok {
+			ds.cbImageBroken(n, u) // contentblock.go
+		}
 		ds.addBlocker()
 		ds.post("dom-manipulation", func() {
 			if cur, had := ds.imgCurrent(n); had && cur == u {
@@ -483,23 +494,41 @@ func parseSrcset(s string) []srcCandidate {
 				desc, s = s, ""
 			}
 		}
+		// descriptors (HTML "parse a srcset attribute"): one of w or x,
+		// h only with w; anything else drops the candidate
 		c := srcCandidate{url: u, density: 1}
+		bad, seenW, seenX, seenH := false, false, false, false
 		for _, d := range strings.Fields(desc) {
 			if len(d) < 2 {
-				continue
+				bad = true
+				break
 			}
 			v, err := strconv.ParseFloat(d[:len(d)-1], 64)
-			if err != nil || v <= 0 || math.IsInf(v, 0) {
-				continue
+			if err != nil || v <= 0 || math.IsInf(v, 0) || math.IsNaN(v) {
+				bad = true
+				break
 			}
 			switch d[len(d)-1] {
 			case 'x':
-				c.density = v
+				bad = seenW || seenX || seenH
+				seenX, c.density = true, v
 			case 'w':
-				c.width = v
+				bad = seenW || seenX || v != math.Trunc(v)
+				seenW, c.width = true, v
+			case 'h':
+				bad = seenH || seenX || v != math.Trunc(v)
+				seenH = true
+			default:
+				bad = true
+			}
+			if bad {
+				break
 			}
 		}
-		if u != "" {
+		if seenH && !seenW {
+			bad = true
+		}
+		if u != "" && !bad {
 			out = append(out, c)
 		}
 	}
@@ -575,7 +604,44 @@ func (ds *docState) selectImageSource(n *dom.Node) string {
 			}
 		}
 	}
-	return ds.chooseImageSource(sources, img, ds.baseURL())
+	u, d := ds.chooseImageSource(sources, img, ds.baseURL())
+	if d == 1 {
+		if n.UserData(imgDensityKey) != nil {
+			n.SetUserData(imgDensityKey, nil)
+		}
+	} else if u != "" {
+		n.SetUserData(imgDensityKey, imgDensity{url: u, density: d})
+	}
+	return u
+}
+
+// imgDensityKey is the node user-data key of an <img>'s selected source
+// density (imgDensity; absent: 1).
+const imgDensityKey = "engine.imgDensity"
+
+// imgDensity is the current pixel density of the source selected for an
+// <img> (HTML "current pixel density"): its natural size is the image's
+// pixel size divided by it.
+type imgDensity struct {
+	url     string
+	density float64
+}
+
+// imageDensity returns the current pixel density of <img> n: the density
+// of the selected srcset candidate while n's current request is that
+// candidate's, else 1.
+func (ds *docState) imageDensity(n *dom.Node) float64 {
+	if n == nil {
+		return 1
+	}
+	d, ok := n.UserData(imgDensityKey).(imgDensity)
+	if !ok || d.density <= 0 {
+		return 1
+	}
+	if cur, ok := ds.imgCurrentURL(n); !ok || cur != d.url {
+		return 1
+	}
+	return d.density
 }
 
 // maxPictureWalk bounds the sibling walks over a <picture>'s children
@@ -705,8 +771,10 @@ func imgSourceAttrsOf(n *dom.Node) imgSourceAttrs {
 // chooseImageSource is the source selection of selectImageSource from
 // attribute values (the preload scanner calls it with scanned markup):
 // the first matching <source> of a <picture>, else the <img>'s srcset
-// and src, by density for the device pixel ratio.
-func (ds *docState) chooseImageSource(sources []imgSourceAttrs, img imgSourceAttrs, base *url.URL) string {
+// and src, by density for the device pixel ratio (HTML "update the source
+// set" and "select an image source"). It also returns the chosen
+// candidate's density (width descriptors: width / sizes).
+func (ds *docState) chooseImageSource(sources []imgSourceAttrs, img imgSourceAttrs, base *url.URL) (string, float64) {
 	dpr := ds.p.dpr
 	var cands []srcCandidate
 	sizes := img.sizes
@@ -734,9 +802,12 @@ func (ds *docState) chooseImageSource(sources []imgSourceAttrs, img imgSourceAtt
 			cands = parseSrcset(img.srcset)
 		}
 		if src := img.src; img.hasSrc && strings.TrimSpace(src) != "" {
+			// src is a density-1 candidate unless the source set has one
+			// or uses width descriptors (then src never competes: a
+			// framework's largest variant in src must not win at DPR 1)
 			hasOne := false
 			for _, c := range cands {
-				if c.width == 0 && c.density == 1 {
+				if c.width > 0 || c.density == 1 {
 					hasOne = true
 				}
 			}
@@ -746,7 +817,7 @@ func (ds *docState) chooseImageSource(sources []imgSourceAttrs, img imgSourceAtt
 		}
 	}
 	if len(cands) == 0 {
-		return ""
+		return "", 1
 	}
 	// width descriptors -> densities
 	sw := 0.0
@@ -758,7 +829,9 @@ func (ds *docState) chooseImageSource(sources []imgSourceAttrs, img imgSourceAtt
 					sw = 1
 				}
 			}
-			cands[i].density = cands[i].width / sw
+			// float precision, as Chromium: naturalWidth of 320w at
+			// sizes 300px is 299, not 300
+			cands[i].density = float64(float32(cands[i].width / sw))
 		}
 	}
 	best := -1
@@ -776,15 +849,18 @@ func (ds *docState) chooseImageSource(sources []imgSourceAttrs, img imgSourceAtt
 	}
 	u, err := netload.ResolveEncoding(base, cands[best].url, ds.doc.CharacterSet)
 	if err != nil {
-		return ""
+		return "", 1
 	}
-	return u.String()
+	return u.String(), cands[best].density
 }
 
 // ---------------------------------------------------------------------------
 // resource.Provider (layout/svg call these on the loop goroutine)
 
 type provider struct{ ds *docState }
+
+// ImageDensity implements resource.ImageDensityProvider.
+func (pr provider) ImageDensity(n *dom.Node) float64 { return pr.ds.imageDensity(n) }
 
 func (pr provider) Image(n *dom.Node, u string) (image.Image, bool) {
 	ds := pr.ds
@@ -942,6 +1018,9 @@ func (pr provider) Fonts() *text.FontDB { return pr.ds.fontDB() }
 // document of a frame element into its content box.
 func (pr provider) PaintFrame(c *gfx.Canvas, n *dom.Node, content geom.Rect) bool {
 	ds := pr.ds
+	if ds.textMode {
+		return true // text mode: a frame is a link to its document (textgrid)
+	}
 	child := ds.frames[n]
 	if child == nil || child.unloaded {
 		return false

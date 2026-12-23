@@ -1,6 +1,8 @@
 package download
 
 import (
+	"io"
+	"os"
 	"strings"
 	"unicode"
 )
@@ -59,6 +61,10 @@ func (d Danger) String() string {
 //   - Android: apk aab xapk apks
 //   - Java and cross-platform runtimes: jar jnlp class swf spl xpi crx oxt
 //     air
+//   - Remote desktop, connection, installer and shell-integration files
+//     (Windows rdp ... au3, macOS afploc ... provisionprofile, Linux kdelnk
+//     ... service): they connect, install or register something when
+//     opened (fable-sec3 DL-6)
 //
 // Deliberately not included: "bin" (mostly firmware and data), archives
 // (zip, rar, 7z, tar, gz: their contents are checked when extracted), and
@@ -84,12 +90,21 @@ sh bash csh ksh tcsh zsh fish desktop run appimage flatpak flatpakref snap deb
 rpm py pyc pyo pyw pyz pl pm rb php
 apk aab xapk apks
 jar jnlp class swf spl xpi crx oxt air
+rdp appcontent-ms deskthemepack vsto diagcab diagcfg diagpkg appinstaller msu
+dqy oqy rqy odc pyd pyzw wsb wll ahk au3 vbscript its
+afploc ftploc vncloc nfsloc atloc mailloc saver qlgenerator wdgt xip shortcut
+mdimporter safariextz mobileprovision provisionprofile
+kdelnk flatpakrepo vv remmina ovpn nmconnection service
 `)
 
 // openRefusedExts are not dangerous enough for a warning but must still not
 // be handed to the OS default handler: it would mount or install them.
+// Office macro documents, certificates, cabinets and OneNote files are
+// listed here rather than warned about: they are common downloads, but
+// the OS handler would run their macros, import the certificate or
+// unpack the cabinet.
 var openRefusedExts = toSet(`iso img so ko elf out prg crdownload partial
-download`)
+download cab cer crt der one docm dotm xlsm xltm xlam pptm potm ppam ppsm sldm`)
 
 func toSet(list string) map[string]bool {
 	m := make(map[string]bool)
@@ -136,4 +151,97 @@ func DangerOf(name string) Danger {
 func IsExecutable(name string) bool {
 	e := fileExt(name)
 	return dangerousExts[e] || openRefusedExts[e]
+}
+
+// executableMIMEs are declared types of programs, installers and
+// launchers. A download declared as one of them is dangerous whatever its
+// name says: a name without (or with an unknown) extension is handed to
+// the OS, which on Linux picks the handler from the content (a PE file
+// goes to Wine, a .deb to the software installer).
+var executableMIMEs = toSet(`
+application/x-msdownload application/x-msdos-program application/x-ms-dos-executable
+application/vnd.microsoft.portable-executable application/x-dosexec application/x-winexe
+application/x-msi application/x-ms-installer application/x-ole-storage application/x-ms-shortcut
+application/x-ms-application application/x-bat application/x-msdos-batch application/hta
+application/x-executable application/x-elf application/x-sharedlib application/x-pie-executable
+application/x-mach-binary application/x-apple-diskimage application/x-newton-compatible-pkg
+application/vnd.apple.installer+xml
+application/vnd.debian.binary-package application/x-debian-package application/x-deb
+application/x-rpm application/x-redhat-package-manager application/vnd.flatpak
+application/vnd.flatpak.ref application/vnd.flatpak.repo application/vnd.snap application/x-appimage
+application/x-desktop application/x-shellscript text/x-shellscript application/x-sh application/x-csh
+application/vnd.android.package-archive application/x-java-jnlp-file application/java-archive
+application/x-java-archive
+`)
+
+// executableMagic reports content that is a program, installer or
+// launcher by its first bytes: PE (MZ), ELF, Mach-O (also fat binaries,
+// which share 0xCAFEBABE with Java classes: both run), ar-format .deb,
+// RPM, and, when the name has no recognised document extension, scripts
+// (#!), .desktop entries and Flatpak references.
+func executableMagic(name string, head []byte) bool {
+	has := func(p string) bool { return len(head) >= len(p) && string(head[:len(p)]) == p }
+	switch {
+	case has("MZ"), has("\x7fELF"),
+		has("\xfe\xed\xfa\xce"), has("\xfe\xed\xfa\xcf"), has("\xce\xfa\xed\xfe"), has("\xcf\xfa\xed\xfe"),
+		has("\xca\xfe\xba\xbe"),
+		has("!<arch>\ndebian"), has("\xed\xab\xee\xdb"):
+		return true
+	}
+	if e := fileExt(name); e != "" && knownExts["."+e] {
+		return false // a text document: its handler shows it
+	}
+	t := head
+	if len(t) >= 3 && string(t[:3]) == "\xef\xbb\xbf" {
+		t = t[3:]
+	}
+	for len(t) > 0 && (t[0] == ' ' || t[0] == '\t' || t[0] == '\r' || t[0] == '\n') {
+		t = t[1:]
+	}
+	for _, p := range []string{"#!", "[Desktop Entry]", "[Flatpak Ref]", "[Flatpak Repo]", "[KDE Desktop Entry]"} {
+		if len(t) >= len(p) && string(t[:len(p)]) == p {
+			return true
+		}
+	}
+	return false
+}
+
+// knownExts are the extensions of the built-in MIME table (documents,
+// media, archives): a file carrying one is opened by that type's handler,
+// not by one chosen from its content.
+var knownExts = func() map[string]bool {
+	m := make(map[string]bool, len(mimeExtensions))
+	for _, e := range mimeExtensions {
+		m[e] = true
+	}
+	return m
+}()
+
+// DangerOfContent is DangerOf that also considers the declared MIME type
+// and the first bytes of the file (fable-sec3 DL-3): a name without a
+// dangerous extension is still dangerous when the server declares an
+// executable type or the content is a program.
+func DangerOfContent(name, mime string, head []byte) Danger {
+	if d := DangerOf(name); d != DangerNone {
+		return d
+	}
+	if executableMIMEs[normalizeMIME(mime)] || executableMagic(name, head) {
+		return DangerFile
+	}
+	return DangerNone
+}
+
+// sniffLen is how much of a file executableMagic looks at.
+const sniffLen = 64
+
+// fileHead reads the first sniffLen bytes of path (nil on error).
+func fileHead(path string) []byte {
+	f, err := os.OpenFile(path, os.O_RDONLY|oNoFollow, 0)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	b := make([]byte, sniffLen)
+	n, _ := io.ReadFull(f, b)
+	return b[:n]
 }

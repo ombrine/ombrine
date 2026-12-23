@@ -1,0 +1,9 @@
+{
+  "title": "computed linear-gradient() keeps a <side-or-corner> direction instead of converting it to an angle",
+  "source": "dogfood reduction (social site profile fade overlay)",
+  "probes": [
+    {
+      "js": "['a','b','c','d','e'].map(function(id){return getComputedStyle(document.getElementById(id)).backgroundImage})"
+    }
+  ]
+}

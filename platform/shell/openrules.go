@@ -32,7 +32,8 @@ var windowsDangerousExts = extSet(`
 	.msh1xml .msh2xml .library-ms .search-ms .searchconnector-ms .website
 	.diagcab .appx .appxbundle .msix .msixbundle .appinstaller .ocx .drv
 	.py .pyw .pyz .pyzw .pl .rb .vb .vbscript .ins .isp .its .theme
-	.themepack .desktopthemepackfile`)
+	.themepack .deskthemepack .rdp .vsto .diagcfg .diagpkg .appcontent-ms
+	.wsb .wll .ahk .au3 .dqy .oqy .rqy .odc .pyd .mof .slk .iqy`)
 
 // darwinDangerousExts are refused by OpenFile on macOS: bundles and
 // files that LaunchServices hands to a launcher that runs code

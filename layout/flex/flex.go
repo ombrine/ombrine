@@ -435,10 +435,14 @@ func (st *state) transfer(f *item, cross float64) float64 {
 }
 
 // measure returns the content height of an item in a column container,
-// laid out at its pre-line cross size (one cached Layout call).
+// laid out at its pre-line cross size (one cached Layout call). As in
+// Blink, percentage heights resolve against an indefinite size there: the
+// measurement is the item's intrinsic block size, so a nested column
+// container with height:100% (and height:100% children) reports its
+// contents' height instead of the height it would get from the percentage.
 func (st *state) measure(f *item) float64 {
 	if !f.measOK {
-		r := f.layout(f.colW, fc.Indefinite, st.cbW, st.cbH)
+		r := f.layout(f.colW, fc.Indefinite, st.cbW, fc.Indefinite)
 		f.measH, f.measOK = r.Height, true
 		f.measC = r.Height
 		if r.HasContentHeight {

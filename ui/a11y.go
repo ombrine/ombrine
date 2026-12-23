@@ -34,6 +34,8 @@ const (
 	axMenuBtn    a11y.NodeID = 15
 	axSite       a11y.NodeID = 16
 	axShield     a11y.NodeID = 17
+	axDownloads  a11y.NodeID = 18
+	axPrivate    a11y.NodeID = 19 // "Private" label (private.go)
 	axMenu       a11y.NodeID = 20
 	axMenuRow    a11y.NodeID = 100 // popup rows: axMenuRow + index
 	axBar        a11y.NodeID = 21
@@ -376,6 +378,12 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 		if b.shieldShown() {
 			kids = append(kids, b.shieldAX(btn)) // shield.go
 		}
+		if b.privateLabelShown() {
+			kids = append(kids, b.privateLabelAX()) // private.go
+		}
+		if b.downloadsButtonShown() {
+			kids = append(kids, b.downloadsAX(btn)) // downloads.go
+		}
 		m := btn(axMenuBtn, "menu", "Chrome menu", true, b.menuButtonRect())
 		m.Name = "Customize and control browser-go"
 		m.HasPopup = "menu"
@@ -434,6 +442,7 @@ func (b *Browser) buildChrome() ([]a11y.Node, a11y.NodeID) {
 			rest = append(rest, bb)
 		}
 	}
+	winKids, rest, focus = b.agentAXNodes(btn, winKids, rest, focus) // agent_ui.go: agent bar and prompt
 
 	// open popup (menu or site information)
 	if items := b.popupItems(); len(items) > 0 && b.pop.kind != popupNone {
@@ -732,12 +741,15 @@ func (b *Browser) chromeAction(a a11y.Action) {
 	case a11y.DoDefault, a11y.DoSelect:
 		b.activateChrome(name)
 	case a11y.DoExpand:
-		if name == "menu" && b.pop.kind != popupMenu {
+		if name == "menu" && b.pop.kind != popupMenu || name == "downloads" && !b.dl.open {
 			b.activateChrome(name)
 		}
 	case a11y.DoCollapse:
 		if name == "menu" && b.pop.kind == popupMenu {
 			b.closePopup()
+		}
+		if name == "downloads" && b.dl.open {
+			b.closeDownloadsBubble()
 		}
 	case a11y.DoFocus:
 		if !strings.HasPrefix(name, "close") && b.itemValid(name) {

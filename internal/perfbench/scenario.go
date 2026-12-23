@@ -157,6 +157,10 @@ type StepResult struct {
 	// SpanPhases is ours' CPU by event-loop span and phase
 	// ("script/layout": layout forced by script), scaled like Phases.
 	SpanPhases map[string]float64 `json:"span_phases,omitempty"`
+	// MainAlloc is ours' event-loop CPU in the Go allocator (samples
+	// under runtime.mallocgc that are not GC assists), scaled like
+	// Phases and included in them (booked under style, layout, ...).
+	MainAlloc float64 `json:"main_alloc_ms,omitempty"`
 	// Runtime is ours' Go runtime activity during the step (all runs).
 	Runtime *StepRuntime `json:"runtime,omitempty"`
 	// Value is the result of an evaljs step.
@@ -171,6 +175,16 @@ type StepRuntime struct {
 	GCCPU    float64 `json:"gc_cpu_ms"`
 	GCCycles int     `json:"gc_cycles"`
 	LiveMB   float64 `json:"live_mb"`
+	// GC CPU split (runtime/metrics /cpu/classes/gc/...): mark assists
+	// (run by allocating goroutines, the main thread among them),
+	// dedicated and idle-priority background mark workers (idle: spare
+	// CPU only, not compulsory), stop-the-world pauses (CPU of all Ps).
+	Assist    float64 `json:"gc_assist_ms"`
+	Dedicated float64 `json:"gc_dedicated_ms"`
+	Idle      float64 `json:"gc_idle_ms"`
+	Pause     float64 `json:"gc_pause_ms"`
+	// AllocObjs is the number of objects allocated (millions).
+	AllocObjs float64 `json:"alloc_mobjects"`
 }
 
 // RunResult is one run of a scenario in one browser.
@@ -195,6 +209,12 @@ type RunResult struct {
 	LoadEvent  float64 `json:"load_event_ms"`
 	FirstFrame float64 `json:"first_frame_ms,omitempty"` // ours: first delivered frame
 	PeakRSSKB  int64   `json:"peak_rss_kb"`
+	// SettledRSSKB is ours' resident size settleWait after the last step
+	// (steady state of a quiet page: what the GC policy gives back)
+	SettledRSSKB int64 `json:"settled_rss_kb,omitempty"`
+	// MaxSTWms is ours' longest stop-the-world pause of the run (upper
+	// bound of its runtime/metrics histogram bucket)
+	MaxSTWms   float64 `json:"max_stw_ms,omitempty"`
 	PeakPSSKB  int64   `json:"peak_pss_kb,omitempty"`
 	RendererKB int64   `json:"renderer_peak_kb,omitempty"`
 	// ProcByKind is Chromium's CPU by process type for the whole run.

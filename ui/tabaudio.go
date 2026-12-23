@@ -210,7 +210,7 @@ func (b *Browser) setSiteMuted(site string, on bool) {
 	}
 	m.mu.Unlock()
 	sort.Strings(list)
-	if raw, err := json.Marshal(list); err == nil && b.app.prof != nil {
+	if raw, err := json.Marshal(list); err == nil && b.app.prof != nil && !b.privateWindow() { // a private window writes nothing
 		_ = b.app.prof.Prefs().SetExtra(mutedSitesKey, raw)
 	}
 	if !on {

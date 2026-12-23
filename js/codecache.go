@@ -295,6 +295,17 @@ func (cs *codeSizer) code(c *FuncCode) {
 	for _, r := range c.regexps {
 		cs.n += 8 + sizeRegexpSite + int64(len(r.pattern)+len(r.flags))
 	}
+	for _, t := range c.switches {
+		cs.n += 64 + 40*int64(len(t.cases)) + mapCost(len(t.nums), 12) + mapCost(len(t.strs), 20)
+		for i := range t.cases {
+			if t.cases[i].key != nil {
+				cs.n += 32
+			}
+		}
+		for k := range t.strs {
+			cs.n += int64(len(k))
+		}
+	}
 	for _, g := range c.globals {
 		cs.n += 8 + sizeGlobalDecls + 16*int64(len(g.vars)+len(g.funcs)+len(g.lets)+len(g.consts))
 	}

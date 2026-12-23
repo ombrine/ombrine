@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>IntersectionObserver scrollMargin</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}
+.sc{height:400px;overflow:auto;border:0}
+#a{position:absolute;left:0;top:0;width:300px}
+#b{position:absolute;left:320px;top:0;width:300px}
+.row{height:50px;box-sizing:border-box;border-bottom:1px solid #ccc}
+.row.seen{background:#0c0}
+</style></head>
+<body>
+<div class="sc" id="a"></div>
+<div class="sc" id="b"></div>
+<script>
+// Two scrollers of 400px with 40 rows of 50px each. Rows are lazily
+// "rendered" when an IntersectionObserver with scrollMargin:"300px" reports
+// them (the GitLab repository file list pattern). Scroller #a uses the
+// implicit root (viewport), scroller #b uses the scroller itself as root.
+function fill(sc, root) {
+  for (var i = 0; i < 40; i++) { var r = document.createElement('div'); r.className = 'row'; r.textContent = 'row ' + i; sc.appendChild(r); }
+  var io = new IntersectionObserver(function (es) {
+    es.forEach(function (e) { if (e.isIntersecting) e.target.classList.add('seen'); });
+  }, { root: root, scrollMargin: '300px' });
+  [].forEach.call(sc.children, function (r) { io.observe(r); });
+}
+fill(document.getElementById('a'), null);
+fill(document.getElementById('b'), document.getElementById('b'));
+window.count = function (id) { return document.querySelectorAll('#' + id + ' .seen').length; };
+</script>
+</body></html>

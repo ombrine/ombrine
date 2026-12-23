@@ -335,6 +335,9 @@ type Loader struct {
 	// Blocker, if set, may refuse requests before they are dialled
 	// (content blocking, blocker.go): they fail with ErrBlockedByClient.
 	Blocker Blocker
+	// Observer, if set, sees every Fetch and its outcome (developer
+	// tooling: the MCP server's network panel; observer.go).
+	Observer Observer
 
 	once    sync.Once
 	client  *http.Client // a supplied Client (no address checks)
@@ -441,6 +444,13 @@ func (l *Loader) fileAllowed(req *Request) bool {
 
 // Fetch loads req. It is safe for concurrent use; cancel ctx to abort.
 func (l *Loader) Fetch(ctx context.Context, req Request) (*Response, error) {
+	if l.Observer != nil {
+		return l.observedFetch(ctx, req) // observer.go
+	}
+	return l.fetch(ctx, req)
+}
+
+func (l *Loader) fetch(ctx context.Context, req Request) (*Response, error) {
 	l.init()
 	if req.URL == nil {
 		return nil, ErrNilURL

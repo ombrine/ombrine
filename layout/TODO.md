@@ -1408,11 +1408,34 @@ Left:
   generation, and a document match gets new segment face IDs): the text
   laid out again is shaped again even in families that did not change
   (see Cross-package needs).
-- damage.go ViewItems scans every display item per frame (paint side,
-  counted as layout by perfbench: ~1 s of amazon's layout phase).
+- DONE (engine compositor round 2, see "Paint-side memos" below):
+  damage.go ViewItems scans every display item per frame.
 - RestylePaint builds the whole subtree of every restyled element again
   (elementBox) to compare it (ikea: carousels); a shallow path for
   changes that leave descendants' styles alone would avoid it.
+
+## Paint-side memos (engine compositor round 2, 2026-12-23; for review by the layout owners)
+- damage.go `viewItems` keeps a memo per kind (`Tree.vmemo`: ViewItems, ViewportItems): the
+  candidates of the last pass (items that may paint in the view, with their clipped ink and the hash
+  of the item alone, plus every push/pop). The next pass with the same display list, scroll state
+  (`scrollGen`, viewport offset), view and layer selection re-evaluates only the items patched in place
+  since (`displayList.patchLog`, appended by `patchItems`; restarted past `maxPatchLog`), unless a
+  patch changed geometry (`displayList.geoGen`: set by `patchDisplayList` when a swap changed a
+  transform or the values of the box's own spatial/clip nodes, `ownNodesHash`; a clip-path counts as
+  always changed). Group hashes are mixed into the item hashes on every pass (an item's BandItem hash
+  is now hash(group stack hash, item hash) instead of one stream: only ViewItems results are compared
+  with each other). The view test comes first (one transform for culled items; docInk and the clip
+  bound only for candidates); docInk uses xformRect's translation fast path. TestViewItemsMemo
+  compares memo and scratch passes over random patches and scrolls (mutation-checked).
+- `Tree.GeometryGen()`: changes with a new display list or a geometry-changing patch; the engine keys
+  its wheel regions on it (paint-only patches of offscreen animations keep them).
+- `displayList.volatileIdx()`: ViewVolatile, ViewportVolatile and VolatileItems iterate the volatile
+  items only (spiegel: 0.25 s of per-frame scanning).
+- ViewItems at two scroll offsets compare like at one (engine scroll blit, damage.go): items with a
+  fixed background mix the viewport offset into their hash; the viewport scrollbars item reports two
+  strips (right, bottom) instead of the whole viewport.
+- Left: `layerSplit` is computed again for every patched generation (spiegel ~0.15 s/30 s); a patch
+  that keeps spatial/clip structure, adds no blur and no fixed background could carry the split over.
 
 ## Requests from engine (compositor-thread scrolling, threadscroll agent, 2026-12-23)
 - Sticky constraints: engine/compositor.go declines compositor scrolls outside the offsets where no
@@ -1422,10 +1445,8 @@ Left:
 - `PaintViewportLayer` without the viewport scrollbars (the compositor replays its own replica of
   `classicBar`/overlay bars and verifies it against layout's pixels every commit; an option to skip
   them, or a scrollbar geometry/colour export, would remove the verification).
-- Direct-paint scroll blit (engine/TODO.md, phase 2): ViewItems with a per-item flag "moves with the
-  viewport scroll offset" (false for fixed/viewport-sticky/viewport scrollbars/background-attachment
-  fixed and the root canvas when its background is fixed), or hashes that exclude the viewport
-  translation for scrolling items.
+- DONE (see "Paint-side memos"): direct-paint scroll blit: ViewItems hashes differ between offsets
+  exactly for what moves with the viewport.
 - Off-loop raster of tile bands: a recording of the scrolling layer that holds no *Box / spatial /
   scroll state references (resolved matrices and clips, decoded image handles) so another goroutine
   can raster bands from it while the loop mutates the tree (see gfx/TODO.md).
@@ -1513,3 +1534,77 @@ the media's intrinsic size (compared in replEq; the engine reports size changes 
   with `pointer-events:none` is not seen. Wanted: a paint-order "visual" hit test (same clip chain
   and stacking order, but ignoring `pointer-events`), e.g. `Tree.VisualHitTest(x, y)`, returning
   the topmost painted box (with a non-transparent background, border or content if possible).
+
+## Allocation (gcgap, 2026-12-23)
+
+- Done: ditem 144 -> 128 bytes (blend as a uint8 in the header padding;
+  bgBox is now a method: the dCanvas item's box); TestDitemSize.
+  DiffBandItems takes its LCS table from a pool (lcsPool).
+- Left (9 heavy perfbench scenarios, one instrumented run each, after
+  the above): buildDisplayList's item array is still allocated per tree
+  (2 GB: reusing the previous tree's array needs to know the engine
+  dropped that tree; a side table for the effect fields, filters and
+  opacity, of the few dPush items would take ditem to ~96 bytes);
+  newBox 1.1 GB (+ incrSigs 0.35 GB: `b.pse = &p` and snapshots);
+  maps.clone of boxOf in indexChanges 0.34 GB; bandScan per-band
+  BandItem slices 0.35 GB (could be presized from the band's previous
+  items, engine passes them); viewItems 0.34 GB; clipDocBounds memo maps
+  per scan 0.29 GB.
+- Done (gcgap round 2): DiffBandItems' LCS table comes from
+  internal/scratch; viewItems presizes a new tree's candidate list from
+  the lineage's last pass (spEnv.cands); bandScan and viewItems reuse the
+  lineage's clip bound memo map (clipMemoMap, cleared per pass).
+- Left: the display list array per tree is still the largest layout site.
+  The engine holds old trees in several places (tile bands' b.tree,
+  vpcache, find, a11y, an abandoned layout keeps the previous tree), so
+  recycling an array needs an explicit release from the engine when a
+  tree is dropped everywhere (Tree.Release putting dl.items into the
+  lineage's spare slot), not a double buffer.
+
+## Dogfood round 3 fixes (dogfix3-layout, 2026-12-23)
+
+- Done: ratio-only replaced boxes with a percentage width contribute the
+  300px default object width (clamped by max-width) to shrink-to-fit
+  containers (sizing.go replacedSizeMode; oracle svg/viewbox-percent-
+  width-shrink-to-fit); column flex measurements resolve percentage
+  heights against an indefinite size (flex.measure; oracle flex/column-
+  nested-percent-shrink); whitespace-only text runs of flex/grid
+  containers are dropped whatever white-space says (build.go wrapItems;
+  oracle flex/preserved-whitespace-text-run); Tree.TextClientRects for
+  Range rects of partial text nodes (oracle dom/range-rects-partial-text);
+  backdrop-filter (backdrop.go; oracle paint/backdrop-filter);
+  appearance:none checkboxes/radios are plain inline-blocks with
+  ::before/::after (oracle paint/checkbox-appearance-none-pseudo);
+  text-indent on input button labels, painted and in the intrinsic width
+  (oracle paint/submit-label-text-indent).
+- Left (flex, Chromium differs): a column flex item's post-flex size is
+  treated as definite for its children's percentages even when the
+  container's main size is indefinite (auto-height card > auto-height
+  body > column item with a height:100% child: Chromium 28px, ours
+  stretched to the flexed size). The fc.Item contract has no way to pass
+  "forced but indefinite" (Layout(w, h >= 0, ...) is always definite).
+- Left (flex): the content size suggestion of a column item with a fixed
+  height (height:150px) lays its contents out against that height;
+  Blink measures with the item's own block size indefinite
+  (SetIsInitialBlockSizeIndefinite), so percentage-height children shrink
+  to their content there. Needs a measure mode in item.layout that skips
+  the layout memo.
+- Left (backdrop-filter): inline boxes ignore it; a backdrop-filter
+  element whose group paints nothing itself does not get damaged when only
+  its filter value changes (viewItems unions backdrop rects into the
+  items painted under it); the -webkit- alias is not accepted (Chromium
+  156 has none either). Pages with one cannot use the band split
+  (computeSplit), so scrolling repaints through the damage path.
+
+## Layer split: border-only fixed boxes, failure reasons, filters (engine compositor round 2)
+- DONE: hoistable models boxes that paint at most a border (boxInkParts: transparent portal and
+  overlay containers spanning the viewport paint nothing; bordered columns paint their edges), so
+  such fixed content below positioned scrolling content no longer turns the tile cache off (bsky).
+- DONE: Tree.SplitFailure names why ScrollLayerSplitIn failed (engine fallback statistics).
+- DONE: blur and drop-shadow groups that paint nothing visible (hidden, empty, 0x0 SVG, offscreen
+  at negative coordinates) do not fail the split (inertFilterGroup, itemMayPaint).
+- LEFT: visible blur and drop-shadow groups in the scrolling layer still fail the split for the whole page
+  (mastodon, tumblr, many shops). Needs viewport-independent filter layers in the painter (see
+  engine/TODO.md "Threaded scrolling fallbacks"); then bands can hold them.
+- LEFT: boxInkParts does not model box-shadow (outer shadows could be their ring), backgrounds
+  clipped to small areas or text/replaced items with transparent pixels.

@@ -1,0 +1,173 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>rtc call</title>
+<style>
+body { font: 13px sans-serif; margin: 8px; }
+video { width: 320px; height: 180px; background: #000; margin: 2px; }
+#log { font: 11px monospace; white-space: pre-wrap; max-height: 40vh; overflow: auto; }
+</style>
+<h3>call: <span id="who"></span></h3>
+<div id="local"></div>
+<div id="remotes"></div>
+<pre id="log"></pre>
+<script src="common.js"></script>
+<script>
+'use strict';
+// call.html: join a room over the signaling WebSocket and call every other
+// peer (mesh, one RTCPeerConnection per remote). Perfect negotiation
+// (polite = larger peer id) with explicit rollback, trickle ICE, a
+// negotiated data channel (id 0) for ping/RTT, remote media checks.
+document.getElementById('who').textContent = CFG.room + ' / ' + CFG.peer;
+let localStream = null;
+const conns = new Map();
+let ws = null;
+
+function send(msg) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+}
+
+class Conn {
+  constructor(remote) {
+    this.remote = remote;
+    this.polite = CFG.peer > remote;
+    this.makingOffer = false;
+    this.ignoreOffer = false;
+    this.queue = Promise.resolve();
+    this.entry = { pc: null, dc: null, video: null, audio: null, prev: null };
+    const pc = this.pc = this.entry.pc = new RTCPeerConnection({ iceServers: iceServers() });
+    pc.onicecandidate = ({ candidate }) => send({ to: remote, type: 'candidate', data: candidate ? candidate.toJSON() : null });
+    pc.onconnectionstatechange = () => log(remote, 'connection', pc.connectionState);
+    pc.oniceconnectionstatechange = () => log(remote, 'ice', pc.iceConnectionState);
+    pc.ontrack = (ev) => this.onTrack(ev);
+    pc.onnegotiationneeded = async () => {
+      try {
+        this.makingOffer = true;
+        const offer = await pc.createOffer();
+        if (pc.signalingState !== 'stable') return;
+        await pc.setLocalDescription(offer);
+        send({ to: remote, type: 'description', data: { type: pc.localDescription.type, sdp: pc.localDescription.sdp } });
+      } catch (e) { log(remote, 'negotiation failed', e); }
+      finally { this.makingOffer = false; }
+    };
+    if (CFG.dc) this.entry.dc = attachPing(pc.createDataChannel('ping', { negotiated: true, id: 0 }));
+    if (localStream) {
+      // addTrack (not addTransceiver) so a remote offer can reuse these
+      // transceivers instead of growing extra m-lines.
+      for (const t of localStream.getTracks()) {
+        const sender = pc.addTrack(t, localStream);
+        const tr = pc.getTransceivers().find(x => x.sender === sender);
+        if (tr && t.kind === 'video' && CFG.codec) preferCodec(tr, CFG.codec);
+      }
+    }
+    // Receive what we do not send, so a receive-only peer still gets media.
+    if (!localStream || !localStream.getAudioTracks().length) pc.addTransceiver('audio', { direction: 'recvonly' });
+    if (!localStream || !localStream.getVideoTracks().length) {
+      const tr = pc.addTransceiver('video', { direction: 'recvonly' });
+      if (CFG.codec) preferCodec(tr, CFG.codec);
+    }
+  }
+  onTrack(ev) {
+    const stream = ev.streams[0] || new MediaStream([ev.track]);
+    let box = document.getElementById('r-' + this.remote);
+    if (!box) {
+      box = document.createElement('div'); box.id = 'r-' + this.remote;
+      box.textContent = this.remote + ' ';
+      document.getElementById('remotes').appendChild(box);
+    }
+    if (ev.track.kind === 'video' && !this.entry.video) {
+      const v = document.createElement('video');
+      v.autoplay = true; v.playsInline = true; v.muted = true;
+      v.srcObject = stream;
+      box.appendChild(v);
+      v.play().catch(e => log('video play', e));
+      this.entry.video = new VideoCheck(v);
+    } else if (ev.track.kind === 'audio' && !this.entry.audio) {
+      // Chromium only feeds remote audio to Web Audio while it is also
+      // played by a media element.
+      const a = document.createElement('audio');
+      a.autoplay = true; a.srcObject = new MediaStream([ev.track]);
+      box.appendChild(a);
+      a.play().catch(e => log('audio play', e));
+      this.entry.audio = new AudioCheck(new MediaStream([ev.track]));
+    }
+  }
+  handle(msg) {
+    this.queue = this.queue.then(() => this.handleNow(msg)).catch(e => log(this.remote, msg.type, 'failed', e));
+  }
+  async handleNow(msg) {
+    const pc = this.pc;
+    if (msg.type === 'description') {
+      const desc = msg.data;
+      const collision = desc.type === 'offer' && (this.makingOffer || pc.signalingState !== 'stable');
+      this.ignoreOffer = !this.polite && collision;
+      if (this.ignoreOffer) { log(this.remote, 'ignoring colliding offer'); return; }
+      // Our offer may still be in createOffer (state stable): rollback
+      // only when a local offer was really applied.
+      if (collision && pc.signalingState !== 'stable') await pc.setLocalDescription({ type: 'rollback' });
+      await pc.setRemoteDescription(desc);
+      if (desc.type === 'offer') {
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        send({ to: this.remote, type: 'description', data: { type: pc.localDescription.type, sdp: pc.localDescription.sdp } });
+      }
+    } else if (msg.type === 'candidate') {
+      try { await pc.addIceCandidate(msg.data || null); }
+      catch (e) { if (!this.ignoreOffer) log(this.remote, 'addIceCandidate', e); }
+    }
+  }
+  close() {
+    this.pc.close();
+    const box = document.getElementById('r-' + this.remote);
+    if (box) box.remove();
+  }
+}
+
+function conn(id) {
+  let c = conns.get(id);
+  if (!c) { c = new Conn(id); conns.set(id, c); log('peer', id, c.polite ? '(polite)' : '(impolite)'); }
+  return c;
+}
+
+function connect() {
+  const base = Q.get('signal') || ((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws = new WebSocket(base + '/ws?room=' + encodeURIComponent(CFG.room) + '&peer=' + encodeURIComponent(CFG.peer));
+  ws.onopen = () => log('signaling open');
+  ws.onclose = () => log('signaling closed');
+  ws.onmessage = (e) => {
+    let m; try { m = JSON.parse(e.data); } catch (_) { return; }
+    switch (m.type) {
+      case 'peers': for (const id of m.data) conn(id); break;
+      case 'join': conn(m.from); break;
+      case 'leave': { const c = conns.get(m.from); if (c) { c.close(); conns.delete(m.from); log('left', m.from); } break; }
+      case 'description': case 'candidate': conn(m.from).handle(m); break;
+      case 'error': log('signal error', m.data); break;
+    }
+  };
+}
+
+async function reportLoop() {
+  const rep = { ready: true, page: 'call', ua: navigator.userAgent, room: CFG.room, peer: CFG.peer, time: Date.now(),
+                local: localStream ? localStream.getTracks().map(t => ({ kind: t.kind, label: t.label, readyState: t.readyState })) : [],
+                conns: {}, log: LOG.slice(-20) };
+  for (const [id, c] of conns) rep.conns[id] = await pcReport(c.entry);
+  latestReport = rep;
+  postReport(rep);
+}
+
+(async () => {
+  try {
+    localStream = await getMedia(CFG.audio, CFG.video);
+    if (localStream.getVideoTracks().length) {
+      const v = document.createElement('video');
+      v.autoplay = true; v.muted = true; v.srcObject = localStream;
+      document.getElementById('local').appendChild(v);
+    }
+    log('local tracks', localStream.getTracks().map(t => t.kind + ':' + t.label).join(', '));
+  } catch (e) {
+    log('getMedia failed', e);
+    localStream = null;
+  }
+  connect();
+  setInterval(reportLoop, 1000);
+})();
+</script>

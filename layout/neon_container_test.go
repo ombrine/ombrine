@@ -28,11 +28,13 @@ body { margin: 0; }
 	r := style.NewResolver(doc)
 	_ = Layout(doc, r, resource.Null{}, Viewport{W: 800, H: 600, DPR: 1})
 	c := doc.GetElementByID("c")
-	if sz := r.ContainerSizes()[c]; sz != [2]float64{100, 400} {
-		t.Errorf("#c recorded size %v, want physical [100 400]", sz)
+	// (inline-size containers record only the inline axis: the block size
+	// cannot be queried)
+	if sz := r.ContainerSizes()[c]; sz != [2]float64{0, 400} {
+		t.Errorf("#c recorded size %v, want physical [0 400]", sz)
 	}
-	if sz := r.ContainerSizes()[doc.GetElementByID("h")]; sz != [2]float64{300, 50} {
-		t.Errorf("#h recorded size %v, want [300 50]", sz)
+	if sz := r.ContainerSizes()[doc.GetElementByID("h")]; sz != [2]float64{300, 0} {
+		t.Errorf("#h recorded size %v, want [300 0]", sz)
 	}
 	ks := r.Style(doc.GetElementByID("k"))
 	if ks.Color != (css.Color{R: 255, A: 255}) {

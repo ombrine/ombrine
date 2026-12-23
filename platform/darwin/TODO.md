@@ -24,8 +24,8 @@ See README.md for status, the unverified list and known gaps.
 ## Accessibility (NSAccessibility bridge, a11y_darwin.go)
 - NOT VERIFIED ON macOS: builds and vets for darwin/amd64 and darwin/arm64,
   the portable logic is unit-tested on Linux, but no AX client has talked
-  to it yet (the pc3 VM host was busy with the Windows VM). To check on
-  tahoe: run cmd/browser, then VoiceOver (Cmd+F5) or Accessibility
+  to it yet (the a lab host VM host was busy with the Windows VM). To check on
+  macOS VM: run cmd/browser, then VoiceOver (Cmd+F5) or Accessibility
   Inspector, or a small purego client calling AXUIElementCreateApplication
   + AXUIElementCopyAttributeValue(AXChildren/AXRole/AXDescription/AXValue).
   Things to watch: that AppKit flattens the ignored content view (our top
@@ -88,3 +88,89 @@ See README.md for status, the unverified list and known gaps.
   deadlock. Deterministic reproducer: `platform/darwin/queue_race_test.go`
   (`BROWSER_RACE_REPRO=1 go test -run TestRaceEventQueueBoundedAssumption
   ./platform/darwin`).
+
+## Capture (camera, microphone, screen; videoconferencing seat CAPTURE)
+
+`Capture()` returns the `ptypes.CaptureBackend` that
+`platform/capture_darwin.go` hands to package platform. Files (please add
+them to the README table when the README is next edited):
+
+| File | Build tag | Contents |
+|---|---|---|
+| `capture_portable.go` | none | FourCC and CoreVideo pixel-format tables, CMTime / ASBD / AudioObjectPropertyAddress / Block_literal layouts, AudioBufferList parsing, OSStatus / AVError / SCError / TCC mapping, device-id parsing, camera format choice, CVPixelBuffer plane bounds, screen geometry, ObjC type-encoding checks, the bounded audio ring |
+| `capture_portable_test.go` | none | unit tests + `FuzzCaptureBufferList`, `FuzzCapturePlaneSpan`, `FuzzCaptureEncoding` |
+| `capture_objc_darwin.go` | darwin | framework bindings, Objective-C blocks built in Go (`newBlock`, `awaitCompletion` with timeout), registries, notification observer, `CaptureBackend` (Devices, WatchDevices) |
+| `capture_audio_darwin.go` | darwin | CoreAudio devices + listeners, AudioQueue input (`OpenAudioInput`) |
+| `capture_avf_darwin.go` | darwin | AVFoundation cameras (`OpenCamera`), `videoSession` (shared VideoCapture life cycle), CVPixelBuffer -> RawFrame |
+| `capture_sck_darwin.go` | darwin | ScreenCaptureKit sources, thumbnails, streams |
+| `tcc_darwin.go` | darwin | `RequestOSCapturePermission`, TCC preflight, screen-recording permission |
+| `capture_darwin_test.go` | darwin | `TestHeadlessCapture*` (see env switches in the file) |
+
+Verified on macOS 26.7 x86_64 (the GUI VM), 2026-12-23:
+- framework loading, blocks (copy/dispose helpers, registry cleanup),
+  CMTime by value through objc_msgSend and as a C struct return;
+- CoreAudio enumeration (virtual input + output, defaults, channels,
+  nominal rate, UIDs); AudioQueue input at 48 kHz mono, 44.1 kHz stereo
+  and 16 kHz on an explicit "coreaudio:<UID>" (rate conversion by the
+  queue; 0.5 s of audio in ~0.5 s; Close unblocks Read; Done closes);
+  output-only ids refused with ErrDeviceNotFound;
+- TCC: over SSH an unbundled binary gets "denied" without a prompt ->
+  ErrCaptureDenied (no hang, no crash); from Terminal.app the system
+  prompts appear through `requestAccessForMediaType:completionHandler:`
+  (the block path): Don't Allow -> ErrCaptureDenied, Allow -> nil;
+  authorized with no camera -> ErrDeviceNotFound; screen recording via
+  CGRequestScreenCaptureAccess (prompt) and preflight;
+- ScreenCaptureKit (Terminal granted): Sources (display + windows, titles
+  "App: title"), SCScreenshotManager thumbnails (orientation and colours
+  checked in PNGs), display stream 1280x720 BGRA and window stream
+  722x618 BGRA (frames checked), Close/Done; the captured app quitting ->
+  `stream:didStopWithError:` -3815 -> ErrDeviceLost;
+- the AVFoundation session path (AVCaptureVideoDataOutput, runtime-built
+  delegate on its dispatch queue, CVPixelBuffer plane checks, teardown)
+  through AVCaptureScreenInput (the VM has no camera): NV12 (biplanar),
+  UYVY, YUY2 and BGRA frames validated, PTS-based capture times sane.
+
+Not verified (and why):
+- arm64 / Apple Silicon at runtime (only a rented Apple Silicon Mac has one, which
+  needs the user's approval): cross-vetted only. Watch the 24-byte CMTime
+  return (`sendCMTime`, x8 on arm64) and by-value argument
+  (`setActiveVideoMinFrameDuration:`, passed by reference on arm64).
+- A real camera (no camera in the VM): `AVCaptureDeviceInput`, the
+  discovery session returning devices, format listing, `setActiveFormat:` /
+  `setActiveVideoMinFrameDuration:` under `lockForConfiguration:`,
+  AVCaptureDeviceWasConnected/Disconnected and SessionRuntimeError
+  notifications, busy devices.
+- Real microphone audio (the VM's virtual input records silence) and
+  device removal while recording (IsRunning listener, device-list check),
+  CoreAudio listeners actually firing (no device could be added in the VM).
+- macOS 12.3-13 (SCScreenshotManager absent: CGWindowListCreateImage /
+  CGDisplayCreateImage fallback), Continuity Camera.
+- The `.app`-bundle preflight (`tccPreflight`: refuses when the bundle
+  lacks the usage-description keys) was added after the VM session.
+
+What a signed bundle needs (design decision D8): Info.plist
+`NSCameraUsageDescription`, `NSMicrophoneUsageDescription` (and
+`NSCameraUseContinuityCameraDeviceType` for Continuity Camera); with the
+hardened runtime the entitlements `com.apple.security.device.camera` and
+`com.apple.security.device.audio-input`. Screen recording needs no key;
+a grant applies after the app restarts. Then run the `TestHeadlessCapture*`
+tests from inside the bundle (or the browser) on a Mac with a camera.
+
+Known gaps:
+- A microphone opened as the default ("") stays on the device that was
+  default at open time (it ends with ErrDeviceLost if that device goes);
+  it does not follow later default changes.
+- No loopback capture (ErrNoCapture; SCStream audio capture is the way),
+  no VoiceProcessingIO (Processing() is all false).
+- Camera hot-plug notifications need the main run loop (`RunMain`);
+  CoreAudio's arrive on its own thread.
+- SystemPicker is false: SCContentSharingPicker (macOS 14+) is not used.
+- Thumbnail and Open fetch SCShareableContent each time (about 0.1 s).
+- Camera frame rates listed are each range's maximum only (the backend
+  sets the range's exact minFrameDuration so the setter cannot throw).
+
+## VideoToolbox (platform/darwin/vt, HWCODEC seat 10)
+- New sub-package `platform/darwin/vt` (purego bindings for VideoToolbox/CoreMedia/CoreVideo, own
+  loader; no dependency on the GUI files). Adapter: media/codec/video/hw/vt. Verified on the macOS VM
+  (macOS 26.7, Intel): decode/encode tests pass, JVT results in media/codec/video/hw/TODO.md. Apple
+  Silicon untested.

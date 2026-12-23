@@ -195,12 +195,50 @@ func Open(src media.Source) (d *Demuxer, err error) {
 	if sidx != nil && mv.hasMvex {
 		d.addSidx(sidx, sidxEnd)
 	}
+	if _, complete := src.Size(); d.dur == 0 && mv.hasMvex && complete {
+		d.scanDuration()
+	}
 	return d, nil
 }
 
 func mvexIn(moov []byte) bool {
 	_, ok := child(moov, fourcc("mvex"))
 	return ok
+}
+
+// maxDurationScan bounds the fragments indexed by scanDuration.
+const maxDurationScan = 4096
+
+// scanDuration indexes the fragments of a complete fragmented file that
+// declares no duration (no mvhd/mehd duration, no sidx) and takes the
+// end of the last sample as the duration, as FFmpeg does. The index is
+// kept for seeking.
+func (d *Demuxer) scanDuration() {
+	var end time.Duration
+	for i := 0; i < maxDurationScan; i++ {
+		moofOff, size, payload, err := d.scanMoof(d.idxOff)
+		if err != nil {
+			d.idxEnd = err == io.EOF
+			break
+		}
+		d.idxOff = moofOff + size
+		samples, err := parseMoof(payload, moofOff, d.mv, false)
+		if err != nil {
+			continue
+		}
+		d.noteFragment(moofOff, samples)
+		for j := range samples {
+			s := &samples[j]
+			tr := d.mv.tracks[s.tr]
+			end = max(end, ticksToDur(s.dts+int64(s.cto)+int64(s.dur)-tr.editOffset, tr.timescale))
+		}
+	}
+	for _, tr := range d.mv.tracks {
+		tr.nextDTS = 0 // decode-time continuation restarts for reading
+	}
+	if d.idxEnd {
+		d.dur = end
+	}
 }
 
 // Tracks implements media.Demuxer.
@@ -466,10 +504,6 @@ func (d *Demuxer) addSidx(b []byte, end int64) {
 		d.setFrag(off, ticksToDur(int64(t), ts)-editDur)
 		off += int64(ref & 0x7fffffff)
 		t += uint64(dur)
-	}
-	if d.dur == 0 && t > ept {
-		// No mvhd/mehd duration: the index covers the presentation.
-		d.dur = max(0, ticksToDur(int64(t), ts)-editDur)
 	}
 }
 

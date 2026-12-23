@@ -3,6 +3,8 @@ package filter
 import (
 	"runtime"
 	"sync"
+
+	"browser/internal/scratch"
 )
 
 // Large blurs split independent rows or columns between goroutines. Each
@@ -49,39 +51,12 @@ func parallelFor(n, minChunk int, fn func(lo, hi int)) {
 	}
 }
 
-// u16Pools recycles the uint16 work buffers of blurs by power-of-two
-// capacity (a page blurs many box shadows per frame).
-var u16Pools [27]sync.Pool
+// u16Pool recycles the uint16 work buffers of blurs (a page blurs many
+// box shadows per frame), across GC cycles (internal/scratch).
+var u16Pool = scratch.New[uint16](64<<20, 8)
 
 // getU16 returns a zeroed buffer of length n.
-func getU16(n int) []uint16 {
-	k := 0
-	for 1<<k < n {
-		k++
-	}
-	if n <= 0 || k >= len(u16Pools) {
-		return make([]uint16, n)
-	}
-	if v, ok := u16Pools[k].Get().(*[]uint16); ok {
-		b := (*v)[:n]
-		clear(b)
-		return b
-	}
-	return make([]uint16, n, 1<<k)
-}
+func getU16(n int) []uint16 { return u16Pool.Get(n) }
 
-func putU16(b []uint16) {
-	c := cap(b)
-	if c == 0 || c&(c-1) != 0 {
-		return
-	}
-	k := 0
-	for 1<<k < c {
-		k++
-	}
-	if k >= len(u16Pools) {
-		return
-	}
-	b = b[:c]
-	u16Pools[k].Put(&b)
-}
+// putU16 returns a getU16 buffer (nothing may use it after).
+func putU16(b []uint16) { u16Pool.Put(b) }

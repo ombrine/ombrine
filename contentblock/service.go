@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/url"
@@ -86,6 +87,10 @@ type Service struct {
 	pol atomic.Pointer[Policy]
 	gen atomic.Uint64 // bumped on policy and engine changes (page cache)
 
+	lisMu  sync.Mutex
+	lis    map[uint64]func() bool // OnEngineChange
+	lisSeq uint64
+
 	mu       sync.Mutex
 	meta     map[string]*listMeta
 	mem      map[string][]byte // lists kept in memory (no Dir)
@@ -100,10 +105,15 @@ type Service struct {
 
 	total atomic.Int64
 
+	// user is the user's own filters ("My filters", userrules.go)
+	user string
+
+	pageSeq  atomic.Uint64
 	cacheMu  sync.Mutex
 	cacheGen uint64
 	cache    map[string]*Page
 	live     map[string]*Page // NewPage pages by top-level URL (livePage)
+	byID     map[uint64]*Page // NewPage pages by ID (PageByID), the latest maxIDPages
 }
 
 // New returns a Service. It loads the cached engine (or the built-in
@@ -123,12 +133,13 @@ func New(opts Options) *Service {
 	p.Lists = effectiveLists(p.Lists)
 	s.pol.Store(&p)
 	s.loadMeta()
+	s.loadUserRules()
 	if !s.loadCache() {
 		s.eng.Store(starterEngine())
 		switch {
 		case s.haveListData():
 			go s.rebuild()
-		case opts.Rules != "":
+		case opts.Rules != "" || s.user != "":
 			s.buildOnce() // small: the starter list and the own rules
 		}
 	}
@@ -218,18 +229,29 @@ func typeFor(d netload.Destination, kind netload.BlockKind) ReqType {
 // Block implements netload.Blocker: it reports whether a request (or a
 // redirect hop, a WebSocket, a preconnect) must not be made.
 func (s *Service) Block(ctx context.Context, req *netload.Request, target *url.URL, kind netload.BlockKind) bool {
+	return s.decide(ctx, req, target, kind, false).Block
+}
+
+// Decide implements netload.Decider: Block for a fetch hop, plus the
+// local stand-in of a $redirect rule and the URL without the parameters
+// $removeparam rules strip.
+func (s *Service) Decide(ctx context.Context, req *netload.Request, target *url.URL) netload.BlockResult {
+	return s.decide(ctx, req, target, netload.BlockFetch, true)
+}
+
+func (s *Service) decide(ctx context.Context, req *netload.Request, target *url.URL, kind netload.BlockKind, full bool) netload.BlockResult {
 	e := s.eng.Load()
 	if e == nil || target == nil || req == nil {
-		return false
+		return netload.BlockResult{}
 	}
 	switch strings.ToLower(target.Scheme) {
 	case "http", "https", "ws", "wss":
 	default:
-		return false
+		return netload.BlockResult{}
 	}
 	host := strings.ToLower(strings.TrimSuffix(target.Hostname(), "."))
 	if host == "" {
-		return false
+		return netload.BlockResult{}
 	}
 	typ := typeFor(req.Dest, kind)
 	raw := target.String()
@@ -237,12 +259,23 @@ func (s *Service) Block(ctx context.Context, req *netload.Request, target *url.U
 		// a top-level navigation: blocked only by $document rules, and
 		// judged as the page it would become
 		if !s.enabledFor(target) || s.bypassed(host) {
-			return false
+			return netload.BlockResult{}
 		}
 		if e.CheckPage(raw, "", false).Document {
-			return false
+			return netload.BlockResult{}
 		}
-		return e.Check(&Request{URL: raw, Type: TypeDocument, SourceHost: host}).Blocked
+		r := &Request{URL: raw, Type: TypeDocument, SourceHost: host}
+		if e.Check(r).Blocked {
+			return netload.BlockResult{Block: true}
+		}
+		if full {
+			if nu, _, ok := e.RemoveParams(r); ok {
+				if u, err := url.Parse(nu); err == nil {
+					return netload.BlockResult{Rewrite: u}
+				}
+			}
+		}
+		return netload.BlockResult{}
 	}
 	pg := PageFrom(ctx)
 	if pg == nil {
@@ -254,8 +287,12 @@ func (s *Service) Block(ctx context.Context, req *netload.Request, target *url.U
 			pg = s.cachedPage(top)
 		}
 	}
+	logIt := kind != netload.BlockPreconnect && pg.id != 0
 	if !pg.enabled {
-		return false
+		if logIt {
+			pg.record(LogEntry{URL: raw, Type: typ, Action: ActionNotFiltered})
+		}
+		return netload.BlockResult{}
 	}
 	src, srcSite := pg.host, pg.site
 	if in := req.Initiator; in != nil && req.Dest != netload.DestDocument {
@@ -264,18 +301,50 @@ func (s *Service) Block(ctx context.Context, req *netload.Request, target *url.U
 		}
 	}
 	third := srcSite == "" || !(host == srcSite || strings.HasSuffix(host, "."+srcSite))
-	d := e.Check(&Request{URL: raw, Type: typ, SourceHost: src, ThirdParty: third, DocAllowed: pg.flags.Document})
+	r := &Request{URL: raw, Type: typ, SourceHost: src, ThirdParty: third, DocAllowed: pg.flags.Document}
+	d := e.Check(r)
 	if !d.Blocked {
-		return false
+		if full {
+			if nu, pd, ok := e.RemoveParams(r); ok {
+				if u, err := url.Parse(nu); err == nil {
+					if logIt {
+						pg.record(LogEntry{URL: raw, Type: typ, Action: ActionParamsRemoved, NewURL: nu,
+							Rule: e.RuleText(pd), List: e.RuleList(pd), Frame: src})
+					}
+					return netload.BlockResult{Rewrite: u}
+				}
+			}
+		}
+		if logIt {
+			en := LogEntry{URL: raw, Type: typ, Action: ActionAllowed, Frame: src}
+			if d.Exception {
+				en.Action, en.Rule, en.List = ActionException, e.RuleText(d), e.RuleList(d)
+			}
+			pg.record(en)
+		}
+		return netload.BlockResult{}
+	}
+	var local *netload.LocalResponse
+	if full && d.Redirect != "" {
+		if res, ok := lookupResource(d.Redirect); ok && res.Types&typ != 0 {
+			local = &netload.LocalResponse{ContentType: res.ContentType, Body: res.Body()}
+		}
 	}
 	if kind != netload.BlockPreconnect {
 		pg.blocked.Add(1)
 		s.total.Add(1)
+		if logIt {
+			en := LogEntry{URL: raw, Type: typ, Action: ActionBlocked, Rule: e.RuleText(d), List: e.RuleList(d), Frame: src}
+			if local != nil {
+				en.Action, en.Redirect = ActionRedirected, d.Redirect
+			}
+			pg.record(en)
+		}
 		if fn := pg.onBlock; fn != nil {
 			fn()
 		}
 	}
-	return true
+	return netload.BlockResult{Block: true, Local: local}
 }
 
 // DocumentFilter returns the $document rule that blocks a navigation to
@@ -287,6 +356,84 @@ func (s *Service) DocumentFilter(u *url.URL) string {
 	}
 	host := strings.ToLower(u.Hostname())
 	return e.Check(&Request{URL: u.String(), Type: TypeDocument, SourceHost: host}).Filter
+}
+
+// DocumentList returns the name of the list whose $document rule blocks
+// a navigation to u ("" if none), for the block page: list text itself
+// is never shown there.
+func (s *Service) DocumentList(u *url.URL) string {
+	e := s.eng.Load()
+	if e == nil || u == nil {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	d := e.Check(&Request{URL: u.String(), Type: TypeDocument, SourceHost: host})
+	if !d.Blocked {
+		return ""
+	}
+	return ListName(e.RuleList(d))
+}
+
+// setEngine installs a new compiled engine and tells the listeners
+// (OnEngineChange).
+func (s *Service) setEngine(e *Engine) {
+	s.eng.Store(e)
+	s.gen.Add(1)
+	s.lisMu.Lock()
+	fns := make([]func() bool, 0, len(s.lis))
+	ids := make([]uint64, 0, len(s.lis))
+	for id, fn := range s.lis {
+		fns, ids = append(fns, fn), append(ids, id)
+	}
+	s.lisMu.Unlock()
+	for i, fn := range fns {
+		if !fn() {
+			s.lisMu.Lock()
+			delete(s.lis, ids[i])
+			s.lisMu.Unlock()
+		}
+	}
+}
+
+// maxListeners bounds OnEngineChange registrations (one per open tab).
+const maxListeners = 4096
+
+// OnEngineChange calls fn (on a background goroutine) after the blocker
+// installs a new engine: the lists or the user's filters changed and
+// open documents should apply the new cosmetic filters. fn returns false
+// to stop being called (its page closed). Goroutine-safe.
+func (s *Service) OnEngineChange(fn func() bool) {
+	s.lisMu.Lock()
+	defer s.lisMu.Unlock()
+	if s.lis == nil {
+		s.lis = map[uint64]func() bool{}
+	}
+	if len(s.lis) >= maxListeners {
+		return
+	}
+	s.lisSeq++
+	s.lis[s.lisSeq] = fn
+}
+
+// ownListID is the list of Options.Rules.
+const ownListID = "own"
+
+// ListName returns the display name of a list ID (RuleList).
+func ListName(id string) string {
+	switch id {
+	case "":
+		return ""
+	case BuiltinID:
+		return "Built-in starter list"
+	case UserListID:
+		return "My filters"
+	case ownListID:
+		return "Browser configuration"
+	}
+	if l, ok := LookupList(id); ok {
+		return l.Name
+	}
+	return id
 }
 
 // AllowDocument lets navigations to host through $document rules for
@@ -321,6 +468,7 @@ func (s *Service) BlockedTotal() int64 { return s.total.Load() }
 // of requests blocked. Goroutine-safe.
 type Page struct {
 	svc     *Service
+	id      uint64 // NewPage pages: > 0 (PageByID, request log)
 	enabled bool
 	host    string // top-level host
 	site    string // its registrable domain
@@ -330,6 +478,11 @@ type Page struct {
 
 	mu    sync.Mutex
 	sites map[string]string // registrable domains of frame hosts
+
+	logMu   sync.Mutex
+	log     []LogEntry // ring of the latest maxLogEntries requests
+	logNext int        // next slot once the ring is full
+	logged  int64      // requests recorded in all
 }
 
 // NewPage returns the state of a new top-level document at top.
@@ -338,6 +491,14 @@ type Page struct {
 func (s *Service) NewPage(top *url.URL, onBlock func()) *Page {
 	pg := s.newPage(top)
 	pg.onBlock = onBlock
+	pg.id = s.pageSeq.Add(1)
+	s.cacheMu.Lock()
+	if s.byID == nil {
+		s.byID = map[uint64]*Page{}
+	}
+	s.byID[pg.id] = pg
+	delete(s.byID, pg.id-maxIDPages)
+	s.cacheMu.Unlock()
 	if k := topKey(top); k != "" {
 		// requests without the Page in their context (script fetches)
 		// are counted for the latest document at their top-level URL
@@ -352,6 +513,17 @@ func (s *Service) NewPage(top *url.URL, onBlock func()) *Page {
 }
 
 const maxLivePages = 256
+
+// maxIDPages is how many of the latest pages PageByID finds.
+const maxIDPages = 64
+
+// PageByID returns a recent page by its ID (Page.ID), nil if unknown or
+// too old: the request log page (about:blocked) shows a tab's log.
+func (s *Service) PageByID(id uint64) *Page {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	return s.byID[id]
+}
 
 // topKey is the key of a top-level URL in the live and cached page
 // maps: without its fragment, "" if too long.
@@ -628,6 +800,10 @@ func (s *Service) fingerprintLocked(lists []string) string {
 		sum = sha256.Sum256([]byte(s.opts.Rules))
 		b.WriteString("|own:" + hex.EncodeToString(sum[:8]))
 	}
+	if s.user != "" {
+		sum = sha256.Sum256([]byte(s.user))
+		b.WriteString("|user:" + hex.EncodeToString(sum[:8]))
+	}
 	for _, id := range lists {
 		if m := s.meta[id]; m != nil && m.SHA != "" {
 			b.WriteString("|" + id + ":" + m.SHA)
@@ -660,8 +836,7 @@ func (s *Service) loadCache() bool {
 	s.mu.Lock()
 	s.builtFP = fp
 	s.mu.Unlock()
-	s.eng.Store(e)
-	s.gen.Add(1)
+	s.setEngine(e)
 	return true
 }
 
@@ -696,6 +871,7 @@ func (s *Service) buildOnce() {
 	s.mu.Lock()
 	fp := s.fingerprintLocked(lists)
 	same := fp == s.builtFP
+	user := s.user
 	s.mu.Unlock()
 	if same {
 		return
@@ -703,7 +879,10 @@ func (s *Service) buildOnce() {
 	b := NewBuilder()
 	b.AddList(BuiltinID, []byte(starterList))
 	if s.opts.Rules != "" {
-		b.AddList("own", []byte(s.opts.Rules))
+		b.AddList(ownListID, []byte(s.opts.Rules))
+	}
+	if user != "" {
+		b.AddList(UserListID, []byte(user))
 	}
 	for _, id := range lists {
 		if text := s.readList(id); text != nil {
@@ -722,8 +901,7 @@ func (s *Service) buildOnce() {
 		}
 	}
 	e := b.Build()
-	s.eng.Store(e)
-	s.gen.Add(1)
+	s.setEngine(e)
 	s.mu.Lock()
 	s.builtFP = fp
 	s.saveMetaLocked()
@@ -866,6 +1044,26 @@ func (s *Service) download(ctx context.Context, info ListInfo) bool {
 	body, err := s.opts.Fetch(ctx, info.URL)
 	if err == nil && (len(body) > MaxListBytes || !looksLikeFilterList(body)) {
 		err = errors.New("not a filter list")
+	}
+	if err == nil {
+		// parse before storing: an error page served with 200, or an
+		// update whose rules collapsed, keeps the stored copy
+		var lb Builder
+		lb.bad, lb.seen, lb.cosSet = map[string]bool{}, map[string]bool{}, map[string]bool{}
+		ls := lb.AddList(info.ID, body)
+		n := ls.Network + ls.Cosmetic
+		s.mu.Lock()
+		prev := 0
+		if m.SHA != "" {
+			prev = m.Network + m.Cosmetic
+		}
+		s.mu.Unlock()
+		switch {
+		case n == 0:
+			err = errors.New("the download has no filter rules")
+		case prev >= 100 && n < prev/2:
+			err = fmt.Errorf("the update has %d rules, the stored list %d: kept the stored list", n, prev)
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

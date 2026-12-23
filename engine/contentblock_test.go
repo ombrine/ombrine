@@ -189,17 +189,38 @@ func TestContentBlockSettings(t *testing.T) {
 			t.Errorf("content blocking section lacks %q", want)
 		}
 	}
-	act := "about:settings?do=save&section=content-blocking&list=easylist&list=peterlowe&list=bogus&token="
-	tp.load(act + formToken(tp)) // typed: refused
+	tp.load("about:settings?do=save&section=content-blocking&list=easylist&list=peterlowe") // typed: nothing
 	if p := prof.Prefs().Get(); !p.ContentBlocking || len(p.BlockLists) != 0 {
 		t.Fatalf("typed URL changed settings: %+v", p)
 	}
-	navFromPage(tp, act+formToken(tp)) // "on" unchecked: off
+	cb := allOf(section("content-blocking"), formWith("on", ""))
+	ipChange(tp, cb, "on", "") // switched off
 	p := prof.Prefs().Get()
-	if p.ContentBlocking || strings.Join(p.BlockLists, ",") != "easylist,peterlowe" {
+	if p.ContentBlocking {
+		t.Errorf("switch: on=%v", p.ContentBlocking)
+	}
+	tp.do(func(d *Doc) { // the list checkboxes, then one change event
+		f := findForm(d, cb)
+		for _, el := range f.FormElements() {
+			if el.GetAttr("name") == "list" {
+				v := el.GetAttr("value")
+				el.SetChecked(v == "easylist" || v == "peterlowe")
+			}
+		}
+	})
+	ipChange(tp, cb, "on", "on")
+	p = prof.Prefs().Get()
+	if !p.ContentBlocking || strings.Join(p.BlockLists, ",") != "easylist,peterlowe" {
 		t.Errorf("saved: on=%v lists=%v", p.ContentBlocking, p.BlockLists)
 	}
-	navFromPage(tp, "about:settings?do=save&section=content-blocking&on=on&token="+formToken(tp))
+	tp.do(func(d *Doc) {
+		for _, el := range findForm(d, cb).FormElements() {
+			if el.GetAttr("name") == "list" {
+				el.SetChecked(false)
+			}
+		}
+	})
+	ipChange(tp, cb, "on", "on")
 	p = prof.Prefs().Get()
 	if !p.ContentBlocking || strings.Join(p.BlockLists, ",") != contentblock.BuiltinID {
 		t.Errorf("no list: on=%v lists=%v", p.ContentBlocking, p.BlockLists)

@@ -1,0 +1,17 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;font:14px/20px DejaVu Sans}
+.card{display:flex;flex-direction:column;height:204px;width:400px;border:2px solid #333;margin-bottom:10px}
+.body{display:flex;flex:1 1 auto;flex-direction:column;height:100%}
+.content{display:flex;flex-direction:column;height:100%;padding:32px 0 4px;background:#cde}
+.start{height:36px;margin-bottom:4px;background:#9bd}.title{height:28px;background:#7ac}
+.end{display:flex;flex-direction:column;height:100%;margin-top:16px;padding-top:8px;background:#adf}
+.end p{margin:0;height:20px}
+.footer{padding:4px 0 32px;height:16px;background:#fc8}
+</style></head>
+<body>
+<div class="card"><div class="body"><div class="content" id="c1"><div class="start">start</div><div class="title">title</div><div class="end" id="e1"><p>detail</p></div></div><div class="footer" id="f1">footer (button)</div></div></div>
+<div class="card"><div class="body"><div class="content" id="c2"><div class="start">start</div><div class="title">title</div><div class="end" id="e2" style="height:auto"><p>detail</p></div></div><div class="footer">footer (button)</div></div></div>
+<div class="card"><div class="body"><div class="content" id="c3" style="min-height:0"><div class="start">start</div><div class="title">title</div><div class="end" id="e3"><p>detail</p></div></div><div class="footer">footer (button)</div></div></div>
+<div class="card"><div class="body"><div class="content" id="c4"><div class="start" id="st4">start</div><div class="title" id="ti4">title</div><div class="end" id="e4" style="display:block"><p>detail</p></div></div><div class="footer">footer (button)</div></div></div>
+<div class="card"><div class="body"><div class="content" id="c7"><div class="start">start</div><div class="title">title</div><div class="end" id="e7" style="height:50%"><p>detail</p></div></div><div class="footer">footer (button)</div></div></div>
+<div class="card"><div class="body"><div class="content" id="c8" style="display:block"><div class="start">start</div><div class="title">title</div><div class="end" id="e8"><p>detail</p></div></div><div class="footer">footer (button)</div></div></div>
+</body></html>

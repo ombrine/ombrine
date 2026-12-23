@@ -71,7 +71,14 @@ func (d *decoder) decodeBlock(r, c, subSize int) {
 	if fs.RefFrames != nil {
 		d.storeInterModeInfo(rows, cols)
 	}
-	d.computePrediction()
+	if t.is_inter && !t.use_intrabc && t.motion_mode == LOCALWARP {
+		d.localWarpParams()
+	}
+	if d.mode == modeParse {
+		d.saveBlock()
+	} else {
+		d.computePrediction()
+	}
 	d.residual()
 	skip := b2u(t.skip)
 	for y := 0; y < rows; y++ {

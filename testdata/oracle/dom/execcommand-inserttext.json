@@ -1,0 +1,14 @@
+{
+  "title": "execCommand insertText/insertHTML/delete at an editing host and a text control",
+  "source": "dogfood: editors' paste handlers insert plain text with execCommand('insertText')",
+  "probes": [
+    {"js": "R.supported"},
+    {"js": "R.insertText"},
+    {"js": "R.insertTextReplacesSelection"},
+    {"js": "R.insertHTML"},
+    {"js": "R.delete"},
+    {"js": "R.forwardDelete"},
+    {"js": "R.textControl"},
+    {"js": "R.nothingEditable"}
+  ]
+}

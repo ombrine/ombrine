@@ -18,9 +18,28 @@ type textField struct {
 	max    int // rune limit (0: 2048)
 	blink  time.Time
 	scroll float64 // horizontal text offset (chrome px)
+	// secret: a password field: drawn as bullets, never copied or cut
+	secret bool
 }
 
 func (f *textField) text() string { return string(f.r) }
+
+// shown is the text as drawn.
+func (f *textField) shown() []rune {
+	if !f.secret {
+		return f.r
+	}
+	return []rune(strings.Repeat("•", len(f.r)))
+}
+
+// clear empties the field, overwriting the old runes (secrets).
+func (f *textField) clear() {
+	for i := range f.r {
+		f.r[i] = 0
+	}
+	f.r = nil
+	f.caret, f.anchor, f.scroll = 0, 0, 0
+}
 
 func (f *textField) set(s string) {
 	f.r = []rune(s)
@@ -116,7 +135,7 @@ func (f *textField) key(e platform.KeyEvent, clip platform.Clipboard) (used, cha
 	case ctrl && strings.EqualFold(e.Key, "a"):
 		f.selectAll()
 	case ctrl && (strings.EqualFold(e.Key, "c") || strings.EqualFold(e.Key, "x")):
-		if clip != nil && s0 != s1 {
+		if clip != nil && s0 != s1 && !f.secret {
 			_ = clip.WriteClipboard(string(f.r[s0:s1]))
 			if strings.EqualFold(e.Key, "x") {
 				replace("")
@@ -158,8 +177,9 @@ func wordStart(r []rune, i int) int {
 func (f *textField) indexAt(p *painter, tx, x float64) int {
 	x -= tx - f.scroll
 	best, bd := 0, math.Inf(1)
-	for i := 0; i <= len(f.r); i++ {
-		w := p.measure(string(f.r[:i]))
+	sr := f.shown()
+	for i := 0; i <= len(sr); i++ {
+		w := p.measure(string(sr[:i]))
 		if d := math.Abs(w - x); d < bd {
 			best, bd = i, d
 		}
@@ -174,7 +194,8 @@ func (f *textField) indexAt(p *painter, tx, x float64) int {
 // (the inner text area, chrome px).
 func (f *textField) paint(p *painter, r geom.Rect, focused bool, placeholder string) {
 	base := p.baseline(r.Min.Y, r.H())
-	cx := p.measure(string(f.r[:min(f.caret, len(f.r))]))
+	sr := f.shown()
+	cx := p.measure(string(sr[:min(f.caret, len(sr))]))
 	if cx-f.scroll > r.W()-4 {
 		f.scroll = cx - (r.W() - 4)
 	} else if cx < f.scroll {
@@ -183,15 +204,15 @@ func (f *textField) paint(p *painter, r geom.Rect, focused bool, placeholder str
 	p.c.Save()
 	p.c.ClipRect(r.Inset(-1, 0, -1, 0))
 	tx := r.Min.X - f.scroll
-	if len(f.r) == 0 && placeholder != "" {
+	if len(sr) == 0 && placeholder != "" {
 		p.text(placeholder, r.Min.X, base, r.W(), colTextDim)
 	}
 	if s0, s1 := f.sel(); focused && s0 != s1 {
-		x0 := tx + p.measure(string(f.r[:s0]))
-		x1 := tx + p.measure(string(f.r[:s1]))
+		x0 := tx + p.measure(string(sr[:s0]))
+		x1 := tx + p.measure(string(sr[:s1]))
 		p.rect(geom.Rect{Min: geom.Pt(x0, r.Min.Y+2), Max: geom.Pt(x1, r.Max.Y-2)}, colSel)
 	}
-	p.text(string(f.r), tx, base, 0, colText)
+	p.text(string(sr), tx, base, 0, colText)
 	if focused && (time.Since(f.blink)/(530*time.Millisecond))%2 == 0 {
 		p.rect(geom.RectXYWH(tx+cx, r.Min.Y+3, 1.2, r.H()-6), colText)
 	}

@@ -2,8 +2,12 @@ package engine
 
 import (
 	"bytes"
+	"fmt"
 	"image"
+	"maps"
 	"math"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -60,9 +64,19 @@ import (
 //   - everything while discrete input (clicks, keys) is still queued, so
 //     that it is hit-tested at the offset it was aimed at.
 //
-// The engine has no scroll snapping, scroll-driven animations, smooth
-// user scrolling or scroll anchoring yet; when those land, the commit
-// must decline (or model them) like the sticky range. Keyboard scrolling
+// Smooth scrolling. As in Chromium, a mouse wheel notch the compositor
+// scrolls is animated (scrollAnim: Chromium's ease-in-out curve and
+// inverse-delta duration, about 200 ms for a notch; notches arriving
+// during the animation retarget it, keeping its speed), unless
+// Config.NoSmoothScroll or prefers-reduced-motion. The compositor
+// goroutine presents a frame per frame interval at the animated offset
+// (whole device pixels) and the loop takes each step like any
+// compositor scroll. Small (touchpad) deltas are not animated. Wheel
+// scrolls the loop makes itself are not animated yet.
+//
+// The engine has no scroll snapping, scroll-driven animations or
+// scroll anchoring yet; when those land, the commit must decline (or
+// model them) like the sticky range. Keyboard scrolling
 // stays on the loop, as in Chromium (keydown must be dispatched, and
 // may be canceled, before the scroll).
 //
@@ -97,6 +111,23 @@ type compositor struct {
 
 	drag *compDrag // viewport scrollbar thumb drag handled here
 
+	// latch: until then, wheel events continue a scroll sequence whose
+	// first (blocking) event the page did not cancel, in latchDS: they
+	// are not cancelable and scroll here (ackedWheel)
+	latch   time.Time
+	latchDS *docState
+
+	// anim: the running smooth scroll of wheel scrolls (scrollAnim);
+	// noSmooth: wheel scrolls jump (MediaPrefs.ReducedMotion)
+	anim     scrollAnim
+	noSmooth atomic.Bool
+	// lastSY: the offset shown by the last dropped commit (without pend),
+	// where a smooth scroll that loses its commit continues from
+	lastSY struct {
+		ds *docState
+		y  float64
+	}
+
 	// compositor goroutine
 	started bool
 	wake    chan struct{}
@@ -116,14 +147,17 @@ type compositor struct {
 // compStats are counters for tests and benchmarks.
 type compStats struct {
 	fast     int            // wheel events scrolled by the compositor
+	acked    int            // blocking wheel events scrolled here after the loop dispatched them, and the rest of their scroll sequences
 	declined map[string]int // reasons the fast path was not taken
 	frames   int            // frames presented by the compositor goroutine
 	checker  int            // compositor frames with missing bands
 	replaced int            // loop frames replaced by a compositor frame
 	// loop frames presented by comparing only their damage (Page.frameDmg)
 	partialPresents int
-	drags    int            // scrollbar drag moves handled here
-	commits  map[string]int // commits by reason the fast path is declined ("" usable)
+	drags           int            // scrollbar drag moves handled here
+	animated        int            // wheel scrolls animated (smooth scrolling)
+	animFrames      int            // compositor frames of smooth scroll animations
+	commits         map[string]int // commits by reason the fast path is declined ("" usable)
 }
 
 func (s *compStats) decline(why string) {
@@ -152,6 +186,11 @@ type compCommit struct {
 	// valid for (viewport-sticky content stays put)
 	lo, hi float64
 	noFast string // non-empty: why the fast path is declined
+	// blocking: a non-passive wheel listener on the window, document,
+	// root or body: every wheel event is dispatched by the loop first,
+	// which hands the scroll back here once it is not canceled
+	// (ackedWheel)
+	blocking bool
 }
 
 // compRegion is a rectangle where wheel events go through the loop, in
@@ -160,6 +199,9 @@ type compCommit struct {
 type compRegion struct {
 	r        geom.Rect
 	viewport bool
+	// listener: the region of a non-passive wheel listener's subtree
+	// (nothing to decline once the loop dispatched the event)
+	listener bool
 }
 
 // compDrag is a viewport scrollbar thumb drag handled by the compositor.
@@ -181,7 +223,10 @@ func (cp *compositor) releasedLocked(gen uint64) bool {
 // makes a new one.
 func (cp *compositor) invalidate() {
 	cp.mu.Lock()
-	if cp.c != nil {
+	if c := cp.c; c != nil {
+		if cp.anim.on { // (only a running animation needs it: no stale document kept)
+			cp.lastSY.ds, cp.lastSY.y = c.ds, c.sy+cp.infl
+		}
 		cp.c = nil
 		cp.gen++
 	}
@@ -222,6 +267,63 @@ func (cp *compositor) wheel(e platform.WheelEvent) bool {
 		cp.stats.decline("drag")
 		return false
 	}
+	if c.ds == cp.latchDS && time.Now().Before(cp.latch) {
+		// the rest of a scroll sequence the page let through: not
+		// cancelable, so listeners no longer hold it
+		if cp.scrollWheelLocked(c, e, true) {
+			cp.latch = time.Now().Add(wheelLatch)
+			return true
+		}
+		return false
+	}
+	if c.blocking {
+		cp.stats.decline("blocking listener")
+		return false
+	}
+	return cp.scrollWheelLocked(c, e, false)
+}
+
+// wheelLatch is how long after a wheel event the next one continues its
+// scroll sequence (Chromium's mouse wheel latching transaction for
+// wheels without phase information): only the first event of a sequence
+// is dispatched blocking; once the page did not cancel it, the rest are
+// dispatched non-cancelable while the compositor scrolls.
+const wheelLatch = 500 * time.Millisecond
+
+// ackedWheel is the compositor half of a blocking wheel event: the loop
+// dispatched it at the top-level document and the page did not cancel
+// it. As in Chromium, where the main thread acknowledges the event and
+// the compositor scrolls, the scroll is presented at once from the
+// commit's bands instead of waiting for the loop's next rendering step
+// (which runs the page's animation frame callbacks first: a busy rAF
+// page made each notch cost two frames). Listener regions no longer
+// matter; nested scrollers, frames and the other declines still leave
+// the scroll to the loop. It reports whether it scrolled (loop
+// goroutine; ds must be p.cur with its compositor scroll synced).
+func (cp *compositor) ackedWheel(ds *docState, e platform.WheelEvent) bool {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	c := cp.c
+	if c == nil || c.noFast != "" || cp.drag != nil || c.ds != ds || cp.pend != 0 || c.sy+cp.infl != ds.scrollY || c.sx != ds.scrollX {
+		return false
+	}
+	if !cp.scrollWheelLocked(c, e, true) {
+		return false
+	}
+	cp.latch, cp.latchDS = time.Now().Add(wheelLatch), ds
+	return true
+}
+
+// scrollWheelLocked scrolls the root by wheel event e if the commit c
+// can show it; acked: the loop already dispatched e (listener regions
+// are ignored). cp.mu is held.
+func (cp *compositor) scrollWheelLocked(c *compCommit, e platform.WheelEvent, acked bool) bool {
+	decline := func(why string) bool {
+		if !acked { // (an acked event was counted when it was declined first)
+			cp.stats.decline(why)
+		}
+		return false
+	}
 	dx, dy := e.DX, e.DY
 	switch e.DeltaMode {
 	case platform.DeltaLine:
@@ -230,29 +332,220 @@ func (cp *compositor) wheel(e platform.WheelEvent) bool {
 		dx, dy = dx*c.vw, dy*c.vh
 	}
 	if dx != 0 || math.IsNaN(dy) || math.IsInf(dy, 0) {
-		cp.stats.decline("horizontal")
-		return false
+		return decline("horizontal")
 	}
 	cur := c.sy + cp.infl + cp.pend
 	vx, vy := float64(e.X)/c.dpr, float64(e.Y)/c.dpr
-	if c.inRegion(vx, vy, c.sx+vx, cur+vy) {
-		cp.stats.decline("region")
-		return false
+	if c.inRegion(vx, vy, c.sx+vx, cur+vy, acked) {
+		return decline("region")
 	}
-	ny := math.Max(0, math.Min(cur+dy, c.maxY))
+	smooth := cp.smoothLocked(dy)
+	animOn := cp.anim.on && cp.anim.ds == c.ds
+	base := cur
+	if smooth && animOn {
+		base = cp.anim.to // a notch during the animation adds to its target
+	}
+	ny := math.Max(0, math.Min(base+dy, c.maxY))
 	if d := ny * c.dpr; d != math.Trunc(d) {
-		cp.stats.decline("fractional")
-		return false
+		return decline("fractional")
 	}
 	if ny < c.lo || ny > c.hi {
-		cp.stats.decline("sticky range")
-		return false
+		return decline("sticky range")
 	}
-	cp.stats.fast++
+	if acked {
+		cp.stats.acked++
+	} else {
+		cp.stats.fast++
+	}
+	if smooth {
+		if ny != base {
+			cp.animateLocked(c, cur, ny)
+		}
+		return true
+	}
+	if animOn {
+		cp.anim = scrollAnim{} // (a touchpad scroll takes over from here)
+	}
 	if ny != cur {
 		cp.scrollLocked(c, ny-cur)
 	}
 	return true
+}
+
+// smoothMinDelta is the smallest wheel delta (CSS px) that is animated:
+// mouse wheel notches (48 px on X11 and Wayland, 40 px a line) are,
+// touchpad streams of small deltas are not (Chromium animates only
+// non-precise wheel deltas).
+const smoothMinDelta = 40
+
+// smoothLocked reports whether a wheel scroll by dy is animated.
+func (cp *compositor) smoothLocked(dy float64) bool {
+	return !cp.p.cfg.NoSmoothScroll && !cp.noSmooth.Load() && math.Abs(dy) >= smoothMinDelta
+}
+
+// scrollAnim is a smooth scroll of the root scroller from shown offset
+// from to to (CSS px), started at start. slope is the curve's initial
+// slope (normalized: 0 for a scroll starting at rest), so that a
+// retargeted animation keeps its speed.
+type scrollAnim struct {
+	on       bool
+	ds       *docState
+	from, to float64
+	start    time.Time
+	dur      time.Duration
+	slope    float64
+}
+
+// Chromium's ScrollOffsetAnimationCurve for wheel scrolls (inverse-delta
+// duration): 12 frames (60 Hz) up to 120 px, falling to 6 frames at
+// 480 px and beyond.
+func smoothDuration(delta float64) time.Duration {
+	const rampStart, rampEnd, minFrames, maxFrames = 120.0, 480.0, 6.0, 12.0
+	slope := (minFrames - maxFrames) / (rampEnd - rampStart)
+	f := math.Max(minFrames, math.Min(maxFrames, maxFrames+(math.Abs(delta)-rampStart)*slope))
+	return time.Duration(f / 60 * float64(time.Second))
+}
+
+// at returns the animated offset at time now and whether the animation
+// has ended.
+func (a *scrollAnim) at(now time.Time) (float64, bool) {
+	t := float64(now.Sub(a.start)) / float64(a.dur)
+	if !(t < 1) || a.dur <= 0 {
+		return a.to, true
+	}
+	t = math.Max(0, t)
+	var f float64
+	if a.slope == 0 {
+		f = cubicBezier(0.42, 0, 0.58, 1, t) // ease-in-out
+	} else {
+		// Hermite curve: initial slope a.slope, ends at rest
+		f = (t*t*t-2*t*t+t)*a.slope + (-2*t*t*t + 3*t*t)
+	}
+	return a.from + (a.to-a.from)*f, false
+}
+
+// velocity is the animation's speed (CSS px/s) at now.
+func (a *scrollAnim) velocity(now time.Time) float64 {
+	const h = 4 * time.Millisecond
+	y0, _ := a.at(now.Add(-h))
+	y1, _ := a.at(now)
+	return (y1 - y0) / h.Seconds()
+}
+
+// cubicBezier evaluates the CSS cubic-bezier(x1, y1, x2, y2) timing
+// function at t (0..1).
+func cubicBezier(x1, y1, x2, y2, t float64) float64 {
+	bez := func(p1, p2, s float64) float64 {
+		return 3*(1-s)*(1-s)*s*p1 + 3*(1-s)*s*s*p2 + s*s*s
+	}
+	lo, hi := 0.0, 1.0
+	for i := 0; i < 40; i++ { // x is monotonic in s for 0 <= x1, x2 <= 1
+		m := (lo + hi) / 2
+		if bez(x1, x2, m) < t {
+			lo = m
+		} else {
+			hi = m
+		}
+	}
+	return bez(y1, y2, (lo+hi)/2)
+}
+
+// animateLocked starts (or retargets) the smooth scroll to shown offset
+// to from the current shown offset cur. cp.mu is held.
+func (cp *compositor) animateLocked(c *compCommit, cur, to float64) {
+	now := time.Now()
+	a := &cp.anim
+	slope := 0.0
+	if a.on && a.ds == c.ds && to != cur {
+		// keep the current speed: the new curve's initial slope
+		slope = a.velocity(now) * smoothDuration(to-cur).Seconds() / (to - cur)
+		slope = math.Max(0, math.Min(slope, 3))
+	}
+	*a = scrollAnim{on: true, ds: c.ds, from: cur, to: to, start: now, dur: smoothDuration(to - cur), slope: slope}
+	cp.stats.animated++
+	cp.want = true
+	cp.startLocked()
+	select {
+	case cp.wake <- struct{}{}:
+	default:
+	}
+}
+
+// stepAnimLocked moves the compositor offset to the animation's offset
+// now (whole device pixels) and reports how long until the next
+// animation frame (0: the animation is over). Without a usable commit
+// the rest of the scroll is left to the loop at once. cp.mu is held.
+func (cp *compositor) stepAnimLocked(now time.Time) time.Duration {
+	a := &cp.anim
+	if !a.on {
+		return 0
+	}
+	c := cp.c
+	if c == nil || c.noFast != "" || c.ds != a.ds {
+		// the commit is gone (the loop painted without the tile cache,
+		// a resize, ...): the rest of the scroll jumps, applied by the
+		// loop. The shown offset is the last commit's: what the loop
+		// takes plus what it has not taken yet.
+		if c != nil && c.ds == a.ds && (cp.pendDS == nil || cp.pendDS == a.ds) {
+			if shown := c.sy + cp.infl + cp.pend; a.to != shown {
+				cp.pend += a.to - shown
+				cp.pendDS = a.ds
+				cp.has.Store(true)
+				cp.wakeLoop()
+			}
+		} else if c == nil && cp.lastSY.ds == a.ds && (cp.pendDS == nil || cp.pendDS == a.ds) {
+			if shown := cp.lastSY.y + cp.pend; a.to != shown {
+				cp.pend += a.to - shown
+				cp.pendDS = a.ds
+				cp.has.Store(true)
+				cp.wakeLoop()
+			}
+		}
+		*a = scrollAnim{}
+		cp.lastSY.ds = nil
+		return 0
+	}
+	cp.lastSY.ds = nil
+	y, done := a.at(now)
+	y = math.Round(y*c.dpr) / c.dpr
+	y = math.Max(0, math.Min(y, c.maxY))
+	if cur := c.sy + cp.infl + cp.pend; y != cur {
+		cp.pend += y - cur
+		cp.pendDS = c.ds
+		cp.has.Store(true)
+		cp.want = true
+		cp.wakeLoop() // (scroll events, script: the loop takes each step)
+	}
+	if done {
+		*a = scrollAnim{}
+		return 0
+	}
+	return frameInterval
+}
+
+// wakeLoop makes the event loop take the compositor's scroll
+// (syncCompositorScroll) on its next turn.
+func (cp *compositor) wakeLoop() {
+	select {
+	case cp.p.wake <- struct{}{}:
+	default:
+	}
+}
+
+// cancelAnim stops a smooth scroll where it is (the loop scrolled the
+// viewport itself: script scrolls cancel user scroll animations).
+func (cp *compositor) cancelAnim() {
+	cp.mu.Lock()
+	cp.anim = scrollAnim{}
+	cp.lastSY.ds = nil
+	cp.mu.Unlock()
+}
+
+// animating reports whether a smooth scroll is running (idle detection).
+func (cp *compositor) animating() bool {
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	return cp.anim.on
 }
 
 // scrollLocked moves the compositor offset by d (CSS px, already
@@ -347,9 +640,15 @@ func (cp *compositor) dragging() bool {
 	return cp.drag != nil
 }
 
-func (c *compCommit) inRegion(vx, vy, docX, docY float64) bool {
+// inRegion reports whether a wheel event at viewport (vx, vy), document
+// (docX, docY) must go through the loop; skipListeners ignores the
+// regions of blocking listeners (the loop dispatched the event).
+func (c *compCommit) inRegion(vx, vy, docX, docY float64, skipListeners bool) bool {
 	for i := range c.regions {
 		r := &c.regions[i]
+		if skipListeners && r.listener {
+			continue
+		}
 		x, y := docX, docY
 		if r.viewport {
 			x, y = vx, vy
@@ -415,7 +714,10 @@ func (ds *docState) applyCompositorScroll(dy float64) {
 // mainScrolled is called when the loop scrolls the top-level viewport
 // itself (script, a wheel event it handled, scroll restoration): the
 // commit's offset is stale until the next tiled frame.
-func (p *Page) mainScrolled() { p.comp.invalidate() }
+func (p *Page) mainScrolled() {
+	p.comp.cancelAnim()
+	p.comp.invalidate()
+}
 
 // asyncWheel dispatches a wheel event the compositor already scrolled
 // for: non-cancelable, at the element under the pointer, nothing
@@ -445,6 +747,19 @@ const (
 	prepaintPerFrame = 2
 	prepaintIdle     = 3 // when no task is queued
 )
+
+// prepaintMaxAhead bounds the bands prepainted ahead of a fast scroll.
+const prepaintMaxAhead = 12
+
+// prepaintAhead is the number of bands kept rasterized ahead of a scroll
+// at speed (device px/s): prepaintBands, plus what the scroll covers in
+// prepaintLead (Chromium grows its interest rect with the scroll
+// velocity too).
+func prepaintAhead(speed float64) int {
+	const prepaintLead = 0.4 // s
+	n := prepaintBands + int(math.Ceil(speed*prepaintLead/tileBandDev))
+	return max(prepaintBands, min(n, prepaintMaxAhead))
+}
 
 // prepaintOn enables the bands painted ahead (a variable for tests that
 // count band paints).
@@ -500,6 +815,7 @@ func (p *Page) commitCompositor(ds *docState, tree *layout.Tree, scrollOnly bool
 	if c.noFast == "" {
 		wi := ds.wheelInfo(tree)
 		c.regions = wi.regions
+		c.blocking = wi.blockAll
 		if wi.all {
 			c.noFast = "blocking listener"
 		}
@@ -550,6 +866,9 @@ func (p *Page) commitCompositor(ds *docState, tree *layout.Tree, scrollOnly bool
 	cp.gen++
 	c.gen = cp.gen
 	cp.c = c
+	if cp.latchDS != ds {
+		cp.latch, cp.latchDS = time.Time{}, nil // (no reference to a previous document)
+	}
 	cp.infl = 0
 	var d *compDrag
 	if cp.drag != nil && c.noFast != "" {
@@ -658,13 +977,23 @@ func (cp *compositor) startLocked() {
 // run is the compositor goroutine: it composites a frame whenever the
 // offset moved, until the page closes.
 func (cp *compositor) run() {
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
 	for {
 		select {
 		case <-cp.p.done:
+			timer.Stop()
 			return
 		case <-cp.wake:
+		case <-timer.C:
 		}
+		cp.mu.Lock()
+		next := cp.stepAnimLocked(time.Now())
+		cp.mu.Unlock()
 		cp.frame()
+		if next > 0 {
+			timer.Reset(next)
+		}
 	}
 }
 
@@ -705,6 +1034,9 @@ func (cp *compositor) frame() {
 		}
 		cp.want = false
 		cp.stats.frames++
+		if cp.anim.on {
+			cp.stats.animFrames++
+		}
 		if missing {
 			cp.stats.checker++
 		}
@@ -899,7 +1231,8 @@ type compBar struct {
 	vw, vh  float64 // viewport size
 	cvh     float64 // client height
 	docH    float64
-	dark    bool // dark palette (the root's color-scheme, layout/colorscheme.go)
+	dark    bool                // dark palette (the root's color-scheme, layout/colorscheme.go)
+	ticks   []layout.ScrollTick // find-in-page match marks (layout.Tree.ViewportTicks)
 }
 
 // Overlay scrollbar width (layout/paintrepl.go scrollbarW); the bars are
@@ -922,7 +1255,7 @@ func viewportBar(ds *docState, t *layout.Tree) compBar {
 	if cs.OverflowY == css.OverflowScroll {
 		showY = true
 	}
-	b := compBar{vw: vp.W, vh: vp.H, cvh: cvh, docH: docH, vsb: vsb, dark: t.ViewportScrollbarDark()}
+	b := compBar{vw: vp.W, vh: vp.H, cvh: cvh, docH: docH, vsb: vsb, dark: t.ViewportScrollbarDark(), ticks: t.ViewportTicks()}
 	if vsb > 0 {
 		b.show, b.classic = true, true
 		return b
@@ -949,10 +1282,10 @@ func (b *compBar) paint(c *gfx.Canvas, dpr, sx, sy float64) {
 	c.SetTransform(m)
 	if b.classic {
 		track := geom.Rect{Min: geom.Pt(b.vw-b.vsb, 0), Max: geom.Pt(b.vw, b.vh)}
-		layout.PaintClassicScrollbar(c, track, true, b.cvh, b.docH, sy, b.dark)
+		layout.PaintClassicScrollbar(c, track, true, b.cvh, b.docH, sy, b.dark, b.ticks)
 		return
 	}
-	layout.PaintOverlayScrollbar(c, geom.RectXYWH(0, 0, b.vw, b.vh), b.docH, sy, b.dark)
+	layout.PaintOverlayScrollbar(c, geom.RectXYWH(0, 0, b.vw, b.vh), b.docH, sy, b.dark, b.ticks)
 }
 
 // ---------------------------------------------------------------------------
@@ -964,14 +1297,17 @@ func (b *compBar) paint(c *gfx.Canvas, dpr, sx, sy float64) {
 // listeners (dom.WheelListenerGen), the frames and the element scroll
 // offsets; wheelRefresh bounds what none of these keys covers.
 type wheelState struct {
-	tree     *layout.Tree
-	geo      int
-	wgen     uint64
-	escGen   uint64
-	frames   int
-	at       time.Time
-	regions  []compRegion
-	all      bool        // wheel events must all go through the loop
+	tree    *layout.Tree
+	geo     int
+	wgen    uint64
+	escGen  uint64
+	frames  int
+	at      time.Time
+	regions []compRegion
+	all     bool // wheel events must all go through the loop (limits)
+	// blockAll: a blocking listener on the window, document, root or
+	// body (compCommit.blocking)
+	blockAll bool
 	sticky   []*dom.Node // viewport-sticky elements
 	anyWheel bool
 }
@@ -1039,13 +1375,13 @@ func (ds *docState) computeWheelRegions(t *layout.Tree, ws *wheelState) {
 	if lt, ok := ds.win.(listenerTarget); ok {
 		a, b := wheelListeners(lt.Listeners())
 		ws.anyWheel = ws.anyWheel || a
-		ws.all = ws.all || b
+		ws.blockAll = ws.blockAll || b
 	}
 	for _, n := range []*dom.Node{&ds.doc.Node, ds.doc.DocumentElement(), ds.doc.Body()} {
 		if n != nil {
 			a, b := wheelListeners(n.ListenersIfAny())
 			ws.anyWheel = ws.anyWheel || a
-			ws.all = ws.all || b
+			ws.blockAll = ws.blockAll || b
 		}
 	}
 	if ws.all || t.Root == nil {
@@ -1066,14 +1402,14 @@ func (ds *docState) computeWheelRegions(t *layout.Tree, ws *wheelState) {
 	// add appends a region and returns its index; fixed content gets a
 	// second region with its viewport position right after it (and keeps
 	// the document one, in case it is fixed to a transformed ancestor)
-	add := func(r geom.Rect, fixed bool) int {
+	add := func(r geom.Rect, fixed, listener bool) int {
 		if r.Empty() || !finiteRectE(r) {
 			return -1
 		}
-		ws.regions = append(ws.regions, compRegion{r: r})
+		ws.regions = append(ws.regions, compRegion{r: r, listener: listener})
 		i := len(ws.regions) - 1
 		if fixed {
-			ws.regions = append(ws.regions, compRegion{r: shiftRect(r, -ds.scrollX, -ds.scrollY), viewport: true})
+			ws.regions = append(ws.regions, compRegion{r: shiftRect(r, -ds.scrollX, -ds.scrollY), viewport: true, listener: listener})
 		}
 		return i
 	}
@@ -1129,12 +1465,12 @@ func (ds *docState) computeWheelRegions(t *layout.Tree, ws *wheelState) {
 				}
 				if blocking && block < 0 {
 					if r, ok := border(); ok {
-						block = add(r, fixed)
+						block = add(r, fixed, true)
 					}
 				}
 				if _, isFrame := ds.frames[n]; isFrame {
 					if r, ok := border(); ok {
-						add(r, fixed)
+						add(r, fixed, false)
 					}
 				}
 				if isSC {
@@ -1143,7 +1479,7 @@ func (ds *docState) computeWheelRegions(t *layout.Tree, ws *wheelState) {
 					contain := cs.OverscrollBehaviorX != css.OverscrollBehaviorAuto || cs.OverscrollBehaviorY != css.OverscrollBehaviorAuto
 					if user || contain {
 						if r, ok := border(); ok {
-							add(r, fixed)
+							add(r, fixed, false)
 						}
 					}
 				}
@@ -1260,4 +1596,60 @@ func (ds *docState) stickyRange(t *layout.Tree, nodes []*dom.Node, maxY float64)
 	hi = sy + search(1, maxY-sy)
 	lo = sy - search(-1, sy)
 	return lo, hi
+}
+
+// ScrollStats are counters of the page's threaded scrolling, for
+// debugging fallbacks to the event loop (Doc.ScrollStats).
+type ScrollStats struct {
+	TiledFrames, DirectFrames int
+	// Fallback: frames not painted from the tile cache, by reason (a
+	// blur filter, fixed content overlapped by scrolling content, ...):
+	// while they are, the compositor cannot scroll
+	Fallback map[string]int
+	// CompositorScrolls: wheel events scrolled by the compositor;
+	// Declined: wheel events left to the loop, by reason
+	CompositorScrolls int
+	Declined          map[string]int
+	// CompositorFrames presented by the compositor, Checkerboard of them
+	// with bands missing (white), Animated smooth scrolls
+	CompositorFrames, Checkerboard, Animated int
+}
+
+// String formats the counters on one line.
+func (s ScrollStats) String() string {
+	m := func(x map[string]int) string {
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		var b strings.Builder
+		for i, k := range keys {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			fmt.Fprintf(&b, "%s: %d", k, x[k])
+		}
+		return "{" + b.String() + "}"
+	}
+	return fmt.Sprintf("tiled %d direct %d fallback %s compositor scrolls %d declined %s frames %d checkerboard %d animated %d",
+		s.TiledFrames, s.DirectFrames, m(s.Fallback), s.CompositorScrolls, m(s.Declined), s.CompositorFrames, s.Checkerboard, s.Animated)
+}
+
+// ScrollStats returns the threaded scrolling counters of the page (loop
+// goroutine: use Page.Do).
+func (d *Doc) ScrollStats() ScrollStats {
+	if d.ds == nil {
+		return ScrollStats{}
+	}
+	p := d.ds.p
+	ts := &p.tiles.stats
+	st := ScrollStats{TiledFrames: ts.frames, DirectFrames: ts.direct, Fallback: maps.Clone(ts.fallback)}
+	cp := &p.comp
+	cp.mu.Lock()
+	st.CompositorScrolls = cp.stats.fast + cp.stats.acked
+	st.Declined = maps.Clone(cp.stats.declined)
+	st.CompositorFrames, st.Checkerboard, st.Animated = cp.stats.frames, cp.stats.checker, cp.stats.animated
+	cp.mu.Unlock()
+	return st
 }

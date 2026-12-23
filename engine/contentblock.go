@@ -7,7 +7,6 @@ import (
 	"errors"
 	"html"
 	"net/url"
-	"strings"
 	"sync/atomic"
 
 	"browser/contentblock"
@@ -32,7 +31,11 @@ type pageCB struct {
 	blockDoc   *docState
 	blockToken string
 	blockURL   *url.URL
+	blockHost  string // the host the blocking rule matched (a redirect hop's)
 	blockInit  *url.URL
+	pick       pickState   // the element picker (contentblock_picker.go)
+	listening  atomic.Bool // OnEngineChange registered
+	engStale   atomic.Bool
 }
 
 // docCB is the per-document state (docState.cb).
@@ -45,7 +48,28 @@ type docCB struct {
 	textSheet   *css.Stylesheet
 	cosmSheets  []*css.Stylesheet
 	frameParent *url.URL
+	// eng is the engine cosm was built from: when the blocker installs
+	// another (the user's filters changed, lists updated) cbFlush builds
+	// the document's cosmetic state again
+	eng *contentblock.Engine
+	// hidden are elements the browser hides (cbHidden*): collapsed
+	// blocked images and frames, zapped elements
+	hidden map[*dom.Node]uint8
+	// blockedImgs are image URLs the blocker refused (collapse)
+	blockedImgs map[string]bool
+	// previewSheet is the element picker's preview, pickSheets the
+	// filters it created on this page (until the engine has them)
+	previewSheet *css.Stylesheet
+	pickSheets   []*css.Stylesheet
 }
+
+// Reasons an element is hidden by the browser (docCB.hidden).
+const (
+	cbHiddenCollapsed = 1 << iota // a blocked image or frame (uBO's collapsing)
+	cbHiddenZapped                // the element zapper
+)
+
+const maxCBHidden = 4096
 
 const maxCBPending = 2048
 
@@ -68,6 +92,21 @@ func (p *Page) cbDocContext(ctx context.Context, u *url.URL, parent *docState, i
 	svc := p.contentBlocker()
 	if svc == nil {
 		return ctx, nil
+	}
+	if p.cb.listening.CompareAndSwap(false, true) {
+		// the user's filters or the lists changed: open documents apply
+		// the new engine's cosmetic filters at their next layout
+		svc.OnEngineChange(func() bool {
+			if p.cb.engStale.Swap(true) {
+				return true
+			}
+			return p.post("contentblock", func() {
+				p.cb.engStale.Store(false)
+				for _, ds := range p.allDocs() {
+					ds.cbFlush()
+				}
+			})
+		})
 	}
 	pg := svc.NewPage(u, p.cbBlockedNotify)
 	return contentblock.WithPage(ctx, pg), pg
@@ -117,10 +156,154 @@ func (ds *docState) cbInit(parent *docState) {
 			}
 		}
 	}
+	if svc := ds.p.contentBlocker(); svc != nil {
+		ds.cb.eng = svc.Engine()
+	}
 	ds.cb.cosm = ds.cb.page.Cosmetic(u, pu)
 	if ds.cb.cosm != nil {
 		ds.applyUserSheets()
 	}
+	// elements the browser hides (collapsed blocked images and frames,
+	// zapped elements) get display: none after the cascade; nothing in
+	// the DOM changes
+	if ds.res != nil {
+		prev := ds.res.Override
+		ds.res.Override = func(n *dom.Node, cs *css.ComputedStyle) *css.ComputedStyle {
+			if prev != nil {
+				if o := prev(n, cs); o != nil {
+					cs = o
+				}
+			}
+			if len(ds.cb.hidden) == 0 || ds.cb.hidden[n] == 0 || cs == nil || cs.Display == css.DisplayNone {
+				return cs
+			}
+			c := cs.Clone()
+			c.Display = css.DisplayNone
+			return c
+		}
+	}
+}
+
+// cbHide hides (on) or shows again element n for reason why.
+func (ds *docState) cbHide(n *dom.Node, why uint8, on bool) {
+	if n == nil || n.Type != dom.ElementNode || n == ds.doc.DocumentElement() || n == ds.doc.Body() {
+		return
+	}
+	old := ds.cb.hidden[n]
+	nv := old &^ why
+	if on {
+		if ds.cb.hidden == nil {
+			ds.cb.hidden = map[*dom.Node]uint8{}
+		}
+		if old == 0 && len(ds.cb.hidden) >= maxCBHidden {
+			return
+		}
+		nv = old | why
+	}
+	if nv == old {
+		return
+	}
+	if nv == 0 {
+		delete(ds.cb.hidden, n)
+	} else {
+		ds.cb.hidden[n] = nv
+	}
+	if (old == 0) != (nv == 0) {
+		ds.res.InvalidateElements([]*dom.Node{n})
+		ds.p.dirty = true
+	}
+}
+
+// cbCollapse hides the box of an element whose resource the blocker
+// refused, as uBO collapses blocked images and frames: only <img>,
+// <iframe>, <frame>, <embed> and <object> elements, only while blocking
+// applies to the page.
+func (ds *docState) cbCollapse(el *dom.Node) {
+	if el == nil || ds.cb.page == nil || !ds.cb.page.Enabled() {
+		return
+	}
+	switch {
+	case el.IsHTMLElement("img"), el.IsHTMLElement("iframe"), el.IsHTMLElement("frame"),
+		el.IsHTMLElement("embed"), el.IsHTMLElement("object"):
+		ds.cbHide(el, cbHiddenCollapsed, true)
+	}
+}
+
+// cbImagesFailed is called when the image at key failed to load for
+// nodes: a blocked request collapses the <img> elements still showing
+// it (images.go).
+func (ds *docState) cbImagesFailed(key string, err error, nodes []*dom.Node) {
+	if !errors.Is(err, netload.ErrBlockedByClient) {
+		return
+	}
+	if ds.cb.blockedImgs == nil {
+		ds.cb.blockedImgs = map[string]bool{}
+	}
+	if len(ds.cb.blockedImgs) < maxCBHidden {
+		ds.cb.blockedImgs[key] = true
+	}
+	for _, n := range nodes {
+		ds.cbImageBroken(n, key)
+	}
+}
+
+// cbImageBroken collapses an <img> whose current request key is a
+// blocked image (also when a later element reuses the failed entry).
+func (ds *docState) cbImageBroken(n *dom.Node, key string) {
+	if !ds.cb.blockedImgs[key] || !n.IsHTMLElement("img") {
+		return
+	}
+	if cur, ok := ds.imgCurrent(n); ok && cur == key {
+		ds.cbCollapse(n)
+	}
+}
+
+// cbDrop removes the cosmetic filtering of a document the engine builds
+// itself at a web URL (the PDF viewer): list rules must not hide its
+// controls.
+func (ds *docState) cbDrop() {
+	if ds.cb.cosm == nil && ds.cb.previewSheet == nil && len(ds.cb.pickSheets) == 0 {
+		return
+	}
+	ds.cb.cosm, ds.cb.previewSheet, ds.cb.pickSheets, ds.cb.page = nil, nil, nil, nil
+	ds.applyUserSheets()
+	ds.res.InvalidateStyles()
+}
+
+// cbRefresh builds the document's cosmetic state again from the
+// blocker's current engine (the user's filters changed): the elements
+// already in the document are noted again.
+func (ds *docState) cbRefresh(eng *contentblock.Engine) {
+	ds.cb.eng = eng
+	if ds.cb.page == nil || ds.url == nil {
+		return
+	}
+	u, pu := ds.url, (*url.URL)(nil)
+	if ds.parent != nil {
+		pu = ds.parent.url
+		if u.Scheme == "about" || u.Scheme == "data" || u.Scheme == "blob" {
+			u, pu = ds.parent.url, nil
+			if ds.parent.parent != nil {
+				pu = ds.parent.parent.url
+			}
+		}
+	}
+	ds.cb.cosm = ds.cb.page.Cosmetic(u, pu)
+	ds.cb.pending, ds.cb.pendingAll = ds.cb.pending[:0], false
+	if ds.cb.cosm != nil && ds.doc != nil {
+		n := 0
+		ds.doc.Node.Walk(func(e *dom.Node) bool {
+			if e.Type == dom.ElementNode {
+				ds.cbNote(e)
+			}
+			n++
+			return n < 1_000_000
+		})
+	}
+	ds.cb.pending, ds.cb.pendingAll = ds.cb.pending[:0], false
+	ds.applyUserSheets()
+	ds.res.InvalidateStyles()
+	ds.p.dirty = true
 }
 
 // applyUserSheets installs the document's user-origin sheets: the
@@ -136,6 +319,10 @@ func (ds *docState) applyUserSheets() {
 	if ds.cb.cosm != nil {
 		ds.cb.cosmSheets = ds.cb.cosm.Sheets()
 		sheets = append(sheets, ds.cb.cosmSheets...)
+	}
+	sheets = append(sheets, ds.cb.pickSheets...)
+	if ds.cb.previewSheet != nil {
+		sheets = append(sheets, ds.cb.previewSheet)
 	}
 	if len(sheets) == 0 && !ds.cb.sheetsSet {
 		return
@@ -218,6 +405,14 @@ func (ds *docState) cbNote(e *dom.Node) {
 // cbFlush injects the keyed selectors activated since the last flush
 // (before style is computed: layoutTree).
 func (ds *docState) cbFlush() {
+	if ds.cb.eng != nil {
+		if svc := ds.p.contentBlocker(); svc != nil {
+			if e := svc.Engine(); e != ds.cb.eng {
+				ds.cbRefresh(e)
+				return
+			}
+		}
+	}
 	c := ds.cb.cosm
 	if c == nil || !c.Pending() {
 		return
@@ -246,19 +441,32 @@ func (ds *docState) cbFlush() {
 // cbBlockPageHTML builds the page shown instead of a document blocked by
 // a $document rule (like uBlock Origin's strict blocking page) and arms
 // the single-use token of its "Proceed" link (cbProceed).
-func (p *Page) cbBlockPageHTML(ds *docState, u *url.URL, initiator *url.URL) string {
+func (p *Page) cbBlockPageHTML(ds *docState, u *url.URL, initiator *url.URL, err error) string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return errorPageHTML(u.String(), netload.ErrBlockedByClient)
 	}
+	// the URL the rule matched: a redirect hop's when the navigation was
+	// redirected to a blocked site
+	blocked := u
+	var be *netload.BlockedError
+	if errors.As(err, &be) && be.URL != nil {
+		blocked = be.URL
+	}
 	p.cb.blockDoc, p.cb.blockToken, p.cb.blockURL, p.cb.blockInit = ds, hex.EncodeToString(b[:]), u, initiator
-	filter := ""
+	p.cb.blockHost = blocked.Hostname()
+	// the list is named, never the rule's text (a list could write
+	// anything in a regular expression)
+	list := ""
 	if svc := p.contentBlocker(); svc != nil {
-		filter = svc.DocumentFilter(u)
+		list = svc.DocumentList(blocked)
 	}
 	var fl string
-	if filter != "" {
-		fl = `<p>Matching filter: <code>` + html.EscapeString(truncateUTF8(filter, 200)) + `</code></p>`
+	if list != "" {
+		fl = `<p>Blocked by: ` + html.EscapeString(list) + `</p>`
+	}
+	if blocked != u {
+		fl = `<p>The page redirected to <code>` + html.EscapeString(truncateUTF8(blocked.Redacted(), 512)) + `</code></p>` + fl
 	}
 	return `<!DOCTYPE html><html><head><title>Page blocked</title><style>
 body{font-family:sans-serif;background:#f5f5f7;color:#222;margin:0}
@@ -289,7 +497,11 @@ func (p *Page) cbProceed(req navRequest, u *url.URL) {
 	p.cb.blockToken = ""
 	ds.consumeActivation()
 	target := p.cb.blockURL
-	svc.AllowDocument(target.Hostname())
+	host := p.cb.blockHost
+	if host == "" {
+		host = target.Hostname()
+	}
+	svc.AllowDocument(host)
 	init := p.cb.blockInit
 	req2 := navRequest{url: target.String(), replace: true}
 	if init != nil {
@@ -299,7 +511,8 @@ func (p *Page) cbProceed(req navRequest, u *url.URL) {
 	p.notifyURL(false)
 }
 
-// isBlockedByClient reports a content-blocking error.
+// isBlockedByClient reports a content-blocking error (errors.Is only: a
+// server can put the error's text in a malformed Location header).
 func isBlockedByClient(err error) bool {
-	return err != nil && (errors.Is(err, netload.ErrBlockedByClient) || strings.Contains(err.Error(), netload.ErrBlockedByClient.Error()))
+	return err != nil && errors.Is(err, netload.ErrBlockedByClient)
 }

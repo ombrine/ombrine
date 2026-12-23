@@ -1,0 +1,51 @@
+{
+  "title": "Nested column flex containers with height:100% shrink to fit a sibling: percentage heights resolve against an indefinite size when measuring the content size suggestion",
+  "source": "dogfood reduction (government site search-result cards)",
+  "probes": [
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#e1"
+    },
+    {
+      "layout": "#f1"
+    },
+    {
+      "layout": "#c2"
+    },
+    {
+      "layout": "#e2"
+    },
+    {
+      "layout": "#c3"
+    },
+    {
+      "layout": "#e3"
+    },
+    {
+      "layout": "#c4"
+    },
+    {
+      "layout": "#st4"
+    },
+    {
+      "layout": "#ti4"
+    },
+    {
+      "layout": "#e4"
+    },
+    {
+      "layout": "#c7"
+    },
+    {
+      "layout": "#e7"
+    },
+    {
+      "layout": "#c8"
+    },
+    {
+      "layout": "#e8"
+    }
+  ]
+}

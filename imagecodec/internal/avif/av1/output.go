@@ -8,6 +8,16 @@ import (
 // postFilter runs decode_frame_wrapup's in-loop filters (loop filter,
 // CDEF, superres upscaling, loop restoration) and returns the final planes.
 func (d *decoder) postFilter() ([3][]uint16, [3]int, error) {
+	if r := d.postRows; r != nil {
+		d.postRows = nil
+		planes, strides := r.Planes()
+		return planes, strides, nil
+	}
+	return post.Apply(d.postFrame())
+}
+
+// postFrame returns the post filter input for the current frame.
+func (d *decoder) postFrame() *post.Frame {
 	s := d.seq
 	f := &d.fh
 	fs := d.frame
@@ -61,7 +71,7 @@ func (d *decoder) postFilter() ([3][]uint16, [3]int, error) {
 	if d.vs != nil {
 		pf.Cache = &d.vs.post
 	}
-	return post.Apply(pf)
+	return pf
 }
 
 // applyFilmGrain applies film grain synthesis (7.18.3) to fr in place when

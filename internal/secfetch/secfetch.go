@@ -154,11 +154,31 @@ func SerializedOrigin(o origin.Origin) string { return o.Serialize() }
 // Fetch performs req with the Fetch Standard's policy. It may be called
 // from any goroutine.
 func Fetch(ctx context.Context, l *netload.Loader, req Request) (*Response, error) {
+	r, _, err := doFetch(ctx, l, req, false)
+	return r, err
+}
+
+// FetchStream is Fetch for a body that is streamed (media): every hop
+// gets the same policy, and the final response's body continues in the
+// returned stream (nil when it was complete in Response.Body). The
+// caller closes the stream.
+func FetchStream(ctx context.Context, l *netload.Loader, req Request) (*Response, *netload.Stream, error) {
+	return doFetch(ctx, l, req, true)
+}
+
+func doFetch(ctx context.Context, l *netload.Loader, req Request, stream bool) (_ *Response, _ *netload.Stream, retErr error) {
+	var hop *netload.Stream // body stream of the current hop (stream mode)
+	defer func() {
+		// a policy failure after the hop was opened
+		if hop != nil && retErr != nil {
+			hop.Close()
+		}
+	}()
 	if l == nil {
-		return nil, errors.New("secfetch: no loader")
+		return nil, nil, errors.New("secfetch: no loader")
 	}
 	if req.URL == nil {
-		return nil, netload.ErrNilURL
+		return nil, nil, netload.ErrNilURL
 	}
 	method := req.Method
 	switch strings.ToUpper(method) {
@@ -195,14 +215,14 @@ func Fetch(ctx context.Context, l *netload.Loader, req Request) (*Response, erro
 			// redirects never lead here (netload refuses them)
 		case same && tainting == Basic:
 		case req.Mode == SameOrigin:
-			return nil, policyErr("Request mode is \"same-origin\" but the URL's origin is not same as the request origin %s.", serialized(req.Origin, taintedOrigin))
+			return nil, nil, policyErr("Request mode is \"same-origin\" but the URL's origin is not same as the request origin %s.", serialized(req.Origin, taintedOrigin))
 		case req.Mode == NoCORS:
 			if req.Redirect != netload.RedirectFollow {
-				return nil, policyErr("no-cors requests must follow redirects")
+				return nil, nil, policyErr("no-cors requests must follow redirects")
 			}
 			tainting = Opaque
 		case !httpish:
-			return nil, policyErr("Cross origin requests are only supported for HTTP.")
+			return nil, nil, policyErr("Cross origin requests are only supported for HTTP.")
 		default:
 			tainting = CORSOK
 		}
@@ -214,7 +234,7 @@ func Fetch(ctx context.Context, l *netload.Loader, req Request) (*Response, erro
 		}
 		if httpish && tainting == CORSOK && (req.ForcePreflight || !IsSimpleMethod(method) || len(unsafe) > 0) {
 			if err := preflight(ctx, l, &req, cur, method, unsafe, ser); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		lr := netload.Request{
@@ -231,45 +251,53 @@ func Fetch(ctx context.Context, l *netload.Loader, req Request) (*Response, erro
 			// an opaque origin is cross-site with everything (SameSite)
 			lr.TopLevel = nullSite
 		}
-		resp, err := l.Fetch(ctx, lr)
+		var resp *netload.Response
+		var err error
+		if stream {
+			resp, hop, err = l.FetchStream(ctx, lr)
+		} else {
+			resp, err = l.Fetch(ctx, lr)
+		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if resp.URL != nil && resp.URL.String() != cur.String() && len(resp.URLList) <= 1 {
 			// an upgrade netload applied that upgradedURL did not
 			// predict: the response URL is the current URL
 			if same && !origin.SameOriginURL(req.Origin, resp.URL) && tainting == Basic {
-				return nil, policyErr("request was upgraded to another origin")
+				return nil, nil, policyErr("request was upgraded to another origin")
 			}
 			cur = netload.StripFragment(resp.URL)
 		}
 		urlList = append(urlList, cur)
 		if tainting == CORSOK {
 			if err := Check(resp.Header, ser, req.Credentials == CredInclude); err != nil {
-				return nil, policyErr("Access to resource at '%s' from origin '%s' has been blocked by CORS policy: %s", redact(req.URL), ser, err.Error())
+				return nil, nil, policyErr("Access to resource at '%s' from origin '%s' has been blocked by CORS policy: %s", redact(req.URL), ser, err.Error())
 			}
 		}
 		loc := resp.Header.Get("Location")
 		if httpish && isRedirectStatus(resp.Status) && loc != "" {
 			switch req.Redirect {
 			case netload.RedirectError:
-				return nil, netload.ErrRedirect
+				return nil, nil, netload.ErrRedirect
 			case netload.RedirectManual:
 				resp.URLList = urlList
-				return &Response{Response: resp, Tainting: tainting, TaintedOrigin: taintedOrigin}, nil
+				s := hop
+				hop = nil
+				return &Response{Response: resp, Tainting: tainting, TaintedOrigin: taintedOrigin}, s, nil
 			}
 			if redirects >= maxRedirects {
-				return nil, netload.ErrTooManyRedirects
+				return nil, nil, netload.ErrTooManyRedirects
 			}
 			next, err := netload.Resolve(cur, loc)
 			if err != nil {
-				return nil, fmt.Errorf("%w: %v", netload.ErrBadRedirect, err)
+				return nil, nil, fmt.Errorf("%w: %v", netload.ErrBadRedirect, err)
 			}
 			if s := strings.ToLower(next.Scheme); s != "http" && s != "https" {
-				return nil, fmt.Errorf("%w: %s", netload.ErrBadRedirect, s)
+				return nil, nil, fmt.Errorf("%w: %s", netload.ErrBadRedirect, s)
 			}
 			if next.User != nil && (tainting == CORSOK || req.Dest != netload.DestDocument && req.Dest != netload.DestIframe) {
-				return nil, netload.ErrCredentialsInURL
+				return nil, nil, netload.ErrCredentialsInURL
 			}
 			crossHop := !origin.FromURL(cur).SameOrigin(origin.FromURL(next))
 			if crossHop && !origin.SameOriginURL(req.Origin, cur) {
@@ -295,6 +323,10 @@ func Fetch(ctx context.Context, l *netload.Loader, req Request) (*Response, erro
 			if crossHop {
 				header.Del("Authorization")
 			}
+			if hop != nil {
+				hop.Close() // a redirect's body is not read
+				hop = nil
+			}
 			cur = next
 			continue
 		}
@@ -303,7 +335,9 @@ func Fetch(ctx context.Context, l *netload.Loader, req Request) (*Response, erro
 		resp.URL = &final
 		resp.URLList = urlList
 		resp.Redirected = redirects > 0
-		return &Response{Response: resp, Tainting: tainting, TaintedOrigin: taintedOrigin}, nil
+		s := hop
+		hop = nil
+		return &Response{Response: resp, Tainting: tainting, TaintedOrigin: taintedOrigin}, s, nil
 	}
 }
 

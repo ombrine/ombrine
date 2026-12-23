@@ -1,0 +1,18 @@
+{
+  "title": "A viewBox-only <svg>/<img> with a percentage width contributes the 300px default object width (clamped by max-width) to a shrink-to-fit container; with an auto width it contributes 0",
+  "source": "dogfood reduction (government site header logo: injected responsive <svg> in a flex item)",
+  "probes": [
+    {"layout": "#s1"},
+    {"layout": "#v1"},
+    {"layout": "#s2"},
+    {"layout": "#v2"},
+    {"layout": "#s3"},
+    {"layout": "#v3"},
+    {"layout": "#a1"},
+    {"layout": "#b2"},
+    {"layout": "#a2"},
+    {"layout": "#b3"},
+    {"layout": "#a4"},
+    {"layout": "#b5"}
+  ]
+}

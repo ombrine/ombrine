@@ -1,0 +1,14 @@
+    • disc item
+    • second
+         ◦ nested circle
+              • square
+
+   1. first
+   2. second
+   3. third
+
+   i. nine
+   j. ten
+
+ Term
+      Definition of the term

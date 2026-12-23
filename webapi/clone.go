@@ -189,12 +189,17 @@ type serState struct {
 	bytes int64
 	ports []*portCore // transferred MessagePorts (messaging.go)
 	slab  []sval      // svals are allocated in blocks (cloning many small objects)
+	slabN int         // size of the last block
 }
 
 // newSval returns a zero sval of the serialization.
 func (st *serState) newSval(kind byte) *sval {
 	if len(st.slab) == 0 {
-		st.slab = make([]sval, 128)
+		// blocks grow from 2 to 128 svals: most messages are a single
+		// primitive (schedulers post one per task), and a whole message's
+		// block stays alive while it is queued
+		st.slabN = min(max(2*st.slabN, 2), 128)
+		st.slab = make([]sval, st.slabN)
 	}
 	s := &st.slab[0]
 	st.slab = st.slab[1:]

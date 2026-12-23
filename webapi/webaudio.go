@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"math"
 	"sync"
+	"weak"
 
 	"browser/dom"
 	"browser/js"
@@ -349,8 +350,16 @@ func (w *Window) installWebAudio() {
 		p, resolve, reject := w.NewPromise()
 		rate := h.ctx.SampleRate()
 		go func() {
+			waDecodeSem <- struct{}{} // bounded concurrent decodes (M4)
 			buf, err := webaudio.DecodeAudioData(cp, rate)
+			<-waDecodeSem
 			w.Post("webaudio", func() {
+				if err == nil && !w.waFits(waBufferBytes(buf.Channels(), buf.Length)) {
+					buf, err = nil, errors.New("not enough memory for the decoded audio")
+				}
+				if err == nil {
+					w.waChargeBuffer(buf)
+				}
 				if err != nil {
 					ev := w.ErrorValue(waErr(err))
 					if failure != nil {
@@ -479,10 +488,16 @@ func (w *Window) installWebAudio() {
 			c.Need(3)
 			ch, length, rate = int(c.ULong(0)), int(c.ULong(1)), c.Num(2)
 		}
+		// the render target is reserved up front (security review 3, M4)
+		if !w.waFits(waBufferBytes(ch, length)) {
+			c.Throw(DOMErr("NotSupportedError", "Failed to construct 'OfflineAudioContext': not enough memory for the rendered buffer."))
+		}
 		ctx, err := webaudio.NewOfflineContext(ch, length, rate, func(fn func()) { w.Post("webaudio", fn) })
 		if err != nil {
 			c.Throw(DOMErr("NotSupportedError", "Failed to construct 'OfflineAudioContext': invalid number of channels, length or sample rate."))
 		}
+		wc := weak.Make(ctx)
+		w.waCharge(waBufferBytes(ch, length), func() bool { return wc.Value() != nil })
 		w.waInitContext(c.This.Object(), ctx, true)
 		return js.Undefined
 	}, 3)
@@ -500,6 +515,7 @@ func (w *Window) installWebAudio() {
 				reject(w.ErrorValue(waErr(err)))
 				return
 			}
+			w.waChargeBuffer(b)
 			bv := w.rt.NewHostObject(w.classes["AudioBuffer"].JS, newAudioBufferHost(b)).Value()
 			h.rendered = bv
 			ev := dom.NewEvent("complete", false, false)
@@ -1069,10 +1085,15 @@ func (w *Window) installWebAudio() {
 		if v := c.Get(o, "numberOfChannels"); !v.IsUndefined() {
 			ch = int(toUint32(w.toNum(v)))
 		}
-		b, err := webaudio.NewBuffer(ch, int(toUint32(w.toNum(lv))), w.toNum(rv))
+		length := int(toUint32(w.toNum(lv)))
+		if !w.waFits(waBufferBytes(ch, length)) {
+			c.Throw(DOMErr("NotSupportedError", "Failed to construct 'AudioBuffer': not enough memory for the buffer."))
+		}
+		b, err := webaudio.NewBuffer(ch, length, w.toNum(rv))
 		if err != nil {
 			c.Throw(DOMErr("NotSupportedError", "Failed to construct 'AudioBuffer': invalid number of channels, length or sample rate."))
 		}
+		w.waChargeBuffer(b)
 		c.This.Object().SetHost(newAudioBufferHost(b))
 		return js.Undefined
 	}, 1)
@@ -1389,10 +1410,14 @@ func (h *audioNodeHost) loopState() (bool, float64, float64) {
 
 // waNewBuffer implements createBuffer.
 func (w *Window) waNewBuffer(c *Call, ch, length int, rate float64) js.Value {
+	if !w.waFits(waBufferBytes(ch, length)) {
+		c.Throw(DOMErr("NotSupportedError", "Failed to execute 'createBuffer' on 'BaseAudioContext': not enough memory for the buffer."))
+	}
 	b, err := webaudio.NewBuffer(ch, length, rate)
 	if err != nil {
 		c.Throw(DOMErr("NotSupportedError", "Failed to execute 'createBuffer' on 'BaseAudioContext': invalid number of channels, length or sample rate."))
 	}
+	w.waChargeBuffer(b)
 	return w.rt.NewHostObject(w.classes["AudioBuffer"].JS, newAudioBufferHost(b)).Value()
 }
 

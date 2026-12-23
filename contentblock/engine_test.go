@@ -95,8 +95,8 @@ func TestNetworkBasics(t *testing.T) {
 
 func TestUnsupportedOptionsIgnored(t *testing.T) {
 	e := build(t, `
-||redirect.example^$script,redirect=noop.js
-||removeparam.example^$removeparam=utm_source
+||redirect.example^$script,redirect=no-such-resource.js
+||removeparam.example^$removeparam=~utm_source
 ||csp.example^$csp=script-src 'none'
 ||popup.example^$popup
 ||method.example^$method=post
@@ -112,7 +112,8 @@ func TestUnsupportedOptionsIgnored(t *testing.T) {
 		{"https://method.example/a", TypeXHR, "x.com", true, false},
 		{"https://mixed.example/a.js", TypeScript, "x.com", true, true},
 		{"https://mixed.example/a.png", TypeImage, "x.com", true, false},
-		{"https://entity.example/a.js", TypeScript, "google.com", true, false},
+		{"https://entity.example/a.js", TypeScript, "google.com", true, true}, // entities are supported now
+		{"https://entity.example/a.js", TypeScript, "example.com", true, false},
 		{"https://header.example/a.js", TypeScript, "x.com", true, false},
 	})
 }

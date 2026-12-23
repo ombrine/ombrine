@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>IntersectionObserver scrollMargin variants</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}
+.sc{height:400px;overflow:auto;position:absolute;top:0;width:150px}
+.row{height:50px;box-sizing:border-box;border-bottom:1px solid #ccc}
+.row.seen{background:#0c0}
+#nest{overflow:visible;height:auto}
+#inner{height:300px;overflow:auto}
+#abs{position:relative}
+.free{position:absolute;left:0;width:20px;height:20px}
+</style></head>
+<body>
+<div class="sc" id="pct" style="left:0"></div>
+<div class="sc" id="hid" style="left:160px;overflow:hidden"></div>
+<div class="sc" id="clipx" style="left:320px;overflow:clip"></div>
+<div class="sc" id="outer" style="left:480px"><div id="inner"></div></div>
+<div class="sc" id="absrel" style="left:640px"></div>
+<div class="sc" id="neg" style="left:800px"></div>
+<script>
+var R = {};
+function rows(el, n) { for (var i = 0; i < n; i++) { var r = document.createElement('div'); r.className = 'row'; el.appendChild(r) } return [].slice.call(el.children) }
+function watch(name, targets, opts) {
+  R[name] = 0;
+  var io = new IntersectionObserver(function (es) { es.forEach(function (e) { if (e.isIntersecting) R[name]++ }) }, opts);
+  targets.forEach(function (t) { io.observe(t) });
+  return io;
+}
+// percentages of the scroller's size, explicit root
+watch('pct', rows(document.getElementById('pct'), 40), {root: document.getElementById('pct'), scrollMargin: '10% 0px'});
+// overflow:hidden is a scroll container (implicit root)
+watch('hid', rows(document.getElementById('hid'), 40), {scrollMargin: '100px'});
+// overflow:clip is not: scrollMargin does not expand its clip
+watch('clipx', rows(document.getElementById('clipx'), 40), {scrollMargin: '100px'});
+// nested scrollers: both scrollports expanded
+watch('nested', rows(document.getElementById('inner'), 40), {scrollMargin: '50px'});
+// abspos boxes inside a scroller, positioned past its end
+var ar = document.getElementById('absrel');
+var frees = [];
+for (var i = 0; i < 6; i++) { var f = document.createElement('div'); f.className = 'free'; f.style.top = (380 + i * 40) + 'px'; ar.appendChild(f); frees.push(f) }
+ar.style.position = 'absolute';
+watch('abs', frees, {scrollMargin: '60px'});
+// negative margins shrink the scrollport
+watch('neg', rows(document.getElementById('neg'), 40), {root: document.getElementById('neg'), scrollMargin: '-100px 0px'});
+R.text = new IntersectionObserver(function () {}, {scrollMargin: '5px 10%'}).scrollMargin;
+R.def = new IntersectionObserver(function () {}).scrollMargin;
+try { new IntersectionObserver(function () {}, {scrollMargin: '5em'}); R.err = 'none' } catch (e) { R.err = e.name }
+</script>
+</body></html>

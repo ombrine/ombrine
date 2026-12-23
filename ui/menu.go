@@ -179,15 +179,16 @@ func (b *Browser) menuItems() []popItem {
 	items := []popItem{
 		{kind: itemAction, id: "newtab", label: "New tab", hint: accelLabel(false, "T"), act: func() {
 			b.closePopup()
-			b.newTab("")
-			b.focusAddress()
+			b.openNewTab() // newtab.go
 		}},
 	}
 	if b.canOpenWindows() {
-		// no private windows: every window shares the profile
 		items = append(items, popItem{kind: itemAction, id: "newwindow", label: "New window", hint: accelLabel(false, "N"), act: func() {
 			b.closePopup()
 			b.openWindow(nil, nil)
+		}}, popItem{kind: itemAction, id: "newprivate", label: "New private window", hint: accelLabel(true, "N"), act: func() {
+			b.closePopup()
+			b.openPrivateWindow() // windows.go: own in-memory profile
 		}})
 	}
 	items = append(items, []popItem{
@@ -256,7 +257,7 @@ func (b *Browser) openSettings(u string) {
 		}
 	}
 	if t == nil {
-		if c := b.cur(); c != nil && (c.url == "" || c.url == "about:blank") && !c.loading {
+		if c := b.cur(); c != nil && isNewTabURL(c.url) && !c.loading {
 			t = c
 		} else if t = b.newTab(""); t == nil {
 			return

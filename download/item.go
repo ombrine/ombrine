@@ -111,6 +111,13 @@ type Request struct {
 	// document.
 	Initiator *url.URL
 	TopLevel  *url.URL
+	// InitiatorOrigin is the serialized effective origin of the initiating
+	// document ("null" when opaque, "" when unknown: then it is derived
+	// from Initiator). about:blank and about:srcdoc documents inherit their
+	// creator's origin, which their URL does not show. It keys the
+	// automatic-download permission and decides whether a download
+	// attribute name may name the response (same origin only).
+	InitiatorOrigin string
 	// Frame marks a download started by (or for) a document in a frame.
 	// Its requests are nested navigations for cookies, like a frame's
 	// download in Chromium (which carries the frame's IsolationInfo):
@@ -135,6 +142,10 @@ type Request struct {
 	Tab           any
 	Activation    time.Time
 	UserInitiated bool
+	// SaveAs always asks where to save, whatever Prefs.AskWhereToSave
+	// says (the context menu's "Save link as…", "Save image as…" and
+	// "Save as…", like Chromium's save-as downloads).
+	SaveAs bool
 }
 
 func (r *Request) method() string {

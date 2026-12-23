@@ -1,0 +1,24 @@
+# rtc/vjb — TODO (RX, seat 6)
+
+Landed 2026-12-23: packet buffer and frame assembly (any depacketizer; raw fallback), decodability
+(key / VP8 picture id + TL0PICIDX / sequence continuity with padding), NACK scheduling, key frame
+requests (stall, overflow, NACK failure; one per second), timing and render time, playout-delay
+extension, freeze stats, A/V sync (sync.go). Fuzz: FuzzVJBInsert (per codec), FuzzSenderReport.
+
+Open:
+- M2 VP9 SVC: merge the spatial layers of one picture (PacketInfo.EndOfPicture) into one
+  decoder input, and a flexible-mode reference finder from RefDiffs; today each layer frame is
+  assembled and handed out separately under sequence continuity.
+- M2 AV1 receive: reference finding from the dependency descriptor (rtp/dd.go).
+- VP8: use LayerSync / NonReference (now in rtp.PacketInfo) so TID>0 frames after a lost
+  higher-layer frame stay decodable (today they wait for the next TL0).
+- H.264: Key comes from the depacketizer (IDR); an IDR without SPS/PPS seen should request a
+  key frame (H264NALTypes has the bits).
+- FIR when negotiated instead of PLI (Feedback.KeyFrameRequest is codec-neutral; rtc/pc picks).
+
+## From LEAD-PC (2026-12-23)
+- Raw fallback (no depacketizer): once a frame is lost for good (NACK expired) or RequestKeyFrame
+  is called, no later frame is decodable because raw mode cannot recognise key frames; delivery
+  stops for the rest of the stream. rtc/pc avoids it (test codecs now travel as VP8 payloads), but
+  a hint would help: e.g. Config.KeyFrame func(payload []byte) bool, or treat a frame whose
+  timestamp follows a PLI sent by Poll as a key frame in raw mode.

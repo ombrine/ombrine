@@ -36,10 +36,15 @@ Each container package registers a `media.ContainerFormat` from `init` (name, MI
     STREAMINFO body (no "fLaC" marker, no block header); vorbis: the three headers Xiph-laced (as
     Matroska CodecPrivate); pcm: the pcm.Format record (see media.go CodecPCM).
   - Track.Codec "" = codec we do not know: skip the track (MSE: isTypeSupported / append error).
-- Timing: AAC/MP3 priming arrives as samples with negative PTS (edit lists), drop decoded audio before
-  0; Opus: first PTS = -pre-skip with CodecDelay = pre-skip, the decoder trims CodecDelay and advances
-  its output PTS by it. Fragmented files without an edit list may start at a non-zero PTS (MSE
-  buffered ranges start there, as in Chromium).
+- Timing follows Chromium's parsers: MP4 applies the first edit-list entry to every track (AAC/MP3
+  priming and Opus pre-skip arrive with negative PTS; a leading empty edit delays the track); WebM
+  keeps raw block timestamps (Opus too; Track.CodecDelay set, durations from the Opus TOC when the
+  block has none). Audio decoders behave like Chromium's AudioDiscardHelper: trim CodecDelay (Opus:
+  max(CodecDelay, pre-skip)) from the front of the stream WITHOUT advancing the output PTS, discard
+  SeekPreRoll after a seek, trim DiscardPadding at the end; the MSE frame processor does append-window
+  trimming like Chromium. Fragmented files without an edit list may start at a non-zero PTS.
+- MP4 AV1 tracks muxed with empty_moov may carry an empty av1C: Config is nil and CodecString "av01";
+  the AV1 decoder takes the sequence header from the first key frame's OBUs.
 - Limits: media.MaxSampleSize per sample, media.MaxTracks, index sizes bounded by the input size;
   incremental parsers buffer at most one top-level element / box (bounded) and return
   `media.ErrNeedMore` on progressive sources that have not downloaded the bytes yet.
@@ -64,7 +69,7 @@ canPlayType / isTypeSupported from each decoder's registered `Caps` (profiles, b
 - Frame: planar YUV, `Y/U/V []byte` (8-bit) or `Y16/U16/V16 []uint16` (10/12-bit), `YStride`,
   `UVStride`, `ChromaShiftX/Y`, `BitDepth`, `Width/Height` (visible), `DisplayWidth/Height`
   (render size), `PTS`, `Duration`, `Color` (bitstream colour config, falling back to the container's).
-  Frames are immutable; call `Frame.Release()` when done so the decoder can recycle the buffers
+  Frames are immutable and may be copied by value (copies share one release); call `Frame.Release()` when done so the decoder can recycle the buffers
   (optional: unreleased frames are garbage collected). `Frame.Bytes()` is the budget charge.
 - Errors wrap `video.ErrCorrupt` / `ErrUnsupported` / `ErrTooLarge` (themselves wrapping the media
   sentinels); `ErrNeedKeyFrame` before the first key frame. A decoder stays usable after an error.

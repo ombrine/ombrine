@@ -130,16 +130,141 @@ type Checker struct {
 	ignored  *WordSet
 
 	mu      sync.Mutex
-	cache   map[string]bool
+	cache   checkCache
 	cacheAt [2]uint64 // personal and ignored generations of the cache
 }
 
-const maxCheckCache = 50000
+// Result-cache bounds. The cache is keyed by the selected dictionary set
+// (a small index, never the page's lang string) and the word; it holds two
+// generations (an approximate LRU: a hit in the old generation is
+// promoted, the old one is dropped when the new one is full), so it never
+// exceeds 2*maxCheckCache/2 entries or about maxCheckCacheBytes of keys.
+// Words longer than maxCachedWord bytes are checked but not cached.
+const (
+	maxCheckCache      = 50000
+	maxCheckCacheBytes = 4 << 20
+	maxCachedWord      = 256
+)
+
+type checkCache struct {
+	cur, old map[string]bool
+	curBytes int
+}
+
+func (cc *checkCache) reset() { *cc = checkCache{} }
+
+func (cc *checkCache) get(k string) (v, ok bool) {
+	if v, ok = cc.cur[k]; ok {
+		return v, true
+	}
+	if v, ok = cc.old[k]; ok {
+		delete(cc.old, k)
+		cc.put(k, v)
+	}
+	return v, ok
+}
+
+func (cc *checkCache) put(k string, v bool) {
+	if cc.cur == nil {
+		cc.cur = map[string]bool{}
+	}
+	if len(cc.cur) >= maxCheckCache/2 || cc.curBytes >= maxCheckCacheBytes/2 {
+		cc.old, cc.cur, cc.curBytes = cc.cur, map[string]bool{}, 0
+	}
+	if _, ok := cc.cur[k]; !ok {
+		cc.curBytes += len(k) + 48 // key plus map-entry overhead
+	}
+	cc.cur[k] = v
+}
+
+// bytes returns the approximate memory held by the cache keys.
+func (cc *checkCache) bytes() int {
+	n := cc.curBytes
+	for k := range cc.old {
+		n += len(k) + 48
+	}
+	return n
+}
 
 // NewChecker returns a checker over dicts (most preferred first).
 // personal and ignored may be nil.
 func NewChecker(dicts []LangDict, personal, ignored *WordSet) *Checker {
-	return &Checker{dicts: dicts, personal: personal, ignored: ignored, cache: map[string]bool{}}
+	return &Checker{dicts: dicts, personal: personal, ignored: ignored}
+}
+
+// MaxLangTag bounds a language tag accepted from documents (BCP 47's
+// longest registered well-formed tags fit; RFC 5646 section 4.4.1
+// recommends supporting at least 35 characters).
+const MaxLangTag = 35
+
+// NormalizeLang reduces a document language tag (the HTML lang
+// attribute, page-controlled and unbounded) to what dictionary selection
+// uses: the lowercase BCP 47 primary language subtag (2-3 letters) plus,
+// when present, the region subtag ("en", "en-gb", "pt-br", "es-419").
+// Script, variant, extension and private-use subtags are dropped. Tags
+// that are not well formed, or longer than MaxLangTag, give "" (= the
+// default dictionaries). Chromium never keys spell checking by the page's
+// string either: it checks against the user's enabled dictionaries.
+func NormalizeLang(tag string) string {
+	if tag == "" || len(tag) > MaxLangTag {
+		return ""
+	}
+	var parts [3]string
+	n := 0
+	start := 0
+	for i := 0; i <= len(tag); i++ {
+		if i < len(tag) {
+			c := tag[i]
+			if c != '-' && c != '_' {
+				if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
+					return ""
+				}
+				continue
+			}
+		}
+		if i == start || i-start > 8 {
+			return "" // empty or over-long subtag: not well formed
+		}
+		if n < len(parts) {
+			parts[n] = tag[start:i]
+			n++
+		}
+		start = i + 1
+	}
+	prim := parts[0]
+	if len(prim) < 2 || len(prim) > 3 || !isAlpha(prim) {
+		return ""
+	}
+	out := strings.ToLower(prim)
+	for _, p := range parts[1:n] {
+		switch {
+		case len(p) == 4 && isAlpha(p): // script: skip, region may follow
+			continue
+		case len(p) == 2 && isAlpha(p), len(p) == 3 && isDigit(p):
+			return out + "-" + strings.ToLower(p)
+		}
+		break
+	}
+	return out
+}
+
+func isAlpha(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i] | 0x20
+		if c < 'a' || c > 'z' {
+			return false
+		}
+	}
+	return true
+}
+
+func isDigit(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // Langs returns the primary tags of the loaded dictionaries.
@@ -154,32 +279,45 @@ func (c *Checker) Langs() []string {
 // dictsFor returns the dictionaries for lang: those serving the exact
 // tag, else the primary language, else all.
 func (c *Checker) dictsFor(lang string) []LangDict {
-	if lang == "" || len(c.dicts) <= 1 {
-		return c.dicts
+	ds, _ := c.selectDicts(lang)
+	return ds
+}
+
+// selectDicts returns the dictionaries for lang (normalized with
+// NormalizeLang) and a short cache key naming that dictionary set.
+func (c *Checker) selectDicts(lang string) ([]LangDict, string) {
+	if len(c.dicts) <= 1 {
+		return c.dicts, ""
 	}
-	ll := strings.ToLower(lang)
+	ll := NormalizeLang(lang)
+	if ll == "" {
+		return c.dicts, ""
+	}
 	var exact, prim []LangDict
+	var exactKey, primKey []byte
 	p := primaryLang(ll)
-	for _, d := range c.dicts {
+	for i, d := range c.dicts {
 		for _, t := range d.Langs {
-			lt := strings.ToLower(t)
+			lt := NormalizeLang(t)
 			if lt == ll {
 				exact = append(exact, d)
+				exactKey = append(exactKey, byte('A'+i%64))
 				break
 			}
 			if primaryLang(lt) == p {
 				prim = append(prim, d)
+				primKey = append(primKey, byte('A'+i%64))
 				break
 			}
 		}
 	}
 	if len(exact) > 0 {
-		return exact
+		return exact, string(exactKey)
 	}
 	if len(prim) > 0 {
-		return prim
+		return prim, string(primKey)
 	}
-	return c.dicts
+	return c.dicts, ""
 }
 
 func primaryLang(t string) string {
@@ -197,30 +335,30 @@ func (c *Checker) Check(word, lang string) bool {
 	if c.personal.Has(word) || c.ignored.Has(word) {
 		return true
 	}
-	key := lang + "\x00" + word
+	ds, set := c.selectDicts(lang)
+	if len(word) > maxCachedWord {
+		return c.check(word, ds)
+	}
+	key := set + "\x00" + word
 	pg, ig := c.personal.Gen(), c.ignored.Gen()
 	c.mu.Lock()
 	if c.cacheAt != [2]uint64{pg, ig} {
-		c.cache = map[string]bool{}
+		c.cache.reset()
 		c.cacheAt = [2]uint64{pg, ig}
 	}
-	v, ok := c.cache[key]
+	v, ok := c.cache.get(key)
 	c.mu.Unlock()
 	if ok {
 		return v
 	}
-	v = c.check(word, lang)
+	v = c.check(word, ds)
 	c.mu.Lock()
-	if len(c.cache) >= maxCheckCache {
-		c.cache = map[string]bool{}
-	}
-	c.cache[key] = v
+	c.cache.put(key, v)
 	c.mu.Unlock()
 	return v
 }
 
-func (c *Checker) check(word, lang string) bool {
-	ds := c.dictsFor(lang)
+func (c *Checker) check(word string, ds []LangDict) bool {
 	for _, d := range ds {
 		if d.Dict.Check(word) {
 			return true

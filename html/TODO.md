@@ -111,3 +111,11 @@ Left, measured: the rune buffer itself (4 bytes per input byte, zeroed:
 ~12% of the time on a 2.3 MB page) -> a byte-based tokenizer (L); the
 per-node dom insert (observers, the `[]*Node{node}` record slice) is ~5%
 -> a dom `ParserInsert` that skips record building when nobody observes.
+
+## Allocation (gcgap, 2026-12-23)
+
+- Done: SerializeChildren (innerHTML) sizes its builder from a walk of
+  the subtree (childrenSizeHint) instead of growing it by doubling
+  (amazon.fr handlers read innerHTML of large subtrees: ~0.6 GB of
+  builder growth per run). Serialize (outerHTML) and the XML serializer
+  still grow from empty.

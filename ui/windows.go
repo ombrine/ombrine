@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sync"
 
+	"browser/contentblock"
 	"browser/gfx/text"
 	"browser/netload"
 	"browser/platform"
@@ -42,15 +43,93 @@ type app struct {
 
 	muteOnce sync.Once
 	mute     *mutedSites
+
+	priv *privateSet // profile of the open private windows (nil: none; guarded by mu)
+}
+
+// privateSet is the in-memory profile shared by the private windows of a
+// run (Ctrl+Shift+N), as Chromium's off-the-record profile: its own
+// cookie jar, HSTS, cache, storage, history and network loader, nothing
+// written to disk, all of it dropped when the last private window
+// closes. It starts with the regular profile's settings (search engine,
+// appearance, site settings), like the -private flag.
+type privateSet struct {
+	prof   *profile.Profile
+	loader *netload.Loader
+	wins   int    // private windows open or opening
+	cbStop func() // stops the private content blocker's prefs subscription
 }
 
 // loaderFor returns the network loader of a new window: the run's shared
 // one for windows after the first.
 func (c Config) loaderFor(p *profile.Profile) *netload.Loader {
-	if c.app != nil {
-		return c.app.loader
+	if a := c.app; a != nil {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.priv != nil && a.priv.prof == p {
+			return a.priv.loader // private windows (windows.go)
+		}
+		return a.loader
 	}
 	return p.NewLoader()
+}
+
+// isPrivateProfile reports whether p is the private windows' profile.
+func (a *app) isPrivateProfile(p *profile.Profile) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.priv != nil && a.priv.prof == p
+}
+
+// acquirePrivate returns the private windows' profile for a new private
+// window, creating it for the first one.
+func (a *app) acquirePrivate() *profile.Profile {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.priv == nil {
+		prefs, sites := profile.DefaultPrefs(), []profile.SiteEntry(nil)
+		if a.prof != nil {
+			ps := a.prof.Prefs()
+			prefs, sites = ps.Get(), ps.Sites()
+		}
+		p := profile.OpenPrivate(prefs, sites)
+		l := p.NewLoader()
+		ps := &privateSet{prof: p, loader: l}
+		if a.loader != nil {
+			l.Blocker = a.loader.Blocker
+			if svc, ok := a.loader.Blocker.(*contentblock.Service); ok {
+				// the lists are shared; policy, exceptions and pages are
+				// the private profile's own (contentblock.NewPrivate)
+				l.Blocker, ps.cbStop = svc.NewPrivate(p)
+			}
+		}
+		a.priv = ps
+	}
+	a.priv.wins++
+	return a.priv.prof
+}
+
+// releasePrivate is called when a private window closes (or fails to
+// open): the last one drops the private profile and everything in it.
+func (a *app) releasePrivate(p *profile.Profile) {
+	a.mu.Lock()
+	ps := a.priv
+	if ps == nil || ps.prof != p {
+		a.mu.Unlock()
+		return
+	}
+	ps.wins--
+	if ps.wins > 0 {
+		a.mu.Unlock()
+		return
+	}
+	a.priv = nil
+	a.mu.Unlock()
+	if ps.cbStop != nil {
+		ps.cbStop()
+	}
+	_ = ps.prof.Close()
+	ps.prof.ClearNetworkState()
 }
 
 func (c Config) fontsFor() *text.FontDB {
@@ -118,16 +197,48 @@ var errNoWindows = errors.New("ui: cannot open another window")
 // window (nil: none); otherwise the window opens with a new tab. The new
 // window runs Run's code on its own goroutine.
 func (b *Browser) openWindow(move *tab, g *tabGroup) (*Browser, error) {
+	return b.openWindowAs(move, g, false)
+}
+
+// openPrivateWindow opens a private window (Ctrl+Shift+N): the private
+// windows' in-memory profile, the private chrome theme. In a run that is
+// private as a whole (-private) every window already is.
+func (b *Browser) openPrivateWindow() (*Browser, error) {
+	return b.openWindowAs(nil, nil, true)
+}
+
+// privateWindow reports whether b is a private window of a regular run
+// (it has the private windows' profile).
+func (b *Browser) privateWindow() bool {
+	return b.app != nil && b.app.isPrivateProfile(b.prof)
+}
+
+// openWindowAs is openWindow; private opens a private window. A moved tab
+// keeps its page, so its new window has b's profile; Ctrl+N from a
+// private window opens a regular window, as in Chromium.
+func (b *Browser) openWindowAs(move *tab, g *tabGroup, private bool) (*Browser, error) {
 	if !b.canOpenWindows() {
 		return nil, errNoWindows
 	}
 	a := b.app
+	cfg := a.base
+	cfg.Profile = a.prof
+	switch {
+	case move != nil && b.privateWindow():
+		cfg.Profile, cfg.Private = a.acquirePrivate(), true // == b.prof
+	case private && !a.base.Private:
+		cfg.Profile, cfg.Private = a.acquirePrivate(), true
+	case private:
+		cfg.Private = true // a -private run: every window shares its in-memory profile
+	}
 	win, err := a.newWin("Browser", a.base.Width, a.base.Height+int(chromeH))
 	if err != nil {
+		if cfg.Profile != a.prof {
+			a.releasePrivate(cfg.Profile)
+		}
 		return nil, err
 	}
-	cfg := a.base
-	cfg.Window, cfg.Home, cfg.Profile = win, "", a.prof
+	cfg.Window, cfg.Home = win, ""
 	cfg.ForcedDark = b.cfg.ForcedDark
 	cfg.app, cfg.adopt = a, move
 	started := make(chan *Browser, 1)
@@ -146,7 +257,7 @@ func (b *Browser) openWindow(move *tab, g *tabGroup) (*Browser, error) {
 	select {
 	case nb = <-started:
 	case <-done:
-		return nil, errNoWindows
+		return nil, errNoWindows // run returned: windowDone released a private profile
 	}
 	if move != nil {
 		b.detachTab(move, nb, g)
@@ -167,8 +278,7 @@ func (b *Browser) openWindowTabs() bool {
 		return true
 	}
 	b.cfg.adopt = nil
-	b.newTab("")
-	b.focusAddress()
+	b.openNewTab() // newtab.go
 	return true
 }
 
@@ -191,6 +301,9 @@ func (b *Browser) windowDone() {
 		a.dropWindowSession(b)
 	}
 	a.mu.Unlock()
+	if b.prof != a.prof {
+		a.releasePrivate(b.prof) // the last private window drops the private profile
+	}
 	if b == a.first {
 		a.wg.Wait()
 	}

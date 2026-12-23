@@ -7,6 +7,7 @@ import (
 )
 
 var fuzzSeeds = []string{
+	"##a[href^=\"https://ads.example.com/\"]\n##div[data-ad-slot]\n##[id^=\"google_ads\"] > img\n##[class^=\"ad-\" i]\n",
 	"||ads.example^\n##.ad\n",
 	"@@||x.com^$document\n||y.com/a*b^c|$script,third-party,domain=a.com|~b.a.com\n",
 	"/ads\\d+/$image,match-case\n/(?=x)/\n|https://a*^\n",
@@ -17,6 +18,9 @@ var fuzzSeeds = []string{
 	"$script,domain=a.com\n*$image\n||*\n|\n||\n^\n**\n",
 	"##a[href*=\"x\"\n##.a{}\n##.b;c\n###d)\n##[x='y]'\n",
 	"||a.com^$redirect=noop.js\n||b.com^$popup\n||c.com^$1p,3p\n||d.com^$~script,~image\n",
+	"||a.com^$script,redirect=noop.js:5\n@@||a.com^$redirect-rule\n*$image,redirect-rule=1x1.gif,domain=x.*\n",
+	"$removeparam=utm_source\n$removeparam=/^utm_/i\n@@||a.com^$removeparam\n||b.com^$removeparam,badfilter\n",
+	"google.*,~google.fr##.ad\n||x.com^$domain=google.*|~mail.google.*,important\n||y.com^$empty\n",
 }
 
 var fuzzURLs = []string{
@@ -37,12 +41,33 @@ func FuzzParse(f *testing.F) {
 		e := b.Build()
 		for _, u := range fuzzURLs {
 			for _, typ := range []ReqType{TypeScript, TypeImage, TypeDocument, TypeSubdocument} {
-				e.Check(&Request{URL: u, Type: typ, SourceHost: "a.com", ThirdParty: true})
+				r := &Request{URL: u, Type: typ, SourceHost: "www.google.co.uk", ThirdParty: true}
+				d := e.Check(r)
+				e.RuleText(d)
+				e.RuleList(d)
+				if d.Redirect != "" {
+					if res, ok := LookupResource(d.Redirect); !ok || res.Types&typ == 0 {
+						t.Fatalf("redirect to %q for %v", d.Redirect, typ)
+					}
+				}
+				if nu, d2, ok := e.RemoveParams(r); ok && (len(nu) > len(u) || e.RuleText(d2) == "") {
+					t.Fatalf("removeparam %q -> %q", u, nu)
+				}
 			}
 			e.CheckPage(u, "", false)
 		}
+		for _, is := range CheckRules(list) {
+			if is.Status == RuleOK {
+				if k, _, _ := parseLine(strings.TrimSpace(is.Text)); k == lineSkip {
+					t.Fatalf("CheckRules: %q ok but skipped", is.Text)
+				}
+			}
+		}
 		c := e.Cosmetic("www.example.com", PageFlags{})
 		c.NoteElement("a b ad x q", "d")
+		c.NoteElement("ad-box x", "google_ads_1")
+		c.NoteAttr("href", "https://ads.example.com/x")
+		c.NoteAttr("data-ad-slot", "1")
 		for _, s := range c.Sheets() {
 			_ = s
 		}
@@ -63,6 +88,30 @@ func FuzzParse(f *testing.F) {
 			if strings.ContainsAny(sel, "{};") || !balanced(sel) {
 				t.Fatalf("unsafe selector %q", sel)
 			}
+		}
+	})
+}
+
+// FuzzRemoveParams checks URL rewriting on arbitrary URLs: never
+// longer, never a panic, idempotent.
+func FuzzRemoveParams(f *testing.F) {
+	b := NewBuilder()
+	b.AddList("f", []byte("$removeparam=utm_source\n$removeparam=/^(fbclid|gclid)=/\n||all.com^$removeparam\n"))
+	e := b.Build()
+	for _, u := range []string{"https://a.com/?utm_source=1&b=2#f", "https://all.com/?a&b&&c=", "https://x.com/?fbclid=1", "https://x.com/??&#?", "https://a.com/x?utm_source=1#?utm_source=2"} {
+		f.Add(u)
+	}
+	f.Fuzz(func(t *testing.T, u string) {
+		r := &Request{URL: u, Type: TypeScript, SourceHost: "a.com"}
+		nu, _, ok := e.RemoveParams(r)
+		if !ok {
+			return
+		}
+		if len(nu) >= len(u) {
+			t.Fatalf("%q -> %q", u, nu)
+		}
+		if nu2, _, ok := e.RemoveParams(&Request{URL: nu, Type: TypeScript, SourceHost: "a.com"}); ok {
+			t.Fatalf("not idempotent: %q -> %q -> %q", u, nu, nu2)
 		}
 	})
 }

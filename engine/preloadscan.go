@@ -621,7 +621,7 @@ func (ds *docState) scanElement(sc *preloadScanner, t *scanTag) {
 			}
 			srcs = sc.sources
 		}
-		u := ds.chooseImageSource(srcs, scanImgAttrs(t), sc.base)
+		u, _ := ds.chooseImageSource(srcs, scanImgAttrs(t), sc.base)
 		if u == "" {
 			return
 		}

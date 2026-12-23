@@ -149,7 +149,7 @@ func (p *painter) paintTablePartBackground(b *Box) {
 
 // paintCanvasBackground paints the root background over the whole canvas.
 func (p *painter) paintCanvasBackground(it *ditem) {
-	src := it.bgBox
+	src := it.bgBox()
 	root := p.t.Root
 	cs := src.Style
 	area := geom.Rect{Min: geom.Pt(-1e6, -1e6), Max: geom.Pt(1e6, 1e6)}

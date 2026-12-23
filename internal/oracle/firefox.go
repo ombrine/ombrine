@@ -494,7 +494,7 @@ func (f *Firefox) Close() {
 			close(exited)
 		}()
 		if f.ws != nil {
-			req, _ := json.Marshal(map[string]any{"id": 1 << 40, "method": "browser.close", "params": struct{}{}})
+			req, _ := json.Marshal(map[string]any{"id": int64(1) << 40, "method": "browser.close", "params": struct{}{}})
 			f.ws.WriteText(req)
 		}
 		pgid := 0

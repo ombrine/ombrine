@@ -9,6 +9,7 @@ import (
 	"browser/dom"
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/layout/fc"
 	"browser/resource"
 	"browser/style"
 )
@@ -104,9 +105,13 @@ func (bd *builder) replacedKind(n *dom.Node, cs *css.ComputedStyle) (replKind, b
 	case "input":
 		if cs.Appearance == css.AppearanceNone {
 			switch n.InputType() {
-			case "checkbox", "radio", "color":
-				// appearance:none checkboxes render as plain boxes
-				// (a range keeps its thumb: paintRange)
+			case "checkbox", "radio":
+				// appearance:none checkboxes and radios are plain
+				// (empty, inline-block) boxes with ::before/::after, as in
+				// Blink: the toggle-switch idiom draws its knob there
+				return 0, false
+			case "color":
+				// a plain box (a range keeps its thumb: paintRange)
 				return replButton, true
 			}
 		}
@@ -339,7 +344,14 @@ func (l *lctx) natural(b *Box) *replaced {
 	case replImage:
 		if r.img != nil {
 			bb := r.img.Bounds()
-			set(float64(bb.Dx()), float64(bb.Dy()))
+			w, h := float64(bb.Dx()), float64(bb.Dy())
+			// a srcset candidate's density (2x: half the pixel size)
+			if dp, ok := l.res.(resource.ImageDensityProvider); ok && n != nil {
+				if d := dp.ImageDensity(n); d > 0 && d != 1 && !math.IsInf(d, 0) {
+					w, h = w/d, h/d
+				}
+			}
+			set(w, h)
 		} else if r.svgDoc != nil {
 			w, h, ratio, ok := 0.0, 0.0, 0.0, false
 			if SVGIntrinsicSize != nil {
@@ -434,6 +446,11 @@ func (l *lctx) natural(b *Box) *replaced {
 		r.ratio = 0
 	case replButton:
 		w := l.measure(cs, r.label)
+		if v, ok := fc.Length(cs.TextIndent.Length, 0); ok && v == v && r.label != "" {
+			// the label's text-indent counts (text-indent:-9999px
+			// image replacement leaves only the padding, as in Blink)
+			w = math.Max(0, w+math.Max(v, -1e6))
+		}
 		set(w, lineH)
 		r.ratio = 0
 	case replFile:

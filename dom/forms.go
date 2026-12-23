@@ -427,12 +427,18 @@ func (n *Node) SetChecked(v bool) {
 		return
 	}
 	f := n.formData()
+	changed := f.checked != v
 	f.checked = v
-	f.checkedDirty = true
+	f.checkedDirty = true // not rendered: no version bump of its own
 	if v && n.InputType() == "radio" {
-		n.uncheckRadioGroup()
+		n.uncheckRadioGroup() // bumps for each button it unchecks
 	}
-	n.OwnerDocument.bumpUnrecorded()
+	if changed {
+		// unrecorded bumps make incremental consumers (style) start over:
+		// frameworks that re-assign the same checkedness on every render
+		// must not cost a full restyle each time
+		n.OwnerDocument.bumpUnrecorded()
+	}
 }
 
 // setCheckedness changes checkedness without touching the dirty flag
@@ -452,8 +458,10 @@ func (n *Node) Indeterminate() bool {
 
 // SetIndeterminate sets the indeterminate IDL attribute.
 func (n *Node) SetIndeterminate(v bool) {
-	n.formData().indeterminate = v
-	n.OwnerDocument.bumpUnrecorded()
+	if f := n.formData(); f.indeterminate != v {
+		f.indeterminate = v
+		n.OwnerDocument.bumpUnrecorded()
+	}
 }
 
 // RadioGroup returns the radio buttons in n's radio button group (including n).
@@ -722,17 +730,21 @@ func (n *Node) SetSelected(v bool) {
 	if !n.IsHTMLElement("option") {
 		return
 	}
+	changed := n.Selected() != v // runs a pending selectedness algorithm
 	f := n.formData()
 	f.selected = v
 	f.selectedDirty = true
 	if sel := n.OwnerSelect(); v && sel != nil && !sel.IsMultipleSelect() {
 		for _, o := range sel.Options() {
-			if o != n {
-				o.formData().selected = false
+			if of := o.formData(); o != n && of.selected {
+				of.selected = false
+				changed = true
 			}
 		}
 	}
-	n.OwnerDocument.bumpUnrecorded()
+	if changed { // as SetChecked: same-value assignments are not changes
+		n.OwnerDocument.bumpUnrecorded()
+	}
 }
 
 // DefaultSelected reflects the selected content attribute.

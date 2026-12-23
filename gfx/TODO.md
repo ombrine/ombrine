@@ -368,3 +368,40 @@ tests fail on the pre-fix code (32-bit ones under GOARCH=386) and pass on amd64 
   another goroutine after the recording canvas is gone (the deferred recording of BeginParallel/Flush
   is close; it would need to own its images/paths and be clipped per replay). engine/compositor.go would
   raster missing bands from the last commit's picture instead of showing white until the loop paints.
+
+## Allocation (gcgap, 2026-12-23)
+
+- Done: recording operation slices are pooled across recordings
+  (recOpsPool, capped at 64K ops); filter.GaussianBlur takes its two
+  uint16 work buffers from the u16 pool.
+- Left (9 heavy perfbench scenarios, one run each): lazyMask.render
+  allocates each chunk's coverage (0.5 GB; pooling needs the clip
+  stack to release masks); PushLayerWith layer structs, image.RGBA
+  headers and clipRegion (0.6 GB); getPix pool misses (0.45 GB: sync.Pool
+  is emptied every two GC cycles and layers are often larger than what
+  was pooled); syncMips.LoadScaled newScaled (0.45 GB);
+  Canvas.Save stack growth (0.3 GB).
+- Done (gcgap round 2): one recycling mechanism, internal/scratch
+  (size-classed free lists that survive GC cycles, trimmed after cycles
+  they sat unused, dropped by internal/gctune when the process goes
+  quiet). getPix/putPix (layer and shadow pixels), the rasterizer's
+  coverage accumulator (borrowed per render call: a canvas made for one
+  band allocated its own), filter's uint16 blur rows and text run masks
+  (Canvas.TempAlpha/ReleaseTemp: released at once in direct mode, after
+  Flush ran the recorded operations otherwise, never for a vector sink)
+  use it; replay canvases keep their Save stack in canvasScratch.
+- Left: lazyMask chunk coverage (lives as long as the clip mask cache
+  entry; returning chunks to pixPool needs an eviction hook);
+  PushLayerWith layer structs and image headers; newScaled.
+
+## Canvas rect fast paths (dogfood round 3, 2026-12-23)
+
+- Done: ClearRect zeroes rows directly for whole-pixel rects under axis-aligned
+  transforms with no clip or a rectangular one (clearRectFast); the Clear
+  operator zeroes full-coverage runs (clearSpan); translucent solid fills
+  composite two pixels per 64-bit step (srcOverSolidRun); full-coverage runs
+  are found eight bytes at a time (run255). 1280×800: clearRect 41.7 → 0.3 ms,
+  translucent fillRect 15.2 → 4.5 ms (lab Xeon).
+- Left: translucent drawImage at 1:1 (srcOverSpan, per-pixel alpha) is still
+  ~11 ms per 1280×800 on the same host; a 32-bit two-lane SWAR per pixel (no
+  spread4/gather4) would roughly halve it.

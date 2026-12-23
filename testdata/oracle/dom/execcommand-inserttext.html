@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>execCommand insertText/insertHTML/delete at an editing host and a text control</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<div id=ed contenteditable><p id=p1>golf</p></div>
+<input id=inp value="ab">
+<script>
+var L=[];
+ed.addEventListener("beforeinput",function(e){L.push("bi:"+e.inputType)});
+ed.addEventListener("input",function(e){L.push("in:"+e.inputType+":"+e.data)});
+T("supported",function(){return [document.queryCommandSupported("insertText"),document.queryCommandSupported("insertHTML"),document.queryCommandSupported("delete")]});
+T("insertText",function(){ed.focus();getSelection().collapse(p1.firstChild,4);var ok=document.execCommand("insertText",false,"alpha");return [ok,ed.innerHTML,L.join()]});
+T("insertTextReplacesSelection",function(){L.length=0;var r=document.createRange();r.setStart(p1.firstChild,0);r.setEnd(p1.firstChild,4);getSelection().removeAllRanges();getSelection().addRange(r);var ok=document.execCommand("insertText",false,"G");return [ok,ed.innerHTML,L.join()]});
+T("insertHTML",function(){var ok=document.execCommand("insertHTML",false,"<i>it</i>");return [ok,ed.textContent,ed.getElementsByTagName("i").length]});
+T("delete",function(){var ok=document.execCommand("delete");return [ok,ed.textContent]});
+T("forwardDelete",function(){getSelection().collapse(ed.querySelector("p").firstChild,0);var ok=document.execCommand("forwardDelete");return [ok,ed.textContent]});
+T("textControl",function(){var i=document.getElementById("inp");var l=[];i.addEventListener("beforeinput",function(e){l.push("bi")});i.addEventListener("input",function(e){l.push("in:"+e.inputType+":"+e.data)});i.focus();i.setSelectionRange(1,1);var ok=document.execCommand("insertText",false,"X");return [ok,i.value,i.selectionStart,l.join()]});
+T("nothingEditable",function(){document.activeElement.blur();getSelection().removeAllRanges();return document.execCommand("insertText",false,"x")});
+</script>
+</body></html>

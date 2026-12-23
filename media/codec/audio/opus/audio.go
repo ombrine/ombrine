@@ -37,6 +37,12 @@ var vorbisToWave = [8][]int{
 // Decoder is the audio.Decoder for Opus tracks (Ogg, WebM, MP4): 48 kHz
 // float32 output in WAVE channel order, OpusHead output gain applied,
 // pre-skip trimmed at the start and after Flush, DiscardPadding honoured.
+//
+// Timestamps follow Chromium's AudioDiscardHelper: the first packet after
+// Configure or Flush sets the base (clamped to 0), the trimmed pre-skip
+// does not advance it, and each Buffer's PTS is the base plus the samples
+// output since (re-based when a packet's PTS jumps by more than the
+// pre-skip plus 50 ms: a gap or overlap in the stream).
 // It also implements audio.Concealer (packet loss concealment).
 //
 // The returned Buffer and its Data stay valid until the next call to
@@ -49,8 +55,8 @@ type Decoder struct {
 	preSkip    int // samples to trim after Configure/Flush
 	delayNS    time.Duration
 	skipLeft   int
-	nextPTS    time.Duration
-	havePTS    bool
+	nextPTS    time.Duration // PTS of the next output sample
+	havePTS    bool          // nextPTS is based on a packet
 	pcm        []float32
 	buf        audio.Buffer
 	configured bool
@@ -165,13 +171,22 @@ func (d *Decoder) Decode(s media.Sample) (b *audio.Buffer, err error) {
 	if err != nil {
 		return nil, audio.Corruptf("opus: %v", err)
 	}
-	d.nextPTS = s.PTS + samplesToDur(n)
-	d.havePTS = true
-	return d.output(n, s.PTS, s.DiscardPadding), nil
+	if !d.havePTS {
+		d.nextPTS = max(s.PTS, 0)
+		d.havePTS = true
+	} else if diff := s.PTS - d.nextPTS; diff > rebaseSlack+samplesToDur(d.preSkip) || -diff > rebaseSlack+samplesToDur(d.preSkip) {
+		d.nextPTS = s.PTS
+	}
+	return d.output(n, d.nextPTS, s.DiscardPadding), nil
 }
 
-// output trims pre-skip and discard padding from n decoded samples and
-// fills d.buf (nil when nothing remains).
+// rebaseSlack is the timestamp jump (beyond the pre-skip) that re-bases the
+// output timestamps on the packet's PTS.
+const rebaseSlack = 50 * time.Millisecond
+
+// output trims pre-skip and discard padding from n decoded samples, fills
+// d.buf (nil when nothing remains) and advances d.nextPTS by the samples
+// output (the trimmed pre-skip does not advance it, as in Chromium).
 func (d *Decoder) output(n int, pts, discard time.Duration) *audio.Buffer {
 	ch := d.channels
 	out := d.pcm[:n*ch]
@@ -180,7 +195,6 @@ func (d *Decoder) output(n int, pts, discard time.Duration) *audio.Buffer {
 		d.skipLeft -= skip
 		out = out[skip*ch:]
 		n -= skip
-		pts += samplesToDur(skip)
 	}
 	if discard > 0 && n > 0 {
 		drop := n
@@ -193,6 +207,7 @@ func (d *Decoder) output(n int, pts, discard time.Duration) *audio.Buffer {
 	if n <= 0 {
 		return nil
 	}
+	d.nextPTS = pts + samplesToDur(n)
 	d.buf = audio.Buffer{PTS: pts, SampleRate: outRate, Channels: ch, Layout: d.layout, Data: out}
 	return &d.buf
 }
@@ -228,7 +243,6 @@ func (d *Decoder) Conceal(dur time.Duration) (b *audio.Buffer, err error) {
 		}
 		got += m
 	}
-	d.nextPTS = pts + samplesToDur(got)
 	return d.output(got, pts, 0), nil
 }
 
@@ -251,6 +265,5 @@ func (d *Decoder) ConcealFEC(next media.Sample, dur time.Duration) (b *audio.Buf
 	if err != nil {
 		return nil, audio.Corruptf("opus: fec: %v", err)
 	}
-	d.nextPTS = pts + samplesToDur(m)
 	return d.output(m, pts, 0), nil
 }

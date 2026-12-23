@@ -1,0 +1,24 @@
+ Border attribute
+
+ ┌──────┬───┐
+ │ Name │Qty│
+ ├──────┼───┤
+ │Apples│3  │
+ ├──────┼───┤
+ │Pears │12 │
+ └──────┴───┘
+
+ Collapsed borders
+
+ ┌────┬────────────┐
+ │Left│Right column│
+ ├────┼────────────┤
+ │a   │bb          │
+ ├────┴────────────┤
+ │spanning both    │
+ └─────────────────┘
+
+ No borders
+
+  one two three
+  1   22  333

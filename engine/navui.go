@@ -79,6 +79,9 @@ func (n *pendingNav) displayURL() string {
 // optimistically is always corrected).
 func (p *Page) notifyURL(force bool) {
 	s := p.urlStr
+	if p.cur != nil && p.cur.viewSource && s != "" {
+		s = "view-source:" + s // as Chrome shows a committed source view
+	}
 	p.mu.Lock()
 	nav := p.nav
 	p.mu.Unlock()
@@ -305,7 +308,7 @@ func (p *Page) jsDialog(ds *docState, kind, msg, def string) (string, bool) {
 	}
 	msg = truncateUTF8(msg, maxDialogText)
 	def = truncateUTF8(def, maxDialogText)
-	if p.cfg.OnJSDialog == nil && p.cfg.OnDialog == nil {
+	if p.cfg.OnJSDialog == nil && p.cfg.OnDialog == nil && !p.agentDialogsWanted() {
 		p.console("info", "["+kind+"] "+msg)
 		return "", kind == "alert"
 	}
@@ -319,6 +322,10 @@ func (p *Page) jsDialog(ds *docState, kind, msg, def string) (string, bool) {
 	var r DialogResult
 	func() {
 		defer p.sec.inDialog.Store(false)
+		if ar, ok := p.agentDialog(req); ok { // agentapi.go
+			r = ar
+			return
+		}
 		if p.cfg.OnJSDialog != nil {
 			r = p.cfg.OnJSDialog(req)
 			return

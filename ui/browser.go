@@ -54,6 +54,10 @@ type Config struct {
 	// tests get none.
 	ContentBlock *contentblock.Service
 
+	// AgentStdio, if set, runs the headed stdio MCP mode: an AI agent
+	// drives the browser over In/Out (agent_ctl.go).
+	AgentStdio *AgentStdioOptions
+
 	// windows after the first one of a run (windows.go)
 	app   *app // shared state of the run
 	adopt *tab // tab moved into the new window ("Move tab to new window", drag out)
@@ -162,6 +166,8 @@ type Browser struct {
 
 	printUI printUI // print preview notice and window.print() throttling (print.go)
 
+	epick epickUI // element picker over the page (picker.go)
+
 	pop popupState // open menu or site information popup (menu.go, siteinfo.go)
 	acc chromeAcc  // chrome keyboard focus and accessibility tree (focus.go, a11y.go)
 
@@ -179,6 +185,10 @@ type Browser struct {
 	spell spellUIState // spell checker and page context menu (spellcheck.go)
 
 	pw pwUI // password manager: key icon, save bubble (passwords.go)
+
+	ag agentWin // AI agent control: prompts, indicator bar (agent_ui.go, agent_ctl.go)
+
+	perm permUI // permission prompt, screen picker, capture indicators (permission.go)
 }
 
 // Run opens the window and runs the browser until it is closed.
@@ -247,10 +257,12 @@ func run(cfg Config, started func(*Browser)) error {
 	b.initSettings()
 	b.initBrowse()           // browse.go: bookmarks bar setting
 	b.initDownloads()        // downloads.go
+	b.initAgent()            // agent_ctl.go: AI agent control (MCP)
 	if !b.openWindowTabs() { // windows.go: a window opened by Ctrl+N or a dragged-out tab
 		b.openStartupTabs() // settings.go: home page, restored session or cfg.Home
 	}
 	b.loop()
+	b.closeAgent() // agent_ctl.go
 	b.stopAccessibility()
 	b.stopA11yPrefs()
 	b.stopTheme()
@@ -263,6 +275,7 @@ func run(cfg Config, started func(*Browser)) error {
 	b.waitPagesClosed(pageCloseWait)
 	err := win.Close()
 	b.windowDone() // windows.go: the first window waits for the others
+	b.agentRunDone()
 	return err
 }
 
@@ -390,6 +403,7 @@ func (b *Browser) newTabWith(u string, sb engine.Sandbox) *tab {
 func (b *Browser) newEnginePage(t *tab) *engine.Page {
 	pw, ph := b.pageSize()
 	gen := t.x.pageGen.Add(1)
+	sw := &sessWatch{t: t, gen: gen} // tabsession.go: the tab's back/forward list for the session
 	cfg := engine.Config{
 		Width: pw, Height: ph, DPR: t.zoom,
 		Loader: b.loader, Profile: b.prof, Fonts: b.fonts, ScriptingEnabled: b.cfg.Scripting, Clipboard: b.pageClipboard(t),
@@ -453,6 +467,7 @@ func (b *Browser) newEnginePage(t *tab) *engine.Page {
 			t.engSeq++
 			t.mu.Unlock()
 			t.post(func(b *Browser) { b.applyURL(t, s) })
+			sw.changed()
 		},
 		OnLoading: func(l bool) {
 			t.post(func(b *Browser) {
@@ -468,6 +483,7 @@ func (b *Browser) newEnginePage(t *tab) *engine.Page {
 			t.engBack, t.engFwd = bk, fw
 			t.mu.Unlock()
 			t.post(func(b *Browser) { t.back, t.fwd = bk, fw; b.dirtyCh = true })
+			sw.changed()
 		},
 		OnStatus: func(s string) {
 			s = clipRunes(s, maxStatusDisplay)
@@ -487,9 +503,13 @@ func (b *Browser) newEnginePage(t *tab) *engine.Page {
 	}
 	audioHooks(&cfg, t)       // tabaudio.go
 	b.pwConfigure(t, &cfg)    // passwords.go: saved passwords and autofill
+	b.permConfigure(t, &cfg)  // permission.go: capture prompts and indicators
 	b.dlConfigure(t, &cfg)    // downloads.go
 	b.spellConfigure(t, &cfg) // spellcheck.go: spell checker, context menu
+	b.agentConfigure(t, &cfg) // agent_ctl.go: recorder tracer
 	p := engine.NewPage(cfg)
+	sw.page.Store(p)
+	b.agentPageCreated(t, p)
 	if b.a11yp.caret {
 		p.SetCaretBrowsing(true) // a11yprefs.go
 	}
@@ -505,6 +525,7 @@ func (b *Browser) closeTab(i int) {
 	b.forgetPrint(t)
 	b.rememberClosed(t, i) // closedtabs.go
 	b.dlTabClosed(t)       // downloads.go
+	b.agentTabClosed(t)    // agent_ctl.go
 	b.closePage(t.page)
 	b.tabs = append(b.tabs[:i], b.tabs[i+1:]...)
 	b.tabRemoved(t) // tabs_state.go
@@ -554,7 +575,7 @@ func (b *Browser) switchTab(i int) {
 }
 
 func displayURL(s string) string {
-	if s == "about:blank" {
+	if isNewTabURL(s) { // newtab.go
 		return ""
 	}
 	return s
@@ -656,6 +677,7 @@ func (b *Browser) loop() {
 			b.tickTabs() // tabs_overlay.go: hover cards, memory saver, audio
 			b.tickFullscreenNotice()
 			b.downloadsTick() // downloads.go
+			b.permTick()      // permission.go
 			if t := b.cur(); t != nil && t.loading {
 				b.dirtyCh = true
 			}
@@ -809,7 +831,7 @@ func (b *Browser) buttonRect(name string) geom.Rect {
 
 func (b *Browser) addressRect() geom.Rect {
 	x := 6 + 3*btnW + 8
-	return geom.RectXYWH(x, tabH+6, b.uiW()-x-12-starW-menuBtnW-b.shieldSpace()-b.downloadsButtonW(), toolH-12)
+	return geom.RectXYWH(x, tabH+6, b.uiW()-x-12-starW-menuBtnW-b.shieldSpace()-b.downloadsButtonW()-b.privateLabelSpace(), toolH-12)
 }
 
 // inAddressBar reports whether the window point (device px) is over the
@@ -851,7 +873,13 @@ func (b *Browser) buttonAt(x, y float64) string {
 
 func (b *Browser) handleMouse(e platform.MouseEvent) {
 	b.mouseX, b.mouseY = e.X, e.Y
+	if b.agentMouse(e) { // agent_ui.go: agent prompt (modal), agent bar
+		return
+	}
 	if b.popupMouse(e) {
+		return
+	}
+	if b.epickMouse(e) { // picker.go: the page gets no pointer events while picking
 		return
 	}
 	if b.downloadsMouse(e) { // downloads.go: bubble, save dialog
@@ -929,6 +957,11 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 		}
 		if e.Button == platform.ButtonMiddle && b.inAddressBar(e.X, e.Y) {
 			b.pastePrimaryIntoAddress(x)
+			return
+		}
+		if e.Button == platform.ButtonRight && b.inAddressBar(e.X, e.Y) {
+			b.pressBtn = ""
+			b.openAddressMenu(x, y, false) // omniboxmenu.go
 			return
 		}
 		if b.addrFocus && btn != "" {
@@ -1011,7 +1044,13 @@ func (b *Browser) addrIndexAt(x float64) int {
 // Keyboard
 
 func (b *Browser) handleKey(e platform.KeyEvent) {
+	if b.agentKey(e) { // agent_ui.go: agent prompt (modal)
+		return
+	}
 	if b.popupKey(e) {
+		return
+	}
+	if b.epickKey(e) { // picker.go
 		return
 	}
 	if b.downloadsKey(e) { // downloads.go: bubble, save dialog
@@ -1040,7 +1079,9 @@ func (b *Browser) handleKey(e platform.KeyEvent) {
 		return // the page is blocked by its dialog or print preview
 	}
 	if b.addrFocus {
-		if e.Down {
+		if e.Down && (e.Key == "ContextMenu" || e.Key == "F10" && e.Mods.Shift()) {
+			b.openAddressMenu(0, 0, true) // omniboxmenu.go
+		} else if e.Down {
 			b.addrKey(e)
 		}
 		return
@@ -1081,6 +1122,10 @@ func (b *Browser) shortcut(e platform.KeyEvent) bool {
 		b.openPrint(t, false) // print.go
 	case ctrl && !shift && key == "d":
 		b.toggleBookmark()
+	case ctrl && !shift && !alt && key == "s":
+		b.savePage(t) // ctxmenu.go
+	case ctrl && !shift && !alt && key == "u":
+		b.viewSource(t) // ctxmenu.go
 	case ctrl && !shift && key == "h":
 		b.openInternal("about:history")
 	case ctrl && !shift && key == "j":
@@ -1088,14 +1133,13 @@ func (b *Browser) shortcut(e platform.KeyEvent) bool {
 	case ctrl && shift && key == "o":
 		b.openInternal("about:bookmarks")
 	case ctrl && shift && (e.Key == "Delete" || e.Key == "Backspace"):
-		b.openInternal("about:settings")
+		b.openSettings("about:settings#clear-data") // opens the Clear browsing data dialog
 	case ctrl && key == "l", alt && key == "d", e.Key == "F6":
 		b.focusAddress()
 	case ctrl && key == "q":
 		b.app.quitAll() // every window (windows.go)
 	case ctrl && key == "t":
-		b.newTab("")
-		b.focusAddress()
+		b.openNewTab() // newtab.go
 	case ctrl && key == "w":
 		b.closeTab(b.active)
 	case tabCtrl && e.Key == "Tab":
@@ -1280,6 +1324,7 @@ func (b *Browser) render() {
 		b.buf = image.NewRGBA(image.Rect(0, 0, w, h))
 		b.dirtyCh, b.dirtyPg = true, true
 	}
+	b.agentPreRender() // agent_ui.go
 	// chrome painting reads the theme slots (theme.go)
 	themeMu.Lock()
 	useTheme(b.chromeTheme())
@@ -1308,18 +1353,21 @@ func (b *Browser) render() {
 		dirty = dirty.Union(image.Rect(0, 0, w, b.ch+int(3*b.scale)+1))
 	}
 	dirty = b.paintTabOverlays(dirty)            // tabs_overlay.go
+	dirty = dirty.Union(b.paintEPick(dirty))     // picker.go
 	dirty = dirty.Union(b.paintBrowse(dirty))    // browse.go
 	dirty = dirty.Union(b.paintPopup(dirty))     // menu.go
 	dirty = dirty.Union(b.paintDownloads(dirty)) // downloads.go
+	// agent_ui.go: fullscreen indicator, agent prompt
+	dirty = dirty.Union(b.paintAgentOverlay(dirty))
 	themeMu.Unlock()
 	b.dirtyCh, b.dirtyPg = false, false
 	if !dirty.Empty() {
 		_ = b.win.Present(b.buf, dirty)
 	}
 	if t := b.cur(); t != nil {
-		title := "Browser"
+		title := b.windowTitleSuffix()[len(" — "):] // private.go
 		if t.title != "" {
-			title = t.title + " — Browser"
+			title = t.title + b.windowTitleSuffix()
 		}
 		if title != b.lastTitle {
 			b.lastTitle = title
@@ -1480,9 +1528,12 @@ func (b *Browser) paintChrome() {
 	b.paintMenuButton(p)      // menu.go
 	b.paintDownloadsButton(p) // downloads.go
 	b.paintShield(p)          // shield.go
+	b.paintPrivateLabel(p)    // private.go
 	b.paintSiteIcon(p)        // siteinfo.go
 	b.paintKeyIcon(p)         // passwords.go
+	b.paintCaptureIcon(p)     // capturebar.go
 	b.paintBookmarkBar(p)     // bookmarkbar.go
+	b.paintAgentBar(p)        // agent_ui.go
 	b.paintFocusRing(p)       // focus.go
 	// zoom indicator
 	if t != nil && math.Abs(t.zoom-b.cfg.DPR) > 0.01 {

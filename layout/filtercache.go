@@ -80,7 +80,7 @@ func (p *painter) filterKeyFor(it *ditem, idx int) (filterKey, bool) {
 		if b := x.box; b != nil && (b.repl != nil || usesURLImage(b.Style)) {
 			return filterKey{}, false
 		}
-		if x.bgBox != nil && usesURLImage(x.bgBox.Style) {
+		if bg := x.bgBox(); bg != nil && usesURLImage(bg.Style) {
 			return filterKey{}, false
 		}
 		if x.fr != nil && x.fr.style != nil && usesURLImage(x.fr.style) {

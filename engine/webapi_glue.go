@@ -281,7 +281,9 @@ func adaptEvent(ev *dom.Event) {
 	case *CompositionDetail:
 		ev.Detail = &webapi.EventData{Data: d.Data, HasData: true}
 	case *InputDetail:
-		ev.Detail = &webapi.EventData{InputType: d.InputType, Data: d.Data, HasData: d.HasData, IsComposing: d.IsComposing}
+		ev.Detail = &webapi.EventData{InputType: d.InputType, Data: d.Data, HasData: d.HasData, IsComposing: d.IsComposing, Drag: d.Transfer}
+	case *ClipboardDetail:
+		ev.Detail = &webapi.EventData{Drag: d.Data}
 	case *HashDetail:
 		ev.Detail = &webapi.EventData{OldURL: d.OldURL, NewURL: d.NewURL}
 	case *dom.Node:

@@ -118,6 +118,7 @@ func (b *Browser) newTabRightOf(t *tab) {
 		return
 	}
 	b.insertTabAfter(nt, t)
+	b.loadNewTabPage(nt) // newtab.go
 	b.focusAddress()
 }
 
@@ -183,6 +184,8 @@ func (b *Browser) tabShortcut(e platform.KeyEvent) bool {
 		}
 	case ctrl && !shift && !alt && key == "n":
 		_, _ = b.openWindow(nil, nil)
+	case ctrl && shift && !alt && key == "n":
+		_, _ = b.openPrivateWindow() // windows.go
 	case ctrl && !shift && !alt && len(e.Key) == 1 && e.Key[0] >= '1' && e.Key[0] <= '9':
 		// Ctrl+1..8: tab n; Ctrl+9: last tab
 		if len(b.tabs) == 0 {

@@ -537,6 +537,8 @@ func compareCode(a, b *FuncCode) string {
 		return "scope descriptors"
 	case len(a.templates) != len(b.templates) || len(a.regexps) != len(b.regexps) || len(a.globals) != len(b.globals):
 		return "templates/regexps/globals"
+	case len(a.switches) != len(b.switches):
+		return "switch tables"
 	case a.nparams != b.nparams || a.length != b.length || a.nlocals != b.nlocals || a.maxStack != b.maxStack ||
 		a.nics != b.nics || a.ngics != b.ngics:
 		return fmt.Sprintf("sizes %d/%d/%d/%d/%d/%d vs %d/%d/%d/%d/%d/%d", a.nparams, a.length, a.nlocals, a.maxStack, a.nics, a.ngics,

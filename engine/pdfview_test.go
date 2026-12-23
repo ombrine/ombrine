@@ -113,8 +113,16 @@ func TestPDFViewer(t *testing.T) {
 			t.Errorf("%d page boxes", pages)
 		}
 		sb := ds.doc.GetElementByID("sb")
-		if sb == nil || !strings.Contains(sb.TextContent(), "Chapter One") || !strings.Contains(sb.TextContent(), "Last chapter") {
-			t.Errorf("outline missing")
+		var titles []string
+		if sb != nil {
+			for _, a := range sb.GetElementsByTagName("a") {
+				if !a.HasClass("th") {
+					titles = append(titles, a.GetAttr("data-t"))
+				}
+			}
+		}
+		if strings.Join(titles, "|") != "Chapter One|Last chapter" {
+			t.Errorf("outline %q", titles)
 		}
 	})
 	// page 1 renders (lazily, in the background)
@@ -318,12 +326,20 @@ func TestPDFViewerShots(t *testing.T) {
 		}
 		t.Logf("wrote %s", filepath.Join(dir, name))
 	}
-	tp.load(s.URL + "/" + filepath.Base(file))
+	tp.load(s.URL + "/" + filepath.Base(file) + os.Getenv("PDFVIEW_FRAG")) // e.g. #page=8
 	tp.waitFor("bitmap", func(d *Doc) bool {
 		d.ds.p.dirty = true
-		return d.ds.pdf != nil && d.ds.pdf.bitmaps[0] != nil
+		return d.ds.pdf != nil && d.ds.pdf.bitmaps[d.ds.pdf.firstPage] != nil
 	})
-	tp.waitFor("text", func(d *Doc) bool { return d.ds.pdf.textBuilt[0] })
+	tp.waitFor("text", func(d *Doc) bool {
+		d.ds.p.dirty = true
+		for _, b := range d.ds.pdf.textBuilt {
+			if !b {
+				return false
+			}
+		}
+		return true
+	})
 	shot("pdfview-1.png")
 	q := os.Getenv("PDFVIEW_FIND")
 	if q == "" {
@@ -357,6 +373,12 @@ func TestPDFViewerShots(t *testing.T) {
 		return bm != nil && bm.scale == d.ds.pdf.pageScale(d.ds.pdf.currentPage())
 	})
 	shot("pdfview-fit.png")
+	hasOutline := false
+	tp.do(func(d *Doc) { hasOutline = d.ds.doc.GetElementByID("sbt") != nil })
+	if hasOutline {
+		clickPDFButton(tp, "sb-outline")
+		shot("pdfview-outline.png")
+	}
 }
 
 // encryptedPDF builds an AES-256 (R5) document opened by password pw.
@@ -584,4 +606,300 @@ func TestPDFViewerReadsPrintOutput(t *testing.T) {
 			f.Close()
 		}
 	}
+}
+
+// pdfFrameRec records the last presented frame.
+type pdfFrameRec struct {
+	mu    sync.Mutex
+	frame *image.RGBA
+}
+
+func (r *pdfFrameRec) onFrame(img *image.RGBA, _ image.Rectangle) {
+	r.mu.Lock()
+	r.frame = image.NewRGBA(img.Rect)
+	copy(r.frame.Pix, img.Pix)
+	r.mu.Unlock()
+}
+
+// waitPDFText waits for every page's text layer.
+func waitPDFText(tp *testPage) {
+	tp.t.Helper()
+	tp.waitFor("text layers", func(d *Doc) bool {
+		d.ds.p.dirty = true
+		v := d.ds.pdf
+		if v == nil || v.textBuilt == nil {
+			return false
+		}
+		for _, b := range v.textBuilt {
+			if !b {
+				return false
+			}
+		}
+		return true
+	})
+}
+
+// TestPDFViewerFindPageTextOnly: find in page searches the pages, not
+// the sidebar (outline titles, thumbnail numbers) or the toolbar, and a
+// new search starts at the current page (dogfood: "attention" matched
+// the outline first and walked it before page 1).
+func TestPDFViewerFindPageTextOnly(t *testing.T) {
+	rec := &findRec{}
+	s := pdfServer(t, testPDF(6))
+	tp := newTestPage(t, false, func(c *Config) { c.OnFind = rec.add; c.Width, c.Height = 1000, 700 })
+	tp.load(s.URL + "/doc.pdf#page=5")
+	waitPDFText(tp)
+	tp.waitFor("page 5", func(d *Doc) bool { d.ds.p.dirty = true; return d.ds.pdf.currentPage() == 4 })
+	// the outline is shown and has these titles, but they are not page text
+	if r := tp.find(rec, "chapter", FindOptions{}); r.Total != 0 {
+		t.Errorf("find matched the outline: %+v", r)
+	}
+	if r := tp.find(rec, "Test Document", FindOptions{}); r.Total != 0 {
+		t.Errorf("find matched the toolbar title: %+v", r)
+	}
+	r := tp.find(rec, "pdf page", FindOptions{})
+	if r.Total != 6 || r.Active != 5 {
+		t.Errorf("find: %+v, want 6 matches with the 5th (current page) active", r)
+	}
+	tp.StopFind(false)
+	// select all copies the page text, not the outline
+	tp.do(func(d *Doc) {
+		d.ds.selectAll()
+		if txt := d.ds.selectedText(); strings.Contains(txt, "Chapter One") || !strings.Contains(txt, "Hello PDF page 3") {
+			t.Errorf("select all: %q", txt)
+		}
+	})
+}
+
+// TestPDFViewerFindHighlightReadable: a find highlight over page text
+// keeps the text readable (the transparent text layer multiplies the
+// highlight with the page bitmap: the glyphs' colour on orange, not an
+// opaque box hiding them).
+func TestPDFViewerFindHighlightReadable(t *testing.T) {
+	rec := &findRec{}
+	fr := &pdfFrameRec{}
+	s := pdfServer(t, testPDF(2))
+	tp := newTestPage(t, false, func(c *Config) { c.OnFind = rec.add; c.OnFrame = fr.onFrame })
+	tp.load(s.URL + "/doc.pdf")
+	waitPDFText(tp)
+	tp.waitFor("bitmap", func(d *Doc) bool { d.ds.p.dirty = true; return d.ds.pdf.bitmaps[0] != nil })
+	r := tp.find(rec, "Hello", FindOptions{})
+	if r.Total != 2 {
+		t.Fatalf("find: %+v", r)
+	}
+	tp.do(func(d *Doc) { d.ds.p.dirty = true; d.ds.loadGen++ })
+	tp.idle()
+	var rect image.Rectangle
+	tp.do(func(d *Doc) {
+		rs, ok := matchRects(d.ds.layoutTree(), r.Total)
+		if !ok[r.Active-1] {
+			t.Fatalf("no highlight rect")
+		}
+		m := rs[r.Active-1]
+		rect = image.Rect(int(m.Min.X-d.ds.scrollX), int(m.Min.Y-d.ds.scrollY), int(m.Max.X-d.ds.scrollX), int(m.Max.Y-d.ds.scrollY))
+	})
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	if fr.frame == nil {
+		t.Fatal("no frame")
+	}
+	dark, hl := 0, 0
+	for y := rect.Min.Y; y < rect.Max.Y; y++ {
+		for x := rect.Min.X; x < rect.Max.X; x++ {
+			c := fr.frame.RGBAAt(x, y)
+			switch {
+			case c.G < 70 && c.B < 70: // the glyphs (red in testPDF) show through
+				dark++
+			case c.R > 200 && c.G > 120 && c.B < 80:
+				hl++
+			}
+		}
+	}
+	if dir := os.Getenv("PDFVIEW_SHOTS"); dir != "" {
+		if f, err := os.Create(filepath.Join(dir, "pdfviewer-findhl.png")); err == nil {
+			png.Encode(f, fr.frame)
+			f.Close()
+		}
+	}
+	if dark < 20 || hl < 50 {
+		t.Errorf("active highlight %v: %d dark text pixels, %d highlight pixels", rect, dark, hl)
+	}
+}
+
+// TestPDFViewerSidebarThumbnails: the sidebar shows lazily rendered page
+// thumbnails (also without an outline), marks the current page, switches
+// to the outline, and the viewer opens at fit width capped at 100%.
+func TestPDFViewerSidebarThumbnails(t *testing.T) {
+	fr := &pdfFrameRec{}
+	s := pdfServer(t, testPDF(40))
+	tp := newTestPage(t, false, func(c *Config) { c.OnFrame = fr.onFrame; c.Width, c.Height = 1200, 700 })
+	tp.load(s.URL + "/doc.pdf")
+	tp.waitFor("first thumbnail", func(d *Doc) bool {
+		d.ds.p.dirty = true
+		v := d.ds.pdf
+		return v != nil && v.thumbs[0] != nil
+	})
+	tp.do(func(d *Doc) {
+		v := d.ds.pdf
+		if !v.side || !d.ds.doc.Body().HasClass("side") {
+			t.Errorf("sidebar closed")
+		}
+		if len(v.thumbLinks) != 40 || len(v.thumbCanvases) != 40 {
+			t.Errorf("%d thumbnails, %d canvases", len(v.thumbLinks), len(v.thumbCanvases))
+		}
+		if v.zoom != 1 {
+			t.Errorf("initial zoom %v, want 100%% (fit width capped)", v.zoom)
+		}
+		bm := v.thumbs[0].img
+		if bm.Rect.Dx() < 100 || bm.Rect.Dx() > 120 {
+			t.Errorf("thumbnail size %v", bm.Rect)
+		}
+		// lazily: only the thumbnails in the sidebar's view
+		if n := len(v.thumbs) + len(v.thumbPend); n > 12 {
+			t.Errorf("%d thumbnails rendered or queued at the top of the sidebar", n)
+		}
+		if !v.thumbLinks[0].HasClass("cur") {
+			t.Errorf("page 1 thumbnail not current")
+		}
+	})
+	// scrolling to page 30 marks its thumbnail and scrolls the sidebar to it
+	tp.load(s.URL + "/doc.pdf#page=30")
+	tp.waitFor("thumbnail 30", func(d *Doc) bool {
+		d.ds.p.dirty = true
+		v := d.ds.pdf
+		return v != nil && v.curThumb == 29 && v.thumbs[29] != nil
+	})
+	tp.do(func(d *Doc) {
+		v := d.ds.pdf
+		if v.thumbLinks[0].HasClass("cur") || !v.thumbLinks[29].HasClass("cur") {
+			t.Errorf("current thumbnail not moved")
+		}
+		if _, y := d.ds.layoutTree().ScrollPosition(d.ds.doc.GetElementByID("th")); y <= 0 {
+			t.Errorf("sidebar not scrolled to the current thumbnail")
+		}
+	})
+	// outline switch
+	clickPDFButton(tp, "sb-outline")
+	tp.idle()
+	tp.do(func(d *Doc) {
+		sb := d.ds.doc.GetElementByID("sb")
+		if !sb.HasClass("ol") {
+			t.Errorf("outline not shown: %q", sb.GetAttr("class"))
+		}
+	})
+	clickPDFButton(tp, "sb-thumbs")
+	tp.idle()
+	tp.do(func(d *Doc) {
+		if d.ds.doc.GetElementByID("sb").HasClass("ol") {
+			t.Errorf("thumbnails not shown again")
+		}
+	})
+	// closing the sidebar refits nothing at 100% (still under fit width)
+	clickPDFButton(tp, "sidebar")
+	tp.idle()
+	tp.do(func(d *Doc) {
+		if d.ds.pdf.side || d.ds.doc.Body().HasClass("side") {
+			t.Errorf("sidebar still open")
+		}
+	})
+	if dir := os.Getenv("PDFVIEW_SHOTS"); dir != "" {
+		clickPDFButton(tp, "sidebar")
+		tp.waitFor("thumbnails", func(d *Doc) bool { d.ds.p.dirty = true; return d.ds.pdf.thumbs[29] != nil })
+		tp.do(func(d *Doc) { d.ds.p.dirty = true; d.ds.loadGen++ })
+		tp.idle()
+		fr.mu.Lock()
+		if f, err := os.Create(filepath.Join(dir, "pdfviewer-thumbs.png")); err == nil {
+			png.Encode(f, fr.frame)
+			f.Close()
+		}
+		fr.mu.Unlock()
+	}
+}
+
+// TestPDFViewerNarrowFitWidth: a narrow window opens at fit width
+// (below 100%) with the sidebar closed.
+func TestPDFViewerNarrowFitWidth(t *testing.T) {
+	s := pdfServer(t, testPDF(3))
+	tp := newTestPage(t, false, func(c *Config) { c.Width, c.Height = 600, 700 })
+	tp.load(s.URL + "/doc.pdf")
+	tp.waitFor("bitmap", func(d *Doc) bool { d.ds.p.dirty = true; return d.ds.pdf != nil && d.ds.pdf.bitmaps[0] != nil })
+	tp.do(func(d *Doc) {
+		v := d.ds.pdf
+		if v.side {
+			t.Errorf("sidebar open in a narrow window")
+		}
+		if want := v.fitZoom("width"); v.zoom >= 1 || v.zoom != want {
+			t.Errorf("zoom %v, want fit width %v", v.zoom, want)
+		}
+	})
+}
+
+func TestDownscaleRGBA(t *testing.T) {
+	src := image.NewRGBA(image.Rect(10, 20, 110, 220))
+	for i := range src.Pix {
+		src.Pix[i] = 200
+	}
+	d := downscaleRGBA(src, 0.25)
+	if d.Rect.Dx() != 25 || d.Rect.Dy() != 50 || d.RGBAAt(12, 30).R != 200 {
+		t.Errorf("downscale %v %v", d.Rect, d.RGBAAt(12, 30))
+	}
+	if downscaleRGBA(image.NewRGBA(image.Rect(0, 0, 0, 0)), 0.5) != nil {
+		t.Errorf("empty source")
+	}
+	if d := downscaleRGBA(src, 1e-9); d.Rect.Dx() != 1 {
+		t.Errorf("tiny factor %v", d.Rect)
+	}
+}
+
+// TestPDFViewerPageCounterMostVisible: the toolbar's page number (and
+// the current thumbnail) is the most visible page, as Chromium's viewer
+// (dogfood: the counter said 1 while page 2 filled 70% of the view).
+func TestPDFViewerPageCounterMostVisible(t *testing.T) {
+	fr := &pdfFrameRec{}
+	s := pdfServer(t, testPDF(4))
+	tp := newTestPage(t, false, func(c *Config) { c.OnFrame = fr.onFrame; c.Width, c.Height = 1000, 700 })
+	tp.load(s.URL + "/doc.pdf")
+	tp.waitFor("bitmap", func(d *Doc) bool { d.ds.p.dirty = true; return d.ds.pdf != nil && d.ds.pdf.bitmaps[0] != nil })
+	// page 2's top at 30% of the area under the toolbar: page 2 covers
+	// 70% of the view, page 1 the rest
+	tp.do(func(d *Doc) {
+		v := d.ds.pdf
+		bb, ok := d.ds.layoutTree().BorderBox(v.pageDivs[1])
+		if !ok {
+			t.Fatal("no page 2 box")
+		}
+		visH := d.ds.viewport().H - pdfToolbarH
+		d.ds.scrollTo(d.ds.scrollX, bb.Min.Y-pdfToolbarH-0.3*visH)
+		d.ds.p.dirty = true
+	})
+	if dir := os.Getenv("PDFVIEW_SHOTS"); dir != "" {
+		for i := 0; i < 3; i++ { // paint, then the posted afterPaint, then paint again
+			tp.do(func(d *Doc) { d.ds.p.dirty = true; d.ds.loadGen++ })
+			tp.idle()
+		}
+		fr.mu.Lock()
+		if f, err := os.Create(filepath.Join(dir, "pdfviewer-counter.png")); err == nil {
+			png.Encode(f, fr.frame)
+			f.Close()
+		}
+		fr.mu.Unlock()
+	}
+	tp.waitFor("counter 2", func(d *Doc) bool {
+		d.ds.p.dirty = true
+		v := d.ds.pdf
+		return v.pageBox.Value() == "2" && v.curThumb == 1
+	})
+	// a page 2 that only peeks in at the bottom leaves the counter at 1
+	tp.do(func(d *Doc) {
+		v := d.ds.pdf
+		bb, _ := d.ds.layoutTree().BorderBox(v.pageDivs[1])
+		visH := d.ds.viewport().H - pdfToolbarH
+		d.ds.scrollTo(d.ds.scrollX, bb.Min.Y-pdfToolbarH-0.9*visH)
+		d.ds.p.dirty = true
+	})
+	tp.waitFor("counter 1", func(d *Doc) bool {
+		d.ds.p.dirty = true
+		v := d.ds.pdf
+		return v.pageBox.Value() == "1" && v.curThumb == 0
+	})
 }

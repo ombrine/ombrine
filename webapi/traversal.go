@@ -169,7 +169,15 @@ func (w *Window) installTraversal() {
 		}
 		root.Walk(func(n *dom.Node) bool {
 			if n.Type == dom.TextNode && rg.IntersectsNode(n) {
-				out = append(out, w.clientRects(n)...)
+				// only the selected part of a boundary text node
+				s, e := 0, 1<<30
+				if n == rg.StartContainer() {
+					s = rg.StartOffset()
+				}
+				if n == rg.EndContainer() {
+					e = rg.EndOffset()
+				}
+				out = append(out, w.textClientRects(n, s, e)...)
 				return false
 			}
 			return true

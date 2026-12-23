@@ -340,7 +340,7 @@ func (b *Browser) toggleBookmark() {
 // tab, or in a new tab when the current one shows a web page.
 func (b *Browser) openInternal(u string) {
 	t := b.cur()
-	if t == nil || (t.url != "" && t.url != "about:blank" && !strings.HasPrefix(t.url, "about:")) {
+	if t == nil || (!isNewTabURL(t.url) && !strings.HasPrefix(t.url, "about:")) {
 		t = b.newTab("")
 		if t == nil {
 			return

@@ -120,14 +120,29 @@ func (h webHost) MediaFrameChanged(n *dom.Node) {
 	ds.p.dirty = true
 }
 
-// HasStickyActivation implements webapi.StickyActivationHost.
+// HasStickyActivation implements webapi.StickyActivationHost (autoplay
+// and AudioContext). As Chromium's AutoplayPolicy::IsDocumentAllowedToPlay,
+// an ancestor's activation counts only while every frame on the way up
+// has the "autoplay" permissions-policy feature (default allowlist
+// 'self'): same-origin frames inherit it, a cross-origin frame needs
+// allow="autoplay" (security review 3, M5).
 func (h webHost) HasStickyActivation() bool {
 	for d, i := h.ds, 0; d != nil && i < 64; d, i = d.parent, i+1 {
 		if d.stickyActivation {
 			return true
 		}
+		if d.parent != nil && !d.featureEnabled(featAutoplay) {
+			return false
+		}
 	}
 	return false
+}
+
+// SandboxedAutomaticFeatures implements webapi.AutomaticFeaturesHost: a
+// sandbox without allow-scripts sets the sandboxed automatic features
+// flag (no autoplay attribute processing).
+func (h webHost) SandboxedAutomaticFeatures() bool {
+	return h.ds.sandbox.on && !h.ds.sandbox.scripts
 }
 
 // MediaFrame implements layout.MediaProvider.

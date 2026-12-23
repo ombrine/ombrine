@@ -204,9 +204,9 @@ func (h *header) parseBlock(b []byte, g *groupInfo, clusterTS int64, out []media
 	if err != nil {
 		return out, err
 	}
-	// Matroska: CodecDelay is subtracted from every block timestamp (the
-	// decoder drops that much output at the start).
-	pts -= ti.t.CodecDelay
+	// Timestamps are the block timestamps, unshifted (as Chromium's WebM
+	// parser): CodecDelay stays in Track.CodecDelay and the decoder
+	// discards that much output at the start. (ffmpeg subtracts it.)
 	key := true
 	if ti.t.Kind == media.KindVideo {
 		if g == nil {
@@ -244,10 +244,14 @@ func (h *header) parseBlock(b []byte, g *groupInfo, clusterTS int64, out []media
 		if len(f) > media.MaxSampleSize {
 			return out, errors.Join(media.ErrTooLarge, errors.New("webm: frame too large"))
 		}
+		dur := per
+		if dur == 0 && ti.t.Codec == media.CodecOpus {
+			dur = opusDuration(f) // as Chromium, from the TOC
+		}
 		s := media.Sample{
 			Track:    ti.t.ID,
 			PTS:      pts + time.Duration(i)*per,
-			Duration: per,
+			Duration: dur,
 			Key:      key,
 			Data:     f,
 		}
@@ -258,4 +262,37 @@ func (h *header) parseBlock(b []byte, g *groupInfo, clusterTS int64, out []media
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// opusDuration returns the duration of an Opus packet from its TOC byte
+// (RFC 6716 section 3.1); 0 for malformed packets.
+func opusDuration(p []byte) time.Duration {
+	if len(p) == 0 {
+		return 0
+	}
+	cfg := int(p[0] >> 3)
+	var frame time.Duration
+	switch {
+	case cfg < 12: // SILK: 10, 20, 40, 60 ms
+		frame = [4]time.Duration{10, 20, 40, 60}[cfg&3] * time.Millisecond
+	case cfg < 16: // hybrid: 10, 20 ms
+		frame = [2]time.Duration{10, 20}[cfg&1] * time.Millisecond
+	default: // CELT: 2.5, 5, 10, 20 ms
+		frame = [4]time.Duration{2500, 5000, 10000, 20000}[cfg&3] * time.Microsecond
+	}
+	n := 1
+	switch p[0] & 3 {
+	case 1, 2:
+		n = 2
+	case 3:
+		if len(p) < 2 {
+			return 0
+		}
+		n = int(p[1] & 0x3F)
+	}
+	d := frame * time.Duration(n)
+	if n == 0 || d > 120*time.Millisecond {
+		return 0
+	}
+	return d
 }

@@ -70,15 +70,6 @@ func inputValues(tp *testPage, name string) []string {
 	return out
 }
 
-func pageToken(tp *testPage) string {
-	tp.t.Helper()
-	ts := inputValues(tp, "token")
-	if len(ts) == 0 || len(ts[0]) != 32 {
-		tp.t.Fatalf("no action token on the page: %q", docText(tp))
-	}
-	return ts[0]
-}
-
 func noScripts(t *testing.T, tp *testPage) {
 	t.Helper()
 	tp.do(func(d *Doc) {
@@ -140,73 +131,72 @@ func TestHistoryPageDaysAndActions(t *testing.T) {
 
 	// per-row remove: today's row of a.example/1
 	today := atDay(0, 0, 0).Format("2006-01-02")
-	rm := hrefWith(tp, "op=remove", url.QueryEscape("https://a.example/1"), "day="+today)
-	// typed (browser-initiated): refused
-	tp.load(rm)
-	if countVisits(h, "https://a.example/1") != 2 || !strings.Contains(docText(tp), "expired") {
-		t.Fatalf("typed remove URL acted: %d visits, %q", countVisits(h, "https://a.example/1"), docText(tp))
+	rmKey := rowKey(today, "https://a.example/1")
+	// typed (browser-initiated): nothing happens
+	tp.load("about:history?rm=" + url.QueryEscape(rmKey))
+	if countVisits(h, "https://a.example/1") != 2 {
+		t.Fatalf("typed remove URL acted: %d visits", countVisits(h, "https://a.example/1"))
 	}
 	// from a web page: blocked by the navigation policy
 	tp.load(s.URL + "/w")
-	navFrom(tp, rm)
+	navFrom(tp, "about:history?rm="+url.QueryEscape(rmKey))
 	if countVisits(h, "https://a.example/1") != 2 {
 		t.Fatal("web page drove about:history")
 	}
 	h.Delete(s.URL + "/w")
 	// from the page: only that day's visit goes
 	tp.load("about:history")
-	rm = hrefWith(tp, "op=remove", url.QueryEscape("https://a.example/1"), "day="+today)
-	navFrom(tp, rm)
+	hist := sessLen(tp)
+	ipAct(tp, formWith("op", "delsel"), nil, "rm="+rmKey)
 	if n := countVisits(h, "https://a.example/1"); n != 1 {
 		t.Fatalf("remove from the page: %d visits of a.example/1 left, want 1 (yesterday's): %q", n, docText(tp))
 	}
-	if !strings.Contains(docText(tp), "Removed") {
-		t.Errorf("no success message: %q", docText(tp))
+	if !strings.Contains(toastText(tp), "Removed") {
+		t.Errorf("no success message: %q", toastText(tp))
 	}
-	// replaying the consumed token does nothing
-	h.Add("https://a.example/1", "again", atDay(0, 10, 30))
-	tp.load("about:history")
-	navFrom(tp, rm)
-	if countVisits(h, "https://a.example/1") != 2 {
-		t.Fatal("consumed token reused")
+	if tp.url() != "about:history" || sessLen(tp) != hist {
+		t.Fatalf("the action navigated: %q", tp.url())
 	}
 
 	// delete a day: yesterday
 	yday := atDay(1, 0, 0).Format("2006-01-02")
-	tp.load("about:history")
-	navFrom(tp, hrefWith(tp, "op=delday", "day="+yday))
+	ipAct(tp, formWith("op", "delsel"), nil, "delday="+yday)
 	for _, v := range h.Visits() {
 		if sameDay(v.Time.Local(), atDay(1, 0, 0)) {
 			t.Fatalf("visit of yesterday left after delday: %+v", v)
 		}
 	}
-	if h.Len() != 2 { // today's a.example/1 and b.example/old
+	if h.Len() != 1 { // b.example/old
 		t.Fatalf("delday removed other days: %+v", h.Visits())
 	}
 
 	// site view and "remove all from site" with confirmation
 	h.Add("https://sub.a.example/2", "Sub two", atDay(0, 12, 0))
 	h.Add("https://b.example/x", "B x", atDay(0, 12, 30))
+	h.Add("https://a.example/3", "A three", atDay(0, 12, 40))
 	tp.load("about:history")
 	tp.load(hrefWith(tp, "host=a.example"))
 	txt = docText(tp)
 	if !strings.Contains(txt, "Sub two") || strings.Contains(txt, "B x") || !strings.Contains(txt, "Remove all from a.example") {
 		t.Fatalf("site view: %q", txt)
 	}
-	confirm := hrefWith(tp, "op=confirmhost")
-	tp.load(confirm) // typed: refused
+	tp.load("about:history?host=a.example&op=confirmhost") // typed: nothing
 	if strings.Contains(docText(tp), "Remove all history from") {
 		t.Fatal("typed confirm URL accepted")
 	}
-	tp.load("about:history?host=a.example")
-	navFrom(tp, hrefWith(tp, "op=confirmhost"))
+	ipAct(tp, formWith("op", "confirmhost"), nil, "op=confirmhost")
 	if !strings.Contains(docText(tp), "Remove all history from a.example?") {
 		t.Fatalf("no confirmation: %q", docText(tp))
 	}
 	if h.Len() != 4 {
 		t.Fatal("visits removed before confirming")
 	}
-	navFrom(tp, "about:history?op=delhost&host=a.example&token="+pageToken(tp))
+	ipAct(tp, formWith("op", "delhost"), nil, "op=cancel")
+	if strings.Contains(docText(tp), "Remove all history from") || h.Len() != 4 {
+		t.Fatal("cancel did not close the dialog")
+	}
+	ipAct(tp, formWith("op", "confirmhost"), nil, "op=confirmhost")
+	ipAct(tp, formWith("op", "delhost"), nil, "op=delhost")
 	for _, v := range h.Visits() {
 		if hostMatch(profile.URLHost(v.URL), "a.example") {
 			t.Fatalf("a.example visit left: %+v (%q)", v, docText(tp))
@@ -216,20 +206,24 @@ func TestHistoryPageDaysAndActions(t *testing.T) {
 		t.Fatalf("delhost removed other sites: %+v", h.Visits())
 	}
 
-	// delete selected (row numbers of the page that issued the token)
+	// delete selected
 	tp.load("about:history")
 	sels := inputValues(tp, "sel")
 	if len(sels) != 2 {
 		t.Fatalf("checkboxes: %q", sels)
 	}
-	tok := pageToken(tp)
-	tp.load("about:history?op=delsel&sel=0&token=" + tok) // typed: refused
-	if h.Len() != 2 {
-		t.Fatal("typed delsel acted")
+	ipAct(tp, formWith("op", "delsel"), map[string]string{}, "op=delsel")
+	if h.Len() != 2 || !strings.Contains(toastText(tp), "Nothing was selected") {
+		t.Fatalf("delete with nothing selected: %d, %q", h.Len(), toastText(tp))
 	}
-	tp.load("about:history")
-	tok = pageToken(tp)
-	navFrom(tp, "about:history?op=delsel&sel=0&sel=99&sel=x&token="+tok)
+	tp.do(func(d *Doc) {
+		for _, el := range findForm(d, formWith("op", "delsel")).FormElements() {
+			if el.GetAttr("name") == "sel" && el.GetAttr("value") == sels[0] {
+				el.SetChecked(true)
+			}
+		}
+	})
+	ipAct(tp, formWith("op", "delsel"), nil, "op=delsel")
 	if h.Len() != 1 || h.Visits()[0].URL != "https://b.example/old" {
 		t.Fatalf("delete selected: %+v", h.Visits())
 	}
@@ -355,8 +349,12 @@ func TestBookmarksPage(t *testing.T) {
 		t.Fatalf("search: %q", txt)
 	}
 
-	// edit: title, URL and folder; typed URLs are refused
-	tp.load("about:bookmarks?folder=1&edit=" + id(a))
+	// edit dialog: title, URL and folder; typed URLs do nothing
+	tp.load("about:bookmarks?folder=1&op=edit&id=" + id(a))
+	if strings.Contains(docText(tp), "Edit bookmark") {
+		t.Fatal("typed edit URL opened the dialog")
+	}
+	ipAct(tp, allOf(formWith("op", "edit"), formWith("id", id(a))), nil, "op=edit")
 	opts := 0
 	tp.do(func(d *Doc) {
 		d.Document().Walk(func(n *dom.Node) bool {
@@ -366,68 +364,69 @@ func TestBookmarksPage(t *testing.T) {
 			return true
 		})
 	})
-	if opts != 4 { // Bookmarks bar, Work, Docs, Other bookmarks
-		t.Fatalf("edit form folder choices: %d (%q)", opts, docText(tp))
+	if opts != 4 || !strings.Contains(docText(tp), "Edit bookmark") { // Bookmarks bar, Work, Docs, Other bookmarks
+		t.Fatalf("edit dialog folder choices: %d (%q)", opts, docText(tp))
 	}
-	save := "about:bookmarks?op=save&folder=1&id=" + id(a) + "&title=Alpha2&url=" + url.QueryEscape("https://a2.example/") + "&parent=" + id(docs) + "&token="
-	tok := pageToken(tp)
-	tp.load(save + tok)
-	if got, _ := bm.Get(a.ID); got.Title != "Alpha" {
-		t.Fatal("typed save URL acted")
-	}
-	tp.load("about:bookmarks?folder=1&edit=" + id(a))
-	navFrom(tp, save+pageToken(tp))
+	ipAct(tp, formWith("op", "save"), map[string]string{"title": "Alpha2", "url": "https://a2.example/", "parent": id(docs)}, "op=save")
 	if got, _ := bm.Get(a.ID); got.Title != "Alpha2" || got.URL != "https://a2.example/" || got.Parent != docs.ID {
 		t.Fatalf("save: %+v (%q)", got, docText(tp))
 	}
-	// a javascript: URL is not accepted
-	navFrom(tp, "about:bookmarks?op=save&id="+id(a)+"&title=x&url="+url.QueryEscape("javascript:alert(1)")+"&token="+pageToken(tp))
+	if strings.Contains(docText(tp), "Edit bookmark") {
+		t.Fatal("dialog still open after saving")
+	}
+	// a javascript: URL is not accepted (the dialog stays open with it)
+	tp.load("about:bookmarks?folder=" + id(docs))
+	ipAct(tp, allOf(formWith("op", "edit"), formWith("id", id(a))), nil, "op=edit")
+	ipAct(tp, formWith("op", "save"), map[string]string{"title": "x", "url": "javascript:alert(1)"}, "op=save")
 	if got, _ := bm.Get(a.ID); got.URL != "https://a2.example/" {
 		t.Fatalf("javascript: URL saved: %+v", got)
+	}
+	if !strings.Contains(toastText(tp), "Enter an http") || !strings.Contains(docText(tp), "Edit bookmark") {
+		t.Fatalf("refusal: %q / %q", toastText(tp), docText(tp))
 	}
 
 	// move down / up within the folder
 	tp.load("about:bookmarks?folder=1")
-	navFrom(tp, hrefWith(tp, "op=down", "id="+id(work)))
+	ipAct(tp, allOf(formWith("op", "down"), formWith("id", id(work))), nil, "op=down")
 	if k := bm.Children(profile.BarFolderID); len(k) != 2 || k[0].ID != bb.ID || k[1].ID != work.ID {
 		t.Fatalf("move down: %+v", k)
 	}
-	navFrom(tp, hrefWith(tp, "op=up", "id="+id(work)))
+	ipAct(tp, allOf(formWith("op", "up"), formWith("id", id(work))), nil, "op=up")
 	if k := bm.Children(profile.BarFolderID); k[0].ID != work.ID {
 		t.Fatalf("move up: %+v", k)
 	}
 
-	// new folder in the current folder
+	// new folder in the current folder; the name field empties
 	tp.load("about:bookmarks?folder=" + id(work))
-	navFrom(tp, "about:bookmarks?op=newfolder&folder="+id(work)+"&title=New+%3Cfolder%3E&token="+pageToken(tp))
+	ipAct(tp, formWith("op", "newfolder"), map[string]string{"title": "New <folder>"}, "")
 	if k := bm.Children(work.ID); len(k) != 2 || !k[1].Folder || k[1].Title != "New <folder>" {
 		t.Fatalf("new folder: %+v", k)
 	}
+	tp.do(func(d *Doc) {
+		for _, el := range findForm(d, formWith("op", "newfolder")).FormElements() {
+			if el.GetAttr("name") == "title" && el.Value() != "" {
+				t.Errorf("folder name field keeps %q", el.Value())
+			}
+		}
+	})
 
 	// deleting a non-empty folder asks first
 	tp.load("about:bookmarks?folder=1")
-	navFrom(tp, hrefWith(tp, "op=delete", "id="+id(work)))
+	ipAct(tp, allOf(formWith("op", "delete"), formWith("id", id(work))), nil, "op=delete")
 	if _, ok := bm.Get(work.ID); !ok || !strings.Contains(docText(tp), "Delete the folder “Work”") {
 		t.Fatalf("no delete confirmation: %q", docText(tp))
 	}
-	navFrom(tp, "about:bookmarks?op=delete&confirm=1&folder=1&id="+id(work)+"&token="+pageToken(tp))
+	ipAct(tp, formWith("confirm", "1"), nil, "op=delete")
 	if _, ok := bm.Get(work.ID); ok {
 		t.Fatalf("folder not deleted: %q", docText(tp))
 	}
 	if _, ok := bm.Get(a.ID); ok {
 		t.Fatal("bookmark inside the deleted folder left")
 	}
-	// a bookmark is deleted at once; the token is single-use
-	tp.load("about:bookmarks?folder=1")
-	del := hrefWith(tp, "op=delete", "id="+id(bb))
-	navFrom(tp, del)
+	// a bookmark is deleted at once
+	ipAct(tp, allOf(formWith("op", "delete"), formWith("id", id(bb))), nil, "op=delete")
 	if _, ok := bm.Get(bb.ID); ok {
 		t.Fatal("bookmark not deleted")
-	}
-	b2, _ := bm.AddIn(profile.BarFolderID, -1, "https://b.example/", "Beta")
-	navFrom(tp, strings.Replace(del, "id="+id(bb), "id="+id(b2), 1))
-	if _, ok := bm.Get(b2.ID); !ok {
-		t.Fatal("consumed token reused")
 	}
 
 	// import a Netscape file
@@ -442,34 +441,37 @@ func TestBookmarksPage(t *testing.T) {
 <DT><A HREF="https://news.example/">News</A>
 </DL><p>`), 0o600)
 	tp.load("about:bookmarks")
-	navFrom(tp, "about:bookmarks?op=import&path="+url.QueryEscape(src)+"&token="+pageToken(tp))
-	if txt := docText(tp); !strings.Contains(txt, "Imported 2 bookmarks and 2 folders (1 entries skipped)") {
+	ipAct(tp, formWith("op", "import"), map[string]string{"path": src}, "")
+	if txt := toastText(tp); !strings.Contains(txt, "Imported 2 bookmarks and 2 folders (1 entries skipped)") {
 		t.Fatalf("import: %q", txt)
+	}
+	if !strings.HasPrefix(tp.url(), "about:bookmarks?folder=") || !strings.Contains(docText(tp), "Recipes & more") {
+		t.Fatalf("import did not show the imported folder: %q", tp.url())
 	}
 	if _, ok := bm.Find("https://cook.example/"); !ok {
 		t.Fatal("imported bookmark missing")
 	}
-	navFrom(tp, "about:bookmarks?op=import&path="+url.QueryEscape(dl)+"&token="+pageToken(tp))
-	if !strings.Contains(docText(tp), "not a regular file") {
-		t.Fatalf("directory import: %q", docText(tp))
+	ipAct(tp, formWith("op", "import"), map[string]string{"path": dl}, "")
+	if !strings.Contains(toastText(tp), "not a regular file") {
+		t.Fatalf("directory import: %q", toastText(tp))
 	}
-	navFrom(tp, "about:bookmarks?op=import&path=relative.html&token="+pageToken(tp))
-	if !strings.Contains(docText(tp), "full path") {
-		t.Fatalf("relative import: %q", docText(tp))
+	ipAct(tp, formWith("op", "import"), map[string]string{"path": "relative.html"}, "")
+	if !strings.Contains(toastText(tp), "full path") {
+		t.Fatalf("relative import: %q", toastText(tp))
 	}
 
 	// export: a new file each time, re-importing to the same tree
 	bm.RemoveURL("javascript:alert(1)") // not exportable/importable
 	want := bookmarkTree(bm)
-	navFrom(tp, "about:bookmarks?op=export&token="+pageToken(tp))
+	ipAct(tp, formWith("op", "export"), nil, "")
 	name := "bookmarks_" + time.Now().Format("2006_01_02")
 	first := filepath.Join(dl, name+".html")
-	if !strings.Contains(docText(tp), first) {
-		t.Fatalf("export message: %q", docText(tp))
+	if !strings.Contains(toastText(tp), first) {
+		t.Fatalf("export message: %q", toastText(tp))
 	}
-	navFrom(tp, "about:bookmarks?op=export&token="+pageToken(tp))
+	ipAct(tp, formWith("op", "export"), nil, "")
 	if _, err := os.Stat(filepath.Join(dl, name+" (1).html")); err != nil {
-		t.Fatalf("second export did not get a new name: %v (%q)", err, docText(tp))
+		t.Fatalf("second export did not get a new name: %v (%q)", err, toastText(tp))
 	}
 	fresh := profile.OpenInMemory()
 	f, err := os.Open(first)
@@ -484,9 +486,8 @@ func TestBookmarksPage(t *testing.T) {
 	if got := bookmarkTree(fresh.Bookmarks()); got != want {
 		t.Fatalf("re-imported tree differs:\n%s\nwant:\n%s", got, want)
 	}
-	// typed export URL: refused
-	tok = pageToken(tp)
-	tp.load("about:bookmarks?op=export&token=" + tok)
+	// typed export URL: nothing
+	tp.load("about:bookmarks?op=export")
 	if _, err := os.Stat(filepath.Join(dl, name+" (2).html")); err == nil {
 		t.Fatal("typed export URL wrote a file")
 	}
@@ -528,7 +529,23 @@ func TestInternalPagesScreenshots(t *testing.T) {
 		f.Close()
 	}
 	shot("about:bookmarks", "bookmarks.png")
-	shot("about:bookmarks?folder=1&edit="+strconv.FormatInt(b.ID, 10), "bookmarks-edit.png")
+	tp.load("about:bookmarks?folder=1")
+	ipAct(tp, allOf(formWith("op", "edit"), formWith("id", strconv.FormatInt(b.ID, 10))), nil, "op=edit")
+	shotCur := func(name string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		img, err := tp.Screenshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		png.Encode(f, img)
+		f.Close()
+	}
+	shotCur("bookmarks-edit.png")
 	shot("about:bookmarks?q=go", "bookmarks-search.png")
 	shot("about:history", "history.png")
 	shot("about:history?host=a.example", "history-site.png")

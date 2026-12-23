@@ -36,7 +36,9 @@ var windowFactory func(h *host) scriptWindow
 
 // nullWindow is used when scripting is disabled: events still propagate
 // through the DOM (so activation behaviour such as link navigation and
-// checkbox toggling works), but there are no listeners to call.
+// checkbox toggling works); the only listeners called are the engine's
+// own Go callbacks (func(*dom.Event), e.g. the internal page channel,
+// internalchannel.go), which no page can add.
 type nullWindow struct{ doc *dom.Document }
 
 func (nullWindow) ExecuteScript(*dom.Node, string, string) {}
@@ -45,7 +47,14 @@ func (w nullWindow) DispatchEvent(target *dom.Node, ev *dom.Event) bool {
 	if target == nil {
 		return true
 	}
-	return dom.Dispatch(target, ev, func(*dom.Listener, *dom.Event) {})
+	return dom.Dispatch(target, ev, invokeGoListener)
+}
+
+// invokeGoListener calls engine-registered Go listeners.
+func invokeGoListener(l *dom.Listener, ev *dom.Event) {
+	if fn, ok := l.Callback.(func(*dom.Event)); ok {
+		fn(ev)
+	}
 }
 func (nullWindow) NextTimerDeadline() (time.Time, bool) { return time.Time{}, false }
 func (nullWindow) RunDueTimers(time.Time)               {}

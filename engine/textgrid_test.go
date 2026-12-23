@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"browser/layout"
+	"browser/textgrid"
 )
 
 func TestTextGrid(t *testing.T) {
@@ -21,31 +22,47 @@ func TestTextGrid(t *testing.T) {
 	old := layout.ScrollbarSize
 	layout.ScrollbarSize = 0
 	defer func() { layout.ScrollbarSize = old }()
-	cw := TextCellWidth(nil)
-	tp := newTestPage(t, false, func(c *Config) { c.Width = int(40 * cw); c.Height = 400 })
+	tp := newTestPage(t, false, func(c *Config) {
+		c.Width = int(40 * textgrid.CellW)
+		c.Height = 400
+		c.Fonts = TextFonts()
+		c.TextMode = true
+	})
 	tp.load(srv.URL)
-	var g *TextGrid
+	var g *textgrid.Grid
 	tp.do(func(d *Doc) { g = d.TextGrid() })
-	out := g.String()
+	out := g.Dump(textgrid.DumpOptions{})
 	t.Logf("\n%s", out)
-	if len(g.Rows) < 3 || g.Rows[0] != "Hello world" {
-		t.Fatalf("first row = %q", g.Rows)
+	if g.Cols != 40 || g.RowText(0) != "Hello world" {
+		t.Fatalf("cols %d, first row = %q", g.Cols, g.RowText(0))
+	}
+	if g.Cells[0].Attr&textgrid.Bold == 0 {
+		t.Fatal("h1 not bold")
 	}
 	if !strings.Contains(out, "Some next page[1] text.") {
 		t.Fatalf("link row missing:\n%s", out)
 	}
-	if !strings.Contains(out, "\nand bold words wrap\nover several lines\nhere\n") {
+	if !strings.Contains(out, "\nand bold words wrap over\nseveral lines here\n") {
 		t.Fatalf("collapsible spaces mishandled:\n%s", out)
 	}
 	if !strings.Contains(out, "[logo]") {
 		t.Fatalf("image alt missing:\n%s", out)
 	}
-	if len(g.Links) != 1 || g.Links[0].URL != srv.URL+"/next" || g.Links[0].Text != "next page" {
-		t.Fatalf("links = %+v", g.Links)
+	var links []textgrid.Elem
+	for _, e := range g.Elems {
+		if e.Kind == textgrid.ElemLink {
+			links = append(links, e)
+		}
 	}
-	for _, r := range g.Rows {
-		if len([]rune(r)) > 40+3 {
-			t.Fatalf("row wider than 40 cells: %q", r)
+	if len(links) != 1 || links[0].URL != srv.URL+"/next" || links[0].Text != "next page" {
+		t.Fatalf("links = %+v", links)
+	}
+	if !strings.Contains(out, "References\n\n   1. "+srv.URL+"/next\n") {
+		t.Fatalf("reference list missing:\n%s", out)
+	}
+	for r := 0; r < g.Rows; r++ {
+		if len([]rune(g.RowText(r))) > 40 {
+			t.Fatalf("row wider than 40 cells: %q", g.RowText(r))
 		}
 	}
 }

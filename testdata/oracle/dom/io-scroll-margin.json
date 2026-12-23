@@ -1,0 +1,9 @@
+{
+  "title": "IntersectionObserver scrollMargin extends scroll-container clips (lazy rows ahead of the scrollport)",
+  "source": "original",
+  "probes": [
+    {"js": "count('a')"},
+    {"js": "count('b')"},
+    {"js": "'scrollMargin' in IntersectionObserver.prototype"}
+  ]
+}

@@ -32,6 +32,10 @@ func (h *host) UserAgent() string                { return h.ds.p.loader.UserAgen
 func (h *host) Now() time.Time                   { return time.Now() }
 func (h *host) ImageFor(n *dom.Node) image.Image { return h.ds.imageFor(n) }
 
+// ImageDensity implements webapi.ImageDensityHost (naturalWidth of a
+// srcset candidate).
+func (h *host) ImageDensity(n *dom.Node) float64 { return h.ds.imageDensity(n) }
+
 // Navigate implements location assignment and form-like navigations of
 // this document's own browsing context: a frame navigates itself (not
 // the top-level page), with this document as the initiator.
@@ -250,6 +254,7 @@ func (p *Page) console(level, msg string) {
 		}
 		msg = msg[:cut] + "…"
 	}
+	p.agentConsole(level, msg) // agentapi.go
 	if p.cfg.OnConsole != nil {
 		p.cfg.OnConsole(level, msg)
 		return

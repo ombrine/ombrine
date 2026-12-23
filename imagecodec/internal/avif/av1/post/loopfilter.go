@@ -187,7 +187,8 @@ func (lf *loopFilter) planePass(plane, pass, rowLo, rowHi int) {
 		r := row | subY
 		yP := y >> subY
 		prevR := r - (dy << subY)
-		for col := 0; col < f.MiCols; col += colStep {
+		for col, next := 0, 0; col < f.MiCols; col = next {
+			next = col + colStep
 			x := col * MI_SIZE
 			if x >= f.FrameWidth {
 				break
@@ -232,6 +233,12 @@ func (lf *loopFilter) planePass(plane, pass, rowLo, rowHi int) {
 				baseSize = min(Tx_Height[prevTxSz], Tx_Height[txSz])
 			}
 			if !isTxEdge {
+				// No edge anywhere else in this transform block on this
+				// row (pass 1) / before its right end (pass 0): transform
+				// blocks are aligned to their size, so skip to the next
+				// column a transform block can start at.
+				tw := Tx_Width[txSz]
+				next = col + ((tw-(xP&(tw-1)))>>2)*colStep
 				continue
 			}
 			if !isBlockEdge && f.Skips[mi] != 0 && f.RefFrame0 != nil && f.RefFrame0[mi] > INTRA_FRAME {

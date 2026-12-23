@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"image"
+	"time"
 )
 
 // Paper sizes in CSS px (96 per inch).
@@ -64,6 +65,12 @@ type PrintSettings struct {
 	PageRanges string
 	// PreferCSSPageSize lets an @page size override the paper size.
 	PreferCSSPageSize bool
+	// PreviewJob, when non-zero, is the PrintInfo.PreviewJob of the
+	// preview the user saw: PrintToPDF then prints that laid-out job
+	// rather than the document as it is now (as Chromium prints its
+	// preview), and fails with ErrPrintPreviewStale if it is not the
+	// session's last preview or the other settings differ.
+	PreviewJob uint64
 }
 
 // PrintInfo describes a rendered print job.
@@ -73,6 +80,12 @@ type PrintInfo struct {
 	PageWidth  float64 // first page size, CSS px (after orientation, @page size)
 	PageHeight float64
 	Title, URL string
+	// PreviewJob identifies the laid-out job of a PrintPreview inside a
+	// print session (0 outside one); see PrintSettings.PreviewJob.
+	PreviewJob uint64
+	// Truncated: PrintPreview returned fewer pages than asked because
+	// of its bitmap budget.
+	Truncated bool
 }
 
 // ErrNoDocument is returned when there is nothing to print.
@@ -98,8 +111,21 @@ func (p *Page) PrintToPDF(ctx context.Context, s PrintSettings) ([]byte, PrintIn
 		info PrintInfo
 		err  = ErrNoDocument
 	)
+	if s.PreviewJob != 0 {
+		// print the previewed job: no new layout, no waiting
+		if !p.do(ctx, "rendering", func(d *Doc) { out, info, err = p.printPreviewedPDF(d.ds, s) }) {
+			return nil, info, context.Canceled
+		}
+		return out, info, err
+	}
 	p.prepareForPrint(ctx)
-	if !p.do(ctx, "rendering", func(d *Doc) { out, info, err = p.printPDF(d.ds, s) }) {
+	if !p.do(ctx, "rendering", func(d *Doc) {
+		if p.printDoc != nil && d.ds != p.printDoc {
+			err = ErrPrintDocumentChanged
+			return
+		}
+		out, info, err = p.printPDF(d.ds, s)
+	}) {
 		return nil, info, context.Canceled
 	}
 	return out, info, err
@@ -115,7 +141,13 @@ func (p *Page) PrintPreview(ctx context.Context, s PrintSettings, scale float64,
 		err  = ErrNoDocument
 	)
 	p.prepareForPrint(ctx)
-	if !p.do(ctx, "rendering", func(d *Doc) { out, info, err = p.printImages(d.ds, s, scale, maxPages) }) {
+	if !p.do(ctx, "rendering", func(d *Doc) {
+		if p.printDoc != nil && d.ds != p.printDoc {
+			err = ErrPrintDocumentChanged
+			return
+		}
+		out, info, err = p.printImages(d.ds, s, scale, maxPages)
+	}) {
 		return nil, info, context.Canceled
 	}
 	return out, info, err
@@ -123,17 +155,39 @@ func (p *Page) PrintPreview(ctx context.Context, s PrintSettings, scale float64,
 
 // prepareForPrint starts loading the deferred lazy images (as Chromium
 // does before printing: every page shows them) and waits a bounded time
-// for them.
+// for the images of the document's <img> elements still loading (lazy
+// ones started here or by BeginPrint, or any other), not for the whole
+// page to go idle.
 func (p *Page) prepareForPrint(ctx context.Context) {
-	started := 0
 	p.do(ctx, "rendering", func(d *Doc) {
 		if d.ds != nil {
-			started = d.ds.startAllLazyImages()
+			d.ds.startAllLazyImages()
 		}
 	})
-	if started > 0 {
-		c, cancel := context.WithTimeout(ctx, lazyPrintWait)
-		defer cancel()
-		_ = p.WaitIdle(c)
+	deadline := time.Now().Add(lazyPrintWait)
+	for time.Now().Before(deadline) {
+		loading := false
+		if !p.do(ctx, "rendering", func(d *Doc) { loading = d.ds != nil && d.ds.imagesLoading() }) || !loading {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
 	}
+}
+
+// imagesLoading reports whether the current image of a connected <img>
+// element is still loading.
+func (ds *docState) imagesLoading() bool {
+	if ds.unloaded {
+		return false
+	}
+	for _, u := range ds.imgNodes {
+		if e := ds.images[u]; e != nil && e.state == imgLoading {
+			return true
+		}
+	}
+	return false
 }

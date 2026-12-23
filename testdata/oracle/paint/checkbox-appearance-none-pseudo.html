@@ -1,0 +1,18 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>appearance:none checkbox with ::before knob</title>
+<style>
+body{margin:20px;font-family:"DejaVu Sans",sans-serif}
+/* toggle switch pattern: the input itself is the track, its ::before is the knob */
+.sw{appearance:none;-webkit-appearance:none;position:relative;display:inline-block;width:56px;height:32px;margin:0;
+  border:1px solid #888;border-radius:16px;background:#eee;cursor:pointer}
+.sw::before{content:"";position:absolute;top:5px;left:5px;width:20px;height:20px;border-radius:50%;background:#ff00ff}
+.sw:checked::before{left:31px}
+.sw::after{content:"";position:absolute;top:13px;right:8px;width:6px;height:6px;background:#00c000}
+</style></head>
+<body>
+<p><input id="a" class="sw" type="checkbox"> unchecked &nbsp; <input id="b" class="sw" type="checkbox" checked> checked</p>
+<p id="out"></p>
+<script>
+document.getElementById('out').textContent = 'before content: ' + getComputedStyle(document.getElementById('a'), '::before').content;
+</script>
+</body></html>

@@ -216,7 +216,8 @@ func (e *Engine) eachSelEntry(sel *Selector, fn func(*ruleEntry)) {
 		return
 	}
 	var buf [4]bucketKey
-	for _, k := range bucketKeys(sel, e.quirks, buf[:0]) {
+	keys, _ := lookupKeys(sel, e.quirks, buf[:0])
+	for _, k := range keys {
 		for _, r := range rs.bucket(k) {
 			if r.ent.sel == sel {
 				fn(r.ent)
@@ -244,7 +245,8 @@ func (e *Engine) removeSelEntries(sel *Selector) {
 		return
 	}
 	var buf [4]bucketKey
-	for i, k := range bucketKeys(sel, e.quirks, buf[:0]) {
+	keys, alt := lookupKeys(sel, e.quirks, buf[:0])
+	for i, k := range keys {
 		list := rs.bucket(k)
 		kept := list[:0:0]
 		for _, r := range list {
@@ -254,8 +256,10 @@ func (e *Engine) removeSelEntries(sel *Selector) {
 		}
 		if removed := len(list) - len(kept); removed > 0 {
 			rs.setBucket(k, kept) // a fresh slice (see above)
-			if i == 0 {
-				rs.count -= removed // each entry is in every bucket of its keys once
+			if i == 0 || alt {
+				// each entry is in every bucket of its keys once, or
+				// (alt) in one of them
+				rs.count -= removed
 			}
 		}
 	}

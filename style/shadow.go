@@ -123,6 +123,9 @@ func (r *Resolver) shadowSheet(n *dom.Node) *css.Stylesheet {
 	}
 	text := n.TextContent()
 	media, _ := n.GetAttribute("media")
+	if e, ok := r.shadowOwn[n]; ok {
+		return r.ownShadowSheet(n, e, text, media)
+	}
 	key := media + "\x00" + text
 	if s, ok := r.shadowText[key]; ok {
 		return s
@@ -136,6 +139,86 @@ func (r *Resolver) shadowSheet(n *dom.Node) *css.Stylesheet {
 	}
 	r.shadowText[key] = s
 	return s
+}
+
+// ShadowStyleSheet returns the CSS style sheet of a connected <style> or
+// <link rel=stylesheet> element in a shadow tree of this resolver's
+// document, for CSSOM (LinkStyle.sheet), or nil. A <style>'s sheet is
+// n's own: elements with
+// the same text share one parsed sheet (shadowSheet) until CSSOM asks
+// for it, so that rules inserted through one element's sheet never reach
+// another's. It keeps its identity (and CSSOM edits) until n's text
+// changes.
+func (r *Resolver) ShadowStyleSheet(n *dom.Node) *css.Stylesheet {
+	if n == nil || r.Doc == nil || n.OwnerDocument != r.Doc || n.ContainingShadowRoot() == nil || !n.IsConnected() {
+		return nil
+	}
+	if n.LocalName == "link" {
+		if !IsStylesheetLink(n) {
+			return nil
+		}
+		return r.linked[n]
+	}
+	if n.LocalName != "style" {
+		return nil
+	}
+	if t, ok := n.GetAttribute("type"); ok && t != "" && !strings.EqualFold(strings.TrimSpace(t), "text/css") {
+		return nil
+	}
+	if _, ok := r.shadowOwn[n]; ok {
+		return r.shadowSheet(n)
+	}
+	if r.shadowOwn == nil {
+		r.shadowOwn = map[*dom.Node]styleSheetEntry{}
+	}
+	if len(r.shadowOwn) > 4096 {
+		r.pruneShadowOwn()
+	}
+	text := n.TextContent()
+	media, _ := n.GetAttribute("media")
+	e := styleSheetEntry{text: text, media: media, sheet: css.ParseStylesheet(text, baseURL(r.Doc), css.OriginAuthor)}
+	if strings.TrimSpace(media) != "" {
+		e.sheet.Media = css.ParseMediaQueryList(media)
+	}
+	r.shadowOwn[n] = e
+	// the scope swaps the shared sheet for this one at the next sync
+	r.sheetsChanged()
+	r.bumpVersion()
+	return e.sheet
+}
+
+// ownShadowSheet returns the sheet of entry e of shadowOwn for n with its
+// current text and media attribute: the same sheet while the text is the
+// same (a media change updates it in place), a new one otherwise.
+func (r *Resolver) ownShadowSheet(n *dom.Node, e styleSheetEntry, text, media string) *css.Stylesheet {
+	if e.text == text {
+		if e.media != media {
+			e.media = media
+			e.sheet.Media = nil
+			if strings.TrimSpace(media) != "" {
+				e.sheet.Media = css.ParseMediaQueryList(media)
+			}
+			r.shadowOwn[n] = e
+			r.recordChangedSheet(e.sheet)
+		}
+		return e.sheet
+	}
+	e = styleSheetEntry{text: text, media: media, sheet: css.ParseStylesheet(text, baseURL(r.Doc), css.OriginAuthor)}
+	if strings.TrimSpace(media) != "" {
+		e.sheet.Media = css.ParseMediaQueryList(media)
+	}
+	r.shadowOwn[n] = e
+	return e.sheet
+}
+
+// pruneShadowOwn drops the shadowOwn entries of elements no longer in a
+// connected shadow tree (their sheets are re-created on request).
+func (r *Resolver) pruneShadowOwn() {
+	for n := range r.shadowOwn {
+		if !n.IsConnected() || n.ContainingShadowRoot() == nil {
+			delete(r.shadowOwn, n)
+		}
+	}
 }
 
 // collectScopeSheets hands every connected shadow tree's sheets to the
@@ -178,6 +261,9 @@ func (r *Resolver) collectScopeSheets() {
 		if !live[k] {
 			r.Engine.SetScopeSheets(k, nil)
 		}
+	}
+	if len(r.shadowOwn) > 0 {
+		r.pruneShadowOwn()
 	}
 	for root := range r.adopted {
 		if !root.IsConnected() && root.ShadowHost() == nil {

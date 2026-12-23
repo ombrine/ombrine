@@ -162,7 +162,7 @@ func (d *decoder) transformBlock(plane, baseX, baseY, txSz, x, y int) {
 	}
 	pl := &fs.planes[plane]
 	bd := &t.BlockDecoded[plane]
-	if !t.is_inter {
+	if !t.is_inter && d.mode != modeParse {
 		if (plane == 0 && t.PaletteSizeY != 0) || (plane != 0 && t.PaletteSizeUV != 0) {
 			d.predictPalette(plane, startX, startY, x, y, txSz)
 		} else {
@@ -218,10 +218,26 @@ func (d *decoder) transformBlock(plane, baseX, baseY, txSz, x, y int) {
 		}
 	}
 	if !t.skip {
-		eob := d.coeffs(plane, startX, startY, txSz)
-		if eob > 0 {
-			d.reconstruct(plane, startX, startY, txSz, eob)
+		switch d.mode {
+		case modeBoth:
+			if eob := d.coeffs(plane, startX, startY, txSz); eob > 0 {
+				d.reconstruct(plane, startX, startY, txSz, eob)
+			}
+		case modeParse:
+			d.pushCoefs(d.coeffs(plane, startX, startY, txSz), txSz)
+		default:
+			if eob := d.popCoefs(); eob > 0 {
+				d.reconstruct(plane, startX, startY, txSz, eob)
+			}
 		}
+	}
+	if d.mode == modeRecon {
+		for i := 0; i < stepY; i++ {
+			for j := 0; j < stepX; j++ {
+				bd[(subBlockMiRow>>uint(subY))+i+1][(subBlockMiCol>>uint(subX))+j+1] = true
+			}
+		}
+		return
 	}
 	lf := fs.LoopfilterTxSizes[min(plane, 1)]
 	lfStride, lfRows := f.MiCols, f.MiRows

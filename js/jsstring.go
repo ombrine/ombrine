@@ -14,7 +14,13 @@ const MaxStringLength = 1 << 28
 // String is an immutable JavaScript string with UTF-16 semantics. It is
 // stored as canonical WTF-8 (ASCII fast path) with a lazily computed UTF-16
 // view for non-ASCII strings, or as a rope (concatenation tree) that is
-// flattened on demand.
+// flattened on demand. A non-ASCII string made from UTF-16 code units
+// (substrings of non-ASCII strings, fromCharCode, case mapping, ...) keeps
+// only the units until something needs its WTF-8 form: its left field is
+// unitsLeaf, so like a rope it is not flat (left != nil) and flat()
+// builds the bytes. Slicing text read from the DOM (innerHTML, textContent
+// of a non-English page) then copies or shares units instead of converting
+// every piece back to WTF-8.
 //
 // A flat string made by concatenation may live at the start of an append
 // buffer (buf): then s += t appends t in place when s still ends where
@@ -136,20 +142,60 @@ func newFlatString(s string) *jsString {
 
 func newStringFromGo(s string) *jsString { return newFlatString(wtf8.FromGo(s)) }
 
+// unitsLeaf is the left field of a string held as UTF-16 code units only
+// (see jsString).
+var unitsLeaf = &jsString{ascii: true}
+
+// newStringFromUnits returns the string of units u, which the caller
+// hands over (it must not change them afterwards).
 func newStringFromUnits(u []uint16) *jsString {
+	if len(u) == 0 {
+		return emptyString
+	}
 	if len(u) == 1 && u[0] < 0x80 {
 		return strCache[u[0]]
 	}
-	s := wtf8.FromUTF16(u)
-	st := newFlatString(s)
-	if !st.ascii && len(u) > 0 {
-		st.u = unsafe.SliceData(u)
-		if c := cap(u); c-len(u) > len(u)/subShareRatio {
-			st.bk = &strBacking{u: u[:c]} // charge the spare capacity too
+	nb, ascii := wtf8LenOfUnits(u)
+	if ascii {
+		b := make([]byte, len(u))
+		for i, c := range u {
+			b[i] = byte(c)
 		}
+		return &jsString{s: unsafe.String(unsafe.SliceData(b), len(b)), n: len(u), nb: len(u), ascii: true}
+	}
+	st := &jsString{left: unitsLeaf, u: unsafe.SliceData(u), n: len(u), nb: nb}
+	if c := cap(u); c-len(u) > len(u)/subShareRatio {
+		st.bk = &strBacking{u: u[:c]} // charge the spare capacity too
 	}
 	return st
 }
+
+// wtf8LenOfUnits returns the length of the canonical WTF-8 form of u and
+// whether u is all ASCII.
+func wtf8LenOfUnits(u []uint16) (nb int, ascii bool) {
+	ascii = true
+	for i := 0; i < len(u); i++ {
+		switch c := u[i]; {
+		case c < 0x80:
+			nb++
+		case c < 0x800:
+			nb += 2
+			ascii = false
+		case c >= 0xD800 && c <= 0xDBFF && i+1 < len(u) && u[i+1] >= 0xDC00 && u[i+1] <= 0xDFFF:
+			nb += 4
+			i++
+			ascii = false
+		default:
+			nb += 3
+			ascii = false
+		}
+	}
+	return nb, ascii
+}
+
+// unitsOnly reports whether s is held as UTF-16 units only (not yet
+// converted to WTF-8).
+func (s *jsString) unitsOnly() bool { return s.left == unitsLeaf }
 
 func unitString(c uint16) *jsString {
 	if c < 0x80 {
@@ -161,11 +207,19 @@ func unitString(c uint16) *jsString {
 // Len returns the length in UTF-16 code units.
 func (s *jsString) Len() int { return s.n }
 
-func (s *jsString) isRope() bool { return s.left != nil }
+func (s *jsString) isRope() bool { return s.left != nil && s.left != unitsLeaf }
 
-// flat returns the canonical WTF-8 representation, flattening ropes.
+// flat returns the canonical WTF-8 representation, flattening ropes and
+// converting units-only strings.
 func (s *jsString) flat() string {
 	if s.left == nil {
+		return s.s
+	}
+	if s.left == unitsLeaf {
+		b := wtf8.AppendUTF16(make([]byte, 0, s.nb), unsafe.Slice(s.u, s.n))
+		s.s = unsafe.String(unsafe.SliceData(b), len(b))
+		s.nb = len(b)
+		s.left = nil
 		return s.s
 	}
 	buf := make([]byte, 0, s.nb)
@@ -175,6 +229,9 @@ func (s *jsString) flat() string {
 	for len(stack) > 0 {
 		x := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
+		if x.left == unitsLeaf {
+			x.flat() // (concatStrings converts its operands: not reached)
+		}
 		if x.left != nil {
 			stack = append(stack, x.right, x.left)
 			continue
@@ -253,6 +310,9 @@ func (s *jsString) Compare(o *jsString) int {
 	if s.ascii && o.ascii {
 		return strings.Compare(s.flat(), o.flat())
 	}
+	if s.unitsOnly() || o.unitsOnly() {
+		return compareUnitSeqs(s.units(), o.units())
+	}
 	a, b := s.flat(), o.flat()
 	// Byte order of WTF-8 equals code point order; UTF-16 order differs only
 	// for supplementary characters vs U+E000..U+FFFF. Fall back to units
@@ -260,7 +320,11 @@ func (s *jsString) Compare(o *jsString) int {
 	if !hasSupplementary(a) && !hasSupplementary(b) {
 		return strings.Compare(a, b)
 	}
-	ua, ub := s.units(), o.units()
+	return compareUnitSeqs(s.units(), o.units())
+}
+
+// compareUnitSeqs compares UTF-16 code unit sequences: -1, 0, 1.
+func compareUnitSeqs(ua, ub []uint16) int {
 	n := len(ua)
 	if len(ub) < n {
 		n = len(ub)
@@ -419,6 +483,14 @@ func concatStrings(a, b *jsString) *jsString {
 	if b.n == 0 {
 		return a
 	}
+	// units-only operands get their WTF-8 form (the paths below read the
+	// bytes of flat operands and the children of ropes)
+	if a.left == unitsLeaf {
+		a.flat()
+	}
+	if b.left == unitsLeaf {
+		b.flat()
+	}
 	// A rope's nb is only an upper bound: flattening joins a lone high and
 	// a lone low surrogate at an inner seam into one 4-byte sequence. The
 	// append-buffer paths below write exactly a.nb+b.nb bytes, so b (small
@@ -525,6 +597,10 @@ type stringBuilder struct {
 func newStringBuilder() *stringBuilder { return &stringBuilder{ascii: true} }
 
 func (b *stringBuilder) appendStr(s *jsString) {
+	if s.unitsOnly() {
+		b.appendUnits(unsafe.Slice(s.u, s.n))
+		return
+	}
 	f := s.flat()
 	if s.ascii {
 		b.buf = append(b.buf, f...)
@@ -583,9 +659,26 @@ func (b *stringBuilder) appendRune(r rune) {
 }
 
 func (b *stringBuilder) appendUnits(u []uint16) {
-	for _, c := range u {
-		b.appendUnit(c)
+	if len(u) == 0 {
+		return
 	}
+	i := 0
+	if c := u[0]; c >= 0xDC00 && c <= 0xDFFF {
+		b.buf = wtf8.AppendUnit(b.buf, c) // (joins a lone high surrogate at the seam)
+		i = 1
+	}
+	ascii := true
+	for _, c := range u[i:] {
+		if c >= 0x80 {
+			ascii = false
+			break
+		}
+	}
+	if !ascii || i > 0 {
+		b.ascii = false
+	}
+	b.buf = wtf8.AppendUTF16(b.buf, u[i:])
+	b.n += len(u)
 }
 
 func (b *stringBuilder) len() int { return b.n }

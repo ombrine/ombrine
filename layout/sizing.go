@@ -519,7 +519,13 @@ func (l *lctx) replacedSizeMode(b *Box, cbW, cbH float64, intrinsic bool) (float
 			w, h = r.natH*ratio, r.natH
 		case ratio > 0:
 			// fill the containing block width
-			if intrinsic {
+			if intrinsic && cs.Width.HasPercent() {
+				// a percentage width (treated as auto here) contributes
+				// the default object width, as in Blink: a viewBox-only
+				// logo <svg style="width:100%"> sizes its shrink-to-fit
+				// wrapper to 300px (clamped by max-width below)
+				w = 300
+			} else if intrinsic {
 				w = 0
 			} else if cbW >= 0 {
 				w = math.Max(0, cbW-b.margin.H()-bpw)

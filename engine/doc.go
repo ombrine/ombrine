@@ -160,8 +160,11 @@ type docState struct {
 	// doc.Version or resGen)
 	sheetGen   uint64
 	layoutBusy bool
-	frameVer   uint64
-	frameRes   uint64
+	frameVer   uint64 // renderVer of the last rendering step
+	// liveGen counts the mutation records of connected nodes and the
+	// element state changes (renderVer)
+	liveGen  uint64
+	frameRes uint64
 
 	// viewport + scrolling
 	scrollX, scrollY     float64
@@ -185,27 +188,29 @@ type docState struct {
 	histTitle        string // title last recorded in the profile history
 
 	// nested browsing contexts
-	parent         *docState               // containing document (frames only)
-	frameEl        *dom.Node               // frame element in parent (frames only)
-	frames         map[*dom.Node]*docState // child frames by frame element
-	frameNavs      map[*dom.Node]*frameNav // pending frame navigations
-	framesPainted  map[*dom.Node]bool      // frames painted by layout this paint
-	frameW, frameH float64                 // viewport of a frame (CSS px)
-	blockingParent bool                    // holds a load blocker of parent
-	srcdocText     *string                 // srcdoc source (reload)
-	sandbox        sandboxFlags            // active sandboxing flags (frame attribute + inherited)
-	org            origin.Origin           // effective origin, fixed at creation (see newDocIn)
-	addrSpace      netload.AddressSpace    // IP address space, fixed at creation/commit (addrspace.go)
-	lastActivation time.Time               // last activation notification (user activation, engine/activation.go)
-	stickyActivation bool                  // the document ever had user activation (autoplay policy, media.go)
-	shownAt          time.Time             // end of the first rendering step that laid it out as the top-level document (interstitial input delay, navui.go)
-	lastMedia        *dom.Node             // media element whose controls were used last (keyboard shortcuts, media.go)
-	opaque         bool                    // org.IsOpaque() (kept for tests and logging)
-	unloading      bool                    // in beforeunload, pagehide or unload: no dialogs (navui.go jsDialog)
-	bf             docBF                   // main resource facts for the back/forward cache (bfcache.go)
-	printMedia     *css.MediaEnv           // while laying out for print: the print media environment (printjob.go)
-	printSession   int                     // open print sessions (beforeprint fired, afterprint pending; printjob.go)
-	lastPrintReq   time.Time               // last window.print() request (printjob.go)
+	parent           *docState               // containing document (frames only)
+	frameEl          *dom.Node               // frame element in parent (frames only)
+	frames           map[*dom.Node]*docState // child frames by frame element
+	frameNavs        map[*dom.Node]*frameNav // pending frame navigations
+	framesPainted    map[*dom.Node]bool      // frames painted by layout this paint
+	frameW, frameH   float64                 // viewport of a frame (CSS px)
+	blockingParent   bool                    // holds a load blocker of parent
+	srcdocText       *string                 // srcdoc source (reload)
+	sandbox          sandboxFlags            // active sandboxing flags (frame attribute + inherited)
+	org              origin.Origin           // effective origin, fixed at creation (see newDocIn)
+	addrSpace        netload.AddressSpace    // IP address space, fixed at creation/commit (addrspace.go)
+	lastActivation   time.Time               // last activation notification (user activation, engine/activation.go)
+	stickyActivation bool                    // the document ever had user activation (autoplay policy, media.go)
+	shownAt          time.Time               // end of the first rendering step that laid it out as the top-level document (interstitial input delay, navui.go)
+	lastMedia        *dom.Node               // media element whose controls were used last (keyboard shortcuts, media.go)
+	opaque           bool                    // org.IsOpaque() (kept for tests and logging)
+	unloading        bool                    // in beforeunload, pagehide or unload: no dialogs (navui.go jsDialog)
+	bf               docBF                   // main resource facts for the back/forward cache (bfcache.go)
+	printMedia       *css.MediaEnv           // while laying out for print: the print media environment (printjob.go)
+	printSession     int                     // open print sessions (beforeprint fired, afterprint pending; printjob.go)
+	lastPrintReq     time.Time               // last window.print() request (printjob.go)
+	printPrev        *printPreviewJob        // the laid-out job of the session's last preview (printjob.go)
+	ipage            *internalDoc            // action channel of a top-level internal page (internalchannel.go)
 }
 
 func (p *Page) newDoc(u *url.URL) *docState {
@@ -235,7 +240,7 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 		sb = parseSandboxTokens(p.cfg.Sandbox.Allow)
 	}
 	p.gen++
-	base := context.Background()
+	base := agentContext(p) // agentapi.go: PageFromContext
 	if parent != nil {
 		base = parent.ctx
 	}
@@ -326,7 +331,13 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 	ds.installTimeline() // before any style is computed (animations.go)
 	ds.cb.page = cbPage
 	ds.cbInit(parent) // content-blocking hiding sheets (contentblock.go)
+	ds.textModeInit() // text mode (textgrid.go)
 	doc.ActivationHook = ds.activation
+	if internal && !failed && parent == nil {
+		if ds.ipage = newInternalDoc(u); ds.ipage != nil { // internalchannel.go
+			ds.ipageInit()
+		}
+	}
 	doc.OnSelectionChange = func() { p.dirty = true }
 	removeMut := doc.AddObserver(ds.onMutation)
 	// element state changes (:hover, :focus, ...): the resolver restyles
@@ -335,6 +346,7 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 		if !ds.unloaded {
 			ds.res.NoteState(n, changed)
 		}
+		ds.liveGen++
 	})
 	ds.removeObs = func() { removeMut(); removeState() }
 	ds.h = &host{ds: ds}
@@ -498,7 +510,8 @@ func (ds *docState) destroy() {
 		return
 	}
 	ds.unloaded = true
-	ds.pdf.close() // pdfview.go (nil-safe)
+	ds.pdf.close()          // pdfview.go (nil-safe)
+	ds.p.captureDocGone(ds) // capture.go: end its captures and prompts
 	for _, c := range ds.frames {
 		if c != nil {
 			c.destroy()
@@ -547,7 +560,8 @@ func (ds *docState) loadResponse(resp *netload.Response) {
 		return
 	}
 	header := resp.Header.Get("Content-Type")
-	ds.linkHeaderHints(resp) // Link: rel=preconnect / dns-prefetch (hints.go)
+	ds.linkHeaderHints(resp)              // Link: rel=preconnect / dns-prefetch (hints.go)
+	ds.notePermissionsPolicy(resp.Header) // permpolicy.go
 	switch {
 	case isXMLDocMIME(ct):
 		ds.loadXML(resp, ct) // xmldoc.go
@@ -990,6 +1004,17 @@ func (ds *docState) updateTarget() {
 // ---------------------------------------------------------------------------
 // Mutations
 
+// renderVer is a version of what the document renders: it moves with
+// every doc.Version bump except those of nodes outside the document
+// (mutations of disconnected subtrees, fresh clones, adoption), which
+// cannot change layout or pixels. Rendering steps and the layout cache
+// compare it instead of doc.Version, so a script that builds detached
+// DOM in many short tasks does not get a full rendering step (style,
+// layout, paint) after each of them.
+func (ds *docState) renderVer() uint64 {
+	return ds.liveGen + ds.doc.UnrecordedVersion()
+}
+
 // onMutation is the document observer: it starts loads for dynamically
 // inserted scripts, stylesheets, images and <style> elements and marks the
 // frame dirty.
@@ -1003,8 +1028,15 @@ func (ds *docState) onMutation(m dom.MutationRecord) {
 	if ds.tree != nil {
 		ds.tree.NoteMutation(m) // incremental layout (layout/incremental.go)
 	}
-	ds.p.dirty = true
-	ds.cbMutation(m) // content-blocking hiding sheets (contentblock.go)
+	// a mutation of a node outside the document (a framework building a
+	// subtree before inserting it: React's render phase, in 5 ms slices
+	// between MessageChannel tasks) cannot change what is rendered: it
+	// does not ask for a rendering step (renderVer)
+	if t := m.Target; t == nil || t.IsConnected() {
+		ds.liveGen++
+		ds.p.dirty = true
+	}
+	ds.cbMutation(m)   // content-blocking hiding sheets (contentblock.go)
 	ds.undoMutation(m) // contenteditable undo history (editundo.go)
 	switch m.Type {
 	case dom.MutationChildList:

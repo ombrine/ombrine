@@ -165,7 +165,7 @@ func (ds *docState) spellTick() {
 		text := foc.Value()
 		if text != f.want || f.gen != gen && !f.pending {
 			ds.spellNoteTyping(f, text, runeToByte(text, in.caret), in.caret == in.anchor)
-			ds.spellStart(sc, f, text, foc.Lang(), nil)
+			ds.spellStart(sc, f, text, spellLangTag(foc.Lang()), nil)
 		}
 	case in.ceHost != nil && foc == in.ceHost:
 		host := in.ceHost
@@ -186,9 +186,31 @@ func (ds *docState) spellTick() {
 			if pos, ok := ds.spellCECaret(segs); ok {
 				ds.spellNoteTyping(f, text, pos, ds.doc.Selection().IsCollapsed())
 			}
-			ds.spellStart(sc, f, text, host.Lang(), segs)
+			ds.spellStart(sc, f, text, spellLangTag(host.Lang()), segs)
 		}
 	}
+}
+
+// maxSpellLang bounds the language tag handed to the SpellChecker
+// (BCP 47 well-formed tags in practice fit in 35 characters, RFC 5646
+// section 4.4.1).
+const maxSpellLang = 35
+
+// spellLangTag returns the page's lang value if it can be a language tag
+// (at most maxSpellLang bytes of [A-Za-z0-9-_]) and "" (the default
+// dictionaries) otherwise. lang is page-controlled and unbounded; the
+// checker normalizes further (spell.NormalizeLang).
+func spellLangTag(lang string) string {
+	if len(lang) > maxSpellLang {
+		return ""
+	}
+	for i := 0; i < len(lang); i++ {
+		c := lang[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return ""
+		}
+	}
+	return lang
 }
 
 func (ds *docState) spellFieldFor(n *dom.Node, ce bool) *spellField {

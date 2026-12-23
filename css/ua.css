@@ -161,8 +161,9 @@ tbody, tbody[hidden] { display: table-row-group; }
 tfoot, tfoot[hidden] { display: table-footer-group; }
 tr, tr[hidden] { display: table-row; }
 td, th { display: table-cell; }
-colgroup[hidden], col[hidden], thead[hidden], tbody[hidden],
-tfoot[hidden], tr[hidden] { visibility: collapse; }
+/* (not hidden=until-found: Chromium keeps those visible, so that find in
+   page can match and reveal their text) */
+:is(colgroup, col, thead, tbody, tfoot, tr)[hidden]:not([hidden="until-found" i]) { visibility: collapse; }
 table {
   box-sizing: border-box;
   border-spacing: 2px;

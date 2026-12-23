@@ -69,6 +69,12 @@ func TestDefaultDir(t *testing.T) {
 	if got, want := DefaultDir(), filepath.Join(home, "DL"); got != want {
 		t.Errorf("user-dirs: %q, want %q", got, want)
 	}
+	if err := os.WriteFile(filepath.Join(cfg, "user-dirs.dirs"), []byte(`XDG_DOWNLOAD_DIR="$HOME/"`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := DefaultDir(), filepath.Join(home, "Downloads"); got != want {
+		t.Errorf("user-dirs at $HOME: %q, want %q", got, want)
+	}
 	t.Setenv("XDG_CONFIG_HOME", "relative")
 	if got, want := DefaultDir(), filepath.Join(home, "Downloads"); got != want {
 		t.Errorf("relative XDG_CONFIG_HOME: %q, want %q", got, want)

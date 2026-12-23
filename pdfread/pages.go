@@ -83,6 +83,12 @@ func (d *Document) loadPages() {
 			}
 		}
 		walk(root, nil, 0)
+		d.pageIdx = make(map[Ref]int, len(d.pages))
+		for i, r := range d.pages {
+			if _, dup := d.pageIdx[r]; !dup {
+				d.pageIdx[r] = i
+			}
+		}
 		if len(d.pages) == 0 {
 			d.pagesErr = errors.New("pdf: document has no pages")
 		}
@@ -146,10 +152,8 @@ func (d *Document) Page(i int) (*Page, error) {
 // PageIndex returns the index of the page object r, or -1.
 func (d *Document) PageIndex(r Ref) int {
 	d.loadPages()
-	for i, pr := range d.pages {
-		if pr == r {
-			return i
-		}
+	if i, ok := d.pageIdx[r]; ok {
+		return i
 	}
 	return -1
 }
@@ -266,18 +270,69 @@ func (d *Document) namedDest(name string) Object {
 			return v
 		}
 	}
-	if names := d.Dict(cat["Names"]); names != nil {
-		return d.NameTreeLookup(names["Dests"], name)
-	}
-	return nil
+	d.destsOnce.Do(func() {
+		if names := d.Dict(cat["Names"]); names != nil {
+			d.destsIdx = d.nameTreeIndex(names["Dests"])
+		}
+	})
+	return d.destsIdx[name]
 }
 
-// NameTreeLookup finds key in a name tree (bounded depth and fan-out).
+// Name trees are bounded in entries visited (per lookup, and per index).
+const maxNameTreeEntries = 1 << 20
+
+// nameTreeIndex reads a whole name tree into a map (the first definition
+// of a key wins), bounded like NameTreeLookup. Named destinations are
+// resolved through it: a lookup per outline item or link used to scan the
+// tree (PDF-5 of security review 3: items x entries on the event loop).
+func (d *Document) nameTreeIndex(root Object) map[string]Object {
+	idx := map[string]Object{}
+	seen := map[Ref]bool{}
+	visited := 0
+	var walk func(o Object, depth int)
+	walk = func(o Object, depth int) {
+		if depth > maxTreeDepth || visited >= maxNameTreeEntries {
+			return
+		}
+		if r, ok := o.(Ref); ok {
+			if seen[r] {
+				return
+			}
+			seen[r] = true
+		}
+		node := d.Dict(o)
+		if node == nil {
+			return
+		}
+		names := d.Array(node["Names"])
+		for i := 0; i+1 < len(names) && visited < maxNameTreeEntries; i += 2 {
+			visited++
+			if s, ok := d.Resolve(names[i]).(String); ok {
+				if _, dup := idx[string(s)]; !dup {
+					idx[string(s)] = names[i+1]
+				}
+			}
+		}
+		for i, k := range d.Array(node["Kids"]) {
+			if i > 10000 || visited >= maxNameTreeEntries {
+				break
+			}
+			visited++
+			walk(k, depth+1)
+		}
+	}
+	walk(root, 0)
+	return idx
+}
+
+// NameTreeLookup finds key in a name tree (bounded depth, fan-out and
+// entries visited).
 func (d *Document) NameTreeLookup(root Object, key string) Object {
 	seen := map[Ref]bool{}
+	visited := 0
 	var look func(o Object, depth int) Object
 	look = func(o Object, depth int) Object {
-		if depth > maxTreeDepth {
+		if depth > maxTreeDepth || visited >= maxNameTreeEntries {
 			return nil
 		}
 		if r, ok := o.(Ref); ok {
@@ -291,7 +346,8 @@ func (d *Document) NameTreeLookup(root Object, key string) Object {
 			return nil
 		}
 		if names := d.Array(node["Names"]); names != nil {
-			for i := 0; i+1 < len(names); i += 2 {
+			for i := 0; i+1 < len(names) && visited < maxNameTreeEntries; i += 2 {
+				visited++
 				if s, ok := d.Resolve(names[i]).(String); ok && string(s) == key {
 					return names[i+1]
 				}
@@ -299,9 +355,10 @@ func (d *Document) NameTreeLookup(root Object, key string) Object {
 		}
 		kids := d.Array(node["Kids"])
 		for i, k := range kids {
-			if i > 10000 {
+			if i > 10000 || visited >= maxNameTreeEntries {
 				break
 			}
+			visited++
 			kd := d.Dict(k)
 			if lims := d.Array(kd["Limits"]); len(lims) >= 2 {
 				lo, _ := d.Resolve(lims[0]).(String)
@@ -412,8 +469,14 @@ type OutlineItem struct {
 const MaxOutlineItems = 10_000
 
 // Outline returns the document outline (bookmarks), bounded in size and
-// depth, with cycles broken.
+// depth, with cycles broken. It is computed once: callers share the
+// result and must not modify it.
 func (d *Document) Outline() []*OutlineItem {
+	d.outlineOnce.Do(func() { d.outline = d.readOutline() })
+	return d.outline
+}
+
+func (d *Document) readOutline() []*OutlineItem {
 	root := d.Dict(d.Catalog()["Outlines"])
 	if root == nil {
 		return nil

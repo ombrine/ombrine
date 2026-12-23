@@ -105,6 +105,11 @@ func (in *interp) showText(s []byte) {
 	if acc == nil || acc.Empty() {
 		return
 	}
+	if (fill || stroke) && in.c != nil {
+		if ab := acc.Bounds(); !in.chargePaint(&ab, gs.ctm, 2) {
+			return
+		}
+	}
 	if fill && !in.isNonePaint(&gs.fill) {
 		in.c.SetTransform(gs.ctm)
 		in.c.SetGlobalAlpha(gs.fillAlpha)

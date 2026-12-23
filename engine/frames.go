@@ -428,7 +428,7 @@ func (ds *docState) commitFrame(el *dom.Node, nav *frameNav, sb sandboxFlags, re
 		}
 		return
 	}
-	if err == nil && req.srcdoc == nil && ds.p.cfg.Downloads != nil && mustDownload(resp) {
+	if err == nil && req.srcdoc == nil && mustDownload(resp) {
 		// the frame keeps its document; the response is saved (downloads.go)
 		if nav.blocking {
 			ds.removeBlocker()
@@ -470,6 +470,7 @@ func (ds *docState) commitFrame(el *dom.Node, nav *frameNav, sb sandboxFlags, re
 		child.loadString(*req.srcdoc, u)
 	case isBlockedByClient(err):
 		child.loadString("", u) // blocked ad frame: empty, not an error page (contentblock.go)
+		ds.cbCollapse(el)
 	case err != nil:
 		child.loadString(errorPageHTML(u.String(), err), u)
 	default:
@@ -599,7 +600,7 @@ func (ds *docState) paintInFrame(c *gfx.Canvas, content geom.Rect) bool {
 	ds.paintFrames(c)
 	ds.paintEditing(c)
 	c.Restore()
-	ds.frameVer, ds.frameRes = ds.doc.Version, ds.resGen
+	ds.frameVer, ds.frameRes = ds.renderVer(), ds.resGen
 	return true
 }
 

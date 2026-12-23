@@ -1,0 +1,176 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>rtc SDP corpus capture</title>
+<pre id="log"></pre>
+<script src="common.js"></script>
+<script>
+'use strict';
+// capture.html: records the golden SDP corpus (testdata/rtc/sdp). Each
+// scenario runs two local peer connections A (offerer) and B (answerer)
+// and POSTs the exact createOffer/createAnswer output to /corpus as
+// <browser>-<major>-<scenario>-offer / -answer. The "candidates" scenario
+// stores the localDescription after ICE gathering completed instead.
+// Progress and the result go to /report?room=capture&peer=capture.
+// ?only=a,b runs a subset; ?gum=0 skips getUserMedia (canvas/oscillator
+// sources, so Chromium keeps mDNS host candidates: files get "-mdns").
+CFG.room = Q.get('room') || 'capture';
+CFG.peer = 'capture';
+CFG.report = true;
+const m = navigator.userAgent.match(/(?:HeadlessChrome|Chrome|Chromium)\/(\d+)/) || navigator.userAgent.match(/Firefox\/(\d+)/);
+const BROWSER = /Firefox/.test(navigator.userAgent) ? 'firefox' : 'chromium';
+const PREFIX = BROWSER + '-' + (m ? m[1] : '0');
+const files = [], errors = [];
+let media = null;
+const USE_GUM = qbool('gum', true);
+const SUFFIX = USE_GUM ? '' : '-mdns';
+const ONLY = (Q.get('only') || '').split(',').filter(Boolean);
+
+async function save(name, sdp) {
+  const full = PREFIX + '-' + name;
+  const r = await fetch('/corpus?name=' + encodeURIComponent(full), { method: 'POST', body: sdp });
+  if (!r.ok) throw new Error('upload ' + full + ': ' + r.status + ' ' + await r.text());
+  files.push(full + '.sdp');
+  log('saved', full);
+}
+
+function pair() {
+  const a = new RTCPeerConnection(), b = new RTCPeerConnection();
+  a.onicecandidate = ({ candidate }) => { if (candidate) b.addIceCandidate(candidate).catch(() => {}); };
+  b.onicecandidate = ({ candidate }) => { if (candidate) a.addIceCandidate(candidate).catch(() => {}); };
+  return [a, b];
+}
+
+// B sends on every transceiver it may send on (offer sendrecv/recvonly),
+// so the answer's direction is the JSEP intersection with "sendrecv".
+async function answerAll(b) {
+  for (const t of b.getTransceivers()) {
+    if (t.receiver.track && media) {
+      const src = t.receiver.track.kind === 'audio' ? media.getAudioTracks()[0] : media.getVideoTracks()[0];
+      if (src && !t.sender.track) await t.sender.replaceTrack(src.clone());
+      try { t.direction = 'sendrecv'; } catch (_) {}
+    }
+  }
+}
+
+// exchange runs one offer/answer; save names the files (null: don't save).
+async function exchange(a, b, name, offerOpts, prep) {
+  const offer = await a.createOffer(offerOpts || {});
+  if (name) await save(name + '-offer', offer.sdp);
+  await a.setLocalDescription(offer);
+  await b.setRemoteDescription(offer);
+  if (prep) await prep(b); else await answerAll(b);
+  const answer = await b.createAnswer();
+  if (name) await save(name + '-answer', answer.sdp);
+  await b.setLocalDescription(answer);
+  await a.setRemoteDescription(answer);
+}
+
+function waitGathered(pc, ms) {
+  return new Promise(res => {
+    if (pc.iceGatheringState === 'complete') return res(true);
+    const t = setTimeout(() => res(false), ms);
+    pc.addEventListener('icegatheringstatechange', () => {
+      if (pc.iceGatheringState === 'complete') { clearTimeout(t); res(true); }
+    });
+  });
+}
+
+const A = () => media.getAudioTracks()[0].clone();
+const V = () => media.getVideoTracks()[0].clone();
+
+const scenarios = {
+  'audio': async () => { const [a, b] = pair(); a.addTrack(A(), media); await exchange(a, b, 'audio'); return [a, b]; },
+  'audio-video': async () => {
+    const [a, b] = pair(); a.addTrack(A(), media); a.addTrack(V(), media); await exchange(a, b, 'audio-video'); return [a, b];
+  },
+  'simulcast': async () => {
+    const [a, b] = pair();
+    a.addTransceiver(A(), { direction: 'sendrecv', streams: [media] });
+    a.addTransceiver(V(), { direction: 'sendonly', streams: [media], sendEncodings: [
+      { rid: 'q', scaleResolutionDownBy: 4, maxBitrate: 150000 },
+      { rid: 'h', scaleResolutionDownBy: 2, maxBitrate: 500000 },
+      { rid: 'f', maxBitrate: 1500000 }] });
+    await exchange(a, b, 'simulcast');
+    return [a, b];
+  },
+  'datachannel': async () => { const [a, b] = pair(); a.createDataChannel('chat'); await exchange(a, b, 'datachannel'); return [a, b]; },
+  'ice-restart': async () => {
+    const [a, b] = pair(); a.addTrack(A(), media); a.addTrack(V(), media);
+    await exchange(a, b, null);
+    await exchange(a, b, 'ice-restart', { iceRestart: true });
+    return [a, b];
+  },
+  'multi-video': async () => {
+    const [a, b] = pair();
+    const s2 = new MediaStream();
+    a.addTrack(A(), media); a.addTrack(V(), media); a.addTrack(V(), s2);
+    await exchange(a, b, 'multi-video');
+    return [a, b];
+  },
+  'h264': async () => {
+    const [a, b] = pair();
+    a.addTrack(A(), media);
+    const t = a.addTransceiver(V(), { direction: 'sendrecv', streams: [media] });
+    if (!preferCodec(t, 'H264')) throw new Error('H264 not in RTCRtpReceiver.getCapabilities');
+    await exchange(a, b, 'h264');
+    return [a, b];
+  },
+  'renegotiation': async () => {
+    const [a, b] = pair(); a.addTrack(A(), media);
+    await exchange(a, b, null);
+    a.addTrack(V(), media);
+    await exchange(a, b, 'renegotiation-add-video');
+    return [a, b];
+  },
+  'candidates': async () => {
+    const [a, b] = pair();
+    a.addTrack(A(), media); a.addTrack(V(), media); a.createDataChannel('chat');
+    await a.setLocalDescription(await a.createOffer());
+    if (!await waitGathered(a, 15000)) throw new Error('A gathering timed out');
+    await save('candidates' + SUFFIX + '-offer', a.localDescription.sdp);
+    await b.setRemoteDescription(a.localDescription);
+    await answerAll(b);
+    await b.setLocalDescription(await b.createAnswer());
+    if (!await waitGathered(b, 15000)) throw new Error('B gathering timed out');
+    await save('candidates' + SUFFIX + '-answer', b.localDescription.sdp);
+    await a.setRemoteDescription(b.localDescription);
+    return [a, b];
+  },
+};
+for (const dir of ['sendrecv', 'sendonly', 'recvonly', 'inactive']) {
+  scenarios['direction-' + dir] = async () => {
+    const [a, b] = pair();
+    for (const kind of ['audio', 'video']) {
+      if (dir === 'sendrecv' || dir === 'sendonly') a.addTransceiver(kind === 'audio' ? A() : V(), { direction: dir, streams: [media] });
+      else a.addTransceiver(kind, { direction: dir });
+    }
+    await exchange(a, b, 'direction-' + dir);
+    return [a, b];
+  };
+}
+
+(async () => {
+  const caps = {};
+  try {
+    if (!USE_GUM) throw new Error('gum=0');
+    media = await navigator.mediaDevices.getUserMedia({ audio: true, video: { width: 640, height: 360 } });
+  } catch (e) {
+    log('getUserMedia failed, using fake sources', e);
+    media = fakeMedia(true, true);
+  }
+  try {
+    caps.audio = RTCRtpSender.getCapabilities('audio');
+    caps.video = RTCRtpSender.getCapabilities('video');
+  } catch (e) { caps.error = String(e); }
+  for (const [name, fn] of Object.entries(scenarios)) {
+    if (ONLY.length && !ONLY.includes(name)) continue;
+    let pcs = [];
+    try { pcs = await fn() || []; }
+    catch (e) { errors.push(name + ': ' + (e && e.message || e)); log('scenario', name, 'failed', e); }
+    for (const pc of pcs) pc.close();
+  }
+  latestReport = { ready: true, done: true, page: 'capture', ua: navigator.userAgent, prefix: PREFIX, files, errors, caps, log: LOG.slice(-40) };
+  postReport(latestReport);
+  log('done', files.length, 'files', errors.length, 'errors');
+})();
+</script>

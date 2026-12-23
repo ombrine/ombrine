@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"browser/dom"
 	"browser/internal/geom"
 )
 
@@ -336,4 +337,114 @@ func TestFindHostileQueries(t *testing.T) {
 
 func rectIn(r, outer geom.Rect) bool {
 	return r.Min.X >= outer.Min.X && r.Min.Y >= outer.Min.Y && r.Max.X <= outer.Max.X && r.Max.Y <= outer.Max.Y
+}
+
+// Matches in hidden=until-found content and in closed <details> count
+// (Chromium: the Wikipedia "Web browser" undercount came from collapsed
+// navbox rows); making one active runs the ancestor revealing algorithm
+// (beforematch, hidden attribute removed, details opened) and scrolls it
+// into view. Plain hidden content stays unsearchable.
+func TestFindRevealHidden(t *testing.T) {
+	rec := &findRec{}
+	s := newServer(t, map[string]string{"/p": `<!doctype html><body style="margin:0;font:16px/20px sans-serif">
+<p>needle one</p><div style="height:3000px"></div>
+<div id=h hidden=until-found><p>needle two</p></div><div style="height:3000px"></div>
+<details id=d><summary>s</summary><p>needle three</p></details><div style="height:3000px"></div>
+<div hidden>needle never</div><table><tr hidden><td>needle never</td></tr></table></body>`})
+	tp := newTestPage(t, true, func(c *Config) { c.OnFind = rec.add })
+	tp.load(s.URL + "/p")
+	var events []string
+	tp.do(func(d *Doc) {
+		d.Document().GetElementByID("h").AddEventListener("beforematch", &dom.Listener{Callback: func(e *dom.Event) {
+			events = append(events, fmt.Sprintf("%s bubbles=%v hidden=%v", e.Type, e.Bubbles, e.Target.(*dom.Node).HasAttribute("hidden")))
+		}})
+	})
+	r := tp.find(rec, "needle", FindOptions{})
+	wantFind(t, "new search", r, 1, 3)
+	inView := func(what string, i int) {
+		t.Helper()
+		tp.do(func(d *Doc) {
+			ds := d.ds
+			tr := ds.layoutTree()
+			ds.syncSelection(tr)
+			rs, has := matchRects(tr, 3)
+			if !has[i] {
+				t.Fatalf("%s: match %d has no rectangle (not revealed)", what, i+1)
+			}
+			if view := geom.RectXYWH(ds.scrollX, ds.scrollY, 800, 600); !rectIn(rs[i], view) {
+				t.Errorf("%s: match %v not in the viewport %v", what, rs[i], view)
+			}
+		})
+	}
+	r = tp.find(rec, "needle", FindOptions{FindNext: true})
+	wantFind(t, "next: until-found", r, 2, 3)
+	tp.do(func(d *Doc) {
+		if d.Document().GetElementByID("h").HasAttribute("hidden") {
+			t.Error("hidden attribute not removed")
+		}
+	})
+	if fmt.Sprint(events) != "[beforematch bubbles=true hidden=true]" {
+		t.Errorf("events %q", events)
+	}
+	inView("until-found", 1)
+	r = tp.find(rec, "needle", FindOptions{FindNext: true})
+	wantFind(t, "next: details", r, 3, 3)
+	tp.do(func(d *Doc) {
+		if !d.Document().GetElementByID("d").HasAttribute("open") {
+			t.Error("details not opened")
+		}
+	})
+	inView("details", 2)
+}
+
+// Ending find with the active match selected (Escape) focuses the match's
+// focusable ancestor, as Chromium does, so that Enter follows the link the
+// match is in instead of re-activating the element focused before (gov.uk:
+// Ctrl+F "Benefits", Escape, Enter re-opened the Menu button).
+func TestFindEscapeFocusesLink(t *testing.T) {
+	tp, rec := newFindPage(t, `<!doctype html><body style="font:16px sans-serif">
+<button id=b>Menu</button><p>Some text. <a href="#dest" id=l>Benefits</a> and <span id=s>plain</span> text.</p>
+<div style="height:2000px"></div><h2 id=dest>Destination reached</h2></body>`)
+	tp.click("b")
+	focused := func() string {
+		id := ""
+		tp.do(func(d *Doc) {
+			if f := d.Document().Focused(); f != nil {
+				id = f.ID()
+			}
+		})
+		return id
+	}
+	if f := focused(); f != "b" {
+		t.Fatalf("focus %q after clicking the button", f)
+	}
+	wantFind(t, "find", tp.find(rec, "benefits", FindOptions{}), 1, 1)
+	tp.StopFind(true)
+	tp.idle()
+	if f := focused(); f != "l" {
+		t.Fatalf("focus %q after StopFind(true), want the link", f)
+	}
+	tp.do(func(d *Doc) {
+		if s := d.Document().Selection().String(); s != "Benefits" {
+			t.Errorf("selection %q", s)
+		}
+	})
+	tp.key("Enter", 0)
+	tp.waitFor("link followed", func(d *Doc) bool { return strings.HasSuffix(d.URL(), "#dest") })
+	// a match in no focusable element clears the focus (Chromium)
+	tp.click("b")
+	wantFind(t, "find plain", tp.find(rec, "plain", FindOptions{}), 1, 1)
+	tp.StopFind(true)
+	tp.idle()
+	if f := focused(); f != "" {
+		t.Errorf("focus %q after a match outside focusable elements", f)
+	}
+	// StopFind(false) (the find bar closed by navigation etc.) leaves focus alone
+	tp.click("b")
+	tp.find(rec, "benefits", FindOptions{})
+	tp.StopFind(false)
+	tp.idle()
+	if f := focused(); f != "b" {
+		t.Errorf("focus %q after StopFind(false)", f)
+	}
 }

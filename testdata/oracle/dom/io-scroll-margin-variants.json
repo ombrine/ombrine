@@ -1,0 +1,15 @@
+{
+  "title": "IntersectionObserver scrollMargin: percentages, overflow hidden/clip, nested scrollers, abspos, negative margins, serialization",
+  "source": "original",
+  "probes": [
+    {"js": "R.pct"},
+    {"js": "R.hid"},
+    {"js": "R.clipx"},
+    {"js": "R.nested"},
+    {"js": "R.abs"},
+    {"js": "R.neg"},
+    {"js": "R.text"},
+    {"js": "R.def"},
+    {"js": "R.err"}
+  ]
+}

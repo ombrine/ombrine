@@ -127,6 +127,62 @@ func (t *Tree) ClientRects(n *dom.Node) []geom.Rect {
 	return []geom.Rect{t.docRectOf(b, borderRect(b), gen)}
 }
 
+// TextClientRects returns the rects of the part [start, end) (DOM
+// offsets) of text node n, in document coordinates: one per line fragment
+// holding part of it, clipped to the offsets (Range.getClientRects of a
+// partially selected text node). A collapsed range gives a zero-width
+// rect at its position.
+func (t *Tree) TextClientRects(n *dom.Node, start, end int) []geom.Rect {
+	if t == nil || n == nil || n.Type != dom.TextNode || end < start {
+		return nil
+	}
+	b := t.boxOf[n]
+	if b == nil {
+		return nil
+	}
+	root := b.ifcRoot
+	if root == nil && b.Parent != nil {
+		root = b.Parent.ifcRoot
+		if b.Parent.lines != nil {
+			root = b.Parent
+		}
+	}
+	if root == nil {
+		return nil
+	}
+	gen := t.queryGen()
+	var out []geom.Rect
+	for _, ln := range root.lines {
+		lineStart := len(out)
+		for _, fr := range ln.frags {
+			if fr.kind != fragText || fr.box != b {
+				continue
+			}
+			x0, x1 := 0.0, fr.w
+			if _, da, db, tm := t.fragDOMRange(fr); tm != nil {
+				a, c := max(da, start), min(db, end)
+				if c < a || (c == a && (start != end || len(out) > 0)) {
+					continue
+				}
+				pa, pc := max(tm.paraOf(a), fr.start), min(tm.paraOf(c), fr.end)
+				x0, x1 = fragXAt(fr, pa), fragXAt(fr, max(pa, pc))
+				if x1 < x0 {
+					x0, x1 = x1, x0
+				}
+			}
+			r := t.docRectOf(b, geom.RectXYWH(b.ax+fr.x+x0, b.ay+fr.y, x1-x0, fr.h), gen)
+			if k := len(out) - 1; k >= lineStart && out[k].Min.Y == r.Min.Y && out[k].Max.Y == r.Max.Y &&
+				math.Abs(out[k].Max.X-r.Min.X) < 0.01 {
+				// adjacent word fragments of one line: one rect, as in Blink
+				out[k].Max.X = r.Max.X
+				continue
+			}
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // inlineClientRects returns the fragments of inline box b for CSSOM View
 // queries, in document layout coordinates. When b holds block-level
 // boxes (block-in-inline), the anonymous blocks wrapping them are

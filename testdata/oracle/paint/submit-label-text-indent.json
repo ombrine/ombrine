@@ -1,0 +1,13 @@
+{
+  "title": "text-indent applies to the label of an input type=submit (a large negative indent hides it)",
+  "source": "dogfood reduction (shopping site search button: image-replaced submit label)",
+  "probes": [
+    {
+      "paint": "#ff00ff"
+    },
+    {
+      "css": "#go",
+      "prop": "text-indent"
+    }
+  ]
+}

@@ -38,6 +38,13 @@ type ClipboardHost interface {
 	ReadClipboard() (string, error)
 }
 
+// ClipboardDataHost is an optional Host extension writing every format
+// of a copy (text/plain to the system clipboard, the others kept for
+// pastes in this browser, as Chromium's web custom formats).
+type ClipboardDataHost interface {
+	WriteClipboardData(types []string, data map[string]string) error
+}
+
 // UserActivationHost is an optional Host extension reporting whether the
 // document has transient user activation (HTML "Tracking user
 // activation"). Without it, activation-gated APIs behave as if there was
@@ -129,6 +136,8 @@ type dataTransfer struct {
 	drop    string
 	allowed string
 	mode    DragMode // drag data store mode (read/write outside drags)
+	items   js.Value // DataTransferItemList object (of itemsW)
+	itemsW  *Window
 }
 
 func normalizeDTFormat(f string) string {
@@ -221,6 +230,7 @@ func (w *Window) installDataTransfer() {
 		return arr
 	})
 	dt.Getter("files", func(c *Call) js.Value { dh(c); return w.formsNewFileList(nil) })
+	dt.Getter("items", func(c *Call) js.Value { return w.dtItemList(dh(c)) })
 	dt.Method("getData", 1, func(c *Call) js.Value {
 		c.Need(1)
 		if dh(c).mode == DragProtected {
@@ -249,6 +259,95 @@ func (w *Window) installDataTransfer() {
 		return js.Undefined
 	})
 	dt.Method("setDragImage", 3, func(c *Call) js.Value { c.Need(3); dh(c); return js.Undefined })
+	w.installDataTransferItems()
+}
+
+// dtItem is the host of a DataTransferItem: one string item of a data
+// store (file items are not supported).
+type dtItem struct {
+	dt     *dataTransfer
+	format string
+}
+
+// dtItemList returns the DataTransferItemList of d (one object per store
+// and window).
+func (w *Window) dtItemList(d *dataTransfer) js.Value {
+	if d.itemsW == w && d.items.Object() != nil {
+		return d.items
+	}
+	cl := w.classes["DataTransferItemList"]
+	item := func(i int) js.Value {
+		if i < 0 || i >= len(d.formats) {
+			return js.Undefined
+		}
+		return w.rt.NewHostObject(w.classes["DataTransferItem"].JS, &dtItem{dt: d, format: d.formats[i]}).Value()
+	}
+	v := w.NewList(cl, d, &ListHooks{Length: func() int { return len(d.formats) }, Item: item}).Value()
+	d.items, d.itemsW = v, w
+	return v
+}
+
+func (w *Window) installDataTransferItems() {
+	il := w.DefineClass("DataTransferItemList", "", nil, 0)
+	lh := func(c *Call) *dataTransfer { return HostAs[*dataTransfer](c) }
+	il.Getter("length", func(c *Call) js.Value { return Int(len(lh(c).formats)) })
+	w.copyArrayMethods(il)
+	il.Method("add", 1, func(c *Call) js.Value {
+		c.Need(1)
+		d := lh(c)
+		if d.mode != DragReadWrite {
+			return js.Null
+		}
+		if !c.Has(1) || c.Arg(0).IsObject() {
+			return js.Null // a File: file items are not supported
+		}
+		f := normalizeDTFormat(c.Str(1))
+		if _, dup := d.data[f]; dup {
+			c.DOMError("NotSupportedError", "Failed to execute 'add' on 'DataTransferItemList': An item already exists for type '"+f+"'.")
+		}
+		d.set(f, c.Str(0))
+		if _, ok := d.data[f]; !ok {
+			return js.Null
+		}
+		return w.rt.NewHostObject(w.classes["DataTransferItem"].JS, &dtItem{dt: d, format: f}).Value()
+	})
+	il.Method("remove", 1, func(c *Call) js.Value {
+		c.Need(1)
+		d := lh(c)
+		if d.mode != DragReadWrite {
+			c.DOMError("InvalidStateError", "Failed to execute 'remove' on 'DataTransferItemList': The list is not in read/write mode.")
+		}
+		if i := int(c.ULong(0)); i < len(d.formats) {
+			d.remove(d.formats[i])
+		}
+		return js.Undefined
+	})
+	il.Method("clear", 0, func(c *Call) js.Value {
+		if d := lh(c); d.mode == DragReadWrite {
+			d.formats, d.data = nil, nil
+		}
+		return js.Undefined
+	})
+
+	it := w.DefineClass("DataTransferItem", "", nil, 0)
+	ih := func(c *Call) *dtItem { return HostAs[*dtItem](c) }
+	it.Getter("kind", func(c *Call) js.Value { ih(c); return Str("string") })
+	it.Getter("type", func(c *Call) js.Value { return Str(ih(c).format) })
+	it.Method("getAsString", 1, func(c *Call) js.Value {
+		i := ih(c)
+		cb := c.Arg(0)
+		if !cb.IsCallable() || i.dt.mode == DragProtected {
+			return js.Undefined
+		}
+		v, ok := i.dt.data[i.format]
+		if !ok {
+			return js.Undefined
+		}
+		w.Post("getAsString", func() { _, _ = w.rt.Call(cb, js.Undefined, Str(v)) })
+		return js.Undefined
+	})
+	it.Method("getAsFile", 0, func(c *Call) js.Value { ih(c); return js.Null })
+	it.Method("webkitGetAsEntry", 0, func(c *Call) js.Value { ih(c); return js.Null })
 }
 
 // ---------------------------------------------------------------------------
@@ -333,7 +432,11 @@ func (w *Window) execClipboardCommand(cmd string) bool {
 	if !notCanceled {
 		// the page supplied the data (or chose to copy nothing)
 		if len(dtd.formats) > 0 {
-			_ = w.clipboardWrite(dtd.data["text/plain"])
+			if ch, ok := w.host.(ClipboardDataHost); ok && w.fullyActive() {
+				_ = ch.WriteClipboardData(dtd.formats, dtd.data)
+			} else {
+				_ = w.clipboardWrite(dtd.data["text/plain"])
+			}
 		}
 		return true
 	}

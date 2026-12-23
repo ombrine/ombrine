@@ -220,12 +220,11 @@ type Resolver struct {
 	// shadow DOM (shadow.go)
 	adopted    map[*dom.Node][]*css.Stylesheet // shadow root -> adoptedStyleSheets
 	shadowText map[string]*css.Stylesheet      // parsed shadow <style> sheets by media+text
+	shadowOwn  map[*dom.Node]styleSheetEntry   // shadow <style> sheets CSSOM holds (unshared)
 
 	// forced dark state (dark.go)
 	authorSheets []*css.Stylesheet
-	sheetDark    bool   // authorSheets have prefers-color-scheme: dark rules
-	sheetDarkVer uint64 // sheetsVersion sheetDark was computed for
-	darkSkip     bool   // the page supports dark itself (decided at the root)
+	darkSkip     bool // the page supports dark itself (decided at the root)
 	darkRoot     *css.ComputedStyle
 
 	// container query sizes from the latest layout (container.go)
@@ -323,6 +322,33 @@ func (r *Resolver) SetExtraSheets(s []*css.Stylesheet) {
 	r.extra = s
 	r.sheetsChanged()
 	r.bumpVersion()
+}
+
+// InvalidateFontStyles drops the cached styles that depended on font
+// metrics (ex, ch, cap, ic: css.ComputedStyle.UsesFontUnits), with their
+// subtrees, and the pseudo-element styles that did, after the document's
+// fonts changed (a web font arrived). The other styles stay cached: a font
+// arrival on a page using ch units no longer restyles the whole document.
+func (r *Resolver) InvalidateFontStyles() {
+	var drop []*dom.Node
+	for n, cs := range r.cache {
+		if cs.UsesFontUnits() {
+			drop = append(drop, n)
+		}
+	}
+	for n, set := range r.pseudo {
+		for _, cs := range set {
+			if cs.UsesFontUnits() {
+				delete(r.pseudo, n)
+				r.noteChanged(n)
+				r.layoutChanged()
+				break
+			}
+		}
+	}
+	for _, n := range drop {
+		r.dropSubtree(n)
+	}
 }
 
 // InvalidateStyles drops the cached computed styles but keeps the parsed
@@ -529,7 +555,6 @@ func (r *Resolver) collectSheets() {
 	r.sheetDiff.scopes = nil
 	r.sheetDiff.quirks = r.Doc.Mode == dom.Quirks
 	r.sheetDiff.valid = true
-	r.sheetDarkVer = 0
 	r.Engine.SetSheets(sheets)
 	r.Engine.SetQuirks(r.Doc.Mode == dom.Quirks)
 	r.beginFeatures()
@@ -610,7 +635,10 @@ func (r *Resolver) InlineSheet(s *css.Stylesheet, n *dom.Node) bool {
 	if s == nil || n == nil {
 		return false
 	}
-	e, ok := r.styleCache[n]
+	if e, ok := r.styleCache[n]; ok && e.sheet == s {
+		return true
+	}
+	e, ok := r.shadowOwn[n]
 	return ok && e.sheet == s
 }
 

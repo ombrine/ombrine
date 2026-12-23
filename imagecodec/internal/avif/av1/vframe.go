@@ -20,6 +20,7 @@ func (d *decoder) startVideoFrame() error {
 	d.frame = fs
 	d.allocTileContexts()
 	d.savedCdf = nil
+	d.postRows = nil
 	if f.primary_ref_frame == PRIMARY_REF_NONE {
 		d.frameCdf = defaultCDFs[coeffCdfIdx(f.base_q_idx)]
 	} else {
@@ -52,6 +53,7 @@ func (d *decoder) releaseFrame() {
 		d.frame.buf = nil
 	}
 	d.frame = nil
+	d.postRows = nil
 }
 
 // finishFrame runs decode_frame_wrapup for a decoded frame (post filters,

@@ -120,3 +120,60 @@ func TestBandItemsDiff(t *testing.T) {
 		t.Error("1000x1000 diff not refused")
 	}
 }
+
+// TestHoistBorderOnly: fixed boxes that paint at most a border, below
+// positioned scrolling content, hoist where nothing overlaps their
+// border (boxInkParts); one with a background does not.
+func TestHoistBorderOnly(t *testing.T) {
+	page := func(fixed string) string {
+		return `<body style="margin:0"><div style="position:fixed;inset:0;` + fixed + `"></div>` +
+			`<div style="position:relative;margin:0 60px;height:2000px;background:#def">x</div>`
+	}
+	view := geom.RectXYWH(0, 100, 400, 300)
+	for _, c := range []struct {
+		fixed string
+		want  bool
+	}{
+		{"", true},
+		{"pointer-events:none", true},
+		{"visibility:hidden;background:red", true},
+		{"border-left:2px solid #ccc;border-right:2px solid #ccc", true},
+		{"border-left:2px solid #ccc;border-radius:40px", true},
+		{"border-left:2px solid #ccc;border-radius:70px", false},
+		{"background:rgba(0,0,0,.2)", false},
+		{"border-top:2px solid red", false},
+		{"box-shadow:0 0 4px red", false},
+		{"background-image:linear-gradient(red,blue)", false},
+	} {
+		p := layoutHTML(t, page(c.fixed), 400, 300)
+		p.tr.SetScroll(nil, 0, 100)
+		if got := p.tr.ScrollLayerSplitIn(view); got != c.want {
+			_, ok := p.tr.layerSplit()
+			t.Errorf("%q: ScrollLayerSplitIn %v, want %v (split ok %v, vp %v)", c.fixed, got, c.want, ok, p.tr.split.vp != nil)
+		}
+	}
+}
+
+// TestInertFilterGroups: blur and drop-shadow groups that paint nothing
+// visible (hidden, empty, a 0x0 SVG, offscreen at negative coordinates)
+// do not turn the layer split off; a visible one does.
+func TestInertFilterGroups(t *testing.T) {
+	for _, c := range []struct {
+		html string
+		want bool
+	}{
+		{`<div style="filter:blur(8px);visibility:hidden;background:red;height:50px">x</div>`, true},
+		{`<div style="filter:blur(8px);height:50px"></div>`, true},
+		{`<svg width=0 height=0 style="filter:drop-shadow(0 0 4px red)"><rect width=10 height=10 /></svg>`, true},
+		{`<div style="position:absolute;left:-9999px;top:0;width:100px;height:50px;filter:blur(8px);background:red">x</div>`, true},
+		{`<div style="position:absolute;left:-60px;top:0;width:50px;height:50px;filter:blur(8px);background:red"></div>`, false},
+		{`<div style="filter:blur(8px);visibility:hidden"><span style="visibility:visible">x</span></div>`, false},
+		{`<div style="filter:blur(8px);background:red;height:50px"></div>`, false},
+		{`<div style="filter:drop-shadow(0 0 4px red);height:50px">x</div>`, false},
+	} {
+		p := layoutHTML(t, `<body style="margin:0">`+c.html+`<div style="height:2000px">y</div>`, 400, 300)
+		if got := p.tr.ScrollLayerSplitIn(geom.RectXYWH(0, 0, 400, 300)); got != c.want {
+			t.Errorf("%s: split %v (%q), want %v", c.html, got, p.tr.SplitFailure(), c.want)
+		}
+	}
+}

@@ -32,6 +32,10 @@ type ManagerConfig struct {
 	// profile's Dictionaries directory) and <ll_CC>.aff/.dic (system
 	// Hunspell directories such as /usr/share/hunspell).
 	ExtraDirs []string
+	// ProfileDirs are other profiles' Dictionaries directories, searched
+	// read-only for <id>.aff/.dic that match the catalog hashes; unlike
+	// ExtraDirs they are never trusted as system directories.
+	ProfileDirs []string
 	// Fetch downloads catalog files; nil disables downloads.
 	Fetch Fetcher
 	// Logf reports errors (optional).
@@ -383,7 +387,7 @@ func (m *Manager) files(l string) (aff, dic []byte, src string, err error) {
 		}
 	}
 	// 2. read-only copies: another profile's downloads (verified), system dictionaries
-	for _, dir := range m.cfg.ExtraDirs {
+	for _, dir := range append(append([]string(nil), m.cfg.ProfileDirs...), m.cfg.ExtraDirs...) {
 		if aff, dic, err := readPair(filepath.Join(dir, e.ID)); err == nil && verify(aff, e.Aff) && verify(dic, e.Dic) {
 			return aff, dic, "profile", nil
 		}

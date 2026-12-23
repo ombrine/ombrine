@@ -81,6 +81,10 @@ type selFeatures struct {
 	// option's selectedness depends on the other options of its select)
 	formsCross bool
 	checked    bool
+	// nth: what the S lists of :nth-child(An+B of S) test (nthOf is set
+	// whenever nth.Any is; nth.All when the text scan saw an nth-of the
+	// selector walk did not summarize)
+	nth css.NthOfDeps
 }
 
 func (f *selFeatures) or(o selFeatures) {
@@ -95,6 +99,7 @@ func (f *selFeatures) or(o selFeatures) {
 	f.forms = f.forms || o.forms
 	f.formsCross = f.formsCross || o.formsCross
 	f.checked = f.checked || o.checked
+	f.nth = f.nth.Merge(o.nth)
 }
 
 func (f *selFeatures) scanSelector(sel string) {
@@ -196,8 +201,13 @@ func (sc *featScan) rules(rules []css.Rule, depth int) {
 		switch r := r.(type) {
 		case *css.StyleRule:
 			f.scanSelector(r.SelectorText)
-			if !f.nthOf && css.SelectorsUseNthOf(r.Selectors) {
+			if f.nth.AddSelectors(r.Selectors) {
 				f.nthOf = true
+				if len(r.Rules) > 0 {
+					f.nth.Desc = true // nested rules: & stands for these selectors
+				}
+			} else if textNthOf(r.SelectorText) {
+				f.nth.Any, f.nth.All = true, true
 			}
 			if len(r.Rules) > 0 {
 				sc.rules(r.Rules, depth+1)
@@ -213,8 +223,12 @@ func (sc *featScan) rules(rules []css.Rule, depth int) {
 		case *css.ScopeRule:
 			f.scanSelector(r.RootText)
 			f.scanSelector(r.LimitText)
-			if !f.nthOf && (css.SelectorsUseNthOf(r.Root) || css.SelectorsUseNthOf(r.Limit)) {
+			root, limit := f.nth.AddSelectors(r.Root), f.nth.AddSelectors(r.Limit)
+			if root || limit {
 				f.nthOf = true
+				f.nth.Desc = true // the scoped elements depend on the root/limit match
+			} else if textNthOf(r.RootText) || textNthOf(r.LimitText) {
+				f.nth.Any, f.nth.All = true, true
 			}
 			sc.rules(r.Rules, depth+1)
 		case *css.StartingStyleRule:
@@ -223,6 +237,11 @@ func (sc *featScan) rules(rules []css.Rule, depth int) {
 			sc.sheet(r.Sheet, depth+1)
 		}
 	}
+}
+
+// textNthOf is scanSelector's (conservative) text test for nth-of.
+func textNthOf(sel string) bool {
+	return strings.Contains(sel, ":nth-") && strings.Contains(strings.ToLower(sel), " of ")
 }
 
 func (f *selFeatures) scanSheet(s *css.Stylesheet) {
@@ -799,7 +818,7 @@ func posTagsMeet(sets []*css.StateInvalidation, types map[string]bool) bool {
 // and so do styles that test it through sibling combinators (:empty + x,
 // :empty ~ x) or :nth-child(An+B of :empty) (any sibling: full flush).
 func (r *Resolver) emptyChanged(t *dom.Node) {
-	if r.feat.nthOf {
+	if r.feat.nthOf && r.feat.nth.All { // (:empty inside S makes it All)
 		r.clean = false
 		return
 	}
@@ -856,7 +875,13 @@ func (r *Resolver) attrChanged(rec *dom.MutationRecord) {
 			return
 		}
 	}
-	if r.feat.nthOf || r.feat.forms && formNode(n) && (stateAttr(name) || name == "id") {
+	if r.feat.nthOf && r.nthOfAttr(rec) {
+		r.nthOfChanged(n)
+		if !r.clean {
+			return
+		}
+	}
+	if r.feat.forms && formNode(n) && (stateAttr(name) || name == "id") {
 		// form state that depends on other elements (:valid of a form,
 		// :default, radio groups) moves with the attributes behind
 		// pseudo-classes and with form ids (form owners); class, style,
@@ -1209,9 +1234,11 @@ func (r *Resolver) NoteState(n *dom.Node, changed dom.ElementState) {
 	if changed&^(dom.StateDefined|dom.StateFlatTree) == 0 && !n.IsConnected() {
 		return // (:defined of a detached element: nothing of it is cached)
 	}
-	if r.feat.nthOf {
-		r.clean = false // :nth-child(An+B of S): siblings' indexes can change
-		return
+	if r.feat.nthOf && r.nthOfStates(changed) {
+		r.nthOfChanged(n) // :nth-child(An+B of S): siblings' indexes can change
+		if !r.clean {
+			return
+		}
 	}
 	fs := &r.fs
 	hasArg := false
@@ -1259,6 +1286,93 @@ func (r *Resolver) NoteState(n *dom.Node, changed dom.ElementState) {
 	if fs.usesHas() && (hasArg || fs.anyMut) {
 		hc.self = n
 		r.hasAnchors(n.Parent, n.PrevSibling, &hc)
+	}
+}
+
+// nthOfAttr reports whether attribute change rec can change which
+// elements match the S of some :nth-child(An+B of S).
+func (r *Resolver) nthOfAttr(rec *dom.MutationRecord) bool {
+	d := &r.feat.nth
+	if d.All || !d.Any {
+		return true
+	}
+	name := rec.AttributeName
+	if d.States != 0 && stateAttr(name) {
+		return true // attributes behind pseudo-classes (:disabled, :checked, ...)
+	}
+	if rec.AttributeNamespace != "" {
+		return d.AttrMatters(name)
+	}
+	switch name {
+	case "class":
+		old := ""
+		if rec.HasOldValue {
+			old = rec.OldValue
+		}
+		hit := false
+		forEachChanged(splitClasses(old), rec.Target.ClassList(), func(c string) {
+			hit = hit || d.ClassMatters(c)
+		})
+		return hit
+	case "id":
+		cur, _ := rec.Target.GetAttribute("id")
+		return d.IDMatters(cur) || rec.HasOldValue && d.IDMatters(rec.OldValue) || !rec.HasOldValue && len(d.IDs) > 0
+	}
+	return d.AttrMatters(name)
+}
+
+// nthOfStates reports whether a change of the given element states can
+// change which elements match the S of some :nth-child(An+B of S).
+func (r *Resolver) nthOfStates(changed dom.ElementState) bool {
+	d := &r.feat.nth
+	if d.All || !d.Any {
+		return true
+	}
+	rest := changed &^ dom.StateFlatTree
+	for _, m := range stateMap {
+		if rest&m.dom == 0 {
+			continue
+		}
+		rest &^= m.dom
+		for _, s := range m.css {
+			if d.StatesMatter(s) {
+				return true
+			}
+		}
+	}
+	return rest != 0 && d.States != 0 // states without a selector mapping here
+}
+
+// nthOfChanged restyles what depends on whether element n matches the S of
+// a :nth-child(An+B of S): n and its siblings (their indexes among the
+// siblings matching S), their subtrees when the pseudo-class is outside
+// the subject compound, and the whole sibling subtrees when S has
+// combinators (n's descendants may match S differently too). Without a
+// summary (nth.All) it falls back to a full flush.
+func (r *Resolver) nthOfChanged(n *dom.Node) {
+	d := &r.feat.nth
+	if d.All || !d.Any {
+		r.clean = false
+		return
+	}
+	p := n.Parent
+	if p == nil {
+		r.dropSubtree(n)
+		return
+	}
+	if d.Complex {
+		r.dropSubtree(p)
+		return
+	}
+	for s := p.FirstChild; s != nil && r.clean; s = s.NextSibling {
+		if s.Type != dom.ElementNode {
+			continue
+		}
+		if d.Desc {
+			r.dropSubtree(s)
+		} else {
+			r.markRestyle(s, d.Pseudo)
+		}
 	}
 }
 

@@ -60,6 +60,9 @@ type recorder struct {
 	seen  map[any]struct{}
 	// a replay panicked (Canvas.ReplayFailed)
 	failed atomic.Bool
+	// temps are TempAlpha masks the operations read (ReleaseTemp),
+	// returned to the pool once they ran
+	temps [][]uint8
 }
 
 // minParallelCost is the estimated pixel work below which Flush
@@ -79,6 +82,14 @@ const (
 	maxRecordedOps   = 1 << 20
 	maxRecordedBytes = 32 << 20
 )
+
+// recOpsPool keeps operation slices of finished recordings (every frame
+// and tile band paint records one; growing them from nil was ~1% of all
+// bytes allocated in the perfbench scenarios).
+var recOpsPool sync.Pool
+
+// maxPooledOps bounds the capacity of a pooled operation slice.
+const maxPooledOps = 1 << 16
 
 // recOpBytes is the estimated fixed size of a recorded operation (the
 // recOp and its closure).
@@ -105,6 +116,9 @@ func (c *Canvas) beginParallel(workers int) {
 	}
 	r := &recorder{workers: workers, st0: c.st, stack0: append([]state(nil), c.stack...), extra0: c.extraSaves,
 		minY: math.MaxInt, maxY: math.MinInt}
+	if p, ok := recOpsPool.Get().(*[]recOp); ok {
+		r.ops = (*p)[:0]
+	}
 	if c.mips != nil {
 		r.mips = &syncMips{mc: c.mips}
 	}
@@ -154,6 +168,16 @@ func (c *Canvas) endRecording(resume bool) {
 	r.run(c.base)
 	if r.failed.Load() {
 		c.replayFailed = true
+	}
+	for i, b := range r.temps {
+		putPix(b)
+		r.temps[i] = nil
+	}
+	if ops := r.ops; cap(ops) <= maxPooledOps {
+		clear(ops) // (drop the closures)
+		ops = ops[:0]
+		r.ops = nil
+		recOpsPool.Put(&ops)
 	}
 	parent := c.base
 	for _, l := range c.layers {

@@ -153,11 +153,12 @@ func TestNavigationBecomesDownload(t *testing.T) {
 	if u := tp.url(); u != srv.URL+"/doc.txt" {
 		t.Errorf("text navigation: %s", u)
 	}
-	// without a manager, the old behaviour
+	// without a manager a download is refused, never rendered (security
+	// review 3 DL-7; Chromium headless: download behaviour "deny")
 	tp2 := newTestPage(t, false)
 	tp2.load(srv.URL + "/file.zip")
-	if u := tp2.url(); u != srv.URL+"/file.zip" {
-		t.Errorf("no manager: %s", u)
+	if u := tp2.url(); u == srv.URL+"/file.zip" {
+		t.Errorf("no manager: the download was shown as a document at %s", u)
 	}
 }
 

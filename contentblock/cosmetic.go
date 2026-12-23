@@ -147,9 +147,13 @@ func (b *Builder) buildCosmetic(e *Engine, intern func(string) uint32) {
 			id := selID(c.selector)
 			for _, d := range c.include {
 				specs = append(specs, spec{hash64(d), id | specException})
+				e.hasEntities = e.hasEntities || strings.HasSuffix(d, ".*")
 			}
 		case len(c.include) == 0:
 			// generic, possibly with ~domain exclusions
+			for _, d := range c.exclude {
+				e.hasEntities = e.hasEntities || strings.HasSuffix(d, ".*")
+			}
 			if genericOff[c.selector] {
 				continue
 			}
@@ -167,6 +171,10 @@ func (b *Builder) buildCosmetic(e *Engine, intern func(string) uint32) {
 			} else if k := attrKey(c.selector); k != "" {
 				keys = append(keys, keyed{hash32(k), id})
 				e.stats.GenericAttrKeyed++
+			} else if len(cs.generic) >= maxGenericOther || !genericSafe(c.selector) {
+				// injected into every document and matched against every
+				// element: bounded, and never a universal subject or :has()
+				e.stats.Ignored++
 			} else {
 				cs.generic = append(cs.generic, id)
 				e.stats.GenericOther++
@@ -175,6 +183,7 @@ func (b *Builder) buildCosmetic(e *Engine, intern func(string) uint32) {
 			id := selID(c.selector)
 			for _, d := range c.include {
 				specs = append(specs, spec{hash64(d), id})
+				e.hasEntities = e.hasEntities || strings.HasSuffix(d, ".*")
 			}
 			for _, d := range c.exclude {
 				specs = append(specs, spec{hash64(d), id | specException})
@@ -240,6 +249,77 @@ func (b *Builder) buildCosmetic(e *Engine, intern func(string) uint32) {
 		cs.keyIDs[fill[s]] = keys[i].id
 		fill[s]++
 	}
+}
+
+// genericSafe reports whether an always-injected generic selector is
+// cheap enough: no :has(), and the subject compound of every selector
+// of the list names a type, class, id or attribute (`:not(.a):nth-child(9)`
+// alone would be tried on every element).
+func genericSafe(sel string) bool {
+	if strings.Contains(strings.ToLower(sel), ":has(") {
+		return false
+	}
+	depth := 0
+	var quote byte
+	start := 0 // start of the current compound
+	check := func(comp string) bool {
+		comp = strings.TrimSpace(comp)
+		if comp == "" {
+			return false
+		}
+		c := comp[0]
+		if isIdentChar(c) && c != '-' || c == '.' || c == '#' || c == '[' {
+			return true
+		}
+		// "*.x", ":not(x)[a]": a class, id or attribute outside parentheses
+		d := 0
+		for i := 0; i < len(comp); i++ {
+			switch comp[i] {
+			case '(':
+				d++
+			case ')':
+				d--
+			case '.', '#', '[':
+				if d == 0 {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for i := 0; i < len(sel); i++ {
+		ch := sel[i]
+		if quote != 0 {
+			if ch == '\\' {
+				i++
+			} else if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\\':
+			i++
+		case '"', '\'':
+			quote = ch
+		case '(', '[':
+			depth++
+		case ')', ']':
+			depth--
+		case ' ', '>', '+', '~', '\t':
+			if depth == 0 {
+				start = i + 1
+			}
+		case ',':
+			if depth == 0 {
+				if !check(sel[start:i]) {
+					return false
+				}
+				start = i + 1
+			}
+		}
+	}
+	return check(sel[start:])
 }
 
 // keyed returns the selectors keyed by prefix+k (".class", "#id",
@@ -318,8 +398,19 @@ func (e *Engine) Cosmetic(host string, pf PageFlags) *Cosmetic {
 	c := &Cosmetic{e: e, generic: !pf.GenericHide, active: map[uint32]bool{}, docDirty: true}
 	cs := &e.cos
 	var spec []uint32
+	var keys [16 + maxEntityLevels]uint64
+	nk := 0
 	suffixes(host, func(s string) bool {
-		h := hash64(s)
+		if nk < 16 {
+			keys[nk] = hash64(s)
+			nk++
+		}
+		return true
+	})
+	if e.hasEntities {
+		nk += entityHashes(host, keys[nk:])
+	}
+	for _, h := range keys[:nk] {
 		i := sort.Search(len(cs.specKeys), func(m int) bool { return cs.specKeys[m] >= h })
 		for ; i < len(cs.specKeys) && cs.specKeys[i] == h; i++ {
 			v := cs.specVals[i]
@@ -332,8 +423,7 @@ func (e *Engine) Cosmetic(host string, pf PageFlags) *Cosmetic {
 				spec = append(spec, v)
 			}
 		}
-		return true
-	})
+	}
 	seen := map[uint32]bool{}
 	for _, id := range spec {
 		if !c.except[id] && !seen[id] {

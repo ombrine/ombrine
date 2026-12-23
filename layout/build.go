@@ -604,6 +604,22 @@ func isCollapsibleWS(b *Box) bool {
 	return true
 }
 
+// isWSOnlyText reports a text box holding only document white space,
+// whatever its white-space value.
+func isWSOnlyText(b *Box) bool {
+	if b.kind != kindText {
+		return false
+	}
+	for i := 0; i < len(b.text); i++ {
+		switch b.text[i] {
+		case ' ', '\t', '\n', '\r', '\f':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func isInlineLevel(b *Box) bool {
 	switch b.kind {
 	case kindText, kindBR, kindWBR, kindInline:
@@ -726,7 +742,9 @@ func (bd *builder) wrapItems(b *Box) {
 		}
 		real := false
 		for _, c := range run {
-			if !isCollapsibleWS(c) {
+			// a run of text that is only white space is not rendered,
+			// whatever its white-space value (CSS Flexbox §4, Grid §6)
+			if legacy && !isCollapsibleWS(c) || !legacy && !isWSOnlyText(c) {
 				real = true
 			}
 		}

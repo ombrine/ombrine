@@ -16,10 +16,12 @@ Owner: webm agent (media video team).
 
 ## Behaviour notes
 
-- Sample.PTS = (cluster Timestamp + block offset) * TimestampScale (* TrackTimestampScale) - CodecDelay
-  (the Matroska rule, as ffmpeg does): the first Opus packet of an ffmpeg file has PTS -6.5 ms.
+- Sample.PTS = (cluster Timestamp + block offset) * TimestampScale (* TrackTimestampScale), unshifted
+  by CodecDelay, as Chromium's WebM parser (MSE buffered 0-1.021 s for an ffmpeg Opus file); CodecDelay
+  is reported in Track.CodecDelay and the decoder discards that much output at the start (ffmpeg/ffprobe
+  instead subtract it: the oracle test adds it back to ffprobe's pts).
   DTS = PTS (Matroska stores no DTS). Duration: BlockDuration, else DefaultDuration, laces split the
-  block duration evenly; 0 when neither is present. DiscardPadding (positive only) goes on the last
+  block duration evenly; else Opus packets get their TOC duration (as Chromium); else 0. DiscardPadding (positive only) goes on the last
   lace of a BlockGroup.
 - Key: SimpleBlock flag / BlockGroup without ReferenceBlock for video; audio and text are always key.
 - Track.Config: nil for VP8/VP9 (CodecPrivate feature list only feeds CodecString "vp09.PP.LL.DD"),
@@ -73,8 +75,8 @@ Owner: webm agent (media video team).
 
 - CueRelativePosition is not used (seek lands on the cluster start, then skips by block header).
 - No resync after a damaged element (Chromium fails too); damaged files end with ErrInvalid.
-- Laced audio without DefaultDuration/BlockDuration: all laces get the block PTS (ffmpeg gives NOPTS);
-  Opus/Vorbis packet durations could be derived from the codec headers.
+- Laced audio without DefaultDuration/BlockDuration: all laces get the block PTS (ffmpeg gives NOPTS).
+  Opus durations come from the TOC (as Chromium); Vorbis durations would need the setup header.
 - HEVC CodecString is empty; Matroska BlockAdditions (VP9 alpha, WebVTT settings) are ignored.
 - Duration is 0 when Info has none (no estimate from the last cluster/Cues).
 
@@ -83,6 +85,6 @@ Owner: webm agent (media video team).
 - media/support (pipeline agent): add video/x-matroska and audio/x-matroska as progressive-only
   (mse: false) entries, allowing h264/hevc/aac/mp3/flac/pcm in addition to the WebM codecs, to match
   Chromium (codecs="avc1..." is "probably" there, "" for video/webm).
-- Pipeline/MSE: Opus first packet has a negative PTS (CodecDelay subtracted); the decoder trims
-  CodecDelay. An append window starting at 0 must not drop that packet outright (Chromium trims audio
-  partially at the window start).
+- Audio (Opus) decoders: with unshifted timestamps, discard Track.CodecDelay worth of samples at the start
+  (and after a Flush/seek: SeekPreRoll handling is the pipeline's), and give the first kept sample the
+  first packet's PTS (Chromium AudioDiscardHelper: discarded frames do not advance the output timestamp).

@@ -181,11 +181,21 @@ func (p *painter) paintReplaced(b *Box) {
 			p.textLeft(cs, label, geom.Rect{Min: geom.Pt(br.Max.X+4, content.Min.Y), Max: content.Max}, cs.Color)
 			return
 		}
+		// text-indent shifts the label's line start (the image-
+		// replacement idiom text-indent:-9999px hides it, as in Blink)
+		tr := content
+		if v, ok := fc.Length(cs.TextIndent.Length, content.W()); ok && v == v && math.Abs(v) < 1e6 {
+			if cs.Direction == css.DirectionRtl {
+				tr.Max.X -= v
+			} else {
+				tr.Min.X += v
+			}
+		}
 		switch cs.TextAlign {
 		case css.TextAlignLeft, css.TextAlignStart:
-			p.textLeft(cs, label, content, cs.Color)
+			p.textLeft(cs, label, tr, cs.Color)
 		default:
-			p.textCentered(cs, label, content, cs.Color)
+			p.textCentered(cs, label, tr, cs.Color)
 		}
 	case replCheckbox:
 		p.paintCheckbox(b, content)
@@ -639,21 +649,22 @@ func (p *painter) paintScrollbars(b *Box) {
 	sw, sh := math.Max(b.scrollW, cw), math.Max(b.scrollH, ch)
 	pal := p.t.sb(cs) // light or dark (colorscheme.go)
 	if b.sbW > 0 || b.sbH > 0 {
-		p.drawClassicBars(pal, pad, b.sbW, b.sbH, cw, ch, sw, sh, b.scrollX, b.scrollY)
+		p.drawClassicBars(pal, pad, b.sbW, b.sbH, cw, ch, sw, sh, b.scrollX, b.scrollY, nil)
 		return
 	}
 	showY := cs.OverflowY == css.OverflowScroll || (cs.OverflowY == css.OverflowAuto && sh > ch+0.5)
 	showX := cs.OverflowX == css.OverflowScroll || (cs.OverflowX == css.OverflowAuto && sw > cw+0.5)
-	p.drawBars(pal, pad, sw, sh, b.scrollX, b.scrollY, showX, showY)
+	p.drawBars(pal, pad, sw, sh, b.scrollX, b.scrollY, showX, showY, nil)
 }
 
 // drawClassicBars paints space-reserving scrollbars in the gutters of the
 // padding box pad: a vertical bar of width vw at the right and a
-// horizontal bar of height hh at the bottom, with arrow buttons.
-func (p *painter) drawClassicBars(pal *sbColors, pad geom.Rect, vw, hh, cw, ch, sw, sh, sx, sy float64) {
+// horizontal bar of height hh at the bottom, with arrow buttons; ticks
+// mark find-in-page matches on the vertical one.
+func (p *painter) drawClassicBars(pal *sbColors, pad geom.Rect, vw, hh, cw, ch, sw, sh, sx, sy float64, ticks []ScrollTick) {
 	if vw > 0 {
 		track := geom.Rect{Min: geom.Pt(pad.Max.X-vw, pad.Min.Y), Max: geom.Pt(pad.Max.X, pad.Max.Y-hh)}
-		p.classicBar(pal, track, true, ch, sh, sy)
+		paintClassicBar(p.c, pal, track, true, ch, sh, sy, ticks)
 	}
 	if hh > 0 {
 		track := geom.Rect{Min: geom.Pt(pad.Min.X, pad.Max.Y-hh), Max: geom.Pt(pad.Max.X-vw, pad.Max.Y)}
@@ -668,36 +679,37 @@ func (p *painter) drawClassicBars(pal *sbColors, pad geom.Rect, vw, hh, cw, ch, 
 // Fluent scrollbars look: arrow buttons with small triangles, a rounded
 // thumb inset by a fifth of the thickness.
 func (p *painter) classicBar(pal *sbColors, track geom.Rect, vertical bool, client, total, pos float64) {
-	paintClassicBar(p.c, pal, track, vertical, client, total, pos)
+	paintClassicBar(p.c, pal, track, vertical, client, total, pos, nil)
 }
 
 // PaintClassicScrollbar paints a space-reserving scrollbar in track
 // exactly as layout paints the viewport's (the engine's compositor
 // repaints the viewport bar off the event loop with it); dark selects
-// the dark palette (Tree.ViewportScrollbarDark).
-func PaintClassicScrollbar(c *gfx.Canvas, track geom.Rect, vertical bool, client, total, pos float64, dark bool) {
+// the dark palette (Tree.ViewportScrollbarDark); ticks are the find
+// match marks (Tree.ViewportTicks).
+func PaintClassicScrollbar(c *gfx.Canvas, track geom.Rect, vertical bool, client, total, pos float64, dark bool, ticks []ScrollTick) {
 	pal := &sbLight
 	if dark {
 		pal = &sbDark
 	}
-	paintClassicBar(c, pal, track, vertical, client, total, pos)
+	paintClassicBar(c, pal, track, vertical, client, total, pos, ticks)
 }
 
 // PaintOverlayScrollbar paints an overlay (no space reserved) vertical
 // scrollbar of width w at the right of pad as layout does.
-func PaintOverlayScrollbar(c *gfx.Canvas, pad geom.Rect, sh, sy float64, dark bool) {
+func PaintOverlayScrollbar(c *gfx.Canvas, pad geom.Rect, sh, sy float64, dark bool, ticks []ScrollTick) {
 	pal := &sbLight
 	if dark {
 		pal = &sbDark
 	}
-	(&painter{c: c}).drawBars(pal, pad, pad.W(), sh, 0, sy, false, true)
+	(&painter{c: c}).drawBars(pal, pad, pad.W(), sh, 0, sy, false, true, ticks)
 }
 
 // ViewportScrollbarDark reports whether the viewport scrollbars use the
 // dark palette (the root's used color-scheme is dark).
 func (t *Tree) ViewportScrollbarDark() bool { return t.Root != nil && t.usedDark(t.Root.Style) }
 
-func paintClassicBar(c *gfx.Canvas, pal *sbColors, track geom.Rect, vertical bool, client, total, pos float64) {
+func paintClassicBar(c *gfx.Canvas, pal *sbColors, track geom.Rect, vertical bool, client, total, pos float64, ticks []ScrollTick) {
 	if track.Empty() {
 		return
 	}
@@ -744,6 +756,9 @@ func paintClassicBar(c *gfx.Canvas, pal *sbColors, track geom.Rect, vertical boo
 			arrow(track.Max.X-btn/2, track.Min.Y+thick/2, 3)
 		}
 	}
+	if vertical && len(ticks) > 0 {
+		paintTicks(c, geom.Rect{Min: geom.Pt(track.Min.X, track.Min.Y+btn), Max: geom.Pt(track.Max.X, track.Max.Y-btn)}, ticks, total)
+	}
 	inset := math.Round(thick / 5) // 3px in a 15px bar
 	avail := length - 2*btn - 2*inset
 	if total <= client+0.5 || avail < 10 {
@@ -767,12 +782,15 @@ func paintClassicBar(c *gfx.Canvas, pal *sbColors, track geom.Rect, vertical boo
 	c.Fill(roundRectPath(thumb, gfx.UniformRadii(rad)), gfx.NonZero, solid(pal.thumb))
 }
 
-func (p *painter) drawBars(pal *sbColors, pad geom.Rect, sw, sh, sx, sy float64, showX, showY bool) {
+func (p *painter) drawBars(pal *sbColors, pad geom.Rect, sw, sh, sx, sy float64, showX, showY bool, ticks []ScrollTick) {
 	cw, ch := pad.W(), pad.H()
 	thumbCol, trackCol := pal.overlayThumb, pal.overlayTrack
 	if showY && ch > 2*scrollbarW {
 		track := geom.Rect{Min: geom.Pt(pad.Max.X-scrollbarW, pad.Min.Y), Max: geom.Pt(pad.Max.X, pad.Max.Y)}
 		p.c.FillRect(track, solid(trackCol))
+		if len(ticks) > 0 {
+			paintTicks(p.c, track, ticks, sh)
+		}
 		th := math.Max(20, ch*ch/sh)
 		ty := 0.0
 		if sh > ch {
@@ -812,16 +830,17 @@ func (p *painter) paintViewportScrollbars() {
 		showY = true
 	}
 	pad := geom.RectXYWH(0, 0, t.vp.W, t.vp.H)
-	pal := t.sb(cs) // the root's color-scheme (colorscheme.go)
+	pal := t.sb(cs)            // the root's color-scheme (colorscheme.go)
+	ticks := t.ViewportTicks() // find in page (find.go)
 	if t.vsb > 0 {
-		p.drawClassicBars(pal, pad, t.vsb, 0, cvw, cvh, t.docW, t.docH, t.scrollX, t.scrollY)
+		p.drawClassicBars(pal, pad, t.vsb, 0, cvw, cvh, t.docW, t.docH, t.scrollX, t.scrollY, ticks)
 		if showX {
-			p.drawBars(pal, geom.RectXYWH(0, 0, cvw, cvh), t.docW, t.docH, t.scrollX, t.scrollY, true, false)
+			p.drawBars(pal, geom.RectXYWH(0, 0, cvw, cvh), t.docW, t.docH, t.scrollX, t.scrollY, true, false, nil)
 		}
 		return
 	}
 	if !showX && !showY {
 		return
 	}
-	p.drawBars(pal, pad, t.docW, t.docH, t.scrollX, t.scrollY, showX, showY)
+	p.drawBars(pal, pad, t.docW, t.docH, t.scrollX, t.scrollY, showX, showY, ticks)
 }

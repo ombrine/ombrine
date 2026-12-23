@@ -1,0 +1,12 @@
+{
+  "title": "Whitespace-only child text runs of flex and grid containers are not rendered, even under white-space: pre / pre-wrap",
+  "source": "dogfood reduction (video site watch page: a white-space:pre flex box holding only template whitespace)",
+  "probes": [
+    {
+      "js": "['vc','t','r1','r2','ga','gb','g'].map(function(id){var r=document.getElementById(id).getBoundingClientRect();return [Math.round(r.x),Math.round(r.width),Math.round(r.height)]})"
+    },
+    {
+      "layout": "#t"
+    }
+  ]
+}

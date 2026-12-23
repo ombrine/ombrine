@@ -238,8 +238,12 @@ func GaussianBlur(src *image.RGBA, r image.Rectangle, stdDevX, stdDevY float64, 
 		return dst
 	}
 	rowLen := w * 4
-	bufA := make([]uint16, rowLen*ph)
-	bufB := make([]uint16, rowLen*ph)
+	// pooled (zeroed) temporaries: filters re-run on every repaint of
+	// their group
+	bufA := getU16(rowLen * ph)
+	bufB := getU16(rowLen * ph)
+	defer putU16(bufA)
+	defer putU16(bufB)
 	rows := func(y0, y1 int) {
 		line := make([]uint16, pw*4)
 		ltmp := make([]uint16, pw*4)

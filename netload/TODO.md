@@ -503,3 +503,20 @@ Use our implementation where it is the more secure one.
   are browser-initiated), and make `cachePartition` (http.go) fail closed the same way. A
   `DestTrack` destination would give `<track>` its Chromium `Sec-Fetch-Dest: track` (it uses
   DestEmpty now).
+
+## Requests from LEAD-PC / ICE (WebRTC, 2026-12-23; design e.5)
+- `Blocker` kind `webrtc` (STUN/TURN server URLs named by a page are checked against the content
+  blocker before any packet is sent).
+- Access for the real `rtc.Net` (rtc/pc/netreal.go): the loader's resolver with its partitioned
+  state, the configured proxy (to switch ICE to TURN-over-TCP/TLS through CONNECT), and the
+  bad-port list and private/loopback address-space checks of localnet.go as exported helpers, so
+  WebRTC applies exactly the same rules (checked on the resolved IP at connect time).
+
+## Observer (observer.go)
+- `Loader.Observer` was added for the built-in MCP server's network
+  inspection (package agent). It wraps `Fetch` only: WebSocket handshakes,
+  preconnects and the redirect hops inside one Fetch are not reported
+  individually (the Response's URLList has the chain), and request headers
+  are the caller's (netload adds cookies, UA, client hints later).
+  ObserveFetch can fail a fetch before it starts (the agent's offline
+  emulation); WebSockets and preconnects are not affected by that.

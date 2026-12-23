@@ -44,6 +44,7 @@ type inputState struct {
 	cb           bool      // caret browsing on (caretbrowse.go)
 	cbStrict     bool      // caret-browsing move in progress: only rendered leaves count (ceVisible)
 	undo         undoState // undo/redo of user edits (editundo.go)
+	execCmd      int       // document.execCommand editing in progress (no beforeinput; clipevents.go)
 	caret        int       // rune index
 	anchor       int       // selection anchor (== caret when no selection)
 	editValue    string
@@ -984,6 +985,16 @@ func (ds *docState) keyDefault(f *dom.Node, k platform.KeyEvent) {
 	case "c", "C", "Insert":
 		if ds.p.accel(k.Mods) && (k.Key != "Insert" || !ds.p.macKeys()) && (f == nil || !isTextControl(f)) {
 			ds.copySelection()
+			return
+		}
+	case "x", "X":
+		if ds.p.accel(k.Mods) && !k.Mods.Alt() && (f == nil || !isTextControl(f)) {
+			ds.clipCopySelection(true) // the cut event; nothing to delete here
+			return
+		}
+	case "v", "V":
+		if ds.p.accel(k.Mods) && !k.Mods.Alt() && (f == nil || !isTextControl(f)) {
+			ds.clipPasteDocument() // clipevents.go
 			return
 		}
 	case "a", "A":

@@ -305,6 +305,7 @@ const maxProfDepth = 64
 type profStats struct {
 	phases    map[string]float64 // ms
 	spanPh    map[string]float64 // "task/phase" ms ("-" off the event loop)
+	mainAlloc float64            // event-loop samples in the allocator (not GC assists), ms
 	total     float64            // ms sampled
 	truncated float64            // share of samples at the depth limit
 }
@@ -346,7 +347,7 @@ func analyzeProfile(path string) (*profStats, error) {
 	totals := make([]float64, len(Phases))
 	spanPh := map[string]float64{}
 	cache := map[uint64]int{}
-	var all, trunc float64
+	var all, trunc, mainAlloc float64
 	for si, s := range pr.samples {
 		locs, vals := s[0], s[1]
 		if pr.valIdx >= len(vals) {
@@ -362,7 +363,7 @@ func analyzeProfile(path string) (*profStats, error) {
 			}
 		}
 		ph := phNone
-		gc := false
+		gc, alloc := false, false
 		for _, lid := range locs {
 			for _, fid := range pr.locs[lid] {
 				c, ok := cache[fid]
@@ -371,15 +372,23 @@ func analyzeProfile(path string) (*profStats, error) {
 					c = p
 					if g {
 						c = 100
+					} else if strings.HasPrefix(pr.funcs[fid].name, "runtime.mallocgc") {
+						c = 101
 					}
 					cache[fid] = c
 				}
-				if c == 100 {
+				switch {
+				case c == 100:
 					gc = true
-				} else if c != phNone && ph == phNone {
+				case c == 101:
+					alloc = true
+				case c != phNone && ph == phNone:
 					ph = c
 				}
 			}
+		}
+		if alloc && !gc && task != "-" {
+			mainAlloc += v
 		}
 		switch {
 		case gc:
@@ -396,7 +405,7 @@ func analyzeProfile(path string) (*profStats, error) {
 			spanPh[k] += v
 		}
 	}
-	st := &profStats{phases: map[string]float64{}, spanPh: map[string]float64{}, total: all / 1e6}
+	st := &profStats{phases: map[string]float64{}, spanPh: map[string]float64{}, total: all / 1e6, mainAlloc: mainAlloc / 1e6}
 	if all > 0 {
 		st.truncated = trunc / all
 	}

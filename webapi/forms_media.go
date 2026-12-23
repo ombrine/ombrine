@@ -198,7 +198,20 @@ func (w *Window) formsNatural(n *dom.Node) (int, int) {
 		return 0, 0
 	}
 	b := img.Bounds()
+	if dh, ok := w.host.(ImageDensityHost); ok {
+		// density-corrected natural size of a srcset candidate
+		if d := dh.ImageDensity(n); d > 0 && d != 1 && !math.IsInf(d, 0) {
+			// float arithmetic, as Chromium (320w at sizes 300px: 299)
+			return int(float32(b.Dx()) / float32(d)), int(float32(b.Dy()) / float32(d))
+		}
+	}
 	return b.Dx(), b.Dy()
+}
+
+// ImageDensityHost is an optional Host extension reporting the current
+// pixel density of an <img>'s selected srcset candidate (1 if none).
+type ImageDensityHost interface {
+	ImageDensity(n *dom.Node) float64
 }
 
 func (w *Window) installFormsImage() {

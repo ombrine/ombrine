@@ -16,7 +16,7 @@ import (
 // next update, errors) and "Update now".
 
 var cbSettingsTemplates = htmltemplate.Must(htmltemplate.Must(settingsTemplates.Clone()).Parse(`
-{{define "s-contentblock"}}<form action="about:settings" method="get">{{.C.Hidden}}
+{{define "s-contentblock"}}<form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}
 <div class="opt"><span class="lab">Block ads and trackers<div class="desc">Requests to ad and tracking servers are not made and ad placeholders are hidden. Turn it off for one site with the shield button in the toolbar or in Site settings below.</div></span><input type="checkbox" name="on"{{if .P.ContentBlocking}} checked{{end}}></div>
 <table class="sites" style="margin-top:8px"><tr><th></th><th>Filter list</th><th>Rules</th><th>Updated</th><th>Status</th></tr>
 <tr><td><input type="checkbox" checked disabled title="always on"></td><td>Built-in starter list</td><td>{{.Builtin}}</td><td>—</td><td>Always on</td></tr>
@@ -24,8 +24,7 @@ var cbSettingsTemplates = htmltemplate.Must(htmltemplate.Must(settingsTemplates.
 <td>{{if .Home}}<a href="{{.Home}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}{{if .Default}} <span class="desc">(default)</span>{{end}}</td>
 <td>{{.Rules}}</td><td>{{.Updated}}</td><td>{{.Status}}</td></tr>
 {{end}}</table>
-<p class="desc">{{.Summary}}</p>
-<div class="btns"><input type="submit" value="Save"></div></form>
+<p class="desc">{{.Summary}}</p></form>
 <form action="about:settings" method="get">{{.C.Hidden}}<input type="hidden" name="op" value="update"><div class="btns"><input type="submit" value="Update lists now"></div></form>{{end}}
 `))
 

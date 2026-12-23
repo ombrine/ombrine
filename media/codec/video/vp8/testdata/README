@@ -1,0 +1,18 @@
+Tiny synthetic VP8 clips (IVF) with per-frame MD5 goldens of the decoded
+I420 frames (visible area; vpxdec --i420 per frame, identical with ffmpeg's
+libvpx and native vp8 decoders). Source: the Xiph derf foreman_cif clip,
+scaled down; encoded with vpxenc (libvpx 1.14.1):
+
+  tiny-basic  64x48, 14 shown frames + 1 hidden alt-ref frame, 2-pass,
+              golden/alt-ref, one token partition
+              --passes=2 --good --cpu-used=1 --target-bitrate=150
+              --kf-max-dist=14 --auto-alt-ref=1 --lag-in-frames=8
+  tiny-odd    37x21, 8 token partitions, sharpness 5
+              --good --cpu-used=2 --target-bitrate=80 --token-parts=3 --sharpness=5
+  tiny-v1     48x32, version 1 (bilinear MC, simple loop filter), 2 partitions
+              --good --target-bitrate=100 --profile=1 --token-parts=1
+  tiny-v3     48x32, version 3 (bilinear, full-pixel chroma), 4 partitions
+              --good --target-bitrate=100 --profile=3 --token-parts=2
+  tiny-rt     96x64, realtime, error resilient, static threshold
+              --rt --cpu-used=8 --target-bitrate=60 --error-resilient=1
+              --static-thresh=100 --noise-sensitivity=1 --token-parts=1

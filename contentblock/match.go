@@ -162,15 +162,14 @@ func hostSpan(u string) (start, end int, ok bool) {
 	return start, end, true
 }
 
-// maxURLTokens bounds the tokens taken from one URL (very long URLs are
-// matched on their first tokens only).
+// maxURLTokens is the token capacity of the common case; longer URLs
+// use urlTokensAll.
 const maxURLTokens = 256
 
 // urlTokens stores the hashes of the [a-z0-9] runs of the lower-cased
-// URL u and returns their number.
-func urlTokens(u string, out *[maxURLTokens]uint32) int {
-	n := 0
-	for i := 0; i < len(u) && n < len(out); {
+// URL u and returns their number; overflow reports more than fit.
+func urlTokens(u string, out *[maxURLTokens]uint32) (n int, overflow bool) {
+	for i := 0; i < len(u); {
 		if !isTokenChar(u[i]) {
 			i++
 			continue
@@ -179,9 +178,36 @@ func urlTokens(u string, out *[maxURLTokens]uint32) int {
 		for j < len(u) && isTokenChar(u[j]) {
 			j++
 		}
+		if n == len(out) {
+			return n, true
+		}
 		out[n] = hash32(u[i:j])
 		n++
 		i = j
 	}
-	return n
+	return n, false
+}
+
+// urlTokensAll returns the distinct token hashes of a long URL: rules
+// indexed by a token deep in it must still be found (padding a URL with
+// hundreds of tokens must not hide it from the blocker).
+func urlTokensAll(u string) []uint32 {
+	seen := make(map[uint32]bool, 512)
+	out := make([]uint32, 0, 512)
+	for i := 0; i < len(u); {
+		if !isTokenChar(u[i]) {
+			i++
+			continue
+		}
+		j := i
+		for j < len(u) && isTokenChar(u[j]) {
+			j++
+		}
+		if h := hash32(u[i:j]); !seen[h] {
+			seen[h] = true
+			out = append(out, h)
+		}
+		i = j
+	}
+	return out
 }

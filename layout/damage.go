@@ -2,6 +2,7 @@ package layout
 
 import (
 	"cmp"
+	"math"
 	"slices"
 
 	"browser/css"
@@ -49,7 +50,10 @@ func (t *Tree) ViewportGen() int {
 // ViewItems returns the items of the display list (both layers) that may
 // paint inside document rectangle view at the tree's current scroll
 // offsets, and the document rectangles of the groups with region-reading
-// filters (fragile). ok is false when there is no display list.
+// filters (fragile). ok is false when there is no display list. The
+// summaries of two viewport scroll offsets compare like those of one:
+// items that move with the viewport (fixed and viewport-sticky content,
+// the viewport scrollbars, fixed backgrounds) differ, the others match.
 func (t *Tree) ViewItems(view geom.Rect) (items []BandItem, fragile []geom.Rect, ok bool) {
 	if t == nil || t.displayList() == nil || !finiteRect(view) {
 		return nil, nil, false
@@ -120,9 +124,10 @@ type viewMemo struct {
 // viewCand is a viewMemo candidate: a group boundary (dPush with the
 // hash of the group alone, dPop) or an item painting inside the view.
 type viewCand struct {
-	idx int32
-	ih  uint64
-	ink geom.Rect
+	idx  int32
+	ih   uint64
+	ink  geom.Rect
+	ink2 geom.Rect // the viewport scrollbars: the bottom strip (ink: the right one)
 }
 
 // maxMemoPatches bounds the patched items a viewMemo is brought up to
@@ -160,7 +165,7 @@ func (m *viewMemo) update(t *Tree, view geom.Rect, ih *hasher) bool {
 	slices.Sort(idx)
 	idx = slices.Compact(idx)
 	gen := t.nextGen()
-	clipMemo := map[*clipNode]clipBound{}
+	clipMemo := t.clipMemoMap()
 	for _, i := range idx {
 		if int(i) < m.from || int(i) >= len(dl.items) || m.hasOnly && (int(i) >= len(m.only) || !m.only[i]) {
 			continue
@@ -193,8 +198,19 @@ func (t *Tree) viewCandOf(it *ditem, i int32, view geom.Rect, gen int, clipMemo 
 		t.hashItem(ih, it, gen)
 		return viewCand{idx: i, ih: ih.Sum64()}, true
 	}
-	ink := everything
-	if it.kind != dCanvas {
+	ink, ink2 := everything, geom.Rect{}
+	if it.kind == dScrollbars && it.box == nil {
+		// the viewport scrollbars paint along the right and bottom edges
+		// only (paintViewportScrollbars): two strips, so that a frame
+		// shifted for a scroll repaints those instead of the viewport
+		wm := it.sp.worldMatrix(gen)
+		sw := math.Max(t.vsb, scrollbarW) + 4
+		ink = xformRect(wm, geom.Rect{Min: geom.Pt(t.vp.W-sw, -4), Max: geom.Pt(t.vp.W+4, t.vp.H+4)})
+		ink2 = xformRect(wm, geom.Rect{Min: geom.Pt(-4, t.vp.H-scrollbarW-4), Max: geom.Pt(t.vp.W+4, t.vp.H+4)})
+		if !finiteRect(ink) || !finiteRect(ink2) {
+			ink, ink2 = everything, geom.Rect{}
+		}
+	} else if it.kind != dCanvas {
 		wm := it.sp.worldMatrix(gen)
 		// (the view test first: most items of a long page are outside)
 		r := it.rect
@@ -212,6 +228,13 @@ func (t *Tree) viewCandOf(it *ditem, i int32, view geom.Rect, gen int, clipMemo 
 	}
 	ih.reset()
 	t.hashItem(ih, it, gen)
+	if itemFixedBackground(it) {
+		// a fixed background paints relative to the viewport: summaries
+		// at two scroll offsets must differ (an embedder shifting the
+		// previous frame repaints what changed between them)
+		writeF(ih, t.scrollX)
+		writeF(ih, t.scrollY)
+	}
 	if it.kind == dScrollbars && it.box == nil {
 		// the viewport scrollbars paint from the document size and
 		// scroll offset (the band hashes never cover them: the tile
@@ -222,8 +245,26 @@ func (t *Tree) viewCandOf(it *ditem, i int32, view geom.Rect, gen int, clipMemo 
 		if t.Root != nil {
 			ih.wu(t.styleHash(t.Root.Style))
 		}
+		for _, tk := range t.ViewportTicks() { // find match marks (find.go)
+			writeF(ih, tk.Y)
+			if tk.Active {
+				ih.wu(1)
+			}
+		}
 	}
-	return viewCand{idx: i, ih: ih.Sum64(), ink: ink}, true
+	return viewCand{idx: i, ih: ih.Sum64(), ink: ink, ink2: ink2}, true
+}
+
+// itemFixedBackground reports items painting a background-attachment:
+// fixed background.
+func itemFixedBackground(it *ditem) bool {
+	switch it.kind {
+	case dCanvas:
+		return fixedBackground(it.bgBox())
+	case dBox, dInlineBox:
+		return fixedBackground(it.box)
+	}
+	return false
 }
 
 // viewItems summarises the items from index from on that may paint inside
@@ -244,8 +285,15 @@ func (t *Tree) viewItems(view geom.Rect, from int, only []bool, slot int) (items
 			t.vmemo[slot] = m
 		}
 		cand := m.cand[:0]
+		if cand == nil && t.env != nil {
+			// a new tree's first pass: as many candidates as the last tree's
+			// (growing from nil allocated about twice the final size)
+			if n := t.env.cands[slot]; n > 0 {
+				cand = make([]viewCand, 0, n+n/8+8)
+			}
+		}
 		gen := t.nextGen()
-		clipMemo := map[*clipNode]clipBound{}
+		clipMemo := t.clipMemoMap()
 		list := dl.items
 		for i := from; i < len(list); i++ {
 			if only != nil && (i >= len(only) || !only[i]) {
@@ -254,6 +302,9 @@ func (t *Tree) viewItems(view geom.Rect, from int, only []bool, slot int) (items
 			if c, ok := t.viewCandOf(&list[i], int32(i), view, gen, clipMemo, &ih); ok {
 				cand = append(cand, c)
 			}
+		}
+		if t.env != nil {
+			t.env.cands[slot] = len(cand)
 		}
 		*m = viewMemo{dl: dl, gen: dl.gen, logLen: len(dl.patchLog), scrollGen: t.scrollGen, sx: t.scrollX, sy: t.scrollY,
 			view: view, from: from, only: append(m.only[:0], only...), hasOnly: only != nil, cand: cand}
@@ -268,6 +319,18 @@ func (t *Tree) viewItems(view geom.Rect, from int, only []bool, slot int) (items
 	blur := 0 // open groups with blur / drop-shadow filters
 	var blurStack []bool
 	list := dl.items
+	// backdrop-filter groups (backdrop.go) read what is painted under
+	// their border box: an item drawn there damages the whole box
+	var backdrops []geom.Rect
+	for _, c := range m.cand {
+		if it := &list[c.idx]; itemBackdrop(it) {
+			if r := xformRect(it.sp.worldMatrix(t.nextGen()), it.rect); finiteRect(r) {
+				backdrops = append(backdrops, r)
+			} else {
+				backdrops = append(backdrops, everything)
+			}
+		}
+	}
 	items = make([]BandItem, 0, len(m.cand))
 	for _, c := range m.cand {
 		it := &list[c.idx]
@@ -304,7 +367,16 @@ func (t *Tree) viewItems(view geom.Rect, from int, only []bool, slot int) (items
 			fragile = append(fragile, ink)
 			ink = everything
 		}
-		items = append(items, BandItem{Hash: comb(stack[len(stack)-1], c.ih), Rect: ink})
+		for _, r := range backdrops {
+			if rectsIntersect(ink, r) {
+				ink = ink.Union(r)
+			}
+		}
+		hv := comb(stack[len(stack)-1], c.ih)
+		items = append(items, BandItem{Hash: hv, Rect: ink})
+		if !c.ink2.Empty() {
+			items = append(items, BandItem{Hash: hv ^ 1, Rect: c.ink2})
+		}
 	}
 	return items, fragile, true
 }
@@ -380,7 +452,7 @@ func (t *Tree) NodeInk(nodes map[*dom.Node]bool) (u geom.Rect, found map[*dom.No
 		it := &t.dl.items[i]
 		b := it.box
 		if it.kind == dCanvas {
-			b = it.bgBox
+			b = it.bgBox()
 		}
 		if b == nil || it.kind == dHit || it.kind == dPop {
 			continue

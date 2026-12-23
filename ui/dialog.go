@@ -32,6 +32,13 @@ type dialogState struct {
 	caret    int
 	suppress bool
 	pressed  string // control under a pressed mouse button
+
+	// Browser dialogs (a11yprefs.go: caret browsing) reuse the dialog:
+	// their own checkbox and OK labels, and onAnswer instead of a page
+	// waiting on reply.
+	checkText string // "" = dialogCheckText
+	okText    string // "" = "OK"
+	onAnswer  func(engine.DialogResult)
 }
 
 const (
@@ -105,6 +112,9 @@ func (b *Browser) answerDialog(t *tab, r engine.DialogResult) {
 	d.reply <- r
 	if b.cur() == t {
 		b.dirtyPg = true
+	}
+	if d.onAnswer != nil {
+		d.onAnswer(r)
 	}
 }
 
@@ -291,7 +301,11 @@ func (b *Browser) paintDialog(t *tab) {
 		if d.suppress {
 			p.round(box.Inset(3, 3, 3, 3), 1, colFocus)
 		}
-		p.text(dialogCheckText, box.Max.X+8, p.baseline(l.check.Min.Y, l.check.H()), l.check.W()-22, colText)
+		check := dialogCheckText
+		if d.checkText != "" {
+			check = d.checkText
+		}
+		p.text(check, box.Max.X+8, p.baseline(l.check.Min.Y, l.check.H()), l.check.W()-22, colText)
 	}
 	button := func(r geom.Rect, label string, primary bool) {
 		bg, fg := colField, colFocus
@@ -305,7 +319,11 @@ func (b *Browser) paintDialog(t *tab) {
 		lw := p.measure(label)
 		p.text(label, r.Min.X+(r.W()-lw)/2, p.baseline(r.Min.Y, r.H()), r.W(), fg)
 	}
-	button(l.ok, "OK", true)
+	ok := "OK"
+	if d.okText != "" {
+		ok = d.okText
+	}
+	button(l.ok, ok, true)
 	if !l.cancel.Empty() {
 		button(l.cancel, "Cancel", false)
 	}

@@ -76,6 +76,8 @@ type FontDB struct {
 	DefaultFamily string
 
 	attach sync.Map // per-database values of other packages (Attached)
+
+	cell [4]*CellFace // text mode (cellface.go): Match returns these
 }
 
 // Attached returns the value stored in db under key, storing mk() first
@@ -558,6 +560,9 @@ func (db *FontDB) Match(families []string, weight int, style Style, stretch int)
 	}
 	if stretch <= 0 {
 		stretch = 100
+	}
+	if f := db.cellFace(weight, style); f != nil {
+		return f // text mode (cellface.go)
 	}
 	if db.parent != nil {
 		return db.matchDocument(families, weight, style, stretch)

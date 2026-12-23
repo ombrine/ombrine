@@ -15,7 +15,9 @@ import (
 // inline elements, hidden text skipped, all matches highlighted with the
 // active one in its own colour and scrolled into view), Enter/F3/Ctrl+G
 // go to the next match, Shift+Enter/Shift+F3/Ctrl+Shift+G to the previous
-// one, Escape or × close the bar (the active match stays selected). The
+// one (F3 with the bar closed reopens it and moves on from the match left
+// selected), Escape or × close the bar (the active match stays selected),
+// and the viewport scrollbar shows a tick mark per match. The
 // bar shows "3/17" (1000+ when the engine stops at its match cap). Each
 // tab has its own find state.
 
@@ -150,9 +152,12 @@ func (b *Browser) findNext(backward bool) {
 	}
 	f := b.findOf(t)
 	if !f.open {
+		// Chrome: F3 with the bar closed reopens it and moves to the next
+		// (previous) match: the new search starts at the match Escape left
+		// selected, the move goes past it
 		b.openFindBar()
 		if f.field.text() != "" {
-			return // opening searched already
+			b.runFind(t, f, true, backward)
 		}
 		return
 	}

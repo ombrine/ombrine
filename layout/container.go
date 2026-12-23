@@ -55,11 +55,30 @@ func (t *Tree) containerPass() bool {
 		// sizes are physical (the style side maps them onto the
 		// container's own writing mode); descendants of a vertical root
 		// are laid out in its rotated logical space
+		var sz [2]float64
 		if rotated(b, rot) {
-			sizes[n] = [2]float64{b.contentH(), b.contentW()}
+			sz = [2]float64{b.contentH(), b.contentW()}
 		} else {
-			sizes[n] = [2]float64{b.contentW(), b.contentH()}
+			sz = [2]float64{b.contentW(), b.contentH()}
 		}
+		if cs.ContainerType == css.ContainerTypeInlineSize {
+			// queries cannot test the block size of an inline-size
+			// container: recording it would restyle every descendant
+			// whenever content changes its height (a page-wide container
+			// on <html> or <body> restyled the whole document per frame)
+			// (the resolver's style: boxes inside a vertical root carry a
+			// rotated, horizontal copy; sz is physical)
+			wm := cs.WritingMode
+			if rs := t.r.Style(n); rs != nil {
+				wm = rs.WritingMode
+			}
+			if wm == css.WritingModeHorizontalTb {
+				sz[1] = 0
+			} else {
+				sz[0] = 0
+			}
+		}
+		sizes[n] = sz
 	}
 	return t.r.SetContainerSizes(sizes)
 }

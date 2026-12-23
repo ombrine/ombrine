@@ -634,6 +634,31 @@ func TestDownloadAskWhereToSave(t *testing.T) {
 	}
 }
 
+// A save-as download (context menu "Save … as") asks even when the
+// preference says not to.
+func TestDownloadSaveAsAlwaysAsks(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	srv := httptest.NewServer(&fileServer{data: payload(100), name: "x.txt", ctype: "text/plain"})
+	defer srv.Close()
+	var asked atomic.Int32
+	m, _ := newTestManager(t, dir, func(c *Config) {
+		c.AskWhereToSave = func() bool { return false }
+		c.AskSave = func(r SaveRequest) {
+			asked.Add(1)
+			go r.Reply(filepath.Join(other, r.Name), true)
+		}
+	})
+	m.Start(Request{URL: mustParse(t, srv.URL), UserInitiated: true})
+	if it := waitItem(t, m, lastID(m), finished); it.State != StateComplete || asked.Load() != 0 {
+		t.Fatalf("plain download asked (%d): %+v", asked.Load(), it)
+	}
+	m.Start(Request{URL: mustParse(t, srv.URL), UserInitiated: true, SaveAs: true})
+	it := waitItem(t, m, lastID(m), finished)
+	if it.State != StateComplete || asked.Load() != 1 || filepath.Dir(it.Path) != canonical(other) {
+		t.Fatalf("save as (asked %d): %+v", asked.Load(), it)
+	}
+}
+
 func TestDownloadHTTPError(t *testing.T) {
 	dir := t.TempDir()
 	srv := httptest.NewServer(http.NotFoundHandler())

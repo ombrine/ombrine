@@ -29,6 +29,8 @@ func p2pPeer(t *testing.T) (*dbus.Conn, net.Conn) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Not t.TempDir: socket paths must stay under the 108-byte sun_path limit.
+	t.Cleanup(func() { os.RemoveAll(dir) })
 	ln, err := net.Listen("unix", filepath.Join(dir, "s"))
 	if err != nil {
 		t.Fatal(err)

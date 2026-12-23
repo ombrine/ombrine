@@ -88,3 +88,35 @@
   OnFrame whose content reflects the input (e.g. an engine hook reporting the scroll offset of each
   presented frame); Chromium's equivalent is the presentation timestamp of the frame containing the
   scroll update. The lab measurement of that round instrumented SendInput/OnFrame by hand.
+- (gcgap, 2026-12-23) The instrumented run (run 0) of ours also writes
+  `ours-allocs-0.pprof`, the whole-run allocation profile (runtime
+  default sampling): `go tool pprof -sample_index=alloc_space` (or
+  alloc_objects); several runs' profiles merge on the pprof command line.
+- (gcgap round 2) The scoreboard's Go runtime table splits GC CPU into
+  assist / dedicated / idle-priority mark workers / pauses
+  (StepRuntime.Assist...Pause, from /cpu/classes/gc/...), counts
+  allocated objects, adds a per-run totals row (median of run totals,
+  not a sum over runs), the longest stop-the-world pause
+  (RunResult.MaxSTWms), the resident size 6 s after the last step
+  (SettledRSSKB: what the GC policy gives back on a quiet page) and the
+  event-loop CPU in mallocgc (StepResult.MainAlloc, instrumented run;
+  booked under the phases, not a phase of its own). Comparing main CPU
+  across GC policies: the "load home" quiet point is bimodal on
+  amazon-search (2.45 or 4.4 s), and its main CPU follows the window;
+  compare the other steps or several runs.
+
+## Request from contentblock (2026-12-23)
+- No way to run "ours" with the content blocker. For the measurements in
+  the contentblock report a scratch copy set, in the child,
+  `loader.Blocker = contentblock.New(contentblock.Options{ReadOnlyDir: d})`
+  when `PERFBENCH_CONTENTBLOCK=d` names a directory prepared like a
+  profile's `contentblock/` (lists.json, lists/*.txt, engine.bin). An
+  opt-in flag like that would let the scoreboard show blocking on/off.
+
+## From the engine compositor round (2026-12-23)
+- ours.go sets Config.NoSmoothScroll: Chromium does not animate CDP wheel events (precise pixel
+  deltas), so the engine's new smooth wheel scrolling stays off for parity. A GUI-level scroll
+  benchmark should leave it on in both browsers.
+- ours.go writes `scroll-stats: ...` (engine Doc.ScrollStats: frames not tiled by reason, wheel
+  events declined by reason, checkerboard frames) to each run's stderr log. A scoreboard column
+  for "fraction of wheel events scrolled by the compositor" would make fallbacks visible.

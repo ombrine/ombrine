@@ -3,6 +3,7 @@ package ui
 import (
 	"image"
 
+	"browser/engine"
 	"browser/platform"
 )
 
@@ -14,18 +15,20 @@ import (
 const maxClosedTabs = 25
 
 type closedTab struct {
-	url   string
-	title string
-	icon  image.Image
-	index int
+	url     string
+	title   string
+	icon    image.Image
+	index   int
+	sess    []engine.SessionEntry // back/forward entries (tabsession.go)
+	sessIdx int
 }
 
 // rememberClosed records tab t (about to be closed from position i).
 func (b *Browser) rememberClosed(t *tab, i int) {
-	if t == nil || t.url == "" || t.url == "about:blank" {
+	if t == nil || isNewTabURL(t.url) {
 		return
 	}
-	c := closedTab{url: t.url, title: t.title, icon: t.icon, index: i}
+	c := closedTab{url: t.url, title: t.title, icon: t.icon, index: i, sess: t.x.sess, sessIdx: t.x.sessIdx}
 	b.fx.closed = append([]closedTab{c}, b.fx.closed...)
 	if len(b.fx.closed) > maxClosedTabs {
 		b.fx.closed = b.fx.closed[:maxClosedTabs]
@@ -57,7 +60,10 @@ func (b *Browser) reopenClosed(i int) {
 		b.blurAddress()
 	}
 	b.setAddrOptimistic(t, c.url)
-	b.userAction(t).Navigate(c.url)
+	p := b.userAction(t)
+	if !b.restoreSavedHistory(t, c.sess, c.sessIdx, c.url) { // with its back/forward list (tabsession.go)
+		p.Navigate(c.url)
+	}
 }
 
 // moveTabTo moves t to position i (tabs_state.go keeps pinned tabs and
@@ -98,7 +104,7 @@ func (b *Browser) newTabButtonMouse(e platform.MouseEvent) bool {
 // newTabMenu is the right-click menu of the new-tab button.
 func (b *Browser) newTabMenu() {
 	rows := []menuEntry{
-		{label: "New tab", hint: accelLabel(false, "T"), act: func() { b.newTab(""); b.focusAddress() }},
+		{label: "New tab", hint: accelLabel(false, "T"), act: func() { b.openNewTab() }},
 		{label: "Reopen closed tab", hint: accelLabel(true, "T"), disabled: len(b.fx.closed) == 0, act: b.reopenClosedTab},
 	}
 	if c := b.closedTabEntries(); len(c) > 0 {

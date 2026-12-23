@@ -31,10 +31,11 @@ import (
 //     Y > 110 is scaled down to Y = 95.
 //
 // Images (url(), image-set()) are never touched. A page is left alone when
-// it already supports dark: the root's color-scheme includes dark, a
-// <meta name=color-scheme> mentions dark, or an author sheet has rules for
-// (prefers-color-scheme: dark) (the engine sets PrefersDark in the media
-// environment in forced dark mode, so those rules apply).
+// it declares dark support: the root's color-scheme includes dark or a
+// <meta name=color-scheme> mentions dark. Rules for (prefers-color-scheme:
+// dark) apply (the engine sets PrefersDark in the media environment in
+// forced dark mode) but do not exempt the page: one such rule for a single
+// widget must not leave a light page light.
 
 const (
 	darkCanvasR, darkCanvasG, darkCanvasB = 26, 28, 32
@@ -241,13 +242,12 @@ func (r *Resolver) pageIsDark(root *css.ComputedStyle) bool {
 			return true
 		}
 	}
-	if r.sheetDarkVer != r.sheetsVersion || r.sheetsVersion == 0 {
-		r.sheetDark = sheetsHaveDark(r.authorSheets)
-		r.sheetDarkVer = r.sheetsVersion
-	}
-	if r.sheetDark {
-		return true
-	}
+	// A (prefers-color-scheme: dark) rule somewhere in the sheets is no
+	// sign that the page supports dark (big sites ship one for a single
+	// widget): like Chromium's auto dark mode, only the page's declared
+	// color-scheme counts. A page whose own dark theme applies (PrefersDark
+	// is set in forced dark mode) is dark already, and darken leaves dark
+	// backgrounds and light text as they are.
 	return metaColorSchemeDark(r.Doc)
 }
 
@@ -265,109 +265,6 @@ func metaColorSchemeDark(doc *dom.Document) bool {
 						return true
 					}
 				}
-			}
-		}
-	}
-	return false
-}
-
-// sheetsHaveDark reports whether any sheet has rules conditioned on
-// (prefers-color-scheme: dark).
-func sheetsHaveDark(sheets []*css.Stylesheet) bool {
-	seen := map[*css.Stylesheet]bool{}
-	budget := 100000
-	var sheet func(s *css.Stylesheet, depth int) bool
-	var rules func(rs []css.Rule, depth int) bool
-	sheet = func(s *css.Stylesheet, depth int) bool {
-		if s == nil || seen[s] || depth > 32 {
-			return false
-		}
-		seen[s] = true
-		return mediaDark(s.Media) || rules(s.Rules, depth+1)
-	}
-	rules = func(rs []css.Rule, depth int) bool {
-		if depth > 64 {
-			return false
-		}
-		for _, r := range rs {
-			budget--
-			if budget < 0 {
-				return false
-			}
-			switch r := r.(type) {
-			case *css.MediaRule:
-				if mediaDark(r.Media) && len(r.Rules) > 0 {
-					return true
-				}
-				if rules(r.Rules, depth+1) {
-					return true
-				}
-			case *css.ImportRule:
-				if r.Sheet != nil && (mediaDark(r.Media) || sheet(r.Sheet, depth+1)) {
-					return true
-				}
-			case *css.SupportsRule:
-				if rules(r.Rules, depth+1) {
-					return true
-				}
-			case *css.LayerBlockRule:
-				if rules(r.Rules, depth+1) {
-					return true
-				}
-			case *css.ContainerRule:
-				if rules(r.Rules, depth+1) {
-					return true
-				}
-			case *css.ScopeRule:
-				if rules(r.Rules, depth+1) {
-					return true
-				}
-			case *css.StyleRule:
-				if len(r.Rules) > 0 && rules(r.Rules, depth+1) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	for _, s := range sheets {
-		if sheet(s, 0) {
-			return true
-		}
-	}
-	return false
-}
-
-func mediaDark(l css.MediaQueryList) bool {
-	for _, q := range l {
-		if q != nil && !q.Not && condDark(q.Cond, 0) {
-			return true
-		}
-	}
-	return false
-}
-
-func condDark(c *css.MediaCondition, depth int) bool {
-	if c == nil || depth > 32 {
-		return false
-	}
-	switch c.Kind {
-	case css.MCFeature:
-		f := c.Feature
-		if f == nil || f.Name != "prefers-color-scheme" {
-			return false
-		}
-		for _, v := range []*css.MediaValue{f.Value1, f.Value2} {
-			if v != nil && strings.EqualFold(v.Ident, "dark") {
-				return true
-			}
-		}
-	case css.MCNot:
-		return false
-	default:
-		for _, a := range c.Args {
-			if condDark(a, depth+1) {
-				return true
 			}
 		}
 	}

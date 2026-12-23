@@ -122,7 +122,8 @@ func TestRuleFeatureSetWidening(t *testing.T) {
 	if s := f.ForClass("b"); s == nil || !s.Desc.HasClass("c") {
 		t.Errorf(":is(.a .b) .c: .b %+v", s)
 	}
-	if s := f.ForClass("t"); s == nil || s.SibMax != SibAll || !s.Self {
+	if s := f.ForClass("t"); s == nil || s.SibMax != SibAll || !s.Sib.HasClass("u") || s.Sib.All() {
+		// the following .u siblings (the subject), not the .t element
 		t.Errorf(":not(.t ~ .u): .t %+v", s)
 	}
 	if s := f.ForClass("p"); s == nil || !s.Desc.HasClass("q") {

@@ -3,6 +3,7 @@ package netload
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 )
 
@@ -12,6 +13,22 @@ import (
 // Chromium's net::ERR_BLOCKED_BY_CLIENT. No DNS lookup, connection or
 // cache lookup is made for such a request.
 var ErrBlockedByClient = errors.New("net::ERR_BLOCKED_BY_CLIENT")
+
+// BlockedError is the error of a fetch hop the Blocker refused: it
+// carries the URL that was blocked (a redirect hop's, not necessarily
+// the request's) and matches ErrBlockedByClient with errors.Is. Callers
+// must test with errors.Is / errors.As, never on the error text (a
+// server can put that text in a malformed Location header).
+type BlockedError struct{ URL *url.URL }
+
+func (e *BlockedError) Error() string {
+	if e.URL == nil {
+		return ErrBlockedByClient.Error()
+	}
+	return ErrBlockedByClient.Error() + ": " + e.URL.Redacted()
+}
+
+func (e *BlockedError) Unwrap() error { return ErrBlockedByClient }
 
 // BlockKind tells a Blocker what is about to be dialled.
 type BlockKind uint8
@@ -39,4 +56,80 @@ type Blocker interface {
 
 func (l *Loader) blocked(ctx context.Context, req *Request, target *url.URL, kind BlockKind) bool {
 	return l.Blocker != nil && l.Blocker.Block(ctx, req, target, kind)
+}
+
+// BlockResult is a Decider's verdict on a fetch hop.
+type BlockResult struct {
+	// Block refuses the hop (ErrBlockedByClient), unless Local is set.
+	Block bool
+	// Local, with Block, answers the request with this response instead
+	// of failing it (a neutered stand-in such as an empty script: uBO's
+	// $redirect). Nothing is dialled or cached.
+	Local *LocalResponse
+	// Rewrite, if set, is requested instead of the hop's URL (tracking
+	// parameters removed: $removeparam). It is not a redirect: the
+	// response's URL is the rewritten one. Rewrite is ignored on the
+	// rewritten URL itself.
+	Rewrite *url.URL
+}
+
+// LocalResponse is a response made by the browser itself.
+type LocalResponse struct {
+	ContentType string
+	Body        []byte
+}
+
+// Decider is a Blocker that can also answer a blocked fetch locally or
+// rewrite its URL. Loader uses Decide for fetch hops when the Blocker
+// implements it, Block for the rest.
+type Decider interface {
+	Blocker
+	Decide(ctx context.Context, req *Request, target *url.URL) BlockResult
+}
+
+// decide applies the Blocker to a fetch hop: the URL to request (cur or
+// its rewrite), or a local response, or ErrBlockedByClient.
+func (l *Loader) decide(ctx context.Context, req *Request, cur *url.URL) (*url.URL, *LocalResponse, error) {
+	if l.Blocker == nil {
+		return cur, nil, nil
+	}
+	d, ok := l.Blocker.(Decider)
+	if !ok {
+		if l.Blocker.Block(ctx, req, cur, BlockFetch) {
+			return nil, nil, &BlockedError{URL: cur}
+		}
+		return cur, nil, nil
+	}
+	r := d.Decide(ctx, req, cur)
+	if r.Rewrite != nil && !r.Block && r.Rewrite.Host != "" && (r.Rewrite.Scheme == "http" || r.Rewrite.Scheme == "https") {
+		cur = r.Rewrite
+		r = d.Decide(ctx, req, cur)
+	}
+	if r.Block {
+		if r.Local != nil {
+			return cur, r.Local, nil
+		}
+		return nil, nil, &BlockedError{URL: cur}
+	}
+	return cur, nil, nil
+}
+
+// localResponse builds the Response of a LocalResponse for the request
+// of req at u: readable by the requesting origin (CORS), never cached.
+func localResponse(req *Request, u *url.URL, urlList []*url.URL, fragment, rawFragment string, lr *LocalResponse) *Response {
+	h := http.Header{}
+	h.Set("Content-Type", lr.ContentType)
+	h.Set("Cache-Control", "no-store")
+	if req.Initiator != nil && (req.Initiator.Scheme == "http" || req.Initiator.Scheme == "https") {
+		h.Set("Access-Control-Allow-Origin", req.Initiator.Scheme+"://"+req.Initiator.Host)
+		h.Set("Access-Control-Allow-Credentials", "true")
+	} else {
+		h.Set("Access-Control-Allow-Origin", "*")
+	}
+	final := *u
+	final.Fragment, final.RawFragment = fragment, rawFragment
+	resp := &Response{URL: &final, URLList: append(urlList, u), Status: 200, StatusText: "OK", Header: h,
+		Body: lr.Body, Redirected: len(urlList) > 0, Method: "GET"}
+	resp.finishType()
+	return resp
 }

@@ -48,6 +48,33 @@ func NewForProfile(prof *profile.Profile, fetch FetchFunc) (*Service, func()) {
 	return s, cancel
 }
 
+// NewPrivate returns the content blocker of a private profile opened
+// next to s's regular profile: its own policy (prof's prefs and site
+// settings), "Proceed" exceptions, pages and request log, the regular
+// profile's lists, compiled engine and own filters read-only, nothing
+// written. cancel stops following prof's prefs (the private profile
+// closes).
+func (s *Service) NewPrivate(prof *profile.Profile) (*Service, func()) {
+	opts := Options{ReadOnlyDir: s.readDir(), Rules: s.opts.Rules}
+	ps := prof.Prefs()
+	pol := PolicyFromPrefs(ps)
+	opts.Policy = &pol
+	p := New(opts)
+	if p.Engine() == starterEngine() && s.Engine() != nil {
+		p.eng.Store(s.Engine()) // no cache on disk (memory-only lists): share the compiled engine
+		s.mu.Lock()
+		p.user = s.user
+		s.mu.Unlock()
+	}
+	cancel := ps.Subscribe(func(c profile.PrefsChange) {
+		if c.Extra != "" {
+			return
+		}
+		p.SetPolicy(PolicyFromPrefs(ps))
+	})
+	return p, cancel
+}
+
 // ListLoader returns a loader for list downloads: no cookies, no cache,
 // no content blocking, the profile's network state.
 func ListLoader(prof *profile.Profile) *netload.Loader {

@@ -69,8 +69,9 @@ type EventData struct {
 	// CSP holds the SecurityPolicyViolationEvent attributes (cspviolation.go).
 	CSP *CSPViolation
 
-	// Drag is the drag data store of a DragEvent dispatched by the host
-	// (its dataTransfer is created on first access).
+	// Drag is the data store of a DragEvent, ClipboardEvent or InputEvent
+	// dispatched by the host (its dataTransfer / clipboardData is created
+	// on first access).
 	Drag *DragData
 
 	wrapper  *js.Object
@@ -170,6 +171,13 @@ func (w *Window) TargetValue(t dom.EventTarget) js.Value {
 			return js.Null
 		}
 		return w.Wrap(x)
+	case *dom.Document:
+		// a Document passed as the target (FireEvent(w.doc, ...)): its
+		// node, never null
+		if x == nil {
+			return js.Null
+		}
+		return w.Wrap(&x.Node)
 	case *Window:
 		return w.windowValue(x)
 	case interface{ JSObject() *js.Object }:
@@ -1330,7 +1338,7 @@ func (w *Window) memberValue(e *dom.Event, d *EventData, m evMember) js.Value {
 	switch m.kind {
 	case 'v', 'n':
 		v := d.value(m.name)
-		if v.IsUndefined() && m.name == "dataTransfer" && d.Drag != nil {
+		if v.IsUndefined() && (m.name == "dataTransfer" || m.name == "clipboardData") && d.Drag != nil {
 			return w.dragDataTransfer(d.Drag)
 		}
 		if d.wrapperW != nil && d.wrapperW != w {

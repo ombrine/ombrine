@@ -906,3 +906,36 @@ func FuzzDecodeBody(f *testing.F) {
 		m.args()
 	})
 }
+
+// A portal without OpenDirectory (OpenURI version < 3): the folder is
+// opened with OpenFile on the directory instead.
+func TestShowInFolderOldPortalOpenFileDir(t *testing.T) {
+	open := portalHandler(0)
+	fb := startFakeBus(t, func(fc *fakeConn, m *message, fds []int) {
+		if m.dest == portalDest && m.member == "OpenDirectory" {
+			fc.replyErr(m, "org.freedesktop.DBus.Error.UnknownMethod", "No such method")
+			return
+		}
+		open(fc, m, fds)
+	})
+	defer fb.closeAll()
+	p := tempFile(t, "x.txt")
+	if err := ShowInFolder(p); err != nil {
+		t.Fatal(err)
+	}
+	calls := fb.find("OpenFile")
+	if len(fb.find("OpenDirectory")) != 1 || len(calls) != 1 || len(calls[0].fds) != 1 {
+		t.Fatalf("OpenDirectory %d, OpenFile %+v", len(fb.find("OpenDirectory")), calls)
+	}
+	checkSameFile(t, calls[0].fds[0], filepath.Dir(p))
+}
+
+// Neither service: an error naming both (the UI then shows the folder
+// itself and says so).
+func TestShowInFolderNoService(t *testing.T) {
+	startFakeBus(t, nil) // every call: ServiceUnknown
+	err := ShowInFolder(tempFile(t, "x.txt"))
+	if err == nil || !strings.Contains(err.Error(), "file manager") || !strings.Contains(err.Error(), "portal") {
+		t.Fatalf("err %v", err)
+	}
+}

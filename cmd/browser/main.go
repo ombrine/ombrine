@@ -6,8 +6,10 @@
 //	browser -private [URL]                          in-memory profile (nothing saved)
 //	browser -headless -w 1280 -h 800 -o out.png [-wait 2s] [-full] URL
 //	browser -headless -dump-dom URL
-//	browser -text [-cols 100] URL                   page as a text grid
+//	browser -text [URL]                             text-mode browser in the terminal (links/w3m style)
+//	browser -dump [-cols 80] URL                    page as text with numbered links (lynx -dump)
 //	browser -lang fr-FR,fr [URL]                    preferred languages
+//	browser -mcp [-headed] [-profile DIR]           MCP server on stdio for AI agents (MCP.md)
 //
 // The GUI's navigator.languages / Accept-Language / Intl default locale
 // follow the OS locale; headless and -text runs use en-US so their output
@@ -51,8 +53,8 @@ func main() {
 	search := flag.String("search", "internal", "address-bar search: internal (script-free about:search page built from DuckDuckGo results), ddg (plain DuckDuckGo HTML page), or a search URL prefix; default: the search engine chosen in about:settings")
 	quiet := flag.Bool("q", false, "do not print console messages")
 	dark := flag.Bool("dark", false, "forced dark reading mode (toggle in the GUI with Ctrl+Shift+D)")
-	textMode := flag.Bool("text", false, "print the page as a text grid with numbered links (headless)")
-	textCols := flag.Int("cols", 100, "text grid width in cells (-text)")
+	textMode := flag.Bool("text", false, "text-mode browser in the terminal (like links/w3m); prints the page like -dump when not on a terminal")
+	textCols := flag.Int("cols", 80, "-dump width in cells (default: the terminal width, else 80)")
 	profileDir := flag.String("profile", "", "profile directory (cookies, history, bookmarks, cache, localStorage); default "+defaultProfileHelp())
 	private := flag.Bool("private", false, "private browsing: in-memory profile, nothing is written to disk")
 	lang := flag.String("lang", "", "preferred languages as navigator.languages / Accept-Language, comma-separated (e.g. fr-FR,fr); \"os\" = the OS locale; default: the OS locale in the GUI, en-US headless")
@@ -62,15 +64,14 @@ func main() {
 	}
 	flag.Parse()
 	target := strings.Join(flag.Args(), " ")
-	gui := !*textMode && !*headless && *out == "" && !*dumpDOM && *printPDFOut == ""
+	gui := !*textMode && !*dumpMode && !*headless && *out == "" && !*dumpDOM && *printPDFOut == ""
 	netload.SetSystemLanguages(preferredLanguages(*lang, gui, platform.PreferredLanguages, netload.OSLanguages))
 
-	if *textMode {
-		if target == "" {
-			flag.Usage()
-			os.Exit(2)
-		}
-		os.Exit(runText(target, *textCols, *timeout, *scripting, *quiet, *search))
+	if code, ok := runMCP(*profileDir, *width, *height, *dpr, *scripting, target); ok {
+		os.Exit(code) // -mcp (mcp.go, MCP.md)
+	}
+	if code, ok := runTextModes(*textMode, target, *textCols, *timeout, *scripting, *quiet, *search, *profileDir, *private); ok {
+		os.Exit(code) // -text, -dump (text.go)
 	}
 	if *headless || *out != "" || *dumpDOM || *printPDFOut != "" {
 		if target == "" {
@@ -79,6 +80,9 @@ func main() {
 		}
 		forcedDark = *dark
 		os.Exit(runHeadless(target, *width, *height, *dpr, *out, *wait, *timeout, *full, *dumpDOM, *scripting, *quiet, *search))
+	}
+	if gui && wantAutoText() {
+		os.Exit(runTUI(target, *scripting, *search, *profileDir, *private)) // no display: text mode (text.go)
 	}
 	// an explicit -dpr overrides the display scale factor
 	uiDPR := 0.0
@@ -149,7 +153,7 @@ func openProfile(dir string, private bool) *profile.Profile {
 	// (search engine, appearance, site settings); changes are not saved
 	inMemory := func() *profile.Profile { return profile.OpenInMemoryWithPrefs(profile.ReadPrefs(dir)) }
 	if private {
-		return inMemory()
+		return profile.OpenPrivate(profile.ReadPrefs(dir))
 	}
 	prof, err := profile.Open(profile.Options{Dir: dir})
 	if err == nil {

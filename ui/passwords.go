@@ -58,7 +58,8 @@ type pwBubbleKind int
 
 const (
 	pwBubbleOffer  pwBubbleKind = iota // save / update
-	pwBubbleSetup                      // no keyring: set up storage
+	pwBubbleSetup                      // no keyring: set a primary password inline
+	pwBubbleConsent                    // no keyring: confirm storing without encryption
 	pwBubbleLocked                     // primary password not entered
 	pwBubbleManage                     // saved passwords for the site
 )
@@ -89,6 +90,28 @@ type pwBubble struct {
 	// says so every time (a forged plaintext vault file cannot always be
 	// told from the real one: profile/vault, engine/SECURITY.md)
 	plain bool
+	// setup: the primary password and its confirmation (secret fields);
+	// field is the one that takes keys (0 or 1)
+	pw1, pw2 textField
+	field    int
+}
+
+// setupFields readies the secret fields of the setup bubble.
+func (bb *pwBubble) setupFields() {
+	bb.pw1.clear()
+	bb.pw2.clear()
+	bb.pw1.secret, bb.pw2.secret = true, true
+	bb.pw1.max, bb.pw2.max = 256, 256
+	bb.field = 0
+}
+
+// pwToSetup turns bb into the inline setup bubble (Save on a vault that
+// has no storage yet: the login is kept in memory meanwhile).
+func (b *Browser) pwToSetup(bb *pwBubble) {
+	bb.kind, bb.errMsg, bb.focused = pwBubbleSetup, "", true
+	bb.setupFields()
+	b.pwLayout()
+	b.fxDirty()
 }
 
 // pwInputDelay: input to the bubble is ignored this long after it
@@ -243,6 +266,13 @@ func (b *Browser) pwKeyShown() bool {
 	if st.Origin == "" || st.Origin != originOf(t.url) {
 		return false
 	}
+	if st.Form {
+		// a login waits in memory for the vault to be set up: the key
+		// icon reopens the setup bubble
+		if v := b.vault(); v != nil && pwNeedsSetup(v) {
+			return true
+		}
+	}
 	return st.Filled || st.Form && (st.Saved > 0 || st.Blocked)
 }
 
@@ -312,6 +342,10 @@ func (b *Browser) pwOpenBubble(t *tab, fromKey bool) {
 		bb.user.max = vault.MaxUsernameLen
 		bb.user.set(s.offer.Username)
 		bb.user.caret, bb.user.anchor = len(bb.user.r), len(bb.user.r)
+	case fromKey && pwNeedsSetup(v):
+		// logins wait in memory for the user to choose their storage
+		bb.kind = pwBubbleSetup
+		bb.setupFields()
 	case fromKey:
 		bb.kind = pwBubbleManage
 		for _, m := range v.Matches(s.state.Origin) {
@@ -346,7 +380,11 @@ func (b *Browser) pwLayout() {
 	switch bb.kind {
 	case pwBubbleOffer:
 		h += 2*pwRowH + 18 + 52
-	case pwBubbleSetup, pwBubbleLocked:
+	case pwBubbleSetup:
+		h += 44 + 2*pwRowH + 52
+	case pwBubbleConsent:
+		h += 84 + 52
+	case pwBubbleLocked:
 		h += 64 + 52
 	case pwBubbleManage:
 		h += 20*float64(max(len(bb.users), 1)) + 12 + 52
@@ -380,6 +418,9 @@ func (bb *pwBubble) rows() (user, pass geom.Rect) {
 	x0 := bb.rect.Min.X + 16 + edLabel + 8
 	w := bb.rect.Max.X - 16 - x0
 	y := bb.rect.Min.Y + 46 + 18
+	if bb.kind == pwBubbleSetup {
+		y = bb.rect.Min.Y + 46 + 44
+	}
 	return geom.RectXYWH(x0, y, w, pwRowH-6), geom.RectXYWH(x0, y+pwRowH, w, pwRowH-6)
 }
 
@@ -404,6 +445,8 @@ func (bb *pwBubble) title() string {
 		return "Save password?"
 	case pwBubbleSetup:
 		return "Protect your saved passwords"
+	case pwBubbleConsent:
+		return "Store passwords without encryption?"
 	case pwBubbleLocked:
 		return "Saved passwords are locked"
 	}
@@ -428,7 +471,9 @@ func (bb *pwBubble) labels() (left, right string) {
 		}
 		return "Never", "Save"
 	case pwBubbleSetup:
-		return "Not now", "Set up…"
+		return "No password…", "Set password"
+	case pwBubbleConsent:
+		return "Back", "Don't encrypt"
 	case pwBubbleLocked:
 		return "Not now", "Unlock…"
 	}
@@ -457,7 +502,11 @@ func (b *Browser) pwAccept() {
 			err := pwSaveOffer(v, o, user)
 			b.postUser(func() { b.pwSaved(bb, err) })
 		}()
-	case pwBubbleSetup, pwBubbleLocked:
+	case pwBubbleSetup:
+		b.pwSetPrimary(bb, v)
+	case pwBubbleConsent:
+		b.pwSetupRun(bb, v.UsePlaintext)
+	case pwBubbleLocked:
 		b.pwCloseBubble()
 		b.newTab("about:passwords")
 	default:
@@ -465,12 +514,73 @@ func (b *Browser) pwAccept() {
 	}
 }
 
+// pwNeedsSetup reports whether logins wait in memory for the user to
+// choose how the vault stores them (no keyring).
+func pwNeedsSetup(v *vault.Vault) bool {
+	st, _ := v.State()
+	return st == vault.StateNeedsSetup && v.HasPending()
+}
+
+// pwSetPrimary checks the two fields of the setup bubble and sets the
+// primary password in the background (PBKDF2).
+func (b *Browser) pwSetPrimary(bb *pwBubble, v *vault.Vault) {
+	pw := bb.pw1.text()
+	switch {
+	case len([]rune(pw)) < vault.MinPrimaryLen:
+		bb.errMsg = fmt.Sprintf("Use at least %d characters", vault.MinPrimaryLen)
+	case pw != bb.pw2.text():
+		bb.errMsg = "The passwords do not match"
+	default:
+		b.pwSetupRun(bb, func() error { return v.SetPrimaryPassword("", pw) })
+		return
+	}
+	b.pwLayout()
+	b.fxDirty()
+}
+
+// pwSetupRun runs a setup action (primary password or plaintext consent)
+// off the UI goroutine; the pending logins are written by the vault once
+// it succeeds, and stay in memory when it fails.
+func (b *Browser) pwSetupRun(bb *pwBubble, f func() error) {
+	if bb.busy {
+		return
+	}
+	bb.busy, bb.errMsg = true, ""
+	b.fxDirty()
+	go func() {
+		err := f()
+		b.postUser(func() {
+			bb.busy = false
+			if err == nil {
+				bb.pw1.clear()
+				bb.pw2.clear()
+				if b.pw.bubble == bb {
+					b.pwCloseBubble()
+				}
+				if bb.tab != nil && b.hasTab(bb.tab) {
+					bb.tab.page.RefreshPasswordState()
+				}
+				return
+			}
+			if b.pw.bubble == bb {
+				bb.errMsg = "Not set up: " + err.Error()
+				b.pwLayout()
+				b.fxDirty()
+			}
+		})
+	}()
+}
+
 // pwSaveOffer stores an accepted offer (any goroutine).
 func pwSaveOffer(v *vault.Vault, o engine.PasswordOffer, user string) error {
 	if o.Update {
 		for _, m := range v.Matches(o.Origin) {
 			if m.Kind == vault.MatchExact && m.Username == o.OldUsername {
-				return v.UpdateLogin(m.ID, user, o.Password)
+				err := v.UpdateLogin(m.ID, user, o.Password)
+				if errors.Is(err, vault.ErrNeedsSetup) {
+					break // a login kept in memory: SaveLogin replaces it
+				}
+				return err
 			}
 		}
 	}
@@ -491,14 +601,20 @@ func (b *Browser) pwSaved(bb *pwBubble, err error) {
 		return
 	}
 	if errors.Is(err, vault.ErrNeedsSetup) {
-		b.pwDropOffer(bb.tab) // kept pending in the vault until the user sets it up
+		// kept in memory by the vault (offered for filling in this
+		// session) until the user chooses how to store it, right here
+		b.pwDropOffer(bb.tab)
+		if bb.tab != nil && b.hasTab(bb.tab) {
+			bb.tab.page.RefreshPasswordState()
+		}
 	}
 	if b.pw.bubble != bb {
-		return // closed meanwhile
+		return // closed meanwhile (the key icon reopens the setup)
 	}
 	switch {
 	case errors.Is(err, vault.ErrNeedsSetup):
-		bb.kind, bb.errMsg = pwBubbleSetup, ""
+		b.pwToSetup(bb)
+		return
 	case errors.Is(err, vault.ErrLocked):
 		bb.kind, bb.errMsg = pwBubbleLocked, ""
 	default:
@@ -548,6 +664,21 @@ func (b *Browser) pwDecline() {
 	case pwBubbleManage:
 		b.pwCloseBubble()
 		b.newTab("about:passwords")
+	case pwBubbleSetup:
+		if bb.busy {
+			return
+		}
+		// storing without encryption needs its own explicit confirmation
+		bb.pw1.clear()
+		bb.pw2.clear()
+		bb.kind, bb.errMsg = pwBubbleConsent, ""
+		b.pwLayout()
+		b.fxDirty()
+	case pwBubbleConsent:
+		if bb.busy {
+			return
+		}
+		b.pwToSetup(bb)
 	default:
 		b.pwCloseBubble()
 	}
@@ -589,6 +720,22 @@ func (b *Browser) pwKey(ev platform.KeyEvent) bool {
 			return true
 		}
 	}
+	if bb.kind == pwBubbleSetup {
+		if ev.Key == "Tab" {
+			bb.field = 1 - bb.field
+			return true
+		}
+		f := &bb.pw1
+		if bb.field == 1 {
+			f = &bb.pw2
+		}
+		if used, changed := f.key(ev, b.clip); used {
+			if changed {
+				bb.errMsg = ""
+			}
+			return true
+		}
+	}
 	if accelMods(ev.Mods) {
 		b.pwCloseBubble()
 		return false // the shortcut runs
@@ -620,7 +767,7 @@ func (b *Browser) pwMouse(ev platform.MouseEvent) bool {
 		return false
 	}
 	lb, rb := bb.buttons()
-	ur, _ := bb.rows()
+	ur, pr := bb.rows()
 	hit := ""
 	switch {
 	case lb.Contains(pt):
@@ -631,6 +778,10 @@ func (b *Browser) pwMouse(ev platform.MouseEvent) bool {
 		hit = "eye"
 	case bb.kind == pwBubbleOffer && ur.Contains(pt):
 		hit = "user"
+	case bb.kind == pwBubbleSetup && ur.Contains(pt):
+		hit = "pw1"
+	case bb.kind == pwBubbleSetup && pr.Contains(pt):
+		hit = "pw2"
 	}
 	if hit != bb.hover {
 		bb.hover = hit
@@ -653,6 +804,17 @@ func (b *Browser) pwMouse(ev platform.MouseEvent) bool {
 			bb.user.caret = bb.user.indexAt(b.painter(nil), ur.Min.X+8, pt.X)
 			if !ev.Mods.Shift() {
 				bb.user.anchor = bb.user.caret
+			}
+		}
+		if hit == "pw1" || hit == "pw2" {
+			f, r := &bb.pw1, ur
+			bb.field = 0
+			if hit == "pw2" {
+				f, r, bb.field = &bb.pw2, pr, 1
+			}
+			f.caret = f.indexAt(b.painter(nil), r.Min.X+8, pt.X)
+			if !ev.Mods.Shift() {
+				f.anchor = f.caret
 			}
 		}
 		b.fxDirty()
@@ -731,11 +893,33 @@ func (b *Browser) paintPwBubble(p *painter) {
 		paintEye(p, er.Min.X+er.W()/2, er.Min.Y+er.H()/2, !bb.reveal)
 		y = pr.Max.Y + 6
 	case pwBubbleSetup:
-		lines := []string{"No system keyring was found. Set a primary", "password, or allow storing passwords without", "encryption. This password is kept until then."}
+		lines := []string{"No system keyring was found. Set a primary", "password to encrypt your saved passwords."}
 		for i, l := range lines {
 			p.text(l, r.Min.X+16, y+8+float64(i)*20, r.W()-32, colTextDim)
 		}
-		y += 64
+		ur, pr := bb.rows()
+		for i, f := range []*textField{&bb.pw1, &bb.pw2} {
+			row, label := ur, "Password"
+			if i == 1 {
+				row, label = pr, "Confirm"
+			}
+			p.text(label, r.Min.X+16, p.baseline(row.Min.Y, row.H()), edLabel, colTextDim)
+			p.round(row, 4, colField)
+			focused := bb.focused && bb.field == i
+			if focused {
+				p.strokeRound(row.Inset(1, 1, 1, 1), 4, 2, colFocus)
+			} else {
+				p.strokeRound(row.Inset(0.5, 0.5, 0.5, 0.5), 4, 1, colBorder)
+			}
+			f.paint(p, row.Inset(2, 8, 2, 8), focused, "")
+		}
+		y = pr.Max.Y + 6
+	case pwBubbleConsent:
+		lines := []string{"Anyone who can read your profile folder", "will be able to read these passwords. You can", "set a primary password later on the", "Passwords page."}
+		for i, l := range lines {
+			p.text(l, r.Min.X+16, y+8+float64(i)*20, r.W()-32, colTextDim)
+		}
+		y += 84
 	case pwBubbleLocked:
 		lines := []string{"Enter your primary password on the", "Passwords page, then save again from the key", "icon in the address bar."}
 		for i, l := range lines {

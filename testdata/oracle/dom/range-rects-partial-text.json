@@ -1,0 +1,11 @@
+{
+  "title": "Range.getClientRects/getBoundingClientRect of a partially selected text node cover only the selected characters ('doi:' wrapped to the next line with its number)",
+  "source": "dogfood reduction (encyclopedia citation 'doi:10.1016/...')",
+  "tolerance": 1,
+  "probes": [
+    {"js": "(function(){var t=document.getElementById('w').firstChild;var r=document.createRange();r.setStart(t,10);r.setEnd(t,14);return r.getBoundingClientRect().top===document.getElementById('s').getBoundingClientRect().top})()", "note": "'doi:' is on the line of the number"},
+    {"js": "(function(){var t=document.getElementById('w').firstChild;var r=document.createRange();r.setStart(t,10);r.setEnd(t,14);return JSON.stringify(Array.from(r.getClientRects()).map(function(b){return [Math.round(b.left),b.top,Math.round(b.width),b.height]}))})()"},
+    {"js": "(function(){var t=document.getElementById('w').firstChild;var o=[];for(var i=0;i<9;i++){var r=document.createRange();r.setStart(t,i);r.setEnd(t,i+1);var b=r.getBoundingClientRect();o.push(Math.round(b.left)+','+b.top+','+Math.round(b.width))}return o.join(' ')})()", "note": "one character per range"},
+    {"js": "(function(){var t=document.getElementById('w').firstChild;var r=document.createRange();r.setStart(t,2);r.setEnd(t,12);return JSON.stringify(Array.from(r.getClientRects()).map(function(b){return [Math.round(b.left),b.top,Math.round(b.width)]}))})()", "note": "a range across a line break"}
+  ]
+}

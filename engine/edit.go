@@ -96,7 +96,8 @@ func (ds *docState) edit(n *dom.Node, r []rune, s string, inputType string, delS
 	bi.Composed = true
 	hasData := strings.HasPrefix(inputType, "insert") && inputType != "insertLineBreak"
 	bi.Detail = &InputDetail{InputType: inputType, Data: string(ins), HasData: hasData, IsComposing: ds.composing()}
-	if !ds.dispatch(n, bi) || !ds.current() {
+	// execCommand edits fire no beforeinput (Input Events)
+	if in.execCmd == 0 && !ds.dispatch(n, bi) || !ds.current() {
 		return
 	}
 	r = []rune(n.Value())
@@ -273,24 +274,10 @@ func (ds *docState) editKey(n *dom.Node, k platform.KeyEvent, isChar bool) bool 
 		ds.p.dirty = true
 		return true
 	case opCopy, opCut:
-		if s0 != s1 && !password {
-			if cb := ds.p.cfg.Clipboard; cb != nil {
-				_ = cb.WriteClipboard(string(r[s0:s1]))
-			}
-			if op == opCut {
-				ds.edit(n, r, "", "deleteByCut", s0, s1)
-			}
-		}
+		ds.tcClipCopy(n, op == opCut) // clipevents.go
 		return true
 	case opPaste:
-		if cb := ds.p.cfg.Clipboard; cb != nil {
-			if t, err := cb.ReadClipboard(); err == nil && t != "" {
-				if len(t) > 1<<20 {
-					t = t[:1<<20]
-				}
-				ds.edit(n, r, t, "insertFromPaste", s0, s1)
-			}
-		}
+		ds.tcPaste(n)
 		return true
 	case opUndo, opRedo:
 		ds.tcHistory(n, op == opRedo)

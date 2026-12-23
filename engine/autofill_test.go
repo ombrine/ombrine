@@ -793,7 +793,7 @@ func TestAutofillSettingsSection(t *testing.T) {
 	if txt := docText(tp); !strings.Contains(txt, "Autofill and passwords") || !strings.Contains(txt, "Offer to save passwords") {
 		t.Fatalf("settings lack the autofill section: %q", txt)
 	}
-	navFromPage(tp, "about:settings?do=save&section=autofill&addr=on&token="+formToken(tp))
+	ipAct(tp, section("autofill"), map[string]string{"save": "", "addr": "on"}, "") // internal page channel (internalchannel_test.go)
 	if p := prof.Prefs().Get(); p.OfferSavePasswords || !p.AutofillAddresses {
 		t.Errorf("prefs after save: save=%v addr=%v", p.OfferSavePasswords, p.AutofillAddresses)
 	}

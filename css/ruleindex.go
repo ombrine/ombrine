@@ -98,8 +98,11 @@ const maxIsKeys = 16
 // most selective condition is chosen: the id, :root, a rare (stored)
 // state such as :hover or :focus-visible, a class, the type, an
 // attribute name, another state (:link, :checked, ...), :any-link, the
-// keys of an :is(), and else the universal list.
-func bucketKeys(sel *Selector, quirks bool, buf []bucketKey) []bucketKey {
+// keys of an :is(), and else the universal list. Of several classes, the
+// one with the fewest entries in rs so far is chosen (rs nil: the first):
+// atomic CSS keys thousands of rules ".dir.atm_x" on a class every element
+// has (airbnb), which would make every element try all of them.
+func bucketKeys(sel *Selector, quirks bool, buf []bucketKey, rs *ruleSet) []bucketKey {
 	c := &sel.compounds[0]
 	var st ElementState
 	root, hasState, anyLink := false, false, false
@@ -139,6 +142,9 @@ func bucketKeys(sel *Selector, quirks bool, buf []bucketKey) []bucketKey {
 		}
 	}
 	k, plain := plainKey(c, quirks)
+	if plain && k.kind == bkClass && rs != nil {
+		k.name = rarestClass(c, quirks, rs, k.name)
+	}
 	switch {
 	case plain && k.kind == bkID:
 		return append(buf, k)
@@ -186,6 +192,54 @@ func bucketKeys(sel *Selector, quirks bool, buf []bucketKey) []bucketKey {
 		buf = buf[:n]
 	}
 	return append(buf, bucketKey{kind: bkUniversal})
+}
+
+// rarestClass returns the class of compound c whose bucket in rs is the
+// shortest (first: the first such class).
+func rarestClass(c *compound, quirks bool, rs *ruleSet, first string) string {
+	best, n := first, len(rs.byClass[first])
+	for _, s := range c.simples {
+		if s.kind != skClass || n == 0 {
+			continue
+		}
+		name := s.name
+		if quirks {
+			name = asciiLower(name)
+		}
+		if l := len(rs.byClass[name]); l < n {
+			best, n = name, l
+		}
+	}
+	return best
+}
+
+// lookupKeys returns the buckets that may hold the entries of selector
+// sel: those of bucketKeys, but every class of a class-keyed compound
+// (which one an entry went into depended on the buckets then). alt
+// reports that case: an entry is in one of the keys only.
+func lookupKeys(sel *Selector, quirks bool, buf []bucketKey) (keys []bucketKey, alt bool) {
+	keys = bucketKeys(sel, quirks, buf, nil)
+	if len(keys) != 1 || keys[0].kind != bkClass {
+		return keys, false
+	}
+	keys = keys[:0]
+	for _, s := range sel.compounds[0].simples {
+		if s.kind != skClass {
+			continue
+		}
+		k := bucketKey{kind: bkClass, name: s.name}
+		if quirks {
+			k.name = asciiLower(k.name)
+		}
+		dup := false
+		for _, x := range keys {
+			dup = dup || x == k
+		}
+		if !dup {
+			keys = append(keys, k)
+		}
+	}
+	return keys, true
 }
 
 // rareState reports whether few elements are in state s at a time (the
@@ -318,7 +372,7 @@ func (rs *ruleSet) setBucket(k bucketKey, l []ruleRef) {
 func addToRuleSet(rs *ruleSet, ent *ruleEntry, quirks bool) {
 	rs.count++
 	var buf [4]bucketKey
-	keys := bucketKeys(ent.sel, quirks, buf[:0])
+	keys := bucketKeys(ent.sel, quirks, buf[:0], rs)
 	ent.multi = len(keys) > 1
 	ref := makeRuleRef(ent)
 	for _, k := range keys {

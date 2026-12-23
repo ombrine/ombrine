@@ -215,10 +215,16 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 	var urlList []*url.URL
 	for redirects := 0; ; redirects++ {
 		// content blocking (blocker.go): every hop, before anything is
-		// looked up or dialled
-		if l.blocked(ctx, req, cur, BlockFetch) {
-			return nil, fmt.Errorf("%w: %s", ErrBlockedByClient, cur.Redacted())
+		// looked up or dialled; a blocked hop may get a local stand-in,
+		// tracking parameters may be removed
+		next, local, err := l.decide(ctx, req, cur)
+		if err != nil {
+			return nil, err
 		}
+		if local != nil {
+			return localResponse(req, next, urlList, fragment, rawFragment, local), nil
+		}
+		cur = next
 		// Mixed Content is checked on every hop (a redirect may lead an
 		// https page's script to http), then HSTS upgrades known hosts
 		// (Fetch "main fetch" order). Neither counts as a redirect.

@@ -1,0 +1,5 @@
+ function f(x) {
+     return x * 2;   // keep    spacing
+ }
+
+ Inline code collapses but pre   stays.

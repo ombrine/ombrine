@@ -91,6 +91,10 @@ type Cache struct {
 	cdefs  []*cdef
 	snaps  [3]cdefSnap
 	blocks []cdefBlock
+	// Band filtering (Rows): saved loop restoration lines and per-worker
+	// restoration state.
+	lrLines   [3]lrLines
+	lrWorkers [][3]*lrPlane
 }
 
 func (c *Cache) cdefWorker(i int) *cdef {
@@ -124,22 +128,35 @@ func (s *cdefSnap) row(k, i int) []uint16 {
 }
 
 func (c *cdef) snapshot(p, nb int, s *cdefSnap) *cdefSnap {
+	c.newSnap(p, nb, s)
+	for k := 1; k < nb; k++ {
+		c.snapBoundary(p, k, s)
+	}
+	return s
+}
+
+// newSnap sizes s for the nb-1 band boundaries of plane p.
+func (c *cdef) newSnap(p, nb int, s *cdefSnap) {
+	f := c.f
+	subX, subY := f.planeSub(p)
+	pw, _ := PlaneLayout(f.MiRows, f.MiCols, subX, subY, p)
+	s.w = pw
+	s.rows = reuse(s.rows, max(nb-1, 0)*4*pw)
+}
+
+// snapBoundary saves the deblocked rows around band boundary k of plane p.
+func (c *cdef) snapBoundary(p, k int, s *cdefSnap) {
 	f := c.f
 	subX, subY := f.planeSub(p)
 	pw, ph := PlaneLayout(f.MiRows, f.MiCols, subX, subY, p)
 	h8 := 8 >> subY
 	buf := f.CurrFrame[p]
 	stride := f.Stride[p]
-	s.w = pw
-	s.rows = reuse(s.rows, max(nb-1, 0)*4*pw)
-	for k := 1; k < nb; k++ {
-		y0 := k * cdefBandRows * h8
-		for i := 0; i < 4; i++ {
-			y := min(y0-2+i, ph-1)
-			copy(s.row(k, i), buf[y*stride:y*stride+pw])
-		}
+	y0 := k * cdefBandRows * h8
+	for i := 0; i < 4; i++ {
+		y := min(y0-2+i, ph-1)
+		copy(s.row(k, i), buf[y*stride:y*stride+pw])
 	}
-	return s
 }
 
 // init computes, for every 8x8 block, whether it is filtered and its
@@ -147,56 +164,68 @@ func (c *cdef) snapshot(p, nb int, s *cdefSnap) *cdefSnap {
 // deblocked luma before any plane is filtered). It returns false when no
 // block needs filtering.
 func (c *cdef) init(f *Frame, cache *Cache) bool {
+	c.setup(f, cache)
+	var anyBlock atomic.Bool
+	nb := (c.bh + cdefBandRows - 1) / cdefBandRows
+	forEach(f.Threads, nb, func(_, band int) {
+		if c.initBand(band) {
+			anyBlock.Store(true)
+		}
+	})
+	return anyBlock.Load()
+}
+
+// setup sizes the shared block array for f.
+func (c *cdef) setup(f *Frame, cache *Cache) {
 	c.f = f
 	c.lutR = (1 << f.BitDepth) - 1
 	c.setLutR()
 	c.bw, c.bh = f.MiCols>>1, f.MiRows>>1
 	cache.blocks = reuse(cache.blocks, c.bw*c.bh)
 	c.blocks = cache.blocks
+}
+
+// initBand computes the block states of band (cdefBandRows rows of 8x8
+// blocks) from the deblocked luma; it reports whether one is filtered.
+func (c *cdef) initBand(band int) bool {
+	f := c.f
 	cdefCols := CdefCols(f.MiCols)
 	nIdx := 1 << f.CdefBits
 	luma := f.CurrFrame[0]
 	stride := f.Stride[0]
-	var anyBlock atomic.Bool
-	nb := (c.bh + cdefBandRows - 1) / cdefBandRows
-	forEach(f.Threads, nb, func(_, band int) {
-		anyBand := false
-		for br := band * cdefBandRows; br < min(c.bh, (band+1)*cdefBandRows); br++ {
-			r := br * 2
-			for bc := 0; bc < c.bw; bc++ {
-				cc := bc * 2
-				b := &c.blocks[br*c.bw+bc]
-				*b = cdefBlock{idx: -1}
-				idx := int(f.CdefIdx[(r>>4)*cdefCols+(cc>>4)])
-				if idx < 0 || idx >= nIdx {
-					continue
-				}
-				mi := r*f.MiCols + cc
-				if f.Skips[mi] != 0 && f.Skips[mi+f.MiCols] != 0 && f.Skips[mi+1] != 0 && f.Skips[mi+f.MiCols+1] != 0 {
-					continue
-				}
-				yPri := f.CdefYPriStrength[idx]
-				ySec := f.CdefYSecStrength[idx]
-				uvPri, uvSec := 0, 0
-				if f.NumPlanes > 1 {
-					uvPri, uvSec = f.CdefUVPriStrength[idx], f.CdefUVSecStrength[idx]
-				}
-				if yPri == 0 && ySec == 0 && uvPri == 0 && uvSec == 0 {
-					continue // all filters are the identity
-				}
-				b.idx = int8(idx)
-				anyBand = true
-				if yPri != 0 || uvPri != 0 {
-					d, v := cdefDirection(luma[(r*MI_SIZE)*stride+cc*MI_SIZE:], stride, f.BitDepth)
-					b.dir, b.vr = uint8(d), int32(v)
-				}
+	anyBand := false
+	for br := band * cdefBandRows; br < min(c.bh, (band+1)*cdefBandRows); br++ {
+		r := br * 2
+		for bc := 0; bc < c.bw; bc++ {
+			cc := bc * 2
+			b := &c.blocks[br*c.bw+bc]
+			*b = cdefBlock{idx: -1}
+			idx := int(f.CdefIdx[(r>>4)*cdefCols+(cc>>4)])
+			if idx < 0 || idx >= nIdx {
+				continue
+			}
+			mi := r*f.MiCols + cc
+			if f.Skips[mi] != 0 && f.Skips[mi+f.MiCols] != 0 && f.Skips[mi+1] != 0 && f.Skips[mi+f.MiCols+1] != 0 {
+				continue
+			}
+			yPri := f.CdefYPriStrength[idx]
+			ySec := f.CdefYSecStrength[idx]
+			uvPri, uvSec := 0, 0
+			if f.NumPlanes > 1 {
+				uvPri, uvSec = f.CdefUVPriStrength[idx], f.CdefUVSecStrength[idx]
+			}
+			if yPri == 0 && ySec == 0 && uvPri == 0 && uvSec == 0 {
+				continue // all filters are the identity
+			}
+			b.idx = int8(idx)
+			anyBand = true
+			if yPri != 0 || uvPri != 0 {
+				d, v := cdefDirection(luma[(r*MI_SIZE)*stride+cc*MI_SIZE:], stride, f.BitDepth)
+				b.dir, b.vr = uint8(d), int32(v)
 			}
 		}
-		if anyBand {
-			anyBlock.Store(true)
-		}
-	})
-	return anyBlock.Load()
+	}
+	return anyBand
 }
 
 // cdefDirection is the CDEF direction process (7.15.2) for the 8x8 block

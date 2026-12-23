@@ -1,0 +1,8 @@
+{
+  "title": "An iframe's Window/EventTarget/Document/Node operations called with the main window's objects as this work and act on those objects (WebIDL brand check is per interface, not per realm)",
+  "source": "dogfood news: spiegel.de article pages, 'Failed to execute Window.setTimeout: Illegal invocation' from an ad script using iframe.contentWindow.setTimeout.bind(window)",
+  "probes": [
+    {"js": "results"},
+    {"js": "fired", "note": "the timer was scheduled on the main window, so removing the iframe does not cancel it"}
+  ]
+}

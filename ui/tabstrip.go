@@ -373,8 +373,7 @@ func (b *Browser) pressMouse(e platform.MouseEvent, x, y float64) bool {
 func (b *Browser) stripClick(name string) {
 	switch {
 	case name == "newtab":
-		b.newTab("")
-		b.focusAddress()
+		b.openNewTab() // newtab.go
 	case name == "tabsearch":
 		b.openTabSearch()
 	case strings.HasPrefix(name, "close"):
@@ -617,6 +616,8 @@ func (b *Browser) paintTab(p *painter, i int, r geom.Rect) {
 	} else {
 		b.paintTabIcon(p, t, ix, iy, disc)
 	}
+	b.paintTabCaptureBadge(p, t, ix, iy) // capturebar.go
+	b.paintAgentTabMark(p, t, r)         // agent_ui.go
 	audio := b.tabAudioShown(t)
 	if !t.x.pinned && r.W() >= titleMinW {
 		title := tabTitle(t)

@@ -1,0 +1,17 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>backdrop-filter: blur() is parsed but never painted</title>
+<style>
+body{margin:0;font:14px/18px "DejaVu Sans"}
+/* content scrolled under a sticky header: hard magenta/white stripes */
+#content{position:absolute;left:20px;top:20px;width:300px;height:120px;
+  background:repeating-linear-gradient(90deg,#ff00ff 0 6px,#ffffff 6px 12px)}
+/* the YouTube / X / Bluesky pattern: translucent header + backdrop blur */
+#header{position:absolute;left:0;top:0;width:400px;height:200px;
+  background:rgba(255,255,255,0.0);
+  backdrop-filter:blur(10px)}
+</style></head><body>
+<div id="content"></div>
+<div id="header"></div>
+<div id="g" style="position:absolute;left:0;top:220px;width:300px;height:40px;background:repeating-linear-gradient(90deg,#00ff00 0 6px,#ffffff 6px 12px)"></div>
+<div style="position:absolute;left:0;top:220px;width:150px;height:40px;backdrop-filter:grayscale(1)"></div>
+</body></html>

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -38,7 +39,9 @@ var lingerSlots = make(chan struct{}, 8)
 // ShowInFolder opens the OS file manager on the directory containing
 // path, selecting the file where the platform supports it. It asks
 // org.freedesktop.FileManager1.ShowItems and falls back to the desktop
-// portal's OpenURI.OpenDirectory.
+// portal's OpenURI.OpenDirectory, then (portals older than version 3,
+// without OpenDirectory) to OpenURI.OpenFile on the directory, which
+// opens it with the default handler for folders.
 func ShowInFolder(path string) error {
 	if err := checkPath(path); err != nil {
 		return err
@@ -52,10 +55,21 @@ func ShowInFolder(path string) error {
 		b.Close()
 		return nil
 	}
-	if err := portalCall(b, "OpenDirectory", path); err != nil {
-		return fmt.Errorf("shell: show in folder: file manager: %v; portal: %w", fmErr, err)
+	pErr := portalCall(b, "OpenDirectory", path)
+	if pErr == nil {
+		return nil
 	}
-	return nil
+	var be *busError
+	if errors.As(pErr, &be) && be.name == "org.freedesktop.DBus.Error.UnknownMethod" {
+		if b2, err := dialSessionBus(time.Now().Add(callTimeout)); err == nil {
+			if err := portalCall(b2, "OpenFile", filepath.Dir(path)); err == nil {
+				return nil
+			} else {
+				pErr = err
+			}
+		}
+	}
+	return fmt.Errorf("shell: show in folder: file manager: %v; portal: %w", fmErr, pErr)
 }
 
 // OpenFile opens path with the user's default application through the

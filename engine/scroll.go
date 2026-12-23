@@ -224,6 +224,14 @@ func (ds *docState) handleWheel(e platform.WheelEvent) bool {
 	if !ds.dispatch(target, ev) || !ds.current() {
 		return true
 	}
+	if ds.parent == nil && ds == ds.p.cur && ds.p.threadedScroll() && ds.p.comp.ackedWheel(ds, e) {
+		// not canceled: the compositor shows the scroll now
+		// (compositor.go); the document takes it at once, as from any
+		// compositor scroll
+		ds.p.syncCompositorScroll()
+		ds.updateCursorStatus()
+		return true
+	}
 	moved := ds.scrollBy(target, dx, dy)
 	ds.updateCursorStatus()
 	return moved

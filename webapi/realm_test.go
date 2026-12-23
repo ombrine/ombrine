@@ -210,3 +210,42 @@ func TestCrossRealmTimerOrder(t *testing.T) {
 	c.W.RunDueTimers(p.Clock)
 	p.Expect(`log.join()`, "p2,f3")
 }
+
+// TestCrossRealmWindowThis: one realm's Window operations called with
+// another same-origin realm's Window as `this` run on that Window
+// (WebIDL: the brand check accepts any realm's Window; ad scripts take
+// clean timers from a hidden iframe with frame.setTimeout.bind(window)).
+// An undefined `this` means the function's own global.
+func TestCrossRealmWindowThis(t *testing.T) {
+	p, c := newFramePair(t)
+	p.Run(`var W = frames[0]; function t(name, fn) { try { return name + ':' + fn(); } catch (e) { return name + ':' + e.name; } }`)
+	p.Expect(`[
+	  t('setTimeout', function () { return typeof W.setTimeout.bind(window)(function () {}, 0); }),
+	  t('setInterval', function () { clearInterval(W.setInterval.bind(window)(function () {}, 1000)); return 'ok'; }),
+	  t('getComputedStyle', function () { return W.getComputedStyle.call(window, document.body).display; }),
+	  t('addEventListener', function () { W.EventTarget.prototype.addEventListener.call(window, 'x', function () {}); return 'ok'; }),
+	  t('atob', function () { return W.atob.call(window, 'YQ=='); }),
+	  t('undefinedThis', function () { var f = W.getComputedStyle; return f(W.document.body).display; }),
+	].join()`, "setTimeout:number,setInterval:ok,getComputedStyle:block,addEventListener:ok,atob:a,undefinedThis:block")
+	// the timer runs on the parent window (whose task source owns it)
+	// attributes: the getter reads this Window's state, the setter of a
+	// [Replaceable] attribute shadows it on this Window
+	p.Run(`window.name = 'top-win'`)
+	c.Expect(`var d = Object.getOwnPropertyDescriptor(window, 'name'); d.get.call(parent)`, "top-win")
+	c.Run(`Object.getOwnPropertyDescriptor(window, 'origin').set.call(parent, 'x')`)
+	p.Expect(`String(Object.getOwnPropertyDescriptor(window, 'origin').value)`, "x")
+	c.Expect(`String(window.origin === 'x')`, "false")
+	c.Expect(`Object.getOwnPropertyDescriptor(window, 'document').get.call(parent) === parent.document`, "true")
+	// a page script replacing the parent's setTimeout does not intercept
+	// the frame's setTimeout called on the parent
+	p.Run(`var hits = 0, orig = window.setTimeout; window.setTimeout = function () { hits++; return orig.apply(this, arguments) }`)
+	p.Expect(`typeof W.setTimeout.call(window, function () {}, 0) + hits`, "number0")
+	// the timer belongs to the parent window: it runs with the parent's
+	// timers only
+	c.Clock = p.Clock
+	p.Run(`var fired = 0; W.setTimeout.call(window, function () { fired++ }, 0)`)
+	c.W.RunDueTimers(p.Clock)
+	p.Expect(`String(fired)`, "0")
+	p.W.RunDueTimers(p.Clock)
+	p.Expect(`String(fired)`, "1")
+}

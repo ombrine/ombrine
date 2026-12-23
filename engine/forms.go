@@ -361,6 +361,9 @@ func (ds *docState) submitForm(form, submitter *dom.Node, fromScript bool) {
 			return
 		}
 	}
+	if ds.ipage != nil && ds.ipageSubmit(form, submitter) { // internal page channel (internalchannel.go)
+		return
+	}
 	ds.afPageNavigated() // password manager (autofill.go)
 	action := strings.TrimSpace(attr("formaction", "action"))
 	base := ds.baseURL()

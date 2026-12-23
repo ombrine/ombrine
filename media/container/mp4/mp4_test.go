@@ -82,6 +82,8 @@ func TestTrackInfo(t *testing.T) {
 		{"vp9_opus.mp4", []string{"vp9", "opus"}, []string{"vp09.00.10.08", "opus"}},
 		{"av1_flac.mp4", []string{"av1", "flac"}, []string{"av01.0.00M.08", "flac"}},
 		{"hevc.mp4", []string{"hevc"}, nil},
+		// empty av1C (FFmpeg empty_moov): the AV1 track must still be there
+		{"av1_aac_emptymoov.mp4", []string{"av1", "aac"}, []string{"av01", "mp4a.40.2"}},
 		{"mp3_m4a.mp4", []string{"mp3"}, []string{"mp4a.69"}},
 		{"pcm_sowt_short.mov", []string{"pcm"}, nil},
 		{"pcm_ipcm_short.mp4", []string{"pcm"}, nil},
@@ -536,6 +538,58 @@ func TestHostileTables(t *testing.T) {
 			if _, err := d.ReadSample(); err == io.EOF {
 				break
 			}
+		}
+	}
+}
+
+// TestEmptyEdit: a leading empty edit delays the track by its duration,
+// then the next edit's media time is subtracted (Chromium's
+// TrackRunIterator).
+func TestEmptyEdit(t *testing.T) {
+	data := readTestdata(t, "h264_aac_moovend.mp4")
+	ref := readAll(t, openTestdata(t, "h264_aac_moovend.mp4"))
+	top := parseTree(t, data)
+	var mvTS uint32
+	walk(top, func(b *tbox) {
+		if b.typ == "mvhd" {
+			mvTS = binary.BigEndian.Uint32(b.leaf[12:])
+		}
+	})
+	video := true
+	walk(top, func(b *tbox) {
+		if b.typ != "elst" || !video {
+			return
+		}
+		video = false // first trak (video) only
+		mediaTime := binary.BigEndian.Uint32(b.leaf[12:])
+		l := []byte{0, 0, 0, 0, 0, 0, 0, 2}
+		l = binary.BigEndian.AppendUint32(l, mvTS/2) // 500 ms empty edit
+		l = binary.BigEndian.AppendUint32(l, 0xffffffff)
+		l = binary.BigEndian.AppendUint32(l, 1<<16)
+		l = binary.BigEndian.AppendUint32(l, 20*mvTS)
+		l = binary.BigEndian.AppendUint32(l, mediaTime)
+		l = binary.BigEndian.AppendUint32(l, 1<<16)
+		b.leaf = l
+	})
+	var out []byte
+	for _, b := range top {
+		out = append(out, b.bytes()...)
+	}
+	d, err := Open(newMem(out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := readAll(t, d)
+	if len(got) != len(ref) {
+		t.Fatalf("%d samples, want %d", len(got), len(ref))
+	}
+	for i := range got {
+		want := ref[i].PTS
+		if got[i].Track == 1 {
+			want += 500 * time.Millisecond
+		}
+		if got[i].PTS != want {
+			t.Fatalf("sample %d (track %d) PTS %v, want %v", i, got[i].Track, got[i].PTS, want)
 		}
 	}
 }

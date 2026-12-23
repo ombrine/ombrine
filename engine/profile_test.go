@@ -2,7 +2,6 @@ package engine
 
 import (
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -118,37 +117,16 @@ func TestInternalProfilePages(t *testing.T) {
 			return true
 		})
 	})
-	// the remove link works when followed from the page...
-	del := findHref(tp, "about:history?")
-	if del == "" {
-		t.Fatal("no remove link")
-	}
-	// ...but not when typed (browser-initiated: no internal initiator)
-	tp.load(del)
+	// a typed action URL does nothing; the page's own Remove button works
+	day := time.Now().Format("2006-01-02")
+	tp.load("about:history?rm=" + url.QueryEscape(rowKey(day, s.URL+"/a")))
 	if prof.History().Len() == 0 {
 		t.Fatal("typed action URL removed a history entry")
 	}
-	if !strings.Contains(docText(tp), "expired") {
-		t.Errorf("typed action not reported as expired: %q", docText(tp))
-	}
 	tp.load("about:history")
-	del = findHref(tp, "about:history?")
-	tp.do(func(d *Doc) {
-		d.ds.navigate(navRequest{url: del, initiator: d.ds.url, source: d.ds})
-	})
-	tp.idle()
+	ipAct(tp, formWith("op", "delsel"), nil, "rm="+rowKey(day, s.URL+"/a"))
 	if prof.History().Len() != 0 {
-		t.Fatalf("remove link from about:history did not remove: %+v", prof.History().Visits())
-	}
-	// replaying the same (consumed) token does nothing
-	prof.History().Add(s.URL+"/a", "again", time.Time{})
-	tp.load("about:history")
-	tp.do(func(d *Doc) {
-		d.ds.navigate(navRequest{url: del, initiator: d.ds.url, source: d.ds})
-	})
-	tp.idle()
-	if prof.History().Len() != 1 {
-		t.Fatalf("consumed token reused")
+		t.Fatalf("Remove on about:history did not remove: %+v", prof.History().Visits())
 	}
 
 	// bookmarks: escaped title, javascript: URL not linked
@@ -160,40 +138,17 @@ func TestInternalProfilePages(t *testing.T) {
 		t.Fatalf("javascript: link on about:bookmarks")
 	}
 
-	// settings: choose → confirm → clear
+	// settings: open the dialog → clear
+	prof.History().Add(s.URL+"/a", "again", time.Time{})
 	tp.load("about:settings")
-	var token string
-	tp.do(func(d *Doc) {
-		d.Document().Walk(func(n *dom.Node) bool {
-			if n.IsHTMLElement("input") && n.GetAttr("name") == "token" {
-				token = n.GetAttr("value")
-			}
-			return true
-		})
-	})
-	if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(token) {
-		t.Fatalf("token %q", token)
-	}
-	nav := func(u string) {
-		tp.do(func(d *Doc) { d.ds.navigate(navRequest{url: u, initiator: d.ds.url, source: d.ds}) })
-		tp.idle()
-	}
-	nav("about:settings?history=on&do=confirm&token=" + token)
-	if !strings.Contains(docText(tp), "Clear the following") {
-		t.Fatalf("no confirmation: %q", docText(tp))
+	ipAct(tp, section("clear-data"), nil, "step=dialog")
+	if !strings.Contains(docText(tp), "Time range") {
+		t.Fatalf("no dialog: %q", docText(tp))
 	}
 	if prof.History().Len() != 1 {
 		t.Fatal("history cleared before confirmation")
 	}
-	tp.do(func(d *Doc) {
-		d.Document().Walk(func(n *dom.Node) bool {
-			if n.IsHTMLElement("input") && n.GetAttr("name") == "token" {
-				token = n.GetAttr("value")
-			}
-			return true
-		})
-	})
-	nav("about:settings?do=clear&history=on&token=" + token)
+	ipAct(tp, formWith("dlg", "1"), map[string]string{"range": "all", "history": "on"}, "step=clear")
 	if prof.History().Len() != 0 {
 		t.Fatalf("history not cleared: %q", docText(tp))
 	}

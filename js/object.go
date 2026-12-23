@@ -185,6 +185,7 @@ type Shape struct {
 	deleted int
 	idxKeys int // number of array-index keys stored in the shape
 	enum    *enumCache
+	enumVer uint32 // dictionary shapes: the version enum was built at
 }
 
 // shapeLineage is the lookup index of a props backing array, covering its
@@ -196,30 +197,73 @@ type shapeLineage struct {
 
 // enumCache lists a (non-dictionary) shape's enumerable string keys, for
 // for-in and Object.keys/values/entries (vals are shared: copy them before
-// handing them to script).
+// handing them to script). Array-index keys come first, in ascending order
+// (OwnPropertyKeys order); the others follow in insertion order.
 type enumCache struct {
 	keys     []PropertyKey
 	vals     []Value
 	slots    []int32 // slot of each key
 	accessor bool    // some of them are accessors
+	nIdx     int     // keys[:nIdx] are the array-index keys
 }
 
 func (s *Shape) enumKeys() *enumCache {
 	if s.enum == nil {
-		e := &enumCache{}
-		for i, p := range s.props {
-			if p.flags&(pEnumerable|pDeleted) == pEnumerable && p.key.sym == nil {
-				e.keys = append(e.keys, p.key)
-				e.vals = append(e.vals, wstr(p.key.name))
-				e.slots = append(e.slots, int32(i))
-				if p.flags&pAccessor != 0 {
-					e.accessor = true
+		s.enum = buildEnumCache(s)
+	}
+	return s.enum
+}
+
+// buildEnumCache lists s's enumerable string keys. keys is never nil.
+func buildEnumCache(s *Shape) *enumCache {
+	n := 0
+	for i := range s.props {
+		if p := &s.props[i]; p.flags&(pEnumerable|pDeleted) == pEnumerable && p.key.sym == nil {
+			n++
+		}
+	}
+	e := &enumCache{keys: make([]PropertyKey, 0, n), vals: make([]Value, 0, n), slots: make([]int32, 0, n)}
+	add := func(i int) {
+		p := &s.props[i]
+		e.keys = append(e.keys, p.key)
+		e.vals = append(e.vals, wstr(p.key.name))
+		e.slots = append(e.slots, int32(i))
+		if p.flags&pAccessor != 0 {
+			e.accessor = true
+		}
+	}
+	listed := func(p *shapeProp) bool {
+		return p.flags&(pEnumerable|pDeleted) == pEnumerable && p.key.sym == nil
+	}
+	isIdx := func(p *shapeProp) (uint32, bool) {
+		if s.idxKeys == 0 || !maybeIndex(p.key.name) {
+			return 0, false
+		}
+		return arrayIndex(p.key.name)
+	}
+	if s.idxKeys > 0 {
+		var idx []uint64 // index<<32 | slot
+		for i := range s.props {
+			if p := &s.props[i]; listed(p) {
+				if v, ok := isIdx(p); ok {
+					idx = append(idx, uint64(v)<<32|uint64(i))
 				}
 			}
 		}
-		s.enum = e
+		sort.Slice(idx, func(a, b int) bool { return idx[a] < idx[b] })
+		for _, v := range idx {
+			add(int(uint32(v)))
+		}
+		e.nIdx = len(idx)
 	}
-	return s.enum
+	for i := range s.props {
+		if p := &s.props[i]; listed(p) {
+			if _, ok := isIdx(p); !ok {
+				add(i)
+			}
+		}
+	}
+	return e
 }
 
 // noEnumerables reports whether o (an ordinary object) has no enumerable

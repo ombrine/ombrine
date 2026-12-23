@@ -226,7 +226,9 @@ func (b *Browser) restoreDiscarded(t *tab) {
 	t.x.muteSent = 0
 	b.syncMute(t)
 	t.loading, t.loadStart = true, time.Now()
-	t.page.Navigate(d.url)
+	if !b.restoreSavedHistory(t, t.x.sess, t.x.sessIdx, d.url) { // tabsession.go: back/forward list, no new visit
+		t.page.Navigate(d.url)
+	}
 	b.showToast("This tab was discarded to save memory and has been reloaded")
 	if d.scrollX == 0 && d.scrollY == 0 && len(d.controls) == 0 {
 		return
@@ -444,8 +446,8 @@ func memSaverChoices(cur int) []minuteChoice {
 	return out
 }
 
-var perfTemplate = htmltemplate.Must(htmltemplate.New("perf").Parse(`<form action="about:settings" method="get">{{.C.Hidden}}
+var perfTemplate = htmltemplate.Must(htmltemplate.New("perf").Parse(`<form action="about:settings" method="get" data-apply="change">{{.C.Hidden}}
 <div class="opt"><span class="lab">Memory Saver<div class="desc">Frees memory from tabs you have not used for a while. They reload when you go back to them; tabs playing audio or with text typed into a form are kept.</div></span><input type="checkbox" name="memsaver"{{if .P.MemorySaver}} checked{{end}}></div>
 <div class="opt"><span class="lab">Discard tabs not used for</span><select name="minutes">{{range .Mins}}<option value="{{.V}}"{{if .Sel}} selected{{end}}>{{.L}}</option>{{end}}</select></div>
 <div class="opt"><span class="lab">Keep pinned tabs active</span><input type="checkbox" name="keeppinned"{{if .P.MemorySaverKeepPinned}} checked{{end}}></div>
-<div class="btns"><input type="submit" value="Save"></div></form>`))
+</form>`))

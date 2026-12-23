@@ -1,389 +1,414 @@
 package engine
 
 import (
-	"fmt"
 	"math"
-	"strings"
-	"unicode"
+	"sync"
+	"time"
 
 	"browser/css"
 	"browser/dom"
 	"browser/gfx/text"
-	"browser/netload"
+	"browser/textgrid"
 )
 
-// Text mode (cmd/browser -text): the page is laid out by the normal
-// pipeline with a user style sheet that forces every font to one monospace
-// face at 16px with 16px lines, so text runs fall on a grid of
-// TextCellWidth x TextCellHeight cells. The characters of each text node
-// are then placed, in order, into the cells of its fragments
-// (Tree.ClientRects), advancing by the monospace face's glyph advances
-// (wide CJK glyphs from fallback fonts take more than one cell). Links are numbered in document order: "[n]"
-// follows a link's text (shifting the rest of that row) and the URLs are
-// listed after the grid. Images show their alternative text in brackets.
+// Text mode (cmd/browser -text / -dump, package tui).
+//
+// A page created with Config.TextMode lays its documents out with cell
+// metrics: its font database must be TextFonts() (every glyph one cell of
+// textgrid.CellW x textgrid.CellH px, East Asian wide characters two
+// cells), a user style sheet forces one font size and line height, and a
+// computed-style override (textStyle) makes every visible border one cell
+// thick and shapes form controls for [ ] drawing. Images are not loaded
+// unless Config.TextImages is set (their alt text is shown instead).
+// Frames are not painted (OnFrame is not used); after each rendering step
+// that changed something OnTextFrame is called and the embedder fetches a
+// fresh grid with Doc.TextGrid inside Page.Do.
 
 // TextCellHeight is the height of a text-mode cell (CSS px).
-const TextCellHeight = 16.0
+const TextCellHeight = textgrid.CellH
 
-const textModeCSS = `* { font-family: monospace !important; font-size: 16px !important;
+const textModeCSS = `*, *::before, *::after, *::marker { font-family: monospace !important; font-size: 16px !important;
 	line-height: 16px !important; letter-spacing: 0 !important; word-spacing: 0 !important;
-	text-indent: 0 !important; font-variant: normal !important }`
+	text-indent: 0 !important; font-variant: normal !important; text-shadow: none !important;
+	font-size-adjust: none !important }
+	sup, sub { vertical-align: baseline !important }`
 
-const (
-	textMaxRows  = 20000
-	textMaxCols  = 1000
-	textMaxCells = 1 << 20 // characters per grid
+var (
+	textFontsOnce sync.Once
+	textFontsDB   *text.FontDB
 )
 
-// TextCellWidth returns the advance of the monospace face at 16px (the
-// width of a text-mode cell, CSS px).
-func TextCellWidth(db *text.FontDB) float64 {
-	if db == nil {
-		db = sharedFonts()
-	}
-	f := db.Match([]string{"monospace"}, 400, text.StyleNormal, 100)
-	w := text.Measure(f, 16, "0000000000", text.ShapeOptions{}) / 10
-	if !(w > 1) || w > 64 {
-		return 9.6
-	}
-	return w
+// TextFonts returns the cell-metric font database of text-mode pages
+// (Config.Fonts with Config.TextMode).
+func TextFonts() *text.FontDB {
+	textFontsOnce.Do(func() { textFontsDB = text.NewCellFontDB() })
+	return textFontsDB
 }
 
-// TextGrid is a document rendered as rows of character cells.
-type TextGrid struct {
-	Rows  []string   // trailing spaces trimmed
-	Links []TextLink // numbered links in document order
-}
+// TextCellWidth returns the width of a text-mode cell (CSS px). The
+// argument is ignored (kept for older callers).
+func TextCellWidth(*text.FontDB) float64 { return textgrid.CellW }
 
-// TextLink is a numbered link of a TextGrid.
-type TextLink struct {
-	N    int
-	URL  string
-	Text string
-}
-
-// String renders the grid followed by the link list.
-func (g *TextGrid) String() string {
-	var b strings.Builder
-	for _, r := range g.Rows {
-		b.WriteString(r)
-		b.WriteByte('\n')
+// textModeInit puts a new document of a text-mode page into text mode
+// (newDocIn, after the content-blocking setup).
+func (ds *docState) textModeInit() {
+	if !ds.p.cfg.TextMode || ds.res == nil {
+		return
 	}
-	if len(g.Links) > 0 {
-		b.WriteString("\nLinks:\n")
-		for _, l := range g.Links {
-			fmt.Fprintf(&b, "[%d] %s\n", l.N, l.URL)
+	ds.textMode = true
+	if !ds.p.cfg.TextImages {
+		ds.noImages = true
+	}
+	prev := ds.res.Override
+	ds.res.Override = func(n *dom.Node, cs *css.ComputedStyle) *css.ComputedStyle {
+		if prev != nil {
+			if o := prev(n, cs); o != nil {
+				cs = o
+			}
+		}
+		return textStyle(n, cs, ds.p.cfg.TextImages)
+	}
+	ds.applyUserSheets()
+	ds.res.InvalidateStyles()
+}
+
+// textFrame tells a text-mode embedder that the page changed
+// (renderStep).
+func (p *Page) textFrame() {
+	if p.cfg.TextMode && p.cfg.OnTextFrame != nil {
+		p.cfg.OnTextFrame()
+	}
+}
+
+// textStyle is the text-mode computed-style override: visible borders
+// one cell thick (none on the top and bottom of inline boxes, whose
+// border would cover the neighbouring lines), no outlines or shadows,
+// form controls one line tall with a cell for each bracket, images sized
+// for their alt text when they are not loaded, raised and lowered inline
+// boxes back on the baseline.
+func textStyle(n *dom.Node, cs *css.ComputedStyle, images bool) *css.ComputedStyle {
+	if n == nil || cs == nil || n.Type != dom.ElementNode {
+		return cs
+	}
+	var c *css.ComputedStyle
+	mod := func() *css.ComputedStyle {
+		if c == nil {
+			c = cs.Clone()
+		}
+		return c
+	}
+	html := n.Namespace == dom.NamespaceHTML
+	ctl := html && (n.LocalName == "input" && n.InputType() != "hidden" || n.LocalName == "select" || n.LocalName == "button")
+	box := ctl && (n.InputType() == "checkbox" || n.InputType() == "radio") && n.LocalName == "input"
+	cell := func(w float64, st css.BorderStyle, col css.Color, size float64) float64 {
+		if !(w > 0) || st == css.BorderStyleNone || st == css.BorderStyleHidden || col.A == 0 {
+			return 0
+		}
+		return size
+	}
+	top := cell(cs.BorderTopWidth, cs.BorderTopStyle, cs.BorderTopColor, textgrid.CellH)
+	right := cell(cs.BorderRightWidth, cs.BorderRightStyle, cs.BorderRightColor, textgrid.CellW)
+	bottom := cell(cs.BorderBottomWidth, cs.BorderBottomStyle, cs.BorderBottomColor, textgrid.CellH)
+	left := cell(cs.BorderLeftWidth, cs.BorderLeftStyle, cs.BorderLeftColor, textgrid.CellW)
+	if cs.Display.IsInlineFlow() {
+		top, bottom = 0, 0
+	}
+	if html && n.LocalName == "hr" {
+		if top+right+bottom+left > 0 {
+			top = textgrid.CellH
+		}
+		right, bottom, left = 0, 0, 0
+	}
+	if ctl {
+		// [ ] in the left and right border cells (textgrid draws them)
+		top, bottom, left, right = 0, 0, textgrid.CellW, textgrid.CellW
+		if n.LocalName == "button" || n.InputType() == "submit" || n.InputType() == "reset" ||
+			n.InputType() == "button" || n.InputType() == "image" || box || n.LocalName == "select" ||
+			n.LocalName == "input" {
+			c := mod()
+			c.BorderLeftStyle, c.BorderRightStyle = css.BorderStyleSolid, css.BorderStyleSolid
+			c.BorderTopStyle, c.BorderBottomStyle = css.BorderStyleNone, css.BorderStyleNone
+			c.BorderLeftColor, c.BorderRightColor = css.Color{}, css.Color{}
+			c.PaddingTop, c.PaddingBottom, c.PaddingLeft, c.PaddingRight = css.Px(0), css.Px(0), css.Px(0), css.Px(0)
+			c.MinHeight, c.MaxHeight = css.Px(0), css.LengthNone
+			c.BoxSizing = css.BoxSizingContentBox
+			if n.LocalName == "input" && !(n.InputType() == "image") {
+				c.Height = css.Px(textgrid.CellH)
+			} else {
+				c.Height = css.LengthAuto
+			}
+			if box {
+				c.Width = css.Px(textgrid.CellW)
+				c.MarginTop, c.MarginBottom, c.MarginLeft, c.MarginRight = css.Px(0), css.Px(0), css.Px(0), css.Px(0)
+				// no baseline: on the baseline it would make the line taller than a row
+				c.VerticalAlign = css.VerticalAlign{Keyword: css.VerticalAlignKeywordTop}
+			}
 		}
 	}
-	return b.String()
+	if top != cs.BorderTopWidth || right != cs.BorderRightWidth || bottom != cs.BorderBottomWidth || left != cs.BorderLeftWidth {
+		c := mod()
+		c.BorderTopWidth, c.BorderRightWidth, c.BorderBottomWidth, c.BorderLeftWidth = top, right, bottom, left
+	}
+	if cs.OutlineStyle != css.BorderStyleNone || len(cs.BoxShadow) > 0 {
+		c := mod()
+		c.OutlineStyle = css.BorderStyleNone
+		c.OutlineWidth = 0
+		c.BoxShadow = nil
+	}
+	if cs.VerticalAlign.Keyword != css.VerticalAlignKeywordBaseline && cs.Display.IsInlineLevel() {
+		switch cs.VerticalAlign.Keyword {
+		case css.VerticalAlignKeywordSub, css.VerticalAlignKeywordSuper:
+			mod().VerticalAlign = css.VerticalAlign{}
+		}
+	}
+	if cs.VerticalAlign.Keyword == css.VerticalAlignKeywordBaseline && cs.VerticalAlign.Length.Value != 0 && cs.Display.IsInlineLevel() {
+		mod().VerticalAlign = css.VerticalAlign{}
+	}
+	if !images && html && (n.LocalName == "img" || n.LocalName == "input" && n.InputType() == "image") {
+		c := mod()
+		c.Width, c.Height = css.LengthAuto, css.LengthAuto
+		c.MinWidth, c.MinHeight = css.Px(0), css.Px(0)
+		c.MaxWidth, c.MaxHeight = css.LengthNone, css.LengthNone
+		c.AspectRatio = css.AspectRatio{}
+		// the frame of a picture that is not shown would box its alt text
+		c.BorderTopWidth, c.BorderRightWidth, c.BorderBottomWidth, c.BorderLeftWidth = 0, 0, 0, 0
+		c.PaddingTop, c.PaddingRight, c.PaddingBottom, c.PaddingLeft = css.Px(0), css.Px(0), css.Px(0), css.Px(0)
+	}
+	if html && n.LocalName == "iframe" {
+		// frames are not painted: one row for their link (textgrid)
+		c := mod()
+		c.Height, c.MinHeight, c.MaxHeight = css.Px(textgrid.CellH), css.Px(0), css.LengthNone
+		c.BorderTopWidth, c.BorderRightWidth, c.BorderBottomWidth, c.BorderLeftWidth = 0, 0, 0, 0
+		c.PaddingTop, c.PaddingRight, c.PaddingBottom, c.PaddingLeft = css.Px(0), css.Px(0), css.Px(0), css.Px(0)
+	}
+	if html && (n.LocalName == "img" || n.LocalName == "video" || n.LocalName == "canvas" || n.LocalName == "iframe" ||
+		n.LocalName == "object" || n.LocalName == "embed") || n.Namespace == dom.NamespaceSVG && n.LocalName == "svg" {
+		// replaced boxes start at the top of the line instead of sitting
+		// on the baseline (which would make the line taller than a row)
+		if cs.Display.IsInlineLevel() && cs.VerticalAlign.Keyword != css.VerticalAlignKeywordTop {
+			mod().VerticalAlign = css.VerticalAlign{Keyword: css.VerticalAlignKeywordTop}
+		}
+	}
+	if n.Namespace == dom.NamespaceSVG && n.LocalName == "svg" && n.Parent != nil && n.Parent.Namespace != dom.NamespaceSVG {
+		// icons: one blank cell (a drawing has no characters; its small
+		// shapes would come out as stray bullets)
+		c := mod()
+		c.Width, c.Height = css.Px(textgrid.CellW), css.Px(textgrid.CellH)
+		c.MinWidth, c.MinHeight = css.Px(0), css.Px(0)
+		c.Visibility = css.VisibilityHidden
+	}
+	if cs.Display.IsTable() && cs.BorderCollapse == css.BorderCollapseSeparate && top+right+bottom+left > 0 &&
+		cs.BorderSpacing.H <= 4 && cs.BorderSpacing.V <= 4 {
+		// a bordered table (<table border>): one grid of lines instead of
+		// a box per cell inside the table's box (3 rows per table row)
+		mod().BorderCollapse = css.BorderCollapseCollapse
+	}
+	// lengths in whole cells, so that boxes, borders and lines fall on
+	// the grid together
+	cur := cs
+	if c != nil {
+		cur = c
+	}
+	for _, f := range textLengths {
+		if l := f.get(cur); l.Unit == css.UnitPx && l.Value != 0 {
+			if v := math.Round(l.Value/f.q) * f.q; v != l.Value && !math.IsNaN(v) {
+				f.get(mod()).Value = v
+			}
+		}
+	}
+	// any horizontal border spacing keeps a blank column between cells
+	if s := cs.BorderSpacing; s.H > 0 || s.V > 0 {
+		h, v := math.Max(1, math.Round(s.H/textgrid.CellW))*textgrid.CellW, math.Round(s.V/textgrid.CellH)*textgrid.CellH
+		if !(s.H > 0) {
+			h = 0
+		}
+		if h != s.H || v != s.V {
+			mod().BorderSpacing = css.Spacing{H: h, V: v}
+		}
+	}
+	if c != nil {
+		return c
+	}
+	return cs
 }
 
-// TextGrid switches the document to text mode (monospace user sheet) and
-// returns it as a character grid as wide as the viewport.
-func (d *Doc) TextGrid() *TextGrid {
+// textLengths are the lengths textStyle rounds to whole cells.
+var textLengths = []struct {
+	get func(*css.ComputedStyle) *css.Length
+	q   float64
+}{
+	{func(c *css.ComputedStyle) *css.Length { return &c.MarginTop }, textgrid.CellH},
+	{func(c *css.ComputedStyle) *css.Length { return &c.MarginBottom }, textgrid.CellH},
+	{func(c *css.ComputedStyle) *css.Length { return &c.PaddingTop }, textgrid.CellH},
+	{func(c *css.ComputedStyle) *css.Length { return &c.PaddingBottom }, textgrid.CellH},
+	{func(c *css.ComputedStyle) *css.Length { return &c.Height }, textgrid.CellH},
+	{func(c *css.ComputedStyle) *css.Length { return &c.MinHeight }, textgrid.CellH},
+	{func(c *css.ComputedStyle) *css.Length { return &c.MaxHeight }, textgrid.CellH},
+	{func(c *css.ComputedStyle) *css.Length { return &c.Top }, textgrid.CellH},
+	{func(c *css.ComputedStyle) *css.Length { return &c.Bottom }, textgrid.CellH},
+	{func(c *css.ComputedStyle) *css.Length { return &c.RowGap }, textgrid.CellH},
+	{func(c *css.ComputedStyle) *css.Length { return &c.MarginLeft }, textgrid.CellW},
+	{func(c *css.ComputedStyle) *css.Length { return &c.MarginRight }, textgrid.CellW},
+	{func(c *css.ComputedStyle) *css.Length { return &c.PaddingLeft }, textgrid.CellW},
+	{func(c *css.ComputedStyle) *css.Length { return &c.PaddingRight }, textgrid.CellW},
+	{func(c *css.ComputedStyle) *css.Length { return &c.Width }, textgrid.CellW},
+	{func(c *css.ComputedStyle) *css.Length { return &c.MinWidth }, textgrid.CellW},
+	{func(c *css.ComputedStyle) *css.Length { return &c.MaxWidth }, textgrid.CellW},
+	{func(c *css.ComputedStyle) *css.Length { return &c.Left }, textgrid.CellW},
+	{func(c *css.ComputedStyle) *css.Length { return &c.Right }, textgrid.CellW},
+	{func(c *css.ComputedStyle) *css.Length { return &c.ColumnGap }, textgrid.CellW},
+}
+
+// TextGrid renders the document as a character grid (text-mode pages
+// only: other pages are not laid out with cell metrics and give an empty
+// grid).
+func (d *Doc) TextGrid() *textgrid.Grid {
 	ds := d.ds
-	if ds == nil || ds.doc == nil || ds.res == nil {
-		return &TextGrid{}
-	}
-	if !ds.textMode {
-		ds.textMode = true
-		ds.applyUserSheets() // with the content-blocking sheets (contentblock.go)
-		ds.res.Invalidate()
-		ds.resGen++
-		ds.p.dirty = true
+	if ds == nil || ds.doc == nil || ds.res == nil || !ds.textMode {
+		return &textgrid.Grid{Focus: -1}
 	}
 	tree := ds.layoutTree()
-	g := &TextGrid{}
-	if tree == nil {
-		return g
-	}
-	cw, ch := TextCellWidth(ds.p.fonts), TextCellHeight
-	cols := int(math.Ceil(ds.viewport().W/cw - 0.01))
-	cols = max(1, min(cols, textMaxCols))
-
-	grid := map[int][]rune{}
-	linkOf := map[int][]int{} // row -> link number per cell (0 = none)
-	maxRow := -1
-	cell := func(row, col int) bool {
-		if row < 0 || row >= textMaxRows || col < 0 || col >= cols {
-			return false
-		}
-		if grid[row] == nil {
-			r := make([]rune, cols)
-			for i := range r {
-				r[i] = ' '
-			}
-			grid[row] = r
-			linkOf[row] = make([]int, cols)
-		}
-		maxRow = max(maxRow, row)
-		return true
-	}
-	put := func(row, col int, r rune, link int) {
-		if cell(row, col) {
-			grid[row][col] = r
-			linkOf[row][col] = link
-		}
-	}
-	free := func(row, col, n int) bool {
-		for i := 0; i < n; i++ {
-			if !cell(row, col+i) || grid[row][col+i] != ' ' {
-				return false
-			}
-		}
-		return true
-	}
-
-	// links in document order
-	type linkInfo struct {
-		n        int
-		text     []rune
-		lastRow  int
-		lastCol  int
-		anchored bool
-	}
-	links := map[*dom.Node]*linkInfo{}
-	var order []*dom.Node
-	linkFor := func(n *dom.Node) *linkInfo {
-		for a, depth := n, 0; a != nil && depth < 256; a, depth = a.Parent, depth+1 {
-			if a.Type != dom.ElementNode || !(a.IsHTMLElement("a") || a.IsHTMLElement("area")) {
-				continue
-			}
-			if _, ok := a.GetAttribute("href"); !ok {
-				return nil
-			}
-			li := links[a]
-			if li == nil {
-				li = &linkInfo{n: len(order) + 1, lastRow: -1}
-				links[a] = li
-				order = append(order, a)
-			}
-			return li
-		}
-		return nil
-	}
-
-	face := ds.p.fonts.Match([]string{"monospace"}, 400, text.StyleNormal, 100)
-	advCache := map[rune]float64{}
-	advance := func(r rune) float64 {
-		if a, ok := advCache[r]; ok {
-			return a
-		}
-		a := text.Measure(face, 16, string(r), text.ShapeOptions{})
-		if !(a >= 0) || a > 8*cw {
-			a = cw
-		}
-		advCache[r] = a
-		return a
-	}
-	chars := 0
-	ds.doc.Walk(func(n *dom.Node) bool {
-		if n.Type == dom.ElementNode && n.Namespace == dom.NamespaceSVG {
-			return false // drawings: no text cells
-		}
-		if n.Type != dom.TextNode || chars > textMaxCells {
-			return true
-		}
-		rects := tree.ClientRects(n)
-		if len(rects) == 0 {
-			return true
-		}
-		seq := renderedText(n, ds.res.Style(n))
-		chars += len(seq)
-		// characters the layout dropped (collapsible spaces at line
-		// starts and ends): seq is wider than the fragments
-		sumAdv, sumW := 0.0, 0.0
-		for _, r := range seq {
-			sumAdv += advance(r)
-		}
-		for _, r := range rects {
-			sumW += r.W()
-		}
-		excess := int(math.Round((sumAdv - sumW) / cw))
-		li := linkFor(n)
-		i := 0
-		for k, r := range rects {
-			// a space dropped at each line break; at the start of the
-			// first fragment only when there is more to drop than that
-			// (a collapsible space at the start of a line)
-			if k > 0 || excess > len(rects)-1 {
-				for excess > 0 && i < len(seq) && seq[i] == ' ' {
-					i++
-					excess--
-				}
-			}
-			row := int(math.Floor((r.Min.Y + r.Max.Y) / 2 / ch))
-			acc := 0.0
-			for i < len(seq) {
-				a := advance(seq[i])
-				if a == 0 {
-					i++ // combining mark: part of the previous cell
-					continue
-				}
-				if acc+a > r.W()+cw/2 {
-					break
-				}
-				col := int(math.Round((r.Min.X + acc) / cw))
-				link := 0
-				if li != nil {
-					link = li.n
-					li.text = append(li.text, seq[i])
-					if row > li.lastRow || row == li.lastRow && col > li.lastCol {
-						li.lastRow, li.lastCol = row, col
-					}
-				}
-				put(row, col, seq[i], link)
-				acc += a
-				i++
-			}
-		}
-		return true
-	})
-
-	// images: [alt]
-	ds.doc.Walk(func(n *dom.Node) bool {
-		if n.Type != dom.ElementNode {
-			return true
-		}
-		if n.IsHTMLElement("img") {
-			alt, _ := n.GetAttribute("alt")
-			alt = strings.TrimSpace(alt)
-			if alt == "" {
-				return false
-			}
-			bb, ok := tree.BorderBox(n)
-			if !ok || bb.Empty() {
-				return false
-			}
-			label := []rune("[" + alt + "]")
-			row := int(math.Floor((bb.Min.Y + math.Min(bb.H(), ch)/2) / ch))
-			col := int(math.Round(bb.Min.X / cw))
-			if len(label) > cols-col {
-				label = label[:max(0, cols-col)]
-			}
-			if free(row, col, len(label)) {
-				link := 0
-				if li := linkFor(n); li != nil {
-					link = li.n
-					li.text = append(li.text, label...)
-					if row > li.lastRow || row == li.lastRow && col+len(label)-1 > li.lastCol {
-						li.lastRow, li.lastCol = row, col+len(label)-1
-					}
-				}
-				for i, r := range label {
-					put(row, col+i, r, link)
-				}
-			}
-			return false
-		}
-		return true
-	})
-
-	// link numbers are inserted after the link's last cell (that row's
-	// later cells shift right, eating trailing blanks first)
-	ins := map[int]map[int]string{}
-	for _, a := range order {
-		li := links[a]
-		if li.lastRow < 0 {
-			continue
-		}
-		if ins[li.lastRow] == nil {
-			ins[li.lastRow] = map[int]string{}
-		}
-		ins[li.lastRow][li.lastCol] += fmt.Sprintf("[%d]", li.n)
-	}
-	for row, m := range ins {
-		r := grid[row]
-		var out []rune
-		for c, x := range r {
-			out = append(out, x)
-			if l, ok := m[c]; ok {
-				out = append(out, []rune(l)...)
-			}
-		}
-		for len(out) > cols && out[len(out)-1] == ' ' {
-			out = out[:len(out)-1]
-		}
-		grid[row] = out
-	}
-	for _, a := range order {
-		li := links[a]
-		href, _ := a.GetAttribute("href")
-		u := strings.TrimSpace(href)
-		if base := ds.doc.BaseURL(); base != nil {
-			if pu, err := netload.Resolve(base, u); err == nil {
-				u = pu.String()
-			}
-		}
-		g.Links = append(g.Links, TextLink{N: li.n, URL: u, Text: strings.TrimSpace(string(li.text))})
-	}
-
-	// rows, with runs of blank rows collapsed to one
-	blank := 0
-	for row := 0; row <= maxRow; row++ {
-		s := ""
-		if r := grid[row]; r != nil {
-			s = strings.TrimRight(string(r), " ")
-		}
-		if s == "" {
-			blank++
-			if blank > 1 || len(g.Rows) == 0 {
-				continue
-			}
-		} else {
-			blank = 0
-		}
-		g.Rows = append(g.Rows, s)
-	}
-	for len(g.Rows) > 0 && g.Rows[len(g.Rows)-1] == "" {
-		g.Rows = g.Rows[:len(g.Rows)-1]
-	}
-	return g
+	return textgrid.Render(tree, ds.doc, ds.res, textgrid.Options{Images: ds.p.cfg.TextImages})
 }
 
-// renderedText returns the characters of text node n as rendered with
-// style cs: white space collapsed (unless preserved), tabs and newlines
-// as spaces, text-transform upper/lowercase applied, unprintable
-// characters as U+FFFD.
-func renderedText(n *dom.Node, cs *css.ComputedStyle) []rune {
-	collapse := true
-	if cs != nil {
-		switch cs.WhiteSpace() {
-		case css.WhiteSpacePre, css.WhiteSpacePreWrap, css.WhiteSpaceBreakSpaces:
-			collapse = false
-		}
+// textNode returns the document state of n if n is an element of the
+// current top-level document.
+func (d *Doc) textNode(n *dom.Node) *docState {
+	ds := d.ds
+	if ds == nil || n == nil || ds.unloaded || n.Type != dom.ElementNode || n.OwnerDocument != ds.doc || !n.IsConnected() {
+		return nil
 	}
-	data := n.Data
-	if cs != nil {
-		switch cs.TextTransform {
-		case css.TextTransformUppercase:
-			data = strings.ToUpper(data)
-		case css.TextTransformLowercase:
-			data = strings.ToLower(data)
-		}
+	return ds
+}
+
+// TextActivate activates element n as a user click would (focus, user
+// activation, click: links navigate, buttons submit, checkboxes toggle).
+// It reports whether n was still in the document.
+func (d *Doc) TextActivate(n *dom.Node) bool {
+	ds := d.textNode(n)
+	if ds == nil {
+		return false
 	}
-	out := make([]rune, 0, len(data))
-	space := false
-	for _, r := range data {
-		if unicode.IsSpace(r) {
-			if collapse && space {
-				continue
-			}
-			space = true
-			if !collapse && r == '\n' {
-				continue // preserved line break: the next fragment starts a line
-			}
-			out = append(out, ' ')
-			continue
-		}
-		space = false
-		if !unicode.IsPrint(r) {
-			if unicode.Is(unicode.Mn, r) || r == 0x200d || r == 0xfe0f {
-				continue // combining marks and joiners take no cell
-			}
-			r = 0xfffd
-		}
-		out = append(out, r)
+	if n.IsFocusable() {
+		ds.focus(n, true)
 	}
-	return out
+	if !ds.current() {
+		return true
+	}
+	ds.notifyActivation()
+	ds.click(n, &MouseDetail{Detail: 1})
+	ds.p.dirty = true
+	return true
+}
+
+// TextDownload saves the target of link n, as the GUI's Alt+click or a
+// "save link" command does: a user-initiated download that goes through
+// the engine's link-download rules (http/https/data/same-origin blob
+// only, sandbox allow-downloads, the frame as initiator, referrer policy,
+// the multiple-download limiter). It reports whether a download was
+// handled (started or refused for a reason logged to the console).
+func (d *Doc) TextDownload(n *dom.Node) bool {
+	ds := d.textNode(n)
+	if ds == nil || !ds.current() {
+		return false
+	}
+	href := linkHref(n)
+	if href == "" {
+		return false
+	}
+	ds.notifyActivation()
+	return ds.linkDownload(n, href, "", true)
+}
+
+// TextFocus focuses element n (nil blurs the focused element).
+func (d *Doc) TextFocus(n *dom.Node) {
+	if n == nil {
+		if ds := d.ds; ds != nil && ds.doc != nil && ds.doc.Focused() != nil {
+			ds.focus(nil, false)
+		}
+		return
+	}
+	if ds := d.textNode(n); ds != nil && n.IsFocusable() {
+		ds.focus(n, true)
+	}
+}
+
+// TextSetValue replaces the value of text field n as the user would
+// (input events, change on blur). It reports whether the value was set.
+func (d *Doc) TextSetValue(n *dom.Node, v string) bool {
+	ds := d.textNode(n)
+	if ds == nil || !isTextControl(n) {
+		return false
+	}
+	if ds.doc.Focused() != n {
+		ds.focus(n, true)
+	}
+	if !ds.current() || ds.doc.Focused() != n {
+		return false
+	}
+	if len(v) > 1<<20 {
+		v = v[:1<<20]
+	}
+	r := ds.syncEdit(n)
+	ds.edit(n, r, v, "insertReplacementText", 0, len(r))
+	ds.p.dirty = true
+	return true
+}
+
+// TextSubmit submits the form of text field n as Enter in the field
+// would (implicit submission).
+func (d *Doc) TextSubmit(n *dom.Node) {
+	ds := d.textNode(n)
+	if ds == nil {
+		return
+	}
+	ds.notifyActivation()
+	ds.implicitSubmit(n)
+	ds.p.dirty = true
+}
+
+// TextSelectOption selects option i of select element sel (for a
+// multiple select it toggles the option), with input and change events.
+func (d *Doc) TextSelectOption(sel *dom.Node, i int) bool {
+	ds := d.textNode(sel)
+	if ds == nil || !sel.IsHTMLElement("select") || sel.IsDisabled() {
+		return false
+	}
+	opts := sel.Options()
+	if i < 0 || i >= len(opts) || opts[i].IsDisabled() {
+		return false
+	}
+	if ds.doc.Focused() != sel {
+		ds.focus(sel, true)
+	}
+	ds.notifyActivation()
+	if sel.IsMultipleSelect() {
+		opts[i].SetSelected(!opts[i].Selected())
+		ds.dispatch(sel, dom.NewEvent("input", true, false))
+		ds.dispatch(sel, dom.NewEvent("change", true, false))
+	} else {
+		ds.setSelectIndex(sel, i)
+	}
+	ds.p.dirty = true
+	return true
+}
+
+// TextScrollTo scrolls the viewport to document offset y (CSS px): the
+// text-mode embedder scrolls its own copy of the grid and tells the page,
+// so that fixed and sticky boxes, scroll events and lazy content follow.
+func (d *Doc) TextScrollTo(y float64) {
+	if ds := d.ds; ds != nil && !ds.unloaded {
+		x := ds.scrollX
+		ds.scrollTo(x, y)
+	}
+}
+
+// TextLoading reports whether the page is still loading (for a progress
+// indicator) and how long since the current document started.
+func (d *Doc) TextLoading() (loading bool, since time.Duration) {
+	ds := d.ds
+	if ds == nil {
+		return false, 0
+	}
+	return !ds.loadFired, time.Since(ds.start)
 }

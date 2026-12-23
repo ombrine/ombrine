@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"browser/css"
@@ -135,6 +136,7 @@ type mediaEl struct {
 	stalledTimer int
 
 	player   *pipeline.Player
+	prov     *mediaProv // origin-clean state of the current load (nil: none)
 	src      *pipeline.ByteSource
 	cancel   context.CancelFunc
 	ms       *mediaSource // attached MediaSource
@@ -479,6 +481,25 @@ func (m *mediaEl) sourceFailure(msg string) {
 	})
 }
 
+// exposedErrorMessage is the MediaError.message script may see for a
+// pipeline error: the demuxer/decoder detail is computed from the
+// response bytes, so for a resource that is not origin-clean only the
+// leading status name (a fixed vocabulary such as
+// DEMUXER_ERROR_COULD_NOT_OPEN) is kept (security review 3, M6).
+func (m *mediaEl) exposedErrorMessage(msg string) string {
+	if m.prov != nil && m.prov.clean.Load() {
+		return msg
+	}
+	i := 0
+	for i < len(msg) && i < 64 && (msg[i] >= 'A' && msg[i] <= 'Z' || msg[i] == '_') {
+		i++
+	}
+	if i == 0 || i < len(msg) && msg[i] != ':' {
+		return "MEDIA_ELEMENT_ERROR: Format error"
+	}
+	return msg[:i]
+}
+
 // fatalError handles a decode or network error after metadata.
 func (m *mediaEl) fatalError(code int, msg string) {
 	m.err = &mediaError{code: code, message: msg}
@@ -560,8 +581,54 @@ func (w *Window) mediaRouteChanged(n *dom.Node) {
 	}
 }
 
-func (m *mediaEl) newPlayer() *pipeline.Player {
+// mediaProv is the origin-clean state of one resource load of a media
+// element (HTML "CORS-same-origin"): clean once the response of the load
+// is same-origin with the document after every redirect, or passed the
+// CORS check on every hop in CORS mode; data: and MediaSource are clean.
+// It is only ever set by the load it belongs to and never derived from
+// the current attributes. A MediaElementAudioSourceNode outputs silence
+// while it is not clean (security review 3, M1), and MediaError.message
+// carries no response-derived detail (M6). Read from the pipeline's
+// audio goroutine, hence atomic.
+type mediaProv struct {
+	clean atomic.Bool
+	url   string // resource URL for the console warning
+	warn  atomic.Bool
+}
+
+// cleanProv is the provenance of resources that are always clean
+// (MediaSource: the page appended the bytes itself).
+func cleanProv() *mediaProv {
+	p := &mediaProv{}
+	p.clean.Store(true)
+	return p
+}
+
+// silencedStream feeds silence to a MediaElementAudioSourceNode in place
+// of the element's audio while its resource is not origin-clean
+// (Chromium's MediaElementAudioSourceHandler "outputs zeroes due to CORS
+// access restrictions"); timing (Position, blocking Write) is kept.
+type silencedStream struct {
+	pipeline.AudioStream
+	prov  *mediaProv
+	zeros []float32
+}
+
+func (s *silencedStream) Write(p []float32) (int, error) {
+	if s.prov.clean.Load() {
+		return s.AudioStream.Write(p)
+	}
+	if cap(s.zeros) < len(p) {
+		s.zeros = make([]float32, len(p))
+	}
+	z := s.zeros[:len(p)]
+	clear(z)
+	return s.AudioStream.Write(z)
+}
+
+func (m *mediaEl) newPlayer(prov *mediaProv) *pipeline.Player {
 	w := m.w
+	m.prov = prov
 	cfg := pipeline.Config{
 		Now:    w.host.Now,
 		Notify: func() { w.Post("media", m.update) },
@@ -573,7 +640,16 @@ func (m *mediaEl) newPlayer() *pipeline.Player {
 		// (called on the pipeline's audio goroutine; the route lookup
 		// locks)
 		if open := w.mediaAudioRoute(n); open != nil {
-			return open(rate, ch)
+			s, err := open(rate, ch)
+			if err != nil {
+				return nil, err
+			}
+			if !prov.clean.Load() && !prov.warn.Swap(true) {
+				w.Post("media", func() {
+					w.consoleOut("warn", "MediaElementAudioSource outputs zeroes due to CORS access restrictions for "+prov.url)
+				})
+			}
+			return &silencedStream{AudioStream: s, prov: prov}, nil
 		}
 		if h == nil {
 			return nil, errNoAudioHost
@@ -590,13 +666,18 @@ func (m *mediaEl) newPlayer() *pipeline.Player {
 }
 
 // startFetch fetches u on a goroutine into a ByteSource and opens the
-// player on it.
+// player on it. The fetch goes through secfetch (no-cors with
+// credentials, or CORS mode from the crossorigin attribute, as
+// Chromium's media loader), so every redirect hop gets its own CORS
+// check and origin tainting, and the response tainting decides the
+// load's provenance (security review 3, M1/M7).
 func (m *mediaEl) startFetch(u *url.URL, typ string, failed func(string)) {
 	w := m.w
 	gen := m.loadGen
 	src := pipeline.NewByteSource(0)
 	m.src = src
-	m.player = m.newPlayer()
+	prov := &mediaProv{url: netload.StripFragment(u).String()}
+	m.player = m.newPlayer(prov)
 	m.lastProgress = w.host.Now()
 	ctx, cancel := context.WithCancel(w.ctx)
 	m.cancel = cancel
@@ -608,34 +689,35 @@ func (m *mediaEl) startFetch(u *url.URL, typ string, failed func(string)) {
 	// a subresource of the document (never the <base> URL as initiator):
 	// its top-level site drives SameSite, third-party cookie blocking,
 	// the HTTP cache partition, mixed content and Sec-Fetch-Site
-	req := netload.Request{URL: u, Dest: netload.DestMedia, Initiator: w.docURL(), TopLevel: w.topDocURL(),
-		InitiatorAddressSpace: w.addrSpace(), MaxBodySize: pipeline.MaxProgressiveBytes}
+	req := secfetch.Request{URL: u, Dest: netload.DestMedia, Origin: w.effOrigin(), Initiator: w.docURL(), TopLevel: w.topDocURL(),
+		InitiatorAddressSpace: w.addrSpace(), MaxBodySize: pipeline.MaxProgressiveBytes,
+		Mode: secfetch.NoCORS, Credentials: secfetch.CredInclude}
 	m.streaming = false
 	httpURL := u.Scheme == "http" || u.Scheme == "https"
-	// crossorigin: CORS mode (the response must pass the CORS check);
-	// without it no-cors with credentials, as Chromium's media loader
-	corsOrigin, corsInclude := "", false
-	if co, ok := m.n.GetAttribute("crossorigin"); ok && httpURL {
-		org := w.effOrigin()
-		corsOrigin = org.Serialize()
-		corsInclude = strings.EqualFold(strings.TrimSpace(co), "use-credentials")
+	// crossorigin: CORS mode (the response must pass the CORS check on
+	// every hop); without it no-cors with credentials
+	if co, ok := m.n.GetAttribute("crossorigin"); ok {
+		req.Mode = secfetch.CORS
+		req.Credentials = secfetch.CredSameOrigin
+		if strings.EqualFold(strings.TrimSpace(co), "use-credentials") {
+			req.Credentials = secfetch.CredInclude
+		}
 		req.Header = http.Header{}
 		req.Header.Set("Sec-Fetch-Mode", "cors")
-		if corsInclude {
-			req.Credentials = netload.CredentialsInclude
-		} else {
-			req.Credentials = netload.CredentialsSameOrigin
-		}
-		if !origin.SameOriginURL(org, u) {
-			req.Header.Set("Origin", corsOrigin)
-		}
 	}
-	docOrigin := w.effOrigin()
 	mime := ""
 	if typ != "" {
 		mime, _, _, _ = support.ParseType(typ)
 	}
 	started := false
+	fail := func(err error) {
+		w.Post("media", func() {
+			if m.loadGen == gen && !started {
+				failed("MEDIA_ELEMENT_ERROR: Format error")
+			}
+		})
+		src.Finish(err)
+	}
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -643,11 +725,14 @@ func (m *mediaEl) startFetch(u *url.URL, typ string, failed func(string)) {
 			}
 		}()
 		var got int64
+		var first origin.Origin
+		var firstTaint secfetch.Tainting
 		for attempt := 0; attempt < 8; attempt++ {
 			r := req
 			if httpURL {
 				// as Chromium, ask for a range from the start: a 206 (or
-				// Accept-Ranges) tells the server can seek
+				// Accept-Ranges) tells the server can seek. (A simple
+				// "bytes=N-" range is CORS-safelisted.)
 				h := http.Header{}
 				for k, v := range req.Header {
 					h[k] = v
@@ -655,52 +740,46 @@ func (m *mediaEl) startFetch(u *url.URL, typ string, failed func(string)) {
 				h.Set("Range", "bytes="+strconv.FormatInt(got, 10)+"-")
 				r.Header = h
 			}
-			resp, st, err := ld.FetchStream(ctx, r)
-			if err != nil || resp == nil {
-				if got > 0 && ctx.Err() == nil {
+			sresp, st, err := secfetch.FetchStream(ctx, ld, r)
+			if err != nil || sresp == nil || sresp.Response == nil {
+				if got > 0 && ctx.Err() == nil && !secfetch.IsPolicyError(err) {
 					continue
 				}
-				w.Post("media", func() {
-					if m.loadGen == gen && !started {
-						failed("MEDIA_ELEMENT_ERROR: Format error")
-					}
-				})
-				src.Finish(err)
+				if got > 0 {
+					break // keep what we have
+				}
+				fail(err)
 				return
 			}
-			if got > 0 && resp.Status != http.StatusPartialContent {
-				if st != nil {
-					st.Close()
-				}
-				break // no range support: keep what we have
+			resp := sresp.Response
+			var ro origin.Origin
+			if resp.URL != nil {
+				ro = origin.FromURL(resp.URL)
 			}
-			if corsOrigin != "" && resp.URL != nil && !origin.SameOriginURL(docOrigin, resp.URL) &&
-				secfetch.Check(resp.Header, corsOrigin, corsInclude) != nil {
-				// CORS check failed: a network error
-				if st != nil {
-					st.Close()
-				}
-				w.Post("media", func() {
-					if m.loadGen == gen && !started {
-						failed("MEDIA_ELEMENT_ERROR: Format error")
+			if got > 0 {
+				// a resumed range must come from the same origin with the
+				// same tainting as the first response, else bytes of
+				// another origin would be spliced into the resource
+				// (Chromium fails a range whose redirect changes origin)
+				if resp.Status != http.StatusPartialContent || sresp.Tainting != firstTaint || resp.URL == nil || !ro.SameOrigin(first) {
+					if st != nil {
+						st.Close()
 					}
-				})
-				src.Finish(errors.New("CORS check failed"))
-				return
+					break // keep what we have
+				}
 			}
 			if got == 0 {
 				if resp.Status < 200 || resp.Status > 299 {
 					if st != nil {
 						st.Close()
 					}
-					w.Post("media", func() {
-						if m.loadGen == gen {
-							failed("MEDIA_ELEMENT_ERROR: Format error")
-						}
-					})
-					src.Finish(errors.New("http status"))
+					fail(errors.New("http status"))
 					return
 				}
+				first, firstTaint = ro, sresp.Tainting
+				// clean unless an opaque (cross-origin no-cors) response;
+				// set before the player is opened on the bytes
+				prov.clean.Store(sresp.Tainting != secfetch.Opaque)
 				if httpURL && resp.Status != http.StatusPartialContent && !strings.EqualFold(strings.TrimSpace(resp.Header.Get("Accept-Ranges")), "bytes") {
 					w.Post("media", func() {
 						if m.loadGen == gen {
@@ -721,6 +800,9 @@ func (m *mediaEl) startFetch(u *url.URL, typ string, failed func(string)) {
 			}
 			if len(resp.Body) > 0 {
 				if src.Append(resp.Body) != nil {
+					if st != nil {
+						st.Close()
+					}
 					src.Finish(pipeline.ErrSourceTooLarge)
 					return
 				}
@@ -824,6 +906,9 @@ func (m *mediaEl) update() {
 	}
 	m.dropped, m.decoded = st.Dropped, st.Decoded
 	if st.Err != nil && m.err == nil {
+		e := *st.Err // (the pipeline's own value stays untouched)
+		e.Msg = m.exposedErrorMessage(e.Msg)
+		st.Err = &e
 		if m.readyState == haveNothing && (st.Err.Code == pipeline.ErrSrcUnsupported || st.Err.Code == pipeline.ErrNetwork) {
 			if m.candidate != nil || m.n.FirstChild != nil && !m.n.HasAttribute("src") && m.srcObject.IsNull() {
 				// a <source> candidate failed: try the next one
@@ -1109,6 +1194,12 @@ func (m *mediaEl) autoplayAllowed() bool {
 	if m.muted && m.video {
 		return true
 	}
+	return m.soundAllowed()
+}
+
+// soundAllowed: playback with sound is allowed (activation), not only
+// the muted exception.
+func (m *mediaEl) soundAllowed() bool {
 	if m.w.mediaSt().autoplayOK {
 		return true
 	}
@@ -1118,10 +1209,20 @@ func (m *mediaEl) autoplayAllowed() bool {
 	return m.w.hasTransientActivation()
 }
 
+// AutomaticFeaturesHost is an optional Host extension reporting the
+// "sandboxed automatic features browsing context flag" (an iframe
+// sandbox without allow-scripts).
+type AutomaticFeaturesHost interface {
+	SandboxedAutomaticFeatures() bool
+}
+
 // sandboxedAutomaticFeatures: iframes sandboxed without allow-scripts
-// cannot autoplay (spec "sandboxed automatic features browsing context
-// flag").
-func (w *Window) sandboxedAutomaticFeatures() bool { return false }
+// do not process the autoplay attribute (spec "sandboxed automatic
+// features browsing context flag").
+func (w *Window) sandboxedAutomaticFeatures() bool {
+	h, ok := w.host.(AutomaticFeaturesHost)
+	return ok && h.SandboxedAutomaticFeatures()
+}
 
 func (m *mediaEl) potentiallyPlaying() bool {
 	return !m.paused && !m.endedPlayback() && m.readyState >= haveFutureData && m.err == nil
@@ -1193,6 +1294,10 @@ func (m *mediaEl) play() js.Value {
 		reject(w.ErrorValue(DOMErr("NotSupportedError", "The element has no supported sources.")))
 		return p.Value()
 	}
+	// allowed only because it is muted: unmuting by script without
+	// activation pauses it again (Chromium's
+	// AutoplayPolicy::RequestAutoplayUnmute; security review 3, M3)
+	m.autoplayed = m.muted && m.video && !m.soundAllowed()
 	m.pending = append(m.pending, pendingPlay{resolve, reject})
 	m.internalPlay()
 	return p.Value()

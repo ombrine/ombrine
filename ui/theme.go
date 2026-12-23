@@ -78,6 +78,10 @@ type Theme struct {
 	// pink, purple, cyan, orange); GroupText is the title text on them.
 	Groups    [9]gfx.Solid
 	GroupText [9]gfx.Solid
+	// Pick are the element picker's marks over the page (picker.go):
+	// hover fill and outline, picked fill and outline, matches outline.
+	// Drawn on web content, so the same in every theme.
+	Pick [5]gfx.Solid
 }
 
 func rgba(r, g, b, a uint8) gfx.Solid { return gfx.SolidRGBA(r, g, b, a) }
@@ -132,6 +136,7 @@ var (
 		Folder:         rgb(130, 160, 210),
 		Groups: [9]gfx.Solid{rgb(95, 99, 104), rgb(26, 115, 232), rgb(217, 48, 37), rgb(249, 171, 0),
 			rgb(24, 128, 56), rgb(208, 24, 132), rgb(147, 52, 230), rgb(0, 123, 131), rgb(250, 144, 62)},
+		Pick: themePick,
 	}
 	themeDark = Theme{
 		Name:           "dark",
@@ -179,6 +184,7 @@ var (
 		Track:          rgb(78, 80, 84),
 		Folder:         rgb(138, 180, 248),
 		Groups:         themeDarkGroups,
+		Pick:           themePick,
 	}
 	// themePrivate is dark with a violet accent and tinted surfaces, so a
 	// private window is recognisable at a glance.
@@ -228,8 +234,12 @@ var (
 		Track:          rgb(80, 72, 94),
 		Folder:         rgb(201, 160, 255),
 		Groups:         themeDarkGroups,
+		Pick:           themePick,
 	}
 )
+
+var themePick = [5]gfx.Solid{rgba(26, 115, 232, 60), rgba(26, 115, 232, 230), rgba(217, 48, 37, 70),
+	rgba(217, 48, 37, 240), rgba(242, 153, 0, 220)}
 
 var themeDarkGroups = [9]gfx.Solid{rgb(218, 220, 224), rgb(138, 180, 248), rgb(242, 139, 130), rgb(253, 214, 99),
 	rgb(129, 201, 149), rgb(255, 139, 203), rgb(197, 138, 249), rgb(120, 217, 236), rgb(252, 173, 112)}
@@ -295,9 +305,23 @@ var (
 	colFolder         = themeLight.Folder
 	colGroups         = themeLight.Groups
 	colGroupText      = themeLight.GroupText
+	colPickHover      = themeLight.Pick[0]
+	colPickLine       = themeLight.Pick[1]
+	colPickSel        = themeLight.Pick[2]
+	colPickSelLn      = themeLight.Pick[3]
+	colPickMatch      = themeLight.Pick[4]
 
 	themeMu  sync.Mutex // held while painting with the slots
 	curTheme = &themeLight
+)
+
+// AI agent control chrome (agent_ui.go): one saturated violet in every
+// theme, so the "controlled by an AI agent" bar always looks the same.
+var (
+	colAgent       = gfx.SolidRGBA(106, 27, 154, 255)
+	colAgentStripe = gfx.SolidRGBA(142, 68, 190, 255)
+	colAgentText   = gfx.SolidRGBA(255, 255, 255, 255)
+	colAgentHover  = gfx.SolidRGBA(255, 255, 255, 46)
 )
 
 // useTheme loads th into the slots (themeMu held).
@@ -319,6 +343,7 @@ func useTheme(th *Theme) {
 	colShield, colBadge, colOnBadge = th.Shield, th.Badge, th.OnBadge
 	colSurface, colTrack, colFolder = th.Surface, th.Track, th.Folder
 	colGroups, colGroupText = th.Groups, th.GroupText
+	colPickHover, colPickLine, colPickSel, colPickSelLn, colPickMatch = th.Pick[0], th.Pick[1], th.Pick[2], th.Pick[3], th.Pick[4]
 }
 
 // withAlpha returns c with alpha a (shadow layers).

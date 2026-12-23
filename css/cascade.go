@@ -1219,6 +1219,7 @@ func (e *Engine) compute(el Element, inline []Declaration, parent *ComputedStyle
 	}
 	e.elemDeps, e.bloom.sib.used = savedDeps|deps, savedSib || deps&depSiblingIndex != 0
 	cs.varRefs = refs
+	cs.fontDep = deps&depFontUnits != 0
 	if keyed && deps == 0 && !cs.attrDep && !cs.namesAnimation() {
 		cs.mpc = e.newMatchKey(cs, parent, inline, hints, ents)
 	}

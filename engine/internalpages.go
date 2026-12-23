@@ -3,6 +3,7 @@ package engine
 import (
 	"bytes"
 	"crypto/rand"
+	"hash/fnv"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -28,15 +29,14 @@ import (
 // filtered), run without scripts in an opaque origin, and can only be
 // opened from the address bar or from another internal page
 // (policy.go). Actions that change the profile (delete a history entry,
-// remove a bookmark, clear browsing data) additionally require
-//   - an internal page as the initiator of the navigation, and
-//   - a single-use random token that was embedded in the page offering
-//     the action,
-// so neither web content nor a replayed/bookmarked/typed URL can trigger
-// them.
-
-// internalPageNames are the about: pages generated here.
-var internalPageNames = map[string]bool{"history": true, "bookmarks": true, "settings": true, "downloads": true}
+// remove a bookmark, clear browsing data) are never URLs: they are the
+// pages' own forms, handled inside the document by the internal page
+// channel (internalchannel.go), so neither web content nor a
+// replayed/bookmarked/typed/reloaded URL can trigger them.
+//
+// The single-use action tokens below remain for about:passwords and
+// about:addresses (internalpages_passwords.go), which still act through
+// POST navigations.
 
 const maxActionTokens = 64
 
@@ -119,26 +119,16 @@ func safeLink(s string) htmltemplate.URL {
 }
 
 // internalPageHTML builds the page for an internal about: URL; ok is false
-// for about: URLs that are not generated here. trusted reports that the
-// navigation was started by an internal page (actions are allowed).
+// for about: URLs that are not generated here. Action parameters in the
+// URL are ignored: actions only come through the in-document channel
+// (internalchannel.go), so trusted is not used by these pages.
 func (p *Page) internalPageHTML(u *url.URL, trusted bool) (string, bool) {
-	name := aboutName(u)
-	if !internalPageNames[name] {
+	build := channelPages[aboutName(u)]
+	if build == nil {
 		return "", false
 	}
 	q := aboutQuery(u)
-	action := func() bool { return trusted && consumeActionToken(q.Get("token")) }
-	switch name {
-	case "history":
-		return p.historyPage(q, action), true
-	case "bookmarks":
-		return p.bookmarksPage(q, action), true
-	case "settings":
-		return p.settingsPage(q, action), true
-	case "downloads":
-		return p.downloadsPage(q, action), true // downloadspage.go
-	}
-	return "", false
+	return build(p, q, &ipCtx{View: cloneValues(q), Frag: u.Fragment}), true
 }
 
 const internalCSS = `
@@ -163,7 +153,7 @@ main{max-width:860px;padding:8px 24px 32px}
 fieldset{border:1px solid #ccc;padding:10px 16px;margin:12px 0}
 label{display:block;margin:6px 0}
 dt{font-weight:bold;margin-top:8px}
-` + internalDarkCSS // internaldark.go
+` + channelCSS + internalDarkCSS // internaldark.go
 
 var internalTemplates = htmltemplate.Must(htmltemplate.New("base").Parse(`{{define "head"}}<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>{{.Title}}</title><style>` + internalCSS + `</style></head><body>
@@ -172,57 +162,59 @@ var internalTemplates = htmltemplate.Must(htmltemplate.New("base").Parse(`{{defi
 {{define "history"}}{{template "head" .}}<form action="about:history" method="get">{{if .Host}}<input type="hidden" name="host" value="{{.Host}}">{{end}}<input type="text" name="q" value="{{.Q}}" maxlength="512" placeholder="Search history"><input type="submit" value="Search"></form></header>
 <style>` + browseCSS + `</style>
 <main>
-{{if .Msg}}<p class="msg">{{.Msg}}</p>{{end}}
 {{if .NoProfile}}<p class="note">History is not recorded in this window.</p>{{else}}
-{{if .ConfirmHost}}<div class="warn"><p><b>Remove all history from {{.ConfirmHost}}?</b> Every visit to pages on {{.ConfirmHost}} and its subdomains is deleted. This cannot be undone.</p>
-<form action="about:history" method="get"><input type="hidden" name="op" value="delhost"><input type="hidden" name="host" value="{{.ConfirmHost}}"><input type="hidden" name="token" value="{{.Token}}"><input type="submit" value="Remove all"> <a href="{{.Cancel}}">Cancel</a></form></div>{{end}}
-{{if .Host}}<div class="filter"><span>Showing history from <b>{{.Host}}</b> and its subdomains{{if .Q}} matching <b>{{.Q}}</b>{{end}}</span>{{if .HostRemove}}<a class="danger" href="{{.HostRemove}}">Remove all from {{.Host}}…</a>{{end}}<a href="about:history">Show all history</a></div>{{end}}
+{{if .Host}}<div class="filter"><span>Showing history from <b>{{.Host}}</b> and its subdomains{{if .Q}} matching <b>{{.Q}}</b>{{end}}</span><form class="inl" action="about:history" method="post"><button type="submit" class="link danger" name="op" value="confirmhost">Remove all from {{.Host}}…</button></form><a href="about:history">Show all history</a></div>{{end}}
 {{if not .Days}}<p class="note">{{if or .Q .Host}}No history entries match.{{else if .Paged}}No older history.{{else}}No history yet.{{end}}</p>{{else}}
-<form action="about:history" method="get"><input type="hidden" name="op" value="delsel"><input type="hidden" name="token" value="{{.Token}}">{{if .Q}}<input type="hidden" name="q" value="{{.Q}}">{{end}}{{if .Host}}<input type="hidden" name="host" value="{{.Host}}">{{end}}{{if .Before}}<input type="hidden" name="before" value="{{.Before}}">{{end}}
-<div class="tools"><input type="submit" value="Delete selected"><span class="note">Select entries with the checkboxes.</span></div>
-{{range .Days}}<section class="card"><h2><span>{{.Label}}</span>{{if .Delete}}<a class="danger" href="{{.Delete}}">{{$.DayAction}}</a>{{end}}</h2>
-{{range .Rows}}<div class="hrow"><input type="checkbox" name="sel" value="{{.Sel}}"><span class="time">{{.Time}}</span><div class="main">{{if .Link}}<a class="t" href="{{.Link}}">{{.Title}}</a>{{else}}<span class="t">{{.Title}}</span>{{end}}<div class="u">{{.URL}}</div></div><span class="acts">{{if .HostLink}}<a href="{{.HostLink}}">More from this site</a>{{end}}{{if .Remove}}<a class="danger" href="{{.Remove}}">Remove</a>{{end}}</span></div>
+<form id="hf" action="about:history" method="post">
+<div class="tools"><button type="submit" name="op" value="delsel">Delete selected</button><span class="note">Select entries with the checkboxes.</span></div>
+{{range .Days}}<section class="card" id="{{.ID}}"><h2><span>{{.Label}}</span><button type="submit" class="link danger" name="delday" value="{{.Day}}">{{$.DayAction}}</button></h2>
+{{range .Rows}}<div class="hrow" id="{{.ID}}"><input type="checkbox" name="sel" value="{{.Key}}" aria-label="Select {{.Title}}"><span class="time">{{.Time}}</span><div class="main">{{if .Link}}<a class="t" href="{{.Link}}">{{.Title}}</a>{{else}}<span class="t">{{.Title}}</span>{{end}}<div class="u">{{.URL}}</div></div><span class="acts">{{if .HostLink}}<a href="{{.HostLink}}">More from this site</a>{{end}}<button type="submit" class="link danger" name="rm" value="{{.Key}}">Remove</button></span></div>
 {{end}}</section>
 {{end}}</form>
 <div class="pager">{{if .Newer}}<a href="{{.Newer}}">‹ Newest</a>{{end}}{{if .Older}}<a href="{{.Older}}">Older ›</a>{{end}}</div>{{end}}
 <p><a href="about:settings#clear-data">Clear browsing data…</a></p>{{end}}
-</main></body></html>{{end}}
+</main>
+{{if .ConfirmHost}}<div class="modal"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h2 id="dlgt">Remove all history from {{.ConfirmHost}}?</h2>
+<p>Every visit to pages on {{.ConfirmHost}} and its subdomains is deleted. This cannot be undone.</p>
+<form action="about:history" method="post"><input type="hidden" name="host" value="{{.ConfirmHost}}"><div class="acts2"><button type="submit" name="op" value="cancel" data-cancel autofocus>Cancel</button><button type="submit" class="primary" name="op" value="delhost" data-guard>Remove all</button></div></form></div></div>{{end}}
+{{if .Msg}}<div id="toast" class="toast" role="status">{{.Msg}}</div>{{end}}
+</body></html>{{end}}
 
 {{define "bookmarks"}}{{template "head" .}}<form action="about:bookmarks" method="get"><input type="text" name="q" value="{{.Q}}" maxlength="512" placeholder="Search bookmarks"><input type="submit" value="Search"></form></header>
 <style>` + browseCSS + `</style>
 {{if .NoProfile}}<main><p class="note">Bookmarks are not available in this window.</p></main>{{else}}
 <div class="bmwrap"><nav class="tree">{{range .Tree}}<a href="{{.Link}}" style="padding-left:{{.Indent}}px"{{if .Cur}} class="cur"{{end}}><span class="ico fold"></span>{{.Title}}</a>{{end}}{{if .TreeTruncated}}<p class="note">More folders are not listed.</p>{{end}}</nav>
 <div class="bmmain">
-{{if .Msg}}<p class="msg">{{.Msg}}</p>{{end}}
-{{if .Warn}}<p class="warn">{{.Warn}}</p>{{end}}
-{{with .ConfirmDel}}<div class="warn"><p><b>Delete the folder “{{.Title}}” and everything in it ({{$.ConfirmCount}} items)?</b> This cannot be undone.</p>
-<form action="about:bookmarks" method="get"><input type="hidden" name="op" value="delete"><input type="hidden" name="confirm" value="1"><input type="hidden" name="id" value="{{.ID}}">{{template "bmview" $}}<input type="hidden" name="token" value="{{$.Token}}"><input type="submit" value="Delete folder"> <a href="{{$.Self}}">Cancel</a></form></div>{{end}}
 {{if .Searching}}<div class="crumbs"><span>Search results for <b>{{.Q}}</b></span><a class="clear" href="about:bookmarks">Clear search</a></div>
 {{else}}<div class="crumbs">{{range $i, $c := .Crumbs}}{{if $i}}<span class="sep">›</span>{{end}}<a href="{{$c.Link}}">{{$c.Title}}</a>{{end}}</div>
-<div class="tools"><form action="about:bookmarks" method="get"><input type="hidden" name="op" value="newfolder"><input type="hidden" name="folder" value="{{.Folder}}"><input type="hidden" name="token" value="{{.Token}}"><input type="text" name="title" maxlength="1024" placeholder="New folder name" required><input type="submit" value="New folder"></form>
-<form action="about:bookmarks" method="get"><input type="hidden" name="op" value="add"><input type="hidden" name="folder" value="{{.Folder}}"><input type="hidden" name="token" value="{{.Token}}"><input type="text" name="url" maxlength="8192" placeholder="https://…" required><input type="text" name="title" maxlength="1024" placeholder="Name"><input type="submit" value="Add page"></form></div>{{end}}
+<div class="tools"><form action="about:bookmarks" method="post"><input type="hidden" name="op" value="newfolder"><input type="text" name="title" value="{{.NewFolder}}" maxlength="1024" placeholder="New folder name" required><input type="submit" value="New folder"></form>
+<form action="about:bookmarks" method="post"><input type="hidden" name="op" value="add"><input type="text" name="url" value="{{.AddURL}}" maxlength="8192" placeholder="https://…" required><input type="text" name="title" value="{{.AddTitle}}" maxlength="1024" placeholder="Name"><input type="submit" value="Add page"></form></div>{{end}}
 <section class="card">
 {{if not .Rows}}<p class="note pad">{{if .Searching}}No bookmarks match.{{else}}This folder is empty.{{end}}</p>{{end}}
-{{range .Rows}}{{if .Editing}}<div class="brow editing" id="b{{.ID}}"><form action="about:bookmarks" method="get"><input type="hidden" name="op" value="save"><input type="hidden" name="id" value="{{.ID}}">{{template "bmview" $}}<input type="hidden" name="token" value="{{$.Token}}">
-<label>Name <input type="text" name="title" value="{{.Title}}" maxlength="1024"></label>
-{{if not .Folder}}<label>URL <input type="text" name="url" value="{{.URL}}" maxlength="8192"></label>{{end}}
-<label>Folder <select name="parent">{{range .Options}}<option value="{{.ID}}"{{if .Sel}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
-<span class="btns"><input type="submit" value="Save"> <a href="{{$.Self}}">Cancel</a></span></form></div>
-{{else}}<div class="brow" id="b{{.ID}}"><span class="ico {{if .Folder}}fold{{else}}page{{end}}"></span><div class="main">{{if .Link}}<a class="t" href="{{.Link}}">{{.Title}}</a>{{else}}<span class="t">{{.Title}}</span>{{end}}
+{{range .Rows}}<div class="brow" id="b{{.ID}}"><span class="ico {{if .Folder}}fold{{else}}page{{end}}"></span><div class="main">{{if .Link}}<a class="t" href="{{.Link}}">{{.Title}}</a>{{else}}<span class="t">{{.Title}}</span>{{end}}
 {{if .URL}}<div class="u">{{.URL}}</div>{{end}}{{if .Path}}<div class="path">in <a href="{{.PathLink}}">{{.Path}}</a></div>{{end}}</div>
-<span class="acts">{{if .Up}}<a href="{{.Up}}" title="Move up">Up</a>{{end}}{{if .Down}}<a href="{{.Down}}" title="Move down">Down</a>{{end}}<a href="{{.Edit}}">Edit</a><a class="danger" href="{{.Del}}">Delete</a></span></div>
-{{end}}{{end}}
+<form class="acts" action="about:bookmarks" method="post"><input type="hidden" name="id" value="{{.ID}}">{{if .Up}}<button type="submit" class="link" name="op" value="up" title="Move up">Up</button>{{end}}{{if .Down}}<button type="submit" class="link" name="op" value="down" title="Move down">Down</button>{{end}}<button type="submit" class="link" name="op" value="edit">Edit</button><button type="submit" class="link danger" name="op" value="delete">Delete</button></form></div>
+{{end}}
 </section>
 {{if or .Prev .Next}}<div class="pager">{{if .Prev}}<a href="{{.Prev}}">‹ Previous</a>{{end}}<span class="note">{{.Range}}</span>{{if .Next}}<a href="{{.Next}}">Next ›</a>{{end}}</div>{{end}}
 <section class="card io"><h2><span>Import and export</span></h2>
-<form action="about:bookmarks" method="get"><input type="hidden" name="op" value="import">{{template "bmview" .}}<input type="hidden" name="token" value="{{.Token}}"><label>Import bookmarks from an HTML file (exported by Chrome, Firefox, Safari or Edge)<span class="line"><input type="text" name="path" value="{{.ImportPath}}" maxlength="4096" placeholder="Full path, e.g. ~/bookmarks.html"><input type="submit" value="Import"></span></label></form>
-<form action="about:bookmarks" method="get"><input type="hidden" name="op" value="export">{{template "bmview" .}}<input type="hidden" name="token" value="{{.Token}}"><label>Export all bookmarks to an HTML file in {{if .ExportDir}}<b>{{.ExportDir}}</b>{{else}}your Downloads folder{{end}}<span class="line"><input type="submit" value="Export"></span></label></form>
+<form action="about:bookmarks" method="post"><input type="hidden" name="op" value="import"><label>Import bookmarks from an HTML file (exported by Chrome, Firefox, Safari or Edge)<span class="line"><input type="text" name="path" value="{{.ImportPath}}" maxlength="4096" placeholder="Full path, e.g. ~/bookmarks.html"><input type="submit" value="Import"></span></label></form>
+<form action="about:bookmarks" method="post"><input type="hidden" name="op" value="export"><label>Export all bookmarks to an HTML file in {{if .ExportDir}}<b>{{.ExportDir}}</b>{{else}}your Downloads folder{{end}}<span class="line"><input type="submit" value="Export"></span></label></form>
 {{if .Private}}<p class="note">This is a private profile: bookmarks are kept in memory only. Export writes a file only when you click Export.</p>{{end}}
 </section>
-</div></div>{{end}}
+</div></div>
+{{with .ConfirmDel}}<div class="modal"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h2 id="dlgt">Delete the folder “{{.Title}}”?</h2>
+<p>The folder and everything in it ({{$.ConfirmCount}} items) are deleted. This cannot be undone.</p>
+<form action="about:bookmarks" method="post"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="confirm" value="1"><div class="acts2"><button type="submit" name="op" value="cancel" data-cancel autofocus>Cancel</button><button type="submit" class="primary" name="op" value="delete" data-guard>Delete folder</button></div></form></div></div>{{end}}
+{{with .Edit}}<div class="modal"><div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgt"><h2 id="dlgt">{{if .Folder}}Edit folder name{{else}}Edit bookmark{{end}}</h2>
+<form action="about:bookmarks" method="post"><input type="hidden" name="id" value="{{.ID}}">
+<label class="f">Name<input type="text" name="title" value="{{.Title}}" maxlength="1024" autofocus></label>
+{{if not .Folder}}<label class="f">URL<input type="text" name="url" value="{{.URL}}" maxlength="8192"></label>{{end}}
+<label class="f">Folder<select name="parent">{{range .Options}}<option value="{{.ID}}"{{if .Sel}} selected{{end}}>{{.Label}}</option>{{end}}</select></label>
+<div class="acts2 rev"><button type="submit" class="primary" name="op" value="save">Save</button><button type="submit" name="op" value="cancel" data-cancel>Cancel</button></div></form></div></div>{{end}}
+{{if .Msg}}<div id="toast" class="toast" role="status">{{.Msg}}</div>{{end}}
+{{end}}
 </body></html>{{end}}
-
-{{define "bmview"}}{{if .Searching}}<input type="hidden" name="q" value="{{.Q}}">{{else}}<input type="hidden" name="folder" value="{{.Folder}}">{{if .Start}}<input type="hidden" name="start" value="{{.Start}}">{{end}}{{end}}{{end}}
 `))
 
 // browseCSS styles about:history and about:bookmarks (after internalCSS).
@@ -249,6 +241,10 @@ span.t{font-size:14px}
 .path a{color:#5f6368}
 .acts{flex:none;font-size:12px}
 .acts a{margin-left:12px;color:#1a73e8;text-decoration:none}
+.acts{margin:0}
+.acts button.link{margin-left:12px;font-size:12px}
+.dlg .acts2.rev{flex-direction:row-reverse;justify-content:flex-start}
+.dlg label.f{display:flex;flex-direction:column;align-items:stretch;gap:4px;padding:0;margin:0 0 12px}
 .acts a.danger{color:#c5221f}
 .tools{display:flex;gap:16px;align-items:center;margin:12px 0;flex-wrap:wrap}
 .tools form{display:flex;gap:6px;align-items:center}
@@ -279,31 +275,13 @@ span.t{font-size:14px}
 .io .note{padding:0 16px 8px}
 `
 
-type internalRow struct {
-	Day   string
-	Time  string
-	Title string
-	URL   string
-	Link  htmltemplate.URL
-	Del   htmltemplate.URL
-}
-
+// internalData is the common part of the settings page data.
 type internalData struct {
 	Title     string
-	Q         string
 	Msg       string
 	NoProfile bool
-	Rows      []internalRow
-	Truncated bool
-	Shown     int
-	// settings
 	Private   bool
 	Dir       string
-	Visits    int
-	Bookmarks int
-	Confirm   []string
-	Keys      []string
-	Token     string
 }
 
 func renderInternal(name string, d any) string {
@@ -362,51 +340,7 @@ const (
 	historyPageRows = 300   // rows per page
 	maxHistoryScan  = 20000 // visits looked at for one page of a site view
 	maxQueryLen     = 512
-	maxHistorySels  = maxActionTokens // pages whose rows "Delete selected" remembers
 )
-
-// historySels maps the action token of a history page to the rows it
-// showed, so that "Delete selected" submits row numbers instead of URLs
-// (and can only delete rows the user saw).
-var historySels struct {
-	mu    sync.Mutex
-	order []string
-	m     map[string][]profile.VisitRange
-}
-
-func rememberHistorySel(token string, rs []profile.VisitRange) {
-	if token == "" || len(rs) == 0 {
-		return
-	}
-	historySels.mu.Lock()
-	defer historySels.mu.Unlock()
-	if historySels.m == nil {
-		historySels.m = map[string][]profile.VisitRange{}
-	}
-	historySels.m[token] = rs
-	historySels.order = append(historySels.order, token)
-	for len(historySels.order) > maxHistorySels {
-		delete(historySels.m, historySels.order[0])
-		historySels.order = historySels.order[1:]
-	}
-}
-
-func takeHistorySel(token string) []profile.VisitRange {
-	historySels.mu.Lock()
-	defer historySels.mu.Unlock()
-	rs, ok := historySels.m[token]
-	if !ok {
-		return nil
-	}
-	delete(historySels.m, token)
-	for i, x := range historySels.order {
-		if x == token {
-			historySels.order = append(historySels.order[:i], historySels.order[i+1:]...)
-			break
-		}
-	}
-	return rs
-}
 
 // normHost validates a host name of a ?host= filter ("" if invalid).
 func normHost(s string) string {
@@ -524,16 +458,14 @@ func shownBefore(h *profile.History, q, host string, before time.Time) map[histo
 }
 
 type histRow struct {
+	ID, Key          string // element id; "day url" (the value of the row's actions)
 	Time, Title, URL string
 	Link, HostLink   htmltemplate.URL
-	Remove           htmltemplate.URL
-	Sel              int
 }
 
 type histDay struct {
-	Label  string
-	Delete htmltemplate.URL
-	Rows   []histRow
+	ID, Label, Day string
+	Rows           []histRow
 }
 
 type historyData struct {
@@ -541,31 +473,41 @@ type historyData struct {
 	NoProfile, Paged    bool
 	Days                []histDay
 	DayAction           string
-	Token               string
-	Before              string
 	Older, Newer        htmltemplate.URL
 	ConfirmHost         string
-	Cancel, HostRemove  htmltemplate.URL
 }
 
-// historyPage builds about:history. Query parameters:
+// rowKey is the action value of a history row: its local day and URL.
+func rowKey(day, u string) string { return day + " " + u }
+
+// rowID is a stable element id for a history row (the in-place update
+// matches rows by id).
+func rowID(key string) string {
+	h := fnv.New64a()
+	h.Write([]byte(key))
+	return "h" + strconv.FormatUint(h.Sum64(), 36)
+}
+
+// historyPage builds about:history. View parameters (the URL):
 //
 //	q       search terms (URL or title)
 //	host    only pages on this host and its subdomains
 //	before  paging cursor: rows older than this Unix time in ms
-//	op      an action (needs token, from an internal page):
-//	        remove&url=U&day=D   visits of U on local day D (2006-01-02)
-//	        delday&day=D         day D (only the matching rows in a q/host view)
-//	        delsel&sel=N…        rows N of the page that issued the token
-//	        confirmhost&host=H   asks to confirm delhost
-//	        delhost&host=H       every visit to H and its subdomains
-//	delete=U  (older links) every visit of U; needs token
-func (p *Page) historyPage(q url.Values, action func() bool) string {
+//
+// Actions (ic.Action, from the page's own forms through the channel):
+//
+//	rm=DAY URL       visits of URL on local day DAY (2006-01-02)
+//	delday=DAY       day DAY (only the matching rows in a q/host view)
+//	op=delsel&sel=DAY URL…  the selected rows
+//	op=confirmhost   asks to confirm delhost (dialog)
+//	op=delhost&host=H  every visit to H and its subdomains
+func (p *Page) historyPage(q url.Values, ic *ipCtx) string {
 	d := historyData{Title: "History", Q: clipUTF8(strings.TrimSpace(q.Get("q")), maxQueryLen), Host: normHost(q.Get("host"))}
 	var before time.Time
+	beforeStr := ""
 	if ms, err := strconv.ParseInt(q.Get("before"), 10, 64); err == nil && ms > 0 && ms < 1<<50 {
 		before = time.UnixMilli(ms)
-		d.Before, d.Paged = strconv.FormatInt(ms, 10), true
+		beforeStr, d.Paged = strconv.FormatInt(ms, 10), true
 	}
 	prof := p.cfg.Profile
 	if prof == nil {
@@ -573,89 +515,8 @@ func (p *Page) historyPage(q url.Values, action func() bool) string {
 		return renderInternal("history", d)
 	}
 	h := prof.History()
-	const expired = "This link has expired; nothing was removed."
-	op := q.Get("op")
-	if del := q.Get("delete"); del != "" && op == "" {
-		op = "delete"
-	}
-	switch op {
-	case "delete":
-		if del := q.Get("delete"); action() {
-			h.Delete(del)
-			d.Msg = "Removed " + displayTitle("", displayURL(del)) + " from history."
-		} else {
-			d.Msg = expired
-		}
-	case "remove":
-		u := q.Get("url")
-		from, to, ok := dayBounds(q.Get("day"))
-		switch {
-		case !action():
-			d.Msg = expired
-		case !ok || u == "":
-			d.Msg = "Nothing was removed."
-		case h.DeleteVisits(u, from, to):
-			d.Msg = "Removed " + displayURL(u) + " (" + from.Format("January 2, 2006") + ") from history."
-		default:
-			d.Msg = "That entry was already removed."
-		}
-	case "delday":
-		from, to, ok := dayBounds(q.Get("day"))
-		switch {
-		case !action():
-			d.Msg = expired
-		case !ok:
-			d.Msg = "Nothing was removed."
-		case d.Q == "" && d.Host == "":
-			if h.DeleteVisits("", from, to) {
-				d.Msg = "Removed the history of " + from.Format("Monday, January 2, 2006") + "."
-			} else {
-				d.Msg = "Nothing was removed."
-			}
-		default:
-			rows := collectHistory(h, d.Q, d.Host, to, from, profile.MaxVisitRanges, nil)
-			rs := make([]profile.VisitRange, 0, len(rows))
-			for _, v := range rows {
-				rs = append(rs, profile.VisitRange{URL: v.URL, From: from, To: to})
-			}
-			n := h.DeleteVisitRanges(rs)
-			d.Msg = fmt.Sprintf("Removed %d matching entries of %s.", len(rows), from.Format("Monday, January 2, 2006"))
-			if n == 0 {
-				d.Msg = "Nothing was removed."
-			}
-		}
-	case "delsel":
-		tok := q.Get("token")
-		if !action() {
-			d.Msg = expired
-			break
-		}
-		rows := takeHistorySel(tok)
-		var rs []profile.VisitRange
-		for _, s := range q["sel"] {
-			if i, err := strconv.Atoi(s); err == nil && i >= 0 && i < len(rows) && len(rs) < profile.MaxVisitRanges {
-				rs = append(rs, rows[i])
-			}
-		}
-		if len(rs) == 0 {
-			d.Msg = "Nothing was selected."
-		} else {
-			h.DeleteVisitRanges(rs)
-			d.Msg = fmt.Sprintf("Removed %d selected entries from history.", len(rs))
-		}
-	case "confirmhost":
-		if host := normHost(q.Get("host")); action() && host != "" {
-			d.ConfirmHost = host
-		} else {
-			d.Msg = expired
-		}
-	case "delhost":
-		if host := normHost(q.Get("host")); action() && host != "" {
-			n := h.DeleteHost(host)
-			d.Msg = fmt.Sprintf("Removed %d visits to %s from history.", n, host)
-		} else {
-			d.Msg = expired
-		}
+	if ic.Action {
+		d.Msg, d.ConfirmHost = historyAction(h, q, d.Q, d.Host)
 	}
 
 	visits := collectHistory(h, d.Q, d.Host, before, time.Time{}, historyPageRows+1, shownBefore(h, d.Q, d.Host, before))
@@ -663,7 +524,6 @@ func (p *Page) historyPage(q url.Values, action func() bool) string {
 	if more {
 		visits = visits[:historyPageRows]
 	}
-	d.Token = newActionToken()
 	view := url.Values{}
 	if d.Q != "" {
 		view.Set("q", d.Q)
@@ -671,11 +531,7 @@ func (p *Page) historyPage(q url.Values, action func() bool) string {
 	if d.Host != "" {
 		view.Set("host", d.Host)
 	}
-	d.Cancel = aboutLink("history", view)
-	if d.Host != "" && d.ConfirmHost == "" {
-		d.HostRemove = aboutLink("history", url.Values{"op": {"confirmhost"}, "host": {d.Host}, "token": {d.Token}})
-	}
-	if d.Before != "" {
+	if beforeStr != "" {
 		d.Newer = aboutLink("history", view)
 	}
 	if more {
@@ -683,42 +539,92 @@ func (p *Page) historyPage(q url.Values, action func() bool) string {
 		v.Set("before", strconv.FormatInt(visits[len(visits)-1].Time.UnixMilli(), 10))
 		d.Older = aboutLink("history", v)
 	}
-	act := func(extra url.Values) htmltemplate.URL {
-		v := cloneValues(view)
-		if d.Before != "" {
-			v.Set("before", d.Before)
-		}
-		for k, x := range extra {
-			v[k] = x
-		}
-		v.Set("token", d.Token)
-		return aboutLink("history", v)
-	}
 	d.DayAction = "Delete this day"
 	if d.Q != "" || d.Host != "" {
 		d.DayAction = "Delete these entries of this day"
 	}
 	now := time.Now()
-	sels := make([]profile.VisitRange, 0, len(visits))
 	for _, v := range visits {
 		t := v.Time.Local()
 		day := t.Format("2006-01-02")
-		if len(d.Days) == 0 || d.Days[len(d.Days)-1].Label != historyDayLabel(t, now) {
-			d.Days = append(d.Days, histDay{Label: historyDayLabel(t, now), Delete: act(url.Values{"op": {"delday"}, "day": {day}})})
+		if len(d.Days) == 0 || d.Days[len(d.Days)-1].Day != day {
+			d.Days = append(d.Days, histDay{ID: "d" + day, Label: historyDayLabel(t, now), Day: day})
 		}
-		r := histRow{Time: t.Format("15:04"), Title: displayTitle(v.Title, displayURL(v.URL)), URL: displayURL(v.URL),
-			Link: safeLink(v.URL), Sel: len(sels)}
+		key := rowKey(day, v.URL)
+		r := histRow{ID: rowID(key), Key: key, Time: t.Format("15:04"), Title: displayTitle(v.Title, displayURL(v.URL)), URL: displayURL(v.URL),
+			Link: safeLink(v.URL)}
 		if host := profile.URLHost(v.URL); host != "" && host != d.Host && normHost(host) == host {
 			r.HostLink = aboutLink("history", url.Values{"host": {host}})
 		}
-		r.Remove = act(url.Values{"op": {"remove"}, "url": {v.URL}, "day": {day}})
-		from, to, _ := dayBounds(day)
-		sels = append(sels, profile.VisitRange{URL: v.URL, From: from, To: to})
 		dd := &d.Days[len(d.Days)-1]
 		dd.Rows = append(dd.Rows, r)
 	}
-	rememberHistorySel(d.Token, sels)
 	return renderInternal("history", d)
+}
+
+// historyAction runs a verified about:history action; it returns the
+// toast text and the host whose removal needs confirming.
+func historyAction(h *profile.History, q url.Values, query, host string) (msg, confirmHost string) {
+	switch {
+	case q.Get("rm") != "":
+		day, u, _ := strings.Cut(q.Get("rm"), " ")
+		from, to, ok := dayBounds(day)
+		switch {
+		case !ok || u == "":
+			return "Nothing was removed.", ""
+		case h.DeleteVisits(u, from, to):
+			return "Removed " + displayURL(u) + " (" + from.Format("January 2, 2006") + ") from history.", ""
+		}
+		return "That entry was already removed.", ""
+	case q.Get("delday") != "":
+		from, to, ok := dayBounds(q.Get("delday"))
+		switch {
+		case !ok:
+			return "Nothing was removed.", ""
+		case query == "" && host == "":
+			if h.DeleteVisits("", from, to) {
+				return "Removed the history of " + from.Format("Monday, January 2, 2006") + ".", ""
+			}
+			return "Nothing was removed.", ""
+		}
+		rows := collectHistory(h, query, host, to, from, profile.MaxVisitRanges, nil)
+		rs := make([]profile.VisitRange, 0, len(rows))
+		for _, v := range rows {
+			rs = append(rs, profile.VisitRange{URL: v.URL, From: from, To: to})
+		}
+		if h.DeleteVisitRanges(rs) == 0 {
+			return "Nothing was removed.", ""
+		}
+		return fmt.Sprintf("Removed %d matching entries of %s.", len(rows), from.Format("Monday, January 2, 2006")), ""
+	}
+	switch q.Get("op") {
+	case "delsel":
+		var rs []profile.VisitRange
+		for _, s := range q["sel"] {
+			day, u, _ := strings.Cut(s, " ")
+			if from, to, ok := dayBounds(day); ok && u != "" && len(rs) < profile.MaxVisitRanges {
+				rs = append(rs, profile.VisitRange{URL: u, From: from, To: to})
+			}
+		}
+		if len(rs) == 0 {
+			return "Nothing was selected.", ""
+		}
+		h.DeleteVisitRanges(rs)
+		if len(rs) == 1 {
+			return "Removed 1 entry from history.", ""
+		}
+		return fmt.Sprintf("Removed %d selected entries from history.", len(rs)), ""
+	case "confirmhost":
+		if host != "" {
+			return "", host
+		}
+	case "delhost":
+		if hh := normHost(q.Get("host")); hh != "" {
+			n := h.DeleteHost(hh)
+			return fmt.Sprintf("Removed %d visits to %s from history.", n, hh), ""
+		}
+	}
+	return "", ""
 }
 
 // ---- about:bookmarks ----
@@ -750,16 +656,23 @@ type bmOption struct {
 }
 
 type bmRow struct {
-	ID                  int64
-	Folder, Editing     bool
-	Title, URL, Path    string
-	Link, PathLink      htmltemplate.URL
-	Edit, Del, Up, Down htmltemplate.URL
-	Options             []bmOption
+	ID              int64
+	Folder          bool
+	Title, URL, Path string
+	Link, PathLink  htmltemplate.URL
+	Up, Down        bool
+}
+
+// bmEdit is the edit dialog of a bookmark or folder.
+type bmEdit struct {
+	ID         int64
+	Folder     bool
+	Title, URL string
+	Options    []bmOption
 }
 
 type bookmarksData struct {
-	Title, Q, Msg, Warn string
+	Title, Q, Msg       string
 	NoProfile, Private  bool
 	Searching           bool
 	Tree                []bmTreeItem
@@ -768,32 +681,36 @@ type bookmarksData struct {
 	Folder              int64
 	Start               int
 	Rows                []bmRow
-	Prev, Next, Self    htmltemplate.URL
+	Prev, Next          htmltemplate.URL
 	Range               string
-	Token               string
 	ConfirmDel          *bmRow
 	ConfirmCount        int
+	Edit                *bmEdit
 	ImportPath          string
+	NewFolder           string
+	AddURL, AddTitle    string
 	ExportDir           string
 }
 
-// bookmarksPage builds about:bookmarks. Query parameters:
+// bookmarksPage builds about:bookmarks. View parameters (the URL):
 //
 //	folder  folder ID to show (default: the bookmarks bar)
 //	start   first row of the folder (paging)
 //	q       search all bookmarks (results show their folder)
-//	edit    ID of the row to show as an edit form
-//	op      an action (needs token, from an internal page):
-//	        save&id=&title=&url=&parent=  edit a bookmark or folder
-//	        delete&id=[&confirm=1]        a non-empty folder asks first
-//	        up&id= / down&id=             move within its folder
-//	        newfolder&folder=&title=      create a folder
-//	        add&folder=&url=&title=       bookmark a page
-//	        import&path=                  import a Netscape bookmark file
-//	        export                        write bookmarks_YYYY_MM_DD.html
-//	                                      to the download folder
-//	remove=ID  (older links) delete; needs token
-func (p *Page) bookmarksPage(q url.Values, action func() bool) string {
+//
+// Actions (ic.Action, from the page's own forms through the channel):
+//
+//	op=edit&id=                    shows the edit dialog
+//	op=save&id=&title=&url=&parent=  edit a bookmark or folder
+//	op=delete&id=[&confirm=1]      a non-empty folder asks first (dialog)
+//	op=up&id= / op=down&id=        move within its folder
+//	op=newfolder&title=            create a folder in the shown folder
+//	op=add&url=&title=             bookmark a page in the shown folder
+//	op=import&path=                import a Netscape bookmark file
+//	op=export                      write bookmarks_YYYY_MM_DD.html to
+//	                               the download folder
+//	op=cancel                      closes a dialog
+func (p *Page) bookmarksPage(q url.Values, ic *ipCtx) string {
 	d := bookmarksData{Title: "Bookmarks", Q: clipUTF8(strings.TrimSpace(q.Get("q")), maxQueryLen)}
 	prof := p.cfg.Profile
 	if prof == nil {
@@ -819,38 +736,43 @@ func (p *Page) bookmarksPage(q url.Values, action func() bool) string {
 		}
 		return bm.Get(id)
 	}
-	const expired = "This page has expired; nothing was changed. Please try again."
-	op := q.Get("op")
-	if rm := q.Get("remove"); rm != "" && op == "" {
-		op = "delete"
-		q = cloneValues(q)
-		q.Set("id", rm)
-		q.Set("confirm", "1")
+	op := ""
+	if ic.Action {
+		op = q.Get("op")
 	}
-	if op != "" && !action() {
-		d.Warn = expired
-		op = ""
-	}
+	folders := bm.Folders()
 	switch op {
+	case "edit":
+		b, ok := formID()
+		if !ok || b.Parent == 0 {
+			d.Msg = "That bookmark no longer exists."
+			break
+		}
+		e := &bmEdit{ID: b.ID, Folder: b.Folder, Title: clipUTF8(b.Title, maxBookmarkInput), Options: folderOptions(folders, b)}
+		if !b.Folder {
+			e.URL = b.URL
+		}
+		d.Edit = e
 	case "save":
 		b, ok := formID()
 		if !ok || b.Parent == 0 {
-			d.Warn = "That bookmark no longer exists."
+			d.Msg = "That bookmark no longer exists."
 			break
 		}
 		title := clipUTF8(strings.TrimSpace(q.Get("title")), maxBookmarkInput)
 		u := strings.TrimSpace(q.Get("url"))
 		if !b.Folder && u != b.URL && (len(u) > maxBookmarkInput || safeLink(u) == "") {
-			d.Warn = "Enter an http, https or file URL."
+			d.Msg = "Enter an http, https or file URL."
+			d.Edit = &bmEdit{ID: b.ID, Title: title, URL: clipUTF8(u, maxBookmarkInput), Options: folderOptions(folders, b)}
 			break
 		}
 		if err := bm.Update(b.ID, u, title); err != nil {
-			d.Warn = "Could not save: " + bookmarkErr(err)
+			d.Msg = "Could not save: " + bookmarkErr(err)
 			break
 		}
 		if par, err := strconv.ParseInt(q.Get("parent"), 10, 64); err == nil && par != b.Parent {
 			if err := bm.Move(b.ID, par, -1); err != nil {
-				d.Warn = "Saved, but could not move: " + bookmarkErr(err)
+				d.Msg = "Saved, but could not move: " + bookmarkErr(err)
 				break
 			}
 			d.Msg = "Saved and moved to " + bm.Path(par) + "."
@@ -860,7 +782,7 @@ func (p *Page) bookmarksPage(q url.Values, action func() bool) string {
 	case "delete":
 		b, ok := formID()
 		if !ok || b.Parent == 0 {
-			d.Warn = "That bookmark no longer exists."
+			d.Msg = "That bookmark no longer exists."
 			break
 		}
 		if b.Folder && q.Get("confirm") != "1" {
@@ -898,9 +820,10 @@ func (p *Page) bookmarksPage(q url.Values, action func() bool) string {
 	case "newfolder":
 		title := clipUTF8(strings.TrimSpace(q.Get("title")), maxBookmarkInput)
 		if title == "" {
-			d.Warn = "Enter a folder name."
+			d.Msg = "Enter a folder name."
 		} else if _, err := bm.AddFolder(d.Folder, -1, title); err != nil {
-			d.Warn = "Could not create the folder: " + bookmarkErr(err)
+			d.Msg = "Could not create the folder: " + bookmarkErr(err)
+			d.NewFolder = title
 		} else {
 			d.Msg = "Created the folder “" + displayTitle(title, "") + "”."
 		}
@@ -908,9 +831,11 @@ func (p *Page) bookmarksPage(q url.Values, action func() bool) string {
 		u := strings.TrimSpace(q.Get("url"))
 		title := clipUTF8(strings.TrimSpace(q.Get("title")), maxBookmarkInput)
 		if len(u) > maxBookmarkInput || safeLink(u) == "" {
-			d.Warn = "Enter an http, https or file URL."
+			d.Msg = "Enter an http, https or file URL."
+			d.AddURL, d.AddTitle = clipUTF8(u, maxBookmarkInput), title
 		} else if _, err := bm.AddIn(d.Folder, -1, u, title); err != nil {
-			d.Warn = "Could not add the bookmark: " + bookmarkErr(err)
+			d.Msg = "Could not add the bookmark: " + bookmarkErr(err)
+			d.AddURL, d.AddTitle = u, title
 		} else {
 			d.Msg = "Bookmarked " + displayTitle(title, displayURL(u)) + "."
 		}
@@ -918,7 +843,7 @@ func (p *Page) bookmarksPage(q url.Values, action func() bool) string {
 		path := strings.TrimSpace(q.Get("path"))
 		st, err := importBookmarksFile(bm, path)
 		if err != nil {
-			d.Warn = "Could not import: " + err.Error()
+			d.Msg = "Could not import: " + err.Error()
 			d.ImportPath = clipUTF8(path, 4096)
 			break
 		}
@@ -933,14 +858,13 @@ func (p *Page) bookmarksPage(q url.Values, action func() bool) string {
 	case "export":
 		path, err := exportBookmarksFile(prof, time.Now())
 		if err != nil {
-			d.Warn = "Could not export: " + err.Error()
+			d.Msg = "Could not export: " + err.Error()
 		} else {
 			d.Msg = "Exported all bookmarks to " + path + "."
 		}
 	}
 	d.ExportDir, _ = bookmarkExportDir(prof, false)
 
-	d.Token = newActionToken()
 	view := url.Values{}
 	if d.Searching {
 		view.Set("q", d.Q)
@@ -950,19 +874,15 @@ func (p *Page) bookmarksPage(q url.Values, action func() bool) string {
 			view.Set("start", strconv.Itoa(d.Start))
 		}
 	}
-	d.Self = aboutLink("bookmarks", view)
-	act := func(op string, id int64) htmltemplate.URL {
-		v := cloneValues(view)
-		v.Set("op", op)
-		v.Set("id", strconv.FormatInt(id, 10))
-		v.Set("token", d.Token)
-		return aboutLink("bookmarks", v)
+	if ic.Action && (ic.View.Get("q") != view.Get("q") || ic.View.Get("folder") != view.Get("folder") && !(ic.View.Get("folder") == "" && d.Folder == profile.BarFolderID)) {
+		ic.NewURL = string(aboutLink("bookmarks", view)) // the action showed another folder
 	}
 	folderLink := func(id int64) htmltemplate.URL {
 		return aboutLink("bookmarks", url.Values{"folder": {strconv.FormatInt(id, 10)}})
 	}
-
-	folders := bm.Folders()
+	if op != "" && op != "edit" {
+		folders = bm.Folders() // the action may have changed them
+	}
 	for _, f := range folders {
 		if len(d.Tree) >= maxFolderList {
 			d.TreeTruncated = true
@@ -1007,7 +927,6 @@ func (p *Page) bookmarksPage(q url.Values, action func() bool) string {
 		}
 		total = len(all)
 	}
-	editID, _ := strconv.ParseInt(q.Get("edit"), 10, 64)
 	for i, b := range items {
 		r := bmRow{ID: b.ID, Folder: b.Folder}
 		if b.Folder {
@@ -1021,27 +940,10 @@ func (p *Page) bookmarksPage(q url.Values, action func() bool) string {
 		if d.Searching {
 			r.Path = bm.Path(b.Parent)
 			r.PathLink = folderLink(b.Parent)
-		}
-		ev := cloneValues(view)
-		ev.Set("edit", strconv.FormatInt(b.ID, 10))
-		r.Edit = htmltemplate.URL(string(aboutLink("bookmarks", ev)) + "#b" + strconv.FormatInt(b.ID, 10))
-		r.Del = act("delete", b.ID)
-		if !d.Searching {
+		} else {
 			idx := d.Start + i
-			if idx > 0 {
-				r.Up = act("up", b.ID)
-			}
-			if idx+1 < total {
-				r.Down = act("down", b.ID)
-			}
-		}
-		if b.ID == editID && editID != 0 {
-			r.Editing = true
-			r.Title = clipUTF8(b.Title, maxBookmarkInput)
-			if !b.Folder {
-				r.URL = b.URL
-			}
-			r.Options = folderOptions(folders, b)
+			r.Up = idx > 0
+			r.Down = idx+1 < total
 		}
 		d.Rows = append(d.Rows, r)
 	}

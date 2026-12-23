@@ -213,21 +213,31 @@ func TestPreSkipDiscardAndPTS(t *testing.T) {
 	if err != nil || b == nil || b.Frames() != 480-pre {
 		t.Fatalf("first packet: %v %v", b, err)
 	}
-	if want := time.Second + samplesToDur(pre); b.PTS != want {
+	// the trimmed pre-skip does not advance the PTS (Chromium's
+	// AudioDiscardHelper); later buffers follow on from the output
+	if want := time.Second; b.PTS != want {
 		t.Errorf("PTS %v want %v", b.PTS, want)
 	}
-	b, err = d.Decode(media.Sample{Data: pk[1], DiscardPadding: 5 * time.Millisecond})
+	b, err = d.Decode(media.Sample{PTS: time.Second + 10*time.Millisecond, Data: pk[1], DiscardPadding: 5 * time.Millisecond})
 	if err != nil || b.Frames() != 240 {
 		t.Fatalf("discard padding: %v %v", b, err)
+	}
+	if want := time.Second + samplesToDur(480-pre); b.PTS != want {
+		t.Errorf("second PTS %v want %v", b.PTS, want)
 	}
 	b, err = d.Decode(media.Sample{Data: pk[2], DiscardPadding: time.Second})
 	if err != nil || b != nil {
 		t.Fatalf("fully discarded packet: %v %v", b, err)
 	}
 	d.Flush()
-	b, _ = d.Decode(media.Sample{Data: pk[3]})
-	if b == nil || b.Frames() != 480-pre {
+	b, _ = d.Decode(media.Sample{PTS: 3 * time.Second, Data: pk[3]})
+	if b == nil || b.Frames() != 480-pre || b.PTS != 3*time.Second {
 		t.Fatalf("after Flush: %v", b)
+	}
+	// a jump in packet timestamps re-bases the output
+	b, _ = d.Decode(media.Sample{PTS: 5 * time.Second, Data: pk[4]})
+	if b == nil || b.PTS != 5*time.Second {
+		t.Fatalf("after a gap: %v", b)
 	}
 }
 

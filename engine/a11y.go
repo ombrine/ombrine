@@ -362,6 +362,7 @@ func (p *Page) a11yAction(a a11y.Action) {
 		if !ds.current() {
 			return
 		}
+		ds.notifyActivation() // an assistive technology's press is a user gesture (as Blink's AX click action)
 		ds.click(el, &MouseDetail{})
 	case a11y.DoFocus:
 		ds.focus(el, true)

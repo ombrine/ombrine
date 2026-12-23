@@ -58,3 +58,8 @@ func (f *fontUnits) ratios() FontRatios {
 // metrics (ex, ch, cap, ic): such styles must be recomputed when the fonts
 // change (web fonts arriving).
 func (e *Engine) FontUnitsUsed() bool { return e.fontUnitsUsed }
+
+// UsesFontUnits reports whether a value of cs depended on font metrics
+// (ex, ch, cap, ic of its own or its parent's font): only such styles (and
+// the descendants inheriting from them) change when the fonts do.
+func (cs *ComputedStyle) UsesFontUnits() bool { return cs != nil && cs.fontDep }

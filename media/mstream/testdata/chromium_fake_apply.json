@@ -1,0 +1,287 @@
+[
+ {
+  "audio": false,
+  "c": {
+   "width": 320
+  },
+  "ok": {
+   "aspectRatio": 1.333333,
+   "frameRate": 20,
+   "height": 240,
+   "resizeMode": "crop-and-scale",
+   "width": 320
+  },
+  "constraints": {
+   "width": 320
+  }
+ },
+ {
+  "audio": false,
+  "c": {
+   "width": {
+    "exact": 320
+   },
+   "height": {
+    "exact": 240
+   }
+  },
+  "ok": {
+   "aspectRatio": 1.333333,
+   "frameRate": 20,
+   "height": 240,
+   "resizeMode": "crop-and-scale",
+   "width": 320
+  },
+  "constraints": {
+   "height": {
+    "exact": 240
+   },
+   "width": {
+    "exact": 320
+   }
+  }
+ },
+ {
+  "audio": false,
+  "c": {
+   "width": 1280,
+   "height": 720
+  },
+  "ok": {
+   "aspectRatio": 1.333333,
+   "frameRate": 20,
+   "height": 480,
+   "resizeMode": "none",
+   "width": 640
+  },
+  "constraints": {
+   "height": 720,
+   "width": 1280
+  }
+ },
+ {
+  "audio": false,
+  "c": {
+   "frameRate": 10
+  },
+  "ok": {
+   "aspectRatio": 1.333333,
+   "frameRate": 10,
+   "height": 480,
+   "resizeMode": "none",
+   "width": 640
+  },
+  "constraints": {
+   "frameRate": 10
+  }
+ },
+ {
+  "audio": false,
+  "c": {
+   "frameRate": {
+    "exact": 5
+   }
+  },
+  "ok": {
+   "aspectRatio": 1.333333,
+   "frameRate": 5,
+   "height": 480,
+   "resizeMode": "none",
+   "width": 640
+  },
+  "constraints": {
+   "frameRate": {
+    "exact": 5
+   }
+  }
+ },
+ {
+  "audio": false,
+  "c": {
+   "width": {
+    "exact": 4000
+   }
+  },
+  "err": "width",
+  "constraints": {
+   "frameRate": {
+    "exact": 5
+   }
+  }
+ },
+ {
+  "audio": false,
+  "c": {
+   "aspectRatio": {
+    "exact": 1
+   }
+  },
+  "ok": {
+   "aspectRatio": 1,
+   "frameRate": 20,
+   "height": 480,
+   "resizeMode": "crop-and-scale",
+   "width": 480
+  },
+  "constraints": {
+   "aspectRatio": {
+    "exact": 1
+   }
+  }
+ },
+ {
+  "audio": false,
+  "c": {},
+  "ok": {
+   "aspectRatio": 1,
+   "frameRate": 20,
+   "height": 480,
+   "resizeMode": "crop-and-scale",
+   "width": 480
+  },
+  "constraints": {}
+ },
+ {
+  "audio": false,
+  "c": {
+   "resizeMode": "none"
+  },
+  "ok": {
+   "aspectRatio": 1.333333,
+   "frameRate": 20,
+   "height": 480,
+   "resizeMode": "none",
+   "width": 640
+  },
+  "constraints": {
+   "resizeMode": "none"
+  }
+ },
+ {
+  "audio": false,
+  "c": {
+   "resizeMode": {
+    "exact": "none"
+   },
+   "width": {
+    "exact": 320
+   }
+  },
+  "err": "width",
+  "constraints": {
+   "resizeMode": "none"
+  }
+ },
+ {
+  "audio": false,
+  "c": {
+   "deviceId": {
+    "exact": "bogus"
+   }
+  },
+  "err": "deviceId",
+  "constraints": {
+   "resizeMode": "none"
+  }
+ },
+ {
+  "audio": false,
+  "c": {
+   "facingMode": {
+    "exact": "environment"
+   }
+  },
+  "err": "facingMode",
+  "constraints": {
+   "resizeMode": "none"
+  }
+ },
+ {
+  "audio": false,
+  "c": {
+   "width": {
+    "min": 100,
+    "max": 200
+   }
+  },
+  "ok": {
+   "aspectRatio": 1.333333,
+   "frameRate": 20,
+   "height": 150,
+   "resizeMode": "crop-and-scale",
+   "width": 200
+  },
+  "constraints": {
+   "width": {
+    "max": 200,
+    "min": 100
+   }
+  }
+ },
+ {
+  "audio": false,
+  "c": {
+   "height": {
+    "exact": 100
+   },
+   "width": {
+    "exact": 100
+   }
+  },
+  "ok": {
+   "aspectRatio": 1,
+   "frameRate": 20,
+   "height": 100,
+   "resizeMode": "crop-and-scale",
+   "width": 100
+  },
+  "constraints": {
+   "height": {
+    "exact": 100
+   },
+   "width": {
+    "exact": 100
+   }
+  }
+ },
+ {
+  "audio": true,
+  "c": {
+   "echoCancellation": false
+  },
+  "ok": {
+   "autoGainControl": true,
+   "channelCount": 1,
+   "echoCancellation": true,
+   "noiseSuppression": true,
+   "sampleRate": 48000
+  }
+ },
+ {
+  "audio": true,
+  "c": {
+   "sampleRate": {
+    "exact": 44100
+   }
+  },
+  "err": "sampleRate"
+ },
+ {
+  "audio": true,
+  "c": {
+   "channelCount": {
+    "exact": 2
+   }
+  },
+  "err": "channelCount"
+ },
+ {
+  "audio": true,
+  "c": {
+   "autoGainControl": {
+    "exact": false
+   }
+  },
+  "err": "autoGainControl"
+ }
+]

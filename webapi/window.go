@@ -945,3 +945,9 @@ func (m *moduleLoader) ResolveModule(spec, referrer string) (string, error) {
 // import(), import-map target) in CORS mode with the strict MIME type
 // check (security.go).
 func (m *moduleLoader) LoadModule(u string) (string, error) { return m.w.loadModuleSource(u) }
+
+// PrefetchModule implements js.AsyncModuleHost: import() fetches its
+// graph without blocking the event loop (modulegraph.go).
+func (m *moduleLoader) PrefetchModule(u string, done func()) bool {
+	return m.w.prefetchDynamic(u, done)
+}

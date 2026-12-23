@@ -15,6 +15,8 @@ type clipState struct {
 	mu        sync.Mutex
 	owned     bool   // CLIPBOARD
 	text      string // CLIPBOARD
+	png       []byte // CLIPBOARD holds an image (WriteClipboardImage) instead of text
+	pngAtom   uint32 // "image/png" (interned on first use)
 	primOwned bool
 	primText  string
 
@@ -77,6 +79,29 @@ func (w *Window) ReadClipboard() (string, error) { return w.readSelection(w.atom
 // ReadPrimary returns the text content of the PRIMARY selection.
 func (w *Window) ReadPrimary() (string, error) { return w.readSelection(atomPrimary) }
 
+// WriteClipboardImage takes ownership of the CLIPBOARD selection with a
+// PNG image, offered as the image/png target (the browser's "Copy
+// image"). The data is served as is; the caller encodes it.
+func (w *Window) WriteClipboardImage(png []byte) error {
+	if len(png) == 0 || len(png) > maxIncrBytes {
+		return errors.New("x11: clipboard image empty or too large")
+	}
+	w.clip.mu.Lock()
+	a := w.clip.pngAtom
+	w.clip.mu.Unlock()
+	if a == 0 {
+		atoms, err := w.c.internAtoms([]string{"image/png"}, false)
+		if err != nil || len(atoms) != 1 || atoms[0] == 0 {
+			return errors.New("x11: cannot intern image/png")
+		}
+		a = atoms[0]
+	}
+	w.clip.mu.Lock()
+	w.clip.pngAtom = a
+	w.clip.mu.Unlock()
+	return w.takeSelection(w.atoms.clipboard, "", append([]byte(nil), png...))
+}
+
 func (w *Window) writeSelection(sel uint32, text string) error {
 	if len(text) > maxIncrBytes {
 		return errors.New("x11: selection text too large")
@@ -84,9 +109,18 @@ func (w *Window) writeSelection(sel uint32, text string) error {
 	if !utf8.ValidString(text) {
 		text = strings.ToValidUTF8(text, "\uFFFD")
 	}
+	return w.takeSelection(sel, text, nil)
+}
+
+// takeSelection stores the content of sel (text, or for CLIPBOARD a PNG
+// image) and acquires the selection.
+func (w *Window) takeSelection(sel uint32, text string, png []byte) error {
 	w.clip.mu.Lock()
 	owned, t := w.selState(sel)
 	*t, *owned = text, true
+	if sel == w.atoms.clipboard {
+		w.clip.png = png
+	}
 	w.clip.mu.Unlock()
 	c := w.c
 	if err := c.sendVoid(newReq(opSetSelectionOwner, 0, 12).u32(w.id).u32(sel).u32(w.lastEventTime())); err != nil {
@@ -317,6 +351,9 @@ func (w *Window) handleSelectionClear(ev [32]byte) {
 	w.clip.mu.Lock()
 	owned, text := w.selState(sel)
 	*owned, *text = false, ""
+	if sel == w.atoms.clipboard {
+		w.clip.png = nil
+	}
 	w.clip.mu.Unlock()
 }
 
@@ -345,14 +382,36 @@ func (w *Window) handleSelectionRequest(ev [32]byte) {
 	c, a := w.c, &w.atoms
 	var owned bool
 	var text string
+	var png []byte
+	var pngAtom uint32
 	if selection == a.clipboard || selection == atomPrimary {
 		w.clip.mu.Lock()
 		o, tx := w.selState(selection)
 		owned, text = *o, *tx
+		if selection == a.clipboard {
+			png, pngAtom = w.clip.png, w.clip.pngAtom
+		}
 		w.clip.mu.Unlock()
 	}
 	ok := false
-	if owner == w.id && owned && requestor != 0 {
+	if owner == w.id && owned && requestor != 0 && png != nil {
+		// an image: TARGETS and image/png only
+		var typ uint32
+		var data []byte
+		switch target {
+		case a.targets:
+			ok = c.changeProperty(propModeReplace, requestor, prop, atomAtom, 32, u32list(a.targets, pngAtom)) == nil
+		case pngAtom:
+			typ, data = pngAtom, png
+		}
+		if typ != 0 {
+			if len(data) <= w.incrChunk() {
+				ok = c.changeProperty(propModeReplace, requestor, prop, typ, 8, data) == nil
+			} else {
+				ok = w.startIncr(requestor, prop, typ, data)
+			}
+		}
+	} else if owner == w.id && owned && requestor != 0 {
 		var typ uint32
 		var data []byte
 		switch target {

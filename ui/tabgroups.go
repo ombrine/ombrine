@@ -200,6 +200,7 @@ func (b *Browser) newTabInGroup(g *tabGroup) {
 		return
 	}
 	b.insertTabAfter(t, members[len(members)-1])
+	b.loadNewTabPage(t) // newtab.go
 	b.focusAddress()
 }
 

@@ -18,6 +18,7 @@ func TestUpdateRulesRandom(t *testing.T) {
 		`@supports (display: grid) { div { margin-left: 4px } }`, `.n { color: rgb(9,0,0); .a { color: rgb(10,0,0) } }`,
 		`@keyframes k { to { color: red } }`, `@layer l { .a { color: rgb(11,0,0) } }`, `.a::before { color: rgb(12,0,0) }`,
 		`.a { color: rgb(13,0,0) !important }`,
+		`.a.c { color: rgb(14,0,0) }`, `.c.a { margin-left: 5px }`, `.b.n { color: rgb(15,0,0) }`, `.n.b .a.c { color: rgb(16,0,0) }`,
 	}
 	root := E("div", "class=b.n", E("div", "id=x class=a data-k=1"), E("p", "class=a.c"), E("span", "class=a"))
 	els := []*tElem{root, root.kids[0], root.kids[1], root.kids[2]}

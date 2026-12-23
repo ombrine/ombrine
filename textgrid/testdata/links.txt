@@ -1,0 +1,20 @@
+ First link[1] and second link spanning[2] words.
+
+ [image link][3]  [plain image]
+
+ [Back to top][4]
+
+ [frame: Embedded page][5]
+
+ no href
+
+References
+
+   1. http://test/a.html
+   2. https://example.com/b
+   3. http://test/c.html
+   4. http://test/links.html#top
+   5. http://test/frame.html
+
+Hidden links:
+   6. javascript:void 0

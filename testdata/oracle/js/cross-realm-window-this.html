@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body>
+<script>
+// Ad scripts take clean functions from a hidden iframe:
+//   g = iframe.contentWindow.setTimeout.bind(window); g(fn, ms)
+// i.e. they call one realm's Window/Document/Node methods with another
+// realm's object as `this`. WebIDL only requires `this` to implement the
+// interface, whatever its realm, and the operation acts on that object.
+var f = document.createElement('iframe');
+f.style.display = 'none';
+document.head.appendChild(f);
+var w = f.contentWindow;
+function t(name, fn) { try { var r = fn(); return name + ':' + (r === undefined ? 'ok' : r); } catch (e) { return name + ':' + e.name; } }
+var results = [
+  t('setTimeout', function () { return typeof w.setTimeout.bind(window)(function () {}, 0); }),
+  t('setInterval', function () { clearInterval(w.setInterval.bind(window)(function () {}, 1000)); }),
+  t('createElement', function () { return w.document.createElement.bind(document)('div').nodeName; }),
+  t('addEventListener', function () { w.EventTarget.prototype.addEventListener.call(document.body, 'click', function () {}); }),
+  t('windowAddEventListener', function () { w.EventTarget.prototype.addEventListener.call(window, 'click', function () {}); }),
+  t('appendChild', function () { w.Node.prototype.appendChild.call(document.body, document.createElement('span')); }),
+  t('getComputedStyle', function () { return w.getComputedStyle.call(window, document.body).display; }),
+  t('atob', function () { return w.atob.call(window, 'YQ=='); }),
+  t('matchMedia', function () { return typeof w.matchMedia.call(window, 'screen').matches; }),
+  t('requestAnimationFrame', function () { return typeof w.requestAnimationFrame.call(window, function () {}); }),
+  t('undefinedThis', function () { var g = w.getComputedStyle; return g(w.document.body).display; }),
+  t('xhrOpen', function () { w.XMLHttpRequest.prototype.open.call(new XMLHttpRequest(), 'GET', location.href); })
+];
+// the timer belongs to this window: it still fires after the iframe is gone
+var fired = false;
+w.setTimeout.call(window, function () { fired = true; }, 0);
+f.remove();
+</script>
+</body></html>

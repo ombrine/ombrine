@@ -3,6 +3,7 @@ package engine
 import (
 	"browser/dom"
 	"browser/platform"
+	"browser/webapi"
 )
 
 // MouseDetail is the Detail of trusted mouse, pointer and wheel events the
@@ -45,6 +46,7 @@ type InputDetail struct {
 	Data        string
 	HasData     bool
 	IsComposing bool
+	Transfer    *webapi.DragData // dataTransfer (insertFromPaste in contenteditable)
 }
 
 // HashDetail is the Detail of hashchange events.
@@ -74,6 +76,9 @@ func (ds *docState) dispatch(target *dom.Node, ev *dom.Event) bool {
 	ok := true
 	ds.p.safely("dispatch "+ev.Type, func() { ok = ds.win.DispatchEvent(target, ev) })
 	ds.smilTrigger(target, ev.Type, key) // SMIL event-based begin/end (smil.go)
+	if ds.ipage != nil {
+		ds.ipageEvent(target, ev, key) // internal page channel (internalchannel.go)
+	}
 	return ok && !ev.DefaultPrevented()
 }
 

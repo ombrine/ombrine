@@ -205,6 +205,8 @@ const (
 	opToPropertyKeyObj  // obj key -> obj key' (TypeError first if obj is nullish)
 	opCaseJump          // r t : v -> ; jump to t if v === locals[r] (switch case test)
 	opArrayLit          // n : v1..vn -> array (literal without holes or spreads, 1 <= n <= maxArrayLit)
+	opSwitchScan        // r t : -> ; switch dispatch over locals[r] with switches[t] (vm_switch.go)
+	opSwitchResume      // r t i : -> ; opSwitchScan from case i
 
 	// Superinstructions. The peephole pass (fuse) overwrites the opcode of
 	// the first instruction of a common pair; the operands and the second
@@ -300,6 +302,8 @@ var opInfo = [numOps]opDesc{
 	opResolveName: {"resolvename", 1}, opGetRef: {"getref", 1}, opPutRef: {"putref", 2},
 	opToPropertyKeyObj: {"topropertykeyobj", 0}, opCaseJump: {"casejump", 2},
 	opArrayLit:     {"arraylit", 1},
+	opSwitchScan:   {"switchscan", 2},
+	opSwitchResume: {"switchresume", 3},
 	opFThisGetProp: {"f:this+getprop", 0}, opFArgGetProp: {"f:getarg+getprop", 1}, opFLocalGetProp: {"f:getlocal+getprop", 1},
 	opFLocalLocal: {"f:getlocal+getlocal", 1}, opFLocalInt: {"f:getlocal+int", 1}, opFArgLocal: {"f:getarg+getlocal", 1},
 	opFLocalArg: {"f:getlocal+getarg", 1}, opFArgArg: {"f:getarg+getarg", 1}, opFArgInt: {"f:getarg+int", 1},
@@ -473,6 +477,7 @@ type FuncCode struct {
 	descs         []*scopeDesc
 	templates     []*templateSite
 	regexps       []*regexpSite
+	switches      []*switchTable // opSwitchScan tables (immutable, shared by clones)
 	globals       []*globalDecls
 	nparams       int // formal parameter slots (args area size)
 	length        int // function .length

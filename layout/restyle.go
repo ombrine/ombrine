@@ -314,7 +314,7 @@ func (t *Tree) patchItems(b *Box, items []ditem, before map[*Box]nodes, fresh ma
 				op = 0
 			}
 			it.opacity = math.Min(op, 1)
-			it.blend = blendOp(cs.MixBlendMode)
+			it.blend = uint8(blendOp(cs.MixBlendMode))
 			it.filters = cs.Filter
 			it.mask = b.kind != kindInline && b.kind != kindText && (cs.ClipPath.Kind == css.ShapeURL || cs.MaskLayers() != nil)
 		}
@@ -363,7 +363,7 @@ func dlStyleEq(a, b *css.ComputedStyle) bool {
 	return a.ZIndex == b.ZIndex && a.Order == b.Order && a.Visibility == b.Visibility &&
 		a.PointerEvents == b.PointerEvents && a.Position == b.Position &&
 		(a.Opacity >= 1) == (b.Opacity >= 1) && a.MixBlendMode == b.MixBlendMode &&
-		(len(a.Filter) > 0) == (len(b.Filter) > 0) && a.ClipPath.Kind == b.ClipPath.Kind &&
+		(len(a.Filter) > 0) == (len(b.Filter) > 0) && (len(a.BackdropFilter) > 0) == (len(b.BackdropFilter) > 0) && a.ClipPath.Kind == b.ClipPath.Kind &&
 		(a.MaskLayers() != nil) == (b.MaskLayers() != nil) && a.Isolation == b.Isolation &&
 		hasTransform(a) == hasTransform(b) && a.Clip.Auto == b.Clip.Auto &&
 		(a.OutlineWidth > 0 && a.OutlineStyle != css.BorderStyleNone) == (b.OutlineWidth > 0 && b.OutlineStyle != css.BorderStyleNone) &&

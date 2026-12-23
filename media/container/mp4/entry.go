@@ -123,12 +123,14 @@ func parseVideoEntry(tr *track, typ uint32, b []byte) error {
 		}
 	case fourcc("av01"):
 		tr.t.Codec = media.CodecAV1
-		cfg, ok := child(kids, fourcc("av1C"))
-		if !ok || len(cfg) < 4 {
-			return errInvalid("av01 sample entry without av1C")
+		// FFmpeg with -movflags empty_moov writes an empty av1C (the
+		// encoder's sequence header is not known yet): accept it; the
+		// decoder takes the sequence header from the first key frame.
+		tr.t.CodecString = "av01"
+		if cfg, ok := child(kids, fourcc("av1C")); ok && len(cfg) >= 4 && cfg[0]&0x80 != 0 {
+			tr.t.Config = clone(cfg)
+			tr.t.CodecString = av1CodecString(cfg)
 		}
-		tr.t.Config = clone(cfg)
-		tr.t.CodecString = av1CodecString(cfg)
 	default:
 		// Unsupported codec: reported with an empty Codec so the pipeline
 		// can skip it.

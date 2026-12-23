@@ -26,6 +26,8 @@ type TrueType struct {
 	hmtx        rd
 	numHMetrics int
 
+	size int // bytes of font data retained
+
 	cmaps []cmapSub
 
 	postOnce sync.Once
@@ -37,26 +39,35 @@ type TrueType struct {
 // Records pointing outside the data are skipped and truncated tables
 // clamped; the first record of a tag wins.
 func readTables(data []byte) (map[string]rd, bool) {
+	t, _, ok := readTablesExtent(data)
+	return t, ok
+}
+
+// readTablesExtent is readTables that also returns the end of the last
+// byte the directory and its tables cover.
+func readTablesExtent(data []byte) (map[string]rd, int, bool) {
 	d := rd(data)
 	off := 0
 	if len(d) >= 16 && string(d[:4]) == "ttcf" {
 		off = d.u32i(12)
 	}
 	if !d.has(off, 12) {
-		return nil, false
+		return nil, 0, false
 	}
 	switch d.u32(off) {
 	case 0x00010000, 0x74727565 /* true */, 0x4F54544F /* OTTO */ :
 	default:
-		return nil, false
+		return nil, 0, false
 	}
 	n := min(d.u16(off+4), 512)
 	tables := make(map[string]rd, n)
+	end := off + 12
 	for i := 0; i < n; i++ {
 		r := off + 12 + 16*i
 		if !d.has(r, 16) {
 			break
 		}
+		end = max(end, r+16)
 		tag := string(d[r : r+4])
 		to, tn := d.u32i(r+8), d.u32i(r+12)
 		if _, dup := tables[tag]; dup || to >= len(d) {
@@ -64,9 +75,13 @@ func readTables(data []byte) (map[string]rd, bool) {
 		}
 		tn = min(tn, len(d)-to)
 		tables[tag] = d[to : to+tn : to+tn]
+		end = max(end, to+tn)
 	}
-	return tables, len(tables) > 0
+	return tables, end, len(tables) > 0
 }
+
+// DataSize returns the bytes of font data the parsed font keeps.
+func (f *TrueType) DataSize() int { return f.size }
 
 // ParseTrueType parses a TrueType or OpenType font program (the first font
 // of a collection). The returned font may keep a reference to data, which
@@ -76,11 +91,19 @@ func ParseTrueType(data []byte) (f *TrueType, err error) {
 	if len(data) > MaxFontSize {
 		return nil, ErrTooLarge
 	}
-	tables, ok := readTables(data)
+	tables, end, ok := readTablesExtent(data)
 	if !ok {
 		return nil, ErrFormat
 	}
-	f = &TrueType{tables: tables}
+	if waste := len(data) - end; waste > 64<<10 && waste > len(data)/4 {
+		// bytes after the last table (padding) are not kept alive by the
+		// parsed font: keep a copy of what the directory covers
+		data = append([]byte(nil), data[:end]...)
+		if tables, _, ok = readTablesExtent(data); !ok {
+			return nil, ErrFormat
+		}
+	}
+	f = &TrueType{tables: tables, size: len(data)}
 
 	cffData := tables["CFF "]
 	var sf *sfnt.Font

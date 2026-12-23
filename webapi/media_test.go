@@ -177,6 +177,8 @@ func TestTextTrackCues(t *testing.T) {
 	  tt.addCue(c1);
 	`)
 	e.Expect("[tt.cues.length, tt.cues.getCueById('one') === c1, c1.track === tt, c1.line, c1.position, c1.align].join()", "1,true,true,auto,auto,center")
+	// track lists are iterable (indexed getter: @@iterator is Array.prototype.values)
+	e.Expect("[[...v.textTracks].length, v.textTracks[0] === tt, [...v.audioTracks].length, typeof v.videoTracks[Symbol.iterator]].join()", "1,true,0,function")
 	e.Expect("(() => { const f = c1.getCueAsHTML(); return f.childNodes.length + ':' + f.firstChild.outerHTML + ':' + f.lastChild.outerHTML; })()",
 		`3:<b>Hello</b>:<span title="Bob">bye</span>`)
 	waitJS(t, e, "v.readyState === 4")
@@ -259,7 +261,7 @@ func TestMediaSourceRealWebM(t *testing.T) {
 	}
 	e.Expect("R.ms.join(' ')", "sourceopen:open:0 updatestart:true:0 update:false:1 updateend:false:1 sourceended:ended:1")
 	t.Log(e.String("R.start"))
-	e.Expect("[a.readyState, a.duration.toFixed(2), log.join(' ')].join()", "4,1.01,a:loadstart:0 a:durationchange:1 a:durationchange:1 a:loadedmetadata:1 a:loadeddata:4 a:canplay:4 a:canplaythrough:4")
+	e.Expect("[a.readyState, a.duration.toFixed(2), log.join(' ')].join()", "4,1.02,a:loadstart:0 a:durationchange:1 a:durationchange:1 a:loadedmetadata:1 a:loadeddata:4 a:canplay:4 a:canplaythrough:4")
 }
 
 // TestMediaYouTubeSurface checks the API surface the YouTube player

@@ -17,12 +17,22 @@ Contracts:
 Note: media/codec/audio/audio.go was (re)written by the pipeline agent at 13:59 on 2026-12-23; if the audio
 agent had created it seconds earlier, its content was overwritten: please re-add anything missing.
 
+## Status (media follow-ups, 2026-12-23)
+Items marked DONE are resolved: VP8 in media/all; MP3 MSE segment parser (audio/mpeg without a codecs
+parameter, as Chromium); x-matroska codec lists verified against Chromium 156 (oracle media/canplaytype-matroska;
+H.264 rows need a registered H.264 decoder, i.e. the hw/all import below); MSE duration extended after
+appends; Opus pre-skip trimmed without advancing the PTS (after Flush the first packet's PTS is the base, the
+pipeline's 80 ms seek pre-roll and target trimming handle convergence); MediaCapabilities smooth from
+support.Smooth. Still open: the HWCODEC hw/all import and hw.Capabilities() for powerEfficient; the pipeline
+does not call audio.CodecDelaySetter (audio.go says it does; calling it would double-trim MSE frames that the
+frame processor already trimmed with DiscardFront).
+
 ## Requests from the video agent (for the pipeline agent, media/support + media/all)
 
-- media/support: add video/x-matroska and audio/x-matroska as progressive-only (MSE false), allowing
+- DONE: media/support: add video/x-matroska and audio/x-matroska as progressive-only (MSE false), allowing
   h264/hevc/aac/mp3/flac/pcm codecs (Chromium: canPlayType "maybe"/"probably", isTypeSupported false).
   The webm container already registers both MIME types.
-- media/all: blank-import media/container/mp4, media/container/webm, media/codec/video/vp9,
+- DONE: media/all: blank-import media/container/mp4, media/container/webm, media/codec/video/vp9,
   media/codec/video/av1 once they exist (they register from init).
 - video.SupportsCodecString(s) answers vp09/av01/avc1 entries from each decoder's registered Caps
   (profiles, bit depths); support can delegate to it.
@@ -33,10 +43,10 @@ agent had created it seconds earlier, its content was overwritten: please re-add
   video track is missing from Tracks() (ffprobe and Chromium see both). `BROWSERGO_MEDIA_DIR=testdata/oracle/media
   go test ./media/pipeline -run TestRealFiles -v` logs the tracks.
 - media/all registers every container and codec (blank imports); webapi imports it.
-- media/container/mp3: no NewSegmentParser, so MediaSource.isTypeSupported('audio/mpeg') is false
+- DONE: media/container/mp3: no NewSegmentParser, so MediaSource.isTypeSupported('audio/mpeg') is false
   (Chromium: true; MSE "MPEG audio byte stream format", with generated timestamps: mse.SourceBuffer
   already handles generateTimestamps for audio/mpeg and audio/aac).
-- media/container/webm segment parser: Opus block timestamps are shifted by -CodecDelay (first
+- DONE: media/container/webm segment parser: Opus block timestamps are shifted by -CodecDelay (first
   block at -6.5 ms). Chromium's WebM byte stream parser keeps block timestamps (buffered 0–1.021 s
   for testdata/oracle/media/tone.webm; ours 0–1.0145 s after partial append window trimming) and
   discards the codec delay in the decoder. Oracle case media/mse-opus shows the difference.
@@ -44,13 +54,53 @@ agent had created it seconds earlier, its content was overwritten: please re-add
   decoder reuses it across Decode calls (the pipeline queued aliases, so playback skipped 60% of
   the audio and ended early). The pipeline now copies each buffer; please document the contract
   ("valid until the next Decode call") in audio.go.
-- Pipeline: after video.New / NewWithOptions, if the decoder implements video.ContainerColorSetter call
+- DONE: Pipeline: after video.New / NewWithOptions, if the decoder implements video.ContainerColorSetter call
   SetContainerColor(track.Color) before Configure (AV1 implements it; streams with unspecified colour then
   use the container's colr/Colour values).
-- media/codec/video: no VP8 decoder, so canPlayType('video/webm; codecs="vp8"') is "" (Chromium
+- DONE: media/codec/video: no VP8 decoder, so canPlayType('video/webm; codecs="vp8"') is "" (Chromium
   "probably"); oracle case media/canplaytype lists it with audio/mpeg MSE (known failure).
 - media/pipeline/zz_dbg_test.go is an empty scratch leftover of the pipeline agent: delete it.
 - Opus in WebM/MP4: the first packet's PTS is -CodecDelay (-pre-skip, about -6.5 ms); the Opus decoder trims
   CodecDelay so output starts at 0. The MSE coded frame processing must not drop that packet for starting
   before appendWindowStart = 0 (Chromium keeps partially-in-window audio frames and trims them, and treats
   the codec delay as preroll). AAC/MP3 priming samples from MP4 edit lists also arrive with negative PTS.
+- DONE: media/support MediaCapabilities.decodingInfo (updated by the video agent): software decode speed on a
+  16-thread Zen3 with 8 decoder threads: VP9 1080p30 8-bit ~165 fps, 10-bit ~123; AV1 1080p30 8-bit and
+  10-bit ~71 fps, 720p ~107. Both are smooth up to 1080p30; for 1080p60 prefer VP9 (AV1 has little
+  headroom); above 1080p answer smooth=false for AV1 and be cautious for VP9 (1440p ok, 2160p no).
+- DONE: webapi/media_mse.go runAppend: after a successful append, if the highest end timestamp of any SourceBuffer
+  exceeds ms.duration, run the duration change algorithm (ms.setDuration(highestEnd)) as MSE coded frame
+  processing requires; Chromium does this (oracle media/mse-opus: durationAfterAppend 1.02 vs ours 1.01).
+  The webm parser now keeps raw Opus block timestamps (buffered matches Chromium), so that case's
+  known-failure text about webm shifting timestamps is stale.
+- DONE: media/codec/audio/opus (audio agent): containers now follow Chromium (WebM: raw block timestamps, first Opus
+  packet at 0; MP4: edit list applied, first packet at -pre-skip). Behave like Chromium's AudioDiscardHelper:
+  trim max(Track.CodecDelay, OpusHead pre-skip) samples from the front at stream start but do NOT advance the
+  output PTS by the trimmed amount (remove `pts += samplesToDur(skip)` in output()); PTS then advances only by
+  samples output; after Flush/seek discard SeekPreRoll of output; DiscardPadding trims the end. See media/README.md.
+
+## From HWCODEC (seat 10, 2026-12-23): OS/hardware video codecs
+- media/all: blank-import `browser/media/codec/video/hw/all`. It imports the OS backends (Media Foundation,
+  VideoToolbox; Linux VA-API/V4L2 via the Linux seat's hw/all/all_linux.go), installs the Go VP9/AV1 decoders
+  as fallbacks and calls hw.Install(), which registers H.264 and HEVC decoders (video.Register/RegisterCaps)
+  and the H.264 encoder (video.RegisterEncoder) with the capabilities found at start-up. MSE/MP4 avc1/hvc1 and
+  YouTube avc1 then decode through video.New as usual; caps (profiles, max size) feed canPlayType and
+  isTypeSupported through the registered Caps.
+- Pipeline: no change needed beyond the import. For real-time use (WebRTC), create decoders with
+  `hw.NewDecoder(codec, hw.DecoderOptions{Options: o, LowLatency: true})`.
+- media/support MediaCapabilities.decodingInfo: `hw.Capabilities()` says whether a codec has a hardware path
+  (Accel == hw.AccelHardware) for powerEfficient/smooth answers.
+- DONE: media/all: add `_ "browser/media/codec/video/vp8"` (the VP8 decoder exists now: 62/62 libvpx vectors bit-exact);
+  then canPlayType('video/webm; codecs="vp8"') becomes "probably" and the "no VP8 decoder" note above is obsolete.
+
+## From LEAD-PC (rtc/pc), 2026-12-23: for WEB-MEDIA (media/mstream)
+- Leak in `Track.RemoveVideoSink` / `RemoveAudioSink` (track.go): removing the last sink leaves
+  `t.vsinks = append(t.vsinks[:i:i], t.vsinks[i+1:]...)`, a zero-length, zero-capacity slice that
+  still points at the old backing array, so the removed sink stays reachable for as long as the
+  track lives. Seen as every closed RTCPeerConnection being retained while the page kept its
+  camera/microphone track (heap dump: track -> 16-byte sink array -> sender pipeline -> PC).
+  rtc/pc now registers a separately allocated shim that it unlinks on stop, so PCs are freed, but
+  any other consumer (media elements, MediaRecorder, webaudio) is still pinned. Fix: set the field
+  to nil when the result is empty, or copy into a fresh slice (`slices.Delete` + `clear` of the tail
+  keeps the copy-on-write snapshots held by delivering goroutines intact only if a new array is
+  allocated, so prefer allocating).

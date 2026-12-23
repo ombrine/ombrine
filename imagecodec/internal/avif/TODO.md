@@ -91,20 +91,47 @@
   names starting with av1-), AV1_VECTOR filters; the oracle md5 files come from
   `ffmpeg -c:v libdav1d -i X -noautoscale -fps_mode passthrough -f framemd5 -` (scratch scripts, not in the
   repo).
-- Threading (VideoOptions.Threads): tiles of a tile group decode concurrently (per-worker decoder copies);
-  the post filters run row-parallel (loop filter bands per pass, CDEF bands with saved boundary rows, LR
-  stripes, superres rows; post/parallel.go, results identical to serial, tested). No frame-level
-  threading yet: single-tile streams use one core for the block decode.
-- Video speed notes: on SVT-AV1 content with global motion, mc.BlockWarp is ~35% of a single-threaded
-  profile (request for the MC agent: faster warp filter); then block inter filters (~20%), loop filter,
-  CDEF. Frame arrays, post-filter buffers and frame buffers are recycled between frames (~0.4 MB and ~15
-  allocations per 720p frame).
+- Threading (VideoOptions.Threads > 1, pipeline.go; design 2026-12-23): within a frame, entropy
+  decoding and reconstruction are split. Parsing (symbol decoder, CDF adaptation, mode info, MV
+  prediction, coefficients) never reads reconstructed samples, so each tile's parse runs ahead and
+  records per superblock row a compact block list (blockRec: modes, refs, warp params, palette
+  colors/maps; MVs stay in the frame mode-info arrays) and the nonzero coefficients (packed
+  eob/txType header + value<<10|pos); reconstruction (intra/inter prediction, inverse transforms)
+  replays them. Recon of SB (r, c) waits for parse of row r past c and recon of row r-1 past c+1
+  (intra above-right reaches at most 64 samples into the next 64/128 SB; inter/OBMC read only
+  references and parsed mode info), i.e. a wavefront per tile. Tasks (per tile: one parse, one recon
+  per SB row; per 64-row band: loop filter V/H per plane, CDEF directions, CDEF per plane; per LR
+  stripe and plane: restoration) go into one list in priority order with ready-predicates; idle
+  workers take the first ready task and only recon tasks block (on tasks already started), so it
+  cannot deadlock (a stall would be reported as an error). The post filters run as band tasks behind
+  recon through post.Rows (see av1/post), so a frame finishes almost as soon as its last SB row is
+  reconstructed. Exceptions: frames with allow_intrabc (intrabc reads the current frame) keep the
+  interleaved mode with tile parallelism; superres frames and frames split over several tile groups
+  run the whole-frame post.Apply (row-parallel, post/parallel.go). The motion field projection
+  (7.9.2) runs in parallel over 8-row bands (MAX_OFFSET_HEIGHT is 0, so bands are independent).
+  Workers are goroutines of the Decode call, all joined before it returns: no goroutine outlives a
+  call, nothing to leak on Close; Stop and errors abort through the scheduler. Race-checked (-race on
+  a 19-vector subset at threads 2/3/8 and the 720p bench clip at 8).
+- Frame-level threading: decided against for now. It needs per-row progress tracking on reference
+  frames and either adds output delay (frames decoded ahead) or breaks the synchronous Decode
+  contract; the intra-frame pipeline already reaches the target (1080p30 > 60 fps on 8 threads) with
+  zero added delay, so Decode stays synchronous and Flush has nothing extra to return. Revisit for 4K
+  or single-tile high-bitrate streams, where one tile's parse becomes the critical path (~6 ms per
+  1080p tile per frame here).
+- Video speed notes (single thread, 1080p 8-bit bench clip, 2026-12-23 profile): inter prediction
+  ~51% (mc horizontal 4-lane kernel ~14%, packed vertical ~9%, compound Average ~6%, warp ~6%), post
+  filters ~23% (loop filter ~11%, CDEF ~12%), residual/itx ~9%, mode info parse ~7%, coefficients +
+  symbol decoder ~5%. Frame arrays, post-filter buffers and frame buffers are recycled between frames.
 - Video fps (BenchmarkVideoDecode, $AV1_BENCH; park_joy 150 frames, libaom cpu-used 6, 2x1 tiles,
-  ~2.4 Mb/s; lab host with 12 threads at 1-min load ~10.5, so indicative only), threads 1/4/8:
-  1080p 8-bit 12.9/23.9/31.4, 1080p 10-bit 12.3/20.3/23.8, 720p 8-bit 28.7/47.4/49.2. Scaling beyond
-  ~2.5x is limited by the 2 tiles (block decode is ~75% of a frame; post filters scale with threads).
-- Possible later work for video: frame-level threading (dav1d style, needs per-row progress on reference
-  frames), Annex B input, operating point selection / output of all layers.
+  ~2.4 Mb/s; lab host with 16 threads), threads 1/4/8:
+  before the pipeline (1-min load 4-9): 1080p 8-bit 16.6/27.1/27.8, 1080p 10-bit 17.9/31.7/31.4,
+  720p 8-bit 28.3/46.6/48.2;
+  with the pipeline (load 6-7): 1080p 8-bit 17.4/53.7/70.9, 1080p 10-bit 16.5/52.6/71.6, 720p 8-bit
+  31.0/93.0/106.9. At 8 threads ~15% of worker time is idle (wavefront ramp-up/down at frame
+  boundaries); the per-tile parse spans ~55% of the frame time.
+- Possible later work for video: overlapping the next frame's parse with the current frame's
+  reconstruction tail (needs per-row reference progress), faster single-thread kernels (see av1/mc and
+  av1/post), Annex B input, operating point selection / output of all layers.
 - Truncated input: a frame whose OBUs/tile sizes run past the data is never returned (ErrTruncated). A tile
   whose symbol decoder reads more than 16 bits past its data (conformance allows none, 8.2.4) also fails as
   truncated; this stops garbage/zero-padded tiles early (a 64-byte 4096x4096 frame fails in ~50 ms instead
@@ -214,6 +241,15 @@
 - The dav1d harness that produced the golden hashes is a scratch dev tool (not in the repo); genCase-style
   generators in dav1d_test.go document the inputs. dav1d's LR kernels skip the bottom context rows for
   stripes shorter than 8 or odd heights, so those generated cases are restricted to what decode can produce.
+- Band pipeline (rows.go, 2026-12-23): post.Rows runs the same filters per 64-luma-row band so the
+  core can schedule them right behind reconstruction: LoopFilterV(b, p) once bands b and b+1 are
+  reconstructed, LoopFilterH(b, p) after V of bands b-1 and b (it also saves the CDEF boundary snapshot
+  of band b and the LR lines of stripe boundary b+1, which later stages need unfiltered),
+  CdefDirections(b) after luma H of bands b and b+1, Cdef(b, p) after that and H of bands b, b+1 in
+  plane p, Restore(s, p) after Cdef of bands s-1 and s. Results equal Apply exactly
+  (TestRowsMatchApply: random topological orders, serial and concurrent). Superres frames are
+  rejected (whole-frame Apply). The loop filter skips the columns inside a transform block (no edge
+  there) instead of testing each 4x4 position.
 - Spec package: SUPERRES_SCALE_MASK is defined locally in post.go (missing from av1/spec).
 - Hostile-input bounds (2026-12-23): one frame per Decode (a second frame
   header or a temporal delimiter inside a frame is an error, so repeated
@@ -263,9 +299,9 @@
   harness is a scratch dev tool built from dav1d's mc_tmpl.c, warpmv.c, wedge.c and tables.c, not in the
   repo; set MC_DUMP_DIR to make TestMatchesDav1d write its inputs. FuzzBlockInter, FuzzBlockWarp,
   FuzzWarpEstimation and FuzzMaskBlend compare with the reference too.
-- Request for av1core: set mc.Plane.BitDepth = 8 for 8-bit reference planes (refPlane in predict.go).
-  It enables the four-lane horizontal kernels in BlockInter (compound and masked predictions);
-  BlockInterPixels already infers it from bd. Optional: without it everything stays bit-exact, just slower.
+- mc.Plane.BitDepth (optional hint, set by refPlane in predict.go): 8 enables the four-lane horizontal
+  kernels in BlockInter (compound and masked predictions); BlockInterPixels infers it from bd. Without it
+  everything stays bit-exact, just slower.
 - Speed: kernels are generated (mc/gen.go -> kernels_gen.go, `go generate`); two outputs per 64-bit
   multiply (two 32-bit lanes in one int64), and for 8-bit samples four outputs per multiply in the
   horizontal stage (AV1 taps are all even, so halved taps keep each sum in 16 bits); the 2D intermediate
@@ -274,6 +310,15 @@
   inside the plane, phase-0 horizontal stages as shifts, stack scratch only. BlockWarp does two taps per
   multiply (tap pairs packed as one int64, the dot product read from the middle 32 bits), reads the
   reference in place and packs the intermediate rows in place.
+  Speed on one Zen3 core (8-bit, ns per call): BlockInterPixels 8x8 int/h/v/hv 55/167/265/349, 16x16
+  85/531/818/1108, 64x64 351/7.5k/10.9k/14.6k; compound 8x8 hv+hv+Average 760, 64x64 31.7k; Average
+  8x8/64x64 100/5.1k; MaskBlendCompound 8x8 luma 139, 4:2:0 249; BlockWarp 8x8 765; WarpEstimation 75.
+  Single-thread decode of the bench clips, same core code with the old and the new mc: 1080p30 8-bit
+  14.4 -> 16.8 fps, 10-bit 14.7 -> 15.5 fps, 720p30 8-bit 24.8 -> 30.8 fps.
   Possible later wins: three 21-bit lanes for 10/12-bit horizontal filtering and for the 8-bit vertical
   stage, fusing the compound average into the second prediction's vertical pass, a dedicated scaled
   kernel (now one 8-tap sum per sample), caching SetupShear across the 8x8 blocks of one warped block.
+  Share of a single-thread 1080p 8-bit bench decode (2026-12-23, after the core's threading work):
+  hQb6 13.9%, vQI6 9.4%, Average 5.5%, warp (warpH + filter) 6.3%, hIb6/hQ6/vQP6 ~2.5% each, hQcopy
+  1.8%. With 8 threads the core is CPU-bound (~85% busy), so these kernels are now the main lever for
+  more multi-thread headroom too.

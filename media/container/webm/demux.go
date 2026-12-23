@@ -585,7 +585,6 @@ func (d *Demuxer) lastKeyBefore(pos int64, t time.Duration, vt *trackInfo) (time
 			if err != nil {
 				break
 			}
-			pts -= vt.t.CodecDelay
 			if pts > t {
 				break
 			}

@@ -11,6 +11,7 @@ import (
 	"browser/dom"
 	"browser/gfx"
 	"browser/platform"
+	"browser/webapi"
 )
 
 // Contenteditable editing.
@@ -20,7 +21,8 @@ import (
 // selection. While an editing host is focused, keys edit its DOM:
 //
 //   - insertText (typed characters, IME-less commits), insertFromPaste
-//     (plain text; line breaks become <br>), with the space handling of
+//     (sanitized HTML, or plain text whose line breaks become <br>; after
+//     the paste ClipboardEvent, clipevents.go), with the space handling of
 //     browsers (a space that would collapse is a no-break space until a
 //     character follows it);
 //   - insertParagraph (Enter): splits the block around the caret; inline
@@ -413,19 +415,15 @@ func (ds *docState) ceKey(host *dom.Node, k platform.KeyEvent, isChar bool) bool
 		ds.p.dirty = true
 		return true
 	case op == opCopy:
-		ds.copySelection()
+		ds.clipCopySelection(false) // clipevents.go
 		return true
 	case op == opCut:
-		if ds.copySelection() {
+		if ds.clipCopySelection(true) && ds.ceValid(host) {
 			ds.ceDelete(host, false, false, "deleteByCut")
 		}
 		return true
 	case op == opPaste:
-		if cb := ds.p.cfg.Clipboard; cb != nil {
-			if t, err := cb.ReadClipboard(); err == nil && t != "" {
-				ds.ceInsertText(host, t, "insertFromPaste")
-			}
-		}
+		ds.cePaste(host) // clipevents.go
 		return true
 	case op == opUndo, op == opRedo:
 		ds.ceHistory(host, op == opRedo) // editundo.go
@@ -479,14 +477,20 @@ func (ds *docState) ceKey(host *dom.Node, k platform.KeyEvent, isChar bool) bool
 // ceEdit runs one editing command at host: a cancelable beforeinput, the
 // DOM change (op reports whether it changed anything), then input.
 func (ds *docState) ceEdit(host *dom.Node, inputType, data string, hasData bool, op func() bool) {
+	ds.ceEditT(host, inputType, data, hasData, nil, op)
+}
+
+// ceEditT is ceEdit with the events' dataTransfer (insertFromPaste).
+func (ds *docState) ceEditT(host *dom.Node, inputType, data string, hasData bool, dt *webapi.DragData, op func() bool) {
 	detail := func() *InputDetail {
-		return &InputDetail{InputType: inputType, Data: data, HasData: hasData, IsComposing: ds.composing()}
+		return &InputDetail{InputType: inputType, Data: data, HasData: hasData, IsComposing: ds.composing(), Transfer: dt}
 	}
 	bi := dom.NewEvent("beforeinput", true, true)
 	bi.Interface = "InputEvent"
 	bi.Composed = true
 	bi.Detail = detail()
-	if !ds.dispatch(host, bi) || !ds.ceValid(host) {
+	// execCommand edits fire no beforeinput (Input Events)
+	if ds.in.execCmd == 0 && !ds.dispatch(host, bi) || !ds.ceValid(host) {
 		return
 	}
 	hist := inputType == "historyUndo" || inputType == "historyRedo"
@@ -828,6 +832,11 @@ func ceSanitize(s string, lines bool) string {
 
 // ceInsertText inserts s at the caret (replacing the selection).
 func (ds *docState) ceInsertText(host *dom.Node, s, inputType string) {
+	ds.ceInsertTextT(host, s, inputType, nil)
+}
+
+// ceInsertTextT is ceInsertText with the events' dataTransfer.
+func (ds *docState) ceInsertTextT(host *dom.Node, s, inputType string, dt *webapi.DragData) {
 	paste := inputType == "insertFromPaste"
 	s = ceSanitize(s, paste)
 	if s == "" {
@@ -837,7 +846,7 @@ func (ds *docState) ceInsertText(host *dom.Node, s, inputType string) {
 	if paste {
 		data, hasData = "", false // Chromium: data null, the text is in dataTransfer
 	}
-	ds.ceEdit(host, inputType, data, hasData, func() bool {
+	ds.ceEditT(host, inputType, data, hasData, dt, func() bool {
 		changed, ok := ds.ceDeleteSelection(host)
 		if !ok {
 			return changed

@@ -31,7 +31,11 @@ type spatial struct {
 // trees of one document lineage (assign points it at the newest one).
 type spEnv struct {
 	t     *Tree
-	items int // length of the lineage's last display list (presizes the next)
+	items int    // length of the lineage's last display list (presizes the next)
+	cands [2]int // viewItems candidates of the lineage's last pass per slot (same)
+	// clipMemo is the clip bound memo of the passes over display lists
+	// (clipMemoMap)
+	clipMemo map[*clipNode]clipBound
 
 	// fixed boxes anchored in the document on one axis (anchor.go):
 	// cancel the viewport scroll on the other axis only
@@ -125,21 +129,31 @@ const (
 type ditem struct {
 	kind dkind
 	hit  bool
-	mask bool  // dPush: apply mask-image / clip-path: url() at the group
-	next int32 // the box's next item (displayList.indexItems; -1: none)
-	box  *Box
-	sp   *spatial
-	clip *clipNode
-	rect geom.Rect // border box / fragment rect in absolute layout coords
-	fr   *frag
-	ox   float64 // frag origin (absolute) for inline fragments
-	oy   float64
+	mask bool // dPush: apply mask-image / clip-path: url() at the group
+	// blend: dPush blend mode (a gfx.CompositeOp; uint8 to fit the
+	// header padding: items are rebuilt per layout and frame)
+	blend uint8
+	next  int32 // the box's next item (displayList.indexItems; -1: none)
+	box   *Box
+	sp    *spatial
+	clip  *clipNode
+	rect  geom.Rect // border box / fragment rect in absolute layout coords
+	fr    *frag
+	ox    float64 // frag origin (absolute) for inline fragments
+	oy    float64
 	// effects
 	opacity float64
-	blend   gfx.CompositeOp
 	filters []css.FilterFunc
-	bgBox   *Box    // dCanvas: box whose background is painted
 	inkP1   float64 // inkMargin + 1 (0: not computed yet)
+}
+
+// bgBox is the box whose background a dCanvas item paints (its box;
+// nil for other kinds).
+func (it *ditem) bgBox() *Box {
+	if it.kind == dCanvas {
+		return it.box
+	}
+	return nil
 }
 
 type displayList struct {
@@ -208,7 +222,7 @@ func (t *Tree) buildDisplayList() {
 	db.assign()
 	db.canvasBg = db.findCanvasBg()
 	if db.canvasBg != nil {
-		db.items = append(db.items, ditem{kind: dCanvas, box: db.canvasBg, sp: db.rootSp, bgBox: db.canvasBg,
+		db.items = append(db.items, ditem{kind: dCanvas, box: db.canvasBg, sp: db.rootSp,
 			rect: geom.RectXYWH(t.Root.ax, t.Root.ay, t.Root.W, t.Root.H)})
 	}
 	db.paintSC(t.Root)
@@ -285,7 +299,7 @@ func isStackingContext(b *Box) bool {
 	if cs.Position == css.PositionFixed || cs.Position == css.PositionSticky {
 		return true
 	}
-	if cs.Opacity < 1 || hasTransform(cs) || len(cs.Filter) > 0 || cs.Isolation == css.IsolationIsolate ||
+	if cs.Opacity < 1 || hasTransform(cs) || len(cs.Filter) > 0 || len(cs.BackdropFilter) > 0 || cs.Isolation == css.IsolationIsolate ||
 		cs.MixBlendMode != css.BlendModeNormal || cs.ClipPath.Kind != css.ShapeNone || len(cs.MaskImage) > 0 && cs.MaskImage[0] != nil {
 		return true
 	}
@@ -810,10 +824,12 @@ func (db *dlBuilder) pushEffects(b *Box) bool {
 	// blend paints what its content paints (and as a layer it would keep
 	// the tile cache from moving fixed content in it to the viewport
 	// layer: Tree.ScrollLayerSplitIn)
-	if op >= 1 && blend == gfx.SourceOver && len(cs.Filter) == 0 && !masked && !clipped && !b.isoGroup {
+	// backdrop-filter: the group's push filters what is painted below it
+	// (painter.applyBackdrop reads Box.Style.BackdropFilter)
+	if op >= 1 && blend == gfx.SourceOver && len(cs.Filter) == 0 && !masked && !clipped && !b.isoGroup && !hasBackdrop(b) {
 		return false
 	}
-	db.emit(ditem{kind: dPush, box: b, sp: b.sp, clip: b.clip, opacity: math.Min(op, 1), blend: blend, filters: cs.Filter, rect: borderRect(b), mask: masked})
+	db.emit(ditem{kind: dPush, box: b, sp: b.sp, clip: b.clip, opacity: math.Min(op, 1), blend: uint8(blend), filters: cs.Filter, rect: borderRect(b), mask: masked})
 	return true
 }
 
@@ -847,7 +863,7 @@ func (db *dlBuilder) boxItem(b *Box) {
 	}
 	if b == db.t.Root && db.canvasBg == b {
 		// background painted by the canvas item; border still painted
-		db.emit(ditem{kind: dBox, box: b, sp: b.sp, clip: b.clip, rect: borderRect(b), hit: hittable(b), bgBox: nil, opacity: -1})
+		db.emit(ditem{kind: dBox, box: b, sp: b.sp, clip: b.clip, rect: borderRect(b), hit: hittable(b), opacity: -1})
 		return
 	}
 	if b == db.canvasBg {

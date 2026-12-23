@@ -346,3 +346,54 @@ func TestUpgradedURLMixedImage(t *testing.T) {
 		t.Fatalf("script must not be upgraded (netload blocks it): %s", got)
 	}
 }
+
+// FetchStream applies the same per-hop policy as Fetch and hands over the
+// final body as a stream (media; security review 3, M1/M7): a chain
+// same-origin -> cross-origin -> same-origin stays opaque.
+func TestFetchStreamTainting(t *testing.T) {
+	big := strings.Repeat("x", 256<<10)
+	var a *site
+	b := newSite(t, func(s *site, w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/back" {
+			http.Redirect(w, r, a.URL+"/big", http.StatusFound)
+			return
+		}
+		w.Write([]byte(big))
+	})
+	a = newSite(t, func(s *site, w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/via-b" {
+			http.Redirect(w, r, b.URL+"/back", http.StatusFound)
+			return
+		}
+		w.Write([]byte(big))
+	})
+	l := netload.NewLoader()
+	ao := originOf(t, a.URL)
+	read := func(r *Response, st *netload.Stream) int {
+		n := len(r.Body)
+		if st != nil {
+			defer st.Close()
+			for {
+				p, err := st.Next()
+				n += len(p)
+				if err != nil {
+					break
+				}
+			}
+		}
+		return n
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	r, st, err := FetchStream(ctx, l, Request{URL: mustURL(t, a.URL+"/big"), Mode: NoCORS, Origin: ao})
+	if err != nil || r.Tainting != Basic || read(r, st) != len(big) {
+		t.Fatalf("same-origin stream: %v %v", r, err)
+	}
+	r, st, err = FetchStream(ctx, l, Request{URL: mustURL(t, a.URL+"/via-b"), Mode: NoCORS, Origin: ao})
+	if err != nil || r.Tainting != Opaque || !r.Redirected || read(r, st) != len(big) {
+		t.Fatalf("same->cross->same no-cors stream: tainting %v err %v", r.Tainting, err)
+	}
+	if _, st, err = FetchStream(ctx, l, Request{URL: mustURL(t, a.URL+"/via-b"), Mode: CORS, Origin: ao}); !IsPolicyError(err) || st != nil {
+		t.Fatalf("same->cross->same cors stream without ACAO: %v", err)
+	}
+}

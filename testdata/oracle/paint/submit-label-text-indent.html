@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>text-indent on an input type=submit label</title>
+<style>
+body{margin:20px;font-family:"DejaVu Sans",sans-serif}
+.wrap{position:relative;display:inline-block;width:90px;height:60px;background:#fff;border:1px solid #888}
+/* the site's pattern: the visible icon is a separate element; the submit's own label is pushed away with text-indent */
+#go{width:90px;height:60px;border:0;background:transparent;color:#ff00ff;font:bold 40px "DejaVu Sans",sans-serif;
+  text-indent:-1000px;line-height:1px;cursor:pointer}
+</style></head>
+<body>
+<div class="wrap"><input id="go" type="submit" value="Go"></div>
+<p>Expected: an empty white box (the label "Go" is indented 1000px to the left, out of the button).</p>
+</body></html>

@@ -84,10 +84,11 @@ func (b *Browser) initBrowse() {
 // chromeUIH is the chrome height in chrome px: tabs, toolbar and the
 // bookmarks bar when shown.
 func (b *Browser) chromeUIH() float64 {
+	h := chromeH + b.agentBarUIH() // agent_ui.go: the AI agent bar
 	if b.fx.barOn {
-		return chromeH + barH
+		return h + barH
 	}
-	return chromeH
+	return h
 }
 
 // browseShortcut handles the features' browser shortcuts (before the
@@ -123,6 +124,9 @@ func (b *Browser) browseKey(e platform.KeyEvent) bool {
 	if b.fx.edit != nil {
 		return b.editKey(e)
 	}
+	if b.permKey(e) { // permission.go: prompt bubble, screen picker
+		return true
+	}
 	if b.pw.bubble != nil && b.pwKey(e) { // passwords.go
 		return true
 	}
@@ -147,6 +151,9 @@ func (b *Browser) browseMouse(e platform.MouseEvent) bool {
 		}
 	}
 	if b.fx.edit != nil && b.editMouse(e) {
+		return true
+	}
+	if b.permMouse(e) { // permission.go: prompt, picker, capture icon and bar
 		return true
 	}
 	if b.pwMouse(e) { // passwords.go: key icon and save bubble
@@ -193,6 +200,7 @@ func (b *Browser) overlayRects() []geom.Rect {
 	if b.fx.edit != nil {
 		rs = append(rs, b.fx.edit.rect)
 	}
+	rs = append(rs, b.permRects()...)  // permission.go
 	if r, ok := b.pwBubbleRect(); ok { // passwords.go
 		rs = append(rs, r)
 	}
@@ -244,6 +252,7 @@ func (b *Browser) paintBrowse(dirty image.Rectangle) image.Rectangle {
 	b.paintSuggest(p)
 	b.paintBookmarkEditor(p)
 	b.paintPwBubble(p) // passwords.go
+	b.paintPerm(p)     // permission.go
 	b.paintMenus(p)
 	b.paintDrag(p)
 	return out

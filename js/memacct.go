@@ -774,7 +774,7 @@ func (w *memWalker) walkObject(o *Object) {
 
 func (w *memWalker) walkString(s *jsString) {
 	w.total += sizeString
-	if s.left != nil {
+	if s.left != nil && s.left != unitsLeaf {
 		w.str(s.left)
 		w.str(s.right)
 	}

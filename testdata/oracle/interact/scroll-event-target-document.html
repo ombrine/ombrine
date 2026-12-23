@@ -1,0 +1,19 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>scroll event target</title></head>
+<body style="margin:0">
+<div id="log" style="position:fixed;top:0;left:0;background:#ffe;font:14px monospace;padding:4px">no scroll yet</div>
+<div style="height:5000px;background:linear-gradient(#fff,#88f)"></div>
+<script>
+var seen = {};
+function rec(where, e) {
+  var t = e.target;
+  var k = where + ':' + (t === null ? 'null' : t === document ? 'document' : t === window ? 'window' : (t.nodeName || String(t)));
+  seen[k] = (seen[k] || 0) + 1;
+  document.getElementById('log').textContent = JSON.stringify(seen);
+  console.log('[SCROLLTARGET] ' + k);
+}
+document.addEventListener('scroll', function (e) { rec('doc-capture', e); }, true);
+window.addEventListener('scroll', function (e) { rec('win', e); });
+window.result = function () { return JSON.stringify(seen); };
+</script>
+</body></html>

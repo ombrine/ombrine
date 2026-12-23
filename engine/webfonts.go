@@ -156,7 +156,7 @@ const maxNotedFontFamilies = 64
 // the document's font database must be followed by a call.
 func (ds *docState) fontsChanged(families ...string) {
 	if ds.res != nil && ds.res.Engine.FontUnitsUsed() {
-		ds.res.InvalidateStyles() // ex/ch/cap/ic depend on the fonts
+		ds.res.InvalidateFontStyles() // the styles using ex/ch/cap/ic
 	}
 	if !ds.fontFamsAll {
 		for _, f := range families {

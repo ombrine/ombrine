@@ -30,7 +30,7 @@ Done (ui/browser.go, ui/features.go, ui/omnibox.go, cmd/browser):
 - Profile: `Config.Profile` (`-profile DIR`, `-private`, ErrLocked →
   in-memory fallback), Ctrl+D / star toggles a bookmark, Ctrl+H
   about:history, Ctrl+Shift+O about:bookmarks, Ctrl+Shift+Delete
-  about:settings (clear browsing data).
+  about:settings#clear-data (the Clear browsing data dialog).
 
 ## Left
 
@@ -132,7 +132,7 @@ Prefs live in `profile/prefs.go` (package doc there has the full summary):
   HomePage, StartupMode ("home"|"restore"|"blank"), DownloadDir,
   AskWhereToSave. Missing field you need: add it to Prefs (+ sanitize/default
   in DefaultPrefs) minimally and say so.
-- Per site (key = scheme + registrable domain, `profile.SiteKey(u)` /
+- Per site (key = canonical registrable domain, no scheme, like Chromium's `[*.]example.com`; `profile.SiteKey(u)` /
   `profile.NormalizeSite(s)`): `Site(key)`, `SetSite(key, SiteSettings)`
   (zero value removes), `UpdateSite(key, fn)`, `RemoveSite`, `Sites()`.
   `SiteSettings{JavaScript, Images, Popups, ContentBlocking Toggle; Zoom
@@ -302,9 +302,14 @@ Left:
   "download multiple files" prompts), save dialog for AskWhereToSave,
   Ctrl+J and the ☰ menu item open about:downloads. One download.Manager
   per profile, shared by its windows (dlReg); the last window closes it.
-- Open: the downloads button and bubble are not in the chrome keyboard
-  focus order / a11y tree (focus.go, a11y.go); the bubble is mouse + Escape
-  only.
+- The downloads button is in the toolbar Tab order and the chrome a11y
+  tree (axDownloads, Enter/Space or the AT default action opens the
+  bubble). Open: the bubble's rows are still mouse + Escape only (no
+  keyboard focus inside it, no a11y nodes for its rows).
+- Show in folder: platform/shell tries FileManager1, the portal's
+  OpenDirectory, then OpenFile on the folder (old portals); when all fail
+  the folder's file: listing opens in a new tab with a toast (bubble) or a
+  warning on about:downloads (engine/downloadspage.go).
 
 ## Browsing features (feat-browse, 2026-12-23)
 - suggest.go: address bar dropdown (history Suggest index with frecency,
@@ -345,8 +350,8 @@ Left:
   (`Config.Private`, cmd/browser -private) use the violet private theme.
   Pages get prefers-color-scheme through engine `Config.PrefersDark` /
   `Page.SetPrefersDark`.
-- There is no "New private window" command: a private window is a whole
-  -private process. When one exists, open it with `Config.Private`.
+- [Done 2026-12-23 (featfix-omni): "New private window" (Ctrl+Shift+N,
+  ⇧⌘N, app menu), see the private windows section below.]
 
 Fix (2026-12-23, settings agent): with the suggestion dropdown open,
 Enter on the default "what you typed" row for a single word searched
@@ -354,3 +359,114 @@ directly and skipped the DNS check for ambiguous input
 (TestAddressBarAmbiguousLookup, TestNeonUIAmbiguousLookupNotDropped).
 `acceptSuggestion` now sends that row (suggestItem.typed) through
 navigateInput; the explicit "search" row still searches.
+
+## Context menus, address bar menu, F7 prompt (featfix, 2026-12-23)
+- Page context menu (spellcheck.go pageMenuEntries, ctxmenu.go) follows
+  Chromium's sets: selection (Copy, Search <engine> for "…", Print), link
+  (new tab, new window, private window, Save link as, Copy link address),
+  image (new tab, Save image as, Copy image, Copy image address), page
+  (Back/Forward/Reload, Save as (Ctrl+S), Print, View page source
+  (Ctrl+U)), fields (spelling, Undo/Redo, edit commands).
+- Address bar menu (omniboxmenu.go): Cut, Copy, Paste, Paste and go /
+  Paste and search, Delete, Select all; right click, Menu key, Shift+F10.
+- F7 asks "Turn on caret browsing?" with "Don't ask again" (prefs section
+  "caretBrowsing"); turning it off never asks.
+- "Save link as…", "Save image as…" and "Save as…" always open the save
+  dialog (download.Request.SaveAs); the default folder is never bare $HOME
+  (xdg-user-dirs pointing at $HOME means ~/Downloads, created on demand);
+  image names take the extension of the real or sniffed type.
+- Open: "Save as…" saves the page by fetching
+  its URL again (HTML only, no "complete page"). "Copy image" needs an
+  image clipboard (`WriteClipboardImage(png)`): only platform/x11 has it
+  (see platform/TODO.md); other backends hide the entry. No "Copy link
+  text", "Copy link to highlight", "Paste as plain text" or Undo in the
+  address bar.
+
+## Omnibox redirects, private windows, session history, new tab page (featfix-omni, 2026-12-23)
+- Inline completion after a redirect: the engine records a visit with its
+  redirect source (`History.AddRedirected`), a typed mark of the source
+  counts for the destination (wikipedia.org -> www.wikipedia.org).
+  `buildSuggestions` makes the best inline-completable candidate the
+  default even below a better non-inline match (Chromium's HistoryURL
+  provider) and, while the input is within the host, completes the host
+  root (`hostRootMatch`) instead of a page under it.
+- Private windows (windows.go, private.go): `app.priv` is the shared
+  `profile.OpenPrivate` profile and loader of the private windows of a
+  regular run (created by the first, closed with everything in it by the
+  last; a later private window starts empty). A tab moved out of a
+  private window stays private; Ctrl+N from a private window opens a
+  regular window. "Private" chip right of the shield, "(Private)" in the
+  window title. A -private run is private as a whole. Not done: the
+  private profile has its own (empty, in-memory) bookmarks; Chromium
+  shows and edits the regular bookmarks in incognito.
+- Session history (tabsession.go): `sessWatch` caches each page's
+  `SessionHistory` (tab.x.sess) on every URL/back-forward change; the
+  session file keeps up to profile.MaxSessionHistory entries per tab;
+  restore, discarded-tab reload and Ctrl+Shift+T use
+  `engine.Page.RestoreHistory` (a traversal: no history visit).
+- New tab page (newtab.go, engine/newtabpage.go): tabs the user opens
+  load about:newtab (empty address bar, focus stays there); tabs opened
+  for something else do not. Open: windows opened to show a link
+  (ctxmenu.go openLinkWindow) first load the new tab page, so it ends up
+  in their back list; they should open without it.
+
+## Camera, microphone and screen capture UI (PERM-UI, videoconferencing seat 14, 2026-12-23)
+
+Files: permission.go (prompt bubble, wiring, site-info helpers), screenpicker.go (getDisplayMedia
+picker), capturebar.go (tab badge, address-bar capture icon and menu, sharing bar). Engine side:
+engine/permissions.go, engine/capture.go (Config.OnPermissionRequest / OnCaptureState,
+Page.CaptureState / StopCapture / StopDisplayCapture).
+
+### PERM-UI hooks (one-line call-outs in shared files)
+- browser.go `Browser` struct: `perm permUI` field.
+- browser.go `newPage`: `b.permConfigure(t, &cfg)` after `b.pwConfigure`.
+- browser.go `loop` ticker: `b.permTick()` after `b.downloadsTick()`.
+- browser.go `paintChrome`: `b.paintCaptureIcon(p)` after `b.paintKeyIcon(p)`.
+- browse.go `browseKey`: `if b.permKey(e) { return true }` before the password bubble.
+- browse.go `browseMouse`: `if b.permMouse(e) { return true }` before `b.pwMouse`.
+- browse.go `overlayRects`: `rs = append(rs, b.permRects()...)`.
+- browse.go `paintBrowse`: `b.paintPerm(p)` after `b.paintPwBubble(p)`.
+- tabstrip.go `paintTab`: `b.paintTabCaptureBadge(p, t, ix, iy)` after the tab icon.
+
+### Requests
+- siteinfo.go owner: add Camera and Microphone rows (Ask/Allow/Block) to the site-info popup
+  for http(s) pages, from `b.sitePermissionRows()` and applied with `b.setSitePermission(kind, v)`
+  (permission.go; revoking while the device is in use stops the tab's capture). Show "In use"
+  when `Live`.
+- hover card (hovercard.go): optionally a "Using your camera" line from `b.tabCapture(t)`.
+
+### Left
+- The capture icon shares the right end of the address bar with the key and zoom indicators;
+  the address text is not clipped short of it (same as the key icon).
+- The picker has no scroll bar: more sources than fit are reached with the arrow keys.
+- Thumbnails of "This tab" are the frame the engine took at request time (no live preview).
+
+## AI agent control, attached mode (agent_*.go, MCP sub-agent C, 2026-12-23)
+
+Done: about:settings section `agent-control` (agent_prefs.go: enable,
+port, token + Regenerate, `claude mcp add` line, upload folder, sessions
+with Disconnect, last 50 audit entries; prefs extra "agentControl"),
+HTTP server lifecycle on 127.0.0.1 (agent_ctl.go), approval and
+elevation prompts, the agent bar, fullscreen pill, tab marker and their
+a11y nodes (agent_ui.go), agent.Host over the regular windows' tabs
+(agent_host.go), headed stdio mode (`Config.AgentStdio`).
+
+Hooks (one line each): browser.go (Config.AgentStdio, Browser.ag,
+initAgent/closeAgent/agentRunDone in run, agentConfigure/
+agentPageCreated in newEnginePage, agentTabClosed in closeTab,
+agentMouse/agentKey first in handleMouse/handleKey, agentPreRender and
+paintAgentOverlay in render, paintAgentBar in paintChrome), browse.go
+(chromeUIH adds the bar), tabstrip.go (paintAgentTabMark), theme.go
+(the fixed colAgent* colours), a11y.go (agentAXNodes in buildChrome),
+focus.go (agent* names in activateChrome).
+
+Left:
+- The bar's buttons are in the a11y tree and pressable by assistive
+  technologies, but not in the chrome's keyboard focus cycle (F6/Tab).
+- Pages created while agent control is off get no recorder tracer
+  (frame/long-task timings start with pages created after enabling);
+  console/network/dialogs work for every tab.
+- The prompt is shown in the window the user used last only.
+- mcp: stdio sessions keep the label given at creation ("stdio
+  client"); the bar would show the client's name if ServeStdio set it
+  from the first clientInfo.

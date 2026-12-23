@@ -39,7 +39,7 @@ func siteKindOf(u string) siteKind {
 	case "http":
 		return siteInsecure
 	case "about":
-		if strings.EqualFold(u, "about:blank") {
+		if strings.EqualFold(u, "about:blank") || u == newTabURL {
 			return siteNone
 		}
 		return siteInternal

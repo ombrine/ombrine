@@ -147,9 +147,10 @@
   leaves) would make those calls allocation-free.
 
 ## Request from engine (compositor-thread scrolling, threadscroll agent, 2026-12-23)
-- A non-allocating listener check, e.g. `(*Node).HasListener(typ string) (any, nonPassive bool)` or
-  `ListenersIfAny() *ListenerList` returning nil without rare data: engine/compositor.go walks every box
-  for wheel listeners and `Listeners()` allocates rare data for each element it asks.
+- DONE (engine compositor round 2, small hunk in events.go, for review): `(*Node).ListenersIfAny()`
+  (nil without rare data) and `WheelListenerGen()` (a process-wide count of wheel/mousewheel listener
+  registrations, bumped in `ListenerList.Add`): engine/compositor.go keys its cached wheel regions on it
+  instead of re-walking the boxes every 250 ms.
 
 ## Requests from engine (password manager, engine/autofill.go)
 
@@ -162,3 +163,9 @@
   HTMLMediaElement::SupportsFocus when controls show; tabIndex reflects 0). The engine's media
   keyboard shortcuts use the focused media element (engine/media.go mediaKey; it falls back to the
   last used element meanwhile).
+
+## Form state bumps (2026-12-23, style invalidation)
+- SetChecked/SetSelected/SetIndeterminate no longer bump the unrecorded version for same-value
+  assignments (React re-assigns `checked` each render: 71 full restyles on a vercel blog page).
+  Real changes still bump; a per-element state notification (StateChecked) would let the style
+  resolver restyle only the affected elements (needs layout/a11y to agree, see css/TODO.md).

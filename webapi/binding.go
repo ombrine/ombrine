@@ -66,7 +66,15 @@ type Class struct {
 	unforgeable []unforgeableMember
 	// unscopables is the prototype's @@unscopables object (Unscopable).
 	unscopables *js.Object
+	// pristine keeps the member functions as defined (before page script
+	// can replace them) for the interfaces a Window implements: another
+	// realm's operation called with this Window as `this` runs them
+	// (forwardWindow).
+	pristine map[string]pristineMember
 }
+
+// pristineMember is a member's operation (fn) or accessor (get, set).
+type pristineMember struct{ fn, get, set *js.Object }
 
 // unforgeableMember is one [LegacyUnforgeable] attribute (get, set) or
 // operation (value).
@@ -282,6 +290,63 @@ func (cl *Class) forwardForeign(c *Call, member string, setter bool) (js.Value, 
 	return w.importValue(from, res), true
 }
 
+// forwardWindow runs member on `this` when it is w's WindowProxy of
+// another same-origin window: the operation or attribute runs in that
+// window with its own (pristine) implementation. WebIDL's brand check
+// accepts any realm's Window, and the operation acts on that Window
+// (frame.contentWindow.setTimeout.bind(window) schedules on window, as in
+// browsers; ad scripts take clean timers from a hidden iframe this way).
+func (cl *Class) forwardWindow(c *Call, member string, setter bool) (js.Value, bool) {
+	w := cl.W
+	o := c.This.Object()
+	if o == nil {
+		return js.Undefined, false
+	}
+	h, ok := o.Host().(*windowProxyHost)
+	if !ok || h.w != w || h.target == nil || h.target == w || !w.sameOriginWith(h.target) {
+		return js.Undefined, false
+	}
+	t := h.target
+	tcl := t.classes[cl.Name]
+	if tcl == nil || t.global == nil || !(tcl.global == t.global || tcl.JS.InstanceOf(t.global)) {
+		return js.Undefined, false
+	}
+	args := make([]js.Value, len(c.Args))
+	for i, a := range c.Args {
+		args[i] = t.importValue(w, a)
+	}
+	var res js.Value
+	var err error
+	pm, ok := tcl.pristine[member]
+	fn := pm.fn
+	switch {
+	case !ok:
+	case setter:
+		fn = pm.set
+		if len(args) > 1 {
+			args = args[:1]
+		}
+	case fn == nil:
+		fn = pm.get
+		args = nil
+	}
+	t.enter()
+	if fn != nil {
+		res, err = t.rt.Call(fn.Value(), t.global.Value(), args...)
+	} else if ok && setter {
+		res = js.Undefined // readonly attribute: the assignment is ignored
+	} else {
+		// [LegacyUnforgeable] members (window, document, location, top)
+		// are non-configurable own properties of the global
+		res, err = t.callHelper("forward", tcl.members().Value(), js.String(member), js.Bool(setter), t.global.Value(), t.NewArray(args...))
+	}
+	t.exit()
+	if err != nil {
+		c.Throw(w.foreignError(t, err))
+	}
+	return w.importValue(t, res), true
+}
+
 func (cl *Class) branded(member string, fn Fn) Fn { return cl.brandedKind(member, false, fn) }
 
 // brandedSet is branded for an attribute setter.
@@ -309,6 +374,9 @@ func (cl *Class) brandedKind(member string, setter bool, fn Fn) Fn {
 		}
 		if o == nil || o.Host() == nil || !cl.JS.InstanceOf(o) {
 			if v, ok := cl.forwardForeign(c, member, setter); ok {
+				return v
+			}
+			if v, ok := cl.forwardWindow(c, member, setter); ok {
 				return v
 			}
 			if !cl.Is(o) {
@@ -400,6 +468,19 @@ func arity(length int, fn Fn) Fn {
 func (cl *Class) defineOp(o *js.Object, name string, length int, fn js.NativeFunc) {
 	f := cl.W.rt.NewFunction(name, length, fn)
 	o.DefineDataProperty(name, f.Value(), true, true, true)
+	cl.keepPristine(name, pristineMember{fn: f})
+}
+
+// keepPristine records m for forwardWindow when cl is an interface that
+// a Window implements.
+func (cl *Class) keepPristine(name string, m pristineMember) {
+	if cl.Name != "Window" && cl.Name != "EventTarget" {
+		return
+	}
+	if cl.pristine == nil {
+		cl.pristine = make(map[string]pristineMember)
+	}
+	cl.pristine[name] = m
 }
 
 // members is the object holding the interface's regular attributes and
@@ -425,6 +506,7 @@ func (cl *Class) defineAttr(o *js.Object, name string, get, set js.NativeFunc) {
 		s = rt.NewFunction("set "+name, 1, set)
 	}
 	o.DefineAccessor(name, g, s, true, true)
+	cl.keepPristine(name, pristineMember{get: g, set: s})
 }
 
 // Getter adds a read-only accessor.
@@ -982,7 +1064,8 @@ func (w *Window) addIndexedIterators() {
 		if p == nil || cl.global != nil {
 			continue
 		}
-		if name != "HTMLFormElement" {
+		// (indexed getters without an item() operation are listed by name)
+		if name != "HTMLFormElement" && name != "TextTrackList" && name != "AudioTrackList" && name != "VideoTrackList" {
 			if _, ok := p.OwnDataValue(js.StrKey("item")); !ok {
 				continue
 			}

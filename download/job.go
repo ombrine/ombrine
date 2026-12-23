@@ -46,6 +46,9 @@ type job struct {
 	overwrite bool   // the user chose to replace an existing file
 	kept      bool   // the user accepted the warning
 	final     bool   // finalize in progress or done
+	// execContent: the declared type or the content is a program
+	// (DangerOfContent), whatever the name says
+	execContent bool
 
 	etag, lastMod string
 	resumable     bool // byte ranges + validator + GET + known length
@@ -62,7 +65,7 @@ func (j *job) snapshot() Item {
 	it.CanPause = j.running && it.State == StateInProgress && !j.paused && it.Waiting == ""
 	it.CanResume = it.State == StatePaused || it.State == StateFailed && j.retryable() && j.tmp != "" && j.resumable
 	it.CanRetry = !j.running && (it.State == StateFailed || it.State == StateCancelled) && j.retryable()
-	it.Executable = it.Name != "" && IsExecutable(it.Name)
+	it.Executable = it.Name != "" && IsExecutable(it.Name) || j.execContent
 	return it
 }
 
@@ -501,10 +504,23 @@ func (j *job) fetch(ctx context.Context, offset int64) (*netload.Response, *netl
 // complete handles the end of a successful transfer.
 func (j *job) complete(gen int) {
 	m := j.m
+	// the content decides too (DangerOfContent): a streamed download had
+	// no body yet when it was named
+	m.mu.Lock()
+	tmp, name, sniff := j.tmp, j.it.Name, j.it.Warning == WarnNone && !j.kept && !j.execContent
+	m.mu.Unlock()
+	var head []byte
+	if sniff && tmp != "" {
+		head = fileHead(tmp)
+	}
 	m.mu.Lock()
 	if j.gen != gen {
 		m.mu.Unlock()
 		return
+	}
+	if sniff && j.it.Warning == WarnNone && !j.kept && DangerOfContent(name, "", head) != DangerNone {
+		j.execContent = true
+		j.it.Warning = WarnDangerous
 	}
 	j.running = false
 	j.it.Speed = 0

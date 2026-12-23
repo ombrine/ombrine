@@ -16,6 +16,24 @@ type codedFrame struct {
 
 func (f *codedFrame) end() time.Duration { return f.PTS + f.Duration }
 
+// frameOverhead is the memory a stored frame costs besides its payload:
+// its slot in the frames slice (88 bytes, plus append growth slack) and
+// the allocation header/rounding of its own Data. It is charged against
+// the SourceBuffer quota with the payload so that tiny frames cannot
+// retain far more memory than the quota allows (security review 3, M2:
+// 1-byte frames retained ~135 bytes each while 1 byte was charged).
+const frameOverhead = 160
+
+// cost is what a frame is charged against the quota.
+func (f *codedFrame) cost() int { return len(f.Data) + frameOverhead }
+
+// maxAppendWork bounds the frame visits and moves the overlap removal and
+// out-of-order insertion of one appendBuffer may spend (the common
+// sequential case costs O(1) per frame and never comes near it). A
+// stream that exceeds it is treated as a parse error (append error
+// algorithm) rather than blocking the page's event loop.
+const maxAppendWork = 1 << 26
+
 // TrackBuffer holds the coded frames of one track of a SourceBuffer
 // (MSE "track buffer"), in decode order. It is written on the event loop
 // (appendBuffer, remove) and read by the playback pipeline's decode
@@ -35,6 +53,20 @@ type TrackBuffer struct {
 
 	readers []*Reader
 	eos     bool // the MediaSource is ended (no more frames will come)
+
+	// Bounds over the stored frames, used to skip or narrow the overlap
+	// removal scans (they made appends quadratic: security review 3,
+	// M2). minPTS/maxPTS/maxEnd/maxFrameDur are exact or conservative
+	// (never narrower than the frames); minOff/maxOff bound PTS-DTS so
+	// a PTS range maps to a DTS (index) range. Recomputed exactly by
+	// every full pass.
+	minPTS, maxPTS, maxEnd time.Duration
+	maxFrameDur            time.Duration
+	minOff, maxOff         time.Duration
+
+	// work counts the frame visits/moves of the current append
+	// (reset by SourceBuffer.Append; see maxAppendWork).
+	work int
 }
 
 func newTrackBuffer(t *media.Track) *TrackBuffer {
@@ -117,7 +149,8 @@ func (tb *TrackBuffer) HighestEnd() time.Duration {
 	return e
 }
 
-// Bytes returns the coded bytes held.
+// Bytes returns the memory charged for the frames held: payload plus
+// frameOverhead per frame.
 func (tb *TrackBuffer) Bytes() int {
 	tb.mu.Lock()
 	defer tb.mu.Unlock()
@@ -132,7 +165,7 @@ func (tb *TrackBuffer) resetProcessing() {
 	tb.needRAP = true
 }
 
-// insert adds a frame keeping decode order, and returns its index.
+// insertLocked adds a frame keeping decode order.
 func (tb *TrackBuffer) insertLocked(f codedFrame) {
 	n := len(tb.frames)
 	if n == 0 || tb.frames[n-1].DTS <= f.DTS {
@@ -142,41 +175,129 @@ func (tb *TrackBuffer) insertLocked(f codedFrame) {
 		tb.frames = append(tb.frames, codedFrame{})
 		copy(tb.frames[i+1:], tb.frames[i:])
 		tb.frames[i] = f
+		tb.work += n - i
 	}
-	tb.bytes += len(f.Data)
+	tb.bytes += f.cost()
 	if f.Duration > tb.maxDur && f.Duration < 10*time.Second {
 		tb.maxDur = f.Duration
 	}
+	tb.widenLocked(&f, n == 0)
+}
+
+// widenLocked extends the bounds to cover f (first: the buffer was empty).
+func (tb *TrackBuffer) widenLocked(f *codedFrame, first bool) {
+	off := f.PTS - f.DTS
+	if first {
+		tb.minPTS, tb.maxPTS, tb.maxEnd = f.PTS, f.PTS, f.end()
+		tb.maxFrameDur = f.Duration
+		tb.minOff, tb.maxOff = off, off
+		return
+	}
+	tb.minPTS = min(tb.minPTS, f.PTS)
+	tb.maxPTS = max(tb.maxPTS, f.PTS)
+	tb.maxEnd = max(tb.maxEnd, f.end())
+	tb.maxFrameDur = max(tb.maxFrameDur, f.Duration)
+	tb.minOff = min(tb.minOff, off)
+	tb.maxOff = max(tb.maxOff, off)
+}
+
+// recomputeBoundsLocked recomputes the bounds exactly.
+func (tb *TrackBuffer) recomputeBoundsLocked() {
+	if len(tb.frames) == 0 {
+		tb.minPTS, tb.maxPTS, tb.maxEnd, tb.maxFrameDur, tb.minOff, tb.maxOff = 0, 0, 0, 0, 0, 0
+	}
+	for i := range tb.frames {
+		tb.widenLocked(&tb.frames[i], i == 0)
+	}
+	tb.work += len(tb.frames)
 }
 
 // removeWhereLocked removes the frames for which drop reports true, and
 // then the frames that depend on a removed one (up to the next random
 // access point in decode order). It reports whether anything was removed.
 func (tb *TrackBuffer) removeWhereLocked(drop func(f *codedFrame) bool) bool {
-	out := tb.frames[:0]
-	removed, depRemoved := false, false
-	for i := range tb.frames {
-		f := tb.frames[i]
-		if drop(&f) {
-			removed, depRemoved = true, true
-			tb.bytes -= len(f.Data)
+	return tb.removeSpanLocked(0, len(tb.frames), drop)
+}
+
+// removeSpanLocked is removeWhereLocked for the frames of decode index
+// [i0, i1): only those are tested with drop (the dependants of a removed
+// frame may lie beyond i1). The frames before the first removed one are
+// not moved.
+func (tb *TrackBuffer) removeSpanLocked(i0, i1 int, drop func(f *codedFrame) bool) bool {
+	fs := tb.frames
+	r := -1
+	for i := i0; i < i1; i++ {
+		if drop(&fs[i]) {
+			r = i
+			break
+		}
+	}
+	tb.work += max(r, i1) - i0
+	if r < 0 {
+		return false
+	}
+	out := fs[:r]
+	depRemoved := false
+	i := r
+	for ; i < len(fs); i++ {
+		f := &fs[i]
+		if i < i1 && drop(f) {
+			depRemoved = true
+			tb.bytes -= f.cost()
 			continue
 		}
 		if depRemoved {
 			if f.Key {
 				depRemoved = false
 			} else {
-				tb.bytes -= len(f.Data)
+				tb.bytes -= f.cost()
 				continue
 			}
 		}
-		out = append(out, f)
+		if i >= i1 {
+			break // nothing more to test or cascade: move the tail at once
+		}
+		out = append(out, *f)
 	}
-	for i := len(out); i < len(tb.frames); i++ {
-		tb.frames[i] = codedFrame{} // drop references
+	tb.work += i - r
+	if i < len(fs) {
+		n := copy(fs[len(out):], fs[i:])
+		tb.work += n
+		out = fs[:len(out)+n]
+	}
+	for k := len(out); k < len(fs); k++ {
+		fs[k] = codedFrame{} // drop references
 	}
 	tb.frames = out
-	return removed
+	// (the bounds stay conservative: removal never needs them narrower)
+	return true
+}
+
+// removePTSLocked removes the frames with lo <= PTS < hi for which drop
+// (if not nil) also reports true, and their dependants. The frames are
+// in decode order; PTS-DTS lies within [minOff, maxOff], so only the
+// decode index range of DTS in [lo-maxOff, hi-minOff) is tested.
+func (tb *TrackBuffer) removePTSLocked(lo, hi time.Duration, drop func(f *codedFrame) bool) {
+	if len(tb.frames) == 0 || hi <= lo || lo > tb.maxPTS || hi <= tb.minPTS {
+		return
+	}
+	dlo, dhi := satAdd(lo, -tb.maxOff), satAdd(hi, -tb.minOff)
+	fs := tb.frames
+	i0 := sort.Search(len(fs), func(i int) bool { return fs[i].DTS >= dlo })
+	i1 := sort.Search(len(fs), func(i int) bool { return fs[i].DTS > dhi })
+	tb.work += 2 * searchCost(len(fs))
+	tb.removeSpanLocked(i0, i1, func(o *codedFrame) bool {
+		return o.PTS >= lo && o.PTS < hi && (drop == nil || drop(o))
+	})
+}
+
+func searchCost(n int) int {
+	b := 1
+	for n > 1 {
+		n >>= 1
+		b++
+	}
+	return b
 }
 
 // removeRange implements the coded frame removal algorithm for one track
@@ -184,36 +305,36 @@ func (tb *TrackBuffer) removeWhereLocked(drop func(f *codedFrame) bool) bool {
 // next random access point.
 func (tb *TrackBuffer) removeRange(start, end time.Duration) {
 	tb.mu.Lock()
-	tb.removeWhereLocked(func(f *codedFrame) bool { return f.PTS >= start && f.PTS < end })
+	if tb.removeWhereLocked(func(f *codedFrame) bool { return f.PTS >= start && f.PTS < end }) {
+		tb.recomputeBoundsLocked()
+	}
 	tb.mu.Unlock()
 	tb.wake()
 }
 
 // add runs the overlap removal of the coded frame processing algorithm
-// and stores f.
+// and stores f. Each removal is a PTS range: it is skipped when no
+// stored frame can fall in it and otherwise narrowed to a decode index
+// range, so sequential appends cost O(1) per frame (security review 3,
+// M2: the full rescans made one 16 KiB append block for seconds).
 func (tb *TrackBuffer) add(f codedFrame) {
 	frameEnd := f.end()
 	tb.mu.Lock()
-	if !tb.lastDTSSet {
+	if !tb.lastDTSSet && len(tb.frames) > 0 && f.PTS < tb.maxEnd {
 		// a frame whose presentation interval contains the start of f:
 		// audio frames are removed (Chromium trims them; dropping the
 		// whole frame is the simple splice), video frames only when f
 		// starts within 1 µs of them (the remove window timestamp)
-		tb.removeWhereLocked(func(o *codedFrame) bool {
-			if o.PTS >= f.PTS || o.end() <= f.PTS {
-				return false
-			}
-			if tb.kind == media.KindAudio {
-				return true
-			}
-			return f.PTS < o.PTS+time.Microsecond
-		})
+		lo := satAdd(f.PTS, -tb.maxFrameDur)
+		if tb.kind != media.KindAudio {
+			lo = max(lo, f.PTS-time.Microsecond+1)
+		}
+		tb.removePTSLocked(lo, f.PTS, func(o *codedFrame) bool { return o.end() > f.PTS })
 	}
 	if tb.highestEndSet && tb.highestEnd <= f.PTS {
-		he := tb.highestEnd
-		tb.removeWhereLocked(func(o *codedFrame) bool { return o.PTS >= he && o.PTS < frameEnd })
+		tb.removePTSLocked(tb.highestEnd, frameEnd, nil)
 	} else if !tb.highestEndSet {
-		tb.removeWhereLocked(func(o *codedFrame) bool { return o.PTS >= f.PTS && o.PTS < frameEnd })
+		tb.removePTSLocked(f.PTS, frameEnd, nil)
 	}
 	tb.insertLocked(f)
 	tb.mu.Unlock()
@@ -252,15 +373,18 @@ func (tb *TrackBuffer) evict(need int, cur time.Duration) int {
 	const keepAhead = 10 * time.Second
 	tb.mu.Lock()
 	before := tb.bytes
-	// front: drop GOP by GOP while their frames all end before cur-keepBehind
-	for tb.bytes > before-need && len(tb.frames) > 0 {
-		// GOP = frames[0 .. next key)
-		j := 1
+	// front: drop GOP by GOP while their frames all end before
+	// cur-keepBehind (cut index found first, then one move: GOP-by-GOP
+	// moves were quadratic with all-key streams)
+	cut := 0
+	for tb.bytes > before-need && cut < len(tb.frames) {
+		// GOP = frames[cut .. next key)
+		j := cut + 1
 		for j < len(tb.frames) && !tb.frames[j].Key {
 			j++
 		}
 		ok := true
-		for k := 0; k < j; k++ {
+		for k := cut; k < j; k++ {
 			if tb.frames[k].end() > cur-keepBehind {
 				ok = false
 				break
@@ -269,10 +393,17 @@ func (tb *TrackBuffer) evict(need int, cur time.Duration) int {
 		if !ok {
 			break
 		}
-		for k := 0; k < j; k++ {
-			tb.bytes -= len(tb.frames[k].Data)
+		for k := cut; k < j; k++ {
+			tb.bytes -= tb.frames[k].cost()
 		}
-		tb.frames = append(tb.frames[:0], tb.frames[j:]...)
+		cut = j
+	}
+	if cut > 0 {
+		n := copy(tb.frames, tb.frames[cut:])
+		for k := n; k < len(tb.frames); k++ {
+			tb.frames[k] = codedFrame{}
+		}
+		tb.frames = tb.frames[:n]
 	}
 	// back: drop trailing GOPs that start after cur+keepAhead
 	for tb.bytes > before-need && len(tb.frames) > 0 {
@@ -284,7 +415,7 @@ func (tb *TrackBuffer) evict(need int, cur time.Duration) int {
 			break
 		}
 		for k := j; k < len(tb.frames); k++ {
-			tb.bytes -= len(tb.frames[k].Data)
+			tb.bytes -= tb.frames[k].cost()
 			tb.frames[k] = codedFrame{}
 		}
 		tb.frames = tb.frames[:j]
@@ -292,6 +423,9 @@ func (tb *TrackBuffer) evict(need int, cur time.Duration) int {
 		tb.lastDTSSet, tb.highestEndSet, tb.needRAP = false, false, true
 	}
 	freed := before - tb.bytes
+	if freed > 0 {
+		tb.recomputeBoundsLocked()
+	}
 	tb.mu.Unlock()
 	return freed
 }

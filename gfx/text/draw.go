@@ -235,7 +235,8 @@ func drawMaskedFn(c *gfx.Canvas, run ShapedRun, origin geom.Point, paint gfx.Pai
 		c.FillMask(p.mask, p.dx, p.dy, paint)
 		return
 	}
-	run8 := image.NewAlpha(bounds)
+	run8 := c.TempAlpha(bounds)
+	defer c.ReleaseTemp(run8)
 	for _, p := range ps {
 		r := p.mask.Rect.Add(image.Pt(p.dx, p.dy)).Intersect(bounds)
 		for y := r.Min.Y; y < r.Max.Y; y++ {

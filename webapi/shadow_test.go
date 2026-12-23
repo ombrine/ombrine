@@ -386,3 +386,26 @@ func TestCEReactionsNamedSetters(t *testing.T) {
 		`calls = 0; log = []; el.dataset.k = 'v'; var a = calls; delete el.dataset.k; a + ',' + calls + ',' + log.join('|')`, "1,2,data-k:null>v|data-k:v>null",
 	)
 }
+
+// TestShadowStyleSheetCSSOM: a connected <style> in a shadow root has a
+// CSSStyleSheet (consent managers build their UI in a closed shadow root
+// with style.sheet.insertRule), owned by that element alone even when
+// another element has the same text, listed in shadowRoot.styleSheets,
+// and its inserted rules style the shadow tree only.
+func TestShadowStyleSheetCSSOM(t *testing.T) {
+	e := newEnv(t, `<div id=h1></div><div id=h2></div><p id=out class=x>doc</p>`)
+	check(t, e,
+		`var r1 = h1.attachShadow({mode:'closed'}), r2 = h2.attachShadow({mode:'open'});
+		 r1.innerHTML = '<style></style><p class=x id=a>a</p>'; r2.innerHTML = '<style></style><p class=x id=b>b</p>';
+		 var s1 = r1.querySelector('style'), s2 = r2.querySelector('style');
+		 (s1.sheet instanceof CSSStyleSheet) + ' ' + (s1.sheet === s1.sheet) + ' ' + (s1.sheet !== s2.sheet) + ' ' + (s1.sheet.ownerNode === s1)`, "true true true true",
+		`s1.sheet.insertRule('.x{color:rgb(1, 2, 3)}'); s1.sheet.cssRules.length + ' ' + s2.sheet.cssRules.length`, "1 0",
+		`getComputedStyle(r1.getElementById('a')).color + ' ' + getComputedStyle(r2.getElementById('b')).color + ' ' + getComputedStyle(out).color`, "rgb(1, 2, 3) rgb(0, 0, 0) rgb(0, 0, 0)",
+		`r1.styleSheets.length + ' ' + (r1.styleSheets[0] === s1.sheet) + ' ' + document.styleSheets.length`, "1 true 0",
+		`var d = document.createElement('style'); var r3 = document.createElement('div').attachShadow({mode:'open'}); r3.appendChild(d); String(d.sheet)`, "null",
+		`s2.media = 'print'; var keep = s2.sheet; s2.setAttribute('media', 'screen'); (keep === s2.sheet) + ' ' + s2.sheet.media.mediaText`, "true screen",
+		`s1.textContent = '.x{color:rgb(4, 5, 6)}'; s1.sheet.cssRules.length + ' ' + getComputedStyle(r1.getElementById('a')).color`, "1 rgb(4, 5, 6)",
+		`s1.remove(); String(s1.sheet) + ' ' + getComputedStyle(r1.getElementById('a')).color`, "null rgb(0, 0, 0)",
+	)
+	noErrors(t, e)
+}

@@ -26,7 +26,7 @@ func (ds *docState) layoutTree() *layout.Tree {
 		return ds.tree
 	}
 	vp := ds.viewport()
-	if ds.tree != nil && ds.treeVer == ds.doc.Version && ds.treeRes == ds.resGen && ds.treeSheets == ds.sheetGen && ds.treeVP == vp {
+	if ds.tree != nil && ds.treeVer == ds.renderVer() && ds.treeRes == ds.resGen && ds.treeSheets == ds.sheetGen && ds.treeVP == vp {
 		return ds.tree
 	}
 	if ds.layoutBusy {
@@ -38,7 +38,7 @@ func (ds *docState) layoutTree() *layout.Tree {
 		ds.res.SetMedia(ds.mediaEnv())
 	}
 	ds.cbFlush() // keyed content-blocking selectors found since the last frame (contentblock.go)
-	ver, res, sheets, anim, img, font := ds.doc.Version, ds.resGen, ds.sheetGen, ds.animGen, ds.imgGen, ds.fontGen
+	ver, res, sheets, anim, img, font := ds.renderVer(), ds.resGen, ds.sheetGen, ds.animGen, ds.imgGen, ds.fontGen
 	var styleL, styleP uint64
 	ds.p.safely("style", func() { styleL, styleP = ds.res.Settle() })
 	stale := false // the previous tree may be half updated (a panic)
@@ -164,7 +164,7 @@ func (p *Page) wantsFrame() bool {
 		if ds.in.caretVisible() && ds.in.blinkPhase() != ds.in.paintedPhase {
 			return true
 		}
-		if ds.win.HasAnimationFrameCallbacks() || ds.doc.Version != ds.frameVer || ds.resGen != ds.frameRes ||
+		if ds.win.HasAnimationFrameCallbacks() || ds.renderVer() != ds.frameVer || ds.resGen != ds.frameRes ||
 			len(ds.in.scrollEvents) > 0 || ds.animPending || ds.animFull || ds.animationsRunning() || ds.smilDue() {
 			return true
 		}
@@ -407,7 +407,7 @@ func (p *Page) renderStep() {
 	animOnly := !p.dirty && ds.animPending && !ds.animFull
 	docs = p.allDocs()
 	for _, d := range docs {
-		if d.doc.Version != d.frameVer || d.resGen != d.frameRes || d.in.caretVisible() && d.in.blinkPhase() != d.in.paintedPhase {
+		if d.renderVer() != d.frameVer || d.resGen != d.frameRes || d.in.caretVisible() && d.in.blinkPhase() != d.in.paintedPhase {
 			animOnly = false
 		}
 		if d != ds && (d.animPending || d.animFull) {
@@ -418,7 +418,7 @@ func (p *Page) renderStep() {
 	// changed since the last frame (tile cache invalidation)
 	content := p.dirty
 	for _, d := range docs {
-		if d.doc.Version != d.frameVer || d.resGen != d.frameRes {
+		if d.renderVer() != d.frameVer || d.resGen != d.frameRes {
 			content = true
 		}
 		if d != ds && (d.animPending || d.animFull || d.in.caretVisible() && d.in.blinkPhase() != d.in.paintedPhase) {
@@ -438,8 +438,11 @@ func (p *Page) renderStep() {
 		if d != ds {
 			d.takeAnimDirty()
 		}
-		d.frameVer, d.frameRes = d.doc.Version, d.resGen
+		d.frameVer, d.frameRes = d.renderVer(), d.resGen
 		d.in.paintedPhase = d.in.blinkPhase()
+	}
+	if content || p.scrolled {
+		p.textFrame() // text mode (textgrid.go)
 	}
 	p.dirty, p.scrolled = false, false
 	if p.cfg.OnFrame == nil || tree == nil || p.hidden {
@@ -663,7 +666,7 @@ func (p *Page) WaitIdle(ctx context.Context) error {
 			nav := p.nav
 			p.mu.Unlock()
 			idle = ds != nil && nav == nil && (ds.loadFired || ds.aborted) && p.fetch.inflight.Load() == 0 &&
-				time.Since(p.busyUntil) > 30*time.Millisecond
+				time.Since(p.busyUntil) > 30*time.Millisecond && !p.comp.animating()
 			for _, d := range p.allDocs() {
 				if d.lazyCheckDue() {
 					idle = false // a rendering step decides which lazy images load

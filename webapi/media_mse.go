@@ -74,8 +74,17 @@ func (l *sbList) items() []*sourceBuffer {
 // attached in the realm that created it)
 var msURLs = struct {
 	sync.Mutex
-	m map[string]*mediaSource
-}{m: map[string]*mediaSource{}}
+	m     map[string]*mediaSource
+	perWn map[*Window]int // live entries per creating window
+}{m: map[string]*mediaSource{}, perWn: map[*Window]int{}}
+
+// MediaSource object URL table caps: per window, so that one page
+// cannot fill the table for every other tab (security review 3, M8),
+// and for the process.
+const (
+	maxMSURLsPerWindow = 4096
+	maxMSURLs          = 1 << 18
+)
 
 func lookupMediaSourceURL(u string) *mediaSource {
 	msURLs.Lock()
@@ -87,8 +96,9 @@ func lookupMediaSourceURL(u string) *mediaSource {
 func (w *Window) registerMediaSourceURL(ms *mediaSource) string {
 	u := "blob:" + w.effOrigin().Serialize() + "/" + newUUID()
 	msURLs.Lock()
-	if len(msURLs.m) < 1<<16 {
+	if len(msURLs.m) < maxMSURLs && msURLs.perWn[ms.w] < maxMSURLsPerWindow {
 		msURLs.m[u] = ms
+		msURLs.perWn[ms.w]++
 	}
 	msURLs.Unlock()
 	if w.blobURLs == nil {
@@ -103,7 +113,12 @@ func (w *Window) registerMediaSourceURL(ms *mediaSource) string {
 // window teardown).
 func revokeMediaSourceURL(u string) {
 	msURLs.Lock()
-	delete(msURLs.m, u)
+	if ms := msURLs.m[u]; ms != nil {
+		delete(msURLs.m, u)
+		if msURLs.perWn[ms.w]--; msURLs.perWn[ms.w] <= 0 {
+			delete(msURLs.perWn, ms.w)
+		}
+	}
 	msURLs.Unlock()
 }
 
@@ -134,7 +149,7 @@ func (m *mediaEl) attachMediaSource(ms *mediaSource) {
 	}
 	ms.el = m
 	m.ms = ms
-	m.player = m.newPlayer()
+	m.player = m.newPlayer(cleanProv())
 	ms.readyState = "open"
 	ms.started = false
 	ms.fire("sourceopen")
@@ -747,6 +762,13 @@ func (b *sourceBuffer) runAppend(data []byte) {
 			b.ms.endOfStreamError("decode")
 		}
 		return
+	}
+	// coded frame processing: media beyond the duration extends it
+	// (duration change algorithm with the group end timestamp)
+	if ms := b.ms; !b.removed && !math.IsNaN(ms.duration) {
+		if e := b.sb.HighestEnd(); e > 0 && e.Seconds() > ms.duration {
+			ms.setDuration(e.Seconds())
+		}
 	}
 	w.FireEvent(b, "update", false, false)
 	w.FireEvent(b, "updateend", false, false)

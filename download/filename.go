@@ -64,10 +64,10 @@ func SuggestFilename(in NameInput) string {
 		}
 	}
 	if n := usableName(in.Suggested); n != "" {
-		return EnsureSafeExtension(n, mime)
+		return fixImageExtension(EnsureSafeExtension(n, mime), mime)
 	}
 	if n := usableName(nameFromURL(in.URL)); n != "" {
-		return EnsureSafeExtension(n, mime)
+		return fixImageExtension(EnsureSafeExtension(n, mime), mime)
 	}
 	if h := hostFromURL(in.URL); h != "" {
 		if ext := ExtensionForMIME(mime); ext != "" && !strings.HasSuffix(strings.ToLower(h), ext) {
@@ -78,6 +78,85 @@ func SuggestFilename(in NameInput) string {
 		}
 	}
 	return EnsureSafeExtension(fallbackName, mime)
+}
+
+// fixImageExtension replaces the extension of an image file named after
+// its URL or download attribute when the response says it is another
+// image format: CDNs serve WebP or AVIF for ".jpg" URLs, and a WebP file
+// saved as "photo.jpg" does not open everywhere. Only image extensions are
+// replaced, only by the extension of a known image type.
+func fixImageExtension(name, mime string) string {
+	want := ExtensionForMIME(mime)
+	if !strings.HasPrefix(normalizeMIME(mime), "image/") || want == "" {
+		return name
+	}
+	ext := strings.ToLower(extOf(name))
+	if ext == "" || ext == want || !imageExtensions[ext] || sameImageExt(ext, want) {
+		return name
+	}
+	if n := SanitizeFilename(name[:len(name)-len(ext)] + want); n != "" {
+		return n
+	}
+	return name
+}
+
+// nameMIME is the type a download is named after: the declared type, or
+// for a body already received whose declared type is an image type, empty
+// or octet-stream, the image format its first bytes show (a server that
+// labels WebP as image/jpeg).
+func nameMIME(declared string, body []byte) string {
+	d := normalizeMIME(declared)
+	if len(body) == 0 || !(d == "" || d == "application/octet-stream" || strings.HasPrefix(d, "image/")) {
+		return declared
+	}
+	if s := sniffImage(body); s != "" {
+		return s
+	}
+	return declared
+}
+
+// sniffImage recognizes the common raster formats by signature (the
+// image patterns of the MIME Sniffing standard, plus AVIF).
+func sniffImage(b []byte) string {
+	has := func(p string) bool { return len(b) >= len(p) && string(b[:len(p)]) == p }
+	switch {
+	case has("\x89PNG\r\n\x1a\n"):
+		return "image/png"
+	case has("\xff\xd8\xff"):
+		return "image/jpeg"
+	case has("GIF87a"), has("GIF89a"):
+		return "image/gif"
+	case len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WEBP":
+		return "image/webp"
+	case has("BM"):
+		return "image/bmp"
+	case has("\x00\x00\x01\x00"):
+		return "image/x-icon"
+	case len(b) >= 12 && string(b[4:8]) == "ftyp" && (string(b[8:12]) == "avif" || string(b[8:12]) == "avis"):
+		return "image/avif"
+	}
+	return ""
+}
+
+// imageExtensions are the extensions fixImageExtension may replace.
+var imageExtensions = map[string]bool{".jpg": true, ".jpeg": true, ".jpe": true, ".jfif": true, ".png": true,
+	".apng": true, ".gif": true, ".webp": true, ".avif": true, ".bmp": true, ".ico": true, ".tif": true,
+	".tiff": true, ".heic": true, ".heif": true, ".jxl": true}
+
+// sameImageExt reports whether two extensions name the same format.
+func sameImageExt(a, b string) bool {
+	canon := func(e string) string {
+		switch e {
+		case ".jpeg", ".jpe", ".jfif":
+			return ".jpg"
+		case ".tif":
+			return ".tiff"
+		case ".apng":
+			return ".png"
+		}
+		return e
+	}
+	return canon(a) == canon(b)
 }
 
 // usableName sanitizes s and returns "" if nothing but '-' and '_' remains

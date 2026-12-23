@@ -73,10 +73,12 @@ func navigationAllowed(initiator, u *url.URL, topLevel bool) error {
 		if strings.EqualFold(initiator.Scheme, "file") {
 			return nil
 		}
-		if n := aboutName(initiator); topLevel && (n == "history" || n == "bookmarks") {
+		if n := aboutName(initiator); topLevel && (n == "history" || n == "bookmarks" || n == "downloads") {
 			// about:history / about:bookmarks list visited and saved
-			// file: pages (the user opened them before); not about:search,
-			// whose links come from the web
+			// file: pages (the user opened them before); about:downloads
+			// opens a download's folder when no file manager can
+			// (downloadspage.go); not about:search, whose links come from
+			// the web
 			return nil
 		}
 		return errBlockedFile

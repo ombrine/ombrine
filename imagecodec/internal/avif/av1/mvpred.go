@@ -845,59 +845,101 @@ func (d *decoder) addSample(deltaRow, deltaCol int) {
 func (d *decoder) motionFieldEstimation() {
 	f := &d.fh
 	fs := d.frame
-	clear(fs.MotionField)
 	if d.vs == nil {
+		clear(fs.MotionField)
 		return
 	}
 	for dst := LAST_FRAME; dst <= ALTREF_FRAME; dst++ {
 		d.mfRefToDst[dst] = d.getRelativeDist(f.OrderHint, f.OrderHints[dst])
 	}
+	// The projections to run, in order (whether a projection counts for
+	// refStamp only depends on the reference's properties).
+	var projs [5][2]int
+	np := 0
+	add := func(src, dstSign int) bool {
+		ok, data := d.mfProjectable(src)
+		if data {
+			projs[np] = [2]int{src, dstSign}
+			np++
+		}
+		return ok
+	}
 	lastIdx := f.ref_frame_idx[0]
 	curGoldOrderHint := f.OrderHints[GOLDEN_FRAME]
 	lastAltOrderHint := d.vs.refs[lastIdx&7].savedOrderHints[ALTREF_FRAME]
 	if lastAltOrderHint != curGoldOrderHint {
-		d.mfProject(LAST_FRAME, -1)
+		add(LAST_FRAME, -1)
 	}
 	refStamp := MFMV_STACK_SIZE - 2
 	if d.getRelativeDist(f.OrderHints[BWDREF_FRAME], f.OrderHint) > 0 {
-		if d.mfProject(BWDREF_FRAME, 1) {
+		if add(BWDREF_FRAME, 1) {
 			refStamp--
 		}
 	}
 	if d.getRelativeDist(f.OrderHints[ALTREF2_FRAME], f.OrderHint) > 0 {
-		if d.mfProject(ALTREF2_FRAME, 1) {
+		if add(ALTREF2_FRAME, 1) {
 			refStamp--
 		}
 	}
 	if d.getRelativeDist(f.OrderHints[ALTREF_FRAME], f.OrderHint) > 0 && refStamp >= 0 {
-		if d.mfProject(ALTREF_FRAME, 1) {
+		if add(ALTREF_FRAME, 1) {
 			refStamp--
 		}
 	}
 	if refStamp >= 0 {
-		d.mfProject(LAST2_FRAME, -1)
+		add(LAST2_FRAME, -1)
+	}
+	// MAX_OFFSET_HEIGHT is 0: a projection never leaves its band of 8
+	// rows of 8x8 blocks (64 luma rows), so bands are independent and are
+	// projected concurrently, each running the projections in order.
+	w8 := f.MiCols >> 1
+	h8 := f.MiRows >> 1
+	nb := (h8 + 7) >> 3
+	parallelFor(d.threads, nb, func(b int) {
+		y0, y1 := b*8, min(h8, b*8+8)
+		clear(fs.MotionField[min(y0*w8, len(fs.MotionField)):min(y1*w8, len(fs.MotionField))])
+		for _, p := range projs[:np] {
+			d.mfProject(p[0], p[1], y0, y1)
+		}
+	})
+	if h8*w8 < len(fs.MotionField) {
+		clear(fs.MotionField[h8*w8:])
 	}
 }
 
-// mfProject implements the projection process (7.9.2).
-func (d *decoder) mfProject(src, dstSign int) bool {
+// mfProjectable reports whether reference src is a valid projection
+// source (ok, the projection process does not exit early) and whether it
+// has stored motion to project (data).
+func (d *decoder) mfProjectable(src int) (ok, data bool) {
+	f := &d.fh
+	srcIdx := f.ref_frame_idx[src-LAST_FRAME] & 7
+	r := &d.vs.refs[srcIdx]
+	w8 := f.MiCols >> 1
+	h8 := f.MiRows >> 1
+	if r.miRows != f.MiRows || r.miCols != f.MiCols || r.frameType == INTRA_ONLY_FRAME || r.frameType == KEY_FRAME {
+		return false, false
+	}
+	m := r.motion
+	if m == nil || m.refFrames == nil || m.w8 != w8 || m.h8 != h8 ||
+		len(m.refFrames) < w8*h8 || len(m.mvs) < w8*h8 {
+		// No inter candidates stored: valid source, nothing projected.
+		return true, false
+	}
+	return true, true
+}
+
+// mfProject implements the projection process (7.9.2) for the rows y8 in
+// [y0, y1) of a source mfProjectable accepted with data.
+func (d *decoder) mfProject(src, dstSign, y0, y1 int) {
 	f := &d.fh
 	fs := d.frame
 	srcIdx := f.ref_frame_idx[src-LAST_FRAME] & 7
 	r := &d.vs.refs[srcIdx]
 	w8 := f.MiCols >> 1
 	h8 := f.MiRows >> 1
-	if r.miRows != f.MiRows || r.miCols != f.MiCols || r.frameType == INTRA_ONLY_FRAME || r.frameType == KEY_FRAME {
-		return false
-	}
 	m := r.motion
-	if m == nil || m.refFrames == nil || m.w8 != w8 || m.h8 != h8 ||
-		len(m.refFrames) < w8*h8 || len(m.mvs) < w8*h8 {
-		// No inter candidates stored: valid source, nothing projected.
-		return true
-	}
 	refToCur := d.getRelativeDist(f.OrderHints[src], f.OrderHint)
-	for y8 := 0; y8 < h8; y8++ {
+	for y8 := y0; y8 < y1; y8++ {
 		for x8 := 0; x8 < w8; x8++ {
 			i := y8*w8 + x8
 			srcRef := int(m.refFrames[i])
@@ -919,12 +961,11 @@ func (d *decoder) mfProject(src, dstSign int) bool {
 			// MotionFieldMvs[dst][posY8][posX8] for every dst is the
 			// projection of mv over refToDst[dst] / refOffset: keep mv and
 			// refOffset and project on use (mfProjection).
-			if o := posY8*w8 + posX8; o < len(fs.MotionField) {
+			if o := posY8*w8 + posX8; o < len(fs.MotionField) && posY8>>3 == y8>>3 {
 				fs.MotionField[o] = mfEntry{mv: m.mvs[i], refOffset: int8(refOffset)}
 			}
 		}
 	}
-	return true
 }
 
 // mfEntry is one position of the projected motion field (7.9.2): the

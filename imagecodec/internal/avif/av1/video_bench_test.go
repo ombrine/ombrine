@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// BenchmarkVideoDecode decodes each .ivf clip in $AV1_BENCH completely
+// BenchmarkVideoDecode decodes each av1-*.ivf clip in $AV1_BENCH completely
 // with 1, 4 and 8 threads and reports decoded frames per second:
 //
 //	AV1_BENCH=/dir go test -run '^$' -bench BenchmarkVideoDecode -benchtime 3x ./imagecodec/internal/avif/av1/
@@ -18,10 +18,11 @@ func BenchmarkVideoDecode(b *testing.B) {
 	if dir == "" {
 		b.Skip("AV1_BENCH not set")
 	}
-	paths, _ := filepath.Glob(filepath.Join(dir, "*.ivf"))
+	// The shared bench dir also holds VP9 clips: only av1-*.ivf.
+	paths, _ := filepath.Glob(filepath.Join(dir, "av1-*.ivf"))
 	sort.Strings(paths)
 	if len(paths) == 0 {
-		b.Skip("no .ivf clips in AV1_BENCH")
+		b.Skip("no av1-*.ivf clips in AV1_BENCH")
 	}
 	for _, path := range paths {
 		data, err := os.ReadFile(path)

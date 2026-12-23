@@ -26,6 +26,14 @@ type Provider interface {
 	Fonts() *text.FontDB
 }
 
+// ImageDensityProvider is optionally implemented by a Provider whose
+// <img> elements select srcset candidates: the current pixel density of
+// element n's image (HTML "current pixel density": its natural size is
+// the pixel size divided by it; 1 when no candidate density applies).
+type ImageDensityProvider interface {
+	ImageDensity(n *dom.Node) float64
+}
+
 // FrameProvider is optionally implemented by a Provider whose documents
 // can contain nested browsing contexts (<iframe>, <frame>). Layout checks
 // for it with a type assertion when painting a frame element.

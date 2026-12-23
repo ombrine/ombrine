@@ -2184,6 +2184,43 @@ type forInIter struct {
 	i     int
 	vals  []Value // fast path: the keys as strings (a shared enum cache)
 	shape *Shape  // fast path: obj's shape when the loop started
+	ver   uint32  // fast path: the shape's version then (dictionaries change in place)
+}
+
+// dictEnumKeys returns the enumerable string keys of a dictionary shape
+// (buildEnumCache), cached on the shape until its next change
+// (Shape.version). Its keys are never nil, which tells it apart from the
+// key-less caches Object.keys leaves on dictionaries.
+func dictEnumKeys(sh *Shape) *enumCache {
+	if e := sh.enum; e != nil && sh.enumVer == sh.version && e.keys != nil && len(e.keys) == len(e.vals) {
+		return e
+	}
+	e := buildEnumCache(sh)
+	sh.enum, sh.enumVer = e, sh.version
+	return e
+}
+
+// forInWithElems merges the present indices of o's elements with the
+// shape's enumerable keys e (whose array-index keys come first, sorted).
+func forInWithElems(rt *Runtime, o *Object, e *enumCache) ([]PropertyKey, error) {
+	keys := make([]PropertyKey, 0, len(o.elems)+len(e.keys))
+	j := 0
+	for i, v := range o.elems {
+		if err := rt.tick(int64(i)); err != nil {
+			return nil, err
+		}
+		if v.kind == kindEmpty {
+			continue
+		}
+		for ; j < e.nIdx; j++ {
+			if n, _ := arrayIndex(e.keys[j].name); n > uint32(i) {
+				break
+			}
+			keys = append(keys, e.keys[j])
+		}
+		keys = append(keys, idxKey(uint32(i)))
+	}
+	return append(keys, e.keys[j:]...), nil
 }
 
 func (vm *vm) forInStart(v Value) (Value, error) {
@@ -2197,10 +2234,11 @@ func (vm *vm) forInStart(v Value) (Value, error) {
 		return Undefined, err
 	}
 	it.obj = o
-	// fast path: an ordinary object with only named properties (non-dict
-	// shape) whose prototypes contribute no enumerable keys: the keys are
-	// the shape's enum cache
-	if o.ex == nil && len(o.elems) == 0 && !o.shape.dict && o.shape.idxKeys == 0 {
+	// fast path: an ordinary object whose prototypes contribute no
+	// enumerable keys: its own keys are unique, no seen set is needed. The
+	// shape's part is its enum cache (for a dictionary, valid until it
+	// changes), merged with the elements' indices
+	if o.ex == nil {
 		fast := true
 		depth := 0
 		for p := o.proto; p != nil; p = p.proto {
@@ -2210,8 +2248,17 @@ func (vm *vm) forInStart(v Value) (Value, error) {
 			}
 		}
 		if fast {
-			e := o.shape.enumKeys()
-			it.keys, it.vals, it.shape = e.keys, e.vals, o.shape
+			var e *enumCache
+			if o.shape.dict {
+				e = dictEnumKeys(o.shape)
+			} else {
+				e = o.shape.enumKeys()
+			}
+			if len(o.elems) == 0 {
+				it.keys, it.vals, it.shape, it.ver = e.keys, e.vals, o.shape, o.shape.version
+			} else if it.keys, err = forInWithElems(rt, o, e); err != nil {
+				return Undefined, err
+			}
 			return Value{kind: kindInternal, ref: it}, nil
 		}
 	}
@@ -2253,7 +2300,7 @@ func (vm *vm) forInStart(v Value) (Value, error) {
 
 func (vm *vm) forInNext(iv Value) (Value, bool, error) {
 	it := iv.ref.(*forInIter)
-	if it.vals != nil && it.obj.shape == it.shape && it.i < len(it.vals) {
+	if it.vals != nil && it.obj.shape == it.shape && it.shape.version == it.ver && it.i < len(it.vals) {
 		// unchanged shape: every key is still present
 		it.i++
 		return it.vals[it.i-1], false, nil

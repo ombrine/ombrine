@@ -30,8 +30,42 @@ func SerializeChildren(n *dom.Node) string {
 		return ""
 	}
 	var sb strings.Builder
+	sb.Grow(childrenSizeHint(n))
 	serializeChildren(&sb, n)
 	return sb.String()
+}
+
+// childrenSizeHint estimates the length of n's children serialization
+// (escaping aside), so that the builder is allocated once instead of
+// growing by doubling: scripts read innerHTML of large subtrees in event
+// handlers (amazon.fr: ~0.6 GB of builder growth per run).
+func childrenSizeHint(n *dom.Node) int {
+	const maxHint = 64 << 20
+	root := childrenRoot(n)
+	size := 0
+	for c := root.FirstChild; c != nil && size < maxHint; {
+		switch c.Type {
+		case dom.ElementNode:
+			size += 2*len(c.LocalName) + 5
+			for i := range c.Attrs {
+				size += len(c.Attrs[i].Name) + len(c.Attrs[i].Value) + 4
+			}
+		default:
+			size += len(c.Data) + 7
+		}
+		if c.FirstChild != nil {
+			c = c.FirstChild
+			continue
+		}
+		for c != nil && c != root && c.NextSibling == nil {
+			c = c.Parent
+		}
+		if c == root || c == nil {
+			break
+		}
+		c = c.NextSibling
+	}
+	return min(size+size/16, maxHint)
 }
 
 func serializesAsVoid(n *dom.Node) bool {

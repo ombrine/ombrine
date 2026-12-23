@@ -275,10 +275,19 @@ func (m *Manager) Close() {
 		return
 	}
 	m.closed = true
+	// A private session's list is not kept, so nothing could ever resume
+	// or delete its partial files: cancel instead (removes them), like
+	// Chromium's off-the-record profile, and drop the partials of failed
+	// or paused downloads too.
+	private := m.cfg.Private
+	stop := stopShutdown
+	if private {
+		stop = stopCancel
+	}
 	var running []*job
 	for _, j := range m.jobs {
 		if j.running {
-			j.stop = stopShutdown
+			j.stop = stop
 			running = append(running, j)
 		}
 	}
@@ -292,6 +301,21 @@ func (m *Manager) Close() {
 		select {
 		case <-j.doneCh():
 		case <-time.After(time.Until(deadline)):
+		}
+	}
+	if private {
+		m.mu.Lock()
+		var tmps []string
+		for _, j := range m.jobs {
+			if !j.running && j.tmp != "" && !j.final {
+				tmps = append(tmps, j.tmp)
+				j.tmp = ""
+				m.unreserveLocked(j)
+			}
+		}
+		m.mu.Unlock()
+		for _, t := range tmps {
+			os.Remove(t)
 		}
 	}
 	m.saveNow()
@@ -363,9 +387,12 @@ func (m *Manager) start(req Request, resp *netload.Response, st *netload.Stream,
 		return errTooMany
 	}
 	decision := limitAllow
-	origin := originOf(req.Initiator)
+	key, origin, remember := limiterKey(&req)
 	if !req.UserInitiated {
-		decision = m.lim.check(req.Tab, req.Activation, origin)
+		if !remember {
+			key = m.lim.tabKey(req.Tab)
+		}
+		decision = m.lim.check(req.Tab, req.Activation, key)
 	}
 	if decision == limitBlock {
 		m.mu.Unlock()
@@ -390,7 +417,7 @@ func (m *Manager) start(req Request, resp *netload.Response, st *netload.Stream,
 	snap := j.snapshot()
 	m.mu.Unlock()
 	if decision == limitAsk {
-		m.askPermission(origin, func(ok bool) {
+		m.askPermission(key, origin, func(ok bool) {
 			if !ok {
 				drop()
 				m.removeDenied(j, cancel)
@@ -411,18 +438,18 @@ func (m *Manager) start(req Request, resp *netload.Response, st *netload.Stream,
 	return nil
 }
 
-// askPermission asks once per origin at a time; concurrent requests
-// share the answer.
-func (m *Manager) askPermission(origin string, reply func(bool)) {
+// askPermission asks once per key at a time (concurrent requests share
+// the answer); origin is the site the prompt names.
+func (m *Manager) askPermission(key, origin string, reply func(bool)) {
 	m.mu.Lock()
-	first := m.lim.addWaiter(origin, reply)
+	first := m.lim.addWaiter(key, reply)
 	m.mu.Unlock()
 	if !first {
 		return
 	}
 	answer := func(ok bool) {
 		m.mu.Lock()
-		ws := m.lim.answer(origin, ok)
+		ws := m.lim.answer(key, ok)
 		m.mu.Unlock()
 		for _, w := range ws {
 			w(ok)
@@ -456,7 +483,7 @@ func (m *Manager) newJobLocked(req Request) *job {
 	j.it.ID = m.nextID
 	m.nextID++
 	j.it.URL = redactForDisplay(req.URL)
-	j.it.Referrer = redactForDisplay(req.Initiator)
+	j.it.Referrer = sentReferrer(&req)
 	j.it.Total = -1
 	j.it.Start = m.cfg.Now()
 	j.it.State = StateInProgress
@@ -710,15 +737,19 @@ func (m *Manager) ShowInFolder(id int64) error {
 }
 
 // Open opens a completed download with the OS default handler, never
-// itself and never for executable types (ErrExecutable). Other dangerous
+// itself and never for executable types (ErrExecutable): by name,
+// declared type or content (DangerOfContent). Other dangerous
 // types need confirmed (ErrNeedsConfirm). It may block for a few seconds.
 func (m *Manager) Open(id int64, confirmed bool) error {
-	p, _, err := m.completedPath(id)
+	p, j, err := m.completedPath(id)
 	if err != nil {
 		return err
 	}
+	m.mu.Lock()
+	declared, execContent := j.it.MIME, j.execContent
+	m.mu.Unlock()
 	name := filepath.Base(p)
-	if IsExecutable(name) {
+	if IsExecutable(name) || execContent || executableMIMEs[normalizeMIME(declared)] {
 		return ErrExecutable
 	}
 	if DangerOf(name) != DangerNone && !confirmed {
@@ -730,6 +761,12 @@ func (m *Manager) Open(id int64, confirmed bool) error {
 	}
 	if !fi.Mode().IsRegular() {
 		return ErrMissing
+	}
+	// the file may have changed since it was downloaded: look at what is
+	// there now (fable-sec3 DL-3: the OS may pick the handler from the
+	// content)
+	if executableMagic(name, fileHead(p)) {
+		return ErrExecutable
 	}
 	return openFile(p)
 }
@@ -771,16 +808,74 @@ func (m *Manager) changed() {
 	m.notify()
 }
 
-// originOf serializes the origin of u ("" for nil or opaque).
-func originOf(u *url.URL) string {
+// webOrigin returns the serialized http(s) origin of u (a blob: URL has
+// its creator's origin), "" for anything else.
+func webOrigin(u *url.URL) string {
 	if u == nil {
 		return ""
 	}
-	switch strings.ToLower(u.Scheme) {
-	case "http", "https":
-		return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
+	return webOriginString(netload.Origin(u))
+}
+
+func webOriginString(o string) string {
+	if strings.HasPrefix(o, "http://") || strings.HasPrefix(o, "https://") {
+		return o
 	}
-	return strings.ToLower(u.Scheme) + ":"
+	return ""
+}
+
+// initiatorOrigin is the http(s) origin of the document that started req
+// ("" when unknown or opaque).
+func initiatorOrigin(req *Request) string {
+	if req.InitiatorOrigin != "" {
+		return webOriginString(req.InitiatorOrigin)
+	}
+	return webOrigin(req.Initiator)
+}
+
+// limiterKey returns the key of the automatic-download permission for
+// req and the site the prompt names. Like Chromium's
+// DownloadRequestLimiter it is the initiator's origin; an opaque or
+// unknown initiator (a sandboxed frame, a data: document, a reload)
+// falls back to the tab's top-level origin. When neither is a web
+// origin (a data: or about:blank top level) remember is false: the
+// answer applies to this tab only and is never kept for a site, so one
+// Allow cannot cover every page whose URL has the same scheme.
+func limiterKey(req *Request) (key, origin string, remember bool) {
+	if o := initiatorOrigin(req); o != "" {
+		return o, o, true
+	}
+	if o := webOrigin(req.TopLevel); o != "" {
+		return o, o, true
+	}
+	u := req.TopLevel
+	if u == nil {
+		u = req.Initiator
+	}
+	origin = "this page"
+	if u != nil && u.Scheme != "" {
+		origin = "a " + strings.ToLower(u.Scheme) + ": page"
+	}
+	return "", origin, false
+}
+
+// sentReferrer is the referrer recorded for a download (the list, and
+// the file's mark of the web): the Referer the request carries under the
+// link's referrer policy, as Chromium records the request's referrer,
+// not the initiating page's full URL (fable-sec3 DL-5).
+func sentReferrer(req *Request) string {
+	if req.NoReferrer || req.Initiator == nil || req.URL == nil {
+		return ""
+	}
+	r := netload.ReferrerFor(req.ReferrerPolicy, req.Initiator, req.URL)
+	if r == "" {
+		return ""
+	}
+	u, err := url.Parse(r)
+	if err != nil {
+		return ""
+	}
+	return redactForDisplay(u)
 }
 
 // redactForDisplay returns u without credentials and fragment, bounded.

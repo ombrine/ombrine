@@ -1,11 +1,13 @@
 // Package pulse is a pure-Go client of the PulseAudio native protocol
 // (spoken by PulseAudio and by PipeWire's pipewire-pulse), used for audio
-// output on Linux and other Unix systems. It implements just what a
-// playback stream needs: authentication (cookie and, on Linux, socket
-// credentials), client name, one playback stream per connection with
-// server-driven flow control (REQUEST), latency/timing queries for the
-// A/V clock, cork/uncork, flush, drain, and loss detection (server exit,
-// stream killed, device removal).
+// output and capture on Linux and other Unix systems. It implements just
+// what a playback stream needs: authentication (cookie and, on Linux,
+// socket credentials), client name, one playback stream per connection
+// with server-driven flow control (REQUEST), latency/timing queries for
+// the A/V clock, cork/uncork, flush, drain, and loss detection (server
+// exit, stream killed, device removal). Capture adds record streams
+// (record.go), source/sink introspection (sources.go) and device-change
+// subscriptions (subscribe.go).
 //
 // Everything the server sends is treated as untrusted: packet sizes are
 // capped, tagstructs are bounds checked, every request has a timeout and
@@ -67,6 +69,7 @@ const (
 	maxMemblockPacket = 1 << 20   // memblocks from the server (unexpected; discarded)
 	sampleFloat32LE   = 5
 	volumeNorm        = 0x10000
+	flagShmMask       = 0xFF000000 // descriptor flags: SHM block references
 )
 
 // Timeouts (variables for tests). A server that does not answer within
@@ -111,10 +114,19 @@ type conn struct {
 
 	version uint32 // negotiated protocol version
 
+	// Timeouts, fixed when the connection is made (background goroutines
+	// never read the package variables).
+	replyTO, writeTO time.Duration
+
 	// event receives server-initiated commands for the stream layer. It is
 	// called from the read loop goroutine with cmd, channel and the rest
 	// of the tagstruct.
 	event func(cmd uint32, r *tsReader)
+
+	// memblock receives audio the server pushes on a stream channel
+	// (record streams). It is called from the read loop goroutine; p is
+	// only valid during the call. Nil: memblocks are discarded.
+	memblock func(channel uint32, p []byte)
 }
 
 // serverAddrs returns the candidate server addresses in order, as
@@ -207,7 +219,8 @@ func dial(clientName string) (*conn, error) {
 
 // newConn runs the handshake on an established connection.
 func newConn(nc net.Conn, clientName string) (*conn, error) {
-	c := &conn{nc: nc, pending: map[uint32]chan reply{}, done: make(chan struct{})}
+	c := &conn{nc: nc, pending: map[uint32]chan reply{}, done: make(chan struct{}),
+		replyTO: replyTimeout, writeTO: writeTimeout}
 	go c.readLoop()
 
 	// AUTH: protocol version + cookie; on Linux the packet also carries
@@ -287,7 +300,7 @@ func (c *conn) writePacket(channel uint32, payload []byte, creds bool) error {
 	b = binary.BigEndian.AppendUint32(b, 0) // flags: PA_SEEK_RELATIVE, no SHM
 	b = append(b, payload...)
 	c.wbuf = b
-	c.nc.SetWriteDeadline(time.Now().Add(writeTimeout))
+	c.nc.SetWriteDeadline(time.Now().Add(c.writeTO))
 	var err error
 	if creds {
 		err = writeWithCreds(c.nc, b)
@@ -303,11 +316,11 @@ func (c *conn) writePacket(channel uint32, payload []byte, creds bool) error {
 
 // call sends a command and waits for its reply.
 func (c *conn) call(cmd uint32, body func(*tsWriter)) (*tsReader, error) {
-	return c.callTimeout(cmd, body, replyTimeout, false)
+	return c.callTimeout(cmd, body, c.replyTO, false)
 }
 
 func (c *conn) callCreds(cmd uint32, body func(*tsWriter)) (*tsReader, error) {
-	return c.callTimeout(cmd, body, replyTimeout, true)
+	return c.callTimeout(cmd, body, c.replyTO, true)
 }
 
 func (c *conn) callTimeout(cmd uint32, body func(*tsWriter), timeout time.Duration, creds bool) (*tsReader, error) {
@@ -381,6 +394,7 @@ func (c *conn) forget(tag uint32) {
 func (c *conn) readLoop() {
 	var hdr [descriptorSize]byte
 	buf := make([]byte, 4096)
+	var mbuf []byte // memblock payloads (record streams)
 	for {
 		if _, err := io.ReadFull(c.nc, hdr[:]); err != nil {
 			c.close(fmt.Errorf("pulse: server connection lost: %w", err))
@@ -390,15 +404,31 @@ func (c *conn) readLoop() {
 		channel := binary.BigEndian.Uint32(hdr[4:])
 		if channel != channelControl {
 			// Memblock data from the server: only record streams get
-			// those. Discard (bounded) instead of buffering.
+			// those. Without a record stream (or for SHM references,
+			// which we never enabled) discard them, bounded.
 			if n > maxMemblockPacket {
 				c.close(fmt.Errorf("%w: memblock of %d bytes", errProtocol, n))
 				return
 			}
-			if _, err := io.CopyN(io.Discard, c.nc, int64(n)); err != nil {
+			c.mu.Lock()
+			mb := c.memblock
+			c.mu.Unlock()
+			if mb == nil || binary.BigEndian.Uint32(hdr[16:])&flagShmMask != 0 {
+				if _, err := io.CopyN(io.Discard, c.nc, int64(n)); err != nil {
+					c.close(fmt.Errorf("pulse: server connection lost: %w", err))
+					return
+				}
+				continue
+			}
+			if int(n) > cap(mbuf) {
+				mbuf = make([]byte, n)
+			}
+			p := mbuf[:n]
+			if _, err := io.ReadFull(c.nc, p); err != nil {
 				c.close(fmt.Errorf("pulse: server connection lost: %w", err))
 				return
 			}
+			mb(channel, p)
 			continue
 		}
 		if n > maxControlPacket {
@@ -464,5 +494,11 @@ func (c *conn) dispatch(p []byte) error {
 func (c *conn) setEvent(f func(cmd uint32, r *tsReader)) {
 	c.mu.Lock()
 	c.event = f
+	c.mu.Unlock()
+}
+
+func (c *conn) setMemblock(f func(channel uint32, p []byte)) {
+	c.mu.Lock()
+	c.memblock = f
 	c.mu.Unlock()
 }

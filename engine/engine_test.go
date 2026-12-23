@@ -279,6 +279,56 @@ func TestNavigationAndHistory(t *testing.T) {
 	tp.waitFor("reload", func(d *Doc) bool { return d.Loaded() })
 }
 
+// TestSameURLNavigationReplaces: navigating to the active document's URL
+// (location.href = location.href, a consent banner's "Reject" reload)
+// reloads without adding a session history entry, so Back does not land
+// on the same page again (HTML navigate: historyHandling "replace").
+func TestSameURLNavigationReplaces(t *testing.T) {
+	s := newServer(t, map[string]string{
+		"/a": `<title>A</title><a id=l href="/b">to b</a>`,
+		"/b": `<title>B</title><button id=same onclick="location.href = location.href">same</button><a id=self href="/b">self</a><a id=c href="/c">c</a><a id=frag href="#x">x</a><p id=x>x</p>`,
+		"/c": `<title>C</title>`,
+	})
+	tp := newWebPage(t)
+	tp.load(s.URL + "/a")
+	tp.click("l")
+	tp.waitFor("navigation to /b", func(d *Doc) bool { return strings.HasSuffix(d.URL(), "/b") && d.Loaded() })
+	tp.idle()
+	hist := func(want int) {
+		t.Helper()
+		tp.do(func(d *Doc) {
+			if n, idx := d.HistoryLen(); n != want || idx != want-1 {
+				t.Errorf("history %d %d, want %d %d", n, idx, want, want-1)
+			}
+		})
+	}
+	hist(2)
+	for _, id := range []string{"same", "self"} {
+		nreq := len(s.requests())
+		tp.click(id)
+		tp.waitFor("reload of /b by "+id, func(d *Doc) bool { return len(s.requests()) > nreq && d.Loaded() })
+		tp.idle()
+		hist(2)
+	}
+	// a fragment navigation adds an entry once; to the same fragment again
+	// it replaces
+	for range 2 {
+		tp.click("frag")
+		tp.waitFor("fragment", func(d *Doc) bool { return strings.HasSuffix(d.URL(), "/b#x") })
+		tp.idle()
+		hist(3)
+	}
+	tp.click("c")
+	tp.waitFor("navigation to /c", func(d *Doc) bool { return strings.HasSuffix(d.URL(), "/c") && d.Loaded() })
+	hist(4)
+	tp.Back()
+	tp.waitFor("back to /b#x", func(d *Doc) bool { return strings.HasSuffix(d.URL(), "/b#x") && d.Loaded() })
+	tp.Back()
+	tp.waitFor("back to /b", func(d *Doc) bool { return strings.HasSuffix(d.URL(), "/b") && d.Loaded() })
+	tp.Back()
+	tp.waitFor("back to /a", func(d *Doc) bool { return strings.HasSuffix(d.URL(), "/a") && d.Loaded() })
+}
+
 func TestErrorPages(t *testing.T) {
 	s := newServer(t, map[string]string{})
 	tp := newTestPage(t, false)

@@ -507,31 +507,10 @@ func (ds *docState) selectedText() string {
 	return out
 }
 
-// copySelection writes the selected text to the clipboard (Ctrl+C).
-func (ds *docState) copySelection() bool {
-	s := ds.selectedText()
-	if s == "" {
-		return false
-	}
-	ev := dom.NewEvent("copy", true, true)
-	ev.Interface = "ClipboardEvent"
-	target := &ds.doc.Node
-	if r := ds.doc.Selection().Range(); r != nil {
-		if n := r.StartContainer(); n != nil {
-			if n.Type != dom.ElementNode && n.Parent != nil {
-				n = n.Parent
-			}
-			target = n
-		}
-	}
-	if !ds.dispatch(target, ev) {
-		return true
-	}
-	if cb := ds.p.cfg.Clipboard; cb != nil {
-		_ = cb.WriteClipboard(s)
-	}
-	return true
-}
+// copySelection runs the copy command on the page selection (Ctrl+C):
+// the copy ClipboardEvent, then the selected text and HTML unless the page
+// canceled it (clipevents.go).
+func (ds *docState) copySelection() bool { return ds.clipCopySelection(false) }
 
 // syncSelection hands the selection to layout for painting (nil when
 // nothing is selected or a text field shows its own selection).

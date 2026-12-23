@@ -13,6 +13,7 @@ import (
 	"browser/dom"
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/internal/scratch"
 	"browser/layout/fc"
 )
 
@@ -57,13 +58,31 @@ func (t *Tree) ScrollLayerSplit() bool {
 // inside a header that paints over it) can still be painted on top when
 // nothing painted after it overlaps it at this scroll offset.
 func (t *Tree) ScrollLayerSplitIn(view geom.Rect) bool {
+	t.splitWhy = ""
 	if _, ok := t.layerSplit(); !ok {
+		t.splitWhy = t.split.why
 		return false
 	}
 	if t.split.vp == nil {
 		return true
 	}
-	return t.hoistable(view)
+	if !t.hoistable(view) {
+		t.splitWhy = "fixed content overlapped by scrolling content"
+		return false
+	}
+	return true
+}
+
+// SplitFailure names why the last ScrollLayerSplitIn call returned false
+// ("" if it did not): a blur or drop-shadow filter or a fixed background
+// in the scrolling layer, an effect group holding both layers, a
+// viewport-layer group that cannot be hoisted, fixed content overlapped
+// by scrolling content painted after it. For fallback statistics.
+func (t *Tree) SplitFailure() string {
+	if t == nil {
+		return ""
+	}
+	return t.splitWhy
 }
 
 // PaintScrollLayer paints the scrolling layer of the part of the document
@@ -106,6 +125,7 @@ type splitInfo struct {
 	// number of items and first the index of the first viewport item.
 	vp    []bool
 	first int
+	why   string // why the split failed (SplitFailure)
 }
 
 // layerSplit returns the index of the first viewport-layer item (the
@@ -130,6 +150,11 @@ func viewportItem(it *ditem) bool {
 
 func (t *Tree) computeSplit() (int, bool) {
 	items := t.dl.items
+	for i := range items {
+		if itemBackdrop(&items[i]) {
+			return 0, false // reads what is painted below it (backdrop.go)
+		}
+	}
 	k := len(items)
 	for i := range items {
 		it := &items[i]
@@ -141,7 +166,8 @@ func (t *Tree) computeSplit() (int, bool) {
 			break
 		}
 	}
-	if !scrollLayerOK(items[:k], nil) {
+	if why := t.scrollLayerWhy(items[:k], nil); why != "" {
+		t.split.why = why
 		return 0, false
 	}
 	depth := 0
@@ -168,10 +194,12 @@ func (t *Tree) computeSplit() (int, bool) {
 	return k, true
 }
 
-// scrollLayerOK reports whether the scrolling-layer items (those not
-// marked in vp) can be cached in bands: blurs and fixed backgrounds
-// cannot.
-func scrollLayerOK(items []ditem, vp []bool) bool {
+// scrollLayerWhy reports why the scrolling-layer items (those not
+// marked in vp) cannot be cached in bands ("" if they can): blurs and
+// drop-shadows (unless their group paints nothing that can be seen:
+// inertFilterGroup) and fixed backgrounds cannot.
+func (t *Tree) scrollLayerWhy(items []ditem, vp []bool) string {
+	gen := 0
 	for i := range items {
 		if vp != nil && vp[i] {
 			continue
@@ -180,18 +208,111 @@ func scrollLayerOK(items []ditem, vp []bool) bool {
 		switch it.kind {
 		case dPush:
 			for _, f := range it.filters {
-				if f.Kind == css.FilterBlur || f.Kind == css.FilterDropShadow {
-					return false
+				if f.Kind != css.FilterBlur && f.Kind != css.FilterDropShadow {
+					continue
 				}
+				if gen == 0 {
+					gen = t.nextGen()
+				}
+				if inertFilterGroup(items, i, gen) {
+					break
+				}
+				if f.Kind == css.FilterBlur {
+					return "blur filter"
+				}
+				return "drop-shadow filter"
 			}
 		case dCanvas:
-			if fixedBackground(it.bgBox) {
-				return false
+			if fixedBackground(it.bgBox()) {
+				return "fixed background"
 			}
 		case dBox, dInlineBox:
 			if fixedBackground(it.box) {
+				return "fixed background"
+			}
+		}
+	}
+	return ""
+}
+
+// inertFilterGroup reports whether the effect group pushed at items[i]
+// paints nothing that a band can show, so that its filters cannot make
+// band painting differ from a full paint: everything in it is hidden
+// (visibility), paints nothing (transparent boxes without a border,
+// empty replaced boxes such as a 0x0 inline SVG) or lies, grown by the
+// filters' reach, above or left of the document origin (offscreen
+// content placed at negative coordinates). Pages keep such groups
+// around (a hidden blurred backdrop, an SVG holding filter
+// definitions); each one used to turn the tile cache off.
+func inertFilterGroup(items []ditem, i int, gen int) bool {
+	reach := 0.0
+	for _, f := range items[i].filters {
+		switch f.Kind {
+		case css.FilterBlur:
+			reach += 3*math.Abs(f.Amount) + 2
+		case css.FilterDropShadow:
+			s := f.Shadow
+			reach += math.Abs(s.OffsetX) + math.Abs(s.OffsetY) + 1.5*math.Abs(s.Blur) + 2
+		}
+	}
+	if !(reach < 1e6) {
+		return false
+	}
+	var parts [4]geom.Rect
+	depth := 0
+	for j := i; j < len(items) && j-i < 1<<16; j++ {
+		it := &items[j]
+		switch it.kind {
+		case dPush:
+			depth++
+			continue
+		case dPop:
+			if depth--; depth == 0 {
+				return true
+			}
+			continue
+		case dHit:
+			continue
+		}
+		if !itemMayPaint(it, &parts) {
+			continue
+		}
+		m := inkMargin(it) + reach
+		r := it.rect
+		r = geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)}
+		r = xformRect(it.sp.worldMatrix(gen), r)
+		if !finiteRect(r) || r.Max.X > 0 && r.Max.Y > 0 {
+			return false
+		}
+	}
+	return false // (unbalanced or too long)
+}
+
+// itemMayPaint reports whether display item it may paint pixels.
+func itemMayPaint(it *ditem, parts *[4]geom.Rect) bool {
+	b := it.box
+	switch it.kind {
+	case dText:
+		return it.fr.style == nil || it.fr.style.Visibility == css.VisibilityVisible
+	case dBox:
+		if n, ok := boxInkParts(it, parts); ok && n == 0 {
+			return false
+		}
+	case dScrollbars:
+		// (a box's scrollbars: none when it clips without scrolling)
+		if b != nil && b.Style != nil {
+			hid := func(o css.Overflow) bool { return o == css.OverflowHidden || o == css.OverflowClip }
+			if !visible(b) || hid(b.Style.OverflowX) && hid(b.Style.OverflowY) {
 				return false
 			}
+		}
+	case dInlineBox, dReplaced, dTableBorders:
+		if b != nil && b.Style != nil && !visible(b) {
+			return false
+		}
+		if it.kind == dReplaced && !(it.rect.W() > 0 && it.rect.H() > 0) && b != nil && b.Style != nil &&
+			b.Style.OverflowX != css.OverflowVisible && len(b.Style.BoxShadow) == 0 {
+			return false // an empty replaced box clipped to its content box
 		}
 	}
 	return true
@@ -212,6 +333,7 @@ func (t *Tree) hoistSplit(first int) (int, bool) {
 		switch it.kind {
 		case dPop:
 			if len(stack) == 0 {
+				t.split.why = "unbalanced effect groups"
 				return 0, false
 			}
 			vp[i] = vp[stack[len(stack)-1]]
@@ -223,17 +345,24 @@ func (t *Tree) hoistSplit(first int) (int, bool) {
 		}
 		v := viewportItem(it)
 		if len(stack) > 0 && vp[stack[len(stack)-1]] != v {
+			t.split.why = "effect group holding fixed and scrolling content"
 			return 0, false
 		}
 		vp[i] = v
 		if it.kind == dPush {
-			if v && (len(it.filters) > 0 || it.mask || it.blend != gfx.SourceOver) {
+			if v && (len(it.filters) > 0 || it.mask || gfx.CompositeOp(it.blend) != gfx.SourceOver) {
+				t.split.why = "fixed content with a filter, mask or blend mode below scrolling content"
 				return 0, false
 			}
 			stack = append(stack, i)
 		}
 	}
-	if len(stack) != 0 || !scrollLayerOK(items, vp) {
+	if len(stack) != 0 {
+		t.split.why = "unbalanced effect groups"
+		return 0, false
+	}
+	if why := t.scrollLayerWhy(items, vp); why != "" {
+		t.split.why = why
 		return 0, false
 	}
 	t.split.vp, t.split.first = vp, first
@@ -251,9 +380,7 @@ func (t *Tree) hoistable(view geom.Rect) bool {
 	}
 	gen := t.nextGen()
 	const pad = 2 // CSS px: pixels both items touch
-	ink := func(it *ditem) (geom.Rect, bool) {
-		r := it.rect
-		m := inkMargin(it) + pad
+	grow := func(it *ditem, r geom.Rect, m float64) (geom.Rect, bool) {
 		r = geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)}
 		r = xformRect(it.sp.worldMatrix(gen), r)
 		return r, finiteRect(r)
@@ -262,44 +389,126 @@ func (t *Tree) hoistable(view geom.Rect) bool {
 	var rs []geom.Rect
 	var bbox geom.Rect
 	checks := 0
+	var parts [4]geom.Rect
 	for i := len(items) - 1; i >= t.split.first; i-- {
 		it := &items[i]
 		if it.kind == dPop || it.kind == dPush || it.kind == dHit {
 			continue
 		}
-		r, ok := ink(it)
-		if !ok {
-			return false
+		// a box that paints only its border (or nothing: transparent
+		// overlay containers spanning the viewport) is the border edges
+		n, ok := boxInkParts(it, &parts)
+		if ok {
+			for j := 0; j < n; j++ {
+				parts[j] = parts[j].Intersect(it.rect) // (edges of a degenerate box)
+			}
+		} else {
+			parts[0], n = it.rect, 1
 		}
-		if !rectsIntersect(r, view) {
-			continue
-		}
-		r = r.Intersect(view)
-		if !vp[i] {
-			if len(rs) >= 4096 {
+		m := inkMargin(it) + pad
+		for j := 0; j < n; j++ {
+			r, ok := grow(it, parts[j], m)
+			if !ok {
 				return false
 			}
-			if len(rs) == 0 {
-				bbox = r
-			} else {
-				bbox = bbox.Union(r)
+			if !rectsIntersect(r, view) {
+				continue
 			}
-			rs = append(rs, r)
-			continue
-		}
-		if len(rs) == 0 || !rectsIntersect(r, bbox) {
-			continue
-		}
-		for _, s := range rs {
-			if checks++; checks > 1<<20 {
-				return false
+			r = r.Intersect(view)
+			if !vp[i] {
+				if len(rs) >= 4096 {
+					return false
+				}
+				if len(rs) == 0 {
+					bbox = r
+				} else {
+					bbox = bbox.Union(r)
+				}
+				rs = append(rs, r)
+				continue
 			}
-			if rectsIntersect(r, s) {
-				return false
+			if len(rs) == 0 || !rectsIntersect(r, bbox) {
+				continue
+			}
+			for _, s := range rs {
+				if checks++; checks > 1<<20 {
+					return false
+				}
+				if rectsIntersect(r, s) {
+					return false
+				}
 			}
 		}
 	}
 	return true
+}
+
+// boxInkParts reports the parts of box item it that can paint (local
+// CSS px) when its decorations are at most a border: none for a box that
+// paints nothing (transparent overlay and portal containers that span
+// the viewport), the border edges (as wide as the corner radii) for a
+// box with a border only. ok false: the whole rectangle may paint. Box
+// shadows, themed controls, table parts, column rules and border images
+// are not modelled.
+func boxInkParts(it *ditem, parts *[4]geom.Rect) (int, bool) {
+	b := it.box
+	if it.kind != dBox || b == nil || b.Style == nil {
+		return 0, false
+	}
+	cs := b.Style
+	if !visible(b) {
+		return 0, true
+	}
+	switch b.kind {
+	case kindCol, kindColGroup, kindRow, kindRowGroup, kindTableWrapper, kindCell, kindTable:
+		return 0, false
+	}
+	if cs.Appearance != css.AppearanceNone || len(cs.BoxShadow) > 0 || cs.BorderImageSource != nil || (b.mc != nil && len(b.mc.rules) > 0) {
+		return 0, false
+	}
+	if it.opacity != -1 { // (-1: the canvas paints this background)
+		if cs.BackgroundColor.A != 0 {
+			return 0, false
+		}
+		for _, im := range cs.BackgroundImage {
+			if im != nil {
+				return 0, false
+			}
+		}
+	}
+	r := it.rect
+	cr := borderRadii(cs, r.W(), r.H())
+	rad := 0.0
+	for _, q := range cr {
+		rad = math.Max(rad, math.Max(q.X, q.Y))
+	}
+	side := func(w float64, st css.BorderStyle, c css.Color) float64 {
+		if !(w > 0) || st == css.BorderStyleNone || st == css.BorderStyleHidden || c.A == 0 {
+			return 0
+		}
+		return math.Max(w, rad)
+	}
+	bw := b.border
+	n := 0
+	if w := side(bw.Top, cs.BorderTopStyle, cs.BorderTopColor); w > 0 {
+		parts[n] = geom.Rect{Min: r.Min, Max: geom.Pt(r.Max.X, r.Min.Y+w)}
+		n++
+	}
+	if w := side(bw.Bottom, cs.BorderBottomStyle, cs.BorderBottomColor); w > 0 {
+		parts[n] = geom.Rect{Min: geom.Pt(r.Min.X, r.Max.Y-w), Max: r.Max}
+		n++
+	}
+	if w := side(bw.Left, cs.BorderLeftStyle, cs.BorderLeftColor); w > 0 {
+		parts[n] = geom.Rect{Min: r.Min, Max: geom.Pt(r.Min.X+w, r.Max.Y)}
+		n++
+	}
+	if w := side(bw.Right, cs.BorderRightStyle, cs.BorderRightColor); w > 0 {
+		parts[n] = geom.Rect{Min: geom.Pt(r.Max.X-w, r.Min.Y), Max: r.Max}
+		n++
+	}
+	// (a side's rounded corners lie in the corner squares, inside its
+	// strip as wide as the largest radius)
+	return n, true
 }
 
 func fixedBackground(b *Box) bool {
@@ -436,7 +645,7 @@ func (t *Tree) bandScan(bandHeight float64, bands []int, bandItems [][]BandItem)
 		return nil
 	}
 	var ih hasher
-	clipMemo := map[*clipNode]clipBound{}
+	clipMemo := t.clipMemoMap()
 	// effect stack: hash of the open groups
 	stack := []uint64{0}
 	items := t.dl.items[:k]
@@ -603,7 +812,8 @@ func DiffBandItems(old, cur []BandItem) (rects []geom.Rect, ok bool) {
 	}
 	// LCS lengths of suffixes: l[i][j] for a[i:], b[j:]
 	w := len(b) + 1
-	l := make([]int32, (len(a)+1)*w)
+	l := lcsPool.Get((len(a) + 1) * w)
+	defer lcsPool.Put(l)
 	for i := len(a) - 1; i >= 0; i-- {
 		for j := len(b) - 1; j >= 0; j-- {
 			if a[i].Hash == b[j].Hash {
@@ -636,9 +846,30 @@ func DiffBandItems(old, cur []BandItem) (rects []geom.Rect, ok bool) {
 	return rects, true
 }
 
+// lcsPool holds DiffBandItems' LCS tables (up to maxDiffCells entries;
+// the engine diffs every changed band of every new tree).
+var lcsPool = scratch.New[int32](16*maxDiffCells, 4)
+
 type clipBound struct {
 	r  geom.Rect
 	ok bool
+}
+
+// clipMemoMap returns an empty clip bound memo for one pass over the
+// display list (bandScan, viewItems): the lineage's, reused from pass to
+// pass (passes run one at a time, on the tree's goroutine).
+func (t *Tree) clipMemoMap() map[*clipNode]clipBound {
+	if t.env == nil {
+		return map[*clipNode]clipBound{}
+	}
+	m := t.env.clipMemo
+	if m == nil || len(m) > 1<<14 {
+		m = map[*clipNode]clipBound{}
+		t.env.clipMemo = m
+	} else {
+		clear(m)
+	}
+	return m
 }
 
 // clipDocBounds returns a document rectangle containing everything clip
@@ -1050,9 +1281,9 @@ func (t *Tree) hashItem(h *hasher, it *ditem, gen int) {
 	}
 	writeF(h, it.ox)
 	writeF(h, it.oy)
-	if it.bgBox != nil {
+	if bg := it.bgBox(); bg != nil {
 		h.wb(2)
-		h.wu(t.styleHash(it.bgBox.Style))
+		h.wu(t.styleHash(bg.Style))
 	}
 	if it.kind == dCanvas && t.Root != nil {
 		r := t.Root

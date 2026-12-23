@@ -1,6 +1,5 @@
 {
   "title": "canPlayType on audio and video elements and MediaSource.isTypeSupported for container/codec strings (WebM, MP4, Ogg, MP3, WAV, FLAC; legacy and RFC 6381 codec names; malformed strings)",
-  "known_failure": "media/container/mp3 has no MSE segment parser (isTypeSupported('audio/mpeg') false, Chromium true) and there is no VP8 decoder (video/webm vp8 \"\", Chromium \"probably\") (media/TODO.md)",
   "probes": [
     {
       "js": "R.slice(0, 20)"

@@ -601,6 +601,7 @@ type imageKey struct {
 
 type imageCache struct {
 	mu    sync.Mutex
+	mem   Memory // also charged, when set
 	max   int
 	used  int
 	ll    *list.List
@@ -633,25 +634,40 @@ func (c *imageCache) put(k imageKey, di *decodedImage) {
 		return
 	}
 	if e, ok := c.items[k]; ok {
-		c.used -= e.Value.(*cacheEntry).img.byteLen
-		c.ll.Remove(e)
+		c.removeLocked(e)
+	}
+	for c.used+di.byteLen > c.max && c.ll.Len() > 0 {
+		c.removeLocked(c.ll.Back())
+	}
+	for c.mem != nil && !c.mem.Reserve(int64(di.byteLen)) {
+		if c.ll.Len() == 0 {
+			return // the embedder's budget is full: do not cache
+		}
+		c.removeLocked(c.ll.Back())
 	}
 	c.items[k] = c.ll.PushFront(&cacheEntry{k, di})
 	c.used += di.byteLen
-	for c.used > c.max && c.ll.Len() > 0 {
-		e := c.ll.Back()
-		ce := e.Value.(*cacheEntry)
-		c.ll.Remove(e)
-		delete(c.items, ce.key)
-		c.used -= ce.img.byteLen
+}
+
+func (c *imageCache) removeLocked(e *list.Element) {
+	ce := e.Value.(*cacheEntry)
+	c.ll.Remove(e)
+	delete(c.items, ce.key)
+	c.used -= ce.img.byteLen
+	if c.mem != nil {
+		c.mem.Release(int64(ce.img.byteLen))
 	}
 }
 
-// Flush drops cached decoded images.
+// Flush drops cached decoded images and parsed fonts (and returns their
+// bytes to Options.Memory).
 func (r *Renderer) Flush() {
 	r.imgs.mu.Lock()
-	r.imgs.ll.Init()
-	r.imgs.items = map[imageKey]*list.Element{}
-	r.imgs.used = 0
+	for r.imgs.ll.Len() > 0 {
+		r.imgs.removeLocked(r.imgs.ll.Back())
+	}
 	r.imgs.mu.Unlock()
+	r.mu.Lock()
+	r.flushFontsLocked()
+	r.mu.Unlock()
 }

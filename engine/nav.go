@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"browser/dom"
+	"browser/internal/origin"
 	"browser/netload"
 )
 
@@ -222,6 +223,7 @@ func (p *Page) setLoading(v bool) {
 func (p *Page) setURL(s string) {
 	p.urlStr = s
 	p.notifyURL(false)
+	p.agentURLChanged(s) // agentapi.go
 }
 
 // notifyHistory reports the Back/Forward state (Config.OnHistory) when it
@@ -256,6 +258,7 @@ func (p *Page) install(ds *docState) {
 	p.urlStr = ds.url.String()
 	p.notifyURL(true) // a new document: always correct the address bar
 	p.setStatus("")
+	p.agentCommitted(ds) // agentapi.go
 	p.invalidate()
 }
 
@@ -327,6 +330,9 @@ func (p *Page) navigate(req navRequest) {
 		fail(fmt.Errorf("unsupported URL scheme %q", truncateUTF8(u.Scheme, 64)))
 		return
 	}
+	if p.sameURLReplaces(&req, u) {
+		req.replace = true
+	}
 	// same-document fragment navigation
 	if !req.reload && !req.viewSource && !req.traversal && (req.method == "" || req.method == "GET") &&
 		p.cur != nil && strings.Contains(raw, "#") && sameDocURL(p.cur.url, u) && !p.cur.viewSource {
@@ -344,7 +350,7 @@ func (p *Page) navigate(req navRequest) {
 		}
 	}
 	p.cancelNav()
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(agentContext(p)) // agentapi.go: PageFromContext
 	nav := &pendingNav{req: req, u: u, ctx: ctx, cancel: cancel, perf: newNavPerf()}
 	p.mu.Lock()
 	p.nav = nav
@@ -361,7 +367,11 @@ func (p *Page) navigate(req navRequest) {
 		p.mu.Unlock()
 		resp := &netload.Response{URL: u, Status: 200, ContentType: "text/html"}
 		trusted := req.initiator != nil && isInternalPage(req.initiator) && (req.source == nil || req.source.parent == nil)
-		if body, ok := p.internalPage(u, nav, trusted); ok { // internalpages_passwords.go
+		body, ok := p.newTabPage(u) // newtabpage.go
+		if !ok {
+			body, ok = p.internalPage(u, nav, trusted) // internalpages_passwords.go
+		}
+		if ok {
 			resp.Charset = "utf-8"
 			resp.Header = http.Header{"Content-Type": {"text/html; charset=utf-8"}}
 			resp.Body = []byte(body)
@@ -371,6 +381,12 @@ func (p *Page) navigate(req navRequest) {
 	}
 	nreq := netload.Request{URL: u, Method: req.method, Body: req.body, Dest: netload.DestDocument, Initiator: req.initiator,
 		InitiatorAddressSpace: req.source.initiatorSpace()}
+	if u.Scheme == "file" && req.initiator != nil && isInternalPage(req.initiator) && (req.source == nil || req.source.parent == nil) {
+		// a top-level file: navigation the policy allowed from an internal
+		// page (history, bookmarks, a download's folder) is the browser's
+		// own: netload's file: check treats it as browser-initiated
+		nreq.Initiator = nil
+	}
 	if req.reload {
 		nreq.Cache = netload.CacheNoCache
 	}
@@ -378,7 +394,10 @@ func (p *Page) navigate(req navRequest) {
 		nreq.Header = http.Header{"Content-Type": {req.contentType}}
 	}
 	loader := p.loader
-	downloads := p.cfg.Downloads != nil && !req.viewSource
+	// a download response never renders, also without a download manager
+	// (headless, embedders): navDownload refuses it then, like Chromium's
+	// headless default download behaviour "deny" (fable-sec3 DL-7)
+	downloads := !req.viewSource
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -448,6 +467,27 @@ func sameDocURL(a, b *url.URL) bool {
 	x.Fragment, y.Fragment = "", ""
 	x.RawFragment, y.RawFragment = "", ""
 	return x.String() == y.String()
+}
+
+// sameURLReplaces reports whether a navigation to u replaces the current
+// session history entry because u is the active document's URL (HTML
+// navigate: "auto" history handling to the document's own URL by the user
+// or a same-origin initiator becomes "replace"; location.href =
+// location.href reloads without a new entry). Like Chromium, a POST to the
+// same URL still adds an entry.
+func (p *Page) sameURLReplaces(req *navRequest, u *url.URL) bool {
+	if req.replace || req.reload || req.traversal || req.viewSource || req.srcdoc != nil ||
+		(req.method != "" && req.method != "GET") || p.cur == nil || p.cur.viewSource || p.cur.url == nil ||
+		p.histIdx < 0 || p.cur.url.String() != u.String() {
+		return false
+	}
+	switch {
+	case req.source != nil:
+		return req.source.org.SameOrigin(p.cur.org)
+	case req.initiator != nil:
+		return origin.SameOriginURL(p.cur.org, req.initiator)
+	}
+	return true
 }
 
 // commit replaces the current document with the navigation response.
@@ -529,14 +569,14 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 	}
 	if isBlockedByClient(err) {
 		// a $document rule (contentblock.go)
-		ds.loadString(p.cbBlockPageHTML(ds, finalURL, req.initiator), finalURL)
+		ds.loadString(p.cbBlockPageHTML(ds, finalURL, req.initiator, err), finalURL)
 		return
 	}
 	if err != nil {
 		ds.loadString(errorPageHTML(finalURL.String(), err), finalURL)
 		return
 	}
-	p.recordVisit(req, finalURL)
+	p.recordVisit(req, nav.u, finalURL)
 	ds.navStream, ds.navCancel = nav.stream, nav.cancel
 	ds.loadResponse(resp)
 	streamed = ds.stream != nil
@@ -545,14 +585,25 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 
 // recordVisit adds a successful top-level navigation to the profile's
 // browsing history (not history traversals, reloads, internal pages or
-// view-source).
-func (p *Page) recordVisit(req navRequest, u *url.URL) {
+// view-source). from is the requested URL: when server redirects led to
+// u, the history carries a typed mark of from over to u (Chromium's
+// redirect chains: typing "wikipedia.org" counts for www.wikipedia.org).
+func (p *Page) recordVisit(req navRequest, from, u *url.URL) {
 	if p.cfg.Profile == nil || req.traversal || req.reload || req.viewSource || u == nil {
 		return
 	}
 	switch u.Scheme {
 	case "http", "https", "file":
-		p.cfg.Profile.History().Add(u.String(), "", time.Now())
+		src := ""
+		if from != nil && (from.Scheme == "http" || from.Scheme == "https") {
+			f := *from
+			f.Fragment, f.RawFragment = "", ""
+			if f.Path == "" && f.Host != "" {
+				f.Path = "/"
+			}
+			src = f.String()
+		}
+		p.cfg.Profile.History().AddRedirected(src, u.String(), "", time.Now())
 	}
 }
 
@@ -595,6 +646,9 @@ h1{font-size:22px;margin:0 0 12px} p{line-height:1.5} code{word-break:break-all;
 func (p *Page) fragmentNavigate(u *url.URL, replace, emptyFrag bool) {
 	ds := p.cur
 	old, oldEmpty, oldStr := ds.url, ds.emptyFrag, ds.urlString()
+	if old != nil && old.String() == u.String() && oldEmpty == emptyFrag {
+		replace = true // to the document's own URL (sameURLReplaces)
+	}
 	p.saveScroll()
 	ds.setURLFrag(u, emptyFrag)
 	entry := &histEntry{url: u, docGen: ds.gen, emptyFrag: ds.emptyFrag}
@@ -612,6 +666,9 @@ func (p *Page) fragmentNavigate(u *url.URL, replace, emptyFrag bool) {
 	ds.scrollToFragment()
 	if old.Fragment != u.Fragment || oldEmpty != ds.emptyFrag {
 		ds.fireHashChange(oldStr, ds.urlString())
+	}
+	if ds.ipage != nil {
+		ds.ipageFragment() // about:settings#clear-data (internalchannel.go)
 	}
 }
 

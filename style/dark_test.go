@@ -140,7 +140,6 @@ func TestForcedDarkCanvas(t *testing.T) {
 func TestForcedDarkSkipsDarkPages(t *testing.T) {
 	for name, src := range map[string]string{
 		"color-scheme": `<!doctype html><style>:root{color-scheme: light dark} body{background:#fff;color:#000}</style><body>x`,
-		"media":        `<!doctype html><style>body{background:#fff;color:#000} @media (prefers-color-scheme: dark){body{background:#000;color:#fff}}</style><body>x`,
 		"meta":         `<!doctype html><meta name=color-scheme content="dark light"><style>body{background:#fff;color:#000}</style><body>x`,
 	} {
 		doc, r := darkResolver(src)
@@ -148,6 +147,16 @@ func TestForcedDarkSkipsDarkPages(t *testing.T) {
 		if body.BackgroundColor != (css.Color{R: 255, G: 255, B: 255, A: 255}) || body.Color != (css.Color{A: 255}) {
 			t.Errorf("%s: dark-aware page was remapped: bg %v color %v", name, body.BackgroundColor, body.Color)
 		}
+	}
+}
+
+// A (prefers-color-scheme: dark) rule for one widget does not exempt a
+// light page (dogfood: forced dark did nothing on big shopping sites).
+func TestForcedDarkNotSkippedByDarkMediaRule(t *testing.T) {
+	doc, r := darkResolver(`<!doctype html><style>body{background:#fff;color:#111} @media (prefers-color-scheme: dark){.icon{fill:#eee}}</style><body>x<svg class=icon></svg>`)
+	body := r.Style(doc.Body())
+	if brightness(body.BackgroundColor) > 60 || brightness(body.Color) < 180 {
+		t.Errorf("light page with a dark media rule not darkened: bg %v color %v", body.BackgroundColor, body.Color)
 	}
 }
 

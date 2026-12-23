@@ -99,7 +99,9 @@ func stripesPage(extraHead, extraBody string) string {
 func newCompPage(t *testing.T, html string, fl *frameLog, mod ...func(*Config)) *testPage {
 	t.Helper()
 	s := newServer(t, map[string]string{"/p": html})
-	tp := newWebPage(t, append([]func(*Config){func(c *Config) { c.OnFrame = fl.onFrame }}, mod...)...)
+	// (wheel scrolls jump: the tests look for the frame at the target;
+	// smoothscroll_test.go turns the animation on)
+	tp := newWebPage(t, append([]func(*Config){func(c *Config) { c.OnFrame = fl.onFrame; c.NoSmoothScroll = true }}, mod...)...)
 	tp.load(s.URL + "/p")
 	waitCommit(t, tp)
 	return tp
@@ -331,6 +333,46 @@ addEventListener("wheel",function(e){B.push(e.cancelable);if(B.length==1)e.preve
 	}
 	if st := compStatsOf(tp); st.fast != 0 || st.declined["blocking listener"] == 0 {
 		t.Errorf("stats %+v: want no compositor scroll", st)
+	}
+}
+
+// A blocking wheel event the page does not cancel is scrolled by the
+// compositor as soon as the loop has dispatched it (Chromium: the main
+// thread acknowledges, the compositor scrolls), not after the loop's
+// next rendering step, which runs the page's animation frame callbacks
+// first: bing.com's busy rAF work made every notch cost two frames.
+func TestCompositorBlockingListenerAck(t *testing.T) {
+	fl := &frameLog{}
+	tp := newCompPage(t, stripesPage("", `<script>window.B=[];
+addEventListener("wheel",function(e){B.push(e.cancelable);if(B.length==1)requestAnimationFrame(function(){var t=Date.now();while(Date.now()-t<3000){}})},{passive:false});</script>`), fl)
+	t0 := time.Now()
+	tp.SendInput(platform.WheelEvent{X: probeX, Y: probeY, DY: 100})
+	if _, ok := fl.waitProbe(t, t0, stripeColor(1), busyFrameLimit()); !ok {
+		t.Fatalf("no frame at the new offset within %v (stats %+v)", busyFrameLimit(), compStatsOf(tp))
+	}
+	t.Logf("frame after %v", time.Since(t0))
+	// the loop is now in the busy animation frame callback: the next
+	// notch continues the scroll sequence (latched), not cancelable
+	t1 := time.Now()
+	tp.SendInput(platform.WheelEvent{X: probeX, Y: probeY, DY: 100})
+	if _, ok := fl.waitProbe(t, t1, stripeColor(2), busyFrameLimit()); !ok {
+		t.Fatalf("latched wheel: no frame at the new offset within %v (stats %+v)", busyFrameLimit(), compStatsOf(tp))
+	}
+	tp.idle()
+	if got := evalJS(tp, `[B.join(), scrollY, L[L.length-1]]`); got != `["true,false",200,"scroll:200"]` {
+		t.Errorf("got %s; want a cancelable then a non-cancelable event, scrollY 200", got)
+	}
+	if st := compStatsOf(tp); st.fast != 0 || st.acked != 2 {
+		t.Errorf("stats %+v: want two acknowledged compositor scrolls", st)
+	}
+	// after the latch a new sequence starts blocking again
+	time.Sleep(wheelLatch + 50*time.Millisecond)
+	waitCommit(t, tp)
+	evalJS(tp, `(B=[]).length`)
+	tp.SendInput(platform.WheelEvent{X: probeX, Y: probeY, DY: 100})
+	tp.idle()
+	if got := evalJS(tp, `[B.join(), scrollY]`); got != `["true",300]` {
+		t.Errorf("new sequence: got %s; want a cancelable event", got)
 	}
 }
 

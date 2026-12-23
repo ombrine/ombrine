@@ -898,6 +898,23 @@ func (w *Window) clientRects(n *dom.Node) []geom.Rect {
 	return out
 }
 
+// textClientRects is clientRects of the part [s, e) of text node n.
+func (w *Window) textClientRects(n *dom.Node, s, e int) []geom.Rect {
+	if o := w.docWindow(n); o != nil {
+		return o.textClientRects(n, s, e)
+	}
+	t := w.layoutTree()
+	if t == nil {
+		return nil
+	}
+	sx, sy := w.host.Scroll()
+	rs := t.TextClientRects(n, s, e)
+	for i := range rs {
+		rs[i] = rs[i].Translate(-sx, -sy)
+	}
+	return rs
+}
+
 func (w *Window) offset(n *dom.Node) (*dom.Node, geom.Rect) {
 	if o := w.docWindow(n); o != nil {
 		return o.offset(n)

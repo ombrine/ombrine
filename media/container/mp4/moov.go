@@ -21,9 +21,11 @@ type track struct {
 	t         media.Track
 	timescale uint32
 	duration  uint64 // mdhd duration (track timescale)
-	// editOffset is the media time of the first non-empty edit (elst),
-	// subtracted from every decode/composition time (Chromium behaviour).
+	// editOffset is subtracted from every decode/composition time
+	// (Chromium behaviour): the media time of the first non-empty edit
+	// minus a leading empty edit's duration (in track ticks).
 	editOffset int64
+	emptyEdit  uint64 // leading empty edit duration (movie timescale)
 
 	// raw sample table boxes (payloads, sub-slices of the moov buffer)
 	stts, ctts, stss, stsc, stsz, stz2, stco, co64 []byte
@@ -155,6 +157,12 @@ func parseMoov(b []byte, qt bool) (*movie, error) {
 		return nil, errInvalid("moov has no supported track")
 	}
 	for _, tr := range mv.tracks {
+		if tr.emptyEdit > 0 && mv.timescale > 0 {
+			d := int64(tr.emptyEdit * uint64(tr.timescale) / uint64(mv.timescale))
+			if tr.emptyEdit*uint64(tr.timescale)/uint64(tr.timescale) == tr.emptyEdit && d < 1<<56 {
+				tr.editOffset -= d
+			}
+		}
 		for i, id := range trexIDs {
 			if int(id) == tr.t.ID {
 				tr.trex = trexs[i]
@@ -197,20 +205,37 @@ func parseTrak(b []byte, qt bool) (*track, error) {
 				r := reader{b: elst}
 				v, _ := r.fullBox()
 				n := r.u32()
-				if n > 0 && !r.err {
+				// Chromium (TrackRunIterator::Init): a leading empty edit
+				// (media_time < 0) delays the presentation by its segment
+				// duration; the media_time of the next edit is subtracted;
+				// further entries are ignored.
+				for i := uint32(0); i < n && i < 2 && !r.err; i++ {
+					var segDur uint64
 					var mediaTime int64
 					if v == 1 {
-						r.skip(8)
+						segDur = r.u64()
 						mediaTime = int64(r.u64())
 					} else {
-						r.skip(4)
+						segDur = uint64(r.u32())
 						mediaTime = int64(int32(r.u32()))
 					}
-					// Like Chromium: only the first entry counts; an
-					// empty edit (media_time -1) is ignored.
-					if !r.err && mediaTime > 0 && mediaTime < 1<<56 {
+					r.skip(4) // media_rate
+					if r.err {
+						break
+					}
+					if mediaTime < 0 {
+						if i == 0 && segDur < 1<<48 {
+							tr.emptyEdit = segDur
+						}
+						if i == 0 {
+							continue
+						}
+						break
+					}
+					if mediaTime < 1<<56 {
 						tr.editOffset = mediaTime
 					}
+					break
 				}
 			}
 		case fourcc("mdia"):

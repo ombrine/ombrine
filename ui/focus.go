@@ -63,6 +63,9 @@ func (b *Browser) toolbarItems() []string {
 	if b.shieldShown() {
 		out = append(out, "shield") // shield.go
 	}
+	if b.downloadsButtonShown() {
+		out = append(out, "downloads") // downloads.go
+	}
 	out = append(out, "menu")
 	return out
 }
@@ -296,6 +299,8 @@ func (b *Browser) activateChrome(name string) {
 		b.openPopup(popupSiteInfo, true)
 	case name == "shield":
 		b.openPopup(popupShield, true)
+	case name == "downloads":
+		b.toggleDownloadsBubble() // downloads.go
 	case name == "newtab":
 		b.acc.kfocus = ""
 		b.stripClick(name) // new tab, address bar focused
@@ -321,6 +326,8 @@ func (b *Browser) activateChrome(name string) {
 				b.openBookmark(it.bm.ID, false)
 			}
 		}
+	case strings.HasPrefix(name, "agent"):
+		b.agentChromeAction(name) // agent_ui.go
 	case strings.HasPrefix(name, "close"):
 		if _, ok := hitIndex(name, "close"); ok {
 			b.stripClick(name)
@@ -476,6 +483,8 @@ func (b *Browser) chromeItemRect(name string) (geom.Rect, bool) {
 		return b.siteIconRect(), true
 	case "shield":
 		return b.shieldRect(), true
+	case "downloads":
+		return b.downloadsButtonRect(), b.downloadsButtonShown()
 	}
 	if isBarItem(name) {
 		st := &b.fx.bar

@@ -130,6 +130,7 @@ type Profile struct {
 	bookmarks *Bookmarks
 	prefs     *PrefStore
 	favicons  *Favicons // favicons.go (opened on first use)
+	private   bool      // a private-browsing profile (OpenPrivate)
 
 	closeOnce sync.Once
 	closeErr  error
@@ -162,6 +163,19 @@ func OpenInMemoryWithPrefs(prefs Prefs, sites []SiteEntry) *Profile {
 	}
 	return p
 }
+
+// OpenPrivate is OpenInMemoryWithPrefs for private browsing (a private
+// window, the -private flag): Private reports true, so pages such as the
+// new tab page can say so.
+func OpenPrivate(prefs Prefs, sites []SiteEntry) *Profile {
+	p := OpenInMemoryWithPrefs(prefs, sites)
+	p.private = true
+	return p
+}
+
+// Private reports whether p is a private-browsing profile (OpenPrivate),
+// not merely a temporary in-memory one.
+func (p *Profile) Private() bool { return p != nil && p.private }
 
 // Open opens (creating if needed) the profile directory and loads its
 // state. It fails with ErrLocked if another instance has it open.

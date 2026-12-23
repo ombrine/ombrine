@@ -339,7 +339,7 @@ var unimplementedProps = []string{
 	"font-language-override", "-webkit-text-security",
 	// stored in ComputedStyle but not used by layout/paint (yet): remove
 	// an entry here when it gets implemented
-	"backdrop-filter", "zoom", "shape-outside", "shape-margin", "-webkit-line-clamp",
+	"zoom", "shape-outside", "shape-margin", "-webkit-line-clamp",
 	"-webkit-text-stroke-width", "-webkit-text-stroke-color", "transform-style", "backface-visibility",
 	"border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat",
 	// MathML, misc

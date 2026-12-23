@@ -26,16 +26,18 @@ Progressive (`Open` -> `*Demuxer`):
 - sample tables expanded once in O(samples + chunks): stts, ctts (v0 read as signed like FFmpeg/Chromium,
   v1 signed), stss (absent = all sync; audio always sync), stsc, stsz/stz2 (4/8/16-bit), stco/co64.
   PCM frames are grouped per chunk into samples of <= 4096 frames.
-- timing: DTS/PTS minus the media time of the first non-empty edit (Chromium: only edits[0], empty edits
-  ignored). B-frame streams start at PTS 0; AAC/MP3 priming samples get negative PTS; Opus first PTS =
-  -pre-skip (decoder trims CodecDelay so output starts at 0, as Chromium does for MP4 and WebM Opus).
+- timing (Chromium TrackRunIterator): DTS/PTS minus the media time of the first non-empty edit, plus a
+  leading empty edit's duration (presentation delay); further entries are ignored. B-frame streams
+  start at PTS 0; AAC/MP3 priming samples get negative PTS; Opus first PTS = -pre-skip when the elst
+  says so (Chromium has no Opus special case: edit shift, and codec_delay = dOps PreSkip).
 - interleaved read order across tracks by file offset; truncated files end with io.EOF.
 - Seek: governing track = first video track; last sync sample with PTS <= t, other tracks start at their
   last sync sample <= that key's PTS; Seek(t <= first key) restarts every track at sample 0 (keeps
   priming).
 - fragmented files read progressively (moof/traf/tfhd/tfdt/trun + mdat, also after a non-empty moov);
   seeking uses sidx (one level, reference_type 0) when present, else indexes moofs by scanning forward;
-  Duration from mvhd, else mehd, else track durations, else the sidx total.
+  Duration from mvhd, else mehd, else track durations, else (complete fragmented files) the end of
+  the last sample found by indexing up to 4096 moofs at Open (a sidx may index one segment only).
 
 MSE (`NewSegmentParser`): init segment = moov (ftyp/styp/sidx/emsg/prft/free/skip/uuid/mfra skipped,
 streamed without buffering); media segments moof + mdat(s); trun data_offset, default-base-is-moof /
@@ -83,9 +85,11 @@ libmp3lame in MP4, aac m4a, pcm in mov (sowt/twos) and mp4 (ipcm), setsar+colr, 
 
 ## Gaps / TODO
 
+- An empty/invalid av1C (FFmpeg empty_moov) is accepted: Config nil, CodecString "av01" (Chromium
+  requires av1C).
 - Only the first stsd entry is used (sample_description_index switching is ignored).
-- Only the first edit list entry is applied (Chromium behaviour); multi-entry edit lists (gaps, rate
-  changes) and empty edits (initial delay) are ignored.
+- Edit lists: only a leading empty edit + the next entry are applied (Chromium behaviour); later entries
+  (gaps, rate changes) are ignored.
 - Encrypted tracks: reported (Track.Encrypted); senc/saiz/saio/pssh are not parsed (no EME).
 - mfra/tfra are not used for seeking; sidx hierarchies (reference_type 1) are not followed.
 - Fragmented progressive files without tfdt: seeking reparses moofs out of order, so continued decode

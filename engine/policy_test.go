@@ -50,6 +50,7 @@ func TestNavigationPolicyTable(t *testing.T) {
 		{search, "about:search?q=y&s=30", true, false, true},
 		{search, "https://result.example/", true, true, true},
 		{search, "file:///etc/passwd", true, false, false},
+		{mustURL(t, "about:downloads"), "file:///home/u/Downloads/", true, false, true}, // Show in folder fallback
 		{nil, "file:///etc/passwd", true, true, true},
 		{nil, "about:search?q=x", true, true, true},
 		{nil, "data:text/html,hi", true, true, true},

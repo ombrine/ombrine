@@ -608,12 +608,41 @@ func (in *interp) isNonePaint(ps *paintSource) bool {
 	return false
 }
 
+// chargePaint charges the device pixels a paint of r (in the space that
+// m maps to device space, widened by pad device pixels) may cover,
+// clipped to the canvas clip (all of the clip when r is nil); blended and
+// soft-masked paints count four times. It polls the budget's interrupt
+// and deadline, so expensive paints are never more than one operation
+// away from a check (PDF-3 of security review 3). false: the task must
+// stop.
+func (in *interp) chargePaint(r *geom.Rect, m geom.Matrix, pad float64) bool {
+	dev := in.c.ClipBounds()
+	if r != nil {
+		dev = dev.Intersect(m.TransformRect(*r).Inset(-pad, -pad, -pad, -pad))
+	}
+	area := int64(1)
+	if w, h := dev.W(), dev.H(); w > 0 && h > 0 {
+		area += int64(w * h)
+	}
+	if in.gs.blend != gfx.SourceOver || in.gs.softMask {
+		area *= 4
+	}
+	if err := in.b.ChargePaint(area); err != nil {
+		in.fail(err)
+		return false
+	}
+	return true
+}
+
 func (in *interp) fillPath(rule gfx.FillRule) {
 	if in.c == nil || in.path.Empty() {
 		return
 	}
 	gs := in.gs
 	if in.isNonePaint(&gs.fill) {
+		return
+	}
+	if pb := in.path.Bounds(); !in.chargePaint(&pb, gs.ctm, 1) {
 		return
 	}
 	in.c.SetTransform(gs.ctm)
@@ -673,11 +702,16 @@ func (in *interp) strokePath() {
 	if in.isNonePaint(&gs.stroke) {
 		return
 	}
+	st := in.strokeStyle()
+	// widen by the line width (and miter joins) in device pixels
+	pad := 1 + st.Width*math.Sqrt(math.Abs(gs.ctm.Det()))*math.Max(1, math.Min(st.MiterLimit, 10))
+	if pb := in.path.Bounds(); !in.chargePaint(&pb, gs.ctm, pad) {
+		return
+	}
 	in.c.SetTransform(gs.ctm)
 	in.c.SetGlobalAlpha(gs.strokeAlpha)
 	in.c.SetCompositeOp(gs.blend)
 	defer in.resetPaintState()
-	st := in.strokeStyle()
 	if _, ok := gs.stroke.cs.(*patternSpace); ok && !in.uncolored {
 		outline := gfx.StrokeToPathStop(in.path, st, 0.25/math.Max(1e-6, math.Sqrt(math.Abs(gs.ctm.Det()))), func() bool { return in.b.Err() != nil })
 		in.fillWithPattern(outline, gfx.NonZero, &gs.stroke)

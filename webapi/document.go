@@ -323,23 +323,37 @@ func (w *Window) installDocument() {
 	d.Method("hasFocus", 0, func(c *Call) js.Value { return Bool(doc(c) == w.doc) })
 	d.Getter("activeElement", func(c *Call) js.Value { return w.Wrap(doc(c).ActiveElement()) })
 	d.Prop("designMode", func(c *Call) js.Value { return Str("off") }, func(c *Call, v js.Value) {})
-	// clipboard commands (clipboard.go); editing commands are not
-	// implemented
+	// clipboard commands (clipboard.go) and the editing commands the
+	// host runs (editcmd.go: insertText, insertHTML, delete,
+	// forwardDelete); other commands are not implemented
 	d.Method("execCommand", 1, func(c *Call) js.Value {
 		c.Need(1)
 		switch cmd := strings.ToLower(c.Str(0)); cmd {
 		case "copy", "cut":
 			return Bool(w.execClipboardCommand(cmd))
 		}
+		value := ""
+		if c.Has(2) {
+			value = c.Str(2)
+		}
+		if ok, handled := w.execEditCommand(c.Str(0), value); handled {
+			return Bool(ok)
+		}
 		return Bool(false)
 	})
 	d.Method("queryCommandEnabled", 1, func(c *Call) js.Value {
 		c.Need(1)
+		if w.editCommandSupported(c.Str(0)) {
+			return Bool(true)
+		}
 		v, _ := w.queryClipboardCommand(c.Str(0), true)
 		return Bool(v)
 	})
 	d.Method("queryCommandSupported", 1, func(c *Call) js.Value {
 		c.Need(1)
+		if w.editCommandSupported(c.Str(0)) {
+			return Bool(true)
+		}
 		v, _ := w.queryClipboardCommand(c.Str(0), false)
 		return Bool(v)
 	})

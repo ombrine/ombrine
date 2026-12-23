@@ -294,6 +294,9 @@ func (p *painter) push(it *ditem, idx int) {
 	p.c.Save()
 	e.clipped = true
 	p.applyClipChain(it.clip, p.clipFloor())
+	if itemBackdrop(it) {
+		p.applyBackdrop(it) // backdrop.go
+	}
 	if bounded {
 		// The layer covers the current clip region: shrink it to the
 		// group's ink (grown for its filters), pixel-aligned so that
@@ -328,7 +331,7 @@ func (p *painter) push(it *ditem, idx int) {
 	if bounded && len(it.filters) > 0 {
 		fk, cacheable = p.filterKeyFor(it, idx)
 	}
-	p.c.PushLayerWith(gfx.LayerOptions{Opacity: it.opacity, Op: it.blend, Mask: mask})
+	p.c.PushLayerWith(gfx.LayerOptions{Opacity: it.opacity, Op: gfx.CompositeOp(it.blend), Mask: mask})
 	e.pushed = true
 	if cacheable {
 		if p.filterCacheHit(fk) {
@@ -402,6 +405,11 @@ func (p *painter) groupBounds(i int) (r geom.Rect, has, ok bool) {
 			g.end = k
 			if g.ok && g.has {
 				g.r, g.ok = p.growFilters(&p.items[f.idx], g.r)
+			}
+			if g.ok && itemBackdrop(&p.items[f.idx]) {
+				// the filtered backdrop paints the whole border box
+				r, ok := p.backdropDevRect(&p.items[f.idx])
+				g.add(r, true, ok)
 			}
 			p.groups[f.idx] = g
 			if len(stack) > 0 {
@@ -541,46 +549,8 @@ func (p *painter) applyFilters(it *ditem) {
 	if img == nil || img.Rect.Empty() {
 		return
 	}
-	m := p.world(it.sp)
-	scale := math.Sqrt(math.Abs(m.A*m.D - m.B*m.C))
-	if !(scale > 0) {
-		scale = 1
-	}
-	r := img.Rect
-	cur := img
-	for _, f := range it.filters {
-		switch f.Kind {
-		case css.FilterBlur:
-			if f.Amount > 0 {
-				cur = filter.GaussianBlur(cur, r, f.Amount*scale, f.Amount*scale, filter.EdgeNone)
-			}
-		case css.FilterBrightness:
-			cur = filter.ColorMatrix(cur, r, filter.Brightness(f.Amount))
-		case css.FilterContrast:
-			cur = filter.ColorMatrix(cur, r, filter.Contrast(f.Amount))
-		case css.FilterGrayscale:
-			cur = filter.ColorMatrix(cur, r, filter.Grayscale(math.Min(1, f.Amount)))
-		case css.FilterSepia:
-			cur = filter.ColorMatrix(cur, r, filter.Sepia(math.Min(1, f.Amount)))
-		case css.FilterSaturate:
-			cur = filter.ColorMatrix(cur, r, filter.Saturate(f.Amount))
-		case css.FilterHueRotate:
-			cur = filter.ColorMatrix(cur, r, filter.HueRotate(f.Amount))
-		case css.FilterInvert:
-			cur = filter.ColorMatrix(cur, r, filter.Invert(math.Min(1, f.Amount)))
-		case css.FilterOpacity:
-			cur = filter.ColorMatrix(cur, r, filter.Opacity(math.Min(1, f.Amount)))
-		case css.FilterDropShadow:
-			s := f.Shadow
-			col := nrgba(s.Color)
-			dx, dy := m.A*s.OffsetX+m.C*s.OffsetY, m.B*s.OffsetX+m.D*s.OffsetY
-			cur = filter.DropShadow(cur, r, dx, dy, s.Blur/2*scale, col)
-		}
-		if cur == nil {
-			return
-		}
-	}
-	if cur != img {
+	cur := runFilters(img, img.Rect, it.filters, p.world(it.sp), filter.EdgeNone)
+	if cur != nil && cur != img {
 		copyInto(img, cur)
 	}
 }

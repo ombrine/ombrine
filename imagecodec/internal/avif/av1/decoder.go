@@ -3,6 +3,8 @@ package av1
 import (
 	"sync/atomic"
 
+	"browser/imagecodec/internal/avif/av1/post"
+
 	. "browser/imagecodec/internal/avif/av1/spec"
 )
 
@@ -47,4 +49,18 @@ type decoder struct {
 	workers  []*decoder
 	abort    *atomic.Bool
 	tileJobs []tileJob
+
+	// Intra-frame pipelining (pipeline.go): mode is modeBoth outside the
+	// pipeline; pipe is the shared state, ptile/prow the tile and row
+	// being parsed, rcoefs/rpos the coefficient records being
+	// reconstructed.
+	mode   int
+	pipe   *pipeState
+	ptile  int
+	prow   *sbRow
+	rcoefs []int32
+	rpos   int
+	// postRows holds the post filter state of a frame whose filters ran
+	// in the tile pipeline (postFilter then only returns the planes).
+	postRows *post.Rows
 }

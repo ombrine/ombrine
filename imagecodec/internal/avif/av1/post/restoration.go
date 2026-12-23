@@ -31,6 +31,16 @@ func stripeGeom(subY int) (stripeH, off int) {
 }
 
 func saveLrLines(f *Frame, p int) *lrLines {
+	l := newLrLines(f, p, nil)
+	for b := 1; b <= l.n; b++ {
+		l.save(f, p, b)
+	}
+	return l
+}
+
+// newLrLines sizes the saved lines of plane p (reusing l's buffer when
+// non-nil).
+func newLrLines(f *Frame, p int, l *lrLines) *lrLines {
 	subX, subY := f.planeSub(p)
 	planeEndY := round2(f.FrameHeight, subY) - 1
 	stripeH, off := stripeGeom(subY)
@@ -42,17 +52,32 @@ func saveLrLines(f *Frame, p int) *lrLines {
 	for b := 1; b*stripeH-off <= planeEndY; b++ {
 		n++
 	}
-	l := &lrLines{w: w, n: n, rows: make([]uint16, n*4*w)}
+	if l == nil {
+		l = &lrLines{}
+	}
+	l.w, l.n = w, n
+	if cap(l.rows) < n*4*w {
+		l.rows = make([]uint16, n*4*w)
+	}
+	l.rows = l.rows[:n*4*w]
+	return l
+}
+
+// save copies the deblocked rows around stripe boundary b (1..n) of plane
+// p. They lie in the 64-luma-row band b-1 and are final once that band's
+// horizontal loop filter edges are done.
+func (l *lrLines) save(f *Frame, p, b int) {
+	_, subY := f.planeSub(p)
+	planeEndY := round2(f.FrameHeight, subY) - 1
+	stripeH, off := stripeGeom(subY)
 	src := f.CurrFrame[p]
 	stride := f.Stride[p]
-	for b := 1; b <= n; b++ {
-		B := b*stripeH - off
-		for k := 0; k < 4; k++ {
-			y := min(B-2+k, planeEndY)
-			copy(l.rows[((b-1)*4+k)*w:((b-1)*4+k+1)*w], src[y*stride:y*stride+w])
-		}
+	w := l.w
+	B := b*stripeH - off
+	for k := 0; k < 4; k++ {
+		y := min(B-2+k, planeEndY)
+		copy(l.rows[((b-1)*4+k)*w:((b-1)*4+k+1)*w], src[y*stride:y*stride+w])
 	}
-	return l
 }
 
 // upscale replaces the saved rows by their upscaled versions (7.16 applied
@@ -89,6 +114,9 @@ type lrPlane struct {
 	interRound1        int
 	unitSize           int
 	unitRows, unitCols int
+	subY               int
+	units              []LrUnit
+	maxW               int
 }
 
 // sgrXByX[z] is ((z << SGRPROJ_SGR_BITS) + (z/2)) / (z + 1) with the z == 0
@@ -108,6 +136,30 @@ var sgrXByX = func() (t [256]int32) {
 }()
 
 func restorePlane(f *Frame, p int, out []uint16, outStride int, lines *lrLines) {
+	lp := newLrPlane(f, p, out, outStride)
+	// Stripes are independent: each reads only its own rows of the CDEF
+	// output (the rows around it come from the saved deblocked lines) and
+	// writes only its own rows, so they can be filtered concurrently.
+	var stripes []int
+	for s := 0; s < lp.numStripes(); s++ {
+		if lp.stripeActive(s) {
+			stripes = append(stripes, s)
+		}
+	}
+	lps := make([]*lrPlane, workerCount(f.Threads, len(stripes)))
+	for i := range lps {
+		w := *lp
+		w.buf = nil
+		lps[i] = &w
+	}
+	forEach(f.Threads, len(stripes), func(wi, i int) {
+		lps[wi].stripe(stripes[i], lines)
+	})
+}
+
+// newLrPlane returns the loop restoration state of plane p writing to out
+// (no stripe buffer yet).
+func newLrPlane(f *Frame, p int, out []uint16, outStride int) *lrPlane {
 	subX, subY := f.planeSub(p)
 	lp := &lrPlane{
 		f:         f,
@@ -119,74 +171,77 @@ func restorePlane(f *Frame, p int, out []uint16, outStride int, lines *lrLines) 
 		pixMax:    (1 << f.BitDepth) - 1,
 		unitSize:  f.LoopRestorationSize[p],
 	}
+	lp.subY = subY
 	lp.unitRows, lp.unitCols = LrUnitDims(lp.unitSize, f.FrameHeight, f.UpscaledWidth, subX, subY)
 	// Rounding variables derivation process (7.11.3.2) with isCompound 0.
 	lp.interRound0, lp.interRound1 = 3, 11
 	if f.BitDepth == 12 {
 		lp.interRound0, lp.interRound1 = 5, 9
 	}
-	units := f.LrUnits[p][:lp.unitRows*lp.unitCols]
-	stripeH, off := stripeGeom(subY)
-	planeEndY := lp.planeH - 1
+	lp.units = f.LrUnits[p][:lp.unitRows*lp.unitCols]
 	lp.sbs = lp.planeW + 6
-	maxW := max(min(lp.unitSize, lp.planeW), lp.planeW-(lp.unitCols-1)*lp.unitSize)
-	// Stripes are independent: each reads only its own rows of the CDEF
-	// output (the rows around it come from the saved deblocked lines) and
-	// writes only its own rows, so they can be filtered concurrently.
-	var stripes []int
-	for s := 0; ; s++ {
-		stripeStartY := s*stripeH - off
-		if stripeStartY > planeEndY {
-			break
+	lp.maxW = max(min(lp.unitSize, lp.planeW), lp.planeW-(lp.unitCols-1)*lp.unitSize)
+	return lp
+}
+
+// numStripes returns the number of 64-row stripes of the plane.
+func (lp *lrPlane) numStripes() int {
+	stripeH, off := stripeGeom(lp.subY)
+	return (lp.planeH - 1 + off + stripeH) / stripeH
+}
+
+// stripeActive reports whether stripe s has a unit to filter.
+func (lp *lrPlane) stripeActive(s int) bool {
+	stripeH, off := stripeGeom(lp.subY)
+	stripeStartY := s*stripeH - off
+	stripeEndY := stripeStartY + stripeH - 1
+	y0, y1 := max(0, stripeStartY), min(lp.planeH, stripeEndY+1)
+	if y0 >= y1 {
+		return false
+	}
+	urA, urB := lp.unitRow(y0, off), lp.unitRow(y1-1, off)
+	for i := urA * lp.unitCols; i < (urB+1)*lp.unitCols; i++ {
+		if t := lp.units[i].Type; t == RESTORE_WIENER || t == RESTORE_SGRPROJ {
+			return true
 		}
-		stripeEndY := stripeStartY + stripeH - 1
-		y0, y1 := max(0, stripeStartY), min(lp.planeH, stripeEndY+1)
-		urA, urB := lp.unitRow(y0, off), lp.unitRow(y1-1, off)
-		for i := urA * lp.unitCols; i < (urB+1)*lp.unitCols; i++ {
-			if t := units[i].Type; t == RESTORE_WIENER || t == RESTORE_SGRPROJ {
-				stripes = append(stripes, s)
-				break
+	}
+	return false
+}
+
+// stripe filters stripe s (rows StripeStartY .. StripeEndY of 7.17).
+func (lp *lrPlane) stripe(s int, lines *lrLines) {
+	stripeH, off := stripeGeom(lp.subY)
+	if need := lp.sbs * (stripeH + 6); len(lp.buf) != need {
+		lp.buf = make([]uint16, need)
+	}
+	stripeStartY := s*stripeH - off
+	stripeEndY := stripeStartY + stripeH - 1
+	y0, y1 := max(0, stripeStartY), min(lp.planeH, stripeEndY+1)
+	urA, urB := lp.unitRow(y0, off), lp.unitRow(y1-1, off)
+	lp.loadStripe(s, stripeStartY, stripeEndY, y0, y1, lines)
+	for ur := urA; ur <= urB; ur++ {
+		ry0, ry1 := y0, y1
+		if ur > urA {
+			ry0 = ur*lp.unitSize - off
+		}
+		if ur < urB {
+			ry1 = (ur+1)*lp.unitSize - off
+		}
+		for uc := 0; uc < lp.unitCols; uc++ {
+			u := &lp.units[ur*lp.unitCols+uc]
+			cx0 := uc * lp.unitSize
+			cx1 := cx0 + lp.unitSize
+			if uc == lp.unitCols-1 {
+				cx1 = lp.planeW
+			}
+			switch u.Type {
+			case RESTORE_WIENER:
+				lp.wiener(u, cx0, cx1, ry0, ry1, lp.maxW)
+			case RESTORE_SGRPROJ:
+				lp.selfGuided(u, cx0, cx1, ry0, ry1, lp.maxW)
 			}
 		}
 	}
-	lps := make([]*lrPlane, workerCount(f.Threads, len(stripes)))
-	for i := range lps {
-		w := *lp
-		w.buf = make([]uint16, lp.sbs*(stripeH+6))
-		lps[i] = &w
-	}
-	forEach(f.Threads, len(stripes), func(wi, i int) {
-		lp := lps[wi]
-		s := stripes[i]
-		stripeStartY := s*stripeH - off
-		stripeEndY := stripeStartY + stripeH - 1
-		y0, y1 := max(0, stripeStartY), min(lp.planeH, stripeEndY+1)
-		urA, urB := lp.unitRow(y0, off), lp.unitRow(y1-1, off)
-		lp.loadStripe(s, stripeStartY, stripeEndY, y0, y1, lines)
-		for ur := urA; ur <= urB; ur++ {
-			ry0, ry1 := y0, y1
-			if ur > urA {
-				ry0 = ur*lp.unitSize - off
-			}
-			if ur < urB {
-				ry1 = (ur+1)*lp.unitSize - off
-			}
-			for uc := 0; uc < lp.unitCols; uc++ {
-				u := &units[ur*lp.unitCols+uc]
-				cx0 := uc * lp.unitSize
-				cx1 := cx0 + lp.unitSize
-				if uc == lp.unitCols-1 {
-					cx1 = lp.planeW
-				}
-				switch u.Type {
-				case RESTORE_WIENER:
-					lp.wiener(u, cx0, cx1, ry0, ry1, maxW)
-				case RESTORE_SGRPROJ:
-					lp.selfGuided(u, cx0, cx1, ry0, ry1, maxW)
-				}
-			}
-		}
-	})
 }
 
 func (lp *lrPlane) unitRow(y, off int) int {

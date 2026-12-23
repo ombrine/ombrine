@@ -102,6 +102,13 @@ func (p *Page) downloadRequest(u *url.URL, req navRequest) download.Request {
 		r.TopLevel = top.url
 		r.InitiatorAddressSpace = src.initiatorSpace()
 		r.Activation = top.lastActivation
+		r.InitiatorOrigin = src.org.Serialize()
+	} else if !r.UserInitiated && p.cur != nil {
+		// page-initiated without a source document (location.reload(),
+		// history.go()): the tab's top-level document keys the
+		// automatic-download permission (Chromium's DownloadRequestLimiter)
+		r.TopLevel = p.cur.url
+		r.Activation = p.cur.lastActivation
 	}
 	return r
 }
@@ -134,6 +141,14 @@ func (p *Page) navDownload(nav *pendingNav, resp *netload.Response, st *netload.
 		return
 	}
 	dm := p.cfg.Downloads
+	if dm == nil {
+		p.console("error", "Download of "+redactURL(nav.u)+" refused: downloads are disabled")
+		if st != nil {
+			st.Close()
+		}
+		nav.cancel()
+		return
+	}
 	emptyTab := req.openerTab && len(p.hist) == 1 && p.hist[0].initial
 	if err := dm.StartResponse(p.downloadRequest(nav.u, req), resp, st, nav.cancel); err != nil {
 		p.console("error", "Download of "+redactURL(nav.u)+" refused: "+err.Error())
@@ -155,6 +170,10 @@ func (ds *docState) frameDownload(sb sandboxFlags, req navRequest, resp *netload
 		ds.p.console("error", sandboxDownloadMsg)
 		return
 	}
+	if ds.p.cfg.Downloads == nil {
+		ds.p.console("error", "Download refused: downloads are disabled")
+		return
+	}
 	u := resp.URL
 	if u == nil {
 		u, _ = netload.ParseURL(req.url)
@@ -165,6 +184,7 @@ func (ds *docState) frameDownload(sb sandboxFlags, req navRequest, resp *netload
 		r.Initiator, r.UserInitiated = ds.url, false
 		r.TopLevel, r.Activation = ds.top().url, ds.top().lastActivation
 		r.InitiatorAddressSpace = ds.initiatorSpace()
+		r.InitiatorOrigin = ds.org.Serialize()
 	}
 	r.Frame = true // a nested navigation: the frame's cookie context, also on retry
 	if err := ds.p.cfg.Downloads.StartResponse(r, resp, nil, nil); err != nil {
@@ -212,7 +232,10 @@ func (ds *docState) linkDownload(n *dom.Node, href, name string, force bool) boo
 	}
 	top := ds.top()
 	rel := strings.ToLower(n.GetAttr("rel"))
-	req := download.Request{URL: u, Initiator: ds.url, TopLevel: top.url, InitiatorAddressSpace: ds.initiatorSpace(),
+	// InitiatorOrigin: about:blank/srcdoc documents carry their creator's
+	// origin (permission key, and the download attribute's name is
+	// dropped if a redirect leaves it: download.suggestedNameAllowed)
+	req := download.Request{URL: u, Initiator: ds.url, InitiatorOrigin: ds.org.Serialize(), TopLevel: top.url, InitiatorAddressSpace: ds.initiatorSpace(),
 		ReferrerPolicy: strings.TrimSpace(n.GetAttr("referrerpolicy")), NoReferrer: strings.Contains(" "+rel+" ", " noreferrer "),
 		Suggested: name, Tab: ds.p, Activation: top.lastActivation, UserInitiated: force, Frame: ds.parent != nil}
 	if scheme == "data" || scheme == "blob" {

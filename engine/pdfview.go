@@ -21,17 +21,20 @@ import (
 	"browser/gfx/text"
 	htmlp "browser/html"
 	"browser/internal/geom"
+	"browser/layout"
 	"browser/netload"
 	"browser/pdfread"
 	"browser/pdfrender"
+	"browser/webapi"
 )
 
 // Built-in PDF viewer.
 //
 // A navigation response of type application/pdf (or a body sniffed as
 // one) becomes a viewer document built by the engine: a toolbar (page
-// number box, zoom, fit, rotate, download, print), an outline sidebar and
-// one box per page holding a <canvas> (the rendered page), a text layer
+// number box, zoom, fit, rotate, download, print), a sidebar (page
+// thumbnails, and the outline when the document has one) and one box per
+// page holding a <canvas> (the rendered page), a text layer
 // (transparent, absolutely positioned runs of the page's text, so that
 // selection, copy and find in page work through the ordinary DOM
 // machinery) and a link layer (<a> elements over the link annotations).
@@ -49,6 +52,13 @@ import (
 //     in runs per page and per document) so that find in page searches
 //     the whole document; they are built at zoom 1 and scaled with a CSS
 //     transform, so zooming only rewrites a few style attributes per page.
+//   - Find in page and select all see the page text only: the toolbar
+//     title, the outline titles and the thumbnail page numbers are
+//     generated content (content: attr(data-t)), named for assistive
+//     technologies by aria-label.
+//   - Thumbnails render lazily like pages (when painted, at a small
+//     scale, after the page jobs; downscaled from the page bitmap when
+//     one is cached) and share the page bitmaps' LRU budget.
 //   - Text and link targets come from the hostile PDF: text is inserted
 //     as DOM text, link URIs are limited to http(s) and mailto, and
 //     internal destinations become #page=N fragments.
@@ -62,9 +72,19 @@ const (
 	pdfPageGap         = 12.0 // CSS px between pages
 	pdfToolbarH        = 48.0
 	pdfSidebarW        = 260.0
+	pdfMaxThumbs       = 5000    // pages with a sidebar thumbnail
+	pdfThumbW          = 108.0   // CSS px, portrait pages (Chromium's size)
+	pdfThumbWLand      = 140.0   // landscape pages
+	pdfSidebarMinVP    = 720.0   // narrower viewports open with the sidebar closed
 	pdfPt              = 4.0 / 3 // CSS px per point at 100%
 	pdfRenderDeadline  = 60 * time.Second
 	pdfMaxBitmapPixels = 16 << 20 // one page bitmap (64 MiB)
+	// a page bitmap is also limited to pdfViewportBitmapFactor times the
+	// viewer's viewport in device pixels, but never below
+	// pdfMinBitmapPixels: a 1x1 or tiny frame does not get 16 M pixel
+	// bitmaps whatever the zoom its embedder asks for with #zoom=
+	pdfViewportBitmapFactor = 8
+	pdfMinBitmapPixels      = 1 << 20
 	pdfFirstPageWait   = 5 * time.Second
 	// per-render budgets, below pdfread's defaults: up to three renders
 	// (two workers and the text worker) run at once per viewer
@@ -96,6 +116,7 @@ type pdfViewer struct {
 	rotate int
 	zoom   float64
 	fit    string // "width", "page", "auto" or "" (explicit zoom)
+	side   bool   // the sidebar is open (body.side)
 
 	pageDivs []*dom.Node
 	canvases map[*dom.Node]int
@@ -103,6 +124,11 @@ type pdfViewer struct {
 	linkDivs []*dom.Node
 	pageBox  *dom.Node // page number input
 	zoomBox  *dom.Node // zoom percentage input
+
+	thumbCanvases map[*dom.Node]int
+	thumbLinks    []*dom.Node // per page (fewer when over pdfMaxThumbs)
+	thumbBoxes    []*dom.Node // the sized box around each thumbnail canvas
+	curThumb      int         // thumbnail marked current (-1: none)
 
 	textBuilt   []bool
 	textQueued  bool
@@ -118,17 +144,26 @@ type pdfViewer struct {
 	// rendering (bitmaps are only touched on the event loop; workers
 	// receive immutable job descriptions)
 	bitmaps   map[int]*pdfBitmap
+	thumbs    map[int]*pdfBitmap // sidebar thumbnails (same cacheUse budget)
 	cacheUse  int
 	useClock  uint64
 	pending   map[int]*pdfJob
+	thumbPend map[int]*pdfJob
 	jobsMu    sync.Mutex
 	jobs      []*pdfJob  // stack: the most recent request last (jobsMu)
+	thumbJobs []*pdfJob  // the same for thumbnails, served after jobs (jobsMu)
 	jobsCond  *sync.Cond // signalled on new jobs and on close (jobsMu)
 	workers   int
 	closed    atomic.Bool
 	textQ     chan int
 	textGen   atomic.Int64 // bumped when text layers are rebuilt (rotation): older workers stop
 	needPW    bool
+	// page image budget (imagebudget.go): bitmaps are charged to the
+	// document's image account; when a bitmap did not fit, no page
+	// without one is requested again until image bytes are released in
+	// the page (deniedRel != relGen)
+	denied    bool
+	deniedRel uint64
 	blocking  bool // holds a load blocker until the first page is rendered
 	firstPage int  // the page shown first (#page=, #nameddest=)
 }
@@ -144,11 +179,19 @@ type pdfJob struct {
 	page   int
 	scale  float64
 	rotate int
+	thumb  bool        // a sidebar thumbnail
+	src    *image.RGBA // thumbnail: downscale this page bitmap (immutable) instead of rendering
+	srcSc  float64     // src's pixels per point
 	cancel atomic.Bool
 }
 
+// pdfRenderSem bounds concurrent page renders in the process (each viewer
+// has its own workers; a page may hold many viewers in frames).
+var pdfRenderSem = make(chan struct{}, max(2, min(runtime.NumCPU()/2, 4)))
+
 // loadPDF shows resp as a PDF viewer document.
 func (ds *docState) loadPDF(resp *netload.Response) {
+	ds.cbDrop() // no list rules in the viewer (contentblock.go)
 	// no JavaScript: the viewer document has no script window at all
 	// (as internal pages), so neither the PDF nor a same-origin opener
 	// or parent can script it
@@ -159,7 +202,7 @@ func (ds *docState) loadPDF(resp *netload.Response) {
 		ds.win = nullWindow{doc: ds.doc}
 	}
 	v := &pdfViewer{ds: ds, data: resp.Body, url: ds.url, canvases: map[*dom.Node]int{}, bitmaps: map[int]*pdfBitmap{},
-		pending: map[int]*pdfJob{}, fit: "auto", zoom: 1}
+		thumbs: map[int]*pdfBitmap{}, pending: map[int]*pdfJob{}, thumbPend: map[int]*pdfJob{}, fit: "auto", zoom: 1, curThumb: -1}
 	v.jobsCond = sync.NewCond(&v.jobsMu)
 	ds.pdf = v
 	if html, ok := v.open(""); ok {
@@ -206,7 +249,7 @@ func (v *pdfViewer) open(password string) (string, bool) {
 	}
 	v.needPW = false
 	v.doc = doc
-	v.r = pdfrender.New(doc, pdfrender.Options{Fonts: ds.fontDB()})
+	v.r = pdfrender.New(doc, pdfrender.Options{Fonts: ds.fontDB(), Memory: pdfMemory{ds}})
 	v.title = doc.Title()
 	if v.title == "" {
 		v.title = lastPathSegment(ds.url)
@@ -221,6 +264,9 @@ func (v *pdfViewer) open(password string) (string, bool) {
 		}
 		v.geom[i] = g
 	}
+	// the sidebar (thumbnails, outline) opens with multi-page documents
+	// and documents with an outline, unless the window is narrow
+	v.side = (n > 1 || len(doc.Outline()) > 0) && ds.viewport().W >= pdfSidebarMinVP
 	v.zoom = v.fitZoom("auto")
 	if frag := ds.url.Fragment; frag != "" {
 		v.applyViewParams(frag, false) // zoom and view; the page when parsed (scrollToFragment)
@@ -246,13 +292,34 @@ func (v *pdfViewer) close() {
 	for _, j := range v.pending {
 		j.cancel.Store(true)
 	}
-	v.jobs = nil
+	for _, j := range v.thumbJobs {
+		j.cancel.Store(true)
+	}
+	v.jobs, v.thumbJobs = nil, nil
 	v.jobsCond.Broadcast()
 	v.jobsMu.Unlock()
 	v.bitmaps = map[int]*pdfBitmap{}
+	v.thumbs = map[int]*pdfBitmap{}
+	v.releaseBitmapBytes(v.cacheUse)
 	v.cacheUse = 0
 	if v.r != nil {
 		v.r.Flush()
+	}
+}
+
+// pdfMemory charges a renderer's caches (decoded images, parsed fonts)
+// to the document's image budget (goroutine-safe).
+type pdfMemory struct{ ds *docState }
+
+func (m pdfMemory) Reserve(n int64) bool { return m.ds.reserveImageBytes(n) }
+func (m pdfMemory) Release(n int64)      { m.ds.releaseImageBytes(n) }
+
+// releaseBitmapBytes returns n bytes of page bitmaps to the image budget
+// (loop goroutine).
+func (v *pdfViewer) releaseBitmapBytes(n int) {
+	if n > 0 {
+		v.ds.releaseImageBytes(int64(n))
+		v.ds.p.mem.relGen++
 	}
 }
 
@@ -273,13 +340,30 @@ html,body{margin:0;padding:0;background:#525659;color:#fff;font-family:sans-seri
 #tb input{background:#191b1c;color:#f1f1f1;border:0;border-radius:2px;height:22px;text-align:center;font-size:13px;padding:0 2px;margin:0 4px}
 #tb input.pg{width:36px}
 #tb input.zm{width:48px}
-#sb{position:fixed;top:48px;left:0;bottom:0;width:260px;background:#323639;overflow:auto;display:none;z-index:9;font-size:13px;user-select:none}
-body.side #sb{display:block}
-#sb ul{list-style:none;margin:0;padding:0 0 0 14px}
-#sb>ul{padding:8px 4px 8px 8px}
-#sb li{margin:0}
-#sb a{display:block;color:#e8eaed;text-decoration:none;padding:5px 6px;border-radius:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#sb a:hover{background:#4a4d51}
+#sb{position:fixed;top:48px;left:0;bottom:0;width:260px;background:#323639;color-scheme:dark;overflow:hidden;display:none;flex-direction:column;z-index:9;font-size:13px;user-select:none}
+body.side #sb{display:flex}
+#th,#ol{flex:1 1 0;min-height:0;overflow:auto}
+#sbt{display:none;flex:none;justify-content:center;padding:8px 0 0 0}
+#sb.has-ol #sbt{display:flex}
+#sbt button{background:transparent;border:0;width:34px;height:34px;border-radius:17px;padding:7px;margin:0 4px;cursor:pointer}
+#sbt button:hover,#sbt button[aria-pressed=true]{background:#4a4d51}
+#sbt button svg{width:20px;height:20px;fill:#e8eaed;display:block}
+#ol{display:none}
+#sb.ol #ol{display:block}
+#sb.ol #th{display:none}
+#ol ul{list-style:none;margin:0;padding:0 0 0 14px}
+#ol>ul{padding:8px 4px 8px 8px}
+#ol li{margin:0}
+#ol a{display:block;color:#e8eaed;text-decoration:none;padding:5px 6px;border-radius:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#ol a::before,#th .tn::before{content:attr(data-t)}
+#ol a:hover{background:#4a4d51}
+#th{padding:16px 0 4px 0}
+#th a{display:block;width:max-content;margin:0 auto 12px auto;color:#e8eaed;text-decoration:none;text-align:center;padding:4px;border-radius:4px}
+#th a:hover{background:#4a4d51}
+#th .tc{display:block;margin:0 auto;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.6)}
+#th a.cur .tc{box-shadow:0 0 0 4px #8ab4f8}
+#th .tc>canvas{display:block;width:100%;height:100%}
+#th .tn{display:block;font-size:12px;line-height:16px;margin-top:6px}
 #pages{padding:60px 0 12px 0;display:flex;flex-direction:column;align-items:center}
 body.side #pages{margin-left:260px}
 .page{position:relative;margin:0 auto 12px auto;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.45);overflow:hidden;flex:none}
@@ -295,13 +379,15 @@ body.side #pages{margin-left:260px}
 `
 
 const (
-	icoMenu   = `<svg viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>`
-	icoMinus  = `<svg viewBox="0 0 24 24"><path d="M5 11h14v2H5z"/></svg>`
-	icoPlus   = `<svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>`
-	icoFit    = `<svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z"/></svg>`
-	icoRotate = `<svg viewBox="0 0 24 24"><path d="M7.1 8.5 5.7 7.1A8 8 0 0 0 4 11h2a6 6 0 0 1 1.1-2.5zM6 13H4a8 8 0 0 0 1.7 3.9l1.4-1.4A6 6 0 0 1 6 13zm1.1 5.3A8 8 0 0 0 11 20v-2a6 6 0 0 1-2.5-1.1zM13 4V1L8.5 5.5 13 10V6a6 6 0 0 1 0 12v2a8 8 0 0 0 0-16z"/></svg>`
-	icoSave   = `<svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7zM5 18v2h14v-2z"/></svg>`
-	icoPrint  = `<svg viewBox="0 0 24 24"><path d="M19 8H5a3 3 0 0 0-3 3v6h4v4h12v-4h4v-6a3 3 0 0 0-3-3zm-3 11H8v-5h8zm3-7a1 1 0 1 1 0-2 1 1 0 0 1 0 2zM18 3H6v4h12z"/></svg>`
+	icoMenu    = `<svg viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>`
+	icoMinus   = `<svg viewBox="0 0 24 24"><path d="M5 11h14v2H5z"/></svg>`
+	icoPlus    = `<svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>`
+	icoFit     = `<svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z"/></svg>`
+	icoRotate  = `<svg viewBox="0 0 24 24"><path d="M7.1 8.5 5.7 7.1A8 8 0 0 0 4 11h2a6 6 0 0 1 1.1-2.5zM6 13H4a8 8 0 0 0 1.7 3.9l1.4-1.4A6 6 0 0 1 6 13zm1.1 5.3A8 8 0 0 0 11 20v-2a6 6 0 0 1-2.5-1.1zM13 4V1L8.5 5.5 13 10V6a6 6 0 0 1 0 12v2a8 8 0 0 0 0-16z"/></svg>`
+	icoSave    = `<svg viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7zM5 18v2h14v-2z"/></svg>`
+	icoThumbs  = `<svg viewBox="0 0 24 24"><path d="M4 3h7v8H4zm9 0h7v8h-7zM4 13h7v8H4zm9 0h7v8h-7z"/></svg>`
+	icoOutline = `<svg viewBox="0 0 24 24"><path d="M3 5h2v2H3zm4 0h14v2H7zm-4 6h2v2H3zm4 0h14v2H7zm-4 6h2v2H3zm4 0h14v2H7z"/></svg>`
+	icoPrint   = `<svg viewBox="0 0 24 24"><path d="M19 8H5a3 3 0 0 0-3 3v6h4v4h12v-4h4v-6a3 3 0 0 0-3-3zm-3 11H8v-5h8zm3-7a1 1 0 1 1 0-2 1 1 0 0 1 0 2zM18 3H6v4h12z"/></svg>`
 )
 
 func pdfButton(act, title, icon string) string {
@@ -317,11 +403,11 @@ func (v *pdfViewer) viewerHTML() string {
 	b.WriteString(pdfViewerCSS)
 	b.WriteString(`</style></head><body`)
 	outline := v.doc.Outline()
-	if len(outline) > 0 {
+	if v.side {
 		b.WriteString(` class="side"`)
 	}
 	b.WriteString(`><div id="tb" role="toolbar"><div class="grp">`)
-	b.WriteString(pdfButton("sidebar", "Toggle outline", icoMenu))
+	b.WriteString(pdfButton("sidebar", "Toggle sidebar", icoMenu))
 	// the title and page count are generated content: not found by find
 	// in page, not selected with the document text
 	b.WriteString(`</div><div class="ttl" role="heading" aria-label="` + html.EscapeString(v.title) + `" data-t="` + html.EscapeString(v.title) + `"></div>`)
@@ -337,9 +423,9 @@ func (v *pdfViewer) viewerHTML() string {
 	b.WriteString(`</div><div class="grp">`)
 	b.WriteString(pdfButton("download", "Download", icoSave))
 	b.WriteString(pdfButton("print", "Print", icoPrint))
-	b.WriteString(`</div></div><nav id="sb" aria-label="Outline">`)
-	writeOutline(&b, outline, 0)
-	b.WriteString(`</nav><div id="pages">`)
+	b.WriteString(`</div></div>`)
+	v.writeSidebar(&b, outline)
+	b.WriteString(`<div id="pages">`)
 	for i, g := range v.geom {
 		w, h := g.W*pdfPt*v.zoom, g.H*pdfPt*v.zoom
 		fmt.Fprintf(&b, `<div class="page" id="page%d" data-page-number="%d" style="%s"><canvas aria-hidden="true"></canvas><div class="tl" style="width:%.2fpx;height:%.2fpx;transform:scale(%.4f)"></div><div class="al" style="width:%.2fpx;height:%.2fpx;transform:scale(%.4f)"></div></div>`,
@@ -353,6 +439,56 @@ func (v *pdfViewer) viewerHTML() string {
 // and, for print, its real size.
 func pageStyle(g pdfrender.PageGeometry, w, h float64) string {
 	return fmt.Sprintf("width:%.2fpx;height:%.2fpx;--w:%.2fpx;--h:%.2fpx", w, h, g.W*pdfPt, g.H*pdfPt)
+}
+
+// writeSidebar writes the sidebar: page thumbnails (canvases painted by
+// canvas, lazily) and the outline, with a switch between the two when
+// the document has an outline (as Chromium's viewer). Labels are
+// generated content, so that find in page skips the sidebar.
+func (v *pdfViewer) writeSidebar(b *strings.Builder, outline []*pdfread.OutlineItem) {
+	thumbs := len(v.geom) <= pdfMaxThumbs
+	cls := ""
+	switch {
+	case len(outline) > 0 && thumbs:
+		cls = ` class="has-ol"`
+	case len(outline) > 0:
+		cls = ` class="ol"` // outline only
+	}
+	b.WriteString(`<nav id="sb" aria-label="Sidebar"` + cls + `>`)
+	if len(outline) > 0 && thumbs {
+		b.WriteString(`<div id="sbt" role="toolbar">`)
+		b.WriteString(`<button type="button" data-pdfv="sb-thumbs" title="Thumbnails" aria-label="Thumbnails" aria-pressed="true">` + icoThumbs + `</button>`)
+		b.WriteString(`<button type="button" data-pdfv="sb-outline" title="Document outline" aria-label="Document outline" aria-pressed="false">` + icoOutline + `</button>`)
+		b.WriteString(`</div>`)
+	}
+	if thumbs {
+		b.WriteString(`<div id="th" aria-label="Thumbnails">`)
+		for i, g := range v.geom {
+			w, h := thumbSize(g)
+			n := strconv.Itoa(i + 1)
+			fmt.Fprintf(b, `<a class="th" href="#page=%s" aria-label="Page %s"><span class="tc" style="width:%.0fpx;height:%.0fpx"><canvas aria-hidden="true"></canvas></span><span class="tn" data-t="%s"></span></a>`, n, n, w, h, n)
+		}
+		b.WriteString(`</div>`)
+	}
+	if len(outline) > 0 {
+		b.WriteString(`<div id="ol" aria-label="Document outline">`)
+		writeOutline(b, outline, 0)
+		b.WriteString(`</div>`)
+	}
+	b.WriteString(`</nav>`)
+}
+
+// thumbSize is the CSS size of a page thumbnail.
+func thumbSize(g pdfrender.PageGeometry) (w, h float64) {
+	w = pdfThumbW
+	if g.W > g.H {
+		w = pdfThumbWLand
+	}
+	h = 0
+	if g.W > 0 {
+		h = w * g.H / g.W
+	}
+	return w, math.Round(pdfClamp(h, 8, 3*pdfThumbW))
 }
 
 func writeOutline(b *strings.Builder, items []*pdfread.OutlineItem, depth int) {
@@ -373,12 +509,17 @@ func writeOutline(b *strings.Builder, items []*pdfread.OutlineItem, depth int) {
 		if title == "" {
 			title = "(untitled)"
 		}
+		// the title is generated content (not found by find in page)
+		t := html.EscapeString(title)
 		if href != "" {
-			b.WriteString(`<a href="` + html.EscapeString(href) + `" title="` + html.EscapeString(title) + `">`)
+			rel := ""
+			if !strings.HasPrefix(href, "#") {
+				rel = ` rel="noopener noreferrer"` // as annotation links
+			}
+			b.WriteString(`<a href="` + html.EscapeString(href) + `"` + rel + ` title="` + t + `" aria-label="` + t + `" data-t="` + t + `">`)
 		} else {
-			b.WriteString(`<a>`)
+			b.WriteString(`<a aria-label="` + t + `" data-t="` + t + `">`)
 		}
-		b.WriteString(html.EscapeString(title))
 		b.WriteString("</a>")
 		writeOutline(b, it.Children, depth+1)
 		b.WriteString("</li>")
@@ -404,23 +545,26 @@ func safeLinkURI(uri string) string {
 	if len(uri) > 4096 {
 		return ""
 	}
+	www := strings.HasPrefix(strings.ToLower(uri), "www.")
 	u, err := url.Parse(uri)
-	if err != nil {
-		// "www.example.com" style targets
-		if strings.HasPrefix(strings.ToLower(uri), "www.") {
-			if u2, err2 := url.Parse("http://" + uri); err2 == nil {
-				return u2.String()
-			}
+	if err != nil || u.Scheme == "" {
+		// "www.example.com" style targets (checked as http URLs)
+		if www {
+			return safeLinkURI("http://" + uri)
 		}
 		return ""
 	}
 	switch strings.ToLower(u.Scheme) {
-	case "http", "https", "mailto":
-		return u.String()
-	case "":
-		if strings.HasPrefix(strings.ToLower(uri), "www.") {
-			return "http://" + uri
+	case "http", "https":
+		// no credentials (as the engine's other scraped links), and a
+		// real host ("http:javascript:..." and "https:/\\host" are opaque
+		// or host-less)
+		if u.User != nil || u.Host == "" || u.Opaque != "" {
+			return ""
 		}
+		return u.String()
+	case "mailto":
+		return u.String()
 	}
 	return ""
 }
@@ -485,6 +629,25 @@ func (v *pdfViewer) bind() bool {
 	v.pageDivs, v.textDivs, v.linkDivs, v.canvases = pageDivs, textDivs, linkDivs, canvases
 	v.pageBox = d.GetElementByID("pdfv-page")
 	v.zoomBox = d.GetElementByID("pdfv-zoom")
+	v.thumbCanvases = map[*dom.Node]int{}
+	v.thumbLinks, v.thumbBoxes = nil, nil
+	if th := d.GetElementByID("th"); th != nil {
+		for a := th.FirstChild; a != nil && len(v.thumbLinks) < len(v.geom); a = a.NextSibling {
+			if a.Type != dom.ElementNode || !a.HasClass("th") {
+				continue
+			}
+			box := a.FirstChild
+			var cv *dom.Node
+			if box != nil {
+				cv = box.FirstChild
+			}
+			if cv != nil && cv.IsHTMLElement("canvas") {
+				v.thumbCanvases[cv] = len(v.thumbLinks)
+			}
+			v.thumbLinks = append(v.thumbLinks, a)
+			v.thumbBoxes = append(v.thumbBoxes, box)
+		}
+	}
 	return true
 }
 
@@ -501,6 +664,12 @@ func (v *pdfViewer) canvas(n *dom.Node) (*image.RGBA, bool) {
 	}
 	i, ok := v.canvases[n]
 	if !ok {
+		if i, ok := v.thumbCanvases[n]; ok {
+			if v.ds.printMedia != nil {
+				return nil, true
+			}
+			return v.thumbBitmap(i), true
+		}
 		return nil, false
 	}
 	if v.ds.printMedia != nil {
@@ -509,7 +678,7 @@ func (v *pdfViewer) canvas(n *dom.Node) (*image.RGBA, bool) {
 	v.printBM, v.printUse = nil, 0
 	want := v.pageScale(i)
 	bm := v.bitmaps[i]
-	if bm == nil || math.Abs(bm.scale-want) > 1e-6 || bm.rotate != v.rotate {
+	if (bm == nil || math.Abs(bm.scale-want) > 1e-6 || bm.rotate != v.rotate) && (bm != nil || v.mayRequest()) {
 		v.request(i, want)
 	}
 	if bm != nil && bm.rotate == v.rotate {
@@ -535,6 +704,40 @@ func (v *pdfViewer) notePainted(i int) {
 	})
 }
 
+// thumbBitmap returns the thumbnail of page i (nil while it renders)
+// and schedules it when missing or stale: downscaled from a cached page
+// bitmap, else rendered at the thumbnail scale after the page jobs.
+func (v *pdfViewer) thumbBitmap(i int) *image.RGBA {
+	if i >= len(v.geom) {
+		return nil
+	}
+	want := v.thumbScale(i)
+	bm := v.thumbs[i]
+	if bm == nil || math.Abs(bm.scale-want) > 1e-6 || bm.rotate != v.rotate {
+		var src *image.RGBA
+		srcSc := 0.0
+		if pb := v.bitmaps[i]; pb != nil && pb.rotate == v.rotate && pb.scale >= want {
+			src, srcSc = pb.img, pb.scale
+		}
+		if bm != nil || v.mayRequest() {
+			v.requestJob(i, want, true, src, srcSc)
+		}
+	}
+	if bm != nil && bm.rotate == v.rotate {
+		v.useClock++
+		bm.used = v.useClock
+		return bm.img
+	}
+	return nil
+}
+
+// thumbScale is the bitmap pixels per point of page i's thumbnail.
+func (v *pdfViewer) thumbScale(i int) float64 {
+	w, _ := thumbSize(v.geom[i])
+	s := w * v.ds.p.dpr / math.Max(v.geom[i].W, 1)
+	return math.Max(math.Round(s*64)/64, 1.0/64)
+}
+
 // renderScale returns bitmap pixels per point.
 func (v *pdfViewer) renderScale() float64 {
 	s := v.zoom * pdfPt * v.ds.p.dpr
@@ -543,31 +746,48 @@ func (v *pdfViewer) renderScale() float64 {
 }
 
 // pageScale is renderScale limited so that a page bitmap stays under
-// pdfMaxBitmapPixels (deeper zooms are upscaled when painted).
+// pdfMaxBitmapPixels and pdfViewportBitmapFactor viewports (deeper zooms
+// are upscaled when painted).
 func (v *pdfViewer) pageScale(i int) float64 {
 	s := v.renderScale()
 	if i < len(v.geom) {
-		if px := v.geom[i].W * v.geom[i].H * s * s; px > pdfMaxBitmapPixels {
-			s *= math.Sqrt(pdfMaxBitmapPixels / px)
+		vp := v.ds.viewport()
+		maxPx := math.Min(pdfMaxBitmapPixels, math.Max(pdfMinBitmapPixels, pdfViewportBitmapFactor*vp.W*vp.H*vp.DPR*vp.DPR))
+		if px := v.geom[i].W * v.geom[i].H * s * s; px > maxPx {
+			s *= math.Sqrt(maxPx / px)
 			s = math.Floor(s*64) / 64
 		}
 	}
 	return math.Max(s, 1.0/64)
 }
 
-func (v *pdfViewer) request(i int, scale float64) {
+// mayRequest reports whether pages without a bitmap may be rendered: not
+// while the last bitmap did not fit the page image budget and nothing
+// was released since.
+func (v *pdfViewer) mayRequest() bool {
+	return !v.denied || v.deniedRel != v.ds.p.mem.relGen
+}
+
+func (v *pdfViewer) request(i int, scale float64) { v.requestJob(i, scale, false, nil, 0) }
+
+// requestJob queues a page (or thumbnail) render on top of its stack.
+func (v *pdfViewer) requestJob(i int, scale float64, thumb bool, src *image.RGBA, srcSc float64) {
 	if v.closed.Load() {
 		return
 	}
 	v.jobsMu.Lock()
 	defer v.jobsMu.Unlock()
-	if j := v.pending[i]; j != nil {
+	pending, jobs := v.pending, &v.jobs
+	if thumb {
+		pending, jobs = v.thumbPend, &v.thumbJobs
+	}
+	if j := pending[i]; j != nil {
 		if j.scale == scale && j.rotate == v.rotate {
 			// move to the front of the stack
-			for k, q := range v.jobs {
+			for k, q := range *jobs {
 				if q == j {
-					copy(v.jobs[k:], v.jobs[k+1:])
-					v.jobs[len(v.jobs)-1] = j
+					copy((*jobs)[k:], (*jobs)[k+1:])
+					(*jobs)[len(*jobs)-1] = j
 					break
 				}
 			}
@@ -575,17 +795,17 @@ func (v *pdfViewer) request(i int, scale float64) {
 		}
 		j.cancel.Store(true)
 	}
-	j := &pdfJob{page: i, scale: scale, rotate: v.rotate}
-	v.pending[i] = j
-	v.jobs = append(v.jobs, j)
+	j := &pdfJob{page: i, scale: scale, rotate: v.rotate, thumb: thumb, src: src, srcSc: srcSc}
+	pending[i] = j
+	*jobs = append(*jobs, j)
 	// drop requests far down the stack (pages scrolled past quickly)
-	if len(v.jobs) > 64 {
-		old := v.jobs[0]
+	if len(*jobs) > 64 {
+		old := (*jobs)[0]
 		old.cancel.Store(true)
-		if v.pending[old.page] == old {
-			delete(v.pending, old.page)
+		if pending[old.page] == old {
+			delete(pending, old.page)
 		}
-		v.jobs = v.jobs[1:]
+		*jobs = (*jobs)[1:]
 	}
 	v.jobsCond.Signal()
 }
@@ -611,6 +831,14 @@ func (v *pdfViewer) nextJob() *pdfJob {
 				return j
 			}
 		}
+		// thumbnails once no page waits
+		for len(v.thumbJobs) > 0 {
+			j := v.thumbJobs[len(v.thumbJobs)-1]
+			v.thumbJobs = v.thumbJobs[:len(v.thumbJobs)-1]
+			if !j.cancel.Load() {
+				return j
+			}
+		}
 		v.jobsCond.Wait()
 	}
 	return nil
@@ -632,6 +860,17 @@ func (v *pdfViewer) render(j *pdfJob) {
 			v.finish(j, nil)
 		}
 	}()
+	if j.src != nil {
+		v.finish(j, downscaleRGBA(j.src, j.scale/j.srcSc))
+		return
+	}
+	// at most pdfRenderSlots page renders in the process, whatever the
+	// number of viewers (frames)
+	pdfRenderSem <- struct{}{}
+	defer func() { <-pdfRenderSem }()
+	if j.cancel.Load() || v.closed.Load() {
+		return
+	}
 	b := &pdfread.Budget{MaxDecoded: pdfMaxDecoded, MaxPixels: pdfMaxImagePixels,
 		Interrupt: func() bool { return j.cancel.Load() || v.closed.Load() }, Deadline: time.Now().Add(pdfRenderDeadline)}
 	img, err := v.r.RenderPage(j.page, pdfrender.RenderOptions{Scale: j.scale, Rotate: j.rotate, Budget: b})
@@ -648,22 +887,38 @@ func (v *pdfViewer) render(j *pdfJob) {
 // finish installs a rendered bitmap (posted to the event loop).
 func (v *pdfViewer) finish(j *pdfJob, img *image.RGBA) {
 	v.ds.post("rendering", func() {
+		pending, bitmaps := v.pending, v.bitmaps
+		if j.thumb {
+			pending, bitmaps = v.thumbPend, v.thumbs
+		}
 		v.jobsMu.Lock()
-		if v.pending[j.page] == j {
-			delete(v.pending, j.page)
+		if pending[j.page] == j {
+			delete(pending, j.page)
 		}
 		v.jobsMu.Unlock()
-		if j.page == v.firstPage {
+		if j.page == v.firstPage && !j.thumb {
 			defer v.unblock() // after the bitmap is installed
 		}
 		if img == nil || v.closed.Load() || j.rotate != v.rotate {
 			return
 		}
-		if old := v.bitmaps[j.page]; old != nil {
+		if old := bitmaps[j.page]; old != nil {
 			v.cacheUse -= len(old.img.Pix)
+			v.releaseBitmapBytes(len(old.img.Pix))
+			delete(bitmaps, j.page)
 		}
+		// charge the page image budget, making room among this viewer's
+		// own bitmaps first (PDF-4 of security review 3: viewer bitmaps
+		// were budgeted per viewer only)
+		for !v.ds.reserveImageBytes(int64(len(img.Pix))) {
+			if !v.evictOldest() {
+				v.denied, v.deniedRel = true, v.ds.p.mem.relGen
+				return
+			}
+		}
+		v.denied = false
 		v.useClock++
-		v.bitmaps[j.page] = &pdfBitmap{img: img, scale: j.scale, rotate: j.rotate, used: v.useClock}
+		bitmaps[j.page] = &pdfBitmap{img: img, scale: j.scale, rotate: j.rotate, used: v.useClock}
 		v.cacheUse += len(img.Pix)
 		v.evict()
 		v.ds.loadGen++ // canvases are not damage-tracked: repaint the frame
@@ -671,21 +926,70 @@ func (v *pdfViewer) finish(j *pdfJob, img *image.RGBA) {
 	})
 }
 
-// evict drops the least recently painted bitmaps over the budget.
+// evict drops the least recently painted bitmaps (pages and
+// thumbnails) over the budget.
 func (v *pdfViewer) evict() {
-	for v.cacheUse > pdfCacheBytes && len(v.bitmaps) > 1 {
-		oldest, ou := -1, uint64(math.MaxUint64)
-		for i, bm := range v.bitmaps {
-			if bm.used < ou {
-				oldest, ou = i, bm.used
-			}
-		}
-		if oldest < 0 {
+	for v.cacheUse > pdfCacheBytes && len(v.bitmaps)+len(v.thumbs) > 1 {
+		if !v.evictOldest() {
 			return
 		}
-		v.cacheUse -= len(v.bitmaps[oldest].img.Pix)
-		delete(v.bitmaps, oldest)
 	}
+}
+
+// evictOldest drops the least recently painted bitmap (page or
+// thumbnail) and returns its bytes to the image budget; false when there
+// is none.
+func (v *pdfViewer) evictOldest() bool {
+	var from map[int]*pdfBitmap
+	oldest, ou := -1, uint64(math.MaxUint64)
+	for _, m := range []map[int]*pdfBitmap{v.bitmaps, v.thumbs} {
+		for i, bm := range m {
+			if bm.used < ou {
+				from, oldest, ou = m, i, bm.used
+			}
+		}
+	}
+	if from == nil {
+		return false
+	}
+	n := len(from[oldest].img.Pix)
+	v.cacheUse -= n
+	delete(from, oldest)
+	v.releaseBitmapBytes(n)
+	return true
+}
+
+// downscaleRGBA shrinks src by f (0 < f <= 1) with an area-averaging
+// box filter (thumbnails from page bitmaps).
+func downscaleRGBA(src *image.RGBA, f float64) *image.RGBA {
+	sw, sh := src.Rect.Dx(), src.Rect.Dy()
+	if sw <= 0 || sh <= 0 || !(f > 0) {
+		return nil
+	}
+	f = math.Min(f, 1)
+	dw, dh := max(1, int(math.Round(float64(sw)*f))), max(1, int(math.Round(float64(sh)*f)))
+	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
+	for dy := 0; dy < dh; dy++ {
+		y0, y1 := dy*sh/dh, max((dy+1)*sh/dh, dy*sh/dh+1)
+		for dx := 0; dx < dw; dx++ {
+			x0, x1 := dx*sw/dw, max((dx+1)*sw/dw, dx*sw/dw+1)
+			var r, g, b, a, n uint32
+			for y := y0; y < y1; y++ {
+				row := src.Pix[src.PixOffset(src.Rect.Min.X, src.Rect.Min.Y+y):]
+				for x := x0; x < x1; x++ {
+					p := row[x*4 : x*4+4 : x*4+4]
+					r += uint32(p[0])
+					g += uint32(p[1])
+					b += uint32(p[2])
+					a += uint32(p[3])
+					n++
+				}
+			}
+			o := dy*dst.Stride + dx*4
+			dst.Pix[o], dst.Pix[o+1], dst.Pix[o+2], dst.Pix[o+3] = uint8(r/n), uint8(g/n), uint8(b/n), uint8(a/n)
+		}
+	}
+	return dst
 }
 
 // ---- text and link layers ----
@@ -710,7 +1014,27 @@ func (v *pdfViewer) afterPaint() {
 		v.curPage = cur
 		v.pageBox.SetValue(strconv.Itoa(cur + 1))
 	}
+	v.markThumb(cur)
 	v.queueText(cur)
+}
+
+// markThumb highlights the current page's thumbnail and scrolls the
+// sidebar to it (as Chromium's viewer).
+func (v *pdfViewer) markThumb(cur int) {
+	if cur == v.curThumb || cur >= len(v.thumbLinks) {
+		return
+	}
+	if v.curThumb >= 0 && v.curThumb < len(v.thumbLinks) {
+		v.thumbLinks[v.curThumb].SetAttribute("class", "th")
+		v.thumbLinks[v.curThumb].RemoveAttribute("aria-current")
+	}
+	v.curThumb = cur
+	a := v.thumbLinks[cur]
+	a.SetAttribute("class", "th cur")
+	a.SetAttribute("aria-current", "page")
+	if v.side {
+		v.ds.scrollIntoViewOpts(a, webapi.ScrollIntoViewOptions{Block: webapi.ScrollAlignNearest, Inline: webapi.ScrollAlignNearest, NearestContainer: true})
+	}
 }
 
 // queueText schedules text extraction for every page, nearest first
@@ -956,7 +1280,7 @@ func splitRun(r pdfrender.TextRun) []runSegment {
 func (v *pdfViewer) fitZoom(mode string) float64 {
 	vp := v.ds.viewport()
 	availW := vp.W - 2*pdfPageGap - 16
-	if v.ds.doc != nil && v.ds.doc.Body() != nil && v.ds.doc.Body().HasClass("side") {
+	if v.side {
 		availW -= pdfSidebarW
 	}
 	availH := vp.H - pdfToolbarH - 2*pdfPageGap
@@ -983,11 +1307,8 @@ func (v *pdfViewer) fitZoom(mode string) float64 {
 		z = zw
 	case "page":
 		z = zp
-	default: // auto: fit width, at most 125%; landscape pages fit the page
-		z = math.Min(zw, 1.25)
-		if g0.W > g0.H {
-			z = math.Min(z, zp)
-		}
+	default: // auto (the initial view): fit the widest page's width, at most 100% (Chromium)
+		z = math.Min(zw, 1)
 	}
 	return pdfClamp(z, 0.25, 5)
 }
@@ -1065,14 +1386,39 @@ func (v *pdfViewer) zoomStep(dir int) {
 	v.setZoom(next, "", true)
 }
 
-// currentPage returns the page at the top of the viewport.
+// currentPage returns the most visible page (the page number box and the
+// current thumbnail), as Chromium's viewer: the first page visible under
+// the toolbar, or the next one when a larger fraction of it is visible.
 func (v *pdfViewer) currentPage() int {
 	ds := v.ds
 	t := ds.layoutTree()
 	if t == nil || len(v.pageDivs) == 0 {
 		return 0
 	}
-	y := ds.scrollY + pdfToolbarH + ds.viewport().H*0.25
+	top, bot := ds.scrollY+pdfToolbarH, ds.scrollY+ds.viewport().H
+	first := v.pageAtY(t, top)
+	bb, ok := t.BorderBox(v.pageDivs[first])
+	if !ok || first+1 >= len(v.pageDivs) {
+		return first
+	}
+	nb, ok := t.BorderBox(v.pageDivs[first+1])
+	if !ok {
+		return first
+	}
+	visible := func(r geom.Rect) float64 {
+		if r.H() <= 0 {
+			return 0
+		}
+		return math.Max(0, math.Min(r.Max.Y, bot)-math.Max(r.Min.Y, top)) / r.H()
+	}
+	if visible(nb) > visible(bb) {
+		return first + 1
+	}
+	return first
+}
+
+// pageAtY returns the last page whose top is at or above y.
+func (v *pdfViewer) pageAtY(t *layout.Tree, y float64) int {
 	lo, hi := 0, len(v.pageDivs)-1
 	for lo < hi {
 		mid := (lo + hi + 1) / 2
@@ -1245,13 +1591,33 @@ func (v *pdfViewer) onClick(target *dom.Node) bool {
 		if body == nil {
 			return true
 		}
-		if body.HasClass("side") {
-			body.SetAttribute("class", "")
-		} else {
+		v.side = !body.HasClass("side")
+		if v.side {
 			body.SetAttribute("class", "side")
+			if v.curThumb >= 0 {
+				cur := v.curThumb
+				v.curThumb = -1
+				defer v.markThumb(cur) // after the refit below
+			}
+		} else {
+			body.SetAttribute("class", "")
 		}
 		if v.fit != "" {
 			v.setZoom(v.fitZoom(v.fit), v.fit, true)
+		}
+	case "sb-thumbs", "sb-outline":
+		ol := el.GetAttr("data-pdfv") == "sb-outline"
+		if sb := v.ds.doc.GetElementByID("sb"); sb != nil {
+			if ol {
+				sb.SetAttribute("class", "has-ol ol")
+			} else {
+				sb.SetAttribute("class", "has-ol")
+			}
+		}
+		for _, id := range []string{"sb-thumbs", "sb-outline"} {
+			if b := pdfButtonByAct(v.ds.doc, id); b != nil {
+				b.SetAttribute("aria-pressed", strconv.FormatBool((id == "sb-outline") == ol))
+			}
 		}
 	case "zoom-in":
 		v.zoomStep(1)
@@ -1280,6 +1646,20 @@ func (v *pdfViewer) onClick(target *dom.Node) bool {
 		return false
 	}
 	return true
+}
+
+// pdfButtonByAct returns the sidebar switch button with data-pdfv=act.
+func pdfButtonByAct(d *dom.Document, act string) *dom.Node {
+	sbt := d.GetElementByID("sbt")
+	if sbt == nil {
+		return nil
+	}
+	for c := sbt.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == dom.ElementNode && c.GetAttr("data-pdfv") == act {
+			return c
+		}
+	}
+	return nil
 }
 
 // onEnter handles Enter in a viewer text field (implicit submission).
@@ -1359,7 +1739,14 @@ func (v *pdfViewer) setRotation(rot int) {
 		}
 	}
 	v.bitmaps = map[int]*pdfBitmap{}
+	v.thumbs = map[int]*pdfBitmap{}
 	v.cacheUse = 0
+	for i, box := range v.thumbBoxes {
+		if box != nil && i < len(v.geom) {
+			w, h := thumbSize(v.geom[i])
+			box.SetAttribute("style", fmt.Sprintf("width:%.0fpx;height:%.0fpx", w, h))
+		}
+	}
 	for i := range v.textBuilt {
 		v.textBuilt[i] = false
 		for _, layer := range []*dom.Node{v.textDivs[i], v.linkDivs[i]} {
@@ -1404,9 +1791,25 @@ func (v *pdfViewer) download() {
 		}
 		name = base + ".pdf"
 	}
+	// a viewer in a frame downloads as its document would (Chromium's
+	// viewer saves through the frame's download path): not from a frame
+	// sandboxed without allow-downloads, and through the
+	// automatic-downloads limiter; only a top-level viewer's button is a
+	// browser-initiated download
+	if v.ds.downloadsBlocked() {
+		p.console("error", sandboxDownloadMsg)
+		return
+	}
 	resp := &netload.Response{URL: v.url, Status: 200, ContentType: "application/pdf", Body: v.data,
 		Header: http.Header{"Content-Type": {"application/pdf"}}}
 	req := download.Request{URL: v.url, Suggested: name, UserInitiated: true, Tab: p}
+	if v.ds.parent != nil {
+		top := v.ds.top()
+		req.UserInitiated = false
+		req.Frame = true
+		req.Initiator, req.TopLevel = v.url, top.url
+		req.Activation = top.lastActivation
+	}
 	if err := dm.StartResponse(req, resp, nil, nil); err != nil {
 		p.console("error", "PDF download refused: "+err.Error())
 	}

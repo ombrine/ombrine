@@ -3,6 +3,7 @@ package pdfrender
 import (
 	"errors"
 	"math"
+	"container/list"
 	"strings"
 	"sync"
 
@@ -75,6 +76,13 @@ type pdfFont struct {
 	symbol bool        // symbolic flag
 	diffs  bool        // the encoding has Differences
 	t3     *type3Font
+	prog   *fontProgram // keeps a shared program alive
+
+	// font cache (fontcache.go; Renderer.mu)
+	elem       *list.Element // in Renderer.fontLRU; nil when not cached
+	key        pdfread.Object
+	cost       int64 // charged for the font itself
+	glyphBytes int64 // charged for cached glyphs
 
 	mu     sync.Mutex
 	glyphs map[uint32]*glyph
@@ -104,6 +112,9 @@ func (r *Renderer) loadFont(o pdfread.Object, b *pdfread.Budget) *pdfFont {
 	if isRef {
 		r.mu.Lock()
 		f, ok := r.fonts[key]
+		if ok && f.elem != nil {
+			r.fontLRU.MoveToFront(f.elem)
+		}
 		r.mu.Unlock()
 		if ok {
 			return f
@@ -115,10 +126,10 @@ func (r *Renderer) loadFont(o pdfread.Object, b *pdfread.Budget) *pdfFont {
 	f := r.parseFont(r.doc.Dict(o), b)
 	if isRef {
 		r.mu.Lock()
-		if len(r.fonts) > 4096 {
-			r.fonts = map[pdfread.Object]*pdfFont{}
+		if len(r.fonts) > 4096 && r.fontLRU.Len() > 0 {
+			r.evictFontLocked(r.fontLRU.Back().Value.(*pdfFont))
 		}
-		r.fonts[key] = f
+		r.cacheFontLocked(key, f)
 		r.mu.Unlock()
 	}
 	return f
@@ -246,6 +257,15 @@ func (r *Renderer) loadProgram(f *pdfFont, desc pdfread.Dict, b *pdfread.Budget)
 		if s == nil {
 			continue
 		}
+		// font objects sharing one program stream share its parse
+		pk, shared := progKey{key: key}, false
+		if ref, ok := desc[key].(pdfread.Ref); ok {
+			pk.ref, shared = ref, true
+			if p := r.sharedProgram(pk); p != nil {
+				f.setProgram(p)
+				return
+			}
+		}
 		data, _ := d.Decode(s, b)
 		if len(data) == 0 {
 			continue
@@ -260,36 +280,39 @@ func (r *Renderer) loadProgram(f *pdfFont, desc pdfread.Dict, b *pdfread.Budget)
 			formats = append(formats, pdffont.FormatCFF, pdffont.FormatOpenTypeCFF)
 		}
 		for _, fm := range formats {
-			if r.parseProgram(f, fm, data) {
+			if p := parseProgram(fm, data); p != nil {
+				f.setProgram(p)
+				if shared {
+					r.shareProgram(pk, p)
+				}
 				return
 			}
 		}
 	}
 }
 
-func (r *Renderer) parseProgram(f *pdfFont, fm pdffont.Format, data []byte) bool {
+func (f *pdfFont) setProgram(p *fontProgram) {
+	f.prog = p
+	f.t1, f.cff, f.tt, f.fmat = p.t1, p.cff, p.tt, p.fmat
+}
+
+func parseProgram(fm pdffont.Format, data []byte) *fontProgram {
 	switch fm {
 	case pdffont.FormatType1:
 		if t1, err := pdffont.ParseType1(data); err == nil {
-			f.t1 = t1
-			f.fmat = matrix6(t1.FontMatrix())
-			return true
+			return &fontProgram{t1: t1, fmat: matrix6(t1.FontMatrix()), bytes: int64(len(data))}
 		}
 	case pdffont.FormatCFF:
 		if cff, err := pdffont.ParseCFF(data); err == nil {
-			f.cff = cff
-			f.fmat = matrix6(cff.FontMatrix())
-			return true
+			return &fontProgram{cff: cff, fmat: matrix6(cff.FontMatrix()), bytes: int64(len(data))}
 		}
 	case pdffont.FormatTrueType, pdffont.FormatOpenTypeCFF:
 		if tt, err := pdffont.ParseTrueType(data); err == nil {
-			f.tt = tt
 			upem := 1 / float64(max(16, tt.UnitsPerEm()))
-			f.fmat = geom.Scale(upem, upem)
-			return true
+			return &fontProgram{tt: tt, fmat: geom.Scale(upem, upem), bytes: int64(tt.DataSize())}
 		}
 	}
-	return false
+	return nil
 }
 
 func matrix6(m [6]float64) geom.Matrix {
@@ -629,8 +652,11 @@ func (f *pdfFont) glyphFor(r *Renderer, code uint32, n int) *glyph {
 		return g
 	}
 	g = f.loadGlyph(r, code, n)
+	if !r.chargeGlyph(f, g) {
+		return g
+	}
 	f.mu.Lock()
-	if len(f.glyphs) < maxGlyphCache {
+	if _, dup := f.glyphs[code]; !dup && len(f.glyphs) < maxGlyphCache {
 		f.glyphs[code] = g
 	}
 	f.mu.Unlock()

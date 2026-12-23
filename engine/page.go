@@ -66,6 +66,9 @@ type Config struct {
 	// (compositor.go): every wheel and scrollbar scroll then waits for
 	// the event loop.
 	NoThreadedScroll bool
+	// NoSmoothScroll makes compositor wheel scrolls jump instead of
+	// animating (as prefers-reduced-motion does; compositor.go).
+	NoSmoothScroll bool
 
 	// ForcedDark starts the page in forced dark reading mode (see
 	// SetForcedDark).
@@ -172,6 +175,14 @@ type Config struct {
 	OnPrint func()
 	// OnFind receives find-in-page results (Page.Find, find.go).
 	OnFind func(FindResult)
+	// OnPermissionRequest asks the UI to prompt for camera, microphone or
+	// display capture (permissions.go); it runs on the page's goroutine
+	// and must not block: the UI calls decide later, from any goroutine.
+	// nil denies every request (missing UI is never approval).
+	OnPermissionRequest func(r PermissionRequest, decide func(PermissionDecision))
+	// OnCaptureState reports (from any goroutine, serialized) what the
+	// page captures, for the tab and address-bar indicators (capture.go).
+	OnCaptureState func(s CaptureState)
 
 	// Downloads receives the navigations that turn into downloads and the
 	// download links (downloads.go). nil: such responses show a "cannot
@@ -191,6 +202,13 @@ type Config struct {
 	// Tracer receives event-loop spans (performance tooling, trace.go).
 	// nil (the default) costs one nil check per span.
 	Tracer Tracer
+
+	// TextMode lays documents out on a character grid (text mode,
+	// textgrid.go; Fonts must be TextFonts()). TextImages loads images
+	// (else their alt text shows). OnTextFrame is called after each
+	// rendering step that changed something (fetch Doc.TextGrid).
+	TextMode, TextImages bool
+	OnTextFrame          func()
 }
 
 // Page is one browsing context (a tab).
@@ -206,6 +224,10 @@ type Page struct {
 	// (media.go)
 	audioWarned bool
 	audio       pageAudio // audible state and tab mute (media_audio.go)
+	// printDoc is the document of the open print session (BeginPrint;
+	// printjob.go), nil when none: the session stays bound to it
+	printDoc *docState
+	printSeq uint64 // last print preview job id (printjob.go)
 
 	perfNext *navTimingData // navigation timing of the committing document (perftiming.go)
 
@@ -306,6 +328,9 @@ type Page struct {
 
 	findSt findState // find in page (find.go)
 	ax     a11yState // accessibility tree (a11y.go)
+	agent  agentPage // automation hooks and refs (agentapi.go)
+
+	capt pageCapture // camera, microphone and display capture (capture.go, permissions.go)
 }
 
 // NewPage creates a page showing about:blank and starts its event loop.
@@ -366,6 +391,7 @@ func NewPage(cfg Config) *Page {
 		session:     map[string]*memStorage{},
 	}
 	p.comp.p = p
+	p.comp.noSmooth.Store(cfg.MediaPrefs.ReducedMotion)
 	go p.loop()
 	p.post("navigation", func() { p.loadBlank() })
 	return p
@@ -479,6 +505,7 @@ func (p *Page) SetVisible(visible bool) {
 			return
 		}
 		p.hidden = !visible
+		defer p.captureVisible(visible) // capture.go: queued prompts
 		for _, ds := range p.allDocs() {
 			if sh, ok := ds.win.(interface{ SetHidden(bool) }); ok {
 				p.safely("visibility", func() { sh.SetHidden(!visible) })
@@ -689,6 +716,7 @@ func (p *Page) Close() {
 	close(p.quit)
 	<-p.done
 	p.audio.stop(p.cfg.OnAudible) // media_audio.go
+	p.captureClose()              // capture.go
 }
 
 // loop is the page's event loop.
@@ -875,7 +903,9 @@ func (p *Page) safely(what string, fn func()) {
 		if r := recover(); r != nil {
 			p.panics++
 			if p.panics <= 20 {
-				fmt.Fprintf(os.Stderr, "engine: panic in %s: %v\n%s\n", what, r, trimStack(debug.Stack()))
+				// the panic value may carry page text: no escape sequences
+				// to the terminal
+				fmt.Fprintf(os.Stderr, "engine: panic in %s: %s\n%s\n", what, TerminalSafe(fmt.Sprint(r)), TerminalSafe(trimStack(debug.Stack())))
 			}
 		}
 	}()

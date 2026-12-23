@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -33,6 +34,8 @@ const (
 	fGenericHide  // exception: no generic cosmetic filtering on the page
 	fSpecificHide // exception: no domain-specific cosmetic filtering
 	fHostOnly     // pattern is a bare host name (`||host^`), indexed by host
+	fRedirect     // $redirect-rule: names a resource for requests other rules block
+	fRemoveParam  // $removeparam: strips query parameters
 )
 
 // pageFlags are the exception options that apply to the page URL rather
@@ -46,6 +49,16 @@ type netRule struct {
 	types            ReqType
 	include, exclude []string // domain= hosts
 	badfilter        bool
+	// redirect is the resource of a $redirect / $redirect-rule rule (""
+	// for an exception that cancels every redirect); redirectBlock marks
+	// $redirect=, which also blocks (expandRule splits it).
+	redirect      string
+	redirectBlock bool
+	prio          int    // $redirect=name:prio
+	param         string // $removeparam value ("": every parameter)
+	domText       string // the domain= option as written (rule text)
+	reCost        int    // fRegex: compiled program size
+	list          int    // index of the list in Builder.listNames
 }
 
 // cosRule is a parsed cosmetic filter.
@@ -358,28 +371,55 @@ func parseOptions(opts string, r *netRule) bool {
 			r.badfilter = true
 		case "domain", "from":
 			if !hasValue || negated || !parseDomainList(value, '|', &r.include, &r.exclude) ||
-				len(r.include)+len(r.exclude) == 0 {
+				len(r.include)+len(r.exclude) == 0 || r.domText != "" {
 				return false
 			}
+			r.domText = strings.ToLower(value)
 		case "elemhide", "ehide":
 			r.flags |= fElemHide
 		case "generichide", "ghide":
 			r.flags |= fGenericHide
 		case "specifichide", "shide":
 			r.flags |= fSpecificHide
+		case "redirect", "redirect-rule":
+			if negated || !parseRedirect(value, hasValue, name == "redirect", r) {
+				return false
+			}
+		case "empty": // ABP: an empty response
+			if negated || hasValue {
+				return false
+			}
+			r.flags |= fRedirect
+			r.redirect, r.redirectBlock = "noop.txt", true
+		case "removeparam", "queryprune":
+			if negated || !parseRemoveParam(value, hasValue, r) {
+				return false
+			}
 		default:
-			// redirect=, redirect-rule=, removeparam, csp=, header=,
-			// permissions=, method=, to=, denyallow=, strict1p,
+			// csp=, header=, permissions=, method=, to=, denyallow=, strict1p,
 			// genericblock, replace=, urltransform=, ... are not
 			// implemented: the whole rule is ignored
 			return false
 		}
-		if hasValue && name != "domain" && name != "from" {
+		if hasValue && !valueOption[name] {
 			return false
 		}
 	}
 	if r.flags&fThirdParty != 0 && r.flags&fFirstParty != 0 {
 		return false
+	}
+	if r.flags&fRedirect != 0 && r.flags&fRemoveParam != 0 || r.flags&(fRedirect|fRemoveParam) != 0 && r.flags&pageFlags != 0 {
+		return false
+	}
+	if r.flags&fRemoveParam != 0 && pos == 0 && neg == 0 {
+		// a named parameter: navigations and subresources alike; every
+		// parameter ("$removeparam" alone) only for the request types
+		// the rule names, never documents unless it says $doc (uBO)
+		r.types = networkTypes | TypeDocument
+		return !sawIgnoredType && (r.param != "" || r.flags&fException != 0)
+	}
+	if r.flags&fRemoveParam != 0 && pos == 0 && r.param == "" && r.flags&fException == 0 {
+		return false // "$removeparam,~script": no type named
 	}
 	switch {
 	case pos != 0:
@@ -403,13 +443,91 @@ func parseOptions(opts string, r *netRule) bool {
 	return true
 }
 
+// valueOption lists the options that take a value.
+var valueOption = map[string]bool{"domain": true, "from": true, "redirect": true, "redirect-rule": true,
+	"removeparam": true, "queryprune": true}
+
+// parseRedirect parses "$redirect=name[:priority]" (block: $redirect,
+// which also blocks) into r. Exceptions may leave the name out
+// (`@@...$redirect-rule`: no redirect at all).
+func parseRedirect(value string, hasValue, block bool, r *netRule) bool {
+	r.flags |= fRedirect
+	r.redirectBlock = block
+	if !hasValue || value == "" {
+		return r.flags&fException != 0 && !block
+	}
+	name, prio, hasPrio := strings.Cut(value, ":")
+	if hasPrio {
+		n, err := strconv.Atoi(prio)
+		if err != nil || n < -1000 || n > 1000 {
+			return false
+		}
+		r.prio = n
+	}
+	res, ok := lookupResource(name)
+	if !ok {
+		return false // unknown (or one we do not have): the rule is skipped
+	}
+	r.redirect = res.Name
+	return true
+}
+
+// parseRemoveParam parses "$removeparam[=name|=/regex/[i]]" into r.
+func parseRemoveParam(value string, hasValue bool, r *netRule) bool {
+	r.flags |= fRemoveParam
+	if !hasValue {
+		return true
+	}
+	if value == "" || len(value) > 256 || strings.HasPrefix(value, "~") || strings.ContainsAny(value, "|$,") && value[0] != '/' {
+		return false // "~name" (keep only) and odd values are not supported
+	}
+	if value[0] == '/' {
+		body, flags := value, ""
+		if i := strings.LastIndexByte(value, '/'); i > 0 {
+			body, flags = value[1:i], value[i+1:]
+		} else {
+			return false
+		}
+		if body == "" || flags != "" && flags != "i" {
+			return false
+		}
+		expr := body
+		if flags == "i" {
+			expr = "(?i)" + body
+		}
+		if _, err := regexp.Compile(expr); err != nil {
+			return false
+		}
+		if c := regexCost(expr); c <= 0 || c > maxRegexInsts {
+			return false
+		}
+	}
+	r.param = value
+	return true
+}
+
+// regexCost returns the size of expr's compiled program (instructions),
+// 0 if it does not compile.
+func regexCost(expr string) int {
+	re, err := syntax.Parse(expr, syntax.Perl)
+	if err != nil {
+		return 0
+	}
+	prog, err := syntax.Compile(re.Simplify())
+	if err != nil {
+		return 0
+	}
+	return len(prog.Inst)
+}
+
 // fPageOnly marks an exception that only carries page flags (stored in
 // the high bit of the parse-time flags; never serialized on its own).
 const fPageOnly uint16 = 1 << 15
 
 // parseDomainList parses "a.com|~b.a.com" (sep '|') or "a.com,~b.com"
-// (sep ','). Entities (example.*), regex entries and invalid hosts make
-// the whole list (and the rule) unusable.
+// (sep ','). Entities ("google.*": google under any public suffix) are
+// kept as written; regex entries and invalid hosts make the whole list
+// (and the rule) unusable.
 func parseDomainList(s string, sep byte, include, exclude *[]string) bool {
 	if s == "" {
 		return true
@@ -434,7 +552,7 @@ func parseDomainList(s string, sep byte, include, exclude *[]string) bool {
 			neg, d = true, d[1:]
 		}
 		d = strings.ToLower(d)
-		if !validHostname(d) {
+		if !validHostname(d) && !validEntity(d) {
 			return false
 		}
 		if neg {
@@ -444,6 +562,30 @@ func parseDomainList(s string, sep byte, include, exclude *[]string) bool {
 		}
 	}
 	return true
+}
+
+// validEntity reports a domain entity: "name.*" (name under any public
+// suffix), name a valid host name.
+func validEntity(d string) bool {
+	return len(d) > 2 && strings.HasSuffix(d, ".*") && validHostname(d[:len(d)-2])
+}
+
+// expandRule returns the rules a parsed rule stands for: `$redirect=`
+// is a blocking rule plus a `$redirect-rule=`; an exception with
+// `$redirect=` cancels the redirect only (uBO).
+func expandRule(r netRule) []netRule {
+	if r.flags&fRedirect == 0 || !r.redirectBlock {
+		return []netRule{r}
+	}
+	rr := r
+	rr.redirectBlock = false
+	if r.flags&fException != 0 {
+		return []netRule{rr}
+	}
+	blk := r
+	blk.flags &^= fRedirect
+	blk.redirect, blk.redirectBlock, blk.prio = "", false, 0
+	return []netRule{blk, rr}
 }
 
 // normalizePattern removes anchors and redundant wildcards, detects
@@ -461,6 +603,9 @@ func normalizePattern(p string, r *netRule) bool {
 			}
 			if _, err := regexp.Compile(expr); err != nil {
 				return false // JS-only syntax (lookaround, \uXXXX, backrefs)
+			}
+			if r.reCost = regexCost(expr); r.reCost <= 0 || r.reCost > maxRegexInsts {
+				return false // `.{1000}.{1000}…`: huge once compiled
 			}
 			r.flags |= fRegex
 			r.pattern = body
@@ -494,7 +639,7 @@ func normalizePattern(p string, r *netRule) bool {
 	if strings.ContainsAny(p, "|") || len(p) > MaxPatternLen {
 		return false
 	}
-	if p == "" && len(r.include) == 0 && r.flags&(fException|fPageOnly) == 0 {
+	if p == "" && len(r.include) == 0 && r.flags&(fException|fPageOnly|fRemoveParam) == 0 {
 		return false // matches every URL on every site: never intended
 	}
 	if r.flags&fMatchCase == 0 {
@@ -524,6 +669,14 @@ func ruleKey(r *netRule) string {
 	b.WriteByte(byte('a' + (r.types>>8)&0xF))
 	b.WriteByte(byte('a' + (r.types>>12)&0xF))
 	b.WriteString(r.pattern)
+	if r.flags&(fRedirect|fRemoveParam) != 0 {
+		b.WriteString("\x01")
+		b.WriteString(r.redirect)
+		b.WriteString(r.param)
+		if r.redirectBlock {
+			b.WriteString("\x01b")
+		}
+	}
 	if len(r.include)+len(r.exclude) > 0 {
 		inc := append([]string(nil), r.include...)
 		exc := append([]string(nil), r.exclude...)

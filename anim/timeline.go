@@ -85,6 +85,10 @@ type Timeline struct {
 	allSet, allDiscSet map[string]bool
 
 	script *scriptLayer // script-driven effects (script.go)
+
+	// suspended: styles are computed for a temporary context (print
+	// media); see SetSuspended
+	suspended bool
 }
 
 type orderEntry struct {
@@ -224,6 +228,34 @@ func (tl *Timeline) SetResolver(r *style.Resolver) {
 	}
 }
 
+// SetSuspended suspends the handling of style changes while styles are
+// computed for a temporary context, such as print media (CSS Transitions
+// §3: a change of media is no style change to transition from; Chromium
+// runs no transitions in print). While suspended, Apply starts no
+// transitions or animations and cancels none, leaves the before-change
+// styles alone (so returning to the regular context starts nothing
+// either), and returns the base style with the current values of the
+// element's running CSS animations; transitions show their end values, as
+// if finished.
+func (tl *Timeline) SetSuspended(on bool) {
+	if tl != nil {
+		tl.suspended = on
+	}
+}
+
+// suspendedStyle is Apply while suspended.
+func (tl *Timeline) suspendedStyle(n *dom.Node, base *css.ComputedStyle) *css.ComputedStyle {
+	st := tl.elems[n]
+	if st == nil || len(st.anims) == 0 || len(st.props) == 0 || st.animated == nil {
+		return base
+	}
+	out := base.CloneSharedRare()
+	for _, p := range st.props {
+		css.CopyProperty(p, st.animated, out)
+	}
+	return out
+}
+
 // Dirty returns the elements whose animated values changed in the last
 // Update: their cached styles (and those of their descendants, which
 // inherit from them) must be recomputed. Valid until the next Update.
@@ -246,6 +278,9 @@ func (tl *Timeline) Apply(n *dom.Node, base *css.ComputedStyle) *css.ComputedSty
 	}
 	if out, ok := tl.applyScript(n, base); ok {
 		return out // script effects on top of this Apply (script.go)
+	}
+	if tl.suspended {
+		return tl.suspendedStyle(n, base)
 	}
 	if tl.elems == nil {
 		tl.elems = map[*dom.Node]*elemState{}

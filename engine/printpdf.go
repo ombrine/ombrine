@@ -17,6 +17,30 @@ func (p *Page) printPDF(ds *docState, s PrintSettings) ([]byte, PrintInfo, error
 	if err != nil {
 		return nil, PrintInfo{}, err
 	}
+	return p.renderPDF(ds, job)
+}
+
+// printPreviewedPDF renders the job of the session's last preview (named
+// by s.PreviewJob) as PDF: what is printed is what was previewed, even if
+// the page changed its document since.
+func (p *Page) printPreviewedPDF(ds *docState, s PrintSettings) ([]byte, PrintInfo, error) {
+	if p.printDoc != nil && ds != p.printDoc {
+		return nil, PrintInfo{}, ErrPrintDocumentChanged
+	}
+	pj := ds.printPrev
+	if ds == nil || p.printDoc == nil || pj == nil || pj.id != s.PreviewJob || pj.s != previewKey(s) {
+		return nil, PrintInfo{}, ErrPrintPreviewStale
+	}
+	if ds.printMedia == nil {
+		// paint as in the print layout (embedded viewers check it)
+		ds.printMedia = &pj.job.env
+		defer func() { ds.printMedia = nil }()
+	}
+	return p.renderPDF(ds, pj.job)
+}
+
+// renderPDF renders the selected pages of a laid-out job as PDF.
+func (p *Page) renderPDF(ds *docState, job *printJob) ([]byte, PrintInfo, error) {
 	var buf bytes.Buffer
 	ua := ""
 	if p.cfg.UserAgent != "" {

@@ -1,0 +1,22 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>whitespace-only text in a white-space:pre flex container becomes a flex item</title>
+<style>
+body{margin:0;font:14px/20px "DejaVu Sans"}
+.row{display:flex;white-space:pre;width:400px;outline:1px solid #ccc;margin:0 0 10px 0}
+.row span{display:block}
+#t{background:#ff00ff}
+</style></head><body>
+<!-- view-count style: a flex box whose only in-flow content is whitespace (template stamping leaves "\n    " runs) -->
+<div class="row" id="r1"><div id="vc" style="display:flex">
+    <i style="display:none">x</i>
+    <i style="display:none">y</i>
+    </div><span id="t">2.5M views</span></div>
+<div class="row" id="r2">
+    <span>a</span>
+    <span>b</span>
+</div>
+<div class="row" id="g" style="display:grid;grid-template-columns:auto auto;white-space:pre-wrap">
+  <span id="ga">a</span>
+  <span id="gb">b</span>
+</div>
+</body></html>

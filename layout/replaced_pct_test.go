@@ -104,3 +104,22 @@ img{max-height:100%;max-width:100%;width:auto;vertical-align:bottom}
 	p.expect("it", 112.5, 5, 575, 230)
 	p.expect("j", 112.5, 245, 575, 230)
 }
+
+// A ratio-only replaced box with a percentage width contributes the
+// default object width (300px, clamped by max-width) to a shrink-to-fit
+// container, as in Blink; with an auto width it contributes 0 (a
+// viewBox-only logo <svg style="width:100%;max-width:260px"> in a flex
+// item header vanished).
+func TestRatioOnlyReplacedPercentWidthIntrinsic(t *testing.T) {
+	p := layoutHTML(t, reset+`<style>.ib{display:inline-block;vertical-align:top} .fl{display:flex}</style>
+<div class=fl><div id=s1 style="padding:16px"><a href="#"><svg id=v1 viewBox="30 17 630 126" style="width:100%;height:auto;max-width:260px"></svg></a></div></div>
+<div class=fl><div id=s2><svg id=v2 viewBox="0 0 200 50" style="width:100%"></svg></div></div>
+<div><div class=ib id=s3><svg id=v3 viewBox="0 0 200 50" style="display:block;width:50%"></svg></div></div>
+<div><div class=ib id=s4><svg id=v4 viewBox="0 0 200 50" style="display:block"></svg></div></div>`, 800, 600)
+	p.expect("v1", 16, 16, 260, 52)
+	p.expect("s1", 0, 0, 292, 89)
+	p.expect("v2", 0, 89, 300, 75)
+	p.expect("s3", 0, 169, 300, 37.5)
+	p.expect("v3", 0, 169, 150, 37.5)
+	p.expect("v4", 0, 206.5, 0, 0)
+}

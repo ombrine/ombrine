@@ -43,7 +43,8 @@ images, fonts, network data) is parsed by memory-safe Go code.
 | `internal/whatwgurl` | netload | The single WHATWG URL parser: basic URL parser with state overrides, host parser (IPv4/IPv6/opaque, UTS #46 domain to ASCII), serializer, origins, URL API setters, x-www-form-urlencoded; `NetURL` converts records to `*url.URL`. netload.Resolve, dom base URLs and the URL/Location/hyperlink bindings all use it |
 | `internal/urlpattern` | netload | URLPattern (tokenizer, pattern parser, constructor string parser, canonicalization via whatwgurl, matching with js/regexp under step limits); bound in webapi/urlpattern.go |
 | `internal/ipp` | printing | Pure-Go IPP/1.1 client (RFC 8010 encoding, bounded decoder) for the local CUPS server over its unix socket or port 631: list printers, Print-Job of PDFs, job state; Linux real-printer output of the print dialog |
-| `internal/gctune` | memory | Process GC policy for `cmd/browser`: heap-goal floor (GOGC raised while the live heap is small: faster start-up), soft memory limit at 70% of RAM, idle release of free heap pages; GOGC/GOMEMLIMIT env override |
+| `internal/gctune` | memory | Process GC policy for `cmd/browser`: heap-goal floor (GOGC raised while the live heap is small: faster start-up), soft memory limit at 70% of RAM, navigation boost (GOGC 400, extra heap goal capped at RAM/16, at most 512 MB), release of free heap pages when the process goes quiet or idle, GOMAXPROCS = physical cores on SMT machines; GOGC/GOMEMLIMIT/GOMAXPROCS env override |
+| `internal/scratch` | memory | Size-classed free lists for frame- and pass-scoped work buffers (layer pixels, rasterizer accumulators, blur rows, diff tables): survive GC cycles unlike sync.Pool, bounded per pool, trimmed after cycles they sat unused and dropped when the process goes quiet; stdlib only |
 | `internal/appdirs` | profile | Default per-OS directories: profile (XDG data / `~/Library/Application Support` / `%LOCALAPPDATA%`), disk cache (XDG cache / `~/Library/Caches` / `%LOCALAPPDATA%`), the older `~/.local/share` profile location (migrated by `profile.Open`) and the protected roots of netload's file: policy; stdlib only |
 | `profile` | netload | On-disk user profile: persistent cookies, HSTS, HTTP disk cache, localStorage, history, bookmarks, settings and per-site settings (prefs.go: typed Prefs, change subscription; about:settings sections register with engine.RegisterSettingsSection), session restore; in-memory private mode |
 | `profile/vault` | passwords | Encrypted password and address store in the profile (`passwords.vault`): AES-256-GCM over the whole JSON payload with a random data key, wrapped by the OS keyring (`Protector`), by a PBKDF2-SHA256 primary password, or stored with consent as plaintext; tamper/corruption → Broken (never overwritten until Reset); Chromium origin matching (exact, PSL, http→https upgrade), Chrome-format CSV import/export, `passwordrules` password generation; private profiles never save |
@@ -322,9 +323,9 @@ a face's sfnt program. Output is deterministic (no date unless given).
 func Open(data []byte, opts Options) (*Document, error)   // Options{Password, MaxObjects}; ErrPassword when a password is needed
 func (d *Document) NumPages() int; Page(i int) (*Page, error); Outline() []*OutlineItem; Annotations(p *Page) []Annotation
 func (d *Document) ResolveDest(o Object) (Dest, bool); Title() string; PageLabel(i int) string
-type Budget struct{ MaxOps, MaxDecoded, MaxPixels int64; MaxFonts int; Interrupt func() bool; Deadline time.Time }  // nil: unlimited
+type Budget struct{ MaxOps, MaxDecoded, MaxPixels, MaxFonts, MaxPaint int64; Interrupt func() bool; Deadline time.Time }  // per task; nil: charges nothing
 // pdfrender
-func New(doc *pdfread.Document, opts Options) *Renderer   // safe for concurrent use; Options{Fonts *text.FontDB}
+func New(doc *pdfread.Document, opts Options) *Renderer   // safe for concurrent use; Options{Fonts *text.FontDB, Memory} (Memory: Reserve/Release charged for cached fonts and images)
 func (r *Renderer) Geometry(i, extraRotate int) (PageGeometry, error)          // display size in points, user space -> display matrix
 func (r *Renderer) RenderPage(i int, o RenderOptions) (*image.RGBA, error)     // RenderOptions{Scale px/pt, Rotate, Budget, Print, NoAnnotations, ...}
 func (r *Renderer) RenderPageTo(c *gfx.Canvas, i int, m geom.Matrix, o RenderOptions) error
@@ -336,7 +337,7 @@ page `<canvas>` elements whose bitmaps come from `provider.Canvas`
 (rendered lazily on worker goroutines at zoom × DPR, LRU-bounded, budget
 interrupted on unload), transparent text layers (selection, copy, find in
 page) and link layers (`http(s)`/`mailto` only; internal destinations are
-`#page=N` fragments), an outline sidebar and a toolbar handled on trusted
+`#page=N` fragments), a sidebar (lazily rendered page thumbnails, the outline; labels are generated content so find in page sees page text only) and a toolbar handled on trusted
 input only. `<embed>`/`<object>` with a PDF type (or a .pdf URL without a
 type) get a nested browsing context (frames.go isFrameElement).
 
@@ -379,7 +380,8 @@ Policy comes from profile.Prefs (ContentBlocking, BlockLists) and per-site SiteS
 func Load(aff, dic []byte) (*Dict, error); LoadLimits(aff, dic, Limits)    // untrusted files: bounded sizes/entries, never panics
 func (d *Dict) Check(word string) bool; Suggest(word string, max int) []string // Check ~µs; Suggest time-boxed (40 ms)
 func Words(text string) []Range                         // byte ranges of the checkable words of text
-func NewManager(ManagerConfig{Dir, ExtraDirs, Fetch}) *Manager; (*Manager).Configure(enabled, langs)
+func NewManager(ManagerConfig{Dir, ExtraDirs, ProfileDirs, Fetch}) *Manager; (*Manager).Configure(enabled, langs)
+func NormalizeLang(tag string) string                   // page lang -> "ll" / "ll-rr" ("" if not a tag); the cache never keys on lang
 func (m *Manager) Misspelled(text, lang string) [][2]int; Suggest(word, lang, max); Generation() uint64 // = engine.SpellChecker
 func (m *Manager) AddWord/RemoveWord/IgnoreWord/Words; Status() []LangStatus; Subscribe(fn) cancel
 ```
@@ -464,6 +466,8 @@ func (t *Tree) ClientRects(n *dom.Node) []geom.Rect        // getClientRects (on
 func (t *Tree) Offset(n *dom.Node) (parent *dom.Node, r geom.Rect)  // offsetParent/offsetTop/Left/Width/Height
 func (t *Tree) ScrollInfo(n *dom.Node) (scrollW, scrollH, clientW, clientH float64)
 func (t *Tree) SetScroll(n *dom.Node, x, y float64)        // element scroll offsets (nil = viewport); clamps
+func (t *Tree) ClipChain(n, stop *dom.Node) ([]ClipAncestor, bool) // overflow clips on n's containing block chain (IntersectionObserver)
+func (t *Tree) OwnClip(n *dom.Node) (ClipAncestor, bool)    // n's own scrollport/clip rect, if it clips
 func (t *Tree) CursorAt(x, y float64) string              // CSS cursor for hover feedback
 func (t *Tree) LinkAt(x, y float64) *dom.Node
 func (t *Tree) CaretAt / TextAt optional
@@ -555,6 +559,24 @@ and form submission (GET + urlencoded POST), wheel/keyboard scrolling,
 :hover/:active/:focus state, cursor feedback, find-in-page optional.
 Image decode limits for web content: 24 MP per image.
 
+Internal pages (about:history, about:bookmarks, about:settings,
+about:downloads) act through the **internal page channel**
+(engine/internalchannel.go), never through URLs: a submission of one of
+the page's own forms (POST, or carrying an `op`/`do` entry, action = the
+same page) or a trusted `change` in a `data-apply="change"` form runs the
+page builder (`channelPages`: `func(p *Page, q url.Values, ic *ipCtx)
+string`, `ic.Action` set) with the form values plus the URL's view
+parameters (`viewKeys`), then morphs the live DOM to the new markup in
+place (elements kept, keyed by id; no navigation, no history entry, no
+token). Results are `#toast` elements, confirmations modal `.dlg` dialogs
+(`data-cancel`: Escape; `data-guard`: 500 ms input protection).
+Submissions need user activation. about:settings sections
+(`RegisterSettingsSection`, any package) use `{{.C.Hidden}}` in forms
+with `action="about:settings"`; forms with `data-apply="change"` apply
+per control and have no Save button. about:passwords/about:addresses
+still use token POSTs and adopt the channel by registering in
+`channelPages` (engine/SECURITY.md).
+
 ### Printing (layout/paged.go, engine/print.go, engine/printjob.go)
 ```go
 // layout: block fragmentation of a fresh print-media layout into pages (moves boxes in place)
@@ -565,6 +587,8 @@ func (t *Tree) PaintPage(c *gfx.Canvas, pg *Pagination, i int, w float64)  // pa
 func (p *Page) BeginPrint(); EndPrint()                // beforeprint / afterprint
 func (p *Page) PrintPreview(ctx, s PrintSettings, scale float64, maxPages int) ([]*image.RGBA, PrintInfo, error)
 func (p *Page) PrintToPDF(ctx, s PrintSettings) ([]byte, PrintInfo, error)   // gfx/pdf vector output, links, named destinations
+// a session is bound to its document; s.PreviewJob = PrintInfo.PreviewJob of a preview prints that laid-out job
+// (what was previewed), ErrPrintPreviewStale / ErrPrintDocumentChanged otherwise
 // Config.OnPrint: window.print() asks the UI to open its dialog (webapi.PrintHost; non-blocking, throttled)
 ```
 Printing switches the document's media to print (`docState.printMedia`:

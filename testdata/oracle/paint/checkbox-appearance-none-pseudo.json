@@ -1,0 +1,16 @@
+{
+  "title": "an appearance:none checkbox renders its ::before/::after pseudo-elements (toggle-switch knob)",
+  "source": "dogfood reduction (shopping site filter toggle switch)",
+  "tolerance": 1,
+  "probes": [
+    {
+      "paint": "#ff00ff"
+    },
+    {
+      "paint": "#00c000"
+    },
+    {
+      "js": "getComputedStyle(document.getElementById('a'), '::before').content"
+    }
+  ]
+}

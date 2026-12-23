@@ -136,7 +136,13 @@ func (v *Vault) Matches(pageOrigin string) []Match {
 	preg := registrable(ph)
 	v.mu.Lock()
 	var out []Match
-	for _, l := range v.d.Logins {
+	logins := v.d.Logins
+	if v.state == StateNeedsSetup && len(v.pending) > 0 {
+		// saved before the vault was set up: kept in memory and usable in
+		// this session until the user chooses how to store them
+		logins = append(append([]Login(nil), logins...), v.pending...)
+	}
+	for _, l := range logins {
 		if l.Origin == po {
 			out = append(out, Match{l, MatchExact})
 			continue

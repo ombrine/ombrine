@@ -160,6 +160,9 @@ func (in *interp) paintShading(sh *shading, m geom.Matrix) {
 	if clip.Empty() {
 		return
 	}
+	if !in.chargePaint(nil, geom.Identity, 0) { // the whole clip
+		return
+	}
 	inv, ok := m.Invert()
 	if !ok {
 		return

@@ -91,6 +91,12 @@ type SourceBuffer struct {
 	held map[int]*media.Sample
 	// Quota overrides the per-SourceBuffer byte quota (0 = default by kind).
 	Quota int
+
+	// per-append bounds (security review 3, M2): the memory the frames of
+	// one append may be charged (payload + per-frame overhead, which
+	// PrepareAppend's byte count does not see) and the first error.
+	appendCharge, appendLimit int
+	appendErr                 error
 }
 
 // Infinity is the time value used for an unbounded append window end.
@@ -321,8 +327,23 @@ func (sb *SourceBuffer) Append(data []byte) (err error) {
 		return ErrParse
 	}
 	h := &handler{sb: sb}
+	// the frames stored by one append may bring the memory charged
+	// (payload + frameOverhead per frame, which PrepareAppend's byte
+	// count does not see) to the quota plus the append's size and some
+	// slack, no further: tiny frames cost far more than their payload
+	base := sb.Bytes()
+	sb.appendCharge, sb.appendLimit, sb.appendErr = base, max(sb.quota(), base)+len(data)+1<<20, nil
+	for _, tb := range sb.buffers {
+		tb.work = 0
+	}
+	defer sb.wakeAll() // readers retry once per append, not per frame
 	defer sb.flushHeld()
-	if e := sb.parser.Append(data, h); e != nil {
+	e := sb.parser.Append(data, h)
+	sb.flushHeld()
+	if sb.appendErr != nil {
+		return sb.appendErr
+	}
+	if e != nil {
 		if h.err != nil {
 			return h.err
 		}
@@ -332,6 +353,14 @@ func (sb *SourceBuffer) Append(data []byte) (err error) {
 		return ErrParse
 	}
 	return h.err
+}
+
+func (sb *SourceBuffer) wakeAll() {
+	for _, id := range sb.order {
+		if tb := sb.buffers[id]; tb != nil {
+			tb.wake()
+		}
+	}
 }
 
 type handler struct {
@@ -355,6 +384,10 @@ func (h *handler) Samples(s []media.Sample) error {
 	}
 	for i := range s {
 		sb.feed(s[i])
+		if sb.appendErr != nil {
+			h.err = sb.appendErr
+			return h.err
+		}
 	}
 	return nil
 }
@@ -542,7 +575,7 @@ func (sb *SourceBuffer) processFrame(s media.Sample) {
 		}
 	}
 	tb := sb.buffers[id]
-	if tb == nil || len(s.Data) == 0 || len(s.Data) > media.MaxSampleSize {
+	if tb == nil || len(s.Data) == 0 || len(s.Data) > media.MaxSampleSize || sb.appendErr != nil {
 		return
 	}
 	s.Track = id
@@ -609,14 +642,25 @@ func (sb *SourceBuffer) processFrame(s media.Sample) {
 			tb.needRAP = false
 		}
 		s.PTS, s.DTS = pts, dts
-		tb.add(codedFrame{Sample: s, cfg: tb.cfgSnapshot()})
+		cf := codedFrame{Sample: s, cfg: tb.cfgSnapshot()}
+		if sb.appendLimit > 0 && sb.appendCharge+cf.cost() > sb.appendLimit {
+			sb.appendErr = ErrQuota
+			return
+		}
+		// (tb.bytes is written only on this goroutine: reading it here
+		// without the lock is race-free)
+		before := tb.bytes
+		tb.add(cf)
+		sb.appendCharge += tb.bytes - before
+		if tb.work > maxAppendWork {
+			sb.appendErr = ErrParse
+		}
 		if frameEnd > sb.groupEnd {
 			sb.groupEnd = frameEnd
 		}
 		if sb.generateTimestamps {
 			sb.TimestampOffset = frameEnd
 		}
-		tb.wake()
 		return
 	}
 }

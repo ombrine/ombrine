@@ -206,9 +206,77 @@ func TestUIPasswordSetupWithoutKeyring(t *testing.T) {
 		t.Error("login not kept pending")
 	}
 	h.browseShot("password-setup-bubble.png")
-	h.clickBubbleButton(true) // Set up…: opens about:passwords
-	waitUntil(t, "passwords page", func() bool { a, _ := h.shown(); return strings.HasPrefix(a, "about:passwords") })
-	h.browseShot("password-setup-page.png")
+	// the primary password is set right in the bubble
+	h.typeText("short")
+	h.key("Tab", "", 0)
+	h.typeText("short")
+	h.ageBubble()
+	h.key("Enter", "", 0)
+	if bb := h.bubble(); bb == nil || !strings.Contains(bb.errMsg, "at least") {
+		t.Fatalf("short password accepted: %+v", bb)
+	}
+	h.call(func() { h.b.pw.bubble.setupFields() })
+	h.typeText("correct-horse-1")
+	h.key("Tab", "", 0)
+	h.typeText("correct-horse-2")
+	h.ageBubble() // the error line moved the buttons: the delay restarted
+	h.key("Enter", "", 0)
+	if bb := h.bubble(); bb == nil || !strings.Contains(bb.errMsg, "match") {
+		t.Fatalf("mismatch accepted: %+v", bb)
+	}
+	h.call(func() { h.b.pw.bubble.pw2.clear(); h.b.pw.bubble.field = 1 })
+	h.typeText("correct-horse-1")
+	h.ageBubble()
+	h.key("Enter", "", 0)
+	waitUntil(t, "primary password set", func() bool { st, _ := v.State(); return st == vault.StateOpen && v.Mode() == vault.ModePrimary })
+	if l := v.Logins(); len(l) != 1 || l[0].Username != "morpheus" || l[0].Password != "setup-pw-9" {
+		t.Fatalf("pending login not saved: %+v", l)
+	}
+	waitUntil(t, "bubble closed", func() bool { return h.bubble() == nil })
+}
+
+// Without a keyring, a login saved before setup is kept in memory (and
+// offered for filling) when the user closes the setup bubble; the key
+// icon brings the setup back, and storing without encryption needs a
+// second, explicit confirmation.
+func TestUIPasswordSetupLaterPlaintextConsent(t *testing.T) {
+	srv := loginServer(t)
+	v := vault.Open(t.TempDir(), vault.Options{})
+	useVault(t, v)
+	h := startBrowse(t, Config{Profile: profile.OpenInMemory(), Home: srv.URL + "/login"})
+	h.waitTitle("Sign in")
+	h.signIn("tank", "consent-pw-3")
+	h.waitTitle("Welcome")
+	waitUntil(t, "save bubble", func() bool { return h.bubble() != nil })
+	h.clickBubbleButton(true) // Save
+	waitUntil(t, "setup bubble", func() bool { bb := h.bubble(); return bb != nil && bb.kind == pwBubbleSetup })
+	h.key("Escape", "", 0) // not now
+	if h.bubble() != nil || !v.HasPending() {
+		t.Fatalf("bubble=%v pending=%v", h.bubble() != nil, v.HasPending())
+	}
+	origin, _ := vault.NormalizeOrigin(srv.URL)
+	if m := v.Matches(origin); len(m) != 1 || m[0].Username != "tank" {
+		t.Errorf("pending login not offered: %+v", m)
+	}
+	h.typeURL(srv.URL + "/login")
+	h.waitTitle("Sign in")
+	waitUntil(t, "key icon", func() bool { var s bool; h.call(func() { s = h.b.pwKeyShown() }); return s })
+	var kp geom2
+	h.call(func() { r := h.b.pwKeyRect(); kp = geom2{int(r.Min.X + r.W()/2), int(r.Min.Y + r.H()/2)} })
+	h.clickAt(kp.x, kp.y)
+	if bb := h.bubble(); bb == nil || bb.kind != pwBubbleSetup {
+		t.Fatalf("key icon: %+v", bb)
+	}
+	h.clickBubbleButton(false) // No password…
+	if bb := h.bubble(); bb == nil || bb.kind != pwBubbleConsent {
+		t.Fatalf("consent step: %+v", bb)
+	}
+	if v.Mode() == vault.ModePlain {
+		t.Fatal("plaintext chosen without confirmation")
+	}
+	h.browseShot("password-consent-bubble.png")
+	h.clickBubbleButton(true) // Don't encrypt
+	waitUntil(t, "plaintext storage", func() bool { return v.Mode() == vault.ModePlain && v.Count() == 1 })
 }
 
 func TestUIPrivateWindowHasNoVault(t *testing.T) {

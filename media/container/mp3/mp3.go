@@ -33,6 +33,8 @@ func init() {
 		MIMETypes: []string{"audio/mpeg", "audio/mp3", "audio/x-mpeg", "audio/mpeg3", "audio/x-mp3", "audio/mpa", "audio/mpg"},
 		Sniff:     Sniff,
 		Open:      func(src media.Source) (media.Demuxer, error) { return Open(src) },
+		// MSE "MPEG audio byte stream format"
+		NewSegmentParser: func() media.SegmentParser { return NewSegmentParser() },
 	})
 }
 

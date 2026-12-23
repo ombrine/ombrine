@@ -196,9 +196,20 @@ func (b *Browser) buildSuggestions(typed string) []suggestItem {
 	sort.SliceStable(cands, func(i, j int) bool { return cands[i].score > cands[j].score })
 	var out []suggestItem
 	typedIt := b.typedItem(typed)
-	if len(cands) > 0 && cands[0].inline {
-		out = append(out, cands[0])
-		cands = cands[1:]
+	// the default match is the best inline-completable candidate, even
+	// below a better-scored match that cannot be completed (Chromium: an
+	// inlineable typed URL of the HistoryURL provider outranks the quick
+	// provider's matches)
+	best := -1
+	for i, c := range cands {
+		if c.inline {
+			best = i
+			break
+		}
+	}
+	if best >= 0 {
+		out = append(out, b.hostRootMatch(typed, cands[best]))
+		cands = append(cands[:best:best], cands[best+1:]...)
 	} else {
 		out = append(out, typedIt)
 	}
@@ -228,6 +239,36 @@ func (b *Browser) buildSuggestions(typed string) []suggestItem {
 		out = append(out, suggestItem{kind: sSearch, url: b.searchFor(c.Text), title: c.Text, fill: typed})
 	}
 	return dedupeSuggest(out)
+}
+
+// hostRootMatch returns the default match for an inline-completable
+// candidate: while the input is still within the host ("wik" for
+// https://www.wikipedia.org/wiki/Main_Page), Chromium's HistoryURL
+// provider completes the host, not a page under it, so the candidate is
+// replaced by its site root (the history entry when there is one).
+func (b *Browser) hostRootMatch(typed string, c suggestItem) suggestItem {
+	if strings.ContainsAny(typed, "/?# \t") {
+		return c
+	}
+	u, err := url.Parse(c.url)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
+		return c
+	}
+	if (u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.Fragment == "" {
+		return c
+	}
+	root := u.Scheme + "://" + u.Host + "/"
+	if inlineCompletion(typed, root) == "" {
+		return c
+	}
+	r := suggestItem{kind: sHistory, url: root, fill: displaySuggestURL(root), score: c.score, inline: true}
+	if b.prof != nil {
+		r.title = b.prof.History().TitleOf(root)
+		if _, ok := b.prof.Bookmarks().Find(root); ok {
+			r.starred = true
+		}
+	}
+	return r
 }
 
 // dedupeSuggest drops later rows with the URL of an earlier one (open tabs

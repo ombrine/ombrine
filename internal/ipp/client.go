@@ -182,7 +182,7 @@ func (c *Client) PrinterURI(name string) string {
 }
 
 func validPrinterName(name string) error {
-	if name == "" || len(name) > 127 {
+	if name == "" || len(name) > 127 || name == "." || name == ".." {
 		return errors.New("ipp: bad printer name")
 	}
 	for _, r := range name {
@@ -541,8 +541,15 @@ func (c *Client) PrintPDF(ctx context.Context, printer string, pdf []byte, o Job
 
 func (c *Client) printJob(ctx context.Context, printer string, doc []byte, o JobOptions, format string) (int, error) {
 	req := c.newRequest(OpPrintJob)
-	name := o.Name
-	if name == "" {
+	// job names end up in CUPS logs and its web interface: no control
+	// characters (C0, DEL, C1), invalid UTF-8 replaced
+	name := strings.Map(func(r rune) rune {
+		if r < 0x20 || r >= 0x7f && r < 0xa0 {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(o.Name, "\uFFFD"))
+	if strings.TrimSpace(name) == "" {
 		name = "Untitled"
 	}
 	if len(name) > 255 {

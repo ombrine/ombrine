@@ -33,6 +33,9 @@ type ComputedStyle struct {
 	inheritsReset bool
 	// attrDep: a declaration using attr() / if() was applied (UsesAttr)
 	attrDep bool
+	// fontDep: a value depended on font metrics (ex, ch, cap, ic;
+	// UsesFontUnits)
+	fontDep bool
 	// rareShared: RareResetStyle belongs to the style this one was
 	// cloned from (CloneSharedRare); ownRare copies it before a write
 	rareShared bool

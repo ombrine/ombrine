@@ -1,0 +1,11 @@
+{
+  "title": "canPlayType and MediaSource.isTypeSupported for video/x-matroska and audio/x-matroska with WebM, MP4-family and PCM codec names (progressive only, legacy vp9 name rejected, no HEVC)",
+  "probes": [
+    {
+      "js": "R.slice(0, 18)"
+    },
+    {
+      "js": "R.slice(18)"
+    }
+  ]
+}

@@ -10,7 +10,7 @@ func TestGradientSerialization(t *testing.T) {
 		{"linear-gradient(in srgb, red, 50%, blue)", "linear-gradient(red, 50%, blue)", "linear-gradient(rgb(255, 0, 0), 50%, rgb(0, 0, 255))"},
 		{"linear-gradient(in xyz to right bottom, red, blue)", "linear-gradient(to right bottom in xyz-d65, red, blue)", "linear-gradient(to right bottom in xyz-d65, rgb(255, 0, 0), rgb(0, 0, 255))"},
 		{"linear-gradient(in HSL Shorter Hue, red, blue)", "linear-gradient(in hsl, red, blue)", "linear-gradient(in hsl, rgb(255, 0, 0), rgb(0, 0, 255))"},
-		{"linear-gradient(in oklch longer hue to top, red, blue)", "linear-gradient(to top in oklch longer hue, red, blue)", "linear-gradient(0deg in oklch longer hue, rgb(255, 0, 0), rgb(0, 0, 255))"},
+		{"linear-gradient(in oklch longer hue to top, red, blue)", "linear-gradient(to top in oklch longer hue, red, blue)", "linear-gradient(to top in oklch longer hue, rgb(255, 0, 0), rgb(0, 0, 255))"},
 		{"linear-gradient(in oklab, color(srgb 1 0 0), blue)", "linear-gradient(color(srgb 1 0 0), blue)", "linear-gradient(color(srgb 1 0 0), rgb(0, 0, 255))"},
 		{"linear-gradient(in srgb, color(srgb 1 0 0), blue)", "linear-gradient(in srgb, color(srgb 1 0 0), blue)", "linear-gradient(in srgb, color(srgb 1 0 0), rgb(0, 0, 255))"},
 		{"linear-gradient(to top left, red 0, blue)", "linear-gradient(to left top, red 0px, blue)", "linear-gradient(to left top, rgb(255, 0, 0) 0px, rgb(0, 0, 255))"},
@@ -25,7 +25,7 @@ func TestGradientSerialization(t *testing.T) {
 		{"conic-gradient(from 0.5turn, red 10%, blue 1turn)", "conic-gradient(from 0.5turn, red 10%, blue 1turn)", "conic-gradient(from 180deg, rgb(255, 0, 0) 10%, rgb(0, 0, 255) 360deg)"},
 		{"image-set(linear-gradient(in srgb, red, blue) 1x)", "image-set(linear-gradient(red, blue) 1x)", ""},
 		// css-images-4: the interpolation method may also follow the direction.
-		{"linear-gradient(to top in oklab, red, blue)", "linear-gradient(to top in oklab, red, blue)", "linear-gradient(0deg in oklab, rgb(255, 0, 0), rgb(0, 0, 255))"},
+		{"linear-gradient(to top in oklab, red, blue)", "linear-gradient(to top in oklab, red, blue)", "linear-gradient(to top in oklab, rgb(255, 0, 0), rgb(0, 0, 255))"},
 		{"repeating-linear-gradient(to left in oklch, red 0 10px, blue 20px)", "repeating-linear-gradient(to left in oklch, red 0px, red 10px, blue 20px)", ""},
 		{"linear-gradient(to top right in hsl longer hue, red, blue)", "linear-gradient(to right top in hsl longer hue, red, blue)", ""},
 		{"repeating-radial-gradient(circle in lab, red, blue 10px)", "repeating-radial-gradient(circle in lab, red, blue 10px)", ""},
@@ -56,6 +56,23 @@ func TestGradientSerialization(t *testing.T) {
 	} {
 		if got := ParseDeclarationBlock("background-image: " + in).GetPropertyValue("background-image"); got != "" {
 			t.Errorf("%s: accepted as %q", in, got)
+		}
+	}
+}
+
+// Computed linear gradients keep a "to <side>" direction (as in Blink);
+// "to bottom" is the default and is omitted.
+func TestLinearGradientSideSerialization(t *testing.T) {
+	for _, c := range [][2]string{
+		{"linear-gradient(to right in oklab, red, blue)", "linear-gradient(to right in oklab, rgb(255, 0, 0), rgb(0, 0, 255))"},
+		{"repeating-linear-gradient(to left, red, blue 10px)", "repeating-linear-gradient(to left, rgb(255, 0, 0), rgb(0, 0, 255) 10px)"},
+		{"linear-gradient(to bottom, red, blue)", "linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))"},
+		{"linear-gradient(90deg, red, blue)", "linear-gradient(90deg, rgb(255, 0, 0), rgb(0, 0, 255))"},
+	} {
+		root := E("div", "id=d")
+		cs := styleOf(t, "#d { background-image: "+c[0]+" }", root, "d")
+		if got := cs.GetPropertyValue("background-image"); got != c[1] {
+			t.Errorf("%s: computed %q, want %q", c[0], got, c[1])
 		}
 	}
 }

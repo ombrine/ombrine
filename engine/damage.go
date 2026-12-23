@@ -27,9 +27,12 @@ import (
 // those boxes instead of the viewport. Damaged frames are pixel-identical
 // to full paints (TestTileCacheRandomMutations, direct mode): a region
 // touching a group with a blur or drop-shadow filter (its pixels depend
-// on what is around), a large damage area, editing overlays (caret, IME,
-// select popups), a scroll, a viewport or DPR change and image arrivals
-// (ds.loadGen) all repaint the whole frame.
+// on what is around), a large damage area, editing overlays that cannot
+// be bounded (select popups; overlaydmg.go), a horizontal or large
+// scroll, a viewport or DPR change and image arrivals (ds.loadGen) all
+// repaint the whole frame. A
+// vertical scroll by whole device rows shifts the frame instead
+// (scrollBlit).
 
 // directCache describes the content of p.frame after a direct paint.
 type directCache struct {
@@ -46,6 +49,9 @@ type directCache struct {
 	fragile []geom.Rect
 	sel     []geom.Rect
 	vsigs   map[layout.VolatileRect]bool
+	ovl     []geom.Rect // overlay bounds painted (overlaydmg.go)
+	ovlPh   int         // caret blink phase painted
+	ovlSt   overlayState
 }
 
 // damageMaxArea is the fraction of the viewport above which a damaged
@@ -77,18 +83,37 @@ func (p *Page) directView(ds *docState) geom.Rect {
 func (p *Page) paintDamaged(ds *docState, tree *layout.Tree, content bool, animRect geom.Rect, animFull bool) bool {
 	dc := &p.direct
 	w, h, dpr := p.devW, p.devH, p.dpr
-	if !dc.valid || dc.ds != ds || dc.sx != ds.scrollX || dc.sy != ds.scrollY || dc.dpr != dpr || dc.w != w || dc.h != h ||
+	if !dc.valid || dc.ds != ds || dc.sx != ds.scrollX || dc.dpr != dpr || dc.w != w || dc.h != h ||
 		dc.loadGen != ds.loadGen || animFull || p.cfg.NoTileCache || p.frame == nil || p.frame.Rect.Dx() != w ||
-		p.frame.Rect.Dy() != h || ds.overlaysActive() {
+		p.frame.Rect.Dy() != h {
 		return false
+	}
+	ovl, ok := ds.overlayBounds(tree) // (overlaydmg.go)
+	if !ok {
+		return false
+	}
+	// a vertical scroll by a whole number of device rows shifts the
+	// frame (scrollBlit)
+	dyDev := 0
+	if dc.sy != ds.scrollY {
+		d := (ds.scrollY - dc.sy) * dpr
+		if !scrollBlit || d != math.Trunc(d) || math.Abs(d) >= damageMaxArea*float64(h) || ds.scrollY*dpr != math.Trunc(ds.scrollY*dpr) {
+			return false
+		}
+		dyDev = int(d)
 	}
 	view := p.directView(ds)
 	items, fragile := dc.items, dc.fragile
 	var rects []geom.Rect
-	if tree != dc.tree || tree.DisplayGen() != dc.dgen || dc.dgen == 0 || ds.elemScrollGen != dc.escGen {
+	if dyDev != 0 || tree != dc.tree || tree.DisplayGen() != dc.dgen || dc.dgen == 0 || ds.elemScrollGen != dc.escGen {
 		var ok bool
 		items, fragile, ok = tree.ViewItems(view)
 		if !ok {
+			return false
+		}
+		if dyDev != 0 && (len(fragile) > 0 || len(dc.fragile) > 0) {
+			// a blurred group near the frame's edges reads what the
+			// viewport clipped: not shift-invariant
 			return false
 		}
 		rs, ok := layout.DiffBandItems(dc.items, items)
@@ -112,12 +137,18 @@ func (p *Page) paintDamaged(ds *docState, tree *layout.Tree, content bool, animR
 	if !animRect.Empty() {
 		rects = append(rects, animRect)
 	}
+	rects = append(rects, dc.overlayDamage(ds, ovl)...) // (overlaydmg.go)
 	ds.syncSelection(tree)
 	sel := selectionRects(tree)
 	rects = append(rects, rectsChanged(dc.sel, sel)...) // (find.go)
 	// device rectangles inside the frame
 	var devs []image.Rectangle
 	area := 0
+	if dyDev > 0 {
+		devs = append(devs, image.Rect(0, h-dyDev, w, h)) // exposed at the bottom
+	} else if dyDev < 0 {
+		devs = append(devs, image.Rect(0, 0, w, -dyDev))
+	}
 	for _, r := range rects {
 		if r.Empty() || !finiteRectE(r) {
 			continue
@@ -137,7 +168,11 @@ func (p *Page) paintDamaged(ds *docState, tree *layout.Tree, content bool, animR
 		if d.Empty() {
 			continue
 		}
-		devs = addDisjoint(devs, d)
+		if dyDev != 0 {
+			devs = addLoose(devs, d)
+		} else {
+			devs = addDisjoint(devs, d)
+		}
 	}
 	for _, d := range devs {
 		area += d.Dx() * d.Dy()
@@ -145,14 +180,24 @@ func (p *Page) paintDamaged(ds *docState, tree *layout.Tree, content bool, animR
 	if float64(area) > damageMaxArea*float64(w*h) {
 		return false
 	}
+	if dyDev != 0 {
+		shiftRows(p.frame, dyDev)
+		p.tiles.stats.blits++
+	}
 	if len(devs) > 0 {
 		p.paintDevRects(ds, tree, devs)
+		if len(ovl) > 0 {
+			p.paintOverlaysIn(ds, devs)
+		}
 		p.tiles.stats.damaged++
 		p.tiles.stats.regionPixels += area
 	}
-	p.setFrameDamage(devs)
+	if dyDev == 0 {
+		p.setFrameDamage(devs)
+	}
+	dc.sy = ds.scrollY
 	dc.tree, dc.dgen, dc.escGen = tree, tree.DisplayGen(), ds.elemScrollGen
-	dc.items, dc.fragile, dc.sel = items, fragile, sel
+	dc.items, dc.fragile, dc.sel, dc.ovl, dc.ovlPh = items, fragile, sel, ovl, ds.in.blinkPhase()
 	if vsigs != nil {
 		dc.vsigs = vsigs
 	}
@@ -161,16 +206,21 @@ func (p *Page) paintDamaged(ds *docState, tree *layout.Tree, content bool, animR
 
 // recordDirect describes p.frame after a whole direct paint, for the
 // next frame's paintDamaged. Frames painted while the viewport scrolls
-// are not described (the next frame is painted whole anyway).
+// are described only when the next one may shift them (scrollBlit).
 func (p *Page) recordDirect(ds *docState, tree *layout.Tree) {
 	dc := &p.direct
-	still := dc.ds == ds && dc.sx == ds.scrollX && dc.sy == ds.scrollY && dc.dpr == p.dpr
+	still := dc.ds == ds && dc.sx == ds.scrollX && (dc.sy == ds.scrollY || scrollBlit) && dc.dpr == p.dpr
 	dc.valid = false
 	dc.ds, dc.sx, dc.sy, dc.dpr, dc.w, dc.h, dc.loadGen = ds, ds.scrollX, ds.scrollY, p.dpr, p.devW, p.devH, ds.loadGen
-	dc.tree, dc.items, dc.fragile, dc.sel, dc.vsigs = nil, nil, nil, nil, nil
-	if !still || p.cfg.NoTileCache || ds.overlaysActive() || tree == nil {
+	dc.tree, dc.items, dc.fragile, dc.sel, dc.vsigs, dc.ovl = nil, nil, nil, nil, nil, nil
+	if !still || p.cfg.NoTileCache || tree == nil {
 		return
 	}
+	ovl, ok := ds.overlayBounds(tree) // (overlaydmg.go)
+	if !ok {
+		return
+	}
+	dc.ovl, dc.ovlPh, dc.ovlSt = ovl, ds.in.blinkPhase(), ds.overlayState()
 	view := p.directView(ds)
 	items, fragile, ok := tree.ViewItems(view)
 	if !ok {
@@ -186,6 +236,75 @@ func (p *Page) recordDirect(ds *docState, tree *layout.Tree) {
 	dc.items, dc.fragile, dc.vsigs = items, fragile, vsigs
 	dc.sel = selectionRects(tree)
 	dc.valid = true
+}
+
+// scrollBlit enables shifting a direct frame for a vertical scroll
+// (repainting the exposed rows, what moves with the viewport and what
+// changed) instead of painting it whole. The summaries of the display
+// items at both offsets (layout.Tree.ViewItems) tell what moves with the
+// viewport: fixed and viewport-sticky content, the viewport scrollbars
+// and fixed backgrounds hash differently at another offset, so their
+// old and new rectangles are repainted with the other changes. Painting
+// is invariant under whole device pixel translations (the tile cache
+// relies on it too), except for groups with region-reading filters
+// (fragile), which decline.
+var scrollBlit = true
+
+// shiftRows moves the content of img up by dy rows for a viewport
+// scrolled down by dy device rows (row y takes row y+dy; a negative dy
+// moves it down).
+func shiftRows(img *image.RGBA, dy int) {
+	h := img.Rect.Dy()
+	n := 4 * img.Rect.Dx()
+	if dy > 0 {
+		for y := 0; y+dy < h; y++ {
+			copy(img.Pix[y*img.Stride:y*img.Stride+n], img.Pix[(y+dy)*img.Stride:(y+dy)*img.Stride+n])
+		}
+		return
+	}
+	for y := h - 1; y+dy >= 0; y-- {
+		copy(img.Pix[y*img.Stride:y*img.Stride+n], img.Pix[(y+dy)*img.Stride:(y+dy)*img.Stride+n])
+	}
+}
+
+// addLoose adds r to the rectangles rs, merging it only with those it
+// overlaps when their bounding box wastes little (a scroll repaints the
+// exposed rows, the fixed header and the scrollbar strip along the right
+// edge: a bounding box of those would be the whole frame). The result
+// may overlap; past maxDirtyRects it falls back to addDisjoint.
+func addLoose(rs []image.Rectangle, r image.Rectangle) []image.Rectangle {
+	area := func(r image.Rectangle) int { return r.Dx() * r.Dy() }
+	for {
+		merged := false
+		for i := 0; i < len(rs); i++ {
+			d := rs[i]
+			if r.In(d) {
+				return rs
+			}
+			if !r.Overlaps(d) {
+				continue
+			}
+			if u := r.Union(d); area(u) <= area(r)+area(d) {
+				r = u
+				rs[i] = rs[len(rs)-1]
+				rs = rs[:len(rs)-1]
+				merged = true
+				break
+			}
+		}
+		if !merged {
+			break
+		}
+	}
+	rs = append(rs, r)
+	if len(rs) > maxDirtyRects {
+		var out []image.Rectangle
+		for _, d := range rs {
+			out = addDisjoint(out, d)
+		}
+		return out
+	}
+	return rs
 }
 
 // addDisjoint adds r to the disjoint rectangles rs, merging it with those
@@ -237,7 +356,6 @@ func (p *Page) paintDevRects(ds *docState, tree *layout.Tree, devs []image.Recta
 			}
 		}
 	}
-	whiten(devs)
 	var u image.Rectangle
 	for _, d := range devs {
 		u = u.Union(d)
@@ -247,6 +365,9 @@ func (p *Page) paintDevRects(ds *docState, tree *layout.Tree, devs []image.Recta
 	ds.prepareImages(docU)
 	ds.syncSelection(tree)
 	for _, cl := range clusterRects(devs) {
+		// (per cluster: rectangles of different clusters may overlap,
+		// addLoose; a later cluster repaints the overlap from white)
+		whiten(cl)
 		var clip gfx.Path
 		var cu image.Rectangle
 		for _, d := range cl {

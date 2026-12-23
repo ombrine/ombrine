@@ -6,16 +6,22 @@ import (
 	"strings"
 )
 
-// Session restore: the open tabs of the last session (URLs and titles
-// only; no form data, scroll positions or history), written on exit and
-// read back on start when Prefs.StartupMode is StartupRestore. Private
-// profiles keep nothing.
+// Session restore: the open tabs of the last session (URLs, titles and
+// each tab's back/forward entries; no form data, scroll positions or
+// POST bodies), written on exit and read back on start when
+// Prefs.StartupMode is StartupRestore. Private profiles keep nothing.
 
 // Session limits.
 const (
 	MaxSessionTabs  = 500
 	maxSessionURL   = 8 << 10
 	maxSessionTitle = 1 << 10
+	// MaxSessionHistory bounds the back/forward entries kept per tab
+	// (around the current one); maxSessionHistBytes bounds the URLs and
+	// titles of all tabs' entries, so the file stays well below what
+	// LoadSession reads.
+	MaxSessionHistory   = 25
+	maxSessionHistBytes = 1 << 20
 )
 
 // SessionTab is one tab of a saved session.
@@ -24,6 +30,16 @@ type SessionTab struct {
 	Title  string `json:"title,omitempty"`
 	Pinned bool   `json:"pinned,omitempty"`
 	Group  int    `json:"group,omitempty"` // 1-based index into Session.Groups; 0: none
+	// History is the tab's session history, oldest first, and Index the
+	// current entry (whose URL is URL); empty: only URL.
+	History []SessionEntry `json:"history,omitempty"`
+	Index   int            `json:"index,omitempty"`
+}
+
+// SessionEntry is one back/forward entry of a saved tab.
+type SessionEntry struct {
+	URL   string `json:"url"`
+	Title string `json:"title,omitempty"`
 }
 
 // SessionGroup is a tab group of a saved session (ui/tabgroups.go).
@@ -86,6 +102,7 @@ func sessionURLOK(u string) bool {
 
 func cleanSession(s Session) Session {
 	out := Session{Tabs: make([]SessionTab, 0, min(len(s.Tabs), MaxSessionTabs))}
+	histBudget := maxSessionHistBytes
 	for i, g := range s.Groups {
 		if i >= MaxSessionGroups {
 			break
@@ -106,12 +123,50 @@ func cleanSession(s Session) Session {
 		if group < 0 || group > len(out.Groups) || t.Pinned {
 			group = 0
 		}
-		out.Tabs = append(out.Tabs, SessionTab{URL: t.URL, Title: truncPref(t.Title, maxSessionTitle), Pinned: t.Pinned, Group: group})
+		st := SessionTab{URL: t.URL, Title: truncPref(t.Title, maxSessionTitle), Pinned: t.Pinned, Group: group}
+		st.History, st.Index = cleanSessionHistory(t, &histBudget)
+		out.Tabs = append(out.Tabs, st)
 	}
 	if s.Active >= 0 && s.Active < len(out.Tabs) {
 		out.Active = s.Active
 	}
 	return out
+}
+
+// cleanSessionHistory returns the restorable back/forward entries of t
+// (at most MaxSessionHistory around the current one) and the index of
+// the current entry; none when the current entry is not t.URL, when
+// only the current entry is left, or when budget (bytes of URLs and
+// titles, shared by the tabs of a session) is used up.
+func cleanSessionHistory(t SessionTab, budget *int) ([]SessionEntry, int) {
+	h, idx := t.History, t.Index
+	if len(h) < 2 || idx < 0 || idx >= len(h) || h[idx].URL != t.URL {
+		return nil, 0
+	}
+	lo := max(0, min(idx-MaxSessionHistory/2, len(h)-MaxSessionHistory))
+	hi := min(len(h), lo+MaxSessionHistory)
+	var out []SessionEntry
+	cur, size := 0, 0
+	for i := lo; i < hi; i++ {
+		e := h[i]
+		if !sessionURLOK(e.URL) {
+			if i == idx {
+				return nil, 0
+			}
+			continue
+		}
+		e.Title = truncPref(e.Title, maxSessionTitle)
+		size += len(e.URL) + len(e.Title) + 32
+		if i == idx {
+			cur = len(out)
+		}
+		out = append(out, e)
+	}
+	if len(out) < 2 || size > *budget {
+		return nil, 0
+	}
+	*budget -= size
+	return out, cur
 }
 
 // SaveSession records the open tabs (no-op in private profiles). An

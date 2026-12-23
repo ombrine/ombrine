@@ -11,10 +11,12 @@ import (
 	"sync"
 	"time"
 
+	"browser/a11y"
 	"browser/download"
 	"browser/engine"
 	"browser/gfx"
 	"browser/internal/geom"
+	"browser/netload"
 	"browser/platform"
 	"browser/profile"
 )
@@ -275,6 +277,28 @@ func (b *Browser) downloadsButtonW() float64 {
 func (b *Browser) downloadsButtonRect() geom.Rect {
 	m := b.menuButtonRect()
 	return geom.RectXYWH(m.Min.X-btnW-2, m.Min.Y, btnW, m.H())
+}
+
+// downloadsAX is the accessibility node of the toolbar button (a11y.go):
+// in the Tab order (focus.go toolbarItems), Enter or Space opens the
+// bubble.
+func (b *Browser) downloadsAX(btn func(id a11y.NodeID, item, name string, enabled bool, r geom.Rect) a11y.Node) a11y.Node {
+	name := "Downloads"
+	if frac, active := b.downloadsProgress(); active && frac >= 0 {
+		name = "Downloads: " + itoaUI(int(frac*100+0.5)) + "% complete"
+	} else if active {
+		name = "Downloads: in progress"
+	}
+	n := btn(axDownloads, "downloads", name, true, b.downloadsButtonRect())
+	n.KeyShortcuts = accelLabel(false, "J")
+	n.HasPopup = "dialog"
+	n.States |= a11y.StateHasPopup
+	if b.dl.open {
+		n.States |= a11y.StateExpanded
+	} else {
+		n.States |= a11y.StateCollapsed
+	}
+	return n
 }
 
 // downloadsProgress is the overall progress of the active downloads
@@ -860,7 +884,7 @@ func (b *Browser) downloadsAction(hit string) {
 	case "discard":
 		err = m.Discard(id)
 	case "show":
-		b.downloadShell(func() error { return m.ShowInFolder(id) })
+		b.showInFolder(m, id)
 	case "open":
 		it, ok := m.Get(id)
 		if !ok {
@@ -893,6 +917,37 @@ func (b *Browser) downloadShell(fn func() error) {
 				b.dl.dirty = true
 			})
 		}
+	}()
+}
+
+// showInFolder reveals download id in the OS file manager. When none
+// can be reached (no FileManager1 service, no desktop portal) the folder's
+// file: listing opens in a new tab and a notice says why, rather than a
+// silent console warning.
+func (b *Browser) showInFolder(m *download.Manager, id int64) {
+	b.dl.msg = ""
+	go func() {
+		err := m.ShowInFolder(id)
+		if err == nil {
+			return
+		}
+		it, ok := m.Get(id)
+		b.postUser(func() {
+			if !ok || it.Path == "" || errors.Is(err, download.ErrMissing) || errors.Is(err, download.ErrBusy) {
+				b.dl.msg = shortDownloadErr(err)
+				b.dl.dirty = true
+				return
+			}
+			dir := filepath.Dir(it.Path)
+			b.closeDownloadsBubble() // it would cover the notice
+			if t := b.newTab(""); t != nil {
+				u := netload.FilePathToURL(dir)
+				b.addrFocus = false
+				b.setAddrOptimistic(t, u)
+				b.userAction(t).Navigate(u)
+			}
+			b.showToast("No file manager could be opened, so the folder is shown in a new tab.")
+		})
 	}()
 }
 

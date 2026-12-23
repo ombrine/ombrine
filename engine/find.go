@@ -20,8 +20,10 @@ import (
 //
 //   - A new search (new query, or FindNext false) makes active the first
 //     match at or after the previous active match's start (typing more
-//     letters keeps the place), or without one the first match not above
-//     the top of the viewport; Backward takes the last one before it.
+//     letters keeps the place), else the start of a non-collapsed
+//     document selection (the match StopFind(true) selected: reopening
+//     the bar keeps the place, as in Chrome), else the first match not
+//     above the top of the viewport; Backward takes the last one before it.
 //     FindNext moves through the matches and wraps around. The active
 //     match is scrolled into view (centred when not fully visible), its
 //     scroll container ancestors included.
@@ -39,6 +41,11 @@ import (
 //     findRerunDelay later (in the background; the matches swap when it
 //     completes, keeping the active match's place). A navigation ends
 //     find (OnFind reports Total 0, Final true); the UI may search again.
+//   - Matches in revealable hidden content (layout: hidden=until-found,
+//     closed <details>) count like the others; when one becomes the
+//     active match, the HTML ancestor revealing algorithm runs first
+//     (beforematch events, hidden attributes removed, details opened),
+//     then the page is laid out again and the match scrolled into view.
 //   - Only the top-level document is searched (no iframes yet).
 
 // FindOptions configures Page.Find.
@@ -144,6 +151,10 @@ func (p *Page) find(query string, o FindOptions) {
 	if f.on && f.ds == ds && f.active >= 0 && f.active < len(f.matches) {
 		m := f.matches[f.active]
 		refNode, refOff = m.StartNode, m.StartOffset
+	} else if sel := ds.doc.Selection(); sel != nil && !sel.IsCollapsed() {
+		if r := sel.Range(); r != nil && r.StartContainer() != nil && r.StartContainer().OwnerDocument == ds.doc {
+			refNode, refOff = r.StartContainer(), r.StartOffset()
+		}
 	}
 	epoch := f.epoch + 1
 	*f = findState{on: true, ds: ds, query: query, cs: o.CaseSensitive, active: -1, backward: o.Backward,
@@ -233,6 +244,16 @@ func (p *Page) findUpdate(t *layout.Tree, force bool) {
 	}
 	if f.scroll && f.active >= 0 && t != nil {
 		f.scroll = false
+		if p.revealMatch(f.ds, f.active) {
+			// (page script ran: beforematch handlers)
+			if !f.on || f.ds != p.cur || f.ds.unloaded || f.active < 0 || f.active >= len(f.matches) {
+				return
+			}
+			if t = f.ds.layoutTree(); t == nil {
+				return
+			}
+			p.setFindHighlights(t)
+		}
 		p.scrollToMatch(f.ds, t, f.active)
 	}
 	p.reportFind(p.findResult(), force)
@@ -390,6 +411,63 @@ func (p *Page) findMove(backward bool) {
 	p.findUpdate(t, true)
 }
 
+// revealMatch runs the HTML ancestor revealing algorithm for match i when
+// it is in revealable hidden content: from the match up the flat tree, a
+// closed <details> whose summary does not contain it is opened, and a
+// hidden=until-found element gets a beforematch event (bubbling), then
+// loses its hidden attribute. It reports whether anything was revealed.
+func (p *Page) revealMatch(ds *docState, i int) bool {
+	f := &p.findSt
+	if i < 0 || i >= len(f.matches) || !f.matches[i].Hidden {
+		return false
+	}
+	m := f.matches[i]
+	var todo []*dom.Node
+	prev := m.StartNode
+	for n, k := m.StartNode.FlatTreeParent(), 0; n != nil && k < 4096; n, k = n.FlatTreeParent(), k+1 {
+		if n.IsHTMLElement("details") && !n.HasAttribute("open") {
+			var summary *dom.Node
+			for c := n.FirstChild; c != nil; c = c.NextSibling {
+				if c.IsHTMLElement("summary") {
+					summary = c
+					break
+				}
+			}
+			if prev != summary {
+				todo = append(todo, n)
+			}
+		} else if layout.IsUntilFound(n) {
+			todo = append(todo, n)
+		}
+		prev = n
+	}
+	if len(todo) == 0 {
+		return false
+	}
+	if !f.final {
+		// a restart of the search (new layout) picks this match again
+		f.refNode, f.refOff, f.backward = m.StartNode, m.StartOffset, false
+	}
+	for _, n := range todo {
+		if ds.unloaded {
+			break
+		}
+		if n.IsHTMLElement("details") {
+			n.SetBoolAttr("open", true)
+			continue
+		}
+		if !layout.IsUntilFound(n) {
+			continue // a beforematch handler revealed it already
+		}
+		ds.dispatch(n, dom.NewEvent("beforematch", true, false))
+		if layout.IsUntilFound(n) {
+			n.RemoveAttribute("hidden")
+		}
+	}
+	p.dirty = true
+	return true
+}
+
 // scrollToMatch scrolls match i into view (centred if needed), in its
 // scroll containers and the viewport.
 func (p *Page) scrollToMatch(ds *docState, t *layout.Tree, i int) {
@@ -418,13 +496,23 @@ func (p *Page) scrollToMatch(ds *docState, t *layout.Tree, i int) {
 	ds.scrollRectIntoView(el, r, o, 0)
 }
 
-// stopFind ends find-in-page (StopFind).
+// stopFind ends find-in-page (StopFind). With selectActive, the end state
+// is Chromium's (TextFinder::SetFindEndstateFocusAndSelection): the
+// nearest focusable flat-tree ancestor of the active match gets the focus
+// (without scrolling; none: the focus is cleared), so that Enter follows
+// a link the match is in, and the match becomes the selection.
 func (p *Page) stopFind(selectActive bool) {
 	f := &p.findSt
-	if f.on && selectActive && f.ds == p.cur && f.active >= 0 && f.active < len(f.matches) {
+	if f.on && selectActive && f.ds == p.cur && !f.ds.unloaded && f.active >= 0 && f.active < len(f.matches) {
 		m := f.matches[f.active]
-		if m.StartNode.IsConnected() && m.EndNode.IsConnected() {
-			_ = f.ds.doc.Selection().SetBaseAndExtent(m.StartNode, m.StartOffset, m.EndNode, m.EndOffset)
+		ds := f.ds
+		if m.StartNode.IsConnected() && m.EndNode.IsConnected() && m.StartNode.OwnerDocument == ds.doc {
+			if el := focusableAncestor(m.StartNode); el != ds.doc.Focused() {
+				ds.focus(el, false) // (page script may run: focus/blur events)
+			}
+			if p.findSt.ds == ds && ds == p.cur && !ds.unloaded && m.StartNode.IsConnected() && m.EndNode.IsConnected() {
+				_ = ds.doc.Selection().SetBaseAndExtent(m.StartNode, m.StartOffset, m.EndNode, m.EndOffset)
+			}
 		}
 	}
 	p.clearFind()

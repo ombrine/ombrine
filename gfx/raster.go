@@ -170,12 +170,13 @@ func (r *rasterizer) render(rule FillRule, fn spanFunc) {
 		bandH = 256
 	}
 	r.sortByBand(bandH, H)
-	if cap(r.acc) < stride*bandH {
-		r.acc = make([]float32, stride*bandH)
-	} else {
-		r.acc = r.acc[:stride*bandH]
-		clear(r.acc)
-	}
+	// the accumulator comes from the pool for the call (a rasterizer
+	// lives as long as its canvas, often a single band or layer)
+	r.acc = accPool.Get(stride * bandH)
+	defer func() {
+		accPool.Put(r.acc)
+		r.acc = nil
+	}()
 	if cap(r.cov) < W {
 		r.cov = make([]uint8, W)
 	}

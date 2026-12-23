@@ -181,6 +181,9 @@ func (d *decoder) decodeTile() {
 		if d.abort != nil && d.abort.Load() {
 			d.fail(errFormat("aborted"))
 		}
+		if d.mode == modeParse {
+			d.beginParseRow((r - t.MiRowStart) / sbSize4)
+		}
 		// clear_left_context()
 		for p := 0; p < s.NumPlanes; p++ {
 			clear(t.LeftLevelContext[p])
@@ -191,13 +194,18 @@ func (d *decoder) decodeTile() {
 			t.ReadDeltas = f.delta_q_present
 			// clear_cdef(r, c): CdefIdx starts at -1 and each 64x64 is
 			// written at most once per frame, so nothing to do.
-			d.clearBlockDecodedFlags(r, c, sbSize4)
+			if d.mode != modeParse {
+				d.clearBlockDecodedFlags(r, c, sbSize4)
+			}
 			d.readLr(r, c, sbSize)
 			d.decodePartition(r, c, sbSize)
 			if t.sd.overflowed() {
 				// Truncated or corrupt tile data: the rest of the tile
 				// would decode from zero padding.
 				d.fail(common.Errorf(common.ErrTruncated, "av1: tile data overrun"))
+			}
+			if d.mode == modeParse {
+				d.endParseSB((c - t.MiColStart) / sbSize4)
 			}
 		}
 	}
@@ -215,18 +223,22 @@ func (d *decoder) clearBlockDecodedFlags(r, c, sbSize4 int) {
 		sbWidth4 := (t.MiColEnd - c) >> uint(subX)
 		sbHeight4 := (t.MiRowEnd - r) >> uint(subY)
 		bd := &t.BlockDecoded[p]
-		for y := -1; y <= sbSize4>>uint(subY); y++ {
-			for x := -1; x <= sbSize4>>uint(subX); x++ {
-				v := false
-				if y < 0 && x < sbWidth4 {
-					v = true
-				} else if x < 0 && y < sbHeight4 {
-					v = true
-				}
-				bd[y+1][x+1] = v
-			}
+		nx := (sbSize4 >> uint(subX)) + 2 // x = -1 .. sbSize4>>subX
+		ny := (sbSize4 >> uint(subY)) + 2
+		// Row y = -1: decoded for x < sbWidth4 (x = -1 included).
+		top := bd[0][:nx]
+		k := min(max(sbWidth4+1, 0), nx)
+		for i := range top[:k] {
+			top[i] = true
 		}
-		bd[(sbSize4>>uint(subY))+1][0] = false
+		clear(top[k:])
+		// Rows y >= 0: only x = -1, for y < sbHeight4.
+		for y := 0; y < ny-1; y++ {
+			row := bd[y+1][:nx]
+			clear(row)
+			row[0] = y < sbHeight4
+		}
+		bd[ny-1][0] = false
 	}
 }
 

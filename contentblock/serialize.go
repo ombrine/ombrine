@@ -22,7 +22,7 @@ import (
 
 const (
 	engineMagic   = "CBLKENG"
-	formatVersion = 5
+	formatVersion = 6
 	maxCacheBytes = 256 << 20
 )
 
@@ -80,6 +80,18 @@ func (e *Engine) Encode(meta string) []byte {
 		w.u32s(ix.tokIDs)
 		w.u32s(ix.noTok)
 	}
+	w.u32s(e.auxIDs)
+	w.u64s(e.auxVals)
+	w.u32s(e.listStart)
+	w.u32(uint32(len(e.listName)))
+	for _, n := range e.listName {
+		w.str(n)
+	}
+	if e.hasEntities {
+		w.u32(1)
+	} else {
+		w.u32(0)
+	}
 	cs := &e.cos
 	w.u32s(cs.selOff)
 	w.u16s(cs.selLen)
@@ -91,7 +103,7 @@ func (e *Engine) Encode(meta string) []byte {
 	w.u32s(cs.specVals)
 	st := e.stats
 	for _, v := range []int{st.Network, st.Exceptions, st.HostOnly, st.NoToken, st.Cosmetic, st.GenericKeyed,
-		st.GenericOther, st.Specific, st.Ignored, st.GenericAttrKeyed} {
+		st.GenericOther, st.Specific, st.Ignored, st.GenericAttrKeyed, st.Redirects, st.RemoveParams} {
 		w.u32(uint32(v))
 	}
 	w.u32(crc32.ChecksumIEEE(w.b))
@@ -227,6 +239,18 @@ func Decode(data []byte) (*Engine, string, error) {
 		ix.tokIDs = r.u32s()
 		ix.noTok = r.u32s()
 	}
+	e.auxIDs = r.u32s()
+	e.auxVals = r.u64s()
+	e.listStart = r.u32s()
+	nl := r.count(4)
+	if nl > 4096 {
+		r.err = true
+	}
+	for i := 0; i < nl && !r.err; i++ {
+		e.listName = append(e.listName, r.str())
+	}
+	e.hasEntities = r.u32() != 0
+	e.auxRes = make([]atomic.Pointer[regexp.Regexp], len(e.auxIDs))
 	cs := &e.cos
 	cs.selOff = r.u32s()
 	cs.selLen = r.u16s()
@@ -236,7 +260,7 @@ func Decode(data []byte) (*Engine, string, error) {
 	cs.generic = r.u32s()
 	cs.specKeys = r.u64s()
 	cs.specVals = r.u32s()
-	var st [10]int
+	var st [12]int
 	for i := range st {
 		st[i] = int(r.u32())
 	}
@@ -244,7 +268,8 @@ func Decode(data []byte) (*Engine, string, error) {
 		return nil, "", ErrBadCache
 	}
 	e.stats = EngineStats{Network: st[0], Exceptions: st[1], HostOnly: st[2], NoToken: st[3], Cosmetic: st[4],
-		GenericKeyed: st[5], GenericOther: st[6], Specific: st[7], Ignored: st[8], GenericAttrKeyed: st[9]}
+		GenericKeyed: st[5], GenericOther: st[6], Specific: st[7], Ignored: st[8], GenericAttrKeyed: st[9],
+		Redirects: st[10], RemoveParams: st[11]}
 	if !e.valid() {
 		return nil, "", ErrBadCache
 	}
@@ -262,13 +287,57 @@ func (e *Engine) valid() bool {
 		}
 		if f.dom != 0 {
 			off := uint64(f.dom - 1)
-			if off >= uint64(len(e.domains)) {
+			if off+domHeader > uint64(len(e.domains)) {
 				return false
 			}
 			h := e.domains[off]
-			if off+1+(h>>32)+uint64(uint32(h)) > uint64(len(e.domains)) {
+			if off+domHeader+(h>>32)+uint64(uint32(h)) > uint64(len(e.domains)) {
 				return false
 			}
+			t := e.domains[off+1]
+			if (t>>32)+uint64(uint32(t)&0xFFFF) > uint64(len(e.arena)) || uint32(t)&^(0xFFFF|domEntities) != 0 {
+				return false
+			}
+		}
+	}
+	// redirect and removeparam values: sorted by filter, in the arena,
+	// only on such filters; redirect resources must exist
+	if len(e.auxIDs) != len(e.auxVals) {
+		return false
+	}
+	for i, id := range e.auxIDs {
+		if id >= nf || i > 0 && e.auxIDs[i-1] >= id {
+			return false
+		}
+		v := e.auxVals[i]
+		if (v>>32)+(v>>16)&0xFFFF > uint64(len(e.arena)) {
+			return false
+		}
+	}
+	for _, id := range e.auxIDs {
+		f := &e.filters[id]
+		switch {
+		case f.flags&fRedirect != 0 && f.flags&fRemoveParam == 0:
+			name, _, _ := e.aux(id)
+			if _, ok := lookupResource(name); !ok && (name != "" || f.flags&fException == 0) {
+				return false
+			}
+		case f.flags&fRemoveParam != 0 && f.flags&fRedirect == 0:
+		default:
+			return false
+		}
+	}
+	for i := range e.filters {
+		if f := &e.filters[i]; f.flags&(fRedirect|fRemoveParam) != 0 && e.auxIndex(uint32(i)) < 0 {
+			return false
+		}
+	}
+	if len(e.listStart) != len(e.listName) {
+		return false
+	}
+	for i, st := range e.listStart {
+		if st >= nf || i > 0 && e.listStart[i-1] >= st || len(e.listName[i]) > 64 {
+			return false
 		}
 	}
 	idsOK := func(a []uint32, n uint32) bool {
@@ -318,7 +387,8 @@ func (e *Engine) valid() bool {
 		}
 		// selectors are spliced into style sheets: re-check what
 		// validCosmeticSelector guaranteed when the cache was written
-		if s := e.selector(uint32(i)); s == "" || strings.ContainsAny(s, "{};\n\r\x00") || strings.Contains(s, "/*") || !balanced(s) {
+		if s := e.selector(uint32(i)); s == "" || s[0] == '@' || strings.HasSuffix(s, "\\") ||
+			strings.ContainsAny(s, "{};\n\r\x00") || strings.Contains(s, "/*") || !balanced(s) {
 			return false
 		}
 	}

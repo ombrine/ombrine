@@ -3,6 +3,7 @@ package layout
 import (
 	"testing"
 
+	"browser/dom"
 	"browser/resource"
 	"browser/style"
 
@@ -125,4 +126,44 @@ func TestContainerQueryOscillationBounded(t *testing.T) {
 .p:has(.k) { width: auto }
 </style><div class=p><div class=c><div class=k id=k></div></div></div>`, 800, 600)
 	_ = p.box("k")
+}
+
+// The block size of an inline-size container cannot be queried: content
+// that changes the height of a page-wide inline-size container (notion puts
+// one on <html>) must not drop the styles of every descendant.
+func TestContainerInlineSizeHeightChangeKeepsStyles(t *testing.T) {
+	src := reset + `<style>
+html { container-type: inline-size }
+.leaf { height: 4px }
+@container (min-width: 400px) { .leaf { height: 40px } }
+</style><div id=grow></div><div class=leaf id=leaf></div>`
+	doc := html.ParseString(src, html.ParseOptions{})
+	r := style.NewResolver(doc)
+	Layout(doc, r, resource.Null{}, Viewport{W: 800, H: 600, DPR: 1})
+	leaf := doc.GetElementByID("leaf")
+	before := r.Style(leaf)
+	sizes := map[*dom.Node][2]float64{}
+	for n, s := range r.ContainerSizes() {
+		sizes[n] = s
+	}
+	if len(sizes) != 1 {
+		t.Fatalf("container sizes %v, want the root only", sizes)
+	}
+	for n, s := range sizes {
+		if s[1] != 0 {
+			t.Errorf("inline-size container records block size %v", s)
+		}
+		s[1] = 0 // what a taller document records too
+		sizes[n] = s
+	}
+	if r.SetContainerSizes(sizes) {
+		t.Errorf("same inline size reported as a change")
+	}
+	if r.Style(leaf) != before {
+		t.Errorf("leaf style dropped")
+	}
+	p := &page{t: t, doc: doc, tr: Layout(doc, r, resource.Null{}, Viewport{W: 800, H: 600, DPR: 1})}
+	if b := p.box("leaf"); !near(b.H(), 40) {
+		t.Errorf("#leaf height %.2f want 40", b.H())
+	}
 }
