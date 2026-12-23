@@ -7,11 +7,6 @@
     "Signal returned by AbortSignal.timeout() is not aborted after frame detach"
    ]
   },
-  "/dom/abort/reason-constructor.html": {
-   "fail": [
-    "AbortSignal.reason.constructor should be from iframe"
-   ]
-  },
   "/dom/attributes-are-nodes.html": {
    "fail": [
     "appendChild with an attribute as the child should fail",
@@ -454,11 +449,6 @@
     "Retarget a shadow-tree relatedTarget"
    ]
   },
-  "/dom/events/scrolling/iframe-chains.html": {
-   "fail": [
-    "Wheel scroll in iframe chains to containing element."
-   ]
-  },
   "/dom/events/scrolling/input-text-scroll-event-when-using-arrow-keys.html": {
    "status": "TIMEOUT"
   },
@@ -635,7 +625,7 @@
    "status": "ERROR"
   },
   "/dom/events/scrolling/scrollend-event-fires-to-iframe-window.html": {
-   "status": "ERROR"
+   "status": "TIMEOUT"
   },
   "/dom/events/scrolling/scrollend-event-for-user-scroll.html": {
    "status": "TIMEOUT"
@@ -1125,11 +1115,6 @@
     "a.relList in http://www.w3.org/2000/svg namespace should be DOMTokenList."
    ]
   },
-  "/dom/nodes/Attr-prefix-xhtml.xhtml": {
-   "fail": [
-    "Attr.prefix present"
-   ]
-  },
   "/dom/nodes/CharacterData-surrogates.html": {
    "fail": [
     "Comment.deleteData() splitting and creating surrogate pairs",
@@ -1209,7 +1194,9 @@
    ]
   },
   "/dom/nodes/Document-constructor-xml.xml": {
-   "status": "ERROR"
+   "fail": [
+    "new Document(): metadata"
+   ]
   },
   "/dom/nodes/Document-constructor.html": {
    "fail": [
@@ -1251,46 +1238,18 @@
     "TXT document.contentType === 'text/plain'"
    ]
   },
-  "/dom/nodes/Document-contentType/contentType/contenttype_xml.html": {
-   "fail": [
-    "XML document.contentType === 'application/xml'"
-   ]
-  },
-  "/dom/nodes/Document-createCDATASection-xhtml.xhtml": {
-   "fail": [
-    "Creating a CDATA section containing the string \"]]\u003e\" must throw",
-    "createCDATASection(\"-b\")",
-    "createCDATASection(\"\\v\")",
-    "createCDATASection(\"a -- b\")",
-    "createCDATASection(\"a-\")",
-    "createCDATASection(null)",
-    "createCDATASection(undefined)"
-   ]
-  },
   "/dom/nodes/Document-createElement-namespace.html": {
-   "fail_others": true,
-   "pass": [
-    "Created element's namespace in bare_mathml.html",
-    "Created element's namespace in bare_svg.html",
-    "Created element's namespace in bare_xhtml.html",
-    "Created element's namespace in created HTML document",
-    "Created element's namespace in created HTML document by DOMParser ('text/html')",
-    "Created element's namespace in created MathML document",
-    "Created element's namespace in created SVG document",
-    "Created element's namespace in created SVG document by DOMParser ('image/svg+xml')",
-    "Created element's namespace in created XHTML document",
-    "Created element's namespace in created XHTML document by DOMParser ('application/xhtml+xml')",
-    "Created element's namespace in created XML document",
-    "Created element's namespace in created XML document by DOMParser ('application/xml')",
-    "Created element's namespace in created XML document by DOMParser ('text/xml')",
-    "Created element's namespace in current document",
-    "Created element's namespace in empty.html",
-    "Created element's namespace in mathml.html",
-    "Created element's namespace in minimal_html.html",
-    "Created element's namespace in svg.html",
-    "Created element's namespace in xhtml.html",
-    "Created element's namespace in xhtml_ns_changed.html",
-    "Created element's namespace in xhtml_ns_removed.html"
+   "fail": [
+    "Created element's namespace in bare_mathml.svg",
+    "Created element's namespace in bare_svg.svg",
+    "Created element's namespace in bare_xhtml.svg",
+    "Created element's namespace in empty.svg",
+    "Created element's namespace in mathml.svg",
+    "Created element's namespace in minimal_html.svg",
+    "Created element's namespace in svg.svg",
+    "Created element's namespace in xhtml.svg",
+    "Created element's namespace in xhtml_ns_changed.svg",
+    "Created element's namespace in xhtml_ns_removed.svg"
    ]
   },
   "/dom/nodes/Document-createElement.html": {
@@ -1348,214 +1307,227 @@
    ]
   },
   "/dom/nodes/Document-createElementNS.html": {
-   "fail_others": true,
-   "pass": [
-    "Lower-case HTML element with a prefix",
-    "Lower-case HTML element without a prefix",
-    "Lower-case non-HTML element with a prefix",
-    "Lower-case non-HTML element without a prefix",
-    "Upper-case HTML element with a prefix",
-    "Upper-case HTML element without a prefix",
-    "Upper-case non-HTML element with a prefix",
-    "Upper-case non-HTML element without a prefix",
-    "createElementNS test in HTML document: \"\",\"\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"\",\":foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"\",\"f:oo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"\",null,null",
-    "createElementNS test in HTML document: \"/\",\"\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"/\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"/\",\":foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"/\",\"f1oo\",null",
-    "createElementNS test in HTML document: \"/\",\"f:oo\",null",
-    "createElementNS test in HTML document: \"/\",\"foo\",null",
-    "createElementNS test in HTML document: \"/\",\"foo1\",null",
-    "createElementNS test in HTML document: \"/\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"/\",\"xml\",null",
-    "createElementNS test in HTML document: \"/\",\"xml:foo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"/\",\"xmlfoo\",null",
-    "createElementNS test in HTML document: \"/\",\"xmlfoo:bar\",null",
-    "createElementNS test in HTML document: \"/\",\"xmlns\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"/\",\"xmlns:foo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"/\",null,null",
-    "createElementNS test in HTML document: \"foo:\",\"\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"foo:\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"foo:\",\":foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"foo:\",\"f1oo\",null",
-    "createElementNS test in HTML document: \"foo:\",\"f:oo\",null",
-    "createElementNS test in HTML document: \"foo:\",\"foo\",null",
-    "createElementNS test in HTML document: \"foo:\",\"foo1\",null",
-    "createElementNS test in HTML document: \"foo:\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"foo:\",\"xml\",null",
-    "createElementNS test in HTML document: \"foo:\",\"xml:foo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"foo:\",\"xmlfoo\",null",
-    "createElementNS test in HTML document: \"foo:\",\"xmlfoo:bar\",null",
-    "createElementNS test in HTML document: \"foo:\",\"xmlns\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"foo:\",\"xmlns:foo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"foo:\",null,null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"-foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\".foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"0:a\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\":foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"\u003cfoo\u003e\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"XML:foo\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"XMLNS\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"XMLNS:foo\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"_:_\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"_:h0\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"_:test\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"a-b:c\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"a.b:c\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"a:0\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"a:_\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"a:aெ\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"a:̀\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"a:;\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"a:ெ\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"aெ:a\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"f1oo\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"f::oo\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"f:o:o\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"f:oo\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"fo\u003co\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"foo\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"foo1\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"l_:_\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:!\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:#\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:$\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:%\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:\u0026\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:'\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:(\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:)\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:*\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:+\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:,\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:/\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:;\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:\u003c\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:=\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:\u003e\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:@\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:[\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:\\\"\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:\\\\\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:]\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:^\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:`\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:a \",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:{\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:}\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:~\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"ns0:test\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"ns:_0\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"ns:a0\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"prefix::local\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"test:xmlns\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"xml\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"xml:foo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"xml:test\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"xmlfoo\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"xmlfoo:bar\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"xmlns\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"xmlns:foo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"xmlns:test\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://example.com/\",\"̀:a\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\";:a\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",\"ெ:a\",null",
-    "createElementNS test in HTML document: \"http://example.com/\",null,null",
-    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\":foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"f1oo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"f:oo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"foo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"foo1\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"foo:xmlns\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"xml\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"xml:foo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"xmlfoo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"xmlfoo:bar\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"xmlns\",null",
-    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"xmlns:foo\",null",
-    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",null,\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\":foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"f1oo\",null",
-    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"f:oo\",null",
-    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"foo\",null",
-    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"foo1\",null",
-    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"xml\",null",
-    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"xml:foo\",null",
-    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"xmlfoo\",null",
-    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"xmlfoo:bar\",null",
-    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"xmlns\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"xmlns:foo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",null,null",
-    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespaces\",\"xml:foo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: \"http://www.w3.org/xml/1998/namespace\",\"xml:foo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: null,\"\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: null,\"-foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: null,\".foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: null,\"1foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: null,\":\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: null,\":foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: null,\"\u003cfoo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: null,\"\u003cfoo\u003e\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: null,\"\\ufffffoo\",null",
-    "createElementNS test in HTML document: null,\"^^\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: null,\"f1oo\",null",
-    "createElementNS test in HTML document: null,\"f:o:o\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: null,\"f:oo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: null,\"f\u003coo\",null",
-    "createElementNS test in HTML document: null,\"f\\uffffoo\",null",
-    "createElementNS test in HTML document: null,\"fo o\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: null,\"foo\",null",
-    "createElementNS test in HTML document: null,\"foo1\",null",
-    "createElementNS test in HTML document: null,\"foo:\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: null,\"foo\u003e\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: null,\"foo\\uffff\",null",
-    "createElementNS test in HTML document: null,\"foo}\",null",
-    "createElementNS test in HTML document: null,\"f}oo\",null",
-    "createElementNS test in HTML document: null,\"null:xml\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: null,\"xml\",null",
-    "createElementNS test in HTML document: null,\"xml:foo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: null,\"xmlfoo\",null",
-    "createElementNS test in HTML document: null,\"xmlfoo:bar\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: null,\"xmlns\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: null,\"xmlns:foo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: null,\"}foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: null,\";foo\",null",
-    "createElementNS test in HTML document: null,\"ெfoo\",null",
-    "createElementNS test in HTML document: null,null,null",
-    "createElementNS test in HTML document: null,undefined,null",
-    "createElementNS test in HTML document: undefined,\"\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: undefined,\"1foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: undefined,\":foo\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: undefined,\"f1oo\",null",
-    "createElementNS test in HTML document: undefined,\"f::oo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: undefined,\"f:oo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: undefined,\"foo\",null",
-    "createElementNS test in HTML document: undefined,\"foo1\",null",
-    "createElementNS test in HTML document: undefined,\"foo:\",\"INVALID_CHARACTER_ERR\"",
-    "createElementNS test in HTML document: undefined,\"xml\",null",
-    "createElementNS test in HTML document: undefined,\"xml:foo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: undefined,\"xmlfoo\",null",
-    "createElementNS test in HTML document: undefined,\"xmlfoo:bar\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: undefined,\"xmlns\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: undefined,\"xmlns:foo\",\"NAMESPACE_ERR\"",
-    "createElementNS test in HTML document: undefined,null,null",
-    "createElementNS test in HTML document: undefined,undefined,null",
-    "empty string namespace",
-    "null namespace",
-    "undefined namespace"
+   "fail": [
+    "createElementNS test in XHTML document: \"\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"\",\"f:oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"/\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"/\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"/\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"/\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"/\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"/\",\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"/\",\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"foo:\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"foo:\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"foo:\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"foo:\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"foo:\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"foo:\",\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"foo:\",\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"-foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\".foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"\u003cfoo\u003e\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"a:0\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:!\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:#\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:$\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:%\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:\u0026\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:'\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:(\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:)\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:*\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:+\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:,\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:/\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:;\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:\u003c\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:=\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:\u003e\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:@\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:[\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:\\\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:\\\\\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:]\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:^\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:`\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:a \",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:{\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:}\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"namespaceURI:~\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"xml:test\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://example.com/\",\"xmlns:test\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/2000/xmlns/\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/2000/xmlns/\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/2000/xmlns/\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/2000/xmlns/\",\"f1oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/2000/xmlns/\",\"f:oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/2000/xmlns/\",\"foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/2000/xmlns/\",\"foo1\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/2000/xmlns/\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/2000/xmlns/\",\"foo:xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/2000/xmlns/\",\"xml\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/2000/xmlns/\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/2000/xmlns/\",\"xmlfoo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/2000/xmlns/\",\"xmlfoo:bar\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/2000/xmlns/\",null,\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/XML/1998/namespace\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/XML/1998/namespace\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/XML/1998/namespace\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/XML/1998/namespace\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/XML/1998/namespace\",\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/XML/1998/namespace\",\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/XML/1998/namespaces\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: \"http://www.w3.org/xml/1998/namespace\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: null,\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: null,\"-foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: null,\".foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: null,\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: null,\":\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: null,\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: null,\"\u003cfoo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: null,\"\u003cfoo\u003e\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: null,\"^^\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: null,\"f:o:o\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: null,\"f:oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: null,\"fo o\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: null,\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: null,\"foo\u003e\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: null,\"null:xml\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: null,\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: null,\"xmlfoo:bar\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: null,\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: null,\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: null,\"}foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: undefined,\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: undefined,\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: undefined,\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: undefined,\"f::oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: undefined,\"f:oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: undefined,\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XHTML document: undefined,\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: undefined,\"xmlfoo:bar\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: undefined,\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XHTML document: undefined,\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"\",\"f:oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"/\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"/\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"/\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"/\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"/\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"/\",\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"/\",\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"foo:\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"foo:\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"foo:\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"foo:\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"foo:\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"foo:\",\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"foo:\",\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"-foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\".foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"\u003cfoo\u003e\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"a:0\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:!\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:#\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:$\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:%\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:\u0026\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:'\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:(\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:)\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:*\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:+\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:,\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:/\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:;\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:\u003c\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:=\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:\u003e\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:@\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:[\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:\\\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:\\\\\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:]\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:^\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:`\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:a \",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:{\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:}\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"namespaceURI:~\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"xml:test\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://example.com/\",\"xmlns:test\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/2000/xmlns/\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/2000/xmlns/\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/2000/xmlns/\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/2000/xmlns/\",\"f1oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/2000/xmlns/\",\"f:oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/2000/xmlns/\",\"foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/2000/xmlns/\",\"foo1\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/2000/xmlns/\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/2000/xmlns/\",\"foo:xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/2000/xmlns/\",\"xml\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/2000/xmlns/\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/2000/xmlns/\",\"xmlfoo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/2000/xmlns/\",\"xmlfoo:bar\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/2000/xmlns/\",null,\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/XML/1998/namespace\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/XML/1998/namespace\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/XML/1998/namespace\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/XML/1998/namespace\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/XML/1998/namespace\",\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/XML/1998/namespace\",\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/XML/1998/namespaces\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: \"http://www.w3.org/xml/1998/namespace\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: null,\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: null,\"-foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: null,\".foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: null,\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: null,\":\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: null,\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: null,\"\u003cfoo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: null,\"\u003cfoo\u003e\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: null,\"^^\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: null,\"f:o:o\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: null,\"f:oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: null,\"fo o\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: null,\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: null,\"foo\u003e\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: null,\"null:xml\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: null,\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: null,\"xmlfoo:bar\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: null,\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: null,\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: null,\"}foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: undefined,\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: undefined,\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: undefined,\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: undefined,\"f::oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: undefined,\"f:oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: undefined,\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in XML document: undefined,\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: undefined,\"xmlfoo:bar\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: undefined,\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in XML document: undefined,\"xmlns:foo\",\"NAMESPACE_ERR\""
    ]
   },
   "/dom/nodes/Document-createEvent.https.html": {
@@ -1591,7 +1563,15 @@
    ]
   },
   "/dom/nodes/Document-createProcessingInstruction-xhtml.xhtml": {
-   "status": "TIMEOUT"
+   "fail": [
+    "Should throw an INVALID_CHARACTER_ERR for target \"\\ufffe\" and data \"x\".",
+    "Should throw an INVALID_CHARACTER_ERR for target \"\\uffff\" and data \"x\".",
+    "Should throw an INVALID_CHARACTER_ERR for target \";\" and data \"x\".",
+    "Should throw an INVALID_CHARACTER_ERR for target \" \" and data \"x\".",
+    "Should throw an INVALID_CHARACTER_ERR for target \"�\" and data \"x\".",
+    "Should throw an INVALID_CHARACTER_ERR for target \"󰀀\" and data \"x\".",
+    "Should throw an INVALID_CHARACTER_ERR for target \"􏿿\" and data \"x\"."
+   ]
   },
   "/dom/nodes/Document-createProcessingInstruction.html": {
    "fail": [
@@ -1603,9 +1583,6 @@
     "Should throw an INVALID_CHARACTER_ERR for target \"󰀀\" and data \"x\".",
     "Should throw an INVALID_CHARACTER_ERR for target \"􏿿\" and data \"x\"."
    ]
-  },
-  "/dom/nodes/Document-getElementsByTagName-xhtml.xhtml": {
-   "status": "ERROR"
   },
   "/dom/nodes/Document-getElementsByTagName.html": {
    "fail": [
@@ -1630,21 +1607,6 @@
     "Document replaceChildren() when an unload handler appends an element to the document"
    ]
   },
-  "/dom/nodes/Element-childElement-null-xhtml.xhtml": {
-   "status": "ERROR"
-  },
-  "/dom/nodes/Element-childElementCount-dynamic-add-xhtml.xhtml": {
-   "status": "ERROR"
-  },
-  "/dom/nodes/Element-childElementCount-dynamic-remove-xhtml.xhtml": {
-   "status": "ERROR"
-  },
-  "/dom/nodes/Element-childElementCount-nochild-xhtml.xhtml": {
-   "status": "ERROR"
-  },
-  "/dom/nodes/Element-childElementCount-xhtml.xhtml": {
-   "status": "ERROR"
-  },
   "/dom/nodes/Element-children.html": {
    "fail": [
     "HTMLCollection edge cases 1"
@@ -1664,28 +1626,11 @@
     "Element.closest with context node 'test11' and selector ':invalid'"
    ]
   },
-  "/dom/nodes/Element-firstElementChild-entity-xhtml.xhtml": {
-   "status": "ERROR"
-  },
-  "/dom/nodes/Element-firstElementChild-namespace-xhtml.xhtml": {
-   "status": "ERROR"
-  },
-  "/dom/nodes/Element-firstElementChild-xhtml.xhtml": {
-   "status": "ERROR"
-  },
-  "/dom/nodes/Element-getElementsByTagName-change-document-HTMLNess.html": {
-   "fail": [
-    "Element-getElementsByTagName-change-document-HTMLNess"
-   ]
-  },
   "/dom/nodes/Element-getElementsByTagName.html": {
    "fail": [
     "Shouldn't be able to set unsigned properties on a HTMLCollection (strict mode)",
     "hasOwnProperty, getOwnPropertyDescriptor, getOwnPropertyNames"
    ]
-  },
-  "/dom/nodes/Element-lastElementChild-xhtml.xhtml": {
-   "status": "ERROR"
   },
   "/dom/nodes/Element-matches.html": {
    "fail": [
@@ -1760,21 +1705,12 @@
     "In-document Element.matches: Unknown pseudo-element: div::example"
    ]
   },
-  "/dom/nodes/Element-nextElementSibling-xhtml.xhtml": {
-   "status": "ERROR"
-  },
-  "/dom/nodes/Element-previousElementSibling-xhtml.xhtml": {
-   "status": "ERROR"
-  },
   "/dom/nodes/Element-setAttributeNodeNS.html": {
    "fail": [
     "Replacing an attribute prefix preserves name lookup order with namespacedFirst=false",
     "Replacing an attribute prefix preserves name lookup order with namespacedFirst=true",
     "Replacing an attribute prefix preserves other attributes with the old qualified name"
    ]
-  },
-  "/dom/nodes/Element-siblingElement-null-xhtml.xhtml": {
-   "status": "ERROR"
   },
   "/dom/nodes/Element-webkitMatchesSelector.html": {
    "fail": [
@@ -1880,14 +1816,6 @@
     "observe() stops observing subtrees removed from a removed subtree"
    ]
   },
-  "/dom/nodes/MutationObserver-xml-parser.xhtml": {
-   "status": "ERROR"
-  },
-  "/dom/nodes/Node-appendChild.html": {
-   "fail": [
-    "Adopting a non-orphan"
-   ]
-  },
   "/dom/nodes/Node-baseURI.html": {
    "fail": [
     "For attributes in elements belonging to document fragments in document, baseURI should be document URL",
@@ -1902,16 +1830,10 @@
     "cloneNode() and document's allow declarative shadow roots"
    ]
   },
-  "/dom/nodes/Node-contains-xml.xml": {
-   "status": "ERROR"
-  },
   "/dom/nodes/Node-isConnected.html": {
    "fail": [
     "Test with iframes"
    ]
-  },
-  "/dom/nodes/Node-isEqualNode-xhtml.xhtml": {
-   "status": "TIMEOUT"
   },
   "/dom/nodes/Node-isSameNode.html": {
    "fail": [
@@ -1926,25 +1848,9 @@
     "Disconnected Attr has no namespace URI matching \"xmlns\""
    ]
   },
-  "/dom/nodes/Node-lookupPrefix.xhtml": {
-   "fail": [
-    "Node.lookupPrefix",
-    "Node.lookupPrefix 10",
-    "Node.lookupPrefix 5",
-    "Node.lookupPrefix 6",
-    "Node.lookupPrefix 7",
-    "Node.lookupPrefix 8",
-    "Node.lookupPrefix 9"
-   ]
-  },
   "/dom/nodes/Node-mutation-adoptNode.html": {
    "fail": [
     "Adopting an element into a different document update's the element's owner doc as well as the owner docs of it's attributes"
-   ]
-  },
-  "/dom/nodes/Node-nodeName-xhtml.xhtml": {
-   "fail": [
-    "For Element nodes, nodeName should return the same as tagName."
    ]
   },
   "/dom/nodes/Node-normalize.html": {
@@ -1957,10 +1863,7 @@
    "fail": [
     "Calling removeChild on a comment from a frame document with no children should throw NOT_FOUND_ERR.",
     "Calling removeChild on a element from a frame document with no children should throw NOT_FOUND_ERR.",
-    "Calling removeChild on a text from a frame document with no children should throw NOT_FOUND_ERR.",
-    "Passing a non-detached comment from a frame document to removeChild should not affect it.",
-    "Passing a non-detached element from a frame document to removeChild should not affect it.",
-    "Passing a non-detached text from a frame document to removeChild should not affect it."
+    "Calling removeChild on a text from a frame document with no children should throw NOT_FOUND_ERR."
    ]
   },
   "/dom/nodes/Node-textContent.html": {
@@ -1976,7 +1879,308 @@
    ]
   },
   "/dom/nodes/ParentNode-querySelector-All-xht.xht": {
-   "status": "ERROR"
+   "fail": [
+    "Detached Element.querySelector no parameter",
+    "Detached Element.querySelector: Empty String: ",
+    "Detached Element.querySelector: Invalid ID: #",
+    "Detached Element.querySelector: Invalid [att=value] selector: [*=test]",
+    "Detached Element.querySelector: Invalid [att=value] selector: [*|*=test]",
+    "Detached Element.querySelector: Invalid [att=value] selector: [class= space unquoted ]",
+    "Detached Element.querySelector: Invalid character: (",
+    "Detached Element.querySelector: Invalid character: )",
+    "Detached Element.querySelector: Invalid character: \u003c",
+    "Detached Element.querySelector: Invalid character: \u003e",
+    "Detached Element.querySelector: Invalid character: [",
+    "Detached Element.querySelector: Invalid character: ]",
+    "Detached Element.querySelector: Invalid character: {",
+    "Detached Element.querySelector: Invalid character: }",
+    "Detached Element.querySelector: Invalid class: .",
+    "Detached Element.querySelector: Invalid class: ..test",
+    "Detached Element.querySelector: Invalid class: .5cm",
+    "Detached Element.querySelector: Invalid class: .bar.",
+    "Detached Element.querySelector: Invalid class: .foo..quux",
+    "Detached Element.querySelector: Invalid combinator: div % address, p",
+    "Detached Element.querySelector: Invalid combinator: div ++ address, p",
+    "Detached Element.querySelector: Invalid combinator: div ~~ address, p",
+    "Detached Element.querySelector: Invalid group of selectors: div,",
+    "Detached Element.querySelector: Invalid namespace: $|div",
+    "Detached Element.querySelector: Invalid namespace: ^|div",
+    "Detached Element.querySelector: Invalid pseudo-element: :: before",
+    "Detached Element.querySelector: Invalid pseudo-element: :::before",
+    "Detached Element.querySelector: Relative selector: \u003e*",
+    "Detached Element.querySelector: Slotted selector (no matching closing paren): ::slotted(foo",
+    "Detached Element.querySelector: Slotted selector: ::slotted(foo)",
+    "Detached Element.querySelector: Undeclared namespace: :not(ns|div)",
+    "Detached Element.querySelector: Undeclared namespace: ns|div",
+    "Detached Element.querySelector: Unknown pseudo-class: :example",
+    "Detached Element.querySelector: Unknown pseudo-class: div:example",
+    "Detached Element.querySelector: Unknown pseudo-class: div:linkexample",
+    "Detached Element.querySelector: Unknown pseudo-element: ::example",
+    "Detached Element.querySelector: Unknown pseudo-element: div::example",
+    "Detached Element.querySelectorAll no parameter",
+    "Detached Element.querySelectorAll returns NodeList instance",
+    "Detached Element.querySelectorAll: Empty String: ",
+    "Detached Element.querySelectorAll: Invalid ID: #",
+    "Detached Element.querySelectorAll: Invalid [att=value] selector: [*=test]",
+    "Detached Element.querySelectorAll: Invalid [att=value] selector: [*|*=test]",
+    "Detached Element.querySelectorAll: Invalid [att=value] selector: [class= space unquoted ]",
+    "Detached Element.querySelectorAll: Invalid character: (",
+    "Detached Element.querySelectorAll: Invalid character: )",
+    "Detached Element.querySelectorAll: Invalid character: \u003c",
+    "Detached Element.querySelectorAll: Invalid character: \u003e",
+    "Detached Element.querySelectorAll: Invalid character: [",
+    "Detached Element.querySelectorAll: Invalid character: ]",
+    "Detached Element.querySelectorAll: Invalid character: {",
+    "Detached Element.querySelectorAll: Invalid character: }",
+    "Detached Element.querySelectorAll: Invalid class: .",
+    "Detached Element.querySelectorAll: Invalid class: ..test",
+    "Detached Element.querySelectorAll: Invalid class: .5cm",
+    "Detached Element.querySelectorAll: Invalid class: .bar.",
+    "Detached Element.querySelectorAll: Invalid class: .foo..quux",
+    "Detached Element.querySelectorAll: Invalid combinator: div % address, p",
+    "Detached Element.querySelectorAll: Invalid combinator: div ++ address, p",
+    "Detached Element.querySelectorAll: Invalid combinator: div ~~ address, p",
+    "Detached Element.querySelectorAll: Invalid group of selectors: div,",
+    "Detached Element.querySelectorAll: Invalid namespace: $|div",
+    "Detached Element.querySelectorAll: Invalid namespace: ^|div",
+    "Detached Element.querySelectorAll: Invalid pseudo-element: :: before",
+    "Detached Element.querySelectorAll: Invalid pseudo-element: :::before",
+    "Detached Element.querySelectorAll: Relative selector: \u003e*",
+    "Detached Element.querySelectorAll: Slotted selector (no matching closing paren): ::slotted(foo",
+    "Detached Element.querySelectorAll: Slotted selector: ::slotted(foo)",
+    "Detached Element.querySelectorAll: Undeclared namespace: :not(ns|div)",
+    "Detached Element.querySelectorAll: Undeclared namespace: ns|div",
+    "Detached Element.querySelectorAll: Unknown pseudo-class: :example",
+    "Detached Element.querySelectorAll: Unknown pseudo-class: div:example",
+    "Detached Element.querySelectorAll: Unknown pseudo-class: div:linkexample",
+    "Detached Element.querySelectorAll: Unknown pseudo-element: ::example",
+    "Detached Element.querySelectorAll: Unknown pseudo-element: div::example",
+    "Document.querySelector no parameter",
+    "Document.querySelector: Empty String: ",
+    "Document.querySelector: Invalid ID: #",
+    "Document.querySelector: Invalid [att=value] selector: [*=test]",
+    "Document.querySelector: Invalid [att=value] selector: [*|*=test]",
+    "Document.querySelector: Invalid [att=value] selector: [class= space unquoted ]",
+    "Document.querySelector: Invalid character: (",
+    "Document.querySelector: Invalid character: )",
+    "Document.querySelector: Invalid character: \u003c",
+    "Document.querySelector: Invalid character: \u003e",
+    "Document.querySelector: Invalid character: [",
+    "Document.querySelector: Invalid character: ]",
+    "Document.querySelector: Invalid character: {",
+    "Document.querySelector: Invalid character: }",
+    "Document.querySelector: Invalid class: .",
+    "Document.querySelector: Invalid class: ..test",
+    "Document.querySelector: Invalid class: .5cm",
+    "Document.querySelector: Invalid class: .bar.",
+    "Document.querySelector: Invalid class: .foo..quux",
+    "Document.querySelector: Invalid combinator: div % address, p",
+    "Document.querySelector: Invalid combinator: div ++ address, p",
+    "Document.querySelector: Invalid combinator: div ~~ address, p",
+    "Document.querySelector: Invalid group of selectors: div,",
+    "Document.querySelector: Invalid namespace: $|div",
+    "Document.querySelector: Invalid namespace: ^|div",
+    "Document.querySelector: Invalid pseudo-element: :: before",
+    "Document.querySelector: Invalid pseudo-element: :::before",
+    "Document.querySelector: Relative selector: \u003e*",
+    "Document.querySelector: Slotted selector (no matching closing paren): ::slotted(foo",
+    "Document.querySelector: Slotted selector: ::slotted(foo)",
+    "Document.querySelector: Undeclared namespace: :not(ns|div)",
+    "Document.querySelector: Undeclared namespace: ns|div",
+    "Document.querySelector: Unknown pseudo-class: :example",
+    "Document.querySelector: Unknown pseudo-class: div:example",
+    "Document.querySelector: Unknown pseudo-class: div:linkexample",
+    "Document.querySelector: Unknown pseudo-element: ::example",
+    "Document.querySelector: Unknown pseudo-element: div::example",
+    "Document.querySelectorAll no parameter",
+    "Document.querySelectorAll returns NodeList instance",
+    "Document.querySelectorAll: Empty String: ",
+    "Document.querySelectorAll: Invalid ID: #",
+    "Document.querySelectorAll: Invalid [att=value] selector: [*=test]",
+    "Document.querySelectorAll: Invalid [att=value] selector: [*|*=test]",
+    "Document.querySelectorAll: Invalid [att=value] selector: [class= space unquoted ]",
+    "Document.querySelectorAll: Invalid character: (",
+    "Document.querySelectorAll: Invalid character: )",
+    "Document.querySelectorAll: Invalid character: \u003c",
+    "Document.querySelectorAll: Invalid character: \u003e",
+    "Document.querySelectorAll: Invalid character: [",
+    "Document.querySelectorAll: Invalid character: ]",
+    "Document.querySelectorAll: Invalid character: {",
+    "Document.querySelectorAll: Invalid character: }",
+    "Document.querySelectorAll: Invalid class: .",
+    "Document.querySelectorAll: Invalid class: ..test",
+    "Document.querySelectorAll: Invalid class: .5cm",
+    "Document.querySelectorAll: Invalid class: .bar.",
+    "Document.querySelectorAll: Invalid class: .foo..quux",
+    "Document.querySelectorAll: Invalid combinator: div % address, p",
+    "Document.querySelectorAll: Invalid combinator: div ++ address, p",
+    "Document.querySelectorAll: Invalid combinator: div ~~ address, p",
+    "Document.querySelectorAll: Invalid group of selectors: div,",
+    "Document.querySelectorAll: Invalid namespace: $|div",
+    "Document.querySelectorAll: Invalid namespace: ^|div",
+    "Document.querySelectorAll: Invalid pseudo-element: :: before",
+    "Document.querySelectorAll: Invalid pseudo-element: :::before",
+    "Document.querySelectorAll: Relative selector: \u003e*",
+    "Document.querySelectorAll: Slotted selector (no matching closing paren): ::slotted(foo",
+    "Document.querySelectorAll: Slotted selector: ::slotted(foo)",
+    "Document.querySelectorAll: Undeclared namespace: :not(ns|div)",
+    "Document.querySelectorAll: Undeclared namespace: ns|div",
+    "Document.querySelectorAll: Unknown pseudo-class: :example",
+    "Document.querySelectorAll: Unknown pseudo-class: div:example",
+    "Document.querySelectorAll: Unknown pseudo-class: div:linkexample",
+    "Document.querySelectorAll: Unknown pseudo-element: ::example",
+    "Document.querySelectorAll: Unknown pseudo-element: div::example",
+    "Fragment.querySelector no parameter",
+    "Fragment.querySelector: Empty String: ",
+    "Fragment.querySelector: Invalid ID: #",
+    "Fragment.querySelector: Invalid [att=value] selector: [*=test]",
+    "Fragment.querySelector: Invalid [att=value] selector: [*|*=test]",
+    "Fragment.querySelector: Invalid [att=value] selector: [class= space unquoted ]",
+    "Fragment.querySelector: Invalid character: (",
+    "Fragment.querySelector: Invalid character: )",
+    "Fragment.querySelector: Invalid character: \u003c",
+    "Fragment.querySelector: Invalid character: \u003e",
+    "Fragment.querySelector: Invalid character: [",
+    "Fragment.querySelector: Invalid character: ]",
+    "Fragment.querySelector: Invalid character: {",
+    "Fragment.querySelector: Invalid character: }",
+    "Fragment.querySelector: Invalid class: .",
+    "Fragment.querySelector: Invalid class: ..test",
+    "Fragment.querySelector: Invalid class: .5cm",
+    "Fragment.querySelector: Invalid class: .bar.",
+    "Fragment.querySelector: Invalid class: .foo..quux",
+    "Fragment.querySelector: Invalid combinator: div % address, p",
+    "Fragment.querySelector: Invalid combinator: div ++ address, p",
+    "Fragment.querySelector: Invalid combinator: div ~~ address, p",
+    "Fragment.querySelector: Invalid group of selectors: div,",
+    "Fragment.querySelector: Invalid namespace: $|div",
+    "Fragment.querySelector: Invalid namespace: ^|div",
+    "Fragment.querySelector: Invalid pseudo-element: :: before",
+    "Fragment.querySelector: Invalid pseudo-element: :::before",
+    "Fragment.querySelector: Relative selector: \u003e*",
+    "Fragment.querySelector: Slotted selector (no matching closing paren): ::slotted(foo",
+    "Fragment.querySelector: Slotted selector: ::slotted(foo)",
+    "Fragment.querySelector: Undeclared namespace: :not(ns|div)",
+    "Fragment.querySelector: Undeclared namespace: ns|div",
+    "Fragment.querySelector: Unknown pseudo-class: :example",
+    "Fragment.querySelector: Unknown pseudo-class: div:example",
+    "Fragment.querySelector: Unknown pseudo-class: div:linkexample",
+    "Fragment.querySelector: Unknown pseudo-element: ::example",
+    "Fragment.querySelector: Unknown pseudo-element: div::example",
+    "Fragment.querySelectorAll no parameter",
+    "Fragment.querySelectorAll returns NodeList instance",
+    "Fragment.querySelectorAll: Empty String: ",
+    "Fragment.querySelectorAll: Invalid ID: #",
+    "Fragment.querySelectorAll: Invalid [att=value] selector: [*=test]",
+    "Fragment.querySelectorAll: Invalid [att=value] selector: [*|*=test]",
+    "Fragment.querySelectorAll: Invalid [att=value] selector: [class= space unquoted ]",
+    "Fragment.querySelectorAll: Invalid character: (",
+    "Fragment.querySelectorAll: Invalid character: )",
+    "Fragment.querySelectorAll: Invalid character: \u003c",
+    "Fragment.querySelectorAll: Invalid character: \u003e",
+    "Fragment.querySelectorAll: Invalid character: [",
+    "Fragment.querySelectorAll: Invalid character: ]",
+    "Fragment.querySelectorAll: Invalid character: {",
+    "Fragment.querySelectorAll: Invalid character: }",
+    "Fragment.querySelectorAll: Invalid class: .",
+    "Fragment.querySelectorAll: Invalid class: ..test",
+    "Fragment.querySelectorAll: Invalid class: .5cm",
+    "Fragment.querySelectorAll: Invalid class: .bar.",
+    "Fragment.querySelectorAll: Invalid class: .foo..quux",
+    "Fragment.querySelectorAll: Invalid combinator: div % address, p",
+    "Fragment.querySelectorAll: Invalid combinator: div ++ address, p",
+    "Fragment.querySelectorAll: Invalid combinator: div ~~ address, p",
+    "Fragment.querySelectorAll: Invalid group of selectors: div,",
+    "Fragment.querySelectorAll: Invalid namespace: $|div",
+    "Fragment.querySelectorAll: Invalid namespace: ^|div",
+    "Fragment.querySelectorAll: Invalid pseudo-element: :: before",
+    "Fragment.querySelectorAll: Invalid pseudo-element: :::before",
+    "Fragment.querySelectorAll: Relative selector: \u003e*",
+    "Fragment.querySelectorAll: Slotted selector (no matching closing paren): ::slotted(foo",
+    "Fragment.querySelectorAll: Slotted selector: ::slotted(foo)",
+    "Fragment.querySelectorAll: Undeclared namespace: :not(ns|div)",
+    "Fragment.querySelectorAll: Undeclared namespace: ns|div",
+    "Fragment.querySelectorAll: Unknown pseudo-class: :example",
+    "Fragment.querySelectorAll: Unknown pseudo-class: div:example",
+    "Fragment.querySelectorAll: Unknown pseudo-class: div:linkexample",
+    "Fragment.querySelectorAll: Unknown pseudo-element: ::example",
+    "Fragment.querySelectorAll: Unknown pseudo-element: div::example",
+    "In-document Element.querySelector no parameter",
+    "In-document Element.querySelector: Empty String: ",
+    "In-document Element.querySelector: Invalid ID: #",
+    "In-document Element.querySelector: Invalid [att=value] selector: [*=test]",
+    "In-document Element.querySelector: Invalid [att=value] selector: [*|*=test]",
+    "In-document Element.querySelector: Invalid [att=value] selector: [class= space unquoted ]",
+    "In-document Element.querySelector: Invalid character: (",
+    "In-document Element.querySelector: Invalid character: )",
+    "In-document Element.querySelector: Invalid character: \u003c",
+    "In-document Element.querySelector: Invalid character: \u003e",
+    "In-document Element.querySelector: Invalid character: [",
+    "In-document Element.querySelector: Invalid character: ]",
+    "In-document Element.querySelector: Invalid character: {",
+    "In-document Element.querySelector: Invalid character: }",
+    "In-document Element.querySelector: Invalid class: .",
+    "In-document Element.querySelector: Invalid class: ..test",
+    "In-document Element.querySelector: Invalid class: .5cm",
+    "In-document Element.querySelector: Invalid class: .bar.",
+    "In-document Element.querySelector: Invalid class: .foo..quux",
+    "In-document Element.querySelector: Invalid combinator: div % address, p",
+    "In-document Element.querySelector: Invalid combinator: div ++ address, p",
+    "In-document Element.querySelector: Invalid combinator: div ~~ address, p",
+    "In-document Element.querySelector: Invalid group of selectors: div,",
+    "In-document Element.querySelector: Invalid namespace: $|div",
+    "In-document Element.querySelector: Invalid namespace: ^|div",
+    "In-document Element.querySelector: Invalid pseudo-element: :: before",
+    "In-document Element.querySelector: Invalid pseudo-element: :::before",
+    "In-document Element.querySelector: Relative selector: \u003e*",
+    "In-document Element.querySelector: Slotted selector (no matching closing paren): ::slotted(foo",
+    "In-document Element.querySelector: Slotted selector: ::slotted(foo)",
+    "In-document Element.querySelector: Undeclared namespace: :not(ns|div)",
+    "In-document Element.querySelector: Undeclared namespace: ns|div",
+    "In-document Element.querySelector: Unknown pseudo-class: :example",
+    "In-document Element.querySelector: Unknown pseudo-class: div:example",
+    "In-document Element.querySelector: Unknown pseudo-class: div:linkexample",
+    "In-document Element.querySelector: Unknown pseudo-element: ::example",
+    "In-document Element.querySelector: Unknown pseudo-element: div::example",
+    "In-document Element.querySelectorAll no parameter",
+    "In-document Element.querySelectorAll returns NodeList instance",
+    "In-document Element.querySelectorAll: Empty String: ",
+    "In-document Element.querySelectorAll: Invalid ID: #",
+    "In-document Element.querySelectorAll: Invalid [att=value] selector: [*=test]",
+    "In-document Element.querySelectorAll: Invalid [att=value] selector: [*|*=test]",
+    "In-document Element.querySelectorAll: Invalid [att=value] selector: [class= space unquoted ]",
+    "In-document Element.querySelectorAll: Invalid character: (",
+    "In-document Element.querySelectorAll: Invalid character: )",
+    "In-document Element.querySelectorAll: Invalid character: \u003c",
+    "In-document Element.querySelectorAll: Invalid character: \u003e",
+    "In-document Element.querySelectorAll: Invalid character: [",
+    "In-document Element.querySelectorAll: Invalid character: ]",
+    "In-document Element.querySelectorAll: Invalid character: {",
+    "In-document Element.querySelectorAll: Invalid character: }",
+    "In-document Element.querySelectorAll: Invalid class: .",
+    "In-document Element.querySelectorAll: Invalid class: ..test",
+    "In-document Element.querySelectorAll: Invalid class: .5cm",
+    "In-document Element.querySelectorAll: Invalid class: .bar.",
+    "In-document Element.querySelectorAll: Invalid class: .foo..quux",
+    "In-document Element.querySelectorAll: Invalid combinator: div % address, p",
+    "In-document Element.querySelectorAll: Invalid combinator: div ++ address, p",
+    "In-document Element.querySelectorAll: Invalid combinator: div ~~ address, p",
+    "In-document Element.querySelectorAll: Invalid group of selectors: div,",
+    "In-document Element.querySelectorAll: Invalid namespace: $|div",
+    "In-document Element.querySelectorAll: Invalid namespace: ^|div",
+    "In-document Element.querySelectorAll: Invalid pseudo-element: :: before",
+    "In-document Element.querySelectorAll: Invalid pseudo-element: :::before",
+    "In-document Element.querySelectorAll: Relative selector: \u003e*",
+    "In-document Element.querySelectorAll: Slotted selector (no matching closing paren): ::slotted(foo",
+    "In-document Element.querySelectorAll: Slotted selector: ::slotted(foo)",
+    "In-document Element.querySelectorAll: Undeclared namespace: :not(ns|div)",
+    "In-document Element.querySelectorAll: Undeclared namespace: ns|div",
+    "In-document Element.querySelectorAll: Unknown pseudo-class: :example",
+    "In-document Element.querySelectorAll: Unknown pseudo-class: div:example",
+    "In-document Element.querySelectorAll: Unknown pseudo-class: div:linkexample",
+    "In-document Element.querySelectorAll: Unknown pseudo-element: ::example",
+    "In-document Element.querySelectorAll: Unknown pseudo-element: div::example"
+   ]
   },
   "/dom/nodes/ParentNode-querySelector-All.html": {
    "fail": [
@@ -2288,11 +2492,6 @@
     "\"surrogateSecond\\udd11\" should never match with \"#surrogateSecond\\\\dd11\""
    ]
   },
-  "/dom/nodes/ParentNode-querySelector-underscore-local-name.xhtml": {
-   "fail": [
-    "Element local name with an underscore in querySelector"
-   ]
-  },
   "/dom/nodes/ParentNode-replaceChildren-mutated-in-unload.https.html": {
    "fail": [
     "ParentNode.replaceChildren() when an unload handler moves the parent into the new child"
@@ -2306,16 +2505,8 @@
    ]
   },
   "/dom/nodes/ProcessingInstruction-escapes-1.xhtml": {
-   "status": "ERROR"
-  },
-  "/dom/nodes/ProcessingInstruction-literal-1.xhtml": {
    "fail": [
-    "\u003c?xml?\u003e is not a ProcessingInstruction"
-   ]
-  },
-  "/dom/nodes/ProcessingInstruction-literal-2.xhtml": {
-   "fail": [
-    "ProcessingInstruction literals"
+    "ProcessingInstruction numeric escapes"
    ]
   },
   "/dom/nodes/SameObject-collections.window.html": {
@@ -2371,12 +2562,6 @@
     "Custom element: the registry used is independent of the setter's realm",
     "Precondition: the host's node document and relevant realm differ after adoption"
    ]
-  },
-  "/dom/nodes/getElementsByClassName-10.xml": {
-   "status": "ERROR"
-  },
-  "/dom/nodes/getElementsByClassName-11.xml": {
-   "status": "ERROR"
   },
   "/dom/nodes/getElementsByClassName-whitespace-class-names.html": {
    "fail": [
@@ -2977,10 +3162,8 @@
   },
   "/dom/nodes/node-realm-mixed-across-adoption.html": {
    "fail": [
-    "Custom element parsed into an adopted container uses the node-document realm and registry",
     "Element parsed into an adopted container takes the node-document realm, not the container's creation realm",
-    "Never-wrapped node keeps its creation realm across multiple adoptions",
-    "Text parsed into an adopted container takes the node-document realm, not the container's creation realm"
+    "Never-wrapped node keeps its creation realm across multiple adoptions"
    ]
   },
   "/dom/nodes/node-realm-preserved-across-adoption.html": {
@@ -3022,9 +3205,6 @@
    "fail": [
     "Check that removing a node and then adopting its parent into a different window/document doesn't crash."
    ]
-  },
-  "/dom/nodes/remove-from-shadow-host-and-adopt-into-iframe.html": {
-   "status": "TIMEOUT"
   },
   "/dom/nodes/remove-unscopable.html": {
    "fail": [

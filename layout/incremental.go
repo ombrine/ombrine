@@ -81,8 +81,9 @@ type layoutEntry struct {
 	// block is outside the box, queued during that layout (replayed on a
 	// cache hit, and by fc item memo hits)
 	esc []*Box
-	// hit is the lctx.pass of the last cache hit
-	hit uint32
+	// hit is the lctx.pass of the last cache hit on a layout made in an
+	// earlier pass (made: the pass of the layout recorded)
+	hit, made uint32
 }
 
 // Relayout lays out doc like Layout, reusing the boxes and layout results
@@ -688,7 +689,9 @@ func (l *lctx) cachedLayout(b *Box, f *bfc, cbH, forcedH float64) (blockResult, 
 	l.hits++
 	b.H, b.baseline, b.hasBase = e.h, e.base, e.hasBase
 	b.ipass = l.pass
-	e.hit = l.pass
+	if e.made != l.pass {
+		e.hit = l.pass
+	}
 	l.replayEsc(b)
 	return e.res, true
 }
@@ -760,21 +763,30 @@ func (l *lctx) clearUnlaid() {
 	// block, or of a box around it, was reused: it covers them (a
 	// measurement replayed them before)
 	for _, c := range l.replayed {
-		if c.ipass == l.pass {
-			continue
-		}
-		covered := false
-		for x, n := absCB(c), 0; x != nil && n < maxBoxDepth+64; x, n = x.Parent, n+1 {
-			if x.lc != nil && x.lc.hit == l.pass {
-				covered = true
-				break
-			}
-		}
-		if !covered {
-			clearLayout(c, 0)
-		}
+		l.clearUncovered(c)
 	}
 	l.replayed = l.replayed[:0]
+	// the same for carried abspos boxes registered with a containing
+	// block that never laid them out (a table row with a transform)
+	for _, q := range l.absq {
+		for _, c := range q {
+			l.clearUncovered(c)
+		}
+	}
+}
+
+// clearUncovered clears the layout of abspos box c when this pass did not
+// lay it out and no reused layout around its containing block covers it.
+func (l *lctx) clearUncovered(c *Box) {
+	if c.ipass == l.pass {
+		return
+	}
+	for x, n := absCB(c), 0; x != nil && n < maxBoxDepth+64; x, n = x.Parent, n+1 {
+		if x.lc != nil && x.lc.hit == l.pass {
+			return
+		}
+	}
+	clearLayout(c, 0)
 }
 
 func clearLayout(b *Box, depth int) {
@@ -864,6 +876,7 @@ func (l *lctx) layoutDone(b *Box, f *bfc, cbH, forcedH float64, res blockResult,
 		e = &layoutEntry{}
 		b.lc = e
 	}
+	e.made, e.hit = l.pass, 0
 	e.esc = e.esc[:0]
 	if log := l.absLog[m.log:]; len(log) > 0 {
 		stamp := escSeq.Add(1)

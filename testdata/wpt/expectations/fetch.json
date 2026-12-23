@@ -61,7 +61,6 @@
   },
   "/fetch/api/basic/keepalive.any.html": {
    "fail": [
-    "[keepalive] simple GET request on 'pagehide' [no payload]",
     "[keepalive] simple GET request on 'unload' [no payload]",
     "[keepalive] simple POST request on 'pagehide' [no payload]",
     "[keepalive] simple POST request on 'unload' [no payload]",
@@ -411,11 +410,6 @@
     "Request.isHistoryNavigation is reset with non-empty RequestInit",
     "Request.isReloadNavigation is reset with non-empty RequestInit",
     "Request.mode is reset with non-empty RequestInit when it's \"navigate\""
-   ]
-  },
-  "/fetch/api/response/multi-globals/url-parsing.html": {
-   "fail": [
-    "should parse the redirect Location URL relative to the current settings object"
    ]
   },
   "/fetch/api/response/response-arraybuffer-realm.window.html": {

@@ -243,9 +243,6 @@
     "CSSOM - MediaList interface"
    ]
   },
-  "/css/cssom/MediaList2.xhtml": {
-   "status": "ERROR"
-  },
   "/css/cssom/MutationObserver-style.html": {
    "fail": [
     "Updating style property with the same value does not trigger an observation callback"
@@ -379,7 +376,9 @@
    ]
   },
   "/css/cssom/computed-style-003.html": {
-   "status": "ERROR"
+   "fail": [
+    "Check that a percent width in an iframe is the resolved width when the iframe is displayed."
+   ]
   },
   "/css/cssom/computed-style-004.html": {
    "status": "ERROR"
@@ -557,7 +556,6 @@
   },
   "/css/cssom/getComputedStyle-inset-inline-containing-block-vertical.html": {
    "fail": [
-    "Resolved bottom measures the inline containing block's physical height",
     "Resolved right measures the inline containing block's physical width"
    ]
   },
@@ -1094,8 +1092,7 @@
   },
   "/css/cssom/insertRule-across-context.html": {
    "fail": [
-    "The constructor of inserted rule object must be from iframe",
-    "The constructor of inserted rule object must be from iframe for new CSSStyleSheet()"
+    "The constructor of inserted rule object must be from iframe"
    ]
   },
   "/css/cssom/insertRule-import-no-index.html": {
@@ -1432,10 +1429,10 @@
   "/css/cssom/xml-stylesheet-pi-malformed-pseudo-attributes.xhtml": {
    "fail": [
     "Control: well-formed pseudo-attributes",
-    "No style sheet: \u0026gt;\u0026lt;lol=\"lol\" href=\"…\"",
-    "No style sheet: href=\"…\" \u0026gt;\u0026lt;lol",
-    "No style sheet: href=\"…\" \u0026gt;\u0026lt;lol\u0026gt;\u0026lt;/oops\u0026gt;",
-    "No style sheet: href=\"…\" \u0026gt;\u0026lt;lol=\"lol\" media=\"print\""
+    "No style sheet: \u003e\u003clol=\"lol\" href=\"…\"",
+    "No style sheet: href=\"…\" \u003e\u003clol",
+    "No style sheet: href=\"…\" \u003e\u003clol=\"lol\" media=\"print\"",
+    "No style sheet: href=\"…\" \u003e\u003clol\u003e\u003c/oops\u003e"
    ]
   }
  }

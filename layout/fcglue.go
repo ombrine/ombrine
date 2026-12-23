@@ -56,6 +56,17 @@ func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 				if h >= 0 && m.cur != i+1 {
 					l.degraded++
 				}
+				if h < 0 && m.cur != i+1 && l.noCache == 0 && !l.overBudget() {
+					// the subtree was laid out otherwise since: callers
+					// may keep it as measured, so it is laid out again
+					// this way unless a later call supersedes it
+					// (settlePending, incremental.go)
+					m.cur = i + 1
+					if !b.pend {
+						l.pend = append(l.pend, b)
+					}
+					b.pend, b.pendCBH = true, cbH
+				}
 				l.logEsc(b)
 				return fc.Result{Height: e.height, Baseline: e.base, LastBaseline: e.lastBase}
 			}

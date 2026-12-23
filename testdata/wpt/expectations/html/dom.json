@@ -650,37 +650,19 @@
    ]
   },
   "/html/dom/documents/dom-tree-accessors/nameditem-02.html": {
-   "fail_others": true,
-   "pass": [
-    "If an iframe has an id and a different name, it should not be returned by its id.",
-    "If an iframe has an id and no name, it should not be returned."
-   ]
-  },
-  "/html/dom/documents/dom-tree-accessors/nameditem-04.html": {
    "fail": [
-    "If there are two forms, a collection should be returned. (name)"
-   ]
-  },
-  "/html/dom/documents/dom-tree-accessors/nameditem-05.html": {
-   "fail": [
-    "If there are two embeds, a collection should be returned. (name)"
+    "An iframe whose name looks like an array index should work.",
+    "Dynamically removing the name attribute from iframe elements, should not be accessible.",
+    "Dynamically updating the id attribute from iframe elements, should be accessible only by its name.",
+    "Dynamically updating the name attribute from iframe elements, should be accessible by its name.",
+    "If an iframe has a name and a different id, it should be returned by its name.",
+    "If the only named item is an iframe, the contentWindow should be returned.",
+    "iframe elements that is removed, should not be accessible."
    ]
   },
   "/html/dom/documents/dom-tree-accessors/nameditem-06.html": {
    "fail": [
-    "If there are two imgs, a collection should be returned. (name)",
     "If there are two imgs, nothing should be returned. (id)"
-   ]
-  },
-  "/html/dom/documents/dom-tree-accessors/nameditem-07.html": {
-   "fail": [
-    "If an embed is nested inside an object with the same name, a collection should be returned. (name)",
-    "If an object is nested inside an object with the same id, a collection should be returned. (id)",
-    "If an object is nested inside an object with the same name, a collection should be returned. (name)",
-    "If there are two objects, a collection should be returned. (id and name)",
-    "If there are two objects, a collection should be returned. (id)",
-    "If there are two objects, a collection should be returned. (name and id)",
-    "If there are two objects, a collection should be returned. (name)"
    ]
   },
   "/html/dom/documents/dom-tree-accessors/nameditem-adoption.html": {
@@ -725,7 +707,6 @@
   },
   "/html/dom/documents/dom-tree-accessors/nameditem-setattribute-attr-mutation.html": {
    "fail": [
-    "Adopting an element with uppercase id and class between quirks and standards mode documents",
     "Reallocating attributes during WillModifyAttribute in SetAttributeInternal should not dangle or lose the new value",
     "Removing earlier attributes during WillModifyAttribute in SetAttributeInternal should update the re-validated index",
     "Setting the same attribute re-entrantly during AppendAttributeInternal should not create duplicate attributes"
@@ -744,11 +725,6 @@
   "/html/dom/documents/dom-tree-accessors/nameditem-tree-transitions.html": {
    "fail": [
     "A named-property collection follows same-document moves."
-   ]
-  },
-  "/html/dom/documents/resource-metadata-management/document-compatmode-06.xhtml": {
-   "fail": [
-    "document.compatMode: Standards"
    ]
   },
   "/html/dom/documents/resource-metadata-management/document-lastModified.html": {
@@ -783,9 +759,10 @@
    ]
   },
   "/html/dom/elements/global-attributes/cdata-dir_auto.html": {
-   "status": "TIMEOUT",
    "fail": [
-    "Content of CDATA is ignored for dir=auto in html document"
+    "Content of CDATA is ignored for dir=auto in html document",
+    "Directionality is updated when changing text of CDATASection",
+    "Directionality is updated when removing CDATASection"
    ]
   },
   "/html/dom/elements/global-attributes/custom-attrs.html": {
@@ -959,6 +936,60 @@
   "/html/dom/elements/global-attributes/dir_auto-contained-textarea-R.html": {
    "status": "FAIL"
   },
+  "/html/dom/elements/global-attributes/dir_auto-input-EN-L.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-EN-R.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-L.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-N-EN-L.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-N-EN-R.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-N-EN.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-N-L.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-N-R.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-R.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-script-EN-L.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-script-EN-R.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-script-L.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-script-N-EN-L.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-script-N-EN-R.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-script-N-EN.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-script-N-L.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-script-N-R.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-input-script-R.html": {
+   "status": "FAIL"
+  },
   "/html/dom/elements/global-attributes/dir_auto-pre-N-EN.html": {
    "status": "FAIL"
   },
@@ -968,10 +999,16 @@
   "/html/dom/elements/global-attributes/dir_auto-pre-mixed.html": {
    "status": "FAIL"
   },
+  "/html/dom/elements/global-attributes/dir_auto-textarea-N-EN.html": {
+   "status": "FAIL"
+  },
   "/html/dom/elements/global-attributes/dir_auto-textarea-N-between-Rs.html": {
    "status": "FAIL"
   },
   "/html/dom/elements/global-attributes/dir_auto-textarea-mixed.html": {
+   "status": "FAIL"
+  },
+  "/html/dom/elements/global-attributes/dir_auto-textarea-script-N-EN.html": {
    "status": "FAIL"
   },
   "/html/dom/elements/global-attributes/dir_auto-textarea-script-N-between-Rs.html": {
@@ -979,11 +1016,6 @@
   },
   "/html/dom/elements/global-attributes/dir_auto-textarea-script-mixed.html": {
    "status": "FAIL"
-  },
-  "/html/dom/elements/global-attributes/lang-attribute-document-element-replacement.html": {
-   "fail": [
-    "Disconnected descendants of a replaced document element should resolve lang from their actual ancestor"
-   ]
   },
   "/html/dom/elements/global-attributes/style-01.html": {
    "status": "FAIL"
@@ -1106,11 +1138,6 @@
     "Whitespace not compressed",
     "outerText not supported on MathML elements",
     "outerText not supported on SVG elements"
-   ]
-  },
-  "/html/dom/historical.html": {
-   "fail": [
-    "document.all cannot find applet"
    ]
   },
   "/html/dom/idlharness.any.worker.html": {
@@ -1560,6 +1587,16 @@
     "DOMStringMap interface: existence and properties of interface prototype object's \"constructor\" property",
     "DOMStringMap interface: existence and properties of interface prototype object's @@unscopables property",
     "DOMStringMap must be primary interface of document.head.dataset",
+    "DataTransfer interface object length",
+    "DataTransfer interface object name",
+    "DataTransfer interface: attribute dropEffect",
+    "DataTransfer interface: attribute effectAllowed",
+    "DataTransfer interface: attribute files",
+    "DataTransfer interface: attribute types",
+    "DataTransfer interface: existence and properties of interface object",
+    "DataTransfer interface: existence and properties of interface prototype object",
+    "DataTransfer interface: existence and properties of interface prototype object's \"constructor\" property",
+    "DataTransfer interface: existence and properties of interface prototype object's @@unscopables property",
     "DedicatedWorkerGlobalScope includes AnimationFrameProvider: member names are unique",
     "DedicatedWorkerGlobalScope includes MessageEventTarget: member names are unique",
     "DedicatedWorkerGlobalScope interface: existence and properties of interface object",
@@ -1694,6 +1731,22 @@
     "MathMLElement includes ElementCSSInlineStyle: member names are unique",
     "MathMLElement includes GlobalEventHandlers: member names are unique",
     "MathMLElement includes HTMLOrSVGOrMathMLElement: member names are unique",
+    "MediaError interface object length",
+    "MediaError interface object name",
+    "MediaError interface: attribute code",
+    "MediaError interface: attribute message",
+    "MediaError interface: constant MEDIA_ERR_ABORTED on interface object",
+    "MediaError interface: constant MEDIA_ERR_ABORTED on interface prototype object",
+    "MediaError interface: constant MEDIA_ERR_DECODE on interface object",
+    "MediaError interface: constant MEDIA_ERR_DECODE on interface prototype object",
+    "MediaError interface: constant MEDIA_ERR_NETWORK on interface object",
+    "MediaError interface: constant MEDIA_ERR_NETWORK on interface prototype object",
+    "MediaError interface: constant MEDIA_ERR_SRC_NOT_SUPPORTED on interface object",
+    "MediaError interface: constant MEDIA_ERR_SRC_NOT_SUPPORTED on interface prototype object",
+    "MediaError interface: existence and properties of interface object",
+    "MediaError interface: existence and properties of interface prototype object",
+    "MediaError interface: existence and properties of interface prototype object's \"constructor\" property",
+    "MediaError interface: existence and properties of interface prototype object's @@unscopables property",
     "MessageChannel interface object length",
     "MessageChannel interface object name",
     "MessageChannel interface: attribute port1",
@@ -2186,9 +2239,6 @@
   "/html/dom/idlharness.https.html?include=(Document|Window)": {
    "fail": [
     "Document interface: attribute onreadystatechange",
-    "Document interface: calling execCommand(DOMString, optional boolean, optional DOMString) on documentWithHandlers with too few arguments must throw TypeError",
-    "Document interface: calling execCommand(DOMString, optional boolean, optional DOMString) on iframe.contentDocument with too few arguments must throw TypeError",
-    "Document interface: calling execCommand(DOMString, optional boolean, optional DOMString) on new Document() with too few arguments must throw TypeError",
     "Document interface: calling getElementsByName(DOMString) on documentWithHandlers with too few arguments must throw TypeError",
     "Document interface: calling getElementsByName(DOMString) on iframe.contentDocument with too few arguments must throw TypeError",
     "Document interface: calling getElementsByName(DOMString) on new Document() with too few arguments must throw TypeError",
@@ -2196,24 +2246,19 @@
     "Document interface: calling parseHTML(DOMString, optional SetHTMLOptions) on iframe.contentDocument with too few arguments must throw TypeError",
     "Document interface: calling parseHTML(DOMString, optional SetHTMLOptions) on new Document() with too few arguments must throw TypeError",
     "Document interface: calling parseHTMLUnsafe((TrustedHTML or DOMString), optional (ParseHTMLUnsafeOptions or TrustedHTMLParserOptions)) on iframe.contentDocument with too few arguments must throw TypeError",
-    "Document interface: calling queryCommandEnabled(DOMString) on documentWithHandlers with too few arguments must throw TypeError",
-    "Document interface: calling queryCommandEnabled(DOMString) on iframe.contentDocument with too few arguments must throw TypeError",
-    "Document interface: calling queryCommandEnabled(DOMString) on new Document() with too few arguments must throw TypeError",
     "Document interface: calling queryCommandIndeterm(DOMString) on documentWithHandlers with too few arguments must throw TypeError",
     "Document interface: calling queryCommandIndeterm(DOMString) on iframe.contentDocument with too few arguments must throw TypeError",
     "Document interface: calling queryCommandIndeterm(DOMString) on new Document() with too few arguments must throw TypeError",
     "Document interface: calling queryCommandState(DOMString) on documentWithHandlers with too few arguments must throw TypeError",
     "Document interface: calling queryCommandState(DOMString) on iframe.contentDocument with too few arguments must throw TypeError",
     "Document interface: calling queryCommandState(DOMString) on new Document() with too few arguments must throw TypeError",
-    "Document interface: calling queryCommandSupported(DOMString) on documentWithHandlers with too few arguments must throw TypeError",
-    "Document interface: calling queryCommandSupported(DOMString) on iframe.contentDocument with too few arguments must throw TypeError",
-    "Document interface: calling queryCommandSupported(DOMString) on new Document() with too few arguments must throw TypeError",
     "Document interface: calling queryCommandValue(DOMString) on documentWithHandlers with too few arguments must throw TypeError",
     "Document interface: calling queryCommandValue(DOMString) on iframe.contentDocument with too few arguments must throw TypeError",
     "Document interface: calling queryCommandValue(DOMString) on new Document() with too few arguments must throw TypeError",
     "Document interface: documentWithHandlers must have own property \"location\"",
     "Document interface: documentWithHandlers must inherit property \"queryCommandIndeterm(DOMString)\" with the proper type",
     "Document interface: iframe.contentDocument must have own property \"location\"",
+    "Document interface: iframe.contentDocument must inherit property \"defaultView\" with the proper type",
     "Document interface: iframe.contentDocument must inherit property \"queryCommandIndeterm(DOMString)\" with the proper type",
     "Document interface: new Document() must have own property \"location\"",
     "Document interface: new Document() must inherit property \"queryCommandIndeterm(DOMString)\" with the proper type",
@@ -2323,18 +2368,6 @@
   },
   "/html/dom/idlharness.https.html?include=HTML.+": {
    "fail": [
-    "HTMLAllCollection interface object length",
-    "HTMLAllCollection interface object name",
-    "HTMLAllCollection interface: attribute length",
-    "HTMLAllCollection interface: calling item(optional DOMString) on document.all with too few arguments must throw TypeError",
-    "HTMLAllCollection interface: calling namedItem(DOMString) on document.all with too few arguments must throw TypeError",
-    "HTMLAllCollection interface: document.all must inherit property \"item(optional DOMString)\" with the proper type",
-    "HTMLAllCollection interface: document.all must inherit property \"length\" with the proper type",
-    "HTMLAllCollection interface: document.all must inherit property \"namedItem(DOMString)\" with the proper type",
-    "HTMLAllCollection interface: existence and properties of interface object",
-    "HTMLAllCollection interface: existence and properties of interface prototype object",
-    "HTMLAllCollection interface: existence and properties of interface prototype object's \"constructor\" property",
-    "HTMLAllCollection interface: existence and properties of interface prototype object's @@unscopables property",
     "HTMLAllCollection interface: operation item(optional DOMString)",
     "HTMLAllCollection interface: operation namedItem(DOMString)",
     "HTMLAnchorElement interface: stringifier",
@@ -2755,8 +2788,7 @@
     "HTMLTrackElement interface: document.createElement(\"track\") must inherit property \"LOADING\" with the proper type",
     "HTMLTrackElement interface: document.createElement(\"track\") must inherit property \"NONE\" with the proper type",
     "HTMLTrackElement interface: document.createElement(\"track\") must inherit property \"readyState\" with the proper type",
-    "HTMLTrackElement interface: document.createElement(\"track\") must inherit property \"track\" with the proper type",
-    "Stringification of document.all"
+    "HTMLTrackElement interface: document.createElement(\"track\") must inherit property \"track\" with the proper type"
    ]
   },
   "/html/dom/partial-updates/tentative/fragment/sanitize-default.html": {
@@ -4629,11 +4661,6 @@
     "link.relList.supports(\"expect\") is true"
    ]
   },
-  "/html/dom/render-blocking/parser-blocking-script.html": {
-   "fail": [
-    "Rendering is blocked before render-blocking resources are loaded"
-   ]
-  },
   "/html/dom/render-blocking/parser-inserted-async-script.html": {
    "fail": [
     "Rendering is blocked before render-blocking resources are loaded"
@@ -4651,29 +4678,12 @@
   },
   "/html/dom/render-blocking/parser-inserted-style-element.html": {
    "fail": [
-    "Render-blocking stylesheet is applied",
-    "Rendering is blocked before render-blocking resources are loaded"
-   ]
-  },
-  "/html/dom/render-blocking/parser-inserted-stylesheet-link.html": {
-   "fail": [
-    "Rendering is blocked before render-blocking resources are loaded"
-   ]
-  },
-  "/html/dom/render-blocking/remove-attr-script-keeps-blocking.html": {
-   "fail": [
-    "Rendering is blocked before render-blocking resources are loaded"
+    "Render-blocking stylesheet is applied"
    ]
   },
   "/html/dom/render-blocking/remove-attr-style-keeps-blocking.html": {
    "fail": [
-    "Render-blocking stylesheet is applied",
-    "Rendering is blocked before render-blocking resources are loaded"
-   ]
-  },
-  "/html/dom/render-blocking/remove-attr-stylesheet-link-keeps-blocking.html": {
-   "fail": [
-    "Rendering is blocked before render-blocking resources are loaded"
+    "Render-blocking stylesheet is applied"
    ]
   },
   "/html/dom/render-blocking/remove-attr-unblocks-rendering.optional.html": {
@@ -4687,11 +4697,6 @@
    "fail": [
     "Render-blocking on parser-inserted defer script is cancellable",
     "Render-blocking on parser-inserted module script is cancellable"
-   ]
-  },
-  "/html/dom/render-blocking/script-inserted-inline-module-with-import.html": {
-   "fail": [
-    "Script-inserted module script elements with \"blocking=render\" are render-blocking"
    ]
   },
   "/html/dom/render-blocking/script-inserted-module-script.html": {

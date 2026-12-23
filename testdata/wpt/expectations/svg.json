@@ -1232,15 +1232,6 @@
   "/svg/coordinate-systems/outer-svg-intrinsic-size-002.html": {
    "status": "TIMEOUT"
   },
-  "/svg/coordinate-systems/outer-svg-intrinsic-size-003.html": {
-   "status": "FAIL"
-  },
-  "/svg/coordinate-systems/outer-svg-intrinsic-size-004.html": {
-   "status": "FAIL"
-  },
-  "/svg/coordinate-systems/outer-svg-intrinsic-size-005.html": {
-   "status": "FAIL"
-  },
   "/svg/coordinate-systems/outer-svg-resize-001e.html": {
    "status": "TIMEOUT"
   },
@@ -1335,15 +1326,6 @@
   "/svg/embedded/image-embedding-nested-data-url-from-canvas.html": {
    "status": "FAIL"
   },
-  "/svg/embedded/image-embedding-nested-data-url-png.html": {
-   "status": "FAIL"
-  },
-  "/svg/embedded/image-embedding-nested-data-url.html": {
-   "status": "FAIL"
-  },
-  "/svg/embedded/image-embedding-nested-external-data-url-png.html": {
-   "status": "FAIL"
-  },
   "/svg/embedded/image-embedding-nesteder-data-url.html": {
    "status": "FAIL"
   },
@@ -1356,9 +1338,6 @@
   "/svg/embedded/image-embedding-svg-with-auto-height.svg": {
    "status": "FAIL"
   },
-  "/svg/embedded/image-embedding-svg-with-fractional-viewbox.svg": {
-   "status": "FAIL"
-  },
   "/svg/embedded/image-embedding-svg-with-near-integral-width.html": {
    "status": "FAIL"
   },
@@ -1366,9 +1345,6 @@
    "status": "FAIL"
   },
   "/svg/embedded/image-embedding-svg-with-viewport-units.svg": {
-   "status": "FAIL"
-  },
-  "/svg/embedded/image-fractional-width-vertical-fidelity.svg": {
    "status": "FAIL"
   },
   "/svg/embedded/image-large-bitmap.svg": {
@@ -2589,10 +2565,7 @@
    "fail_others": true
   },
   "/svg/linking/scripted/a.ping-functionality.html": {
-   "status": "TIMEOUT",
-   "fail": [
-    "SVG anchor ping attribute should be settable via ping IDL attribute"
-   ]
+   "status": "TIMEOUT"
   },
   "/svg/linking/scripted/a.referrer-invalid-value.html": {
    "fail": [
@@ -2712,12 +2685,6 @@
     "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003ccolor-interpolation\u003e from [initial] to [auto] at (0) should be [initial]",
     "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003ccolor-interpolation\u003e from [initial] to [auto] at (0.3) should be [initial]"
    ]
-  },
-  "/svg/painting/color-mix-currentcolor-fill-stroke-repaint.html": {
-   "status": "FAIL"
-  },
-  "/svg/painting/currentcolor-fill-stroke-repaint.html": {
-   "status": "FAIL"
   },
   "/svg/painting/fill-rule-no-interpolation.html": {
    "fail": [

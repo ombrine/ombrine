@@ -604,6 +604,17 @@ func runIncremental(src string, seed int64, steps int, vp Viewport, paint bool, 
 			if len(els) > 0 && tr.RestylePaint(els) {
 				oracle := layoutWith(doc, r, res, vp, nil, trG, true)
 				d := treeDiff(tr, oracle)
+				if d != "" {
+					// classic scrollbars make layout depend on the guess
+					// it starts from, and a document can have two stable
+					// layouts (with a viewport scrollbar the content is
+					// taller and needs it, without it fits). Kept in place,
+					// tr is also what a Relayout of tr (its own guess)
+					// would give: either one is a from-scratch layout
+					if o2 := layoutWith(doc, r, res, vp, nil, tr.guess(), true); treeDiff(tr, o2) == "" {
+						oracle, d = o2, ""
+					}
+				}
 				if d != "" && treeDiff(layoutWith(doc, r, res, vp, nil, trG, true), oracle) != "" {
 					if st != nil {
 						st.unstable++

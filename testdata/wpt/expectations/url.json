@@ -1979,14 +1979,13 @@
    ]
   },
   "/url/percent-encoding.window.html": {
-   "fail_others": true,
-   "pass": [
-    "Input ¢ with encoding utf-8",
-    "Input † with encoding utf-8",
-    "Input − with encoding utf-8",
-    "Input 你好 with encoding utf-8",
-    "Input  with encoding utf-8",
-    "Loading data…"
+   "fail": [
+    "Input \u000eA with encoding big5",
+    "Input \u000eA with encoding iso-2022-jp",
+    "Input \u000eA with encoding utf-8",
+    "Input á| with encoding utf-8",
+    "Input ‾\\ with encoding iso-2022-jp",
+    "Input ‾\\ with encoding utf-8"
    ]
   },
   "/url/toascii.window.html": {

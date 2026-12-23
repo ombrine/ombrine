@@ -179,15 +179,14 @@
     "XMLHttpRequest: open() during abort processing - abort() called from onloadstart"
    ]
   },
+  "/xhr/open-parameters-toString.htm": {
+   "fail": [
+    "XMLHttpRequest: open() attempts to toString its string parameters"
+   ]
+  },
   "/xhr/open-referer.htm": {
    "fail": [
     "XMLHttpRequest: open() - value of Referer header"
-   ]
-  },
-  "/xhr/open-url-encoding.htm": {
-   "fail": [
-    "lone surrogate",
-    "percent encode characters"
    ]
   },
   "/xhr/open-url-multi-window-2.htm": {
@@ -281,14 +280,7 @@
     "XMLHttpRequest responseXML, svg script, append adoptNode result",
     "XMLHttpRequest responseXML, svg script, append importNode result",
     "XMLHttpRequest responseXML, svg script, appendChild",
-    "XMLHttpRequest responseXML, xhtml script, append adoptNode result",
     "XMLHttpRequest responseXML, xhtml script, append importNode result"
-   ]
-  },
-  "/xhr/responsedocument-decoding.htm": {
-   "fail": [
-    "XMLHttpRequest: response document decoding (application/xml;charset=utf-8 %3C%3Fxml%20version%3D'1.0'%20encoding%3D'windows-1252'%3F%3E%3Cx%3E%e6%a9%9f%3C%2Fx%3E)",
-    "XMLHttpRequest: response document decoding (application/xml;charset=windows-1252 %3C%3Fxml%20version%3D'1.0'%20encoding%3D'windows-1252'%3F%3E%3Cx%3E%e6%a9%9f%3C%2Fx%3E)"
    ]
   },
   "/xhr/responsetext-decoding.htm": {
@@ -313,7 +305,9 @@
    ]
   },
   "/xhr/responsexml-document-properties.htm": {
-   "status": "ERROR"
+   "fail": [
+    "lastModified set to related HTTP header if provided"
+   ]
   },
   "/xhr/send-accept-language.htm": {
    "fail": [
@@ -355,11 +349,6 @@
     "XMLHttpRequest: send() - conditional requests (tag)"
    ]
   },
-  "/xhr/send-content-type-string.htm": {
-   "fail": [
-    "XMLHttpRequest: send() - Content-Type 1"
-   ]
-  },
   "/xhr/send-data-sharedarraybuffer.any.html": {
    "fail_others": true
   },
@@ -370,11 +359,6 @@
    "fail": [
     "open() called from data stringification",
     "send() called from data stringification"
-   ]
-  },
-  "/xhr/send-entity-body-document.htm": {
-   "fail": [
-    "XML document, windows-1252"
    ]
   },
   "/xhr/send-entity-body-empty.htm": {
@@ -475,11 +459,6 @@
   "/xhr/sync-xhr-supported-by-permissions-policy.tentative.html": {
    "fail": [
     "document.permissionsPolicy.features should advertise sync-xhr."
-   ]
-  },
-  "/xhr/template-element.html": {
-   "fail": [
-    "XMLHttpRequest: template element parsing"
    ]
   },
   "/xhr/xhr-timeout-longtask.any.html": {

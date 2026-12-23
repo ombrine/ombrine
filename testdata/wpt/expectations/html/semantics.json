@@ -94,11 +94,8 @@
     "\u003cspan tabindex=\"-1\" data-focusable=\"false\"\u003e"
    ]
   },
-  "/html/semantics/embedded-content/the-canvas-element/canvas-descendants-focusability-005.html": {
-   "status": "ERROR"
-  },
   "/html/semantics/embedded-content/the-canvas-element/canvas-descendants-focusability-006.html": {
-   "status": "TIMEOUT"
+   "status": "ERROR"
   },
   "/html/semantics/embedded-content/the-canvas-element/security.pattern.fillStyle.sub.html": {
    "status": "TIMEOUT"
@@ -180,9 +177,6 @@
   "/html/semantics/embedded-content/the-embed-element/embed-network-error.sub.html": {
    "status": "TIMEOUT"
   },
-  "/html/semantics/embedded-content/the-embed-element/embed-represent-nothing-03.html": {
-   "status": "FAIL"
-  },
   "/html/semantics/embedded-content/the-embed-element/embed-svg-navigation-resets-size.html": {
    "fail": [
     "Intrinsic sizing of SVG embedded via \u003cembed\u003e should disappear on navigation"
@@ -256,7 +250,7 @@
    ]
   },
   "/html/semantics/embedded-content/the-iframe-element/iframe-initially-empty-is-updated.html": {
-   "status": "TIMEOUT"
+   "status": "FAIL"
   },
   "/html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy-adopt-lazy-iframe-from-script-disabled-document.html": {
    "fail": [
@@ -327,19 +321,9 @@
     "Navigating iframe loading='lazy' and then setting src: location.replace"
    ]
   },
-  "/html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy-nav-meta-refresh.optional.html": {
-   "fail": [
-    "Navigating iframe loading='lazy' before it is loaded: meta refresh"
-   ]
-  },
   "/html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy-nav-navigation-navigate.html": {
    "fail": [
     "Navigating iframe loading='lazy' before it is loaded: navigation.navigate"
-   ]
-  },
-  "/html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy-nav-window-open.html": {
-   "fail": [
-    "Navigating iframe loading='lazy' before it is loaded: location.replace"
    ]
   },
   "/html/semantics/embedded-content/the-iframe-element/iframe-loading-lazy-reload-location-reload.html": {
@@ -368,11 +352,6 @@
     "Below-viewport data: url iframes load lazily",
     "Below-viewport iframes load lazily",
     "Below-viewport srcdoc iframes load lazily"
-   ]
-  },
-  "/html/semantics/embedded-content/the-iframe-element/iframe-src-encoding.html": {
-   "fail": [
-    "iframe src URL is parsed using document encoding"
    ]
   },
   "/html/semantics/embedded-content/the-iframe-element/iframe-synchronously-discard.html": {
@@ -424,12 +403,6 @@
     "Test that removing the src attribute of an iframe loads about:blank\n  instead of whatever was loaded previously."
    ]
   },
-  "/html/semantics/embedded-content/the-iframe-element/iframe_sandbox_allow_script.html": {
-   "status": "ERROR",
-   "fail": [
-    "iframe_sandbox_allow_scripts"
-   ]
-  },
   "/html/semantics/embedded-content/the-iframe-element/iframe_sandbox_allow_top_navigation-1.html": {
    "status": "TIMEOUT"
   },
@@ -447,15 +420,6 @@
   "/html/semantics/embedded-content/the-iframe-element/iframe_sandbox_allow_top_navigation_by_user_activation_without_user_gesture.html": {
    "fail": [
     "iframe_sandbox_allow_top_navigation_by_user_activation_without_user_gesture"
-   ]
-  },
-  "/html/semantics/embedded-content/the-iframe-element/iframe_sandbox_anchor_download_block_downloads.tentative.html": {
-   "fail": [
-    "\u003ca \u003e triggered download in sandbox is blocked.",
-    "\u003ca download\u003e triggered download in sandbox is blocked before a request is made.",
-    "\u003ca download\u003e triggered download in sandbox is blocked.",
-    "\u003ca target=\"_blank\" \u003e triggered download in sandbox is blocked.",
-    "\u003ca target=\"_blank\" rel=\"noopener\" \u003e triggered download in sandbox is blocked."
    ]
   },
   "/html/semantics/embedded-content/the-iframe-element/iframe_sandbox_block_modals-1.html": {
@@ -504,11 +468,6 @@
   "/html/semantics/embedded-content/the-iframe-element/iframe_sandbox_popups_nonescaping-3.html": {
    "status": "TIMEOUT"
   },
-  "/html/semantics/embedded-content/the-iframe-element/move_iframe_in_dom_01.html": {
-   "fail": [
-    "moving modified IFRAME in document (original page about:blank, DOM modification)"
-   ]
-  },
   "/html/semantics/embedded-content/the-iframe-element/same-origin-contextual-fragment.html": {
    "fail": [
     "\n      HTML5 Sandbox: an iframe with same-origin and no allow-scripts does not\n      run scripts from a contextual fragment.\n    "
@@ -539,17 +498,6 @@
   },
   "/html/semantics/embedded-content/the-iframe-element/src-repeated-in-ancestor.html": {
    "status": "TIMEOUT"
-  },
-  "/html/semantics/embedded-content/the-iframe-element/srcdoc-anchor.html": {
-   "fail": [
-    "Verify srcdoc content loads when src is about:srcdoc#foo."
-   ]
-  },
-  "/html/semantics/embedded-content/the-iframe-element/srcdoc-attribute-reset.html": {
-   "status": "ERROR",
-   "fail": [
-    "Verify that the frame reloads with empty body after we remove srcdoc."
-   ]
   },
   "/html/semantics/embedded-content/the-iframe-element/srcdoc-lifecycle-crash-crbug-1472607.https.html": {
    "fail": [
@@ -725,14 +673,13 @@
    ]
   },
   "/html/semantics/embedded-content/the-img-element/image-loading-lazy-in-cross-origin-iframe-001.sub.html": {
-   "status": "TIMEOUT"
+   "fail": [
+    "A below-viewport loading=lazy image in a cross origin iframe loads only\n       when scrolled into viewport"
+   ]
   },
   "/html/semantics/embedded-content/the-img-element/image-loading-lazy-in-cross-origin-iframe-002.sub.html": {
-   "status": "TIMEOUT"
-  },
-  "/html/semantics/embedded-content/the-img-element/image-loading-lazy-in-script-disabled-iframe.html": {
    "fail": [
-    "Images with loading='lazy' in script disabled iframe are not handled\n       as 'lazy'"
+    "A loading=lazy image in a below-viewport cross-origin iframe loads only\n       when the cross-origin iframe is scrolled into view"
    ]
   },
   "/html/semantics/embedded-content/the-img-element/image-loading-lazy-in-scroller-far.html": {
@@ -811,11 +758,6 @@
     "currentSrc of img in nested picture element is correct",
     "currentSrc of img in nested picture element remains correct when the inner picture is removed from the document",
     "currentSrc of img in normally parented picture is correct"
-   ]
-  },
-  "/html/semantics/embedded-content/the-img-element/img-src-encoding-parse.html": {
-   "fail": [
-    "img src should use document encoding."
    ]
   },
   "/html/semantics/embedded-content/the-img-element/img-src-in-synthetic-document.html": {
@@ -1074,8 +1016,7 @@
    "fail": [
     "\u003cpicture\u003e\u003csource srcset=\"/images/green-1x1.png?picture-img-dims 50w, /images/green-16x16.png?picture-img-dims 51w\"\u003e\u003cimg loading=\"lazy\" sizes=\"auto\" width=\"1\" height=\"1\" style=\"object-fit: cover\"\u003e\u003c/picture\u003e",
     "\u003cpicture\u003e\u003csource srcset=\"/images/green-1x1.png?picture-source-dims 50w, /images/green-16x16.png?picture-source-dims 51w\" width=\"1\" height=\"1\"\u003e\u003cimg loading=\"lazy\" sizes=\"auto\" width=\"1\" height=\"100\" style=\"object-fit: cover\"\u003e\u003c/picture\u003e",
-    "\u003cpicture\u003e\u003csource srcset=\"/images/green-1x1.png?picture-source-width-only 50w, /images/green-16x16.png?picture-source-width-only 51w\" width=\"1\"\u003e\u003cimg loading=\"lazy\" sizes=\"auto\" width=\"1\" height=\"1\" style=\"object-fit: cover\"\u003e\u003c/picture\u003e",
-    "Changing dimension attributes when selected source URL is unchanged preserves layout disposition"
+    "\u003cpicture\u003e\u003csource srcset=\"/images/green-1x1.png?picture-source-width-only 50w, /images/green-16x16.png?picture-source-width-only 51w\" width=\"1\"\u003e\u003cimg loading=\"lazy\" sizes=\"auto\" width=\"1\" height=\"1\" style=\"object-fit: cover\"\u003e\u003c/picture\u003e"
    ]
   },
   "/html/semantics/embedded-content/the-img-element/sizes/sizes-auto-dynamic-attributes.html": {
@@ -1549,12 +1490,6 @@
   "/html/semantics/embedded-content/the-video-element/video-solid-color-frames.html": {
    "status": "TIMEOUT"
   },
-  "/html/semantics/embedded-content/the-video-element/video_content_image.htm": {
-   "status": "FAIL"
-  },
-  "/html/semantics/embedded-content/the-video-element/video_content_text.htm": {
-   "status": "FAIL"
-  },
   "/html/semantics/embedded-content/the-video-element/video_crash_empty_src.html": {
    "status": "TIMEOUT"
   },
@@ -1598,18 +1533,6 @@
     "On getting, when formaction is missing, the document's address must be returned"
    ]
   },
-  "/html/semantics/forms/constraints/form-validation-checkValidity.html": {
-   "fail": [
-    "[INPUT in FILE status] suffering from being missing",
-    "[INPUT in FILE status] suffering from being missing (in a form)"
-   ]
-  },
-  "/html/semantics/forms/constraints/form-validation-reportValidity.html": {
-   "fail": [
-    "[INPUT in FILE status] suffering from being missing",
-    "[INPUT in FILE status] suffering from being missing (in a form)"
-   ]
-  },
   "/html/semantics/forms/constraints/form-validation-validity-patternMismatch.html": {
    "fail": [
     "[INPUT in EMAIL status] The pattern attribute tries to escape a group",
@@ -1637,7 +1560,6 @@
     "[INPUT in DATE status] validity.valid must be false if validity.valueMissing is true",
     "[INPUT in DATETIME-LOCAL status] validity.valid must be false if validity.valueMissing is true",
     "[INPUT in EMAIL status] validity.valid must be false if validity.valueMissing is true",
-    "[INPUT in FILE status] validity.valid must be false if validity.valueMissing is true",
     "[INPUT in NUMBER status] validity.valid must be false if validity.valueMissing is true",
     "[INPUT in PASSWORD status] validity.valid must be false if validity.valueMissing is true",
     "[INPUT in SEARCH status] validity.valid must be false if validity.valueMissing is true",
@@ -1674,10 +1596,8 @@
     "[INPUT in DATETIME-LOCAL status] The value attribute is empty string",
     "[INPUT in DATETIME-LOCAL status] the value attribute is a string(abc)",
     "[INPUT in EMAIL status] The value is empty and required is true",
-    "[INPUT in FILE status] No files selected",
     "[INPUT in FILE status] Selected one file",
     "[INPUT in FILE status] Selected two files",
-    "[INPUT in FILE status] The required attribute is not set",
     "[INPUT in NUMBER status] The value attribute is empty string",
     "[INPUT in NUMBER status] Value is Math.pow(-2, 1024)",
     "[INPUT in NUMBER status] Value is Math.pow(2, 1024)",
@@ -1713,16 +1633,6 @@
   "/html/semantics/forms/constraints/input-maxlength-emoji.html": {
    "fail": [
     "Emoji gets truncated due to maxlength attribute"
-   ]
-  },
-  "/html/semantics/forms/constraints/input-number-validity-dynamic-value-no-change.html": {
-   "fail": [
-    "number input number validation is updated correctly after value attribute change which doesn't change input value"
-   ]
-  },
-  "/html/semantics/forms/constraints/input-pattern-dynamic-value.html": {
-   "fail": [
-    "input validation is updated after pattern attribute change"
    ]
   },
   "/html/semantics/forms/customizable-combobox/customizable-combobox-appearance.html": {
@@ -1825,35 +1735,16 @@
   "/html/semantics/forms/form-submission-0/SubmitEvent.window.html": {
    "status": "TIMEOUT"
   },
-  "/html/semantics/forms/form-submission-0/action-encoding.html": {
-   "fail": [
-    "Encoding of form action URL"
-   ]
-  },
   "/html/semantics/forms/form-submission-0/constructing-form-data-set.html": {
    "fail": [
     "Files in a application/x-www-form-urlencoded form show up as File objects in the \"formData\" IDL attribute",
     "Files in a multipart/form-data form show up as File objects in the \"formData\" IDL attribute",
-    "Files in a text/plain form show up as File objects in the \"formData\" IDL attribute",
-    "The button cannot be setted if it is not a submitter.",
-    "_charset_ control sets the expected encoding name."
-   ]
-  },
-  "/html/semantics/forms/form-submission-0/form-data-set-empty-file.window.html": {
-   "fail": [
-    "Empty \u003cinput type=file\u003e shows up in the multipart/form-data serialization",
-    "Empty \u003cinput type=file\u003e shows up in the text/plain serialization",
-    "Empty \u003cinput type=file\u003e shows up in the urlencoded serialization"
+    "Files in a text/plain form show up as File objects in the \"formData\" IDL attribute"
    ]
   },
   "/html/semantics/forms/form-submission-0/form-double-submit-2.html": {
    "fail": [
     "preventDefault should allow onclick submit() to succeed"
-   ]
-  },
-  "/html/semantics/forms/form-submission-0/form-double-submit-3.html": {
-   "fail": [
-    "\u003cbutton\u003e should have the same double-submit protection as \u003cinput type=submit\u003e"
    ]
   },
   "/html/semantics/forms/form-submission-0/form-double-submit-input-type-change.html": {
@@ -1869,16 +1760,6 @@
    ]
   },
   "/html/semantics/forms/form-submission-0/form-double-submit-multiple-targets.html": {
-   "fail": [
-    "Verifies that one form used to target multiple frames in succession navigates all of them."
-   ]
-  },
-  "/html/semantics/forms/form-submission-0/form-double-submit.html": {
-   "fail": [
-    "default submit action should supersede onclick submit()"
-   ]
-  },
-  "/html/semantics/forms/form-submission-0/form-submission-algorithm.html": {
    "status": "TIMEOUT"
   },
   "/html/semantics/forms/form-submission-0/form-submit-iframe-then-location-navigate.html": {
@@ -1908,7 +1789,19 @@
    ]
   },
   "/html/semantics/forms/form-submission-0/multipart-formdata.window.html": {
-   "fail_others": true
+   "fail": [
+    "multipart/form-data: 0x00 in filename (normal form)",
+    "multipart/form-data: Basic File test (normal form)",
+    "multipart/form-data: \\n in filename (normal form)",
+    "multipart/form-data: \\n\\r in filename (normal form)",
+    "multipart/form-data: \\r in filename (normal form)",
+    "multipart/form-data: \\r\\n in filename (normal form)",
+    "multipart/form-data: backslash in filename (normal form)",
+    "multipart/form-data: character not in encoding in filename (normal form)",
+    "multipart/form-data: double quote in filename (normal form)",
+    "multipart/form-data: non-ASCII in filename (normal form)",
+    "multipart/form-data: single quote in filename (normal form)"
+   ]
   },
   "/html/semantics/forms/form-submission-0/newline-normalization.html": {
    "fail": [
@@ -1918,15 +1811,8 @@
     "Constructing the entry list shouldn't perform newline normalization: \\r\\n in the filename"
    ]
   },
-  "/html/semantics/forms/form-submission-0/reparent-form-during-planned-navigation-task.html": {
-   "fail": [
-    "reparent-form-during-planned-navigation-task"
-   ]
-  },
   "/html/semantics/forms/form-submission-0/submission-checks.window.html": {
-   "fail": [
-    "\u003cform\u003e in a navigated document cannot navigate"
-   ]
+   "status": "TIMEOUT"
   },
   "/html/semantics/forms/form-submission-0/submit-file.sub.html": {
    "fail": [
@@ -1934,13 +1820,40 @@
    ]
   },
   "/html/semantics/forms/form-submission-0/text-plain.window.html": {
-   "fail_others": true
-  },
-  "/html/semantics/forms/form-submission-0/url-encoded.html": {
-   "status": "TIMEOUT"
+   "fail": [
+    "text/plain: 0x00 in filename (normal form)",
+    "text/plain: Basic File test (normal form)",
+    "text/plain: \\n in filename (formdata event)",
+    "text/plain: \\n in filename (normal form)",
+    "text/plain: \\n\\r in filename (formdata event)",
+    "text/plain: \\n\\r in filename (normal form)",
+    "text/plain: \\r in filename (formdata event)",
+    "text/plain: \\r in filename (normal form)",
+    "text/plain: \\r\\n in filename (normal form)",
+    "text/plain: backslash in filename (normal form)",
+    "text/plain: character not in encoding in filename (normal form)",
+    "text/plain: double quote in filename (normal form)",
+    "text/plain: non-ASCII in filename (normal form)",
+    "text/plain: single quote in filename (normal form)"
+   ]
   },
   "/html/semantics/forms/form-submission-0/urlencoded2.window.html": {
-   "fail_others": true
+   "fail": [
+    "application/x-www-form-urlencoded: 0x00 in filename (normal form)",
+    "application/x-www-form-urlencoded: Basic File test (normal form)",
+    "application/x-www-form-urlencoded: \\n in filename (formdata event)",
+    "application/x-www-form-urlencoded: \\n in filename (normal form)",
+    "application/x-www-form-urlencoded: \\n\\r in filename (formdata event)",
+    "application/x-www-form-urlencoded: \\n\\r in filename (normal form)",
+    "application/x-www-form-urlencoded: \\r in filename (formdata event)",
+    "application/x-www-form-urlencoded: \\r in filename (normal form)",
+    "application/x-www-form-urlencoded: \\r\\n in filename (normal form)",
+    "application/x-www-form-urlencoded: backslash in filename (normal form)",
+    "application/x-www-form-urlencoded: character not in encoding in filename (normal form)",
+    "application/x-www-form-urlencoded: double quote in filename (normal form)",
+    "application/x-www-form-urlencoded: non-ASCII in filename (normal form)",
+    "application/x-www-form-urlencoded: single quote in filename (normal form)"
+   ]
   },
   "/html/semantics/forms/form-submission-target/form-target-blank-useractivation-multi-globals.html": {
    "status": "TIMEOUT"
@@ -1963,11 +1876,6 @@
   },
   "/html/semantics/forms/form-submission-target/rel-input-target.html": {
    "status": "TIMEOUT"
-  },
-  "/html/semantics/forms/historical.html": {
-   "fail": [
-    "\u003cinput name=isindex\u003e should not be supported"
-   ]
   },
   "/html/semantics/forms/setCustomValidity-normalize-newlines.html": {
    "fail": [
@@ -2002,11 +1910,14 @@
     "textarea: setRangeText() twice in disconnected node (must fire select only once)"
    ]
   },
-  "/html/semantics/forms/textfieldselection/selection-readonly-keyboard.tentative.html": {
+  "/html/semantics/forms/textfieldselection/selection-preserved-after-text-password-type-change.html": {
    "fail": [
-    "Arrow keys and Shift+Arrow keys modify selection in readonly textarea",
-    "Arrow keys modify caret position in readonly input",
-    "Shift+Arrow keys modify selection range in readonly input"
+    "Changing an input from password to text during a click preserves a backward selection from offset 2 to offset 7",
+    "Changing an input from password to text during a click preserves a caret at offset 4",
+    "Changing an input from password to text during a click preserves a forward selection from offset 2 to offset 7",
+    "Changing an input from text to password during a click preserves a backward selection from offset 2 to offset 7",
+    "Changing an input from text to password during a click preserves a caret at offset 4",
+    "Changing an input from text to password during a click preserves a forward selection from offset 2 to offset 7"
    ]
   },
   "/html/semantics/forms/textfieldselection/selection-start-end-extra.html": {
@@ -2019,11 +1930,6 @@
   "/html/semantics/forms/textfieldselection/selection.html": {
    "fail": [
     "test scrollLeft preservation for input"
-   ]
-  },
-  "/html/semantics/forms/textfieldselection/textarea-selection-while-parsing.xhtml": {
-   "fail": [
-    "Value setter while parsing textarea children should move selection{Start,End} to the end"
    ]
   },
   "/html/semantics/forms/the-button-element/active-onblur.html": {
@@ -2046,11 +1952,6 @@
   "/html/semantics/forms/the-button-element/button-click-submits.html": {
    "fail": [
     "clicking the child of a button by dispatching a non-bubbling event should not trigger submit"
-   ]
-  },
-  "/html/semantics/forms/the-button-element/button-submit-remove-jssubmit.html": {
-   "fail": [
-    "This test will pass if a form navigation successfully occurs when clicking a \u003cbutton type=submit\u003e element with a onclick event handler which removes the button and then calls form.submit()."
    ]
   },
   "/html/semantics/forms/the-button-element/button-type.html": {
@@ -2449,11 +2350,6 @@
     "stepDown() on input with no initial value and positive min value"
    ]
   },
-  "/html/semantics/forms/the-input-element/input-submit-remove-jssubmit.html": {
-   "fail": [
-    "This test will pass if a form navigation successfully occurs when clicking a \u003cinput type=submit\u003e element with a onclick event handler which removes the input and then calls form.submit()."
-   ]
-  },
   "/html/semantics/forms/the-input-element/input-type-change-submit.html": {
    "status": "TIMEOUT"
   },
@@ -2498,22 +2394,6 @@
   "/html/semantics/forms/the-input-element/number-renders-even-if-invalid-typed.html": {
    "status": "FAIL"
   },
-  "/html/semantics/forms/the-input-element/pattern_attribute.html": {
-   "fail": [
-    "basic \u003cinput pattern\u003e support"
-   ]
-  },
-  "/html/semantics/forms/the-input-element/pattern_attribute_v_flag.html": {
-   "fail": [
-    "\u003cinput pattern\u003e supports set difference syntax",
-    "\u003cinput pattern\u003e supports string literal syntax"
-   ]
-  },
-  "/html/semantics/forms/the-input-element/radio-click-events.html": {
-   "fail": [
-    "checked radio input emits only click event on click "
-   ]
-  },
   "/html/semantics/forms/the-input-element/radio-disconnected-group-owner.html": {
    "fail": [
     "Appending input radio input into a disconnect form should update the other radio inputs in the same radio group.",
@@ -2544,9 +2424,6 @@
     "Focusable elements between radio elements in a group can be focused."
    ]
   },
-  "/html/semantics/forms/the-input-element/radio-focused-and-scrolled-into-view.html": {
-   "status": "TIMEOUT"
-  },
   "/html/semantics/forms/the-input-element/radio-form-owner-reset.html": {
    "fail": [
     "Changing the ID target reassociates a radio without joining the ownerless group",
@@ -2559,11 +2436,6 @@
   "/html/semantics/forms/the-input-element/radio-form-owner.html": {
    "fail": [
     "Adding checked radio button to a form updates radio buttons in same group"
-   ]
-  },
-  "/html/semantics/forms/the-input-element/radio-keyboard-navigation-order.html": {
-   "fail": [
-    "Radio button keyboard navigation should proceed in tree-order."
    ]
   },
   "/html/semantics/forms/the-input-element/radio-morphed.html": {
@@ -2600,7 +2472,10 @@
    ]
   },
   "/html/semantics/forms/the-input-element/show-picker-cross-origin-iframe.html": {
-   "status": "TIMEOUT"
+   "status": "TIMEOUT",
+   "fail": [
+    "Test showPicker() called from cross-origin iframe 1"
+   ]
   },
   "/html/semantics/forms/the-input-element/show-picker-disabled-readonly.html": {
    "fail": [
@@ -3178,6 +3053,9 @@
    "status": "FAIL"
   },
   "/html/semantics/forms/the-select-element/customizable-select/select-appearance-auto-button.html": {
+   "status": "FAIL"
+  },
+  "/html/semantics/forms/the-select-element/customizable-select/select-appearance-base-display.html": {
    "status": "FAIL"
   },
   "/html/semantics/forms/the-select-element/customizable-select/select-appearance-base-toggle-invalidation.html": {
@@ -3940,8 +3818,7 @@
    "fail": [
     "Clicking an option in a list box sets its dirtiness",
     "Clicking an option in a select with multiple sets its dirtiness",
-    "Clicking the selected option in a list box sets its dirtiness",
-    "Typing to select an option in a dropdown box sets its dirtiness"
+    "Clicking the selected option in a list box sets its dirtiness"
    ]
   },
   "/html/semantics/forms/the-select-element/select-validity-attributes.html": {
@@ -3981,7 +3858,10 @@
    ]
   },
   "/html/semantics/forms/the-select-element/show-picker-cross-origin-iframe.html": {
-   "status": "TIMEOUT"
+   "status": "TIMEOUT",
+   "fail": [
+    "Test showPicker() called from cross-origin iframe 1"
+   ]
   },
   "/html/semantics/forms/the-select-element/show-picker-multiple.html": {
    "fail": [
@@ -4012,11 +3892,6 @@
   "/html/semantics/forms/the-textarea-element/textarea-placeholder-lineheight.html": {
    "fail": [
     "Bounding rect height for textarea must be the same as line-height"
-   ]
-  },
-  "/html/semantics/forms/the-textarea-element/value-defaultValue-textContent-xhtml.xhtml": {
-   "fail": [
-    "defaultValue and value include CDATASection Text nodes"
    ]
   },
   "/html/semantics/forms/the-textarea-element/wrap-enumerated-ascii-case-insensitive.html": {
@@ -4146,49 +4021,15 @@
     " scheduler: external script and parsing of markup added with document.write "
    ]
   },
-  "/html/semantics/scripting-1/the-script-element/execution-timing/070.html": {
-   "status": "TIMEOUT"
-  },
   "/html/semantics/scripting-1/the-script-element/execution-timing/071.html": {
-   "status": "TIMEOUT"
-  },
-  "/html/semantics/scripting-1/the-script-element/execution-timing/072.html": {
    "fail": [
-    " scheduler: document.write into IFRAME a script that creates new inline script in parent "
-   ]
-  },
-  "/html/semantics/scripting-1/the-script-element/execution-timing/073.html": {
-   "fail": [
-    " scheduler: document.write into IFRAME a script that creates new external script in parent "
-   ]
-  },
-  "/html/semantics/scripting-1/the-script-element/execution-timing/074.html": {
-   "fail": [
-    " scheduler: document.write into IFRAME a script that creates new inline script in parent that again adds script to IFRAME "
-   ]
-  },
-  "/html/semantics/scripting-1/the-script-element/execution-timing/075.html": {
-   "fail": [
-    "dispatchEvent from child frame during document.write :-o "
-   ]
-  },
-  "/html/semantics/scripting-1/the-script-element/execution-timing/083.html": {
-   "fail": [
-    " scheduler: event listener defined by script in a document in history"
-   ]
-  },
-  "/html/semantics/scripting-1/the-script-element/execution-timing/084.html": {
-   "fail": [
-    " scheduler: event listener defined by script in a removed IFRAME"
+    " scheduler: document.write several scripts into IFRAME "
    ]
   },
   "/html/semantics/scripting-1/the-script-element/execution-timing/091.html": {
    "fail": [
     " scheduler: force-async off on non-parser-inserted script"
    ]
-  },
-  "/html/semantics/scripting-1/the-script-element/execution-timing/094.html": {
-   "status": "TIMEOUT"
   },
   "/html/semantics/scripting-1/the-script-element/execution-timing/101.html": {
    "status": "TIMEOUT"
@@ -4617,16 +4458,6 @@
     "Revoking a blob URL immediately after calling import will not fail"
    ]
   },
-  "/html/semantics/scripting-1/the-script-element/module/dynamic-import/code-cache-base-url.html": {
-   "fail": [
-    "alpha - Function",
-    "alpha - eval",
-    "beta - Function",
-    "beta - eval",
-    "gamma - Function",
-    "gamma - eval"
-   ]
-  },
   "/html/semantics/scripting-1/the-script-element/module/dynamic-import/cyclic-tla-defer-eval.tentative.html": {
    "status": "ERROR"
   },
@@ -4667,8 +4498,6 @@
   },
   "/html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-external-classic.html": {
    "fail": [
-    "Function should successfully import",
-    "eval should successfully import",
     "inline-event-handlers-UA-code should successfully import",
     "reflected-inline-event-handlers should successfully import",
     "setTimeout should successfully import"
@@ -4676,8 +4505,6 @@
   },
   "/html/semantics/scripting-1/the-script-element/module/dynamic-import/string-compilation-base-url-external-module.html": {
    "fail": [
-    "Function should successfully import",
-    "eval should successfully import",
     "inline-event-handlers-UA-code should successfully import",
     "reflected-inline-event-handlers should successfully import",
     "setTimeout should successfully import"
@@ -4749,11 +4576,6 @@
   "/html/semantics/scripting-1/the-script-element/module/evaluation-error-5.html": {
    "fail": [
     "Test for the inline module script error that reports wrong line\n"
-   ]
-  },
-  "/html/semantics/scripting-1/the-script-element/module/execorder.html": {
-   "fail": [
-    "Interlaced module/non-module script execution (dynamic, async-ordered)"
    ]
   },
   "/html/semantics/scripting-1/the-script-element/module/fetch-error-2.html": {
@@ -4831,8 +4653,7 @@
   "/html/semantics/scripting-1/the-script-element/moving-between-documents/ordering/delay-load-event-1.html": {
    "status": "ERROR",
    "fail": [
-    "Script elements (parser-blocking) does not delay the load event in the new Document after move",
-    "Script elements (parser-blocking) still delay the load event in the original Document after move"
+    "Script elements (parser-blocking) does not delay the load event in the new Document after move"
    ]
   },
   "/html/semantics/scripting-1/the-script-element/moving-between-documents/ordering/delay-load-event-2.html": {
@@ -4872,11 +4693,6 @@
     "Scripts with for and event attributes"
    ]
   },
-  "/html/semantics/scripting-1/the-script-element/script-noembed-noframes-iframe.xhtml": {
-   "fail": [
-    "Script inside noembed, noframes and iframe"
-   ]
-  },
   "/html/semantics/scripting-1/the-script-element/script-onload-insertion-point.html": {
    "fail": [
     "Test that the insertion point is defined in the load event of a parser-inserted script."
@@ -4886,9 +4702,6 @@
    "fail": [
     "Missing/invalid/null referrerPolicy should reflect as the empty string"
    ]
-  },
-  "/html/semantics/scripting-1/the-script-element/script-text-xhtml.xhtml": {
-   "status": "ERROR"
   },
   "/html/semantics/scripting-1/the-script-element/script-type-and-language-js-xhtml.xhtml": {
    "fail": [
@@ -5106,33 +4919,12 @@
     "Trying to register a service worker with a top-level text module should fail"
    ]
   },
-  "/html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/node-document.html": {
-   "fail": [
-    "Parsing XHTML: Node's node document must be set to that of the element to which it will be appended. Test nested templates",
-    "Parsing XHTML: Node's node document must be set to that of the element to which it will be appended. Test not empty template"
-   ]
-  },
-  "/html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/tag-name.xhtml": {
-   "status": "ERROR"
-  },
-  "/html/semantics/scripting-1/the-template-element/additions-to-parsing-xhtml-documents/template-child-nodes.html": {
-   "fail": [
-    "Child nodes of nested template element in XHTML documents must be appended to template content",
-    "Child nodes of template element in XHTML documents must be appended to template content"
-   ]
-  },
   "/html/semantics/scripting-1/the-template-element/definitions/template-contents-owner-document-type.html": {
    "fail": [
     "The template contents owner document type is HTML document (case when document has browsing context and the template is created by HTML parser)",
     "The template contents owner document type is HTML document (case when document has browsing context and the template is created by createElement())",
     "The template contents owner document type is HTML document (case when document has no browsing context and the template is created by createElement())",
     "The template contents owner document type is HTML document (case when document has no browsing context and the template is created via innerHTML)"
-   ]
-  },
-  "/html/semantics/scripting-1/the-template-element/definitions/template-contents-owner-test-002.html": {
-   "fail": [
-    "The template contents owner document must be different from template owner document, which has browsing context. Template element is created by createElement()",
-    "The template contents owner document must be different from template owner document, which has browsing context. Template element is created via innerHTML"
    ]
   },
   "/html/semantics/scripting-1/the-template-element/reflect-html-for.html": {
@@ -5320,8 +5112,13 @@
    "fail_others": true,
    "pass": [
     "Setter createContextualFragment should not patch existing target in body",
+    "Setter createContextualFragment should not patch existing target in head",
+    "Setter innerHTML should not patch existing target in head",
     "Setter insertAdjacentHTML should not patch existing target in body",
-    "Setter outerHTML should not patch existing target in body"
+    "Setter insertAdjacentHTML should not patch existing target in head",
+    "Setter outerHTML should not patch existing target in body",
+    "Setter outerHTML should not patch existing target in head",
+    "Setter setHTMLUnsafe should not patch existing target in head"
    ]
   },
   "/html/semantics/scripting-1/the-template-element/template-for/template-for-innerHTML-ambiguous.html": {
@@ -5397,6 +5194,9 @@
     "Empty marker name with \u003c?marker\u003e - contextualFragment ",
     "Empty marker name with \u003c?marker\u003e - contextualFragment with 2 chunks",
     "Empty marker name with \u003c?marker\u003e - contextualFragment with 4 chunks",
+    "Empty marker name with \u003c?marker\u003e - iframe ",
+    "Empty marker name with \u003c?marker\u003e - iframe with 2 chunks",
+    "Empty marker name with \u003c?marker\u003e - iframe with 4 chunks",
     "Empty marker name with \u003c?marker\u003e - innerHTML ",
     "Empty marker name with \u003c?marker\u003e - innerHTML with 2 chunks",
     "Empty marker name with \u003c?marker\u003e - innerHTML with 4 chunks",
@@ -5409,6 +5209,9 @@
     "Empty marker name with \u003c?start\u003e and \u003c?end\u003e - contextualFragment ",
     "Empty marker name with \u003c?start\u003e and \u003c?end\u003e - contextualFragment with 2 chunks",
     "Empty marker name with \u003c?start\u003e and \u003c?end\u003e - contextualFragment with 4 chunks",
+    "Empty marker name with \u003c?start\u003e and \u003c?end\u003e - iframe ",
+    "Empty marker name with \u003c?start\u003e and \u003c?end\u003e - iframe with 2 chunks",
+    "Empty marker name with \u003c?start\u003e and \u003c?end\u003e - iframe with 4 chunks",
     "Empty marker name with \u003c?start\u003e and \u003c?end\u003e - innerHTML ",
     "Empty marker name with \u003c?start\u003e and \u003c?end\u003e - innerHTML with 2 chunks",
     "Empty marker name with \u003c?start\u003e and \u003c?end\u003e - innerHTML with 4 chunks",
@@ -5440,7 +5243,8 @@
   "/html/semantics/scripting-1/the-template-element/template-for/template-for-namespace.html": {
    "fail_others": true,
    "pass": [
-    "\u003ctemplate for\u003e does not allow patching into MathML \u003cannotation-xml\u003e or MathML text integration points"
+    "\u003ctemplate for\u003e does not allow patching into MathML \u003cannotation-xml\u003e or MathML text integration points",
+    "\u003ctemplate for\u003e does not allow patching into open or fragment-context MathML \u003cannotation-xml\u003e"
    ]
   },
   "/html/semantics/scripting-1/the-template-element/template-for/template-for-navigateerror-dynamic-markup-insertion.html": {
