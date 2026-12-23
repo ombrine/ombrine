@@ -926,15 +926,16 @@ func (g GridLine) String() string {
 	if g.Auto {
 		return "auto"
 	}
+	// canonical order: span, integer, name; "span 1 <name>" is "span <name>"
 	var parts []string
 	if g.Span {
 		parts = append(parts, "span")
 	}
-	if g.Line != 0 {
+	if g.Line != 0 && !(g.Span && g.Line == 1 && g.Name != "") {
 		parts = append(parts, strconv.Itoa(g.Line))
 	}
 	if g.Name != "" {
-		parts = append(parts, g.Name)
+		parts = append(parts, SerializeIdent(g.Name))
 	}
 	return strings.Join(parts, " ")
 }
@@ -1056,8 +1057,13 @@ func (g GridTemplateAreas) String() string {
 	if g.None || len(g.Rows) == 0 {
 		return "none"
 	}
+	// each row normalized: cells separated by one space, a run of "."
+	// written as one (CSS Grid §7.3)
 	parts := make([]string, len(g.Rows))
 	for i, r := range g.Rows {
+		if cells := tokenizeAreaRow(r); len(cells) > 0 {
+			r = strings.Join(cells, " ")
+		}
 		parts[i] = SerializeString(r)
 	}
 	return strings.Join(parts, " ")
@@ -1070,14 +1076,17 @@ type GridAutoFlow struct {
 }
 
 func (g GridAutoFlow) String() string {
-	s := "row"
+	// "row" is omitted next to dense (shortest serialization)
 	if g.Column {
-		s = "column"
+		if g.Dense {
+			return "column dense"
+		}
+		return "column"
 	}
 	if g.Dense {
-		s += " dense"
+		return "dense"
 	}
-	return s
+	return "row"
 }
 
 // TextDecorationLine is a bit set.

@@ -106,3 +106,38 @@ func TestStateObserver(t *testing.T) {
 		t.Errorf("removed observer still notified")
 	}
 }
+
+// UnrecordedVersion counts exactly the Version bumps observers cannot see.
+func TestUnrecordedVersion(t *testing.T) {
+	doc := html.ParseString(`<!DOCTYPE html><input id=i type=checkbox><div id=d></div>`, html.ParseOptions{})
+	recs := 0
+	doc.AddObserver(func(dom.MutationRecord) { recs++ })
+	in, d := doc.GetElementByID("i"), doc.GetElementByID("d")
+	u := doc.UnrecordedVersion()
+	d.SetAttribute("class", "x")
+	d.AppendChild(doc.CreateElement("p"))
+	d.ReplaceChildren(doc.CreateElement("b"), doc.CreateTextNode("2"))
+	d.SetTextContent("t")
+	if doc.UnrecordedVersion() != u || recs == 0 {
+		t.Fatalf("recorded mutations counted as unrecorded (%d records)", recs)
+	}
+	in.SetChecked(true)
+	if doc.UnrecordedVersion() == u {
+		t.Error("checkedness change not counted")
+	}
+	u = doc.UnrecordedVersion()
+	doc.SetHover(d) // no state observer
+	if doc.UnrecordedVersion() == u {
+		t.Error("state change without a state observer not counted")
+	}
+	doc.AddStateObserver(func(*dom.Node, dom.ElementState) {})
+	u = doc.UnrecordedVersion()
+	doc.SetHover(nil)
+	if doc.UnrecordedVersion() != u {
+		t.Error("observed state change counted")
+	}
+	doc.BumpVersion()
+	if doc.UnrecordedVersion() == u {
+		t.Error("BumpVersion not counted")
+	}
+}

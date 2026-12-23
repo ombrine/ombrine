@@ -37,9 +37,10 @@ func (ds *docState) layoutTree() *layout.Tree {
 	if ds.treeVP != vp {
 		ds.res.SetMedia(ds.mediaEnv())
 	}
-	ver, res, sheets := ds.doc.Version, ds.resGen, ds.sheetGen
+	ver, res, sheets, anim := ds.doc.Version, ds.resGen, ds.sheetGen, ds.animGen
 	var styleL, styleP uint64
 	ds.p.safely("style", func() { styleL, styleP = ds.res.Settle() })
+	stale := false // the previous tree may be half updated (a panic)
 	if ds.tree != nil && ds.treeRes == res && ds.treeSheets == sheets && ds.treeVP == vp && styleL == ds.treeStyleL {
 		// only element states changed (Version bumps without mutation
 		// records), and the resolver restyled what depends on them
@@ -48,10 +49,17 @@ func (ds *docState) layoutTree() *layout.Tree {
 			// paint-only style changes: a layout tree that can update
 			// its boxes in place skips relayout (see engine/TODO.md)
 			if rp, ok := any(ds.tree).(interface{ RestylePaint([]*dom.Node) bool }); ok {
-				ds.p.safely("restyle", func() { reuse = rp.RestylePaint(ds.res.PaintChanges()) })
+				done := false
+				ds.p.safely("restyle", func() { reuse, done = rp.RestylePaint(ds.res.PaintChanges()), true })
+				stale = !done
 			}
 		}
 		if reuse {
+			if styleP != ds.treeStyleP {
+				// the tree changed in place: cached tiles must compare
+				// their band hashes again
+				ds.p.tiles.recheck(ds)
+			}
 			ds.treeVer, ds.treeStyleP = ver, styleP
 			return ds.tree
 		}
@@ -60,11 +68,18 @@ func (ds *docState) layoutTree() *layout.Tree {
 	// incremental layout: unchanged subtrees of the previous tree are
 	// reused (layout/incremental.go). Resource arrivals (images, CSS
 	// images, frames) are not tracked per box: they lay out afresh.
+	// Animated styles alone (every animation frame) change style
+	// pointers, which the carry-over compares: they keep the tree.
 	prev := ds.tree
-	if ds.treeRes != res {
+	animOnly := res-ds.treeRes == anim-ds.treeAnim
+	if ds.treeRes != res && !animOnly || stale {
 		prev = nil
 	}
 	ds.p.safely("layout", func() { t = layout.Relayout(prev, ds.doc, ds.res, provider{ds}, vp) })
+	if t == nil && prev != nil {
+		// a panic while reusing the previous tree leaves it unusable
+		ds.p.safely("layout", func() { t = layout.Relayout(nil, ds.doc, ds.res, provider{ds}, vp) })
+	}
 	if t == nil {
 		return ds.tree
 	}
@@ -82,6 +97,7 @@ func (ds *docState) layoutTree() *layout.Tree {
 		ds.scrollX, ds.scrollY = t.ScrollPosition(nil)
 	}
 	ds.tree, ds.treeVer, ds.treeRes, ds.treeSheets, ds.treeVP = t, ver, res, sheets, vp
+	ds.treeAnim = anim
 	ds.treeStyleL, ds.treeStyleP = styleL, styleP
 	return t
 }

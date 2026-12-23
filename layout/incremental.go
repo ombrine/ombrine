@@ -5,6 +5,7 @@ import (
 
 	"browser/css"
 	"browser/dom"
+	"browser/internal/geom"
 	"browser/layout/fc"
 	"browser/resource"
 	"browser/style"
@@ -80,6 +81,8 @@ type layoutEntry struct {
 	// block is outside the box, queued during that layout (replayed on a
 	// cache hit, and by fc item memo hits)
 	esc []*Box
+	// hit is the lctx.pass of the last cache hit
+	hit uint32
 }
 
 // Relayout lays out doc like Layout, reusing the boxes and layout results
@@ -103,9 +106,35 @@ func (t *Tree) NoteMutation(rec dom.MutationRecord) {
 	if rec.Type == dom.MutationAttributes && (rec.AttributeName == "lang") {
 		t.langDirty = true
 	}
-	if rec.Type == dom.MutationChildList {
+	if rec.Type == dom.MutationChildList && len(rec.RemovedNodes) > 0 && !t.langDirty {
+		// nodes leaving a region whose language differs from the
+		// document's: inserted again elsewhere (a move), their boxes were
+		// laid out for that language
+		if tg := rec.Target; tg != nil && tg.OwnerDocument != nil {
+			if de := tg.OwnerDocument.DocumentElement(); de != nil && tg.Lang() != de.Lang() {
+				if t.langLeft == nil {
+					t.langLeft = map[*dom.Node]bool{}
+				}
+				for _, n := range rec.RemovedNodes {
+					t.langLeft[n] = true
+				}
+				if len(t.langLeft) > 4096 {
+					t.langDirty = true
+				}
+			}
+		}
+	}
+	if rec.Type == dom.MutationChildList && len(rec.AddedNodes) > 0 {
 		for _, n := range rec.AddedNodes {
-			if n.Type == dom.ElementNode && (n.HasAttribute("lang") || n.HasAttributeNS(dom.NamespaceXML, "lang")) {
+			if n.Type == dom.ElementNode && (n.HasAttribute("lang") || n.HasAttributeNS(dom.NamespaceXML, "lang")) || t.langLeft[n] {
+				t.langDirty = true
+			}
+		}
+		// a subtree inserted (or moved) where the language differs from
+		// the document's: its boxes may have been laid out for another
+		// language (inline.go reads the language of the IFC roots)
+		if tg := rec.Target; tg != nil && tg.OwnerDocument != nil && !t.langDirty {
+			if de := tg.OwnerDocument.DocumentElement(); de != nil && tg.Lang() != de.Lang() {
 				t.langDirty = true
 			}
 		}
@@ -171,9 +200,16 @@ type carrier struct {
 	// different) styles; roots are the line box owners to patch
 	swap  map[*css.ComputedStyle]*css.ComputedStyle
 	roots map[*Box]bool
+	// pre is the stamp of the boxes the builder reused (prebuild);
+	// replaced lists the new boxes replaced by old ones then
+	pre      uint32
+	replaced map[*Box]bool
 }
 
 var carryPass atomic.Uint32
+
+// escSeq numbers the escaping-abspos scans of layoutDone (Box.escMark).
+var escSeq atomic.Uint64
 
 // carry replaces subtrees of the new tree nroot by equal subtrees of the
 // old tree oroot and returns the root to use.
@@ -183,8 +219,35 @@ func (t *Tree) carry(nroot, oroot *Box, oldIdx map[*dom.Node]*Box) *Box {
 		pass = carryPass.Add(1)
 	}
 	c := &carrier{t: t, oldIdx: oldIdx, pass: pass, up: map[*Box][]*css.ComputedStyle{}}
+	if p := t.pre; p != nil {
+		c.pre = p.stamp
+		for _, r := range p.roots {
+			// the builder placed these old subtrees already: nothing
+			// in them is carried elsewhere (claimedAbove)
+			r.cpass = pass
+		}
+	}
 	c.match(nroot, oroot, 0)
 	r := c.apply(nroot, false)
+	if p := t.pre; p != nil {
+		// a reused subtree inside a carried old subtree (an old
+		// ancestor matched: the reused one sits at the same place in
+		// it) is a child of its old parent again; the others have a new
+		// parent (dropOuterIFC)
+		for _, rb := range p.roots {
+			back := false
+			for a, n := rb.Parent, 0; len(c.replaced) > 0 && a != nil && n < maxBoxDepth+64; a, n = a.Parent, n+1 {
+				if c.replaced[a] {
+					rb.Parent, rb.inline = rb.oldPar, rb.oldInline
+					back = true
+					break
+				}
+			}
+			if !back {
+				dropOuterIFC(rb)
+			}
+		}
+	}
 	c.patch()
 	t.carried += c.n
 	return r
@@ -201,6 +264,15 @@ func (c *carrier) match(nb, ob *Box, depth int) bool {
 	c.t.tick()
 	nb.reuse, nb.sdiff = nil, false
 	if depth > maxBoxDepth+16 {
+		return false
+	}
+	if c.pre != 0 && nb.prebuilt == c.pre {
+		// a subtree the builder reused: equal to itself (apply checks
+		// its layout context)
+		if nb == ob && c.lang == 0 {
+			nb.reuse = ob
+			return true
+		}
 		return false
 	}
 	eq := ob != nil && c.shallowEq(nb, ob)
@@ -308,11 +380,14 @@ func (c *carrier) shallowEq(nb, ob *Box) bool {
 	}
 	if nb.inline != ob.inline || nb.float != ob.float || nb.abspos != ob.abspos || nb.fixed != ob.fixed ||
 		nb.text != ob.text || nb.symbol != ob.symbol || nb.colSpan != ob.colSpan || nb.rowSpan != ob.rowSpan ||
-		nb.asig != ob.asig || nb.lsig != ob.lsig {
+		nb.asig != ob.asig || nb.lsig != ob.lsig || !sameFL(nb.flStyle, ob.flStyle) {
 		return false
 	}
 	if ob.vert != vertNone || ob.collapsedBorder || ob.mirrored {
 		return false
+	}
+	if ob.kind == kindCell && ob.Style.BorderCollapse == css.BorderCollapseCollapse {
+		return false // its borders come from its neighbours (also when they were zero)
 	}
 	if (nb.repl == nil) != (ob.repl == nil) || nb.repl != nil && !replEq(nb.repl, ob.repl) {
 		return false
@@ -351,6 +426,11 @@ func paintCompatible(a, b *css.ComputedStyle) bool {
 	if a.Visibility != b.Visibility && (a.Visibility == css.VisibilityCollapse || b.Visibility == css.VisibilityCollapse) {
 		return false // collapsed table rows and columns take no space
 	}
+	if (a.BorderCollapse == css.BorderCollapseCollapse || b.BorderCollapse == css.BorderCollapseCollapse) &&
+		(a.BorderTopColor != b.BorderTopColor || a.BorderRightColor != b.BorderRightColor ||
+			a.BorderBottomColor != b.BorderBottomColor || a.BorderLeftColor != b.BorderLeftColor) {
+		return false // collapsed table borders are resolved by the table layout
+	}
 	return fixedCBStyle(a) == fixedCBStyle(b)
 }
 
@@ -367,15 +447,39 @@ func replEq(a, b *replaced) bool {
 // apply performs the replacements decided by match, top-down, checking
 // the layout context of each carried subtree.
 func (c *carrier) apply(nb *Box, unlaid bool) *Box {
+	if c.pre != 0 && nb.prebuilt == c.pre {
+		// an old subtree the builder reused: it keeps its layouts when
+		// its context did not change, else it is laid out as new
+		ok := nb.reuse == nb && !unlaid && c.ctxEq(nb, nb)
+		nb.reuse = nil
+		if ok {
+			c.n++
+		} else {
+			clearLayout(nb, 0)
+		}
+		return nb
+	}
 	if ob := nb.reuse; ob != nil {
 		nb.reuse = nil
-		if !unlaid && ob.cpass != c.pass && c.ctxEq(nb, ob) {
+		if !unlaid && ob.cpass != c.pass && ob.cdesc != c.pass && !c.claimedAbove(ob) && c.ctxEq(nb, ob) {
+			// an old box goes to one place only: neither it nor its
+			// descendants nor its ancestors were carried already
+			for a, n := ob.Parent, 0; a != nil && a.cdesc != c.pass && n < maxBoxDepth+64; a, n = a.Parent, n+1 {
+				a.cdesc = c.pass
+			}
 			ob.cpass = c.pass
 			ob.Parent = nb.Parent
 			ob.depth = nb.depth
+			if c.pre != 0 {
+				if c.replaced == nil {
+					c.replaced = map[*Box]bool{}
+				}
+				c.replaced[nb] = true
+			}
 			if nb.sdiff {
 				c.swapStyles(nb, ob, 0)
 			}
+			dropOuterIFC(ob)
 			c.n++
 			return ob
 		}
@@ -398,10 +502,52 @@ func (c *carrier) apply(nb *Box, unlaid bool) *Box {
 	return nb
 }
 
+// dropOuterIFC forgets the inline formatting context root that carried
+// box r (and its inline descendants) belonged to at its old place: its new
+// parent is laid out afresh, and sets it again when r is still in an IFC
+// (collectInline). A stale root would paint r's old fragments (inlineLayer).
+func dropOuterIFC(r *Box) {
+	outer := r.ifcRoot
+	if outer == nil {
+		return
+	}
+	r.ifcRoot = nil
+	if r.kind != kindInline {
+		return
+	}
+	stack := append(make([]*Box, 0, 16), r.Kids...)
+	for n := 0; len(stack) > 0 && n < maxBoxes; n++ {
+		x := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if x.ifcRoot == outer {
+			x.ifcRoot = nil
+		}
+		if x.kind == kindInline {
+			stack = append(stack, x.Kids...)
+		}
+	}
+}
+
+// claimedAbove reports whether an ancestor of old box ob was carried in
+// this carry pass.
+func (c *carrier) claimedAbove(ob *Box) bool {
+	for a, n := ob.Parent, 0; a != nil && n < maxBoxDepth+64; a, n = a.Parent, n+1 {
+		if a.cpass == c.pass {
+			return true
+		}
+	}
+	return false
+}
+
 // ctxEq reports whether old box ob, carried to nb's place, has the same
 // layout context: what the layout of its subtree reads from outside it.
 func (c *carrier) ctxEq(nb, ob *Box) bool {
 	np, op := nb.Parent, ob.Parent
+	obInline := ob.inline
+	if nb == ob {
+		// reused by the builder: its old context is where it was
+		op, obInline = ob.oldPar, ob.oldInline
+	}
 	if (np == nil) != (op == nil) {
 		return false
 	}
@@ -424,7 +570,7 @@ func (c *carrier) ctxEq(nb, ob *Box) bool {
 		}
 	}
 	// ::first-line from ancestors (firstLineStyle)
-	return sameWalk(firstLineWalk(nb), firstLineWalk(ob))
+	return sameWalk(firstLineWalk(nb), firstLineWalkAt(ob, op, obInline))
 }
 
 // ctxStyleEq compares the parent style properties read by a child's
@@ -477,11 +623,16 @@ func sameStyles(a, b []*css.ComputedStyle) bool {
 
 // firstLineWalk returns the ancestors of b that firstLineStyle visits when
 // it walks up from a box inside b (nil when the walk stops at b).
-func firstLineWalk(b *Box) []*Box {
+func firstLineWalk(b *Box) []*Box { return firstLineWalkAt(b, b.Parent, b.inline) }
+
+// firstLineWalkAt is firstLineWalk for b as a child of p, inline or not.
+func firstLineWalkAt(b, p *Box, inline bool) []*Box {
 	var out []*Box
 	for depth := 0; b != nil && depth < 32; depth++ {
-		p := b.Parent
-		if p == nil || !p.isBlockContainer() || b.inline || !b.inFlow() {
+		if depth > 0 {
+			p, inline = b.Parent, b.inline
+		}
+		if p == nil || !p.isBlockContainer() || inline || !b.inFlow() {
 			return out
 		}
 		for _, c := range p.Kids {
@@ -503,7 +654,7 @@ func sameWalk(a, b []*Box) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].Node != b[i].Node || a[i].Style != b[i].Style || a[i].anon != b[i].anon || a[i].pseudo != b[i].pseudo {
+		if a[i].Node != b[i].Node || a[i].Style != b[i].Style || a[i].anon != b[i].anon || a[i].pseudo != b[i].pseudo || !sameFL(a[i].flStyle, b[i].flStyle) {
 			return false
 		}
 	}
@@ -537,6 +688,7 @@ func (l *lctx) cachedLayout(b *Box, f *bfc, cbH, forcedH float64) (blockResult, 
 	l.hits++
 	b.H, b.baseline, b.hasBase = e.h, e.base, e.hasBase
 	b.ipass = l.pass
+	e.hit = l.pass
 	l.replayEsc(b)
 	return e.res, true
 }
@@ -547,11 +699,19 @@ func (l *lctx) cachedLayout(b *Box, f *bfc, cbH, forcedH float64) (blockResult, 
 // layout: layout code reads a child's previous size before laying it out
 // again (block.go: the float band of a BFC root), which a fresh box has
 // as zero. A box whose layout completed in this pass (ipass), or that
-// lies inside such a box or a reused subtree, holds current geometry.
+// lies inside such a box or a reused subtree (for an abspos box: inside
+// its containing block), holds current geometry.
 func (l *lctx) freshKids(b *Box) {
-	for x, n := b, 0; x != nil && n < maxBoxDepth+64; x, n = x.Parent, n+1 {
+	for x, n := b, 0; x != nil && n < maxBoxDepth+64; n++ {
 		if x.ipass == l.pass {
 			return
+		}
+		if x.abspos {
+			// laid out by its containing block (after the boxes in
+			// between, the initial one after the root)
+			x = absCB(x)
+		} else {
+			x = x.Parent
 		}
 	}
 	var reset func(p *Box, depth int)
@@ -561,14 +721,89 @@ func (l *lctx) freshKids(b *Box) {
 				continue
 			}
 			k.X, k.Y, k.W, k.H = 0, 0, 0, 0
-			if k.kind == kindInline && depth < maxBoxDepth {
-				reset(k, depth+1)
+			if laidOut(k) {
+				l.resetList = append(l.resetList, k)
+			} else if depth < maxBoxDepth {
+				reset(k, depth+1) // laid out by b's layout
 			}
 		}
 	}
 	reset(b, 0)
 	if m := b.marker; m != nil && m.ipass != l.pass {
 		m.X, m.Y, m.W, m.H = 0, 0, 0, 0
+	}
+}
+
+// laidOut reports boxes that layoutInside lays out (the others get their
+// geometry from their parent's layout).
+func laidOut(b *Box) bool {
+	switch b.kind {
+	case kindBlock, kindReplaced, kindFlex, kindGrid, kindTableWrapper, kindCell:
+		return true
+	}
+	return false
+}
+
+// clearUnlaid gives the boxes that freshKids reset but this pass never
+// laid out (an absolutely positioned box whose containing block does not
+// lay it out, ...) the state of fresh boxes, subtree included.
+func (l *lctx) clearUnlaid() {
+	for _, b := range l.resetList {
+		if b.ipass != l.pass {
+			clearLayout(b, 0)
+		}
+	}
+	l.resetList = l.resetList[:0]
+	// replayed escaping abspos boxes that no layout of their containing
+	// block took (one that does not lay out abspos boxes: internal table
+	// boxes) are fresh boxes too, unless the layout of the containing
+	// block, or of a box around it, was reused: it covers them (a
+	// measurement replayed them before)
+	for _, c := range l.replayed {
+		if c.ipass == l.pass {
+			continue
+		}
+		covered := false
+		for x, n := absCB(c), 0; x != nil && n < maxBoxDepth+64; x, n = x.Parent, n+1 {
+			if x.lc != nil && x.lc.hit == l.pass {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			clearLayout(c, 0)
+		}
+	}
+	l.replayed = l.replayed[:0]
+}
+
+func clearLayout(b *Box, depth int) {
+	b.X, b.Y, b.W, b.H = 0, 0, 0, 0
+	b.margin, b.border, b.padding = fc.Edges{}, fc.Edges{}, fc.Edges{}
+	b.lines, b.ifc, b.baseline, b.hasBase = nil, nil, 0, false
+	b.mc, b.vmat, b.mirrored = nil, geom.Matrix{}, false
+	b.gridAbs, b.gridCols, b.gridRows = nil, nil, nil
+	b.tableRes, b.cellShift, b.collapsedBorder = nil, 0, false
+	if depth > 0 {
+		// the static position of a box that is not laid out is still
+		// the one its parent's layout (it ran) gave it
+		b.staticX, b.staticY = 0, 0
+	}
+	b.relX, b.relY = 0, 0
+	b.sbW, b.sbH, b.scrollW, b.scrollH, b.ovfl = 0, 0, 0, 0, geom4{}
+	b.mmGen, b.mmGen2, b.lastCBW = 0, 0, 0
+	b.memo, b.lc = nil, nil
+	if r := b.repl; r != nil {
+		r.sized, r.natW, r.natH, r.hasW, r.hasH, r.ratio = false, 0, 0, false, false, 0
+	}
+	if depth > maxBoxDepth {
+		return
+	}
+	for _, k := range b.Kids {
+		clearLayout(k, depth+1)
+	}
+	if b.marker != nil {
+		clearLayout(b.marker, depth+1)
 	}
 }
 
@@ -580,6 +815,16 @@ func (l *lctx) replayEsc(b *Box) {
 	}
 	for _, c := range b.lc.esc {
 		l.registerAbs(c)
+		l.replayed = append(l.replayed, c)
+	}
+}
+
+// logEsc records, for the layouts in progress (layoutDone), that b's
+// escaping abspos descendants belong to them: a memo hit in this pass
+// does not register them again (the earlier layout did).
+func (l *lctx) logEsc(b *Box) {
+	if b.lc != nil {
+		l.absLog = append(l.absLog, b.lc.esc...)
 	}
 }
 
@@ -600,6 +845,7 @@ func (l *lctx) layoutStart(b *Box, f *bfc) layoutMark {
 	l.freshKids(b)
 	b.inLay++
 	m := layoutMark{log: len(l.absLog), degraded: l.degraded, floats: -1, pend: len(l.pend)}
+	l.active = append(l.active, m.pend)
 	if f != nil {
 		m.floats = len(f.floats)
 	}
@@ -607,6 +853,9 @@ func (l *lctx) layoutStart(b *Box, f *bfc) layoutMark {
 }
 
 func (l *lctx) layoutDone(b *Box, f *bfc, cbH, forcedH float64, res blockResult, m layoutMark) {
+	if n := len(l.active); n > 0 {
+		l.active = l.active[:n-1]
+	}
 	l.settlePending(m.pend)
 	b.inLay--
 	b.ipass = l.pass
@@ -616,16 +865,14 @@ func (l *lctx) layoutDone(b *Box, f *bfc, cbH, forcedH float64, res blockResult,
 		b.lc = e
 	}
 	e.esc = e.esc[:0]
-	for _, c := range l.absLog[m.log:] {
-		if cb := absCB(c); cb != b && !isDescendant(cb, b) {
-			dup := false
-			for _, x := range e.esc {
-				if x == c {
-					dup = true
-					break
-				}
+	if log := l.absLog[m.log:]; len(log) > 0 {
+		stamp := escSeq.Add(1)
+		for _, c := range log {
+			if c.escMark == stamp {
+				continue // listed already
 			}
-			if !dup {
+			c.escMark = stamp
+			if cb := absCB(c); cb != b && !isDescendant(cb, b) {
 				e.esc = append(e.esc, c)
 			}
 		}
@@ -652,19 +899,28 @@ func (l *lctx) settlePending(from int) {
 	}
 	for i := from; i < len(l.pend); i++ {
 		b := l.pend[i]
-		if !b.pend || b.lcur == 0 {
+		if !b.pend || b.memo == nil || b.memo.cur == 0 {
 			b.pend = false
 			continue
 		}
 		b.pend = false
-		e := b.lcache[b.lcur-1]
-		cur := b.lcur
+		e := b.memo.cache[b.memo.cur-1]
+		cur := b.memo.cur
 		x, y := b.X, b.Y
 		(&item{l: l, b: b}).layout(e.w, e.h, e.cbW, b.pendCBH)
 		b.X, b.Y = x, y
-		b.lcur = cur
+		b.memo.cur = cur
 	}
 	l.pend = l.pend[:from]
+}
+
+// settleBeforeAbs materializes the pending measurements of the layout in
+// progress before it lays out the abspos boxes of cb (layoutAbsFor):
+// their layouts register abspos boxes and move them.
+func (l *lctx) settleBeforeAbs(cb *Box) {
+	if cb != nil && len(l.active) > 0 {
+		l.settlePending(l.active[len(l.active)-1])
+	}
 }
 
 // touchUp records that the subtree of b changed outside b's own layout
@@ -700,8 +956,7 @@ func invalidateUp(b *Box) {
 		if x.lc != nil {
 			x.lc.valid = false
 		}
-		x.lcache = [6]layoutCacheEntry{}
-		x.lcur = 0
+		x.memo = nil
 	}
 }
 
@@ -717,6 +972,9 @@ func (t *Tree) pruneGutters() bool {
 			continue
 		}
 		b := t.boxOf[n]
+		if b != nil && b.kind == kindTableWrapper {
+			b = tableGrid(b) // the grid box scrolls (collectGutters)
+		}
 		if b == nil {
 			continue // unused
 		}
@@ -799,6 +1057,58 @@ func replSig(n *dom.Node, k replKind) uint32 {
 	return h
 }
 
+// incrSigs records what the carry-over compares of element n's box b
+// beyond its style: attributes, and the ::first-line style it gives its
+// first line (firstLineStyle reads it during layout).
+func (bd *builder) incrSigs(b *Box, n *dom.Node) {
+	b.asig, b.lsig = attrSigs(n)
+	b.src = b.Style
+	if bd.r != nil {
+		if ps := bd.r.PseudoStyle(n, css.PseudoFirstLine); ps != nil && pseudoMatches(bd.r, n, css.PseudoFirstLine) {
+			b.flStyle = ps
+		}
+		if b.Style != nil && b.Style == bd.r.Style(n) {
+			// the element's principal box: what the builder's reuse
+			// of its subtree compares (prebuild)
+			b.psig = pseudoSig(bd.r, n, b.Style, b.flStyle)
+			b.csig = childSig(n)
+		}
+	}
+}
+
+// sameFL compares recorded ::first-line styles.
+func sameFL(a, b *css.ComputedStyle) bool {
+	return a == b || a != nil && b != nil && css.DiffStyles(a, b) == 0
+}
+
+// propClones memoizes the root and body styles of overflow propagation
+// (propagateOverflow) by their sources, so that they keep their pointers
+// from one layout to the next while the sources do.
+type propClones struct {
+	root, body, rs, nb *css.ComputedStyle
+}
+
+// propagated returns the root style cs with the body's overflow and the
+// body style bs with overflow: visible.
+func (bd *builder) propagated(cs, bs *css.ComputedStyle) (rs, nb *css.ComputedStyle) {
+	if t := bd.t; t != nil {
+		for _, p := range [2]propClones{t.prop, t.prevProp} {
+			if p.root == cs && p.body == bs && p.rs != nil {
+				t.prop = p
+				return p.rs, p.nb
+			}
+		}
+	}
+	rs = cs.Clone()
+	rs.OverflowX, rs.OverflowY = bs.OverflowX, bs.OverflowY
+	nb = bs.Clone()
+	nb.OverflowX, nb.OverflowY = css.OverflowVisible, css.OverflowVisible
+	if t := bd.t; t != nil {
+		t.prop = propClones{cs, bs, rs, nb}
+	}
+	return rs, nb
+}
+
 // anonKey identifies an anonymous box style: anonStyle(parent, d).
 type anonKey struct {
 	parent *css.ComputedStyle
@@ -858,6 +1168,7 @@ func (c *carrier) swapStyles(nb, ob *Box, depth int) {
 		}
 		c.swap[ob.Style] = nb.Style
 		ob.Style = nb.Style
+		ob.src = nb.src
 		// the fragments of ob are in the lines of its IFC root (inline
 		// boxes, text, atomic inlines), and in its own (block
 		// containers, outside markers)
@@ -913,4 +1224,51 @@ func (c *carrier) patch() {
 			}
 		}
 	}
+}
+
+// lazyDisplayList prepares the display list of a new layout: the spatial
+// and clip nodes and the absolute positions of the boxes, which geometry
+// queries read, now; the items, which only painting and hit testing read,
+// on first use (displayList). A script that changes styles and reads
+// geometry in a loop (forced layouts) then never builds them.
+func (t *Tree) lazyDisplayList() {
+	if t.Root == nil {
+		t.buildDisplayList()
+		t.dlLazy = false
+		return
+	}
+	db := &dlBuilder{t: t}
+	db.rootSp = &spatial{kind: spRoot, t: t}
+	db.fixedSp = &spatial{kind: spFixed, parent: db.rootSp, t: t}
+	db.assign()
+	t.dlLazy = true
+}
+
+// displayList returns the display list, building it when needed.
+func (t *Tree) displayList() *displayList {
+	if t.dlLazy {
+		t.dlLazy = false
+		func() {
+			defer func() {
+				if e := recover(); e != nil {
+					t.dl = nil // never propagate a panic from layout
+				}
+			}()
+			t.buildDisplayList()
+		}()
+	}
+	return t.dl
+}
+
+// ReuseStats reports what the layout of t reused: subtrees carried over
+// from the previous tree (of which the builder did not build reused
+// ones again), and layouts answered from the layout cache.
+func (t *Tree) ReuseStats() (carried, reused, hits int) {
+	if t == nil {
+		return 0, 0, 0
+	}
+	if t.lc != nil {
+		hits = t.lc.hits
+	}
+	return t.carried, t.reused, hits
 }

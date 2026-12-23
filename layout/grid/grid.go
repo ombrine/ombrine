@@ -284,6 +284,12 @@ func (g *grid) colAxItems() []axItem {
 		m, _ := fc.Margins(cs, -1)
 		mh := m.H()
 		lo, hi := fc.MinMaxWidth(cs, -1, bpH)
+		if _, kw := contentKeywordSize(cs.MinWidth, 0, 0); kw {
+			// min-width: min-content / max-content / fit-content
+			mn, mx := g.contentWidths(it, fc.Indefinite)
+			lk, _ := contentKeywordSize(cs.MinWidth, mn, mx)
+			lo = math.Max(lk, bpH)
+		}
 		a := axItem{s: it.c0, e: it.c1, bpm: mh + bpH, minSpec: -1, autoOK: !scrollable(cs.OverflowX)}
 		w, ok := fc.Width(cs, -1, bpH)
 		if !ok && cs.Width.IsAuto() {
@@ -301,6 +307,12 @@ func (g *grid) colAxItems() []axItem {
 			a.prefFixed = true
 		} else {
 			mn, mx := g.contentWidths(it, fc.Indefinite)
+			if cw, ok := fc.CompressedMinContent(it.it); ok {
+				// compressible replaced element (CSS Sizing 3 §5.2.2):
+				// both its min-content contribution and its content size
+				// suggestion are compressed (Blink, Gecko)
+				mn = math.Min(cw, mx)
+			}
 			switch cs.Width.Unit {
 			case css.UnitMinContent:
 				mx = mn
@@ -310,6 +322,13 @@ func (g *grid) colAxItems() []axItem {
 			a.minC = fc.ClampSize(mn, lo, hi) + mh
 			a.maxC = fc.ClampSize(mx, lo, hi) + mh
 			a.sugg = math.Max(math.Min(mn, hi), bpH) + mh
+			switch cs.Width.Unit {
+			case css.UnitMinContent, css.UnitMaxContent, css.UnitFitContent:
+				// a preferred size that neither behaves as auto nor
+				// depends on the grid area: the minimum contribution is
+				// the min-content contribution (§6.6)
+				a.prefFixed = true
+			}
 		}
 		if !cs.MinWidth.IsAuto() {
 			a.minSpec = lo + mh
@@ -317,6 +336,19 @@ func (g *grid) colAxItems() []axItem {
 		out[k] = a
 	}
 	return out
+}
+
+// contentKeywordSize resolves a min-content, max-content or fit-content
+// size keyword l from the item's border-box min-/max-content widths
+// (fit-content under an indefinite available size is max-content).
+func contentKeywordSize(l css.Length, mn, mx float64) (float64, bool) {
+	switch l.Unit {
+	case css.UnitMinContent:
+		return mn, true
+	case css.UnitMaxContent, css.UnitFitContent:
+		return mx, true
+	}
+	return 0, false
 }
 
 // sizeCols runs column sizing and returns the total size (tracks + gaps).
@@ -372,6 +404,12 @@ func (g *grid) layout() fc.ContainerResult {
 	contentH := c.ContentH
 	if contentH < 0 {
 		contentH = fc.Clamp(fc.ClampSize(sumRows, c.MinH, c.MaxH))
+		if g.resolvePctRows(contentH) {
+			// percentage rows behaved as auto for the intrinsic height and
+			// now resolve against it (CSS Grid §7.2.1)
+			rs = &sizer{tr: g.rows, items: rax, gap: g.rowGap, constraint: cLayout, avail: contentH, minAvail: contentH, maxAvail: contentH}
+			rs.run(isStretchContent(g.cs.AlignContent))
+		}
 	}
 	rowPos := trackPositions(g.rows, g.rowGap, contentH, g.cs.AlignContent, false, false)
 
@@ -385,7 +423,45 @@ func (g *grid) layout() fc.ContainerResult {
 	}
 	first, last := g.containerBaselines()
 	return fc.ContainerResult{ContentH: contentH, Baseline: first, LastBaseline: last, AbsArea: g.absAreaFunc(colPos, rowPos),
-		Columns: trackSizes(g.cols), Rows: trackSizes(g.rows)}
+		Columns: trackSizes(g.cols), Rows: trackSizes(g.rows),
+		ColumnNames: lineNamesFor(g.colT, g.colBase, len(g.cols)), RowNames: lineNamesFor(g.rowT, g.rowBase, len(g.rows))}
+}
+
+// lineNamesFor lists the track-list line names of the n+1 lines of n
+// tracks starting at explicit coordinate base (implicit lines: none).
+func lineNamesFor(t *axisTemplate, base, n int) [][]string {
+	if len(t.lines) == 0 {
+		return nil
+	}
+	out := make([][]string, n+1)
+	for i := range out {
+		if k := i + base; k >= 0 && k < len(t.lines) {
+			out[i] = t.lines[k]
+		}
+	}
+	return out
+}
+
+// resolvePctRows rebuilds the row tracks whose sizing functions hold
+// percentages against the now known content height h, and the row gap if
+// it is a percentage. It reports whether anything changed.
+func (g *grid) resolvePctRows(h float64) bool {
+	changed := false
+	for i := range g.rows {
+		ts := g.rowT.sizeAt(i + g.rowBase)
+		if !ts.Min.HasPercent() && !ts.Max.HasPercent() {
+			continue
+		}
+		collapsed := g.rows[i].collapsed
+		g.rows[i] = makeTrack(ts, h)
+		g.rows[i].collapsed = collapsed
+		changed = true
+	}
+	if g.cs.RowGap.HasPercent() {
+		g.rowGap = fc.Gap(g.cs.RowGap, h)
+		changed = true
+	}
+	return changed
 }
 
 // trackSizes returns the used sizes of tracks.

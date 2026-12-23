@@ -371,7 +371,10 @@ func (l *lctx) natural(b *Box) *replaced {
 				}
 			}
 		}
-	case replIframe, replEmbed:
+	case replIframe:
+		set(300, 150)
+		r.ratio = 0 // iframes have a default size but no natural ratio
+	case replEmbed:
 		set(300, 150)
 	case replAudio:
 		set(300, 54)

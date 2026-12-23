@@ -606,18 +606,6 @@ func (vm *vm) run1() (Value, error) {
 				goto throw
 			}
 			pc += 2
-		case opDeclareEvalFuncB:
-			var ok bool
-			if ok, err = vm.declareEvalAnnexB(f.env, code.names[insns[pc+1]].name); err != nil {
-				goto throw
-			}
-			vm.push(Bool(ok))
-			pc += 2
-		case opPutEvalAnnexB:
-			if err = vm.putEvalAnnexB(f.env, code.names[insns[pc+1]].name, vm.pop()); err != nil {
-				goto throw
-			}
-			pc += 2
 		case opPutEvalFunc:
 			var v Value
 			v = vm.pop()
@@ -2189,6 +2177,18 @@ func (vm *vm) run1() (Value, error) {
 				}
 			}
 			pc = t
+		case opDeclareEvalFuncB:
+			var ok bool
+			if ok, err = vm.declareEvalAnnexB(f.env, code.names[insns[pc+1]].name); err != nil {
+				goto throw
+			}
+			vm.push(Bool(ok))
+			pc += 2
+		case opPutEvalAnnexB:
+			if err = vm.putEvalAnnexB(f.env, code.names[insns[pc+1]].name, vm.pop()); err != nil {
+				goto throw
+			}
+			pc += 2
 		default:
 			err = rt.newError(GenericError, "internal error: bad opcode %d", op)
 			goto throw

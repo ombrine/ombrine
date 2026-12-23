@@ -227,6 +227,11 @@ func (ds *docState) frameInserted(el *dom.Node) {
 	// browsers (a form submitted to a just-appended frame must not see
 	// that load later). The posted parse task then finds it done.
 	if ds.frameNavs[el] == nil && ds.frames[el] == child && !child.unloaded {
+		// the element's onload content attribute must be registered
+		// first (the window's mutation hook runs after ours)
+		if sh, ok := ds.win.(interface{ ScanHandlers(*dom.Node) }); ok {
+			sh.ScanHandlers(el)
+		}
 		child.parseStep()
 	}
 }

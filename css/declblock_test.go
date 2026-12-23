@@ -141,7 +141,7 @@ func TestShorthandExpansion(t *testing.T) {
 		{"grid-area: a", map[string]string{"grid-row-start": "a", "grid-column-start": "a", "grid-row-end": "a", "grid-column-end": "a"}},
 		{"grid-area: 1 / 2", map[string]string{"grid-row-end": "auto", "grid-column-end": "auto"}},
 		{"grid-row: span 2 / 5", map[string]string{"grid-row-start": "span 2", "grid-row-end": "5"}},
-		{"grid: auto-flow dense 40px / 1fr 1fr", map[string]string{"grid-auto-flow": "row dense", "grid-auto-rows": "40px", "grid-template-columns": "1fr 1fr"}},
+		{"grid: auto-flow dense 40px / 1fr 1fr", map[string]string{"grid-auto-flow": "dense", "grid-auto-rows": "40px", "grid-template-columns": "1fr 1fr"}},
 		{"grid: 100px 1fr / 50px 1fr", map[string]string{"grid-template-rows": "100px 1fr", "grid-template-columns": "50px 1fr", "grid-auto-flow": "row"}},
 		{"grid-template: [a] 'x' 10px [b] / auto", map[string]string{"grid-template-areas": "\"x\"", "grid-template-columns": "auto"}},
 		{"list-style: none square", map[string]string{"list-style-type": "square", "list-style-image": "none"}},

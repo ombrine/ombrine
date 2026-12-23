@@ -54,14 +54,20 @@ func (l *lctx) contentWidths(b *Box, cbW float64) (float64, float64) {
 		savedP := b.padding
 		savedM := b.margin
 		l.resolveEdges(b, math.Max(cbW, 0))
-		w, _ := l.replacedSize(b, cbW, -1)
+		sizeCBW := cbW
+		if b.Style.Width.HasPercent() {
+			sizeCBW = -1 // a percentage width behaves as auto here
+		}
+		w, _ := l.replacedSize(b, sizeCBW, -1)
 		b.border, b.padding, b.margin = saved, savedP, savedM
-		if b.Style.Width.HasPercent() || b.Style.MaxWidth.HasPercent() {
-			// percentage-sized replaced elements contribute 0 to min-content
-			mn = 0
-			mx = w
-		} else {
-			mn, mx = w, w
+		// the min-content size of a replaced element is its natural size
+		// even when it is compressible (contribution applies that, and
+		// the flex automatic minimum uses this size, as in Blink). Form
+		// controls with a percentage width have a compressed min-content
+		// size there too.
+		mn, mx = w, w
+		if cw, ok := compressedMin(b); ok && compressibleControl(b.repl.kind) {
+			mn = math.Min(compressedClamp(b.Style, cw), mx)
 		}
 		l.storeMM(b, cbW, mn, mx)
 		return mn, mx
@@ -150,8 +156,8 @@ func (l *lctx) contribution(c *Box, cbW float64) (float64, float64) {
 	}
 	if c.kind == kindTableWrapper || c.kind == kindReplaced {
 		mn, mx := l.contentWidths(c, cbW)
-		if c.kind == kindReplaced && cs.Width.HasPercent() {
-			return m, mx + m
+		if w, ok := compressedMin(c); ok {
+			mn = math.Min(compressedClamp(cs, w), mx)
 		}
 		return mn + m, mx + m
 	}
@@ -177,6 +183,64 @@ func (l *lctx) contribution(c *Box, cbW float64) (float64, float64) {
 	mn = fc.ClampSize(mn, lo, hi)
 	mx = fc.ClampSize(mx, lo, hi)
 	return mn + m, mx + m
+}
+
+// compressedMin returns the border-box min-content contribution of a
+// compressible replaced element (CSS Sizing 3 §5.2.2), before min/max-width
+// and margins; ok=false when b is not compressible. This follows Blink:
+// images, video, iframes, canvas, svg, ... are compressible when width or
+// max-width is a percentage (calc() included) and then contribute only
+// their border and padding. Text inputs, selects, textareas and the other
+// non-button form controls are compressible only through width, whose
+// percentages then resolve against zero. Buttons, checkboxes and radio
+// buttons keep their content-based contribution.
+func compressedMin(b *Box) (float64, bool) {
+	if b.kind != kindReplaced || b.repl == nil {
+		return 0, false
+	}
+	cs := b.Style
+	bp := fc.Border(cs).H() + fc.Padding(cs, 0).H()
+	switch k := b.repl.kind; {
+	case k == replButton || k == replCheckbox || k == replRadio:
+		return 0, false
+	case compressibleControl(k):
+		if !cs.Width.HasPercent() {
+			return 0, false
+		}
+		w, ok := fc.Width(cs, 0, bp)
+		if !ok {
+			w = bp
+		}
+		return clampf(math.Max(w, bp)), true
+	}
+	if cs.Width.HasPercent() || cs.MaxWidth.HasPercent() {
+		return clampf(bp), true
+	}
+	return 0, false
+}
+
+// compressibleControl reports the form controls that are compressible
+// through a percentage width.
+func compressibleControl(k replKind) bool {
+	switch k {
+	case replTextInput, replRange, replColor, replFile, replSelect, replTextarea, replMeter, replProgress:
+		return true
+	}
+	return false
+}
+
+// compressedClamp applies min-width and (non-percentage) max-width to a
+// compressed border-box min-content contribution w.
+func compressedClamp(cs *css.ComputedStyle, w float64) float64 {
+	bp := fc.Border(cs).H() + fc.Padding(cs, 0).H()
+	lo, hi := fc.MinMaxWidth(cs, -1, bp)
+	if cs.MinWidth.HasPercent() {
+		lo = bp
+	}
+	if cs.MaxWidth.HasPercent() {
+		hi = math.Inf(1)
+	}
+	return fc.ClampSize(w, lo, hi)
 }
 
 // ifcMinMax returns the min-content / max-content widths of the inline

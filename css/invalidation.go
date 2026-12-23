@@ -167,6 +167,15 @@ type RuleFeatureSet struct {
 	hasAdjacent bool // an argument uses "+": inserting or removing any element can break or make adjacency
 	hasAnyMut   bool // an argument uses untracked features (structural pseudo-classes, ...): any mutation can flip anchors
 
+	// structural pseudo-classes: pos[PosForward] for those counting from
+	// the start (:first-child, :nth-child, :*-of-type, :only-*), whose
+	// result changes for following siblings of an inserted or removed
+	// element, pos[PosBackward] for those counting from the end;
+	// posAll[d] is set when not only the adjacent element sibling can
+	// change (:nth-*, :*-of-type).
+	pos    [2]*StateInvalidation
+	posAll [2]bool
+
 	full     bool // gave up (depth/budget): every change is a full invalidation
 	budget   int
 	seen     map[*Stylesheet]bool
@@ -556,6 +565,29 @@ func (f *RuleFeatureSet) addState(s ElementState, set *InvalidationSet, c *compo
 	st.add(c, set)
 }
 
+// Positional directions for ForPosition.
+const (
+	PosForward  = 0 // depends on preceding siblings
+	PosBackward = 1 // depends on following siblings
+)
+
+// ForPosition returns the invalidation sets of the structural
+// pseudo-classes of direction dir (PosForward, PosBackward), nil when no
+// selector uses them, and whether siblings other than the adjacent
+// element can change (otherwise only the nearest element sibling of a
+// change can gain or lose :first-child/:last-child/:only-child).
+func (f *RuleFeatureSet) ForPosition(dir int) (*StateInvalidation, bool) {
+	return f.pos[dir], f.posAll[dir]
+}
+
+func (f *RuleFeatureSet) addPos(dir int, all bool, set *InvalidationSet, c *compound) {
+	if f.pos[dir] == nil {
+		f.pos[dir] = &StateInvalidation{}
+	}
+	f.pos[dir].add(c, set)
+	f.posAll[dir] = f.posAll[dir] || all
+}
+
 func (f *RuleFeatureSet) addSimple(x *simple, set *InvalidationSet, c *compound, depth int) {
 	if depth > maxSelectorDepth+4 {
 		f.full = true
@@ -589,7 +621,26 @@ func (f *RuleFeatureSet) addSimple(x *simple, set *InvalidationSet, c *compound,
 			w := set.widen(false)
 			f.addAttr("lang", w)
 			f.addAttr("dir", w)
+		case pcFirstChild:
+			f.addPos(PosForward, false, set, c)
+		case pcLastChild:
+			f.addPos(PosBackward, false, set, c)
+		case pcOnlyChild:
+			f.addPos(PosForward, false, set, c)
+			f.addPos(PosBackward, false, set, c)
+		case pcFirstOfType, pcNthOfType:
+			f.addPos(PosForward, true, set, c)
+		case pcLastOfType, pcNthLastOfType:
+			f.addPos(PosBackward, true, set, c)
+		case pcOnlyOfType:
+			f.addPos(PosForward, true, set, c)
+			f.addPos(PosBackward, true, set, c)
 		case pcNot, pcIs, pcWhere, pcNthChild, pcNthLastChild:
+			if x.pc == pcNthChild {
+				f.addPos(PosForward, true, set, c)
+			} else if x.pc == pcNthLastChild {
+				f.addPos(PosBackward, true, set, c)
+			}
 			f.addArgs(x.sub, set, depth)
 		case pcHostFn, pcHostContext:
 			// the argument is matched against the host (or its
@@ -653,6 +704,11 @@ func (f *RuleFeatureSet) addNesting(l SelectorList, set *InvalidationSet, depth 
 	}
 	for k := range nf.set.states {
 		f.addState(k, use, nil)
+	}
+	for d, st := range nf.set.pos {
+		if st != nil {
+			f.addPos(d, nf.set.posAll[d], use, nil)
+		}
 	}
 	if nf.set.usesHas {
 		// the parent list's :has() features with their own positions

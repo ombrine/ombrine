@@ -1319,6 +1319,7 @@ func expandGridTemplate(p *vcur) (tokMap, bool) {
 					return nil, false
 				}
 			}
+			prev := state
 			switch state {
 			case 0, 4:
 				state = 1
@@ -1330,9 +1331,20 @@ func expandGridTemplate(p *vcur) (tokMap, bool) {
 			default:
 				return nil, false
 			}
+			// the names after a row and before the next one form one
+			// <line-names>; empty ones serialize to nothing
+			if len(trimWS(c.Children)) == 0 {
+				continue
+			}
+			if prev == 4 && len(rows) > 0 && rows[len(rows)-1].Type == LeftBracketToken {
+				last := rows[len(rows)-1]
+				last.Children = append(append(append([]ComponentValue{}, last.Children...), ws), c.Children...)
+				rows[len(rows)-1] = last
+				continue
+			}
 			rows = append(rows, ws, c)
 		default:
-			if state != 2 || (c.Type == FunctionToken && strings.EqualFold(c.Value, "repeat")) {
+			if state != 2 || (c.Type == FunctionToken && strings.EqualFold(c.Value, "repeat")) || c.IsIdent("none") {
 				return nil, false
 			}
 			rows = append(rows, ws, c)
@@ -1354,6 +1366,10 @@ func expandGridTemplate(p *vcur) (tokMap, bool) {
 	m[pid("grid-template-rows")] = trimWS(rows)
 	m[pid("grid-template-areas")] = trimWS(areas)
 	if len(parts) == 2 {
+		// an <explicit-track-list>: not none (nor auto repetition)
+		if c := trimWS(parts[1]); len(c) == 1 && c[0].IsIdent("none") {
+			return nil, false
+		}
 		m[pid("grid-template-columns")] = parts[1]
 	} else {
 		m[pid("grid-template-columns")] = identCV("none")
@@ -1584,18 +1600,18 @@ func serializeShorthand(name string, v map[string]string) string {
 		return g("container-name") + " / " + g("container-type")
 	case "grid-row", "grid-column":
 		a, b := g(propTable[d.longhands[0]].name), g(propTable[d.longhands[1]].name)
-		if b == "auto" || b == a {
+		if gridLineOmittable(a, b) {
 			return a
 		}
 		return a + " / " + b
 	case "grid-area":
 		rs, cs, re, ce := g("grid-row-start"), g("grid-column-start"), g("grid-row-end"), g("grid-column-end")
 		parts := []string{rs, cs, re, ce}
-		if ce == cs || ce == "auto" {
+		if gridLineOmittable(cs, ce) {
 			parts = parts[:3]
-			if re == rs || re == "auto" {
+			if gridLineOmittable(rs, re) {
 				parts = parts[:2]
-				if cs == rs || cs == "auto" {
+				if gridLineOmittable(rs, cs) {
 					parts = parts[:1]
 				}
 			}
@@ -1921,6 +1937,9 @@ func serializeGridTemplate(rows, cols, areas string) string {
 		}
 		return rows + " / " + cols
 	}
+	if rows == "none" || strings.Contains(cols, "repeat(auto-") {
+		return "" // not representable with the string syntax
+	}
 	strs := splitSpaces(areas)
 	parts := splitSpaces(rows)
 	var out []string
@@ -1947,4 +1966,27 @@ func serializeGridTemplate(rows, cols, areas string) string {
 		s += " / " + cols
 	}
 	return s
+}
+
+// gridLineOmittable reports whether the grid line value v may be left out
+// of a grid-row/grid-column/grid-area serialization after from: the
+// omitted value is from when that is a <custom-ident>, else auto
+// (CSS Grid §8.4).
+func gridLineOmittable(from, v string) bool {
+	if gridCustomIdent(from) {
+		return v == from
+	}
+	return v == "auto"
+}
+
+// gridCustomIdent reports a grid line value that is a lone <custom-ident>.
+func gridCustomIdent(v string) bool {
+	if v == "" || v == "auto" || v == "span" || strings.ContainsAny(v, " \t") {
+		return false
+	}
+	c := v[0]
+	if c >= '0' && c <= '9' || c == '+' || c == '.' || c == '-' && len(v) > 1 && v[1] >= '0' && v[1] <= '9' {
+		return false
+	}
+	return true
 }

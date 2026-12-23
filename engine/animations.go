@@ -30,6 +30,7 @@ func (ds *docState) updateAnimations() bool {
 		// timeline: recompute them (and relayout) once
 		ds.res.InvalidateStyles()
 		ds.resGen++
+		ds.animGen++
 	}
 	if !ds.anim.Update(ds.doc, ds.res, time.Since(ds.start)) {
 		return false
@@ -37,6 +38,8 @@ func (ds *docState) updateAnimations() bool {
 	// only the animated elements (and their descendants) are restyled
 	ds.res.InvalidateElements(ds.anim.Dirty())
 	ds.resGen++ // forces relayout and a full repaint
+	// styles only: the layout tree is reused (render.go)
+	ds.animGen++
 	return true
 }
 

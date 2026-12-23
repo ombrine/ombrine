@@ -360,3 +360,17 @@ style/neon_review_test.go, layout/neon_container_test.go, engine/neon_import_tes
   top-level @scope blocks).
 - supports.go: `at-rule(@scope)` answers false (Chromium true), so sites
   like notion apply their `@supports not at-rule(@scope)` fallback copy too.
+- Structural pseudo-classes: `RuleFeatureSet.ForPosition` (forward:
+  :first-child, :nth-child, :*-of-type, :only-*; backward: :last-child,
+  :nth-last-*, :*-of-type, :only-*) indexed like the state sets; style
+  restyles only matching siblings after an insertion or removal. Sibling
+  combinators (+, ~) still drop the following siblings' subtrees on a
+  child-list change (a per-inserted-element sibling set would scope it).
+- Cross-package (webapi): `cssomChanged` (insertRule/deleteRule/
+  selectorText/style edits) calls `Resolver.Invalidate()` plus
+  `Doc.BumpVersion()`, a full restyle per call; CSS-in-JS pages (nytimes:
+  ~1000 insertRule calls during load) pay it repeatedly. Wanted: a style
+  entry point taking the inserted/removed rule, invalidating through that
+  rule's own RuleFeatureSet (Blink's RuleSet diff), with the selector index
+  rebuilt lazily. style caches the feature sets per sheet and notices
+  in-place rule list edits, so only that part is missing.

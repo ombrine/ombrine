@@ -1,0 +1,8 @@
+{
+ "title": "abspos descendants of a grid container (not children) use their grid area as containing block; grid static position",
+ "probes": [
+  {
+   "js": "(function(){var o={};for (const id of [\"a1\",\"a2\",\"b1\",\"b2\"]){const e=document.getElementById(id);o[id]=e.offsetLeft+\",\"+e.offsetTop+\",\"+e.offsetWidth+\",\"+e.offsetHeight};return o})()"
+  }
+ ]
+}

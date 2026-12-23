@@ -32,7 +32,7 @@ func (bd *builder) newBox(n *dom.Node, cs *css.ComputedStyle, kind boxKind) *Box
 	bd.nboxes++
 	b := &Box{Node: n, Style: cs, kind: kind}
 	if n != nil && n.Type == dom.ElementNode {
-		b.asig, b.lsig = attrSigs(n) // incremental.go
+		bd.incrSigs(b, n) // incremental.go
 	}
 	return b
 }
@@ -101,10 +101,7 @@ func (bd *builder) propagateOverflow(root *dom.Node, cs *css.ComputedStyle) *css
 		(bs.OverflowX == css.OverflowVisible && bs.OverflowY == css.OverflowVisible) {
 		return cs
 	}
-	rs := cs.Clone()
-	rs.OverflowX, rs.OverflowY = bs.OverflowX, bs.OverflowY
-	nb := bs.Clone()
-	nb.OverflowX, nb.OverflowY = css.OverflowVisible, css.OverflowVisible
+	rs, nb := bd.propagated(cs, bs) // incremental.go
 	bd.body, bd.bodyStyle = body, nb
 	return rs
 }
@@ -342,7 +339,10 @@ func (bd *builder) addNode(b *Box, c *dom.Node) {
 			bd.counters.leave(c)
 			return
 		}
-		cb := bd.elementBox(c, cs, b)
+		cb := bd.prebuilt(c, cs, b) // prebuild.go: an unchanged subtree of the previous tree
+		if cb == nil {
+			cb = bd.elementBox(c, cs, b)
+		}
 		if cb != nil {
 			b.add(cb)
 			fixDepth(cb)

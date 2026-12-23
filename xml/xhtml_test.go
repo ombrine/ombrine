@@ -198,3 +198,22 @@ func FuzzParseXHTML(f *testing.F) {
 		}, b, charset)
 	})
 }
+
+func TestTemplateContents(t *testing.T) {
+	doc, err := ParseString(`<html xmlns="http://www.w3.org/1999/xhtml"><body><template id="t"><p>a</p><template><b/></template></template></body></html>`, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl, _ := findID(doc, "t")
+	if tpl == nil || tpl.FirstChild != nil || tpl.TemplateContent == nil {
+		t.Fatal("template children not in its contents")
+	}
+	c := tpl.TemplateContent
+	if c.FirstChild == nil || c.FirstChild.LocalName != "p" || c.FirstChild.OwnerDocument == doc {
+		t.Errorf("contents: %v", c.FirstChild)
+	}
+	inner := c.LastChild
+	if inner.FirstChild != nil || inner.TemplateContent == nil || inner.TemplateContent.FirstChild.LocalName != "b" {
+		t.Error("nested template")
+	}
+}

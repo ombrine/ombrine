@@ -963,6 +963,12 @@ func (w *Window) formsSubmit(form, submitter *dom.Node, fromMethod bool) {
 	if form == nil || w.closed || !form.IsConnected() {
 		return
 	}
+	if o := w.docWindow(form); o != nil {
+		// a same-origin frame's form reached through contentDocument:
+		// submitted by its own window (base URL, encoding, navigable)
+		o.formsSubmit(form, submitter, fromMethod)
+		return
+	}
 	if form.UserData(fkConstructing) != nil {
 		return
 	}

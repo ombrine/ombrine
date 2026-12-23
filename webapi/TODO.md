@@ -305,10 +305,58 @@ One headless load each (30 s budget) after the UA/client-hints change
   object lacks `has` (candidates: a setlike/maplike platform object or
   URLSearchParams/Headers/FormData `has(name, value)`); needs a debug
   load with stack traces.
-- stackoverflow.com: still stuck on Cloudflare Turnstile ("Performing
-  security verification"), with `[Cloudflare Turnstile] Unhandled error:
-  Uncaught TypeError` repeating; the message carries no detail, so the
-  missing API is unknown.
+- stackoverflow.com: (fixed 2026-12-23, see below) was stuck on Cloudflare
+  Turnstile with `[Cloudflare Turnstile] Unhandled error: Uncaught
+  TypeError`: the challenge reads `contentWindow.eval` of a
+  `sandbox="allow-same-origin"` iframe, which had no window at all.
+
+## Bot-challenge sites: root causes (dogfix-challenges, 2026-12-23)
+
+Found by tracing every exception, host-object miss and native call of the
+challenge scripts (debug build only) and diffing against Chromium.
+Fixed:
+- Sandboxed frames without allow-scripts had no script window, so
+  `iframe.contentWindow.eval` / `.Function` / builtins were undefined
+  (Cloudflare managed challenge: stackoverflow passes now, ~15-30 s here
+  vs ~3 s in Chromium). The engine now creates the window; scripting stays
+  disabled for that document: `compileSlot` (events.go) does not compile
+  handler attributes of a document with scripting disabled,
+  `ExecuteScript`/`ExecuteModule` refuse, and eval/Function in that realm
+  throw EvalError (`checkCompileStrings`, window.go; Chromium runs them,
+  engine/SECURITY.md). Oracle: js/sandboxed-iframe-realm.
+- `window.name` of a frame was "" instead of its iframe's name attribute,
+  and a cross-origin WindowProxy hid child frames by name
+  (`parent.frames.foo` threw SecurityError; all engines expose them).
+  reCAPTCHA (v2 invisible test key, Enterprise on linkedin) timed out with
+  "reCAPTCHA Timeout"; it issues tokens now (`targetName`,
+  `childByTargetName`, frames.go). Oracle: js/cross-origin-frame-names.
+  Turnstile and hCaptcha test keys already worked.
+- Workers from blob: URLs were not secure contexts, so `crypto.subtle` was
+  undefined there (DataDome's device check digests in a blob worker):
+  netload.IsPotentiallyTrustworthy now judges blob: URLs by their inner
+  URL.
+Not fixed (left for their owners):
+- The cross-window membrane turns functions into native wrappers:
+  `otherWindow.Function.prototype.toString.call(userFn)` gives
+  "function f() { [native code] }" (Chromium: the source text).
+  Fingerprinting scripts use a clean iframe's toString to check functions.
+- Window named access in the parent does not follow a name set from inside
+  the frame (`frames.renamed` after the child's `window.name = 'renamed'`);
+  the cross-origin path (`childByTargetName`) does.
+- APIs these scripts probe that Chromium, Firefox and Safari all have:
+  `document.evaluate` (XPath), `navigator.mediaDevices`
+  (enumerateDevices), `speechSynthesis`, `navigator.credentials`,
+  `HTMLVideoElement.getVideoPlaybackQuality`, `AudioContext` /
+  `OfflineAudioContext`, `MediaSource`. Chrome-only probes (window.chrome,
+  performance.memory, navigator.getBattery, userActivation) are a UA
+  consistency question: the UA claims Chrome.
+- Sites still walled are flagged on the first request, before any script
+  runs (HTTP 401/403 + interstitial for us, no challenge at all for a
+  headful Chromium on the same IP; curl gets the same 401/403): DataDome
+  on fnac.com, sncf-connect.com and reuters.com (the device check then
+  escalates to a CAPTCHA), Akamai Bot Manager on ebay.fr (403 error page).
+  That is the network fingerprint (Go TLS/HTTP2 under a Chrome UA) or IP
+  reputation; not addressed (no fingerprint spoofing).
 
 ## Requests from engine (WebSocket mixed content / HSTS) — done
 

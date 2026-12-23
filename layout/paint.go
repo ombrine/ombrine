@@ -47,7 +47,7 @@ type effect struct {
 // device pixel ratio and the viewport scroll offset; Paint draws in document
 // coordinates.
 func (t *Tree) Paint(c *gfx.Canvas, dirty geom.Rect) {
-	if t == nil || c == nil || t.dl == nil {
+	if t == nil || c == nil || t.displayList() == nil {
 		return
 	}
 	t.paintRange(c, dirty, 0, len(t.dl.items))

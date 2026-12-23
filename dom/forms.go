@@ -340,13 +340,13 @@ func (n *Node) SetValue(v string) error {
 			f := n.formData()
 			f.value = n.sanitizeInputValue(t, v)
 			f.valueDirty = true
-			n.OwnerDocument.bump()
+			n.OwnerDocument.bumpUnrecorded()
 		}
 	case "textarea":
 		f := n.formData()
 		f.value = normalizeNewlines(v)
 		f.valueDirty = true
-		n.OwnerDocument.bump()
+		n.OwnerDocument.bumpUnrecorded()
 	case "select":
 		found := false
 		for _, o := range n.Options() {
@@ -359,7 +359,7 @@ func (n *Node) SetValue(v string) error {
 				f.selected = false
 			}
 		}
-		n.OwnerDocument.bump()
+		n.OwnerDocument.bumpUnrecorded()
 	default:
 		n.SetAttribute("value", v)
 	}
@@ -409,7 +409,7 @@ func (n *Node) ResetFormControl() {
 		}
 		n.formData().needsSelectedness = true
 	}
-	n.OwnerDocument.bump()
+	n.OwnerDocument.bumpUnrecorded()
 }
 
 // Checked returns the checkedness of an input element.
@@ -432,14 +432,14 @@ func (n *Node) SetChecked(v bool) {
 	if v && n.InputType() == "radio" {
 		n.uncheckRadioGroup()
 	}
-	n.OwnerDocument.bump()
+	n.OwnerDocument.bumpUnrecorded()
 }
 
 // setCheckedness changes checkedness without touching the dirty flag
 // (radio group side-effects).
 func (n *Node) setCheckedness(v bool) {
 	n.formData().checked = v
-	n.OwnerDocument.bump()
+	n.OwnerDocument.bumpUnrecorded()
 }
 
 // DefaultChecked reflects the checked content attribute.
@@ -453,7 +453,7 @@ func (n *Node) Indeterminate() bool {
 // SetIndeterminate sets the indeterminate IDL attribute.
 func (n *Node) SetIndeterminate(v bool) {
 	n.formData().indeterminate = v
-	n.OwnerDocument.bump()
+	n.OwnerDocument.bumpUnrecorded()
 }
 
 // RadioGroup returns the radio buttons in n's radio button group (including n).
@@ -663,7 +663,7 @@ func (n *Node) SetSelectedIndex(idx int) {
 		f.selected = i == idx
 		f.selectedDirty = true
 	}
-	n.OwnerDocument.bump()
+	n.OwnerDocument.bumpUnrecorded()
 }
 
 // SelectedOption returns the option at SelectedIndex, or nil.
@@ -732,7 +732,7 @@ func (n *Node) SetSelected(v bool) {
 			}
 		}
 	}
-	n.OwnerDocument.bump()
+	n.OwnerDocument.bumpUnrecorded()
 }
 
 // DefaultSelected reflects the selected content attribute.

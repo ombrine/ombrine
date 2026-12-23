@@ -676,6 +676,25 @@ func (ds *docState) documentOpen() {
 	ds.parseSrc, ds.parsePos = "", 0
 }
 
+// scriptParserClosed runs part of "the end" for a parser created by
+// document.open() on a loaded document, after document.close(): in a
+// frame, a task fires the frame element's load event (WPT html5lib_write
+// relies on it). The load event at the window itself is not fired again:
+// document.open() would first have to erase the window's event handlers
+// (webapi does not), else an onload that reopens its document loops.
+// Before the initial load the normal load path fires these events.
+func (ds *docState) scriptParserClosed() {
+	if ds.unloaded || !ds.loadFired || ds.parent == nil {
+		return
+	}
+	ds.post("dom manipulation", func() {
+		if ds.unloaded || ds.parent == nil {
+			return
+		}
+		ds.parent.frameLoaded(ds)
+	})
+}
+
 // documentClose implements document.close().
 func (ds *docState) documentClose() {
 	if ds.parser == nil || ds.parseDone || !ds.scriptParser {

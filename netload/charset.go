@@ -114,15 +114,21 @@ func CharsetFromContentType(ct string) string {
 // first 1024 bytes, bounded UTF-8 detection, then windows-1252. It
 // returns the canonical encoding name and confidence.
 func SniffHTMLEncoding(body []byte, contentType string) (name string, conf Confidence) {
-	return SniffHTMLEncodingParent(body, contentType, "")
+	return sniffHTMLEnc(body, contentType, "", true)
 }
 
 // SniffHTMLEncodingParent is SniffHTMLEncoding for a document in a frame:
 // parentEncoding is the encoding of the parent document when it is same
 // origin with the frame's document ("" otherwise, or for top-level
 // documents). It is used after the prescan and before UTF-8 detection,
-// unless it is UTF-16.
+// unless it is UTF-16. UTF-8 is never detected from the content (as in
+// browsers for web documents: pages must not come to rely on it); use
+// SniffHTMLEncoding for local files.
 func SniffHTMLEncodingParent(body []byte, contentType, parentEncoding string) (name string, conf Confidence) {
+	return sniffHTMLEnc(body, contentType, parentEncoding, false)
+}
+
+func sniffHTMLEnc(body []byte, contentType, parentEncoding string, detectUTF8 bool) (name string, conf Confidence) {
 	if n, _ := bomSniff(body); n != "" {
 		return n, Certain
 	}
@@ -139,7 +145,7 @@ func SniffHTMLEncodingParent(body []byte, contentType, parentEncoding string) (n
 			return n, Tentative
 		}
 	}
-	if looksUTF8(body) {
+	if detectUTF8 && looksUTF8(body) {
 		return "UTF-8", Tentative
 	}
 	return "windows-1252", Tentative
@@ -180,14 +186,17 @@ func DecodeHTML(body []byte, contentType string) (string, error) {
 // DecodeHTMLWithName is DecodeHTML that also returns the encoding name
 // used (for document.characterSet).
 func DecodeHTMLWithName(body []byte, contentType string) (string, string, error) {
-	return DecodeHTMLParent(body, contentType, "")
+	name, _ := SniffHTMLEncoding(body, contentType)
+	s, err := decodeWith(body, name)
+	return s, name, err
 }
 
-// DecodeHTMLParent is DecodeHTMLWithName for a frame document whose
-// same-origin parent document has encoding parentEncoding (see
-// SniffHTMLEncodingParent).
-func DecodeHTMLParent(body []byte, contentType, parentEncoding string) (string, string, error) {
-	name, _ := SniffHTMLEncodingParent(body, contentType, parentEncoding)
+// DecodeHTMLParent decodes a navigated-to HTML document: parentEncoding
+// is the encoding of its same-origin parent document ("" for top-level
+// documents; see SniffHTMLEncodingParent), and detectUTF8 allows UTF-8
+// detection from the content (browsers do it for file: URLs only).
+func DecodeHTMLParent(body []byte, contentType, parentEncoding string, detectUTF8 bool) (string, string, error) {
+	name, _ := sniffHTMLEnc(body, contentType, parentEncoding, detectUTF8)
 	s, err := decodeWith(body, name)
 	return s, name, err
 }
@@ -207,6 +216,26 @@ func DecodeText(body []byte, label string) (string, error) {
 		return "", ErrUnknownEncoding
 	}
 	return decodeWith(body, name)
+}
+
+// DecodeTextWithName is DecodeText that also returns the encoding used
+// (for document.characterSet of text documents); an unknown label means
+// UTF-8.
+func DecodeTextWithName(body []byte, label string) (string, string) {
+	name, _ := bomSniff(body)
+	if name == "" && label != "" {
+		if _, n, ok := LookupEncoding(label); ok {
+			name = n
+		}
+	}
+	if name == "" {
+		name = "UTF-8"
+	}
+	s, err := decodeWith(body, name)
+	if err != nil {
+		return DecodeUTF8(body), "UTF-8"
+	}
+	return s, name
 }
 
 // decodeWith decodes with a canonical encoding name, stripping a BOM that

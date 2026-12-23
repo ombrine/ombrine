@@ -71,7 +71,7 @@ parsing directories of the css rows below it, and "dom (all)" includes the dom r
 | css/*/parsing | 1232 | 0 | 1228 | 1 | 0 | 33769 | 21746 | 64.4% | 3 | 2 | 66.7% |
 | css/CSS2 | 6324 | 0 | 77 | 0 | 0 | 2575 | 1727 | 67.1% | 6247 | 2888 | 46.2% |
 | css/css-flexbox | 1450 | 0 | 393 | 0 | 0 | 4940 | 3277 | 66.3% | 1057 | 554 | 52.4% |
-| css/css-grid | 2723 | 0 | 780 | 0 | 0 | 16052 | 7886 | 49.1% | 1943 | 513 | 26.4% |
+| css/css-grid | 2723 | 0 | 780 | 0 | 6 | 16052 | 11805 | 73.5% | 1943 | 746 | 38.4% |
 | css/css-backgrounds | 674 | 0 | 65 | 0 | 0 | 3434 | 2325 | 67.7% | 609 | 377 | 61.9% |
 | css/css-box | 96 | 0 | 53 | 0 | 0 | 982 | 573 | 58.4% | 43 | 0 | 0.0% |
 | css/css-text | 2081 | 0 | 379 | 10 | 0 | 4875 | 3411 | 70.0% | 1692 | 729 | 43.1% |
@@ -85,8 +85,9 @@ Totals:
   Without encoding, 249612 of 292183 pass (85.4%). Reftests: 395 of 580 pass.
   (WebCryptoAPI re-measured on 2026-12-23 after the Web Crypto fixes: 44139 to 61430;
   the rest is from the full run.)
-- **layout + acid:** 35079 of 57793 subtests pass, and 5631 of 12678 reftests pass.
-  The combined rate is 57.8%.
+- **layout + acid:** 38998 of 57793 subtests pass, and 5864 of 12678 reftests pass.
+  The combined rate is 63.7%. (css/css-grid re-measured on 2026-12-23 after the grid
+  fixes: subtests 7886 to 11805, reftests 513 to 746; the rest is from the full run.)
 - **encoding:** dominated by about 766k generated subtests of the legacy multibyte
   form and href encoders.
 - **Acid3:** 79 of 100 numbered tests pass. The Acid2 and Acid3 reftests fail.

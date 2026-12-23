@@ -55,7 +55,9 @@ func (l *lctx) layoutInside(b *Box, f *bfc, bx, by, cbH, forcedH float64) blockR
 		l.clamp = nil
 		defer func() { l.clamp = saved }()
 	}
-	b.lcur = 0
+	if b.memo != nil {
+		b.memo.cur = 0
+	}
 	b.mirrored = false
 	b.cellShift = 0 // content is positioned anew (unshifted)
 	l.work++
@@ -90,6 +92,10 @@ func (l *lctx) layoutInside(b *Box, f *bfc, bx, by, cbH, forcedH float64) blockR
 		l.layoutFlex(b, cbH, forcedH)
 		res = simpleMargins(b)
 	case kindGrid:
+		if b.vert != vertNone || isVerticalRoot(b) {
+			res = l.layoutVertical(b, cbH, forcedH) // vertical.go
+			break
+		}
 		l.layoutGrid(b, cbH, forcedH)
 		res = simpleMargins(b)
 	case kindTableWrapper:

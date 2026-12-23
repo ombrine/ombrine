@@ -73,7 +73,11 @@ func (d *Document) HasObservers() bool { return len(d.observers) > 0 }
 const maxObserverRecursion = 64
 
 func (d *Document) notify(rec MutationRecord) {
-	if len(d.observers) == 0 || d.firingRecs >= maxObserverRecursion {
+	if len(d.observers) == 0 {
+		return
+	}
+	if d.firingRecs >= maxObserverRecursion {
+		d.unrecorded++ // the change goes undescribed
 		return
 	}
 	d.firingRecs++
@@ -91,8 +95,30 @@ func (d *Document) bump() {
 }
 
 // BumpVersion increments Version (for state changes made outside dom that
-// should invalidate style/layout).
-func (d *Document) BumpVersion() { d.bump() }
+// should invalidate style/layout). Such changes are unrecorded (see
+// UnrecordedVersion).
+func (d *Document) BumpVersion() { d.bumpUnrecorded() }
+
+// bumpUnrecorded increments Version for a change that no mutation record
+// or state notification describes.
+func (d *Document) bumpUnrecorded() {
+	if d != nil {
+		d.Version++
+		d.unrecorded++
+	}
+}
+
+// UnrecordedVersion counts the Version bumps that observers cannot
+// account for: changes described by no MutationRecord (form values and
+// checkedness, shadow root attachment, slot assignment, custom element
+// state, BumpVersion calls, records dropped past the observer recursion
+// limit) and element state changes made while no state observer is
+// registered. Every other bump belongs to a mutation record delivered to
+// the observers (several bumps may share one record, as for innerHTML or
+// replaceChildren) or to a change of nodes outside any tree observers have
+// seen (fresh clones). Incremental consumers such as the style resolver
+// fall back to a full invalidation when it changes.
+func (d *Document) UnrecordedVersion() uint64 { return d.unrecorded }
 
 func (d *Document) queueChildList(target *Node, added, removed []*Node, prev, next *Node) {
 	if len(d.observers) == 0 {

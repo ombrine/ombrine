@@ -34,9 +34,8 @@
   ISO-8859-1 is decoded as windows-1252. UTF-32 and EBCDIC are rejected. A BOM
   wins over a conflicting `encoding=` declaration. Legacy decoders replace
   invalid bytes with U+FFFD and do not report an error.
-- `doc.CharacterSet` is set to the detected encoding ("UTF-8", "UTF-16LE",
-  "windows-1252", ...). Labels come from htmlindex in lower case, for example
-  "windows-1252", not "ISO-8859-2"-style casing.
+- `doc.CharacterSet` is set to the detected encoding in WHATWG casing
+  ("UTF-8", "UTF-16LE", "windows-1252", "ISO-8859-2", "Shift_JIS").
 - No xml:base or xml:id processing. No XInclude.
 - HTML named character references are known (HTML "Parsing XML documents")
   when the DOCTYPE public identifier is one of the XHTML/MathML ones in HTML's
@@ -50,6 +49,8 @@
   stops the parse. Scripts are marked parser-inserted. The engine
   (engine/xmldoc.go) uses this to load application/xhtml+xml, application/xml,
   text/xml and other +xml documents (not image/svg+xml).
+- The children of an HTML `template` go into its template contents
+  (`dom.Node.TemplateContent`), as HTML "Parsing XHTML documents" requires.
 
 ## Cross-package notes
 - `<?xml-stylesheet?>` is not applied: style.StyleSheetNodes ignores
@@ -72,4 +73,22 @@
   ParseBytes, ParseString.
 - The `dom.Document.CharacterSet` doc comment says it is always "UTF-8". For
   XML documents the parser stores the real source encoding (see above).
-- No bugs found in other packages so far.
+- html (from the encoding work): the tokenizer's isStripped drops C1
+  controls, so Shift_JIS byte 0x80 (U+0080) is lost in documents (WPT
+  encoding/legacy-mb-japanese/shift_jis, 8 subtests).
+- html: html5lib tests1 "<test attribute---...>" (a very long attribute
+  name) fails in html5lib_write(_single) now that document.write into a
+  frame works; probably a deliberate length bound in the tokenizer.
+- engine: a form POST targeting a frame never fires the frame's load event
+  (WPT encoding/legacy-*/…action-encoding…).
+- webapi/engine (done here, recorded for the owners): document.open/write/
+  close on another window's document (iframe.contentDocument) now act on
+  that window's document (webapi/document.go writeWindow), document.close of
+  a script-created parser fires load at the window and the frame element
+  (webapi.DocumentCloser, engine scriptParserClosed), the initial
+  about:blank load of a frame fires during insertion (engine/frames.go) and
+  the window registers the frame's onload attribute first
+  (webapi.Window.ScanHandlers). innerHTML/createContextualFragment in XML
+  documents parse with the context element's in-scope namespaces
+  (webapi/parser.go parseXMLFragment), and XMLSerializer follows DOM
+  Parsing's namespace algorithm.

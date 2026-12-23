@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>t</title><style>
+body{margin:0;line-height:30px}
+.g{position:relative;display:inline-grid;grid-template-columns:20px;grid-template-rows:20px;width:20px;height:20px;border:solid;vertical-align:bottom}
+.b{display:grid}
+.ib{display:inline-block}
+.c{background:green;width:10px;height:10px}
+</style></head><body>
+<div class="g" style="writing-mode:vertical-lr" id=g1><div class="c" id=c1 style="justify-self:end"></div></div>
+<div class="g b" style="writing-mode:vertical-rl" id=g2><div class="c" id=c2 style="align-self:end"></div></div>
+<div class="g ib" style="writing-mode:vertical-lr" id=g3><div class="c" id=c3></div></div>
+<div class="g" style="writing-mode:vertical-rl;grid-template-columns:20px 30px;grid-template-rows:5px 6px;width:auto;height:auto" id=g4><div class="c" id=c4 style="grid-area:2/2"></div><div class=c></div></div>
+</body></html>

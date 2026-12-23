@@ -561,6 +561,12 @@ type gridTrackSizer interface {
 	GridTracks(n *dom.Node) (cols, rows []float64, ok bool)
 }
 
+// gridLineNamer is an optional layout.Tree method: the track-list line
+// names of each line of GridTracks' columns and rows.
+type gridLineNamer interface {
+	GridLineNames(n *dom.Node) (cols, rows [][]string, ok bool)
+}
+
 func (u *usedBox) gridTracks(cols bool) (string, bool) {
 	if !u.cs.Display.IsGridContainer() {
 		return "", false
@@ -581,6 +587,18 @@ func (u *usedBox) gridTracks(cols bool) (string, bool) {
 			}
 			if len(sizes) == 0 {
 				return "none", true
+			}
+			if gn, ok := any(u.t).(gridLineNamer); ok {
+				if cn, rn, ok := gn.GridLineNames(u.el); ok {
+					names := rn
+					if cols {
+						names = cn
+					}
+					if names == nil {
+						names = [][]string{} // no named lines
+					}
+					return serializeTracks(list, sizes, names), true
+				}
 			}
 			return serializeTracks(list, sizes, nil), true
 		}

@@ -521,8 +521,10 @@ func TestPercentTracks(t *testing.T) {
 	c := container("grid-template-columns: 25% 75%; grid-template-rows: 50% 20px", 400, -1)
 	a, b := newItem("", 0, 0, 30), newItem("grid-row: 2", 0, 0, 5)
 	r := run(c, a, b)
-	checkBox(t, "a", a, 0, 0, 100, 30) // indefinite height: 50% row behaves as auto
-	checkBox(t, "b", b, 0, 30, 100, 20)
+	// indefinite height: the 50% row behaves as auto for the intrinsic
+	// height (30+20), then resolves against it (CSS Grid §7.2.1, Blink)
+	checkBox(t, "a", a, 0, 0, 100, 25)
+	checkBox(t, "b", b, 0, 25, 100, 20)
 	checkF(t, "h", r.ContentH, 50)
 	c = container("grid-template-columns: 25% 75%; grid-template-rows: 50% 20px; column-gap: 10%", 400, 200)
 	d := newItem("grid-column: 2", 0, 0, 30)
@@ -742,5 +744,74 @@ func TestPathologicalPerf(t *testing.T) {
 	IntrinsicWidths(c, l)
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("pathological layouts took %v", d)
+	}
+}
+
+// compressItem is a fake compressible replaced element (CSS Sizing 3
+// §5.2.2): its min-content contribution is compressed to cmin.
+type compressItem struct {
+	*item
+	cmin float64
+}
+
+func (c compressItem) CompressedMinContent() (float64, bool) { return c.cmin, true }
+
+func TestCompressibleContribution(t *testing.T) {
+	// a 400px-wide replaced item with width:100%: its min-content
+	// contribution (and content size suggestion) is compressed to 0
+	c := container("grid-template-columns: min-content 1fr", 300, -1)
+	img := compressItem{newItem("width: 100%", 400, 400, 20), 0}
+	img.replaced = true
+	other := newItem("", 10, 10, 20)
+	mn, _ := IntrinsicWidths(c, []fc.Item{img, other})
+	checkF(t, "min-content", mn, 10)
+	Layout(c, []fc.Item{img, other})
+	checkF(t, "min-content track", img.w, 0)
+}
+
+func TestFlexSpanningItemMinContribution(t *testing.T) {
+	// an item spanning a flexible and an auto track contributes nothing
+	// under a min-content constraint (its minimum contribution is used for
+	// auto minimums, Blink/Gecko): the container's min-content width comes
+	// from the other items only
+	c := container("grid-template-columns: 1fr auto", 300, -1)
+	wide := newItem("grid-column: 1 / 3; min-width: 0", 9000, 9000, 20)
+	small := newItem("grid-row: 2; grid-column: 2", 50, 50, 20)
+	mn, mx := IntrinsicWidths(c, []fc.Item{wide, small})
+	checkF(t, "min-content", mn, 50)
+	checkF(t, "max-content", mx, 9000)
+}
+
+func TestPercentRowsIndefiniteResolve(t *testing.T) {
+	// auto-height grid: 20% resolves against the intrinsic height (100)
+	c := container("grid-template-rows: 20% 100px", 100, -1)
+	a := newItem("", 0, 0, 0)
+	r := run(c, a)
+	checkF(t, "height", r.ContentH, 100)
+	checkBox(t, "a", a, 0, 0, 100, 20)
+}
+
+func TestAreasNullCellsExplicitGrid(t *testing.T) {
+	// grid-template-areas made only of null cells still sizes the explicit
+	// grid: the item placed after it goes to the first implicit column
+	c := container("grid-template-areas: '. . .'; grid-auto-columns: 5px; justify-content: start", 200, -1)
+	a := newItem("grid-column: -1", 0, 0, 10) // line 4: the first implicit column
+	run(c, a)
+	checkBox(t, "a", a, 15, 0, 5, 10)
+}
+
+func TestResultLineNames(t *testing.T) {
+	c := container("grid-template-columns: [a] 10px repeat(2, [b] 20px) [c]", 200, -1)
+	a := newItem("grid-column: -6", 0, 0, 10) // two implicit columns before
+	r := run(c, a)
+	want := [][]string{nil, nil, {"a"}, {"b"}, {"b"}, {"c"}}
+	if len(r.ColumnNames) != len(want) {
+		t.Fatalf("ColumnNames = %q, want %q", r.ColumnNames, want)
+	}
+	for i := range want {
+		if len(r.ColumnNames[i]) != len(want[i]) || len(want[i]) > 0 && r.ColumnNames[i][0] != want[i][0] {
+			t.Errorf("ColumnNames = %q, want %q", r.ColumnNames, want)
+			break
+		}
 	}
 }

@@ -73,6 +73,7 @@ type Document struct {
 
 	observers  []observerEntry
 	stateObs   []stateObserver // AddStateObserver
+	unrecorded uint64          // UnrecordedVersion
 	nextObsID  int
 	firingRecs int
 

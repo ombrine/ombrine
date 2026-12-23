@@ -78,17 +78,23 @@ type Tree struct {
 	old       *Box               // previous tree's root (first pass of a Relayout)
 	oldIdx    map[*dom.Node]*Box // previous tree's principal boxes
 	guessed   map[*dom.Node]uint8
-	fresh     bool // never carry boxes (differential test oracle)
-	consumed  bool // boxes were carried into a newer tree
-	noReuse   bool // degraded or abandoned layout: never carried
-	langDirty bool // a lang attribute changed since this layout
+	fresh     bool               // never carry boxes (differential test oracle)
+	consumed  bool               // boxes were carried into a newer tree
+	noReuse   bool               // degraded or abandoned layout: never carried
+	langDirty bool               // a lang attribute changed since this layout
+	langLeft  map[*dom.Node]bool // nodes removed from a region of another language (NoteMutation)
 	quirks    bool
 	sbSize    float64 // ScrollbarSize / ThinScrollbarSize of this layout
 	sbThin    float64
 	anon      map[anonKey]*css.ComputedStyle // memoized anonymous box styles
 	prevAnon  map[anonKey]*css.ComputedStyle // the previous tree's
+	prop      propClones                     // overflow propagation styles (incremental.go)
+	prevProp  propClones                     // the previous tree's
 	carried   int                            // subtrees carried (statistics)
-	hits      int // layout cache hits (statistics)
+	pre       *prebuild                      // subtrees the builder reuses (prebuild.go)
+	dlLazy    bool                           // the display list items are still to be built (lazyDisplayList)
+	reused    int                            // subtrees the builder reused (statistics)
+	hits      int                            // layout cache hits (statistics)
 }
 
 // lctx carries per-layout state.
@@ -112,12 +118,15 @@ type lctx struct {
 	clamp *clampState // active -webkit-line-clamp context (lineclamp.go)
 
 	// incremental layout (incremental.go)
-	noCache  int     // > 0 inside multicol containers / vertical roots
-	degraded int     // depth limit and work budget fallbacks taken
-	hits     int     // layout cache hits
-	absLog   []*Box
-	pend     []*Box // measurements answered from an earlier layout (incremental.go)  // abspos registrations in order
-	pass     uint32  // unique id of this layout pass
+	noCache   int    // > 0 inside multicol containers / vertical roots
+	degraded  int    // depth limit and work budget fallbacks taken
+	hits      int    // layout cache hits
+	absLog    []*Box // abspos registrations in order
+	pend      []*Box // measurements answered from an earlier layout
+	resetList []*Box // boxes freshKids reset
+	replayed  []*Box // escaping abspos boxes replayed (replayEsc)
+	active    []int  // pend marks of the layouts in progress
+	pass      uint32 // unique id of this layout pass
 }
 
 var lpassSeq atomic.Uint32
@@ -156,7 +165,7 @@ func layoutWith(doc *dom.Document, r *style.Resolver, res resource.Provider, vp 
 		if prev.reusable(doc, r, res, vp) {
 			t.old, t.oldIdx = prev.Root, prev.boxOf
 			t.svgCache, t.svgCacheBytes = prev.svgCache, prev.svgCacheBytes
-			t.prevAnon = prev.anon
+			t.prevAnon, t.prevProp = prev.anon, prev.prop
 			prev.consumed = true
 		}
 		if g == nil {
@@ -256,7 +265,11 @@ func layoutWith(doc *dom.Document, r *style.Resolver, res resource.Provider, vp 
 	if t.lc != nil && t.lc.degraded > 0 {
 		t.noReuse = true
 	}
-	t.buildDisplayList()
+	if prev != nil {
+		t.lazyDisplayList() // incremental.go: the items are built on first use
+	} else {
+		t.buildDisplayList()
+	}
 	if t.interrupted(nil) {
 		return nil
 	}
@@ -278,6 +291,10 @@ func (t *Tree) layoutPass(vsbKnown bool) {
 	}
 	t.Root, t.boxOf, t.dl, t.textMaps = nil, map[*dom.Node]*Box{}, nil, nil
 	t.tick()
+	t.pre = nil
+	if old != nil && t.buildRoot == nil {
+		t.pre = t.prepareReuse(old, oldIdx) // prebuild.go
+	}
 	vp := t.vp
 	bd := &builder{t: t, r: t.r}
 	var root *Box
@@ -288,6 +305,10 @@ func (t *Tree) layoutPass(vsbKnown bool) {
 	}
 	if root != nil && old != nil && t.buildRoot == nil {
 		root = t.carry(root, old, oldIdx)
+	}
+	if t.pre != nil {
+		t.reused += len(t.pre.roots)
+		t.pre = nil
 	}
 	t.Root = root
 	if root == nil {
@@ -316,7 +337,9 @@ func (t *Tree) layoutPass(vsbKnown bool) {
 	t.lc = l
 	l.layoutRoot(root)
 	l.settlePending(0)
+	l.clearUnlaid()
 	t.computeOverflow()
+	subStats(root, 0) // prebuild.go
 }
 
 func clampVP(v, def float64) float64 {

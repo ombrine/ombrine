@@ -138,6 +138,11 @@ func (t *Tree) Offset(n *dom.Node) (parent *dom.Node, r geom.Rect) {
 		}
 		x, y, w, h = bb.ax, bb.ay, bb.W, bb.H
 	}
+	if inVerticalRoot(b) {
+		// content of vertical writing-mode roots is laid out unrotated
+		r := verticalToPhysical(b, geom.RectXYWH(x, y, w, h))
+		x, y, w, h = r.Min.X, r.Min.Y, r.W(), r.H()
+	}
 	if t.doc != nil && (n == t.doc.Body() || n == t.doc.DocumentElement()) || b.fixed {
 		return nil, geom.RectXYWH(x, y, w, h)
 	}
@@ -169,7 +174,34 @@ func (t *Tree) Offset(n *dom.Node) (parent *dom.Node, r geom.Rect) {
 	if pb.kind == kindTableWrapper {
 		pb = pb.tableGridOrSelf()
 	}
+	if inVerticalRoot(pb) {
+		o := verticalToPhysical(pb, geom.RectXYWH(pb.ax, pb.ay, pb.W, pb.H))
+		return pb.Node, geom.RectXYWH(x-o.Min.X-pb.border.Left, y-o.Min.Y-pb.border.Top, w, h)
+	}
 	return pb.Node, geom.RectXYWH(x-pb.ax-pb.border.Left, y-pb.ay-pb.border.Top, w, h)
+}
+
+// inVerticalRoot reports whether b lies inside the content of a vertical
+// writing-mode root (vertical.go).
+func inVerticalRoot(b *Box) bool {
+	for a, n := b.Parent, 0; a != nil && n < 100000; a, n = a.Parent, n+1 {
+		if a.vert != vertNone {
+			return true
+		}
+	}
+	return false
+}
+
+// verticalToPhysical maps rect r of box b from the layout coordinates of
+// its enclosing vertical roots to physical document coordinates.
+func verticalToPhysical(b *Box, r geom.Rect) geom.Rect {
+	for a, n := b.Parent, 0; a != nil && n < 100000; a, n = a.Parent, n+1 {
+		if a.vert != vertNone {
+			m := geom.Translate(a.ax, a.ay).Mul(a.vmat).Mul(geom.Translate(-a.ax, -a.ay))
+			r = m.TransformRect(r)
+		}
+	}
+	return r
 }
 
 // HitTest returns the topmost node at document point (x, y) honoring
@@ -210,7 +242,7 @@ func nodeOf(b *Box) *dom.Node {
 }
 
 func (t *Tree) hitBox(x, y float64) (*Box, geom.Point, *dom.Node) {
-	if t == nil || t.dl == nil || !finite(x) || !finite(y) {
+	if t == nil || t.displayList() == nil || !finite(x) || !finite(y) {
 		return nil, geom.Point{}, nil
 	}
 	gen := t.queryGen()
@@ -413,6 +445,20 @@ func (t *Tree) GridTracks(n *dom.Node) (cols, rows []float64, ok bool) {
 		return nil, nil, false
 	}
 	return append([]float64(nil), b.gridCols...), append([]float64(nil), b.gridRows...), true
+}
+
+// GridLineNames returns the names the track lists give to each line of
+// GridTracks' columns and rows (len(tracks)+1 entries each, nil when no
+// line has a name). ok is false when n is not a laid-out grid container.
+func (t *Tree) GridLineNames(n *dom.Node) (cols, rows [][]string, ok bool) {
+	if t == nil || n == nil {
+		return nil, nil, false
+	}
+	b := t.boxOf[n]
+	if b == nil || b.kind != kindGrid || b.gridCols == nil && b.gridRows == nil {
+		return nil, nil, false
+	}
+	return b.gridColNames, b.gridRowNames, true
 }
 
 // BoxEdges returns the used margins, borders and paddings of n's principal

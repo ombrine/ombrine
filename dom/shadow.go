@@ -220,7 +220,7 @@ func (n *Node) AttachShadow(init ShadowRootInit) (*Node, error) {
 	}
 	n.rareData().shadowRoot = sr
 	doc.hasShadowRoots = true
-	doc.bump()
+	doc.bumpUnrecorded()
 	return sr, nil
 }
 
@@ -539,7 +539,7 @@ func assignSlottables(slot *Node) {
 		x.rareData().assignedSlot = slot
 	}
 	if d := slot.OwnerDocument; d != nil {
-		d.bump()
+		d.bumpUnrecorded()
 	}
 }
 
@@ -630,7 +630,7 @@ func (n *Node) AssignSlot(nodes []*Node) {
 		assignSlottablesForTree(root)
 	}
 	if d := n.OwnerDocument; d != nil {
-		d.bump()
+		d.bumpUnrecorded()
 	}
 }
 
@@ -1045,7 +1045,7 @@ func (n *Node) SetCEState(s CEState) {
 	}
 	n.ceData().state = s
 	if n.OwnerDocument != nil {
-		n.OwnerDocument.bump()
+		n.OwnerDocument.bumpUnrecorded()
 	}
 }
 
@@ -1112,7 +1112,7 @@ func (n *Node) IsFormAssociatedCustom() bool {
 func (n *Node) SetFormAssociatedCustom(v bool) {
 	n.ceData().face = v
 	if n.OwnerDocument != nil {
-		n.OwnerDocument.bump()
+		n.OwnerDocument.bumpUnrecorded()
 	}
 }
 
@@ -1148,7 +1148,7 @@ func (n *Node) AddCustomState(name string) {
 	}
 	d.states = append(d.states, name)
 	if n.OwnerDocument != nil {
-		n.OwnerDocument.bump()
+		n.OwnerDocument.bumpUnrecorded()
 	}
 }
 
@@ -1165,7 +1165,7 @@ func (n *Node) DeleteCustomState(name string) bool {
 		}
 	}
 	if n.OwnerDocument != nil {
-		n.OwnerDocument.bump()
+		n.OwnerDocument.bumpUnrecorded()
 	}
 	return true
 }
@@ -1177,7 +1177,7 @@ func (n *Node) ClearCustomStates() {
 	}
 	n.rare.ce.states = nil
 	if n.OwnerDocument != nil {
-		n.OwnerDocument.bump()
+		n.OwnerDocument.bumpUnrecorded()
 	}
 }
 

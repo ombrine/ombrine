@@ -1,0 +1,23 @@
+{
+ "title": "an item spanning a flexible and an auto track contributes nothing under a min-content constraint (nested grid carousel)",
+ "probes": [
+  {
+   "layout": "#main"
+  },
+  {
+   "layout": "#right"
+  },
+  {
+   "layout": "#mz"
+  },
+  {
+   "layout": "#car"
+  },
+  {
+   "layout": "#t"
+  },
+  {
+   "layout": "#list"
+  }
+ ]
+}

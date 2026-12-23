@@ -114,6 +114,17 @@ section:has(:hover) { background-color: rgb(17,0,0) }
 :target { margin-left: 23px }
 .g:target-within .c { color: rgb(24,0,0) }
 :target + .d { padding-left: 25px }
+span:last-child { color: rgb(26,0,0) }
+.b:nth-last-child(2) { margin-top: 27px }
+p:nth-child(odd) .e { padding-left: 28px }
+.c:first-child { color: rgb(29,0,0) }
+div:last-of-type > .e { border-top: 1px solid }
+.d:only-child { color: rgb(30,0,0) }
+em:first-of-type { margin-right: 31px }
+:nth-last-of-type(2) .b { color: rgb(32,0,0) }
+.g:only-of-type { padding-right: 33px }
+:is(.a, .k):last-child span { margin-left: 34px }
+.d { &:nth-child(2) { color: rgb(35,0,0) } }
 `
 
 func TestInvalidationSetsRandom(t *testing.T) {
@@ -171,7 +182,7 @@ func TestInvalidationSetsRandom(t *testing.T) {
 			target := all[rng.Intn(len(all))]
 			body := doc.Body()
 			desc := ""
-			switch rng.Intn(13) {
+			switch rng.Intn(16) {
 			case 0: // toggle one class
 				c := classes[rng.Intn(len(classes))]
 				l := target.TokenList("class")
@@ -257,6 +268,25 @@ func TestInvalidationSetsRandom(t *testing.T) {
 					doc.SetTarget(target)
 				}
 				desc = "target " + target.LocalName
+			case 13: // replaceChildren (several version bumps, records)
+				if target != doc.DocumentElement() && target.LocalName != "head" && target.LocalName != "style" {
+					a := doc.CreateElement(tags[rng.Intn(len(tags))])
+					a.SetAttribute("class", classes[rng.Intn(len(classes))])
+					b := doc.CreateElement(tags[rng.Intn(len(tags))])
+					b.SetAttribute("class", classes[rng.Intn(len(classes))])
+					if err := target.ReplaceChildren(a, b); err == nil {
+						desc = "replaceChildren of " + target.LocalName
+					}
+				}
+			case 14: // textContent
+				if target != body && target != doc.DocumentElement() && target.LocalName != "head" && target.LocalName != "style" && target.LocalName != "html" {
+					target.SetTextContent("t")
+					desc = "textContent of " + target.LocalName
+				}
+			case 15: // an unrecorded change (falls back to a full flush)
+				target.SetAttribute("data-x", "on")
+				doc.BumpVersion()
+				desc = "BumpVersion"
 			case 11: // move
 				if target != body && target != doc.DocumentElement() && target.LocalName != "head" && target.LocalName != "style" {
 					dst := all[rng.Intn(len(all))]
@@ -546,5 +576,120 @@ func TestFeatureCacheCSSOMEdit(t *testing.T) {
 	doc.GetElementByID("d").SetAttribute("class", "two")
 	if c := r.Style(doc.GetElementByID("p")).Color; c != (css.Color{R: 4, G: 5, B: 6, A: 255}) {
 		t.Errorf("replaced rule not applied after a class change: %v", c)
+	}
+}
+
+// Changes no mutation record describes (checkedness, shadow attachment,
+// BumpVersion) must still reach the cache (dom.UnrecordedVersion).
+func TestUnrecordedChanges(t *testing.T) {
+	doc := html.ParseString(`<!DOCTYPE html><style>input:checked + p { color: rgb(1,2,3) } p { margin: 1px } #h { color: rgb(9,9,9) }</style><body><input type=checkbox><p id=p>x</p><div id=h><span>y</span></div></body>`, html.ParseOptions{})
+	r := newFullyTracked(doc)
+	styleAll(doc, r)
+	in := doc.Body().FirstChild
+	for in.Type != dom.ElementNode {
+		in = in.NextSibling
+	}
+	in.SetChecked(true)
+	compareAll(t, "checked", doc, r)
+	if c := r.Style(doc.GetElementByID("p")).Color; c != (css.Color{R: 1, G: 2, B: 3, A: 255}) {
+		t.Errorf(":checked not applied: %v", c)
+	}
+	in.SetChecked(false)
+	compareAll(t, "unchecked", doc, r)
+	if _, err := doc.GetElementByID("h").AttachShadow(dom.ShadowRootInit{Mode: dom.ShadowOpen}); err != nil {
+		t.Fatal(err)
+	}
+	compareAll(t, "attachShadow", doc, r)
+}
+
+// A container size change drops only the styles below that container;
+// the result matches a fresh resolver given the same sizes.
+func TestContainerSizesScoped(t *testing.T) {
+	doc := html.ParseString(`<!DOCTYPE html><style>
+.c { container-type: inline-size }
+p { color: rgb(0,0,1) }
+@container (min-width: 300px) { p { color: rgb(9,0,0) } .c::before { content: "x" } }
+.c::before { content: "y" }
+</style><body><div class=c id=c1><p id=p1>a</p><div class=c id=c2><p id=p2>b</p></div></div><p id=out>c</p></body>`, html.ParseOptions{})
+	r := newFullyTracked(doc)
+	c1, c2 := doc.GetElementByID("c1"), doc.GetElementByID("c2")
+	sizes := map[*dom.Node][2]float64{c1: {200, 50}, c2: {200, 20}}
+	styleAll(doc, r)
+	r.SetContainerSizes(sizes)
+	styleAll(doc, r)
+	outBefore := r.Style(doc.GetElementByID("out"))
+	for i, s := range []map[*dom.Node][2]float64{
+		{c1: {400, 50}, c2: {200, 20}},
+		{c1: {400, 50}, c2: {400, 20}},
+		{c1: {100, 50}},
+		{},
+	} {
+		if !r.SetContainerSizes(s) {
+			t.Fatalf("step %d: change not reported", i)
+		}
+		styleAll(doc, r)
+		ref := NewResolver(doc)
+		ref.SetContainerSizes(s)
+		doc.Walk(func(n *dom.Node) bool {
+			if n.Type != dom.ElementNode {
+				return true
+			}
+			if d := css.DiffStyles(r.Style(n), ref.Style(n)); d != 0 {
+				t.Errorf("step %d: <%s id=%s> differs from a fresh resolver (%d)", i, n.LocalName, n.ID(), d)
+			}
+			for _, p := range []css.PseudoElement{css.PseudoBefore, css.PseudoAfter} {
+				a, b := r.PseudoStyle(n, p), ref.PseudoStyle(n, p)
+				if (a == nil) != (b == nil) || a != nil && css.DiffStyles(a, b) != 0 {
+					t.Errorf("step %d: <%s id=%s> pseudo %v differs", i, n.LocalName, n.ID(), p)
+				}
+			}
+			return true
+		})
+		got := r.Style(doc.GetElementByID("p2")).Color
+		want := css.Color{B: 1, A: 255}
+		if w, ok := s[c2]; ok && w[0] >= 300 {
+			want = css.Color{R: 9, A: 255}
+		}
+		if got != want {
+			t.Errorf("step %d: p2 color %v, want %v", i, got, want)
+		}
+		if r.Style(doc.GetElementByID("out")) != outBefore {
+			t.Errorf("step %d: style outside the containers was recomputed", i)
+		}
+	}
+}
+
+// Slotted light children are flat-tree descendants of a container inside
+// the shadow tree: its size change must reach them.
+func TestContainerSizesSlotted(t *testing.T) {
+	doc := html.ParseString(`<!DOCTYPE html><style>
+p { color: rgb(0,0,1) }
+@container (min-width: 300px) { p { color: rgb(9,0,0) } }
+</style><body><div id=host><template shadowrootmode=open><style>.c { container-type: inline-size }</style><div class=c id=c><slot></slot></div></template><p id=p>a</p></div><p id=out>b</p></body>`, html.ParseOptions{})
+	host := doc.GetElementByID("host")
+	sr := host.ShadowRoot()
+	if sr == nil {
+		t.Skip("declarative shadow DOM not parsed")
+	}
+	var c *dom.Node
+	sr.Walk(func(n *dom.Node) bool {
+		if n.Type == dom.ElementNode && n.ID() == "c" {
+			c = n
+		}
+		return c == nil
+	})
+	r := newFullyTracked(doc)
+	styleAll(doc, r)
+	r.SetContainerSizes(map[*dom.Node][2]float64{c: {200, 10}})
+	styleAll(doc, r)
+	out := r.Style(doc.GetElementByID("out"))
+	if !r.SetContainerSizes(map[*dom.Node][2]float64{c: {400, 10}}) {
+		t.Fatal("change not reported")
+	}
+	if got := r.Style(doc.GetElementByID("p")).Color; got != (css.Color{R: 9, A: 255}) {
+		t.Errorf("slotted <p> color %v after the container grew", got)
+	}
+	if r.Style(doc.GetElementByID("out")) != out {
+		t.Error("style outside the container was recomputed")
 	}
 }

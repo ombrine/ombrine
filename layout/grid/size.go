@@ -108,9 +108,8 @@ type axItem struct {
 	prefFixed  bool    // preferred size is a fixed length
 	bpm        float64 // margins + border + padding
 
-	flex       bool // spans a flexible track
-	minimum    float64
-	limitedMin float64
+	flex    bool // spans a flexible track
+	minimum float64
 }
 
 type sizer struct {
@@ -196,8 +195,8 @@ func (s *sizer) prepItems() {
 	for k := range s.items {
 		a := &s.items[k]
 		a.flex = false
-		autoMin, allFixed, allFixedOrFit := false, true, true
-		fixedSum, limSum := 0.0, 0.0
+		autoMin, allFixed := false, true
+		fixedSum := 0.0
 		for i := a.s; i < a.e; i++ {
 			t := &s.tr[i]
 			if t.maxK == kFlex {
@@ -209,12 +208,8 @@ func (s *sizer) prepItems() {
 			switch t.maxK {
 			case kFixed:
 				fixedSum += t.maxV
-				limSum += t.maxV
-			case kFitContent:
-				allFixed = false
-				limSum += t.maxV
 			default:
-				allFixed, allFixedOrFit = false, false
+				allFixed = false
 			}
 		}
 		g := s.gaps(a.s, a.e)
@@ -232,18 +227,18 @@ func (s *sizer) prepItems() {
 		default:
 			a.minimum = a.bpm
 		}
-		a.limitedMin = a.minC
-		if allFixedOrFit {
-			a.limitedMin = math.Min(a.limitedMin, limSum+g)
-		}
-		a.limitedMin = math.Max(a.limitedMin, a.minimum)
 	}
 }
 
+// contribMinimum is the contribution used for auto minimums. Under a
+// min-/max-content constraint the spec asks for the limited min-content
+// contribution, but Blink and Gecko use the minimum contribution there too:
+// an item that spans a flexible track and another track (whose automatic
+// minimum is zero), a scroll container or an item with min-width: 0 adds
+// nothing to the container's min-content size. Following the spec would
+// let a wide carousel inside `grid-template-columns: 1fr auto` blow up
+// every auto track around it.
 func (s *sizer) contribMinimum(a *axItem) float64 {
-	if s.constraint != cLayout {
-		return a.limitedMin
-	}
 	return a.minimum
 }
 
@@ -335,7 +330,10 @@ func (s *sizer) resolveIntrinsic() {
 	if len(flexItems) > 0 {
 		s.distribute(flexItems, isIntrinsicMin, minimum, false, true, isIntrinsicMax)
 		s.distribute(flexItems, minOrMaxContentMin, minContent, false, true, isIntrinsicMax)
-		s.distribute(flexItems, maxContentMin, maxContent, false, true, isMaxContentMax)
+		// auto minimums are not treated as max-content minimums here under
+		// a max-content constraint: expandFlex sizes the flexible tracks
+		// from the items' max-content contributions (Blink, Gecko)
+		s.distribute(flexItems, func(t *track) bool { return t.minK == kMaxContent }, maxContent, false, true, isMaxContentMax)
 	}
 	for i := range s.tr {
 		t := &s.tr[i]

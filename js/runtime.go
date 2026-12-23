@@ -108,7 +108,7 @@ type Runtime struct {
 	rejectAttr         *any // tag the next rejection is attributed to (instead of the running code's)
 	randState          uint64
 	regexpStepLimit    int
-	legacyRE           legacyRegExp // RegExp.$1 etc. (builtins_regexp_legacy.go)
+	legacyRE           *legacyRegExp // RegExp.$1 etc. (builtins_regexp_legacy.go); nil before the first match
 	dateNow            func() time.Time
 	location           *time.Location
 	collator           *collate.Collator // lazily created by localeCompare

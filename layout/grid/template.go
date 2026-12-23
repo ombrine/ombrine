@@ -23,6 +23,7 @@ type axisTemplate struct {
 	sizes     []css.TrackSize  // tracks sized by grid-template-rows/columns
 	nExplicit int              // explicit tracks (>= len(sizes) when areas add tracks)
 	names     map[string][]int // line name -> sorted explicit line indices (0-based)
+	lines     [][]string       // names of each explicit line from the track list, in order
 	auto      []css.TrackSize  // grid-auto-rows/columns
 	repStart  int              // auto-repeated track range [repStart, repEnd)
 	repEnd    int
@@ -62,6 +63,12 @@ func buildTemplate(list css.GridTrackList, auto []css.TrackSize, areaTracks int,
 		t.auto = t.auto[:maxExplicit]
 	}
 	add := func(line int, ns []string) {
+		if len(ns) > 0 && line <= maxExplicit {
+			for len(t.lines) <= line {
+				t.lines = append(t.lines, nil)
+			}
+			t.lines[line] = append(t.lines[line], ns...)
+		}
 		for _, n := range ns {
 			if n == "" {
 				continue
@@ -131,6 +138,8 @@ func buildTemplate(list css.GridTrackList, auto []css.TrackSize, areaTracks int,
 	if areaTracks > t.nExplicit {
 		t.nExplicit = min(areaTracks, maxExplicit)
 	}
+	explicitLines := append([][]string(nil), t.lines...)
+	defer func() { t.lines = explicitLines }() // area names are not listed
 	if len(areaLines) > 0 {
 		for name, se := range areaLines {
 			add(se[0], []string{name + "-start"})
@@ -239,10 +248,10 @@ func autoRepeatCount(list css.GridTrackList, autoIdx int, sp templateSpace) int 
 // areaLinesFor extracts the [start,end) explicit lines of each named area
 // along one axis, and the number of tracks the areas define.
 func areaLinesFor(a css.GridTemplateAreas, cols bool) (int, map[string][2]int) {
-	if a.None || len(a.Areas) == 0 {
+	if a.None {
 		return 0, nil
 	}
-	n := a.NumRows
+	n := a.NumRows // null cells (".") count too
 	if cols {
 		n = a.NumCols
 	}

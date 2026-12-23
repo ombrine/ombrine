@@ -1644,7 +1644,8 @@ func lineNames(p *vcur) ([]string, bool) {
 		}
 		n, ok := customIdentCV(&x, "span", "auto")
 		if !ok {
-			return nil, true // invalid but consumed; caller treats nil+true as names
+			p.i--
+			return nil, false // not a valid <line-names>: the value is invalid
 		}
 		names = append(names, n)
 	}
@@ -1652,6 +1653,27 @@ func lineNames(p *vcur) ([]string, bool) {
 		names = []string{}
 	}
 	return names, true
+}
+
+// isFixedBreadth reports a <fixed-breadth>: a <length-percentage>.
+func isFixedBreadth(l Length) bool {
+	switch l.Unit {
+	case UnitFr, UnitAuto, UnitMinContent, UnitMaxContent, UnitFitContent, UnitNone:
+		return false
+	}
+	return true
+}
+
+// isFixedSize reports a <fixed-size> track, the only kind allowed in and
+// next to an auto repetition (CSS Grid §7.2.3).
+func isFixedSize(t TrackSize) bool {
+	switch t.Kind {
+	case TrackBreadth:
+		return isFixedBreadth(t.Max)
+	case TrackMinMax:
+		return isFixedBreadth(t.Min) || t.Min.Unit != UnitFr && isFixedBreadth(t.Max)
+	}
+	return false
 }
 
 func trackListP(p *vcur) (any, bool) {
@@ -1675,11 +1697,18 @@ func trackListP(p *vcur) (any, bool) {
 	}
 	var pending []string
 	autoRepeats := 0
+	afterNames := false
 	for !p.done() {
-		if names, ok := lineNames(p); ok {
+		if c := p.peek(); c != nil && c.Type == LeftBracketToken {
+			names, ok := lineNames(p)
+			if !ok || afterNames {
+				return nil, false // invalid names, or two <line-names> in a row
+			}
 			pending = append(pending, names...)
+			afterNames = true
 			continue
 		}
+		afterNames = false
 		c := p.peek()
 		if c.IsFunction("repeat") {
 			e, ok := parseRepeat(c)
@@ -1708,6 +1737,16 @@ func trackListP(p *vcur) (any, bool) {
 	g.TrailingNames = pending
 	if autoRepeats > 1 {
 		return nil, false
+	}
+	if autoRepeats == 1 {
+		// <auto-track-list>: every track is a <fixed-size>
+		for _, e := range g.Entries {
+			for _, t := range e.Tracks {
+				if !isFixedSize(t) {
+					return nil, false
+				}
+			}
+		}
 	}
 	n := 0
 	for _, e := range g.Entries {
@@ -1748,11 +1787,18 @@ func parseRepeat(c *ComponentValue) (GridTrackEntry, bool) {
 	}
 	body := &vcur{v: trimWS(parts[1])}
 	var pending []string
+	afterNames := false
 	for !body.done() {
-		if names, ok := lineNames(body); ok {
+		if c := body.peek(); c != nil && c.Type == LeftBracketToken {
+			names, ok := lineNames(body)
+			if !ok || afterNames {
+				return e, false
+			}
 			pending = append(pending, names...)
+			afterNames = true
 			continue
 		}
+		afterNames = false
 		t, ok := trackSizeItem(body)
 		if !ok {
 			return e, false
@@ -1960,6 +2006,7 @@ func gridLineItem(p *vcur) (GridLine, bool) {
 	}
 	var g GridLine
 	gotInt, gotName := false, false
+	before := 0 // components before span: span may not sit between them
 	for !p.done() {
 		c := p.peek()
 		if c.Type == DelimToken && c.Value == "/" {
@@ -1967,8 +2014,17 @@ func gridLineItem(p *vcur) (GridLine, bool) {
 		}
 		if !g.Span && c.Type == IdentToken && strings.EqualFold(c.Value, "span") {
 			g.Span = true
+			if gotInt {
+				before++
+			}
+			if gotName {
+				before++
+			}
 			p.i++
 			continue
+		}
+		if g.Span && before > 0 {
+			return g, false // "first span 1"
 		}
 		if !gotInt {
 			if n, ok := parseIntegerCV(c); ok {

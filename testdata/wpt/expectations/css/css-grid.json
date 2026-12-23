@@ -3,30 +3,24 @@
  "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
  "tests": {
   "/css/css-grid/abspos/absolute-positioning-grid-container-containing-block-001.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 4"
+   "fail": [
+    ".grid 10",
+    ".grid 6",
+    ".grid 7",
+    ".grid 8",
+    ".grid 9"
    ]
   },
   "/css/css-grid/abspos/absolute-positioning-grid-container-parent-001.html": {
    "fail": [
-    ".container 10",
     ".container 11",
     ".container 12",
-    ".container 4",
-    ".container 6",
     ".container 7",
     ".container 8",
     ".container 9"
    ]
   },
-  "/css/css-grid/abspos/descendant-static-position-001.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/abspos/descendant-static-position-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/descendant-static-position-003.html": {
    "status": "FAIL"
   },
   "/css/css-grid/abspos/descendant-static-position-004.html": {
@@ -56,9 +50,6 @@
   "/css/css-grid/abspos/grid-abspos-staticpos-align-items-self-end.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/abspos/grid-abspos-staticpos-align-self-001.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/abspos/grid-abspos-staticpos-align-self-002.html": {
    "status": "FAIL"
   },
@@ -80,19 +71,10 @@
   "/css/css-grid/abspos/grid-abspos-staticpos-align-self-flex-end.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/abspos/grid-abspos-staticpos-align-self-img-001.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/abspos/grid-abspos-staticpos-align-self-img-002.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/abspos/grid-abspos-staticpos-align-self-img-last-baseline-001.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/abspos/grid-abspos-staticpos-align-self-img-last-baseline-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/grid-abspos-staticpos-align-self-last-baseline-001.html": {
    "status": "FAIL"
   },
   "/css/css-grid/abspos/grid-abspos-staticpos-align-self-last-baseline-002.html": {
@@ -152,13 +134,13 @@
   "/css/css-grid/abspos/grid-abspos-staticpos-align-self-vertWM-last-baseline-002.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/abspos/grid-abspos-staticpos-justify-self-001.html": {
+  "/css/css-grid/abspos/grid-abspos-staticpos-align-self-vertWM-last-baseline-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-grid/abspos/grid-abspos-staticpos-align-self-vertWM-last-baseline-004.html": {
    "status": "FAIL"
   },
   "/css/css-grid/abspos/grid-abspos-staticpos-justify-self-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/grid-abspos-staticpos-justify-self-img-001.html": {
    "status": "FAIL"
   },
   "/css/css-grid/abspos/grid-abspos-staticpos-justify-self-img-002.html": {
@@ -224,73 +206,27 @@
   "/css/css-grid/abspos/grid-abspos-staticpos-justify-self-vertWM-last-baseline-004.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/abspos/grid-paint-positioned-children-001.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/abspos/grid-positioned-children-writing-modes-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/grid-positioned-item-dynamic-change-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/grid-positioned-item-dynamic-change-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/grid-positioned-item-dynamic-change-003.html": {
    "status": "FAIL"
   },
   "/css/css-grid/abspos/grid-positioned-items-background-rtl-001.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/abspos/grid-positioned-items-content-alignment-001.html": {
-   "fail": [
-    ".grid 11",
-    ".grid 13",
-    ".grid 15",
-    ".grid 17",
-    ".grid 19",
-    ".grid 21",
-    ".grid 23",
-    ".grid 3",
-    ".grid 37",
-    ".grid 39",
-    ".grid 41",
-    ".grid 43",
-    ".grid 45",
-    ".grid 47",
-    ".grid 5",
-    ".grid 9"
-   ]
-  },
   "/css/css-grid/abspos/grid-positioned-items-content-alignment-rtl-001.html": {
    "fail_others": true,
    "pass": [
+    ".grid 49",
     ".grid 50",
+    ".grid 51",
     ".grid 52",
+    ".grid 53",
     ".grid 54",
+    ".grid 55",
     ".grid 56",
+    ".grid 57",
     ".grid 58",
+    ".grid 59",
     ".grid 60"
-   ]
-  },
-  "/css/css-grid/abspos/grid-positioned-items-gaps-001.html": {
-   "fail": [
-    ".grid 1",
-    ".grid 15",
-    ".grid 17",
-    ".grid 19",
-    ".grid 21",
-    ".grid 23",
-    ".grid 25",
-    ".grid 27",
-    ".grid 29",
-    ".grid 31",
-    ".grid 33",
-    ".grid 35",
-    ".grid 37",
-    ".grid 39",
-    ".grid 41",
-    ".grid 43"
    ]
   },
   "/css/css-grid/abspos/grid-positioned-items-gaps-002-rtl.html": {
@@ -302,23 +238,21 @@
   "/css/css-grid/abspos/grid-positioned-items-gaps-rtl-001.html": {
    "fail_others": true,
    "pass": [
+    ".grid 1",
     ".grid 2",
+    ".grid 31",
     ".grid 32",
+    ".grid 43",
     ".grid 44"
    ]
   },
   "/css/css-grid/abspos/grid-positioned-items-implicit-grid-001.html": {
    "fail": [
-    ".grid 1",
-    ".grid 2",
-    ".grid 3",
     ".grid 4"
    ]
   },
   "/css/css-grid/abspos/grid-positioned-items-implicit-grid-line-001.html": {
    "fail": [
-    ".grid 1",
-    ".grid 2",
     ".grid 3",
     ".grid 4"
    ]
@@ -335,7 +269,6 @@
   },
   "/css/css-grid/abspos/grid-positioned-items-unknown-named-grid-line-001.html": {
    "fail": [
-    ".grid 1",
     ".grid 2"
    ]
   },
@@ -353,508 +286,28 @@
   },
   "/css/css-grid/abspos/grid-sizing-positioned-items-001.html": {
    "fail": [
-    ".grid 1",
-    ".grid 2",
-    ".grid 3",
     ".grid 5",
     ".grid 6",
     ".grid 7",
     ".grid 8"
    ]
   },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-descendants-001.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-descendants-002.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 1",
-    ".grid 10",
-    ".grid 11",
-    ".grid 12",
-    ".grid 13",
-    ".grid 14",
-    ".grid 15",
-    ".grid 16",
-    ".grid 17",
-    ".grid 18",
-    ".grid 19",
-    ".grid 2",
-    ".grid 20",
-    ".grid 21",
-    ".grid 22",
-    ".grid 23",
-    ".grid 24",
-    ".grid 25",
-    ".grid 26",
-    ".grid 27",
-    ".grid 28",
-    ".grid 29",
-    ".grid 3",
-    ".grid 30",
-    ".grid 31",
-    ".grid 32",
-    ".grid 33",
-    ".grid 34",
-    ".grid 35",
-    ".grid 36",
-    ".grid 37",
-    ".grid 38",
-    ".grid 39",
-    ".grid 4",
-    ".grid 40",
-    ".grid 5",
-    ".grid 6",
-    ".grid 7",
-    ".grid 8",
-    ".grid 9"
-   ]
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-descendants-003.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-descendants-004.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-descendants-005.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-descendants-006.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 1",
-    ".grid 11",
-    ".grid 12",
-    ".grid 13",
-    ".grid 14",
-    ".grid 2",
-    ".grid 21",
-    ".grid 22",
-    ".grid 23",
-    ".grid 24",
-    ".grid 3",
-    ".grid 31",
-    ".grid 32",
-    ".grid 33",
-    ".grid 34",
-    ".grid 4"
-   ]
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-descendants-007.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-descendants-008.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 10",
-    ".grid 14",
-    ".grid 17",
-    ".grid 19",
-    ".grid 20",
-    ".grid 24",
-    ".grid 27",
-    ".grid 29",
-    ".grid 30",
-    ".grid 34",
-    ".grid 37",
-    ".grid 39",
-    ".grid 4",
-    ".grid 40",
-    ".grid 7",
-    ".grid 9"
-   ]
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-descendants-009.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-descendants-010.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-descendants-011.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-descendants-012.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-descendants-013.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 14",
-    ".grid 24",
-    ".grid 34",
-    ".grid 4"
-   ]
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-descendants-014.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-descendants-015.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-descendants-016.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-items-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-items-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-items-003.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/abspos/orthogonal-positioned-grid-items-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-items-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-items-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-items-008.html": {
    "status": "FAIL"
   },
   "/css/css-grid/abspos/orthogonal-positioned-grid-items-010.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-items-011.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/abspos/orthogonal-positioned-grid-items-012.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-items-013.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-items-014.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-items-015.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/orthogonal-positioned-grid-items-016.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-descendant-containing-block-009.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-descendant-containing-block-010.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-descendant-containing-block-013.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-descendant-containing-block-014.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-descendant-containing-block-015.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-descendants-001.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/abspos/positioned-grid-descendants-002.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 1",
-    ".grid 10",
-    ".grid 11",
-    ".grid 12",
-    ".grid 13",
-    ".grid 14",
-    ".grid 15",
-    ".grid 16",
-    ".grid 17",
-    ".grid 18",
-    ".grid 19",
-    ".grid 2",
-    ".grid 20",
-    ".grid 21",
-    ".grid 22",
-    ".grid 23",
-    ".grid 24",
-    ".grid 25",
-    ".grid 26",
-    ".grid 27",
-    ".grid 28",
-    ".grid 29",
-    ".grid 3",
-    ".grid 30",
-    ".grid 31",
-    ".grid 32",
-    ".grid 33",
-    ".grid 34",
-    ".grid 35",
-    ".grid 36",
-    ".grid 37",
-    ".grid 38",
-    ".grid 39",
-    ".grid 4",
-    ".grid 40",
-    ".grid 5",
-    ".grid 6",
-    ".grid 7",
-    ".grid 8",
-    ".grid 9"
-   ]
-  },
-  "/css/css-grid/abspos/positioned-grid-descendants-003.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/abspos/positioned-grid-descendants-004.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 100",
-    ".grid 31",
-    ".grid 32",
-    ".grid 33",
-    ".grid 34",
-    ".grid 35",
-    ".grid 36",
-    ".grid 37",
-    ".grid 38",
-    ".grid 39",
-    ".grid 40",
-    ".grid 61",
-    ".grid 62",
-    ".grid 63",
-    ".grid 64",
-    ".grid 65",
-    ".grid 66",
-    ".grid 67",
-    ".grid 68",
-    ".grid 69",
-    ".grid 70",
-    ".grid 81",
-    ".grid 82",
-    ".grid 83",
-    ".grid 84",
-    ".grid 85",
-    ".grid 86",
-    ".grid 87",
-    ".grid 88",
-    ".grid 89",
-    ".grid 90",
-    ".grid 91",
-    ".grid 92",
-    ".grid 93",
-    ".grid 94",
-    ".grid 95",
-    ".grid 96",
-    ".grid 97",
-    ".grid 98",
-    ".grid 99"
-   ]
-  },
-  "/css/css-grid/abspos/positioned-grid-descendants-005.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/abspos/positioned-grid-descendants-006.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 1",
-    ".grid 11",
-    ".grid 12",
-    ".grid 13",
-    ".grid 14",
-    ".grid 2",
-    ".grid 21",
-    ".grid 22",
-    ".grid 23",
-    ".grid 24",
-    ".grid 3",
-    ".grid 31",
-    ".grid 32",
-    ".grid 33",
-    ".grid 34",
-    ".grid 4"
-   ]
-  },
-  "/css/css-grid/abspos/positioned-grid-descendants-007.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 31",
-    ".grid 32",
-    ".grid 33",
-    ".grid 34",
-    ".grid 35",
-    ".grid 36",
-    ".grid 37",
-    ".grid 38",
-    ".grid 39",
-    ".grid 40"
-   ]
-  },
-  "/css/css-grid/abspos/positioned-grid-descendants-008.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 10",
-    ".grid 14",
-    ".grid 17",
-    ".grid 19",
-    ".grid 20",
-    ".grid 24",
-    ".grid 27",
-    ".grid 29",
-    ".grid 30",
-    ".grid 34",
-    ".grid 37",
-    ".grid 39",
-    ".grid 4",
-    ".grid 40",
-    ".grid 7",
-    ".grid 9"
-   ]
-  },
-  "/css/css-grid/abspos/positioned-grid-descendants-009.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 31",
-    ".grid 32",
-    ".grid 33",
-    ".grid 34",
-    ".grid 61",
-    ".grid 62",
-    ".grid 63",
-    ".grid 64",
-    ".grid 81",
-    ".grid 82",
-    ".grid 83",
-    ".grid 84",
-    ".grid 91",
-    ".grid 92",
-    ".grid 93",
-    ".grid 94"
-   ]
-  },
-  "/css/css-grid/abspos/positioned-grid-descendants-010.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/abspos/positioned-grid-descendants-011.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 100",
-    ".grid 34",
-    ".grid 37",
-    ".grid 39",
-    ".grid 40",
-    ".grid 64",
-    ".grid 67",
-    ".grid 69",
-    ".grid 70",
-    ".grid 84",
-    ".grid 87",
-    ".grid 89",
-    ".grid 90",
-    ".grid 94",
-    ".grid 97",
-    ".grid 99"
-   ]
-  },
-  "/css/css-grid/abspos/positioned-grid-descendants-012.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 31",
-    ".grid 32",
-    ".grid 33",
-    ".grid 34"
-   ]
-  },
-  "/css/css-grid/abspos/positioned-grid-descendants-013.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 14",
-    ".grid 24",
-    ".grid 34",
-    ".grid 4"
-   ]
-  },
-  "/css/css-grid/abspos/positioned-grid-descendants-014.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 34",
-    ".grid 37",
-    ".grid 39",
-    ".grid 40"
-   ]
-  },
-  "/css/css-grid/abspos/positioned-grid-descendants-015.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 34",
-    ".grid 64",
-    ".grid 84",
-    ".grid 94"
-   ]
-  },
-  "/css/css-grid/abspos/positioned-grid-descendants-016.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 34"
-   ]
-  },
   "/css/css-grid/abspos/positioned-grid-descendants-017.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-008.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-010.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-011.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-012.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-013.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-014.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-015.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-016.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-020.html": {
    "status": "FAIL"
   },
   "/css/css-grid/abspos/positioned-grid-items-021.html": {
    "status": "FAIL"
   },
   "/css/css-grid/abspos/positioned-grid-items-022.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-024.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-negative-indices-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/abspos/positioned-grid-items-negative-indices-003.html": {
    "status": "FAIL"
   },
   "/css/css-grid/abspos/positioned-grid-items-should-not-take-up-space-001.html": {
@@ -875,14 +328,12 @@
     "#target \u003e div 1",
     "#target \u003e div 2",
     "#target \u003e div 3",
-    "#target \u003e div 4",
     "#target \u003e div 5",
     "#target \u003e div 6"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-002.html": {
    "fail": [
-    "#target \u003e div 1",
     "#target \u003e div 2",
     "#target \u003e div 3",
     "#target \u003e div 4",
@@ -903,9 +354,6 @@
     "#target \u003e div 2"
    ]
   },
-  "/css/css-grid/alignment/grid-align-baseline-005.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/alignment/grid-align-baseline-fieldset-001.html": {
    "fail": [
     ".target \u003e * 1",
@@ -924,7 +372,6 @@
   "/css/css-grid/alignment/grid-align-baseline-fieldset-003.html": {
    "fail": [
     ".target \u003e * 1",
-    ".target \u003e * 2",
     ".target \u003e * 3",
     ".target \u003e * 4"
    ]
@@ -953,7 +400,23 @@
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-flex-002.html": {
-   "fail_others": true
+   "fail_others": true,
+   "pass": [
+    ".target \u003e * 10",
+    ".target \u003e * 14",
+    ".target \u003e * 17",
+    ".target \u003e * 18",
+    ".target \u003e * 2",
+    ".target \u003e * 22",
+    ".target \u003e * 25",
+    ".target \u003e * 26",
+    ".target \u003e * 30",
+    ".target \u003e * 34",
+    ".target \u003e * 38",
+    ".target \u003e * 42",
+    ".target \u003e * 46",
+    ".target \u003e * 6"
+   ]
   },
   "/css/css-grid/alignment/grid-align-baseline-flex-003.html": {
    "fail_others": true,
@@ -966,7 +429,13 @@
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-flex-004.html": {
-   "fail_others": true
+   "fail_others": true,
+   "pass": [
+    ".target \u003e * 2",
+    ".target \u003e * 4",
+    ".target \u003e * 6",
+    ".target \u003e * 8"
+   ]
   },
   "/css/css-grid/alignment/grid-align-baseline-grid-001.html": {
    "fail": [
@@ -980,10 +449,28 @@
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-grid-002.html": {
-   "fail_others": true
+   "fail": [
+    ".target \u003e * 1",
+    ".target \u003e * 11",
+    ".target \u003e * 12",
+    ".target \u003e * 3",
+    ".target \u003e * 4",
+    ".target \u003e * 5",
+    ".target \u003e * 7",
+    ".target \u003e * 8"
+   ]
   },
   "/css/css-grid/alignment/grid-align-baseline-grid-003.html": {
-   "fail_others": true
+   "fail": [
+    ".target \u003e * 1",
+    ".target \u003e * 11",
+    ".target \u003e * 12",
+    ".target \u003e * 3",
+    ".target \u003e * 4",
+    ".target \u003e * 5",
+    ".target \u003e * 7",
+    ".target \u003e * 8"
+   ]
   },
   "/css/css-grid/alignment/grid-align-baseline-line-clamp-001.tentative.html": {
    "fail_others": true,
@@ -1003,10 +490,25 @@
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-line-clamp-002.tentative.html": {
-   "fail_others": true
+   "fail_others": true,
+   "pass": [
+    ".target \u003e * 10",
+    ".target \u003e * 14",
+    ".target \u003e * 18",
+    ".target \u003e * 2",
+    ".target \u003e * 6"
+   ]
   },
   "/css/css-grid/alignment/grid-align-baseline-line-clamp-003.tentative.html": {
-   "fail_others": true
+   "fail_others": true,
+   "pass": [
+    ".target \u003e * 10",
+    ".target \u003e * 14",
+    ".target \u003e * 18",
+    ".target \u003e * 2",
+    ".target \u003e * 22",
+    ".target \u003e * 6"
+   ]
   },
   "/css/css-grid/alignment/grid-align-baseline-multicol-001.html": {
    "fail": [
@@ -1019,10 +521,24 @@
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-multicol-002.html": {
-   "fail_others": true
+   "fail_others": true,
+   "pass": [
+    ".target \u003e * 10",
+    ".target \u003e * 2",
+    ".target \u003e * 6"
+   ]
   },
   "/css/css-grid/alignment/grid-align-baseline-multicol-003.html": {
-   "fail_others": true
+   "fail": [
+    ".target \u003e * 1",
+    ".target \u003e * 11",
+    ".target \u003e * 12",
+    ".target \u003e * 3",
+    ".target \u003e * 4",
+    ".target \u003e * 7",
+    ".target \u003e * 8",
+    ".target \u003e * 9"
+   ]
   },
   "/css/css-grid/alignment/grid-align-baseline-overflow-001.html": {
    "fail": [
@@ -1039,15 +555,17 @@
   "/css/css-grid/alignment/grid-align-baseline-overflow-002.html": {
    "fail_others": true,
    "pass": [
-    ".target \u003e * 11",
+    ".target \u003e * 2",
+    ".target \u003e * 6",
     ".target \u003e * 9"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-overflow-003.html": {
    "fail_others": true,
    "pass": [
-    ".target \u003e * 5",
-    ".target \u003e * 7"
+    ".target \u003e * 10",
+    ".target \u003e * 2",
+    ".target \u003e * 5"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-single-item-001.html": {
@@ -1067,7 +585,6 @@
   },
   "/css/css-grid/alignment/grid-align-baseline-table-002.html": {
    "fail": [
-    ".target \u003e * 1",
     ".target \u003e * 2",
     ".target \u003e * 3",
     ".target \u003e * 4"
@@ -1075,22 +592,24 @@
   },
   "/css/css-grid/alignment/grid-align-baseline-table-003.html": {
    "fail": [
-    ".target \u003e * 1",
     ".target \u003e * 2",
     ".target \u003e * 3",
     ".target \u003e * 4"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-vertical-mixed.html": {
-   "fail_others": true,
-   "pass": [
-    "Additional Check 2"
+   "fail": [
+    ".grid 1",
+    ".grid 4",
+    "Additional Check 1",
+    "Additional Check 5"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline-vertical.html": {
-   "fail_others": true,
-   "pass": [
-    "Additional Check 2"
+   "fail": [
+    ".grid 1",
+    ".grid 4",
+    "Additional Check 5"
    ]
   },
   "/css/css-grid/alignment/grid-align-baseline.html": {
@@ -1108,20 +627,16 @@
   "/css/css-grid/alignment/grid-align-content-vertical-lr.html": {
    "fail": [
     ".grid 1",
-    ".grid 2",
     ".grid 3",
     ".grid 4",
-    ".grid 5",
     ".grid 6"
    ]
   },
   "/css/css-grid/alignment/grid-align-content-vertical-rl.html": {
    "fail": [
     ".grid 1",
-    ".grid 2",
     ".grid 3",
     ".grid 4",
-    ".grid 5",
     ".grid 6"
    ]
   },
@@ -1262,79 +777,60 @@
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-001.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-002.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-003.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-004.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-005.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-006.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-007.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-008.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-009.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-010.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -1342,7 +838,6 @@
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-011.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -1350,7 +845,6 @@
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-012.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -1358,7 +852,6 @@
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-013.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -1366,7 +859,6 @@
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-014.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -1374,7 +866,6 @@
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-015.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -1382,7 +873,6 @@
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-016.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -1390,10 +880,8 @@
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-positioned-items-017.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-column-axis-alignment-sticky-positioned-items-002.html": {
@@ -1455,18 +943,6 @@
     ".grid 8"
    ]
   },
-  "/css/css-grid/alignment/grid-content-alignment-second-pass-002.html": {
-   "fail": [
-    ".grid 1",
-    ".grid 2",
-    ".grid 3",
-    ".grid 4",
-    ".grid 5",
-    ".grid 6",
-    ".grid 7",
-    ".grid 8"
-   ]
-  },
   "/css/css-grid/alignment/grid-content-alignment-with-abspos-001.html": {
    "fail": [
     ".grid 1"
@@ -1496,30 +972,11 @@
     ".grid 8"
    ]
   },
-  "/css/css-grid/alignment/grid-gutters-009.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/grid-gutters-010.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/grid-gutters-013.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/alignment/grid-gutters-014.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/grid-gutters-015.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/grid-gutters-016.html": {
    "status": "FAIL"
   },
   "/css/css-grid/alignment/grid-gutters-and-alignment.html": {
    "fail": [
-    ".grid 12",
-    ".grid 13",
-    ".grid 14",
-    ".grid 15",
     ".grid 2"
    ]
   },
@@ -1576,24 +1033,6 @@
   "/css/css-grid/alignment/grid-item-aspect-ratio-stretch-4.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/alignment/grid-item-auto-margins-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/grid-item-auto-margins-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/grid-item-auto-margins-alignment-vertical-lr.html": {
-   "fail": [
-    ".grid 1",
-    ".grid 2",
-    ".grid 3",
-    ".grid 4",
-    ".grid 5",
-    ".grid 6",
-    ".grid 7",
-    ".grid 8"
-   ]
-  },
   "/css/css-grid/alignment/grid-item-auto-margins-alignment-vertical-rl.html": {
    "fail": [
     ".grid 1",
@@ -1602,8 +1041,7 @@
     ".grid 4",
     ".grid 5",
     ".grid 6",
-    ".grid 7",
-    ".grid 8"
+    ".grid 7"
    ]
   },
   "/css/css-grid/alignment/grid-item-auto-margins-and-stretch-001.html": {
@@ -1670,18 +1108,6 @@
     "#target \u003e div 4"
    ]
   },
-  "/css/css-grid/alignment/grid-justify-content-distribution-vertical-lr-001.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/alignment/grid-justify-content-distribution-vertical-rl-001.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/alignment/grid-justify-content-vertical-lr-001.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/alignment/grid-justify-content-vertical-rl-001.html": {
-   "fail_others": true
-  },
   "/css/css-grid/alignment/grid-justify-self-cell-001.html": {
    "fail": [
     ".grid 5",
@@ -1690,74 +1116,56 @@
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-001.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-002.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-003.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-004.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-005.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-006.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-007.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-008.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-009.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-010.html": {
@@ -1778,7 +1186,6 @@
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-012.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -1786,7 +1193,6 @@
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-013.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -1794,7 +1200,6 @@
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-014.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -1818,10 +1223,8 @@
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-positioned-items-017.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-row-axis-alignment-sticky-positioned-items-002.html": {
@@ -1882,47 +1285,36 @@
   },
   "/css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-001.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-002.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-003.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-004.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-005.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-006.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -1930,7 +1322,6 @@
   },
   "/css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-007.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -1938,7 +1329,6 @@
   },
   "/css/css-grid/alignment/grid-self-alignment-non-static-positioned-items-008.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -1978,36 +1368,24 @@
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-001.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-002.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-003.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
-    ".grid 3",
-    ".grid 4"
-   ]
-  },
-  "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-004.html": {
-   "fail": [
-    ".grid 1"
+    ".grid 3"
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-005.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -2055,7 +1433,6 @@
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-011.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -2063,7 +1440,6 @@
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-012.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -2071,7 +1447,6 @@
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-013.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -2079,7 +1454,6 @@
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-014.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -2087,7 +1461,6 @@
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-015.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -2095,7 +1468,6 @@
   },
   "/css/css-grid/alignment/grid-self-alignment-positioned-items-with-margin-border-padding-016.html": {
    "fail": [
-    ".grid 1",
     ".grid 2",
     ".grid 3",
     ".grid 4"
@@ -2137,26 +1509,6 @@
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-stretch-016.html": {
-   "fail": [
-    ".grid 1"
-   ]
-  },
-  "/css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-001.html": {
-   "fail": [
-    ".grid 1"
-   ]
-  },
-  "/css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-002.html": {
-   "fail": [
-    ".grid 1"
-   ]
-  },
-  "/css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-003.html": {
-   "fail": [
-    ".grid 1"
-   ]
-  },
-  "/css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-004.html": {
    "fail": [
     ".grid 1"
    ]
@@ -2217,26 +1569,6 @@
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment-stretch-vertical-lr-016.html": {
-   "fail": [
-    ".grid 1"
-   ]
-  },
-  "/css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-001.html": {
-   "fail": [
-    ".grid 1"
-   ]
-  },
-  "/css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-002.html": {
-   "fail": [
-    ".grid 1"
-   ]
-  },
-  "/css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-003.html": {
-   "fail": [
-    ".grid 1"
-   ]
-  },
-  "/css/css-grid/alignment/grid-self-alignment-stretch-vertical-rl-004.html": {
    "fail": [
     ".grid 1"
    ]
@@ -2302,43 +1634,40 @@
    ]
   },
   "/css/css-grid/alignment/grid-self-alignment.html": {
-   "fail": [
-    ".child 10",
-    ".child 11",
-    ".child 12",
-    ".child 19",
-    ".child 20",
-    ".child 21",
-    ".child 22",
-    ".child 23",
-    ".child 24",
+   "fail_others": true,
+   "pass": [
+    ".child 1",
+    ".child 13",
+    ".child 14",
+    ".child 15",
+    ".child 16",
+    ".child 17",
+    ".child 18",
+    ".child 2",
+    ".child 25",
+    ".child 26",
+    ".child 29",
+    ".child 3",
+    ".child 30",
     ".child 31",
     ".child 32",
-    ".child 33",
-    ".child 34",
-    ".child 35",
-    ".child 36",
+    ".child 37",
+    ".child 38",
+    ".child 4",
+    ".child 41",
+    ".child 42",
     ".child 43",
     ".child 44",
-    ".child 45",
-    ".child 46",
-    ".child 47",
-    ".child 48",
-    ".child 55",
-    ".child 56",
+    ".child 5",
     ".child 57",
     ".child 58",
     ".child 59",
+    ".child 6",
     ".child 60",
-    ".child 67",
-    ".child 68",
     ".child 69",
-    ".child 7",
     ".child 70",
     ".child 71",
-    ".child 72",
-    ".child 8",
-    ".child 9"
+    ".child 72"
    ]
   },
   "/css/css-grid/alignment/grid-self-baseline-not-applied-if-sizing-cyclic-dependency-001.html": {
@@ -2364,25 +1693,7 @@
   "/css/css-grid/alignment/replaced-alignment-with-aspect-ratio-001.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/alignment/replaced-alignment-with-aspect-ratio-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/replaced-alignment-with-aspect-ratio-003.tentative.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/replaced-alignment-with-aspect-ratio-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/replaced-alignment-with-aspect-ratio-005.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/alignment/replaced-alignment-with-aspect-ratio-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/replaced-alignment-with-aspect-ratio-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/replaced-alignment-with-aspect-ratio-008.html": {
    "status": "FAIL"
   },
   "/css/css-grid/alignment/replaced-alignment-with-aspect-ratio-009.html": {
@@ -2415,19 +1726,7 @@
   "/css/css-grid/alignment/self-baseline/grid-self-baseline-008.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/alignment/self-baseline/grid-self-baseline-changes-grid-area-size-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/self-baseline/grid-self-baseline-changes-grid-area-size-002.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/alignment/self-baseline/grid-self-baseline-changes-grid-area-size-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/self-baseline/grid-self-baseline-changes-grid-area-size-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/self-baseline/grid-self-baseline-changes-grid-area-size-005.html": {
    "status": "FAIL"
   },
   "/css/css-grid/alignment/self-baseline/grid-self-baseline-changes-grid-area-size-006.html": {
@@ -2452,9 +1751,6 @@
    "status": "FAIL"
   },
   "/css/css-grid/alignment/self-baseline/grid-self-baseline-horiz-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/self-baseline/grid-self-baseline-horiz-003.html": {
    "status": "FAIL"
   },
   "/css/css-grid/alignment/self-baseline/grid-self-baseline-horiz-004.html": {
@@ -2495,9 +1791,6 @@
    "status": "FAIL"
   },
   "/css/css-grid/alignment/self-baseline/grid-self-baseline-vertical-lr-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/alignment/self-baseline/grid-self-baseline-vertical-rl-001.html": {
    "status": "FAIL"
   },
   "/css/css-grid/alignment/self-baseline/grid-self-baseline-vertical-rl-002.html": {
@@ -3147,18 +2440,6 @@
     "Invalidate the result for the neutral keyframe if the named lines change."
    ]
   },
-  "/css/css-grid/empty-grid-within-flexbox.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-container-as-flex-item-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-container-as-flex-item-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-container-as-flex-item-003.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-container-auto-fill-max-width-percentage-orthogonal-001.html": {
    "status": "FAIL"
   },
@@ -3199,15 +2480,6 @@
     ".grid 5"
    ]
   },
-  "/css/css-grid/grid-definition/grid-auto-fit-collapsed-out-of-flow-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-definition/grid-auto-fit-collapsed-out-of-flow-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-definition/grid-auto-fit-collapsed-out-of-flow-003.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-definition/grid-auto-fit-columns-001.html": {
    "fail": [
     ".grid 4",
@@ -3232,24 +2504,10 @@
   "/css/css-grid/grid-definition/grid-auto-repeat-dynamic-003.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/grid-definition/grid-auto-repeat-intrinsic-001.html": {
-   "fail": [
-    ".grid 1",
-    ".grid 2",
-    ".grid 3",
-    ".grid 4",
-    ".grid 5",
-    ".grid 6",
-    ".grid 7",
-    ".grid 8"
-   ]
-  },
   "/css/css-grid/grid-definition/grid-auto-repeat-max-size-001.tentative.html": {
    "fail": [
     ".grid 16: Percentage padding, min-content",
-    ".grid 17",
-    ".grid 19: Percentage padding, max-content",
-    ".grid 20"
+    ".grid 19: Percentage padding, max-content"
    ]
   },
   "/css/css-grid/grid-definition/grid-auto-repeat-max-size-002.html": {
@@ -3279,41 +2537,6 @@
    "fail": [
     ".grid 6",
     ".grid 8"
-   ]
-  },
-  "/css/css-grid/grid-definition/grid-change-intrinsic-size-with-auto-repeat-tracks-001.html": {
-   "fail": [
-    ".grid 1",
-    ".grid 2",
-    ".grid 3",
-    ".grid 4",
-    ".grid 5",
-    ".grid 6",
-    ".grid 7",
-    ".grid 8"
-   ]
-  },
-  "/css/css-grid/grid-definition/grid-inline-support-named-grid-lines-001.html": {
-   "fail": [
-    "'emptyGrid' with: grid-template-columns: [#a] auto [$b]; and grid-template-rows: [#a] auto [$b];",
-    "'emptyGrid' with: grid-template-columns: [5] auto [10]; and grid-template-rows: [5] auto [10];",
-    "'emptyGrid' with: grid-template-columns: [a 100px] auto [b]; and grid-template-rows: [a 100px] auto [b];",
-    "'emptyGrid' with: grid-template-columns: [a 50%] auto [b]; and grid-template-rows: [a 50%] auto [b];",
-    "'emptyGrid' with: grid-template-columns: [a [b]] auto [c]; and grid-template-rows: [a [b]] auto [c];",
-    "'emptyGrid' with: grid-template-columns: [a auto [b]; and grid-template-rows: [a auto [b];",
-    "'emptyGrid' with: grid-template-columns: [a, b] auto [a, b]; and grid-template-rows: [a, b] auto [a, b];",
-    "'emptyGrid' with: grid-template-columns: [a.] auto [b*]; and grid-template-rows: [a.] auto [b*];",
-    "'emptyGrid' with: grid-template-columns: [a] [b] auto [c d] [e]; and grid-template-rows: [a] [b] auto [c d] [e];",
-    "'emptyGrid' with: grid-template-columns: [a] auto [[b]]; and grid-template-rows: [a] auto [[b]];",
-    "'emptyGrid' with: grid-template-columns: [default] auto; and grid-template-rows: [default] auto;",
-    "'emptyGrid' with: grid-template-columns: [inherit] auto; and grid-template-rows: [inherit] auto;",
-    "'emptyGrid' with: grid-template-columns: [initial] auto; and grid-template-rows: [initial] auto;",
-    "'grid' with: grid-template-columns: [a 100px] auto [b]; and grid-template-rows: [a 100px] auto [b];",
-    "'grid' with: grid-template-columns: [a 50%] auto [b]; and grid-template-rows: [a 50%] auto [b];",
-    "'grid' with: grid-template-columns: [a [b]] auto [c]; and grid-template-rows: [a [b]] auto [c];",
-    "'grid' with: grid-template-columns: [a auto [b]; and grid-template-rows: [a auto [b];",
-    "'grid' with: grid-template-columns: [a] [b] auto [c d] [e]; and grid-template-rows: [a] [b] auto [c d] [e];",
-    "'grid' with: grid-template-columns: [a] auto [[b]]; and grid-template-rows: [a] auto [[b]];"
    ]
   },
   "/css/css-grid/grid-definition/grid-inline-template-columns-rows-resolved-values-001.tentative.html": {
@@ -3354,83 +2577,6 @@
     "'gridItemsPositions' with: grid-template-columns: ; and grid-template-rows: 60px 50px;",
     "'gridItemsPositions' with: grid-template-columns: ; and grid-template-rows: 60px;",
     "'gridItemsPositions' with: grid-template-columns: ; and grid-template-rows: ;"
-   ]
-  },
-  "/css/css-grid/grid-definition/grid-item-grid-container-percentage-rows-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-definition/grid-percentage-auto-rows-indefinite-height-003.html": {
-   "fail": [
-    ".grid 1",
-    ".grid 2",
-    ".grid 3",
-    ".grid 4"
-   ]
-  },
-  "/css/css-grid/grid-definition/grid-percentage-rows-indefinite-height-001.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 1",
-    ".grid 10",
-    ".grid 103",
-    ".grid 109",
-    ".grid 115",
-    ".grid 13",
-    ".grid 16",
-    ".grid 19",
-    ".grid 22",
-    ".grid 4",
-    ".grid 7",
-    ".grid 73",
-    ".grid 79",
-    ".grid 85",
-    ".grid 91",
-    ".grid 97"
-   ]
-  },
-  "/css/css-grid/grid-definition/grid-percentage-rows-indefinite-height-002.html": {
-   "fail": [
-    ".grid 1",
-    ".grid 2",
-    ".grid 3",
-    ".grid 4"
-   ]
-  },
-  "/css/css-grid/grid-definition/grid-support-grid-template-areas-001.html": {
-   "fail": [
-    "'grid' with: grid-template-areas: \".. a ...\" \"b a c\";",
-    "'grid' with: grid-template-areas: \".. a\" \"b a\" \"... a\";",
-    "'grid' with: grid-template-areas: \"... ....\" \"a a\";",
-    "'grid' with: grid-template-areas: \"... header header ....\" \"nav main main main\" \"nav footer footer ....\";",
-    "'grid' with: grid-template-areas: \"...header header....\" \"nav main main main\" \"nav footer footer....\";",
-    "'grid' with: grid-template-areas: \"..a\" \"b a\" \".a\";",
-    "'grid' with: grid-template-areas: \".a...\" \"b a c\";",
-    "'grid' with: grid-template-areas: \"a   b\"   \"c   d\";",
-    "'grid' with: grid-template-areas: \"head head\" \"nav main\" \"foot ....\";",
-    "'grid' with: grid-template-areas: \"head head\" \"nav main\" \"foot.\";"
-   ]
-  },
-  "/css/css-grid/grid-definition/grid-support-named-grid-lines-001.html": {
-   "fail": [
-    "'emptyGrid' with: grid-template-columns: [#a] auto [$b]; and grid-template-rows: [#a] auto [$b];",
-    "'emptyGrid' with: grid-template-columns: [5] auto [10]; and grid-template-rows: [5] auto [10];",
-    "'emptyGrid' with: grid-template-columns: [a 100px] auto [b]; and grid-template-rows: [a 100px] auto [b];",
-    "'emptyGrid' with: grid-template-columns: [a 50%] auto [b]; and grid-template-rows: [a 50%] auto [b];",
-    "'emptyGrid' with: grid-template-columns: [a [b]] auto [c]; and grid-template-rows: [a [b]] auto [c];",
-    "'emptyGrid' with: grid-template-columns: [a auto [b]; and grid-template-rows: [a auto [b];",
-    "'emptyGrid' with: grid-template-columns: [a, b] auto [a, b]; and grid-template-rows: [a, b] auto [a, b];",
-    "'emptyGrid' with: grid-template-columns: [a.] auto [b*]; and grid-template-rows: [a.] auto [b*];",
-    "'emptyGrid' with: grid-template-columns: [a] [b] auto [c d] [e]; and grid-template-rows: [a] [b] auto [c d] [e];",
-    "'emptyGrid' with: grid-template-columns: [a] auto [[b]]; and grid-template-rows: [a] auto [[b]];",
-    "'emptyGrid' with: grid-template-columns: [default] auto; and grid-template-rows: [default] auto;",
-    "'emptyGrid' with: grid-template-columns: [inherit] auto; and grid-template-rows: [inherit] auto;",
-    "'emptyGrid' with: grid-template-columns: [initial] auto; and grid-template-rows: [initial] auto;",
-    "'grid' with: grid-template-columns: [a 100px] auto [b]; and grid-template-rows: [a 100px] auto [b];",
-    "'grid' with: grid-template-columns: [a 50%] auto [b]; and grid-template-rows: [a 50%] auto [b];",
-    "'grid' with: grid-template-columns: [a [b]] auto [c]; and grid-template-rows: [a [b]] auto [c];",
-    "'grid' with: grid-template-columns: [a auto [b]; and grid-template-rows: [a auto [b];",
-    "'grid' with: grid-template-columns: [a] [b] auto [c d] [e]; and grid-template-rows: [a] [b] auto [c d] [e];",
-    "'grid' with: grid-template-columns: [a] auto [[b]]; and grid-template-rows: [a] auto [[b]];"
    ]
   },
   "/css/css-grid/grid-definition/grid-template-columns-rows-resolved-values-001.tentative.html": {
@@ -3476,6 +2622,9 @@
   "/css/css-grid/grid-definition/grid-template-rows-fit-content-001.html": {
    "status": "FAIL"
   },
+  "/css/css-grid/grid-flex-spanning-items-001.html": {
+   "status": "FAIL"
+  },
   "/css/css-grid/grid-flexible-track-free-space-distribution.html": {
    "status": "FAIL"
   },
@@ -3500,64 +2649,10 @@
   "/css/css-grid/grid-items/grid-img-item-percent-max-height-001.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/grid-items/grid-inline-items-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-inline-items-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-inline-items-003.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-items/grid-inline-items-inline-blocks-001.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/grid-items/grid-inline-order-property-painting-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-inline-order-property-painting-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-inline-order-property-painting-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-inline-order-property-painting-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-inline-order-property-painting-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-inline-z-axis-ordering-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-inline-z-axis-ordering-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-inline-z-axis-ordering-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-inline-z-axis-ordering-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-inline-z-axis-ordering-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-intrinsic-maximums.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-items/grid-item-aspect-ratio-percent-width-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-item-containing-block-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-item-containing-block-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-item-containing-block-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-item-containing-block-004.html": {
    "status": "FAIL"
   },
   "/css/css-grid/grid-items/grid-item-inline-contribution-001.html": {
@@ -3578,33 +2673,11 @@
   "/css/css-grid/grid-items/grid-item-margin-box-overflowing-grid-area-paint-001.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/grid-items/grid-item-margins-and-writing-modes-001.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-items/grid-item-min-auto-size-001.html": {
    "fail": [
     "Computed min-width/min-height of specified auto inside display:none which would otherwise have been a grid item.",
     "Computed min-width/min-height of specified auto with display:none which would otherwise have been a grid item."
    ]
-  },
-  "/css/css-grid/grid-items/grid-item-min-contribution-fit-content-001.html": {
-   "fail": [
-    ".inline-grid 1"
-   ]
-  },
-  "/css/css-grid/grid-items/grid-item-min-height-overrides-fixed-height-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-item-min-width-margin-box-001.html": {
-   "fail": [
-    ".grid 11",
-    ".grid 12",
-    ".grid 13",
-    ".grid 14"
-   ]
-  },
-  "/css/css-grid/grid-items/grid-item-min-width-overrides-fixed-width-001.html": {
-   "status": "FAIL"
   },
   "/css/css-grid/grid-items/grid-item-minimum-size-single-axis-scroll-container.html": {
    "fail": [
@@ -3618,25 +2691,9 @@
   "/css/css-grid/grid-items/grid-item-overflow-offscreen-painting-001.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/grid-items/grid-item-paddings-and-writing-modes-001.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-items/grid-item-percentage-margins-computed-style-001.html": {
    "fail": [
     ".grid 1",
-    ".grid 2"
-   ]
-  },
-  "/css/css-grid/grid-items/grid-item-percentage-padding-auto-row-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-item-percentage-resolution-writing-modes-001.html": {
-   "fail": [
-    ".grid 2"
-   ]
-  },
-  "/css/css-grid/grid-items/grid-item-percentage-resolution-writing-modes-quirks-001.html": {
-   "fail": [
     ".grid 2"
    ]
   },
@@ -3652,32 +2709,8 @@
   "/css/css-grid/grid-items/grid-item-text-background-not-interleaved-001.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/grid-items/grid-items-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-contribution-negative-margins.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-items/grid-items-inline-blocks-001.html": {
    "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-minimum-width-vertical-lr-001.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/grid-items/grid-items-minimum-width-vertical-lr-002.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/grid-items/grid-items-minimum-width-vertical-rl-001.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/grid-items/grid-items-minimum-width-vertical-rl-002.html": {
-   "fail_others": true
   },
   "/css/css-grid/grid-items/grid-items-percentage-margins-001.html": {
    "fail": [
@@ -3702,42 +2735,6 @@
     ".grid 7",
     ".grid 8"
    ]
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-margins-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-margins-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-margins-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-margins-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-margins-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-margins-008.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-margins-009.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-margins-010.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-margins-011.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-margins-012.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-margins-013.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-margins-014.html": {
-   "status": "FAIL"
   },
   "/css/css-grid/grid-items/grid-items-percentage-margins-vertical-lr-001.html": {
    "fail": [
@@ -3811,42 +2808,6 @@
     ".grid 8"
    ]
   },
-  "/css/css-grid/grid-items/grid-items-percentage-paddings-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-paddings-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-paddings-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-paddings-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-paddings-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-paddings-008.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-paddings-009.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-paddings-010.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-paddings-011.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-paddings-012.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-paddings-013.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-percentage-paddings-014.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-items/grid-items-percentage-paddings-015.html": {
    "fail": [
     "#target 1"
@@ -3913,14 +2874,6 @@
     ".grid 8"
    ]
   },
-  "/css/css-grid/grid-items/grid-items-relative-offsets-001.html": {
-   "fail": [
-    ".grid 3",
-    ".grid 4",
-    ".grid 5",
-    ".grid 6"
-   ]
-  },
   "/css/css-grid/grid-items/grid-items-relative-offsets-002.html": {
    "fail": [
     ".grid 1",
@@ -3931,177 +2884,45 @@
     ".grid 6"
    ]
   },
-  "/css/css-grid/grid-items/grid-items-relative-positioned-containing-block-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-relative-positioned-containing-block-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-relative-positioned-containing-block-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-relative-positioned-containing-block-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-relative-positioned-containing-block-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-items-relative-positioned-containing-block-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-010.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-011.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-012.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-013.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-014.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-015.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-016.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-017.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-018.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-019.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-020.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-022.html": {
-   "fail": [
-    ".grid 16",
-    ".grid 17",
-    ".grid 19",
-    ".grid 21",
-    ".grid 23",
-    ".grid 25",
-    ".grid 27",
-    ".grid 29",
-    ".grid 31",
-    ".grid 32",
-    ".grid 34",
-    ".grid 36",
-    ".grid 38",
-    ".grid 40",
-    ".grid 42",
-    ".grid 44"
-   ]
-  },
   "/css/css-grid/grid-items/grid-minimum-size-grid-items-023.html": {
    "fail": [
     ".grid 31",
-    ".grid 32",
-    ".grid 34",
-    ".grid 36",
-    ".grid 38",
-    ".grid 40",
-    ".grid 42",
-    ".grid 44",
-    ".grid 46",
-    ".grid 47",
-    ".grid 49",
-    ".grid 51",
-    ".grid 53",
-    ".grid 55",
-    ".grid 57",
-    ".grid 59"
-   ]
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-024.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 1",
-    ".grid 10",
-    ".grid 11",
-    ".grid 12",
-    ".grid 13",
-    ".grid 14",
-    ".grid 15",
-    ".grid 2",
-    ".grid 3",
-    ".grid 4",
-    ".grid 5",
-    ".grid 6",
-    ".grid 7",
-    ".grid 8",
-    ".grid 9"
-   ]
-  },
-  "/css/css-grid/grid-items/grid-minimum-size-grid-items-025.html": {
-   "fail": [
-    ".grid 31",
-    ".grid 32",
-    ".grid 33",
-    ".grid 34",
-    ".grid 35",
     ".grid 36",
     ".grid 37",
     ".grid 38",
     ".grid 39",
     ".grid 40",
-    ".grid 41",
-    ".grid 42",
-    ".grid 43",
     ".grid 44",
     ".grid 45",
     ".grid 46",
-    ".grid 47",
-    ".grid 48",
-    ".grid 49",
-    ".grid 50",
     ".grid 51",
     ".grid 52",
     ".grid 53",
     ".grid 54",
     ".grid 55",
-    ".grid 56",
-    ".grid 57",
-    ".grid 58",
     ".grid 59",
     ".grid 60"
    ]
   },
-  "/css/css-grid/grid-items/grid-order-property-painting-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-order-property-painting-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-order-property-painting-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-order-property-painting-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-order-property-painting-005.html": {
-   "status": "FAIL"
+  "/css/css-grid/grid-items/grid-minimum-size-grid-items-025.html": {
+   "fail": [
+    ".grid 31",
+    ".grid 36",
+    ".grid 37",
+    ".grid 38",
+    ".grid 39",
+    ".grid 40",
+    ".grid 44",
+    ".grid 45",
+    ".grid 46",
+    ".grid 51",
+    ".grid 52",
+    ".grid 53",
+    ".grid 54",
+    ".grid 55",
+    ".grid 59",
+    ".grid 60"
+   ]
   },
   "/css/css-grid/grid-items/grid-size-with-orthogonal-child-001.html": {
    "status": "FAIL"
@@ -4112,37 +2933,10 @@
   "/css/css-grid/grid-items/grid-size-with-orthogonal-child-dynamic.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/grid-items/grid-z-axis-ordering-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-z-axis-ordering-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-z-axis-ordering-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-z-axis-ordering-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/grid-z-axis-ordering-005.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-items/percentage-size-replaced-subitems-001.html": {
    "status": "FAIL"
   },
   "/css/css-grid/grid-items/percentage-size-subitems-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/replaced-element-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/replaced-element-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/replaced-element-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-items/replaced-element-010.html": {
    "status": "FAIL"
   },
   "/css/css-grid/grid-items/replaced-element-011.html": {
@@ -4197,6 +2991,9 @@
    "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/abspos/column-grid-lanes-oof-track-reverse-rtl-001.tentative.html": {
+   "status": "FAIL"
+  },
+  "/css/css-grid/grid-lanes/abspos/column-grid-lanes-out-of-flow-001.html": {
    "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/abspos/column-grid-lanes-out-of-flow-002.html": {
@@ -4406,6 +3203,18 @@
   "/css/css-grid/grid-lanes/alignment/column-fill-reverse-stacking-alignment-indefinite-size-001.tentative.html": {
    "status": "FAIL"
   },
+  "/css/css-grid/grid-lanes/alignment/column-grid-lanes-alignment-positioned-items-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-grid/grid-lanes/alignment/column-grid-lanes-alignment-positioned-items-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-grid/grid-lanes/alignment/column-grid-lanes-alignment-positioned-items-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-grid/grid-lanes/alignment/column-grid-lanes-alignment-positioned-items-004.html": {
+   "status": "FAIL"
+  },
   "/css/css-grid/grid-lanes/alignment/column-grid-lanes-justify-self-001.html": {
    "status": "FAIL"
   },
@@ -4550,6 +3359,18 @@
   "/css/css-grid/grid-lanes/alignment/row-grid-lanes-align-self-003.html": {
    "status": "FAIL"
   },
+  "/css/css-grid/grid-lanes/alignment/row-grid-lanes-alignment-positioned-items-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-grid/grid-lanes/alignment/row-grid-lanes-alignment-positioned-items-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-grid/grid-lanes/alignment/row-grid-lanes-alignment-positioned-items-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-grid/grid-lanes/alignment/row-grid-lanes-alignment-positioned-items-004.html": {
+   "status": "FAIL"
+  },
   "/css/css-grid/grid-lanes/alignment/row-justify-items-001.html": {
    "status": "FAIL"
   },
@@ -4657,9 +3478,23 @@
     "CSS Animations: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.4) should be [minmax(14px, 1.4fr) minmax(24px, 2fr)]",
     "CSS Animations: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.6) should be [minmax(16px, 1.6fr) minmax(26px, auto)]",
     "CSS Animations: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]",
+    "CSS Animations: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (-0.3) should be [repeat(auto-fill, auto)]",
+    "CSS Animations: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0) should be [repeat(auto-fill, auto)]",
+    "CSS Animations: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.3) should be [repeat(auto-fill, auto)]",
+    "CSS Animations: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.5) should be [repeat(auto-fill, 100px)]",
+    "CSS Animations: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.6) should be [repeat(auto-fill, 100px)]",
+    "CSS Animations: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1) should be [repeat(auto-fill, 100px)]",
+    "CSS Animations: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1.5) should be [repeat(auto-fill, 100px)]",
     "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (-0.3) should be [1fr 1fr 1fr]",
     "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (0) should be [1fr 1fr 1fr]",
     "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-columns\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (0.3) should be [1fr 1fr 1fr]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (-0.3) should be [repeat(auto-fill, auto)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0) should be [repeat(auto-fill, auto)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.3) should be [repeat(auto-fill, auto)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.5) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.6) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1.5) should be [repeat(auto-fill, 100px)]",
     "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px] at (-0.3) should be [10px 20px 30px]",
     "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px] at (0) should be [10px 20px 30px]",
     "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20px 30px] at (0.3) should be [10px 20px 30px]",
@@ -4693,6 +3528,10 @@
     "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (-0.3) should be [repeat(auto-fill, auto)]",
     "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0) should be [repeat(auto-fill, auto)]",
     "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.3) should be [repeat(auto-fill, auto)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.5) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.6) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1.5) should be [repeat(auto-fill, 100px)]",
     "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (-1) should be [10px 10px 10px]",
     "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (0) should be [10px 10px 10px]",
     "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (0.4) should be [10px 10px 10px]",
@@ -4742,6 +3581,13 @@
     "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.4) should be [minmax(14px, 1.4fr) minmax(24px, 2fr)]",
     "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.6) should be [minmax(16px, 1.6fr) minmax(26px, auto)]",
     "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]",
+    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (-0.3) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.3) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.5) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.6) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition: all: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1.5) should be [repeat(auto-fill, 100px)]",
     "CSS Transitions: property \u003cgrid-template-columns\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (-1) should be [10px 10px 10px]",
     "CSS Transitions: property \u003cgrid-template-columns\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (0) should be [10px 10px 10px]",
     "CSS Transitions: property \u003cgrid-template-columns\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (0.4) should be [10px 10px 10px]",
@@ -4791,6 +3637,13 @@
     "CSS Transitions: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.4) should be [minmax(14px, 1.4fr) minmax(24px, 2fr)]",
     "CSS Transitions: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.6) should be [minmax(16px, 1.6fr) minmax(26px, auto)]",
     "CSS Transitions: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]",
+    "CSS Transitions: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (-0.3) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.3) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.5) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.6) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1.5) should be [repeat(auto-fill, 100px)]",
     "Web Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (-1) should be [calc(20px + -20%) calc(40px + -30%) 20px]",
     "Web Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (0) should be [calc(10px + 0%) calc(20px + 0%) 30px]",
     "Web Animations: property \u003cgrid-template-columns\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.4) should be [calc(6px + 8%) calc(12px + 12%) 34px]",
@@ -4823,7 +3676,14 @@
     "Web Animations: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (-1) should be [minmax(0px, 0fr) minmax(10px, 2fr)]",
     "Web Animations: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.4) should be [minmax(14px, 1.4fr) minmax(24px, 2fr)]",
     "Web Animations: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.6) should be [minmax(16px, 1.6fr) minmax(26px, auto)]",
-    "Web Animations: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]"
+    "Web Animations: property \u003cgrid-template-columns\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]",
+    "Web Animations: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (-0.3) should be [repeat(auto-fill, auto)]",
+    "Web Animations: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0) should be [repeat(auto-fill, auto)]",
+    "Web Animations: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.3) should be [repeat(auto-fill, auto)]",
+    "Web Animations: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.5) should be [repeat(auto-fill, 100px)]",
+    "Web Animations: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.6) should be [repeat(auto-fill, 100px)]",
+    "Web Animations: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1) should be [repeat(auto-fill, 100px)]",
+    "Web Animations: property \u003cgrid-template-columns\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1.5) should be [repeat(auto-fill, 100px)]"
    ]
   },
   "/css/css-grid/grid-lanes/animation/grid-template-rows-interpolation.html": {
@@ -4861,9 +3721,23 @@
     "CSS Animations: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.4) should be [minmax(14px, 1.4fr) minmax(24px, 2fr)]",
     "CSS Animations: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.6) should be [minmax(16px, 1.6fr) minmax(26px, auto)]",
     "CSS Animations: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]",
+    "CSS Animations: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (-0.3) should be [repeat(auto-fill, auto)]",
+    "CSS Animations: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0) should be [repeat(auto-fill, auto)]",
+    "CSS Animations: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.3) should be [repeat(auto-fill, auto)]",
+    "CSS Animations: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.5) should be [repeat(auto-fill, 100px)]",
+    "CSS Animations: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.6) should be [repeat(auto-fill, 100px)]",
+    "CSS Animations: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1) should be [repeat(auto-fill, 100px)]",
+    "CSS Animations: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1.5) should be [repeat(auto-fill, 100px)]",
     "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (-0.3) should be [1fr 1fr 1fr]",
     "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (0) should be [1fr 1fr 1fr]",
     "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-rows\u003e from [1fr 1fr 1fr] to [2fr 2fr] at (0.3) should be [1fr 1fr 1fr]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (-0.3) should be [repeat(auto-fill, auto)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0) should be [repeat(auto-fill, auto)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.3) should be [repeat(auto-fill, auto)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.5) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.6) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1.5) should be [repeat(auto-fill, 100px)]",
     "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px] at (-0.3) should be [10px 20px 30px]",
     "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px] at (0) should be [10px 20px 30px]",
     "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20px 30px] at (0.3) should be [10px 20px 30px]",
@@ -4897,6 +3771,10 @@
     "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (-0.3) should be [repeat(auto-fill, auto)]",
     "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0) should be [repeat(auto-fill, auto)]",
     "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.3) should be [repeat(auto-fill, auto)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.5) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.6) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1.5) should be [repeat(auto-fill, 100px)]",
     "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (-1) should be [10px 10px 10px]",
     "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (0) should be [10px 10px 10px]",
     "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (0.4) should be [10px 10px 10px]",
@@ -4946,6 +3824,13 @@
     "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.4) should be [minmax(14px, 1.4fr) minmax(24px, 2fr)]",
     "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.6) should be [minmax(16px, 1.6fr) minmax(26px, auto)]",
     "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]",
+    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (-0.3) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.3) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.5) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.6) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions with transition: all: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1.5) should be [repeat(auto-fill, 100px)]",
     "CSS Transitions: property \u003cgrid-template-rows\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (-1) should be [10px 10px 10px]",
     "CSS Transitions: property \u003cgrid-template-rows\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (0) should be [10px 10px 10px]",
     "CSS Transitions: property \u003cgrid-template-rows\u003e from [10px 10px 10px] to [1fr fit-content(20px) minmax(20px, 2fr)] at (0.4) should be [10px 10px 10px]",
@@ -4995,6 +3880,13 @@
     "CSS Transitions: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.4) should be [minmax(14px, 1.4fr) minmax(24px, 2fr)]",
     "CSS Transitions: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.6) should be [minmax(16px, 1.6fr) minmax(26px, auto)]",
     "CSS Transitions: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]",
+    "CSS Transitions: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (-0.3) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.3) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.5) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.6) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1) should be [repeat(auto-fill, 100px)]",
+    "CSS Transitions: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1.5) should be [repeat(auto-fill, 100px)]",
     "Web Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (-1) should be [calc(20px + -20%) calc(40px + -30%) 20px]",
     "Web Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (0) should be [calc(10px + 0%) calc(20px + 0%) 30px]",
     "Web Animations: property \u003cgrid-template-rows\u003e from [10px 20px 30px] to [20% 30% 40px] at (0.4) should be [calc(6px + 8%) calc(12px + 12%) 34px]",
@@ -5027,7 +3919,14 @@
     "Web Animations: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (-1) should be [minmax(0px, 0fr) minmax(10px, 2fr)]",
     "Web Animations: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.4) should be [minmax(14px, 1.4fr) minmax(24px, 2fr)]",
     "Web Animations: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (0.6) should be [minmax(16px, 1.6fr) minmax(26px, auto)]",
-    "Web Animations: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]"
+    "Web Animations: property \u003cgrid-template-rows\u003e from [minmax(10px, 1fr) minmax(20px, 2fr)] to [minmax(20px, 2fr) minmax(30px, auto)] at (2) should be [minmax(30px, 3fr) minmax(40px, auto)]",
+    "Web Animations: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (-0.3) should be [repeat(auto-fill, auto)]",
+    "Web Animations: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0) should be [repeat(auto-fill, auto)]",
+    "Web Animations: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.3) should be [repeat(auto-fill, auto)]",
+    "Web Animations: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.5) should be [repeat(auto-fill, 100px)]",
+    "Web Animations: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (0.6) should be [repeat(auto-fill, 100px)]",
+    "Web Animations: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1) should be [repeat(auto-fill, 100px)]",
+    "Web Animations: property \u003cgrid-template-rows\u003e from [repeat(auto-fill, auto)] to [repeat(auto-fill, 100px)] at (1.5) should be [repeat(auto-fill, 100px)]"
    ]
   },
   "/css/css-grid/grid-lanes/baseline/column-grid-lanes-container-baseline-001a.html": {
@@ -6402,9 +5301,6 @@
   "/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/row/grid-lanes-subgrid-002c.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/row/grid-lanes-subgrid-003.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/row/independent-formatting-context.html": {
    "status": "FAIL"
   },
@@ -6578,18 +5474,6 @@
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/column/independent-formatting-context.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/dynamic-min-content-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/dynamic-min-content-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/dynamic-min-content-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/dynamic-subgridded-item-height.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/gap/column-subgrid-grid-gap-001.html": {
    "status": "FAIL"
   },
@@ -6719,15 +5603,6 @@
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/column-line-names-012.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/column-line-names-013.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/column-line-names-014.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/column-line-names-015.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/column-line-names-016.html": {
    "status": "FAIL"
   },
@@ -6758,9 +5633,6 @@
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-014.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-015.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/line-names/row-line-names-016.html": {
    "status": "FAIL"
   },
@@ -6785,9 +5657,6 @@
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/row-subgrid-ignores-height-001.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/row-subgrid-orthogonal-writing-mode-001.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/row-subgrid-orthogonal-writing-mode-002.html": {
    "status": "FAIL"
   },
@@ -6801,6 +5670,9 @@
    "fail": [
     "#item 1"
    ]
+  },
+  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/row-subgrid-standalone-column-axis-size-001.html": {
+   "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/row/grid-lanes-subgrid-001a.html": {
    "status": "FAIL"
@@ -6832,13 +5704,7 @@
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/row/independent-formatting-context.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/subgrid-item-with-margin-left-auto.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/auto-track-sizing-001.tentative.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/auto-track-sizing-002.html": {
    "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-inherited-tracks-001.html": {
@@ -6857,9 +5723,6 @@
    "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-placed-subgrid-nested-subgrid-inherited-tracks-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-track-sizing-001.html": {
    "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-auto-track-sizing-002.html": {
@@ -6882,9 +5745,6 @@
   },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-auto-fill-006.html": {
    "fail_others": true
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-auto-fill-007.html": {
-   "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-auto-fill-008.html": {
    "status": "FAIL"
@@ -6961,9 +5821,6 @@
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-with-row-standalone-axis-size-004.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-with-row-standalone-axis-size-005.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/column-subgrid-with-row-standalone-axis-size-006.html": {
    "status": "FAIL"
   },
@@ -6986,9 +5843,6 @@
    "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-auto-placed-subgrid-inherited-tracks-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-auto-track-sizing-001.html": {
    "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-auto-track-sizing-002.html": {
@@ -7076,33 +5930,6 @@
    "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-extra-margin-009.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-with-column-standalone-axis-size-001.tentative.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-with-column-standalone-axis-size-002.tentative.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-with-column-standalone-axis-size-003.tentative.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-with-column-standalone-axis-size-004.tentative.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-with-column-standalone-axis-size-005.tentative.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-with-column-standalone-axis-size-006.tentative.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-with-column-standalone-axis-size-007.tentative.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-with-column-standalone-axis-size-008.tentative.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-lanes/subgrid/grid-subgridded-to-grid-lanes/track-sizing/row-subgrid-with-column-standalone-axis-size-009.tentative.html": {
    "status": "FAIL"
   },
   "/css/css-grid/grid-lanes/tentative/intrinsic-sizing/grid-lanes-baseline-alignment-affects-intrinsic-size-001.html": {
@@ -7881,6 +6708,9 @@
   "/css/css-grid/grid-lanes/track-sizing/grid-lanes-fr-rows-indefinite-001.html": {
    "status": "FAIL"
   },
+  "/css/css-grid/grid-lanes/track-sizing/grid-lanes-percentage-rows-indefinite-height-001.html": {
+   "status": "FAIL"
+  },
   "/css/css-grid/grid-lanes/track-sizing/grid-lanes-percentage-rows-indefinite-height-002.html": {
    "status": "FAIL"
   },
@@ -7925,16 +6755,6 @@
   },
   "/css/css-grid/grid-layout-properties.html": {
    "fail": [
-    "grid-area.span \u003ccustom-ident\u003e",
-    "grid-auto-flow.dense",
-    "grid-auto-flow.row dense",
-    "grid-column-end.span \u003ccustom-ident\u003e",
-    "grid-column-start.span \u003ccustom-ident\u003e",
-    "grid-column.span \u003ccustom-ident\u003e",
-    "grid-row-end.span \u003ccustom-ident\u003e",
-    "grid-row-start.span \u003ccustom-ident\u003e",
-    "grid-row.span \u003ccustom-ident\u003e",
-    "grid-template-rows.\u003ctrack-size\u003e.\u003ctrack-breadth\u003e.\u003cpercentage\u003e",
     "grid-template.initial",
     "grid-template.none",
     "grid-template.reset"
@@ -7952,31 +6772,6 @@
   "/css/css-grid/grid-model/grid-areas-overflowing-grid-container-009.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/grid-model/grid-container-padding-border-size-001.html": {
-   "fail": [
-    ".grid 2",
-    ".grid 4",
-    ".grid 6"
-   ]
-  },
-  "/css/css-grid/grid-model/grid-container-scrollbar-vertical-lr-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-model/grid-container-scrollbar-vertical-rl-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-model/grid-display-grid-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-model/grid-display-inline-grid-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-model/grid-float-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-model/grid-floats-no-intrude-001.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-model/grid-floats-no-intrude-002.html": {
    "status": "FAIL"
   },
@@ -7985,34 +6780,6 @@
     ".grid 7",
     ".grid 8"
    ]
-  },
-  "/css/css-grid/grid-model/grid-gutters-and-tracks-001.html": {
-   "fail": [
-    ".grid 17"
-   ]
-  },
-  "/css/css-grid/grid-model/grid-gutters-as-percentage-001.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 10",
-    ".grid 11",
-    ".grid 13",
-    ".grid 14",
-    ".grid 8",
-    ".grid 9"
-   ]
-  },
-  "/css/css-grid/grid-model/grid-inline-float-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-model/grid-inline-floats-no-intrude-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-model/grid-inline-multicol-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-model/grid-inline-vertical-align-001.html": {
-   "status": "FAIL"
   },
   "/css/css-grid/grid-model/grid-item-accepts-first-line-001.html": {
    "fail": [
@@ -8031,9 +6798,6 @@
     "grid-item-hit-test"
    ]
   },
-  "/css/css-grid/grid-model/grid-multicol-001.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-model/grid-overflow-padding-001.html": {
    "status": "FAIL"
   },
@@ -8049,13 +6813,7 @@
     "overflow: hidden"
    ]
   },
-  "/css/css-grid/grid-model/grid-scrolled-painting-001.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/grid-model/grid-scrolled-painting-overflow-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/grid-model/grid-vertical-align-001.html": {
    "status": "FAIL"
   },
   "/css/css-grid/grid-overflow-001.html": {
@@ -8097,120 +6855,22 @@
   "/css/css-grid/layout-algorithm/flex-sizing-rows-indefinite-height.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/layout-algorithm/flex-tracks-with-fractional-size.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/layout-algorithm/grid-as-flex-item-should-not-shrink-to-fit-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/layout-algorithm/grid-as-flex-item-should-not-shrink-to-fit-002.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/layout-algorithm/grid-as-flex-item-should-not-shrink-to-fit-003.html": {
    "status": "FAIL"
   },
   "/css/css-grid/layout-algorithm/grid-as-flex-item-should-not-shrink-to-fit-004.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/layout-algorithm/grid-as-flex-item-should-not-shrink-to-fit-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/layout-algorithm/grid-as-flex-item-should-not-shrink-to-fit-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/layout-algorithm/grid-as-flex-item-should-not-shrink-to-fit-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/layout-algorithm/grid-as-flex-item-should-not-shrink-to-fit-008.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/layout-algorithm/grid-automatic-minimum-for-auto-columns-001.html": {
-   "fail": [
-    "Check that borders and paddings are considering when computing min sizes."
-   ]
-  },
-  "/css/css-grid/layout-algorithm/grid-container-percentage-002.html": {
-   "fail_others": true,
-   "pass": [
-    ".grid 1",
-    ".grid 14",
-    ".grid 2",
-    ".grid 20",
-    ".grid 3",
-    ".grid 4",
-    ".grid 5",
-    ".grid 6",
-    ".grid 8"
-   ]
-  },
   "/css/css-grid/layout-algorithm/grid-content-distribution-must-account-for-track-sizing-002.html": {
    "fail": [
     ".grid 1"
    ]
-  },
-  "/css/css-grid/layout-algorithm/grid-find-fr-size-restart-algorithm.html": {
-   "status": "FAIL"
   },
   "/css/css-grid/layout-algorithm/grid-fit-content-width-percent-height-aspect-ratio-001.html": {
    "status": "FAIL"
   },
   "/css/css-grid/layout-algorithm/grid-flex-and-auto-columns-fill-available-width-001.html": {
    "status": "FAIL"
-  },
-  "/css/css-grid/layout-algorithm/grid-flex-track-intrinsic-sizes-001.html": {
-   "fail": [
-    "'grid' with: grid-template-columns: 0fr 0fr 1fr; and grid-template-rows: 0fr 0fr 1fr;",
-    "'grid' with: grid-template-columns: 0fr 0fr; and grid-template-rows: 0fr 0fr;",
-    "'grid' with: grid-template-columns: 0fr 1fr; and grid-template-rows: 0fr 1fr;",
-    "'grid' with: grid-template-columns: 1fr 1fr; and grid-template-rows: 1fr 1fr;",
-    "'grid' with: grid-template-columns: 1fr 3fr; and grid-template-rows: 1fr 3fr;",
-    "'grid' with: grid-template-columns: 1fr minmax(25px, 1fr); and grid-template-rows: 1fr minmax(25px, 1fr);"
-   ]
-  },
-  "/css/css-grid/layout-algorithm/grid-flex-track-intrinsic-sizes-003.html": {
-   "fail": [
-    "50px min item 'grid' with: grid-template-columns: 0fr 0fr 1fr; and grid-template-rows: 0fr 0fr 1fr;",
-    "50px min item 'grid' with: grid-template-columns: 0fr 0fr; and grid-template-rows: 0fr 0fr;",
-    "50px min item 'grid' with: grid-template-columns: 0fr 1fr; and grid-template-rows: 0fr 1fr;",
-    "50px min item 'grid' with: grid-template-columns: 1fr 1fr; and grid-template-rows: 1fr 1fr;",
-    "50px min item 'grid' with: grid-template-columns: 1fr 3fr; and grid-template-rows: 1fr 3fr;",
-    "50px min item 'grid' with: grid-template-columns: 1fr minmax(25px, 1fr); and grid-template-rows: 1fr minmax(25px, 1fr);",
-    "auto min item 'grid' with: grid-template-columns: 0.5fr auto; and grid-template-rows: 0.5fr auto;",
-    "auto min item 'grid' with: grid-template-columns: 0fr 0fr 1fr; and grid-template-rows: 0fr 0fr 1fr;",
-    "auto min item 'grid' with: grid-template-columns: 0fr 0fr; and grid-template-rows: 0fr 0fr;",
-    "auto min item 'grid' with: grid-template-columns: 0fr 1fr; and grid-template-rows: 0fr 1fr;",
-    "auto min item 'grid' with: grid-template-columns: 0fr auto; and grid-template-rows: 0fr auto;",
-    "auto min item 'grid' with: grid-template-columns: 0fr min-content; and grid-template-rows: 0fr min-content;",
-    "auto min item 'grid' with: grid-template-columns: 0fr minmax(0, 0fr); and grid-template-rows: 0fr minmax(0, 0fr);",
-    "auto min item 'grid' with: grid-template-columns: 0fr minmax(0, 1fr); and grid-template-rows: 0fr minmax(0, 1fr);",
-    "auto min item 'grid' with: grid-template-columns: 1fr 0fr; and grid-template-rows: 1fr 0fr;",
-    "auto min item 'grid' with: grid-template-columns: 1fr 1fr; and grid-template-rows: 1fr 1fr;",
-    "auto min item 'grid' with: grid-template-columns: 1fr 3fr; and grid-template-rows: 1fr 3fr;",
-    "auto min item 'grid' with: grid-template-columns: 1fr auto; and grid-template-rows: 1fr auto;",
-    "auto min item 'grid' with: grid-template-columns: 1fr max-content; and grid-template-rows: 1fr max-content;",
-    "auto min item 'grid' with: grid-template-columns: 1fr min-content; and grid-template-rows: 1fr min-content;",
-    "auto min item 'grid' with: grid-template-columns: 1fr minmax(0, 1fr); and grid-template-rows: 1fr minmax(0, 1fr);",
-    "auto min item 'grid' with: grid-template-columns: 1fr minmax(25px, 1fr); and grid-template-rows: 1fr minmax(25px, 1fr);",
-    "min-content min item 'grid' with: grid-template-columns: 0.5fr auto; and grid-template-rows: 0.5fr auto;",
-    "min-content min item 'grid' with: grid-template-columns: 0fr 0fr 1fr; and grid-template-rows: 0fr 0fr 1fr;",
-    "min-content min item 'grid' with: grid-template-columns: 0fr 0fr; and grid-template-rows: 0fr 0fr;",
-    "min-content min item 'grid' with: grid-template-columns: 0fr 1fr; and grid-template-rows: 0fr 1fr;",
-    "min-content min item 'grid' with: grid-template-columns: 0fr auto; and grid-template-rows: 0fr auto;",
-    "min-content min item 'grid' with: grid-template-columns: 0fr min-content; and grid-template-rows: 0fr min-content;",
-    "min-content min item 'grid' with: grid-template-columns: 0fr minmax(0, 0fr); and grid-template-rows: 0fr minmax(0, 0fr);",
-    "min-content min item 'grid' with: grid-template-columns: 0fr minmax(0, 1fr); and grid-template-rows: 0fr minmax(0, 1fr);",
-    "min-content min item 'grid' with: grid-template-columns: 0fr; and grid-template-rows: 0fr;",
-    "min-content min item 'grid' with: grid-template-columns: 1fr 0fr; and grid-template-rows: 1fr 0fr;",
-    "min-content min item 'grid' with: grid-template-columns: 1fr 1fr; and grid-template-rows: 1fr 1fr;",
-    "min-content min item 'grid' with: grid-template-columns: 1fr 3fr; and grid-template-rows: 1fr 3fr;",
-    "min-content min item 'grid' with: grid-template-columns: 1fr auto; and grid-template-rows: 1fr auto;",
-    "min-content min item 'grid' with: grid-template-columns: 1fr max-content; and grid-template-rows: 1fr max-content;",
-    "min-content min item 'grid' with: grid-template-columns: 1fr min-content; and grid-template-rows: 1fr min-content;",
-    "min-content min item 'grid' with: grid-template-columns: 1fr minmax(0, 1fr); and grid-template-rows: 1fr minmax(0, 1fr);",
-    "min-content min item 'grid' with: grid-template-columns: 1fr minmax(25px, 1fr); and grid-template-rows: 1fr minmax(25px, 1fr);",
-    "min-content min item 'grid' with: grid-template-columns: 1fr; and grid-template-rows: 1fr;",
-    "min-content min item 'grid' with: grid-template-columns: 2fr; and grid-template-rows: 2fr;"
-   ]
   },
   "/css/css-grid/layout-algorithm/grid-float-intrinsic-width-percent-height-aspect-ratio-001.html": {
    "status": "FAIL"
@@ -8232,24 +6892,6 @@
     ".grid 7"
    ]
   },
-  "/css/css-grid/layout-algorithm/grid-intrinsic-track-sizes-001.html": {
-   "fail_others": true,
-   "pass": [
-    "'grid' with: grid-template-columns: 20px auto; and grid-template-rows: 20px auto;",
-    "'grid' with: grid-template-columns: 20px minmax(0, auto); and grid-template-rows: 20px minmax(0, auto);",
-    "'grid' with: grid-template-columns: 20px minmax(auto, 30px); and grid-template-rows: 20px minmax(auto, 30px);",
-    "'grid' with: grid-template-columns: 20px minmax(min-content, 40px); and grid-template-rows: 20px minmax(min-content, 40px);",
-    "'grid' with: grid-template-columns: auto; and grid-template-rows: auto;",
-    "'grid' with: grid-template-columns: max-content; and grid-template-rows: max-content;",
-    "'grid' with: grid-template-columns: min-content; and grid-template-rows: min-content;",
-    "'grid' with: grid-template-columns: minmax(0, auto); and grid-template-rows: minmax(0, auto);",
-    "'grid' with: grid-template-columns: minmax(0, max-content); and grid-template-rows: minmax(0, max-content);",
-    "'grid' with: grid-template-columns: minmax(0, min-content); and grid-template-rows: minmax(0, min-content);",
-    "'grid' with: grid-template-columns: minmax(auto, 10px); and grid-template-rows: minmax(auto, 10px);",
-    "'grid' with: grid-template-columns: minmax(max-content, 10px); and grid-template-rows: minmax(max-content, 10px);",
-    "'grid' with: grid-template-columns: minmax(min-content, 10px); and grid-template-rows: minmax(min-content, 10px);"
-   ]
-  },
   "/css/css-grid/layout-algorithm/grid-intrinsic-track-sizes-min-size-001.html": {
    "status": "FAIL"
   },
@@ -8261,12 +6903,6 @@
     ".grid 4"
    ]
   },
-  "/css/css-grid/layout-algorithm/grid-item-margin-auto-columns-rows-vertical-lr-002.html": {
-   "fail": [
-    ".grid 1",
-    ".grid 2"
-   ]
-  },
   "/css/css-grid/layout-algorithm/grid-item-margin-auto-columns-rows-vertical-rl-001.html": {
    "fail": [
     ".grid 1",
@@ -8274,15 +6910,6 @@
     ".grid 3",
     ".grid 4"
    ]
-  },
-  "/css/css-grid/layout-algorithm/grid-item-margin-auto-columns-rows-vertical-rl-002.html": {
-   "fail": [
-    ".grid 1",
-    ".grid 2"
-   ]
-  },
-  "/css/css-grid/layout-algorithm/grid-item-margin-auto-columns-rows-vertical-rtl-001.html": {
-   "status": "FAIL"
   },
   "/css/css-grid/layout-algorithm/grid-item-positioning-orthogonal-flows-001.html": {
    "fail": [
@@ -8296,6 +6923,7 @@
    "fail": [
     ".grid 1",
     ".grid 2",
+    ".grid 3",
     ".grid 4"
    ]
   },
@@ -8330,24 +6958,6 @@
     ".grid 1"
    ]
   },
-  "/css/css-grid/layout-algorithm/grid-percent-rows-filled-shrinkwrap-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/layout-algorithm/grid-percent-rows-spanned-shrinkwrap-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/layout-algorithm/grid-percentage-tracks-container-size-001.html": {
-   "fail": [
-    ".grid 1",
-    ".grid 10",
-    ".grid 11",
-    ".grid 12",
-    ".grid 2",
-    ".grid 5",
-    ".grid 7",
-    ".grid 9"
-   ]
-  },
   "/css/css-grid/layout-algorithm/grid-relayout-orthogonal-items-same-result-001.html": {
    "fail": [
     ".grid 1",
@@ -8370,15 +6980,6 @@
     "Rows"
    ]
   },
-  "/css/css-grid/layout-algorithm/grid-stretch-respects-min-size-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/layout-algorithm/grid-stretch-respects-min-size-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/layout-algorithm/grid-stretch-respects-min-size-003.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/layout-algorithm/grid-template-flexible-rerun-track-sizing.html": {
    "status": "FAIL"
   },
@@ -8393,76 +6994,16 @@
   },
   "/css/css-grid/parsing/grid-area-computed.html": {
    "fail": [
-    "Property grid-column-end value '\\31 st'",
-    "Property grid-column-end value '\\31st'",
-    "Property grid-column-start value 'span 1 i'",
-    "Property grid-row value 'span i / auto'",
     "Property grid-row-start value 'span calc(-1)'",
-    "Property grid-row-start value 'span calc(sibling-index() - 2)'",
-    "Property grid-row-start value 'span i'"
-   ]
-  },
-  "/css/css-grid/parsing/grid-area-shorthand.html": {
-   "fail": [
-    "e.style['grid-area'] = \"+90 -a- / 2 i span\" should set grid-column-start",
-    "e.style['grid-column'] = \"5 span\" should set grid-column-start",
-    "e.style['grid-column'] = \"span 1 two / four 3 span\" should set grid-column-end",
-    "e.style['grid-column'] = \"span 1 two / four 3 span\" should set grid-column-start",
-    "e.style['grid-row'] = \"1 two / four 3\" should set grid-row-end"
+    "Property grid-row-start value 'span calc(sibling-index() - 2)'"
    ]
   },
   "/css/css-grid/parsing/grid-area-valid.html": {
    "fail": [
-    "e.style['grid-area'] = \"1 / i / 2 / auto\" should set the property value",
-    "e.style['grid-area'] = \"AuTo\" should set the property value",
-    "e.style['grid-area'] = \"i / auto / i / auto\" should set the property value",
-    "e.style['grid-area'] = \"i / i / auto / auto\" should set the property value",
-    "e.style['grid-area'] = \"i 2 SpAn\" should set the property value",
-    "e.style['grid-area'] = \"span 1 i\" should set the property value",
-    "e.style['grid-column'] = \"-A0 33\" should set the property value",
-    "e.style['grid-column'] = \"i SpAn\" should set the property value",
-    "e.style['grid-column-end'] = \"2 SpAn\" should set the property value",
-    "e.style['grid-column-end'] = \"AuTo\" should set the property value",
-    "e.style['grid-column-end'] = \"π_ +5\" should set the property value",
-    "e.style['grid-column-start'] = \"SpAn i 2\" should set the property value",
-    "e.style['grid-column-start'] = \"Z -44\" should set the property value",
+    "e.style['grid-column'] = \"\\\\31st / \\\\31 st\" should set the property value",
     "e.style['grid-column-start'] = \"span calc(-2)\" should set the property value",
     "e.style['grid-column-start'] = \"span calc(sibling-index() - 2)\" should set the property value",
-    "e.style['grid-column-start'] = \"span min(-1, 6)\" should set the property value",
-    "e.style['grid-row'] = \"az 2\" should set the property value",
-    "e.style['grid-row'] = \"i / auto\" should set the property value",
-    "e.style['grid-row-end'] = \"2 i span\" should set the property value"
-   ]
-  },
-  "/css/css-grid/parsing/grid-auto-flow-computed.html": {
-   "fail": [
-    "Property grid-auto-flow value 'dense row'",
-    "Property grid-auto-flow value 'dense'",
-    "Property grid-auto-flow value 'row dense'"
-   ]
-  },
-  "/css/css-grid/parsing/grid-auto-flow-valid.html": {
-   "fail": [
-    "e.style['grid-auto-flow'] = \"dense column\" should set the property value",
-    "e.style['grid-auto-flow'] = \"dense row\" should set the property value",
-    "e.style['grid-auto-flow'] = \"row dense\" should set the property value"
-   ]
-  },
-  "/css/css-grid/parsing/grid-column-invalid.html": {
-   "fail": [
-    "e.style['grid-column'] = \"3 first / 2 span last\" should not set the property value",
-    "e.style['grid-column'] = \"first span 1 / last\" should not set the property value"
-   ]
-  },
-  "/css/css-grid/parsing/grid-column-shortest-serialization.html": {
-   "fail": [
-    "Property grid-column value 'span first / auto'",
-    "Property grid-column value 'span first'"
-   ]
-  },
-  "/css/css-grid/parsing/grid-columns-rows-get-set-multiple.html": {
-   "fail": [
-    "Test getting grid-template-columns and grid-template-rows set through CSS for element 'gridWithPercentWithoutSize' : grid-template-columns = '3.5px 7px', grid-template-rows = '4px 12px'"
+    "e.style['grid-column-start'] = \"span min(-1, 6)\" should set the property value"
    ]
   },
   "/css/css-grid/parsing/grid-content-sized-columns-resolution.html": {
@@ -8473,108 +7014,6 @@
     "Element 'gridFixedMinContentAndMaxContentUnsortedConstrained' grid-template-columns value computes to '30px 50px'",
     "Element 'gridMaxContentFixedAndAuto' grid-template-columns value computes to '15px 75px'",
     "Element 'gridMinContentAndMaxContentFixed' grid-template-columns value computes to '60px 30px'"
-   ]
-  },
-  "/css/css-grid/parsing/grid-row-invalid.html": {
-   "fail": [
-    "e.style['grid-row'] = \"2 span first / last\" should not set the property value",
-    "e.style['grid-row'] = \"5 nav / last span 7\" should not set the property value"
-   ]
-  },
-  "/css/css-grid/parsing/grid-row-shortest-serialization.html": {
-   "fail": [
-    "Property grid-row value 'span first / auto'",
-    "Property grid-row value 'span first'"
-   ]
-  },
-  "/css/css-grid/parsing/grid-shorthand-invalid.html": {
-   "fail": [
-    "e.style['grid'] = \"\\\"a\\\" / none\" should not set the property value",
-    "e.style['grid'] = \"\\\"a\\\" none\" should not set the property value"
-   ]
-  },
-  "/css/css-grid/parsing/grid-shorthand-serialization.html": {
-   "fail": [
-    "e.style.cssText = grid-template:  [header-top] \"a   a   a\" [header-bottom] [main-top] \"b   b   b\" 1fr [main-bottom] \"c  c  c\" \"d  d  d\" / auto should set grid-template",
-    "e.style.cssText = grid-template:  [header-top] \"a   a   a\" [header-bottom] [main-top] \"b   b   b\" 1fr [main-bottom] \"c  c  c\" \"d  d  d\" / auto should set grid-template-areas",
-    "e.style.cssText = grid-template:  [header-top] \"a   a   a\" [header-bottom] [main-top] \"b   b   b\" 1fr [main-bottom] \"c  c  c\" \"d  d  d\" / auto should set grid-template-rows",
-    "e.style.cssText = grid-template:  [header-top] \"a   a   a\" [header-bottom] [main-top] \"b   b   b\" 1fr [main-bottom] / auto 1fr auto should set grid-template",
-    "e.style.cssText = grid-template:  [header-top] \"a   a   a\" [header-bottom] [main-top] \"b   b   b\" 1fr [main-bottom] / auto 1fr auto should set grid-template-areas",
-    "e.style.cssText = grid-template:  [header-top] \"a   a   a\" [header-bottom] [main-top] \"b   b   b\" 1fr [main-bottom] / auto 1fr auto should set grid-template-rows"
-   ]
-  },
-  "/css/css-grid/parsing/grid-shorthand-valid.html": {
-   "fail": [
-    "e.style['grid'] = \"[] 10px [] / [] auto []\" should set the property value",
-    "e.style['grid'] = \"[] \\\"a\\\" 10px\" should set the property value",
-    "e.style['grid'] = \"[] \\\"a\\\"\" should set the property value",
-    "e.style['grid'] = \"[a] \\\"a\\\" 10px []\" should set the property value",
-    "e.style['grid'] = \"\\\"a\\\" / 0\" should set the property value",
-    "e.style['grid'] = \"\\\"a\\\" [] [] \\\"b\\\"\" should set the property value",
-    "e.style['grid'] = \"\\\"a\\\" [] \\\"b\\\"\" should set the property value",
-    "e.style['grid'] = \"\\\"a\\\" [a] [] \\\"b\\\" 10px\" should set the property value",
-    "e.style['grid'] = \"\\\"a\\\" [a] [a] \\\"b\\\" 10px\" should set the property value",
-    "e.style['grid'] = \"\\\"a\\\" [a] [b] \\\"b\\\"\" should set the property value",
-    "e.style['grid'] = \"\\\"a\\\" [a] \\\"b\\\" [a] / 0\" should set the property value",
-    "e.style['grid'] = \"\\\"a\\\" \\\"a\\\" [a] [a] \\\"b\\\" / auto\" should set the property value",
-    "e.style['grid'] = \"none / [] 0px\" should set the property value"
-   ]
-  },
-  "/css/css-grid/parsing/grid-shorthand.html": {
-   "fail": [
-    "e.style['grid'] = \" [] \\\"a a a\\\"     [] [] \\\"b b b\\\" 1fr []  / [] auto 1fr [] auto []\" should set grid-template-columns",
-    "e.style['grid'] = \" [] \\\"a a a\\\"     [] [] \\\"b b b\\\" 1fr []  / [] auto 1fr [] auto []\" should set grid-template-rows",
-    "e.style['grid'] = \"[header-top] \\\"a a a\\\"     [header-bottom]  [main-top] \\\"b b b\\\" 1fr [main-bottom]           / auto 1fr auto\" should set grid-template-rows",
-    "e.style['grid'] = \"auto-flow dense 30px / 40px\" should set grid-auto-flow"
-   ]
-  },
-  "/css/css-grid/parsing/grid-template-areas-computed.html": {
-   "fail": [
-    "Property grid-template-areas value '\"  a  \t  b  \"'",
-    "Property grid-template-areas value '\"c\td\"'",
-    "Property grid-template-areas value '\"first ...\"'"
-   ]
-  },
-  "/css/css-grid/parsing/grid-template-areas-valid.html": {
-   "fail": [
-    "e.style['grid-template-areas'] = \"\\\"  a  \\t  b  \\\"\" should set the property value",
-    "e.style['grid-template-areas'] = \"\\\"c\\td\\\"\" should set the property value",
-    "e.style['grid-template-areas'] = \"\\\"first ...\\\"\" should set the property value"
-   ]
-  },
-  "/css/css-grid/parsing/grid-template-columns-computed-implicit-track.html": {
-   "fail_others": true,
-   "pass": [
-    "Property grid-template-columns value '1px repeat(1, 2px) 3px' computes to '10px 1px 2px 3px'",
-    "Property grid-template-columns value '1px repeat(auto-fill, 2px) 3px' computes to '10px 1px 2px 3px'",
-    "Property grid-template-columns value '1px repeat(auto-fit, 2px) 3px' computes to '10px 1px 0px 3px'",
-    "Property grid-template-columns value '1px' computes to '10px 1px'",
-    "Property grid-template-columns value 'none' computes to '10px'"
-   ]
-  },
-  "/css/css-grid/parsing/grid-template-columns-computed-withcontent.html": {
-   "fail": [
-    "Property grid-template-columns value '[a] 21px [b c] repeat(auto-fill, [d e] 22px [f g h] 23px [i j k l]) [m n] 24px [o]'",
-    "Property grid-template-columns value '[a] 21px [b] repeat(auto-fill, [c] 22px [d] 23px [e]) [f] 24px [g]'",
-    "Property grid-template-columns value '[a] repeat(2, [b] 20px [c d] 21px [e f g]) [h i] repeat(auto-fit, [j] 22px [k l m] 23px [n o p q]) [r s]'",
-    "Property grid-template-columns value '[one] repeat(2, minmax(50px, auto)) [two] 30px [three] repeat(auto-fill, 10px) 40px [four five] repeat(2, minmax(200px, auto)) [six]'",
-    "Property grid-template-columns value 'repeat(auto-fill, minmax(100px, 5fr) [two])'",
-    "Property grid-template-columns value 'repeat(auto-fit, [one] 20%)'",
-    "Property grid-template-columns value 'repeat(auto-fit, [three] minmax(max-content, 6em) [four])'"
-   ]
-  },
-  "/css/css-grid/parsing/grid-template-columns-computed.html": {
-   "fail": [
-    "Property grid-template-columns value '100% [a] repeat(auto-fill, [b] 200% [c]) [d] 300%'",
-    "Property grid-template-columns value '100% [a] repeat(auto-fit, [b] 200% [c]) [d] 300%'",
-    "Property grid-template-columns value '1px [a] repeat(auto-fill, 2px 3px) [b] 4px'",
-    "Property grid-template-columns value '1px [a] repeat(auto-fill, [b] 2px [c]) [d] 3px'",
-    "Property grid-template-columns value '1px [a] repeat(auto-fit, 2px 3px) [b] 4px'",
-    "Property grid-template-columns value '1px [a] repeat(auto-fit, [b] 2px [c]) [d] 3px'",
-    "Property grid-template-columns value '[a] 1em repeat(auto-fill, 2em [b] 3em) 4em [d]'",
-    "Property grid-template-columns value '[a] 1em repeat(auto-fit, 2em [b] 3em) 4em [d]'",
-    "Property grid-template-columns value '[a] 1px repeat(auto-fill, 2px [b] 3px) 4px [d]'",
-    "Property grid-template-columns value '[a] 1px repeat(auto-fit, 2px [b] 3px) 4px [d]'"
    ]
   },
   "/css/css-grid/parsing/grid-template-columns-intrinsic-auto-repeat-computed-implicit-track.tentative.html": {
@@ -8598,74 +7037,8 @@
   "/css/css-grid/parsing/grid-template-columns-intrinsic-auto-repeat-computed.tentative.html": {
    "fail_others": true
   },
-  "/css/css-grid/parsing/grid-template-columns-invalid.html": {
-   "fail_others": true,
-   "pass": [
-    "e.style['grid-template-columns'] = \"-10px repeat(auto-fill, min-content)\" should not set the property value",
-    "e.style['grid-template-columns'] = \"-10px\" should not set the property value",
-    "e.style['grid-template-columns'] = \"-20% repeat(auto-fit, max-content)\" should not set the property value",
-    "e.style['grid-template-columns'] = \"-20%\" should not set the property value",
-    "e.style['grid-template-columns'] = \"-5fr repeat(auto-fill, auto)\" should not set the property value",
-    "e.style['grid-template-columns'] = \"-5fr\" should not set the property value",
-    "e.style['grid-template-columns'] = \"[one] 10px [two three] repeat(20%) [four five six] 3fr [seven]\" should not set the property value",
-    "e.style['grid-template-columns'] = \"[one]\" should not set the property value",
-    "e.style['grid-template-columns'] = \"fit-content(-10px)\" should not set the property value",
-    "e.style['grid-template-columns'] = \"fit-content(-20%)\" should not set the property value",
-    "e.style['grid-template-columns'] = \"minmax(-10px, auto)\" should not set the property value",
-    "e.style['grid-template-columns'] = \"minmax(-20%, max-content)\" should not set the property value",
-    "e.style['grid-template-columns'] = \"minmax(5fr, calc(0.5em + 10px))\" should not set the property value",
-    "e.style['grid-template-columns'] = \"minmax(min-content, -20%)\" should not set the property value",
-    "e.style['grid-template-columns'] = \"repeat(auto-fill, -10px)\" should not set the property value",
-    "e.style['grid-template-columns'] = \"repeat(auto-fill, 10px) repeat(auto-fit, 20%)\" should not set the property value",
-    "e.style['grid-template-columns'] = \"repeat(auto-fill, fit-content)\" should not set the property value",
-    "e.style['grid-template-columns'] = \"repeat(auto-fill, minmax(fit-content(200px), auto))\" should not set the property value",
-    "e.style['grid-template-columns'] = \"repeat(auto-fill, minmax(fit-content(200px), fit-content(300px)))\" should not set the property value",
-    "e.style['grid-template-columns'] = \"repeat(auto-fill, minmax(max-content, fit-content(200px)))\" should not set the property value"
-   ]
-  },
-  "/css/css-grid/parsing/grid-template-columns-valid.html": {
-   "fail": [
-    "e.style['grid-template-columns'] = \"[] 150px [] 1fr []\" should set the property value",
-    "e.style['grid-template-columns'] = \"repeat(1, [] 10px [])\" should set the property value"
-   ]
-  },
-  "/css/css-grid/parsing/grid-template-repeat-auto-computed-withcontent-001.html": {
+  "/css/css-grid/parsing/grid-template-columns-repeat-intrinsic-valid.tentative.html": {
    "fail_others": true
-  },
-  "/css/css-grid/parsing/grid-template-repeat-auto-computed-withcontent-002.html": {
-   "fail_others": true
-  },
-  "/css/css-grid/parsing/grid-template-rows-computed-implicit-track.html": {
-   "fail_others": true,
-   "pass": [
-    "Property grid-template-rows value '1px repeat(1, 2px) 3px' computes to '10px 1px 2px 3px'",
-    "Property grid-template-rows value '1px repeat(auto-fill, 2px) 3px' computes to '10px 1px 2px 3px'",
-    "Property grid-template-rows value '1px repeat(auto-fit, 2px) 3px' computes to '10px 1px 0px 3px'",
-    "Property grid-template-rows value '1px' computes to '10px 1px'",
-    "Property grid-template-rows value 'none' computes to '10px'"
-   ]
-  },
-  "/css/css-grid/parsing/grid-template-rows-computed-withcontent.html": {
-   "fail": [
-    "Property grid-template-rows value '[one] repeat(2, minmax(50px, auto)) [two] 30px [three] repeat(auto-fill, 10px) 40px [four five] repeat(2, minmax(200px, auto)) [six]'",
-    "Property grid-template-rows value 'repeat(auto-fill, minmax(100px, 5fr) [two])'",
-    "Property grid-template-rows value 'repeat(auto-fit, [one] 20%)'",
-    "Property grid-template-rows value 'repeat(auto-fit, [three] minmax(max-content, 6em) [four])'"
-   ]
-  },
-  "/css/css-grid/parsing/grid-template-rows-computed.html": {
-   "fail": [
-    "Property grid-template-rows value '100% [a] repeat(auto-fill, [b] 200% [c]) [d] 300%'",
-    "Property grid-template-rows value '100% [a] repeat(auto-fit, [b] 200% [c]) [d] 300%'",
-    "Property grid-template-rows value '1px [a] repeat(auto-fill, 2px 3px) [b] 4px'",
-    "Property grid-template-rows value '1px [a] repeat(auto-fill, [b] 2px [c]) [d] 3px'",
-    "Property grid-template-rows value '1px [a] repeat(auto-fit, 2px 3px) [b] 4px'",
-    "Property grid-template-rows value '1px [a] repeat(auto-fit, [b] 2px [c]) [d] 3px'",
-    "Property grid-template-rows value '[a] 1em repeat(auto-fill, 2em [b] 3em) 4em [d]'",
-    "Property grid-template-rows value '[a] 1em repeat(auto-fit, 2em [b] 3em) 4em [d]'",
-    "Property grid-template-rows value '[a] 1px repeat(auto-fill, 2px [b] 3px) 4px [d]'",
-    "Property grid-template-rows value '[a] 1px repeat(auto-fit, 2px [b] 3px) 4px [d]'"
-   ]
   },
   "/css/css-grid/parsing/grid-template-rows-intrinsic-auto-repeat-computed-implicit-track.tentative.html": {
    "fail_others": true
@@ -8688,120 +7061,8 @@
   "/css/css-grid/parsing/grid-template-rows-intrinsic-auto-repeat-computed.tentative.html": {
    "fail_others": true
   },
-  "/css/css-grid/parsing/grid-template-rows-invalid.html": {
-   "fail_others": true,
-   "pass": [
-    "e.style['grid-template-rows'] = \"-10px repeat(auto-fill, min-content)\" should not set the property value",
-    "e.style['grid-template-rows'] = \"-10px repeat(auto-fit, auto)\" should not set the property value",
-    "e.style['grid-template-rows'] = \"-10px\" should not set the property value",
-    "e.style['grid-template-rows'] = \"-20% repeat(auto-fit, max-content)\" should not set the property value",
-    "e.style['grid-template-rows'] = \"-20%\" should not set the property value",
-    "e.style['grid-template-rows'] = \"-5fr\" should not set the property value",
-    "e.style['grid-template-rows'] = \"[one] 10px [two three] repeat(20%) [four five six] 3fr [seven]\" should not set the property value",
-    "e.style['grid-template-rows'] = \"[one]\" should not set the property value",
-    "e.style['grid-template-rows'] = \"fit-content(-10px)\" should not set the property value",
-    "e.style['grid-template-rows'] = \"fit-content(-20%)\" should not set the property value",
-    "e.style['grid-template-rows'] = \"minmax(-10px, auto)\" should not set the property value",
-    "e.style['grid-template-rows'] = \"minmax(-20%, max-content)\" should not set the property value",
-    "e.style['grid-template-rows'] = \"minmax(5fr, calc(0.5em + 10px))\" should not set the property value",
-    "e.style['grid-template-rows'] = \"minmax(min-content, -20%)\" should not set the property value",
-    "e.style['grid-template-rows'] = \"repeat(auto-fill, -10px)\" should not set the property value",
-    "e.style['grid-template-rows'] = \"repeat(auto-fill, 10px) repeat(auto-fit, 20%)\" should not set the property value",
-    "e.style['grid-template-rows'] = \"repeat(auto-fill, fit-content)\" should not set the property value",
-    "e.style['grid-template-rows'] = \"repeat(auto-fill, minmax(fit-content(200px), auto))\" should not set the property value",
-    "e.style['grid-template-rows'] = \"repeat(auto-fill, minmax(fit-content(200px), fit-content(300px)))\" should not set the property value",
-    "e.style['grid-template-rows'] = \"repeat(auto-fill, minmax(max-content, fit-content(200px)))\" should not set the property value"
-   ]
-  },
-  "/css/css-grid/parsing/grid-template-rows-valid.html": {
-   "fail": [
-    "e.style['grid-template-rows'] = \"[] 150px [] 1fr []\" should set the property value",
-    "e.style['grid-template-rows'] = \"repeat(1, [] 10px [])\" should set the property value"
-   ]
-  },
-  "/css/css-grid/parsing/grid-template-shorthand-areas-valid.html": {
-   "fail": [
-    "grid-template: none / 1px and \"grid-template-areas: \"a\";\" should be valid.",
-    "grid-template: none / none and \"grid-template-areas: \"a\";\" should be valid."
-   ]
-  },
-  "/css/css-grid/parsing/grid-template-shorthand-invalid.html": {
-   "fail": [
-    "e.style['grid-template'] = \"\\\"a\\\" / none\" should not set the property value",
-    "e.style['grid-template'] = \"\\\"a\\\" none\" should not set the property value"
-   ]
-  },
-  "/css/css-grid/parsing/grid-template-shorthand-valid.html": {
-   "fail": [
-    "e.style['grid-template'] = \"[] 10px [] / [] auto []\" should set the property value",
-    "e.style['grid-template'] = \"[] \\\"a\\\" 10px\" should set the property value",
-    "e.style['grid-template'] = \"[] \\\"a\\\"\" should set the property value",
-    "e.style['grid-template'] = \"[a] \\\"a\\\" 10px []\" should set the property value",
-    "e.style['grid-template'] = \"\\\"a\\\" / 0\" should set the property value",
-    "e.style['grid-template'] = \"\\\"a\\\" 10px [] [b] \\\"b\\\" 20px / 30px\" should set the property value",
-    "e.style['grid-template'] = \"\\\"a\\\" 10px [] [b] \\\"b\\\" 20px\" should set the property value",
-    "e.style['grid-template'] = \"\\\"a\\\" [] [] \\\"b\\\"\" should set the property value",
-    "e.style['grid-template'] = \"\\\"a\\\" [] \\\"b\\\"\" should set the property value",
-    "e.style['grid-template'] = \"\\\"a\\\" [a] [] \\\"b\\\" 10px\" should set the property value",
-    "e.style['grid-template'] = \"\\\"a\\\" [a] [a] \\\"b\\\" 10px\" should set the property value",
-    "e.style['grid-template'] = \"\\\"a\\\" [a] [b] \\\"b\\\"\" should set the property value",
-    "e.style['grid-template'] = \"\\\"a\\\" [a] \\\"b\\\" [a] / 0\" should set the property value",
-    "e.style['grid-template'] = \"\\\"a\\\" \\\"a\\\" [a] [a] \\\"b\\\" / auto\" should set the property value",
-    "e.style['grid-template'] = \"none / [] 0px\" should set the property value"
-   ]
-  },
-  "/css/css-grid/parsing/grid-template-shorthand.html": {
-   "fail": [
-    "e.style['grid-template'] = \" [] \\\"a a a\\\"     [] [] \\\"b b b\\\" 1fr []  / [] auto 1fr [] auto []\" should set grid-template-columns",
-    "e.style['grid-template'] = \" [] \\\"a a a\\\"     [] [] \\\"b b b\\\" 1fr []  / [] auto 1fr [] auto []\" should set grid-template-rows",
-    "e.style['grid-template'] = \" [] \\\"a a a\\\"     [] [] \\\"b b b\\\" 1fr [] \\\"c c c\\\" / [] auto 1fr [] auto []\" should set grid-template-columns",
-    "e.style['grid-template'] = \" [] \\\"a a a\\\"     [] [] \\\"b b b\\\" 1fr [] \\\"c c c\\\" / [] auto 1fr [] auto []\" should set grid-template-rows",
-    "e.style['grid-template'] = \"[header-top] \\\"a a a\\\"     [header-bottom]  [main-top] \\\"b b b\\\" 1fr [main-bottom]           / auto 1fr auto\" should set grid-template-rows"
-   ]
-  },
-  "/css/css-grid/placement/grid-auto-placement-item-addition-001.html": {
-   "fail": [
-    "#autoFlowColumnElement 2",
-    "#autoFlowColumnElement 3",
-    "#autoFlowColumnElement 4",
-    "#autoFlowColumnElement 5",
-    "#autoFlowColumnElementWithAuto 13",
-    "#autoFlowColumnElementWithAuto 14",
-    "#autoFlowColumnElementWithAuto 15"
-   ]
-  },
-  "/css/css-grid/placement/grid-placement-items-spanning-multiple-rows-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/placement/grid-placement-items-spanning-multiple-rows-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/placement/grid-placement-using-named-grid-lines-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/placement/grid-placement-using-named-grid-lines-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/placement/grid-placement-using-named-grid-lines-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/placement/grid-placement-using-named-grid-lines-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/placement/grid-placement-using-named-grid-lines-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/placement/grid-placement-using-named-grid-lines-006.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/placement/grid-placement-using-named-grid-lines-008.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/placement/grid-placement-using-named-grid-lines-009.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/relative-grandchild.html": {
-   "status": "FAIL"
+  "/css/css-grid/parsing/grid-template-rows-repeat-intrinsic-valid.tentative.html": {
+   "fail_others": true
   },
   "/css/css-grid/stretch-grid-item-checkbox-input.html": {
    "status": "FAIL"
@@ -8827,9 +7088,6 @@
   "/css/css-grid/subgrid/auto-track-sizing-002.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/subgrid/auto-track-sizing-003.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/subgrid/auto-track-sizing-004.html": {
    "status": "FAIL"
   },
@@ -8837,18 +7095,6 @@
    "status": "FAIL"
   },
   "/css/css-grid/subgrid/contribution-size-flex-tracks-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/dynamic-min-content-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/dynamic-min-content-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/dynamic-min-content-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/dynamic-subgridded-item-height.html": {
    "status": "FAIL"
   },
   "/css/css-grid/subgrid/grid-gap-001.html": {
@@ -8939,9 +7185,6 @@
   "/css/css-grid/subgrid/independent-formatting-context.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/subgrid/independent-tracks-from-parent-grid.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/subgrid/item-percentage-height-001.html": {
    "status": "FAIL"
   },
@@ -8972,15 +7215,6 @@
   "/css/css-grid/subgrid/line-names-012.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/subgrid/line-names-013.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/line-names-014.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/line-names-015.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/subgrid/line-names-parent-auto-repeat-002.html": {
    "status": "FAIL"
   },
@@ -8996,16 +7230,10 @@
   "/css/css-grid/subgrid/orthogonal-writing-mode-004.html": {
    "status": "FAIL"
   },
+  "/css/css-grid/subgrid/orthogonal-writing-mode-005.html": {
+   "status": "FAIL"
+  },
   "/css/css-grid/subgrid/overflow-hidden-does-not-prohibit-subgrid.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/parent-repeat-auto-fit-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/parent-repeat-auto-fit-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/percentage-track-sizing.html": {
    "status": "FAIL"
   },
   "/css/css-grid/subgrid/placement-implicit-001.html": {
@@ -9037,37 +7265,7 @@
   "/css/css-grid/subgrid/repeat-auto-fill-008.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/subgrid/scrollbar-gutter-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/scrollbar-gutter-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/standalone-axis-size-001.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/standalone-axis-size-002.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/standalone-axis-size-003.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/standalone-axis-size-004.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/standalone-axis-size-005.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/standalone-axis-size-006.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/subgrid/standalone-axis-size-007.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/standalone-axis-size-008.html": {
-   "status": "FAIL"
-  },
-  "/css/css-grid/subgrid/standalone-axis-size-009.html": {
    "status": "FAIL"
   },
   "/css/css-grid/subgrid/standalone-axis-size-010.html": {
@@ -9101,7 +7299,10 @@
    ]
   },
   "/css/css-grid/subgrid/subgrid-baseline-006.html": {
-   "fail_others": true
+   "fail_others": true,
+   "pass": [
+    ".item 1"
+   ]
   },
   "/css/css-grid/subgrid/subgrid-baseline-007.html": {
    "fail_others": true,
@@ -9110,7 +7311,10 @@
    ]
   },
   "/css/css-grid/subgrid/subgrid-baseline-008.html": {
-   "fail_others": true
+   "fail_others": true,
+   "pass": [
+    ".item 1"
+   ]
   },
   "/css/css-grid/subgrid/subgrid-baseline-009.html": {
    "fail_others": true,
@@ -9123,9 +7327,6 @@
     ".item 1",
     ".item 2"
    ]
-  },
-  "/css/css-grid/subgrid/subgrid-baseline-012.html": {
-   "status": "FAIL"
   },
   "/css/css-grid/subgrid/subgrid-baseline-015.html": {
    "fail": [
@@ -9159,9 +7360,6 @@
   "/css/css-grid/subgrid/subgrid-item-with-margin-left-auto.html": {
    "status": "FAIL"
   },
-  "/css/css-grid/subgrid/subgrid-no-items-on-edges-001.html": {
-   "status": "FAIL"
-  },
   "/css/css-grid/subgrid/subgrid-no-items-on-edges-002.html": {
    "status": "FAIL"
   },
@@ -9190,9 +7388,6 @@
    "fail": [
     "\u003ctable\u003e grid items should fill their grid area"
    ]
-  },
-  "/css/css-grid/whitespace-reattach.html": {
-   "status": "FAIL"
   }
  }
 }

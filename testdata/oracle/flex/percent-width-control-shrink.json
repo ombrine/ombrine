@@ -1,0 +1,8 @@
+{
+ "title": "checkbox/radio/button with width:100% in a flex row shrink to let siblings in (percentage width acts as auto for the content size suggestion)",
+ "probes": [
+  {
+   "js": "(function(){var o={};for (const i of ['c','cs','r','rs','b','bs','mc','gc']){var e=document.getElementById(i);o[i]=e.offsetWidth};return o})()"
+  }
+ ]
+}

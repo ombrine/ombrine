@@ -17,9 +17,16 @@
   nested inside a vertical one is laid out as vertical. In vertical-lr,
   asymmetric borders and padding of descendants paint mirrored. The
   root's intrinsic size contributions to its parent use its logical
-  (horizontal) sizes. Flex/grid/table containers are never orthogonal
-  roots, and a vertical root element does not change the viewport scroll
-  origin.
+  (horizontal) sizes. Grid containers can be vertical roots (rows run
+  along the physical x axis); flex/table containers cannot. A vertical
+  root element does not change the viewport scroll origin. Abspos
+  children of a vertical grid root use the logical (swapped) sizes and an
+  unrotated static position (WPT abspos/grid-abspos-staticpos-align-self-
+  vertWM-last-baseline-003/004). Grid items whose writing mode is
+  orthogonal to a vertical grid root are laid out unrotated
+  (alignment/grid-self-alignment, layout-algorithm/grid-item-sizing-
+  orthogonal-flows-001). offsetLeft/Top/Width/Height map boxes inside
+  vertical roots to physical coordinates (query.go).
 
 ## Known gaps
 
@@ -49,7 +56,22 @@
   scroll-padding and nested sticky interactions.
 - Abspos grid children: `grid-area` names resolve through the line names
   (`a-start`/`a-end`); `span` against an `auto` line resolves to the
-  padding edge.
+  padding edge. Abspos descendants (not only children) whose containing
+  block is a grid container use their grid area; a grid child with auto
+  insets is statically placed at its grid area (justify-/align-self).
+- Compressible replaced elements (CSS Sizing 3 §5.2.2, intrinsic.go
+  `compressedMin`): img/video/canvas/iframe/svg/object with a percentage
+  `width`/`max-width`, and form controls (not buttons, checkboxes,
+  radios) with a percentage `width`, contribute only border+padding
+  (clamped by min-width) to min-content, in block, flex, grid, table and
+  shrink-to-fit sizing; grid also compresses the content size
+  suggestion, flex only for form controls (Blink). Gaps: the default
+  width of a text input is 153px (Blink 185px), checkbox heights and
+  video/object default sizes differ between engines.
+- Grid: `min-width: min-content/max-content/fit-content` on items resolve
+  from the item's content widths. WPT css-grid/grid-flex-spanning-items-001
+  expects 300px but Blink and Gecko give 50px (we match the engines). Grid
+  lanes (masonry) are not implemented.
 - Scrollbars are classic (15px, 11px for `scrollbar-width: thin`, none for
   `none`) and reserve space for `overflow: scroll` and for overflowing
   `overflow: auto`. Overflowing `auto` boxes need a second layout pass (at
@@ -71,9 +93,9 @@
   not only with the element's own lower layers.
 - Form controls are painted in a fixed light theme. `accent-color` is
   honored. `color-scheme: dark` is not.
-- Incremental layout is not implemented: Layout always rebuilds the box tree.
-  SetScroll does not need a relayout or a display-list rebuild, because
-  spatial nodes are evaluated at paint time.
+- Incremental layout (incremental.go, prebuild.go, restyle.go; see the
+  dogfix-layout-incremental section below). SetScroll never relayouts nor
+  rebuilds the display list: spatial nodes are evaluated at paint time.
 - Quirks mode: html/body fill the viewport, auto-height blocks are skipped
   when resolving percentage heights, and the UA default margins of the
   first/last child of body and table cells are ignored. The cascade
@@ -123,10 +145,10 @@
   20 MB paragraph: whitespace processing, break tailoring, bidi and
   cluster passes (each ~0.1–0.2 s at that size), and HTML parsing.
 - Painting (`Tree.Paint`) does not poll: it only runs from engine frames,
-  never inside a binding. A forced relayout is a full layout (no
-  incremental layout), so a script that changes one element and reads
-  offsetHeight in a loop pays ~0.3 s per read on a 50k-element page; each
-  read is interruptible.
+  never inside a binding. A forced relayout reuses the unchanged subtrees
+  of the previous tree (incremental.go), but still walks the whole tree a
+  few times (clean walk, overflow, spatial nodes), so a write+read loop on
+  a 13k-element page costs ~25 ms per read; each read is interruptible.
 - Quadratic paths fixed for the interrupt probes: `sliceGlyphs` rescanned
   an item's glyphs from the start for every line (100k words: minutes →
   0.5 s); `emergencyCut` grapheme-segmented the whole rest of a long word
@@ -283,7 +305,9 @@ working tree of that day): `layout.(*carrier).shallowEq` -> `reflect.DeepEqual`
 the file view (net/http/server.go: 60 s to idle, 48 s loop stall) and 34% on
 an issue page; most of it from forced layouts (`getBoundingClientRect`,
 `getComputedStyle(...).width`). A field-wise comparison of the compared
-structs instead of reflection would remove most of it.
+structs instead of reflection would remove most of it. (Done: shallowEq
+compares style pointers first and then uses css.DiffStyles, and prebuilt
+subtrees skip the comparison entirely.)
 
 Measured with `go test ./engine -run '^$' -bench 'Pipeline$|ScrollFrame'
 -benchtime 3x -benchmem` (engine/pipeline_bench_test.go: ~5.6k-element
@@ -408,6 +432,9 @@ Fixed (inline/text/paint, 2026-12):
 ## Requests from webapi
 
 Both done: `Tree.GridTracks` and `Tree.BoxEdges` (layout/query.go).
+`Tree.GridLineNames` adds the track-list line names of each resolved
+line; webapi (`gridLineNamer`) uses it for resolved grid-template-*
+values.
 
 - **Used grid track sizes.** getComputedStyle's resolved value of
   `grid-template-columns`/`grid-template-rows` on a grid container is the
@@ -549,14 +576,81 @@ scrollable. Left:
 - Line breaking: "cherry-pick-3f2a" breaks after "cherry-" where
   Chromium breaks after "pick-" (oracle: plain 260px div); a lone inline
   span at the end of a long paragraph reports 2 client rects (Chromium 1).
-- For dogfix-layout-incremental: TestIncrementalDifferential fails on
-  testdata/oracle/fonts/font-relative-units-metrics.html (step 3: a frag's
-  style differs only in box-shadow, i.e. a carried subtree keeps a stale
-  frag style after a paint-only change). Not caused by the case's units:
-  it fails the same with px.
+- (dogfix-layout-incremental: the stale frag style after a paint-only
+  change on font-relative-units-metrics.html no longer reproduces; the
+  page passes the differential on several seeds.)
 
 - Oracle note (coordinator): the `#cs` probe (10cap, default sans-serif) was removed from
   testdata/oracle/fonts/font-relative-units-metrics.json because it is environment-dependent: on lab pc4
   Chromium gives 300px and we give 292px (cap ratio 0.75 vs 0.73), while it matched on the laptop. Likely
   a different default sans-serif face on that host (our font matching vs fontconfig). Investigate the
   sans-serif face choice on pc4 and restore the probe.
+
+## dogfix-layout-incremental (2026-12-23): layout reuse
+
+How a Relayout reuses work (incremental.go has the full invariants):
+- Prebuild (prebuild.go): before building, a walk over the DOM marks the
+  old boxes whose whole subtree would build the same: same computed style
+  pointers (`Box.src`), attribute signatures, pseudo-element style
+  signature (::before/::after/::first-letter/::marker/::first-line) and
+  flat-tree child signature, and nothing volatile inside (counters other
+  than list-item, quotes, vertical writing modes, collapsed table
+  borders, ::first-letter, non-image replaced content). The builder puts
+  those old boxes straight into the new tree (`builder.prebuilt`).
+- Carry-over: the rebuilt tree is matched against the old one; equal
+  subtrees keep their boxes and layout results. Paint-only style changes
+  carry too (`paintCompatible`, `swapStyles`).
+- Layout cache (`Box.lc`, keyed by width, containing block size, forced
+  height, margins and float context) answers a carried box's layout
+  without descending; the per-pass item memo (fcglue.go) keeps
+  measurements of carried flex/grid/table items (pending until settled,
+  `settlePending`, also before abspos layout, `settleBeforeAbs`).
+- RestylePaint (restyle.go) answers the style owner's request above: the
+  engine calls it with `Resolver.PaintChanges()`; boxes get the new
+  styles in place, overflow is recomputed when a transform changed, and
+  it refuses (full Relayout) on anything it cannot prove: root/body,
+  display changes, continuations, ::first-line, scroll/doc size or
+  viewport scrollbar changes. The display list is rebuilt lazily.
+- Display list: after a Relayout it is built on first use
+  (`Tree.displayList()`); Layout() without a previous tree still builds
+  it eagerly because tests read `tr.dl`.
+- engine/render.go keeps the previous tree across CSS/Web animation
+  frames (`animGen`): only resource arrivals (resGen bumps other than
+  animations) and a failed RestylePaint lay out from scratch.
+
+Checks: TestIncrementalDifferential / FuzzIncremental compare every
+incremental layout (and RestylePaint step) with a from-scratch layout of
+the same DOM: box geometry, fragments, glyphs, display list and pixels
+(incremental_test.go). Benchmarks: incremental_bench_test.go
+(ForcedLayout, PaintOnlyChange, RestylePaint, ScrollLinked).
+
+Measured (lab, 16-thread Zen3; e69a42f without layout reuse vs now):
+shopping forced-layout-full-restyle 150 → 25 ms per write+read pair;
+scroll-linked-restyle-jank p95 1.7–2.2 s → 50–62 ms (mean 34 ms);
+pkg.go.dev hover 382 → 75 ms per move (104 ms with reuse disabled).
+
+Left:
+- The clean walk is O(document) on every Relayout (~10–20% of a forced
+  layout on big pages, mostly `Resolver.PseudoBox` lookups). Wanted from
+  style: a per-element style generation or dirty bit (set when the
+  computed style of the element or of one of its pseudo-elements is
+  recomputed), so the walk can stop at clean subtrees.
+- Whole-tree passes still run per layout: computeOverflow, spatial node
+  assignment, box index, subStats, prefetchImages, containerPass,
+  gutter collection. Making them incremental (dirty ancestors only) is
+  the next step for large pages; flex containers with many items
+  re-run the flex algorithm even when only one item changed.
+- css.DiffStyles: `visibility: collapse` should count as layout-affecting
+  (table rows/columns); today RestylePaint relies on carry refusing it.
+- Counters other than list-item and quotes make a subtree volatile (never
+  prebuilt); style changes that affect counters outside the subtree are
+  handled by rebuilding.
+- The display list is rebuilt whole after each change (lazily); an
+  incremental display list would remove the paint side of hover cost
+  (amazon hover is dominated by tile repaint, JS and style, not layout).
+- display.go owns `buildDisplayList`; the lazy wrapper lives in
+  incremental.go. If display.go is split, keep `displayList()` the only
+  reader of `t.dl` outside tests.
+- A gfx/text note: glyph choice depends on the language (locl), so a box
+  laid out for one language must not be carried into another; NoteMutation
+  flags lang changes and moves across language regions (`langDirty`).

@@ -7,55 +7,52 @@ import "browser/js/regexp"
 // features" proposal that every browser engine implements. RegExpBuiltinExec
 // records the last successful match of a regexp created by this realm's
 // %RegExp% (not a subclass) and invalidates the statics after a match by
-// any other regexp. Recording is lazy: only the input string and the match
-// indices are kept; the accessors build the substrings when read.
-
-// legacyNGroups is the number of index pairs recorded: the whole match and
-// $1-$9.
-const legacyNGroups = 10
+// any other regexp. Recording is lazy and allocation-free: the input string
+// and the match record are kept; the accessors build substrings when read.
 
 type legacyRegExp struct {
-	input   *jsString // input of the last match; nil before the first one
-	inputV  *jsString // value assigned to RegExp.input, until the next match
-	invalid bool      // a non-legacy regexp matched last: accessors throw
-	n       int       // number of groups in the match, including group 0
-	idx     [legacyNGroups][2]int32
-	last    [2]int32 // indices of the last group ($+), when n > 1
+	input   *jsString     // input of the last match; nil before the first one
+	m       *regexp.Match // the last match (the matcher allocates a fresh one per match)
+	inputV  *jsString     // value assigned to RegExp.input, until the next match
+	invalid bool          // a non-legacy regexp matched last: accessors throw
 }
 
 // recordLegacyMatch implements UpdateLegacyRegExpStaticProperties (or
 // InvalidateLegacyRegExpStaticProperties for a regexp without legacy
 // features) after a successful match of r on s.
 func (rt *Runtime) recordLegacyMatch(r *regexpObj, s *jsString, m *regexp.Match) {
-	l := &rt.legacyRE
+	l := rt.legacyRE
+	if l == nil {
+		l = &legacyRegExp{}
+		rt.legacyRE = l
+	}
 	l.inputV = nil
 	if r.legacy != rt {
 		l.invalid = true
-		l.input = nil
+		l.input, l.m = nil, nil
 		return
 	}
 	l.invalid = false
-	l.input = s
-	n := len(m.Indices)
-	l.n = n
-	for i := range l.idx {
-		if i < n {
-			l.idx[i] = [2]int32{int32(m.Indices[i][0]), int32(m.Indices[i][1])}
-		} else {
-			l.idx[i] = [2]int32{-1, -1}
-		}
-	}
-	if n > 1 {
-		p := m.Indices[n-1]
-		l.last = [2]int32{int32(p[0]), int32(p[1])}
-	}
+	l.input, l.m = s, m
 }
 
-func (l *legacyRegExp) sub(p [2]int32) Value {
-	if l.input == nil || p[0] < 0 {
+// legacy returns the recorded statics (an empty record before the first
+// match).
+func (rt *Runtime) legacy() *legacyRegExp {
+	if rt.legacyRE == nil {
+		rt.legacyRE = &legacyRegExp{}
+	}
+	return rt.legacyRE
+}
+
+// group returns capture group i of the last match ("" if it did not
+// participate or does not exist).
+func (l *legacyRegExp) group(i int) Value {
+	if l.m == nil || i >= len(l.m.Indices) || l.m.Indices[i][0] < 0 {
 		return strVal(emptyString)
 	}
-	return strVal(l.input.Substring(int(p[0]), int(p[1])))
+	p := l.m.Indices[i]
+	return strVal(l.input.Substring(p[0], p[1]))
 }
 
 func (rt *Runtime) initRegExpLegacy(ctor *Object) {
@@ -72,7 +69,7 @@ func (rt *Runtime) initRegExpLegacy(ctor *Object) {
 			if err := checkThis(rt, this); err != nil {
 				return Undefined, err
 			}
-			l := &rt.legacyRE
+			l := rt.legacy()
 			if l.invalid {
 				return Undefined, rt.typeError("RegExp legacy static properties are unavailable after a match by a RegExp subclass")
 			}
@@ -97,27 +94,27 @@ func (rt *Runtime) initRegExpLegacy(ctor *Object) {
 		if err != nil {
 			return Undefined, err
 		}
-		rt.legacyRE.inputV = s
+		rt.legacy().inputV = s
 		return Undefined, nil
 	}
-	lastMatch := getter(func(l *legacyRegExp) Value { return l.sub(l.idx[0]) })
+	lastMatch := getter(func(l *legacyRegExp) Value { return l.group(0) })
 	lastParen := getter(func(l *legacyRegExp) Value {
-		if l.n <= 1 {
+		if l.m == nil || len(l.m.Indices) <= 1 {
 			return strVal(emptyString)
 		}
-		return l.sub(l.last)
+		return l.group(len(l.m.Indices) - 1)
 	})
 	leftContext := getter(func(l *legacyRegExp) Value {
-		if l.input == nil {
+		if l.m == nil {
 			return strVal(emptyString)
 		}
-		return strVal(l.input.Substring(0, int(l.idx[0][0])))
+		return strVal(l.input.Substring(0, l.m.Indices[0][0]))
 	})
 	rightContext := getter(func(l *legacyRegExp) Value {
-		if l.input == nil {
+		if l.m == nil {
 			return strVal(emptyString)
 		}
-		return strVal(l.input.Substring(int(l.idx[0][1]), l.input.n))
+		return strVal(l.input.Substring(l.m.Indices[0][1], l.input.n))
 	})
 	// an alias ($_, $&, ...) shares its long name's accessor functions,
 	// whose names are valid NativeFunction syntax ("get lastMatch")
@@ -139,6 +136,6 @@ func (rt *Runtime) initRegExpLegacy(ctor *Object) {
 	}
 	for i := 1; i <= 9; i++ {
 		i := i
-		rt.defineGetter(ctor, "$"+string(rune('0'+i)), getter(func(l *legacyRegExp) Value { return l.sub(l.idx[i]) }))
+		rt.defineGetter(ctor, "$"+string(rune('0'+i)), getter(func(l *legacyRegExp) Value { return l.group(i) }))
 	}
 }

@@ -82,7 +82,7 @@ func TestSniffParentEncoding(t *testing.T) {
 	if n, _ := SniffHTMLEncodingParent(body, "text/html; charset=iso-8859-2", "windows-1253"); n != "ISO-8859-2" {
 		t.Errorf("http beats parent: %s", n)
 	}
-	s, n, _ := DecodeHTMLParent([]byte(`<?xml version="1.0" encoding="ISO-2022-KR"?><p>x`), "", "")
+	s, n, _ := DecodeHTMLParent([]byte(`<?xml version="1.0" encoding="ISO-2022-KR"?><p>x`), "", "", false)
 	if n != "replacement" || s != "\uFFFD" {
 		t.Errorf("replacement: %q %q", n, s)
 	}
@@ -108,7 +108,7 @@ func FuzzPrescan(f *testing.F) {
 	f.Fuzz(func(t *testing.T, body []byte, parent string) {
 		fuzzcheck.Run(t, func() {
 			prescanEncoding(body)
-			if s, _, err := DecodeHTMLParent(body, "", parent); err == nil && !utf8.ValidString(s) {
+			if s, _, err := DecodeHTMLParent(body, "", parent, len(body)%2 == 0); err == nil && !utf8.ValidString(s) {
 				t.Fatalf("invalid UTF-8 output")
 			}
 			if s, _ := DecodeHTMLForXHR(body, parent); !utf8.ValidString(s) {

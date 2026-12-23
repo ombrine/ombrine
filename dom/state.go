@@ -84,6 +84,10 @@ func (n *Node) SetState(s ElementState, on bool) {
 	}
 	if n.State != old && n.OwnerDocument != nil {
 		d := n.OwnerDocument
+		if len(d.stateObs) == 0 {
+			d.bumpUnrecorded()
+			return
+		}
 		d.bump()
 		for _, o := range d.stateObs {
 			o.fn(n, n.State^old)

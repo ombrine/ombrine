@@ -279,6 +279,18 @@ func (tc *tileCache) paintBand(ds *docState, tree *layout.Tree, i int, b *tileBa
 	c.Restore()
 }
 
+// recheck makes the next tiled frame of ds verify every cached band's
+// hash again (the tree was updated in place, e.g. by RestylePaint).
+func (tc *tileCache) recheck(ds *docState) {
+	if tc.ds != ds {
+		return
+	}
+	for _, b := range tc.bands {
+		b.tree = nil
+	}
+	tc.vtree = nil
+}
+
 // invalidate marks the document rectangle r for repainting.
 func (tc *tileCache) invalidate(r geom.Rect) {
 	if len(tc.bands) == 0 || r.Empty() || !finiteRectE(r) {

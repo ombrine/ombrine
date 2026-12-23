@@ -118,6 +118,13 @@ type FormSubmission struct {
 	Target      string
 }
 
+// DocumentCloser may be implemented by a Host to run the end of a
+// script-created parser at document.close() (in a frame, the frame
+// element's load event).
+type DocumentCloser interface {
+	DocumentClosed()
+}
+
 // FormSubmitter is implemented by hosts that can submit POST forms.
 type FormSubmitter interface {
 	SubmitForm(s FormSubmission)

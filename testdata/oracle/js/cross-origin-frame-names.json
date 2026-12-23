@@ -1,0 +1,9 @@
+{
+  "title": "Cross-origin frames: window.name is the iframe's name, and a cross-origin parent WindowProxy exposes its child frames by name",
+  "source": "original (reCAPTCHA's anchor frame finds its sibling frame through the cross-origin parent by name; found debugging challenge widgets)",
+  "probes": [
+    {"js": "R.a"},
+    {"js": "R.b"},
+    {"js": "R.c"}
+  ]
+}

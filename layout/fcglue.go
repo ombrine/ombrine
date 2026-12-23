@@ -13,8 +13,6 @@ import (
 // layoutHook observes fc item layout calls (tests).
 var layoutHook func(b *Box, hit bool)
 
-var dbgHook func(b *Box, w, h, cbW, cbH float64) // TEMP
-
 // item adapts a Box to fc.Item.
 type item struct {
 	l *lctx
@@ -25,34 +23,40 @@ func (it *item) Style() *css.ComputedStyle { return it.b.Style }
 
 func (it *item) ContentWidths(cbW float64) (float64, float64) { return it.l.contentWidths(it.b, cbW) }
 
+// CompressedMinContent implements fc.Compressible.
+func (it *item) CompressedMinContent() (float64, bool) { return compressedMin(it.b) }
+
 func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 	l, b := it.l, it.b
-	if dbgHook != nil {
-		dbgHook(b, w, h, cbW, cbH)
-	}
 	kcbH := cbH
-	if !dependsOnCBH(b.Style) {
+	if !dependsOnCBH(b.Style) && !wrappedDependsOnCBH(b) {
 		kcbH = -2 // the result does not depend on the containing block height
 	}
-	if b.lpass != l.pass {
+	m := b.memo
+	if m == nil {
+		m = &itemMemo{}
+		b.memo = m
+	}
+	if m.pass != l.pass {
 		// first call in this layout pass on a box carried from an earlier
 		// layout (incremental.go): the memo starts empty, as for a fresh
 		// box; the earlier entries serve measurements below
-		b.lpass = l.pass
-		b.lprev, b.lcache, b.lcur, b.pend = b.lcache, [6]layoutCacheEntry{}, 0, false
+		m.pass = l.pass
+		m.prev, m.cache, m.cur, b.pend = m.cache, [6]layoutCacheEntry{}, 0, false
 	}
 	// memoized results: a measurement (h < 0) may reuse any cached entry;
 	// a sized layout only when the box tree is still in that state
-	for i := range b.lcache {
-		e := &b.lcache[i]
+	for i := range m.cache {
+		e := &m.cache[i]
 		if e.gen == l.gen && e.w == w && e.h == h && e.cbW == cbW && e.cbH == kcbH {
-			if h < 0 || b.lcur == i+1 || l.overBudget() {
+			if h < 0 || m.cur == i+1 || l.overBudget() {
 				if layoutHook != nil {
 					layoutHook(b, true)
 				}
-				if h >= 0 && b.lcur != i+1 {
+				if h >= 0 && m.cur != i+1 {
 					l.degraded++
 				}
+				l.logEsc(b)
 				return fc.Result{Height: e.height, Baseline: e.base, LastBaseline: e.lastBase}
 			}
 		}
@@ -63,8 +67,8 @@ func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 		// also leave the subtree laid out that way. The layout is
 		// deferred (pending) until a later call supersedes it or the
 		// enclosing layout ends (settlePending).
-		for i := range b.lprev {
-			e := &b.lprev[i]
+		for i := range m.prev {
+			e := &m.prev[i]
 			if e.gen == l.gen && e.w == w && e.h == h && e.cbW == cbW && e.cbH == kcbH {
 				if layoutHook != nil {
 					layoutHook(b, true)
@@ -92,16 +96,17 @@ func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 
 // storeEntry records a layout result in b's memo as its current state.
 func (l *lctx) storeEntry(b *Box, e layoutCacheEntry) {
+	m := b.memo
 	slot := 0
-	for i := range b.lcache {
-		if b.lcache[i].gen != l.gen {
+	for i := range m.cache {
+		if m.cache[i].gen != l.gen {
 			slot = i
 			break
 		}
-		slot = (b.lcur) % len(b.lcache) // round robin after the current entry
+		slot = m.cur % len(m.cache) // round robin after the current entry
 	}
-	b.lcache[slot] = e
-	b.lcur = slot + 1
+	m.cache[slot] = e
+	m.cur = slot + 1
 }
 
 // dependsOnCBH reports whether a box's own sizes refer to its containing
@@ -109,6 +114,17 @@ func (l *lctx) storeEntry(b *Box, e layoutCacheEntry) {
 func dependsOnCBH(cs *css.ComputedStyle) bool {
 	return cs.Height.HasPercent() || cs.MinHeight.HasPercent() || cs.MaxHeight.HasPercent() ||
 		cs.Top.HasPercent() || cs.Bottom.HasPercent() || cs.FlexBasis.HasPercent()
+}
+
+// wrappedDependsOnCBH reports whether the table of a table wrapper box
+// has sizes that refer to the containing block height (the wrapper's
+// style does not carry them).
+func wrappedDependsOnCBH(b *Box) bool {
+	if b.kind != kindTableWrapper {
+		return false
+	}
+	g := tableGrid(b)
+	return g != nil && g.Style != nil && dependsOnCBH(g.Style)
 }
 
 func (it *item) layout(w, h, cbW, cbH float64) fc.Result {
@@ -256,6 +272,7 @@ func (l *lctx) layoutGrid(b *Box, cbH, forcedH float64) {
 	res := grid.Layout(c, l.fcItems(b))
 	b.gridAbs = res.AbsArea
 	b.gridCols, b.gridRows = res.Columns, res.Rows
+	b.gridColNames, b.gridRowNames = res.ColumnNames, res.RowNames
 	l.finishFC(b, res, cbH, forcedH)
 }
 

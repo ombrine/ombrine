@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>child</title></head><body>
+<script>
+function t(f){try{return f()}catch(e){return "threw:"+e.name}}
+var r={
+  name:window.name,
+  frames:t(function(){return [typeof parent.frames.fa, typeof parent.fb, parent.frames.fb===parent[1], parent.fa===parent.frames[0]]}),
+  self:t(function(){return parent[window.name||"fa"]===window}),
+  missing:t(function(){return typeof parent.nosuchframe}),
+  len:t(function(){return parent.length})
+};
+parent.postMessage(JSON.stringify({id:location.search.slice(1),r:r}),"*");
+</script>
+</body></html>

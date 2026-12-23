@@ -113,6 +113,19 @@ Every document gets its effective origin once, at creation
 Sandboxing flags are inherited: a frame inside a sandboxed document is at
 least as restricted (`inheritSandbox`), whatever its own attribute says.
 
+A sandboxed frame without `allow-scripts` still gets a script window (as in
+browsers: a same-origin parent, i.e. with `allow-same-origin`, can use its
+builtins and document; bot challenges read `contentWindow.eval` of such a
+frame), but scripting stays disabled for its document
+(`dom.Document.ScriptingEnabled` false, `docState.scripting` false): no
+script elements, event handler content attributes (`compileSlot` returns
+null), `javascript:` URLs or string timers run (`Window.ExecuteScript` /
+`ExecuteModule` refuse), and code generation from strings in that realm
+throws `EvalError` (`js.Runtime.SetCompileStringsCheck`), even when the
+parent calls `contentWindow.eval(...)` or `contentWindow.Function(...)`.
+Chromium runs the latter two; we refuse them on purpose
+(`TestReauditSandboxNoScripts`, `TestFrameSandboxNoScriptsRealm`).
+
 The engine passes the origin to webapi (`Window.SetEffectiveOrigin`,
 `OriginHost`). webapi uses it, never the document URL, for: WindowProxy /
 membrane same-origin checks (keys from `Origin.Key`), `postMessage`

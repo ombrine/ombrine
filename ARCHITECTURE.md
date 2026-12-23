@@ -173,6 +173,12 @@ can invalidate and webapi can implement MutationObserver.
 Element state notification (:hover, :focus, :active, ... flags set through
 `SetState` and the Document setters): `Document.AddStateObserver(func(n
 *Node, changed ElementState))`, called right after the Version bump.
+Version bumps that neither a mutation record nor a state notification
+describes (form values and checkedness, shadow attachment, slot
+assignment, custom element state, `BumpVersion`) are counted by
+`Document.UnrecordedVersion()`; incremental consumers fall back to a full
+invalidation when it moves. A record may account for several bumps
+(innerHTML, replaceChildren).
 Events (Go side): `dom.Event` struct (Type, Target, CurrentTarget, Bubbles,
 Cancelable, DefaultPrevented, phase, stop flags, `Detail any`) and
 `dom.Dispatch(target *Node, ev *Event, invoke func(listener *Listener, ev *Event))`
@@ -307,8 +313,11 @@ func (r *Resolver) Settle() (layoutGen, paintGen uint64); PaintChanges() []*dom.
 Incremental invalidation (style/invalidate.go): owners that feed the
 document's mutation records (`Document.AddObserver`) and element state
 changes (`Document.AddStateObserver`) get targeted restyles through css
-invalidation sets (`css.RuleFeatureSet`); any other `doc.Version` change
-drops every cached style. `Settle` returns generations: a layout tree
+invalidation sets (`css.RuleFeatureSet`, cached per sheet); a change
+no record describes (`Document.UnrecordedVersion`) drops every cached
+style, and so does `Invalidate` (CSSOM edits, sheet loads). A container
+size change (`SetContainerSizes`) drops only the styles below that
+container. `Settle` returns generations: a layout tree
 built from the resolver stays valid while both are unchanged, and when
 only the paint generation moved, `PaintChanges` lists the elements whose
 style changed in paint-level properties only (`css.DiffStyles`).

@@ -41,6 +41,7 @@ func (h webHost) InvalidateAnimationStyles(nodes []*dom.Node) {
 		ds.res.InvalidateElements(nodes)
 	}
 	ds.resGen++
+	ds.animGen++ // styles only (render.go)
 }
 
 // webAnimator is implemented by script windows with the Web Animations

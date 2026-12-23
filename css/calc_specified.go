@@ -1,6 +1,7 @@
 package css
 
 import (
+	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -325,7 +326,83 @@ func specifiedLonghandString(d *propDef, v []ComponentValue, base string) string
 	if d != nil && (d.name == "box-shadow" || d.name == "text-shadow") {
 		v = reorderShadows(v)
 	}
+	if d != nil {
+		switch d.name {
+		case "grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end",
+			"grid-auto-flow", "grid-template-areas":
+			// canonical component order and normalized strings
+			if !hasFunctionToken(v) {
+				if pd := compileOne(d.name, v, false, base); len(pd) == 1 && pd[0].global == gNone {
+					if st, ok := pd[0].value.(fmt.Stringer); ok {
+						return st.String()
+					}
+				}
+			}
+		case "grid-template-rows", "grid-template-columns":
+			if len(v) == 0 || !v[0].IsIdent("subgrid") { // subgrid keeps its [] (one per line)
+				v = canonTrackList(v, 0)
+			}
+		}
+	}
 	return serializeSpecified(v)
+}
+
+// hasFunctionToken reports a function (e.g. var() or calc()) in v.
+func hasFunctionToken(v []ComponentValue) bool {
+	for _, c := range v {
+		if c.Type == FunctionToken {
+			return true
+		}
+	}
+	return false
+}
+
+// canonTrackList removes empty <line-names> ("[]") from a track list,
+// including inside repeat() (they serialize to nothing), and writes a
+// unitless zero breadth as 0px.
+func canonTrackList(v []ComponentValue, depth int) []ComponentValue {
+	if depth > 3 {
+		return v
+	}
+	var out []ComponentValue
+	changed := false
+	for _, c := range v {
+		if c.Type == LeftBracketToken && len(trimWS(c.Children)) == 0 {
+			changed = true
+			continue
+		}
+		if c.Type == NumberToken && c.Num == 0 {
+			c = ComponentValue{Token: Token{Type: DimensionToken, Num: 0, Unit: "px", Repr: "0", IsInt: true}}
+			changed = true
+		}
+		if c.Type == FunctionToken && (strings.EqualFold(c.Value, "repeat") || strings.EqualFold(c.Value, "minmax") || strings.EqualFold(c.Value, "fit-content")) {
+			ch := canonTrackList(c.Children, depth+1)
+			if !sameTokens(ch, c.Children) {
+				c.Children = ch
+				changed = true
+			}
+		}
+		out = append(out, c)
+	}
+	if !changed {
+		return v
+	}
+	return collapseWS(out)
+}
+
+// collapseWS trims v and merges runs of whitespace tokens.
+func collapseWS(v []ComponentValue) []ComponentValue {
+	var out []ComponentValue
+	for _, c := range v {
+		if c.Type == WhitespaceToken && (len(out) == 0 || out[len(out)-1].Type == WhitespaceToken) {
+			continue
+		}
+		out = append(out, c)
+	}
+	for len(out) > 0 && out[len(out)-1].Type == WhitespaceToken {
+		out = out[:len(out)-1]
+	}
+	return out
 }
 
 // reorderShadows puts each shadow's components in canonical order: color,
@@ -375,4 +452,18 @@ func reorderShadows(v []ComponentValue) []ComponentValue {
 		}
 	}
 	return out
+}
+
+// sameTokens reports whether a and b are the same slice contents by
+// identity of length and token type/value.
+func sameTokens(a, b []ComponentValue) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Type != b[i].Type || a[i].Value != b[i].Value || a[i].Unit != b[i].Unit || len(a[i].Children) != len(b[i].Children) {
+			return false
+		}
+	}
+	return true
 }

@@ -48,9 +48,11 @@ import (
 // that changes only colors needs no relayout.
 //
 // Anything that cannot be scoped falls back to the old full flush: a
-// Version bump without a record (form values, slot assignment, CSSOM
-// edits), several bumps for one record, changes of <style>/<link>/
-// <base>/<meta> elements (the sheets are re-collected), ::slotted()
+// change no record describes (dom.Document.UnrecordedVersion moved: form
+// values, slot assignment, CSSOM edits), changes of <style>/<link>/
+// <base>/<meta> elements (the sheets are re-collected; each sheet's
+// feature sets are cached and reused while its rule objects are
+// unchanged), ::slotted()
 // selectors around the changed feature, :nth-child(An+B of S), form
 // controls when sheets use form-state pseudo-classes, and subtrees
 // containing <slot> elements (assigned nodes inherit from the slot).
@@ -395,12 +397,10 @@ func (r *Resolver) NoteMutation(rec dom.MutationRecord) {
 	if !r.clean {
 		return
 	}
-	v := r.Doc.Version
-	if v != r.acc+1 || r.feat.full || r.fs.full {
-		r.clean = false // unexplained bumps in between: full flush
+	if r.Doc.UnrecordedVersion() != r.unrec || r.feat.full || r.fs.full {
+		r.clean = false // unexplained changes in between: full flush
 		return
 	}
-	r.acc = v
 	if r.sheetsDirty {
 		return // full flush pending anyway
 	}
@@ -546,47 +546,59 @@ func (r *Resolver) childListChanged(rec *dom.MutationRecord) {
 		return
 	}
 	next, prev := rec.NextSibling, rec.PreviousSibling
-	if r.feat.first || r.feat.sibling {
+	if r.feat.sibling {
+		// sibling combinators: the following siblings and their subtrees
 		for s := next; s != nil && r.clean; s = s.NextSibling {
 			r.dropSubtree(s)
 		}
+	} else if r.feat.first {
+		r.applyPositional(css.PosForward, next)
 	}
-	switch {
-	case r.feat.nthLast:
-		for s := prev; s != nil && r.clean; s = s.PrevSibling {
-			r.dropSubtree(s)
-		}
-	case r.feat.last:
-		if !elementAtOrAfter(next) {
-			// the change is at the end (only text or comments follow):
-			// the previous element sibling was or becomes the last child
-			for s := prev; s != nil; s = s.PrevSibling {
-				if s.Type == dom.ElementNode {
-					r.dropSubtree(s)
-					break
-				}
-			}
-		}
-		if r.feat.ofType {
-			// the nearest preceding sibling of each changed element's
-			// type was or becomes the last of its type (wherever the
-			// change is: other types may follow)
-			r.dropPrevOfType(prev, rec.AddedNodes)
-			r.dropPrevOfType(prev, rec.RemovedNodes)
-		}
+	if r.feat.last || r.feat.nthLast {
+		r.applyPositional(css.PosBackward, prev)
 	}
 }
 
-// elementAtOrAfter reports whether n or one of its following siblings is
-// an element (the DOM siblings of a mutation record may be text or
-// comments; :last-child counts elements only).
-func elementAtOrAfter(n *dom.Node) bool {
-	for ; n != nil; n = n.NextSibling {
-		if n.Type == dom.ElementNode {
-			return true
+// applyPositional applies the structural pseudo-class invalidation sets
+// of direction dir to the siblings from start on (following siblings for
+// css.PosForward, preceding ones for css.PosBackward) after elements were
+// inserted or removed next to start: their :nth-child()/:last-child/...
+// results may have changed. Only elements whose features a positional
+// compound requires are restyled (recomputed and compared, not dropped
+// with their subtrees); when no sheet uses :nth-*() or :*-of-type in that
+// direction only the nearest element sibling can change.
+func (r *Resolver) applyPositional(dir int, start *dom.Node) {
+	var sets []*css.StateInvalidation
+	all := false
+	for _, f := range r.fs.all {
+		if st, a := f.ForPosition(dir); st != nil {
+			sets = append(sets, st)
+			all = all || a
 		}
 	}
-	return false
+	if len(sets) == 0 {
+		return
+	}
+	steps := 0
+	for s := start; s != nil && r.clean; {
+		if s.Type == dom.ElementNode {
+			if steps++; steps > maxAnchorWalk {
+				r.clean = false
+				return
+			}
+			for _, st := range sets {
+				r.applyState(s, st)
+			}
+			if !all {
+				return
+			}
+		}
+		if dir == css.PosForward {
+			s = s.NextSibling
+		} else {
+			s = s.PrevSibling
+		}
+	}
 }
 
 // emptyChanged handles a flip of t's :empty state: t's own style changes,
@@ -601,22 +613,6 @@ func (r *Resolver) emptyChanged(t *dom.Node) {
 	if r.feat.sibling {
 		for s := t.NextSibling; s != nil && r.clean; s = s.NextSibling {
 			r.dropSubtree(s)
-		}
-	}
-}
-
-// dropPrevOfType drops, for each element of nodes, the nearest sibling at
-// or before from with the same type (:last-of-type, :only-of-type).
-func (r *Resolver) dropPrevOfType(from *dom.Node, nodes []*dom.Node) {
-	for _, n := range nodes {
-		if n.Type != dom.ElementNode {
-			continue
-		}
-		for s := from; s != nil; s = s.PrevSibling {
-			if s.Type == dom.ElementNode && s.LocalName == n.LocalName && s.Namespace == n.Namespace {
-				r.dropSubtree(s)
-				break
-			}
 		}
 	}
 }
@@ -934,12 +930,10 @@ func (r *Resolver) NoteState(n *dom.Node, changed dom.ElementState) {
 	if !r.clean {
 		return
 	}
-	v := r.Doc.Version
-	if v != r.acc+1 || r.feat.full || r.fs.full {
+	if r.Doc.UnrecordedVersion() != r.unrec || r.feat.full || r.fs.full {
 		r.clean = false
 		return
 	}
-	r.acc = v
 	if r.sheetsDirty || n == nil || n.Type != dom.ElementNode {
 		return
 	}

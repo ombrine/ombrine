@@ -84,6 +84,7 @@ type docState struct {
 	resCount     int
 	resBytes     int64
 	resGen       uint64
+	animGen      uint64 // the resGen bumps made by animated styles (render.go)
 	loadGen      uint64 // subresource arrivals read at paint time (tile cache)
 
 	// animated images
@@ -98,6 +99,7 @@ type docState struct {
 	tree       *layout.Tree
 	treeVer    uint64
 	treeRes    uint64
+	treeAnim   uint64 // animGen of tree
 	treeSheets uint64 // sheetGen of tree
 	treeVP     layout.Viewport
 	// style generations the tree was built from (style.Resolver.Settle):
@@ -450,7 +452,7 @@ func (ds *docState) loadResponse(resp *netload.Response) {
 	case isXMLDocMIME(ct):
 		ds.loadXML(resp, ct) // xmldoc.go
 	case ct == "" || ct == "text/html":
-		src, enc, err := netload.DecodeHTMLParent(resp.Body, header, ds.parentEncoding())
+		src, enc, err := netload.DecodeHTMLParent(resp.Body, header, ds.parentEncoding(), ds.url.Scheme == "file")
 		if err != nil {
 			src, enc = netload.DecodeUTF8(resp.Body), "UTF-8"
 		}
@@ -462,10 +464,14 @@ func (ds *docState) loadResponse(resp *netload.Response) {
 			html.EscapeString(ds.url.String())+`"></body></html>`, ds.url)
 	case strings.HasPrefix(ct, "text/") || ct == "application/json" || ct == "application/javascript" ||
 		ct == "application/xml" || strings.HasSuffix(ct, "+json") || strings.HasSuffix(ct, "+xml"):
-		src, _ := resp.Text()
+		var src string
 		if ct == "application/json" || ct == "text/json" || strings.HasSuffix(ct, "+json") {
 			// JSON is always UTF-8, whatever the charset parameter says
 			src = netload.DecodeUTF8(bytes.TrimPrefix(resp.Body, []byte("\xef\xbb\xbf")))
+		} else if ct == "text/css" {
+			src, _ = resp.Text()
+		} else {
+			src, ds.doc.CharacterSet = netload.DecodeTextWithName(resp.Body, resp.Charset)
 		}
 		ds.loadString(plainTextPage(lastPathSegment(ds.url), src), ds.url)
 	default:

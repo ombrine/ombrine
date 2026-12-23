@@ -109,7 +109,7 @@ type Resolver struct {
 	// incremental invalidation (invalidate.go)
 	incr        bool        // NoteMutation receives the document's records
 	clean       bool        // every Version bump since the last sync was handled by a record
-	acc         uint64      // Doc.Version accounted for by records
+	unrec       uint64      // Doc.UnrecordedVersion() at the last full flush
 	sheetsDirty bool        // a record touched a style sheet node
 	feat        selFeatures // selector features of the sheets in effect
 	fs          featSets    // invalidation sets of the sheets in effect (one per sheet)
@@ -236,7 +236,7 @@ func (r *Resolver) sync() {
 	if v == r.version && r.sheetsVersion == v && r.sheetsVersion != 0 && !r.sheetsDirty {
 		return
 	}
-	tracked := r.incr && r.clean && r.acc == v && !r.sheetsDirty
+	tracked := r.incr && r.clean && r.unrec == r.Doc.UnrecordedVersion() && !r.sheetsDirty
 	if tracked && r.sheetsVersion != 0 {
 		r.version = v // the records kept the cache up to date
 		if len(r.restyle) > 0 {
@@ -253,7 +253,7 @@ func (r *Resolver) sync() {
 	r.restyle = nil
 	r.layoutChanged()
 	r.version = v
-	r.clean, r.acc, r.sheetsDirty = true, v, false
+	r.clean, r.unrec, r.sheetsDirty = true, r.Doc.UnrecordedVersion(), false
 }
 
 // StyleSheetNodes returns <style> and <link rel=stylesheet> elements in

@@ -7,13 +7,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"browser/dom"
 	"browser/html"
 )
 
 func dumpBox(b *Box, ind string) {
-	fmt.Printf("%s%s X=%v Y=%v W=%v H=%v lc=%v fl=%v abs=%v\n", ind, boxName(b), b.X, b.Y, b.W, b.H, b.lc != nil && b.lc.valid, b.float, b.abspos)
+	fmt.Printf("%s%s %p X=%v Y=%v W=%v H=%v lc=%v fl=%v abs=%v cs=%v\n", ind, boxName(b), b, b.X, b.Y, b.W, b.H, b.lc != nil && b.lc.valid, b.float, b.abspos, b.cellShift)
 	for _, k := range b.Kids {
 		dumpBox(k, ind+"  ")
 	}
@@ -71,6 +72,31 @@ func TestIncrDbg(t *testing.T) {
 				}
 			}
 		}
+		if os.Getenv("LAYOUT_DBG_DL") != "" {
+			for _, tr := range []*Tree{ntr, oracle} {
+				fmt.Println("=== lines")
+				var walk func(b *Box)
+				walk = func(b *Box) {
+					for i, ln := range b.lines {
+						for _, fr := range ln.frags {
+							fmt.Printf("  %s line %d: frag kind=%d box=%s %p par=%s x=%v w=%v owner=%s sc=%v\n", boxName(b), i, fr.kind, boxName(fr.box), fr.box, boxName(fr.box.Parent), fr.x, fr.w, boxName(fragOwner(fr, b)), fr.box.sc)
+						}
+					}
+					if b.ifcRoot != nil {
+						fmt.Printf("  %s %p ifcRoot=%s %p (in tree: %v)\n", boxName(b), b, boxName(b.ifcRoot), b.ifcRoot, tr.boxOf[nodeOf(b.ifcRoot)] == b.ifcRoot)
+					}
+					for _, c := range b.Kids {
+						walk(c)
+					}
+				}
+				walk(tr.Root)
+				fmt.Println("=== dl")
+				for i := range tr.displayList().items {
+					it := &tr.dl.items[i]
+					fmt.Printf("  %d kind=%d rect=%v box=%s\n", i, it.kind, it.rect, boxName(it.box))
+				}
+			}
+		}
 		fmt.Println("=== incremental")
 		dumpBox(ntr.Root, "")
 		fmt.Println("=== oracle")
@@ -123,10 +149,91 @@ func firstLine(s string) string {
 	return s
 }
 
-func init() {
-	dbgHook = func(b *Box, w, h, cbW, cbH float64) {
-		if dbgOn && b.kind == kindCell {
-			fmt.Printf("item.Layout %s %v %v %v %v W=%v lcur=%d lpass=%d cache=%+v\n", boxName(b), w, h, cbW, cbH, b.W, b.lcur, b.lpass, b.lcache[:3])
+// TestIncrDiffCases replays TestIncrementalDifferential failures listed in
+// LAYOUT_DBG_DIFFCASES ("seedbase page step" lines).
+func TestIncrDiffCases(t *testing.T) {
+	f := os.Getenv("LAYOUT_DBG_DIFFCASES")
+	if f == "" {
+		t.Skip("debugging aid")
+	}
+	b, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := incrPages(t)
+	names := incrNames(pages)
+	idx := map[string]int{}
+	for i, n := range names {
+		idx[n] = i
+	}
+	for _, ln := range strings.Split(string(b), "\n") {
+		var base int64
+		var name string
+		var step int
+		if _, err := fmt.Sscan(ln, &base, &name, &step); err != nil {
+			continue
+		}
+		i, ok := idx[name]
+		if !ok {
+			t.Errorf("%s: no such page", name)
+			continue
+		}
+		if os.Getenv("LAYOUT_DBG_EMIT") != "" {
+			np := 0
+			if os.Getenv("LAYOUT_INCR_NOPAINT") != "" {
+				np = 1
+			}
+			fl := 0
+			if i%3 == 0 {
+				fl = 1
+			}
+			fmt.Printf("EMIT %d %d %s %d 400 %d\n", np, base+int64(i)+1, name, step+1, fl)
+		}
+		if d := runIncremental(pages[name], base+int64(i)+1, step+1, Viewport{W: 400, H: 300, DPR: 1}, i%3 == 0, nil); d != "" {
+			t.Errorf("%d %s: %s", base, name, d)
 		}
 	}
+}
+
+// TestIncrNamedCases replays FuzzIncremental inputs listed by page name in
+// LAYOUT_DBG_NCASES ("seed page" lines).
+func TestIncrNamedCases(t *testing.T) {
+	f := os.Getenv("LAYOUT_DBG_NCASES")
+	if f == "" {
+		t.Skip("debugging aid")
+	}
+	b, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := incrPages(t)
+	for _, ln := range strings.Split(string(b), "\n") {
+		var seed uint64
+		var name string
+		if _, err := fmt.Sscan(ln, &seed, &name); err != nil {
+			continue
+		}
+		w := float64(200 + seed%700)
+		if os.Getenv("LAYOUT_DBG_EMIT") != "" {
+			np := 0
+			if os.Getenv("LAYOUT_INCR_NOPAINT") != "" {
+				np = 1
+			}
+			fl := 0
+			if seed%5 == 0 {
+				fl = 1
+			}
+			fmt.Printf("EMIT %d %d %s 6 %v %d\n", np, seed, name, w, fl)
+		}
+		if d := runIncremental(pages[name], int64(seed), 6, Viewport{W: w, H: 300, DPR: 1}, seed%5 == 0, nil); d != "" {
+			t.Errorf("%d %s (w=%v): %s", seed, name, w, d)
+		}
+	}
+}
+
+func TestIncrBoxSize(t *testing.T) {
+	if os.Getenv("LAYOUT_DBG_SIZE") == "" {
+		t.Skip("debugging aid")
+	}
+	t.Logf("Box %d bytes, layoutCacheEntry %d", unsafe.Sizeof(Box{}), unsafe.Sizeof(layoutCacheEntry{}))
 }

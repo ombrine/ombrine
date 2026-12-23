@@ -91,6 +91,10 @@ func contribution(it fc.Item) (float64, float64) {
 	f.bp = fc.BorderPadding(f.cs, fc.Indefinite)
 	f.bp = fc.Edges{Top: nonneg(f.bp.Top), Right: nonneg(f.bp.Right), Bottom: nonneg(f.bp.Bottom), Left: nonneg(f.bp.Left)}
 	mn, mx := f.cw(fc.Indefinite)
+	if w, ok := fc.CompressedMinContent(it); ok {
+		// compressible replaced element (CSS Sizing 3 §5.2.2)
+		mn = math.Min(w, mx)
+	}
 	if w, ok := f.widthProp(fc.Indefinite, -1); ok {
 		mn, mx = w, w
 	}

@@ -15,6 +15,10 @@
 
 ## Engine gaps
 
+- Frames (dogfix-challenges, 2026-12-23): a frame's window.name set by
+  script does not survive a navigation of the frame (the new window starts
+  from the name attribute again; HTML keeps the navigable's target name).
+
 - XML documents (xmldoc.go, added by the XML/encoding work): XHTML and other
   XML MIME types are parsed by package xml in one task (no incremental
   parsing; parser-blocking external scripts wait synchronously as for HTML).
@@ -311,13 +315,15 @@ idle periods (idle.go); autofocus (autofocus.go); 30 s script limit with
 `Page.Busy`/`Page.StopScript` and a ui notice (hang.go, ui/hang.go).
 
 Left (requests to other packages):
-- layout: no incremental layout. Every rendering step after any change
-  (DOM mutation, animation frame) lays out the whole document; on a
-  5000-element page with a running `transform` animation a frame costs
-  ~100 ms (layout.Layout and GC). Requests: reuse the box tree and
-  geometry of clean subtrees, and a paint-only update path for changes of
-  properties that do not affect layout (transform, opacity, colors,
-  visibility), e.g. `Tree.Restyle(nodes)`.
+- layout: incremental layout is done (dogfix-layout-incremental,
+  2026-12-23; layout/TODO.md "layout reuse"). render.go passes the
+  previous tree to `layout.Relayout` except after resource arrivals
+  (resGen bumps not made by animations: `ds.animGen` counts those) or a
+  RestylePaint that panicked; a Relayout that panics with a previous tree
+  is retried from scratch. Left: image/font arrivals still lay out from
+  scratch (no per-box resource dependency tracking). On amazon.com hover
+  (CPU profile) layout is now ~12% of CPU; tile band repaint (~30%), JS
+  (~22%) and style recomputation inside the box builder dominate.
 - style: a new `<style>`/`<link rel=stylesheet>` (Wikipedia TemplateStyles
   in the body) still drops every cached style; form values and CSSOM
   edits (dom bumps Version without a record) fall back to the full flush.
@@ -398,6 +404,10 @@ Left (requests to other packages):
     continuation boxes, text boxes and anonymous boxes that inherit from
     them, refresh the display-list items; return false when unsure, e.g.
     stacking-context changes from opacity/transform/filter/z-index).
+    Update: layout now implements it (layout/restyle.go). Since the tree
+    pointer stays the same, layoutTree calls `tileCache.recheck` (tiles.go)
+    after an in-place restyle so cached bands compare their hashes again
+    (TestRenderFrameAndHover caught the stale frame).
 - Tile cache invalidations that remain on that page: each image or web
   font arrival (`ds.loadGen`) drops the whole cache (a per-image dirty
   rectangle from the boxes that use the image would do), and CSS
@@ -493,14 +503,11 @@ before its fix).
   `p.taskDoc` too (as `StopScript` does) when closing.
 
 ## Request from js (dogfix-js-compat, 2026-12-23)
-- The initial about:blank document of a script-created iframe is only
-  `readyState === "interactive"` right after `appendChild` (DOMContentLoaded
-  and load follow in a task). Chromium, Firefox and WebKit report
-  `"complete"` synchronously (the load event still fires asynchronously).
-  Oracle case `js/initial-about-blank-realm` (known_failure, probe
-  `R.docReady`); its other half (`W.Array.of` missing: the cross-window
-  membrane did not forward a function's own properties) is fixed in
-  webapi/frames.go with `js.(*Object).SetHostHooks`.
+- Done: the initial about:blank document of a script-created iframe is
+  `readyState === "complete"` synchronously (oracle case
+  `js/initial-about-blank-realm` passes; its `W.Array.of` half was the
+  cross-window membrane not forwarding a function's own properties, fixed
+  in webapi/frames.go with `js.(*Object).SetHostHooks`).
 
 ## From layout (dogfix-layout-box, 2026-12-23)
 - `iframe.contentDocument.documentElement.clientWidth/clientHeight` read 0

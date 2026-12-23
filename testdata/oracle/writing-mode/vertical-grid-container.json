@@ -1,0 +1,8 @@
+{
+ "title": "vertical writing-mode grid containers: track axes, item alignment and offsets",
+ "probes": [
+  {
+   "js": "(function(){var o={};for (const i of ['g1','c1','g2','c2','g3','c3','g4','c4']){var e=document.getElementById(i);o[i]=[e.offsetLeft,e.offsetTop,e.offsetWidth,e.offsetHeight].join(',')};return o})()"
+  }
+ ]
+}

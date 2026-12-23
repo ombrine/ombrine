@@ -633,6 +633,17 @@ func (w *Window) isGlobalHandler(typ string) bool {
 	return false
 }
 
+// ScanHandlers registers the content attribute event handlers of the
+// subtree at root now, ahead of the window's own mutation hook: the
+// engine fires the initial about:blank load of a parser-inserted frame
+// during its insertion, before that hook has seen the element.
+func (w *Window) ScanHandlers(root *dom.Node) {
+	if w.closed || root == nil || root.OwnerDocument != w.doc {
+		return
+	}
+	w.scanHandlers(root)
+}
+
 // scanHandlers registers content attribute handlers in a subtree.
 func (w *Window) scanHandlers(root *dom.Node) {
 	root.Walk(func(n *dom.Node) bool {

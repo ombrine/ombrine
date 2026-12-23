@@ -241,8 +241,10 @@ func (w *Window) installDocument() {
 		if !dd.IsHTML {
 			c.DOMError("InvalidStateError", "Only HTML documents support open().")
 		}
-		if dd == w.doc && w.parser == nil {
-			w.documentOpen(dd)
+		// ignored while the document's own parser is still loading it
+		// (as for document.write); w.parser stays set after the load
+		if tw := w.writeWindow(dd); tw != nil && (tw.parser == nil || dd.ReadyState != "loading") {
+			tw.documentOpen(dd)
 		}
 		return c.This
 	})
@@ -251,11 +253,15 @@ func (w *Window) installDocument() {
 		if !dd.IsHTML {
 			c.DOMError("InvalidStateError", "Only HTML documents support close().")
 		}
-		if dd == w.doc && w.openParser != nil {
-			p := w.openParser
-			w.openParser = nil
+		if tw := w.writeWindow(dd); tw != nil && tw.openParser != nil {
+			p := tw.openParser
+			tw.openParser = nil
 			p.Close()
 			dd.ReadyState = "complete"
+			if h, ok := tw.host.(DocumentCloser); ok {
+				// "the end" of the script-created parser: load events
+				h.DocumentClosed()
+			}
 		}
 		return js.Undefined
 	})
@@ -517,6 +523,11 @@ func (w *Window) documentWrite(d *dom.Document, s string) error {
 		return DOMErr("InvalidStateError", "Only HTML documents support write().")
 	}
 	if d != w.doc {
+		// a same-origin frame's document wrapped by this window
+		// (iframe.contentDocument.write)
+		if tw := w.writeWindow(d); tw != nil {
+			return tw.documentWrite(d, s)
+		}
 		return nil
 	}
 	if w.openParser == nil && w.parser != nil && w.parser.DocumentWrite(s) {
@@ -540,6 +551,24 @@ func (w *Window) documentWrite(d *dom.Document, s string) error {
 	}
 	w.openParser.Write(s)
 	return nil
+}
+
+// writeWindow returns the window whose document is d for document.open/
+// write/close: w itself, or the window of another document wrapped by w
+// (a same-origin frame's document reached through contentDocument), else
+// nil.
+func (w *Window) writeWindow(d *dom.Document) *Window {
+	if w.closed || d == nil {
+		return nil
+	}
+	if d == w.doc {
+		return w
+	}
+	o, ok := d.Window.(*Window)
+	if !ok || o == w || o.closed || o.doc != d {
+		return nil
+	}
+	return o
 }
 
 // documentOpen implements a simplified document.open(): the document is

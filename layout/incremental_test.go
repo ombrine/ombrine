@@ -16,6 +16,7 @@ import (
 	"browser/css"
 	"browser/dom"
 	"browser/gfx"
+	"browser/gfx/text"
 	"browser/html"
 	"browser/internal/geom"
 	"browser/resource"
@@ -58,6 +59,9 @@ func treeDiff(a, b *Tree) string {
 	if !reflect.DeepEqual(ga, gb) {
 		return fmt.Sprintf("gutters %v, want %v", ga, gb)
 	}
+	if d := treeLinks(a.Root); d != "" {
+		return d
+	}
 	m := map[*Box]*Box{}
 	if d := boxDiff(a.Root, b.Root, m, "root", 0); d != "" {
 		return d
@@ -88,6 +92,38 @@ func styleDiffStr(a, b *css.ComputedStyle) string {
 		return "other fields"
 	}
 	return strings.Join(out, ",")
+}
+
+// glyphsSame compares shaped glyphs; faces compare by family and style:
+// the font database can answer a fallback lookup with another file of
+// the same family later on (it loads fonts lazily), so a reused
+// fragment may hold an equivalent face (same glyphs and advances, which
+// are compared).
+func glyphsSame(a, b []text.Glyph) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		x, y := a[i], b[i]
+		if !faceSame(x.Face, y.Face) {
+			return false
+		}
+		x.Face, y.Face = nil, nil
+		if x != y {
+			return false
+		}
+	}
+	return true
+}
+
+func faceSame(a, b text.Face) bool {
+	if a == b {
+		return true
+	}
+	if a == nil || b == nil || reflect.TypeOf(a) != reflect.TypeOf(b) {
+		return false
+	}
+	return a.Family() == b.Family() && a.Weight() == b.Weight() && a.Style() == b.Style() && a.Stretch() == b.Stretch()
 }
 
 func styleSame(a, b *css.ComputedStyle) bool {
@@ -188,6 +224,37 @@ func boxDiff(a, b *Box, m map[*Box]*Box, path string, depth int) string {
 	return boxDiff(a.marker, b.marker, m, path+" (marker)", depth+1)
 }
 
+// treeLinks checks the box tree's structure: every box once, Parent
+// consistent with its position.
+func treeLinks(root *Box) string {
+	if root == nil {
+		return ""
+	}
+	seen := map[*Box]bool{}
+	var walk func(b *Box, path string) string
+	walk = func(b *Box, path string) string {
+		if seen[b] {
+			return path + ": box appears twice"
+		}
+		seen[b] = true
+		kids := b.Kids
+		if b.marker != nil {
+			kids = append(kids[:len(kids):len(kids)], b.marker)
+		}
+		for _, k := range kids {
+			p := path + " > " + boxName(k)
+			if k.Parent != b {
+				return fmt.Sprintf("%s: Parent is %s", p, boxName(k.Parent))
+			}
+			if d := walk(k, p); d != "" {
+				return d
+			}
+		}
+		return ""
+	}
+	return walk(root, "root")
+}
+
 // fragDiff compares the fragments of every line (after boxDiff mapped the
 // boxes).
 func fragDiff(root *Box, m map[*Box]*Box) string {
@@ -211,8 +278,17 @@ func fragDiff(root *Box, m map[*Box]*Box) string {
 					out = fmt.Sprintf("%s: %+v, want %+v", where, *fa, *fb)
 					return false
 				}
-				if !reflect.DeepEqual(fa.glyphs, fb.glyphs) {
-					out = where + ": glyphs differ"
+				if !glyphsSame(fa.glyphs, fb.glyphs) {
+					out = fmt.Sprintf("%s (y=%v, box %s): glyphs differ: %d glyphs, want %d", where, a.Y, boxName(fa.box), len(fa.glyphs), len(fb.glyphs))
+					for k := 0; k < len(fa.glyphs) && k < len(fb.glyphs); k++ {
+						if !reflect.DeepEqual(fa.glyphs[k], fb.glyphs[k]) {
+							out += fmt.Sprintf("; first at %d: %+v, want %+v", k, fa.glyphs[k], fb.glyphs[k])
+							if fx, fy := fa.glyphs[k].Face, fb.glyphs[k].Face; fx != nil && fy != nil {
+								out += fmt.Sprintf(" (faces %s %d %v %d, want %s %d %v %d)", fx.Family(), fx.Weight(), fx.Style(), fx.Stretch(), fy.Family(), fy.Weight(), fy.Style(), fy.Stretch())
+							}
+							break
+						}
+					}
 					return false
 				}
 				if (fa.font == nil) != (fb.font == nil) || fa.font != nil && (fa.font.face != fb.font.face || fa.font.size != fb.font.size || fa.font.ascent != fb.font.ascent) {
@@ -243,7 +319,7 @@ func fragDiff(root *Box, m map[*Box]*Box) string {
 }
 
 func dlDiff(a, b *Tree, m map[*Box]*Box) string {
-	if (a.dl == nil) != (b.dl == nil) {
+	if (a.displayList() == nil) != (b.displayList() == nil) {
 		return "display list missing"
 	}
 	if a.dl == nil {
@@ -282,6 +358,34 @@ var incrProps = append([]string{
 	"flex:1 1 50px", "flex-direction:column", "order:2", "align-self:center", "grid-column:1/3", "white-space:nowrap",
 	"letter-spacing:2px", "text-indent:10px", "vertical-align:middle", "visibility:hidden", "z-index:3",
 }, randProps...)
+
+// incrPaintProps are paint-level declarations (css.StylePaint).
+var incrPaintProps = []string{
+	"color:red", "color:#0a0", "background-color:yellow", "background:linear-gradient(red,blue)", "outline:2px solid blue",
+	"opacity:.5", "opacity:1", "transform:translate(3px,4px)", "transform:rotate(10deg)", "visibility:hidden", "visibility:visible",
+	"box-shadow:0 0 4px black", "filter:blur(1px)", "border-color:green", "text-shadow:1px 1px red", "cursor:pointer",
+	"mix-blend-mode:multiply", "isolation:isolate",
+}
+
+// paintStep appends paint-level declarations to the inline style of a
+// few elements and returns them.
+func (m *mutator) paintStep(rng *rand.Rand) ([]*dom.Node, string) {
+	els, _ := m.nodes()
+	if len(els) == 0 {
+		return nil, "no paint step"
+	}
+	var out []*dom.Node
+	var desc []string
+	for i := 0; i < 1+rng.Intn(2); i++ {
+		el := els[rng.Intn(len(els))]
+		old, _ := el.GetAttribute("style")
+		v := incrPaintProps[rng.Intn(len(incrPaintProps))]
+		el.SetAttribute("style", old+";"+v)
+		out = append(out, el)
+		desc = append(desc, fmt.Sprintf("<%s> += %q", el.LocalName, v))
+	}
+	return out, "paint: " + strings.Join(desc, ", ")
+}
 
 var incrTags = []string{"div", "span", "p", "b", "li", "img", "br", "a", "em", "section", "button", "input", "table", "td", "ul"}
 
@@ -458,7 +562,7 @@ func isAncestorNode(a, n *dom.Node) bool {
 // harness
 
 type incrStats struct {
-	steps, carried, unstable int
+	steps, carried, unstable, restyled, reused int
 }
 
 // runIncremental applies steps random mutations to the document src and
@@ -466,6 +570,11 @@ type incrStats struct {
 // failure ("" if none).
 func runIncremental(src string, seed int64, steps int, vp Viewport, paint bool, st *incrStats) string {
 	rng := rand.New(rand.NewSource(seed))
+	// paint-only steps draw from their own source: with
+	// LAYOUT_INCR_NOPAINT set, the other steps are those of runs made
+	// before they existed (lab replays)
+	prng := rand.New(rand.NewSource(seed ^ 0x5eed))
+	noPaint := os.Getenv("LAYOUT_INCR_NOPAINT") != ""
 	doc := html.ParseString(src, html.ParseOptions{})
 	r := style.NewResolver(doc)
 	r.SetMedia(css.MediaEnv{Width: vp.W, Height: vp.H, DPR: 1})
@@ -480,13 +589,47 @@ func runIncremental(src string, seed int64, steps int, vp Viewport, paint bool, 
 		return "initial layout: " + d
 	}
 	var cur *Tree = tr
+	// trG is the scrollbar guess tr was laid out from (the layout of a
+	// document may depend on it: the oracle starts from the same one)
+	var trG *layoutGuess
 	doc.AddObserver(func(rec dom.MutationRecord) { cur.NoteMutation(rec) })
 	m := newMutator(rng, doc)
 	var log []string
 	for s := 0; s < steps; s++ {
-		n := 1 + rng.Intn(3)
-		for i := 0; i < n; i++ {
-			log = append(log, fmt.Sprintf("step %d: %s", s, m.mutate()))
+		if !noPaint && prng.Intn(4) == 0 {
+			// paint-only change: updated in place when possible
+			// (RestylePaint, the engine's hover path)
+			els, desc := m.paintStep(prng)
+			log = append(log, fmt.Sprintf("step %d: %s", s, desc))
+			if len(els) > 0 && tr.RestylePaint(els) {
+				oracle := layoutWith(doc, r, res, vp, nil, trG, true)
+				d := treeDiff(tr, oracle)
+				if d != "" && treeDiff(layoutWith(doc, r, res, vp, nil, trG, true), oracle) != "" {
+					if st != nil {
+						st.unstable++
+					}
+					return "" // no stable layout (see below)
+				}
+				if d == "" && paint && !bytes.Equal(paintTree(tr, int(vp.W), int(vp.H)), paintTree(oracle, int(vp.W), int(vp.H))) {
+					d = "pixels differ"
+				}
+				if d != "" {
+					if len(log) > 12 {
+						log = log[len(log)-12:]
+					}
+					return fmt.Sprintf("step %d (RestylePaint): %s\nmutations:\n  %s", s, d, strings.Join(log, "\n  "))
+				}
+				if st != nil {
+					st.steps++
+					st.restyled++
+				}
+				continue
+			}
+		} else {
+			n := 1 + rng.Intn(3)
+			for i := 0; i < n; i++ {
+				log = append(log, fmt.Sprintf("step %d: %s", s, m.mutate()))
+			}
 		}
 		g := tr.guess()
 		if incrTrace != nil {
@@ -528,9 +671,11 @@ func runIncremental(src string, seed int64, steps int, vp Viewport, paint bool, 
 		if st != nil {
 			st.steps++
 			st.carried += ntr.carried
+			st.reused += ntr.reused
 		}
 		tr = ntr
 		cur = ntr
+		trG = g
 	}
 	return ""
 }
@@ -590,7 +735,7 @@ func TestIncrementalDifferential(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("%d pages, %d steps, %d subtrees carried, %d runs without a stable layout", len(names), st.steps, st.carried, st.unstable)
+	t.Logf("%d pages, %d steps, %d subtrees carried (%d not rebuilt), %d paint-only updates in place, %d runs without a stable layout", len(names), st.steps, st.carried, st.reused, st.restyled, st.unstable)
 }
 
 // FuzzIncremental: the seed picks a document and a mutation sequence.

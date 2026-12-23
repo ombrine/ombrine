@@ -86,6 +86,30 @@ type Item interface {
 	IsReplaced() bool
 }
 
+// Compressible is optionally implemented by Items. A compressible replaced
+// element (CSS Sizing 3 §5.2.2: an image, video, iframe, text input,
+// select, ... whose width or max-width is a percentage) has a smaller
+// min-content contribution than its min-content size: the percentage
+// would resolve against the very size being computed.
+type Compressible interface {
+	// CompressedMinContent returns the item's border-box min-content
+	// contribution before min/max-width and margins are applied, and
+	// ok=false when the item is not compressible. ContentWidths keeps
+	// returning the uncompressed sizes (used for the flex automatic
+	// minimum's content size suggestion).
+	CompressedMinContent() (w float64, ok bool)
+}
+
+// CompressedMinContent returns it's compressed min-content contribution
+// when it is a compressible replaced element (see Compressible).
+func CompressedMinContent(it Item) (float64, bool) {
+	if c, ok := it.(Compressible); ok {
+		w, ok := c.CompressedMinContent()
+		return Clamp(math.Max(w, 0)), ok
+	}
+	return 0, false
+}
+
 // Container describes a flex or grid container being laid out.
 type Container struct {
 	Style *css.ComputedStyle
@@ -118,6 +142,10 @@ type ContainerResult struct {
 	// Columns / Rows (grid containers) are the used track sizes in px, in
 	// track order, implicit and collapsed (0) tracks included.
 	Columns, Rows []float64
+	// ColumnNames / RowNames (grid containers) are the names given by the
+	// track lists to each line of Columns / Rows (len(tracks)+1 entries;
+	// nil when no line has a name).
+	ColumnNames, RowNames [][]string
 }
 
 // AbsArea is the containing block of an absolutely positioned grid child

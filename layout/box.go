@@ -89,7 +89,9 @@ type Box struct {
 
 	// grid containers: grid areas of abspos children
 	gridAbs            func(cs *css.ComputedStyle) fc.AbsArea
-	gridCols, gridRows []float64 // used track sizes (GridTracks)
+	gridCols, gridRows []float64  // used track sizes (GridTracks)
+	gridColNames       [][]string // line names of gridCols (GridLineNames)
+	gridRowNames       [][]string
 
 	// table data
 	colSpan, rowSpan int
@@ -118,23 +120,34 @@ type Box struct {
 	mmCBW2       float64
 
 	// incremental layout (incremental.go)
-	lc    *layoutEntry // inputs and result of the last layoutInside
-	reuse *Box         // carry-over candidate (during carry only)
-	asig  uint32       // attribute signature of the element (build time)
-	lsig  uint32       // lang/xml:lang signature of the element (build time)
-	cpass uint32       // carry pass that claimed this (old) box
-	sdiff bool         // (new box) its subtree has paint-only style changes
+	lc      *layoutEntry // inputs and result of the last layoutInside
+	reuse   *Box         // carry-over candidate (during carry only)
+	asig    uint32       // attribute signature of the element (build time)
+	lsig    uint32       // lang/xml:lang signature of the element (build time)
+	cpass   uint32       // carry pass that claimed this (old) box
+	cdesc   uint32       // carry pass that claimed a descendant of this (old) box
+	escMark uint64       // escSeq of the last escaping-abspos scan that saw it
+	sdiff   bool         // (new box) its subtree has paint-only style changes
+	// flStyle is the element's ::first-line style when it applies (build)
+	flStyle *css.ComputedStyle
+	// subtree reuse by the builder (incremental.go prebuilt)
+	src        *css.ComputedStyle // the resolver's style of the element (build time)
+	psig, csig uint64             // pseudo-element styles, flat-tree children (build time)
+	nsub       int32              // boxes in the subtree (subStats)
+	hsub       int16              // height of the subtree (subStats)
+	vol        uint8              // why the builder may not reuse the subtree (subStats)
+	oldInline  bool               // (prebuilt) inline before the builder reused it
+	clean      uint32             // prebuild stamp of the walk that found the subtree unchanged
+	prebuilt   uint32             // prebuild stamp of the build that reused the subtree
+	oldPar     *Box               // (prebuilt) parent in the previous tree
 
 	// per-pass layout scratch
 	lastCBW float64
-	lcache  [6]layoutCacheEntry // fc item layout results (this pass)
-	lcur    int                 // index+1 of the entry matching the current tree state
-	lpass   uint32              // lctx.pass of the last lcache use (incremental.go)
-	lprev   [6]layoutCacheEntry // lcache of the previous pass that used the box
-	pend    bool                // the current lcache entry is a measurement not yet laid out
-	pendCBH float64             // its containing block height
-	inLay   int32               // > 0 while layoutInside runs on the box (incremental.go)
-	ipass   uint32              // lctx.pass in which its layout last completed or was reused
+	memo    *itemMemo // fc item layout results (fcglue.go item.Layout)
+	pend    bool      // the current lcache entry is a measurement not yet laid out
+	pendCBH float64   // its containing block height
+	inLay   int32     // > 0 while layoutInside runs on the box (incremental.go)
+	ipass   uint32    // lctx.pass in which its layout last completed or was reused
 
 	// display list data (absolute layout position of the border box, the
 	// spatial/clip nodes for the box itself and for its content)
@@ -318,6 +331,15 @@ func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 // layoutCacheEntry memoizes an fc.Item Layout call so nested flex/grid/table
 // containers (which measure then lay out each item) stay linear instead of
 // exponential in nesting depth.
+// itemMemo memoizes the layouts of a formatting-context item (flex and
+// grid items, table cells) in the current layout pass.
+type itemMemo struct {
+	cache [6]layoutCacheEntry
+	cur   int                 // index+1 of the entry matching the current tree state
+	pass  uint32              // lctx.pass of the entries in cache
+	prev  [6]layoutCacheEntry // cache of the previous pass that used the box (incremental.go)
+}
+
 type layoutCacheEntry struct {
 	gen            int
 	pass           uint32 // lctx.pass that computed it

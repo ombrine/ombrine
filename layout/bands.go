@@ -50,7 +50,7 @@ func (t *Tree) ScrollLayerSplit() bool {
 // PaintScrollLayer paints the scrolling layer of the part of the document
 // intersecting dirty (like Paint). Valid only when ScrollLayerSplit is true.
 func (t *Tree) PaintScrollLayer(c *gfx.Canvas, dirty geom.Rect) {
-	if t == nil || c == nil || t.dl == nil {
+	if t == nil || c == nil || t.displayList() == nil {
 		return
 	}
 	k, ok := t.layerSplit()
@@ -63,7 +63,7 @@ func (t *Tree) PaintScrollLayer(c *gfx.Canvas, dirty geom.Rect) {
 // PaintViewportLayer paints the viewport layer (fixed and viewport-sticky
 // content, viewport scrollbars). Valid only when ScrollLayerSplit is true.
 func (t *Tree) PaintViewportLayer(c *gfx.Canvas, dirty geom.Rect) {
-	if t == nil || c == nil || t.dl == nil {
+	if t == nil || c == nil || t.displayList() == nil {
 		return
 	}
 	k, ok := t.layerSplit()
@@ -81,7 +81,7 @@ type splitInfo struct {
 
 // layerSplit returns the index of the first viewport-layer item.
 func (t *Tree) layerSplit() (int, bool) {
-	if t == nil || t.dl == nil {
+	if t == nil || t.displayList() == nil {
 		return 0, false
 	}
 	if t.split.gen == t.dl.gen && t.split.gen != 0 {

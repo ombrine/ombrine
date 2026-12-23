@@ -46,7 +46,7 @@ func vertKind(wm css.WritingMode) uint8 {
 // isVerticalRoot reports whether b is an orthogonal flow root handled by
 // layoutVertical.
 func isVerticalRoot(b *Box) bool {
-	if b.kind != kindBlock || vertKind(b.Style.WritingMode) == vertNone {
+	if b.kind != kindBlock && b.kind != kindGrid || vertKind(b.Style.WritingMode) == vertNone {
 		return false
 	}
 	return b.Parent == nil || b.Parent.Style.WritingMode == css.WritingModeHorizontalTb
@@ -153,6 +153,12 @@ func (l *lctx) layoutVertical(b *Box, cbH, forcedH float64) blockResult {
 	ls := logicalStyle(phys, k)
 	ls.Height, ls.MinHeight, ls.MaxHeight = css.Length{Unit: css.UnitAuto}, css.Length{}, css.Length{Unit: css.UnitNone}
 	ls.Width = css.Length{Unit: css.UnitAuto}
+	if b.kind == kindGrid {
+		// border and padding stay physical (b.border/b.padding are zeroed
+		// below): the grid's intrinsic sizes must not count them again
+		ls.BorderTopWidth, ls.BorderRightWidth, ls.BorderBottomWidth, ls.BorderLeftWidth = 0, 0, 0, 0
+		ls.PaddingTop, ls.PaddingRight, ls.PaddingBottom, ls.PaddingLeft = css.Length{}, css.Length{}, css.Length{}, css.Length{}
+	}
 
 	// physical content height = logical inline size
 	var inline float64
@@ -179,7 +185,18 @@ func (l *lctx) layoutVertical(b *Box, cbH, forcedH float64) blockResult {
 	}
 	b.W = inline
 	f := &bfc{}
-	l.layoutBlockContainer(b, f, 0, 0, -1, -1)
+	if b.kind == kindGrid {
+		// a vertical grid container: its rows run along the physical x
+		// axis; a specified physical width is its definite block size
+		forced := -1.0
+		if w, ok := l.specW(b, b.lastCBW); ok && !phys.Width.IsAuto() {
+			lo, hi := l.minMaxW(b, b.lastCBW)
+			forced = math.Max(0, fc.ClampSize(w, lo, hi)-bpH)
+		}
+		l.layoutGrid(b, -1, forced)
+	} else {
+		l.layoutBlockContainer(b, f, 0, 0, -1, -1)
+	}
 	logicalH := b.H
 	if fb := f.bottom(css.ClearBoth); fb > logicalH && !math.IsInf(fb, 0) {
 		logicalH = fb
@@ -191,6 +208,11 @@ func (l *lctx) layoutVertical(b *Box, cbH, forcedH float64) blockResult {
 	if w, ok := l.specW(b, b.lastCBW); ok && !phys.Width.IsAuto() {
 		lo, hi := l.minMaxW(b, b.lastCBW)
 		cw = math.Max(0, fc.ClampSize(w, lo, hi)-bpH)
+	} else if w, ok := absInsetWidth(b, phys); ok {
+		// abspos with auto width and both left and right: the inset-
+		// modified containing block decides the width (CSS 2.1 §10.3.7)
+		lo, hi := l.minMaxW(b, b.lastCBW)
+		cw = math.Max(0, fc.ClampSize(math.Max(w, bpH), lo, hi)-bpH)
 	} else {
 		lo, hi := l.minMaxW(b, b.lastCBW)
 		cw = math.Max(0, fc.ClampSize(cw+bpH, lo, hi)-bpH)
@@ -209,6 +231,23 @@ func (l *lctx) layoutVertical(b *Box, cbH, forcedH float64) blockResult {
 	}
 	b.hasBase = false
 	return simpleMargins(b)
+}
+
+// absInsetWidth returns the border-box width of an absolutely positioned
+// box with an auto width whose left and right are both set, from its
+// containing block width (lastCBW, set by layoutAbs).
+// Orthogonal abspos children of a grid container keep their content
+// width (Blink: their normal self-alignment does not stretch).
+func absInsetWidth(b *Box, cs *css.ComputedStyle) (float64, bool) {
+	if !b.abspos || !cs.Width.IsAuto() || b.lastCBW < 0 || b.Parent != nil && b.Parent.kind == kindGrid {
+		return 0, false
+	}
+	left, okL := fc.Length(cs.Left, b.lastCBW)
+	right, okR := fc.Length(cs.Right, b.lastCBW)
+	if !okL || !okR {
+		return 0, false
+	}
+	return b.lastCBW - left - right - b.margin.H(), true
 }
 
 // mirrorBlockAxis flips the logical y positions of b's content within a

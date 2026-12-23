@@ -196,7 +196,13 @@ func (p *parser) countNode(off int) error {
 
 func (p *parser) parent() *dom.Node {
 	if n := len(p.stack); n > 0 {
-		return p.stack[n-1].node
+		e := p.stack[n-1].node
+		if e.TemplateContent != nil {
+			// HTML "parsing XHTML documents": a template's children go
+			// into its template contents
+			return e.TemplateContent
+		}
+		return e
 	}
 	return &p.doc.Node
 }

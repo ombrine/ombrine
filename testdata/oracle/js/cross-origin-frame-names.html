@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Cross-origin frames: window.name is the iframe's name, and a cross-origin parent WindowProxy exposes its child frames by name</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}iframe{width:10px;height:10px;border:0}</style></head>
+<body>
+<script>
+window.R={};
+addEventListener("message",function(e){var d=JSON.parse(e.data);R[d.id]=d.r;});
+var X=location.href.replace("127.0.0.1","localhost").replace(/[^\/]*$/,"cross-origin-frame-names-child.html");
+document.write('<iframe name="fa" src="'+X+'?a"></iframe><iframe name="fb" src="'+X+'?b"></iframe><iframe src="'+X+'?c"></iframe>');
+</script>
+</body></html>

@@ -215,7 +215,7 @@ time limit, and a top-level string argument is passed through whole.
    - Legacy RegExp statics (`RegExp.$1`-`$9`, `input`/`$_`, `lastMatch`,
      `lastParen`, `leftContext`, `rightContext`; builtins_regexp_legacy.go)
      per the legacy RegExp features proposal: every successful built-in
-     match records the input and up to 10 index pairs (no allocation);
+     match keeps a reference to the input and the match record (no copy);
      a match by a subclass instance invalidates them (getters throw, as
      specified; V8 does not throw), and `compile` rejects subclass
      instances. Unlike V8 the aliases have no no-op setters (spec).
@@ -467,3 +467,13 @@ after the fixes.
   mutation visits a key only if the first object having it has it
   enumerable (spec / SpiderMonkey for deletion; V8 uses HasProperty and
   would still visit both keys in the probe). Proxies keep HasProperty.
+
+* **Host hook added (dogfix-challenges, 2026-12-23):**
+  `rt.SetCompileStringsCheck(func() error)` (hostcompile.go) is
+  HostEnsureCanCompileStrings: called before eval (direct and indirect,
+  `compileEval`) and the Function-family constructors
+  (`createDynamicFunction`) compile source text; a non-nil error is thrown.
+  webapi uses it to refuse code generation in a realm whose document has
+  scripting disabled (sandboxed frame without allow-scripts); a CSP
+  `unsafe-eval` check would hook in the same place. Keep the two call
+  sites if eval/Function compilation moves.

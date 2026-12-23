@@ -144,6 +144,12 @@ func (w *Window) installTraversal() {
 				ctx = nil
 			}
 		}
+		if ctx != nil && !ctx.OwnerDocument.IsHTML {
+			// XML documents use the XML fragment parsing algorithm
+			f, err := parseXMLFragment(ctx, c.Str(0))
+			c.Check(err)
+			return w.Wrap(f)
+		}
 		if ctx == nil || (ctx.IsHTMLElement("html") && ctx.OwnerDocument.IsHTML) {
 			ctx = w.doc.CreateElement("body")
 		}
