@@ -43,18 +43,18 @@ const (
 	opCopyScope
 	opPushWith
 
-	opGetGlobal       // nameK ic
-	opGetGlobalTypeof // nameK
-	opPutGlobal       // nameK strict ic
-	opGetName         // nameK
-	opPutName         // nameK strict
-	opTypeofName      // nameK
-	opDeleteName      // nameK
-	opGetNameThis     // nameK : pushes fn this
-	opDeclareGlobals  // k
-	opInitGlobalLex   // nameK
-	opDeclareEvalVar  // nameK
-	opPutEvalFunc     // nameK
+	opGetGlobal        // nameK ic
+	opGetGlobalTypeof  // nameK
+	opPutGlobal        // nameK strict ic
+	opGetName          // nameK
+	opPutName          // nameK strict
+	opTypeofName       // nameK
+	opDeleteName       // nameK
+	opGetNameThis      // nameK : pushes fn this
+	opDeclareGlobals   // k
+	opInitGlobalLex    // nameK
+	opDeclareEvalVar   // nameK
+	opPutEvalFunc      // nameK
 	opDeclareEvalFuncB // nameK : -> bool (Annex B.3.3.3 block function var, false if skipped)
 	opPutEvalAnnexB    // nameK : v -> (Annex B.3.3.3 assignment to the eval's var binding)
 
@@ -204,6 +204,7 @@ const (
 	opPutRef            // nameK strict : ref v -> v
 	opToPropertyKeyObj  // obj key -> obj key' (TypeError first if obj is nullish)
 	opCaseJump          // r t : v -> ; jump to t if v === locals[r] (switch case test)
+	opArrayLit          // n : v1..vn -> array (literal without holes or spreads, 1 <= n <= maxArrayLit)
 
 	// Superinstructions. The peephole pass (fuse) overwrites the opcode of
 	// the first instruction of a common pair; the operands and the second
@@ -298,6 +299,7 @@ var opInfo = [numOps]opDesc{
 	opGetImport: {"getimport", 2}, opImportCall: {"importcall", 0}, opImportMeta: {"importmeta", 0},
 	opResolveName: {"resolvename", 1}, opGetRef: {"getref", 1}, opPutRef: {"putref", 2},
 	opToPropertyKeyObj: {"topropertykeyobj", 0}, opCaseJump: {"casejump", 2},
+	opArrayLit:     {"arraylit", 1},
 	opFThisGetProp: {"f:this+getprop", 0}, opFArgGetProp: {"f:getarg+getprop", 1}, opFLocalGetProp: {"f:getlocal+getprop", 1},
 	opFLocalLocal: {"f:getlocal+getlocal", 1}, opFLocalInt: {"f:getlocal+int", 1}, opFArgLocal: {"f:getarg+getlocal", 1},
 	opFLocalArg: {"f:getlocal+getarg", 1}, opFArgArg: {"f:getarg+getarg", 1}, opFArgInt: {"f:getarg+int", 1},

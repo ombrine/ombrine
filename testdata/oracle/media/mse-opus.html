@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<title>MediaSource with Opus in WebM</title>
+<script src="medialog.js"></script>
+<script>
+var R = {ms: []};
+var a = new Audio();
+var log = mediaLog(a, []);
+R.log = log;
+var ms = new MediaSource();
+['sourceopen', 'sourceended', 'sourceclose'].forEach(function (t) {
+  ms.addEventListener(t, function () { R.ms.push(t + ':' + ms.readyState + ':' + a.readyState); });
+});
+ms.addEventListener('sourceopen', function () {
+  R.durationAtOpen = String(ms.duration);
+  var sb = ms.addSourceBuffer('audio/webm; codecs="opus"');
+  R.mode = sb.mode;
+  ['updatestart', 'update', 'updateend', 'error', 'abort'].forEach(function (t) {
+    sb.addEventListener(t, function () { R.ms.push(t + ':' + sb.updating + ':' + ranges(sb.buffered)); });
+  });
+  fetch('tone.webm').then(function (r) { return r.arrayBuffer(); }).then(function (buf) {
+    sb.appendBuffer(buf);
+    R.appendSync = sb.updating;
+    sb.addEventListener('updateend', function () {
+      R.durationAfterAppend = +ms.duration.toFixed(2);
+      ms.endOfStream();
+      R.afterEOS = [ms.readyState, +ms.duration.toFixed(2), ranges(a.buffered)].join();
+    }, {once: true});
+  });
+}, {once: true});
+a.src = URL.createObjectURL(ms);
+R.srcIsBlob = a.src.indexOf('blob:') === 0;
+window.done = function () { return ms.readyState === 'ended' && a.readyState >= 3; };
+</script>

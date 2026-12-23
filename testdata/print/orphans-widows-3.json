@@ -1,0 +1,4 @@
+{
+  "title": "orphans: 3; widows: 3",
+  "known_failure": "line wrapping differs by a word before the break on page 3 (text measurement, not fragmentation)"
+}

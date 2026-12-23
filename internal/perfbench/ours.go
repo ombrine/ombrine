@@ -169,7 +169,9 @@ type oursDriver struct {
 func (od *oursDriver) console(level, msg string) {
 	rest, ok := strings.CutPrefix(msg, od.token)
 	if !ok {
-		if level == "error" && strings.HasPrefix(msg, "Uncaught") {
+		// a script terminated by the time or memory limit is a failure too
+		// (the page waits forever for a result that never comes)
+		if level == "error" && strings.HasPrefix(msg, "Uncaught") || level == "warn" && strings.HasPrefix(msg, "Script terminated") {
 			od.mu.Lock()
 			if len(od.jsErrors) < 200 {
 				od.jsErrors = append(od.jsErrors, trunc(msg, 300))
@@ -442,6 +444,10 @@ func childRun(cfg childConfig) (res RunResult) {
 				od.firstFrame.Store(time.Now().UnixNano())
 			}
 		},
+		// Chromium never terminates a long task, and single JetStream tasks
+		// (WSL, typescript-lib) run for minutes here: let the step timeouts
+		// bound runs instead of the engine's 30 s default.
+		ScriptTimeLimit: 15 * time.Minute,
 	})
 	defer od.p.Close()
 	ictx, ic := context.WithTimeout(context.Background(), 10*time.Second)
@@ -468,6 +474,16 @@ func childRun(cfg childConfig) (res RunResult) {
 	ct.mu.Unlock()
 	od.mu.Unlock()
 	res.PeakRSSKB = statusKB(0, "status", "VmHWM")
+	if cfg.Instrumented && cfg.OutDir != "" {
+		// Whole-run allocation profile (runtime default sampling, one
+		// sample per 512 KB): go tool pprof -sample_index=alloc_space.
+		if f, err := os.Create(filepath.Join(cfg.OutDir, fmt.Sprintf("ours-allocs-%d.pprof", cfg.Run))); err == nil {
+			if pprof.Lookup("allocs").WriteTo(f, 0) == nil {
+				res.Files = append(res.Files, filepath.Base(f.Name()))
+			}
+			f.Close()
+		}
+	}
 	for i := range res.Steps {
 		if r, ok := od.rtBy[i]; ok {
 			res.Steps[i].Runtime = &r

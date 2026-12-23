@@ -44,7 +44,7 @@ func TestGridRetainBudget(t *testing.T) {
 	walkBoxes(tr.Root, func(b *Box) bool {
 		if b.kind == kindGrid {
 			n += gridResBytes(b)
-			if b.gridCols != nil {
+			if b.grid != nil && b.grid.cols != nil {
 				kept++
 			}
 		}
@@ -102,7 +102,7 @@ func TestSubgridRetainBudget(t *testing.T) {
 	n := 0
 	walkBoxes(tr.Root, func(b *Box) bool {
 		if b.kind == kindGrid {
-			n += gridResBytes(b) + subgridBytes(b.subgrid)
+			n += gridResBytes(b) + subgridBytes(b.subgridOf())
 		}
 		return true
 	})

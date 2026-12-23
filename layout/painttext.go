@@ -30,6 +30,9 @@ func (p *painter) paintText(it *ditem) {
 		// -webkit-text-fill-color (currentcolor by default) fills the glyphs
 		col = f
 	}
+	if p.t.print != nil {
+		col = p.t.printTextColor(col, cs) // paged.go
+	}
 	// -webkit-text-stroke: only when it paints, so plain text keeps the
 	// glyph-mask fast path alone.
 	sw, scol := textStroke(cs)
@@ -51,7 +54,10 @@ func (p *painter) paintText(it *ditem) {
 		}
 		p.shadowRun(fr, origin, s)
 	}
-	// selection highlight (below the text)
+	// find-in-page highlights, then the selection highlight (below the text)
+	if p.hl != nil {
+		p.paintHighlights(fr, ox, it.oy)
+	}
 	var selRect geom.Rect
 	var selColor *css.Color
 	if p.sel.ok {
@@ -167,7 +173,19 @@ func (p *painter) fillStrokeRun(fr *frag, origin geom.Point, fill css.Color, sw 
 	if strokeFirst {
 		p.strokeRun(fr, origin, sw, stroke)
 	}
-	p.drawRun(fr, origin, fill)
+	if p.c.VectorSink() != nil && len(fr.glyphs) > 0 && !fill.IsTransparent() {
+		// vector output (PDF): pass the source text so it stays
+		// extractable
+		src := fragSource(fr)
+		if fr.cbase >= 0 && fr.cbase <= fr.end && fr.end <= len(src) {
+			src = src[fr.cbase:fr.end]
+		} else {
+			src = ""
+		}
+		text.DrawTextSource(p.c, fr.glyphs, src, origin, solid(fill))
+	} else {
+		p.drawRun(fr, origin, fill)
+	}
 	if !strokeFirst {
 		p.strokeRun(fr, origin, sw, stroke)
 	}

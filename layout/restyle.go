@@ -2,7 +2,7 @@ package layout
 
 import (
 	"math"
-	"reflect"
+	"sync/atomic"
 
 	"browser/css"
 	"browser/dom"
@@ -33,6 +33,10 @@ func (t *Tree) RestylePaint(nodes []*dom.Node) bool {
 	bd := &builder{t: t, r: t.r}
 	root := t.doc.DocumentElement()
 	done := map[*dom.Node]bool{}
+	// matched are the boxes whose subtrees were built again and matched:
+	// their descendants' restyles are covered (an inherited paint change
+	// lists every element of the subtree)
+	matched := map[*Box]bool{}
 	transform := false
 	// fail keeps the tree consistent for Relayout: the boxes updated so
 	// far get their fragments patched (Relayout carries them)
@@ -66,10 +70,14 @@ func (t *Tree) RestylePaint(nodes []*dom.Node) bool {
 		if t.hasContinuation(ob) {
 			return fail()
 		}
+		if len(matched) > 0 && matchedAbove(ob, matched) {
+			continue
+		}
 		nb := bd.elementBox(n, cs, ob.Parent)
-		if nb == nil || !c.match(nb, ob, ob.depth) {
+		if nb == nil || !c.match(nb, ob, int(ob.depth)) {
 			return fail()
 		}
+		matched[ob] = true
 		if nb.sdiff {
 			c.swapStyles(nb, ob, 0)
 		}
@@ -100,10 +108,15 @@ func (t *Tree) RestylePaint(nodes []*dom.Node) bool {
 	if transform {
 		// transforms count in scrollable overflow: a layout decides
 		// scrollbars when the document or a scroller's size changes
+		// only the swapped boxes and their ancestors are visited
+		// (markSwaps stamped them): every other subtree keeps the
+		// overflow its last computation gave it (cleanRoot)
 		docW, docH := t.docW, t.docH
-		before := t.scrollSizes()
+		t.ovScroll = false
+		t.geo = noPass
 		t.computeOverflow()
-		if t.docW != docW || t.docH != docH || !sameSizes(before, t.scrollSizes()) {
+		t.geo = 0
+		if t.docW != docW || t.docH != docH || t.ovScroll {
 			return false
 		}
 		if sb := t.viewportScrollbarSize(); sb > 0 {
@@ -120,6 +133,25 @@ func (t *Tree) RestylePaint(nodes []*dom.Node) bool {
 	return true
 }
 
+// matchedAbove reports whether an ancestor box of b is in matched.
+func matchedAbove(b *Box, matched map[*Box]bool) bool {
+	for a, d := b.Parent, 0; a != nil && d <= maxBoxDepth+64; a, d = a.Parent, d+1 {
+		if matched[a] {
+			return true
+		}
+	}
+	return false
+}
+
+// nodes are a box's stacking context and spatial and clip nodes
+// (patchDisplayList).
+type nodes struct {
+	sc          bool
+	sp, csp     *spatial
+	clip, cclip *clipNode
+	iso         bool
+}
+
 // patchDisplayList brings the display list up to date after the style
 // swaps recs (swap: old style -> new style) of RestylePaint. When no swap
 // changes what the builder emits (dlStyleEq: stacking contexts, paint
@@ -130,17 +162,15 @@ func (t *Tree) RestylePaint(nodes []*dom.Node) bool {
 // a few boxes (a skeleton shimmer, an opacity fade) then costs a pass
 // over the items instead of a rebuild of the list.
 func (t *Tree) patchDisplayList(recs []swapRec, swap map[*css.ComputedStyle]*css.ComputedStyle) {
-	if t.dlLazy || t.dl == nil || len(t.dl.items) == 0 || t.Root == nil || len(recs) > 1<<16 {
+	if t.dlLazy || t.dl == nil || len(t.dl.items) == 0 || t.Root == nil || len(recs) == 0 || len(recs) > 1<<16 {
 		t.lazyDisplayList()
 		return
 	}
-	type nodes struct {
-		sc          bool
-		sp, csp     *spatial
-		clip, cclip *clipNode
-		iso         bool
-	}
 	before := make(map[*Box]nodes, len(recs))
+	// geo: a swap may move or reshape what items paint (transforms, clip
+	// shapes and radii): the viewItems memos start again (GeometryGen)
+	geo := false
+	geoBefore := make(map[*Box]uint64, len(recs))
 	for _, sw := range recs {
 		b := sw.b
 		if !dlStyleEq(sw.old, b.Style) {
@@ -148,30 +178,135 @@ func (t *Tree) patchDisplayList(recs []swapRec, swap map[*css.ComputedStyle]*css
 			return
 		}
 		before[b] = nodes{sc: b.sc, sp: b.sp, csp: b.csp, clip: b.clip, cclip: b.cclip, iso: b.isoGroup}
+		geoBefore[b] = ownNodesHash(b)
+		if transformChanged(sw.old, b.Style) {
+			geo = true
+		}
 	}
 	// positions, spatial and clip nodes (transform matrices, clip-path
 	// shapes) are updated in place by assign
 	db := t.newDLBuilder()
+	if !t.anchored {
+		db.patchSeq = recs[0].b.swapAt // (display.go patchKeeps)
+	}
 	db.assign()
 	for b, n := range before {
 		if b.sc != n.sc || b.sp != n.sp || b.csp != n.csp || b.clip != n.clip || b.cclip != n.cclip || b.isoGroup != n.iso {
 			t.dlLazy = true // the structure changed: build it again
 			return
 		}
+		if !geo && ownNodesHash(b) != geoBefore[b] {
+			geo = true
+		}
 	}
 	fresh := make(map[*css.ComputedStyle]bool, len(swap))
 	for _, s := range swap {
 		fresh[s] = true
 	}
+	// only the items of the swapped boxes and their ancestors are looked
+	// at (fragments are items of their box or of an ancestor of it),
+	// through the per-box item chains
+	t.dl.indexItems()
 	items := t.dl.items
-	for i := range items {
+	seen := make(map[*Box]bool, 4*len(recs))
+	for _, sw := range recs {
+		for b, n := sw.b, 0; b != nil && !seen[b] && n < maxBoxDepth+64; b, n = b.Parent, n+1 {
+			seen[b] = true
+			t.patchItems(b, items, before, fresh)
+		}
+	}
+	// the viewport layer's items stay as they were when no patched box
+	// has one (ViewportGen; the layer split before the patch tells: a
+	// box's items are in one layer, and a patch keeps their spatial and
+	// clip nodes)
+	vpTouched := true
+	if t.split.gen == t.dl.gen && t.split.gen != 0 && t.split.ok {
+		vpTouched = false
+		for b := range seen {
+			if t.viewportLayerBox(b, items) {
+				vpTouched = true
+				break
+			}
+		}
+	}
+	// a new generation: the layer split and band hashes are computed
+	// again (fixed backgrounds and blur filters decide the split)
+	t.dl.gen++
+	if vpTouched {
+		t.dl.vpGen = t.dl.gen
+	}
+	if geo {
+		t.dl.geoGen = t.dl.gen
+	}
+	if len(t.dl.patchLog) > maxPatchLog {
+		t.dl.patchLog, t.dl.logBase = t.dl.patchLog[:0], t.dl.gen
+	}
+}
+
+// ownNodesHash hashes the values of the spatial and clip nodes box b
+// created (transform matrices, clip rectangles and radii; a clip-path
+// shape counts as always changed), which a patch's assign may update in
+// place.
+func ownNodesHash(b *Box) uint64 {
+	var h hasher
+	h.reset()
+	for _, s := range [...]*spatial{b.sp, b.csp} {
+		for x, n := s, 0; x != nil && x.box == b && n < 8; x, n = x.parent, n+1 {
+			h.wb(byte(x.kind))
+			writeMatrix(&h, x.m)
+		}
+	}
+	for _, c := range [...]*clipNode{b.clip, b.cclip} {
+		for x, n := c, 0; x != nil && x.owner == b && n < 8; x, n = x.parent, n+1 {
+			writeRect(&h, x.rect)
+			for _, p := range x.radii {
+				writeF(&h, p.X)
+				writeF(&h, p.Y)
+			}
+			if x.path != nil {
+				h.wu(hashNonce.Add(1))
+			}
+		}
+	}
+	return h.Sum64()
+}
+
+// viewportLayerBox reports whether an item of box b is in the viewport
+// layer of the current split (t.split valid; per-box item chains).
+func (t *Tree) viewportLayerBox(b *Box, items []ditem) bool {
+	if b.dlID != t.dl.id {
+		return false // no item
+	}
+	vp, k := t.split.vp, t.split.k
+	for i, n := b.dlFirst, 0; i >= 0 && int(i) < len(items) && n <= len(items); i, n = items[i].next, n+1 {
+		if items[i].box != b {
+			return true // (a stale chain: unknown)
+		}
+		if vp != nil && int(i) < len(vp) && vp[i] || vp == nil && int(i) >= k {
+			return true
+		}
+	}
+	return false
+}
+
+// patchItems updates the display items of box b (indexItems chain)
+// after the style swaps of patchDisplayList (before: the swapped boxes;
+// fresh: the new styles).
+func (t *Tree) patchItems(b *Box, items []ditem, before map[*Box]nodes, fresh map[*css.ComputedStyle]bool) {
+	if b.dlID != t.dl.id {
+		return // no item
+	}
+	_, sw := before[b]
+	for i, n := b.dlFirst, 0; i >= 0 && int(i) < len(items) && n <= len(items); i, n = items[i].next, n+1 {
 		it := &items[i]
-		b := it.box
-		_, sw := before[b]
+		if it.box != b {
+			return // (a stale chain: cannot happen)
+		}
 		if !sw && (it.fr == nil || !fresh[it.fr.style]) {
 			continue
 		}
 		it.inkP1 = 0
+		t.dl.patchLog = append(t.dl.patchLog, int32(i))
 		if it.kind == dPush && sw {
 			cs := b.Style
 			op := cs.Opacity
@@ -184,9 +319,34 @@ func (t *Tree) patchDisplayList(recs []swapRec, swap map[*css.ComputedStyle]*css
 			it.mask = b.kind != kindInline && b.kind != kindText && (cs.ClipPath.Kind == css.ShapeURL || cs.MaskLayers() != nil)
 		}
 	}
-	// a new generation: the layer split and band hashes are computed
-	// again (fixed backgrounds and blur filters decide the split)
-	t.dl.gen++
+}
+
+// dlSeq numbers display lists (displayList.id, Box.dlID).
+var dlSeq atomic.Uint32
+
+// indexItems chains the items of each box (Box.dlFirst, ditem.next) on
+// first use, for patchDisplayList: a list patched in place frame after
+// frame (animations) is scanned once.
+func (dl *displayList) indexItems() {
+	if dl.id != 0 {
+		return
+	}
+	dl.id = dlSeq.Add(1)
+	for dl.id == 0 {
+		dl.id = dlSeq.Add(1)
+	}
+	for i := len(dl.items) - 1; i >= 0; i-- {
+		it := &dl.items[i]
+		it.next = -1
+		b := it.box
+		if b == nil {
+			continue
+		}
+		if b.dlID != dl.id {
+			b.dlID, b.dlFirst = dl.id, -1
+		}
+		it.next, b.dlFirst = b.dlFirst, int32(i)
+	}
 }
 
 // dlStyleEq reports whether boxes with styles a and b emit the same
@@ -256,37 +416,34 @@ func (t *Tree) hasContinuation(b *Box) bool {
 }
 
 // transformChanged reports whether the transform-related properties
-// (they count in scrollable overflow) differ.
+// (they count in scrollable overflow) differ. Lengths with calc() compare
+// by node pointer: equal expressions in different nodes count as a
+// change (the caller then recomputes overflow, which is only slower).
 func transformChanged(a, b *css.ComputedStyle) bool {
-	if a == b {
+	if a == b || a.RareResetStyle == b.RareResetStyle {
 		return false
 	}
-	return !reflect.DeepEqual(a.Transform, b.Transform) || a.TransformOrigin != b.TransformOrigin ||
-		!reflect.DeepEqual(a.Translate, b.Translate) || !reflect.DeepEqual(a.Rotate, b.Rotate) ||
-		!reflect.DeepEqual(a.Scale, b.Scale) || a.TransformBox != b.TransformBox ||
-		!reflect.DeepEqual(a.Perspective, b.Perspective) || !reflect.DeepEqual(a.PerspectiveOrigin, b.PerspectiveOrigin)
-}
-
-// scrollSizes lists the scrollable overflow sizes of the scroll
-// containers.
-func (t *Tree) scrollSizes() []float64 {
-	var out []float64
-	walkBoxes(t.Root, func(b *Box) bool {
-		if b.isScrollContainer() {
-			out = append(out, b.scrollW, b.scrollH)
-		}
+	if a.RareResetStyle == nil || b.RareResetStyle == nil {
 		return true
-	})
-	return out
+	}
+	return !sameTransformList(a.Transform, b.Transform) || a.TransformOrigin != b.TransformOrigin ||
+		a.Translate != b.Translate || a.Rotate != b.Rotate || a.Scale != b.Scale || a.TransformBox != b.TransformBox ||
+		a.Perspective != b.Perspective || a.PerspectiveOrigin != b.PerspectiveOrigin
 }
 
-func sameSizes(a, b []float64) bool {
+func sameTransformList(a, b css.TransformList) bool {
 	if len(a) != len(b) {
 		return false
 	}
 	for i := range a {
-		if a[i] != b[i] {
+		x, y := &a[i], &b[i]
+		if x.Kind != y.Kind || x.L != y.L || x.Interp != y.Interp || len(x.N) != len(y.N) {
 			return false
+		}
+		for j := range x.N {
+			if x.N[j] != y.N[j] {
+				return false
+			}
 		}
 	}
 	return true

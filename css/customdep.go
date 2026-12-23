@@ -5,6 +5,7 @@ import (
 	"maps"
 	"math/bits"
 	"slices"
+	"strings"
 )
 
 // Custom-property dependencies for inherited-only restyles.
@@ -59,6 +60,11 @@ func (b *NameBloom) IsZero() bool { return b[0]|b[1]|b[2]|b[3] == 0 }
 // a custom property set to a CSS-wide keyword (inherit, unset, revert,
 // ...), the property itself (it can take the inherited value).
 func declRefs(custom string, pending []ComponentValue, global globalKW) (b NameBloom) {
+	if containsFunc(pending, "if", 0) {
+		// if(style(--x: ...)) reads custom properties outside var():
+		// any of them (ReadsCustom always answers yes)
+		return NameBloom{^uint64(0), ^uint64(0), ^uint64(0), ^uint64(0)}
+	}
 	for _, n := range varRefs(pending, nil, 0) {
 		b.Add(n)
 	}
@@ -66,6 +72,24 @@ func declRefs(custom string, pending []ComponentValue, global globalKW) (b NameB
 		b.Add(custom)
 	}
 	return b
+}
+
+// containsFunc reports whether v has a function token named name (ASCII
+// case-insensitive) at any nesting depth.
+func containsFunc(v []ComponentValue, name string, depth int) bool {
+	if depth > maxCVDepth {
+		return true // (conservative)
+	}
+	for i := range v {
+		c := &v[i]
+		if c.Type == FunctionToken && strings.EqualFold(c.Value, name) {
+			return true
+		}
+		if len(c.Children) > 0 && containsFunc(c.Children, name, depth+1) {
+			return true
+		}
+	}
+	return false
 }
 
 // customDecls is the set of custom properties an element's matched
@@ -249,6 +273,7 @@ func (cs *ComputedStyle) KeepDeps(fresh *ComputedStyle) {
 	cs.varRefs.or(&fresh.varRefs)
 	cs.attrDep = cs.attrDep || fresh.attrDep
 	cs.customDecl = mergeCustomDecls(cs.customDecl, fresh.customDecl)
+	cs.adoptKey(fresh) // matchcache.go
 }
 
 // RebaseCustom gives cs, whose custom-property set is its parent's

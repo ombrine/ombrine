@@ -1103,6 +1103,7 @@ func (vm *vm) putElem(ov, kv, v Value, strict bool) error {
 	if ov.kind != KindObject {
 		return vm.putPrimitiveProp(ov, k, v, strict)
 	}
+	ov.obj().noteKeyedAdd(k)
 	ok, err := ov.obj().set(rt, k, v, ov)
 	if err != nil {
 		return err
@@ -1617,7 +1618,9 @@ func (vm *vm) createArguments(f *frame) *Object {
 	} else if f.fn != nil {
 		o.addSlot(wkey("callee"), pWritable|pConfigurable, f.fn.Value())
 	}
-	if am := f.code.argMap; am != nil {
+	if am := f.code.argMap; am != nil && anyMapped(am[:min(f.argc, len(am))]) {
+		// (with no argument mapped to a parameter, a mapped arguments
+		// object behaves as an unmapped one)
 		n := min(f.argc, len(am))
 		x := &argsExoticInline{argsExotic: argsExotic{env: f.env}}
 		m := x.a[:0]
@@ -1629,6 +1632,15 @@ func (vm *vm) createArguments(f *frame) *Object {
 	}
 	f.argsObj = o
 	return o
+}
+
+func anyMapped(m []int32) bool {
+	for _, s := range m {
+		if s >= 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- eval ----

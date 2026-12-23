@@ -1,0 +1,4 @@
+{
+  "title": "overflow: hidden box with clipped content",
+  "known_failure": "line wrapping differs by a word in the paragraph after the overflow: hidden box (text measurement, not fragmentation)"
+}

@@ -2272,6 +2272,9 @@ func computeContent(cx *computeCtx, v any) any {
 				out[i].Image = it.img.compute(cx)
 			}
 			if out[i].Kind == ContentAttr && cx.el != nil {
+				if cx.cs != cx.parent { // (not a context that styles another element)
+					cx.cs.attrDep = true // UsesAttr; no matched-properties cache entry
+				}
 				out[i].AttrValue, _ = cx.el.Attr(out[i].Text)
 				out[i].AttrResolved = true
 			}

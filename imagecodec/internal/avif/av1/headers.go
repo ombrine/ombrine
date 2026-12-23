@@ -45,6 +45,10 @@ type sequenceHeader struct {
 	enable_intra_edge_filter       bool
 	enable_order_hint              bool
 	enable_ref_frame_mvs           bool
+	enable_interintra_compound     bool
+	enable_masked_compound         bool
+	enable_dual_filter             bool
+	enable_jnt_comp                bool
 	enable_warped_motion           bool
 	seq_force_screen_content_tools int
 	seq_force_integer_mv           int
@@ -150,13 +154,13 @@ func parseSequenceHeader(b *bitReader) (*sequenceHeader, error) {
 		s.seq_force_screen_content_tools = SELECT_SCREEN_CONTENT_TOOLS
 		s.seq_force_integer_mv = SELECT_INTEGER_MV
 	} else {
-		b.f(1) // enable_interintra_compound
-		b.f(1) // enable_masked_compound
+		s.enable_interintra_compound = b.flag()
+		s.enable_masked_compound = b.flag()
 		s.enable_warped_motion = b.flag()
-		b.f(1) // enable_dual_filter
+		s.enable_dual_filter = b.flag()
 		s.enable_order_hint = b.flag()
 		if s.enable_order_hint {
-			b.f(1) // enable_jnt_comp
+			s.enable_jnt_comp = b.flag()
 			s.enable_ref_frame_mvs = b.flag()
 		}
 		if b.flag() { // seq_choose_screen_content_tools

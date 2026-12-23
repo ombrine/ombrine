@@ -7,8 +7,8 @@ import "browser/layout/fc"
 // A grid container keeps data sized by its number of tracks for as long as
 // its box lives: the used track sizes and line names (GridTracks /
 // GridLineNames, the resolved value of grid-template-*), the track edges
-// for its abspos children (Box.gridAbs) and, for a subgrid, the parent
-// tracks it adopts (Box.subgrid). Up to 10000 explicit tracks per axis are
+// for its abspos children (gridData.abs) and, for a subgrid, the parent
+// tracks it adopts (gridData.subgrid). Up to 10000 explicit tracks per axis are
 // allowed per container (layout/grid), so a few bytes of CSS such as
 // `*{display:grid;grid-template-columns:repeat(10000,1px)}` would make
 // every element keep hundreds of KB.
@@ -42,7 +42,11 @@ func (l *lctx) gridMeter() *fc.TrackMeter {
 
 // gridResBytes estimates the memory the grid layout result of b keeps.
 func gridResBytes(b *Box) int {
-	return gridTrackBytes(b.gridCols, b.gridRows, b.gridColNames, b.gridRowNames)
+	g := b.grid
+	if g == nil {
+		return 0
+	}
+	return gridTrackBytes(g.cols, g.rows, g.colNames, g.rowNames)
 }
 
 func gridTrackBytes(cols, rows []float64, colNames, rowNames [][]string) int {
@@ -79,7 +83,7 @@ func (l *lctx) gridRoom(delta int) bool {
 		n := 0
 		walkBoxes(t.Root, func(b *Box) bool {
 			if b.kind == kindGrid {
-				n += gridResBytes(b) + subgridBytes(b.subgrid)
+				n += gridResBytes(b) + subgridBytes(b.subgridOf())
 			}
 			return true
 		})
@@ -92,15 +96,21 @@ func (l *lctx) gridRoom(delta int) bool {
 // within the budget.
 func (l *lctx) setGridResult(b *Box, res fc.ContainerResult) {
 	l.t.gridBytes -= gridResBytes(b)
-	b.gridAbs, b.gridCols, b.gridRows, b.gridColNames, b.gridRowNames = nil, nil, nil, nil, nil
+	if g := b.grid; g != nil {
+		g.abs, g.cols, g.rows, g.colNames, g.rowNames = nil, nil, nil, nil, nil
+	}
 	nb := gridTrackBytes(res.Columns, res.Rows, res.ColumnNames, res.RowNames)
 	if !l.gridRoom(nb) {
 		return
 	}
 	l.t.gridBytes += nb
-	b.gridAbs = res.AbsArea
-	b.gridCols, b.gridRows = res.Columns, res.Rows
-	b.gridColNames, b.gridRowNames = res.ColumnNames, res.RowNames
+	if b.grid == nil {
+		b.grid = &gridData{}
+	}
+	g := b.grid
+	g.abs = res.AbsArea
+	g.cols, g.rows = res.Columns, res.Rows
+	g.colNames, g.rowNames = res.ColumnNames, res.RowNames
 }
 
 // setSubgrid stores the subgrid tracks s of b and reports whether they
@@ -111,13 +121,17 @@ func (l *lctx) setGridResult(b *Box, res fc.ContainerResult) {
 // items (wrong geometry, for a document that holds far more grid tracks
 // than any real page).
 func (l *lctx) setSubgrid(b *Box, s *fc.Subgrid) bool {
-	if s != nil && !l.gridRoom(subgridBytes(s)-subgridBytes(b.subgrid)) {
+	old := b.subgridOf()
+	if s != nil && !l.gridRoom(subgridBytes(s)-subgridBytes(old)) {
 		s = nil
 	}
-	if b.subgrid.Equal(s) {
+	if old.Equal(s) {
 		return false
 	}
-	l.t.gridBytes += subgridBytes(s) - subgridBytes(b.subgrid)
-	b.subgrid = s
+	l.t.gridBytes += subgridBytes(s) - subgridBytes(old)
+	if b.grid == nil {
+		b.grid = &gridData{}
+	}
+	b.grid.subgrid = s
 	return true
 }

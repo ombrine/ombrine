@@ -214,6 +214,11 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 	}
 	var urlList []*url.URL
 	for redirects := 0; ; redirects++ {
+		// content blocking (blocker.go): every hop, before anything is
+		// looked up or dialled
+		if l.blocked(ctx, req, cur, BlockFetch) {
+			return nil, fmt.Errorf("%w: %s", ErrBlockedByClient, cur.Redacted())
+		}
 		// Mixed Content is checked on every hop (a redirect may lead an
 		// https page's script to http), then HSTS upgrades known hosts
 		// (Fetch "main fetch" order). Neither counts as a redirect.
@@ -326,8 +331,15 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 		}
 		hreq.Header[http.CanonicalHeaderKey(k)] = append([]string(nil), vs...)
 	}
-	hreq.Header.Set("Accept-Encoding", acceptEncodingFor(req.Dest))
+	if req.Download {
+		hreq.Header.Set("Accept-Encoding", "identity") // byte ranges of the file itself (download.go)
+	} else {
+		hreq.Header.Set("Accept-Encoding", acceptEncodingFor(req.Dest))
+	}
 	l.setClientHintHeaders(hreq.Header, req, u) // clienthints.go
+	if l.GPC != nil && l.GPC() {
+		hreq.Header.Set("Sec-GPC", "1")
+	}
 	if referrer != nil {
 		if ref := ReferrerFor(req.ReferrerPolicy, referrer, u); ref != "" {
 			hreq.Header.Set("Referer", ref)
@@ -355,6 +367,9 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	// Cache lookup.
 	cache := l.Cache
 	mode := req.Cache
+	if req.Download {
+		cache = nil // downloads never touch the HTTP cache (download.go)
+	}
 	if mode == CacheDefault {
 		cc := cacheControl(hreq.Header)
 		_, nc := cc["no-cache"]
@@ -450,7 +465,10 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 
 	var data []byte
 	noBody := method == "HEAD" || hresp.StatusCode == 204 || hresp.StatusCode == 304 || (hresp.StatusCode >= 100 && hresp.StatusCode < 200)
-	if !noBody && req.stream && hresp.ContentLength <= limit {
+	// a navigation response larger than the limit is still streamed: it
+	// may turn into a download (Stream.ContinueAsDownload); the limit is
+	// enforced as the document reads it
+	if !noBody && req.stream && (hresp.ContentLength <= limit || req.Dest.isNavigation()) {
 		codings := parseContentEncoding(hresp.Header.Values("Content-Encoding"))
 		redirect := isRedirectStatus(hresp.StatusCode) && hresp.Header.Get("Location") != "" && req.Redirect != RedirectManual
 		if streamable(codings) && !redirect {

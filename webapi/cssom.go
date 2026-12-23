@@ -1496,7 +1496,20 @@ func (w *Window) mediaEnv() *css.MediaEnv {
 	if sw <= 0 || sh <= 0 {
 		sw, sh = 1920, 1080
 	}
-	return &css.MediaEnv{Width: vw, Height: vh, DPR: w.dpr(), ScreenWidth: sw, ScreenHeight: sh}
+	env := css.MediaEnv{}
+	if h, ok := w.host.(MediaEnvHost); ok {
+		env = h.MediaEnv() // user preferences (color scheme, reduced motion, …)
+	}
+	env.Width, env.Height, env.DPR, env.ScreenWidth, env.ScreenHeight = vw, vh, w.dpr(), sw, sh
+	return &env
+}
+
+// MediaEnvHost may be implemented by a Host to supply the user-preference
+// part of the media environment (prefers-color-scheme, …) so matchMedia
+// agrees with style sheets. Viewport, DPR and screen size come from the
+// Window itself.
+type MediaEnvHost interface {
+	MediaEnv() css.MediaEnv
 }
 
 // ---------------------------------------------------------------------------

@@ -90,10 +90,19 @@ test/built-ins pass) and the remaining failure groups are documented in
   retried within the same Runtime: the cached error is returned.
 
 ## Semantics differences worth knowing
-- **Math.** Math functions use Go's `math` package, which can differ from V8
-  (fdlibm) in the last ulp.
-  - The `**` operator and `Math.pow` with an integer exponent are computed
-    correctly rounded.
+- **Math.** The Math functions and `**` are in `js/internal/jsmath` and give
+  Chromium 156's results on Linux x86-64 (where V8 uses glibc's libm,
+  built with FMA variants): exp, log, log2 and pow are ports of the Arm
+  optimized-routines code glibc uses, expm1, log1p, sinh, cosh, tanh,
+  asinh, acosh, atanh and log10 are glibc's fdlibm versions with GCC's FMA
+  contractions reproduced, pow has V8's special cases (x*x for 2, sqrt for
+  0.5), and hypot is V8's Kahan sum. These match bit for bit on the
+  ~500k recorded arguments (see jsmath/oracle_test.go). sin, cos, tan,
+  asin, acos, atan, atan2 and cbrt are correctly rounded; glibc's (IBM's
+  accurate math library, LGPL, so not ported) misround about 1 argument in
+  1000, where we differ from Chromium by one ulp. V8 appears to call the
+  platform libm, so Chromium on macOS or Windows may differ from these
+  (Linux) results in the last ulp.
 - **Date.parse** is strict about out-of-range fields: `2020-02-30` is NaN,
   where V8 rolls it over. The legacy formats accepted are V8-like.
 - **Error.prototype.stack** is an accessor returning
@@ -217,16 +226,53 @@ test/built-ins pass) and the remaining failure groups are documented in
       (`createDataIdx`); callbacks skip HasProperty for dense elements;
       re-entrant calls copy few arguments inline and pooled frames are
       cleared field by field.
+  - stack-VM fast paths (2026-12-23; a study of register bytecode
+    advised against the migration and for these first):
+    - `f`, `insns` and `stack` only change in `run1`'s outer loop (calls
+      and returns `continue outer`), which takes the loop-head spills
+      from 9 stores per dispatch to 2; in-capacity stores replace
+      `append` in the fast cases;
+    - fast cases for `PutGlobal`, `Mod` (non-negative integers),
+      `??`/`?.` jumps, `ToString` of a string, `NewObject`/`NewArray`/
+      `Closure` (they still poll the interrupt) and `Return` from an
+      entry frame (callbacks called by builtins and the host);
+    - fast natives (`funcData.fast`, vm_fastcall.go): opCall runs
+      `Function.prototype.call`/`apply` of a plain closure as an inline
+      call (no nested `run1`; apply spreads a dense array or an
+      arguments object, mapped ones too, of up to 256 elements), and
+      `charCodeAt`, `Math.imul`, `Math.floor`, `Map.prototype.get`/`has`
+      and one-argument `Array.prototype.push` without the native glue;
+      each case falls back to the generic call for anything it cannot
+      complete without user code, allocation or a throw;
+    - array literals without holes or spreads of up to 16 elements are
+      one `opArrayLit` (elements first, then one allocation; up to 4
+      elements share the object's allocation);
+    - typed-array element reads and writes of fixed-length arrays are
+      inline in `run1` (little-endian loads without the `ByteOrder`
+      interface);
+    - a mapped arguments object with no parameter mapped is created as
+      an unmapped one (no exotic).
+    Interleaved rounds against the previous build (a quiet lab host,
+    min of 6): corpus geomean -11% (navier -32%, pow -24%, sha256 -18%,
+    json -12%, richards -12%, deltablue -10%; typical, vdom, strings,
+    regexp, raytrace -1 to -3%), fib -5%, global-variable loops -22%, a
+    call/apply/callback/Map kernel -31%, an obfuscated-code kernel
+    (Turnstile shapes) -10%. On a real page (zalando load) the call and
+    apply glue is gone from the profile, but page JS time moved by less
+    than the run-to-run noise.
 - Remaining big-ticket items:
   - GC is 25–30% of run time on allocation-heavy code: a 24-byte `Value`
     (or NaN-boxing) would cut scan work but touches every `.kind` use;
   - script load (js-parse): see "Script load cost" below for what is
     done (lazy compilation, code cache, off-thread compile) and what is
     left;
-  - register-based bytecode to cut the remaining stack traffic (sp/pc
-    are locals now); `run1` still spills ~7 values at its loop header
-    (register pressure), and out-of-line opcodes cost ~3 ns each, so
-    moving more opcodes into `runSlow` is not free;
+  - register-based bytecode to cut the remaining stack traffic: a
+    study (translation prototype, test262-clean) measured -19% on loop
+    kernels but only -2% on the corpus and +8 to +17% on allocation-heavy
+    scripts, so it is parked behind inline-cache coverage (keyed IC,
+    megamorphic cache, polymorphic store transitions) and allocation
+    work; out-of-line opcodes cost ~3 ns each, so moving more opcodes
+    into `runSlow` is not free;
   - faster `Map`/`Set` string hashing and `"str" + number`; setter calls
     through the inline cache.
   - getters and setters written in JS re-enter the VM (`callClosure` +
@@ -865,5 +911,7 @@ Left (interpreter-wide, for the register-VM work): plain dispatch is still
 most of the time (an attempt of the Turnstile widget is ~20 s here, ~2 s in
 Chromium), then GC (~20%: array literals per call in the obfuscator's call
 proxies, `[a,b,c]` then `t[0]`), then `newarray` always running in the
-slow layer. The widget fails and retries here, and so does headless
-Chromium on the same page (not a perf problem).
+slow layer (both addressed since: `opArrayLit` builds such a literal in
+one allocation, and `newarray` has a fast case). The widget fails and
+retries here, and so does headless Chromium on the same page (not a perf
+problem).

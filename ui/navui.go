@@ -63,6 +63,7 @@ func addrInput(t *tab, typed string) string {
 // applyURL applies an OnURL update of t (UI goroutine).
 func (b *Browser) applyURL(t *tab, s string) {
 	t.url = s
+	b.siteZoomOnURL(t, s) // settings.go
 	if b.cur() == t && !b.addrFocus {
 		b.addr = addrText(s)
 	}
@@ -109,6 +110,7 @@ func (b *Browser) setAddrOptimistic(t *tab, s string) {
 // event loop.
 func (b *Browser) userAction(t *tab) *engine.Page {
 	b.answerDialog(t, engine.DialogResult{Abort: true})
+	b.closePrint(t) // a navigation the user starts closes the print preview (print.go)
 	return t.page
 }
 

@@ -1,0 +1,10 @@
+{
+  "title": "Muted VP9 video: play() without user activation (muted autoplay allowed), play to the end (play/playing/pause/ended order), pause after the end, play() again restarts from 0",
+  "wait": "R.steps.some(function (s) { return s.indexOf('replay') === 0 || s.indexOf('rejected') === 0; })",
+  "probes": [
+    {"js": "R.log"},
+    {"js": "R.steps"},
+    {"js": "R.ended"},
+    {"js": "R.afterPause"}
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "title": "landscape orientation from the settings",
+  "landscape": true,
+  "known_failure": "line wrapping differs by a word on long lines (text measurement, not fragmentation)"
+}

@@ -161,3 +161,52 @@ func TestClosedRealm(t *testing.T) {
 	p.Expect(`settled`, "A")
 	p.Expect(`calls`, "0")
 }
+
+// TestCrossRealmMicrotaskCheckpoint: windows of one frame tree share an
+// event loop, so a microtask checkpoint runs only when no script of any
+// of them is running. A parent script that clicks a frame's buttons must
+// not see the frame's promise jobs run between the clicks (Speedometer
+// TodoMVC-Preact deleted only some items), and the frame's jobs run when
+// the parent's script ends.
+func TestCrossRealmMicrotaskCheckpoint(t *testing.T) {
+	p, c := newFramePair(t)
+	c.Run(`var b = document.createElement('button'); document.body.appendChild(b);
+		b.addEventListener('click', function () { Promise.resolve().then(function () { parent.log.push('micro') }) })`)
+	p.Run(`var log = []; var W = frames[0], fb = W.document.querySelector('button');
+		fb.click(); log.push('after1'); fb.click(); log.push('after2'); var during = log.join()`)
+	p.Expect(`during`, "after1,after2")
+	p.Expect(`log.join()`, "after1,after2,micro,micro")
+	// the other way round: the frame calls into its parent
+	p.Run(`var pb = document.createElement('button'); document.body.appendChild(pb); log = [];
+		pb.addEventListener('click', function () { Promise.resolve().then(function () { log.push('pmicro') }) })`)
+	c.Run(`var pd = parent.document.querySelector('button'); pd.click(); parent.log.push('cafter'); var cduring = parent.log.join()`)
+	c.Expect(`cduring`, "cafter")
+	p.Expect(`log.join()`, "cafter,pmicro")
+}
+
+// TestCrossRealmTimerOrder: the windows of a frame tree share one event
+// loop, so their timers run in deadline and scheduling order across
+// windows even though the host runs one window's pass after the other's
+// (Speedometer React-Stockcharts: the frame's rAF-as-setTimeout callbacks
+// queued by a parent step must run before the parent's later setTimeout).
+func TestCrossRealmTimerOrder(t *testing.T) {
+	p, c := newFramePair(t)
+	c.Clock = p.Clock
+	p.Run(`var log = [], W = frames[0];
+		W.eval("setTimeout(function () { parent.log.push('f1') }, 0)");
+		setTimeout(function () { log.push('p1') }, 0);
+		W.eval("setTimeout(function () { parent.log.push('f2') }, 0)")`)
+	for i := 0; i < 3; i++ {
+		p.W.RunDueTimers(p.Clock)
+		c.W.RunDueTimers(p.Clock)
+	}
+	p.Expect(`log.join()`, "f1,p1,f2")
+	// a window whose passes stop (its timer stays pending) does not stall
+	// the other: it yields once, then runs
+	p.Run(`log = []; W.eval("setTimeout(function () { parent.log.push('f3') }, 0)"); setTimeout(function () { log.push('p2') }, 0)`)
+	p.W.RunDueTimers(p.Clock)
+	p.W.RunDueTimers(p.Clock)
+	p.Expect(`log.join()`, "p2")
+	c.W.RunDueTimers(p.Clock)
+	p.Expect(`log.join()`, "p2,f3")
+}

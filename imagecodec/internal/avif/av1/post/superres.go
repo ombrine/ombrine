@@ -74,8 +74,11 @@ func upscalePlane(f *Frame, p int) ([]uint16, int) {
 	out := make([]uint16, u.dstW*planeH)
 	src := f.CurrFrame[p]
 	stride := f.Stride[p]
-	for y := 0; y < planeH; y++ {
-		u.row(out[y*u.dstW:], src[y*stride:])
-	}
+	const band = 32
+	forEach(f.Threads, (planeH+band-1)/band, func(_, b int) {
+		for y := b * band; y < min(planeH, (b+1)*band); y++ {
+			u.row(out[y*u.dstW:], src[y*stride:])
+		}
+	})
 	return out, u.dstW
 }

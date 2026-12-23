@@ -1,0 +1,27 @@
+# FNV-1a hashes of dav1d's final pixels / warp parameters per group of cases
+# (dav1d ef5e10c2 C code, harness described in golden_test.go).
+affine a097478570810dc3
+compound-10 d500f553adad12a1
+compound-12 807a671be80eafd3
+compound-8 2d759797f5c927ba
+interintra-10 ced180b66d0123ee
+interintra-12 aa6cbf9c944bd9ff
+interintra-8 26b3a702cd4f17f5
+obmc-10 031af5113c52c5f7
+obmc-12 a861c22284a7d46d
+obmc-8 e157d92c74ad38b1
+put-10 c4782f7a0b0704d3
+put-12 12e777f97a8f5b65
+put-8 b81cf8d4260ff591
+putscaled-10 7dd4952fb1bfd56b
+putscaled-12 32b19fb7e7cae1c1
+putscaled-8 db3cc77f14b6a7fa
+warp-10 c73f73dffbf0bb06
+warp-12 30c215d9af82ccec
+warp-8 e1f90c84ac302cb8
+wedge-10 7323f87fd2e6c3e8
+wedge-12 d1d0dcdb7e6c7f05
+wedge-8 7873806e16eb52fa
+wmask-10 54a37be5a40ce7f1
+wmask-12 1408bed138affb16
+wmask-8 c6be1220ceccecb8

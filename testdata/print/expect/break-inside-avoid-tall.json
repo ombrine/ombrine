@@ -1,0 +1,31 @@
+{
+  "pages": [
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 14,
+      "first": "P1. fern kilo yankee papa juliet reed olive oscar maple uniform ember echo vale alpha",
+      "last": "zinnia dune foxtrot kilo pearl grove uniform foxtrot uniform charlie uniform",
+      "first_y": 52,
+      "last_y": 312
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 49,
+      "first": "P2. charlie echo charlie whiskey uniform india thyme lotus juliet romeo thyme birch reed",
+      "last": "kilo mike papa foxtrot india kilo yankee lotus zinnia romeo amber birch umber charlie willow",
+      "first_y": 52,
+      "last_y": 1012
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 35,
+      "first": "whiskey yarrow lima jade india oscar whiskey bravo november quebec quebec zulu zinnia",
+      "last": "kilo foxtrot thyme delta bravo papa juliet vale heath vale amber cedar grove",
+      "first_y": 52,
+      "last_y": 732
+    }
+  ]
+}

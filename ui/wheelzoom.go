@@ -27,7 +27,13 @@ const wheelZoomStep = 20.0
 // handleWheel routes a window wheel event: to the page, or to browser
 // zoom (after asking the page) when the zoom modifier is held.
 func (b *Browser) handleWheel(e platform.WheelEvent) {
+	if b.saveDialogWheel(e) { // downloads.go
+		return
+	}
 	zoomMods := e.Mods.Ctrl() || accelMods(e.Mods)
+	if !zoomMods && b.tabWheel(e) { // tabstrip.go: scrolls an overflowing tab strip
+		return
+	}
 	if e.Y < b.ch {
 		if zoomMods {
 			b.wheelZoom(e) // over the chrome: no page to ask
@@ -36,6 +42,10 @@ func (b *Browser) handleWheel(e platform.WheelEvent) {
 	}
 	t := b.cur()
 	if t == nil {
+		return
+	}
+	if t.print != nil {
+		b.printWheel(t, e) // print.go
 		return
 	}
 	e.Y -= b.ch

@@ -64,6 +64,27 @@ body{font:13px sans-serif;margin:8px}
 	return b.String()
 }
 
+// absposPage has absolutely positioned boxes inside and outside their
+// containing blocks' subtrees (badges in relative cards, boxes escaping
+// to the initial containing block from inside clipped and transformed
+// containers), under elements whose paint-level styles change.
+func absposPage() string {
+	var b bytes.Buffer
+	b.WriteString(`<!doctype html><style>
+body{font:13px sans-serif;margin:8px}
+.card{position:relative;margin:6px;padding:6px;border:1px solid #999}
+.badge{position:absolute;top:2px;right:2px;background:#fc0}
+.esc{position:absolute;left:300px;width:40px;height:10px;background:#0c9}
+.clip{overflow:hidden;height:30px}
+.tr{transform:translate(1px,1px)}
+</style>`)
+	for i := 0; i < 10; i++ {
+		fmt.Fprintf(&b, `<div class="card"><span class="badge">%d</span><div class="clip"><p>text %d <i class="esc"></i></p></div>`+
+			`<div class="tr"><b>bold <span class="esc" style="top:%dpx"></span></b></div></div>`, i, i, 20*i)
+	}
+	return b.String()
+}
+
 // TestRestylePaintPatch applies animation-like paint-level changes and
 // checks the tree RestylePaint updates in place (display list patched or
 // rebuilt) against a from-scratch layout: boxes, display items (with
@@ -74,7 +95,7 @@ func TestRestylePaintPatch(t *testing.T) {
 		seeds, _ = strconv.Atoi(s)
 	}
 	base, _ := strconv.ParseInt(os.Getenv("LAYOUT_INCR_SEED"), 10, 64)
-	pages := map[string]string{"skeleton": skeletonPage(), "cards": cardsPage(30)}
+	pages := map[string]string{"skeleton": skeletonPage(), "cards": cardsPage(30), "abspos": absposPage()}
 	rng := rand.New(rand.NewSource(11))
 	for i := 0; i < 6; i++ {
 		pages[fmt.Sprintf("random%d", i)] = randomDoc(rng)

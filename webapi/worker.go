@@ -40,15 +40,23 @@ const (
 	DefaultWorkerMemoryLimit = 256 << 20
 )
 
+// workerQueueFactor bounds the workers waiting for a slot: a page may
+// create up to MaxWorkers*workerQueueFactor workers beyond the live ones,
+// which start in creation order as live workers exit (as Firefox queues
+// workers over its limit; Chromium has no small limit, and pages such as
+// JetStream's bomb-workers start 26 at once and wait for all of them).
+const workerQueueFactor = 16
+
 // workerGroup is a page's worker budget, shared by its windows and
 // (nested) workers.
 type workerGroup struct {
 	mu      sync.Mutex
 	n       int
 	max     int
-	thaw    chan struct{} // non-nil while frozen (back/forward cache, bfcache.go)
-	running int           // worker goroutines that may be running script (bfcache.go)
-	freezes uint64        // freeze generation (bfcache.go)
+	thaw    chan struct{}   // non-nil while frozen (back/forward cache, bfcache.go)
+	running int             // worker goroutines that may be running script (bfcache.go)
+	freezes uint64          // freeze generation (bfcache.go)
+	queue   []*workerHandle // created workers waiting for a slot (FIFO)
 }
 
 func (g *workerGroup) acquire() bool {
@@ -61,8 +69,30 @@ func (g *workerGroup) acquire() bool {
 	return true
 }
 
+// enqueue makes h wait for a slot; false if the queue is full.
+func (g *workerGroup) enqueue(h *workerHandle) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.queue) >= g.max*workerQueueFactor {
+		return false
+	}
+	g.queue = append(g.queue, h)
+	return true
+}
+
+// release frees a live worker's slot, or hands it to the first queued
+// worker (which then starts; a queued worker terminated in the meantime
+// exits at once and passes the slot on).
 func (g *workerGroup) release() {
 	g.mu.Lock()
+	if len(g.queue) > 0 {
+		h := g.queue[0]
+		g.queue[0] = nil
+		g.queue = g.queue[1:]
+		g.mu.Unlock()
+		go h.run()
+		return
+	}
 	if g.n > 0 {
 		g.n--
 	}
@@ -200,11 +230,11 @@ func (w *Window) installWorker() {
 		c.This.Object().SetHost(obj)
 
 		grp := w.workerBudget()
-		if w.msgDead() || !grp.acquire() {
-			w.consoleOut("warn", fmt.Sprintf("Worker %s was not started: a page may run at most %d workers.", redactForConsole(u), grp.max))
+		if w.msgDead() {
 			w.Post("dom-manipulation", func() { w.FireEvent(obj, "error", false, false) })
 			return js.Undefined
 		}
+		start := grp.acquire()
 		cfg := workerConfig{url: u, module: typ == "module", name: name, credentials: secfetch.CredSameOrigin,
 			origin: org, creatorOrigin: creator, creatorURL: w.docURL(), creatorSpace: w.addrSpace(), topURL: w.topDocURL(),
 			secure: w.secureContext(), loader: w.host.Loader(), fonts: w.host.Fonts(),
@@ -240,10 +270,19 @@ func (w *Window) installWorker() {
 		h.outside.setOwner(w, obj)
 		h.outside.enable()
 		obj.h = h
+		if !start && !grp.enqueue(h) {
+			obj.h = nil
+			closePorts([]*portCore{h.outside, h.inside})
+			w.consoleOut("warn", fmt.Sprintf("Worker %s was not started: a page may run at most %d workers and queue %d more.", redactForConsole(u), grp.max, grp.max*workerQueueFactor))
+			w.Post("dom-manipulation", func() { w.FireEvent(obj, "error", false, false) })
+			return js.Undefined
+		}
 		w.msg.wmu.Lock()
 		w.msg.wks = append(w.msg.wks, h)
 		w.msg.wmu.Unlock()
-		go h.run()
+		if start {
+			go h.run()
+		}
 		return js.Undefined
 	}, 1)
 	oh := func(c *Call) *workerObj { return HostAs[*workerObj](c) }

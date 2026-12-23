@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<title>media errors</title>
+<script src="medialog.js"></script>
+<body>
+<video id="v3"><source src="missing.webm" type="video/webm"><source src="tone.mp3" type="audio/x-unknown"><source src="tone.webm"></video>
+<script>
+var R = {}, pending = 0;
+function watch(name, el, ev) {
+  var log = mediaLog(el, []);
+  R[name] = {log: log};
+  pending++;
+  el.addEventListener(ev || 'error', function () {
+    R[name].state = snapshot(el);
+    R[name].currentSrc = el.currentSrc.replace(/^.*\//, '');
+    if (el.error) R[name].message = typeof el.error.message;
+    pending--;
+  }, {once: true});
+}
+var a1 = new Audio(); watch('missing', a1); a1.src = 'missing.mp3';
+var a2 = new Audio(); watch('garbage', a2); a2.src = 'medialog.js';
+var a3 = new Audio(); watch('empty', a3); a3.src = '';
+var v3 = document.getElementById('v3');
+R.srcErrors = [];
+v3.querySelectorAll('source').forEach(function (s, i) { s.onerror = function () { R.srcErrors.push(i); }; });
+watch('sources', v3, 'loadedmetadata');
+var a4 = new Audio();
+watch('unsupportedType', a4);
+a4.innerHTML = '';
+a4.src = 'data:audio/x-nothing,abc';
+var a5 = document.createElement('audio');
+var p = a5.play();
+R.noSrcPlay = 'pending';
+p.then(function () { R.noSrcPlay = 'resolved'; }, function (e) { R.noSrcPlay = e.name; });
+window.done = function () { return pending === 0; };
+</script>

@@ -273,6 +273,7 @@ func (q *cqCtx) physical(axis int) (float64, bool) {
 	if q == nil || q.e == nil || q.e.Containers == nil {
 		return 0, false
 	}
+	q.e.elemDeps |= depContainerUnits // (matchcache.go)
 	if q.done[axis] {
 		return q.size[axis], q.found[axis]
 	}

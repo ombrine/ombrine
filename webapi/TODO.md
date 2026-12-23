@@ -296,10 +296,20 @@ svg_anim_test.go; oracle case svg/smil-dom-api.
 Remaining:
 * SVGTests (`requiredExtensions`, `systemLanguage` SVGStringList) on
   SVGAnimationElement/SVGGraphicsElement are not implemented.
-* There is no SVGAnimatedNumber/Enumeration/Transform(List)/Rect
-  (viewBox)/PreserveAspectRatio binding: those `animVal`s do not exist or
-  are string stubs (`transform` returns an SVGAnimatedString-like object).
-  The xlink:href form of `href` has a static animVal.
+* There is no SVGAnimatedNumber/Enumeration/Rect (viewBox)/
+  PreserveAspectRatio binding: those `animVal`s do not exist or are string
+  stubs. The xlink:href form of `href` has a static animVal.
+* SVGTransform/SVGTransformList/SVGAnimatedTransformList (`transform`,
+  `gradientTransform`, `patternTransform`) and SVGSVGElement.createSVG*
+  are done in svg_transform.go: the list is a lazily re-parsed cache of
+  the content attribute and every API mutation writes the serialized list
+  back (Blink's 6-significant-digit number format), so the renderer only
+  ever reads the attribute. animVal follows the SMIL animated value and
+  is read-only. SVGMatrix is still an alias of DOMMatrix (no
+  InvalidStateError from inverse()). Left: SVGAngle/createSVGAngle, the
+  SVGLength from createSVGLength is detached only (em/ex/% resolve against
+  16px/8px/0, not a context element), and SVGAnimatedLength still returns
+  ad-hoc objects rather than SVGLength instances.
 * `getBBox()`, `getCTM()` etc. ignore animation (svg.BBox has no
   resources); fine for now.
 * `animateColor` has no interface (SVGElement, as in Chromium), but the
@@ -980,3 +990,92 @@ WorkingBytes and the document's stop, instead of decodeSem.
 - A per-document count of registered wheel/mousewheel listeners (and of non-passive ones), exposed to
   the engine: engine/compositor.go recomputes wheel regions by walking the box tree; with a zero count
   it could skip the walk (most pages).
+
+---
+## navigator.globalPrivacyControl (settings agent, 2026-12-23)
+Navigator and WorkerNavigator expose `globalPrivacyControl`, read from the
+same `netload.Loader.GPC` knob as the Sec-GPC header (no Host method).
+
+## Event loop shared by a frame tree (agent.go, Speedometer 3 check 2026-12-23)
+
+- The windows of a frame tree share one event loop: a microtask checkpoint
+  waits until no script of any of them is on the stack (a parent script
+  clicking a frame's buttons no longer runs the frame's promise jobs inside
+  click()), and a window's timer pass yields to an earlier due timer of
+  another window. Remaining approximations: each window keeps its own job
+  queue, drained window by window at the checkpoint (not one FIFO across
+  realms); posted-message and other task sources are not ordered across
+  windows (the engine runs each document's tasks as they come).
+
+## Web Audio (webaudio.go, audio agent, 2026-12-23)
+Engine in media/webaudio. Implemented: AudioContext (autoplay policy:
+suspended without sticky/transient activation, console warning, resume()
+pending until called with activation), OfflineAudioContext (+ complete
+event / OfflineAudioCompletionEvent), AudioNode connect/disconnect (all
+overloads), AudioParam (all automation methods, a-/k-rate, modulation
+inputs), Oscillator (band-limited tables, PeriodicWave), AudioBufferSource
+(rate/detune/loop/offset/duration), ConstantSource, Gain, Analyser,
+MediaElementAudioSource, AudioBuffer (getChannelData aliasing via lazily
+created Float32Arrays; contents acquired at start()), decodeAudioData (any
+registered container/codec, off-thread).
+Also: BiquadFilter (+getFrequencyResponse), Delay (cycles through a
+DelayNode allowed, clamped to one quantum), StereoPanner, ChannelSplitter/
+Merger, WaveShaper (no oversampling), DynamicsCompressor (spec gain curve
+with Chromium makeup gain; simpler detector than Chromium's, so the
+FingerprintJS audio hash differs from Chrome's).
+Missing: Panner/AudioListener, Convolver, IIRFilter, AudioWorklet,
+MediaStream nodes, setSinkId.
+Wiring (done by the pipeline agent): media.go consults
+`w.mediaAudioRoute(n)` when opening a player's audio; the engine's
+MediaHost.OpenAudio uses platform.OpenAudioOrSilent (AudioContexts reach
+the speakers through it).
+
+## Content blocking (contentblock agent, 2026-12-23)
+- Script-initiated requests (fetch, XHR, beacon, workers, media) use
+  `w.ctx` (context.Background-based), so they do not carry the document's
+  `contentblock.Page`; the blocker then falls back to the latest page of
+  the request's TopLevel URL (correct counts in the common case). A host
+  hook for a base context (e.g. `Host.BaseContext() context.Context`, the
+  engine passing `ds.ctx` without its cancel) would make the attribution
+  exact, including two tabs on the same URL.
+
+## PDF viewer (feat-pdfview, 2026-12-23)
+- The engine now shows PDFs in a built-in viewer (engine/pdfview.go):
+  `navigator.pdfViewerEnabled` (globals.go) should return true, and
+  `navigator.plugins` / `navigator.mimeTypes` should list the five
+  standard "PDF Viewer" plugins with application/pdf and text/pdf, as the
+  HTML spec requires when the viewer is supported (Chrome does this).
+
+## Media elements, MSE, text tracks (media pipeline agent, 2026-12-23)
+media.go / media_mse.go / media_tracks.go / media_misc.go; Chromium
+behaviour pinned by testdata/oracle/media (5 pass, 3 known failures that
+belong to containers, see media/TODO.md) and webapi/media_test.go.
+- Done for the audio agent's request: the element's audio goes to
+  `w.mediaAudioRoute(n)` when routed (MediaElementAudioSourceNode), and
+  createMediaElementSource on a playing element reopens the output there
+  (one call added in webaudio.go: `w.mediaRouteChanged(el)`).
+- YouTube readiness (API surface checked by TestMediaYouTubeSurface):
+  MSE with VP9/AV1 + Opus WebM and AV1 + AAC fMP4 is supported
+  (isTypeSupported ignores width/height/framerate/eotf/channels params as
+  Chromium does). Not provided: H.264 (`avc1` → false: YouTube's
+  progressive fallback itag 18 and some live streams need it; no decoder),
+  EME key systems (requestMediaKeySystemAccess rejects; DRM videos and
+  some music content fail), captureStream (MediaStream), `remote`
+  (RemotePlayback: no cast button), WebAssembly (out of scope; YouTube
+  does not need it for playback). MSE in dedicated workers
+  (`MediaSource.canConstructInDedicatedWorker`, MediaSourceHandle) is not
+  implemented; YouTube feature-detects it and stays on the main thread.
+- Not done: playing a live YouTube page end to end in the engine (needs
+  the full site: Polymer, service worker, big scripts); the pieces were
+  checked separately (oracle cases, real-file pipeline tests).
+- Security review CK-1/CK-2/CK-3 fixed: media and track requests use the
+  document (docURL, topDocURL, addrSpace) instead of the `<base>` URL;
+  `crossorigin` media loads are CORS checked (secfetch.Check on the final
+  response; Origin is not reset to "null" after a cross-origin redirect);
+  tracks are fetched through secfetch in same-origin mode, or CORS when
+  the media element has crossorigin (TestMediaRequestContext). CSP
+  media-src is not checked: the browser has no CSP enforcement yet.
+- Leftovers: VTT regions (`VTTRegion`, `region` is always null), cue
+  rendering uses simple positioning (no line/position snapping avoidance
+  between overlapping cues), `audioTracks`/`videoTracks` lists are
+  read-only single entries (no switching between multiple tracks).

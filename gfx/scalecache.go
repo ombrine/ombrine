@@ -62,6 +62,10 @@ type Scaled struct {
 	state []atomic.Uint32 // per row: 0 empty, 1 being filled, 2 filled
 }
 
+// scaledTallRows lets entries too large for a draw's whole height cover
+// the rows inside the clip (a variable for comparisons).
+var scaledTallRows = true
+
 // maxScaledBytes bounds one entry.
 const maxScaledBytes = 16 << 20
 
@@ -156,7 +160,14 @@ func (c *Canvas) drawScaledCached(src *image.RGBA, srcRect, dstRect geom.Rect, f
 	k := ScaledKey{Src: src, Pix: &src.Pix[0], SrcRect: srcRect, DstRect: dstRect, CTM: m, Filter: f,
 		X0: box.Min.X, W: box.Dx(), Y0: cv.bounds.Min.Y, Y1: cv.bounds.Max.Y, Clamp: pat.clampEdges}
 	if int64(k.W)*int64(k.Y1-k.Y0)*4 > maxScaledBytes {
-		return false
+		// an image much taller than what is painted (a page-high
+		// background, stretched): an entry for the rows inside the clip
+		// (the stripes of a parallel Flush and the bands of a tile cache
+		// then have entries of their own, stable from frame to frame)
+		k.Y0, k.Y1 = box.Min.Y, box.Max.Y
+		if !scaledTallRows || int64(k.W)*int64(k.Y1-k.Y0)*4 > maxScaledBytes {
+			return false
+		}
 	}
 	_, sh, solid := resolvePaint(pat, m)
 	if solid || sh == nil {

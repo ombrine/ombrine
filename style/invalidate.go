@@ -1458,28 +1458,28 @@ func (b *featureBag) selectedBy(f *css.FeatureFilter) bool {
 	}
 	if f.UsesTags() {
 		for k := range b.tags {
-			if f.HasTag(k) {
+			if f.MayHave(k) && f.HasTag(k) {
 				return true
 			}
 		}
 	}
 	if f.UsesIDs() {
 		for k := range b.ids {
-			if f.HasID(k) {
+			if f.MayHave(k) && f.HasID(k) {
 				return true
 			}
 		}
 	}
 	if f.UsesClasses() {
 		for k := range b.classes {
-			if f.HasClass(k) {
+			if f.MayHave(k) && f.HasClass(k) {
 				return true
 			}
 		}
 	}
 	if f.UsesAttrs() {
 		for k := range b.attrs {
-			if f.HasAttr(k) {
+			if f.MayHave(k) && f.HasAttr(k) {
 				return true
 			}
 		}
@@ -1846,25 +1846,27 @@ func (r *Resolver) matchesFilter(x *dom.Node, f *css.FeatureFilter) bool {
 	if f.Empty() {
 		return false
 	}
+	// f.MayHave rejects most names before the map lookups (it ignores
+	// ASCII case, as the lowercase lookups below)
 	q := r.quirks()
-	if f.UsesTags() && f.HasTag(asciiLower(x.LocalName)) {
+	if f.UsesTags() && f.MayHave(x.LocalName) && f.HasTag(asciiLower(x.LocalName)) {
 		return true
 	}
 	if f.UsesIDs() {
-		if id := x.ID(); id != "" && (f.HasID(id) || q && f.HasID(asciiLower(id))) {
+		if id := x.ID(); id != "" && f.MayHave(id) && (f.HasID(id) || q && f.HasID(asciiLower(id))) {
 			return true
 		}
 	}
 	if f.UsesClasses() {
 		for _, c := range x.ClassList() {
-			if f.HasClass(c) || q && f.HasClass(asciiLower(c)) {
+			if f.MayHave(c) && (f.HasClass(c) || q && f.HasClass(asciiLower(c))) {
 				return true
 			}
 		}
 	}
 	if f.UsesAttrs() {
 		for i := range x.Attrs {
-			if f.HasAttr(asciiLower(x.Attrs[i].Name)) {
+			if n := x.Attrs[i].Name; f.MayHave(n) && f.HasAttr(asciiLower(n)) {
 				return true
 			}
 		}
@@ -2084,7 +2086,7 @@ func (r *Resolver) flushRestyle() {
 				continue
 			}
 		}
-		cs := r.computeOne(e, parent)
+		cs := r.computeOne(e, parent, old)
 		if it.pseudo {
 			// a rule with a pseudo-element depends on the change: its
 			// boxes may appear, disappear or change in any way
@@ -2100,8 +2102,8 @@ func (r *Resolver) flushRestyle() {
 		delete(r.pseudo, e) // they inherit from e's style
 		r.cache[e] = cs
 		r.noteChanged(e)
-		if ch&css.StyleInherited != 0 || r.ForcedDark && parent == nil {
-			if names, ok := css.CustomOnlyChange(old, cs); ok && !r.ForcedDark && r.Engine.CustomRebaseSafe(&names) {
+		if ch&css.StyleInherited != 0 || r.postPass() && parent == nil {
+			if names, ok := css.CustomOnlyChange(old, cs); ok && !r.postPass() && r.Engine.CustomRebaseSafe(&names) {
 				r.reinheritCustom(e, old.Custom, cs.Custom, &names) // reinherit.go
 			} else {
 				r.dropDescendants(e)

@@ -198,6 +198,11 @@ func (w *Window) installURL() {
 	})
 	u.Static("createObjectURL", 1, func(c *Call) js.Value {
 		c.Need(1)
+		if o := c.Arg(0).Object(); o != nil {
+			if ms, ok := o.Host().(*mediaSource); ok {
+				return Str(w.registerMediaSourceURL(ms)) // media_mse.go
+			}
+		}
 		b, ok := blobOf(c.Arg(0))
 		if !ok {
 			c.TypeError("Failed to execute 'createObjectURL' on 'URL': Overload resolution failed.")
@@ -208,6 +213,7 @@ func (w *Window) installURL() {
 	})
 	u.Static("revokeObjectURL", 1, func(c *Call) js.Value {
 		c.Need(1)
+		revokeMediaSourceURL(c.Str(0))
 		w.revokeBlobURL(c.Str(0))
 		return js.Undefined
 	})

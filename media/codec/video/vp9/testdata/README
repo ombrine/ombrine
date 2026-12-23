@@ -1,0 +1,4 @@
+Tiny VP9 clips (IVF) made with ffmpeg + libvpx-vp9 from the Xiph derf foreman_cif sequence, scaled down;
+per-frame MD5s (<clip>.ivf.md5) from libvpx 1.14.1 vpxdec --rawvideo (16-bit LE samples above 8 bits):
+tiny-420 (66x50, alt-ref/superframes), tiny-lossless (34x18, -lossless 1), tiny-444 (profile 1),
+tiny-10bit (profile 2), tiny-422-12bit (profile 3), tiny-tiles (528x40, 2 tile columns, error resilient).

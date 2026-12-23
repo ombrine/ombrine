@@ -553,7 +553,7 @@ func (p *painter) paintInlineBox(it *ditem) {
 // tables
 
 func (p *painter) paintTableBorders(b *Box) {
-	res := b.tableRes.res
+	res := b.tableRes().res
 	for _, s := range res.Borders {
 		if s.Width <= 0 || s.Color.IsTransparent() || s.Style == css.BorderStyleNone || s.Style == css.BorderStyleHidden {
 			continue

@@ -1,0 +1,817 @@
+package ui
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"browser/engine"
+	"browser/gfx"
+	"browser/internal/geom"
+	"browser/platform"
+	"browser/platform/keyring"
+	"browser/profile"
+	"browser/profile/vault"
+)
+
+// Password manager UI: the key icon at the right end of the address bar,
+// the "Save password?" / "Update password?" bubble under it (Save, Never
+// for this site, Not now; the username can be corrected and the password
+// revealed), the setup and unlock prompts of a vault without a keyring,
+// and the "Saved passwords for this site" bubble. The store is the
+// profile's vault (profile/vault), opened in the background with the OS
+// keyring (platform/keyring); private windows have none. Form detection
+// and filling are the engine's (engine/autofill.go).
+
+const (
+	pwW    = 340.0
+	pwRowH = 34.0
+)
+
+// pwVaults holds the vault of each profile (shared by the windows of a
+// run).
+var pwVaults struct {
+	mu sync.Mutex
+	m  map[*profile.Profile]*vault.Vault
+}
+
+// testVault, if set, supplies the vault (tests).
+var testVault func(*profile.Profile) *vault.Vault
+
+// pwUI is the password manager state of a window.
+type pwUI struct {
+	tabs   map[*tab]*pwTab
+	bubble *pwBubble
+}
+
+// pwTab is the password state of one tab.
+type pwTab struct {
+	state engine.PasswordState
+	offer *engine.PasswordOffer // pending save/update offer
+}
+
+type pwBubbleKind int
+
+const (
+	pwBubbleOffer  pwBubbleKind = iota // save / update
+	pwBubbleSetup                      // no keyring: set up storage
+	pwBubbleLocked                     // primary password not entered
+	pwBubbleManage                     // saved passwords for the site
+)
+
+type pwBubble struct {
+	kind   pwBubbleKind
+	tab    *tab
+	offer  engine.PasswordOffer
+	user   textField
+	reveal bool
+	rect   geom.Rect
+	hover  string
+	press  string
+	errMsg string
+	users  []string // manage: saved usernames
+	// focused: the bubble takes the keyboard. A bubble the browser
+	// opened by itself (an offer, whose timing the page chooses) does not:
+	// keys go on to the page until the user clicks into the bubble.
+	focused bool
+	// shown: when the bubble appeared or last changed its layout; presses
+	// within pwInputDelay of it are ignored (a click or Enter meant for
+	// the page must not land on "Save"/"Update").
+	shown time.Time
+	// busy: a save or "Never" is running in the background (the vault
+	// may wait for the OS keyring); the buttons do nothing meanwhile
+	busy bool
+	// plain: the vault keeps passwords unencrypted (ModePlain); the offer
+	// says so every time (a forged plaintext vault file cannot always be
+	// told from the real one: profile/vault, engine/SECURITY.md)
+	plain bool
+}
+
+// pwInputDelay: input to the bubble is ignored this long after it
+// appeared or changed (Chromium's InputEventActivationProtector, 500 ms
+// as for the autofill dropdown).
+var pwInputDelay = 500 * time.Millisecond
+
+func (bb *pwBubble) early() bool { return time.Since(bb.shown) < pwInputDelay }
+
+// vault returns the profile's vault (nil in private windows), opening it
+// in the background the first time.
+func (b *Browser) vault() *vault.Vault {
+	prof := b.prof
+	if prof == nil {
+		return nil
+	}
+	if testVault != nil {
+		return testVault(prof)
+	}
+	if prof.InMemory() {
+		return nil // private profile: nothing is saved, nothing filled
+	}
+	pwVaults.mu.Lock()
+	defer pwVaults.mu.Unlock()
+	if v := pwVaults.m[prof]; v != nil {
+		return v
+	}
+	if pwVaults.m == nil {
+		pwVaults.m = map[*profile.Profile]*vault.Vault{}
+	}
+	v := vault.NewPending(prof.Dir())
+	pwVaults.m[prof] = v
+	a := b.app
+	v.Subscribe(func() {
+		if a == nil {
+			return
+		}
+		a.eachWindow(func(w *Browser) {
+			for _, t := range w.tabs {
+				t.page.RefreshPasswordState()
+			}
+			w.dirtyCh = true
+		})
+	})
+	go func() {
+		prot, _ := keyring.Open() // nil: no keyring (setup asks the user)
+		var p vault.Protector
+		if prot != nil {
+			p = prot
+		}
+		v.Load(vault.Options{Protector: p})
+	}()
+	return v
+}
+
+// pwConfigure adds the password manager to an engine page config.
+func (b *Browser) pwConfigure(t *tab, cfg *engine.Config) {
+	v := b.vault()
+	if v == nil {
+		return
+	}
+	cfg.Vault = v
+	cfg.OnPasswordOffer = func(o engine.PasswordOffer) {
+		t.postUser(func(b *Browser) { b.pwGotOffer(t, o) })
+	}
+	cfg.OnPasswordState = func(s engine.PasswordState) {
+		t.post(func(b *Browser) { b.pwGotState(t, s) })
+	}
+	cfg.OnOpenInternal = func(u string) {
+		if u != "about:passwords" && u != "about:addresses" {
+			return
+		}
+		t.postUser(func(b *Browser) { b.newTab(u) })
+	}
+}
+
+func (b *Browser) pwTabState(t *tab) *pwTab {
+	if b.pw.tabs == nil {
+		b.pw.tabs = map[*tab]*pwTab{}
+	}
+	s := b.pw.tabs[t]
+	if s == nil {
+		s = &pwTab{}
+		b.pw.tabs[t] = s
+		// forget closed tabs
+		if len(b.pw.tabs) > len(b.tabs)+8 {
+			live := map[*tab]bool{}
+			for _, x := range b.tabs {
+				live[x] = true
+			}
+			for x := range b.pw.tabs {
+				if !live[x] {
+					delete(b.pw.tabs, x)
+				}
+			}
+		}
+	}
+	return s
+}
+
+func (b *Browser) pwGotOffer(t *tab, o engine.PasswordOffer) {
+	if !b.hasTab(t) {
+		return
+	}
+	s := b.pwTabState(t)
+	s.offer = &o
+	b.dirtyCh = true
+	if b.cur() == t {
+		b.pwOpenBubble(t, false)
+	}
+}
+
+func (b *Browser) pwGotState(t *tab, st engine.PasswordState) {
+	if !b.hasTab(t) {
+		return
+	}
+	s := b.pwTabState(t)
+	if s.offer != nil && st.Origin != s.offer.Origin {
+		s.offer = nil // the tab left the site: the offer is gone
+		if bb := b.pw.bubble; bb != nil && bb.tab == t && bb.kind == pwBubbleOffer {
+			b.pwCloseBubble()
+		}
+	}
+	s.state = st
+	b.dirtyCh = true
+}
+
+// originOf returns the serialized origin of a URL ("" if none).
+func originOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	o, _ := vault.NormalizeOrigin(u.Scheme + "://" + u.Host)
+	return o
+}
+
+// pwKeyShown reports whether the key icon is shown for the current tab.
+func (b *Browser) pwKeyShown() bool {
+	t := b.cur()
+	if t == nil || b.pw.tabs == nil || !b.chromeShown() {
+		return false
+	}
+	s := b.pw.tabs[t]
+	if s == nil {
+		return false
+	}
+	if s.offer != nil {
+		return true
+	}
+	st := s.state
+	if st.Origin == "" || st.Origin != originOf(t.url) {
+		return false
+	}
+	return st.Filled || st.Form && (st.Saved > 0 || st.Blocked)
+}
+
+// pwKeyRect is the key icon inside the right end of the address bar
+// (left of the zoom indicator when that is shown).
+func (b *Browser) pwKeyRect() geom.Rect {
+	ar := b.addressRect()
+	x := ar.Max.X - 32
+	if t := b.cur(); t != nil && math.Abs(t.zoom-b.cfg.DPR) > 0.01 {
+		z := fmt.Sprintf("%d%%", int(math.Round(t.zoom/b.cfg.DPR*100)))
+		x -= b.painter(nil).measure(z) + 8
+	}
+	return geom.RectXYWH(x, ar.Min.Y+3, 28, ar.H()-6)
+}
+
+// paintKeyIcon draws the key icon (paintChrome).
+func (b *Browser) paintKeyIcon(p *painter) {
+	if !b.pwKeyShown() {
+		return
+	}
+	r := b.pwKeyRect()
+	p.round(r, r.H()/2, colField)
+	if b.hoverBtn == "key" || b.pw.bubble != nil {
+		p.round(r, r.H()/2, colHover)
+	}
+	col := colIcon
+	if s := b.pw.tabs[b.cur()]; s != nil && s.offer != nil {
+		col = colFocus
+	}
+	paintKeyGlyph(p, r.Min.X+r.W()/2, r.Min.Y+r.H()/2, col)
+}
+
+// paintKeyGlyph draws a 16px key centred at cx, cy.
+func paintKeyGlyph(p *painter, cx, cy float64, col gfx.Paint) {
+	var ring gfx.Path
+	ring.Arc(cx-3.5, cy, 3.6, 0, 2*math.Pi, false)
+	p.c.Stroke(&ring, gfx.StrokeStyle{Width: 1.7}, col)
+	p.rect(geom.RectXYWH(cx, cy-0.85, 7.5, 1.7), col)
+	p.rect(geom.RectXYWH(cx+5.6, cy, 1.7, 3.2), col)
+	p.rect(geom.RectXYWH(cx+2.8, cy, 1.7, 2.4), col)
+}
+
+// pwKeyClicked toggles the bubble from the key icon.
+func (b *Browser) pwKeyClicked() {
+	if b.pw.bubble != nil {
+		b.pwCloseBubble()
+		return
+	}
+	if t := b.cur(); t != nil {
+		b.pwOpenBubble(t, true)
+	}
+}
+
+// pwOpenBubble opens the bubble for tab t: the pending offer, else (from
+// the key icon) the site's saved passwords.
+func (b *Browser) pwOpenBubble(t *tab, fromKey bool) {
+	v := b.vault()
+	if v == nil {
+		return
+	}
+	s := b.pwTabState(t)
+	bb := &pwBubble{tab: t}
+	switch {
+	case s.offer != nil:
+		bb.kind, bb.offer = pwBubbleOffer, *s.offer
+		bb.plain = v.Mode() == vault.ModePlain
+		bb.user.max = vault.MaxUsernameLen
+		bb.user.set(s.offer.Username)
+		bb.user.caret, bb.user.anchor = len(bb.user.r), len(bb.user.r)
+	case fromKey:
+		bb.kind = pwBubbleManage
+		for _, m := range v.Matches(s.state.Origin) {
+			if m.Kind == vault.MatchExact && len(bb.users) < 6 {
+				u := m.Username
+				if u == "" {
+					u = "(no username)"
+				}
+				bb.users = append(bb.users, u)
+			}
+		}
+	default:
+		return
+	}
+	if !fromKey && (b.fx.edit != nil || b.fx.menu != nil || b.pop.kind != popupNone) {
+		return // the user is busy with the browser: the offer waits behind the key icon
+	}
+	bb.focused = fromKey
+	b.closeMenus()
+	b.closePopup()
+	if b.fx.edit != nil {
+		b.closeEditor(true)
+	}
+	b.pw.bubble = bb
+	b.pwLayout()
+	b.fxDirty()
+}
+
+func (b *Browser) pwLayout() {
+	bb := b.pw.bubble
+	h := 46.0
+	switch bb.kind {
+	case pwBubbleOffer:
+		h += 2*pwRowH + 18 + 52
+	case pwBubbleSetup, pwBubbleLocked:
+		h += 64 + 52
+	case pwBubbleManage:
+		h += 20*float64(max(len(bb.users), 1)) + 12 + 52
+	}
+	if bb.errMsg != "" {
+		h += 20
+	}
+	if bb.plain && bb.kind == pwBubbleOffer {
+		h += 20
+	}
+	kr := b.pwKeyRect()
+	x := clampF(kr.Max.X-pwW+12, 4, b.uiW()-pwW-4)
+	y := clampF(kr.Max.Y+8, 4, b.uiH()-h-4)
+	if r := geom.RectXYWH(x, y, pwW, h); r != bb.rect {
+		bb.rect = r
+		bb.shown = time.Now() // moved buttons: the input delay starts again
+	}
+}
+
+func (b *Browser) pwCloseBubble() {
+	if b.pw.bubble == nil {
+		return
+	}
+	b.pw.bubble = nil
+	b.dirtyCh = true
+	b.fxDirty()
+}
+
+// bubble geometry
+func (bb *pwBubble) rows() (user, pass geom.Rect) {
+	x0 := bb.rect.Min.X + 16 + edLabel + 8
+	w := bb.rect.Max.X - 16 - x0
+	y := bb.rect.Min.Y + 46 + 18
+	return geom.RectXYWH(x0, y, w, pwRowH-6), geom.RectXYWH(x0, y+pwRowH, w, pwRowH-6)
+}
+
+func (bb *pwBubble) eyeRect() geom.Rect {
+	_, pr := bb.rows()
+	return geom.RectXYWH(pr.Max.X-30, pr.Min.Y, 30, pr.H())
+}
+
+func (bb *pwBubble) buttons() (left, right geom.Rect) {
+	y := bb.rect.Max.Y - 44
+	right = geom.RectXYWH(bb.rect.Max.X-16-96, y, 96, 30)
+	left = geom.RectXYWH(right.Min.X-10-96, y, 96, 30)
+	return
+}
+
+func (bb *pwBubble) title() string {
+	switch bb.kind {
+	case pwBubbleOffer:
+		if bb.offer.Update {
+			return "Update password?"
+		}
+		return "Save password?"
+	case pwBubbleSetup:
+		return "Protect your saved passwords"
+	case pwBubbleLocked:
+		return "Saved passwords are locked"
+	}
+	return "Saved passwords for " + vault.HostOf(bb.tabOrigin())
+}
+
+func (bb *pwBubble) tabOrigin() string {
+	if bb.kind == pwBubbleOffer {
+		return bb.offer.Origin
+	}
+	if bb.tab != nil {
+		return originOf(bb.tab.url)
+	}
+	return ""
+}
+
+func (bb *pwBubble) labels() (left, right string) {
+	switch bb.kind {
+	case pwBubbleOffer:
+		if bb.offer.Update {
+			return "Not now", "Update"
+		}
+		return "Never", "Save"
+	case pwBubbleSetup:
+		return "Not now", "Set up…"
+	case pwBubbleLocked:
+		return "Not now", "Unlock…"
+	}
+	return "Manage…", "Done"
+}
+
+// pwAccept runs the right (primary) button.
+func (b *Browser) pwAccept() {
+	bb := b.pw.bubble
+	v := b.vault()
+	if bb == nil || v == nil {
+		return
+	}
+	switch bb.kind {
+	case pwBubbleOffer:
+		if bb.busy {
+			return
+		}
+		o := bb.offer
+		user := strings.TrimSpace(bb.user.text())
+		// the vault may have to ask the OS keyring, which can show an
+		// unlock prompt or hang: never on the UI goroutine
+		bb.busy = true
+		b.fxDirty()
+		go func() {
+			err := pwSaveOffer(v, o, user)
+			b.postUser(func() { b.pwSaved(bb, err) })
+		}()
+	case pwBubbleSetup, pwBubbleLocked:
+		b.pwCloseBubble()
+		b.newTab("about:passwords")
+	default:
+		b.pwCloseBubble()
+	}
+}
+
+// pwSaveOffer stores an accepted offer (any goroutine).
+func pwSaveOffer(v *vault.Vault, o engine.PasswordOffer, user string) error {
+	if o.Update {
+		for _, m := range v.Matches(o.Origin) {
+			if m.Kind == vault.MatchExact && m.Username == o.OldUsername {
+				return v.UpdateLogin(m.ID, user, o.Password)
+			}
+		}
+	}
+	return v.SaveLogin(o.Origin, user, o.Password, o.Generated)
+}
+
+// pwSaved finishes pwAccept on the UI goroutine.
+func (b *Browser) pwSaved(bb *pwBubble, err error) {
+	bb.busy = false
+	if err == nil {
+		b.pwDropOffer(bb.tab)
+		if b.pw.bubble == bb {
+			b.pwCloseBubble()
+		}
+		if bb.tab != nil && b.hasTab(bb.tab) {
+			bb.tab.page.RefreshPasswordState()
+		}
+		return
+	}
+	if errors.Is(err, vault.ErrNeedsSetup) {
+		b.pwDropOffer(bb.tab) // kept pending in the vault until the user sets it up
+	}
+	if b.pw.bubble != bb {
+		return // closed meanwhile
+	}
+	switch {
+	case errors.Is(err, vault.ErrNeedsSetup):
+		bb.kind, bb.errMsg = pwBubbleSetup, ""
+	case errors.Is(err, vault.ErrLocked):
+		bb.kind, bb.errMsg = pwBubbleLocked, ""
+	default:
+		bb.errMsg = "Not saved: " + err.Error()
+	}
+	b.pwLayout()
+	b.fxDirty()
+}
+
+// pwDecline runs the left button.
+func (b *Browser) pwDecline() {
+	bb := b.pw.bubble
+	v := b.vault()
+	if bb == nil || v == nil {
+		return
+	}
+	switch bb.kind {
+	case pwBubbleOffer:
+		if bb.busy {
+			return
+		}
+		if !bb.offer.Update {
+			bb.busy = true
+			origin := bb.offer.Origin
+			go func() { // the vault may wait for the OS keyring
+				err := v.Never(origin)
+				b.postUser(func() {
+					bb.busy = false
+					if err != nil && !errors.Is(err, vault.ErrNeedsSetup) {
+						if b.pw.bubble == bb {
+							bb.errMsg = "Not saved: " + err.Error()
+							b.pwLayout()
+							b.fxDirty()
+						}
+						return
+					}
+					b.pwDropOffer(bb.tab)
+					if b.pw.bubble == bb {
+						b.pwCloseBubble()
+					}
+				})
+			}()
+			return
+		}
+		b.pwDropOffer(bb.tab)
+		b.pwCloseBubble()
+	case pwBubbleManage:
+		b.pwCloseBubble()
+		b.newTab("about:passwords")
+	default:
+		b.pwCloseBubble()
+	}
+}
+
+func (b *Browser) pwDropOffer(t *tab) {
+	if t == nil || b.pw.tabs == nil {
+		return
+	}
+	if s := b.pw.tabs[t]; s != nil {
+		s.offer = nil
+	}
+	b.dirtyCh = true
+}
+
+// pwKey handles keys while the bubble is open. True if consumed. An
+// unfocused bubble takes no keys.
+func (b *Browser) pwKey(ev platform.KeyEvent) bool {
+	bb := b.pw.bubble
+	if !bb.focused {
+		return false
+	}
+	if !ev.Down {
+		return true
+	}
+	b.fxDirty()
+	switch ev.Key {
+	case "Escape":
+		b.pwCloseBubble() // "Not now": the offer stays behind the key icon
+		return true
+	case "Enter":
+		if !ev.Repeat && !bb.early() {
+			b.pwAccept()
+		}
+		return true
+	}
+	if bb.kind == pwBubbleOffer {
+		if used, _ := bb.user.key(ev, b.clip); used {
+			return true
+		}
+	}
+	if accelMods(ev.Mods) {
+		b.pwCloseBubble()
+		return false // the shortcut runs
+	}
+	return true
+}
+
+// pwMouse handles the mouse for the key icon and the bubble. True if
+// consumed.
+func (b *Browser) pwMouse(ev platform.MouseEvent) bool {
+	pt := b.devPt(ev.X, ev.Y)
+	onKey := b.pwKeyShown() && b.pwKeyRect().Contains(pt)
+	bb := b.pw.bubble
+	if bb == nil {
+		if onKey {
+			if b.hoverBtn != "key" {
+				b.hoverBtn = "key"
+				b.dirtyCh = true
+			}
+			if ev.Kind == platform.MouseDown && ev.Button == platform.ButtonLeft {
+				b.pwKeyClicked()
+			}
+			return true
+		}
+		if b.hoverBtn == "key" {
+			b.hoverBtn = ""
+			b.dirtyCh = true
+		}
+		return false
+	}
+	lb, rb := bb.buttons()
+	ur, _ := bb.rows()
+	hit := ""
+	switch {
+	case lb.Contains(pt):
+		hit = "left"
+	case rb.Contains(pt):
+		hit = "right"
+	case bb.kind == pwBubbleOffer && bb.eyeRect().Contains(pt):
+		hit = "eye"
+	case bb.kind == pwBubbleOffer && ur.Contains(pt):
+		hit = "user"
+	}
+	if hit != bb.hover {
+		bb.hover = hit
+		b.fxDirty()
+	}
+	inside := bb.rect.Contains(pt)
+	switch ev.Kind {
+	case platform.MouseDown:
+		if !inside {
+			b.pwCloseBubble()
+			return onKey // a click on the key only closes the bubble
+		}
+		if bb.early() {
+			bb.press = ""
+			return true // too soon after it appeared: ignored
+		}
+		bb.focused = true
+		bb.press = hit
+		if hit == "user" {
+			bb.user.caret = bb.user.indexAt(b.painter(nil), ur.Min.X+8, pt.X)
+			if !ev.Mods.Shift() {
+				bb.user.anchor = bb.user.caret
+			}
+		}
+		b.fxDirty()
+	case platform.MouseUp:
+		pressed := bb.press
+		bb.press = ""
+		if pressed != hit || ev.Button != platform.ButtonLeft {
+			return inside
+		}
+		switch hit {
+		case "left":
+			b.pwDecline()
+		case "right":
+			b.pwAccept()
+		case "eye":
+			bb.reveal = !bb.reveal
+			b.fxDirty()
+		}
+	}
+	return inside || bb.press != ""
+}
+
+// pwBubbleRect returns the open bubble's rectangle (overlayRects).
+func (b *Browser) pwBubbleRect() (geom.Rect, bool) {
+	if b.pw.bubble == nil {
+		return geom.Rect{}, false
+	}
+	if t := b.cur(); t != b.pw.bubble.tab {
+		b.pw.bubble = nil // another tab is shown
+		return geom.Rect{}, false
+	}
+	return b.pw.bubble.rect, true
+}
+
+// paintPwBubble draws the bubble (paintBrowse).
+func (b *Browser) paintPwBubble(p *painter) {
+	bb := b.pw.bubble
+	if bb == nil {
+		return
+	}
+	r := bb.rect
+	paintPanel(p, r)
+	paintKeyGlyph(p, r.Min.X+24, r.Min.Y+24, colFocus)
+	p.text(bb.title(), r.Min.X+42, r.Min.Y+29, r.W()-58, colText)
+	y := r.Min.Y + 46
+	switch bb.kind {
+	case pwBubbleOffer:
+		p.text(pwForLine(p, bb.offer.Origin, r.W()-32), r.Min.X+16, y+8, r.W()-32, colTextDim)
+		ur, pr := bb.rows()
+		label := func(s string, row geom.Rect) {
+			p.text(s, r.Min.X+16, p.baseline(row.Min.Y, row.H()), edLabel, colTextDim)
+		}
+		label("Username", ur)
+		p.round(ur, 4, colField)
+		if bb.focused {
+			p.strokeRound(ur.Inset(1, 1, 1, 1), 4, 2, colFocus)
+		} else {
+			p.strokeRound(ur.Inset(0.5, 0.5, 0.5, 0.5), 4, 1, colBorder)
+		}
+		bb.user.paint(p, ur.Inset(2, 8, 2, 8), bb.focused, "No username")
+		label("Password", pr)
+		p.round(pr, 4, colField)
+		p.strokeRound(pr.Inset(0.5, 0.5, 0.5, 0.5), 4, 1, colBorder)
+		shown := strings.Repeat("•", min(len([]rune(bb.offer.Password)), 24))
+		if bb.reveal {
+			shown = bb.offer.Password
+		}
+		p.c.Save()
+		p.c.ClipRect(pr.Inset(0, 32, 0, 0))
+		p.text(shown, pr.Min.X+8, p.baseline(pr.Min.Y, pr.H()), pr.W()-44, colText)
+		p.c.Restore()
+		er := bb.eyeRect()
+		if bb.hover == "eye" {
+			p.round(er.Inset(3, 3, 3, 3), 4, colHover)
+		}
+		paintEye(p, er.Min.X+er.W()/2, er.Min.Y+er.H()/2, !bb.reveal)
+		y = pr.Max.Y + 6
+	case pwBubbleSetup:
+		lines := []string{"No system keyring was found. Set a primary", "password, or allow storing passwords without", "encryption. This password is kept until then."}
+		for i, l := range lines {
+			p.text(l, r.Min.X+16, y+8+float64(i)*20, r.W()-32, colTextDim)
+		}
+		y += 64
+	case pwBubbleLocked:
+		lines := []string{"Enter your primary password on the", "Passwords page, then save again from the key", "icon in the address bar."}
+		for i, l := range lines {
+			p.text(l, r.Min.X+16, y+8+float64(i)*20, r.W()-32, colTextDim)
+		}
+		y += 64
+	case pwBubbleManage:
+		if len(bb.users) == 0 {
+			p.text("No passwords saved for this site.", r.Min.X+16, y+8, r.W()-32, colTextDim)
+		}
+		for i, u := range bb.users {
+			p.text(u, r.Min.X+16, y+8+float64(i)*20, r.W()-32, colText)
+		}
+	}
+	warnY := 0.0
+	if bb.errMsg != "" {
+		_, rb := bb.buttons()
+		p.text(bb.errMsg, r.Min.X+16, rb.Min.Y-10, r.W()-32, colWarn)
+		warnY = 20
+	}
+	if bb.plain && bb.kind == pwBubbleOffer {
+		_, rb := bb.buttons()
+		p.text("Saved without encryption on this device", r.Min.X+16, rb.Min.Y-10-warnY, r.W()-32, colWarn)
+	}
+	lb, rb := bb.buttons()
+	ll, rl := bb.labels()
+	p.round(lb, 15, colField)
+	p.strokeRound(lb.Inset(0.5, 0.5, 0.5, 0.5), 15, 1, colBorder)
+	if bb.hover == "left" {
+		p.round(lb, 15, colHover)
+	}
+	lw := p.measure(ll)
+	p.text(ll, lb.Min.X+(lb.W()-lw)/2, p.baseline(lb.Min.Y, lb.H()), 0, colFocus)
+	p.round(rb, 15, colFocus)
+	if bb.hover == "right" {
+		p.round(rb, 15, colHover)
+	}
+	rw := p.measure(rl)
+	p.text(rl, rb.Min.X+(rb.W()-rw)/2, p.baseline(rb.Min.Y, rb.H()), 0, colOnAccent)
+}
+
+// pwForLine is the "for <host>" line of the offer bubble, at most maxW
+// wide. A long host is cut on the left, so the registrable domain at its
+// end always shows (accounts.example.com.evil.test must not read as
+// "accounts.example.com…"); http origins are marked.
+func pwForLine(p *painter, origin string, maxW float64) string {
+	host := vault.HostOf(origin)
+	if strings.HasPrefix(origin, "http:") {
+		host = "http://" + host
+	}
+	s := "for " + host
+	if p.measure(s) <= maxW {
+		return s
+	}
+	r := []rune(host)
+	lo, hi := 0, len(r) // keep r[lo:]: smallest lo that fits
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if p.measure("for …"+string(r[mid:])) <= maxW {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	return "for …" + string(r[lo:])
+}
+
+// paintEye draws the reveal toggle (struck through while hidden).
+func paintEye(p *painter, cx, cy float64, strike bool) {
+	var e gfx.Path
+	e.Ellipse(cx, cy, 7, 4.2, 0, 0, 2*math.Pi, false)
+	p.c.Stroke(&e, gfx.StrokeStyle{Width: 1.4}, colIcon)
+	var pupil gfx.Path
+	pupil.Arc(cx, cy, 1.9, 0, 2*math.Pi, false)
+	p.c.Fill(&pupil, gfx.NonZero, colIcon)
+	if strike {
+		p.line(cx-6, cy+5, cx+6, cy-5, 1.4, colIcon)
+	}
+}

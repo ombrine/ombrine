@@ -173,6 +173,9 @@ func (l *Loader) preconnectTarget(req *Request) (*url.URL, *guardDialer, string,
 	if l.client != nil || u == nil || u.Host == "" || u.User != nil {
 		return nil, nil, "", ErrPreconnectSkipped
 	}
+	if l.blocked(context.Background(), req, u, BlockPreconnect) {
+		return nil, nil, "", ErrBlockedByClient
+	}
 	switch u.Scheme {
 	case "http", "https":
 	default:

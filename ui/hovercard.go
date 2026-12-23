@@ -1,0 +1,111 @@
+package ui
+
+import (
+	"math"
+	"time"
+
+	"browser/internal/geom"
+)
+
+// Tab hover cards: resting the pointer on a tab shows its title, address
+// and state (discarded, playing audio, muted) under the strip.
+
+const (
+	cardW     = 280.0
+	cardLineH = 18.0
+)
+
+// cardLines returns the text lines of t's hover card: title (up to two
+// lines), host, state.
+func (b *Browser) cardLines(p *painter, t *tab) (title []string, host, state string) {
+	title = wrapDialogText(p, clipRunes(tabTitle(t), 300), cardW-24)
+	if len(title) > 2 {
+		title = title[:2]
+		title[1] = clipRunes(title[1], max(0, len([]rune(title[1]))-1)) + "…"
+	}
+	u := t.url
+	if t.x.disc != nil {
+		u = t.x.disc.url
+	}
+	host = noticeHost(u)
+	if host == "" {
+		host = clipRunes(displayURL(u), 200)
+	}
+	switch {
+	case t.x.disc != nil:
+		state = "This tab was discarded to save memory"
+	case b.tabMuted(t) && t.x.audible:
+		state = "Muted"
+	case b.tabMuted(t):
+		state = "Site muted"
+	case t.x.audible:
+		state = "Playing audio"
+	}
+	return
+}
+
+func (b *Browser) cardRect(p *painter) geom.Rect {
+	t := b.tx.cardTab
+	if t == nil || b.tabOverlayOpen() || b.tx.drag != nil {
+		return geom.Rect{}
+	}
+	i := b.tabIndex(t)
+	if i < 0 {
+		return geom.Rect{}
+	}
+	L := b.layoutStrip()
+	tr := L.tabs[i]
+	if tr.Empty() {
+		return geom.Rect{}
+	}
+	title, host, state := b.cardLines(p, t)
+	h := 10 + float64(len(title))*cardLineH + 4
+	if host != "" {
+		h += cardLineH
+	}
+	if state != "" {
+		h += cardLineH + 6
+	}
+	h += 8
+	x := math.Max(4, math.Min(tr.Min.X, b.uiW()-cardW-4))
+	return geom.RectXYWH(x, tabH+2, cardW, h)
+}
+
+func (b *Browser) paintCard(p *painter) {
+	r := b.cardRect(p)
+	if r.Empty() {
+		return
+	}
+	t := b.tx.cardTab
+	p.panel(r, 8)
+	title, host, state := b.cardLines(p, t)
+	y := r.Min.Y + 10
+	for _, l := range title {
+		p.text(l, r.Min.X+12, p.baseline(y, cardLineH), r.W()-24, colText)
+		y += cardLineH
+	}
+	y += 4
+	if host != "" {
+		p.text(host, r.Min.X+12, p.baseline(y, cardLineH), r.W()-24, colTextDim)
+		y += cardLineH
+	}
+	if state != "" {
+		y += 3
+		p.rect(geom.RectXYWH(r.Min.X+1, y, r.W()-2, 1), colBorder)
+		y += 3
+		p.text(state, r.Min.X+12, p.baseline(y, cardLineH), r.W()-24, colTextDim)
+	}
+}
+
+// tickHoverCard shows the hover card once the pointer rested on a tab
+// (UI ticker).
+func (b *Browser) tickHoverCard() {
+	t := b.tx.hoverTab
+	if t == nil || b.tx.cardTab == t || b.tabOverlayOpen() || b.tx.press.on {
+		return
+	}
+	if time.Since(b.tx.hoverAt) >= hoverDelay && b.tabIndex(t) >= 0 {
+		b.tx.cardTab = t
+		b.overlayChanged()
+	}
+}

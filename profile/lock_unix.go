@@ -24,3 +24,7 @@ func lockDir(dir string) (*os.File, error) {
 	}
 	return f, nil
 }
+
+// lockSurvivesRename reports that a held lock follows its directory when
+// that is renamed (the flock belongs to the open file, not the path).
+const lockSurvivesRename = true

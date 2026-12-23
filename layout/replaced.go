@@ -65,6 +65,8 @@ type replaced struct {
 	label      string // text shown by buttons/inputs/selects
 	isPlace    bool   // label is a placeholder
 	dom        string // DOM content the natural size depends on (incremental.go replDOM)
+	// vidW, vidH: intrinsic size of a <video>'s media (MediaProvider)
+	vidW, vidH float64
 }
 
 // replacedKind classifies replaced elements.
@@ -153,8 +155,13 @@ func (bd *builder) initReplaced(b *Box, k replKind) {
 		}
 		bd.loadImage(b, n, r.url)
 	case replVideo:
-		// we decode no video codec: the poster (raster or SVG) is the
-		// only frame there can be
+		// the media's size (once its metadata is known) wins over the
+		// poster's; frames are read at paint time (MediaProvider)
+		if mp, ok := bd.t.res.(MediaProvider); ok {
+			if w, h := mp.MediaSize(n); w > 0 && h > 0 {
+				r.vidW, r.vidH = float64(w), float64(h)
+			}
+		}
 		if p, ok := n.GetAttribute("poster"); ok && strings.TrimSpace(p) != "" {
 			u := n.ResolveURLAttr("poster")
 			if u == "" {
@@ -393,7 +400,9 @@ func (l *lctx) natural(b *Box) *replaced {
 		}
 	case replVideo:
 		set(300, 150)
-		if r.img != nil {
+		if r.vidW > 0 && r.vidH > 0 {
+			set(r.vidW, r.vidH)
+		} else if r.img != nil {
 			bb := r.img.Bounds()
 			set(float64(bb.Dx()), float64(bb.Dy()))
 		} else if r.svgDoc != nil && SVGIntrinsicSize != nil {

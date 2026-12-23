@@ -37,6 +37,8 @@ type state struct {
 	// image smoothing (canvas imageSmoothingEnabled / imageSmoothingQuality)
 	noSmoothing bool
 	smoothQ     Filter
+	// vector mode (vector.go): the clips that apply, innermost first
+	vclip *VectorClip
 }
 
 type layer struct {
@@ -89,6 +91,8 @@ type Canvas struct {
 	// sharedLayer, while replaying a layer push, is the image the layer
 	// must use (deferred.go)
 	sharedLayer *image.RGBA
+	// vec receives the drawing operations in vector mode (vector.go)
+	vec VectorSink
 }
 
 // interruptWork is the number of work units (pixels or edge rows, roughly
@@ -687,6 +691,11 @@ func (c *Canvas) compositeImage(src *image.RGBA, alpha uint32, op CompositeOp, m
 
 // Fill fills p (user space) with paint using rule.
 func (c *Canvas) Fill(p *Path, rule FillRule, paint Paint) {
+	if c.vec != nil {
+		st := c.VectorState()
+		c.vec.Fill(p, rule, paint, &st)
+		return
+	}
 	if c.rec != nil {
 		pb, ok := pathDeviceBounds(p, c.st.ctm)
 		q, pt := p.Clone(), c.recPaint(paint)
@@ -708,6 +717,11 @@ func (c *Canvas) Fill(p *Path, rule FillRule, paint Paint) {
 // correctly; with s.NonScaling it is computed in device space.
 func (c *Canvas) Stroke(p *Path, s StrokeStyle, paint Paint) {
 	if !(s.Width > 0) {
+		return
+	}
+	if c.vec != nil {
+		st := c.VectorState()
+		c.vec.Stroke(p, s, paint, &st)
 		return
 	}
 	if c.rec != nil {
@@ -746,6 +760,10 @@ func (c *Canvas) Stroke(p *Path, s StrokeStyle, paint Paint) {
 // FillRect fills a user-space rectangle; axis-aligned transforms use exact
 // analytic coverage without path rasterization.
 func (c *Canvas) FillRect(r geom.Rect, paint Paint) {
+	if c.vec != nil {
+		c.vecFillRect(canonRect(r), paint)
+		return
+	}
 	if c.rec != nil {
 		b, ok := c.devBox(canonRect(r), 1)
 		pt := c.recPaint(paint)
@@ -804,6 +822,11 @@ func (c *Canvas) FillMask(mask *image.Alpha, dx, dy int, paint Paint) {
 	if mask == nil {
 		return
 	}
+	if c.vec != nil {
+		st := c.VectorState()
+		c.vec.Mask(mask, dx, dy, paint, &st)
+		return
+	}
 	if c.rec != nil {
 		pt := c.recPaint(paint)
 		c.recDraw(func(c *Canvas) { c.FillMask(mask, dx, dy, pt) }, mask.Rect.Add(image.Pt(dx, dy)), false,
@@ -829,6 +852,11 @@ func (c *Canvas) DrawImage(src image.Image, srcRect, dstRect geom.Rect, smooth b
 // result does not alias.
 func (c *Canvas) DrawImageFilter(src image.Image, srcRect, dstRect geom.Rect, f Filter) {
 	if src == nil || srcRect.Empty() || dstRect.W() == 0 || dstRect.H() == 0 {
+		return
+	}
+	if c.vec != nil {
+		st := c.VectorState()
+		c.vec.Image(src, srcRect, dstRect, f, &st)
 		return
 	}
 	img := ToRGBA(src)
@@ -1118,6 +1146,15 @@ func (c *Canvas) PushLayerWith(o LayerOptions) {
 	if o.Opacity > 1 {
 		o.Opacity = 1
 	}
+	if c.vec != nil {
+		// vector mode: the sink composites the group; no pixels here
+		st := c.VectorState()
+		c.vec.PushLayer(o, &st)
+		c.stack = append(c.stack, c.st)
+		c.layers = append(c.layers, &layer{parent: c.dst, noop: true, stackDepth: len(c.stack)})
+		c.st.alpha, c.st.op, c.st.shadow = 1, SourceOver, Shadow{}
+		return
+	}
 	opIdx := 0
 	if c.rec != nil {
 		opIdx = c.recPushLayer(o)
@@ -1164,6 +1201,9 @@ func (c *Canvas) PopLayer() {
 	n := len(c.layers)
 	if n == 0 {
 		return
+	}
+	if c.vec != nil {
+		c.vec.PopLayer()
 	}
 	if c.rec != nil {
 		c.recState(func(c *Canvas) { c.PopLayer() })

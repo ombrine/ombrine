@@ -62,8 +62,32 @@ type tileState struct {
 	ColorMapY                                  [64 * 64]uint8 // stride 64
 	ColorMapUV                                 [64 * 64]uint8 // stride 64
 	TxSize                                     int
-	Mv                                         [2]int // intra block copy vector (row, col) in 1/8 pel
+	Mv                                         [2][2]int // Mv[refList] (row, col) in 1/8 pel
 	MaxLumaW, MaxLumaH                         int
+
+	// Inter frame block state (spec names).
+	skip_mode                                      bool
+	RefFrame                                       [2]int
+	PredMv                                         [2][2]int
+	RefMvIdx                                       int
+	interp_filter                                  [2]int
+	motion_mode                                    int
+	interintra                                     bool
+	interintra_mode                                int
+	wedge_interintra                               bool
+	wedge_index, wedge_sign                        int
+	mask_type                                      int
+	comp_group_idx, compound_idx                   int
+	compound_type                                  int
+	IsInterIntra                                   bool
+	LeftRefFrame, AboveRefFrame                    [2]int
+	LeftIntra, AboveIntra, LeftSingle, AboveSingle bool
+	LocalWarpParams                                [6]int
+	LocalValid                                     bool
+	AboveSegPredContext, LeftSegPredContext        []uint8
+	// scratch holds the inter prediction buffers (allocated on first use;
+	// per worker).
+	scratch *interScratch
 
 	Quant       [1024]int32
 	planeTxType int
@@ -82,10 +106,16 @@ func (d *decoder) initTile(tileRow, tileCol int, data []byte) {
 	t.MiColEnd = f.MiColStarts[tileCol+1]
 	t.CurrentQIndex = f.base_q_idx
 	t.sd.init(data, f.disable_cdf_update)
-	t.cdf = *defaultCDFs[coeffCdfIdx(f.base_q_idx)]
+	if d.frameCdf != nil {
+		t.cdf = *d.frameCdf
+		t.cdf.IntraFrameYMode = Default_Intra_Frame_Y_Mode_Cdf
+	} else {
+		t.cdf = *defaultCDFs[coeffCdfIdx(f.base_q_idx)]
+	}
 }
 
-// allocTileContexts allocates the above/left context arrays for the frame.
+// allocTileContexts allocates the above/left context arrays for the frame
+// (reusing the previous ones when the size is unchanged).
 func (d *decoder) allocTileContexts() {
 	f := &d.fh
 	t := &d.tile
@@ -93,15 +123,29 @@ func (d *decoder) allocTileContexts() {
 	// frame edge and superblocks up to 32 units.
 	cols := f.MiCols + 64
 	rows := f.MiRows + 64
+	re := func(b []uint8, n int) []uint8 {
+		if len(b) == n {
+			return b
+		}
+		return make([]uint8, n)
+	}
 	for p := 0; p < d.seq.NumPlanes; p++ {
-		t.AboveLevelContext[p] = make([]uint8, cols)
-		t.AboveDcContext[p] = make([]uint8, cols)
-		t.LeftLevelContext[p] = make([]uint8, rows)
-		t.LeftDcContext[p] = make([]uint8, rows)
+		t.AboveLevelContext[p] = re(t.AboveLevelContext[p], cols)
+		t.AboveDcContext[p] = re(t.AboveDcContext[p], cols)
+		t.LeftLevelContext[p] = re(t.LeftLevelContext[p], rows)
+		t.LeftDcContext[p] = re(t.LeftDcContext[p], rows)
 	}
 	for i := 0; i < 2; i++ {
-		t.abovePalColors[i] = make([][PALETTE_COLORS]uint16, cols)
-		t.leftPalColors[i] = make([][PALETTE_COLORS]uint16, rows)
+		if len(t.abovePalColors[i]) != cols {
+			t.abovePalColors[i] = make([][PALETTE_COLORS]uint16, cols)
+		}
+		if len(t.leftPalColors[i]) != rows {
+			t.leftPalColors[i] = make([][PALETTE_COLORS]uint16, rows)
+		}
+	}
+	if !f.FrameIsIntra {
+		t.AboveSegPredContext = re(t.AboveSegPredContext, cols)
+		t.LeftSegPredContext = re(t.LeftSegPredContext, rows)
 	}
 }
 
@@ -115,6 +159,7 @@ func (d *decoder) decodeTile() {
 		clear(t.AboveLevelContext[p])
 		clear(t.AboveDcContext[p])
 	}
+	clear(t.AboveSegPredContext)
 	t.DeltaLF = [FRAME_LF_COUNT]int{}
 	for p := 0; p < s.NumPlanes; p++ {
 		for pass := 0; pass < 2; pass++ {
@@ -133,11 +178,15 @@ func (d *decoder) decodeTile() {
 		if d.opt.Stop != nil && d.opt.Stop() {
 			d.fail(common.ErrStopped)
 		}
+		if d.abort != nil && d.abort.Load() {
+			d.fail(errFormat("aborted"))
+		}
 		// clear_left_context()
 		for p := 0; p < s.NumPlanes; p++ {
 			clear(t.LeftLevelContext[p])
 			clear(t.LeftDcContext[p])
 		}
+		clear(t.LeftSegPredContext)
 		for c := t.MiColStart; c < t.MiColEnd; c += sbSize4 {
 			t.ReadDeltas = f.delta_q_present
 			// clear_cdef(r, c): CdefIdx starts at -1 and each 64x64 is

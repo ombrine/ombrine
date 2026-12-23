@@ -502,7 +502,10 @@ func defineProperties() {
 		return s, true
 	}, func(cx *computeCtx, v any) any {
 		s := v.(specBorderImageSlice)
-		cx.cs.BorderImageFill = s.fill
+		if cx.cs.BorderImageFill != s.fill {
+			cx.cs.ownRare() // (rare group: never write the shared initial one)
+			cx.cs.BorderImageFill = s.fill
+		}
 		return s.v
 	})
 	longhand("border-image-width", reset, "1", "BorderImageWidth", func(p *vcur) (any, bool) {

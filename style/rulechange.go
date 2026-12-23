@@ -50,7 +50,7 @@ type sheetDiffState struct {
 // right now (every change since the last full flush was accounted for).
 func (r *Resolver) tracking() bool {
 	return r.incr && r.clean && r.sheetsVersion != 0 && r.Doc.UnrecordedVersion() == r.unrec &&
-		!r.feat.full && !r.fs.full && !r.ForcedDark
+		!r.feat.full && !r.fs.full && !r.postPass()
 }
 
 // NoteRulesChanged must be called right after rules were inserted into or
@@ -300,7 +300,7 @@ func (r *Resolver) collectIncremental() bool {
 	pending := append(old.changed, cur.changed...)
 	tooMany := old.tooMany || cur.tooMany
 	cur.changed, cur.tooMany = nil, false
-	if !old.valid || !cur.valid || tooMany || old.quirks != cur.quirks || r.ForcedDark {
+	if !old.valid || !cur.valid || tooMany || old.quirks != cur.quirks || r.postPass() {
 		return false
 	}
 	changed, ok := diffSheets(old.doc, cur.doc, pending)

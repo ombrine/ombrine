@@ -1,0 +1,16 @@
+Tiny synthetic clips made with FFmpeg 7.1 from lavfi sources (testsrc 64x48 10 fps 2 s, sine 440 Hz),
+plus FILE.golden oracles: per-packet "P track pts dts duration size K|_ md5" lines converted from
+`ffprobe -ignore_editlist 1 -show_streams -show_packets -show_data_hash MD5 -of json FILE`
+(raw track ticks, no edit-list shift). The generator script is described in ../TODO.md.
+
+h264_aac_moovend.mp4  libx264 -bf 2 -g 8 + aac 16 kHz, moov at the end (ctts, elst for B-frame delay and AAC priming)
+vp9_opus.mp4          libvpx-vp9 -g 8 + libopus 48 kHz (vpcC, dOps, elst = pre-skip)
+av1_flac.mp4          libaom-av1 -g 8 + flac 16 kHz (av1C, dfLa)
+frag_sidx.mp4         libx264 + aac, -movflags frag_keyframe+empty_moov+default_base_moof+dash+global_sidx
+hevc.mp4              libx265 bframes=2 keyint=8, -tag:v hvc1
+mp3_m4a.mp4           libmp3lame 32 kb/s in MP4 (esds OTI 0x6B)
+pcm_sowt_short.mov    pcm_s16le in QuickTime (sowt), 8 kHz 0.3 s
+pcm_ipcm_short.mp4    pcm_s16le in ISO MP4 (ipcm + pcmC), 8 kHz 0.3 s
+dash_v.mp4, dash_a.mp4  `ffmpeg -f dash -dash_segment_type mp4 -seg_duration 0.5` VP9 / Opus representations,
+                      init segment + media segments concatenated (MSE byte streams)
+h264_sar_color.mp4    libx264 setsar=4/3, colr nclx (full range, BT.709 matrix), pasp

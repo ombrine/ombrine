@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
@@ -143,15 +144,33 @@ func (ds *docState) webFonts() *docFonts {
 	return ds.wfonts
 }
 
+// maxNotedFontFamilies bounds the families fontsChanged records for the
+// next layout (more: it lays out from scratch).
+const maxNotedFontFamilies = 64
+
 // fontsChanged invalidates layout and painted tiles after a web font
-// state change (arrival, failure, block period end).
-func (ds *docState) fontsChanged() {
+// state change (arrival, failure, block period end, faces added or
+// removed) of the faces of families: the next layout lays out the text
+// using them again and reuses the rest (layout.Tree.NoteFontsChanged).
+// No family (unknown) makes it lay out from scratch. Every change of
+// the document's font database must be followed by a call.
+func (ds *docState) fontsChanged(families ...string) {
 	if ds.res != nil && ds.res.Engine.FontUnitsUsed() {
 		ds.res.InvalidateStyles() // ex/ch/cap/ic depend on the fonts
 	}
+	if !ds.fontFamsAll {
+		for _, f := range families {
+			if !slices.Contains(ds.fontFams, f) {
+				ds.fontFams = append(ds.fontFams, f)
+			}
+		}
+		if len(families) == 0 || len(ds.fontFams) > maxNotedFontFamilies {
+			ds.fontFamsAll, ds.fontFams = true, ds.fontFams[:0]
+		}
+	}
+	ds.fontGen++
 	ds.resGen++
 	ds.loadGen++
-	ds.tree = nil
 	ds.p.dirty = true
 }
 
@@ -178,7 +197,7 @@ func (ds *docState) syncFontFaces() {
 		oldByRule[f.rule] = append(oldByRule[f.rule], f)
 	}
 	var list []*webFace
-	changed := false
+	var changed []string // families of the faces added or dropped
 	type slot struct {
 		i int
 		r *css.FontFaceRule
@@ -218,7 +237,7 @@ func (ds *docState) syncFontFaces() {
 		} else {
 			f = &webFace{df: df, rule: r, cssConn: true, ruleKey: key}
 			df.register(f)
-			changed = true
+			changed = append(changed, r.Family)
 		}
 		list[p.i] = f
 	}
@@ -226,7 +245,7 @@ func (ds *docState) syncFontFaces() {
 		for _, f := range l {
 			f.removed = true
 			f.unregister()
-			changed = true
+			changed = append(changed, f.rule.Family)
 		}
 	}
 	if byKey != nil {
@@ -239,8 +258,8 @@ func (ds *docState) syncFontFaces() {
 		}
 	}
 	df.css = list
-	if changed {
-		ds.fontsChanged()
+	if len(changed) > 0 {
+		ds.fontsChanged(changed...)
 	}
 }
 
@@ -350,7 +369,7 @@ func (f *webFace) startLoad(fromRender bool) {
 	ds := df.ds
 	f.status = webapi.FontFaceLoading
 	if !fromRender && f.wf != nil && f.wf.MarkLoading() {
-		ds.fontsChanged()
+		ds.fontsChanged(f.rule.Family)
 	}
 	g := f.gen
 	after := func(d time.Duration, fn func()) {
@@ -385,7 +404,7 @@ func (f *webFace) endBlock() {
 	f.blockEnded = true
 	if f.wf != nil {
 		f.wf.EndBlock()
-		f.df.ds.fontsChanged()
+		f.df.ds.fontsChanged(f.rule.Family)
 	}
 }
 
@@ -395,7 +414,7 @@ func (f *webFace) expire() {
 	f.expired = true
 	if f.wf != nil {
 		f.wf.SetFailed()
-		f.df.ds.fontsChanged()
+		f.df.ds.fontsChanged(f.rule.Family)
 	}
 }
 
@@ -483,7 +502,7 @@ func (f *webFace) finish() {
 		t.Stop()
 	}
 	f.timers = nil
-	f.df.ds.fontsChanged()
+	f.df.ds.fontsChanged(f.rule.Family)
 	f.df.notify(f)
 	f.releaseBlocker()
 }
@@ -719,12 +738,13 @@ func (h *host) SetFontFaceDescriptor(fh webapi.FontFaceHandle, name, value strin
 	if !css.SetFontFaceDescriptor(r, name, value) {
 		return false
 	}
+	old := f.rule.Family
 	f.rule = r
 	if f.wf != nil {
 		f.wf.Remove()
 		f.wf = nil
 		f.df.register(f)
-		h.ds.fontsChanged()
+		h.ds.fontsChanged(old, r.Family)
 	}
 	return true
 }
@@ -745,14 +765,14 @@ func (h *host) SetFontFaceInSet(fh webapi.FontFaceHandle, in bool) {
 	if in {
 		if f.wf == nil {
 			f.df.register(f)
-			h.ds.fontsChanged()
+			h.ds.fontsChanged(f.rule.Family)
 		}
 		return
 	}
 	if f.wf != nil {
 		f.wf.Remove()
 		f.wf = nil
-		h.ds.fontsChanged()
+		h.ds.fontsChanged(f.rule.Family)
 	}
 }
 

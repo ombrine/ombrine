@@ -402,7 +402,7 @@ func (tl *Timeline) applyEffect(r *style.Resolver, e *ScriptEffect, under, paren
 		return under
 	}
 	p := e.Progress
-	out := under.Clone()
+	out := under.CloneSharedRare()
 	for _, name := range order {
 		stops := props[name]
 		// implicit keyframes hold the underlying value
@@ -489,12 +489,12 @@ func lateAccumulate(name string, s0, s1, last *scriptStop, e *ScriptEffect) bool
 func effectValue(name string, s, last *scriptStop, under *css.ComputedStyle, e *ScriptEffect) *css.ComputedStyle {
 	cs := s.cs
 	if e.Accumulate && e.Iteration >= 1 && s.kf && last.kf {
-		acc := cs.Clone()
+		acc := cs.CloneSharedRare()
 		css.AccumulateIteration(name, cs, last.cs, acc, math.Min(e.Iteration, 1e6))
 		cs = acc
 	}
 	if s.kf && s.op != css.CompositeReplace {
-		c := cs.Clone()
+		c := cs.CloneSharedRare()
 		css.CompositeProperty(name, under, cs, c, s.op)
 		cs = c
 	}

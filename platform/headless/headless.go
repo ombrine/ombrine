@@ -31,6 +31,9 @@ type Window struct {
 	sendMu    sync.RWMutex // held (read) while sending on events
 	chClosed  bool         // guarded by sendMu
 	closing   chan struct{}
+	scheme    ptypes.ColorScheme
+	schemeFn  func(ptypes.ColorScheme)
+	titleDark bool
 }
 
 // New creates a w×h headless window. The event channel buffers 1024
@@ -185,4 +188,49 @@ func (win *Window) WriteClipboard(s string) error {
 	win.clip = s
 	win.mu.Unlock()
 	return nil
+}
+
+// ColorScheme returns the simulated system color scheme (default: no
+// preference). Window implements platform.ColorSchemer.
+func (win *Window) ColorScheme() ptypes.ColorScheme {
+	win.mu.Lock()
+	defer win.mu.Unlock()
+	return win.scheme
+}
+
+// SetColorSchemeHandler registers fn for SetColorScheme changes.
+func (win *Window) SetColorSchemeHandler(fn func(ptypes.ColorScheme)) {
+	win.mu.Lock()
+	win.schemeFn = fn
+	win.mu.Unlock()
+}
+
+// SetColorScheme simulates a system color scheme change (tests).
+func (win *Window) SetColorScheme(cs ptypes.ColorScheme) {
+	win.mu.Lock()
+	if win.scheme == cs {
+		win.mu.Unlock()
+		return
+	}
+	win.scheme = cs
+	fn := win.schemeFn
+	win.mu.Unlock()
+	if fn != nil {
+		fn(cs)
+	}
+}
+
+// SetTitleBarDark records the requested title bar theme
+// (platform.TitleBarThemer).
+func (win *Window) SetTitleBarDark(dark bool) {
+	win.mu.Lock()
+	win.titleDark = dark
+	win.mu.Unlock()
+}
+
+// TitleBarDark returns the last SetTitleBarDark value.
+func (win *Window) TitleBarDark() bool {
+	win.mu.Lock()
+	defer win.mu.Unlock()
+	return win.titleDark
 }

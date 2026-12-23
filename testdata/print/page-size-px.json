@@ -1,0 +1,6 @@
+{
+  "title": "@page size in px with margins",
+  "prefer_css_page_size": true,
+  "css_margins": true,
+  "known_failure": "one line fewer per page in Chromium for a 700px @page with 20px margins (exact-fit edge)"
+}

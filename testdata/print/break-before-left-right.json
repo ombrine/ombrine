@@ -1,0 +1,4 @@
+{
+  "title": "break-before: left/right insert blank pages",
+  "known_failure": "line wrapping differs by a word on a later page (text measurement; left/right breaks now print no blank pages, as Chromium)"
+}

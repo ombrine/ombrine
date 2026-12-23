@@ -545,6 +545,7 @@ func (w *Window) revokeOwnBlobURLs() {
 	}
 	blobStore.Lock()
 	for u := range w.blobURLs {
+		revokeMediaSourceURL(u) // media_mse.go
 		if e := blobStore.m[u]; e != nil {
 			e.forgetLocked()
 			delete(blobStore.m, u)

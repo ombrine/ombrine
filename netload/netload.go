@@ -148,6 +148,13 @@ type Request struct {
 	// document, if the caller knows it. Unknown means: derived from the
 	// initiator URL (localnet.go, Loader.HostAddressSpace).
 	InitiatorAddressSpace AddressSpace
+	// Download marks a request of the download manager (download.go): no
+	// overall fetch timeout (the caller detects stalls), the HTTP cache
+	// is neither read nor written, "Accept-Encoding: identity" (so that
+	// Content-Length and a Range header refer to the file's bytes), a
+	// streamed body the network cut short ends with io.ErrUnexpectedEOF,
+	// and the body limit is MaxBodySize (set it).
+	Download bool
 
 	stream bool // FetchStream (stream.go)
 }
@@ -282,6 +289,12 @@ type Loader struct {
 	// and redirect hop.
 	AllowMixedContent bool
 
+	// GPC, if set, is asked for every http(s) request: true sends the
+	// Global Privacy Control header "Sec-GPC: 1". Goroutine-safe and cheap
+	// (the profile reads its prefs, so a change applies to the next
+	// request).
+	GPC func() bool
+
 	UserAgent      string
 	AcceptLanguage string
 	// MaxBodySize caps every body (default 50 MiB); images are further
@@ -319,6 +332,9 @@ type Loader struct {
 	// shared by the loaders of a profile. If nil the loader gets its
 	// own, with TLS session resumption. Not used with a supplied Client.
 	Net *NetworkState
+	// Blocker, if set, may refuse requests before they are dialled
+	// (content blocking, blocker.go): they fail with ErrBlockedByClient.
+	Blocker Blocker
 
 	once    sync.Once
 	client  *http.Client // a supplied Client (no address checks)
@@ -446,7 +462,17 @@ func (l *Loader) Fetch(ctx context.Context, req Request) (*Response, error) {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	scheme := strings.ToLower(req.URL.Scheme)
+	var cancel context.CancelFunc
+	var ft *fetchTimer // a navigation stream may become a download (download.go)
+	switch {
+	case req.Download:
+		ctx, cancel = context.WithCancel(ctx)
+	case req.stream && req.Dest.isNavigation() && (scheme == "http" || scheme == "https"):
+		ctx, cancel, ft = newFetchTimer(ctx, timeout)
+	default:
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+	}
 	streaming := false
 	defer func() {
 		if !streaming {
@@ -454,15 +480,16 @@ func (l *Loader) Fetch(ctx context.Context, req Request) (*Response, error) {
 		}
 	}()
 	limit := l.bodyLimit(&req)
-	scheme := strings.ToLower(req.URL.Scheme)
 	switch scheme {
 	case "http", "https":
 		resp, err := l.fetchHTTP(ctx, &req, limit)
 		if resp != nil && resp.stream != nil {
 			// the timeout keeps running until the stream is closed
 			resp.stream.cancel, streaming = cancel, true
+			resp.stream.ft = ft
+			resp.stream.strictEOF = req.Download
 		}
-		return resp, err
+		return resp, ft.timeoutErr(err)
 	case "data":
 		d, err := decodeDataURL(req.URL, limit)
 		if err != nil {

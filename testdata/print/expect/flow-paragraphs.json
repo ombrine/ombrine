@@ -1,0 +1,40 @@
+{
+  "pages": [
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 45,
+      "first": "P1. thyme iris iris kilo juliet maple alpha charlie iris maple vale zulu foxtrot jade pearl",
+      "last": "oscar sage bravo lima sage",
+      "first_y": 52,
+      "last_y": 1012
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 42,
+      "first": "P6. mike alpha india yarrow knoll cedar tango juliet heath foxtrot nectar echo golf vale xray",
+      "last": "thyme bravo vale reed echo charlie willow maple sage iris zulu quartz",
+      "first_y": 52,
+      "last_y": 992
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 42,
+      "first": "P13. yarrow delta grove thyme bravo echo mike november olive heath alpha maple willow",
+      "last": "cedar nectar xray november victor delta jade heath romeo umber quartz sierra uniform",
+      "first_y": 52,
+      "last_y": 992
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 38,
+      "first": "uniform november thyme mike quartz yarrow vale quartz charlie xray maple birch willow",
+      "last": "pearl golf heath sage lima zulu echo pearl reed jade amber",
+      "first_y": 52,
+      "last_y": 892
+    }
+  ]
+}

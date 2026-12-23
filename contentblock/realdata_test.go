@@ -1,0 +1,271 @@
+package contentblock
+
+// Measurements with real filter lists and recorded pages. Skipped unless
+// CONTENTBLOCK_LISTS names a directory with easylist.txt and
+// easyprivacy.txt (the lists are not part of the repository: licences
+// and size); CONTENTBLOCK_ARCHIVES may name perfbench archives
+// (comma-separated .zip paths) whose recorded requests are checked.
+
+import (
+	"archive/zip"
+	"encoding/json"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/net/publicsuffix"
+)
+
+func realLists(t testing.TB) map[string][]byte {
+	dir := os.Getenv("CONTENTBLOCK_LISTS")
+	if dir == "" {
+		t.Skip("CONTENTBLOCK_LISTS not set")
+	}
+	out := map[string][]byte{}
+	for _, n := range []string{"easylist", "easyprivacy"} {
+		b, err := os.ReadFile(filepath.Join(dir, n+".txt"))
+		if err != nil {
+			t.Skip(err)
+		}
+		out[n] = b
+	}
+	return out
+}
+
+func buildReal(t testing.TB) (*Engine, time.Duration) {
+	lists := realLists(t)
+	start := time.Now()
+	b := NewBuilder()
+	b.AddList("easylist", lists["easylist"])
+	b.AddList("easyprivacy", lists["easyprivacy"])
+	e := b.Build()
+	return e, time.Since(start)
+}
+
+type archReq struct {
+	r      Request
+	status int
+	bytes  int
+}
+
+// archiveRequests reads the recorded requests of a perfbench archive
+// with a request type guessed from the response Content-Type.
+func archiveRequests(t testing.TB, path string) (string, []archReq) {
+	z, err := zip.OpenReader(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	var meta struct {
+		URL     string `json:"url"`
+		Entries []struct {
+			Method string              `json:"method"`
+			URL    string              `json:"url"`
+			Status int                 `json:"status"`
+			Header map[string][]string `json:"header"`
+			Body   string              `json:"body"`
+			Size   int                 `json:"size"`
+		} `json:"entries"`
+	}
+	for _, f := range z.File {
+		if f.Name == "meta.json" {
+			rc, _ := f.Open()
+			json.NewDecoder(rc).Decode(&meta)
+			rc.Close()
+		}
+	}
+	sizes := map[string]int{}
+	for _, f := range z.File {
+		sizes[f.Name] = int(f.UncompressedSize64)
+	}
+	pu, _ := url.Parse(meta.URL)
+	page := strings.ToLower(pu.Hostname())
+	pageSite, _ := publicsuffix.EffectiveTLDPlusOne(page)
+	var out []archReq
+	for _, en := range meta.Entries {
+		u, err := url.Parse(en.URL)
+		if err != nil || en.URL == meta.URL {
+			continue
+		}
+		if strings.Contains(u.Host, "google.com") && strings.HasPrefix(u.Path, "/time/") || strings.Contains(u.Host, "update.googleapis") {
+			continue // Chromium's own background requests
+		}
+		ct := ""
+		if v := en.Header["Content-Type"]; len(v) > 0 {
+			ct = strings.ToLower(v[0])
+		}
+		typ := TypeOther
+		switch {
+		case strings.Contains(ct, "javascript") || strings.Contains(ct, "ecmascript"):
+			typ = TypeScript
+		case strings.Contains(ct, "css"):
+			typ = TypeStylesheet
+		case strings.HasPrefix(ct, "image/"):
+			typ = TypeImage
+		case strings.HasPrefix(ct, "font/") || strings.Contains(ct, "font"):
+			typ = TypeFont
+		case strings.Contains(ct, "html"):
+			typ = TypeSubdocument
+		case strings.Contains(ct, "json") || strings.Contains(ct, "xml") || strings.HasPrefix(ct, "text/plain"):
+			typ = TypeXHR
+		case strings.HasPrefix(ct, "video/") || strings.HasPrefix(ct, "audio/"):
+			typ = TypeMedia
+		}
+		if en.Method == "POST" {
+			typ = TypeXHR
+		}
+		host := strings.ToLower(u.Hostname())
+		third := !(host == pageSite || strings.HasSuffix(host, "."+pageSite))
+		out = append(out, archReq{r: Request{URL: en.URL, Type: typ, SourceHost: page, ThirdParty: third}, status: en.Status})
+	}
+	return meta.URL, out
+}
+
+func TestRealListsStats(t *testing.T) {
+	runtime.GC()
+	var m0, m1 runtime.MemStats
+	runtime.ReadMemStats(&m0)
+	e, dur := buildReal(t)
+	runtime.GC()
+	runtime.ReadMemStats(&m1)
+	st := e.Stats()
+	t.Logf("build: %v; %+v", dur, st)
+	t.Logf("heap after build (live, incl. builder garbage collected): %.1f MiB", float64(int64(m1.HeapAlloc)-int64(m0.HeapAlloc))/(1<<20))
+	data := e.Encode("x")
+	t.Logf("encoded: %.2f MiB", float64(len(data))/(1<<20))
+	e = nil
+	runtime.GC()
+	runtime.ReadMemStats(&m0)
+	start := time.Now()
+	d, _, err := Decode(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec := time.Since(start)
+	runtime.GC()
+	runtime.ReadMemStats(&m1)
+	t.Logf("decode: %v; decoded engine heap: %.1f MiB", dec, float64(int64(m1.HeapAlloc)-int64(m0.HeapAlloc))/(1<<20))
+	start = time.Now()
+	sheet, _ := d.genericSheet()
+	t.Logf("generic sheet: %d rules, parsed in %v", len(sheet.Rules), time.Since(start))
+	runtime.KeepAlive(d)
+}
+
+func TestRealArchives(t *testing.T) {
+	arch := os.Getenv("CONTENTBLOCK_ARCHIVES")
+	if arch == "" {
+		t.Skip("CONTENTBLOCK_ARCHIVES not set")
+	}
+	e, _ := buildReal(t)
+	for _, p := range strings.Split(arch, ",") {
+		page, reqs := archiveRequests(t, p)
+		blocked := map[ReqType]int{}
+		total := map[ReqType]int{}
+		hosts := map[string]int{}
+		nb := 0
+		for _, r := range reqs {
+			total[r.r.Type]++
+			if d := e.Check(&r.r); d.Blocked {
+				blocked[r.r.Type]++
+				nb++
+				u, _ := url.Parse(r.r.URL)
+				hosts[u.Hostname()]++
+			}
+		}
+		var hs []string
+		for h, n := range hosts {
+			hs = append(hs, h+"="+itoa(n))
+		}
+		sort.Strings(hs)
+		var types []string
+		for typ, n := range total {
+			types = append(types, typ.String()+":"+itoa(blocked[typ])+"/"+itoa(n))
+		}
+		sort.Strings(types)
+		t.Logf("%s (%s): %d of %d requests blocked; by type %v", filepath.Base(p), page, nb, len(reqs), types)
+		if len(hs) > 40 {
+			hs = hs[:40]
+		}
+		t.Logf("  blocked hosts: %s", strings.Join(hs, " "))
+	}
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b []byte
+	for n > 0 {
+		b = append([]byte{byte('0' + n%10)}, b...)
+		n /= 10
+	}
+	return string(b)
+}
+
+func BenchmarkRealCheck(b *testing.B) {
+	arch := os.Getenv("CONTENTBLOCK_ARCHIVES")
+	if arch == "" {
+		b.Skip("CONTENTBLOCK_ARCHIVES not set")
+	}
+	e, _ := buildReal(b)
+	var reqs []Request
+	for _, p := range strings.Split(arch, ",") {
+		_, rs := archiveRequests(b, p)
+		for _, r := range rs {
+			reqs = append(reqs, r.r)
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		e.Check(&reqs[i%len(reqs)])
+	}
+}
+
+func BenchmarkRealBuild(b *testing.B) {
+	lists := realLists(b)
+	for i := 0; i < b.N; i++ {
+		bl := NewBuilder()
+		bl.AddList("easylist", lists["easylist"])
+		bl.AddList("easyprivacy", lists["easyprivacy"])
+		bl.Build()
+	}
+}
+
+func BenchmarkRealDecode(b *testing.B) {
+	e, _ := buildReal(b)
+	data := e.Encode("x")
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		Decode(data)
+	}
+}
+
+func TestRealBuckets(t *testing.T) {
+	e, _ := buildReal(t)
+	ix := &e.idx[idxBlock]
+	type bk struct {
+		n  int
+		ex string
+	}
+	var bs []bk
+	for s := range ix.tokKeys {
+		n := int(ix.tokOff[s+1] - ix.tokOff[s])
+		if n > 0 {
+			bs = append(bs, bk{n, e.pattern(&e.filters[ix.tokIDs[ix.tokOff[s]]])})
+		}
+	}
+	sort.Slice(bs, func(i, j int) bool { return bs[i].n > bs[j].n })
+	for _, b := range bs[:min(20, len(bs))] {
+		t.Logf("%5d %s", b.n, b.ex)
+	}
+	t.Logf("buckets %d, noTok %d", len(bs), len(ix.noTok))
+	for _, id := range ix.noTok {
+		t.Logf("notok: %q", e.pattern(&e.filters[id]))
+	}
+}

@@ -5,7 +5,6 @@ import (
 	"unicode"
 
 	"browser/engine"
-	"browser/gfx"
 	"browser/internal/geom"
 	"browser/platform"
 )
@@ -64,8 +63,9 @@ func (b *Browser) dialogHandler(t *tab) func(engine.DialogRequest) engine.Dialog
 			}
 			d.caret = len(d.input)
 		}
+		h := t.owner() // the window that shows the tab now (windows.go)
 		select {
-		case b.ui <- func() { b.showDialog(t, d) }: // never dropped (b.post may drop)
+		case h.ui <- func() { h.showDialog(t, d) }: // never dropped (b.post may drop)
 		case <-req.Closed:
 			return engine.DialogResult{Abort: true}
 		}
@@ -258,9 +258,9 @@ func (b *Browser) paintDialog(t *tab) {
 	d := t.dialog
 	p := b.painter(b.buf)
 	area := geom.Rect{Min: geom.Pt(0, float64(b.ch)/b.scale), Max: geom.Pt(b.uiW(), b.uiH())}
-	p.rect(area, gfx.SolidRGBA(0, 0, 0, 70))
+	p.rect(area, colScrim)
 	l := b.dialogLayout(p, d)
-	p.round(l.box.Inset(-1, -1, -1, -1), 9, gfx.SolidRGBA(0, 0, 0, 60))
+	p.round(l.box.Inset(-1, -1, -1, -1), 9, colDialogShadow)
 	p.round(l.box, 8, colField)
 	x := l.box.Min.X + dialogPad
 	inner := l.box.W() - 2*dialogPad

@@ -1,0 +1,40 @@
+{
+  "pages": [
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 39,
+      "first": "Head A Head B Head C",
+      "last": "Foot A Foot B Foot C",
+      "first_y": 55,
+      "last_y": 1005
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 39,
+      "first": "Head A Head B Head C",
+      "last": "Foot A Foot B Foot C",
+      "first_y": 55,
+      "last_y": 1005
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 39,
+      "first": "Head A Head B Head C",
+      "last": "Foot A Foot B Foot C",
+      "first_y": 55,
+      "last_y": 1005
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 11,
+      "first": "Head A Head B Head C",
+      "last": "Foot A Foot B Foot C",
+      "first_y": 55,
+      "last_y": 305
+    }
+  ]
+}

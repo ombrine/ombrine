@@ -279,7 +279,7 @@ main{max-width:680px;padding:8px 24px 32px}
 .err{color:#a00}
 .more{font-size:15px}
 footer{color:#777;font-size:12px;padding:0 24px 24px}
-</style></head><body>
+` + internalDarkCSS + `</style></head><body>
 <header><form action="about:search" method="get"><input type="text" name="q" value="{{.Q}}" autofocus><input type="submit" value="Search"></form></header>
 <main>
 {{if .Err}}<p class="err">Search failed: {{.Err}}</p>{{end}}

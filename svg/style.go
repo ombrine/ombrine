@@ -531,6 +531,9 @@ func (st *styler) compute(n *dom.Node, parent *css.ComputedStyle) *css.ComputedS
 			}
 		}
 	}
+	if st.r != nil && st.r.ForcedColors {
+		cs = st.r.ForcedColorsPass(n, cs, parent) // style/forced.go
+	}
 	if len(st.cache) > 1<<20 {
 		st.cache = map[styleKey]*css.ComputedStyle{}
 	}

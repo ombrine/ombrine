@@ -49,6 +49,12 @@ type Stream struct {
 	err    error
 	buf    []byte
 
+	// ft is the fetch timeout of a streamed navigation (download.go);
+	// strictEOF: a truncated body ends with io.ErrUnexpectedEOF
+	// (downloads), not io.EOF
+	ft        *fetchTimer
+	strictEOF bool
+
 	// cache store at the end (nil: not cached)
 	store func(body []byte)
 	acc   []byte
@@ -208,6 +214,11 @@ func (s *Stream) Next() ([]byte, error) {
 				s.store(s.acc)
 			}
 			err = io.EOF
+			if truncated && s.strictEOF {
+				err = io.ErrUnexpectedEOF
+			}
+		} else {
+			err = s.ft.timeoutErr(err)
 		}
 		s.err = err
 		s.acc = nil

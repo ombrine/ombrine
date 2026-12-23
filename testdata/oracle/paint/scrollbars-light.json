@@ -1,0 +1,8 @@
+{
+  "title": "classic scrollbars of overflow: scroll / auto boxes in a light page",
+  "scrollbars": true,
+  "probes": [
+    {"pixels": true, "clip": [0, 0, 380, 180]},
+    {"js": "[document.getElementById('v').clientWidth, document.getElementById('a').clientWidth]"}
+  ]
+}

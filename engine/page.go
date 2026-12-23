@@ -21,10 +21,12 @@ import (
 	"sync/atomic"
 	"time"
 
+	"browser/download"
 	"browser/gfx/text"
 	"browser/netload"
 	"browser/platform"
 	"browser/profile"
+	"browser/profile/vault"
 )
 
 // Sandbox is a sandboxing flag set for a top-level browsing context
@@ -68,6 +70,17 @@ type Config struct {
 	// ForcedDark starts the page in forced dark reading mode (see
 	// SetForcedDark).
 	ForcedDark bool
+	// PrefersDark starts the page with prefers-color-scheme: dark (the
+	// browser's dark theme; see SetPrefersDark in colorscheme.go).
+	PrefersDark bool
+	// ClassicScrollbars lays the page out with classic scrollbars even
+	// when layout.ScrollbarSize was zeroed for the process (oracle cases
+	// about scrollbars; layout.Viewport.ClassicScrollbars).
+	ClassicScrollbars bool
+	// MediaPrefs are the initial accessibility media preferences
+	// (prefers-reduced-motion, prefers-contrast, forced-colors; see
+	// SetMediaPrefs).
+	MediaPrefs MediaPrefs
 
 	// OnFrame receives a finished frame in device pixels. img is only
 	// valid during the call (copy what you need); dirty is the changed
@@ -123,6 +136,12 @@ type Config struct {
 	// bar, which may show a pending navigation's URL. nil: the Fullscreen
 	// API is disabled (document.fullscreenEnabled is false).
 	OnFullscreen func(on bool, origin string)
+	// OnAudible reports (from any goroutine) when the page starts or
+	// stops producing sound: media elements or Web Audio contexts writing
+	// non-silent samples, with a 2 s hold-off before "not audible", as
+	// Chromium's tab audio indicator. It keeps reporting while the page
+	// is muted (SetAudioMuted). nil: not reported (media_audio.go).
+	OnAudible func(audible bool)
 	// OnCaretRect reports the caret rectangle of the focused editable
 	// element in device pixels of the page viewport (IME placement); ok
 	// is false when no editable element has focus. Deduplicated.
@@ -130,6 +149,44 @@ type Config struct {
 	// OnFavicon receives the decoded favicon (at most 64x64) of the
 	// top-level document, nil when a new document has none (yet).
 	OnFavicon func(img image.Image)
+
+	// Spell checks editable fields (spellcheck.go); nil: no checking.
+	Spell SpellChecker
+	// OnContextMenu asks the UI to show the context menu for a right
+	// click the page did not cancel (contextmenu.go); nil: no menu.
+	OnContextMenu func(m ContextMenu)
+
+	// Password manager and form autofill (autofill.go). Vault is the
+	// profile's password/address store; nil disables autofill and
+	// saving (private profiles, headless). OnPasswordOffer asks the UI
+	// to offer saving or updating a submitted login; OnPasswordState
+	// reports the key-icon state of the top-level document;
+	// OnOpenInternal opens a browser page (about:passwords) in a new
+	// tab for the dropdown's "Manage passwords…" row.
+	Vault           *vault.Vault
+	OnPasswordOffer func(o PasswordOffer)
+	OnPasswordState func(s PasswordState)
+	OnOpenInternal  func(url string)
+	// OnPrint asks the UI to open its print dialog (window.print(), see
+	// print.go). nil: window.print() does nothing.
+	OnPrint func()
+	// OnFind receives find-in-page results (Page.Find, find.go).
+	OnFind func(FindResult)
+
+	// Downloads receives the navigations that turn into downloads and the
+	// download links (downloads.go). nil: such responses show a "cannot
+	// display" page and download attributes are ignored.
+	Downloads *download.Manager
+	// OnDownloadInEmptyTab is called when the first navigation of a tab
+	// opened by a page became a download: the UI may close the empty tab
+	// (as Chromium does).
+	OnDownloadInEmptyTab func()
+
+	// OnContentBlocked reports the number of requests the content
+	// blocker (Loader.Blocker, a *contentblock.Service) refused for the
+	// current page so far, after each change (coalesced; see
+	// Page.ContentBlocking, contentblock.go).
+	OnContentBlocked func(blocked int)
 
 	// Tracer receives event-loop spans (performance tooling, trace.go).
 	// nil (the default) costs one nil check per span.
@@ -145,6 +202,10 @@ type Page struct {
 	ownLoader bool
 	fonts     *text.FontDB
 	fetch     *fetcher
+	// audioWarned: the "no audio output" console warning was given
+	// (media.go)
+	audioWarned bool
+	audio       pageAudio // audible state and tab mute (media_audio.go)
 
 	perfNext *navTimingData // navigation timing of the committing document (perftiming.go)
 
@@ -174,6 +235,8 @@ type Page struct {
 	discrete   int
 	// comp is the compositor-side scrolling state (compositor.go)
 	comp compositor
+	// cb is the content-blocking state (contentblock.go)
+	cb pageCB
 
 	running atomic.Pointer[docState] // for cross-goroutine Stop/interrupt
 	ab      pageAbandon              // Abandon (hang.go)
@@ -199,6 +262,13 @@ type Page struct {
 	scrolled bool // the top-level viewport scrolled (nothing else changed)
 	tiles    tileCache
 	direct   directCache // what a direct paint left in frame (damage.go)
+	vpc      vpCache     // what a tiled frame left in frame (vpcache.go)
+	// frameDmg: the device rectangle outside which this rendering step
+	// left frame as the previous step delivered it (frameDmgOK: known;
+	// present then diffs only inside it)
+	frameDmg   image.Rectangle
+	frameDmgOK bool
+	paintSeq   uint64 // rendering steps that painted into frame
 	// viewport layer captures for the compositor (compositor.go)
 	vlScratch, barScratch *image.RGBA
 	vlLast                vlCache
@@ -211,9 +281,12 @@ type Page struct {
 	status                string
 	frames                uint64
 	panics                int
-	busyUntil             time.Time // last time a task ran (idle detection)
-	hidden                bool      // page not visible (tab in background): animations pause
-	dark                  bool      // forced dark reading mode (dark.go)
+	busyUntil             time.Time  // last time a task ran (idle detection)
+	hidden                bool       // page not visible (tab in background): animations pause
+	dark                  bool       // forced dark reading mode (dark.go)
+	prefersDark           bool       // prefers-color-scheme: dark (colorscheme.go)
+	caretBrowse           bool       // caret browsing (F7, caretbrowse.go)
+	mediaPrefs            MediaPrefs // accessibility media preferences (mediaprefs.go)
 
 	// timer fairness (iterate): tasks run and time of the last timer pass
 	tasksSinceTimers int
@@ -228,6 +301,11 @@ type Page struct {
 	buckets *memBuckets // in-memory storage buckets (no profile, opaque top level; storagekey.go)
 
 	bf bfState // back/forward cache (bfcache.go)
+
+	af afPage // password manager state (autofill.go)
+
+	findSt findState // find in page (find.go)
+	ax     a11yState // accessibility tree (a11y.go)
 }
 
 // NewPage creates a page showing about:blank and starts its event loop.
@@ -243,6 +321,9 @@ func NewPage(cfg Config) *Page {
 	}
 	if cfg.ScriptTimeLimit <= 0 {
 		cfg.ScriptTimeLimit = defaultScriptTimeLimit
+	}
+	if cfg.Downloads != nil {
+		registerDownloadSettings.Do(func() { RegisterSettingsSection(downloadSettingsSection()) }) // downloadspage.go
 	}
 	ownLoader := cfg.Loader == nil
 	switch {
@@ -266,21 +347,23 @@ func NewPage(cfg Config) *Page {
 		cfg.Fonts = sharedFonts()
 	}
 	p := &Page{
-		cfg:       cfg,
-		loader:    cfg.Loader,
-		ownLoader: ownLoader,
-		fonts:     cfg.Fonts,
-		fetch:     newFetcher(cfg.Loader),
-		wake:      make(chan struct{}, 1),
-		quit:      make(chan struct{}),
-		done:      make(chan struct{}),
-		dark:      cfg.ForcedDark,
-		devW:      cfg.Width,
-		devH:      cfg.Height,
-		dpr:       cfg.DPR,
-		histIdx:   -1,
-		storage:   map[string]*memStorage{},
-		session:   map[string]*memStorage{},
+		cfg:         cfg,
+		loader:      cfg.Loader,
+		ownLoader:   ownLoader,
+		fonts:       cfg.Fonts,
+		fetch:       newFetcher(cfg.Loader),
+		wake:        make(chan struct{}, 1),
+		quit:        make(chan struct{}),
+		done:        make(chan struct{}),
+		dark:        cfg.ForcedDark,
+		prefersDark: cfg.PrefersDark,
+		mediaPrefs:  cfg.MediaPrefs,
+		devW:        cfg.Width,
+		devH:        cfg.Height,
+		dpr:         cfg.DPR,
+		histIdx:     -1,
+		storage:     map[string]*memStorage{},
+		session:     map[string]*memStorage{},
 	}
 	p.comp.p = p
 	go p.loop()
@@ -605,6 +688,7 @@ func (p *Page) Close() {
 	}
 	close(p.quit)
 	<-p.done
+	p.audio.stop(p.cfg.OnAudible) // media_audio.go
 }
 
 // loop is the page's event loop.

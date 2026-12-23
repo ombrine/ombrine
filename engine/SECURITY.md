@@ -313,6 +313,94 @@ checked by the host extension `WebSocketURL` (engine/profilewire.go;
 webapi must call it, see webapi/TODO.md). Headless and text modes never
 open the on-disk profile.
 
+### Saved passwords and form autofill (engine/autofill.go)
+
+The vault (`profile/vault`) is encrypted with AES-256-GCM (the whole
+payload, header as AAD); its data key is wrapped by the OS keyring, a
+PBKDF2 primary password, or kept in plaintext only after the user ticked a
+consent box on `about:passwords`. A file that fails authentication is
+"broken" and never overwritten until the user resets it (the old file is
+kept as `passwords.vault.bad`). Private profiles get a disabled vault.
+Every change of mode or primary password makes a fresh data key and
+deletes the previous keyring item. A plaintext-mode file (forgeable by
+anyone who can write the profile) is not opened while a keyring is
+available until the user confirms it on `about:passwords`, which moves it
+to the keyring; without any keyring a swap from a primary-password vault
+to a plaintext one cannot be authenticated (no secret to check it with),
+so the mode is shown on `about:passwords`. A wrong key from the keyring
+(header key check value) leaves the vault locked with "Try again", not
+broken. Keyring calls and PBKDF2 run outside the vault lock, keyring
+calls bounded by a timeout. The keyring item is readable by any program
+of the user's session (Secret Service, DPAPI): it protects against other
+users and offline copies of the profile, not against the user's own
+processes; a primary password does.
+
+Engine rules:
+
+* Only the **top-level** document of an http(s) **tuple origin** may use
+  saved logins and addresses: frames (same- or cross-origin), opaque
+  origins (data:, sandboxed, srcdoc), file:, view-source and internal
+  pages get nothing. Logins match by exact origin; same-site (PSL)
+  logins and http logins on the https page of the same host are listed
+  with their site but never picked automatically; https logins are never
+  offered to http pages.
+* **Nothing is filled before a user gesture**: the suggestion dropdown
+  opens only after a trusted mouse press on the field itself focused it
+  (a press elsewhere that moved focus there, e.g. through a
+  `delegatesFocus` host or a label, opens nothing) or a trusted ArrowDown
+  in it; script focus, `click()` and synthetic events do not open it.
+  The dropdown is drawn by the engine (not part of the DOM or the
+  accessibility tree); the page sees values only after the user picks a
+  row (input + change events, as for typing).
+* **The dropdown is seen before it is used** (Chromium's autofill popup
+  protections): it is shown only when it fits entirely inside the
+  viewport, for a focused field that is visible, uncovered and inside the
+  viewport, in a focused, visible window. Before every frame and every
+  pick it is checked again and closed (field blurred, hidden, covered or
+  scrolled away; window unfocused) or moved with its field. A pick, by
+  click or by Enter alike, needs the dropdown painted at its current place
+  for 500 ms (a move restarts the delay; key repeat never picks), and a
+  click pick needs the press and the release on the same row.
+* At fill time everything is checked again: same document, same origin,
+  field still connected, enabled and writable, and **visible**: box at
+  least 8×8 CSS px, visibility visible, accumulated opacity (opacity and
+  `filter: opacity()` of the field and its flat-tree ancestors) at least
+  0.5, legible text (not transparent, font size at least 6 px), within one
+  viewport of the visible area, no `clip: rect()` on a positioned box, no
+  tiny ancestor clipping its overflow, and a hit test across its middle
+  lands on it (or its `<label for>`), which catches overflow clipping,
+  `clip-path`, opaque elements on top and `z-index` below an opaque
+  background. Hidden companion fields (a hidden password next to a visible
+  username, hidden address fields next to the clicked one) stay empty.
+  (An opaque overlay with `pointer-events: none` is not seen by the hit
+  test; layout/TODO.md.)
+* Saving: only values the user typed (trusted edits, recorded before the
+  page's input handlers run) or the browser filled form a candidate;
+  values written by scripts are never offered, and a field script changed
+  between two user edits counts as script-written until the user empties
+  it. The dropdown rows are filtered by typed text only. A submission is
+  a form submission or script navigation (offer after the next top-level
+  load, unless that page shows an empty visible password field again:
+  failed sign-in), `pushState`, or removal of the typed password field
+  (SPA). `autocomplete=off` is ignored for passwords, honoured for
+  addresses; one-time-code fields are never saved or filled. The PDF
+  viewer's document-password prompt is not a sign-in form.
+* "Use a strong password" presaves the generated password only as a new
+  login: an existing login with that user name is never overwritten
+  without the "Update password?" bubble.
+* The save/update bubble (ui/passwords.go) does not take the keyboard when
+  it opens by itself (the page chooses when an offer fires): keys go on to
+  the page until the user clicks into it; its buttons and Enter ignore
+  input for 500 ms after it appears or changes. Saves run off the UI
+  goroutine.
+* `about:passwords` and `about:addresses` follow the profile-page rules
+  above (internal initiator + single-use token). Secret-carrying forms
+  are POSTed; the engine zeroes and drops the body before the history
+  entry is created, so reload, history and session restore never repeat
+  them. Passwords appear in the page only in the response to a
+  confirmation (and the primary password when one is set); export
+  needs the same and writes a new 0600 file (never overwrites).
+
 ## Re-audit findings N1–N9 (2026-12-22)
 
 Fixes for the independent re-audit. The probes are in
@@ -376,9 +464,13 @@ Chrome's model. Implemented in `internal/origin` (`FromURL`), `netload`
 - Protected paths (`netload/filepolicy.go`): page-initiated `file:` loads
   (subresources and frames of `file:` documents, links followed from them)
   never open anything under the profile directory (`Loader.ProtectedPaths`,
-  set by `profile.ConfigureLoader`; the default
-  `$XDG_DATA_HOME/browser-go` and `~/.local/share/browser-go` are always
-  protected), `/proc`, `/sys` or `/dev`. The path is checked lexically,
+  set by `profile.ConfigureLoader` with the profile and its disk cache;
+  the OS's default data and cache folders from `internal/appdirs` are
+  always protected: `$XDG_DATA_HOME/browser-go` / `~/.local/share/
+  browser-go` and `$XDG_CACHE_HOME/browser-go`, `~/Library/Application
+  Support/browser-go` and `~/Library/Caches/browser-go` on macOS,
+  `%LOCALAPPDATA%\browser-go` on Windows, plus the older
+  `~/.local/share` location everywhere), `/proc`, `/sys` or `/dev`. The path is checked lexically,
   again after resolving every symlink (`..`, symlinked directories, links
   to links, `/proc/self/root`, `/proc/self/cwd`), and after opening the
   opened file must be the checked one (`os.SameFile`), so a symlink swapped
@@ -646,3 +738,74 @@ Not counted: parsed SVG image documents, SMIL canvas rasters, canvas
 patterns and ImageBitmaps that hold discarded bitmaps, glyph caches and
 parsed font tables. A WOFF2 file is decompressed (at most 64 MiB) before
 the budget check (gfx/text request in engine/TODO.md).
+
+## Accessibility tree and platform bridges (engine/a11y.go, a11y, platform/atspi)
+
+A page controls the size and shape of its accessibility tree, and an
+assistive-technology bus peer controls what is asked of it; both are
+untrusted.
+
+- Off by default: the tree is built only while a `Mirror` is attached,
+  which the ui does only while an assistive technology has talked to the
+  bridge (`Hub.Active`).
+- Building (`a11y/axtree`) is bounded: at most 200k nodes and depth 512 per
+  page, a per-update work budget, accessible-name computation capped at
+  4000 visited nodes and 16 KiB per name, at most 64 IDREFs per relation,
+  rebuilds rate-limited to one per 40 ms on the page loop.
+- Published trees (`a11y.Mirror`) cap nodes (400k), children per node
+  (100k) and strings (1 MiB); malformed updates are applied best-effort,
+  never panic.
+- Actions from a bridge (`Mirror.Do`) only post work to the page loop;
+  unknown node ids are refused, strings over 1 MiB are refused, and an
+  action does what a user's click, focus or typing could do, through the
+  same code paths (no script injection, no navigation that a click could
+  not cause). Text geometry queries wait at most 300 ms for the page loop.
+- AT-SPI (`platform/atspi`): object paths are parsed strictly, every
+  offset, index and count from the bus is clamped, replies are bounded
+  (children 64k, text 1 MiB, collection results 10k after at most 200k
+  visited objects, relation targets 256), method calls are served one at
+  a time by the D-Bus client with its own message limits, and events are
+  queued (bounded, dropped when full) so a slow bus never blocks a page.
+  `NO_AT_BRIDGE=1` (or `BROWSER_NO_A11Y=1` in the ui) disables the bridge.
+
+## PDF viewer (engine/pdfview.go, pdfread, pdfrender, pdffont)
+
+PDFs are parsed and rendered in-process (Chrome isolates PDFium in a
+separate process; we have no process isolation), so memory safety and
+resource bounds are the defence, as for the image decoders.
+
+- No JavaScript, ever: the viewer document is built by the engine with
+  scripting disabled and no script window (like internal pages), so
+  neither the PDF nor a same-origin opener or parent can run script in
+  it. PDF actions are parsed into links only (URI, GoTo, named page
+  actions); JavaScript, Launch, SubmitForm, ImportData, GoToE, Rendition
+  and the like are never represented. Link URIs are limited to http(s)
+  and mailto; internal destinations become `#page=` fragments.
+- Toolbar, page box, password prompt: handled by the engine on trusted
+  activation and implicit submission only; script-dispatched events do
+  nothing (TestPDFViewerUntrustedClickIgnored).
+- Text from the PDF enters the DOM as text nodes and escaped attributes
+  only (title, outline, text layer).
+- Budgets per render (pdfread.Budget): 20 M operators, 256 MiB decoded
+  stream bytes (128 MiB for text extraction; checked while inflating),
+  64 M image pixels, 2000 fonts, a 60 s deadline, and an interrupt
+  polled every 4096 operators that fires when the page is no longer
+  wanted or the document goes away. Recursion (forms, patterns, Type 3
+  glyphs, soft masks, annotation appearances) is capped at depth 12,
+  page trees and outlines at depth 64 with cycle detection, xref chains
+  at 1024 sections, objects at 4 M, PostScript calculator programs at
+  64 K tokens with a 100-entry stack and no loops, sampled functions at
+  4 M samples, CMaps at 128 K entries, tiling cells at 4 M pixels, mesh
+  shadings per budget. CCITT, JBIG2 and JPX decoders check output sizes
+  before allocating. Font programs: pdffont caps (64 MiB program, 65536
+  glyphs, charstring operation budgets).
+- Memory: page bitmaps are at most 16 M pixels (deeper zooms are
+  upscaled), at most two render workers, an LRU of 192 MiB of bitmaps per
+  viewer and a 96 MiB decoded-image cache per document. These are not
+  charged to the page image budget (imagebudget.go) yet.
+- Hostile structure is never fatal: broken xref tables are rebuilt by
+  scanning, damaged content streams render up to the damage, and every
+  render/text extraction recovers from panics into an error.
+- Fuzz targets: pdfread FuzzOpen/FuzzFilters/FuzzContent, pdfrender
+  FuzzRender/FuzzPSCalculator/FuzzCMap, plus the pdffont, ccitt, jbig2
+  and jpx targets.

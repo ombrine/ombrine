@@ -32,7 +32,13 @@ func (t *Tree) docRectOf(b *Box, r geom.Rect, gen int) geom.Rect {
 	if b.sp == nil {
 		return r
 	}
-	return b.sp.worldMatrix(gen).TransformRect(r)
+	m := b.sp.worldMatrix(gen)
+	if m.A == 1 && m.B == 0 && m.C == 0 && m.D == 1 {
+		// a translation (scroll offsets, no transform): the common case
+		// of script rect queries
+		return r.Translate(m.E, m.F)
+	}
+	return m.TransformRect(r)
 }
 
 // BorderBox returns the border box of n's first box in document coordinates
@@ -152,7 +158,8 @@ func inlineClientRects(b *Box) []geom.Rect {
 			}
 		}
 		c := it.box
-		r := geom.RectXYWH(x0, c.ay-c.relY, w, c.H)
+		_, ry := c.rel()
+		r := geom.RectXYWH(x0, c.ay-ry, w, c.H)
 		if n := len(blocks); n > 0 && !lineBetween(lineTops, blocks[n-1].Max.Y, r.Min.Y) {
 			blocks[n-1] = blocks[n-1].Union(r)
 			continue
@@ -256,7 +263,11 @@ func (t *Tree) Offset(n *dom.Node) (parent *dom.Node, r geom.Rect) {
 		r := verticalToPhysical(b, geom.RectXYWH(x, y, w, h))
 		x, y, w, h = r.Min.X, r.Min.Y, r.W(), r.H()
 	}
-	if t.doc != nil && (n == t.doc.Body() || n == t.doc.DocumentElement()) || b.fixed {
+	var body *dom.Node
+	if t.doc != nil {
+		body = t.doc.Body()
+	}
+	if t.doc != nil && (n == body || n == t.doc.DocumentElement()) || b.fixed {
 		return nil, geom.RectXYWH(x, y, w, h)
 	}
 	var pb *Box
@@ -273,7 +284,7 @@ func (t *Tree) Offset(n *dom.Node) (parent *dom.Node, r geom.Rect) {
 			pb = p
 			break
 		}
-		if t.doc != nil && pn == t.doc.Body() {
+		if body != nil && pn == body {
 			pb = p
 			break
 		}
@@ -281,7 +292,7 @@ func (t *Tree) Offset(n *dom.Node) (parent *dom.Node, r geom.Rect) {
 	if pb == nil {
 		return nil, geom.RectXYWH(x, y, w, h)
 	}
-	if t.doc != nil && pb.Node == t.doc.Body() && !pb.isPositioned() {
+	if body != nil && pb.Node == body && !pb.isPositioned() {
 		return pb.Node, geom.RectXYWH(x, y, w, h)
 	}
 	if pb.kind == kindTableWrapper {
@@ -310,7 +321,7 @@ func inVerticalRoot(b *Box) bool {
 func verticalToPhysical(b *Box, r geom.Rect) geom.Rect {
 	for a, n := b.Parent, 0; a != nil && n < 100000; a, n = a.Parent, n+1 {
 		if a.vert != vertNone {
-			m := geom.Translate(a.ax, a.ay).Mul(a.vmat).Mul(geom.Translate(-a.ax, -a.ay))
+			m := geom.Translate(a.ax, a.ay).Mul(a.vmat()).Mul(geom.Translate(-a.ax, -a.ay))
 			r = m.TransformRect(r)
 		}
 	}
@@ -383,7 +394,8 @@ func blockInInlineAt(b *Box, p geom.Point) *Box {
 			continue
 		}
 		_, oy := inlineOrigin(c, b)
-		oy -= c.relY
+		_, ry := c.rel()
+		oy -= ry
 		if p.Y < oy-c.margin.Top || p.Y >= oy+c.H+c.margin.Bottom {
 			continue
 		}
@@ -558,10 +570,10 @@ func (t *Tree) GridTracks(n *dom.Node) (cols, rows []float64, ok bool) {
 		return nil, nil, false
 	}
 	b := t.boxOf[n]
-	if b == nil || b.kind != kindGrid || b.gridCols == nil && b.gridRows == nil {
+	if b == nil || b.kind != kindGrid || b.grid == nil || b.grid.cols == nil && b.grid.rows == nil {
 		return nil, nil, false
 	}
-	return append([]float64(nil), b.gridCols...), append([]float64(nil), b.gridRows...), true
+	return append([]float64(nil), b.grid.cols...), append([]float64(nil), b.grid.rows...), true
 }
 
 // GridLineNames returns the names the track lists give to each line of
@@ -572,10 +584,10 @@ func (t *Tree) GridLineNames(n *dom.Node) (cols, rows [][]string, ok bool) {
 		return nil, nil, false
 	}
 	b := t.boxOf[n]
-	if b == nil || b.kind != kindGrid || b.gridCols == nil && b.gridRows == nil {
+	if b == nil || b.kind != kindGrid || b.grid == nil || b.grid.cols == nil && b.grid.rows == nil {
 		return nil, nil, false
 	}
-	return b.gridColNames, b.gridRowNames, true
+	return b.grid.colNames, b.grid.rowNames, true
 }
 
 // GridSubgridAxes reports whether grid container n is laid out as a
@@ -587,10 +599,10 @@ func (t *Tree) GridSubgridAxes(n *dom.Node) (cols, rows bool) {
 		return false, false
 	}
 	b := t.boxOf[n]
-	if b == nil || b.kind != kindGrid || b.subgrid == nil || b.abspos || b.Parent == nil || b.Parent.kind != kindGrid {
+	if b == nil || b.kind != kindGrid || b.subgridOf() == nil || b.abspos || b.Parent == nil || b.Parent.kind != kindGrid {
 		return false, false
 	}
-	sg, cs := b.subgrid, b.Style
+	sg, cs := b.subgridOf(), b.Style
 	cols = sg.Cols != nil && len(sg.Cols.Names) >= 2 && cs.GridTemplateColumns.Subgrid
 	rows = sg.Rows != nil && len(sg.Rows.Names) >= 2 && cs.GridTemplateRows.Subgrid
 	return cols, rows

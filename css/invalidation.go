@@ -38,6 +38,39 @@ type FeatureFilter struct {
 	ids     map[string]struct{}
 	tags    map[string]struct{}
 	attrs   map[string]struct{}
+	// names has the bit featBit of every name of the four sets (a
+	// one-hash bloom filter, MayHave)
+	names [4]uint64
+}
+
+// featBit is a cheap hash of s, insensitive to ASCII case, in [0, 256):
+// it reads the length and three bytes only, so that rejecting an element
+// feature costs less than a map lookup (which hashes the whole string).
+func featBit(s string) uint {
+	n := len(s)
+	if n == 0 {
+		return 0
+	}
+	h := uint32(n)*0x9e3779b1 ^ uint32(s[0]|0x20)*0x85ebca77 ^ uint32(s[n-1]|0x20)*0xc2b2ae3d ^ uint32(s[n/2]|0x20)*0x27d4eb2f
+	h ^= h >> 15
+	h *= 0x2c1b3c6d
+	return uint(h >> 24)
+}
+
+// MayHave reports whether name, a class, id, local name or attribute name
+// in any ASCII case, may be in one of the filter's sets: false means
+// HasClass, HasID, HasTag and HasAttr all answer false for it and for
+// its ASCII lowercase form. (Not meaningful for All filters.)
+func (f *FeatureFilter) MayHave(name string) bool {
+	b := featBit(name)
+	return f.names[b>>6]&(1<<(b&63)) != 0
+}
+
+// add adds k (and its ASCII lowercase form) to the set m of f.
+func (f *FeatureFilter) add(m *map[string]struct{}, k string) {
+	addKey(m, k)
+	b := featBit(k)
+	f.names[b>>6] |= 1 << (b & 63)
 }
 
 // All reports whether the filter selects every element.
@@ -171,19 +204,20 @@ func (f *FeatureFilter) merge(o *FeatureFilter) {
 	}
 	if f.all {
 		f.classes, f.ids, f.tags, f.attrs = nil, nil, nil, nil
+		f.names = [4]uint64{}
 		return
 	}
 	for k := range o.classes {
-		addKey(&f.classes, k)
+		f.add(&f.classes, k)
 	}
 	for k := range o.ids {
-		addKey(&f.ids, k)
+		f.add(&f.ids, k)
 	}
 	for k := range o.tags {
-		addKey(&f.tags, k)
+		f.add(&f.tags, k)
 	}
 	for k := range o.attrs {
-		addKey(&f.attrs, k)
+		f.add(&f.attrs, k)
 	}
 }
 
@@ -486,13 +520,13 @@ func subjectFilter(c *compound) FeatureFilter {
 		x := &c.simples[i]
 		switch x.kind {
 		case skType:
-			addKey(&ff.tags, x.name)
+			ff.add(&ff.tags, x.name)
 		case skID:
-			addKey(&ff.ids, x.name)
+			ff.add(&ff.ids, x.name)
 		case skClass:
-			addKey(&ff.classes, x.name)
+			ff.add(&ff.classes, x.name)
 		case skAttr:
-			addKey(&ff.attrs, x.name)
+			ff.add(&ff.attrs, x.name)
 		}
 	}
 	if len(ff.tags) == 0 && len(ff.ids) == 0 && len(ff.classes) == 0 && len(ff.attrs) == 0 {
@@ -1277,18 +1311,18 @@ func subjectIns(c *compound, ff *FeatureFilter, depth int) bool {
 		x := &c.simples[i]
 		switch x.kind {
 		case skType:
-			addKey(&ff.tags, x.name)
+			ff.add(&ff.tags, x.name)
 			found = true
 		case skID:
-			addKey(&ff.ids, x.name)
+			ff.add(&ff.ids, x.name)
 			found = true
 		case skClass:
-			addKey(&ff.classes, x.name)
+			ff.add(&ff.classes, x.name)
 			found = true
 		case skAttr:
-			addKey(&ff.attrs, asciiLower(x.name))
+			ff.add(&ff.attrs, asciiLower(x.name))
 			if x.nameRaw != "" {
-				addKey(&ff.attrs, asciiLower(x.nameRaw))
+				ff.add(&ff.attrs, asciiLower(x.nameRaw))
 			}
 			found = true
 		case skPseudoClass:
@@ -1328,18 +1362,18 @@ func (f *RuleFeatureSet) hasArgSimple(x *simple, depth int) bool {
 	}
 	switch x.kind {
 	case skType:
-		addKey(&f.hasArgs.tags, x.name)
+		f.hasArgs.add(&f.hasArgs.tags, x.name)
 		return true
 	case skID:
-		addKey(&f.hasArgs.ids, x.name)
+		f.hasArgs.add(&f.hasArgs.ids, x.name)
 		return true
 	case skClass:
-		addKey(&f.hasArgs.classes, x.name)
+		f.hasArgs.add(&f.hasArgs.classes, x.name)
 		return true
 	case skAttr:
-		addKey(&f.hasArgs.attrs, asciiLower(x.name))
+		f.hasArgs.add(&f.hasArgs.attrs, asciiLower(x.name))
 		if x.nameRaw != "" {
-			addKey(&f.hasArgs.attrs, asciiLower(x.nameRaw))
+			f.hasArgs.add(&f.hasArgs.attrs, asciiLower(x.nameRaw))
 		}
 		return true
 	case skUniversal, skHasAnchor:

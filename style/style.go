@@ -146,6 +146,15 @@ type Resolver struct {
 	// InvalidateStyles (or Invalidate) after changing it.
 	ForcedDark bool
 
+	// ForcedColors enables forced colors mode (forced.go): a
+	// post-cascade pass replacing author colors with ForcedPalette (nil:
+	// css.DefaultForcedPalette) for elements whose forced-color-adjust
+	// is auto. It takes precedence over ForcedDark. Call
+	// InvalidateStyles (or Invalidate) after changing either.
+	ForcedColors  bool
+	ForcedPalette *css.ForcedPalette
+	forcedRoot    *css.ComputedStyle // root style with a synthesized Canvas background (forced.go)
+
 	tryCache map[tryKey]tryEntry // position-try styles (anchor.go)
 
 	version  uint64 // doc.Version the cache corresponds to
@@ -193,6 +202,10 @@ type Resolver struct {
 	styleCache    map[*dom.Node]styleSheetEntry
 	sheetsVersion uint64
 	extra         []*css.Stylesheet // e.g. adopted / injected sheets
+	metaScheme    struct {          // <meta name=color-scheme> sheet (metascheme.go)
+		value string
+		sheet *css.Stylesheet
+	}
 
 	// sheetNodeList caches StyleSheetNodes(Doc) (SheetNodes): valid
 	// while every mutation since it was built reached NoteMutation and
@@ -508,6 +521,9 @@ func (r *Resolver) collectSheets() {
 		}
 	}
 	sheets = append(sheets, r.extra...)
+	if ms := r.metaSchemeSheet(); ms != nil {
+		sheets = append([]*css.Stylesheet{ms}, sheets...)
+	}
 	r.authorSheets = sheets
 	r.sheetDiff.doc = sheets
 	r.sheetDiff.scopes = nil
@@ -678,7 +694,7 @@ func (r *Resolver) style(n *dom.Node, _ int) *css.ComputedStyle {
 			}
 			return parent
 		}
-		cs := r.reuse(e, r.computeOne(e, parent))
+		cs := r.computeReuse(e, parent)
 		r.cache[e] = cs
 		parent = cs
 	}
@@ -686,24 +702,50 @@ func (r *Resolver) style(n *dom.Node, _ int) *css.ComputedStyle {
 }
 
 // keepPrev records every cached style as dropped (see prev), before a
-// full flush empties the cache.
+// full flush empties the cache. Elements no longer in the document (a
+// change no mutation record described removed them) are left out, so
+// that the kept map does not keep detached subtrees alive.
 func (r *Resolver) keepPrev() {
 	if len(r.cache) == 0 {
 		return
 	}
-	if len(r.prev[0]) > 0 {
-		r.prev[1] = r.prev[0]
+	r.pruneDetached(r.cache)
+	// styles dropped since the last rotatePrev stay as young as the
+	// cached ones (merged, the smaller map into the larger; a cached
+	// style is newer than a dropped one of the same element)
+	if len(r.prev[0]) > len(r.cache) {
+		for n, cs := range r.cache {
+			r.prev[0][n] = cs
+		}
+		return
+	}
+	for n, cs := range r.prev[0] {
+		if _, ok := r.cache[n]; !ok {
+			r.cache[n] = cs
+		}
 	}
 	r.prev[0] = r.cache
 }
 
 // rotatePrev ages the dropped styles at the first sync after a document
-// change: those dropped before the previous such sync are forgotten.
+// change: those dropped before the previous such sync are forgotten, and
+// those of elements removed since are dropped now.
 func (r *Resolver) rotatePrev() {
 	if len(r.prev[0]) == 0 && len(r.prev[1]) == 0 {
 		return
 	}
+	r.pruneDetached(r.prev[0])
 	r.prev[1], r.prev[0] = r.prev[0], nil
+}
+
+// pruneDetached deletes the entries of elements that are not in the
+// document from m.
+func (r *Resolver) pruneDetached(m map[*dom.Node]*css.ComputedStyle) {
+	for n := range m {
+		if n.OwnerDocument != r.Doc || !n.IsConnected() {
+			delete(m, n)
+		}
+	}
 }
 
 // notePrev records the dropped style of element x (see prev).
@@ -714,10 +756,14 @@ func (r *Resolver) notePrev(x *dom.Node, cs *css.ComputedStyle) {
 	r.prev[0][x] = cs
 }
 
-// reuse returns the dropped style of e in place of its new style cs when
-// the two are equal (css.DiffStyles), with cs's dependencies merged in
-// (KeepDeps), as flushRestyle keeps the style of a restyled element.
-func (r *Resolver) reuse(e *dom.Node, cs *css.ComputedStyle) *css.ComputedStyle {
+// computeReuse computes the style of element e from its parent's style
+// and returns its dropped style (prev) in place of the new one when the
+// two are equal (css.DiffStyles), with the new style's dependencies
+// merged in (KeepDeps), as flushRestyle keeps the style of a restyled
+// element. The dropped style is reused without computing a new one when
+// the matched-properties cache says nothing it depends on changed
+// (css.Engine.ComputeReusing).
+func (r *Resolver) computeReuse(e *dom.Node, parent *css.ComputedStyle) *css.ComputedStyle {
 	var old *css.ComputedStyle
 	for i := range r.prev {
 		if o, ok := r.prev[i][e]; ok {
@@ -727,6 +773,7 @@ func (r *Resolver) reuse(e *dom.Node, cs *css.ComputedStyle) *css.ComputedStyle 
 			}
 		}
 	}
+	cs := r.computeOne(e, parent, old)
 	if old == nil || old == cs || cs == nil || css.DiffStyles(old, cs) != 0 {
 		return cs
 	}
@@ -735,14 +782,21 @@ func (r *Resolver) reuse(e *dom.Node, cs *css.ComputedStyle) *css.ComputedStyle 
 }
 
 // computeOne computes the style of element e from its parent's style.
-func (r *Resolver) computeOne(e *dom.Node, parent *css.ComputedStyle) *css.ComputedStyle {
-	cs := r.Engine.Compute(Element(e), r.inlineDecls(e), parent, css.PseudoNone)
+// old, if not nil, is e's previous style: it is returned (before the
+// Override hook) when the matched-properties cache can reuse it.
+func (r *Resolver) computeOne(e *dom.Node, parent, old *css.ComputedStyle) *css.ComputedStyle {
+	if r.postPass() {
+		old = nil // (the post pass decides per element at the root; keep it simple)
+	}
+	cs := r.Engine.ComputeReusing(Element(e), r.inlineDecls(e), parent, old)
 	if r.Override != nil {
 		if o := r.Override(e, cs); o != nil {
 			cs = o
 		}
 	}
-	if r.ForcedDark {
+	if r.ForcedColors {
+		cs = r.applyForced(e, cs, parent)
+	} else if r.ForcedDark {
 		cs = r.applyDark(e, cs)
 	}
 	return cs
@@ -771,7 +825,13 @@ func (r *Resolver) PseudoStyle(n *dom.Node, p css.PseudoElement) *css.ComputedSt
 	}
 	base := r.style(n, 0)
 	cs := r.Engine.Compute(Element(n), nil, base, p)
-	if r.ForcedDark && cs != nil && !r.darkSkip {
+	if r.ForcedColors && cs != nil && cs.ForcedColorAdjust == css.ForcedColorAdjustAuto {
+		kind := forcePlain
+		if p == css.PseudoPlaceholder {
+			kind = forceDisabled // placeholder text: GrayText
+		}
+		cs = forceColors(cs, base, kind, false, r.forcedPalette(), p)
+	} else if r.ForcedDark && cs != nil && !r.darkSkip {
 		cs = darken(cs)
 	}
 	if set == nil {

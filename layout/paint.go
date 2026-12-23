@@ -34,6 +34,7 @@ type painter struct {
 
 	sel      selRange // Tree.Selection resolved for this paint
 	selCache map[*dom.Node]selColors
+	hl       *hlIndex // Tree.Highlights resolved (nil: none)
 }
 
 type effect struct {
@@ -77,6 +78,7 @@ func (t *Tree) paintLayer(c *gfx.Canvas, dirty geom.Rect, lo, hi int, vp []bool,
 	if s := t.Selection; s != nil {
 		p.sel = t.resolveRange(s.StartNode, s.StartOffset, s.EndNode, s.EndOffset)
 	}
+	p.hl = t.highlights()
 	if !finiteRect(dirty) || dirty.Empty() {
 		p.dirty = geom.Rect{Min: geom.Pt(-1e7, -1e7), Max: geom.Pt(1e7, 1e7)}
 	}
@@ -436,9 +438,9 @@ func (p *painter) itemInk(it *ditem) (geom.Rect, bool) {
 		}
 	case dTableBorders:
 		// collapsed borders straddle the grid lines
-		if b := it.box; b != nil && b.tableRes != nil {
+		if b := it.box; b != nil && b.tableRes() != nil {
 			w := 0.0
-			for _, s := range b.tableRes.res.Borders {
+			for _, s := range b.tableRes().res.Borders {
 				w = math.Max(w, s.Width)
 			}
 			m += w

@@ -34,12 +34,14 @@ func (l *lctx) contentWidths(b *Box, cbW float64) (float64, float64) {
 	}
 	// cached per containing block width (keyed, so that results do not
 	// depend on the order of the queries: incremental.go)
-	if cbW < 0 {
-		if b.mmGen == l.gen {
-			return b.mmMin, b.mmMax
+	if m := b.mm; m != nil {
+		if cbW < 0 {
+			if m.gen == l.gen {
+				return m.min, m.max
+			}
+		} else if m.gen2 == l.gen && m.cbW2 == cbW {
+			return m.min2, m.max2
 		}
-	} else if b.mmGen2 == l.gen && b.mmCBW2 == cbW {
-		return b.mmMin2, b.mmMax2
 	}
 	mn, mx := l.contentWidthsUncached(b, cbW, -1)
 	l.storeMM(b, cbW, mn, mx)
@@ -197,10 +199,15 @@ func (l *lctx) contentWidthsUncached(b *Box, cbW, basisH float64) (float64, floa
 
 // storeMM caches b's intrinsic widths for containing block width cbW.
 func (l *lctx) storeMM(b *Box, cbW, mn, mx float64) {
+	m := b.mm
+	if m == nil {
+		m = &mmCache{}
+		b.mm = m
+	}
 	if cbW < 0 {
-		b.mmGen, b.mmMin, b.mmMax = l.gen, mn, mx
+		m.gen, m.min, m.max = l.gen, mn, mx
 	} else {
-		b.mmGen2, b.mmMin2, b.mmMax2, b.mmCBW2 = l.gen, mn, mx, cbW
+		m.gen2, m.min2, m.max2, m.cbW2 = l.gen, mn, mx, cbW
 	}
 }
 

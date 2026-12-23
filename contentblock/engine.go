@@ -1,0 +1,843 @@
+package contentblock
+
+import (
+	"regexp"
+	"sort"
+	"strings"
+	"sync/atomic"
+)
+
+// netFilter is one compiled network rule (16 bytes).
+type netFilter struct {
+	patOff uint32 // pattern bytes in Engine.arena
+	patLen uint16
+	types  ReqType
+	flags  uint16
+	re     uint16 // fRegex: index into Engine.res
+	dom    uint32 // 1 + offset of the domain list in Engine.domains; 0: none
+}
+
+// netIndex finds the candidate filters of a request.
+type netIndex struct {
+	hostKeys []uint64 // sorted hashes of host-only patterns
+	hostIDs  []uint32 // filter of each hostKeys entry
+	tokKeys  []uint32 // open-addressing table of token hashes (0: empty slot)
+	tokOff   []uint32 // len(tokKeys)+1: filters of slot i are tokIDs[tokOff[i]:tokOff[i+1]]
+	tokIDs   []uint32
+	noTok    []uint32 // filters without a usable token (checked for every request)
+}
+
+// Engine is a compiled, immutable filter set. Safe for concurrent use.
+type Engine struct {
+	arena   string      // pattern and selector bytes
+	filters []netFilter // every network filter
+	domains []uint64    // domain lists: header (nInclude<<32 | nExclude), then hashes
+	// idx: candidate indexes of the important, blocking and exception
+	// filters
+	idx [3]netIndex
+	// res holds the lazily compiled regex of each fRegex filter
+	// (netFilter.re)
+	res []atomic.Pointer[regexp.Regexp]
+
+	cos cosmeticSet
+
+	stats EngineStats
+}
+
+const (
+	idxImportant = iota
+	idxBlock
+	idxException
+)
+
+// EngineStats counts the rules of an engine.
+type EngineStats struct {
+	Network      int // network rules (all kinds)
+	Exceptions   int // of which @@ exceptions
+	HostOnly     int // of which bare host names
+	NoToken      int // of which without an index token
+	Cosmetic     int // cosmetic rules (selectors with their domains)
+	GenericKeyed int // generic cosmetic rules keyed by class or id
+	// GenericAttrKeyed: generic cosmetic rules keyed by an attribute
+	// (href host, rare attribute name)
+	GenericAttrKeyed int
+	GenericOther     int // generic cosmetic rules always injected
+	Specific         int // domain-specific cosmetic rules and exceptions
+	Ignored          int // unsupported or invalid rules skipped
+	ArenaBytes       int
+	ApproxMemBytes   int
+}
+
+// Stats returns rule counts.
+func (e *Engine) Stats() EngineStats { return e.stats }
+
+// pattern returns f's pattern (a substring of the arena: no copy).
+func (e *Engine) pattern(f *netFilter) string {
+	return e.arena[f.patOff : f.patOff+uint32(f.patLen)]
+}
+
+// Request is a request to check.
+type Request struct {
+	URL        string  // absolute URL
+	Type       ReqType // exactly one type bit
+	SourceHost string  // host of the document making the request (lower case)
+	ThirdParty bool    // the URL's site differs from the source document's
+	// DocAllowed: the page is allowlisted by a $document exception (only
+	// $important rules still block)
+	DocAllowed bool
+}
+
+// Decision is the outcome of Check.
+type Decision struct {
+	Blocked bool
+	// Filter is the pattern of the deciding rule ("" if none), for
+	// diagnostics.
+	Filter    string
+	Important bool
+	Exception bool // a blocking rule matched but an exception allowed it
+}
+
+// reqCtx is a request prepared for matching.
+type reqCtx struct {
+	r          *Request
+	url        string // lower-cased
+	orig       string // as given (match-case rules)
+	hostStart  int
+	hostEnd    int
+	host       string
+	tok        [maxURLTokens]uint32
+	nTok       int
+	srcHashes  [16]uint64 // hashes of SourceHost and its parent domains
+	nSrc       int
+	srcHashed  bool
+	hostHashes [16]uint64
+	nHost      int
+}
+
+// Check decides whether the request is blocked.
+func (e *Engine) Check(r *Request) Decision {
+	if e == nil || r.URL == "" {
+		return Decision{}
+	}
+	var c reqCtx
+	c.r = r
+	c.orig = r.URL
+	c.url = toLowerASCII(r.URL)
+	hs, he, ok := hostSpan(c.url)
+	if !ok {
+		return Decision{}
+	}
+	c.hostStart, c.hostEnd = hs, he
+	c.host = c.url[hs:he]
+	c.nTok = urlTokens(c.url, &c.tok)
+	c.nHost = hashSuffixes(c.host, &c.hostHashes)
+	if f, ok := e.find(&c, idxImportant); ok {
+		return Decision{Blocked: true, Important: true, Filter: e.pattern(f)}
+	}
+	if r.DocAllowed {
+		return Decision{}
+	}
+	f, ok := e.find(&c, idxBlock)
+	if !ok {
+		return Decision{}
+	}
+	if x, ok := e.find(&c, idxException); ok {
+		return Decision{Exception: true, Filter: e.pattern(x)}
+	}
+	return Decision{Blocked: true, Filter: e.pattern(f)}
+}
+
+// find returns the first filter of index k matching the request.
+func (e *Engine) find(c *reqCtx, k int) (*netFilter, bool) {
+	ix := &e.idx[k]
+	// host-only filters: one binary search per host suffix
+	if len(ix.hostKeys) > 0 {
+		for i := 0; i < c.nHost; i++ {
+			h := c.hostHashes[i]
+			for j := lowerBound(ix.hostKeys, h); j < len(ix.hostKeys) && ix.hostKeys[j] == h; j++ {
+				f := &e.filters[ix.hostIDs[j]]
+				if e.optionsMatch(f, c) && e.hostOnlyMatch(f, c) {
+					return f, true
+				}
+			}
+		}
+	}
+	if len(ix.tokKeys) > 0 {
+		mask := uint32(len(ix.tokKeys) - 1)
+		for _, t := range c.tok[:c.nTok] {
+			for s := t & mask; ; s = (s + 1) & mask {
+				key := ix.tokKeys[s]
+				if key == 0 {
+					break
+				}
+				if key != t {
+					continue
+				}
+				for _, id := range ix.tokIDs[ix.tokOff[s]:ix.tokOff[s+1]] {
+					f := &e.filters[id]
+					if e.optionsMatch(f, c) && e.patternMatch(id, f, c) {
+						return f, true
+					}
+				}
+				break
+			}
+		}
+	}
+	for _, id := range ix.noTok {
+		f := &e.filters[id]
+		if e.optionsMatch(f, c) && e.patternMatch(id, f, c) {
+			return f, true
+		}
+	}
+	return nil, false
+}
+
+// hostOnlyMatch confirms a host-only filter (the hash matched a suffix).
+func (e *Engine) hostOnlyMatch(f *netFilter, c *reqCtx) bool {
+	p := e.pattern(f)
+	h := c.host
+	return h == p || len(h) > len(p) && h[len(h)-len(p)-1] == '.' && h[len(h)-len(p):] == p
+}
+
+// optionsMatch checks type, party and domain options.
+func (e *Engine) optionsMatch(f *netFilter, c *reqCtx) bool {
+	if f.types&c.r.Type == 0 {
+		return false
+	}
+	if f.flags&fThirdParty != 0 && !c.r.ThirdParty || f.flags&fFirstParty != 0 && c.r.ThirdParty {
+		return false
+	}
+	if f.dom != 0 && !e.domainMatch(f.dom-1, c) {
+		return false
+	}
+	return true
+}
+
+// domainMatch applies a domain= list to the source document's host: the
+// most specific listed suffix decides; with no listed suffix the rule
+// applies only if the list has no positive entries.
+func (e *Engine) domainMatch(off uint32, c *reqCtx) bool {
+	if !c.srcHashed {
+		c.srcHashed = true
+		c.nSrc = hashSuffixes(c.r.SourceHost, &c.srcHashes)
+	}
+	hdr := e.domains[off]
+	nInc, nExc := int(hdr>>32), int(uint32(hdr))
+	inc := e.domains[off+1 : off+1+uint32(nInc)]
+	exc := e.domains[off+1+uint32(nInc) : off+1+uint32(nInc+nExc)]
+	for i := 0; i < c.nSrc; i++ {
+		h := c.srcHashes[i]
+		if containsSorted(exc, h) {
+			return false
+		}
+		if containsSorted(inc, h) {
+			return true
+		}
+	}
+	return nInc == 0
+}
+
+func containsSorted(a []uint64, h uint64) bool {
+	if len(a) <= 8 {
+		for _, x := range a {
+			if x == h {
+				return true
+			}
+		}
+		return false
+	}
+	i := lowerBound(a, h)
+	return i < len(a) && a[i] == h
+}
+
+// lowerBound returns the first index i with a[i] >= h (a sorted).
+func lowerBound(a []uint64, h uint64) int {
+	lo, hi := 0, len(a)
+	for lo < hi {
+		m := int(uint(lo+hi) >> 1)
+		if a[m] < h {
+			lo = m + 1
+		} else {
+			hi = m
+		}
+	}
+	return lo
+}
+
+// hashSuffixes stores the hashes of host and its parent domains.
+func hashSuffixes(host string, out *[16]uint64) int {
+	n := 0
+	for host != "" && n < len(out) {
+		out[n] = hash64(host)
+		n++
+		i := strings.IndexByte(host, '.')
+		if i < 0 {
+			break
+		}
+		host = host[i+1:]
+	}
+	return n
+}
+
+// patternMatch matches the URL pattern of filter id.
+func (e *Engine) patternMatch(id uint32, f *netFilter, c *reqCtx) bool {
+	u := c.url
+	if f.flags&fMatchCase != 0 {
+		u = c.orig
+	}
+	if f.flags&fRegex != 0 {
+		re := e.regex(id, f)
+		return re != nil && re.MatchString(u)
+	}
+	return matchPattern(e.pattern(f), f.flags, u, c.hostStart, c.hostEnd)
+}
+
+// regex compiles filter id's regex on first use.
+func (e *Engine) regex(id uint32, f *netFilter) *regexp.Regexp {
+	if int(f.re) >= len(e.res) {
+		return nil
+	}
+	slot := &e.res[f.re]
+	if re := slot.Load(); re != nil {
+		return re
+	}
+	expr := e.pattern(f)
+	if f.flags&fMatchCase == 0 {
+		expr = "(?i)" + expr
+	}
+	re, err := regexp.Compile(expr)
+	if err != nil {
+		re = regexp.MustCompile(`a\A`) // never matches (a cache edited by hand)
+	}
+	slot.Store(re)
+	return re
+}
+
+// PageFlags are the exception options that apply to a page.
+type PageFlags struct {
+	Document     bool // @@...$document: nothing is blocked or hidden
+	ElemHide     bool // no cosmetic filtering
+	GenericHide  bool // no generic cosmetic filtering
+	SpecificHide bool // no domain-specific cosmetic filtering
+}
+
+// CheckPage evaluates the page-level exceptions ($document, $elemhide,
+// $generichide, $specifichide) for a document URL. parentHost is the
+// host of the embedding document ("" for top-level documents).
+func (e *Engine) CheckPage(docURL, parentHost string, thirdParty bool) PageFlags {
+	var pf PageFlags
+	if e == nil || docURL == "" {
+		return pf
+	}
+	var c reqCtx
+	r := &Request{URL: docURL, Type: TypeDocument, SourceHost: parentHost, ThirdParty: thirdParty}
+	c.r = r
+	c.orig = docURL
+	c.url = toLowerASCII(docURL)
+	hs, he, ok := hostSpan(c.url)
+	if !ok {
+		return pf
+	}
+	if r.SourceHost == "" {
+		r.SourceHost = c.url[hs:he]
+	}
+	c.hostStart, c.hostEnd, c.host = hs, he, c.url[hs:he]
+	c.nTok = urlTokens(c.url, &c.tok)
+	c.nHost = hashSuffixes(c.host, &c.hostHashes)
+	// every matching exception contributes its flags
+	e.each(&c, idxException, func(f *netFilter) bool {
+		if f.flags&fPageOnly == 0 && f.types&TypeDocument != 0 {
+			pf.Document = true
+		}
+		pf.ElemHide = pf.ElemHide || f.flags&fElemHide != 0
+		pf.GenericHide = pf.GenericHide || f.flags&fGenericHide != 0
+		pf.SpecificHide = pf.SpecificHide || f.flags&fSpecificHide != 0
+		return !pf.Document
+	})
+	if pf.Document {
+		pf.ElemHide = true
+	}
+	return pf
+}
+
+// each calls fn for every filter of index k matching the request until
+// fn returns false.
+func (e *Engine) each(c *reqCtx, k int, fn func(*netFilter) bool) {
+	ix := &e.idx[k]
+	for i := 0; i < c.nHost; i++ {
+		h := c.hostHashes[i]
+		for j := lowerBound(ix.hostKeys, h); j < len(ix.hostKeys) && ix.hostKeys[j] == h; j++ {
+			f := &e.filters[ix.hostIDs[j]]
+			if e.optionsMatch(f, c) && e.hostOnlyMatch(f, c) && !fn(f) {
+				return
+			}
+		}
+	}
+	if len(ix.tokKeys) > 0 {
+		mask := uint32(len(ix.tokKeys) - 1)
+		for _, t := range c.tok[:c.nTok] {
+			for s := t & mask; ; s = (s + 1) & mask {
+				key := ix.tokKeys[s]
+				if key == 0 {
+					break
+				}
+				if key != t {
+					continue
+				}
+				for _, id := range ix.tokIDs[ix.tokOff[s]:ix.tokOff[s+1]] {
+					f := &e.filters[id]
+					if e.optionsMatch(f, c) && e.patternMatch(id, f, c) && !fn(f) {
+						return
+					}
+				}
+				break
+			}
+		}
+	}
+	for _, id := range ix.noTok {
+		f := &e.filters[id]
+		if e.optionsMatch(f, c) && e.patternMatch(id, f, c) && !fn(f) {
+			return
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Builder
+
+// Builder compiles filter lists into an Engine.
+type Builder struct {
+	net    []netRule
+	cos    []cosRule
+	bad    map[string]bool
+	seen   map[string]bool
+	cosSet map[string]bool
+	rules  int
+	stats  EngineStats
+	lists  []ListStats
+}
+
+// ListStats counts what one list contributed.
+type ListStats struct {
+	ID       string
+	Network  int
+	Cosmetic int
+	Ignored  int
+	// Expires is the list's "! Expires:" header in hours (0: none).
+	ExpiresHours int
+	Title        string
+	Truncated    bool // the list was larger than MaxListBytes or MaxRules
+}
+
+// NewBuilder returns an empty Builder.
+func NewBuilder() *Builder {
+	return &Builder{bad: map[string]bool{}, seen: map[string]bool{}, cosSet: map[string]bool{}}
+}
+
+// AddList parses a filter list. It never fails: unsupported and invalid
+// lines are counted as ignored.
+func (b *Builder) AddList(id string, text []byte) ListStats {
+	ls := ListStats{ID: id}
+	if len(text) > MaxListBytes {
+		text = text[:MaxListBytes]
+		ls.Truncated = true
+	}
+	var cond [maxIfDepth + 1]bool // cond[d]: lines at depth d are active
+	cond[0] = true
+	depth := 0
+	overflow := 0 // !#if nesting beyond maxIfDepth (treated as inactive)
+	for len(text) > 0 {
+		var line []byte
+		if i := indexByte(text, '\n'); i >= 0 {
+			line, text = text[:i], text[i+1:]
+		} else {
+			line, text = text, nil
+		}
+		if len(line) > MaxLineLen {
+			ls.Ignored++
+			continue
+		}
+		s := strings.TrimSpace(string(line))
+		if strings.HasPrefix(s, "!") {
+			switch {
+			case strings.HasPrefix(s, "!#if "):
+				if overflow > 0 || depth == maxIfDepth {
+					overflow++
+					continue
+				}
+				depth++
+				cond[depth] = cond[depth-1] && evalCondition(strings.TrimSpace(s[5:]))
+			case s == "!#else":
+				if overflow == 0 && depth > 0 {
+					cond[depth] = cond[depth-1] && !cond[depth]
+				}
+			case s == "!#endif":
+				if overflow > 0 {
+					overflow--
+				} else if depth > 0 {
+					depth--
+				}
+			default:
+				parseHeader(s, &ls)
+			}
+			continue
+		}
+		if overflow > 0 || !cond[depth] {
+			continue
+		}
+		if b.rules >= MaxRules {
+			ls.Truncated = true
+			break
+		}
+		kind, nr, cr := parseLine(s)
+		switch kind {
+		case lineNet:
+			if nr.badfilter {
+				b.bad[ruleKey(&nr)] = true
+				continue
+			}
+			k := ruleKey(&nr)
+			if b.seen[k] {
+				continue
+			}
+			b.seen[k] = true
+			b.net = append(b.net, nr)
+			b.rules++
+			ls.Network++
+		case lineCos:
+			k := cosKey(&cr)
+			if b.cosSet[k] {
+				continue
+			}
+			b.cosSet[k] = true
+			b.cos = append(b.cos, cr)
+			b.rules++
+			ls.Cosmetic++
+		default:
+			if s != "" && s[0] != '[' && s[0] != '#' || strings.HasPrefix(s, "##") || strings.HasPrefix(s, "#@#") {
+				ls.Ignored++
+			}
+		}
+	}
+	b.stats.Ignored += ls.Ignored
+	b.lists = append(b.lists, ls)
+	return ls
+}
+
+func indexByte(b []byte, c byte) int {
+	for i, x := range b {
+		if x == c {
+			return i
+		}
+	}
+	return -1
+}
+
+func cosKey(c *cosRule) string {
+	var b strings.Builder
+	if c.exception {
+		b.WriteString("@")
+	}
+	b.WriteString(strings.Join(c.include, ","))
+	b.WriteString("~")
+	b.WriteString(strings.Join(c.exclude, ","))
+	b.WriteString("#")
+	b.WriteString(c.selector)
+	return b.String()
+}
+
+// evalCondition evaluates a uBO "!#if" expression: tokens joined by
+// "&&" / "||" with "!" negation and no parentheses. We are none of the
+// environments uBO knows (env_chromium, cap_html_filtering, ...), so
+// every token is false.
+func evalCondition(expr string) bool {
+	if strings.ContainsAny(expr, "()") || len(expr) > 256 {
+		return false
+	}
+	or := false
+	for _, alt := range strings.Split(expr, "||") {
+		and := true
+		for _, t := range strings.Split(alt, "&&") {
+			t = strings.TrimSpace(t)
+			v := false
+			for strings.HasPrefix(t, "!") {
+				v = !v
+				t = strings.TrimSpace(t[1:])
+			}
+			if t == "" {
+				return false
+			}
+			and = and && v
+		}
+		or = or || and
+	}
+	return or
+}
+
+// parseHeader reads "! Title:" and "! Expires:" comment headers.
+func parseHeader(s string, ls *ListStats) {
+	s = strings.TrimSpace(strings.TrimPrefix(s, "!"))
+	low := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(low, "title:") && ls.Title == "":
+		t := strings.TrimSpace(s[6:])
+		if len(t) > 128 {
+			t = t[:128]
+		}
+		ls.Title = t
+	case strings.HasPrefix(low, "expires:") && ls.ExpiresHours == 0:
+		ls.ExpiresHours = parseExpires(low[8:])
+	}
+}
+
+// parseExpires parses "4 days (update frequency)" / "12 hours" into
+// hours (0 if unparsable).
+func parseExpires(s string) int {
+	s = strings.TrimSpace(s)
+	n := 0
+	i := 0
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' && n < 100000 {
+		n = n*10 + int(s[i]-'0')
+		i++
+	}
+	if i == 0 || n <= 0 {
+		return 0
+	}
+	unit := strings.TrimSpace(s[i:])
+	switch {
+	case strings.HasPrefix(unit, "d"):
+		return min(n*24, 1<<20)
+	case strings.HasPrefix(unit, "h"):
+		return n
+	}
+	return 0
+}
+
+// Lists returns the per-list statistics of the lists added so far.
+func (b *Builder) Lists() []ListStats { return append([]ListStats(nil), b.lists...) }
+
+// Build compiles the rules added so far.
+func (b *Builder) Build() *Engine {
+	e := &Engine{}
+	var arena strings.Builder
+	internMap := map[string]uint32{}
+	intern := func(s string) uint32 {
+		if off, ok := internMap[s]; ok {
+			return off
+		}
+		off := uint32(arena.Len())
+		arena.WriteString(s)
+		internMap[s] = off
+		return off
+	}
+	domMap := map[string]uint32{}
+	addDomains := func(inc, exc []string) uint32 {
+		if len(inc)+len(exc) == 0 {
+			return 0
+		}
+		hi := make([]uint64, len(inc))
+		for i, d := range inc {
+			hi[i] = hash64(d)
+		}
+		he := make([]uint64, len(exc))
+		for i, d := range exc {
+			he[i] = hash64(d)
+		}
+		sortU64(hi)
+		sortU64(he)
+		var key strings.Builder
+		for _, h := range hi {
+			writeU64(&key, h)
+		}
+		key.WriteByte('|')
+		for _, h := range he {
+			writeU64(&key, h)
+		}
+		if off, ok := domMap[key.String()]; ok {
+			return off
+		}
+		off := uint32(len(e.domains))
+		e.domains = append(e.domains, uint64(len(hi))<<32|uint64(len(he)))
+		e.domains = append(e.domains, hi...)
+		e.domains = append(e.domains, he...)
+		domMap[key.String()] = off + 1
+		return off + 1
+	}
+
+	// token frequencies, to index each rule by its rarest token
+	freq := map[string]int{}
+	var toks []string
+	tokensOf := func(r *netRule) []string {
+		toks = toks[:0]
+		if r.flags&fRegex != 0 {
+			return regexTokens(r.pattern, toks)
+		}
+		return patternTokens(r.pattern, r.flags, toks)
+	}
+	for i := range b.net {
+		r := &b.net[i]
+		if b.bad[ruleKey(r)] || r.flags&fHostOnly != 0 {
+			continue
+		}
+		for _, t := range tokensOf(r) {
+			freq[t]++
+		}
+	}
+	type entry struct {
+		key uint32
+		id  uint32
+	}
+	var tokEntries [3][]entry
+	type hostEntry struct {
+		key uint64
+		id  uint32
+	}
+	var hostEntries [3][]hostEntry
+	nRegex := 0
+	for i := range b.net {
+		r := &b.net[i]
+		if b.bad[ruleKey(r)] {
+			continue
+		}
+		k := idxBlock
+		switch {
+		case r.flags&fException != 0:
+			k = idxException
+			e.stats.Exceptions++
+		case r.flags&fImportant != 0:
+			k = idxImportant
+		}
+		id := uint32(len(e.filters))
+		f := netFilter{patOff: intern(r.pattern), patLen: uint16(len(r.pattern)), types: r.types, flags: r.flags,
+			dom: addDomains(r.include, r.exclude)}
+		if r.flags&fRegex != 0 {
+			if nRegex > 0xFFFF {
+				continue
+			}
+			f.re = uint16(nRegex)
+			nRegex++
+		}
+		e.filters = append(e.filters, f)
+		e.stats.Network++
+		if r.flags&fHostOnly != 0 {
+			hostEntries[k] = append(hostEntries[k], hostEntry{hash64(r.pattern), id})
+			e.stats.HostOnly++
+			continue
+		}
+		best, bestScore := "", 0
+		for _, t := range tokensOf(r) {
+			score := freq[t]
+			if badTokens[t] {
+				score += 1 << 20
+			}
+			if len(t) < 2 {
+				score += 1 << 16
+			}
+			if best == "" || score < bestScore {
+				best, bestScore = t, score
+			}
+		}
+		if best == "" {
+			e.idx[k].noTok = append(e.idx[k].noTok, id)
+			e.stats.NoToken++
+			continue
+		}
+		tokEntries[k] = append(tokEntries[k], entry{hash32(best), id})
+	}
+	for k := range e.idx {
+		ix := &e.idx[k]
+		he := hostEntries[k]
+		sort.Slice(he, func(i, j int) bool {
+			if he[i].key != he[j].key {
+				return he[i].key < he[j].key
+			}
+			return he[i].id < he[j].id
+		})
+		ix.hostKeys = make([]uint64, len(he))
+		ix.hostIDs = make([]uint32, len(he))
+		for i, x := range he {
+			ix.hostKeys[i], ix.hostIDs[i] = x.key, x.id
+		}
+		te := tokEntries[k]
+		if len(te) == 0 {
+			continue
+		}
+		// distinct keys -> table capacity (load <= 0.5)
+		sort.Slice(te, func(i, j int) bool {
+			if te[i].key != te[j].key {
+				return te[i].key < te[j].key
+			}
+			return te[i].id < te[j].id
+		})
+		distinct := 0
+		for i := range te {
+			if i == 0 || te[i].key != te[i-1].key {
+				distinct++
+			}
+		}
+		capacity := 16
+		for capacity < distinct*2 {
+			capacity <<= 1
+		}
+		mask := uint32(capacity - 1)
+		ix.tokKeys = make([]uint32, capacity)
+		for i := range te {
+			if i > 0 && te[i].key == te[i-1].key {
+				continue
+			}
+			s := te[i].key & mask
+			for ix.tokKeys[s] != 0 {
+				s = (s + 1) & mask
+			}
+			ix.tokKeys[s] = te[i].key
+		}
+		// CSR in slot order
+		counts := make([]uint32, capacity)
+		slotOf := func(key uint32) uint32 {
+			s := key & mask
+			for ix.tokKeys[s] != key {
+				s = (s + 1) & mask
+			}
+			return s
+		}
+		for i := range te {
+			counts[slotOf(te[i].key)]++
+		}
+		ix.tokOff = make([]uint32, capacity+1)
+		for s := 0; s < capacity; s++ {
+			ix.tokOff[s+1] = ix.tokOff[s] + counts[s]
+		}
+		ix.tokIDs = make([]uint32, len(te))
+		fill := append([]uint32(nil), ix.tokOff[:capacity]...)
+		for i := range te {
+			s := slotOf(te[i].key)
+			ix.tokIDs[fill[s]] = te[i].id
+			fill[s]++
+		}
+	}
+	e.res = make([]atomic.Pointer[regexp.Regexp], nRegex)
+	b.buildCosmetic(e, intern)
+	e.arena = arena.String()
+	e.stats.Ignored = b.stats.Ignored
+	e.finishStats()
+	return e
+}
+
+func (e *Engine) finishStats() {
+	e.stats.ArenaBytes = len(e.arena)
+	m := len(e.arena) + len(e.filters)*16 + len(e.domains)*8
+	for k := range e.idx {
+		ix := &e.idx[k]
+		m += len(ix.hostKeys)*12 + len(ix.tokKeys)*8 + len(ix.tokIDs)*4 + len(ix.noTok)*4
+	}
+	m += e.cos.memBytes()
+	e.stats.ApproxMemBytes = m
+}
+
+func writeU64(b *strings.Builder, v uint64) {
+	for i := 0; i < 8; i++ {
+		b.WriteByte(byte(v >> (8 * i)))
+	}
+}
+
+func sortU64(a []uint64) { sort.Slice(a, func(i, j int) bool { return a[i] < a[j] }) }

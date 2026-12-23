@@ -523,7 +523,14 @@ func (w *Window) installSVGElement() {
 		}
 		return matrix(svg.ScreenCTM(n, w.host.Resolver(), vp))
 	})
-	sg.Getter("transform", func(c *Call) js.Value { return w.animatedString(c.Node(), "transform") })
+	w.installSVGTransform() // svg_transform.go
+	sg.Getter("transform", func(c *Call) js.Value { return w.animatedTransformList(c.Node(), "transform") })
+	w.classes["SVGGradientElement"].Getter("gradientTransform", func(c *Call) js.Value {
+		return w.animatedTransformList(c.Node(), "gradientTransform")
+	})
+	w.classes["SVGPatternElement"].Getter("patternTransform", func(c *Call) js.Value {
+		return w.animatedTransformList(c.Node(), "patternTransform")
+	})
 	sgeo := w.classes["SVGGeometryElement"]
 	sgeo.Method("getTotalLength", 0, func(c *Call) js.Value { return Num(svg.TotalLength(c.Node(), w.host.Resolver())) })
 	sgeo.Method("getPointAtLength", 1, func(c *Call) js.Value {
@@ -533,8 +540,7 @@ func (w *Window) installSVGElement() {
 	sgeo.Method("isPointInFill", 0, func(c *Call) js.Value { return Bool(false) })
 	sgeo.Method("isPointInStroke", 0, func(c *Call) js.Value { return Bool(false) })
 	ssvg := w.classes["SVGSVGElement"]
-	ssvg.Method("createSVGPoint", 0, func(c *Call) js.Value { return w.newDOMPoint(0, 0) })
-	ssvg.Method("createSVGMatrix", 0, func(c *Call) js.Value { return w.newDOMMatrix(geom.Identity) })
+	w.installSVGSVGFactories(ssvg) // svg_transform.go
 	ssvg.Method("getElementById", 1, func(c *Call) js.Value { return w.Wrap(c.Node().GetElementByID(c.Str(0))) })
 	ssvg.Method("suspendRedraw", 1, func(c *Call) js.Value { return Int(0) })
 	ssvg.Method("unsuspendRedraw", 1, func(c *Call) js.Value { return js.Undefined })

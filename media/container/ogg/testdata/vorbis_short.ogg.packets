@@ -1,0 +1,11 @@
+stream_index=0|pts=0|duration=256|size=91|side_datum/metadata_update:side_data_type=Metadata Update
+stream_index=0|pts=256|duration=256|size=82
+stream_index=0|pts=512|duration=256|size=86
+stream_index=0|pts=768|duration=256|size=82
+stream_index=0|pts=1024|duration=256|size=83
+stream_index=0|pts=1280|duration=256|size=87
+stream_index=0|pts=1536|duration=256|size=80
+stream_index=0|pts=1792|duration=256|size=83
+stream_index=0|pts=2048|duration=256|size=88
+stream_index=0|pts=2304|duration=256|size=96
+stream_index=0|pts=2560|duration=4294967136|size=79|side_datum/skip_samples:side_data_type=Skip Samples|side_datum/skip_samples:skip_samples=0|side_datum/skip_samples:discard_padding=416|side_datum/skip_samples:skip_reason=0|side_datum/skip_samples:discard_reason=0

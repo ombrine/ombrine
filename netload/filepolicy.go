@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"browser/internal/appdirs"
 )
 
 // Protected local paths: page-initiated file: loads (subresources and
@@ -35,20 +37,11 @@ func systemProtectedRoots(goos string) []string {
 	return []string{"/dev", "/proc", "/sys"} // BSDs, macOS: harmless if absent
 }
 
-// defaultDataDirs are the browser's default data directories
-// ($XDG_DATA_HOME/browser-go, ~/.local/share/browser-go: see
-// profile.DefaultDir), protected even when the loader was not configured
-// with the profile.
-func defaultDataDirs() []string {
-	var out []string
-	if x := os.Getenv("XDG_DATA_HOME"); x != "" && filepath.IsAbs(x) {
-		out = append(out, filepath.Join(x, "browser-go"))
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		out = append(out, filepath.Join(home, ".local", "share", "browser-go"))
-	}
-	return out
-}
+// defaultDataDirs are the browser's default data directories on this OS
+// (profile and disk cache folders, and the older ~/.local/share
+// location: see internal/appdirs, which profile.DefaultDir uses),
+// protected even when the loader was not configured with the profile.
+func defaultDataDirs() []string { return appdirs.ProtectedRoots() }
 
 func (l *Loader) protectedRoots() []string {
 	roots := append(systemProtectedRoots(runtime.GOOS), defaultDataDirs()...)

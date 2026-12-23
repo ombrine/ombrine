@@ -763,5 +763,7 @@ func (e *Engine) ComputeTry(el Element, inline []Declaration, parent *ComputedSt
 	if r == nil {
 		return e.Compute(el, inline, parent, pseudo)
 	}
-	return e.compute(el, inline, parent, pseudo, r.parsed)
+	cs := e.compute(el, inline, parent, pseudo, r.parsed, nil)
+	cs.mpc = nil // (a try style is not el's style: no matched-properties cache entry)
+	return cs
 }

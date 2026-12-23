@@ -1,0 +1,11 @@
+{
+  "title": "Muted audio: seek after canplaythrough (seeking/seeked with readyState), play() to the end (play/playing/pause/ended order, final state)",
+  "wait": "R.steps.indexOf('ended') >= 0 || R.steps.some(function (s) { return s.indexOf('rejected') === 0; })",
+  "probes": [
+    {"js": "R.log"},
+    {"js": "R.seekSync"},
+    {"js": "R.afterSeek"},
+    {"js": "R.steps"},
+    {"js": "R.ended"}
+  ]
+}

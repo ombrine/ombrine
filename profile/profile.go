@@ -1,15 +1,20 @@
 // Package profile is the browser's on-disk user profile: persistent
 // cookies, HSTS entries, the HTTP disk cache, partitioned localStorage
 // and IndexedDB storage buckets, history and bookmarks, kept in one
-// directory (default ~/.local/share/browser-go/profile).
+// directory (default: the OS's application data folder, see DefaultDir;
+// the default profile's disk cache lives in the OS's cache folder, see
+// DefaultCacheDir).
 //
 // Layout of the profile directory:
 //
 //	lock                      flock held by the running instance
 //	cookies.json, hsts.json   persistent cookies, learned HSTS hosts
 //	history.jsonl             append-only history journal
-//	bookmarks.json
-//	cache/                    HTTP disk cache
+//	bookmarks.json            bookmark tree (format 2: folders; 1 is migrated)
+//	favicons.json             favicons of visited sites (favicons.go)
+//	prefs.json                settings and per-site overrides (prefs.go)
+//	session.json              open tabs of the last session (session.go)
+//	cache/                    HTTP disk cache (except the default profile's)
 //	localstorage/<h>.json     one localStorage area per file
 //	storage/idb/<h>/          one IndexedDB storage bucket per directory:
 //	    bucket.json           {top, origin, persisted, lastUsed, usage}
@@ -57,6 +62,7 @@ import (
 	"sync"
 	"time"
 
+	"browser/internal/appdirs"
 	"browser/netload"
 )
 
@@ -72,8 +78,13 @@ var ErrLocked = errors.New("profile: profile directory is in use by another brow
 
 // Options configures Open.
 type Options struct {
-	// Dir is the profile directory; "" means DefaultDir().
+	// Dir is the profile directory; "" means DefaultDir(), migrating a
+	// profile left by older versions in ~/.local/share (see
+	// migrateLegacy).
 	Dir string
+	// CacheDir is the disk cache directory; "" means DefaultCacheDir()
+	// for the default profile and Dir/cache for any other.
+	CacheDir string
 	// CacheBytes is the disk cache budget (default 256 MiB; < 0 disables
 	// the disk cache).
 	CacheBytes int64
@@ -85,18 +96,17 @@ type Options struct {
 	SaveDelay time.Duration
 }
 
-// DefaultDir returns $XDG_DATA_HOME/browser-go/profile, falling back to
-// ~/.local/share/browser-go/profile.
-func DefaultDir() (string, error) {
-	if x := os.Getenv("XDG_DATA_HOME"); x != "" && filepath.IsAbs(x) {
-		return filepath.Join(x, "browser-go", "profile"), nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".local", "share", "browser-go", "profile"), nil
-}
+// DefaultDir returns the default profile directory: on Linux and BSDs
+// $XDG_DATA_HOME/browser-go/profile (~/.local/share/browser-go/profile),
+// on macOS ~/Library/Application Support/browser-go/profile, on Windows
+// %LOCALAPPDATA%\browser-go\User Data (internal/appdirs).
+func DefaultDir() (string, error) { return appdirs.ProfileDir() }
+
+// DefaultCacheDir returns the default profile's disk cache directory:
+// $XDG_CACHE_HOME/browser-go/cache (~/.cache/browser-go/cache),
+// ~/Library/Caches/browser-go/cache (excluded from Time Machine backups)
+// or %LOCALAPPDATA%\browser-go\Cache.
+func DefaultCacheDir() (string, error) { return appdirs.CacheDir() }
 
 // Profile is an open user profile. All methods are goroutine-safe.
 type Profile struct {
@@ -118,6 +128,8 @@ type Profile struct {
 	sm        *storageManager // IndexedDB storage buckets (buckets.go)
 	history   *History
 	bookmarks *Bookmarks
+	prefs     *PrefStore
+	favicons  *Favicons // favicons.go (opened on first use)
 
 	closeOnce sync.Once
 	closeErr  error
@@ -136,30 +148,65 @@ func OpenInMemory() *Profile {
 	p.sm = newStorageManager(p, "", 0)
 	p.history = &History{}
 	p.bookmarks = &Bookmarks{}
+	p.prefs = NewMemoryPrefs(DefaultPrefs())
+	return p
+}
+
+// OpenInMemoryWithPrefs is OpenInMemory with initial settings (e.g. the
+// user's regular profile's, from ReadPrefs); changes stay in memory.
+func OpenInMemoryWithPrefs(prefs Prefs, sites []SiteEntry) *Profile {
+	p := OpenInMemory()
+	p.prefs = NewMemoryPrefs(prefs)
+	for _, e := range sites {
+		p.prefs.SetSite(e.Site, e.SiteSettings)
+	}
 	return p
 }
 
 // Open opens (creating if needed) the profile directory and loads its
 // state. It fails with ErrLocked if another instance has it open.
 func Open(opts Options) (*Profile, error) {
-	dir := opts.Dir
+	dir, cacheDir := opts.Dir, opts.CacheDir
+	var lf *os.File // lock already held (migrateLegacy)
+	moveCache := false
 	if dir == "" {
 		d, err := DefaultDir()
 		if err != nil {
 			return nil, err
 		}
-		dir = d
+		if cacheDir == "" {
+			if cacheDir, err = DefaultCacheDir(); err != nil {
+				return nil, err
+			}
+		}
+		if dir, lf, err = migrateLegacy(d, appdirs.LegacyProfileDir()); err != nil {
+			return nil, err
+		}
+		moveCache = dir == d
 	}
 	dir, err := filepath.Abs(dir)
 	if err != nil {
+		if lf != nil {
+			lf.Close()
+		}
 		return nil, err
+	}
+	if cacheDir == "" {
+		cacheDir = filepath.Join(dir, "cache")
 	}
 	if err := ensureDir(dir); err != nil {
+		if lf != nil {
+			lf.Close()
+		}
 		return nil, err
 	}
-	lf, err := lockDir(dir)
-	if err != nil {
-		return nil, err
+	if lf == nil {
+		if lf, err = lockDir(dir); err != nil {
+			return nil, err
+		}
+	}
+	if moveCache {
+		migrateCache(dir, cacheDir) // under the lock
 	}
 	delay := opts.SaveDelay
 	if delay <= 0 {
@@ -181,7 +228,7 @@ func Open(opts Options) (*Profile, error) {
 		if budget == 0 {
 			budget = DefaultCacheBytes
 		}
-		dc, err := OpenDiskCache(filepath.Join(dir, "cache"), budget)
+		dc, err := OpenDiskCache(cacheDir, budget)
 		if err != nil {
 			lf.Close()
 			return nil, err
@@ -203,6 +250,7 @@ func Open(opts Options) (*Profile, error) {
 		return nil, err
 	}
 	p.bookmarks = openBookmarks(filepath.Join(dir, "bookmarks.json"))
+	p.prefs = openPrefs(filepath.Join(dir, prefsFileName))
 	return p, nil
 }
 
@@ -232,6 +280,9 @@ func (p *Profile) History() *History { return p.history }
 // Bookmarks returns the bookmarks.
 func (p *Profile) Bookmarks() *Bookmarks { return p.bookmarks }
 
+// Prefs returns the settings store (never nil).
+func (p *Profile) Prefs() *PrefStore { return p.prefs }
+
 // ConfigureLoader points l's cookie jar, cache and HSTS store at this
 // profile. Call it before l's first Fetch.
 func (p *Profile) ConfigureLoader(l *netload.Loader) {
@@ -239,10 +290,23 @@ func (p *Profile) ConfigureLoader(l *netload.Loader) {
 	l.Cache = p.cache
 	l.HSTS = p.hsts
 	l.Net = p.net
+	// settings read per request/cookie operation, so a change in
+	// about:settings applies without reconfiguring loaders
+	l.GPC = p.gpcEnabled
+	p.jar.SetThirdPartyBlocker(p.thirdPartyCookiesBlocked)
 	if p.dir != "" {
 		// pages may never read the profile through file: URLs
 		l.ProtectedPaths = append(l.ProtectedPaths, p.dir)
 	}
+	if p.disk != nil {
+		l.ProtectedPaths = append(l.ProtectedPaths, p.disk.dir)
+	}
+}
+
+func (p *Profile) gpcEnabled() bool { return p.prefs != nil && p.prefs.GPC() }
+
+func (p *Profile) thirdPartyCookiesBlocked() bool {
+	return p.prefs != nil && p.prefs.BlockThirdPartyCookies()
 }
 
 // ClearNetworkState forgets the cached DNS answers and TLS sessions of
@@ -261,7 +325,7 @@ func (p *Profile) NewLoader() *netload.Loader {
 
 // Flush writes all pending state now.
 func (p *Profile) Flush() error {
-	return errors.Join(p.cookieSaver.flush(), p.hstsSaver.flush(), p.storage.flush(), p.sm.flush())
+	return errors.Join(p.cookieSaver.flush(), p.hstsSaver.flush(), p.storage.flush(), p.sm.flush(), p.faviconStore().flush())
 }
 
 // Close flushes pending state, closes files and releases the directory
@@ -269,7 +333,7 @@ func (p *Profile) Flush() error {
 func (p *Profile) Close() error {
 	p.closeOnce.Do(func() {
 		p.net.CloseConnections() // every partition's idle and preconnected connections
-		errs := []error{p.cookieSaver.close(), p.hstsSaver.close(), p.storage.close(), p.sm.close(), p.history.close(), p.bookmarks.close()}
+		errs := []error{p.cookieSaver.close(), p.hstsSaver.close(), p.storage.close(), p.sm.close(), p.history.close(), p.bookmarks.close(), p.prefs.close(), p.faviconStore().close()}
 		if p.disk != nil {
 			p.disk.close()
 		}

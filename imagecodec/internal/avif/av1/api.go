@@ -55,6 +55,22 @@ type Frame struct {
 	MatrixCoefficients      int
 	FullRange               bool
 	ChromaSamplePosition    int
+
+	// release returns the planes to the VideoDecoder's buffer pool.
+	release func()
+}
+
+// Release tells a VideoDecoder that the caller no longer reads the
+// frame's planes, so the buffer may be reused once no reference slot holds
+// it. Calling it more than once, or on frames from Decode, is harmless.
+// Frames that are never released are garbage collected.
+func (f *Frame) Release() {
+	if f == nil || f.release == nil {
+		return
+	}
+	r := f.release
+	f.release = nil
+	r()
 }
 
 // PlaneWidth returns the width of plane p in samples.

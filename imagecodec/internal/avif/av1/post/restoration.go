@@ -129,8 +129,11 @@ func restorePlane(f *Frame, p int, out []uint16, outStride int, lines *lrLines) 
 	stripeH, off := stripeGeom(subY)
 	planeEndY := lp.planeH - 1
 	lp.sbs = lp.planeW + 6
-	lp.buf = make([]uint16, lp.sbs*(stripeH+6))
 	maxW := max(min(lp.unitSize, lp.planeW), lp.planeW-(lp.unitCols-1)*lp.unitSize)
+	// Stripes are independent: each reads only its own rows of the CDEF
+	// output (the rows around it come from the saved deblocked lines) and
+	// writes only its own rows, so they can be filtered concurrently.
+	var stripes []int
 	for s := 0; ; s++ {
 		stripeStartY := s*stripeH - off
 		if stripeStartY > planeEndY {
@@ -139,16 +142,26 @@ func restorePlane(f *Frame, p int, out []uint16, outStride int, lines *lrLines) 
 		stripeEndY := stripeStartY + stripeH - 1
 		y0, y1 := max(0, stripeStartY), min(lp.planeH, stripeEndY+1)
 		urA, urB := lp.unitRow(y0, off), lp.unitRow(y1-1, off)
-		any := false
 		for i := urA * lp.unitCols; i < (urB+1)*lp.unitCols; i++ {
 			if t := units[i].Type; t == RESTORE_WIENER || t == RESTORE_SGRPROJ {
-				any = true
+				stripes = append(stripes, s)
 				break
 			}
 		}
-		if !any {
-			continue
-		}
+	}
+	lps := make([]*lrPlane, workerCount(f.Threads, len(stripes)))
+	for i := range lps {
+		w := *lp
+		w.buf = make([]uint16, lp.sbs*(stripeH+6))
+		lps[i] = &w
+	}
+	forEach(f.Threads, len(stripes), func(wi, i int) {
+		lp := lps[wi]
+		s := stripes[i]
+		stripeStartY := s*stripeH - off
+		stripeEndY := stripeStartY + stripeH - 1
+		y0, y1 := max(0, stripeStartY), min(lp.planeH, stripeEndY+1)
+		urA, urB := lp.unitRow(y0, off), lp.unitRow(y1-1, off)
 		lp.loadStripe(s, stripeStartY, stripeEndY, y0, y1, lines)
 		for ur := urA; ur <= urB; ur++ {
 			ry0, ry1 := y0, y1
@@ -173,7 +186,7 @@ func restorePlane(f *Frame, p int, out []uint16, outStride int, lines *lrLines) 
 				}
 			}
 		}
-	}
+	})
 }
 
 func (lp *lrPlane) unitRow(y, off int) int {

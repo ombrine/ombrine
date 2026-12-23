@@ -1,0 +1,10 @@
+{
+  "title": "color-scheme: light dark follows prefers-color-scheme: dark; a color-scheme: light subtree keeps light controls",
+  "color_scheme": "dark",
+  "probes": [
+    {"pixels": true, "clip": [0, 0, 520, 220]},
+    {"js": "[matchMedia('(prefers-color-scheme: dark)').matches, matchMedia('(prefers-color-scheme: light)').matches]"},
+    {"css": "body", "prop": "color"},
+    {"css": "#light", "prop": "background-color"}
+  ]
+}

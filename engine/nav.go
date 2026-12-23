@@ -292,6 +292,10 @@ func (p *Page) navigate(req navRequest) {
 		p.resubmitAction(req, u) // "Continue" on the form resubmission interstitial
 		return
 	}
+	if aboutName(u) == "cbproceed" {
+		p.cbProceed(req, u) // "Proceed" on the content-blocking block page
+		return
+	}
 	if err := navigationAllowed(req.initiator, u, true); err != nil {
 		p.console("error", err.Error()+": "+redactURL(u))
 		return
@@ -357,7 +361,7 @@ func (p *Page) navigate(req navRequest) {
 		p.mu.Unlock()
 		resp := &netload.Response{URL: u, Status: 200, ContentType: "text/html"}
 		trusted := req.initiator != nil && isInternalPage(req.initiator) && (req.source == nil || req.source.parent == nil)
-		if body, ok := p.internalPageHTML(u, trusted); ok {
+		if body, ok := p.internalPage(u, nav, trusted); ok { // internalpages_passwords.go
 			resp.Charset = "utf-8"
 			resp.Header = http.Header{"Content-Type": {"text/html; charset=utf-8"}}
 			resp.Body = []byte(body)
@@ -374,6 +378,7 @@ func (p *Page) navigate(req navRequest) {
 		nreq.Header = http.Header{"Content-Type": {req.contentType}}
 	}
 	loader := p.loader
+	downloads := p.cfg.Downloads != nil && !req.viewSource
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -381,6 +386,13 @@ func (p *Page) navigate(req navRequest) {
 			}
 		}()
 		resp, st, err := nav.perf.fetchStream(loader, ctx, nreq)
+		if err == nil && downloads && mustDownload(resp) {
+			// a download: the response continues there (downloads.go)
+			if !p.post("networking", func() { p.navDownload(nav, resp, st) }) && st != nil {
+				st.Close()
+			}
+			return
+		}
 		if st != nil && (resp.ContentType != "text/html" || req.viewSource) {
 			// only HTML documents are parsed as they arrive
 			rest, rerr := st.ReadAll()
@@ -515,6 +527,11 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 		ds.loadString(p.resubmitPageHTML(ds, finalURL), finalURL)
 		return
 	}
+	if isBlockedByClient(err) {
+		// a $document rule (contentblock.go)
+		ds.loadString(p.cbBlockPageHTML(ds, finalURL, req.initiator), finalURL)
+		return
+	}
 	if err != nil {
 		ds.loadString(errorPageHTML(finalURL.String(), err), finalURL)
 		return
@@ -568,7 +585,7 @@ func errorPageHTML(u string, err error) string {
 body{font-family:sans-serif;background:#f5f5f7;color:#222;margin:0}
 .box{max-width:640px;margin:12vh auto;padding:32px;background:#fff;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.15)}
 h1{font-size:22px;margin:0 0 12px} p{line-height:1.5} code{word-break:break-all;color:#555}
-</style></head><body><div class="box"><h1>` + html.EscapeString(title) + `</h1><p><code>` + html.EscapeString(u) +
+` + internalDarkCSS + `</style></head><body><div class="box"><h1>` + html.EscapeString(title) + `</h1><p><code>` + html.EscapeString(u) +
 		`</code></p><p>` + html.EscapeString(msg) + `</p></div></body></html>`
 }
 

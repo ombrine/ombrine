@@ -663,6 +663,7 @@ func (w *Window) installWorkerNavigator(wgs *Class) {
 	n.Getter("onLine", func(c *Call) js.Value { return Bool(true) })
 	n.Getter("hardwareConcurrency", func(c *Call) js.Value { return Int(runtime.NumCPU()) })
 	n.Getter("deviceMemory", func(c *Call) js.Value { return Int(8) })
+	n.Getter("globalPrivacyControl", func(c *Call) js.Value { return Bool(gpcEnabled(w.host.Loader())) })
 	wk.navObj = w.rt.NewHostObject(n.JS, &struct{ nav bool }{true})
 	wgs.Getter("navigator", func(c *Call) js.Value { return wk.navObj.Value() })
 }

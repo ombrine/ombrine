@@ -176,8 +176,14 @@ func srcOverSpan(dst, src []uint8, m []uint8, n int) {
 		for i := 0; i < n; i++ {
 			sv := binary.LittleEndian.Uint32(src[4*i:])
 			sa := sv >> 24
-			if sa == 255 {
-				binary.LittleEndian.PutUint32(dst[4*i:], sv)
+			if sa == 255 && spanRuns {
+				// a run of opaque pixels is copied
+				j := i + 1
+				for j < n && src[4*j+3] == 255 {
+					j++
+				}
+				copy(dst[4*i:4*j], src[4*i:4*j])
+				i = j - 1
 				continue
 			}
 			if sv == 0 {
@@ -193,29 +199,55 @@ func srcOverSpan(dst, src []uint8, m []uint8, n int) {
 		return
 	}
 	m = m[:n]
-	for i, cv := range m {
-		if cv == 0 {
+	for i := 0; i < n; {
+		cv := m[i]
+		if cv == 255 {
+			// a run of full coverage (the inside of a rectangle, image or
+			// clip): as without a mask (same arithmetic)
+			j := i + 1
+			for j < n && m[j] == 255 {
+				j++
+			}
+			if j-i >= 8 && spanRuns {
+				srcOverSpan(dst[4*i:4*j], src[4*i:4*j], nil, j-i)
+				i = j
+				continue
+			}
+			for ; i < j; i++ {
+				srcOverPix(dst[4*i:4*i+4:4*i+4], src[4*i:4*i+4:4*i+4], 255)
+			}
 			continue
 		}
-		s := unpack4(src[4*i : 4*i+4 : 4*i+4])
-		if cv != 255 {
-			s = mul4(s, uint64(cv))
+		if cv != 0 {
+			srcOverPix(dst[4*i:4*i+4:4*i+4], src[4*i:4*i+4:4*i+4], cv)
 		}
-		if s == 0 {
-			continue
-		}
-		d := dst[4*i : 4*i+4 : 4*i+4]
-		sa := s >> 48
-		if sa == 255 {
-			pack4(d, s)
-			continue
-		}
-		r := s + mul4(unpack4(d), 255-sa)
-		if r&0xFF00FF00FF00FF00 != 0 {
-			r = clampLanes(r)
-		}
-		pack4(d, r)
+		i++
 	}
+}
+
+// spanRuns enables the run fast paths of srcOverSpan (copies of opaque
+// runs, the unmasked loop for full coverage).
+var spanRuns = true
+
+// srcOverPix composites the premultiplied pixel s over d with coverage cv.
+func srcOverPix(d, sp []uint8, cv uint8) {
+	s := unpack4(sp)
+	if cv != 255 {
+		s = mul4(s, uint64(cv))
+	}
+	if s == 0 {
+		return
+	}
+	sa := s >> 48
+	if sa == 255 {
+		pack4(d, s)
+		return
+	}
+	r := s + mul4(unpack4(d), 255-sa)
+	if r&0xFF00FF00FF00FF00 != 0 {
+		r = clampLanes(r)
+	}
+	pack4(d, r)
 }
 
 // spread4 is unpack4 of a little-endian 32-bit pixel.

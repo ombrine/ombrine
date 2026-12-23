@@ -1,0 +1,40 @@
+{
+  "pages": [
+    {
+      "w": 560,
+      "h": 793.3,
+      "lines": 33,
+      "first": "P1. willow knoll november sierra quartz tango alpha thyme",
+      "last": "delta romeo yarrow quebec whiskey alpha yankee fern",
+      "first_y": 52,
+      "last_y": 752
+    },
+    {
+      "w": 560,
+      "h": 793.3,
+      "lines": 32,
+      "first": "uniform lotus golf sierra tango yankee grove zinnia grove",
+      "last": "quartz november olive ember dune thyme golf sage amber",
+      "first_y": 52,
+      "last_y": 752
+    },
+    {
+      "w": 560,
+      "h": 793.3,
+      "lines": 32,
+      "first": "zulu heath alpha tango whiskey quebec yankee hotel papa",
+      "last": "whiskey sierra golf jade ember oscar oscar alpha romeo",
+      "first_y": 52,
+      "last_y": 732
+    },
+    {
+      "w": 560,
+      "h": 793.3,
+      "lines": 2,
+      "first": "fern foxtrot yarrow quartz dune sage sage papa reed sierra",
+      "last": "quebec bravo bravo foxtrot quebec",
+      "first_y": 52,
+      "last_y": 72
+    }
+  ]
+}

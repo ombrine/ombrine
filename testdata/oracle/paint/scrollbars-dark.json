@@ -1,0 +1,9 @@
+{
+  "title": "classic scrollbars of overflow: scroll / auto boxes in a color-scheme: dark page",
+  "scrollbars": true,
+  "probes": [
+    {"pixels": true, "clip": [0, 0, 380, 180]},
+    {"layout": "#v"},
+    {"js": "[document.getElementById('v').clientWidth, document.getElementById('a').clientWidth]"}
+  ]
+}

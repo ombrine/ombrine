@@ -1,0 +1,10 @@
+{
+  "title": "dark UA form controls and canvas when the page opts in with <meta name=color-scheme content=dark>",
+  "probes": [
+    {"pixels": true, "clip": [0, 0, 260, 260]},
+    {"css": "body", "prop": "color"},
+    {"css": "#t", "prop": "background-color"},
+    {"css": "#t", "prop": "color"},
+    {"css": "#btn", "prop": "background-color"}
+  ]
+}

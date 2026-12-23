@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/net/publicsuffix"
@@ -86,6 +87,33 @@ type CookieJar struct {
 	count    int
 	seq      uint64
 	now      func() time.Time
+	// blockTP reports whether third-party cookies are blocked
+	// (SetThirdPartyBlocker)
+	blockTP atomic.Pointer[func() bool]
+}
+
+// SetThirdPartyBlocker installs fn, asked on every cookie operation: when
+// it returns true, cookies are neither sent nor stored (nor visible to
+// document.cookie) in a third-party context, i.e. when the request's or
+// document's site for cookies is cross-site with the cookie URL; top-level
+// navigations stay first-party. nil removes it. Goroutine-safe; fn must be
+// cheap and goroutine-safe (the profile reads its prefs).
+func (j *CookieJar) SetThirdPartyBlocker(fn func() bool) {
+	if fn == nil {
+		j.blockTP.Store(nil)
+		return
+	}
+	j.blockTP.Store(&fn)
+}
+
+// thirdPartyBlocked reports whether a cookie operation for u in ctx is
+// refused by third-party cookie blocking.
+func (j *CookieJar) thirdPartyBlocked(u *url.URL, ctx CookieContext, sameSite bool) bool {
+	if sameSite || (ctx.TopLevelNav && !ctx.FromScript) {
+		return false
+	}
+	fn := j.blockTP.Load()
+	return fn != nil && (*fn)()
 }
 
 // NewCookieJar returns an empty jar with default limits.
@@ -314,7 +342,11 @@ func (j *CookieJar) setOneP(u *url.URL, c *http.Cookie, ctx CookieContext) (ok, 
 	if c.SameSite == http.SameSiteNoneMode && !c.Secure {
 		return false, false
 	}
-	if c.SameSite != http.SameSiteNoneMode && !SameSite(u, ctx.SiteForCookies) && !(ctx.TopLevelNav && !ctx.FromScript) {
+	sameSiteCtx := SameSite(u, ctx.SiteForCookies)
+	if c.SameSite != http.SameSiteNoneMode && !sameSiteCtx && !(ctx.TopLevelNav && !ctx.FromScript) {
+		return false, false
+	}
+	if j.thirdPartyBlocked(u, ctx, sameSiteCtx) {
 		return false, false
 	}
 	now := j.clock()
@@ -638,6 +670,9 @@ func (j *CookieJar) matching(u *url.URL, ctx CookieContext) []*Cookie {
 	host := canonicalHost(u)
 	secureURL := cookieURLSecure(u)
 	sameSite := SameSite(u, ctx.SiteForCookies)
+	if j.thirdPartyBlocked(u, ctx, sameSite) {
+		return nil
+	}
 	now := j.clock()
 	path := u.EscapedPath()
 	j.mu.Lock()

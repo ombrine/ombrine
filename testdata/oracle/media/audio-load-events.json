@@ -1,0 +1,11 @@
+{
+  "title": "Audio files (MP3, Opus/WebM, AAC/MP4, WAV) load with preload=auto: event order with readyState, final duration, buffered and seekable ranges",
+  "source": "Vorbis/Ogg (tone.ogg) is left out: Chromium 156 reports a 0.31 s duration for this 1 s file after ~30 durationchange events (its ffmpeg Ogg duration estimate), which we do not emulate",
+  "wait": "window.done && done()",
+  "probes": [
+    {"js": "R['tone.mp3']"},
+    {"js": "R['tone.webm']"},
+    {"js": "R['tone.m4a']"},
+    {"js": "R['tone.wav']"}
+  ]
+}

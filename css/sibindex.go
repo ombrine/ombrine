@@ -14,6 +14,10 @@ package css
 type siblingCache struct {
 	idx map[Element]int32
 	cnt map[Element]int32
+	// used: an answer was read since the engine last cleared it (the
+	// style being computed depends on the element's position: no
+	// matched-properties cache entry, matchcache.go)
+	used bool
 }
 
 const (
@@ -26,6 +30,9 @@ func nilSibling(s Element) bool { return s == nil || isNilElement(s) }
 // treeCountCached returns sibling-index() / sibling-count() of el, from c
 // when el can key a map (c may be nil).
 func treeCountCached(c *siblingCache, el Element, op CalcOp) int {
+	if c != nil {
+		c.used = true
+	}
 	if nilSibling(el) {
 		return 1
 	}

@@ -315,26 +315,51 @@ func TestWorkerTerminateBusyLoop(t *testing.T) {
 func TestWorkerLimitAndClose(t *testing.T) {
 	s := newWorkerServer(t, map[string]string{
 		"/idle.js": js + "\n" + `onmessage = function(e) { postMessage(e.data) };`,
+		"/once.js": js + "\n" + `postMessage(location.search); close();`,
 	})
 	e := workerEnv(t, s, webapi.Options{MaxWorkers: 4})
+	// over the limit, workers wait for a slot instead of failing
 	e.Run(`var log = []; var ws = [];
 for (var i = 0; i < 6; i++) { (function(i) { var w = new Worker("/idle.js"); ws.push(w);
   w.onerror = function(e) { log.push("err" + i) }; w.onmessage = function(e) { log.push("ok" + e.data) }; w.postMessage(i); })(i); }`)
-	waitLog(t, e, 6)
-	if got := e.String("log.slice().sort().join(',')"); got != "err4,err5,ok0,ok1,ok2,ok3" {
+	waitLog(t, e, 4)
+	if got := e.String("log.slice().sort().join(',')"); got != "ok0,ok1,ok2,ok3" {
 		t.Errorf("got %s", got)
 	}
 	if n := e.W.LiveWorkers(); n != 4 {
 		t.Errorf("live %d", n)
 	}
-	// terminating one frees a slot
+	// terminating one starts the first queued worker, which gets the
+	// messages posted to it while it waited
 	e.Run(`ws[0].terminate(); log = [];`)
-	waitWorkers(e, 3, time.Second)
-	e.Run(`var x = new Worker("/idle.js"); x.onmessage = function(e) { log.push("x" + e.data) }; x.postMessage(9);`)
-	if got := waitLog(t, e, 1); got != "x9" {
+	if got := waitLog(t, e, 1); got != "ok4" {
 		t.Errorf("after terminate: %s", got)
 	}
+	e.Run(`ws[1].terminate(); log = [];`)
+	if got := waitLog(t, e, 1); got != "ok5" {
+		t.Errorf("after second terminate: %s", got)
+	}
+	// the queue is bounded too (MaxWorkers*16 waiting workers)
+	e.Run(`log = []; var extra = [];
+for (var i = 0; i < 66; i++) { (function(i) { var w = new Worker("/idle.js"); extra.push(w);
+  w.onerror = function(e) { log.push("err" + i) }; })(i); }`)
+	if got := waitLog(t, e, 2); got != "err64,err65" {
+		t.Errorf("queue overflow: %s", got)
+	}
+	e.Run(`ws.concat(extra).forEach(function(w) { w.terminate() }); log = [];`)
+	if !waitWorkers(e, 0, 2*time.Second) {
+		t.Errorf("live %d after terminating all", e.W.LiveWorkers())
+	}
+	// workers that finish hand their slot to the queued ones: 26 workers
+	// started at once all report (JetStream's bomb-workers)
+	e.Run(`log = []; for (var i = 0; i < 26; i++) { var w = new Worker("/once.js?" + i); w.onmessage = function(e) { log.push(e.data) }; }`)
+	waitLog(t, e, 26)
+	if !waitWorkers(e, 0, 2*time.Second) {
+		t.Errorf("live %d after the workers closed", e.W.LiveWorkers())
+	}
 	// closing the window terminates every worker
+	e.Run(`var y = []; for (var i = 0; i < 6; i++) { y.push(new Worker("/idle.js")); }`)
+	waitWorkers(e, 4, time.Second)
 	e.W.Close()
 	if !waitWorkers(e, 0, 2*time.Second) {
 		t.Errorf("workers survive Window.Close: %d", e.W.LiveWorkers())

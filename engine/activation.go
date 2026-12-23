@@ -71,6 +71,7 @@ func (ds *docState) notifyActivation() {
 	now := time.Now()
 	for d, i := ds, 0; d != nil && i < 64; d, i = d.parent, i+1 {
 		d.lastActivation = now
+		d.stickyActivation = true
 	}
 }
 

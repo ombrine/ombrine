@@ -1,0 +1,4 @@
+{
+  "title": "multicol content longer than a page",
+  "known_failure": "multicol content spanning pages is distributed over the columns differently (Chromium fills columns page by page)"
+}

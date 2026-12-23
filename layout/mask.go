@@ -182,7 +182,7 @@ func (p *painter) maskLayerAlpha(b *Box, l css.MaskLayer, g *boxGeom, m geom.Mat
 	img := image.NewRGBA(rc)
 	c := gfx.NewCanvas(img)
 	c.SetTransform(m)
-	sub := &painter{t: p.t, c: c, base: p.base, gen: p.gen, dirty: p.dirty, sel: p.sel, selCache: p.selCache}
+	sub := &painter{t: p.t, c: c, base: p.base, gen: p.gen, dirty: p.dirty, sel: p.sel, selCache: p.selCache, hl: p.hl}
 	clipR, clipRadii := maskArea(g, l.Clip)
 	posR, _ := maskArea(g, l.Origin)
 	if l.Origin == css.BoxAreaNoClip {

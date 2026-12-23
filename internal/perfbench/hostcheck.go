@@ -19,7 +19,9 @@ import (
 // above Config.MaxLoad.
 
 // lockPath is shared by every user and build of perfbench on the host.
-func lockPath() string { return filepath.Join(os.TempDir(), "perfbench-run.lock") }
+// It is a fixed /tmp path, not os.TempDir(): runs started with a private
+// TMPDIR (the lab scripts set one) must still see each other's lock.
+func lockPath() string { return filepath.Join("/tmp", "perfbench-run.lock") }
 
 // acquireHostLock blocks until no other perfbench run holds the host
 // lock; the returned function releases it.

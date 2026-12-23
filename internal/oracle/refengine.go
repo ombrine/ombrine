@@ -213,6 +213,18 @@ func runRef(ctx context.Context, b RefBrowser, srv *Server, c *Case) (res sideRe
 		return
 	}
 	defer page.Close()
+	if c.Spec.ColorScheme == "dark" || c.Spec.Scrollbars {
+		em, ok := page.(emulator)
+		if !ok {
+			res.Fatal = fmt.Errorf("%s: color_scheme/scrollbars: %w", name, errStepUnsupported)
+			res.Unsupported = true
+			return
+		}
+		if err := em.Emulate(tctx, c.Spec.ColorScheme == "dark", c.Spec.Scrollbars); err != nil {
+			res.Fatal = err
+			return
+		}
+	}
 	if err := page.Navigate(tctx, srv.URL(c)); err != nil {
 		res.Fatal = err
 		return

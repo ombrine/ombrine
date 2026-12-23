@@ -41,6 +41,7 @@ type sandboxFlags struct {
 	// popupsEscape: allow-popups-to-escape-sandbox
 	topUser, popups, popupsEscape bool
 	modals                        bool // allow-modals (alert/confirm/prompt)
+	downloads                     bool // allow-downloads (downloads.go)
 }
 
 func parseSandbox(el *dom.Node) sandboxFlags {
@@ -76,6 +77,8 @@ func parseSandboxTokens(v string) sandboxFlags {
 			f.popupsEscape = true
 		case "allow-modals":
 			f.modals = true
+		case "allow-downloads":
+			f.downloads = true
 		}
 	}
 	return f
@@ -89,7 +92,8 @@ func (f sandboxFlags) tokens() string {
 		tok string
 	}{{f.scripts, "allow-scripts"}, {f.sameOrigin, "allow-same-origin"}, {f.forms, "allow-forms"},
 		{f.top, "allow-top-navigation"}, {f.topUser, "allow-top-navigation-by-user-activation"},
-		{f.popups, "allow-popups"}, {f.popupsEscape, "allow-popups-to-escape-sandbox"}, {f.modals, "allow-modals"}} {
+		{f.popups, "allow-popups"}, {f.popupsEscape, "allow-popups-to-escape-sandbox"}, {f.modals, "allow-modals"},
+		{f.downloads, "allow-downloads"}} {
 		if x.on {
 			t = append(t, x.tok)
 		}
@@ -115,6 +119,7 @@ func inheritSandbox(parent, own sandboxFlags) sandboxFlags {
 		popups:       parent.popups && own.popups,
 		popupsEscape: parent.popupsEscape && own.popupsEscape,
 		modals:       parent.modals && own.modals,
+		downloads:    parent.downloads && own.downloads,
 	}
 }
 
@@ -125,7 +130,7 @@ type frameNav struct {
 }
 
 func isFrameElement(n *dom.Node) bool {
-	return n != nil && (n.IsHTMLElement("iframe") || n.IsHTMLElement("frame"))
+	return n != nil && (n.IsHTMLElement("iframe") || n.IsHTMLElement("frame") || isPDFEmbed(n))
 }
 
 // top returns the top-level document of ds.
@@ -278,7 +283,7 @@ func (ds *docState) frameNavigateFromAttrs(el *dom.Node, initial bool) {
 			return
 		}
 	}
-	src := strings.TrimSpace(el.GetAttr("src"))
+	src := strings.TrimSpace(el.GetAttr(frameSrcAttr(el)))
 	if src == "" || strings.EqualFold(src, "about:blank") {
 		if initial {
 			// no navigation: the initial about:blank document loads
@@ -423,6 +428,14 @@ func (ds *docState) commitFrame(el *dom.Node, nav *frameNav, sb sandboxFlags, re
 		}
 		return
 	}
+	if err == nil && req.srcdoc == nil && ds.p.cfg.Downloads != nil && mustDownload(resp) {
+		// the frame keeps its document; the response is saved (downloads.go)
+		if nav.blocking {
+			ds.removeBlocker()
+		}
+		ds.frameDownload(sb, req, resp)
+		return
+	}
 	u, _ := url.Parse("about:blank")
 	if req.srcdoc != nil {
 		u, _ = url.Parse("about:srcdoc")
@@ -455,6 +468,8 @@ func (ds *docState) commitFrame(el *dom.Node, nav *frameNav, sb sandboxFlags, re
 	case req.srcdoc != nil:
 		child.srcdocText = req.srcdoc
 		child.loadString(*req.srcdoc, u)
+	case isBlockedByClient(err):
+		child.loadString("", u) // blocked ad frame: empty, not an error page (contentblock.go)
 	case err != nil:
 		child.loadString(errorPageHTML(u.String(), err), u)
 	default:

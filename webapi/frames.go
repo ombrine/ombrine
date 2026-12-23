@@ -124,6 +124,9 @@ func (w *Window) frames() *frameState {
 func (w *Window) SetFrameParent(parent *Window, el *dom.Node) {
 	f := w.frames()
 	f.parent, f.el = parent, el
+	if parent != nil {
+		parent.joinAgent(w)
+	}
 }
 
 // targetName is the browsing context name (window.name): the name script

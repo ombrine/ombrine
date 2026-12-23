@@ -1,6 +1,9 @@
 package layout
 
 import (
+	"cmp"
+	"slices"
+
 	"browser/css"
 	"browser/dom"
 	"browser/internal/geom"
@@ -32,6 +35,17 @@ func (t *Tree) DisplayGen() int {
 	return t.dl.gen
 }
 
+// ViewportGen is DisplayGen for the viewport layer's items: it stays the
+// same across in-place patches of the display list (RestylePaint) that
+// touch only scrolling-layer items (an offscreen CSS animation), and
+// changes with every other new generation. 0 means unknown.
+func (t *Tree) ViewportGen() int {
+	if t == nil || t.dlLazy || t.dl == nil {
+		return 0
+	}
+	return t.dl.vpGen
+}
+
 // ViewItems returns the items of the display list (both layers) that may
 // paint inside document rectangle view at the tree's current scroll
 // offsets, and the document rectangles of the groups with region-reading
@@ -40,21 +54,224 @@ func (t *Tree) ViewItems(view geom.Rect) (items []BandItem, fragile []geom.Rect,
 	if t == nil || t.displayList() == nil || !finiteRect(view) {
 		return nil, nil, false
 	}
+	return t.viewItems(view, 0, nil, 0)
+}
+
+// ViewportItems is ViewItems for the viewport layer only (the items
+// PaintViewportLayer paints; valid when ScrollLayerSplitIn holds). An
+// embedder that keeps the frame it composited from cached bands and the
+// viewport layer repaints, at the same scroll offset, only the viewport
+// items that changed (with the bands' own damage) instead of the whole
+// viewport layer. ok is false when the display list cannot be split.
+func (t *Tree) ViewportItems(view geom.Rect) (items []BandItem, fragile []geom.Rect, ok bool) {
+	if t == nil || t.displayList() == nil || !finiteRect(view) {
+		return nil, nil, false
+	}
+	k, ok := t.layerSplit()
+	if !ok {
+		return nil, nil, false
+	}
+	// effect groups hold the items of one layer only (computeSplit,
+	// hoistSplit): the scrolling layer's items, groups included, are
+	// skipped
+	if vp := t.split.vp; vp != nil {
+		return t.viewItems(view, t.split.first, vp, 1)
+	}
+	return t.viewItems(view, k, nil, 1)
+}
+
+// GeometryGen changes whenever what the display items cover may have
+// moved or changed shape: a new display list, or an in-place update
+// (RestylePaint) that changed transforms or clips. Updates that only
+// change colours, opacity, filters or shadows keep it (box geometry,
+// queries like BorderBox and the item rectangles stay valid). Scroll
+// offsets are not part of it. 0 means unknown.
+func (t *Tree) GeometryGen() int {
+	if t == nil || t.dlLazy || t.dl == nil {
+		return 0
+	}
+	return t.dl.geoGen
+}
+
+// viewMemo keeps the candidates of the last viewItems pass of a kind
+// (slot: ViewItems, ViewportItems): the items that may paint inside its
+// view, in paint order, with their ink and the hash of the item alone,
+// and every effect group boundary. A pass over the same display list,
+// geometry, scroll offsets and view looks again only at the items
+// patched in place since (RestylePaint, displayList.patchLog); the
+// hashes of the open groups are mixed into the item hashes on every pass
+// (a patched group changes the hashes of its items). Spiegel-like pages
+// (an inner scroller, so the whole page is the viewport layer, and an
+// offscreen animation patching the list every frame) then cost a pass
+// over the visible items instead of a transform per item of the page.
+type viewMemo struct {
+	dl        *displayList
+	gen       int // dl.gen of cand
+	logLen    int // len(dl.patchLog) at gen
+	scrollGen uint64
+	sx, sy    float64
+	view      geom.Rect
+	from      int
+	only      []bool
+	hasOnly   bool
+	cand      []viewCand
+}
+
+// viewCand is a viewMemo candidate: a group boundary (dPush with the
+// hash of the group alone, dPop) or an item painting inside the view.
+type viewCand struct {
+	idx int32
+	ih  uint64
+	ink geom.Rect
+}
+
+// maxMemoPatches bounds the patched items a viewMemo is brought up to
+// date with (more: the pass starts from scratch).
+const maxMemoPatches = 512
+
+// usable reports whether m describes the items of dl for view at the
+// tree's current scroll state, up to the patches logged since m.gen.
+func (m *viewMemo) usable(t *Tree, dl *displayList, view geom.Rect, from int, only []bool) bool {
+	if m == nil || m.dl != dl || m.gen < dl.logBase || m.gen > dl.gen || dl.geoGen > m.gen || m.logLen > len(dl.patchLog) ||
+		m.scrollGen != t.scrollGen || m.sx != t.scrollX || m.sy != t.scrollY || m.view != view || m.from != from ||
+		m.hasOnly != (only != nil) || len(m.only) != len(only) {
+		return false
+	}
+	for i, v := range only {
+		if m.only[i] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// update brings m up to date with the items patched since m.gen; false
+// when there are too many (start from scratch).
+func (m *viewMemo) update(t *Tree, view geom.Rect, ih *hasher) bool {
+	dl := t.dl
+	if m.gen == dl.gen {
+		return true
+	}
+	log := dl.patchLog[m.logLen:]
+	if len(log) > maxMemoPatches {
+		return false
+	}
+	idx := append([]int32(nil), log...)
+	slices.Sort(idx)
+	idx = slices.Compact(idx)
 	gen := t.nextGen()
+	clipMemo := map[*clipNode]clipBound{}
+	for _, i := range idx {
+		if int(i) < m.from || int(i) >= len(dl.items) || m.hasOnly && (int(i) >= len(m.only) || !m.only[i]) {
+			continue
+		}
+		c, in := t.viewCandOf(&dl.items[i], i, view, gen, clipMemo, ih)
+		j, found := slices.BinarySearchFunc(m.cand, i, func(c viewCand, i int32) int { return cmp.Compare(c.idx, i) })
+		switch {
+		case found && in:
+			m.cand[j] = c
+		case found:
+			m.cand = slices.Delete(m.cand, j, j+1)
+		case in:
+			m.cand = slices.Insert(m.cand, j, c)
+		}
+	}
+	m.gen, m.logLen = dl.gen, len(dl.patchLog)
+	return true
+}
+
+// viewCandOf returns the candidate for item i (it) in view; false when
+// it paints nothing there (or is hit-testing only).
+func (t *Tree) viewCandOf(it *ditem, i int32, view geom.Rect, gen int, clipMemo map[*clipNode]clipBound, ih *hasher) (viewCand, bool) {
+	switch it.kind {
+	case dHit:
+		return viewCand{}, false
+	case dPop:
+		return viewCand{idx: i}, true
+	case dPush:
+		ih.reset()
+		t.hashItem(ih, it, gen)
+		return viewCand{idx: i, ih: ih.Sum64()}, true
+	}
+	ink := everything
+	if it.kind != dCanvas {
+		wm := it.sp.worldMatrix(gen)
+		// (the view test first: most items of a long page are outside)
+		r := it.rect
+		m := inkMargin(it) + BandMargin
+		d := xformRect(wm, geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)})
+		if finiteRect(d) && !rectsIntersect(d, view) {
+			return viewCand{}, false
+		}
+		ink = docInk(it, wm)
+		if cb, ok := clipDocBounds(it.clip, gen, clipMemo); ok {
+			if ink = ink.Intersect(cb); ink.Empty() {
+				return viewCand{}, false
+			}
+		}
+	}
+	ih.reset()
+	t.hashItem(ih, it, gen)
+	if it.kind == dScrollbars && it.box == nil {
+		// the viewport scrollbars paint from the document size and
+		// scroll offset (the band hashes never cover them: the tile
+		// cache paints the viewport layer every frame)
+		for _, v := range [...]float64{t.docW, t.docH, t.scrollX, t.scrollY, t.vsb, t.vp.W, t.vp.H} {
+			writeF(ih, v)
+		}
+		if t.Root != nil {
+			ih.wu(t.styleHash(t.Root.Style))
+		}
+	}
+	return viewCand{idx: i, ih: ih.Sum64(), ink: ink}, true
+}
+
+// viewItems summarises the items from index from on that may paint inside
+// view, skipping those not marked in only when it is not nil (whole
+// effect groups: an item's hash covers the groups around it). slot
+// selects the memo (viewMemo).
+func (t *Tree) viewItems(view geom.Rect, from int, only []bool, slot int) (items []BandItem, fragile []geom.Rect, ok bool) {
+	dl := t.dl
+	from = max(from, 0)
 	if t.styleHashes == nil {
 		t.styleHashes = map[*css.ComputedStyle]uint64{}
 	}
 	var ih hasher
-	clipMemo := map[*clipNode]clipBound{}
+	m := t.vmemo[slot]
+	if !m.usable(t, dl, view, from, only) || !m.update(t, view, &ih) {
+		if m == nil {
+			m = &viewMemo{}
+			t.vmemo[slot] = m
+		}
+		cand := m.cand[:0]
+		gen := t.nextGen()
+		clipMemo := map[*clipNode]clipBound{}
+		list := dl.items
+		for i := from; i < len(list); i++ {
+			if only != nil && (i >= len(only) || !only[i]) {
+				continue
+			}
+			if c, ok := t.viewCandOf(&list[i], int32(i), view, gen, clipMemo, &ih); ok {
+				cand = append(cand, c)
+			}
+		}
+		*m = viewMemo{dl: dl, gen: dl.gen, logLen: len(dl.patchLog), scrollGen: t.scrollGen, sx: t.scrollX, sy: t.scrollY,
+			view: view, from: from, only: append(m.only[:0], only...), hasOnly: only != nil, cand: cand}
+	}
+	comb := func(a, b uint64) uint64 {
+		ih.reset()
+		ih.wu(a)
+		ih.wu(b)
+		return ih.Sum64()
+	}
 	stack := []uint64{0}
 	blur := 0 // open groups with blur / drop-shadow filters
 	var blurStack []bool
-	list := t.dl.items
-	for i := range list {
-		it := &list[i]
+	list := dl.items
+	items = make([]BandItem, 0, len(m.cand))
+	for _, c := range m.cand {
+		it := &list[c.idx]
 		switch it.kind {
-		case dHit:
-			continue
 		case dPop:
 			if len(stack) > 1 {
 				stack = stack[:len(stack)-1]
@@ -67,10 +284,7 @@ func (t *Tree) ViewItems(view geom.Rect) (items []BandItem, fragile []geom.Rect,
 			}
 			continue
 		case dPush:
-			ih.reset()
-			ih.wu(stack[len(stack)-1])
-			t.hashItem(&ih, it, gen)
-			stack = append(stack, ih.Sum64())
+			stack = append(stack, comb(stack[len(stack)-1], c.ih))
 			b := false
 			for _, f := range it.filters {
 				if f.Kind == css.FilterBlur || f.Kind == css.FilterDropShadow {
@@ -83,43 +297,14 @@ func (t *Tree) ViewItems(view geom.Rect) (items []BandItem, fragile []geom.Rect,
 			blurStack = append(blurStack, b)
 			continue
 		}
-		ink := everything
-		if it.kind != dCanvas {
-			wm := it.sp.worldMatrix(gen)
-			ink = docInk(it, wm)
-			if cb, ok := clipDocBounds(it.clip, gen, clipMemo); ok {
-				if ink = ink.Intersect(cb); ink.Empty() {
-					continue
-				}
-			}
-			r := it.rect
-			m := inkMargin(it) + BandMargin
-			d := xformRect(wm, geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)})
-			if finiteRect(d) && !rectsIntersect(d, view) {
-				continue
-			}
-		}
+		ink := c.ink
 		if blur > 0 {
 			// what a blurred group paints spreads beyond its items: any
 			// change in it repaints the view
 			fragile = append(fragile, ink)
 			ink = everything
 		}
-		ih.reset()
-		ih.wu(stack[len(stack)-1])
-		t.hashItem(&ih, it, gen)
-		if it.kind == dScrollbars && it.box == nil {
-			// the viewport scrollbars paint from the document size and
-			// scroll offset (the band hashes never cover them: the tile
-			// cache paints the viewport layer every frame)
-			for _, v := range [...]float64{t.docW, t.docH, t.scrollX, t.scrollY, t.vsb, t.vp.W, t.vp.H} {
-				writeF(&ih, v)
-			}
-			if t.Root != nil {
-				ih.wu(t.styleHash(t.Root.Style))
-			}
-		}
-		items = append(items, BandItem{Hash: ih.Sum64(), Rect: ink})
+		items = append(items, BandItem{Hash: comb(stack[len(stack)-1], c.ih), Rect: ink})
 	}
 	return items, fragile, true
 }
@@ -132,11 +317,41 @@ func (t *Tree) ViewVolatile(view geom.Rect) []VolatileRect {
 	}
 	gen := t.nextGen()
 	var out []VolatileRect
-	for i := range t.dl.items {
+	for _, i := range t.dl.volatileIdx() {
 		it := &t.dl.items[i]
-		if !volatileItem(it) {
+		r := it.rect
+		m := inkMargin(it)
+		r = it.sp.worldMatrix(gen).TransformRect(geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)})
+		if finiteRect(r) && !rectsIntersect(r, view) {
 			continue
 		}
+		out = append(out, VolatileRect{Rect: r, Sig: t.volatileSig(it, gen)})
+	}
+	return out
+}
+
+// ViewportVolatile is ViewVolatile for the viewport layer only (valid
+// when ScrollLayerSplitIn holds).
+func (t *Tree) ViewportVolatile(view geom.Rect) []VolatileRect {
+	if t == nil || t.displayList() == nil {
+		return nil
+	}
+	k, ok := t.layerSplit()
+	if !ok {
+		return nil
+	}
+	vp := t.split.vp
+	if vp != nil {
+		k = t.split.first
+	}
+	gen := t.nextGen()
+	var out []VolatileRect
+	for _, j := range t.dl.volatileIdx() {
+		i := int(j)
+		if i < k || vp != nil && (i >= len(vp) || !vp[i]) {
+			continue
+		}
+		it := &t.dl.items[i]
 		r := it.rect
 		m := inkMargin(it)
 		r = it.sp.worldMatrix(gen).TransformRect(geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)})

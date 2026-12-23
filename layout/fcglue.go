@@ -77,7 +77,7 @@ func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 					if !b.pend {
 						l.pend = append(l.pend, b)
 					}
-					b.pend, b.pendCBH = true, cbH
+					b.pend, m.pendCBH = true, cbH
 					// the subtree changed outside the layouts of its
 					// ancestors that are not being laid out (a grid
 					// measuring the items of a subgrid)
@@ -106,7 +106,7 @@ func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 				if !b.pend {
 					l.pend = append(l.pend, b)
 				}
-				b.pend, b.pendCBH = true, cbH
+				b.pend, m.pendCBH = true, cbH
 				touchUp(b.Parent)
 				l.replayEsc(b)
 				return e.result()
@@ -324,7 +324,7 @@ func (l *lctx) layoutFlex(b *Box, cbH, forcedH float64) {
 	c := l.container(b, cbH, forcedH)
 	for _, k := range b.Kids {
 		if k.abspos {
-			k.staticX, k.staticY = b.contentX(), b.contentY()
+			k.setStatic(b.contentX(), b.contentY())
 			l.registerAbs(k)
 		}
 	}
@@ -336,12 +336,12 @@ func (l *lctx) layoutGrid(b *Box, cbH, forcedH float64) {
 	c := l.container(b, cbH, forcedH)
 	for _, k := range b.Kids {
 		if k.abspos {
-			k.staticX, k.staticY = b.contentX(), b.contentY()
+			k.setStatic(b.contentX(), b.contentY())
 			l.registerAbs(k)
 		}
 	}
 	if b.Parent != nil && b.Parent.kind == kindGrid && !b.abspos {
-		c.Subgrid = b.subgrid
+		c.Subgrid = b.subgridOf()
 	}
 	res := grid.Layout(c, l.fcItems(b))
 	l.setGridResult(b, res) // gridmem.go
@@ -400,8 +400,8 @@ func (c *cellItem) SetCollapsedBorder(e fc.Edges) {
 
 func (c *cellItem) ShiftContent(dy float64) {
 	b := c.b
-	delta := dy - b.cellShift
-	b.cellShift = dy
+	delta := dy - b.cellShift()
+	b.setCellShift(dy)
 	if delta == 0 {
 		return
 	}
@@ -475,20 +475,20 @@ func (l *lctx) buildTable(g *Box) (*table.Table, *tableBuild) {
 				if col.kind != kindCol {
 					continue
 				}
-				for s := 0; s < col.colSpan && len(t.Columns) < 20000; s++ {
+				for s := 0; s < int(col.colSpan) && len(t.Columns) < 20000; s++ {
 					t.Columns = append(t.Columns, table.Column{Style: col.Style, GroupStyle: c.Style})
 					tb.cols = append(tb.cols, col)
 					n++
 				}
 			}
 			if n == 0 {
-				for s := 0; s < c.colSpan && len(t.Columns) < 20000; s++ {
+				for s := 0; s < int(c.colSpan) && len(t.Columns) < 20000; s++ {
 					t.Columns = append(t.Columns, table.Column{GroupStyle: c.Style})
 					tb.cols = append(tb.cols, nil)
 				}
 			}
 		case kindCol:
-			for s := 0; s < c.colSpan && len(t.Columns) < 20000; s++ {
+			for s := 0; s < int(c.colSpan) && len(t.Columns) < 20000; s++ {
 				t.Columns = append(t.Columns, table.Column{Style: c.Style})
 				tb.cols = append(tb.cols, c)
 			}
@@ -517,7 +517,7 @@ func (l *lctx) buildTable(g *Box) (*table.Table, *tableBuild) {
 					ci := &cellItem{item: item{l: l, b: cell}}
 					cell.collapsedBorder = false
 					tb.cells = append(tb.cells, ci)
-					cs, rs := cell.colSpan, cell.rowSpan
+					cs, rs := int(cell.colSpan), int(cell.rowSpan)
 					if cs < 1 {
 						cs = 1
 					}
@@ -571,7 +571,7 @@ func (l *lctx) layoutTableWrapper(w *Box, cbH float64) {
 	l.resolveEdges(g, math.Max(cbW, 0))
 	res := table.Layout(t, cbW, cbH, w.W)
 	g.W, g.H = res.Width, res.Height
-	g.tableRes = &tableResult{res: res}
+	g.rareData().tableRes = &tableResult{res: res}
 	// positions: groups/rows relative to their parents
 	for _, gp := range tb.groups {
 		gp.b.X, gp.b.Y, gp.b.W, gp.b.H = gp.gx, gp.gy, gp.gw, gp.gh
@@ -593,10 +593,13 @@ func (l *lctx) layoutTableWrapper(w *Box, cbH float64) {
 		if col == nil || i >= len(res.ColX) {
 			continue
 		}
-		if col.W == 0 || col.mmGen != -2 {
+		if col.W == 0 || col.mm == nil || col.mm.gen != -2 {
 			col.X, col.W = res.ColX[i], res.ColW[i]
 			col.Y, col.H = 0, res.Height
-			col.mmGen = -2
+			if col.mm == nil {
+				col.mm = &mmCache{}
+			}
+			col.mm.gen = -2
 		} else {
 			x1 := math.Max(col.X+col.W, res.ColX[i]+res.ColW[i])
 			col.X = math.Min(col.X, res.ColX[i])
@@ -604,8 +607,8 @@ func (l *lctx) layoutTableWrapper(w *Box, cbH float64) {
 		}
 	}
 	for _, c := range g.Kids {
-		if c.kind == kindCol {
-			c.mmGen = 0
+		if c.kind == kindCol && c.mm != nil {
+			c.mm.gen = 0
 		}
 		if c.kind == kindColGroup {
 			var gg geom4
@@ -615,7 +618,9 @@ func (l *lctx) layoutTableWrapper(w *Box, cbH float64) {
 					// geometry from an earlier layout (incremental.go)
 					col.X, col.Y, col.W, col.H = 0, 0, 0, 0
 				}
-				col.mmGen = 0
+				if col.mm != nil {
+					col.mm.gen = 0
+				}
 				gg = gg.union(geom4{col.X, col.Y, col.X + col.W, col.Y + col.H})
 			}
 			c.X, c.Y, c.W, c.H = gg.x0, gg.y0, gg.x1-gg.x0, gg.y1-gg.y0
@@ -641,7 +646,7 @@ func (l *lctx) layoutTableWrapper(w *Box, cbH float64) {
 			continue
 		}
 		if c.abspos {
-			c.staticX, c.staticY = 0, y
+			c.setStatic(0, y)
 			l.registerAbs(c)
 			continue
 		}

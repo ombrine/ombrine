@@ -1,6 +1,9 @@
 package dom
 
-import "reflect"
+import (
+	"reflect"
+	"sync/atomic"
+)
 
 // EventPhase is Event.eventPhase.
 type EventPhase int
@@ -68,8 +71,21 @@ func (l *ListenerList) Add(li *Listener) bool {
 		}
 	}
 	l.list = append(l.list, li)
+	if li.Type == "wheel" || li.Type == "mousewheel" {
+		wheelListenerAdds.Add(1)
+	}
 	return true
 }
+
+// wheelListenerAdds counts wheel and mousewheel listener registrations in
+// the process (WheelListenerGen).
+var wheelListenerAdds atomic.Uint64
+
+// WheelListenerGen changes whenever a wheel or mousewheel listener is
+// added to any list in the process. Embedders that cache where wheel
+// events may be canceled (compositor-side scrolling) recompute when it
+// moves; removals can only make such a cache conservative.
+func WheelListenerGen() uint64 { return wheelListenerAdds.Load() }
 
 // Remove implements "remove an event listener".
 func (l *ListenerList) Remove(typ string, callback any, capture bool) {
@@ -119,6 +135,15 @@ func (l *ListenerList) Clear() {
 
 // Listeners implements EventTarget for *Node.
 func (n *Node) Listeners() *ListenerList { return &n.rareData().events }
+
+// ListenersIfAny is Listeners without allocating the node's rare data:
+// nil when the node never had any.
+func (n *Node) ListenersIfAny() *ListenerList {
+	if n.rare == nil {
+		return nil
+	}
+	return &n.rare.events
+}
 
 // AddEventListener registers a listener on the node.
 func (n *Node) AddEventListener(typ string, l *Listener) {

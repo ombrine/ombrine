@@ -3,6 +3,7 @@ package layout
 import (
 	"math"
 	"strconv"
+	"strings"
 	"sync/atomic"
 
 	"browser/css"
@@ -101,7 +102,23 @@ type layoutEntry struct {
 	// resolved styles (anchor functions, position-try options) whose
 	// sizes may differ from one layout to the next (sameSizing)
 	style *css.ComputedStyle
+	// moved is the assignSeq value when the box was last placed
+	// somewhere else or with another size by its containing block
+	// (escaping abspos boxes: cleanEscRoot), or its entry was created
+	moved uint64
+	// ovCB and ovDec are how the last overflow computation of an abspos
+	// box's parent counted the box (overflowOf: its containing block,
+	// ovDec* bits), which replayOvEsc checks
+	ovCB  *Box
+	ovDec uint8
 }
+
+// layoutEntry.ovDec bits.
+const (
+	ovDecSet   uint8 = 1 << iota // recorded
+	ovDecFixed                   // fixed to the viewport: in no overflow
+	ovDecEsc                     // escaped a clipper: in its containing block's overflow
+)
 
 // sameSizing reports whether styles a and b give a box laid out at the
 // same width the same layout as far as the properties position-try
@@ -145,6 +162,114 @@ func (t *Tree) NoteImagesChanged(nodes []*dom.Node) {
 			t.imgDirty[n] = true
 		}
 	}
+}
+
+// maxFontNotes bounds the families NoteFontsChanged records for one
+// Relayout (more: it starts from scratch).
+const maxFontNotes = 256
+
+// NoteFontsChanged records for the next Relayout that the web faces of
+// families changed since t was laid out (faces added, removed, loaded or
+// failed, block periods ended), bringing the font database to generation
+// gen. When the database is still at gen then, the boxes using other
+// families are reused: a document database matches a family name only
+// against faces of that name (and system fonts, which do not change),
+// so text using none of these families keeps its fonts. Boxes using one
+// of them are built and laid out again. A database at another
+// generation (a change not noted) or too many families make the next
+// Relayout start from scratch.
+func (t *Tree) NoteFontsChanged(families []string, gen uint64) {
+	if t == nil {
+		return
+	}
+	if len(t.fontDirty)+len(families) > maxFontNotes {
+		t.noReuse = true
+		return
+	}
+	if t.fontDirty == nil {
+		t.fontDirty = map[string]bool{}
+	}
+	for _, f := range families {
+		if k := familyKey(f); k != "" {
+			t.fontDirty[k] = true
+		}
+	}
+	t.fontNoteGen = gen
+}
+
+// familyKey normalizes a font family name as the font database matches
+// it (gfx/text normKey: case, quotes, white space).
+func familyKey(s string) string {
+	s = strings.Trim(strings.TrimSpace(strings.ToLower(s)), `"'`)
+	return strings.Join(strings.Fields(s), " ")
+}
+
+// fontSet tells which boxes use one of a set of font families (familyKey
+// names), memoized per style.
+type fontSet struct {
+	fams map[string]bool
+	memo map[*css.ComputedStyle]bool
+}
+
+// usedBy reports whether b's fonts (its style's, its ::first-line
+// style's) include one of the families.
+func (s *fontSet) usedBy(b *Box) bool {
+	return s.uses(b.Style) || b.flStyle != nil && s.uses(b.flStyle)
+}
+
+func (s *fontSet) uses(cs *css.ComputedStyle) bool {
+	if cs == nil || len(cs.FontFamily) == 0 {
+		return false
+	}
+	if v, ok := s.memo[cs]; ok {
+		return v
+	}
+	v := false
+	for _, f := range cs.FontFamily {
+		if s.fams[familyKey(f)] {
+			v = true
+			break
+		}
+	}
+	if s.memo == nil {
+		s.memo = map[*css.ComputedStyle]bool{}
+	}
+	s.memo[cs] = v
+	return v
+}
+
+// fontNodes returns imgs (a new map) plus the elements of the boxes of
+// tree old that use one of the font families fams: their boxes are built
+// again (prebuild.go treats them as elements whose image changed). It
+// returns nil when most boxes use them (the body text's family): a
+// layout from scratch is cheaper than matching the old tree then.
+func fontNodes(old *Box, fams map[string]bool, imgs map[*dom.Node]bool) map[*dom.Node]bool {
+	out := make(map[*dom.Node]bool, len(imgs))
+	for n := range imgs {
+		out[n] = true
+	}
+	s := &fontSet{fams: fams}
+	all, used := 0, 0
+	walkBoxes(old, func(b *Box) bool {
+		all++
+		if !s.usedBy(b) {
+			return true
+		}
+		used++
+		// the element whose build makes the box (text, anonymous and
+		// pseudo-element boxes belong to an ancestor's)
+		for a, d := b, 0; a != nil && d <= maxBoxDepth+64; a, d = a.Parent, d+1 {
+			if a.Node != nil && a.Node.Type == dom.ElementNode {
+				out[a.Node] = true
+				break
+			}
+		}
+		return true
+	})
+	if 2*used > all {
+		return nil
+	}
+	return out
 }
 
 // NoteMutation records a DOM mutation of the tree's document for the next
@@ -258,12 +383,15 @@ func (t *Tree) reusable(doc *dom.Document, r *style.Resolver, res resource.Provi
 	if t.doc != doc || t.r != r || t.vp != vp || t.lc == nil {
 		return false
 	}
-	if t.quirks != (doc.Mode == dom.Quirks) || t.sbSize != ScrollbarSize || t.sbThin != ThinScrollbarSize {
+	if t.quirks != (doc.Mode == dom.Quirks) || !t.sameScrollbarSizes(vp) {
 		return false
 	}
 	fonts := res.Fonts()
-	if fonts == nil || fonts != t.lc.fonts || fonts.Generation() != t.lc.fontGen {
+	if fonts == nil || fonts != t.lc.fonts {
 		return false
+	}
+	if g := fonts.Generation(); g != t.lc.fontGen && (t.fontDirty == nil || g != t.fontNoteGen) {
+		return false // fonts changed in a way NoteFontsChanged did not tell
 	}
 	return true
 }
@@ -296,6 +424,9 @@ type carrier struct {
 	// kidIdx indexes the children of old parents with many children by
 	// sameKey fields (find), built on first use
 	kidIdx map[*Box]map[kidKey]*Box
+	// fonts are the families whose faces changed (NoteFontsChanged):
+	// boxes using them are not carried
+	fonts *fontSet
 }
 
 // kidKey holds the fields sameKey compares.
@@ -352,12 +483,15 @@ var escSeq atomic.Uint64
 
 // carry replaces subtrees of the new tree nroot by equal subtrees of the
 // old tree oroot and returns the root to use.
-func (t *Tree) carry(nroot, oroot *Box, oldIdx map[*dom.Node]*Box) *Box {
+func (t *Tree) carry(nroot, oroot *Box, oldIdx map[*dom.Node]*Box, fonts map[string]bool) *Box {
 	pass := carryPass.Add(1)
 	if pass == 0 {
 		pass = carryPass.Add(1)
 	}
 	c := &carrier{t: t, oldIdx: oldIdx, pass: pass, up: map[*Box][]*css.ComputedStyle{}}
+	if len(fonts) > 0 {
+		c.fonts = &fontSet{fams: fonts}
+	}
 	t.keepPass = pass
 	if p := t.pre; p != nil {
 		c.pre = p.stamp
@@ -558,6 +692,9 @@ func (c *carrier) shallowEq(nb, ob *Box) bool {
 		// default anchor is invisible (anchor.go): laid out again
 		return false
 	}
+	if c.fonts != nil && c.fonts.usedBy(nb) {
+		return false // its font changed: shaped and laid out again
+	}
 	return true
 }
 
@@ -640,7 +777,8 @@ func fixedCBStyle(cs *css.ComputedStyle) bool {
 
 func replEq(a, b *replaced) bool {
 	return a.kind == b.kind && a.url == b.url && a.img == b.img && a.svgDoc == b.svgDoc && a.broken == b.broken &&
-		a.alt == b.alt && a.label == b.label && a.isPlace == b.isPlace && a.dom == b.dom
+		a.alt == b.alt && a.label == b.label && a.isPlace == b.isPlace && a.dom == b.dom &&
+		a.vidW == b.vidW && a.vidH == b.vidH // (media.go: a video's intrinsic size)
 }
 
 // apply performs the replacements decided by match, top-down, checking
@@ -936,7 +1074,7 @@ func (l *lctx) freshKids(b *Box) {
 			// the static position too: b's layout (it follows) gives
 			// it again when it places k; a parent that places nothing
 			// (a table column) leaves it as on a fresh box
-			k.staticX, k.staticY = 0, 0
+			k.setStatic(0, 0)
 			if laidOut(k) {
 				l.resetList = append(l.resetList, k)
 			} else if depth < maxBoxDepth {
@@ -1006,18 +1144,23 @@ func clearLayout(b *Box, depth int) {
 	b.X, b.Y, b.W, b.H = 0, 0, 0, 0
 	b.margin, b.border, b.padding = fc.Edges{}, fc.Edges{}, fc.Edges{}
 	b.lines, b.ifc, b.baseline, b.hasBase, b.lastOff = nil, nil, 0, false, 0
-	b.mc, b.vmat, b.mirrored = nil, geom.Matrix{}, false
-	b.gridAbs, b.gridCols, b.gridRows = nil, nil, nil
-	b.tableRes, b.cellShift, b.collapsedBorder = nil, 0, false
+	b.mc, b.mirrored = nil, false
+	if g := b.grid; g != nil {
+		g.abs, g.cols, g.rows = nil, nil, nil
+	}
+	b.collapsedBorder = false
+	if r := b.rare; r != nil {
+		r.vmat, r.tableRes, r.cellShift, r.relX, r.relY = geom.Matrix{}, nil, 0, 0, 0
+	}
 	if depth > 0 {
 		// the static position of a box that is not laid out is still
 		// the one its parent's layout (it ran) gave it, or zero when
 		// that layout placed nothing (freshKids reset it before)
-		b.staticX, b.staticY = 0, 0
+		b.setStatic(0, 0)
 	}
-	b.relX, b.relY = 0, 0
 	b.sbW, b.sbH, b.scrollW, b.scrollH, b.ovfl = 0, 0, 0, 0, geom4{}
-	b.mmGen, b.mmGen2, b.lastCBW = 0, 0, 0
+	b.mmReset()
+	b.lastCBW = 0
 	b.memo, b.lc = nil, nil
 	if r := b.repl; r != nil {
 		r.sized, r.natW, r.natH, r.hasW, r.hasH, r.ratio = false, 0, 0, false, false, 0
@@ -1090,7 +1233,7 @@ func (l *lctx) layoutDone(b *Box, f *bfc, cbH, forcedH float64, res blockResult,
 	b.ipass = l.pass
 	e := b.lc
 	if e == nil {
-		e = &layoutEntry{}
+		e = &layoutEntry{moved: assignSeq.Add(1)}
 		b.lc = e
 	}
 	e.made, e.hit = l.pass, 0
@@ -1151,7 +1294,7 @@ func (l *lctx) settlePending(from int) {
 		e := b.memo.cache[b.memo.cur-1]
 		cur := b.memo.cur
 		x, y := b.X, b.Y
-		(&item{l: l, b: b}).layout(e.w, e.h, e.cbW, b.pendCBH)
+		(&item{l: l, b: b}).layout(e.w, e.h, e.cbW, b.memo.pendCBH)
 		b.X, b.Y = x, y
 		b.memo.cur = cur
 	}

@@ -1,0 +1,16 @@
+stream_index=0|pts=-312|duration=960|size=31|side_datum/skip_samples:side_data_type=Skip Samples|side_datum/skip_samples:skip_samples=312|side_datum/skip_samples:discard_padding=0|side_datum/skip_samples:skip_reason=0|side_datum/skip_samples:discard_reason=0
+stream_index=0|pts=648|duration=960|size=46
+stream_index=0|pts=1608|duration=960|size=43
+stream_index=0|pts=2568|duration=960|size=43
+stream_index=0|pts=3528|duration=960|size=45
+stream_index=0|pts=4488|duration=960|size=43
+stream_index=0|pts=5448|duration=960|size=41
+stream_index=0|pts=6408|duration=960|size=41
+stream_index=0|pts=7368|duration=960|size=37
+stream_index=0|pts=8328|duration=960|size=38
+stream_index=0|pts=9288|duration=960|size=42
+stream_index=0|pts=10248|duration=960|size=42
+stream_index=0|pts=11208|duration=960|size=40
+stream_index=0|pts=12168|duration=960|size=40
+stream_index=0|pts=13128|duration=960|size=47
+stream_index=0|pts=14088|duration=312|size=30|side_datum/skip_samples:side_data_type=Skip Samples|side_datum/skip_samples:skip_samples=0|side_datum/skip_samples:discard_padding=648|side_datum/skip_samples:skip_reason=0|side_datum/skip_samples:discard_reason=0

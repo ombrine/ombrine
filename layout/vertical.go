@@ -180,7 +180,9 @@ func (l *lctx) layoutVertical(b *Box, cbH, forcedH float64) blockResult {
 		if cbH >= 0 {
 			avail = cbH - bpV - b.margin.V()
 		}
-		b.mmGen = 0
+		if b.mm != nil {
+			b.mm.gen = 0
+		}
 		mn, mx := l.contentWidths(b, -1)
 		inline = math.Max(0, math.Min(mx, math.Max(mn, avail)))
 		lo, hi := fc.MinMaxHeight(phys, cbH, bpV)
@@ -228,9 +230,9 @@ func (l *lctx) layoutVertical(b *Box, cbH, forcedH float64) blockResult {
 	ox, oy := b.border.Left+b.padding.Left, b.border.Top+b.padding.Top
 	switch k {
 	case vertSLR:
-		b.vmat = geom.Matrix{A: 0, B: -1, C: 1, D: 0, E: ox, F: oy + inline}
+		b.rareData().vmat = geom.Matrix{A: 0, B: -1, C: 1, D: 0, E: ox, F: oy + inline}
 	default:
-		b.vmat = geom.Matrix{A: 0, B: 1, C: -1, D: 0, E: ox + cw, F: oy}
+		b.rareData().vmat = geom.Matrix{A: 0, B: 1, C: -1, D: 0, E: ox + cw, F: oy}
 	}
 	b.hasBase, b.lastOff = false, 0
 	return simpleMargins(b)

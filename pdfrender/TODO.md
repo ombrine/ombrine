@@ -1,0 +1,32 @@
+# pdfrender — TODO and known gaps
+
+- Colour management: ICCBased spaces use their alternate / component
+  count (no profile evaluation); CMYK uses a polynomial fit of a SWOP-like
+  profile with black point compensation; DCT CMYK images are converted by
+  imagecodec's simpler formula. Overprint is ignored.
+- Knockout groups are approximated (each element composited normally);
+  non-isolated groups are rendered isolated.
+- Stroke adjustment is not implemented: hairline grids and barcodes look
+  slightly heavier/blurrier than in poppler (oracle: example-grid,
+  barracuda barcodes ~15% differing pixels at 100 dpi).
+- Type 3 glyphs are re-interpreted at every use (no glyph cache);
+  Type 1/CFF/TrueType glyph outlines are cached per font.
+- Text render mode 7 (clip) works; modes 4–6 fill/stroke then clip.
+- Annotations: appearance streams only (/N, /AS); no generated
+  appearances for fields without one (NeedAppearances), no popups.
+- Optional content: the default configuration (/D BaseState, ON, OFF) hides
+  marked content, XObjects and annotations; OCMD /VE expressions and
+  /Usage (print/view states), /AS auto-states are not evaluated.
+- Shading types 4–7 are tessellated (8x8 per patch) and Gouraud-filled;
+  very large meshes stop at the budget.
+- Dev-only oracle: TestCorpusRender (PDFRENDER_CORPUS, PDFRENDER_OUT)
+  and TestCorpusOracle (PDFRENDER_REF: pdftoppm -r 100 -cropbox renders).
+- Fuzz targets: FuzzRender, FuzzPSCalculator, FuzzCMap (fuzz_test.go).
+- Dev-only TestJBIG2Corpus (PDFRENDER_JBIG2DIR): renders the PDFs that
+  pdfread/jbig2's TestExportOracleCorpus writes (JBIG2_ORACLE_DIR) and
+  compares them with the expected bitmaps (60 files, all identical).
+- JPX images decode with jpx Options.Reduce when drawn at half size or
+  less, capped at 32M pixels (decoder peaks at 5-7 bytes per sample).
+  /Decode is not applied to JPX images (only /ImageMask ones would need
+  it); Lab and ICC JPX colour spaces fall back to the PDF /ColorSpace or
+  the component count.

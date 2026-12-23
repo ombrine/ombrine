@@ -1,0 +1,19 @@
+{
+  "title": "MediaSource: attach through a blob URL, addSourceBuffer for Opus/WebM, append a whole file, endOfStream: MediaSource and SourceBuffer events, duration and buffered ranges, element events",
+  "known_failure": "media/container/webm: the WebM segment parser shifts Opus block timestamps by -CodecDelay (6.5 ms), so buffered/duration end at 1.0145 s instead of Chromium's 1.021 s (media/TODO.md)",
+  "wait": "window.done && done()",
+  "probes": [
+    {
+      "js": "R.ms"
+    },
+    {
+      "js": "[R.srcIsBlob, R.durationAtOpen, R.mode, R.appendSync, R.durationAfterAppend, R.afterEOS]"
+    },
+    {
+      "js": "R.log"
+    },
+    {
+      "js": "snapshot(a)"
+    }
+  ]
+}

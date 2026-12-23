@@ -84,6 +84,9 @@ type compositor struct {
 
 	c   *compCommit // nil: no fast path
 	gen uint64      // bumped by every commit and invalidation
+	// using: the commit the compositor goroutine is compositing (its
+	// band images are read outside mu); see releasedLocked
+	using *compCommit
 
 	// pend: root scroll (CSS px, vertical) applied by the compositor and
 	// not yet taken by the loop; infl: taken by the loop, not yet in a
@@ -102,6 +105,10 @@ type compositor struct {
 
 	// presentation (guarded by mu)
 	prev *image.RGBA // last presented frame (dirty rectangles)
+	// prevLoop: prev is the loop's frame buffer as last delivered (a
+	// partial repaint since then changed it only inside Page.frameDmg)
+	prevLoop bool
+	prevSeq  uint64 // Page.paintSeq of that frame
 
 	stats compStats
 }
@@ -113,6 +120,8 @@ type compStats struct {
 	frames   int            // frames presented by the compositor goroutine
 	checker  int            // compositor frames with missing bands
 	replaced int            // loop frames replaced by a compositor frame
+	// loop frames presented by comparing only their damage (Page.frameDmg)
+	partialPresents int
 	drags    int            // scrollbar drag moves handled here
 	commits  map[string]int // commits by reason the fast path is declined ("" usable)
 }
@@ -160,6 +169,13 @@ type compDrag struct {
 
 // threadedScroll reports whether compositor-side scrolling is enabled.
 func (p *Page) threadedScroll() bool { return !p.cfg.NoThreadedScroll && !p.cfg.NoTileCache }
+
+// releasedLocked reports whether the compositor can no longer read band
+// images published in commits of generation gen or older (cp.mu held):
+// neither the current commit nor the one being composited is that old.
+func (cp *compositor) releasedLocked(gen uint64) bool {
+	return (cp.c == nil || cp.c.gen > gen) && (cp.using == nil || cp.using.gen > gen)
+}
 
 // invalidate drops the commit (loop goroutine): the next tiled frame
 // makes a new one.
@@ -427,6 +443,7 @@ func (ds *docState) asyncWheel(e platform.WheelEvent) {
 const (
 	prepaintBands    = 3
 	prepaintPerFrame = 2
+	prepaintIdle     = 3 // when no task is queued
 )
 
 // prepaintOn enables the bands painted ahead (a variable for tests that
@@ -450,6 +467,7 @@ type vlCache struct {
 	bar       compBar
 	lo, hi    float64
 	ok, valid bool
+	seen      int // tileStats.frames of the last tiled frame it was the viewport layer of
 }
 
 // commitCompositor publishes the tiled frame just painted for the
@@ -471,6 +489,15 @@ func (p *Page) commitCompositor(ds *docState, tree *layout.Tree, scrollOnly bool
 		c.noFast = "overlays"
 	}
 	if c.noFast == "" {
+		// (before the wheel regions: a page that cannot scroll, e.g. one
+		// whose consent dialog locks scrolling with a fixed body, never
+		// walks its boxes for them)
+		_, uy := ds.viewportUserScrollable(tree)
+		if !uy || !(c.maxY > 0) {
+			c.noFast = "not scrollable"
+		}
+	}
+	if c.noFast == "" {
 		wi := ds.wheelInfo(tree)
 		c.regions = wi.regions
 		if wi.all {
@@ -478,15 +505,18 @@ func (p *Page) commitCompositor(ds *docState, tree *layout.Tree, scrollOnly bool
 		}
 	}
 	if c.noFast == "" {
-		ux, uy := ds.viewportUserScrollable(tree)
-		_ = ux
-		if !uy {
-			c.noFast = "not scrollable"
-		}
-	}
-	if c.noFast == "" {
 		vc := &p.vlLast
-		if !(scrollOnly && vc.valid && vc.tree == tree && vc.dgen == tree.DisplayGen() && vc.escGen == ds.elemScrollGen &&
+		// vpSame (vpcache.go): this frame recomposited the previous one
+		// in place and no viewport item changed; the capture is still
+		// the viewport layer if it was the previous frame's (seen) and
+		// no sticky box can have moved
+		same := p.vpc.vpSame && vc.valid && vc.seen == tc.stats.frames-1 && len(ds.wheel.sticky) == 0 &&
+			vc.escGen == ds.elemScrollGen && vc.loadGen == ds.loadGen && vc.sx == ds.scrollX && vc.w == w && vc.h == h && vc.dpr == dpr &&
+			ds.scrollY >= vc.lo && ds.scrollY <= vc.hi
+		if same {
+			vc.tree, vc.dgen = tree, tree.DisplayGen()
+		}
+		if !same && !(scrollOnly && vc.valid && vc.tree == tree && vc.dgen == tree.DisplayGen() && vc.escGen == ds.elemScrollGen &&
 			vc.loadGen == ds.loadGen && vc.sx == ds.scrollX && vc.w == w && vc.h == h && vc.dpr == dpr &&
 			ds.scrollY >= vc.lo && ds.scrollY <= vc.hi) {
 			vl, at, bar, ok := p.captureViewportLayer(ds, tree)
@@ -497,6 +527,7 @@ func (p *Page) commitCompositor(ds *docState, tree *layout.Tree, scrollOnly bool
 			*vc = vlCache{tree: tree, dgen: tree.DisplayGen(), escGen: ds.elemScrollGen, loadGen: ds.loadGen, sx: ds.scrollX,
 				w: w, h: h, dpr: dpr, vl: vl, at: at, bar: bar, lo: lo, hi: hi, ok: ok, valid: true}
 		}
+		vc.seen = tc.stats.frames
 		c.vl, c.vlAt, c.bar, c.lo, c.hi = vc.vl, vc.at, vc.bar, vc.lo, vc.hi
 		if !vc.ok {
 			c.noFast = "scrollbar"
@@ -535,9 +566,12 @@ func (p *Page) present(frame *image.RGBA) {
 	cp := &p.comp
 	cp.mu.Lock()
 	defer cp.mu.Unlock()
+	dmg, dmgOK := p.frameDmg, p.frameDmgOK
+	p.frameDmgOK = false
 	if c := cp.c; c != nil && c.noFast == "" && cp.pend != 0 && cp.pendDS == c.ds && c.ds == p.cur {
 		cp.want = true
 		cp.stats.replaced++
+		cp.prevLoop = false // (the loop frame is not presented)
 		cp.startLocked()
 		select {
 		case cp.wake <- struct{}{}:
@@ -545,7 +579,28 @@ func (p *Page) present(frame *image.RGBA) {
 		}
 		return
 	}
+	if dmgOK && cp.prevLoop && cp.prevSeq == p.paintSeq-1 && cp.prev != nil && cp.prev.Rect == frame.Rect {
+		// the frame differs from the last presented one only inside dmg
+		// (an unchanged stationary frame: nothing to compare)
+		if dirty := cp.diffInLocked(frame, dmg); !dirty.Empty() && cp.p.cfg.OnFrame != nil {
+			cp.p.cfg.OnFrame(frame, dirty)
+		}
+		cp.stats.partialPresents++
+		cp.prevSeq = p.paintSeq
+		return
+	}
 	cp.presentLocked(frame)
+	cp.prevLoop, cp.prevSeq = true, p.paintSeq
+}
+
+// setFrameDamage records that this rendering step changed the frame
+// buffer only inside the device rectangles devs (loop goroutine).
+func (p *Page) setFrameDamage(devs []image.Rectangle) {
+	var u image.Rectangle
+	for _, d := range devs {
+		u = u.Union(d)
+	}
+	p.frameDmg, p.frameDmgOK = u, true
 }
 
 // presentLocked diffs frame against the last presented frame and calls
@@ -559,8 +614,19 @@ func (cp *compositor) presentLocked(frame *image.RGBA) {
 // dropPresented forgets the last presented frame (hidden pages free it).
 func (cp *compositor) dropPresented() {
 	cp.mu.Lock()
-	cp.prev = nil
+	cp.prev, cp.prevLoop = nil, false
 	cp.mu.Unlock()
+}
+
+// diffInLocked is diffLocked for a frame that differs from the last
+// presented one only inside r (cp.prev valid, same bounds).
+func (cp *compositor) diffInLocked(f *image.RGBA, r image.Rectangle) image.Rectangle {
+	r = diffRectIn(cp.prev, f, r)
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		o := f.PixOffset(r.Min.X, y)
+		copy(cp.prev.Pix[o:o+4*r.Dx()], f.Pix[o:o+4*r.Dx()])
+	}
+	return r
 }
 
 // diffLocked returns the bounding box of the pixels of f that differ
@@ -609,6 +675,7 @@ func (cp *compositor) frame() {
 			cp.mu.Lock()
 			cp.c = nil // never retry a commit that panicked
 			cp.gen++
+			cp.using = nil
 			cp.mu.Unlock()
 		}
 	}()
@@ -623,12 +690,14 @@ func (cp *compositor) frame() {
 		y := c.sy + cp.infl + cp.pend
 		gen := cp.gen
 		buf := cp.buf
+		cp.using = c
 		cp.mu.Unlock()
 		if buf == nil || buf.Rect.Dx() != c.w || buf.Rect.Dy() != c.h {
 			buf = image.NewRGBA(image.Rect(0, 0, c.w, c.h))
 		}
 		missing := c.compose(buf, y)
 		cp.mu.Lock()
+		cp.using = nil
 		cp.buf = buf
 		if cp.gen != gen || cp.c != c || c.sy+cp.infl+cp.pend != y {
 			cp.mu.Unlock()
@@ -640,6 +709,7 @@ func (cp *compositor) frame() {
 			cp.stats.checker++
 		}
 		cp.presentLocked(buf)
+		cp.prevLoop = false
 		cp.mu.Unlock()
 		return
 	}
@@ -829,16 +899,12 @@ type compBar struct {
 	vw, vh  float64 // viewport size
 	cvh     float64 // client height
 	docH    float64
+	dark    bool // dark palette (the root's color-scheme, layout/colorscheme.go)
 }
 
-// Scrollbar geometry and colors (layout/paintrepl.go).
+// Overlay scrollbar width (layout/paintrepl.go scrollbarW); the bars are
+// painted by layout.PaintClassicScrollbar / PaintOverlayScrollbar.
 const overlayBarW = 8.0
-
-var (
-	barTrack = gfx.Solid{R: 241, G: 241, B: 241, A: 255}
-	barThumb = gfx.Solid{R: 193, G: 193, B: 193, A: 255}
-	barArrow = gfx.Solid{R: 80, G: 80, B: 80, A: 255}
-)
 
 // viewportBar returns the model of the viewport's vertical scrollbar.
 func viewportBar(ds *docState, t *layout.Tree) compBar {
@@ -856,7 +922,7 @@ func viewportBar(ds *docState, t *layout.Tree) compBar {
 	if cs.OverflowY == css.OverflowScroll {
 		showY = true
 	}
-	b := compBar{vw: vp.W, vh: vp.H, cvh: cvh, docH: docH, vsb: vsb}
+	b := compBar{vw: vp.W, vh: vp.H, cvh: cvh, docH: docH, vsb: vsb, dark: t.ViewportScrollbarDark()}
 	if vsb > 0 {
 		b.show, b.classic = true, true
 		return b
@@ -883,71 +949,25 @@ func (b *compBar) paint(c *gfx.Canvas, dpr, sx, sy float64) {
 	c.SetTransform(m)
 	if b.classic {
 		track := geom.Rect{Min: geom.Pt(b.vw-b.vsb, 0), Max: geom.Pt(b.vw, b.vh)}
-		classicVBar(c, track, b.cvh, b.docH, sy)
+		layout.PaintClassicScrollbar(c, track, true, b.cvh, b.docH, sy, b.dark)
 		return
 	}
-	ch, sh := b.vh, b.docH
-	track := geom.Rect{Min: geom.Pt(b.vw-overlayBarW, 0), Max: geom.Pt(b.vw, b.vh)}
-	c.FillRect(track, gfx.Solid{R: 0, G: 0, B: 0, A: 18})
-	th := math.Max(20, ch*ch/sh)
-	ty := 0.0
-	if sh > ch {
-		ty = (ch - th) * sy / (sh - ch)
-	}
-	thumb := geom.RectXYWH(track.Min.X+1.5, ty+1.5, overlayBarW-3, th-3)
-	path := gfx.NewPath()
-	path.RoundRect(thumb.Min.X, thumb.Min.Y, thumb.W(), thumb.H(), gfx.UniformRadii((overlayBarW-3)/2))
-	c.Fill(path, gfx.NonZero, gfx.Solid{R: 0, G: 0, B: 0, A: 110})
-}
-
-// classicVBar is layout's classicBar for a vertical track.
-func classicVBar(c *gfx.Canvas, track geom.Rect, client, total, pos float64) {
-	if track.Empty() {
-		return
-	}
-	c.FillRect(track, barTrack)
-	thick, length := track.W(), track.H()
-	btn := math.Min(thick, length/2)
-	arrow := func(cx, cy float64, up bool) {
-		s := thick * 0.22
-		path := gfx.NewPath()
-		if up {
-			path.MoveTo(cx-s, cy+s/2)
-			path.LineTo(cx+s, cy+s/2)
-			path.LineTo(cx, cy-s/2)
-		} else {
-			path.MoveTo(cx-s, cy-s/2)
-			path.LineTo(cx+s, cy-s/2)
-			path.LineTo(cx, cy+s/2)
-		}
-		path.Close()
-		c.Fill(path, gfx.NonZero, barArrow)
-	}
-	if btn >= 6 {
-		arrow(track.Min.X+thick/2, track.Min.Y+btn/2, true)
-		arrow(track.Min.X+thick/2, track.Max.Y-btn/2, false)
-	}
-	avail := length - 2*btn
-	if total <= client+0.5 || avail < 10 {
-		return
-	}
-	tl := math.Max(math.Min(avail, 17), avail*client/total)
-	off := 0.0
-	if total > client {
-		off = (avail - tl) * pos / (total - client)
-	}
-	const inset = 2.0
-	c.FillRect(geom.RectXYWH(track.Min.X+inset, track.Min.Y+btn+off, thick-2*inset, tl), barThumb)
+	layout.PaintOverlayScrollbar(c, geom.RectXYWH(0, 0, b.vw, b.vh), b.docH, sy, b.dark)
 }
 
 // ---------------------------------------------------------------------------
 // Wheel regions
 
 // wheelState caches the wheel regions of a tree (docState.wheelInfo).
+// They depend on the boxes (tree, geometry: GeometryGen stays the same
+// across paint-only patches such as offscreen CSS animations), the wheel
+// listeners (dom.WheelListenerGen), the frames and the element scroll
+// offsets; wheelRefresh bounds what none of these keys covers.
 type wheelState struct {
 	tree     *layout.Tree
-	dgen     int
-	ver      uint64
+	geo      int
+	wgen     uint64
+	escGen   uint64
 	frames   int
 	at       time.Time
 	regions  []compRegion
@@ -956,10 +976,13 @@ type wheelState struct {
 	anyWheel bool
 }
 
-// wheelRefresh bounds how long listener changes without DOM changes can
-// go unnoticed by the regions (listeners added by script do not bump the
-// document version).
-const wheelRefresh = 250 * time.Millisecond
+// wheelRefresh bounds how long a change the cache keys do not cover can
+// go unnoticed by the regions.
+const wheelRefresh = time.Second
+
+// wheelScrollRefresh bounds how long element scrolls go unnoticed by the
+// regions.
+const wheelScrollRefresh = 250 * time.Millisecond
 
 // maxWheelRegions bounds the regions of a commit; past it every wheel
 // event goes through the loop.
@@ -971,11 +994,17 @@ const maxRegionBoxes = 400000
 // wheelInfo returns the wheel regions of tree (cached).
 func (ds *docState) wheelInfo(t *layout.Tree) *wheelState {
 	ws := &ds.wheel
-	if ws.tree == t && ws.dgen == t.DisplayGen() && ws.ver == ds.doc.Version && ws.frames == len(ds.frames) && time.Since(ws.at) < wheelRefresh {
-		return ws
+	geo, wgen := t.GeometryGen(), dom.WheelListenerGen()
+	if ws.tree == t && ws.geo == geo && geo != 0 && ws.wgen == wgen && ws.frames == len(ds.frames) {
+		// element scrolls move the regions inside scrollers only: at
+		// most every wheelScrollRefresh (script-driven carousels scroll
+		// every frame)
+		if age := time.Since(ws.at); age < wheelRefresh && (ws.escGen == ds.elemScrollGen || age < wheelScrollRefresh) {
+			return ws
+		}
 	}
 	// a fresh regions slice: published commits keep the old one
-	*ws = wheelState{tree: t, dgen: t.DisplayGen(), ver: ds.doc.Version, frames: len(ds.frames), at: time.Now()}
+	*ws = wheelState{tree: t, geo: geo, wgen: wgen, escGen: ds.elemScrollGen, frames: len(ds.frames), at: time.Now()}
 	ds.computeWheelRegions(t, ws)
 	return ws
 }
@@ -1014,7 +1043,7 @@ func (ds *docState) computeWheelRegions(t *layout.Tree, ws *wheelState) {
 	}
 	for _, n := range []*dom.Node{&ds.doc.Node, ds.doc.DocumentElement(), ds.doc.Body()} {
 		if n != nil {
-			a, b := wheelListeners(n.Listeners())
+			a, b := wheelListeners(n.ListenersIfAny())
 			ws.anyWheel = ws.anyWheel || a
 			ws.all = ws.all || b
 		}
@@ -1091,7 +1120,7 @@ func (ds *docState) computeWheelRegions(t *layout.Tree, ws *wheelState) {
 				for x, k := n, 0; x != nil && x != stop && x.Type == dom.ElementNode && x != root && x != body && k < 32; x, k = x.FlatTreeParent(), k+1 {
 					// (root and body listeners are passive by default and
 					// were checked above)
-					a, bl := wheelListeners(x.Listeners())
+					a, bl := wheelListeners(x.ListenersIfAny())
 					ws.anyWheel = ws.anyWheel || a
 					if bl {
 						blocking = true

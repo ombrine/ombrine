@@ -2,7 +2,7 @@
 
 package css
 
-const styleDiffGenSig = 0xa6e20aa41e9d3ddf
+const styleDiffGenSig = 0x1d48adea9d51b187
 
 // diffStylesGen is DiffStyles' field comparison (without custom
 // properties and inheritsReset).
@@ -391,24 +391,6 @@ func diffStylesGen(a, b *ComputedStyle) StyleChange {
 	if ra.BorderBottomLeftRadius != rb.BorderBottomLeftRadius {
 		ch |= StyleLayout
 	}
-	if !(diffIfaceEq(ra.BorderImageSource, rb.BorderImageSource)) {
-		ch |= StylePaint
-	}
-	if ra.BorderImageSlice != rb.BorderImageSlice {
-		ch |= StylePaint
-	}
-	if ra.BorderImageFill != rb.BorderImageFill {
-		ch |= StylePaint
-	}
-	if ra.BorderImageWidth != rb.BorderImageWidth {
-		ch |= StylePaint
-	}
-	if ra.BorderImageOutset != rb.BorderImageOutset {
-		ch |= StylePaint
-	}
-	if ra.BorderImageRepeat != rb.BorderImageRepeat {
-		ch |= StylePaint
-	}
 	if ra.Top != rb.Top {
 		ch |= StyleLayout
 	}
@@ -604,6 +586,24 @@ func diffStylesGen(a, b *ComputedStyle) StyleChange {
 	if xa, xb := ra.RareResetStyle, rb.RareResetStyle; xa != xb {
 		if xa == nil || xb == nil {
 			return StyleLayout | StyleInherited
+		}
+		if !(diffIfaceEq(xa.BorderImageSource, xb.BorderImageSource)) {
+			ch |= StylePaint
+		}
+		if xa.BorderImageSlice != xb.BorderImageSlice {
+			ch |= StylePaint
+		}
+		if xa.BorderImageFill != xb.BorderImageFill {
+			ch |= StylePaint
+		}
+		if xa.BorderImageWidth != xb.BorderImageWidth {
+			ch |= StylePaint
+		}
+		if xa.BorderImageOutset != xb.BorderImageOutset {
+			ch |= StylePaint
+		}
+		if xa.BorderImageRepeat != xb.BorderImageRepeat {
+			ch |= StylePaint
 		}
 		if xa.ScrollMarginTop != xb.ScrollMarginTop {
 			ch |= StyleLayout

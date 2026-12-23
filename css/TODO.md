@@ -778,7 +778,18 @@ the fast path.
   (288 bytes) to the rare struct reaches 3072 but changes the field
   layout that layout's generated style hash (layout/stylehash_gen.go)
   depends on: coordinate with layout.
-- Left: a matched-properties cache / restyle reuse. In the tracked
+- Done: style keeps the old ComputedStyle pointer of elements whose
+  cached style was dropped (descendants of a restyled element, container
+  query drops, full flushes) when the recomputed style is equal
+  (style.Resolver.reuse, KeepDeps merged). For that, computed calc()
+  lengths reuse the node computed last time from the same specified node
+  (Engine.calc, values.go absolutize): DiffStyles compares Length.Calc by
+  pointer, so every recompute of a style with a calc() length used to
+  differ (75 of 11k amazon result elements after a plain full flush).
+  Other pointer-compared computed values (images, grid templates, ...)
+  may still differ on recompute; a full flush of the amazon page now
+  keeps all 11k pointers.
+- Left: a matched-properties cache (skip the computation itself). In the tracked
   amazon benchmarks 99.9% (hover) and 95% (html class toggle) of
   flushRestyle recomputations produce a style equal to the old one.
   Storing an exact key of the matched inputs (matched declaration blocks,
@@ -791,3 +802,58 @@ the fast path.
 - For style (invalidation owner): FeatureFilter.HasClass/HasAttr map
   lookups in matchesFilter are ~25% of the hover benchmark; a bloom
   fast-reject in front of the maps would cut most of it.
+
+## Matched-properties cache, ComputedStyle size, filter fast reject (style2, 2026-12-23)
+
+- DONE: per-element matched-properties cache (matchcache.go,
+  `Engine.ComputeReusing`). A computed style records its cascade inputs
+  (`matchKey`): the sorted matched entries as identities (`entID`: the
+  compiled declaration block by identity, specificity, origin, layer
+  rank, order; stable across rule index rebuilds) with their tree
+  contexts, the inline and hint declaration blocks (identity), the
+  parent style (pointer) and its custom set, the environment (`envGen`:
+  media, quirks, @property registrations) and BaseURL. style passes the
+  element's old style (flushRestyle, the kept styles of dropped elements,
+  reinherit); when the key matches, matching still runs but the old
+  style comes back without building a new one. Styles that read the
+  element beyond the matched rules get no key: attr()/if() (attrDep, now
+  also set by `content: attr()`), sibling-index()/sibling-count()
+  (siblingCache.used), cq units (cqCtx.physical), font-metric units
+  (fontUnits.ratios), animation-name (anim.Timeline.Apply resolves
+  @keyframes only for a new base style pointer; @keyframes edits change
+  no matched entry). Pseudo-element and @position-try styles are never
+  keyed; a Clone (animated values, forced dark, fullscreen) never reuses
+  the original's key (matchKey.self); style skips the cache under forced
+  dark/colors. KeepDeps hands the fresh key to the old style it keeps.
+  `css.SameStyle` compares whole styles without the bookkeeping (tests;
+  layout's styleSame uses it). `Engine.NoMatchCache` turns it off;
+  `MatchCacheStats` counts hits/misses.
+- DONE: ComputedStyle 3208 -> 2896 bytes (3456 -> 3072 B size class):
+  border-image-* moved to RareResetStyle (stored, not rendered; writers
+  call ownRare). TestComputedStyleSize guards <= 3072. styldiff_gen.go and
+  layout/stylehash_gen.go regenerated.
+- DONE: FeatureFilter keeps a 256-bit one-hash bloom of its names
+  (`MayHave`, case-insensitive cheap hash of length + 3 bytes);
+  style.matchesFilter and featureBag.selectedBy test it before the map
+  lookups.
+- DONE: declRefs: a declaration using if() reads every custom property
+  (ReadsCustom yes): `if(style(--v: 3px): ...)` under an element whose
+  --v changed in place (reinherit) kept its old value.
+- Left (style, pre-existing): incremental invalidation does not track
+  sibling-index()/sibling-count(): inserting/removing/moving a sibling
+  leaves the other siblings' values stale until a full flush (also via
+  var(): `.v { --w: calc(sibling-index() * 1px) } .v > * { margin-left:
+  var(--w) }`). A scan of the sheets' declaration text for those
+  functions could turn on the first/last sibling restyles.
+- Left: a cross-element (sibling) cache for first computations would
+  need copies (style pointers are unique per element); on the amazon
+  results page only ~11% of elements match like their previous sibling.
+- Left: pseudo-element styles are never reused (the resolver drops an
+  element's pseudo set on restyle and PseudoStyle/PseudoBox compute
+  fresh). On ikea ~750 unkeyed computes/s (pseudo-element or
+  @position-try styles; the counter did not tell them apart) continue
+  while the page is otherwise idle: worth finding what recomputes them
+  every frame; keying pseudo styles (old pseudo set kept like prev)
+  would make them cheap.
+- Left: on a hit matching still runs (collect + sort): with most
+  restyles now hits, matching is the bulk of the style phase.

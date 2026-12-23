@@ -1077,6 +1077,20 @@ Open:
   Relayout(prev, ...) with a "no box reuse" flag) would avoid rehashing
   every style on the next frame. Layout side: layout/TODO.md "Layout perf:
   amazon.fr results scrolled while loading".
+  DONE (layout perf round 2): fontsChanged(families...) records the
+  families whose faces changed (ds.fontFams, deduplicated, at most
+  maxNotedFontFamilies; no family or more: ds.fontFamsAll) and bumps
+  ds.fontGen; layoutTree keeps the tree when every resGen bump since it
+  came from animations, images or fonts and calls
+  layout.Tree.NoteFontsChanged(families, font database generation): only
+  the boxes using those families are built and laid out again (a database
+  change not routed through fontsChanged moves the generation and layout
+  starts from scratch). fontsChanged no longer drops ds.tree. An SVG image
+  arriving whose users are all known (its `<img>` elements, e.bgNodes
+  outside inline SVG; svgUsersKnown) rebuilds those elements' boxes
+  (imgChanged) and drops the cached paint (loadGen) instead of a layout
+  from scratch. Contract: every change of the document font database
+  (webfonts.go) must be followed by fontsChanged with the face's family.
 
 ## Compositor-thread scrolling (threadscroll agent, 2026-12-23)
 Done (compositor.go, design in its header comment): wheel and viewport-scrollbar scrolls (press, drag,
@@ -1168,3 +1182,265 @@ Left, in order of value:
 
 ## Compositor: prepaint image arrivals (from the image security fixer, 2026-12-23)
 When a prepaint-margin image finishes decoding later, imagebudget invalidates its tiles as before. If the compositor keeps its own copies of prepainted bands (engine/compositor.go), those copies must be dropped on that invalidation too, or a stale placeholder band can be shown while scrolling. Verify and add a test.
+
+## Find in page (feat-browse, 2026-12-23)
+engine/find.go: `Page.Find(query, FindOptions)`, `Page.StopFind(selectActive)`, `Config.OnFind`; layout/find.go does the
+search (`Tree.NewTextFinder`) and paints `Tree.Highlights`. Shared-file hooks (keep them when refactoring):
+`syncSelection` calls `ds.syncFind(t)` (every paint path hands the highlights to the tree there);
+`selectionRects` (tiles.go) appends `t.HighlightDamage(1)` and the tile, damage and vpcache paths compare
+old/new lists with `rectsChanged` (symmetric difference for long lists). Leftovers:
+- Same-origin iframes are not searched (top-level document only); text in form controls (input/textarea
+  values), SVG <text> and canvas is not searchable; matches crossing a shadow boundary are counted but the
+  highlight covers only their end nodes (layout walks the node tree, not the flat tree).
+- Re-search after DOM changes runs on every new layout tree with a changed doc.Version (debounced 150 ms,
+  in the background); a page relayouting continuously keeps re-searching (bounded per step).
+- Chrome's full case folding (ß = ss) and kana/width equivalences are not done (simple folding + NFD
+  accent stripping only).
+
+## Requests from ui (tab management agent, 2026-12-23)
+- **Audio indicator / mute** (ui/tabaudio.go): add `Config.OnAudible func(audible bool)`, called
+  (from any goroutine) when the page starts or stops producing sound (any HTMLMediaElement playing
+  unmuted with volume > 0 and audio tracks, or a running AudioContext connected to its destination
+  that is not suspended); and `(*Page).SetAudioMuted(bool)`, which silences all of the page's audio
+  output (frames included) without changing `muted`/`volume` as seen by script (Chromium tab mute).
+  The ui sets OnAudible by reflection and calls SetAudioMuted through an interface assertion, so
+  both start working as soon as they exist with exactly these signatures. Please call OnAudible
+  again after a navigation (false) and keep reporting while muted (the speaker icon stays, struck
+  through).
+- **Memory pressure**: export the check `bfMemPressure` uses (e.g. `engine.MemoryPressure() bool`);
+  ui/discard.go has its own copy of the heap-vs-soft-limit part but cannot see the decoded-image
+  budget (`procImageBytes`).
+- **Discard / restore state**: a way to reload a document with a saved scroll position without
+  script, e.g. `(*Page).NavigateRestore(url string, scrollX, scrollY float64)` reusing
+  `docState.restoreScroll` (as reload/traversal do). The ui now uses `Page.Eval("scrollTo(...)")`
+  after load, which does nothing with JavaScript off. Form controls are restored by the ui through
+  `Page.Do` (dom SetChecked/SetSelected); text inputs are never discarded.
+- **Hover card memory**: a cheap per-page memory estimate (e.g. `(*Page).MemoryEstimate() int64`:
+  DOM node count × size + decoded images + layers + JS heap if tracked), for the tab hover card
+  ("Memory usage: 85 MB") and to pick the largest tab first under memory pressure.
+
+## Caret browsing and accessibility media preferences (feat-a11y, 2026-12-23)
+- caretbrowse.go: `Page.SetCaretBrowsing` (F7 in the ui). The caret is the
+  document selection; movement reuses editable.go with the body as host
+  (`ceOwns`), `inputState.cbStrict` makes `ceVisible` skip unrendered
+  leaves during a move. While on, the caret is an engine overlay
+  (`overlaysActive`), so the tile cache / viewport cache are bypassed and
+  each blink repaints the viewport: fine for an opt-in mode, but a caret
+  layer (like the text-field caret on the compositor) would avoid it.
+  `docState.caretBrowsePos()` feeds the a11y caret. Gaps: no Page
+  Up/Down caret moves, no caret in iframes entered by arrow keys (only
+  the focused frame), bidi visual order follows DOM order.
+- mediaprefs.go: `MediaPrefs` / `Page.SetMediaPrefs` feed
+  prefers-reduced-motion, prefers-reduced-transparency, prefers-contrast
+  (forced colors alone gives `custom`) and forced-colors; forced colors
+  mode is style.Resolver.ForcedColors (style/forced.go). The engine has
+  no smooth scrolling, so reduced motion only affects pages.
+- Requests to css: system color keywords in author styles resolve with the
+  light/dark tables, not the forced palette (visible only in
+  forced-color-adjust:none content); `css.ForcedPalette.SystemColor`
+  exists for that. Layout's native form-control painting and the text
+  selection highlight do not read the palette.
+
+## Requests from platform (macOS/Windows VM test, 2026-12-23)
+- DONE (platfix, 2026-12-23): macOS editing bindings. `editCommand`
+  (editkeys.go) maps keys to editing commands for both conventions and
+  drives `editKey` (text controls) and `ceKey` (contenteditable): ⌘ is the
+  accelerator on macOS (⌘A/C/X/V/Z, ⇧⌘Z), ⌥←/→ word, ⌘←/→ line, ⌘↑/↓ text
+  edges, ⌥↑/↓ paragraph, ⌥⌫/⌥⌦ word and ⌘⌫/⌘⌦ line deletion, ↑/↓ to the
+  ends of a single-line field, Cocoa's Emacs keys (Ctrl+A/E/F/B/N/P/D/H/K);
+  Ctrl elsewhere, plus Ctrl+Delete, Shift+Insert, Ctrl+Y. Password fields
+  treat word moves/deletions as whole-line ones. The page's keymap is
+  `Page.plat.keymap` (default runtime.GOOS; tests inject either).
+  keyDefault's copy/select-all, ⌘↑/↓ page scrolling and the PRIMARY hook
+  use `Page.accel`. New: undo/redo for text controls (diffs) and editing
+  hosts (snapshots), editundo.go, with historyUndo/historyRedo
+  beforeinput. Tests: editkeys_test.go.
+- Open: caret browsing (caretbrowse.go) still uses the Ctrl bindings; the
+  ui's Alt+←/→ (history) runs before the page, so ⌥←/→ never reach page
+  fields on macOS (see ui/TODO.md); undo snapshots of editing hosts clone
+  custom elements, which queues upgrades for the detached clones;
+  `document.execCommand('undo'/'redo')` is not wired to the history.
+
+## about:history / about:bookmarks (feat-browse, 2026-12-23)
+
+- internalpages.go: history grouped by local day (paging with `before`,
+  site view `host=`, per-row/day/site/selected deletes), bookmarks folder
+  tree with edit/move/new folder/delete, search with folder paths,
+  Netscape import (local path) and export (download folder). Actions need
+  an internal-page initiator and a single-use token, as before.
+- Gaps: no favicons on either page (profile.Favicons could be inlined as
+  data: images).
+- profile/history_pages.go adds History.DeleteVisitRanges (one journal
+  rewrite for several URL/day ranges) for the history page.
+
+## Downloads (feat-downloads, 2026-12-23)
+- downloads.go: navigations whose response must be downloaded (Content-
+  Disposition other than inline, non-renderable MIME types incl. Chromium's
+  unsupported text types) hand their open stream to Config.Downloads
+  (download.Manager.StartResponse); `<a download>` (same origin, blob: of
+  the same origin, data:) and Alt+click save links; sandboxed frames
+  without allow-downloads are blocked with a console error.
+  downloadspage.go: about:downloads (token actions) and the Downloads
+  section of about:settings.
+- Gap: a download from an iframe navigation goes through the complete-body
+  fetch (50 MB DestIframe limit) instead of the stream handover.
+- Gap: download history is not cleared by "Clear browsing data"
+  (profile ClearBrowsingData has no hook for download.Manager.ClearHistory).
+- Gap: window.open()/target=_blank download navigations open a tab that is
+  closed again (OnDownloadInEmptyTab) rather than never shown.
+
+## Printing (print.go, printjob.go, printpdf.go)
+- Leftovers: @page size with PreferCSSPageSize=false is ignored (Chromium lays out at the CSS size
+  and scales to the paper); @page margin boxes and named pages; iframes print their screen-media
+  layout (their own print layout is not done); switching media restyles the document twice per
+  print job, which may start CSS transitions on elements whose print and screen styles differ
+  (Chromium never animates print styles); window.print() does not block the script (Chromium's
+  does); the PDF is not tagged (Chromium writes tagged PDFs) and has no outline from headings.
+
+## Session history menu (feat-browse, 2026-12-23)
+engine/sessionhist.go: `Page.SessionHistory(fn)` (entries + current index, on the page loop) and
+`Page.GoToOffset(delta)` for the back/forward button menus. histEntry has no title of its own: the
+current entry uses the page title, others the profile history title (`History.TitleOf`); entries of
+private profiles or pages never titled show their URL. Storing the title in histEntry on title change
+would be better.
+
+## Password manager and autofill (autofill.go) — gaps
+
+- Saved logins and addresses work only in the top-level document; Chromium
+  also fills same-origin frames of the top-level origin (we never fill any
+  frame).
+- dom: `:autofill` / `:-webkit-autofill` never match (dom computes
+  `StateAutofill` false; see dom/TODO.md); filled fields get no highlight.
+- No credit-card autofill (cc-* tokens are ignored).
+- `clip-path` hiding a field is not detected by the visibility check
+  (opacity, size, visibility, clip: rect() and tiny overflow-clipping
+  ancestors are).
+- Reauthentication on about:passwords is a click-through plus the primary
+  password when set; there is no OS authentication prompt (Windows Hello,
+  Touch ID, polkit).
+
+## prefers-color-scheme and dark internal pages (feat-theme, 2026-12-23)
+- `Config.PrefersDark` / `Page.SetPrefersDark` (colorscheme.go):
+  prefers-color-scheme for every document of the page, re-evaluated live
+  (matchMedia change events fire from the next rendering update); forced
+  dark mode also reports dark. bfcache entries remember the value.
+- webapi's matchMedia now starts from the host's media environment
+  (`webapi.MediaEnvHost`, implemented by engine's host) instead of a bare
+  MediaEnv, so every media feature the engine knows reaches matchMedia.
+- `<meta name=color-scheme>` is applied by style (metascheme.go) as a
+  zero-specificity `:root{color-scheme:…}` author rule, so
+  getComputedStyle(:root).colorScheme reports the meta value where
+  Chromium reports "normal" (Chromium keeps the meta as a document-level
+  fallback). Used colours match; only that computed value differs.
+- Internal pages (internaldark.go): `color-scheme: light dark` plus dark
+  overrides of their own CSS. New internal page CSS should get matching
+  `:root …` rules in internalDarkCSS.
+- The compositor's viewport scrollbar repaint calls layout's exported
+  painters (dark scrollbars), so it no longer has its own copy.
+- `Config.ClassicScrollbars` (layout.Viewport.ClassicScrollbars), for the
+  oracle's `scrollbars` cases.
+
+## PDF viewer (pdfview.go, feat-pdfview, 2026-12-23)
+- `<embed>`/`<object>` PDFs get a nested browsing context with the viewer,
+  but layout does not paint or hit-test replEmbed frames yet and treats
+  `<object>` as a container (layout/TODO.md); until then they show a white
+  box (embed) or the fallback content (object).
+- Navigation bodies are capped by netload's 50 MiB limit; larger PDFs are
+  truncated (pdfread's recovery shows what it can). A streamed viewer
+  (linearized/range requests) would lift that.
+- Select All (Ctrl+A) in the viewer also selects the outline sidebar
+  (selectAll and selectedText ignore user-select: none); copying then
+  starts with the outline titles.
+- Print: the viewer prints through the ordinary print path (print CSS
+  gives each page its sheet; canvases rendered synchronously at 2 device
+  px per CSS px). Sending the original PDF to the printer when no page
+  range/scale is set would be faster and lossless.
+- Forms (AcroForm fields) are shown through their appearance streams
+  only; they are not editable. No annotation popups or comments sidebar.
+
+## Media playback (media pipeline agent, 2026-12-23)
+engine/media.go, engine/media_audio.go: webHost implements webapi.MediaHost (OpenAudio through
+platform.OpenAudioOrSilent, wrapped per page) and webapi.StickyActivationHost (docState.stickyActivation,
+set by notifyActivation); provider implements layout.MediaProvider (frames, intrinsic size, paint
+signature, default controls/captions from media/controls). Clicks on media controls are handled after
+the click dispatch (input.go click → mediaClick); keyboard shortcuts in keyDefault (mediaKey: Space/k,
+arrows, j/l, Home/End, m, f, c, <, >) for a focused media element or, when nothing is focused, the
+element whose controls were used last (dom does not make `<video controls>` focusable yet: dom/TODO.md).
+- Done for ui (tab audio): `Config.OnAudible func(bool)` (non-silent samples written by any of the
+  page's streams, media and Web Audio alike, 2 s hold-off) and `(*Page).SetAudioMuted(bool)` (the
+  wrapper writes silence; script-visible state unchanged). Audible is not forced to false at
+  navigation; the hold-off reports it within 2 s once the old document's streams stop.
+- Per frame, only the video's item repaints (its volatile signature changes); the frame rate drives
+  `p.dirty` (MediaFrameChanged). Leftover: frames are scheduled by the webapi media timer (Update at
+  the next frame due time), not aligned to the platform vsync.
+- Controls auto-hide while playing follows hover only (no 3 s idle timeout yet); no drag on the
+  seek bar/volume slider (click-to-position only); no context menu entries (loop, PiP, download).
+
+## Accessibility tree (engine/a11y.go, a11y/axtree, feat-a11y, 2026-12-23)
+Built only while a Mirror is attached (`Page.SetAccessibility`). Coverage
+against Chromium (`go run ./cmd/oracle -a11y`): roles of semantic nodes
+99.7%, role+name 99.4%, generic containers 97.5% (42 extra), StaticText 99.9%
+over the 712 oracle pages. Known differences: `<object>` without plugin is
+EmbeddedObject (Chromium PluginObject), video error names ("Unable to play
+media."), a few inline-block/flex-item generic inclusion rules, iframes
+created by document.write. Gaps: `Env.PageFocused` is always true (the ui
+knows whether the chrome or the page has the keyboard; a
+`Page.SetPageFocused`/`FocusFromChrome(dir)` would let the page tree emit
+focus exactly when it gets the keyboard, requested by ui/TODO.md); no
+text attributes (bold, font, spelling) in the model; caret browsing does
+not enter iframes.
+
+## Paint gap: stationary frames, frame signatures, clustered damage (paintgap agent, 2026-12-23)
+Done (vpcache.go). A tiled frame at the same scroll offset as the last one used to be composited from
+every band plus a full repaint of the viewport layer, even when nothing visible changed (guardian and
+spiegel: a fixed Sourcepoint consent iframe repainted at ~21 fps because an offscreen infinite CSS
+animation kept the loop rendering). Now `recompositeStationary` keeps the last tiled frame (`vpCache`)
+and repaints in place only the device rects of the bands about to be repainted (`bandDamage`) and of
+the viewport-layer items that changed: a diff of `Tree.ViewportItems` (recomputed only when
+`Tree.ViewportGen` changes, which RestylePaint patches of scrolling-layer boxes leave alone),
+`ViewportVolatile` signatures, the animation rect and selection changes. A frame with no change
+paints nothing. It falls back to the old path when there is no previous frame, on scroll, resize, dpr,
+loadGen, engine overlays, NoTileCache, damage over 60% of the frame, or a change touching a
+blur/drop-shadow group. Frame elements have volatile signatures now (`layout.FrameStateProvider`,
+`provider.FrameState`): the child document's layout-tree generations (Version, resGen, sheetGen,
+imgGen, fontGen, loadGen), scroll offsets, render blocking, its own volatile items (form controls,
+inline SVG, nested frames, recursively) and `docState.paintGen` (bumped by renderStep for a nested
+document's animated images and SMIL); 0 (always repaint) while it has a caret, a selection, find
+highlights, engine overlays, decoded images not laid out yet, or a canvas/media item. Toggles:
+`stationaryFrames`, `clusterDamage`. Tests: vpcache_test.go (dpr 1 and 2; every step pixel-equal
+with a direct paint, including frame checkbox, frame element scroll and a fixed-box animation;
+mutation-checked: dropping a signature input or the ViewportGen bump fails it).
+- Compositor hook (compositor.go, the threadscroll agent's file; small, please review):
+  `commitCompositor` captured the viewport layer again on every non-scroll-only tiled frame (~14 ms
+  per frame on guardian, the whole remaining paint there). It keeps the capture when `vpCache.vpSame`
+  says the frame was recomposited in place with no viewport-layer change inside the frame and the
+  capture belongs to the previous tiled frame (`vlCache.seen`), with no viewport-sticky boxes.
+  TestStationaryFramesKeepCompositorCapture checks that a header change is captured again and that
+  a compositor frame still equals the loop's frame.
+- Direct damage paint (damage.go `paintDevRects`): far-apart damage rects are painted as up to 3
+  clusters (`clusterRects`) instead of one paint clipped to their union. Effect layers are sized by
+  the clip's bounding box, so a ticker at the bottom and a spinner at the top composited every layer
+  over the space between them (stripe: ~126K px of damage, layers over ~1.75M px per frame). Pixel
+  equality of separate painting: gfx/clipinside_test.go.
+Measured (lab, perfbench, load step, ours, medians of 3; base = same tree with the toggles off; the
+host was shared with fuzzers, load 5-17): guardian quiet 30 s cap -> 2.5 s (Chromium 0.8 s), main
+CPU 18.8 -> 2.1 s, paint 19.2 -> 1.0 s; spiegel cap -> cap (idle 582 -> 276 ms/s, threshold 250),
+main 18.1 -> 9.8 s, paint 16.6 -> 7.0 s; stripe paint 23.0 -> 13.9 s, main 17.7 -> 15.4 s; discord
+paint 26.7 -> 14.2 s, process CPU 47.4 -> 33.9 s (gfx: tall stretched images now use the scaled
+cache; opaque source-over runs are copied).
+Left, in order of value:
+- Per-frame cost of a rendering step that changes nothing visible (offscreen infinite animations;
+  Chromium does not even produce these frames). On spiegel, 9 s of 30 s: `computeWheelRegions` in
+  every commit (3.1 s; when vpSame and the tree only had paint patches outside wheel-listener
+  boxes, the last regions still hold), `ViewportItems` (2.6 s: spiegel's document does not scroll,
+  an inner scroller does, so all 12K items are viewport-layer items; per-scroller layers (see
+  compositor section) would make them a scrolling layer), `present` diffing the whole unchanged
+  frame (0.7 s; paintTiled knows when the stationary frame is unchanged: a hint would skip the
+  diff), rendering observers (0.85 s, webapi). Ticking offscreen animations whose effect cannot be
+  seen at a low rate (as Blink throttles them) would remove the frames altogether.
+- discord: a JS rAF mutates the DOM inside blur groups every frame, so paintDamaged declines
+  (fragile union ~ the viewport) and the whole frame is repainted. Blur groups could be repainted as
+  their damage grown by the blur radius instead of declining. JS itself is ~11 s of the 30 s.
+- stripe: no layer split (direct path); each frame still repaints ~126K px from a JS rAF and a CSS
+  spinner; `groupBounds` (layout/paint.go) is recomputed per paint (2.5 s): a memo across paints
+  keyed by display list generation and device transform would remove it.

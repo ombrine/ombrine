@@ -1,0 +1,18 @@
+{
+  "title": "<track> elements with a WebVTT file (cue settings, cue text markup, getCueAsHTML, ids, invalid cues) and a missing file: load/error events, readyState, default track mode; VTTCue defaults and setters; addTextTrack",
+  "wait": "window.done && done()",
+  "probes": [
+    {
+      "js": "R.initial"
+    },
+    {
+      "js": "[R.events.slice().sort(), R.events.indexOf('t1:load:2') > R.events.indexOf('addtrack:metadata')]"
+    },
+    {
+      "js": "result()"
+    },
+    {
+      "js": "[R.vttDefaults, R.posErr, R.vttAfter, R.added, R.added2, R.ctor]"
+    }
+  ]
+}

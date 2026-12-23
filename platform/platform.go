@@ -35,6 +35,11 @@ type (
 	Fullscreener     = ptypes.Fullscreener
 	PrimarySelection = ptypes.PrimarySelection
 	Iconer           = ptypes.Iconer
+	ColorSchemer     = ptypes.ColorSchemer
+	TitleBarThemer   = ptypes.TitleBarThemer
+
+	// ColorScheme is the system light/dark preference (SystemColorScheme).
+	ColorScheme = ptypes.ColorScheme
 )
 
 const (
@@ -67,6 +72,10 @@ const (
 	DeltaPixel = ptypes.DeltaPixel
 	DeltaLine  = ptypes.DeltaLine
 	DeltaPage  = ptypes.DeltaPage
+
+	ColorSchemeNoPreference = ptypes.ColorSchemeNoPreference
+	ColorSchemeLight        = ptypes.ColorSchemeLight
+	ColorSchemeDark         = ptypes.ColorSchemeDark
 
 	CursorDefault    = ptypes.CursorDefault
 	CursorPointer    = ptypes.CursorPointer

@@ -97,13 +97,22 @@ func (pos ovPos) unreachable(r geom4) bool {
 // overflowOf returns the overflow rect of b (relative to its border-box
 // origin) as seen by its parent and records scroll sizes. A subtree that
 // the layout pass did not change (cleanRoot) keeps what an earlier call
-// recorded, unless that depended on its position (ovUnreach).
+// recorded, unless that depended on its position (ovUnreach) or on
+// whether a transform or writing-mode rotation lies above it (absOK:
+// escaped abspos boxes count where they escape to only below none). So
+// does one whose escaping abspos boxes did not change either
+// (cleanEscRoot), with their overflow given to their containing blocks
+// again (replayOvEsc).
 func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
-	if t.cleanRoot(b) && !b.ovUnreach {
+	if t.cleanRoot(b) && !b.ovUnreach && b.ovAbsOK == pos.absOK {
+		return b.ovfl
+	}
+	if pos.absOK && b.ovAbsOK && !b.ovUnreach && t.cleanEscRoot(b) && t.replayOvEsc(b, pos) {
 		return b.ovfl
 	}
 	b.ovSeq = assignSeq.Load()
-	b.ovUnreach = false
+	b.ovUnreach, b.ovEscP, b.ovAbsOK = false, false, pos.absOK
+	escFrom := len(t.ovEsc)
 	own := geom4{0, 0, b.W, b.H}
 	if b.kind == kindInline || b.kind == kindText {
 		own = geom4{}
@@ -142,6 +151,17 @@ func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
 				cpos.ckX, cpos.ckY = false, false
 			}
 		}
+		if c.abspos && c.lc != nil {
+			// what replayOvEsc checks
+			dec := ovDecSet
+			if c.fixed && cb == nil {
+				dec |= ovDecFixed
+			}
+			if escapes {
+				dec |= ovDecEsc
+			}
+			c.lc.ovCB, c.lc.ovDec = cb, dec
+		}
 		if c.fixed && absCB(c) == nil {
 			// fixed boxes scroll with the viewport, not the document, but
 			// their own (scroll) overflow is still needed
@@ -150,6 +170,7 @@ func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
 		}
 		co := t.overflowOf(c, depth+1, cpos)
 		b.ovUnreach = b.ovUnreach || c.ovUnreach
+		b.ovEscP = b.ovEscP || c.ovEscP
 		if co.empty() {
 			continue
 		}
@@ -160,7 +181,7 @@ func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
 		}
 		if escapes {
 			// counted in its containing block's overflow (below)
-			b.ovUnreach = true
+			b.ovEscP = true
 			t.ovEsc = append(t.ovEsc, ovEscape{cb: cb, r: geom4{co.x0 + cpos.ax, co.y0 + cpos.ay, co.x1 + cpos.ax, co.y1 + cpos.ay}})
 			continue
 		}
@@ -173,10 +194,11 @@ func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
 		}
 		content = content.union(geom4{co.x0 + c.X, co.y0 + c.Y, co.x1 + c.X, co.y1 + c.Y})
 	}
-	if b.ovUnreach && pos.absOK {
-		// escaped abspos boxes b contains (recorded by its descendants)
-		k := 0
-		for _, e := range t.ovEsc {
+	if b.ovEscP && pos.absOK && len(t.ovEsc) > escFrom {
+		// escaped abspos boxes b contains (recorded by its descendants;
+		// the records before escFrom are of boxes outside b)
+		k := escFrom
+		for _, e := range t.ovEsc[escFrom:] {
 			if e.cb != b {
 				t.ovEsc[k] = e
 				k++
@@ -190,6 +212,7 @@ func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
 		}
 		t.ovEsc = t.ovEsc[:k]
 	}
+	b.ovEscP = len(t.ovEsc) > escFrom // records left for a containing block above
 	if b.marker != nil {
 		m := b.marker
 		content = content.union(geom4{m.X, m.Y, m.X + m.W, m.Y + m.H})
@@ -213,7 +236,7 @@ func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
 		}
 	}
 	if b.vert != vertNone && !content.empty() {
-		r := b.vmat.TransformRect(geom.Rect{Min: geom.Pt(content.x0, content.y0), Max: geom.Pt(content.x1, content.y1)})
+		r := b.vmat().TransformRect(geom.Rect{Min: geom.Pt(content.x0, content.y0), Max: geom.Pt(content.x1, content.y1)})
 		content = geom4{r.Min.X, r.Min.Y, r.Max.X, r.Max.Y}
 	}
 	if b.isScrollContainer() && b.Parent != nil {
@@ -226,7 +249,11 @@ func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
 			sw = math.Max(sw, content.x1-px+b.padding.Right-b.sbW)
 			sh = math.Max(sh, content.y1-py+b.padding.Bottom-b.sbH)
 		}
-		b.scrollW, b.scrollH = clampf(sw), clampf(sh)
+		sw, sh = clampf(sw), clampf(sh)
+		if sw != b.scrollW || sh != b.scrollH {
+			t.ovScroll = true
+		}
+		b.scrollW, b.scrollH = sw, sh
 		b.clampScroll()
 		b.ovfl = own
 		return own
@@ -240,7 +267,11 @@ func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
 			sw = math.Max(sw, content.x1-b.border.Left+b.padding.Right)
 			sh = math.Max(sh, content.y1-b.border.Top+b.padding.Bottom)
 		}
-		b.scrollW, b.scrollH = clampf(sw), clampf(sh)
+		sw, sh = clampf(sw), clampf(sh)
+		if sw != b.scrollW || sh != b.scrollH {
+			t.ovScroll = true
+		}
+		b.scrollW, b.scrollH = sw, sh
 		cs := b.Style
 		if cs.OverflowX != css.OverflowVisible {
 			content.x0, content.x1 = math.Max(content.x0, 0), math.Min(content.x1, b.W)
@@ -251,6 +282,96 @@ func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
 	}
 	b.ovfl = own.union(content)
 	return b.ovfl
+}
+
+// cleanEscRoot is cleanRoot for a box whose layout queued escaping
+// abspos descendants (layoutEntry.esc): its subtree is unchanged since
+// its overflow was computed if, beside cleanRoot's conditions, none of
+// those boxes was laid out again in this pass or moved since then
+// (layoutEntry.moved: their containing block places them after b's
+// layout, possibly elsewhere relative to b). b's overflow, which holds
+// those of them that no clipper separates from b, is then still valid;
+// replayOvEsc gives the others to their containing blocks.
+func (t *Tree) cleanEscRoot(b *Box) bool {
+	e := b.lc
+	pass := t.geo
+	if pass == 0 || e == nil || !e.valid || e.made == pass || len(e.esc) == 0 || b.inLay != 0 || b.swapAt > b.ovSeq {
+		return false
+	}
+	if len(e.esc) > maxEscReplay {
+		return false
+	}
+	for _, c := range e.esc {
+		ce := c.lc
+		if ce == nil || !ce.valid || ce.made == pass || ce.moved > b.ovSeq || c.inLay != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// maxEscReplay bounds the escaping boxes replayOvEsc walks for one box
+// (each walk is linear in the depth): beyond it the subtree is visited.
+const maxEscReplay = 64
+
+// replayOvEsc records, for a subtree that cleanEscRoot found unchanged,
+// the overflow of its escaping abspos boxes as overflowOf would (b at
+// pos): those with a scroll container or clipper between them and their
+// containing block, reached from b through boxes without transforms or
+// writing-mode rotations. It reports false, recording nothing, when a
+// box is not in b's subtree.
+func (t *Tree) replayOvEsc(b *Box, pos ovPos) bool {
+	start := len(t.ovEsc)
+	fail := func() bool {
+		t.ovEsc = t.ovEsc[:start]
+		return false
+	}
+	for _, c := range b.lc.esc {
+		x, y := 0.0, 0.0
+		absOK := true
+		p := c
+		for n := 0; p != b; n++ {
+			if p == nil || n > maxBoxDepth+64 {
+				return fail()
+			}
+			x, y = x+p.X, y+p.Y
+			p = p.Parent
+			if p != nil && (p.vert != vertNone || hasTransform(p.Style) && p.kind != kindInline && p.kind != kindText) {
+				absOK = false // (b included: the kids' positions)
+			}
+		}
+		// counted as the last computation did (an ancestor outside b
+		// may have become its containing block, or one for fixed
+		// boxes, as filters do)
+		cb := absCB(c)
+		dec := ovDecSet
+		fixed := c.fixed && cb == nil
+		if fixed {
+			dec |= ovDecFixed
+		}
+		esc := !fixed && absOK && escapesClip(c, cb)
+		if esc {
+			dec |= ovDecEsc
+		}
+		if c.lc.ovDec != dec || c.lc.ovCB != cb {
+			return fail()
+		}
+		if !esc {
+			continue // in b's overflow (in its parent's, transformed), or in none
+		}
+		co := c.ovfl
+		if co.empty() {
+			continue
+		}
+		if hasTransform(c.Style) && c.kind != kindInline && c.kind != kindText {
+			m := localTransform(c)
+			r := m.TransformRect(geom.Rect{Min: geom.Pt(co.x0, co.y0), Max: geom.Pt(co.x1, co.y1)})
+			co = geom4{r.Min.X, r.Min.Y, r.Max.X, r.Max.Y}
+		}
+		t.ovEsc = append(t.ovEsc, ovEscape{cb: cb, r: geom4{co.x0 + pos.ax + x, co.y0 + pos.ay + y, co.x1 + pos.ax + x, co.y1 + pos.ay + y}})
+	}
+	b.ovEscP = len(t.ovEsc) > start
+	return true
 }
 
 // localTransform returns c's transform in its own border-box coordinates.

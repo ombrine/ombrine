@@ -144,7 +144,12 @@ func (w *Window) installWindow() {
 		s, ok := w.host.Dialog("prompt", c.StrOr(0, ""), c.StrOr(1, ""))
 		return StrOrNull(s, ok)
 	})
-	win.Method("print", 0, func(c *Call) js.Value { return js.Undefined })
+	win.Method("print", 0, func(c *Call) js.Value {
+		if h, ok := w.host.(PrintHost); ok {
+			h.Print()
+		}
+		return js.Undefined
+	})
 	win.Method("open", 0, func(c *Call) js.Value {
 		u, target := c.StrOr(0, ""), c.StrOr(1, "_blank")
 		if u != "" {
@@ -627,6 +632,9 @@ func (w *Window) installNavigator(win *Class) {
 	n.Getter("maxTouchPoints", func(c *Call) js.Value { return Int(0) })
 	n.Getter("webdriver", func(c *Call) js.Value { return Bool(false) })
 	n.Getter("doNotTrack", func(c *Call) js.Value { return js.Null })
+	// Global Privacy Control: the same per-request setting as the
+	// Sec-GPC header the loader sends (netload.Loader.GPC)
+	n.Getter("globalPrivacyControl", func(c *Call) js.Value { return Bool(gpcEnabled(w.host.Loader())) })
 	n.Getter("pdfViewerEnabled", func(c *Call) js.Value { return Bool(false) })
 	n.Getter("deviceMemory", func(c *Call) js.Value { return Int(8) })
 	n.Getter("plugins", func(c *Call) js.Value { return w.NewArray() })
@@ -865,3 +873,7 @@ func (w *Window) installGlobalCommon(win *Class, iface string) {
 		return js.Undefined
 	})
 }
+
+// gpcEnabled reports whether the loader sends the Global Privacy Control
+// signal (navigator.globalPrivacyControl in windows and workers).
+func gpcEnabled(ld *netload.Loader) bool { return ld != nil && ld.GPC != nil && ld.GPC() }

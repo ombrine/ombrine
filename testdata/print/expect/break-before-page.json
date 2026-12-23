@@ -1,0 +1,40 @@
+{
+  "pages": [
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 18,
+      "first": "Section 1",
+      "last": "cedar quebec foxtrot mike iris reed ember jade heath lotus oscar",
+      "first_y": 60,
+      "last_y": 452
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 18,
+      "first": "Section 2",
+      "last": "victor india birch ember tango reed echo reed delta charlie",
+      "first_y": 60,
+      "last_y": 452
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 20,
+      "first": "Section 3",
+      "last": "knoll quebec uniform ember india",
+      "first_y": 60,
+      "last_y": 492
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 21,
+      "first": "Section 4",
+      "last": "dune thyme lotus india zinnia",
+      "first_y": 60,
+      "last_y": 512
+    }
+  ]
+}

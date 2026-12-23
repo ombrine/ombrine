@@ -45,7 +45,16 @@ func main() {
 	tabs := flag.Int("tabs", 0, "parallel reference pages (default: chromium 4, firefox/webkit their own)")
 	self := flag.Bool("selftest", false, "run the harness self-test even with -filter (always run on full runs)")
 	verbose := flag.Bool("v", false, "show expected vs actual for XFAIL cases too")
+	a11yDump := flag.String("a11y-dump", "", "print Chromium's accessibility tree of this URL and exit")
+	a11yCmp := flag.Bool("a11y", false, "compare our accessibility tree (roles, names) with Chromium's on the corpus pages (and -a11y-urls)")
+	a11yURLs := flag.String("a11y-urls", "", "file with extra URLs (one per line) for -a11y")
 	flag.Parse()
+	if *a11yDump != "" {
+		os.Exit(runA11yDump(*a11yDump, *chrome, *tmp))
+	}
+	if *a11yCmp {
+		os.Exit(runA11yCompare(*corpus, *filter, *a11yURLs, *chrome, *tmp, *report, *verbose))
+	}
 
 	var re *regexp.Regexp
 	if *filter != "" {

@@ -22,22 +22,8 @@ type painter struct {
 
 func rgb(r, g, b uint8) gfx.Solid { return gfx.SolidRGBA(r, g, b, 255) }
 
-var (
-	colChrome    = rgb(222, 225, 230)
-	colToolbar   = rgb(247, 248, 250)
-	colTabActive = rgb(247, 248, 250)
-	colTabIdle   = rgb(210, 213, 219)
-	colBorder    = rgb(190, 193, 198)
-	colText      = rgb(32, 33, 36)
-	colTextDim   = rgb(95, 99, 104)
-	colIcon      = rgb(70, 72, 77)
-	colIconOff   = rgb(175, 178, 182)
-	colField     = rgb(255, 255, 255)
-	colFocus     = rgb(26, 115, 232)
-	colSel       = gfx.SolidRGBA(26, 115, 232, 70)
-	colHover     = gfx.SolidRGBA(0, 0, 0, 22)
-	colProgress  = rgb(26, 115, 232)
-)
+// The chrome colours (colText, colToolbar, …) are theme tokens: see
+// theme.go.
 
 func (p *painter) rect(r geom.Rect, paint gfx.Paint) { p.c.FillRect(r, paint) }
 

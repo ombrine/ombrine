@@ -18,6 +18,7 @@ type funcData struct {
 	kind      funcKind
 	plain     bool  // closure callable inline by the VM
 	instSlots uint8 // constructors: named properties instances end up with (slots presizing)
+	fast      uint8 // natives: a builtin opCall runs directly (vm_fastcall.go)
 	native    nativeFn
 	code      *FuncCode
 	env       *Env

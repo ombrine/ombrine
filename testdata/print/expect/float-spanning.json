@@ -1,0 +1,31 @@
+{
+  "pages": [
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 49,
+      "first": "P0. iris amber delta zinnia P1. oscar juliet papa sage hotel romeo victor sage thyme",
+      "last": "alpha hotel reed golf birch zulu whiskey papa golf",
+      "first_y": 52,
+      "last_y": 1012
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 49,
+      "first": "tango alpha victor oscar P6. kilo pearl tango xray whiskey bravo xray delta alpha",
+      "last": "amber knoll papa sage reed papa charlie dune yankee whiskey cedar charlie",
+      "first_y": 52,
+      "last_y": 1012
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 22,
+      "first": "umber fern romeo foxtrot birch P11. kilo ember lotus grove foxtrot foxtrot fern sierra",
+      "last": "echo heath tango bravo lotus maple amber foxtrot",
+      "first_y": 52,
+      "last_y": 492
+    }
+  ]
+}

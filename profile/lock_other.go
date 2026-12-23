@@ -9,3 +9,7 @@ import "os"
 func lockDir(dir string) (*os.File, error) {
 	return os.OpenFile(dir+"/lock", os.O_RDWR|os.O_CREATE, filePerm)
 }
+
+// lockSurvivesRename is false: an open file keeps its directory from
+// being renamed on Windows (migrateLegacy closes the lock first).
+const lockSurvivesRename = false

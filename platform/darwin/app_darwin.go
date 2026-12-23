@@ -254,6 +254,13 @@ func doInitApp() error {
 	}
 	delegate := allocInit("BrowserGoAppDelegate")
 	msg(nsApp, "setDelegate:", delegate) // weak reference: keep +1 forever
+	// light/dark appearance changes (theme_darwin.go)
+	if center := msg(class("NSDistributedNotificationCenter"), "defaultCenter"); center != 0 {
+		withPool(func() {
+			msg(center, "addObserver:selector:name:object:", delegate, sel("themeChanged:"),
+				nsString("AppleInterfaceThemeChangedNotification"), uintptr(0))
+		})
+	}
 	buildMenu(nsApp)
 	app.nsApp = nsApp
 	return nil
@@ -277,6 +284,7 @@ func defineClasses() error {
 			{"applicationShouldTerminate:", appShouldTerminate, "Q@:@"},
 			{"applicationDidFinishLaunching:", appDidFinishLaunching, "v@:@"},
 			{"applicationShouldTerminateAfterLastWindowClosed:", appTerminateAfterLastWindow, "B@:@"},
+			{"themeChanged:", appThemeChanged, "v@:@"}, // theme_darwin.go
 		}); err != nil {
 			classesErr = err
 			return

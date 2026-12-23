@@ -1,0 +1,18 @@
+WEBVTT - test captions
+
+STYLE
+::cue { color: yellow }
+
+NOTE comment block
+
+intro
+00:00:00.000 --> 00:00:00.400 align:start line:10% position:20%,line-left size:50%
+<v Bob>Hello <b>bold</b> &amp; <i>italic</i></v>
+
+00:00:00.300 --> 00:00:00.900 vertical:rl line:-1,end
+<c.yellow.big>Colored</c> <ruby>漢<rt>kan</rt></ruby> <00:00:00.500>later <lang en>text</lang>
+
+bad cue without arrow
+
+00:00:01.500 --> 00:00:01.000
+end before start

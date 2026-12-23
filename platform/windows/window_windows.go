@@ -68,6 +68,8 @@ type Window struct {
 	threadDone chan struct{}
 	fwdDone    chan struct{}
 
+	scheme schemeState // system light/dark theme (theme_windows.go)
+
 	preeditInline atomic.Bool
 	fsOn          atomic.Bool
 	panics        atomic.Int32
@@ -115,6 +117,7 @@ func Open(title string, w, h int) (*Window, error) {
 		<-win.threadDone
 		return nil, err
 	}
+	releaseOwnConsole()
 	go func() {
 		win.q.run(win.events, win.closing)
 		close(win.fwdDone)
@@ -281,7 +284,7 @@ func (w *Window) thread(title string, cw, ch int, ready chan<- error) {
 	w.scale = scaleFromDPI(dpi)
 	w.mu.Unlock()
 	ow, oh = adjustRect(cw, ch, winStyle, winExStyle, dpi)
-	procSetWindowPos.Call(hwnd, 0, 0, 0, uintptr(ow), uintptr(oh), swpNoMove|swpNoZOrder|swpNoActivate)
+	sizeInWorkArea(hwnd, ow, oh)
 	w.setDefaultIcon()
 
 	procShowWindow.Call(hwnd, swShowNormal)
@@ -446,8 +449,14 @@ func (w *Window) handle(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 		w.emit(ptypes.CloseEvent{})
 		return 0
 	case wmDestroy:
+		w.uiaDestroyed(hwnd) // uia_windows.go
 		procPostQuitMessage.Call(0)
 		return 0
+	case wmGetObject:
+		if r, ok := w.uiaGetObject(hwnd, wp, lp); ok { // UI Automation (uia_windows.go)
+			return r
+		}
+		return defWindowProc(hwnd, msg, wp, lp)
 	case wmNCDestroy:
 		reg.Lock()
 		if reg.byHwnd[hwnd] == w {
@@ -485,6 +494,9 @@ func (w *Window) handle(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 	case wmDPIChanged:
 		w.onDPIChanged(hwnd, wp, lp)
 		return 0
+	case wmSettingChange:
+		w.onSettingChange(lp)
+		return defWindowProc(hwnd, msg, wp, lp)
 	case wmSysCommand:
 		// Without a menu, SC_KEYMENU from Alt/F10 would only enter a
 		// modal menu loop that swallows the next key. Alt+Space (the

@@ -1,0 +1,4 @@
+go test fuzz v1
+[]byte("PCM\x01\t\x03000000")
+[]byte("00000000000x")
+int64(3)

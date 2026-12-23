@@ -1,0 +1,12 @@
+{
+  "title": "Media error handling: 404, non-media bytes, empty src, unsupported data: URL, <source> fallback chain with per-source error events",
+  "wait": "window.done && done()",
+  "probes": [
+    {"js": "R.missing"},
+    {"js": "R.garbage"},
+    {"js": "R.empty"},
+    {"js": "R.unsupportedType"},
+    {"js": "[R.sources, R.srcErrors]"},
+    {"js": "R.noSrcPlay"}
+  ]
+}

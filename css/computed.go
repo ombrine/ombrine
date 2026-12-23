@@ -33,12 +33,19 @@ type ComputedStyle struct {
 	inheritsReset bool
 	// attrDep: a declaration using attr() / if() was applied (UsesAttr)
 	attrDep bool
+	// rareShared: RareResetStyle belongs to the style this one was
+	// cloned from (CloneSharedRare); ownRare copies it before a write
+	rareShared bool
 	// varRefs: the custom properties the matched declarations read
 	// (customdep.go)
 	varRefs NameBloom
 	// customDecl: the custom properties the matched declarations set
 	// (customdep.go), nil: none
 	customDecl *customDecls
+	// mpc: the cascade inputs this style was computed from, for the
+	// matched-properties cache (matchcache.go); nil when the style
+	// depends on more than those
+	mpc *matchKey
 }
 
 // InheritedStyle groups inherited properties.
@@ -176,13 +183,6 @@ type ResetStyle struct {
 
 	BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius Radius
 
-	BorderImageSource Image
-	BorderImageSlice  [4]Length // numbers (UnitNumber) or percentages
-	BorderImageFill   bool
-	BorderImageWidth  [4]Length // auto, number (UnitNumber) or length
-	BorderImageOutset [4]Length // number (UnitNumber) or length
-	BorderImageRepeat [2]BorderImageRepeat
-
 	Top, Right, Bottom, Left Length
 
 	// scroll-margin-* (absolute lengths) and scroll-padding-* (auto or a
@@ -283,6 +283,14 @@ type ResetStyle struct {
 // ResetStyle.RareResetStyle). Fields are promoted: cs.Transform reads
 // cs.ResetStyle.RareResetStyle.Transform.
 type RareResetStyle struct {
+	// border-image-* (stored, not rendered yet)
+	BorderImageSource Image
+	BorderImageSlice  [4]Length // numbers (UnitNumber) or percentages
+	BorderImageFill   bool
+	BorderImageWidth  [4]Length // auto, number (UnitNumber) or length
+	BorderImageOutset [4]Length // number (UnitNumber) or length
+	BorderImageRepeat [2]BorderImageRepeat
+
 	ScrollMarginTop, ScrollMarginRight, ScrollMarginBottom, ScrollMarginLeft     Length
 	ScrollPaddingTop, ScrollPaddingRight, ScrollPaddingBottom, ScrollPaddingLeft Length
 
@@ -556,16 +564,32 @@ func (cs *ComputedStyle) Clone() *ComputedStyle {
 		r := *cs.RareResetStyle
 		c.RareResetStyle = &r
 	}
+	c.rareShared = false
+	return &c
+}
+
+// CloneSharedRare is Clone for a copy that is only written through the
+// property setters of this package (InterpolateProperty, CopyProperty,
+// CompositeProperty, AccumulateIteration): the
+// copy shares cs's rare reset group (about 3 KB) until a setter writes a
+// rare property, which copies it first. Animations compose a clone of the
+// base style per animated element and frame, and most animate no rare
+// property. Never assign rare fields of the copy directly.
+func (cs *ComputedStyle) CloneSharedRare() *ComputedStyle {
+	c := *cs
+	c.rareShared = c.RareResetStyle != nil && c.RareResetStyle != initialRare
 	return &c
 }
 
 // ownRare gives cs its own copy of the rare reset group if it still
-// shares the initial style's (copy on write in the cascade).
+// shares the initial style's (copy on write in the cascade) or the one
+// of the style it was cloned from (CloneSharedRare).
 func (cs *ComputedStyle) ownRare() {
-	if cs.RareResetStyle == initialRare {
-		r := *initialRare
+	if cs.RareResetStyle == initialRare || cs.rareShared && cs.RareResetStyle != nil {
+		r := *cs.RareResetStyle
 		cs.RareResetStyle = &r
 	}
+	cs.rareShared = false
 }
 
 // initialRare is the initial style's rare reset group, shared (read-only)

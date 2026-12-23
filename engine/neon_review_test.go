@@ -27,6 +27,7 @@ func clickContinue(t *testing.T, tp *testPage) {
 			return true
 		})
 	})
+	waitInputDelay(t, tp)
 	tp.click("continue")
 }
 

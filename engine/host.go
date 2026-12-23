@@ -40,6 +40,7 @@ func (h *host) Navigate(rawURL string, replace bool) {
 	if ds.unloaded {
 		return
 	}
+	ds.afPageNavigated() // password manager: a typed login is submitted (autofill.go)
 	if u, err := netload.Resolve(ds.baseURL(), rawURL); err == nil && ds.parent == nil && ds == ds.p.cur &&
 		strings.Contains(rawURL, "#") && sameDocURL(ds.url, u) {
 		// fragment navigations are synchronous
@@ -121,7 +122,11 @@ func (h *host) PushState(state any, title, rawURL string, replace bool) error {
 	if ds != ds.p.cur {
 		return errPushStateOrigin
 	}
-	return ds.p.pushState(state, title, rawURL, replace)
+	if err := ds.p.pushState(state, title, rawURL, replace); err != nil {
+		return err
+	}
+	ds.afSPASubmitted() // password manager (autofill.go)
+	return nil
 }
 
 func (h *host) PostTask(source string, fn func()) { h.ds.post(source, fn) }

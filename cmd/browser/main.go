@@ -48,12 +48,12 @@ func main() {
 	dumpDOM := flag.Bool("dump-dom", false, "print the serialized DOM after load (headless)")
 	scripting := flag.Bool("js", true, "enable JavaScript")
 	dpr := flag.Float64("dpr", 1, "device pixel ratio / zoom")
-	search := flag.String("search", "internal", "address-bar search: internal (script-free about:search page built from DuckDuckGo results), ddg (plain DuckDuckGo HTML page), or a search URL prefix")
+	search := flag.String("search", "internal", "address-bar search: internal (script-free about:search page built from DuckDuckGo results), ddg (plain DuckDuckGo HTML page), or a search URL prefix; default: the search engine chosen in about:settings")
 	quiet := flag.Bool("q", false, "do not print console messages")
 	dark := flag.Bool("dark", false, "forced dark reading mode (toggle in the GUI with Ctrl+Shift+D)")
 	textMode := flag.Bool("text", false, "print the page as a text grid with numbered links (headless)")
 	textCols := flag.Int("cols", 100, "text grid width in cells (-text)")
-	profileDir := flag.String("profile", "", "profile directory (cookies, history, bookmarks, cache, localStorage); default $XDG_DATA_HOME/browser-go/profile")
+	profileDir := flag.String("profile", "", "profile directory (cookies, history, bookmarks, cache, localStorage); default "+defaultProfileHelp())
 	private := flag.Bool("private", false, "private browsing: in-memory profile, nothing is written to disk")
 	lang := flag.String("lang", "", "preferred languages as navigator.languages / Accept-Language, comma-separated (e.g. fr-FR,fr); \"os\" = the OS locale; default: the OS locale in the GUI, en-US headless")
 	flag.Usage = func() {
@@ -62,7 +62,7 @@ func main() {
 	}
 	flag.Parse()
 	target := strings.Join(flag.Args(), " ")
-	gui := !*textMode && !*headless && *out == "" && !*dumpDOM
+	gui := !*textMode && !*headless && *out == "" && !*dumpDOM && *printPDFOut == ""
 	netload.SetSystemLanguages(preferredLanguages(*lang, gui, platform.PreferredLanguages, netload.OSLanguages))
 
 	if *textMode {
@@ -72,7 +72,7 @@ func main() {
 		}
 		os.Exit(runText(target, *textCols, *timeout, *scripting, *quiet, *search))
 	}
-	if *headless || *out != "" || *dumpDOM {
+	if *headless || *out != "" || *dumpDOM || *printPDFOut != "" {
 		if target == "" {
 			flag.Usage()
 			os.Exit(2)
@@ -82,15 +82,19 @@ func main() {
 	}
 	// an explicit -dpr overrides the display scale factor
 	uiDPR := 0.0
+	uiSearch := "" // the profile's search engine setting unless -search is given
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "dpr" {
+		switch f.Name {
+		case "dpr":
 			uiDPR = *dpr
+		case "search":
+			uiSearch = *search
 		}
 	})
 	prof := openProfile(*profileDir, *private)
 	cfg := ui.Config{
-		Width: *width, Height: *height, DPR: uiDPR, Scripting: *scripting, SearchURL: *search,
-		Home: target, Quiet: *quiet, ForcedDark: *dark, Profile: prof,
+		Width: *width, Height: *height, DPR: uiDPR, Scripting: *scripting, SearchURL: uiSearch,
+		Home: target, Quiet: *quiet, ForcedDark: *dark, Profile: prof, Private: *private,
 	}
 	var runErr error
 	platform.RunMain(func() { runErr = ui.Run(cfg) })
@@ -121,6 +125,18 @@ func preferredLanguages(flagVal string, gui bool, platformLangs, osLangs func() 
 	return []string{"en-US", "en"}
 }
 
+// defaultProfileHelp names the default profile location for -help.
+func defaultProfileHelp() string {
+	d, err := profile.DefaultDir()
+	if err != nil {
+		return "in the OS's application data folder"
+	}
+	if c, err := profile.DefaultCacheDir(); err == nil {
+		return d + " (disk cache in " + c + ")"
+	}
+	return d
+}
+
 // keep main() on the main OS thread (AppKit requirement on macOS)
 func init() { runtime.LockOSThread() }
 
@@ -129,8 +145,11 @@ func init() { runtime.LockOSThread() }
 // profile, or it cannot be opened, the browser runs with an in-memory
 // profile and says so.
 func openProfile(dir string, private bool) *profile.Profile {
+	// in-memory profiles start with the regular profile's settings
+	// (search engine, appearance, site settings); changes are not saved
+	inMemory := func() *profile.Profile { return profile.OpenInMemoryWithPrefs(profile.ReadPrefs(dir)) }
 	if private {
-		return profile.OpenInMemory()
+		return inMemory()
 	}
 	prof, err := profile.Open(profile.Options{Dir: dir})
 	if err == nil {
@@ -141,7 +160,7 @@ func openProfile(dir string, private bool) *profile.Profile {
 	} else {
 		fmt.Fprintln(os.Stderr, "browser: cannot open profile:", err, "- using a temporary in-memory profile")
 	}
-	return profile.OpenInMemory()
+	return inMemory()
 }
 
 // forcedDark is the -dark flag for headless mode.
@@ -189,6 +208,9 @@ func runHeadless(target string, w, h int, dpr float64, out string, wait, timeout
 		p.Abandon()
 	}
 	code := 0
+	if *printPDFOut != "" {
+		code = writePrintPDF(p)
+	}
 	if dumpDOM {
 		var s string
 		dctx, dcancel := context.WithTimeout(context.Background(), 10*time.Second)

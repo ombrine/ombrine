@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<title>video load events</title>
+<script src="medialog.js"></script>
+<body>
+<script>
+var R = {}, pending = 0;
+['clip-vp9.webm', 'clip-av1.mp4', 'clip-av1-frag.mp4'].forEach(function (f) {
+  var v = document.createElement('video');
+  var log = mediaLog(v, []);
+  R[f] = {log: log};
+  pending++;
+  function done() { R[f].state = snapshot(v); pending--; }
+  v.addEventListener('canplaythrough', done, {once: true});
+  v.addEventListener('error', done, {once: true});
+  v.preload = 'auto';
+  v.src = f;
+  document.body.appendChild(v);
+});
+window.done = function () { return pending === 0; };
+</script>

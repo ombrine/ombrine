@@ -240,6 +240,11 @@ func hashPath(p *Path) uint64 {
 // other rectangles under axis-aligned transforms get row-band coverage
 // (no per-pixel mask). Both give the same pixels as ClipPath.
 func (c *Canvas) ClipRect(r geom.Rect) {
+	if c.vec != nil {
+		p := &Path{}
+		p.Rect(r.Min.X, r.Min.Y, r.W(), r.H())
+		c.vecClip(p, NonZero, true)
+	}
 	c.clipRect(r)
 	c.recClip()
 }
@@ -482,6 +487,7 @@ func (c *Canvas) clipRectAA(r geom.Rect) bool {
 // ClipPath intersects the clip with p (in user space) filled with rule,
 // using an anti-aliased coverage mask.
 func (c *Canvas) ClipPath(p *Path, rule FillRule) {
+	c.vecClip(p, rule, false)
 	c.clipPath(p, rule)
 	c.recClip()
 }

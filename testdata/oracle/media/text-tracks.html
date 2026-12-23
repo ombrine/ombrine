@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<title>text tracks</title>
+<script src="medialog.js"></script>
+<body>
+<video id="v" preload="auto" muted src="clip-vp9.webm">
+  <track id="t1" kind="captions" src="subs.vtt" srclang="en" label="English" default>
+  <track id="t2" kind="chapters" src="missing.vtt">
+</video>
+<script>
+var R = {events: []};
+var v = document.getElementById('v'), t1 = document.getElementById('t1'), t2 = document.getElementById('t2');
+t1.addEventListener('load', function () { R.events.push('t1:load:' + t1.readyState); });
+t1.addEventListener('error', function () { R.events.push('t1:error:' + t1.readyState); });
+t2.addEventListener('load', function () { R.events.push('t2:load:' + t2.readyState); });
+t2.addEventListener('error', function () { R.events.push('t2:error:' + t2.readyState); });
+v.textTracks.addEventListener('addtrack', function (e) { R.events.push('addtrack:' + e.track.kind); });
+R.initial = [v.textTracks.length, t1.track.mode, t2.track.mode, t1.readyState, t1.track.kind, t1.track.label, t1.track.language].join();
+t2.track.mode = 'hidden';
+function cueInfo(c) {
+  return [c.id, c.startTime, c.endTime, c.text, c.vertical, c.snapToLines, c.line, c.lineAlign, c.position,
+    c.positionAlign, c.size, c.align, c.pauseOnExit].join('|');
+}
+window.done = function () {
+  return R.events.some(function (e) { return e.indexOf('t1:') === 0; }) && R.events.some(function (e) { return e.indexOf('t2:') === 0; });
+};
+function result() {
+  var cues = t1.track.cues;
+  var out = {n: cues.length, cues: [], html: []};
+  for (var i = 0; i < cues.length; i++) {
+    out.cues.push(cueInfo(cues[i]));
+    out.html.push(new XMLSerializer().serializeToString(cues[i].getCueAsHTML()));
+  }
+  out.byId = cues.getCueById('intro') === cues[0];
+  out.modes = [t1.track.mode, t2.track.mode, t2.track.cues && t2.track.cues.length].join();
+  return out;
+}
+var vc = new VTTCue(1, 2, 'x');
+R.vttDefaults = cueInfo(vc);
+try { vc.position = 120; } catch (e) { R.posErr = e.name; }
+vc.line = 'auto'; vc.position = 'auto'; vc.size = 40; vc.align = 'bogus';
+R.vttAfter = cueInfo(vc);
+var tt = v.addTextTrack('metadata', 'meta');
+tt.addCue(vc);
+R.added = [tt.mode, tt.cues === null, vc.track === tt, v.textTracks.length].join();
+tt.mode = 'hidden';
+R.added2 = [tt.cues.length, tt.cues[0] === vc].join();
+try { new TextTrackCue(0, 1); } catch (e) { R.ctor = e.name; }
+</script>

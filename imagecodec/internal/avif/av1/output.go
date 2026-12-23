@@ -26,6 +26,7 @@ func (d *decoder) postFilter() ([3][]uint16, [3]int, error) {
 		MiSizes:                fs.MiSizes,
 		Skips:                  fs.Skips,
 		YModes:                 fs.YModes,
+		RefFrame0:              fs.RefFrame0,
 		SegmentIds:             fs.SegmentIds,
 		DeltaLFs:               fs.DeltaLFs,
 		LoopfilterTxSizes:      fs.LoopfilterTxSizes,
@@ -56,6 +57,10 @@ func (d *decoder) postFilter() ([3][]uint16, [3]int, error) {
 		pf.Stride[p] = fs.planes[p].stride
 	}
 	pf.Stop = d.opt.Stop
+	pf.Threads = d.threads
+	if d.vs != nil {
+		pf.Cache = &d.vs.post
+	}
 	return post.Apply(pf)
 }
 

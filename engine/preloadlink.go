@@ -70,8 +70,8 @@ func (ds *docState) linkPreload(n *dom.Node, relL string) {
 			}
 		case "image":
 			dest = netload.DestImage
-			if hasType && !imageTypeSupported(typ) {
-				return
+			if hasType && !imageTypeSupported(typ) || ds.imagesBlocked() {
+				return // images off: no fetch (sitesettings.go)
 			}
 		case "font":
 			dest = netload.DestFont

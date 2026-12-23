@@ -92,6 +92,8 @@ type bfEntry struct {
 	vp       layout.Viewport
 	dark     bool
 	epoch    uint64
+	// prefersDark is prefers-color-scheme when frozen (colorscheme.go)
+	prefersDark bool
 }
 
 // docBF is what the cache needs to know about a top-level document's
@@ -287,7 +289,7 @@ func (p *Page) bfFreeze(top *docState) {
 		})
 		d.unloading = false
 	}
-	be := &bfEntry{ds: top, at: time.Now(), vp: top.viewport(), dark: p.dark, epoch: bfClearEpoch.Load()}
+	be := &bfEntry{ds: top, at: time.Now(), vp: top.viewport(), dark: p.dark, prefersDark: p.prefersDarkScheme(), epoch: bfClearEpoch.Load()}
 	for _, d := range docs {
 		if d.unloaded {
 			continue
@@ -569,8 +571,11 @@ func (p *Page) bfThaw(be *bfEntry) {
 	}
 	vpChanged := top.viewport() != be.vp
 	for _, d := range docs {
-		if d.res != nil && d.res.ForcedDark != p.dark {
+		if d.res != nil && (d.res.ForcedDark != p.dark || be.prefersDark != p.prefersDarkScheme() ||
+			d.res.ForcedColors != p.mediaPrefs.ForcedColors || d.res.ForcedPalette != p.mediaPrefs.Palette ||
+			d.res.Engine.Media() != d.mediaEnv()) {
 			d.res.ForcedDark = p.dark
+			d.applyForcedColors() // mediaprefs.go
 			d.res.SetMedia(d.mediaEnv())
 			d.resGen++
 		}

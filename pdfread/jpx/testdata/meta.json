@@ -1,0 +1,58 @@
+{
+ "g16_lossy.jp2": {
+  "h": 45,
+  "lossy": true,
+  "mode": "I;16",
+  "reduce": 0,
+  "w": 70
+ },
+ "gray_j2k.j2k": {
+  "h": 47,
+  "lossy": false,
+  "mode": "L",
+  "reduce": 0,
+  "w": 33
+ },
+ "la.jp2": {
+  "h": 40,
+  "lossy": true,
+  "mode": "LA",
+  "reduce": 0,
+  "w": 50
+ },
+ "prog_RPCL.jp2": {
+  "h": 61,
+  "lossy": false,
+  "mode": "RGB",
+  "reduce": 0,
+  "w": 97
+ },
+ "progt_PCRL.jp2": {
+  "h": 61,
+  "lossy": true,
+  "mode": "RGB",
+  "reduce": 0,
+  "w": 97
+ },
+ "reduce1.jp2": {
+  "h": 31,
+  "lossy": false,
+  "mode": "RGB",
+  "reduce": 1,
+  "w": 49
+ },
+ "rgb_lossy_layers.jp2": {
+  "h": 61,
+  "lossy": true,
+  "mode": "RGB",
+  "reduce": 0,
+  "w": 97
+ },
+ "tiles_off.jp2": {
+  "h": 61,
+  "lossy": false,
+  "mode": "RGB",
+  "reduce": 0,
+  "w": 97
+ }
+}

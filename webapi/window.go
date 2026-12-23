@@ -91,8 +91,10 @@ type Window struct {
 	handlers  map[string]*handlerSlot
 	curEvent  js.Value // window.event: the event a listener of this realm is handling (events.go invoke)
 
-	depth          int  // nesting of JS entries from Go
-	inCheckpoint   bool // performing a microtask checkpoint
+	depth          int         // nesting of JS entries from Go
+	inCheckpoint   bool        // performing a microtask checkpoint
+	agent          *agentState // event loop shared with the other windows of the frame tree (agent.go); nil without frames
+	cpDeferred     bool        // in agent.deferred
 	closed         bool
 	reportingError bool
 
@@ -140,6 +142,8 @@ type Window struct {
 
 	elementHooks     func(n *dom.Node) js.HostHooks // exotic element wrappers (forms, ...)
 	hidden           bool
+	media            *mediaState        // media elements (media.go)
+	mediaSession     *mediaSessionState // navigator.mediaSession (media_misc.go)
 	adoptedSheets    js.Value
 	selectionObj     *js.Object
 	selChangeQueued  bool
@@ -392,6 +396,9 @@ func (w *Window) Close() {
 		return
 	}
 	w.closed = true
+	if a := w.agent; a != nil {
+		a.prune() // agent.go: idle closed windows leave the member list
+	}
 	w.stopPass.Store(true)
 	w.cancelCtx()
 	if w.wk == nil || w.nb != nil {
@@ -400,6 +407,7 @@ func (w *Window) Close() {
 	w.closeMessaging() // workers, ports, broadcast channels (messaging.go)
 	w.idbClose()       // IndexedDB connections and transactions (idb.go)
 	w.revokeOwnBlobURLs()
+	w.mediaClose() // players, fetches, audio outputs (media.go)
 	w.rt.Interrupt("window closed")
 	w.timers = timerState{}
 	w.raf = rafState{}
@@ -429,8 +437,15 @@ func (w *Window) enter() {
 func (w *Window) exit() {
 	w.depth--
 	if w.depth == 0 {
-		w.PerformMicrotaskCheckpoint()
-		w.drainClosedJobs()
+		if a := w.agent; a != nil && a.busyFor(w) {
+			// script of another window of the frame tree is still on
+			// the stack (it called into this one): the checkpoint waits
+			// until that script ends (agent.go)
+			a.deferCheckpoint(w)
+		} else {
+			w.PerformMicrotaskCheckpoint()
+			w.drainClosedJobs()
+		}
 		w.noteEntryEnd()
 	}
 }
@@ -589,7 +604,30 @@ func (w *Window) Post(source string, fn func()) {
 
 // PerformMicrotaskCheckpoint drains the promise job queue (which also
 // delivers MutationObserver records) and reports unhandled rejections.
+//
+// The windows of a frame tree share one event loop (agent.go): while
+// script of another of them runs, the checkpoint is deferred until it
+// ends, and a checkpoint also drains the deferred ones.
 func (w *Window) PerformMicrotaskCheckpoint() {
+	a := w.agent
+	if a == nil {
+		w.checkpointOwn()
+		return
+	}
+	if a.busyFor(w) {
+		a.deferCheckpoint(w)
+		return
+	}
+	a.inCheckpoint = true
+	defer func() { a.inCheckpoint = false }()
+	w.checkpointOwn()
+	if w.depth == 0 { // (a host call inside w's own script leaves the others waiting)
+		a.drainDeferred()
+	}
+}
+
+// checkpointOwn drains this window's own promise job queue.
+func (w *Window) checkpointOwn() {
 	defer w.guard("PerformMicrotaskCheckpoint", w.depth)
 	if w.inCheckpoint || w.halted() {
 		return

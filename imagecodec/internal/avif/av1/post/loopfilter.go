@@ -24,15 +24,34 @@ type loopFilter struct {
 	f4hi    int // (1 << (BitDepth-1)) - 1
 }
 
+// lfBandRows is the height in mode info rows of the bands the loop filter
+// is split into for parallel filtering.
+const lfBandRows = 16
+
+// loopFilterFrame runs the loop filter on all planes. All vertical edges
+// are filtered before the horizontal ones as in the specification (per
+// plane; planes are independent). Within a pass the edges do not
+// interact: a filter of length n only runs where the transform blocks on
+// both sides are at least n samples deep, so no sample one edge modifies
+// is read by another edge of the same pass. Bands of rows can therefore be
+// filtered concurrently with bit-exact results.
 func loopFilterFrame(f *Frame) {
 	var lf loopFilter
 	lf.init(f)
+	var planes [3]int
+	np := 0
 	for plane := 0; plane < f.NumPlanes; plane++ {
 		if plane == 0 || f.LoopFilterLevel[1+plane] != 0 {
-			for pass := 0; pass < 2; pass++ {
-				lf.planePass(plane, pass)
-			}
+			planes[np] = plane
+			np++
 		}
+	}
+	nb := (f.MiRows + lfBandRows - 1) / lfBandRows
+	for pass := 0; pass < 2; pass++ {
+		forEach(f.Threads, np*nb, func(_, i int) {
+			b := i % nb
+			lf.planePass(planes[i/nb], pass, b*lfBandRows, min(f.MiRows, (b+1)*lfBandRows))
+		})
 	}
 }
 
@@ -136,8 +155,9 @@ func (lf *loopFilter) level(mi, i int) int {
 }
 
 // planePass runs the edge loop filter process (7.14.2) for every edge of one
-// plane in one direction.
-func (lf *loopFilter) planePass(plane, pass int) {
+// plane in one direction whose mode info row is in [rowLo, rowHi) (rowLo a
+// multiple of 2).
+func (lf *loopFilter) planePass(plane, pass, rowLo, rowHi int) {
 	f := lf.f
 	subX, subY := f.planeSub(plane)
 	rowStep, colStep := 1<<subY, 1<<subX
@@ -156,7 +176,7 @@ func (lf *loopFilter) planePass(plane, pass int) {
 		step, along = stride, 1
 	}
 	isChroma := plane > 0
-	for row := 0; row < f.MiRows; row += rowStep {
+	for row := rowLo; row < rowHi; row += rowStep {
 		y := row * MI_SIZE
 		if y >= f.FrameHeight {
 			break

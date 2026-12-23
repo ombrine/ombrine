@@ -450,3 +450,56 @@ Use our implementation where it is the more secure one.
   unconsumed preloads it keeps (engine/preloadbudget.go), but sharing the
   cached bytes (immutable []byte handed out read-only) would remove the
   amplification at the source.
+
+---
+## Privacy settings knobs (settings agent, 2026-12-23)
+- `CookieJar.SetThirdPartyBlocker(func() bool)`: when it returns true,
+  cookies are neither sent, stored nor visible to document.cookie when the
+  request's/document's SiteForCookies is cross-site with the cookie URL
+  (top-level navigations stay first-party). Set by
+  `profile.ConfigureLoader` from `Prefs.ThirdPartyCookies == "block"`.
+  Open: no CHIPS (Partitioned cookies) yet, so blocking is all-or-nothing
+  for third-party contexts; no per-site exceptions.
+- `Loader.GPC func() bool`: true adds `Sec-GPC: 1` to every http(s)
+  request and WebSocket handshake (set from `Prefs.GPC`).
+
+## Request from platform (macOS/Windows VM test, 2026-12-23)
+- DONE (platfix): `defaultDataDirs` is now `appdirs.ProtectedRoots()`
+  (internal/appdirs, shared with profile): native profile and cache
+  folders plus the old `~/.local/share` location.
+- (old) `defaultDataDirs` (filepolicy.go) mirrors `profile.DefaultDir`, which
+  uses `~/.local/share/browser-go` on every OS. When profile moves to the
+  native locations (see profile/TODO.md: `~/Library/Application
+  Support/browser-go` on macOS, `%LOCALAPPDATA%\browser-go` on Windows),
+  the protected-path list must follow.
+
+## Content blocking (contentblock agent, 2026-12-23)
+- `Loader.Blocker` (blocker.go) is asked before every http(s) fetch and
+  redirect hop (http.go), WebSocket dial (websocket.go) and
+  preconnect/dns-prefetch (preconnect.go); a true answer fails with
+  `ErrBlockedByClient` before DNS, cache or connection. Keep these hooks in
+  place when refactoring those files. Not hooked: file:, data:, blob:
+  (never blocked by design).
+
+## Downloads (feat-downloads, 2026-12-23)
+- download.go: Request.Download and Stream.ContinueAsDownload/RawBytes for
+  package download (see ARCHITECTURE.md netload contract). Navigation
+  streams now use an extendable fetch timer (fetchTimer) instead of
+  context.WithTimeout; keep that when refactoring Fetch.
+
+## Media streams (media pipeline agent, 2026-12-23)
+- `<video>/<audio>` downloads (webapi/media.go startFetch, Dest=DestMedia,
+  FetchStream) run under the loader's whole-fetch Timeout (60 s): a long
+  progressive download is cut and resumed with `Range: bytes=N-` (up to 8
+  times); a server without range support loses the rest. Wanted: for
+  DestMedia streams an idle (no bytes for N s) timeout instead of a
+  whole-fetch one, as Chromium's media loader has no total timeout.
+- Media requests carry `Range: bytes=0-` like Chromium (206 responses);
+  check that the HTTP cache stores and serves them (not verified).
+- Security review CK-1..CK-3 (fixed on the webapi side): `<video>/<audio>/<track>` requests now
+  carry the document as Initiator, TopLevel and InitiatorAddressSpace (they used the `<base>` URL
+  and no TopLevel). Hardening asked by the review, for netload: in `cookieContext` treat a
+  non-document request with an Initiator but no TopLevel as cross-site (only requests with neither
+  are browser-initiated), and make `cachePartition` (http.go) fail closed the same way. A
+  `DestTrack` destination would give `<track>` its Chromium `Sec-Fetch-Dest: track` (it uses
+  DestEmpty now).

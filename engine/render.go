@@ -37,7 +37,8 @@ func (ds *docState) layoutTree() *layout.Tree {
 	if ds.treeVP != vp {
 		ds.res.SetMedia(ds.mediaEnv())
 	}
-	ver, res, sheets, anim, img := ds.doc.Version, ds.resGen, ds.sheetGen, ds.animGen, ds.imgGen
+	ds.cbFlush() // keyed content-blocking selectors found since the last frame (contentblock.go)
+	ver, res, sheets, anim, img, font := ds.doc.Version, ds.resGen, ds.sheetGen, ds.animGen, ds.imgGen, ds.fontGen
 	var styleL, styleP uint64
 	ds.p.safely("style", func() { styleL, styleP = ds.res.Settle() })
 	stale := false // the previous tree may be half updated (a panic)
@@ -75,16 +76,25 @@ func (ds *docState) layoutTree() *layout.Tree {
 	// animation frame) change style pointers, which the carry-over
 	// compares: they keep the tree. <img> display changes (image
 	// arrivals) rebuild the boxes of those elements only
-	// (layout.Tree.NoteImagesChanged); other resource changes (fonts,
-	// SVG documents, dark mode) lay out afresh.
-	imgOnly := res-ds.treeRes == anim-ds.treeAnim+img-ds.treeImg && !ds.imgDirtyAll
+	// (layout.Tree.NoteImagesChanged), web font changes those of the
+	// text using the changed families (layout.Tree.NoteFontsChanged:
+	// every change of the font database goes through fontsChanged);
+	// other resource changes (SVG documents of unknown users, dark mode)
+	// lay out afresh.
+	imgOnly := res-ds.treeRes == anim-ds.treeAnim+img-ds.treeImg+font-ds.treeFont && !ds.imgDirtyAll && !ds.fontFamsAll
 	prev := ds.tree
 	if ds.treeRes != res && !imgOnly || stale {
 		prev = nil
 	}
 	nImg, allImg := len(ds.imgDirty), ds.imgDirtyAll // (layout may add more: kept for the next)
+	nFont, allFont := len(ds.fontFams), ds.fontFamsAll
 	if prev != nil && img != ds.treeImg {
 		prev.NoteImagesChanged(ds.imgDirty)
+	}
+	if prev != nil && (font != ds.treeFont || nFont > 0) {
+		// (with the generation the database reached: a change made
+		// some other way makes the layout start from scratch)
+		prev.NoteFontsChanged(ds.fontFams, ds.fontDB().Generation())
 	}
 	ds.p.safely("layout", func() { t = layout.Relayout(prev, ds.doc, ds.res, provider{ds}, vp) })
 	if t == nil && prev != nil {
@@ -113,6 +123,12 @@ func (ds *docState) layoutTree() *layout.Tree {
 	ds.imgDirty = append(ds.imgDirty[:0], ds.imgDirty[nImg:]...)
 	if allImg {
 		ds.imgDirtyAll = false
+	}
+	// (the families changed before this layout: it used their new faces)
+	ds.treeFont = font
+	ds.fontFams = append(ds.fontFams[:0], ds.fontFams[nFont:]...)
+	if allFont {
+		ds.fontFamsAll = false
 	}
 	ds.treeStyleL, ds.treeStyleP = styleL, styleP
 	if ds.restoreScroll != nil {
@@ -270,6 +286,9 @@ func (p *Page) maybeRender(force bool) bool {
 	p.sched.cost = p.sched.end.Sub(start)
 	if ds := p.cur; ds != nil && ds.tree != nil {
 		p.sched.laidOut = ds.gen
+		if ds.shownAt.IsZero() {
+			ds.shownAt = p.sched.end
+		}
 	}
 	return true
 }
@@ -352,6 +371,13 @@ func (p *Page) renderStep() {
 		ds.updateFrameSizes()
 		ds.flushAutofocus(tree)
 	}
+	if p.cfg.Spell != nil {
+		for _, d := range p.allDocs() {
+			if !d.unloaded {
+				d.spellTick() // spellcheck.go
+			}
+		}
+	}
 	for _, d := range p.allDocs() {
 		if !d.unloaded {
 			d.tree.RememberPositionOptions() // anchor positioning: last successful position options
@@ -372,6 +398,7 @@ func (p *Page) renderStep() {
 	tree = ds.layoutTree()
 	if tree != nil {
 		ds.updateFrameSizes()
+		ds.afValidateMenu() // autofill dropdown: still on screen (autofill.go)
 	}
 	for _, d := range p.allDocs() {
 		d.startNearLazyImages() // lazyimg.go
@@ -398,6 +425,14 @@ func (p *Page) renderStep() {
 			content = true
 		}
 	}
+	// a nested document's animated images and SMIL animations change its
+	// pixels without a generation (the flags are taken below): the
+	// signature of its frame item reads paintGen (FrameState, vpcache.go)
+	for _, d := range docs {
+		if d != ds && (d.animPending || d.animFull || d.smilDue()) {
+			d.paintGen++
+		}
+	}
 	animRect, animFull, _ := ds.takeAnimDirty()
 	for _, d := range docs {
 		if d != ds {
@@ -417,6 +452,8 @@ func (p *Page) renderStep() {
 		t.Begin("paint")
 		defer t.End("paint")
 	}
+	p.frameDmgOK = false // (set by the partial paths below)
+	p.paintSeq++
 	if p.paintTiled(ds, tree, content, animRect, animFull) {
 		p.deliver()
 		return
@@ -549,12 +586,15 @@ func fillWhite(img *image.RGBA) {
 	}
 }
 
-// paintEditing paints the selection and caret of the focused text field.
+// paintEditing paints the selection and caret of the focused text field
+// (and the spelling markers of checked fields).
 func (ds *docState) paintEditing(c *gfx.Canvas) {
+	ds.paintSpelling(c) // spellcheck.go
 	in := &ds.in
 	n := in.editNode
 	if n == nil || !n.IsConnected() || ds.doc.Focused() != n {
 		ds.paintEditableCaret(c)
+		ds.paintBrowseCaret(c) // caretbrowse.go
 		return
 	}
 	g, ok := ds.fieldGeometry(n)

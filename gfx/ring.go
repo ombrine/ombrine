@@ -15,6 +15,10 @@ import (
 // whole box area. Coverage then matches Fill's within one level of
 // antialiasing (rounding of the exact area).
 func (c *Canvas) FillRing(outer geom.Rect, ro CornerRadii, inner geom.Rect, ri CornerRadii, paint Paint) {
+	if c.vec != nil {
+		c.vecRing(outer, ro, inner, ri, paint)
+		return
+	}
 	if c.rec != nil {
 		b, ok := c.devBox(canonRect(outer), 1)
 		pt := c.recPaint(paint)

@@ -22,10 +22,11 @@ import (
 // Browser-UI integrity tests: address bar, fullscreen notice, dialogs.
 
 type uiHarness struct {
-	t    *testing.T
-	win  *headless.Window
-	b    *Browser
-	done chan error
+	t       *testing.T
+	win     *headless.Window
+	b       *Browser
+	done    chan error
+	stopped bool // the browser has returned (quit may be called again)
 }
 
 func startUI(t *testing.T, home string) *uiHarness {
@@ -58,14 +59,19 @@ func (h *uiHarness) call(fn func()) {
 }
 
 func (h *uiHarness) quit() {
+	if h.stopped {
+		return
+	}
 	select {
 	case h.b.ui <- func() { h.b.quit = true }:
 	case <-h.done:
+		h.stopped = true
 		return
 	case <-time.After(5 * time.Second):
 	}
 	select {
 	case <-h.done:
+		h.stopped = true
 	case <-time.After(10 * time.Second):
 		h.t.Error("browser did not quit")
 	}

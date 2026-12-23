@@ -35,9 +35,11 @@ import (
 //     controls, contenteditable=false islands) one at a time, merging
 //     blocks at block boundaries; a selection is deleted as a whole and the
 //     blocks at its ends are merged;
-//   - caret movement: arrow keys (characters, Ctrl: words; Up/Down by
-//     line through layout), Home/End (line edges through layout, Ctrl:
-//     host edges), Shift extending the selection; Ctrl+A selects the host.
+//   - caret movement: characters, words, lines (Up/Down through layout),
+//     line edges (through layout), block and host edges, Shift extending
+//     the selection; select all selects the host. The keys are
+//     editCommand's (editkeys.go: Ctrl or the macOS ⌘/⌥/Emacs bindings);
+//   - undo/redo of these edits (editundo.go).
 //
 // Each edit fires a cancelable beforeinput at the host (InputEvent with
 // inputType and data), then changes the DOM, then fires input.
@@ -87,6 +89,16 @@ func editingHost(n *dom.Node) *dom.Node {
 		}
 	}
 	return host
+}
+
+// ceOwns reports whether caret movement in host may reach n: n's editing
+// host is host, or host is the non-editable root of caret browsing
+// (caretbrowse.go) and n is non-editable content inside it.
+func ceOwns(host, n *dom.Node) bool {
+	if h := editingHost(n); h != nil || isEditingHost(host) {
+		return h == host
+	}
+	return host.IsInclusiveAncestorOf(n)
 }
 
 // isEditingHost reports whether n is itself an editing host.
@@ -167,6 +179,9 @@ func (ds *docState) ceBlockOf(host, n *dom.Node) *dom.Node {
 // ceVisible reports whether leaf n is a unit of content: text that renders
 // something, a <br>, or a visible atomic element.
 func (ds *docState) ceVisible(n *dom.Node) bool {
+	if ds.in.cbStrict && !ds.cbRendered(n) {
+		return false // caret browsing: hidden content is skipped
+	}
 	switch n.Type {
 	case dom.TextNode:
 		if n.Data == "" {
@@ -386,62 +401,70 @@ func (ds *docState) ceValid(host *dom.Node) bool {
 		editingHost(host) == host && ds.ceSelectionIn(host)
 }
 
-// ceKey handles a key typed into editing host host; true if consumed.
+// ceKey handles a key typed into editing host host; true if consumed. The
+// bindings are editCommand's (editkeys.go).
 func (ds *docState) ceKey(host *dom.Node, k platform.KeyEvent, isChar bool) bool {
-	shift, ctrl, alt := k.Mods.Shift(), k.Mods.Ctrl(), k.Mods.Alt()
+	cmd := editCommand(k, ds.p.macKeys())
 	sel := ds.doc.Selection()
-	if ctrl && !alt {
-		switch strings.ToLower(k.Key) {
-		case "a":
-			_ = sel.SelectAllChildren(host)
-			ds.p.dirty = true
-			return true
-		case "c", "insert":
-			ds.copySelection()
-			return true
-		case "x":
-			if ds.copySelection() {
-				ds.ceDelete(host, false, false, "deleteByCut")
-			}
-			return true
-		case "v":
-			if cb := ds.p.cfg.Clipboard; cb != nil {
-				if t, err := cb.ReadClipboard(); err == nil && t != "" {
-					ds.ceInsertText(host, t, "insertFromPaste")
-				}
-			}
-			return true
-		case "backspace":
-			ds.ceDelete(host, false, true, "deleteWordBackward")
-			return true
-		case "delete":
-			ds.ceDelete(host, true, true, "deleteWordForward")
-			return true
-		case "arrowleft", "arrowright", "home", "end":
-			ds.ceMove(host, k.Key, shift, true)
-			return true
+	switch op := cmd.op; {
+	case op == opNone:
+	case op == opSelectAll:
+		_ = sel.SelectAllChildren(host)
+		ds.p.dirty = true
+		return true
+	case op == opCopy:
+		ds.copySelection()
+		return true
+	case op == opCut:
+		if ds.copySelection() {
+			ds.ceDelete(host, false, false, "deleteByCut")
 		}
-		return false
+		return true
+	case op == opPaste:
+		if cb := ds.p.cfg.Clipboard; cb != nil {
+			if t, err := cb.ReadClipboard(); err == nil && t != "" {
+				ds.ceInsertText(host, t, "insertFromPaste")
+			}
+		}
+		return true
+	case op == opUndo, op == opRedo:
+		ds.ceHistory(host, op == opRedo) // editundo.go
+		return true
+	case op == opDelBack:
+		ds.ceDelete(host, false, false, "deleteContentBackward")
+		return true
+	case op == opDelFwd:
+		ds.ceDelete(host, true, false, "deleteContentForward")
+		return true
+	case op == opDelWordBack:
+		ds.ceDelete(host, false, true, "deleteWordBackward")
+		return true
+	case op == opDelWordFwd:
+		ds.ceDelete(host, true, true, "deleteWordForward")
+		return true
+	case op == opDelLineStart:
+		ds.ceDeleteTo(host, false, false, "deleteSoftLineBackward")
+		return true
+	case op == opDelLineEnd:
+		ds.ceDeleteTo(host, true, false, "deleteSoftLineForward")
+		return true
+	case op == opDelParaEnd:
+		ds.ceDeleteTo(host, true, true, "deleteHardLineForward")
+		return true
+	case op.isMove():
+		ds.ceMove(host, op, cmd.extend)
+		return true
 	}
-	if alt || k.Mods.Meta() {
+	if k.Mods.Ctrl() || k.Mods.Alt() || k.Mods.Meta() {
 		return false
 	}
 	switch k.Key {
-	case "Backspace":
-		ds.ceDelete(host, false, false, "deleteContentBackward")
-		return true
-	case "Delete":
-		ds.ceDelete(host, true, false, "deleteContentForward")
-		return true
 	case "Enter":
-		if shift || strings.EqualFold(host.GetAttr("contenteditable"), "plaintext-only") {
+		if k.Mods.Shift() || strings.EqualFold(host.GetAttr("contenteditable"), "plaintext-only") {
 			ds.ceInsertLineBreak(host)
 		} else {
 			ds.ceInsertParagraph(host)
 		}
-		return true
-	case "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End":
-		ds.ceMove(host, k.Key, shift, false)
 		return true
 	case "Tab", "Escape", "PageUp", "PageDown":
 		return false
@@ -466,8 +489,18 @@ func (ds *docState) ceEdit(host *dom.Node, inputType, data string, hasData bool,
 	if !ds.dispatch(host, bi) || !ds.ceValid(host) {
 		return
 	}
+	hist := inputType == "historyUndo" || inputType == "historyRedo"
+	var snap *ceSnap
+	if !hist {
+		snap = ds.ceUndoBegin(host, inputType) // editundo.go
+	}
 	changed := false
+	ds.in.undo.applying = true
 	ds.p.safely("contenteditable "+inputType, func() { changed = op() })
+	ds.in.undo.applying = false
+	if changed && !hist {
+		ds.ceUndoEnd(host, snap, inputType)
+	}
 	if !changed || !ds.current() {
 		return
 	}
@@ -1198,8 +1231,46 @@ func (ds *docState) ceDelete(host *dom.Node, forward, word bool, inputType strin
 	})
 }
 
-// ceMove moves the caret (shift: extends the selection).
-func (ds *docState) ceMove(host *dom.Node, key string, shift, ctrl bool) {
+// ceDeleteTo deletes from the caret to the edge of its line (para: of
+// its block), or the selection if there is one; at the edge, the line
+// break before (after) it goes, as one character deletion would.
+func (ds *docState) ceDeleteTo(host *dom.Node, forward, para bool, inputType string) {
+	if r := ds.doc.Selection().Range(); r == nil || !r.Collapsed() {
+		ds.ceDelete(host, forward, false, inputType)
+		return
+	}
+	p, ok := ds.caretPos()
+	if !ok {
+		return
+	}
+	var np cePos
+	switch {
+	case para && forward:
+		np = ceLastPos(ds.ceBlockOf(host, p.n))
+	case para:
+		np = ceFirstPos(ds.ceBlockOf(host, p.n))
+	default:
+		np = ds.ceLineEdge(host, p, forward)
+	}
+	if np.n == nil || np == p || !ceOwns(host, np.n) {
+		ds.ceDelete(host, forward, false, inputType)
+		return
+	}
+	ds.ceEdit(host, inputType, "", false, func() bool {
+		// the beforeinput listeners ran: the caret must not have moved
+		if q, ok := ds.caretPos(); !ok || q != p || !np.n.IsConnected() || !ceOwns(host, np.n) {
+			return false
+		}
+		if err := ds.doc.Selection().SetBaseAndExtent(p.n, p.o, np.n, np.o); err != nil {
+			return false
+		}
+		changed, _ := ds.ceDeleteSelection(host)
+		return changed
+	})
+}
+
+// ceMove carries out caret movement op (shift: extends the selection).
+func (ds *docState) ceMove(host *dom.Node, op editOp, shift bool) {
 	sel := ds.doc.Selection()
 	p, ok := ds.caretPos()
 	if !ok {
@@ -1207,36 +1278,36 @@ func (ds *docState) ceMove(host *dom.Node, key string, shift, ctrl bool) {
 	}
 	an, ao := sel.Anchor()
 	var np cePos
-	switch key {
-	case "ArrowLeft", "ArrowRight":
-		fwd := key == "ArrowRight"
+	switch op {
+	case opCharLeft, opCharRight:
+		fwd := op == opCharRight
 		if r := sel.Range(); !shift && r != nil && !r.Collapsed() {
 			if fwd {
 				np = cePos{r.EndContainer(), r.EndOffset()}
 			} else {
 				np = cePos{r.StartContainer(), r.StartOffset()}
 			}
-		} else if ctrl {
-			np = ds.ceWordStep(host, p, fwd)
 		} else {
 			np = ds.ceStep(host, p, fwd)
 		}
-	case "ArrowUp", "ArrowDown":
-		np = ds.ceLineMove(host, p, key == "ArrowDown")
-	case "Home", "End":
-		end := key == "End"
-		switch {
-		case ctrl && end:
-			np = ceLastPos(host)
-		case ctrl:
-			np = ceFirstPos(host)
-		default:
-			np = ds.ceLineEdge(host, p, end)
-		}
+	case opWordLeft, opWordRight:
+		np = ds.ceWordStep(host, p, op == opWordRight)
+	case opLineUp, opLineDown:
+		np = ds.ceLineMove(host, p, op == opLineDown)
+	case opLineStart, opLineEnd:
+		np = ds.ceLineEdge(host, p, op == opLineEnd)
+	case opParaStart:
+		np = ceFirstPos(ds.ceBlockOf(host, p.n))
+	case opParaEnd:
+		np = ceLastPos(ds.ceBlockOf(host, p.n))
+	case opDocStart:
+		np = ceFirstPos(host)
+	case opDocEnd:
+		np = ceLastPos(host)
 	default:
 		return
 	}
-	if np.n == nil || editingHost(np.n) != host {
+	if np.n == nil || !ceOwns(host, np.n) {
 		return
 	}
 	if shift && an != nil {
@@ -1244,6 +1315,7 @@ func (ds *docState) ceMove(host *dom.Node, key string, shift, ctrl bool) {
 	} else {
 		ds.collapse(np)
 	}
+	ds.undoSeal()
 	ds.in.blinkStart = time.Now()
 	ds.p.dirty = true
 	ds.scrollCaretIntoView(host)
@@ -1317,7 +1389,7 @@ func (ds *docState) ceLineMove(host *dom.Node, p cePos, down bool) cePos {
 	if down {
 		y = cr.Max.Y + h/2
 	}
-	if tn, off, ok := t.TextPositionAt(cr.Min.X, y); ok && tn != nil && editingHost(tn) == host {
+	if tn, off, ok := t.TextPositionAt(cr.Min.X, y); ok && tn != nil && ceOwns(host, tn) {
 		if np := (cePos{tn, off}); np != p {
 			ncr := t.CaretRect(tn, off)
 			if down && ncr.Min.Y > cr.Min.Y+0.5 || !down && ncr.Min.Y < cr.Min.Y-0.5 {
@@ -1343,7 +1415,7 @@ func (ds *docState) ceLineEdge(host *dom.Node, p cePos, end bool) cePos {
 				x = bb.Max.X - 0.5
 			}
 			y := (cr.Min.Y + cr.Max.Y) / 2
-			if tn, off, ok := t.TextPositionAt(x, y); ok && tn != nil && editingHost(tn) == host && blk.IsInclusiveAncestorOf(tn) {
+			if tn, off, ok := t.TextPositionAt(x, y); ok && tn != nil && ceOwns(host, tn) && blk.IsInclusiveAncestorOf(tn) {
 				return cePos{tn, off}
 			}
 		}

@@ -436,11 +436,11 @@ func TestFormsTemplateIframeMedia(t *testing.T) {
 	e.Expect(`t.innerHTML = '<b>x</b>'; t.content.firstChild.tagName + ':' + (t.content === t.content)`, "B:true")
 	e.Expect(`f.contentDocument + ':' + f.contentWindow`, "null:null")
 	e.Expect(`[v.paused, v.readyState, isNaN(v.duration), v.canPlayType('video/mp4'), v.volume, v.muted, v.error, HTMLMediaElement.HAVE_ENOUGH_DATA, v.buffered.length].join()`,
-		"true,0,true,,1,false,,4,0")
+		"true,0,true,maybe,1,false,,4,0") // (Chromium: video/mp4 "maybe")
 	e.Expect(`v.currentTime = 3; v.currentTime`, "3")
 	e.Expect(`(function(){ try { v.volume = 2 } catch (e) { return e.name } })()`, "IndexSizeError")
 	e.Run(`var pr = ''; v.play().catch(function(e){ pr = e.name })`)
-	e.Expect(`pr`, "NotSupportedError")
+	e.Expect(`pr`, "NotAllowedError") // autoplay policy: no user activation, not muted
 	e.Expect(`var a = new Audio('s.mp3'); [a instanceof HTMLAudioElement, a.src, a.preload].join()`, "true,http://example.test/s.mp3,auto")
 	formsNoErrors(t, e)
 }

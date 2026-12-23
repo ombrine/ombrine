@@ -1,0 +1,40 @@
+{
+  "pages": [
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 39,
+      "first": "R1 uniform sierra nectar hotel zulu",
+      "last": "R39 romeo zulu golf delta bravo",
+      "first_y": 55,
+      "last_y": 1005
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 39,
+      "first": "R40 knoll kilo whiskey nectar delta",
+      "last": "R78 golf sierra november juliet yankee",
+      "first_y": 55,
+      "last_y": 1005
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 39,
+      "first": "R79 heath thyme alpha zulu yankee",
+      "last": "R117 vale grove jade mike knoll",
+      "first_y": 55,
+      "last_y": 1005
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 23,
+      "first": "R118 alpha echo oscar zulu golf",
+      "last": "R140 tango cedar india grove zulu",
+      "first_y": 55,
+      "last_y": 605
+    }
+  ]
+}

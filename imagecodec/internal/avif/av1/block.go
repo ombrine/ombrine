@@ -4,7 +4,7 @@ import (
 	. "browser/imagecodec/internal/avif/av1/spec"
 )
 
-// decodeBlock implements decode_block() (5.11.5) for intra frames.
+// decodeBlock implements decode_block() (5.11.5).
 func (d *decoder) decodeBlock(r, c, subSize int) {
 	f := &d.fh
 	s := d.seq
@@ -39,7 +39,11 @@ func (d *decoder) decodeBlock(r, c, subSize int) {
 	} else {
 		t.AvailUChroma, t.AvailLChroma = false, false
 	}
-	d.intraFrameModeInfo()
+	if f.FrameIsIntra {
+		d.intraFrameModeInfo()
+	} else {
+		d.interFrameModeInfo()
+	}
 	d.paletteTokens()
 	d.readBlockTxSize()
 	if t.skip {
@@ -54,15 +58,18 @@ func (d *decoder) decodeBlock(r, c, subSize int) {
 		o := (r+y)*f.MiCols + c
 		for x := 0; x < cols; x++ {
 			fs.YModes[o+x] = uint8(t.YMode)
-			if t.HasChroma {
+			if t.HasChroma && !t.is_inter {
 				fs.UVModes[o+x] = uint8(t.UVMode)
 			}
 			fs.IsInters[o+x] = isInter
-			if fs.Mvs != nil {
-				fs.Mvs[o+x] = [2]int16{int16(t.Mv[0]), int16(t.Mv[1])}
+			if fs.IntrabcMvs != nil {
+				fs.IntrabcMvs[o+x] = [2]int16{int16(t.Mv[0][0]), int16(t.Mv[0][1])}
 				fs.Written[o+x] = true
 			}
 		}
+	}
+	if fs.RefFrames != nil {
+		d.storeInterModeInfo(rows, cols)
 	}
 	d.computePrediction()
 	d.residual()
@@ -180,7 +187,7 @@ func (d *decoder) intraFrameModeInfo() {
 		return
 	}
 	t.is_inter = false
-	t.Mv = [2]int{}
+	t.Mv = [2][2]int{}
 	// intra_frame_y_mode
 	aboveMode, leftMode := DC_PRED, DC_PRED
 	if t.AvailU {
@@ -238,59 +245,65 @@ func (d *decoder) segFeatureActive(feature int) bool {
 	return f.segmentation_enabled && f.FeatureEnabled[d.tile.segment_id][feature]
 }
 
-// intraSegmentId implements intra_segment_id() and read_segment_id()
-// (5.11.8, 5.11.9).
+// intraSegmentId implements intra_segment_id() (5.11.8).
 func (d *decoder) intraSegmentId() {
 	f := &d.fh
 	t := &d.tile
-	fs := d.frame
 	if f.segmentation_enabled {
-		prevUL, prevU, prevL := -1, -1, -1
-		if t.AvailU && t.AvailL {
-			prevUL = int(fs.SegmentIds[(t.MiRow-1)*f.MiCols+t.MiCol-1])
-		}
-		if t.AvailU {
-			prevU = int(fs.SegmentIds[(t.MiRow-1)*f.MiCols+t.MiCol])
-		}
-		if t.AvailL {
-			prevL = int(fs.SegmentIds[t.MiRow*f.MiCols+t.MiCol-1])
-		}
-		var pred int
-		switch {
-		case prevU == -1:
-			if prevL != -1 {
-				pred = prevL
-			}
-		case prevL == -1:
-			pred = prevU
-		case prevUL == prevU:
-			pred = prevU
-		default:
-			pred = prevL
-		}
-		if t.skip {
-			t.segment_id = pred
-		} else {
-			ctx := 0
-			switch {
-			case prevUL < 0:
-				ctx = 0
-			case prevUL == prevU && prevUL == prevL:
-				ctx = 2
-			case prevUL == prevU || prevUL == prevL || prevU == prevL:
-				ctx = 1
-			}
-			v := t.sd.symbol(t.cdf.SegmentId[ctx][:])
-			t.segment_id = negDeinterleave(v, pred, f.LastActiveSegId+1)
-		}
-		// Out-of-range values are non-conformant; keep indices valid.
-		if t.segment_id < 0 || t.segment_id >= MAX_SEGMENTS {
-			t.segment_id = 0
-		}
+		d.readSegmentId()
 	} else {
 		t.segment_id = 0
 	}
 	t.Lossless = f.LosslessArray[t.segment_id]
+}
+
+// readSegmentId implements read_segment_id() (5.11.9).
+func (d *decoder) readSegmentId() {
+	f := &d.fh
+	t := &d.tile
+	fs := d.frame
+	prevUL, prevU, prevL := -1, -1, -1
+	if t.AvailU && t.AvailL {
+		prevUL = int(fs.SegmentIds[(t.MiRow-1)*f.MiCols+t.MiCol-1])
+	}
+	if t.AvailU {
+		prevU = int(fs.SegmentIds[(t.MiRow-1)*f.MiCols+t.MiCol])
+	}
+	if t.AvailL {
+		prevL = int(fs.SegmentIds[t.MiRow*f.MiCols+t.MiCol-1])
+	}
+	var pred int
+	switch {
+	case prevU == -1:
+		if prevL != -1 {
+			pred = prevL
+		}
+	case prevL == -1:
+		pred = prevU
+	case prevUL == prevU:
+		pred = prevU
+	default:
+		pred = prevL
+	}
+	if t.skip {
+		t.segment_id = pred
+	} else {
+		ctx := 0
+		switch {
+		case prevUL < 0:
+			ctx = 0
+		case prevUL == prevU && prevUL == prevL:
+			ctx = 2
+		case prevUL == prevU || prevUL == prevL || prevU == prevL:
+			ctx = 1
+		}
+		v := t.sd.symbol(t.cdf.SegmentId[ctx][:])
+		t.segment_id = negDeinterleave(v, pred, f.LastActiveSegId+1)
+	}
+	// Out-of-range values are non-conformant; keep indices valid.
+	if t.segment_id < 0 || t.segment_id >= MAX_SEGMENTS {
+		t.segment_id = 0
+	}
 }
 
 func negDeinterleave(diff, ref, max int) int {

@@ -108,7 +108,9 @@ func makeTime(h, m, s, ms float64) float64 {
 	if !dateIsFinite(h) || !dateIsFinite(m) || !dateIsFinite(s) || !dateIsFinite(ms) {
 		return math.NaN()
 	}
-	return math.Trunc(h)*msPerHour + math.Trunc(m)*msPerMinute + math.Trunc(s)*msPerSecond + math.Trunc(ms)
+	// float64() keeps each product rounded on its own: Go may fuse a*b+c
+	// into an FMA on some architectures, and V8 does not
+	return float64(math.Trunc(h)*msPerHour) + float64(math.Trunc(m)*msPerMinute) + float64(math.Trunc(s)*msPerSecond) + math.Trunc(ms)
 }
 
 func makeDay(year, month, date float64) float64 {
@@ -134,7 +136,7 @@ func makeDate(day, tm float64) float64 {
 	if !dateIsFinite(day) || !dateIsFinite(tm) {
 		return math.NaN()
 	}
-	r := day*msPerDay + tm
+	r := float64(day*msPerDay) + tm // no FMA (see makeTime)
 	if !dateIsFinite(r) {
 		return math.NaN()
 	}

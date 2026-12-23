@@ -19,4 +19,5 @@ func (w *Window) installExtAPIs() {
 	w.installClipboard()                                // clipboard.go: navigator.clipboard, ClipboardItem, DataTransfer
 	w.installPermissions(w.classes["Navigator"])        // clipboard.go: navigator.permissions
 	w.installNetworkInformation(w.classes["Navigator"]) // clipboard.go: navigator.connection
+	w.installWebAudio()                                 // webaudio.go: AudioContext, OfflineAudioContext, AudioNode, ...
 }

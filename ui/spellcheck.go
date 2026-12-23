@@ -1,0 +1,579 @@
+package ui
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	htmltemplate "html/template"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	"browser/download"
+	"browser/engine"
+	"browser/internal/geom"
+	"browser/netload"
+	"browser/profile"
+	"browser/spell"
+)
+
+// Spell checking (package spell) and the page context menu.
+//
+// One spell.Manager per profile is shared by the profile's windows: it
+// loads the dictionaries of the configured languages (the profile's
+// Dictionaries directory, system Hunspell directories, or a download
+// from the pinned LibreOffice catalog, verified by SHA-256) and keeps the
+// personal dictionary. Settings are the "spellcheck" section of the
+// profile's prefs ({"enabled":bool,"languages":[...]}); without one,
+// checking is on for the OS languages (netload.SystemLanguages). A
+// private profile keeps downloads in memory and reads the regular
+// profile's dictionaries.
+//
+// Right clicks the page does not cancel open the context menu
+// (engine.Config.OnContextMenu): spelling suggestions, Add to dictionary,
+// the edit commands for fields, link and image commands, or
+// Back/Forward/Reload/Print for the page.
+
+// spellPrefsKey is the prefs section of the spell checker.
+const spellPrefsKey = "spellcheck"
+
+type spellPrefs struct {
+	Enabled   *bool    `json:"enabled,omitempty"`
+	Languages []string `json:"languages,omitempty"`
+}
+
+type spellShared struct {
+	m      *spell.Manager
+	refs   int
+	cancel func() // prefs subscription
+}
+
+var spellReg struct {
+	mu   sync.Mutex
+	prof map[*profile.Profile]*spellShared
+}
+
+// newSpellManager creates the manager of a profile (tests replace it).
+// A window injected by tests gets one without downloads or system
+// dictionaries (no network, no dependence on the machine).
+var newSpellManager = func(prof *profile.Profile, injected bool) *spell.Manager {
+	if injected {
+		return spell.NewManager(spell.ManagerConfig{})
+	}
+	cfg := spell.ManagerConfig{Fetch: spellFetcher(prof), ExtraDirs: systemDictDirs()}
+	if prof != nil && prof.Dir() != "" {
+		cfg.Dir = prof.Dir()
+	} else if d, err := profile.DefaultDir(); err == nil {
+		cfg.ExtraDirs = append([]string{filepath.Join(d, "Dictionaries")}, cfg.ExtraDirs...)
+	}
+	cfg.Logf = func(f string, a ...any) { fmt.Fprintf(os.Stderr, "spell: "+f+"\n", a...) }
+	return spell.NewManager(cfg)
+}
+
+// spellOSLanguages returns the OS languages (tests replace it).
+var spellOSLanguages = netload.SystemLanguages
+
+func systemDictDirs() []string {
+	switch runtime.GOOS {
+	case "windows", "android", "ios":
+		return nil
+	case "darwin":
+		ds := []string{"/Library/Spelling"}
+		if h, err := os.UserHomeDir(); err == nil {
+			ds = append([]string{filepath.Join(h, "Library", "Spelling")}, ds...)
+		}
+		return ds
+	}
+	return []string{"/usr/share/hunspell", "/usr/share/myspell", "/usr/share/myspell/dicts"}
+}
+
+// spellFetcher downloads catalog files over HTTPS only, without cookies
+// or referrer.
+func spellFetcher(prof *profile.Profile) spell.Fetcher {
+	return func(ctx context.Context, raw string, maxBytes int64) ([]byte, error) {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return nil, err
+		}
+		if u.Scheme != "https" {
+			return nil, errors.New("dictionaries are only downloaded over https")
+		}
+		l := &netload.Loader{MaxBodySize: maxBytes}
+		if prof != nil {
+			l.HSTS = prof.HSTS()
+		}
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		defer cancel()
+		resp, err := l.Fetch(ctx, netload.Request{URL: u, Credentials: netload.CredentialsOmit,
+			Cache: netload.CacheNoStore, MaxBodySize: maxBytes, NoReferrer: true})
+		if err != nil {
+			return nil, err
+		}
+		if resp.Status != 200 {
+			return nil, fmt.Errorf("HTTP %d", resp.Status)
+		}
+		if resp.URL != nil && resp.URL.Scheme != "https" {
+			return nil, errors.New("dictionary download redirected away from https")
+		}
+		return resp.Body, nil
+	}
+}
+
+// readSpellPrefs returns the effective settings of ps.
+func readSpellPrefs(ps *profile.PrefStore) (bool, []string) {
+	var sp spellPrefs
+	if ps != nil {
+		if raw := ps.Extra(spellPrefsKey); len(raw) > 0 {
+			_ = json.Unmarshal(raw, &sp)
+		}
+	}
+	on := sp.Enabled == nil || *sp.Enabled
+	langs := cleanLangs(sp.Languages)
+	if sp.Languages == nil {
+		langs = spell.DefaultLanguages(spellOSLanguages())
+	}
+	return on, langs
+}
+
+func cleanLangs(in []string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, l := range in {
+		l = strings.TrimSpace(l)
+		if l == "" || len(l) > 35 || seen[l] || len(out) >= 8 {
+			continue
+		}
+		seen[l] = true
+		out = append(out, l)
+	}
+	return out
+}
+
+func writeSpellPrefs(ps *profile.PrefStore, on bool, langs []string) error {
+	if ps == nil {
+		return errors.New("no profile")
+	}
+	sp := spellPrefs{Enabled: &on, Languages: cleanLangs(langs)}
+	b, err := json.Marshal(sp)
+	if err != nil {
+		return err
+	}
+	return ps.SetExtra(spellPrefsKey, b)
+}
+
+// acquireSpell returns the profile's manager, creating it on first use.
+func acquireSpell(prof *profile.Profile, injected bool) *spell.Manager {
+	spellReg.mu.Lock()
+	defer spellReg.mu.Unlock()
+	if spellReg.prof == nil {
+		spellReg.prof = map[*profile.Profile]*spellShared{}
+	}
+	if s := spellReg.prof[prof]; s != nil {
+		s.refs++
+		return s.m
+	}
+	m := newSpellManager(prof, injected)
+	if m == nil {
+		return nil
+	}
+	s := &spellShared{m: m, refs: 1}
+	var ps *profile.PrefStore
+	if prof != nil {
+		ps = prof.Prefs()
+	}
+	m.Configure(readSpellPrefs(ps))
+	if ps != nil {
+		s.cancel = ps.Subscribe(func(c profile.PrefsChange) {
+			if c.Extra == spellPrefsKey {
+				go m.Configure(readSpellPrefs(ps)) // not on the store's goroutine
+			}
+		})
+	}
+	spellReg.prof[prof] = s
+	return m
+}
+
+func releaseSpell(prof *profile.Profile) {
+	spellReg.mu.Lock()
+	defer spellReg.mu.Unlock()
+	s := spellReg.prof[prof]
+	if s == nil {
+		return
+	}
+	if s.refs--; s.refs > 0 {
+		return
+	}
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.m.Close()
+	delete(spellReg.prof, prof)
+}
+
+func lookupSpell(prof *profile.Profile) *spell.Manager {
+	spellReg.mu.Lock()
+	defer spellReg.mu.Unlock()
+	if s := spellReg.prof[prof]; s != nil {
+		return s.m
+	}
+	return nil
+}
+
+type spellUIState struct {
+	m      *spell.Manager
+	unsub  func()
+	inited bool
+}
+
+// spellManager returns the window's spell manager (nil without a profile
+// in test windows that did not install one).
+func (b *Browser) spellManager() *spell.Manager {
+	if !b.spell.inited {
+		b.spell.inited = true
+		if b.cfg.app != nil {
+			return nil
+		}
+		m := acquireSpell(b.prof, b.cfg.Window != nil)
+		if m == nil {
+			return nil
+		}
+		b.spell.m = m
+		b.spell.unsub = m.Subscribe(func() {
+			b.post(func() {
+				for _, t := range b.tabs {
+					if t.page != nil {
+						t.page.RecheckSpelling()
+					}
+				}
+			})
+		})
+	}
+	return b.spell.m
+}
+
+// stopSpell releases the window's manager.
+func (b *Browser) stopSpell() {
+	if b.spell.m == nil {
+		return
+	}
+	if b.spell.unsub != nil {
+		b.spell.unsub()
+	}
+	b.spell.m = nil
+	releaseSpell(b.prof)
+}
+
+// spellConfigure gives a tab's page the spell checker and the context
+// menu.
+func (b *Browser) spellConfigure(t *tab, cfg *engine.Config) {
+	if m := b.spellManager(); m != nil {
+		cfg.Spell = m
+	}
+	cfg.OnContextMenu = func(m engine.ContextMenu) {
+		t.post(func(b *Browser) {
+			if b.cur() == t && t.dialog == nil && t.print == nil {
+				b.openPageMenu(t, m)
+			}
+		})
+	}
+}
+
+// openPageMenu shows the context menu m at the pointer.
+func (b *Browser) openPageMenu(t *tab, m engine.ContextMenu) {
+	x, y := float64(b.mouseX)/b.scale, float64(b.mouseY)/b.scale
+	es := b.pageMenuEntries(t, m)
+	b.openMenu(es, geom.RectXYWH(x, y-2, 0, 0), false, false)
+}
+
+func shortLabel(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
+}
+
+func (b *Browser) pageMenuEntries(t *tab, m engine.ContextMenu) []menuEntry {
+	var es []menuEntry
+	sep := func() {
+		if len(es) > 0 && !es[len(es)-1].sep {
+			es = append(es, menuEntry{sep: true})
+		}
+	}
+	cmd := func(c, arg string) func() { return func() { t.page.ContextCommand(m.ID, c, arg) } }
+	sm := b.spell.m
+	if m.Misspelled != "" {
+		if len(m.Suggestions) == 0 {
+			es = append(es, menuEntry{label: "No spelling suggestions", disabled: true})
+		}
+		for _, s := range m.Suggestions {
+			es = append(es, menuEntry{label: shortLabel(s, 60), bold: true, act: cmd(engine.CmdReplace, s)})
+		}
+		if sm != nil {
+			w := m.Misspelled
+			sep()
+			es = append(es,
+				menuEntry{label: "Add to dictionary", disabled: !spell.ValidUserWord(w), act: func() { sm.AddWord(w) }},
+				menuEntry{label: "Ignore", act: func() { sm.IgnoreWord(w) }},
+			)
+		}
+		sep()
+	}
+	if m.LinkURL != "" {
+		link := m.LinkURL
+		es = append(es,
+			menuEntry{label: "Open link in new tab", disabled: len(b.tabs) >= maxTabs, act: func() {
+				cur := b.active
+				b.openTabFromPage(engine.NewTabRequest{URL: link, Initiator: m.FrameURL})
+				if cur >= 0 && cur < len(b.tabs) {
+					b.switchTab(cur) // background tab, as in Chromium
+				}
+			}},
+			menuEntry{label: "Copy link address", disabled: b.clip == nil, act: func() { _ = b.clip.WriteClipboard(link) }},
+		)
+		sep()
+	}
+	if m.ImageURL != "" {
+		img := m.ImageURL
+		es = append(es,
+			menuEntry{label: "Open image in new tab", disabled: len(b.tabs) >= maxTabs, act: func() {
+				cur := b.active
+				b.openTabFromPage(engine.NewTabRequest{URL: img, Initiator: m.FrameURL})
+				if cur >= 0 && cur < len(b.tabs) {
+					b.switchTab(cur)
+				}
+			}},
+			menuEntry{label: "Save image as…", disabled: b.dl.m == nil || !downloadableURL(img), act: func() { b.saveImage(img, m) }},
+			menuEntry{label: "Copy image address", disabled: b.clip == nil, act: func() { _ = b.clip.WriteClipboard(img) }},
+		)
+		sep()
+	}
+	switch {
+	case m.Editable:
+		es = append(es,
+			menuEntry{label: "Cut", hint: accelLabel(false, "X"), disabled: !m.CanCut, act: cmd(engine.CmdCut, "")},
+			menuEntry{label: "Copy", hint: accelLabel(false, "C"), disabled: !m.CanCopy, act: cmd(engine.CmdCopy, "")},
+			menuEntry{label: "Paste", hint: accelLabel(false, "V"), disabled: !m.CanPaste, act: cmd(engine.CmdPaste, "")},
+			menuEntry{label: "Delete", disabled: !m.CanDelete, act: cmd(engine.CmdDelete, "")},
+			menuEntry{sep: true},
+			menuEntry{label: "Select all", hint: accelLabel(false, "A"), disabled: !m.CanSelectAll, act: cmd(engine.CmdSelectAll, "")},
+		)
+		if sm != nil {
+			sep()
+			es = append(es, menuEntry{label: "Spell check", sub: func() []menuEntry { return b.spellSubmenu(sm) }})
+		}
+	case m.Selection != "":
+		es = append(es, menuEntry{label: "Copy", hint: accelLabel(false, "C"), act: cmd(engine.CmdCopy, "")})
+	case m.LinkURL == "" && m.ImageURL == "":
+		es = append(es,
+			menuEntry{label: "Back", hint: altLabel("←"), disabled: !t.back, act: func() { b.userAction(t).Back() }},
+			menuEntry{label: "Forward", hint: altLabel("→"), disabled: !t.fwd, act: func() { b.userAction(t).Forward() }},
+			menuEntry{label: "Reload", hint: accelLabel(false, "R"), act: func() { b.reloadTab(t) }},
+			menuEntry{sep: true},
+			menuEntry{label: "Print…", hint: accelLabel(false, "P"), act: func() { b.openPrint(t, false) }},
+			menuEntry{label: "Select all", hint: accelLabel(false, "A"), act: cmd(engine.CmdSelectAll, "")},
+		)
+	}
+	for len(es) > 0 && es[len(es)-1].sep {
+		es = es[:len(es)-1]
+	}
+	return es
+}
+
+func altLabel(k string) string {
+	if runtime.GOOS == "darwin" {
+		return "⌘" + map[string]string{"←": "[", "→": "]"}[k]
+	}
+	return "Alt+" + k
+}
+
+// spellSubmenu: on/off and the languages.
+func (b *Browser) spellSubmenu(sm *spell.Manager) []menuEntry {
+	on := sm.Enabled()
+	check := func(v bool, s string) string {
+		if v {
+			return "✓  " + s
+		}
+		return "     " + s
+	}
+	var ps *profile.PrefStore
+	if b.prof != nil {
+		ps = b.prof.Prefs()
+	}
+	es := []menuEntry{{label: check(on, "Check spelling of text fields"), disabled: ps == nil, act: func() {
+		_, langs := readSpellPrefs(ps)
+		_ = writeSpellPrefs(ps, !on, langs)
+	}}}
+	if st := sm.Status(); len(st) > 0 {
+		es = append(es, menuEntry{sep: true})
+		for _, s := range st {
+			name := s.Name
+			if name == "" {
+				name = s.Lang
+			}
+			if s.State != spell.LangReady {
+				name += " (" + s.State.String() + ")"
+			}
+			es = append(es, menuEntry{label: name, disabled: true})
+		}
+	}
+	es = append(es, menuEntry{sep: true}, menuEntry{label: "Language settings", act: func() { b.openSettings("about:settings#spellcheck") }})
+	return es
+}
+
+func downloadableURL(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "data")
+}
+
+// saveImage downloads the image (a browser-initiated download).
+func (b *Browser) saveImage(img string, m engine.ContextMenu) {
+	u, err := url.Parse(img)
+	if err != nil || b.dl.m == nil {
+		return
+	}
+	req := download.Request{URL: u, UserInitiated: true}
+	if fu, err := url.Parse(m.FrameURL); err == nil && (fu.Scheme == "http" || fu.Scheme == "https") {
+		req.Initiator = fu
+	}
+	if pu, err := url.Parse(m.PageURL); err == nil && (pu.Scheme == "http" || pu.Scheme == "https") {
+		req.TopLevel = pu
+	}
+	_ = b.dl.m.Start(req)
+}
+
+// ---------------------------------------------------------------------------
+// about:settings section
+
+func init() {
+	engine.RegisterSettingsSection(engine.SettingsSection{ID: "spellcheck", Title: "Spell check", Group: "Languages", Order: 450,
+		Render: renderSpellSettings, Action: spellSettingsAction})
+}
+
+var spellSettingsTmpl = htmltemplate.Must(htmltemplate.New("spell").Parse(`<form action="about:settings" method="get">{{.C.Hidden}}<input type="hidden" name="op" value="toggle">
+<div class="opt"><span class="lab">Check spelling when you type text on web pages<div class="desc">Misspelled words in text fields are underlined in red; right-click one for suggestions. Dictionaries are downloaded once from the LibreOffice dictionaries project and verified; your text never leaves this computer.</div></span><input type="checkbox" name="on"{{if .On}} checked{{end}}></div>
+<div class="btns"><input type="submit" value="Save"></div></form>
+<table class="sites" style="margin-top:8px"><tr><th>Language</th><th>Dictionary</th><th>Licence</th><th>Status</th><th></th></tr>
+{{range .Langs}}<tr><td>{{.Name}} <span class="desc">({{.Lang}})</span></td><td>{{.ID}}</td><td>{{.License}}</td><td>{{.Status}}</td>
+<td><form action="about:settings" method="get" style="margin:0">{{$.C.Hidden}}<input type="hidden" name="op" value="remove-lang"><input type="hidden" name="lang" value="{{.Lang}}"><input type="submit" value="Remove"></form></td></tr>
+{{else}}<tr><td colspan="5" class="note">No language selected.</td></tr>{{end}}</table>
+<form action="about:settings" method="get" style="margin-top:8px">{{.C.Hidden}}<input type="hidden" name="op" value="add-lang">
+<div class="opt"><span class="lab">Add a language</span><select name="lang">{{range .Avail}}<option value="{{.V}}">{{.L}}</option>{{end}}</select><input type="submit" value="Add"></div></form>
+<h4>Personal dictionary</h4>
+{{if .Words}}<table class="sites">{{range .Words}}<tr><td style="word-break:break-all">{{.}}</td><td style="width:1%"><form action="about:settings" method="get" style="margin:0">{{$.C.Hidden}}<input type="hidden" name="op" value="remove-word"><input type="hidden" name="word" value="{{.}}"><input type="submit" value="Remove"></form></td></tr>{{end}}</table>
+{{else}}<p class="note">No words added. Use "Add to dictionary" in the menu of a misspelled word, or add one here.</p>{{end}}
+<form action="about:settings" method="get" style="margin-top:8px">{{.C.Hidden}}<input type="hidden" name="op" value="add-word">
+<div class="opt"><span class="lab">Add a word<input type="text" class="wide" name="word" maxlength="99"></span><input type="submit" value="Add"></div></form>
+{{if .Private}}<p class="desc">Private window: dictionaries downloaded here are kept in memory; your regular profile's dictionaries are used when present. Words added here are forgotten when the window closes.</p>{{end}}`))
+
+type spellLangView struct {
+	Lang, Name, ID, License, Status string
+}
+
+type spellOpt struct{ V, L string }
+
+func renderSpellSettings(c *engine.SettingsContext) htmltemplate.HTML {
+	m := lookupSpell(c.Profile)
+	if m == nil {
+		return htmltemplate.HTML(`<p class="placeholder">Spell checking is not available in this window.</p>`)
+	}
+	on, langs := readSpellPrefs(c.Prefs)
+	st := map[string]spell.LangStatus{}
+	for _, s := range m.Status() {
+		st[s.Lang] = s
+	}
+	var lv []spellLangView
+	have := map[string]bool{}
+	for _, l := range langs {
+		v := spellLangView{Lang: l, Name: l, Status: "Off"}
+		if e := spell.CatalogFor(l); e != nil {
+			v.Name, v.ID, v.License = e.Name, e.ID, e.License
+			have[e.ID] = true
+		}
+		if s, ok := st[l]; ok && on {
+			v.Status = s.State.String()
+			if s.State == spell.LangReady && s.Source != "" {
+				v.Status = "Ready (" + s.Source + ")"
+			}
+			if s.Err != "" && s.State != spell.LangReady {
+				v.Status += ": " + s.Err
+			}
+			if v.ID == "" {
+				v.ID = s.ID
+			}
+		}
+		lv = append(lv, v)
+	}
+	var avail []spellOpt
+	for _, e := range spell.Available() {
+		if !have[e.ID] {
+			avail = append(avail, spellOpt{V: e.Lang(), L: e.Name + " (" + e.Lang() + ")"})
+		}
+	}
+	data := map[string]any{"C": c, "On": on, "Langs": lv, "Avail": avail, "Words": m.Words(),
+		"Private": c.Profile == nil || c.Profile.InMemory()}
+	var buf bytes.Buffer
+	if err := spellSettingsTmpl.Execute(&buf, data); err != nil {
+		return htmltemplate.HTML(`<p class="warn">` + htmltemplate.HTMLEscapeString(err.Error()) + `</p>`)
+	}
+	return htmltemplate.HTML(buf.String())
+}
+
+func spellSettingsAction(c *engine.SettingsContext, f url.Values) string {
+	m := lookupSpell(c.Profile)
+	if m == nil {
+		return "Spell checking is not available in this window."
+	}
+	on, langs := readSpellPrefs(c.Prefs)
+	saved := func(err error) string {
+		if err != nil {
+			return "Could not save: " + err.Error()
+		}
+		return "Saved."
+	}
+	switch f.Get("op") {
+	case "toggle":
+		return saved(writeSpellPrefs(c.Prefs, f.Get("on") == "on", langs))
+	case "add-lang":
+		l := f.Get("lang")
+		if spell.CatalogFor(l) == nil {
+			return "Unknown language."
+		}
+		for _, x := range langs {
+			if x == l {
+				return ""
+			}
+		}
+		if len(langs) >= 8 {
+			return "At most 8 languages can be checked."
+		}
+		return saved(writeSpellPrefs(c.Prefs, on, append(langs, l)))
+	case "remove-lang":
+		l := f.Get("lang")
+		out := []string{}
+		for _, x := range langs {
+			if x != l {
+				out = append(out, x)
+			}
+		}
+		return saved(writeSpellPrefs(c.Prefs, on, out))
+	case "add-word":
+		w := strings.TrimSpace(f.Get("word"))
+		if !spell.ValidUserWord(w) {
+			return "Not a valid word (one word, at most 99 bytes, no spaces)."
+		}
+		m.AddWord(w)
+		return "Added “" + w + "” to the personal dictionary."
+	case "remove-word":
+		if m.RemoveWord(f.Get("word")) {
+			return "Removed."
+		}
+	}
+	return ""
+}

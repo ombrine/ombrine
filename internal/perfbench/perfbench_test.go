@@ -255,3 +255,20 @@ func TestMedian(t *testing.T) {
 		t.Fatalf("median = %v", m)
 	}
 }
+
+// A script terminated by the engine's time or memory limit counts as a page
+// error, so FailOnError steps give up instead of waiting for a result that
+// never comes.
+func TestConsoleTerminatedIsError(t *testing.T) {
+	od := &oursDriver{token: "\x01pb-x:", waiters: map[string]chan string{}}
+	od.console("warn", "something odd")
+	od.console("log", "Script terminated: not really")
+	if n := od.errorCount(); n != 0 {
+		t.Fatalf("errors = %d, want 0", n)
+	}
+	od.console("warn", "Script terminated: time limit exceeded")
+	od.console("error", "Uncaught TypeError: x is not a function")
+	if n := od.errorCount(); n != 2 || !strings.Contains(od.errorAt(0), "time limit") {
+		t.Fatalf("errors = %d (%q), want 2", n, od.errorAt(0))
+	}
+}

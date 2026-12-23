@@ -181,3 +181,37 @@ func BenchmarkDrawImageScaledCache(b *testing.B) {
 		})
 	}
 }
+
+// An image drawn much taller than the canvas (a stretched page-high
+// background) is cached for the rows inside the clip, pixel-identical,
+// directly and in the stripes of a parallel Flush.
+func TestScaledCacheTallImage(t *testing.T) {
+	rng := rand.New(rand.NewSource(5))
+	src := randPremulImage(rng, 13, 77)
+	for _, workers := range []int{1, 8} {
+		draw := func(mc MipCache) *image.RGBA {
+			img := image.NewRGBA(image.Rect(0, 0, 320, 280))
+			c := NewCanvas(img)
+			if mc != nil {
+				c.SetMipCache(mc)
+			}
+			c.BeginParallel(workers)
+			c.DrawImageFilter(src, geom.RectXYWH(0, 0, 13, 77), geom.RectXYWH(0, -1234.5, 330.25, 40000), FilterBilinear)
+			c.Flush()
+			return img
+		}
+		want := draw(nil)
+		mc := newMapScaledCache()
+		for k := 0; k < 3; k++ {
+			got := draw(mc)
+			for i := range want.Pix {
+				if want.Pix[i] != got.Pix[i] {
+					t.Fatalf("workers %d draw %d: byte %d differs: %d vs %d", workers, k, i, want.Pix[i], got.Pix[i])
+				}
+			}
+		}
+		if len(mc.sc) == 0 || mc.shits == 0 {
+			t.Errorf("workers %d: %d entries, %d hits of %d loads", workers, len(mc.sc), mc.shits, mc.sloads)
+		}
+	}
+}

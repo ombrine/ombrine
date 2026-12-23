@@ -105,6 +105,22 @@ type Engine struct {
 	// only the :has() groups reported.
 	OnHas func(anchor, styled Element, arg *Selector)
 
+	// NoMatchCache disables the matched-properties cache (ComputeReusing
+	// always computes; tests compare against it).
+	NoMatchCache bool
+
+	// elemDeps collects the element-dependent inputs (depSiblingIndex,
+	// ...) read while a style is built (matchcache.go)
+	elemDeps uint8
+	// matched-properties cache (matchcache.go): statistics
+	// (MatchCacheStats), entry identities, compute environment
+	mpcHits, mpcMisses uint64
+	entIntern          map[entIdent]uint64
+	envGen             uint64
+	envMedia           MediaEnv
+	envQuirks          bool
+	envReg             map[string]*PropertyRule
+
 	// scratch
 	winners []winner
 	touched []PropID
@@ -244,6 +260,7 @@ type ruleEntry struct {
 	multi      bool       // in more than one bucket of its rule sets (ruleindex.go)
 	lazy       declSource // decls not fetched yet (compiled on first match)
 	custom     int8       // declares custom properties: 0 unknown, 1 no, 2 yes (customcache.go)
+	id         uint64     // cascade identity, assigned when first keyed (matchcache.go entID)
 }
 
 // AttrNamesElement may be implemented by an Element to list its attribute
@@ -358,6 +375,7 @@ func (e *Engine) ensureIndex() {
 	e.targets = []*indexSet{e.docSet}
 	addSheets(OriginAuthor, e.author)
 	e.targets = nil
+	e.noteEnv() // matchcache.go
 }
 
 func (e *Engine) addRules(rules []Rule, bc buildCtx, order *int, depth int) {
@@ -1041,12 +1059,22 @@ const hintLayerRank = math.MinInt32 + 1
 // The result may share its rare reset group with the initial style (see
 // ResetStyle.RareResetStyle): callers that modify it must Clone it first.
 func (e *Engine) Compute(el Element, inline []Declaration, parent *ComputedStyle, pseudo PseudoElement) *ComputedStyle {
-	return e.compute(el, inline, parent, pseudo, nil)
+	return e.compute(el, inline, parent, pseudo, nil, nil)
+}
+
+// ComputeReusing is Compute (pseudo PseudoNone) for an element whose
+// previous computed style is old (nil: none): when the matched-properties
+// cache finds that old was computed by this engine from the same inputs
+// (matchcache.go), it returns old itself without running the cascade.
+// old must be el's own style, never another element's.
+func (e *Engine) ComputeReusing(el Element, inline []Declaration, parent, old *ComputedStyle) *ComputedStyle {
+	return e.compute(el, inline, parent, PseudoNone, nil, old)
 }
 
 // compute is Compute; try holds the declarations of an @position-try rule
-// (ComputeTry), which win over author normal declarations.
-func (e *Engine) compute(el Element, inline []Declaration, parent *ComputedStyle, pseudo PseudoElement, try []propDecl) *ComputedStyle {
+// (ComputeTry), which win over author normal declarations; old, if not
+// nil, is el's previous style (ComputeReusing).
+func (e *Engine) compute(el Element, inline []Declaration, parent *ComputedStyle, pseudo PseudoElement, try []propDecl, old *ComputedStyle) *ComputedStyle {
 	e.ensureIndex()
 	if isNilElement(el) {
 		return InitialStyle()
@@ -1054,6 +1082,20 @@ func (e *Engine) compute(el Element, inline []Declaration, parent *ComputedStyle
 	ents := e.collect(el, pseudo)
 	defer e.putMatched(ents)
 	sortEntries(ents)
+	var hints []Declaration
+	if pseudo != PseudoNone {
+		inline = nil
+	} else if e.PresentationalHints != nil {
+		hints = e.PresentationalHints(el)
+	}
+	keyed := pseudo == PseudoNone && try == nil
+	if keyed && old != nil && !e.NoMatchCache {
+		if old.mpc.reusable(old, e, parent, inline, hints, ents) {
+			e.mpcHits++
+			return old
+		}
+		e.mpcMisses++
+	}
 
 	n := len(propTable)
 	if len(e.winners) != n {
@@ -1102,12 +1144,6 @@ func (e *Engine) compute(el Element, inline []Declaration, parent *ComputedStyle
 			w.hasRevert = true
 			anyRevert = true
 		}
-	}
-	var hints []Declaration
-	if pseudo != PseudoNone {
-		inline = nil
-	} else if e.PresentationalHints != nil {
-		hints = e.PresentationalHints(el)
 	}
 	forEach := func(f func(c candidate)) {
 		for _, m := range ents {
@@ -1164,6 +1200,10 @@ func (e *Engine) compute(el Element, inline []Declaration, parent *ComputedStyle
 		customWin = resolveCustomReverts(all)
 		ckOK = false
 	}
+	// element-dependent inputs read while building (matchcache.go);
+	// a nested compute (container queries) adds its own to the caller's
+	savedDeps, savedSib := e.elemDeps, e.bloom.sib.used
+	e.elemDeps, e.bloom.sib.used = 0, false
 	var cs *ComputedStyle
 	switch {
 	case customHit:
@@ -1173,7 +1213,15 @@ func (e *Engine) compute(el Element, inline []Declaration, parent *ComputedStyle
 	default:
 		cs = e.build(el, parent, pseudo, customWin)
 	}
+	deps := e.elemDeps
+	if e.bloom.sib.used {
+		deps |= depSiblingIndex
+	}
+	e.elemDeps, e.bloom.sib.used = savedDeps|deps, savedSib || deps&depSiblingIndex != 0
 	cs.varRefs = refs
+	if keyed && deps == 0 && !cs.attrDep && !cs.namesAnimation() {
+		cs.mpc = e.newMatchKey(cs, parent, inline, hints, ents)
+	}
 	return cs
 }
 
@@ -1456,7 +1504,8 @@ func (e *Engine) apply(d *propDef, decl *propDecl, cs, parent *ComputedStyle, cx
 	if d.name == "font-size" {
 		cs.fontSizeKW, cs.fontSizeFactor = parent.fontSizeKW, parent.fontSizeFactor
 	}
-	if d.name == "border-image-slice" {
+	if d.name == "border-image-slice" && cs.BorderImageFill != parent.BorderImageFill {
+		cs.ownRare() // (rare group: never write the shared initial one)
 		cs.BorderImageFill = parent.BorderImageFill
 	}
 }

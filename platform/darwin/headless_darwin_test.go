@@ -30,7 +30,7 @@ func TestHeadlessLoad(t *testing.T) {
 	mustLoad(t)
 	for _, c := range []string{"NSObject", "NSString", "NSApplication", "NSWindow", "NSView", "NSEvent",
 		"NSCursor", "NSPasteboard", "NSMenu", "NSMenuItem", "NSTrackingArea", "NSImage", "NSArray",
-		"NSAttributedString", "NSGraphicsContext", "NSValue"} {
+		"NSAttributedString", "NSGraphicsContext", "NSValue", "NSAppearance", "NSDistributedNotificationCenter"} {
 		if class(c) == 0 {
 			t.Errorf("class %s not found", c)
 		}

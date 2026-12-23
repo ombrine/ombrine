@@ -1,7 +1,7 @@
 package webapi
 
 // Element APIs that are not form controls: img (Image()), script,
-// template, iframe/object/embed stubs, media element stubs (Audio()),
+// template, iframe/object/embed stubs, media elements (media.go),
 // dialog, details toggle events and hyperlink URL decomposition.
 
 import (
@@ -17,10 +17,8 @@ import (
 const (
 	fkImg          = "webapi.forms.img"
 	fkNoForceAsync = "webapi.forms.noForceAsync"
-	fkMedia        = "webapi.forms.media"
 	fkReturnValue  = "webapi.forms.returnValue"
 	fkModal        = "webapi.forms.modal"
-	fkTracks       = "webapi.forms.textTracks"
 )
 
 func (w *Window) installFormsMedia() {
@@ -46,7 +44,7 @@ func (w *Window) installFormsMedia() {
 	if e := w.classes["HTMLEmbedElement"]; e != nil {
 		e.Method("getSVGDocument", 0, null)
 	}
-	w.installFormsMediaElements()
+	w.installMedia() // media.go: HTMLMediaElement, MediaSource, text tracks
 	w.installFormsDialog()
 	if d := w.classes["HTMLDetailsElement"]; d != nil {
 		d.Prop("open", func(c *Call) js.Value { return Bool(c.Node().HasAttribute("open")) }, func(c *Call, v js.Value) {
@@ -354,174 +352,12 @@ func (w *Window) installFormsScript() {
 }
 
 // ---------------------------------------------------------------------------
-// Media elements (no playback support: stubs with consistent state)
-
-type formsMedia struct {
-	currentTime, volume, rate, defRate float64
-	muted, preservesPitch              bool
-	srcObject                          js.Value
-}
-
-func formsMediaOf(n *dom.Node) *formsMedia {
-	if m, ok := n.UserData(fkMedia).(*formsMedia); ok {
-		return m
-	}
-	m := &formsMedia{volume: 1, rate: 1, defRate: 1, preservesPitch: true, muted: n.HasAttribute("muted"), srcObject: js.Null}
-	n.SetUserData(fkMedia, m)
-	return m
-}
-
-type formsTimeRanges struct{}
+// Media elements: see media.go
 
 // mediaError is the host value of a MediaError.
 type mediaError struct {
 	code    int
 	message string
-}
-
-func (w *Window) installFormsMediaElements() {
-	me := w.classes["HTMLMediaElement"]
-	if me == nil {
-		return
-	}
-	tr := w.DefineClass("TimeRanges", "", nil, 0)
-	tr.Getter("length", func(c *Call) js.Value { return Int(0) })
-	idx := func(c *Call) js.Value {
-		c.Need(1)
-		c.DOMError("IndexSizeError", "The index provided ("+strconv.FormatUint(uint64(c.ULong(0)), 10)+") is greater than or equal to the maximum bound (0).")
-		return js.Undefined
-	}
-	tr.Method("start", 1, idx)
-	tr.Method("end", 1, idx)
-	ranges := func(c *Call) js.Value { return w.rt.NewHostObject(tr.JS, &formsTimeRanges{}).Value() }
-
-	var ttl *Class
-	if w.classes["EventTarget"] != nil {
-		ttl = w.DefineClass("TextTrackList", "EventTarget", nil, 0)
-		ttl.Getter("length", func(c *Call) js.Value { return Int(0) })
-		ttl.Method("getTrackById", 1, func(c *Call) js.Value { return js.Null })
-		ttl.Handlers("change", "addtrack", "removetrack")
-	}
-
-	for _, k := range []struct {
-		name string
-		v    float64
-	}{{"NETWORK_EMPTY", 0}, {"NETWORK_IDLE", 1}, {"NETWORK_LOADING", 2}, {"NETWORK_NO_SOURCE", 3},
-		{"HAVE_NOTHING", 0}, {"HAVE_METADATA", 1}, {"HAVE_CURRENT_DATA", 2}, {"HAVE_FUTURE_DATA", 3}, {"HAVE_ENOUGH_DATA", 4}} {
-		me.Const(k.name, k.v)
-	}
-	// MediaError (media.error): media never loads here, so error stays
-	// null, but the interface exists (bundles reference MediaError.*
-	// constants at load time)
-	merr := w.DefineClass("MediaError", "", nil, 0)
-	for i, k := range []string{"MEDIA_ERR_ABORTED", "MEDIA_ERR_NETWORK", "MEDIA_ERR_DECODE", "MEDIA_ERR_SRC_NOT_SUPPORTED"} {
-		merr.Const(k, float64(i+1))
-	}
-	merr.Getter("code", func(c *Call) js.Value { return Int(HostAs[*mediaError](c).code) })
-	merr.Getter("message", func(c *Call) js.Value { return Str(HostAs[*mediaError](c).message) })
-	m := func(c *Call) *formsMedia { return formsMediaOf(c.Node()) }
-	me.Getter("error", func(c *Call) js.Value { return js.Null })
-	me.Getter("currentSrc", func(c *Call) js.Value { return Str("") })
-	me.Prop("srcObject", func(c *Call) js.Value { return m(c).srcObject }, func(c *Call, v js.Value) {
-		if v.IsUndefined() {
-			v = js.Null
-		}
-		m(c).srcObject = v
-	})
-	me.Getter("networkState", func(c *Call) js.Value { return Int(0) })
-	me.Getter("readyState", func(c *Call) js.Value { return Int(0) })
-	me.Getter("seeking", func(c *Call) js.Value { return Bool(false) })
-	me.Prop("currentTime", func(c *Call) js.Value { return Num(m(c).currentTime) }, func(c *Call, v js.Value) {
-		f := w.toNum(v)
-		if math.IsNaN(f) || math.IsInf(f, 0) {
-			c.TypeError("The provided double value is non-finite.")
-		}
-		m(c).currentTime = f
-	})
-	me.Method("fastSeek", 1, func(c *Call) js.Value { m(c).currentTime = c.Finite(0); return js.Undefined })
-	me.Getter("duration", func(c *Call) js.Value { return Num(math.NaN()) })
-	me.Method("getStartDate", 0, func(c *Call) js.Value { return w.rt.NewDate(w.host.Now()).Value() })
-	me.Getter("paused", func(c *Call) js.Value { return Bool(true) })
-	me.Getter("ended", func(c *Call) js.Value { return Bool(false) })
-	rate := func(get func(*formsMedia) *float64) (Fn, SetFn) {
-		return func(c *Call) js.Value { return Num(*get(m(c))) }, func(c *Call, v js.Value) {
-			f := w.toNum(v)
-			if math.IsNaN(f) || math.IsInf(f, 0) {
-				c.TypeError("The provided double value is non-finite.")
-			}
-			*get(m(c)) = f
-		}
-	}
-	g, s := rate(func(x *formsMedia) *float64 { return &x.rate })
-	me.Prop("playbackRate", g, s)
-	g, s = rate(func(x *formsMedia) *float64 { return &x.defRate })
-	me.Prop("defaultPlaybackRate", g, s)
-	me.Prop("preservesPitch", func(c *Call) js.Value { return Bool(m(c).preservesPitch) },
-		func(c *Call, v js.Value) { m(c).preservesPitch = c.RT.ToBoolean(v) })
-	me.Getter("played", ranges)
-	me.Getter("seekable", ranges)
-	me.Getter("buffered", ranges)
-	me.Prop("volume", func(c *Call) js.Value { return Num(m(c).volume) }, func(c *Call, v js.Value) {
-		f := w.toNum(v)
-		if math.IsNaN(f) || math.IsInf(f, 0) {
-			c.TypeError("The provided double value is non-finite.")
-		}
-		if f < 0 || f > 1 {
-			c.DOMError("IndexSizeError", "The volume provided ("+formsNum(f)+") is outside the range [0, 1].")
-		}
-		if m(c).volume != f {
-			m(c).volume = f
-			w.FireEvent(c.Node(), "volumechange", false, false)
-		}
-	})
-	me.Prop("muted", func(c *Call) js.Value { return Bool(m(c).muted) }, func(c *Call, v js.Value) {
-		b := c.RT.ToBoolean(v)
-		if m(c).muted != b {
-			m(c).muted = b
-			w.FireEvent(c.Node(), "volumechange", false, false)
-		}
-	})
-	me.Method("load", 0, func(c *Call) js.Value { return js.Undefined })
-	me.Method("canPlayType", 1, func(c *Call) js.Value { c.Need(1); return Str("") })
-	me.PromiseMethod("play", 0, func(c *Call) js.Value {
-		return w.RejectedPromise(DOMErr("NotSupportedError", "The element has no supported sources."))
-	})
-	me.Method("pause", 0, func(c *Call) js.Value { return js.Undefined })
-	me.Method("addTextTrack", 1, func(c *Call) js.Value {
-		c.DOMError("NotSupportedError", "Text tracks are not supported.")
-		return js.Undefined
-	})
-	if ttl != nil {
-		me.Getter("textTracks", func(c *Call) js.Value {
-			return w.cachedObject(c.Node(), fkTracks, func() js.Value {
-				t := &Target{}
-				o := w.rt.NewHostObject(ttl.JS, t)
-				t.SetJSObject(o)
-				return o.Value()
-			})
-		})
-	}
-	if v := w.classes["HTMLVideoElement"]; v != nil {
-		v.Getter("videoWidth", func(c *Call) js.Value { return Int(0) })
-		v.Getter("videoHeight", func(c *Call) js.Value { return Int(0) })
-		v.PromiseMethod("requestPictureInPicture", 0, func(c *Call) js.Value {
-			return w.RejectedPromise(DOMErr("NotSupportedError", "Picture-in-Picture is not supported."))
-		})
-	}
-	if a := w.classes["HTMLAudioElement"]; a != nil {
-		w.formsNamedConstructor("Audio", a, 0, func(c *Call) js.Value {
-			d := w.doc
-			if d == nil {
-				c.TypeError("Illegal constructor")
-			}
-			n := d.CreateElement("audio")
-			n.SetAttribute("preload", "auto")
-			if c.Has(0) {
-				n.SetAttribute("src", c.Str(0))
-			}
-			return w.Wrap(n)
-		})
-	}
 }
 
 // ---------------------------------------------------------------------------

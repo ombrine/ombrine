@@ -1,0 +1,19 @@
+{
+  "title": "Video files (VP9+Opus WebM, AV1 MP4, fragmented AV1+AAC MP4) load with preload=auto: event order with readyState, intrinsic size, duration and ranges",
+  "known_failure": "media/container/mp4: the fragmented AV1+AAC file demuxes without its video track (no videoWidth, duration Infinity, 300x150 box shifting the line) (media/TODO.md)",
+  "wait": "window.done && done()",
+  "probes": [
+    {
+      "js": "R['clip-vp9.webm']"
+    },
+    {
+      "js": "R['clip-av1.mp4']"
+    },
+    {
+      "js": "R['clip-av1-frag.mp4']"
+    },
+    {
+      "layout": "video"
+    }
+  ]
+}

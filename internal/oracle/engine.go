@@ -62,9 +62,9 @@ func newToken() string {
 	return "\x01oracle-" + hex.EncodeToString(b[:]) + ":"
 }
 
-func newEnginePage(width int) *enginePage {
+func newEnginePage(width int, mods ...func(*engine.Config)) *enginePage {
 	ep := &enginePage{token: newToken(), lines: map[string]string{}, waiters: map[string]chan string{}}
-	ep.p = engine.NewPage(engine.Config{
+	cfg := engine.Config{
 		Width: width, Height: DefaultHeight, DPR: 1,
 		Loader:           netload.NewLoader(),
 		ScriptingEnabled: true,
@@ -72,7 +72,11 @@ func newEnginePage(width int) *enginePage {
 		OnConsole:        ep.console,
 		OnDialog:         func(kind, msg, def string) (string, bool) { return def, true },
 		OnOpenTab:        func(string) {},
-	})
+	}
+	for _, m := range mods {
+		m(&cfg)
+	}
+	ep.p = engine.NewPage(cfg)
 	return ep
 }
 
@@ -181,7 +185,10 @@ func runEngine(ctx context.Context, srv *Server, c *Case) (res sideResult) {
 	}()
 	HideScrollbars()
 	w := c.Width()
-	ep := newEnginePage(w)
+	ep := newEnginePage(w, func(cfg *engine.Config) {
+		cfg.PrefersDark = c.Spec.ColorScheme == "dark"
+		cfg.ClassicScrollbars = c.Spec.Scrollbars
+	})
 	defer ep.p.Close()
 	ep.p.Navigate(srv.URL(c))
 	lctx, cancel := context.WithTimeout(ctx, 20*time.Second)

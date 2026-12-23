@@ -1,6 +1,9 @@
 package av1
 
 import (
+	"sync"
+	"sync/atomic"
+
 	"browser/imagecodec/internal/common"
 
 	. "browser/imagecodec/internal/avif/av1/spec"
@@ -311,9 +314,8 @@ func (d *decoder) tileGroup(data []byte, nextTile *int) (bool, error) {
 		return false, errFormat("invalid tile group %d..%d", tgStart, tgEnd)
 	}
 	pos := b.bytePos()
+	jobs := d.tileJobs[:0]
 	for tileNum := tgStart; tileNum <= tgEnd; tileNum++ {
-		tileRow := tileNum / f.TileCols
-		tileCol := tileNum % f.TileCols
 		var tileData []byte
 		if tileNum == tgEnd {
 			tileData = data[pos:]
@@ -336,11 +338,110 @@ func (d *decoder) tileGroup(data []byte, nextTile *int) (bool, error) {
 			tileData = data[pos : pos+tileSize]
 			pos += tileSize
 		}
-		d.initTile(tileRow, tileCol, tileData)
-		d.decodeTile()
-		*nextTile = tileNum + 1
+		jobs = append(jobs, tileJob{num: tileNum, data: tileData})
 	}
+	d.tileJobs = jobs
+	if d.threads > 1 && len(jobs) > 1 {
+		if err := d.decodeTilesParallel(jobs); err != nil {
+			return false, err
+		}
+	} else {
+		for _, j := range jobs {
+			d.decodeOneTile(j)
+		}
+	}
+	*nextTile = tgEnd + 1
 	return tgEnd == numTiles-1, nil
+}
+
+// tileJob is one tile of a tile group.
+type tileJob struct {
+	num  int
+	data []byte
+}
+
+// decodeOneTile decodes tile j with d's tile state, including the CDF
+// part of exit_symbol().
+func (d *decoder) decodeOneTile(j tileJob) {
+	f := &d.fh
+	d.initTile(j.num/f.TileCols, j.num%f.TileCols, j.data)
+	d.decodeTile()
+	if d.vs != nil && !f.disable_frame_end_update_cdf && j.num == f.context_update_tile_id {
+		// exit_symbol(): Saved*Cdf = Tile*Cdf.
+		c := d.tile.cdf
+		d.savedCdf = &c
+	}
+}
+
+// decodeTilesParallel decodes the tiles of jobs on up to d.threads
+// goroutines. Tiles are independent: each worker has its own tile state
+// (contexts, CDFs, scratch) and writes a disjoint part of the frame
+// arrays.
+func (d *decoder) decodeTilesParallel(jobs []tileJob) error {
+	n := min(d.threads, len(jobs))
+	for len(d.workers) < n {
+		d.workers = append(d.workers, &decoder{})
+	}
+	var abort atomic.Bool
+	var next atomic.Int32
+	var mu sync.Mutex
+	var firstErr error
+	var saved *cdfContext
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		w := d.workers[i]
+		wt, wib := w.tile, w.interBuf
+		*w = *d
+		w.tile, w.interBuf = wt, wib
+		w.workers = nil
+		w.abort = &abort
+		w.savedCdf = nil
+		w.allocTileContexts()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					de, ok := r.(decodeError)
+					err := de.err
+					if !ok {
+						err = errFormat("internal error: %v", r)
+					}
+					mu.Lock()
+					if firstErr == nil {
+						firstErr = err
+					}
+					mu.Unlock()
+					abort.Store(true)
+				}
+			}()
+			for !abort.Load() {
+				k := int(next.Add(1)) - 1
+				if k >= len(jobs) {
+					return
+				}
+				w.decodeOneTile(jobs[k])
+				if w.savedCdf != nil {
+					mu.Lock()
+					saved = w.savedCdf
+					mu.Unlock()
+					w.savedCdf = nil
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	for _, w := range d.workers[:n] {
+		// Drop references into this frame.
+		w.frame, w.vs, w.seq, w.abort = nil, nil, nil, nil
+	}
+	if firstErr != nil {
+		return firstErr
+	}
+	if saved != nil {
+		d.savedCdf = saved
+	}
+	return nil
 }
 
 // finishFrame runs decode_frame_wrapup (post filters) and the output

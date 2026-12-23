@@ -304,7 +304,29 @@ func (c *compiler) taggedTemplate(x *syntax.TaggedTemplate) {
 	c.emit(opCall, int32(len(x.Quasi.Exprs)+1))
 }
 
+// maxArrayLit bounds the literals built by one opArrayLit from values on
+// the stack (longer ones push their elements one by one).
+const maxArrayLit = 16
+
 func (c *compiler) arrayLiteral(x *syntax.ArrayLiteral) {
+	if n := len(x.Elems); n > 0 && n <= maxArrayLit {
+		simple := true
+		for _, el := range x.Elems {
+			if _, ok := el.(*syntax.SpreadElement); ok || el == nil {
+				simple = false
+				break
+			}
+		}
+		if simple {
+			// the elements, then one instruction that builds the array
+			// (nothing can observe the array before it is complete)
+			for _, el := range x.Elems {
+				c.expr(el)
+			}
+			c.emit(opArrayLit, int32(n))
+			return
+		}
+	}
 	c.emit(opNewArray, int32(len(x.Elems)))
 	for _, el := range x.Elems {
 		switch e := el.(type) {

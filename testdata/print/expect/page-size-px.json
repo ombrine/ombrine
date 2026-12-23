@@ -1,0 +1,31 @@
+{
+  "pages": [
+    {
+      "w": 500.2,
+      "h": 700.2,
+      "lines": 28,
+      "first": "P1. echo papa grove birch charlie victor ember iris reed",
+      "last": "jade quartz romeo alpha zulu victor xray november vale",
+      "first_y": 35,
+      "last_y": 655
+    },
+    {
+      "w": 500.2,
+      "h": 700.2,
+      "lines": 28,
+      "first": "quartz mike hotel mike yankee quebec yarrow nectar",
+      "last": "charlie delta heath xray sierra sage november fern",
+      "first_y": 35,
+      "last_y": 675
+    },
+    {
+      "w": 500.2,
+      "h": 700.2,
+      "lines": 10,
+      "first": "quebec hotel mike uniform yankee xray xray india alpha",
+      "last": "heath tango quebec lima iris umber alpha november",
+      "first_y": 35,
+      "last_y": 235
+    }
+  ]
+}

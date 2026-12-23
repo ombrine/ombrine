@@ -49,7 +49,7 @@ var taInfos = [numTypedKinds]taInfo{
 }
 
 // abMaxBytes caps a single buffer allocation.
-const abMaxBytes = 1 << 31
+const abMaxBytes = 1<<31 - 1 // fits int on 32-bit targets
 
 // ---------------------------------------------------------------------------
 // Internal records

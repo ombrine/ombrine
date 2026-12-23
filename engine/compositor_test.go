@@ -116,6 +116,32 @@ func waitCommit(t *testing.T, tp *testPage) {
 	})
 }
 
+// waitBands waits until the commit holds the bands covering device rows
+// [y0, y1) (prepainted ahead of the viewport), rendering frames to let
+// the prepaint go on.
+func waitBands(t *testing.T, tp *testPage, y0, y1 int) {
+	t.Helper()
+	tp.waitFor("prepainted bands", func(d *Doc) bool {
+		cp := &tp.Page.comp
+		cp.mu.Lock()
+		c := cp.c
+		cp.mu.Unlock()
+		if c != nil && c.noFast == "" {
+			ok := true
+			for i := y0 / tileBandDev; i <= (y1-1)/tileBandDev; i++ {
+				if c.bands[i] == nil {
+					ok = false
+				}
+			}
+			if ok {
+				return true
+			}
+		}
+		d.ds.p.scrolled = true // one more frame
+		return false
+	})
+}
+
 // busy starts a JavaScript loop of d in a timer and returns once it runs
 // (the loop goroutine is then stuck in it).
 func busy(t *testing.T, tp *testPage, d time.Duration) {
@@ -191,6 +217,7 @@ func TestCompositorFrameMatchesLoopFrame(t *testing.T) {
 			withScrollbarSize(t, scrollbar)
 			fl := &frameLog{keep: true}
 			tp := newCompPage(t, stripesPage("", ""), fl)
+			waitBands(t, tp, 0, 1100)
 			busy(t, tp, busyPeriod)
 			t0 := time.Now()
 			tp.SendInput(platform.WheelEvent{X: probeX, Y: probeY, DY: 250})
@@ -334,6 +361,7 @@ func TestCompositorStickyHeader(t *testing.T) {
 	fl := &frameLog{keep: true}
 	page := strings.Replace(stripesPage("", ""), "<body>", `<body><div style="position:sticky;top:0;width:300px;height:20px;background:black;z-index:1"></div>`, 1)
 	tp := newCompPage(t, page, fl)
+	waitBands(t, tp, 0, 1100)
 	busy(t, tp, busyPeriod)
 	t0 := time.Now()
 	tp.SendInput(platform.WheelEvent{X: probeX, Y: probeY, DY: 250})

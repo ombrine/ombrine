@@ -65,10 +65,46 @@
   reconstruction driver, then post (loop filter, CDEF, superres, LR) and grain. Bit-exact with libdav1d on all
   134 OBU vectors in imagecodec/testdata/avif/obu (libaom, rav1e, SVT-AV1 streams; see vectors.tsv; the two
   1000x1000 benchmark streams are checked by SHA-256); the symbol decoder is checked against a literal transcription of spec 8.2.
-- Not supported (fail with ErrUnsupported, never render): inter frames (an avis sequence decodes only when its
-  first frame is a key/intra-only frame, and only that frame), show_existing_frame of anything but the frame
-  just decoded, more than one frame before the first shown frame, Annex B / length-delimited streams,
-  operating points other than 0 (layers outside op 0 are dropped as the spec requires).
+- Still images (Decode, the AVIF entry point) are unchanged: one frame per call, inter frames rejected
+  (ErrUnsupported), show_existing_frame only of the frame just decoded, more than one frame before the
+  first shown frame unsupported, Annex B / length-delimited streams unsupported, operating point 0 only.
+- Video (VideoDecoder, video.go; exported through imagecodec/av1video and media/codec/video/av1): full
+  AV1 decoding, profiles 0-2, 8/10/12-bit, all chroma formats. Temporal units with any number of frames
+  (bounded to 16 per call), hidden frames, show_existing_frame (key frame reload included), repeated or
+  changed sequence headers, redundant frame headers, operating point 0 with the drop rules (with several
+  spatial layers only the last shown frame of a TU is output, as libaom/dav1d do). Full uncompressed
+  header (header.go): frame refs short signaling, frame size with refs, superres, scaled references
+  (2x down / 16x up checked), interpolation filter, motion modes, ref frame mvs, reference select, skip
+  mode, warped and global motion (PrevGmParams), film grain update/load, frame ids, error resilient /
+  primary_ref_frame loading (CDFs, loop filter deltas, segmentation params and map), reference update
+  7.20 / loading 7.21 into 8 refcounted slots (vframe.go). Inter block syntax (inter.go) with all CDF
+  contexts, MV prediction 7.9/7.10.2-4 and motion field storage 7.19 (mvpred.go), prediction driver
+  (predict.go: rounding, MV scaling, warp selection, OBMC, wedge/diffwtd/distance/average compound,
+  inter-intra, sub-8x8 chroma) over package mc (owned by the MC agent).
+- Video conformance: bit-exact (per-frame MD5) on all 240 libaom IVF test vectors (av1-1-b8-*, b10-*,
+  incl. film grain, SVC L1T2/L2T1/L2T2, mfmv, cdfupdate, intra-only/intrabc, all sizes), on 24
+  self-made clips covering libaom cpu-used 0/1 (OBMC, warped, global motion, wedge, inter-intra, dual
+  filter), 2x2 tiles, 10/12-bit, 4:4:4, 4:2:2, superres, random resize (scaled references), error
+  resilient, lossless, aq/delta q, 128x128 SB, screen content (palette/intrabc), film grain, odd sizes,
+  SVT-AV1 and rav1e streams, and on the three bench clips (720p/1080p 8-bit, 1080p 10-bit), all against
+  libdav1d's framemd5. Tests: TestVideoConformance reads $AV1_VECTORS (dir of .ivf + libaom-style .md5,
+  names starting with av1-), AV1_VECTOR filters; the oracle md5 files come from
+  `ffmpeg -c:v libdav1d -i X -noautoscale -fps_mode passthrough -f framemd5 -` (scratch scripts, not in the
+  repo).
+- Threading (VideoOptions.Threads): tiles of a tile group decode concurrently (per-worker decoder copies);
+  the post filters run row-parallel (loop filter bands per pass, CDEF bands with saved boundary rows, LR
+  stripes, superres rows; post/parallel.go, results identical to serial, tested). No frame-level
+  threading yet: single-tile streams use one core for the block decode.
+- Video speed notes: on SVT-AV1 content with global motion, mc.BlockWarp is ~35% of a single-threaded
+  profile (request for the MC agent: faster warp filter); then block inter filters (~20%), loop filter,
+  CDEF. Frame arrays, post-filter buffers and frame buffers are recycled between frames (~0.4 MB and ~15
+  allocations per 720p frame).
+- Video fps (BenchmarkVideoDecode, $AV1_BENCH; park_joy 150 frames, libaom cpu-used 6, 2x1 tiles,
+  ~2.4 Mb/s; lab host with 12 threads at 1-min load ~10.5, so indicative only), threads 1/4/8:
+  1080p 8-bit 12.9/23.9/31.4, 1080p 10-bit 12.3/20.3/23.8, 720p 8-bit 28.7/47.4/49.2. Scaling beyond
+  ~2.5x is limited by the 2 tiles (block decode is ~75% of a frame; post filters scale with threads).
+- Possible later work for video: frame-level threading (dav1d style, needs per-row progress on reference
+  frames), Annex B input, operating point selection / output of all layers.
 - Truncated input: a frame whose OBUs/tile sizes run past the data is never returned (ErrTruncated). A tile
   whose symbol decoder reads more than 16 bits past its data (conformance allows none, 8.2.4) also fails as
   truncated; this stops garbage/zero-padded tiles early (a 64-byte 4096x4096 frame fails in ~50 ms instead
@@ -190,3 +226,54 @@
   alpha, ~1.7 KiB per row for 1-px-wide 4:4:4 12-bit); still open is
   reducing it (8-bit sample planes, less padding for narrow frames,
   decoding grid tiles straight into the canvas).
+
+## av1/mc (inter prediction sample processes, spec 7.11.3)
+
+- Done, bit-exact with the spec and with dav1d's C code (all functions of mc.go):
+  BlockInter / BlockInterPixels (7.11.3.4: 8-tap regular/smooth/sharp, bilinear, the 4-tap variants for
+  w/h <= 4, scaled positions and steps, edge clamping), SetupShear (7.11.3.6), BlockWarp (7.11.3.5),
+  WarpEstimation (7.11.3.8), ObmcMask + OverlapBlend (7.11.3.10), WedgeMask / WedgeSign (7.11.3.11),
+  DifferenceWeightMask (7.11.3.12), IntraModeVariantMask (7.11.3.13), MaskBlendCompound /
+  MaskBlendInterIntra (7.11.3.14), Round / Average / DistWeighted (7.11.3.1).
+- Added (stub signatures could not express the spec):
+  - MaskBlendInterIntraSub: wedge inter-intra on chroma uses the luma-resolution wedge mask subsampled
+    like the compound case (7.11.3.14, interintra with wedge_interintra = 1); MaskBlendInterIntra assumes
+    a plane-resolution mask (right for the smooth II masks and for luma).
+  - BlockWarpPixels: BlockWarp + non-compound rounding to pixels (the single-reference warp fast path).
+- Notes for av1core:
+  - WedgeMask(bsize, wedge_sign, wedgeIndex) is the spec's mask: pass wedge_sign directly (0 for wedge
+    inter-intra). Do not XOR with WedgeSign: the table already folds each wedge's flipSign in. WedgeSign
+    only reports that flipSign (the stub comment suggested an XOR; mc.go's comments now say so).
+  - WarpEstimation's valid is LocalValid (det != 0) only; run SetupShear on the result (7.11.3.1 step 3).
+    It also returns invalid for more than 8 candidates or candidates more than 2^14 (1/8 units) from the
+    block centre, which find_warp_samples never produces.
+  - BlockWarp ignores bd and writes the full 8x8 block (warped blocks are multiples of 8).
+  - Accepted ranges (anything else writes nothing): w, h 1..128, xStep/yStep 1..2048, round0 0..14,
+    round1 0..20, postRound 0..20, bd 1..16, LastX/LastY < 2^20, plane and destination fully inside their
+    slices. Reference samples must be < 2^bd (the in-bounds integer-MV path copies samples unclamped, as
+    the spec's rounding is then the identity).
+  - MaskBlendCompound treats subX = 0, subY = 1 like the spec's else branch (2x2 average), as the spec
+    does; 4:4:0 does not occur in AV1.
+- Tests: ref_test.go is a literal transcription of the spec pseudo-code; mc_test.go compares every function
+  with it on random inputs (bit depths 8/10/12, compound and not, scaled steps, sizes up to 128, positions
+  far outside the plane), checks that nothing outside the block is written, that hostile arguments never
+  panic and that calls do not allocate. golden_test.go reproduces 25 groups of cases (put / scaled put /
+  avg / w_avg / mask / w_mask / OBMC / inter-intra / wedge / warp at 8/10/12 bit, plus 3000 affine
+  estimations) whose final pixels match dav1d's C code (hashes in mc/testdata/dav1d_golden.txt). The dav1d
+  harness is a scratch dev tool built from dav1d's mc_tmpl.c, warpmv.c, wedge.c and tables.c, not in the
+  repo; set MC_DUMP_DIR to make TestMatchesDav1d write its inputs. FuzzBlockInter, FuzzBlockWarp,
+  FuzzWarpEstimation and FuzzMaskBlend compare with the reference too.
+- Request for av1core: set mc.Plane.BitDepth = 8 for 8-bit reference planes (refPlane in predict.go).
+  It enables the four-lane horizontal kernels in BlockInter (compound and masked predictions);
+  BlockInterPixels already infers it from bd. Optional: without it everything stays bit-exact, just slower.
+- Speed: kernels are generated (mc/gen.go -> kernels_gen.go, `go generate`); two outputs per 64-bit
+  multiply (two 32-bit lanes in one int64), and for 8-bit samples four outputs per multiply in the
+  horizontal stage (AV1 taps are all even, so halved taps keep each sum in 16 bits); the 2D intermediate
+  kept packed and filtered vertically in one flat loop, filter taps that are zero for every phase skipped
+  (6-tap regular/smooth, 2-tap bilinear), the whole block filtered in place when the reference area is
+  inside the plane, phase-0 horizontal stages as shifts, stack scratch only. BlockWarp does two taps per
+  multiply (tap pairs packed as one int64, the dot product read from the middle 32 bits), reads the
+  reference in place and packs the intermediate rows in place.
+  Possible later wins: three 21-bit lanes for 10/12-bit horizontal filtering and for the 8-bit vertical
+  stage, fusing the compound average into the second prediction's vertical pass, a dedicated scaled
+  kernel (now one 8-tap sum per sample), caching SetupShear across the 8x8 blocks of one warped block.

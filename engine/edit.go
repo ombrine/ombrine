@@ -109,6 +109,14 @@ func (ds *docState) edit(n *dom.Node, r []rune, s string, inputType string, delS
 	nv := string(r[:delStart]) + string(ins) + string(r[delEnd:])
 	_ = n.SetValue(nv)
 	nv = n.Value()
+	before := string(r)
+	if delStart == 0 && delEnd == len(r) {
+		before = "" // the whole value replaced
+	}
+	ds.afTyped(n, before, nv) // password manager: what the user typed (autofill.go)
+	if n == in.editNode {
+		ds.tcRecord(n, r, nv, in.anchor, in.caret, inputType) // editundo.go
+	}
 	in.editValue = nv
 	in.caret = delStart + len(ins)
 	if in.caret > len([]rune(nv)) {
@@ -122,6 +130,9 @@ func (ds *docState) edit(n *dom.Node, r []rune, s string, inputType string, delS
 	ie.Composed = true
 	ie.Detail = &InputDetail{InputType: inputType, Data: string(ins), HasData: hasData, IsComposing: ds.composing()}
 	ds.dispatch(n, ie)
+	if ds.current() {
+		ds.afEdited(n) // password manager: provisional login (autofill.go)
+	}
 }
 
 func atoiSafe(s string) int {
@@ -192,13 +203,15 @@ func lineEnd(r []rune, i int) int {
 	return i
 }
 
-// editKey handles a key in a focused text field; true if consumed.
+// editKey handles a key in a focused text field; true if consumed. The
+// bindings are editCommand's (editkeys.go).
 func (ds *docState) editKey(n *dom.Node, k platform.KeyEvent, isChar bool) bool {
 	in := &ds.in
 	r := ds.syncEdit(n)
 	s0, s1 := in.selection()
-	shift := k.Mods.Shift()
-	ctrl := k.Mods.Ctrl()
+	mac := ds.p.macKeys()
+	cmd := editCommand(k, mac)
+	shift := cmd.extend
 	move := func(to int) {
 		if to < 0 {
 			to = 0
@@ -211,110 +224,141 @@ func (ds *docState) editKey(n *dom.Node, k platform.KeyEvent, isChar bool) bool 
 			in.anchor = to
 		}
 		in.blinkStart = time.Now()
+		ds.undoSeal()
 		ds.p.dirty = true
 	}
 	multi := n.IsHTMLElement("textarea")
-	if ctrl && !k.Mods.Alt() {
-		switch strings.ToLower(k.Key) {
-		case "a":
-			in.anchor, in.caret = 0, len(r)
-			ds.p.dirty = true
-			return true
-		case "c", "x":
-			if s0 != s1 && n.InputType() != "password" {
-				if cb := ds.p.cfg.Clipboard; cb != nil {
-					_ = cb.WriteClipboard(string(r[s0:s1]))
-				}
-				if strings.ToLower(k.Key) == "x" {
-					ds.edit(n, r, "", "deleteByCut", s0, s1)
-				}
-			}
-			return true
-		case "v":
-			if cb := ds.p.cfg.Clipboard; cb != nil {
-				if t, err := cb.ReadClipboard(); err == nil && t != "" {
-					if len(t) > 1<<20 {
-						t = t[:1<<20]
-					}
-					ds.edit(n, r, t, "insertFromPaste", s0, s1)
-				}
-			}
-			return true
-		case "arrowleft":
-			move(wordLeft(r, in.caret))
-			return true
-		case "arrowright":
-			move(wordRight(r, in.caret))
-			return true
-		case "backspace":
-			if s0 == s1 {
-				s0 = wordLeft(r, s1)
-			}
-			ds.edit(n, r, "", "deleteWordBackward", s0, s1)
-			return true
-		case "home":
-			move(0)
-			return true
-		case "end":
-			move(len(r))
-			return true
+	password := n.IsHTMLElement("input") && n.InputType() == "password"
+	op := cmd.op
+	if password {
+		// word boundaries of a password are not revealed: word moves and
+		// deletions act on the whole line, as in Chrome
+		switch op {
+		case opWordLeft:
+			op = opLineStart
+		case opWordRight:
+			op = opLineEnd
+		case opDelWordBack:
+			op = opDelLineStart
+		case opDelWordFwd:
+			op = opDelLineEnd
 		}
-		return false
 	}
-	switch k.Key {
-	case "Backspace":
+	// del deletes the selection, or [a, b) when it is empty
+	del := func(a, b int, inputType string) bool {
 		if s0 == s1 {
-			if s0 == 0 {
-				return true
-			}
-			s0--
+			s0, s1 = max(min(a, b), 0), min(max(a, b), len(r))
 		}
-		ds.edit(n, r, "", "deleteContentBackward", s0, s1)
-		return true
-	case "Delete":
-		if s0 == s1 {
-			if s1 >= len(r) {
-				return true
-			}
-			s1++
+		if s0 != s1 {
+			ds.edit(n, r, "", inputType, s0, s1)
 		}
-		ds.edit(n, r, "", "deleteContentForward", s0, s1)
 		return true
-	case "ArrowLeft":
+	}
+	// line edges: the logical line in a textarea, the field otherwise
+	lstart := func(i int) int {
+		if multi {
+			return lineStart(r, i)
+		}
+		return 0
+	}
+	lend := func(i int) int {
+		if multi {
+			return lineEnd(r, i)
+		}
+		return len(r)
+	}
+	switch op {
+	case opSelectAll:
+		in.anchor, in.caret = 0, len(r)
+		ds.p.dirty = true
+		return true
+	case opCopy, opCut:
+		if s0 != s1 && !password {
+			if cb := ds.p.cfg.Clipboard; cb != nil {
+				_ = cb.WriteClipboard(string(r[s0:s1]))
+			}
+			if op == opCut {
+				ds.edit(n, r, "", "deleteByCut", s0, s1)
+			}
+		}
+		return true
+	case opPaste:
+		if cb := ds.p.cfg.Clipboard; cb != nil {
+			if t, err := cb.ReadClipboard(); err == nil && t != "" {
+				if len(t) > 1<<20 {
+					t = t[:1<<20]
+				}
+				ds.edit(n, r, t, "insertFromPaste", s0, s1)
+			}
+		}
+		return true
+	case opUndo, opRedo:
+		ds.tcHistory(n, op == opRedo)
+		return true
+	case opCharLeft:
 		if s0 != s1 && !shift {
 			move(s0)
 		} else {
 			move(in.caret - 1)
 		}
 		return true
-	case "ArrowRight":
+	case opCharRight:
 		if s0 != s1 && !shift {
 			move(s1)
 		} else {
 			move(in.caret + 1)
 		}
 		return true
-	case "Home":
-		if multi {
-			move(lineStart(r, in.caret))
-		} else {
-			move(0)
-		}
+	case opWordLeft:
+		move(wordLeft(r, in.caret))
 		return true
-	case "End":
-		if multi {
-			move(lineEnd(r, in.caret))
-		} else {
-			move(len(r))
-		}
+	case opWordRight:
+		move(wordRight(r, in.caret))
 		return true
-	case "ArrowUp", "ArrowDown":
+	case opLineStart:
+		move(lstart(in.caret))
+		return true
+	case opLineEnd:
+		move(lend(in.caret))
+		return true
+	case opParaStart:
+		// at a paragraph start already: the previous one (Cocoa)
+		i := lstart(in.caret)
+		if mac && i == in.caret && i > 0 && k.Mods.Alt() {
+			i = lstart(i - 1)
+		}
+		move(i)
+		return true
+	case opParaEnd:
+		i := lend(in.caret)
+		if mac && i == in.caret && i < len(r) && k.Mods.Alt() {
+			i = lend(i + 1)
+		}
+		move(i)
+		return true
+	case opDocStart:
+		move(0)
+		return true
+	case opDocEnd:
+		move(len(r))
+		return true
+	case opLineUp, opLineDown:
+		up := op == opLineUp
 		if !multi {
-			return false
+			if !mac {
+				return false
+			}
+			// single-line field on macOS: to its start or end
+			if up {
+				move(0)
+			} else {
+				move(len(r))
+			}
+			return true
 		}
 		ls := lineStart(r, in.caret)
 		col := in.caret - ls
-		if k.Key == "ArrowUp" {
+		if up {
 			if ls == 0 {
 				move(0)
 				return true
@@ -331,6 +375,35 @@ func (ds *docState) editKey(n *dom.Node, k platform.KeyEvent, isChar bool) bool 
 			move(min(le+1+col, nle))
 		}
 		return true
+	case opDelBack:
+		return del(s1-1, s1, "deleteContentBackward")
+	case opDelFwd:
+		return del(s1, s1+1, "deleteContentForward")
+	case opDelWordBack:
+		return del(wordLeft(r, s1), s1, "deleteWordBackward")
+	case opDelWordFwd:
+		return del(s1, wordRight(r, s1), "deleteWordForward")
+	case opDelLineStart:
+		a := lstart(s1)
+		if a == s1 && a > 0 {
+			a-- // at a line start: join with the line above
+		}
+		return del(a, s1, "deleteSoftLineBackward")
+	case opDelLineEnd, opDelParaEnd:
+		b := lend(s1)
+		if b == s1 && b < len(r) {
+			b++ // at a line end: join with the line below (Ctrl+K)
+		}
+		typ := "deleteSoftLineForward"
+		if op == opDelParaEnd {
+			typ = "deleteHardLineForward"
+		}
+		return del(s1, b, typ)
+	}
+	if k.Mods.Ctrl() || k.Mods.Meta() {
+		return false // other shortcuts: the page's default actions
+	}
+	switch k.Key {
 	case "Enter":
 		if multi {
 			ds.edit(n, r, "\n", "insertLineBreak", s0, s1)

@@ -28,6 +28,7 @@ func viewMethods() []method {
 		{"acceptsFirstMouse:", viewYesArg, "B@:@"},
 		{"drawRect:", viewDrawRect, "v@:" + encRect},
 		{"viewDidChangeBackingProperties", viewBackingChanged, "v@:"},
+		{"viewDidChangeEffectiveAppearance", viewAppearanceChanged, "v@:"}, // theme_darwin.go
 
 		{"mouseDown:", mouseHandler("mouseDown:", ptypes.MouseDown), ev},
 		{"mouseUp:", mouseHandler("mouseUp:", ptypes.MouseUp), ev},
@@ -67,6 +68,7 @@ func viewMethods() []method {
 	for _, a := range editActions {
 		ms = append(ms, method{a.Selector, editHandler(a.Selector), ev})
 	}
+	ms = append(ms, axViewMethods()...) // a11y_darwin.go
 	return ms
 }
 

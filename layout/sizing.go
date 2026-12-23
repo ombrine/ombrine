@@ -39,21 +39,43 @@ func (l *lctx) resolveEdges(b *Box, cbW float64) {
 // ThinScrollbarSize and none reserves nothing. Set it to 0 for overlay
 // scrollbars that take no layout space.
 var (
-	ScrollbarSize     = 15.0
-	ThinScrollbarSize = 11.0
+	ScrollbarSize     = classicScrollbarSize
+	ThinScrollbarSize = classicThinScrollbarSize
 )
 
-func scrollbarSize(cs *css.ComputedStyle) float64 {
+const (
+	classicScrollbarSize     = 15.0
+	classicThinScrollbarSize = 11.0
+)
+
+// scrollbarSizes are the scrollbar sizes a layout of vp uses
+// (Viewport.ClassicScrollbars).
+func (vp Viewport) scrollbarSizes() (size, thin float64) {
+	if vp.ClassicScrollbars {
+		return classicScrollbarSize, classicThinScrollbarSize
+	}
+	return ScrollbarSize, ThinScrollbarSize
+}
+
+// sameScrollbarSizes reports whether t was laid out with the scrollbar
+// sizes a layout of vp would use now.
+func (t *Tree) sameScrollbarSizes(vp Viewport) bool {
+	size, thin := vp.scrollbarSizes()
+	return t.sbSize == size && t.sbThin == thin
+}
+
+// scrollbarSize is the gutter of a scroll container styled cs in t.
+func (t *Tree) scrollbarSize(cs *css.ComputedStyle) float64 {
 	switch cs.ScrollbarWidth {
 	case css.ScrollbarWidthNone:
 		return 0
 	case css.ScrollbarWidthThin:
-		if ScrollbarSize <= 0 {
+		if t.sbSize <= 0 {
 			return 0
 		}
-		return ThinScrollbarSize
+		return t.sbThin
 	}
-	return math.Max(0, ScrollbarSize)
+	return math.Max(0, t.sbSize)
 }
 
 // applyGutters reserves scrollbar space inside the padding box of scroll
@@ -66,7 +88,7 @@ func (l *lctx) applyGutters(b *Box) {
 		return
 	}
 	cs := b.Style
-	sb := scrollbarSize(cs)
+	sb := l.t.scrollbarSize(cs)
 	if sb <= 0 {
 		return
 	}
@@ -91,9 +113,9 @@ func (t *Tree) viewportScrollbarSize() float64 {
 		return 0
 	}
 	if t.Root == nil {
-		return math.Max(0, ScrollbarSize)
+		return math.Max(0, t.sbSize)
 	}
-	return scrollbarSize(t.Root.Style)
+	return t.scrollbarSize(t.Root.Style)
 }
 
 // collectGutters records overflow: auto containers that overflow without
@@ -111,7 +133,7 @@ func (t *Tree) collectGutters() bool {
 			return true
 		}
 		cs := b.Style
-		if scrollbarSize(cs) <= 0 {
+		if t.scrollbarSize(cs) <= 0 {
 			return true
 		}
 		cw, ch := b.clientSize()

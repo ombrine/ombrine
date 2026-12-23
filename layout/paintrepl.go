@@ -14,14 +14,9 @@ import (
 	"browser/layout/fc"
 )
 
-var (
-	ctlBorder = css.Color{R: 118, G: 118, B: 118, A: 255}
-	ctlAccent = css.Color{R: 0, G: 117, B: 255, A: 255}
-	ctlWhite  = css.Color{R: 255, G: 255, B: 255, A: 255}
-	ctlFace   = css.Color{R: 239, G: 239, B: 239, A: 255}
-	ctlTrack  = css.Color{R: 239, G: 239, B: 239, A: 255}
-	ctlGray   = css.Color{R: 169, G: 169, B: 169, A: 255}
-)
+// ctlGray is the placeholder colour without a ::placeholder style; the
+// other native control colours are per color-scheme (colorscheme.go).
+var ctlGray = css.Color{R: 169, G: 169, B: 169, A: 255}
 
 // objectRect computes the destination rect of replaced content with
 // natural size nw×nh inside content box r (object-fit, object-position).
@@ -101,12 +96,24 @@ func (p *painter) paintReplaced(b *Box) {
 			RenderSVG(p.c, b.Node, p.t.r, p.t.res, content)
 		}
 	case replVideo:
-		// No codec is decoded, so the only frame is the poster; without
-		// one the element is transparent (as a browser that cannot play
-		// the source shows it), plus the controls when requested.
+		// the current frame (MediaProvider), else the poster; without
+		// either the element is transparent, plus captions and controls
 		p.clipContent(g)
+		mp, hasMedia := p.t.res.(MediaProvider)
+		var frame image.Image
+		if hasMedia && b.Node != nil {
+			frame = mp.MediaFrame(b.Node)
+		}
 		dst := objectRect(cs, content, r.natW, r.natH)
-		if r.img != nil {
+		if frame != nil {
+			fr := imgRect(frame)
+			if r.vidW > 0 && r.vidH > 0 {
+				dst = objectRect(cs, content, r.vidW, r.vidH)
+			} else {
+				dst = objectRect(cs, content, fr.W(), fr.H())
+			}
+			p.c.DrawImage(frame, fr, dst, smooth)
+		} else if r.img != nil {
 			p.c.DrawImage(r.img, imgRect(r.img), dst, smooth)
 		} else if r.svgDoc != nil && RenderSVGDocument != nil {
 			s := p.deviceScale()
@@ -116,6 +123,9 @@ func (p *painter) paintReplaced(b *Box) {
 					p.c.DrawImage(img, imgRect(img), dst, true)
 				}
 			}
+		}
+		if hasMedia && b.Node != nil && mp.PaintMediaOverlay(p.c, b.Node, content) {
+			return
 		}
 		if b.Node != nil && b.Node.HasAttribute("controls") && content.H() >= 16 {
 			// controls strip with a play symbol
@@ -144,6 +154,12 @@ func (p *painter) paintReplaced(b *Box) {
 		}
 		p.c.FillRect(content, solid(css.Color{R: 255, G: 255, B: 255, A: 255}))
 	case replAudio:
+		if mp, ok := p.t.res.(MediaProvider); ok && b.Node != nil {
+			p.clipContent(g)
+			if mp.PaintMediaOverlay(p.c, b.Node, content) {
+				return
+			}
+		}
 		p.c.FillRect(content, solid(css.Color{R: 241, G: 243, B: 244, A: 255}))
 	case replTextInput:
 		p.clipContent(g)
@@ -158,8 +174,9 @@ func (p *painter) paintReplaced(b *Box) {
 			bw := p.labelWidth(cs, "Choose File") + 12
 			bh := math.Min(content.H(), 21)
 			br := geom.RectXYWH(content.Min.X, content.Min.Y+(content.H()-bh)/2, bw, bh)
-			p.c.Fill(roundRectPath(br, gfx.UniformRadii(2)), gfx.NonZero, solid(ctlFace))
-			p.ring(br, gfx.UniformRadii(2), insetRect(br, edges(1)), gfx.UniformRadii(1), solid(ctlBorder))
+			pal := p.t.ctl(cs)
+			p.c.Fill(roundRectPath(br, gfx.UniformRadii(2)), gfx.NonZero, solid(pal.face))
+			p.ring(br, gfx.UniformRadii(2), insetRect(br, edges(1)), gfx.UniformRadii(1), solid(pal.border))
 			p.textCentered(cs, "Choose File", br, cs.Color)
 			p.textLeft(cs, label, geom.Rect{Min: geom.Pt(br.Max.X+4, content.Min.Y), Max: content.Max}, cs.Color)
 			return
@@ -189,7 +206,7 @@ func (p *painter) paintReplaced(b *Box) {
 		}
 		sw := insetRect(content, edges(2))
 		p.c.FillRect(sw, solid(col))
-		p.ring(sw, gfx.CornerRadii{}, insetRect(sw, edges(1)), gfx.CornerRadii{}, solid(ctlBorder))
+		p.ring(sw, gfx.CornerRadii{}, insetRect(sw, edges(1)), gfx.CornerRadii{}, solid(p.t.ctl(cs).border))
 	case replSelect:
 		p.clipContent(g)
 		if cs.Appearance == css.AppearanceNone {
@@ -450,25 +467,21 @@ func (p *painter) paintCheckbox(b *Box, r geom.Rect) {
 	}
 	box := geom.RectXYWH(r.Min.X+(r.W()-s)/2, r.Min.Y+(r.H()-s)/2, s, s)
 	radii := gfx.UniformRadii(math.Min(2, s/4))
-	accent := accentOf(b.Style)
+	pal := p.t.ctl(b.Style)
+	accent := pal.accentOf(b.Style)
 	if p.checked(b) {
 		p.c.Fill(roundRectPath(box, radii), gfx.NonZero, solid(accent))
+		// Chromium's check mark: (0.2, 0.5) → (0.4, 0.7) → (0.8, 0.2),
+		// 16% of the size wide
 		path := gfx.NewPath()
-		path.MoveTo(box.Min.X+s*0.22, box.Min.Y+s*0.52)
-		path.LineTo(box.Min.X+s*0.42, box.Min.Y+s*0.72)
-		path.LineTo(box.Min.X+s*0.78, box.Min.Y+s*0.3)
-		p.c.Stroke(path, gfx.StrokeStyle{Width: math.Max(1.5, s*0.14), Cap: gfx.ButtCap, Join: gfx.MiterJoin, MiterLimit: 4}, solid(ctlWhite))
+		path.MoveTo(box.Min.X+s*0.2, box.Min.Y+s*0.5)
+		path.LineTo(box.Min.X+s*0.4, box.Min.Y+s*0.7)
+		path.LineTo(box.Min.X+s*0.8, box.Min.Y+s*0.2)
+		p.c.Stroke(path, gfx.StrokeStyle{Width: math.Max(1.5, s*0.16), Cap: gfx.ButtCap, Join: gfx.MiterJoin, MiterLimit: 4}, solid(pal.mark))
 		return
 	}
-	p.c.Fill(roundRectPath(box, radii), gfx.NonZero, solid(ctlWhite))
-	p.ring(box, radii, insetRect(box, edges(1)), gfx.UniformRadii(math.Max(0, radii[0].X-1)), solid(ctlBorder))
-}
-
-func accentOf(cs *css.ComputedStyle) css.Color {
-	if !cs.AccentColor.Auto {
-		return cs.AccentColor.Color
-	}
-	return ctlAccent
+	p.c.Fill(roundRectPath(box, radii), gfx.NonZero, solid(pal.fill))
+	p.ring(box, radii, insetRect(box, edges(1)), gfx.UniformRadii(math.Max(0, radii[0].X-1)), solid(pal.border))
 }
 
 func (p *painter) paintRadio(b *Box, r geom.Rect) {
@@ -477,20 +490,22 @@ func (p *painter) paintRadio(b *Box, r geom.Rect) {
 		return
 	}
 	cx, cy := r.Min.X+r.W()/2, r.Min.Y+r.H()/2
-	accent := accentOf(b.Style)
+	pal := p.t.ctl(b.Style)
+	accent := pal.accentOf(b.Style)
 	circle := func(rad float64) *gfx.Path {
 		path := gfx.NewPath()
 		path.Circle(cx, cy, rad)
 		return path
 	}
 	if p.checked(b) {
+		// Chromium: a 1px accent ring, the gap, a dot of 60% the radius
 		p.c.Fill(circle(s/2), gfx.NonZero, solid(accent))
-		p.c.Fill(circle(s/2-1.5), gfx.NonZero, solid(ctlWhite))
-		p.c.Fill(circle(s/2-3.5), gfx.NonZero, solid(accent))
+		p.c.Fill(circle(math.Max(0, s/2-1)), gfx.NonZero, solid(pal.mark))
+		p.c.Fill(circle(s*0.3), gfx.NonZero, solid(accent))
 		return
 	}
-	p.c.Fill(circle(s/2), gfx.NonZero, solid(ctlBorder))
-	p.c.Fill(circle(s/2-1), gfx.NonZero, solid(ctlWhite))
+	p.c.Fill(circle(s/2), gfx.NonZero, solid(pal.border))
+	p.c.Fill(circle(s/2-1), gfx.NonZero, solid(pal.fill))
 }
 
 func attrFloat(b *Box, name string, def float64) float64 {
@@ -526,7 +541,8 @@ func (p *painter) paintRange(b *Box, r geom.Rect) {
 		t = (val - mn) / (mx - mn)
 	}
 	cy := r.Min.Y + r.H()/2
-	accent := accentOf(b.Style)
+	pal := p.t.ctl(b.Style)
+	accent := pal.accentOf(b.Style)
 	tx := r.Min.X + 8 + (r.W()-16)*t
 	if b.Style.Appearance == css.AppearanceNone {
 		// appearance: none removes the native track (the element's own
@@ -537,12 +553,28 @@ func (p *painter) paintRange(b *Box, r geom.Rect) {
 		p.c.Fill(path, gfx.NonZero, solid(accent))
 		return
 	}
-	th := 4.0
+	// Chromium: an 8px pill track with a 1px border, whatever the box
+	// height; in light mode the value covers the border, in dark mode
+	// the border is drawn over it
+	th := 8.0
 	tr := geom.Rect{Min: geom.Pt(r.Min.X, cy-th/2), Max: geom.Pt(r.Max.X, cy+th/2)}
-	p.c.Fill(roundRectPath(tr, gfx.UniformRadii(2)), gfx.NonZero, solid(ctlTrack))
-	p.ring(tr, gfx.UniformRadii(2), insetRect(tr, edges(1)), gfx.UniformRadii(1), solid(css.Color{R: 178, G: 178, B: 178, A: 255}))
-	filled := geom.Rect{Min: tr.Min, Max: geom.Pt(tx, tr.Max.Y)}
-	p.c.Fill(roundRectPath(filled, gfx.UniformRadii(2)), gfx.NonZero, solid(accent))
+	rad := gfx.UniformRadii(th / 2)
+	ring := func() {
+		p.ring(tr, rad, insetRect(tr, edges(1)), gfx.UniformRadii(th/2-1), solid(pal.trackBorder))
+	}
+	p.c.Fill(roundRectPath(tr, rad), gfx.NonZero, solid(pal.track))
+	if pal == &ctlLight {
+		ring()
+	}
+	if filled := (geom.Rect{Min: tr.Min, Max: geom.Pt(tx, tr.Max.Y)}); !filled.Empty() {
+		p.c.Save()
+		p.c.ClipRect(filled)
+		p.c.Fill(roundRectPath(tr, rad), gfx.NonZero, solid(accent))
+		p.c.Restore()
+	}
+	if pal != &ctlLight {
+		ring()
+	}
 	path := gfx.NewPath()
 	path.Circle(tx, cy, 8)
 	p.c.Fill(path, gfx.NonZero, solid(accent))
@@ -556,17 +588,34 @@ func (p *painter) paintMeter(b *Box, r geom.Rect) {
 	}
 	val := attrFloat(b, "value", mn)
 	t := math.Max(0, math.Min(1, (val-mn)/(mx-mn)))
-	radii := gfx.UniformRadii(math.Min(r.H()/2, 5))
-	p.c.Fill(roundRectPath(r, radii), gfx.NonZero, solid(css.Color{R: 230, G: 230, B: 230, A: 255}))
-	col := css.Color{R: 16, G: 160, B: 16, A: 255}
-	if b.repl.kind == replProgress {
-		col = accentOf(b.Style)
+	// Chromium: a pill half the box height, centred, with a 1px border
+	pal := p.t.ctl(b.Style)
+	col, border := pal.meterGood, pal.meterBorder
+	progress := b.repl.kind == replProgress
+	if progress {
+		col, border = pal.accentOf(b.Style), pal.trackBorder
 	}
-	fr := geom.Rect{Min: r.Min, Max: geom.Pt(r.Min.X+r.W()*t, r.Max.Y)}
+	cy, bh := r.Min.Y+r.H()/2, r.H()/2
+	bar := geom.Rect{Min: geom.Pt(r.Min.X, cy-bh/2), Max: geom.Pt(r.Max.X, cy+bh/2)}
+	if bar.Empty() {
+		return
+	}
+	radii := gfx.UniformRadii(math.Min(bh, bar.W()) / 2)
+	ring := func() {
+		p.ring(bar, radii, insetRect(bar, edges(1)), gfx.UniformRadii(math.Max(0, radii[0].X-1)), solid(border))
+	}
+	p.c.Fill(roundRectPath(bar, radii), gfx.NonZero, solid(pal.track))
+	valueOnTop := progress && pal == &ctlLight // light progress value covers its border
+	if !valueOnTop {
+		defer ring()
+	} else {
+		ring()
+	}
+	fr := geom.Rect{Min: bar.Min, Max: geom.Pt(bar.Min.X+bar.W()*t, bar.Max.Y)}
 	if !fr.Empty() {
 		p.c.Save()
 		p.c.ClipRect(fr)
-		p.c.Fill(roundRectPath(r, radii), gfx.NonZero, solid(col))
+		p.c.Fill(roundRectPath(bar, radii), gfx.NonZero, solid(col))
 		p.c.Restore()
 	}
 }
@@ -588,45 +637,71 @@ func (p *painter) paintScrollbars(b *Box) {
 	pad, _ := paddingBoxClip(b)
 	cw, ch := b.clientSize()
 	sw, sh := math.Max(b.scrollW, cw), math.Max(b.scrollH, ch)
+	pal := p.t.sb(cs) // light or dark (colorscheme.go)
 	if b.sbW > 0 || b.sbH > 0 {
-		p.drawClassicBars(pad, b.sbW, b.sbH, cw, ch, sw, sh, b.scrollX, b.scrollY)
+		p.drawClassicBars(pal, pad, b.sbW, b.sbH, cw, ch, sw, sh, b.scrollX, b.scrollY)
 		return
 	}
 	showY := cs.OverflowY == css.OverflowScroll || (cs.OverflowY == css.OverflowAuto && sh > ch+0.5)
 	showX := cs.OverflowX == css.OverflowScroll || (cs.OverflowX == css.OverflowAuto && sw > cw+0.5)
-	p.drawBars(pad, sw, sh, b.scrollX, b.scrollY, showX, showY)
+	p.drawBars(pal, pad, sw, sh, b.scrollX, b.scrollY, showX, showY)
 }
-
-// Classic scrollbar colors (Chrome's default light theme on Linux).
-var (
-	sbTrack  = css.Color{R: 241, G: 241, B: 241, A: 255}
-	sbThumb  = css.Color{R: 193, G: 193, B: 193, A: 255}
-	sbArrow  = css.Color{R: 80, G: 80, B: 80, A: 255}
-	sbCorner = css.Color{R: 220, G: 220, B: 220, A: 255}
-)
 
 // drawClassicBars paints space-reserving scrollbars in the gutters of the
 // padding box pad: a vertical bar of width vw at the right and a
 // horizontal bar of height hh at the bottom, with arrow buttons.
-func (p *painter) drawClassicBars(pad geom.Rect, vw, hh, cw, ch, sw, sh, sx, sy float64) {
+func (p *painter) drawClassicBars(pal *sbColors, pad geom.Rect, vw, hh, cw, ch, sw, sh, sx, sy float64) {
 	if vw > 0 {
 		track := geom.Rect{Min: geom.Pt(pad.Max.X-vw, pad.Min.Y), Max: geom.Pt(pad.Max.X, pad.Max.Y-hh)}
-		p.classicBar(track, true, ch, sh, sy)
+		p.classicBar(pal, track, true, ch, sh, sy)
 	}
 	if hh > 0 {
 		track := geom.Rect{Min: geom.Pt(pad.Min.X, pad.Max.Y-hh), Max: geom.Pt(pad.Max.X-vw, pad.Max.Y)}
-		p.classicBar(track, false, cw, sw, sx)
+		p.classicBar(pal, track, false, cw, sw, sx)
 	}
 	if vw > 0 && hh > 0 {
-		p.c.FillRect(geom.Rect{Min: geom.Pt(pad.Max.X-vw, pad.Max.Y-hh), Max: pad.Max}, solid(sbCorner))
+		p.c.FillRect(geom.Rect{Min: geom.Pt(pad.Max.X-vw, pad.Max.Y-hh), Max: pad.Max}, solid(pal.corner))
 	}
 }
 
-func (p *painter) classicBar(track geom.Rect, vertical bool, client, total, pos float64) {
+// classicBar paints one space-reserving scrollbar the way Chromium's
+// Fluent scrollbars look: arrow buttons with small triangles, a rounded
+// thumb inset by a fifth of the thickness.
+func (p *painter) classicBar(pal *sbColors, track geom.Rect, vertical bool, client, total, pos float64) {
+	paintClassicBar(p.c, pal, track, vertical, client, total, pos)
+}
+
+// PaintClassicScrollbar paints a space-reserving scrollbar in track
+// exactly as layout paints the viewport's (the engine's compositor
+// repaints the viewport bar off the event loop with it); dark selects
+// the dark palette (Tree.ViewportScrollbarDark).
+func PaintClassicScrollbar(c *gfx.Canvas, track geom.Rect, vertical bool, client, total, pos float64, dark bool) {
+	pal := &sbLight
+	if dark {
+		pal = &sbDark
+	}
+	paintClassicBar(c, pal, track, vertical, client, total, pos)
+}
+
+// PaintOverlayScrollbar paints an overlay (no space reserved) vertical
+// scrollbar of width w at the right of pad as layout does.
+func PaintOverlayScrollbar(c *gfx.Canvas, pad geom.Rect, sh, sy float64, dark bool) {
+	pal := &sbLight
+	if dark {
+		pal = &sbDark
+	}
+	(&painter{c: c}).drawBars(pal, pad, pad.W(), sh, 0, sy, false, true)
+}
+
+// ViewportScrollbarDark reports whether the viewport scrollbars use the
+// dark palette (the root's used color-scheme is dark).
+func (t *Tree) ViewportScrollbarDark() bool { return t.Root != nil && t.usedDark(t.Root.Style) }
+
+func paintClassicBar(c *gfx.Canvas, pal *sbColors, track geom.Rect, vertical bool, client, total, pos float64) {
 	if track.Empty() {
 		return
 	}
-	p.c.FillRect(track, solid(sbTrack))
+	c.FillRect(track, solid(pal.track))
 	thick := track.W()
 	length := track.H()
 	if !vertical {
@@ -635,28 +710,30 @@ func (p *painter) classicBar(track geom.Rect, vertical bool, client, total, pos 
 	btn := math.Min(thick, length/2)
 	// arrow buttons
 	arrow := func(cx, cy float64, dir int) {
-		s := thick * 0.22
+		// a 15px button has a triangle 10px wide and 5px tall
+		s := thick / 3
+		h := thick / 6
 		path := gfx.NewPath()
 		switch dir {
 		case 0: // up
-			path.MoveTo(cx-s, cy+s/2)
-			path.LineTo(cx+s, cy+s/2)
-			path.LineTo(cx, cy-s/2)
+			path.MoveTo(cx-s, cy+h)
+			path.LineTo(cx+s, cy+h)
+			path.LineTo(cx, cy-h)
 		case 1: // down
-			path.MoveTo(cx-s, cy-s/2)
-			path.LineTo(cx+s, cy-s/2)
-			path.LineTo(cx, cy+s/2)
+			path.MoveTo(cx-s, cy-h)
+			path.LineTo(cx+s, cy-h)
+			path.LineTo(cx, cy+h)
 		case 2: // left
-			path.MoveTo(cx+s/2, cy-s)
-			path.LineTo(cx+s/2, cy+s)
-			path.LineTo(cx-s/2, cy)
+			path.MoveTo(cx+h, cy-s)
+			path.LineTo(cx+h, cy+s)
+			path.LineTo(cx-h, cy)
 		case 3: // right
-			path.MoveTo(cx-s/2, cy-s)
-			path.LineTo(cx-s/2, cy+s)
-			path.LineTo(cx+s/2, cy)
+			path.MoveTo(cx-h, cy-s)
+			path.LineTo(cx-h, cy+s)
+			path.LineTo(cx+h, cy)
 		}
 		path.Close()
-		p.c.Fill(path, gfx.NonZero, solid(sbArrow))
+		c.Fill(path, gfx.NonZero, solid(pal.arrow))
 	}
 	if btn >= 6 {
 		if vertical {
@@ -667,7 +744,8 @@ func (p *painter) classicBar(track geom.Rect, vertical bool, client, total, pos 
 			arrow(track.Max.X-btn/2, track.Min.Y+thick/2, 3)
 		}
 	}
-	avail := length - 2*btn
+	inset := math.Round(thick / 5) // 3px in a 15px bar
+	avail := length - 2*btn - 2*inset
 	if total <= client+0.5 || avail < 10 {
 		return // nothing to scroll: no thumb
 	}
@@ -676,20 +754,22 @@ func (p *painter) classicBar(track geom.Rect, vertical bool, client, total, pos 
 	if total > client {
 		off = (avail - tl) * pos / (total - client)
 	}
-	inset := 2.0
 	var thumb geom.Rect
 	if vertical {
-		thumb = geom.RectXYWH(track.Min.X+inset, track.Min.Y+btn+off, thick-2*inset, tl)
+		thumb = geom.RectXYWH(track.Min.X+inset, track.Min.Y+btn+inset+off, thick-2*inset, tl)
 	} else {
-		thumb = geom.RectXYWH(track.Min.X+btn+off, track.Min.Y+inset, tl, thick-2*inset)
+		thumb = geom.RectXYWH(track.Min.X+btn+inset+off, track.Min.Y+inset, tl, thick-2*inset)
 	}
-	p.c.FillRect(thumb, solid(sbThumb))
+	if thumb.Empty() {
+		return
+	}
+	rad := math.Min(thumb.W(), thumb.H()) / 2
+	c.Fill(roundRectPath(thumb, gfx.UniformRadii(rad)), gfx.NonZero, solid(pal.thumb))
 }
 
-func (p *painter) drawBars(pad geom.Rect, sw, sh, sx, sy float64, showX, showY bool) {
+func (p *painter) drawBars(pal *sbColors, pad geom.Rect, sw, sh, sx, sy float64, showX, showY bool) {
 	cw, ch := pad.W(), pad.H()
-	thumbCol := css.Color{R: 0, G: 0, B: 0, A: 110}
-	trackCol := css.Color{R: 0, G: 0, B: 0, A: 18}
+	thumbCol, trackCol := pal.overlayThumb, pal.overlayTrack
 	if showY && ch > 2*scrollbarW {
 		track := geom.Rect{Min: geom.Pt(pad.Max.X-scrollbarW, pad.Min.Y), Max: geom.Pt(pad.Max.X, pad.Max.Y)}
 		p.c.FillRect(track, solid(trackCol))
@@ -732,15 +812,16 @@ func (p *painter) paintViewportScrollbars() {
 		showY = true
 	}
 	pad := geom.RectXYWH(0, 0, t.vp.W, t.vp.H)
+	pal := t.sb(cs) // the root's color-scheme (colorscheme.go)
 	if t.vsb > 0 {
-		p.drawClassicBars(pad, t.vsb, 0, cvw, cvh, t.docW, t.docH, t.scrollX, t.scrollY)
+		p.drawClassicBars(pal, pad, t.vsb, 0, cvw, cvh, t.docW, t.docH, t.scrollX, t.scrollY)
 		if showX {
-			p.drawBars(geom.RectXYWH(0, 0, cvw, cvh), t.docW, t.docH, t.scrollX, t.scrollY, true, false)
+			p.drawBars(pal, geom.RectXYWH(0, 0, cvw, cvh), t.docW, t.docH, t.scrollX, t.scrollY, true, false)
 		}
 		return
 	}
 	if !showX && !showY {
 		return
 	}
-	p.drawBars(pad, t.docW, t.docH, t.scrollX, t.scrollY, showX, showY)
+	p.drawBars(pal, pad, t.docW, t.docH, t.scrollX, t.scrollY, showX, showY)
 }

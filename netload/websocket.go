@@ -99,6 +99,12 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 	if u.Hostname() == "" {
 		return nil, ErrInvalidURL
 	}
+	if l.Blocker != nil {
+		br := Request{URL: u, Initiator: wr.Initiator, TopLevel: wr.TopLevel}
+		if l.blocked(ctx, &br, u, BlockWebSocket) {
+			return nil, fmt.Errorf("%w: %s", ErrBlockedByClient, u.Redacted())
+		}
+	}
 	// The host and path go into a raw request line and Host header:
 	// callers may pass a *url.URL that net/url accepted with spaces or
 	// controls in it (ParseURL never produces one).
@@ -209,6 +215,9 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 	b.WriteString("Sec-WebSocket-Version: 13\r\n")
 	b.WriteString("Origin: " + headerSafe(origin) + "\r\n")
 	b.WriteString("User-Agent: " + headerSafe(ua) + "\r\n")
+	if l.GPC != nil && l.GPC() {
+		b.WriteString("Sec-GPC: 1\r\n")
+	}
 	if len(wr.Protocols) > 0 {
 		b.WriteString("Sec-WebSocket-Protocol: " + headerSafe(strings.Join(wr.Protocols, ", ")) + "\r\n")
 	}

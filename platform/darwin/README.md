@@ -27,6 +27,8 @@ see "Verification status" below.
 | `app_darwin.go` | darwin | `RunMain`, main-thread dispatch (`dispatch_async_f`/`dispatch_sync_f` on `_dispatch_main_q`), NSApplication subclass, app delegate, main menu |
 | `window_darwin.go` | darwin | `Open`, `Window` methods (Present, Size, title, cursor, clipboard, fullscreen, icon, IME rect), geometry/scale tracking |
 | `view_darwin.go` | darwin | NSView subclass (drawRect:, mouse, scroll, keys, NSTextInputClient, Edit actions) and NSWindowDelegate callbacks |
+| `a11y_map.go` | none | NSAccessibility bridge logic: exposed/flattened a11y nodes, parent/children across grafted trees, roles/subroles/role descriptions, AXValue, hit testing, focus, UTF-16 text ranges, event → notification mapping (tested in `a11y_map_test.go`) |
+| `a11y_darwin.go` | darwin | `Window.SetAccessibility(hub, appName)`: `BrowserGoAXElement` (NSAccessibilityElement subclass) per node, content-view `accessibilityChildren`/`HitTest:`/`FocusedUIElement`, actions, notifications from hub events |
 | `draw_darwin.go` | darwin | CGImage creation from the backing store, drawing into the view's CGContext |
 | `main_darwin_test.go`, `headless_darwin_test.go`, `gui_darwin_test.go` | darwin | tests to run on a Mac (see below) |
 | `cmd/macdemo` | none | manual test program (also runs on X11/Wayland/Windows) |
@@ -215,6 +217,11 @@ virtual-hardware level, so AppKit saw ordinary HID events):
 * fullscreen in and out via View → Enter Full Screen (⌃⌘F) and
   `SetFullscreen`, including requests made during the animation;
 * red close button → CloseEvent; ⌘Q → CloseEvent → clean exit.
+* re-checked 2026-12-23 with the full browser (macOS 26.7, x86_64, scale 1):
+  https page loads, Kotoeri inline preedit with the candidate window at the
+  caret, live resize by dragging the window corner (no garbage while
+  dragging), `[NSLocale preferredLanguages]` (fr-FR gives
+  navigator.languages `fr-FR,fr,en-US,en` and fr-FR Intl/date formats).
 
 Fixed during that testing: fullscreen exit while the animation ran,
 duplicate mouse moves (`setAcceptsMouseMovedEvents:`), dead-key keyUp
@@ -231,8 +238,7 @@ Still unverified:
 * **Retina** (scale 2): device-pixel sizing, `viewDidChangeBackingProperties`
   and moving a window between screens of different scale (the 2x drawing
   path is covered headlessly by `TestHeadlessDrawStoreFlipped`).
-* Live resize by dragging the window edge (programmatic resize and
-  fullscreen resize are verified), trackpad gesture phases/momentum,
+* Trackpad gesture phases/momentum (the VM only injects wheel notches),
   press-and-hold accent menu, other input methods (Chinese, Korean).
 
 Set `BROWSER_DARWIN_DEBUG_IME=1` to trace every NSTextInputClient call on

@@ -178,7 +178,7 @@ func (bd *builder) prebuilt(c *dom.Node, cs *css.ComputedStyle, parent *Box) *Bo
 	if ob == nil || ob.clean != p.stamp || ob.prebuilt == p.stamp || ob.src != cs || ob.Style == nil {
 		return nil
 	}
-	if ob.nsub <= 0 || ob.vol != 0 || c == bd.body || c.IsHTMLElement("body") || cs.Display.Outer == css.DisplayOuterInternal {
+	if ob.nsub <= 0 || ob.vol&^volItem != 0 || c == bd.body || c.IsHTMLElement("body") || cs.Display.Outer == css.DisplayOuterInternal {
 		return bd.deepen(c, cs, ob)
 	}
 	switch ob.kind {
@@ -186,8 +186,14 @@ func (bd *builder) prebuilt(c *dom.Node, cs *css.ComputedStyle, parent *Box) *Bo
 	default:
 		return bd.deepen(c, cs, ob) // inline boxes may have continuations; internal boxes
 	}
-	if parent.depth+1+int(ob.hsub) > maxBoxDepth || bd.nboxes+int(ob.nsub) > maxBoxes {
+	if int(parent.depth)+1+int(ob.hsub) > maxBoxDepth || bd.nboxes+int(ob.nsub) > maxBoxes {
 		return bd.deepen(c, cs, ob)
+	}
+	if ob.vol&volItem != 0 {
+		// a list item: its counter changes, as building it applies them
+		// (nothing inside it uses or changes the counters: volList)
+		bd.counters.enter(c, cs, bd)
+		bd.counters.leave(c)
 	}
 	ob.oldPar, ob.oldInline = ob.Parent, ob.inline
 	ob.prebuilt = p.stamp
@@ -256,6 +262,11 @@ const (
 	// borders come from their neighbours (resolved by the table's layout),
 	// so they are not reused unless the whole table is
 	volCollapse
+	// (the root only) a list item whose boxes do not depend on its
+	// ordinal (its marker is none, a string or a bullet): reused, the
+	// builder replays its list-item counter changes (prebuilt); for
+	// its ancestors it is volList
+	volItem
 )
 
 // Box.sflags bits: what a subtree contains (subStats).
@@ -314,13 +325,13 @@ func (t *Tree) subStats(b *Box, depth int) {
 		if k.hsub >= h {
 			h = k.hsub + 1
 		}
-		vol |= k.vol &^ volListRoot // the scope of a child list ends with b
+		vol |= kidVol(k.vol) // the scope of a child list ends with b
 		fl |= k.sflags
 	}
 	if m := b.marker; m != nil {
 		t.subStats(m, depth+1)
 		n += m.nsub
-		vol |= m.vol &^ volListRoot
+		vol |= kidVol(m.vol)
 		fl |= m.sflags
 	}
 	if self&volListRoot != 0 {
@@ -330,6 +341,30 @@ func (t *Tree) subStats(b *Box, depth int) {
 		vol &^= volCollapse // the table resolves its collapsed borders itself
 	}
 	b.nsub, b.hsub, b.vol, b.sflags = n, h, vol, fl
+}
+
+// kidVol is what a child's vol bits make of its parent's: the scope of
+// a list ends with it, and a reusable list item (volItem) is one the
+// parent's reuse would have to replay (volList).
+func kidVol(v uint8) uint8 {
+	v &^= volListRoot
+	if v&volItem != 0 {
+		v = v&^volItem | volList
+	}
+	return v
+}
+
+// ordinalFree reports list-style-type values whose marker does not
+// depend on the list item's ordinal (markerText).
+func ordinalFree(lt css.CounterStyleRef) bool {
+	if lt.None || lt.IsString {
+		return true
+	}
+	switch lt.Name {
+	case "disc", "circle", "square", "disclosure-open", "disclosure-closed", "none":
+		return true
+	}
+	return false
 }
 
 // replStable reports replaced boxes that the builder builds from the
@@ -418,7 +453,11 @@ func boxVolatile(b *Box) uint8 {
 		len(cs.CounterIncrement) == 1 && cs.CounterIncrement[0].Name != "list-item" {
 		return volAny
 	}
-	if cs.Display.ListItem || len(cs.CounterIncrement) > 0 {
+	switch {
+	case cs.Display.ListItem && ordinalFree(cs.ListStyleType) &&
+		(len(cs.CounterIncrement) == 0 || cs.CounterIncrement[0].Name == "list-item"):
+		v |= volItem
+	case cs.Display.ListItem || len(cs.CounterIncrement) > 0:
 		v |= volList
 	}
 	if cs.Display.ListItem && cs.ListStyleImage != nil {

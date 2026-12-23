@@ -330,7 +330,7 @@ func (tl *Timeline) overlay(st *elemState, base *css.ComputedStyle) *css.Compute
 	if st.base == base {
 		return st.animated
 	}
-	out := base.Clone()
+	out := base.CloneSharedRare()
 	for _, p := range st.props {
 		css.CopyProperty(p, st.animated, out)
 	}
@@ -604,7 +604,7 @@ func (tl *Timeline) compose(n *dom.Node, st *elemState) bool {
 		st.props, st.animated, st.inher, st.live = nil, nil, false, false
 		return len(oldProps) > 0
 	}
-	out := base.Clone()
+	out := base.CloneSharedRare()
 	var props []string
 	var seen map[string]bool
 	add := func(p string) {
@@ -1320,7 +1320,7 @@ func (a *animation) composite(name string, cs *css.ComputedStyle, kf *css.Keyfra
 	if op == css.CompositeReplace {
 		return cs
 	}
-	out := cs.Clone()
+	out := cs.CloneSharedRare()
 	css.CompositeProperty(name, under, cs, out, op)
 	return out
 }

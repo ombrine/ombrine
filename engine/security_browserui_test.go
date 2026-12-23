@@ -348,6 +348,7 @@ func TestFormResubmissionInterstitial(t *testing.T) {
 	if !strings.HasPrefix(link, "about:resubmit?token=") {
 		t.Fatalf("continue link %q", link)
 	}
+	waitInputDelay(t, tp)
 	tp.click("continue")
 	tp.waitFor("resubmitted", func(d *Doc) bool { return d.Document().Title() == "done" })
 	if posts() != 2 {

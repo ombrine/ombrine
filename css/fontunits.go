@@ -34,6 +34,7 @@ func (f *fontUnits) ratios() FontRatios {
 	if !f.done {
 		f.done = true
 		f.e.fontUnitsUsed = true
+		f.e.elemDeps |= depFontUnits // (matchcache.go)
 		r := f.e.FontRatios(f.cs)
 		ok := func(v float64) bool { return v > 0 && v < 10 && !math.IsInf(v, 0) }
 		if !ok(r.Ex) {

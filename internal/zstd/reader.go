@@ -55,6 +55,11 @@ func NewReader(r io.Reader, o Options) *Reader {
 	return z
 }
 
+// SetLimit changes the output cap (a navigation response that turned
+// into a download, netload.Stream.ContinueAsDownload); it never lowers
+// the cap below what was already produced.
+func (z *Reader) SetLimit(maxOutput int64) { z.d.maxOut = max(maxOutput, z.d.total(), 0) }
+
 // Read implements io.Reader. Input cut short inside a frame fails with
 // an error matching both ErrTruncated and io.ErrUnexpectedEOF, after the
 // blocks decoded before the cut were returned.

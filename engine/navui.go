@@ -178,20 +178,37 @@ body{font-family:sans-serif;background:#f5f5f7;color:#222;margin:0}
 .box{max-width:640px;margin:12vh auto;padding:32px;background:#fff;border-radius:8px;box-shadow:0 1px 4px rgba(0,0,0,.15)}
 h1{font-size:22px;margin:0 0 12px} p{line-height:1.5} code{word-break:break-all;color:#555}
 a.btn{display:inline-block;margin-top:12px;padding:8px 18px;background:#1a73e8;color:#fff;border-radius:4px;text-decoration:none}
-</style></head><body><div class="box"><h1>Confirm Form Resubmission</h1>
+` + internalDarkCSS + `</style></head><body><div class="box"><h1>Confirm Form Resubmission</h1>
 <p>This page needs data that you entered earlier. You can send this data again, but by doing so you will repeat any action this page previously performed.</p>
 <p><code>` + html.EscapeString(u.Redacted()) + `</code></p>
 <p><a class="btn" href="about:resubmit?token=` + p.sec.resubToken + `">Continue</a></p></div></body></html>`
 }
 
+// interstitialInputDelay is the input protection of the browser's own
+// interstitial pages (the content-blocking block page, form
+// resubmission): their action needs a user activation made at least
+// this long after the page was first shown, so the second click of a
+// double click, or a click timed by the page that caused the
+// interstitial, cannot land on its button (like Chromium's
+// InputEventActivationProtector, 500 ms, on prompts and bubbles).
+const interstitialInputDelay = 500 * time.Millisecond
+
+// activationAfterShown reports whether ds has transient activation from
+// an input event that came interstitialInputDelay or more after ds was
+// first shown.
+func (ds *docState) activationAfterShown() bool {
+	return ds != nil && !ds.shownAt.IsZero() && ds.hasTransientActivation() &&
+		ds.lastActivation.Sub(ds.shownAt) >= interstitialInputDelay
+}
+
 // resubmitAction handles the interstitial's "Continue" link: only the
 // interstitial document itself, while it is current, with transient user
-// activation and the unused token may trigger the POST, which then runs
+// activation (activationAfterShown) and the unused token may trigger the POST, which then runs
 // as a reload of the entry initiated by the document that first sent it.
 func (p *Page) resubmitAction(req navRequest, u *url.URL) {
 	ds := req.source
 	ok := ds != nil && ds == p.cur && ds == p.sec.resubDoc && p.sec.resubToken != "" &&
-		u.Query().Get("token") == p.sec.resubToken && ds.hasTransientActivation() &&
+		u.Query().Get("token") == p.sec.resubToken && ds.activationAfterShown() &&
 		p.histIdx >= 0 && p.histIdx < len(p.hist) && p.hist[p.histIdx].docGen == ds.gen &&
 		p.hist[p.histIdx].method == "POST"
 	if !ok {

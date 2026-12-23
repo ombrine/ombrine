@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<title>audio seek and play</title>
+<script src="medialog.js"></script>
+<script>
+var R = {steps: []};
+var a = new Audio();
+a.muted = true;
+var log = mediaLog(a, []);
+R.log = log;
+a.preload = 'auto';
+a.addEventListener('canplaythrough', function () {
+  if (R.steps.length) return;
+  R.steps.push('ready');
+  log.push('--seek');
+  a.currentTime = 0.5;
+  R.seekSync = [a.seeking, a.currentTime, a.readyState].join();
+  a.addEventListener('seeked', function () {
+    R.steps.push('seeked');
+    R.afterSeek = snapshot(a);
+    log.push('--play');
+    a.play().then(function () {
+      R.steps.push('resolved:' + a.paused);
+      a.addEventListener('ended', function () {
+        R.ended = snapshot(a);
+        R.steps.push('ended');
+      }, {once: true});
+    }, function (e) { R.steps.push('rejected:' + e.name); });
+  }, {once: true});
+});
+a.src = 'tone.webm';
+</script>

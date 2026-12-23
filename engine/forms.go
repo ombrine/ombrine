@@ -16,6 +16,9 @@ func (ds *docState) activation(target *dom.Node, ev *dom.Event) {
 	if ds.unloaded || target == nil {
 		return
 	}
+	if ds.pdf != nil && ev.IsTrusted && ds.pdf.onClick(target) { // viewer toolbar (pdfview.go)
+		return
+	}
 	newTab := false
 	if d, ok := ev.Detail.(*MouseDetail); ok {
 		newTab = d.Ctrl || d.Meta || d.Button == 1
@@ -30,6 +33,12 @@ func (ds *docState) activation(target *dom.Node, ev *dom.Event) {
 	}
 	switch {
 	case target.IsHTMLElement("a") || target.IsHTMLElement("area") || target.IsSVG() && target.LocalName == "a":
+		if d, ok := ev.Detail.(*MouseDetail); ok && ev.IsTrusted && d.Alt && !d.Ctrl && !d.Meta && d.Button == 0 {
+			// Alt+click saves the link target (downloads.go)
+			if href := linkHref(target); href != "" && ds.linkDownload(target, href, "", true) {
+				return
+			}
+		}
 		ds.followLink(target, newTab)
 	case target.IsHTMLElement("input"):
 		switch target.InputType() {
@@ -100,6 +109,9 @@ func (ds *docState) followLink(n *dom.Node, newTab bool) {
 	href := linkHref(n)
 	if href == "" {
 		return
+	}
+	if name, ok := downloadAttr(n); ok && ds.linkDownload(n, href, name, false) {
+		return // downloads.go
 	}
 	// the link's target (frame name, _parent, _top, ...) selects the
 	// browsing context; the navigation carries this document as its
@@ -179,6 +191,9 @@ func (ds *docState) resetForm(form *dom.Node) {
 
 // implicitSubmit handles Enter in a single-line text field.
 func (ds *docState) implicitSubmit(field *dom.Node) {
+	if ds.pdf != nil && ds.pdf.onEnter(field) { // viewer page/zoom boxes (pdfview.go)
+		return
+	}
 	if fa, ok := ds.win.(formActivator); ok {
 		fa.ImplicitSubmission(field)
 		return
@@ -346,6 +361,7 @@ func (ds *docState) submitForm(form, submitter *dom.Node, fromScript bool) {
 			return
 		}
 	}
+	ds.afPageNavigated() // password manager (autofill.go)
 	action := strings.TrimSpace(attr("formaction", "action"))
 	base := ds.baseURL()
 	enc := netload.OutputEncoding(ds.doc.CharacterSet) // accept-charset is not consulted here

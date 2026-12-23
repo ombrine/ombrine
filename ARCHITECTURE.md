@@ -33,13 +33,35 @@ images, fonts, network data) is parsed by memory-safe Go code.
 | `gfx` | 1 | 2D vector rasterizer (paths, AA fill, stroke, gradients, patterns, clip, compositing); DecodeImage wraps imagecodec |
 | `imagecodec` | 1 | Our own PNG/APNG, JPEG, GIF, WebP, BMP, ICO decoders + own inflate (no stdlib/x decoders); strict limits, fuzzed |
 | `gfx/text` | 1 | Font loading (own hardened sfnt parser in gfx/text/sfnt), glyph outlines → gfx paths, shaping, line metrics |
+| `gfx/pdf` | printing | PDF writer: a page's vector-mode gfx.Canvas (gfx/vector.go) becomes PDF content: paths, clips, transparency groups, shadings, images (JPEG passthrough, Flate + SMask), text with subset embedded fonts (TrueType glyf / CFF → CID-keyed, Type 3 fallback) and ToUnicode CMaps, link annotations; raster fallback for what PDF cannot express |
+| `pdfread` | pdfview | PDF parser for hostile files: lexer/objects, xref tables and streams, incremental updates, object streams, broken-file recovery (object scan), bounded reference depth and cycle detection; filters (Flate, LZW, ASCII85/Hex, RunLength, predictors; DCT/JPX handed to the image decoders, CCITT and JBIG2 in subpackages); standard security handler (RC4, AES-128/256, user/owner password); page tree, destinations, outlines, link annotations (no JavaScript, Launch or other actions are ever represented); content stream tokenizer with inline images; `Budget` (ops, decoded bytes, pixels, fonts, deadline, interrupt) |
+| `pdfread/ccitt`, `pdfread/jbig2`, `pdfread/jpx` | pdfview | Bounded decoders: CCITT G3/G4 fax, JBIG2 (generic, refinement, text, halftone regions), JPEG 2000 (J2K/JP2 codestreams, the PDF subset); output caps checked before allocation, fuzzed |
+| `pdffont` | pdfview | PDF font programs: Type 1 (eexec, charstrings), bare CFF (CID-keyed too) and TrueType glyph outlines as sfnt segments, built-in encodings and the Adobe Glyph List; bounded charstring interpreters |
+| `pdfrender` | pdfview | PDF page renderer onto gfx.Canvas: graphics state, paths, clipping, text (simple/CID/Type 3 fonts via pdffont, substitutes via gfx/text, ToUnicode/CMaps), images and inline images, colour spaces (Device*, ICCBased approximated, Lab, Indexed, Separation/DeviceN with bounded PostScript calculator functions), shadings 1–7, tiling/shading patterns, transparency groups, soft masks, blend modes, annotation appearance streams; text extraction with positions; every render charged to a pdfread.Budget |
 | `netload` | 1 | Resource loading: http(s), file, data:, about:; cookies; charset sniffing |
 | `internal/brotli`, `internal/zstd` | netload | Pure-Go Brotli (copy of gfx/text's, plus an incremental Reader) and Zstandard (RFC 8878, whole-buffer and incremental Reader) decoders with output/window caps |
 | `internal/whatwgurl` | netload | The single WHATWG URL parser: basic URL parser with state overrides, host parser (IPv4/IPv6/opaque, UTS #46 domain to ASCII), serializer, origins, URL API setters, x-www-form-urlencoded; `NetURL` converts records to `*url.URL`. netload.Resolve, dom base URLs and the URL/Location/hyperlink bindings all use it |
 | `internal/urlpattern` | netload | URLPattern (tokenizer, pattern parser, constructor string parser, canonicalization via whatwgurl, matching with js/regexp under step limits); bound in webapi/urlpattern.go |
+| `internal/ipp` | printing | Pure-Go IPP/1.1 client (RFC 8010 encoding, bounded decoder) for the local CUPS server over its unix socket or port 631: list printers, Print-Job of PDFs, job state; Linux real-printer output of the print dialog |
 | `internal/gctune` | memory | Process GC policy for `cmd/browser`: heap-goal floor (GOGC raised while the live heap is small: faster start-up), soft memory limit at 70% of RAM, idle release of free heap pages; GOGC/GOMEMLIMIT env override |
-| `profile` | netload | On-disk user profile: persistent cookies, HSTS, HTTP disk cache, localStorage, history, bookmarks; in-memory private mode |
+| `internal/appdirs` | profile | Default per-OS directories: profile (XDG data / `~/Library/Application Support` / `%LOCALAPPDATA%`), disk cache (XDG cache / `~/Library/Caches` / `%LOCALAPPDATA%`), the older `~/.local/share` profile location (migrated by `profile.Open`) and the protected roots of netload's file: policy; stdlib only |
+| `profile` | netload | On-disk user profile: persistent cookies, HSTS, HTTP disk cache, localStorage, history, bookmarks, settings and per-site settings (prefs.go: typed Prefs, change subscription; about:settings sections register with engine.RegisterSettingsSection), session restore; in-memory private mode |
+| `profile/vault` | passwords | Encrypted password and address store in the profile (`passwords.vault`): AES-256-GCM over the whole JSON payload with a random data key, wrapped by the OS keyring (`Protector`), by a PBKDF2-SHA256 primary password, or stored with consent as plaintext; tamper/corruption → Broken (never overwritten until Reset); Chromium origin matching (exact, PSL, http→https upgrade), Chrome-format CSV import/export, `passwordrules` password generation; private profiles never save |
+| `platform/keyring` | passwords | OS keyring as a `vault.Protector`: Secret Service over D-Bus (platform/internal/dbus; dh-ietf1024-sha256-aes128-cbc-pkcs7 or plain sessions), DPAPI (Windows, syscall), Keychain (macOS, platform/darwin via purego); `$BROWSER_KEYRING=none` disables |
+| `contentblock` | adblock | Ad and tracker blocking: ABP/uBO filter parser and token-indexed matcher (network rules with options, `$document`/`$elemhide` exceptions, cosmetic `##`/`#@#`), compact binary cache, filter list catalog/downloads/updates kept in the profile (`Service`, a `netload.Blocker`), per-page state (`Page`: counts, per-site switch) and per-document cosmetic sheets (`Cosmetic`) |
+| `download` | downloads | Downloads (Chromium rules): `Manager` (start from a request or take over a navigation's response stream, `.crdownload` temp file opened O_EXCL\|O_NOFOLLOW, finalize by link/rename, Range+If-Range resume and automatic resume, pause/cancel/retry, concurrency cap, disk-space checks, dangerous/insecure download warnings with Keep/Discard, multiple-automatic-downloads limiter, history in the profile, memory only in private mode, never written outside the chosen dir or into the profile), Content-Disposition (RFC 6266/5987) parser, filename suggestion and sanitizing, dedup " (1)", OS Downloads folder |
+| `spell` | spellcheck | Hunspell-compatible spell checker: .aff/.dic parser (PFX/SFX with conditions and cross product, flag types, AF/AM aliases, compounding, KEEPCASE/FORBIDDENWORD/NOSUGGEST/NEEDAFFIX/ONLYINCOMPOUND, ICONV/OCONV, REP/MAP/KEY/TRY, BREAK, CHECKSHARPS), ranked suggestions (edits, REP/MAP, keyboard proximity, n-gram), UAX #29 word ranges skipping URLs/emails/acronyms/words with digits, `Checker` over several dictionaries plus personal/ignored words, `Manager` (pinned LibreOffice dictionary catalog with SHA-256, downloads into `<profile>/Dictionaries`, system Hunspell dirs, memory only in private mode, "Custom Dictionary.txt"); engine draws markers (engine/spellcheck.go), ui owns the manager and the context menu (ui/spellcheck.go) |
+| `platform/shell` | downloads | OS file integration without os/exec: show in folder / open with the default handler (D-Bus FileManager1 and OpenURI portal on Linux, ShellExecuteW/SHOpenFolderAndSelectItems on Windows, NSWorkspace via platform/darwin), mark of the web (user.xdg.origin.url xattr, Zone.Identifier ADS, com.apple.quarantine); refuses executables |
 | `platform` | 1 | Window abstraction; `platform/x11` (pure-Go X11 wire protocol), `platform/headless` |
+| `a11y` | a11y | Accessibility model shared by producers and platform bridges: Chromium-named roles, states, `Node` snapshots, `Update` batches with events, thread-safe `Mirror` per tree, `Hub` (chrome tree + grafted per-tab trees, Active only while an assistive technology listens), hypertext/text-boundary helpers; depends on internal/geom only |
+| `a11y/axtree` | a11y | Builds a page's accessibility tree from dom + style + layout (HTML-AAM, ARIA 1.2, accname 1.2, Chromium inclusion rules), incrementally from mutation/state/style-change logs with bounded work; driven by engine/a11y.go; checked against Chromium by `cmd/oracle -a11y` |
+| `platform/atspi` | a11y | Linux/BSD AT-SPI2 bridge: finds the accessibility bus via org.a11y.Bus, embeds in the registry, serves a Hub as AT-SPI objects (Accessible, Application, Component, Action, Text, EditableText, Value, Selection, Hyperlink, Hypertext, Document, Collection) and emits events, over platform/internal/dbus; Windows UIA lives in platform/windows (uia_*.go), macOS NSAccessibility in platform/darwin (a11y_*.go) |
+| `platform` audio | audio | `platform.OpenAudio` → `AudioStream` (float32 Write with backpressure, Position clock for A/V sync, cork/flush/drain, loss detection); `platform/pulse` (pure-Go PulseAudio native protocol, also PipeWire), WASAPI (`platform/windows`), AudioQueue (`platform/darwin`), `platform/headless` silent/recording streams; `OpenAudioOrSilent` fallback |
+| `media/container/{mp4,webm}`, `media/codec/video/...` | video | MP4/fMP4 and WebM/Matroska demuxers + MSE segment parsers; `video.Decoder` (frames: planar YUV 8/10/12-bit, pooled, `Release`), registry with `Caps` and RFC 6381 codec-string parsing, parallel YUV->RGBA (`ToRGBA`, `ToRGBAScaled`; BT.601/709/2020, limited/full); decoders `vp9` (profiles 0-3, tile/row-pipelined threads; DSP in `vp9/internal/{itx,lf,ipred,mc}`) and `av1` (adapter over `imagecodec/av1video`, the AVIF AV1 decoder extended with inter frames, film grain, tile/post-filter threads). Contracts in media/README.md |
+| `media/codec/audio/...` | audio | Pure-Go audio decoders (opus, aac incl. SBR/PS, vorbis, mp3, flac, pcm) behind `audio.Decoder` (interleaved float32, WAVE channel order); `resample` (polyphase sinc), `mix` (Chromium channel mixing), `stretch` (WSOLA tempo); audio-only containers `media/container/{ogg,adts,mp3,flac,wav}` |
+| `media/webaudio` | audio | Web Audio rendering engine (graph, AudioParam automation, nodes, offline/real-time rendering, decodeAudioData); JS bindings in `webapi/webaudio.go` |
+| `media` (core) | media pipeline | Shared media types (`Track`, `Sample`, `Ranges`, `ContainerFormat` registry with demuxers and MSE segment parsers); `media/all` blank-imports every container and codec; `media/support` (canPlayType/isTypeSupported tables, Chromium answers), `media/webvtt` (WebVTT parser and cue text DOM), `media/mse` (MSE coded frame processing, track buffers, eviction, Chromium quotas), `media/pipeline` (per-element player: progressive and MSE sources, off-loop demux/decode workers, audio clock, late-frame dropping, playbackRate, seek preroll, readiness), `media/controls` (Chromium-like default controls: paint + hit test) |
+| `webapi` media | media pipeline | HTMLMediaElement state machine (`webapi/media.go`: networkState/readyState, events, autoplay policy, preload, seeking, play promises, page lifecycle), MediaSource/SourceBuffer/ManagedMediaSource (`media_mse.go`), text tracks and VTTCue (`media_tracks.go`), Media Session, MediaCapabilities, EME stub (`media_misc.go`); engine glue in `engine/media.go` (frames to layout via `layout.MediaProvider`, controls input, keyboard shortcuts, fullscreen) and `engine/media_audio.go` (audible callback, tab mute) |
 | `style` | done | dom↔css glue: css.Element wrapper, querySelector hook, sheet collection, cached ComputedStyle per node |
 | `xml` | 2 | Own XML parser → dom.Document (SVG files, XHTML); no DTD/entity expansion beyond predefined |
 | `layout` | 2 | Box tree, block/inline/float/positioned/flex/grid/table layout, display list painting |
@@ -50,6 +72,7 @@ images, fonts, network data) is parsed by memory-safe Go code.
 | `cmd/browser` | 3 | GUI browser (X11) and `-headless -o out.png URL` screenshot mode |
 | `internal/wpt`, `cmd/wpt` | test | web-platform-tests runner: pure-Go wptserve substitute, testharness/reftest/crashtest harness on headless `engine` pages, expectations in `testdata/wpt/` (see testdata/wpt/README.md); developer tool, linux-only, never linked into the browser |
 | `internal/perfbench`, `cmd/perfbench` | perf | speed comparison with Chromium: record/replay of real sites and named scenarios (amazon-search), per-phase CPU (engine.Tracer spans, pprof), public benchmarks; developer tool, linux-only, may use os/exec like internal/oracle, never linked into the browser; data in ~/.cache/perfbench |
+| `internal/printoracle`, `cmd/printoracle` | printing | print fragmentation oracle: prints testdata/print cases with our engine (Page.PrintToPDF) and Chromium (CDP Page.printToPDF), reads both PDFs back with its own minimal text-position extractor, compares page counts and the first/last line of every page; expectations recorded from Chromium in testdata/print/expect; developer tool, the Chromium/poppler parts linux-only (os/exec like internal/oracle), never linked into the browser |
 
 ## Contracts
 
@@ -220,6 +243,7 @@ func ParseSelector(src string) (SelectorList, error); func (s SelectorList) Matc
 type Engine struct{...}  // holds UA sheet + author sheets, media environment, rule hash index
 func NewEngine(ua *Stylesheet) *Engine; (*Engine).SetSheets([]*Stylesheet); SetMedia(MediaEnv{Width, Height, DPR, PrefersDark, Print})
 func (e *Engine) Compute(el Element, inline []Declaration, parent *ComputedStyle, pseudo PseudoElement) *ComputedStyle
+func (e *Engine) ComputeReusing(el Element, inline []Declaration, parent, old *ComputedStyle) *ComputedStyle  // returns el's old style itself when its cascade inputs are unchanged (matched-properties cache, css/matchcache.go)
 func DefaultUAStylesheet() *Stylesheet   // HTML UA stylesheet (embedded .css), plus SVG presentation defaults
 ```
 `ComputedStyle` has typed fields for every supported property (display,
@@ -275,6 +299,47 @@ func DrawText(c *gfx.Canvas, run ShapedRun, origin geom.Point, paint gfx.Paint) 
 func Measure(...) width; line breaking helper: BreakOpportunities(s string) []int (UAX #14 subset)
 ```
 
+### gfx/pdf
+```go
+func New(w io.Writer, opts Options) *Document   // Options{Title, Author, Subject, Creator, Producer, Lang, CreationDate (zero: omitted), NoCompress, JPEGData func(image.Image) []byte, RasterDPI}
+func (d *Document) BeginPage(widthPt, heightPt float64) *Page  // ends the open page; at most MaxPages pages, later ones are dropped
+func (p *Page) Canvas() *gfx.Canvas            // vector mode; device space = CSS px (1px = 0.75pt), origin top left
+func (p *Page) AddLink(r geom.Rect, uri string) // CSS px; http(s)/mailto/ftp/tel/file only
+func (p *Page) AddInternalLink(r geom.Rect, name string); func (d *Document) AddDestination(name string, page int, y float64)
+func (p *Page) End() error; func (d *Document) Close() error  // Close writes fonts, page tree, xref; never closes w
+func SubsetTrueType(f *sfnt.Font, used map[uint16]bool) ([]byte, error); func SubsetCFF(cff []byte, used map[uint16]bool) ([]byte, error)
+```
+Vector mode (`gfx.Canvas.SetVectorSink`, gfx/vector.go) forwards every drawing
+operation with its state (CTM, alpha, operator, shadow, clip chain) to a
+`gfx.VectorSink`; `text.DrawText`/`DrawTextSource`/`StrokeText` hand glyph
+runs to sinks implementing `text.GlyphSink` (gfx/text/vector.go), with the
+source text for ToUnicode. `text.FontProgramOf` (gfx/text/pdffont.go) exposes
+a face's sfnt program. Output is deterministic (no date unless given).
+
+### PDF viewer (pdfread, pdfrender; engine/pdfview.go)
+```go
+// pdfread
+func Open(data []byte, opts Options) (*Document, error)   // Options{Password, MaxObjects}; ErrPassword when a password is needed
+func (d *Document) NumPages() int; Page(i int) (*Page, error); Outline() []*OutlineItem; Annotations(p *Page) []Annotation
+func (d *Document) ResolveDest(o Object) (Dest, bool); Title() string; PageLabel(i int) string
+type Budget struct{ MaxOps, MaxDecoded, MaxPixels int64; MaxFonts int; Interrupt func() bool; Deadline time.Time }  // nil: unlimited
+// pdfrender
+func New(doc *pdfread.Document, opts Options) *Renderer   // safe for concurrent use; Options{Fonts *text.FontDB}
+func (r *Renderer) Geometry(i, extraRotate int) (PageGeometry, error)          // display size in points, user space -> display matrix
+func (r *Renderer) RenderPage(i int, o RenderOptions) (*image.RGBA, error)     // RenderOptions{Scale px/pt, Rotate, Budget, Print, NoAnnotations, ...}
+func (r *Renderer) RenderPageTo(c *gfx.Canvas, i int, m geom.Matrix, o RenderOptions) error
+func (r *Renderer) PageText(i, rotate int, b *pdfread.Budget) ([]TextRun, error)  // display coordinates
+```
+A navigation response of a PDF MIME type (downloads.go canRender) becomes
+an engine-built viewer document (engine/pdfview.go) with no script window:
+page `<canvas>` elements whose bitmaps come from `provider.Canvas`
+(rendered lazily on worker goroutines at zoom × DPR, LRU-bounded, budget
+interrupted on unload), transparent text layers (selection, copy, find in
+page) and link layers (`http(s)`/`mailto` only; internal destinations are
+`#page=N` fragments), an outline sidebar and a toolbar handled on trusted
+input only. `<embed>`/`<object>` with a PDF type (or a .pdf URL without a
+type) get a nested browsing context (frames.go isFrameElement).
+
 ### netload
 ```go
 type Loader struct{ Client *http.Client; Jar http.CookieJar; ... }
@@ -285,9 +350,40 @@ func (l *Loader) Preconnect(ctx, req Request) error / PrefetchDNS(ctx, req Reque
 // Loader.Net *NetworkState: DNS cache + TLS session cache, partitioned by top-level site (+cross-site bit); profile shares one per profile, none of TLS in private profiles; Profile.ClearNetworkState / ClearAllSiteData flush it
 // connection pools (pools.go): one transport per (network partition, class, credentialed or not); nothing is reused across top-level sites; LRU of 48, 6/host/pool, 32/host, 256 total per loader
 type Response struct{ URL *url.URL; Status int; Header http.Header; Body []byte; ContentType, Charset string }
+// Loader.Blocker Blocker (blocker.go): Block(ctx, req, target, kind) is asked before every http(s) fetch and redirect
+// hop, WebSocket dial and preconnect/dns-prefetch; true fails with ErrBlockedByClient ("net::ERR_BLOCKED_BY_CLIENT")
+// with no DNS, connection or cache lookup. Implemented by contentblock.Service; must be fast and goroutine-safe.
+// Downloads (download.go): Request.Download = no fetch timeout, no HTTP cache, Accept-Encoding: identity, a body that ends
+// early fails with io.ErrUnexpectedEOF. A streamed http(s) navigation can turn into a download: Stream.ContinueAsDownload(limit)
+// lifts its timeout and size limit and stops caching (false once timed out); Stream.RawBytes is the wire byte count. ErrTimeout.
 func DecodeHTML(body []byte, contentType string) (string, error)   // BOM / meta charset prescan / Content-Type → UTF-8 via x/text
 func DecodeText(body []byte, label string) (string, error)
 ```
+
+### contentblock (package `browser/contentblock`)
+```go
+func NewBuilder() *Builder; (*Builder).AddList(id string, text []byte) ListStats; Build() *Engine   // untrusted lists: bounded (MaxLineLen, MaxRules, MaxListBytes, ...)
+func (e *Engine) Check(r *Request) Decision         // network rules: important > $document/doc exceptions > block > exception
+func (e *Engine) CheckPage(docURL, parentHost string, thirdParty bool) PageFlags // $document / $elemhide / $generichide exceptions
+func (e *Engine) Cosmetic(host string, pf PageFlags) *Cosmetic  // per document: NoteElement(class, id), Sheets() (user-origin, !important), AttrMatters
+func (e *Engine) Encode(meta string) []byte; Decode(b []byte) (*Engine, string, error) // validated cache (engine.bin)
+func New(opts Options) *Service; NewForProfile(prof, fetch) (*Service, cancel)    // lists in <profile>/contentblock; private: regular profile's copies read-only, else memory
+func (s *Service) Block(ctx, req, target, kind) bool   // netload.Blocker; top-level documents only by $document rules
+func (s *Service) NewPage(top *url.URL, onBlock func()) *Page; WithPage(ctx, pg) / PageFrom(ctx) // the engine carries a Page per top-level document in the document context; frames inherit it
+func (s *Service) Status() Status; UpdateNow(); SetPolicy(Policy); AllowDocument(host) // settings page, toolbar
+```
+Policy comes from profile.Prefs (ContentBlocking, BlockLists) and per-site SiteSettings.ContentBlocking. Third-party lists are never bundled: only a tiny built-in starter list; EasyList/EasyPrivacy (default) and others are downloaded over HTTPS with a bounded `! Expires:`.
+
+### spell (package `browser/spell`)
+```go
+func Load(aff, dic []byte) (*Dict, error); LoadLimits(aff, dic, Limits)    // untrusted files: bounded sizes/entries, never panics
+func (d *Dict) Check(word string) bool; Suggest(word string, max int) []string // Check ~µs; Suggest time-boxed (40 ms)
+func Words(text string) []Range                         // byte ranges of the checkable words of text
+func NewManager(ManagerConfig{Dir, ExtraDirs, Fetch}) *Manager; (*Manager).Configure(enabled, langs)
+func (m *Manager) Misspelled(text, lang string) [][2]int; Suggest(word, lang, max); Generation() uint64 // = engine.SpellChecker
+func (m *Manager) AddWord/RemoveWord/IgnoreWord/Words; Status() []LangStatus; Subscribe(fn) cancel
+```
+Dictionaries are never bundled: `catalog_data.go` pins files of the LibreOffice dictionaries repository (commit, size, SHA-256, SPDX licence); a download is used only if it matches. Depends on gfx/text/segment and golang.org/x/text only. The engine calls the checker off its event loop (engine.Config.Spell) and asks the UI to show context menus (engine.Config.OnContextMenu, Page.ContextCommand).
 
 ### platform
 ```go
@@ -304,6 +400,12 @@ func Open(title string, w, h int) (Window, error)   // picks x11 when $DISPLAY s
 (MIT-MAGIC-COOKIE auth from ~/.Xauthority, MIT-SHM shared-memory present on local servers, else PutImage in chunks/BIG-REQUESTS,
 keymap → keysym → text, WM_DELETE_WINDOW, clipboard optional). No xgb, no Xlib.
 `platform/headless` renders into memory for tests and screenshots.
+
+### Accessibility (a11y, a11y/axtree, engine/a11y.go, ui/a11y.go, platform bridges)
+- Producers: `ui` creates the `a11y.Hub` and its root tree (the chrome: window, tab strip, toolbar, menus, a WebView node whose `ChildTree` grafts the current tab's tree); each tab gets a `Mirror` and `Page.SetAccessibility(m)` while the hub is Active, `SetAccessibility(nil)` otherwise. Nothing is built while no assistive technology listens.
+- engine: after each render (rate-limited, 40 ms; bounds every 250 ms) the page loop runs `axtree.Tree.Update` over the top document and its frames and applies the resulting `a11y.Update` to the mirror. Actions (`Mirror.Do`) are posted to the page loop; `TextQuerier` geometry queries run synchronously through `Page.Do` with a 300 ms bound. Node ids are stable for a DOM node's lifetime.
+- Bridges read mirrors under `Mirror.Read` (never calling back into the page while locked), subscribe to events with `Hub.Subscribe` (callback runs on the producer goroutine: queue, never block) and call `Hub.SetActive(true)` at the first request from an assistive technology. Linux/BSD: `platform.StartAccessibility(win, hub, opts)` → platform/atspi; Windows/macOS: the window's `SetAccessibility(hub, appName)`.
+- Limits: a Mirror keeps at most 400k nodes / 100k children per node / 1 MiB per string; axtree caps nodes (200k), depth (512) and per-update work; bridges clamp every offset and count arriving from the bus and bound replies.
 
 ### style (done)
 ```go
@@ -452,3 +554,26 @@ in input/textarea, checkbox/radio toggling, select popups (simple), button
 and form submission (GET + urlencoded POST), wheel/keyboard scrolling,
 :hover/:active/:focus state, cursor feedback, find-in-page optional.
 Image decode limits for web content: 24 MP per image.
+
+### Printing (layout/paged.go, engine/print.go, engine/printjob.go)
+```go
+// layout: block fragmentation of a fresh print-media layout into pages (moves boxes in place)
+func (t *Tree) Paginate(o PageOptions) *Pagination    // PageOptions{PageHeight func(i int) float64, Backgrounds bool}
+type Pagination struct{ Pages []Page /* Top, H, Blank */; ... }  // page i = tree range [Top, Top+H)
+func (t *Tree) PaintPage(c *gfx.Canvas, pg *Pagination, i int, w float64)  // page area at the origin; fixed boxes and repeated thead/tfoot per page
+// engine: print sessions and output (the UI's print preview drives them)
+func (p *Page) BeginPrint(); EndPrint()                // beforeprint / afterprint
+func (p *Page) PrintPreview(ctx, s PrintSettings, scale float64, maxPages int) ([]*image.RGBA, PrintInfo, error)
+func (p *Page) PrintToPDF(ctx, s PrintSettings) ([]byte, PrintInfo, error)   // gfx/pdf vector output, links, named destinations
+// Config.OnPrint: window.print() asks the UI to open its dialog (webapi.PrintHost; non-blocking, throttled)
+```
+Printing switches the document's media to print (`docState.printMedia`:
+@media print, @page rules, matchMedia('print') change events), lays out a
+fresh tree at the page area's width (Chromium's shrink-to-fit up to 1.5x
+for wider content), paginates it, paints the selected pages (headers and
+footers as Chromium draws them), then restores screen media and drops the
+screen tree. Paginate inserts struts so no line box or monolithic box
+straddles a page boundary; forced breaks, break-inside/before/after:
+avoid, orphans/widows, left/right breaks (blank pages), repeated table
+headers/footers and per-page position: fixed are honored; backgrounds are
+omitted unless requested or print-color-adjust: exact.

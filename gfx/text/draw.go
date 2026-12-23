@@ -150,6 +150,10 @@ func DrawText(c *gfx.Canvas, run ShapedRun, origin geom.Point, paint gfx.Paint) 
 	if drawColorRun(c, run, origin, paint) { // color glyphs (colorglyph.go)
 		return
 	}
+	if c.VectorSink() != nil { // vector mode (vector.go)
+		vectorText(c, run, "", origin, paint, nil)
+		return
+	}
 	m := c.Transform()
 	if m.B == 0 && m.C == 0 && m.A > 0 && math.Abs(m.A-m.D) < 1e-9*m.A {
 		maxSize := 0.0
@@ -258,6 +262,10 @@ func drawMaskedFn(c *gfx.Canvas, run ShapedRun, origin geom.Point, paint gfx.Pai
 // text stroke).
 func StrokeText(c *gfx.Canvas, run ShapedRun, origin geom.Point, style gfx.StrokeStyle, paint gfx.Paint) {
 	if len(run) == 0 {
+		return
+	}
+	if c.VectorSink() != nil { // vector mode (vector.go)
+		vectorText(c, run, "", origin, paint, &style)
 		return
 	}
 	if strokeMasked(c, run, origin, style, paint) { // strokemask.go

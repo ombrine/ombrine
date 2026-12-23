@@ -184,7 +184,7 @@ func (d *decoder) addRefMvCandidate(mvRow, mvCol, weight int) {
 		return
 	}
 	st := &d.mvs
-	mv := fs.Mvs[o]
+	mv := fs.IntrabcMvs[o]
 	// lower_mv_precision with force_integer_mv (a no-op for valid
 	// intrabc vectors, which are whole-sample).
 	candMv := [2]int{lowerMvPrecision(int(mv[0])), lowerMvPrecision(int(mv[1]))}
@@ -244,14 +244,14 @@ func (d *decoder) assignMvIntrabc() {
 	}
 	// read_mv(0) with MvCtx == MV_INTRABC_CONTEXT.
 	var diffMv [2]int
-	mvJoint := t.sd.symbol(t.cdf.MvJoint[:])
+	mvJoint := t.sd.symbol(t.cdf.MvJoint[MV_INTRABC_CONTEXT][:])
 	if mvJoint == MV_JOINT_HZVNZ || mvJoint == MV_JOINT_HNZVNZ {
 		diffMv[0] = d.readMvComponent(0)
 	}
 	if mvJoint == MV_JOINT_HNZVZ || mvJoint == MV_JOINT_HNZVNZ {
 		diffMv[1] = d.readMvComponent(1)
 	}
-	t.Mv = [2]int{predMv[0] + diffMv[0], predMv[1] + diffMv[1]}
+	t.Mv = [2][2]int{{predMv[0] + diffMv[0], predMv[1] + diffMv[1]}}
 	if !d.isMvValid() {
 		d.fail(errFormat("invalid intra block copy vector"))
 	}
@@ -262,16 +262,17 @@ func (d *decoder) assignMvIntrabc() {
 func (d *decoder) readMvComponent(comp int) int {
 	t := &d.tile
 	c := &t.cdf
-	mvSign := t.sd.symbol(c.MvSign[comp][:])
-	mvClass := t.sd.symbol(c.MvClass[comp][:])
+	const ctx = MV_INTRABC_CONTEXT
+	mvSign := t.sd.symbol(c.MvSign[ctx][comp][:])
+	mvClass := t.sd.symbol(c.MvClass[ctx][comp][:])
 	var mag int
 	if mvClass == MV_CLASS_0 {
-		mvClass0Bit := t.sd.symbol(c.MvClass0Bit[comp][:])
+		mvClass0Bit := t.sd.symbol(c.MvClass0Bit[ctx][comp][:])
 		mag = ((mvClass0Bit << 3) | (3 << 1) | 1) + 1
 	} else {
 		dd := 0
 		for i := 0; i < mvClass; i++ {
-			dd |= t.sd.symbol(c.MvBit[comp][i][:]) << uint(i)
+			dd |= t.sd.symbol(c.MvBit[ctx][comp][i][:]) << uint(i)
 		}
 		mag = CLASS0_SIZE << uint(mvClass+2)
 		mag += ((dd << 3) | (3 << 1) | 1) + 1
@@ -286,7 +287,7 @@ func (d *decoder) readMvComponent(comp int) int {
 func (d *decoder) isMvValid() bool {
 	t := &d.tile
 	s := d.seq
-	mv := t.Mv
+	mv := t.Mv[0]
 	if abs(mv[0]) >= 1<<14 || abs(mv[1]) >= 1<<14 {
 		return false
 	}
@@ -367,8 +368,8 @@ func (d *decoder) predictIntrabc() {
 		w, h := num4x4W*4, num4x4H*4
 		// Motion vector scaling process (7.11.3.3) with xScale == yScale ==
 		// 1 << REF_SCALE_SHIFT: positions in 1/16 sample.
-		posX := (baseX << SUBPEL_BITS) + ((2 * t.Mv[1]) >> uint(subX))
-		posY := (baseY << SUBPEL_BITS) + ((2 * t.Mv[0]) >> uint(subY))
+		posX := (baseX << SUBPEL_BITS) + ((2 * t.Mv[0][1]) >> uint(subX))
+		posY := (baseY << SUBPEL_BITS) + ((2 * t.Mv[0][0]) >> uint(subY))
 		intX, fracX := posX>>SUBPEL_BITS, posX&SUBPEL_MASK
 		intY, fracY := posY>>SUBPEL_BITS, posY&SUBPEL_MASK
 		lastX := ((f.MiCols*MI_SIZE + subX) >> uint(subX)) - 1

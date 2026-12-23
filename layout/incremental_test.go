@@ -21,6 +21,9 @@ import (
 	"browser/internal/geom"
 	"browser/resource"
 	"browser/style"
+
+	"golang.org/x/image/font/gofont/gobold"
+	"golang.org/x/image/font/gofont/gomono"
 )
 
 // Differential tests of incremental layout: random DOM and style mutations
@@ -127,7 +130,7 @@ func faceSame(a, b text.Face) bool {
 }
 
 func styleSame(a, b *css.ComputedStyle) bool {
-	return a == b || a != nil && b != nil && reflect.DeepEqual(*a, *b)
+	return css.SameStyle(a, b) // (all fields but the cache bookkeeping)
 }
 
 func boxName(b *Box) string {
@@ -186,16 +189,16 @@ func boxDiff(a, b *Box, m map[*Box]*Box, path string, depth int) string {
 		{"margin", a.margin, b.margin}, {"border", a.border, b.border}, {"padding", a.padding, b.padding},
 		{"hasBase", a.hasBase, b.hasBase}, {"sbW", a.sbW, b.sbW}, {"sbH", a.sbH, b.sbH},
 		{"scrollW", a.scrollW, b.scrollW}, {"scrollH", a.scrollH, b.scrollH}, {"ovfl", a.ovfl, b.ovfl},
-		{"relX", a.relX, b.relX}, {"relY", a.relY, b.relY}, {"ax", a.ax, b.ax}, {"ay", a.ay, b.ay},
+		{"rel", pt(a.rel()), pt(b.rel())}, {"ax", a.ax, b.ax}, {"ay", a.ay, b.ay},
 		{"sc", a.sc, b.sc}, {"vert", a.vert, b.vert}, {"mc", a.mc != nil, b.mc != nil},
 		{"lines", len(a.lines), len(b.lines)}, {"kids", len(a.Kids), len(b.Kids)}, {"marker", a.marker != nil, b.marker != nil},
-		{"gridCols", a.gridCols, b.gridCols}, {"gridRows", a.gridRows, b.gridRows}, {"colSpan", a.colSpan, b.colSpan},
+		{"gridCols", gridCols(a), gridCols(b)}, {"gridRows", gridRows(a), gridRows(b)}, {"colSpan", a.colSpan, b.colSpan},
 	}
 	if a.hasBase {
 		cs = append(cs, cmp{"baseline", a.baseline, b.baseline})
 	}
 	if a.abspos {
-		cs = append(cs, cmp{"staticX", a.staticX, b.staticX}, cmp{"staticY", a.staticY, b.staticY})
+		cs = append(cs, cmp{"static", pt(a.static()), pt(b.static())})
 	}
 	if a.repl != nil && b.repl != nil {
 		cs = append(cs, cmp{"repl", [4]float64{a.repl.natW, a.repl.natH, a.repl.ratio, 0}, [4]float64{b.repl.natW, b.repl.natH, b.repl.ratio, 0}},
@@ -291,7 +294,7 @@ func fragDiff(root *Box, m map[*Box]*Box) string {
 					}
 					return false
 				}
-				if (fa.font == nil) != (fb.font == nil) || fa.font != nil && (fa.font.face != fb.font.face || fa.font.size != fb.font.size || fa.font.ascent != fb.font.ascent) {
+				if (fa.font == nil) != (fb.font == nil) || fa.font != nil && (!sameFace(fa.font.face, fb.font.face) || fa.font.size != fb.font.size || fa.font.ascent != fb.font.ascent) {
 					out = where + ": font differs"
 					return false
 				}
@@ -883,6 +886,22 @@ func incrPages(t testing.TB) map[string]string {
 	return pages
 }
 
+func pt(x, y float64) [2]float64 { return [2]float64{x, y} }
+
+func gridCols(b *Box) []float64 {
+	if b.grid == nil {
+		return nil
+	}
+	return b.grid.cols
+}
+
+func gridRows(b *Box) []float64 {
+	if b.grid == nil {
+		return nil
+	}
+	return b.grid.rows
+}
+
 func TestIncrementalDifferential(t *testing.T) {
 	steps := 8
 	stride := 1
@@ -985,4 +1004,160 @@ func TestControlSubtreeReuse(t *testing.T) {
 		t.Fatalf("select label not updated")
 	}
 	check("select")
+}
+
+// List items whose marker does not depend on their ordinal are reused
+// (their list-item increments replayed); numbered ones are rebuilt, and
+// both match a fresh layout when items before them come and go.
+func TestListItemReuse(t *testing.T) {
+	var sb strings.Builder
+	sb.WriteString(`<!doctype html><style>body{font:14px sans-serif}.n{list-style:none}.s{list-style-type:"> "}</style>`)
+	for _, cls := range []string{"", "n", "s"} {
+		sb.WriteString(`<ul class="` + cls + `">`)
+		for i := 0; i < 12; i++ {
+			fmt.Fprintf(&sb, `<li id="%s%d">item %d<ol><li>sub a<li>sub b</ol></li>`, cls+"x", i, i)
+		}
+		sb.WriteString(`</ul>`)
+	}
+	sb.WriteString(`<ol id="num">`)
+	for i := 0; i < 12; i++ {
+		fmt.Fprintf(&sb, `<li id="o%d">numbered %d</li>`, i, i)
+	}
+	sb.WriteString(`</ol>`)
+	doc, r := incrDoc(sb.String())
+	vp := Viewport{W: 800, H: 600, DPR: 1}
+	tr := Layout(doc, r, resource.Null{}, vp)
+	check := func(what string) {
+		t.Helper()
+		oracle := layoutWith(doc, r, resource.Null{}, vp, nil, nil, true)
+		if d := treeDiff(tr, oracle); d != "" {
+			t.Fatalf("%s: %s", what, d)
+		}
+		if !bytes.Equal(paintTree(tr, 800, 600), paintTree(oracle, 800, 600)) {
+			t.Fatalf("%s: pixels differ", what)
+		}
+	}
+	for _, id := range []string{"x5", "nx5", "sx5"} {
+		li := doc.GetElementByID(id)
+		before := tr.boxOf[li]
+		li.Parent.FirstChild.AppendChild(doc.CreateTextNode(" changed"))
+		tr = Relayout(tr, doc, r, resource.Null{}, vp)
+		if b := tr.boxOf[li]; b != before || b.prebuilt != prebuildSeq.Load() {
+			t.Errorf("%s: unchanged list item not reused by the builder", id)
+		}
+		check("change in " + id)
+	}
+	// an item removed before numbered ones: they are numbered again
+	o := doc.GetElementByID("o2")
+	o.Parent.RemoveChild(o)
+	tr = Relayout(tr, doc, r, resource.Null{}, vp)
+	check("numbered")
+	// and one removed before bullets: the nested numbered lists stay
+	x := doc.GetElementByID("x1")
+	x.Parent.RemoveChild(x)
+	tr = Relayout(tr, doc, r, resource.Null{}, vp)
+	check("bullets")
+}
+
+// TestFontArrivalReuse: after NoteFontsChanged, a relayout reuses the
+// boxes using other font families and lays out those using the changed
+// one, as a fresh layout would; a font change not noted lays out afresh.
+func TestFontArrivalReuse(t *testing.T) {
+	src := `<!doctype html><style>body{font:16px sans-serif;width:500px}.w{font-family:"Web Face",sans-serif}
+.m{font-family:Mono2,sans-serif}.f{display:flex}.f>div{flex:none}</style>
+<p id=plain>plain text that wraps over a few lines of the paragraph at this width, plain text</p>
+<p id=web class=w>web font text that wraps over a few lines of the paragraph at this width</p>
+<p id=mixed>sans <span id=sp class=w>web span inside</span> and sans again, sans again</p>
+<div class=f id=flex><div id=fa>flex item</div><div id=fb class=w>web flex item</div></div>
+<ul><li id=li class=w>web list item</li><li id=li2>plain item</li></ul>
+<p id=other class=m>other family text</p>`
+	doc, r := incrDoc(src)
+	db := resource.Null{}.Fonts().NewDocumentDB()
+	res := resource.Null{DB: db}
+	vp := Viewport{W: 800, H: 600, DPR: 1}
+	tr := Layout(doc, r, res, vp)
+	check := func(what string) {
+		t.Helper()
+		oracle := layoutWith(doc, r, res, vp, nil, nil, true)
+		if d := treeDiff(tr, oracle); d != "" {
+			t.Fatalf("%s: %s", what, d)
+		}
+		if !bytes.Equal(paintTree(tr, 800, 600), paintTree(oracle, 800, 600)) {
+			t.Fatalf("%s: pixels differ", what)
+		}
+	}
+	box := func(id string) *Box { return tr.boxOf[doc.GetElementByID(id)] }
+	plain, other, fa, li2 := box("plain"), box("other"), box("fa"), box("li2")
+	spW := spanWidth(tr, doc.GetElementByID("sp"))
+
+	if _, err := db.AddWebFont("web face", gobold.TTF, text.WebFontDescriptor{}); err != nil {
+		t.Fatal(err)
+	}
+	tr.NoteFontsChanged([]string{`"Web  Face"`}, db.Generation())
+	tr = Relayout(tr, doc, r, res, vp)
+	for id, b := range map[string]*Box{"plain": plain, "other": other, "fa": fa, "li2": li2} {
+		if box(id) != b {
+			t.Errorf("font arrival: box of #%s not reused", id)
+		}
+	}
+	if w := spanWidth(tr, doc.GetElementByID("sp")); w == spW {
+		t.Errorf("font arrival: web span width %v unchanged", w)
+	}
+	check("font arrival")
+
+	// a change not noted: from scratch (and still right)
+	plain = box("plain")
+	if _, err := db.AddWebFont("Mono2", gomono.TTF, text.WebFontDescriptor{}); err != nil {
+		t.Fatal(err)
+	}
+	tr = Relayout(tr, doc, r, res, vp)
+	if box("plain") == plain {
+		t.Errorf("font change not noted: boxes reused")
+	}
+	check("font change not noted")
+
+	// the body text's family: laid out from scratch (most boxes change)
+	doc2, r2 := incrDoc(`<!doctype html><style>body{font:16px Body2,sans-serif}</style><p id=a>one</p><p id=b>two <b>three</b></p>`)
+	tr2 := Layout(doc2, r2, res, vp)
+	pa := tr2.boxOf[doc2.GetElementByID("a")]
+	if _, err := db.AddWebFont("Body2", gobold.TTF, text.WebFontDescriptor{}); err != nil {
+		t.Fatal(err)
+	}
+	tr2.NoteFontsChanged([]string{"Body2"}, db.Generation())
+	tr2 = Relayout(tr2, doc2, r2, res, vp)
+	if tr2.boxOf[doc2.GetElementByID("a")] == pa {
+		t.Errorf("body font change: boxes reused")
+	}
+	if d := treeDiff(tr2, layoutWith(doc2, r2, res, vp, nil, nil, true)); d != "" {
+		t.Errorf("body font change: %s", d)
+	}
+}
+
+// sameFace reports whether a and b are the same face, or matches of the
+// same faces (a box carried across a web font change, which matched its
+// family again, keeps the match of the previous font generation).
+func sameFace(a, b text.Face) bool {
+	if a == b {
+		return true
+	}
+	ma, ok1 := a.(*text.MatchedFace)
+	mb, ok2 := b.(*text.MatchedFace)
+	if !ok1 || !ok2 || ma.ID() != mb.ID() || len(ma.Faces()) != len(mb.Faces()) {
+		return false
+	}
+	for i, f := range ma.Faces() {
+		if f.ID() != mb.Faces()[i].ID() {
+			return false
+		}
+	}
+	return true
+}
+
+// spanWidth returns the summed width of the fragments of inline element n.
+func spanWidth(tr *Tree, n *dom.Node) float64 {
+	w := 0.0
+	for _, r := range tr.ClientRects(n) {
+		w += r.W()
+	}
+	return w
 }

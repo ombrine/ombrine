@@ -255,8 +255,10 @@ is `"undefined"` and `navigator.serviceWorker` does not exist.
   further up through nested workers.
 - Limits: `Options.MaxWorkers` (default 16; negative removes `Worker`)
   counts every live worker of a top-level page, frames and nested workers
-  included. Creating more logs a warning and fires `error` at the new
-  Worker. Each worker runtime gets `Options.WorkerMemoryLimit` (default
+  included. Workers created beyond it wait, in creation order, for a live
+  worker to exit (messages posted to them are kept); at most 16 times
+  MaxWorkers can wait, and creating more logs a warning and fires `error`
+  at the new Worker. Each worker runtime gets `Options.WorkerMemoryLimit` (default
   256 MiB) and `Options.WorkerTimeLimit` (default none: workers may run
   long loops, and `terminate()` stops them). An event loop holds at most
   100000 queued tasks.

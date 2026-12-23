@@ -59,8 +59,8 @@ func (l *lctx) layoutInside(b *Box, f *bfc, bx, by, cbH, forcedH float64) blockR
 		b.memo.cur = 0
 	}
 	b.mirrored = false
-	b.autoH = -1    // set by usedHeight
-	b.cellShift = 0 // content is positioned anew (unshifted)
+	b.autoH = -1      // set by usedHeight
+	b.setCellShift(0) // content is positioned anew (unshifted)
 	l.work++
 	l.t.tick()
 	if l.depth > maxLayoutDepth || l.work > l.budget {
@@ -293,14 +293,14 @@ func (l *lctx) layoutFlowChildren(b *Box, f *bfc, bx, by, cbH float64, topCollap
 	for ci, c := range b.Kids {
 		c.lastCBW = cw
 		if c.abspos {
-			c.staticX = cx
+			sx, sy := cx, cy+y
 			if b.Style.Direction == css.DirectionRtl {
-				c.staticX = cx + cw // inline-start edge
+				sx = cx + cw // inline-start edge
 			}
-			c.staticY = cy + y
 			if !atTop {
-				c.staticY += pending.val()
+				sy += pending.val()
 			}
+			c.setStatic(sx, sy)
 			l.registerAbs(c)
 			continue
 		}
@@ -545,7 +545,7 @@ func (l *lctx) layoutFloat(c *Box, f *bfc, bx, by, cx, cw, minY, cbH float64) {
 // applyRelative applies position: relative offsets (sticky is handled at
 // paint time).
 func (l *lctx) applyRelative(c *Box, cbW, cbH float64) {
-	c.relX, c.relY = 0, 0
+	c.setRel(0, 0)
 	if c.Style.Position != css.PositionRelative {
 		return
 	}
@@ -566,7 +566,7 @@ func (l *lctx) applyRelative(c *Box, cbW, cbH float64) {
 			dx = -v
 		}
 	}
-	c.relX, c.relY = dx, dy
+	c.setRel(dx, dy)
 	c.X += dx
 	c.Y += dy
 }
@@ -708,7 +708,8 @@ func lastBaseline(b *Box) (float64, bool) {
 		if next == nil {
 			return 0, false
 		}
-		y += next.Y - next.relY
+		_, ry := next.rel()
+		y += next.Y - ry
 		b = next
 	}
 	return 0, false

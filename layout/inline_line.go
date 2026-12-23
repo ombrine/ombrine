@@ -434,17 +434,17 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 		case itAbs:
 			c := it.box
 			ox, oy := inlineOrigin(c.Parent, lb.root)
-			c.staticX = p.x - ox
-			c.staticY = lineY - oy
+			sx, sy := p.x-ox, lineY-oy
 			if c.Style.Display.Outer == css.DisplayOuterBlock && lb.l.absBlockStatic(c) {
 				// block-level abspos in inline content: static position is
 				// at the line start, below the line when inline content
 				// precedes it on the line
-				c.staticX = lb.cx - ox
+				sx = lb.cx - ox
 				if hasContent && partsBefore(items, parts, k) {
-					c.staticY = lineY + lineH - oy
+					sy = lineY + lineH - oy
 				}
 			}
+			c.setStatic(sx, sy)
 			lb.l.registerAbs(c)
 		}
 	}

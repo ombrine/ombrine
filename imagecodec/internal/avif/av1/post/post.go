@@ -56,6 +56,13 @@ type Frame struct {
 	// Stop, if set, is polled between the filter stages (and planes);
 	// when it returns true Apply returns common.ErrStopped.
 	Stop func() bool
+	// Threads bounds the goroutines the filters use (rows / bands of the
+	// frame are filtered concurrently; the result does not depend on it).
+	// 0 or 1: the calling goroutine only.
+	Threads int
+	// Cache, if set, keeps buffers and tables between the Apply calls of
+	// one decoder (nil: allocate per call).
+	Cache *Cache
 
 	// Geometry (frame header / sequence header values).
 	MiRows, MiCols int // must equal 2*((FrameHeight+7)>>3), 2*((FrameWidth+7)>>3)

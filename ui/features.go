@@ -7,7 +7,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"browser/gfx"
 	"browser/internal/geom"
 	"browser/platform"
 )
@@ -139,8 +138,8 @@ func (b *Browser) paintFullscreenNotice() image.Rectangle {
 	}
 	p := b.painter(b.buf)
 	r := b.fullscreenNoticeRect(p)
-	p.round(r, 8, gfx.SolidRGBA(32, 33, 36, 235))
-	p.text(b.fsNoticeText, r.Min.X+20, p.baseline(r.Min.Y, r.H()), r.W()-40, rgb(255, 255, 255))
+	p.round(r, 8, colToast)
+	p.text(b.fsNoticeText, r.Min.X+20, p.baseline(r.Min.Y, r.H()), r.W()-40, colToastText)
 	dr := image.Rect(int(r.Min.X*b.scale)-1, int(r.Min.Y*b.scale)-1, int(math.Ceil(r.Max.X*b.scale))+1, int(math.Ceil(r.Max.Y*b.scale))+1)
 	return dr.Intersect(b.buf.Rect)
 }
@@ -200,8 +199,8 @@ func (b *Browser) addrScroll() float64 {
 	}
 	ar := b.addressRect()
 	cx := b.painter(nil).measure(string(b.addr[:b.caret]) + b.preedit)
-	if cx > ar.W()-40 {
-		return cx - (ar.W() - 40)
+	if cx > ar.W()-60 {
+		return cx - (ar.W() - 60)
 	}
 	return 0
 }

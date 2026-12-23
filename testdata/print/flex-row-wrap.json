@@ -1,0 +1,4 @@
+{
+  "title": "flex row with wrapping items across pages",
+  "known_failure": "line wrapping differs inside a fragmented flex item on page 2 (text measurement, not fragmentation)"
+}

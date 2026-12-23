@@ -83,6 +83,7 @@ func (rt *Runtime) initRealm() {
 	rt.initTypedArrays()
 	rt.initIntl()
 	rt.initGlobals()
+	rt.markFastNatives()
 }
 
 func (rt *Runtime) setGlobal(name string, v Value) {

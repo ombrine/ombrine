@@ -1,0 +1,9 @@
+Tiny synthetic clips (ffmpeg lavfi testsrc2 64x48 10 fps 1 s + sine 440 Hz, -fflags +bitexact):
+  vp9_opus.webm     libvpx-vp9 + libopus mono, -cluster_time_limit 400 (several clusters, Cues at end)
+  vp9_live.webm     libvpx-vp9, -live 1 (unknown-size Segment, no Cues, no Duration)
+  vp8_vorbis.webm   libvpx + libvorbis mono
+  av1.webm          libaom-av1 -cpu-used 8
+  h264_aac.mkv      libx264 -bf 2 + aac mono (Matroska DocType, B-frame reordering)
+Each F.json is the ffprobe golden (compacted):
+  ffprobe -v error -show_packets -show_data_hash MD5 -show_streams -show_format -of json F
+(restricted to the fields oracle_test.go reads). TestTestdata compares demuxer, MSE parser and seeking with it.

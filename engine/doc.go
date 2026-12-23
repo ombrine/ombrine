@@ -37,10 +37,15 @@ type docState struct {
 	anim      *anim.Timeline // CSS animations/transitions (lazily created)
 	smil      smilState      // SMIL timeline and SVG image clocks (smil.go)
 	pcache    paintCache     // image reductions and SVG rasters (paintcache.go)
+	spell     spellState     // spell-checked fields (spellcheck.go)
+	ctxMenu   ctxMenuState   // target of the open context menu (contextmenu.go)
 	textMode  bool           // text-mode user sheet installed (textgrid.go)
+	cb        docCB          // content blocking (contentblock.go)
 	win       scriptWindow
 	h         *host
 	scripting bool
+	// noImages: the user turned images off for this page (sitesettings.go)
+	noImages  bool
 	removeObs func()
 	ccPart    string // JS code cache partition (webapi_glue.go codeCachePartition)
 
@@ -71,6 +76,8 @@ type docState struct {
 
 	// pl bounds the memory of unconsumed preloads (preloadbudget.go)
 	pl preloadMem
+	// af is the password-manager/autofill state (autofill.go; nil until used)
+	af *afDoc
 	// openStyles: <style> elements the parser has not closed (styleblock.go)
 	openStyles []*dom.Node
 
@@ -120,6 +127,12 @@ type docState struct {
 	imgDirty     []*dom.Node
 	imgDirtyAll  bool // too many imgDirty: lay out from scratch
 	treeImg      uint64
+	fontGen      uint64   // the resGen bumps made by web font changes (webfonts.go fontsChanged)
+	fontFams     []string // the font families whose faces those changed
+	fontFamsAll  bool     // a change of unknown or too many families: lay out from scratch
+	treeFont     uint64
+
+	pdf *pdfViewer // the built-in PDF viewer of this document (pdfview.go)
 
 	// animated images
 	anims       []*imgEntry
@@ -128,6 +141,7 @@ type docState struct {
 	animOff     []geom.Rect  // frames changed outside the viewport: cached tiles to invalidate (anim.go)
 	animFull    bool         // pending full repaint
 	animPending bool
+	paintGen    uint64 // bumped by renderStep for a nested document's animations (vpcache.go FrameState)
 	mem         docMem // decoded image/font bytes charged (imagebudget.go)
 
 	// layout cache
@@ -183,9 +197,15 @@ type docState struct {
 	org            origin.Origin           // effective origin, fixed at creation (see newDocIn)
 	addrSpace      netload.AddressSpace    // IP address space, fixed at creation/commit (addrspace.go)
 	lastActivation time.Time               // last activation notification (user activation, engine/activation.go)
+	stickyActivation bool                  // the document ever had user activation (autoplay policy, media.go)
+	shownAt          time.Time             // end of the first rendering step that laid it out as the top-level document (interstitial input delay, navui.go)
+	lastMedia        *dom.Node             // media element whose controls were used last (keyboard shortcuts, media.go)
 	opaque         bool                    // org.IsOpaque() (kept for tests and logging)
 	unloading      bool                    // in beforeunload, pagehide or unload: no dialogs (navui.go jsDialog)
 	bf             docBF                   // main resource facts for the back/forward cache (bfcache.go)
+	printMedia     *css.MediaEnv           // while laying out for print: the print media environment (printjob.go)
+	printSession   int                     // open print sessions (beforeprint fired, afterprint pending; printjob.go)
+	lastPrintReq   time.Time               // last window.print() request (printjob.go)
 }
 
 func (p *Page) newDoc(u *url.URL) *docState {
@@ -231,6 +251,10 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 	if sb.on && !sb.scripts {
 		scripting = false // sandboxed frame without allow-scripts
 	}
+	site := p.siteSettings(u, parent) // user's JavaScript/images settings (sitesettings.go)
+	if !site.JavaScript {
+		scripting, realm = false, false
+	}
 	internal := isInternalPage(u)
 	if internal || failed {
 		// internal pages (about:search, about:error), error pages and the
@@ -239,12 +263,14 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 		scripting = false
 		realm = false
 	}
+	ctx, cbPage := p.cbDocContext(ctx, u, parent, internal || failed) // contentblock.go
 	ds := &docState{
 		p: p, gen: p.gen, ctx: ctx, stopC: cancel, url: u, start: time.Now(),
 		parent: parent, frameEl: el, sandbox: sb, frameW: 300, frameH: 150,
 		frames:     map[*dom.Node]*docState{},
 		frameNavs:  map[*dom.Node]*frameNav{},
 		scripting:  scripting,
+		noImages:   !site.Images,
 		preloads:   map[preloadKey]*future{},
 		sheets:     map[*dom.Node]*sheetLoad{},
 		imports:    map[*css.ImportRule]*sheetLoad{},
@@ -254,6 +280,7 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 		elemScroll: map[*dom.Node][2]float64{},
 	}
 	ds.perf = p.takePerf()
+	ds.in.cb = p.caretBrowse
 	doc := dom.NewDocument()
 	doc.URL = u.String()
 	doc.ContentType = "text/html"
@@ -294,8 +321,11 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 	ds.res.Engine.FontRatios = layout.FontRatios(ds.fontDB)
 	ds.chainStyleInterrupt() // Abandon (hang.go)
 	ds.res.ForcedDark = p.dark
+	ds.applyForcedColors() // mediaprefs.go
 	ds.res.SetMedia(ds.mediaEnv())
 	ds.installTimeline() // before any style is computed (animations.go)
+	ds.cb.page = cbPage
+	ds.cbInit(parent) // content-blocking hiding sheets (contentblock.go)
 	doc.ActivationHook = ds.activation
 	doc.OnSelectionChange = func() { p.dirty = true }
 	removeMut := doc.AddObserver(ds.onMutation)
@@ -468,6 +498,7 @@ func (ds *docState) destroy() {
 		return
 	}
 	ds.unloaded = true
+	ds.pdf.close() // pdfview.go (nil-safe)
 	for _, c := range ds.frames {
 		if c != nil {
 			c.destroy()
@@ -529,6 +560,8 @@ func (ds *docState) loadResponse(resp *netload.Response) {
 		}
 		ds.doc.CharacterSet = enc
 		ds.loadString(src, ds.url)
+	case isPDFMIME(ct) && !ds.viewSource:
+		ds.loadPDF(resp) // pdfview.go
 	case strings.HasPrefix(ct, "image/"):
 		ds.loadString(`<!DOCTYPE html><html><head><title>`+html.EscapeString(lastPathSegment(ds.url))+
 			`</title><style>body{margin:0;background:#222;min-height:100vh;display:flex;align-items:center;justify-content:center}img{max-width:100%}</style></head><body><img src="`+
@@ -773,6 +806,7 @@ func (ds *docState) checkLoad() {
 	}
 	if ds.parent == nil && ds.current() {
 		ds.p.setLoading(false)
+		ds.afLoaded() // password manager: pending offer, key icon (autofill.go)
 	}
 	if ds.parent != nil {
 		ds.parent.frameLoaded(ds)
@@ -821,6 +855,9 @@ func (ds *docState) fragmentTarget() *dom.Node {
 
 func (ds *docState) scrollToFragment() {
 	frag := ds.url.Fragment
+	if ds.pdf != nil && ds.pdf.scrollToFragment(frag) { // #page=N (pdfview.go)
+		return
+	}
 	if frag == "" || strings.EqualFold(frag, "top") {
 		ds.doc.SetTarget(nil)
 		if frag != "" || ds.emptyFrag { // "#" and "#top": the top of the document
@@ -967,6 +1004,8 @@ func (ds *docState) onMutation(m dom.MutationRecord) {
 		ds.tree.NoteMutation(m) // incremental layout (layout/incremental.go)
 	}
 	ds.p.dirty = true
+	ds.cbMutation(m) // content-blocking hiding sheets (contentblock.go)
+	ds.undoMutation(m) // contenteditable undo history (editundo.go)
 	switch m.Type {
 	case dom.MutationChildList:
 		for _, n := range m.AddedNodes {
@@ -1025,6 +1064,10 @@ func (ds *docState) nodeInserted(root *dom.Node) {
 				return false
 			case "iframe", "frame":
 				ds.frameInserted(n)
+			case "embed", "object":
+				if isPDFEmbed(n) { // the PDF viewer (pdfview.go)
+					ds.frameInserted(n)
+				}
 			}
 		} else if n.Namespace == dom.NamespaceSVG {
 			switch n.LocalName {
@@ -1077,7 +1120,7 @@ func (ds *docState) nodeRemoved(root *dom.Node) {
 			ds.parkImg(n) // the element keeps its current request (imgnode.go)
 			delete(ds.imgPending, n)
 			delete(ds.lazy.pending, n)
-		case isFrameElement(n):
+		case isFrameElement(n) || ds.frames[n] != nil: // an <embed> no longer showing a PDF too
 			ds.frameRemoved(n)
 		}
 		if ds.anim != nil {
@@ -1120,7 +1163,7 @@ func (ds *docState) attrChanged(n *dom.Node, name string) {
 		ds.styleChanged()
 	case n.Namespace == dom.NamespaceSVG && n.LocalName == "use" && name == "href":
 		ds.useChanged(n) // external sprite (svgres.go)
-	case isFrameElement(n) && (name == "src" || name == "srcdoc"):
+	case isFrameElement(n) && (name == "src" || name == "srcdoc" || name == "data" && n.IsHTMLElement("object")):
 		if ds.frames[n] == nil {
 			ds.frameInserted(n)
 		} else {
@@ -1136,7 +1179,7 @@ func (ds *docState) attrChanged(n *dom.Node, name string) {
 func (ds *docState) viewport() layout.Viewport {
 	p := ds.p
 	if ds.parent != nil {
-		vp := layout.Viewport{W: ds.frameW, H: ds.frameH, DPR: p.dpr}
+		vp := layout.Viewport{W: ds.frameW, H: ds.frameH, DPR: p.dpr, ClassicScrollbars: p.cfg.ClassicScrollbars}
 		if ds.frameEl != nil {
 			// <iframe scrolling=no>: no scrollbars (user scrolling is
 			// disabled in viewportUserScrollable)
@@ -1145,14 +1188,19 @@ func (ds *docState) viewport() layout.Viewport {
 		}
 		return vp
 	}
-	return layout.Viewport{W: float64(p.devW) / p.dpr, H: float64(p.devH) / p.dpr, DPR: p.dpr}
+	return layout.Viewport{W: float64(p.devW) / p.dpr, H: float64(p.devH) / p.dpr, DPR: p.dpr, ClassicScrollbars: p.cfg.ClassicScrollbars}
 }
 
 func (ds *docState) mediaEnv() css.MediaEnv {
+	if ds.printMedia != nil {
+		return *ds.printMedia
+	}
 	vp := ds.viewport()
-	// forced dark mode also reports a dark preference, so pages with their
-	// own dark theme use it (and are then not remapped, see style/dark.go)
-	return css.MediaEnv{Width: vp.W, Height: vp.H, DPR: vp.DPR, NoScripting: !ds.scripting, PrefersDark: ds.p.dark}
+	// prefers-color-scheme: the user's theme, or dark in forced dark mode
+	// (colorscheme.go)
+	env := css.MediaEnv{Width: vp.W, Height: vp.H, DPR: vp.DPR, NoScripting: !ds.scripting, PrefersDark: ds.p.prefersDarkScheme()}
+	ds.p.mediaPrefs.apply(&env) // mediaprefs.go
+	return env
 }
 
 func (ds *docState) viewportChanged() {

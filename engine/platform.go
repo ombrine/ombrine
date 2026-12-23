@@ -30,6 +30,8 @@ type pagePlat struct {
 
 	ime imeState
 
+	keymap int // editing key bindings: keymapOS, keymapMac, keymapPC (editkeys.go)
+
 	// caret reporting (OnCaretRect), deduplicated
 	caretKnown bool
 	caretOK    bool
@@ -124,7 +126,7 @@ func (p *Page) platInputPost(ev platform.Event) {
 			}
 		}
 	case platform.KeyEvent:
-		if e.Down && p.cfg.Primary != nil && (e.Mods.Shift() || e.Mods.Ctrl() && (e.Key == "a" || e.Key == "A")) {
+		if e.Down && p.cfg.Primary != nil && (e.Mods.Shift() || p.accel(e.Mods) && (e.Key == "a" || e.Key == "A")) {
 			if s := p.selectionText(); s != "" && s != st.primLast {
 				p.writePrimary(s)
 			}
@@ -157,6 +159,7 @@ func (p *Page) afterRender() {
 	}
 	p.reportCaret()
 	p.checkFavicon()
+	p.a11yStep() // a11y.go
 }
 
 // reportCaret calls OnCaretRect when the caret rectangle of the focused

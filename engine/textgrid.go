@@ -87,7 +87,7 @@ func (d *Doc) TextGrid() *TextGrid {
 	}
 	if !ds.textMode {
 		ds.textMode = true
-		ds.res.Engine.SetUserSheets([]*css.Stylesheet{css.ParseStylesheet(textModeCSS, "", css.OriginUser)})
+		ds.applyUserSheets() // with the content-blocking sheets (contentblock.go)
 		ds.res.Invalidate()
 		ds.resGen++
 		ds.p.dirty = true

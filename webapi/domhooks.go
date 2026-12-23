@@ -49,6 +49,9 @@ func (w *Window) onMutation(d *dom.Document, rec dom.MutationRecord) {
 		if len(rec.AddedNodes) > 0 {
 			w.nodesInserted(rec.AddedNodes)
 		}
+		if len(rec.RemovedNodes) > 0 {
+			w.mediaNodesRemoved(rec.RemovedNodes) // media.go: removed media pauses
+		}
 		if t := rec.Target; t != nil && t.IsHTMLElement("script") && t.IsConnected() && !t.HasAttribute("src") {
 			w.maybeRunScript(t)
 		}
@@ -84,6 +87,8 @@ func (w *Window) attrChanged(rec dom.MutationRecord) {
 				w.sheetsChanged()
 			case el.LocalName == "style" && name == "media":
 				w.sheetsChanged()
+			case (el.LocalName == "video" || el.LocalName == "audio") && name == "src":
+				w.mediaSrcChanged(el) // media.go: the load algorithm
 			}
 		}
 	}
@@ -114,6 +119,8 @@ func (w *Window) nodesInserted(nodes []*dom.Node) {
 					}
 				case "style":
 					w.sheetsChanged()
+				case "video", "audio", "source", "track":
+					w.mediaNodesInserted(n) // media.go
 				case "template":
 					return false
 				}

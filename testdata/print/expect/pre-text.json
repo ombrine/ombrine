@@ -1,0 +1,31 @@
+{
+  "pages": [
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 54,
+      "first": "line 001 pearl foxtrot whiskey india bravo",
+      "last": "line 054 yarrow quebec oscar birch echo",
+      "first_y": 51,
+      "last_y": 1005
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 54,
+      "first": "line 055 charlie willow papa ember iris",
+      "last": "line 108 grove knoll india cedar sage",
+      "first_y": 51,
+      "last_y": 1005
+    },
+    {
+      "w": 816,
+      "h": 1056,
+      "lines": 42,
+      "first": "line 109 umber delta romeo november grove",
+      "last": "line 150 kilo iris heath echo reed",
+      "first_y": 51,
+      "last_y": 789
+    }
+  ]
+}

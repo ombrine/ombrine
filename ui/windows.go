@@ -1,0 +1,321 @@
+package ui
+
+import (
+	"errors"
+	"sync"
+
+	"browser/gfx/text"
+	"browser/netload"
+	"browser/platform"
+	"browser/profile"
+)
+
+// Multiple windows. Every platform backend opens independent top-level
+// windows (one connection or native window per platform.Open), so each
+// browser window is a Browser with its own UI goroutine; the windows of a
+// run share the profile, the network loader and the font database
+// through app. Ctrl+N opens a window, a tab dragged below the strip (or
+// "Move tab to new window") moves with its live page: engine callbacks
+// reach the tab's current window through tab.post, and the page's
+// clipboard follows the tab (tabClipboard). Run returns when the last
+// window is closed; Ctrl+Q closes them all.
+
+// maxWindows bounds the windows of a run.
+const maxWindows = 16
+
+type app struct {
+	base   Config // configuration of the first window (DPR not yet resolved)
+	first  *Browser
+	prof   *profile.Profile
+	loader *netload.Loader
+	fonts  *text.FontDB
+	// newWin opens a platform window (nil: single window, e.g. tests
+	// that pass Config.Window).
+	newWin func(title string, w, h int) (platform.Window, error)
+
+	mu        sync.Mutex
+	wins      []*Browser
+	quitting  bool                         // Ctrl+Q: every window closes
+	sessions  map[*Browser]profile.Session // each window's part of the session (tabsession.go)
+	sessOrder []*Browser
+	wg        sync.WaitGroup // windows after the first
+
+	muteOnce sync.Once
+	mute     *mutedSites
+}
+
+// loaderFor returns the network loader of a new window: the run's shared
+// one for windows after the first.
+func (c Config) loaderFor(p *profile.Profile) *netload.Loader {
+	if c.app != nil {
+		return c.app.loader
+	}
+	return p.NewLoader()
+}
+
+func (c Config) fontsFor() *text.FontDB {
+	if c.app != nil {
+		return c.app.fonts
+	}
+	return text.NewFontDB()
+}
+
+// newApp returns the shared state of the run b belongs to (a new one for
+// the first window).
+func newApp(b *Browser, cfg Config) *app {
+	if a := cfg.app; a != nil {
+		a.mu.Lock()
+		a.wins = append(a.wins, b)
+		a.mu.Unlock()
+		return a
+	}
+	base := cfg
+	base.Window = nil
+	a := &app{base: base, first: b, prof: b.prof, loader: b.loader, fonts: b.fonts, wins: []*Browser{b}}
+	if cfg.Window == nil {
+		a.newWin = func(title string, w, h int) (platform.Window, error) { return platform.Open(title, w, h) }
+	}
+	return a
+}
+
+func (a *app) count() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.wins)
+}
+
+func (a *app) windows() []*Browser {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]*Browser(nil), a.wins...)
+}
+
+// eachWindow runs fn on every window's UI goroutine.
+func (a *app) eachWindow(fn func(w *Browser)) {
+	for _, w := range a.windows() {
+		w := w
+		w.postUser(func() { fn(w) })
+	}
+}
+
+// quitAll closes every window (Ctrl+Q).
+func (a *app) quitAll() {
+	a.mu.Lock()
+	a.quitting = true
+	a.mu.Unlock()
+	a.eachWindow(func(w *Browser) { w.quit = true })
+}
+
+// canOpenWindows reports whether another window can be opened.
+func (b *Browser) canOpenWindows() bool {
+	return b.app != nil && b.app.newWin != nil && b.app.count() < maxWindows
+}
+
+var errNoWindows = errors.New("ui: cannot open another window")
+
+// openWindow opens a new browser window (UI goroutine of b). With move !=
+// nil the tab moves there with its live page, in group g of the new
+// window (nil: none); otherwise the window opens with a new tab. The new
+// window runs Run's code on its own goroutine.
+func (b *Browser) openWindow(move *tab, g *tabGroup) (*Browser, error) {
+	if !b.canOpenWindows() {
+		return nil, errNoWindows
+	}
+	a := b.app
+	win, err := a.newWin("Browser", a.base.Width, a.base.Height+int(chromeH))
+	if err != nil {
+		return nil, err
+	}
+	cfg := a.base
+	cfg.Window, cfg.Home, cfg.Profile = win, "", a.prof
+	cfg.ForcedDark = b.cfg.ForcedDark
+	cfg.app, cfg.adopt = a, move
+	started := make(chan *Browser, 1)
+	handed := make(chan struct{})
+	done := make(chan struct{})
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		defer close(done)
+		_ = run(cfg, func(nb *Browser) {
+			started <- nb
+			<-handed // b hands the moved tab over before nb opens its tabs
+		})
+	}()
+	var nb *Browser
+	select {
+	case nb = <-started:
+	case <-done:
+		return nil, errNoWindows
+	}
+	if move != nil {
+		b.detachTab(move, nb, g)
+	}
+	close(handed)
+	return nb, nil
+}
+
+// openWindowTabs opens the first tab of a window after the first: the
+// moved tab, or a new tab. False for the first window (startup tabs).
+func (b *Browser) openWindowTabs() bool {
+	if b.cfg.app == nil {
+		return false
+	}
+	if t := b.cfg.adopt; t != nil && t.owner() == b {
+		b.cfg.adopt = nil
+		b.adoptTab(t)
+		return true
+	}
+	b.cfg.adopt = nil
+	b.newTab("")
+	b.focusAddress()
+	return true
+}
+
+// windowDone ends Run for a window: it leaves the window list (and the
+// saved session, unless every window closes) and the first window waits
+// for the others to be closed.
+func (b *Browser) windowDone() {
+	a := b.app
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	for i, w := range a.wins {
+		if w == b {
+			a.wins = append(a.wins[:i], a.wins[i+1:]...)
+			break
+		}
+	}
+	if !a.quitting && len(a.wins) > 0 {
+		a.dropWindowSession(b)
+	}
+	a.mu.Unlock()
+	if b == a.first {
+		a.wg.Wait()
+	}
+}
+
+// moveTabToNewWindow moves t (with its page) to a new window.
+func (b *Browser) moveTabToNewWindow(t *tab) {
+	if b.tabIndex(t) < 0 || len(b.tabs) < 2 {
+		return
+	}
+	_, _ = b.openWindow(t, nil)
+}
+
+// moveGroupToNewWindow moves the tabs of g to a new window, as a group.
+func (b *Browser) moveGroupToNewWindow(g *tabGroup) {
+	ts := b.groupTabs(g)
+	if len(ts) == 0 || len(ts) == len(b.tabs) {
+		return
+	}
+	ng := &tabGroup{title: g.title, color: g.color}
+	nb, err := b.openWindow(ts[0], ng)
+	if err != nil {
+		return
+	}
+	for _, t := range ts[1:] {
+		t := t
+		b.detachTab(t, nb, ng)
+		nb.postUser(func() { nb.adoptTab(t) })
+	}
+}
+
+// detachTab removes t from b without closing its page and hands it to
+// dst (UI goroutine of b). The tab keeps pinned state; it joins group g
+// in dst (nil: none). After the hand-off b no longer touches t.
+func (b *Browser) detachTab(t *tab, dst *Browser, g *tabGroup) {
+	i := b.tabIndex(t)
+	if i < 0 {
+		return
+	}
+	if b.tx.drag != nil && b.tx.drag.t == t {
+		b.tx.drag = nil
+	}
+	if t.x.group != g {
+		t.x.group = g
+	}
+	t.page.SetVisible(false)
+	b.tabs = append(b.tabs[:i:i], b.tabs[i+1:]...)
+	if i < b.active {
+		b.active--
+	}
+	b.tabRemoved(t)
+	t.x.host.Store(dst)
+	if len(b.tabs) == 0 {
+		b.quit = true
+		return
+	}
+	if b.active >= len(b.tabs) {
+		b.active = len(b.tabs) - 1
+	}
+	b.switchTab(b.active)
+	b.fixTabOrder()
+}
+
+// adoptTab adds a tab handed over by another window and shows it.
+func (b *Browser) adoptTab(t *tab) {
+	if b.tabIndex(t) >= 0 {
+		return
+	}
+	if len(b.tabs) >= maxTabs {
+		b.closePage(t.page) // cannot happen: windows open with one tab
+		return
+	}
+	t.x.muteSent = 0
+	b.tabs = append(b.tabs, t)
+	b.fixTabOrder()
+	b.switchTab(b.tabIndex(t))
+	b.syncMute(t)
+}
+
+// tabClipboard is the clipboard of a tab's page: the clipboard of the
+// window that owns the tab now.
+type tabClipboard struct{ t *tab }
+
+func (c tabClipboard) ReadClipboard() (string, error) {
+	if b := c.t.owner(); b != nil && b.clip != nil {
+		return b.clip.ReadClipboard()
+	}
+	return "", errNoWindows
+}
+
+func (c tabClipboard) WriteClipboard(s string) error {
+	if b := c.t.owner(); b != nil && b.clip != nil {
+		return b.clip.WriteClipboard(s)
+	}
+	return errNoWindows
+}
+
+type tabPrimary struct{ t *tab }
+
+func (c tabPrimary) ReadPrimary() (string, error) {
+	if b := c.t.owner(); b != nil && b.primary != nil {
+		return b.primary.ReadPrimary()
+	}
+	return "", errNoWindows
+}
+
+func (c tabPrimary) WritePrimary(s string) error {
+	if b := c.t.owner(); b != nil && b.primary != nil {
+		return b.primary.WritePrimary(s)
+	}
+	return errNoWindows
+}
+
+// pageClipboard returns the engine clipboard for t's pages (nil when the
+// window has none).
+func (b *Browser) pageClipboard(t *tab) platform.Clipboard {
+	if b.clip == nil {
+		return nil
+	}
+	return tabClipboard{t}
+}
+
+func (b *Browser) pagePrimary(t *tab) platform.PrimarySelection {
+	if b.primary == nil {
+		return nil
+	}
+	return tabPrimary{t}
+}

@@ -44,16 +44,41 @@ type Box struct {
 	Parent *Box
 	Kids   []*Box
 
+	// (small fields are grouped to pack the struct: TestBoxSize)
 	kind   boxKind
 	pseudo css.PseudoElement
 	anon   bool
-	inline bool // inline-level (outer display inline): atomic inline or inline box
-	depth  int
-
-	// out of flow
-	float  css.Float // FloatLeft / FloatRight (resolved), FloatNone
+	inline bool      // inline-level (outer display inline): atomic inline or inline box
+	float  css.Float // out of flow: FloatLeft / FloatRight (resolved), FloatNone
 	abspos bool      // absolute or fixed
 	fixed  bool
+	symbol markerSym // (text boxes) ::marker text of list-style-type disc/circle/square (painted as a shape)
+
+	hasBase bool // (IFC roots) baseline is set
+	// vertical writing-mode roots: content laid out in a logical space
+	// mapped to the box by boxRare.vmat (border-box relative)
+	vert            uint8
+	mirrored        bool  // vertical-lr: content already mirrored since the last layout
+	collapsedBorder bool  // table cells: borders resolved by the border-collapse model
+	sdiff           bool  // (new box) its subtree has paint-only style changes (incremental.go)
+	vol             uint8 // why the builder may not reuse the subtree (subStats)
+	oldInline       bool  // (prebuilt) inline before the builder reused it
+	sflags          uint8 // what the subtree contains (subStats: sub* bits)
+
+	ovUnreach bool   // its overflow left out a box wholly in the unreachable overflow region (overflowOf)
+	ovEscP    bool   // its subtree left escaped abspos overflow for a containing block above it (Tree.ovEsc)
+	ovAbsOK   bool   // its overflow was computed at a position known in document coordinates (ovPos.absOK)
+	pend      bool   // the current lcache entry is a measurement not yet laid out (itemMemo.pendCBH)
+	sc        bool   // establishes a stacking context (display list)
+	isoGroup  bool   // stacking context with a blending descendant: painted as an isolated group
+	hsub      int16  // height of the subtree (subStats)
+	depth     int32  // tree depth (maxBoxDepth)
+	dlID      uint32 // see dlFirst
+
+	// table data (tables, cells: boxRare.tableRes, cellShift)
+	colSpan, rowSpan int32
+
+	domOff int // (text boxes) byte offset of text in the DOM text node's data (::first-letter splits)
 
 	X, Y, W, H float64
 	margin     fc.Edges
@@ -61,16 +86,13 @@ type Box struct {
 	padding    fc.Edges
 
 	// text boxes
-	text   string
-	domOff int       // byte offset of text in the DOM text node's data (::first-letter splits)
-	symbol markerSym // ::marker text of list-style-type disc/circle/square (painted as a shape)
+	text string
 
 	// IFC root data
 	lines    []*lineBox
 	ifc      *ifcData
 	ifcRoot  *Box // for inline-level descendants: their IFC root
 	baseline float64
-	hasBase  bool
 	// lastOff is the last baseline of a flex or grid container relative
 	// to its first (baseline)
 	lastOff float64
@@ -84,28 +106,12 @@ type Box struct {
 	// multi-column containers
 	mc *multicol
 
-	// vertical writing-mode roots: content laid out in a logical space
-	// mapped to the box by vmat (border-box relative)
-	vert     uint8
-	vmat     geom.Matrix
-	mirrored bool // vertical-lr: content already mirrored since the last layout
+	// grid containers (gridmem.go; nil: none)
+	grid *gridData
 
-	// grid containers: grid areas of abspos children
-	gridAbs            func(cs *css.ComputedStyle) fc.AbsArea
-	gridCols, gridRows []float64  // used track sizes (GridTracks)
-	gridColNames       [][]string // line names of gridCols (GridLineNames)
-	gridRowNames       [][]string
-	subgrid            *fc.Subgrid // parent tracks when a subgrid (fcglue.go SetSubgrid)
-
-	// table data
-	colSpan, rowSpan int
-	tableRes         *tableResult
-	cellShift        float64
-	collapsedBorder  bool
-
-	// positioning
-	staticX, staticY float64 // static position relative to parent origin (abspos)
-	relX, relY       float64 // relative positioning offset applied
+	// rarely set geometry (vertical roots, tables, positioned boxes);
+	// nil while all of it is zero
+	rare *boxRare
 
 	anc *anchorState // anchor positioning (anchor.go); nil: not anchored
 
@@ -121,15 +127,8 @@ type Box struct {
 	// suggestion); < 0 when that layout did not compute one
 	autoH float64
 
-	// cached intrinsic sizes (generation-tagged), keyed by the containing
-	// block width: one slot for an indefinite one (cbW < 0), one for the
-	// last definite one (mmCBW2)
-	mmGen        int
-	mmMin, mmMax float64
-	mmGen2       int
-	mmMin2       float64
-	mmMax2       float64
-	mmCBW2       float64
+	// cached intrinsic sizes (intrinsic.go; nil: none)
+	mm *mmCache
 
 	// incremental layout (incremental.go)
 	lc      *layoutEntry // inputs and result of the last layoutInside
@@ -138,7 +137,6 @@ type Box struct {
 	cpass   uint32       // carry pass that claimed this (old) box
 	cdesc   uint32       // carry pass that claimed a descendant of this (old) box
 	escMark uint64       // escSeq of the last escaping-abspos scan that saw it
-	sdiff   bool         // (new box) its subtree has paint-only style changes
 	// flStyle is the element's ::first-line style when it applies (build)
 	flStyle *css.ComputedStyle
 	// subtree reuse by the builder (incremental.go prebuilt)
@@ -146,37 +144,152 @@ type Box struct {
 	pse       *pseudoSnap        // pseudo-element styles (build time; nil: none)
 	kids      []childSnap        // flat-tree children (build time snapshot)
 	nsub      int32              // boxes in the subtree (subStats)
-	hsub      int16              // height of the subtree (subStats)
-	vol       uint8              // why the builder may not reuse the subtree (subStats)
-	oldInline bool               // (prebuilt) inline before the builder reused it
 	clean     uint32             // prebuild stamp of the walk that found the subtree unchanged
 	cleanDeep uint32             // prebuild stamp: unchanged since the previous build, descendants not visited
 	kept      uint32             // carry pass that placed this old subtree in the new tree (Tree.keepPass)
 	idxMark   uint32             // carry pass whose index update added this box (indexChanges)
+	amade     uint32             // its layout entry's pass at the last assign (lc.made; 0: none)
 	swapAt    uint64             // assignSeq when a style in the subtree was last swapped (markSwaps)
 	ovSeq     uint64             // assignSeq when its overflow was last computed (overflowOf)
-	ovUnreach bool               // its overflow left out a box wholly in the unreachable overflow region (overflowOf)
 	aseq      uint64             // assignSeq of the last assign that reached the box (display.go)
-	amade     uint32             // its layout entry's pass then (lc.made; 0: none)
-	sflags    uint8              // what the subtree contains (subStats: sub* bits)
 	prebuilt  uint32             // prebuild stamp of the build that reused the subtree
+	inLay     int32              // > 0 while layoutInside runs on the box (incremental.go)
 	oldPar    *Box               // (prebuilt) parent in the previous tree
 
 	// per-pass layout scratch
 	lastCBW float64
 	memo    *itemMemo // fc item layout results (fcglue.go item.Layout)
-	pend    bool      // the current lcache entry is a measurement not yet laid out
-	pendCBH float64   // its containing block height
-	inLay   int32     // > 0 while layoutInside runs on the box (incremental.go)
 	ipass   uint32    // lctx.pass in which its layout last completed or was reused
+	dlFirst int32     // its first item in the display list numbered dlID (displayList.indexItems)
 
 	// display list data (absolute layout position of the border box, the
 	// spatial/clip nodes for the box itself and for its content)
 	ax, ay      float64
 	sp, csp     *spatial
 	clip, cclip *clipNode
-	sc          bool // establishes a stacking context
-	isoGroup    bool // stacking context with a blending descendant: painted as an isolated group
+}
+
+// mmCache holds a box's intrinsic sizes (generation-tagged), keyed by
+// the containing block width: one slot for an indefinite one (cbW < 0),
+// one for the last definite one (cbW2). Table columns use gen as a flag
+// (fcglue.go).
+type mmCache struct {
+	gen        int
+	min, max   float64
+	gen2       int
+	min2, max2 float64
+	cbW2       float64
+}
+
+// mmReset forgets b's cached intrinsic sizes.
+func (b *Box) mmReset() {
+	if b.mm != nil {
+		b.mm.gen, b.mm.gen2 = 0, 0
+	}
+}
+
+// boxRare holds box data few boxes have (Box.rare).
+type boxRare struct {
+	vmat             geom.Matrix  // vertical writing-mode roots (Box.vert)
+	tableRes         *tableResult // table grid boxes
+	cellShift        float64      // table cells: vertical-align shift of the content
+	staticX, staticY float64      // static position relative to parent origin (abspos)
+	relX, relY       float64      // relative positioning offset applied
+}
+
+func (b *Box) rareData() *boxRare {
+	if b.rare == nil {
+		b.rare = &boxRare{}
+	}
+	return b.rare
+}
+
+// static returns the static position of abspos box b.
+func (b *Box) static() (x, y float64) {
+	if b.rare == nil {
+		return 0, 0
+	}
+	return b.rare.staticX, b.rare.staticY
+}
+
+func (b *Box) setStatic(x, y float64) {
+	if b.rare == nil && x == 0 && y == 0 {
+		return
+	}
+	r := b.rareData()
+	r.staticX, r.staticY = x, y
+}
+
+// rel returns the relative positioning offset applied to b.
+func (b *Box) rel() (x, y float64) {
+	if b.rare == nil {
+		return 0, 0
+	}
+	return b.rare.relX, b.rare.relY
+}
+
+func (b *Box) setRel(x, y float64) {
+	if b.rare == nil && x == 0 && y == 0 {
+		return
+	}
+	r := b.rareData()
+	r.relX, r.relY = x, y
+}
+
+// vmat returns the logical-to-box matrix of vertical writing-mode root b.
+func (b *Box) vmat() geom.Matrix {
+	if b.rare == nil {
+		return geom.Matrix{}
+	}
+	return b.rare.vmat
+}
+
+// tableRes returns the layout result of table grid box b (nil: none).
+func (b *Box) tableRes() *tableResult {
+	if b.rare == nil {
+		return nil
+	}
+	return b.rare.tableRes
+}
+
+// cellShift returns the content shift of table cell b.
+func (b *Box) cellShift() float64 {
+	if b.rare == nil {
+		return 0
+	}
+	return b.rare.cellShift
+}
+
+func (b *Box) setCellShift(v float64) {
+	if b.rare == nil && v == 0 {
+		return
+	}
+	b.rareData().cellShift = v
+}
+
+// gridData is what a grid container keeps of its layout.
+type gridData struct {
+	abs                func(cs *css.ComputedStyle) fc.AbsArea // grid areas of abspos children
+	cols, rows         []float64                              // used track sizes (GridTracks)
+	colNames, rowNames [][]string                             // line names (GridLineNames)
+	subgrid            *fc.Subgrid                            // parent tracks when a subgrid (fcglue.go SetSubgrid)
+}
+
+// gridAbs returns the grid-area function of grid container b, nil when
+// it has none.
+func (b *Box) gridAbs() func(cs *css.ComputedStyle) fc.AbsArea {
+	if b.grid == nil {
+		return nil
+	}
+	return b.grid.abs
+}
+
+// subgridOf returns the parent tracks of subgrid b (nil: none).
+func (b *Box) subgridOf() *fc.Subgrid {
+	if b.grid == nil {
+		return nil
+	}
+	return b.grid.subgrid
 }
 
 type geom4 struct{ x0, y0, x1, y1 float64 }
@@ -347,7 +460,7 @@ type decoration struct {
 
 func clampf(v float64) float64 { return fc.Clamp(v) }
 
-func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+func finite(v float64) bool { return v-v == 0 } // NaN and ±Inf give NaN
 
 // layoutCacheEntry memoizes an fc.Item Layout call so nested flex/grid/table
 // containers (which measure then lay out each item) stay linear instead of
@@ -355,10 +468,11 @@ func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 // itemMemo memoizes the layouts of a formatting-context item (flex and
 // grid items, table cells) in the current layout pass.
 type itemMemo struct {
-	cache [6]layoutCacheEntry
-	cur   int                 // index+1 of the entry matching the current tree state
-	pass  uint32              // lctx.pass of the entries in cache
-	prev  [6]layoutCacheEntry // cache of the previous pass that used the box (incremental.go)
+	pendCBH float64 // the containing block height of a pending measurement (Box.pend)
+	cache   [6]layoutCacheEntry
+	cur     int                 // index+1 of the entry matching the current tree state
+	pass    uint32              // lctx.pass of the entries in cache
+	prev    [6]layoutCacheEntry // cache of the previous pass that used the box (incremental.go)
 }
 
 type layoutCacheEntry struct {

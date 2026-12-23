@@ -545,9 +545,9 @@ func docInk(it *ditem, wm geom.Matrix) geom.Rect {
 			return everything // the poster is not clipped to the box (object-fit)
 		}
 	case dTableBorders:
-		if b := it.box; b != nil && b.tableRes != nil {
+		if b := it.box; b != nil && b.tableRes() != nil {
 			w := 0.0
-			for _, s := range b.tableRes.res.Borders {
+			for _, s := range b.tableRes().res.Borders {
 				w = math.Max(w, s.Width)
 			}
 			m += w
@@ -556,7 +556,7 @@ func docInk(it *ditem, wm geom.Matrix) geom.Rect {
 	if !(m < 1e6) {
 		return everything
 	}
-	d := wm.TransformRect(geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)})
+	d := xformRect(wm, geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)})
 	if !finiteRect(d) || !(d.W() < 1e7) || !(d.H() < 1e7) {
 		return everything
 	}
@@ -717,17 +717,56 @@ func (t *Tree) VolatileItems() []VolatileRect {
 	gen := t.nextGen()
 	var out []VolatileRect
 	vp := t.split.vp
-	for i := range t.dl.items[:k] {
-		it := &t.dl.items[i]
-		if vp != nil && vp[i] || !volatileItem(it) {
+	for _, j := range t.dl.volatileIdx() {
+		i := int(j)
+		if i >= k {
+			break // (ascending)
+		}
+		if vp != nil && vp[i] {
 			continue
 		}
+		it := &t.dl.items[i]
 		r := it.rect
 		m := inkMargin(it)
 		r = geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)}
 		out = append(out, VolatileRect{Rect: it.sp.worldMatrix(gen).TransformRect(r), Sig: t.volatileSig(it, gen)})
 	}
 	return out
+}
+
+// FrameStateProvider is optionally implemented by a resource provider
+// that paints frame documents (resource.FrameProvider). FrameState
+// summarises everything the document shown by frame element n paints
+// from (its DOM, styles, resources, scroll offsets, animations, nested
+// frames): while the value and the frame element's item stay the same,
+// the frame's pixels do not change. 0 means unknown (repaint whenever
+// the frame may have changed).
+type FrameStateProvider interface {
+	FrameState(n *dom.Node) uint64
+}
+
+// frameSig is volatileSig for a frame element: its item's hash with the
+// provider's state of the nested document, or 0.
+func (t *Tree) frameSig(it *ditem, gen int) uint64 {
+	fp, ok := t.res.(FrameStateProvider)
+	if !ok {
+		return 0
+	}
+	st := fp.FrameState(it.box.Node)
+	if st == 0 {
+		return 0
+	}
+	if t.styleHashes == nil {
+		t.styleHashes = map[*css.ComputedStyle]uint64{}
+	}
+	var h hasher
+	h.reset()
+	t.hashItem(&h, it, gen)
+	h.wu(st)
+	if v := h.Sum64(); v != 0 {
+		return v
+	}
+	return 1
 }
 
 // volatileSig returns the signature of what form control item it paints
@@ -737,9 +776,12 @@ func (t *Tree) VolatileItems() []VolatileRect {
 // svgSig is volatileSig for an inline <svg>: RenderSVG paints the
 // element subtree with the resolver's styles, so a signature of the
 // nodes, attributes, text and computed style objects (immutable) covers
-// it, unless something in it refers outside the subtree (url(),
-// href, markers, masks) or animates without changing the DOM (SMIL):
-// those, and large subtrees, get 0.
+// it. Same-document references (<use href="#icon">, fill="url(#grad)",
+// gradient and pattern hrefs, markers) are followed: the referenced
+// subtrees are part of the signature (sprite icons). Anything else that
+// refers outside the document or animates without changing the DOM
+// (SMIL), masks, clip paths and filters by reference, and large subtrees
+// get 0.
 func (t *Tree) svgSig(it *ditem, gen int) uint64 {
 	root := it.box.Node
 	if t.r == nil || root == nil || root.Namespace != dom.NamespaceSVG {
@@ -748,65 +790,140 @@ func (t *Tree) svgSig(it *ditem, gen int) uint64 {
 	if t.styleHashes == nil {
 		t.styleHashes = map[*css.ComputedStyle]uint64{}
 	}
+	// references resolve in the document (as svg's renderer.lookup does
+	// for a connected root); elsewhere they are not followed
+	var doc *dom.Document
+	if d := root.OwnerDocument; d != nil && root.Root() == d.Root() {
+		doc = d
+	}
 	var h hasher
 	h.reset()
 	t.hashItem(&h, it, gen)
 	count := 0
-	for n := root; n != nil; {
-		if count++; count > 2048 {
-			return 0
+	seen := map[*dom.Node]bool{root: true}
+	queue := []*dom.Node{root}
+	// follow queues the element a same-document reference u names
+	follow := func(u string) bool {
+		id, ok := svgFragment(u)
+		if !ok || doc == nil || !svgFollowRefs {
+			return false
 		}
-		switch n.Type {
-		case dom.ElementNode:
-			switch n.LocalName {
-			case "animate", "set", "animateTransform", "animateMotion", "animateColor", "use", "foreignObject",
-				"script", "image", "feImage", "a":
+		x := doc.GetElementByID(id)
+		h.ws(id)
+		if x == nil {
+			h.wb(0) // (an element with that id may appear: the attribute changes nothing, the sig does)
+			return true
+		}
+		if !seen[x] {
+			if len(seen) > 64 {
+				return false
+			}
+			seen[x] = true
+			queue = append(queue, x)
+		}
+		h.wu(uint64(len(seen)))
+		return true
+	}
+	for len(queue) > 0 {
+		top := queue[0]
+		queue = queue[1:]
+		h.wb(1) // (subtree boundary)
+		for n := top; n != nil; {
+			if count++; count > 2048 {
 				return 0
 			}
-			h.ws(n.LocalName)
-			h.wu(uint64(n.State))
-			for _, a := range n.Attrs {
-				if a.Name == "href" || strings.Contains(a.Value, "url(") {
+			switch n.Type {
+			case dom.ElementNode:
+				switch n.LocalName {
+				case "animate", "set", "animateTransform", "animateMotion", "animateColor", "foreignObject",
+					"script", "image", "feImage", "a":
 					return 0
 				}
-				h.ws(a.Name)
-				h.ws(a.Value)
-			}
-			if n != root {
-				cs := t.r.Style(n)
-				if cs != nil && (cs.Fill.Kind == css.PaintURL || cs.Stroke.Kind == css.PaintURL || cs.MarkerStart != "" ||
-					cs.MarkerMid != "" || cs.MarkerEnd != "" || cs.ClipPath.Kind == css.ShapeURL || cs.MaskLayers() != nil) {
-					return 0
-				}
-				if cs != nil {
-					for _, f := range cs.Filter {
-						if f.Kind == css.FilterURL {
+				h.ws(n.LocalName)
+				h.wu(uint64(n.State))
+				for _, a := range n.Attrs {
+					if a.Name == "href" || strings.Contains(a.Value, "url(") {
+						if !follow(a.Value) {
 							return 0
 						}
 					}
+					h.ws(a.Name)
+					h.ws(a.Value)
 				}
-				h.wu(identity(cs))
+				if n != root {
+					cs := t.r.Style(n)
+					if cs != nil && (cs.ClipPath.Kind == css.ShapeURL || cs.MaskLayers() != nil) {
+						return 0
+					}
+					if cs != nil {
+						for _, ref := range [...]string{svgPaintRef(cs.Fill), svgPaintRef(cs.Stroke), cs.MarkerStart, cs.MarkerMid, cs.MarkerEnd} {
+							if ref != "" && !follow(ref) {
+								return 0
+							}
+						}
+						for _, f := range cs.Filter {
+							if f.Kind == css.FilterURL {
+								return 0
+							}
+						}
+					}
+					h.wu(identity(cs))
+				}
+			case dom.TextNode, dom.CDATASectionNode:
+				h.ws(n.Data)
 			}
-		case dom.TextNode, dom.CDATASectionNode:
-			h.ws(n.Data)
+			// next in document order within top
+			if n.FirstChild != nil {
+				n = n.FirstChild
+				continue
+			}
+			for n != top && n.NextSibling == nil {
+				n = n.Parent
+			}
+			if n == top {
+				break
+			}
+			n = n.NextSibling
 		}
-		// next in document order within root
-		if n.FirstChild != nil {
-			n = n.FirstChild
-			continue
-		}
-		for n != root && n.NextSibling == nil {
-			n = n.Parent
-		}
-		if n == root {
-			break
-		}
-		n = n.NextSibling
 	}
 	if v := h.Sum64(); v != 0 {
 		return v
 	}
 	return 1
+}
+
+// svgFollowRefs enables following same-document references in svgSig.
+var svgFollowRefs = true
+
+// svgPaintRef returns the reference of a url() paint, or "".
+func svgPaintRef(p css.Paint) string {
+	if p.Kind != css.PaintURL {
+		return ""
+	}
+	if p.URL == "" {
+		return "#" // (unresolvable: not followed)
+	}
+	return p.URL
+}
+
+// svgFragment returns the id of a same-document reference: "#id",
+// "url(#id)" or url("#id"); ok is false for anything else (other
+// documents, several references in one value).
+func svgFragment(u string) (string, bool) {
+	u = strings.TrimSpace(u)
+	if strings.HasPrefix(u, "url(") {
+		if !strings.HasSuffix(u, ")") || strings.Count(u, "url(") != 1 {
+			return "", false
+		}
+		u = strings.TrimSpace(u[4 : len(u)-1])
+		if len(u) >= 2 && (u[0] == '"' || u[0] == '\'') && u[len(u)-1] == u[0] {
+			u = u[1 : len(u)-1]
+		}
+	}
+	if len(u) < 2 || u[0] != '#' || strings.ContainsAny(u, "() \t\n\"'") {
+		return "", false
+	}
+	return u[1:], true
 }
 
 func (t *Tree) volatileSig(it *ditem, gen int) uint64 {
@@ -820,6 +937,10 @@ func (t *Tree) volatileSig(it *ditem, gen int) uint64 {
 		replRange, replColor, replMeter, replProgress:
 	case replSVG:
 		return t.svgSig(it, gen)
+	case replIframe:
+		return t.frameSig(it, gen)
+	case replVideo, replAudio:
+		return t.mediaSig(it, gen) // media.go
 	default:
 		return 0
 	}
@@ -868,10 +989,10 @@ func volatileItem(it *ditem) bool {
 			return false
 		}
 		switch b.repl.kind {
-		case replImage, replVideo, replAudio:
+		case replImage:
 			return false
 		}
-		return true
+		return true // (video/audio: frames and controls, MediaProvider)
 	}
 	return false
 }
@@ -988,7 +1109,7 @@ func (t *Tree) hashBox(h *hasher, b *Box) {
 			h.wb(3) // paintReplaced draws the controls bar (not volatile)
 		}
 	}
-	if tr := b.tableRes; tr != nil {
+	if tr := b.tableRes(); tr != nil {
 		for _, s := range tr.res.Borders {
 			writeF(h, s.X0)
 			writeF(h, s.Y0)

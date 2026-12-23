@@ -227,6 +227,10 @@
   spent in css descendant matching of deep ancestors (css/style owners).
 
 ## Cross-package needs
+- gfx/text (shape cache): keying shaped runs by database generation makes
+  every web font change reshape all text laid out again, also text whose
+  families did not change. Keying by the matched faces' identity alone
+  (stable IDs for a segment face of an unchanged family) would keep them.
 
 - svg: none. The hooks `RenderSVG`, `SVGIntrinsicSize`, `SVGHitTest` and
   `RenderSVGDocument` are wired by the embedder (cmd/render, engine). Masks
@@ -1314,24 +1318,101 @@ Left (measured on the same window, instrumented lab run):
   involved for whole prebuilt subtrees.
 - style (not ours): Resolver.NoteMutation → hasAnchors walks the flat
   tree on childList mutations: 2.8-7.6 s of the 15 s window.
-- Escaping abspos (amazon's `.a-offscreen` price text: position:absolute
-  with no positioned ancestor, in every card) make every card's layout
-  entry carry `esc`: cleanRoot is false for them, so computeOverflow and
-  the display list's assign revisit all cards after every layout
-  (computeOverflow is ~30% of BenchmarkAppendResults). A clean-with-escapes
-  path (reuse the subtree's own overflow, recompute only the escaped
-  boxes' contributions from their absolute offsets) would make both
-  proportional to the change.
-- li.nav-li (list items of an outer list) are never prebuilt (volList):
-  the builder must apply their list-item increments. Reusing a list item
-  whose marker does not depend on its ordinal (no marker, a bullet) while
-  replaying its counter increment would remove ~30 rebuilt items per
-  layout on amazon.
-- Box is 1008 bytes (TestBoxSize): moving rare fields (table, grid,
-  scroll, vertical, anchor state) to side structs would cut most of the
-  newBox allocations; indexChanges clones the previous tree's boxOf map
-  per layout (~0.5 MB on 10k boxes) because the previous tree may still be
+- Escaping abspos, list items, Box size: done (layout perf round 2,
+  below). indexChanges still clones the previous tree's boxOf map per
+  layout (~0.5 MB on 10k boxes) because the previous tree may still be
   queried (compositor).
+
+## Layout perf round 2 (2026-12-23): escapes, list items, Box size, fonts
+
+Done:
+- Escaping abspos (amazon's `.a-offscreen` in every result card) no
+  longer defeat clean subtrees. overflowOf reuses a clean subtree's
+  overflow when its escaping boxes did not move either (cleanEscRoot:
+  their layout entries are clean, layoutEntry.moved is older than the
+  subtree's ovSeq, at most maxEscReplay of them) and gives their overflow
+  to the containing blocks they escape to again from their offsets
+  (replayOvEsc; layoutEntry.ovCB/ovDec record how the last computation
+  counted each one: its containing block, fixed, escaped). A subtree under
+  a transform or writing-mode rotation (ovPos.absOK false) is computed as
+  before; a clean subtree reached with another absOK is recomputed.
+  assignClean skips such subtrees too and assigns only their escaped
+  boxes (scAncestor gives their stacking context).
+- RestylePaint with a transform change recomputes only the overflow of
+  the swapped boxes and their ancestors (geo = noPass, cleanRoot) instead
+  of all of it plus a scroll size snapshot of every scroller; ovScroll
+  tells when a scroll size changed. transformChanged compares the
+  transform lists directly (no reflect).
+- patchDisplayList is proportional to the swaps: its assign (patchSeq)
+  visits only the boxes markSwaps stamped (an unstamped child of a box
+  that kept its nodes keeps its own and its subtree's: nothing moved,
+  and node identity changes only with a swapped box's own nodes, which
+  rebuilds the list; not with blending or anchored boxes), and the items
+  are reached through per-box chains built once per display list
+  (displayList.indexItems, Box.dlFirst/dlID, ditem.next) instead of a scan
+  of every item. RestylePaint skips elements under one it already rebuilt
+  and matched (an inherited paint change lists the whole subtree).
+- List items are prebuilt (volItem): a list item whose marker does not
+  depend on its ordinal (no marker, a bullet, a string; counter-increment
+  none or list-item) is reused, and the builder replays its list-item
+  increment. TestListItemReuse.
+- Box is 680 bytes (was 1008; the 704-byte size class instead of 1024):
+  grid data in gridData, vertical/table/positioned geometry in boxRare
+  (vmat, tableRes, cellShift, staticX/Y, relX/Y; nil while zero), the
+  intrinsic size cache in mmCache, pendCBH in itemMemo, colSpan/rowSpan
+  and depth int32, small fields packed. TestBoxSize guards 680.
+- Web font changes no longer lay out from scratch: the engine tells the
+  previous tree which families' faces changed (Tree.NoteFontsChanged,
+  with the font database generation they bring it to; a change not
+  noted, or another generation, still starts from scratch). The elements
+  of boxes using those families (style or ::first-line font-family) are
+  built again (prebuild treats them like changed images) and the carrier
+  does not carry such boxes; everything else is reused (when most boxes
+  use them, the body text's family, the layout starts from scratch:
+  cheaper than matching the old tree). The SVG raster
+  cache is not carried then (SVG images may draw text). A document
+  database matches a family name only against faces of that name and
+  system fonts, so this is exact. TestFontArrivalReuse.
+- FuzzIncremental fixes: stale static position of carried abspos boxes
+  whose new parent placed nothing (freshKids), anchored boxes'
+  visibility (shallowEq with Tree.anchored), anchor-size from a cached
+  layout (layoutEntry.style, sameSizing).
+- Script rect queries: docRectOf translates (no 4-corner transform) when
+  the world matrix is a translation; Offset looks up document.body once.
+- perfbench (one lab host, ours 3 runs, layout phase ms, before -> after,
+  Chromium): amazon-search 9251 -> 6760 (1086), ikea 2091 -> 1372 (228),
+  aljazeera 1794 -> 1233 (124), spiegel 1794 -> 499 (157), stripe 1354
+  -> 994 (287), guardian 831 -> 360 (198), discord 870 -> 610 (1156);
+  those 9 scenarios 19792 -> 13433, GC 108297 -> 101791, alloc 58.8 ->
+  56.2 GB (the after binary also has the css/style/gfx work of the day).
+  amazon's layout phase is now led by damage.go viewItems (1625 ms, paint
+  side, see below), BorderBox (405, script queries), RestylePaint (385).
+Left:
+- fd9cb77c496a1e79-like case (intrinsic-track-keywords.html, seed
+  uint64(196) uint16(333)): a height:100% inline-block inside an anonymous
+  block inside a stretched grid item gets 20 in a fresh layout and 30 in
+  the incremental one; the fresh layout disagrees with its own earlier
+  step, so it is probably a grid percentage measurement cache bug, not an
+  incremental one. Not in the corpus.
+- custom-property-reinherit.html (seed uint64(363) uint16(111)): "style
+  differs" on an anonymous box under `<b #ib>` after a class change and an
+  insertion; fails at HEAD too (style or anonymous style memo). Not in
+  the corpus.
+- TestRestylePaintPatch with LAYOUT_PATCH_SEEDS=40 fails at random5 seed
+  7 step 11 (also at 7374dde): a bistable viewport scrollbar (404x303
+  without the bar, 389x300 with it); the tree keeps the state of the
+  previous step while the fresh oracle, started from tree.guess(), lands
+  on the other one. Oracle limitation (both are fixed points), not
+  RestylePaint.
+- Font changes still drop the shape cache (gfx/text keys it by database
+  generation, and a document match gets new segment face IDs): the text
+  laid out again is shaped again even in families that did not change
+  (see Cross-package needs).
+- damage.go ViewItems scans every display item per frame (paint side,
+  counted as layout by perfbench: ~1 s of amazon's layout phase).
+- RestylePaint builds the whole subtree of every restyled element again
+  (elementBox) to compare it (ikea: carousels); a shallow path for
+  changes that leave descendants' styles alone would avoid it.
 
 ## Requests from engine (compositor-thread scrolling, threadscroll agent, 2026-12-23)
 - Sticky constraints: engine/compositor.go declines compositor scrolls outside the offsets where no
@@ -1348,3 +1429,87 @@ Left (measured on the same window, instrumented lab run):
 - Off-loop raster of tile bands: a recording of the scrolling layer that holds no *Box / spatial /
   scroll state references (resolved matrices and clips, decoded image handles) so another goroutine
   can raster bands from it while the loop mutates the tree (see gfx/TODO.md).
+
+## Find in page (feat-browse, 2026-12-23)
+layout/find.go: `Tree.NewTextFinder`/`FindText` (incremental search of the IFC paragraph text in flat
+tree order, per IFC, KMP, cap 1000 by default), `Tree.Highlights`/`HighlightGen` painted in paintText
+before the selection (resolved once per HighlightGen into per-text-node spans, binary search per frag),
+`HighlightRects`/`HighlightDamage` (computed from the lines of the IFC roots holding highlighted text
+only; doc rects re-mapped when DisplayGen or scrollGen change). The filter cache key includes the
+highlight index. Leftovers: generated content and list markers are not searchable (as Chromium);
+multi-node highlights are split by walking the DOM node tree (bounded), so a match crossing a shadow
+boundary highlights only its end nodes; a ::first-letter split text node uses its principal box's
+IFC root for rects.
+
+## Paged media (paged.go)
+Paginate fragments a fresh print layout by inserting struts (lines, monolithic boxes, rows; forced
+breaks incl. left/right blank pages; break-inside/before/after: avoid; orphans/widows; repeated
+thead/tfoot when <= 1/4 page; per-page fixed boxes; collapsed table borders follow the rows).
+Leftovers: page boxes of different widths (layout uses the first page's area width: :left/:right
+margins only shift horizontally); @page margin boxes (@top-center ...), named pages (`page`
+property) and :blank; box-decoration-break: clone; a break before the first child does not
+propagate margins exactly as Chromium (truncation of margins adjoining unforced breaks is
+approximated by moving the border edge to the page top); rows taller than a page break per cell
+but rowspan cells are not stretched; floats beside text are fragmented independently of the lines
+next to them (overlap possible when only one side moves); abspos boxes move with the flow at
+their static position and are not fragmented themselves; transformed boxes are sliced; multicol
+inside a page is monolithic; break-after: avoid only pulls back the previous sibling when it lies
+whole on one page.
+
+## Color schemes (feat-theme, 2026-12-23)
+- colorscheme.go: light/dark native control and scrollbar colours
+  (Chromium 150 samples), `Tree.usedDark`, dark canvas #121212 when the
+  root's used color-scheme is dark. Exported for the engine compositor:
+  `PaintClassicScrollbar`, `PaintOverlayScrollbar`,
+  `Tree.ViewportScrollbarDark`.
+- `Viewport.ClassicScrollbars`: per-tree scrollbar sizes (Tree.sbSize /
+  sbThin now drive every gutter), so the oracle can compare classic
+  scrollbars of single cases while ScrollbarSize is 0 for the process.
+- Leftover: an iframe whose used scheme differs from its embedder should
+  get a transparent canvas only when both match (css-color-adjust "opaque
+  canvas" rule); today a dark iframe document always paints #121212.
+- Leftover: <meter> low/high/optimum regions all paint the "good" colour.
+
+## PDF viewer in `<embed>`/`<object>` (feat-pdfview, 2026-12-23)
+- The engine gives `<embed>`/`<object>` elements showing a PDF a nested
+  browsing context (engine/frames.go isFrameElement, engine/pdfview.go
+  isPDFEmbed), like an iframe. Layout still paints replEmbed as a white
+  box and treats `<object>` as an ordinary container (its fallback
+  content shows). Needed: (1) paintrepl.go: call
+  `resource.FrameProvider.PaintFrame` for replEmbed too; (2) query.go
+  frameOf / hit testing: route input into replEmbed frames; (3) bands.go
+  volatileSig: frameSig for replEmbed; (4) replaced.go: `<object>` is a
+  replaced element (default 300x150, like replEmbed, children not
+  rendered) when the engine reports a nested browsing context for it
+  (e.g. a `resource.FrameProvider.HasFrame(n)` query), else fallback
+  content as today.
+
+## Media (media pipeline agent, 2026-12-23)
+layout/media.go: optional `MediaProvider` on the resource provider (current frame, intrinsic size,
+paint signature, overlay painting of controls/captions). <video>/<audio> items are now volatile
+(volatileSig → mediaSig), so a new frame repaints only the element's rect; `replaced.vidW/vidH` carry
+the media's intrinsic size (compared in replEq; the engine reports size changes via imgChanged).
+
+## Paint gap changes in layout (paintgap agent, 2026-12-23; for review by the layout owners)
+- damage.go: `ViewportItems` / `ViewportVolatile` (the viewport layer only; scrolling-layer items and
+  their effect groups are skipped, as groups hold one layer's items) and `ViewportGen` (DisplayGen
+  for the viewport layer: kept by a RestylePaint patch whose boxes have no viewport-layer item, see
+  the end of restyle.go `patchDisplayList` / `viewportLayerBox`; `displayList.vpGen`). Used by
+  engine/vpcache.go to repaint a stationary tiled frame in part.
+- bands.go: frame elements get volatile signatures from `FrameStateProvider` (the engine's provider);
+  `svgSig` follows same-document references (`<use href="#id">`, `url(#id)` paints, gradient and
+  pattern hrefs, markers; toggle `svgFollowRefs`), so sprite icons are no longer volatile with Sig 0
+  (repainted every frame, in bands and in the viewport layer). Tests: svgsig_test.go.
+- Idea: `painter.groupBounds` is recomputed for every paint (2.5 s of 30 s on stripe, which repaints
+  damage every frame); it depends on the display list generation, the device transform and the
+  spatial nodes' world matrices only, so it could be memoized across paints.
+- layout/zz_tmp_svgsig_test.go is an empty leftover (package clause only) of the paintgap agent:
+  delete it.
+
+## Request from engine (autofill security fixes, 2026-12-23)
+- engine/autofill.go `afUncovered` hit-tests a field to tell whether an opaque element covers it
+  (address autofill must not fill companion fields the user cannot see; the dropdown must not open
+  for a covered field). `Tree.HitTest` skips boxes with `pointer-events:none`, so an opaque overlay
+  with `pointer-events:none` is not seen. Wanted: a paint-order "visual" hit test (same clip chain
+  and stacking order, but ignoring `pointer-events`), e.g. `Tree.VisualHitTest(x, y)`, returning
+  the topmost painted box (with a non-transparent background, border or content if possible).

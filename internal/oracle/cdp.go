@@ -119,7 +119,9 @@ func LaunchChromeOpts(exe, tmpRoot string, opts ChromeOptions) (*Chrome, error) 
 		"--remote-debugging-port=0",
 		"--remote-debugging-address=127.0.0.1",
 		"--user-data-dir=" + profile,
-		"--hide-scrollbars",
+		// no --hide-scrollbars: NewTab hides them per tab
+		// (Emulation.setScrollbarsHidden, which also removes their layout
+		// space), so that Spec.Scrollbars cases can show them
 		"--no-first-run",
 		"--no-default-browser-check",
 		"--disable-gpu",
@@ -498,6 +500,28 @@ func (c *Chrome) NewTab(ctx context.Context, width, height int) (*Tab, error) {
 		}
 	}
 	return t, nil
+}
+
+// emulator is a reference page that can emulate a case's display
+// settings (Spec.ColorScheme, Spec.Scrollbars) before navigating.
+type emulator interface {
+	Emulate(ctx context.Context, dark, scrollbars bool) error
+}
+
+// Emulate sets prefers-color-scheme and the scrollbar visibility of a
+// fresh tab (NewTab defaults: light, hidden).
+func (t *Tab) Emulate(ctx context.Context, dark, scrollbars bool) error {
+	scheme := "light"
+	if dark {
+		scheme = "dark"
+	}
+	if err := t.call(ctx, "Emulation.setEmulatedMedia", map[string]any{"media": "", "features": []map[string]string{
+		{"name": "prefers-color-scheme", "value": scheme},
+		{"name": "prefers-reduced-motion", "value": "no-preference"},
+	}}, nil); err != nil {
+		return err
+	}
+	return t.call(ctx, "Emulation.setScrollbarsHidden", map[string]any{"hidden": !scrollbars}, nil)
 }
 
 func (t *Tab) call(ctx context.Context, method string, params, out any) error {

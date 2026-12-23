@@ -39,15 +39,19 @@ type History struct {
 	f      *os.File
 	lines  int // records in the journal
 	closed bool
+	idx    urlIndex // per-URL aggregates and word index (historyindex.go)
 }
 
 // journalRecord is one journal line: op "v" (visit), "t" (title of the
-// latest visit of URL), "d" (delete URL), "c" (clear all).
+// latest visit of URL), "d" (delete URL), "c" (clear all), "y" (the URL
+// was typed in the address bar: N > 0 sets the typed count, else it is
+// incremented). Older versions ignore unknown ops.
 type journalRecord struct {
 	Op    string `json:"op"`
 	URL   string `json:"u,omitempty"`
 	Title string `json:"t,omitempty"`
 	Time  int64  `json:"ts,omitempty"` // Unix milliseconds
+	N     int    `json:"n,omitempty"`
 }
 
 func openHistory(path string) (*History, error) {
@@ -139,6 +143,9 @@ func (h *History) apply(line []byte) {
 		h.deleteLocked(rec.URL)
 	case "c":
 		h.visits = nil
+		h.idx.reset()
+	case "y":
+		h.idx.setTyped(rec.URL, rec.N)
 	}
 }
 
@@ -156,10 +163,19 @@ func truncTitle(t string) string {
 	return t
 }
 
+// historyTrimSlack is how far the visit list may grow past
+// MaxHistoryVisits before the oldest visits are dropped (in one go, so a
+// full history does not copy every visit on each Add).
+const historyTrimSlack = MaxHistoryVisits / 64
+
 func (h *History) addLocked(v Visit) {
 	h.visits = append(h.visits, v)
-	if len(h.visits) > MaxHistoryVisits {
+	h.idx.addVisit(v)
+	if len(h.visits) > MaxHistoryVisits+historyTrimSlack {
 		n := len(h.visits) - MaxHistoryVisits
+		for _, old := range h.visits[:n] {
+			h.idx.dropVisit(old)
+		}
 		h.visits = append(h.visits[:0:0], h.visits[n:]...)
 	}
 }
@@ -168,6 +184,7 @@ func (h *History) setTitleLocked(url, title string) bool {
 	for i := len(h.visits) - 1; i >= 0; i-- {
 		if h.visits[i].URL == url {
 			h.visits[i].Title = title
+			h.idx.setTitle(url, title)
 			return true
 		}
 	}
@@ -175,11 +192,19 @@ func (h *History) setTitleLocked(url, title string) bool {
 }
 
 func (h *History) deleteLocked(url string) bool {
+	return h.deleteWhereLocked(func(v *Visit) bool { return v.URL == url })
+}
+
+// deleteWhereLocked removes the visits for which del reports true.
+func (h *History) deleteWhereLocked(del func(v *Visit) bool) bool {
 	out := h.visits[:0]
-	for _, v := range h.visits {
-		if v.URL != url {
-			out = append(out, v)
+	for i := range h.visits {
+		v := h.visits[i]
+		if del(&v) {
+			h.idx.dropVisit(v)
+			continue
 		}
+		out = append(out, v)
 	}
 	removed := len(out) != len(h.visits)
 	clear(h.visits[len(out):])
@@ -215,6 +240,13 @@ func (h *History) compactLocked() {
 		buf.Write(b)
 		buf.WriteByte('\n')
 	}
+	typed := 0
+	h.idx.eachTyped(func(url string, n int) {
+		b, _ := json.Marshal(journalRecord{Op: "y", URL: url, N: n})
+		buf.Write(b)
+		buf.WriteByte('\n')
+		typed++
+	})
 	if err := writeFileAtomic(h.path, buf.Bytes()); err != nil {
 		return
 	}
@@ -224,7 +256,7 @@ func (h *History) compactLocked() {
 	}
 	h.f.Close()
 	h.f = f
-	h.lines = len(h.visits)
+	h.lines = len(h.visits) + typed
 }
 
 // Add records a visit. URLs longer than 8 KiB are not recorded; titles
@@ -241,6 +273,25 @@ func (h *History) Add(url, title string, t time.Time) {
 	defer h.mu.Unlock()
 	h.addLocked(Visit{URL: url, Title: title, Time: t})
 	h.appendLocked(journalRecord{Op: "v", URL: url, Title: title, Time: t.UnixMilli()})
+	if h.idx.takePendingTyped(url, t) {
+		h.appendLocked(journalRecord{Op: "y", URL: url})
+	}
+}
+
+// MarkTyped records that url was typed (or picked from the suggestions)
+// in the address bar: typed URLs rank higher in Suggest and may be
+// completed inline. The visit itself is recorded when the navigation
+// commits, usually just after this call; a URL without a visit yet is
+// remembered for a short while.
+func (h *History) MarkTyped(url string) {
+	if url == "" || len(url) > maxHistoryURL {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.idx.markTyped(url, time.Now()) {
+		h.appendLocked(journalRecord{Op: "y", URL: url})
+	}
 }
 
 // SetTitle sets the title of the most recent visit of url (titles usually
@@ -304,11 +355,115 @@ func (h *History) Delete(url string) {
 	}
 }
 
+// DeleteVisits removes the visits of url (every URL if url is "") made
+// in [from, to). The journal is rewritten, so the visits are gone from
+// the disk when DeleteVisits returns. It reports whether any was removed.
+func (h *History) DeleteVisits(url string, from, to time.Time) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	removed := h.deleteWhereLocked(func(v *Visit) bool {
+		return (url == "" || v.URL == url) && !v.Time.Before(from) && v.Time.Before(to)
+	})
+	if removed {
+		h.compactLocked()
+	}
+	return removed
+}
+
+// DeleteHost removes every visit of pages on host or its subdomains
+// ("Remove all from this site"); the journal is rewritten. It returns the
+// number of visits removed.
+func (h *History) DeleteHost(host string) int {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == "" {
+		return 0
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := len(h.visits)
+	h.deleteWhereLocked(func(v *Visit) bool {
+		vh := URLHost(v.URL)
+		return vh == host || strings.HasSuffix(vh, "."+host)
+	})
+	n -= len(h.visits)
+	if n > 0 {
+		h.compactLocked()
+	}
+	return n
+}
+
+// Query returns up to n visits (newest first, n <= 0: all) made before
+// before (zero: no limit) whose URL or title contains q
+// case-insensitively, listing each URL at most once per local calendar
+// day (its latest visit that day): the rows of the history page.
+func (h *History) Query(q string, before time.Time, n int) []Visit {
+	q = strings.ToLower(strings.TrimSpace(q))
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	type key struct {
+		url string
+		day int64
+	}
+	seen := map[key]bool{}
+	var out []Visit
+	for i := len(h.visits) - 1; i >= 0 && (n <= 0 || len(out) < n); i-- {
+		v := h.visits[i]
+		if !before.IsZero() && !v.Time.Before(before) {
+			continue
+		}
+		k := key{v.URL, localDay(v.Time)}
+		if seen[k] {
+			continue
+		}
+		if q != "" && !containsFold(v.URL, q) && !containsFold(v.Title, q) {
+			continue
+		}
+		seen[k] = true
+		out = append(out, v)
+	}
+	return out
+}
+
+// localDay numbers the local calendar day of t.
+func localDay(t time.Time) int64 {
+	y, m, d := t.Local().Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC).Unix() / 86400
+}
+
+// containsFold reports whether s contains the lower-case q, ignoring case.
+func containsFold(s, q string) bool {
+	if len(q) > len(s)*4 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return strings.Contains(strings.ToLower(s), q)
+		}
+	}
+	// ASCII fast path without allocating
+	n := len(q)
+outer:
+	for i := 0; i+n <= len(s); i++ {
+		for j := 0; j < n; j++ {
+			c := s[i+j]
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			if c != q[j] {
+				continue outer
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // Clear removes all history (and rewrites the journal empty).
 func (h *History) Clear() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.visits = nil
+	h.idx.reset()
 	h.compactLocked()
 }
 

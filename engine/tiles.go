@@ -82,16 +82,63 @@ type tileBand struct {
 // own makes the band's image writable before a repaint: a shared image
 // is replaced by a copy (partial repaints keep the other pixels) or, for
 // a full repaint, a fresh image.
-func (tc *tileCache) own(b *tileBand, full bool) {
+func (tc *tileCache) own(b *tileBand, full bool, cp *compositor) {
 	if !b.shared {
 		return
 	}
 	old := b.img
-	b.img = image.NewRGBA(old.Rect)
+	b.img = tc.takeRetired(old.Rect, cp)
+	if b.img == nil {
+		b.img = image.NewRGBA(old.Rect)
+	} else if full {
+		clear(b.img.Pix)
+	}
 	if !full {
 		copy(b.img.Pix, old.Pix)
 	}
 	b.shared = false
+	// old may still be read by the compositor (commits up to the
+	// current generation hold it): reusable once it no longer can
+	if cp != nil && len(tc.retired) < maxRetired {
+		cp.mu.Lock()
+		gen := cp.gen
+		cp.mu.Unlock()
+		tc.retired = append(tc.retired, retiredBand{old, gen})
+	}
+}
+
+// maxRetired bounds the band images kept for reuse after the compositor
+// let go of them (an animated page repaints bands every frame: each
+// repaint of a published band used to allocate a fresh image).
+const maxRetired = 8
+
+type retiredBand struct {
+	img *image.RGBA
+	gen uint64 // compositor generation when it was replaced
+}
+
+// takeRetired returns a retired band image of rectangle r that the
+// compositor can no longer read (pixels undefined), or nil.
+func (tc *tileCache) takeRetired(r image.Rectangle, cp *compositor) *image.RGBA {
+	if cp == nil || len(tc.retired) == 0 {
+		return nil
+	}
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	for i, rb := range tc.retired {
+		if !cp.releasedLocked(rb.gen) {
+			continue
+		}
+		last := len(tc.retired) - 1
+		tc.retired[i] = tc.retired[last]
+		tc.retired[last] = retiredBand{}
+		tc.retired = tc.retired[:last]
+		if rb.img.Rect == r && rb.img.Stride == 4*r.Dx() {
+			return rb.img
+		}
+		return nil // another size (resize): let it go
+	}
+	return nil
 }
 
 // maxBandItems bounds the display items kept per band for partial
@@ -123,6 +170,9 @@ type tileCache struct {
 	// free holds band images of the bands dropped by the last
 	// invalidation reset (recycle), cleared and reused by newBand
 	free []*image.RGBA
+	// retired: images of published (shared) bands replaced by own(),
+	// reused once the compositor cannot read them any more
+	retired []retiredBand
 
 	// statistics (tests and benchmarks)
 	stats tileStats
@@ -134,6 +184,9 @@ type tileStats struct {
 	bandsPainted, bandsReused int
 	regionsPainted            int
 	regionPixels              int // device pixels of the painted regions
+	// stationary tiled frames (vpcache.go): recomposited in part, and
+	// unchanged (nothing painted)
+	vpRegions, vpSkipped int
 }
 
 func (tc *tileCache) reset() {
@@ -150,7 +203,7 @@ const maxFreeBands = 8
 // previous state, possibly of another document: newBand clears a band
 // image before use, and paintRegions overwrites the scratch fully.
 func (tc *tileCache) recycle() {
-	free, scratch, w := tc.free, tc.scratch, tc.w
+	free, scratch, w, retired := tc.free, tc.scratch, tc.w, tc.retired
 	for _, b := range tc.bands {
 		if len(free) >= maxFreeBands {
 			break
@@ -160,7 +213,7 @@ func (tc *tileCache) recycle() {
 		}
 	}
 	tc.reset()
-	tc.free, tc.scratch, tc.w = free, scratch, w
+	tc.free, tc.scratch, tc.w, tc.retired = free, scratch, w, retired
 }
 
 // newBand returns a new invalid band of the cache's width, reusing a
@@ -193,6 +246,7 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 		!tree.ScrollLayerSplitIn(geom.RectXYWH(ds.scrollX, ds.scrollY, float64(w)/dpr, float64(h)/dpr)) {
 		tc.reset()
 		p.comp.invalidate()
+		p.vpc.invalidate() // (vpcache.go)
 		return false
 	}
 	sxDev, syDev := int(sxf), int(syf)
@@ -225,27 +279,21 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	}
 	ds.syncSelection(tree)
 	sel := selectionRects(tree)
-	if !rectsEqual(sel, tc.sel) {
-		for _, r := range tc.sel {
-			tc.invalidate(r)
-		}
-		for _, r := range sel {
-			tc.invalidate(r)
-		}
-		tc.sel = sel
+	for _, r := range rectsChanged(tc.sel, sel) { // (find.go)
+		tc.invalidate(r)
 	}
+	tc.sel = sel
 
 	if p.frame == nil || p.frame.Rect.Dx() != w || p.frame.Rect.Dy() != h {
 		p.frame = image.NewRGBA(image.Rect(0, 0, w, h))
 	}
 	ds.syncAnimBuffers()
 	// bitmaps discarded by the image budget, in the bands about to be shown
-	// (and those prepainted for the compositor)
-	imgMargin := bandCSS
-	if p.threadedScroll() && ds.parent == nil && prepaintOn {
-		imgMargin = prepaintBands * bandCSS
-	}
-	ds.prepareImages(geom.RectXYWH(ds.scrollX, ds.scrollY-imgMargin, float64(w)/dpr, float64(h)/dpr+2*imgMargin))
+	// (not the bands prepainted for the compositor: pinning their images
+	// would starve the budget; under image pressure a prepainted band may
+	// hold placeholders until its images are decoded again, which
+	// invalidates it)
+	ds.prepareImages(geom.RectXYWH(ds.scrollX, ds.scrollY-bandCSS, float64(w)/dpr, float64(h)/dpr+2*bandCSS))
 	ds.framesPainted = map[*dom.Node]bool{}
 	first, last := syDev/tileBandDev, (syDev+h-1)/tileBandDev
 	tc.clock++
@@ -260,11 +308,16 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	}
 	var pre []int
 	// while layout keeps changing (loading), bands verified against the
-	// previous tree must be hashed again: one band per frame, ahead only
+	// previous tree must be hashed again: one band per frame, ahead only;
+	// a page that may render no more frames (no task queued) prepaints
+	// more at once
 	budget, ahead := prepaintPerFrame, false
 	if tree != tc.ptree {
 		budget, ahead = 1, true
 		tc.ptree = tree
+	}
+	if p.queueLen() == 0 {
+		budget = prepaintIdle
 	}
 	if p.threadedScroll() && ds.parent == nil && prepaintOn {
 		_, docH := tree.DocumentSize()
@@ -282,10 +335,10 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 			cand[d+1] = fwd + d*step
 		}
 		for j, i := range cand {
-			if i < 0 || i > lastDoc || len(pre) >= budget || ahead && j == 1 {
+			if i < 0 || i > lastDoc || ahead && j == 1 {
 				continue
 			}
-			if b := tc.bands[i]; b == nil || !b.valid || len(b.dirty) > 0 || b.tree != tree || b.scrollGen != ds.elemScrollGen {
+			if b := tc.bands[i]; (b == nil || !b.valid || len(b.dirty) > 0 || b.tree != tree || b.scrollGen != ds.elemScrollGen) && len(pre) < budget {
 				pre = append(pre, i)
 			}
 		}
@@ -342,21 +395,34 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 			b.hash, b.tree, b.scrollGen, b.items = h, tree, ds.elemScrollGen, items
 		}
 	}
+	// what the visible bands repaint: with the viewport items that
+	// changed, all that differs from the previous frame when it was tiled
+	// at this offset (vpcache.go)
+	bandDevs, bandOK := p.bandDamage(tc, first, last, syDev)
 	tc.ensureAll(ds, tree, first, last, pre)
 	for i := first; i <= last; i++ {
+		tc.bands[i].used = tc.clock
+	}
+	evictFirst, evictLast := first, last
+	if p.threadedScroll() && ds.parent == nil && prepaintOn {
+		// (bands prepainted in earlier frames stay too)
+		evictFirst, evictLast = first-prepaintBands, last+prepaintBands
+	}
+	if p.recompositeStationary(ds, tree, bandDevs, bandOK, animRect) {
+		tc.evict(evictFirst, evictLast)
+		tc.stats.frames++
+		p.direct.valid = false
+		p.commitCompositor(ds, tree, !content && animRect.Empty() && !animFull)
+		return true
+	}
+	for i := first; i <= last; i++ {
 		b := tc.bands[i]
-		b.used = tc.clock
 		y0, y1 := max(i*tileBandDev, syDev), min((i+1)*tileBandDev, syDev+h)
 		for y := y0; y < y1; y++ {
 			fo := (y - syDev) * frame.Stride
 			bo := (y - i*tileBandDev) * b.img.Stride
 			copy(frame.Pix[fo:fo+4*w], b.img.Pix[bo:bo+4*w])
 		}
-	}
-	evictFirst, evictLast := first, last
-	if p.threadedScroll() && ds.parent == nil && prepaintOn {
-		// (bands prepainted in earlier frames stay too)
-		evictFirst, evictLast = first-prepaintBands, last+prepaintBands
 	}
 	tc.evict(evictFirst, evictLast)
 
@@ -376,7 +442,8 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	c.SetTransform(geom.Scale(dpr, dpr))
 	ds.paintPopup(c)
 	tc.stats.frames++
-	p.direct.valid = false // frame no longer what a direct paint left (damage.go)
+	p.recordStationary(ds, tree) // (vpcache.go)
+	p.direct.valid = false       // frame no longer what a direct paint left (damage.go)
 	p.commitCompositor(ds, tree, !content && animRect.Empty() && !animFull)
 	return true
 }
@@ -402,11 +469,11 @@ func (tc *tileCache) ensureAll(ds *docState, tree *layout.Tree, first, last int,
 		}
 		switch {
 		case !b.valid:
-			tc.own(b, true)
+			tc.own(b, true, &ds.p.comp)
 			jobs = append(jobs, bandRegion{i, b, b.img.Rect})
 			tc.stats.bandsPainted++
 		case len(b.dirty) > 0:
-			tc.own(b, false)
+			tc.own(b, false, &ds.p.comp)
 			for _, r := range b.dirty {
 				jobs = append(jobs, bandRegion{i, b, r})
 				tc.stats.regionsPainted++
@@ -726,17 +793,19 @@ func (tc *tileCache) evict(first, last int) {
 }
 
 // selectionRects returns the document rectangles painted by the tree's
-// selection highlight (grown by the glyph overhang).
+// selection highlight (grown by the glyph overhang), followed by those of
+// the find-in-page highlights (find.go; a cached slice when there is no
+// selection: callers must not modify the result).
 func selectionRects(t *layout.Tree) []geom.Rect {
 	s := t.Selection
 	if s == nil {
-		return nil
+		return t.HighlightDamage(1)
 	}
 	rs := t.RangeRects(s.StartNode, s.StartOffset, s.EndNode, s.EndOffset)
 	for i, r := range rs {
 		rs[i] = r.Inset(-selInk, -selInk, -selInk, -selInk)
 	}
-	return rs
+	return append(rs, t.HighlightDamage(1)...)
 }
 
 func rectsEqual(a, b []geom.Rect) bool {
@@ -754,12 +823,22 @@ func rectsEqual(a, b []geom.Rect) bool {
 // diffRect returns the bounding box of the pixels of f that differ from
 // prev (same bounds).
 func diffRect(prev, f *image.RGBA) image.Rectangle {
-	w, h := f.Rect.Dx(), f.Rect.Dy()
+	return diffRectIn(prev, f, f.Rect)
+}
+
+// diffRectIn is diffRect for the pixels inside r only (prev and f have
+// the same bounds, with their origin at 0,0).
+func diffRectIn(prev, f *image.RGBA, r image.Rectangle) image.Rectangle {
+	r = r.Intersect(f.Rect)
+	if r.Empty() {
+		return image.Rectangle{}
+	}
+	w := r.Dx()
 	n := 4 * w
 	y0, y1, x0, x1 := -1, -1, w, 0
-	for y := 0; y < h; y++ {
-		row := f.Pix[y*f.Stride : y*f.Stride+n]
-		prow := prev.Pix[y*prev.Stride : y*prev.Stride+n]
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		row := f.Pix[y*f.Stride+4*r.Min.X : y*f.Stride+4*r.Min.X+n]
+		prow := prev.Pix[y*prev.Stride+4*r.Min.X : y*prev.Stride+4*r.Min.X+n]
 		if bytes.Equal(row, prow) {
 			continue
 		}
@@ -785,5 +864,5 @@ func diffRect(prev, f *image.RGBA) image.Rectangle {
 	if y0 < 0 {
 		return image.Rectangle{}
 	}
-	return image.Rect(x0, y0, x1, y1)
+	return image.Rect(r.Min.X+x0, y0, r.Min.X+x1, y1)
 }

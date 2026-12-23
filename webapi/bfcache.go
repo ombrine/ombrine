@@ -86,6 +86,7 @@ func (w *Window) SetFrozen(frozen bool) {
 	if !frozen {
 		w.bf.evicted.Store(false)
 	}
+	w.mediaFreeze(frozen) // media.go: pause playback, stop decoding
 	if w.msg != nil && w.msg.grp != nil {
 		g := w.msg.grp
 		gen := g.setFrozen(frozen)

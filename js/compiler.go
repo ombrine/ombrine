@@ -144,6 +144,8 @@ func stackEffect(op int32, args []int32) int {
 		return 0
 	case opCopyDataExcl:
 		return -int(args[0])
+	case opArrayLit:
+		return 1 - int(args[0])
 	case opClass:
 		// flags&1: no heritage; pops nothing and pushes ctor, proto.
 		// Otherwise it pops the heritage first.

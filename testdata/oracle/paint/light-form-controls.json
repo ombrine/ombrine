@@ -1,0 +1,8 @@
+{
+  "title": "light native form controls (checkbox, radio, range, progress, meter, text field, button)",
+  "probes": [
+    {"pixels": true, "clip": [0, 0, 260, 260]},
+    {"css": "#t", "prop": "background-color"},
+    {"css": "#btn", "prop": "background-color"}
+  ]
+}

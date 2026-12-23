@@ -1,0 +1,4 @@
+{
+  "title": "a float spanning pages beside flowing text",
+  "known_failure": "the margin of a block beside a float continuing on the next page is not truncated at the top of the page in ours (it starts one line lower)"
+}

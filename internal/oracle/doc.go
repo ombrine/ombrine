@@ -31,9 +31,12 @@
 // second_opinion field; if both side with the reference, it is our bug.
 //
 // Engine differences are normalized: cases pin DejaVu fonts; scrollbars
-// take no layout space (Chromium --hide-scrollbars, Firefox overlay
-// scrollbars, WebKitGTK overlay scrolling, ours layout.ScrollbarSize = 0);
-// light colour scheme; no smooth scrolling; DPR 1.
+// take no layout space (Chromium Emulation.setScrollbarsHidden, Firefox
+// overlay scrollbars, WebKitGTK overlay scrolling, ours
+// layout.ScrollbarSize = 0) unless a case sets "scrollbars" (Chromium and
+// ours only: classic 15px scrollbars); light colour scheme unless a case
+// sets "color_scheme": "dark" (Chromium and ours only); no smooth
+// scrolling; DPR 1.
 //
 // # os/exec exception
 //

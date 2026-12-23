@@ -19,6 +19,21 @@ type selectPopup struct {
 	hi    int
 	first int
 	rows  int
+	// af is set for the autofill dropdown of a text field (sel is the
+	// field then; autofill.go)
+	af *afMenu
+}
+
+// count returns the number of rows.
+func (pp *selectPopup) count() int {
+	if pp.af != nil {
+		return len(pp.af.rows)
+	}
+	return len(pp.opts)
+}
+
+func (pp *selectPopup) disabled(i int) bool {
+	return pp.af == nil && pp.opts[i].IsDisabled()
 }
 
 const popupMaxRows = 14
@@ -97,7 +112,7 @@ func (pp *selectPopup) rowAt(x, y float64) int {
 		return -1
 	}
 	i := pp.first + int((y-pp.rect.Min.Y-1)/pp.rowH)
-	if i < 0 || i >= len(pp.opts) {
+	if i < 0 || i >= pp.count() {
 		return -1
 	}
 	return i
@@ -117,10 +132,18 @@ func (ds *docState) popupMouse(e platform.MouseEvent) bool {
 		return row >= 0
 	case platform.MouseDown:
 		if row >= 0 {
+			if pp.af != nil {
+				// autofill.go: a pick is a press and a release on the
+				// same row, both after the delay
+				pp.af.pressRow, pp.af.pressOK = row, ds.afCanPick(pp)
+			}
 			return true
 		}
 		ds.in.popup = nil
 		ds.p.dirty = true
+		if pp.af != nil {
+			return false // the press goes on to the page (and the field)
+		}
 		// a press on the select itself just closes the popup
 		if t := ds.layoutTree(); t != nil {
 			if bb, ok := t.BorderBox(pp.sel); ok && bb.Contains(geom.Pt(x+ds.scrollX, y+ds.scrollY)) {
@@ -129,6 +152,21 @@ func (ds *docState) popupMouse(e platform.MouseEvent) bool {
 		}
 		return false
 	case platform.MouseUp:
+		if pp.af != nil {
+			m := pp.af
+			pressRow, pressOK := m.pressRow, m.pressOK
+			m.pressRow, m.pressOK = -1, false
+			if row < 0 {
+				return false
+			}
+			// autofill.go: no picks right after it appeared or moved, from
+			// a press that began elsewhere (press-drag-release, a long
+			// press on the field), or from a dropdown not fully on screen
+			if pressRow == row && pressOK && ds.afCanPick(pp) {
+				ds.choosePopup(row)
+			}
+			return true
+		}
 		if row >= 0 {
 			ds.choosePopup(row)
 			return true
@@ -139,6 +177,10 @@ func (ds *docState) popupMouse(e platform.MouseEvent) bool {
 
 func (ds *docState) choosePopup(i int) {
 	pp := ds.in.popup
+	if pp != nil && pp.af != nil {
+		ds.afChoose(i)
+		return
+	}
 	if pp == nil || i < 0 || i >= len(pp.opts) {
 		return
 	}
@@ -167,18 +209,50 @@ func (ds *docState) popupKey(k platform.KeyEvent) bool {
 	pp := ds.in.popup
 	move := func(d int) {
 		i := pp.hi
-		for step := 0; step < len(pp.opts); step++ {
+		for step := 0; step < pp.count(); step++ {
 			i += d
-			if i < 0 || i >= len(pp.opts) {
+			if i < 0 || i >= pp.count() {
 				return
 			}
-			if !pp.opts[i].IsDisabled() {
+			if !pp.disabled(i) {
 				pp.hi = i
 				pp.ensureVisible()
 				ds.p.dirty = true
 				return
 			}
 		}
+	}
+	if pp.af != nil {
+		// the autofill dropdown takes navigation keys only; typing goes
+		// on to the field
+		switch k.Key {
+		case "ArrowDown":
+			move(1)
+		case "ArrowUp":
+			move(-1)
+		case "Enter":
+			if pp.hi < 0 {
+				ds.in.popup = nil
+				ds.p.dirty = true
+				return false
+			}
+			if k.Repeat || !ds.afCanPick(pp) {
+				// autofill.go: the same delay as for clicks (the
+				// dropdown may also have been closed by the check)
+				return true
+			}
+			ds.choosePopup(pp.hi)
+		case "Escape":
+			ds.in.popup = nil
+			ds.p.dirty = true
+		default:
+			if k.Key == "Tab" || k.Mods.Ctrl() || k.Mods.Alt() || k.Mods.Meta() {
+				ds.in.popup = nil
+				ds.p.dirty = true
+			}
+			return false
+		}
+		return true
 	}
 	switch k.Key {
 	case "ArrowDown":
@@ -224,6 +298,10 @@ func (ds *docState) cycleSelect(sel *dom.Node, down bool) {
 func (ds *docState) paintPopup(c *gfx.Canvas) {
 	pp := ds.in.popup
 	if pp == nil {
+		return
+	}
+	if pp.af != nil {
+		ds.afPaint(c, pp)
 		return
 	}
 	r := pp.rect

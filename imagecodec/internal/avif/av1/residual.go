@@ -33,14 +33,18 @@ func (d *decoder) getTxSize(plane, txSz int) int {
 }
 
 // computePrediction implements compute_prediction() (5.11.33). Intra
-// blocks are predicted per transform block in transformBlock; only intra
-// block copy predicts here.
+// blocks are predicted per transform block in transformBlock; intra block
+// copy and inter blocks predict here.
 func (d *decoder) computePrediction() {
 	t := &d.tile
 	if !t.is_inter {
 		return
 	}
-	d.predictIntrabc()
+	if t.use_intrabc {
+		d.predictIntrabc()
+		return
+	}
+	d.predictInterBlock()
 }
 
 // residual implements residual() (5.11.34).

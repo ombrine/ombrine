@@ -6,6 +6,8 @@ import (
 	"math/bits"
 	"strconv"
 	"strings"
+
+	"browser/js/internal/jsmath"
 )
 
 func (rt *Runtime) thisNumber(v Value, method string) (float64, error) {
@@ -412,25 +414,25 @@ func (rt *Runtime) initMath() {
 		})
 	}
 	f1("abs", math.Abs)
-	f1("acos", math.Acos)
-	f1("acosh", math.Acosh)
-	f1("asin", math.Asin)
-	f1("asinh", math.Asinh)
-	f1("atan", math.Atan)
-	f1("atanh", math.Atanh)
-	f1("cbrt", math.Cbrt)
+	f1("acos", jsmath.Acos)
+	f1("acosh", jsmath.Acosh)
+	f1("asin", jsmath.Asin)
+	f1("asinh", jsmath.Asinh)
+	f1("atan", jsmath.Atan)
+	f1("atanh", jsmath.Atanh)
+	f1("cbrt", jsmath.Cbrt)
 	f1("ceil", math.Ceil)
-	f1("cos", math.Cos)
-	f1("cosh", math.Cosh)
-	f1("exp", math.Exp)
-	f1("expm1", math.Expm1)
+	f1("cos", jsmath.Cos)
+	f1("cosh", jsmath.Cosh)
+	f1("exp", jsmath.Exp)
+	f1("expm1", jsmath.Expm1)
 	f1("floor", math.Floor)
 	f1("fround", func(x float64) float64 { return float64(float32(x)) })
 	f1("f16round", func(x float64) float64 { return taF16ToF64(taF64ToF16(x)) })
-	f1("log", math.Log)
-	f1("log1p", math.Log1p)
-	f1("log10", math.Log10)
-	f1("log2", math.Log2)
+	f1("log", jsmath.Log)
+	f1("log1p", jsmath.Log1p)
+	f1("log10", jsmath.Log10)
+	f1("log2", jsmath.Log2)
 	f1("round", func(x float64) float64 {
 		if x != x || math.IsInf(x, 0) || math.Abs(x) >= 1<<52 {
 			return x
@@ -455,11 +457,11 @@ func (rt *Runtime) initMath() {
 		}
 		return x
 	})
-	f1("sin", math.Sin)
-	f1("sinh", math.Sinh)
+	f1("sin", jsmath.Sin)
+	f1("sinh", jsmath.Sinh)
 	f1("sqrt", math.Sqrt)
-	f1("tan", math.Tan)
-	f1("tanh", math.Tanh)
+	f1("tan", jsmath.Tan)
+	f1("tanh", jsmath.Tanh)
 	f1("trunc", math.Trunc)
 	f1("clz32", func(x float64) float64 { return float64(bits.LeadingZeros32(toUint32(x))) })
 	rt.defineMethod(m, "atan2", 2, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
@@ -471,7 +473,7 @@ func (rt *Runtime) initMath() {
 		if err != nil {
 			return Undefined, err
 		}
-		return Number(math.Atan2(y, x)), nil
+		return Number(jsmath.Atan2(y, x)), nil
 	})
 	rt.defineMethod(m, "pow", 2, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		x, err := rt.ToNumber(arg(args, 0))
@@ -542,33 +544,6 @@ func (rt *Runtime) initMath() {
 			}
 			nums = append(nums, x)
 		}
-		inf, nan := false, false
-		for _, x := range nums {
-			if math.IsInf(x, 0) {
-				inf = true
-			}
-			if x != x {
-				nan = true
-			}
-		}
-		if inf {
-			return Number(math.Inf(1)), nil
-		}
-		if nan {
-			return valNaN, nil
-		}
-		big := 0.0
-		for _, x := range nums {
-			big = math.Max(big, math.Abs(x))
-		}
-		if big == 0 {
-			return Number(0), nil
-		}
-		sum := 0.0
-		for _, x := range nums {
-			r := x / big
-			sum += r * r
-		}
-		return Number(big * math.Sqrt(sum)), nil
+		return Number(jsmath.Hypot(nums)), nil
 	})
 }

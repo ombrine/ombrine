@@ -1,0 +1,8 @@
+{
+  "title": "prefers-color-scheme: dark applies author media queries but leaves a page without color-scheme light",
+  "color_scheme": "dark",
+  "probes": [
+    {"pixels": true, "clip": [0, 0, 400, 120]},
+    {"css": "#m", "prop": "background-color"}
+  ]
+}

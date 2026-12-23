@@ -150,3 +150,15 @@
 - A non-allocating listener check, e.g. `(*Node).HasListener(typ string) (any, nonPassive bool)` or
   `ListenersIfAny() *ListenerList` returning nil without rare data: engine/compositor.go walks every box
   for wheel listeners and `Listeners()` allocates rare data for each element it asks.
+
+## Requests from engine (password manager, engine/autofill.go)
+
+- An element state for autofilled fields so `:autofill` and
+  `:-webkit-autofill` can match: the engine would set it when it fills a
+  field and clear it on the next user or script edit of the value.
+
+## Request from media pipeline (2026-12-23)
+- `IsFocusableByDefault`: `<video controls>` / `<audio controls>` should be focusable (Chromium:
+  HTMLMediaElement::SupportsFocus when controls show; tabIndex reflects 0). The engine's media
+  keyboard shortcuts use the focused media element (engine/media.go mediaKey; it falls back to the
+  last used element meanwhile).

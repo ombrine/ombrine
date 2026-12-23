@@ -125,7 +125,8 @@ const (
 type ditem struct {
 	kind dkind
 	hit  bool
-	mask bool // dPush: apply mask-image / clip-path: url() at the group
+	mask bool  // dPush: apply mask-image / clip-path: url() at the group
+	next int32 // the box's next item (displayList.indexItems; -1: none)
 	box  *Box
 	sp   *spatial
 	clip *clipNode
@@ -144,6 +145,37 @@ type ditem struct {
 type displayList struct {
 	items []ditem
 	gen   int
+	vpGen int    // the gen the viewport layer's items last changed at (ViewportGen)
+	id    uint32 // indexItems (0: not indexed)
+
+	// geoGen is the gen at which item geometry last changed (the build,
+	// or a RestylePaint patch that changed spatial or clip node values:
+	// GeometryGen). patchLog lists the items patched in place since gen
+	// logBase (viewItems memo: the others kept their hash and ink).
+	geoGen   int
+	logBase  int
+	patchLog []int32
+	// vol lists the volatile items (volatileItem; volOK: computed)
+	vol   []int32
+	volOK bool
+}
+
+// maxPatchLog bounds displayList.patchLog (past it the log restarts and
+// older memos are dropped).
+const maxPatchLog = 1 << 14
+
+// volatileIdx returns the indices of the volatile items (volatileItem
+// depends on item kinds and replaced content, which patches keep).
+func (dl *displayList) volatileIdx() []int32 {
+	if !dl.volOK {
+		dl.volOK = true
+		for i := range dl.items {
+			if volatileItem(&dl.items[i]) {
+				dl.vol = append(dl.vol, int32(i))
+			}
+		}
+	}
+	return dl.vol
 }
 
 // ---------------------------------------------------------------------------
@@ -156,6 +188,10 @@ type dlBuilder struct {
 	outlines []*Box
 	outlined map[*Box]bool // non-layer inline boxes whose outline is recorded
 	canvasBg *Box          // box whose background was propagated to the canvas
+	// patchSeq, when set, is the markSwaps stamp of the style swaps of a
+	// RestylePaint that moved nothing (patchDisplayList): assign skips
+	// the subtrees without a swap whose root kept its outputs
+	patchSeq uint64
 }
 
 func (t *Tree) buildDisplayList() {
@@ -181,7 +217,7 @@ func (t *Tree) buildDisplayList() {
 	if t.dl != nil {
 		gen = t.dl.gen + 1
 	}
-	t.dl = &displayList{items: db.items, gen: gen}
+	t.dl = &displayList{items: db.items, gen: gen, vpGen: gen, geoGen: gen, logBase: gen}
 	t.env.items = len(db.items)
 }
 
@@ -215,6 +251,9 @@ func (db *dlBuilder) findCanvasBg() *Box {
 				break
 			}
 		}
+	}
+	if db.t.usedDark(root.Style) {
+		return root // no background, but a dark canvas (colorscheme.go)
 	}
 	return nil
 }
@@ -393,14 +432,25 @@ func (db *dlBuilder) assign() {
 		}
 		if b.vert != vertNone {
 			// vertical writing mode: the logical content space rotates
-			m := geom.Translate(b.ax, b.ay).Mul(b.vmat).Mul(geom.Translate(-b.ax, -b.ay))
+			m := geom.Translate(b.ax, b.ay).Mul(b.vmat()).Mul(geom.Translate(-b.ax, -b.ay))
 			b.csp = own.spatial(b, spRoleVertical, spTransform, b.csp, m, &changed)
 		}
 		prev := b.aseq
 		b.aseq = seq
-		if prev != 0 && !changed && b.ax == oax && b.ay == oay && b.sc == osc && b.sp == osp && b.clip == oclip &&
-			b.csp == ocsp && b.cclip == occlip && db.assignClean(b, prev) {
-			// nothing below can come out differently: keep it
+		same := prev != 0 && !changed && b.ax == oax && b.ay == oay && b.sc == osc && b.sp == osp && b.clip == oclip &&
+			b.csp == ocsp && b.cclip == occlip
+		if same && db.assignClean(b, prev) {
+			// nothing below can come out differently: keep it, but
+			// for the abspos boxes that escape to a containing block
+			// outside (their base nodes and positions come from it):
+			// assigned again from their kept parents
+			for _, c := range b.lc.esc {
+				stack = append(stack, c)
+				scs = append(scs, scAncestor(c))
+			}
+			continue
+		}
+		if same && db.patchKeeps(b) {
 			continue
 		}
 		b.amade = 0
@@ -412,15 +462,34 @@ func (db *dlBuilder) assign() {
 		if b.sc {
 			kidSC = b
 		}
+		// (patch: the children that keep their outputs, as b kept its
+		// own, are not visited)
+		skip := same && db.patchSeq != 0
 		for i := len(b.Kids) - 1; i >= 0; i-- {
-			stack = append(stack, b.Kids[i])
-			scs = append(scs, kidSC)
+			if k := b.Kids[i]; !skip || k.aseq == 0 || !db.patchKeeps(k) {
+				stack = append(stack, k)
+				scs = append(scs, kidSC)
+			}
 		}
-		if b.marker != nil {
-			stack = append(stack, b.marker)
+		if m := b.marker; m != nil && (!skip || m.aseq == 0 || !db.patchKeeps(m)) {
+			stack = append(stack, m)
 			scs = append(scs, kidSC)
 		}
 	}
+}
+
+// patchKeeps reports, in a patch assign (patchSeq), whether nothing in
+// b's subtree took a new style, so that when b's base nodes did not
+// change its own and its descendants' outputs are those of its previous
+// assign. Nothing moved, and the spatial and clip nodes keep their
+// identity unless a swapped box's own nodes change (patchDisplayList then
+// rebuilds the list): a change of node identity reaches every box below
+// through its base nodes, abspos boxes included (their containing block
+// is an ancestor). Blending is excluded (it sets an ancestor's isoGroup),
+// and so are trees with anchored boxes (patchDisplayList: their nodes
+// follow other boxes).
+func (db *dlBuilder) patchKeeps(b *Box) bool {
+	return db.patchSeq != 0 && b.swapAt != db.patchSeq && b.nsub > 0 && b.sflags&subBlend == 0
 }
 
 // assignSeq numbers assign calls (Box.aseq; swapSeq shares the counter).
@@ -430,19 +499,31 @@ var assignSeq atomic.Uint64
 // previous assign (number prev), so its descendants' positions and nodes
 // are still those computed then: its recorded layout is the one it had
 // then and is valid (touchUp invalidates it when a descendant is laid
-// out or moved), no absolutely positioned descendant escapes to a
-// containing block outside (its base nodes are not b's), no style in it
+// out or moved), at most maxEscReplay absolutely positioned descendants
+// escape to a containing block outside (assign visits them again: their
+// base nodes and positions are not b's), no style in it
 // was swapped since (paint-level changes such as transforms alter nodes),
 // and nothing in it blends with a stacking context outside (isoGroup).
 func (db *dlBuilder) assignClean(b *Box, prev uint64) bool {
 	e := b.lc
-	if e == nil || !e.valid || e.made != b.amade || b.amade == 0 || len(e.esc) > 0 || b.inLay != 0 {
+	if e == nil || !e.valid || e.made != b.amade || b.amade == 0 || len(e.esc) > maxEscReplay || b.inLay != 0 {
 		return false
 	}
 	if b.swapAt > prev || b.sflags&(subBlend|subVert) != 0 || b.nsub <= 0 {
 		return false // (vertical writing modes: logicalizeVertical moves boxes after layout)
 	}
 	return true
+}
+
+// scAncestor returns the nearest ancestor of b that establishes a
+// stacking context (as of its last assign), nil for none.
+func scAncestor(b *Box) *Box {
+	for p, n := b.Parent, 0; p != nil && n < maxBoxDepth+64; p, n = p.Parent, n+1 {
+		if p.sc {
+			return p
+		}
+	}
+	return nil
 }
 
 // assignDirty records that the boxes below b moved after their layout
@@ -872,7 +953,7 @@ func (db *dlBuilder) inlineContent(b *Box) {
 	if b.kind == kindReplaced && !b.inline {
 		db.replacedItem(b)
 	}
-	if b.kind == kindTable && b.tableRes != nil && len(b.tableRes.res.Borders) > 0 {
+	if b.kind == kindTable && b.tableRes() != nil && len(b.tableRes().res.Borders) > 0 {
 		db.emit(ditem{kind: dTableBorders, box: b, sp: b.sp, clip: b.clip, rect: borderRect(b)})
 	}
 	if b.marker != nil && visible(b) {

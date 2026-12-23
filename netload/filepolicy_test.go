@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"browser/internal/appdirs"
 )
 
 func fileReq(t *testing.T, path string) *url.URL {
@@ -124,6 +126,32 @@ func TestFileDefaultProfileProtected(t *testing.T) {
 	doc := fileReq(t, filepath.Join(data, "a.html"))
 	if _, err := get(t, &Loader{}, FilePathToURL(p), func(r *Request) { r.Initiator = doc; r.Dest = DestImage }); !errors.Is(err, ErrProtectedPath) {
 		t.Errorf("default profile: err = %v", err)
+	}
+}
+
+// The OS's default profile and disk cache folders (internal/appdirs:
+// ~/Library on macOS, %LOCALAPPDATA% on Windows, XDG elsewhere) are
+// protected too.
+func TestFileNativeProfileAndCacheProtected(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_CACHE_HOME", "")
+	pd, err1 := appdirs.ProfileDir()
+	cd, err2 := appdirs.CacheDir()
+	if err1 != nil || err2 != nil {
+		t.Fatal(err1, err2)
+	}
+	doc := fileReq(t, filepath.Join(home, "a.html"))
+	for _, d := range []string{pd, cd, filepath.Join(home, ".local", "share", "browser-go", "profile")} {
+		p := filepath.Join(d, "x.json")
+		os.MkdirAll(d, 0o700)
+		os.WriteFile(p, []byte("SECRET"), 0o600)
+		if _, err := get(t, &Loader{}, FilePathToURL(p), func(r *Request) { r.Initiator = doc; r.Dest = DestImage }); !errors.Is(err, ErrProtectedPath) {
+			t.Errorf("%s: err = %v", p, err)
+		}
 	}
 }
 

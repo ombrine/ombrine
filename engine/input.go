@@ -41,6 +41,9 @@ type inputState struct {
 	// text editing of the focused input/textarea
 	editNode     *dom.Node
 	ceHost       *dom.Node // focused contenteditable editing host (editable.go)
+	cb           bool      // caret browsing on (caretbrowse.go)
+	cbStrict     bool      // caret-browsing move in progress: only rendered leaves count (ceVisible)
+	undo         undoState // undo/redo of user edits (editundo.go)
 	caret        int       // rune index
 	anchor       int       // selection anchor (== caret when no selection)
 	editValue    string
@@ -95,7 +98,7 @@ func (in *inputState) blinkPhase() int {
 }
 
 func (in *inputState) caretVisible() bool {
-	return (in.editNode != nil || in.ceHost != nil) && in.winFocused
+	return (in.editNode != nil || in.ceHost != nil || in.cb) && in.winFocused
 }
 
 func (in *inputState) nodeRemoved(ds *docState, root *dom.Node) {
@@ -120,6 +123,7 @@ func (in *inputState) nodeRemoved(ds *docState, root *dom.Node) {
 	if in.popup != nil && root.IsInclusiveAncestorOf(in.popup.sel) {
 		in.popup = nil
 	}
+	ds.afNodeRemoved(root) // password manager: SPA sign-in (autofill.go)
 }
 
 // handleInput dispatches a platform event (loop goroutine).
@@ -250,6 +254,7 @@ func (ds *docState) updateHover(target *dom.Node, d *MouseDetail) {
 		return
 	}
 	ds.in.hover = target
+	ds.mediaHoverChanged(old, target) // default media controls (media.go)
 	// :hover matches the new chain before the boundary events fire (a
 	// mouseover listener sees the hover style)
 	if target != nil && target.IsConnected() {
@@ -487,7 +492,9 @@ func (ds *docState) handleMouse(e platform.MouseEvent) {
 			}
 		case platform.ButtonRight:
 			ds.fireMouse(clickTarget, "auxclick", true, true, d, nil)
-			ds.fireMouse(clickTarget, "contextmenu", true, true, d, nil)
+			if ds.current() && ds.fireMouse(clickTarget, "contextmenu", true, true, d, nil) && ds.current() {
+				ds.openContextMenu(target) // contextmenu.go
+			}
 		case platform.ButtonBack:
 			ds.post("navigation", func() { ds.p.historyGo(-1) })
 		case platform.ButtonForward:
@@ -505,6 +512,9 @@ func (ds *docState) click(target *dom.Node, d *MouseDetail) {
 	ev := mouseEvent("click", true, true, &cp, "PointerEvent")
 	ok := ds.dispatch(target, ev)
 	if ok && ds.current() {
+		if m := mediaAncestor(target); m != nil && ds.mediaClick(m, &cp) { // default media controls (media.go)
+			return
+		}
 		if sel := selectAncestor(target); sel != nil && !sel.IsDisabled() {
 			ds.openSelectPopup(sel)
 		}
@@ -630,6 +640,9 @@ func (ds *docState) mouseDownDefault(target *dom.Node) {
 			ds.in.blinkStart = time.Now()
 			ds.p.dirty = true
 		}
+	}
+	if f != nil && isTextControl(f) && ds.in.popup == nil {
+		ds.afMouseDown(f) // autofill suggestions (autofill.go)
 	}
 }
 
@@ -890,6 +903,9 @@ func (ds *docState) handleKey(k platform.KeyEvent) {
 		return
 	}
 	f := ds.doc.Focused()
+	if k.Key == "ArrowDown" && f != nil && f == in.editNode && !f.IsHTMLElement("textarea") && !k.Mods.Ctrl() && !k.Mods.Alt() && ds.afKeyOpen(f) {
+		return // autofill suggestions (autofill.go)
+	}
 	if f != nil && f == in.editNode && isTextControl(f) {
 		if ds.editKey(f, k, isChar) {
 			return
@@ -898,6 +914,8 @@ func (ds *docState) handleKey(k platform.KeyEvent) {
 		if ds.ceKey(host, k, isChar) {
 			return
 		}
+	} else if in.cb && ds.caretBrowseKey(f, k) { // caretbrowse.go
+		return
 	}
 	ds.keyDefault(f, k)
 }
@@ -924,6 +942,9 @@ func (ds *docState) syntheticClick(n *dom.Node) {
 
 // keyDefault implements default actions of keys outside text editing.
 func (ds *docState) keyDefault(f *dom.Node, k platform.KeyEvent) {
+	if ds.mediaKey(f, k.Key, k.Mods.Ctrl(), k.Mods.Alt(), k.Mods.Meta()) { // media.go
+		return
+	}
 	switch k.Key {
 	case "Tab":
 		if !k.Mods.Ctrl() && !k.Mods.Alt() {
@@ -961,12 +982,12 @@ func (ds *docState) keyDefault(f *dom.Node, k platform.KeyEvent) {
 	case "Escape":
 		return
 	case "c", "C", "Insert":
-		if k.Mods.Ctrl() && !k.Mods.Alt() && (f == nil || !isTextControl(f)) {
+		if ds.p.accel(k.Mods) && (k.Key != "Insert" || !ds.p.macKeys()) && (f == nil || !isTextControl(f)) {
 			ds.copySelection()
 			return
 		}
 	case "a", "A":
-		if k.Mods.Ctrl() && !k.Mods.Alt() && (f == nil || !isTextControl(f)) {
+		if ds.p.accel(k.Mods) && (f == nil || !isTextControl(f)) {
 			ds.selectAll()
 			return
 		}
@@ -1087,7 +1108,19 @@ func (ds *docState) selectTypeAhead(sel *dom.Node, k platform.KeyEvent) bool {
 func (ds *docState) keyScroll(f *dom.Node, k platform.KeyEvent) {
 	vp := ds.viewport()
 	dx, dy := 0.0, 0.0
-	switch k.Key {
+	key := k.Key
+	if ds.p.macKeys() && k.Mods.Meta() && !k.Mods.Ctrl() && !k.Mods.Alt() {
+		// ⌘↑/⌘↓ go to the top/bottom of the page on macOS
+		switch key {
+		case "ArrowUp":
+			key = "Home"
+		case "ArrowDown":
+			key = "End"
+		default:
+			return
+		}
+	}
+	switch key {
 	case "ArrowDown":
 		dy = lineScroll
 	case "ArrowUp":

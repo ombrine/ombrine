@@ -41,6 +41,7 @@ type filterKey struct {
 	clip  geom.Rect // device clip bounds of the layer
 	dirty geom.Rect
 	sel   selRange
+	hl    *hlIndex // find highlights (find.go)
 }
 
 // filterKeyFor returns the cache key of effect group p.items[idx] (a dPush
@@ -89,7 +90,7 @@ func (p *painter) filterKeyFor(it *ditem, idx int) (filterKey, bool) {
 		t.hashItem(&ih, x, p.gen)
 		h.wu(ih.Sum64())
 	}
-	return filterKey{sig: h.Sum64(), base: p.base, clip: cb, dirty: p.dirty, sel: p.sel}, true
+	return filterKey{sig: h.Sum64(), base: p.base, clip: cb, dirty: p.dirty, sel: p.sel, hl: p.hl}, true
 }
 
 // usesURLImage reports whether painting with style cs may draw a

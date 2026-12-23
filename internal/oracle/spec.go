@@ -48,6 +48,12 @@ type Spec struct {
 	// instead of no-store (every engine revalidates it but may keep it in
 	// its back/forward cache: cases about bfcache restoration).
 	Cacheable bool `json:"cacheable,omitempty"`
+	// ColorScheme is the emulated prefers-color-scheme: "" or "light"
+	// (default) or "dark" (dark UA defaults of pages that opt in).
+	ColorScheme string `json:"color_scheme,omitempty"`
+	// Scrollbars shows classic scrollbars (Chromium's 15px Fluent
+	// scrollbars, our layout's classic ones) instead of hiding them.
+	Scrollbars bool `json:"scrollbars,omitempty"`
 	// Threshold overrides the pixel thresholds for pixels probes.
 	Threshold *PixelThreshold `json:"threshold,omitempty"`
 	// Steps are the input steps of an interact case (see Step).

@@ -395,8 +395,8 @@ const (
 	ofClassCtor // class constructor (throws when called without new)
 	ofHTMLDDA   // [[IsHTMLDDA]] (document.all): typeof "undefined", falsy, == null
 	ofImmutableProto
-	ofInline2 // allocated with 2 inline slots (newObjectSlots)
-	ofInline4 // allocated with 4 inline slots
+	ofInline2 // allocated with 2 inline slots (newObjectSlots) or elements (newArrayLit)
+	ofInline4 // allocated with 4 inline slots or elements
 )
 
 // Objects with few named properties are allocated together with their
@@ -448,7 +448,13 @@ func (o *Object) deadInlineSlots() int64 {
 	default:
 		return 0
 	}
-	if cap(o.slots) > 0 && uintptr(unsafe.Pointer(unsafe.SliceData(o.slots))) == uintptr(unsafe.Pointer(o))+unsafe.Sizeof(Object{}) {
+	// the inline storage holds the slots, or an array literal's elements
+	// (newArrayLit)
+	inline := uintptr(unsafe.Pointer(o)) + unsafe.Sizeof(Object{})
+	if cap(o.slots) > 0 && uintptr(unsafe.Pointer(unsafe.SliceData(o.slots))) == inline {
+		return 0
+	}
+	if cap(o.elems) > 0 && uintptr(unsafe.Pointer(unsafe.SliceData(o.elems))) == inline {
 		return 0
 	}
 	return n * int64(unsafe.Sizeof(Value{}))
@@ -650,6 +656,38 @@ func (o *Object) addSlot(k PropertyKey, f propFlags, v Value) {
 	}
 	o.shape = sh.withProp(k, f)
 	o.slots = append(o.slots, v)
+}
+
+// keyedDictProps is the number of named properties above which a keyed
+// store (o[k] = v) that would create a new, uncached shape turns the
+// object into a dictionary instead (V8 does the same past ~12
+// out-of-object properties added by keyed stores). Objects used as maps
+// (o[id] = x with ever new keys) otherwise allocate a shape per added key,
+// copy the props array on every sibling transition and rebuild its lookup
+// index (several GB per run on discord.com).
+const keyedDictProps = 16
+
+// noteKeyedAdd is called before a keyed store of k into o: when the store
+// would add a named property along a transition no other object took yet,
+// o becomes a dictionary. Representation only: no observable change.
+func (o *Object) noteKeyedAdd(k PropertyKey) {
+	sh := o.shape
+	if sh.dict || len(sh.props) < keyedDictProps || o.class != classObject || o.ex != nil || !o.extensible() {
+		return
+	}
+	if k.sym == nil && maybeIndex(k.name) {
+		if _, ok := arrayIndex(k.name); ok {
+			return
+		}
+	}
+	tk := transKey{k, pDefault}
+	if sh.trans1 != nil && (sh.trans1k == tk || sh.trans[tk] != nil) {
+		return
+	}
+	if sh.lookup(k) >= 0 {
+		return
+	}
+	o.shape = sh.toDict()
 }
 
 // ensureDict converts the object's shape to an owned dictionary shape.

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<title>video play to the end</title>
+<script src="medialog.js"></script>
+<body>
+<video id="v" preload="auto" muted src="clip-vp9.webm"></video>
+<script>
+var R = {steps: []};
+var v = document.getElementById('v');
+var log = mediaLog(v, []);
+R.log = log;
+v.addEventListener('canplaythrough', function () {
+  if (R.steps.length) return;
+  R.steps.push('ready');
+  log.push('--play');
+  v.play().then(function () { R.steps.push('resolved:' + v.paused); }, function (e) { R.steps.push('rejected:' + e.name); });
+});
+v.addEventListener('ended', function () {
+  R.ended = snapshot(v);
+  log.push('--pause-after-end');
+  v.pause();
+  R.afterPause = [v.paused, v.ended].join();
+  log.push('--replay');
+  v.play().then(function () { R.steps.push('replay:' + v.currentTime.toFixed(1) + ':' + v.ended); });
+}, {once: true});
+</script>

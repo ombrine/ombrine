@@ -179,6 +179,7 @@ func (h webHost) Origin() origin.Origin { return h.ds.org }
 
 func (h webHost) SubmitForm(s webapi.FormSubmission) {
 	ds := h.ds
+	ds.afPageNavigated() // password manager (autofill.go)
 	if strings.EqualFold(s.Method, "post") {
 		h.host.navigatePostTarget(s.Action, s.Body, s.ContentType, s.Target)
 		return
@@ -200,6 +201,7 @@ func (h webHost) NavigateFrom(source webapi.Host, rawURL string, replace bool) {
 // NavigateTarget implements webapi.TargetNavigator (form GET submission
 // with a target).
 func (h webHost) NavigateTarget(rawURL, target string, replace bool) {
+	h.ds.afPageNavigated() // password manager (autofill.go)
 	h.ds.navigateNamed(target, navRequest{url: rawURL, replace: replace})
 }
 

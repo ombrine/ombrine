@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<title>audio load events</title>
+<script src="medialog.js"></script>
+<script>
+var R = {}, pending = 0;
+['tone.mp3', 'tone.webm', 'tone.m4a', 'tone.wav'].forEach(function (f) {
+  var a = new Audio();
+  var log = mediaLog(a, []);
+  R[f] = {log: log};
+  pending++;
+  function done() { R[f].state = snapshot(a); pending--; }
+  a.addEventListener('canplaythrough', done, {once: true});
+  a.addEventListener('error', done, {once: true});
+  a.preload = 'auto';
+  a.src = f;
+  R[f].sync = [a.networkState, a.readyState, a.currentSrc === '', a.paused].join();
+});
+window.done = function () { return pending === 0; };
+</script>

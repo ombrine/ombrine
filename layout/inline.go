@@ -1182,7 +1182,7 @@ func (l *lctx) runLines(root *Box, f *bfc, bx, by, cbH float64, first ...*css.Co
 					it.edge = b.margin.Right + b.border.Right + b.padding.Right
 				}
 				l.applyRelative(b, lb.cw, cbH)
-				b.X, b.Y = b.relX, b.relY
+				b.X, b.Y = b.rel()
 			} else {
 				it.edge = b.margin.Right + b.border.Right + b.padding.Right
 				if b.Style.Direction == css.DirectionRtl {

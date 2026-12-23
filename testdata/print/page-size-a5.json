@@ -1,0 +1,5 @@
+{
+  "title": "@page size: A5",
+  "prefer_css_page_size": true,
+  "known_failure": "Chromium rounds the @page size to whole points and fits one more line (overflowing the page area by < 1px)"
+}

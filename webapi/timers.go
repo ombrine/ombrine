@@ -22,6 +22,7 @@ type timer struct {
 	goFn     func() // internal timers
 	canceled bool
 	index    int
+	gseq     uint64 // scheduling order among the windows of the frame tree (agent.go), 0 outside one
 }
 
 type timerHeap []*timer
@@ -49,7 +50,8 @@ type timerState struct {
 	byID    map[int]*timer
 	nextID  int
 	seq     uint64
-	nesting int // nesting level of the currently running timer task
+	nesting int    // nesting level of the currently running timer task
+	yieldTo *timer // another window's timer this window's last pass yielded to (RunDueTimers)
 
 	idle idleState // requestIdleCallback
 }
@@ -76,6 +78,10 @@ func (w *Window) newTimer(delayMS float64, repeat bool) *timer {
 	ts.seq++
 	d := time.Duration(delayMS * float64(time.Millisecond))
 	t := &timer{id: ts.nextID, seq: ts.seq, when: w.host.Now().Add(d), interval: d, repeat: repeat, nesting: nesting}
+	if a := w.agent; a != nil {
+		a.timerSeq++
+		t.gseq = a.timerSeq
+	}
 	return t
 }
 
@@ -132,7 +138,12 @@ const (
 // is re-armed interval after its previous deadline, but never before the
 // current time: missed ticks are dropped instead of building a backlog.
 // The pass ends early when the window is closed or interrupted
-// (Interrupt: Stop, Close, the page-unresponsive dialog).
+// (Interrupt: Stop, Close, the page-unresponsive dialog), and before a
+// timer when another window of the frame tree has a due timer scheduled
+// before it: the windows share one event loop, whose timer tasks run in
+// deadline and scheduling order across documents (a frame's timers set
+// before the parent's run first, as in browsers), while the host runs the
+// windows' passes one document after the other.
 func (w *Window) RunDueTimers(now time.Time) {
 	defer w.guard("RunDueTimers", w.depth)
 	ts := &w.timers
@@ -146,6 +157,16 @@ func (w *Window) RunDueTimers(now time.Time) {
 		if t.when.After(now) {
 			return
 		}
+		if a := w.agent; a != nil {
+			// yield to an earlier timer of another window (its pass
+			// runs it); if that timer is still pending at the next pass
+			// (its window gets no passes), run one of ours anyway
+			if o := a.earlierTimer(w, t, now); o != nil && ts.yieldTo != o {
+				ts.yieldTo = o
+				return
+			}
+			ts.yieldTo = nil
+		}
 		heap.Pop(&ts.heap)
 		if t.canceled {
 			continue
@@ -153,6 +174,10 @@ func (w *Window) RunDueTimers(now time.Time) {
 		if t.repeat {
 			ts.seq++
 			t.seq = ts.seq
+			if a := w.agent; a != nil {
+				a.timerSeq++
+				t.gseq = a.timerSeq
+			}
 			iv := t.interval
 			if t.nesting >= 5 && iv < 4*time.Millisecond {
 				iv = 4 * time.Millisecond

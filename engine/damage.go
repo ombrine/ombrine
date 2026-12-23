@@ -61,7 +61,7 @@ var forceDirectPaint = false
 // preedit, contenteditable caret, select popup).
 func (ds *docState) overlaysActive() bool {
 	in := &ds.in
-	return in.editNode != nil || in.ceHost != nil || in.popup != nil || ds.p.plat.ime.active
+	return in.editNode != nil || in.ceHost != nil || in.cb || in.popup != nil || ds.p.plat.ime.active || ds.spellMarkersActive()
 }
 
 // directView is the document rectangle a direct paint culls with (as
@@ -114,10 +114,7 @@ func (p *Page) paintDamaged(ds *docState, tree *layout.Tree, content bool, animR
 	}
 	ds.syncSelection(tree)
 	sel := selectionRects(tree)
-	if !rectsEqual(sel, dc.sel) {
-		rects = append(rects, dc.sel...)
-		rects = append(rects, sel...)
-	}
+	rects = append(rects, rectsChanged(dc.sel, sel)...) // (find.go)
 	// device rectangles inside the frame
 	var devs []image.Rectangle
 	area := 0
@@ -153,6 +150,7 @@ func (p *Page) paintDamaged(ds *docState, tree *layout.Tree, content bool, animR
 		p.tiles.stats.damaged++
 		p.tiles.stats.regionPixels += area
 	}
+	p.setFrameDamage(devs)
 	dc.tree, dc.dgen, dc.escGen = tree, tree.DisplayGen(), ds.elemScrollGen
 	dc.items, dc.fragile, dc.sel = items, fragile, sel
 	if vsigs != nil {
@@ -222,15 +220,15 @@ func addDisjoint(rs []image.Rectangle, r image.Rectangle) []image.Rectangle {
 }
 
 // paintDevRects repaints the disjoint device rectangles devs of p.frame
-// with one layout paint clipped to them (as tileCache.paintRegions).
+// with one layout paint clipped to them (as tileCache.paintRegions) per
+// cluster of nearby rectangles (clusterRects: effect layers then cover a
+// cluster, not the bounding box of far-apart regions).
 func (p *Page) paintDevRects(ds *docState, tree *layout.Tree, devs []image.Rectangle) {
 	img := p.frame
 	dpr := p.dpr
 	sx, sy := ds.scrollX, ds.scrollY
-	var clip gfx.Path
-	var u image.Rectangle
-	whiten := func() {
-		for _, d := range devs {
+	whiten := func(rs []image.Rectangle) {
+		for _, d := range rs {
 			for y := d.Min.Y; y < d.Max.Y; y++ {
 				row := img.Pix[img.PixOffset(d.Min.X, y):img.PixOffset(d.Max.X, y)]
 				for i := range row {
@@ -239,37 +237,46 @@ func (p *Page) paintDevRects(ds *docState, tree *layout.Tree, devs []image.Recta
 			}
 		}
 	}
-	whiten()
+	whiten(devs)
+	var u image.Rectangle
 	for _, d := range devs {
-		clip.Rect(float64(d.Min.X), float64(d.Min.Y), float64(d.Dx()), float64(d.Dy()))
 		u = u.Union(d)
 	}
 	ds.syncAnimBuffers()
 	docU := geom.Rect{Min: geom.Pt(float64(u.Min.X)/dpr+sx, float64(u.Min.Y)/dpr+sy), Max: geom.Pt(float64(u.Max.X)/dpr+sx, float64(u.Max.Y)/dpr+sy)}
 	ds.prepareImages(docU)
 	ds.syncSelection(tree)
-	for workers := rasterWorkers(); ; workers = 1 {
-		c := gfx.NewCanvas(img)
-		c.SetMipCache(ds.mipCache())
-		if len(devs) == 1 {
-			c.ClipRect(geom.Rect{Min: geom.Pt(float64(u.Min.X), float64(u.Min.Y)), Max: geom.Pt(float64(u.Max.X), float64(u.Max.Y))})
-		} else {
-			c.ClipPath(&clip, gfx.NonZero)
+	for _, cl := range clusterRects(devs) {
+		var clip gfx.Path
+		var cu image.Rectangle
+		for _, d := range cl {
+			clip.Rect(float64(d.Min.X), float64(d.Min.Y), float64(d.Dx()), float64(d.Dy()))
+			cu = cu.Union(d)
 		}
-		c.SetTransform(geom.Scale(dpr, dpr).Mul(geom.Translate(-sx, -sy)))
-		ds.framesPainted = map[*dom.Node]bool{}
-		c.BeginParallel(workers)
-		c.Save()
-		m := float64(layout.BandMargin)
-		tree.Paint(c, geom.Rect{Min: geom.Pt(docU.Min.X-m, docU.Min.Y-m), Max: geom.Pt(docU.Max.X+m, docU.Max.Y+m)})
-		c.Restore()
-		ds.paintFrames(c)
-		c.Flush()
-		if workers < 2 || !replayFailed(c) {
-			return
+		docC := geom.Rect{Min: geom.Pt(float64(cu.Min.X)/dpr+sx, float64(cu.Min.Y)/dpr+sy), Max: geom.Pt(float64(cu.Max.X)/dpr+sx, float64(cu.Max.Y)/dpr+sy)}
+		for workers := rasterWorkers(); ; workers = 1 {
+			c := gfx.NewCanvas(img)
+			c.SetMipCache(ds.mipCache())
+			if len(cl) == 1 {
+				c.ClipRect(geom.Rect{Min: geom.Pt(float64(cu.Min.X), float64(cu.Min.Y)), Max: geom.Pt(float64(cu.Max.X), float64(cu.Max.Y))})
+			} else {
+				c.ClipPath(&clip, gfx.NonZero)
+			}
+			c.SetTransform(geom.Scale(dpr, dpr).Mul(geom.Translate(-sx, -sy)))
+			ds.framesPainted = map[*dom.Node]bool{}
+			c.BeginParallel(workers)
+			c.Save()
+			m := float64(layout.BandMargin)
+			tree.Paint(c, geom.Rect{Min: geom.Pt(docC.Min.X-m, docC.Min.Y-m), Max: geom.Pt(docC.Max.X+m, docC.Max.Y+m)})
+			c.Restore()
+			ds.paintFrames(c)
+			c.Flush()
+			if workers < 2 || !replayFailed(c) {
+				break
+			}
+			// a panic in parallel rasterization (tiles.go): paint directly
+			whiten(cl)
 		}
-		// a panic in parallel rasterization (tiles.go): paint directly
-		whiten()
 	}
 }
 

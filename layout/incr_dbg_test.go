@@ -14,7 +14,7 @@ import (
 )
 
 func dumpBox(b *Box, ind string) {
-	fmt.Printf("%s%s %p X=%v Y=%v W=%v H=%v lc=%v fl=%v abs=%v cs=%v\n", ind, boxName(b), b, b.X, b.Y, b.W, b.H, b.lc != nil && b.lc.valid, b.float, b.abspos, b.cellShift)
+	fmt.Printf("%s%s %p X=%v Y=%v W=%v H=%v lc=%v fl=%v abs=%v cs=%v\n", ind, boxName(b), b, b.X, b.Y, b.W, b.H, b.lc != nil && b.lc.valid, b.float, b.abspos, b.cellShift())
 	for _, k := range b.Kids {
 		dumpBox(k, ind+"  ")
 	}

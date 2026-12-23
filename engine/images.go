@@ -166,7 +166,8 @@ func (ds *docState) startImageMode(rawURL string, mode webapi.CORSSetting) *imgE
 		e.state = imgBroken
 		return e
 	}
-	if len(ds.images) > maxResourcesPerDoc {
+	if len(ds.images) > maxResourcesPerDoc || ds.imagesBlocked() {
+		// images off (sitesettings.go): never fetched, alt text shown
 		e.state = imgBroken
 		return e
 	}
@@ -386,9 +387,10 @@ func (ds *docState) imgChanged(n *dom.Node) {
 // imageArrived updates layout and cached paint after entry e finished
 // loading (or failed): the <img> elements showing it are laid out again,
 // and the elements using it as a CSS image repainted (their items: the
-// URL's users are known from provider.Image, as for animations). Unknown
-// users (an SVG image document's resources, too many elements) drop the
-// cached paint (loadGen).
+// URL's users are known from provider.Image, as for animations). An SVG
+// document's known users are built again and the cached paint dropped.
+// Unknown users (an SVG image document's resources, too many elements)
+// lay out from scratch and drop the cached paint (loadGen).
 func (ds *docState) imageArrived(e *imgEntry) {
 	for n := range ds.imgNodesOf(e.url) {
 		if n.IsConnected() {
@@ -396,6 +398,18 @@ func (ds *docState) imageArrived(e *imgEntry) {
 		}
 	}
 	if !e.bgUse && e.svg == nil {
+		return
+	}
+	if e.svg != nil && ds.svgUsersKnown(e) {
+		// layout reads SVG images of replaced content, list markers
+		// and generated content: the elements that asked for it while
+		// it loaded (provider.Image) are built again (the others got
+		// the document); its raster may be painted wherever they are
+		for n := range e.bgNodes {
+			ds.imgChanged(n)
+		}
+		ds.loadGen++
+		ds.p.dirty = true
 		return
 	}
 	if e.svg == nil && ds.tree != nil {
@@ -411,6 +425,33 @@ func (ds *docState) imageArrived(e *imgEntry) {
 	}
 	ds.resGen++
 	ds.loadGen++
+}
+
+// svgUsersKnown reports whether the elements that asked for SVG image e
+// while it loaded are all known (e.bgNodes, besides the <img> elements)
+// and outside inline SVG, whose rendering caches do not see arrivals.
+// Disconnected ones are forgotten.
+func (ds *docState) svgUsersKnown(e *imgEntry) bool {
+	if !e.bgUse {
+		return true // <img> elements only
+	}
+	if e.bgMany {
+		return false
+	}
+	for n := range e.bgNodes {
+		if !n.IsConnected() {
+			delete(e.bgNodes, n)
+			continue
+		}
+		for a, d := n, 0; a != nil; a, d = a.Parent, d+1 {
+			if a.Namespace == dom.NamespaceSVG || d > 4096 {
+				return false
+			}
+		}
+	}
+	// (none left: asked for by no element, as an SVG image document's
+	// resource is)
+	return len(e.bgNodes) > 0
 }
 
 type srcCandidate struct {
@@ -886,6 +927,11 @@ func restrictSVGImage(res resource.Provider) resource.Provider {
 func (pr provider) Canvas(n *dom.Node) *image.RGBA {
 	if pr.ds.unloaded {
 		return nil
+	}
+	if pr.ds.pdf != nil {
+		if img, ok := pr.ds.pdf.canvas(n); ok { // PDF viewer pages (pdfview.go)
+			return img
+		}
 	}
 	return pr.ds.win.CanvasBitmap(n)
 }

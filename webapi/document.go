@@ -712,6 +712,7 @@ func (w *Window) SetHidden(hidden bool) {
 		return
 	}
 	w.hidden = hidden
+	w.mediaVisibility(hidden) // media.go: no video decoding while hidden
 	w.FireEvent(w.doc, "visibilitychange", true, false)
 }
 

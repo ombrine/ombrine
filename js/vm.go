@@ -2,7 +2,8 @@ package js
 
 import (
 	"math"
-	"math/big"
+
+	"browser/js/internal/jsmath"
 )
 
 type frame struct {
@@ -625,7 +626,9 @@ outer:
 						}
 						v := stack[sp-1]
 						o.shape = ic.trans.newShape
-						o.slots = append(o.slots, v)
+						n := len(o.slots)
+						o.slots = o.slots[:n+1]
+						o.slots[n] = v
 						sp--
 						stack[sp-1] = v
 						stack[sp] = Value{}
@@ -647,6 +650,16 @@ outer:
 							pc++
 							continue
 						}
+					} else if o.class == classTypedArray && float64(i) == kv.num {
+						if ta, ok := o.internal.(*typedArray); ok {
+							if ev, ok := ta.fastGet(i); ok {
+								sp--
+								stack[sp-1] = ev
+								stack[sp] = Value{}
+								pc++
+								continue
+							}
+						}
 					}
 				}
 				vm.sp = sp
@@ -665,6 +678,18 @@ outer:
 						stack[sp+1] = Value{}
 						pc++
 						continue
+					}
+					if v := stack[sp-1]; o.class == classTypedArray && v.kind == KindNumber {
+						if i := int(kv.num); float64(i) == kv.num {
+							if ta, ok := o.internal.(*typedArray); ok && ta.fastPut(i, v.num) {
+								sp -= 2
+								stack[sp-1] = v
+								stack[sp] = Value{}
+								stack[sp+1] = Value{}
+								pc++
+								continue
+							}
+						}
 					}
 				}
 				vm.sp = sp
@@ -689,7 +714,7 @@ outer:
 							rt.callDepth--
 							vm.freeFrame(nf)
 							vm.frames[len(vm.frames)-1].pc -= 2
-							if v, done, err := vm.runSlow(op, err); done {
+							if v, done, err := vm.runSlow(opCall, err); done {
 								return v, err
 							}
 							continue outer
@@ -698,32 +723,37 @@ outer:
 						nf.entry = false
 						nf.construct = false
 						vm.frames = append(vm.frames, nf)
-						f = nf
-						insns = f.code.code
-						pc = 0
-						sp = vm.sp
-						stack = vm.stack
-						continue
+						// f, insns and stack only change in the outer loop,
+						// so the compiler keeps them out of the per-dispatch
+						// spills at the loop head
+						continue outer
 					}
 					if fo.flags&ofCallable != 0 {
 						vm.sp = sp
 						f.pc = pc
+						if fd := fo.fn; fd != nil && fd.fast != 0 {
+							// a builtin run without the native call glue
+							if ok, e := vm.fastCall(f, fd.fast, fnIdx, argc); ok {
+								if e != nil {
+									err = e
+									goto called
+								}
+								continue outer
+							}
+						}
 						v, e := rt.call(fo, stack[fnIdx+1], stack[fnIdx+2:sp])
 						if e != nil {
 							err = e
 							goto called
 						}
-						// reload (nothing stays live across calls)
-						f = vm.frames[len(vm.frames)-1]
-						insns = f.code.code
-						stack = vm.stack
+						st := vm.stack
 						for i, n := fnIdx+1, vm.sp; i < n; i++ {
-							stack[i] = Value{}
+							st[i] = Value{}
 						}
-						stack[fnIdx] = v
-						sp = fnIdx + 1
-						pc = f.pc + 2
-						continue
+						st[fnIdx] = v
+						vm.sp = fnIdx + 1
+						vm.frames[len(vm.frames)-1].pc += 2
+						continue outer
 					}
 				}
 			case opNew:
@@ -756,20 +786,61 @@ outer:
 					vm.frames = vm.frames[:len(vm.frames)-1]
 					vm.freeFrame(f)
 					clear(vm.stack[ret : sp+1])
-					// reload everything (nothing stays live across calls)
-					f = vm.frames[len(vm.frames)-1]
-					insns = f.code.code
-					pc = f.pc
-					stack = vm.stack
-					stack[ret] = v
-					sp = ret + 1
-					continue
+					vm.stack[ret] = v
+					vm.sp = ret + 1
+					continue outer
 				}
 				if !f.entry {
 					vm.sp = sp
 					f.pc = pc
 					err = vm.slowReturn(f)
 					goto called
+				}
+				if !f.construct && f.gen == nil {
+					// return from an entry frame (a callback called by a
+					// builtin or the host): leave this dispatch loop
+					sp--
+					v := stack[sp]
+					vm.handlers = vm.handlers[:f.hbase]
+					rt.callDepth--
+					clear(stack[f.base : sp+1])
+					vm.sp = f.base
+					vm.frames = vm.frames[:len(vm.frames)-1]
+					vm.freeFrame(f)
+					return v, nil
+				}
+			case opNewObject:
+				// (literals poll the interrupt: runSlow throws it)
+				if rt.interruptFlag.Load() == 0 {
+					rt.alloc(allocObject)
+					stack[sp] = Value{kind: KindObject, ref: newObjectSlots(rt.emptyShape, rt.objectProto, int(insns[pc+1]))}
+					sp++
+					pc += 2
+					continue
+				}
+			case opNewArray:
+				if rt.interruptFlag.Load() == 0 {
+					stack[sp] = Value{kind: KindObject, ref: rt.newArray(int(insns[pc+1]))}
+					sp++
+					pc += 2
+					continue
+				}
+			case opArrayLit:
+				if rt.interruptFlag.Load() == 0 {
+					n := int(insns[pc+1])
+					a := rt.newArrayLit(stack[sp-n : sp])
+					clear(stack[sp-n : sp])
+					sp -= n - 1
+					stack[sp-1] = Value{kind: KindObject, ref: a}
+					pc += 2
+					continue
+				}
+			case opClosure:
+				if rt.interruptFlag.Load() == 0 {
+					stack[sp] = Value{kind: KindObject, ref: rt.makeClosure(f.code.funcs[insns[pc+1]], f.env, f.fn)}
+					sp++
+					pc += 2
+					continue
 				}
 			case opThis:
 				if t := f.this; t.kind != kindEmpty {
@@ -889,6 +960,57 @@ outer:
 				stack[sp-1] = strVal(typeOf(stack[sp-1]))
 				pc++
 				continue
+			case opMod:
+				// non-negative integers (not -0: -0 % y is -0)
+				if a, b := stack[sp-2], stack[sp-1]; a.kind == KindNumber && b.kind == KindNumber {
+					if x, y := a.num, b.num; (x >= 1 || math.Float64bits(x) == 0) && x <= 9007199254740991 && y >= 1 && y <= 9007199254740991 {
+						if xi, yi := int64(x), int64(y); float64(xi) == x && float64(yi) == y {
+							stack[sp-2] = Value{kind: KindNumber, num: float64(xi % yi)}
+							sp--
+							pc++
+							continue
+						}
+					}
+				}
+			case opPutGlobal:
+				if insns[pc+2] != 2 {
+					if ic := &f.code.gics[insns[pc+3]]; ic.lex == nil {
+						if g := rt.global; g.shape == ic.shape && g.shape.version == ic.version {
+							sp--
+							g.slots[ic.slot] = stack[sp]
+							stack[sp] = Value{}
+							pc += 4
+							continue
+						}
+					} else if b := ic.lex; b.v.kind != kindEmpty && !b.isConst {
+						sp--
+						b.v = stack[sp]
+						stack[sp] = Value{}
+						pc += 4
+						continue
+					}
+				}
+			case opJumpIfNotNullishKeep:
+				if k := stack[sp-1].kind; k != KindUndefined && k != KindNull {
+					pc = int(insns[pc+1])
+				} else {
+					sp--
+					pc += 2
+				}
+				continue
+			case opJumpIfNullish:
+				if k := stack[sp-1].kind; k == KindUndefined || k == KindNull {
+					stack[sp-1] = Value{}
+					pc = int(insns[pc+1])
+				} else {
+					pc += 2
+				}
+				continue
+			case opToString:
+				if stack[sp-1].kind == KindString {
+					pc++
+					continue
+				}
 			case opJump:
 				if t := int(insns[pc+1]); t > pc || rt.interruptFlag.Load() == 0 {
 					pc = t
@@ -1078,7 +1200,9 @@ outer:
 							break
 						}
 						o.shape = ic.trans.newShape
-						o.slots = append(o.slots, stack[sp-1])
+						n := len(o.slots)
+						o.slots = o.slots[:n+1]
+						o.slots[n] = stack[sp-1]
 						stack[sp-1] = Value{}
 						stack[sp-2] = Value{}
 						sp -= 2
@@ -1193,7 +1317,9 @@ outer:
 				continue
 			case opTryEnter:
 				if h := vm.handlers; len(h) < cap(h) {
-					vm.handlers = append(h, handler{pc: int(insns[pc+1]), sp: sp, env: f.env})
+					h = h[:len(h)+1]
+					h[len(h)-1] = handler{pc: int(insns[pc+1]), sp: sp, env: f.env}
+					vm.handlers = h
 					pc += 2
 					continue
 				}
@@ -1220,7 +1346,9 @@ outer:
 			case opArrayPush:
 				if a := stack[sp-2].ref.(*Object); len(a.elems) < cap(a.elems) {
 					sp--
-					a.elems = append(a.elems, stack[sp])
+					n := len(a.elems)
+					a.elems = a.elems[:n+1]
+					a.elems[n] = stack[sp]
 					stack[sp] = Value{}
 					a.alen++
 					pc++
@@ -1232,7 +1360,9 @@ outer:
 					// cached transition of a literal's shape (see runSlow)
 					sp--
 					o.shape = ic.hshape
-					o.slots = append(o.slots, stack[sp])
+					n := len(o.slots)
+					o.slots = o.slots[:n+1]
+					o.slots[n] = stack[sp]
 					stack[sp] = Value{}
 					pc += 3
 					continue
@@ -1857,6 +1987,18 @@ redispatch:
 		n := int(insns[pc+1])
 		rt.alloc(allocObject + 32*n)
 		vm.push(rt.newArray(n).Value())
+		pc += 2
+	case opArrayLit:
+		if rt.interruptFlag.Load() != 0 {
+			if err = rt.checkInterrupt(); err != nil {
+				goto throw
+			}
+		}
+		n := int(insns[pc+1])
+		a := rt.newArrayLit(vm.stack[vm.sp-n : vm.sp])
+		clear(vm.stack[vm.sp-n : vm.sp])
+		vm.sp -= n - 1
+		vm.stack[vm.sp-1] = a.Value()
 		pc += 2
 	case opArrayPush:
 		var v Value
@@ -3566,55 +3708,8 @@ func jsMod(a, b float64) float64 {
 	return r
 }
 
-func jsPow(a, b float64) float64 {
-	if b != b {
-		return math.NaN()
-	}
-	if b == 0 {
-		return 1
-	}
-	if (a == 1 || a == -1) && math.IsInf(b, 0) {
-		return math.NaN()
-	}
-	switch b {
-	case 1:
-		return a
-	case 2:
-		return a * a
-	case -1:
-		return 1 / a
-	}
-	if b == math.Trunc(b) && math.Abs(b) <= 1100 && a != 0 && !math.IsInf(a, 0) && !math.IsNaN(a) {
-		return intPow(a, int(b))
-	}
-	return math.Pow(a, b)
-}
-
-// intPow computes a**n correctly rounded (math.Pow's repeated squaring
-// accumulates error for integer exponents).
-func intPow(a float64, n int) float64 {
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	const prec = 256
-	base := new(big.Float).SetPrec(prec).SetFloat64(a)
-	r := new(big.Float).SetPrec(prec).SetInt64(1)
-	for n > 0 {
-		if n&1 != 0 {
-			r.Mul(r, base)
-		}
-		n >>= 1
-		if n > 0 {
-			base.Mul(base, base)
-		}
-	}
-	if neg {
-		r.Quo(new(big.Float).SetPrec(prec).SetInt64(1), r)
-	}
-	f, _ := r.Float64()
-	return f
-}
+// jsPow is Number::exponentiate, with V8's results (see jsmath.Pow).
+func jsPow(a, b float64) float64 { return jsmath.Pow(a, b) }
 
 // fastTruthy is toBoolean for the values that need no call (for the
 // interpreter's fast layer); ok is false for the others.

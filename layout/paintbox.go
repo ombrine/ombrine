@@ -155,6 +155,10 @@ func (p *painter) paintCanvasBackground(it *ditem) {
 	area := geom.Rect{Min: geom.Pt(-1e6, -1e6), Max: geom.Pt(1e6, 1e6)}
 	pos := makeGeom(root.Style, borderRect(root), root.border, root.padding)
 	paint := boxGeom{border: area, padding: area, content: area}
+	if p.t.usedDark(root.Style) {
+		// the canvas under a dark root is dark, not white (Canvas)
+		p.c.FillRect(area, solid(darkCanvas))
+	}
 	p.paintBackground(src, cs, paint, pos, &area)
 }
 
@@ -162,6 +166,9 @@ func (p *painter) paintCanvasBackground(it *ditem) {
 // the painting areas (background-clip), posG the positioning areas
 // (background-origin).
 func (p *painter) paintBackground(b *Box, cs *css.ComputedStyle, paintG, posG boxGeom, canvas *geom.Rect) {
+	if p.t.print != nil && p.t.skipBackground(cs) { // printing without backgrounds (paged.go)
+		return
+	}
 	layers := cs.BackgroundLayers()
 	// background-clip: text layers are painted through a mask of the
 	// box's glyphs (nil: no visible text, nothing to paint)
@@ -811,7 +818,8 @@ func (p *painter) paintThemedControl(b *Box, r geom.Rect) bool {
 	if isButton && !(st == css.BorderStyleOutset && cs.BorderTopWidth == 2) {
 		return false
 	}
-	if isField && !((st == css.BorderStyleInset && cs.BorderTopWidth == 2) || (st == css.BorderStyleSolid && cs.BorderTopWidth == 1 && sameRGBA(cs.BorderTopColor, ctlBorder))) {
+	if isField && !((st == css.BorderStyleInset && cs.BorderTopWidth == 2) || (st == css.BorderStyleSolid && cs.BorderTopWidth == 1 &&
+		(sameRGBA(cs.BorderTopColor, ctlLight.border) || sameRGBA(cs.BorderTopColor, ctlDark.border)))) {
 		return false
 	}
 	if !borderRadii(cs, r.W(), r.H()).IsZero() || len(cs.BoxShadow) > 0 {
@@ -825,7 +833,11 @@ func (p *painter) paintThemedControl(b *Box, r geom.Rect) bool {
 	if !bg.IsTransparent() {
 		p.c.Fill(roundRectPath(r, radii), gfx.NonZero, solid(bg))
 	}
-	p.ring(r, radii, insetRect(r, fc.Edges{Top: 1, Right: 1, Bottom: 1, Left: 1}), gfx.UniformRadii(1), solid(ctlBorder))
+	frame := p.t.ctl(cs).border // colorscheme.go
+	if isButton && p.t.usedDark(cs) {
+		frame = ctlDark.face // ButtonBorder is the face colour in dark mode
+	}
+	p.ring(r, radii, insetRect(r, fc.Edges{Top: 1, Right: 1, Bottom: 1, Left: 1}), gfx.UniformRadii(1), solid(frame))
 	return true
 }
 

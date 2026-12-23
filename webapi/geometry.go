@@ -15,8 +15,9 @@ type rectHost struct{ x, y, w, h float64 }
 type pointHost struct{ x, y, z, w float64 }
 
 type matrixHost struct {
-	m    geom.Matrix
-	is2D bool
+	m     geom.Matrix
+	is2D  bool
+	owner *svgTransform // set for SVGTransform.matrix (writes go through it)
 }
 
 // layoutTree is the layout geometry provider (nil when unavailable).
@@ -189,6 +190,15 @@ func (w *Window) installGeometry() {
 		}
 		return m.Mul(geom.Rotate(deg * math.Pi / 180))
 	})
+	// Legacy SVGMatrix operations kept by Geometry Interfaces 1.
+	op("scaleNonUniform", func(c *Call, m geom.Matrix) geom.Matrix { return m.Mul(geom.Scale(c.NumOr(0, 1), c.NumOr(1, 1))) })
+	op("rotateFromVector", func(c *Call, m geom.Matrix) geom.Matrix {
+		x, y := c.NumOr(0, 0), c.NumOr(1, 0)
+		if x == 0 && y == 0 {
+			return m
+		}
+		return m.Mul(geom.Rotate(math.Atan2(y, x)))
+	})
 	op("skewX", func(c *Call, m geom.Matrix) geom.Matrix { return m.Mul(geom.SkewX(c.NumOr(0, 0) * math.Pi / 180)) })
 	op("skewY", func(c *Call, m geom.Matrix) geom.Matrix { return m.Mul(geom.SkewY(c.NumOr(0, 0) * math.Pi / 180)) })
 	op("multiply", func(c *Call, m geom.Matrix) geom.Matrix {
@@ -228,12 +238,17 @@ func (w *Window) installGeometry() {
 	}, 0)
 	for _, k := range fields {
 		k := k
-		dm.Prop(k.n, func(c *Call) js.Value { return Num(*k.f(&mh(c).m)) }, func(c *Call, v js.Value) { *k.f(&mh(c).m) = w.toNum(v) })
+		dm.Prop(k.n, func(c *Call) js.Value { return Num(*k.f(&mh(c).m)) }, func(c *Call, v js.Value) {
+			h := mh(c)
+			f := w.toNum(v)
+			w.matrixWrite(c, h, func(m *geom.Matrix) { *k.f(m) = f })
+		})
 	}
 	self := func(name string, f func(c *Call, m geom.Matrix) geom.Matrix) {
 		dm.Method(name, 0, func(c *Call) js.Value {
 			h := mh(c)
-			h.m = f(c, h.m)
+			nm := f(c, h.m)
+			w.matrixWrite(c, h, func(m *geom.Matrix) { *m = nm })
 			return c.This
 		})
 	}
@@ -243,6 +258,8 @@ func (w *Window) installGeometry() {
 		return m.Mul(geom.Scale(sx, c.NumOr(1, sx)))
 	})
 	self("rotateSelf", func(c *Call, m geom.Matrix) geom.Matrix { return m.Mul(geom.Rotate(c.NumOr(0, 0) * math.Pi / 180)) })
+	self("skewXSelf", func(c *Call, m geom.Matrix) geom.Matrix { return m.Mul(geom.SkewX(c.NumOr(0, 0) * math.Pi / 180)) })
+	self("skewYSelf", func(c *Call, m geom.Matrix) geom.Matrix { return m.Mul(geom.SkewY(c.NumOr(0, 0) * math.Pi / 180)) })
 	self("multiplySelf", func(c *Call, m geom.Matrix) geom.Matrix {
 		if o, ok := ArgHost[*matrixHost](c, 0); ok {
 			return m.Mul(o.m)

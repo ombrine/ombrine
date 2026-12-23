@@ -101,7 +101,7 @@ func (r *Resolver) reinheritOne(c *dom.Node, parent *css.ComputedStyle, oldC, ne
 	}
 	// c reads or declares a changed property, has custom properties of
 	// its own or animates: restyle it as flushRestyle does
-	ncs := r.computeOne(c, parent)
+	ncs := r.computeOne(c, parent, cs)
 	ch := css.DiffStyles(cs, ncs)
 	if ch == 0 {
 		cs.KeepDeps(ncs)
@@ -112,7 +112,7 @@ func (r *Resolver) reinheritOne(c *dom.Node, parent *css.ComputedStyle, oldC, ne
 	r.noteChanged(c)
 	if n2, ok := css.CustomOnlyChange(cs, ncs); ok && r.Engine.CustomRebaseSafe(&n2) {
 		r.reinheritKids(c, cs.Custom, ncs.Custom, &n2, depth, w)
-	} else if ch&css.StyleInherited != 0 || r.ForcedDark {
+	} else if ch&css.StyleInherited != 0 || r.postPass() {
 		r.dropDescendants(c)
 	} else {
 		r.dropInheritingChildren(c)

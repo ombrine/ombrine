@@ -1,0 +1,170 @@
+package pdfrender
+
+import (
+	"browser/pdfread"
+)
+
+// Optional content (PDF 32000-1 8.11): marked content tagged /OC, form
+// and image XObjects and annotations with an /OC entry are hidden when
+// their optional content group (or membership dictionary) is off in the
+// document's default configuration (/OCProperties /D). Visibility
+// expressions (/VE) are not evaluated (the /OCGs + /P form is).
+
+const maxOCGs = 4096
+
+// ocState returns the OCGs that are off by default (computed once).
+func (r *Renderer) ocState() map[pdfread.Ref]bool {
+	r.ocOnce.Do(func() {
+		d := r.doc
+		off := map[pdfread.Ref]bool{}
+		props := d.Dict(d.Catalog()["OCProperties"])
+		def := d.Dict(props["D"])
+		if def == nil {
+			r.ocOff = off
+			return
+		}
+		refs := func(o pdfread.Object) []pdfread.Ref {
+			var out []pdfread.Ref
+			for i, x := range d.Array(o) {
+				if i >= maxOCGs {
+					break
+				}
+				if ref, ok := x.(pdfread.Ref); ok {
+					out = append(out, ref)
+				}
+			}
+			return out
+		}
+		if d.Name(def["BaseState"]) == "OFF" {
+			for _, ref := range refs(props["OCGs"]) {
+				off[ref] = true
+			}
+			for _, ref := range refs(def["ON"]) {
+				delete(off, ref)
+			}
+		} else {
+			for _, ref := range refs(def["OFF"]) {
+				off[ref] = true
+			}
+		}
+		r.ocOff = off
+	})
+	return r.ocOff
+}
+
+// ocVisible reports whether content marked with optional content o (an
+// OCG or OCMD, usually a reference) is visible.
+func (r *Renderer) ocVisible(o pdfread.Object) bool {
+	off := r.ocState()
+	if len(off) == 0 {
+		return true
+	}
+	d := r.doc
+	dict := d.Dict(o)
+	if dict == nil {
+		return true
+	}
+	if d.Name(dict["Type"]) != "OCMD" {
+		ref, ok := o.(pdfread.Ref)
+		return !ok || !off[ref]
+	}
+	var groups []pdfread.Ref
+	switch g := dict["OCGs"].(type) {
+	case pdfread.Ref:
+		if d.Name(d.Dict(g)["Type"]) == "OCG" {
+			groups = append(groups, g)
+		} else {
+			for i, x := range d.Array(g) {
+				if ref, ok := x.(pdfread.Ref); ok && i < maxOCGs {
+					groups = append(groups, ref)
+				}
+			}
+		}
+	case pdfread.Array:
+		for i, x := range g {
+			if ref, ok := x.(pdfread.Ref); ok && i < maxOCGs {
+				groups = append(groups, ref)
+			}
+		}
+	}
+	if len(groups) == 0 {
+		return true
+	}
+	on, offN := 0, 0
+	for _, g := range groups {
+		if off[g] {
+			offN++
+		} else {
+			on++
+		}
+	}
+	switch d.Name(dict["P"]) {
+	case "AllOn":
+		return offN == 0
+	case "AnyOff":
+		return offN > 0
+	case "AllOff":
+		return on == 0
+	default: // AnyOn
+		return on > 0
+	}
+}
+
+// markedContent handles BMC/BDC/EMC; hidden optional content suppresses
+// painting until the matching EMC.
+func (in *interp) markedContent(op string, args []pdfread.Operand) {
+	switch op {
+	case "BMC":
+		in.pushMC(false)
+	case "BDC":
+		hide := false
+		if nameArg(args, 0) == "OC" && len(args) > 1 {
+			prop := args[1].Obj
+			if n, ok := prop.(pdfread.Name); ok {
+				prop = in.r.doc.Dict(in.res["Properties"])[n]
+			}
+			hide = prop != nil && !in.r.ocVisible(prop)
+		}
+		in.pushMC(hide)
+	case "EMC":
+		if in.mcDepth > 0 {
+			in.mcDepth--
+			if in.mcDepth < len(in.mc) {
+				if in.mc[in.mcDepth] {
+					in.hidden--
+				}
+				in.mc = in.mc[:in.mcDepth]
+			}
+		}
+	}
+}
+
+const maxMCDepth = 256
+
+func (in *interp) pushMC(hide bool) {
+	in.mcDepth++
+	if len(in.mc) >= maxMCDepth {
+		return // deeper sequences are tracked only by count (never hidden)
+	}
+	in.mc = append(in.mc, hide)
+	if hide {
+		in.hidden++
+	}
+}
+
+// hiddenOp reports (and handles) an operator suppressed by hidden
+// optional content: painting operators consume the path (applying a
+// pending clip) and draw nothing.
+func (in *interp) hiddenOp(op string) bool {
+	if in.hidden <= 0 {
+		return false
+	}
+	switch op {
+	case "f", "F", "f*", "B", "B*", "b", "b*", "S", "s":
+		in.endPath()
+		return true
+	case "sh", "Do", "BI", "Tj", "TJ", "'", "\"":
+		return true
+	}
+	return false
+}

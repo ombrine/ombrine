@@ -100,7 +100,7 @@ func (c *Canvas) BeginParallel(workers int) {
 func (c *Canvas) ReplayFailed() bool { return c.replayFailed }
 
 func (c *Canvas) beginParallel(workers int) {
-	if workers < 2 || c.rec != nil || len(c.layers) > 0 || c.intr != nil || c.dst != c.base {
+	if workers < 2 || c.rec != nil || len(c.layers) > 0 || c.intr != nil || c.dst != c.base || c.vec != nil {
 		return
 	}
 	r := &recorder{workers: workers, st0: c.st, stack0: append([]state(nil), c.stack...), extra0: c.extraSaves,

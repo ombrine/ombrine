@@ -539,6 +539,7 @@ func (ds *docState) syncSelection(t *layout.Tree) {
 	if t == nil {
 		return
 	}
+	ds.syncFind(t) // find-in-page highlights (find.go)
 	t.Selection = nil
 	r := ds.doc.Selection().Range()
 	if r == nil || r.Collapsed() {

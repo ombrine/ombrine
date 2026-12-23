@@ -110,7 +110,7 @@ func (bd *builder) propagateOverflow(root *dom.Node, cs *css.ComputedStyle) *css
 // elementBox creates the box(es) for element n with style cs and builds its
 // subtree. parent is the box it will be attached to (used for depth only).
 func (bd *builder) elementBox(n *dom.Node, cs *css.ComputedStyle, parent *Box) *Box {
-	depth := 0
+	depth := int32(0)
 	if parent != nil {
 		depth = parent.depth + 1
 	}
@@ -190,10 +190,11 @@ func (bd *builder) elementBox(n *dom.Node, cs *css.ComputedStyle, parent *Box) *
 	b.depth = depth
 	bd.setupOutOfFlow(b)
 	if kind == kindCell {
-		b.colSpan, b.rowSpan = cellSpans(n)
+		cspan, rspan := cellSpans(n)
+		b.colSpan, b.rowSpan = int32(cspan), int32(rspan)
 	}
 	if kind == kindCol || kind == kindColGroup {
-		b.colSpan = attrInt(n, "span", 1, 1, 1000)
+		b.colSpan = int32(attrInt(n, "span", 1, 1, 1000))
 	}
 
 	bd.counters.enter(n, cs, bd)

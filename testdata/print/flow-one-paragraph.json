@@ -1,0 +1,4 @@
+{
+  "title": "one long paragraph across several pages",
+  "known_failure": "line wrapping drifts by a word or two over a 120-line paragraph (text measurement, not fragmentation)"
+}

@@ -137,6 +137,9 @@ func (ds *docState) startPreload(u *url.URL, dest netload.Destination, cors weba
 	if ds.resCount >= maxResourcesPerDoc || ds.resBytes >= maxBytesPerDoc {
 		return false
 	}
+	if dest == netload.DestImage && ds.imagesBlocked() {
+		return false // the user turned images off (sitesettings.go)
+	}
 	key := preloadKey{dest, preloadKeyURL(u)}
 	if cors != webapi.CORSNone {
 		ck := corsPreloadKey{key, corsCred(cors)}

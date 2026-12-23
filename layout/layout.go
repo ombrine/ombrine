@@ -28,6 +28,11 @@ type Viewport struct {
 	// NoScrollbars: the viewport of a frame with scrolling="no" shows no
 	// scrollbars (none painted, no space reserved)
 	NoScrollbars bool
+	// ClassicScrollbars lays this viewport out with the default classic
+	// scrollbar sizes (15px, thin 11px) even when ScrollbarSize and
+	// ThinScrollbarSize were zeroed for the process (oracle runs compare
+	// scrollbars of single cases this way).
+	ClassicScrollbars bool
 }
 
 // Tree is the result of laying out a document.
@@ -68,9 +73,17 @@ type Tree struct {
 	// Selection, when set, is highlighted by Paint (::selection colors).
 	Selection *Selection
 
+	// Highlights, when set, are painted as find-in-page matches (find.go):
+	// sorted in document order, not overlapping. HighlightGen must change
+	// whenever Highlights does (the resolved form is cached per value).
+	Highlights   []Highlight
+	HighlightGen uint64
+	hl           *hlIndex
+
 	// tiled paint cache support (bands.go)
 	split       splitInfo
 	styleHashes map[*css.ComputedStyle]uint64
+	vmemo       [2]*viewMemo // ViewItems, ViewportItems (damage.go)
 	// oldStyleHashes are the hashes of earlier trees of the lineage, the
 	// newest first (read only: styles carry over between layouts, their
 	// hashes too). Trees that hashed nothing (layouts forced by script
@@ -90,39 +103,48 @@ type Tree struct {
 	poll *dom.Poller
 
 	// incremental layout (incremental.go)
-	old       *Box               // previous tree's root (first pass of a Relayout)
-	oldIdx    map[*dom.Node]*Box // previous tree's principal boxes
-	oldEpoch  uint64             // previous tree's epoch
-	oldImg    map[*dom.Node]bool // <img> elements whose image changed since the previous tree (NoteImagesChanged)
-	imgDirty  map[*dom.Node]bool // NoteImagesChanged since this layout
-	epoch     uint64             // resolver change epoch the boxes were built at (style.Resolver.ChangeEpoch)
-	unrec     uint64             // the document's UnrecordedVersion then (form control state; prebuild.go)
-	oldUnrec  uint64             // the previous tree's unrec
-	keepPass  uint32             // carry pass of this layout pass (Box.kept; 0: nothing kept)
-	geo       uint32             // layout pass whose clean roots the whole-tree passes skip (cleanRoot; 0 outside layoutWith)
-	env       *spEnv             // shared with the trees of the same lineage (display.go)
-	rootSp    *spatial           // root and fixed spatial nodes of the lineage
-	fixedSp   *spatial
-	guessed   map[*dom.Node]uint8
-	fresh     bool               // never carry boxes (differential test oracle)
-	consumed  bool               // boxes were carried into a newer tree
-	noReuse   bool               // degraded or abandoned layout: never carried
-	langDirty bool               // a lang attribute changed since this layout
-	langLeft  map[*dom.Node]bool // nodes removed from a region of another language (NoteMutation)
-	quirks    bool
-	sbSize    float64 // ScrollbarSize / ThinScrollbarSize of this layout
-	sbThin    float64
-	anon      map[anonKey]*css.ComputedStyle // memoized anonymous box styles
-	prevAnon  map[anonKey]*css.ComputedStyle // the previous tree's
-	prop      propClones                     // overflow propagation styles (incremental.go)
-	prevProp  propClones                     // the previous tree's
-	carried   int                            // subtrees carried (statistics)
-	pre       *prebuild                      // subtrees the builder reuses (prebuild.go)
-	dlLazy    bool                           // the display list items are still to be built (lazyDisplayList)
-	reused    int                            // subtrees the builder reused (statistics)
-	hits      int                            // layout cache hits (statistics)
-	hix       *hitIndex                      // hit-test index of dl (hitindex.go)
-	scrollGen uint64                         // counts SetScroll calls (HitState)
+	old      *Box               // previous tree's root (first pass of a Relayout)
+	oldIdx   map[*dom.Node]*Box // previous tree's principal boxes
+	oldEpoch uint64             // previous tree's epoch
+	oldImg   map[*dom.Node]bool // <img> elements whose image changed since the previous tree (NoteImagesChanged)
+	imgDirty map[*dom.Node]bool // NoteImagesChanged since this layout
+	// fontDirty are the families NoteFontsChanged named since this
+	// layout (familyKey), fontNoteGen the font database generation they
+	// bring it to; oldFonts is the previous tree's fontDirty (first pass
+	// of a Relayout)
+	fontDirty   map[string]bool
+	fontNoteGen uint64
+	oldFonts    map[string]bool
+	epoch       uint64   // resolver change epoch the boxes were built at (style.Resolver.ChangeEpoch)
+	unrec       uint64   // the document's UnrecordedVersion then (form control state; prebuild.go)
+	oldUnrec    uint64   // the previous tree's unrec
+	keepPass    uint32   // carry pass of this layout pass (Box.kept; 0: nothing kept)
+	geo         uint32   // layout pass whose clean roots the whole-tree passes skip (cleanRoot; 0: none; noPass: RestylePaint)
+	ovScroll    bool     // overflowOf changed a scroll size (RestylePaint)
+	env         *spEnv   // shared with the trees of the same lineage (display.go)
+	rootSp      *spatial // root and fixed spatial nodes of the lineage
+	fixedSp     *spatial
+	guessed     map[*dom.Node]uint8
+	fresh       bool               // never carry boxes (differential test oracle)
+	consumed    bool               // boxes were carried into a newer tree
+	noReuse     bool               // degraded or abandoned layout: never carried
+	langDirty   bool               // a lang attribute changed since this layout
+	langLeft    map[*dom.Node]bool // nodes removed from a region of another language (NoteMutation)
+	quirks      bool
+	sbSize      float64 // ScrollbarSize / ThinScrollbarSize of this layout
+	sbThin      float64
+	anon        map[anonKey]*css.ComputedStyle // memoized anonymous box styles
+	prevAnon    map[anonKey]*css.ComputedStyle // the previous tree's
+	prop        propClones                     // overflow propagation styles (incremental.go)
+	prevProp    propClones                     // the previous tree's
+	carried     int                            // subtrees carried (statistics)
+	pre         *prebuild                      // subtrees the builder reuses (prebuild.go)
+	dlLazy      bool                           // the display list items are still to be built (lazyDisplayList)
+	print       *printState                    // painted for print (paged.go): set by Paginate
+	reused      int                            // subtrees the builder reused (statistics)
+	hits        int                            // layout cache hits (statistics)
+	hix         *hitIndex                      // hit-test index of dl (hitindex.go)
+	scrollGen   uint64                         // counts SetScroll calls (HitState)
 }
 
 // lctx carries per-layout state.
@@ -171,6 +193,11 @@ type lctx struct {
 
 var lpassSeq atomic.Uint32
 
+// noPass is a layout pass number no layout pass gets: Tree.geo outside
+// layoutWith (RestylePaint), where every recorded layout is from an
+// earlier pass.
+const noPass = ^uint32(0)
+
 // overBudget reports whether layout has done so much work that it must
 // switch to approximations (memoized results) to guarantee termination.
 func (l *lctx) overBudget() bool { return l.work > l.budget }
@@ -195,7 +222,8 @@ func layoutWith(doc *dom.Document, r *style.Resolver, res resource.Provider, vp 
 	if !(vp.DPR > 0) || vp.DPR > 16 {
 		vp.DPR = 1
 	}
-	t = &Tree{doc: doc, r: r, res: res, vp: vp, boxOf: map[*dom.Node]*Box{}, sbSize: ScrollbarSize, sbThin: ThinScrollbarSize}
+	t = &Tree{doc: doc, r: r, res: res, vp: vp, boxOf: map[*dom.Node]*Box{}}
+	t.sbSize, t.sbThin = vp.scrollbarSizes()
 	if doc == nil || r == nil {
 		return t
 	}
@@ -214,11 +242,14 @@ func layoutWith(doc *dom.Document, r *style.Resolver, res resource.Provider, vp 
 		}
 		if prev.reusable(doc, r, res, vp) {
 			t.old, t.oldIdx, t.oldEpoch, t.oldUnrec = prev.Root, prev.boxOf, prev.epoch, prev.unrec
-			t.oldImg = prev.imgDirty
+			t.oldImg, t.oldFonts = prev.imgDirty, prev.fontDirty
 			// carried boxes keep their spatial nodes, which reach the tree
 			// through the lineage's env (assign points it at t)
 			t.env, t.rootSp, t.fixedSp = prev.env, prev.rootSp, prev.fixedSp
-			t.svgCache, t.svgCacheBytes = prev.svgCache, prev.svgCacheBytes
+			if prev.fontDirty == nil {
+				// (SVG images may draw text in the changed fonts)
+				t.svgCache, t.svgCacheBytes = prev.svgCache, prev.svgCacheBytes
+			}
 			t.gridBytes = prev.gridBytes // carried grid boxes keep their tracks
 			t.prevAnon, t.prevProp = prev.anon, prev.prop
 			prev.consumed = true
@@ -338,13 +369,22 @@ func (t *Tree) layoutPass(vsbKnown bool) {
 	// the boxes of the previous pass (or of the previous tree) are
 	// carried into this one where nothing changed (incremental.go)
 	old, oldIdx, since, unrec := t.Root, t.boxOf, t.epoch, t.unrec
-	var imgs map[*dom.Node]bool // (later passes: no image changed since the previous pass)
+	var imgs map[*dom.Node]bool // (later passes: no image or font changed since the previous pass)
+	var fonts map[string]bool
 	if old == nil {
-		old, oldIdx, since, imgs, unrec = t.old, t.oldIdx, t.oldEpoch, t.oldImg, t.oldUnrec
+		old, oldIdx, since, imgs, fonts, unrec = t.old, t.oldIdx, t.oldEpoch, t.oldImg, t.oldFonts, t.oldUnrec
 	}
-	t.old, t.oldIdx, t.oldImg = nil, nil, nil
+	t.old, t.oldIdx, t.oldImg, t.oldFonts = nil, nil, nil, nil
 	if t.fresh || t.noReuse || t.lc != nil && t.lc.degraded > 0 {
 		old = nil
+	}
+	if old != nil && len(fonts) > 0 {
+		// the elements whose boxes use those families are built again
+		// like those of changed images (and not carried: carry), or
+		// everything when most do
+		if imgs = fontNodes(old, fonts, imgs); imgs == nil {
+			old = nil
+		}
 	}
 	t.Root, t.boxOf, t.dl, t.textMaps = nil, map[*dom.Node]*Box{}, nil, nil
 	t.tick()
@@ -371,7 +411,7 @@ func (t *Tree) layoutPass(vsbKnown bool) {
 	}
 	t.keepPass = 0
 	if root != nil && old != nil && t.buildRoot == nil {
-		root = t.carry(root, old, oldIdx)
+		root = t.carry(root, old, oldIdx, fonts)
 	}
 	if t.pre != nil {
 		t.reused += len(t.pre.roots)
@@ -401,6 +441,9 @@ func (t *Tree) layoutPass(vsbKnown bool) {
 	}
 	l.fontGen = l.fonts.Generation()
 	l.pass = lpassSeq.Add(1)
+	for l.pass == 0 || l.pass == noPass {
+		l.pass = lpassSeq.Add(1)
+	}
 	t.lc = l
 	t.geo = 0
 	l.layoutRoot(root)
