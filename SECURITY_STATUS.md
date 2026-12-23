@@ -89,6 +89,11 @@ The real weaknesses are elsewhere:
    limit is retried once); 512 MiB per page is still a lot with many
    tabs (no browser-wide ceiling); worker script fetches and webapi's
    own dynamic-script fallback are not scheduled (webapi/TODO.md).
+   Neon review (2026-12-23, H2/H4): messages queued on MessagePorts and
+   workers, streamed request bodies and WebSocket Blob messages are now
+   charged too; structured clones of ImageBitmaps count towards the clone
+   bounds and the canvas budget; a synchronous XHR or module fetch is
+   abandoned on Stop, page close or the script time limit.
    Original finding: **One page can exhaust the whole browser through network fan-out.**
    CONFIRMED (g2, g3, g4, g5).
    - Script `fetch`, XHR and WebSocket have no per-page or per-host
@@ -121,6 +126,13 @@ The real weaknesses are elsewhere:
    (`TestUIAddressBarSpoof`, `TestUIAddressBarInvariant`); design in
    engine/SECURITY.md "Browser UI integrity". Residual: while the user
    edits the address bar it shows the typed text (as in Chrome).
+   Neon review (2026-12-23): OnHistory is deduplicated (no UI-queue flood
+   from `replaceState` loops), the ambiguous-input DNS result is never
+   dropped (`postUser`), typed text shown on Enter is repaired by the
+   ticker once the engine reports a URL, a page-initiated navigation to an
+   invalid URL no longer commits an error page, and the user's Back to a
+   same-document entry cancels the pending navigation
+   (`ui/neon_review_test.go`, `engine/neon_review_test.go`).
    Original finding: **A page can spoof the address bar.** CONFIRMED (g1 probe).
    - The UI shows a typed URL immediately (ui/browser.go, ~419).
    - A page-initiated navigation (for example from `beforeunload` or a
@@ -213,7 +225,7 @@ The real weaknesses are elsewhere:
    - Owner: engine (`images.go`), gfx/text (font cache).
 7. **FIXED (2026-12-22).** Status: the Fetch bad-port list is enforced on
    every hop and on WebSocket; public→private/loopback and
-   private→loopback (unless same-origin) page requests are refused on the
+   private→loopback page requests are refused on the
    IP connected to, in netload's dialer (DNS rebinding cannot bypass it;
    separate connection pools per class); top-level user navigations and
    page-initiated top-level GET navigations are exempt; cloud metadata is
@@ -221,7 +233,14 @@ The real weaknesses are elsewhere:
    `Loader.AllowPrivateNetwork` for harnesses. Evidence:
    `netload/localnet_test.go` (incl. `TestLocalNetworkDNSRebinding`,
    `TestLocalNetworkNoPooledBypass`, `TestCloudMetadataBlocked`,
-   `TestBadPorts`), `engine/netsec_test.go`. Residual: through an HTTP
+   `TestBadPorts`), `engine/netsec_test.go`. Independent review (Neon,
+   2026-12-23) fixes: documents keep the address space they were loaded
+   from or inherited from their creator (about:srcdoc/blank no longer take
+   the top-level page's), redirects of typed navigations cannot reach
+   metadata, numeric IPv4 spellings are checked on the proxy path, the
+   HTTP cache is partitioned by network class, no private→loopback
+   same-origin exemption (`netload/neon_review_test.go`,
+   `engine/addrspace_test.go`). Residual: through an HTTP
    proxy only IP-literal targets are checked; no strict egress mode for
    typed URLs in headless.
    Original finding: **Public pages can reach private networks and bad ports.** CONFIRMED
@@ -250,6 +269,12 @@ The real weaknesses are elsewhere:
    `engine/security_browserui_test.go` (`TestFullscreenActivationAndReentry`,
    `TestJSDialogLeavesFullscreen`), `engine/platform_test.go`
    `TestFullscreenAPI`, `ui/security_test.go` `TestUIFullscreenNotice`.
+   Neon review (2026-12-23): the notice names the origin the engine passes
+   with `OnFullscreen` (the fullscreen document), not the address bar URL
+   (which may be a pending navigation's); one click (pointerdown +
+   mousedown) is one activation and bare modifier keys / key auto-repeat
+   do not activate (`TestNeonUIFullscreenNoticeNamesDocument`,
+   `TestNeonActivationOncePerInput`).
    Original finding: **Fullscreen can spoof the browser.** CONFIRMED by code (g1).
    - Entering fullscreen hides the browser bar with no "press Esc to exit"
      notice (ui/browser.go, ~225).
@@ -353,7 +378,12 @@ The real weaknesses are elsewhere:
   POST entry commits a "Confirm Form Resubmission" interstitial (opaque,
   static) at the entry; only its Continue link, clicked by the user
   (activation + single-use token + the interstitial as source), sends
-  the POST again; evidence `TestFormResubmissionInterstitial`. Original:
+  the POST again; evidence `TestFormResubmissionInterstitial`. Neon
+  review (2026-12-23): a POST that a 301/302/303 redirect turned into a
+  GET leaves a GET entry, the resubmission keeps the original initiator
+  (no `Sec-Fetch-Site: none`/SameSite upgrade), and the interstitial and
+  error pages run no scripts (`TestNeonPOSTResubmitRedirectAndInitiator`,
+  `TestNeonErrorPagesNoScripts`). Original:
   `history.back()` from any page re-submits an earlier
   cross-site POST entry as browser-initiated, without confirmation. Owner:
   engine.
@@ -375,7 +405,11 @@ The real weaknesses are elsewhere:
   dialogs" from the second dialog on (until the next document); the
   dialog's wait does not count as a hang. Evidence:
   `TestJSDialogsHeadlessAnswerNegative`, `TestJSDialogsUIAndAbuseProtections`,
-  `TestJSDialogAbortAndTimeLimit`, `ui` `TestUIJSDialogs`. Residual: the
+  `TestJSDialogAbortAndTimeLimit`, `ui` `TestUIJSDialogs`. Neon review
+  (2026-12-23): dialogs are ignored during beforeunload/pagehide/unload,
+  and another engine interrupt during a dialog (page closed) is never
+  cleared with the time-limit one (`TestNeonNoDialogsWhileUnloading`,
+  `TestNeonDialogKeepsOtherInterrupts`). Residual: the
   js time limit cannot be paused (a time-limit interrupt that fired during
   the dialog is cleared instead, see engine/TODO.md). Original:
   `confirm()`/`prompt()` approve themselves in the GUI and in headless
@@ -423,8 +457,8 @@ Status values: ok, partial, gap, n/a (= n/a-by-design).
 | FETCH-03 | partial | Strict stylesheet MIME and classic-script nosniff/image/media/csv blocking (fixed 2026-12-22, top 4, `TestStrictStyleSheetMIME`, `TestStrictClassicScriptMIME`). No SRI, no CORP. Stylesheet provenance binding is OK (N2/N4). | engine/mimecheck.go |
 | FETCH-04 | n/a | Single address space; no ORB. Once bytes are fetched, a memory-safety bug can reach them. | |
 | STATE-01 | ok | Public suffix list from x/net, `__Host-`/`__Secure-` prefixes, HttpOnly, Secure, Lax by default; opaque origins get SecurityError. | netload/cookies.go |
-| STATE-02 | partial | HTTP cache is partitioned. localStorage is keyed by origin only, not by top-level site. HSTS, preflight cache and connection pool are global. | engine/host.go:~183 |
-| STATE-03 | partial | Clearing covers history, cookies, cache and HSTS, but not localStorage. No Clear-Site-Data. Private mode is memory-only. | engine/internalpages.go |
+| STATE-02 | partial | HTTP cache is partitioned. localStorage, sessionStorage (per tab) and IndexedDB are keyed by (top-level site, origin) like Chrome; first-party localStorage keeps its old files (migration is a no-op); opaque origins (sandboxed, data:) get no storage (SecurityError). HSTS, preflight cache and connection pool are global. | engine/storagekey.go, engine/host.go, profile/buckets.go, profile/storage.go; tests engine/storage_partition_test.go (TestStoragePartitioning, TestStorageOpaqueOriginsDenied), profile/buckets_test.go, webapi/idb_test.go (TestIDBOpaqueOriginDenied) |
+| STATE-03 | partial | Clearing covers history, cookies, cache, HSTS and site data (localStorage + IndexedDB buckets, open connections force-closed; profile API per site, per origin or all). Storage quotas: per bucket min(10% of disk, 2 GiB), profile cap min(10 GiB, 33% of free), LRU eviction of non-persistent buckets; QuotaExceededError past quota. No Clear-Site-Data header; no per-site clearing UI yet. Private mode is memory-only. | engine/internalpages.go (sitedata), profile/buckets.go (ClearSiteData/ClearOriginData/ClearAllSiteData); tests profile/buckets_test.go (TestClearSiteData, TestEvictionLRU, TestBucketQuotaEnforced), profile/idb/backend_test.go (TestBackendQuota) |
 | STATE-04 | ok | No password manager, HTTP auth, client certificates or WebAuthn. URL credentials are stripped; Authorization is dropped on cross-origin redirects. | |
 | STATE-05 | partial | `:visited` never matches (good). `performance.now()` is not coarsened. No test that clearing invalidates in-flight work. | webapi/window.go:~628 |
 | STATE-06 | partial | Frozen UA string. HSTS and the global caches can act as supercookies; no bounce-tracking defence. | |
@@ -432,7 +466,7 @@ Status values: ok, partial, gap, n/a (= n/a-by-design).
 | EXEC-02 | ok | 27 reentrancy probes (valueOf detaching or resizing buffers, resizing a canvas, removing nodes, custom-element reactions) stayed consistent. Host panics are recovered. | webapi/binding.go:~94 |
 | EXEC-03 | partial | VM bounds are good: call depth, 1 GiB per runtime, 4 GiB process ceiling, regex budget, time limit. Native style, layout, dom and canvas work polls the interrupt state (top 9 fixed); HTML parsing for innerHTML does not yet. Go-side network buffers have their own per-page budget, not the JS heap limit (top 2 fixed; external-memory charge requested in js/TODO.md). | js/memacct.go |
 | EXEC-04 | n/a | No bytecode, code cache or snapshot. | |
-| PARSE-01 | ok | Limits in the HTML parser and XML entity budget (no external entities); CSS var() token budget. calc, :is, @media nesting, var() billion-laughs and `<use>` fan-out probed bounded. | html/parser.go, xml/parser.go, css/cascade.go |
+| PARSE-01 | ok | Limits in the HTML parser and XML entity budget (no external entities); CSS var() token budget, plus a per-engine budget for retained substituted custom-property tokens (single `var()` values share tokens). calc, :is, @media nesting, var() billion-laughs and `<use>` fan-out probed bounded. CSS nesting `&` DAGs are memoized in matching and capped at parse time, `@import` cycles/shared sheets are walked once (engine skips imports of an ancestor URL), and `@scope` matching is O(depth) and interruptible (independent review H1-H4, css/TODO.md). | html/parser.go, xml/parser.go, css/cascade.go, css/match.go, engine/styles.go |
 | PARSE-02 | ok | Iterative serializer escapes `<` and `>` in attributes; 14 mXSS round-trip vectors behave as in Chrome. | html/serialize.go |
 | PARSE-03 | gap | No CSP (except frame-ancestors), no Trusted Types, no SRI. | engine/framepolicy.go |
 | MEDIA-01 | ok | Per-image, canvas, ImageData, font (sfnt/ot budgets) and blur limits are good; per-page and process-wide decoded-image budgets with LRU discard and re-decode, a 256 MiB per-image cap with frames, and per-page/process web-font budgets (fixed 2026-12-22, top 6, `engine/imagebudget_test.go`). | engine/imagebudget.go |
@@ -443,9 +477,9 @@ Status values: ok, partial, gap, n/a (= n/a-by-design).
 | UI-03 | ok | Synthetic events never activate; popups and fullscreen consume activation; dialogs are real tab-modal prompts with Chrome's abuse protections, negative answers without a UI (fixed 2026-12-22). | engine/activation.go, engine/navui.go, ui/dialog.go |
 | FILE-01 | ok | `file:` reads use O_NONBLOCK and reject FIFOs and devices, with size and directory caps. Pages only embed files (opaque per-document origins, no fetch/XHR) and never reach protected paths after symlink resolution (fixed 2026-12-22, `netload/filepolicy_test.go`). | netload/file.go, filepolicy.go |
 | FILE-02 | partial | No downloads, chooser, drag/drop, protocol handlers or printing. Clipboard access needs a real Ctrl+C/V; `execCommand` is a no-op. Dialogs ask the user (headless: negative answers). | engine/edit.go |
-| FILE-03 | ok | Pages can never load the profile directory, the default data directory, /proc, /sys or /dev (symlinks, `..`, /proc/self/root, swap detection); fixed 2026-12-22. | netload/filepolicy.go |
-| BG-01 | ok | Workers take their origin from the creator, opaque for data:. 16 per page; terminate() and close interrupt them, nested workers included. | webapi/worker.go |
-| BG-02 | ok | WebSocket: Mixed Content, HSTS, proxy, bad ports and local network access through `netload.DialWebSocket` and the host hook (top 10 fixed); count caps, read backpressure, message and send-queue limits (top 2 fixed). The Origin header and SameSite handling (N6) are correct. | webapi/network_ws.go, webapi/netbudget.go |
+| FILE-03 | ok | Pages can never load the profile directory, the default data directory, /proc, /sys or /dev (symlinks, `..`, /proc/self/root, swap detection); fixed 2026-12-22. Since 2026-12-23 (Neon review) every symlink on the way is checked (links to /proc/self/exe, /proc/self/cwd), and the resolved path is opened one component at a time without following symlinks (os.Root), so a swap of the file or a parent directory is refused (`netload/neon_review_test.go`). | netload/filepolicy.go |
+| BG-01 | ok | Workers take their origin from the creator, opaque for data:. 16 per page; terminate() and close interrupt them, nested workers included; since the Neon review (H1, 2026-12-23) termination is final (the runtime is re-interrupted until the worker goroutine exits; queued microtasks, timers, rAF callbacks and further listeners no longer run). Workers inherit the creator's site for cookies (H3). | webapi/worker.go, webapi/neon_review_test.go |
+| BG-02 | ok | WebSocket: Mixed Content, HSTS, proxy, bad ports and local network access through `netload.DialWebSocket` and the host hook (top 10 fixed); count caps, read backpressure, message and send-queue limits (top 2 fixed). The Origin header and SameSite handling (N6) are correct; worker WebSockets use the creator's site for cookies (Neon H3, 2026-12-23). Frame writes are serialized; Blob messages stay charged to the page budget (Neon M4, H4). | webapi/network_ws.go, webapi/netbudget.go |
 | BG-03 | ok | Transfer detaches; duplicate or detached entries are rejected; a detach mid-serialization yields an empty buffer (probe). Port queues are bounded. | webapi/clone.go |
 | PRIV-01 | ok | No extensions. Internal pages run without script in an opaque origin, with single-use action tokens. | engine/internalpages.go |
 | PRIV-02 | ok | No listening sockets or debug/automation endpoints in production code. | |
@@ -461,7 +495,7 @@ Status values: ok, partial, gap, n/a (= n/a-by-design).
 | OPS-04 | gap | No reporting channel, build IDs or triage. Low priority before any release. | |
 | OPS-05 | gap | `govulncheck` is not installed; Go and x/ advisories are not monitored. | |
 | EMBED-01 | ok | No host bridges or embedding API. | |
-| EMBED-02 | partial | Page-initiated requests never reach cloud metadata (headless included), public pages never reach private/loopback addresses, web pages never load `file:` (2026-12-22). No strict egress mode: the operator's typed URL may still target the intranet, and loopback pages reach loopback. | netload/localnet.go |
+| EMBED-02 | partial | Page-initiated requests never reach cloud metadata (headless included), nor do the redirects of the operator's URL (2026-12-23), public pages never reach private/loopback addresses, web pages never load `file:` (2026-12-22). No strict egress mode: the operator's typed URL may still target the intranet, and loopback pages reach loopback. | netload/localnet.go |
 | EMBED-03 | partial | Headless and text modes never open the profile; `-o` is set by the operator only. Dialogs answer negatively; console text is escaped, and text/DOM output is escaped when stdout is a terminal (raw into pipes and files). | cmd/browser/main.go |
 | TEST-01 | partial | Audit probes assert allowed and denied cases plus a control line. Clear-data versus in-flight work is untested. | engine/security_reaudit_test.go |
 | TEST-02 | n/a | No IPC broker or restricted OS context to test. | |

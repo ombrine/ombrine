@@ -1,0 +1,24 @@
+{
+  "title": "A sandboxed iframe without allow-scripts still has a window realm (builtins, document) its same-origin parent can use, while inline handlers in it never run",
+  "source": "original (the Cloudflare challenge on stackoverflow.com reads contentWindow.eval of a sandbox=allow-same-origin iframe). Not probed on purpose: W.eval('1+2') / W.Function('...')() run in Chromium but throw EvalError here (scripting-disabled realms refuse code generation from strings, engine/SECURITY.md); W.Function.prototype.toString.call(userFn) gives [native code] through the cross-window membrane (webapi/TODO.md)",
+  "probes": [
+    {
+      "js": "R.types"
+    },
+    {
+      "js": "R.distinct"
+    },
+    {
+      "js": "R.toStrNative"
+    },
+    {
+      "js": "R.url"
+    },
+    {
+      "js": "R.afterLoad"
+    },
+    {
+      "js": "R.inlineHandler"
+    }
+  ]
+}

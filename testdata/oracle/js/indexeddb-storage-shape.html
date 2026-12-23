@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>IndexedDB and StorageManager: interface shape, databases(), estimate() types</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function del(names,then){var n=names.length;names.forEach(function(x){indexedDB.deleteDatabase(x).onsuccess=function(){if(--n===0)then()}})}</script>
+</head>
+<body>
+<script>window.done=false;R.shape={};
+T("ifaces",function(){return ["IDBFactory","IDBDatabase","IDBTransaction","IDBObjectStore","IDBIndex","IDBCursor","IDBCursorWithValue","IDBKeyRange","IDBRequest","IDBOpenDBRequest","IDBVersionChangeEvent","StorageManager"].map(function(n){return n+":"+typeof window[n]})});
+T("proto",function(){return [Object.getPrototypeOf(IDBOpenDBRequest.prototype)===IDBRequest.prototype,Object.getPrototypeOf(IDBCursorWithValue.prototype)===IDBCursor.prototype,
+  Object.prototype.toString.call(indexedDB),indexedDB instanceof IDBFactory,(function(){try{new IDBFactory();return "ok"}catch(e){return e.name}})(),
+  typeof IDBKeyRange.only,IDBKeyRange.length,typeof navigator.storage.estimate,typeof navigator.storage.persisted,typeof navigator.storage.persist,
+  new IDBVersionChangeEvent("versionchange",{oldVersion:2}).oldVersion,new IDBVersionChangeEvent("x").newVersion]});
+del(["ora-shape-b","ora-shape-a"],function(){
+  var a=indexedDB.open("ora-shape-b",4);
+  a.onsuccess=function(){a.result.close();
+    var b=indexedDB.open("ora-shape-a");
+    b.onsuccess=function(){b.result.close();
+      indexedDB.databases().then(function(l){R.shape.dbs=l.filter(function(d){return d.name.indexOf("ora-shape")===0}).map(function(d){return d.name+"@"+d.version}).sort();
+        return navigator.storage.estimate()}).then(function(e){R.shape.est=[typeof e.usage,typeof e.quota,e.quota>0,e.usage>=0,e.usage<=e.quota];
+        return navigator.storage.persisted()}).then(function(p){R.shape.persisted=typeof p;window.done=true},function(e){R.shape.err=e.name;window.done=true})}}
+});
+</script>
+</body></html>

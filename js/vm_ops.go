@@ -184,16 +184,16 @@ func (vm *vm) declareGlobals(gd *globalDecls) error {
 		for _, n := range names {
 			k := PropertyKey{name: n}
 			if _, ok := rt.globalLex[n]; ok {
-				return rt.NewError(SyntaxErrorKind, "Identifier '%s' has already been declared", n)
+				return rt.newError(SyntaxErrorKind, "Identifier '%s' has already been declared", n)
 			}
 			if d, has, _ := g.getOwnProperty(rt, k); has && !d.Configurable {
-				return rt.NewError(SyntaxErrorKind, "Identifier '%s' has already been declared", n)
+				return rt.newError(SyntaxErrorKind, "Identifier '%s' has already been declared", n)
 			}
 		}
 	}
 	for _, n := range gd.vars {
 		if _, ok := rt.globalLex[n]; ok {
-			return rt.NewError(SyntaxErrorKind, "Identifier '%s' has already been declared", n)
+			return rt.newError(SyntaxErrorKind, "Identifier '%s' has already been declared", n)
 		}
 	}
 	for _, n := range gd.vars {
@@ -526,7 +526,7 @@ func (vm *vm) declareEvalVar(env *Env, name string) error {
 	ve := vm.evalVarEnv(env)
 	if ve == nil {
 		if b, ok := rt.globalLex[name]; ok && b != nil {
-			return rt.NewError(SyntaxErrorKind, "Identifier '%s' has already been declared", name)
+			return rt.newError(SyntaxErrorKind, "Identifier '%s' has already been declared", name)
 		}
 		k := PropertyKey{name: name}
 		has, err := rt.global.hasOwnProperty(rt, k)
@@ -543,8 +543,8 @@ func (vm *vm) declareEvalVar(env *Env, name string) error {
 	for e := env; e != nil && e != ve; e = e.parent {
 		if e.desc != nil && e.with == nil {
 			for i, n := range e.desc.names {
-				if n == name && i < len(e.desc.tdz) && e.desc.tdz[i] {
-					return rt.NewError(SyntaxErrorKind, "Identifier '%s' has already been declared", name)
+				if n == name && i < len(e.desc.lex) && e.desc.lex[i] {
+					return rt.newError(SyntaxErrorKind, "Identifier '%s' has already been declared", name)
 				}
 			}
 		}
@@ -552,7 +552,7 @@ func (vm *vm) declareEvalVar(env *Env, name string) error {
 	for i, n := range ve.desc.names {
 		if n == name {
 			if i < len(ve.desc.tdz) && ve.desc.tdz[i] {
-				return rt.NewError(SyntaxErrorKind, "Identifier '%s' has already been declared", name)
+				return rt.newError(SyntaxErrorKind, "Identifier '%s' has already been declared", name)
 			}
 			return nil
 		}
@@ -564,6 +564,67 @@ func (vm *vm) declareEvalVar(env *Env, name string) error {
 		ve.vars[name] = Value{}
 	}
 	return nil
+}
+
+// declareEvalAnnexB declares the var binding of an Annex B block function
+// of sloppy direct or indirect eval code (B.3.3.3). It reports false, and
+// declares nothing, when a binding of the name in a scope between the eval
+// and its variable environment (or a global lexical declaration, or a
+// non-definable global) is in the way.
+func (vm *vm) declareEvalAnnexB(env *Env, name string) (bool, error) {
+	rt := vm.rt
+	ve := vm.evalVarEnv(env)
+	for e := env; e != nil && e != ve; e = e.parent {
+		if e.desc != nil && e.with == nil {
+			// B.3.4: a catch parameter does not block the var binding
+			for i, n := range e.desc.names {
+				if n == name && i < len(e.desc.lex) && e.desc.lex[i] {
+					return false, nil
+				}
+			}
+		}
+	}
+	if ve == nil {
+		if b, ok := rt.globalLex[name]; ok && b != nil {
+			return false, nil
+		}
+		k := PropertyKey{name: name}
+		has, err := rt.global.hasOwnProperty(rt, k)
+		if err != nil || has {
+			return has, err
+		}
+		ext, err := rt.global.isExtensibleM(rt)
+		if err != nil || !ext {
+			return false, err
+		}
+		return true, rt.definePropertyOrThrow(rt.global, k, dataDesc(Undefined, true, true, true))
+	}
+	for i, n := range ve.desc.names {
+		if n == name {
+			// a function-level lexical binding lives in its own
+			// environment in the spec, between the eval and ve
+			return !(i < len(ve.desc.tdz) && ve.desc.tdz[i]), nil
+		}
+	}
+	if ve.vars == nil {
+		ve.vars = map[string]Value{}
+	}
+	if _, ok := ve.vars[name]; !ok {
+		ve.vars[name] = Value{}
+	}
+	return true, nil
+}
+
+// putEvalAnnexB stores an Annex B block function of eval code in its var
+// binding when the declaration is evaluated: genv.SetMutableBinding(F, v,
+// false), i.e. a sloppy [[Set]] on the global object for global eval.
+func (vm *vm) putEvalAnnexB(env *Env, name string, v Value) error {
+	if vm.evalVarEnv(env) == nil {
+		rt := vm.rt
+		_, err := rt.global.set(rt, PropertyKey{name: name}, v, rt.global.Value())
+		return err
+	}
+	return vm.putEvalFunc(env, name, v)
 }
 
 func (vm *vm) putEvalFunc(env *Env, name string, v Value) error {
@@ -853,7 +914,7 @@ func (vm *vm) deleteProp(ov, kv Value, strict bool) (bool, error) {
 func (vm *vm) superBase(f *frame) (*Object, error) {
 	af := activeFunc(f)
 	if af == nil || af.fn == nil || af.fn.home == nil {
-		return nil, vm.rt.NewError(SyntaxErrorKind, "'super' keyword unexpected here")
+		return nil, vm.rt.newError(SyntaxErrorKind, "'super' keyword unexpected here")
 	}
 	return af.fn.home.getPrototypeOf(vm.rt)
 }
@@ -907,7 +968,7 @@ func (vm *vm) superCall(f *frame, nt Value, args []Value) (Value, error) {
 	rt := vm.rt
 	af := activeFunc(f)
 	if af == nil {
-		return Undefined, rt.NewError(SyntaxErrorKind, "'super' keyword unexpected here")
+		return Undefined, rt.newError(SyntaxErrorKind, "'super' keyword unexpected here")
 	}
 	sc, err := af.getPrototypeOf(rt)
 	if err != nil {

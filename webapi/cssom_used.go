@@ -77,7 +77,7 @@ func (s *styleDecl) usedValue(name string) (string, bool) {
 		return "", false
 	}
 	cs := s.computedStyle()
-	if cs == nil {
+	if cs == nil || layoutIndependent(name, cs) {
 		return "", false
 	}
 	t := s.w.layoutTree()
@@ -154,6 +154,45 @@ func (s *styleDecl) usedValue(name string) (string, bool) {
 		return u.gridTracks(false)
 	}
 	return "", false
+}
+
+// layoutIndependent reports whether the resolved value of property name
+// is its computed value whatever the layout (no box, px lengths, offsets
+// of static boxes), so that reading it needs no layout flush. It mirrors
+// the early returns of usedValue's helpers (padding, margin, offset), as
+// Blink's IsLayoutDependent does: scripts that poll such values must not
+// force a layout per read.
+func layoutIndependent(name string, cs *css.ComputedStyle) bool {
+	if cs.Display.Outer == css.DisplayOuterNone {
+		return true // no box
+	}
+	switch name {
+	case "padding-top":
+		return cs.PaddingTop.Unit == css.UnitPx
+	case "padding-right":
+		return cs.PaddingRight.Unit == css.UnitPx
+	case "padding-bottom":
+		return cs.PaddingBottom.Unit == css.UnitPx
+	case "padding-left":
+		return cs.PaddingLeft.Unit == css.UnitPx
+	case "margin-top":
+		return cs.MarginTop.Unit == css.UnitPx
+	case "margin-right":
+		return cs.MarginRight.Unit == css.UnitPx
+	case "margin-bottom":
+		return cs.MarginBottom.Unit == css.UnitPx
+	case "margin-left":
+		return cs.MarginLeft.Unit == css.UnitPx
+	case "top":
+		return cs.Position == css.PositionStatic || cs.Top.Unit == css.UnitPx
+	case "right":
+		return cs.Position == css.PositionStatic || cs.Right.Unit == css.UnitPx
+	case "bottom":
+		return cs.Position == css.PositionStatic || cs.Bottom.Unit == css.UnitPx
+	case "left":
+		return cs.Position == css.PositionStatic || cs.Left.Unit == css.UnitPx
+	}
+	return false
 }
 
 type boxSide int

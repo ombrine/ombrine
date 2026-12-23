@@ -1,0 +1,13 @@
+{
+  "title": "A Copy button writes with navigator.clipboard.writeText and execCommand('copy') during the click's user activation",
+  "source": "dogfood reduction (docs-site Copy buttons: learn.microsoft.com, GitHub, MDN), rewritten",
+  "kind": "interact",
+  "steps": [
+    {"do": "click", "sel": "#a"},
+    {"do": "until", "cond": "L.some(function(s){return s.indexOf(\"write:\")===0})"},
+    {"do": "click", "sel": "#b"}
+  ],
+  "probes": [
+    {"js": "L"}
+  ]
+}

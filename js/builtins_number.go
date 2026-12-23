@@ -270,7 +270,7 @@ func (rt *Runtime) toBigInt(v Value) (*big.Int, error) {
 			return nil, rt.rangeError("Maximum BigInt size exceeded")
 		}
 		if !ok {
-			return nil, rt.NewError(SyntaxErrorKind, "Cannot convert %s to a BigInt", p.str().GoString())
+			return nil, rt.newError(SyntaxErrorKind, "Cannot convert %s to a BigInt", p.str().GoString())
 		}
 		return b, nil
 	}

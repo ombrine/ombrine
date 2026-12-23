@@ -16,6 +16,7 @@ type computeCtx struct {
 	baseURL string
 	isRoot  bool
 	el      Element // the element being styled (originating element for pseudos); may be nil
+	fu      fontUnits
 }
 
 func (cx *computeCtx) length(l Length) Length {

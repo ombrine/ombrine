@@ -330,13 +330,13 @@ func parseImage(p *vcur) (*specImage, bool) {
 		}
 		p.i++
 		return &specImage{kind: 0, url: p.resolve(a[0].Value)}, true
-	case "linear-gradient", "repeating-linear-gradient", "-webkit-linear-gradient", "-webkit-repeating-linear-gradient", "-moz-linear-gradient", "-moz-repeating-linear-gradient":
+	case "linear-gradient", "repeating-linear-gradient", "-webkit-linear-gradient", "-webkit-repeating-linear-gradient":
 		img, ok := parseLinearGradient(c.Children, strings.Contains(name, "repeating"), strings.HasPrefix(name, "-"), p.base)
 		if ok {
 			p.i++
 		}
 		return img, ok
-	case "radial-gradient", "repeating-radial-gradient", "-webkit-radial-gradient", "-webkit-repeating-radial-gradient", "-moz-radial-gradient":
+	case "radial-gradient", "repeating-radial-gradient", "-webkit-radial-gradient", "-webkit-repeating-radial-gradient":
 		img, ok := parseRadialGradient(c.Children, strings.Contains(name, "repeating"), strings.HasPrefix(name, "-"))
 		if ok {
 			p.i++

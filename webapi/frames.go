@@ -86,6 +86,7 @@ type frameState struct {
 	membrane  map[*js.Object]*js.Object // foreign object -> local proxy
 	proxied   map[*js.Object]proxyInfo  // local proxy -> foreign object
 	noScript  map[*dom.Node]*js.Object  // proxies of script-less frames
+	nameSet   bool                      // window.name was set by script
 }
 
 type proxyInfo struct {
@@ -118,6 +119,46 @@ func (w *Window) frames() *frameState {
 func (w *Window) SetFrameParent(parent *Window, el *dom.Node) {
 	f := w.frames()
 	f.parent, f.el = parent, el
+}
+
+// targetName is the browsing context name (window.name): the name script
+// set, else for a frame its element's name attribute (HTML: a child
+// navigable's target name comes from the frame's name attribute).
+func (w *Window) targetName() string {
+	if w.fr != nil && !w.fr.nameSet && w.fr.el != nil {
+		return w.fr.el.GetAttr("name")
+	}
+	return w.name
+}
+
+func (w *Window) setTargetName(s string) {
+	w.name = s
+	if w.fr != nil {
+		w.fr.nameSet = true
+	}
+}
+
+// childByTargetName returns, as seen by viewer, the first child frame of
+// t's document whose browsing context name is name (named access on a
+// WindowProxy: window.frames.foo, parent.foo; HTML exposes child frames
+// by name even through a cross-origin WindowProxy, as every engine does).
+func (t *Window) childByTargetName(viewer *Window, name string) (js.Value, bool) {
+	if name == "" {
+		return js.Undefined, false
+	}
+	fh, _ := t.host.(FrameHost)
+	for _, el := range t.frameElements() {
+		n := el.GetAttr("name")
+		if fh != nil {
+			if cw := fh.FrameWindow(el); cw != nil {
+				n = cw.targetName()
+			}
+		}
+		if n == name {
+			return t.frameValueFor(viewer, el), true
+		}
+	}
+	return js.Undefined, false
 }
 
 // SetEffectiveOrigin sets the window's effective origin (about:srcdoc and
@@ -383,6 +424,12 @@ func (hk *windowProxyHooks) GetOwn(rt *js.Runtime, key js.PropertyKey) (js.Value
 		}
 	}
 	if !same {
+		// child frames by name stay visible cross-origin
+		if t != nil {
+			if v, ok := t.childByTargetName(w, k); ok {
+				return v, true, nil
+			}
+		}
 		return js.Undefined, false, hk.securityError(k)
 	}
 	if t == nil {
@@ -601,7 +648,7 @@ func (hk *windowProxyHooks) crossOriginLocation() js.Value {
 // document (HTML "navigate", javascript: URL steps), otherwise it is
 // ignored.
 func (t *Window) navigateFrom(from *Window, rawURL string) {
-	u, err := netload.Resolve(from.baseURL(), rawURL)
+	u, err := from.resolveURLEnc(rawURL)
 	if err != nil || t.closed {
 		return
 	}
@@ -774,6 +821,9 @@ func (w *Window) importValue(from *Window, v js.Value) js.Value {
 				return call(rt, this, args, nil)
 			})
 		}
+		// the function's own properties (otherWindow.Array.of, .from,
+		// .prototype, ...) are read through the membrane too
+		p.SetHostHooks(&membraneHooks{w: w, from: from, orig: o})
 	} else {
 		p = w.rt.NewExoticObject(nil, &membraneHost{from: from, orig: o}, &membraneHooks{w: w, from: from, orig: o})
 	}
@@ -806,6 +856,10 @@ type membraneHooks struct {
 	w, from *Window
 	orig    *js.Object
 }
+
+// IsArray implements js.HostArrayHooks: a proxy of another window's Array
+// is an array for Array.isArray, JSON.stringify and concat (like a Proxy).
+func (m *membraneHooks) IsArray() bool { return m.orig.IsArray() }
 
 func (m *membraneHooks) GetOwn(rt *js.Runtime, key js.PropertyKey) (js.Value, bool, error) {
 	if key.IsSymbol() || m.from.closed {

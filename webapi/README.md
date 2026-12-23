@@ -18,7 +18,7 @@ Driving the event loop:
 | Method | Purpose |
 |---|---|
 | `NewWindow(h Host, opts Options) *Window` | Creates the window for `h.Document()`. Sets `doc.Window` and, if the engine has not installed one, `doc.ActivationHook`. |
-| `SetParser(p *html.Parser)` | Parser building the document, so `document.write` inserts at the insertion point. Pass `nil` once parsing is done. After that, `document.write` implicitly calls `document.open()` and replaces the document. |
+| `SetParser(p *html.Parser)` | Parser building the document, so `document.write` inserts at the insertion point. Pass `nil` once parsing is done. After that, `document.write` without an insertion point implicitly calls `document.open()` and replaces the document, except from an external classic script or a module (the ignore-destructive-writes counter: async, deferred and script-inserted scripts such as ad tags), where it is ignored with Chrome's console warning. |
 | `ExecuteScript(el, src, url)` / `ExecuteModule(el, src, url)` | Runs a classic or module script (`el` becomes `document.currentScript`). Exceptions are reported through the `error` event and the console. A microtask checkpoint follows. |
 | `DispatchEvent(target *dom.Node, ev *dom.Event) bool` | Dispatches a trusted event (`isTrusted` true). Set `ev.Interface` (for example `"MouseEvent"`) and `ev.Detail = &webapi.EventData{...}`. A `nil` target means the window. UI events (Mouse/Pointer/Wheel/Keyboard/Focus/Input/Composition/Touch, click, input) are marked `composed` so they cross shadow boundaries. |
 | `DispatchTo(t dom.EventTarget, ev)` | Same as `DispatchEvent`, but for any target. |
@@ -422,6 +422,55 @@ contexts and only on windows.
 - `Window.Close` (`w.ctx` canceled) releases the window's held locks and
   drops its pending requests, so other windows' requests are granted.
 - At most 1000 pending requests per client (QuotaExceededError).
+
+## IndexedDB and StorageManager
+
+`idb.go` (factory, requests, connections, transactions, StorageManager),
+`idb_store.go` (IDBObjectStore, IDBIndex, IDBCursor, IDBKeyRange,
+IDBRecord), `idb_value.go` (value format, key conversion, key paths). The
+backend (storage, scheduling, versionchange protocol) is
+`profile/idb`; see its package doc.
+
+- IndexedDB 3.0 plus `getAllRecords()` and the IDBGetAllOptions form of
+  `getAll`/`getAllKeys` (as in Chrome). Present in windows and dedicated
+  workers.
+- Storage buckets: `StorageBucket` (IndexedDB backend, estimate, persist)
+  comes from the host through the optional `StorageBucketHost`
+  (`StorageBucket() StorageBucket`, nil = no storage). Hosts without it
+  get in-memory buckets per top-level window and storage key (origin +
+  top-level site). Dedicated workers get their creator's bucket
+  (`workerConfig.bucket`); opaque origins get none, and `open`,
+  `deleteDatabase` throw (`databases()` rejects) SecurityError.
+- Values: the structured clone (clone.go) serialized to a stable byte
+  format ("BGV1", `encodeSval`/`decodeSval`, bounded depth and size).
+  Blob/File bytes are copied into the record. Host objects other than
+  Blob/File (CryptoKey, ImageData, ImageBitmap, ports) are not storable:
+  DataCloneError. Key paths are evaluated on the clone, own data
+  properties only (plus Array/String length, Blob size/type, File
+  name/lastModified).
+- Execution model: one request per task (execute, then dispatch success or
+  error with the transaction active), tasks posted through `Post` so the
+  microtask checkpoint runs after each listener. "Cleanup Indexed Database
+  transactions" runs at the end of `PerformMicrotaskCheckpoint`: a
+  transaction is inactive after the task that created it and auto-commits
+  once inactive with no pending requests (state committing: `abort()`
+  then throws). A listener exception aborts the transaction (except after
+  `commit()`); uncanceled error events bubble request → transaction →
+  database and abort. Metadata changes in an upgrade are visible
+  immediately and applied to the backend in request order (a unique index
+  that cannot be built aborts the transaction when its turn comes, with
+  earlier requests succeeding, as in Chrome).
+- Names (databases, stores, indexes) keep lone surrogates (WTF-8 in Go).
+- `Window.Close` closes connections, aborts unfinished transactions and
+  completes pending open requests in the backend (`idbAgent`), so other
+  windows are never blocked by a closed one.
+- `navigator.storage` (StorageManager): `estimate()` ({quota, usage,
+  usageDetails}), `persisted()`, `persist()` (windows only); secure
+  contexts only. No `getDirectory()` (no OPFS).
+- Tests: idb_test.go; profile/idb tests; WPT `IndexedDB/` via cmd/wpt;
+  oracle cases js/indexeddb-upgrade-order, js/indexeddb-txn-order,
+  js/indexeddb-keys-cursors, js/indexeddb-errors,
+  js/indexeddb-storage-shape.
 
 ## CSS Custom Highlight API
 

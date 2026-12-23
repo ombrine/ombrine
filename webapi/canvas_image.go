@@ -213,15 +213,6 @@ func (w *Window) installImageData() {
 	}).Value(), true, false, true)
 
 	// Structured cloning of ImageData and ImageBitmap.
-	type imageDataClone struct {
-		w, h int
-		cs   string
-		data []byte
-	}
-	type imageBitmapClone struct {
-		img   *image.RGBA
-		clean bool
-	}
 	w.RegisterCloneable(func(o *js.Object) (any, bool) {
 		switch h := o.Host().(type) {
 		case *imageDataHost:
@@ -249,11 +240,34 @@ func (w *Window) installImageData() {
 			}
 			return w.imageDataObject(&imageDataHost{w: x.w, h: x.h, data: arr, cs: x.cs})
 		case *imageBitmapClone:
+			// the copy is canvas memory of this window: within its budget
+			// (a failure is a DataCloneError / messageerror)
+			b := x.img.Bounds()
+			if !w.reservePixels(int64(b.Dx())*int64(b.Dy()), nil) {
+				return js.Null
+			}
 			return w.newImageBitmap(cloneRGBA(x.img), x.clean)
 		}
 		return js.Null
 	})
 }
+
+// imageDataClone and imageBitmapClone are serialized ImageData and
+// ImageBitmap objects (structured clone, clone.go). Their buffers count
+// towards the serialization bounds (cloneSized).
+type imageDataClone struct {
+	w, h int
+	cs   string
+	data []byte
+}
+
+type imageBitmapClone struct {
+	img   *image.RGBA
+	clean bool
+}
+
+func (c *imageDataClone) cloneBytes() int   { return len(c.data) }
+func (c *imageBitmapClone) cloneBytes() int { return len(c.img.Pix) }
 
 // ---------------------------------------------------------------------------
 // ImageBitmap
@@ -648,7 +662,7 @@ func (w *Window) imageClean(n *dom.Node) bool {
 	if src == "" {
 		return false
 	}
-	u, err := w.resolveURL(src)
+	u, err := w.resolveURLEnc(src)
 	if err != nil {
 		return false
 	}

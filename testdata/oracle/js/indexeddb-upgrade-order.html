@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>IndexedDB: event order of open, blocked, versionchange, upgradeneeded, success, deleteDatabase</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function del(names,then){var n=names.length;names.forEach(function(x){indexedDB.deleteDatabase(x).onsuccess=function(){if(--n===0)then()}})}</script>
+</head>
+<body>
+<script>window.done=false;R.log=[];var L=R.log;
+del(["ora-up"],function(){
+  var r1=indexedDB.open("ora-up",1);
+  r1.onupgradeneeded=function(e){L.push("up1:"+e.oldVersion+">"+e.newVersion+":"+r1.readyState+":"+r1.transaction.mode+":"+(e instanceof IDBVersionChangeEvent));
+    var s=r1.result.createObjectStore("s");s.put("v",1).onsuccess=function(){L.push("put-in-upgrade")};
+    r1.transaction.oncomplete=function(){L.push("vc-complete:"+(r1.transaction!==null))}};
+  r1.onsuccess=function(){L.push("ok1:"+r1.result.version+":"+(r1.transaction===null));
+    var db1=r1.result;
+    db1.onversionchange=function(e){L.push("vc:"+e.oldVersion+">"+e.newVersion)};
+    var r2=indexedDB.open("ora-up",3);
+    r2.onblocked=function(e){L.push("blocked:"+e.oldVersion+">"+e.newVersion);db1.close();L.push("closed")};
+    r2.onupgradeneeded=function(e){L.push("up2:"+e.oldVersion+">"+e.newVersion+":"+r2.result.objectStoreNames.length)};
+    r2.onsuccess=function(){L.push("ok2:"+r2.result.version);r2.result.close();
+      var r3=indexedDB.open("ora-up",4);
+      r3.onupgradeneeded=function(e){L.push("up3:"+e.oldVersion+">"+e.newVersion);var t=r3.transaction;
+        t.onabort=function(){L.push("abort3:"+t.error+":"+(r3.transaction===t))};
+        r3.result.createObjectStore("gone");t.abort();L.push("after-abort:"+r3.result.version+":"+r3.result.objectStoreNames.length)};
+      r3.onerror=function(e){L.push("err3:"+r3.error.name+":"+(r3.result===undefined)+":"+e.bubbles+":"+e.cancelable+":"+(r3.transaction===null));
+        var r4=indexedDB.open("ora-up");
+        r4.onsuccess=function(){L.push("ok4:"+r4.result.version+":"+Array.from(r4.result.objectStoreNames));var db4=r4.result;
+          var r5=indexedDB.open("ora-up",2);
+          r5.onerror=function(e){L.push("err5:"+r5.error.name);e.preventDefault();
+            db4.onversionchange=function(e){L.push("vc4:"+e.oldVersion+">"+e.newVersion);db4.close()};
+            var d=indexedDB.deleteDatabase("ora-up");
+            d.onblocked=function(){L.push("del-blocked")};
+            d.onsuccess=function(e){L.push("deleted:"+e.oldVersion+">"+e.newVersion+":"+(e.target.result===undefined));window.done=true}}}}}}
+});
+</script>
+</body></html>

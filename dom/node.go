@@ -139,6 +139,8 @@ type rareData struct {
 	classSrc   string
 	classList  []string
 	classValid bool
+	classBloom uint64              // classBit of every class (HasClass fast rejection)
+	classSet   map[string]struct{} // for long class lists
 
 	adapter *ElementAdapter
 

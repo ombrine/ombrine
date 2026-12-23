@@ -1,0 +1,12 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>import() inside new Function / eval resolves against the creating script</title></head>
+<body>
+<p>A module at <code>dynamic-import-function-base/loader.js</code> creates
+<code>new Function("u","return import(u)")</code> (the pattern of a widespread consent-management UI
+bundle), an indirect eval and a direct eval arrow, and calls them with <code>"./chunk.js"</code>; a classic
+script in the same directory does the same. The specifier resolves against the script or module that
+created the function (its [[ScriptOrModule]] is the active script at creation), so
+<code>dynamic-import-function-base/chunk.js</code> loads, not a file next to this page.</p>
+<script type="module" src="dynamic-import-function-base/loader.js"></script>
+<script src="dynamic-import-function-base/classic.js"></script>
+</body></html>

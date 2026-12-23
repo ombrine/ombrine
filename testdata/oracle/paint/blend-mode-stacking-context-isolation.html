@@ -1,0 +1,16 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body{margin:0}
+.bg{position:relative;width:760px;height:160px;background:#00ff00}
+.ctx{position:absolute;top:20px;z-index:1}
+.tile{width:100px;height:100px;background:#808080}
+.pl{mix-blend-mode:plus-lighter}
+.mu{mix-blend-mode:multiply}
+</style></head><body>
+<div class="bg">
+  <div class="ctx" style="left:20px"><div class="tile pl"></div></div>
+  <div class="ctx" style="left:200px"><div class="tile mu"></div></div>
+  <div class="ctx" style="left:380px;z-index:auto;isolation:isolate"><div class="tile pl"></div></div>
+  <div class="ctx" style="left:560px;z-index:auto"><div class="tile pl"></div></div>
+</div>
+</body></html>

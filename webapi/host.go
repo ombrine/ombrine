@@ -91,6 +91,15 @@ type Storage interface {
 
 // Optional host extensions (detected with type assertions).
 
+// AddressSpacer reports the IP address space of the window's document
+// (local network access, netload.Request.InitiatorAddressSpace): the
+// address it was loaded from, inherited by about:blank/srcdoc documents
+// from their creator. Without it netload derives the space from the
+// document URL, and documents without a host count as public.
+type AddressSpacer interface {
+	AddressSpace() netload.AddressSpace
+}
+
 // HistoryLengther reports the session history length (history.length).
 type HistoryLengther interface {
 	HistoryLength() int

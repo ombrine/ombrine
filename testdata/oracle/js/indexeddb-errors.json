@@ -1,0 +1,9 @@
+{
+  "title": "IndexedDB: DOMException names for invalid operations, key path and autoIncrement rules, clone errors",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.errs"},
+    {"js": "R.misc"}
+  ]
+}

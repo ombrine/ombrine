@@ -1,0 +1,26 @@
+{
+  "title": "display:-webkit-box: -webkit-box-orient maps to the flex direction, inline-level children are wrapped (not blockified), and -webkit-box-orient:vertical with -webkit-line-clamp cuts the content after N lines (nested blocks included), hides later lines and ends the clamp line with an ellipsis",
+  "source": "dogfood reduction (gitlab.com last-commit message, Tailwind line-clamp utilities), rewritten",
+  "tolerance": 2,
+  "probes": [
+    {"css": "#bb", "prop": "display"},
+    {"layout": "#a"},
+    {"layout": "#ac"},
+    {"layout": "#b"},
+    {"layout": "#bb"},
+    {"layout": "#c1"},
+    {"layout": "#c2"},
+    {"layout": "#c3"},
+    {"layout": "#hb"},
+    {"layout": "#hd"},
+    {"layout": "#n"},
+    {"layout": "#p1"},
+    {"layout": "#p2"},
+    {"layout": "#pd"},
+    {"layout": "#vis"},
+    {"layout": "#fit"},
+    {"layout": "#after"},
+    {"paint": "#ff00ff", "note": "two lines, the second ending in an ellipsis; the hidden third line is not painted"},
+    {"paint": "#0000ff"}
+  ]
+}

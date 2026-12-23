@@ -195,6 +195,8 @@ func TestGetComputedStyleAndCSSOM(t *testing.T) {
 		`d.setAttribute('style', 'left: 2px'); d.style.left + d.style.top`, "2px",
 		`d.style.width = 'bogus'; d.style.width`, "",
 		`'transition' in d.style && 'transform' in d.style && !('fooBar' in d.style)`, "true",
+		// only Chromium's names: Leaflet treats 'OTransition' in style as Opera 12 (no 3D)
+		`['OTransition', 'MozTransform', 'msTransform', 'webkitTouchCallout', 'maskPositionX', 'WebkitTransform', 'webkitBoxOrient', '-webkit-transform', '-moz-transform'].map(p => p in d.style).join()`, "false,false,false,false,false,true,true,true,false",
 		`d.style = 'right: 3px'; d.style.right`, "3px",
 		`getComputedStyle(d, '::before').content`, "none",
 		`document.styleSheets.length`, "1",

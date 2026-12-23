@@ -128,7 +128,7 @@ func (p *Page) enterFullscreen(ds *docState, n *dom.Node) {
 	st.fsEl, st.fsDoc = n, ds
 	p.installFullscreenStyle(ds)
 	if old == nil && p.cfg.OnFullscreen != nil {
-		p.cfg.OnFullscreen(true)
+		p.cfg.OnFullscreen(true, ds.org.Serialize())
 	}
 	if old != nil && old.IsConnected() && old.OwnerDocument == ds.doc {
 		ds.queueFullscreenChange(old)
@@ -158,7 +158,11 @@ func (p *Page) exitFullscreen(notifyUI bool) bool {
 	st.fsEl, st.fsDoc = nil, nil
 	p.removeFullscreenStyle()
 	if notifyUI && p.cfg.OnFullscreen != nil {
-		p.cfg.OnFullscreen(false)
+		org := "null"
+		if ds != nil {
+			org = ds.org.Serialize()
+		}
+		p.cfg.OnFullscreen(false, org)
 	}
 	if ds != nil && !ds.unloaded {
 		if el.IsConnected() && el.OwnerDocument == ds.doc {

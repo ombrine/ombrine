@@ -165,3 +165,46 @@ func TestMipWindowPixelEquality(t *testing.T) {
 		t.Errorf("only %d of 120 draws used a mipmap window", windowed)
 	}
 }
+
+// The bilinear fast path (all taps inside the image) returns what the
+// texel-based computation returns, for every repeat and clamp mode.
+func TestBilinearFastPathMatchesTexel(t *testing.T) {
+	rng := rand.New(rand.NewSource(5))
+	img := image.NewRGBA(image.Rect(3, -2, 40, 30))
+	rng.Read(img.Pix)
+	ref := func(s *patternShader, u, v float64) [4]uint32 {
+		u -= 0.5
+		v -= 0.5
+		fu, fv := math.Floor(u), math.Floor(v)
+		ix, iy := int(fu), int(fv)
+		wx := uint32((u - fu) * 256)
+		wy := uint32((v - fv) * 256)
+		var out [4]uint32
+		var px [4][4]uint32
+		px[0][0], px[0][1], px[0][2], px[0][3] = s.texel(ix, iy)
+		px[1][0], px[1][1], px[1][2], px[1][3] = s.texel(ix+1, iy)
+		px[2][0], px[2][1], px[2][2], px[2][3] = s.texel(ix, iy+1)
+		px[3][0], px[3][1], px[3][2], px[3][3] = s.texel(ix+1, iy+1)
+		w := [4]uint32{(256 - wx) * (256 - wy), wx * (256 - wy), (256 - wx) * wy, wx * wy}
+		for k := 0; k < 4; k++ {
+			out[k] = (px[0][k]*w[0] + px[1][k]*w[1] + px[2][k]*w[2] + px[3][k]*w[3] + 32768) >> 16
+		}
+		return out
+	}
+	for _, p := range []*Pattern{
+		{Image: img, Repeat: NoRepeat},
+		{Image: img, Repeat: Repeat},
+		{Image: img, Repeat: RepeatX, Rect: image.Rect(5, 0, 30, 20)},
+		{Image: img, Repeat: NoRepeat, Rect: image.Rect(5, 0, 30, 20), clampEdges: true},
+		{Image: img, Repeat: NoRepeat, Rect: image.Rect(0, -5, 50, 40), clampEdges: true, windowed: true},
+	} {
+		s := p.shader(geom.Identity).(*patternShader)
+		for i := 0; i < 20000; i++ {
+			u, v := rng.Float64()*60-10, rng.Float64()*50-10
+			r, g, b, a := s.bilinear(u, v)
+			if got, want := [4]uint32{r, g, b, a}, ref(s, u, v); got != want {
+				t.Fatalf("pattern %+v at (%v,%v): %v, want %v", p, u, v, got, want)
+			}
+		}
+	}
+}

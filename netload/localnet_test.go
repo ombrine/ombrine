@@ -123,7 +123,9 @@ func TestLocalNetworkAccess(t *testing.T) {
 		{"public page to a name resolving to loopback", "http://intranet.test:" + port + "/", "http://public.example/", DestScript, "GET", ErrLocalNetworkAccess},
 		{"public IP literal page", srv.URL + "/", "http://8.8.8.8/", DestImage, "GET", ErrLocalNetworkAccess},
 		{"private page to loopback", srv.URL + "/", "http://192.168.1.10/", DestImage, "GET", ErrLocalNetworkAccess},
-		{"private page to loopback, same origin", "http://lan.test:" + port + "/x", "http://lan.test:" + port + "/page", DestEmpty, "GET", nil},
+		// no same-origin exemption: lan.test may have been rebound to
+		// 127.0.0.1 since its page was loaded (Neon MEDIUM-5)
+		{"private page to loopback, same origin", "http://lan.test:" + port + "/x", "http://lan.test:" + port + "/page", DestEmpty, "GET", ErrLocalNetworkAccess},
 		{"private page to loopback, other origin", "http://intranet.test:" + port + "/", "http://lan.test:" + port + "/page", DestEmpty, "GET", ErrLocalNetworkAccess},
 	}
 	for _, c := range cases {

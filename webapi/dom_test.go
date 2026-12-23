@@ -278,7 +278,8 @@ func TestDOMGeometry(t *testing.T) {
 		`window.scrollBy(0, -50); scrollY`, "150",
 		`window.scroll({top: 0}); scrollY`, "0",
 		`document.elementFromPoint(20, 30).id`, "d",
-		`document.documentElement.clientWidth`, "800",
+		// the tall page has a classic 15 px vertical scrollbar (Chrome: 785)
+		`document.documentElement.clientWidth + ',' + document.documentElement.scrollWidth`, "785,785",
 		`document.documentElement.scrollHeight > 3000`, "true",
 	)
 	noErrors(t, e)

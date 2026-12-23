@@ -1,7 +1,8 @@
 package webapi
 
-// Web Crypto: AES-CBC, AES-CTR, AES-GCM and AES-KW. As in Chromium,
-// 192-bit keys are refused (OperationError).
+// Web Crypto: AES-CBC, AES-CTR, AES-GCM and AES-KW with 128-, 192- and
+// 256-bit keys (Chromium refuses 192-bit keys; the spec and the other
+// engines accept them).
 
 import (
 	"crypto/aes"
@@ -44,7 +45,7 @@ func aesImport(p *algParams, format string, data []byte, j *jwkKey, extractable 
 	switch format {
 	case "raw", "raw-secret":
 		if n := len(data); n != 16 && n != 24 && n != 32 {
-			return nil, dataErr("AES key data must be 128 or 256 bits")
+			return nil, dataErr("AES key data must be 128, 192 or 256 bits")
 		}
 	case "jwk":
 		if err := j.check("oct", usages, "enc", extractable); err != nil {
@@ -68,23 +69,16 @@ func aesImport(p *algParams, format string, data []byte, j *jwkKey, extractable 
 	default:
 		return nil, errBadFormat
 	}
-	if len(data) == 24 {
-		return nil, errAES192
-	}
 	return &cryptoKey{typ: keySecret, secret: data, alg: keyAlgorithm{name: p.name, length: len(data) * 8}}, nil
 }
-
-var errAES192 = opErr("192-bit AES keys are not supported")
 
 // aesLengthOK checks a requested AES key length.
 func aesLengthOK(n int) error {
 	switch n {
-	case 128, 256:
+	case 128, 192, 256:
 		return nil
-	case 192:
-		return errAES192
 	}
-	return opErr("AES key length must be 128 or 256 bits")
+	return opErr("AES key length must be 128, 192 or 256 bits")
 }
 
 func aesExport(format string, k *cryptoKey) (any, error) {

@@ -1,0 +1,23 @@
+{
+  "title": "Typed spaces in a contenteditable: a trailing space is a no-break space until text follows",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#ed"
+    },
+    {
+      "do": "type",
+      "text": "a b "
+    }
+  ],
+  "probes": [
+    {
+      "js": "JSON.stringify(ed.textContent)"
+    },
+    {
+      "js": "ed.textContent.length"
+    }
+  ]
+}

@@ -2,7 +2,7 @@ package js
 
 import (
 	"fmt"
-	"strings"
+	"strconv"
 
 	"browser/js/syntax"
 )
@@ -34,8 +34,33 @@ func (k ErrorKind) String() string {
 // Exception is a thrown JavaScript value.
 type Exception struct {
 	Value Value
+	// Stack is the error's "Name: message\n    at ..." trace. It is
+	// formatted lazily: exceptions thrown and caught inside script never
+	// pay for it, and it is filled in when the exception is returned by a
+	// Runtime API method (or created by Throw / NewError).
 	Stack string
 	msg   string
+
+	// pending formatting (see materialize)
+	lazy   bool
+	errObj *Object     // thrown Error object: its stack is reported
+	trace  *stackTrace // throw-site stack, when errObj has none
+}
+
+// materialize fills in e.Stack.
+func (e *Exception) materialize(rt *Runtime) {
+	if e == nil || !e.lazy {
+		return
+	}
+	e.lazy = false
+	if e.errObj != nil {
+		e.Stack = rt.errorStackString(e.errObj)
+		e.errObj = nil
+	}
+	if e.Stack == "" {
+		e.Stack = e.msg + "\n" + e.trace.String()
+	}
+	e.trace = nil
 }
 
 func (e *Exception) Error() string {
@@ -152,23 +177,46 @@ func (rt *Runtime) toStringNoSide(v Value) (string, bool) {
 }
 
 // makeException wraps a thrown value.
+// The stack is formatted lazily (see Exception.materialize).
 func (rt *Runtime) makeException(v Value) *Exception {
-	e := &Exception{Value: v}
+	e := &Exception{Value: v, lazy: true}
 	e.msg = rt.describeValue(v)
 	if v.kind == KindObject && v.obj().class == classError {
-		e.Stack = rt.errorStackString(v.obj())
+		o := v.obj()
+		e.errObj = o
+		if hasStackNoSide(o) {
+			return e
+		}
 	}
-	if e.Stack == "" {
-		e.Stack = e.msg + "\n" + rt.captureStack(0)
-	}
+	e.trace = rt.snapshotStack(0)
 	return e
 }
 
+// hasStackNoSide reports whether errorStackString(o) is non-empty.
+func hasStackNoSide(o *Object) bool {
+	if st, ok := o.getOwnDataNoSide(wkey("stack")); ok && st.kind == KindString {
+		return st.str().n != 0
+	}
+	_, ok := o.internal.(*errorTrace)
+	return ok
+}
+
 // Throw returns an error that throws v into script.
-func (rt *Runtime) Throw(v Value) error { return rt.makeException(v) }
+func (rt *Runtime) Throw(v Value) error {
+	e := rt.makeException(v)
+	e.materialize(rt)
+	return e
+}
 
 // NewError creates a throwable error of the given kind.
 func (rt *Runtime) NewError(kind ErrorKind, format string, args ...any) error {
+	err := rt.newError(kind, format, args...)
+	err.materialize(rt)
+	return err
+}
+
+// newError is NewError with the Exception's stack left unformatted.
+func (rt *Runtime) newError(kind ErrorKind, format string, args ...any) *Exception {
 	msg := format
 	if len(args) > 0 {
 		msg = fmt.Sprintf(format, args...)
@@ -181,15 +229,15 @@ func (rt *Runtime) NewError(kind ErrorKind, format string, args ...any) error {
 }
 
 func (rt *Runtime) typeError(format string, args ...any) error {
-	return rt.NewError(TypeError, format, args...)
+	return rt.newError(TypeError, format, args...)
 }
 
 func (rt *Runtime) rangeError(format string, args ...any) error {
-	return rt.NewError(RangeError, format, args...)
+	return rt.newError(RangeError, format, args...)
 }
 
 func (rt *Runtime) referenceError(format string, args ...any) error {
-	return rt.NewError(ReferenceError, format, args...)
+	return rt.newError(ReferenceError, format, args...)
 }
 
 // newErrorObject creates an Error instance with message and stack.
@@ -204,11 +252,11 @@ func (rt *Runtime) newErrorObject(kind ErrorKind, msg string) *Object {
 // errorTrace holds the call stack captured when an Error was created; the
 // "stack" accessor on Error.prototype renders it lazily.
 type errorTrace struct {
-	trace string
+	trace *stackTrace
 }
 
 func (rt *Runtime) attachStack(o *Object) {
-	o.internal = &errorTrace{trace: rt.captureStack(0)}
+	o.internal = &errorTrace{trace: rt.snapshotStack(0)}
 }
 
 // errorStackString renders the stack of an error object without running
@@ -219,10 +267,11 @@ func (rt *Runtime) errorStackString(o *Object) string {
 	}
 	if t, ok := o.internal.(*errorTrace); ok {
 		head := rt.describeValue(o.Value())
-		if t.trace == "" {
+		trace := t.trace.String()
+		if trace == "" {
 			return head
 		}
-		return head + "\n" + t.trace
+		return head + "\n" + trace
 	}
 	return ""
 }
@@ -240,19 +289,49 @@ func (rt *Runtime) syntaxErrorException(err error) error {
 			return rt.compileInterrupted()
 		}
 		msg := e.Msg
-		return rt.NewError(SyntaxErrorKind, "%s", msg)
+		return rt.newError(SyntaxErrorKind, "%s", msg)
 	case *SyntaxError:
 		return rt.makeException(e.Value)
 	}
 	return err
 }
 
-// captureStack renders the current JS call stack.
-func (rt *Runtime) captureStack(skip int) string {
-	var sb strings.Builder
+// maxStackFrames bounds the frames recorded per stack trace.
+const maxStackFrames = 50
+
+// stackFrame is one recorded call frame: its code and the pc it was at.
+type stackFrame struct {
+	code *FuncCode
+	pc   int
+}
+
+// stackTrace is a call stack recorded cheaply when an error is created.
+// String formats it ("    at fn (file:line:col)" lines) on first use and
+// caches the result, so errors whose stack is never read cost no source
+// position lookups or string formatting.
+type stackTrace struct {
+	frames []stackFrame
+	s      string
+	done   bool
+}
+
+// snapshotStack records the current JS call stack, innermost first,
+// skipping the innermost skip frames.
+func (rt *Runtime) snapshotStack(skip int) *stackTrace {
+	frames := rt.vm.frames
 	n := 0
-	for i := len(rt.vm.frames) - 1; i >= 0 && n < 50; i-- {
-		f := rt.vm.frames[i]
+	for i := len(frames) - 1; i >= 0 && n < maxStackFrames+skip; i-- {
+		if frames[i].code != nil {
+			n++
+		}
+	}
+	n -= skip
+	if n <= 0 {
+		return &stackTrace{done: true}
+	}
+	t := &stackTrace{frames: make([]stackFrame, 0, n)}
+	for i := len(frames) - 1; i >= 0 && len(t.frames) < n; i-- {
+		f := frames[i]
 		if f.code == nil {
 			continue
 		}
@@ -260,21 +339,53 @@ func (rt *Runtime) captureStack(skip int) string {
 			skip--
 			continue
 		}
-		name := f.code.name
-		if name == "" {
-			name = "<anonymous>"
-		}
-		line, col := f.code.position(f.pc)
-		file := ""
-		if f.code.source != nil {
-			file = f.code.source.Name
-		}
-		if f.code.isTopLevel {
-			fmt.Fprintf(&sb, "    at %s:%d:%d\n", file, line, col)
-		} else {
-			fmt.Fprintf(&sb, "    at %s (%s:%d:%d)\n", name, file, line, col)
-		}
-		n++
+		t.frames = append(t.frames, stackFrame{code: f.code, pc: f.pc})
 	}
-	return strings.TrimRight(sb.String(), "\n")
+	return t
+}
+
+// String formats the trace; a nil trace formats as "".
+func (t *stackTrace) String() string {
+	if t == nil {
+		return ""
+	}
+	if t.done {
+		return t.s
+	}
+	var b []byte
+	for i, fr := range t.frames {
+		if i > 0 {
+			b = append(b, '\n')
+		}
+		code := fr.code
+		line, col := code.position(fr.pc)
+		file := ""
+		if code.source != nil {
+			file = code.source.Name
+		}
+		b = append(b, "    at "...)
+		if !code.isTopLevel {
+			name := code.name
+			if name == "" {
+				name = "<anonymous>"
+			}
+			b = append(b, name...)
+			b = append(b, " ("...)
+		}
+		b = append(b, file...)
+		b = append(b, ':')
+		b = strconv.AppendInt(b, int64(line), 10)
+		b = append(b, ':')
+		b = strconv.AppendInt(b, int64(col), 10)
+		if !code.isTopLevel {
+			b = append(b, ')')
+		}
+	}
+	t.s, t.done, t.frames = string(b), true, nil
+	return t.s
+}
+
+// captureStack renders the current JS call stack.
+func (rt *Runtime) captureStack(skip int) string {
+	return rt.snapshotStack(skip).String()
 }

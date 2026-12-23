@@ -31,11 +31,7 @@ var displayLegacy = map[string]Display{
 	"ruby-text-container": {Outer: DisplayOuterInternal, Inner: DisplayRubyTextContainer},
 	"-webkit-box":         {Outer: DisplayOuterBlock, Inner: DisplayInnerWebkitBox},
 	"-webkit-inline-box":  {Outer: DisplayOuterInline, Inner: DisplayInnerWebkitBox},
-	"-moz-box":            {Outer: DisplayOuterBlock, Inner: DisplayInnerWebkitBox},
-	"-moz-inline-box":     {Outer: DisplayOuterInline, Inner: DisplayInnerWebkitBox},
 	"-webkit-flex":        DisplayFlex, "-webkit-inline-flex": {Outer: DisplayOuterInline, Inner: DisplayInnerFlex},
-	"-ms-flexbox": DisplayFlex, "-ms-inline-flexbox": {Outer: DisplayOuterInline, Inner: DisplayInnerFlex},
-	"-ms-grid": DisplayGrid, "-ms-inline-grid": {Outer: DisplayOuterInline, Inner: DisplayInnerGrid},
 }
 
 func displayP(p *vcur) (any, bool) {
@@ -874,8 +870,8 @@ func cursorP(p *vcur) (any, bool) {
 		}
 		break
 	}
-	aliases := map[string]string{"-webkit-grab": "grab", "-webkit-grabbing": "grabbing", "-moz-grab": "grab",
-		"-moz-grabbing": "grabbing", "-webkit-zoom-in": "zoom-in", "-webkit-zoom-out": "zoom-out", "hand": "pointer"}
+	aliases := map[string]string{"-webkit-grab": "grab", "-webkit-grabbing": "grabbing",
+		"-webkit-zoom-in": "zoom-in", "-webkit-zoom-out": "zoom-out"}
 	k, ok := enumItem[CursorKind](cursorKindNames, aliases)(p)
 	if !ok {
 		return nil, false

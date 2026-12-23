@@ -7,6 +7,7 @@ import (
 
 	"browser/dom"
 	"browser/js"
+	"browser/netload"
 )
 
 // Reflect defines reflected content attributes on an element class.
@@ -202,11 +203,11 @@ func (w *Window) reflectURL(n *dom.Node, attr string) string {
 			base = b
 		}
 	}
-	u, err := resolveRef(base, v)
+	u, err := netload.ResolveEncoding(base, v, nodeDocEncoding(n))
 	if err != nil {
 		return v
 	}
-	return u
+	return u.String()
 }
 
 // parseHTMLInt implements the HTML rules for parsing integers.

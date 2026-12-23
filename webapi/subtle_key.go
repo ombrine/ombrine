@@ -17,7 +17,7 @@ import (
 
 // Key usages as a bit set; the bit order is the order in which CryptoKey
 // usages are reported (as in Chromium).
-type keyUsages uint8
+type keyUsages uint16
 
 const (
 	useEncrypt keyUsages = 1 << iota
@@ -28,9 +28,14 @@ const (
 	useDeriveBits
 	useWrapKey
 	useUnwrapKey
+	useEncapsulateKey // Modern Algorithms draft (ML-KEM)
+	useEncapsulateBits
+	useDecapsulateKey
+	useDecapsulateBits
 )
 
-var usageNames = []string{"encrypt", "decrypt", "sign", "verify", "deriveKey", "deriveBits", "wrapKey", "unwrapKey"}
+var usageNames = []string{"encrypt", "decrypt", "sign", "verify", "deriveKey", "deriveBits", "wrapKey", "unwrapKey",
+	"encapsulateKey", "encapsulateBits", "decapsulateKey", "decapsulateBits"}
 
 func usageBit(s string) (keyUsages, bool) {
 	for i, n := range usageNames {
@@ -87,6 +92,7 @@ type cryptoKey struct {
 	xPub    *ecdh.PublicKey
 	edPriv  ed25519.PrivateKey
 	edPub   ed25519.PublicKey
+	pq      *pqKey // ML-KEM, ML-DSA, hybrid KEMs (subtle_pq.go)
 }
 
 // keyPair is the result of generating an asymmetric key.
@@ -142,6 +148,8 @@ func (s *subtleState) algorithmObject(k *cryptoKey) js.Value {
 		def("publicExponent", w.rt.NewUint8Array(append([]byte(nil), a.publicExponent...)).Value())
 	case "ECDSA", "ECDH":
 		def("namedCurve", Str(a.namedCurve))
+	case algKMAC128, algKMAC256:
+		def("length", Int(a.length))
 	}
 	return o.Value()
 }

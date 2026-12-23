@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Dragging a selected word and dropping it on a text input inserts it there (insertFromDrop)</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<p id=p style="position:absolute;left:20px;top:20px;margin:0;font-size:20px">dragword here</p>
+<input id=t style="position:absolute;left:20px;top:100px;width:200px;height:24px">
+<script>t.addEventListener("input",function(e){log("input:"+e.inputType+":"+e.data)});document.addEventListener("dragstart",function(e){log("dragstart:"+e.dataTransfer.getData("text/plain"))});</script>
+</body></html>

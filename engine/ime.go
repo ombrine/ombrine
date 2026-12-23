@@ -162,6 +162,21 @@ func (p *Page) imeKey(e platform.KeyEvent) bool {
 		}
 		return false
 	}
+	if !im.endPending && isBareCommit(e) {
+		// text committed without a composition (dictation, character
+		// viewer, Input.insertText): beforeinput/input only, no key events
+		ds := p.keyTarget()
+		if ds == nil || ds.unloaded {
+			return false
+		}
+		f := ds.doc.Focused()
+		if !ds.insertCommitted(f, e.Text) {
+			return false
+		}
+		p.plat.activation = time.Now()
+		im.swallowUp = e.Key
+		return true
+	}
 	if !im.endPending || e.Text == "" {
 		return false
 	}
@@ -182,9 +197,45 @@ func (p *Page) imeKey(e platform.KeyEvent) bool {
 		im.swallowUp = e.Key
 		return true
 	}
-	// contenteditable (no editing support): compositionend, then the key
-	// goes to the page normally
+	if h := ds.ceKeyHost(f); h != nil {
+		im.endPending = false
+		im.inCommit = true
+		ds.ceInsertText(h, committed, "insertCompositionText")
+		im.inCommit = false
+		p.finishComposition(committed)
+		im.swallowUp = e.Key
+		return true
+	}
 	p.finishComposition(committed)
+	return false
+}
+
+// isBareCommit reports whether a key press is the KeyEvent form of text
+// committed by an input method or the platform text system (Key == Text,
+// no physical key) rather than a typed key: only multi-character commits
+// qualify, a single character is indistinguishable from a synthetic key
+// press and is delivered as one.
+func isBareCommit(e platform.KeyEvent) bool {
+	return e.Down && e.Code == "" && e.Keycode == 0 && e.Text != "" && e.Key == e.Text &&
+		utf8.RuneCountInString(e.Text) > 1 && !e.Mods.Ctrl() && !e.Mods.Alt() && !e.Mods.Meta()
+}
+
+// insertCommitted inserts committed text at the caret of the focused
+// editable element f as insertText; false if f is not editable.
+func (ds *docState) insertCommitted(f *dom.Node, s string) bool {
+	if f == nil || !f.IsConnected() {
+		return false
+	}
+	if f == ds.in.editNode && isTextControl(f) {
+		r := ds.syncEdit(f)
+		s0, s1 := ds.in.selection()
+		ds.edit(f, r, s, "insertText", s0, s1)
+		return true
+	}
+	if h := ds.ceKeyHost(f); h != nil {
+		ds.ceInsertText(h, s, "insertText")
+		return true
+	}
 	return false
 }
 

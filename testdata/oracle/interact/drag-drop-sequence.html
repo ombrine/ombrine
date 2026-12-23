@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>HTML drag and drop: dragstart, drag, dragenter/dragover on a drop zone that accepts, drop with the data, dragend with the drop effect; no mouseup or click</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<div id=d draggable=true style="position:absolute;left:20px;top:20px;width:100px;height:60px;background:#cdc">drag me</div>
+<div id=zone style="position:absolute;left:300px;top:20px;width:200px;height:200px;background:#eee"></div>
+<script>var seen={};function lg(t,e){var k=t+":"+nm(e.target);if(t==="drag"||t==="dragover"){if(seen[k])return;seen[k]=1}log(k)}
+["dragstart","drag","dragend"].forEach(function(t){d.addEventListener(t,function(e){lg(t,e);if(t==="dragstart"){e.dataTransfer.setData("text/plain","payload");e.dataTransfer.effectAllowed="copyMove"}if(t==="dragend")log("end-effect:"+e.dataTransfer.dropEffect)})});
+["dragenter","dragover","dragleave","drop"].forEach(function(t){zone.addEventListener(t,function(e){lg(t,e);if(t!=="dragleave")e.preventDefault();if(t==="dragover")e.dataTransfer.dropEffect="move";if(t==="drop")log("got:"+e.dataTransfer.getData("text/plain")+":"+e.dataTransfer.types.join(","))})});
+["mouseup","click"].forEach(function(t){document.addEventListener(t,function(e){log(t)})});</script>
+</body></html>

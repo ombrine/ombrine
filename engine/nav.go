@@ -65,7 +65,65 @@ type histEntry struct {
 	method      string
 	body        []byte
 	contentType string
-	initial     bool // the initial about:blank
+	// initiator is the URL of the document that submitted the POST of
+	// a POST entry: a confirmed resubmission is sent as that document
+	// sent it (Sec-Fetch-Site, SameSite cookies, private network
+	// access), never upgraded to a browser-initiated request.
+	initiator *url.URL
+	initial   bool // the initial about:blank
+	size      int  // approximate retained bytes (pushHist, setHist)
+}
+
+// Session history bounds: at most maxHistEntries entries and about
+// maxHistBytes of URLs, titles and POST bodies; the oldest entries go
+// first (never the current one).
+const maxHistEntries = 200
+
+var maxHistBytes = 64 << 20 // a variable for tests
+
+func histEntrySize(e *histEntry) int {
+	n := 256 + len(e.title) + len(e.body) + len(e.contentType)
+	if e.url != nil {
+		n += len(e.url.String())
+	}
+	return n
+}
+
+// pushHist appends e after the current entry (dropping the forward
+// entries) and makes it current.
+func (p *Page) pushHist(e *histEntry) {
+	e.size = histEntrySize(e)
+	if p.histIdx+1 < len(p.hist) {
+		clear(p.hist[p.histIdx+1:])
+		p.hist = p.hist[:p.histIdx+1]
+	}
+	p.hist = append(p.hist, e)
+	p.histIdx = len(p.hist) - 1
+	p.trimHist()
+}
+
+// setHist replaces the entry at idx.
+func (p *Page) setHist(idx int, e *histEntry) {
+	e.size = histEntrySize(e)
+	p.hist[idx] = e
+	p.trimHist()
+}
+
+// trimHist enforces maxHistEntries and maxHistBytes.
+func (p *Page) trimHist() {
+	total := 0
+	for _, e := range p.hist {
+		total += e.size
+	}
+	drop := 0
+	for drop < p.histIdx && (len(p.hist)-drop > maxHistEntries || total > maxHistBytes) {
+		total -= p.hist[drop].size
+		drop++
+	}
+	if drop > 0 {
+		p.hist = append([]*histEntry(nil), p.hist[drop:]...)
+		p.histIdx -= drop
+	}
 }
 
 // FixupURL turns user input into an absolute URL: local paths become file:
@@ -154,9 +212,17 @@ func (p *Page) setURL(s string) {
 	p.notifyURL(false)
 }
 
+// notifyHistory reports the Back/Forward state (Config.OnHistory) when it
+// changed: a page calling history.replaceState in a loop must not flood
+// the UI.
 func (p *Page) notifyHistory() {
+	bk, fw := p.histIdx > 0, p.histIdx >= 0 && p.histIdx < len(p.hist)-1
+	if p.sec.histSet && bk == p.sec.histBack && fw == p.sec.histFwd {
+		return
+	}
+	p.sec.histSet, p.sec.histBack, p.sec.histFwd = true, bk, fw
 	if p.cfg.OnHistory != nil {
-		p.cfg.OnHistory(p.histIdx > 0, p.histIdx >= 0 && p.histIdx < len(p.hist)-1)
+		p.cfg.OnHistory(bk, fw)
 	}
 }
 
@@ -195,8 +261,18 @@ func (p *Page) navigate(req navRequest) {
 	} else {
 		u, err = netload.ParseURL(raw)
 	}
+	// fail shows an error page for a browser-initiated navigation; a page
+	// cannot commit an error page (with text it chose) by navigating to a
+	// bad URL, which would also bypass pageNavBlocked
+	fail := func(err error) {
+		if !req.browserInitiated() {
+			p.console("error", "Navigation failed: "+err.Error())
+			return
+		}
+		p.showError(raw, err)
+	}
 	if err != nil || u == nil {
-		p.showError(raw, fmt.Errorf("invalid address %q", raw))
+		fail(fmt.Errorf("invalid address %q", truncateUTF8(raw, 256)))
 		return
 	}
 	if aboutName(u) == "resubmit" {
@@ -224,14 +300,14 @@ func (p *Page) navigate(req navRequest) {
 		inner := strings.TrimPrefix(u.String(), "view-source:")
 		iu, err := netload.ParseURL(inner)
 		if err != nil {
-			p.showError(raw, err)
+			fail(err)
 			return
 		}
 		req.viewSource = true
 		u = iu
 	case "http", "https", "file", "data", "about":
 	default:
-		p.showError(raw, fmt.Errorf("unsupported URL scheme %q", u.Scheme))
+		fail(fmt.Errorf("unsupported URL scheme %q", truncateUTF8(u.Scheme, 64)))
 		return
 	}
 	// same-document fragment navigation
@@ -276,7 +352,8 @@ func (p *Page) navigate(req navRequest) {
 		p.commit(nav, resp, nil)
 		return
 	}
-	nreq := netload.Request{URL: u, Method: req.method, Body: req.body, Dest: netload.DestDocument, Initiator: req.initiator}
+	nreq := netload.Request{URL: u, Method: req.method, Body: req.body, Dest: netload.DestDocument, Initiator: req.initiator,
+		InitiatorAddressSpace: req.source.initiatorSpace()}
 	if req.reload {
 		nreq.Cache = netload.CacheNoCache
 	}
@@ -349,11 +426,23 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 	// about:blank inherits the initiator's origin; error pages are opaque
 	p.perfNext = nav.perf.timing(req, resp, finalURL) // read by newDocIn (perftiming.go)
 	ds := p.newDocIn(finalURL, nil, nil, sandboxFlags{}, req.source, err != nil)
+	ds.adoptResponseAddrSpace(resp, err)
 	ds.viewSource = req.viewSource
 	p.install(ds)
 	entry := &histEntry{url: finalURL, docGen: ds.gen}
-	if req.method == "POST" {
-		entry.method, entry.body, entry.contentType = req.method, req.body, req.contentType
+	// A POST entry records the POST as it reached finalURL: a POST that
+	// a 301/302/303 redirect turned into a GET leaves a GET entry (its
+	// body was never sent to finalURL, so it is never resubmitted there).
+	post := req.method == "POST" && (resp == nil || !resp.Redirected || resp.Method == "POST")
+	if post {
+		entry.method, entry.body, entry.contentType, entry.initiator = req.method, req.body, req.contentType, req.initiator
+	}
+	// a resubmitted POST (reload, traversal) that ended as a GET makes
+	// the entry a GET entry
+	demote := func(e *histEntry) {
+		if req.method == "POST" && !post && err == nil {
+			e.method, e.body, e.contentType, e.initiator = "", nil, "", nil
+		}
 	}
 	switch {
 	case req.traversal && req.histIdx < len(p.hist):
@@ -361,24 +450,21 @@ func (p *Page) commit(nav *pendingNav, resp *netload.Response, err error) {
 		old.docGen = ds.gen
 		old.url = finalURL
 		old.hasState, old.state = false, nil
+		demote(old)
+		old.size = histEntrySize(old)
 		p.histIdx = req.histIdx
 		ds.restoreScroll = &[2]float64{old.scrollX, old.scrollY}
 	case req.reload && p.histIdx >= 0 && p.histIdx < len(p.hist):
 		old := p.hist[p.histIdx]
 		old.docGen = ds.gen
 		old.url = finalURL
+		demote(old)
+		old.size = histEntrySize(old)
 		ds.restoreScroll = &[2]float64{old.scrollX, old.scrollY}
 	case (req.replace || (p.histIdx >= 0 && p.hist[p.histIdx].initial)) && p.histIdx >= 0:
-		p.hist[p.histIdx] = entry
+		p.setHist(p.histIdx, entry)
 	default:
-		if p.histIdx+1 < len(p.hist) {
-			p.hist = p.hist[:p.histIdx+1]
-		}
-		p.hist = append(p.hist, entry)
-		if len(p.hist) > 200 {
-			p.hist = p.hist[len(p.hist)-200:]
-		}
-		p.histIdx = len(p.hist) - 1
+		p.pushHist(entry)
 	}
 	p.notifyHistory()
 	if errors.Is(err, errConfirmResubmit) {
@@ -406,7 +492,10 @@ func (p *Page) recordVisit(req navRequest, u *url.URL) {
 	}
 }
 
+// showError commits an error page for a browser-initiated navigation to
+// raw (replacing any pending navigation).
 func (p *Page) showError(raw string, err error) {
+	p.cancelNav()
 	u, _ := url.Parse("about:error")
 	nav := &pendingNav{req: navRequest{url: raw}, u: u, cancel: func() {}}
 	p.commit(nav, nil, err)
@@ -444,13 +533,9 @@ func (p *Page) fragmentNavigate(u *url.URL, replace bool) {
 	ds.setURL(u)
 	entry := &histEntry{url: u, docGen: ds.gen}
 	if replace && p.histIdx >= 0 {
-		p.hist[p.histIdx] = entry
+		p.setHist(p.histIdx, entry)
 	} else {
-		if p.histIdx+1 < len(p.hist) {
-			p.hist = p.hist[:p.histIdx+1]
-		}
-		p.hist = append(p.hist, entry)
-		p.histIdx = len(p.hist) - 1
+		p.pushHist(entry) // bounded like every other history append
 	}
 	p.notifyHistory()
 	ds.scrollToFragment()
@@ -484,6 +569,14 @@ func (p *Page) historyGoFrom(delta int, pageInit bool) {
 	e := p.hist[idx]
 	p.saveScroll()
 	if ds := p.cur; ds != nil && e.docGen == ds.gen {
+		if !pageInit {
+			// the user's Back/Forward replaces the user's pending
+			// navigation, as a cross-document traversal would
+			p.cancelNav()
+			if ds.loadFired {
+				p.setLoading(false)
+			}
+		}
 		oldURL := ds.url
 		p.histIdx = idx
 		ds.setURL(e.url)
@@ -553,17 +646,10 @@ func (p *Page) pushState(state any, title, rawURL string, replace bool) error {
 	if replace && p.histIdx >= 0 {
 		old := p.hist[p.histIdx]
 		entry.scrollX, entry.scrollY = old.scrollX, old.scrollY
-		entry.method, entry.body, entry.contentType = old.method, old.body, old.contentType
-		p.hist[p.histIdx] = entry
+		entry.method, entry.body, entry.contentType, entry.initiator = old.method, old.body, old.contentType, old.initiator
+		p.setHist(p.histIdx, entry)
 	} else {
-		if p.histIdx+1 < len(p.hist) {
-			p.hist = p.hist[:p.histIdx+1]
-		}
-		p.hist = append(p.hist, entry)
-		if len(p.hist) > 200 {
-			p.hist = p.hist[len(p.hist)-200:]
-		}
-		p.histIdx = len(p.hist) - 1
+		p.pushHist(entry)
 	}
 	ds.setURL(u)
 	p.notifyHistory()

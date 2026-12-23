@@ -19,6 +19,9 @@ func init() {
 	// (restrictSVGImage, engine/images.go)
 	svg.ImageProvider = restrictSVGImage
 	layout.RenderSVGDocument = func(doc *dom.Document, w, h int, res resource.Provider) *image.RGBA {
+		if pr, ok := res.(provider); ok {
+			return pr.ds.svgRaster(doc, w, h) // cached, charged (paintcache.go)
+		}
 		return svg.RenderDocument(doc, w, h, restrictSVGImage(res))
 	}
 	// <foreignObject>: svg.RenderForeignObject / HitTestForeignObject

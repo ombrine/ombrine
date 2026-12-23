@@ -179,6 +179,9 @@ func defineShorthands() {
 	reg("margin-inline", []string{"margin-inline-start", "margin-inline-end"}, pair("margin-inline-start", "margin-inline-end"))
 	reg("padding-block", []string{"padding-block-start", "padding-block-end"}, pair("padding-block-start", "padding-block-end"))
 	reg("padding-inline", []string{"padding-inline-start", "padding-inline-end"}, pair("padding-inline-start", "padding-inline-end"))
+	for _, sp := range []string{"scroll-margin-block", "scroll-margin-inline", "scroll-padding-block", "scroll-padding-inline"} {
+		reg(sp, []string{sp + "-start", sp + "-end"}, pair(sp+"-start", sp+"-end"))
+	}
 	reg("inset-block", []string{"inset-block-start", "inset-block-end"}, pair("inset-block-start", "inset-block-end"))
 	reg("inset-inline", []string{"inset-inline-start", "inset-inline-end"}, pair("inset-inline-start", "inset-inline-end"))
 	reg("border-block-width", []string{"border-block-start-width", "border-block-end-width"}, pair("border-block-start-width", "border-block-end-width"))
@@ -288,7 +291,6 @@ func defineShorthands() {
 		return m, true
 	})
 	alias("-webkit-border-radius", "border-radius")
-	alias("-moz-border-radius", "border-radius")
 
 	reg("border-image", []string{"border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat"}, func(p *vcur) (tokMap, bool) {
 		m := tokMap{}
@@ -345,12 +347,10 @@ func defineShorthands() {
 		return m, anyOrder(p, []string{"column-rule-width", "column-rule-style", "column-rule-color"}, m, nil)
 	})
 	alias("-webkit-column-rule", "column-rule")
-	alias("-moz-column-rule", "column-rule")
 	reg("text-decoration", []string{"text-decoration-line", "text-decoration-thickness", "text-decoration-style", "text-decoration-color"}, func(p *vcur) (tokMap, bool) {
 		m := tokMap{}
 		return m, anyOrder(p, []string{"text-decoration-line", "text-decoration-style", "text-decoration-color", "text-decoration-thickness"}, m, nil)
 	})
-	alias("-webkit-text-decoration", "text-decoration")
 	reg("-webkit-text-stroke", []string{"-webkit-text-stroke-width", "-webkit-text-stroke-color"}, func(p *vcur) (tokMap, bool) {
 		m := tokMap{}
 		return m, anyOrder(p, []string{"-webkit-text-stroke-width", "-webkit-text-stroke-color"}, m, nil)
@@ -383,7 +383,6 @@ func defineShorthands() {
 		return m, anyOrder(p, []string{"flex-direction", "flex-wrap"}, m, nil)
 	})
 	alias("-webkit-flex-flow", "flex-flow")
-	alias("-ms-flex-flow", "flex-flow")
 	reg("flex", []string{"flex-grow", "flex-shrink", "flex-basis"}, func(p *vcur) (tokMap, bool) {
 		m := tokMap{}
 		if k, ok := p.keyword("none", "auto"); ok && p.done() {
@@ -444,7 +443,6 @@ func defineShorthands() {
 		return m, true
 	})
 	alias("-webkit-flex", "flex")
-	alias("-ms-flex", "flex")
 
 	reg("list-style", []string{"list-style-position", "list-style-image", "list-style-type"}, func(p *vcur) (tokMap, bool) {
 		m := tokMap{}
@@ -525,13 +523,11 @@ func defineShorthands() {
 		return m, len(m)+autos > 0 && len(m)+autos <= 2
 	})
 	alias("-webkit-columns", "columns")
-	alias("-moz-columns", "columns")
 
 	reg("white-space", []string{"white-space-collapse", "text-wrap-mode"}, func(p *vcur) (tokMap, bool) {
 		legacy := map[string][2]string{"normal": {"collapse", "wrap"}, "pre": {"preserve", "nowrap"},
 			"nowrap": {"collapse", "nowrap"}, "pre-wrap": {"preserve", "wrap"}, "break-spaces": {"break-spaces", "wrap"},
-			"pre-line": {"preserve-breaks", "wrap"}, "-webkit-nowrap": {"collapse", "nowrap"}, "-moz-pre-wrap": {"preserve", "wrap"},
-			"-o-pre-wrap": {"preserve", "wrap"}}
+			"pre-line": {"preserve-breaks", "wrap"}}
 		save := p.i
 		if id, ok := p.ident(); ok && p.done() {
 			if v, ok := legacy[id]; ok {
@@ -687,13 +683,9 @@ func defineShorthands() {
 
 	reg("transition", []string{"transition-property", "transition-duration", "transition-timing-function", "transition-delay", "transition-behavior"}, expandTransition)
 	alias("-webkit-transition", "transition")
-	alias("-moz-transition", "transition")
-	alias("-o-transition", "transition")
 	reg("animation", []string{"animation-name", "animation-duration", "animation-timing-function", "animation-delay",
 		"animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state"}, expandAnimation)
 	alias("-webkit-animation", "animation")
-	alias("-moz-animation", "animation")
-	alias("-o-animation", "animation")
 
 	reg("grid-row", []string{"grid-row-start", "grid-row-end"}, gridLinePair("grid-row-start", "grid-row-end"))
 	reg("grid-column", []string{"grid-column-start", "grid-column-end"}, gridLinePair("grid-column-start", "grid-column-end"))
@@ -954,7 +946,7 @@ func hasComma(v []ComponentValue) bool {
 }
 
 var systemFonts = map[string]bool{"caption": true, "icon": true, "menu": true, "message-box": true, "small-caption": true, "status-bar": true,
-	"-webkit-small-control": true, "-webkit-control": true, "-apple-system-body": true}
+	"-webkit-small-control": true, "-webkit-control": true, "-webkit-mini-control": true}
 
 func expandFont(p *vcur) (tokMap, bool) {
 	m := tokMap{}
@@ -1508,6 +1500,7 @@ func serializeShorthand(name string, v map[string]string) string {
 		ln := d.longhands
 		return min4(g(propTable[ln[0]].name), g(propTable[ln[1]].name), g(propTable[ln[2]].name), g(propTable[ln[3]].name))
 	case "margin-block", "margin-inline", "padding-block", "padding-inline", "inset-block", "inset-inline",
+		"scroll-margin-block", "scroll-margin-inline", "scroll-padding-block", "scroll-padding-inline",
 		"overflow", "overscroll-behavior", "gap", "place-items", "place-self", "place-content",
 		"border-block-width", "border-inline-width", "border-block-style", "border-inline-style", "border-block-color", "border-inline-color":
 		return min2(g(propTable[d.longhands[0]].name), g(propTable[d.longhands[1]].name))

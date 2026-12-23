@@ -1,0 +1,180 @@
+{
+ "comment": "WPT expectations for css/selectors/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/selectors/parsing/parse-anplusb.html": {
+   "fail": [
+    ":nth-child(  N- 123) should be parsed and serialized correctly",
+    ":nth-child( +n + 7 ) should be parsed and serialized correctly",
+    ":nth-child( 23n\n\n+\n\n123 ) should be parsed and serialized correctly",
+    ":nth-child(+n+3) should be parsed and serialized correctly",
+    ":nth-child(-n\n- 1) should be parsed and serialized correctly",
+    ":nth-child(-n+0) should be parsed and serialized correctly",
+    ":nth-child(1n+0) should be parsed and serialized correctly",
+    ":nth-child(N) should be parsed and serialized correctly",
+    ":nth-child(n+0) should be parsed and serialized correctly",
+    ":nth-child(n- 10) should be parsed and serialized correctly",
+    ":nth-last-child(  N- 123) should be parsed and serialized correctly",
+    ":nth-last-child( +n + 7 ) should be parsed and serialized correctly",
+    ":nth-last-child( 23n\n\n+\n\n123 ) should be parsed and serialized correctly",
+    ":nth-last-child(+n+3) should be parsed and serialized correctly",
+    ":nth-last-child(-n\n- 1) should be parsed and serialized correctly",
+    ":nth-last-child(-n+0) should be parsed and serialized correctly",
+    ":nth-last-child(1n+0) should be parsed and serialized correctly",
+    ":nth-last-child(N) should be parsed and serialized correctly",
+    ":nth-last-child(n+0) should be parsed and serialized correctly",
+    ":nth-last-child(n- 10) should be parsed and serialized correctly",
+    ":nth-last-of-type(  N- 123) should be parsed and serialized correctly",
+    ":nth-last-of-type( +n + 7 ) should be parsed and serialized correctly",
+    ":nth-last-of-type( 23n\n\n+\n\n123 ) should be parsed and serialized correctly",
+    ":nth-last-of-type(+n+3) should be parsed and serialized correctly",
+    ":nth-last-of-type(-n\n- 1) should be parsed and serialized correctly",
+    ":nth-last-of-type(-n+0) should be parsed and serialized correctly",
+    ":nth-last-of-type(1n+0) should be parsed and serialized correctly",
+    ":nth-last-of-type(N) should be parsed and serialized correctly",
+    ":nth-last-of-type(n+0) should be parsed and serialized correctly",
+    ":nth-last-of-type(n- 10) should be parsed and serialized correctly",
+    ":nth-of-type(  N- 123) should be parsed and serialized correctly",
+    ":nth-of-type( +n + 7 ) should be parsed and serialized correctly",
+    ":nth-of-type( 23n\n\n+\n\n123 ) should be parsed and serialized correctly",
+    ":nth-of-type(+n+3) should be parsed and serialized correctly",
+    ":nth-of-type(-n\n- 1) should be parsed and serialized correctly",
+    ":nth-of-type(-n+0) should be parsed and serialized correctly",
+    ":nth-of-type(1n+0) should be parsed and serialized correctly",
+    ":nth-of-type(N) should be parsed and serialized correctly",
+    ":nth-of-type(n+0) should be parsed and serialized correctly",
+    ":nth-of-type(n- 10) should be parsed and serialized correctly"
+   ]
+  },
+  "/css/selectors/parsing/parse-attribute.html": {
+   "fail": [
+    "\"[att$=val]\" should be a valid selector",
+    "\"[att*=val]\" should be a valid selector",
+    "\"[att=val]\" should be a valid selector",
+    "\"[att^=val]\" should be a valid selector",
+    "\"[att|=val]\" should be a valid selector",
+    "\"[att~=val]\" should be a valid selector",
+    "\"[|att]\" should be a valid selector",
+    "\"a[hreflang=fr]\" should be a valid selector"
+   ]
+  },
+  "/css/selectors/parsing/parse-child.html": {
+   "fail": [
+    "\"div ol\u003eli p\" should be a valid selector"
+   ]
+  },
+  "/css/selectors/parsing/parse-class-prefix.tentative.html": {
+   "fail_others": true,
+   "pass": [
+    "\".*\" should be an invalid selector",
+    "\".-*\" should be an invalid selector",
+    "\".foo*\" should be an invalid selector",
+    "\".foo- *\" should be a valid selector",
+    "\".foo-**\" should be an invalid selector",
+    "\":is(.foo-*)\" should be a valid selector"
+   ]
+  },
+  "/css/selectors/parsing/parse-has-class-prefix.tentative.html": {
+   "fail_others": true,
+   "pass": [
+    "\":has(.foo*)\" should be an invalid selector",
+    "\":has(.foo-*, .bar*)\" should be an invalid selector"
+   ]
+  },
+  "/css/selectors/parsing/parse-has-forgiving-selector.html": {
+   "fail": [
+    "\":has(:is(.a, 123))\" should be a valid selector",
+    "\":has(:is(:has(*)))\" should be a valid selector",
+    "\":has(:where(:has(*)))\" should be a valid selector"
+   ]
+  },
+  "/css/selectors/parsing/parse-has-slotted.tentative.html": {
+   "fail_others": true,
+   "pass": [
+    "\"::has-slotted(foo)\" should be an invalid selector",
+    "\":has-slotted()\" should be an invalid selector",
+    "\":has-slotted(0)\" should be an invalid selector",
+    "\":has-slotted(div \u003e span)\" should be an invalid selector"
+   ]
+  },
+  "/css/selectors/parsing/parse-has.html": {
+   "fail": [
+    "\"*|*:has(*)\" should be a valid selector",
+    "\":has(*|*)\" should be a valid selector"
+   ]
+  },
+  "/css/selectors/parsing/parse-heading.html": {
+   "fail": [
+    "\":heading\" should be a valid selector",
+    "\":heading(-1)\" should be a valid selector",
+    "\":heading(0)\" should be a valid selector",
+    "\":heading(0, 1, 2)\" should be a valid selector",
+    "\":heading(0, 1, 2, 3, 4, 5, 6, 7, 8, 9)\" should be a valid selector",
+    "\":heading(2)\" should be a valid selector",
+    "\":heading(99999)\" should be a valid selector",
+    "\"h1:heading\" should be a valid selector",
+    "\"h1:heading(1)\" should be a valid selector",
+    "\"h1:heading(2)\" should be a valid selector"
+   ]
+  },
+  "/css/selectors/parsing/parse-is-where.html": {
+   "fail": [
+    "\"::part(foo):is([attr='value'])\" should be a valid selector",
+    "\"::part(foo):where([attr='value'])\" should be a valid selector",
+    "\":has(:is(:has(.a+.b)))\" should be a valid selector",
+    "\":has(:where(:has(.a+.b)))\" should be a valid selector",
+    "\":host(:is(,,,))\" should be a valid selector",
+    "\":host(:is(.a, .b+.c, .d))\" should be a valid selector",
+    "\":host(:is(div .foo))\" should be a valid selector",
+    "\":host(:where(,,,))\" should be a valid selector",
+    "\":host(:where(.a, .b+.c, .d))\" should be a valid selector",
+    "\":host(:where(div .foo))\" should be a valid selector",
+    "\":is(# C4єанйтж╕/┘ГЁжЮХєа▓┐ЁЭБМєаСеЁЭЖА%=[ямм0)\" should be an invalid selector",
+    "\":is(,,,)\" should be a valid selector",
+    "\":is(::before)\" should be a valid selector",
+    "\":is(::before:HOVER  )\" should be a valid selector",
+    "\":is(::before:HOVER, .a)\" should be a valid selector",
+    "\":where(,,,)\" should be a valid selector",
+    "\":where(::before)\" should be a valid selector",
+    "\":where(::before:HOVER  )\" should be a valid selector",
+    "\":where(::before:HOVER, .a)\" should be a valid selector"
+   ]
+  },
+  "/css/selectors/parsing/parse-is.html": {
+   "fail": [
+    "\":is(:hover,:focus)\" should be a valid selector",
+    "\":is(ul,ol,.list) \u003e [hidden]\" should be a valid selector"
+   ]
+  },
+  "/css/selectors/parsing/parse-not.html": {
+   "fail": [
+    "\"*|*:not(*)\" should be a valid selector",
+    "\":host(:not(.a .b))\" should be an invalid selector",
+    "\":not(*|*)\" should be a valid selector",
+    "\":not([disabled],[selected])\" should be a valid selector"
+   ]
+  },
+  "/css/selectors/parsing/parse-part.html": {
+   "fail": [
+    "\"::part(foo):dir(ltr)\" should be a valid selector",
+    "\"::part(foo):is(nav ul)\" should be a valid selector",
+    "\"::part(foo):is(ul)\" should be a valid selector",
+    "\"::part(foo):lang(en)\" should be a valid selector",
+    "\"::part(foo):where(nav ul)\" should be a valid selector",
+    "\"::part(foo):where(ul)\" should be a valid selector"
+   ]
+  },
+  "/css/selectors/parsing/parse-slotted.html": {
+   "fail": [
+    "\"::slotted(foo):focus\" should be an invalid selector",
+    "\"::slotted(foo):hover\" should be an invalid selector"
+   ]
+  },
+  "/css/selectors/parsing/parse-where.html": {
+   "fail": [
+    "\":where(:hover,:focus)\" should be a valid selector",
+    "\":where(ul,ol,.list) \u003e [hidden]\" should be a valid selector"
+   ]
+  }
+ }
+}

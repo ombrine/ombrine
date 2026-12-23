@@ -200,13 +200,22 @@ func sanitizeBaseline(b float64) float64 {
 }
 
 // widthProp resolves the width property to a border-box width, including
-// the intrinsic keywords. avail (<0: unknown) is used for fit-content.
+// the intrinsic keywords and stretch. avail (<0: unknown) is the margin-box
+// space used for fit-content and stretch.
 func (f *item) widthProp(cbW, avail float64) (float64, bool) {
 	bpH := f.bp.H()
 	if v, ok := fc.Width(f.cs, cbW, bpH); ok {
 		return v, true
 	}
-	switch f.cs.Width.Unit {
+	return f.sizeKeyword(f.cs.Width, cbW, avail)
+}
+
+// sizeKeyword resolves the intrinsic size keywords (min-content,
+// max-content, fit-content) and stretch (-webkit-fill-available,
+// -moz-available) of a width-axis sizing property to a border-box width.
+// avail (<0: unknown) is the margin-box space; stretch fills it.
+func (f *item) sizeKeyword(l css.Length, cbW, avail float64) (float64, bool) {
+	switch l.Unit {
 	case css.UnitMinContent:
 		mn, _ := f.cw(cbW)
 		return mn, true
@@ -218,8 +227,29 @@ func (f *item) widthProp(cbW, avail float64) (float64, bool) {
 			mn, mx := f.cw(cbW)
 			return math.Max(mn, math.Min(avail, mx)), true
 		}
+		if l.Calc == nil {
+			_, mx := f.cw(cbW)
+			return mx, true
+		}
+	case css.UnitStretch:
+		if avail >= 0 {
+			return math.Max(avail, f.bp.H()), true
+		}
 	}
 	return 0, false
+}
+
+// minMaxWidth returns the border-box min-width and max-width, resolving
+// the intrinsic keywords and stretch like widthProp.
+func (f *item) minMaxWidth(cbW, avail float64) (lo, hi float64) {
+	lo, hi = fc.MinMaxWidth(f.cs, cbW, f.bp.H())
+	if v, ok := f.sizeKeyword(f.cs.MinWidth, cbW, avail); ok {
+		lo = v
+	}
+	if v, ok := f.sizeKeyword(f.cs.MaxWidth, cbW, avail); ok {
+		hi = v
+	}
+	return lo, hi
 }
 
 // sanitizeRatio returns a usable aspect ratio or 0.

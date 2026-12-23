@@ -1,0 +1,9 @@
+{
+  "title": "mix-blend-mode inside a z-index stacking context blends only with that context's transparent backdrop; without a stacking context it blends with the page (Leaflet 1.9 tiles use plus-lighter)",
+  "source": "dogfood reduction (openstreetmap.org map tiles invisible)",
+  "probes": [
+    {"paint": "#808080", "note": "squares 1-3 stay grey: bbox [20,20,480,120]"},
+    {"paint": "#80ff80", "note": "square 4 (z-index:auto, no stacking context) blends with the green"},
+    {"pixels": true, "clip": [0, 0, 760, 160]}
+  ]
+}

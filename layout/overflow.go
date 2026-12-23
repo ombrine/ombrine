@@ -20,6 +20,12 @@ func (t *Tree) computeOverflow() {
 	ov := overflowOf(root, 0)
 	cvw, cvh := t.clientVP()
 	t.docW = math.Max(cvw, root.X+ov.x1)
+	if root.Style.Direction == css.DirectionRtl && root.vert == vertNone {
+		// an RTL viewport scrolls towards the left: overflow past its
+		// right (start) edge is unreachable, not scrollable (TODO: left
+		// overflow, negative scroll offsets)
+		t.docW = cvw
+	}
 	t.docH = math.Max(cvh, root.Y+ov.y1)
 	t.docW = math.Min(t.docW, fc.MaxSize)
 	t.docH = math.Min(t.docH, fc.MaxSize)
@@ -179,12 +185,15 @@ func (t *Tree) SetScroll(n *dom.Node, x, y float64) {
 	if t == nil {
 		return
 	}
-	if n == nil || (t.doc != nil && (n == t.doc.DocumentElement() || (n == t.doc.Body() && t.Root != nil && !t.Root.isScrollContainerBody()))) {
+	b := t.boxOf[n]
+	if n == nil || (t.doc != nil && (n == t.doc.DocumentElement() ||
+		// quirks mode: body is the scrolling element, unless it is its
+		// own scroll container (its overflow was not propagated)
+		n == t.doc.Body() && t.doc.Mode == dom.Quirks && (b == nil || !b.isScrollContainer()))) {
 		t.scrollX, t.scrollY = x, y
 		t.clampViewportScroll()
 		return
 	}
-	b := t.boxOf[n]
 	if b == nil || !b.isScrollContainer() || b.Parent == nil {
 		return
 	}
@@ -192,9 +201,16 @@ func (t *Tree) SetScroll(n *dom.Node, x, y float64) {
 	b.clampScroll()
 }
 
-// isScrollContainerBody reports whether body is its own scroll container
-// (the root has non-visible overflow so body's overflow is not propagated).
-func (b *Box) isScrollContainerBody() bool { return false }
+// IsScrollContainer reports whether n's box is a scroll container of its
+// own (false for the root and for a body whose overflow was propagated to
+// the viewport).
+func (t *Tree) IsScrollContainer(n *dom.Node) bool {
+	if t == nil || n == nil {
+		return false
+	}
+	b := t.boxOf[n]
+	return b != nil && b.Parent != nil && b.isScrollContainer()
+}
 
 // ScrollPosition returns the current scroll offset of n (nil: viewport).
 func (t *Tree) ScrollPosition(n *dom.Node) (x, y float64) {
@@ -267,6 +283,17 @@ func (t *Tree) stickyOffset(b *Box) (float64, float64) {
 	p := b.Parent
 	if p == nil {
 		return 0, 0
+	}
+	switch b.kind {
+	case kindRow, kindRowGroup, kindCell:
+		// table-internal boxes: the containing block is the table grid
+		// box, so a sticky header row stays for the whole table
+		for i := 0; p != nil && p.kind != kindTable && i < 4; i++ {
+			p = p.Parent
+		}
+		if p == nil {
+			return 0, 0
+		}
 	}
 	// containing block content box (absolute)
 	cbx0, cby0 := p.ax+p.contentX(), p.ay+p.contentY()

@@ -130,7 +130,8 @@ type dlBuilder struct {
 	rootSp   *spatial
 	fixedSp  *spatial
 	outlines []*Box
-	canvasBg *Box // box whose background was propagated to the canvas
+	outlined map[*Box]bool // non-layer inline boxes whose outline is recorded
+	canvasBg *Box          // box whose background was propagated to the canvas
 }
 
 func (t *Tree) buildDisplayList() {
@@ -210,7 +211,7 @@ func isStackingContext(b *Box) bool {
 	if !cs.ZIndex.Auto && b.Parent != nil && (b.Parent.kind == kindFlex || b.Parent.kind == kindGrid) {
 		return true
 	}
-	if cs.Contain&css.ContainPaint != 0 {
+	if cs.Contain&css.ContainPaint != 0 || cs.ContentVisibility != css.ContentVisibilityVisible && b.kind != kindInline {
 		return true
 	}
 	for _, w := range cs.WillChange {
@@ -244,10 +245,13 @@ func (db *dlBuilder) assign() {
 	root := t.Root
 	type entry struct{ b *Box }
 	stack := []*Box{root}
+	scs := []*Box{nil} // nearest ancestor stacking context of each stack entry
 	for len(stack) > 0 {
 		t.tick()
 		b := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
+		scAnc := scs[len(scs)-1]
+		scs = scs[:len(scs)-1]
 		var baseSp *spatial
 		var baseClip *clipNode
 		px, py := 0.0, 0.0
@@ -275,6 +279,16 @@ func (db *dlBuilder) assign() {
 		}
 		b.ax, b.ay = px+b.X, py+b.Y
 		b.sc = isStackingContext(b)
+		b.isoGroup = false
+		if b.Style.MixBlendMode != css.BlendModeNormal && b.kind != kindText {
+			// CSS Compositing 1 §3: every stacking context is an isolated
+			// group, so a blend mode only mixes with the content of the
+			// nearest ancestor stacking context (the root's group is the
+			// canvas itself)
+			if scAnc != nil && scAnc.Parent != nil {
+				scAnc.isoGroup = true
+			}
+		}
 		b.sp, b.clip = baseSp, baseClip
 		if b.Style.Position == css.PositionSticky {
 			b.sp = &spatial{kind: spSticky, parent: b.sp, box: b, t: t}
@@ -317,11 +331,17 @@ func (db *dlBuilder) assign() {
 			m := geom.Translate(b.ax, b.ay).Mul(b.vmat).Mul(geom.Translate(-b.ax, -b.ay))
 			b.csp = &spatial{kind: spTransform, parent: b.csp, m: m, t: t}
 		}
+		kidSC := scAnc
+		if b.sc {
+			kidSC = b
+		}
 		for i := len(b.Kids) - 1; i >= 0; i-- {
 			stack = append(stack, b.Kids[i])
+			scs = append(scs, kidSC)
 		}
 		if b.marker != nil {
 			stack = append(stack, b.marker)
+			scs = append(scs, kidSC)
 		}
 	}
 	_ = entry{}
@@ -396,6 +416,27 @@ func contentBoxClip(b *Box) (geom.Rect, gfx.CornerRadii) {
 }
 
 func borderRect(b *Box) geom.Rect { return geom.RectXYWH(b.ax, b.ay, b.W, b.H) }
+
+func hasOutline(b *Box) bool {
+	return b.Style.OutlineWidth > 0 && b.Style.OutlineStyle != css.BorderStyleNone
+}
+
+// outlineRect is the rect an outline item is culled by: the border box, or
+// for an inline box the union of its fragments (painted per fragment).
+func outlineRect(b *Box) geom.Rect {
+	if b.kind != kindInline {
+		return borderRect(b)
+	}
+	rs := inlineRects(b)
+	if len(rs) == 0 {
+		return borderRect(b)
+	}
+	u := rs[0]
+	for _, r := range rs[1:] {
+		u = u.Union(r)
+	}
+	return u
+}
 
 // ---------------------------------------------------------------------------
 // painting order
@@ -494,7 +535,7 @@ func (db *dlBuilder) paintSC(sc *Box) {
 		db.paintSC(b)
 	}
 	for _, b := range db.outlines {
-		db.emit(ditem{kind: dOutline, box: b, sp: b.sp, clip: b.clip, rect: borderRect(b)})
+		db.emit(ditem{kind: dOutline, box: b, sp: b.sp, clip: b.clip, rect: outlineRect(b)})
 	}
 	db.outlines = savedOutlines
 	if effect {
@@ -511,7 +552,7 @@ func (db *dlBuilder) pushEffects(b *Box) bool {
 	blend := blendOp(cs.MixBlendMode)
 	masked := b.kind != kindInline && b.kind != kindText && (cs.ClipPath.Kind == css.ShapeURL || cs.MaskLayers() != nil)
 	clipped := cs.ClipPath.Kind != css.ShapeNone && b.kind != kindInline && b.kind != kindText
-	if op >= 1 && blend == gfx.SourceOver && len(cs.Filter) == 0 && cs.Isolation != css.IsolationIsolate && !masked && !clipped {
+	if op >= 1 && blend == gfx.SourceOver && len(cs.Filter) == 0 && cs.Isolation != css.IsolationIsolate && !masked && !clipped && !b.isoGroup {
 		return false
 	}
 	db.emit(ditem{kind: dPush, box: b, sp: b.sp, clip: b.clip, opacity: math.Min(op, 1), blend: blend, filters: cs.Filter, rect: borderRect(b), mask: masked})
@@ -712,6 +753,15 @@ func (db *dlBuilder) lineFrags(root *Box, owner *Box, sp *spatial, clip *clipNod
 				db.paintPseudo(c)
 			case fragBox:
 				b := fr.box
+				if !isLayer(b) && hasOutline(b) && visible(b) && !db.outlined[b] {
+					// plain inline boxes paint with their lines: record
+					// the outline once, around all of its fragments
+					if db.outlined == nil {
+						db.outlined = map[*Box]bool{}
+					}
+					db.outlined[b] = true
+					db.outlines = append(db.outlines, b)
+				}
 				ox, oy := b.ax, b.ay
 				db.emit(ditem{kind: dInlineBox, box: b, sp: b.csp, clip: b.cclip, fr: fr, ox: ox, oy: oy,
 					rect: geom.RectXYWH(ox+fr.x, oy+fr.y, fr.w, fr.h), hit: hittable(b)})

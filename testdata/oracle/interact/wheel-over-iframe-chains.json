@@ -1,0 +1,34 @@
+{
+  "title": "A wheel scroll over an iframe with nothing to scroll scrolls the page; over a scrollable iframe it scrolls the frame",
+  "source": "dogfood news: bbc.com article, the wheel over a 970x250 ad iframe scrolled nothing, rewritten",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "until",
+      "cond": "FL().contentDocument&&FL().contentDocument.readyState==='complete'&&FL().contentDocument.body"
+    },
+    {
+      "do": "wheel",
+      "sel": "#ad",
+      "dy": 100
+    },
+    {
+      "do": "frames",
+      "n": 4
+    },
+    {
+      "do": "wheel",
+      "sel": "#long",
+      "dy": 100
+    },
+    {
+      "do": "frames",
+      "n": 4
+    }
+  ],
+  "probes": [
+    {
+      "js": "[scrollY, FL().contentWindow.scrollY]"
+    }
+  ]
+}

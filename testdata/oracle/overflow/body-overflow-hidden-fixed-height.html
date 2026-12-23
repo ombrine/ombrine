@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>body height + overflow hidden is propagated</title>
+<style>
+body { margin: 0; height: 600px; overflow: hidden; }
+.tall { height: 2000px; background: #def; }
+</style></head>
+<body><div class="tall" id="t"></div>
+<script>
+window.R = {
+  docSH: document.documentElement.scrollHeight,
+  bodySH: document.body.scrollHeight,
+  bodyCH: document.body.clientHeight
+};
+window.scrollTo(0, 700);
+R.scrollY = window.scrollY;
+</script>
+</body></html>

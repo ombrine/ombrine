@@ -47,6 +47,9 @@ func (s Style) String() string {
 type Metrics struct {
 	Ascent, Descent, LineGap float64
 	XHeight, CapHeight       float64
+	// HasXHeight / HasCapHeight: the heights come from the font (OS/2),
+	// not the 0.5 / 0.7 defaults
+	HasXHeight, HasCapHeight bool
 	UnderlinePosition        float64
 	UnderlineThickness       float64
 	StrikeoutPosition        float64
@@ -289,9 +292,11 @@ func (f *sfntFace) computeMetrics(meta *fontMeta) Metrics {
 	}
 	if meta.XHeight > 0 {
 		m.XHeight = float64(meta.XHeight) / f.upem
+		m.HasXHeight = true
 	}
 	if meta.CapHeight > 0 {
 		m.CapHeight = float64(meta.CapHeight) / f.upem
+		m.HasCapHeight = true
 	}
 	if !(m.XHeight > 0) {
 		m.XHeight = 0.5

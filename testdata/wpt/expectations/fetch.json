@@ -1,0 +1,454 @@
+{
+ "comment": "WPT expectations for fetch/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/fetch/api/basic/conditional-get.any.html": {
+   "fail": [
+    "Testing conditional GET with ETags"
+   ]
+  },
+  "/fetch/api/basic/conditional-get.any.worker.html": {
+   "fail": [
+    "Testing conditional GET with ETags"
+   ]
+  },
+  "/fetch/api/basic/error-after-response.any.html": {
+   "fail": [
+    "Response reader closed promise should reject after a network error happening after resolving fetch promise",
+    "Response reader read() promise should reject after a network error happening after resolving fetch promise"
+   ]
+  },
+  "/fetch/api/basic/error-after-response.any.worker.html": {
+   "fail": [
+    "Response reader closed promise should reject after a network error happening after resolving fetch promise",
+    "Response reader read() promise should reject after a network error happening after resolving fetch promise"
+   ]
+  },
+  "/fetch/api/basic/fetch-in-popup-from-iframe.html": {
+   "fail": [
+    "Fetch from initial empty document in popup opened from iframe"
+   ]
+  },
+  "/fetch/api/basic/header-value-combining.any.html": {
+   "fail": [
+    "response.headers.get('content-length') expects 0, 0",
+    "response.headers.get('heya') expects , \u000b\f, 1, , , 2"
+   ]
+  },
+  "/fetch/api/basic/header-value-combining.any.worker.html": {
+   "fail": [
+    "response.headers.get('content-length') expects 0, 0",
+    "response.headers.get('heya') expects , \u000b\f, 1, , , 2"
+   ]
+  },
+  "/fetch/api/basic/integrity.sub.any.html": {
+   "fail": [
+    "CORS invalid integrity",
+    "Invalid integrity",
+    "Multiple integrities: both are invalid",
+    "Multiple integrities: invalid stronger than valid",
+    "SHA-* integrity for opaque response"
+   ]
+  },
+  "/fetch/api/basic/integrity.sub.any.worker.html": {
+   "fail": [
+    "CORS invalid integrity",
+    "Invalid integrity",
+    "Multiple integrities: both are invalid",
+    "Multiple integrities: invalid stronger than valid",
+    "SHA-* integrity for opaque response"
+   ]
+  },
+  "/fetch/api/basic/keepalive.any.html": {
+   "fail": [
+    "[keepalive] simple GET request on 'pagehide' [no payload]",
+    "[keepalive] simple GET request on 'unload' [no payload]",
+    "[keepalive] simple POST request on 'pagehide' [no payload]",
+    "[keepalive] simple POST request on 'unload' [no payload]",
+    "simple keepalive test for web workers"
+   ]
+  },
+  "/fetch/api/basic/mediasource.window.html": {
+   "fail": [
+    "Cannot fetch blob: URL from a MediaSource"
+   ]
+  },
+  "/fetch/api/basic/request-headers-case.any.html": {
+   "fail": [
+    "Multiple headers with the same name, different case (THIS-IS-A-TEST first)",
+    "Multiple headers with the same name, different case (THIS-is-A-test first)"
+   ]
+  },
+  "/fetch/api/basic/request-headers-case.any.worker.html": {
+   "fail": [
+    "Multiple headers with the same name, different case (THIS-IS-A-TEST first)",
+    "Multiple headers with the same name, different case (THIS-is-A-test first)"
+   ]
+  },
+  "/fetch/api/basic/response-null-body.any.html": {
+   "fail": [
+    "Response.body is null for responses with status=205 (method=GET)",
+    "Response.body is null for responses with status=205 (method=OPTIONS)",
+    "Response.body is null for responses with status=205 (method=POST)"
+   ]
+  },
+  "/fetch/api/basic/response-null-body.any.worker.html": {
+   "fail": [
+    "Response.body is null for responses with status=205 (method=GET)",
+    "Response.body is null for responses with status=205 (method=OPTIONS)",
+    "Response.body is null for responses with status=205 (method=POST)"
+   ]
+  },
+  "/fetch/api/basic/scheme-about.any.html": {
+   "fail": [
+    "Fetching about:blank with method GET is KO",
+    "Fetching about:blank with method POST is KO",
+    "Fetching about:blank with method PUT is KO",
+    "Fetching about:blank with range header does not affect behavior"
+   ]
+  },
+  "/fetch/api/basic/scheme-about.any.worker.html": {
+   "fail": [
+    "Fetching about:blank with method GET is KO",
+    "Fetching about:blank with method POST is KO",
+    "Fetching about:blank with method PUT is KO",
+    "Fetching about:blank with range header does not affect behavior"
+   ]
+  },
+  "/fetch/api/basic/scheme-blob.sub.any.html": {
+   "fail": [
+    "Blob content is not sniffed for a content type [image/png]",
+    "Blob content is not sniffed for a content type [text/xml]",
+    "Blob.slice should not sniff the content for a content type",
+    "Fetching URL.createObjectURL(empty_blob) is OK",
+    "Fetching URL.createObjectURL(empty_type_blob) is OK",
+    "Fetching URL.createObjectURL(invalid_type_blob) is OK",
+    "Set content type to the empty string for slice with invalid content type",
+    "Set content type to the empty string for slice with no content type "
+   ]
+  },
+  "/fetch/api/basic/scheme-blob.sub.any.worker.html": {
+   "fail": [
+    "Blob content is not sniffed for a content type [image/png]",
+    "Blob content is not sniffed for a content type [text/xml]",
+    "Blob.slice should not sniff the content for a content type",
+    "Fetching URL.createObjectURL(empty_blob) is OK",
+    "Fetching URL.createObjectURL(empty_type_blob) is OK",
+    "Fetching URL.createObjectURL(invalid_type_blob) is OK",
+    "Set content type to the empty string for slice with invalid content type",
+    "Set content type to the empty string for slice with no content type "
+   ]
+  },
+  "/fetch/api/basic/scheme-data.any.html": {
+   "fail": [
+    "Fetching [HEAD] data:,response%27s%20body is OK"
+   ]
+  },
+  "/fetch/api/basic/scheme-data.any.worker.html": {
+   "fail": [
+    "Fetching [HEAD] data:,response%27s%20body is OK"
+   ]
+  },
+  "/fetch/api/basic/status.h2.any.html": {
+   "fail": [
+    "statusText over H2 for status 200 should be the empty string",
+    "statusText over H2 for status 400 should be the empty string",
+    "statusText over H2 for status 404 should be the empty string",
+    "statusText over H2 for status 410 should be the empty string",
+    "statusText over H2 for status 500 should be the empty string",
+    "statusText over H2 for status 502 should be the empty string"
+   ]
+  },
+  "/fetch/api/basic/status.h2.any.worker.html": {
+   "fail": [
+    "statusText over H2 for status 200 should be the empty string",
+    "statusText over H2 for status 400 should be the empty string",
+    "statusText over H2 for status 404 should be the empty string",
+    "statusText over H2 for status 410 should be the empty string",
+    "statusText over H2 for status 500 should be the empty string",
+    "statusText over H2 for status 502 should be the empty string"
+   ]
+  },
+  "/fetch/api/basic/stream-response.any.html": {
+   "fail": [
+    "Stream response's body when content-type is not present",
+    "Stream response's body when content-type is present"
+   ]
+  },
+  "/fetch/api/basic/stream-response.any.worker.html": {
+   "fail": [
+    "Stream response's body when content-type is not present",
+    "Stream response's body when content-type is present"
+   ]
+  },
+  "/fetch/api/headers/header-forbidden-compression-dictionary.tentative.any.html": {
+   "fail": [
+    "Available-Dictionary is a forbidden request header name",
+    "Dictionary-ID is a forbidden request header name"
+   ]
+  },
+  "/fetch/api/headers/header-forbidden-compression-dictionary.tentative.any.worker.html": {
+   "fail": [
+    "Available-Dictionary is a forbidden request header name",
+    "Dictionary-ID is a forbidden request header name"
+   ]
+  },
+  "/fetch/api/headers/header-setcookie.any.html": {
+   "fail": [
+    "Headers iterator is correctly updated with set-cookie changes",
+    "Headers iterator is correctly updated with set-cookie changes #2"
+   ]
+  },
+  "/fetch/api/headers/header-setcookie.any.worker.html": {
+   "fail": [
+    "Headers iterator is correctly updated with set-cookie changes",
+    "Headers iterator is correctly updated with set-cookie changes #2"
+   ]
+  },
+  "/fetch/api/headers/header-values-normalize.any.html": {
+   "fail_others": true,
+   "pass": [
+    "XMLHttpRequest with value %00",
+    "XMLHttpRequest with value %09",
+    "XMLHttpRequest with value %0A",
+    "XMLHttpRequest with value %0D",
+    "XMLHttpRequest with value %20",
+    "fetch() with value %00",
+    "fetch() with value %09",
+    "fetch() with value %0A",
+    "fetch() with value %0D",
+    "fetch() with value %20"
+   ]
+  },
+  "/fetch/api/headers/header-values-normalize.any.worker.html": {
+   "fail_others": true,
+   "pass": [
+    "fetch() with value %00",
+    "fetch() with value %09",
+    "fetch() with value %0A",
+    "fetch() with value %0D",
+    "fetch() with value %20"
+   ]
+  },
+  "/fetch/api/headers/header-values.any.html": {
+   "fail": [
+    "XMLHttpRequest with all valid values",
+    "fetch() with all valid values"
+   ]
+  },
+  "/fetch/api/headers/header-values.any.worker.html": {
+   "fail": [
+    "fetch() with all valid values"
+   ]
+  },
+  "/fetch/api/headers/headers-basic.any.html": {
+   "fail": [
+    "Appending a value pair during iteration causes it to be reached during iteration",
+    "Check entries method",
+    "Check keys method",
+    "Check values method",
+    "Create headers with existing headers with custom iterator",
+    "Iteration skips elements removed while iterating",
+    "Prepending a value pair before the current element position causes it to be skipped during iteration and adds the current element a second time",
+    "Removing elements already iterated over causes an element to be skipped during iteration"
+   ]
+  },
+  "/fetch/api/headers/headers-basic.any.worker.html": {
+   "fail": [
+    "Appending a value pair during iteration causes it to be reached during iteration",
+    "Check entries method",
+    "Check keys method",
+    "Check values method",
+    "Create headers with existing headers with custom iterator",
+    "Iteration skips elements removed while iterating",
+    "Prepending a value pair before the current element position causes it to be skipped during iteration and adds the current element a second time",
+    "Removing elements already iterated over causes an element to be skipped during iteration"
+   ]
+  },
+  "/fetch/api/headers/headers-record.any.html": {
+   "fail": [
+    "Basic operation with Symbol keys",
+    "Correct operation ordering with non-enumerable properties",
+    "Correct operation ordering with two properties",
+    "Correct operation ordering with two properties one of which has an invalid name",
+    "Correct operation ordering with two properties one of which has an invalid value",
+    "Correct operation ordering with undefined descriptors",
+    "Operation with non-enumerable Symbol keys"
+   ]
+  },
+  "/fetch/api/headers/headers-record.any.worker.html": {
+   "fail": [
+    "Basic operation with Symbol keys",
+    "Correct operation ordering with non-enumerable properties",
+    "Correct operation ordering with two properties",
+    "Correct operation ordering with two properties one of which has an invalid name",
+    "Correct operation ordering with two properties one of which has an invalid value",
+    "Correct operation ordering with undefined descriptors",
+    "Operation with non-enumerable Symbol keys"
+   ]
+  },
+  "/fetch/api/request/destination/fetch-destination-frame.https.html": {
+   "fail": [
+    "Initialize global state",
+    "frame fetches with a \"frame\" Request.destination"
+   ]
+  },
+  "/fetch/api/request/destination/fetch-destination-iframe.https.html": {
+   "fail": [
+    "Initialize global state",
+    "iframe fetches with a \"iframe\" Request.destination"
+   ]
+  },
+  "/fetch/api/request/destination/fetch-destination-no-load-event.https.html": {
+   "fail_others": true
+  },
+  "/fetch/api/request/destination/fetch-destination-prefetch.https.html": {
+   "fail": [
+    "HTMLLinkElement with rel=prefetch fetches with an empty string Request.destination",
+    "Initialize global state"
+   ]
+  },
+  "/fetch/api/request/destination/fetch-destination-worker.https.html": {
+   "fail": [
+    "DedicatedWorker fetches with a \"worker\" Request.destination",
+    "Initialize global state",
+    "SharedWorker fetches with a \"sharedworker\" Request.destination"
+   ]
+  },
+  "/fetch/api/request/destination/fetch-destination.https.html": {
+   "fail_others": true
+  },
+  "/fetch/api/request/multi-globals/construct-in-detached-frame.window.html": {
+   "fail": [
+    "creating a request from another request in a detached realm should work"
+   ]
+  },
+  "/fetch/api/request/request-bad-port.any.html": {
+   "fail": [
+    "Request on a port that is not bad should succeed through the proxy."
+   ]
+  },
+  "/fetch/api/request/request-bad-port.any.worker.html": {
+   "fail": [
+    "Request on a port that is not bad should succeed through the proxy."
+   ]
+  },
+  "/fetch/api/request/request-constructor-init-body-override.any.html": {
+   "fail": [
+    "Check that the body of a new request can be overridden when created from an existing Request object"
+   ]
+  },
+  "/fetch/api/request/request-constructor-init-body-override.any.worker.html": {
+   "fail": [
+    "Check that the body of a new request can be overridden when created from an existing Request object"
+   ]
+  },
+  "/fetch/api/request/request-consume-empty.any.html": {
+   "fail": [
+    "Consume empty FormData request body as text"
+   ]
+  },
+  "/fetch/api/request/request-consume-empty.any.worker.html": {
+   "fail": [
+    "Consume empty FormData request body as text"
+   ]
+  },
+  "/fetch/api/request/request-disturbed.any.html": {
+   "fail": [
+    "Check creating a new request with a new body from a disturbed request",
+    "Input request used for creating new request became disturbed"
+   ]
+  },
+  "/fetch/api/request/request-disturbed.any.worker.html": {
+   "fail": [
+    "Check creating a new request with a new body from a disturbed request",
+    "Input request used for creating new request became disturbed"
+   ]
+  },
+  "/fetch/api/request/request-init-priority.any.html": {
+   "fail": [
+    "fetch() with an invalid priority returns a rejected promise with a TypeError",
+    "new Request() throws a TypeError if any of RequestInit's members' values are invalid"
+   ]
+  },
+  "/fetch/api/request/request-init-priority.any.worker.html": {
+   "fail": [
+    "fetch() with an invalid priority returns a rejected promise with a TypeError",
+    "new Request() throws a TypeError if any of RequestInit's members' values are invalid"
+   ]
+  },
+  "/fetch/api/request/request-init-stream.any.html": {
+   "fail": [
+    "Constructing a Request with a Request on which body.getReader() is called",
+    "Constructing a Request with a Request on which body.getReader().read() is called",
+    "Constructing a Request with a Request on which read() and releaseLock() are called"
+   ]
+  },
+  "/fetch/api/request/request-init-stream.any.worker.html": {
+   "fail": [
+    "Constructing a Request with a Request on which body.getReader() is called",
+    "Constructing a Request with a Request on which body.getReader().read() is called",
+    "Constructing a Request with a Request on which read() and releaseLock() are called"
+   ]
+  },
+  "/fetch/api/request/request-keepalive-quota.html?include=fast": {
+   "fail": [
+    "A Keep-Alive fetch() with a body over the Quota Limit should reject."
+   ]
+  },
+  "/fetch/api/request/request-keepalive-quota.html?include=slow-2": {
+   "fail": [
+    "A Keep-Alive fetch() should return only its allocated Quota upon promise resolution."
+   ]
+  },
+  "/fetch/api/request/request-keepalive-quota.html?include=slow-3": {
+   "fail": [
+    "A Keep-Alive fetch() should not be allowed if the Quota is used up."
+   ]
+  },
+  "/fetch/api/request/request-reset-attributes.https.html": {
+   "fail": [
+    "Request.isHistoryNavigation is reset with non-empty RequestInit",
+    "Request.isReloadNavigation is reset with non-empty RequestInit",
+    "Request.mode is reset with non-empty RequestInit when it's \"navigate\""
+   ]
+  },
+  "/fetch/api/response/multi-globals/url-parsing.html": {
+   "fail": [
+    "should parse the redirect Location URL relative to the current settings object"
+   ]
+  },
+  "/fetch/api/response/response-arraybuffer-realm.window.html": {
+   "fail": [
+    "realm of the ArrayBuffer from Response arrayBuffer()"
+   ]
+  },
+  "/fetch/api/response/response-blob-realm.any.html": {
+   "fail": [
+    "realm of the Uint8Array from Response bytes()"
+   ]
+  },
+  "/fetch/api/response/response-consume-empty.any.html": {
+   "fail": [
+    "Consume empty FormData response body as text"
+   ]
+  },
+  "/fetch/api/response/response-consume-empty.any.worker.html": {
+   "fail": [
+    "Consume empty FormData response body as text"
+   ]
+  },
+  "/fetch/api/response/response-consume.html": {
+   "fail": [
+    "Consume response's body: from URLSearchParams to blob",
+    "Consume response's body: from text with correct multipart type to formData with BOM"
+   ]
+  },
+  "/fetch/api/response/response-form-data.html": {
+   "fail": [
+    "Validate buggy form data - boundary",
+    "Validate buggy form data - cr3"
+   ]
+  }
+ }
+}

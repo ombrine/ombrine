@@ -9,6 +9,7 @@ import (
 	"browser/dom"
 	"browser/gfx/text"
 	"browser/internal/geom"
+	"browser/layout"
 	"browser/platform"
 )
 
@@ -452,13 +453,14 @@ func (ds *docState) caretRect(n *dom.Node, g fieldGeom, r []rune, i int) geom.Re
 	}
 	x := g.content.Min.X
 	full := g.measure(string(r))
-	switch g.align {
-	case css.TextAlignCenter:
-		x += (g.content.W() - full) / 2
-	case css.TextAlignRight, css.TextAlignEnd:
-		x += g.content.W() - full
+	x += layout.FieldAlignOffset(g.cs, g.content.W()-full) // as layout paints it
+	if g.cs.Direction == css.DirectionRtl {
+		// RTL line: logical index 0 at the right end (mixed-direction
+		// text is approximated as all RTL)
+		x += full - g.measure(string(r[:i]))
+	} else {
+		x += g.measure(string(r[:i]))
 	}
-	x += g.measure(string(r[:i]))
 	top := g.content.Min.Y + (g.content.H()-(g.asc+g.desc))/2
 	return geom.RectXYWH(x, top, 1, g.asc+g.desc)
 }
@@ -521,6 +523,9 @@ func (ds *docState) caretFromPoint(n *dom.Node) (int, bool) {
 		return nearestIndex(&g, r, lo, hi, x), true
 	}
 	base := ds.caretRect(n, g, ds.syncEdit(n), 0).Min.X
+	if g.cs.Direction == css.DirectionRtl {
+		return nearestIndex(&g, r, lo, hi, base-x), true
+	}
 	return nearestIndex(&g, r, lo, hi, x-base), true
 }
 
@@ -545,4 +550,90 @@ func nearestIndex(g *fieldGeom, r []rune, lo, hi int, x float64) int {
 		prev = w
 	}
 	return best
+}
+
+// ---------------------------------------------------------------------------
+// Selection API bridge (webapi.TextSelectionHost): while a text control is
+// being edited its selection is the engine's caret/anchor; script reads it
+// through selectionStart/End and sets it with setSelectionRange/select().
+
+// selection16 returns the selection as UTF-16 offsets and a direction.
+func (in *inputState) selection16(r []rune) (start, end int, dir string) {
+	a, b := in.selection()
+	dir = "none"
+	switch {
+	case in.anchor < in.caret:
+		dir = "forward"
+	case in.anchor > in.caret:
+		dir = "backward"
+	}
+	return runeToUTF16(r, a), runeToUTF16(r, b), dir
+}
+
+// editDoc returns the document state of this page owning n's document
+// (scripts may reach a same-origin frame's controls).
+func (h *host) editDoc(n *dom.Node) *docState {
+	if n == nil || h.ds == nil {
+		return nil
+	}
+	if n.OwnerDocument == h.ds.doc {
+		return h.ds
+	}
+	for _, d := range h.ds.p.allDocs() {
+		if d.doc == n.OwnerDocument {
+			return d
+		}
+	}
+	return nil
+}
+
+func (h *host) TextControlSelection(n *dom.Node) (int, int, string, bool) {
+	ds := h.editDoc(n)
+	if ds == nil || ds.unloaded || n != ds.in.editNode || ds.doc.Focused() != n {
+		return 0, 0, "", false
+	}
+	r := ds.syncEdit(n)
+	a, b, dir := ds.in.selection16(r)
+	return a, b, dir, true
+}
+
+func (h *host) SetTextControlSelection(n *dom.Node, start, end int, dir string) {
+	ds := h.editDoc(n)
+	if ds == nil || ds.unloaded || n != ds.in.editNode || ds.doc.Focused() != n {
+		return
+	}
+	r := ds.syncEdit(n)
+	a, b := utf16ToRune(r, start), utf16ToRune(r, end)
+	if b < a {
+		a = b
+	}
+	if dir == "backward" {
+		ds.in.anchor, ds.in.caret = b, a
+	} else {
+		ds.in.anchor, ds.in.caret = a, b
+	}
+	ds.in.blinkStart = time.Now()
+	ds.p.dirty = true
+}
+
+// selectionStore is implemented by the webapi window.
+type selectionStore interface {
+	StoreTextControlSelection(n *dom.Node, start, end int, dir string)
+}
+
+// storeEditSelection hands the caret of the edited control to the script
+// window before the engine stops editing it (blur), so selectionStart
+// keeps reporting it.
+func (ds *docState) storeEditSelection() {
+	n := ds.in.editNode
+	if n == nil || !isTextControl(n) {
+		return
+	}
+	st, ok := ds.win.(selectionStore)
+	if !ok {
+		return
+	}
+	r := ds.syncEdit(n)
+	a, b, dir := ds.in.selection16(r)
+	st.StoreTextControlSelection(n, a, b, dir)
 }

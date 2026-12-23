@@ -70,7 +70,7 @@ func TestPointerMoveBurstThenClickConsentBanner(t *testing.T) {
 	tp.SendInput(platform.MouseEvent{X: 300, Y: 50, Kind: platform.MouseMove})
 	tp.SendInput(platform.MouseEvent{X: 310, Y: 60, Kind: platform.MouseMove})
 	tp.Page.mu.Lock()
-	queued := len(tp.Page.queue)
+	queued := tp.Page.queue.len()
 	tp.Page.mu.Unlock()
 	close(release)
 	<-done

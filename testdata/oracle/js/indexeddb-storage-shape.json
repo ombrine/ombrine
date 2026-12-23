@@ -1,0 +1,10 @@
+{
+  "title": "IndexedDB and StorageManager: interface shape, databases(), estimate() types",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.ifaces"},
+    {"js": "R.proto"},
+    {"js": "R.shape"}
+  ]
+}

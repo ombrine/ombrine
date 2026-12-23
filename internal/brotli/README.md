@@ -13,3 +13,8 @@ rather than moved while other agents own gfx/text.
 fixes to either copy must be applied to both (`diff -r` the two directories;
 only this README and the package doc comment differ, plus the extra
 known-answer/fuzz tests in this copy).
+
+**Independent review (Neon), 2026-12-23:** no decoder defects found. Both copies now
+reserve each meta-block's output up front (doubling capped at `maxSize`), so the total
+allocated across reallocations stays under 2x the output instead of append's ~5x; this
+was part of the WOFF2 size finding (see gfx/TODO.md).

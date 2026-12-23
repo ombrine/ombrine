@@ -919,7 +919,7 @@ func (b *basicFontHost) tryFrom(f *basicFace, i int) {
 		}
 		next := i + 1
 		req := secfetch.Request{URL: u, Dest: netload.DestFont, Mode: secfetch.CORS, Origin: w.effOrigin(),
-			Initiator: w.host.BaseURL()}
+			Initiator: w.host.BaseURL(), InitiatorAddressSpace: w.addrSpace()}
 		ld := w.host.Loader()
 		finish := func(ok bool) {
 			w.host.PostTask("networking", func() {

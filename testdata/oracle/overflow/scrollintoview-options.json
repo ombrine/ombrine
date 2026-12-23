@@ -1,0 +1,78 @@
+{
+  "title": "scrollIntoView aligns block/inline start|center|end|nearest in every scroll container ancestor (nested, overflow:hidden, viewport), honours scroll-margin/scroll-padding, container:'nearest', bad enums, and focus() scrolls unless preventScroll",
+  "source": "original (dogfood: docs sidebars, scrollintoview-nested-sidebar)",
+  "probes": [
+    {
+      "js": "R[\"v-start\"]"
+    },
+    {
+      "js": "R[\"v-center\"]"
+    },
+    {
+      "js": "R[\"v-end\"]"
+    },
+    {
+      "js": "R[\"v-nearest\"]"
+    },
+    {
+      "js": "R[\"v-nearest-above\"]"
+    },
+    {
+      "js": "R[\"v-nearest-visible\"]"
+    },
+    {
+      "js": "R[\"v-false\"]"
+    },
+    {
+      "js": "R[\"v-true\"]"
+    },
+    {
+      "js": "R[\"h-start\"]"
+    },
+    {
+      "js": "R[\"h-center\"]"
+    },
+    {
+      "js": "R[\"h-end\"]"
+    },
+    {
+      "js": "R[\"h-nearest\"]"
+    },
+    {
+      "js": "R[\"nested\"]"
+    },
+    {
+      "js": "R[\"nested-nearest-container\"]"
+    },
+    {
+      "js": "R[\"padding-start\"]"
+    },
+    {
+      "js": "R[\"padding-end\"]"
+    },
+    {
+      "js": "R[\"hidden\"]"
+    },
+    {
+      "js": "R[\"viewport-margin\"]"
+    },
+    {
+      "js": "R[\"viewport-end\"]"
+    },
+    {
+      "js": "R[\"badEnum\"]"
+    },
+    {
+      "js": "R[\"focus-prevent\"]"
+    },
+    {
+      "js": "R[\"focus\"]"
+    },
+    {
+      "js": "R.badEnumErr"
+    },
+    {
+      "js": "Object.prototype.toString.call(document.getElementById('vt').scrollIntoView({block:'nearest'}))"
+    }
+  ]
+}

@@ -27,6 +27,7 @@ func (t *Tree) containerPass() bool {
 		return false
 	}
 	var sizes map[*dom.Node][2]float64
+	rot := map[*Box]bool{}
 	for n, b := range t.boxOf {
 		cs := b.Style
 		if cs == nil || (cs.ContainerType != css.ContainerTypeSize && cs.ContainerType != css.ContainerTypeInlineSize) {
@@ -38,9 +39,47 @@ func (t *Tree) containerPass() bool {
 		if sizes == nil {
 			sizes = map[*dom.Node][2]float64{}
 		}
-		sizes[n] = [2]float64{b.contentW(), b.contentH()}
+		// sizes are physical (the style side maps them onto the
+		// container's own writing mode); descendants of a vertical root
+		// are laid out in its rotated logical space
+		if rotated(b, rot) {
+			sizes[n] = [2]float64{b.contentH(), b.contentW()}
+		} else {
+			sizes[n] = [2]float64{b.contentW(), b.contentH()}
+		}
 	}
 	return t.r.SetContainerSizes(sizes)
+}
+
+// rotated reports whether b lies in the rotated (logical) coordinate space
+// of an odd number of enclosing vertical roots (vertical.go), so its W is
+// a physical height. memo makes a pass over all boxes linear in the tree.
+func rotated(b *Box, memo map[*Box]bool) bool {
+	var path []*Box
+	r := false
+	for x := b; x != nil; x = x.Parent {
+		if v, ok := memo[x]; ok {
+			r = v
+			break
+		}
+		path = append(path, x)
+	}
+	// path[i] is rotated when its parent is, toggled by a vertical root parent
+	for i := len(path) - 1; i >= 0; i-- {
+		x := path[i]
+		if p := x.Parent; p != nil {
+			if i+1 < len(path) {
+				r = memo[p]
+			}
+			if p.vert != vertNone {
+				r = !r
+			}
+		} else {
+			r = false
+		}
+		memo[x] = r
+	}
+	return memo[b]
 }
 
 // inlineSizeContained reports whether b has size or inline-size containment

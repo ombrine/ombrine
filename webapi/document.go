@@ -278,14 +278,40 @@ func (w *Window) installDocument() {
 		if doc(c) == w.doc && !w.closed {
 			return w.global.Value()
 		}
+		// a child frame's document wrapped by this window
+		// (iframe.contentDocument.defaultView)
+		if fh, ok := w.host.(FrameHost); ok && !w.closed {
+			for _, el := range w.frameElements() {
+				if fh.FrameDocument(el) == doc(c) {
+					return w.frameWindowValue(el)
+				}
+			}
+		}
 		return js.Null
 	})
 	d.Method("hasFocus", 0, func(c *Call) js.Value { return Bool(doc(c) == w.doc) })
 	d.Getter("activeElement", func(c *Call) js.Value { return w.Wrap(doc(c).ActiveElement()) })
 	d.Prop("designMode", func(c *Call) js.Value { return Str("off") }, func(c *Call, v js.Value) {})
-	d.Method("execCommand", 1, func(c *Call) js.Value { return Bool(false) })
-	d.Method("queryCommandEnabled", 1, func(c *Call) js.Value { return Bool(false) })
-	d.Method("queryCommandSupported", 1, func(c *Call) js.Value { return Bool(false) })
+	// clipboard commands (clipboard.go); editing commands are not
+	// implemented
+	d.Method("execCommand", 1, func(c *Call) js.Value {
+		c.Need(1)
+		switch cmd := strings.ToLower(c.Str(0)); cmd {
+		case "copy", "cut":
+			return Bool(w.execClipboardCommand(cmd))
+		}
+		return Bool(false)
+	})
+	d.Method("queryCommandEnabled", 1, func(c *Call) js.Value {
+		c.Need(1)
+		v, _ := w.queryClipboardCommand(c.Str(0), true)
+		return Bool(v)
+	})
+	d.Method("queryCommandSupported", 1, func(c *Call) js.Value {
+		c.Need(1)
+		v, _ := w.queryClipboardCommand(c.Str(0), false)
+		return Bool(v)
+	})
 	d.Method("queryCommandState", 1, func(c *Call) js.Value { return Bool(false) })
 	d.Method("queryCommandValue", 1, func(c *Call) js.Value { return Str("") })
 	d.Getter("visibilityState", func(c *Call) js.Value {
@@ -322,7 +348,7 @@ func (w *Window) installDocument() {
 	d.Method("exitFullscreen", 0, func(c *Call) js.Value { return w.ResolvedPromise(js.Undefined) })
 	d.Method("getSelection", 0, func(c *Call) js.Value { return w.getSelection() })
 	d.Getter("fonts", func(c *Call) js.Value { return w.fontFaceSet() })
-	d.Getter("all", func(c *Call) js.Value { return js.Undefined })
+	d.Getter("all", func(c *Call) js.Value { return w.allCollectionValue(c.Doc()) }) // allcollection.go
 	d.Prop("adoptedStyleSheets", func(c *Call) js.Value {
 		if w.adoptedSheets.IsUndefined() || w.adoptedSheets.Object() == nil {
 			w.adoptedSheets = w.NewArray()
@@ -416,14 +442,27 @@ func (w *Window) checkCookieOrigin(c *Call, d *dom.Document, op string) {
 	}
 }
 
+// crossSiteForCookies is a site for cookies that is cross-site with
+// everything (the null site).
+func crossSiteForCookies() *url.URL { return &url.URL{Scheme: "data", Opaque: "cross-site"} }
+
 // siteForCookies is the "site for cookies" of the document: the top-level
 // document's URL if every ancestor document is same-site with this one,
 // else a site that is cross-site with everything (SameSite=Lax/Strict
 // cookies are then invisible to document.cookie in cross-site frames).
+// A worker has its creator's (computed when it was created: a worker has
+// no parent window to walk).
 func (w *Window) siteForCookies(u *url.URL) *url.URL {
-	null := &url.URL{Scheme: "data", Opaque: "cross-site"}
+	null := crossSiteForCookies()
 	if w.effOrigin().IsOpaque() {
 		return null
+	}
+	if w.wk != nil {
+		if w.wk.siteCookies == nil {
+			return null
+		}
+		c := *w.wk.siteCookies
+		return &c
 	}
 	site := u
 	for p, i := w.parentWindow(), 0; p != nil && i < 32; p, i = p.parentWindow(), i+1 {
@@ -480,16 +519,23 @@ func (w *Window) documentWrite(d *dom.Document, s string) error {
 	if d != w.doc {
 		return nil
 	}
-	if w.parser != nil {
-		if w.parser.DocumentWrite(s) {
+	if w.openParser == nil && w.parser != nil && w.parser.DocumentWrite(s) {
+		return nil // written at the parser's insertion point
+	}
+	if w.openParser == nil {
+		// no insertion point: HTML document.write steps 4.1-4.2
+		if w.ignoreDestructiveWrites > 0 {
+			// an async, deferred or script-inserted external script (ad
+			// tags): ignored, as in Chrome (it used to wipe the document)
+			w.consoleOut("warn", "Failed to execute 'write' on 'Document': It isn't possible to write into a document from an asynchronously-loaded external script unless it is explicitly opened.")
 			return nil
 		}
-		if d.ReadyState == "loading" {
+		if w.parser != nil && d.ReadyState == "loading" {
+			// a timer or event handler while the page is still parsing:
+			// ignored rather than aborting the load
 			w.consoleOut("warn", "A call to document.write() from an asynchronously-loaded script was ignored.")
 			return nil
 		}
-	}
-	if w.openParser == nil {
 		w.documentOpen(d)
 	}
 	w.openParser.Write(s)

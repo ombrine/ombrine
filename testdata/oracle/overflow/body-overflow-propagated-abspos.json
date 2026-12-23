@@ -1,0 +1,8 @@
+{
+  "title": "body { overflow-y: scroll } is propagated to the viewport, so an absolutely positioned app shell (containing block = ICB) extends the document's scrollable overflow",
+  "source": "dogfood reduction (youtube.com results/watch pages could not be scrolled)",
+  "probes": [
+    { "js": "R.docScrollHeight > 5000" },
+    { "js": "R.scrollYAfterScrollTo" }
+  ]
+}

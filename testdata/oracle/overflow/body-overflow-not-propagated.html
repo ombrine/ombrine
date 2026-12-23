@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>html overflow non-visible: body keeps its own scroller</title>
+<style>
+html { overflow: hidden; height: 100%; }
+body { margin: 0; height: 100%; overflow-y: scroll; }
+.tall { height: 2000px; background: #def; }
+</style></head>
+<body><div class="tall"></div>
+<script>
+document.body.scrollTop = 300;
+window.R = {
+  docSH: document.documentElement.scrollHeight,
+  bodySH: document.body.scrollHeight,
+  bodyCH: document.body.clientHeight,
+  bodyTop: document.body.scrollTop
+};
+</script>
+</body></html>

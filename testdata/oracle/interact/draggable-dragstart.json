@@ -41,6 +41,5 @@
       "js": "L.slice(0,2)"
     }
   ],
-  "known_failure": "engine: no HTML drag and drop: pressing on a draggable=true element and moving the pointer never fires dragstart",
   "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
 }

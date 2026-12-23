@@ -34,10 +34,11 @@ type netRequest struct {
 	referrer    string // "client", "" (no referrer) or an absolute URL
 	refPolicy   string
 	docURL      *url.URL
-	origin      string        // serialized request origin ("null" if opaque)
-	org         origin.Origin // the request origin: the document's effective origin
-	topURL      *url.URL      // top-level document URL (site for cookies)
-	preflight   bool          // use-CORS-preflight flag (XHR upload listeners)
+	origin      string               // serialized request origin ("null" if opaque)
+	org         origin.Origin        // the request origin: the document's effective origin
+	topURL      *url.URL             // top-level document URL (site for cookies)
+	preflight   bool                 // use-CORS-preflight flag (XHR upload listeners)
+	space       netload.AddressSpace // the document's IP address space (Window.addrSpace)
 	loader      *netload.Loader
 	maxBody     int64 // response body limit (the scheduler's reservation, netbudget.go); 0: netload's
 }
@@ -122,16 +123,17 @@ func cacheMode(s string) netload.CacheMode {
 
 func (r *netRequest) loadReq() netload.Request {
 	lr := netload.Request{
-		URL:            r.url,
-		Method:         r.method,
-		Header:         r.header,
-		Body:           r.body,
-		Dest:           netload.DestEmpty,
-		Initiator:      r.docURL,
-		TopLevel:       r.docURL,
-		ReferrerPolicy: r.refPolicy,
-		Cache:          cacheMode(r.cache),
-		Credentials:    credMode(r.credentials),
+		URL:                   r.url,
+		Method:                r.method,
+		Header:                r.header,
+		Body:                  r.body,
+		Dest:                  netload.DestEmpty,
+		Initiator:             r.docURL,
+		TopLevel:              r.docURL,
+		InitiatorAddressSpace: r.space,
+		ReferrerPolicy:        r.refPolicy,
+		Cache:                 cacheMode(r.cache),
+		Credentials:           credMode(r.credentials),
 	}
 	if r.mode != "" {
 		// the real request mode for netload's Fetch Metadata headers
@@ -214,7 +216,7 @@ func doFetch(ctx context.Context, r *netRequest) (*netResponse, error) {
 	}
 	sr := secfetch.Request{
 		URL: r.url, Method: r.method, Header: r.header, Body: r.body, Dest: netload.DestEmpty,
-		Origin: r.org, Initiator: r.docURL, TopLevel: r.topURL,
+		Origin: r.org, Initiator: r.docURL, TopLevel: r.topURL, InitiatorAddressSpace: r.space,
 		ReferrerPolicy: r.refPolicy, Cache: cacheMode(r.cache),
 		UnsafeHeaders: unsafeHeaderNames(r.header), ForcePreflight: r.preflight,
 		MaxBodySize: r.maxBody,
@@ -337,6 +339,19 @@ func wrapNetErr(ctx context.Context, err error) error {
 		return &netError{msg: "The request timed out.", timeout: true}
 	}
 	return &netError{msg: err.Error(), tooLarge: errors.Is(err, netload.ErrTooLarge)}
+}
+
+// addrSpace is the IP address space of the document (or, in a worker,
+// of the document that created the worker) for local network access;
+// unknown lets netload derive it from the document URL.
+func (w *Window) addrSpace() netload.AddressSpace {
+	if w.wk != nil {
+		return w.wk.creatorSpace
+	}
+	if as, ok := w.host.(AddressSpacer); ok {
+		return as.AddressSpace()
+	}
+	return netload.AddressUnknown
 }
 
 // netContext returns the document URL and effective origin for requests.
@@ -932,6 +947,7 @@ func (w *Window) startFetch(r *request) js.Value {
 		url: u, method: r.method, header: r.headers.toHTTP(), mode: r.mode, credentials: r.credentials,
 		cache: r.cache, redirect: r.redirect, referrer: r.referrer, refPolicy: r.refPolicy,
 		docURL: docURL, origin: org.Serialize(), org: org, topURL: w.topDocURL(), loader: w.host.Loader(),
+		space: w.addrSpace(),
 	}
 	if !r.body.null {
 		if r.body.streamOnly {

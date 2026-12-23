@@ -1,0 +1,132 @@
+{
+ "comment": "WPT expectations for css/motion/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/motion/parsing/offset-anchor-computed.html": {
+   "fail_others": true
+  },
+  "/css/motion/parsing/offset-anchor-parsing-invalid.html": {
+   "fail": [
+    "e.style['offset-anchor'] = \"30deg\" should not set the property value",
+    "e.style['offset-anchor'] = \"left 10% top\" should not set the property value",
+    "e.style['offset-anchor'] = \"none\" should not set the property value"
+   ]
+  },
+  "/css/motion/parsing/offset-distance-computed.html": {
+   "fail": [
+    "Property offset-distance value '0'",
+    "Property offset-distance value '10px'",
+    "Property offset-distance value '20%'",
+    "Property offset-distance value 'calc(10px + 0.5em)'",
+    "Property offset-distance value 'calc(10px - 0.5em)'",
+    "Property offset-distance value 'calc(40% - 30px)'"
+   ]
+  },
+  "/css/motion/parsing/offset-distance-parsing-invalid.html": {
+   "fail": [
+    "e.style['offset-distance'] = \"30deg\" should not set the property value",
+    "e.style['offset-distance'] = \"none\" should not set the property value"
+   ]
+  },
+  "/css/motion/parsing/offset-distance-parsing-valid.html": {
+   "fail": [
+    "e.style['offset-distance'] = \"0\" should set the property value"
+   ]
+  },
+  "/css/motion/parsing/offset-parsing-valid.html": {
+   "fail_others": true
+  },
+  "/css/motion/parsing/offset-path-computed.html": {
+   "fail_others": true
+  },
+  "/css/motion/parsing/offset-path-parsing-invalid.html": {
+   "fail_others": true
+  },
+  "/css/motion/parsing/offset-path-parsing-valid.html": {
+   "fail": [
+    "e.style['offset-path'] = \"circle(closest-side)\" should set the property value",
+    "e.style['offset-path'] = \"content-box ellipse(50% 60% at 50% 50%)\" should set the property value",
+    "e.style['offset-path'] = \"ellipse(closest-side closest-side at 10% 20%)\" should set the property value",
+    "e.style['offset-path'] = \"fill-box ellipse(50% 60%)\" should set the property value",
+    "e.style['offset-path'] = \"inset(0 1px)\" should set the property value",
+    "e.style['offset-path'] = \"inset(0px round 0 1px)\" should set the property value",
+    "e.style['offset-path'] = \"inset(10% 20% 30% 40%) border-box\" should set the property value",
+    "e.style['offset-path'] = \"path(\\\"m 10 170 h 90 v 30 m 0 0 s 1 2 3 4 z c 9 8 7 6 5 4\\\")\" should set the property value",
+    "e.style['offset-path'] = \"path(\\\"m 10 20   l 20 30   Z   l 50 60   Z   m 70 80   l 90 60   Z   t 70 120\\\")\" should set the property value",
+    "e.style['offset-path'] = \"path(\\\"m 10.0 170.0 h 90.00 v 30.00 m 0 0 s 1 2 3 4 z c 9 8 7 6 5 4\\\")\" should set the property value",
+    "e.style['offset-path'] = \"polygon(nonzero round 1px, 1px 2px, 3em 4em)\" should set the property value",
+    "e.style['offset-path'] = \"polygon(round 0px, 1px 2px, 3px 4px)\" should set the property value",
+    "e.style['offset-path'] = \"ray(0deg at center center contain)\" should set the property value",
+    "e.style['offset-path'] = \"ray(0deg at center center sides)\" should set the property value",
+    "e.style['offset-path'] = \"ray(0rad closest-side)\" should set the property value",
+    "e.style['offset-path'] = \"ray(at 10px 10px 0deg contain)\" should set the property value",
+    "e.style['offset-path'] = \"rect(0 100% 200px 4em)\" should set the property value",
+    "e.style['offset-path'] = \"rect(0px 100% auto 4em round 0 1px)\" should set the property value",
+    "e.style['offset-path'] = \"rect(0px 100% auto 4em round 0)\" should set the property value",
+    "e.style['offset-path'] = \"xywh(0 1% 2px 3em)\" should set the property value",
+    "e.style['offset-path'] = \"xywh(0px 1% 2px 3em round 0 1px)\" should set the property value",
+    "e.style['offset-path'] = \"xywh(0px 1% 2px 3em round 0)\" should set the property value"
+   ]
+  },
+  "/css/motion/parsing/offset-path-shape-computed.html": {
+   "fail_others": true
+  },
+  "/css/motion/parsing/offset-path-shape-parsing.html": {
+   "fail": [
+    "e.style['offset-path'] = \"shape()\" should not set the property value",
+    "e.style['offset-path'] = \"shape(allkindsofnonsense)\" should not set the property value",
+    "e.style['offset-path'] = \"shape(arc)\" should not set the property value",
+    "e.style['offset-path'] = \"shape(close)\" should not set the property value",
+    "e.style['offset-path'] = \"shape(from 0px 0px, close path)\" should not set the property value",
+    "e.style['offset-path'] = \"shape(from 0px 10px)\" should not set the property value",
+    "e.style['offset-path'] = \"shape(from 0px 20px,)\" should not set the property value",
+    "e.style['offset-path'] = \"shape(from 0px)\" should not set the property value",
+    "e.style['offset-path'] = \"shape(from 10px 10px, arc to 50px 1pt of 10px 10px small rotate 0deg)\" should set the property value",
+    "e.style['offset-path'] = \"shape(from 10px 10px, curve to 50px 20px with  10rem 1% 12px)\" should not set the property value",
+    "e.style['offset-path'] = \"shape(from 10px 10px, hline byy 10px, vline to 5rem)\" should not set the property value",
+    "e.style['offset-path'] = \"shape(from 10px 10px, smooth to 50px 20px via  10rem 2px 2pt)\" should not set the property value",
+    "e.style['offset-path'] = \"shape(from 10px 10px, smooth to 50px 20px via  10rem)\" should not set the property value",
+    "e.style['offset-path'] = \"shape(from 10px 10px, vline by 5% hline by 1vw\" should not set the property value",
+    "e.style['offset-path'] = \"shape(from)\" should not set the property value",
+    "e.style['offset-path'] = \"shape(nonzero close)\" should not set the property value",
+    "e.style['offset-path'] = \"shape(nonzero from 0px 0px, line to 10px 10px)\" should set the property value"
+   ]
+  },
+  "/css/motion/parsing/offset-position-computed.html": {
+   "fail_others": true
+  },
+  "/css/motion/parsing/offset-position-parsing-invalid.html": {
+   "fail": [
+    "e.style['offset-position'] = \"30deg\" should not set the property value",
+    "e.style['offset-position'] = \"left 10% top\" should not set the property value",
+    "e.style['offset-position'] = \"none\" should not set the property value"
+   ]
+  },
+  "/css/motion/parsing/offset-rotate-computed.html": {
+   "fail": [
+    "Property offset-rotate value 'auto 5turn'",
+    "Property offset-rotate value 'auto'",
+    "Property offset-rotate value 'calc(90deg - 0.5turn - 300grad + 0rad)'",
+    "Property offset-rotate value 'reverse -50grad'",
+    "Property offset-rotate value 'reverse'"
+   ]
+  },
+  "/css/motion/parsing/offset-rotate-parsing-invalid.html": {
+   "fail": [
+    "e.style['offset-rotate'] = \"0\" should not set the property value",
+    "e.style['offset-rotate'] = \"auto reverse\" should not set the property value",
+    "e.style['offset-rotate'] = \"none\" should not set the property value",
+    "e.style['offset-rotate'] = \"reverse 30deg auto\" should not set the property value"
+   ]
+  },
+  "/css/motion/parsing/offset-rotate-parsing-valid.html": {
+   "fail": [
+    "e.style['offset-rotate'] = \"0rad reverse\" should set the property value",
+    "e.style['offset-rotate'] = \"5turn auto\" should set the property value"
+   ]
+  },
+  "/css/motion/parsing/offset-shorthand.html": {
+   "fail_others": true
+  }
+ }
+}

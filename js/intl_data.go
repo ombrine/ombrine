@@ -20,6 +20,14 @@ type intlLocale struct {
 	exp          string     // exponent separator
 	infinity     string
 	nan          string
+	key          string // locale data key (set by ldata)
+	grp2         int    // secondary grouping size (0 = like the primary, 3)
+	signMark     string // bidi mark before signs (ar: LRM for latn, ALM for arab)
+	pctSym       string // percent sign ("" = "%")
+	curNeg       string // negative currency pattern, "-" = sign ("" = sign first)
+	curDec       string // currency decimal separator ("" = dec)
+	curGrp       string // currency grouping separator ("" = grp)
+	rangeSep     string // formatRange separator ("" = "–")
 
 	// dates
 	months   [3][12]string  // wide, abbreviated, narrow (format context)
@@ -104,7 +112,7 @@ var intlLocales = map[string]*intlLocale{
 		list: [3][3]string{{", ", ", and ", " and "}, {", ", ", or ", " or "}, {", ", ", ", ", "}},
 	},
 	"fr": {
-		lang: "fr", dec: ",", grp: "\u202f", minGrp: 1, pct: "{0}\u202f%", cur: "{0}\u00a0¤", curCode: "{0}\u00a0¤", acc: "({0}\u00a0¤)", nu: "latn",
+		lang: "fr", dec: ",", grp: "\u202f", minGrp: 1, pct: "{0}\u00a0%", cur: "{0}\u00a0¤", curCode: "{0}\u00a0¤", acc: "({0}\u00a0¤)", nu: "latn",
 		compactShort: [12]string{"0\u00a0k", "00\u00a0k", "000\u00a0k", "0\u00a0M", "00\u00a0M", "000\u00a0M", "0\u00a0Md", "00\u00a0Md", "000\u00a0Md", "0\u00a0Bn", "00\u00a0Bn", "000\u00a0Bn"},
 		compactLong:  [12]string{"0 mille", "00 mille", "000 mille", "0 million", "00 millions", "000 millions", "0 milliard", "00 milliards", "000 milliards", "0 billion", "00 billions", "000 billions"},
 		exp:          "E", infinity: "∞", nan: "NaN",
@@ -182,7 +190,7 @@ var intlLocales = map[string]*intlLocale{
 		list: [3][3]string{{", ", " und ", " und "}, {", ", " oder ", " oder "}, {", ", " und ", " und "}},
 	},
 	"es": {
-		lang: "es", dec: ",", grp: ".", minGrp: 2, pct: "{0}\u00a0%", cur: "{0}\u00a0¤", curCode: "{0}\u00a0¤", acc: "-{0}\u00a0¤", nu: "latn",
+		lang: "es", dec: ",", grp: ".", minGrp: 2, pct: "{0}\u00a0%", rangeSep: "-", cur: "{0}\u00a0¤", curCode: "{0}\u00a0¤", acc: "-{0}\u00a0¤", nu: "latn",
 		compactShort: [12]string{"0\u00a0mil", "00\u00a0mil", "000\u00a0mil", "0\u00a0M", "00\u00a0M", "000\u00a0M", "0000\u00a0M", "00\u00a0mil\u00a0M", "000\u00a0mil\u00a0M", "0\u00a0B", "00\u00a0B", "000\u00a0B"},
 		compactLong:  [12]string{"0 mil", "00 mil", "000 mil", "0 millones", "00 millones", "000 millones", "0 mil millones", "00 mil millones", "000 mil millones", "0 billones", "00 billones", "000 billones"},
 		exp:          "E", infinity: "∞", nan: "NaN",
@@ -221,8 +229,8 @@ var intlLocales = map[string]*intlLocale{
 		list: [3][3]string{{", ", " y ", " y "}, {", ", " o ", " o "}, {", ", " y ", " y "}},
 	},
 	"it": {
-		lang: "it", dec: ",", grp: ".", minGrp: 1, pct: "{0}%", cur: "{0}\u00a0¤", curCode: "{0}\u00a0¤", acc: "-{0}\u00a0¤", nu: "latn",
-		compactShort: [12]string{"", "", "", "0\u00a0Mln", "00\u00a0Mln", "000\u00a0Mln", "0\u00a0Mrd", "00\u00a0Mrd", "000\u00a0Mrd", "0\u00a0Bln", "00\u00a0Bln", "000\u00a0Bln"},
+		lang: "it", dec: ",", grp: ".", minGrp: 2, pct: "{0}%", rangeSep: "-", cur: "{0}\u00a0¤", curCode: "{0}\u00a0¤", acc: "-{0}\u00a0¤", nu: "latn",
+		compactShort: [12]string{"0K", "00K", "000K", "0\u00a0Mln", "00\u00a0Mln", "000\u00a0Mln", "0\u00a0Mld", "00\u00a0Mld", "000\u00a0Mld", "0\u00a0Bln", "00\u00a0Bln", "000\u00a0Bln"},
 		compactLong:  [12]string{"0 mila", "00 mila", "000 mila", "0 milioni", "00 milioni", "000 milioni", "0 miliardi", "00 miliardi", "000 miliardi", "0 mila miliardi", "00 mila miliardi", "000 mila miliardi"},
 		exp:          "E", infinity: "∞", nan: "NaN",
 		months: [3][12]string{
@@ -299,7 +307,7 @@ var intlLocales = map[string]*intlLocale{
 		list: [3][3]string{{", ", " e ", " e "}, {", ", " ou ", " ou "}, {", ", " e ", " e "}},
 	},
 	"nl": {
-		lang: "nl", dec: ",", grp: ".", minGrp: 1, pct: "{0}%", cur: "¤\u00a0{0}", curCode: "¤\u00a0{0}", acc: "(¤\u00a0{0})", nu: "latn",
+		lang: "nl", dec: ",", grp: ".", minGrp: 1, pct: "{0}%", rangeSep: "-", curNeg: "¤\u00a0-{0}", cur: "¤\u00a0{0}", curCode: "¤\u00a0{0}", acc: "(¤\u00a0{0})", nu: "latn",
 		compactShort: [12]string{"0K", "00K", "000K", "0\u00a0mln'.'", "00\u00a0mln'.'", "000\u00a0mln'.'", "0\u00a0mld'.'", "00\u00a0mld'.'", "000\u00a0mld'.'", "0\u00a0bln'.'", "00\u00a0bln'.'", "000\u00a0bln'.'"},
 		compactLong:  [12]string{"0 duizend", "00 duizend", "000 duizend", "0 miljoen", "00 miljoen", "000 miljoen", "0 miljard", "00 miljard", "000 miljard", "0 biljoen", "00 biljoen", "000 biljoen"},
 		exp:          "E", infinity: "∞", nan: "NaN",
@@ -385,7 +393,7 @@ var intlLocales = map[string]*intlLocale{
 		list: [3][3]string{{", ", " и ", " и "}, {", ", " или ", " или "}, {", ", " ", " "}},
 	},
 	"ja": {
-		lang: "ja", dec: ".", grp: ",", minGrp: 1, pct: "{0}%", cur: "¤{0}", curCode: "¤\u00a0{0}", acc: "(¤{0})", nu: "latn",
+		lang: "ja", dec: ".", grp: ",", minGrp: 1, pct: "{0}%", rangeSep: "～", cur: "¤{0}", curCode: "¤\u00a0{0}", acc: "(¤{0})", nu: "latn",
 		compactShort: [12]string{"0", "0万", "00万", "000万", "0000万", "0億", "00億", "000億", "0000億", "0兆", "00兆", "000兆"},
 		exp:          "E", infinity: "∞", nan: "NaN",
 		months: intlNumMonthsCJK("月"),
@@ -418,7 +426,7 @@ var intlLocales = map[string]*intlLocale{
 		list: [3][3]string{{"、", "、", "、"}, {"、", "、または", "または"}, {" ", " ", " "}},
 	},
 	"zh": {
-		lang: "zh", dec: ".", grp: ",", minGrp: 1, pct: "{0}%", cur: "¤{0}", curCode: "¤\u00a0{0}", acc: "(¤{0})", nu: "latn",
+		lang: "zh", dec: ".", grp: ",", minGrp: 1, pct: "{0}%", rangeSep: "-", cur: "¤{0}", curCode: "¤\u00a0{0}", acc: "(¤{0})", nu: "latn",
 		compactShort: [12]string{"0", "0万", "00万", "000万", "0000万", "0亿", "00亿", "000亿", "0000亿", "0万亿", "00万亿", "000万亿"},
 		exp:          "E", infinity: "∞", nan: "NaN",
 		months: [3][12]string{
@@ -455,7 +463,7 @@ var intlLocales = map[string]*intlLocale{
 		list: [3][3]string{{"、", "和", "和"}, {"、", "或", "或"}, {"", "", ""}},
 	},
 	"ko": {
-		lang: "ko", dec: ".", grp: ",", minGrp: 1, pct: "{0}%", cur: "¤{0}", curCode: "¤\u00a0{0}", acc: "(¤{0})", nu: "latn",
+		lang: "ko", dec: ".", grp: ",", minGrp: 1, pct: "{0}%", rangeSep: "~", cur: "¤{0}", curCode: "¤\u00a0{0}", acc: "(¤{0})", nu: "latn",
 		compactShort: [12]string{"0천", "0만", "00만", "000만", "0000만", "0억", "00억", "000억", "0000억", "0조", "00조", "000조"},
 		exp:          "E", infinity: "∞", nan: "NaN",
 		months: intlNumMonthsCJK("월"),
@@ -488,9 +496,10 @@ var intlLocales = map[string]*intlLocale{
 		list: [3][3]string{{", ", " 및 ", " 및 "}, {", ", " 또는 ", " 또는 "}, {" ", " ", " "}},
 	},
 	"ar": {
-		lang: "ar", dec: "٫", grp: "٬", minGrp: 1, pct: "{0}\u061c%\u061c", cur: "\u200f{0}\u00a0¤", curCode: "\u200f{0}\u00a0¤", acc: "\u061c-{0}\u00a0¤", nu: "arab",
+		lang: "ar", dec: ".", grp: ",", minGrp: 1, pct: "{0}\u200e%\u200e", cur: "\u200f{0}\u00a0¤", curCode: "\u200f{0}\u00a0¤", acc: "(\u061c{0}¤)", nu: "latn",
+		signMark: "\u200e", curNeg: "\u200f-{0}\u00a0¤",
 		compactShort: [12]string{"0\u00a0ألف", "00\u00a0ألف", "000\u00a0ألف", "0\u00a0مليون", "00\u00a0مليون", "000\u00a0مليون", "0\u00a0مليار", "00\u00a0مليار", "000\u00a0مليار", "0\u00a0ترليون", "00\u00a0ترليون", "000\u00a0ترليون"},
-		exp:          "أس", infinity: "∞", nan: "ليس\u00a0رقمًا",
+		exp:          "E", infinity: "∞", nan: "ليس\u00a0رقمًا",
 		months: [3][12]string{
 			{"يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"},
 			{"يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"},
@@ -533,7 +542,11 @@ var intlLocales = map[string]*intlLocale{
 
 // intlRegional holds regional variants: a modified copy of the language data.
 var intlRegional = map[string]func(l intlLocale) intlLocale{
-	"en-GB": intlEnGB,
+	"en-GB": func(l intlLocale) intlLocale {
+		l = intlEnGB(l)
+		l.compactShort = [12]string{"0k", "00k", "000k", "0m", "00m", "000m", "0bn", "00bn", "000bn", "0tn", "00tn", "000tn"}
+		return l
+	},
 }
 
 func intlEnGB(l intlLocale) intlLocale {
@@ -549,12 +562,14 @@ func intlEnGB(l intlLocale) intlLocale {
 var intlRegional2 = map[string]func(l intlLocale) intlLocale{
 	"en-AU": func(l intlLocale) intlLocale {
 		l = intlEnGB(l)
+		l.exp = "e"
 		l.h12 = true
 		l.timeFmt = [4]string{"h:mm:ss a zzzz", "h:mm:ss a z", "h:mm:ss a", "h:mm a"}
 		return l
 	},
 	"en-IN": func(l intlLocale) intlLocale {
 		l = intlEnGB(l)
+		l.grp2 = 2
 		l.h12 = true
 		l.timeFmt = [4]string{"h:mm:ss a zzzz", "h:mm:ss a z", "h:mm:ss a", "h:mm a"}
 		return l
@@ -572,14 +587,30 @@ var intlRegional2 = map[string]func(l intlLocale) intlLocale{
 		l.timeFmt = [4]string{"HH 'h' mm 'min' ss 's' zzzz", "HH 'h' mm 'min' ss 's' z", "HH 'h' mm 'min' ss 's'", "HH 'h' mm"}
 		return l
 	},
-	"de-CH": func(l intlLocale) intlLocale { l.grp = "’"; l.dec = "."; return l },
-	"de-AT": func(l intlLocale) intlLocale { l.grp = "\u00a0"; return l },
+	"de-CH": func(l intlLocale) intlLocale {
+		l.grp, l.dec, l.pct = "'", ".", "{0}%"
+		l.cur, l.curCode, l.curNeg, l.acc = "¤\u00a0{0}", "¤\u00a0{0}", "¤-{0}", "¤-{0}"
+		return l
+	},
+	"de-AT": func(l intlLocale) intlLocale {
+		l.grp, l.curGrp = "\u00a0", "."
+		l.cur, l.curCode, l.acc = "¤\u00a0{0}", "¤\u00a0{0}", "-¤\u00a0{0}"
+		return l
+	},
+	"fr-CH": func(l intlLocale) intlLocale { l.pct, l.curDec = "{0}%", "."; return l },
+	"es-AR": func(l intlLocale) intlLocale {
+		l = intlEs419(l)
+		l.dec, l.grp = ",", "."
+		l.cur, l.acc = "¤\u00a0{0}", "(¤\u00a0{0})"
+		return l
+	},
 	"pt-PT": func(l intlLocale) intlLocale {
 		l.grp = "\u00a0"
 		l.minGrp = 2
 		l.cur = "{0}\u00a0¤"
 		l.curCode = "{0}\u00a0¤"
 		l.acc = "({0}\u00a0¤)"
+		l.rangeSep = " - "
 		return l
 	},
 	"es-MX": func(l intlLocale) intlLocale {
@@ -587,7 +618,8 @@ var intlRegional2 = map[string]func(l intlLocale) intlLocale{
 		l.grp = ","
 		l.minGrp = 1
 		l.cur = "¤{0}"
-		l.pct = "{0}\u00a0%"
+		l.curCode = "¤\u00a0{0}"
+		l.pct = "{0}%"
 		return l
 	},
 	"es-US": func(l intlLocale) intlLocale {
@@ -595,21 +627,46 @@ var intlRegional2 = map[string]func(l intlLocale) intlLocale{
 		l.grp = ","
 		l.minGrp = 1
 		l.cur = "¤{0}"
+		l.curCode = "¤\u00a0{0}"
+		l.pct = "{0}%"
 		l.h12 = true
 		return l
 	},
-	"es-419": func(l intlLocale) intlLocale { l.dec = "."; l.grp = ","; l.minGrp = 1; l.cur = "¤{0}"; return l },
+	"es-419": intlEs419,
 	"zh-TW": func(l intlLocale) intlLocale {
 		l.days[1] = [7]string{"週日", "週一", "週二", "週三", "週四", "週五", "週六"}
 		l.compactShort = [12]string{"0", "0萬", "00萬", "000萬", "0000萬", "0億", "00億", "000億", "0000億", "0兆", "00兆", "000兆"}
+		l.nan = "非數值"
 		l.h12 = true
 		l.timeFmt = [4]string{"Bh:mm:ss [zzzz]", "Bh:mm:ss [z]", "Bh:mm:ss", "Bh:mm"}
 		return l
 	},
-	"ar-AE": func(l intlLocale) intlLocale { l.nu = "latn"; l.dec = "."; l.grp = ","; return l },
-	"ar-MA": func(l intlLocale) intlLocale { l.nu = "latn"; l.dec = ","; l.grp = "."; return l },
-	"ar-DZ": func(l intlLocale) intlLocale { l.nu = "latn"; l.dec = ","; l.grp = "."; return l },
-	"ar-TN": func(l intlLocale) intlLocale { l.nu = "latn"; l.dec = ","; l.grp = "."; return l },
+	"ar-AE": func(l intlLocale) intlLocale { return l },
+	"ar-MA": func(l intlLocale) intlLocale { l.dec = ","; l.grp = "."; return l },
+	"ar-DZ": func(l intlLocale) intlLocale { l.dec = ","; l.grp = "."; return l },
+	"ar-TN": func(l intlLocale) intlLocale { l.dec = ","; l.grp = "."; return l },
+	"ar-LY": func(l intlLocale) intlLocale { l.dec = ","; l.grp = "."; return l },
+}
+
+func intlEs419(l intlLocale) intlLocale {
+	l.dec, l.grp, l.minGrp = ".", ",", 1
+	l.cur, l.curCode, l.pct = "¤{0}", "¤\u00a0{0}", "{0}%"
+	return l
+}
+
+// intlArArab: Arabic regions whose default numbering system is still arab
+// (ar itself defaults to latn since CLDR 42, as in Chromium).
+func intlArArab(l intlLocale) intlLocale {
+	l.nu, l.dec, l.grp = "arab", "٫", "٬"
+	l.pct, l.pctSym, l.signMark, l.exp = "{0}%\u061c", "٪", "\u061c", "أس"
+	l.acc, l.curNeg = "\u061c-{0}\u00a0¤", ""
+	return l
+}
+
+func init() {
+	for _, r := range []string{"BH", "DJ", "EG", "ER", "IL", "IQ", "JO", "KM", "KW", "LB", "MR", "OM", "PS", "QA", "SA", "SD", "SO", "SS", "SY", "TD", "YE"} {
+		intlRegional2["ar-"+r] = intlArArab
+	}
 }
 
 func copySkel(base map[string]string, over map[string]string) map[string]string {
@@ -642,18 +699,33 @@ var intlCurrencySymbols = map[string][2]string{
 	"IDR": {"IDR", "Rp"}, "MYR": {"MYR", "RM"}, "PKR": {"PKR", "Rs"}, "KZT": {"KZT", "₸"}, "GEL": {"GEL", "₾"}, "BTC": {"BTC", "BTC"},
 }
 
-var intlCurrencySymbolsLang = map[string]map[string]string{
-	"fr": {"USD": "$US", "CAD": "$CA", "AUD": "$AU", "CNY": "CNY", "HKD": "$HK", "MXN": "$MX", "NZD": "$NZ", "TWD": "TWD", "GBP": "£GB", "RUB": "RUB"},
-	"de": {"CNY": "CN¥", "RUB": "RUB"},
-	"es": {"USD": "US$", "CAD": "CA$", "AUD": "AUD", "CNY": "CNY", "HKD": "HKD", "MXN": "MXN", "JPY": "JPY", "TWD": "TWD", "INR": "INR", "KRW": "KRW", "RUB": "RUB"},
-	"it": {"USD": "USD", "CNY": "CN¥", "JPY": "JPY", "RUB": "RUB", "BRL": "BRL", "CAD": "CA$", "AUD": "A$", "INR": "INR"},
-	"pt": {"USD": "US$", "PTE": "Esc."},
-	"nl": {"USD": "US$", "CAD": "C$", "AUD": "AU$", "CNY": "CN¥", "RUB": "RUB"},
-	"ru": {"RUB": "₽", "USD": "$", "UAH": "₴", "CNY": "CN¥"},
-	"ja": {"JPY": "￥", "CNY": "元", "USD": "$"},
-	"zh": {"CNY": "¥", "JPY": "JP¥", "USD": "US$", "TWD": "NT$"},
-	"ko": {"KRW": "₩", "USD": "US$", "JPY": "JP¥"},
-	"ar": {"USD": "US$", "EGP": "ج.م.\u200f", "SAR": "ر.س.\u200f", "AED": "د.إ.\u200f"},
+// Currency symbols (symbol, narrow) by locale key (see ldata) where they differ
+// from the language or from intlCurrencySymbols; generated from the symbols
+// Chromium 156 (CLDR via ICU) reports through Intl.NumberFormat.
+var intlCurrencySymbolsLoc = map[string]map[string][2]string{
+	"en":     {"ISK": {"ISK", "kr"}, "RON": {"RON", "lei"}},
+	"en-GB":  {"JPY": {"JP¥", "¥"}, "USD": {"US$", "$"}},
+	"en-AU":  {"AUD": {"$", "$"}, "BRL": {"BRL", "R$"}, "CAD": {"CAD", "$"}, "CNY": {"CNY", "¥"}, "EGP": {"EGP", "£"}, "EUR": {"EUR", "€"}, "GBP": {"GBP", "£"}, "HKD": {"HKD", "$"}, "ILS": {"ILS", "₪"}, "INR": {"INR", "₹"}, "ISK": {"ISK", "Kr"}, "JPY": {"JPY", "¥"}, "KRW": {"KRW", "₩"}, "MXN": {"MXN", "$"}, "NZD": {"NZD", "$"}, "PHP": {"PHP", "₱"}, "SEK": {"SEK", "Kr"}, "TWD": {"TWD", "$"}, "USD": {"USD", "$"}, "VND": {"VND", "₫"}, "XAF": {"XAF", "XAF"}, "XOF": {"XOF", "XOF"}},
+	"en-IN":  {"JPY": {"JP¥", "¥"}},
+	"en-CA":  {"CAD": {"$", "$"}, "JPY": {"JP¥", "¥"}, "USD": {"US$", "$"}},
+	"fr":     {"ARS": {"$AR", "$"}, "AUD": {"$AU", "$"}, "CAD": {"$CA", "$"}, "CLP": {"$CL", "$"}, "CNY": {"CNY", "¥"}, "COP": {"$CO", "$"}, "EGP": {"EGP", "£E"}, "GBP": {"£GB", "£"}, "HKD": {"HKD", "$"}, "ISK": {"ISK", "kr"}, "JPY": {"JPY", "¥"}, "MXN": {"$MX", "$"}, "NZD": {"$NZ", "$"}, "PHP": {"PHP", "₱"}, "RON": {"RON", "L"}, "SGD": {"$SG", "$"}, "TWD": {"TWD", "NT$"}, "USD": {"$US", "$"}},
+	"fr-CA":  {"ARS": {"ARS", "$"}, "AUD": {"$\u00a0AU", "$"}, "CAD": {"$", "$"}, "CLP": {"CLP", "$"}, "CNY": {"CN¥", "¥"}, "COP": {"COP", "$"}, "GBP": {"£", "£"}, "HKD": {"$\u00a0HK", "$"}, "ILS": {"ILS", "₪"}, "INR": {"INR", "₹"}, "JPY": {"¥", "¥"}, "KRW": {"KRW", "₩"}, "MXN": {"MXN", "$"}, "NZD": {"$\u00a0NZ", "$"}, "SGD": {"$\u00a0SG", "$"}, "USD": {"$\u00a0US", "$"}, "VND": {"VND", "₫"}, "XAF": {"XAF", "XAF"}, "XOF": {"XOF", "XOF"}},
+	"de":     {"AUD": {"AU$", "$"}, "ISK": {"ISK", "kr"}, "PHP": {"PHP", "₱"}, "RON": {"RON", "L"}, "THB": {"฿", "฿"}, "TWD": {"NT$", "NT$"}},
+	"de-CH":  {"EUR": {"EUR", "EUR"}},
+	"es":     {"AUD": {"AUD", "$"}, "BRL": {"BRL", "R$"}, "CAD": {"CAD", "$"}, "CNY": {"CNY", "¥"}, "EGP": {"EGP", "EGP"}, "GBP": {"GBP", "£"}, "HKD": {"HKD", "$"}, "ILS": {"ILS", "₪"}, "INR": {"INR", "₹"}, "ISK": {"ISK", "kr"}, "JPY": {"JPY", "¥"}, "KRW": {"KRW", "₩"}, "MXN": {"MXN", "$"}, "NZD": {"NZD", "$"}, "PHP": {"PHP", "₱"}, "RON": {"RON", "L"}, "THB": {"฿", "฿"}, "TWD": {"TWD", "NT$"}, "USD": {"US$", "$"}, "XAF": {"XAF", "XAF"}, "XOF": {"XOF", "XOF"}},
+	"es-MX":  {"EGP": {"EGP", "E£"}, "EUR": {"EUR", "€"}, "MXN": {"$", "$"}, "RON": {"RON", "lei"}, "THB": {"THB", "฿"}, "USD": {"USD", "$"}, "VND": {"VND", "₫"}},
+	"es-US":  {"EGP": {"EGP", "E£"}, "EUR": {"EUR", "€"}, "JPY": {"¥", "¥"}, "RON": {"RON", "lei"}, "THB": {"THB", "฿"}, "USD": {"$", "$"}, "VND": {"VND", "₫"}},
+	"es-419": {"EGP": {"EGP", "E£"}, "EUR": {"EUR", "€"}, "THB": {"THB", "฿"}, "USD": {"USD", "$"}, "VND": {"VND", "₫"}},
+	"es-AR":  {"ARS": {"$", "$"}, "EGP": {"EGP", "E£"}, "EUR": {"EUR", "€"}, "THB": {"THB", "฿"}, "VND": {"VND", "₫"}},
+	"it":     {"BRL": {"BRL", "R$"}, "EGP": {"EGP", "£E"}, "HKD": {"HKD", "$"}, "INR": {"INR", "₹"}, "ISK": {"ISK", "kr"}, "JPY": {"JPY", "¥"}, "KRW": {"KRW", "₩"}, "MXN": {"MXN", "$"}, "NOK": {"NOK", "NKr"}, "RON": {"RON", "lei"}, "THB": {"฿", "฿"}, "TWD": {"TWD", "NT$"}, "USD": {"USD", "$"}, "VND": {"VND", "₫"}},
+	"pt":     {"AUD": {"AU$", "$"}, "ISK": {"ISK", "kr"}, "JPY": {"JP¥", "¥"}, "PHP": {"PHP", "₱"}, "RON": {"RON", "L"}, "THB": {"฿", "฿"}, "TWD": {"NT$", "NT$"}, "USD": {"US$", "$"}},
+	"nl":     {"AUD": {"AU$", "$"}, "CAD": {"C$", "$"}, "ISK": {"ISK", "kr"}, "JPY": {"JP¥", "¥"}, "PHP": {"PHP", "₱"}, "RON": {"RON", "lei"}, "THB": {"฿", "฿"}, "TWD": {"NT$", "NT$"}, "USD": {"US$", "$"}},
+	"ja":     {"CNY": {"元", "￥"}, "ISK": {"ISK", "kr"}, "JPY": {"￥", "￥"}, "PHP": {"PHP", "₱"}, "RON": {"RON", "レイ"}},
+	"zh":     {"AUD": {"AU$", "$"}, "CNY": {"¥", "¥"}, "ISK": {"ISK", "kr"}, "JPY": {"JP¥", "¥"}, "PHP": {"PHP", "₱"}, "RON": {"RON", "lei"}, "TWD": {"NT$", "NT$"}, "USD": {"US$", "$"}},
+	"zh-TW":  {"CNY": {"CN¥", "¥"}, "JPY": {"¥", "¥"}, "KRW": {"￦", "₩"}, "RON": {"RON", "L"}, "TWD": {"$", "$"}},
+	"ko":     {"AUD": {"AU$", "$"}, "ISK": {"ISK", "kr"}, "JPY": {"JP¥", "¥"}, "PHP": {"PHP", "₱"}, "RON": {"RON", "L"}, "TWD": {"NT$", "NT$"}, "USD": {"US$", "$"}},
+	"ru":     {"ISK": {"ISK", "kr"}, "PHP": {"PHP", "₱"}, "RON": {"RON", "L"}, "RUB": {"₽", "₽"}, "THB": {"฿", "฿"}, "TWD": {"NT$", "NT$"}, "UAH": {"грн.", "₴"}},
+	"ar":     {"AED": {"د.إ.", "د.إ."}, "ARS": {"ARS", "AR$"}, "AUD": {"AU$", "AU$"}, "CAD": {"CA$", "CA$"}, "CLP": {"CLP", "CL$"}, "CNY": {"CN¥", "CN¥"}, "COP": {"COP", "CO$"}, "EGP": {"ج.م.", "E£"}, "GBP": {"UK£", "UK£"}, "HKD": {"HK$", "HK$"}, "ISK": {"ISK", "kr"}, "JPY": {"JP¥", "JP¥"}, "MAD": {"د.م.", "د.م."}, "MXN": {"MX$", "MX$"}, "NZD": {"NZ$", "NZ$"}, "PHP": {"PHP", "₱"}, "RON": {"RON", "lei"}, "SAR": {"ر.س.", "ر.س."}, "THB": {"฿", "฿"}, "TWD": {"NT$", "NT$"}, "USD": {"US$", "US$"}},
 }
 
 var intlCurrencyNamesEn = map[string][2]string{

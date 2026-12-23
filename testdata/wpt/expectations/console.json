@@ -1,0 +1,73 @@
+{
+ "comment": "WPT expectations for console/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/console/console-count-logging.html": {
+   "fail": [
+    "Console count method default parameter should work"
+   ]
+  },
+  "/console/console-countReset-logging.html": {
+   "fail": [
+    "console.countReset resets counts and logs a message for missing labels"
+   ]
+  },
+  "/console/console-is-a-namespace.any.html": {
+   "fail": [
+    "The prototype chain must be correct"
+   ]
+  },
+  "/console/console-is-a-namespace.any.worker.html": {
+   "fail": [
+    "The prototype chain must be correct"
+   ]
+  },
+  "/console/console-log-large-array.any.html": {
+   "status": "TIMEOUT"
+  },
+  "/console/console-log-large-array.any.worker.html": {
+   "status": "TIMEOUT"
+  },
+  "/console/console-namespace-object-class-string.any.html": {
+   "fail": [
+    "@@toStringTag exists on the namespace object with the appropriate descriptor",
+    "Object.prototype.toString applied after deleting @@toStringTag",
+    "Object.prototype.toString applied after modifying the namespace object's @@toStringTag",
+    "Object.prototype.toString applied to the namespace object"
+   ]
+  },
+  "/console/console-namespace-object-class-string.any.worker.html": {
+   "fail": [
+    "@@toStringTag exists on the namespace object with the appropriate descriptor",
+    "Object.prototype.toString applied after deleting @@toStringTag",
+    "Object.prototype.toString applied after modifying the namespace object's @@toStringTag",
+    "Object.prototype.toString applied to the namespace object"
+   ]
+  },
+  "/console/console-number-format-specifiers-symbol.html": {
+   "fail": [
+    "Console numeric format specifiers on Symbols produce NaN"
+   ]
+  },
+  "/console/console-timing-logging.html": {
+   "fail": [
+    "Console timing methods produce observable timing log entries"
+   ]
+  },
+  "/console/console-timing-missing-label-warnings.tentative.html": {
+   "fail": [
+    "Missing-label timeLog/timeEnd produce observable warning output"
+   ]
+  },
+  "/console/idlharness.any.html": {
+   "fail": [
+    "console namespace: [[Prototype]] is Object.prototype"
+   ]
+  },
+  "/console/idlharness.any.worker.html": {
+   "fail": [
+    "console namespace: [[Prototype]] is Object.prototype"
+   ]
+  }
+ }
+}

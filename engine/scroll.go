@@ -2,10 +2,12 @@ package engine
 
 import (
 	"math"
+	"strings"
 
 	"browser/css"
 	"browser/dom"
 	"browser/internal/geom"
+	"browser/layout"
 	"browser/platform"
 )
 
@@ -95,17 +97,20 @@ func scrollableStyle(o css.Overflow) bool {
 }
 
 // scrollBy scrolls the nearest scroll container of start that can move
-// in the requested direction, else the viewport.
-func (ds *docState) scrollBy(start *dom.Node, dx, dy float64) {
+// in the requested direction, else the viewport. It reports whether
+// anything scrolled.
+func (ds *docState) scrollBy(start *dom.Node, dx, dy float64) bool {
 	t := ds.layoutTree()
 	if t == nil {
-		return
+		return false
 	}
 	root, body := ds.doc.DocumentElement(), ds.doc.Body()
 	depth := 0
 	for n := start; n != nil && depth < 1000; n = n.Parent {
 		depth++
-		if n.Type != dom.ElementNode || n == root || n == body {
+		if n.Type != dom.ElementNode || n == root || n == body && !t.IsScrollContainer(n) {
+			// body scrolls itself only when its overflow was not
+			// propagated to the viewport (root overflow not visible)
 			continue
 		}
 		cs := ds.res.Style(n)
@@ -118,44 +123,73 @@ func (ds *docState) scrollBy(start *dom.Node, dx, dy float64) {
 		canX := scrollableStyle(cs.OverflowX) && sw > cw+0.5 && (dx > 0 && x < sw-cw-0.5 || dx < 0 && x > 0.5)
 		if canY || canX {
 			ds.setElementScroll(n, x+dx, y+dy)
-			return
+			return true
+		}
+		// overscroll-behavior contain/none on a scroll container stops
+		// scroll chaining to its ancestors on that axis
+		if t.IsScrollContainer(n) {
+			if cs.OverscrollBehaviorY != css.OverscrollBehaviorAuto {
+				dy = 0
+			}
+			if cs.OverscrollBehaviorX != css.OverscrollBehaviorAuto {
+				dx = 0
+			}
+			if dx == 0 && dy == 0 {
+				return true // contained: consumed
+			}
 		}
 	}
+	// the viewport: not user-scrollable on an axis whose (propagated)
+	// overflow is hidden/clip, nor in a frame with scrolling=no (the
+	// delta then chains to the embedding document)
+	ux, uy := ds.viewportUserScrollable(t)
+	if !ux {
+		dx = 0
+	}
+	if !uy {
+		dy = 0
+	}
+	if dx == 0 && dy == 0 {
+		return false
+	}
+	ox, oy := ds.scrollX, ds.scrollY
 	ds.scrollTo(ds.scrollX+dx, ds.scrollY+dy)
+	if ds.scrollX != ox || ds.scrollY != oy {
+		return true
+	}
+	// a frame's root overscroll-behavior keeps the delta from chaining
+	// to the embedding document
+	if root != nil && ds.parent != nil {
+		if cs := ds.res.Style(root); cs != nil &&
+			(dy != 0 && cs.OverscrollBehaviorY != css.OverscrollBehaviorAuto || dx != 0 && cs.OverscrollBehaviorX != css.OverscrollBehaviorAuto) {
+			return true
+		}
+	}
+	return false
 }
 
-func (ds *docState) scrollIntoView(n *dom.Node) {
-	t := ds.layoutTree()
-	if t == nil {
-		return
+// viewportUserScrollable reports per axis whether the user (wheel,
+// keyboard) may scroll the viewport; script scrolling is not affected.
+func (ds *docState) viewportUserScrollable(t *layout.Tree) (x, y bool) {
+	if ds.frameEl != nil {
+		if v, ok := ds.frameEl.GetAttribute("scrolling"); ok && strings.EqualFold(strings.TrimSpace(v), "no") {
+			return false, false
+		}
 	}
-	bb, ok := t.BorderBox(n)
-	if !ok {
-		return
+	if t == nil || t.Root == nil || t.Root.Style == nil {
+		return true, true
 	}
-	ds.scrollTo(bb.Min.X-0, bb.Min.Y)
-	if ds.scrollX > 0 && bb.Max.X <= ds.viewport().W {
-		ds.scrollTo(0, ds.scrollY)
-	}
+	cs := t.Root.Style
+	hidden := func(o css.Overflow) bool { return o == css.OverflowHidden || o == css.OverflowClip }
+	return !hidden(cs.OverflowX), !hidden(cs.OverflowY)
 }
 
-func (ds *docState) scrollIntoViewIfNeeded(n *dom.Node) {
-	t := ds.layoutTree()
-	if t == nil {
-		return
-	}
-	bb, ok := t.BorderBox(n)
-	if !ok {
-		return
-	}
-	vp := ds.viewport()
-	if bb.Min.Y >= ds.scrollY && bb.Max.Y <= ds.scrollY+vp.H {
-		return
-	}
-	ds.scrollTo(ds.scrollX, bb.Min.Y-(vp.H-bb.H())/2)
-}
-
-func (ds *docState) handleWheel(e platform.WheelEvent) {
+// handleWheel dispatches a wheel event and scrolls by its delta. It
+// reports whether the event was consumed: cancelled, or something
+// scrolled. A frame that consumes nothing chains the scroll to its
+// embedding document (scroll chaining: the wheel over an ad or embed with
+// nothing to scroll scrolls the page).
+func (ds *docState) handleWheel(e platform.WheelEvent) bool {
 	in := &ds.in
 	dpr := ds.p.dpr
 	in.mx, in.my = float64(e.X)/dpr, float64(e.Y)/dpr
@@ -168,11 +202,34 @@ func (ds *docState) handleWheel(e platform.WheelEvent) {
 		ce.X = e.X - int(math.Round(r.Min.X*dpr))
 		ce.Y = e.Y - int(math.Round(r.Min.Y*dpr))
 		child.in.mods = e.Mods
-		child.handleWheel(ce)
-		return
+		el := child.frameEl
+		if child.handleWheel(ce) || !ds.current() || el == nil || !el.IsConnected() {
+			return true
+		}
+		// the frame had nothing to scroll: the frame element's scroll
+		// containers, then this viewport, take the delta (no wheel event
+		// is dispatched in this document, as in browsers)
+		dx, dy := ds.wheelDelta(e)
+		moved := ds.scrollBy(el, dx, dy)
+		ds.updateCursorStatus()
+		return moved
 	}
 	target, local := ds.hit(in.mx, in.my)
-	dx, dy := e.DX, e.DY
+	dx, dy := ds.wheelDelta(e)
+	d := ds.mouseDetail(0, local)
+	d.DeltaX, d.DeltaY, d.DeltaMode = e.DX, e.DY, e.DeltaMode
+	ev := mouseEvent("wheel", true, true, d, "WheelEvent")
+	if !ds.dispatch(target, ev) || !ds.current() {
+		return true
+	}
+	moved := ds.scrollBy(target, dx, dy)
+	ds.updateCursorStatus()
+	return moved
+}
+
+// wheelDelta converts a wheel event's delta to CSS px of this document.
+func (ds *docState) wheelDelta(e platform.WheelEvent) (dx, dy float64) {
+	dx, dy = e.DX, e.DY
 	switch e.DeltaMode {
 	case platform.DeltaLine:
 		dx, dy = dx*lineScroll, dy*lineScroll
@@ -180,14 +237,7 @@ func (ds *docState) handleWheel(e platform.WheelEvent) {
 		vp := ds.viewport()
 		dx, dy = dx*vp.W, dy*vp.H
 	}
-	d := ds.mouseDetail(0, local)
-	d.DeltaX, d.DeltaY, d.DeltaMode = e.DX, e.DY, e.DeltaMode
-	ev := mouseEvent("wheel", true, true, d, "WheelEvent")
-	if !ds.dispatch(target, ev) || !ds.current() {
-		return
-	}
-	ds.scrollBy(target, dx, dy)
-	ds.updateCursorStatus()
+	return dx, dy
 }
 
 // startScrollbarDrag starts dragging a scrollbar thumb (or pages on a

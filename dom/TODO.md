@@ -108,4 +108,15 @@
   tree one node at a time quadratic (each insertion's IsConnected, and the
   subtree walks of webapi's insertion hooks), though each call is linear.
   A cached root/connected bit per node would fix it; not done.
-
+- `Document.GetElementByID` rebuilds its whole-document id map on the first
+  call after any mutation (`idCacheVersion != Version`), so a script that
+  alternates insertions and `getElementById` is quadratic (4000 rounds of
+  append + lookup: ~1.1 s). webapi's named-property index (webapi/wrap.go)
+  is now maintained incrementally from mutation records and no longer has
+  this problem; the same reconcile-on-record approach (or per-id lazy
+  invalidation) would fix GetElementByID. Noted by dogfix-webapi-perf.
+- (dogfix-style) `Document.AddStateObserver` reports stored state flips;
+  computed states (checked, disabled, :defined, custom :state(), form
+  validity) still change through attribute records or `BumpVersion`
+  without a record, which makes the style resolver flush everything. A
+  record for `.checked`/`.value`/defined changes would let it scope those.

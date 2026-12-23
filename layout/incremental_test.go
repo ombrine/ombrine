@@ -1,0 +1,614 @@
+package layout
+
+import (
+	"bytes"
+	"fmt"
+	"image"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+
+	"browser/css"
+	"browser/dom"
+	"browser/gfx"
+	"browser/html"
+	"browser/internal/geom"
+	"browser/resource"
+	"browser/style"
+)
+
+// Differential tests of incremental layout: random DOM and style mutations
+// are applied to documents, and after every step the tree produced by
+// Relayout (reusing the previous tree) must be identical to a layout from
+// scratch: same boxes, geometry, line boxes, fragments, glyphs, display
+// list and pixels. The oracle starts from the same scrollbar guess as
+// Relayout (the previous layout's scrollbars) and reuses nothing.
+
+// treeDiff returns a description of the first difference between the
+// incremental tree a and the oracle tree b ("" when identical).
+func treeDiff(a, b *Tree) string {
+	if (a == nil) != (b == nil) {
+		return "nil tree"
+	}
+	if a == nil {
+		return ""
+	}
+	if a.docW != b.docW || a.docH != b.docH {
+		return fmt.Sprintf("document size %vx%v, want %vx%v", a.docW, a.docH, b.docW, b.docH)
+	}
+	if a.vsb != b.vsb {
+		return fmt.Sprintf("viewport scrollbar %v, want %v", a.vsb, b.vsb)
+	}
+	ga, gb := map[*dom.Node]uint8{}, map[*dom.Node]uint8{}
+	for n, v := range a.gutters {
+		if v != 0 {
+			ga[n] = v
+		}
+	}
+	for n, v := range b.gutters {
+		if v != 0 {
+			gb[n] = v
+		}
+	}
+	if !reflect.DeepEqual(ga, gb) {
+		return fmt.Sprintf("gutters %v, want %v", ga, gb)
+	}
+	m := map[*Box]*Box{}
+	if d := boxDiff(a.Root, b.Root, m, "root", 0); d != "" {
+		return d
+	}
+	if d := fragDiff(a.Root, m); d != "" {
+		return d
+	}
+	return dlDiff(a, b, m)
+}
+
+// styleDiffStr names the differing style fields (debugging output).
+func styleDiffStr(a, b *css.ComputedStyle) string {
+	if a == nil || b == nil {
+		return "nil style"
+	}
+	var out []string
+	for _, pair := range [][2]reflect.Value{{reflect.ValueOf(a.InheritedStyle), reflect.ValueOf(b.InheritedStyle)}, {reflect.ValueOf(a.ResetStyle), reflect.ValueOf(b.ResetStyle)}} {
+		for i := 0; i < pair[0].NumField(); i++ {
+			if !pair[0].Type().Field(i).IsExported() {
+				continue
+			}
+			if !reflect.DeepEqual(pair[0].Field(i).Interface(), pair[1].Field(i).Interface()) {
+				out = append(out, pair[0].Type().Field(i).Name)
+			}
+		}
+	}
+	if len(out) == 0 {
+		return "other fields"
+	}
+	return strings.Join(out, ",")
+}
+
+func styleSame(a, b *css.ComputedStyle) bool {
+	return a == b || a != nil && b != nil && reflect.DeepEqual(*a, *b)
+}
+
+func boxName(b *Box) string {
+	if b == nil {
+		return "<nil>"
+	}
+	s := fmt.Sprintf("kind%d", b.kind)
+	if b.anon {
+		s += " anon"
+	}
+	if b.pseudo != css.PseudoNone {
+		s += fmt.Sprintf(" pseudo%d", b.pseudo)
+	}
+	if b.Node != nil {
+		if b.Node.Type == dom.ElementNode {
+			s += " <" + b.Node.LocalName
+			if id := b.Node.ID(); id != "" {
+				s += " #" + id
+			}
+			s += ">"
+		} else {
+			s += fmt.Sprintf(" %q", truncate(b.Node.Data, 20))
+		}
+	}
+	return s
+}
+
+func truncate(s string, n int) string {
+	if len(s) > n {
+		return s[:n] + "..."
+	}
+	return s
+}
+
+func boxDiff(a, b *Box, m map[*Box]*Box, path string, depth int) string {
+	if (a == nil) != (b == nil) {
+		return fmt.Sprintf("%s: box %s, want %s", path, boxName(a), boxName(b))
+	}
+	if a == nil {
+		return ""
+	}
+	m[a] = b
+	path += " > " + boxName(a)
+	if depth > 40 {
+		path = "..." + path[len(path)-200:]
+	}
+	type cmp struct {
+		name string
+		x, y any
+	}
+	cs := []cmp{
+		{"node", a.Node, b.Node}, {"kind", a.kind, b.kind}, {"pseudo", a.pseudo, b.pseudo}, {"anon", a.anon, b.anon},
+		{"inline", a.inline, b.inline}, {"float", a.float, b.float}, {"abspos", a.abspos, b.abspos},
+		{"text", a.text, b.text}, {"domOff", a.domOff, b.domOff}, {"symbol", a.symbol, b.symbol},
+		{"X", a.X, b.X}, {"Y", a.Y, b.Y}, {"W", a.W, b.W}, {"H", a.H, b.H},
+		{"margin", a.margin, b.margin}, {"border", a.border, b.border}, {"padding", a.padding, b.padding},
+		{"hasBase", a.hasBase, b.hasBase}, {"sbW", a.sbW, b.sbW}, {"sbH", a.sbH, b.sbH},
+		{"scrollW", a.scrollW, b.scrollW}, {"scrollH", a.scrollH, b.scrollH}, {"ovfl", a.ovfl, b.ovfl},
+		{"relX", a.relX, b.relX}, {"relY", a.relY, b.relY}, {"ax", a.ax, b.ax}, {"ay", a.ay, b.ay},
+		{"sc", a.sc, b.sc}, {"vert", a.vert, b.vert}, {"mc", a.mc != nil, b.mc != nil},
+		{"lines", len(a.lines), len(b.lines)}, {"kids", len(a.Kids), len(b.Kids)}, {"marker", a.marker != nil, b.marker != nil},
+		{"gridCols", a.gridCols, b.gridCols}, {"gridRows", a.gridRows, b.gridRows}, {"colSpan", a.colSpan, b.colSpan},
+	}
+	if a.hasBase {
+		cs = append(cs, cmp{"baseline", a.baseline, b.baseline})
+	}
+	if a.abspos {
+		cs = append(cs, cmp{"staticX", a.staticX, b.staticX}, cmp{"staticY", a.staticY, b.staticY})
+	}
+	if a.repl != nil && b.repl != nil {
+		cs = append(cs, cmp{"repl", [4]float64{a.repl.natW, a.repl.natH, a.repl.ratio, 0}, [4]float64{b.repl.natW, b.repl.natH, b.repl.ratio, 0}},
+			cmp{"label", a.repl.label, b.repl.label})
+	}
+	for _, c := range cs {
+		if !reflect.DeepEqual(c.x, c.y) {
+			return fmt.Sprintf("%s: %s = %v, want %v", path, c.name, c.x, c.y)
+		}
+	}
+	if !styleSame(a.Style, b.Style) {
+		return fmt.Sprintf("%s: style differs", path)
+	}
+	for i, ln := range a.lines {
+		o := b.lines[i]
+		if ln.x != o.x || ln.y != o.y || ln.w != o.w || ln.h != o.h || ln.baseline != o.baseline || ln.width != o.width ||
+			ln.hasContent != o.hasContent || ln.ellX1 != o.ellX1 || len(ln.frags) != len(o.frags) {
+			return fmt.Sprintf("%s: line %d = %+v, want %+v", path, i, *ln, *o)
+		}
+	}
+	for i := range a.Kids {
+		if d := boxDiff(a.Kids[i], b.Kids[i], m, path, depth+1); d != "" {
+			return d
+		}
+	}
+	return boxDiff(a.marker, b.marker, m, path+" (marker)", depth+1)
+}
+
+// fragDiff compares the fragments of every line (after boxDiff mapped the
+// boxes).
+func fragDiff(root *Box, m map[*Box]*Box) string {
+	var out string
+	walkBoxes(root, func(a *Box) bool {
+		if out != "" {
+			return false
+		}
+		b := m[a]
+		for i, ln := range a.lines {
+			for j, fa := range ln.frags {
+				fb := b.lines[i].frags[j]
+				where := fmt.Sprintf("%s line %d frag %d", boxName(a), i, j)
+				if (fa.box == nil) != (fb.box == nil) || fa.box != nil && m[fa.box] != fb.box {
+					out = fmt.Sprintf("%s: box %s, want %s", where, boxName(fa.box), boxName(fb.box))
+					return false
+				}
+				if fa.kind != fb.kind || fa.x != fb.x || fa.y != fb.y || fa.w != fb.w || fa.h != fb.h || fa.baseline != fb.baseline ||
+					fa.startEdge != fb.startEdge || fa.endEdge != fb.endEdge || fa.level != fb.level || fa.gen != fb.gen ||
+					fa.symbol != fb.symbol || fa.start != fb.start || fa.end != fb.end || fa.item != fb.item || fa.cbase != fb.cbase {
+					out = fmt.Sprintf("%s: %+v, want %+v", where, *fa, *fb)
+					return false
+				}
+				if !reflect.DeepEqual(fa.glyphs, fb.glyphs) {
+					out = where + ": glyphs differ"
+					return false
+				}
+				if (fa.font == nil) != (fb.font == nil) || fa.font != nil && (fa.font.face != fb.font.face || fa.font.size != fb.font.size || fa.font.ascent != fb.font.ascent) {
+					out = where + ": font differs"
+					return false
+				}
+				if !styleSame(fa.style, fb.style) {
+					out = where + ": style differs: " + styleDiffStr(fa.style, fb.style)
+					return false
+				}
+				if len(fa.decos) != len(fb.decos) {
+					out = where + ": decorations differ"
+					return false
+				}
+				for k := range fa.decos {
+					da, db := fa.decos[k], fb.decos[k]
+					da.font, db.font = nil, nil
+					if da != db {
+						out = fmt.Sprintf("%s: decoration %+v, want %+v", where, da, db)
+						return false
+					}
+				}
+			}
+		}
+		return true
+	})
+	return out
+}
+
+func dlDiff(a, b *Tree, m map[*Box]*Box) string {
+	if (a.dl == nil) != (b.dl == nil) {
+		return "display list missing"
+	}
+	if a.dl == nil {
+		return ""
+	}
+	ia, ib := a.dl.items, b.dl.items
+	if len(ia) != len(ib) {
+		return fmt.Sprintf("display list has %d items, want %d", len(ia), len(ib))
+	}
+	for i := range ia {
+		x, y := &ia[i], &ib[i]
+		if x.kind != y.kind || x.rect != y.rect || x.ox != y.ox || x.oy != y.oy || x.hit != y.hit || x.opacity != y.opacity ||
+			(x.box == nil) != (y.box == nil) || x.box != nil && m[x.box] != y.box {
+			return fmt.Sprintf("display item %d: kind %d %v box %s, want kind %d %v box %s", i, x.kind, x.rect, boxName(x.box), y.kind, y.rect, boxName(y.box))
+		}
+	}
+	return ""
+}
+
+func paintTree(t *Tree, w, h int) []byte {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	c := gfx.NewCanvas(img)
+	t.Paint(c, geom.RectXYWH(0, 0, float64(w), float64(h)))
+	return img.Pix
+}
+
+// ---------------------------------------------------------------------------
+// mutations
+
+var incrProps = append([]string{
+	"color:red", "color:blue", "background:yellow", "outline:3px solid red", "opacity:.3", "transform:translate(5px,3px)",
+	"width:37px", "width:120px", "height:22px", "height:auto", "margin-left:13px", "padding:7px", "font-size:21px",
+	"display:none", "display:block", "display:inline-block", "position:relative;top:3px", "position:absolute;top:0;left:9px",
+	"float:right;width:40px", "line-height:30px", "border:2px solid", "min-height:50px", "max-width:60%", "text-decoration:underline",
+	"overflow:auto;height:40px", "overflow:hidden;width:80px", "contain:layout", "contain:strict;width:50px;height:50px",
+	"flex:1 1 50px", "flex-direction:column", "order:2", "align-self:center", "grid-column:1/3", "white-space:nowrap",
+	"letter-spacing:2px", "text-indent:10px", "vertical-align:middle", "visibility:hidden", "z-index:3",
+}, randProps...)
+
+var incrTags = []string{"div", "span", "p", "b", "li", "img", "br", "a", "em", "section", "button", "input", "table", "td", "ul"}
+
+var incrWords = []string{"hello", "world", "a much longer piece of text that wraps around", "x", "", " ", "שלום", "日本語", "\n", "averyveryverylongwordwithoutanybreaks"}
+
+type mutator struct {
+	rng     *rand.Rand
+	doc     *dom.Document
+	classes []string
+}
+
+func newMutator(rng *rand.Rand, doc *dom.Document) *mutator {
+	m := &mutator{rng: rng, doc: doc}
+	seen := map[string]bool{}
+	doc.Walk(func(n *dom.Node) bool {
+		if n.Type == dom.ElementNode {
+			for _, c := range n.ClassList() {
+				if !seen[c] {
+					seen[c] = true
+					m.classes = append(m.classes, c)
+				}
+			}
+		}
+		return true
+	})
+	sort.Strings(m.classes)
+	m.classes = append(m.classes, "x", "zz-new")
+	return m
+}
+
+// nodes returns the body's descendants (elements and text).
+func (m *mutator) nodes() (els, texts []*dom.Node) {
+	body := m.doc.Body()
+	if body == nil {
+		body = m.doc.DocumentElement()
+	}
+	if body == nil {
+		return nil, nil
+	}
+	body.Walk(func(n *dom.Node) bool {
+		switch n.Type {
+		case dom.ElementNode:
+			if n.IsHTMLElement("script") || n.IsHTMLElement("style") {
+				return false
+			}
+			els = append(els, n)
+		case dom.TextNode:
+			texts = append(texts, n)
+		}
+		return true
+	})
+	return els, texts
+}
+
+func (m *mutator) newElement() *dom.Node {
+	tag := incrTags[m.rng.Intn(len(incrTags))]
+	e := m.doc.CreateElement(tag)
+	if m.rng.Intn(2) == 0 {
+		e.SetAttribute("style", m.props(1+m.rng.Intn(3)))
+	}
+	if m.rng.Intn(3) == 0 && len(m.classes) > 0 {
+		e.SetAttribute("class", m.classes[m.rng.Intn(len(m.classes))])
+	}
+	if tag == "img" {
+		e.SetAttribute("width", strconv.Itoa(5+m.rng.Intn(60)))
+		e.SetAttribute("height", strconv.Itoa(5+m.rng.Intn(40)))
+		e.SetAttribute("alt", "alt text")
+	}
+	if tag != "img" && tag != "br" && tag != "input" {
+		_ = e.AppendChild(m.doc.CreateTextNode(incrWords[m.rng.Intn(len(incrWords))]))
+	}
+	return e
+}
+
+func (m *mutator) props(n int) string {
+	var sb strings.Builder
+	for i := 0; i < n; i++ {
+		sb.WriteString(incrProps[m.rng.Intn(len(incrProps))])
+		sb.WriteByte(';')
+	}
+	return sb.String()
+}
+
+// mutate applies one random mutation and returns its description.
+func (m *mutator) mutate() string {
+	els, texts := m.nodes()
+	if len(els) == 0 {
+		body := m.doc.Body()
+		if body == nil {
+			return "none"
+		}
+		_ = body.AppendChild(m.newElement())
+		return "append to empty body"
+	}
+	el := els[m.rng.Intn(len(els))]
+	name := el.LocalName
+	switch k := m.rng.Intn(20); {
+	case k < 5:
+		v := m.props(1 + m.rng.Intn(3))
+		el.SetAttribute("style", v)
+		return fmt.Sprintf("<%s>.style = %q", name, v)
+	case k < 6:
+		el.RemoveAttribute("style")
+		return fmt.Sprintf("<%s> remove style", name)
+	case k < 9:
+		c := m.classes[m.rng.Intn(len(m.classes))]
+		el.SetAttribute("class", c)
+		return fmt.Sprintf("<%s>.class = %q", name, c)
+	case k < 11:
+		n := m.newElement()
+		ref := els[m.rng.Intn(len(els))]
+		if m.rng.Intn(2) == 0 {
+			_ = ref.AppendChild(n)
+		} else if ref.Parent != nil {
+			_ = ref.Parent.InsertBefore(n, ref)
+		}
+		return fmt.Sprintf("insert <%s> near <%s>", n.LocalName, ref.LocalName)
+	case k < 13:
+		if el.Parent != nil {
+			_ = el.Parent.RemoveChild(el)
+		}
+		return fmt.Sprintf("remove <%s>", name)
+	case k < 14:
+		to := els[m.rng.Intn(len(els))]
+		if to != el && !isAncestorNode(el, to) && el.Parent != nil {
+			_ = el.Parent.RemoveChild(el)
+			_ = to.AppendChild(el)
+			return fmt.Sprintf("move <%s> into <%s>", name, to.LocalName)
+		}
+		return "noop move"
+	case k < 17:
+		if len(texts) > 0 {
+			tn := texts[m.rng.Intn(len(texts))]
+			w := incrWords[m.rng.Intn(len(incrWords))]
+			if m.rng.Intn(2) == 0 {
+				tn.SetData(tn.Data + " " + w)
+			} else {
+				tn.SetData(w)
+			}
+			return fmt.Sprintf("text = %q", truncate(tn.Data, 30))
+		}
+		_ = el.AppendChild(m.doc.CreateTextNode("new text"))
+		return "append text"
+	case k < 18:
+		attrs := [][2]string{{"width", "33"}, {"height", "17"}, {"colspan", "2"}, {"lang", "ar"}, {"lang", "ja"}, {"hidden", ""},
+			{"dir", "rtl"}, {"open", ""}, {"size", "5"}, {"title", "t"}, {"data-x", "1"}, {"start", "4"}, {"value", "v"}}
+		a := attrs[m.rng.Intn(len(attrs))]
+		if el.HasAttribute(a[0]) && m.rng.Intn(2) == 0 {
+			el.RemoveAttribute(a[0])
+			return fmt.Sprintf("<%s> remove %s", name, a[0])
+		}
+		el.SetAttribute(a[0], a[1])
+		return fmt.Sprintf("<%s>.%s = %q", name, a[0], a[1])
+	default:
+		// several small changes at once
+		for i := 0; i < 3; i++ {
+			e := els[m.rng.Intn(len(els))]
+			e.SetAttribute("style", m.props(1))
+		}
+		return "3 style writes"
+	}
+}
+
+func isAncestorNode(a, n *dom.Node) bool {
+	for p := n; p != nil; p = p.Parent {
+		if p == a {
+			return true
+		}
+	}
+	return false
+}
+
+// ---------------------------------------------------------------------------
+// harness
+
+type incrStats struct {
+	steps, carried, unstable int
+}
+
+// runIncremental applies steps random mutations to the document src and
+// checks Relayout against the oracle after each. It returns the first
+// failure ("" if none).
+func runIncremental(src string, seed int64, steps int, vp Viewport, paint bool, st *incrStats) string {
+	rng := rand.New(rand.NewSource(seed))
+	doc := html.ParseString(src, html.ParseOptions{})
+	r := style.NewResolver(doc)
+	r.SetMedia(css.MediaEnv{Width: vp.W, Height: vp.H, DPR: 1})
+	doc.AddObserver(r.NoteMutation)
+	res := resource.Null{}
+	tr := Layout(doc, r, res, vp)
+	if tr.err != nil {
+		return fmt.Sprintf("initial layout: %v", tr.err)
+	}
+	// inter-pass reuse of a single Layout against a fresh layout
+	if d := treeDiff(tr, layoutWith(doc, r, res, vp, nil, nil, true)); d != "" {
+		return "initial layout: " + d
+	}
+	var cur *Tree = tr
+	doc.AddObserver(func(rec dom.MutationRecord) { cur.NoteMutation(rec) })
+	m := newMutator(rng, doc)
+	var log []string
+	for s := 0; s < steps; s++ {
+		n := 1 + rng.Intn(3)
+		for i := 0; i < n; i++ {
+			log = append(log, fmt.Sprintf("step %d: %s", s, m.mutate()))
+		}
+		g := tr.guess()
+		if incrTrace != nil {
+			incrTrace(s, doc, tr, nil, nil)
+		}
+		ntr := Relayout(tr, doc, r, res, vp)
+		if ntr == nil {
+			return "Relayout returned nil"
+		}
+		if ntr.err != nil {
+			return fmt.Sprintf("step %d: %v", s, ntr.err)
+		}
+		oracle := layoutWith(doc, r, res, vp, nil, g, true)
+		if incrTrace != nil {
+			incrTrace(s, doc, tr, ntr, oracle)
+		}
+		d := treeDiff(ntr, oracle)
+		if d != "" && treeDiff(layoutWith(doc, r, res, vp, nil, g, true), oracle) != "" {
+			// the document has no stable layout (container queries
+			// whose sizes do not converge within maxContainerPasses:
+			// each layout starts from the resolver's container sizes
+			// left by the previous one), so there is nothing to compare
+			if st != nil {
+				st.unstable++
+			}
+			return ""
+		}
+		if d == "" && paint {
+			if !bytes.Equal(paintTree(ntr, int(vp.W), int(vp.H)), paintTree(oracle, int(vp.W), int(vp.H))) {
+				d = "pixels differ"
+			}
+		}
+		if d != "" {
+			if len(log) > 12 {
+				log = log[len(log)-12:]
+			}
+			return fmt.Sprintf("step %d: %s\nmutations:\n  %s", s, d, strings.Join(log, "\n  "))
+		}
+		if st != nil {
+			st.steps++
+			st.carried += ntr.carried
+		}
+		tr = ntr
+		cur = ntr
+	}
+	return ""
+}
+
+// incrTrace observes runIncremental (debugging): before each Relayout
+// (ntr == nil) and after it.
+var incrTrace func(step int, doc *dom.Document, prev, ntr, oracle *Tree)
+
+// incrPages returns the documents of the differential tests.
+func incrPages(t testing.TB) map[string]string {
+	pages := map[string]string{"cards": cardsPage(40)}
+	files, _ := filepath.Glob("testdata/*.html")
+	more, _ := filepath.Glob("../testdata/oracle/*/*.html")
+	files = append(files, more...)
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil || len(b) > 200_000 {
+			continue
+		}
+		pages[f] = string(b)
+	}
+	rng := rand.New(rand.NewSource(7))
+	for i := 0; i < 20; i++ {
+		pages[fmt.Sprintf("random%d", i)] = randomDoc(rng)
+	}
+	return pages
+}
+
+func TestIncrementalDifferential(t *testing.T) {
+	steps := 8
+	stride := 1
+	if testing.Short() {
+		steps, stride = 4, 4
+	}
+	if s := os.Getenv("LAYOUT_INCR_STEPS"); s != "" {
+		steps, _ = strconv.Atoi(s)
+	}
+	base, _ := strconv.ParseInt(os.Getenv("LAYOUT_INCR_SEED"), 10, 64)
+	pages := incrPages(t)
+	names := make([]string, 0, len(pages))
+	for n := range pages {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	var st incrStats
+	fails := 0
+	only := os.Getenv("LAYOUT_INCR_PAGE")
+	for i, name := range names {
+		if i%stride != 0 && only == "" || only != "" && !strings.Contains(name, only) {
+			continue
+		}
+		vp := Viewport{W: 400, H: 300, DPR: 1}
+		if d := runIncremental(pages[name], base+int64(i)+1, steps, vp, i%3 == 0, &st); d != "" {
+			t.Errorf("%s: %s", name, d)
+			if fails++; fails > 10 {
+				t.Fatal("too many failures")
+			}
+		}
+	}
+	t.Logf("%d pages, %d steps, %d subtrees carried, %d runs without a stable layout", len(names), st.steps, st.carried, st.unstable)
+}
+
+// FuzzIncremental: the seed picks a document and a mutation sequence.
+func FuzzIncremental(f *testing.F) {
+	pages := incrPages(f)
+	names := make([]string, 0, len(pages))
+	for n := range pages {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for i := 0; i < 8; i++ {
+		f.Add(uint64(i), uint16(i*37))
+	}
+	f.Fuzz(func(t *testing.T, seed uint64, page uint16) {
+		name := names[int(page)%len(names)]
+		w := float64(200 + seed%700)
+		if d := runIncremental(pages[name], int64(seed), 6, Viewport{W: w, H: 300, DPR: 1}, seed%5 == 0, nil); d != "" {
+			t.Fatalf("%s (w=%v): %s", name, w, d)
+		}
+	})
+}

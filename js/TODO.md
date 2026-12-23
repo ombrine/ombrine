@@ -13,21 +13,43 @@ test/built-ins pass) and the remaining failure groups are documented in
 - **Intl** (intl*.go) covers NumberFormat, PluralRules, DateTimeFormat,
   RelativeTimeFormat, Collator, ListFormat, Segmenter, DisplayNames, Locale,
   getCanonicalLocales and supportedValuesOf, with locale data for en, fr,
-  de, es, it, pt, nl, ja, zh, ko, ru and ar (plus en-GB/AU/CA/IN, fr-CA,
-  de-CH/AT, pt-PT, es-MX/US/419, zh-TW, ar-AE/MA/DZ/TN). Other languages
-  fall back to en (and are not reported by `supportedLocalesOf`). Gaps:
+  de, es, it, pt, nl, ja, zh, ko, ru and ar (plus en-GB/AU/CA/IN, fr-CA/CH,
+  de-CH/AT, pt-PT, es-MX/US/419/AR, zh-TW, ar-AE/MA/DZ/TN/LY and the
+  arab-digit ar regions). Other languages fall back to en (and are not
+  reported by `supportedLocalesOf`). Number patterns (percent, currency,
+  grouping, ar's latn default since CLDR 42, formatRange collapsing and
+  separators), unit and currency names were aligned with Chromium 156.
+  Generated data (from what Chromium 156 reports through Intl, i.e. CLDR
+  as shipped in its ICU):
+  - `intl_displaynames.bin`: DisplayNames languages (Chromium's trimmed
+    list), dialects, regions, scripts, currencies, calendars and date
+    fields, long/short/narrow, for en fr de es it pt nl ja zh ko ru ar he
+    pl tr sv da fi nb cs el hu ro uk id vi th hi plus zh-Hant, zh-HK,
+    pt-PT, en-GB/AU/CA/IN, es-419/MX, fr-CA, de-CH (~150 KB);
+  - `intl_units.bin`: unit patterns (simple, per-unit and the compounds
+    with own data) and currency-name patterns per plural category for the
+    NumberFormat locales (~24 KB);
+  - `intlCurrencySymbolsLoc` in intl_data.go (symbols/narrow symbols).
+  To regenerate: dump the values with Intl in Chromium (a page that calls
+  DisplayNames.of / formatToParts over the code lists, with fallback
+  "none", plus `-posix` probes to detect dialect names) and pack them with
+  the format described in intl_displaynames.go / intl_units.go. Gaps:
   - only the Gregorian calendar; `calendar`, `collation` and `caseFirst`
     are validated and reported but not applied (x/text/collate has no
     case-first);
-  - unit names and currency names are English in every locale; compact
-    long forms exist for European languages only;
+  - compact notation: long forms ignore plural categories (fr "millier",
+    pt "milhão", ru/ar long words), and es-419/MX/US, fr-CA, pt-PT, en-IN
+    (lakh/crore) short forms differ from ICU; zh-HK uses the zh-TW data
+    (Chromium's zh-HK numbers and units differ); ar-SA unit names are ar's;
+    currencies outside the ~50 common ones use the language's or en symbols;
+  - DisplayNames for languages without data (e.g. sw) falls back to the
+    default locale; es-AR and en-NZ use es-419 / en-GB names (a few
+    differ); `of('root')` returns "und";
   - DateTimeFormat builds patterns from a small skeleton table, so rare
     field combinations get a generic space-joined pattern; time zone names
     other than offsets are English (`short`/`long`/`*Generic` for common
     zones);
   - `formatRange` does not collapse shared date fields;
-  - DisplayNames has a small English-only name table (falls back to the
-    code);
   - plural ranges use the end value's category.
   `rt.SetDefaultLocale(tag)` sets the default locale (default `en-US`).
   Dates use `\u0020` rather than ICU 72's `\u202f` before AM/PM, like
@@ -75,8 +97,14 @@ test/built-ins pass) and the remaining failure groups are documented in
 - **Date.parse** is strict about out-of-range fields: `2020-02-30` is NaN,
   where V8 rolls it over. The legacy formats accepted are V8-like.
 - **Error.prototype.stack** is an accessor returning
-  `"Name: message\n    at fn (file:line:col)"` frames. It is captured when
-  the error is constructed.
+  `"Name: message\n    at fn (file:line:col)"` frames (at most 50; columns
+  in UTF-16 code units, like V8). The frames are recorded as (code, pc)
+  when the error is constructed and formatted on the first read, so
+  errors that are thrown and caught without reading `stack` cost no
+  source-position lookups. `Exception.Stack` is formatted when the
+  exception is returned by a Runtime API method. `Error.stackTraceLimit`
+  is not honored, and `Error.captureStackTrace` ignores its second
+  argument and formats eagerly (its result is an own data property).
 - **for-in over a Proxy** does not re-check `has` for each key while
   iterating (like V8).
 - **Memory limit.** `SetMemoryLimit` is per Runtime (memacct.go).
@@ -177,6 +205,37 @@ time limit, and a top-level string argument is passed through whole.
 
 1. Fixed: `await` in async arrow functions inside class field initializers.
 2. Fixed: `Intl` exists (see Missing features for its gaps).
+3. Fixed (dogfood, 2026-12-23):
+   - `[[IsHTMLDDA]]` (`(*Object).MarkHTMLDDA`, used by webapi for
+     `document.all`): `typeOf`, `toBoolean` and `looseEquals` honour the
+     `ofHTMLDDA` flag; every VM path (typeof, conditional jumps, `!`,
+     `==`) goes through them, so there is no separate fast path to keep
+     in sync. `??` and `?.` treat it as an object, as specified.
+     `$262.IsHTMLDDA` in cmd/test262.
+   - Legacy RegExp statics (`RegExp.$1`-`$9`, `input`/`$_`, `lastMatch`,
+     `lastParen`, `leftContext`, `rightContext`; builtins_regexp_legacy.go)
+     per the legacy RegExp features proposal: every successful built-in
+     match records the input and up to 10 index pairs (no allocation);
+     a match by a subclass instance invalidates them (getters throw, as
+     specified; V8 does not throw), and `compile` rejects subclass
+     instances. Unlike V8 the aliases have no no-op setters (spec).
+   - Annex B.3.3 block functions: the var-scope store counted
+     environments from the var scope instead of the block (internal
+     error "index out of range" in opPutEnv with a direct eval or a
+     `with` in the function); it now never goes through a `with` object;
+     a parameter, an enclosing block's function or a destructured catch
+     parameter of the same name skips the hoisting; eval code skips it
+     (instead of throwing) when a lexical binding is in the way
+     (B.3.3.3, `opDeclareEvalFuncB`/`opPutEvalAnnexB`), and `eval("var
+     g")` over a block function `g` throws. test262 annexB: 87.4% ->
+     99.2% (local copy). Remaining: `{ function arguments(){} }` is
+     hoisted over the arguments object (V8 does the same; the spec skips
+     it).
+   - `import()` in eval / `new Function` code resolves against the
+     creating script or module (`codeUnit.referrer`).
+   - `HostArrayHooks` lets an exotic host object count as an array for
+     IsArray (webapi's cross-window membrane), and `SetHostHooks` gives a
+     function host hooks (the membrane forwards `otherWindow.Array.of`).
 
 ## For webapi
 
@@ -274,7 +333,10 @@ Found by the differential harness against headless Chromium
   typed arrays, plus a way to share one SAB backing store between two
   Runtimes (e.g. `rt.NewSharedArrayBuffer(store)` / `SharedBufferStore(o)`).
 
-- **`(*Object).IsProxy() bool`** — structuredClone must throw
+- (done 2026-12-23, `js/brand.go`: `(*Object).Brand()` returns BrandProxy;
+  also `EnumerableOwnKeys`, `OwnDataValue`, `DefineDataPropertyKey`,
+  `NewObjectSized`, `Value.StringBytes` for fast structured clone)
+  **`(*Object).IsProxy() bool`** — structuredClone must throw
   DataCloneError for Proxy objects without running their traps
   (`js/structured-clone-proxy`, known_failure: expected `DataCloneError`
   and no trap calls; actual: the proxy is cloned through its

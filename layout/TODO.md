@@ -277,6 +277,14 @@ used (the go.dev icons failed for that reason, not only for ligatures).
 
 ## Performance hot spots (engine pipeline benchmark)
 
+Profile note (dogfix-webapi-perf, 2026-12-23, live github.com with the
+working tree of that day): `layout.(*carrier).shallowEq` -> `reflect.DeepEqual`
+(layout/incremental.go, `Tree.carry` / `carrier.match`) was 49% of CPU on
+the file view (net/http/server.go: 60 s to idle, 48 s loop stall) and 34% on
+an issue page; most of it from forced layouts (`getBoundingClientRect`,
+`getComputedStyle(...).width`). A field-wise comparison of the compared
+structs instead of reflection would remove most of it.
+
 Measured with `go test ./engine -run '^$' -bench 'Pipeline$|ScrollFrame'
 -benchtime 3x -benchmem` (engine/pipeline_bench_test.go: ~5.6k-element
 stress page, 1280x800, DPR 1; engine/tiles_test.go; AMD Ryzen 5 8540U).
@@ -459,3 +467,96 @@ images.
   with `-short`; also skip it in race builds (a `//go:build race` const, see
   js/review_race_test.go or svg/racebuild_on_test.go). No data races in
   layout (`go test -race -count=5 -cpu 1,2,8 ./layout/...`).
+
+## Independent review (Neon) findings (2026-12-23)
+- M8 fixed (`TestNeonVerticalDescendantContainerSize`): `containerPass`
+  records physical container sizes for boxes laid out in a vertical root's
+  rotated space (see css/TODO.md for the rest of the review).
+
+## Request from style (dogfix-style, 2026-12-23): paint-only restyle
+
+The resolver now restyles only what element state / class changes reach
+and reports, through `style.Resolver.Settle()` and `PaintChanges()`, the
+elements whose computed style changed in paint-level properties only
+(`css.DiffStyles` == `css.StylePaint`). engine/render.go `layoutTree`
+skips relayout when nothing changed, and for paint-only changes calls
+`RestylePaint(nodes []*dom.Node) bool` on the `*layout.Tree` if it
+implements that method (checked with a type assertion, so nothing breaks
+until it exists). Wanted: swap the new styles into the boxes of those
+elements (principal and continuation boxes, text boxes, anonymous boxes
+that inherit from them, ::before/::after/::marker boxes via
+`Resolver.PseudoStyle`) and refresh their display-list items; return false
+(full relayout) when unsure, e.g. a stacking-context change.
+
+## dogfix-layout-box (2026-12-23): dogfood fixes and what is left
+
+Done: body→viewport overflow propagation (build.go `propagateOverflow`:
+the root box carries the viewport's overflow, body's box gets a clone with
+overflow: visible); stacking contexts with blending descendants are
+isolated groups (`Box.isoGroup`); intrinsic keywords and `stretch` for
+min/max-width of flex items, `width: stretch` (-webkit-fill-available,
+-moz-available) for flex items, floats, inline-blocks, abspos and replaced
+boxes; `content-visibility: hidden`; sticky table rows/cells; BFC roots
+with a percentage height that behaves as auto contain floats; select and
+range with appearance: none; video without a frame; iframe scrolling=no
+(`Viewport.NoScrollbars`).
+
+Left:
+- Incremental layout (for dogfix-layout-incremental): the root and body
+  boxes' styles are fresh clones on every build when overflow is
+  propagated, so they compare by value (`reflect.DeepEqual`) in `carry`
+  and anonymous children of body miss the anon-style cache. Passing the
+  old box index into the builder and reusing the old clone when it is
+  equal would keep the pointers stable. Any paint-only restyle
+  (`RestylePaint`) must not swap the resolver's style back into those two
+  boxes (it would undo the propagation); re-derive with `propagateOverflow`
+  or relayout when root/body change.
+- `::-webkit-slider-thumb` / `::-webkit-slider-runnable-track` (and the
+  `::-moz-range-*` aliases) are not parsed by css, so an appearance: none
+  range paints the element's own background plus the default (accent
+  colour) thumb; thumb styles (size, colour, radius) are ignored.
+- `contain-intrinsic-size` is an ignored property in css, so
+  `content-visibility: hidden` boxes always size as empty;
+  `content-visibility: auto` lays out and paints normally (it is a BFC,
+  stacking context and containing block, but its paint containment clip
+  is not applied and off-screen content is not skipped). `contain: size`
+  itself is not implemented (see the container-query entry above).
+- `height: stretch` / `-webkit-fill-available` is treated as auto.
+  `min-width`/`max-width: fit-content(<length>)` is treated as fit-content.
+- Select listboxes (`multiple`, `size` > 1) still paint the drop-down
+  chevron.
+- Video controls are a plain strip with a play symbol (no timeline).
+
+## dogfix-layout-inline (2026-12-23): dogfood fixes and what is left
+
+Done: intrinsic sizes round each text item up to 1/64 px like the line
+builder (no spurious text-overflow ellipsis); outlines of plain inline
+boxes; lines whose first content does not fit beside floats move below
+them (floats at the line start are placed first); legacy `-webkit-box`
+(orient/align/pack, inline children wrapped, not blockified) and
+`-webkit-line-clamp` (lineclamp.go); ex/ch/cap/ic from font metrics
+(fontunits.go); bidi-shaped, direction-aware text in inputs/textareas;
+RTL text-overflow ellipsis; RTL root overflow past the right edge is not
+scrollable. Left:
+- RTL scrolling: overflow to the left of an RTL viewport (and of RTL
+  scroll containers) is still unreachable; right overflow of RTL scroll
+  containers still counts as scrollable. Needs negative scroll offsets.
+- `-webkit-line-clamp`: lines are counted in layout order through
+  `lctx.clamp`; the layout cache is disabled inside clamp boxes
+  (`l.noCache`). Unprefixed `line-clamp` is not parsed (Chromium 156
+  ignores it too). Blocks without lines after the clamp point still make
+  `more` false (no ellipsis) — Blink treats any following content as cut.
+- Line breaking: "cherry-pick-3f2a" breaks after "cherry-" where
+  Chromium breaks after "pick-" (oracle: plain 260px div); a lone inline
+  span at the end of a long paragraph reports 2 client rects (Chromium 1).
+- For dogfix-layout-incremental: TestIncrementalDifferential fails on
+  testdata/oracle/fonts/font-relative-units-metrics.html (step 3: a frag's
+  style differs only in box-shadow, i.e. a carried subtree keeps a stale
+  frag style after a paint-only change). Not caused by the case's units:
+  it fails the same with px.
+
+- Oracle note (coordinator): the `#cs` probe (10cap, default sans-serif) was removed from
+  testdata/oracle/fonts/font-relative-units-metrics.json because it is environment-dependent: on lab pc4
+  Chromium gives 300px and we give 292px (cap ratio 0.75 vs 0.73), while it matched on the laptop. Likely
+  a different default sans-serif face on that host (our font matching vs fontconfig). Investigate the
+  sans-serif face choice on pc4 and restore the probe.

@@ -1,0 +1,45 @@
+{
+  "title": "Document and Window named properties after DOM mutations",
+  "source": "original",
+  "probes": [
+    {
+      "js": "R.initial"
+    },
+    {
+      "js": "R.insertAfterRead"
+    },
+    {
+      "js": "R.removeAfterRead"
+    },
+    {
+      "js": "R.renameName"
+    },
+    {
+      "js": "R.renameId"
+    },
+    {
+      "js": "R.imgIdNeedsName"
+    },
+    {
+      "js": "R.duplicatesTreeOrder"
+    },
+    {
+      "js": "R.multipleIsLiveCollection"
+    },
+    {
+      "js": "R.innerHTMLReplace"
+    },
+    {
+      "js": "R.detachedSubtree"
+    },
+    {
+      "js": "R.shadowNotNamed"
+    },
+    {
+      "js": "R.templateNotNamed"
+    },
+    {
+      "js": "R.moveKeepsName"
+    }
+  ]
+}

@@ -505,7 +505,7 @@ func DispatchTo(target EventTarget, ev *Event, invoke InvokeFunc) bool {
 		ev.finishDispatch(clearTargets)
 		if activationTarget != nil {
 			if !ev.canceled {
-				activationTarget.activationBehavior(ev, invoke)
+				activationTarget.activationBehavior(ev, invoke, preState)
 			} else if preState != nil {
 				activationTarget.legacyCanceledActivation(preState)
 			}
@@ -649,10 +649,13 @@ func (n *Node) legacyCanceledActivation(st *activationState) {
 	}
 }
 
-func (n *Node) activationBehavior(ev *Event, invoke InvokeFunc) {
+func (n *Node) activationBehavior(ev *Event, invoke InvokeFunc, pre *activationState) {
 	if n.IsHTMLElement("input") {
 		switch n.InputType() {
 		case "checkbox", "radio":
+			if n.InputType() == "radio" && pre != nil && pre.checked {
+				return // already checked: checkedness did not change, no input/change
+			}
 			if n.IsConnected() {
 				in := NewEvent("input", true, false)
 				in.Composed = true

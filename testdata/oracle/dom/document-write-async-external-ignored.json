@@ -1,0 +1,10 @@
+{
+  "title": "document.write from a script-inserted external script after load is ignored (ignore-destructive-writes counter), not an implicit document.open",
+  "source": "dogfood news: theguardian.com article went blank after accepting consent (ad tags call document.write), rewritten",
+  "wait": "done",
+  "probes": [
+    {
+      "js": "[!!window.wrote, !!document.getElementById('h'), !!document.getElementById('x'), document.title]"
+    }
+  ]
+}

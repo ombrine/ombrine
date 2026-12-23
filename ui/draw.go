@@ -62,11 +62,17 @@ func (p *painter) measure(s string) float64 {
 	return text.Measure(p.face, p.size, s, text.ShapeOptions{})
 }
 
+// maxPaintRunes bounds the text painter.text shapes: more glyphs than
+// this never fit in a window, and shaping megabytes of page-controlled
+// text would stall the UI goroutine.
+const maxPaintRunes = 8192
+
 // text draws s with its baseline at y, clipped to maxW (ellipsis).
 func (p *painter) text(s string, x, y, maxW float64, paint gfx.Paint) {
 	if s == "" {
 		return
 	}
+	s = clipRunes(s, maxPaintRunes)
 	if maxW > 0 && p.measure(s) > maxW {
 		r := []rune(s)
 		lo, hi := 0, len(r)

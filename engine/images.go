@@ -171,7 +171,14 @@ func (ds *docState) startImageMode(rawURL string, mode webapi.CORSSetting) *imgE
 	} else {
 		fut = ds.fetchSubWith(pu, netload.DestImage, hook)
 	}
-	ds.onDone(fut, "networking", func() {
+	// a decoded bitmap that is never installed (the page stopped loading
+	// meanwhile) returns its bytes: makeImageRoom cannot evict it
+	dropped := func() {
+		if res.cost > 0 {
+			ds.releaseImageBytes(res.cost)
+		}
+	}
+	ds.onDoneOr(fut, "networking", func() {
 		ds.accountBytes(fut.resp)
 		ok := res.ok
 		if ok {
@@ -215,7 +222,7 @@ func (ds *docState) startImageMode(rawURL string, mode webapi.CORSSetting) *imgE
 			}
 		}
 		ds.removeBlocker()
-	})
+	}, dropped)
 	return e
 }
 
@@ -408,7 +415,7 @@ func parseLengthPx(s string, vw float64) (float64, bool) {
 func imageTypeSupported(t string) bool {
 	t = strings.ToLower(strings.TrimSpace(t))
 	switch t {
-	case "", "image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/bmp", "image/x-icon",
+	case "", "image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/avif", "image/bmp", "image/x-icon",
 		"image/vnd.microsoft.icon", "image/svg+xml", "image/apng":
 		return true
 	}
@@ -489,7 +496,7 @@ func (ds *docState) selectImageSource(n *dom.Node) string {
 			}
 		}
 	}
-	u, err := netload.Resolve(ds.baseURL(), cands[best].url)
+	u, err := netload.ResolveEncoding(ds.baseURL(), cands[best].url, ds.doc.CharacterSet)
 	if err != nil {
 		return ""
 	}
@@ -710,6 +717,11 @@ func (ds *docState) imageFor(n *dom.Node) image.Image {
 			}
 			e.rasterCost = need
 			ds.p.safely("svg raster", func() { e.raster = svg.RenderDocument(e.svg, w, h, restrictSVGImage(provider{ds})) })
+			if e.raster == nil {
+				// nothing cached (render failed): nothing charged
+				ds.releaseImageBytes(need)
+				e.rasterCost = 0
+			}
 		}
 		if e.raster != nil {
 			return e.raster

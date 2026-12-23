@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>body overflow-y:scroll + absolutely positioned app shell</title>
+<style>
+/* youtube.com shell: body { overflow-y: scroll } and the app root is position:absolute */
+body { margin: 0; overflow-y: scroll; }
+#app { position: absolute; top: 0; left: 0; right: 0; }
+.row { height: 280px; margin: 8px; background: #fde; border: 1px solid #a99; font: 16px sans-serif; }
+</style></head>
+<body>
+<div id="app"></div>
+<script>
+var a = document.getElementById('app');
+for (var i = 0; i < 30; i++) { var d = document.createElement('div'); d.className = 'row'; d.textContent = 'Result ' + i; a.appendChild(d); }
+window.R = {};
+R.docScrollHeight = document.documentElement.scrollHeight;
+window.scrollTo(0, 3000);
+R.scrollYAfterScrollTo = window.scrollY;
+document.title = JSON.stringify(R);
+</script>
+</body></html>

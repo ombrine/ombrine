@@ -1,0 +1,11 @@
+{
+  "title": "outline on non-positioned inline boxes (links, spans) is painted around each line fragment, pixel-snapped",
+  "source": "dogfood reduction (focus ring on Tab-focused links: news.ycombinator.com, MDN, GitHub), rewritten",
+  "tolerance": 1,
+  "probes": [
+    {"layout": "#l"},
+    {"paint": "#ff00ff"},
+    {"paint": "#00c000"},
+    {"paint": "#0000ff"}
+  ]
+}

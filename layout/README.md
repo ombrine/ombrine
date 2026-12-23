@@ -129,6 +129,8 @@ func (t *Tree) PaintScrollLayer(c *gfx.Canvas, dirty geom.Rect)       // content
 func (t *Tree) PaintViewportLayer(c *gfx.Canvas, dirty geom.Rect)     // fixed / viewport-sticky content, viewport scrollbars
 func (t *Tree) BandHashes(bandHeight float64) []uint64                // per-band hash of the scrolling layer
 func (t *Tree) BandHashesFor(bandHeight float64, bands []int) []uint64 // the same for some bands only
+func (t *Tree) BandItemsFor(bandHeight float64, bands []int) ([]uint64, [][]BandItem) // with each band's items
+func DiffBandItems(old, cur []BandItem) (rects []geom.Rect, ok bool)  // what changed in a band
 func (t *Tree) VolatileRects() []geom.Rect                            // canvas, frames, form controls
 const BandMargin = 64
 ```
@@ -144,11 +146,20 @@ const BandMargin = 64
 - A band hash covers each item's kind, world matrix (so element scroll
   offsets), rectangle, clip chain, effect group, box geometry, glyphs and
   the paint-relevant computed style fields (by value, so a relayout that
-  produces the same items yields the same hashes). Items that paint state
-  read outside the tree (canvas, iframes, form controls, inline SVG, SVG
-  mask/clip references) get a per-tree nonce, so their bands always change
-  on relayout; `VolatileRects` reports the ones that can change without a
-  relayout.
+  produces the same items yields the same hashes). Items clipped out of a
+  band (by their clip chain) do not count for it. Items that paint state
+  read outside the tree (canvas, iframes, form controls, inline SVG) are
+  not covered: `VolatileRects` reports them, and the embedder repaints
+  those rectangles whenever the state may have changed, including with
+  every new tree. Groups with SVG mask/clip references get a per-tree
+  nonce, so their bands always change on relayout.
+- `BandItemsFor` also returns each band's items (item hash and a
+  conservative document ink rectangle, bounded by the clip chain). An
+  embedder that keeps the items a band was painted with repaints only the
+  rectangles `DiffBandItems` returns: the items not matched, in paint
+  order, by a longest common subsequence of the old and new lists (a
+  hover color change repaints the link, not the band). `ok` is false when
+  the lists are too different to compare cheaply.
 
 ## Embedder hooks
 

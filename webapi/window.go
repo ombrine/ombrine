@@ -83,6 +83,11 @@ type Window struct {
 	currentScript *dom.Node
 	parser        *html.Parser
 	openParser    *html.Parser // document.open()ed parser (after load)
+	// ignoreDestructiveWrites is the document's ignore-destructive-writes
+	// counter (HTML): > 0 while an external classic script or a module
+	// runs, so its document.write without an insertion point is ignored
+	// instead of implicitly opening (wiping) the document
+	ignoreDestructiveWrites int
 
 	observers      *observerState
 	removeDomObs   map[*dom.Document]func()
@@ -127,7 +132,7 @@ type Window struct {
 	scrollRestore    string
 	sheetListDirty   bool
 	fonts            *js.Object
-	namedDirty       bool // document named-property index needs a rebuild
+	namedDirty       bool // document named-property index needs a full build
 	named            *namedIndexT
 	eventTargetProto *js.Object
 	ctx              context.Context // canceled by Close (aborts in-flight loads)
@@ -153,6 +158,7 @@ type Window struct {
 	OnStylesheetChange func(el *dom.Node)
 
 	wk  *workerScope // non-nil for a worker global (worker_scope.go)
+	idb *idbState    // IndexedDB state (idb.go)
 	msg *msgState    // MessagePort/BroadcastChannel/Worker state (messaging.go, worker.go)
 
 	nb       *netBudget  // page network budget (netbudget.go); set on the top window and on workers
@@ -183,8 +189,34 @@ func NewWindow(h Host, opts Options) *Window {
 		if w.doc.ActivationHook == nil {
 			w.doc.ActivationHook = w.activation
 		}
+		if w.doc.ValidityHook == nil {
+			w.doc.ValidityHook = w.selectorValidity
+		}
 	}
+	w.rt.SetCompileStringsCheck(w.checkCompileStrings)
 	return w
+}
+
+// scriptingDisabled reports whether scripting is disabled for the
+// window's document. The engine still gives a sandboxed frame without
+// allow-scripts a window (its same-origin parent may use the realm's
+// builtins and document, as in browsers), but no script of that document
+// runs: no script elements, event handler content attributes,
+// javascript: URLs or string timers (ExecuteScript/ExecuteModule), and no
+// code generation from strings in its realm (checkCompileStrings), even
+// when the parent asks for it.
+func (w *Window) scriptingDisabled() bool {
+	return w.doc != nil && !w.doc.ScriptingEnabled
+}
+
+// checkCompileStrings is the realm's HostEnsureCanCompileStrings: eval and
+// the Function constructors throw an EvalError while scripting is disabled
+// for the document (as with a CSP without 'unsafe-eval').
+func (w *Window) checkCompileStrings() error {
+	if w.scriptingDisabled() {
+		return w.rt.NewError(js.EvalError, "Refused to evaluate a string as JavaScript because scripting is disabled in this document (sandboxed frame without 'allow-scripts').")
+	}
+	return nil
 }
 
 // newWindowCore creates the runtime and per-window state shared by window
@@ -226,6 +258,11 @@ func newWindowCore(h Host, opts Options) *Window {
 	})
 	w.rt.SetModuleHost(&moduleLoader{w: w})
 	w.initHelpers()
+	// the clone helpers capture intrinsics before page script can touch
+	// them (clone.go)
+	if _, err := w.cloneHelpers(); err != nil {
+		panic(err.Error())
+	}
 	return w
 }
 
@@ -305,6 +342,13 @@ func (w *Window) Interrupt(reason any) {
 // Closed reports whether Close was called.
 func (w *Window) Closed() bool { return w.closed }
 
+// halted reports whether script must no longer run in w: it was closed,
+// or it is a worker being terminated (terminate runs on another
+// goroutine; Close follows on the worker's own once its JS returns).
+func (w *Window) halted() bool {
+	return w.closed || (w.wk != nil && w.wk.h.terminated.Load())
+}
+
 // Close tears the window down: timers and callbacks are dropped and
 // running script is interrupted.
 func (w *Window) Close() {
@@ -318,6 +362,7 @@ func (w *Window) Close() {
 		w.netBudget().dropOwner(w) // requests still waiting for a slot
 	}
 	w.closeMessaging() // workers, ports, broadcast channels (messaging.go)
+	w.idbClose()       // IndexedDB connections and transactions (idb.go)
 	w.rt.Interrupt("window closed")
 	w.timers = timerState{}
 	w.raf = rafState{}
@@ -335,12 +380,20 @@ func (w *Window) Close() {
 // Script execution
 
 // enter/exit track the nesting of Go→JS entries; a microtask checkpoint
-// runs when the outermost entry returns.
-func (w *Window) enter() { w.depth++ }
+// runs when the outermost entry returns, and the outermost entry is timed
+// for long tasks (perf_render.go).
+func (w *Window) enter() {
+	if w.depth == 0 {
+		w.noteEntryStart()
+	}
+	w.depth++
+}
+
 func (w *Window) exit() {
 	w.depth--
 	if w.depth == 0 {
 		w.PerformMicrotaskCheckpoint()
+		w.noteEntryEnd()
 	}
 }
 
@@ -349,13 +402,20 @@ func (w *Window) exit() {
 // window error event and the console.
 func (w *Window) ExecuteScript(el *dom.Node, src, url string) {
 	defer w.guard("ExecuteScript", w.depth)
-	if w.closed {
+	if w.halted() || w.scriptingDisabled() {
 		return
 	}
 	prev := w.currentScript
 	w.currentScript = el
-	w.depth++
+	external := el != nil && el.HasAttribute("src")
+	if external {
+		w.ignoreDestructiveWrites++
+	}
+	w.enter()
 	_, err := w.rt.RunScript(url, src)
+	if external {
+		w.ignoreDestructiveWrites--
+	}
 	w.currentScript = prev
 	if err != nil {
 		w.reportException(err)
@@ -366,7 +426,7 @@ func (w *Window) ExecuteScript(el *dom.Node, src, url string) {
 // Eval runs src as a classic script and returns its completion value
 // (for tests and the devtools console). Errors are returned, not reported.
 func (w *Window) Eval(src string) (js.Value, error) {
-	w.depth++
+	w.enter()
 	v, err := w.rt.RunScript("eval", src)
 	w.exit()
 	return v, err
@@ -376,12 +436,12 @@ func (w *Window) Eval(src string) (js.Value, error) {
 // through Host.Loader.
 func (w *Window) ExecuteModule(el *dom.Node, src, url string) {
 	defer w.guard("ExecuteModule", w.depth)
-	if w.closed {
+	if w.halted() || w.scriptingDisabled() {
 		return
 	}
 	prev := w.currentScript
 	w.currentScript = nil // currentScript is null for modules
-	w.depth++
+	w.enter()
 	if el != nil && !el.HasAttribute("src") {
 		// every inline module script is its own module: the runtime's
 		// module map is keyed by URL, and all inline modules share the
@@ -393,7 +453,9 @@ func (w *Window) ExecuteModule(el *dom.Node, src, url string) {
 		}
 		url += fmt.Sprintf("#inline-module-%d", w.inlineModules)
 	}
+	w.ignoreDestructiveWrites++ // every module script, inline or external
 	_, err := w.rt.RunModule(url, src)
+	w.ignoreDestructiveWrites--
 	w.currentScript = prev
 	if err != nil {
 		w.reportException(err)
@@ -404,12 +466,17 @@ func (w *Window) ExecuteModule(el *dom.Node, src, url string) {
 // CallFunction calls a JS function as a callback (reporting exceptions
 // and performing a microtask checkpoint afterwards if outermost).
 func (w *Window) CallFunction(fn js.Value, this js.Value, args ...js.Value) (js.Value, bool) {
-	if w.closed || !fn.IsCallable() {
+	if w.halted() || !fn.IsCallable() {
 		return js.Undefined, false
 	}
-	w.depth++
+	w.enter()
 	v, err := w.rt.Call(fn, this, args...)
 	if err != nil {
+		if js.IsInterrupted(err) {
+			// terminated (time limit, Stop, Close): the timer or animation
+			// frame pass in progress ends here, as after Interrupt
+			w.stopPass.Store(true)
+		}
 		w.reportException(err)
 	}
 	w.exit()
@@ -421,10 +488,10 @@ func (w *Window) CallFunction(fn js.Value, this js.Value, args ...js.Value) (js.
 // checkpoint.
 func (w *Window) Post(source string, fn func()) {
 	w.host.PostTask(source, func() {
-		if w.closed {
+		if w.halted() {
 			return
 		}
-		w.depth++
+		w.enter()
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
@@ -441,7 +508,7 @@ func (w *Window) Post(source string, fn func()) {
 // delivers MutationObserver records) and reports unhandled rejections.
 func (w *Window) PerformMicrotaskCheckpoint() {
 	defer w.guard("PerformMicrotaskCheckpoint", w.depth)
-	if w.inCheckpoint || w.closed {
+	if w.inCheckpoint || w.halted() {
 		return
 	}
 	w.inCheckpoint = true
@@ -462,6 +529,7 @@ func (w *Window) PerformMicrotaskCheckpoint() {
 			break
 		}
 	}
+	w.idbCheckpoint() // cleanup Indexed Database transactions (idb.go)
 }
 
 func (w *Window) fireUnhandledRejection(r rejection) {
@@ -577,6 +645,7 @@ func (w *Window) reportException(err error) {
 	if err == nil {
 		return
 	}
+	w.idbNoteException()
 	if ie, ok := err.(*js.InterruptedError); ok {
 		if w.wk != nil && w.wk.h.terminated.Load() {
 			return // worker.terminate(): not an error

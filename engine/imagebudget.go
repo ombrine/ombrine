@@ -353,6 +353,7 @@ func (ds *docState) evictImage(e *imgEntry) {
 	if e.rgba == nil || e.evicted || e.enc == nil {
 		return
 	}
+	ds.pcache.dropSource(ds, e.rgba)
 	e.rgba.Pix, e.rgba.Stride = make([]byte, 4*e.rgba.Rect.Dx()), 0
 	ds.releaseImageBytes(e.cost)
 	e.cost = 0
@@ -423,17 +424,33 @@ func (p *Page) pinned(e *imgEntry) bool {
 
 // makeImageRoom discards unpinned bitmaps of the page, least recently
 // painted first, until need bytes fit the page budget (keep is never
-// discarded). It reports whether anything was discarded.
+// discarded): decoded raster images (decoded again when painted) and
+// cached SVG rasters (rendered again when used). It reports whether
+// anything was discarded.
 func (p *Page) makeImageRoom(need int64, keep *imgEntry) bool {
 	type cand struct {
-		ds *docState
-		e  *imgEntry
+		ds     *docState
+		e      *imgEntry
+		raster bool // the SVG raster cache, not the decoded bitmap
+		cost   int64
+	}
+	// cached paint (reductions, SVG rasters) is cheaper to redo than a
+	// decode: drop it first
+	if p.trimPaintCaches(need) && p.mem.imgBytes.Load()+need <= pageImageBudget.Load() &&
+		procImageBytes.Load()+need <= procImageBudget.Load() {
+		return true
 	}
 	var cs []cand
 	for _, d := range p.allDocs() {
 		for _, e := range d.images {
-			if e != keep && e.rgba != nil && !e.evicted && e.enc != nil && e.cost > 0 && !p.pinned(e) {
-				cs = append(cs, cand{d, e})
+			if e == keep || p.pinned(e) {
+				continue
+			}
+			if e.rgba != nil && !e.evicted && e.enc != nil && e.cost > 0 {
+				cs = append(cs, cand{d, e, false, e.cost})
+			}
+			if e.raster != nil && e.rasterCost > 0 {
+				cs = append(cs, cand{d, e, true, e.rasterCost})
 			}
 		}
 	}
@@ -444,7 +461,7 @@ func (p *Page) makeImageRoom(need int64, keep *imgEntry) bool {
 		if cs[i].e.lastUse != cs[j].e.lastUse {
 			return cs[i].e.lastUse < cs[j].e.lastUse
 		}
-		return cs[i].e.cost > cs[j].e.cost
+		return cs[i].cost > cs[j].cost
 	})
 	pageMax, procMax := pageImageBudget.Load(), procImageBudget.Load()
 	freed := false
@@ -452,7 +469,12 @@ func (p *Page) makeImageRoom(need int64, keep *imgEntry) bool {
 		if p.mem.imgBytes.Load()+need <= pageMax && procImageBytes.Load()+need <= procMax {
 			break
 		}
-		c.ds.evictImage(c.e)
+		if c.raster {
+			c.ds.releaseImageBytes(c.e.rasterCost)
+			c.e.raster, c.e.rasterCost = nil, 0
+		} else {
+			c.ds.evictImage(c.e)
+		}
 		freed = true
 	}
 	return freed
@@ -509,6 +531,7 @@ func (ds *docState) useImage(e *imgEntry) bool {
 	if e.rgba == nil {
 		return true
 	}
+	ds.noteMipSource(e)
 	if ds.layoutBusy {
 		// layout only needs the size (prefetch, box building)
 		return !e.evicted

@@ -1,0 +1,135 @@
+{
+ "comment": "WPT expectations for css/css-text-decor/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/css-text-decor/parsing/text-decoration-computed.html": {
+   "fail": [
+    "Property text-decoration value 'from-font'",
+    "Property text-decoration value 'underline red from-font'"
+   ]
+  },
+  "/css/css-text-decor/parsing/text-decoration-inset-computed.html": {
+   "fail_others": true
+  },
+  "/css/css-text-decor/parsing/text-decoration-inset-valid.html": {
+   "fail_others": true
+  },
+  "/css/css-text-decor/parsing/text-decoration-line-invalid.html": {
+   "fail": [
+    "e.style['text-decoration-line'] = \"blink underline line-through grammar-error\" should not set the property value",
+    "e.style['text-decoration-line'] = \"spelling-error grammar-error\" should not set the property value",
+    "e.style['text-decoration-line'] = \"spelling-error overline\" should not set the property value"
+   ]
+  },
+  "/css/css-text-decor/parsing/text-decoration-line-valid.html": {
+   "fail_others": true,
+   "pass": [
+    "e.style['text-decoration-line'] = \"blink\" should set the property value",
+    "e.style['text-decoration-line'] = \"grammar-error\" should set the property value",
+    "e.style['text-decoration-line'] = \"line-through blink\" should set the property value",
+    "e.style['text-decoration-line'] = \"line-through\" should set the property value",
+    "e.style['text-decoration-line'] = \"none\" should set the property value",
+    "e.style['text-decoration-line'] = \"overline blink\" should set the property value",
+    "e.style['text-decoration-line'] = \"overline line-through blink\" should set the property value",
+    "e.style['text-decoration-line'] = \"overline line-through\" should set the property value",
+    "e.style['text-decoration-line'] = \"overline\" should set the property value",
+    "e.style['text-decoration-line'] = \"spelling-error\" should set the property value",
+    "e.style['text-decoration-line'] = \"underline blink\" should set the property value",
+    "e.style['text-decoration-line'] = \"underline line-through blink\" should set the property value",
+    "e.style['text-decoration-line'] = \"underline line-through\" should set the property value",
+    "e.style['text-decoration-line'] = \"underline overline blink\" should set the property value",
+    "e.style['text-decoration-line'] = \"underline overline line-through blink\" should set the property value",
+    "e.style['text-decoration-line'] = \"underline overline line-through\" should set the property value",
+    "e.style['text-decoration-line'] = \"underline overline\" should set the property value",
+    "e.style['text-decoration-line'] = \"underline\" should set the property value"
+   ]
+  },
+  "/css/css-text-decor/parsing/text-decoration-skip-spaces-computed.html": {
+   "fail": [
+    "Property text-decoration-skip-spaces value 'all'",
+    "Property text-decoration-skip-spaces value 'end'",
+    "Property text-decoration-skip-spaces value 'none'",
+    "Property text-decoration-skip-spaces value 'start end'",
+    "Property text-decoration-skip-spaces value 'start'"
+   ]
+  },
+  "/css/css-text-decor/parsing/text-decoration-skip-spaces-valid.html": {
+   "fail": [
+    "e.style['text-decoration-skip-spaces'] = \"all\" should set the property value",
+    "e.style['text-decoration-skip-spaces'] = \"end start\" should set the property value",
+    "e.style['text-decoration-skip-spaces'] = \"end\" should set the property value",
+    "e.style['text-decoration-skip-spaces'] = \"none\" should set the property value",
+    "e.style['text-decoration-skip-spaces'] = \"start end\" should set the property value",
+    "e.style['text-decoration-skip-spaces'] = \"start\" should set the property value"
+   ]
+  },
+  "/css/css-text-decor/parsing/text-decoration-valid.html": {
+   "fail": [
+    "e.style['text-decoration'] = \"double overline underline\" should set the property value"
+   ]
+  },
+  "/css/css-text-decor/parsing/text-emphasis-computed.html": {
+   "fail": [
+    "Property text-emphasis value ''*''",
+    "Property text-emphasis value 'black'",
+    "Property text-emphasis value 'currentColor'",
+    "Property text-emphasis value 'dot red'",
+    "Property text-emphasis value 'dot'",
+    "Property text-emphasis value 'none'",
+    "Property text-emphasis value 'open sesame'"
+   ]
+  },
+  "/css/css-text-decor/parsing/text-emphasis-position-computed.html": {
+   "fail": [
+    "Property text-emphasis-position value 'auto'",
+    "Property text-emphasis-position value 'over left'",
+    "Property text-emphasis-position value 'over right'",
+    "Property text-emphasis-position value 'over'",
+    "Property text-emphasis-position value 'under left'",
+    "Property text-emphasis-position value 'under right'",
+    "Property text-emphasis-position value 'under'"
+   ]
+  },
+  "/css/css-text-decor/parsing/text-emphasis-position-invalid.html": {
+   "fail": [
+    "e.style['text-emphasis-position'] = \"auto auto\" should not set the property value",
+    "e.style['text-emphasis-position'] = \"auto left\" should not set the property value",
+    "e.style['text-emphasis-position'] = \"left over right\" should not set the property value",
+    "e.style['text-emphasis-position'] = \"over auto\" should not set the property value",
+    "e.style['text-emphasis-position'] = \"under right over\" should not set the property value"
+   ]
+  },
+  "/css/css-text-decor/parsing/text-emphasis-position-valid.html": {
+   "fail": [
+    "e.style['text-emphasis-position'] = \"right under\" should set the property value"
+   ]
+  },
+  "/css/css-text-decor/parsing/text-emphasis-style-computed-vertical-lr.html": {
+   "fail_others": true
+  },
+  "/css/css-text-decor/parsing/text-emphasis-style-computed.html": {
+   "fail_others": true
+  },
+  "/css/css-text-decor/parsing/text-underline-position-computed.html": {
+   "fail": [
+    "Property text-underline-position value 'from-font left'",
+    "Property text-underline-position value 'under left'"
+   ]
+  },
+  "/css/css-text-decor/parsing/text-underline-position-invalid.html": {
+   "fail": [
+    "e.style['text-underline-position'] = \"auto from-font\" should not set the property value",
+    "e.style['text-underline-position'] = \"auto under\" should not set the property value",
+    "e.style['text-underline-position'] = \"left right\" should not set the property value",
+    "e.style['text-underline-position'] = \"right under left\" should not set the property value",
+    "e.style['text-underline-position'] = \"under from-font\" should not set the property value"
+   ]
+  },
+  "/css/css-text-decor/parsing/text-underline-position-valid.html": {
+   "fail": [
+    "e.style['text-underline-position'] = \"right from-font\" should set the property value",
+    "e.style['text-underline-position'] = \"right under\" should set the property value"
+   ]
+  }
+ }
+}

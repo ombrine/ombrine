@@ -247,7 +247,7 @@ func (rt *Runtime) canonicalizeLocaleList(v Value) ([]string, error) {
 		}
 		c := canonicalizeTag(s)
 		if c == "" {
-			return rt.NewError(RangeError, "Incorrect locale information provided")
+			return rt.newError(RangeError, "Incorrect locale information provided")
 		}
 		if !seen[c] {
 			seen[c] = true
@@ -401,13 +401,14 @@ func ldata(key string) *intlLocale {
 	if d == nil {
 		d = intlLocales["en"]
 	}
+	v := *d
 	if f := intlRegional[key]; f != nil {
-		v := f(*d)
-		d = &v
+		v = f(v)
 	} else if f := intlRegional2[key]; f != nil {
-		v := f(*d)
-		d = &v
+		v = f(v)
 	}
+	v.key = key
+	d = &v
 	localeDataCache.Store(key, d)
 	return d
 }

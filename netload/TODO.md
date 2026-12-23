@@ -1,19 +1,28 @@
 # netload — status and known gaps
 
 ## User-Agent and request metadata (clienthints.go)
-- `DefaultUserAgent` uses Chromium's frozen UA format
-  (`Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko)
-  Chrome/<ChromeMajor>.0.0.0 Safari/537.36`) plus a `browser-go/0.1`
-  product token; the old `browser-go/0.1 (like Gecko)` string got
-  "Browser not supported" pages from bot checks.
+- `DefaultUserAgent` is exactly desktop Chrome's reduced UA for the host OS
+  (`ChromeUA(runtime.GOOS)`: `Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36
+  (KHTML, like Gecko) Chrome/<ChromeMajor>.0.0.0 Safari/537.36`, or the
+  `Windows NT 10.0; Win64; x64` / `Macintosh; Intel Mac OS X 10_15_7`
+  forms). No product token: `... Safari/537.36 browser-go/0.1` got twitch's
+  mobile site, and `browser-go/0.1 (like Gecko)` got "Browser not
+  supported" pages. We identify ourselves only as a `browser-go` brand in
+  `UABrands` (Sec-CH-UA, navigator.userAgentData), like Edge/Opera/Brave.
 - With a Chromium-like UA, requests to potentially trustworthy URLs carry
-  the low-entropy UA client hints (`Sec-CH-UA` from `UABrands`,
-  `Sec-CH-UA-Mobile: ?0`, `Sec-CH-UA-Platform: "Linux"`) and Fetch
+  the low-entropy UA client hints (`Sec-CH-UA` from `UABrands` with the
+  UA's Chrome major, `Sec-CH-UA-Mobile`, `Sec-CH-UA-Platform` derived from
+  the UA string by `UAPlatformOf`, so a custom UA gets matching hints) and Fetch
   Metadata (`Sec-Fetch-Site` from Initiator vs URL, `Sec-Fetch-Mode` from
   the destination unless the caller passes the real mode, as webapi's
   fetch/XHR do, `Sec-Fetch-Dest`, `Sec-Fetch-User: ?1` for
   browser-initiated navigations); navigations also send
   `Upgrade-Insecure-Requests: 1`. A custom non-Chromium UA sends none.
+- Accept-Language and navigator.language(s) come from the OS locale
+  (locale.go: `SystemLanguages`, Chromium's list shape `fr-FR,fr,en-US,en`
+  and q-values) unless `Loader.AcceptLanguage` is set; `Loader.Languages()`
+  is what webapi exposes. macOS without LANG falls back to en-US until
+  platform/darwin calls `SetSystemLanguages` (platform/TODO.md).
 - Gaps: no `Accept-CH`/`Critical-CH` handling (high-entropy hints are
   never sent as headers, only through `navigator.userAgentData`), and
   Sec-Fetch-Site is computed per hop, not across the redirect chain.
@@ -115,9 +124,11 @@
 - Cookie jar persistence lives in package profile; Partitioned (CHIPS)
   attribute ignored; no 2-minute "Lax+POST" exception for default-Lax
   cookies.
-- URL parsing builds on net/url: IPv4 shorthand (http://0x7f.1/) isn't
-  normalized, queries are always UTF-8 percent-encoded (no document-charset
-  query encoding), "%zz" in paths serializes as "%25zz".
+- URL parsing builds on net/url: queries are always UTF-8 percent-encoded
+  (no document-charset query encoding), "%zz" in paths serializes as
+  "%25zz", percent-encoded hosts are refused. WHATWG IPv4 numbers
+  (http://0x7f.1/, 2130706433, 0177.0.0.1) are canonicalized; other hosts
+  ending in a number are invalid.
 - No HTTP authentication (401 challenges) and no proxy authentication.
 - MIME sniffing: feed (RSS/Atom) detection inside "text/html" and MP3
   without ID3 are not implemented.
@@ -132,15 +143,19 @@
 - [Top 10, netload half] DONE (2026-12-22): `Loader.DialWebSocket` (websocket.go) with the same policy, proxy (CONNECT) and bounded handshake; webapi must switch `wsConnect` to it (webapi/TODO.md).
 
 ## Local network access: known limits
-- A document's address space is derived from its URL host and the most
-  public address this loader connected to that host at, not recorded per
-  document. Documents loaded through a proxy have no recorded space
-  (public). The engine could pass `Request.InitiatorAddressSpace` from the
-  navigation response for exactness (needs a `Response.AddressSpace`).
-- Through a proxy only IP-literal/localhost targets are checked.
+- `Response.AddressSpace` reports the address a response came from; the
+  engine records it per document and passes it as
+  `Request.InitiatorAddressSpace` (webapi through its `AddressSpacer`
+  host hook). Requests without it fall back to the initiator URL's host
+  and the loader's host records; hostless initiators (about:, data:)
+  are then public. Documents loaded through a proxy have no recorded
+  space (public).
+- Through a proxy only IP-literal/localhost targets are checked (every
+  WHATWG IPv4 spelling included).
 - Host records are per Loader and bounded (16384 names, FIFO eviction): a
   page that makes the loader connect to more names than that can make it
-  forget that a host was public.
+  forget that a host was public. Documents keep the space recorded at
+  commit, so this only affects callers that pass no space.
 - No permission prompt (Chrome's LNA asks); blocked requests just fail.
 
 
@@ -152,3 +167,74 @@ per-request callback `Request.OnBodyBytes func(n int) error` called as
 bytes are read, whose error aborts the read) would let webapi charge
 the bytes actually received and apply backpressure, instead of shrinking
 the limits of concurrent requests.
+
+## Note from engine (Neon review, 2026-12-23)
+Added `Response.Method` (the method of the final HTTP request, after
+301/302/303 POST->GET rewriting; set in `http.go`). engine uses it so a
+redirected POST is not recorded (and later resubmitted) as a POST of the
+final URL.
+
+
+## Independent review (Neon) findings (2026-12-23)
+Report: ~/.cache/neon/rv-netload/report/REPORT.md. Regression tests in
+neon_review_test.go (and engine/addrspace_test.go, internal/origin).
+- HIGH-1 (about:srcdoc/blank/data: frames took the top-level page's
+  address space): fixed. `initiatorSpace` no longer falls back to
+  TopLevel: a hostless initiator without an explicit space is public.
+  The engine fixes each document's space at creation/commit
+  (engine/addrspace.go: inherited from the creator for about:blank/srcdoc,
+  public for data:) and passes it on every request, also through
+  secfetch and webapi (`AddressSpacer`, workers inherit their creator's).
+  Tests: TestNeonNestedFrameAddressSpace, engine
+  TestAddressSpaceInheritedByFrames.
+- HIGH-2 (redirect of a browser-initiated navigation into cloud
+  metadata): fixed; hops after a redirect are never classBrowser
+  (classPage: metadata refused). TestNeonRedirectToMetadata.
+- HIGH-3 (numeric IPv4 spellings bypassing the proxy-path check): fixed;
+  `ParseURL` canonicalizes WHATWG IPv4 numbers (after IDNA) and refuses
+  other hosts ending in a number; `hostAllowed`, `HostAddressSpace` and
+  the dialer's literal check parse them too (`hostIP`).
+  TestNeonNumericIPv4Hosts.
+- HIGH-4 (file: TOCTOU symlink swap): fixed structurally; guarded loads
+  open the checked, resolved path component by component through os.Root
+  with a no-follow stat compared (os.SameFile) at every step
+  (`openResolved`); a file or a parent directory swapped for a symlink
+  fails with ErrProtectedPath. A path that did not exist at check time is
+  not opened. TestNeonFileTOCTOURace, TestFileProtectedSwap.
+- HIGH-5 (HTTP cache shared across network classes): fixed; the cache
+  partition includes the network class (`netClass.cacheTag`), like the
+  connection pools. Entries also record the server's address space.
+  TestNeonCacheAcrossNetClasses.
+- MEDIUM-1 (host-record eviction re-recording a public host as
+  loopback): fixed for engine/webapi documents, which now carry the space
+  recorded at commit (more public of `Response.AddressSpace` and the host
+  record); the host records stay as the fallback for callers that pass
+  no space. TestNeonResponseAddressSpace, engine
+  TestDocumentAddressSpaceFixed.
+- MEDIUM-2 (data race on the conn variable in the AfterFunc closures):
+  fixed (closures capture the raw connection). Reproduced with -race:
+  TestNeonWebSocketCancelDuringTLS.
+- MEDIUM-3 (cache size: 304 header growth, uncounted Vary/URL): fixed;
+  `entrySize` counts URL, header and Vary bytes, storing checks the
+  whole entry against MaxEntryBytes, `freshen` drops an entry that grew
+  past it and evicts to MaxBytes. TestNeonCacheSizeAccounting.
+- MEDIUM-4 (nil request panic in wsConnect, raw request-line injection):
+  fixed; errors from http.NewRequest are returned, host/path/query and
+  the CONNECT address must be free of spaces/controls (ErrInvalidURL).
+  TestNeonWebSocketURLValidation.
+- MEDIUM-5 (private→loopback same-origin exemption): fixed (removed);
+  TestLocalNetworkAccess case updated.
+- LOW-1 (symlinks to /proc/self/exe, /proc/self/cwd): fixed;
+  `checkSymlinkChain` checks every symlink target on the way against the
+  protected roots. TestNeonProcMagicSymlinks.
+- LOW-2 (special-purpose ranges; origin.Tuple("file")): fixed; 64:ff9b:1::/48
+  (at least private), ::ffff:0:0:0/96, 2002::/16 (embedded IPv4),
+  255.255.255.255 and 198.18/15 (private); Tuple("file") returns a fresh
+  opaque file origin. TestNeonSpecialPurposeAddresses,
+  internal/origin TestTupleFileIsOpaque.
+- Suspected 1 (DialWebSocket without a deadline): fixed; the handshake is
+  bounded by Loader.Timeout (default 60s) when ctx has no deadline.
+  TestNeonWebSocketDefaultTimeout.
+- Suspected 2 (per-page file: localStorage shared between opaque file:
+  documents): not netload's; documented Chrome-like behaviour in
+  engine/SECURITY.md, left as is.

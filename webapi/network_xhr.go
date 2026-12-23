@@ -252,6 +252,7 @@ func (w *Window) installXHR() {
 		if !ok {
 			c.DOMError("SyntaxError", "Failed to execute 'open' on 'XMLHttpRequest': Invalid URL")
 		}
+		w.encodeRecQuery(rec, c.Str(1))
 		async := true
 		if len(c.Args) >= 3 {
 			async = c.Bool(2)
@@ -413,7 +414,7 @@ func (w *Window) installXHR() {
 		}
 		nr := &netRequest{url: u, method: x.method, header: hdr, body: data, mode: "cors", credentials: cred,
 			cache: "default", redirect: "follow", referrer: "client", docURL: docURL, origin: org.Serialize(), org: org,
-			topURL: w.topDocURL(), preflight: x.uploadListeners && hasBody, loader: w.host.Loader()}
+			topURL: w.topDocURL(), preflight: x.uploadListeners && hasBody, loader: w.host.Loader(), space: w.addrSpace()}
 		if !hasBody {
 			nr.body = nil
 		}
@@ -430,6 +431,9 @@ func (w *Window) installXHR() {
 			}
 			resp, err := w.fetchSync(ctx, nr, "xmlhttprequest")
 			cancel()
+			if err == errSyncInterrupted {
+				return js.Undefined // wrapFn turns this into the termination
+			}
 			if err != nil {
 				w.consoleOut("error", "XMLHttpRequest "+x.urlStr+": "+err.Error())
 				if ne, ok := err.(*netError); ok && ne.timeout {
@@ -442,14 +446,17 @@ func (w *Window) installXHR() {
 			return js.Undefined
 		}
 
+		// a loadstart listener may abort, or open() and send() again (which
+		// then owns the request): this send() continues only if neither
+		// happened
+		gen := x.gen
 		x.progress(x, "loadstart", 0, 0)
-		if !x.uploadComplete && x.uploadListeners {
+		if x.gen == gen && !x.uploadComplete && x.uploadListeners {
 			x.progress(x.upload, "loadstart", 0, x.reqBodyLen)
 		}
-		if x.state != xhrOpened || !x.sendFlag {
+		if x.gen != gen || x.state != xhrOpened || !x.sendFlag {
 			return js.Undefined
 		}
-		gen := x.gen
 		ctx, cancel := context.WithCancel(w.ctx)
 		x.cancel = cancel
 		if x.timeout > 0 {
@@ -620,22 +627,16 @@ func (w *Window) xhrDocument(x *xhr) js.Value {
 		if x.responseType != "document" {
 			return js.Null
 		}
-		ct := m.String()
-		if cs := x.charset(); cs != "" && m.Param("charset") == "" {
-			ct += ";charset=" + cs
-		}
-		src, err := netload.DecodeHTML(x.body(), ct)
-		if err != nil {
-			src = netload.DecodeUTF8(x.body())
-		}
+		src, enc := netload.DecodeHTMLForXHR(x.body(), x.charset())
 		d := html.ParseString(src, html.ParseOptions{URL: x.resp.url})
 		d.ScriptingEnabled = false
 		d.ReadyState = "complete"
 		d.URL = x.resp.url
 		d.ContentType = "text/html"
+		d.CharacterSet = enc
 		v = w.Wrap(&d.Node)
 	case m.IsXML():
-		d, err := xml.ParseString(x.text(), xml.Options{URL: x.resp.url, ContentType: m.Essence()})
+		d, err := xml.ParseBytes(x.body(), xml.Options{URL: x.resp.url, ContentType: m.Essence(), Charset: x.charset()})
 		if err == nil && d != nil {
 			v = w.Wrap(&d.Node)
 		}

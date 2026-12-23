@@ -1,0 +1,24 @@
+{
+  "title": "inline-block / block with height:100% in an auto-height parent: the percentage behaves as auto and the inline-block contains its float",
+  "source": "dogfood reduction (amazon.fr nav row overprint)",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#c1"
+    },
+    {
+      "layout": "#c2"
+    },
+    {
+      "layout": "#c3"
+    }
+  ]
+}

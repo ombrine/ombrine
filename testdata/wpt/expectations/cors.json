@@ -1,0 +1,68 @@
+{
+ "comment": "WPT expectations for cors/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/cors/access-control-expose-headers-parsing.window.html": {
+   "fail": [
+    "Parsing: Access-Control-Expose-Headers%3A%20%22bb-8%22%2Cbb-8",
+    "Parsing: Access-Control-Expose-Headers%3A%20%40%23%24%23%25%25%26%5E%26%5E*()()11!%2Cbb-8",
+    "Parsing: Access-Control-Expose-Headers%3A%20bb-8%0B",
+    "Parsing: Access-Control-Expose-Headers%3A%20bb-8%0B%2Cbb-8",
+    "Parsing: Access-Control-Expose-Headers%3A%20bb-8%0C",
+    "Parsing: Access-Control-Expose-Headers%3A%20bb-8%0D%0AAccess-Control-Expose-Headers%3A%20no%20no",
+    "Parsing: Access-Control-Expose-Headers%3A%20bb-8%2C%20no%20no",
+    "Parsing: Access-Control-Expose-Headers%3A%20bb-8%2C%2C%40%23%24%23%25%25%26%5E%26%5E*()()11!"
+   ]
+  },
+  "/cors/client-hint-request-headers-2.tentative.htm": {
+   "fail": [
+    "Client hint headers are simple headers"
+   ]
+  },
+  "/cors/cors-safelisted-request-header.any.html": {
+   "fail": [
+    "Preflight for {\"range\":\"bytes=200-100\"}"
+   ]
+  },
+  "/cors/cors-safelisted-request-header.any.worker.html": {
+   "fail": [
+    "Preflight for {\"range\":\"bytes=200-100\"}"
+   ]
+  },
+  "/cors/preflight-cache-partitioning.sub.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/cors/redirect-userinfo.htm": {
+   "fail": [
+    "Allow redirect without userinfo (:@ is trimmed during URL parsing)",
+    "Allow redirect without userinfo (@ is trimmed during URL parsing)"
+   ]
+  },
+  "/cors/response-headers.htm": {
+   "fail_others": true
+  },
+  "/cors/simple-requests-ch.tentative.htm": {
+   "fail": [
+    "No preflight GET and {\"save-data\":\"on\",\"device-memory\":\"2.0\",\"dpr\":\"3.0\",\"width\":\"1200\",\"viewport-width\":\"1300\",\"rtt\":\"1\",\"downlink\":\"1.0\",\"ect\":\"2g\"}",
+    "No preflight HEAD and {\"save-data\":\"on\",\"device-memory\":\"2.0\",\"dpr\":\"3.0\",\"width\":\"1200\",\"viewport-width\":\"1300\",\"rtt\":\"1\",\"downlink\":\"1.0\",\"ect\":\"2g\"}",
+    "No preflight POST and {\"save-data\":\"on\",\"device-memory\":\"2.0\",\"dpr\":\"3.0\",\"width\":\"1200\",\"viewport-width\":\"1300\",\"rtt\":\"1\",\"downlink\":\"1.0\",\"ect\":\"2g\"}"
+   ]
+  },
+  "/cors/status-async.htm": {
+   "fail": [
+    "Status on GET 201",
+    "Status on GET 202",
+    "Status on GET 203",
+    "Status on GET 204",
+    "Status on GET 205",
+    "Status on GET 206",
+    "Status on GET 209",
+    "Status on GET 299",
+    "Status on GET 400",
+    "Status on HEAD 401",
+    "Status on POST 404",
+    "Status on POST 500"
+   ]
+  }
+ }
+}

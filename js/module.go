@@ -154,7 +154,7 @@ func (rt *Runtime) markHandled(p *Object) {
 // hostLoad resolves and loads (or finds) a module.
 func (rt *Runtime) hostLoad(specifier, referrer string, depth int) (*moduleRecord, error) {
 	if rt.moduleHost == nil {
-		return nil, rt.NewError(TypeError, "Cannot import module '%s': module loading is not supported", specifier)
+		return nil, rt.newError(TypeError, "Cannot import module '%s': module loading is not supported", specifier)
 	}
 	url, err := rt.moduleHost.ResolveModule(specifier, referrer)
 	if err != nil {
@@ -175,7 +175,7 @@ func (rt *Runtime) hostError(err error, format string, arg string) error {
 	case *Exception, *InterruptedError, *SyntaxError:
 		return err
 	}
-	return rt.NewError(TypeError, format+": %v", arg, err)
+	return rt.newError(TypeError, format+": %v", arg, err)
 }
 
 // moduleFromSource parses and compiles a module and loads its
@@ -185,7 +185,7 @@ func (rt *Runtime) moduleFromSource(url, src string, depth int) (*moduleRecord, 
 		return m, nil
 	}
 	if depth > maxModuleDepth {
-		return nil, rt.NewError(RangeError, "Module graph too deep")
+		return nil, rt.newError(RangeError, "Module graph too deep")
 	}
 	if err := rt.checkInterrupt(); err != nil {
 		return nil, err
@@ -282,7 +282,7 @@ func (rt *Runtime) linkModule(m *moduleRecord, depth int) error {
 		return m.linkErr
 	}
 	if depth > maxModuleDepth {
-		return rt.NewError(RangeError, "Module graph too deep")
+		return rt.newError(RangeError, "Module graph too deep")
 	}
 	m.status = modLinking
 	for _, req := range m.info.Requests {
@@ -570,7 +570,7 @@ func (rt *Runtime) evaluateModule(m *moduleRecord, depth int) (*Object, error) {
 		return nil, nil // cycle
 	}
 	if depth > maxModuleDepth {
-		return nil, rt.NewError(RangeError, "Module graph too deep")
+		return nil, rt.newError(RangeError, "Module graph too deep")
 	}
 	m.status = modEvaluating
 	var waits []*Object
@@ -685,15 +685,10 @@ func (rt *Runtime) runModuleBody(m *moduleRecord) (*Object, error) {
 // dynamicImport implements import(specifier).
 func (rt *Runtime) dynamicImport(code *FuncCode, spec, options Value) Value {
 	cap := rt.newNativeCap()
-	referrer := ""
-	if code.module != nil {
-		referrer = code.module.url
-	} else if code.source != nil {
-		referrer = code.source.Name
-	}
+	referrer := codeReferrer(code)
 	s, err := rt.toString(spec)
 	if err == nil && options.kind != KindUndefined && options.kind != KindObject {
-		err = rt.NewError(TypeError, "The second argument of import() must be an object")
+		err = rt.newError(TypeError, "The second argument of import() must be an object")
 	}
 	if err != nil {
 		rt.capRejectErr(cap, err)
@@ -731,6 +726,33 @@ func (rt *Runtime) dynamicImport(code *FuncCode, spec, options Value) Value {
 		return nil
 	})
 	return cap.promise
+}
+
+// codeReferrer is the URL import() in code resolves against: its module's,
+// the creating script's or module's for eval and Function code (HTML: the
+// active script, which ECMA-262 CreateDynamicFunction and PerformEval
+// record as [[ScriptOrModule]]), else its own script's name.
+func codeReferrer(code *FuncCode) string {
+	switch {
+	case code == nil:
+		return ""
+	case code.module != nil:
+		return code.module.url
+	case code.unit != nil && code.unit.referrer != "":
+		return code.unit.referrer
+	case code.source != nil:
+		return code.source.Name
+	}
+	return ""
+}
+
+// activeReferrer is codeReferrer of the running code (the caller of eval
+// or of the Function constructor); "" with no script on the stack.
+func (rt *Runtime) activeReferrer() string {
+	if n := len(rt.vm.frames); n > 0 {
+		return codeReferrer(rt.vm.frames[n-1].code)
+	}
+	return ""
 }
 
 // syntaxErrorValue converts a compile-time SyntaxError into a throwable

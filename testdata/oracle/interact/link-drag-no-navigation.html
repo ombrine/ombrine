@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Press-drag-release on a link neither clicks nor follows it</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+</head>
+<body>
+<a id=l href="#navigated" style="display:block;width:600px;margin:50px;padding:20px;background:#eef">Headline link: press, drag right inside the link, release</a>
+<script>var clicks = 0; document.getElementById('l').addEventListener('click', function () { clicks++ });</script>
+</body></html>

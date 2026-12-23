@@ -167,6 +167,95 @@ func TestFrameSandbox(t *testing.T) {
 	}
 }
 
+// A frame's window.name is its iframe's name attribute, and a cross-origin
+// WindowProxy still exposes the window's child frames by name
+// (reCAPTCHA's anchor frame reaches its sibling through the cross-origin
+// parent this way; all engines allow it).
+func TestFrameNamesCrossOrigin(t *testing.T) {
+	var aURL, bURL string
+	html := func(body func() string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html")
+			w.Write([]byte(body()))
+		}
+	}
+	b := httptest.NewServer(html(func() string {
+		return `<script>
+function t(f){ try { return f() } catch (e) { return 'threw:' + e.name } }
+var r = [location.pathname, 'name=' + window.name,
+  t(function(){ return typeof parent.frames.fb }), t(function(){ return parent.fa === parent[0] }),
+  t(function(){ return parent[window.name || 'x'] === window }), t(function(){ return typeof parent.nosuch })];
+if (location.pathname == '/b') { window.name = 'renamed'; r.push('set=' + window.name) }
+console.log('child:' + r.join(','));
+</script>`
+	}))
+	t.Cleanup(b.Close)
+	a := httptest.NewServer(html(func() string {
+		return `<iframe name=fa src="` + bURL + `/a"></iframe><iframe name=fb src="` + bURL + `/b"></iframe>
+<script>onload = function(){ console.log('parent:' + (frames.fa === frames[0]) + ':' + typeof frames.fb) }</script>`
+	}))
+	t.Cleanup(a.Close)
+	aURL, bURL = a.URL, b.URL
+	tp := newWebPage(t)
+	tp.load(aURL + "/")
+	tp.waitFor("frames", func(d *Doc) bool { return tp.logs.has("log parent:true:object") })
+	for _, want := range []string{"log child:/a,name=fa,object,true,true,threw:SecurityError",
+		"log child:/b,name=fb,object,true,true,threw:SecurityError,set=renamed"} {
+		if !tp.logs.has(want) {
+			t.Errorf("missing %q in %v", want, tp.logs.get("log "))
+		}
+	}
+}
+
+// A sandboxed frame without allow-scripts has a window realm the
+// same-origin parent can use (its builtins, its document, a contentWindow.eval
+// function), as in browsers, but the frame's own scripts, event handler
+// content attributes and javascript: URLs never run. Bot challenges
+// (Cloudflare) read contentWindow.eval of such a frame.
+func TestFrameSandboxNoScriptsRealm(t *testing.T) {
+	s := newServer(t, map[string]string{
+		"/p": `<iframe id=a sandbox="allow-same-origin" srcdoc="<body onload=&quot;parent.console.log('body-onload-ran')&quot;><script>parent.console.log('script-ran')</script><p id=p>x</p><img src=/missing onerror=&quot;parent.console.log('onerror-ran')&quot;></body>"></iframe>
+<script>
+var f = document.createElement('iframe');
+f.setAttribute('sandbox', 'allow-same-origin');
+document.body.appendChild(f);
+var W = f.contentWindow;
+console.log('sync:' + [typeof W.eval, typeof W.Function, typeof W.Array, W.Function !== Function].join());
+// code generation from strings stays refused in that realm (as with a
+// CSP without 'unsafe-eval'), even for the parent
+try { W.eval('1+2'); console.log('eval:ran') } catch (e) { console.log('eval:' + e.name) }
+try { W.Function('return 7'); console.log('fn:ran') } catch (e) { console.log('fn:' + e.name) }
+console.log('builtins:' + W.Function.prototype.toString.call(Math.max) + ':' + typeof W.Array.isArray);
+onload = function(){
+  var A = document.getElementById('a').contentWindow;
+  console.log('loaded:' + A.document.getElementById('p').textContent + ':' + typeof A.eval);
+  var b = A.document.body;
+  b.setAttribute('onclick', "parent.console.log('attr-handler-ran')");
+  console.log('handler-prop:' + b.onclick);
+  b.addEventListener('click', function(){ console.log('parent-listener-ran') });
+  b.click();
+  console.log('done');
+};
+</script>`,
+	})
+	tp := newWebPage(t)
+	tp.load(s.URL + "/p")
+	tp.waitFor("sandboxed frame", func(d *Doc) bool { return tp.logs.has("log done") })
+	for _, want := range []string{"log sync:function,function,function,true", "log eval:EvalError", "log fn:EvalError",
+		"log builtins:function max() { [native code] }:function", "log loaded:x:function",
+		"log handler-prop:null", "log parent-listener-ran"} {
+		if !tp.logs.has(want) {
+			t.Errorf("missing %q in %v", want, tp.logs.get("log "))
+		}
+	}
+	tp.idle()
+	for _, bad := range []string{"log script-ran", "log body-onload-ran", "log onerror-ran", "log attr-handler-ran"} {
+		if tp.logs.has(bad) {
+			t.Errorf("frame content ran script in a sandbox without allow-scripts: %q", bad)
+		}
+	}
+}
+
 func TestFrameInputRouting(t *testing.T) {
 	s := newServer(t, map[string]string{
 		"/p": `<body style="margin:0"><iframe id=f style="border:0;width:300px;height:200px;display:block;margin:20px" srcdoc="<body style='margin:0'><button id=b style='display:block;width:100px;height:50px' onclick='console.log(&quot;clicked-in-frame:&quot; + event.clientX + &quot;,&quot; + event.clientY)'>B</button><input id=i style='display:block;margin:0;width:100px;height:20px'><div style='height:2000px'></div>"></iframe>

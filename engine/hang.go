@@ -1,6 +1,9 @@
 package engine
 
-import "time"
+import (
+	"sync/atomic"
+	"time"
+)
 
 // Long-running scripts.
 //
@@ -60,3 +63,40 @@ func (p *Page) stopHungScript() {
 // markBusy and markIdle bracket the work of one event-loop iteration.
 func (p *Page) markBusy() { p.busySince.Store(time.Now().UnixNano()) }
 func (p *Page) markIdle() { p.busySince.Store(0) }
+
+// pageAbandon is the state of Abandon.
+type pageAbandon struct {
+	frozen atomic.Bool  // no more document tasks, timers
+	taskAt atomic.Int64 // busySince of the task running when Abandon was called
+}
+
+// Abandon is for a caller that gives up waiting for the page (headless
+// -timeout; Chrome's --timeout likewise issues a stop): loading stops,
+// the running script is terminated, style resolution of the running task
+// stops early, and the page is frozen: queued and later document tasks
+// and timers no longer run. Browser-control tasks (Snapshot, Do) still
+// run, so a following Snapshot renders what is there. Goroutine-safe.
+func (p *Page) Abandon() {
+	p.ab.taskAt.Store(p.busySince.Load())
+	p.ab.frozen.Store(true)
+	p.mu.Lock()
+	p.queue.freeze()
+	p.mu.Unlock()
+	p.Stop()
+	p.StopScript()
+}
+
+// chainStyleInterrupt makes the document's style resolution also stop
+// early while the task that was running when Abandon was called still
+// runs (a single restyle of a huge page can take a minute).
+func (ds *docState) chainStyleInterrupt() {
+	eng := ds.res.Engine
+	inner := eng.Interrupt
+	p := ds.p
+	eng.Interrupt = func() bool {
+		if at := p.ab.taskAt.Load(); at != 0 && p.ab.frozen.Load() && p.busySince.Load() == at {
+			return true
+		}
+		return inner != nil && inner()
+	}
+}

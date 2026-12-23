@@ -13,15 +13,15 @@ import (
 
 // jwkKey is a JsonWebKey dictionary (only the members Web Crypto uses).
 type jwkKey struct {
-	Alg, Crv, D, DP, DQ, E, K, Kty, N, P, Q, QI, Use, X, Y string
-	has                                                    map[string]bool
-	Ext                                                    bool
-	KeyOps                                                 []string
-	HasOth                                                 bool
+	Alg, Crv, D, DP, DQ, E, K, Kty, N, P, Priv, Pub, Q, QI, Use, X, Y string
+	has                                                               map[string]bool
+	Ext                                                               bool
+	KeyOps                                                            []string
+	HasOth                                                            bool
 }
 
 // jwkStringMembers lists the DOMString members (WebIDL order).
-var jwkStringMembers = []string{"alg", "crv", "d", "dp", "dq", "e", "k", "kty", "n", "p", "q", "qi", "use", "x", "y"}
+var jwkStringMembers = []string{"alg", "crv", "d", "dp", "dq", "e", "k", "kty", "n", "p", "priv", "pub", "q", "qi", "use", "x", "y"}
 
 func (j *jwkKey) field(name string) *string {
 	switch name {
@@ -45,6 +45,10 @@ func (j *jwkKey) field(name string) *string {
 		return &j.N
 	case "p":
 		return &j.P
+	case "priv":
+		return &j.Priv
+	case "pub":
+		return &j.Pub
 	case "q":
 		return &j.Q
 	case "qi":
@@ -70,7 +74,7 @@ func (s *subtleState) jwkFromJS(c *Call, v js.Value) *jwkKey {
 	if o == nil {
 		c.Throw(TypeErr("Failed to execute '%s' on 'SubtleCrypto': Key data must be an object for JWK import", s.method))
 	}
-	members := []string{"alg", "crv", "d", "dp", "dq", "e", "ext", "k", "key_ops", "kty", "n", "oth", "p", "q", "qi", "use", "x", "y"}
+	members := []string{"alg", "crv", "d", "dp", "dq", "e", "ext", "k", "key_ops", "kty", "n", "oth", "p", "priv", "pub", "q", "qi", "use", "x", "y"}
 	for _, m := range members {
 		mv := c.Get(o, m)
 		if mv.IsUndefined() {

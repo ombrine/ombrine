@@ -187,11 +187,21 @@ func (w *Window) installElement() {
 		return w.newDOMRect(r, true)
 	})
 	e.Method("scrollIntoView", 0, func(c *Call) js.Value {
-		w.scrollIntoView(el(c), c.Arg(0))
-		return js.Undefined
+		// a promise, as in Chromium 156 (resolved once scrolled: scrolling
+		// is instant); bad enum values reject it
+		o, msg := w.parseScrollIntoViewArg(c.Arg(0))
+		if msg != "" {
+			return w.RejectedPromise(w.rt.NewError(js.TypeError, "%s", msg))
+		}
+		w.scrollIntoViewOpts(el(c), o)
+		return w.ResolvedPromise(js.Undefined)
 	})
 	e.Method("scrollIntoViewIfNeeded", 0, func(c *Call) js.Value {
-		w.scrollIntoView(el(c), js.Undefined)
+		a := ScrollAlignCenterIfNeeded
+		if v := c.Arg(0); !v.IsUndefined() && !w.rt.ToBoolean(v) {
+			a = ScrollAlignNearest
+		}
+		w.scrollIntoViewOpts(el(c), ScrollIntoViewOptions{Block: a, Inline: a})
 		return js.Undefined
 	})
 	scrollTo := func(c *Call, rel bool) {
@@ -245,9 +255,34 @@ func (w *Window) installElement() {
 	e.Method("requestFullscreen", 0, func(c *Call) js.Value {
 		return w.RejectedPromise(DOMErr("NotSupportedError", "Fullscreen is not supported."))
 	})
-	e.Method("setPointerCapture", 1, func(c *Call) js.Value { return js.Undefined })
-	e.Method("releasePointerCapture", 1, func(c *Call) js.Value { return js.Undefined })
-	e.Method("hasPointerCapture", 1, func(c *Call) js.Value { return Bool(false) })
+	e.Method("setPointerCapture", 1, func(c *Call) js.Value {
+		c.Need(1)
+		id := c.Long(0)
+		if pc, ok := w.host.(PointerCaptureHost); ok {
+			if name := pc.SetPointerCapture(el(c), id); name != "" {
+				c.DOMError(name, pointerCaptureMsg(name, id))
+			}
+		}
+		return js.Undefined
+	})
+	e.Method("releasePointerCapture", 1, func(c *Call) js.Value {
+		c.Need(1)
+		id := c.Long(0)
+		if pc, ok := w.host.(PointerCaptureHost); ok {
+			if name := pc.ReleasePointerCapture(el(c), id); name != "" {
+				c.DOMError(name, pointerCaptureMsg(name, id))
+			}
+		}
+		return js.Undefined
+	})
+	e.Method("hasPointerCapture", 1, func(c *Call) js.Value {
+		c.Need(1)
+		id := c.Long(0)
+		if pc, ok := w.host.(PointerCaptureHost); ok {
+			return Bool(pc.HasPointerCapture(el(c), id))
+		}
+		return Bool(false)
+	})
 	e.Method("computedStyleMap", 0, func(c *Call) js.Value {
 		c.DOMError("NotSupportedError", "CSS Typed OM is not supported.")
 		return js.Undefined
@@ -410,7 +445,20 @@ func (w *Window) focusMixin(cl *Class) {
 	cl.Prop("tabIndex", func(c *Call) js.Value { return Int(tabIndexIDL(c.Node())) }, func(c *Call, v js.Value) {
 		c.Node().SetAttribute("tabindex", strconv.Itoa(int(toInt32(w.toNum(v)))))
 	})
-	cl.Method("focus", 0, func(c *Call) js.Value { w.Focus(c.Node()); return js.Undefined })
+	cl.Method("focus", 0, func(c *Call) js.Value {
+		n := c.Node()
+		var old *dom.Node
+		if d := n.OwnerDocument; d != nil {
+			old = d.Focused()
+		}
+		w.Focus(n)
+		if d := n.OwnerDocument; d != nil {
+			if f := d.Focused(); f != nil && f != old {
+				w.focusScroll(f, c.Arg(0))
+			}
+		}
+		return js.Undefined
+	})
 	cl.Method("blur", 0, func(c *Call) js.Value { w.Blur(c.Node()); return js.Undefined })
 }
 
@@ -734,8 +782,43 @@ func (w *Window) layoutTree() layoutTree {
 	return t
 }
 
+// PointerCaptureHost is implemented by hosts that dispatch pointer input
+// (the engine): Element.setPointerCapture and friends. Set and Release
+// return "" or the name of the DOMException to throw (NotFoundError for
+// an inactive pointer id, InvalidStateError for a disconnected element).
+type PointerCaptureHost interface {
+	SetPointerCapture(el *dom.Node, pointerID int) string
+	ReleasePointerCapture(el *dom.Node, pointerID int) string
+	HasPointerCapture(el *dom.Node, pointerID int) bool
+}
+
+func pointerCaptureMsg(name string, id int) string {
+	if name == "NotFoundError" {
+		return "No active pointer with the given id is found."
+	}
+	return "The element is not connected (pointer " + strconv.Itoa(id) + ")."
+}
+
+// docWindow returns the window of n's document when that is another
+// window's document (a same-origin frame's node reached through
+// contentDocument is wrapped by the accessing window), so geometry is
+// answered from the layout of the document n belongs to; nil otherwise.
+func (w *Window) docWindow(n *dom.Node) *Window {
+	if n == nil || n.OwnerDocument == nil || n.OwnerDocument == w.doc {
+		return nil
+	}
+	o, ok := n.OwnerDocument.Window.(*Window)
+	if !ok || o == w || o.closed || o.doc != n.OwnerDocument {
+		return nil
+	}
+	return o
+}
+
 // clientRect returns the border box in viewport coordinates.
 func (w *Window) clientRect(n *dom.Node) (geom.Rect, bool) {
+	if o := w.docWindow(n); o != nil {
+		return o.clientRect(n)
+	}
 	t := w.layoutTree()
 	if t == nil || n == nil {
 		return geom.Rect{}, false
@@ -759,6 +842,9 @@ func (w *Window) clientRect(n *dom.Node) (geom.Rect, bool) {
 }
 
 func (w *Window) clientRects(n *dom.Node) []geom.Rect {
+	if o := w.docWindow(n); o != nil {
+		return o.clientRects(n)
+	}
 	t := w.layoutTree()
 	if t == nil {
 		return nil
@@ -773,6 +859,9 @@ func (w *Window) clientRects(n *dom.Node) []geom.Rect {
 }
 
 func (w *Window) offset(n *dom.Node) (*dom.Node, geom.Rect) {
+	if o := w.docWindow(n); o != nil {
+		return o.offset(n)
+	}
 	t := w.layoutTree()
 	if t == nil {
 		return nil, geom.Rect{}
@@ -836,9 +925,14 @@ func (w *Window) scrollInfo(n *dom.Node) (sw, sh, cw, ch float64) {
 		return
 	}
 	if w.isViewportScroller(n) {
-		sw, sh, _, _ = t.ScrollInfo(nil)
-		vw, vh := w.host.Viewport()
-		return math.Max(sw, vw), math.Max(sh, vh), vw, vh
+		// the layout viewport minus the classic scrollbar gutter (785
+		// for an 800 px window with a 15 px scrollbar, as in Chrome):
+		// scripts compute the scrollbar width as innerWidth - clientWidth
+		sw, sh, cw, ch = t.ScrollInfo(nil)
+		if cw <= 0 && ch <= 0 {
+			cw, ch = w.host.Viewport()
+		}
+		return math.Max(sw, cw), math.Max(sh, ch), cw, ch
 	}
 	return t.ScrollInfo(n)
 }
@@ -859,34 +953,11 @@ func (w *Window) borderWidth(n *dom.Node, prop string) float64 {
 	return math.Round(f)
 }
 
+// scrollIntoView scrolls n into view (fragment navigation and
+// scrollIntoView(arg); invalid options fall back to the defaults).
 func (w *Window) scrollIntoView(n *dom.Node, opt js.Value) {
-	r, ok := w.clientRect(n)
-	if !ok {
-		return
-	}
-	alignTop := true
-	if opt.IsBool() {
-		alignTop = opt.BoolValue()
-	} else if o := opt.Object(); o != nil {
-		if b, err := o.Get(w.rt, "block"); err == nil && b.IsString() {
-			switch b.StringValue() {
-			case "end":
-				alignTop = false
-			case "nearest", "center":
-				_, vh := w.host.Viewport()
-				if b.StringValue() == "nearest" && r.Min.Y >= 0 && r.Max.Y <= vh {
-					return
-				}
-			}
-		}
-	}
-	sx, sy := w.host.Scroll()
-	_, vh := w.host.Viewport()
-	ny := sy + r.Min.Y
-	if !alignTop {
-		ny = sy + r.Max.Y - vh
-	}
-	w.host.ScrollTo(sx, math.Max(0, ny))
+	o, _ := w.parseScrollIntoViewArg(opt)
+	w.scrollIntoViewOpts(n, o)
 }
 
 // ---------------------------------------------------------------------------

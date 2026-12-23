@@ -65,7 +65,7 @@ func (w *Window) installWindow() {
 	replaceable("length", func(c *Call) js.Value { return Int(len(w.frameElements())) })
 	replaceable("frameElement", func(c *Call) js.Value { return w.frameElementValue() })
 	win.Getter("closed", func(c *Call) js.Value { return Bool(w.closed) })
-	win.Prop("name", func(c *Call) js.Value { return Str(w.name) }, func(c *Call, v js.Value) { w.name = w.toStr(v) })
+	win.Prop("name", func(c *Call) js.Value { return Str(w.targetName()) }, func(c *Call, v js.Value) { w.setTargetName(w.toStr(v)) })
 	win.Prop("status", func(c *Call) js.Value { return Str(w.status) }, func(c *Call, v js.Value) { w.status = w.toStr(v) })
 	win.Getter("origin", func(c *Call) js.Value { return Str(w.origin()) })
 	win.Getter("isSecureContext", func(c *Call) js.Value { return Bool(netload.IsPotentiallyTrustworthy(w.docURL())) })
@@ -241,7 +241,7 @@ func (w *Window) installLocation() {
 	loc.Getter("ancestorOrigins", func(c *Call) js.Value { return w.NewArray() })
 	loc.Method("assign", 1, func(c *Call) js.Value {
 		c.Need(1)
-		u, err := w.resolveURL(c.Str(0))
+		u, err := w.resolveURLEnc(c.Str(0))
 		if err != nil {
 			c.DOMError("SyntaxError", "'"+c.Str(0)+"' is not a valid URL.")
 		}
@@ -250,7 +250,7 @@ func (w *Window) installLocation() {
 	})
 	loc.Method("replace", 1, func(c *Call) js.Value {
 		c.Need(1)
-		u, err := w.resolveURL(c.Str(0))
+		u, err := w.resolveURLEnc(c.Str(0))
 		if err != nil {
 			c.DOMError("SyntaxError", "'"+c.Str(0)+"' is not a valid URL.")
 		}
@@ -282,7 +282,7 @@ func urlPathname(u *url.URL) string {
 
 func (w *Window) setLocationPart(c *Call, part, v string) {
 	if part == "href" {
-		u, err := w.resolveURL(v)
+		u, err := w.resolveURLEnc(v)
 		if err != nil {
 			c.TypeError("Failed to set the 'href' property on 'Location': '%s' is not a valid URL.", v)
 		}
@@ -481,7 +481,7 @@ func (w *Window) installHistory(win *Class) {
 			c.Check(err)
 			nu := w.docURL()
 			if c.Has(2) && !c.Arg(2).IsNull() {
-				u, err := netload.Resolve(w.docURL(), c.Str(2))
+				u, err := netload.ResolveEncoding(w.docURL(), c.Str(2), nodeDocEncoding(&w.doc.Node))
 				if err != nil {
 					c.DOMError("SecurityError", "Invalid URL")
 				}
@@ -537,14 +537,9 @@ func (w *Window) installNavigator(win *Class) {
 			ua = netload.DefaultUserAgent
 		}
 	}
-	lang := w.opts.Language
-	if lang == "" {
-		lang = "en-US"
-	}
-	langs := []string{lang}
-	if base, _, ok := strings.Cut(lang, "-"); ok {
-		langs = append(langs, base)
-	}
+	langs := w.navigatorLanguages() // OS locale (uadata.go)
+	lang := langs[0]
+	w.rt.SetDefaultLocale(lang) // Intl follows navigator.language, as in Chromium
 	str := func(name, v string) { n.Getter(name, func(c *Call) js.Value { return Str(v) }) }
 	str("userAgent", ua)
 	str("appVersion", strings.TrimPrefix(ua, "Mozilla/"))
@@ -561,9 +556,9 @@ func (w *Window) installNavigator(win *Class) {
 		str("vendor", "")
 	}
 	str("vendorSub", "")
-	str("platform", "Linux x86_64")
+	str("platform", w.navigatorPlatform())
 	if !chromeUA {
-		str("oscpu", "Linux x86_64")
+		str("oscpu", w.navigatorPlatform())
 	}
 	str("language", lang)
 	n.Getter("languages", func(c *Call) js.Value {
@@ -620,7 +615,7 @@ func (w *Window) installNavigator(win *Class) {
 		docURL, org := w.netContext()
 		nr := &netRequest{url: u, method: "POST", header: hdr, body: body, mode: mode, credentials: "include",
 			cache: "no-store", redirect: "follow", referrer: "client", docURL: docURL, origin: org.Serialize(), org: org,
-			topURL: w.topDocURL(), loader: ld}
+			topURL: w.topDocURL(), loader: ld, space: w.addrSpace()}
 		// through the page's request scheduler (netbudget.go): a beacon
 		// flood queues instead of opening a socket per call, and fails
 		// once the queue is full

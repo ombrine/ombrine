@@ -20,6 +20,7 @@ type perfEntry struct {
 	detail          js.Value
 	res             *resTiming // resource and navigation entries
 	obj             *js.Object // cached wrapper (entries keep their identity)
+	x               any        // type-specific data (perf_render.go)
 }
 
 // perfState is the per-window performance timeline.
@@ -44,6 +45,8 @@ type perfState struct {
 	timingObj, navObj   *js.Object
 	supportedTypesValue js.Value
 	confidence          *js.Object
+
+	rend perfRender // paint, LCP, layout shift, long task, event timing (perf_render.go)
 }
 
 const (
@@ -70,6 +73,10 @@ func (w *Window) perfEntryObject(e *perfEntry) js.Value {
 		cl = w.classes["PerformanceResourceTiming"]
 	case "navigation":
 		cl = w.classes["PerformanceNavigationTiming"]
+	default:
+		if rc := w.renderEntryClass(e.typ); rc != nil {
+			cl = rc
+		}
 	}
 	e.obj = w.rt.NewHostObject(cl.JS, e)
 	return e.obj.Value()
@@ -109,6 +116,7 @@ func (w *Window) allEntries(match func(e *perfEntry) bool) []*perfEntry {
 	}
 	add(ps.marks)
 	add(ps.measures)
+	add(w.timelineRenderEntries())
 	sortEntries(out)
 	return out
 }
@@ -229,6 +237,9 @@ func (w *Window) entryJSON(e *perfEntry) *js.Object {
 		"duration", w.entryDuration(e), "navigationId", 1)
 	if e.res != nil {
 		w.resourceJSON(o, e)
+	}
+	if e.x != nil {
+		w.renderEntryJSON(o, e)
 	}
 	return o
 }

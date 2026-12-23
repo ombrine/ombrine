@@ -1,0 +1,66 @@
+{
+  "title": "Arrow keys, Home and End move the caret in a contenteditable; typing inserts at the caret",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#ed",
+      "at": [
+        300,
+        12
+      ]
+    },
+    {
+      "do": "key",
+      "key": "Home"
+    },
+    {
+      "do": "type",
+      "text": "X"
+    },
+    {
+      "do": "key",
+      "key": "End"
+    },
+    {
+      "do": "type",
+      "text": "Y"
+    },
+    {
+      "do": "key",
+      "key": "ArrowLeft"
+    },
+    {
+      "do": "key",
+      "key": "ArrowLeft"
+    },
+    {
+      "do": "type",
+      "text": "Z"
+    },
+    {
+      "do": "key",
+      "key": "ArrowRight"
+    },
+    {
+      "do": "key",
+      "key": "ArrowRight"
+    },
+    {
+      "do": "type",
+      "text": "W"
+    }
+  ],
+  "probes": [
+    {
+      "js": "ed.textContent"
+    },
+    {
+      "js": "getSelection().focusOffset"
+    },
+    {
+      "js": "getSelection().isCollapsed"
+    }
+  ]
+}

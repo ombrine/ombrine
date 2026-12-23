@@ -249,7 +249,7 @@ func (w *Window) activation(target *dom.Node, ev *dom.Event) {
 		if !ok {
 			return
 		}
-		u, err := w.resolveURL(href)
+		u, err := netload.ResolveEncoding(w.baseURL(), href, nodeDocEncoding(target))
 		if err != nil {
 			return
 		}

@@ -11,7 +11,5 @@
     {
       "js": "R.proxyTrapsNotRun"
     }
-  ],
-  "known_failure": "js: no Go API to detect Proxy objects, so structuredClone walks them through their traps instead of throwing DataCloneError (js/TODO.md)",
-  "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
+  ]
 }

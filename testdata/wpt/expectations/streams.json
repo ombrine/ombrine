@@ -1,0 +1,303 @@
+{
+ "comment": "WPT expectations for streams/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/streams/callback-incumbent.html": {
+   "status": "TIMEOUT"
+  },
+  "/streams/idlharness.any.html": {
+   "fail": [
+    "ReadableByteStreamController interface: operation close()",
+    "ReadableByteStreamController interface: operation enqueue(ArrayBufferView)",
+    "ReadableByteStreamController interface: operation error(optional any)",
+    "ReadableStream interface: operation cancel(optional any)",
+    "ReadableStream interface: operation from(async_sequence\u003cany\u003e)",
+    "ReadableStream interface: operation getReader(optional ReadableStreamGetReaderOptions)",
+    "ReadableStream interface: operation pipeThrough(ReadableWritablePair, optional StreamPipeOptions)",
+    "ReadableStream interface: operation pipeTo(WritableStream, optional StreamPipeOptions)",
+    "ReadableStream interface: operation tee()",
+    "ReadableStreamBYOBReader interface: attribute closed",
+    "ReadableStreamBYOBReader interface: operation cancel(optional any)",
+    "ReadableStreamBYOBReader interface: operation read(ArrayBufferView, optional ReadableStreamBYOBReaderReadOptions)",
+    "ReadableStreamBYOBReader interface: operation releaseLock()",
+    "ReadableStreamBYOBRequest interface: operation respond(unsigned long long)",
+    "ReadableStreamBYOBRequest interface: operation respondWithNewView(ArrayBufferView)",
+    "ReadableStreamDefaultController interface: operation close()",
+    "ReadableStreamDefaultController interface: operation enqueue(optional any)",
+    "ReadableStreamDefaultController interface: operation error(optional any)",
+    "ReadableStreamDefaultReader interface: attribute closed",
+    "ReadableStreamDefaultReader interface: operation cancel(optional any)",
+    "ReadableStreamDefaultReader interface: operation read()",
+    "ReadableStreamDefaultReader interface: operation releaseLock()",
+    "TransformStreamDefaultController interface: operation enqueue(optional any)",
+    "TransformStreamDefaultController interface: operation error(optional any)",
+    "TransformStreamDefaultController interface: operation terminate()",
+    "WritableStream interface: operation abort(optional any)",
+    "WritableStream interface: operation close()",
+    "WritableStream interface: operation getWriter()",
+    "WritableStreamDefaultController interface: operation error(optional any)",
+    "WritableStreamDefaultWriter interface: attribute closed",
+    "WritableStreamDefaultWriter interface: attribute ready",
+    "WritableStreamDefaultWriter interface: operation abort(optional any)",
+    "WritableStreamDefaultWriter interface: operation close()",
+    "WritableStreamDefaultWriter interface: operation releaseLock()",
+    "WritableStreamDefaultWriter interface: operation write(optional any)"
+   ]
+  },
+  "/streams/idlharness.any.worker.html": {
+   "fail": [
+    "ReadableByteStreamController interface: operation close()",
+    "ReadableByteStreamController interface: operation enqueue(ArrayBufferView)",
+    "ReadableByteStreamController interface: operation error(optional any)",
+    "ReadableStream interface: operation cancel(optional any)",
+    "ReadableStream interface: operation from(async_sequence\u003cany\u003e)",
+    "ReadableStream interface: operation getReader(optional ReadableStreamGetReaderOptions)",
+    "ReadableStream interface: operation pipeThrough(ReadableWritablePair, optional StreamPipeOptions)",
+    "ReadableStream interface: operation pipeTo(WritableStream, optional StreamPipeOptions)",
+    "ReadableStream interface: operation tee()",
+    "ReadableStreamBYOBReader interface: attribute closed",
+    "ReadableStreamBYOBReader interface: operation cancel(optional any)",
+    "ReadableStreamBYOBReader interface: operation read(ArrayBufferView, optional ReadableStreamBYOBReaderReadOptions)",
+    "ReadableStreamBYOBReader interface: operation releaseLock()",
+    "ReadableStreamBYOBRequest interface: operation respond(unsigned long long)",
+    "ReadableStreamBYOBRequest interface: operation respondWithNewView(ArrayBufferView)",
+    "ReadableStreamDefaultController interface: operation close()",
+    "ReadableStreamDefaultController interface: operation enqueue(optional any)",
+    "ReadableStreamDefaultController interface: operation error(optional any)",
+    "ReadableStreamDefaultReader interface: attribute closed",
+    "ReadableStreamDefaultReader interface: operation cancel(optional any)",
+    "ReadableStreamDefaultReader interface: operation read()",
+    "ReadableStreamDefaultReader interface: operation releaseLock()",
+    "TransformStreamDefaultController interface: operation enqueue(optional any)",
+    "TransformStreamDefaultController interface: operation error(optional any)",
+    "TransformStreamDefaultController interface: operation terminate()",
+    "WritableStream interface: operation abort(optional any)",
+    "WritableStream interface: operation close()",
+    "WritableStream interface: operation getWriter()",
+    "WritableStreamDefaultController interface: operation error(optional any)",
+    "WritableStreamDefaultWriter interface: attribute closed",
+    "WritableStreamDefaultWriter interface: attribute ready",
+    "WritableStreamDefaultWriter interface: operation abort(optional any)",
+    "WritableStreamDefaultWriter interface: operation close()",
+    "WritableStreamDefaultWriter interface: operation releaseLock()",
+    "WritableStreamDefaultWriter interface: operation write(optional any)"
+   ]
+  },
+  "/streams/piping/general.any.html": {
+   "fail": [
+    "pipeTo must check the brand of its ReadableStream this value"
+   ]
+  },
+  "/streams/piping/general.any.worker.html": {
+   "fail": [
+    "pipeTo must check the brand of its ReadableStream this value"
+   ]
+  },
+  "/streams/queuing-strategies-size-function-navigation.window.html": {
+   "fail_others": true
+  },
+  "/streams/queuing-strategies.any.html": {
+   "fail": [
+    "ByteLengthQueuingStrategy: size behaves as expected with strange arguments"
+   ]
+  },
+  "/streams/queuing-strategies.any.worker.html": {
+   "fail": [
+    "ByteLengthQueuingStrategy: size behaves as expected with strange arguments"
+   ]
+  },
+  "/streams/readable-byte-streams/non-transferable-buffers.any.html": {
+   "fail": [
+    "ReadableStream with byte source: enqueue() with a non-transferable buffer",
+    "ReadableStream with byte source: fill() with a non-transferable buffer",
+    "ReadableStream with byte source: read() with a non-transferable buffer",
+    "ReadableStream with byte source: respondWithNewView() with a non-transferable buffer"
+   ]
+  },
+  "/streams/readable-byte-streams/non-transferable-buffers.any.worker.html": {
+   "fail": [
+    "ReadableStream with byte source: enqueue() with a non-transferable buffer",
+    "ReadableStream with byte source: fill() with a non-transferable buffer",
+    "ReadableStream with byte source: read() with a non-transferable buffer",
+    "ReadableStream with byte source: respondWithNewView() with a non-transferable buffer"
+   ]
+  },
+  "/streams/readable-streams/async-iterator.any.html": {
+   "fail": [
+    "Async iterator instances should have the correct list of properties"
+   ]
+  },
+  "/streams/readable-streams/async-iterator.any.worker.html": {
+   "fail": [
+    "Async iterator instances should have the correct list of properties"
+   ]
+  },
+  "/streams/readable-streams/cross-realm-crash.window.html": {
+   "fail": [
+    "should not crash on reading from stream cancelled in destroyed realm"
+   ]
+  },
+  "/streams/readable-streams/from.any.html": {
+   "fail": [
+    "ReadableStream.from throws on invalid iterables; specifically a string"
+   ]
+  },
+  "/streams/readable-streams/from.any.worker.html": {
+   "fail": [
+    "ReadableStream.from throws on invalid iterables; specifically a string"
+   ]
+  },
+  "/streams/readable-streams/general.any.html": {
+   "fail": [
+    "ReadableStream can't be constructed with garbage"
+   ]
+  },
+  "/streams/readable-streams/general.any.worker.html": {
+   "fail": [
+    "ReadableStream can't be constructed with garbage"
+   ]
+  },
+  "/streams/readable-streams/global.html": {
+   "fail_others": true
+  },
+  "/streams/readable-streams/owning-type-message-port.tentative.any.html": {
+   "fail": [
+    "Second branch of owning ReadableStream tee should end up into errors with transfer only values",
+    "Transferred MessageChannel works as expected"
+   ]
+  },
+  "/streams/readable-streams/owning-type-message-port.tentative.any.worker.html": {
+   "fail": [
+    "Second branch of owning ReadableStream tee should end up into errors with transfer only values",
+    "Transferred MessageChannel works as expected"
+   ]
+  },
+  "/streams/readable-streams/owning-type-video-frame.tentative.any.html": {
+   "fail": [
+    "ReadableStream of type owning should clone JS Objects with serializables when teeing",
+    "ReadableStream of type owning should clone serializable objects when teeing",
+    "ReadableStream of type owning should close serialized chunks",
+    "ReadableStream of type owning should error when trying to enqueue not serializable values",
+    "ReadableStream of type owning should transfer JS chunks with transferred values"
+   ]
+  },
+  "/streams/readable-streams/owning-type-video-frame.tentative.any.worker.html": {
+   "fail": [
+    "ReadableStream of type owning should clone JS Objects with serializables when teeing",
+    "ReadableStream of type owning should clone serializable objects when teeing",
+    "ReadableStream of type owning should close serialized chunks",
+    "ReadableStream of type owning should error when trying to enqueue not serializable values",
+    "ReadableStream of type owning should transfer JS chunks with transferred values"
+   ]
+  },
+  "/streams/readable-streams/owning-type.tentative.any.html": {
+   "fail": [
+    "ReadableStream can be constructed with owning type",
+    "ReadableStream of type owning should call start with a ReadableStreamDefaultController",
+    "ReadableStream of type owning should transfer enqueued chunks",
+    "ReadableStream should be able to call enqueue with an empty transfer list",
+    "ReadableStream should check transfer parameter"
+   ]
+  },
+  "/streams/readable-streams/owning-type.tentative.any.worker.html": {
+   "fail": [
+    "ReadableStream can be constructed with owning type",
+    "ReadableStream of type owning should call start with a ReadableStreamDefaultController",
+    "ReadableStream of type owning should transfer enqueued chunks",
+    "ReadableStream should be able to call enqueue with an empty transfer list",
+    "ReadableStream should check transfer parameter"
+   ]
+  },
+  "/streams/transferable/audioworklet.https.html": {
+   "fail": [
+    "A ReadableStream can be transferred to an AudioWorkletProcessor",
+    "A TransformStream can be transferred to an AudioWorkletProcessor",
+    "A WritableStream can be transferred to an AudioWorkletProcessor"
+   ]
+  },
+  "/streams/transferable/deserialize-error.window.html": {
+   "status": "ERROR"
+  },
+  "/streams/transferable/readable-stream.html": {
+   "fail_others": true
+  },
+  "/streams/transferable/reason.html": {
+   "fail_others": true,
+   "pass": [
+    "reason with a type of 'function' should be rejected and error the stream",
+    "reason with a type of 'symbol' should be rejected and error the stream"
+   ]
+  },
+  "/streams/transferable/service-worker.https.html": {
+   "status": "ERROR",
+   "fail": [
+    "service-worker"
+   ]
+  },
+  "/streams/transferable/shared-worker.html": {
+   "fail": [
+    "postMessage in a worker should be able to transfer a ReadableStream",
+    "worker.postMessage should be able to transfer a ReadableStream"
+   ]
+  },
+  "/streams/transferable/transfer-with-messageport.window.html": {
+   "fail": [
+    "Transferring a MessagePort with a ReadableStream should set `.ports`",
+    "Transferring a MessagePort with a ReadableStream should set `.ports`, advanced",
+    "Transferring a MessagePort with a TransformStream should set `.ports`",
+    "Transferring a MessagePort with a TransformStream should set `.ports`, advanced",
+    "Transferring a MessagePort with a WritableStream should set `.ports`",
+    "Transferring a MessagePort with a WritableStream should set `.ports`, advanced",
+    "Transferring a MessagePort with multiple streams should set `.ports`"
+   ]
+  },
+  "/streams/transferable/transform-stream.html": {
+   "fail": [
+    "piping through transferred transforms should work",
+    "window.postMessage should be able to transfer a TransformStream"
+   ]
+  },
+  "/streams/transferable/window.html": {
+   "fail": [
+    "port.postMessage should be able to transfer a ReadableStream",
+    "the same ReadableStream posted multiple times should arrive together",
+    "transfer to and from an iframe should work",
+    "window.postMessage should be able to transfer a ReadableStream"
+   ]
+  },
+  "/streams/transferable/worker.html": {
+   "status": "ERROR",
+   "fail": [
+    "postMessage in a worker should be able to transfer a ReadableStream",
+    "terminating a worker should not error the stream",
+    "worker.postMessage should be able to transfer a ReadableStream"
+   ]
+  },
+  "/streams/transferable/writable-stream.html": {
+   "fail": [
+    "abort() should work",
+    "desiredSize for a newly-transferred stream should be 1",
+    "effective queue size of a transferred writable should be 2",
+    "second write should wait for first underlying write to complete",
+    "window.postMessage should be able to transfer a WritableStream",
+    "window.postMessage should be able to transfer a {readable, writable} pair",
+    "writing a unclonable object should error the stream"
+   ]
+  },
+  "/streams/transform-streams/cancel.any.html": {
+   "fail": [
+    "readable.cancel() and a parallel writable.close() should reject if a transformer.cancel() calls controller.error()"
+   ]
+  },
+  "/streams/transform-streams/cancel.any.worker.html": {
+   "fail": [
+    "readable.cancel() and a parallel writable.close() should reject if a transformer.cancel() calls controller.error()"
+   ]
+  },
+  "/streams/transform-streams/invalid-realm.tentative.window.html": {
+   "fail": [
+    "TransformStream: write in detached realm should succeed"
+   ]
+  }
+ }
+}

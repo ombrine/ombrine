@@ -203,7 +203,7 @@ func (w *Window) runScriptElement(el *dom.Node) {
 		}
 		return
 	}
-	u, err := w.resolveURL(src)
+	u, err := w.resolveURLEnc(src)
 	ld := w.host.Loader()
 	if err != nil || src == "" || ld == nil {
 		w.Post("script", func() { w.FireEvent(el, "error", false, false) })
@@ -211,10 +211,12 @@ func (w *Window) runScriptElement(el *dom.Node) {
 	}
 	module := kind == "module"
 	cors := CrossOriginSetting(el) // the CORS mode is fixed when the fetch starts
+	// the window is read here, not on the fetch goroutine
+	fetch := w.scriptFetcher(u, module, cors)
 	go func() {
 		ctx, cancel := context.WithTimeout(w.ctx, 60*time.Second)
 		defer cancel()
-		sf, err := w.fetchScript(ctx, u, module, cors)
+		sf, err := fetch(ctx)
 		w.Post("script", func() {
 			if err != nil {
 				w.consoleOut("error", "Failed to load script "+redactForConsole(u)+": "+err.Error())

@@ -160,6 +160,10 @@ func inkMargin(it *ditem) float64 {
 		}
 	case dOutline:
 		m += cs.OutlineWidth + math.Abs(cs.OutlineOffset)
+	case dReplaced:
+		if b.repl != nil && b.repl.kind == replRange {
+			m = math.Max(m, 8) // the 16px thumb overhangs a thin track
+		}
 	}
 	return m
 }

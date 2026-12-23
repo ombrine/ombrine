@@ -19,3 +19,21 @@ func (w *Window) RegisterWindowOnlyCloneableForTest() {
 		return js.Undefined
 	})
 }
+
+// OwnedPortsForTest returns the number of message ports w owns.
+func (w *Window) OwnedPortsForTest() int {
+	msgMu.Lock()
+	defer msgMu.Unlock()
+	if w.msg == nil {
+		return 0
+	}
+	return len(w.msg.ports)
+}
+
+// SetCloneNodeLimitForTest lowers the number of values one structured
+// serialization may hold; the returned function restores it.
+func SetCloneNodeLimitForTest(n int) func() {
+	old := maxCloneNodes
+	maxCloneNodes = n
+	return func() { maxCloneNodes = old }
+}

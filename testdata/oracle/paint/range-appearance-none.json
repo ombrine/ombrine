@@ -1,0 +1,19 @@
+{
+  "title": "input[type=range] with appearance:none keeps a (default, accent-coloured) thumb at its value and paints its own background instead of the native track",
+  "source": "dogfood reduction (excalidraw shape properties sliders)",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "paint": "#00ff00"
+    },
+    {
+      "paint": "#0000ff"
+    }
+  ]
+}

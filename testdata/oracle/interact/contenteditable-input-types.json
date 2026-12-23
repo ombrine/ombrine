@@ -25,6 +25,5 @@
       "js": "L"
     }
   ],
-  "known_failure": "engine: no contenteditable editing: typing, Backspace and Enter fire no beforeinput/input and change nothing (engine/edit.go only edits input/textarea)",
   "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
 }

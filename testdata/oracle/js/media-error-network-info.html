@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>MediaError interface and navigator.connection (NetworkInformation) exist as in Chromium</title>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<video id=v></video>
+<script>
+T("mediaError",function(){return [typeof MediaError,MediaError.MEDIA_ERR_ABORTED,MediaError.MEDIA_ERR_NETWORK,MediaError.MEDIA_ERR_DECODE,MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED,MediaError.prototype.MEDIA_ERR_DECODE,"code" in MediaError.prototype,"message" in MediaError.prototype,document.getElementById("v").error]});
+T("mediaErrorCtor",function(){new MediaError()});
+T("mediaErrorGetter",function(){return Object.getOwnPropertyDescriptor(MediaError.prototype,"code").get.call({})});
+T("connection",function(){var c=navigator.connection;return [c instanceof NetworkInformation,c instanceof EventTarget,c===navigator.connection,["slow-2g","2g","3g","4g"].indexOf(c.effectiveType)>=0,typeof c.rtt,typeof c.downlink,c.saveData,"type" in c,"onchange" in c]});
+</script>
+</body></html>

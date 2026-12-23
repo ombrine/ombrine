@@ -83,8 +83,41 @@ func (n *Node) SetState(s ElementState, on bool) {
 		n.State &^= s
 	}
 	if n.State != old && n.OwnerDocument != nil {
-		n.OwnerDocument.bump()
+		d := n.OwnerDocument
+		d.bump()
+		for _, o := range d.stateObs {
+			o.fn(n, n.State^old)
+		}
 	}
+}
+
+// AddStateObserver registers fn to be called synchronously after every
+// change of stored element state flags (SetState and the Document
+// setters built on it: hover, active, focus, focus-visible,
+// focus-within, visited, target) of an element of d, right after the
+// Version bump that change makes. changed holds the flags that flipped.
+// The style resolver uses it to restyle only the elements whose matched
+// rules depend on the state. The returned function unregisters fn.
+func (d *Document) AddStateObserver(fn func(n *Node, changed ElementState)) (remove func()) {
+	d.nextObsID++
+	id := d.nextObsID
+	// copy-on-write: in-progress deliveries are unaffected
+	d.stateObs = append(d.stateObs[:len(d.stateObs):len(d.stateObs)], stateObserver{id, fn})
+	return func() {
+		for i, o := range d.stateObs {
+			if o.id == id {
+				obs := make([]stateObserver, 0, len(d.stateObs)-1)
+				obs = append(obs, d.stateObs[:i]...)
+				d.stateObs = append(obs, d.stateObs[i+1:]...)
+				return
+			}
+		}
+	}
+}
+
+type stateObserver struct {
+	id int
+	fn func(n *Node, changed ElementState)
 }
 
 // stateParent is the next node of a :hover/:active/:focus-within chain:
@@ -458,6 +491,14 @@ func (n *Node) computedState(s ElementState) bool {
 	case StateValid, StateInvalid:
 		valid := true
 		if n.IsHTMLElement("input") || n.IsHTMLElement("textarea") || n.IsHTMLElement("select") {
+			if d := n.OwnerDocument; d != nil && d.ValidityHook != nil {
+				if v, ok := d.ValidityHook(n); ok {
+					if s == StateValid {
+						return v
+					}
+					return !v
+				}
+			}
 			if n.HasAttribute("required") && !n.IsDisabled() {
 				if n.IsHTMLElement("input") && (n.InputType() == "checkbox" || n.InputType() == "radio") {
 					valid = n.Checked()

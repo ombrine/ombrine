@@ -73,9 +73,11 @@ func TestParserRecovery(t *testing.T) {
 			}
 		}},
 		{"a:hover:: { color: red } b {}", 1, nil},
+		// a top-level group rule's body is a rule list (Chromium 156):
+		// "garbage; b" is one invalid prelude
 		{"@media screen { a { color: red } garbage; b { color: blue } }", 1, func(t *testing.T, s *Stylesheet) {
 			m := s.Rules[0].(*MediaRule)
-			if len(m.Rules) != 2 {
+			if len(m.Rules) != 1 {
 				t.Errorf("media rules: %v", ruleTexts(m.Rules))
 			}
 		}},

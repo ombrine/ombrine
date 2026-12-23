@@ -1,0 +1,22 @@
+{
+  "title": "inline-block with height:100% in an auto-height parent behaves as height:auto and contains its float (amazon nav overprint)",
+  "source": "dogfood reduction (amazon.fr nav row overprint)",
+  "width": 800,
+  "probes": [
+    {
+      "layout": "#l0"
+    },
+    {
+      "layout": "#l3"
+    },
+    {
+      "layout": "#l5"
+    },
+    {
+      "layout": "#l0 .d"
+    },
+    {
+      "js": "document.querySelector('#l0 .d').getBoundingClientRect().height"
+    }
+  ]
+}

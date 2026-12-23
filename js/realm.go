@@ -244,15 +244,15 @@ func (rt *Runtime) uriEncode(s *jsString, unescaped string) (*jsString, error) {
 		}
 		var cp rune
 		if c >= 0xDC00 && c <= 0xDFFF {
-			return nil, rt.NewError(URIError, "URI malformed")
+			return nil, rt.newError(URIError, "URI malformed")
 		}
 		if c >= 0xD800 && c <= 0xDBFF {
 			if k+1 >= n {
-				return nil, rt.NewError(URIError, "URI malformed")
+				return nil, rt.newError(URIError, "URI malformed")
 			}
 			c2 := s.At(k + 1)
 			if c2 < 0xDC00 || c2 > 0xDFFF {
-				return nil, rt.NewError(URIError, "URI malformed")
+				return nil, rt.newError(URIError, "URI malformed")
 			}
 			cp = (rune(c)-0xD800)<<10 + (rune(c2) - 0xDC00) + 0x10000
 			k++
@@ -321,7 +321,7 @@ func encodeRuneUTF8(p []byte, r rune) int {
 func (rt *Runtime) uriDecode(s *jsString, reserved string) (*jsString, error) {
 	b := newStringBuilder()
 	n := s.n
-	bad := func() (*jsString, error) { return nil, rt.NewError(URIError, "URI malformed") }
+	bad := func() (*jsString, error) { return nil, rt.newError(URIError, "URI malformed") }
 	for k := 0; k < n; k++ {
 		if k&0xffff == 0xffff || k&0xffff == 0xfffe || k&0xffff == 0xfffd {
 			// (k advances by up to 3 per iteration)

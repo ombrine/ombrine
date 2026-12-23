@@ -9,6 +9,7 @@ import (
 
 	"browser/css"
 	"browser/gfx"
+	"browser/gfx/text"
 	"browser/internal/geom"
 	"browser/layout/fc"
 )
@@ -100,20 +101,35 @@ func (p *painter) paintReplaced(b *Box) {
 			RenderSVG(p.c, b.Node, p.t.r, p.t.res, content)
 		}
 	case replVideo:
-		p.c.FillRect(content, solid(css.Color{A: 255}))
+		// No codec is decoded, so the only frame is the poster; without
+		// one the element is transparent (as a browser that cannot play
+		// the source shows it), plus the controls when requested.
+		p.clipContent(g)
+		dst := objectRect(cs, content, r.natW, r.natH)
 		if r.img != nil {
-			dst := objectRect(cs, content, r.natW, r.natH)
 			p.c.DrawImage(r.img, imgRect(r.img), dst, smooth)
-		} else {
-			// play symbol
-			cx, cy := content.Min.X+content.W()/2, content.Min.Y+content.H()/2
-			s := math.Min(20, math.Min(content.W(), content.H())/4)
+		} else if r.svgDoc != nil && RenderSVGDocument != nil {
+			s := p.deviceScale()
+			w, h := int(math.Ceil(dst.W()*s)), int(math.Ceil(dst.H()*s))
+			if w > 0 && h > 0 && w*h <= 16<<20 {
+				if img := RenderSVGDocument(r.svgDoc, w, h, p.t.res); img != nil {
+					p.c.DrawImage(img, imgRect(img), dst, true)
+				}
+			}
+		}
+		if b.Node != nil && b.Node.HasAttribute("controls") && content.H() >= 16 {
+			// controls strip with a play symbol
+			bh := math.Min(32, content.H())
+			bar := geom.Rect{Min: geom.Pt(content.Min.X, content.Max.Y-bh), Max: content.Max}
+			p.c.FillRect(bar, solid(css.Color{R: 0, G: 0, B: 0, A: 128}))
+			cx, cy := bar.Min.X+bh/2+4, bar.Min.Y+bh/2
+			s := bh / 4
 			path := gfx.NewPath()
 			path.MoveTo(cx-s*0.6, cy-s)
 			path.LineTo(cx+s, cy)
 			path.LineTo(cx-s*0.6, cy+s)
 			path.Close()
-			p.c.Fill(path, gfx.NonZero, solid(css.Color{R: 200, G: 200, B: 200, A: 255}))
+			p.c.Fill(path, gfx.NonZero, solid(css.Color{R: 255, G: 255, B: 255, A: 255}))
 		}
 	case replIframe, replEmbed:
 		if r.kind == replIframe && b.Node != nil {
@@ -176,6 +192,11 @@ func (p *painter) paintReplaced(b *Box) {
 		p.ring(sw, gfx.CornerRadii{}, insetRect(sw, edges(1)), gfx.CornerRadii{}, solid(ctlBorder))
 	case replSelect:
 		p.clipContent(g)
+		if cs.Appearance == css.AppearanceNone {
+			// no native drop-down arrow (pages draw their own)
+			p.textLeft(cs, r.label, content, cs.Color)
+			break
+		}
 		arrowW := 16.0
 		tr := content
 		tr.Max.X = math.Max(tr.Min.X, tr.Max.X-arrowW)
@@ -232,30 +253,97 @@ func (p *painter) paintInputText(b *Box, r geom.Rect, label string, placeholder,
 			}
 		}
 	}
-	if !multi {
-		x := r.Min.X
-		switch cs.TextAlign {
-		case css.TextAlignCenter:
-			x += (r.W() - p.labelWidth(cs, label)) / 2
-		case css.TextAlignRight, css.TextAlignEnd:
-			x += r.W() - p.labelWidth(cs, label)
-		}
-		p.textLeft(cs, label, geom.Rect{Min: geom.Pt(x, r.Min.Y), Max: r.Max}, col)
-		return
-	}
 	if p.t.lc == nil {
 		return
 	}
 	f := p.t.lc.font(cs)
+	if f.face == nil {
+		return
+	}
+	rtl := cs.Direction == css.DirectionRtl
+	// value and placeholder are laid out like a line of text: bidi
+	// reordering and shaping (Arabic joining) in the field's direction,
+	// aligned by text-align relative to it
+	draw := func(s string, y float64) {
+		runs, w := p.t.lc.shapeBidiLine(cs, f, s, rtl)
+		x := r.Min.X + FieldAlignOffset(cs, r.W()-w)
+		for _, g := range runs {
+			text.DrawText(p.c, g, geom.Pt(x, y), solid(col))
+			x += g.Width()
+		}
+	}
+	if !multi {
+		draw(label, r.Min.Y+(r.H()-(f.ascent+f.descent))/2+f.ascent)
+		return
+	}
 	lh := p.t.lc.lineHeight(cs, f)
 	y := r.Min.Y + (lh-(f.ascent+f.descent))/2 + f.ascent
 	for _, line := range wrapText(p, cs, label, r.W()) {
 		if y-f.ascent > r.Max.Y {
 			break
 		}
-		p.drawLabel(cs, line, r.Min.X, y, col)
+		draw(line, y)
 		y += lh
 	}
+}
+
+// FieldAlignOffset is the x offset of a form control's text line given
+// the free space (negative when the text overflows) and text-align,
+// relative to the control's direction.
+func FieldAlignOffset(cs *css.ComputedStyle, free float64) float64 {
+	rtl := cs.Direction == css.DirectionRtl
+	switch cs.TextAlign {
+	case css.TextAlignCenter, css.TextAlignWebkitCenter:
+		return free / 2
+	case css.TextAlignRight, css.TextAlignWebkitRight:
+		return free
+	case css.TextAlignLeft, css.TextAlignWebkitLeft:
+		return 0
+	case css.TextAlignEnd:
+		if !rtl {
+			return free
+		}
+		return 0
+	default: // start, justify
+		if rtl {
+			return free
+		}
+		return 0
+	}
+}
+
+// shapeBidiLine shapes a one-line string with the Unicode bidi algorithm
+// in paragraph direction rtl: glyph runs in visual order and their total
+// width.
+func (l *lctx) shapeBidiLine(cs *css.ComputedStyle, f *fontInfo, s string, rtl bool) ([]text.Glyphs, float64) {
+	if s == "" {
+		return nil, 0
+	}
+	if !rtl && !needsBidi(s) {
+		g := l.shape(cs, f, s, false, "")
+		return []text.Glyphs{g}, g.Width()
+	}
+	base := text.LTR
+	if rtl {
+		base = text.RTL
+	}
+	runs, _ := text.BidiParagraph(s, base)
+	if len(runs) > 4096 {
+		g := l.shape(cs, f, s, rtl, "")
+		return []text.Glyphs{g}, g.Width()
+	}
+	out := make([]text.Glyphs, 0, len(runs))
+	w := 0.0
+	for _, k := range text.ReorderRuns(runs) {
+		ru := runs[k]
+		if ru.Start < 0 || ru.End > len(s) || ru.End <= ru.Start {
+			continue
+		}
+		g := l.shape(cs, f, s[ru.Start:ru.End], ru.Level%2 == 1, "")
+		out = append(out, g)
+		w += g.Width()
+	}
+	return out, w
 }
 
 // wrapText splits s into lines at newlines and (greedily) at spaces.
@@ -390,12 +478,21 @@ func (p *painter) paintRange(b *Box, r geom.Rect) {
 		t = (val - mn) / (mx - mn)
 	}
 	cy := r.Min.Y + r.H()/2
+	accent := accentOf(b.Style)
+	tx := r.Min.X + 8 + (r.W()-16)*t
+	if b.Style.Appearance == css.AppearanceNone {
+		// appearance: none removes the native track (the element's own
+		// background shows instead); the thumb keeps its default
+		// appearance, as ::-webkit-slider-thumb styles are not supported
+		path := gfx.NewPath()
+		path.Circle(tx, cy, 8)
+		p.c.Fill(path, gfx.NonZero, solid(accent))
+		return
+	}
 	th := 4.0
 	tr := geom.Rect{Min: geom.Pt(r.Min.X, cy-th/2), Max: geom.Pt(r.Max.X, cy+th/2)}
 	p.c.Fill(roundRectPath(tr, gfx.UniformRadii(2)), gfx.NonZero, solid(ctlTrack))
 	p.ring(tr, gfx.UniformRadii(2), insetRect(tr, edges(1)), gfx.UniformRadii(1), solid(css.Color{R: 178, G: 178, B: 178, A: 255}))
-	accent := accentOf(b.Style)
-	tx := r.Min.X + 8 + (r.W()-16)*t
 	filled := geom.Rect{Min: tr.Min, Max: geom.Pt(tx, tr.Max.Y)}
 	p.c.Fill(roundRectPath(filled, gfx.UniformRadii(2)), gfx.NonZero, solid(accent))
 	path := gfx.NewPath()
@@ -577,7 +674,7 @@ func (p *painter) paintViewportScrollbars() {
 		return
 	}
 	cs := t.Root.Style
-	if cs.ScrollbarWidth == css.ScrollbarWidthNone {
+	if cs.ScrollbarWidth == css.ScrollbarWidthNone || t.vp.NoScrollbars {
 		return
 	}
 	cvw, cvh := t.clientVP()

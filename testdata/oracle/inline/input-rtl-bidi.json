@@ -1,0 +1,14 @@
+{
+  "title": "text inputs and textareas lay out value and placeholder as bidi text in their direction: RTL right-aligned in visual order, Arabic joined, text-align relative to direction",
+  "source": "dogfood reduction (he/ar.wikipedia.org search box placeholder and typed text), rewritten",
+  "tolerance": 2,
+  "probes": [
+    {"css": "#v", "prop": "direction"},
+    {"paint": "#ff00ff"},
+    {"paint": "#0000ff", "note": "joined Arabic is much narrower than isolated forms"},
+    {"paint": "#00c000"},
+    {"paint": "#c000c0"},
+    {"paint": "#00c0c0"},
+    {"paint": "#800000"}
+  ]
+}

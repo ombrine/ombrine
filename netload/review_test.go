@@ -484,7 +484,9 @@ func TestReviewCookieScoping(t *testing.T) {
 	if h := j.CookieHeader(reviewURL(t, "https://evilexample.com/"), CookieContext{}); h != "" {
 		t.Errorf("lookalike domain got %q", h)
 	}
-	if h := j.CookieHeader(reviewURL(t, "https://1.10.0.0.1/"), CookieContext{}); h != "" {
+	// (a WHATWG URL parser refuses this host, which ends in a number but
+	// is no IPv4 address; the jar must not match it either)
+	if h := j.CookieHeader(&url.URL{Scheme: "https", Host: "1.10.0.0.1", Path: "/"}, CookieContext{}); h != "" {
 		t.Errorf("other host got %q", h)
 	}
 	ex := reviewURL(t, "https://example.com/")

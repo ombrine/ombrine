@@ -27,6 +27,5 @@
       "js": "document.activeElement.id"
     }
   ],
-  "known_failure": "engine: clicking an already-checked radio fires input and change again; browsers fire them only when the checkedness changes",
   "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
 }

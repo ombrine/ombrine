@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>IndexedDB: DOMException names for invalid operations, key path and autoIncrement rules, clone errors</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function del(names,then){var n=names.length;names.forEach(function(x){indexedDB.deleteDatabase(x).onsuccess=function(){if(--n===0)then()}})}</script>
+</head>
+<body>
+<script>window.done=false;R.errs={};R.misc={};var E=R.errs;
+function ex(n,f){try{var v=f();E[n]="ok:"+(v===undefined?"undefined":typeof v)}catch(e){E[n]=e.name}}
+del(["ora-err"],function(){
+  ex("open-0",function(){indexedDB.open("x",0)});
+  ex("open-neg",function(){indexedDB.open("x",-1)});
+  ex("open-big",function(){indexedDB.open("x",Math.pow(2,53))});
+  ex("open-noargs",function(){indexedDB.open()});
+  var r=indexedDB.open("ora-err",1);
+  r.onupgradeneeded=function(){var db=r.result;
+    var s=db.createObjectStore("s",{keyPath:"id",autoIncrement:true});
+    var o=db.createObjectStore("o");
+    s.createIndex("u","u",{unique:true});
+    ex("dup-store",function(){db.createObjectStore("s")});
+    ex("bad-keypath",function(){db.createObjectStore("b",{keyPath:"a b"})});
+    ex("bad-keypath-dot",function(){db.createObjectStore("b",{keyPath:"a..b"})});
+    ex("empty-autoinc",function(){db.createObjectStore("b",{keyPath:"",autoIncrement:true})});
+    ex("array-autoinc",function(){db.createObjectStore("b",{keyPath:["a"],autoIncrement:true})});
+    ex("multientry-array",function(){s.createIndex("m",["a","b"],{multiEntry:true})});
+    ex("dup-index",function(){s.createIndex("u","x")});
+    ex("del-missing-store",function(){db.deleteObjectStore("nope")});
+    ex("del-missing-index",function(){s.deleteIndex("nope")});
+    ex("clone-fn",function(){o.put(function(){},1)});
+    ex("clone-symbol",function(){o.put({s:Symbol()},1)});
+    ex("clone-node",function(){o.put(document.body,1)});
+    ex("key-missing",function(){o.put("v")});
+    ex("key-invalid",function(){o.put("v",{})});
+    ex("inline-invalid",function(){s.put({id:{}})});
+    ex("inline-and-explicit",function(){s.put({id:1},1)});
+    ex("inline-not-object",function(){s.put(5)});
+    ex("get-nokey",function(){o.get()});
+    ex("delete-nokey",function(){o.delete()});
+    ex("count-negative",function(){o.openCursor(null,"sideways")});
+    ex("getall-count",function(){o.getAll(null,-1)});
+    ex("rename-taken",function(){o.name="s"});
+    ex("rename-same",function(){o.name="o"});
+    R.misc.autoKey=null;s.put({v:1}).onsuccess=function(e){R.misc.autoKey=e.target.result};
+    s.put({id:5.5}).onsuccess=function(){s.put({v:2}).onsuccess=function(e){R.misc.afterFloat=e.target.result}};
+    s.put({id:-3}).onsuccess=function(){s.put({v:3}).onsuccess=function(e){R.misc.afterNeg=e.target.result}};
+  };
+  r.onsuccess=function(){var db=r.result;
+    ex("upgrade-op-outside",function(){db.createObjectStore("z")});
+    ex("tx-missing",function(){db.transaction("nope")});
+    ex("tx-empty",function(){db.transaction([])});
+    ex("tx-mode",function(){db.transaction("s","versionchange")});
+    ex("tx-durability",function(){db.transaction("s","readwrite",{durability:"bogus"})});
+    var ro=db.transaction("s").objectStore("s");
+    ex("readonly-put",function(){ro.put({})});
+    ex("readonly-clear",function(){ro.clear()});
+    ex("store-outside-scope",function(){ro.transaction.objectStore("o")});
+    var tx=db.transaction(["s","o"],"readwrite");
+    R.misc.durability=tx.durability;R.misc.mode=tx.mode;R.misc.names=Array.from(tx.objectStoreNames);
+    var s=tx.objectStore("s");
+    s.add({u:1});var dup=s.add({u:1});
+    dup.onerror=function(e){R.misc.dupErr=dup.error.name;R.misc.dupResult=String(dup.result===undefined);e.preventDefault()};
+    tx.objectStore("o").add(1,"k");
+    var a2=tx.objectStore("o").add(2,"k");a2.onerror=function(e){R.misc.addErr=a2.error.name;e.preventDefault()};
+    ex("result-pending",function(){return a2.result});
+    ex("error-pending",function(){return a2.error});
+    R.misc.readyState=a2.readyState;
+    tx.oncomplete=function(){R.misc.readyStateDone=a2.readyState;db.close();
+      ex("closed-tx",function(){db.transaction("s")});
+      window.done=true};
+  };
+});
+</script>
+</body></html>

@@ -94,7 +94,7 @@ func contribution(it fc.Item) (float64, float64) {
 	if w, ok := f.widthProp(fc.Indefinite, -1); ok {
 		mn, mx = w, w
 	}
-	lo, hi := fc.MinMaxWidth(f.cs, fc.Indefinite, f.bp.H())
+	lo, hi := f.minMaxWidth(fc.Indefinite, -1)
 	mn = fc.ClampSize(mn, lo, hi)
 	mx = fc.ClampSize(mx, lo, hi)
 	mh := f.m.H()
@@ -259,7 +259,7 @@ func (st *state) prepare(items []fc.Item) {
 				f.mCrossStart, f.mCrossEnd = f.m.Top, f.m.Bottom
 				f.autoCrossStart, f.autoCrossEnd = f.autoM[top], f.autoM[bottom]
 			}
-			f.minMain, f.maxMain = fc.MinMaxWidth(cs, st.cbW, bpH)
+			f.minMain, f.maxMain = f.minMaxWidth(st.cbW, math.Max(0, st.cbW-f.m.H()))
 			f.minCross, f.maxCross = fc.MinMaxHeight(cs, st.cbH, bpV)
 			_, ok := fc.Height(cs, st.cbH, bpV)
 			f.crossAuto = !ok
@@ -280,7 +280,7 @@ func (st *state) prepare(items []fc.Item) {
 				f.autoCrossStart, f.autoCrossEnd = f.autoM[left], f.autoM[right]
 			}
 			f.minMain, f.maxMain = fc.MinMaxHeight(cs, st.cbH, bpV)
-			f.minCross, f.maxCross = fc.MinMaxWidth(cs, st.cbW, bpH)
+			f.minCross, f.maxCross = f.minMaxWidth(st.cbW, math.Max(0, st.cbW-f.m.H()))
 			_, ok := f.widthProp(st.cbW, 0)
 			f.crossAuto = !ok
 		}

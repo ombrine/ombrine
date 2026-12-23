@@ -14,12 +14,19 @@ import (
 // contentWidths returns b's min-content and max-content border-box widths
 // ignoring its own width/min-width/max-width (fc.Item semantics).
 func (l *lctx) contentWidths(b *Box, cbW float64) (float64, float64) {
-	if b.mmGen == l.gen {
-		return b.mmMin, b.mmMax
+	// cached per containing block width (keyed, so that results do not
+	// depend on the order of the queries: incremental.go)
+	if cbW < 0 {
+		if b.mmGen == l.gen {
+			return b.mmMin, b.mmMax
+		}
+	} else if b.mmGen2 == l.gen && b.mmCBW2 == cbW {
+		return b.mmMin2, b.mmMax2
 	}
 	l.depth++
 	defer func() { l.depth-- }()
 	if l.depth > maxLayoutDepth {
+		l.degraded++
 		return 0, 0
 	}
 	bc := math.Max(cbW, 0)
@@ -38,7 +45,7 @@ func (l *lctx) contentWidths(b *Box, cbW float64) (float64, float64) {
 	if inlineSizeContained(b) {
 		// size / inline-size containment (container-type, contain): the
 		// content does not contribute to the intrinsic inline size
-		b.mmGen, b.mmMin, b.mmMax = l.gen, bp, bp
+		l.storeMM(b, cbW, bp, bp)
 		return bp, bp
 	}
 	switch b.kind {
@@ -56,7 +63,7 @@ func (l *lctx) contentWidths(b *Box, cbW float64) (float64, float64) {
 		} else {
 			mn, mx = w, w
 		}
-		b.mmGen, b.mmMin, b.mmMax = l.gen, mn, mx
+		l.storeMM(b, cbW, mn, mx)
 		return mn, mx
 	case kindBlock, kindCell, kindMarker:
 		if hasInlineContent(b) {
@@ -117,8 +124,17 @@ func (l *lctx) contentWidths(b *Box, cbW float64) (float64, float64) {
 	}
 	mn = clampf(mn + bp)
 	mx = clampf(math.Max(mx+bp, mn))
-	b.mmGen, b.mmMin, b.mmMax = l.gen, mn, mx
+	l.storeMM(b, cbW, mn, mx)
 	return mn, mx
+}
+
+// storeMM caches b's intrinsic widths for containing block width cbW.
+func (l *lctx) storeMM(b *Box, cbW, mn, mx float64) {
+	if cbW < 0 {
+		b.mmGen, b.mmMin, b.mmMax = l.gen, mn, mx
+	} else {
+		b.mmGen2, b.mmMin2, b.mmMax2, b.mmCBW2 = l.gen, mn, mx, cbW
+	}
 }
 
 // contribution returns c's outer min/max-content contribution: its border
@@ -176,16 +192,20 @@ func (l *lctx) ifcMinMax(root *Box, cbW float64) (float64, float64) {
 	para := d.para
 	l.shapeItems(d)
 	var mn, mx float64
-	seg, line := 0.0, 0.0
-	segTrail, lineTrail := 0.0, 0.0
+	// seg is the current unbreakable segment (min-content), line the
+	// current forced line (max-content). Both sum each text item's part
+	// rounded up to 1/64 px exactly as the line builder does (finish), so
+	// a box sized to these widths holds its own text without overflowing
+	// it by a rounding error (text-overflow: ellipsis).
+	var seg, line runAcc
 	floats := 0.0
 	closeSeg := func() {
-		mn = math.Max(mn, seg-segTrail)
-		seg, segTrail = 0, 0
+		mn = math.Max(mn, seg.width())
+		seg = runAcc{}
 	}
 	closeLine := func() {
-		mx = math.Max(mx, line-lineTrail)
-		line, lineTrail = 0, 0
+		mx = math.Max(mx, line.width())
+		line = runAcc{}
 	}
 	var addText func(it *inlineItem, a, b int)
 	addRun := func(it *inlineItem, a, b int) {
@@ -198,14 +218,8 @@ func (l *lctx) ifcMinMax(root *Box, cbW float64) (float64, float64) {
 			k--
 		}
 		tr := it.textWidth(k, b)
-		seg += w
-		line += w
-		if k == a {
-			segTrail += w
-			lineTrail += w
-		} else {
-			segTrail, lineTrail = tr, tr
-		}
+		seg.add(w, tr, k == a)
+		line.add(w, tr, k == a)
 	}
 	addText = func(it *inlineItem, a, b int) {
 		cs := it.style
@@ -230,6 +244,8 @@ func (l *lctx) ifcMinMax(root *Box, cbW float64) (float64, float64) {
 	k := 0
 	for i := range d.items {
 		it := &d.items[i]
+		seg.flush()
+		line.flush()
 		switch it.kind {
 		case itText, itBR:
 			if it.kind == itText {
@@ -264,14 +280,12 @@ func (l *lctx) ifcMinMax(root *Box, cbW float64) (float64, float64) {
 			} else {
 				e = fc.LengthOr(cs.MarginRight, math.Max(cbW, 0), 0) + fc.Border(cs).Right + fc.LengthOr(cs.PaddingRight, math.Max(cbW, 0), 0)
 			}
-			seg += e
-			line += e
-			segTrail, lineTrail = 0, 0
+			seg.edge(e)
+			line.edge(e)
 		case itAtomic:
 			cmn, cmx := l.contribution(it.box, cbW)
-			seg += cmn
-			line += cmx
-			segTrail, lineTrail = 0, 0
+			seg.edge(cmn)
+			line.edge(cmx)
 			for k < len(d.breaks) && d.breaks[k].Pos <= it.end {
 				if d.breaks[k].Pos > it.start {
 					if d.allowed[k] {
@@ -305,4 +319,57 @@ func (l *lctx) ifcMinMax(root *Box, cbW float64) (float64, float64) {
 	}
 	mx += floats
 	return mn, math.Max(mn, mx)
+}
+
+// runAcc sums the inline sizes of one line (or unbreakable segment) for
+// intrinsic sizing, rounding each text item's part up to 1/64 px like the
+// line builder, and trimming trailing spaces the way it hangs them.
+type runAcc struct {
+	done      float64 // finished parts (rounded text items, edges, atomics)
+	doneTrail float64 // how much of done trailing spaces would trim away
+	cur       float64 // unrounded width of the current text item's part
+	curTrail  float64 // its trailing spaces
+	curText   bool    // it holds more than spaces
+}
+
+// add appends a run of the current text item: w wide, the last tr of it
+// trailing spaces; space says the run is only spaces.
+func (a *runAcc) add(w, tr float64, space bool) {
+	a.cur += w
+	if space {
+		a.curTrail += w
+	} else {
+		a.curTrail = tr
+		a.curText = true
+	}
+}
+
+// flush ends the current text item's part.
+func (a *runAcc) flush() {
+	if a.cur == 0 && !a.curText {
+		return
+	}
+	r := ceilLU(a.cur)
+	if a.curText {
+		a.doneTrail = r - ceilLU(a.cur-a.curTrail)
+	} else {
+		a.doneTrail += r
+	}
+	a.done += r
+	a.cur, a.curTrail, a.curText = 0, 0, false
+}
+
+// edge appends a non-text inline size (inline box edges, atomic inlines).
+func (a *runAcc) edge(e float64) {
+	a.flush()
+	a.done += e
+	a.doneTrail = 0
+}
+
+// width is the inline size with trailing spaces trimmed.
+func (a *runAcc) width() float64 {
+	if a.curText {
+		return a.done + ceilLU(a.cur-a.curTrail)
+	}
+	return a.done - a.doneTrail
 }

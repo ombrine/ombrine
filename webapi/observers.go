@@ -734,6 +734,7 @@ func (w *Window) UpdateRenderingObservers() {
 	w.runResizeObservers()
 	w.runIntersectionObservers()
 	w.PerformMicrotaskCheckpoint()
+	w.updateRenderTiming() // paint timing, LCP, layout shifts (perf_render.go)
 }
 
 // HasRenderingObservers reports whether observers need frames.

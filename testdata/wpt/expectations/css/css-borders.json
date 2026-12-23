@@ -1,0 +1,114 @@
+{
+ "comment": "WPT expectations for css/css-borders/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/css-borders/parsing/border-color-valid.html": {
+   "fail": [
+    "e.style['border-color'] = \"currentColor\" should set the property value"
+   ]
+  },
+  "/css/css-borders/parsing/border-image-outset-computed.html": {
+   "fail": [
+    "Property border-image-outset value '0 calc(0.5em + 10px) 3 calc(-0.5em + 10px)'",
+    "Property border-image-outset value '1px 2 3px 4'",
+    "Property border-image-outset value '1px 2 3px'",
+    "Property border-image-outset value '1px 2'",
+    "Property border-image-outset value '1px'",
+    "Property border-image-outset value 'calc(10 + (sign(2cqw - 10px) * 5)) calc(20px + (sign(2cqw - 10px) * 5px)'",
+    "Property border-image-outset value 'calc(10 + (sign(2cqw - 10px) * 5))'"
+   ]
+  },
+  "/css/css-borders/parsing/border-image-repeat-computed.html": {
+   "fail": [
+    "Property border-image-repeat value 'round space'",
+    "Property border-image-repeat value 'round'",
+    "Property border-image-repeat value 'stretch repeat'"
+   ]
+  },
+  "/css/css-borders/parsing/border-image-repeat-valid.html": {
+   "fail": [
+    "e.style['border-image-repeat'] = \"space space\" should set the property value"
+   ]
+  },
+  "/css/css-borders/parsing/border-image-shorthand.sub.html": {
+   "fail": [
+    "e.style['border-image'] = \"1 2% 3 4% / 5% / 6\" should not set unrelated longhands",
+    "e.style['border-image'] = \"none\" should not set unrelated longhands",
+    "e.style['border-image'] = \"repeat round\" should not set unrelated longhands",
+    "e.style['border-image'] = \"url(\\\"http://web-platform.test/\\\") 1 2 3 4 fill\" should not set unrelated longhands",
+    "e.style['border-image'] = \"url(\\\"http://web-platform.test/\\\") fill 1 2% 3 4%\" should not set unrelated longhands",
+    "e.style['border-image'] = \"url(\\\"http://web-platform.test/\\\") fill 1 2% 3 4%\" should set border-image-slice"
+   ]
+  },
+  "/css/css-borders/parsing/border-image-slice-computed.html": {
+   "fail": [
+    "Property border-image-slice value '1 2% 3 4%'",
+    "Property border-image-slice value '1 2% 3'",
+    "Property border-image-slice value '1 2%'",
+    "Property border-image-slice value '1% 2 3% 4 fill'",
+    "Property border-image-slice value '1'",
+    "Property border-image-slice value 'calc(10 + (sign(2cqw - 10px) * 5)) calc(20% + (sign(2cqw - 10px) * 5%))'",
+    "Property border-image-slice value 'calc(10 + (sign(2cqw - 10px) * 5))'"
+   ]
+  },
+  "/css/css-borders/parsing/border-image-slice-valid.html": {
+   "fail": [
+    "e.style['border-image-slice'] = \"fill 1 2% 3 4%\" should set the property value"
+   ]
+  },
+  "/css/css-borders/parsing/border-image-source-computed.sub.html": {
+   "fail_others": true
+  },
+  "/css/css-borders/parsing/border-image-valid.html": {
+   "fail": [
+    "e.style['border-image'] = \"1 / / 1px\" should set the property value",
+    "e.style['border-image'] = \"1 2% 3 4% / / 2\" should set the property value",
+    "e.style['border-image'] = \"fill 1 2% 3 4% / auto\" should set the property value",
+    "e.style['border-image'] = \"none 1 1 1 1\" should set the property value",
+    "e.style['border-image'] = \"none space space\" should set the property value",
+    "e.style['border-image'] = \"url(\\\"http://www.example.com/\\\") 1 2% 3 4% fill / / 1px 2 3px 4\" should set the property value",
+    "e.style['border-image'] = \"url(\\\"http://www.example.com/\\\") fill 1 2% 3 4%\" should set the property value"
+   ]
+  },
+  "/css/css-borders/parsing/border-image-width-computed.html": {
+   "fail_others": true
+  },
+  "/css/css-borders/parsing/border-radius-computed.html": {
+   "fail": [
+    "Property border-bottom-left-radius value '50% 60px'",
+    "Property border-bottom-right-radius value 'calc(0.5em + 10px) 40%'",
+    "Property border-top-left-radius value '40px 0px'"
+   ]
+  },
+  "/css/css-borders/parsing/border-radius-shorthand.html": {
+   "fail": [
+    "e.style['border-radius'] = \"10% 20px\" should set border-bottom-left-radius",
+    "e.style['border-radius'] = \"10% 20px\" should set border-bottom-right-radius",
+    "e.style['border-radius'] = \"10% 20px\" should set border-top-left-radius",
+    "e.style['border-radius'] = \"10% 20px\" should set border-top-right-radius",
+    "e.style['border-radius'] = \"10px 20px 30px 40px\" should set border-bottom-left-radius",
+    "e.style['border-radius'] = \"10px 20px 30px 40px\" should set border-bottom-right-radius",
+    "e.style['border-radius'] = \"10px 20px 30px 40px\" should set border-top-left-radius",
+    "e.style['border-radius'] = \"10px 20px 30px 40px\" should set border-top-right-radius",
+    "e.style['border-radius'] = \"10px 20px 30px\" should set border-bottom-left-radius",
+    "e.style['border-radius'] = \"10px 20px 30px\" should set border-bottom-right-radius",
+    "e.style['border-radius'] = \"10px 20px 30px\" should set border-top-left-radius",
+    "e.style['border-radius'] = \"10px 20px 30px\" should set border-top-right-radius",
+    "e.style['border-radius'] = \"10px 20px\" should set border-bottom-left-radius",
+    "e.style['border-radius'] = \"10px 20px\" should set border-bottom-right-radius",
+    "e.style['border-radius'] = \"10px 20px\" should set border-top-left-radius",
+    "e.style['border-radius'] = \"10px 20px\" should set border-top-right-radius",
+    "e.style['border-radius'] = \"10px\" should set border-bottom-left-radius",
+    "e.style['border-radius'] = \"10px\" should set border-bottom-right-radius",
+    "e.style['border-radius'] = \"10px\" should set border-top-left-radius",
+    "e.style['border-radius'] = \"10px\" should set border-top-right-radius"
+   ]
+  },
+  "/css/css-borders/parsing/webkit-border-radius-valid.html": {
+   "fail": [
+    "Serialize -webkit-border-radius from border-radius: 1px 2px",
+    "Serialize border-radius from -webkit-border-radius: 1px 2px"
+   ]
+  }
+ }
+}

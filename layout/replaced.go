@@ -64,6 +64,7 @@ type replaced struct {
 	sized      bool
 	label      string // text shown by buttons/inputs/selects
 	isPlace    bool   // label is a placeholder
+	dsig       uint32 // DOM content the natural size depends on (incremental.go)
 }
 
 // replacedKind classifies replaced elements.
@@ -101,8 +102,9 @@ func (bd *builder) replacedKind(n *dom.Node, cs *css.ComputedStyle) (replKind, b
 	case "input":
 		if cs.Appearance == css.AppearanceNone {
 			switch n.InputType() {
-			case "checkbox", "radio", "range", "color":
+			case "checkbox", "radio", "color":
 				// appearance:none checkboxes render as plain boxes
+				// (a range keeps its thumb: paintRange)
 				return replButton, true
 			}
 		}
@@ -151,14 +153,14 @@ func (bd *builder) initReplaced(b *Box, k replKind) {
 		}
 		bd.loadImage(b, n, r.url)
 	case replVideo:
-		if p, ok := n.GetAttribute("poster"); ok && p != "" {
+		// we decode no video codec: the poster (raster or SVG) is the
+		// only frame there can be
+		if p, ok := n.GetAttribute("poster"); ok && strings.TrimSpace(p) != "" {
 			u := n.ResolveURLAttr("poster")
 			if u == "" {
-				u = p
+				u = strings.TrimSpace(p)
 			}
-			if img, ok := bd.t.res.Image(n, u); ok && img != nil {
-				r.img = img
-			}
+			bd.loadImage(b, n, u)
 		}
 	case replButton:
 		v, ok := n.GetAttribute("value")
@@ -198,6 +200,7 @@ func (bd *builder) initReplaced(b *Box, k replKind) {
 	case replFile:
 		r.label = "No file chosen"
 	}
+	r.dsig = replSig(n, k) // incremental.go
 }
 
 func firstSrcset(s string) string {
@@ -357,11 +360,16 @@ func (l *lctx) natural(b *Box) *replaced {
 			r.ratio = 0
 		}
 	case replVideo:
+		set(300, 150)
 		if r.img != nil {
 			bb := r.img.Bounds()
 			set(float64(bb.Dx()), float64(bb.Dy()))
-		} else {
-			set(300, 150)
+		} else if r.svgDoc != nil && SVGIntrinsicSize != nil {
+			if root := r.svgDoc.DocumentElement(); root != nil {
+				if w, h, _, ok := SVGIntrinsicSize(root, nil); ok && w > 0 && h > 0 {
+					set(w, h)
+				}
+			}
 		}
 	case replIframe, replEmbed:
 		set(300, 150)
@@ -400,7 +408,11 @@ func (l *lctx) natural(b *Box) *replaced {
 		if v := attrInt(n, "size", 0, 0, 1000); v > 1 {
 			rows = v
 		}
-		set(w+20, lineH*float64(rows)+2)
+		if cs.Appearance == css.AppearanceNone {
+			set(w, lineH*float64(rows)+2) // no room for the native arrow
+		} else {
+			set(w+20, lineH*float64(rows)+2)
+		}
 		r.ratio = 0
 	case replTextarea:
 		cols := attrInt(n, "cols", 20, 1, 10000)

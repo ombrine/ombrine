@@ -72,6 +72,8 @@ type Canvas struct {
 	intr     func() bool
 	work     int
 	stopping bool
+
+	mips MipCache // reductions of downscaled images (SetMipCache)
 }
 
 // interruptWork is the number of work units (pixels or edge rows, roughly
@@ -823,6 +825,15 @@ func (c *Canvas) DrawImageFilter(src image.Image, srcRect, dstRect geom.Rect, f 
 			for s < 0.5 && level < 12 && sr.Dx() > 1 && sr.Dy() > 1 {
 				s *= 2
 				level++
+			}
+			if small, k, cached := c.cachedMip(img, sr, level); cached {
+				// the whole reduction of sr, shared with earlier draws
+				img = small
+				sr = small.Rect
+				adj := geom.Matrix{A: float64(k.X), D: float64(k.Y), E: float64(k.Min.X), F: float64(k.Min.Y)}
+				full = full.Mul(adj)
+				toUser = toUser.Mul(adj)
+				level = 0
 			}
 			if level > 0 {
 				win, logical, ok := c.mipWindow(full, sr, level)

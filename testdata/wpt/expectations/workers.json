@@ -1,0 +1,721 @@
+{
+ "comment": "WPT expectations for workers/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/workers/SharedWorker-constructor.html": {
+   "fail": [
+    "Test SharedWorker constructor suceeds.",
+    "Test SharedWorker constructor with null name does not result in an exception.",
+    "Test SharedWorker constructor with undefined name does not result in an exception.",
+    "Test SharedWorker constructor without a name does not result in an exception.",
+    "Test SharedWorker creation without arguments results in exception.",
+    "Test recursive worker creation results in exception.",
+    "Test toString exception propagated correctly."
+   ]
+  },
+  "/workers/SharedWorker-detach-frame-in-error-event.html": {
+   "fail": [
+    "Test frame detach in shared worker's error handler"
+   ]
+  },
+  "/workers/SharedWorker-exception-propagation.html": {
+   "fail": [
+    "Uncaught error in shared worker should not propagate to window"
+   ]
+  },
+  "/workers/SharedWorker-exception.html": {
+   "fail": [
+    "This test checks whether exceptions in SharedWorkers are logged to the parent document. An exception should be logged to the error console."
+   ]
+  },
+  "/workers/SharedWorker-script-error.html": {
+   "fail": [
+    "Test script error handled.",
+    "Test script error unhandled."
+   ]
+  },
+  "/workers/SharedWorker-simple.html": {
+   "fail": [
+    "Test simple shared worker construction case."
+   ]
+  },
+  "/workers/SharedWorkerPerformanceNow.html": {
+   "fail": [
+    "performance.now() exists in shared workers and reports reasonable times"
+   ]
+  },
+  "/workers/SharedWorker_blobUrl.html": {
+   "fail": [
+    "Blob URL shared by document on SharedWorker"
+   ]
+  },
+  "/workers/SharedWorker_dataUrl.html": {
+   "status": "TIMEOUT"
+  },
+  "/workers/Worker-creation-happens-in-parallel.https.html": {
+   "fail": [
+    "Tests that creation of a \"new Worker()\" will occur in parallel"
+   ]
+  },
+  "/workers/Worker-nested-importScripts-error.html": {
+   "status": "ERROR",
+   "fail": [
+    "Tests that errors from the import scripts come from the expected file."
+   ]
+  },
+  "/workers/Worker-postMessage-happens-in-parallel.https.html": {
+   "status": "ERROR",
+   "fail": [
+    "Tests that calling \"worker.postMessage()\" will occur truly in parallel to the main JS thread"
+   ]
+  },
+  "/workers/WorkerNavigator_userAgentData.https.html": {
+   "fail": [
+    "Platform version and wow64-ness on Linux and Fuchsia should contain fixed values",
+    "Test that userAgentData is available in workers in secure contexts"
+   ]
+  },
+  "/workers/Worker_cross_origin_security_err.htm": {
+   "fail": [
+    "Cross-origin classic workers should fail to fetch",
+    "Cross-origin module workers should fail to fetch"
+   ]
+  },
+  "/workers/Worker_script_mimetype.htm": {
+   "fail": [
+    "HTTP(S) URLs which respond with text/plain MIME type must not work on SharedWorkers"
+   ]
+  },
+  "/workers/abrupt-completion.html": {
+   "fail": [
+    "SharedWorker should correctly handle abrupt completion"
+   ]
+  },
+  "/workers/baseurl/alpha/importScripts-in-sharedworker.html": {
+   "status": "ERROR"
+  },
+  "/workers/baseurl/alpha/xhr-in-sharedworker.html": {
+   "status": "ERROR"
+  },
+  "/workers/constructors/SharedWorker/Infinity-arguments.html": {
+   "fail": [
+    "Test constructing a shared worker with Infinity"
+   ]
+  },
+  "/workers/constructors/SharedWorker/NaN-arguments.html": {
+   "fail": [
+    "Test constructing a shared worker with NaN"
+   ]
+  },
+  "/workers/constructors/SharedWorker/SharedWorker-constructor.html": {
+   "fail": [
+    "Test Sharedworker creation with no arguments",
+    "Test invalid script URL.",
+    "Test toString propagation exception."
+   ]
+  },
+  "/workers/constructors/SharedWorker/URLMismatchError.htm": {
+   "fail": [
+    "Web Workers: SharedWorker - same name, different URL"
+   ]
+  },
+  "/workers/constructors/SharedWorker/connect-event.html": {
+   "fail": [
+    "Test connect event for a shared worker"
+   ]
+  },
+  "/workers/constructors/SharedWorker/dummy-name.html": {
+   "fail": [
+    "creating a dummy shared worker with name \"foo\""
+   ]
+  },
+  "/workers/constructors/SharedWorker/dummy-shared-worker.html": {
+   "fail": [
+    "creating a dummy shared worker"
+   ]
+  },
+  "/workers/constructors/SharedWorker/empty-name.html": {
+   "fail": [
+    "creating a dummy shared worker with explicit name \"\""
+   ]
+  },
+  "/workers/constructors/SharedWorker/global-members.html": {
+   "fail": [
+    "Test if global members exist in a shared worker"
+   ]
+  },
+  "/workers/constructors/SharedWorker/interface-objects.html": {
+   "fail": [
+    "Test if interface objects exist in a shared worker"
+   ]
+  },
+  "/workers/constructors/SharedWorker/name.html": {
+   "fail": [
+    "Test self.name in a shared worker"
+   ]
+  },
+  "/workers/constructors/SharedWorker/no-arguments-ctor.html": {
+   "fail": [
+    "no arguments"
+   ]
+  },
+  "/workers/constructors/SharedWorker/null-arguments.html": {
+   "fail": [
+    "Test constructing a shared worker with null"
+   ]
+  },
+  "/workers/constructors/SharedWorker/number-arguments.html": {
+   "fail": [
+    "Test constructing a shared worker with 1"
+   ]
+  },
+  "/workers/constructors/SharedWorker/port-onmessage.html": {
+   "fail": [
+    "Test SharedWorker.port.onmessage"
+   ]
+  },
+  "/workers/constructors/SharedWorker/port-properties.html": {
+   "fail": [
+    "worker.port"
+   ]
+  },
+  "/workers/constructors/SharedWorker/port-readonly.html": {
+   "fail": [
+    "setting worker.port"
+   ]
+  },
+  "/workers/constructors/SharedWorker/same-origin.html": {
+   "fail_others": true
+  },
+  "/workers/constructors/SharedWorker/setting-port-members.html": {
+   "status": "ERROR"
+  },
+  "/workers/constructors/SharedWorker/undefined-arguments.html": {
+   "fail": [
+    "Test constructing a shared worker with undefined"
+   ]
+  },
+  "/workers/constructors/SharedWorker/unexpected-global-properties.html": {
+   "fail": [
+    "Test unexpected properties are not in global scope"
+   ]
+  },
+  "/workers/constructors/SharedWorker/unresolvable-url.html": {
+   "fail": [
+    "resolving broken url"
+   ]
+  },
+  "/workers/constructors/Worker/constructor-utf16-bom.html": {
+   "status": "ERROR"
+  },
+  "/workers/constructors/Worker/expected-self-properties.worker.html": {
+   "fail": [
+    "existence of EventSource"
+   ]
+  },
+  "/workers/constructors/Worker/same-origin.html": {
+   "fail": [
+    "about_blank",
+    "example_invalid",
+    "http_post_8012",
+    "https_port_80",
+    "https_port_8000",
+    "javascript_url",
+    "port_81",
+    "unsupported_scheme"
+   ]
+  },
+  "/workers/data-url-shared.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "application/javascript MIME allowed",
+    "communication goes both ways",
+    "cross-origin worker",
+    "empty MIME allowed",
+    "indexedDB is inaccessible",
+    "indexedDB is present",
+    "text/plain MIME allowed",
+    "worker has opaque origin"
+   ]
+  },
+  "/workers/dedicated-worker-from-blob-url.window.html": {
+   "fail": [
+    "Creating a dedicated worker from a blob URL works immediately before revoking."
+   ]
+  },
+  "/workers/dedicated-worker-in-data-url-context.window.html": {
+   "fail": [
+    "Create a dedicated worker in a data url dedicated worker",
+    "Create a dedicated worker in a data url frame"
+   ]
+  },
+  "/workers/dedicated-worker-in-shared-worker-tree-teardown.https.window.html": {
+   "fail": [
+    "3-level tree teardown (child-terminate) terminates child and grandchild and releases locks",
+    "3-level tree teardown (last-client-disconnect) terminates child and grandchild and releases locks",
+    "3-level tree teardown (shared-worker-close) terminates child and grandchild and releases locks",
+    "Busy-looping child dedicated worker is forcibly terminated on child-terminate",
+    "Child dedicated worker calling self.close() terminates grandchild and releases locks without terminating SharedWorker"
+   ]
+  },
+  "/workers/dedicated-worker-in-shared-worker.window.html": {
+   "fail": [
+    "A shared worker keeps its classic dedicated worker when the first window closes",
+    "A shared worker keeps its module dedicated worker when the first window closes"
+   ]
+  },
+  "/workers/dedicated-worker-parse-error-failure.html": {
+   "fail": [
+    "Classic worker construction for script with syntax error should dispatch an event named error.",
+    "Static import on classic worker should dispatch an event named error."
+   ]
+  },
+  "/workers/dedicated-worker-runtime-error-is-not-parse-error.html": {
+   "fail": [
+    "Script parse error dispatches plain Event at Worker"
+   ]
+  },
+  "/workers/detach-iframe-during-postmessage-serialization.window.html": {
+   "fail": [
+    "A getter can detach the worker's iframe during postMessage()"
+   ]
+  },
+  "/workers/importscripts_mime.any.worker.html": {
+   "fail": [
+    "importScripts() requires scripty MIME types: text/javascript; charset=utf-8 is allowed.",
+    "importScripts() requires scripty MIME types: text/javascript;bla;bla is allowed.",
+    "importScripts() requires scripty MIME types: text/javascript;charset=utf-8 is allowed."
+   ]
+  },
+  "/workers/importscripts_mime_local.any.worker.html": {
+   "fail_others": true,
+   "pass": [
+    "importScripts() requires scripty MIME types for blob: URLs: application/javascript is allowed.",
+    "importScripts() requires scripty MIME types for blob: URLs: text/ecmascript is allowed.",
+    "importScripts() requires scripty MIME types for blob: URLs: text/javascript is allowed.",
+    "importScripts() requires scripty MIME types for blob: URLs: text/javascript; charset=utf-8 is allowed.",
+    "importScripts() requires scripty MIME types for blob: URLs: text/javascript;bla;bla is allowed.",
+    "importScripts() requires scripty MIME types for blob: URLs: text/javascript;charset=utf-8 is allowed.",
+    "importScripts() requires scripty MIME types for data: URLs: application/javascript is allowed.",
+    "importScripts() requires scripty MIME types for data: URLs: text/ecmascript is allowed.",
+    "importScripts() requires scripty MIME types for data: URLs: text/javascript is allowed.",
+    "importScripts() requires scripty MIME types for data: URLs: text/javascript; charset=utf-8 is allowed.",
+    "importScripts() requires scripty MIME types for data: URLs: text/javascript;bla;bla is allowed.",
+    "importScripts() requires scripty MIME types for data: URLs: text/javascript;charset=utf-8 is allowed."
+   ]
+  },
+  "/workers/interfaces/DedicatedWorkerGlobalScope/postMessage/structured-clone-message.html": {
+   "fail": [
+    "undefined"
+   ]
+  },
+  "/workers/interfaces/SharedWorkerGlobalScope/name/getting.html": {
+   "fail": [
+    "getting name",
+    "getting name 1",
+    "getting name 2"
+   ]
+  },
+  "/workers/interfaces/SharedWorkerGlobalScope/name/setting.html": {
+   "fail": [
+    "setting name"
+   ]
+  },
+  "/workers/interfaces/WorkerGlobalScope/location/redirect-sharedworker.html": {
+   "status": "ERROR"
+  },
+  "/workers/interfaces/WorkerGlobalScope/onerror/exception-in-onerror.html": {
+   "fail_others": true
+  },
+  "/workers/interfaces/WorkerGlobalScope/onerror/message-classic-DOMException.html": {
+   "status": "TIMEOUT"
+  },
+  "/workers/interfaces/WorkerGlobalScope/onerror/message-classic-Error.html": {
+   "status": "TIMEOUT"
+  },
+  "/workers/interfaces/WorkerGlobalScope/onerror/message-module-DOMException.html": {
+   "status": "TIMEOUT"
+  },
+  "/workers/interfaces/WorkerGlobalScope/onerror/message-module-Error.html": {
+   "status": "TIMEOUT"
+  },
+  "/workers/interfaces/WorkerUtils/importScripts/blob-url.worker.html": {
+   "fail": [
+    "Revoking a blob URL in an earlier script will not fail"
+   ]
+  },
+  "/workers/interfaces/WorkerUtils/importScripts/catch.sub.any.worker.html": {
+   "fail": [
+    "Cross-origin syntax error",
+    "Cross-origin throw",
+    "Redirect-to-Cross-origin throw",
+    "Redirect-to-cross-origin syntax error"
+   ]
+  },
+  "/workers/interfaces/WorkerUtils/importScripts/report-error-cross-origin.sub.any.worker.html": {
+   "fail": [
+    "WorkerGlobalScope error event: error"
+   ]
+  },
+  "/workers/interfaces/WorkerUtils/importScripts/report-error-redirect-to-cross-origin.sub.any.worker.html": {
+   "fail": [
+    "WorkerGlobalScope error event: error"
+   ]
+  },
+  "/workers/interfaces/WorkerUtils/importScripts/report-error-same-origin.sub.any.worker.html": {
+   "fail": [
+    "WorkerGlobalScope error event: filename",
+    "WorkerGlobalScope error event: lineno"
+   ]
+  },
+  "/workers/interfaces/WorkerUtils/importScripts/report-error-setTimeout-cross-origin.sub.any.worker.html": {
+   "fail": [
+    "WorkerGlobalScope error event: error"
+   ]
+  },
+  "/workers/interfaces/WorkerUtils/importScripts/report-error-setTimeout-redirect-to-cross-origin.sub.any.worker.html": {
+   "fail": [
+    "WorkerGlobalScope error event: error"
+   ]
+  },
+  "/workers/interfaces/WorkerUtils/importScripts/report-error-setTimeout-same-origin.sub.any.worker.html": {
+   "fail": [
+    "WorkerGlobalScope error event: filename",
+    "WorkerGlobalScope error event: lineno"
+   ]
+  },
+  "/workers/modules/dedicated-worker-blob-url-sandboxed-iframe.html": {
+   "status": "TIMEOUT"
+  },
+  "/workers/modules/dedicated-worker-blob-url.window.html": {
+   "fail": [
+    "A module worker created from a blob URL revoked immediately after construction can import another blob URL.",
+    "Creating a module worker from a blob URL works immediately before revoking."
+   ]
+  },
+  "/workers/modules/dedicated-worker-import-blob-url.any.html": {
+   "fail": [
+    "eval(import())."
+   ]
+  },
+  "/workers/modules/dedicated-worker-import-blob-url.any.worker.html": {
+   "fail": [
+    "eval(import())."
+   ]
+  },
+  "/workers/modules/dedicated-worker-import-csp.html": {
+   "status": "TIMEOUT"
+  },
+  "/workers/modules/dedicated-worker-import-data-url-cross-origin.html": {
+   "fail": [
+    "static import script from data: URL should be allowed."
+   ]
+  },
+  "/workers/modules/dedicated-worker-import-data-url.any.html": {
+   "fail": [
+    "Static import (redirect).",
+    "eval(import())."
+   ]
+  },
+  "/workers/modules/dedicated-worker-import-data-url.any.worker.html": {
+   "fail": [
+    "Static import (redirect).",
+    "eval(import())."
+   ]
+  },
+  "/workers/modules/dedicated-worker-import-failure.html": {
+   "fail": [
+    "Worker construction for a file URL should fail"
+   ]
+  },
+  "/workers/modules/dedicated-worker-import-referrer.html": {
+   "status": "TIMEOUT"
+  },
+  "/workers/modules/shared-worker-import-blob-url.window.html": {
+   "fail_others": true
+  },
+  "/workers/modules/shared-worker-import-csp.html": {
+   "status": "TIMEOUT"
+  },
+  "/workers/modules/shared-worker-import-data-url-cross-origin.html": {
+   "fail": [
+    "dynamic import data url from data: URL should be allowed.",
+    "dynamic import script from data: URL should be blocked.",
+    "static import data url from data: URL should be allowed.",
+    "static import script from data: URL should be allowed."
+   ]
+  },
+  "/workers/modules/shared-worker-import-data-url.window.html": {
+   "fail_others": true
+  },
+  "/workers/modules/shared-worker-import-failure.html": {
+   "fail": [
+    "Dynamic import for non-existent script should throw an exception.",
+    "SharedWorker construction for a file URL should throw an exception.",
+    "SharedWorker construction for an invalid URL should throw an exception.",
+    "Static import for non-existent script should dispatch an ErrorEvent.",
+    "Worker construction for non-existent script should dispatch an ErrorEvent.",
+    "importScripts() on module worker should throw an exception."
+   ]
+  },
+  "/workers/modules/shared-worker-import-meta.html": {
+   "fail": [
+    "Test import.meta.url on the imported module script with a fragment.",
+    "Test import.meta.url on the imported module script.",
+    "Test import.meta.url on the top-level module script."
+   ]
+  },
+  "/workers/modules/shared-worker-import-referrer.html": {
+   "status": "TIMEOUT"
+  },
+  "/workers/modules/shared-worker-import.window.html": {
+   "fail_others": true
+  },
+  "/workers/modules/shared-worker-options-type.html": {
+   "fail": [
+    "Test worker construction with an empty worker type.",
+    "Test worker construction with an unknown worker type.",
+    "Test worker construction with the \"classic\" worker type.",
+    "Test worker construction with the \"module\" worker type.",
+    "Test worker construction with the default worker type."
+   ]
+  },
+  "/workers/modules/shared-worker-parse-error-failure.html": {
+   "status": "ERROR",
+   "fail": [
+    "Module shared worker construction for script with syntax error should dispatch an event named error.",
+    "Static import on module shared worker for script with syntax error should dispatch an event named error."
+   ]
+  },
+  "/workers/multi-globals/url-parsing.html": {
+   "fail": [
+    "Multiple globals for Worker constructor: parsing scriptURL"
+   ]
+  },
+  "/workers/name-property.html": {
+   "status": "ERROR",
+   "fail": [
+    "name property is replaceable for DedicatedWorkerGlobalScope",
+    "name property value for DedicatedWorkerGlobalScope"
+   ]
+  },
+  "/workers/postMessage_block.https.html": {
+   "fail": [
+    "postMessage and block"
+   ]
+  },
+  "/workers/same-site-cookies/first-party.all.tentative.https.window.html": {
+   "fail": [
+    "Check SharedWorker sameSiteCookies option all for first-party"
+   ]
+  },
+  "/workers/same-site-cookies/first-party.default.tentative.https.window.html": {
+   "fail": [
+    "Check SharedWorker sameSiteCookies option default for first-party"
+   ]
+  },
+  "/workers/same-site-cookies/first-party.none.tentative.https.window.html": {
+   "fail": [
+    "Check SharedWorker sameSiteCookies option none for first-party"
+   ]
+  },
+  "/workers/same-site-cookies/third-party.all.tentative.sub.https.window.html": {
+   "fail": [
+    "Check SharedWorker sameSiteCookies option all for third-party"
+   ]
+  },
+  "/workers/same-site-cookies/third-party.default.tentative.sub.https.window.html": {
+   "fail": [
+    "Check SharedWorker sameSiteCookies option default for third-party"
+   ]
+  },
+  "/workers/same-site-cookies/third-party.none.tentative.sub.https.window.html": {
+   "fail": [
+    "Check SharedWorker sameSiteCookies option none for third-party"
+   ]
+  },
+  "/workers/semantics/encodings/002.html": {
+   "fail": [
+    "encoding, shared worker"
+   ]
+  },
+  "/workers/semantics/encodings/004.html": {
+   "fail": [
+    "URL encoding, shared worker"
+   ]
+  },
+  "/workers/semantics/interface-objects/001.worker.html": {
+   "fail": [
+    "The EventSource interface object should be exposed.",
+    "The FileList interface object should be exposed.",
+    "The FileReaderSync interface object should be exposed."
+   ]
+  },
+  "/workers/semantics/multiple-workers/001.html": {
+   "fail": [
+    "shared"
+   ]
+  },
+  "/workers/semantics/multiple-workers/004.html": {
+   "fail": [
+    "shared worker with multiple documents"
+   ]
+  },
+  "/workers/semantics/multiple-workers/008.html": {
+   "fail": [
+    "messagechannel in shared worker"
+   ]
+  },
+  "/workers/semantics/multiple-workers/exposure.any.html": {
+   "fail": [
+    "SharedWorker exposure"
+   ]
+  },
+  "/workers/semantics/navigation/001.html": {
+   "fail": [
+    "navigating"
+   ]
+  },
+  "/workers/semantics/navigation/002.html": {
+   "fail": [
+    "navigating 2"
+   ]
+  },
+  "/workers/semantics/reporting-errors/001.html": {
+   "fail": [
+    "shared worker, not handled"
+   ]
+  },
+  "/workers/semantics/reporting-errors/002.html": {
+   "fail": [
+    "shared worker, addEventListener"
+   ]
+  },
+  "/workers/semantics/reporting-errors/003.html": {
+   "fail": [
+    "shared worker, no error event on worker or port"
+   ]
+  },
+  "/workers/semantics/reporting-errors/004.html": {
+   "fail": [
+    "shared worker in two documents and window.onerror"
+   ]
+  },
+  "/workers/semantics/run-a-worker/002.html": {
+   "fail": [
+    "worker global scope, shared worker"
+   ]
+  },
+  "/workers/semantics/run-a-worker/003.html": {
+   "fail": [
+    "shared"
+   ]
+  },
+  "/workers/semantics/structured-clone/dedicated.html": {
+   "fail": [
+    "A subclass instance will be received as its closest transferable superclass",
+    "Array FileList object, FileList empty",
+    "Array String objects",
+    "Array primitives",
+    "Empty Error object",
+    "FileList empty",
+    "Growable SharedArrayBuffer",
+    "Length-tracking DataView is transferable",
+    "Length-tracking TypedArray is transferable",
+    "Object FileList object, FileList empty",
+    "Object String objects",
+    "Object primitives",
+    "OffscreenCanvas",
+    "Resizable ArrayBuffer is transferable",
+    "Serializing OOB DataView throws",
+    "Serializing OOB TypedArray throws",
+    "String lone high surrogate",
+    "String lone low surrogate",
+    "Transferring OOB DataView throws",
+    "Transferring OOB TypedArray throws",
+    "primitive string, lone high surrogate",
+    "primitive string, lone low surrogate"
+   ]
+  },
+  "/workers/semantics/structured-clone/shared.html": {
+   "status": "ERROR"
+  },
+  "/workers/semantics/xhr/003.html": {
+   "fail": [
+    "async XMLHttpRequest in shared worker"
+   ]
+  },
+  "/workers/semantics/xhr/004.html": {
+   "fail": [
+    "sync XMLHttpRequest in shared worker"
+   ]
+  },
+  "/workers/semantics/xhr/006.html": {
+   "fail": [
+    "base url, shared worker"
+   ]
+  },
+  "/workers/shared-worker-from-blob-url.window.html": {
+   "fail": [
+    "Blob URLs should not resolve relative to document base URL.",
+    "Connecting to a shared worker on a revoked blob URL works.",
+    "Creating a shared worker from a blob URL works immediately before revoking.",
+    "Creating a shared worker from a blob URL works."
+   ]
+  },
+  "/workers/shared-worker-identity.window.html": {
+   "fail": [
+    "A document and its iframe share an unnamed worker with the same URL",
+    "Concurrent and later connections share a worker with the same name",
+    "Omitted, empty, undefined and null names share an unnamed worker"
+   ]
+  },
+  "/workers/shared-worker-in-data-url-context.window.html": {
+   "fail": [
+    "Create a data url shared worker in a data url frame",
+    "Create a shared worker in a data url frame"
+   ]
+  },
+  "/workers/shared-worker-name-via-options.html": {
+   "fail": [
+    "Test the name property of shared workers mixing constructor options and constructor strings"
+   ]
+  },
+  "/workers/shared-worker-options-mismatch.html": {
+   "fail_others": true
+  },
+  "/workers/shared-worker-parse-error-failure.html": {
+   "fail": [
+    "Classic shared worker construction for script with syntax error should dispatch an event named error.",
+    "Static import on classic shared worker should dispatch an event named error."
+   ]
+  },
+  "/workers/shared-worker-partitioned-cookies.tentative.https.html": {
+   "fail": [
+    "SharedWorker: Partitioned Cookies"
+   ]
+  },
+  "/workers/shared-worker-partitioned.tentative.html": {
+   "fail": [
+    "Test partitioning of shared workers"
+   ]
+  },
+  "/workers/shared-worker-runtime-error-is-not-parse-error.html": {
+   "fail": [
+    "JSON.parse() error fires at global scope but not at SharedWorker",
+    "Script parse error dispatches plain Event at SharedWorker",
+    "eval() with syntax error fires at global scope but not at SharedWorker"
+   ]
+  },
+  "/workers/worker-performance.worker.html": {
+   "fail": [
+    "Resource timing seems to work in workers"
+   ]
+  },
+  "/workers/worker-url-encoding.html": {
+   "fail": [
+    "Worker URL is parsed using document encoding"
+   ]
+  }
+ }
+}

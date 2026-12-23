@@ -7,6 +7,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/htmlindex"
 )
 
@@ -19,12 +20,15 @@ type input struct {
 }
 
 // decodeInput detects the encoding of b, converts it to UTF-8, normalizes
-// line ends and validates the Char production.
-func decodeInput(b []byte, lim Limits) (input, error) {
+// line ends and validates the Char production. transport is the
+// Content-Type charset label ("" if none): a BOM wins over it, and it wins
+// over UTF-16 sniffing and the XML declaration.
+func decodeInput(b []byte, lim Limits, transport string) (input, error) {
 	var text string
 	charset := "UTF-8"
 	var bad = -1
 	var badMsg string
+	tenc, tname := lookupLabel(transport)
 	switch {
 	case bytes.HasPrefix(b, []byte{0xEF, 0xBB, 0xBF}):
 		text = string(b[3:])
@@ -37,6 +41,23 @@ func decodeInput(b []byte, lim Limits) (input, error) {
 		}
 		text, bad, badMsg = decodeUTF16(b[2:], false)
 		charset = "UTF-16LE"
+	case tenc != nil && (tname == "utf-16le" || tname == "utf-16be"):
+		text, bad, badMsg = decodeUTF16(b, tname == "utf-16be")
+		charset = canonicalName(tname)
+	case tenc != nil && tname == "replacement":
+		return input{}, &SyntaxError{Line: 1, Col: 1, Msg: fmt.Sprintf("unsupported encoding %q", transport)}
+	case tenc != nil && tname == "utf-8":
+		text = string(b)
+	case tenc != nil:
+		out, err := tenc.NewDecoder().Bytes(b)
+		if err != nil {
+			return input{}, &SyntaxError{Line: 1, Col: 1, Msg: fmt.Sprintf("cannot decode %s input: %v", tname, err)}
+		}
+		if len(out) > 4*lim.MaxInputSize {
+			return input{}, &SyntaxError{Line: 1, Col: 1, Msg: "decoded input too large"}
+		}
+		text = string(out)
+		charset = canonicalName(tname)
 	case bytes.HasPrefix(b, []byte{0, 0, 0, '<'}), bytes.HasPrefix(b, []byte{'<', 0, 0, 0}),
 		bytes.HasPrefix(b, []byte{0, 0, 0xFE, 0xFF}):
 		return input{}, &SyntaxError{Line: 1, Col: 1, Msg: "unsupported encoding UTF-32"}
@@ -71,7 +92,7 @@ func decodeInput(b []byte, lim Limits) (input, error) {
 				return input{}, &SyntaxError{Line: 1, Col: 1, Msg: "decoded input too large"}
 			}
 			text = string(out)
-			charset = canon
+			charset = canonicalName(canon)
 		}
 	}
 	src, nbad, nmsg := normalize(text)
@@ -80,6 +101,67 @@ func decodeInput(b []byte, lim Limits) (input, error) {
 		nbad, nmsg = len(src), badMsg
 	}
 	return input{src: src, bad: nbad, badMsg: nmsg, charset: charset}, nil
+}
+
+// lookupLabel resolves a WHATWG encoding label (ASCII whitespace trimmed,
+// case-insensitive) to an x/text encoding and its htmlindex name.
+func lookupLabel(label string) (encoding.Encoding, string) {
+	label = strings.Trim(label, "\t\n\f\r ")
+	if label == "" || len(label) > 64 || strings.ContainsAny(label, "\v\x00") {
+		return nil, ""
+	}
+	enc, err := htmlindex.Get(label)
+	if err != nil || enc == nil {
+		return nil, ""
+	}
+	name, err := htmlindex.Name(enc)
+	if err != nil {
+		return nil, ""
+	}
+	return enc, name
+}
+
+// canonicalName maps an htmlindex name (lower case) to the Encoding
+// Standard's canonical name, as document.characterSet reports it.
+func canonicalName(n string) string {
+	switch n {
+	case "utf-8":
+		return "UTF-8"
+	case "utf-16be":
+		return "UTF-16BE"
+	case "utf-16le":
+		return "UTF-16LE"
+	case "shift_jis":
+		return "Shift_JIS"
+	case "big5":
+		return "Big5"
+	case "gbk":
+		return "GBK"
+	case "euc-jp":
+		return "EUC-JP"
+	case "euc-kr":
+		return "EUC-KR"
+	case "iso-2022-jp":
+		return "ISO-2022-JP"
+	case "koi8-r":
+		return "KOI8-R"
+	case "koi8-u":
+		return "KOI8-U"
+	case "ibm866":
+		return "IBM866"
+	}
+	if strings.HasPrefix(n, "iso-8859-") {
+		return "ISO-8859-" + n[len("iso-8859-"):]
+	}
+	return n
+}
+
+// decodeText prepares already-decoded text: a leading U+FEFF is dropped,
+// line ends are normalized and characters validated.
+func decodeText(b []byte) input {
+	b = bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
+	src, bad, msg := normalize(string(b))
+	return input{src: src, bad: bad, badMsg: msg, charset: "UTF-8"}
 }
 
 // decodeUTF16 converts UTF-16 to UTF-8, stopping at the first unpaired

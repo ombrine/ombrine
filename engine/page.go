@@ -111,9 +111,12 @@ type Config struct {
 	Primary platform.PrimarySelection
 	// OnFullscreen asks the UI to enter (true) or leave (false) window
 	// fullscreen for the page Fullscreen API (element.requestFullscreen,
-	// document.exitFullscreen, Escape). nil: the Fullscreen API is
-	// disabled (document.fullscreenEnabled is false).
-	OnFullscreen func(on bool)
+	// document.exitFullscreen, Escape). origin is the serialized origin
+	// of the fullscreen document ("null" if opaque), which the UI must
+	// name in its fullscreen notice: never derive it from the address
+	// bar, which may show a pending navigation's URL. nil: the Fullscreen
+	// API is disabled (document.fullscreenEnabled is false).
+	OnFullscreen func(on bool, origin string)
 	// OnCaretRect reports the caret rectangle of the focused editable
 	// element in device pixels of the page viewport (IME placement); ok
 	// is false when no editable element has focus. Deduplicated.
@@ -121,12 +124,6 @@ type Config struct {
 	// OnFavicon receives the decoded favicon (at most 64x64) of the
 	// top-level document, nil when a new document has none (yet).
 	OnFavicon func(img image.Image)
-}
-
-type task struct {
-	source string
-	gen    uint64 // document generation; 0 = page-level task
-	fn     func()
 }
 
 // Page is one browsing context (a tab).
@@ -139,7 +136,7 @@ type Page struct {
 	perfNext *navTimingData // navigation timing of the committing document (perftiming.go)
 
 	mu     sync.Mutex
-	queue  []task
+	queue  taskQueue // taskqueue.go
 	wake   chan struct{}
 	closed bool
 	quit   chan struct{}
@@ -156,6 +153,7 @@ type Page struct {
 	pendingWheel *platform.WheelEvent
 
 	running atomic.Pointer[docState] // for cross-goroutine Stop/interrupt
+	ab      pageAbandon               // Abandon (hang.go)
 	// busySince is when the loop started its current task (UnixNano, 0
 	// while idle) and taskDoc the document whose task or timers run
 	// (hang.go)
@@ -199,8 +197,9 @@ type Page struct {
 	mem  pageMem  // decoded image and web font budgets (imagebudget.go)
 	sec  pageSec  // address bar, dialogs, resubmission, fullscreen re-entry (navui.go)
 
-	storage map[string]*memStorage // per-origin localStorage (page lifetime)
+	storage map[string]*memStorage // localStorage by storage key (page lifetime; storagekey.go)
 	session map[string]*memStorage
+	buckets *memBuckets // in-memory storage buckets (no profile, opaque top level; storagekey.go)
 }
 
 // NewPage creates a page showing about:blank and starts its event loop.
@@ -277,12 +276,12 @@ func (p *Page) postGen(source string, gen uint64, fn func()) bool {
 		p.mu.Unlock()
 		return false
 	}
-	if len(p.queue) > 100000 {
-		// A runaway producer; drop rather than exhaust memory.
+	if !p.queue.push(task{source: source, gen: gen, fn: fn}) {
+		// a runaway document task source over its cap (taskqueue.go);
+		// input and browser-control tasks are never dropped
 		p.mu.Unlock()
 		return false
 	}
-	p.queue = append(p.queue, task{source: source, gen: gen, fn: fn})
 	p.mu.Unlock()
 	select {
 	case p.wake <- struct{}{}:
@@ -294,31 +293,14 @@ func (p *Page) postGen(source string, gen uint64, fn func()) bool {
 func (p *Page) pop() (task, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.queue) == 0 {
-		return task{}, false
-	}
 	// user-interaction tasks first, to stay responsive under load
-	idx := 0
-	for i, t := range p.queue {
-		if t.source == "user-interaction" {
-			idx = i
-			break
-		}
-		if i > 64 {
-			break
-		}
-	}
-	t := p.queue[idx]
-	copy(p.queue[idx:], p.queue[idx+1:])
-	p.queue[len(p.queue)-1] = task{}
-	p.queue = p.queue[:len(p.queue)-1]
-	return t, true
+	return p.queue.pop()
 }
 
 func (p *Page) queueLen() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return len(p.queue)
+	return p.queue.len()
 }
 
 // Navigate loads url (absolute URL, local path, or search-free text that
@@ -672,6 +654,9 @@ func (p *Page) timerPass(now time.Time) bool {
 // runTimers runs the due timers of every document of the page.
 func (p *Page) runTimers(now time.Time) bool {
 	ran := false
+	if p.ab.frozen.Load() {
+		return false // abandoned (hang.go): no more page script
+	}
 	for _, ds := range p.allDocs() {
 		if ds.unloaded {
 			continue
@@ -719,7 +704,7 @@ func (p *Page) shutdown() {
 	}
 	p.running.Store(nil)
 	p.mu.Lock()
-	p.queue = nil
+	p.queue.reset()
 	p.mu.Unlock()
 }
 

@@ -1,0 +1,50 @@
+{
+  "title": "Clicks reach the right element in an iframe inside a scrolled container and in a scaled iframe",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "until",
+      "cond": "FR().contentDocument&&FR().contentDocument.readyState==='complete'&&FR().contentDocument.getElementById('fb')&&FR2().contentDocument&&FR2().contentDocument.readyState==='complete'&&FR2().contentDocument.getElementById('fb')"
+    },
+    {
+      "do": "click",
+      "at": [
+        113,
+        98
+      ]
+    },
+    {
+      "do": "click",
+      "at": [
+        665.0,
+        92.5
+      ]
+    },
+    {
+      "do": "click",
+      "at": [
+        702.5,
+        178.0
+      ]
+    },
+    {
+      "do": "type",
+      "text": "q"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "FR().contentWindow.FL.filter(function(s){return s.indexOf('click:')===0}).join('|')"
+    },
+    {
+      "js": "FR2().contentWindow.FL.filter(function(s){return s.indexOf('click:')===0}).map(function(s){return s.split(':').slice(0,2).join(':')}).join('|')"
+    },
+    {
+      "js": "FR2().contentDocument.getElementById('fi').value"
+    }
+  ]
+}

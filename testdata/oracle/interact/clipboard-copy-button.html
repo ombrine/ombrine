@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>A Copy button writes with navigator.clipboard.writeText and execCommand('copy') during the click's user activation</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+button{position:absolute;left:10px;width:120px;height:30px;margin:0}</style>
+<script>window.L=[];function log(s){L.push(String(s))}</script>
+</head>
+<body>
+<button id=a style="top:10px">writeText</button>
+<button id=b style="top:60px">execCommand</button>
+<textarea id=ta style="position:absolute;left:10px;top:110px;width:100px;height:40px">copied by exec</textarea>
+<script>
+navigator.clipboard.writeText("too early").then(function(){log("early:ok")},function(e){log("early:"+e.name)});
+document.getElementById("a").addEventListener("click",function(){
+  navigator.clipboard.writeText("copied text").then(function(){log("write:ok")},function(e){log("write:"+e.name)});
+});
+document.addEventListener("copy",function(e){log("copy:"+e.isTrusted+":"+(e.clipboardData instanceof DataTransfer)+":"+e.target.id)});
+document.getElementById("b").addEventListener("click",function(){
+  var ta=document.getElementById("ta");ta.select();
+  log("exec:"+document.execCommand("copy"));
+});
+</script>
+</body></html>

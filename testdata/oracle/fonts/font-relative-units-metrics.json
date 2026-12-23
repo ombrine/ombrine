@@ -1,0 +1,20 @@
+{
+  "title": "ch, ex and cap resolve from the primary font's metrics (advance of 0, OS/2 x-height and cap height or glyph bounds), for system and web fonts, including font-size in ch",
+  "source": "dogfood reduction (payments landing page: max-width:16ch heading 20% too narrow, breaks mid-word), rewritten",
+  "wait": "document.fonts.status === 'loaded'",
+  "tolerance": 1,
+  "probes": [
+    {"layout": "#s"},
+    {"layout": "#sf"},
+    {"layout": "#m"},
+    {"layout": "#w"},
+    {"layout": "#b"},
+    {"layout": "#fs"},
+    {"layout": "#mw"},
+    {"layout": "#xs"},
+    {"layout": "#xm"},
+    {"layout": "#cb"},
+    {"layout": "#xb"},
+    {"css": "#mw", "prop": "max-width"}
+  ]
+}

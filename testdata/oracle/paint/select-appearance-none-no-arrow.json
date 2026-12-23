@@ -1,0 +1,13 @@
+{
+  "title": "select with appearance:none paints no native drop-down arrow",
+  "source": "dogfood reduction (pkg.go.dev build-context select)",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "paint": "#0000ff",
+      "note": "the only blue pixels would be the native chevron (empty option); expected null"
+    }
+  ]
+}

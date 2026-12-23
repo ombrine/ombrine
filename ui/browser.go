@@ -74,9 +74,13 @@ type tab struct {
 	typed     string // address-bar text being edited for this tab
 	editing   bool
 	loadStart time.Time
-	icon      image.Image  // favicon (nil: none)
-	hung      bool         // page unresponsive notice shown (hang.go)
-	engURL    string       // last URL the engine asked to show (guarded by mu)
+	icon      image.Image // favicon (nil: none)
+	hung      bool        // page unresponsive notice shown (hang.go)
+	engURL    string      // last URL the engine asked to show (guarded by mu)
+	engSeq    uint64      // number of OnURL calls (guarded by mu)
+	engBack   bool        // last OnHistory state (guarded by mu; syncURL repairs a dropped post)
+	engFwd    bool
+	optSeq    uint64       // engSeq when the UI last showed a URL ahead of the engine (setAddrOptimistic)
 	dialog    *dialogState // JavaScript dialog waiting for an answer (dialog.go)
 }
 
@@ -105,7 +109,9 @@ type Browser struct {
 	closing sync.WaitGroup // pages being closed (closePage)
 
 	ui      chan func()
-	wake    chan struct{}
+	wake    chan struct{} // signals userQ
+	userMu  sync.Mutex
+	userQ   []func() // postUser: never dropped
 	quit    bool
 	w, h    int
 	buf     *image.RGBA
@@ -250,6 +256,33 @@ func (b *Browser) chromeShown() bool { return b.ch > 0 }
 func (b *Browser) uiW() float64 { return float64(b.w) / b.scale }
 func (b *Browser) uiH() float64 { return float64(b.h) / b.scale }
 
+// postUser runs fn on the UI goroutine (goroutine-safe) and, unlike
+// post, never drops it: for the completion of an action the user started
+// (the DNS check of ambiguous address-bar input), which a page flooding
+// the UI queue must not be able to discard. Bounded by user input.
+func (b *Browser) postUser(fn func()) {
+	b.userMu.Lock()
+	if len(b.userQ) < 1024 {
+		b.userQ = append(b.userQ, fn)
+	}
+	b.userMu.Unlock()
+	select {
+	case b.wake <- struct{}{}:
+	default:
+	}
+}
+
+// runUserQ runs the functions queued by postUser.
+func (b *Browser) runUserQ() {
+	b.userMu.Lock()
+	q := b.userQ
+	b.userQ = nil
+	b.userMu.Unlock()
+	for _, fn := range q {
+		fn()
+	}
+}
+
 // post runs fn on the UI goroutine (goroutine-safe).
 func (b *Browser) post(fn func()) {
 	select {
@@ -309,8 +342,11 @@ func (b *Browser) newTabWith(u string, sb engine.Sandbox) *tab {
 				}
 			})
 		},
-		OnTitle:      func(s string) { b.post(func() { t.title = s; b.dirtyCh = true }) },
-		OnFullscreen: func(on bool) { b.post(func() { b.pageFullscreen(t, on) }) },
+		OnTitle: func(s string) {
+			s = clipRunes(s, maxTitleDisplay)
+			b.post(func() { t.title = s; b.dirtyCh = true })
+		},
+		OnFullscreen: func(on bool, origin string) { b.post(func() { b.pageFullscreen(t, on, origin) }) },
 		OnCaretRect: func(r image.Rectangle, ok bool) {
 			b.post(func() {
 				if b.cur() == t {
@@ -335,6 +371,7 @@ func (b *Browser) newTabWith(u string, sb engine.Sandbox) *tab {
 		OnURL: func(s string) {
 			t.mu.Lock()
 			t.engURL = s
+			t.engSeq++
 			t.mu.Unlock()
 			b.post(func() { b.applyURL(t, s) })
 		},
@@ -347,9 +384,17 @@ func (b *Browser) newTabWith(u string, sb engine.Sandbox) *tab {
 				b.dirtyCh = true
 			})
 		},
-		OnHistory: func(bk, fw bool) { b.post(func() { t.back, t.fwd = bk, fw; b.dirtyCh = true }) },
-		OnStatus:  func(s string) { b.post(func() { t.status = s; b.dirtyPg = true }) },
-		OnCursor:  func(c platform.Cursor) { b.post(func() { t.cursor = c; b.updateCursor() }) },
+		OnHistory: func(bk, fw bool) {
+			t.mu.Lock()
+			t.engBack, t.engFwd = bk, fw
+			t.mu.Unlock()
+			b.post(func() { t.back, t.fwd = bk, fw; b.dirtyCh = true })
+		},
+		OnStatus: func(s string) {
+			s = clipRunes(s, maxStatusDisplay)
+			b.post(func() { t.status = s; b.dirtyPg = true })
+		},
+		OnCursor: func(c platform.Cursor) { b.post(func() { t.cursor = c; b.updateCursor() }) },
 		// the engine calls these only for page-initiated new tabs that
 		// passed its policy, sandbox popup and user activation checks
 		OnNewTab: func(r engine.NewTabRequest) { b.post(func() { b.openTabFromPage(r) }) },
@@ -399,7 +444,7 @@ func (b *Browser) switchTab(i int) {
 	if t.editing {
 		b.addr = []rune(t.typed)
 	} else {
-		b.addr = []rune(displayURL(t.url))
+		b.addr = addrText(t.url)
 		b.addrFocus = false
 	}
 	pw, ph := b.pageSize()
@@ -429,20 +474,16 @@ func (b *Browser) navigateInput(t *tab, text string) {
 		if c.Kind == InputSearch {
 			u = SearchFor(c.Text, b.cfg.SearchURL)
 		}
-		if b.cur() == t {
-			b.addr = []rune(displayURL(u))
-		}
+		b.setAddrOptimistic(t, displayURL(u))
 		b.userAction(t).Navigate(u)
 		return
 	}
 	seq := b.navSeq
-	if b.cur() == t {
-		b.addr = []rune(c.Text)
-	}
+	b.setAddrOptimistic(t, c.Text)
 	resolver := b.cfg.Resolver
 	go func() {
 		ok := HostResolves(context.Background(), resolver, c.Host, ambiguousLookupTimeout)
-		b.post(func() {
+		b.postUser(func() {
 			if b.navSeq != seq || !b.hasTab(t) {
 				return
 			}
@@ -450,8 +491,8 @@ func (b *Browser) navigateInput(t *tab, text string) {
 			if !ok {
 				u = SearchFor(c.Text, b.cfg.SearchURL)
 			}
-			if b.cur() == t && !b.addrFocus {
-				b.addr = []rune(displayURL(u))
+			if !b.addrFocus {
+				b.setAddrOptimistic(t, displayURL(u))
 				b.dirtyCh = true
 			}
 			b.userAction(t).Navigate(u)
@@ -507,6 +548,8 @@ func (b *Browser) loop() {
 			b.handle(ev)
 		case fn := <-b.ui:
 			fn()
+		case <-b.wake:
+			b.runUserQ()
 		case <-ticker.C:
 			b.checkHung()
 			b.syncURL()
@@ -523,6 +566,8 @@ func (b *Browser) loop() {
 			select {
 			case fn := <-b.ui:
 				fn()
+			case <-b.wake:
+				b.runUserQ()
 			case ev, ok := <-events:
 				if !ok {
 					return
@@ -754,7 +799,7 @@ func (b *Browser) handleMouse(e platform.MouseEvent) {
 			b.pressBtn = "page"
 			if b.addrFocus {
 				b.addrFocus = false
-				b.addr = []rune(displayURL(t.url))
+				b.addr = addrText(t.url)
 				t.editing = false
 				b.dirtyCh = true
 			}
@@ -858,7 +903,7 @@ func (b *Browser) blurAddress() {
 	defer b.updateTextInputRect()
 	if t := b.cur(); t != nil {
 		t.editing = false
-		b.addr = []rune(displayURL(t.url))
+		b.addr = addrText(t.url)
 	}
 	b.dirtyCh = true
 }
@@ -1029,7 +1074,7 @@ func (b *Browser) addrKey(e platform.KeyEvent) {
 		}
 		b.addrFocus = false
 		t.editing = false
-		b.navigateInput(t, string(b.addr))
+		b.navigateInput(t, addrInput(t, string(b.addr)))
 	case e.Key == "Escape":
 		b.blurAddress()
 	case e.Key == "Backspace":
@@ -1242,7 +1287,7 @@ func (b *Browser) paintChrome() {
 		}
 		title := tb.title
 		if title == "" {
-			title = displayURL(tb.url)
+			title = clipRunes(displayURL(tb.url), maxTitleDisplay)
 			if title == "" {
 				title = "New Tab"
 			}

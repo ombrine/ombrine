@@ -1,0 +1,38 @@
+{
+  "title": "Type-ahead on a focused select: quickly typed letters match a prefix; repeating one letter cycles",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#before"
+    },
+    {
+      "do": "tab"
+    },
+    {
+      "do": "type",
+      "text": "cr"
+    },
+    {
+      "do": "wait",
+      "ms": 1200
+    },
+    {
+      "do": "type",
+      "text": "d"
+    },
+    {
+      "do": "type",
+      "text": "d"
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "s.value"
+    }
+  ]
+}

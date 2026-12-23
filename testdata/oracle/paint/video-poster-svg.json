@@ -1,0 +1,9 @@
+{
+  "title": "a video with no decodable frame shows its (SVG) poster, clipped to its border radius",
+  "source": "dogfood reduction (landing pages with autoplay showcase videos)",
+  "probes": [
+    {"layout": "#v"},
+    {"paint": "#ff8800"},
+    {"pixels": true, "clip": [40, 50, 320, 150]}
+  ]
+}

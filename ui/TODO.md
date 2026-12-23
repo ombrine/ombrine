@@ -65,3 +65,23 @@ after Run in that test are the WebSocket leak filed in webapi/TODO.md.
 - [Top 3] DONE (navui.go): the address bar follows engine OnURL (committed or pending browser-initiated URL), with a ticker repair for dropped posts.
 - [Top 8] DONE: "<host> is now full screen. Press Esc to exit full screen" bubble for 3.5 s on every fullscreen entry; Escape always leaves fullscreen.
 - Next tier DONE: tab-modal alert/confirm/prompt overlay (dialog.go) with "Prevent this page from creating additional dialogs"; console text escaped with engine.TerminalSafe. Open: IME composition is not routed to a prompt() field; dialogs have no keyboard focus ring for OK/Cancel (Enter/Escape only).
+
+---
+## Independent review (Neon) findings (2026-12-23)
+Regression tests in `ui/neon_review_test.go` (each failed before its fix);
+engine side in engine/TODO.md.
+- 2 Fullscreen notice: FIXED. `pageFullscreen` names the origin passed by
+  `engine.Config.OnFullscreen`, never `t.url`. `TestNeonUIFullscreenNoticeNamesDocument`.
+- 4 Address bar via UI queue saturation: FIXED. The ambiguous-input DNS
+  result goes through `postUser` (never dropped); text shown ahead of the
+  engine (`setAddrOptimistic`: Enter, internal pages, page-opened tabs) is
+  replaced by the engine's URL by the ticker once the engine reported a
+  URL after it, even if that post was dropped; OnHistory state is repaired
+  like OnURL. `TestNeonUIAmbiguousLookupNotDropped`,
+  `TestNeonUIOptimisticAddressRepaired`.
+- 6 UI freeze on huge URLs/titles/status: FIXED. Address-bar text from
+  the engine is clipped to 4096 runes (Enter on the unedited clipped text
+  navigates to the full URL), titles to 1024, status to 2048, tab titles
+  from URLs to 1024, and `painter.text` never shapes more than 8192 runes.
+  `TestNeonUIHugeURLAndTitle`.
+- Other findings (1, 3, 5, 7-12, S1) are engine-only.

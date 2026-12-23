@@ -38,8 +38,31 @@
   "windows-1252", ...). Labels come from htmlindex in lower case, for example
   "windows-1252", not "ISO-8859-2"-style casing.
 - No xml:base or xml:id processing. No XInclude.
+- HTML named character references are known (HTML "Parsing XML documents")
+  when the DOCTYPE public identifier is one of the XHTML/MathML ones in HTML's
+  list, plus XHTML Mobile 1.1 and 1.2 as in browsers. They are character data
+  (`&LT;` never starts markup) and are not counted against entity budgets
+  (each expands to at most two characters).
+- `Options.Charset` (transport charset) overrides the XML declaration; a BOM
+  overrides both. `ParseString` takes already-decoded text (DOMParser): it
+  ignores the declaration and reports UTF-8.
+- Scripting: `Options.OnScript` runs after a script end tag, `Options.Abort`
+  stops the parse. Scripts are marked parser-inserted. The engine
+  (engine/xmldoc.go) uses this to load application/xhtml+xml, application/xml,
+  text/xml and other +xml documents (not image/svg+xml).
 
 ## Cross-package notes
+- `<?xml-stylesheet?>` is not applied: style.StyleSheetNodes ignores
+  processing instructions, the engine does not fetch their href, and webapi
+  has no ProcessingInstruction.sheet (LinkStyle). WPT:
+  css/cssom/xml-stylesheet-pi-*.xhtml, dom/nodes/ProcessingInstruction-escapes-1.xhtml,
+  html/the-xhtml-syntax/parsing-xhtml-documents/xml-stylesheet-blocking.xhtml.
+- image/svg+xml navigations still load as an image page (engine), so .svg
+  testharness tests do not run their scripts.
+- Cross-window documents: a frame document reached through
+  iframe.contentDocument is wrapped by the parent's realm, so exceptions its
+  methods throw come from the wrong global (WPT
+  dom/nodes/Document-createElementNS.html, ParentNode-querySelector-All-xht.xht).
 - ARCHITECTURE.md (`xml` row and the `### xml` contract) still says
   "no DTD/entity expansion beyond predefined". The parser now expands internal
   general entities from the internal subset, within strict budgets

@@ -1,0 +1,8 @@
+{
+  "title": "Intl.DisplayNames returns names in the requested locale (dialects, composed tags, styles, fallback)",
+  "source": "dogfood shopping: a furniture retailer's header showed 'French' where Chromium shows 'français'",
+  "probes": [
+    {"js": "(function(){function D(l,o){return new Intl.DisplayNames([l],o)}var L={type:'language'};return [D('fr',L).of('fr'),D('fr',L).of('de'),D('de',L).of('fr'),D('fr',{type:'region'}).of('DE'),D('en',L).of('fr'),D('es',L).of('en-US'),D('it',{type:'language',languageDisplay:'standard'}).of('en-US'),D('pt-BR',L).of('pt-PT'),D('nl',{type:'region'}).of('BE'),D('ru',L).of('zh-Hant'),D('pl',{type:'script'}).of('Cyrl'),D('tr',{type:'currency'}).of('TRY'),D('sv',{type:'language',style:'short'}).of('en-GB'),D('he',{type:'region'}).of('IL'),D('fr',{type:'calendar'}).of('gregory'),D('de',{type:'dateTimeField'}).of('weekday'),D('es',{type:'language',style:'short'}).of('en-US-posix'),D('en',L).of('de-Latn-1996-fonipa'),String(D('en',{type:'language',fallback:'none'}).of('xx-US')),D('fr-CA',L).resolvedOptions().locale];})()"},
+    {"js": "(function(){function D(l,o){return new Intl.DisplayNames([l],o)}var L={type:'language'};return [D('ja',L).of('en-US'),D('ja',{type:'language',languageDisplay:'standard'}).of('sw-CD'),D('zh',L).of('sr-Latn-RS'),D('zh-TW',L).of('fr'),D('ko',L).of('de-IT'),D('ar',{type:'region'}).of('EG'),D('ar',L).of('en-US')];})()"}
+  ]
+}

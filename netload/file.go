@@ -69,8 +69,23 @@ func (l *Loader) fetchFile(req *Request, limit int64) (*Response, error) {
 	}
 	// O_NONBLOCK: opening a FIFO without a writer (or some devices) would
 	// otherwise block forever; non-regular files are rejected below.
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	const flag = os.O_RDONLY | syscall.O_NONBLOCK
+	var f *os.File
+	switch {
+	case !guarded:
+		f, err = os.OpenFile(p, flag, 0)
+	case real == "":
+		// p did not exist when checked: don't open whatever was created
+		// there since
+		err = &os.PathError{Op: "open", Path: p, Err: os.ErrNotExist}
+	default:
+		// the checked, resolved path, without following symlinks
+		f, err = openResolved(real, flag)
+	}
 	if err != nil {
+		if errors.Is(err, ErrProtectedPath) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("netload: %w", err)
 	}
 	defer f.Close()
@@ -78,12 +93,8 @@ func (l *Loader) fetchFile(req *Request, limit int64) (*Response, error) {
 	if err != nil {
 		return nil, fmt.Errorf("netload: %w", err)
 	}
-	if guarded {
-		if err := checkOpenedFile(st, real); err != nil {
-			return nil, err
-		}
-	}
-	resp := &Response{URL: StripFragment(req.URL), Status: 200, StatusText: "OK", Header: make(map[string][]string)}
+	resp := &Response{URL: StripFragment(req.URL), Status: 200, StatusText: "OK", Header: make(map[string][]string),
+		AddressSpace: AddressLoopback}
 	resp.URL.Fragment, resp.URL.RawFragment = req.URL.Fragment, req.URL.RawFragment
 	switch {
 	case st.IsDir():

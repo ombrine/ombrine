@@ -2,6 +2,8 @@ package svg
 
 import (
 	"strings"
+	"sync"
+	"weak"
 
 	"browser/css"
 	"browser/dom"
@@ -236,6 +238,73 @@ func (ix *authorIndex) addRules(rules []css.Rule, depth int) {
 	}
 }
 
+// authorIndexCache keeps the author index of the most recently used
+// style engines. One page paints many inline <svg> elements per frame, and
+// rebuilding the index of every author rule for each of them made scrolling
+// a page with a large stylesheet take seconds per step. Entries are keyed
+// by a weak pointer to the css.Engine and its index generation, so a closed
+// page's engine is not kept alive and any sheet, CSSOM or media change
+// rebuilds the index.
+var authorIndexCache struct {
+	mu   sync.Mutex
+	ents [4]authorIndexEnt // most recently used first
+}
+
+type authorIndexEnt struct {
+	eng weak.Pointer[css.Engine]
+	gen uint64
+	ix  *authorIndex
+}
+
+// cachedAuthorIndex returns the author index for r's current sheets. The
+// index is read-only once built.
+func cachedAuthorIndex(r *style.Resolver) *authorIndex {
+	sheets, gen := r.AuthorSheetsGen() // also syncs the resolver with the document
+	rules := 0
+	for _, sh := range sheets {
+		if sh != nil {
+			rules += len(sh.Rules)
+		}
+	}
+	if rules < 64 {
+		// cheap to build: keep the slots for pages with big sheets (SVG
+		// image documents get a fresh resolver per render)
+		return buildAuthorIndex(sheets, r.Engine.Media())
+	}
+	key := weak.Make(r.Engine)
+	c := &authorIndexCache
+	c.mu.Lock()
+	for i := range c.ents {
+		e := &c.ents[i]
+		if e.ix != nil && e.eng == key && e.gen == gen {
+			ix := e.ix
+			ent := *e
+			copy(c.ents[1:i+1], c.ents[:i])
+			c.ents[0] = ent
+			c.mu.Unlock()
+			return ix
+		}
+	}
+	c.mu.Unlock()
+	ix := buildAuthorIndex(sheets, r.Engine.Media())
+	c.mu.Lock()
+	// drop the stale entry of this engine and entries of collected engines
+	n := 0
+	for _, e := range c.ents {
+		if e.ix != nil && e.eng != key && e.eng.Value() != nil {
+			c.ents[n] = e
+			n++
+		}
+	}
+	for i := n; i < len(c.ents); i++ {
+		c.ents[i] = authorIndexEnt{}
+	}
+	copy(c.ents[1:], c.ents[:len(c.ents)-1])
+	c.ents[0] = authorIndexEnt{eng: key, gen: gen, ix: ix}
+	c.mu.Unlock()
+	return ix
+}
+
 // authorSets reports whether a matching author rule declares a property
 // competing with presentation attribute attr on e.
 func (ix *authorIndex) authorSets(e css.Element, attr string) bool {
@@ -266,8 +335,7 @@ type styleKey struct {
 func newStyler(r *style.Resolver) *styler {
 	st := &styler{r: r, cache: map[styleKey]*css.ComputedStyle{}, decls: map[string][]css.Declaration{}, dom: map[*dom.Node]*css.ComputedStyle{}}
 	if r != nil {
-		sheets := r.Sheets() // also syncs the resolver with the document
-		st.ix = buildAuthorIndex(sheets, r.Engine.Media())
+		st.ix = cachedAuthorIndex(r)
 	} else {
 		st.ix = &authorIndex{byAttr: map[string][]css.SelectorList{}}
 	}

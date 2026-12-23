@@ -15,6 +15,7 @@
 package xml
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -82,7 +83,32 @@ type Options struct {
 	URL         string // stored in doc.URL
 	ContentType string // stored in doc.ContentType; default "application/xml"
 	Limits      Limits
+
+	// Charset is the transport-layer character encoding label (the
+	// charset parameter of the Content-Type header). A known label
+	// overrides the XML declaration; a byte order mark overrides both.
+	Charset string
+
+	// Document, when non-nil, is the (empty) document to parse into
+	// instead of a new one; the parser makes it an XML document. URL is
+	// stored only when non-empty.
+	Document *dom.Document
+
+	// OnScript, when non-nil, is called after the end tag of an HTML or
+	// SVG script element has been parsed (HTML "XML parser": prepare the
+	// script element), so the caller can run it. The element is
+	// connected and complete; the callback may run script that mutates
+	// the document.
+	OnScript func(script *dom.Node)
+
+	// Abort, when non-nil, is polled after each OnScript call; when it
+	// returns true the parse stops with ErrAborted (the caller navigated
+	// away or stopped the load).
+	Abort func() bool
 }
+
+// ErrAborted is returned when Options.Abort stopped the parse.
+var ErrAborted = errors.New("xml: parse aborted")
 
 // SyntaxError is a well-formedness error or a limit violation.
 // Line and Col are 1-based; Col counts characters (runes) within the line.
@@ -113,7 +139,12 @@ func newSyntaxError(src string, off int, msg string) *SyntaxError {
 }
 
 func newDoc(opts Options) *dom.Document {
-	doc := dom.NewXMLDocument()
+	doc := opts.Document
+	if doc == nil {
+		doc = dom.NewXMLDocument()
+	} else {
+		doc.IsHTML = false
+	}
 	if opts.URL != "" {
 		doc.URL = opts.URL
 	}
@@ -136,24 +167,39 @@ func Parse(r io.Reader, opts Options) (*dom.Document, error) {
 	return ParseBytes(b, opts)
 }
 
-// ParseString parses s.
+// ParseString parses s, which is already decoded text (as for DOMParser):
+// an encoding declaration and Options.Charset are ignored, and
+// doc.CharacterSet is "UTF-8". Invalid UTF-8 in s is a well-formedness
+// error.
 func ParseString(s string, opts Options) (*dom.Document, error) {
-	return ParseBytes([]byte(s), opts)
+	return parse([]byte(s), opts, true)
 }
 
-// ParseBytes parses b. b is not retained.
+// ParseBytes parses b, detecting its encoding (BOM, Options.Charset, the
+// XML declaration). b is not retained.
 func ParseBytes(b []byte, opts Options) (*dom.Document, error) {
+	return parse(b, opts, false)
+}
+
+func parse(b []byte, opts Options, text bool) (*dom.Document, error) {
 	doc := newDoc(opts)
 	lim := opts.Limits.withDefaults()
 	if len(b) > lim.MaxInputSize {
 		return doc, &SyntaxError{Line: 1, Col: 1, Msg: fmt.Sprintf("input exceeds limit of %d bytes", lim.MaxInputSize)}
 	}
-	in, err := decodeInput(b, lim)
+	var in input
+	var err error
+	if text {
+		in = decodeText(b)
+	} else {
+		in, err = decodeInput(b, lim, opts.Charset)
+	}
 	if err != nil {
 		return doc, err
 	}
 	doc.CharacterSet = in.charset
 	p := newParser(doc, lim, in)
+	p.onScript, p.abort = opts.OnScript, opts.Abort
 	if err := p.parse(); err != nil {
 		p.flushOnError()
 		return doc, err

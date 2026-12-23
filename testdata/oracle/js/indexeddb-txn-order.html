@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>IndexedDB: request and transaction event order, activity, auto-commit, explicit commit, error bubbling and abort</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function del(names,then){var n=names.length;names.forEach(function(x){indexedDB.deleteDatabase(x).onsuccess=function(){if(--n===0)then()}})}</script>
+</head>
+<body>
+<script>window.done=false;R.log=[];var L=R.log;
+function step2(db){
+  // only orderings the scheduler guarantees are logged: overlapping
+  // transactions run in creation order (t1 < t2 < t3 on "s")
+  var t1=db.transaction("s","readwrite"),t2=db.transaction("s","readwrite"),t3=db.transaction("s","readonly"),t4=db.transaction("t","readonly");
+  var S=[];R.sched=S;
+  t1.objectStore("s").put("a",1).onsuccess=function(){S.push("t1:put")};
+  t1.oncomplete=function(){S.push("t1:complete")};
+  t2.objectStore("s").put("b",1).onsuccess=function(){S.push("t2:put")};
+  t2.oncomplete=function(){S.push("t2:complete")};
+  t3.objectStore("s").get(1).onsuccess=function(e){S.push("t3:get:"+e.target.result)};
+  t3.oncomplete=function(){S.push("t3:complete")};
+  t4.objectStore("t").count().onsuccess=function(e){R.t4=e.target.result};
+  var t5=db.transaction("s","readwrite"),s5=t5.objectStore("s");
+  s5.put("b",2);t5.commit();
+  try{s5.put("c",3)}catch(e){L.push("after-commit:"+e.name)}
+  try{t5.abort()}catch(e){L.push("abort-committing:"+e.name)}
+  t5.oncomplete=function(){L.push("t5:complete");step3(db)};
+}
+function step3(db){
+  var t=db.transaction("s","readwrite"),s=t.objectStore("s");
+  var a=s.add("x",1),b=s.add("y",5);
+  a.onsuccess=function(){L.push("a:success")};
+  a.onerror=function(e){L.push("a:error:"+a.error.name+":"+e.eventPhase)};
+  t.onerror=function(e){L.push("t:error:"+e.target.error.name+":"+e.eventPhase)};
+  db.onerror=function(e){L.push("db:error:"+e.target.error.name)};
+  b.onsuccess=function(){L.push("b:success")};
+  b.onerror=function(e){L.push("b:error:"+b.error.name)};
+  t.onabort=function(e){L.push("abort:"+t.error.name+":"+e.bubbles+":"+(e.target===t));
+    var t2=db.transaction("s","readwrite"),s2=t2.objectStore("s");
+    var r=s2.add("x",1);
+    r.onerror=function(e){L.push("handled:"+r.error.name);e.preventDefault()};
+    s2.put("z",6).onsuccess=function(){L.push("continued");throw new Error("boom")};
+    s2.put("w",7).onsuccess=function(){L.push("never")};
+    t2.onabort=function(){L.push("abort2:"+t2.error.name);
+      var t3=db.transaction("s");t3.objectStore("s").getAll().onsuccess=function(e){L.push("final:"+e.target.result.join("|"));window.done=true}};
+  };
+}
+window.addEventListener("error",function(e){e.preventDefault();L.push("window-error")});
+del(["ora-tx"],function(){
+  var r=indexedDB.open("ora-tx",1);
+  r.onupgradeneeded=function(){r.result.createObjectStore("s");r.result.createObjectStore("t")};
+  r.onsuccess=function(){var db=r.result;
+    var tx=db.transaction("s","readwrite"),s=tx.objectStore("s");
+    L.push("active:"+(function(){try{s.count();return true}catch(e){return e.name}})());
+    Promise.resolve().then(function(){L.push("microtask:"+(function(){try{s.count();return true}catch(e){return e.name}})())});
+    setTimeout(function(){var t=db.transaction("t"),st=t.objectStore("t");setTimeout(function(){R.inactive=(function(){try{st.count();return true}catch(e){return e.name}})()},0)},0);
+    s.put("v",1).onsuccess=function(){L.push("req1");Promise.resolve().then(function(){s.put("w",2).onsuccess=function(){L.push("req-from-microtask")}})};
+    tx.oncomplete=function(){L.push("complete");step2(db)};
+  };
+});
+</script>
+</body></html>

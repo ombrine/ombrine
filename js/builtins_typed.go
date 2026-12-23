@@ -190,7 +190,7 @@ func (rt *Runtime) taToBigInt(v Value) (*big.Int, error) {
 	case KindString:
 		b, ok := stringToBigInt(p.str().flat())
 		if !ok {
-			return nil, rt.NewError(SyntaxErrorKind, "Cannot convert %s to a BigInt", p.str().GoString())
+			return nil, rt.newError(SyntaxErrorKind, "Cannot convert %s to a BigInt", p.str().GoString())
 		}
 		return b, nil
 	case KindNumber:

@@ -211,6 +211,24 @@ func (ds *docState) frameInserted(el *dom.Node) {
 	// event then does not fire at the frame element
 	ds.frameNavigateFromAttrs(el, true)
 	child.loadString("", blank)
+	// its html, head and body exist right away (scripts use
+	// iframe.contentDocument.body right after insertion, as in browsers);
+	// readyState, DOMContentLoaded and load follow in the posted parse
+	// task (Write and Close are no-ops on a finished parser), and the
+	// parent's load event waits for it
+	ds.p.safely("parser close", func() { child.parser.Close() })
+	if !ds.loadFired {
+		ds.addBlocker()
+		child.blockingParent = true
+	}
+	// HTML "process the iframe attributes" on initial insertion without a
+	// navigation (no src, or about:blank): the initial document finishes
+	// and its load event fires at the element during the insertion, as in
+	// browsers (a form submitted to a just-appended frame must not see
+	// that load later). The posted parse task then finds it done.
+	if ds.frameNavs[el] == nil && ds.frames[el] == child && !child.unloaded {
+		child.parseStep()
+	}
 }
 
 // frameRemoved destroys the nested browsing context of a removed frame
@@ -261,7 +279,7 @@ func (ds *docState) frameNavigateFromAttrs(el *dom.Node, initial bool) {
 		}
 		src = "about:blank"
 	}
-	u, err := netload.Resolve(ds.baseURL(), src)
+	u, err := netload.ResolveEncoding(ds.baseURL(), src, ds.doc.CharacterSet)
 	if err != nil {
 		return
 	}
@@ -366,7 +384,10 @@ func (ds *docState) navigateFrame(el *dom.Node, req navRequest) {
 		return
 	}
 	nreq := netload.Request{URL: u, Method: req.method, Body: req.body, Dest: netload.DestIframe, Initiator: req.initiator,
-		TopLevel: ds.top().url}
+		TopLevel: ds.top().url, InitiatorAddressSpace: ds.initiatorSpace()}
+	if req.source != nil {
+		nreq.InitiatorAddressSpace = req.source.initiatorSpace()
+	}
 	if req.contentType != "" {
 		nreq.Header = map[string][]string{"Content-Type": {req.contentType}}
 	}
@@ -416,6 +437,7 @@ func (ds *docState) commitFrame(el *dom.Node, nav *frameNav, sb sandboxFlags, re
 		creator = req.source
 	}
 	child := ds.p.newDocIn(u, ds, el, sb, creator, err != nil)
+	child.adoptResponseAddrSpace(resp, err)
 	child.blockingParent = nav.blocking
 	ds.frames[el] = child
 	if focused {
@@ -558,8 +580,11 @@ func (ds *docState) paintInFrame(c *gfx.Canvas, content geom.Rect) bool {
 	return true
 }
 
-// frameAt returns the child frame whose content box contains the viewport
-// point (vx, vy) of ds, and that content box in ds's viewport coordinates.
+// frameAt returns the child frame whose content box is topmost at the
+// viewport point (vx, vy) of ds, and a rect positioned so that the point
+// minus its Min is the point in the child's viewport coordinates (layout
+// maps the point through transforms, clips and scroll containers; for a
+// transformed frame the rect is only valid for this point).
 func (ds *docState) frameAt(vx, vy float64) (*docState, geom.Rect) {
 	if len(ds.frames) == 0 {
 		return nil, geom.Rect{}
@@ -568,26 +593,19 @@ func (ds *docState) frameAt(vx, vy float64) (*docState, geom.Rect) {
 	if t == nil {
 		return nil, geom.Rect{}
 	}
-	n, _ := t.HitTest(vx+ds.scrollX, vy+ds.scrollY)
-	for n != nil && n.Type != dom.ElementNode {
-		n = n.Parent
-	}
-	if !isFrameElement(n) {
+	n, fx, fy, ok := t.FrameAt(vx+ds.scrollX, vy+ds.scrollY)
+	if !ok || !isFrameElement(n) {
 		return nil, geom.Rect{}
 	}
 	child := ds.frames[n]
 	if child == nil || child.unloaded {
 		return nil, geom.Rect{}
 	}
-	r, ok := ds.frameContentRect(n)
-	if !ok {
-		return nil, geom.Rect{}
+	w, h := child.frameW, child.frameH
+	if r, ok := ds.frameContentRect(n); ok {
+		w, h = r.W(), r.H()
 	}
-	r = r.Translate(-ds.scrollX, -ds.scrollY)
-	if vx < r.Min.X || vy < r.Min.Y || vx >= r.Max.X || vy >= r.Max.Y {
-		return nil, geom.Rect{}
-	}
-	return child, r
+	return child, geom.RectXYWH(vx-fx, vy-fy, w, h)
 }
 
 // routeMouseToFrame forwards a mouse event over a frame (or captured by a
@@ -599,7 +617,10 @@ func (ds *docState) routeMouseToFrame(e platform.MouseEvent) bool {
 	var r geom.Rect
 	if c := in.captureFrame; c != nil && !c.unloaded && ds.frames[c.frameEl] == c && (e.Kind == platform.MouseMove || e.Kind == platform.MouseUp) {
 		child = c
-		if cr, ok := ds.frameContentRect(c.frameEl); ok {
+		if hc, hr := ds.frameAt(in.mx, in.my); hc == c {
+			r = hr // still over the frame: exact mapping (transforms)
+		} else if cr, ok := ds.frameContentRect(c.frameEl); ok {
+			// outside it: untransformed approximation
 			r = cr.Translate(-ds.scrollX, -ds.scrollY)
 		}
 	} else {
@@ -622,7 +643,12 @@ func (ds *docState) routeMouseToFrame(e platform.MouseEvent) bool {
 		in.captureFrame = child
 		ds.p.focusDoc = child
 		if ds.doc.Focused() != child.frameEl {
-			ds.focus(nil, false)
+			// the frame element is the parent document's focused area
+			// while focus is inside the frame
+			ds.focus(child.frameEl, false)
+			if !child.current() {
+				return true
+			}
 		}
 		ds.updateHover(child.frameEl, ds.mouseDetail(e.Button, geom.Point{}))
 	case platform.MouseUp:

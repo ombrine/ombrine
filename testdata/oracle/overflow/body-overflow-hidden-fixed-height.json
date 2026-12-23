@@ -1,0 +1,8 @@
+{
+  "title": "body { height: 600px; overflow: hidden } is propagated to the viewport: the document height includes the content body would clip, script can still scroll it",
+  "source": "dogfood reduction (pinterest.com documentElement.scrollHeight 800 vs 2124)",
+  "probes": [
+    { "js": "R" },
+    { "hit": [10, 10] }
+  ]
+}

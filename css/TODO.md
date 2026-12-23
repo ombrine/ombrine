@@ -50,8 +50,8 @@
   styles depended on container queries (`Engine.UsesContainerQueries`),
   at most 4 extra passes. Until a container is laid out, size queries are
   false and cq units use the viewport. The legacy `Engine.ContainerQuery`
-  hook, when set, still overrides rule evaluation. Gaps: em/rem in query
-  values use 16px (not the container's font); `style()` on standard
+  hook, when set, still overrides rule evaluation. Relative lengths in
+  query values resolve against the container's font. Gaps: `style()` on standard
   properties is false (as Chromium); scroll-state() queries are false;
   ::slotted()/::part() rules inside @container query from the slot/host.
 - Custom properties are a persistent `*CustomProps` (customprops.go): a
@@ -65,6 +65,26 @@
   scrollbar-gutter, initial-letter, field-sizing, backdrop-filter, zoom,
   shape-outside, -webkit-line-clamp, border-image, ...): pages then take
   their fallback path. Remove an entry when layout/paint implement it.
+- Property names and aliases match Chromium 156 (vendor_alias_test.go):
+  no `-moz-`/`-o-`/`-ms-` aliases, no `-moz-`/`-o-` keyframes and no
+  Safari-only properties (`-webkit-touch-callout`, `-webkit-hyphens`,
+  `-webkit-backdrop-filter`, `-webkit-text-decoration*`, ...): Chromium
+  drops those declarations, and pages sniff them (Leaflet's
+  `'OTransition' in style`, `@supports (-webkit-touch-callout: none)` for
+  iOS). `internalProps` (mask-position-x/y) parse internally but are not
+  exposed. Values: `appearance` takes Chromium's keyword list only;
+  `font: -apple-system-body` is invalid; the -moz-/-o-/-ms- value aliases
+  of display, cursor, text-align, white-space, user-select,
+  image-rendering, overflow and gradients are gone, as is
+  `position: -webkit-sticky`. Remaining value-level gap: the
+  `-moz-available`/`-moz-fit-content`/`-moz-min-content`/`-moz-max-content`
+  sizing keywords are still accepted (Chromium rejects them; kept while the
+  layout stretch work uses them, see layout's tests). To re-check against a new Chromium,
+  compare `CSS.supports(name, 'initial')` over every name we know.
+- `@supports at-rule(@name)` is true for the at-rules the parser
+  implements (`supportedAtRules`); `@font-feature-values`,
+  `@font-palette-values`, `@position-try`, `@view-transition`, `@function`
+  and page-margin rules are false (Chromium says true: not implemented).
 - Lengths: `ComputedStyle` keeps `Length{Value, Unit, Calc}`; after
   computation only px, %, calc(px + %) and keywords (auto, none, normal,
   min-content, max-content, fit-content[(arg)], stretch, content) remain.
@@ -125,8 +145,12 @@
   lists with percentages keep their functions because the reference box is
   unknown to css: getComputedStyle should use
   `ComputedStyle.ResolvedTransform(w, h)` (see webapi/TODO.md).
-- Font-relative units ex/ch/cap/ic/rex/rch use fixed ratios of the font
-  size (no font metrics in css).
+- Font-relative units ex/ch/cap/ic come from the primary font's metrics
+  through `Engine.FontRatios` (fontunits.go; the engine installs
+  layout.FontRatios and re-resolves styles when web fonts change, see
+  `Engine.FontUnitsUsed`). Without the hook, and for the root-relative
+  rex/rch/rcap/ric, they still use fixed ratios (0.5/0.5/0.7/1 em).
+  Container query and animation length contexts use the fixed ratios.
 - `attr()` is only supported inside `content`.
 - Shadow DOM: `:host`, `:host()`, `:host-context()`, `::slotted()`,
   `::part()` (+ exportparts) and `:state()` match through the
@@ -245,3 +269,94 @@ Found by the differential harness against headless Chromium
 ---
 ## Security review requests (2026-12-22, from SECURITY_STATUS.md top 10)
 - [Top 9] DONE (2026-12-22). getComputedStyle on deep trees was O(depth^2): `ancestorFilter` walked up to 10000 ancestors per element and `TreeScope` walked to the root per element. Now: ancestor filters are cached per parent and built incrementally (`bloomCache`, two generations of 4096; `ResetAncestorCache` on every doc Version change, which also fixes a stale-filter bug under incremental invalidation), and style.Resolver answers tree-scope queries down a chain through `dom.Document.SetScopeHint`. 20k depth 12 s -> 0.3 s, 200k depth 2.6 s. Matching polls `MatchContext.Interrupt` / `Engine.Interrupt` every 4096 steps (pathological :has / nth-of on large trees now stop within ms of an interrupt). Left: a single `Compute` of an element with thousands of matching rules is not split further; @scope `to (...)` limits are still O(depth) per element (interruptible).
+
+---
+## Independent review (Neon) findings (2026-12-23)
+Review of css/, style/ and layout/container.go. Regression tests:
+css/neon_review_test.go, css/neon_review_ext_test.go, css/neon_container_test.go,
+style/neon_review_test.go, layout/neon_container_test.go, engine/neon_import_test.go.
+- H1 fixed (`TestNeonH1VarRetention`): a custom property that is a single
+  `var()` shares the referenced tokens; fresh substituted tokens beyond 64
+  per element are charged to a per-Engine budget (`maxRetainedCustomTokens`
+  = 2^20 tokens, ~110 MiB) released by `runtime.AddCleanup` when the tokens
+  are collected; a value that does not fit is invalid at computed time.
+  Per-element production budget lowered to 2^18 tokens.
+- H2 fixed (`TestNeonH2NestingDAG`, `TestNeonH2InterruptAcrossRules`,
+  `TestNeonH2HostInterrupt`): nesting-selector parent lists are memoized per
+  match context (`matchNesting`), a nested rule whose expanded selector size
+  exceeds 2^16 simple selectors is invalid (`maxSelectorCost`), the interrupt
+  poll counts steps over the context's lifetime (`MatchContext.total`), an
+  element's matching stops after 16M steps, and :host/::slotted/::part/
+  @scope sub-contexts share the interrupt.
+- H3 fixed (`TestNeonH3ImportDAG`, `TestNeonH3ScanImportDAG`,
+  `TestNeonImportCycleNotRefetched`): `addRules`, `Stylesheet.FontFaces` and
+  the style feature scan visit each imported sheet once; engine `loadImports`
+  skips an @import whose URL (sans fragment) is on the importing chain, as
+  Chromium does.
+- H4 fixed (`TestNeonH4ScopeLinear`): `scopedMatch` tests a selector without
+  :scope once, walks ancestors once (limits without :scope tested once per
+  ancestor), and polls the interrupt.
+- M1-M4 fixed (style/invalidate.go; `TestNeonM1..M4`, all compared against a
+  fresh resolver): element-aware :last-child check, preceding same-type
+  sibling dropped for any change, :empty flips drop following siblings
+  (full flush with nth-of), `of` detected from the AST (`SelectorsUseNthOf`).
+- M5 fixed (`TestNeonM5StyleMediaAttr`): `<style media>` is part of the
+  sheet cache entry; a media change updates `sheet.Media` in place.
+- M6 fixed (`TestNeonM6HasChainedNextSibling`): `:has(+ a + b)` tests the
+  k-th next sibling; sibling-only relative selectors no longer search
+  descendants.
+- M7 fixed (`TestNeonScopeSemantics`): nested @scope requires the inner root
+  in the outer scope and the subject not past an outer limit (checked
+  against Chromium 156); the nth "of S" cache is keyed by scope root, :has()
+  anchor and shadow host. Note: Chromium 156 shows the old (cache-collision)
+  answer for `:scope.a .y:nth-child(1 of :scope > .x, .y)` with nested
+  roots; we follow the spec there.
+- M8 fixed (layout/container.go; `TestNeonVerticalDescendantContainerSize`):
+  container sizes are recorded physically for boxes inside vertical roots.
+- M9 fixed (`TestNeonContainerRelativeUnitsAndStyleImportant`): relative
+  lengths in @container queries resolve against the container's font and
+  the viewport at evaluation time; @media em = 16px and vw/vh = viewport
+  (vw/vh were 0 before).
+- L1 fixed (`TestNeonL1NBSPClass`): class/part/`~=` lists split on ASCII
+  whitespace only (rule index, bloom filter, quirks, attribute match).
+- L2 fixed (same test as M9): only `! important` is rejected in `style()`.
+- L3 fixed (`TestNeonL3TopLevelGroupRuleList`): top-level @media/@supports/
+  @layer/@container/@starting-style bodies are rule lists (Chromium 156:
+  `garbage; b {}` drops b, `--x: 1 .a {}` drops only that rule); @scope
+  bodies stay block contents. TestParserRecovery's expectation updated.
+  Gap: declarations directly inside @scope are still dropped (Chromium
+  applies them to :scope).
+- L4 fixed (`TestNeonL4SupportsCustomProperty`): `CSS.supports("--x", v)`
+  checks `<declaration-value>`; `""` is false as in Chromium.
+- Suspected #5 fixed (`TestNeonHasSearchDeepTreeIterative`): `hasSearch` is
+  iterative. #1-#4 (bounded relayout, linear group parsing, nesting depth
+  caps, overlay accounting): confirmed bounded, no change.
+
+## Style invalidation and cascade performance (dogfix-style, 2026-12-23)
+- invalidation.go: `RuleFeatureSet` (invalidation sets per class, id,
+  attribute name and element state; :has() argument features, anchors and
+  the anchor invalidation set). Approximations, all conservative: features
+  in non-subject compounds of :is()/:where()/:not()/:nth-child(of) and of
+  nesting parents with combinators widen to whole subtrees (plus all
+  following siblings when sibling combinators are involved); `@scope`
+  roots/limits invalidate whole subtrees; ::slotted() compounds are a full
+  invalidation; state sets are indexed by one feature of the compound
+  (id, class, attribute, type) but class/id/attribute sets are not (".a.b
+  .c": a change of class a on an element without b still walks its
+  descendants). Sibling sets select any sibling in range, not only those
+  matching the intermediate compounds (Blink keeps them).
+- styldiff.go: `DiffStyles` classifies changes (paint / layout / inherited)
+  by reflection over the ComputedStyle groups (only run for restyled
+  elements). `ComputedStyle.inheritsReset` marks styles that took a
+  non-inherited property from the parent ('inherit').
+- registered.go (not done, from the custom-property fork): a registered
+  non-inheriting typed @property (`--x: 1em`, inherits: false) is
+  recomputed per element in `computeRegisteredTyped`, which stops custom
+  set sharing below that point; reuse the parent's slice when equal.
+- Compute still walks the declarations of every matched rule with custom
+  properties even when the computed-custom cache hits (~15% of the 180 x 5k
+  benchmark).
+- Nested `@scope` still uses the ancestor walk (scopememo.go handles
+  top-level @scope blocks).
+- supports.go: `at-rule(@scope)` answers false (Chromium true), so sites
+  like notion apply their `@supports not at-rule(@scope)` fallback copy too.

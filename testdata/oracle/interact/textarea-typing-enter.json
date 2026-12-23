@@ -44,6 +44,5 @@
       "js": "ta.selectionStart"
     }
   ],
-  "known_failure": "engine/webapi: selectionStart/selectionEnd do not follow user editing (stay 0 after typing into a textarea); the value itself is right",
   "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
 }

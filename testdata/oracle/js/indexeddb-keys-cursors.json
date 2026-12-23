@@ -1,0 +1,14 @@
+{
+  "title": "IndexedDB: key comparison, key ranges, cursor directions, multiEntry and unique indexes, advance, continuePrimaryKey",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.cmp"},
+    {"js": "R.invalid"},
+    {"js": "R.ranges"},
+    {"js": "[R.pk, R.prev]"},
+    {"js": "[R['a-next'], R['a-nextunique'], R['a-prev'], R['a-prevunique']]"},
+    {"js": "[R.tags, R.range, R.advance, R.cpk]"},
+    {"js": "[R.getAll2, R.getAllKeys, R.idxKeys, R.tagCount, R.uget]"}
+  ]
+}

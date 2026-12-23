@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>navigator.clipboard, ClipboardItem, DataTransfer, execCommand copy support and navigator.permissions are exposed (docs sites render Copy buttons)</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<pre id=src>fmt.Println("hello")</pre><span id=bar></span>
+<textarea id=ta>copy me</textarea>
+<script>
+// the docs-site pattern: render Copy only when a copy path exists
+var canAsync=!!(navigator.clipboard&&navigator.clipboard.writeText);
+var canExec=!!(document.queryCommandSupported&&document.queryCommandSupported("copy"));
+if(canAsync||canExec){var b=document.createElement("button");b.id="copy";b.textContent="Copy";document.getElementById("bar").appendChild(b)}
+T("shape",function(){var c=navigator.clipboard;return [typeof c,c instanceof Clipboard,c instanceof EventTarget,typeof c.writeText,typeof c.readText,typeof c.write,typeof c.read,"onclipboardchange" in c,typeof ClipboardItem,typeof ClipboardItem.supports,ClipboardItem.supports("text/plain")]});
+T("item",function(){var i=new ClipboardItem({"text/plain":"x","TEXT/HTML":"<b>y</b>"});return [i.types.join(),Object.isFrozen(i.types),i.presentationStyle]});
+T("itemEmpty",function(){new ClipboardItem({})});
+T("queryCommand",function(){return [document.queryCommandSupported("copy"),document.queryCommandSupported("cut"),document.queryCommandSupported("paste"),document.queryCommandSupported("nope"),document.queryCommandEnabled("copy"),document.queryCommandEnabled("paste")]});
+// without user activation copy is refused and fires no copy event
+T("execNoActivation",function(){var n=0;document.addEventListener("copy",function(){n++});document.getElementById("ta").select();return [document.execCommand("copy"),document.execCommand("cut"),document.execCommand("paste"),n]});
+T("dataTransfer",function(){var d=new DataTransfer();d.setData("text","a");d.setData("text/uri-list","u");d.setData("Text/Plain","b");var r=[d.types.join(),d.getData("text/plain"),d.getData("TEXT"),d.getData("url"),d.dropEffect,d.effectAllowed,d.files.length];d.clearData("text");r.push(d.types.join());d.clearData();r.push(d.types.length);return r});
+T("permissions",function(){return [typeof navigator.permissions,typeof navigator.permissions.query,typeof PermissionStatus]});
+T("button",function(){return !!document.getElementById("copy")});
+window.done=false;
+var to=function(p){return Promise.race([p,new Promise(function(r){setTimeout(function(){r("timeout")},1000)})])};
+Promise.all([
+  to(navigator.clipboard.writeText("x").then(function(){return "ok"},function(e){return e.name})),
+  to(navigator.permissions.query({name:"clipboard-write"}).then(function(s){return [s instanceof PermissionStatus,s.state].join()},function(e){return e.name})),
+  to(navigator.permissions.query({name:"bogus"}).then(function(){return "ok"},function(e){return e.name})),
+  to(navigator.permissions.query({}).then(function(){return "ok"},function(e){return e.name}))
+]).then(function(a){R.async=a;window.done=true});
+</script>
+</body></html>

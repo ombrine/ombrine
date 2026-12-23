@@ -23,6 +23,5 @@
       "js": "s.value"
     }
   ],
-  "known_failure": "engine: no type-ahead on a focused closed select (typing a letter does not select the next matching option)",
   "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
 }

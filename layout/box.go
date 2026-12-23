@@ -107,14 +107,34 @@ type Box struct {
 	scrollW, scrollH float64 // scrollable overflow size (padding box based)
 	ovfl             geom4   // ink/scrollable overflow rect relative to border-box origin
 
-	// cached intrinsic sizes (generation-tagged)
+	// cached intrinsic sizes (generation-tagged), keyed by the containing
+	// block width: one slot for an indefinite one (cbW < 0), one for the
+	// last definite one (mmCBW2)
 	mmGen        int
 	mmMin, mmMax float64
+	mmGen2       int
+	mmMin2       float64
+	mmMax2       float64
+	mmCBW2       float64
+
+	// incremental layout (incremental.go)
+	lc    *layoutEntry // inputs and result of the last layoutInside
+	reuse *Box         // carry-over candidate (during carry only)
+	asig  uint32       // attribute signature of the element (build time)
+	lsig  uint32       // lang/xml:lang signature of the element (build time)
+	cpass uint32       // carry pass that claimed this (old) box
+	sdiff bool         // (new box) its subtree has paint-only style changes
 
 	// per-pass layout scratch
 	lastCBW float64
 	lcache  [6]layoutCacheEntry // fc item layout results (this pass)
 	lcur    int                 // index+1 of the entry matching the current tree state
+	lpass   uint32              // lctx.pass of the last lcache use (incremental.go)
+	lprev   [6]layoutCacheEntry // lcache of the previous pass that used the box
+	pend    bool                // the current lcache entry is a measurement not yet laid out
+	pendCBH float64             // its containing block height
+	inLay   int32               // > 0 while layoutInside runs on the box (incremental.go)
+	ipass   uint32              // lctx.pass in which its layout last completed or was reused
 
 	// display list data (absolute layout position of the border box, the
 	// spatial/clip nodes for the box itself and for its content)
@@ -122,6 +142,7 @@ type Box struct {
 	sp, csp     *spatial
 	clip, cclip *clipNode
 	sc          bool // establishes a stacking context
+	isoGroup    bool // stacking context with a blending descendant: painted as an isolated group
 }
 
 type geom4 struct{ x0, y0, x1, y1 float64 }
@@ -172,8 +193,8 @@ func (b *Box) establishesBFC() bool {
 	if b.Parent != nil && (b.Parent.kind == kindFlex || b.Parent.kind == kindGrid) {
 		return true
 	}
-	if cs.Contain&(css.ContainLayout|css.ContainPaint) != 0 {
-		return true
+	if cs.Contain&(css.ContainLayout|css.ContainPaint) != 0 || cs.ContentVisibility != css.ContentVisibilityVisible {
+		return true // content-visibility auto/hidden imply layout containment
 	}
 	if cs.Display.ListItem && cs.Display.Inner == css.DisplayInnerFlowRoot {
 		return true
@@ -299,6 +320,7 @@ func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 // exponential in nesting depth.
 type layoutCacheEntry struct {
 	gen            int
+	pass           uint32 // lctx.pass that computed it
 	w, h, cbW, cbH float64
 	height, base   float64
 	lastBase       float64

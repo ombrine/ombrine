@@ -14,6 +14,7 @@ import (
 
 	"browser/dom"
 	"browser/js"
+	"browser/netload"
 )
 
 // formsState holds per-window state of the form bindings.
@@ -861,8 +862,9 @@ func (w *Window) formsResetControl(x *dom.Node) {
 // formsEntryList constructs the entry list of form and fires the
 // formdata event (nil, false when the form is already constructing its
 // entry list). Control values come from the forms bindings (sanitized
-// per type).
-func (w *Window) formsEntryList(form, submitter *dom.Node) ([]FormEntry, bool) {
+// per type). charset is the submission's encoding name (the value of a
+// hidden "_charset_" control).
+func (w *Window) formsEntryList(form, submitter *dom.Node, charset string) ([]FormEntry, bool) {
 	if form.UserData(fkConstructing) != nil {
 		return nil, false
 	}
@@ -920,7 +922,7 @@ func (w *Window) formsEntryList(form, submitter *dom.Node) ([]FormEntry, bool) {
 			case t == "file":
 				out = append(out, FormEntry{Name: name, File: &FormFile{Type: "application/octet-stream"}})
 			case t == "hidden" && strings.EqualFold(name, "_charset_"):
-				out = append(out, FormEntry{Name: name, Value: "UTF-8"})
+				out = append(out, FormEntry{Name: name, Value: charset})
 			default:
 				out = append(out, FormEntry{Name: name, Value: w.formsInputValue(x)})
 			}
@@ -993,7 +995,8 @@ func (w *Window) formsSubmit(form, submitter *dom.Node, fromMethod bool) {
 			return
 		}
 	}
-	entries, ok := w.formsEntryList(form, submitter)
+	charset := formsPickEncoding(form)
+	entries, ok := w.formsEntryList(form, submitter, charset)
 	if !ok || !form.IsConnected() {
 		return
 	}
@@ -1009,7 +1012,7 @@ func (w *Window) formsSubmit(form, submitter *dom.Node, fromMethod bool) {
 	if strings.TrimSpace(action) == "" {
 		action = form.OwnerDocument.URL
 	}
-	u, err := w.resolveURL(action)
+	u, err := netload.ResolveEncoding(w.baseURL(), action, nodeDocEncoding(form))
 	if err != nil {
 		return
 	}
@@ -1059,7 +1062,7 @@ func (w *Window) formsSubmit(form, submitter *dom.Node, fromMethod bool) {
 		return
 	}
 	if method == "get" {
-		q := EncodeFormURLEncoded(entries)
+		q := EncodeFormURLEncodedWith(entries, charset)
 		nu := *u
 		nu.RawQuery = q
 		nu.ForceQuery = q == ""
@@ -1070,12 +1073,12 @@ func (w *Window) formsSubmit(form, submitter *dom.Node, fromMethod bool) {
 	ctype := enctype
 	switch enctype {
 	case "multipart/form-data":
-		body, ctype = EncodeMultipart(entries)
+		body, ctype = EncodeMultipartWith(entries, charset)
 	case "text/plain":
-		body = []byte(EncodeTextPlain(entries))
-		ctype = "text/plain;charset=UTF-8"
+		body = EncodeTextPlainWith(entries, charset)
+		ctype = "text/plain;charset=" + charset
 	default:
-		body = []byte(EncodeFormURLEncoded(entries))
+		body = []byte(EncodeFormURLEncodedWith(entries, charset))
 	}
 	sub := FormSubmission{Method: "post", Action: u.String(), Enctype: enctype, Body: body, ContentType: ctype, Target: target}
 	w.formsPlan(form, func() {
@@ -1085,6 +1088,29 @@ func (w *Window) formsSubmit(form, submitter *dom.Node, fromMethod bool) {
 		}
 		w.consoleOut("warn", "Form POST submission to "+sub.Action+" is not supported by this browser host")
 	})
+}
+
+// formsPickEncoding implements "pick an encoding for the form": the first
+// valid label in accept-charset, else the document's encoding, then "get an
+// output encoding" (UTF-16 and replacement become UTF-8).
+func formsPickEncoding(form *dom.Node) string {
+	enc := ""
+	if v, ok := form.GetAttribute("accept-charset"); ok {
+		for _, label := range strings.FieldsFunc(v, isASCIIWhitespaceRune) {
+			if n, ok := netload.EncodingForLabel(label); ok {
+				enc = n
+				break
+			}
+		}
+	}
+	if enc == "" && form.OwnerDocument != nil {
+		enc = form.OwnerDocument.CharacterSet
+	}
+	return netload.OutputEncoding(enc)
+}
+
+func isASCIIWhitespaceRune(r rune) bool {
+	return r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r'
 }
 
 // formsPlan queues a planned navigation for form; a later plan for the

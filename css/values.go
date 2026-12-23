@@ -324,8 +324,9 @@ type lengthCtx struct {
 	fontSize, rootFontSize     float64
 	lineHeight, rootLineHeight float64
 	vw, vh                     float64
-	vertical                   bool   // writing mode for vi/vb
-	cq                         *cqCtx // container query units (nil: viewport)
+	vertical                   bool       // writing mode for vi/vb
+	cq                         *cqCtx     // container query units (nil: viewport)
+	fu                         *fontUnits // ex/ch/cap/ic from font metrics (nil: fixed ratios)
 }
 
 func (c *lengthCtx) toCanonical(v float64, u Unit) (float64, bool) {
@@ -338,19 +339,19 @@ func (c *lengthCtx) toCanonical(v float64, u Unit) (float64, bool) {
 	case UnitRem:
 		return v * c.rootFontSize, true
 	case UnitEx:
-		return v * c.fontSize * 0.5, true
+		return v * c.fontSize * c.fu.ratios().Ex, true
 	case UnitRex:
 		return v * c.rootFontSize * 0.5, true
 	case UnitCh:
-		return v * c.fontSize * 0.5, true
+		return v * c.fontSize * c.fu.ratios().Ch, true
 	case UnitRch:
 		return v * c.rootFontSize * 0.5, true
 	case UnitCap:
-		return v * c.fontSize * 0.7, true
+		return v * c.fontSize * c.fu.ratios().Cap, true
 	case UnitRcap:
 		return v * c.rootFontSize * 0.7, true
 	case UnitIc:
-		return v * c.fontSize, true
+		return v * c.fontSize * c.fu.ratios().Ic, true
 	case UnitRic:
 		return v * c.rootFontSize, true
 	case UnitLh:

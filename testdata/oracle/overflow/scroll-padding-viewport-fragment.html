@@ -1,0 +1,23 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>root scroll-padding applies to fragment navigation; same-origin iframe scrollIntoView scrolls the parent</title>
+<style>
+html{scroll-padding-top:50px;scroll-padding-bottom:10%}
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}
+.f{height:1500px}
+iframe{display:block;width:300px;height:200px;border:0}
+</style></head><body>
+<div class="f"></div><h2 id="t" style="margin:0;height:30px">target</h2>
+<div class="f"></div>
+<iframe id="fr" srcdoc="<!doctype html><body style='margin:0'><div style='height:900px'></div><p id=x style='margin:0;height:20px'>x</p><div style='height:900px'></div>"></iframe>
+<div class="f"></div>
+<script>
+var R={};
+addEventListener('load',function(){
+  location.hash='#t';R.frag=Math.round(scrollY)+' '+Math.round(document.getElementById('t').getBoundingClientRect().top);
+  scrollTo(0,0);
+  var fw=document.getElementById('fr').contentWindow;
+  fw.document.getElementById('x').scrollIntoView({block:'end'});
+  R.frame=Math.round(fw.scrollY)+' '+Math.round(scrollY)+' '+Math.round(document.getElementById('fr').getBoundingClientRect().bottom);
+  document.title='done';
+});
+</script></body></html>

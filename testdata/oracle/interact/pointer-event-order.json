@@ -22,6 +22,5 @@
       "js": "L.filter(function(s){return /^click/.test(s)}).map(function(s){return s.split(':').slice(0,4).join(':')})"
     }
   ],
-  "known_failure": "engine: pointerover/pointerenter (pointer events without a button change) report button 0 instead of -1",
   "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug. Not probed because engines differ: Chromium and Firefox fire pointerenter before mouseover, WebKit (like ours) mouseover first (underspecified); Chromium's click PointerEvent has isPrimary false where Firefox, WebKit and ours say true (Chromium quirk)."
 }

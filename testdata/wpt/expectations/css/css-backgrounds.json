@@ -1,0 +1,1720 @@
+{
+ "comment": "WPT expectations for css/css-backgrounds/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/css-backgrounds/animations/background-color-animation-fallback-additive-keyframe.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/animations/background-color-animation-pseudo-element.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/animations/background-color-animation-set-currenttime-negative.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/animations/background-color-animation-update-delay-to-before-phase.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/animations/background-color-animation-with-opacity-set-currenttime-negative.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/animations/background-color-interpolation.html": {
+   "fail": [
+    "CSS Animations: property \u003cbackground-color\u003e from [currentcolor] to [rgba(0, 255, 0, 0.75)] at (1.5) should be [rgba(0, 255, 0, 0.88)]",
+    "CSS Animations: property \u003cbackground-color\u003e from [initial] to [green] at (-0.3) should be [rgba(0, 0, 0, 0)]",
+    "CSS Animations: property \u003cbackground-color\u003e from [initial] to [green] at (1.5) should be [rgb(0, 192, 0)]",
+    "CSS Animations: property \u003cbackground-color\u003e from [transparent] to [green] at (-0.3) should be [rgba(0, 0, 0, 0)]",
+    "CSS Animations: property \u003cbackground-color\u003e from [transparent] to [green] at (1.5) should be [rgb(0, 192, 0)]",
+    "CSS Animations: property \u003cbackground-color\u003e from [unset] to [green] at (-0.3) should be [rgba(0, 0, 0, 0)]",
+    "CSS Animations: property \u003cbackground-color\u003e from [unset] to [green] at (1.5) should be [rgb(0, 192, 0)]",
+    "CSS Transitions with transition: all: property \u003cbackground-color\u003e from [currentcolor] to [rgba(0, 255, 0, 0.75)] at (1.5) should be [rgba(0, 255, 0, 0.88)]",
+    "CSS Transitions with transition: all: property \u003cbackground-color\u003e from [initial] to [green] at (-0.3) should be [rgba(0, 0, 0, 0)]",
+    "CSS Transitions with transition: all: property \u003cbackground-color\u003e from [initial] to [green] at (1.5) should be [rgb(0, 192, 0)]",
+    "CSS Transitions with transition: all: property \u003cbackground-color\u003e from [transparent] to [green] at (-0.3) should be [rgba(0, 0, 0, 0)]",
+    "CSS Transitions with transition: all: property \u003cbackground-color\u003e from [transparent] to [green] at (1.5) should be [rgb(0, 192, 0)]",
+    "CSS Transitions with transition: all: property \u003cbackground-color\u003e from [unset] to [green] at (-0.3) should be [rgba(0, 0, 0, 0)]",
+    "CSS Transitions with transition: all: property \u003cbackground-color\u003e from [unset] to [green] at (1.5) should be [rgb(0, 192, 0)]",
+    "CSS Transitions with transition: all: property \u003cbackground-color\u003e from neutral to [green] at (-0.3) should be [rgb(0, 0, 0)]",
+    "CSS Transitions with transition: all: property \u003cbackground-color\u003e from neutral to [green] at (0) should be [rgb(0, 0, 0)]",
+    "CSS Transitions with transition: all: property \u003cbackground-color\u003e from neutral to [green] at (0.3) should be [rgb(0, 38, 0)]",
+    "CSS Transitions with transition: all: property \u003cbackground-color\u003e from neutral to [green] at (0.6) should be [rgb(0, 77, 0)]",
+    "CSS Transitions with transition: all: property \u003cbackground-color\u003e from neutral to [green] at (1.5) should be [rgb(0, 192, 0)]",
+    "CSS Transitions: property \u003cbackground-color\u003e from [currentcolor] to [rgba(0, 255, 0, 0.75)] at (1.5) should be [rgba(0, 255, 0, 0.88)]",
+    "CSS Transitions: property \u003cbackground-color\u003e from [initial] to [green] at (-0.3) should be [rgba(0, 0, 0, 0)]",
+    "CSS Transitions: property \u003cbackground-color\u003e from [initial] to [green] at (1.5) should be [rgb(0, 192, 0)]",
+    "CSS Transitions: property \u003cbackground-color\u003e from [transparent] to [green] at (-0.3) should be [rgba(0, 0, 0, 0)]",
+    "CSS Transitions: property \u003cbackground-color\u003e from [transparent] to [green] at (1.5) should be [rgb(0, 192, 0)]",
+    "CSS Transitions: property \u003cbackground-color\u003e from [unset] to [green] at (-0.3) should be [rgba(0, 0, 0, 0)]",
+    "CSS Transitions: property \u003cbackground-color\u003e from [unset] to [green] at (1.5) should be [rgb(0, 192, 0)]",
+    "CSS Transitions: property \u003cbackground-color\u003e from neutral to [green] at (-0.3) should be [rgb(0, 0, 0)]",
+    "CSS Transitions: property \u003cbackground-color\u003e from neutral to [green] at (0) should be [rgb(0, 0, 0)]",
+    "CSS Transitions: property \u003cbackground-color\u003e from neutral to [green] at (0.3) should be [rgb(0, 38, 0)]",
+    "CSS Transitions: property \u003cbackground-color\u003e from neutral to [green] at (0.6) should be [rgb(0, 77, 0)]",
+    "CSS Transitions: property \u003cbackground-color\u003e from neutral to [green] at (1.5) should be [rgb(0, 192, 0)]",
+    "Web Animations: property \u003cbackground-color\u003e from [initial] to [green] at (-0.3) should be [rgba(0, 0, 0, 0)]",
+    "Web Animations: property \u003cbackground-color\u003e from [initial] to [green] at (1.5) should be [rgb(0, 192, 0)]",
+    "Web Animations: property \u003cbackground-color\u003e from [transparent] to [green] at (-0.3) should be [rgba(0, 0, 0, 0)]",
+    "Web Animations: property \u003cbackground-color\u003e from [transparent] to [green] at (1.5) should be [rgb(0, 192, 0)]",
+    "Web Animations: property \u003cbackground-color\u003e from [unset] to [green] at (-0.3) should be [rgba(0, 0, 0, 0)]",
+    "Web Animations: property \u003cbackground-color\u003e from [unset] to [green] at (1.5) should be [rgb(0, 192, 0)]"
+   ]
+  },
+  "/css/css-backgrounds/animations/background-color-transition-colormix.html": {
+   "fail": [
+    "Transition with currentColor in color-mix"
+   ]
+  },
+  "/css/css-backgrounds/animations/background-color-transition-currentcolor.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/animations/background-image-interpolation.html": {
+   "fail": [
+    "CSS Animations: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (-0.3) should be [url(../resources/blue-100.png)]",
+    "CSS Animations: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0) should be [url(../resources/blue-100.png)]",
+    "CSS Animations: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.3) should be [url(../resources/blue-100.png)]",
+    "CSS Animations: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.5) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Animations: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.6) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Animations: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (1) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Animations: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (1.5) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (-0.3) should be [url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0) should be [url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.3) should be [url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.5) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.6) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (1) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (1.5) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [inherit] to [url(../resources/green-100.png)] at (-0.3) should be [inherit]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [inherit] to [url(../resources/green-100.png)] at (0) should be [inherit]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [inherit] to [url(../resources/green-100.png)] at (0.3) should be [inherit]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [initial] to [url(../resources/green-100.png)] at (-0.3) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [initial] to [url(../resources/green-100.png)] at (0) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [initial] to [url(../resources/green-100.png)] at (0.3) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [linear-gradient(-45deg, red, yellow)] to [linear-gradient(45deg, blue, orange)] at (-0.3) should be [linear-gradient(-45deg, red, yellow)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [linear-gradient(-45deg, red, yellow)] to [linear-gradient(45deg, blue, orange)] at (0) should be [linear-gradient(-45deg, red, yellow)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [linear-gradient(-45deg, red, yellow)] to [linear-gradient(45deg, blue, orange)] at (0.3) should be [linear-gradient(-45deg, red, yellow)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [none] to [url(../resources/green-100.png)] at (-0.3) should be [none]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [none] to [url(../resources/green-100.png)] at (0) should be [none]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [none] to [url(../resources/green-100.png)] at (0.3) should be [none]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [unset] to [url(../resources/green-100.png)] at (-0.3) should be [unset]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [unset] to [url(../resources/green-100.png)] at (0) should be [unset]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [unset] to [url(../resources/green-100.png)] at (0.3) should be [unset]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png), none] to [url(../resources/stripes-100.png), url(../resources/green-100.png)] at (-0.3) should be [url(../resources/blue-100.png), none]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png), none] to [url(../resources/stripes-100.png), url(../resources/green-100.png)] at (0) should be [url(../resources/blue-100.png), none]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png), none] to [url(../resources/stripes-100.png), url(../resources/green-100.png)] at (0.3) should be [url(../resources/blue-100.png), none]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (-0.3) should be [url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0) should be [url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.3) should be [url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.5) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.6) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (1) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (1.5) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [linear-gradient(45deg, blue, orange)] at (-0.3) should be [url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [linear-gradient(45deg, blue, orange)] at (0) should be [url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [linear-gradient(45deg, blue, orange)] at (0.3) should be [url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [url(../resources/green-100.png)] at (-0.3) should be [url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [url(../resources/green-100.png)] at (0) should be [url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [url(../resources/green-100.png)] at (0.3) should be [url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [url(../resources/stripes-100.png), url(../resources/green-100.png)] at (-0.3) should be [url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [url(../resources/stripes-100.png), url(../resources/green-100.png)] at (0) should be [url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [url(../resources/stripes-100.png), url(../resources/green-100.png)] at (0.3) should be [url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/stripes-100.png), url(../resources/blue-100.png)] to [url(../resources/blue-100.png), url(../resources/stripes-100.png)] at (-0.3) should be [url(../resources/stripes-100.png), url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/stripes-100.png), url(../resources/blue-100.png)] to [url(../resources/blue-100.png), url(../resources/stripes-100.png)] at (0) should be [url(../resources/stripes-100.png), url(../resources/blue-100.png)]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-image\u003e from [url(../resources/stripes-100.png), url(../resources/blue-100.png)] to [url(../resources/blue-100.png), url(../resources/stripes-100.png)] at (0.3) should be [url(../resources/stripes-100.png), url(../resources/blue-100.png)]",
+    "CSS Transitions with transition: all: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (-0.3) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.3) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.5) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.6) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (1) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (1.5) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (-0.3) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.3) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.5) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.6) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (1) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "CSS Transitions: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (1.5) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "Web Animations: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (-0.3) should be [url(../resources/blue-100.png)]",
+    "Web Animations: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0) should be [url(../resources/blue-100.png)]",
+    "Web Animations: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.3) should be [url(../resources/blue-100.png)]",
+    "Web Animations: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.5) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "Web Animations: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (0.6) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "Web Animations: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (1) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]",
+    "Web Animations: property \u003cbackground-image\u003e from [url(../resources/blue-100.png)] to [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)] at (1.5) should be [cross-fade(url(../resources/green-100.png) 50%, url(../resources/stripes-100.png) 50%)]"
+   ]
+  },
+  "/css/css-backgrounds/animations/background-position-composition.html": {
+   "fail_others": true,
+   "pass": [
+    "Compositing CSS Animations: property \u003cbackground-position\u003e underlying [40px 140px] from add [60px 160px] to replace [200px 400px] at (1) should be [200px 400px]",
+    "Compositing CSS Animations: property \u003cbackground-position\u003e underlying [40px 140px] from replace [100px 200px] to add [160px 260px] at (0) should be [100px 200px]",
+    "Compositing Web Animations: property \u003cbackground-position\u003e underlying [40px 140px] from add [60px 160px] to replace [200px 400px] at (1) should be [200px 400px]",
+    "Compositing Web Animations: property \u003cbackground-position\u003e underlying [40px 140px] from replace [100px 200px] to add [160px 260px] at (0) should be [100px 200px]"
+   ]
+  },
+  "/css/css-backgrounds/animations/background-position-interpolation.html": {
+   "fail_others": true,
+   "pass": [
+    "CSS Animations: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (-0.25) should be [-20px -20px, -20px -20px, -20px -20px, -20px -20px]",
+    "CSS Animations: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (0) should be [  0px   0px,   0px   0px,   0px   0px,   0px   0px]",
+    "CSS Animations: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (0.25) should be [ 20px  20px,  20px  20px,  20px  20px,  20px  20px]",
+    "CSS Animations: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (0.5) should be [ 40px  40px,  40px  40px,  40px  40px,  40px  40px]",
+    "CSS Animations: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (0.75) should be [ 60px  60px,  60px  60px,  60px  60px,  60px  60px]",
+    "CSS Animations: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (1) should be [ 80px  80px,  80px  80px,  80px  80px,  80px  80px]",
+    "CSS Animations: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (1.25) should be [100px 100px, 100px 100px, 100px 100px, 100px 100px]",
+    "CSS Animations: property \u003cbackground-position\u003e from [inherit] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (1) should be [80px 80px, 80px 80px, 80px 80px, 80px 80px]",
+    "CSS Animations: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (-0.25) should be [-20px -20px]",
+    "CSS Animations: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (0) should be [  0px   0px]",
+    "CSS Animations: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (0.25) should be [ 20px  20px]",
+    "CSS Animations: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (0.5) should be [ 40px  40px]",
+    "CSS Animations: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (0.75) should be [ 60px  60px]",
+    "CSS Animations: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (1) should be [ 80px  80px]",
+    "CSS Animations: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (1.25) should be [100px 100px]",
+    "CSS Animations: property \u003cbackground-position\u003e from neutral to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (1) should be [80px 80px, 80px 80px, 80px 80px, 80px 80px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (-0.25) should be [-20px -20px, -20px -20px, -20px -20px, -20px -20px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (0) should be [  0px   0px,   0px   0px,   0px   0px,   0px   0px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (0.25) should be [ 20px  20px,  20px  20px,  20px  20px,  20px  20px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (0.5) should be [ 40px  40px,  40px  40px,  40px  40px,  40px  40px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (0.75) should be [ 60px  60px,  60px  60px,  60px  60px,  60px  60px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (1) should be [ 80px  80px,  80px  80px,  80px  80px,  80px  80px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (1.25) should be [100px 100px, 100px 100px, 100px 100px, 100px 100px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [inherit] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (1) should be [80px 80px, 80px 80px, 80px 80px, 80px 80px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (-0.25) should be [-20px -20px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (0) should be [  0px   0px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (0.25) should be [ 20px  20px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (0.5) should be [ 40px  40px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (0.75) should be [ 60px  60px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (1) should be [ 80px  80px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (1.25) should be [100px 100px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from neutral to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (1) should be [80px 80px, 80px 80px, 80px 80px, 80px 80px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (-0.25) should be [-20px -20px, -20px -20px, -20px -20px, -20px -20px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (0) should be [  0px   0px,   0px   0px,   0px   0px,   0px   0px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (0.25) should be [ 20px  20px,  20px  20px,  20px  20px,  20px  20px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (0.5) should be [ 40px  40px,  40px  40px,  40px  40px,  40px  40px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (0.75) should be [ 60px  60px,  60px  60px,  60px  60px,  60px  60px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (1) should be [ 80px  80px,  80px  80px,  80px  80px,  80px  80px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (1.25) should be [100px 100px, 100px 100px, 100px 100px, 100px 100px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [inherit] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (1) should be [80px 80px, 80px 80px, 80px 80px, 80px 80px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (-0.25) should be [-20px -20px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (0) should be [  0px   0px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (0.25) should be [ 20px  20px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (0.5) should be [ 40px  40px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (0.75) should be [ 60px  60px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (1) should be [ 80px  80px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (1.25) should be [100px 100px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from neutral to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (1) should be [80px 80px, 80px 80px, 80px 80px, 80px 80px]",
+    "Web Animations: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (-0.25) should be [-20px -20px, -20px -20px, -20px -20px, -20px -20px]",
+    "Web Animations: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (0) should be [  0px   0px,   0px   0px,   0px   0px,   0px   0px]",
+    "Web Animations: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (0.25) should be [ 20px  20px,  20px  20px,  20px  20px,  20px  20px]",
+    "Web Animations: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (0.5) should be [ 40px  40px,  40px  40px,  40px  40px,  40px  40px]",
+    "Web Animations: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (0.75) should be [ 60px  60px,  60px  60px,  60px  60px,  60px  60px]",
+    "Web Animations: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (1) should be [ 80px  80px,  80px  80px,  80px  80px,  80px  80px]",
+    "Web Animations: property \u003cbackground-position\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (1.25) should be [100px 100px, 100px 100px, 100px 100px, 100px 100px]",
+    "Web Animations: property \u003cbackground-position\u003e from [inherit] to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (1) should be [80px 80px, 80px 80px, 80px 80px, 80px 80px]",
+    "Web Animations: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (-0.25) should be [-20px -20px]",
+    "Web Animations: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (0) should be [  0px   0px]",
+    "Web Animations: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (0.25) should be [ 20px  20px]",
+    "Web Animations: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (0.5) should be [ 40px  40px]",
+    "Web Animations: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (0.75) should be [ 60px  60px]",
+    "Web Animations: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (1) should be [ 80px  80px]",
+    "Web Animations: property \u003cbackground-position\u003e from [top 0px left 0px] to [left 80px top 80px] at (1.25) should be [100px 100px]",
+    "Web Animations: property \u003cbackground-position\u003e from neutral to [80px 80px, 80px 80px, 80px 80px, 80px 80px] at (1) should be [80px 80px, 80px 80px, 80px 80px, 80px 80px]"
+   ]
+  },
+  "/css/css-backgrounds/animations/background-position-origin-interpolation.html": {
+   "fail": [
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (0) should be [50% 50%]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (0.25) should be [50% calc(-5px + 62.5%)]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (0.5) should be [50% calc(-10px + 75%)]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (0.75) should be [50% calc(-15px + 87.5%)]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (1) should be [50% calc(-20px + 100%)]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [center top 20px] at (0) should be [50% 50%]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (0) should be [50% 50%]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (0.25) should be [calc(5px + 37.5%) calc(-5px + 62.5%)]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (0.5) should be [calc(10px + 25%) calc(-10px + 75%)]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (0.75) should be [calc(15px + 12.5%) calc(-15px + 87.5%)]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (1) should be [calc(0% + 20px) calc(-20px + 100%)]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [left 20px center] at (0) should be [50% 50%]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [left 20px top 20px] at (0) should be [50% 50%]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (0) should be [50% 50%]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (0.25) should be [calc(-5px + 62.5%) calc(-5px + 62.5%)]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (0.5) should be [calc(-10px + 75%) calc(-10px + 75%)]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (0.75) should be [calc(-15px + 87.5%) calc(-15px + 87.5%)]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (1) should be [calc(-20px + 100%) calc(-20px + 100%)]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (0) should be [50% 50%]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (0.25) should be [calc(-5px + 62.5%) 50%]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (0.5) should be [calc(-10px + 75%) 50%]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (0.75) should be [calc(-15px + 87.5%) 50%]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (1) should be [calc(-20px + 100%) 50%]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (0) should be [50% 50%]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (0.25) should be [calc(-5px + 62.5%) calc(5px + 37.5%)]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (0.5) should be [calc(-10px + 75%) calc(10px + 25%)]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (0.75) should be [calc(-15px + 87.5%) calc(15px + 12.5%)]",
+    "CSS Animations: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (1) should be [calc(-20px + 100%) calc(0% + 20px)]",
+    "CSS Animations: property \u003cbackground-position\u003e from [initial] to [left 20px top 20px] at (0) should be [0% 0%]",
+    "CSS Animations: property \u003cbackground-position\u003e from [unset] to [left 20px top 20px] at (0) should be [0% 0%]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (0) should be [50% 50%]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (0.25) should be [50% calc(-5px + 62.5%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (0.5) should be [50% calc(-10px + 75%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (0.75) should be [50% calc(-15px + 87.5%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (1) should be [50% calc(-20px + 100%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [center top 20px] at (0) should be [50% 50%]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (0) should be [50% 50%]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (0.25) should be [calc(5px + 37.5%) calc(-5px + 62.5%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (0.5) should be [calc(10px + 25%) calc(-10px + 75%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (0.75) should be [calc(15px + 12.5%) calc(-15px + 87.5%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (1) should be [calc(0% + 20px) calc(-20px + 100%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [left 20px center] at (0) should be [50% 50%]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [left 20px top 20px] at (0) should be [50% 50%]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (0) should be [50% 50%]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (0.25) should be [calc(-5px + 62.5%) calc(-5px + 62.5%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (0.5) should be [calc(-10px + 75%) calc(-10px + 75%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (0.75) should be [calc(-15px + 87.5%) calc(-15px + 87.5%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (1) should be [calc(-20px + 100%) calc(-20px + 100%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (0) should be [50% 50%]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (0.25) should be [calc(-5px + 62.5%) 50%]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (0.5) should be [calc(-10px + 75%) 50%]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (0.75) should be [calc(-15px + 87.5%) 50%]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (1) should be [calc(-20px + 100%) 50%]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (0) should be [50% 50%]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (0.25) should be [calc(-5px + 62.5%) calc(5px + 37.5%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (0.5) should be [calc(-10px + 75%) calc(10px + 25%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (0.75) should be [calc(-15px + 87.5%) calc(15px + 12.5%)]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (1) should be [calc(-20px + 100%) calc(0% + 20px)]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [initial] to [left 20px top 20px] at (0) should be [0% 0%]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from [unset] to [left 20px top 20px] at (0) should be [0% 0%]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from neutral to [left 20px top 20px] at (0) should be [10px 10px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from neutral to [left 20px top 20px] at (0.25) should be [12.5px 12.5px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from neutral to [left 20px top 20px] at (0.5) should be [15px 15px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position\u003e from neutral to [left 20px top 20px] at (0.75) should be [17.5px 17.5px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (0) should be [50% 50%]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (0.25) should be [50% calc(-5px + 62.5%)]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (0.5) should be [50% calc(-10px + 75%)]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (0.75) should be [50% calc(-15px + 87.5%)]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (1) should be [50% calc(-20px + 100%)]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [center top 20px] at (0) should be [50% 50%]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (0) should be [50% 50%]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (0.25) should be [calc(5px + 37.5%) calc(-5px + 62.5%)]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (0.5) should be [calc(10px + 25%) calc(-10px + 75%)]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (0.75) should be [calc(15px + 12.5%) calc(-15px + 87.5%)]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (1) should be [calc(0% + 20px) calc(-20px + 100%)]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [left 20px center] at (0) should be [50% 50%]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [left 20px top 20px] at (0) should be [50% 50%]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (0) should be [50% 50%]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (0.25) should be [calc(-5px + 62.5%) calc(-5px + 62.5%)]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (0.5) should be [calc(-10px + 75%) calc(-10px + 75%)]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (0.75) should be [calc(-15px + 87.5%) calc(-15px + 87.5%)]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (1) should be [calc(-20px + 100%) calc(-20px + 100%)]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (0) should be [50% 50%]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (0.25) should be [calc(-5px + 62.5%) 50%]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (0.5) should be [calc(-10px + 75%) 50%]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (0.75) should be [calc(-15px + 87.5%) 50%]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (1) should be [calc(-20px + 100%) 50%]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (0) should be [50% 50%]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (0.25) should be [calc(-5px + 62.5%) calc(5px + 37.5%)]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (0.5) should be [calc(-10px + 75%) calc(10px + 25%)]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (0.75) should be [calc(-15px + 87.5%) calc(15px + 12.5%)]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (1) should be [calc(-20px + 100%) calc(0% + 20px)]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [initial] to [left 20px top 20px] at (0) should be [0% 0%]",
+    "CSS Transitions: property \u003cbackground-position\u003e from [unset] to [left 20px top 20px] at (0) should be [0% 0%]",
+    "CSS Transitions: property \u003cbackground-position\u003e from neutral to [left 20px top 20px] at (0) should be [10px 10px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from neutral to [left 20px top 20px] at (0.25) should be [12.5px 12.5px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from neutral to [left 20px top 20px] at (0.5) should be [15px 15px]",
+    "CSS Transitions: property \u003cbackground-position\u003e from neutral to [left 20px top 20px] at (0.75) should be [17.5px 17.5px]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (0) should be [50% 50%]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (0.25) should be [50% calc(-5px + 62.5%)]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (0.5) should be [50% calc(-10px + 75%)]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (0.75) should be [50% calc(-15px + 87.5%)]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [center bottom 20px] at (1) should be [50% calc(-20px + 100%)]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [center top 20px] at (0) should be [50% 50%]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (0) should be [50% 50%]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (0.25) should be [calc(5px + 37.5%) calc(-5px + 62.5%)]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (0.5) should be [calc(10px + 25%) calc(-10px + 75%)]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (0.75) should be [calc(15px + 12.5%) calc(-15px + 87.5%)]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [left 20px bottom 20px] at (1) should be [calc(0% + 20px) calc(-20px + 100%)]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [left 20px center] at (0) should be [50% 50%]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [left 20px top 20px] at (0) should be [50% 50%]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (0) should be [50% 50%]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (0.25) should be [calc(-5px + 62.5%) calc(-5px + 62.5%)]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (0.5) should be [calc(-10px + 75%) calc(-10px + 75%)]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (0.75) should be [calc(-15px + 87.5%) calc(-15px + 87.5%)]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [right 20px bottom 20px] at (1) should be [calc(-20px + 100%) calc(-20px + 100%)]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (0) should be [50% 50%]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (0.25) should be [calc(-5px + 62.5%) 50%]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (0.5) should be [calc(-10px + 75%) 50%]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (0.75) should be [calc(-15px + 87.5%) 50%]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [right 20px center] at (1) should be [calc(-20px + 100%) 50%]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (0) should be [50% 50%]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (0.25) should be [calc(-5px + 62.5%) calc(5px + 37.5%)]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (0.5) should be [calc(-10px + 75%) calc(10px + 25%)]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (0.75) should be [calc(-15px + 87.5%) calc(15px + 12.5%)]",
+    "Web Animations: property \u003cbackground-position\u003e from [center center] to [right 20px top 20px] at (1) should be [calc(-20px + 100%) calc(0% + 20px)]",
+    "Web Animations: property \u003cbackground-position\u003e from [initial] to [left 20px top 20px] at (0) should be [0% 0%]",
+    "Web Animations: property \u003cbackground-position\u003e from [unset] to [left 20px top 20px] at (0) should be [0% 0%]"
+   ]
+  },
+  "/css/css-backgrounds/animations/background-position-x-interpolation.html": {
+   "fail": [
+    "CSS Animations: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (-0.25) should be [250px, 350px, 200px, 375px, 225px, 325px]",
+    "CSS Animations: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (0) should be [300px, 400px, 300px, 400px, 300px, 400px]",
+    "CSS Animations: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.25) should be [350px, 450px, 400px, 425px, 375px, 475px]",
+    "CSS Animations: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.5) should be [400px, 500px, 500px, 450px, 450px, 550px]",
+    "CSS Animations: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.75) should be [450px, 550px, 600px, 475px, 525px, 625px]",
+    "CSS Animations: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (1) should be [500px, 600px, 700px, 500px, 600px, 700px]",
+    "CSS Animations: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (1.25) should be [550px, 650px, 800px, 525px, 675px, 775px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (-0.25) should be [250px, 350px, 200px, 375px, 225px, 325px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (0) should be [300px, 400px, 300px, 400px, 300px, 400px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.25) should be [350px, 450px, 400px, 425px, 375px, 475px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.5) should be [400px, 500px, 500px, 450px, 450px, 550px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.75) should be [450px, 550px, 600px, 475px, 525px, 625px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (1) should be [500px, 600px, 700px, 500px, 600px, 700px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (1.25) should be [550px, 650px, 800px, 525px, 675px, 775px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-x\u003e from neutral to [80px] at (-0.25) should be [30px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-x\u003e from neutral to [80px] at (0) should be [40px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-x\u003e from neutral to [80px] at (0.25) should be [50px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-x\u003e from neutral to [80px] at (0.5) should be [60px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-x\u003e from neutral to [80px] at (0.75) should be [70px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-x\u003e from neutral to [80px] at (1.25) should be [90px]",
+    "CSS Transitions: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (-0.25) should be [250px, 350px, 200px, 375px, 225px, 325px]",
+    "CSS Transitions: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (0) should be [300px, 400px, 300px, 400px, 300px, 400px]",
+    "CSS Transitions: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.25) should be [350px, 450px, 400px, 425px, 375px, 475px]",
+    "CSS Transitions: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.5) should be [400px, 500px, 500px, 450px, 450px, 550px]",
+    "CSS Transitions: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.75) should be [450px, 550px, 600px, 475px, 525px, 625px]",
+    "CSS Transitions: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (1) should be [500px, 600px, 700px, 500px, 600px, 700px]",
+    "CSS Transitions: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (1.25) should be [550px, 650px, 800px, 525px, 675px, 775px]",
+    "CSS Transitions: property \u003cbackground-position-x\u003e from neutral to [80px] at (-0.25) should be [30px]",
+    "CSS Transitions: property \u003cbackground-position-x\u003e from neutral to [80px] at (0) should be [40px]",
+    "CSS Transitions: property \u003cbackground-position-x\u003e from neutral to [80px] at (0.25) should be [50px]",
+    "CSS Transitions: property \u003cbackground-position-x\u003e from neutral to [80px] at (0.5) should be [60px]",
+    "CSS Transitions: property \u003cbackground-position-x\u003e from neutral to [80px] at (0.75) should be [70px]",
+    "CSS Transitions: property \u003cbackground-position-x\u003e from neutral to [80px] at (1.25) should be [90px]",
+    "Web Animations: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (-0.25) should be [250px, 350px, 200px, 375px, 225px, 325px]",
+    "Web Animations: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (0) should be [300px, 400px, 300px, 400px, 300px, 400px]",
+    "Web Animations: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.25) should be [350px, 450px, 400px, 425px, 375px, 475px]",
+    "Web Animations: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.5) should be [400px, 500px, 500px, 450px, 450px, 550px]",
+    "Web Animations: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.75) should be [450px, 550px, 600px, 475px, 525px, 625px]",
+    "Web Animations: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (1) should be [500px, 600px, 700px, 500px, 600px, 700px]",
+    "Web Animations: property \u003cbackground-position-x\u003e from [300px, 400px] to [500px, 600px, 700px] at (1.25) should be [550px, 650px, 800px, 525px, 675px, 775px]"
+   ]
+  },
+  "/css/css-backgrounds/animations/background-position-y-interpolation.html": {
+   "fail": [
+    "CSS Animations: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (-0.25) should be [250px, 350px, 200px, 375px, 225px, 325px]",
+    "CSS Animations: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (0) should be [300px, 400px, 300px, 400px, 300px, 400px]",
+    "CSS Animations: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.25) should be [350px, 450px, 400px, 425px, 375px, 475px]",
+    "CSS Animations: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.5) should be [400px, 500px, 500px, 450px, 450px, 550px]",
+    "CSS Animations: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.75) should be [450px, 550px, 600px, 475px, 525px, 625px]",
+    "CSS Animations: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (1) should be [500px, 600px, 700px, 500px, 600px, 700px]",
+    "CSS Animations: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (1.25) should be [550px, 650px, 800px, 525px, 675px, 775px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (-0.25) should be [250px, 350px, 200px, 375px, 225px, 325px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (0) should be [300px, 400px, 300px, 400px, 300px, 400px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.25) should be [350px, 450px, 400px, 425px, 375px, 475px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.5) should be [400px, 500px, 500px, 450px, 450px, 550px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.75) should be [450px, 550px, 600px, 475px, 525px, 625px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (1) should be [500px, 600px, 700px, 500px, 600px, 700px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (1.25) should be [550px, 650px, 800px, 525px, 675px, 775px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-y\u003e from neutral to [80px] at (-0.25) should be [30px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-y\u003e from neutral to [80px] at (0) should be [40px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-y\u003e from neutral to [80px] at (0.25) should be [50px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-y\u003e from neutral to [80px] at (0.5) should be [60px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-y\u003e from neutral to [80px] at (0.75) should be [70px]",
+    "CSS Transitions with transition: all: property \u003cbackground-position-y\u003e from neutral to [80px] at (1.25) should be [90px]",
+    "CSS Transitions: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (-0.25) should be [250px, 350px, 200px, 375px, 225px, 325px]",
+    "CSS Transitions: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (0) should be [300px, 400px, 300px, 400px, 300px, 400px]",
+    "CSS Transitions: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.25) should be [350px, 450px, 400px, 425px, 375px, 475px]",
+    "CSS Transitions: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.5) should be [400px, 500px, 500px, 450px, 450px, 550px]",
+    "CSS Transitions: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.75) should be [450px, 550px, 600px, 475px, 525px, 625px]",
+    "CSS Transitions: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (1) should be [500px, 600px, 700px, 500px, 600px, 700px]",
+    "CSS Transitions: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (1.25) should be [550px, 650px, 800px, 525px, 675px, 775px]",
+    "CSS Transitions: property \u003cbackground-position-y\u003e from neutral to [80px] at (-0.25) should be [30px]",
+    "CSS Transitions: property \u003cbackground-position-y\u003e from neutral to [80px] at (0) should be [40px]",
+    "CSS Transitions: property \u003cbackground-position-y\u003e from neutral to [80px] at (0.25) should be [50px]",
+    "CSS Transitions: property \u003cbackground-position-y\u003e from neutral to [80px] at (0.5) should be [60px]",
+    "CSS Transitions: property \u003cbackground-position-y\u003e from neutral to [80px] at (0.75) should be [70px]",
+    "CSS Transitions: property \u003cbackground-position-y\u003e from neutral to [80px] at (1.25) should be [90px]",
+    "Web Animations: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (-0.25) should be [250px, 350px, 200px, 375px, 225px, 325px]",
+    "Web Animations: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (0) should be [300px, 400px, 300px, 400px, 300px, 400px]",
+    "Web Animations: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.25) should be [350px, 450px, 400px, 425px, 375px, 475px]",
+    "Web Animations: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.5) should be [400px, 500px, 500px, 450px, 450px, 550px]",
+    "Web Animations: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (0.75) should be [450px, 550px, 600px, 475px, 525px, 625px]",
+    "Web Animations: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (1) should be [500px, 600px, 700px, 500px, 600px, 700px]",
+    "Web Animations: property \u003cbackground-position-y\u003e from [300px, 400px] to [500px, 600px, 700px] at (1.25) should be [550px, 650px, 800px, 525px, 675px, 775px]"
+   ]
+  },
+  "/css/css-backgrounds/animations/background-size-composition.html": {
+   "fail_others": true,
+   "pass": [
+    "Compositing CSS Animations: property \u003cbackground-size\u003e underlying [40px 40px] from add [60px 60px] to replace [200px 200px] at (1) should be [200px 200px]",
+    "Compositing CSS Animations: property \u003cbackground-size\u003e underlying [40px 40px] from replace [100px 100px] to add [160px 160px] at (0) should be [100px 100px]",
+    "Compositing CSS Animations: property \u003cbackground-size\u003e underlying [auto 100px, contain] from add [[object Object]] to replace [auto 200px, contain] at (-0.25) should be [auto 75px, contain]",
+    "Compositing CSS Animations: property \u003cbackground-size\u003e underlying [auto 100px, contain] from add [[object Object]] to replace [auto 200px, contain] at (0) should be [auto 100px, contain]",
+    "Compositing CSS Animations: property \u003cbackground-size\u003e underlying [auto 100px, contain] from add [[object Object]] to replace [auto 200px, contain] at (0.25) should be [auto 125px, contain]",
+    "Compositing CSS Animations: property \u003cbackground-size\u003e underlying [auto 100px, contain] from add [[object Object]] to replace [auto 200px, contain] at (0.5) should be [auto 150px, contain]",
+    "Compositing CSS Animations: property \u003cbackground-size\u003e underlying [auto 100px, contain] from add [[object Object]] to replace [auto 200px, contain] at (0.75) should be [auto 175px, contain]",
+    "Compositing CSS Animations: property \u003cbackground-size\u003e underlying [auto 100px, contain] from add [[object Object]] to replace [auto 200px, contain] at (1) should be [auto 200px, contain]",
+    "Compositing CSS Animations: property \u003cbackground-size\u003e underlying [auto 100px, contain] from add [[object Object]] to replace [auto 200px, contain] at (1.25) should be [auto 225px, contain]",
+    "Compositing CSS Animations: property \u003cbackground-size\u003e underlying [auto, contain] from add [100px 150px] to replace [200px 250px] at (-0.25) should be [75px 125px]",
+    "Compositing CSS Animations: property \u003cbackground-size\u003e underlying [auto, contain] from add [100px 150px] to replace [200px 250px] at (0) should be [100px 150px]",
+    "Compositing CSS Animations: property \u003cbackground-size\u003e underlying [auto, contain] from add [100px 150px] to replace [200px 250px] at (0.25) should be [125px 175px]",
+    "Compositing CSS Animations: property \u003cbackground-size\u003e underlying [auto, contain] from add [100px 150px] to replace [200px 250px] at (0.5) should be [150px 200px]",
+    "Compositing CSS Animations: property \u003cbackground-size\u003e underlying [auto, contain] from add [100px 150px] to replace [200px 250px] at (0.75) should be [175px 225px]",
+    "Compositing CSS Animations: property \u003cbackground-size\u003e underlying [auto, contain] from add [100px 150px] to replace [200px 250px] at (1) should be [200px 250px]",
+    "Compositing CSS Animations: property \u003cbackground-size\u003e underlying [auto, contain] from add [100px 150px] to replace [200px 250px] at (1.25) should be [225px 275px]",
+    "Compositing Web Animations: property \u003cbackground-size\u003e underlying [40px 40px] from add [60px 60px] to replace [200px 200px] at (1) should be [200px 200px]",
+    "Compositing Web Animations: property \u003cbackground-size\u003e underlying [40px 40px] from replace [100px 100px] to add [160px 160px] at (0) should be [100px 100px]",
+    "Compositing Web Animations: property \u003cbackground-size\u003e underlying [auto 100px, contain] from add [[object Object]] to replace [auto 200px, contain] at (-0.25) should be [auto 75px, contain]",
+    "Compositing Web Animations: property \u003cbackground-size\u003e underlying [auto 100px, contain] from add [[object Object]] to replace [auto 200px, contain] at (0) should be [auto 100px, contain]",
+    "Compositing Web Animations: property \u003cbackground-size\u003e underlying [auto 100px, contain] from add [[object Object]] to replace [auto 200px, contain] at (0.25) should be [auto 125px, contain]",
+    "Compositing Web Animations: property \u003cbackground-size\u003e underlying [auto 100px, contain] from add [[object Object]] to replace [auto 200px, contain] at (0.5) should be [auto 150px, contain]",
+    "Compositing Web Animations: property \u003cbackground-size\u003e underlying [auto 100px, contain] from add [[object Object]] to replace [auto 200px, contain] at (0.75) should be [auto 175px, contain]",
+    "Compositing Web Animations: property \u003cbackground-size\u003e underlying [auto 100px, contain] from add [[object Object]] to replace [auto 200px, contain] at (1) should be [auto 200px, contain]",
+    "Compositing Web Animations: property \u003cbackground-size\u003e underlying [auto 100px, contain] from add [[object Object]] to replace [auto 200px, contain] at (1.25) should be [auto 225px, contain]",
+    "Compositing Web Animations: property \u003cbackground-size\u003e underlying [auto, contain] from add [100px 150px] to replace [200px 250px] at (-0.25) should be [75px 125px]",
+    "Compositing Web Animations: property \u003cbackground-size\u003e underlying [auto, contain] from add [100px 150px] to replace [200px 250px] at (0) should be [100px 150px]",
+    "Compositing Web Animations: property \u003cbackground-size\u003e underlying [auto, contain] from add [100px 150px] to replace [200px 250px] at (0.25) should be [125px 175px]",
+    "Compositing Web Animations: property \u003cbackground-size\u003e underlying [auto, contain] from add [100px 150px] to replace [200px 250px] at (0.5) should be [150px 200px]",
+    "Compositing Web Animations: property \u003cbackground-size\u003e underlying [auto, contain] from add [100px 150px] to replace [200px 250px] at (0.75) should be [175px 225px]",
+    "Compositing Web Animations: property \u003cbackground-size\u003e underlying [auto, contain] from add [100px 150px] to replace [200px 250px] at (1) should be [200px 250px]",
+    "Compositing Web Animations: property \u003cbackground-size\u003e underlying [auto, contain] from add [100px 150px] to replace [200px 250px] at (1.25) should be [225px 275px]"
+   ]
+  },
+  "/css/css-backgrounds/animations/background-size-interpolation.html": {
+   "fail": [
+    "CSS Animations: property \u003cbackground-size\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [20px 20px, 40px 40px, 60px 60px, 100px 100px] at (-0.25) should be [ 0px  0px,  0px  0px,  0px  0px,   0px   0px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (-0.25) should be [ 0px  0px, 80px   0px, 0px   0px, 90px  0px,   0px   0px, 100px   0px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (0) should be [ 0px  0px, 80px   0px, 0px   0px, 80px  0px,   0px   0px,  80px   0px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (0.25) should be [10px 10px, 80px  20px, 0px  20px, 70px 10px,  20px  20px,  60px  20px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (0.5) should be [20px 20px, 80px  40px, 0px  40px, 60px 20px,  40px  40px,  40px  40px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (0.75) should be [30px 30px, 80px  60px, 0px  60px, 50px 30px,  60px  60px,  20px  60px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (1) should be [40px 40px, 80px  80px, 0px  80px, 40px 40px,  80px  80px,   0px  80px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (1.25) should be [50px 50px, 80px 100px, 0px 100px, 30px 50px, 100px 100px,   0px 100px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [0px 0px] to [80px 80px] at (-0.25) should be [  0px   0px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [0px auto, 0px 0px, contain, cover] to [40px auto, 40px 40px, contain, cover] at (-0.25) should be [ 0px auto,  0px  0px, contain, cover]",
+    "CSS Animations: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (-0.3) should be [0px auto, 0px 0px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.3) should be [0px auto, 0px 0px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.5) should be [auto 40px, 40px 40px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.6) should be [auto 40px, 40px 40px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (1.5) should be [auto 40px, 40px 40px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [0px] to [80px] at (-0.25) should be [  0px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (-0.25) should be [120px 120px, 125px 125px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (0) should be [100px 100px, 100px 100px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (0.25) should be [ 80px  80px,  75px  75px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (0.5) should be [ 60px  60px,  50px  50px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (0.75) should be [ 40px  40px,  25px  25px]",
+    "CSS Animations: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (1.25) should be [  0px   0px,   0px   0px]",
+    "CSS Animations: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (-0.25) should be [ 7.5px 7.5px , 12.5px 12.5px]",
+    "CSS Animations: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (0) should be [10.0px 10.0px, 10.0px 10.0px]",
+    "CSS Animations: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (0.25) should be [12.5px 12.5px,  7.5px  7.5px]",
+    "CSS Animations: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (0.5) should be [15.0px 15.0px,  5.0px  5.0px]",
+    "CSS Animations: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (0.75) should be [17.5px 17.5px,  2.5px  2.5px]",
+    "CSS Animations: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (1.25) should be [22.5px 22.5px,  0.0px  0.0px]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (-0.3) should be [0px auto, 0px 0px]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.3) should be [0px auto, 0px 0px]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.5) should be [auto 40px, 40px 40px]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.6) should be [auto 40px, 40px 40px]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (1.5) should be [auto 40px, 40px 40px]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (-0.3) should be [0px auto, 0px 0px]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.3) should be [0px auto, 0px 0px]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.5) should be [auto 40px, 40px 40px]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.6) should be [auto 40px, 40px 40px]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (1.5) should be [auto 40px, 40px 40px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [20px 20px, 40px 40px, 60px 60px, 100px 100px] at (-0.25) should be [ 0px  0px,  0px  0px,  0px  0px,   0px   0px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px 0px, 0px 0px, contain, cover] to [40px 40px, 40px 40px, cover, contain] at (-0.3) should be [40px 40px, 40px 40px, cover, contain]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px 0px, 0px 0px, contain, cover] to [40px 40px, 40px 40px, cover, contain] at (0) should be [40px 40px, 40px 40px, cover, contain]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px 0px, 0px 0px, contain, cover] to [40px 40px, 40px 40px, cover, contain] at (0.3) should be [40px 40px, 40px 40px, cover, contain]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (-0.25) should be [ 0px  0px, 80px   0px, 0px   0px, 90px  0px,   0px   0px, 100px   0px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (0) should be [ 0px  0px, 80px   0px, 0px   0px, 80px  0px,   0px   0px,  80px   0px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (0.25) should be [10px 10px, 80px  20px, 0px  20px, 70px 10px,  20px  20px,  60px  20px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (0.5) should be [20px 20px, 80px  40px, 0px  40px, 60px 20px,  40px  40px,  40px  40px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (0.75) should be [30px 30px, 80px  60px, 0px  60px, 50px 30px,  60px  60px,  20px  60px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (1) should be [40px 40px, 80px  80px, 0px  80px, 40px 40px,  80px  80px,   0px  80px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (1.25) should be [50px 50px, 80px 100px, 0px 100px, 30px 50px, 100px 100px,   0px 100px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px 0px] to [80px 80px] at (-0.25) should be [  0px   0px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px auto, 0px 0px, contain, cover] to [40px auto, 40px 40px, contain, cover] at (-0.25) should be [ 0px auto,  0px  0px, contain, cover]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (-0.3) should be [auto 40px, 40px 40px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0) should be [auto 40px, 40px 40px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.3) should be [auto 40px, 40px 40px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.5) should be [auto 40px, 40px 40px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.6) should be [auto 40px, 40px 40px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (1.5) should be [auto 40px, 40px 40px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [0px] to [80px] at (-0.25) should be [  0px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (-0.25) should be [120px 120px, 125px 125px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (0) should be [100px 100px, 100px 100px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (0.25) should be [ 80px  80px,  75px  75px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (0.5) should be [ 60px  60px,  50px  50px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (0.75) should be [ 40px  40px,  25px  25px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (1.25) should be [  0px   0px,   0px   0px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [initial] to [20px 20px, 0px 0px] at (-0.3) should be [20px 20px, 0px 0px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [initial] to [20px 20px, 0px 0px] at (0) should be [20px 20px, 0px 0px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [initial] to [20px 20px, 0px 0px] at (0.3) should be [20px 20px, 0px 0px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [unset] to [20px 20px, 0px 0px] at (-0.3) should be [20px 20px, 0px 0px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [unset] to [20px 20px, 0px 0px] at (0) should be [20px 20px, 0px 0px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from [unset] to [20px 20px, 0px 0px] at (0.3) should be [20px 20px, 0px 0px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (-0.25) should be [ 7.5px 7.5px , 12.5px 12.5px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (0) should be [10.0px 10.0px, 10.0px 10.0px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (0.25) should be [12.5px 12.5px,  7.5px  7.5px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (0.5) should be [15.0px 15.0px,  5.0px  5.0px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (0.75) should be [17.5px 17.5px,  2.5px  2.5px]",
+    "CSS Transitions with transition: all: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (1.25) should be [22.5px 22.5px,  0.0px  0.0px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [20px 20px, 40px 40px, 60px 60px, 100px 100px] at (-0.25) should be [ 0px  0px,  0px  0px,  0px  0px,   0px   0px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px 0px, 0px 0px, contain, cover] to [40px 40px, 40px 40px, cover, contain] at (-0.3) should be [40px 40px, 40px 40px, cover, contain]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px 0px, 0px 0px, contain, cover] to [40px 40px, 40px 40px, cover, contain] at (0) should be [40px 40px, 40px 40px, cover, contain]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px 0px, 0px 0px, contain, cover] to [40px 40px, 40px 40px, cover, contain] at (0.3) should be [40px 40px, 40px 40px, cover, contain]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (-0.25) should be [ 0px  0px, 80px   0px, 0px   0px, 90px  0px,   0px   0px, 100px   0px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (0) should be [ 0px  0px, 80px   0px, 0px   0px, 80px  0px,   0px   0px,  80px   0px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (0.25) should be [10px 10px, 80px  20px, 0px  20px, 70px 10px,  20px  20px,  60px  20px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (0.5) should be [20px 20px, 80px  40px, 0px  40px, 60px 20px,  40px  40px,  40px  40px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (0.75) should be [30px 30px, 80px  60px, 0px  60px, 50px 30px,  60px  60px,  20px  60px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (1) should be [40px 40px, 80px  80px, 0px  80px, 40px 40px,  80px  80px,   0px  80px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (1.25) should be [50px 50px, 80px 100px, 0px 100px, 30px 50px, 100px 100px,   0px 100px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px 0px] to [80px 80px] at (-0.25) should be [  0px   0px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px auto, 0px 0px, contain, cover] to [40px auto, 40px 40px, contain, cover] at (-0.25) should be [ 0px auto,  0px  0px, contain, cover]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (-0.3) should be [auto 40px, 40px 40px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0) should be [auto 40px, 40px 40px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.3) should be [auto 40px, 40px 40px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.5) should be [auto 40px, 40px 40px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.6) should be [auto 40px, 40px 40px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (1.5) should be [auto 40px, 40px 40px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [0px] to [80px] at (-0.25) should be [  0px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (-0.25) should be [120px 120px, 125px 125px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (0) should be [100px 100px, 100px 100px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (0.25) should be [ 80px  80px,  75px  75px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (0.5) should be [ 60px  60px,  50px  50px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (0.75) should be [ 40px  40px,  25px  25px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (1.25) should be [  0px   0px,   0px   0px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [initial] to [20px 20px, 0px 0px] at (-0.3) should be [20px 20px, 0px 0px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [initial] to [20px 20px, 0px 0px] at (0) should be [20px 20px, 0px 0px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [initial] to [20px 20px, 0px 0px] at (0.3) should be [20px 20px, 0px 0px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [unset] to [20px 20px, 0px 0px] at (-0.3) should be [20px 20px, 0px 0px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [unset] to [20px 20px, 0px 0px] at (0) should be [20px 20px, 0px 0px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from [unset] to [20px 20px, 0px 0px] at (0.3) should be [20px 20px, 0px 0px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (-0.25) should be [ 7.5px 7.5px , 12.5px 12.5px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (0) should be [10.0px 10.0px, 10.0px 10.0px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (0.25) should be [12.5px 12.5px,  7.5px  7.5px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (0.5) should be [15.0px 15.0px,  5.0px  5.0px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (0.75) should be [17.5px 17.5px,  2.5px  2.5px]",
+    "CSS Transitions: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (1.25) should be [22.5px 22.5px,  0.0px  0.0px]",
+    "Web Animations: property \u003cbackground-size\u003e from [0px 0px, 0px 0px, 0px 0px, 0px 0px] to [20px 20px, 40px 40px, 60px 60px, 100px 100px] at (-0.25) should be [ 0px  0px,  0px  0px,  0px  0px,   0px   0px]",
+    "Web Animations: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (-0.25) should be [ 0px  0px, 80px   0px, 0px   0px, 90px  0px,   0px   0px, 100px   0px]",
+    "Web Animations: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (0) should be [ 0px  0px, 80px   0px, 0px   0px, 80px  0px,   0px   0px,  80px   0px]",
+    "Web Animations: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (0.25) should be [10px 10px, 80px  20px, 0px  20px, 70px 10px,  20px  20px,  60px  20px]",
+    "Web Animations: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (0.5) should be [20px 20px, 80px  40px, 0px  40px, 60px 20px,  40px  40px,  40px  40px]",
+    "Web Animations: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (0.75) should be [30px 30px, 80px  60px, 0px  60px, 50px 30px,  60px  60px,  20px  60px]",
+    "Web Animations: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (1) should be [40px 40px, 80px  80px, 0px  80px, 40px 40px,  80px  80px,   0px  80px]",
+    "Web Animations: property \u003cbackground-size\u003e from [0px 0px, 80px 0px] to [40px 40px, 80px 80px, 0px 80px] at (1.25) should be [50px 50px, 80px 100px, 0px 100px, 30px 50px, 100px 100px,   0px 100px]",
+    "Web Animations: property \u003cbackground-size\u003e from [0px 0px] to [80px 80px] at (-0.25) should be [  0px   0px]",
+    "Web Animations: property \u003cbackground-size\u003e from [0px auto, 0px 0px, contain, cover] to [40px auto, 40px 40px, contain, cover] at (-0.25) should be [ 0px auto,  0px  0px, contain, cover]",
+    "Web Animations: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (-0.3) should be [0px auto, 0px 0px]",
+    "Web Animations: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.3) should be [0px auto, 0px 0px]",
+    "Web Animations: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.5) should be [auto 40px, 40px 40px]",
+    "Web Animations: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (0.6) should be [auto 40px, 40px 40px]",
+    "Web Animations: property \u003cbackground-size\u003e from [0px auto, 0px 0px] to [auto 40px, 40px 40px] at (1.5) should be [auto 40px, 40px 40px]",
+    "Web Animations: property \u003cbackground-size\u003e from [0px] to [80px] at (-0.25) should be [  0px]",
+    "Web Animations: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (-0.25) should be [120px 120px, 125px 125px]",
+    "Web Animations: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (0) should be [100px 100px, 100px 100px]",
+    "Web Animations: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (0.25) should be [ 80px  80px,  75px  75px]",
+    "Web Animations: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (0.5) should be [ 60px  60px,  50px  50px]",
+    "Web Animations: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (0.75) should be [ 40px  40px,  25px  25px]",
+    "Web Animations: property \u003cbackground-size\u003e from [inherit] to [20px 20px, 0px 0px] at (1.25) should be [  0px   0px,   0px   0px]",
+    "Web Animations: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (-0.25) should be [ 7.5px 7.5px , 12.5px 12.5px]",
+    "Web Animations: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (0) should be [10.0px 10.0px, 10.0px 10.0px]",
+    "Web Animations: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (0.25) should be [12.5px 12.5px,  7.5px  7.5px]",
+    "Web Animations: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (0.5) should be [15.0px 15.0px,  5.0px  5.0px]",
+    "Web Animations: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (0.75) should be [17.5px 17.5px,  2.5px  2.5px]",
+    "Web Animations: property \u003cbackground-size\u003e from neutral to [20px 20px, 0px 0px] at (1.25) should be [22.5px 22.5px,  0.0px  0.0px]"
+   ]
+  },
+  "/css/css-backgrounds/animations/box-shadow-composition.html": {
+   "fail_others": true,
+   "pass": [
+    "Compositing CSS Animations: property \u003cbox-shadow\u003e underlying [undefined] from replace [rgb(100, 100, 100) 10px 20px 30px 40px] to add [rgb(200, 200, 200) 20px 40px 60px 80px] at (-0.3) should be [rgb(70, 70, 70 ) 7px 14px 21px 28px]",
+    "Compositing CSS Animations: property \u003cbox-shadow\u003e underlying [undefined] from replace [rgb(100, 100, 100) 10px 20px 30px 40px] to add [rgb(200, 200, 200) 20px 40px 60px 80px] at (0) should be [rgb(100, 100, 100) 10px 20px 30px 40px]",
+    "Compositing CSS Animations: property \u003cbox-shadow\u003e underlying [undefined] from replace [rgb(100, 100, 100) 10px 20px 30px 40px] to add [rgb(200, 200, 200) 20px 40px 60px 80px] at (0.5) should be [rgb(150, 150, 150) 15px 30px 45px 60px]",
+    "Compositing CSS Animations: property \u003cbox-shadow\u003e underlying [undefined] from replace [rgb(100, 100, 100) 10px 20px 30px 40px] to add [rgb(200, 200, 200) 20px 40px 60px 80px] at (1) should be [rgb(200, 200, 200) 20px 40px 60px 80px]",
+    "Compositing CSS Animations: property \u003cbox-shadow\u003e underlying [undefined] from replace [rgb(100, 100, 100) 10px 20px 30px 40px] to add [rgb(200, 200, 200) 20px 40px 60px 80px] at (1.5) should be [rgb(250, 250, 250) 25px 50px 75px 100px]",
+    "Compositing Web Animations: property \u003cbox-shadow\u003e underlying [undefined] from replace [rgb(100, 100, 100) 10px 20px 30px 40px] to add [rgb(200, 200, 200) 20px 40px 60px 80px] at (-0.3) should be [rgb(70, 70, 70 ) 7px 14px 21px 28px]",
+    "Compositing Web Animations: property \u003cbox-shadow\u003e underlying [undefined] from replace [rgb(100, 100, 100) 10px 20px 30px 40px] to add [rgb(200, 200, 200) 20px 40px 60px 80px] at (0) should be [rgb(100, 100, 100) 10px 20px 30px 40px]",
+    "Compositing Web Animations: property \u003cbox-shadow\u003e underlying [undefined] from replace [rgb(100, 100, 100) 10px 20px 30px 40px] to add [rgb(200, 200, 200) 20px 40px 60px 80px] at (0.5) should be [rgb(150, 150, 150) 15px 30px 45px 60px]",
+    "Compositing Web Animations: property \u003cbox-shadow\u003e underlying [undefined] from replace [rgb(100, 100, 100) 10px 20px 30px 40px] to add [rgb(200, 200, 200) 20px 40px 60px 80px] at (1) should be [rgb(200, 200, 200) 20px 40px 60px 80px]",
+    "Compositing Web Animations: property \u003cbox-shadow\u003e underlying [undefined] from replace [rgb(100, 100, 100) 10px 20px 30px 40px] to add [rgb(200, 200, 200) 20px 40px 60px 80px] at (1.5) should be [rgb(250, 250, 250) 25px 50px 75px 100px]"
+   ]
+  },
+  "/css/css-backgrounds/animations/box-shadow-interpolation.html": {
+   "fail": [
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (-0.3) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0.3) should be [10px 10px 10px 10px oklab(0.3 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0.6) should be [10px 10px 10px 10px oklab(0.6 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (1) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (1.5) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (-0.3) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (0) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (0.3) should be [10px 10px 10px 10px oklab(0.3 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (0.6) should be [10px 10px 10px 10px oklab(0.6 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (1) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (1.5) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (-0.3) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0.3) should be [10px 10px 10px 10px oklab(0.3 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0.6) should be [10px 10px 10px 10px oklab(0.6 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (1) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (1.5) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 20px rgba(255, 255, 0, 0.5), inset 5px 10em #008000] to [none] at (-0.3) should be [rgba(255, 255, 0, 0.65) 13px 26px 0px 0px, rgb(0, 166, 0) 6.5px 39px 0px 0px inset]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [10px 20px rgba(255, 255, 0, 0.5), inset 5px 10em #008000] to [none] at (1.5) should be [rgba(0, 0, 0, 0) -5px -10px 0px 0px, rgba(0, 0, 0, 0) -2.5px -15px 0px 0px inset]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [15px 10px 5px 6px black inset] to [-15px -10px 25px -4px orange inset] at (0.3) should be [rgb(77, 50, 0) 6px 4px 11px 3px inset]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [15px 10px 5px 6px black inset] to [-15px -10px 25px -4px orange inset] at (1.5) should be [rgb(255, 248, 0) -30px -20px 35px -9px inset]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [15px 10px 5px 6px black] to [-15px -10px 25px -4px orange] at (0.3) should be [rgb(77, 50, 0) 6px 4px 11px 3px]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [15px 10px 5px 6px black] to [-15px -10px 25px -4px orange] at (1.5) should be [rgb(255, 248, 0) -30px -20px 35px -9px]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [black 15px 10px 5px 6px] to [orange -15px -10px 25px -4px] at (0.3) should be [rgb(77, 50, 0) 6px 4px 11px 3px]",
+    "CSS Animations: property \u003cbox-shadow\u003e from [black 15px 10px 5px 6px] to [orange -15px -10px 25px -4px] at (1.5) should be [rgb(255, 248, 0) -30px -20px 35px -9px]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (-0.3) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0.3) should be [10px 10px 10px 10px oklab(0.3 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0.6) should be [10px 10px 10px 10px oklab(0.6 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (1) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (1.5) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (-0.3) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (0) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (0.3) should be [10px 10px 10px 10px oklab(0.3 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (0.6) should be [10px 10px 10px 10px oklab(0.6 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (1) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (1.5) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (-0.3) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0.3) should be [10px 10px 10px 10px oklab(0.3 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0.6) should be [10px 10px 10px 10px oklab(0.6 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (1) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (1.5) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 20px rgba(255, 255, 0, 0.5), inset 5px 10em #008000] to [none] at (-0.3) should be [rgba(255, 255, 0, 0.65) 13px 26px 0px 0px, rgb(0, 166, 0) 6.5px 39px 0px 0px inset]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 20px rgba(255, 255, 0, 0.5), inset 5px 10em #008000] to [none] at (1.5) should be [rgba(0, 0, 0, 0) -5px -10px 0px 0px, rgba(0, 0, 0, 0) -2.5px -15px 0px 0px inset]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 20px yellow, 5px 10px green] to [inset 5px 10px green, 15px 20px blue] at (-0.3) should be [inset 5px 10px green, 15px 20px blue]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 20px yellow, 5px 10px green] to [inset 5px 10px green, 15px 20px blue] at (0) should be [inset 5px 10px green, 15px 20px blue]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [10px 20px yellow, 5px 10px green] to [inset 5px 10px green, 15px 20px blue] at (0.3) should be [inset 5px 10px green, 15px 20px blue]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [15px 10px 5px 6px black inset] to [-15px -10px 25px -4px orange inset] at (0.3) should be [rgb(77, 50, 0) 6px 4px 11px 3px inset]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [15px 10px 5px 6px black inset] to [-15px -10px 25px -4px orange inset] at (1.5) should be [rgb(255, 248, 0) -30px -20px 35px -9px inset]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [15px 10px 5px 6px black] to [-15px -10px 25px -4px orange] at (0.3) should be [rgb(77, 50, 0) 6px 4px 11px 3px]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [15px 10px 5px 6px black] to [-15px -10px 25px -4px orange] at (1.5) should be [rgb(255, 248, 0) -30px -20px 35px -9px]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [black 15px 10px 5px 6px] to [orange -15px -10px 25px -4px] at (0.3) should be [rgb(77, 50, 0) 6px 4px 11px 3px]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from [black 15px 10px 5px 6px] to [orange -15px -10px 25px -4px] at (1.5) should be [rgb(255, 248, 0) -30px -20px 35px -9px]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from neutral to [20px 20px 20px 20px black] at (-0.3) should be [rgb(0, 0, 0) 7px 33px 7px 33px]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from neutral to [20px 20px 20px 20px black] at (0) should be [rgb(0, 0, 0) 10px 30px 10px 30px]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from neutral to [20px 20px 20px 20px black] at (0.3) should be [rgb(0, 0, 0) 13px 27px 13px 27px]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from neutral to [20px 20px 20px 20px black] at (0.6) should be [rgb(0, 0, 0) 16px 24px 16px 24px]",
+    "CSS Transitions with transition: all: property \u003cbox-shadow\u003e from neutral to [20px 20px 20px 20px black] at (1.5) should be [rgb(0, 0, 0) 25px 15px 25px 15px]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (-0.3) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0.3) should be [10px 10px 10px 10px oklab(0.3 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0.6) should be [10px 10px 10px 10px oklab(0.6 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (1) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (1.5) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (-0.3) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (0) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (0.3) should be [10px 10px 10px 10px oklab(0.3 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (0.6) should be [10px 10px 10px 10px oklab(0.6 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (1) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (1.5) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (-0.3) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0.3) should be [10px 10px 10px 10px oklab(0.3 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0.6) should be [10px 10px 10px 10px oklab(0.6 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (1) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (1.5) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 20px rgba(255, 255, 0, 0.5), inset 5px 10em #008000] to [none] at (-0.3) should be [rgba(255, 255, 0, 0.65) 13px 26px 0px 0px, rgb(0, 166, 0) 6.5px 39px 0px 0px inset]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 20px rgba(255, 255, 0, 0.5), inset 5px 10em #008000] to [none] at (1.5) should be [rgba(0, 0, 0, 0) -5px -10px 0px 0px, rgba(0, 0, 0, 0) -2.5px -15px 0px 0px inset]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 20px yellow, 5px 10px green] to [inset 5px 10px green, 15px 20px blue] at (-0.3) should be [inset 5px 10px green, 15px 20px blue]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 20px yellow, 5px 10px green] to [inset 5px 10px green, 15px 20px blue] at (0) should be [inset 5px 10px green, 15px 20px blue]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [10px 20px yellow, 5px 10px green] to [inset 5px 10px green, 15px 20px blue] at (0.3) should be [inset 5px 10px green, 15px 20px blue]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [15px 10px 5px 6px black inset] to [-15px -10px 25px -4px orange inset] at (0.3) should be [rgb(77, 50, 0) 6px 4px 11px 3px inset]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [15px 10px 5px 6px black inset] to [-15px -10px 25px -4px orange inset] at (1.5) should be [rgb(255, 248, 0) -30px -20px 35px -9px inset]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [15px 10px 5px 6px black] to [-15px -10px 25px -4px orange] at (0.3) should be [rgb(77, 50, 0) 6px 4px 11px 3px]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [15px 10px 5px 6px black] to [-15px -10px 25px -4px orange] at (1.5) should be [rgb(255, 248, 0) -30px -20px 35px -9px]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [black 15px 10px 5px 6px] to [orange -15px -10px 25px -4px] at (0.3) should be [rgb(77, 50, 0) 6px 4px 11px 3px]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from [black 15px 10px 5px 6px] to [orange -15px -10px 25px -4px] at (1.5) should be [rgb(255, 248, 0) -30px -20px 35px -9px]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from neutral to [20px 20px 20px 20px black] at (-0.3) should be [rgb(0, 0, 0) 7px 33px 7px 33px]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from neutral to [20px 20px 20px 20px black] at (0) should be [rgb(0, 0, 0) 10px 30px 10px 30px]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from neutral to [20px 20px 20px 20px black] at (0.3) should be [rgb(0, 0, 0) 13px 27px 13px 27px]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from neutral to [20px 20px 20px 20px black] at (0.6) should be [rgb(0, 0, 0) 16px 24px 16px 24px]",
+    "CSS Transitions: property \u003cbox-shadow\u003e from neutral to [20px 20px 20px 20px black] at (1.5) should be [rgb(0, 0, 0) 25px 15px 25px 15px]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (-0.3) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0.3) should be [10px 10px 10px 10px oklab(0.3 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0.6) should be [10px 10px 10px 10px oklab(0.6 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (1) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (1.5) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (-0.3) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (0) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (0.3) should be [10px 10px 10px 10px oklab(0.3 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (0.6) should be [10px 10px 10px 10px oklab(0.6 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (1) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px color(srgb 0 0 0)] to [10px 10px 10px 10px rgb(255 255 255)] at (1.5) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (-0.3) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0) should be [10px 10px 10px 10px oklab(0 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0.3) should be [10px 10px 10px 10px oklab(0.3 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (0.6) should be [10px 10px 10px 10px oklab(0.6 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (1) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 10px 10px 10px rgb(0 0 0)] to [10px 10px 10px 10px color(srgb 1 1 1)] at (1.5) should be [10px 10px 10px 10px oklab(1 0 0)]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 20px rgba(255, 255, 0, 0.5), inset 5px 10em #008000] to [none] at (-0.3) should be [rgba(255, 255, 0, 0.65) 13px 26px 0px 0px, rgb(0, 166, 0) 6.5px 39px 0px 0px inset]",
+    "Web Animations: property \u003cbox-shadow\u003e from [10px 20px rgba(255, 255, 0, 0.5), inset 5px 10em #008000] to [none] at (1.5) should be [rgba(0, 0, 0, 0) -5px -10px 0px 0px, rgba(0, 0, 0, 0) -2.5px -15px 0px 0px inset]"
+   ]
+  },
+  "/css/css-backgrounds/animations/discrete-no-interpolation.html": {
+   "fail": [
+    "CSS Animations: property \u003cborder-image-repeat\u003e from [initial] to [round] at (-0.3) should be [initial]",
+    "CSS Animations: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0) should be [initial]",
+    "CSS Animations: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.3) should be [initial]",
+    "CSS Animations: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.5) should be [round]",
+    "CSS Animations: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.6) should be [round]",
+    "CSS Animations: property \u003cborder-image-repeat\u003e from [initial] to [round] at (1) should be [round]",
+    "CSS Animations: property \u003cborder-image-repeat\u003e from [initial] to [round] at (1.5) should be [round]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cbackground-attachment\u003e from [initial] to [fixed] at (-0.3) should be [initial]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cbackground-attachment\u003e from [initial] to [fixed] at (0) should be [initial]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cbackground-attachment\u003e from [initial] to [fixed] at (0.3) should be [initial]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cborder-image-repeat\u003e from [initial] to [round] at (-0.3) should be [initial]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0) should be [initial]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.3) should be [initial]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.5) should be [round]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.6) should be [round]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cborder-image-repeat\u003e from [initial] to [round] at (1) should be [round]",
+    "CSS Transitions with transition-behavior:allow-discrete: property \u003cborder-image-repeat\u003e from [initial] to [round] at (1.5) should be [round]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-attachment\u003e from [initial] to [fixed] at (-0.3) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-attachment\u003e from [initial] to [fixed] at (0) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-attachment\u003e from [initial] to [fixed] at (0.3) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-blend-mode\u003e from [initial] to [overlay] at (-0.3) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-blend-mode\u003e from [initial] to [overlay] at (0) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-blend-mode\u003e from [initial] to [overlay] at (0.3) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-clip\u003e from [initial] to [content-box] at (-0.3) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-clip\u003e from [initial] to [content-box] at (0) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-clip\u003e from [initial] to [content-box] at (0.3) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-origin\u003e from [initial] to [border-box] at (-0.3) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-origin\u003e from [initial] to [border-box] at (0) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-origin\u003e from [initial] to [border-box] at (0.3) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-repeat\u003e from [initial] to [round] at (-0.3) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-repeat\u003e from [initial] to [round] at (0) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cbackground-repeat\u003e from [initial] to [round] at (0.3) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cborder-image-repeat\u003e from [initial] to [round] at (-0.3) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.3) should be [initial]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.5) should be [round]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.6) should be [round]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cborder-image-repeat\u003e from [initial] to [round] at (1) should be [round]",
+    "CSS Transitions with transition-property:all and transition-behavor:allow-discrete: property \u003cborder-image-repeat\u003e from [initial] to [round] at (1.5) should be [round]",
+    "CSS Transitions with transition: all: property \u003cborder-image-repeat\u003e from [initial] to [round] at (-0.3) should be [round]",
+    "CSS Transitions with transition: all: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0) should be [round]",
+    "CSS Transitions with transition: all: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.3) should be [round]",
+    "CSS Transitions with transition: all: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.5) should be [round]",
+    "CSS Transitions with transition: all: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.6) should be [round]",
+    "CSS Transitions with transition: all: property \u003cborder-image-repeat\u003e from [initial] to [round] at (1) should be [round]",
+    "CSS Transitions with transition: all: property \u003cborder-image-repeat\u003e from [initial] to [round] at (1.5) should be [round]",
+    "CSS Transitions: property \u003cborder-image-repeat\u003e from [initial] to [round] at (-0.3) should be [round]",
+    "CSS Transitions: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0) should be [round]",
+    "CSS Transitions: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.3) should be [round]",
+    "CSS Transitions: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.5) should be [round]",
+    "CSS Transitions: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.6) should be [round]",
+    "CSS Transitions: property \u003cborder-image-repeat\u003e from [initial] to [round] at (1) should be [round]",
+    "CSS Transitions: property \u003cborder-image-repeat\u003e from [initial] to [round] at (1.5) should be [round]",
+    "Web Animations: property \u003cborder-image-repeat\u003e from [initial] to [round] at (-0.3) should be [initial]",
+    "Web Animations: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0) should be [initial]",
+    "Web Animations: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.3) should be [initial]",
+    "Web Animations: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.5) should be [round]",
+    "Web Animations: property \u003cborder-image-repeat\u003e from [initial] to [round] at (0.6) should be [round]",
+    "Web Animations: property \u003cborder-image-repeat\u003e from [initial] to [round] at (1) should be [round]",
+    "Web Animations: property \u003cborder-image-repeat\u003e from [initial] to [round] at (1.5) should be [round]"
+   ]
+  },
+  "/css/css-backgrounds/background-332.html": {
+   "fail": [
+    "background_specified_size"
+   ]
+  },
+  "/css/css-backgrounds/background-334.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-350.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-353.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-backgrounds/background-attachment-fixed-block-002.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-backgrounds/background-attachment-fixed-inline-002.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-backgrounds/background-attachment-fixed-inline-scrolled.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-fixed-inside-transform-1.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-local-block-002.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-backgrounds/background-attachment-local-hidden.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-local-inline-002.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-backgrounds/background-attachment-local/attachment-local-clipping-color-1.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-local/attachment-local-clipping-color-3.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-local/attachment-local-clipping-color-4.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-local/attachment-local-clipping-color-6.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-local/attachment-local-clipping-image-1.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-local/attachment-local-clipping-image-2.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-local/attachment-local-clipping-image-3.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-local/attachment-local-clipping-image-4.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-local/attachment-local-clipping-image-5.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-local/attachment-local-clipping-image-6.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-local/attachment-local-positioning-2.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-local/attachment-local-positioning-3.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-local/attachment-local-positioning-4.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-attachment-local/attachment-local-positioning-5.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip-border-area-and-blend-mode.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip-content-box-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip-text-and-blend-mode.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-background-geometry.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-border-image.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-border-on-top.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-border-shape-background-position.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-border-shape-overflow.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-border-shape.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-box-decoration-break.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-complex-color.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-complex.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-corner-shape.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-double.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-inset.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-missing-border.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-multiple-backgrounds.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-on-body-not-propagated-to-root.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-rounded.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-solid.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-text-non-solid.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-area-text.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-border-shape-table-part-background.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-animated-text.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-background-table-cell.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-blend-mode.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-constrain-geometry.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-descendants.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-ellipsis.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-flex.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-fragmentation.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-inline-block-child.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-inline.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-multi-line.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-multiline-background-image.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-multiline-linebreak.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-on-body-not-propagated-to-root.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-on-body-scroll.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-out-of-flow-child.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-relative-child.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-scaled.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-stacking-context-child-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-stacking-context-child.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-text-decorations.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-clip/clip-text-text-emphasis.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-color-body-propagation-008.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-color-body-propagation-009.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-gradient-interpolation-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-gradient-interpolation-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-gradient-interpolation-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-gradient-subpixel-fills-area.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-image-007.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-image-centered-with-border-radius.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-image-cors-no-reload.html": {
+   "fail": [
+    "CORS image from variable doesn't cause re-downloads"
+   ]
+  },
+  "/css/css-backgrounds/background-image-first-letter.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-backgrounds/background-image-first-line.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/css-backgrounds/background-image-gradient-currentcolor-visited.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-origin/origin-border-box.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-origin/origin-border-box_with_radius.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-origin/origin-border-box_with_size.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-origin/origin-content-box_with_size.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-origin/origin-padding-box_with_radius.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-origin/origin-padding-box_with_size.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-position-calc-minmax-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-position-subpixel-at-border.tentative.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-position/subpixel-position-center.tentative.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-repeat-space-2.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-repeat-space-8.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-repeat/background-repeat-no-repeat.xht": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-repeat/background-repeat-repeat-x.xht": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-repeat/background-repeat-repeat-y.xht": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-repeat/background-repeat-space.xht": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-001.html": {
+   "fail": [
+    "background-size_length_auto",
+    "background-size_length_negative_zero",
+    "background-size_length_normal",
+    "background-size_length_positive_zero",
+    "background-size_length_zero",
+    "background-size_percentage_auto",
+    "background-size_percentage_max",
+    "background-size_percentage_min",
+    "background-size_percentage_normal"
+   ]
+  },
+  "/css/css-backgrounds/background-size-008.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-011.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-013.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-015.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-016.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-018.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-019.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-020.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-025.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-026.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-027.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-028.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-029.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-030.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-031.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-034.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-contain-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-contain-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-cover-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size-cover-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/background-size-cover-svg-view.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/background-size-cover-svg.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/background-size-vector-008.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/background-size-vector-014.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/background-size-vector-021.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/background-size-vector-022.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/background-size-vector-023.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/background-size-vector-024.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/background-size-vector-025.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/background-size-vector-026.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--auto--percent-width-nonpercent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--auto--percent-width-nonpercent-height.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--auto-32px--nonpercent-width-omitted-height.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--auto-32px--nonpercent-width-percent-height.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--contain--height.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--contain--nonpercent-width-omitted-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--contain--nonpercent-width-percent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--contain--omitted-width-nonpercent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--contain--omitted-width-omitted-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--contain--omitted-width-percent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--contain--percent-width-nonpercent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--contain--percent-width-omitted-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--contain--percent-width-percent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--contain--width.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--cover--nonpercent-width-omitted-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--cover--nonpercent-width-percent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--cover--omitted-width-nonpercent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--cover--omitted-width-omitted-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--cover--omitted-width-percent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--cover--percent-width-nonpercent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--cover--percent-width-omitted-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/tall--cover--percent-width-percent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--12px-auto--omitted-width-nonpercent-height.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--12px-auto--percent-width-nonpercent-height.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--auto--nonpercent-width-omitted-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--auto--nonpercent-width-omitted-height.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--auto--nonpercent-width-percent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--auto--nonpercent-width-percent-height.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--auto--omitted-width-nonpercent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--auto--omitted-width-nonpercent-height.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--auto--percent-width-nonpercent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--auto--percent-width-nonpercent-height.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--auto-32px--nonpercent-width-omitted-height.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--auto-32px--nonpercent-width-percent-height.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--contain--height.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--contain--nonpercent-width-omitted-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--contain--nonpercent-width-percent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--contain--omitted-width-nonpercent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--contain--omitted-width-omitted-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--contain--omitted-width-percent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--contain--percent-width-nonpercent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--contain--percent-width-omitted-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--contain--percent-width-percent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--contain--width.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--cover--nonpercent-width-omitted-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--cover--nonpercent-width-percent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--cover--omitted-width-nonpercent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--cover--omitted-width-omitted-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--cover--omitted-width-percent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--cover--percent-width-nonpercent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--cover--percent-width-omitted-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/background-size/vector/wide--cover--percent-width-percent-height-viewbox.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-029.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-039.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-040.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-041.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-042.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-border-radius-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-inset-without-border-radius.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-invalid-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-outset-without-border-radius-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-overlapping-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-000.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-generated.html?width=10\u0026height=10\u0026spread=70\u0026radius=100%": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-generated.html?width=200\u0026height=40\u0026spread=50\u0026radius=0%2050%%2050%": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-generated.html?width=200\u0026height=40\u0026spread=50\u0026radius=10%%2090%%205%%": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-generated.html?width=200\u0026height=40\u0026spread=50\u0026radius=100px%20/%2020px": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-generated.html?width=200\u0026height=40\u0026spread=50\u0026radius=20px%20/%204px": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-generated.html?width=250\u0026height=30\u0026spread=100\u0026radius=10px": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-generated.html?width=300\u0026height=50\u0026spread=30\u0026radius=15px": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-generated.html?width=300\u0026height=50\u0026spread=30\u0026radius=1px%201px%2049px%2049px": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-generated.html?width=300\u0026height=50\u0026spread=30\u0026radius=25px": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-generated.html?width=300\u0026height=50\u0026spread=30\u0026radius=50%": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-generated.html?width=300\u0026height=50\u0026spread=30\u0026radius=50%%2050%%201px%2050%": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-generated.html?width=300\u0026height=60\u0026spread=30\u0026radius=0px%200px%2030px%2030px": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-generated.html?width=300\u0026height=60\u0026spread=30\u0026radius=20px%2020px%2040px%2040px": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-generated.html?width=50\u0026height=50\u0026spread=50\u0026radius=0px": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-radius-generated.html?width=50\u0026height=50\u0026spread=50\u0026radius=1px": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow-table-row-display.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow/box-shadow-table-row-display.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow/slice-block-fragmentation-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow/slice-block-fragmentation-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow/slice-block-fragmentation-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow/slice-inline-fragmentation-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow/slice-inline-fragmentation-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/box-shadow/slice-inline-fragmentation-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/color-mix-currentcolor-background-repaint-parent.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/color-mix-currentcolor-background-repaint.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/color-mix-currentcolor-outline-repaint-parent.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/color-mix-currentcolor-outline-repaint.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/first-letter-space-not-selected.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/inheritance.sub.html": {
+   "fail": [
+    "Property border-bottom-width has initial value 3px",
+    "Property border-left-width has initial value 3px",
+    "Property border-right-width has initial value 3px",
+    "Property border-top-width has initial value 3px"
+   ]
+  },
+  "/css/css-backgrounds/linear-gradient-currentcolor-first-line.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/local-attachment-content-box-scroll.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/local-attachment-flex-column-reverse-scroll.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/local-attachment-flex-row-reverse-scroll.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/local-attachment-rtl-and-flex-row-reverse-scroll.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/local-attachment-rtl-scroll.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/parsing/background-clip-computed.html": {
+   "fail": [
+    "Property background-clip value 'border-area text'",
+    "Property background-clip value 'border-area'",
+    "Property background-clip value 'border-box, padding-box, content-box, border-area'",
+    "Property background-clip value 'text border-area'"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-clip-invalid.html": {
+   "fail": [
+    "e.style['background-clip'] = \"border\" should not set the property value"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-clip-valid.html": {
+   "fail": [
+    "e.style['background-clip'] = \"border-area text\" should set the property value",
+    "e.style['background-clip'] = \"border-area text, content-box\" should set the property value",
+    "e.style['background-clip'] = \"border-area\" should set the property value",
+    "e.style['background-clip'] = \"border-box, padding-box, content-box, border-area\" should set the property value",
+    "e.style['background-clip'] = \"text border-area\" should set the property value"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-color-valid.html": {
+   "fail": [
+    "e.style['background-color'] = \"#00FF00\" should set the property value",
+    "e.style['background-color'] = \"currentColor\" should set the property value",
+    "e.style['background-color'] = \"rgb(100%, 100%, 0%)\" should set the property value"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-computed.html": {
+   "fail": [
+    "Property background-clip value 'border-area text'",
+    "Property background-clip value 'border-area text, content-box'",
+    "Property background-clip value 'content-box, border-box, border-area'",
+    "background shorthand with 'border-area text' computes background-clip correctly",
+    "background shorthand with 'text border-area' computes background-clip correctly"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-image-computed.sub.html": {
+   "fail": [
+    "Property background-image value 'conic-gradient(red 0%, gold 100%)'",
+    "Property background-image value 'conic-gradient(white -50%, black 150%)'",
+    "Property background-image value 'light-dark(none, none)'",
+    "Property background-image value 'radial-gradient(10px at 1lh 1lh, red, blue)'",
+    "Property background-image value 'radial-gradient(10px at 20px 30px, rgb(255, 0, 0), rgb(0, 0, 255))'",
+    "Property background-image value 'radial-gradient(circle 10px, red, blue)'",
+    "Property background-image value 'radial-gradient(circle calc(-0.5em + 10px) at calc(-1em + 10px) calc(-2em + 10px), red, blue)'"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-image-valid.html": {
+   "fail_others": true,
+   "pass": [
+    "e.style['background-image'] = \"linear-gradient(10deg, red 0%, 25%, blue)\" should set the property value",
+    "e.style['background-image'] = \"linear-gradient(red 0%)\" should set the property value",
+    "e.style['background-image'] = \"linear-gradient(red 10px, blue 20px)\" should set the property value",
+    "e.style['background-image'] = \"linear-gradient(red)\" should set the property value",
+    "e.style['background-image'] = \"linear-gradient(to top, red, blue)\" should set the property value",
+    "e.style['background-image'] = \"none\" should set the property value",
+    "e.style['background-image'] = \"none, url(\\\"http://www.example.com/\\\")\" should set the property value",
+    "e.style['background-image'] = \"radial-gradient(circle closest-side, red, blue)\" should set the property value",
+    "e.style['background-image'] = \"radial-gradient(circle, red, blue)\" should set the property value",
+    "e.style['background-image'] = \"radial-gradient(closest-side, red, blue)\" should set the property value",
+    "e.style['background-image'] = \"radial-gradient(red, blue)\" should set the property value",
+    "e.style['background-image'] = \"repeating-linear-gradient(red, blue)\" should set the property value",
+    "e.style['background-image'] = \"repeating-radial-gradient(red, blue)\" should set the property value",
+    "e.style['background-image'] = \"url(\\\"http://www.example.com/\\\")\" should set the property value"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-position-valid.html": {
+   "fail_others": true,
+   "pass": [
+    "e.style['background-position'] = \"-2% -3%\" should set the property value",
+    "e.style['background-position'] = \"0% 0%\" should set the property value",
+    "e.style['background-position'] = \"20% 0%\" should set the property value",
+    "e.style['background-position'] = \"left 12px top 13px\" should set the property value"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-position-x-computed.html": {
+   "fail": [
+    "Property background-position-x value 'x-end'",
+    "Property background-position-x value 'x-start'"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-position-x-invalid.html": {
+   "fail": [
+    "e.style['background-position-x'] = \"y-end\" should not set the property value",
+    "e.style['background-position-x'] = \"y-start\" should not set the property value"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-position-y-computed.html": {
+   "fail": [
+    "Property background-position-y value 'y-end'",
+    "Property background-position-y value 'y-start'"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-position-y-invalid.html": {
+   "fail": [
+    "e.style['background-position-y'] = \"x-end\" should not set the property value",
+    "e.style['background-position-y'] = \"x-start\" should not set the property value"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-repeat-valid.html": {
+   "fail": [
+    "e.style['background-repeat'] = \"round round\" should set the property value"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-shorthand-serialization.html": {
+   "fail": [
+    "background-size with non-initial background-position",
+    "border-area border-box",
+    "border-area padding-box",
+    "border-area text sets background-clip",
+    "border-area text sets background-origin to border-box",
+    "horizontal offset from an edge with the initial vertical offset",
+    "multiple backgrounds with varying values",
+    "text border-area serializes as border-area text",
+    "the serialized shorthand parses back to itself",
+    "vertical offset from an edge with the initial horizontal offset"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-shorthand.html": {
+   "fail": [
+    "e.style['background'] = \"purple url(\\\"https://example.com/\\\") no-repeat 12px\" should set background-position",
+    "e.style['background'] = \"purple url(\\\"https://example.com/\\\") repeat center\" should set background-position",
+    "e.style['background'] = \"purple url(\\\"https://example.com/\\\") repeat-x top left\" should set background-position",
+    "e.style['background'] = \"purple url(\\\"https://example.com/\\\") round left 50px\" should set background-position"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-size-computed.html": {
+   "fail": [
+    "Property background-size value '100%' multiple base values",
+    "Property background-size value '1px auto'",
+    "Property background-size value '1px'",
+    "Property background-size value 'auto, 100%' multiple base values"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-size-valid.html": {
+   "fail": [
+    "e.style['background-size'] = \"1px\" should set the property value",
+    "e.style['background-size'] = \"auto auto\" should set the property value"
+   ]
+  },
+  "/css/css-backgrounds/parsing/background-valid.html": {
+   "fail": [
+    "e.style['background'] = \"border-area text\" should not set unrelated longhands",
+    "e.style['background'] = \"border-area text\" should set background-attachment",
+    "e.style['background'] = \"border-area text\" should set background-clip",
+    "e.style['background'] = \"border-area text\" should set background-color",
+    "e.style['background'] = \"border-area text\" should set background-image",
+    "e.style['background'] = \"border-area text\" should set background-origin",
+    "e.style['background'] = \"border-area text\" should set background-position",
+    "e.style['background'] = \"border-area text\" should set background-repeat",
+    "e.style['background'] = \"border-area text\" should set background-size",
+    "e.style['background'] = \"border-area\" should not set unrelated longhands",
+    "e.style['background'] = \"border-area\" should set background-attachment",
+    "e.style['background'] = \"border-area\" should set background-clip",
+    "e.style['background'] = \"border-area\" should set background-color",
+    "e.style['background'] = \"border-area\" should set background-image",
+    "e.style['background'] = \"border-area\" should set background-origin",
+    "e.style['background'] = \"border-area\" should set background-position",
+    "e.style['background'] = \"border-area\" should set background-repeat",
+    "e.style['background'] = \"border-area\" should set background-size"
+   ]
+  },
+  "/css/css-backgrounds/parsing/box-shadow-valid.html": {
+   "fail_others": true,
+   "pass": [
+    "e.style['box-shadow'] = \"1px -2px inset, red -3px 4px\" should set the property value",
+    "e.style['box-shadow'] = \"1px 1px calc(-1px)\" should set the property value",
+    "e.style['box-shadow'] = \"1px 1px calc(1em - 2px)\" should set the property value",
+    "e.style['box-shadow'] = \"1px 2px\" should set the property value",
+    "e.style['box-shadow'] = \"4px -4px green inset\" should set the property value",
+    "e.style['box-shadow'] = \"4px -4px inset green\" should set the property value",
+    "e.style['box-shadow'] = \"4px -4px inset\" should set the property value",
+    "e.style['box-shadow'] = \"4px 4px green\" should set the property value",
+    "e.style['box-shadow'] = \"green -4px 4px\" should set the property value",
+    "e.style['box-shadow'] = \"green 4px -4px inset\" should set the property value",
+    "e.style['box-shadow'] = \"green inset 4px -4px\" should set the property value",
+    "e.style['box-shadow'] = \"inset 1px -2px, -3px 4px red\" should set the property value",
+    "e.style['box-shadow'] = \"inset 1px 2px red\" should set the property value",
+    "e.style['box-shadow'] = \"inset 4px -4px green\" should set the property value",
+    "e.style['box-shadow'] = \"inset 4px -4px\" should set the property value",
+    "e.style['box-shadow'] = \"inset green 4px -4px\" should set the property value",
+    "e.style['box-shadow'] = \"none\" should set the property value",
+    "e.style['box-shadow'] = \"red 1px 2px 3px -4px inset\" should set the property value"
+   ]
+  },
+  "/css/css-backgrounds/subpixel-repeat-no-repeat-mix.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/table-cell-background-local-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-backgrounds/table-cell-background-local-003.html": {
+   "status": "FAIL"
+  }
+ }
+}

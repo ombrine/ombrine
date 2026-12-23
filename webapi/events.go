@@ -65,6 +65,10 @@ type EventData struct {
 	// Values holds any/object-typed members by attribute name.
 	Values map[string]js.Value
 
+	// Drag is the drag data store of a DragEvent dispatched by the host
+	// (its dataTransfer is created on first access).
+	Drag *DragData
+
 	wrapper  *js.Object
 	wrapperW *Window // window owning wrapper (nil: the dispatching window)
 }
@@ -193,6 +197,9 @@ func (w *Window) DispatchEvent(target *dom.Node, ev *dom.Event) (notCanceled boo
 	defer w.forgetEvent(ev)
 	if target == nil {
 		return dom.DispatchTo(w, ev, w.invoke)
+	}
+	if ps := w.eventTimingStart(ev); ps >= 0 {
+		defer w.eventTimingEnd(ev, target, ps) // Event Timing (perf_render.go)
 	}
 	return dom.Dispatch(target, ev, w.invoke)
 }
@@ -428,6 +435,15 @@ func (w *Window) setHandlerSource(t dom.EventTarget, typ, src string, el *dom.No
 func (w *Window) compileSlot(s *handlerSlot) {
 	s.pending = false
 	s.fn = js.Null
+	// a content attribute handler is not compiled when scripting is
+	// disabled for its document (a sandboxed frame without allow-scripts)
+	if d := w.doc; s.el != nil && s.el.OwnerDocument != nil {
+		if !s.el.OwnerDocument.ScriptingEnabled {
+			return
+		}
+	} else if d != nil && !d.ScriptingEnabled {
+		return
+	}
 	params := "event"
 	if s.typ == "error" {
 		if _, isWin := s.target.(*Window); isWin {
@@ -1159,6 +1175,9 @@ func (w *Window) memberValue(e *dom.Event, d *EventData, m evMember) js.Value {
 	switch m.kind {
 	case 'v', 'n':
 		v := d.value(m.name)
+		if v.IsUndefined() && m.name == "dataTransfer" && d.Drag != nil {
+			return w.dragDataTransfer(d.Drag)
+		}
 		if d.wrapperW != nil && d.wrapperW != w {
 			// an event created by another (same-origin) window
 			v = w.importValue(d.wrapperW, v)

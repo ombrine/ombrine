@@ -102,6 +102,16 @@ func (h webHost) Storage(session bool) webapi.Storage {
 	return nil // no typed nil in the interface: opaque origins have no storage
 }
 
+// StorageBucket implements webapi.StorageBucketHost: the document's
+// partitioned storage bucket (IndexedDB, navigator.storage), nil for
+// opaque origins.
+func (h webHost) StorageBucket() webapi.StorageBucket {
+	if b := h.host.StorageBucket(); b != nil {
+		return b
+	}
+	return nil // no typed nil in the interface
+}
+
 // Origin implements webapi.OriginHost: the document's effective origin.
 func (h webHost) Origin() origin.Origin { return h.ds.org }
 
@@ -189,6 +199,12 @@ func adaptEvent(ev *dom.Event) {
 		}
 		if strings.HasPrefix(ev.Type, "pointer") && d.Buttons != 0 {
 			ev.Detail.(*webapi.EventData).Pressure = 0.5
+		}
+	case *DragDetail:
+		ev.Detail = &webapi.EventData{
+			Detail: d.Detail, ScreenX: d.ScreenX, ScreenY: d.ScreenY, ClientX: d.ClientX, ClientY: d.ClientY,
+			Button: d.Button, Buttons: d.Buttons, CtrlKey: d.Ctrl, ShiftKey: d.Shift, AltKey: d.Alt, MetaKey: d.Meta,
+			Drag: d.Data,
 		}
 	case *KeyDetail:
 		ev.Detail = &webapi.EventData{Key: d.Key, Code: d.Code, Location: d.Location, Repeat: d.Repeat,

@@ -1,0 +1,21 @@
+{
+  "title": "a video with no decodable frame, no poster and no controls paints nothing (background shows through)",
+  "source": "dogfood reduction (landing pages with autoplay showcase videos)",
+  "probes": [
+    {
+      "layout": "#v"
+    },
+    {
+      "paint": "#12ab34"
+    },
+    {
+      "pixels": true,
+      "clip": [
+        40,
+        50,
+        320,
+        150
+      ]
+    }
+  ]
+}

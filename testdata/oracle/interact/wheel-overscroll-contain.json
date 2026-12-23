@@ -21,6 +21,5 @@
       "js": "scrollY"
     }
   ],
-  "known_failure": "engine: overscroll-behavior is not implemented: a wheel scroll over a box already at its end chains to the page even with overscroll-behavior: contain",
   "second_opinion": "WebKitGTK agrees with Chromium; Firefox also chains the WebDriver-synthesized wheel scroll. CSS Overscroll Behavior is explicit that contain stops chaining: our bug."
 }

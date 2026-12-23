@@ -31,6 +31,7 @@ func (p *parser) parseDoctype() error {
 	}
 	if hasID {
 		p.hasExtSubset = true
+		p.htmlEntities = htmlEntityPublicID(pub)
 		p.skipSpace()
 	}
 	if p.pos < len(p.src) && p.src[p.pos] == '[' {
@@ -359,4 +360,26 @@ func (p *parser) parseEntityValue() (string, error) {
 	}
 	p.pos = start + end + 1
 	return string(b), nil
+}
+
+// htmlEntityPublicID reports whether a DOCTYPE public identifier is one for
+// which HTML ("Parsing XML documents") requires a DTD defining the HTML
+// named character references.
+func htmlEntityPublicID(pub string) bool {
+	switch pub {
+	case "-//W3C//DTD XHTML 1.0 Transitional//EN",
+		"-//W3C//DTD XHTML 1.1//EN",
+		"-//W3C//DTD XHTML 1.0 Strict//EN",
+		"-//W3C//DTD XHTML 1.0 Frameset//EN",
+		"-//W3C//DTD XHTML Basic 1.0//EN",
+		"-//W3C//DTD XHTML 1.1 plus MathML 2.0//EN",
+		"-//W3C//DTD XHTML 1.1 plus MathML 2.0 plus SVG 1.1//EN",
+		"-//W3C//DTD MathML 2.0//EN",
+		"-//WAPFORUM//DTD XHTML Mobile 1.0//EN",
+		// not in HTML's list, but browsers (and WPT) include them
+		"-//WAPFORUM//DTD XHTML Mobile 1.1//EN",
+		"-//WAPFORUM//DTD XHTML Mobile 1.2//EN":
+		return true
+	}
+	return false
 }

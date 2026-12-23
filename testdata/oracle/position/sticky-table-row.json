@@ -1,0 +1,12 @@
+{
+  "title": "position:sticky on a <tr> inside <thead> pins the header row to the viewport top while scrolling",
+  "source": "dogfood reduction (en.wikipedia.org sortable 'sticky-header' tables)",
+  "probes": [
+    {
+      "js": "Math.round(document.getElementById('hr').getBoundingClientRect().top)"
+    },
+    {
+      "js": "Math.round(document.getElementById('h1').getBoundingClientRect().top)"
+    }
+  ]
+}

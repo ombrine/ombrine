@@ -27,12 +27,13 @@ func runText(target string, cols int, timeout time.Duration, scripting, quiet bo
 			}
 		},
 	})
-	defer p.Close()
+	defer closeBounded(p)
 	p.Navigate(u)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	if err := p.WaitIdle(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, "browser: page did not finish loading:", err)
+		p.Abandon() // render what is there, even if a task is stuck
 	}
 	var g *engine.TextGrid
 	dctx, dcancel := context.WithTimeout(context.Background(), 30*time.Second)

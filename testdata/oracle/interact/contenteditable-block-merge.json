@@ -1,0 +1,47 @@
+{
+  "title": "Backspace at the start of a block merges it into the previous one; Delete at the end of a block pulls the next one up",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#d2",
+      "at": [
+        300,
+        10
+      ]
+    },
+    {
+      "do": "key",
+      "key": "Home"
+    },
+    {
+      "do": "key",
+      "key": "Backspace"
+    },
+    {
+      "do": "type",
+      "text": "1"
+    },
+    {
+      "do": "key",
+      "key": "End"
+    },
+    {
+      "do": "key",
+      "key": "Delete"
+    },
+    {
+      "do": "type",
+      "text": "2"
+    }
+  ],
+  "probes": [
+    {
+      "js": "ed.innerHTML"
+    },
+    {
+      "js": "ed.children.length"
+    }
+  ]
+}

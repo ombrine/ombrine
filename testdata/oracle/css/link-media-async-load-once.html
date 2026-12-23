@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Async-CSS idiom: link media=print onload="this.media='all'" fires load once and the sheet applies</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>var loads = 0, done = false;</script>
+<link id=l rel=stylesheet href="data:text/css,%23b%7Bwidth%3A123px%3Bheight%3A30px%7D" media="print" onload="loads++; this.media='all'">
+</head>
+<body>
+<div id=b>box</div>
+<script>setTimeout(function () { done = true; }, 500);</script>
+</body></html>

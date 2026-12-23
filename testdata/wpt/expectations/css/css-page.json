@@ -1,0 +1,62 @@
+{
+ "comment": "WPT expectations for css/css-page/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/css-page/parsing/margin-rules-001.html": {
+   "fail_others": true
+  },
+  "/css/css-page/parsing/margin-rules-002.html": {
+   "fail": [
+    "margin rule followed by @page properties",
+    "margin rule preceded by @page properties",
+    "margin rule without any preceding @page properties",
+    "margin rules with @page properties between"
+   ]
+  },
+  "/css/css-page/parsing/nested-rules-001.html": {
+   "fail": [
+    "nested-rules-001"
+   ]
+  },
+  "/css/css-page/parsing/page-computed.html": {
+   "fail": [
+    "Property page value 'BLABLABLA'",
+    "Property page value 'TABLE'",
+    "Property page value 'blablabla'",
+    "Property page value 'table'"
+   ]
+  },
+  "/css/css-page/parsing/page-invalid.html": {
+   "fail": [
+    "e.style['page'] = \"123px\" should not set the property value",
+    "e.style['page'] = \"calc(10%+1px)\" should not set the property value",
+    "e.style['page'] = \"default\" should not set the property value",
+    "e.style['page'] = \"not valid\" should not set the property value",
+    "e.style['page'] = \"not,valid\" should not set the property value"
+   ]
+  },
+  "/css/css-page/parsing/page-orientation-computed.tentative.html": {
+   "fail": [
+    "page-orientation is not a property (only a descriptor)"
+   ]
+  },
+  "/css/css-page/parsing/page-rules-001.html": {
+   "fail": [
+    "@page , { } should be an invalid rule",
+    "@page ,a { } should be an invalid rule",
+    "@page a { } should be a valid rule",
+    "@page a, { } should be an invalid rule",
+    "@page name1, name2 { } should be a valid rule",
+    "@page name1\\{\\}name2 { } should be a valid rule",
+    "@page page1 { } should be a valid rule",
+    "@page { } should be a valid rule"
+   ]
+  },
+  "/css/css-page/parsing/size-valid.html": {
+   "fail_others": true,
+   "pass": [
+    "Test setup"
+   ]
+  }
+ }
+}

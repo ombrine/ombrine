@@ -435,9 +435,17 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 			lb.l.registerAbs(c)
 		}
 	}
+	if lb.l.clamp != nil {
+		lb.l.clampLine(lb.root, ln, hasContent)
+	}
 	// ellipsis
-	if cs.TextOverflow == css.TextOverflowEllipsis && cs.OverflowX != css.OverflowVisible && lineW > avail+eps && !rtl {
-		lb.ellipsize(ln, lb.cx+left+ind+avail)
+	if cs.TextOverflow == css.TextOverflowEllipsis && cs.OverflowX != css.OverflowVisible && lineW > avail+eps {
+		if rtl {
+			// the end edge is on the left: content overflows there
+			lb.l.ellipsizeLineRTL(lb.root, ln, lb.cx+left)
+		} else {
+			lb.l.ellipsizeLine(lb.root, ln, lb.cx+left+ind+avail)
+		}
 	}
 	lb.lines = append(lb.lines, ln)
 	lb.y += lineH
@@ -667,14 +675,18 @@ func bidiOrder(parts []part, items []inlineItem, rtl bool) []int {
 	return order
 }
 
-// ellipsize truncates the line so that it ends with an ellipsis at limit.
-func (lb *lineBreaker) ellipsize(ln *lineBox, limit float64) {
-	cs := lb.root.Style
-	f := lb.l.font(cs)
+// ellipsizeLine truncates line ln of IFC root so that it ends with an
+// ellipsis before limit (text-overflow, -webkit-line-clamp).
+func (l *lctx) ellipsizeLine(root *Box, ln *lineBox, limit float64) {
+	if len(ln.frags) == 0 || lineHasEllipsis(ln) {
+		return
+	}
+	cs := root.Style
+	f := l.font(cs)
 	ell := "\u2026"
 	var eg text.Glyphs
 	if f.face != nil {
-		eg = lb.l.shape(cs, f, ell, false, "")
+		eg = l.shape(cs, f, ell, false, "")
 	}
 	ew := eg.Width()
 	cut := limit - ew
@@ -721,8 +733,76 @@ func (lb *lineBreaker) ellipsize(ln *lineBox, limit float64) {
 		}
 	}
 	base := ln.baseline
-	out = append(out, &frag{kind: fragText, box: lb.root, x: endX, w: ew, y: base - f.ascent, h: f.ascent + f.descent,
+	out = append(out, &frag{kind: fragText, box: root, x: endX, w: ew, y: base - f.ascent, h: f.ascent + f.descent,
 		baseline: base, glyphs: eg, font: f, style: cs, gen: ell})
+	ln.frags = out
+}
+
+// ellipsizeLineRTL is ellipsizeLine for right-to-left lines: content left
+// of limit is cut and the ellipsis is drawn at the left end.
+func (l *lctx) ellipsizeLineRTL(root *Box, ln *lineBox, limit float64) {
+	if len(ln.frags) == 0 || lineHasEllipsis(ln) {
+		return
+	}
+	cs := root.Style
+	f := l.font(cs)
+	var eg text.Glyphs
+	if f.face != nil {
+		eg = l.shape(cs, f, "\u2026", true, "")
+	}
+	ew := eg.Width()
+	cut := limit + ew
+	var out []*frag
+	startX := math.Inf(1)
+	for _, fr := range ln.frags {
+		if fr.kind == fragBox {
+			if fr.x+fr.w > cut {
+				if fr.x < cut {
+					fr.w = fr.x + fr.w - cut
+					fr.x = cut
+					fr.startEdge = false
+				}
+				out = append(out, fr)
+			}
+			continue
+		}
+		if fr.x >= cut || fr.kind == fragMarker {
+			out = append(out, fr)
+			if fr.kind != fragMarker {
+				startX = math.Min(startX, fr.x)
+			}
+			continue
+		}
+		if fr.kind == fragText && fr.x+fr.w > cut {
+			// keep the glyphs right of the cut (the start of the text)
+			k := len(fr.glyphs)
+			w := 0.0
+			for k > 0 && fr.x+fr.w-w-fr.glyphs[k-1].Advance >= cut {
+				k--
+				w += fr.glyphs[k].Advance
+			}
+			if k < len(fr.glyphs) {
+				g := make(text.Glyphs, len(fr.glyphs)-k)
+				copy(g, fr.glyphs[k:])
+				x0 := g[0].X
+				for i := range g {
+					g[i].X -= x0
+				}
+				nf := *fr
+				nf.glyphs = g
+				nf.x = fr.x + fr.w - w
+				nf.w = w
+				out = append(out, &nf)
+				startX = math.Min(startX, nf.x)
+			}
+		}
+	}
+	if math.IsInf(startX, 1) {
+		startX = cut
+	}
+	base := ln.baseline
+	out = append(out, &frag{kind: fragText, box: root, x: startX - ew, w: ew, y: base - f.ascent, h: f.ascent + f.descent,
+		baseline: base, glyphs: eg, font: f, style: cs, gen: "\u2026", level: 1})
 	ln.frags = out
 }
 

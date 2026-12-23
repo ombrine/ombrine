@@ -149,8 +149,7 @@ func (h *host) ElementScroll(n *dom.Node) (x, y float64) {
 
 func (h *host) SetElementScroll(n *dom.Node, x, y float64) { h.ds.setElementScroll(n, x, y) }
 
-// ScrollIntoView implements element.scrollIntoView().
-func (h *host) ScrollIntoView(n *dom.Node) { h.ds.scrollIntoView(n) }
+// ScrollIntoView: see scrollintoview.go.
 
 // Focus moves focus to n (nil blurs), firing focus events.
 func (h *host) Focus(n *dom.Node) { h.ds.focus(n, false) }
@@ -171,36 +170,40 @@ func (h *host) DocumentClose()              { h.ds.documentClose() }
 // origin (nil for opaque origins: sandboxed and data: documents have no
 // storage, whatever their URL).
 //
-// localStorage of tuple origins comes from the profile when the page has
-// one (persistent, shared by every page of the origin); sessionStorage
-// and documents without a profile use per-page memory areas. file:
-// documents (each with its own opaque origin, as in Chrome) share one
-// per-page memory area, never the profile.
+// Storage is partitioned by top-level site (storagekey.go): a frame
+// gets the area of its origin in the partition of the top-level
+// document's site. localStorage comes from the profile when the page
+// has one (persistent, shared by every page of the partition);
+// sessionStorage, documents without a profile and documents under an
+// opaque top-level origin use per-page memory areas. file: documents
+// (each with its own opaque origin, as in Chrome) share one per-page
+// memory area, never the profile.
 func (h *host) Storage(session bool) storageArea {
 	p := h.ds.p
 	if h.ds.org.IsOpaque() && !h.ds.org.IsFile() {
 		return nil
 	}
-	if !session && p.cfg.Profile != nil {
-		if ser := h.ds.org.Serialize(); ser != "" && ser != "null" {
-			if s := p.cfg.Profile.LocalStorage(ser); s != nil {
-				return s
-			}
-			return nil // never a typed nil in the interface
+	memKey := "file:"
+	if !h.ds.org.IsFile() {
+		key, mk, ok := h.storageKey()
+		if !ok {
+			return nil
 		}
-	}
-	origin := h.ds.org.Key()
-	if h.ds.org.IsFile() {
-		origin = "file:"
+		memKey = mk
+		if !session && p.cfg.Profile != nil && key.TopSite != "" {
+			if s := p.cfg.Profile.LocalStorageFor(key); s != nil {
+				return s // never a typed nil in the interface
+			}
+		}
 	}
 	m := p.storage
 	if session {
 		m = p.session
 	}
-	s := m[origin]
+	s := m[memKey]
 	if s == nil {
 		s = &memStorage{m: map[string]string{}}
-		m[origin] = s
+		m[memKey] = s
 	}
 	return s
 }

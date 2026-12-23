@@ -15,6 +15,19 @@
 
 ## Engine gaps
 
+- XML documents (xmldoc.go, added by the XML/encoding work): XHTML and other
+  XML MIME types are parsed by package xml in one task (no incremental
+  parsing; parser-blocking external scripts wait synchronously as for HTML).
+  A top-level XML document whose root is not XHTML/SVG/MathML and has no
+  xml-stylesheet PI shows its source. Well-formedness errors are shown in a
+  `<parsererror>` box above the partial document (Chromium style).
+  `<?xml-stylesheet?>` is not applied (see xml/TODO.md); image/svg+xml still
+  loads as an image page.
+- document.characterSet: HTML documents get the sniffed encoding
+  (netload.DecodeHTMLParent: BOM, HTTP charset, tokenizer-based meta scan,
+  XML declaration, same-origin parent's encoding, UTF-8 detection,
+  windows-1252). about:blank and srcdoc documents stay UTF-8.
+
 - Frames: no `<frameset>` layout, `sandbox` handles scripts, origin
   (`allow-same-origin`) and nothing else (forms, popups, top navigation
   are not restricted). Frame navigations add no session history entries.
@@ -35,19 +48,43 @@
   frame is recomposited from bands on every frame (a memcpy) and compared
   with the previous frame to compute the dirty rectangle (~0.5 ms at
   1280x800).
-- Selection: no keyboard selection in page content (Shift+arrows), no
-  drag-and-drop of selected text, and triple-click selects the nearest
-  block-level ancestor by tag name, not by computed display.
+- Selection: no keyboard selection in page content outside editing hosts
+  (Shift+arrows), and triple-click selects the nearest block-level
+  ancestor by tag name, not by computed display.
 - No bfcache, no downloads.
-- contenteditable editing is not implemented.
+- Storage (storagekey.go): partitioned by (top-level site, origin).
+  about:settings can only clear all site data (`sitedata`); a per-site
+  list/clear UI over `profile.SiteDataUsage`/`ClearSiteData` is missing.
+  `storage` events between pages sharing a localStorage area are not
+  fired. Per-page memory buckets (no profile, opaque top level) are not
+  closed on page shutdown (dropped with the page).
+- contenteditable (editable.go): plain editing only. Missing: undo/redo
+  (historyUndo/Redo; Ctrl+Z does nothing), formatting commands and
+  execCommand on editing hosts, document.designMode, rich paste
+  (text/html; paste is plain text with <br> line breaks), Enter in an empty
+  list item does not end the list, plaintext-only inserts <br> rather than
+  "\n", no goal-x for Up/Down, caret movement is logical (no bidi visual
+  order), no vertical writing modes, the caret is not drawn for an empty
+  inline editing host without a box, and dropping a selection drag inside
+  the same editing host copies instead of moving.
+- Drag and drop (dnd.go): within one document only (no drags across
+  frames; OS drag and drop into/out of the window needs platform support,
+  see platform/TODO.md). Links and images are not draggable by default
+  (only draggable="true" and text selections); no drag image/feedback
+  painting (setDragImage is a no-op), drag/dragover fire on pointer moves
+  only (not every 350 ms while the pointer rests), dragging selected text
+  out of a text control is not supported.
+- Pointer capture (pointercapture.go): mouse only; implicit capture of
+  touch pointers is wired but the platform layer has no touch input;
+  capture is not released when the document is unloaded mid-drag.
 - Text fields do not scroll horizontally when the value is wider than the
   field (layout paints the value from the left edge, clipped).
 - `<select multiple>` list boxes cannot be changed with the mouse.
 - beforeunload cannot cancel a navigation (no prompt).
 - Platform integration (platform.go, ime.go, fullscreen.go, primary.go,
-  favicon.go): contenteditable gets composition events but no inline
-  preedit (no editing support) and its "caret" reported to the IME is the
-  element's top-left corner; the textarea preedit is drawn on one line at
+  favicon.go): contenteditable gets composition events and the committed
+  text (insertCompositionText) but no inline preedit, and its "caret"
+  reported to the IME is the element's top-left corner; the textarea preedit is drawn on one line at
   the caret without rewrapping, over the following text. The Fullscreen
   API is installed by the engine over webapi's stubs (webapi/TODO.md
   "Requests from engine: Fullscreen"); frames cannot go fullscreen, there
@@ -282,16 +319,31 @@ Left (requests to other packages):
   properties that do not affect layout (transform, opacity, colors,
   visibility), e.g. `Tree.Restyle(nodes)`.
 - style: a new `<style>`/`<link rel=stylesheet>` (Wikipedia TemplateStyles
-  in the body) still drops every cached style; `:has()` in any sheet, and
-  element state changes without mutation records (`:hover`, `:focus`,
-  form values, CSSOM edits: dom bumps Version without a record) fall back
-  to the full flush. A record (or a hook) for dom state changes would let
-  the resolver scope those too.
+  in the body) still drops every cached style; form values and CSSOM
+  edits (dom bumps Version without a record) fall back to the full flush.
+  DONE (dogfix-style): `:has()` and class/id/attribute changes go through
+  invalidation sets; element state changes reach the resolver through
+  `dom.Document.AddStateObserver` -> `Resolver.NoteState` (doc.go).
 - js/webapi: `Page.StopScript` interrupts the runtime of the document
   whose task runs; if that task ends at the same instant, the interrupt
   can hit the next script of that window (js has no exported per-entry
   interrupt; `Runtime.interruptEntry` is internal).
 
+- Paint caches (paintcache.go, dogfix-webapi-perf): mipmap reductions of
+  downscaled still images (gfx.MipCache) and SVG image rasters (<img
+  src=x.svg>, CSS SVG backgrounds) are cached per document, charged to the
+  image budget, LRU-bounded (paintCacheMax) and dropped first by
+  makeImageRoom. Left: SVG rasters are keyed on ds.loadGen, so every image
+  or font arrival re-renders them (only data: loads and font loads matter
+  for SVG images; a dedicated counter would avoid that); child frames
+  painted into the parent's canvas use the parent's cache (their images
+  are refused, i.e. not cached); `imageFor`'s canvas raster (`e.raster`)
+  still keys on resGen, which changes on every CSS animation frame.
+- x.com (logged-out profile) is painted directly on every scroll frame
+  (`paintFrame -> paintInto`, not the tile cache): the display list does
+  not split into scrolling/viewport layers there (see "Tile cache" above).
+  Image and SVG work is now cached, but the whole viewport is still
+  repainted per frame.
 
 ---
 ## Security review requests (2026-12-22, from SECURITY_STATUS.md top 10)
@@ -307,10 +359,206 @@ Left (requests to other packages):
 
 ---
 ## Input latency on heavy pages (amazon.fr cookie banner, 2026-12-22)
-- Pointer moves are coalesced in `SendInput` (fixes clicks that queued
-  behind a burst of moves). Still slow on that page: each rendering step
-  after a hover change costs ~330 ms on a lab Xeon, most of it in
-  gfx `Canvas.ClipRect` -> `ClipPath` rasterizing a path per clip
-  (`layout.painter.applyClipChain`, ~70% of paint time). An axis-aligned
-  rect clip fast path in gfx (needs gfx owner) would make hover repaints
-  cheap. Wheel events are not coalesced yet.
+- Pointer moves and wheel events are coalesced in `SendInput` (fixes
+  clicks that queued behind a burst of moves).
+- Paint (done): gfx rect clips no longer rasterize masks and clip results
+  are cached per canvas; the tile cache repaints only the items that
+  changed in a band (layout.DiffBandItems), form controls repaint as their
+  own rectangle, and items clipped out of a band (hidden carousel slides
+  with running animations) don't invalidate it. Lab Xeon, amazon.fr
+  replay: hover render step 578 -> 47 ms median, full viewport paint
+  560 -> 122 ms.
+- Still slow: every :hover change restyles and relayouts the whole
+  document (~90 ms on amazon.fr, ~770 ms on pkg.go.dev/net/http).
+  `dom.SetState` bumps `Doc.Version` without a mutation record, so
+  style.Resolver drops every cached style, and layout is not incremental.
+  A paint-only path needs (style owner) hover invalidation sets: restyle
+  only the elements whose matched rules can change with the hovered
+  chain (rules with :hover in their selector, and their subjects'
+  descendants for inheritance), then (layout/engine) skip relayout when
+  every changed computed property is paint-only (color, background-color,
+  border-color, outline, text-decoration-color, opacity, visibility
+  without box changes, box-shadow, filter without blur) and update the
+  display list items of those boxes in place.
+  - Style side DONE (dogfix-style, 2026-12-23): state changes restyle only
+    the elements whose rules depend on them (invalidation sets indexed by
+    the compound's id/class/attr/type, so hovering `<body>` does not reach
+    `a:hover span`). `Resolver.Settle()` returns (layout, paint)
+    generations: render.go `layoutTree` keeps the tree when neither moved
+    (a hover nothing reacts to: no restyle, no relayout). When only the
+    paint generation moved, `Resolver.PaintChanges()` lists the elements
+    whose style changed in paint-level properties only (css.DiffStyles /
+    css.StylePaint: colors, backgrounds, border colors, outline, shadows,
+    opacity, transforms, filters, visibility, text-decoration; their
+    pseudo-element styles inherit the change, so re-read PseudoStyle);
+    layoutTree calls `RestylePaint([]*dom.Node) bool` on the tree if
+    layout.Tree implements it (true = boxes and display list updated in
+    place), and relayouts otherwise. Left for layout: implement
+    `(*layout.Tree).RestylePaint` (swap Box.Style of the principal and
+    continuation boxes, text boxes and anonymous boxes that inherit from
+    them, refresh the display-list items; return false when unsure, e.g.
+    stacking-context changes from opacity/transform/filter/z-index).
+- Tile cache invalidations that remain on that page: each image or web
+  font arrival (`ds.loadGen`) drops the whole cache (a per-image dirty
+  rectangle from the boxes that use the image would do), and CSS
+  animations repaint their rectangles every frame.
+- Pre-existing tile-cache pixel difference (also before the paint work
+  above, commit 18622ea): on the amazon.fr replay, frames painted from
+  freshly painted bands differ from a direct paint in 10-24 pixels, off
+  by one in one channel, along the left edge of a carousel image (device
+  x=334, y from 336). Incremental band repaints match freshly painted
+  bands exactly there, and go.dev matches exactly. gfx fills, rect and
+  rounded clips and image draws are translation-invariant
+  (gfx TestPaintTranslationInvariant), so the cause is elsewhere (a group
+  layer's bounds, or the dirty rectangle reaching layout's painter);
+  not yet found.
+- The cookie-banner click still waits ~1.7 s behind the 40 moves before
+  it: the page's mousemove handlers call getBoundingClientRect, which
+  forces a style + layout per move (style ~0.5 s and layout ~0.75 s of
+  the 2.5 s profile); the moves are coalesced, but each handled one costs
+  a full relayout (see above).
+
+## Independent review (Neon) findings (2026-12-23)
+- H3 fixed (`TestNeonImportCycleNotRefetched`): `loadImports` skips an
+  @import whose URL (without fragment) is on the chain of importing sheets,
+  as Chromium does (a sheet importing itself 6 times cost 2512 fetches).
+  See css/TODO.md for the rest of the review.
+
+---
+## Independent review (Neon) findings (2026-12-23)
+Report: engine/ui review with probes. Regression tests in
+`engine/neon_review_test.go` and `ui/neon_review_test.go` (each failed
+before its fix).
+- 1 POST resubmission: FIXED. A POST that a 301/302/303 redirect turned
+  into a GET leaves a GET entry (netload now reports `Response.Method`); a
+  resubmitted POST that ends as a GET demotes the entry; POST entries keep
+  their initiator and the confirmed resubmission sends it (opaque if
+  unknown), never as browser-initiated. `TestNeonPOSTResubmitRedirectAndInitiator`.
+- 2 Fullscreen notice from the pending URL: FIXED. `Config.OnFullscreen`
+  is now `func(on bool, origin string)` with the fullscreen document's
+  origin; the UI names it. `TestNeonFullscreenReportsOrigin`, ui
+  `TestNeonUIFullscreenNoticeNamesDocument`. (Not done: refusing
+  fullscreen while a browser-initiated navigation is pending; the notice
+  is what identifies the page.)
+- 3 Double activation / modifier keys: FIXED. One notification per
+  platform input event (`pagePlat.inputSeq`), keydown of Escape, bare
+  modifiers and auto-repeat is not activation-triggering.
+  `TestNeonActivationOncePerInput`.
+- 4 Address bar via UI queue saturation: FIXED (engine part: OnHistory
+  deduplicated; ui part in ui/TODO.md). `TestNeonHistoryBoundedAndNotFlooding`.
+- 5 Unbounded history via fragmentNavigate: FIXED. Every append goes
+  through `pushHist`: 200 entries and 64 MiB of URLs/titles/bodies (oldest
+  first, never the current entry). `TestNeonHistoryBoundedAndNotFlooding`,
+  `TestNeonHistoryByteBudget`.
+- 6 UI freeze on huge URL/title: FIXED in ui (see ui/TODO.md).
+- 7 Dialogs during beforeunload/pagehide/unload: FIXED (`docState.unloading`,
+  checked on the document and its ancestors). `TestNeonNoDialogsWhileUnloading`.
+- 8 Invalid page-initiated URL: FIXED. Unparsable/unsupported URLs of
+  page-initiated navigations only log; `showError` (browser-initiated)
+  cancels the pending navigation. `TestNeonInvalidPageNavigation`.
+- 9 Preload cache: FIXED. Preloads are keyed by (destination, URL); the
+  scanner skips the contents of script/style/textarea/title/template
+  (nesting counted, linear)/xmp/iframe/noembed/noframes/plaintext and
+  noscript when scripting. `TestNeonPreloadDestination`,
+  `TestNeonSkipTemplateNesting`. Residual: the scanner still reads tags
+  inside attribute values (only a wasted fetch now).
+- 10 Same-document Back/Forward vs pending navigation: FIXED (the user's
+  traversal cancels it). `TestNeonSameDocumentBackCancelsPending`.
+- 11.1 Budget leak on Stop: FIXED (`onDoneOr` releases a decoded bitmap
+  that is never installed). `TestNeonStoppedDecodeReleasesBudget`.
+- 11.2 SVG rasters: FIXED (released when rendering fails; evictable by
+  `makeImageRoom`). `TestNeonSVGRasterEvictable`.
+- 11.3 Cross-tab `procImageBudget` starvation: DEFERRED. Needs a
+  process-wide registry of pages for `makeImageRoom` and the UI calling
+  `SetVisible(false)` on background tabs; with 512 MiB per page and 2 GiB
+  per process, four huge background tabs still blank images in a fifth.
+- 12 Scripts on error pages / the interstitial: FIXED (`newDocIn` disables
+  scripting for failed loads). `TestNeonErrorPagesNoScripts`.
+- S1 ClearInterrupt clearing other interrupts: CONFIRMED (a page closed
+  during a legacy `OnDialog` dialog kept running its script forever) and
+  FIXED: every engine interrupt bumps `pageSec.intrs`, and `afterDialog`
+  clears the time-limit interrupt only if none arrived. Residual: an
+  interrupt arriving between that check and `ClearInterrupt` (a few
+  instructions) is still lost; needs the js pause API above.
+  `TestNeonDialogKeepsOtherInterrupts`.
+- Noticed, not fixed: a commit of a traversal uses `req.histIdx` from
+  when the navigation started; history trimming meanwhile (pushState of
+  the old document past the cap) can shift indexes.
+
+## Request from webapi (Neon review H2, 2026-12-23)
+- `Page.Close` interrupts only `p.running`'s window (`ds.interrupt`).
+  webapi now abandons a synchronous XHR / module fetch as soon as the
+  blocked window's runtime is interrupted, but a sync XHR in a frame is
+  then only stopped by the frame's time limit (30 s). Please interrupt
+  `p.taskDoc` too (as `StopScript` does) when closing.
+
+## Request from js (dogfix-js-compat, 2026-12-23)
+- The initial about:blank document of a script-created iframe is only
+  `readyState === "interactive"` right after `appendChild` (DOMContentLoaded
+  and load follow in a task). Chromium, Firefox and WebKit report
+  `"complete"` synchronously (the load event still fires asynchronously).
+  Oracle case `js/initial-about-blank-realm` (known_failure, probe
+  `R.docReady`); its other half (`W.Array.of` missing: the cross-window
+  membrane did not forward a function's own properties) is fixed in
+  webapi/frames.go with `js.(*Object).SetHostHooks`.
+
+## From layout (dogfix-layout-box, 2026-12-23)
+- `iframe.contentDocument.documentElement.clientWidth/clientHeight` read 0
+  in the parent's load handler for a srcdoc iframe (Chromium: 300/74); the
+  child document seems to have no layout tree yet at that point. Repro:
+  testdata/oracle/overflow/iframe-scrolling-no.html with a js probe of
+  `document.getElementById('a').contentDocument.documentElement.clientWidth`.
+- Done here: `viewport()` sets `layout.Viewport.NoScrollbars` for frames
+  with scrolling=no; `scrollBy` lets the wheel scroll body when body is
+  its own scroll container (`layout.Tree.IsScrollContainer`: root overflow
+  not visible, so body's overflow is not propagated). In quirks mode
+  `setElementScroll` still routes body to the viewport even then.
+
+## Requests from webapi (clipboard, dogfix-webapi-compat)
+- Done here: engine/clipboard_glue.go implements webapi.ClipboardHost
+  (Config.Clipboard, or an in-process clipboard when the page has none,
+  e.g. headless) and webapi.UserActivationHost (activation.go), so
+  navigator.clipboard.writeText / execCommand('copy') work during a user
+  gesture.
+- clipboard-read: webHost does not implement webapi.ClipboardReadPermitter,
+  so pages can never read the clipboard. When the UI gets a permission
+  prompt (per-origin, remembered in the profile), implement
+  `ClipboardReadPermission() string` ("granted" after the user allowed it,
+  "prompt" before).
+- Ctrl+C/Ctrl+X (selection.go copySelection, edit.go text fields): the copy
+  event has no clipboardData, so a listener's setData + preventDefault is
+  ignored, and text fields fire no copy/cut event at all. webapi's
+  execClipboardCommand shows the expected shape (ClipboardEvent with a
+  DataTransfer; write the listener's text/plain when canceled).
+- Scroll into view (scrollintoview.go): scrollIntoView()/focus()/fragment
+  navigation scroll every scroll container ancestor (overflow
+  auto/scroll/hidden; abspos/fixed containing-block aware), then the
+  viewport, then same-origin embedding documents, with scroll-margin and
+  scroll-padding (the viewport's from the root). Gaps: behavior smooth is
+  instant; cross-origin frames do not scroll their embedder (Chrome does,
+  with restrictions); sticky elements are aligned at their current
+  (stuck) position; keyboard paging (PageUp/Down, Space) and the wheel
+  ignore scroll-padding; no scroll snapping.
+
+## From layout (dogfix-layout-inline, 2026-12-23): RTL text fields
+
+Layout paints input/textarea text bidi-reordered and shaped in the
+control's direction (layout.FieldAlignOffset gives the alignment);
+engine/edit.go caretRect/caretFromPoint mirror the caret for RTL fields,
+but treat mixed-direction values as all RTL. Proper visual caret and
+selection positions in mixed text (and textarea lines) need the bidi runs.
+
+## Dogfood news fixes (2026-12-23): follow-ups for other packages
+
+- layout: francetvinfo.fr home still lays out wrong after its async CSS now
+  applies: the grid `.top-home__first-part` gets a 9324 px first column
+  because an `<img style="width:100%; aspect-ratio:16/9">` (natural width
+  ~4654 px) contributes its natural width to min-content sizing. Replaced
+  elements with a percentage width are compressible and should contribute
+  0 (CSS Sizing 3 section 5.2.2).
+- css: `::-webkit-scrollbar` styling beyond hiding (width/height/colours)
+  is not drawn; `display:none` or `width:0;height:0` on it maps to
+  `scrollbar-width: none` (css/webkitscrollbar.go). `::-webkit-scrollbar:horizontal`
+  is still an invalid selector here (valid in Blink).
+- engine: Page.Abandon interrupts the running script and style recalc;
+  layout and paint of a stuck task do not poll it yet.

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"net/url"
 	"strings"
 
 	"browser/css"
@@ -21,8 +22,11 @@ type sheetLoad struct {
 	fut     *future
 	applied bool
 	depth   int
+	chain   []string           // @import: URLs of the importing sheets (cycle detection)
 	cors    webapi.CORSSetting // crossorigin state when the fetch started
 	prov    *fetchProv         // provenance of a CORS-mode fetch (nil: no-cors)
+	sheet   *css.Stylesheet    // <link>: the applied sheet (nil until loaded or on error)
+	media   string             // <link>: media attribute the sheet was last evaluated with
 	// provenance recorded when the response arrived (applySheet):
 	// finalURL is the URL of the last redirect hop, clean reports that
 	// the response was same-origin with the document's effective origin
@@ -101,7 +105,7 @@ func (ds *docState) linkChanged(n *dom.Node) {
 	if href == "" {
 		return
 	}
-	u, err := netload.Resolve(ds.baseURL(), href)
+	u, err := netload.ResolveEncoding(ds.baseURL(), href, ds.doc.CharacterSet)
 	if err != nil {
 		ds.post("networking", func() { ds.fireSimple(n, "error") })
 		return
@@ -109,8 +113,12 @@ func (ds *docState) linkChanged(n *dom.Node) {
 	cors := webapi.CrossOriginSetting(n)
 	if old := ds.sheets[n]; old != nil {
 		if old.href == u.String() && old.cors == cors {
-			if old.applied && n.HasAttribute("media") {
-				ds.post("networking", func() { ds.reapplyMedia(old) })
+			// same request: a media (or rel) change only re-evaluates the
+			// sheet's media; it neither refetches nor reparses the sheet
+			// nor fires load again (the async-CSS idiom
+			// media=print onload="this.media='all'" used to loop forever)
+			if old.applied {
+				ds.updateLinkMedia(old)
 			}
 			return
 		}
@@ -133,13 +141,31 @@ func (ds *docState) linkChanged(n *dom.Node) {
 	ds.onDone(sl.fut, "networking", func() { ds.applySheet(sl) })
 }
 
-func (ds *docState) reapplyMedia(sl *sheetLoad) {
-	if sl.link == nil || sl.fut == nil || sl.fut.resp == nil {
+// linkMedia returns a <link>'s media attribute, trimmed ("" when absent:
+// the sheet applies to all media).
+func linkMedia(n *dom.Node) string {
+	m, _ := n.GetAttribute("media")
+	return strings.TrimSpace(m)
+}
+
+// updateLinkMedia re-evaluates an applied <link> sheet against its
+// current media attribute (added, changed or removed) in place: the sheet
+// keeps its identity, CSSOM edits and load state.
+func (ds *docState) updateLinkMedia(sl *sheetLoad) {
+	if sl.link == nil || sl.sheet == nil {
 		return
 	}
-	sl.applied = false
-	ds.addBlocker()
-	ds.applySheet(sl)
+	m := linkMedia(sl.link)
+	if m == sl.media {
+		return
+	}
+	sl.media = m
+	sl.sheet.Media = nil
+	if m != "" {
+		sl.sheet.Media = css.ParseMediaQueryList(m)
+	}
+	ds.res.SetLinkedSheet(sl.link, sl.sheet)
+	ds.sheetsChanged()
 }
 
 // applySheet parses a fetched sheet and hands it to the resolver. It is
@@ -163,7 +189,8 @@ func (ds *docState) applySheet(sl *sheetLoad) {
 	}
 	if err == nil && resp != nil && resp.OK() && mimeOK {
 		ds.accountBytes(resp)
-		src, derr := netload.DecodeCSS(resp.Body, resp.Charset, "utf-8")
+		// environment encoding: the document's (css-syntax "decode")
+		src, derr := netload.DecodeCSS(resp.Body, resp.Charset, ds.doc.CharacterSet)
 		if derr != nil {
 			src = netload.DecodeUTF8(resp.Body)
 		}
@@ -185,27 +212,36 @@ func (ds *docState) applySheet(sl *sheetLoad) {
 			ds.fireSimple(sl.link, "error")
 			return
 		}
-		if m, ok := sl.link.GetAttribute("media"); ok && strings.TrimSpace(m) != "" {
-			sheet.Media = css.ParseMediaQueryList(m)
+		sl.media = linkMedia(sl.link)
+		if sl.media != "" {
+			sheet.Media = css.ParseMediaQueryList(sl.media)
 		}
+		sl.sheet = sheet
 		ds.res.SetLinkedSheet(sl.link, sheet)
-		ds.loadImports(sheet, sl.depth+1)
+		ds.loadImports(sheet, sl.depth+1, []string{sl.href})
 		ds.sheetsChanged()
 		ds.fireSimple(sl.link, "load")
 		return
 	} else if sl.imp != nil {
 		sl.imp.Sheet = sheet
-		ds.loadImports(sheet, sl.depth+1)
+		ds.loadImports(sheet, sl.depth+1, append(sl.chain[:len(sl.chain):len(sl.chain)], sl.href))
 		ds.res.Engine.Invalidate()
 		ds.res.Invalidate()
 	}
 	ds.sheetsChanged()
 }
 
-// loadImports starts fetches for a sheet's @import rules.
-func (ds *docState) loadImports(sheet *css.Stylesheet, depth int) {
+// loadImports starts fetches for a sheet's @import rules. chain lists the
+// URLs of sheet and the sheets importing it (sheet.BaseURL is added): as in
+// Chromium, an @import of a URL already on the chain is a cycle and is not
+// loaded (a sheet importing itself k times used to cost k+k^2+...+k^5
+// fetches and parses).
+func (ds *docState) loadImports(sheet *css.Stylesheet, depth int, chain []string) {
 	if sheet == nil || depth > maxImportDepth {
 		return
+	}
+	if sheet.BaseURL != "" {
+		chain = append(chain[:len(chain):len(chain)], sheet.BaseURL)
 	}
 	for _, imp := range sheet.Imports {
 		if imp == nil || imp.Sheet != nil || ds.imports[imp] != nil || imp.URL == "" {
@@ -215,12 +251,34 @@ func (ds *docState) loadImports(sheet *css.Stylesheet, depth int) {
 		if err != nil {
 			continue
 		}
-		sl := &sheetLoad{imp: imp, href: u.String(), depth: depth}
+		if importCycle(u, chain) {
+			continue
+		}
+		sl := &sheetLoad{imp: imp, href: u.String(), depth: depth, chain: chain}
 		sl.fut = ds.fetchSub(u, netload.DestStyle)
 		ds.imports[imp] = sl
 		ds.addBlocker()
 		ds.onDone(sl.fut, "networking", func() { ds.applySheet(sl) })
 	}
+}
+
+// importCycle reports whether u (ignoring its fragment) is on chain.
+func importCycle(u *url.URL, chain []string) bool {
+	c := *u
+	c.Fragment, c.RawFragment = "", ""
+	want := c.String()
+	for _, s := range chain {
+		if s == want {
+			return true
+		}
+		if p, err := url.Parse(s); err == nil {
+			p.Fragment, p.RawFragment = "", ""
+			if p.String() == want {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // styleChanged schedules a scan of <style> sheets for @import and
@@ -233,7 +291,7 @@ func (ds *docState) styleChanged() {
 	ds.post("dom-manipulation", func() {
 		ds.importScan = false
 		for _, s := range ds.res.Sheets() {
-			ds.loadImports(s, 1)
+			ds.loadImports(s, 1, nil)
 		}
 		ds.sheetsChanged()
 	})

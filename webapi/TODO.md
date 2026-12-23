@@ -74,8 +74,9 @@
 - ShadowRoot has no `onslotchange` handler property (use addEventListener)
   and no `fullscreenElement`/`pointerLockElement`.
 - Selection: a single range (dom.Selection). The engine renders it and
-  copies it. `Selection.modify` is a no-op, `execCommand` and `designMode`
-  are stubs, and selections inside text controls are not reflected in
+  copies it. `Selection.modify` is a no-op, `execCommand` implements only
+  copy/cut (clipboard.go; editing commands and `designMode` are stubs),
+  and selections inside text controls are not reflected in
   `getSelection()`.
 - Frames: WindowProxy objects for other windows are per-runtime proxies.
   Same-origin access goes through a membrane (frames.go): functions and
@@ -146,25 +147,58 @@
 - Canvas: no `transferControlToOffscreen`/`captureStream`, video frames draw
   nothing, and `premultiplyAlpha`/`colorSpaceConversion` are ignored.
 - `<dialog>` has no top layer or inertness.
-- Web Crypto (subtle*.go): no ML-KEM/ML-DSA (`encapsulate*`/`decapsulate*`
-  are absent; Chromium 156 has them), ChaCha20-Poly1305, X448/Ed448 or
-  SHA-3. RSA keys under 1024 bits fail with OperationError (crypto/rsa;
-  a `//go:debug rsa1024min=0` in the main package would lift it). RSA
-  key generation cannot be interrupted once started (dropped results
-  only). `crypto.randomUUID` is not [SecureContext]-gated and
-  `Crypto.prototype.subtle` comes after `randomUUID` (globals.go).
-  CryptoKey `algorithm`/`usages` return cached objects (spec) where
-  Chromium returns fresh ones. RSA-PSS with saltLength 0 uses a blinded
-  math/big private operation (not constant time).
+- Web Crypto (subtle*.go). Implemented beyond Level 2: the Modern
+  Algorithms draft's SHA3-256/384/512, cSHAKE128/256, KMAC128/256,
+  ML-KEM-768/1024, ML-DSA-44/65/87, the hybrid KEMs MLKEM768-P256,
+  MLKEM768-X25519 and MLKEM1024-P384, encapsulate*/decapsulate*,
+  getPublicKey, `SubtleCrypto.supports()` and the raw-* formats; AES
+  accepts 192-bit keys (Chromium refuses them, the spec and WPT do not).
+  **Needs a decision** (the Go standard library lacks the primitive, so
+  they fail with NotSupportedError like unknown names; implementing them
+  means hand-written crypto or a new dependency such as x/crypto):
+  ML-KEM-512, SLH-DSA (all parameter sets), ChaCha20-Poly1305 (crypto/hpke
+  has it but keeps it private), AES-OCB, Argon2d/Argon2i/Argon2id,
+  TurboSHAKE128/256 and KangarooTwelve (KT128/KT256; 12-round Keccak is
+  not exposed), Ed448 and X448. They account for most of the remaining
+  WebCryptoAPI WPT failures. Other gaps: ML-KEM/ML-DSA PKCS#8 keys in the
+  expanded or "both" encodings are refused with NotSupportedError (the
+  standard library exposes no expanded keys to compare); KMAC and cSHAKE
+  lengths must be whole bytes (NotSupportedError otherwise) and outputs
+  are capped at 16 MiB. RSA keys under 1024 bits fail with
+  OperationError (crypto/rsa; a `//go:debug rsa1024min=0` in the main
+  package would lift it). RSA key generation cannot be interrupted once
+  started (dropped results only). RSA-PSS with saltLength 0 uses a blinded
+  math/big private operation (not constant time). CryptoKey
+  `algorithm`/`usages` return cached objects (spec) where Chromium returns
+  fresh ones. Outside subtle*.go (globals.go): `crypto.randomUUID` is not
+  [SecureContext]-gated, `Crypto.prototype.subtle` comes after
+  `randomUUID`, `getRandomValues` throws a plain QuotaExceededError
+  DOMException where WPT now expects the QuotaExceededError interface,
+  Crypto's operations are not enumerable, and `crypto` is not an own
+  property of the global (idlharness). WebIDL operations defined with
+  `js.Class.Method` are non-enumerable everywhere (subtle.go redefines
+  its own). WPT algorithm-discards-context fails because a new iframe's
+  `contentDocument.body` is null (frames).
 - Performance timeline (perf*.go):
   - No frame navigation timing: iframes get the fallback entry, with
     fetch times at timeOrigin. The engine passes NavigationTimingHost data
     only for top-level documents.
   - domInteractive is stamped at DOMContentLoaded, not when parsing ends.
-  - `serverTiming` is always empty (Server-Timing is not parsed). There
-    are no paint, largest-contentful-paint, event, longtask or
-    element timing entries, so `supportedEntryTypes` lists only mark,
-    measure, navigation and resource (Chromium lists more).
+  - `serverTiming` is always empty (Server-Timing is not parsed).
+  - Rendering entries (perf_render.go) are approximations, see the file
+    comment: paint/LCP/layout-shift come from bounded "render walks" in
+    UpdateRenderingObservers (at most 300 per document, 50 ms apart after
+    FCP; time-throttled walks stop 30 s after the time origin, so late
+    image-load shifts can be missed); first-paint is reported with FCP
+    (background-only paints are not detected); LCP ignores background
+    images, video posters and image intrinsic-size scaling, and uses the
+    nearest non-inline element as the text element; event durations end
+    at the end of dispatch, not at the next paint; long tasks time each
+    outermost JS entry (with its microtask checkpoint), not the whole
+    engine task (style/layout excluded). No element timing,
+    long-animation-frame, visibility-state or soft-navigation entries,
+    and no `performance.eventCounts`. Workers list mark, measure and
+    resource only.
   - Engine resource entries: `@import` sheets report initiatorType "link"
     (Chromium: "css"), the favicon is not reported (Chromium reports it as
     "other"), `renderBlockingStatus` is always "non-blocking", and memory
@@ -434,3 +468,137 @@ Found with the engine stress tests (`BROWSER_STRESS=1 CGO_ENABLED=1 go test
   2x the length while a buffer grows); decompression holds the raw and
   decoded bodies at once, so a request's transient peak can exceed its
   reservation.
+
+## Independent review (Neon) findings (2026-12-23)
+Regression tests: `webapi/neon_review_test.go` (each fails before the fix).
+- C1 (msgMu left locked / nil panic on a port transferred away during its
+  own transfer's serialization): fixed. `setOwner`/`detach` are nil-safe;
+  `serializeMessage` re-checks ports, ArrayBuffers and ImageBitmaps after
+  serialization (getters may have transferred them) and fails with a
+  DataCloneError before detaching anything. `TestNeonC1ReentrantPortTransfer`.
+- H1 (terminated workers kept running microtasks, rAF callbacks, timers,
+  further listeners): fixed. `terminate` keeps re-interrupting the
+  worker's runtime until its goroutine exits (`keepInterrupting`), and the
+  entry points stop on `Window.halted()` (closed, or a terminated worker).
+  `TestNeonWorkerTerminateIsFinal`.
+- H2 (sync XHR / dynamic import ignored Stop, StopScript, page close and
+  the time limit): fixed. The blocked event loop polls the runtime
+  (`pollInterrupt`, `awaitInterruptible`) and abandons the request; the
+  XHR binding then returns the termination. `TestNeonBlockingFetchInterruptible`.
+  Residual: engine `Page.Close` interrupts only the top document's window
+  (a frame's sync XHR then waits for its time limit; engine/TODO.md).
+- H3 (worker WebSockets used the worker URL as site for cookies): fixed.
+  Workers inherit their creator's site for cookies (`workerConfig.siteCookies`;
+  null in cross-site frames; also fixes same-site blob: workers).
+  `TestNeonWorkerWebSocketSiteForCookies`.
+- H4: fixed. (1) WebSocket Blob messages keep their budget charge until
+  the bytes are garbage (`TestNeonWebSocketBlobStaysCharged`); (2) messages
+  queued on ports are charged to the sender page's network budget until
+  delivered or dropped, and dropped (console warning) when it is full
+  (`TestNeonPortQueueBudget`); (3) ImageData/ImageBitmap clones count
+  towards the clone bounds (`cloneSized`) and deserialized bitmaps reserve
+  canvas pixels; duplicate bitmaps in a transfer list are a DataCloneError
+  (`TestNeonImageBitmapCloneBudget`, `TestNeonTransferDuplicateBitmap`);
+  (4) stream request bodies are charged while read (`readAllBytes`,
+  `TestNeonFetchStreamBodyBudget`). Note: the canvas budget is 268M pixels
+  (canvas.MaxPixels), not the 64M the report assumed.
+- M1 (rAF pass ignored time-limit terminations): fixed; a terminated
+  callback ends the timer/rAF pass (`CallFunction` sets `stopPass`), the
+  rest wait for the next frame. `TestNeonRAFTimeLimitEndsPass`. Not done:
+  a time/count cap per rAF pass (HTML runs every callback of the frame;
+  each is bounded by the time limit and Interrupt).
+- M2 (lazy clone helpers panicked after page tampering; prototype-keyed
+  tables; spoofable view/brand checks): fixed. Helpers are created in
+  `newWindowCore`, use captured intrinsics, null-prototype tables and
+  brand checks (Error.isError, intrinsic getters). `TestNeonCloneHelpersTamperProof`.
+- M3 (Map/Set entries, primitives and repeated references were not
+  counted): fixed; every serialized value counts. `TestNeonCloneBoundsCountEntries`.
+- M4 (unserialized WebSocket frame writes; send queue emptied before the
+  write): fixed. Frame writes go through `wsConn.writeFrame` (mutex,
+  nothing after a close frame), `queued` drops only after a frame is
+  written (`TestNeonWebSocketSendQueueCountsUnwritten`), and frames are
+  masked in 32 KiB chunks instead of a full copy. The write interleaving
+  itself has no test (it needs a racing raw TCP peer).
+- L1 (loadstart listener re-sending the same XHR got both responses):
+  fixed. `TestNeonXHRLoadstartReentrancy`.
+- L2 (closed windows stayed referenced by ports entangled with them):
+  fixed; agents track the ports they own and close them on Close.
+  `TestNeonCloseClosesOwnedPorts`.
+- Suspected 1 (worker script fetches outside the scheduler): deferred,
+  already listed under "Network budget: left"; terminate cancels them.
+- Suspected 2 (BroadcastChannel amplification): rejected after H4: the
+  serialized data is shared by all receivers, not copied; each receiver
+  pays for its deserialized copy (JS heap, canvas budget).
+- Suspected 3 (a request with a body over budget does not trigger a
+  collection): fixed (`schedule` starts one for the next request).
+- Suspected 4 (a full worker task queue drops a WebSocket delivery and
+  stalls that socket): deferred; bounded (100k queued tasks of the same
+  worker) and released on close.
+- Dogfood (theverge.com, washingtonpost.com froze 30-55 s): the clone
+  helper threw ~3 caught TypeErrors per cloned object (brand probes; each
+  throw captures a stack, O(line length) on minified bundles). Fixed: the
+  object kind now comes from `js.Object.Brand()` (internal slots, no
+  script, no throws); `structuredClone` without a transfer list clones
+  directly into the same realm (`clone_direct.go`: no svals, strings and
+  numbers shared, keys as property keys), and ser uses the same key
+  walk. 100k small objects take ~80 ms on an idle
+  lab Zen3 (JSON round trip ~115 ms); 5000 objects at the end of a 1 MB
+  line ~15 ms. `BenchmarkStructuredClone100kObjects`,
+  `TestNeonStructuredCloneFast`. Proxies now throw DataCloneError without
+  running traps (oracle `js/structured-clone-proxy` passes; known_failure
+  removed). New js API for this: `js/brand.go`.
+- Found by `-race` while verifying: the dynamic-script fallback goroutine
+  (domhooks.go) read the window (document URL, origin) off the event loop
+  while document.write could change them. Fixed: `scriptFetcher` reads
+  the window state on its goroutine and returns the fetch (also used by
+  module loads).
+
+## Web-API compatibility (dogfood fixes)
+- CSSStyleDeclaration exposes Chromium's property names only: the css
+  property table no longer has -moz-/-o-/-ms- aliases or Safari-only
+  -webkit- properties (css/vendor_alias_test.go), so `'OTransition' in
+  style` / `'MozTransform' in style` are false (Leaflet's Opera-12 sniff
+  turned off 3D transforms on every Leaflet map). Gap: `for (k in style)`
+  enumerates only indices; Chromium enumerates every camelCase attribute
+  (CSSStyleProperties.prototype). Libraries we saw use `in`, which works.
+- navigator.userAgent/platform/userAgentData and the Sec-CH-UA headers
+  follow one UA string (netload.ChromeUA per OS, no product token; custom
+  UAs get matching hints); navigator.language(s) and Intl's default locale
+  come from the loader's preferred languages (OS locale, uadata.go).
+- [CEReactions] for exotic named setters: `el.style.foo = v` and
+  `el.dataset.x = v` / `delete el.dataset.x` run in their own element
+  queue (`Window.ceReactions`); any new exotic SetOwn/Delete hook that
+  mutates attributes must do the same.
+- navigator.clipboard (clipboard.go): writeText/write need transient user
+  activation (UserActivationHost; the engine's activation model), reads
+  need the clipboard-read permission, which the engine never grants (no
+  permission prompt UI yet: engine/TODO.md), so readText/read reject with
+  NotAllowedError. Only text/plain is supported for write/read;
+  ClipboardItem accepts other types but write() rejects them. execCommand
+  copy/cut fire a ClipboardEvent with a minimal DataTransfer (no items,
+  no files); execCommand('paste') is never enabled. The engine's own
+  Ctrl+C/Ctrl+X do not give their copy event a clipboardData (engine/TODO.md).
+- navigator.permissions.query: clipboard-write "granted", clipboard-read
+  per host (default "denied"), every other PermissionName "denied" (the
+  features are not implemented; Chromium answers "prompt"). Change events
+  never fire. navigator.connection is a fixed desktop NetworkInformation
+  (4g, rtt 50, downlink 10, no `type`), never changes.
+- MediaError exists, but media elements never load, so `error` stays null.
+- document.all (allcollection.go) is an HTMLAllCollection marked
+  [[IsHTMLDDA]] (js.Object.MarkHTMLDDA from dogfix-js-compat): live, tree
+  order, named access by id and by name for the all-named elements,
+  legacy caller. Named lookups are linear in the element count.
+- Window named access (wrap.go windowPropertiesHooks): a frame yields its
+  WindowProxy only through its name attribute (the target name; a name
+  set from inside the frame with window.name is not consulted), an iframe
+  matched by id is the element.
+- Scroll methods: Element.scrollIntoView() returns a promise as in
+  Chromium 156 (rejected for bad enum values); window.scroll/scrollTo/
+  scrollBy and Element.scroll/scrollTo/scrollBy still return undefined
+  (Chromium 156 returns promises from all of them). focus() scrolls the
+  element into view (center-if-needed) unless preventScroll.
+
+## Housekeeping
+
+- `webapi/zz_gid_probe_test.go` is an empty placeholder (only `package webapi_test`) left from a
+  dogfix-webapi-perf probe; it can be deleted (file deletion was not allowed).

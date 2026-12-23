@@ -39,8 +39,9 @@ type inputState struct {
 
 	// text editing of the focused input/textarea
 	editNode     *dom.Node
-	caret        int // rune index
-	anchor       int // selection anchor (== caret when no selection)
+	ceHost       *dom.Node // focused contenteditable editing host (editable.go)
+	caret        int       // rune index
+	anchor       int       // selection anchor (== caret when no selection)
 	editValue    string
 	focusValue   string
 	blinkStart   time.Time
@@ -55,17 +56,45 @@ type inputState struct {
 	captureFrame *docState // frame receiving the pointer while a button is held
 	hoverFrame   *docState // frame under the pointer
 
+	// pointer capture (pointercapture.go)
+	captureTarget  *dom.Node
+	pendingCapture *dom.Node
+
 	// text selection in page content
 	selDragging bool
 	selAnchor   textPos
+
+	// pointer position of the last left press and whether the pointer
+	// then moved past dragThreshold with the button held: a press-drag
+	// on a link or image would start a drag in browsers, so it dispatches
+	// no click (and never follows the link)
+	pressX, pressY float64
+	pressDragged   bool
+
+	// drag and drop (dnd.go): the candidate source of a left press, and
+	// the drag in progress
+	dragCand   *dom.Node
+	dragSel    bool    // the candidate is a selection drag
+	dragSelPos textPos // press point of a selection-drag candidate
+	dnd        *dndState
+
+	// type-ahead search on a focused closed select
+	typeAhead    string
+	typeAheadSel *dom.Node
+	typeAheadAt  time.Time
 }
+
+// dragThreshold is how far (CSS px, per axis) the pointer may move with
+// the button held before a press on a link or image becomes a drag
+// (Chrome: 4 px for links, 5 for images).
+const dragThreshold = 4
 
 func (in *inputState) blinkPhase() int {
 	return int((time.Since(in.blinkStart) / caretBlink) % 2)
 }
 
 func (in *inputState) caretVisible() bool {
-	return in.editNode != nil && in.winFocused
+	return (in.editNode != nil || in.ceHost != nil) && in.winFocused
 }
 
 func (in *inputState) nodeRemoved(ds *docState, root *dom.Node) {
@@ -75,8 +104,17 @@ func (in *inputState) nodeRemoved(ds *docState, root *dom.Node) {
 	if in.pressed != nil && root.IsInclusiveAncestorOf(in.pressed) {
 		in.pressed = nil
 	}
+	if in.dragCand != nil && root.IsInclusiveAncestorOf(in.dragCand) {
+		in.dragCand = nil
+	}
+	if in.pendingCapture != nil && root.IsInclusiveAncestorOf(in.pendingCapture) {
+		in.pendingCapture = nil
+	}
 	if in.editNode != nil && root.IsInclusiveAncestorOf(in.editNode) {
 		in.editNode = nil
+	}
+	if in.ceHost != nil && root.IsInclusiveAncestorOf(in.ceHost) {
+		in.ceHost = nil
 	}
 	if in.popup != nil && root.IsInclusiveAncestorOf(in.popup.sel) {
 		in.popup = nil
@@ -178,10 +216,14 @@ func (ds *docState) fireMouse(target *dom.Node, typ string, bubbles, cancelable 
 		return true
 	}
 	iface := "MouseEvent"
+	cp := *d
 	if strings.HasPrefix(typ, "pointer") {
 		iface = "PointerEvent"
+		if typ != "pointerdown" && typ != "pointerup" {
+			// no button changed state (Pointer Events: button -1)
+			cp.Button = -1
+		}
 	}
-	cp := *d
 	ev := mouseEvent(typ, bubbles, cancelable, &cp, iface)
 	setRelated(ev, related)
 	return ds.dispatch(target, ev)
@@ -197,6 +239,13 @@ func (ds *docState) updateHover(target *dom.Node, d *MouseDetail) {
 		return
 	}
 	ds.in.hover = target
+	// :hover matches the new chain before the boundary events fire (a
+	// mouseover listener sees the hover style)
+	if target != nil && target.IsConnected() {
+		ds.doc.SetHover(target)
+	} else {
+		ds.doc.SetHover(nil)
+	}
 	if old != nil {
 		ds.fireMouse(old, "pointerout", true, true, d, target)
 		ds.fireMouse(old, "mouseout", true, true, d, target)
@@ -225,9 +274,7 @@ func (ds *docState) updateHover(target *dom.Node, d *MouseDetail) {
 			ds.fireMouse(chain[i], "mouseenter", false, false, d, old)
 		}
 	}
-	if target != nil && target.IsConnected() {
-		ds.doc.SetHover(target)
-	} else {
+	if ds.in.hover == target && !(target != nil && target.IsConnected()) {
 		ds.doc.SetHover(nil)
 	}
 }
@@ -242,6 +289,16 @@ func (ds *docState) handleMouse(e platform.MouseEvent) {
 	case platform.MouseLeave:
 		in.haveMouse = false
 		d := ds.mouseDetail(0, geom.Point{})
+		if dd := in.dnd; dd != nil {
+			// the drag left the window: no current target until it returns
+			if dd.current != nil {
+				ds.fireDrag(dd.current, "dragleave", false, d, dd.data, nil)
+			}
+			if in.dnd == dd {
+				dd.current, dd.immediate, dd.op = nil, nil, "none"
+			}
+			return
+		}
 		ds.updateHover(nil, d)
 		p.setStatus("")
 		return
@@ -268,7 +325,7 @@ func (ds *docState) handleMouse(e platform.MouseEvent) {
 	if e.Kind == platform.MouseDown && e.Button == platform.ButtonLeft && ds.startScrollbarDrag() {
 		return
 	}
-	if ds.routeMouseToFrame(e) {
+	if in.captureTarget == nil && in.pendingCapture == nil && ds.routeMouseToFrame(e) {
 		return
 	}
 	if e.Kind == platform.MouseDown && ds.parent == nil {
@@ -277,9 +334,37 @@ func (ds *docState) handleMouse(e platform.MouseEvent) {
 
 	target, local := ds.hit(in.mx, in.my)
 	d := ds.mouseDetail(e.Button, local)
+	if e.Kind == platform.MouseDown && d.PointerType == "touch" && in.pendingCapture == nil {
+		in.pendingCapture = target // implicit capture of direct manipulation pointers
+	}
+	if in.pendingCapture != in.captureTarget {
+		ds.processPointerCapture(d)
+		if !ds.current() {
+			return
+		}
+	}
+	if c := ds.captured(); c != nil {
+		target = c
+	}
 
 	switch e.Kind {
 	case platform.MouseMove:
+		if in.dnd != nil {
+			if e.Buttons&1 == 0 {
+				ds.dndFinish(d, false) // the button was released elsewhere
+			} else {
+				ds.dndMove(d)
+			}
+			return
+		}
+		if in.dragCand != nil && e.Buttons&1 != 0 && ds.dndPastThreshold() {
+			if ds.dndStart(d) {
+				return
+			}
+		}
+		if in.pressed != nil && e.Buttons&1 != 0 && (math.Abs(in.mx-in.pressX) > dragThreshold || math.Abs(in.my-in.pressY) > dragThreshold) {
+			in.pressDragged = true
+		}
 		ds.updateHover(target, d)
 		ds.fireMouse(target, "pointermove", true, true, d, nil)
 		ds.fireMouse(target, "mousemove", true, true, d, nil)
@@ -304,6 +389,10 @@ func (ds *docState) handleMouse(e platform.MouseEvent) {
 		in.lastClick, in.lastClickX, in.lastClickY = now, in.mx, in.my
 		d.Detail = in.clickCount
 		in.pressed = target
+		in.dragCand, in.dragSel = nil, false
+		if e.Button == platform.ButtonLeft {
+			in.pressX, in.pressY, in.pressDragged = in.mx, in.my, false
+		}
 		ok := ds.fireMouse(target, "pointerdown", true, true, d, nil)
 		ok2 := ds.fireMouse(target, "mousedown", true, true, d, nil)
 		if !ds.current() {
@@ -311,30 +400,66 @@ func (ds *docState) handleMouse(e platform.MouseEvent) {
 		}
 		if ok && ok2 && e.Button == platform.ButtonLeft {
 			ds.mouseDownDefault(target)
-			if ds.current() {
+			if ds.current() && !ds.dndCandidate(target) {
 				ds.selectionMouseDown(target)
+				if in.dragCand != nil {
+					in.selDragging = false // a draggable element drags, it does not select
+				}
 			}
 		}
 		if target != nil && target.IsConnected() && e.Button == platform.ButtonLeft {
 			ds.doc.SetActive(target)
 		}
 	case platform.MouseUp:
+		if in.dnd != nil {
+			ds.dndFinish(d, true)
+			return
+		}
+		if in.dragCand != nil && in.dragSel && e.Button == platform.ButtonLeft {
+			// a press inside the selection that did not drag: a click
+			// there collapses the selection
+			if p := in.dragSelPos; p.valid() {
+				_ = ds.doc.Selection().Collapse(p.node, p.off)
+				ds.p.dirty = true
+			}
+		}
+		in.dragCand, in.dragSel = nil, false
 		d.Detail = in.clickCount
 		ds.fireMouse(target, "pointerup", true, true, d, nil)
 		ds.fireMouse(target, "mouseup", true, true, d, nil)
 		if !ds.current() {
 			return
 		}
+		if in.buttons == 0 && (in.pendingCapture != nil || in.captureTarget != nil) {
+			// implicit release after pointerup
+			in.pendingCapture = nil
+			ds.processPointerCapture(d)
+			if !ds.current() {
+				return
+			}
+		}
 		in.selecting = false
 		in.selDragging = false
 		pressed := in.pressed
 		in.pressed = nil
+		dragged := in.pressDragged
+		in.pressDragged = false
 		ds.doc.SetActive(nil)
 		if pressed == nil || target == nil {
 			return
 		}
+		if dragged && e.Button == platform.ButtonLeft && draggableAncestor(pressed) != nil {
+			// a link/image drag (we have no drag and drop; the drag
+			// selected text instead): no click, no navigation
+			return
+		}
 		clickTarget := commonAncestor(pressed, target)
 		if clickTarget == nil {
+			return
+		}
+		if inDisabledControl(clickTarget) {
+			// disabled form controls get no click (HTML: "must prevent
+			// any click events ... from being dispatched")
 			return
 		}
 		switch e.Button {
@@ -385,6 +510,42 @@ func commonAncestor(a, b *dom.Node) *dom.Node {
 		}
 	}
 	return nil
+}
+
+// draggableAncestor returns the link or image a press on n would drag
+// (draggable by default), nil if none or draggable="false".
+func draggableAncestor(n *dom.Node) *dom.Node {
+	for ; n != nil; n = n.Parent {
+		if n.Type != dom.ElementNode {
+			continue
+		}
+		if v, ok := n.GetAttribute("draggable"); ok && strings.EqualFold(strings.TrimSpace(v), "false") && n.IsHTML() {
+			// not draggable: a selection drag; still never navigate
+			if linkAncestor(n) != nil {
+				return n
+			}
+			return nil
+		}
+		if n.IsHTMLElement("img") || linkAncestor(n) == n {
+			return n
+		}
+	}
+	return nil
+}
+
+// inDisabledControl reports whether n is, or is inside, a disabled
+// button, input, select or textarea.
+func inDisabledControl(n *dom.Node) bool {
+	for i := 0; n != nil && i < 4096; i, n = i+1, n.Parent {
+		if n.Type != dom.ElementNode || !n.IsHTML() {
+			continue
+		}
+		switch n.LocalName {
+		case "button", "input", "select", "textarea":
+			return n.IsDisabled()
+		}
+	}
+	return false
 }
 
 func linkAncestor(n *dom.Node) *dom.Node {
@@ -538,6 +699,7 @@ func (ds *docState) focus(n *dom.Node, keyboard bool) {
 		n = nil
 	}
 	ds.doc.SetFocus(n, keyboard || (n != nil && isTextControl(n)))
+	ds.storeEditSelection()
 	ds.in.editNode = nil
 	if n != nil && isTextControl(n) {
 		v := n.Value()
@@ -553,6 +715,7 @@ func (ds *docState) focus(n *dom.Node, keyboard bool) {
 		ds.in.blinkStart = time.Now()
 		ds.in.winFocused = true
 	}
+	ds.ceFocused(n, true)
 	ds.p.dirty = true
 	if n != nil {
 		ev := dom.NewEvent("focus", false, false)
@@ -574,6 +737,7 @@ func (ds *docState) focus(n *dom.Node, keyboard bool) {
 // focusChangedByScript updates editing state after script focus()/blur()
 // (events were fired by the script window).
 func (ds *docState) focusChangedByScript(n *dom.Node) {
+	ds.storeEditSelection()
 	ds.in.editNode = nil
 	if n != nil && isTextControl(n) {
 		v := n.Value()
@@ -585,6 +749,7 @@ func (ds *docState) focusChangedByScript(n *dom.Node) {
 		ds.in.blinkStart = time.Now()
 		ds.in.winFocused = true
 	}
+	ds.ceFocused(n, true)
 	ds.p.dirty = true
 }
 
@@ -687,6 +852,9 @@ func (ds *docState) handleKey(k platform.KeyEvent) {
 	if target == nil {
 		return
 	}
+	if k.Down && in.dnd != nil && ds.dndKey(k.Key) {
+		return
+	}
 	if !k.Down {
 		ok := ds.dispatch(target, keyEvent("keyup", k))
 		if ok && ds.current() && k.Key == " " {
@@ -713,6 +881,10 @@ func (ds *docState) handleKey(k platform.KeyEvent) {
 	f := ds.doc.Focused()
 	if f != nil && f == in.editNode && isTextControl(f) {
 		if ds.editKey(f, k, isChar) {
+			return
+		}
+	} else if host := ds.ceKeyHost(f); host != nil {
+		if ds.ceKey(host, k, isChar) {
 			return
 		}
 	}
@@ -766,9 +938,13 @@ func (ds *docState) keyDefault(f *dom.Node, k platform.KeyEvent) {
 			ds.openSelectPopup(f)
 			return
 		}
-	case "ArrowUp", "ArrowDown":
-		if f != nil && f.IsHTMLElement("select") && !f.IsMultipleSelect() {
+	case "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight":
+		if f != nil && (k.Key == "ArrowUp" || k.Key == "ArrowDown") && f.IsHTMLElement("select") && !f.IsMultipleSelect() {
 			ds.cycleSelect(f, k.Key == "ArrowDown")
+			return
+		}
+		if f != nil && f.IsHTMLElement("input") && f.InputType() == "radio" && !k.Mods.Ctrl() && !k.Mods.Alt() && !k.Mods.Meta() {
+			ds.radioArrow(f, k.Key == "ArrowDown" || k.Key == "ArrowRight")
 			return
 		}
 	case "Escape":
@@ -784,12 +960,117 @@ func (ds *docState) keyDefault(f *dom.Node, k platform.KeyEvent) {
 			return
 		}
 	}
+	if f != nil && f.IsHTMLElement("select") && !f.IsMultipleSelect() && ds.selectTypeAhead(f, k) {
+		return
+	}
 	if f != nil && (f.IsHTMLElement("select") || isTextControl(f)) {
 		if k.Key != "PageUp" && k.Key != "PageDown" {
 			return
 		}
 	}
 	ds.keyScroll(f, k)
+}
+
+// radioArrow moves focus and checkedness to the next (or previous)
+// enabled, rendered radio button of f's group, wrapping around, the way
+// browsers handle arrow keys on a radio button (a simulated click on the
+// new radio, so input/change fire as for a click).
+func (ds *docState) radioArrow(f *dom.Node, forward bool) {
+	group := f.RadioGroup()
+	if len(group) > 4096 {
+		group = group[:4096]
+	}
+	idx := -1
+	for i, r := range group {
+		if r == f {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 || len(group) < 2 {
+		return
+	}
+	t := ds.layoutTree()
+	for step := 1; step < len(group); step++ {
+		var i int
+		if forward {
+			i = (idx + step) % len(group)
+		} else {
+			i = (idx - step + len(group)) % len(group)
+		}
+		r := group[i]
+		if r.IsDisabled() || !r.IsConnected() || (t != nil && t.BoxOf(r) == nil) {
+			continue
+		}
+		ds.focus(r, true)
+		if !ds.current() || ds.doc.Focused() != r {
+			return
+		}
+		ds.syntheticClick(r)
+		return
+	}
+}
+
+// typeAheadTimeout is how long typed characters accumulate into one
+// type-ahead search string on a closed select.
+const typeAheadTimeout = time.Second
+
+// selectTypeAhead selects the next option of a focused closed select
+// whose label starts with the typed characters (HTML type-ahead: one
+// repeated character cycles through the options starting with it).
+func (ds *docState) selectTypeAhead(sel *dom.Node, k platform.KeyEvent) bool {
+	in := &ds.in
+	if k.Text == "" || k.Mods.Ctrl() || k.Mods.Alt() || k.Mods.Meta() {
+		return false
+	}
+	r := []rune(k.Text)
+	if len(r) != 1 || r[0] < 0x20 || r[0] == 0x7f || (r[0] == ' ' && in.typeAhead == "") {
+		return false
+	}
+	now := time.Now()
+	if in.typeAheadSel != sel || now.Sub(in.typeAheadAt) > typeAheadTimeout {
+		in.typeAhead = ""
+	}
+	in.typeAheadSel, in.typeAheadAt = sel, now
+	if len(in.typeAhead) < 64 {
+		in.typeAhead += strings.ToLower(k.Text)
+	}
+	prefix := in.typeAhead
+	// a run of one character cycles through the options starting with it
+	same := true
+	for _, c := range prefix {
+		if c != []rune(prefix)[0] {
+			same = false
+			break
+		}
+	}
+	opts := sel.Options()
+	if len(opts) == 0 {
+		return true
+	}
+	cur := sel.SelectedIndex()
+	start := cur + 1
+	if same {
+		prefix = string([]rune(prefix)[:1])
+	} else {
+		start = max(cur, 0) // a longer prefix may still match the current option
+	}
+	for step := 0; step < len(opts) && step < 100000; step++ {
+		i := (start + step) % len(opts)
+		if i < 0 {
+			i += len(opts)
+		}
+		o := opts[i]
+		if o.IsDisabled() {
+			continue
+		}
+		label := strings.ToLower(strings.TrimSpace(o.OptionText()))
+		if strings.HasPrefix(label, prefix) {
+			ds.setSelectIndex(sel, i)
+			return true
+		}
+	}
+	return true
 }
 
 func (ds *docState) keyScroll(f *dom.Node, k platform.KeyEvent) {

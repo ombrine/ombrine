@@ -333,6 +333,14 @@ func (ds *docState) selectionMouseDown(target *dom.Node) {
 	}
 	x, y := in.mx+ds.scrollX, in.my+ds.scrollY
 	pos, ok := ds.textPosAt(x, y)
+	if h := editingHost(target); h != nil && (!ok || editingHost(pos.node) != h) {
+		// a press in an editing host away from its text (or in an empty
+		// one) still puts the caret in it
+		if !in.mods.Shift() || sel.Range() == nil {
+			ds.ceMouseDownCaret(h)
+		}
+		return
+	}
 	if !ok || !ds.selectable(pos.node.Parent) {
 		if !in.mods.Shift() {
 			sel.RemoveAllRanges()

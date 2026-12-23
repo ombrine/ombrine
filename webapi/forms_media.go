@@ -231,7 +231,7 @@ func (w *Window) installFormsImage() {
 		if ss := strings.TrimSpace(n.GetAttr("srcset")); ss != "" {
 			first := strings.Fields(strings.SplitN(ss, ",", 2)[0])
 			if len(first) > 0 {
-				if u, err := w.resolveURL(first[0]); err == nil {
+				if u, err := w.resolveURLEnc(first[0]); err == nil {
 					return Str(u.String())
 				}
 			}
@@ -355,6 +355,12 @@ func formsMediaOf(n *dom.Node) *formsMedia {
 
 type formsTimeRanges struct{}
 
+// mediaError is the host value of a MediaError.
+type mediaError struct {
+	code    int
+	message string
+}
+
 func (w *Window) installFormsMediaElements() {
 	me := w.classes["HTMLMediaElement"]
 	if me == nil {
@@ -386,6 +392,15 @@ func (w *Window) installFormsMediaElements() {
 		{"HAVE_NOTHING", 0}, {"HAVE_METADATA", 1}, {"HAVE_CURRENT_DATA", 2}, {"HAVE_FUTURE_DATA", 3}, {"HAVE_ENOUGH_DATA", 4}} {
 		me.Const(k.name, k.v)
 	}
+	// MediaError (media.error): media never loads here, so error stays
+	// null, but the interface exists (bundles reference MediaError.*
+	// constants at load time)
+	merr := w.DefineClass("MediaError", "", nil, 0)
+	for i, k := range []string{"MEDIA_ERR_ABORTED", "MEDIA_ERR_NETWORK", "MEDIA_ERR_DECODE", "MEDIA_ERR_SRC_NOT_SUPPORTED"} {
+		merr.Const(k, float64(i+1))
+	}
+	merr.Getter("code", func(c *Call) js.Value { return Int(HostAs[*mediaError](c).code) })
+	merr.Getter("message", func(c *Call) js.Value { return Str(HostAs[*mediaError](c).message) })
 	m := func(c *Call) *formsMedia { return formsMediaOf(c.Node()) }
 	me.Getter("error", func(c *Call) js.Value { return js.Null })
 	me.Getter("currentSrc", func(c *Call) js.Value { return Str("") })
@@ -711,7 +726,7 @@ func (w *Window) formsHyperlinkMixin(cl *Class) {
 				base = b
 			}
 		}
-		u, err := netload.Resolve(base, strings.TrimSpace(v))
+		u, err := netload.ResolveEncoding(base, v, nodeDocEncoding(n))
 		if err != nil {
 			return nil
 		}

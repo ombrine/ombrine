@@ -1,0 +1,21 @@
+{
+  "title": "CSSOM named-property style setter (el.style.opacity = ...) is [CEReactions]: attributeChangedCallback for 'style' fires synchronously, not at the next binding call",
+  "source": "dogfood reduction (youtube.com yt-icon infinite attributeChangedCallback recursion), rewritten",
+  "probes": [
+    {
+      "js": "syncFired"
+    },
+    {
+      "js": "calls"
+    },
+    {
+      "js": "maxDepth"
+    },
+    {
+      "js": "log.slice(0,6).join('|')"
+    },
+    {
+      "js": "(function(){var n=0;class D extends HTMLElement{static get observedAttributes(){return['data-k']}attributeChangedCallback(){n++}}customElements.define('ds-el',D);var e=document.createElement('ds-el');e.dataset.k='1';var a=n;delete e.dataset.k;return a+','+n})()"
+    }
+  ]
+}

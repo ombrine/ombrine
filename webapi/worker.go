@@ -115,12 +115,15 @@ type workerConfig struct {
 	module        bool
 	name          string
 	credentials   secfetch.Credentials
-	origin        origin.Origin // the worker's origin
-	creatorOrigin origin.Origin // request origin of the script fetch
-	creatorURL    *url.URL      // initiator / referrer of the script fetch
-	topURL        *url.URL      // top-level document URL (site for cookies)
-	partition     string        // top-level site (storage key)
-	secure        bool          // isSecureContext
+	origin        origin.Origin        // the worker's origin
+	creatorOrigin origin.Origin        // request origin of the script fetch
+	creatorURL    *url.URL             // initiator / referrer of the script fetch
+	creatorSpace  netload.AddressSpace // the creator's IP address space (Window.addrSpace)
+	topURL        *url.URL             // top-level document URL
+	siteCookies   *url.URL             // the creator's site for cookies (document.go)
+	partition     string               // top-level site (storage key)
+	bucket        StorageBucket        // storage bucket (IndexedDB); nil for opaque origins
+	secure        bool                 // isSecureContext
 	loader        *netload.Loader
 	fonts         *text.FontDB
 	opts          Options
@@ -152,7 +155,7 @@ func (w *Window) installWorker() {
 	wc := w.DefineClass("Worker", "EventTarget", func(c *Call) js.Value {
 		c.Need(1)
 		raw := c.Str(0)
-		u, err := w.resolveURL(raw)
+		u, err := w.resolveURLEnc(raw)
 		if err != nil {
 			c.DOMError("SyntaxError", "Failed to construct 'Worker': The URL '"+raw+"' is invalid.")
 		}
@@ -200,13 +203,24 @@ func (w *Window) installWorker() {
 			return js.Undefined
 		}
 		cfg := workerConfig{url: u, module: typ == "module", name: name, credentials: secfetch.CredSameOrigin,
-			origin: org, creatorOrigin: creator, creatorURL: w.docURL(), topURL: w.topDocURL(),
+			origin: org, creatorOrigin: creator, creatorURL: w.docURL(), creatorSpace: w.addrSpace(), topURL: w.topDocURL(),
 			secure: netload.IsPotentiallyTrustworthy(w.docURL()), loader: w.host.Loader(), fonts: w.host.Fonts(),
 			nb: w.netBudget()}
 		if w.wk != nil {
 			cfg.partition, cfg.secure = w.wk.partition, w.wk.secure
 		} else {
 			cfg.partition = siteKey(w.topWindow().effOrigin())
+		}
+		if !org.IsOpaque() && org.Key() == creator.Key() {
+			cfg.bucket = w.storageBucket()
+		}
+		// a worker's requests have its creator's site for cookies: that of
+		// the creating document (null in a cross-site frame), inherited by
+		// nested workers
+		if du := w.docURL(); du != nil {
+			cfg.siteCookies = w.siteForCookies(du)
+		} else {
+			cfg.siteCookies = crossSiteForCookies()
 		}
 		if cfg.module {
 			switch cred {
@@ -239,7 +253,7 @@ func (w *Window) installWorker() {
 			m.discard()
 			return js.Undefined
 		}
-		o.h.outside.post(m)
+		w.postOn(o.h.outside, m)
 		return js.Undefined
 	})
 	wc.Method("terminate", 0, func(c *Call) js.Value {
@@ -286,8 +300,33 @@ func (h *workerHandle) terminate() {
 	}
 	if rt != nil {
 		rt.Interrupt("worker terminated")
+		go h.keepInterrupting(rt)
 	}
 	h.loop.shutdown()
+}
+
+// workerReinterrupt is the period at which a terminated worker's runtime
+// is interrupted again until its goroutine has exited.
+const workerReinterrupt = 2 * time.Millisecond
+
+// keepInterrupting re-arms the interrupt of a terminated worker's runtime
+// until the worker goroutine exits. js Runtime.Interrupt only lasts until
+// the current outermost engine entry returns, and a worker has no time
+// limit: without this, the next entry (a queued microtask, the next
+// animation frame callback or timer of the same pass, the next listener
+// of an event) would run unbounded. The worker's entry points also stop
+// on h.terminated (Window.halted), so this rarely fires more than once.
+func (h *workerHandle) keepInterrupting(rt *js.Runtime) {
+	t := time.NewTicker(workerReinterrupt)
+	defer t.Stop()
+	for {
+		select {
+		case <-h.done:
+			return
+		case <-t.C:
+			rt.Interrupt("worker terminated")
+		}
+	}
 }
 
 // finish runs when the worker goroutine exits.

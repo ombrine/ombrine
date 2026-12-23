@@ -657,10 +657,24 @@ func (s *patternShader) bilinear(u, v float64) (uint32, uint32, uint32, uint32) 
 	ix, iy := int(fu), int(fv)
 	wx := uint32((u - fu) * 256)
 	wy := uint32((v - fv) * 256)
-	r00, g00, b00, a00 := s.texel(ix, iy)
-	r10, g10, b10, a10 := s.texel(ix+1, iy)
-	r01, g01, b01, a01 := s.texel(ix, iy+1)
-	r11, g11, b11, a11 := s.texel(ix+1, iy+1)
+	var r00, g00, b00, a00, r10, g10, b10, a10, r01, g01, b01, a01, r11, g11, b11, a11 uint32
+	if px, py, ir := ix+s.rx0, iy+s.ry0, s.img.Rect; ix >= 0 && iy >= 0 && ix+1 < s.w && iy+1 < s.h &&
+		px >= ir.Min.X && py >= ir.Min.Y && px+1 < ir.Max.X && py+1 < ir.Max.Y {
+		// all four taps inside: no wrapping or clamping (same values as texel)
+		o := (py-ir.Min.Y)*s.img.Stride + (px-ir.Min.X)*4
+		t0 := s.img.Pix[o : o+8 : o+8]
+		o += s.img.Stride
+		t1 := s.img.Pix[o : o+8 : o+8]
+		r00, g00, b00, a00 = uint32(t0[0]), uint32(t0[1]), uint32(t0[2]), uint32(t0[3])
+		r10, g10, b10, a10 = uint32(t0[4]), uint32(t0[5]), uint32(t0[6]), uint32(t0[7])
+		r01, g01, b01, a01 = uint32(t1[0]), uint32(t1[1]), uint32(t1[2]), uint32(t1[3])
+		r11, g11, b11, a11 = uint32(t1[4]), uint32(t1[5]), uint32(t1[6]), uint32(t1[7])
+	} else {
+		r00, g00, b00, a00 = s.texel(ix, iy)
+		r10, g10, b10, a10 = s.texel(ix+1, iy)
+		r01, g01, b01, a01 = s.texel(ix, iy+1)
+		r11, g11, b11, a11 = s.texel(ix+1, iy+1)
+	}
 	w00 := (256 - wx) * (256 - wy)
 	w10 := wx * (256 - wy)
 	w01 := (256 - wx) * wy

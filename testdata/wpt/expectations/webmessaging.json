@@ -1,0 +1,173 @@
+{
+ "comment": "WPT expectations for webmessaging/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/webmessaging/Channel_postMessage_transfer_xsite_incoming_messages.window.html": {
+   "fail": [
+    "Tasks enqueued on the port-message-queue of an enabled port,\n  are transferred along with the port, when the transfer happens in the same task\n  during which postMessage is called"
+   ]
+  },
+  "/webmessaging/MessageEvent.any.html": {
+   "fail": [
+    "initMessageEvent with no arguments"
+   ]
+  },
+  "/webmessaging/MessageEvent.any.worker.html": {
+   "fail": [
+    "initMessageEvent with no arguments"
+   ]
+  },
+  "/webmessaging/broadcastchannel/detached-iframe.html": {
+   "fail": [
+    "BroadcastChannel messages from detached iframe to parent should be ignored (BC created after detaching)",
+    "BroadcastChannel messages from detached iframe to parent should be ignored (BC created before detaching)",
+    "BroadcastChannel messages from parent to detached iframe should be ignored (BC created after detaching)",
+    "BroadcastChannel messages from parent to detached iframe should be ignored (BC created before detaching)",
+    "BroadcastChannel messages within detached iframe should be ignored (BCs created after detaching)",
+    "BroadcastChannel messages within detached iframe should be ignored (BCs created before detaching)"
+   ]
+  },
+  "/webmessaging/broadcastchannel/messageerror-listener-gc.html": {
+   "fail": [
+    "BroadcastChannel with only a messageerror listener (addEventListener('messageerror')) receives messageerror after garbage collection",
+    "BroadcastChannel with only a messageerror listener (onmessageerror) receives messageerror after garbage collection"
+   ]
+  },
+  "/webmessaging/broadcastchannel/opaque-origin.html": {
+   "status": "ERROR",
+   "fail": [
+    "BroadcastChannel messages from data URL shared workers should be self-contained"
+   ]
+  },
+  "/webmessaging/broadcastchannel/service-worker.https.html": {
+   "fail": [
+    "BroadcastChannel works in service workers"
+   ]
+  },
+  "/webmessaging/broadcastchannel/workers.html": {
+   "fail": [
+    "BroadcastChannel messages from closed worker to parent should be ignored (BC created after closing)",
+    "BroadcastChannel messages from closed worker to parent should be ignored (BC created before closing)",
+    "BroadcastChannel works in shared workers"
+   ]
+  },
+  "/webmessaging/message-channels/close.any.html": {
+   "fail": [
+    "close() detaches a MessagePort (but not the one its entangled with)"
+   ]
+  },
+  "/webmessaging/message-channels/close.any.worker.html": {
+   "fail": [
+    "close() detaches a MessagePort (but not the one its entangled with)"
+   ]
+  },
+  "/webmessaging/message-channels/detach-iframe-during-serialization.window.html": {
+   "fail": [
+    "A getter can detach the port's iframe during postMessage()"
+   ]
+  },
+  "/webmessaging/message-channels/detached-iframe.window.html": {
+   "fail": [
+    "MessageChannel created from a detached iframe should not send messages (remove before create)"
+   ]
+  },
+  "/webmessaging/message-channels/messageerror-listener-gc.html": {
+   "fail": [
+    "Entangled MessagePort with only a messageerror listener (addEventListener('messageerror')) receives messageerror after garbage collection",
+    "Entangled MessagePort with only a messageerror listener (onmessageerror) receives messageerror after garbage collection"
+   ]
+  },
+  "/webmessaging/message-channels/user-activation.tentative.any.html": {
+   "fail": [
+    "user activation messagechannel test"
+   ]
+  },
+  "/webmessaging/message-channels/user-activation.tentative.any.worker.html": {
+   "fail": [
+    "user activation messagechannel test"
+   ]
+  },
+  "/webmessaging/messageerror.html": {
+   "fail": [
+    "The default value of onmessageerror is null",
+    "The onmessageerror content attribute must be compiled into the onmessageerror property"
+   ]
+  },
+  "/webmessaging/multi-globals/broadcastchannel-current.sub.html": {
+   "status": "ERROR"
+  },
+  "/webmessaging/multi-globals/broadcastchannel-incumbent.sub.html": {
+   "status": "ERROR"
+  },
+  "/webmessaging/multi-globals/messageport-current.html": {
+   "fail": [
+    "Making the current page become non-active must prevent message transmission"
+   ]
+  },
+  "/webmessaging/multi-globals/messageport-incumbent.html": {
+   "fail": [
+    "Making the incumbent page become non-active must not prevent message transmission"
+   ]
+  },
+  "/webmessaging/postMessage_CryptoKey_insecure.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/webmessaging/postMessage_Document.htm": {
+   "fail": [
+    "Test Description: postMessage with Document object: Throw a DataCloneError if message could not be cloned."
+   ]
+  },
+  "/webmessaging/postMessage_Function.htm": {
+   "fail": [
+    "Test Description: postMessage with Function object: Throw a DataCloneError if message could not be cloned."
+   ]
+  },
+  "/webmessaging/postMessage_MessagePorts_sorigin.htm": {
+   "status": "TIMEOUT",
+   "fail": [
+    "MessageChannel is supported."
+   ]
+  },
+  "/webmessaging/postMessage_MessagePorts_xorigin.sub.htm": {
+   "status": "TIMEOUT",
+   "fail": [
+    "MessageChannel is supported."
+   ]
+  },
+  "/webmessaging/postMessage_MessagePorts_xsite.sub.window.html": {
+   "fail": [
+    "Test Description: postMessage to cross-site iframe with MessagePort array containing 100 ports."
+   ]
+  },
+  "/webmessaging/postMessage_dup_transfer_objects.htm": {
+   "fail": [
+    "Test Description: postMessage with duplicate transfer objects raises DataCloneError exception."
+   ]
+  },
+  "/webmessaging/postMessage_invalid_targetOrigin.htm": {
+   "fail": [
+    "Test Description: If the value of the targetOrigin argument is neither a single U+002A ASTERISK character (*), a single U+002F SOLIDUS character (/), nor an absolute URL, then throw a SyntaxError exception and abort the overall set of steps."
+   ]
+  },
+  "/webmessaging/with-ports/010.html": {
+   "fail": [
+    "undefined"
+   ]
+  },
+  "/webmessaging/with-ports/027.html": {
+   "fail": [
+    "Old-style array objects"
+   ]
+  },
+  "/webmessaging/without-ports/010.html": {
+   "fail": [
+    "undefined"
+   ]
+  },
+  "/webmessaging/worker_postMessage_user_activation.tentative.html": {
+   "fail": [
+    "Post Message from a worker"
+   ]
+  }
+ }
+}

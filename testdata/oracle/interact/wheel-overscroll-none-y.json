@@ -1,0 +1,30 @@
+{
+  "title": "overscroll-behavior-y: none stops scroll chaining at the top as well; a box with auto chains",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "wheel",
+      "sel": "#s",
+      "dy": -200
+    },
+    {
+      "do": "frames",
+      "n": 4
+    },
+    {
+      "do": "wheel",
+      "sel": "#s2",
+      "dy": -100
+    },
+    {
+      "do": "frames",
+      "n": 4
+    }
+  ],
+  "probes": [
+    {
+      "js": "[s.scrollTop, scrollY]"
+    }
+  ]
+}

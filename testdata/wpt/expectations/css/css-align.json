@@ -1,0 +1,238 @@
+{
+ "comment": "WPT expectations for css/css-align/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/css-align/parsing/align-content-computed.html": {
+   "fail": [
+    "Property align-content value 'flex-end'",
+    "Property align-content value 'flex-start'",
+    "Property align-content value 'flow-end'",
+    "Property align-content value 'flow-start'",
+    "Property align-content value 'safe flex-start'",
+    "Property align-content value 'safe flow-start'",
+    "Property align-content value 'unsafe flow-end'"
+   ]
+  },
+  "/css/css-align/parsing/align-content-valid.html": {
+   "fail": [
+    "e.style['align-content'] = \"flow-end\" should set the property value",
+    "e.style['align-content'] = \"flow-start\" should set the property value",
+    "e.style['align-content'] = \"safe flow-start\" should set the property value",
+    "e.style['align-content'] = \"unsafe flow-end\" should set the property value"
+   ]
+  },
+  "/css/css-align/parsing/align-items-computed.html": {
+   "fail": [
+    "Property align-items value 'flex-end'",
+    "Property align-items value 'flex-start'",
+    "Property align-items value 'flow-end'",
+    "Property align-items value 'flow-start'",
+    "Property align-items value 'safe flow-start'",
+    "Property align-items value 'safe normal'",
+    "Property align-items value 'unsafe flow-end'",
+    "Property align-items value 'unsafe normal'"
+   ]
+  },
+  "/css/css-align/parsing/align-items-invalid.html": {
+   "fail": [
+    "e.style['align-items'] = \"anchor-center\" should not set the property value"
+   ]
+  },
+  "/css/css-align/parsing/align-items-valid.html": {
+   "fail": [
+    "e.style['align-items'] = \"first baseline\" should set the property value",
+    "e.style['align-items'] = \"flow-end\" should set the property value",
+    "e.style['align-items'] = \"flow-start\" should set the property value",
+    "e.style['align-items'] = \"safe flow-start\" should set the property value",
+    "e.style['align-items'] = \"safe normal\" should set the property value",
+    "e.style['align-items'] = \"unsafe flow-end\" should set the property value",
+    "e.style['align-items'] = \"unsafe normal\" should set the property value"
+   ]
+  },
+  "/css/css-align/parsing/align-self-computed.html": {
+   "fail": [
+    "Property align-self value 'flex-end'",
+    "Property align-self value 'flex-start'",
+    "Property align-self value 'flow-end'",
+    "Property align-self value 'flow-start'",
+    "Property align-self value 'safe flow-start'",
+    "Property align-self value 'safe normal'",
+    "Property align-self value 'unsafe flow-end'",
+    "Property align-self value 'unsafe normal'"
+   ]
+  },
+  "/css/css-align/parsing/align-self-valid.html": {
+   "fail": [
+    "e.style['align-self'] = \"first baseline\" should set the property value",
+    "e.style['align-self'] = \"flow-end\" should set the property value",
+    "e.style['align-self'] = \"flow-start\" should set the property value",
+    "e.style['align-self'] = \"safe flow-start\" should set the property value",
+    "e.style['align-self'] = \"safe normal\" should set the property value",
+    "e.style['align-self'] = \"unsafe flow-end\" should set the property value",
+    "e.style['align-self'] = \"unsafe normal\" should set the property value"
+   ]
+  },
+  "/css/css-align/parsing/justify-content-computed.html": {
+   "fail": [
+    "Property justify-content value 'flex-end'",
+    "Property justify-content value 'flex-start'",
+    "Property justify-content value 'flow-end'",
+    "Property justify-content value 'flow-start'",
+    "Property justify-content value 'safe flex-start'",
+    "Property justify-content value 'safe flow-start'",
+    "Property justify-content value 'unsafe flow-end'"
+   ]
+  },
+  "/css/css-align/parsing/justify-content-valid.html": {
+   "fail": [
+    "e.style['justify-content'] = \"flow-end\" should set the property value",
+    "e.style['justify-content'] = \"flow-start\" should set the property value",
+    "e.style['justify-content'] = \"safe flow-start\" should set the property value",
+    "e.style['justify-content'] = \"unsafe flow-end\" should set the property value"
+   ]
+  },
+  "/css/css-align/parsing/justify-items-computed.html": {
+   "fail": [
+    "Property justify-items value 'flex-end'",
+    "Property justify-items value 'flex-start'",
+    "Property justify-items value 'flow-end'",
+    "Property justify-items value 'flow-start'",
+    "Property justify-items value 'safe flow-start'",
+    "Property justify-items value 'safe normal'",
+    "Property justify-items value 'unsafe flow-end'",
+    "Property justify-items value 'unsafe normal'"
+   ]
+  },
+  "/css/css-align/parsing/justify-items-invalid.html": {
+   "fail": [
+    "e.style['justify-items'] = \"anchor-center\" should not set the property value"
+   ]
+  },
+  "/css/css-align/parsing/justify-items-valid.html": {
+   "fail": [
+    "e.style['justify-items'] = \"center legacy\" should set the property value",
+    "e.style['justify-items'] = \"first baseline\" should set the property value",
+    "e.style['justify-items'] = \"flow-end\" should set the property value",
+    "e.style['justify-items'] = \"flow-start\" should set the property value",
+    "e.style['justify-items'] = \"left legacy\" should set the property value",
+    "e.style['justify-items'] = \"right legacy\" should set the property value",
+    "e.style['justify-items'] = \"safe flow-start\" should set the property value",
+    "e.style['justify-items'] = \"safe normal\" should set the property value",
+    "e.style['justify-items'] = \"unsafe flow-end\" should set the property value",
+    "e.style['justify-items'] = \"unsafe normal\" should set the property value"
+   ]
+  },
+  "/css/css-align/parsing/justify-self-computed.html": {
+   "fail": [
+    "Property justify-self value 'flex-end'",
+    "Property justify-self value 'flex-start'",
+    "Property justify-self value 'flow-end'",
+    "Property justify-self value 'flow-start'",
+    "Property justify-self value 'safe flow-start'",
+    "Property justify-self value 'safe normal'",
+    "Property justify-self value 'unsafe flow-end'",
+    "Property justify-self value 'unsafe normal'"
+   ]
+  },
+  "/css/css-align/parsing/justify-self-valid.html": {
+   "fail": [
+    "e.style['justify-self'] = \"first baseline\" should set the property value",
+    "e.style['justify-self'] = \"flow-end\" should set the property value",
+    "e.style['justify-self'] = \"flow-start\" should set the property value",
+    "e.style['justify-self'] = \"safe flow-start\" should set the property value",
+    "e.style['justify-self'] = \"safe normal\" should set the property value",
+    "e.style['justify-self'] = \"unsafe flow-end\" should set the property value",
+    "e.style['justify-self'] = \"unsafe normal\" should set the property value"
+   ]
+  },
+  "/css/css-align/parsing/place-content-computed.html": {
+   "fail": [
+    "Property place-content value 'flex-start flex-start'",
+    "Property place-content value 'flow-start flow-end'",
+    "Property place-content value 'flow-start'",
+    "Property place-content value 'safe flex-start'"
+   ]
+  },
+  "/css/css-align/parsing/place-content-valid.html": {
+   "fail": [
+    "e.style['place-content'] = \"flow-start flow-end\" should set the property value",
+    "e.style['place-content'] = \"flow-start\" should set the property value",
+    "e.style['place-content'] = \"safe flow-end unsafe flow-start\" should set the property value"
+   ]
+  },
+  "/css/css-align/parsing/place-items-computed.html": {
+   "fail": [
+    "Property place-items value 'flex-end legacy'",
+    "Property place-items value 'flex-end'",
+    "Property place-items value 'flow-start flow-end'",
+    "Property place-items value 'flow-start'",
+    "Property place-items value 'normal safe normal'",
+    "Property place-items value 'safe normal safe normal'",
+    "Property place-items value 'safe normal unsafe normal'",
+    "Property place-items value 'unsafe normal unsafe normal'"
+   ]
+  },
+  "/css/css-align/parsing/place-items-shorthand.html": {
+   "fail": [
+    "e.style['place-items'] = \"first baseline\" should set align-items",
+    "e.style['place-items'] = \"first baseline\" should set justify-items",
+    "e.style['place-items'] = \"safe normal unsafe normal\" should not set unrelated longhands",
+    "e.style['place-items'] = \"safe normal unsafe normal\" should set align-items",
+    "e.style['place-items'] = \"safe normal unsafe normal\" should set justify-items",
+    "e.style['place-items'] = \"safe normal\" should not set unrelated longhands",
+    "e.style['place-items'] = \"safe normal\" should set align-items",
+    "e.style['place-items'] = \"safe normal\" should set justify-items",
+    "e.style['place-items'] = \"stretch right legacy\" should set justify-items"
+   ]
+  },
+  "/css/css-align/parsing/place-items-valid.html": {
+   "fail": [
+    "e.style['place-items'] = \"first baseline right legacy\" should set the property value",
+    "e.style['place-items'] = \"first baseline\" should set the property value",
+    "e.style['place-items'] = \"flow-start flow-end\" should set the property value",
+    "e.style['place-items'] = \"flow-start\" should set the property value",
+    "e.style['place-items'] = \"normal safe normal\" should set the property value",
+    "e.style['place-items'] = \"safe normal safe normal\" should set the property value",
+    "e.style['place-items'] = \"safe normal unsafe normal\" should set the property value",
+    "e.style['place-items'] = \"unsafe normal unsafe normal\" should set the property value"
+   ]
+  },
+  "/css/css-align/parsing/place-self-computed.html": {
+   "fail": [
+    "Property place-self value 'auto safe normal'",
+    "Property place-self value 'baseline flex-end'",
+    "Property place-self value 'flex-end'",
+    "Property place-self value 'flow-start flow-end'",
+    "Property place-self value 'flow-start'",
+    "Property place-self value 'normal safe normal'",
+    "Property place-self value 'safe normal safe normal'",
+    "Property place-self value 'safe normal unsafe normal'",
+    "Property place-self value 'unsafe normal unsafe normal'"
+   ]
+  },
+  "/css/css-align/parsing/place-self-shorthand.html": {
+   "fail": [
+    "e.style['place-self'] = \"first baseline\" should set align-self",
+    "e.style['place-self'] = \"first baseline\" should set justify-self",
+    "e.style['place-self'] = \"safe normal unsafe normal\" should not set unrelated longhands",
+    "e.style['place-self'] = \"safe normal unsafe normal\" should set align-self",
+    "e.style['place-self'] = \"safe normal unsafe normal\" should set justify-self",
+    "e.style['place-self'] = \"safe normal\" should not set unrelated longhands",
+    "e.style['place-self'] = \"safe normal\" should set align-self",
+    "e.style['place-self'] = \"safe normal\" should set justify-self"
+   ]
+  },
+  "/css/css-align/parsing/place-self-valid.html": {
+   "fail": [
+    "e.style['place-self'] = \"auto safe normal\" should set the property value",
+    "e.style['place-self'] = \"first baseline\" should set the property value",
+    "e.style['place-self'] = \"flow-start flow-end\" should set the property value",
+    "e.style['place-self'] = \"flow-start\" should set the property value",
+    "e.style['place-self'] = \"normal safe normal\" should set the property value",
+    "e.style['place-self'] = \"safe normal safe normal\" should set the property value",
+    "e.style['place-self'] = \"safe normal unsafe normal\" should set the property value",
+    "e.style['place-self'] = \"unsafe normal unsafe normal\" should set the property value"
+   ]
+  }
+ }
+}

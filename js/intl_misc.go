@@ -592,44 +592,12 @@ func (rt *Runtime) initIntlSegmenter(intl *Object) {
 
 type displayNames struct {
 	locale, style, typ, fallback, languageDisplay string
-}
-
-var enLanguageNames = map[string]string{
-	"en": "English", "fr": "French", "de": "German", "es": "Spanish", "it": "Italian", "pt": "Portuguese", "nl": "Dutch",
-	"ja": "Japanese", "zh": "Chinese", "ko": "Korean", "ru": "Russian", "ar": "Arabic", "hi": "Hindi", "tr": "Turkish",
-	"pl": "Polish", "sv": "Swedish", "da": "Danish", "fi": "Finnish", "no": "Norwegian", "nb": "Norwegian Bokmål",
-	"cs": "Czech", "el": "Greek", "he": "Hebrew", "hu": "Hungarian", "id": "Indonesian", "ms": "Malay", "th": "Thai",
-	"uk": "Ukrainian", "vi": "Vietnamese", "ro": "Romanian", "bg": "Bulgarian", "ca": "Catalan", "hr": "Croatian",
-	"sk": "Slovak", "sl": "Slovenian", "sr": "Serbian", "fa": "Persian", "bn": "Bangla", "ta": "Tamil", "ur": "Urdu",
-	"en-US": "American English", "en-GB": "British English", "es-MX": "Mexican Spanish", "fr-CA": "Canadian French",
-	"pt-BR": "Brazilian Portuguese", "pt-PT": "European Portuguese", "zh-Hans": "Simplified Chinese", "zh-Hant": "Traditional Chinese",
-	"en-AU": "Australian English", "en-CA": "Canadian English", "de-CH": "Swiss High German", "de-AT": "Austrian German", "es-ES": "European Spanish",
-}
-
-var enRegionNames = map[string]string{
-	"US": "United States", "GB": "United Kingdom", "FR": "France", "DE": "Germany", "ES": "Spain", "IT": "Italy",
-	"PT": "Portugal", "BR": "Brazil", "NL": "Netherlands", "JP": "Japan", "CN": "China", "KR": "South Korea", "RU": "Russia",
-	"IN": "India", "CA": "Canada", "AU": "Australia", "MX": "Mexico", "CH": "Switzerland", "AT": "Austria", "BE": "Belgium",
-	"SE": "Sweden", "NO": "Norway", "DK": "Denmark", "FI": "Finland", "PL": "Poland", "TR": "Türkiye", "SA": "Saudi Arabia",
-	"AE": "United Arab Emirates", "EG": "Egypt", "IL": "Israel", "TW": "Taiwan", "HK": "Hong Kong SAR China", "SG": "Singapore",
-	"AR": "Argentina", "CL": "Chile", "CO": "Colombia", "ZA": "South Africa", "NG": "Nigeria", "IE": "Ireland", "NZ": "New Zealand",
-	"UA": "Ukraine", "GR": "Greece", "CZ": "Czechia", "HU": "Hungary", "RO": "Romania", "ID": "Indonesia", "TH": "Thailand",
-	"VN": "Vietnam", "PH": "Philippines", "MY": "Malaysia", "PK": "Pakistan", "419": "Latin America", "001": "world", "150": "Europe",
-}
-
-var enScriptNames = map[string]string{
-	"Latn": "Latin", "Cyrl": "Cyrillic", "Arab": "Arabic", "Hans": "Simplified Han", "Hant": "Traditional Han", "Grek": "Greek",
-	"Hebr": "Hebrew", "Deva": "Devanagari", "Jpan": "Japanese", "Kore": "Korean", "Thai": "Thai", "Hira": "Hiragana", "Kana": "Katakana",
-}
-
-var enDateFieldNames = map[string]string{
-	"era": "era", "year": "year", "quarter": "quarter", "month": "month", "weekOfYear": "week", "weekday": "day of the week",
-	"day": "day", "dayPeriod": "AM/PM", "hour": "hour", "minute": "minute", "second": "second", "timeZoneName": "time zone",
+	key                                           string // dnLocaleKey of locale ("" = en)
 }
 
 func (rt *Runtime) initIntlDisplayNames(intl *Object) {
-	var proto *Object
-	_, proto = rt.intlCtor(intl, "DisplayNames", 2, func(rt *Runtime, this Value, args []Value, nt *Object) (Value, error) {
+	var proto, ctor *Object
+	ctor, proto = rt.intlCtor(intl, "DisplayNames", 2, func(rt *Runtime, this Value, args []Value, nt *Object) (Value, error) {
 		if nt == nil {
 			return Undefined, rt.typeError("Constructor Intl.DisplayNames requires 'new'")
 		}
@@ -644,8 +612,18 @@ func (rt *Runtime) initIntlDisplayNames(intl *Object) {
 		if _, err := rt.getStringOption(o, "localeMatcher", []string{"lookup", "best fit"}, "best fit"); err != nil {
 			return Undefined, err
 		}
-		res := rt.resolveLocale(req, nil, nil, nil)
-		dn := &displayNames{locale: res.locale}
+		dn := &displayNames{}
+		for _, r := range req {
+			b, _, _ := splitUnicodeExt(r)
+			if k := dnLocaleKey(b); k != "" {
+				dn.locale, dn.key = b, k
+				break
+			}
+		}
+		if dn.key == "" {
+			res := rt.resolveLocale(req, nil, nil, nil)
+			dn.locale, dn.key = res.locale, dnLocaleKey(res.base)
+		}
 		if dn.style, err = rt.getStringOption(o, "style", []string{"narrow", "short", "long"}, "long"); err != nil {
 			return Undefined, err
 		}
@@ -671,6 +649,32 @@ func (rt *Runtime) initIntlDisplayNames(intl *Object) {
 		}
 		return obj.Value(), nil
 	})
+	// DisplayNames has data for more languages than the other services.
+	rt.defineMethod(ctor, "supportedLocalesOf", 1, func(rt *Runtime, _ Value, args []Value, _ *Object) (Value, error) {
+		req, err := rt.canonicalizeLocaleList(arg(args, 0))
+		if err != nil {
+			return Undefined, err
+		}
+		if o := arg(args, 1); o.kind != KindUndefined {
+			oo, err := rt.ToObject(o)
+			if err != nil {
+				return Undefined, err
+			}
+			if _, err := rt.getStringOption(oo, "localeMatcher", []string{"lookup", "best fit"}, "best fit"); err != nil {
+				return Undefined, err
+			}
+		}
+		var out []Value
+		for _, r := range req {
+			b, _, _ := splitUnicodeExt(r)
+			if dnLocaleKey(b) != "" {
+				out = append(out, String(r))
+			} else if _, _, ok := localeData(b); ok {
+				out = append(out, String(r))
+			}
+		}
+		return rt.NewArray(out...).Value(), nil
+	})
 	this := func(v Value, m string) (*displayNames, error) {
 		if v.kind == KindObject {
 			if d, ok := v.obj().internal.(*displayNames); ok {
@@ -690,25 +694,31 @@ func (rt *Runtime) initIntlDisplayNames(intl *Object) {
 		}
 		code := cs.GoString()
 		bad := func() (Value, error) { return Undefined, rt.rangeError("invalid_argument") }
+		t := dnTableFor(dn.key)
+		if t == nil {
+			t = dnTableFor("en")
+		}
+		lookup := func(ty int, c string) string {
+			if t == nil {
+				return ""
+			}
+			return t.name(ty, dn.style, c)
+		}
 		var name string
 		switch dn.typ {
 		case "language":
 			c := canonicalizeTag(code)
-			if c == "" || strings.Contains(c, "-u-") || strings.Contains(c, "-x-") {
+			if c == "" || !isUnicodeLanguageID(c) {
 				return bad()
 			}
 			code = c
-			name = enLanguageNames[c]
-			if name == "" {
-				if i := strings.IndexByte(c, '-'); i > 0 {
-					if base := enLanguageNames[c[:i]]; base != "" {
-						rest := c[i+1:]
-						if r := enRegionNames[rest]; r != "" {
-							name = base + " (" + r + ")"
-						} else if s := enScriptNames[rest]; s != "" {
-							name = base + " (" + s + ")"
-						}
-					}
+			if t != nil {
+				n, ok := t.languageName(c, dn.style, dn.languageDisplay == "dialect", dn.fallback == "code")
+				if !ok {
+					return Undefined, nil
+				}
+				if n != c {
+					name = n
 				}
 			}
 		case "region":
@@ -716,38 +726,35 @@ func (rt *Runtime) initIntlDisplayNames(intl *Object) {
 				return bad()
 			}
 			code = strings.ToUpper(code)
-			name = enRegionNames[code]
+			name = lookup(dnRegion, code)
 		case "script":
 			if len(code) != 4 || !isAlpha(code) {
 				return bad()
 			}
 			code = strings.ToUpper(code[:1]) + strings.ToLower(code[1:])
-			name = enScriptNames[code]
+			name = lookup(dnScript, code)
 		case "currency":
 			if !isWellFormedCurrency(code) {
 				return bad()
 			}
 			code = strings.ToUpper(code)
-			if n, ok := intlCurrencyNamesEn[code]; ok {
-				name = strings.ToUpper(n[0][:1]) + n[0][1:]
-			}
+			name = lookup(dnCurrency, code)
 		case "calendar":
 			if !isWellFormedTypeSequence(code) {
 				return bad()
 			}
 			code = strings.ToLower(code)
-			switch code {
-			case "gregory":
-				name = "Gregorian Calendar"
-			case "iso8601":
-				name = "ISO-8601 Calendar"
-			}
+			name = lookup(dnCalendar, code)
 		case "dateTimeField":
-			n, ok := enDateFieldNames[code]
-			if !ok {
+			switch code {
+			case "era", "year", "quarter", "month", "weekOfYear", "weekday", "day", "dayPeriod", "hour", "minute", "second", "timeZoneName":
+			default:
 				return bad()
 			}
-			name = n
+			name = lookup(dnField, code)
+			if name == "" {
+				name = code
+			}
 		}
 		if name == "" {
 			if dn.fallback == "none" {

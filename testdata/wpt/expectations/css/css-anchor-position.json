@@ -1,0 +1,104 @@
+{
+ "comment": "WPT expectations for css/css-anchor-position/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/css-anchor-position/parsing/anchor-scope-computed.html": {
+   "fail_others": true,
+   "pass": [
+    "Property anchor-scope has initial value none"
+   ]
+  },
+  "/css/css-anchor-position/parsing/anchor-scope-parsing.html": {
+   "fail": [
+    "e.style['anchor-scope'] = \"--a --b\" should not set the property value",
+    "e.style['anchor-scope'] = \"--a none\" should not set the property value",
+    "e.style['anchor-scope'] = \"a, b, c\" should not set the property value",
+    "e.style['anchor-scope'] = \"none --a\" should not set the property value",
+    "e.style['anchor-scope'] = \"none all\" should not set the property value"
+   ]
+  },
+  "/css/css-anchor-position/parsing/position-try-computed.html": {
+   "fail_others": true
+  },
+  "/css/css-anchor-position/parsing/position-try-fallbacks-computed.html": {
+   "fail_others": true,
+   "pass": [
+    "Property position-try-fallbacks has initial value none"
+   ]
+  },
+  "/css/css-anchor-position/parsing/position-try-fallbacks-parsing.html": {
+   "fail": [
+    "e.style['position-try-fallbacks'] = \"--bar flip-block --foo\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"--foo --bar\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"--foo 123\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"--foo left\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"--foo, none\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"-foo\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"flip-block flip-block\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"flip-block flip-inline flip-inline\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"flip-block, flip-inline flip-inline\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"flip-inline --bar flip-block\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"flip-inline --foo\" should set the property value",
+    "e.style['position-try-fallbacks'] = \"flip-inline flip-start --foo\" should set the property value",
+    "e.style['position-try-fallbacks'] = \"flip-start 123\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"flip-start left\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"flip-y --foo\" should set the property value",
+    "e.style['position-try-fallbacks'] = \"flip-y flip-start --foo\" should set the property value",
+    "e.style['position-try-fallbacks'] = \"flip-y flip-y\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"foo\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"left --foo \" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"left flip-start\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"none, flip-start\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"none, flip-x\" should not set the property value",
+    "e.style['position-try-fallbacks'] = \"start start\" should set the property value",
+    "e.style['position-try-fallbacks'] = \"top left\" should set the property value"
+   ]
+  },
+  "/css/css-anchor-position/parsing/position-try-order-computed.html": {
+   "fail": [
+    "Property position-try-order does not inherit",
+    "Property position-try-order value 'most-block-size'",
+    "Property position-try-order value 'most-height'",
+    "Property position-try-order value 'most-inline-size'",
+    "Property position-try-order value 'most-width'",
+    "Property position-try-order value 'normal'"
+   ]
+  },
+  "/css/css-anchor-position/parsing/position-try-order-parsing.html": {
+   "fail": [
+    "e.style['position-try-order'] = \"most-block-size most-inline-size\" should not set the property value",
+    "e.style['position-try-order'] = \"most-block-size, most-inline-size\" should not set the property value",
+    "e.style['position-try-order'] = \"normal most-inline-size\" should not set the property value"
+   ]
+  },
+  "/css/css-anchor-position/parsing/position-try-parsing.html": {
+   "fail_others": true,
+   "pass": [
+    "e.style['position-try'] = \"flip-block most-height\" should not set the property value",
+    "e.style['position-try'] = \"most-height, flip-start\" should not set the property value",
+    "e.style['position-try'] = \"none normal\" should not set the property value",
+    "e.style['position-try'] = \"normal --foo, most-width --bar\" should not set the property value"
+   ]
+  },
+  "/css/css-anchor-position/parsing/position-visibility-computed.html": {
+   "fail_others": true
+  },
+  "/css/css-anchor-position/parsing/position-visibility-parsing.html": {
+   "fail_others": true,
+   "pass": [
+    "e.style['position-visibility'] = \"always\" should set the property value",
+    "e.style['position-visibility'] = \"anchor-valid anchor-visible no-overflow\" should set the property value",
+    "e.style['position-visibility'] = \"anchor-valid anchor-visible\" should set the property value",
+    "e.style['position-visibility'] = \"anchor-valid no-overflow\" should set the property value",
+    "e.style['position-visibility'] = \"anchor-valid\" should set the property value",
+    "e.style['position-visibility'] = \"anchor-visible no-overflow\" should set the property value",
+    "e.style['position-visibility'] = \"anchor-visible\" should set the property value",
+    "e.style['position-visibility'] = \"inherit\" should set the property value",
+    "e.style['position-visibility'] = \"initial\" should set the property value",
+    "e.style['position-visibility'] = \"no-overflow\" should set the property value",
+    "e.style['position-visibility'] = \"revert\" should set the property value",
+    "e.style['position-visibility'] = \"unset\" should set the property value"
+   ]
+  }
+ }
+}

@@ -129,6 +129,9 @@ func (s *Script) Run() (Value, error) {
 
 // compileEval compiles eval code. Errors are thrown as SyntaxError.
 func (rt *Runtime) compileEval(src string, ctx *evalContext) (*FuncCode, error) {
+	if err := rt.ensureCanCompileStrings(); err != nil {
+		return nil, err
+	}
 	source := rt.newSource("eval", src)
 	opts := syntax.ParseOptions{
 		Strict:             ctx.strict,
@@ -148,6 +151,7 @@ func (rt *Runtime) compileEval(src string, ctx *evalContext) (*FuncCode, error) 
 		return nil, rt.syntaxErrorException(err)
 	}
 	code.unit.tag = rt.activeScriptTag()
+	code.unit.referrer = rt.activeReferrer()
 	return code, nil
 }
 
@@ -179,6 +183,9 @@ func (rt *Runtime) createDynamicFunction(args []Value, nt *Object, async, gen bo
 			params = append(params, s.GoString())
 		}
 	}
+	if err := rt.ensureCanCompileStrings(); err != nil {
+		return Undefined, err
+	}
 	fn, err := syntax.ParseFunctionPartsInterruptible("anonymous", strings.Join(params, ","), body, async, gen, rt.interruptPending)
 	if err != nil {
 		return Undefined, rt.syntaxErrorException(err)
@@ -191,6 +198,7 @@ func (rt *Runtime) createDynamicFunction(args []Value, nt *Object, async, gen bo
 		return Undefined, rt.syntaxErrorException(err)
 	}
 	code.unit.tag = rt.activeScriptTag()
+	code.unit.referrer = rt.activeReferrer()
 	v, err := rt.vm.runCode(code, nil, rt.global.Value(), nil, Undefined)
 	if err != nil {
 		return Undefined, err

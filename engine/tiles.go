@@ -24,13 +24,17 @@ import (
 //
 // Invalidation:
 //   - a new layout tree or an element scroll: per-band hashes of the display
-//     list (layout.Tree.BandHashesFor) are compared and changed bands
-//     repainted, for visible bands only (others when they come into view);
+//     list (layout.Tree.BandItemsFor) are compared, for visible bands only
+//     (others when they come into view); in a changed band only the items
+//     that changed are repainted (layout.DiffBandItems: the rectangles of
+//     the items not matched in order between the band's old and new item
+//     lists), or the whole band when that is most of it;
 //   - selection changes: the old and new selection rectangles;
 //   - animated images: their boxes (animRect); background animations and
 //     subresource arrivals (ds.loadGen) drop the whole cache;
-//   - content changes without relayout (canvas drawing, frame documents,
-//     form control values): layout.Tree.VolatileRects;
+//   - content that painting reads outside the layout tree (canvas
+//     bitmaps, frame documents, form control values, inline SVG):
+//     layout.Tree.VolatileRects, on every content change and new tree;
 //   - viewport size, zoom and horizontal scroll changes drop the cache.
 //
 // When the display list cannot be split (fixed content interleaved with
@@ -55,9 +59,11 @@ type tileBand struct {
 	used  uint64
 
 	// layout tree and element scroll generation the hash was computed
-	// for (painting happens with the same state)
+	// for (painting happens with the same state), and the band's items
+	// then (to repaint only what a new tree changes)
 	tree      *layout.Tree
 	scrollGen uint64
+	items     []layout.BandItem
 }
 
 type tileCache struct {
@@ -70,6 +76,8 @@ type tileCache struct {
 	bytes   int
 	clock   uint64
 	sel     []geom.Rect
+	// vtree is the last tree whose volatile rects were invalidated
+	vtree *layout.Tree
 
 	// statistics (tests and benchmarks)
 	stats tileStats
@@ -79,6 +87,7 @@ type tileStats struct {
 	frames, direct            int // tiled / directly painted frames
 	bandsPainted, bandsReused int
 	regionsPainted            int
+	regionPixels              int // device pixels of the painted regions
 }
 
 func (tc *tileCache) reset() {
@@ -107,10 +116,14 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 		tc.bands = map[int]*tileBand{}
 	}
 	bandCSS := float64(tileBandDev) / dpr
-	if content {
+	if content || tc.vtree != tree {
+		// canvas, frame, form control and inline SVG content is not
+		// covered by the band hashes: repaint it whenever it may have
+		// changed (any new layout included)
 		for _, r := range tree.VolatileRects() {
 			tc.invalidate(r)
 		}
+		tc.vtree = tree
 	}
 	if !animRect.Empty() {
 		tc.invalidate(animRect)
@@ -148,7 +161,7 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 		}
 	}
 	if len(check) > 0 {
-		hs := tree.BandHashesFor(bandCSS, check)
+		hs, its := tree.BandItemsFor(bandCSS, check)
 		for j, i := range check {
 			b := tc.bands[i]
 			if b == nil {
@@ -157,13 +170,26 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 				tc.bytes += len(b.img.Pix)
 			}
 			var h uint64
+			var items []layout.BandItem
 			if j < len(hs) {
-				h = hs[j]
+				h, items = hs[j], its[j]
 			}
 			if b.valid && h != b.hash {
-				b.valid = false
+				// repaint what changed: the items not matched between
+				// the band's old and new item lists
+				rects, ok := layout.DiffBandItems(b.items, items)
+				if ok && b.items != nil {
+					for _, r := range rects {
+						tc.invalidateBand(i, b, r)
+					}
+					if b.dirty.Dx()*b.dirty.Dy() > b.img.Rect.Dx()*b.img.Rect.Dy()*3/4 {
+						b.valid = false
+					}
+				} else {
+					b.valid = false
+				}
 			}
-			b.hash, b.tree, b.scrollGen = h, tree, ds.elemScrollGen
+			b.hash, b.tree, b.scrollGen, b.items = h, tree, ds.elemScrollGen, items
 		}
 	}
 	for i := first; i <= last; i++ {
@@ -182,6 +208,7 @@ func (p *Page) paintTiled(ds *docState, tree *layout.Tree, content bool, animRec
 	vw, vh := float64(w)/dpr, float64(h)/dpr
 	m := geom.Scale(dpr, dpr).Mul(geom.Translate(-ds.scrollX, -ds.scrollY))
 	c := gfx.NewCanvas(frame)
+	c.SetMipCache(ds.mipCache())
 	c.SetTransform(m)
 	c.Save()
 	tree.PaintViewportLayer(c, geom.RectXYWH(ds.scrollX, ds.scrollY-layout.BandMargin, vw, vh+2*layout.BandMargin))
@@ -205,15 +232,16 @@ func (tc *tileCache) ensure(ds *docState, tree *layout.Tree, i int) *tileBand {
 		tc.bytes += len(b.img.Pix)
 	}
 	if !b.valid {
-		tc.paintBand(tree, i, b, b.img.Rect)
+		tc.paintBand(ds, tree, i, b, b.img.Rect)
 		b.valid, b.dirty = true, image.Rectangle{}
 		tc.stats.bandsPainted++
 		return b
 	}
 	if !b.dirty.Empty() {
-		tc.paintBand(tree, i, b, b.dirty)
-		b.dirty = image.Rectangle{}
+		tc.paintBand(ds, tree, i, b, b.dirty)
 		tc.stats.regionsPainted++
+		tc.stats.regionPixels += b.dirty.Dx() * b.dirty.Dy()
+		b.dirty = image.Rectangle{}
 		return b
 	}
 	tc.stats.bandsReused++
@@ -221,7 +249,7 @@ func (tc *tileCache) ensure(ds *docState, tree *layout.Tree, i int) *tileBand {
 }
 
 // paintBand paints region (band-local device pixels) of band i.
-func (tc *tileCache) paintBand(tree *layout.Tree, i int, b *tileBand, region image.Rectangle) {
+func (tc *tileCache) paintBand(ds *docState, tree *layout.Tree, i int, b *tileBand, region image.Rectangle) {
 	img := b.img
 	region = region.Intersect(img.Rect)
 	if region.Empty() {
@@ -235,6 +263,7 @@ func (tc *tileCache) paintBand(tree *layout.Tree, i int, b *tileBand, region ima
 	}
 	dpr := tc.dpr
 	c := gfx.NewCanvas(img)
+	c.SetMipCache(ds.mipCache())
 	if region != img.Rect {
 		c.ClipRect(geom.Rect{Min: geom.Pt(float64(region.Min.X), float64(region.Min.Y)), Max: geom.Pt(float64(region.Max.X), float64(region.Max.Y))})
 	}
@@ -255,23 +284,31 @@ func (tc *tileCache) invalidate(r geom.Rect) {
 	if len(tc.bands) == 0 || r.Empty() || !finiteRectE(r) {
 		return
 	}
+	for i, b := range tc.bands {
+		if b.valid {
+			tc.invalidateBand(i, b, r)
+		}
+	}
+}
+
+// invalidateBand marks the part of document rectangle r in band i for
+// repainting.
+func (tc *tileCache) invalidateBand(i int, b *tileBand, r geom.Rect) {
+	if r.Empty() || !finiteRectE(r) {
+		return
+	}
 	dpr := tc.dpr
-	x0 := int(math.Floor(r.Min.X*dpr)) - tc.sxDev - 1
-	x1 := int(math.Ceil(r.Max.X*dpr)) - tc.sxDev + 1
+	x0 := int(math.Floor(math.Max(r.Min.X*dpr, -1e9))) - tc.sxDev - 1
+	x1 := int(math.Ceil(math.Min(r.Max.X*dpr, 1e9))) - tc.sxDev + 1
 	y0 := int(math.Floor(math.Max(r.Min.Y*dpr, -1e9))) - 1
 	y1 := int(math.Ceil(math.Min(r.Max.Y*dpr, 1e9))) + 1
-	for i, b := range tc.bands {
-		if !b.valid {
-			continue
-		}
-		top := i * tileBandDev
-		if y1 <= top || y0 >= top+tileBandDev {
-			continue
-		}
-		local := image.Rect(x0, y0-top, x1, y1-top).Intersect(b.img.Rect)
-		if !local.Empty() {
-			b.dirty = b.dirty.Union(local)
-		}
+	top := i * tileBandDev
+	if y1 <= top || y0 >= top+tileBandDev {
+		return
+	}
+	local := image.Rect(x0, y0-top, x1, y1-top).Intersect(b.img.Rect)
+	if !local.Empty() {
+		b.dirty = b.dirty.Union(local)
 	}
 }
 

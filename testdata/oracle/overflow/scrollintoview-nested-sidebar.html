@@ -1,0 +1,21 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>scrollIntoView in a sidebar scroller</title>
+<style>
+body{margin:0;font:14px/20px "DejaVu Sans",sans-serif;display:flex}
+.side{position:sticky;top:0;width:220px;height:100vh;overflow-y:auto;background:#f3f3f3}
+.side a{display:block;padding:6px 12px;color:#333}
+.side a.active{background:#cde;font-weight:bold}
+main{flex:1;padding:16px;height:3000px}
+</style></head><body>
+<nav class="side" id="side"></nav>
+<main><h1>Chapter 40</h1><p>The sidebar should be scrolled so the active entry ("Chapter 40") is centred.</p></main>
+<script>
+var s=document.getElementById('side');
+for(var i=1;i<=120;i++){var a=document.createElement('a');a.href='#c'+i;a.textContent='Chapter '+i;if(i==40)a.className='active';s.appendChild(a)}
+// as docs sites do while the page is still loading (custom element connectedCallback / inline script)
+s.querySelector('.active').scrollIntoView({block:'center'});
+var early=s.scrollTop;
+addEventListener('load',function(){setTimeout(function(){var r=s.querySelector('.active').getBoundingClientRect();
+var m='early scrollTop='+Math.round(early)+' final scrollTop='+Math.round(s.scrollTop)+' active top='+Math.round(r.top)+' windowScrollY='+Math.round(scrollY);
+console.log('RESULT '+m);document.title=m},50)});
+</script></body></html>

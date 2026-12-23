@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/text/feature/plural"
 	"golang.org/x/text/language"
@@ -896,20 +898,31 @@ func (nf *numberFormat) partition(x intlNum) []nfPart {
 	case x.inf:
 		nadd("infinity", d.infinity)
 	default:
-		groups := groupDigits(ip, nf.useGrouping, d.minGrp)
+		groups := groupDigits(ip, nf.useGrouping, d.minGrp, d.grp2)
+		grp := d.grp
+		if nf.style == "currency" && d.curGrp != "" {
+			grp = d.curGrp
+		}
 		for i, g := range groups {
 			if i > 0 {
-				nadd("group", d.grp)
+				nadd("group", grp)
 			}
 			nadd("integer", loc(g))
 		}
 		if fp != "" {
-			nadd("decimal", d.dec)
+			if nf.style == "currency" && d.curDec != "" {
+				nadd("decimal", d.curDec)
+			} else {
+				nadd("decimal", d.dec)
+			}
 			nadd("fraction", loc(fp))
 		}
 		if nf.notation == "scientific" || nf.notation == "engineering" {
 			nadd("exponentSeparator", d.exp)
 			if exponent < 0 {
+				if d.signMark != "" {
+					nadd("literal", d.signMark)
+				}
 				nadd("exponentMinusSign", "-")
 			}
 			nadd("exponentInteger", loc(strconv.Itoa(absInt(exponent))))
@@ -934,15 +947,12 @@ func (nf *numberFormat) partition(x intlNum) []nfPart {
 		if sign == "" {
 			return
 		}
+		if d.signMark != "" {
+			add("literal", d.signMark)
+		}
 		if sign == "-" {
-			if d.lang == "ar" {
-				add("literal", "\u061c")
-			}
 			add("minusSign", "-")
 		} else {
-			if d.lang == "ar" {
-				add("literal", "\u061c")
-			}
 			add("plusSign", "+")
 		}
 	}
@@ -951,6 +961,9 @@ func (nf *numberFormat) partition(x intlNum) []nfPart {
 		signParts()
 		expandPattern(d.pct, num, func(c rune) nfPart {
 			if c == '%' {
+				if d.pctSym != "" {
+					return nfPart{typ: "percentSign", val: d.pctSym}
+				}
 				return nfPart{typ: "percentSign", val: "%"}
 			}
 			return nfPart{typ: "literal", val: string(c)}
@@ -965,61 +978,117 @@ func (nf *numberFormat) partition(x intlNum) []nfPart {
 		case "code":
 			curStr = nf.currency
 		case "symbol", "narrowSymbol":
-			curStr = currencySymbol(d.lang, nf.currency, nf.currencyDisplay == "narrowSymbol")
+			curStr = currencySymbol(d, nf.currency, nf.currencyDisplay == "narrowSymbol")
 		case "name":
 			cat := nf.pluralOf(x, rounded, ip, fp)
-			name := nf.currency
-			if n, ok := intlCurrencyNamesEn[nf.currency]; ok {
-				name = n[1]
-				if cat == "one" {
-					name = n[0]
-				}
+			pat := ""
+			if t := unitTableFor(d.key); t != nil {
+				pat = t.currencyName(nf.currency, cat)
 			}
+			if pat == "" {
+				name := nf.currency
+				if n, ok := intlCurrencyNamesEn[nf.currency]; ok && d.lang == "en" {
+					name = n[1]
+					if cat == "one" {
+						name = n[0]
+					}
+				}
+				pat = "{0} " + name
+			}
+			pre, post, _ := strings.Cut(pat, "{0}")
+			parts = append(parts, outerParts(affixParts(pre, "currency", true))...)
 			signParts()
 			parts = append(parts, num...)
-			add("literal", " ")
-			add("currency", name)
+			parts = append(parts, outerParts(affixParts(post, "currency", false))...)
 			return parts
 		}
-		if accounting {
-			if d.acc != "" && strings.HasPrefix(d.acc, "(") {
-				pat = d.acc
-			} else {
-				signParts()
+		signFirst := true
+		if accounting && d.acc != "" && strings.HasPrefix(d.acc, "(") {
+			pat, signFirst = d.acc, false
+		} else if sign == "-" && d.curNeg != "" {
+			pat, signFirst = d.curNeg, false
+			if nf.currencyDisplay == "code" && d.curCode != d.cur {
+				signFirst = true // code patterns have no own negative form
+				pat = d.curCode
 			}
-		} else {
+		}
+		if signFirst {
 			signParts()
 		}
-		// spacing between alphabetic symbols and digits
+		// currency spacing (CLDR currencySpacing): a no-break space between
+		// a digit and an adjacent symbol end that is not a symbol character
 		if r := []rune(curStr); len(r) > 0 {
-			if strings.HasPrefix(pat, "¤{0}") && isLetterRune(r[len(r)-1]) {
+			if isLetterRune(r[len(r)-1]) {
 				pat = strings.Replace(pat, "¤{0}", "¤\u00a0{0}", 1)
 			}
-			if strings.HasPrefix(pat, "(¤{0}") && isLetterRune(r[len(r)-1]) {
-				pat = strings.Replace(pat, "(¤{0}", "(¤\u00a0{0}", 1)
+			if isLetterRune(r[0]) {
+				pat = strings.Replace(pat, "{0}¤", "{0}\u00a0¤", 1)
 			}
+		}
+		var signed []nfPart
+		if !signFirst && strings.Contains(pat, "-") {
+			// the pattern places the sign itself
+			saved := parts
+			parts = nil
+			signParts()
+			signed, parts = parts, saved
 		}
 		expandPattern(pat, num, func(c rune) nfPart {
 			if c == '¤' {
 				return nfPart{typ: "currency", val: curStr}
 			}
+			if c == '-' && signed != nil {
+				return nfPart{typ: "sign"}
+			}
 			return nfPart{typ: "literal", val: string(c)}
 		}, &parts)
+		if signed != nil {
+			for i, p := range parts {
+				if p.typ == "sign" {
+					parts = append(parts[:i], append(signed, parts[i+1:]...)...)
+					break
+				}
+			}
+		}
 	case "unit":
-		signParts()
 		cat := nf.pluralOf(x, rounded, ip, fp)
-		pre, unitStr, post := unitPattern(nf.unit, nf.unitDisplay, cat)
-		if pre != "" {
-			add("unit", pre)
-			add("literal", " ")
+		pat := ""
+		if t := unitTableFor(d.key); t != nil {
+			pat = t.pattern(nf.unit, nf.unitDisplay, cat)
 		}
+		if nf.unit == "percent" && nf.unitDisplay != "long" && d.pctSym != "" {
+			pat = d.pct // arab-digit locales use their percent sign
+		}
+		if pat == "" {
+			signParts()
+			pre, unitStr, post := unitPattern(nf.unit, nf.unitDisplay, cat)
+			if pre != "" {
+				add("unit", pre)
+				add("literal", " ")
+			}
+			parts = append(parts, num...)
+			if post != "" {
+				add("literal", post)
+			}
+			if unitStr != "" {
+				add("unit", unitStr)
+			}
+			break
+		}
+		pre, post, hasNum := strings.Cut(pat, "{0}")
+		if !hasNum {
+			// a form without the number (ar "لتر" for one liter)
+			add("unit", pat)
+			parts[len(parts)-1].src = srcOuter
+			break
+		}
+		if nf.unit == "percent" && d.pctSym != "" && nf.unitDisplay != "long" {
+			pre, post = strings.ReplaceAll(pre, "%", d.pctSym), strings.ReplaceAll(post, "%", d.pctSym)
+		}
+		parts = append(parts, outerParts(affixParts(pre, "unit", true))...)
+		signParts()
 		parts = append(parts, num...)
-		if post != "" {
-			add("literal", post)
-		}
-		if unitStr != "" {
-			add("unit", unitStr)
-		}
+		parts = append(parts, outerParts(affixParts(post, "unit", false))...)
 	default:
 		signParts()
 		parts = append(parts, num...)
@@ -1027,8 +1096,10 @@ func (nf *numberFormat) partition(x intlNum) []nfPart {
 	return parts
 }
 
+// isLetterRune reports whether a currency symbol end needs spacing from
+// digits ([[:^S:]&[:^Z:]] in CLDR's currencySpacing).
 func isLetterRune(r rune) bool {
-	return r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z'
+	return !unicode.IsSymbol(r) && !unicode.IsSpace(r) && !unicode.Is(unicode.Zs, r) && !unicode.IsMark(r) && r != '\u200f' && r != '\u200e' && r != '\u061c'
 }
 
 func expandPattern(pat string, num []nfPart, lit func(rune) nfPart, out *[]nfPart) {
@@ -1077,7 +1148,7 @@ func compactAffix(s string, prefix bool) []nfPart {
 }
 
 // groupDigits splits an integer digit string into groups of three.
-func groupDigits(ip, mode string, minGrp int) []string {
+func groupDigits(ip, mode string, minGrp, grp2 int) []string {
 	n := len(ip)
 	switch mode {
 	case "":
@@ -1096,6 +1167,19 @@ func groupDigits(ip, mode string, minGrp int) []string {
 		}
 	}
 	var out []string
+	if grp2 > 0 && grp2 != 3 {
+		// primary group of 3, then groups of grp2 (en-IN: 12,34,567)
+		head := ip[:n-3]
+		first := len(head) % grp2
+		if first == 0 {
+			first = grp2
+		}
+		out = append(out, head[:first])
+		for i := first; i < len(head); i += grp2 {
+			out = append(out, head[i:i+grp2])
+		}
+		return append(out, ip[n-3:])
+	}
 	first := n % 3
 	if first == 0 {
 		first = 3
@@ -1107,10 +1191,13 @@ func groupDigits(ip, mode string, minGrp int) []string {
 	return out
 }
 
-func currencySymbol(lang, code string, narrow bool) string {
-	if m := intlCurrencySymbolsLang[lang]; m != nil && !narrow {
-		if s, ok := m[code]; ok {
-			return s
+func currencySymbol(d *intlLocale, code string, narrow bool) string {
+	for _, k := range [2]string{d.key, d.lang} {
+		if s, ok := intlCurrencySymbolsLoc[k][code]; ok {
+			if narrow {
+				return s[1]
+			}
+			return s[0]
 		}
 	}
 	if s, ok := intlCurrencySymbols[code]; ok {
@@ -1256,6 +1343,66 @@ func (rt *Runtime) partsArray(parts []nfPart, extra func(o *Object, p nfPart)) V
 	return rt.NewArray(vals...).Value()
 }
 
+// outerParts marks unit and currency-name affixes, which formatRange
+// treats as ICU's outer modifier (srcOuter in nfPart.src until then).
+func outerParts(ps []nfPart) []nfPart {
+	for i := range ps {
+		ps[i].src = srcOuter
+	}
+	return ps
+}
+
+const srcOuter = "\x00outer"
+
+func isNumCorePart(t string) bool {
+	switch t {
+	case "integer", "group", "decimal", "fraction", "nan", "infinity", "exponentSeparator", "exponentMinusSign", "exponentInteger":
+		return true
+	}
+	return false
+}
+
+// rangeAffixes splits formatted parts into the affixes before and after
+// the number (the "middle" modifier: signs, percent, currency symbol,
+// compact affix) and the outer ones (units, currency names).
+func rangeAffixes(ps []nfPart) (outerPre, pre, core, post, outerPost []nfPart, inner bool) {
+	first, last := -1, -1
+	for i, p := range ps {
+		if isNumCorePart(p.typ) {
+			if first < 0 {
+				first = i
+			}
+			last = i
+			if strings.HasPrefix(p.typ, "exponent") {
+				inner = true
+			}
+		}
+	}
+	if first < 0 {
+		return nil, ps, nil, nil, nil, false
+	}
+	for _, p := range ps[:first] {
+		if p.src == srcOuter {
+			outerPre = append(outerPre, p)
+		} else {
+			pre = append(pre, p)
+		}
+	}
+	for _, p := range ps[last+1:] {
+		if p.src == srcOuter {
+			outerPost = append(outerPost, p)
+		} else {
+			post = append(post, p)
+		}
+	}
+	return outerPre, pre, ps[first : last+1], post, outerPost, inner
+}
+
+// rangeParts implements PartitionNumberRangePattern with ICU's "auto"
+// collapse: the unit (outer affix) is shared; the middle affix (sign,
+// percent, currency symbol) is shared when both ends have the same one
+// and it is longer than one code point ("3–5 %", "US$3.00–5.00" but
+// "3% – 5%"). The separator gets spaces when an affix is repeated.
 func (nf *numberFormat) rangeParts(x, y intlNum) []nfPart {
 	a, b := nf.partition(x), nf.partition(y)
 	if joinParts(a) == joinParts(b) {
@@ -1266,28 +1413,51 @@ func (nf *numberFormat) rangeParts(x, y intlNum) []nfPart {
 		}
 		return out
 	}
-	plain := true
-	for _, p := range append(append([]nfPart{}, a...), b...) {
-		switch p.typ {
-		case "integer", "group", "decimal", "fraction", "minusSign", "plusSign":
-		default:
-			plain = false
+	d := ldata(nf.base)
+	_, preA, coreA, postA, _, innerA := rangeAffixes(a)
+	oPreB, preB, coreB, postB, oPostB, _ := rangeAffixes(b)
+	midA, midB := joinParts(preA)+"\x00"+joinParts(postA), joinParts(preB)+"\x00"+joinParts(postB)
+	midLen := utf8.RuneCountInString(midA) - 1
+	collapseMid := midA == midB && midLen > 1
+	spaced := innerA || (!collapseMid && midLen > 0)
+	sep := d.rangeSep
+	if sep == "" {
+		sep = "–"
+	}
+	if spaced {
+		if !strings.HasPrefix(sep, " ") {
+			sep = " " + sep
+		}
+		if !strings.HasSuffix(sep, " ") {
+			sep += " "
 		}
 	}
-	sep := "–"
-	if !plain {
-		sep = " – "
-	}
 	var out []nfPart
-	for _, p := range a {
-		p.src = "startRange"
-		out = append(out, p)
+	emit := func(ps []nfPart, src string) {
+		for _, p := range ps {
+			p.src = src
+			out = append(out, p)
+		}
+	}
+	emit(oPreB, "shared")
+	if collapseMid {
+		emit(preB, "shared")
+		emit(coreA, "startRange")
+	} else {
+		emit(preA, "startRange")
+		emit(coreA, "startRange")
+		emit(postA, "startRange")
 	}
 	out = append(out, nfPart{typ: "literal", val: sep, src: "shared"})
-	for _, p := range b {
-		p.src = "endRange"
-		out = append(out, p)
+	if collapseMid {
+		emit(coreB, "endRange")
+		emit(postB, "shared")
+	} else {
+		emit(preB, "endRange")
+		emit(coreB, "endRange")
+		emit(postB, "endRange")
 	}
+	emit(oPostB, "shared")
 	return out
 }
 

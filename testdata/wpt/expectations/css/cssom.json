@@ -1,0 +1,1442 @@
+{
+ "comment": "WPT expectations for css/cssom/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/cssom/CSS-supports.html": {
+   "fail": [
+    "CSS.supports(property, value) edge cases"
+   ]
+  },
+  "/css/cssom/CSSContainerRule.tentative.html": {
+   "fail": [
+    "@container (min-width: 100px) {}",
+    "@container name (min-width: 100px) {}"
+   ]
+  },
+  "/css/cssom/CSSFontFeatureValuesRule.html": {
+   "fail": [
+    "CSSFontFeatureValuesMap entries are settable to sequences of numbers.",
+    "CSSFontFeatureValuesMap entries are settable to single values.",
+    "CSSFontFeatureValuesRule is correctly parsed and accessible via CSSOM.",
+    "Clearing all entries is possible.",
+    "Deleting single entries is possible.",
+    "Multiple rules for the same family are kept separate in CSSOM.",
+    "New rules can be added."
+   ]
+  },
+  "/css/cssom/CSSGroupingRule-insertRule.html": {
+   "fail": [
+    "constraint violation",
+    "disallowed namespace rule"
+   ]
+  },
+  "/css/cssom/CSSImportRule-insertRule-styleSheet-parentStyleSheet.html": {
+   "fail": [
+    "insertRule @import produces a styleSheet whose parentStyleSheet is the containing sheet"
+   ]
+  },
+  "/css/cssom/CSSImportRule-layer-false-positive.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/cssom/CSSImportRule-layer-media.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/cssom/CSSImportRule-media-identity.html": {
+   "fail": [
+    "CSSImportRule's media returns the associated stylesheet's media"
+   ]
+  },
+  "/css/cssom/CSSImportRule-styleSheet-insertRule-computed.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/cssom/CSSKeyframeRule-keyText-edge-cases.html": {
+   "fail_others": true,
+   "pass": [
+    "setter rejects -5%",
+    "setter rejects 150%",
+    "setter trims whitespace"
+   ]
+  },
+  "/css/cssom/CSSKeyframeRule-keyText.html": {
+   "fail": [
+    "getter normalizes 'from' to '0%'",
+    "getter normalizes 'to' to '100%'",
+    "setter normalizes 'from' to '0%'",
+    "setter normalizes 'to' to '100%'",
+    "setter normalizes comma-separated from/to",
+    "setter throws SyntaxError for empty string",
+    "setter throws SyntaxError for invalid selector"
+   ]
+  },
+  "/css/cssom/CSSKeyframeRule.html": {
+   "fail": [
+    "CSSKeyframeRule: style property has [PutForwards]"
+   ]
+  },
+  "/css/cssom/CSSKeyframesRule-appendRule-invalid.html": {
+   "fail": [
+    "appendRule with trailing at-rule after keyframe block is silently ignored",
+    "appendRule with trailing garbage after keyframe block is silently ignored",
+    "appendRule with valid single keyframe works normally"
+   ]
+  },
+  "/css/cssom/CSSKeyframesRule-appendRule-multiple.html": {
+   "fail": [
+    "appendRule with a single keyframe rule works"
+   ]
+  },
+  "/css/cssom/CSSKeyframesRule-deleteRule-detach.html": {
+   "fail": [
+    "deleteRule() does not detach rules that were not removed",
+    "deleteRule() nullifies parentRule and parentStyleSheet on the removed keyframe rule"
+   ]
+  },
+  "/css/cssom/CSSKeyframesRule-indexed-getter.html": {
+   "fail": [
+    "indexed getter returns the last rule",
+    "indexed getter returns the rule at the given index"
+   ]
+  },
+  "/css/cssom/CSSKeyframesRule.html": {
+   "fail": [
+    "cssText serialization of \u003cstring\u003e names",
+    "indexed getter, length",
+    "name, cssRules, appendRule, findRule, deleteRule"
+   ]
+  },
+  "/css/cssom/CSSRule-type.html": {
+   "fail": [
+    "CSSCounterStyleRule.type is COUNTER_STYLE_RULE (11)",
+    "CSSScopeRule.type is 0 (no constant defined)"
+   ]
+  },
+  "/css/cssom/CSSStyleDeclaration-iterator.html": {
+   "fail": [
+    "CSSStyleDeclaration should expose Symbol.iterator"
+   ]
+  },
+  "/css/cssom/CSSStyleRule-set-selectorText-namespace.html": {
+   "fail": [
+    "CSSStyleRule: selectorText value: | *.style1  | isMatch: false",
+    "CSSStyleRule: selectorText value: |*|*.style1  | isMatch: true",
+    "CSSStyleRule: selectorText value: |.style1| isMatch: false",
+    "CSSStyleRule: selectorText value: |p| isMatch: false",
+    "CSSStyleRule: selectorText value: |svg|*.style1  | isMatch: true"
+   ]
+  },
+  "/css/cssom/CSSStyleRule-set-selectorText.html": {
+   "fail": [
+    "CSSStyleRule: selectorText value: |*:not(:active)| isMatch: true",
+    "CSSStyleRule: selectorText value: |*|*| isMatch: true",
+    "CSSStyleRule: selectorText value: |*|a| isMatch: false",
+    "CSSStyleRule: selectorText value: |*|div| isMatch: true",
+    "CSSStyleRule: selectorText value: |:after| isMatch: false",
+    "CSSStyleRule: selectorText value: |:before| isMatch: false",
+    "CSSStyleRule: selectorText value: |:first-letter| isMatch: false",
+    "CSSStyleRule: selectorText value: |:first-line| isMatch: false",
+    "CSSStyleRule: selectorText value: |[|lang]| isMatch: true"
+   ]
+  },
+  "/css/cssom/CSSStyleRule.html": {
+   "fail": [
+    "Assigning to CSSStyleRule.style assigns to cssText; CSSStyleRule.style returns the same object",
+    "CSSStyleRule's style has [PutForwards]"
+   ]
+  },
+  "/css/cssom/CSSStyleSheet-constructable-baseURL.html": {
+   "fail": [
+    "Constructing sheet with custom base URL ueses that URL for CSS rules",
+    "Constructing sheet with invalid base URL throws a NotAllowedError",
+    "Constructing sheet with relative URL adds to the constructor document's base URL"
+   ]
+  },
+  "/css/cssom/CSSStyleSheet-constructable-insertRule-base-uri.html": {
+   "status": "FAIL"
+  },
+  "/css/cssom/CSSStyleSheet-constructable-replace-cssRules.html": {
+   "fail": [
+    "cssRules tests (sync: false)",
+    "cssRules tests (sync: true)"
+   ]
+  },
+  "/css/cssom/CSSStyleSheet-constructable-replace-on-regular-sheet.html": {
+   "fail": [
+    "CSSStyleSheet.replace returns a rejected promise for non-constructed sheets",
+    "CSSStyleSheet.replace returns a rejected promise for non-constructed sheets that have no associated document",
+    "CSSStyleSheet.replaceSync throws NotAllowedError for non-constructed sheets"
+   ]
+  },
+  "/css/cssom/CSSStyleSheet-constructable.html": {
+   "status": "ERROR",
+   "fail": [
+    "Stylesheet constructed on iframe cannot be used in the main Document",
+    "Stylesheets constructed on the main Document cannot be used in iframes"
+   ]
+  },
+  "/css/cssom/CSSStyleSheet-modify-after-removal.html": {
+   "fail": [
+    "Modify constructed sheet from removed iframe",
+    "Modify sheet from removed iframe"
+   ]
+  },
+  "/css/cssom/CSSStyleSheet-replace-detach-old-rules.html": {
+   "fail": [
+    "replace() nullifies parentStyleSheet on old nested rules after replacement",
+    "replace() nullifies parentStyleSheet on old rules after replacement",
+    "replaceSync() nullifies parentStyleSheet on old nested rules",
+    "replaceSync() nullifies parentStyleSheet on old rules"
+   ]
+  },
+  "/css/cssom/CSSStyleSheet-replace-parse-errors.html": {
+   "fail": [
+    "replace() with mixed valid and invalid CSS keeps valid rules",
+    "replaceSync() with mixed valid and invalid CSS keeps valid rules"
+   ]
+  },
+  "/css/cssom/CSSStyleSheet-template-adoption.html": {
+   "fail": [
+    "Adopting shadow root through detached document clears constructed sheet references",
+    "Mutating constructed sheet while shadow root is connected in template document does not dirty original document",
+    "adoptedStyleSheets won't be cleared when adopting into/from \u003ctemplate\u003es"
+   ]
+  },
+  "/css/cssom/HTMLLinkElement-disabled-001.html": {
+   "fail": [
+    "HTMLLinkElement.disabled reflects the \u003clink disabled\u003e attribute, and behaves consistently"
+   ]
+  },
+  "/css/cssom/HTMLLinkElement-disabled-002.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/cssom/HTMLLinkElement-disabled-003.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/cssom/HTMLLinkElement-disabled-004.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/cssom/HTMLLinkElement-disabled-005.html": {
+   "fail": [
+    "HTMLLinkElement.disabled's explicitly enabled state persists regardless of rel"
+   ]
+  },
+  "/css/cssom/HTMLLinkElement-disabled-006.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/cssom/HTMLLinkElement-disabled-007.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/cssom/HTMLLinkElement-disabled-alternate.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/cssom/HTMLLinkElement-load-event.html": {
+   "fail": [
+    "Link element load event doesn't block the parser."
+   ]
+  },
+  "/css/cssom/HTMLStyleElement-load-event.html": {
+   "fail": [
+    "style elements fire load events properly"
+   ]
+  },
+  "/css/cssom/MediaList.html": {
+   "fail": [
+    "CSSOM - MediaList interface"
+   ]
+  },
+  "/css/cssom/MediaList2.xhtml": {
+   "status": "ERROR"
+  },
+  "/css/cssom/MutationObserver-style.html": {
+   "fail": [
+    "Updating style property with the same value does not trigger an observation callback"
+   ]
+  },
+  "/css/cssom/StyleSheet-properties.html": {
+   "fail": [
+    "@import: imported sheet cssRules is a CSSRuleList with rules",
+    "@import: imported sheet disabled is false initially",
+    "@import: imported sheet href is the resolved URL",
+    "@import: imported sheet media is empty when @import has no media query",
+    "@import: imported sheet ownerNode is null",
+    "@import: imported sheet ownerRule is the CSSImportRule",
+    "@import: imported sheet parentStyleSheet is the importing sheet",
+    "@import: imported sheet title is null",
+    "@import: imported sheet type is 'text/css'",
+    "Removing a \u003clink\u003e element nulls ownerNode, parentStyleSheet, and ownerRule",
+    "Removing a \u003cstyle\u003e element nulls ownerNode, parentStyleSheet, and ownerRule"
+   ]
+  },
+  "/css/cssom/StyleSheetList-constructable-shadow-with-style-recalc.html": {
+   "fail": [
+    "shadowRoot.styleSheets does not include adopted style sheets"
+   ]
+  },
+  "/css/cssom/StyleSheetList-constructable-shadow.html": {
+   "fail": [
+    "shadowRoot.styleSheets does not include adopted style sheets"
+   ]
+  },
+  "/css/cssom/adoptedstylesheets-adopt-link.tentative.html": {
+   "status": "FAIL"
+  },
+  "/css/cssom/adoptedstylesheets-adopt-style-subresource.tentative.html": {
+   "status": "FAIL"
+  },
+  "/css/cssom/adoptedstylesheets-adopt-style.tentative.html": {
+   "status": "FAIL"
+  },
+  "/css/cssom/adoptedstylesheets-observablearray-removal.html": {
+   "fail": [
+    "Document: setting length to 0 removes the adopted styles",
+    "Document: shrinking length removes the truncated styles",
+    "ShadowRoot: setting length to 0 removes the adopted styles",
+    "ShadowRoot: shrinking length removes the truncated styles"
+   ]
+  },
+  "/css/cssom/adoptedstylesheets-observablearray.html": {
+   "status": "ERROR"
+  },
+  "/css/cssom/at-namespace.html": {
+   "fail": [
+    "CSS Test: @namespace in CSSOM is not severely broken"
+   ]
+  },
+  "/css/cssom/base-uri.html": {
+   "fail": [
+    "KeyframeEffect constructor",
+    "KeyframeEffect.setKeyframes",
+    "setProperty"
+   ]
+  },
+  "/css/cssom/caretPositionFromPoint-audioVideo.html": {
+   "fail": [
+    "document.caretPositionFromPoint() should return a CaretPosition over audio elements",
+    "document.caretPositionFromPoint() should return a CaretPosition over video elements"
+   ]
+  },
+  "/css/cssom/caretPositionFromPoint-in-flex-container.html": {
+   "fail": [
+    "caretPositionFromPoint inside the short flex child resolves correctly",
+    "caretPositionFromPoint just inside a tall flex child resolves to that child",
+    "caretPositionFromPoint well inside a tall flex child resolves to that child"
+   ]
+  },
+  "/css/cssom/caretPositionFromPoint-svg-text-scaled.html": {
+   "fail": [
+    "Point on the first glyph of a scaled SVG text resolves to that glyph",
+    "Point on the second glyph of a scaled SVG text resolves to that glyph"
+   ]
+  },
+  "/css/cssom/caretPositionFromPoint-textarea.html": {
+   "fail": [
+    "Point at the start of the first line of a textarea resolves to offset 0",
+    "Point in blank space below non-Latin text of a textarea resolves to the end of the value",
+    "Point in blank space below the text of a textarea resolves to the end of the value",
+    "Point past the end of the first line of a textarea resolves to the end of the value"
+   ]
+  },
+  "/css/cssom/caretPositionFromPoint-with-transformation.html": {
+   "fail": [
+    "iframe's with equal content should report the same caret offset"
+   ]
+  },
+  "/css/cssom/caretPositionFromPoint.html": {
+   "fail": [
+    "CaretRange.getClientRect() should return a DOMRect that matches one obtained from a manually constructed Range",
+    "document.caretPositionFromPoint() should return a CaretPosition at the specified location",
+    "document.caretPositionFromPoint() should return a CaretPosition over SVG elements",
+    "document.caretPositionFromPoint() should return a CaretPosition over elements with `user-select: none`",
+    "document.caretPositionFromPoint() should return null for a document with no viewport",
+    "document.caretPositionFromPoint() should return null if given coordinates outside of the viewport"
+   ]
+  },
+  "/css/cssom/caretRangeFromPoint-replace-document.tentative.html": {
+   "fail": [
+    "document.caretRangeFromPoint(0, 0)"
+   ]
+  },
+  "/css/cssom/caretRangeFromPoint-textarea-transform.tentative.html": {
+   "fail": [
+    "document.caretRangeFromPoint(0, 0)",
+    "document.caretRangeFromPoint(10, 10)"
+   ]
+  },
+  "/css/cssom/caretRangeFromPoint.tentative.html": {
+   "fail": [
+    "document.caretRangeFromPoint() (no supplied coordinates) returns Range with 0 0 values",
+    "document.caretRangeFromPoint() on a canvas should return a Range pointing at canvas",
+    "document.caretRangeFromPoint() on a shadow should return a Range pointing at the same node as caretPositionFromPoint",
+    "document.caretRangeFromPoint() on an input should return a Range pointing at input with offset 0",
+    "document.caretRangeFromPoint() should return a Range at the specified location",
+    "document.caretRangeFromPoint() should return a client rect close to the given coords",
+    "document.caretRangeFromPoint() should return null for a document with no viewport",
+    "document.caretRangeFromPoint() should return null if given coordinates outside of the viewport"
+   ]
+  },
+  "/css/cssom/computed-style-002.html": {
+   "fail": [
+    "Check that a percent width in an iframe is resolved against iframe width for getComputedStyle."
+   ]
+  },
+  "/css/cssom/computed-style-003.html": {
+   "status": "ERROR"
+  },
+  "/css/cssom/computed-style-004.html": {
+   "status": "ERROR"
+  },
+  "/css/cssom/computed-style-in-subframe-reflects-owner-document.html": {
+   "fail": [
+    "Displaying an ancestor of the frame is reflected in a resolved value read from inside it",
+    "Hiding an ancestor of the frame is reflected in a resolved value read from inside it"
+   ]
+  },
+  "/css/cssom/css-style-attr-decl-block.html": {
+   "fail": [
+    "Changes to CSS declaration block after a base URL change"
+   ]
+  },
+  "/css/cssom/css-style-reparse.html": {
+   "fail": [
+    "style.innerHTML modification",
+    "style.textContent modification"
+   ]
+  },
+  "/css/cssom/cssimportrule-parent.html": {
+   "fail": [
+    "@import stylesheet is properly unlinked from parent after removal"
+   ]
+  },
+  "/css/cssom/cssimportrule.html": {
+   "fail": [
+    "CSSImportRule : MediaList mediaText attribute should be updated due to [PutForwards]",
+    "CSSImportRule.styleSheet is null for a false supports condition",
+    "CSSStyleDeclaration cssText attribute should be updated due to [PutForwards]",
+    "StyleSheet : MediaList mediaText attribute should be updated due to [PutForwards]",
+    "Values of CSSImportRule attributes"
+   ]
+  },
+  "/css/cssom/cssom-fontfacerule-constructors.html": {
+   "fail": [
+    "The style attribute must return a CSSFontFaceDescriptors block"
+   ]
+  },
+  "/css/cssom/cssom-fontfacerule.html": {
+   "fail": [
+    "CSSStyleDeclaration values are represented within CSSFontFaceRule"
+   ]
+  },
+  "/css/cssom/cssom-pagerule.html": {
+   "fail_others": true,
+   "pass": [
+    "Cannot set selectorText to invalid pseudo page",
+    "Cannot set selectorText to named page with pseudo, whitespace between",
+    "Cannot set selectorText to two pseudos, whitespace between",
+    "Page selector is initially the empty string",
+    "Sanity checks"
+   ]
+  },
+  "/css/cssom/cssstyledeclaration-cssfontrule.tentative.html": {
+   "fail": [
+    "a CSSStyleDeclaration for a CSSFontRule contains a unicode-range attribute"
+   ]
+  },
+  "/css/cssom/cssstyledeclaration-csstext-all-shorthand.html": {
+   "fail": [
+    "'all' shorthand alone",
+    "'all' shorthand with 'direction' and 'unicode-bidi'",
+    "'all' shorthand with 'width' and 'height'",
+    "'all' shorthand with 'width', 'height' and custom properties",
+    "'all' shorthand with all longhands"
+   ]
+  },
+  "/css/cssom/cssstyledeclaration-csstext.html": {
+   "fail": [
+    "Shorthands _are_ serialized if there are no other properties with different logical groups in between",
+    "Shorthands aren't serialized if there are other properties with different logical groups in between"
+   ]
+  },
+  "/css/cssom/cssstyledeclaration-custom-properties.html": {
+   "fail": [
+    "Custom properties are included in computed style",
+    "Guaranteed-invalid custom properties are excluded with 0 additional properties",
+    "Guaranteed-invalid custom properties are excluded with 10 additional properties",
+    "Overriding an inherited custom property lists each name exactly once"
+   ]
+  },
+  "/css/cssom/cssstyledeclaration-nested.html": {
+   "fail": [
+    "CSSNestedDeclarationBlock cssom interactions"
+   ]
+  },
+  "/css/cssom/cssstyledeclaration-properties.html": {
+   "fail": [
+    "CSS Test: CSSStyleDeclaration properties are defined as WebIDL attributes, not using getOwnPropertyNames()"
+   ]
+  },
+  "/css/cssom/cssstyledeclaration-registered-custom-properties.html": {
+   "fail": [
+    "Only relevant custom properties are included",
+    "Registered custom properties are included in CSSComputedStyleDeclaration",
+    "Removing an inherited property preserves registered properties with initial values"
+   ]
+  },
+  "/css/cssom/cssstyledeclaration-setter-declarations.html": {
+   "fail": [
+    "longhand property setter should update only the decoarations being set",
+    "property setter should update only the declaration being set",
+    "setProperty with longhand should update only the declaration being set",
+    "setProperty with shorthand should update only the declarations being set"
+   ]
+  },
+  "/css/cssom/cssstyledeclaration-setter-logical.html": {
+   "fail": [
+    "newly set declaration should be after all declarations in the same logical property group but have different logical kind"
+   ]
+  },
+  "/css/cssom/delete-namespace-rule-when-child-rule-exists.html": {
+   "fail": [
+    "Deleting a @namespace rule when list contains anything other than @import or @namespace rules should throw InvalidStateError."
+   ]
+  },
+  "/css/cssom/delete-namespace-rule-when-layer-statement-exists.html": {
+   "fail": [
+    "Deleting a @namespace rule preceded by a @layer statement rule should throw InvalidStateError.",
+    "Deleting a @namespace rule when a @layer statement rule precedes @import should throw InvalidStateError."
+   ]
+  },
+  "/css/cssom/escape.html": {
+   "fail": [
+    "Surrogates"
+   ]
+  },
+  "/css/cssom/flex-serialization.html": {
+   "fail": [
+    "Single value flex with non-CSS-wide value should serialize correctly."
+   ]
+  },
+  "/css/cssom/font-family-serialization-001.html": {
+   "fail": [
+    "Computed: mixed font-family list serialization",
+    "Computed: multi-word family name serializes unquoted",
+    "Computed: quoted 'serif' stays quoted",
+    "Computed: quoted multi-word name normalizes to unquoted",
+    "Serialization of \u003cgeneric-family\u003e",
+    "Serialization of quoted \"\u003cgeneric-family\u003e\"",
+    "Specified: quoted multi-word name normalizes to unquoted",
+    "Specified: quoted single-word name normalizes to unquoted"
+   ]
+  },
+  "/css/cssom/font-variant-shorthand-serialization.html": {
+   "fail": [
+    "CSS-wide keyword in one longhand",
+    "CSS-wide keyword in shorthand",
+    "font-variant-ligatures: none serialization with non-default value for another longhand",
+    "font-variant: none serialization",
+    "font-variant: normal serialization",
+    "font-variant: normal with non-default longhands",
+    "font: menu serialization"
+   ]
+  },
+  "/css/cssom/getComputedStyle-animations-replaced-into-ib-split.html": {
+   "fail": [
+    "getComputedStyle() should return animation styles for nodes just inserted into the document, even if they're in an IB-split"
+   ]
+  },
+  "/css/cssom/getComputedStyle-detached-subtree.html": {
+   "fail": [
+    "getComputedStyle returns no style for descendant outside the flat tree",
+    "getComputedStyle returns no style for element in non-rendered iframe (display: none)",
+    "getComputedStyle returns no style for element in non-rendered iframe (display: none) from iframe's window",
+    "getComputedStyle returns no style for element outside the flat tree"
+   ]
+  },
+  "/css/cssom/getComputedStyle-dynamic-subdoc.html": {
+   "fail": [
+    "getComputedStyle cross-doc properly reflects media query changes"
+   ]
+  },
+  "/css/cssom/getComputedStyle-inset-inline-containing-block-vertical.html": {
+   "fail": [
+    "Resolved bottom measures the inline containing block's physical height",
+    "Resolved right measures the inline containing block's physical width"
+   ]
+  },
+  "/css/cssom/getComputedStyle-insets-absolute.html": {
+   "fail": [
+    "horizontal-tb ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value"
+   ]
+  },
+  "/css/cssom/getComputedStyle-insets-fixed.html": {
+   "fail": [
+    "horizontal-tb ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "horizontal-tb rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
+    "horizontal-tb rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-lr rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-lr rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl ltr inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl ltr inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl ltr inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl ltr inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl ltr inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl ltr inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl ltr inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside horizontal-tb ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside horizontal-tb ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl rtl inside horizontal-tb ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside horizontal-tb rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside horizontal-tb rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl rtl inside horizontal-tb rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside vertical-lr ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside vertical-lr ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl rtl inside vertical-lr ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside vertical-lr rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside vertical-lr rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl rtl inside vertical-lr rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside vertical-rl ltr - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside vertical-rl ltr - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl rtl inside vertical-rl ltr - If start side is 'auto' and end side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside vertical-rl rtl - If end side is 'auto' and start side is not, 'auto' resolves to used value",
+    "vertical-rl rtl inside vertical-rl rtl - If opposite sides are 'auto', they resolve to used value",
+    "vertical-rl rtl inside vertical-rl rtl - If start side is 'auto' and end side is not, 'auto' resolves to used value"
+   ]
+  },
+  "/css/cssom/getComputedStyle-insets-grid.html": {
+   "fail": [
+    "Position absolute getComputedStyle insets for display: grid (ltr)",
+    "Position absolute getComputedStyle insets for display: grid (rtl)",
+    "Position absolute getComputedStyle insets for display: grid (slr)",
+    "Position absolute getComputedStyle insets for display: grid (vlr)",
+    "Position absolute getComputedStyle insets for display: grid (vrl)"
+   ]
+  },
+  "/css/cssom/getComputedStyle-insets-relpos-inline.html": {
+   "fail": [
+    "OOF with left auto right fixed in relpos inline container with mixed directions",
+    "OOF with left fixed right auto in relpos inline container with mixed directions"
+   ]
+  },
+  "/css/cssom/getComputedStyle-insets-sticky-container-for-abspos.html": {
+   "fail": [
+    "horizontal-tb ltr inside horizontal-tb ltr - Percentages are absolutized into pixels",
+    "horizontal-tb ltr inside horizontal-tb ltr - calc() is absolutized into pixels",
+    "horizontal-tb ltr inside horizontal-tb rtl - Percentages are absolutized into pixels",
+    "horizontal-tb ltr inside horizontal-tb rtl - calc() is absolutized into pixels",
+    "horizontal-tb ltr inside vertical-lr ltr - Percentages are absolutized into pixels",
+    "horizontal-tb ltr inside vertical-lr ltr - calc() is absolutized into pixels",
+    "horizontal-tb ltr inside vertical-lr rtl - Percentages are absolutized into pixels",
+    "horizontal-tb ltr inside vertical-lr rtl - calc() is absolutized into pixels",
+    "horizontal-tb ltr inside vertical-rl ltr - Percentages are absolutized into pixels",
+    "horizontal-tb ltr inside vertical-rl ltr - calc() is absolutized into pixels",
+    "horizontal-tb ltr inside vertical-rl rtl - Percentages are absolutized into pixels",
+    "horizontal-tb ltr inside vertical-rl rtl - calc() is absolutized into pixels",
+    "horizontal-tb rtl inside horizontal-tb ltr - Percentages are absolutized into pixels",
+    "horizontal-tb rtl inside horizontal-tb ltr - calc() is absolutized into pixels",
+    "horizontal-tb rtl inside horizontal-tb rtl - Percentages are absolutized into pixels",
+    "horizontal-tb rtl inside horizontal-tb rtl - calc() is absolutized into pixels",
+    "horizontal-tb rtl inside vertical-lr ltr - Percentages are absolutized into pixels",
+    "horizontal-tb rtl inside vertical-lr ltr - calc() is absolutized into pixels",
+    "horizontal-tb rtl inside vertical-lr rtl - Percentages are absolutized into pixels",
+    "horizontal-tb rtl inside vertical-lr rtl - calc() is absolutized into pixels",
+    "horizontal-tb rtl inside vertical-rl ltr - Percentages are absolutized into pixels",
+    "horizontal-tb rtl inside vertical-rl ltr - calc() is absolutized into pixels",
+    "horizontal-tb rtl inside vertical-rl rtl - Percentages are absolutized into pixels",
+    "horizontal-tb rtl inside vertical-rl rtl - calc() is absolutized into pixels",
+    "vertical-lr ltr inside horizontal-tb ltr - Percentages are absolutized into pixels",
+    "vertical-lr ltr inside horizontal-tb ltr - calc() is absolutized into pixels",
+    "vertical-lr ltr inside horizontal-tb rtl - Percentages are absolutized into pixels",
+    "vertical-lr ltr inside horizontal-tb rtl - calc() is absolutized into pixels",
+    "vertical-lr ltr inside vertical-lr ltr - Percentages are absolutized into pixels",
+    "vertical-lr ltr inside vertical-lr ltr - calc() is absolutized into pixels",
+    "vertical-lr ltr inside vertical-lr rtl - Percentages are absolutized into pixels",
+    "vertical-lr ltr inside vertical-lr rtl - calc() is absolutized into pixels",
+    "vertical-lr ltr inside vertical-rl ltr - Percentages are absolutized into pixels",
+    "vertical-lr ltr inside vertical-rl ltr - calc() is absolutized into pixels",
+    "vertical-lr ltr inside vertical-rl rtl - Percentages are absolutized into pixels",
+    "vertical-lr ltr inside vertical-rl rtl - calc() is absolutized into pixels",
+    "vertical-lr rtl inside horizontal-tb ltr - Percentages are absolutized into pixels",
+    "vertical-lr rtl inside horizontal-tb ltr - calc() is absolutized into pixels",
+    "vertical-lr rtl inside horizontal-tb rtl - Percentages are absolutized into pixels",
+    "vertical-lr rtl inside horizontal-tb rtl - calc() is absolutized into pixels",
+    "vertical-lr rtl inside vertical-lr ltr - Percentages are absolutized into pixels",
+    "vertical-lr rtl inside vertical-lr ltr - calc() is absolutized into pixels",
+    "vertical-lr rtl inside vertical-lr rtl - Percentages are absolutized into pixels",
+    "vertical-lr rtl inside vertical-lr rtl - calc() is absolutized into pixels",
+    "vertical-lr rtl inside vertical-rl ltr - Percentages are absolutized into pixels",
+    "vertical-lr rtl inside vertical-rl ltr - calc() is absolutized into pixels",
+    "vertical-lr rtl inside vertical-rl rtl - Percentages are absolutized into pixels",
+    "vertical-lr rtl inside vertical-rl rtl - calc() is absolutized into pixels",
+    "vertical-rl ltr inside horizontal-tb ltr - Percentages are absolutized into pixels",
+    "vertical-rl ltr inside horizontal-tb ltr - calc() is absolutized into pixels",
+    "vertical-rl ltr inside horizontal-tb rtl - Percentages are absolutized into pixels",
+    "vertical-rl ltr inside horizontal-tb rtl - calc() is absolutized into pixels",
+    "vertical-rl ltr inside vertical-lr ltr - Percentages are absolutized into pixels",
+    "vertical-rl ltr inside vertical-lr ltr - calc() is absolutized into pixels",
+    "vertical-rl ltr inside vertical-lr rtl - Percentages are absolutized into pixels",
+    "vertical-rl ltr inside vertical-lr rtl - calc() is absolutized into pixels",
+    "vertical-rl ltr inside vertical-rl ltr - Percentages are absolutized into pixels",
+    "vertical-rl ltr inside vertical-rl ltr - calc() is absolutized into pixels",
+    "vertical-rl ltr inside vertical-rl rtl - Percentages are absolutized into pixels",
+    "vertical-rl ltr inside vertical-rl rtl - calc() is absolutized into pixels",
+    "vertical-rl rtl inside horizontal-tb ltr - Percentages are absolutized into pixels",
+    "vertical-rl rtl inside horizontal-tb ltr - calc() is absolutized into pixels",
+    "vertical-rl rtl inside horizontal-tb rtl - Percentages are absolutized into pixels",
+    "vertical-rl rtl inside horizontal-tb rtl - calc() is absolutized into pixels",
+    "vertical-rl rtl inside vertical-lr ltr - Percentages are absolutized into pixels",
+    "vertical-rl rtl inside vertical-lr ltr - calc() is absolutized into pixels",
+    "vertical-rl rtl inside vertical-lr rtl - Percentages are absolutized into pixels",
+    "vertical-rl rtl inside vertical-lr rtl - calc() is absolutized into pixels",
+    "vertical-rl rtl inside vertical-rl ltr - Percentages are absolutized into pixels",
+    "vertical-rl rtl inside vertical-rl ltr - calc() is absolutized into pixels",
+    "vertical-rl rtl inside vertical-rl rtl - Percentages are absolutized into pixels",
+    "vertical-rl rtl inside vertical-rl rtl - calc() is absolutized into pixels"
+   ]
+  },
+  "/css/cssom/getComputedStyle-logical-enumeration.html": {
+   "fail": [
+    "Logical properties in enumeration of computed style"
+   ]
+  },
+  "/css/cssom/getComputedStyle-property-order.html": {
+   "fail": [
+    "Computed style properties should be sorted lexicographically"
+   ]
+  },
+  "/css/cssom/getComputedStyle-pseudo-checkmark.html": {
+   "fail": [
+    "Resolution of width is correct for pseudo-element (due to double-colon)"
+   ]
+  },
+  "/css/cssom/getComputedStyle-pseudo-picker-icon.html": {
+   "fail": [
+    "Resolution of width is correct for pseudo-element (due to double-colon)"
+   ]
+  },
+  "/css/cssom/getComputedStyle-pseudo-picker.html": {
+   "fail": [
+    "::picker(select) on non-select element resolves the style",
+    "::picker(select) on non-select element with no rules resolves the style",
+    "::picker(select) returns picker element style"
+   ]
+  },
+  "/css/cssom/getComputedStyle-pseudo-with-argument.html": {
+   "fail_others": true,
+   "pass": [
+    "This pseudo-element should parse: ::highlight(\nname",
+    "This pseudo-element should parse: ::highlight( n\\61me )",
+    "This pseudo-element should parse: ::highlight( name ",
+    "This pseudo-element should parse: ::highlight(name\t",
+    "This pseudo-element should parse: ::highlight(name)"
+   ]
+  },
+  "/css/cssom/getComputedStyle-pseudo.html": {
+   "fail_others": true,
+   "pass": [
+    "::file-selector-button resolves to the file input button element",
+    "CSSStyleDeclaration is immutable",
+    "Dynamically change to display: contents on pseudo-elements",
+    "Item-based blockification of nonexistent pseudo-elements",
+    "Item-based blockification of pseudo-elements",
+    "Resolution of nonexistent pseudo-element styles",
+    "Resolution of pseudo-element styles in display: none elements",
+    "Resolution of width is correct when pseudo-element argument is ignored (due to no colon)",
+    "display: contents on pseudo-elements"
+   ]
+  },
+  "/css/cssom/getComputedStyle-realm.html": {
+   "fail": [
+    "getComputedStyle on a detached iframe Window preserves the receiver realm",
+    "getComputedStyle preserves pre-navigation realm when argument conversion navigates receiver to about:blank",
+    "getComputedStyle preserves receiver realm when receiver iframe is detached during argument conversion",
+    "getComputedStyle.call creates CSSStyleDeclaration in the receiver Window's realm"
+   ]
+  },
+  "/css/cssom/getComputedStyle-resolved-min-size-auto.html": {
+   "fail": [
+    "Resolved value of min-width \u0026 min-height 'auto' keyword behaves as expected on element with id=\"block-box\"",
+    "Resolved value of min-width \u0026 min-height 'auto' keyword behaves as expected on element with id=\"display-none\"",
+    "Resolved value of min-width \u0026 min-height 'auto' keyword behaves as expected on element with id=\"display-none-subtree-flex-item\"",
+    "Resolved value of min-width \u0026 min-height 'auto' keyword behaves as expected on element with id=\"display-none-subtree-grid-item\"",
+    "Resolved value of min-width \u0026 min-height 'auto' keyword behaves as expected on element with id=\"display-none-subtree-valid-aspect-ratio\"",
+    "Resolved value of min-width \u0026 min-height 'auto' keyword behaves as expected on element with id=\"display-none-valid-aspect-ratio\"",
+    "Resolved value of min-width \u0026 min-height 'auto' keyword behaves as expected on element with id=\"inline-box\""
+   ]
+  },
+  "/css/cssom/getComputedStyle-ruby-width-height.html": {
+   "fail": [
+    "Resolved width and height of rt are the computed values",
+    "Resolved width and height of ruby are the computed values"
+   ]
+  },
+  "/css/cssom/getComputedStyle-sticky-pos-percent.html": {
+   "fail": [
+    "Sticky element's top property percentage value should be resolved against the div with overflow: hidden"
+   ]
+  },
+  "/css/cssom/grouping-rule-no-nested-declarations.html": {
+   "fail": [
+    "Declaration inside @media in nesting context is correctly wrapped as CSSNestedDeclarations"
+   ]
+  },
+  "/css/cssom/idlharness.html": {
+   "fail": [
+    "CSS namespace: operation escape(CSSOMString)",
+    "CSSGroupingRule interface: operation deleteRule(unsigned long)",
+    "CSSGroupingRule interface: operation insertRule(CSSOMString, optional unsigned long)",
+    "CSSImportRule interface: attribute media",
+    "CSSMarginRule interface object length",
+    "CSSMarginRule interface object name",
+    "CSSMarginRule interface: attribute name",
+    "CSSMarginRule interface: attribute style",
+    "CSSMarginRule interface: existence and properties of interface object",
+    "CSSMarginRule interface: existence and properties of interface prototype object",
+    "CSSMarginRule interface: existence and properties of interface prototype object's \"constructor\" property",
+    "CSSMarginRule interface: existence and properties of interface prototype object's @@unscopables property",
+    "CSSMarginRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"name\" with the proper type",
+    "CSSMarginRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"style\" with the proper type",
+    "CSSMarginRule must be primary interface of sheet.cssRules[2].cssRules[0]",
+    "CSSPageDescriptors interface object length",
+    "CSSPageDescriptors interface object name",
+    "CSSPageDescriptors interface: attribute bleed",
+    "CSSPageDescriptors interface: attribute margin",
+    "CSSPageDescriptors interface: attribute margin-bottom",
+    "CSSPageDescriptors interface: attribute margin-left",
+    "CSSPageDescriptors interface: attribute margin-right",
+    "CSSPageDescriptors interface: attribute margin-top",
+    "CSSPageDescriptors interface: attribute marginBottom",
+    "CSSPageDescriptors interface: attribute marginLeft",
+    "CSSPageDescriptors interface: attribute marginRight",
+    "CSSPageDescriptors interface: attribute marginTop",
+    "CSSPageDescriptors interface: attribute marks",
+    "CSSPageDescriptors interface: attribute page-orientation",
+    "CSSPageDescriptors interface: attribute pageOrientation",
+    "CSSPageDescriptors interface: attribute size",
+    "CSSPageDescriptors interface: existence and properties of interface object",
+    "CSSPageDescriptors interface: existence and properties of interface prototype object",
+    "CSSPageDescriptors interface: existence and properties of interface prototype object's \"constructor\" property",
+    "CSSPageDescriptors interface: existence and properties of interface prototype object's @@unscopables property",
+    "CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property \"bleed\" with the proper type",
+    "CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property \"margin\" with the proper type",
+    "CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property \"margin-bottom\" with the proper type",
+    "CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property \"margin-left\" with the proper type",
+    "CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property \"margin-right\" with the proper type",
+    "CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property \"margin-top\" with the proper type",
+    "CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property \"marginBottom\" with the proper type",
+    "CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property \"marginLeft\" with the proper type",
+    "CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property \"marginRight\" with the proper type",
+    "CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property \"marginTop\" with the proper type",
+    "CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property \"marks\" with the proper type",
+    "CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property \"page-orientation\" with the proper type",
+    "CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property \"pageOrientation\" with the proper type",
+    "CSSPageDescriptors interface: sheet.cssRules[2].style must inherit property \"size\" with the proper type",
+    "CSSPageDescriptors must be primary interface of sheet.cssRules[2].style",
+    "CSSPageRule interface: attribute style",
+    "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"CHARSET_RULE\" with the proper type",
+    "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"FONT_FACE_RULE\" with the proper type",
+    "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"IMPORT_RULE\" with the proper type",
+    "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"MARGIN_RULE\" with the proper type",
+    "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"MEDIA_RULE\" with the proper type",
+    "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"NAMESPACE_RULE\" with the proper type",
+    "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"PAGE_RULE\" with the proper type",
+    "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"STYLE_RULE\" with the proper type",
+    "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"cssText\" with the proper type",
+    "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"parentRule\" with the proper type",
+    "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"parentStyleSheet\" with the proper type",
+    "CSSRule interface: sheet.cssRules[2].cssRules[0] must inherit property \"type\" with the proper type",
+    "CSSRuleList interface: operation item(unsigned long)",
+    "CSSStyleDeclaration interface: calling getPropertyPriority(CSSOMString) on sheet.cssRules[2].cssRules[0].style with too few arguments must throw TypeError",
+    "CSSStyleDeclaration interface: calling getPropertyValue(CSSOMString) on sheet.cssRules[2].cssRules[0].style with too few arguments must throw TypeError",
+    "CSSStyleDeclaration interface: calling item(unsigned long) on sheet.cssRules[2].cssRules[0].style with too few arguments must throw TypeError",
+    "CSSStyleDeclaration interface: calling removeProperty(CSSOMString) on sheet.cssRules[2].cssRules[0].style with too few arguments must throw TypeError",
+    "CSSStyleDeclaration interface: calling setProperty(CSSOMString, CSSOMString, optional CSSOMString) on sheet.cssRules[2].cssRules[0].style with too few arguments must throw TypeError",
+    "CSSStyleDeclaration interface: operation getPropertyPriority(CSSOMString)",
+    "CSSStyleDeclaration interface: operation getPropertyValue(CSSOMString)",
+    "CSSStyleDeclaration interface: operation item(unsigned long)",
+    "CSSStyleDeclaration interface: operation removeProperty(CSSOMString)",
+    "CSSStyleDeclaration interface: operation setProperty(CSSOMString, CSSOMString, optional CSSOMString)",
+    "CSSStyleDeclaration interface: sheet.cssRules[2].cssRules[0].style must inherit property \"cssText\" with the proper type",
+    "CSSStyleDeclaration interface: sheet.cssRules[2].cssRules[0].style must inherit property \"getPropertyPriority(CSSOMString)\" with the proper type",
+    "CSSStyleDeclaration interface: sheet.cssRules[2].cssRules[0].style must inherit property \"getPropertyValue(CSSOMString)\" with the proper type",
+    "CSSStyleDeclaration interface: sheet.cssRules[2].cssRules[0].style must inherit property \"item(unsigned long)\" with the proper type",
+    "CSSStyleDeclaration interface: sheet.cssRules[2].cssRules[0].style must inherit property \"length\" with the proper type",
+    "CSSStyleDeclaration interface: sheet.cssRules[2].cssRules[0].style must inherit property \"parentRule\" with the proper type",
+    "CSSStyleDeclaration interface: sheet.cssRules[2].cssRules[0].style must inherit property \"removeProperty(CSSOMString)\" with the proper type",
+    "CSSStyleDeclaration interface: sheet.cssRules[2].cssRules[0].style must inherit property \"setProperty(CSSOMString, CSSOMString, optional CSSOMString)\" with the proper type",
+    "CSSStyleProperties interface object length",
+    "CSSStyleProperties interface object name",
+    "CSSStyleProperties interface: attribute cssFloat",
+    "CSSStyleProperties interface: existence and properties of interface object",
+    "CSSStyleProperties interface: existence and properties of interface prototype object",
+    "CSSStyleProperties interface: existence and properties of interface prototype object's \"constructor\" property",
+    "CSSStyleProperties interface: existence and properties of interface prototype object's @@unscopables property",
+    "CSSStyleProperties interface: getComputedStyle(svg_element) must inherit property \"cssFloat\" with the proper type",
+    "CSSStyleProperties interface: sheet.cssRules[2].cssRules[0].style must inherit property \"cssFloat\" with the proper type",
+    "CSSStyleProperties interface: sheet.cssRules[4].style must inherit property \"cssFloat\" with the proper type",
+    "CSSStyleProperties interface: style_element.style must inherit property \"cssFloat\" with the proper type",
+    "CSSStyleProperties interface: svg_element.style must inherit property \"cssFloat\" with the proper type",
+    "CSSStyleProperties must be primary interface of getComputedStyle(svg_element)",
+    "CSSStyleProperties must be primary interface of sheet.cssRules[2].cssRules[0].style",
+    "CSSStyleProperties must be primary interface of sheet.cssRules[4].style",
+    "CSSStyleProperties must be primary interface of style_element.style",
+    "CSSStyleProperties must be primary interface of svg_element.style",
+    "CSSStyleRule interface: attribute style",
+    "CSSStyleSheet interface: calling replace(USVString) on sheet with too few arguments must throw TypeError",
+    "CSSStyleSheet interface: operation addRule(optional DOMString, optional DOMString, optional unsigned long)",
+    "CSSStyleSheet interface: operation deleteRule(unsigned long)",
+    "CSSStyleSheet interface: operation insertRule(CSSOMString, optional unsigned long)",
+    "CSSStyleSheet interface: operation removeRule(optional unsigned long)",
+    "CSSStyleSheet interface: operation replace(USVString)",
+    "CSSStyleSheet interface: operation replaceSync(USVString)",
+    "MediaList interface: calling item(unsigned long) on sheet.media with too few arguments must throw TypeError",
+    "MediaList interface: operation appendMedium(CSSOMString)",
+    "MediaList interface: operation deleteMedium(CSSOMString)",
+    "MediaList interface: operation item(unsigned long)",
+    "MediaList interface: stringifier",
+    "ProcessingInstruction interface: attribute sheet",
+    "ProcessingInstruction interface: xmlss_pi must inherit property \"sheet\" with the proper type",
+    "Stringification of getComputedStyle(svg_element)",
+    "Stringification of sheet.cssRules[2].cssRules[0]",
+    "Stringification of sheet.cssRules[2].cssRules[0].style",
+    "Stringification of sheet.cssRules[2].style",
+    "Stringification of sheet.cssRules[4].style",
+    "Stringification of style_element.style",
+    "Stringification of svg_element.style",
+    "StyleSheet interface: attribute media",
+    "StyleSheetList interface: operation item(unsigned long)",
+    "Window interface: calling getComputedStyle(Element, optional CSSOMString?) on window with too few arguments must throw TypeError",
+    "Window interface: operation getComputedStyle(Element, optional CSSOMString?)",
+    "Window interface: window must inherit property \"getComputedStyle(Element, optional CSSOMString?)\" with the proper type"
+   ]
+  },
+  "/css/cssom/insertRule-across-context.html": {
+   "fail": [
+    "The constructor of inserted rule object must be from iframe",
+    "The constructor of inserted rule object must be from iframe for new CSSStyleSheet()"
+   ]
+  },
+  "/css/cssom/insertRule-import-no-index.html": {
+   "fail": [
+    "insertRule with import and omitted index argument",
+    "insertRule with import and undefined index argument"
+   ]
+  },
+  "/css/cssom/insertRule-namespace-no-index.html": {
+   "fail": [
+    "insertRule with namespace and omitted index argument",
+    "insertRule with namespace and omitted index argument should insert import",
+    "insertRule with namespace and undefined index argument"
+   ]
+  },
+  "/css/cssom/insertRule-syntax-error-01.html": {
+   "fail": [
+    "A syntax error in insertRule should throw and not affect the style of the page"
+   ]
+  },
+  "/css/cssom/link-element-stylesheet-title.html": {
+   "fail": [
+    "Executing setAttribute('title', '') results in the title being set to null",
+    "StyleSheet.title"
+   ]
+  },
+  "/css/cssom/medialist-mutation-after-owner-gc.html": {
+   "status": "TIMEOUT"
+  },
+  "/css/cssom/page-descriptors.html": {
+   "fail_others": true,
+   "pass": [
+    "@page margin descriptor expands to its longhands",
+    "@page margin-bottom and marginBottom are aliases",
+    "@page margin-left and marginLeft are aliases",
+    "@page margin-right and marginRight are aliases",
+    "@page margin-top and marginTop are aliases"
+   ]
+  },
+  "/css/cssom/preferred-stylesheet-order.html": {
+   "fail": [
+    "Preferred stylesheet where insertion order is reversed tree order"
+   ]
+  },
+  "/css/cssom/rule-restrictions.html": {
+   "fail": [
+    "@keyframe",
+    "@page"
+   ]
+  },
+  "/css/cssom/selectorSerialize.html": {
+   "fail": [
+    ":nth-child serialization produces canonical form",
+    "escaped character (\\) in element name with any namespace without default",
+    "single pseudo (simple) selector \":nth-last-of-type\" which accepts arguments in the sequence of simple selectors that is not a universal selector",
+    "single pseudo (simple) selector \"nth-child\" which accepts arguments in the sequence of simple selectors that is not a universal selector",
+    "single pseudo (simple) selector \"nth-last-child\" which accepts arguments in the sequence of simple selectors that is not a universal selector",
+    "single pseudo (simple) selector \"nth-of-child\" which accepts arguments in the sequence of simple selectors that is not a universal selector"
+   ]
+  },
+  "/css/cssom/selectorText-modification-restyle-002.html": {
+   "fail": [
+    "Check that color changes correctly after shadow stylesheet selector and #container class is changed."
+   ]
+  },
+  "/css/cssom/serialize-all-longhands.html": {
+   "fail": [
+    "Computed style",
+    "Specified style"
+   ]
+  },
+  "/css/cssom/serialize-media-rule.html": {
+   "fail": [
+    "type - omission of all"
+   ]
+  },
+  "/css/cssom/serialize-namespaced-type-selectors.html": {
+   "fail": [
+    "Type selector with any namespace",
+    "Type selector with any namespace followed by attribute selector",
+    "Type selector with any namespace followed by class",
+    "Type selector with any namespace followed by id",
+    "Type selector with any namespace followed by pseudo class",
+    "Type selector with any namespace followed by pseudo element",
+    "Type selector with namespace equal to default namespace",
+    "Type selector with namespace equal to default namespace followed by attribute selector",
+    "Type selector with namespace equal to default namespace followed by class",
+    "Type selector with namespace equal to default namespace followed by id",
+    "Type selector with namespace equal to default namespace followed by pseudo class",
+    "Type selector with namespace equal to default namespace followed by pseudo element",
+    "Universal selector followed by attribute selector",
+    "Universal selector followed by class",
+    "Universal selector followed by id",
+    "Universal selector followed by pseudo class",
+    "Universal selector followed by pseudo element",
+    "Universal selector in any namespace",
+    "Universal selector in any namespace followed by attribute selector",
+    "Universal selector in any namespace followed by class",
+    "Universal selector in any namespace followed by id",
+    "Universal selector in any namespace followed by pseudo class",
+    "Universal selector in any namespace followed by pseudo element",
+    "Universal selector with namespace equal to default namespace",
+    "Universal selector with namespace equal to default namespace followed by attribute selector",
+    "Universal selector with namespace equal to default namespace followed by class",
+    "Universal selector with namespace equal to default namespace followed by id",
+    "Universal selector with namespace equal to default namespace followed by pseudo class",
+    "Universal selector with namespace equal to default namespace followed by pseudo element"
+   ]
+  },
+  "/css/cssom/serialize-values.html": {
+   "fail": [
+    "background-position: -.1em bottom",
+    "background-position: -.1em center",
+    "background-position: -.1em top",
+    "background-position: -.5% bottom",
+    "background-position: -.5% center",
+    "background-position: -.5% top",
+    "background-position: -0px bottom",
+    "background-position: -0px center",
+    "background-position: -0px top",
+    "background-position: -1px bottom",
+    "background-position: -1px center",
+    "background-position: -1px top",
+    "background-position: -5% bottom",
+    "background-position: -5% center",
+    "background-position: -5% top",
+    "background-position: .1em bottom",
+    "background-position: .1em center",
+    "background-position: .1em top",
+    "background-position: .5% bottom",
+    "background-position: .5% center",
+    "background-position: .5% top",
+    "background-position: 0px bottom",
+    "background-position: 0px center",
+    "background-position: 0px top",
+    "background-position: 1px bottom",
+    "background-position: 1px center",
+    "background-position: 1px top",
+    "background-position: 5% bottom",
+    "background-position: 5% center",
+    "background-position: 5% top",
+    "background-position: center -.1em",
+    "background-position: center -.5%",
+    "background-position: center -0px",
+    "background-position: center -1px",
+    "background-position: center -5%",
+    "background-position: center .1em",
+    "background-position: center .5%",
+    "background-position: center 0px",
+    "background-position: center 1px",
+    "background-position: center 5%",
+    "background-position: center bottom",
+    "background-position: center center",
+    "background-position: center top",
+    "background-position: left -.1em",
+    "background-position: left -.5%",
+    "background-position: left -0px",
+    "background-position: left -1px",
+    "background-position: left -5%",
+    "background-position: left .1em",
+    "background-position: left .5%",
+    "background-position: left 0px",
+    "background-position: left 1px",
+    "background-position: left 5%",
+    "background-position: left bottom",
+    "background-position: left center",
+    "background-position: left top",
+    "background-position: right -.1em",
+    "background-position: right -.5%",
+    "background-position: right -0px",
+    "background-position: right -1px",
+    "background-position: right -5%",
+    "background-position: right .1em",
+    "background-position: right .5%",
+    "background-position: right 0px",
+    "background-position: right 1px",
+    "background-position: right 5%",
+    "background-position: right bottom",
+    "background-position: right center",
+    "background-position: right top",
+    "baseline-shift: bottom",
+    "baseline-shift: center",
+    "baseline-shift: top",
+    "baseline-source: auto",
+    "baseline-source: first",
+    "baseline-source: inherit",
+    "baseline-source: last",
+    "content: attr( |bar )",
+    "content: attr( |foo ,  \"\" )",
+    "content: attr(|bar)",
+    "content: attr(|bar, \"fallback\")",
+    "content: counter(par-num, decimal)",
+    "font-family: 'Lucida Grande'"
+   ]
+  },
+  "/css/cssom/serialize-variable-reference-whitespace.html": {
+   "fail": [
+    "Longhand set to a color through an IDL attribute is trimmed",
+    "Whitespace inside a variable reference is preserved"
+   ]
+  },
+  "/css/cssom/setproperty-null-undefined.html": {
+   "fail": [
+    "Verify that setting a CSS property priority to null is treated like empty string."
+   ]
+  },
+  "/css/cssom/shadow-dom-style-sheet.html": {
+   "fail": [
+    "Style element in shadow root has a CSSStyleSheet",
+    "insertRule() and deleteRule() work on a pre-populated shadow root stylesheet",
+    "insertRule() works on a style element's sheet inside a shadow root"
+   ]
+  },
+  "/css/cssom/shorthand-values.html": {
+   "fail": [
+    "The serialization of outline-width: 2px; outline-style: dotted; outline-color: blue; should be canonical."
+   ]
+  },
+  "/css/cssom/style-attr-stray-braces.tentative.html": {
+   "fail": [
+    "cssText setter: {}color: red",
+    "cssText setter: {}color: red; z-index: 1",
+    "cssText setter: } color: red; z-index: 1",
+    "cssText setter: }; z-index: 1",
+    "style attribute: {}color: red",
+    "style attribute: {}color: red; z-index: 1",
+    "style attribute: } color: red; z-index: 1",
+    "style attribute: }; z-index: 1"
+   ]
+  },
+  "/css/cssom/style-background-position-longhands.html": {
+   "fail": [
+    "background-position sets background-position-x and background-position-y"
+   ]
+  },
+  "/css/cssom/style-background-position.html": {
+   "fail": [
+    "1 value",
+    "2 values",
+    "3 values",
+    "4 values",
+    "Multiple background positions"
+   ]
+  },
+  "/css/cssom/style-background-repeat.html": {
+   "fail": [
+    "2 values"
+   ]
+  },
+  "/css/cssom/style-background-shorthand-overwrite.html": {
+   "fail": [
+    "overwrite, specified",
+    "without overwrite, specified"
+   ]
+  },
+  "/css/cssom/style-backgroundcolor-oklch.html": {
+   "fail": [
+    "Setting style.backgroundColor using oklch()"
+   ]
+  },
+  "/css/cssom/style-color-values.html": {
+   "fail": [
+    "Color function",
+    "Hex color notation",
+    "System color keyword"
+   ]
+  },
+  "/css/cssom/style-color.html": {
+   "fail": [
+    "Setting a color with a nil value and percentages should update the style",
+    "Setting an hsl color should update the style"
+   ]
+  },
+  "/css/cssom/style-cssText-mutations.html": {
+   "fail": [
+    "Reading cssText preserves style mutation records"
+   ]
+  },
+  "/css/cssom/style-set-cssText.html": {
+   "fail": [
+    "sets only the valid properties for partially valid cssText"
+   ]
+  },
+  "/css/cssom/style-set-property.html": {
+   "fail": [
+    "set toString() returning whitespace for div.style.setProperty custom property"
+   ]
+  },
+  "/css/cssom/style-sheet-interfaces-001.html": {
+   "fail": [
+    "StyleSheet_property_values",
+    "disabled attribute getter/setter"
+   ]
+  },
+  "/css/cssom/stylesheet-same-origin.sub.html": {
+   "fail": [
+    "Origin-clean check in cross-origin CSSOM Stylesheets (redirect from same-origin to cross-origin)"
+   ]
+  },
+  "/css/cssom/stylesheet-title.html": {
+   "fail": [
+    "Preferred style sheet name"
+   ]
+  },
+  "/css/cssom/stylesheets-in-non-rendered-document.html": {
+   "fail": [
+    "A DOMParser document exposes the style sheets it was parsed with",
+    "A createHTMLDocument document collects a style sheet inserted after parsing",
+    "Removing a style element from a non-rendered document updates styleSheets"
+   ]
+  },
+  "/css/cssom/system-color-lowercase.html": {
+   "fail": [
+    "Color with inherit keyword, with system color applied to parent",
+    "Color with upper cased letter"
+   ]
+  },
+  "/css/cssom/ttwf-cssom-doc-ext-load-count.html": {
+   "fail": [
+    "stylesheet-1.css should be loaded and styleSheets.length === 1",
+    "stylesheet.css should be loaded and styleSheets.length === 1",
+    "stylesheet.css should be unloaded and styleSheets.length === 0"
+   ]
+  },
+  "/css/cssom/ttwf-cssom-doc-ext-load-tree-order.html": {
+   "fail": [
+    "styleSheets item 0 title must be alpha",
+    "styleSheets item 0 title must be kilo",
+    "styleSheets item 0 title must be zebra",
+    "styleSheets item 1 title must be zebra",
+    "styleSheets.length must be 5"
+   ]
+  },
+  "/css/cssom/xml-stylesheet-pi-malformed-pseudo-attributes.xhtml": {
+   "fail": [
+    "Control: well-formed pseudo-attributes",
+    "No style sheet: \u0026gt;\u0026lt;lol=\"lol\" href=\"…\"",
+    "No style sheet: href=\"…\" \u0026gt;\u0026lt;lol",
+    "No style sheet: href=\"…\" \u0026gt;\u0026lt;lol\u0026gt;\u0026lt;/oops\u0026gt;",
+    "No style sheet: href=\"…\" \u0026gt;\u0026lt;lol=\"lol\" media=\"print\""
+   ]
+  }
+ }
+}

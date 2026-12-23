@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptrace"
 	"net/netip"
 	"net/url"
 	"strconv"
@@ -75,7 +76,22 @@ var (
 		netip.MustParsePrefix("fe80::/10"),      // link-local
 		netip.MustParsePrefix("fec0::/10"),      // deprecated site-local
 	}
+	// Special-purpose IPv4 ranges that are never public: limited
+	// broadcast and the RFC 2544 benchmarking range (used internally by
+	// some VPN and container setups).
+	prefPrivate4Extra = []netip.Prefix{
+		netip.MustParsePrefix("255.255.255.255/32"),
+		netip.MustParsePrefix("198.18.0.0/15"),
+	}
 	nat64 = netip.MustParsePrefix("64:ff9b::/96")
+	// RFC 8215 local-use NAT64: the operator picks the embedding, so the
+	// IPv4 address is only guessed (last 32 bits, the /96 embedding) and
+	// the whole prefix is at least private.
+	nat64Local = netip.MustParsePrefix("64:ff9b:1::/48")
+	// RFC 2765 IPv4-translated addresses (::ffff:0:a.b.c.d).
+	v4Translated = netip.MustParsePrefix("::ffff:0:0:0/96")
+	// 6to4 (RFC 3056): 2002:AABB:CCDD::/48 embeds a.b.c.d.
+	sixToFour = netip.MustParsePrefix("2002::/16")
 	// Cloud instance metadata services: AWS/GCP/Azure/OpenStack
 	// (169.254.169.254, AWS IPv6 fd00:ec2::254), AWS ECS task metadata,
 	// Alibaba Cloud and the Azure WireServer.
@@ -88,21 +104,32 @@ var (
 	}
 )
 
+// unmapAddr returns the IPv4 address embedded in an IPv4-mapped,
+// IPv4-translated, NAT64 (well-known and local-use) or 6to4 address, and
+// ip itself (without zone) otherwise.
 func unmapAddr(ip netip.Addr) netip.Addr {
 	ip = ip.Unmap().WithZone("")
-	if ip.Is6() && nat64.Contains(ip) {
-		b := ip.As16()
+	if !ip.Is6() {
+		return ip
+	}
+	b := ip.As16()
+	switch {
+	case nat64.Contains(ip), nat64Local.Contains(ip), v4Translated.Contains(ip):
 		ip = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
+	case sixToFour.Contains(ip):
+		ip = netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]})
 	}
 	return ip
 }
 
-// ClassifyIP returns the address space of ip. IPv4-mapped and NAT64
-// (64:ff9b::/96) addresses are classified by their IPv4 address.
+// ClassifyIP returns the address space of ip. IPv4-mapped, IPv4-translated,
+// NAT64 (64:ff9b::/96, and the local-use 64:ff9b:1::/48, which is at least
+// private) and 6to4 addresses are classified by their IPv4 address.
 func ClassifyIP(ip netip.Addr) AddressSpace {
 	if !ip.IsValid() {
 		return AddressUnknown
 	}
+	localUse := nat64Local.Contains(ip.WithZone(""))
 	ip = unmapAddr(ip)
 	for _, p := range prefLoopback {
 		if p.Contains(ip) {
@@ -113,6 +140,14 @@ func ClassifyIP(ip netip.Addr) AddressSpace {
 		if p.Contains(ip) {
 			return AddressPrivate
 		}
+	}
+	for _, p := range prefPrivate4Extra {
+		if p.Contains(ip) {
+			return AddressPrivate
+		}
+	}
+	if localUse {
+		return AddressPrivate
 	}
 	return AddressPublic
 }
@@ -202,15 +237,41 @@ func (c netClass) addrAllowed(ip netip.Addr) error {
 
 // hostAllowed applies class c's rules to a URL host without resolving it
 // (IP literals and localhost names); used when a proxy resolves the name.
+// Numeric IPv4 spellings the proxy's resolver would accept (0x7f000001,
+// 2130706433, 0177.0.0.1, 127.1) count as the address they denote, and a
+// host that ends in a number but is no valid IPv4 address is refused
+// (WHATWG URL host parsing fails for it).
 func (c netClass) hostAllowed(host string) error {
-	h := strings.ToLower(strings.TrimSuffix(strings.Trim(host, "[]"), "."))
-	if ip, err := netip.ParseAddr(h); err == nil {
+	h := normHost(host)
+	ip, isIP, err := hostIP(h)
+	if err != nil {
+		return err
+	}
+	if isIP {
 		return c.addrAllowed(ip)
 	}
 	if isLocalhostName(h) {
 		return c.addrAllowed(netip.MustParseAddr("127.0.0.1"))
 	}
 	return nil
+}
+
+// hostIP parses a normalized URL host as an IP address: an IP literal or
+// a WHATWG IPv4 number (decimal, octal, hex, 1-4 parts). isIP is false
+// for domain names; err is set for hosts that end in a number but are no
+// valid IPv4 address.
+func hostIP(h string) (ip netip.Addr, isIP bool, err error) {
+	if a, perr := netip.ParseAddr(h); perr == nil {
+		return a, true, nil
+	}
+	if !endsInNumber(h) {
+		return netip.Addr{}, false, nil
+	}
+	a, ok := parseIPv4Number(h)
+	if !ok {
+		return netip.Addr{}, false, fmt.Errorf("%w: invalid IPv4 host %q", ErrInvalidURL, h)
+	}
+	return a, true, nil
 }
 
 func isLocalhostName(h string) bool {
@@ -287,7 +348,9 @@ func normHost(host string) string {
 // names as last connected through this loader (public when unknown).
 func (l *Loader) HostAddressSpace(host string) AddressSpace {
 	h := normHost(host)
-	if ip, err := netip.ParseAddr(h); err == nil {
+	if ip, isIP, err := hostIP(h); err != nil {
+		return AddressPublic
+	} else if isIP {
 		return ClassifyIP(ip)
 	}
 	if isLocalhostName(h) {
@@ -303,7 +366,7 @@ func (l *Loader) HostAddressSpace(host string) AddressSpace {
 // about host (a literal, a localhost name or a recorded connection).
 func (l *Loader) hostSpaceKnown(host string) bool {
 	h := normHost(host)
-	if _, err := netip.ParseAddr(h); err == nil || isLocalhostName(h) {
+	if _, isIP, err := hostIP(h); err != nil || isIP || isLocalhostName(h) {
 		return true
 	}
 	_, ok := l.spaces.get(h)
@@ -312,17 +375,17 @@ func (l *Loader) hostSpaceKnown(host string) bool {
 
 // initiatorSpace returns the address space of the document that started
 // req: Request.InitiatorAddressSpace if set; else that of the initiator
-// URL's host; file: documents are loopback; about:, data: and other
-// documents without a host use the top-level document's; public when
-// nothing is known.
+// URL's host (blob: URLs: their inner URL's); file: documents are
+// loopback. Every other initiator (about:blank, about:srcdoc, data:, ...)
+// is public unless the caller passes its space: such a document inherits
+// the space of the document that created it, which the URL does not tell
+// (the top-level document's would let a public frame's srcdoc child
+// reach the loopback services of the page embedding it).
 func (l *Loader) initiatorSpace(req *Request) AddressSpace {
 	if req.InitiatorAddressSpace != AddressUnknown {
 		return req.InitiatorAddressSpace
 	}
-	for _, u := range []*url.URL{siteURL(req.Initiator), siteURL(req.TopLevel)} {
-		if u == nil {
-			continue
-		}
+	if u := siteURL(req.Initiator); u != nil {
 		switch strings.ToLower(u.Scheme) {
 		case "http", "https", "ws", "wss":
 			return l.HostAddressSpace(u.Hostname())
@@ -334,8 +397,14 @@ func (l *Loader) initiatorSpace(req *Request) AddressSpace {
 }
 
 // netClassFor decides the network class of a request to target.
-func (l *Loader) netClassFor(req *Request, target *url.URL, method string) netClass {
+// redirected is set for the hops after a redirect: a server's redirect
+// is never a browser-initiated request (a typed URL may name a cloud
+// metadata address, a redirect to one is refused).
+func (l *Loader) netClassFor(req *Request, target *url.URL, method string, redirected bool) netClass {
 	if req.Initiator == nil {
+		if redirected {
+			return classPage
+		}
 		return classBrowser // typed URL, bookmark, reload, history
 	}
 	if l.AllowPrivateNetwork {
@@ -350,18 +419,60 @@ func (l *Loader) netClassFor(req *Request, target *url.URL, method string) netCl
 	case AddressLoopback:
 		return classPage
 	case AddressPrivate:
-		if SameOrigin(req.Initiator, target) {
-			return classPage
-		}
+		// Also for same-origin requests: the document's host name may
+		// have been rebound to a loopback address since it was loaded.
 		return classPrivate
 	}
 	return classPublic
+}
+
+// cacheTag is appended to the HTTP cache partition of a request of
+// class c (http.go).
+func (c netClass) cacheTag() string {
+	switch c {
+	case classBrowser:
+		return " #browser"
+	case classPage:
+		return " #page"
+	case classPrivate:
+		return " #private"
+	}
+	return " #public"
 }
 
 // dialInfo travels in the request context to the dialer and proxy
 // function of the transport.
 type dialInfo struct {
 	proxied atomic.Bool
+	remote  atomic.Pointer[netip.Addr] // address of the connection used
+}
+
+// trace records the remote address of the connection the request is
+// sent on (a new or a reused one).
+func (di *dialInfo) trace() *httptrace.ClientTrace {
+	return &httptrace.ClientTrace{GotConn: func(ci httptrace.GotConnInfo) {
+		if ci.Conn == nil {
+			return
+		}
+		if ta, ok := ci.Conn.RemoteAddr().(*net.TCPAddr); ok {
+			if ip, ok := netip.AddrFromSlice(ta.IP); ok {
+				di.remote.Store(&ip)
+			}
+		}
+	}}
+}
+
+// space is the address space of the server the request reached:
+// unknown when it went through a proxy (the proxy connected) or no
+// connection was seen.
+func (di *dialInfo) space() AddressSpace {
+	if di == nil || di.proxied.Load() {
+		return AddressUnknown
+	}
+	if ip := di.remote.Load(); ip != nil {
+		return ClassifyIP(*ip)
+	}
+	return AddressUnknown
 }
 
 type dialInfoKey struct{}
@@ -417,7 +528,7 @@ func (g *guardDialer) DialContext(ctx context.Context, network, addr string) (ne
 	}
 	if host, _, err := net.SplitHostPort(addr); err == nil && g.spaces != nil {
 		h := normHost(host)
-		if _, err := netip.ParseAddr(h); err != nil && !isLocalhostName(h) {
+		if _, isIP, err := hostIP(h); err == nil && !isIP && !isLocalhostName(h) {
 			if ta, ok := c.RemoteAddr().(*net.TCPAddr); ok {
 				if ip, ok := netip.AddrFromSlice(ta.IP); ok {
 					g.spaces.record(h, ClassifyIP(ip))

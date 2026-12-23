@@ -14,6 +14,7 @@ import (
 
 	"browser/dom"
 	"browser/js"
+	"browser/netload"
 )
 
 // FormFile is the file of a form entry.
@@ -198,6 +199,27 @@ func EncodeFormURLEncoded(entries []FormEntry) string {
 	return serializeURLEncoded(formPairs(entries))
 }
 
+// EncodeFormURLEncodedWith is EncodeFormURLEncoded with the form's
+// encoding (a canonical output encoding name): names and values are
+// "percent-encoded after encoding", so a character the encoding cannot
+// represent becomes "%26%23N%3B" ("&#N;").
+func EncodeFormURLEncodedWith(entries []FormEntry, charset string) string {
+	if netload.OutputEncoding(charset) == "UTF-8" {
+		return EncodeFormURLEncoded(entries)
+	}
+	inSet := func(c byte) bool { return inFormSet(rune(c)) }
+	var b strings.Builder
+	for i, kv := range formPairs(entries) {
+		if i > 0 {
+			b.WriteByte('&')
+		}
+		b.WriteString(netload.PercentEncodeAfterEncoding(charset, kv.name, inSet, true))
+		b.WriteByte('=')
+		b.WriteString(netload.PercentEncodeAfterEncoding(charset, kv.value, inSet, true))
+	}
+	return b.String()
+}
+
 // EncodeTextPlain serializes an entry list as text/plain form data
 // ("name=value\r\n" per entry).
 func EncodeTextPlain(entries []FormEntry) string {
@@ -211,6 +233,12 @@ func EncodeTextPlain(entries []FormEntry) string {
 	return b.String()
 }
 
+// EncodeTextPlainWith is EncodeTextPlain encoded with the form's encoding
+// (unencodable characters become "&#N;").
+func EncodeTextPlainWith(entries []FormEntry, charset string) []byte {
+	return netload.EncodeHTML(charset, EncodeTextPlain(entries))
+}
+
 func multipartEscape(s string) string {
 	return strings.NewReplacer("\n", "%0A", "\r", "%0D", `"`, "%22").Replace(s)
 }
@@ -218,15 +246,27 @@ func multipartEscape(s string) string {
 // EncodeMultipart serializes an entry list as multipart/form-data. It
 // returns the body and the Content-Type header value (with boundary).
 func EncodeMultipart(entries []FormEntry) (body []byte, contentType string) {
+	return EncodeMultipartWith(entries, "UTF-8")
+}
+
+// EncodeMultipartWith is EncodeMultipart with the form's encoding: field
+// names, file names and values are encoded with it (unencodable characters
+// become "&#N;"); file contents are sent as is.
+func EncodeMultipartWith(entries []FormEntry, charset string) (body []byte, contentType string) {
+	enc := func(s string) []byte { return netload.EncodeHTML(charset, s) }
 	var rb [12]byte
 	_, _ = rand.Read(rb[:])
 	boundary := "----formdata-browsergo-" + hex.EncodeToString(rb[:])
 	var b bytes.Buffer
 	for _, e := range entries {
 		b.WriteString("--" + boundary + "\r\n")
-		name := multipartEscape(normalizeNewlines(e.Name))
+		name := enc(multipartEscape(normalizeNewlines(e.Name)))
+		b.WriteString(`Content-Disposition: form-data; name="`)
+		b.Write(name)
 		if e.File != nil {
-			b.WriteString(`Content-Disposition: form-data; name="` + name + `"; filename="` + multipartEscape(e.File.Name) + "\"\r\n")
+			b.WriteString(`"; filename="`)
+			b.Write(enc(multipartEscape(e.File.Name)))
+			b.WriteString("\"\r\n")
 			t := e.File.Type
 			if t == "" {
 				t = "application/octet-stream"
@@ -234,8 +274,8 @@ func EncodeMultipart(entries []FormEntry) (body []byte, contentType string) {
 			b.WriteString("Content-Type: " + t + "\r\n\r\n")
 			b.Write(e.File.Data)
 		} else {
-			b.WriteString(`Content-Disposition: form-data; name="` + name + "\"\r\n\r\n")
-			b.WriteString(normalizeNewlines(e.Value))
+			b.WriteString("\"\r\n\r\n")
+			b.Write(enc(normalizeNewlines(e.Value)))
 		}
 		b.WriteString("\r\n")
 	}
@@ -334,7 +374,7 @@ func (w *Window) installFormData() {
 			}
 			// The forms bindings construct the entry list with sanitized
 			// control values and fire the formdata event.
-			entries, ok := w.formsEntryList(form, sub)
+			entries, ok := w.formsEntryList(form, sub, "UTF-8")
 			if !ok {
 				c.DOMError("InvalidStateError", "Failed to construct 'FormData': The form is already constructing its entry list.")
 			}

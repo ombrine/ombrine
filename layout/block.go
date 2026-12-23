@@ -44,18 +44,40 @@ type blockResult struct {
 func (l *lctx) layoutInside(b *Box, f *bfc, bx, by, cbH, forcedH float64) blockResult {
 	l.depth++
 	defer func() { l.depth-- }()
+	if r, ok := l.cachedLayout(b, f, cbH, forcedH); ok {
+		return r // same inputs as the last layout of this subtree (incremental.go)
+	}
 	var res blockResult
+	if l.clamp != nil && !l.clampFlows(b) {
+		// floats, atomic inlines, independent formatting contexts: their
+		// lines do not count towards an enclosing -webkit-line-clamp
+		saved := l.clamp
+		l.clamp = nil
+		defer func() { l.clamp = saved }()
+	}
 	b.lcur = 0
 	b.mirrored = false
 	b.cellShift = 0 // content is positioned anew (unshifted)
 	l.work++
 	l.t.tick()
 	if l.depth > maxLayoutDepth || l.work > l.budget {
+		l.degraded++
+		if b.lc != nil {
+			b.lc.valid = false
+		}
 		b.H = l.usedHeight(b, 0, cbH, forcedH)
 		res.top = marginPair{}.add(b.margin.Top)
 		res.bottom = marginPair{}.add(b.margin.Bottom)
 		return res
 	}
+	mark := l.layoutStart(b, f)
+	if b.vert != vertNone || isVerticalRoot(b) || isMulticol(b) {
+		// the layout moves content after the fact: nothing inside is
+		// reused (incremental.go)
+		l.noCache++
+		defer func() { l.noCache-- }()
+	}
+	defer func() { l.layoutDone(b, f, cbH, forcedH, res, mark) }()
 	b.hasBase = false
 	switch b.kind {
 	case kindBlock, kindCell:
@@ -153,6 +175,11 @@ func (l *lctx) layoutBlockContainer(b *Box, f *bfc, bx, by, cbH, forcedH float64
 	topCollapsible := !own && b.border.Top == 0 && b.padding.Top == 0 && b.Parent != nil
 	b.lines = nil
 	b.mc = l.setupMulticol(b)
+	clamp := lineClampBox(b.Style) && b.mc == nil
+	var savedClamp *clampState
+	if clamp {
+		savedClamp = l.beginClamp(b)
+	}
 	if hasInlineContent(b) {
 		contentH = l.layoutInlineContent(b, f, bx, by, childCBH)
 		if contentH == 0 && !linesHaveContent(b.lines) {
@@ -164,12 +191,19 @@ func (l *lctx) layoutBlockContainer(b *Box, f *bfc, bx, by, cbH, forcedH float64
 		contentH, topM, botM, allCollapse = l.layoutFlowChildren(b, f, bx, by, childCBH, topCollapsible)
 		selfCollapse = allCollapse
 	}
-	if own && b.Style.Height.IsAuto() && forcedH < 0 {
-		// BFC roots contain their floats
+	if _, spec := l.specH(b, cbH); own && !spec && forcedH < 0 {
+		// BFC roots contain their floats (auto heights, including
+		// percentages against an indefinite containing block)
 		fb := f.bottom(css.ClearBoth) - b.contentY()
 		if fb > contentH {
 			contentH = fb
 		}
+	}
+	if l.clamp != nil {
+		contentH = l.clampContentH(b, contentH)
+	}
+	if clamp {
+		l.endClamp(savedClamp)
 	}
 	if b.mc != nil {
 		contentH = l.fragmentColumns(b, b.mc, contentH, hasDef, defH)

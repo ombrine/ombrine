@@ -1,0 +1,19 @@
+{
+  "title": "content-visibility:hidden skips the element's contents and size-contains it (height = padding)",
+  "source": "dogfood reduction (fr.wikipedia.org NavFrame 'Demonstration' boxes)",
+  "probes": [
+    {
+      "layout": "#c"
+    },
+    {
+      "layout": "#after"
+    },
+    {
+      "css": "#c",
+      "prop": "content-visibility"
+    },
+    {
+      "paint": "#ffcc00"
+    }
+  ]
+}

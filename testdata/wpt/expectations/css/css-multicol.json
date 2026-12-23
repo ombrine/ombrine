@@ -1,0 +1,56 @@
+{
+ "comment": "WPT expectations for css/css-multicol/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/css-multicol/parsing/column-pseudo-computed.html": {
+   "fail": [
+    "::column font-size applied",
+    "::column scroll-margin",
+    "::column scroll-snap-align",
+    "::column scroll-snap-stop"
+   ]
+  },
+  "/css/css-multicol/parsing/column-pseudo-valid.html": {
+   "fail": [
+    "\"::before::column\" should be a valid selector",
+    "\"::before::column::scroll-marker\" should be a valid selector",
+    "\"::column\" should be a valid selector",
+    "\"::column::scroll-marker\" should be a valid selector"
+   ]
+  },
+  "/css/css-multicol/parsing/column-span-valid.html": {
+   "fail": [
+    "e.style['column-span'] = \"auto\" should set the property value"
+   ]
+  },
+  "/css/css-multicol/parsing/columns-computed.html": {
+   "fail_others": true,
+   "pass": [
+    "Property columns value '0.25em 2'",
+    "Property columns value '0.25em auto'",
+    "Property columns value '0.25em'",
+    "Property columns value '2 0.25em'",
+    "Property columns value '2 auto'",
+    "Property columns value '2'",
+    "Property columns value 'auto 0.25em'",
+    "Property columns value 'auto 2'",
+    "Property columns value 'auto'"
+   ]
+  },
+  "/css/css-multicol/parsing/columns-valid.html": {
+   "fail": [
+    "e.style['columns'] = \"0 1\" should set the property value",
+    "e.style['columns'] = \"1 0\" should set the property value",
+    "e.style['columns'] = \"10px / 100px\" should set the property value",
+    "e.style['columns'] = \"10px / auto\" should set the property value",
+    "e.style['columns'] = \"10px 2 / 100px\" should set the property value",
+    "e.style['columns'] = \"10px 2 / auto\" should set the property value",
+    "e.style['columns'] = \"2 / auto\" should set the property value",
+    "e.style['columns'] = \"2 10px / 100px\" should set the property value",
+    "e.style['columns'] = \"2 10px / auto\" should set the property value",
+    "e.style['columns'] = \"auto / 100px\" should set the property value",
+    "e.style['columns'] = \"auto / auto\" should set the property value"
+   ]
+  }
+ }
+}

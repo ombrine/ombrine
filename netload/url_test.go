@@ -80,6 +80,8 @@ func TestOriginHelpers(t *testing.T) {
 	for s, want := range map[string]bool{
 		"https://x.org/": true, "http://localhost:8080/": true, "http://127.0.0.1/": true,
 		"http://x.org/": false, "file:///tmp": true, "http://foo.localhost/": true,
+		"blob:https://x.org/0b2c": true, "blob:http://x.org/0b2c": false, "blob:http://localhost/0b2c": true,
+		"blob:null/0b2c": false, "blob:blob:https://x.org/0b2c": false, "blob:": false,
 	} {
 		u, _ := ParseURL(s)
 		if IsPotentiallyTrustworthy(u) != want {

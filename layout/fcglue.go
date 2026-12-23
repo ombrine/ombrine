@@ -13,6 +13,8 @@ import (
 // layoutHook observes fc item layout calls (tests).
 var layoutHook func(b *Box, hit bool)
 
+var dbgHook func(b *Box, w, h, cbW, cbH float64) // TEMP
+
 // item adapts a Box to fc.Item.
 type item struct {
 	l *lctx
@@ -25,9 +27,19 @@ func (it *item) ContentWidths(cbW float64) (float64, float64) { return it.l.cont
 
 func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 	l, b := it.l, it.b
+	if dbgHook != nil {
+		dbgHook(b, w, h, cbW, cbH)
+	}
 	kcbH := cbH
 	if !dependsOnCBH(b.Style) {
 		kcbH = -2 // the result does not depend on the containing block height
+	}
+	if b.lpass != l.pass {
+		// first call in this layout pass on a box carried from an earlier
+		// layout (incremental.go): the memo starts empty, as for a fresh
+		// box; the earlier entries serve measurements below
+		b.lpass = l.pass
+		b.lprev, b.lcache, b.lcur, b.pend = b.lcache, [6]layoutCacheEntry{}, 0, false
 	}
 	// memoized results: a measurement (h < 0) may reuse any cached entry;
 	// a sized layout only when the box tree is still in that state
@@ -38,6 +50,33 @@ func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 				if layoutHook != nil {
 					layoutHook(b, true)
 				}
+				if h >= 0 && b.lcur != i+1 {
+					l.degraded++
+				}
+				return fc.Result{Height: e.height, Baseline: e.base, LastBaseline: e.lastBase}
+			}
+		}
+	}
+	if h < 0 && l.noCache == 0 {
+		// a measurement an earlier layout of this (carried) subtree made
+		// with the same inputs: its result holds, but a fresh layout would
+		// also leave the subtree laid out that way. The layout is
+		// deferred (pending) until a later call supersedes it or the
+		// enclosing layout ends (settlePending).
+		for i := range b.lprev {
+			e := &b.lprev[i]
+			if e.gen == l.gen && e.w == w && e.h == h && e.cbW == cbW && e.cbH == kcbH {
+				if layoutHook != nil {
+					layoutHook(b, true)
+				}
+				ent := *e
+				ent.pass = l.pass
+				l.storeEntry(b, ent)
+				if !b.pend {
+					l.pend = append(l.pend, b)
+				}
+				b.pend, b.pendCBH = true, cbH
+				l.replayEsc(b)
 				return fc.Result{Height: e.height, Baseline: e.base, LastBaseline: e.lastBase}
 			}
 		}
@@ -45,7 +84,14 @@ func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 	if layoutHook != nil {
 		layoutHook(b, false)
 	}
+	b.pend = false
 	res := it.layout(w, h, cbW, cbH)
+	l.storeEntry(b, layoutCacheEntry{gen: l.gen, pass: l.pass, w: w, h: h, cbW: cbW, cbH: kcbH, height: res.Height, base: res.Baseline, lastBase: res.LastBaseline})
+	return res
+}
+
+// storeEntry records a layout result in b's memo as its current state.
+func (l *lctx) storeEntry(b *Box, e layoutCacheEntry) {
 	slot := 0
 	for i := range b.lcache {
 		if b.lcache[i].gen != l.gen {
@@ -54,9 +100,8 @@ func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 		}
 		slot = (b.lcur) % len(b.lcache) // round robin after the current entry
 	}
-	b.lcache[slot] = layoutCacheEntry{gen: l.gen, w: w, h: h, cbW: cbW, cbH: kcbH, height: res.Height, base: res.Baseline, lastBase: res.LastBaseline}
+	b.lcache[slot] = e
 	b.lcur = slot + 1
-	return res
 }
 
 // dependsOnCBH reports whether a box's own sizes refer to its containing
@@ -101,7 +146,13 @@ func (it *item) layout(w, h, cbW, cbH float64) fc.Result {
 	return res
 }
 
-func (it *item) SetPosition(x, y float64) { it.b.X, it.b.Y = x, y }
+func (it *item) SetPosition(x, y float64) {
+	b := it.b
+	if b.X != x || b.Y != y {
+		touchUp(b.Parent)
+	}
+	b.X, b.Y = x, y
+}
 
 func (it *item) AspectRatio() float64 {
 	b := it.b
@@ -465,6 +516,11 @@ func (l *lctx) layoutTableWrapper(w *Box, cbH float64) {
 		if c.kind == kindColGroup {
 			var gg geom4
 			for _, col := range c.Kids {
+				if col.kind != kindCol {
+					// not laid out (e.g. ::before of a colgroup): no stale
+					// geometry from an earlier layout (incremental.go)
+					col.X, col.Y, col.W, col.H = 0, 0, 0, 0
+				}
 				col.mmGen = 0
 				gg = gg.union(geom4{col.X, col.Y, col.X + col.W, col.Y + col.H})
 			}

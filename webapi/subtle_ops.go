@@ -87,8 +87,21 @@ func doDecrypt(p *algParams, k *cryptoKey, data []byte) ([]byte, error) {
 	return nil, notSupp("Algorithm does not support decrypt")
 }
 
+// doDigest computes digest(p, data).
+func doDigest(p *algParams, data []byte) ([]byte, error) {
+	switch p.name {
+	case algSHA3_256, algSHA3_384, algSHA3_512, algCSHAKE128, algCSHAKE256:
+		return sha3Digest(p, data)
+	}
+	return digestBytes(p.name, data), nil
+}
+
 func doSign(p *algParams, k *cryptoKey, data []byte) ([]byte, error) {
 	switch p.name {
+	case algKMAC128, algKMAC256:
+		return kmacSign(p, k, data)
+	case algMLDSA44, algMLDSA65, algMLDSA87:
+		return mldsaSign(p, k, data)
 	case algHMAC:
 		return hmacSign(k, data), nil
 	case algRSASSA, algRSAPSS:
@@ -103,6 +116,10 @@ func doSign(p *algParams, k *cryptoKey, data []byte) ([]byte, error) {
 
 func doVerify(p *algParams, k *cryptoKey, sig, data []byte) (bool, error) {
 	switch p.name {
+	case algKMAC128, algKMAC256:
+		return kmacVerify(p, k, sig, data)
+	case algMLDSA44, algMLDSA65, algMLDSA87:
+		return mldsaVerify(p, k, sig, data)
 	case algHMAC:
 		return hmacVerify(k, sig, data), nil
 	case algRSASSA, algRSAPSS:
@@ -127,6 +144,11 @@ func doGenerate(p *algParams, extractable bool, usages keyUsages) (any, error) {
 		return ecGenerate(p, extractable, usages)
 	case algEd25519, algX25519:
 		return okpGenerate(p, extractable, usages)
+	case algKMAC128, algKMAC256:
+		return kmacGenerate(p, extractable, usages)
+	}
+	if pqAlgs[p.name] != nil {
+		return pqGenerate(p, extractable, usages)
 	}
 	return nil, notSupp("Algorithm does not support generateKey")
 }
@@ -137,7 +159,7 @@ func doImport(p *algParams, format string, data []byte, jwk *jwkKey, extractable
 	if format == "jwk" && jwk == nil {
 		return nil, dataErr("Invalid JWK")
 	}
-	if format == "raw-private" || format == "raw-seed" {
+	if (format == "raw-private" || format == "raw-seed") && pqAlgs[p.name] == nil {
 		return nil, errBadFormat
 	}
 	var k *cryptoKey
@@ -155,6 +177,10 @@ func doImport(p *algParams, format string, data []byte, jwk *jwkKey, extractable
 		k, err = ecImport(p, format, data, jwk, extractable, usages)
 	case algEd25519, algX25519:
 		k, err = okpImport(p, format, data, jwk, extractable, usages)
+	case algKMAC128, algKMAC256:
+		k, err = kmacImport(p, format, data, jwk, extractable, usages)
+	case algMLKEM768, algMLKEM1024, algMLKEM768P, algMLKEM768X, algMLKEM1024P, algMLDSA44, algMLDSA65, algMLDSA87:
+		k, err = pqImport(p, format, data, jwk, extractable, usages)
 	default:
 		return nil, notSupp("Algorithm does not support importKey")
 	}
@@ -168,6 +194,9 @@ func doImport(p *algParams, format string, data []byte, jwk *jwkKey, extractable
 
 // doExport returns []byte or jwkJSON.
 func doExport(format string, k *cryptoKey) (any, error) {
+	if k.pq != nil {
+		return pqExport(format, k)
+	}
 	switch format {
 	case "raw-private", "raw-seed":
 		return nil, errBadExportFormat
@@ -191,6 +220,8 @@ func doExport(format string, k *cryptoKey) (any, error) {
 		return ecExport(format, k)
 	case algEd25519, algX25519:
 		return okpExport(format, k)
+	case algKMAC128, algKMAC256:
+		return kmacExport(format, k)
 	}
 	return nil, notSupp("Algorithm does not support exportKey")
 }
@@ -227,6 +258,11 @@ func keyLength(p *algParams) (int, bool, error) {
 		return p.length, true, nil
 	case algHKDF, algPBKDF2:
 		return 0, false, nil
+	case algKMAC128, algKMAC256:
+		if p.hasLength {
+			return p.length, true, nil
+		}
+		return kmacDefaultBits(p.name), true, nil
 	}
 	return 0, false, notSupp("Algorithm does not support get key length")
 }

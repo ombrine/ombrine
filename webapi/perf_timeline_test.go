@@ -187,7 +187,7 @@ func TestPerfObserver(t *testing.T) {
 		T(`new PerformanceObserver(1)`), "threw:TypeError",
 		T(`PerformanceObserver(() => {})`), "threw:TypeError",
 		T(`new PerformanceObserver(() => {}).observe({type: 'bogus'})`), "undefined",
-		T(`PerformanceObserver.supportedEntryTypes.join()`), "mark,measure,navigation,resource",
+		T(`PerformanceObserver.supportedEntryTypes.join()`), "event,first-input,largest-contentful-paint,layout-shift,longtask,mark,measure,navigation,paint,resource",
 		T(`PerformanceObserver.supportedEntryTypes === PerformanceObserver.supportedEntryTypes && Object.isFrozen(PerformanceObserver.supportedEntryTypes)`), "true",
 	)
 }

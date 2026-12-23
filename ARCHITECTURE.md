@@ -45,6 +45,7 @@ images, fonts, network data) is parsed by memory-safe Go code.
 | `webapi` | 3 | JS bindings for DOM/CSSOM/Canvas/events/timers/fetch/XHR/storage (window object) |
 | `engine` | 3 | Page pipeline: load → parse → script → style → layout → paint; navigation |
 | `cmd/browser` | 3 | GUI browser (X11) and `-headless -o out.png URL` screenshot mode |
+| `internal/wpt`, `cmd/wpt` | test | web-platform-tests runner: pure-Go wptserve substitute, testharness/reftest/crashtest harness on headless `engine` pages, expectations in `testdata/wpt/` (see testdata/wpt/README.md); developer tool, linux-only, never linked into the browser |
 
 ## Contracts
 
@@ -169,6 +170,9 @@ func (n *Node) Walk(fn func(*Node) bool)   // pre-order, return false to skip ch
 ```
 Mutation notification: `Document.AddObserver(func(MutationRecord))` so layout
 can invalidate and webapi can implement MutationObserver.
+Element state notification (:hover, :focus, :active, ... flags set through
+`SetState` and the Document setters): `Document.AddStateObserver(func(n
+*Node, changed ElementState))`, called right after the Version bump.
 Events (Go side): `dom.Event` struct (Type, Target, CurrentTarget, Bubbles,
 Cancelable, DefaultPrevented, phase, stop flags, `Detail any`) and
 `dom.Dispatch(target *Node, ev *Event, invoke func(listener *Listener, ev *Event))`
@@ -297,7 +301,17 @@ func (r *Resolver) PseudoStyle(n *dom.Node, p css.PseudoElement) *css.ComputedSt
 func (r *Resolver) SetMedia(css.MediaEnv); SetLinkedSheet(link *dom.Node, s *css.Stylesheet); SetExtraSheets([]*css.Stylesheet); Invalidate(); Sheets()
 func StyleSheetNodes(doc) []*dom.Node; IsStylesheetLink(n) bool
 ```
-Cache is dropped whenever `doc.Version` changes (incremental invalidation is a later optimisation).
+func (r *Resolver) NoteMutation(dom.MutationRecord); NoteState(n *dom.Node, changed dom.ElementState)  // feed from dom observers
+func (r *Resolver) Settle() (layoutGen, paintGen uint64); PaintChanges() []*dom.Node
+```
+Incremental invalidation (style/invalidate.go): owners that feed the
+document's mutation records (`Document.AddObserver`) and element state
+changes (`Document.AddStateObserver`) get targeted restyles through css
+invalidation sets (`css.RuleFeatureSet`); any other `doc.Version` change
+drops every cached style. `Settle` returns generations: a layout tree
+built from the resolver stays valid while both are unchanged, and when
+only the paint generation moved, `PaintChanges` lists the elements whose
+style changed in paint-level properties only (`css.DiffStyles`).
 
 ### Resources provided to layout/svg by the engine
 ```go

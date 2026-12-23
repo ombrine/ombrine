@@ -372,3 +372,17 @@ func TestShadowAndCERobustness(t *testing.T) {
 		`(function(){ var outer = document.createElement('div'); document.body.appendChild(outer); outer.innerHTML = '<span>leaf</span>'; var sr = outer.attachShadow({mode:'open'}); sr.innerHTML = '<div id=inner><slot></slot></div>'; var inner = sr.getElementById('inner'); inner.attachShadow({mode:'open'}).innerHTML = '<slot id=s2></slot>'; return inner.shadowRoot.getElementById('s2').assignedNodes({flatten:true}).map(n => n.textContent).join() })()`, "leaf",
 	)
 }
+
+// Named-property setters of CSSStyleDeclaration and DOMStringMap are
+// [CEReactions]: attributeChangedCallback runs before the assignment
+// returns, with fresh old/new values. Queued until the next wrapped call,
+// a Polymer-style "attribute -> this.style" mirror (YouTube's yt-icon)
+// ping-ponged stale values forever.
+func TestCEReactionsNamedSetters(t *testing.T) {
+	e := newEnv(t, `<p></p>`)
+	check(t, e,
+		`var log = [], calls = 0; class M extends HTMLElement { static get observedAttributes() { return ['style', 'data-k'] } attributeChangedCallback(n, o, v) { calls++; log.push(n + ':' + o + '>' + v); if (calls < 50 && n === 'style' && o !== v) this.style = v } }; customElements.define('mirror-el', M); var el = document.createElement('mirror-el'); document.body.appendChild(el); el.setAttribute('style', 'color: red;'); calls = 0; log = []; el.style.opacity = '0.5'; calls`, "2",
+		`log.join('|')`, "style:color: red;>color: red; opacity: 0.5;|style:color: red; opacity: 0.5;>color: red; opacity: 0.5;",
+		`calls = 0; log = []; el.dataset.k = 'v'; var a = calls; delete el.dataset.k; a + ',' + calls + ',' + log.join('|')`, "1,2,data-k:null>v|data-k:v>null",
+	)
+}

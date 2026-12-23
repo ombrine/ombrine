@@ -10,6 +10,7 @@ import (
 	"image"
 	"math"
 	"runtime/debug"
+	"sync/atomic"
 
 	"browser/css"
 	"browser/dom"
@@ -23,6 +24,9 @@ import (
 type Viewport struct {
 	W, H float64
 	DPR  float64
+	// NoScrollbars: the viewport of a frame with scrolling="no" shows no
+	// scrollbars (none painted, no space reserved)
+	NoScrollbars bool
 }
 
 // Tree is the result of laying out a document.
@@ -69,6 +73,22 @@ type Tree struct {
 
 	// poll, when set, polls the document's interrupt hook (interrupt.go).
 	poll *dom.Poller
+
+	// incremental layout (incremental.go)
+	old       *Box               // previous tree's root (first pass of a Relayout)
+	oldIdx    map[*dom.Node]*Box // previous tree's principal boxes
+	guessed   map[*dom.Node]uint8
+	fresh     bool // never carry boxes (differential test oracle)
+	consumed  bool // boxes were carried into a newer tree
+	noReuse   bool // degraded or abandoned layout: never carried
+	langDirty bool // a lang attribute changed since this layout
+	quirks    bool
+	sbSize    float64 // ScrollbarSize / ThinScrollbarSize of this layout
+	sbThin    float64
+	anon      map[anonKey]*css.ComputedStyle // memoized anonymous box styles
+	prevAnon  map[anonKey]*css.ComputedStyle // the previous tree's
+	carried   int                            // subtrees carried (statistics)
+	hits      int // layout cache hits (statistics)
 }
 
 // lctx carries per-layout state.
@@ -88,7 +108,19 @@ type lctx struct {
 	work      int // box layouts performed (bounded by workBudget)
 	budget    int
 	quirks    bool // quirks-mode document (body/html fill and percentage height quirks)
+
+	clamp *clampState // active -webkit-line-clamp context (lineclamp.go)
+
+	// incremental layout (incremental.go)
+	noCache  int     // > 0 inside multicol containers / vertical roots
+	degraded int     // depth limit and work budget fallbacks taken
+	hits     int     // layout cache hits
+	absLog   []*Box
+	pend     []*Box // measurements answered from an earlier layout (incremental.go)  // abspos registrations in order
+	pass     uint32  // unique id of this layout pass
 }
+
+var lpassSeq atomic.Uint32
 
 // overBudget reports whether layout has done so much work that it must
 // switch to approximations (memoized results) to guarantee termination.
@@ -99,6 +131,13 @@ const maxLayoutDepth = 900
 // Layout lays out doc for the viewport vp. It never panics: on an internal
 // error it returns a tree with whatever was laid out (possibly empty).
 func Layout(doc *dom.Document, r *style.Resolver, res resource.Provider, vp Viewport) (t *Tree) {
+	return layoutWith(doc, r, res, vp, nil, nil, false)
+}
+
+// layoutWith is Layout reusing prev (Relayout) or starting from the
+// scrollbar guess g (prev's, for the differential tests). fresh disables
+// all reuse, also between the passes of this layout.
+func layoutWith(doc *dom.Document, r *style.Resolver, res resource.Provider, vp Viewport, prev *Tree, g *layoutGuess, fresh bool) (t *Tree) {
 	if res == nil {
 		res = resource.Null{}
 	}
@@ -107,16 +146,33 @@ func Layout(doc *dom.Document, r *style.Resolver, res resource.Provider, vp View
 	if !(vp.DPR > 0) || vp.DPR > 16 {
 		vp.DPR = 1
 	}
-	t = &Tree{doc: doc, r: r, res: res, vp: vp, boxOf: map[*dom.Node]*Box{}}
+	t = &Tree{doc: doc, r: r, res: res, vp: vp, boxOf: map[*dom.Node]*Box{}, sbSize: ScrollbarSize, sbThin: ThinScrollbarSize}
 	if doc == nil || r == nil {
 		return t
+	}
+	t.quirks = doc.Mode == dom.Quirks
+	t.fresh = fresh
+	if prev != nil && !fresh {
+		if prev.reusable(doc, r, res, vp) {
+			t.old, t.oldIdx = prev.Root, prev.boxOf
+			t.svgCache, t.svgCacheBytes = prev.svgCache, prev.svgCacheBytes
+			t.prevAnon = prev.anon
+			prev.consumed = true
+		}
+		if g == nil {
+			g = prev.guess()
+		}
 	}
 	tr := t
 	tr.initPoll(doc)
 	defer func() {
 		if e := recover(); e != nil {
+			tr.noReuse = true
 			if tr.interrupted(e) {
 				t = nil // abandoned: the caller keeps its previous tree
+				if prev != nil && prev.consumed {
+					prev.noReuse = true // its boxes may be half laid out
+				}
 			} else {
 				// never propagate a panic from layout; keep a usable tree
 				tr.poll = nil
@@ -137,9 +193,24 @@ func Layout(doc *dom.Document, r *style.Resolver, res resource.Provider, vp View
 	// for the viewport scrollbar was wrong.
 	t.gutters = map[*dom.Node]uint8{}
 	vsbKnown := false
+	if g != nil {
+		// start from the previous layout's scrollbars (Relayout); guessed
+		// gutters that turn out unneeded are dropped below
+		t.guessed = make(map[*dom.Node]uint8, len(g.gutters))
+		for n, v := range g.gutters {
+			t.gutters[n] = v
+			t.guessed[n] = v
+		}
+	}
 	cqPasses := 0
+	prunes := 0
 	for pass := 0; pass < 3; pass++ {
-		t.layoutPass(vsbKnown)
+		if g != nil && pass == 0 {
+			t.vsb = g.vsb
+			t.layoutPass(true)
+		} else {
+			t.layoutPass(vsbKnown)
+		}
 		if t.Root == nil {
 			if t.interrupted(nil) {
 				return nil
@@ -172,9 +243,18 @@ func Layout(doc *dom.Document, r *style.Resolver, res resource.Provider, vp View
 		if t.collectGutters() {
 			redo = true
 		}
+		if !redo && prunes < 2 && t.pruneGutters() {
+			// a guessed gutter is not needed: lay out again without it
+			prunes++
+			pass--
+			redo = true
+		}
 		if !redo {
 			break
 		}
+	}
+	if t.lc != nil && t.lc.degraded > 0 {
+		t.noReuse = true
 	}
 	t.buildDisplayList()
 	if t.interrupted(nil) {
@@ -186,6 +266,16 @@ func Layout(doc *dom.Document, r *style.Resolver, res resource.Provider, vp View
 // layoutPass builds the box tree and lays it out once. When the viewport
 // scrollbar is not known yet, it is guessed from the document size.
 func (t *Tree) layoutPass(vsbKnown bool) {
+	// the boxes of the previous pass (or of the previous tree) are
+	// carried into this one where nothing changed (incremental.go)
+	old, oldIdx := t.Root, t.boxOf
+	if old == nil {
+		old, oldIdx = t.old, t.oldIdx
+	}
+	t.old, t.oldIdx = nil, nil
+	if t.fresh || t.noReuse || t.lc != nil && t.lc.degraded > 0 {
+		old = nil
+	}
 	t.Root, t.boxOf, t.dl, t.textMaps = nil, map[*dom.Node]*Box{}, nil, nil
 	t.tick()
 	vp := t.vp
@@ -195,6 +285,9 @@ func (t *Tree) layoutPass(vsbKnown bool) {
 		root = t.buildRoot(bd)
 	} else {
 		root = bd.buildTree(t.doc)
+	}
+	if root != nil && old != nil && t.buildRoot == nil {
+		root = t.carry(root, old, oldIdx)
 	}
 	t.Root = root
 	if root == nil {
@@ -219,8 +312,10 @@ func (t *Tree) layoutPass(vsbKnown bool) {
 		l.fonts = resource.Null{}.Fonts()
 	}
 	l.fontGen = l.fonts.Generation()
+	l.pass = lpassSeq.Add(1)
 	t.lc = l
 	l.layoutRoot(root)
+	l.settlePending(0)
 	t.computeOverflow()
 }
 

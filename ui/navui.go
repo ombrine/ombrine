@@ -16,26 +16,90 @@ import (
 // whenever a pending navigation is dropped, so a typed URL never stays
 // over another document. OnURL updates are not allowed to get lost: the
 // latest value is also kept in tab.engURL and the UI ticker re-applies it
-// if a post was dropped (syncURL).
+// if a post was dropped (syncURL). Text the UI shows ahead of the engine
+// (setAddrOptimistic) is likewise replaced by the engine's URL once the
+// engine reports one after it, even if that post was dropped and the URL
+// did not change.
+
+// Page-controlled strings shown in the chrome (URLs up to netload's 2 MiB,
+// titles, status text) are cut to these many runes before they are stored
+// for display, so shaping them on every repaint cannot freeze the UI
+// goroutine (and with it every tab).
+const (
+	maxAddrDisplay   = 4096
+	maxTitleDisplay  = 1024
+	maxStatusDisplay = 2048
+)
+
+// clipRunes returns s cut to at most n runes ("…" appended if cut).
+func clipRunes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	i := 0
+	for k := range s {
+		if i == n {
+			return s[:k] + "…"
+		}
+		i++
+	}
+	return s
+}
+
+// addrText is the address-bar text for URL s.
+func addrText(s string) []rune {
+	return []rune(clipRunes(displayURL(s), maxAddrDisplay))
+}
+
+// addrInput is the text to navigate to when the user presses Enter in
+// t's address bar: an unedited, clipped URL stands for the full URL.
+func addrInput(t *tab, typed string) string {
+	if full := displayURL(t.url); typed != full && typed == clipRunes(full, maxAddrDisplay) {
+		return full
+	}
+	return typed
+}
 
 // applyURL applies an OnURL update of t (UI goroutine).
 func (b *Browser) applyURL(t *tab, s string) {
 	t.url = s
 	if b.cur() == t && !b.addrFocus {
-		b.addr = []rune(displayURL(s))
+		b.addr = addrText(s)
 	}
 	b.dirtyCh = true
 }
 
-// syncURL repairs a dropped OnURL post for every tab (UI ticker).
+// syncURL repairs a dropped OnURL or OnHistory post for every tab (UI
+// ticker).
 func (b *Browser) syncURL() {
 	for _, t := range b.tabs {
 		t.mu.Lock()
-		s := t.engURL
+		s, seq := t.engURL, t.engSeq
+		bk, fw := t.engBack, t.engFwd
 		t.mu.Unlock()
-		if s != "" && s != t.url {
+		if bk != t.back || fw != t.fwd {
+			t.back, t.fwd = bk, fw
+			b.dirtyCh = true
+		}
+		if s == "" {
+			continue
+		}
+		if s != t.url || b.cur() == t && !b.addrFocus && seq != t.optSeq && string(b.addr) != string(addrText(s)) {
 			b.applyURL(t, s)
 		}
+	}
+}
+
+// setAddrOptimistic shows s in t's address bar (if t is the current tab)
+// ahead of the engine: typed input on Enter, an internal page, a tab
+// opened by a page. It stays only until the engine reports a URL to show
+// (syncURL).
+func (b *Browser) setAddrOptimistic(t *tab, s string) {
+	t.mu.Lock()
+	t.optSeq = t.engSeq
+	t.mu.Unlock()
+	if b.cur() == t {
+		b.addr = []rune(clipRunes(s, maxAddrDisplay))
 	}
 }
 
@@ -60,8 +124,8 @@ func (b *Browser) openTabFromPage(r engine.NewTabRequest) {
 	}
 	if b.cur() == t {
 		b.addrFocus = false
-		b.addr = []rune(displayURL(r.URL))
 	}
+	b.setAddrOptimistic(t, displayURL(r.URL))
 	t.page.NavigateFrom(r.URL, r.Initiator)
 }
 

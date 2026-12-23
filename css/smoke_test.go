@@ -14,6 +14,9 @@ func TestPropertyTable(t *testing.T) {
 			}
 		}
 		for _, kw := range []string{"inherit", "initial", "unset", "revert", "revert-layer"} {
+			if internalProps[d.name] {
+				continue // not exposed (mask-position-x/y)
+			}
 			if d.unimplemented {
 				// accepted by the parser, reported unsupported
 				if SupportsDeclarationText(d.name, kw) || len(ParseDeclarations(d.name+":"+kw)) != 1 {
@@ -69,13 +72,13 @@ func TestSupportsUnimplemented(t *testing.T) {
 		"(anchor-name: --a)", "(position-anchor: --a)", "(position-area: top)",
 		"(scrollbar-gutter: stable)", "(animation-timeline: scroll())", "(scroll-snap-type: x mandatory)",
 		"(initial-letter: 2)", "(field-sizing: content)", "(view-transition-name: x)",
-		"(scroll-margin: 4px)", "(scroll-timeline: --t)", "(position-try: flip-block)",
+		"(scroll-timeline: --t)", "(position-try: flip-block)",
 		"(display: flex) and (anchor-name: --a)",
 	}
 	yes := []string{
 		"(display: grid)", "(container-type: inline-size)", "(-webkit-font-smoothing: antialiased)",
 		"(text-size-adjust: 100%)", "not (anchor-name: --a)", "(display: flex) or (anchor-name: --a)",
-		"(--x: 1)",
+		"(--x: 1)", "(scroll-margin: 4px)", "(scroll-padding-block: 10%)",
 	}
 	for _, c := range no {
 		sc, ok := ParseSupportsCondition(c)

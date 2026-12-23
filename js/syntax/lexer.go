@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 
@@ -19,7 +20,7 @@ type Error struct {
 	File string
 	Pos  int
 	Line int // 1-based
-	Col  int // 1-based (in characters)
+	Col  int // 1-based (in UTF-16 code units)
 }
 
 func (e *Error) Error() string {
@@ -29,11 +30,10 @@ func (e *Error) Error() string {
 	return fmt.Sprintf("SyntaxError: %s (line %d:%d)", e.Msg, e.Line, e.Col)
 }
 
-// Source holds program text and a line table for position lookup.
+// Source holds program text and a lazily built index for position lookup.
 type Source struct {
-	Name  string
-	Text  string
-	lines []int // offsets of line starts
+	Name string
+	Text string
 
 	// Interrupt, when set, is polled periodically while the source is
 	// parsed, analyzed and compiled; returning true aborts the work with
@@ -41,6 +41,9 @@ type Source struct {
 	// pathological inputs.
 	Interrupt func() bool
 	polls     uint32
+
+	posMu sync.Mutex
+	pos   *posIndex
 }
 
 // ErrInterrupted is the error reported when Source.Interrupt asks parsing
@@ -62,14 +65,36 @@ func NewSource(name, text string) *Source {
 	return &Source{Name: name, Text: text}
 }
 
-func (s *Source) buildLines() {
-	if s.lines != nil {
-		return
+// posIndex maps byte offsets to (line, column). Line starts are found by
+// binary search. Columns count UTF-16 code units, as V8 and JSC report
+// them; for lines longer than colStride bytes that are not pure ASCII, a
+// checkpoint table (built on first use) bounds the counting to colStride
+// bytes, so minified bundles (one line of megabytes) cost O(log n) per
+// lookup instead of O(line length).
+type posIndex struct {
+	lines []int // offsets of line starts
+	ascii bool  // the whole text is ASCII: column = byte distance + 1
+	cps   map[int][]colCheckpoint
+}
+
+// colCheckpoint records the UTF-16 length of line[:off-lineStart].
+type colCheckpoint struct {
+	off   int // byte offset in Text (a rune boundary)
+	units int // UTF-16 units from the line start to off
+}
+
+const colStride = 256
+
+func (s *Source) index() *posIndex {
+	if s.pos != nil {
+		return s.pos
 	}
 	lines := []int{0}
 	t := s.Text
+	var hi byte
 	for i := 0; i < len(t); i++ {
 		c := t[i]
+		hi |= c
 		switch c {
 		case '\n':
 			lines = append(lines, i+1)
@@ -86,25 +111,91 @@ func (s *Source) buildLines() {
 			}
 		}
 	}
-	s.lines = lines
+	s.pos = &posIndex{lines: lines, ascii: hi < 0x80}
+	return s.pos
 }
 
-// Position converts a byte offset to a 1-based line and column.
+// utf16Len returns the number of UTF-16 code units in the (WTF-8) text b:
+// one per rune, two for supplementary-plane runes. Invalid bytes count as
+// one unit each, except stray continuation bytes.
+func utf16Len(b string) int {
+	n := 0
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		if c < 0x80 {
+			n++
+		} else if c >= 0xF0 {
+			n += 2
+		} else if c >= 0xC0 {
+			n++
+		}
+	}
+	return n
+}
+
+// lineCheckpoints returns the checkpoint table of the line [start, end).
+func (s *Source) lineCheckpoints(ix *posIndex, line, start, end int) []colCheckpoint {
+	if cp, ok := ix.cps[line]; ok {
+		return cp
+	}
+	t := s.Text
+	cp := make([]colCheckpoint, 0, (end-start)/colStride+1)
+	cp = append(cp, colCheckpoint{off: start})
+	units := 0
+	prev := start
+	for next := start + colStride; next < end; next += colStride {
+		// move to a rune boundary
+		for next < end && t[next]&0xC0 == 0x80 {
+			next++
+		}
+		if next >= end {
+			break
+		}
+		units += utf16Len(t[prev:next])
+		cp = append(cp, colCheckpoint{off: next, units: units})
+		prev = next
+	}
+	if ix.cps == nil {
+		ix.cps = map[int][]colCheckpoint{}
+	}
+	ix.cps[line] = cp
+	return cp
+}
+
+// Position converts a byte offset to a 1-based line and a 1-based column
+// in UTF-16 code units.
 func (s *Source) Position(off int) (line, col int) {
-	s.buildLines()
+	s.posMu.Lock()
+	defer s.posMu.Unlock()
+	ix := s.index()
 	if off < 0 {
 		off = 0
 	}
 	if off > len(s.Text) {
 		off = len(s.Text)
 	}
-	i := sort.Search(len(s.lines), func(i int) bool { return s.lines[i] > off }) - 1
+	lines := ix.lines
+	i := sort.Search(len(lines), func(i int) bool { return lines[i] > off }) - 1
 	if i < 0 {
 		i = 0
 	}
-	start := s.lines[i]
-	col = utf8.RuneCountInString(s.Text[start:off]) + 1
-	return i + 1, col
+	start := lines[i]
+	if ix.ascii {
+		return i + 1, off - start + 1
+	}
+	if off-start <= colStride {
+		return i + 1, utf16Len(s.Text[start:off]) + 1
+	}
+	end := len(s.Text)
+	if i+1 < len(lines) {
+		end = lines[i+1]
+	}
+	cp := s.lineCheckpoints(ix, i, start, end)
+	k := sort.Search(len(cp), func(k int) bool { return cp[k].off > off }) - 1
+	if k < 0 {
+		k = 0
+	}
+	return i + 1, cp[k].units + utf16Len(s.Text[cp[k].off:off]) + 1
 }
 
 // Lexer tokenizes ECMAScript source text.

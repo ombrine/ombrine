@@ -108,6 +108,7 @@ type Runtime struct {
 	rejectAttr         *any // tag the next rejection is attributed to (instead of the running code's)
 	randState          uint64
 	regexpStepLimit    int
+	legacyRE           legacyRegExp // RegExp.$1 etc. (builtins_regexp_legacy.go)
 	dateNow            func() time.Time
 	location           *time.Location
 	collator           *collate.Collator // lazily created by localeCompare
@@ -126,6 +127,8 @@ type Runtime struct {
 	weakQ      *weakQueue
 	weakNotify *weakNotify
 	kept       []Value // WeakRef targets kept alive until the end of the job
+
+	compileStringsCheck func() error // HostEnsureCanCompileStrings (hostcompile.go)
 }
 
 // New creates a runtime with a fresh global environment.
@@ -427,6 +430,9 @@ func (rt *Runtime) guard(f func() (Value, error)) (v Value, err error) {
 			}
 			v = Undefined
 		}
+		if e, ok := err.(*Exception); ok {
+			e.materialize(rt)
+		}
 		rt.exitAPI()
 	}()
 	return f()
@@ -436,7 +442,7 @@ func isStackOverflow(e error) bool { return false }
 
 func (rt *Runtime) internalError(r any) error {
 	defer func() { recover() }()
-	return rt.NewError(GenericError, "internal error: %v", r)
+	return rt.newError(GenericError, "internal error: %v", r)
 }
 
 // ---- jobs ----

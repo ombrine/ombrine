@@ -62,7 +62,6 @@ func defineProperties() {
 	en("font-style", inh, "normal", "FontStyle", fontStyleP)
 	d = num("font-stretch", inh, "normal", "FontStretch", fontStretchP)
 	d.format = func(v any) string { return FormatNumber(v.(float64)) + "%" }
-	alias("font-width", "font-stretch")
 	en("font-variant-caps", inh, "normal", "FontVariantCaps", enumP[FontVariantCaps](fontVariantCapsNames, nil))
 	en("font-variant-numeric", inh, "normal", "FontVariantNumeric", keywordSetP(false, numericGroups...))
 	en("font-variant-ligatures", inh, "normal", "FontVariantLigatures", keywordSetP(true, ligatureGroups...))
@@ -104,8 +103,7 @@ func defineProperties() {
 
 	// --- text
 	en("text-align", inh, "start", "TextAlign", enumP[TextAlign](textAlignNames, map[string]string{
-		"-moz-center": "-webkit-center", "-khtml-center": "-webkit-center", "-moz-left": "-webkit-left",
-		"-moz-right": "-webkit-right", "-webkit-match-parent": "match-parent", "-webkit-auto": "start"}))
+		"-webkit-match-parent": "match-parent", "-webkit-auto": "start"}))
 	en("text-align-last", inh, "auto", "TextAlignLast", enumP[TextAlignLast](textAlignLastNames, nil))
 	en("text-justify", inh, "auto", "TextJustify", enumP[TextJustify](textJustifyNames, map[string]string{"distribute": "inter-character"}))
 	d = longhand("text-indent", inh, "0", "TextIndent", textIndentP, computeTextIndent)
@@ -120,8 +118,6 @@ func defineProperties() {
 	en("line-break", inh, "auto", "LineBreak", enumP[LineBreak](lineBreakNames, nil))
 	alias("-webkit-line-break", "line-break")
 	en("hyphens", inh, "manual", "Hyphens", enumP[Hyphens](hyphensNames, nil))
-	alias("-webkit-hyphens", "hyphens")
-	alias("-ms-hyphens", "hyphens")
 	d = lp("letter-spacing", inh, "normal", "LetterSpacing", lengthP(fNeg|fPct, "normal"))
 	d.animatable = true
 	d = lp("word-spacing", inh, "normal", "WordSpacing", lengthP(fNeg|fPct, "normal"))
@@ -154,7 +150,6 @@ func defineProperties() {
 		}
 		return cx.length(l)
 	})
-	alias("-moz-tab-size", "tab-size")
 	en("unicode-bidi", reset, "normal", "UnicodeBidi", enumP[UnicodeBidi](unicodeBidiNames, map[string]string{
 		"-webkit-isolate": "isolate", "-webkit-isolate-override": "isolate-override", "-webkit-plaintext": "plaintext"}))
 	en("text-orientation", inh, "mixed", "TextOrientation", enumP[TextOrientation](textOrientationNames, map[string]string{
@@ -164,11 +159,8 @@ func defineProperties() {
 	d = longhand("text-shadow", inh, "none", "TextShadow", shadowListP(false, false), computeShadows)
 	d.animatable = true
 	d = longhand("text-decoration-line", reset, "none", "TextDecorationLine", textDecorationLineP, nil)
-	alias("-webkit-text-decoration-line", "text-decoration-line")
 	en("text-decoration-style", reset, "solid", "TextDecorationStyle", enumP[TextDecorationStyle](textDecorationStyleNames, nil))
-	alias("-webkit-text-decoration-style", "text-decoration-style")
 	col("text-decoration-color", reset, "currentcolor", "TextDecorationColor")
-	alias("-webkit-text-decoration-color", "text-decoration-color")
 	lp("text-decoration-thickness", reset, "auto", "TextDecorationThickness", func(p *vcur) (any, bool) {
 		if _, ok := p.keyword("from-font"); ok {
 			return LengthAuto, true
@@ -195,8 +187,6 @@ func defineProperties() {
 	})
 	lp("text-underline-offset", inh, "auto", "TextUnderlineOffset", lengthP(fNeg|fPct, "auto"))
 	en("text-decoration-skip-ink", inh, "auto", "TextDecorationSkipInk", enumP[TextDecorationSkipInk](textDecorationSkipInkNames, nil))
-	ignoredProp("text-decoration-skip", inh, "auto", nil)
-	alias("-webkit-text-decoration-skip", "text-decoration-skip")
 	en("text-overflow", reset, "clip", "TextOverflow", func(p *vcur) (any, bool) {
 		var first TextOverflow
 		for n := 0; n < 2 && !p.done(); n++ {
@@ -225,17 +215,13 @@ func defineProperties() {
 	d.animatable = true
 	ignoredProp("text-size-adjust", inh, "auto", nil)
 	alias("-webkit-text-size-adjust", "text-size-adjust")
-	alias("-moz-text-size-adjust", "text-size-adjust")
-	alias("-ms-text-size-adjust", "text-size-adjust")
 	ignoredProp("text-emphasis-style", inh, "none", nil)
 	ignoredProp("text-emphasis-color", inh, "currentcolor", nil)
 	ignoredProp("text-emphasis-position", inh, "over right", nil)
 	ignoredProp("hyphenate-character", inh, "auto", nil)
 	alias("-webkit-hyphenate-character", "hyphenate-character")
-	ignoredProp("hanging-punctuation", inh, "none", nil)
 	ignoredProp("text-spacing-trim", inh, "normal", nil)
 	ignoredProp("text-autospace", inh, "normal", nil)
-	ignoredProp("word-space-transform", inh, "none", nil)
 	ignoredProp("ruby-position", inh, "alternate", nil)
 	ignoredProp("ruby-align", inh, "space-around", nil)
 
@@ -253,21 +239,17 @@ func defineProperties() {
 	en("visibility", inh, "visible", "Visibility", enumP[Visibility](visibilityNames, nil))
 	longhand("cursor", inh, "auto", "Cursor", cursorP, computeCursor)
 	en("pointer-events", inh, "auto", "PointerEvents", enumP[PointerEvents](pointerEventsNames, nil))
-	en("user-select", reset, "auto", "UserSelect", enumP[UserSelect](userSelectNames, map[string]string{"-moz-none": "none", "element": "contain"}))
+	en("user-select", reset, "auto", "UserSelect", enumP[UserSelect](userSelectNames, nil))
 	alias("-webkit-user-select", "user-select")
-	alias("-moz-user-select", "user-select")
-	alias("-ms-user-select", "user-select")
 	longhand("caret-color", inh, "auto", "CaretColor", autoColorP, computeAutoColor).animatable = true
 	longhand("accent-color", inh, "auto", "AccentColor", autoColorP, computeAutoColor).animatable = true
 	en("orphans", inh, "2", "Orphans", intP(1))
 	en("widows", inh, "2", "Widows", intP(1))
 	en("image-rendering", inh, "auto", "ImageRendering", enumP[ImageRendering](imageRenderingNames, map[string]string{
-		"optimizespeed": "pixelated", "optimizequality": "smooth", "-webkit-optimize-contrast": "crisp-edges",
-		"-moz-crisp-edges": "crisp-edges", "-o-crisp-edges": "crisp-edges"}))
+		"optimizespeed": "pixelated", "optimizequality": "smooth", "-webkit-optimize-contrast": "crisp-edges"}))
 	en("forced-color-adjust", inh, "auto", "ForcedColorAdjust", enumP[ForcedColorAdjust](forcedColorAdjustNames, nil))
 	en("print-color-adjust", inh, "economy", "PrintColorAdjust", enumP[PrintColorAdjust](printColorAdjustNames, nil))
 	alias("-webkit-print-color-adjust", "print-color-adjust")
-	alias("color-adjust", "print-color-adjust")
 	en("resize", reset, "none", "Resize", enumP[Resize](resizeNames, nil))
 	en("appearance", reset, "none", "Appearance", func(p *vcur) (any, bool) {
 		id, ok := p.ident()
@@ -276,15 +258,21 @@ func defineProperties() {
 		}
 		for i, n := range appearanceNames {
 			if n == id {
-				return Appearance(i), true
+				switch a := Appearance(i); a {
+				case AppearancePushButton, AppearanceSquareButton, AppearanceSliderHorizontal:
+					return nil, false // dropped from Chromium (156 rejects them)
+				default:
+					return a, true
+				}
 			}
 		}
-		return AppearanceAuto, true // other legacy values behave like auto
+		if id == "slider-vertical" {
+			return AppearanceAuto, true // deprecated, still accepted by Chromium
+		}
+		return nil, false // Safari-only values (-apple-pay-button) are invalid in Chromium
 	})
 	alias("-webkit-appearance", "appearance")
-	alias("-moz-appearance", "appearance")
 	en("touch-action", reset, "auto", "TouchAction", touchActionP)
-	alias("-ms-touch-action", "touch-action")
 	en("scroll-behavior", reset, "auto", "ScrollBehavior", enumP[ScrollBehavior](scrollBehaviorNames, nil))
 	en("overscroll-behavior-x", reset, "auto", "OverscrollBehaviorX", enumP[OverscrollBehavior](overscrollBehaviorNames, nil))
 	en("overscroll-behavior-y", reset, "auto", "OverscrollBehaviorY", enumP[OverscrollBehavior](overscrollBehaviorNames, nil))
@@ -295,16 +283,12 @@ func defineProperties() {
 	ignoredProp("scrollbar-gutter", reset, "auto", nil)
 	ignoredProp("-webkit-tap-highlight-color", inh, "black", nil)
 	ignoredProp("-webkit-font-smoothing", inh, "auto", nil)
-	ignoredProp("-moz-osx-font-smoothing", inh, "auto", nil)
-	ignoredProp("-webkit-overflow-scrolling", inh, "auto", nil)
-	ignoredProp("-webkit-touch-callout", inh, "default", nil)
 	ignoredProp("-webkit-user-drag", reset, "auto", nil)
 	ignoredProp("-webkit-user-modify", inh, "read-only", nil)
 	ignoredProp("-webkit-rtl-ordering", inh, "logical", nil)
 	ignoredProp("overflow-anchor", reset, "auto", nil)
 	ignoredProp("overflow-clip-margin", reset, "0px", nil)
 	ignoredProp("speak", inh, "auto", nil)
-	ignoredProp("speak-as", inh, "auto", nil)
 	ignoredProp("interpolate-size", inh, "numeric-only", nil)
 	ignoredProp("field-sizing", reset, "fixed", nil)
 	ignoredProp("view-transition-name", reset, "none", nil)
@@ -330,20 +314,16 @@ func defineProperties() {
 	ignoredProp("scroll-snap-type", reset, "none", nil)
 	ignoredProp("scroll-snap-align", reset, "none", nil)
 	ignoredProp("scroll-snap-stop", reset, "normal", nil)
-	ignoredProp("scroll-margin-top", reset, "0px", nil)
-	ignoredProp("scroll-margin-right", reset, "0px", nil)
-	ignoredProp("scroll-margin-bottom", reset, "0px", nil)
-	ignoredProp("scroll-margin-left", reset, "0px", nil)
-	ignoredProp("scroll-padding-top", reset, "auto", nil)
-	ignoredProp("scroll-padding-right", reset, "auto", nil)
-	ignoredProp("scroll-padding-bottom", reset, "auto", nil)
-	ignoredProp("scroll-padding-left", reset, "auto", nil)
+	for _, side := range []string{"Top", "Right", "Bottom", "Left"} {
+		ls := lower(side)
+		lp("scroll-margin-"+ls, reset, "0px", "ScrollMargin"+side, lengthP(fNeg)).animatable = true
+		lp("scroll-padding-"+ls, reset, "auto", "ScrollPadding"+side, lengthP(fPct, "auto")).animatable = true
+	}
 	ignoredProp("offset-path", reset, "none", nil)
 	ignoredProp("offset-distance", reset, "0px", nil)
 	ignoredProp("offset-rotate", reset, "auto", nil)
 	ignoredProp("offset-anchor", reset, "auto", nil)
 	ignoredProp("offset-position", reset, "normal", nil)
-	ignoredProp("mask-border-source", reset, "none", nil)
 	ignoredProp("math-style", inh, "normal", nil)
 	ignoredProp("math-depth", inh, "0", nil)
 	ignoredProp("math-shift", inh, "normal", nil)
@@ -353,15 +333,22 @@ func defineProperties() {
 	ignoredProp("-webkit-box-flex", reset, "0", nil)
 	ignoredProp("-webkit-box-ordinal-group", reset, "1", nil)
 	ignoredProp("-webkit-box-direction", reset, "normal", nil)
-	ignoredProp("-webkit-box-lines", reset, "single", nil)
 	ignoredProp("-webkit-box-reflect", reset, "none", nil)
 	ignoredProp("-webkit-mask-box-image", reset, "none", nil)
+	// other legacy -webkit- longhands Chromium still exposes (no effect here)
+	for _, n := range []string{"-webkit-mask-box-image-source", "-webkit-mask-box-image-slice", "-webkit-mask-box-image-width",
+		"-webkit-mask-box-image-outset", "-webkit-mask-box-image-repeat", "-webkit-transform-origin-x", "-webkit-transform-origin-y",
+		"-webkit-transform-origin-z", "-webkit-perspective-origin-x", "-webkit-perspective-origin-y", "-webkit-app-region"} {
+		ignoredProp(n, reset, "", nil)
+	}
+	for _, n := range []string{"-webkit-border-vertical-spacing", "-webkit-text-combine",
+		"-webkit-text-decorations-in-effect", "-webkit-text-emphasis"} {
+		ignoredProp(n, inh, "", nil)
+	}
+	alias("-epub-text-combine", "-webkit-text-combine")
+	alias("-epub-text-emphasis", "-webkit-text-emphasis")
 	ignoredProp("-webkit-locale", inh, "auto", nil)
 	ignoredProp("-webkit-text-security", inh, "none", nil)
-	ignoredProp("-webkit-highlight", inh, "none", nil)
-	ignoredProp("-ms-overflow-style", inh, "auto", nil)
-	ignoredProp("-ms-filter", reset, "", nil)
-	ignoredProp("behavior", reset, "", nil)
 
 	// --- tables
 	en("border-collapse", inh, "separate", "BorderCollapse", enumP[BorderCollapse](borderCollapseNames, nil))
@@ -431,12 +418,11 @@ func defineProperties() {
 
 	// --- box model
 	longhand("display", reset, "inline", "Display", displayP, nil)
-	en("position", reset, "static", "Position", enumP[Position](positionNames, map[string]string{"-webkit-sticky": "sticky"}))
+	en("position", reset, "static", "Position", enumP[Position](positionNames, nil))
 	en("float", reset, "none", "Float", enumP[Float](floatNames, map[string]string{"start": "inline-start", "end": "inline-end"}))
 	en("clear", reset, "none", "Clear", enumP[Clear](clearNames, map[string]string{"start": "inline-start", "end": "inline-end"}))
 	en("box-sizing", reset, "content-box", "BoxSizing", enumP[BoxSizing](boxSizingNames, nil))
 	alias("-webkit-box-sizing", "box-sizing")
-	alias("-moz-box-sizing", "box-sizing")
 	for _, n := range []struct{ name, field string }{{"width", "Width"}, {"height", "Height"}, {"min-width", "MinWidth"}, {"min-height", "MinHeight"}} {
 		lp(n.name, reset, "auto", n.field, sizeP(false)).animatable = true
 	}
@@ -466,10 +452,31 @@ func defineProperties() {
 		"-webkit-margin-before": "margin-block-start", "-webkit-margin-after": "margin-block-end",
 		"-webkit-padding-start": "padding-inline-start", "-webkit-padding-end": "padding-inline-end",
 		"-webkit-padding-before": "padding-block-start", "-webkit-padding-after": "padding-block-end",
-		"-moz-margin-start": "margin-inline-start", "-moz-margin-end": "margin-inline-end",
-		"-moz-padding-start": "padding-inline-start", "-moz-padding-end": "padding-inline-end",
 	} {
 		alias(a, logical)
+	}
+	// the other legacy aliases Chromium keeps (it has no -moz-, -o- or
+	// -ms- ones: pages sniff those, e.g. Leaflet's "'OTransition' in
+	// style" Opera test)
+	for a, to := range map[string]string{
+		"-webkit-logical-width": "inline-size", "-webkit-logical-height": "block-size",
+		"-webkit-min-logical-width": "min-inline-size", "-webkit-min-logical-height": "min-block-size",
+		"-webkit-max-logical-width": "max-inline-size", "-webkit-max-logical-height": "max-block-size",
+		"-webkit-opacity": "opacity", "-webkit-writing-mode": "writing-mode",
+		"-webkit-font-feature-settings": "font-feature-settings",
+		"-webkit-shape-outside":         "shape-outside", "-webkit-shape-margin": "shape-margin",
+		"-webkit-shape-image-threshold": "shape-image-threshold", "-webkit-ruby-position": "ruby-position",
+		"-webkit-text-emphasis-color": "text-emphasis-color", "-webkit-text-emphasis-position": "text-emphasis-position",
+		"-webkit-text-emphasis-style": "text-emphasis-style",
+		"-epub-caption-side":          "caption-side", "-epub-text-orientation": "text-orientation",
+		"-epub-text-transform": "text-transform", "-epub-word-break": "word-break", "-epub-writing-mode": "writing-mode",
+	} {
+		alias(a, to)
+	}
+	for _, side := range []struct{ old, logical string }{{"before", "block-start"}, {"after", "block-end"}, {"start", "inline-start"}, {"end", "inline-end"}} {
+		for _, part := range []string{"", "-color", "-style", "-width"} {
+			alias("-webkit-border-"+side.old+part, "border-"+side.logical+part)
+		}
 	}
 	longhand("border-image-source", reset, "none", "BorderImageSource", imageOrNoneP, computeImage)
 	longhand("border-image-slice", reset, "100%", "BorderImageSlice", func(p *vcur) (any, bool) {
@@ -505,7 +512,7 @@ func defineProperties() {
 		return r, true
 	})
 	en("z-index", reset, "auto", "ZIndex", zIndexP).animatable = true
-	ovAliases := map[string]string{"overlay": "auto", "-moz-scrollbars-none": "hidden", "-moz-hidden-unscrollable": "clip", "-webkit-paged-x": "auto", "-webkit-paged-y": "auto"}
+	ovAliases := map[string]string{"overlay": "auto"}
 	en("overflow-x", reset, "visible", "OverflowX", enumP[Overflow](overflowNames, ovAliases))
 	en("overflow-y", reset, "visible", "OverflowY", enumP[Overflow](overflowNames, ovAliases))
 	num("opacity", reset, "1", "Opacity", alphaP)
@@ -532,13 +539,8 @@ func defineProperties() {
 	// --- transforms
 	longhand("transform", reset, "none", "Transform", transformP, computeTransform).animatable = true
 	alias("-webkit-transform", "transform")
-	alias("-moz-transform", "transform")
-	alias("-ms-transform", "transform")
-	alias("-o-transform", "transform")
 	longhand("transform-origin", reset, "50% 50% 0", "TransformOrigin", transformOriginP, computeTransformOrigin).animatable = true
 	alias("-webkit-transform-origin", "transform-origin")
-	alias("-moz-transform-origin", "transform-origin")
-	alias("-ms-transform-origin", "transform-origin")
 	en("transform-box", reset, "view-box", "TransformBox", enumP[TransformBox](transformBoxNames, nil))
 	en("transform-style", reset, "flat", "TransformStyle", enumP[TransformStyle](transformStyleNames, nil))
 	alias("-webkit-transform-style", "transform-style")
@@ -553,7 +555,6 @@ func defineProperties() {
 	alias("-webkit-backface-visibility", "backface-visibility")
 	longhand("box-shadow", reset, "none", "BoxShadow", shadowListP(true, true), computeShadows).animatable = true
 	alias("-webkit-box-shadow", "box-shadow")
-	alias("-moz-box-shadow", "box-shadow")
 
 	// --- flexbox
 	en("flex-direction", reset, "row", "FlexDirection", enumP[FlexDirection](flexDirectionNames, nil))
@@ -569,12 +570,7 @@ func defineProperties() {
 	en("order", reset, "0", "Order", intP(math.MinInt32)).animatable = true
 	for _, n := range []string{"flex-direction", "flex-wrap", "flex-grow", "flex-shrink", "flex-basis", "order"} {
 		alias("-webkit-"+n, n)
-		alias("-ms-"+n, n)
 	}
-	alias("-ms-flex-positive", "flex-grow")
-	alias("-ms-flex-negative", "flex-shrink")
-	alias("-ms-flex-preferred-size", "flex-basis")
-	alias("-ms-flex-order", "order")
 	alias("-webkit-box-ordinal-group", "order")
 	for _, n := range []string{"align-content", "align-items", "align-self", "justify-content", "justify-items", "justify-self"} {
 		init := "normal"
@@ -587,14 +583,15 @@ func defineProperties() {
 			init = "legacy"
 		}
 		en(n, reset, init, field, alignP(n))
-		alias("-webkit-"+n, n)
+		if !strings.HasPrefix(n, "justify-") || n == "justify-content" {
+			alias("-webkit-"+n, n) // Chromium has no -webkit-justify-items/self
+		}
 	}
 	lp("row-gap", reset, "normal", "RowGap", lengthP(fPct, "normal")).animatable = true
 	lp("column-gap", reset, "normal", "ColumnGap", lengthP(fPct, "normal")).animatable = true
 	alias("grid-row-gap", "row-gap")
 	alias("grid-column-gap", "column-gap")
 	alias("-webkit-column-gap", "column-gap")
-	alias("-moz-column-gap", "column-gap")
 
 	// --- legacy -webkit-box
 	en("-webkit-line-clamp", reset, "none", "LineClamp", intOrAutoP("none", 1))
@@ -633,7 +630,6 @@ func defineProperties() {
 	longhand("filter", reset, "none", "Filter", filterListP, computeFilters).animatable = true
 	alias("-webkit-filter", "filter")
 	longhand("backdrop-filter", reset, "none", "BackdropFilter", filterListP, computeFilters).animatable = true
-	alias("-webkit-backdrop-filter", "backdrop-filter")
 	longhand("clip", reset, "auto", "Clip", clipP, computeClip)
 	longhand("clip-path", reset, "none", "ClipPath", shapeP(false), computeShape)
 	alias("-webkit-clip-path", "clip-path")
@@ -644,7 +640,6 @@ func defineProperties() {
 	alias("-webkit-mask-image", "mask-image")
 	maskBoxAliases := map[string]string{"border": "border-box", "padding": "padding-box", "content": "content-box"}
 	en("mask-mode", reset, "match-source", "MaskMode", listP(enumItem[MaskMode](maskModeNames, nil)))
-	alias("-webkit-mask-mode", "mask-mode")
 	en("mask-repeat", reset, "repeat", "MaskRepeat", listP(bgRepeatItem))
 	alias("-webkit-mask-repeat", "mask-repeat")
 	longhand("mask-position-x", reset, "0%", "MaskPositionX", listP(bgPositionAxisItem(true)), computeLengthsList).animatable = true
@@ -683,8 +678,6 @@ func defineProperties() {
 		"animation-name", "animation-duration", "animation-timing-function", "animation-delay", "animation-iteration-count",
 		"animation-direction", "animation-fill-mode", "animation-play-state"} {
 		alias("-webkit-"+n, n)
-		alias("-moz-"+n, n)
-		alias("-o-"+n, n)
 	}
 
 	// --- containment, columns, misc
@@ -701,9 +694,8 @@ func defineProperties() {
 	col("column-rule-color", reset, "currentcolor", "ColumnRuleColor")
 	en("column-fill", reset, "balance", "ColumnFill", enumP[ColumnFill](columnFillNames, nil))
 	en("column-span", reset, "none", "ColumnSpan", enumP[ColumnSpan](columnSpanNames, nil))
-	for _, n := range []string{"column-count", "column-width", "column-rule-width", "column-rule-style", "column-rule-color", "column-fill", "column-span"} {
+	for _, n := range []string{"column-count", "column-width", "column-rule-width", "column-rule-style", "column-rule-color", "column-span"} {
 		alias("-webkit-"+n, n)
-		alias("-moz-"+n, n)
 	}
 	en("object-fit", reset, "fill", "ObjectFit", enumP[ObjectFit](objectFitNames, nil))
 	longhand("object-position", reset, "50% 50%", "ObjectPosition", positionP, computePosition)

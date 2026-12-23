@@ -11,18 +11,17 @@ func (rt *Runtime) ToBoolean(v Value) bool { return toBoolean(v) }
 
 func toBoolean(v Value) bool {
 	switch v.kind {
-	case KindUndefined, KindNull:
-		return false
-	case KindBool:
-		return v.num != 0
-	case KindNumber:
-		return !(v.num == 0 || v.num != v.num)
+	case KindBool, KindNumber: // a Boolean's num is 0 or 1
+		return v.num == v.num && v.num != 0
 	case KindString:
 		return v.str().n != 0
+	case KindObject:
+		// B.3.6.1: an object with [[IsHTMLDDA]] is falsy
+		return v.obj().flags&ofHTMLDDA == 0
 	case KindBigInt:
 		return v.big().Sign() != 0
 	}
-	return true
+	return v.kind == KindSymbol
 }
 
 // toPrimitive implements ToPrimitive. hint: "default", "number", "string".
@@ -362,7 +361,10 @@ func typeOf(v Value) *jsString {
 	case KindBigInt:
 		return strBigint
 	case KindObject:
-		if v.obj().isCallable() {
+		if f := v.obj().flags; f&(ofCallable|ofHTMLDDA) != 0 {
+			if f&ofHTMLDDA != 0 {
+				return strUndefined // B.3.6.3
+			}
 			return strFunction
 		}
 	}
@@ -387,6 +389,13 @@ func (rt *Runtime) looseEquals(a, b Value) (bool, error) {
 		}
 		if a.IsNullish() && b.IsNullish() {
 			return true, nil
+		}
+		// B.3.6.2: an object with [[IsHTMLDDA]] == undefined / null
+		if a.kind == KindObject && b.IsNullish() {
+			return a.obj().flags&ofHTMLDDA != 0, nil
+		}
+		if b.kind == KindObject && a.IsNullish() {
+			return b.obj().flags&ofHTMLDDA != 0, nil
 		}
 		switch {
 		case a.kind == KindNumber && b.kind == KindString:
@@ -699,6 +708,11 @@ func (rt *Runtime) isArrayValue(v Value) (bool, error) {
 			}
 			o = ph.target
 			continue
+		}
+		if he, ok := o.ex.(*hostExotic); ok {
+			if ha, ok := he.hooks.(HostArrayHooks); ok {
+				return ha.IsArray(), nil
+			}
 		}
 		return false, nil
 	}

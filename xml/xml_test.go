@@ -237,8 +237,13 @@ func TestEncodings(t *testing.T) {
 		t.Errorf("latin1: got %q", got)
 	}
 	// Unknown encoding.
-	if _, err := ParseString(`<?xml version="1.0" encoding="x-bogus"?><a/>`, Options{}); err == nil {
+	if _, err := ParseBytes([]byte(`<?xml version="1.0" encoding="x-bogus"?><a/>`), Options{}); err == nil {
 		t.Error("unknown encoding accepted")
+	}
+	// Already-decoded text ignores the declaration (DOMParser).
+	doc, err = ParseString("<?xml version=\"1.0\" encoding=\"windows-1251\"?><a>é</a>", Options{})
+	if err != nil || doc.CharacterSet != "UTF-8" || doc.DocumentElement().TextContent() != "é" {
+		t.Errorf("ParseString: %v %s", err, doc.CharacterSet)
 	}
 }
 

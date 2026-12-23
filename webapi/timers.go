@@ -138,7 +138,7 @@ func (w *Window) RunDueTimers(now time.Time) {
 	ts := &w.timers
 	w.stopPass.Store(false)
 	start := time.Now()
-	for i := 0; i < timerPassMax && !w.closed && len(ts.heap) > 0; i++ {
+	for i := 0; i < timerPassMax && !w.halted() && len(ts.heap) > 0; i++ {
 		if i > 0 && (w.stopPass.Load() || time.Since(start) >= timerPassBudget) {
 			return
 		}
@@ -177,7 +177,7 @@ func (w *Window) runTimer(t *timer) {
 	w.timers.nesting = t.nesting
 	defer func() { w.timers.nesting = prev }()
 	if t.goFn != nil {
-		w.depth++
+		w.enter()
 		func() {
 			defer w.guard("timer", w.depth)
 			t.goFn()
@@ -228,7 +228,7 @@ func (w *Window) RunAnimationFrameCallbacks(ts float64) {
 	w.raf.running = list // cancelAnimationFrame applies to them too
 	defer func() { w.raf.running = nil }()
 	for i, e := range list {
-		if w.closed {
+		if w.halted() {
 			return
 		}
 		if e.canceled {

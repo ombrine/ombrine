@@ -81,6 +81,33 @@ type MediaValue struct {
 	Ident string
 	Kind  uint8  // 0 number, 1 length, 2 ident, 3 ratio, 4 resolution
 	Raw   string // serialized as written
+
+	// rel is the length as written when it uses font- or viewport-relative
+	// units (Num then holds its value for the initial font size and a zero
+	// viewport): media queries resolve it against the initial font and the
+	// viewport, container queries against the query container's font
+	// (css-contain-3 6.1), at evaluation time.
+	rel *Length
+}
+
+// px returns a length value in px, resolving relative units with lc (nil:
+// the parse-time value).
+func (v *MediaValue) px(lc *lengthCtx) float64 {
+	if v.rel == nil || lc == nil {
+		return v.Num
+	}
+	al := lc.absolutize(*v.rel)
+	return al.Resolve(0, lc.fontSize, lc.rootFontSize, Viewport{Width: lc.vw, Height: lc.vh})
+}
+
+// relativeLength reports whether a specified length needs a context to
+// resolve (anything but px-convertible absolute units).
+func relativeLength(l Length) bool {
+	if l.Unit == UnitCalc {
+		return true
+	}
+	_, abs := canonicalFactor(l.Unit)
+	return !abs
 }
 
 // ParseMediaQueryList parses a media query list string.
@@ -450,7 +477,11 @@ func parseMediaValueInner(v []ComponentValue) (*MediaValue, bool) {
 		case catLength:
 			lc := lengthCtx{fontSize: 16, rootFontSize: 16, lineHeight: 19.2, rootLineHeight: 19.2}
 			px, _ := lc.toCanonical(c.Num, u)
-			return &MediaValue{Num: px, Kind: 1}, true
+			mv := &MediaValue{Num: px, Kind: 1}
+			if l := (Length{Value: c.Num, Unit: u}); relativeLength(l) {
+				mv.rel = &l
+			}
+			return mv, true
 		case catResolution:
 			f, _ := canonicalFactor(u)
 			return &MediaValue{Num: c.Num * f, Kind: 4}, true
@@ -460,7 +491,11 @@ func parseMediaValueInner(v []ComponentValue) (*MediaValue, bool) {
 		if l, ok := parseLengthCV(c, fNeg); ok {
 			lc := lengthCtx{fontSize: 16, rootFontSize: 16, lineHeight: 19.2, rootLineHeight: 19.2}
 			al := lc.absolutize(l)
-			return &MediaValue{Num: al.Resolve(0, 16, 16, Viewport{}), Kind: 1}, true
+			mv := &MediaValue{Num: al.Resolve(0, 16, 16, Viewport{}), Kind: 1}
+			if relativeLength(l) {
+				mv.rel = &l
+			}
+			return mv, true
 		}
 		if n, ok := parseNumberCV(c); ok {
 			return &MediaValue{Num: n, Kind: 0}, true
@@ -713,13 +748,18 @@ func flipOp(op string) string {
 
 // EvalRange tests a numeric feature value against f's comparisons.
 func (f *MediaFeature) EvalRange(actual float64) bool {
+	return f.evalRange(actual, nil)
+}
+
+// evalRange is EvalRange with relative length values resolved by lc.
+func (f *MediaFeature) evalRange(actual float64, lc *lengthCtx) bool {
 	ok := true
 	if f.Op1 != "" && f.Value1 != nil {
 		// value op1 name  <=>  name flip(op1) value
-		ok = ok && compareNum(actual, flipOp(f.Op1), f.Value1.Num)
+		ok = ok && compareNum(actual, flipOp(f.Op1), f.Value1.px(lc))
 	}
 	if f.Op2 != "" && f.Value2 != nil {
-		ok = ok && compareNum(actual, f.Op2, f.Value2.Num)
+		ok = ok && compareNum(actual, f.Op2, f.Value2.px(lc))
 	}
 	return ok
 }
@@ -761,10 +801,12 @@ func (f *MediaFeature) identValue() (string, bool) {
 // block-size, aspect-ratio, orientation) against a box; other features are
 // unknown. Used for container queries.
 func (f *MediaFeature) EvalSize(w, h float64) (bool, bool) {
-	return evalSizeFeature(f, w, h)
+	return evalSizeFeature(f, w, h, nil)
 }
 
-func evalSizeFeature(f *MediaFeature, w, h float64) (bool, bool) {
+// evalSizeFeature evaluates a size feature; lc resolves relative lengths
+// in the query (nil: the parse-time values).
+func evalSizeFeature(f *MediaFeature, w, h float64, lc *lengthCtx) (bool, bool) {
 	switch f.Name {
 	case "width", "inline-size", "device-width":
 		if f.Boolean {
@@ -773,7 +815,7 @@ func evalSizeFeature(f *MediaFeature, w, h float64) (bool, bool) {
 		if !f.allKind(1) && !(f.allKind(0) && allZero(f)) {
 			return false, false
 		}
-		return f.EvalRange(w), true
+		return f.evalRange(w, lc), true
 	case "height", "block-size", "device-height":
 		if f.Boolean {
 			return h != 0, true
@@ -781,7 +823,7 @@ func evalSizeFeature(f *MediaFeature, w, h float64) (bool, bool) {
 		if !f.allKind(1) && !(f.allKind(0) && allZero(f)) {
 			return false, false
 		}
-		return f.EvalRange(h), true
+		return f.evalRange(h, lc), true
 	case "aspect-ratio", "device-aspect-ratio":
 		if f.Boolean {
 			return w != 0 && h != 0, true
@@ -862,11 +904,14 @@ func (env *MediaEnv) feature(f *MediaFeature) (bool, bool) {
 		}
 		return f.EvalRange(actual), true
 	}
+	// relative units in media queries: the initial font (16px) and the
+	// viewport (mediaqueries-4 1.3)
+	lc := &lengthCtx{fontSize: 16, rootFontSize: 16, lineHeight: 19.2, rootLineHeight: 19.2, vw: env.Width, vh: env.Height}
 	switch f.Name {
 	case "width", "height", "aspect-ratio", "orientation":
-		return evalSizeFeature(f, env.Width, env.Height)
+		return evalSizeFeature(f, env.Width, env.Height, lc)
 	case "device-width", "device-height", "device-aspect-ratio":
-		return evalSizeFeature(f, sw, sh)
+		return evalSizeFeature(f, sw, sh, lc)
 	case "resolution", "-webkit-device-pixel-ratio":
 		if f.Boolean {
 			return true, true

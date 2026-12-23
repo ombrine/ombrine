@@ -22,11 +22,19 @@ type builder struct {
 	counters counterState
 	quotes   int
 	nboxes   int
+	// body and bodyStyle: the body element whose overflow was propagated
+	// to the viewport, and its style with overflow: visible (buildTree)
+	body      *dom.Node
+	bodyStyle *css.ComputedStyle
 }
 
 func (bd *builder) newBox(n *dom.Node, cs *css.ComputedStyle, kind boxKind) *Box {
 	bd.nboxes++
-	return &Box{Node: n, Style: cs, kind: kind}
+	b := &Box{Node: n, Style: cs, kind: kind}
+	if n != nil && n.Type == dom.ElementNode {
+		b.asig, b.lsig = attrSigs(n) // incremental.go
+	}
+	return b
 }
 
 func anonStyle(parent *css.ComputedStyle, d css.Display) *css.ComputedStyle {
@@ -57,12 +65,48 @@ func (bd *builder) buildTree(doc *dom.Document) *Box {
 		return nil
 	}
 	// presentational hints are applied by the css cascade (style.Hints)
+	cs = bd.propagateOverflow(root, cs)
 	b := bd.elementBox(root, cs, nil)
 	if b == nil {
 		return nil
 	}
 	b.inline = false
 	return b
+}
+
+// propagateOverflow implements CSS Overflow 3 §3.3: the root's overflow
+// applies to the viewport (the root box's style carries it), except that
+// when the root is an HTML html element with overflow: visible in both
+// axes, the overflow of its first body child (not display: none) applies
+// to the viewport instead, and that body then uses overflow: visible.
+// Paint or layout containment on either element prevents it. It returns
+// the style to use for the root box.
+func (bd *builder) propagateOverflow(root *dom.Node, cs *css.ComputedStyle) *css.ComputedStyle {
+	bd.body, bd.bodyStyle = nil, nil
+	if !root.IsHTMLElement("html") || cs.OverflowX != css.OverflowVisible || cs.OverflowY != css.OverflowVisible ||
+		cs.Contain&(css.ContainPaint|css.ContainLayout) != 0 {
+		return cs
+	}
+	var body *dom.Node
+	var bs *css.ComputedStyle
+	for c := root.FirstChild; c != nil; c = c.NextSibling {
+		if c.IsHTMLElement("body") {
+			if s := bd.r.Style(c); s != nil && !s.Display.IsNone() {
+				body, bs = c, s
+				break
+			}
+		}
+	}
+	if body == nil || bs.Contain&(css.ContainPaint|css.ContainLayout) != 0 ||
+		(bs.OverflowX == css.OverflowVisible && bs.OverflowY == css.OverflowVisible) {
+		return cs
+	}
+	rs := cs.Clone()
+	rs.OverflowX, rs.OverflowY = bs.OverflowX, bs.OverflowY
+	nb := bs.Clone()
+	nb.OverflowX, nb.OverflowY = css.OverflowVisible, css.OverflowVisible
+	bd.body, bd.bodyStyle = body, nb
+	return rs
 }
 
 // elementBox creates the box(es) for element n with style cs and builds its
@@ -124,8 +168,13 @@ func (bd *builder) elementBox(n *dom.Node, cs *css.ComputedStyle, parent *Box) *
 			if inline && !d.ListItem {
 				kind = kindInline
 			}
-		case css.DisplayInnerFlex, css.DisplayInnerWebkitBox:
+		case css.DisplayInnerFlex:
 			kind = kindFlex
+		case css.DisplayInnerWebkitBox:
+			kind = kindFlex
+			if lineClampBox(cs) {
+				kind = kindBlock // -webkit-line-clamp: a clamped block container
+			}
 		case css.DisplayInnerGrid:
 			kind = kindGrid
 		case css.DisplayInnerTable:
@@ -134,6 +183,9 @@ func (bd *builder) elementBox(n *dom.Node, cs *css.ComputedStyle, parent *Box) *
 	}
 	if n.IsHTMLElement("button") && kind == kindInline {
 		kind = kindBlock // buttons are always inline-block-like
+	}
+	if kind == kindFlex && d.Inner == css.DisplayInnerWebkitBox {
+		cs = webkitBoxStyle(cs)
 	}
 	b = bd.newBox(n, cs, kind)
 	b.inline = inline
@@ -150,6 +202,16 @@ func (bd *builder) elementBox(n *dom.Node, cs *css.ComputedStyle, parent *Box) *
 	if kind == kindTableWrapper {
 		bd.buildTable(b, n, cs)
 	} else {
+		// content-visibility: hidden skips the element's contents (and
+		// ::before/::after/::marker); the empty box is what size
+		// containment gives. It has no effect on non-atomic inlines and
+		// internal table boxes other than cells.
+		if cs.ContentVisibility == css.ContentVisibilityHidden && kind != kindInline &&
+			kind != kindRow && kind != kindRowGroup && kind != kindCol && kind != kindColGroup {
+			bd.counters.leave(n)
+			bd.fixup(b)
+			return b
+		}
 		// list marker
 		if d.ListItem && kind == kindBlock {
 			bd.makeMarker(b, n, cs)
@@ -260,6 +322,9 @@ func (bd *builder) addNode(b *Box, c *dom.Node) {
 		cs := bd.r.Style(c)
 		if cs == nil || cs.Display.IsNone() {
 			return
+		}
+		if c == bd.body && bd.bodyStyle != nil {
+			cs = bd.bodyStyle // overflow propagated to the viewport
 		}
 		// presentational hints are applied by the css cascade (style.Hints)
 		if cs.Display.IsContents() {
@@ -409,7 +474,7 @@ func (bd *builder) genContent(pb *Box, n *dom.Node, cs *css.ComputedStyle, items
 		case css.ContentImage:
 			flush()
 			if u, ok := it.Image.(*css.URLImage); ok && u.URL != "" {
-				ib := bd.newBox(n, anonStyle(cs, css.DisplayInline), kindReplaced)
+				ib := bd.newBox(n, bd.anonStyle(cs, css.DisplayInline), kindReplaced)
 				ib.inline = true
 				ib.pseudo = pb.pseudo
 				ib.repl = &replaced{kind: replImage, url: u.URL}
@@ -457,7 +522,7 @@ func (bd *builder) quote(cs *css.ComputedStyle, open bool) string {
 func (bd *builder) makeMarker(b *Box, n *dom.Node, cs *css.ComputedStyle) {
 	ms := bd.r.PseudoStyle(n, css.PseudoMarker)
 	if ms == nil {
-		ms = anonStyle(cs, css.DisplayInline)
+		ms = bd.anonStyle(cs, css.DisplayInline)
 	}
 	if ms.Content.Kind == css.ContentNone {
 		return
@@ -472,7 +537,7 @@ func (bd *builder) makeMarker(b *Box, n *dom.Node, cs *css.ComputedStyle) {
 		img := false
 		if u, ok := cs.ListStyleImage.(*css.URLImage); ok && u.URL != "" {
 			if im, ok := bd.t.res.Image(n, u.URL); ok && im != nil {
-				ib := bd.newBox(n, anonStyle(ms, css.DisplayInline), kindReplaced)
+				ib := bd.newBox(n, bd.anonStyle(ms, css.DisplayInline), kindReplaced)
 				ib.inline = true
 				ib.pseudo = css.PseudoMarker
 				ib.repl = &replaced{kind: replImage, url: u.URL}
@@ -622,7 +687,7 @@ func (bd *builder) wrapInlineRuns(b *Box) {
 			run = run[:0]
 			return
 		}
-		ab := bd.newBox(nil, anonStyle(b.Style, css.DisplayBlock), kindBlock)
+		ab := bd.newBox(nil, bd.anonStyle(b.Style, css.DisplayBlock), kindBlock)
 		ab.anon = true
 		ab.Parent = b
 		ab.depth = b.depth + 1
@@ -647,8 +712,10 @@ func (bd *builder) wrapInlineRuns(b *Box) {
 	}
 }
 
-// wrapItems wraps text runs of a flex/grid container in anonymous blocks.
+// wrapItems wraps text runs of a flex/grid container in anonymous blocks
+// (for -webkit-box, runs of any inline-level children).
 func (bd *builder) wrapItems(b *Box) {
+	legacy := b.Style.Display.Inner == css.DisplayInnerWebkitBox
 	out := make([]*Box, 0, len(b.Kids))
 	var run []*Box
 	flush := func() {
@@ -662,7 +729,7 @@ func (bd *builder) wrapItems(b *Box) {
 			}
 		}
 		if real {
-			ab := bd.newBox(nil, anonStyle(b.Style, css.DisplayBlock), kindBlock)
+			ab := bd.newBox(nil, bd.anonStyle(b.Style, css.DisplayBlock), kindBlock)
 			ab.anon = true
 			ab.depth = b.depth + 1
 			for _, c := range run {
@@ -674,7 +741,7 @@ func (bd *builder) wrapItems(b *Box) {
 		run = run[:0]
 	}
 	for _, c := range b.Kids {
-		if c.kind == kindText || c.kind == kindBR || c.kind == kindWBR || (c.kind == kindInline && c.inFlow()) {
+		if c.kind == kindText || c.kind == kindBR || c.kind == kindWBR || (c.kind == kindInline || legacy && c.inline) && c.inFlow() {
 			run = append(run, c)
 			continue
 		}
@@ -802,7 +869,7 @@ func (bd *builder) fixupTablePart(b *Box) {
 		} else {
 			d = css.Display{Outer: css.DisplayOuterInternal, Inner: css.DisplayTableCell}
 		}
-		ab := bd.newBox(nil, anonStyle(b.Style, d), wrapKind)
+		ab := bd.newBox(nil, bd.anonStyle(b.Style, d), wrapKind)
 		ab.anon = true
 		ab.depth = b.depth + 1
 		ab.colSpan, ab.rowSpan = 1, 1
@@ -843,7 +910,7 @@ func (bd *builder) fixupTablePart(b *Box) {
 			if len(rows) == 0 {
 				return
 			}
-			rg := bd.newBox(nil, anonStyle(b.Style, css.Display{Outer: css.DisplayOuterInternal, Inner: css.DisplayTableRowGroup}), kindRowGroup)
+			rg := bd.newBox(nil, bd.anonStyle(b.Style, css.Display{Outer: css.DisplayOuterInternal, Inner: css.DisplayTableRowGroup}), kindRowGroup)
 			rg.anon = true
 			rg.depth = b.depth + 1
 			for _, r := range rows {
@@ -878,16 +945,17 @@ func (bd *builder) wrapTableParts(b *Box) {
 		if len(run) == 0 {
 			return
 		}
-		ws := anonStyle(b.Style, css.DisplayTable)
 		inline := isInlineLevel(b) || b.kind == kindInline
+		wd := css.DisplayTable
 		if inline {
-			ws.Display = css.Display{Outer: css.DisplayOuterInline, Inner: css.DisplayInnerTable}
+			wd = css.Display{Outer: css.DisplayOuterInline, Inner: css.DisplayInnerTable}
 		}
+		ws := bd.anonStyle(b.Style, wd)
 		w := bd.newBox(nil, ws, kindTableWrapper)
 		w.anon = true
 		w.inline = inline
 		w.depth = b.depth + 1
-		g := bd.newBox(nil, anonStyle(b.Style, css.DisplayTable), kindTable)
+		g := bd.newBox(nil, bd.anonStyle(b.Style, css.DisplayTable), kindTable)
 		g.anon = true
 		g.depth = w.depth + 1
 		for _, c := range run {

@@ -1,0 +1,14 @@
+{
+  "title": "a line whose first content (inline-block, unbreakable word) does not fit beside floats moves down below them, including floats placed at the start of the same line (CSS 2.1 9.5)",
+  "source": "dogfood reductions (OneTrust consent banner buttons on a streaming landing page, npmjs.com package sidebar), rewritten",
+  "probes": [
+    {"layout": "#b1"},
+    {"layout": "#b2"},
+    {"layout": "#w1"},
+    {"layout": "#t1"},
+    {"layout": "#group"},
+    {"layout": "#g3"},
+    {"layout": "#banner"},
+    {"layout": "#long"}
+  ]
+}

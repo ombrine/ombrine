@@ -312,7 +312,7 @@ extra items are covered by `engine/security_reaudit_fix_test.go`.
 |---|---|---|
 | N1 (P1): SVG-as-image launders cross-origin pixels | An SVG document used as an image is rendered with `svgImageProvider` (`engine/images.go`). It serves only `data:` subresources: `<image>`, `feImage`, patterns, nested SVG images and foreignObject backgrounds that reference any other URL render nothing and are never requested. It has no canvases and no frames, and it never passes nodes of the image document to the page provider. This covers every SVG-as-image path: canvas `drawImage`/`createPattern`/`createImageBitmap` (`imageFor`, `animatedSVGRaster` in `smil.go`); `<img>`, CSS `background-image`/`mask-image`/`list-style-image` (the `layout.RenderSVGDocument` hook, `svgwire.go`); and SVG images nested in other SVG renders, inline `<svg>` included (the new `svg.ImageProvider` hook, `svg/image.go`). Elements of loaded SVG image documents (`ds.svgImageDocs`) get the same restriction if they reach the page provider directly. The cached canvas raster is redrawn when a `data:` subresource finishes loading. | `TestReauditCanvasSVGExternalImage`, `TestSVGImageLoadsNoExternalResources` |
 | N2 (P1): `@import`-ed sheets always origin-clean (and the F3 sandbox variant) | When a response arrives, `applySheet` records its provenance on the `sheetLoad`, for `<link>` and `@import` loads alike (`recordSheetProv`, `engine/styles.go`). The record holds the final URL and `clean`: CORS result, or every redirect hop same-origin with the document's effective origin, so an opaque document is never clean. It is bound to the parsed `*css.Stylesheet` (`ds.sheetProv`, bounded at 4096 entries). webapi asks for it through the new `StyleSheetProvenancer` host extension. A sheet that came from a fetch (`<link>`, `@import` at any depth, any non-`<style>` owner) is clean only if the host has a record that says so: unknown means not clean. | `TestReauditStyleSheetCrossOriginRules`, `TestReauditSandboxNetworkAPIs` (css_import) |
-| N3 (P1): sandboxed frames escape via `target=_blank` | Sandbox popup rules apply in `openTab` (`engine/policy.go`) and `navigateNamed` (`engine/navsec.go`):<br>• without `allow-popups`, no new browsing context is created (links, unknown target names, forms, `window.open`), and there is no fallback to self-navigation;<br>• with `allow-popups` but without `allow-popups-to-escape-sandbox`, the URL goes to the new `Config.OnOpenSandboxedTab(url, Sandbox)` with the inherited flags, never to `OnOpenTab`. The UI creates that tab with `Config.Sandbox` (`ui/browser.go` `newTabWith`), and every top-level document of such a page is sandboxed (`newDocIn`).<br>Popup blocking: new tabs need transient user activation and consume it (`engine/activation.go`). Activation is notified before dispatch of trusted keydown (not Escape), mousedown, mouse pointerdown, non-mouse pointerup and touchend, on the document and its ancestors. It lasts 5 s and is consumed in the whole frame tree. `el.click()`, `form.submit()` and timers have no activation. `window.open` is now implemented through the `WindowOpener` host extension (`webapi/globals.go`, `engine/webapi_glue.go` `OpenWindow`): it acts as a link with that target, always returns `null` (noopener), and `_blank`/unknown names go through `openTab`. `allow-top-navigation-by-user-activation` now requires transient activation (it used to be treated as `allow-top-navigation`). | `TestReauditSandboxPopupEscape`, `TestPopupBlockingUserActivation`, `TestSandboxedPopups`, `TestSandboxTopNavigationByUserActivation`, `TestLinkTargetBlankAndMiddleClick` |
+| N3 (P1): sandboxed frames escape via `target=_blank` | Sandbox popup rules apply in `openTab` (`engine/policy.go`) and `navigateNamed` (`engine/navsec.go`):<br>• without `allow-popups`, no new browsing context is created (links, unknown target names, forms, `window.open`), and there is no fallback to self-navigation;<br>• with `allow-popups` but without `allow-popups-to-escape-sandbox`, the URL goes to the new `Config.OnOpenSandboxedTab(url, Sandbox)` with the inherited flags, never to `OnOpenTab`. The UI creates that tab with `Config.Sandbox` (`ui/browser.go` `newTabWith`), and every top-level document of such a page is sandboxed (`newDocIn`).<br>Popup blocking: new tabs need transient user activation and consume it (`engine/activation.go`). Activation is notified before dispatch of trusted keydown (not Escape, bare modifiers or auto-repeat), mousedown, mouse pointerdown, non-mouse pointerup and touchend, on the document and its ancestors, at most once per platform input event (the pointerdown and mousedown of one press are one gesture). It lasts 5 s and is consumed in the whole frame tree. `el.click()`, `form.submit()` and timers have no activation. `window.open` is now implemented through the `WindowOpener` host extension (`webapi/globals.go`, `engine/webapi_glue.go` `OpenWindow`): it acts as a link with that target, always returns `null` (noopener), and `_blank`/unknown names go through `openTab`. `allow-top-navigation-by-user-activation` now requires transient activation (it used to be treated as `allow-top-navigation`). | `TestReauditSandboxPopupEscape`, `TestPopupBlockingUserActivation`, `TestSandboxedPopups`, `TestSandboxTopNavigationByUserActivation`, `TestLinkTargetBlankAndMiddleClick` |
 | N4 (P2): retained `CSSStyleSheet` blessed by a later href change | Provenance is keyed by the sheet object (see N2). The webapi `sheetHost` decides once, at creation, whether the sheet came from a fetch (`fetched`), and caches the record (`provDone`/`provClean`). It never consults the owner's current `href`/`crossorigin`. | `TestReauditStyleSheetCrossOriginRules` (churn cases) |
 | N5 (P2): framing policy fails open | New file `engine/framepolicy.go`:<br>• every enforced `Content-Security-Policy` header and every comma-separated policy in it is evaluated; any `frame-ancestors` that does not match every ancestor blocks;<br>• full CSP3 source matching: `'none'`, `'self'` (with http→https upgrade), `*`, scheme sources, host sources with `*.` wildcards, scheme/port defaults and upgrades, `:*`, paths (an ancestor URL has path `/`); opaque ancestors match nothing;<br>• X-Frame-Options applies only if no `frame-ancestors` directive is present: the values of all fields are split on commas into a set, and several values including deny/sameorigin/allowall block, as HTML specifies;<br>• Report-Only is not enforced. | `TestReauditFrameAncestors` |
 | N6 (P2): WebSocket handshakes ignore SameSite | The handshake uses a `netload.CookieContext` whose site for cookies is the document's (`Window.siteForCookies`: the top-level site, or a cross-site null site for opaque origins and cross-site frames), both for the `Cookie` header and for `Set-Cookie` in the response (`webapi/network_ws.go`). Jars without SameSite support only get same-site handshakes. | `TestReauditSameSiteCrossSiteContexts` |
@@ -387,12 +387,15 @@ redirect hop and for WebSocket connections (`Loader.DialWebSocket`).
   included (as in Chrome), before any connection: `ErrBadPort`.
 - **Address spaces**: loopback (127/8, ::1, 0.0.0.0/8, ::, `localhost`
   names, `file:` documents), private (10/8, 172.16/12, 192.168/16,
-  169.254/16, 100.64/10, fc00::/7, fe80::/10, fec0::/10; IPv4-mapped and
-  NAT64 addresses by their IPv4 address), public (everything else).
+  169.254/16, 100.64/10, fc00::/7, fe80::/10, fec0::/10, 198.18/15,
+  255.255.255.255, the local-use NAT64 prefix 64:ff9b:1::/48; IPv4-mapped,
+  IPv4-translated, NAT64 and 6to4 addresses by their IPv4 address), public
+  (everything else).
 - **Rule**: a page-initiated request from a public document may not
   connect to a private or loopback address; one from a private document
-  may not connect to a loopback address unless the target is same-origin
-  with the document. Violations fail with `ErrLocalNetworkAccess`
+  may not connect to a loopback address (same-origin targets included:
+  the host may have been rebound to 127.0.0.1). Violations fail with
+  `ErrLocalNetworkAccess`
   (network error / `TypeError` / image error event).
 - **Decided at connect time.** The target's address is checked in the
   dialer (`net.Dialer.ControlContext`) on the IP actually connected to, so
@@ -400,27 +403,38 @@ redirect hop and for WebSocket connections (`Loader.DialWebSocket`).
   transports by network class (browser, page, private initiator, public
   initiator) with separate connection pools, so a connection opened for a
   typed navigation to a router is never reused by a public page.
-- **The document's address space** comes from its URL: IP literals by
-  address; `localhost` names loopback; other host names by the most public
-  address this loader ever connected to them at (a host once seen public
-  stays public, so a later rebinding answer cannot widen what its
-  documents may reach; bounded at 16384 names, a forgotten name is
-  public); `about:`/`data:`/opaque `blob:` documents by the top-level
-  document; public when nothing is known. A navigation to a host never
-  connected to is revalidated instead of served from the cache, so the
-  connection records the address space. Callers may pass
-  `Request.InitiatorAddressSpace` explicitly.
+- **The document's address space** is fixed when the document is
+  created (engine/addrspace.go, `docState.addrSpace`) and passed with
+  every request it starts (`Request.InitiatorAddressSpace`, also through
+  secfetch and webapi's `AddressSpacer` host hook for fetch, XHR,
+  WebSocket, scripts, fonts and workers): http(s) documents get the more
+  public of the address their response came from
+  (`Response.AddressSpace`) and the loader's host record (a host once
+  seen public stays public); `file:` documents loopback;
+  about:blank/about:srcdoc (and blob:) documents inherit their creator's
+  space; `data:`, error and internal pages are public. Requests without
+  an explicit space fall back to the URL (IP literals by address,
+  `localhost` names loopback, other names by the host records, bounded at
+  16384 names), and documents without a host count as public, never as
+  the top-level document's. A navigation to a host never connected to is
+  revalidated instead of served from the cache, so the connection records
+  the address space. The HTTP cache is partitioned by network class as
+  well, so a response fetched under a looser class (a top-level
+  navigation, a typed URL) is never served to a stricter one.
 - **Exempt**: browser-initiated loads (typed URL, bookmarks, history,
   reload) and page-initiated top-level GET navigations (links: they
   replace the page in view, as in Chrome). Top-level form POSTs and
-  frames are checked.
+  frames are checked. The hops after a redirect of a browser-initiated
+  load are page-initiated (cloud metadata refused).
 - **Cloud metadata** (169.254.169.254, fd00:ec2::254, 169.254.170.2,
   100.100.100.200, 168.63.129.16) is refused to every page-initiated
   request, headless mode included, also with `AllowPrivateNetwork`:
   `ErrCloudMetadata`.
 - **Proxies**: with `HTTP(S)_PROXY` the dialer connects to the proxy, not
   the target, so only IP-literal and `localhost` targets can be checked
-  (by URL); host names are resolved by the proxy.
+  (by URL; every WHATWG IPv4 spelling such as `0x7f000001`, `2130706433`
+  or `127.1` counts as the address, and `ParseURL` canonicalizes them);
+  host names are resolved by the proxy.
 - **Option**: `Loader.AllowPrivateNetwork` turns the address-space rule
   off (bad ports and metadata stay) for harnesses whose documents have
   public-looking URLs but whose servers are on loopback (webapitest).
@@ -542,8 +556,11 @@ as a browser-initiated POST. view-source reloads of a POST result use GET.
 - While a dialog is open `Page.Busy` reports idle (no unresponsive-page
   notice). Afterwards the hang clock is moved forward by the waiting time,
   and a script time-limit interrupt that fired during the dialog is
-  cleared unless the user stopped the script (`afterDialog`; the js time
-  limit cannot be paused, see engine/TODO.md).
+  cleared unless the user stopped the script or the engine interrupted it
+  for another reason meanwhile (`afterDialog`; the js time limit cannot be
+  paused, see engine/TODO.md).
+- No dialogs while the document or an ancestor is in beforeunload,
+  pagehide or unload (`docState.unloading`).
 - The UI (`ui/dialog.go`) draws a tab-modal overlay "<host> says" with the
   message stripped of control and bidi characters, OK/Cancel, a prompt
   field and the suppression checkbox. Page input is not delivered while it

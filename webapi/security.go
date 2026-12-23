@@ -53,11 +53,30 @@ type scriptFetch struct {
 // responses; classic scripts use no-cors unless crossorigin is set, and a
 // cross-origin classic script fetched without CORS is "muted".
 func (w *Window) fetchScript(ctx context.Context, u *url.URL, module bool, cors CORSSetting) (*scriptFetch, error) {
-	ld := w.host.Loader()
+	return w.scriptFetcher(u, module, cors)(ctx)
+}
+
+// scriptFetcher reads what fetchScript needs from the window (on its
+// goroutine) and returns the fetch itself, which may run on any
+// goroutine.
+func (w *Window) scriptFetcher(u *url.URL, module bool, cors CORSSetting) func(ctx context.Context) (*scriptFetch, error) {
+	sc := scriptFetchCtx{ld: w.host.Loader(), org: w.effOrigin(), initiator: w.docURL(), top: w.topDocURL(), space: w.addrSpace()}
+	return func(ctx context.Context) (*scriptFetch, error) { return sc.fetch(ctx, u, module, cors) }
+}
+
+// scriptFetchCtx is the window state a script fetch uses.
+type scriptFetchCtx struct {
+	ld             *netload.Loader
+	org            origin.Origin
+	initiator, top *url.URL
+	space          netload.AddressSpace
+}
+
+func (sc scriptFetchCtx) fetch(ctx context.Context, u *url.URL, module bool, cors CORSSetting) (*scriptFetch, error) {
+	ld, org := sc.ld, sc.org
 	if ld == nil {
 		return nil, fmt.Errorf("no loader")
 	}
-	org := w.effOrigin()
 	if strings.EqualFold(u.Scheme, "blob") {
 		e := lookupBlobURL(u.String())
 		if e == nil || e.key != org.Key() {
@@ -72,7 +91,7 @@ func (w *Window) fetchScript(ctx context.Context, u *url.URL, module bool, cors 
 		return &scriptFetch{text: text, url: u.String()}, err
 	}
 	sr := secfetch.Request{URL: u, Dest: netload.DestScript, Mode: secfetch.NoCORS, Origin: org,
-		Initiator: w.docURL(), TopLevel: w.topDocURL()}
+		Initiator: sc.initiator, TopLevel: sc.top, InitiatorAddressSpace: sc.space}
 	if module || cors != CORSNone {
 		sr.Mode = secfetch.CORS
 		if cors == CORSUseCredentials {
@@ -119,7 +138,29 @@ func (w *Window) loadModuleSource(u string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(w.ctx, 30*time.Second)
 	defer cancel()
-	sf, err := w.fetchScript(ctx, pu, true, CORSAnonymous)
+	// the fetch runs on its own goroutine while this one, which blocks
+	// the event loop, watches for an interrupt of the importing script
+	// (Stop, page close, the time limit: hostinterrupt.go)
+	type result struct {
+		sf  *scriptFetch
+		err error
+	}
+	ch := make(chan result, 1)
+	fetch := w.scriptFetcher(pu, true, CORSAnonymous)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				ch <- result{nil, fmt.Errorf("internal error: %v", r)}
+			}
+		}()
+		sf, err := fetch(ctx)
+		ch <- result{sf, err}
+	}()
+	r, ok := awaitInterruptible(w, ch, cancel)
+	if !ok {
+		return "", errModuleFetch
+	}
+	sf, err := r.sf, r.err
 	if err != nil {
 		// the rejection reaching script is a generic network error: the
 		// detail (CORS header values, redirect targets, status, MIME
@@ -217,4 +258,4 @@ func (w *Window) navigateTarget(u *url.URL, target string) {
 
 // Name returns the browsing context name (window.name), used by the host
 // to resolve link and form targets.
-func (w *Window) Name() string { return w.name }
+func (w *Window) Name() string { return w.targetName() }

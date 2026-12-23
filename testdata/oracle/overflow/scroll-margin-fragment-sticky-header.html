@@ -1,0 +1,28 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>scroll-margin-top under a sticky header</title>
+<style>
+:root{--hdr:calc(3rem + 1rem)}
+body{margin:0;font:16px/24px "DejaVu Sans",sans-serif}
+header{position:sticky;top:0;height:64px;background:#234;color:#fff;display:flex;align-items:center;padding:0 16px;z-index:1}
+main{padding:0 16px}
+.filler{height:1500px;background:linear-gradient(#fff,#eee)}
+h2{margin:0}
+#a{scroll-margin-top:64px}
+#b:target{scroll-margin-top:var(--hdr)}
+#c{scroll-margin-block-start:4rem}
+:target{background:#ff0}
+</style></head><body>
+<header>Sticky header (64px)</header>
+<main>
+<nav><a href="#a">#a (plain 64px)</a> | <a href="#b">#b (:target + var(calc))</a> | <a href="#c">#c (logical)</a></nav>
+<div class="filler"></div><h2 id="a">Section A</h2>
+<div class="filler"></div><h2 id="b">Section B</h2>
+<div class="filler"></div><h2 id="c">Section C</h2>
+<div class="filler"></div>
+</main>
+<script>
+function report(){var r=['a','b','c'].map(function(i){return i+':smt='+getComputedStyle(document.getElementById(i)).scrollMarginTop});
+var t=location.hash?document.querySelector(location.hash):null;
+var msg=r.join(' ')+(t?' | '+location.hash+' top='+Math.round(t.getBoundingClientRect().top):'');console.log('RESULT '+msg);document.title=msg}
+addEventListener('load',function(){setTimeout(report,100)});addEventListener('hashchange',report);
+</script></body></html>

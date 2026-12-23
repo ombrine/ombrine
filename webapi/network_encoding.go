@@ -3,13 +3,11 @@ package webapi
 // TextEncoder / TextDecoder (Encoding Standard).
 
 import (
+	"net/url"
 	"strings"
-	"unicode/utf16"
 	"unicode/utf8"
 
-	"golang.org/x/text/encoding"
-	"golang.org/x/text/transform"
-
+	"browser/dom"
 	"browser/js"
 	"browser/netload"
 )
@@ -17,45 +15,26 @@ import (
 type textEncoder struct{}
 
 type textDecoder struct {
-	name      string // canonical lowercase name
-	enc       encoding.Encoding
+	name      string // lower-case canonical name (TextDecoder.encoding)
+	enc       string // canonical name (netload)
 	fatal     bool
 	ignoreBOM bool
 
 	// streaming state
 	pending []byte
 	bomSeen bool
-	dec     *encoding.Decoder
+	dec     *netload.Decoder // every encoding but UTF-8
 }
 
-// decodeLabel looks up an encoding label for TextDecoder.
-func decodeLabel(label string) (encoding.Encoding, string, bool) {
-	l := strings.ToLower(strings.Trim(label, " \t\n\f\r"))
-	switch l {
-	case "unicode-1-1-utf-8", "unicode11utf8", "unicode20utf8", "utf-8", "utf8", "x-unicode20utf8":
-		return nil, "utf-8", true
-	case "unicodefffe", "utf-16be":
-		return nil, "utf-16be", true
-	case "csunicode", "iso-10646-ucs-2", "ucs-2", "unicode", "unicodefeff", "utf-16", "utf-16le":
-		return nil, "utf-16le", true
+// decodeLabel looks up an encoding label for TextDecoder: the exact WHATWG
+// label table (netload.EncodingForLabel); the replacement encoding is
+// rejected. It returns the canonical name and the lower-case name.
+func decodeLabel(label string) (string, string, bool) {
+	enc, ok := netload.EncodingForLabel(label)
+	if !ok || enc == "replacement" {
+		return "", "", false
 	}
-	enc, name, ok := netload.LookupEncoding(label)
-	if !ok {
-		return nil, "", false
-	}
-	name = strings.ToLower(name)
-	switch name {
-	case "utf-8":
-		return nil, "utf-8", true
-	case "utf-16le", "utf-16be":
-		return nil, name, true
-	case "replacement":
-		return nil, "", false
-	}
-	if enc == nil {
-		return nil, "", false
-	}
-	return enc, name, true
+	return enc, strings.ToLower(enc), true
 }
 
 // utf8IncompleteTail returns the number of trailing bytes of b that form
@@ -143,101 +122,24 @@ func (d *textDecoder) decodeChunk(data []byte, flush bool) (string, error) {
 		if flush && keep == 0 && len(d.pending) > 0 {
 			d.pending = nil
 		}
-	case "utf-16le", "utf-16be":
-		be := d.name == "utf-16be"
-		n := len(in) &^ 1
-		units := make([]uint16, 0, n/2)
-		for i := 0; i+1 < n; i += 2 {
-			if be {
-				units = append(units, uint16(in[i])<<8|uint16(in[i+1]))
-			} else {
-				units = append(units, uint16(in[i+1])<<8|uint16(in[i]))
-			}
-		}
-		rest := in[n:]
-		// keep a trailing high surrogate for the next chunk
-		if !flush && len(units) > 0 && units[len(units)-1] >= 0xd800 && units[len(units)-1] < 0xdc00 {
-			u := units[len(units)-1]
-			units = units[:len(units)-1]
-			if be {
-				rest = append([]byte{byte(u >> 8), byte(u)}, rest...)
-			} else {
-				rest = append([]byte{byte(u), byte(u >> 8)}, rest...)
-			}
-		}
-		if !d.bomSeen && len(units) > 0 {
-			d.bomSeen = true
-			if !d.ignoreBOM && units[0] == 0xfeff {
-				units = units[1:]
-			}
-		}
-		if d.fatal {
-			for i := 0; i < len(units); i++ {
-				u := units[i]
-				if u >= 0xd800 && u < 0xdc00 && i+1 < len(units) && units[i+1] >= 0xdc00 && units[i+1] < 0xe000 {
-					i++
-					continue
-				}
-				if u >= 0xd800 && u < 0xe000 {
-					return "", TypeErr("Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.")
-				}
-			}
-			if flush && len(rest) > 0 {
-				return "", TypeErr("Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.")
-			}
-		}
-		out = string(utf16.Decode(units))
-		if flush {
-			if len(rest) > 0 {
-				out += "\uFFFD"
-			}
-		} else {
-			d.pending = append([]byte(nil), rest...)
-		}
-	case "windows-1252":
-		// x/text maps the five undefined bytes (0x81, 0x8D, 0x8F, 0x90,
-		// 0x9D) to U+FFFD; the WHATWG index maps them to C1 controls.
-		var sb strings.Builder
-		sb.Grow(len(in))
-		for _, c := range in {
-			if c >= 0x80 && c < 0xa0 {
-				sb.WriteRune(rune(win1252C1[c-0x80]))
-			} else {
-				sb.WriteRune(rune(c))
-			}
-		}
-		out = sb.String()
 	default:
 		if d.dec == nil {
-			d.dec = d.enc.NewDecoder()
-		}
-		dst := make([]byte, 0, len(in)*3+16)
-		buf := make([]byte, 4096)
-		src := in
-		for guard := 0; guard < 1<<22; guard++ {
-			nDst, nSrc, err := d.dec.Transform(buf, src, flush)
-			dst = append(dst, buf[:nDst]...)
-			src = src[nSrc:]
-			if err == transform.ErrShortDst {
-				continue
-			}
-			if err == transform.ErrShortSrc && !flush {
-				d.pending = append([]byte(nil), src...)
-				break
-			}
-			if err != nil || len(src) == 0 {
-				break
-			}
-			if nSrc == 0 && nDst == 0 {
-				break
+			d.dec = netload.NewDecoder(d.enc)
+			if d.dec == nil {
+				return "", RangeErr("unsupported encoding")
 			}
 		}
-		if flush {
+		buf, ok := d.dec.Decode(make([]byte, 0, len(in)+len(in)/2+4), in, flush, d.fatal)
+		if !ok {
 			d.dec = nil
-		}
-		out = netload.DecodeUTF8(dst)
-		if d.fatal && strings.ContainsRune(out, utf8.RuneError) {
 			return "", TypeErr("Failed to execute 'decode' on 'TextDecoder': The encoded data was not valid.")
+		}
+		out = string(buf)
+		if (d.name == "utf-16le" || d.name == "utf-16be") && !d.bomSeen && out != "" {
+			d.bomSeen = true
+			if !d.ignoreBOM && strings.HasPrefix(out, "\uFEFF") {
+				out = out[len("\uFEFF"):]
+			}
 		}
 	}
 	if flush {
@@ -245,14 +147,6 @@ func (d *textDecoder) decodeChunk(data []byte, flush bool) (string, error) {
 		d.pending = nil
 	}
 	return out, nil
-}
-
-// win1252C1 is the WHATWG windows-1252 index for bytes 0x80..0x9F.
-var win1252C1 = [32]uint16{
-	0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
-	0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
-	0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
-	0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
 }
 
 func isPrefix(b, of []byte) bool {
@@ -359,6 +253,15 @@ func (w *Window) installEncoding() {
 		stream := false
 		if o := c.Obj(1); o != nil {
 			stream = c.RT.ToBoolean(c.Get(o, "stream"))
+			if data != nil {
+				// the options getter may have detached the buffer:
+				// read the bytes after converting the options
+				if b, ok, err := w.BytesOf(c.Arg(0)); err == nil && ok {
+					data = b
+				} else {
+					data = nil
+				}
+			}
 		}
 		s, err := d.decodeChunk(data, !stream)
 		if err != nil {
@@ -367,4 +270,46 @@ func (w *Window) installEncoding() {
 		}
 		return Str(s)
 	})
+}
+
+// resolveURLEnc is resolveURL with the document's encoding ("encoding-parse
+// a URL"): the query of ref is encoded with the document's character
+// encoding (netload.ResolveEncoding).
+func (w *Window) resolveURLEnc(ref string) (*url.URL, error) {
+	enc := ""
+	if w.doc != nil {
+		enc = w.doc.CharacterSet
+	}
+	return netload.ResolveEncoding(w.baseURL(), ref, enc)
+}
+
+// nodeDocEncoding is the character encoding of n's node document.
+func nodeDocEncoding(n *dom.Node) string {
+	if n != nil && n.OwnerDocument != nil {
+		return n.OwnerDocument.CharacterSet
+	}
+	return ""
+}
+
+// encodeRecQuery re-encodes the query of rec, parsed from input with the
+// UTF-8 URL parser, with the document's encoding (XMLHttpRequest.open
+// "encoding-parses" its URL).
+func (w *Window) encodeRecQuery(rec *urlRec, input string) {
+	if w.doc == nil || rec == nil || !rec.hasQuery || !rec.special() || rec.scheme == "ws" || rec.scheme == "wss" {
+		return
+	}
+	enc := netload.OutputEncoding(w.doc.CharacterSet)
+	if enc == "UTF-8" {
+		return
+	}
+	input = strings.TrimFunc(input, func(r rune) bool { return r <= 0x20 })
+	input = strings.NewReplacer("\t", "", "\n", "", "\r", "").Replace(input)
+	if i := strings.IndexByte(input, '#'); i >= 0 {
+		input = input[:i]
+	}
+	i := strings.IndexByte(input, '?')
+	if i < 0 {
+		return
+	}
+	rec.query = netload.PercentEncodeAfterEncoding(enc, input[i+1:], func(c byte) bool { return inSpecialQuerySet(rune(c)) }, false)
 }

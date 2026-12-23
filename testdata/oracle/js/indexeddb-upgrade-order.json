@@ -1,0 +1,8 @@
+{
+  "title": "IndexedDB: event order of open, blocked, versionchange, upgradeneeded, success, deleteDatabase",
+  "source": "original",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.log"}
+  ]
+}

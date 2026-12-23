@@ -55,6 +55,8 @@ const (
 	opInitGlobalLex   // nameK
 	opDeclareEvalVar  // nameK
 	opPutEvalFunc     // nameK
+	opDeclareEvalFuncB // nameK : -> bool (Annex B.3.3.3 block function var, false if skipped)
+	opPutEvalAnnexB    // nameK : v -> (Annex B.3.3.3 assignment to the eval's var binding)
 
 	opGetProp       // nameK ic
 	opPutProp       // nameK ic   obj v -> v
@@ -248,7 +250,7 @@ var opInfo = [numOps]opDesc{
 	opGetGlobal: {"getglobal", 2}, opGetGlobalTypeof: {"getglobaltypeof", 1}, opPutGlobal: {"putglobal", 3},
 	opGetName: {"getname", 1}, opPutName: {"putname", 2}, opTypeofName: {"typeofname", 1}, opDeleteName: {"deletename", 1},
 	opGetNameThis: {"getnamethis", 1}, opDeclareGlobals: {"declareglobals", 1}, opInitGlobalLex: {"initgloballex", 1},
-	opDeclareEvalVar: {"declareevalvar", 1}, opPutEvalFunc: {"putevalfunc", 1},
+	opDeclareEvalVar: {"declareevalvar", 1}, opPutEvalFunc: {"putevalfunc", 1}, opDeclareEvalFuncB: {"declareevalfuncb", 1}, opPutEvalAnnexB: {"putevalannexb", 1},
 	opGetProp: {"getprop", 2}, opPutProp: {"putprop", 2}, opGetElem: {"getelem", 0}, opPutElem: {"putelem", 0},
 	opGetMethod: {"getmethod", 2}, opGetElemMethod: {"getelemmethod", 0}, opDeleteProp: {"deleteprop", 1},
 	opDeleteElem: {"deleteelem", 0}, opIn: {"in", 0}, opPrivateIn: {"privatein", 0},
@@ -363,6 +365,7 @@ type scopeDesc struct {
 	tdz         []bool   // slot starts uninitialized
 	consts      []bool   // slot is immutable (const / class inner name)
 	strictC     []bool   // assignment to immutable throws even in sloppy mode
+	lex         []bool   // lexical binding (incl. block functions): eval may not var-declare over it
 	isFuncScope bool     // function var scope (eval var target)
 	size        int
 }
@@ -459,6 +462,7 @@ type FuncCode struct {
 	source        *syntax.Source
 	srcStart      int
 	srcEnd        int
+	srcString     *jsString // cached Function.prototype.toString result
 	lines         []pcPos
 	callNames     []callName // by increasing pc
 	argMap        []int32    // mapped arguments: param index -> env slot (-1 unmapped)
@@ -473,6 +477,10 @@ type FuncCode struct {
 // codeUnit is what all functions compiled from one source share.
 type codeUnit struct {
 	tag any // host tag (RunScriptTagged / Script.SetTag)
+	// referrer is the URL of the script or module whose code created this
+	// eval / Function code ([[ScriptOrModule]] of the active script or
+	// module at creation), used as the referrer of import() inside it
+	referrer string
 }
 
 // callName names the callee of a call instruction (for error messages).

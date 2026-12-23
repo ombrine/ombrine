@@ -63,9 +63,7 @@ func (ds *docState) dispatch(target *dom.Node, ev *dom.Event) bool {
 		return false
 	}
 	ev.IsTrusted = true
-	if activationTriggering(ev) {
-		ds.notifyActivation() // before dispatch (HTML activation notification)
-	}
+	ds.maybeNotifyActivation(ev) // before dispatch (HTML activation notification)
 	key := ""
 	if kd, isKey := ev.Detail.(*KeyDetail); isKey && ev.Type == "keydown" {
 		key = kd.Key

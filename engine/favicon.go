@@ -140,7 +140,7 @@ func faviconScore(n *dom.Node) (float64, bool) {
 	if typ, ok := n.GetAttribute("type"); ok && strings.TrimSpace(typ) != "" {
 		switch strings.ToLower(strings.TrimSpace(strings.Split(typ, ";")[0])) {
 		case "image/x-icon", "image/vnd.microsoft.icon", "image/png", "image/gif", "image/jpeg",
-			"image/webp", "image/bmp", "image/svg+xml", "image/ico", "image/icon":
+			"image/webp", "image/avif", "image/bmp", "image/svg+xml", "image/ico", "image/icon":
 		default:
 			return 0, false
 		}

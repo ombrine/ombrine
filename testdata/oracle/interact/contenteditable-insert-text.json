@@ -1,0 +1,31 @@
+{
+  "title": "An IME-less text commit into a contenteditable fires beforeinput/input insertText with the whole string",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#ed",
+      "at": [
+        300,
+        12
+      ]
+    },
+    {
+      "do": "key",
+      "key": "End"
+    },
+    {
+      "do": "insert",
+      "text": "héllo wörld"
+    }
+  ],
+  "probes": [
+    {
+      "js": "ed.textContent"
+    },
+    {
+      "js": "L"
+    }
+  ]
+}

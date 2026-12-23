@@ -9,13 +9,13 @@
     },
     {
       "do": "click",
-      "frame": "#fr",
-      "sel": "#fb"
+      "sel": "#fb",
+      "frame": "#fr"
     },
     {
       "do": "click",
-      "frame": "#fr",
-      "sel": "#fi"
+      "sel": "#fi",
+      "frame": "#fr"
     },
     {
       "do": "type",
@@ -39,6 +39,5 @@
       "js": "nm(FR().contentDocument.activeElement)"
     }
   ],
-  "known_failure": "engine: pointer events routed into a same-origin iframe hit the frame's <html> at clientX/Y 0,0, so the frame button is not clicked and the frame input is not focused (frame-relative coordinates lost in engine/input.go child-frame dispatch)",
   "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug. (Firefox does not focus a button on click, so focus entries are not probed.)"
 }

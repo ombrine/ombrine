@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Backspace at the start of a block merges it into the previous one; Delete at the end of a block pulls the next one up</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<div id=ed contenteditable style="position:absolute;left:10px;top:10px;width:400px;min-height:60px;border:1px solid #999;padding:4px"><div id=d1>ab</div><div id=d2>cd</div><div id=d3>ef</div></div>
+</body></html>

@@ -345,33 +345,34 @@ func isNamedCandidate(n *dom.Node) bool {
 	return false
 }
 
-// noteNamedMutation marks the named-property index dirty when a mutation
-// may affect it.
+// noteNamedMutation keeps the named-property index up to date. The index
+// is maintained incrementally: every element touched by a record (the
+// added and removed subtrees, or the target of an id/name attribute
+// change) is reconciled against its current state, so the cost is
+// proportional to the mutation, never to the document. Reconciling reads
+// the current tree rather than the record, which keeps the index correct
+// when records arrive out of order (observers that mutate during
+// delivery).
 func (w *Window) noteNamedMutation(rec dom.MutationRecord) {
-	if w.namedDirty {
+	idx := w.named
+	if idx == nil || w.namedDirty || w.doc == nil || !w.doc.IsHTML {
 		return
 	}
 	switch rec.Type {
 	case dom.MutationAttributes:
-		if rec.AttributeName == "id" || (rec.AttributeName == "name" && isNamedCandidate(rec.Target)) {
-			w.namedDirty = true
+		if rec.AttributeNamespace == "" && (rec.AttributeName == "id" || rec.AttributeName == "name") && rec.Target != nil {
+			idx.reconcile(rec.Target, rec.Target.Root() == &w.doc.Node)
 		}
 	case dom.MutationChildList:
-		check := func(list []*dom.Node) {
+		// removals first so that a node moved within one record ends up
+		// indexed
+		for _, list := range [2][]*dom.Node{rec.RemovedNodes, rec.AddedNodes} {
 			for _, r := range list {
-				if r.Type != dom.ElementNode && r.Type != dom.DocumentFragmentNode {
-					continue
+				if r.Type == dom.ElementNode {
+					idx.reconcileSubtree(r, r.Root() == &w.doc.Node)
 				}
-				r.Walk(func(n *dom.Node) bool {
-					if n.Type == dom.ElementNode && (isNamedCandidate(n) || n.HasAttribute("id")) {
-						w.namedDirty = true
-					}
-					return !w.namedDirty
-				})
 			}
 		}
-		check(rec.AddedNodes)
-		check(rec.RemovedNodes)
 	}
 }
 
@@ -379,7 +380,7 @@ func (h *documentHooks) named(name string) []*dom.Node {
 	if name == "" {
 		return nil
 	}
-	return h.w.namedIndex().doc[name]
+	return h.w.namedIndex().lookup(false, name)
 }
 
 func (h *documentHooks) GetOwn(rt *js.Runtime, key js.PropertyKey) (js.Value, bool, error) {
@@ -393,7 +394,23 @@ func (h *documentHooks) GetOwn(rt *js.Runtime, key js.PropertyKey) (js.Value, bo
 	case 1:
 		return h.w.Wrap(ns[0]), true, nil
 	}
-	return h.w.staticNodeList(ns), true, nil
+	return h.w.namedCollection(key.String(), false), true, nil
+}
+
+// namedCollection returns the live HTMLCollection of the document's
+// elements named name (Document or Window named properties with more than
+// one element).
+func (w *Window) namedCollection(name string, win bool) js.Value {
+	return w.liveCollection(&w.doc.Node, func(n *dom.Node) bool {
+		if n.Type != dom.ElementNode {
+			return false
+		}
+		k := namedKeysOf(n)
+		if win {
+			return k.win[0] == name || k.win[1] == name
+		}
+		return k.doc[0] == name || k.doc[1] == name
+	})
 }
 
 func (h *documentHooks) SetOwn(rt *js.Runtime, key js.PropertyKey, v js.Value) (bool, error) {
@@ -406,61 +423,140 @@ func (h *documentHooks) Delete(rt *js.Runtime, key js.PropertyKey) (bool, error)
 
 func (h *documentHooks) OwnKeys(rt *js.Runtime) []js.PropertyKey { return nil }
 
-// namedIndexT indexes the Document and Window named properties.
-type namedIndexT struct {
-	doc map[string][]*dom.Node
-	win map[string][]*dom.Node
+// namedKeys are the names under which one element is a Document (doc)
+// and Window (win) named property; "" marks an unused slot.
+type namedKeys struct {
+	doc, win [2]string
 }
 
-// namedIndex returns the (lazily rebuilt) named-property index of the
-// window's document.
+// namedKeysOf computes the named-property keys of element n.
+func namedKeysOf(n *dom.Node) namedKeys {
+	var k namedKeys
+	k.win[0] = n.ID()
+	if n.IsHTML() {
+		switch n.LocalName {
+		case "form", "iframe", "embed":
+			k.doc[0] = n.GetAttr("name")
+			k.win[1] = k.doc[0]
+		case "img":
+			k.doc[0] = n.GetAttr("name")
+			k.win[1] = k.doc[0]
+			if n.HasAttribute("name") {
+				k.doc[1] = k.win[0]
+			}
+		case "object":
+			k.doc[0] = n.GetAttr("name")
+			k.doc[1] = k.win[0]
+			k.win[1] = k.doc[0]
+		}
+	}
+	if k.doc[1] == k.doc[0] {
+		k.doc[1] = ""
+	}
+	if k.win[1] == k.win[0] {
+		k.win[1] = ""
+	}
+	return k
+}
+
+// namedIndexT indexes the Document and Window named properties: the
+// elements under each name (unordered) and, per element, its names.
+type namedIndexT struct {
+	doc, win map[string][]*dom.Node
+	nodes    map[*dom.Node]namedKeys // reverse index
+}
+
+// namedIndex returns the named-property index of the window's document,
+// building it on first use.
 func (w *Window) namedIndex() *namedIndexT {
 	if w.named != nil && !w.namedDirty {
 		return w.named
 	}
-	idx := &namedIndexT{doc: map[string][]*dom.Node{}, win: map[string][]*dom.Node{}}
+	idx := &namedIndexT{
+		doc: map[string][]*dom.Node{}, win: map[string][]*dom.Node{},
+		nodes: map[*dom.Node]namedKeys{},
+	}
 	w.named, w.namedDirty = idx, false
 	if w.doc == nil || !w.doc.IsHTML {
 		return idx
 	}
-	add := func(m map[string][]*dom.Node, k string, n *dom.Node) {
-		if k == "" {
-			return
-		}
-		l := m[k]
-		if len(l) > 0 && l[len(l)-1] == n {
-			return
-		}
-		m[k] = append(l, n)
-	}
-	w.doc.Walk(func(n *dom.Node) bool {
-		if n.Type != dom.ElementNode {
-			return true
-		}
-		if id := n.ID(); id != "" {
-			add(idx.win, id, n)
-		}
-		if !n.IsHTML() {
-			return true
-		}
-		switch n.LocalName {
-		case "form", "iframe", "embed":
-			add(idx.doc, n.GetAttr("name"), n)
-			add(idx.win, n.GetAttr("name"), n)
-		case "img":
-			add(idx.doc, n.GetAttr("name"), n)
-			add(idx.win, n.GetAttr("name"), n)
-			if n.HasAttribute("name") {
-				add(idx.doc, n.ID(), n)
-			}
-		case "object":
-			add(idx.doc, n.GetAttr("name"), n)
-			add(idx.doc, n.ID(), n)
-			add(idx.win, n.GetAttr("name"), n)
+	idx.reconcileSubtree(&w.doc.Node, true)
+	return idx
+}
+
+// reconcileSubtree reconciles every element of the subtree rooted at r
+// (not entering shadow trees or template contents); inDoc says whether r
+// is in the document tree.
+func (idx *namedIndexT) reconcileSubtree(r *dom.Node, inDoc bool) {
+	r.Walk(func(n *dom.Node) bool {
+		if n.Type == dom.ElementNode {
+			idx.reconcile(n, inDoc)
 		}
 		return true
 	})
-	return idx
+}
+
+// reconcile updates the entries of element n to its current keys (none
+// when it is not in the document tree).
+func (idx *namedIndexT) reconcile(n *dom.Node, inDoc bool) {
+	var k namedKeys
+	if inDoc {
+		k = namedKeysOf(n)
+	}
+	old, had := idx.nodes[n]
+	if old == k {
+		return
+	}
+	for i := range old.doc {
+		if old.doc[i] != "" && old.doc[i] != k.doc[0] && old.doc[i] != k.doc[1] {
+			namedListRemove(idx.doc, old.doc[i], n)
+		}
+		if old.win[i] != "" && old.win[i] != k.win[0] && old.win[i] != k.win[1] {
+			namedListRemove(idx.win, old.win[i], n)
+		}
+	}
+	for i := range k.doc {
+		if k.doc[i] != "" && (!had || (k.doc[i] != old.doc[0] && k.doc[i] != old.doc[1])) {
+			idx.doc[k.doc[i]] = append(idx.doc[k.doc[i]], n)
+		}
+		if k.win[i] != "" && (!had || (k.win[i] != old.win[0] && k.win[i] != old.win[1])) {
+			idx.win[k.win[i]] = append(idx.win[k.win[i]], n)
+		}
+	}
+	if k == (namedKeys{}) {
+		delete(idx.nodes, n)
+	} else {
+		idx.nodes[n] = k
+	}
+}
+
+// namedListRemove removes n from m[key] (swapping in the last element).
+func namedListRemove(m map[string][]*dom.Node, key string, n *dom.Node) {
+	l := m[key]
+	for i, x := range l {
+		if x != n {
+			continue
+		}
+		if len(l) == 1 {
+			delete(m, key)
+			return
+		}
+		last := len(l) - 1
+		l[i] = l[last]
+		l[last] = nil
+		m[key] = l[:last]
+		return
+	}
+}
+
+// lookup returns the elements named key (win selects the Window index), in
+// no particular order: callers use the single element or build a live
+// collection. The result must not be modified.
+func (idx *namedIndexT) lookup(win bool, key string) []*dom.Node {
+	if win {
+		return idx.win[key]
+	}
+	return idx.doc[key]
 }
 
 // windowPropertiesHooks implements the Window named properties object
@@ -491,19 +587,39 @@ func (h *windowPropertiesHooks) GetOwn(rt *js.Runtime, key js.PropertyKey) (js.V
 		}
 		return js.Undefined, false, nil
 	}
-	ns := h.w.namedIndex().win[name]
+	ns := h.w.namedIndex().lookup(true, name)
+	// a child navigable whose target name (the frame's name attribute)
+	// is name yields its WindowProxy; an iframe matched by id is the
+	// element, and one matched only by name is not a named element
+	isFrame := func(n *dom.Node) bool { return n.IsHTMLElement("iframe") || n.IsHTMLElement("frame") }
+	byNameOnly := 0
+	for _, n := range ns {
+		if !isFrame(n) || n.GetAttr("name") != name {
+			continue
+		}
+		if v := h.w.frameWindowValue(n); !v.IsNull() {
+			return v, true, nil
+		}
+		if n.GetAttr("id") != name {
+			byNameOnly++
+		}
+	}
+	if byNameOnly > 0 {
+		kept := make([]*dom.Node, 0, len(ns)-byNameOnly)
+		for _, n := range ns {
+			if !isFrame(n) || n.GetAttr("id") == name {
+				kept = append(kept, n)
+			}
+		}
+		ns = kept
+	}
 	switch len(ns) {
 	case 0:
 		return js.Undefined, false, nil
 	case 1:
-		if ns[0].IsHTMLElement("iframe") || ns[0].IsHTMLElement("frame") {
-			if v := h.w.frameWindowValue(ns[0]); !v.IsNull() {
-				return v, true, nil
-			}
-		}
 		return h.w.Wrap(ns[0]), true, nil
 	}
-	return h.w.staticNodeList(ns), true, nil
+	return h.w.namedCollection(name, true), true, nil
 }
 
 func (h *windowPropertiesHooks) SetOwn(rt *js.Runtime, key js.PropertyKey, v js.Value) (bool, error) {

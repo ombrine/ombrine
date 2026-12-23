@@ -23,6 +23,10 @@ const transientActivation = 5 * time.Second
 
 type pagePlat struct {
 	activation time.Time // last trusted mouse/key press (user activation)
+	// inputSeq counts platform input events; actSeq is the one that last
+	// notified user activation (activation.go: one notification per
+	// input event)
+	inputSeq, actSeq uint64
 
 	ime imeState
 
@@ -56,6 +60,7 @@ type pagePlat struct {
 // the event.
 func (p *Page) platInputPre(ev platform.Event) bool {
 	st := &p.plat
+	st.inputSeq++
 	switch e := ev.(type) {
 	case platform.CompositionEvent:
 		p.handleComposition(e)

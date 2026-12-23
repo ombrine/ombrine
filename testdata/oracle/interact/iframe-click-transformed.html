@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Clicks reach the right element in an iframe inside a scrolled container and in a scaled iframe</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<div id=sc style="position:absolute;left:10px;top:10px;width:500px;height:300px;overflow:auto;border:1px solid #000"><div style="height:200px"></div>
+<iframe id=fr src="frame-child.html" style="display:block;margin-left:30px;width:400px;height:200px;border:2px solid #000"></iframe><div style="height:600px"></div></div>
+<iframe id=fr2 src="frame-child.html" style="position:absolute;left:560px;top:40px;width:200px;height:150px;border:0;transform:scale(1.5);transform-origin:0 0"></iframe>
+<script>function FR(){return document.getElementById("fr")}function FR2(){return document.getElementById("fr2")}document.getElementById("sc").scrollTop=150;document.addEventListener("click",function(e){log("top-click:"+nm(e.target))});</script>
+</body></html>

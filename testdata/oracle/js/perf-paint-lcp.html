@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Paint timing and largest-contentful-paint entries: supportedEntryTypes, buffered observers, the LCP element</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}h1{font-size:40px;line-height:48px;margin:20px 0}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}</script>
+</head>
+<body>
+<p id=small>small text</p>
+<h1 id=big>The largest text block on the page</h1>
+<p id=other>more text</p>
+<script>
+T("types",function(){var s=PerformanceObserver.supportedEntryTypes;return ["event","first-input","largest-contentful-paint","layout-shift","longtask","paint","mark","measure","navigation","resource"].map(function(t){return s.indexOf(t)>=0})});
+T("ifaces",function(){return [typeof PerformancePaintTiming,typeof LargestContentfulPaint,typeof LayoutShift,typeof LayoutShiftAttribution,typeof PerformanceLongTaskTiming,typeof TaskAttributionTiming,typeof PerformanceEventTiming,"interactionId" in PerformanceEventTiming.prototype,"renderTime" in LargestContentfulPaint.prototype,"hadRecentInput" in LayoutShift.prototype]});
+window.done=false;var lcp=null,paint=[];
+new PerformanceObserver(function(l){var e=l.getEntries();lcp=e[e.length-1]}).observe({type:"largest-contentful-paint",buffered:true});
+new PerformanceObserver(function(l){l.getEntries().forEach(function(e){paint.push(e.name)})}).observe({type:"paint",buffered:true});
+function check(){
+  if(!lcp||paint.length<2){setTimeout(check,50);return}
+  R.lcp=[lcp instanceof LargestContentfulPaint,lcp.entryType,lcp.name,lcp.element&&lcp.element.id,lcp.id,lcp.url,lcp.size>0,lcp.duration,lcp.startTime>0,typeof lcp.toJSON().size];
+  R.paint=paint.slice().sort();
+  R.paintTimeline=performance.getEntriesByType("paint").map(function(e){return e.name+":"+(e instanceof PerformancePaintTiming)+":"+e.duration});
+  R.lcpTimeline=performance.getEntriesByType("largest-contentful-paint").length;
+  window.done=true;
+}
+addEventListener("load",function(){requestAnimationFrame(function(){setTimeout(check,0)})});
+</script>
+</body></html>

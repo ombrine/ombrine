@@ -1,0 +1,45 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>scrollIntoView options and scroll containers</title>
+<style>
+html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif}
+.box{width:200px;height:100px;overflow:auto;border:5px solid #888;position:relative}
+.tall{height:1000px;position:relative}
+.wide{width:1000px;height:20px;position:relative}
+.t{position:absolute;width:40px;height:20px;background:#08f}
+#outer{height:150px}
+#inner{height:60px;margin-top:300px;overflow:auto}
+#pad{scroll-padding:10px 0 30px}
+#hid{overflow:hidden}
+.page{height:3000px}
+</style></head><body>
+<div class="box" id="v"><div class="tall"><div class="t" id="vt" style="top:500px"></div></div></div>
+<div class="box" id="h"><div class="wide"><div class="t" id="ht" style="left:500px"></div></div></div>
+<div class="box" id="outer"><div class="tall"><div class="box" id="inner" style="width:150px"><div class="tall"><div class="t" id="nt" style="top:400px"></div></div></div></div></div>
+<div class="box" id="pad"><div class="tall"><div class="t" id="pt" style="top:500px;scroll-margin-top:7px"></div></div></div>
+<div class="box" id="hid"><div class="tall"><div class="t" id="hdt" style="top:600px"></div></div></div>
+<div class="page"><button id="btn" style="margin-top:2000px">far</button><div id="vp" style="height:30px;margin-top:500px;scroll-margin:15px">viewport target</div></div>
+<script>
+var R = {};
+function st(id){var e=document.getElementById(id);return Math.round(e.scrollTop)+','+Math.round(e.scrollLeft)}
+function reset(){['v','h','outer','inner','pad','hid'].forEach(function(id){var e=document.getElementById(id);e.scrollTop=0;e.scrollLeft=0});scrollTo(0,0)}
+var vt=document.getElementById('vt');
+['start','center','end','nearest'].forEach(function(b){reset();vt.scrollIntoView({block:b});R['v-'+b]=st('v')+' win='+Math.round(scrollY)});
+reset();document.getElementById('v').scrollTop=600;vt.scrollIntoView({block:'nearest'});R['v-nearest-above']=st('v');
+reset();document.getElementById('v').scrollTop=490;vt.scrollIntoView({block:'nearest'});R['v-nearest-visible']=st('v');
+reset();vt.scrollIntoView(false);R['v-false']=st('v');
+reset();vt.scrollIntoView(true);R['v-true']=st('v');
+var ht=document.getElementById('ht');
+['start','center','end','nearest'].forEach(function(i){reset();ht.scrollIntoView({block:'nearest',inline:i});R['h-'+i]=st('h')+' win='+Math.round(scrollY)});
+reset();document.getElementById('nt').scrollIntoView({block:'center'});R['nested']=st('inner')+' / '+st('outer')+' win='+Math.round(scrollY);
+reset();document.getElementById('nt').scrollIntoView({block:'start',container:'nearest'});R['nested-nearest-container']=st('inner')+' / '+st('outer')+' win='+Math.round(scrollY);
+reset();document.getElementById('pt').scrollIntoView();R['padding-start']=st('pad');
+reset();document.getElementById('pt').scrollIntoView({block:'end'});R['padding-end']=st('pad');
+reset();document.getElementById('hdt').scrollIntoView({block:'start'});R['hidden']=st('hid');
+reset();document.getElementById('vp').scrollIntoView({block:'start',behavior:'smooth'});R['viewport-margin']=Math.round(scrollY);
+reset();document.getElementById('vp').scrollIntoView({block:'end',behavior:'instant'});R['viewport-end']=Math.round(scrollY);
+reset();var bad=vt.scrollIntoView({block:'middle'});R.badEnum=Object.prototype.toString.call(bad)+' '+st('v');bad.catch(function(e){R.badEnumErr=e.name})
+reset();document.getElementById('btn').focus({preventScroll:true});R['focus-prevent']=Math.round(scrollY);
+document.getElementById('btn').blur();
+reset();document.getElementById('btn').focus();R['focus']=Math.round(scrollY)+' '+(Math.round(document.getElementById('btn').getBoundingClientRect().top)>300);
+reset();
+</script></body></html>

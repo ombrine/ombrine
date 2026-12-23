@@ -262,7 +262,9 @@ func (h *styleHooks) SetOwn(rt *js.Runtime, key js.PropertyKey, v js.Value) (boo
 		}
 		val = str
 	}
-	h.s.setProperty(name, val, "")
+	// [CEReactions] (CSSStyleProperties named setters): the style
+	// attribute change reaches attributeChangedCallback before returning
+	h.s.w.ceReactions(func() { h.s.setProperty(name, val, "") })
 	return true, nil
 }
 

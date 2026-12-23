@@ -114,6 +114,14 @@ func supportsInParens(sp *mqParser, depth int) (*SupportsCondition, bool) {
 			return &SupportsCondition{Kind: SupportsFalse}, true
 		case "font-tech":
 			return &SupportsCondition{Kind: SupportsFalse}, true
+		case "at-rule":
+			// at-rule(<at-keyword-token>): true for the at-rules this
+			// engine implements (supportedAtRules)
+			a := trimWS(c.Children)
+			if len(a) == 1 && a[0].Type == AtKeywordToken && supportedAtRules[asciiLower(a[0].Value)] {
+				return &SupportsCondition{Kind: SupportsTrue}, true
+			}
+			return &SupportsCondition{Kind: SupportsFalse}, true
 		}
 		return &SupportsCondition{Kind: SupportsFalse}, true
 	case LeftParenToken:
@@ -134,6 +142,15 @@ func supportsInParens(sp *mqParser, depth int) (*SupportsCondition, bool) {
 		return &SupportsCondition{Kind: SupportsFalse}, true
 	}
 	return nil, false
+}
+
+// supportedAtRules are the at-rules interpretAtRule implements, for
+// @supports at-rule(@name). @charset is not a rule (false in Chromium too);
+// -moz-/-o- keyframes are not parsed (Chromium has neither).
+var supportedAtRules = map[string]bool{
+	"media": true, "supports": true, "layer": true, "container": true, "scope": true,
+	"starting-style": true, "import": true, "namespace": true, "font-face": true,
+	"keyframes": true, "-webkit-keyframes": true, "page": true, "property": true, "counter-style": true,
 }
 
 // tokensOf flattens component values back into tokens (for re-parsing).
@@ -204,10 +221,15 @@ func (c *SupportsCondition) Eval() bool {
 // declaration (CSS.supports(name, value)).
 func SupportsDeclaration(name string, value []ComponentValue) bool {
 	if isCustomPropertyName(name) {
-		return true
+		// any <declaration-value>: no top-level ";", "!", closing
+		// bracket or bad token (CSS.supports("--x", "a; b") is false)
+		return !hasTopLevelBad(value)
 	}
 	if pd := lookupProp(name); pd != nil && pd.unimplemented {
 		return false // parsed but without effect (see unimplementedProps)
+	}
+	if internalProps[asciiLower(name)] {
+		return false
 	}
 	d := Declaration{Name: asciiLower(name), Value: trimWS(value)}
 	d.compile()
@@ -216,5 +238,8 @@ func SupportsDeclaration(name string, value []ComponentValue) bool {
 
 // SupportsDeclarationText is SupportsDeclaration over strings.
 func SupportsDeclarationText(name, value string) bool {
+	if value == "" && isCustomPropertyName(name) {
+		return false // as Chromium 156 (" " is supported)
+	}
 	return SupportsDeclaration(name, ParseComponentValues(value))
 }

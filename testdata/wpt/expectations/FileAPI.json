@@ -1,0 +1,369 @@
+{
+ "comment": "WPT expectations for FileAPI/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/FileAPI/Blob-methods-from-detached-frame.html": {
+   "status": "TIMEOUT"
+  },
+  "/FileAPI/BlobURL/opaque-origin.html": {
+   "fail": [
+    "Blob URL created from data URL shared worker should have 'null' origin"
+   ]
+  },
+  "/FileAPI/FileReaderSync.worker.html": {
+   "status": "ERROR"
+  },
+  "/FileAPI/blob/Blob-constructor-dom.window.html": {
+   "fail": [
+    "Passing platform objects for blobParts should throw a TypeError."
+   ]
+  },
+  "/FileAPI/blob/Blob-constructor-large-part.tentative.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/FileAPI/blob/Blob-constructor.any.html": {
+   "fail": [
+    "Arguments should be evaluated from left to right.",
+    "Changes to the blobParts array should be reflected in the returned Blob (pop).",
+    "Changes to the blobParts array should be reflected in the returned Blob (unshift).",
+    "Getters and value conversions should happen in order until an exception is thrown.",
+    "Passing non-objects, Dates and RegExps for blobParts should throw a TypeError."
+   ]
+  },
+  "/FileAPI/blob/Blob-constructor.any.worker.html": {
+   "fail": [
+    "Arguments should be evaluated from left to right.",
+    "Changes to the blobParts array should be reflected in the returned Blob (pop).",
+    "Changes to the blobParts array should be reflected in the returned Blob (unshift).",
+    "Getters and value conversions should happen in order until an exception is thrown.",
+    "Passing non-objects, Dates and RegExps for blobParts should throw a TypeError."
+   ]
+  },
+  "/FileAPI/blob/Blob-slice.any.html": {
+   "fail": [
+    "Slicing test: slice (1,1).",
+    "Slicing test: slice (1,3).",
+    "Slicing test: slice (1,5).",
+    "Slicing test: slice (1,7).",
+    "Slicing test: slice (1,8).",
+    "Slicing test: slice (1,9)."
+   ]
+  },
+  "/FileAPI/blob/Blob-slice.any.worker.html": {
+   "fail": [
+    "Slicing test: slice (1,1).",
+    "Slicing test: slice (1,3).",
+    "Slicing test: slice (1,5).",
+    "Slicing test: slice (1,7).",
+    "Slicing test: slice (1,8).",
+    "Slicing test: slice (1,9)."
+   ]
+  },
+  "/FileAPI/blob/Blob-textStream.any.html": {
+   "fail": [
+    "Blob.textStream() basic functionality",
+    "Blob.textStream() can be called multiple times",
+    "Blob.textStream() ignores invalid type charset (invalid-charset)",
+    "Blob.textStream() ignores type charset (UTF-16LE)",
+    "Blob.textStream() ignores type charset (iso-8859-1)",
+    "Blob.textStream() with empty blob",
+    "Blob.textStream() with multi-part blob",
+    "textStream method existence"
+   ]
+  },
+  "/FileAPI/blob/Blob-textStream.any.worker.html": {
+   "fail": [
+    "Blob.textStream() basic functionality",
+    "Blob.textStream() can be called multiple times",
+    "Blob.textStream() ignores invalid type charset (invalid-charset)",
+    "Blob.textStream() ignores type charset (UTF-16LE)",
+    "Blob.textStream() ignores type charset (iso-8859-1)",
+    "Blob.textStream() with empty blob",
+    "Blob.textStream() with multi-part blob",
+    "textStream method existence"
+   ]
+  },
+  "/FileAPI/file/send-file-form-controls.html": {
+   "fail_others": true
+  },
+  "/FileAPI/file/send-file-form-iso-2022-jp.html": {
+   "fail": [
+    "Upload file-for-upload-in-form-ABC~‾¥≈¤･・•∙·☼★星🌟星★☼·∙•・･¤≈¥‾~XYZ.txt (Unicode) in ISO-2022-JP form",
+    "Upload file-for-upload-in-form-â˜ºðŸ˜‚.txt (windows-1252) in ISO-2022-JP form",
+    "Upload file-for-upload-in-form-★星★.txt (JIS X 0201 and JIS X 0208) in ISO-2022-JP form",
+    "Upload file-for-upload-in-form-☺😂.txt (Unicode) in ISO-2022-JP form",
+    "Upload file-for-upload-in-form-.txt (x-user-defined) in ISO-2022-JP form",
+    "Upload file-for-upload-in-form.txt (ASCII) in ISO-2022-JP form"
+   ]
+  },
+  "/FileAPI/file/send-file-form-punctuation.html": {
+   "fail_others": true
+  },
+  "/FileAPI/file/send-file-form-utf-8.html": {
+   "fail": [
+    "Upload file-for-upload-in-form-ABC~‾¥≈¤･・•∙·☼★星🌟星★☼·∙•・･¤≈¥‾~XYZ.txt (Unicode) in UTF-8 form",
+    "Upload file-for-upload-in-form-â˜ºðŸ˜‚.txt (windows-1252) in UTF-8 form",
+    "Upload file-for-upload-in-form-★星★.txt (JIS X 0201 and JIS X 0208) in UTF-8 form",
+    "Upload file-for-upload-in-form-☺😂.txt (Unicode) in UTF-8 form",
+    "Upload file-for-upload-in-form-.txt (x-user-defined) in UTF-8 form",
+    "Upload file-for-upload-in-form.txt (ASCII) in UTF-8 form"
+   ]
+  },
+  "/FileAPI/file/send-file-form-windows-1252.html": {
+   "fail": [
+    "Upload file-for-upload-in-form-ABC~‾¥≈¤･・•∙·☼★星🌟星★☼·∙•・･¤≈¥‾~XYZ.txt (Unicode) in windows-1252 form",
+    "Upload file-for-upload-in-form-â˜ºðŸ˜‚.txt (windows-1252) in windows-1252 form",
+    "Upload file-for-upload-in-form-★星★.txt (JIS X 0201 and JIS X 0208) in windows-1252 form",
+    "Upload file-for-upload-in-form-☺😂.txt (Unicode) in windows-1252 form",
+    "Upload file-for-upload-in-form-.txt (x-user-defined) in windows-1252 form",
+    "Upload file-for-upload-in-form.txt (ASCII) in windows-1252 form"
+   ]
+  },
+  "/FileAPI/file/send-file-form-x-user-defined.html": {
+   "fail": [
+    "Upload file-for-upload-in-form-ABC~‾¥≈¤･・•∙·☼★星🌟星★☼·∙•・･¤≈¥‾~XYZ.txt (Unicode) in x-user-defined form",
+    "Upload file-for-upload-in-form-â˜ºðŸ˜‚.txt (windows-1252) in x-user-defined form",
+    "Upload file-for-upload-in-form-★星★.txt (JIS X 0201 and JIS X 0208) in x-user-defined form",
+    "Upload file-for-upload-in-form-☺😂.txt (Unicode) in x-user-defined form",
+    "Upload file-for-upload-in-form-.txt (x-user-defined) in x-user-defined form",
+    "Upload file-for-upload-in-form.txt (ASCII) in x-user-defined form"
+   ]
+  },
+  "/FileAPI/file/send-file-form.html": {
+   "fail": [
+    "Upload file-for-upload-in-form.txt (ASCII) in UTF-8 form"
+   ]
+  },
+  "/FileAPI/historical.https.html": {
+   "fail": [
+    "Service worker test setup"
+   ]
+  },
+  "/FileAPI/idlharness.any.html": {
+   "fail": [
+    "Blob interface: new Blob([\"TEST\"]) must inherit property \"textStream()\" with the proper type",
+    "Blob interface: new File([\"myFileBits\"], \"myFileName\") must inherit property \"textStream()\" with the proper type",
+    "Blob interface: operation arrayBuffer()",
+    "Blob interface: operation bytes()",
+    "Blob interface: operation slice(optional long long, optional long long, optional DOMString)",
+    "Blob interface: operation stream()",
+    "Blob interface: operation text()",
+    "Blob interface: operation textStream()",
+    "FileList interface: operation item(unsigned long)",
+    "FileReader interface: operation abort()",
+    "FileReader interface: operation readAsArrayBuffer(Blob)",
+    "FileReader interface: operation readAsBinaryString(Blob)",
+    "FileReader interface: operation readAsDataURL(Blob)",
+    "FileReader interface: operation readAsText(Blob, optional DOMString)",
+    "URL interface: operation createObjectURL((Blob or MediaSource))",
+    "URL interface: operation revokeObjectURL(DOMString)"
+   ]
+  },
+  "/FileAPI/idlharness.any.worker.html": {
+   "fail": [
+    "Blob interface: new Blob([\"TEST\"]) must inherit property \"textStream()\" with the proper type",
+    "Blob interface: new File([\"myFileBits\"], \"myFileName\") must inherit property \"textStream()\" with the proper type",
+    "Blob interface: operation arrayBuffer()",
+    "Blob interface: operation bytes()",
+    "Blob interface: operation slice(optional long long, optional long long, optional DOMString)",
+    "Blob interface: operation stream()",
+    "Blob interface: operation text()",
+    "Blob interface: operation textStream()",
+    "FileList interface object length",
+    "FileList interface object name",
+    "FileList interface: attribute length",
+    "FileList interface: existence and properties of interface object",
+    "FileList interface: existence and properties of interface prototype object",
+    "FileList interface: existence and properties of interface prototype object's \"constructor\" property",
+    "FileList interface: existence and properties of interface prototype object's @@unscopables property",
+    "FileList interface: operation item(unsigned long)",
+    "FileReader interface: operation abort()",
+    "FileReader interface: operation readAsArrayBuffer(Blob)",
+    "FileReader interface: operation readAsBinaryString(Blob)",
+    "FileReader interface: operation readAsDataURL(Blob)",
+    "FileReader interface: operation readAsText(Blob, optional DOMString)",
+    "FileReaderSync interface object length",
+    "FileReaderSync interface object name",
+    "FileReaderSync interface: existence and properties of interface object",
+    "FileReaderSync interface: existence and properties of interface prototype object",
+    "FileReaderSync interface: existence and properties of interface prototype object's \"constructor\" property",
+    "FileReaderSync interface: existence and properties of interface prototype object's @@unscopables property",
+    "FileReaderSync interface: operation readAsArrayBuffer(Blob)",
+    "FileReaderSync interface: operation readAsBinaryString(Blob)",
+    "FileReaderSync interface: operation readAsDataURL(Blob)",
+    "FileReaderSync interface: operation readAsText(Blob, optional DOMString)",
+    "URL interface: operation createObjectURL((Blob or MediaSource))",
+    "URL interface: operation revokeObjectURL(DOMString)"
+   ]
+  },
+  "/FileAPI/idlharness.html": {
+   "fail": [
+    "Blob interface: operation arrayBuffer()",
+    "Blob interface: operation bytes()",
+    "Blob interface: operation slice(optional long long, optional long long, optional DOMString)",
+    "Blob interface: operation stream()",
+    "Blob interface: operation text()",
+    "Blob interface: operation textStream()",
+    "FileList interface: calling item(unsigned long) on document.querySelector(\"#fileChooser\").files with too few arguments must throw TypeError",
+    "FileList interface: operation item(unsigned long)",
+    "FileReader interface: operation abort()",
+    "FileReader interface: operation readAsArrayBuffer(Blob)",
+    "FileReader interface: operation readAsBinaryString(Blob)",
+    "FileReader interface: operation readAsDataURL(Blob)",
+    "FileReader interface: operation readAsText(Blob, optional DOMString)",
+    "URL interface: operation createObjectURL((Blob or MediaSource))",
+    "URL interface: operation revokeObjectURL(DOMString)"
+   ]
+  },
+  "/FileAPI/idlharness.worker.html": {
+   "fail": [
+    "Blob interface: operation arrayBuffer()",
+    "Blob interface: operation bytes()",
+    "Blob interface: operation slice(optional long long, optional long long, optional DOMString)",
+    "Blob interface: operation stream()",
+    "Blob interface: operation text()",
+    "Blob interface: operation textStream()",
+    "FileList interface object length",
+    "FileList interface object name",
+    "FileList interface: attribute length",
+    "FileList interface: existence and properties of interface object",
+    "FileList interface: existence and properties of interface prototype object",
+    "FileList interface: existence and properties of interface prototype object's \"constructor\" property",
+    "FileList interface: existence and properties of interface prototype object's @@unscopables property",
+    "FileList interface: operation item(unsigned long)",
+    "FileReader interface: operation abort()",
+    "FileReader interface: operation readAsArrayBuffer(Blob)",
+    "FileReader interface: operation readAsBinaryString(Blob)",
+    "FileReader interface: operation readAsDataURL(Blob)",
+    "FileReader interface: operation readAsText(Blob, optional DOMString)",
+    "FileReaderSync interface object length",
+    "FileReaderSync interface object name",
+    "FileReaderSync interface: calling readAsArrayBuffer(Blob) on new FileReaderSync() with too few arguments must throw TypeError",
+    "FileReaderSync interface: calling readAsBinaryString(Blob) on new FileReaderSync() with too few arguments must throw TypeError",
+    "FileReaderSync interface: calling readAsDataURL(Blob) on new FileReaderSync() with too few arguments must throw TypeError",
+    "FileReaderSync interface: calling readAsText(Blob, optional DOMString) on new FileReaderSync() with too few arguments must throw TypeError",
+    "FileReaderSync interface: existence and properties of interface object",
+    "FileReaderSync interface: existence and properties of interface prototype object",
+    "FileReaderSync interface: existence and properties of interface prototype object's \"constructor\" property",
+    "FileReaderSync interface: existence and properties of interface prototype object's @@unscopables property",
+    "FileReaderSync interface: new FileReaderSync() must inherit property \"readAsArrayBuffer(Blob)\" with the proper type",
+    "FileReaderSync interface: new FileReaderSync() must inherit property \"readAsBinaryString(Blob)\" with the proper type",
+    "FileReaderSync interface: new FileReaderSync() must inherit property \"readAsDataURL(Blob)\" with the proper type",
+    "FileReaderSync interface: new FileReaderSync() must inherit property \"readAsText(Blob, optional DOMString)\" with the proper type",
+    "FileReaderSync interface: operation readAsArrayBuffer(Blob)",
+    "FileReaderSync interface: operation readAsBinaryString(Blob)",
+    "FileReaderSync interface: operation readAsDataURL(Blob)",
+    "FileReaderSync interface: operation readAsText(Blob, optional DOMString)",
+    "FileReaderSync must be primary interface of new FileReaderSync()",
+    "Stringification of new FileReaderSync()",
+    "URL interface: operation createObjectURL((Blob or MediaSource))",
+    "URL interface: operation revokeObjectURL(DOMString)"
+   ]
+  },
+  "/FileAPI/reading-data-section/filereader_abort.any.html": {
+   "fail": [
+    "Aborting a reused reader after a previous read completed"
+   ]
+  },
+  "/FileAPI/reading-data-section/filereader_abort.any.worker.html": {
+   "fail": [
+    "Aborting a reused reader after a previous read completed"
+   ]
+  },
+  "/FileAPI/reading-data-section/filereader_events.any.html": {
+   "fail": [
+    "events are dispatched in the correct order for a non-empty blob",
+    "events are dispatched in the correct order for an empty blob"
+   ]
+  },
+  "/FileAPI/reading-data-section/filereader_events.any.worker.html": {
+   "fail": [
+    "events are dispatched in the correct order for a non-empty blob",
+    "events are dispatched in the correct order for an empty blob"
+   ]
+  },
+  "/FileAPI/reading-data-section/filereader_result.any.html": {
+   "fail": [
+    "result is null during \"progress\" event for readAsArrayBuffer",
+    "result is null during \"progress\" event for readAsBinaryString",
+    "result is null during \"progress\" event for readAsDataURL",
+    "result is null during \"progress\" event for readAsText"
+   ]
+  },
+  "/FileAPI/reading-data-section/filereader_result.any.worker.html": {
+   "fail": [
+    "result is null during \"progress\" event for readAsArrayBuffer",
+    "result is null during \"progress\" event for readAsBinaryString",
+    "result is null during \"progress\" event for readAsDataURL",
+    "result is null during \"progress\" event for readAsText"
+   ]
+  },
+  "/FileAPI/url/multi-global-origin-serialization.sub.html": {
+   "fail": [
+    "Blob URL serialization (specifically the origin) in multi-global situations"
+   ]
+  },
+  "/FileAPI/url/sandboxed-iframe.html": {
+   "status": "TIMEOUT"
+  },
+  "/FileAPI/url/url-charset.window.html": {
+   "status": "ERROR",
+   "fail": [
+    "Blob charset should override any auto-detected charset."
+   ]
+  },
+  "/FileAPI/url/url-in-tags-revoke.window.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "Fetching a blob URL immediately before revoking it works in \u003cscript\u003e tags.",
+    "Fetching a blob URL immediately before revoking it works in an iframe navigation.",
+    "Fetching a blob URL immediately before revoking it works in an iframe.",
+    "Fetching a blob URL immediately before revoking it works in module \u003cscript\u003e tags.",
+    "Opening a blob URL in a new window immediately before revoking it works.",
+    "Opening a blob URL in a noopener about:blank window immediately before revoking it works."
+   ]
+  },
+  "/FileAPI/url/url-in-tags.window.html": {
+   "status": "TIMEOUT"
+  },
+  "/FileAPI/url/url-lifetime.html": {
+   "fail": [
+    "Removing an iframe revokes its URLs",
+    "Terminating worker revokes its URLs"
+   ]
+  },
+  "/FileAPI/url/url-reload.window.html": {
+   "fail": [
+    "Reloading a blob URL succeeds even if the URL was revoked."
+   ]
+  },
+  "/FileAPI/url/url-with-fetch.any.html": {
+   "fail": [
+    "Only exact matches should revoke URLs, using fetch",
+    "Revoke blob URL after calling fetch, fetch should succeed",
+    "Revoke blob URL after creating Request, then clone Request, will fetch",
+    "Revoke blob URL after creating Request, will fetch"
+   ]
+  },
+  "/FileAPI/url/url-with-fetch.any.worker.html": {
+   "fail": [
+    "Only exact matches should revoke URLs, using fetch",
+    "Revoke blob URL after calling fetch, fetch should succeed",
+    "Revoke blob URL after creating Request, then clone Request, will fetch",
+    "Revoke blob URL after creating Request, will fetch"
+   ]
+  },
+  "/FileAPI/url/url-with-xhr.any.html": {
+   "fail": [
+    "Only exact matches should revoke URLs, using XHR",
+    "Revoke blob URL after open(), will fetch"
+   ]
+  },
+  "/FileAPI/url/url-with-xhr.any.worker.html": {
+   "fail": [
+    "Only exact matches should revoke URLs, using XHR",
+    "Revoke blob URL after open(), will fetch"
+   ]
+  }
+ }
+}

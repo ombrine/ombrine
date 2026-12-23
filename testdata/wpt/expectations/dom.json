@@ -1,0 +1,3640 @@
+{
+ "comment": "WPT expectations for dom/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/dom/abort/abort-signal-timeout.html": {
+   "fail": [
+    "Signal returned by AbortSignal.timeout() is not aborted after frame detach"
+   ]
+  },
+  "/dom/abort/reason-constructor.html": {
+   "fail": [
+    "AbortSignal.reason.constructor should be from iframe"
+   ]
+  },
+  "/dom/attributes-are-nodes.html": {
+   "fail": [
+    "appendChild with an attribute as the child should fail",
+    "insertBefore with an attribute as the child should fail",
+    "replaceChild with an attribute as the child should fail"
+   ]
+  },
+  "/dom/collections/HTMLCollection-delete.html": {
+   "fail": [
+    "Strict id",
+    "Strict name"
+   ]
+  },
+  "/dom/collections/HTMLCollection-own-props.html": {
+   "fail": [
+    "Setting array index while indexed property doesn't exist (strict)",
+    "Setting array index while indexed property exists (strict)",
+    "Setting non-array index while named property doesn't exist (loose)",
+    "Setting non-array index while named property doesn't exist (strict)",
+    "Setting non-array index while named property exists (strict)"
+   ]
+  },
+  "/dom/collections/HTMLCollection-supported-property-indices.html": {
+   "fail": [
+    "Trying to delete an indexed property name should never work",
+    "Trying to set an expando that would shadow an already-existing indexed property",
+    "Trying to set an expando with an indexed property name past the end of the list"
+   ]
+  },
+  "/dom/collections/HTMLCollection-supported-property-names.html": {
+   "fail": [
+    "Trying to set a non-configurable expando that shadows a named property that gets added later",
+    "Trying to set an expando that shadows a named property that gets added later",
+    "Trying to set an expando that would shadow an already-existing named property"
+   ]
+  },
+  "/dom/events/CustomEvent.html": {
+   "fail": [
+    "First parameter to initCustomEvent should be mandatory."
+   ]
+  },
+  "/dom/events/Event-dispatch-click.html": {
+   "fail": [
+    "look at parents only when event bubbles"
+   ]
+  },
+  "/dom/events/Event-dispatch-click.tentative.html": {
+   "fail": [
+    "checkbox morphed into another type should not mutate checked state",
+    "radio morphed into another type should not steal the existing checked state"
+   ]
+  },
+  "/dom/events/Event-dispatch-on-disabled-elements.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/events/Event-dispatch-single-activation-behavior.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "When clicking child \u003cFORM\u003e\u003cBUTTON type=reset\u003e\u003c/BUTTON\u003e\u003c/FORM\u003e of parent \u003cFORM\u003e\u003cINPUT type=reset\u003e\u003c/INPUT\u003e\u003c/FORM\u003e, only child should be activated.",
+    "When clicking child \u003cFORM\u003e\u003cBUTTON type=submit\u003e\u003c/BUTTON\u003e\u003c/FORM\u003e of parent \u003cFORM\u003e\u003cINPUT type=image\u003e\u003c/INPUT\u003e\u003c/FORM\u003e, only child should be activated.",
+    "When clicking child \u003cFORM\u003e\u003cBUTTON type=submit\u003e\u003c/BUTTON\u003e\u003c/FORM\u003e of parent \u003cFORM\u003e\u003cINPUT type=submit\u003e\u003c/INPUT\u003e\u003c/FORM\u003e, only child should be activated.",
+    "When clicking child \u003cFORM\u003e\u003cINPUT type=image\u003e\u003c/INPUT\u003e\u003c/FORM\u003e of parent \u003cFORM\u003e\u003cBUTTON type=submit\u003e\u003c/BUTTON\u003e\u003c/FORM\u003e, only child should be activated.",
+    "When clicking child \u003cFORM\u003e\u003cINPUT type=image\u003e\u003c/INPUT\u003e\u003c/FORM\u003e of parent \u003cFORM\u003e\u003cINPUT type=submit\u003e\u003c/INPUT\u003e\u003c/FORM\u003e, only child should be activated.",
+    "When clicking child \u003cFORM\u003e\u003cINPUT type=reset\u003e\u003c/INPUT\u003e\u003c/FORM\u003e of parent \u003cFORM\u003e\u003cBUTTON type=reset\u003e\u003c/BUTTON\u003e\u003c/FORM\u003e, only child should be activated.",
+    "When clicking child \u003cFORM\u003e\u003cINPUT type=submit\u003e\u003c/INPUT\u003e\u003c/FORM\u003e of parent \u003cFORM\u003e\u003cBUTTON type=submit\u003e\u003c/BUTTON\u003e\u003c/FORM\u003e, only child should be activated.",
+    "When clicking child \u003cFORM\u003e\u003cINPUT type=submit\u003e\u003c/INPUT\u003e\u003c/FORM\u003e of parent \u003cFORM\u003e\u003cINPUT type=image\u003e\u003c/INPUT\u003e\u003c/FORM\u003e, only child should be activated."
+   ]
+  },
+  "/dom/events/Event-dispatch-throwing-multiple-globals.html": {
+   "fail": [
+    "exception thrown in event listener function should result in error event on listener's global",
+    "exception thrown in event listener interface object should result in error event on listener's global"
+   ]
+  },
+  "/dom/events/Event-init-while-dispatching.html": {
+   "fail": [
+    "Calling initCustomEvent while dispatching.",
+    "Calling initKeyboardEvent while dispatching.",
+    "Calling initMouseEvent while dispatching.",
+    "Calling initUIEvent while dispatching."
+   ]
+  },
+  "/dom/events/Event-isTrusted.any.html": {
+   "fail": [
+    "Event-isTrusted"
+   ]
+  },
+  "/dom/events/Event-isTrusted.any.worker.html": {
+   "fail": [
+    "Event-isTrusted"
+   ]
+  },
+  "/dom/events/Event-timestamp-high-resolution.https.html": {
+   "fail": [
+    "Constructed GamepadEvent timestamp should be high resolution and have the same time origin as performance.now()"
+   ]
+  },
+  "/dom/events/Event-timestamp-safe-resolution.html": {
+   "fail": [
+    "Event timestamp should not have a resolution better than 5 microseconds"
+   ]
+  },
+  "/dom/events/EventListener-handleEvent-cross-realm.html": {
+   "fail": [
+    "EventListener is cross-realm callable revoked Proxy",
+    "EventListener is cross-realm non-callable revoked Proxy",
+    "EventListener is cross-realm plain object with non-callable 'handleEvent' property",
+    "EventListener is cross-realm plain object with revoked Proxy as 'handleEvent' property",
+    "EventListener is cross-realm plain object without 'handleEvent' property"
+   ]
+  },
+  "/dom/events/EventListener-incumbent-global-1.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/events/EventListener-incumbent-global-2.sub.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/events/EventListener-invoke-legacy.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/events/EventListenerOptions-capture.html": {
+   "fail": [
+    "Supports capture option"
+   ]
+  },
+  "/dom/events/EventTarget-dispatchEvent.html": {
+   "fail": [
+    "If the event's initialized flag is not set, an InvalidStateError must be thrown (DeviceMotionEvent).",
+    "If the event's initialized flag is not set, an InvalidStateError must be thrown (DeviceOrientationEvent)."
+   ]
+  },
+  "/dom/events/click-on-absolute-pseudo.html": {
+   "fail": [
+    "Click on pseudo-element that disappears on mousedown"
+   ]
+  },
+  "/dom/events/event-global-event-targets.html": {
+   "fail": [
+    "An event target's _document property does not affect window.event",
+    "window.event is set when dispatching on AbortSignal",
+    "window.event is set when dispatching on EventTarget",
+    "window.event is set when dispatching on FileReader",
+    "window.event is set when dispatching on Performance"
+   ]
+  },
+  "/dom/events/event-global-extra.window.html": {
+   "fail": [
+    "Listener from a different global",
+    "window.event and element from another document",
+    "window.event and moving an element post-dispatch",
+    "window.event for constructors from another global: EventTarget",
+    "window.event for constructors from another global: XMLHttpRequest",
+    "window.event should not be affected by nodes moving post-dispatch"
+   ]
+  },
+  "/dom/events/event-global-is-still-set-when-coercing-beforeunload-result.html": {
+   "fail": [
+    "window.event is still set when 'beforeunload' result is coerced to string"
+   ]
+  },
+  "/dom/events/event-global-is-still-set-when-reporting-exception-onerror.html": {
+   "fail": [
+    "window.onerror handler restores window.event after it reports an exception"
+   ]
+  },
+  "/dom/events/event-global-replaceable.html": {
+   "fail": [
+    "Dispatching does not affect window.event after it's been replaced",
+    "Setting window.event replaces it"
+   ]
+  },
+  "/dom/events/event-global-set-before-handleEvent-lookup.window.html": {
+   "fail": [
+    "window.event is set before 'handleEvent' lookup"
+   ]
+  },
+  "/dom/events/event-global.html": {
+   "fail": [
+    "event exists on window, which is initially set to undefined",
+    "window.event is only defined during dispatch",
+    "window.event is set to the current event during dispatch",
+    "window.event is set to the current event, which is the event passed to dispatch",
+    "window.event is set to the current event, which is the event passed to dispatch (2)",
+    "window.event is undefined if the target is in a shadow tree (event dispatched inside shadow tree)",
+    "window.event is undefined if the target is in a shadow tree (event dispatched outside shadow tree)",
+    "window.event is undefined inside window.onerror if the target is in a shadow tree (ErrorEvent dispatched inside shadow tree)"
+   ]
+  },
+  "/dom/events/event-listener-not-fully-active-adopted-node.html": {
+   "fail": [
+    "Adopting the target into a removed iframe's document during dispatch",
+    "Node created in an iframe's realm and adopted into this document, iframe removed",
+    "Node created in this realm and adopted into an iframe's document, iframe removed"
+   ]
+  },
+  "/dom/events/event-listener-not-fully-active-callback.html": {
+   "status": "ERROR"
+  },
+  "/dom/events/event-listener-not-fully-active-navigated.html": {
+   "fail": [
+    "Targets in a document that its iframe has navigated away from",
+    "Targets in a nested iframe whose parent document is no longer fully active",
+    "Targets in a nested iframe whose parent iframe was removed"
+   ]
+  },
+  "/dom/events/event-listener-not-fully-active-target.html": {
+   "fail_others": true,
+   "pass": [
+    "Compiled event handler content attribute on an element in a removed iframe",
+    "It is the target's global that matters, not the event's",
+    "Removing the iframe from within a listener skips the remaining listeners on the same target"
+   ]
+  },
+  "/dom/events/no-focus-events-at-clicking-editable-content-in-link.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/events/non-cancelable-when-passive/non-passive-mousewheel-event-listener-on-body.html": {
+   "fail": [
+    "non-passive mousewheel event listener on body"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/non-passive-mousewheel-event-listener-on-div.html": {
+   "fail": [
+    "non-passive mousewheel event listener on div"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/non-passive-mousewheel-event-listener-on-document.html": {
+   "fail": [
+    "non-passive mousewheel event listener on document"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/non-passive-mousewheel-event-listener-on-root.html": {
+   "fail": [
+    "non-passive mousewheel event listener on root"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/non-passive-mousewheel-event-listener-on-window.html": {
+   "fail": [
+    "non-passive mousewheel event listener on window"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/non-passive-touchmove-event-listener-on-body.html": {
+   "fail": [
+    "non-passive touchmove event listener on body"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/non-passive-touchmove-event-listener-on-div.html": {
+   "fail": [
+    "non-passive touchmove event listener on div"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/non-passive-touchmove-event-listener-on-document.html": {
+   "fail": [
+    "non-passive touchmove event listener on document"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/non-passive-touchmove-event-listener-on-root.html": {
+   "fail": [
+    "non-passive touchmove event listener on root"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/non-passive-touchmove-event-listener-on-window.html": {
+   "fail": [
+    "non-passive-touchmove-event-listener-on-window"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/non-passive-touchstart-event-listener-on-body.html": {
+   "fail": [
+    "non-passive touchstart event listener on body"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/non-passive-touchstart-event-listener-on-div.html": {
+   "fail": [
+    "non-passive touchstart event listener on div"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/non-passive-touchstart-event-listener-on-document.html": {
+   "fail": [
+    "non-passive touchstart event listener on document"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/non-passive-touchstart-event-listener-on-root.html": {
+   "fail": [
+    "non-passive touchstart event listener on root"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/non-passive-touchstart-event-listener-on-window.html": {
+   "fail": [
+    "non-passive touchstart event listener on window"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-mousewheel-event-listener-on-body.html": {
+   "fail": [
+    "passive mousewheel event listener on body"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-mousewheel-event-listener-on-div.html": {
+   "fail": [
+    "passive mousewheel event listener on div"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-mousewheel-event-listener-on-document.html": {
+   "fail": [
+    "passive mousewheel event listener on document"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-mousewheel-event-listener-on-root.html": {
+   "fail": [
+    "passive mousewheel event listener on root"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-mousewheel-event-listener-on-window.html": {
+   "fail": [
+    "passive mousewheel event listener on window"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-touchmove-event-listener-on-body.html": {
+   "fail": [
+    "passive touchmove event listener on body"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-touchmove-event-listener-on-div.html": {
+   "fail": [
+    "passive touchmove event listener on div"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-touchmove-event-listener-on-document.html": {
+   "fail": [
+    "passive touchmove event listener on document"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-touchmove-event-listener-on-root.html": {
+   "fail": [
+    "passive touchmove event listener on root"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-touchmove-event-listener-on-window.html": {
+   "fail": [
+    "passive touchmove event listener on window"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-touchstart-event-listener-on-body.html": {
+   "fail": [
+    "passive touchstart event listener on body"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-touchstart-event-listener-on-div.html": {
+   "fail": [
+    "passive touchstart event listener on div"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-touchstart-event-listener-on-document.html": {
+   "fail": [
+    "passive touchstart event listener on document"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-touchstart-event-listener-on-root.html": {
+   "fail": [
+    "passive touchstart event listener on root"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-touchstart-event-listener-on-window.html": {
+   "fail": [
+    "passive touchstart event listener on window"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-body.html": {
+   "fail": [
+    "passive wheel event listener on body"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-div.html": {
+   "fail": [
+    "passive wheel event listener on div"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-document.html": {
+   "fail": [
+    "passive wheel event listener on document"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-root.html": {
+   "fail": [
+    "passive wheel event listener on root"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/passive-wheel-event-listener-on-window.html": {
+   "fail": [
+    "passive wheel event listener on window"
+   ]
+  },
+  "/dom/events/non-cancelable-when-passive/synthetic-events-cancelable.html": {
+   "fail": [
+    "Synthetic touchcancel event with interface TouchEvent is not cancelable",
+    "Synthetic touchend event with interface TouchEvent is not cancelable",
+    "Synthetic touchmove event with interface TouchEvent is not cancelable",
+    "Synthetic touchstart event with interface TouchEvent is not cancelable"
+   ]
+  },
+  "/dom/events/passive-by-default.html": {
+   "fail": [
+    "mousewheel listener is passive by default for HTMLBodyElement",
+    "mousewheel listener is passive by default for HTMLDocument",
+    "mousewheel listener is passive by default for HTMLHtmlElement",
+    "mousewheel listener is passive by default for Window",
+    "mousewheel listener is passive with {passive:undefined} for HTMLBodyElement",
+    "mousewheel listener is passive with {passive:undefined} for HTMLDocument",
+    "mousewheel listener is passive with {passive:undefined} for HTMLHtmlElement",
+    "mousewheel listener is passive with {passive:undefined} for Window",
+    "touchmove listener is passive by default for HTMLBodyElement",
+    "touchmove listener is passive by default for HTMLDocument",
+    "touchmove listener is passive by default for HTMLHtmlElement",
+    "touchmove listener is passive by default for Window",
+    "touchmove listener is passive with {passive:undefined} for HTMLBodyElement",
+    "touchmove listener is passive with {passive:undefined} for HTMLDocument",
+    "touchmove listener is passive with {passive:undefined} for HTMLHtmlElement",
+    "touchmove listener is passive with {passive:undefined} for Window",
+    "touchstart listener is passive by default for HTMLBodyElement",
+    "touchstart listener is passive by default for HTMLDocument",
+    "touchstart listener is passive by default for HTMLHtmlElement",
+    "touchstart listener is passive by default for Window",
+    "touchstart listener is passive with {passive:undefined} for HTMLBodyElement",
+    "touchstart listener is passive with {passive:undefined} for HTMLDocument",
+    "touchstart listener is passive with {passive:undefined} for HTMLHtmlElement",
+    "touchstart listener is passive with {passive:undefined} for Window",
+    "wheel listener is passive by default for HTMLBodyElement",
+    "wheel listener is passive by default for HTMLDocument",
+    "wheel listener is passive by default for HTMLHtmlElement",
+    "wheel listener is passive by default for Window",
+    "wheel listener is passive with {passive:undefined} for HTMLBodyElement",
+    "wheel listener is passive with {passive:undefined} for HTMLDocument",
+    "wheel listener is passive with {passive:undefined} for HTMLHtmlElement",
+    "wheel listener is passive with {passive:undefined} for Window"
+   ]
+  },
+  "/dom/events/relatedTarget.window.html": {
+   "fail": [
+    "Reset targets before activation behavior",
+    "Reset targets on early return",
+    "Retarget a shadow-tree relatedTarget"
+   ]
+  },
+  "/dom/events/scrolling/iframe-chains.html": {
+   "fail": [
+    "Wheel scroll in iframe chains to containing element."
+   ]
+  },
+  "/dom/events/scrolling/input-text-scroll-event-when-using-arrow-keys.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/events/scrolling/scroll-cross-origin-iframes.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/events/scrolling/scroll-event-fired-to-iframe.html": {
+   "fail": [
+    "scrollX and scrollY when scrolling above maximum Scroll."
+   ]
+  },
+  "/dom/events/scrolling/scroll-event-not-fired-on-ancestor-style-change.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/events/scrolling/scroll-events-fired-once-per-frame-across-display-none.html": {
+   "fail": [
+    "Only one scrollend event fires when scrolling, toggling display: none, and scrolling again in the same frame"
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-after-instant-scroll-in-microtask.html": {
+   "fail": [
+    "scrolling state is false at the end of the test"
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-after-layout-clamping.html": {
+   "fail": [
+    "scrollend event fires when layout clamps scroll offset"
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-after-sequence-of-scrolls.tentative.html": {
+   "fail": [
+    "Move down, up and down again, receive scrollend event only once",
+    "Move right, left and right again, receive scrollend event only once"
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-after-snap.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "Tests that scrollend is fired after scroll snap animation completion."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-mandatory-snap-point-after-load.html": {
+   "fail": [
+    "scrollend event fired after load for mandatory snap point"
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html?include=root-scrollBy-auto": {
+   "fail": [
+    "Tests scrollend event for calling scrollBy with behavior 'auto' on root."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html?include=root-scrollBy-smooth": {
+   "fail": [
+    "Tests scrollend event for calling scrollBy with behavior 'smooth' on root."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html?include=root-scrollTo-auto": {
+   "fail": [
+    "Tests scrollend event for calling scrollTo with behavior 'auto' on root."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html?include=root-scrollTo-smooth": {
+   "fail": [
+    "Tests scrollend event for calling scrollTo with behavior 'smooth' on root."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html?include=subframe-scrollBy-auto": {
+   "fail": [
+    "Tests scrollend event for calling scrollBy with behavior 'auto' on subframe."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html?include=subframe-scrollBy-smooth": {
+   "fail": [
+    "Tests scrollend event for calling scrollBy with behavior 'smooth' on subframe."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html?include=subframe-scrollTo-auto": {
+   "fail": [
+    "Tests scrollend event for calling scrollTo with behavior 'auto' on subframe."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-programmatic-scroll.html?include=subframe-scrollTo-smooth": {
+   "fail": [
+    "Tests scrollend event for calling scrollTo with behavior 'smooth' on subframe."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html?include=root-scrollLeft-auto": {
+   "fail": [
+    "Tests scrollend event for [scrollLeft] behavior:'auto' on root."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html?include=root-scrollLeft-smooth": {
+   "fail": [
+    "Tests scrollend event for [scrollLeft] behavior:'smooth' on root."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html?include=root-scrollTop-auto": {
+   "fail": [
+    "Tests scrollend event for [scrollTop] behavior:'auto' on root."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html?include=root-scrollTop-smooth": {
+   "fail": [
+    "Tests scrollend event for [scrollTop] behavior:'smooth' on root."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html?include=subframe-scrollLeft-auto": {
+   "fail": [
+    "Tests scrollend event for [scrollLeft] behavior:'auto' on subframe."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html?include=subframe-scrollLeft-smooth": {
+   "fail": [
+    "Tests scrollend event for [scrollLeft] behavior:'smooth' on subframe."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html?include=subframe-scrollTop-auto": {
+   "fail": [
+    "Tests scrollend event for [scrollTop] behavior:'auto' on subframe."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-scroll-attr-change.html?include=subframe-scrollTop-smooth": {
+   "fail": [
+    "Tests scrollend event for [scrollTop] behavior:'smooth' on subframe."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html?include=nested-scrollIntoView": {
+   "status": "TIMEOUT"
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html?include=root-inline-end-block-end-behavior-auto": {
+   "fail": [
+    "Tests scrollend event for scrollIntoView with behavior 'auto' on root."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html?include=root-inline-start-block-start-behavior-smooth": {
+   "fail": [
+    "Tests scrollend event for scrollIntoView with behavior 'smooth' on root."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html?include=subframe-inline-end-block-end-behavior-auto": {
+   "fail": [
+    "Tests scrollend event for scrollIntoView with behavior 'auto' on subframe."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-for-scrollIntoView.html?include=subframe-inline-start-block-start-behavior-smooth": {
+   "fail": [
+    "Tests scrollend event for scrollIntoView with behavior 'smooth' on subframe."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-once-for-interrupted-smooth-scroll.html": {
+   "fail": [
+    "Document: scrollend fires once, at the final position, when a smooth scroll is interrupted by another smooth scroll",
+    "Element: scrollend fires once, at the final position, when a smooth scroll is interrupted by another smooth scroll"
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-to-document.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "testing, vertical"
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-to-element-with-overscroll-behavior.html": {
+   "fail": [
+    "Tests that the scroll is not propagated beyond div with non-auto overscroll-behavior."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-fired-to-window.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/events/scrolling/scrollend-event-fires-for-repeat-key-ending-after-scroll-container-end-is-reached.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/events/scrolling/scrollend-event-fires-on-visual-viewport.html": {
+   "status": "ERROR"
+  },
+  "/dom/events/scrolling/scrollend-event-fires-to-iframe-window.html": {
+   "status": "ERROR"
+  },
+  "/dom/events/scrolling/scrollend-event-for-user-scroll.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/events/scrolling/scrollend-event-handler-content-attributes.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "Tests scrollend event is handled by event handler content attribute."
+   ]
+  },
+  "/dom/events/scrolling/scrollend-event-not-fired-after-removing-scroller.tentative.html": {
+   "fail": [
+    "scrollend is received after removing descendant div"
+   ]
+  },
+  "/dom/events/scrolling/scrollend-fires-to-text-input.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/events/scrolling/scrollend-with-snap-on-fractional-offset.html": {
+   "fail": [
+    "snap to fractional offset fires scrollend exactly once."
+   ]
+  },
+  "/dom/events/scrolling/visibility-hidden-scrolls.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/events/scrolling/wheel-event-transactions-basic.html?include=scroll-over-scrollable-child": {
+   "fail": [
+    "Wheel events should be captured to one target #2"
+   ]
+  },
+  "/dom/events/scrolling/wheel-event-transactions-basic.html?include=target-basic": {
+   "fail": [
+    "Wheel events should be captured to one target #1"
+   ]
+  },
+  "/dom/events/scrolling/wheel-event-transactions-target-elements.html": {
+   "fail": [
+    "Wheel event transactions target elements"
+   ]
+  },
+  "/dom/events/scrolling/wheel-event-transactions-target-resize.html?include=passive-false": {
+   "fail": [
+    "Resize the initial target and use a passive:false listener"
+   ]
+  },
+  "/dom/events/scrolling/wheel-event-transactions-target-resize.html?include=passive-true": {
+   "fail": [
+    "Resize the initial target and use a passive:true listener"
+   ]
+  },
+  "/dom/events/webkit-animation-end-event.html": {
+   "fail_others": true,
+   "pass": [
+    "dispatchEvent of a webkitAnimationEnd event does not trigger an unprefixed event handler or listener",
+    "webkitAnimationEnd event listener is case sensitive",
+    "webkitAnimationEnd event listener should not trigger if an unprefixed event handler also exists",
+    "webkitAnimationEnd event listener should not trigger if an unprefixed listener also exists"
+   ]
+  },
+  "/dom/events/webkit-animation-iteration-event.html": {
+   "fail_others": true,
+   "pass": [
+    "dispatchEvent of a webkitAnimationIteration event does not trigger an unprefixed event handler or listener",
+    "webkitAnimationIteration event listener is case sensitive",
+    "webkitAnimationIteration event listener should not trigger if an unprefixed event handler also exists",
+    "webkitAnimationIteration event listener should not trigger if an unprefixed listener also exists"
+   ]
+  },
+  "/dom/events/webkit-animation-start-event.html": {
+   "fail_others": true,
+   "pass": [
+    "dispatchEvent of a webkitAnimationStart event does not trigger an unprefixed event handler or listener",
+    "webkitAnimationStart event listener is case sensitive",
+    "webkitAnimationStart event listener should not trigger if an unprefixed event handler also exists",
+    "webkitAnimationStart event listener should not trigger if an unprefixed listener also exists"
+   ]
+  },
+  "/dom/events/webkit-transition-end-event.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "dispatchEvent of a webkitTransitionEnd event does trigger a prefixed event handler or listener",
+    "dispatchEvent of an transitionend event does not trigger a prefixed event handler or listener",
+    "event types for prefixed and unprefixed transitionend event handlers should be named appropriately",
+    "ontransitionend and onwebkittransitionend are not aliases",
+    "onwebkittransitionend event handler should not trigger if an unprefixed event handler also exists",
+    "onwebkittransitionend event handler should not trigger if an unprefixed listener also exists",
+    "onwebkittransitionend event handler should trigger for an animation"
+   ]
+  },
+  "/dom/events/window-event-restored-after-throwing-onerror.html": {
+   "fail": [
+    "window.event is restored after a throwing window.onerror handler"
+   ]
+  },
+  "/dom/idlharness.any.worker.html": {
+   "fail": [
+    "AbortController interface: operation abort(optional any)",
+    "AbortSignal interface: operation abort(optional any)",
+    "AbortSignal interface: operation any(sequence\u003cAbortSignal\u003e)",
+    "AbortSignal interface: operation throwIfAborted()",
+    "AbortSignal interface: operation timeout(unsigned long long)",
+    "CustomEvent interface: calling initCustomEvent(DOMString, optional boolean, optional boolean, optional any) on new CustomEvent(\"foo\") with too few arguments must throw TypeError",
+    "CustomEvent interface: operation initCustomEvent(DOMString, optional boolean, optional boolean, optional any)",
+    "Event interface: new CustomEvent(\"foo\") must have own property \"isTrusted\"",
+    "Event interface: new Event(\"foo\") must have own property \"isTrusted\"",
+    "Event interface: operation composedPath()",
+    "Event interface: operation initEvent(DOMString, optional boolean, optional boolean)",
+    "Event interface: operation preventDefault()",
+    "Event interface: operation stopImmediatePropagation()",
+    "Event interface: operation stopPropagation()",
+    "EventTarget interface: operation addEventListener(DOMString, EventListener?, optional (AddEventListenerOptions or boolean))",
+    "EventTarget interface: operation dispatchEvent(Event)",
+    "EventTarget interface: operation removeEventListener(DOMString, EventListener?, optional (EventListenerOptions or boolean))"
+   ]
+  },
+  "/dom/idlharness.window.html?exclude=Node": {
+   "fail": [
+    "AbortController interface: operation abort(optional any)",
+    "AbortSignal interface: operation abort(optional any)",
+    "AbortSignal interface: operation any(sequence\u003cAbortSignal\u003e)",
+    "AbortSignal interface: operation throwIfAborted()",
+    "AbortSignal interface: operation timeout(unsigned long long)",
+    "CharacterData interface: existence and properties of interface prototype object's @@unscopables property",
+    "CharacterData interface: operation after((Node or DOMString)...)",
+    "CharacterData interface: operation appendData(DOMString)",
+    "CharacterData interface: operation before((Node or DOMString)...)",
+    "CharacterData interface: operation deleteData(unsigned long, unsigned long)",
+    "CharacterData interface: operation insertData(unsigned long, DOMString)",
+    "CharacterData interface: operation remove()",
+    "CharacterData interface: operation replaceData(unsigned long, unsigned long, DOMString)",
+    "CharacterData interface: operation replaceWith((Node or DOMString)...)",
+    "CharacterData interface: operation substringData(unsigned long, unsigned long)",
+    "CustomEvent interface: calling initCustomEvent(DOMString, optional boolean, optional boolean, optional any) on new CustomEvent(\"foo\") with too few arguments must throw TypeError",
+    "CustomEvent interface: operation initCustomEvent(DOMString, optional boolean, optional boolean, optional any)",
+    "DOMImplementation interface: operation createDocument(DOMString?, DOMString, optional DocumentType?)",
+    "DOMImplementation interface: operation createDocumentType(DOMString, DOMString, DOMString)",
+    "DOMImplementation interface: operation createHTMLDocument(optional DOMString)",
+    "DOMImplementation interface: operation hasFeature()",
+    "DOMTokenList interface: calling item(unsigned long) on document.body.classList with too few arguments must throw TypeError",
+    "DOMTokenList interface: iterable\u003cDOMString\u003e",
+    "DOMTokenList interface: operation add(DOMString...)",
+    "DOMTokenList interface: operation contains(DOMString)",
+    "DOMTokenList interface: operation item(unsigned long)",
+    "DOMTokenList interface: operation remove(DOMString...)",
+    "DOMTokenList interface: operation replace(DOMString, DOMString)",
+    "DOMTokenList interface: operation supports(DOMString)",
+    "DOMTokenList interface: operation toggle(DOMString, optional boolean)",
+    "DOMTokenList interface: stringifier",
+    "Document interface: attribute customElementRegistry",
+    "Document interface: attribute fullscreen",
+    "Document interface: attribute fullscreenElement",
+    "Document interface: attribute fullscreenEnabled",
+    "Document interface: attribute onfullscreenchange",
+    "Document interface: attribute onfullscreenerror",
+    "Document interface: calling createExpression(DOMString, optional XPathNSResolver?) on new Document() with too few arguments must throw TypeError",
+    "Document interface: calling createExpression(DOMString, optional XPathNSResolver?) on xmlDoc with too few arguments must throw TypeError",
+    "Document interface: calling createNSResolver(Node) on new Document() with too few arguments must throw TypeError",
+    "Document interface: calling createNSResolver(Node) on xmlDoc with too few arguments must throw TypeError",
+    "Document interface: calling evaluate(DOMString, Node, optional XPathNSResolver?, optional unsigned short, optional XPathResult?) on new Document() with too few arguments must throw TypeError",
+    "Document interface: calling evaluate(DOMString, Node, optional XPathNSResolver?, optional unsigned short, optional XPathResult?) on xmlDoc with too few arguments must throw TypeError",
+    "Document interface: calling moveBefore(Node, Node?) on new Document() with too few arguments must throw TypeError",
+    "Document interface: calling moveBefore(Node, Node?) on xmlDoc with too few arguments must throw TypeError",
+    "Document interface: existence and properties of interface prototype object's @@unscopables property",
+    "Document interface: new Document() must inherit property \"createExpression(DOMString, optional XPathNSResolver?)\" with the proper type",
+    "Document interface: new Document() must inherit property \"createNSResolver(Node)\" with the proper type",
+    "Document interface: new Document() must inherit property \"customElementRegistry\" with the proper type",
+    "Document interface: new Document() must inherit property \"evaluate(DOMString, Node, optional XPathNSResolver?, optional unsigned short, optional XPathResult?)\" with the proper type",
+    "Document interface: new Document() must inherit property \"moveBefore(Node, Node?)\" with the proper type",
+    "Document interface: new Document() must inherit property \"onfullscreenchange\" with the proper type",
+    "Document interface: new Document() must inherit property \"onfullscreenerror\" with the proper type",
+    "Document interface: operation adoptNode(Node)",
+    "Document interface: operation append((Node or DOMString)...)",
+    "Document interface: operation createAttribute(DOMString)",
+    "Document interface: operation createAttributeNS(DOMString?, DOMString)",
+    "Document interface: operation createCDATASection(DOMString)",
+    "Document interface: operation createComment(DOMString)",
+    "Document interface: operation createDocumentFragment()",
+    "Document interface: operation createElement(DOMString, optional (DOMString or ElementCreationOptions))",
+    "Document interface: operation createElementNS(DOMString?, DOMString, optional (DOMString or ElementCreationOptions))",
+    "Document interface: operation createEvent(DOMString)",
+    "Document interface: operation createExpression(DOMString, optional XPathNSResolver?)",
+    "Document interface: operation createNSResolver(Node)",
+    "Document interface: operation createNodeIterator(Node, optional unsigned long, optional NodeFilter?)",
+    "Document interface: operation createProcessingInstruction(DOMString, DOMString)",
+    "Document interface: operation createRange()",
+    "Document interface: operation createTextNode(DOMString)",
+    "Document interface: operation createTreeWalker(Node, optional unsigned long, optional NodeFilter?)",
+    "Document interface: operation evaluate(DOMString, Node, optional XPathNSResolver?, optional unsigned short, optional XPathResult?)",
+    "Document interface: operation exitFullscreen()",
+    "Document interface: operation getElementById(DOMString)",
+    "Document interface: operation getElementsByClassName(DOMString)",
+    "Document interface: operation getElementsByTagName(DOMString)",
+    "Document interface: operation getElementsByTagNameNS(DOMString?, DOMString)",
+    "Document interface: operation importNode(Node, optional (boolean or ImportNodeOptions))",
+    "Document interface: operation moveBefore(Node, Node?)",
+    "Document interface: operation prepend((Node or DOMString)...)",
+    "Document interface: operation querySelector(DOMString)",
+    "Document interface: operation querySelectorAll(DOMString)",
+    "Document interface: operation replaceChildren((Node or DOMString)...)",
+    "Document interface: xmlDoc must inherit property \"createExpression(DOMString, optional XPathNSResolver?)\" with the proper type",
+    "Document interface: xmlDoc must inherit property \"createNSResolver(Node)\" with the proper type",
+    "Document interface: xmlDoc must inherit property \"customElementRegistry\" with the proper type",
+    "Document interface: xmlDoc must inherit property \"evaluate(DOMString, Node, optional XPathNSResolver?, optional unsigned short, optional XPathResult?)\" with the proper type",
+    "Document interface: xmlDoc must inherit property \"moveBefore(Node, Node?)\" with the proper type",
+    "Document interface: xmlDoc must inherit property \"onfullscreenchange\" with the proper type",
+    "Document interface: xmlDoc must inherit property \"onfullscreenerror\" with the proper type",
+    "DocumentFragment interface: calling getElementById(DOMString) on document.createDocumentFragment() with too few arguments must throw TypeError",
+    "DocumentFragment interface: calling moveBefore(Node, Node?) on document.createDocumentFragment() with too few arguments must throw TypeError",
+    "DocumentFragment interface: document.createDocumentFragment() must inherit property \"moveBefore(Node, Node?)\" with the proper type",
+    "DocumentFragment interface: existence and properties of interface prototype object's @@unscopables property",
+    "DocumentFragment interface: operation append((Node or DOMString)...)",
+    "DocumentFragment interface: operation getElementById(DOMString)",
+    "DocumentFragment interface: operation moveBefore(Node, Node?)",
+    "DocumentFragment interface: operation prepend((Node or DOMString)...)",
+    "DocumentFragment interface: operation querySelector(DOMString)",
+    "DocumentFragment interface: operation querySelectorAll(DOMString)",
+    "DocumentFragment interface: operation replaceChildren((Node or DOMString)...)",
+    "DocumentType interface: existence and properties of interface prototype object's @@unscopables property",
+    "DocumentType interface: operation after((Node or DOMString)...)",
+    "DocumentType interface: operation before((Node or DOMString)...)",
+    "DocumentType interface: operation remove()",
+    "DocumentType interface: operation replaceWith((Node or DOMString)...)",
+    "Element interface: attribute customElementRegistry",
+    "Element interface: attribute onfullscreenchange",
+    "Element interface: attribute onfullscreenerror",
+    "Element interface: attribute slot",
+    "Element interface: calling getAttributeNode(DOMString) on element with too few arguments must throw TypeError",
+    "Element interface: calling getAttributeNodeNS(DOMString?, DOMString) on element with too few arguments must throw TypeError",
+    "Element interface: calling moveBefore(Node, Node?) on element with too few arguments must throw TypeError",
+    "Element interface: element must inherit property \"customElementRegistry\" with the proper type",
+    "Element interface: element must inherit property \"moveBefore(Node, Node?)\" with the proper type",
+    "Element interface: element must inherit property \"onfullscreenchange\" with the proper type",
+    "Element interface: element must inherit property \"onfullscreenerror\" with the proper type",
+    "Element interface: existence and properties of interface prototype object's @@unscopables property",
+    "Element interface: operation after((Node or DOMString)...)",
+    "Element interface: operation append((Node or DOMString)...)",
+    "Element interface: operation attachShadow(ShadowRootInit)",
+    "Element interface: operation before((Node or DOMString)...)",
+    "Element interface: operation closest(DOMString)",
+    "Element interface: operation getAttribute(DOMString)",
+    "Element interface: operation getAttributeNS(DOMString?, DOMString)",
+    "Element interface: operation getAttributeNames()",
+    "Element interface: operation getAttributeNode(DOMString)",
+    "Element interface: operation getAttributeNodeNS(DOMString?, DOMString)",
+    "Element interface: operation getElementsByClassName(DOMString)",
+    "Element interface: operation getElementsByTagName(DOMString)",
+    "Element interface: operation getElementsByTagNameNS(DOMString?, DOMString)",
+    "Element interface: operation hasAttribute(DOMString)",
+    "Element interface: operation hasAttributeNS(DOMString?, DOMString)",
+    "Element interface: operation hasAttributes()",
+    "Element interface: operation insertAdjacentElement(DOMString, Element)",
+    "Element interface: operation insertAdjacentText(DOMString, DOMString)",
+    "Element interface: operation matches(DOMString)",
+    "Element interface: operation moveBefore(Node, Node?)",
+    "Element interface: operation prepend((Node or DOMString)...)",
+    "Element interface: operation querySelector(DOMString)",
+    "Element interface: operation querySelectorAll(DOMString)",
+    "Element interface: operation remove()",
+    "Element interface: operation removeAttribute(DOMString)",
+    "Element interface: operation removeAttributeNS(DOMString?, DOMString)",
+    "Element interface: operation removeAttributeNode(Attr)",
+    "Element interface: operation replaceChildren((Node or DOMString)...)",
+    "Element interface: operation replaceWith((Node or DOMString)...)",
+    "Element interface: operation requestFullscreen(optional FullscreenOptions)",
+    "Element interface: operation setAttribute(DOMString, (TrustedType or DOMString))",
+    "Element interface: operation setAttributeNS(DOMString?, DOMString, (TrustedType or DOMString))",
+    "Element interface: operation setAttributeNode(Attr)",
+    "Element interface: operation setAttributeNodeNS(Attr)",
+    "Element interface: operation toggleAttribute(DOMString, optional boolean)",
+    "Element interface: operation webkitMatchesSelector(DOMString)",
+    "Event interface: document.createEvent(\"Event\") must have own property \"isTrusted\"",
+    "Event interface: new CustomEvent(\"foo\") must have own property \"isTrusted\"",
+    "Event interface: new Event(\"foo\") must have own property \"isTrusted\"",
+    "Event interface: operation composedPath()",
+    "Event interface: operation initEvent(DOMString, optional boolean, optional boolean)",
+    "Event interface: operation preventDefault()",
+    "Event interface: operation stopImmediatePropagation()",
+    "Event interface: operation stopPropagation()",
+    "EventTarget interface: operation addEventListener(DOMString, EventListener?, optional (AddEventListenerOptions or boolean))",
+    "EventTarget interface: operation dispatchEvent(Event)",
+    "EventTarget interface: operation removeEventListener(DOMString, EventListener?, optional (EventListenerOptions or boolean))",
+    "HTMLCollection interface: calling item(unsigned long) on document.body.children with too few arguments must throw TypeError",
+    "HTMLCollection interface: operation item(unsigned long)",
+    "HTMLCollection interface: operation namedItem(DOMString)",
+    "MutationObserver interface: operation disconnect()",
+    "MutationObserver interface: operation observe(Node, optional MutationObserverInit)",
+    "MutationObserver interface: operation takeRecords()",
+    "NamedNodeMap interface: operation getNamedItem(DOMString)",
+    "NamedNodeMap interface: operation getNamedItemNS(DOMString?, DOMString)",
+    "NamedNodeMap interface: operation item(unsigned long)",
+    "NamedNodeMap interface: operation removeNamedItem(DOMString)",
+    "NamedNodeMap interface: operation removeNamedItemNS(DOMString?, DOMString)",
+    "NamedNodeMap interface: operation setNamedItem(Attr)",
+    "NamedNodeMap interface: operation setNamedItemNS(Attr)",
+    "NodeFilter interface object name",
+    "NodeFilter interface: existence and properties of interface object",
+    "NodeIterator interface: operation detach()",
+    "NodeIterator interface: operation nextNode()",
+    "NodeIterator interface: operation previousNode()",
+    "NodeList interface: calling item(unsigned long) on document.querySelectorAll(\"script\") with too few arguments must throw TypeError",
+    "NodeList interface: iterable\u003cNode\u003e",
+    "NodeList interface: operation item(unsigned long)",
+    "NodeRange interface object length",
+    "NodeRange interface object name",
+    "NodeRange interface: attribute endContainer",
+    "NodeRange interface: attribute startContainer",
+    "NodeRange interface: existence and properties of interface object",
+    "NodeRange interface: existence and properties of interface prototype object",
+    "NodeRange interface: existence and properties of interface prototype object's \"constructor\" property",
+    "NodeRange interface: existence and properties of interface prototype object's @@unscopables property",
+    "ProcessingInstruction interface object length",
+    "ProcessingInstruction interface: calling getAttribute(DOMString) on xmlDoc.createProcessingInstruction(\"abc\", \"def\") with too few arguments must throw TypeError",
+    "ProcessingInstruction interface: calling hasAttribute(DOMString) on xmlDoc.createProcessingInstruction(\"abc\", \"def\") with too few arguments must throw TypeError",
+    "ProcessingInstruction interface: calling removeAttribute(DOMString) on xmlDoc.createProcessingInstruction(\"abc\", \"def\") with too few arguments must throw TypeError",
+    "ProcessingInstruction interface: calling setAttribute(DOMString, DOMString) on xmlDoc.createProcessingInstruction(\"abc\", \"def\") with too few arguments must throw TypeError",
+    "ProcessingInstruction interface: calling toggleAttribute(DOMString, optional boolean) on xmlDoc.createProcessingInstruction(\"abc\", \"def\") with too few arguments must throw TypeError",
+    "ProcessingInstruction interface: operation getAttribute(DOMString)",
+    "ProcessingInstruction interface: operation getAttributeNames()",
+    "ProcessingInstruction interface: operation hasAttribute(DOMString)",
+    "ProcessingInstruction interface: operation hasAttributes()",
+    "ProcessingInstruction interface: operation removeAttribute(DOMString)",
+    "ProcessingInstruction interface: operation setAttribute(DOMString, DOMString)",
+    "ProcessingInstruction interface: operation toggleAttribute(DOMString, optional boolean)",
+    "ProcessingInstruction interface: xmlDoc.createProcessingInstruction(\"abc\", \"def\") must inherit property \"getAttribute(DOMString)\" with the proper type",
+    "ProcessingInstruction interface: xmlDoc.createProcessingInstruction(\"abc\", \"def\") must inherit property \"getAttributeNames()\" with the proper type",
+    "ProcessingInstruction interface: xmlDoc.createProcessingInstruction(\"abc\", \"def\") must inherit property \"hasAttribute(DOMString)\" with the proper type",
+    "ProcessingInstruction interface: xmlDoc.createProcessingInstruction(\"abc\", \"def\") must inherit property \"hasAttributes()\" with the proper type",
+    "ProcessingInstruction interface: xmlDoc.createProcessingInstruction(\"abc\", \"def\") must inherit property \"removeAttribute(DOMString)\" with the proper type",
+    "ProcessingInstruction interface: xmlDoc.createProcessingInstruction(\"abc\", \"def\") must inherit property \"setAttribute(DOMString, DOMString)\" with the proper type",
+    "ProcessingInstruction interface: xmlDoc.createProcessingInstruction(\"abc\", \"def\") must inherit property \"toggleAttribute(DOMString, optional boolean)\" with the proper type",
+    "Range interface: existence and properties of interface object",
+    "Range interface: existence and properties of interface prototype object",
+    "Range interface: operation cloneContents()",
+    "Range interface: operation cloneRange()",
+    "Range interface: operation collapse(optional boolean)",
+    "Range interface: operation compareBoundaryPoints(unsigned short, Range)",
+    "Range interface: operation comparePoint(Node, unsigned long)",
+    "Range interface: operation deleteContents()",
+    "Range interface: operation detach()",
+    "Range interface: operation extractContents()",
+    "Range interface: operation insertNode(Node)",
+    "Range interface: operation intersectsNode(Node)",
+    "Range interface: operation isPointInRange(Node, unsigned long)",
+    "Range interface: operation selectNode(Node)",
+    "Range interface: operation selectNodeContents(Node)",
+    "Range interface: operation setEnd(Node, unsigned long)",
+    "Range interface: operation setEndAfter(Node)",
+    "Range interface: operation setEndBefore(Node)",
+    "Range interface: operation setStart(Node, unsigned long)",
+    "Range interface: operation setStartAfter(Node)",
+    "Range interface: operation setStartBefore(Node)",
+    "Range interface: operation surroundContents(Node)",
+    "Range interface: stringifier",
+    "ShadowRoot interface: attribute customElementRegistry",
+    "ShadowRoot interface: attribute fullscreenElement",
+    "ShadowRoot interface: attribute onslotchange",
+    "StaticRange interface: existence and properties of interface object",
+    "StaticRange interface: existence and properties of interface prototype object",
+    "Stringification of document.createExpression(\"//*\")",
+    "Stringification of document.evaluate(\"//*\", document.body)",
+    "Text interface: operation splitText(unsigned long)",
+    "TreeWalker interface: operation firstChild()",
+    "TreeWalker interface: operation lastChild()",
+    "TreeWalker interface: operation nextNode()",
+    "TreeWalker interface: operation nextSibling()",
+    "TreeWalker interface: operation parentNode()",
+    "TreeWalker interface: operation previousNode()",
+    "TreeWalker interface: operation previousSibling()",
+    "XPathExpression interface object length",
+    "XPathExpression interface object name",
+    "XPathExpression interface: calling evaluate(Node, optional unsigned short, optional XPathResult?) on document.createExpression(\"//*\") with too few arguments must throw TypeError",
+    "XPathExpression interface: document.createExpression(\"//*\") must inherit property \"evaluate(Node, optional unsigned short, optional XPathResult?)\" with the proper type",
+    "XPathExpression interface: existence and properties of interface object",
+    "XPathExpression interface: existence and properties of interface prototype object",
+    "XPathExpression interface: existence and properties of interface prototype object's \"constructor\" property",
+    "XPathExpression interface: existence and properties of interface prototype object's @@unscopables property",
+    "XPathExpression interface: operation evaluate(Node, optional unsigned short, optional XPathResult?)",
+    "XPathExpression must be primary interface of document.createExpression(\"//*\")",
+    "XPathResult interface object length",
+    "XPathResult interface object name",
+    "XPathResult interface: attribute booleanValue",
+    "XPathResult interface: attribute invalidIteratorState",
+    "XPathResult interface: attribute numberValue",
+    "XPathResult interface: attribute resultType",
+    "XPathResult interface: attribute singleNodeValue",
+    "XPathResult interface: attribute snapshotLength",
+    "XPathResult interface: attribute stringValue",
+    "XPathResult interface: calling snapshotItem(unsigned long) on document.evaluate(\"//*\", document.body) with too few arguments must throw TypeError",
+    "XPathResult interface: constant ANY_TYPE on interface object",
+    "XPathResult interface: constant ANY_TYPE on interface prototype object",
+    "XPathResult interface: constant ANY_UNORDERED_NODE_TYPE on interface object",
+    "XPathResult interface: constant ANY_UNORDERED_NODE_TYPE on interface prototype object",
+    "XPathResult interface: constant BOOLEAN_TYPE on interface object",
+    "XPathResult interface: constant BOOLEAN_TYPE on interface prototype object",
+    "XPathResult interface: constant FIRST_ORDERED_NODE_TYPE on interface object",
+    "XPathResult interface: constant FIRST_ORDERED_NODE_TYPE on interface prototype object",
+    "XPathResult interface: constant NUMBER_TYPE on interface object",
+    "XPathResult interface: constant NUMBER_TYPE on interface prototype object",
+    "XPathResult interface: constant ORDERED_NODE_ITERATOR_TYPE on interface object",
+    "XPathResult interface: constant ORDERED_NODE_ITERATOR_TYPE on interface prototype object",
+    "XPathResult interface: constant ORDERED_NODE_SNAPSHOT_TYPE on interface object",
+    "XPathResult interface: constant ORDERED_NODE_SNAPSHOT_TYPE on interface prototype object",
+    "XPathResult interface: constant STRING_TYPE on interface object",
+    "XPathResult interface: constant STRING_TYPE on interface prototype object",
+    "XPathResult interface: constant UNORDERED_NODE_ITERATOR_TYPE on interface object",
+    "XPathResult interface: constant UNORDERED_NODE_ITERATOR_TYPE on interface prototype object",
+    "XPathResult interface: constant UNORDERED_NODE_SNAPSHOT_TYPE on interface object",
+    "XPathResult interface: constant UNORDERED_NODE_SNAPSHOT_TYPE on interface prototype object",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"ANY_TYPE\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"ANY_UNORDERED_NODE_TYPE\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"BOOLEAN_TYPE\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"FIRST_ORDERED_NODE_TYPE\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"NUMBER_TYPE\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"ORDERED_NODE_ITERATOR_TYPE\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"ORDERED_NODE_SNAPSHOT_TYPE\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"STRING_TYPE\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"UNORDERED_NODE_ITERATOR_TYPE\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"UNORDERED_NODE_SNAPSHOT_TYPE\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"booleanValue\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"invalidIteratorState\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"iterateNext()\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"numberValue\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"resultType\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"singleNodeValue\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"snapshotItem(unsigned long)\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"snapshotLength\" with the proper type",
+    "XPathResult interface: document.evaluate(\"//*\", document.body) must inherit property \"stringValue\" with the proper type",
+    "XPathResult interface: existence and properties of interface object",
+    "XPathResult interface: existence and properties of interface prototype object",
+    "XPathResult interface: existence and properties of interface prototype object's \"constructor\" property",
+    "XPathResult interface: existence and properties of interface prototype object's @@unscopables property",
+    "XPathResult interface: operation iterateNext()",
+    "XPathResult interface: operation snapshotItem(unsigned long)",
+    "XPathResult must be primary interface of document.evaluate(\"//*\", document.body)",
+    "idl_test setup"
+   ]
+  },
+  "/dom/idlharness.window.html?include=Node": {
+   "fail": [
+    "Node interface: calling isDefaultNamespace(DOMString?) on document.createComment(\"abc\") with too few arguments must throw TypeError",
+    "Node interface: calling isDefaultNamespace(DOMString?) on document.createDocumentFragment() with too few arguments must throw TypeError",
+    "Node interface: calling isDefaultNamespace(DOMString?) on document.createTextNode(\"abc\") with too few arguments must throw TypeError",
+    "Node interface: calling isDefaultNamespace(DOMString?) on document.doctype with too few arguments must throw TypeError",
+    "Node interface: calling isDefaultNamespace(DOMString?) on element with too few arguments must throw TypeError",
+    "Node interface: calling isDefaultNamespace(DOMString?) on new Document() with too few arguments must throw TypeError",
+    "Node interface: calling isDefaultNamespace(DOMString?) on xmlDoc with too few arguments must throw TypeError",
+    "Node interface: calling isDefaultNamespace(DOMString?) on xmlDoc.createProcessingInstruction(\"abc\", \"def\") with too few arguments must throw TypeError",
+    "Node interface: calling lookupNamespaceURI(DOMString?) on document.createComment(\"abc\") with too few arguments must throw TypeError",
+    "Node interface: calling lookupNamespaceURI(DOMString?) on document.createDocumentFragment() with too few arguments must throw TypeError",
+    "Node interface: calling lookupNamespaceURI(DOMString?) on document.createTextNode(\"abc\") with too few arguments must throw TypeError",
+    "Node interface: calling lookupNamespaceURI(DOMString?) on document.doctype with too few arguments must throw TypeError",
+    "Node interface: calling lookupNamespaceURI(DOMString?) on element with too few arguments must throw TypeError",
+    "Node interface: calling lookupNamespaceURI(DOMString?) on new Document() with too few arguments must throw TypeError",
+    "Node interface: calling lookupNamespaceURI(DOMString?) on xmlDoc with too few arguments must throw TypeError",
+    "Node interface: calling lookupNamespaceURI(DOMString?) on xmlDoc.createProcessingInstruction(\"abc\", \"def\") with too few arguments must throw TypeError",
+    "Node interface: calling lookupPrefix(DOMString?) on document.createComment(\"abc\") with too few arguments must throw TypeError",
+    "Node interface: calling lookupPrefix(DOMString?) on document.createDocumentFragment() with too few arguments must throw TypeError",
+    "Node interface: calling lookupPrefix(DOMString?) on document.createTextNode(\"abc\") with too few arguments must throw TypeError",
+    "Node interface: calling lookupPrefix(DOMString?) on document.doctype with too few arguments must throw TypeError",
+    "Node interface: calling lookupPrefix(DOMString?) on document.querySelector(\"[id]\").attributes[0] with too few arguments must throw TypeError",
+    "Node interface: calling lookupPrefix(DOMString?) on element with too few arguments must throw TypeError",
+    "Node interface: calling lookupPrefix(DOMString?) on new Document() with too few arguments must throw TypeError",
+    "Node interface: calling lookupPrefix(DOMString?) on xmlDoc with too few arguments must throw TypeError",
+    "Node interface: calling lookupPrefix(DOMString?) on xmlDoc.createProcessingInstruction(\"abc\", \"def\") with too few arguments must throw TypeError",
+    "Node interface: operation appendChild(Node)",
+    "Node interface: operation cloneNode(optional boolean)",
+    "Node interface: operation compareDocumentPosition(Node)",
+    "Node interface: operation contains(Node?)",
+    "Node interface: operation getRootNode(optional GetRootNodeOptions)",
+    "Node interface: operation hasChildNodes()",
+    "Node interface: operation insertBefore(Node, Node?)",
+    "Node interface: operation isDefaultNamespace(DOMString?)",
+    "Node interface: operation isEqualNode(Node?)",
+    "Node interface: operation isSameNode(Node?)",
+    "Node interface: operation lookupNamespaceURI(DOMString?)",
+    "Node interface: operation lookupPrefix(DOMString?)",
+    "Node interface: operation normalize()",
+    "Node interface: operation removeChild(Node)",
+    "Node interface: operation replaceChild(Node, Node)",
+    "idl_test setup"
+   ]
+  },
+  "/dom/lists/DOMTokenList-coverage-for-attributes.html": {
+   "fail": [
+    "a.relList in http://www.w3.org/1998/Math/MathML namespace should be DOMTokenList.",
+    "a.relList in http://www.w3.org/2000/svg namespace should be DOMTokenList."
+   ]
+  },
+  "/dom/nodes/Attr-prefix-xhtml.xhtml": {
+   "fail": [
+    "Attr.prefix present"
+   ]
+  },
+  "/dom/nodes/CharacterData-surrogates.html": {
+   "fail": [
+    "Comment.deleteData() splitting and creating surrogate pairs",
+    "Comment.insertData() splitting and creating surrogate pairs",
+    "Comment.replaceData() splitting and creating surrogate pairs",
+    "Comment.substringData() splitting surrogate pairs",
+    "Text.deleteData() splitting and creating surrogate pairs",
+    "Text.insertData() splitting and creating surrogate pairs",
+    "Text.replaceData() splitting and creating surrogate pairs",
+    "Text.substringData() splitting surrogate pairs"
+   ]
+  },
+  "/dom/nodes/DOMImplementation-createDocument-no-browsing-context.html": {
+   "fail": [
+    "createHTMLDocument: proxied event handlers on body are null without a window"
+   ]
+  },
+  "/dom/nodes/DOMImplementation-createHTMLDocument.html": {
+   "fail": [
+    "createHTMLDocument test 0: \"\",\"\",\"\""
+   ]
+  },
+  "/dom/nodes/Document-adoptNode-DocumentFragment-with-host.window.html": {
+   "fail": [
+    "adoptNode() nested \u003ctemplate\u003e elements: all owner documents update",
+    "adoptNode() template.content into browsing-context document",
+    "adoptNode() template.content: adopts fragment + children, returns it"
+   ]
+  },
+  "/dom/nodes/Document-adoptNode.html": {
+   "fail": [
+    "Adopting an Element should adopt its Attr nodes.",
+    "Inserting an Element into another document should adopt its Attr nodes."
+   ]
+  },
+  "/dom/nodes/Document-base-url-not-live.window.html": {
+   "fail": [
+    "about:blank base URL is not live",
+    "about:srcdoc base URL is not live"
+   ]
+  },
+  "/dom/nodes/Document-cloneNode-about-base-url-relative.window.html": {
+   "fail": [
+    "A data: \u003cbase\u003e in an about:blank document and its clone falls back to the inherited base URL",
+    "A relative \u003cbase\u003e inserted into a shallow clone of an about:blank document resolves against the inherited base URL",
+    "Clone of an about:blank document with a relative \u003cbase\u003e"
+   ]
+  },
+  "/dom/nodes/Document-cloneNode-about-base-url.window.html": {
+   "fail": [
+    "Clone of an about:blank document after detaching the source",
+    "Clone of an about:blank document with a \u003cbase\u003e",
+    "Deep clone of an about:blank document",
+    "Shallow clone of an about:blank document"
+   ]
+  },
+  "/dom/nodes/Document-cloneNode-base-url-xml.window.html": {
+   "fail": [
+    "Clone of an XHTML document with a \u003cbase\u003e"
+   ]
+  },
+  "/dom/nodes/Document-cloneNode-base-url.window.html": {
+   "fail": [
+    "Clone of a createHTMLDocument() document with a \u003cbase\u003e",
+    "Inserting a \u003cbase\u003e into a shallow clone overrides the copied base URL",
+    "Shallow clone is unaffected by later mutation of the source",
+    "Shallow clone of a document with a \u003cbase\u003e",
+    "Shallow clone of a document with a relative \u003cbase\u003e",
+    "Shallow clone's base URL survives later mutation of the clone"
+   ]
+  },
+  "/dom/nodes/Document-cloneNode-srcdoc-base-url.window.html": {
+   "fail": [
+    "A data: \u003cbase\u003e in an about:srcdoc document and its clone falls back to the inherited base URL",
+    "A relative \u003cbase\u003e inserted into a shallow clone of an about:srcdoc document resolves against the inherited base URL",
+    "Clone of an about:srcdoc document with a relative \u003cbase\u003e"
+   ]
+  },
+  "/dom/nodes/Document-constructor-xml.xml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/Document-constructor.html": {
+   "fail": [
+    "new Document(): metadata"
+   ]
+  },
+  "/dom/nodes/Document-contentType/contentType/contenttype_bmp.html": {
+   "fail": [
+    "BMP document.contentType === 'image/bmp'"
+   ]
+  },
+  "/dom/nodes/Document-contentType/contentType/contenttype_css.html": {
+   "fail": [
+    "CSS document.contentType === 'text/css'"
+   ]
+  },
+  "/dom/nodes/Document-contentType/contentType/contenttype_gif.html": {
+   "fail": [
+    "GIF document.contentType === 'image/gif'"
+   ]
+  },
+  "/dom/nodes/Document-contentType/contentType/contenttype_javascripturi.html": {
+   "fail": [
+    "Javascript URI document.contentType === 'text/html'"
+   ]
+  },
+  "/dom/nodes/Document-contentType/contentType/contenttype_jpg.html": {
+   "fail": [
+    "JPG document.contentType === 'image/jpeg'"
+   ]
+  },
+  "/dom/nodes/Document-contentType/contentType/contenttype_png.html": {
+   "fail": [
+    "PNG document.contentType === 'image/png'"
+   ]
+  },
+  "/dom/nodes/Document-contentType/contentType/contenttype_txt.html": {
+   "fail": [
+    "TXT document.contentType === 'text/plain'"
+   ]
+  },
+  "/dom/nodes/Document-contentType/contentType/contenttype_xml.html": {
+   "fail": [
+    "XML document.contentType === 'application/xml'"
+   ]
+  },
+  "/dom/nodes/Document-createCDATASection-xhtml.xhtml": {
+   "fail": [
+    "Creating a CDATA section containing the string \"]]\u003e\" must throw",
+    "createCDATASection(\"-b\")",
+    "createCDATASection(\"\\v\")",
+    "createCDATASection(\"a -- b\")",
+    "createCDATASection(\"a-\")",
+    "createCDATASection(null)",
+    "createCDATASection(undefined)"
+   ]
+  },
+  "/dom/nodes/Document-createElement-namespace.html": {
+   "fail_others": true,
+   "pass": [
+    "Created element's namespace in bare_mathml.html",
+    "Created element's namespace in bare_svg.html",
+    "Created element's namespace in bare_xhtml.html",
+    "Created element's namespace in created HTML document",
+    "Created element's namespace in created HTML document by DOMParser ('text/html')",
+    "Created element's namespace in created MathML document",
+    "Created element's namespace in created SVG document",
+    "Created element's namespace in created SVG document by DOMParser ('image/svg+xml')",
+    "Created element's namespace in created XHTML document",
+    "Created element's namespace in created XHTML document by DOMParser ('application/xhtml+xml')",
+    "Created element's namespace in created XML document",
+    "Created element's namespace in created XML document by DOMParser ('application/xml')",
+    "Created element's namespace in created XML document by DOMParser ('text/xml')",
+    "Created element's namespace in current document",
+    "Created element's namespace in empty.html",
+    "Created element's namespace in mathml.html",
+    "Created element's namespace in minimal_html.html",
+    "Created element's namespace in svg.html",
+    "Created element's namespace in xhtml.html",
+    "Created element's namespace in xhtml_ns_changed.html",
+    "Created element's namespace in xhtml_ns_removed.html"
+   ]
+  },
+  "/dom/nodes/Document-createElement.html": {
+   "fail_others": true,
+   "pass": [
+    "createElement(\"\") in HTML document",
+    "createElement(\"-foo\") in HTML document",
+    "createElement(\".foo\") in HTML document",
+    "createElement(\"1:foo\") in HTML document",
+    "createElement(\"1foo\") in HTML document",
+    "createElement(\":\") in HTML document",
+    "createElement(\":foo\") in HTML document",
+    "createElement(\"\u003cfoo\") in HTML document",
+    "createElement(\"\u003cfoo\u003e\") in HTML document",
+    "createElement(\"FOO\") in HTML document",
+    "createElement(\"\\ufffffoo\") in HTML document",
+    "createElement(\"f1oo\") in HTML document",
+    "createElement(\"f::oo\") in HTML document",
+    "createElement(\"f::oo:\") in HTML document",
+    "createElement(\"f:o:o\") in HTML document",
+    "createElement(\"f:oo\") in HTML document",
+    "createElement(\"f\u003coo\") in HTML document",
+    "createElement(\"f\\uffffoo\") in HTML document",
+    "createElement(\"fo o\") in HTML document",
+    "createElement(\"foo\") in HTML document",
+    "createElement(\"foo1\") in HTML document",
+    "createElement(\"foo:\") in HTML document",
+    "createElement(\"foo:0\") in HTML document",
+    "createElement(\"foo:_\") in HTML document",
+    "createElement(\"foo:fooெ\") in HTML document",
+    "createElement(\"foo:ெ\") in HTML document",
+    "createElement(\"foo\u003e\") in HTML document",
+    "createElement(\"foo\\uffff\") in HTML document",
+    "createElement(\"foo}\") in HTML document",
+    "createElement(\"fooெ\") in HTML document",
+    "createElement(\"fooெ:foo\") in HTML document",
+    "createElement(\"f}oo\") in HTML document",
+    "createElement(\"fெ\") in HTML document",
+    "createElement(\"marK\") in HTML document",
+    "createElement(\"math\") in HTML document",
+    "createElement(\"svg\") in HTML document",
+    "createElement(\"xml\") in HTML document",
+    "createElement(\"xml:foo\") in HTML document",
+    "createElement(\"xmlfoo\") in HTML document",
+    "createElement(\"xmlfoo:bar\") in HTML document",
+    "createElement(\"xmlns\") in HTML document",
+    "createElement(\"xmlns:foo\") in HTML document",
+    "createElement(\"}foo\") in HTML document",
+    "createElement(\"İnput\") in HTML document",
+    "createElement(\"ınput\") in HTML document",
+    "createElement(\"̀\") in HTML document",
+    "createElement(\"̀foo\") in HTML document",
+    "createElement(null) in HTML document",
+    "createElement(undefined) in HTML document"
+   ]
+  },
+  "/dom/nodes/Document-createElementNS.html": {
+   "fail_others": true,
+   "pass": [
+    "Lower-case HTML element with a prefix",
+    "Lower-case HTML element without a prefix",
+    "Lower-case non-HTML element with a prefix",
+    "Lower-case non-HTML element without a prefix",
+    "Upper-case HTML element with a prefix",
+    "Upper-case HTML element without a prefix",
+    "Upper-case non-HTML element with a prefix",
+    "Upper-case non-HTML element without a prefix",
+    "createElementNS test in HTML document: \"\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"\",\"f:oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"\",null,null",
+    "createElementNS test in HTML document: \"/\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"/\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"/\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"/\",\"f1oo\",null",
+    "createElementNS test in HTML document: \"/\",\"f:oo\",null",
+    "createElementNS test in HTML document: \"/\",\"foo\",null",
+    "createElementNS test in HTML document: \"/\",\"foo1\",null",
+    "createElementNS test in HTML document: \"/\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"/\",\"xml\",null",
+    "createElementNS test in HTML document: \"/\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"/\",\"xmlfoo\",null",
+    "createElementNS test in HTML document: \"/\",\"xmlfoo:bar\",null",
+    "createElementNS test in HTML document: \"/\",\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"/\",\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"/\",null,null",
+    "createElementNS test in HTML document: \"foo:\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"foo:\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"foo:\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"foo:\",\"f1oo\",null",
+    "createElementNS test in HTML document: \"foo:\",\"f:oo\",null",
+    "createElementNS test in HTML document: \"foo:\",\"foo\",null",
+    "createElementNS test in HTML document: \"foo:\",\"foo1\",null",
+    "createElementNS test in HTML document: \"foo:\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"foo:\",\"xml\",null",
+    "createElementNS test in HTML document: \"foo:\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"foo:\",\"xmlfoo\",null",
+    "createElementNS test in HTML document: \"foo:\",\"xmlfoo:bar\",null",
+    "createElementNS test in HTML document: \"foo:\",\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"foo:\",\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"foo:\",null,null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"-foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\".foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"0:a\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"\u003cfoo\u003e\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"XML:foo\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"XMLNS\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"XMLNS:foo\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"_:_\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"_:h0\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"_:test\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"a-b:c\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"a.b:c\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"a:0\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"a:_\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"a:aெ\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"a:̀\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"a:;\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"a:ெ\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"aெ:a\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"f1oo\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"f::oo\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"f:o:o\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"f:oo\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"fo\u003co\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"foo\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"foo1\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"l_:_\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:!\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:#\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:$\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:%\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:\u0026\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:'\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:(\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:)\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:*\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:+\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:,\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:/\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:;\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:\u003c\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:=\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:\u003e\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:@\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:[\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:\\\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:\\\\\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:]\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:^\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:`\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:a \",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:{\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:}\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"namespaceURI:~\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"ns0:test\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"ns:_0\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"ns:a0\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"prefix::local\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"test:xmlns\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"xml\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"xml:test\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"xmlfoo\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"xmlfoo:bar\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"xmlns:test\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://example.com/\",\"̀:a\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\";:a\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",\"ெ:a\",null",
+    "createElementNS test in HTML document: \"http://example.com/\",null,null",
+    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"f1oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"f:oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"foo1\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"foo:xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"xml\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"xmlfoo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"xmlfoo:bar\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"xmlns\",null",
+    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",\"xmlns:foo\",null",
+    "createElementNS test in HTML document: \"http://www.w3.org/2000/xmlns/\",null,\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"f1oo\",null",
+    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"f:oo\",null",
+    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"foo\",null",
+    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"foo1\",null",
+    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"xml\",null",
+    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"xml:foo\",null",
+    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"xmlfoo\",null",
+    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"xmlfoo:bar\",null",
+    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespace\",null,null",
+    "createElementNS test in HTML document: \"http://www.w3.org/XML/1998/namespaces\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: \"http://www.w3.org/xml/1998/namespace\",\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: null,\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: null,\"-foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: null,\".foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: null,\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: null,\":\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: null,\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: null,\"\u003cfoo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: null,\"\u003cfoo\u003e\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: null,\"\\ufffffoo\",null",
+    "createElementNS test in HTML document: null,\"^^\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: null,\"f1oo\",null",
+    "createElementNS test in HTML document: null,\"f:o:o\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: null,\"f:oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: null,\"f\u003coo\",null",
+    "createElementNS test in HTML document: null,\"f\\uffffoo\",null",
+    "createElementNS test in HTML document: null,\"fo o\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: null,\"foo\",null",
+    "createElementNS test in HTML document: null,\"foo1\",null",
+    "createElementNS test in HTML document: null,\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: null,\"foo\u003e\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: null,\"foo\\uffff\",null",
+    "createElementNS test in HTML document: null,\"foo}\",null",
+    "createElementNS test in HTML document: null,\"f}oo\",null",
+    "createElementNS test in HTML document: null,\"null:xml\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: null,\"xml\",null",
+    "createElementNS test in HTML document: null,\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: null,\"xmlfoo\",null",
+    "createElementNS test in HTML document: null,\"xmlfoo:bar\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: null,\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: null,\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: null,\"}foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: null,\";foo\",null",
+    "createElementNS test in HTML document: null,\"ெfoo\",null",
+    "createElementNS test in HTML document: null,null,null",
+    "createElementNS test in HTML document: null,undefined,null",
+    "createElementNS test in HTML document: undefined,\"\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: undefined,\"1foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: undefined,\":foo\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: undefined,\"f1oo\",null",
+    "createElementNS test in HTML document: undefined,\"f::oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: undefined,\"f:oo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: undefined,\"foo\",null",
+    "createElementNS test in HTML document: undefined,\"foo1\",null",
+    "createElementNS test in HTML document: undefined,\"foo:\",\"INVALID_CHARACTER_ERR\"",
+    "createElementNS test in HTML document: undefined,\"xml\",null",
+    "createElementNS test in HTML document: undefined,\"xml:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: undefined,\"xmlfoo\",null",
+    "createElementNS test in HTML document: undefined,\"xmlfoo:bar\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: undefined,\"xmlns\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: undefined,\"xmlns:foo\",\"NAMESPACE_ERR\"",
+    "createElementNS test in HTML document: undefined,null,null",
+    "createElementNS test in HTML document: undefined,undefined,null",
+    "empty string namespace",
+    "null namespace",
+    "undefined namespace"
+   ]
+  },
+  "/dom/nodes/Document-createEvent.https.html": {
+   "fail": [
+    "DEVICEMOTIONEVENT should be an alias for DeviceMotionEvent.",
+    "DEVICEORIENTATIONEVENT should be an alias for DeviceOrientationEvent.",
+    "DeviceMotionEvent should be an alias for DeviceMotionEvent.",
+    "DeviceOrientationEvent should be an alias for DeviceOrientationEvent.",
+    "Should throw NOT_SUPPORTED_ERR for non-legacy event interface \"ErrorEvent\"",
+    "Should throw NOT_SUPPORTED_ERR for non-legacy event interface \"PageTransitionEvent\"",
+    "Should throw NOT_SUPPORTED_ERR for non-legacy event interface \"PointerEvent\"",
+    "Should throw NOT_SUPPORTED_ERR for non-legacy event interface \"PopStateEvent\"",
+    "Should throw NOT_SUPPORTED_ERR for non-legacy event interface \"ProgressEvent\"",
+    "Should throw NOT_SUPPORTED_ERR for non-legacy event interface \"WheelEvent\"",
+    "Should throw NOT_SUPPORTED_ERR for unrecognized arguments",
+    "TEXTEVENT should be an alias for TextEvent.",
+    "TOUCHEVENT should be an alias for TouchEvent.",
+    "TextEvent should be an alias for TextEvent.",
+    "TouchEvent should be an alias for TouchEvent.",
+    "createEvent('DEVICEMOTIONEVENT') should be initialized correctly.",
+    "createEvent('DEVICEORIENTATIONEVENT') should be initialized correctly.",
+    "createEvent('DeviceMotionEvent') should be initialized correctly.",
+    "createEvent('DeviceOrientationEvent') should be initialized correctly.",
+    "createEvent('TOUCHEVENT') should be initialized correctly.",
+    "createEvent('TouchEvent') should be initialized correctly.",
+    "createEvent('devicemotionevent') should be initialized correctly.",
+    "createEvent('deviceorientationevent') should be initialized correctly.",
+    "createEvent('touchevent') should be initialized correctly.",
+    "devicemotionevent should be an alias for DeviceMotionEvent.",
+    "deviceorientationevent should be an alias for DeviceOrientationEvent.",
+    "textevent should be an alias for TextEvent.",
+    "touchevent should be an alias for TouchEvent."
+   ]
+  },
+  "/dom/nodes/Document-createProcessingInstruction-xhtml.xhtml": {
+   "status": "TIMEOUT"
+  },
+  "/dom/nodes/Document-createProcessingInstruction.html": {
+   "fail": [
+    "Should throw an INVALID_CHARACTER_ERR for target \"\\ufffe\" and data \"x\".",
+    "Should throw an INVALID_CHARACTER_ERR for target \"\\uffff\" and data \"x\".",
+    "Should throw an INVALID_CHARACTER_ERR for target \";\" and data \"x\".",
+    "Should throw an INVALID_CHARACTER_ERR for target \" \" and data \"x\".",
+    "Should throw an INVALID_CHARACTER_ERR for target \"�\" and data \"x\".",
+    "Should throw an INVALID_CHARACTER_ERR for target \"󰀀\" and data \"x\".",
+    "Should throw an INVALID_CHARACTER_ERR for target \"􏿿\" and data \"x\"."
+   ]
+  },
+  "/dom/nodes/Document-getElementsByTagName-xhtml.xhtml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/Document-getElementsByTagName.html": {
+   "fail": [
+    "Shouldn't be able to set unsigned properties on a HTMLCollection (strict mode)",
+    "hasOwnProperty, getOwnPropertyDescriptor, getOwnPropertyNames"
+   ]
+  },
+  "/dom/nodes/Document-importNode.html": {
+   "fail": [
+    "Import an Attr node with namespace/prefix correctly."
+   ]
+  },
+  "/dom/nodes/Document-insertion-mutated-in-unload.https.html": {
+   "fail": [
+    "Document after() when an unload handler appends an element to the document",
+    "Document append() when an unload handler appends an element to the document",
+    "Document appendChild() when an unload handler appends an element to the document",
+    "Document before() when an unload handler appends an element to the document",
+    "Document insertBefore() when an unload handler appends an element to the document",
+    "Document insertBefore() with a null child when an unload handler appends an element to the document",
+    "Document prepend() when an unload handler appends an element to the document",
+    "Document replaceChildren() when an unload handler appends an element to the document"
+   ]
+  },
+  "/dom/nodes/Element-childElement-null-xhtml.xhtml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/Element-childElementCount-dynamic-add-xhtml.xhtml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/Element-childElementCount-dynamic-remove-xhtml.xhtml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/Element-childElementCount-nochild-xhtml.xhtml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/Element-childElementCount-xhtml.xhtml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/Element-children.html": {
+   "fail": [
+    "HTMLCollection edge cases 1"
+   ]
+  },
+  "/dom/nodes/Element-classlist.html": {
+   "fail": [
+    "classList.replace(\" \", \"\") with attribute value null (HTML node)",
+    "classList.replace(\" \", \"\") with attribute value null (MathML node)",
+    "classList.replace(\" \", \"\") with attribute value null (XHTML node)",
+    "classList.replace(\" \", \"\") with attribute value null (XML node with null namespace)",
+    "classList.replace(\" \", \"\") with attribute value null (foo node)"
+   ]
+  },
+  "/dom/nodes/Element-closest.html": {
+   "fail": [
+    "Element.closest with context node 'test11' and selector ':invalid'"
+   ]
+  },
+  "/dom/nodes/Element-firstElementChild-entity-xhtml.xhtml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/Element-firstElementChild-namespace-xhtml.xhtml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/Element-firstElementChild-xhtml.xhtml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/Element-getElementsByTagName-change-document-HTMLNess.html": {
+   "fail": [
+    "Element-getElementsByTagName-change-document-HTMLNess"
+   ]
+  },
+  "/dom/nodes/Element-getElementsByTagName.html": {
+   "fail": [
+    "Shouldn't be able to set unsigned properties on a HTMLCollection (strict mode)",
+    "hasOwnProperty, getOwnPropertyDescriptor, getOwnPropertyNames"
+   ]
+  },
+  "/dom/nodes/Element-lastElementChild-xhtml.xhtml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/Element-matches.html": {
+   "fail": [
+    "DIV Element.matches no parameter",
+    "Detached Element.matches: Empty String: ",
+    "Detached Element.matches: Invalid ID: #",
+    "Detached Element.matches: Invalid [att=value] selector: [*=test]",
+    "Detached Element.matches: Invalid [att=value] selector: [*|*=test]",
+    "Detached Element.matches: Invalid [att=value] selector: [class= space unquoted ]",
+    "Detached Element.matches: Invalid character: (",
+    "Detached Element.matches: Invalid character: )",
+    "Detached Element.matches: Invalid character: \u003c",
+    "Detached Element.matches: Invalid character: \u003e",
+    "Detached Element.matches: Invalid character: [",
+    "Detached Element.matches: Invalid character: ]",
+    "Detached Element.matches: Invalid character: {",
+    "Detached Element.matches: Invalid character: }",
+    "Detached Element.matches: Invalid class: .",
+    "Detached Element.matches: Invalid class: ..test",
+    "Detached Element.matches: Invalid class: .5cm",
+    "Detached Element.matches: Invalid class: .bar.",
+    "Detached Element.matches: Invalid class: .foo..quux",
+    "Detached Element.matches: Invalid combinator: div % address, p",
+    "Detached Element.matches: Invalid combinator: div ++ address, p",
+    "Detached Element.matches: Invalid combinator: div ~~ address, p",
+    "Detached Element.matches: Invalid group of selectors: div,",
+    "Detached Element.matches: Invalid namespace: $|div",
+    "Detached Element.matches: Invalid namespace: ^|div",
+    "Detached Element.matches: Invalid pseudo-element: :: before",
+    "Detached Element.matches: Invalid pseudo-element: :::before",
+    "Detached Element.matches: Relative selector: \u003e*",
+    "Detached Element.matches: Undeclared namespace: :not(ns|div)",
+    "Detached Element.matches: Undeclared namespace: ns|div",
+    "Detached Element.matches: Unknown pseudo-class: :example",
+    "Detached Element.matches: Unknown pseudo-class: div:example",
+    "Detached Element.matches: Unknown pseudo-class: div:linkexample",
+    "Detached Element.matches: Unknown pseudo-element: ::example",
+    "Detached Element.matches: Unknown pseudo-element: div::example",
+    "In-document Element.matches: Empty String: ",
+    "In-document Element.matches: Invalid ID: #",
+    "In-document Element.matches: Invalid [att=value] selector: [*=test]",
+    "In-document Element.matches: Invalid [att=value] selector: [*|*=test]",
+    "In-document Element.matches: Invalid [att=value] selector: [class= space unquoted ]",
+    "In-document Element.matches: Invalid character: (",
+    "In-document Element.matches: Invalid character: )",
+    "In-document Element.matches: Invalid character: \u003c",
+    "In-document Element.matches: Invalid character: \u003e",
+    "In-document Element.matches: Invalid character: [",
+    "In-document Element.matches: Invalid character: ]",
+    "In-document Element.matches: Invalid character: {",
+    "In-document Element.matches: Invalid character: }",
+    "In-document Element.matches: Invalid class: .",
+    "In-document Element.matches: Invalid class: ..test",
+    "In-document Element.matches: Invalid class: .5cm",
+    "In-document Element.matches: Invalid class: .bar.",
+    "In-document Element.matches: Invalid class: .foo..quux",
+    "In-document Element.matches: Invalid combinator: div % address, p",
+    "In-document Element.matches: Invalid combinator: div ++ address, p",
+    "In-document Element.matches: Invalid combinator: div ~~ address, p",
+    "In-document Element.matches: Invalid group of selectors: div,",
+    "In-document Element.matches: Invalid namespace: $|div",
+    "In-document Element.matches: Invalid namespace: ^|div",
+    "In-document Element.matches: Invalid pseudo-element: :: before",
+    "In-document Element.matches: Invalid pseudo-element: :::before",
+    "In-document Element.matches: Relative selector: \u003e*",
+    "In-document Element.matches: Undeclared namespace: :not(ns|div)",
+    "In-document Element.matches: Undeclared namespace: ns|div",
+    "In-document Element.matches: Unknown pseudo-class: :example",
+    "In-document Element.matches: Unknown pseudo-class: div:example",
+    "In-document Element.matches: Unknown pseudo-class: div:linkexample",
+    "In-document Element.matches: Unknown pseudo-element: ::example",
+    "In-document Element.matches: Unknown pseudo-element: div::example"
+   ]
+  },
+  "/dom/nodes/Element-nextElementSibling-xhtml.xhtml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/Element-previousElementSibling-xhtml.xhtml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/Element-setAttributeNodeNS.html": {
+   "fail": [
+    "Replacing an attribute prefix preserves name lookup order with namespacedFirst=false",
+    "Replacing an attribute prefix preserves name lookup order with namespacedFirst=true",
+    "Replacing an attribute prefix preserves other attributes with the old qualified name"
+   ]
+  },
+  "/dom/nodes/Element-siblingElement-null-xhtml.xhtml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/Element-webkitMatchesSelector.html": {
+   "fail": [
+    "DIV Element.webkitMatchesSelector no parameter",
+    "Detached Element.webkitMatchesSelector: Empty String: ",
+    "Detached Element.webkitMatchesSelector: Invalid ID: #",
+    "Detached Element.webkitMatchesSelector: Invalid [att=value] selector: [*=test]",
+    "Detached Element.webkitMatchesSelector: Invalid [att=value] selector: [*|*=test]",
+    "Detached Element.webkitMatchesSelector: Invalid [att=value] selector: [class= space unquoted ]",
+    "Detached Element.webkitMatchesSelector: Invalid character: (",
+    "Detached Element.webkitMatchesSelector: Invalid character: )",
+    "Detached Element.webkitMatchesSelector: Invalid character: \u003c",
+    "Detached Element.webkitMatchesSelector: Invalid character: \u003e",
+    "Detached Element.webkitMatchesSelector: Invalid character: [",
+    "Detached Element.webkitMatchesSelector: Invalid character: ]",
+    "Detached Element.webkitMatchesSelector: Invalid character: {",
+    "Detached Element.webkitMatchesSelector: Invalid character: }",
+    "Detached Element.webkitMatchesSelector: Invalid class: .",
+    "Detached Element.webkitMatchesSelector: Invalid class: ..test",
+    "Detached Element.webkitMatchesSelector: Invalid class: .5cm",
+    "Detached Element.webkitMatchesSelector: Invalid class: .bar.",
+    "Detached Element.webkitMatchesSelector: Invalid class: .foo..quux",
+    "Detached Element.webkitMatchesSelector: Invalid combinator: div % address, p",
+    "Detached Element.webkitMatchesSelector: Invalid combinator: div ++ address, p",
+    "Detached Element.webkitMatchesSelector: Invalid combinator: div ~~ address, p",
+    "Detached Element.webkitMatchesSelector: Invalid group of selectors: div,",
+    "Detached Element.webkitMatchesSelector: Invalid namespace: $|div",
+    "Detached Element.webkitMatchesSelector: Invalid namespace: ^|div",
+    "Detached Element.webkitMatchesSelector: Invalid pseudo-element: :: before",
+    "Detached Element.webkitMatchesSelector: Invalid pseudo-element: :::before",
+    "Detached Element.webkitMatchesSelector: Relative selector: \u003e*",
+    "Detached Element.webkitMatchesSelector: Undeclared namespace: :not(ns|div)",
+    "Detached Element.webkitMatchesSelector: Undeclared namespace: ns|div",
+    "Detached Element.webkitMatchesSelector: Unknown pseudo-class: :example",
+    "Detached Element.webkitMatchesSelector: Unknown pseudo-class: div:example",
+    "Detached Element.webkitMatchesSelector: Unknown pseudo-class: div:linkexample",
+    "Detached Element.webkitMatchesSelector: Unknown pseudo-element: ::example",
+    "Detached Element.webkitMatchesSelector: Unknown pseudo-element: div::example",
+    "In-document Element.webkitMatchesSelector: Empty String: ",
+    "In-document Element.webkitMatchesSelector: Invalid ID: #",
+    "In-document Element.webkitMatchesSelector: Invalid [att=value] selector: [*=test]",
+    "In-document Element.webkitMatchesSelector: Invalid [att=value] selector: [*|*=test]",
+    "In-document Element.webkitMatchesSelector: Invalid [att=value] selector: [class= space unquoted ]",
+    "In-document Element.webkitMatchesSelector: Invalid character: (",
+    "In-document Element.webkitMatchesSelector: Invalid character: )",
+    "In-document Element.webkitMatchesSelector: Invalid character: \u003c",
+    "In-document Element.webkitMatchesSelector: Invalid character: \u003e",
+    "In-document Element.webkitMatchesSelector: Invalid character: [",
+    "In-document Element.webkitMatchesSelector: Invalid character: ]",
+    "In-document Element.webkitMatchesSelector: Invalid character: {",
+    "In-document Element.webkitMatchesSelector: Invalid character: }",
+    "In-document Element.webkitMatchesSelector: Invalid class: .",
+    "In-document Element.webkitMatchesSelector: Invalid class: ..test",
+    "In-document Element.webkitMatchesSelector: Invalid class: .5cm",
+    "In-document Element.webkitMatchesSelector: Invalid class: .bar.",
+    "In-document Element.webkitMatchesSelector: Invalid class: .foo..quux",
+    "In-document Element.webkitMatchesSelector: Invalid combinator: div % address, p",
+    "In-document Element.webkitMatchesSelector: Invalid combinator: div ++ address, p",
+    "In-document Element.webkitMatchesSelector: Invalid combinator: div ~~ address, p",
+    "In-document Element.webkitMatchesSelector: Invalid group of selectors: div,",
+    "In-document Element.webkitMatchesSelector: Invalid namespace: $|div",
+    "In-document Element.webkitMatchesSelector: Invalid namespace: ^|div",
+    "In-document Element.webkitMatchesSelector: Invalid pseudo-element: :: before",
+    "In-document Element.webkitMatchesSelector: Invalid pseudo-element: :::before",
+    "In-document Element.webkitMatchesSelector: Relative selector: \u003e*",
+    "In-document Element.webkitMatchesSelector: Undeclared namespace: :not(ns|div)",
+    "In-document Element.webkitMatchesSelector: Undeclared namespace: ns|div",
+    "In-document Element.webkitMatchesSelector: Unknown pseudo-class: :example",
+    "In-document Element.webkitMatchesSelector: Unknown pseudo-class: div:example",
+    "In-document Element.webkitMatchesSelector: Unknown pseudo-class: div:linkexample",
+    "In-document Element.webkitMatchesSelector: Unknown pseudo-element: ::example",
+    "In-document Element.webkitMatchesSelector: Unknown pseudo-element: div::example"
+   ]
+  },
+  "/dom/nodes/MutationObserver-childList.html": {
+   "fail": [
+    "childList Node.replaceChild: internal replacement mutation",
+    "childList Node.replaceChild: self internal replacement mutation"
+   ]
+  },
+  "/dom/nodes/MutationObserver-cross-realm-callback-report-exception.html": {
+   "fail": [
+    "MutationObserver reports the exception from its callback in the callback's global object"
+   ]
+  },
+  "/dom/nodes/MutationObserver-document.html": {
+   "fail": [
+    "parser insertion mutations",
+    "parser script insertion mutation",
+    "removal of parent during parsing"
+   ]
+  },
+  "/dom/nodes/MutationObserver-textContent.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/nodes/MutationObserver-transient-registered-observers.window.html": {
+   "fail": [
+    "A removed subtree is no longer observed after mutation observers are notified, even if no record was queued",
+    "A removed subtree is no longer observed after mutation observers are notified, even if the callback was not invoked",
+    "A subtree removed from a removed subtree is no longer observed after mutation observers are notified",
+    "Removing a node from an observed subtree queues the mutation observer microtask",
+    "Removing a text node from an observed subtree queues the mutation observer microtask",
+    "observe() stops observing subtrees removed from a removed subtree"
+   ]
+  },
+  "/dom/nodes/MutationObserver-xml-parser.xhtml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/Node-appendChild.html": {
+   "fail": [
+    "Adopting a non-orphan"
+   ]
+  },
+  "/dom/nodes/Node-baseURI.html": {
+   "fail": [
+    "For attributes in elements belonging to document fragments in document, baseURI should be document URL",
+    "For attributes in elements belonging to document fragments, baseURI should be document URL",
+    "For attributes in elements belonging to document, baseURI should be document URL",
+    "For attributes in elements unassigned to document, baseURI should be document URL",
+    "For attributes unassigned to element, baseURI should be document URL"
+   ]
+  },
+  "/dom/nodes/Node-cloneNode-document-allow-declarative-shadow-roots.window.html": {
+   "fail": [
+    "cloneNode() and document's allow declarative shadow roots"
+   ]
+  },
+  "/dom/nodes/Node-contains-xml.xml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/Node-isConnected.html": {
+   "fail": [
+    "Test with iframes"
+   ]
+  },
+  "/dom/nodes/Node-isEqualNode-xhtml.xhtml": {
+   "status": "TIMEOUT"
+  },
+  "/dom/nodes/Node-isSameNode.html": {
+   "fail": [
+    "attributes should be compared on reference"
+   ]
+  },
+  "/dom/nodes/Node-lookupNamespaceURI.html": {
+   "fail": [
+    "Connected Attr has namespace URI matching \"xml\"",
+    "Connected Attr no namespace URI matching \"xmlns\"",
+    "Disconnected Attr has no namespace URI matching \"xml\"",
+    "Disconnected Attr has no namespace URI matching \"xmlns\""
+   ]
+  },
+  "/dom/nodes/Node-lookupPrefix.xhtml": {
+   "fail": [
+    "Node.lookupPrefix",
+    "Node.lookupPrefix 10",
+    "Node.lookupPrefix 5",
+    "Node.lookupPrefix 6",
+    "Node.lookupPrefix 7",
+    "Node.lookupPrefix 8",
+    "Node.lookupPrefix 9"
+   ]
+  },
+  "/dom/nodes/Node-mutation-adoptNode.html": {
+   "fail": [
+    "Adopting an element into a different document update's the element's owner doc as well as the owner docs of it's attributes"
+   ]
+  },
+  "/dom/nodes/Node-nodeName-xhtml.xhtml": {
+   "fail": [
+    "For Element nodes, nodeName should return the same as tagName."
+   ]
+  },
+  "/dom/nodes/Node-normalize.html": {
+   "fail": [
+    "normalize() appends each nonempty text sibling's data immediately before removing it",
+    "normalize() removes a trailing empty text node without changing the preceding text node"
+   ]
+  },
+  "/dom/nodes/Node-removeChild.html": {
+   "fail": [
+    "Calling removeChild on a comment from a frame document with no children should throw NOT_FOUND_ERR.",
+    "Calling removeChild on a element from a frame document with no children should throw NOT_FOUND_ERR.",
+    "Calling removeChild on a text from a frame document with no children should throw NOT_FOUND_ERR.",
+    "Passing a non-detached comment from a frame document to removeChild should not affect it.",
+    "Passing a non-detached element from a frame document to removeChild should not affect it.",
+    "Passing a non-detached text from a frame document to removeChild should not affect it."
+   ]
+  },
+  "/dom/nodes/Node-textContent.html": {
+   "fail": [
+    "DocumentFragment with children set to undefined",
+    "DocumentFragment with descendants set to undefined",
+    "DocumentFragment with empty text node as child set to undefined",
+    "DocumentFragment without children set to undefined",
+    "Element with children set to undefined",
+    "Element with descendants set to undefined",
+    "Element with empty text node as child set to undefined",
+    "Element without children set to undefined"
+   ]
+  },
+  "/dom/nodes/ParentNode-querySelector-All-xht.xht": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/ParentNode-querySelector-All.html": {
+   "fail": [
+    "Detached Element.querySelector no parameter",
+    "Detached Element.querySelector: Empty String: ",
+    "Detached Element.querySelector: Invalid ID: #",
+    "Detached Element.querySelector: Invalid [att=value] selector: [*=test]",
+    "Detached Element.querySelector: Invalid [att=value] selector: [*|*=test]",
+    "Detached Element.querySelector: Invalid [att=value] selector: [class= space unquoted ]",
+    "Detached Element.querySelector: Invalid character: (",
+    "Detached Element.querySelector: Invalid character: )",
+    "Detached Element.querySelector: Invalid character: \u003c",
+    "Detached Element.querySelector: Invalid character: \u003e",
+    "Detached Element.querySelector: Invalid character: [",
+    "Detached Element.querySelector: Invalid character: ]",
+    "Detached Element.querySelector: Invalid character: {",
+    "Detached Element.querySelector: Invalid character: }",
+    "Detached Element.querySelector: Invalid class: .",
+    "Detached Element.querySelector: Invalid class: ..test",
+    "Detached Element.querySelector: Invalid class: .5cm",
+    "Detached Element.querySelector: Invalid class: .bar.",
+    "Detached Element.querySelector: Invalid class: .foo..quux",
+    "Detached Element.querySelector: Invalid combinator: div % address, p",
+    "Detached Element.querySelector: Invalid combinator: div ++ address, p",
+    "Detached Element.querySelector: Invalid combinator: div ~~ address, p",
+    "Detached Element.querySelector: Invalid group of selectors: div,",
+    "Detached Element.querySelector: Invalid namespace: $|div",
+    "Detached Element.querySelector: Invalid namespace: ^|div",
+    "Detached Element.querySelector: Invalid pseudo-element: :: before",
+    "Detached Element.querySelector: Invalid pseudo-element: :::before",
+    "Detached Element.querySelector: Relative selector: \u003e*",
+    "Detached Element.querySelector: Slotted selector (no matching closing paren): ::slotted(foo",
+    "Detached Element.querySelector: Slotted selector: ::slotted(foo)",
+    "Detached Element.querySelector: Undeclared namespace: :not(ns|div)",
+    "Detached Element.querySelector: Undeclared namespace: ns|div",
+    "Detached Element.querySelector: Unknown pseudo-class: :example",
+    "Detached Element.querySelector: Unknown pseudo-class: div:example",
+    "Detached Element.querySelector: Unknown pseudo-class: div:linkexample",
+    "Detached Element.querySelector: Unknown pseudo-element: ::example",
+    "Detached Element.querySelector: Unknown pseudo-element: div::example",
+    "Detached Element.querySelectorAll no parameter",
+    "Detached Element.querySelectorAll returns NodeList instance",
+    "Detached Element.querySelectorAll: Empty String: ",
+    "Detached Element.querySelectorAll: Invalid ID: #",
+    "Detached Element.querySelectorAll: Invalid [att=value] selector: [*=test]",
+    "Detached Element.querySelectorAll: Invalid [att=value] selector: [*|*=test]",
+    "Detached Element.querySelectorAll: Invalid [att=value] selector: [class= space unquoted ]",
+    "Detached Element.querySelectorAll: Invalid character: (",
+    "Detached Element.querySelectorAll: Invalid character: )",
+    "Detached Element.querySelectorAll: Invalid character: \u003c",
+    "Detached Element.querySelectorAll: Invalid character: \u003e",
+    "Detached Element.querySelectorAll: Invalid character: [",
+    "Detached Element.querySelectorAll: Invalid character: ]",
+    "Detached Element.querySelectorAll: Invalid character: {",
+    "Detached Element.querySelectorAll: Invalid character: }",
+    "Detached Element.querySelectorAll: Invalid class: .",
+    "Detached Element.querySelectorAll: Invalid class: ..test",
+    "Detached Element.querySelectorAll: Invalid class: .5cm",
+    "Detached Element.querySelectorAll: Invalid class: .bar.",
+    "Detached Element.querySelectorAll: Invalid class: .foo..quux",
+    "Detached Element.querySelectorAll: Invalid combinator: div % address, p",
+    "Detached Element.querySelectorAll: Invalid combinator: div ++ address, p",
+    "Detached Element.querySelectorAll: Invalid combinator: div ~~ address, p",
+    "Detached Element.querySelectorAll: Invalid group of selectors: div,",
+    "Detached Element.querySelectorAll: Invalid namespace: $|div",
+    "Detached Element.querySelectorAll: Invalid namespace: ^|div",
+    "Detached Element.querySelectorAll: Invalid pseudo-element: :: before",
+    "Detached Element.querySelectorAll: Invalid pseudo-element: :::before",
+    "Detached Element.querySelectorAll: Relative selector: \u003e*",
+    "Detached Element.querySelectorAll: Slotted selector (no matching closing paren): ::slotted(foo",
+    "Detached Element.querySelectorAll: Slotted selector: ::slotted(foo)",
+    "Detached Element.querySelectorAll: Undeclared namespace: :not(ns|div)",
+    "Detached Element.querySelectorAll: Undeclared namespace: ns|div",
+    "Detached Element.querySelectorAll: Unknown pseudo-class: :example",
+    "Detached Element.querySelectorAll: Unknown pseudo-class: div:example",
+    "Detached Element.querySelectorAll: Unknown pseudo-class: div:linkexample",
+    "Detached Element.querySelectorAll: Unknown pseudo-element: ::example",
+    "Detached Element.querySelectorAll: Unknown pseudo-element: div::example",
+    "Document.querySelector no parameter",
+    "Document.querySelector: Empty String: ",
+    "Document.querySelector: Invalid ID: #",
+    "Document.querySelector: Invalid [att=value] selector: [*=test]",
+    "Document.querySelector: Invalid [att=value] selector: [*|*=test]",
+    "Document.querySelector: Invalid [att=value] selector: [class= space unquoted ]",
+    "Document.querySelector: Invalid character: (",
+    "Document.querySelector: Invalid character: )",
+    "Document.querySelector: Invalid character: \u003c",
+    "Document.querySelector: Invalid character: \u003e",
+    "Document.querySelector: Invalid character: [",
+    "Document.querySelector: Invalid character: ]",
+    "Document.querySelector: Invalid character: {",
+    "Document.querySelector: Invalid character: }",
+    "Document.querySelector: Invalid class: .",
+    "Document.querySelector: Invalid class: ..test",
+    "Document.querySelector: Invalid class: .5cm",
+    "Document.querySelector: Invalid class: .bar.",
+    "Document.querySelector: Invalid class: .foo..quux",
+    "Document.querySelector: Invalid combinator: div % address, p",
+    "Document.querySelector: Invalid combinator: div ++ address, p",
+    "Document.querySelector: Invalid combinator: div ~~ address, p",
+    "Document.querySelector: Invalid group of selectors: div,",
+    "Document.querySelector: Invalid namespace: $|div",
+    "Document.querySelector: Invalid namespace: ^|div",
+    "Document.querySelector: Invalid pseudo-element: :: before",
+    "Document.querySelector: Invalid pseudo-element: :::before",
+    "Document.querySelector: Relative selector: \u003e*",
+    "Document.querySelector: Slotted selector (no matching closing paren): ::slotted(foo",
+    "Document.querySelector: Slotted selector: ::slotted(foo)",
+    "Document.querySelector: Undeclared namespace: :not(ns|div)",
+    "Document.querySelector: Undeclared namespace: ns|div",
+    "Document.querySelector: Unknown pseudo-class: :example",
+    "Document.querySelector: Unknown pseudo-class: div:example",
+    "Document.querySelector: Unknown pseudo-class: div:linkexample",
+    "Document.querySelector: Unknown pseudo-element: ::example",
+    "Document.querySelector: Unknown pseudo-element: div::example",
+    "Document.querySelectorAll no parameter",
+    "Document.querySelectorAll returns NodeList instance",
+    "Document.querySelectorAll: Empty String: ",
+    "Document.querySelectorAll: Invalid ID: #",
+    "Document.querySelectorAll: Invalid [att=value] selector: [*=test]",
+    "Document.querySelectorAll: Invalid [att=value] selector: [*|*=test]",
+    "Document.querySelectorAll: Invalid [att=value] selector: [class= space unquoted ]",
+    "Document.querySelectorAll: Invalid character: (",
+    "Document.querySelectorAll: Invalid character: )",
+    "Document.querySelectorAll: Invalid character: \u003c",
+    "Document.querySelectorAll: Invalid character: \u003e",
+    "Document.querySelectorAll: Invalid character: [",
+    "Document.querySelectorAll: Invalid character: ]",
+    "Document.querySelectorAll: Invalid character: {",
+    "Document.querySelectorAll: Invalid character: }",
+    "Document.querySelectorAll: Invalid class: .",
+    "Document.querySelectorAll: Invalid class: ..test",
+    "Document.querySelectorAll: Invalid class: .5cm",
+    "Document.querySelectorAll: Invalid class: .bar.",
+    "Document.querySelectorAll: Invalid class: .foo..quux",
+    "Document.querySelectorAll: Invalid combinator: div % address, p",
+    "Document.querySelectorAll: Invalid combinator: div ++ address, p",
+    "Document.querySelectorAll: Invalid combinator: div ~~ address, p",
+    "Document.querySelectorAll: Invalid group of selectors: div,",
+    "Document.querySelectorAll: Invalid namespace: $|div",
+    "Document.querySelectorAll: Invalid namespace: ^|div",
+    "Document.querySelectorAll: Invalid pseudo-element: :: before",
+    "Document.querySelectorAll: Invalid pseudo-element: :::before",
+    "Document.querySelectorAll: Relative selector: \u003e*",
+    "Document.querySelectorAll: Slotted selector (no matching closing paren): ::slotted(foo",
+    "Document.querySelectorAll: Slotted selector: ::slotted(foo)",
+    "Document.querySelectorAll: Undeclared namespace: :not(ns|div)",
+    "Document.querySelectorAll: Undeclared namespace: ns|div",
+    "Document.querySelectorAll: Unknown pseudo-class: :example",
+    "Document.querySelectorAll: Unknown pseudo-class: div:example",
+    "Document.querySelectorAll: Unknown pseudo-class: div:linkexample",
+    "Document.querySelectorAll: Unknown pseudo-element: ::example",
+    "Document.querySelectorAll: Unknown pseudo-element: div::example",
+    "Fragment.querySelector no parameter",
+    "Fragment.querySelector: Empty String: ",
+    "Fragment.querySelector: Invalid ID: #",
+    "Fragment.querySelector: Invalid [att=value] selector: [*=test]",
+    "Fragment.querySelector: Invalid [att=value] selector: [*|*=test]",
+    "Fragment.querySelector: Invalid [att=value] selector: [class= space unquoted ]",
+    "Fragment.querySelector: Invalid character: (",
+    "Fragment.querySelector: Invalid character: )",
+    "Fragment.querySelector: Invalid character: \u003c",
+    "Fragment.querySelector: Invalid character: \u003e",
+    "Fragment.querySelector: Invalid character: [",
+    "Fragment.querySelector: Invalid character: ]",
+    "Fragment.querySelector: Invalid character: {",
+    "Fragment.querySelector: Invalid character: }",
+    "Fragment.querySelector: Invalid class: .",
+    "Fragment.querySelector: Invalid class: ..test",
+    "Fragment.querySelector: Invalid class: .5cm",
+    "Fragment.querySelector: Invalid class: .bar.",
+    "Fragment.querySelector: Invalid class: .foo..quux",
+    "Fragment.querySelector: Invalid combinator: div % address, p",
+    "Fragment.querySelector: Invalid combinator: div ++ address, p",
+    "Fragment.querySelector: Invalid combinator: div ~~ address, p",
+    "Fragment.querySelector: Invalid group of selectors: div,",
+    "Fragment.querySelector: Invalid namespace: $|div",
+    "Fragment.querySelector: Invalid namespace: ^|div",
+    "Fragment.querySelector: Invalid pseudo-element: :: before",
+    "Fragment.querySelector: Invalid pseudo-element: :::before",
+    "Fragment.querySelector: Relative selector: \u003e*",
+    "Fragment.querySelector: Slotted selector (no matching closing paren): ::slotted(foo",
+    "Fragment.querySelector: Slotted selector: ::slotted(foo)",
+    "Fragment.querySelector: Undeclared namespace: :not(ns|div)",
+    "Fragment.querySelector: Undeclared namespace: ns|div",
+    "Fragment.querySelector: Unknown pseudo-class: :example",
+    "Fragment.querySelector: Unknown pseudo-class: div:example",
+    "Fragment.querySelector: Unknown pseudo-class: div:linkexample",
+    "Fragment.querySelector: Unknown pseudo-element: ::example",
+    "Fragment.querySelector: Unknown pseudo-element: div::example",
+    "Fragment.querySelectorAll no parameter",
+    "Fragment.querySelectorAll returns NodeList instance",
+    "Fragment.querySelectorAll: Empty String: ",
+    "Fragment.querySelectorAll: Invalid ID: #",
+    "Fragment.querySelectorAll: Invalid [att=value] selector: [*=test]",
+    "Fragment.querySelectorAll: Invalid [att=value] selector: [*|*=test]",
+    "Fragment.querySelectorAll: Invalid [att=value] selector: [class= space unquoted ]",
+    "Fragment.querySelectorAll: Invalid character: (",
+    "Fragment.querySelectorAll: Invalid character: )",
+    "Fragment.querySelectorAll: Invalid character: \u003c",
+    "Fragment.querySelectorAll: Invalid character: \u003e",
+    "Fragment.querySelectorAll: Invalid character: [",
+    "Fragment.querySelectorAll: Invalid character: ]",
+    "Fragment.querySelectorAll: Invalid character: {",
+    "Fragment.querySelectorAll: Invalid character: }",
+    "Fragment.querySelectorAll: Invalid class: .",
+    "Fragment.querySelectorAll: Invalid class: ..test",
+    "Fragment.querySelectorAll: Invalid class: .5cm",
+    "Fragment.querySelectorAll: Invalid class: .bar.",
+    "Fragment.querySelectorAll: Invalid class: .foo..quux",
+    "Fragment.querySelectorAll: Invalid combinator: div % address, p",
+    "Fragment.querySelectorAll: Invalid combinator: div ++ address, p",
+    "Fragment.querySelectorAll: Invalid combinator: div ~~ address, p",
+    "Fragment.querySelectorAll: Invalid group of selectors: div,",
+    "Fragment.querySelectorAll: Invalid namespace: $|div",
+    "Fragment.querySelectorAll: Invalid namespace: ^|div",
+    "Fragment.querySelectorAll: Invalid pseudo-element: :: before",
+    "Fragment.querySelectorAll: Invalid pseudo-element: :::before",
+    "Fragment.querySelectorAll: Relative selector: \u003e*",
+    "Fragment.querySelectorAll: Slotted selector (no matching closing paren): ::slotted(foo",
+    "Fragment.querySelectorAll: Slotted selector: ::slotted(foo)",
+    "Fragment.querySelectorAll: Undeclared namespace: :not(ns|div)",
+    "Fragment.querySelectorAll: Undeclared namespace: ns|div",
+    "Fragment.querySelectorAll: Unknown pseudo-class: :example",
+    "Fragment.querySelectorAll: Unknown pseudo-class: div:example",
+    "Fragment.querySelectorAll: Unknown pseudo-class: div:linkexample",
+    "Fragment.querySelectorAll: Unknown pseudo-element: ::example",
+    "Fragment.querySelectorAll: Unknown pseudo-element: div::example",
+    "In-document Element.querySelector no parameter",
+    "In-document Element.querySelector: Empty String: ",
+    "In-document Element.querySelector: Invalid ID: #",
+    "In-document Element.querySelector: Invalid [att=value] selector: [*=test]",
+    "In-document Element.querySelector: Invalid [att=value] selector: [*|*=test]",
+    "In-document Element.querySelector: Invalid [att=value] selector: [class= space unquoted ]",
+    "In-document Element.querySelector: Invalid character: (",
+    "In-document Element.querySelector: Invalid character: )",
+    "In-document Element.querySelector: Invalid character: \u003c",
+    "In-document Element.querySelector: Invalid character: \u003e",
+    "In-document Element.querySelector: Invalid character: [",
+    "In-document Element.querySelector: Invalid character: ]",
+    "In-document Element.querySelector: Invalid character: {",
+    "In-document Element.querySelector: Invalid character: }",
+    "In-document Element.querySelector: Invalid class: .",
+    "In-document Element.querySelector: Invalid class: ..test",
+    "In-document Element.querySelector: Invalid class: .5cm",
+    "In-document Element.querySelector: Invalid class: .bar.",
+    "In-document Element.querySelector: Invalid class: .foo..quux",
+    "In-document Element.querySelector: Invalid combinator: div % address, p",
+    "In-document Element.querySelector: Invalid combinator: div ++ address, p",
+    "In-document Element.querySelector: Invalid combinator: div ~~ address, p",
+    "In-document Element.querySelector: Invalid group of selectors: div,",
+    "In-document Element.querySelector: Invalid namespace: $|div",
+    "In-document Element.querySelector: Invalid namespace: ^|div",
+    "In-document Element.querySelector: Invalid pseudo-element: :: before",
+    "In-document Element.querySelector: Invalid pseudo-element: :::before",
+    "In-document Element.querySelector: Relative selector: \u003e*",
+    "In-document Element.querySelector: Slotted selector (no matching closing paren): ::slotted(foo",
+    "In-document Element.querySelector: Slotted selector: ::slotted(foo)",
+    "In-document Element.querySelector: Undeclared namespace: :not(ns|div)",
+    "In-document Element.querySelector: Undeclared namespace: ns|div",
+    "In-document Element.querySelector: Unknown pseudo-class: :example",
+    "In-document Element.querySelector: Unknown pseudo-class: div:example",
+    "In-document Element.querySelector: Unknown pseudo-class: div:linkexample",
+    "In-document Element.querySelector: Unknown pseudo-element: ::example",
+    "In-document Element.querySelector: Unknown pseudo-element: div::example",
+    "In-document Element.querySelectorAll no parameter",
+    "In-document Element.querySelectorAll returns NodeList instance",
+    "In-document Element.querySelectorAll: Empty String: ",
+    "In-document Element.querySelectorAll: Invalid ID: #",
+    "In-document Element.querySelectorAll: Invalid [att=value] selector: [*=test]",
+    "In-document Element.querySelectorAll: Invalid [att=value] selector: [*|*=test]",
+    "In-document Element.querySelectorAll: Invalid [att=value] selector: [class= space unquoted ]",
+    "In-document Element.querySelectorAll: Invalid character: (",
+    "In-document Element.querySelectorAll: Invalid character: )",
+    "In-document Element.querySelectorAll: Invalid character: \u003c",
+    "In-document Element.querySelectorAll: Invalid character: \u003e",
+    "In-document Element.querySelectorAll: Invalid character: [",
+    "In-document Element.querySelectorAll: Invalid character: ]",
+    "In-document Element.querySelectorAll: Invalid character: {",
+    "In-document Element.querySelectorAll: Invalid character: }",
+    "In-document Element.querySelectorAll: Invalid class: .",
+    "In-document Element.querySelectorAll: Invalid class: ..test",
+    "In-document Element.querySelectorAll: Invalid class: .5cm",
+    "In-document Element.querySelectorAll: Invalid class: .bar.",
+    "In-document Element.querySelectorAll: Invalid class: .foo..quux",
+    "In-document Element.querySelectorAll: Invalid combinator: div % address, p",
+    "In-document Element.querySelectorAll: Invalid combinator: div ++ address, p",
+    "In-document Element.querySelectorAll: Invalid combinator: div ~~ address, p",
+    "In-document Element.querySelectorAll: Invalid group of selectors: div,",
+    "In-document Element.querySelectorAll: Invalid namespace: $|div",
+    "In-document Element.querySelectorAll: Invalid namespace: ^|div",
+    "In-document Element.querySelectorAll: Invalid pseudo-element: :: before",
+    "In-document Element.querySelectorAll: Invalid pseudo-element: :::before",
+    "In-document Element.querySelectorAll: Relative selector: \u003e*",
+    "In-document Element.querySelectorAll: Slotted selector (no matching closing paren): ::slotted(foo",
+    "In-document Element.querySelectorAll: Slotted selector: ::slotted(foo)",
+    "In-document Element.querySelectorAll: Undeclared namespace: :not(ns|div)",
+    "In-document Element.querySelectorAll: Undeclared namespace: ns|div",
+    "In-document Element.querySelectorAll: Unknown pseudo-class: :example",
+    "In-document Element.querySelectorAll: Unknown pseudo-class: div:example",
+    "In-document Element.querySelectorAll: Unknown pseudo-class: div:linkexample",
+    "In-document Element.querySelectorAll: Unknown pseudo-element: ::example",
+    "In-document Element.querySelectorAll: Unknown pseudo-element: div::example"
+   ]
+  },
+  "/dom/nodes/ParentNode-querySelector-escapes.html": {
+   "fail": [
+    "\"\\ud83dsurrogateFirst\" should never match with \"#\\\\d83d surrogateFirst\"",
+    "\"surrogateSecond\\udd11\" should never match with \"#surrogateSecond\\\\dd11\""
+   ]
+  },
+  "/dom/nodes/ParentNode-querySelector-underscore-local-name.xhtml": {
+   "fail": [
+    "Element local name with an underscore in querySelector"
+   ]
+  },
+  "/dom/nodes/ParentNode-replaceChildren-mutated-in-unload.https.html": {
+   "fail": [
+    "ParentNode.replaceChildren() when an unload handler moves the parent into the new child"
+   ]
+  },
+  "/dom/nodes/ParentNode-replaceChildren.html": {
+   "fail": [
+    "Document.replaceChildren() with a DocumentFragment containing a single element, replacing an existing doctype and element.",
+    "Document.replaceChildren() with a doctype, replacing an existing doctype and element.",
+    "Document.replaceChildren() with an element, replacing an existing doctype and element."
+   ]
+  },
+  "/dom/nodes/ProcessingInstruction-escapes-1.xhtml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/ProcessingInstruction-literal-1.xhtml": {
+   "fail": [
+    "\u003c?xml?\u003e is not a ProcessingInstruction"
+   ]
+  },
+  "/dom/nodes/ProcessingInstruction-literal-2.xhtml": {
+   "fail": [
+    "ProcessingInstruction literals"
+   ]
+  },
+  "/dom/nodes/SameObject-collections.window.html": {
+   "fail": [
+    "HTMLTableElement.rows is [SameObject]"
+   ]
+  },
+  "/dom/nodes/adoption.window.html": {
+   "fail": [
+    "adoptNode() and DocumentFragment with host"
+   ]
+  },
+  "/dom/nodes/attach-shadow-realm-after-adoption.html": {
+   "fail": [
+    "Precondition (built-in host): node document and relevant realm differ after adoption",
+    "Precondition (custom element host): node document and relevant realm differ after adoption"
+   ]
+  },
+  "/dom/nodes/attr-identity-preserved-across-gc.html": {
+   "fail": [
+    "Attr node obtained before adoption keeps its realm"
+   ]
+  },
+  "/dom/nodes/attr-realm-preserved-across-adoption-cases.html": {
+   "fail_others": true,
+   "pass": [
+    "Removing and adding the attribute after adoption creates a new one"
+   ]
+  },
+  "/dom/nodes/attr-realm-preserved-across-adoption.html": {
+   "fail": [
+    "Attribute takes the realm of the element's node document when it is added"
+   ]
+  },
+  "/dom/nodes/attributes-namednodemap-cross-document.window.html": {
+   "fail": [
+    "Moving an attribute between documents",
+    "Replacing an attribute across documents"
+   ]
+  },
+  "/dom/nodes/attributes.html": {
+   "fail": [
+    "Own property correctness with basic attributes",
+    "Own property correctness with namespaced attribute before same-name non-namespaced one",
+    "Own property correctness with non-namespaced attribute before same-name namespaced one",
+    "Own property correctness with two namespaced attributes with the same name-with-prefix",
+    "Own property names should only include all-lowercase qualified names for an HTML element in an HTML document"
+   ]
+  },
+  "/dom/nodes/create-element-realm-after-adoption.html": {
+   "fail": [
+    "Built-in element: the created element's realm is independent of the setter's realm",
+    "Custom element: the registry used is independent of the setter's realm",
+    "Precondition: the host's node document and relevant realm differ after adoption"
+   ]
+  },
+  "/dom/nodes/getElementsByClassName-10.xml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/getElementsByClassName-11.xml": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/getElementsByClassName-whitespace-class-names.html": {
+   "fail": [
+    "Passing a LINE TABULATION to getElementsByClassName still finds the span"
+   ]
+  },
+  "/dom/nodes/insertion-removing-steps/Node-appendChild-script-and-default-style-meta-from-fragment.html": {
+   "fail": [
+    "Inserting \u003cmeta\u003e that uses alternate stylesheets, applies the style during DOM post-insertion steps"
+   ]
+  },
+  "/dom/nodes/insertion-removing-steps/Node-appendChild-script-and-source-from-fragment.html": {
+   "fail": [
+    "Empty \u003csource\u003e immediately sets media.networkState during DOM insertion, so that an earlier-running script can observe networkState"
+   ]
+  },
+  "/dom/nodes/insertion-removing-steps/Node-appendChild-script-in-script.html": {
+   "fail": [
+    "An outer script whose preparation/execution gets triggered by the insertion of a 'nested'/'inner' script, executes *before* the inner script executes"
+   ]
+  },
+  "/dom/nodes/insertion-removing-steps/Node-appendChild-script-with-mutation-observer-takeRecords.html": {
+   "fail": [
+    "An inserted script should be able to observe its own mutation record with takeRecords"
+   ]
+  },
+  "/dom/nodes/insertion-removing-steps/Node-appendChild-text-and-script-in-style.html": {
+   "fail": [
+    "All style rules appended to a \u003cstyle\u003e element are inserted and script-observable to scripts inserted in the `\u003cstyle\u003e` element, by the time scripts execute after DOM insertions."
+   ]
+  },
+  "/dom/nodes/insertion-removing-steps/Node-appendChild-text-in-script.html": {
+   "fail": [
+    "Node.appendChild: inserting two text nodes in an empty script"
+   ]
+  },
+  "/dom/nodes/insertion-removing-steps/change-event.window.html": {
+   "fail": [
+    "\u003cinput type=\"date\"\u003e element does not fire change event upon DOM removal"
+   ]
+  },
+  "/dom/nodes/insertion-removing-steps/frame-post-connection-steps.html": {
+   "fail": [
+    "A script after frame and iframe elements observes post-connection order",
+    "A script before frame and iframe elements observes post-connection order"
+   ]
+  },
+  "/dom/nodes/insertion-removing-steps/insertion-removing-steps-iframe.window.html": {
+   "fail": [
+    "Insertion steps: load event fires synchronously *after* iframe DOM insertion, as part of the iframe element's insertion steps",
+    "Removing steps (innerHTML): script does not run synchronously during iframe destruction",
+    "Removing steps (remove): script does not run synchronously during iframe destruction",
+    "Removing steps (replaceChildren): script does not run synchronously during iframe destruction"
+   ]
+  },
+  "/dom/nodes/insertion-removing-steps/script-does-not-run-on-child-removal.window.html": {
+   "fail": [
+    "Script execution is never triggered on child removals"
+   ]
+  },
+  "/dom/nodes/live-collections-batched-mutations.window.html": {
+   "fail": [
+    "children on Element instances remains live across batched mutations and supported access methods"
+   ]
+  },
+  "/dom/nodes/moveBefore/Node-moveBefore.html": {
+   "fail_others": true,
+   "pass": [
+    "Calling moveBefore with a non-Node first argument must throw TypeError.",
+    "Calling moveBefore with second argument missing, or other than Node, null, or undefined, must throw TypeError.",
+    "moveBefore() method does not exist on non-ParentNode Nodes"
+   ]
+  },
+  "/dom/nodes/moveBefore/active-style-update.html": {
+   "fail": [
+    "Releasing the pointer after moving the pressed element clears :active everywhere"
+   ]
+  },
+  "/dom/nodes/moveBefore/child-style-preserve.html": {
+   "fail": [
+    "child-style-preserve"
+   ]
+  },
+  "/dom/nodes/moveBefore/continue-css-animation-left.html": {
+   "fail": [
+    "Node.moveBefore should preserve CSS animation state (left)"
+   ]
+  },
+  "/dom/nodes/moveBefore/continue-css-animation-transform.html": {
+   "fail": [
+    "Node.moveBefore should preserve CSS animation state (transform)"
+   ]
+  },
+  "/dom/nodes/moveBefore/continue-css-transition-left-pseudo.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/nodes/moveBefore/continue-css-transition-left.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/nodes/moveBefore/continue-css-transition-transform-pseudo.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/nodes/moveBefore/continue-css-transition-transform.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/nodes/moveBefore/css-animation-commit-styles.html": {
+   "fail": [
+    "Calling commitStyles after Node.moveBefore should commit mid-transition value"
+   ]
+  },
+  "/dom/nodes/moveBefore/css-transition-cross-document.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/nodes/moveBefore/css-transition-cross-shadow.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/nodes/moveBefore/css-transition-to-disconnected-document.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/nodes/moveBefore/css-transition-trigger.html": {
+   "fail": [
+    "Node.moveBefore should trigger CSS transition state (left) if needed"
+   ]
+  },
+  "/dom/nodes/moveBefore/custom-element-move-reactions.html": {
+   "fail": [
+    "Reactions to atomic move are called in order of element, not in order of operation",
+    "When connectedCallback is not defined, no crash",
+    "When connectedMoveCallback is defined, it is called instead of disconnectedCallback/connectedCallback",
+    "When disconnectedCallback is not defined, no crash",
+    "connectedMove runs when custom element is nested within a shadow root",
+    "the disconnected/connected callbacks should be called when no other callback is defined",
+    "the element should stay connected during the callbacks"
+   ]
+  },
+  "/dom/nodes/moveBefore/dialog-moveBefore-shadow-root.html": {
+   "fail": [
+    "moveBefore into a shadow host with no matching slot clears :focus-within on old ancestors",
+    "moveBefore of a shadow host containing an open non-modal dialog updates :focus-within",
+    "moveBefore of a slotted open non-modal dialog into its host's ShadowRoot clears :focus-within on the old slot",
+    "moveBefore of an element containing an open non-modal dialog into a ShadowRoot updates :focus-within",
+    "moveBefore of an open non-modal dialog into a ShadowRoot updates :focus-within",
+    "moveBefore of an open non-modal dialog into a slotted position updates :focus-within on the slot and host",
+    "moveBefore of an open non-modal dialog out of a ShadowRoot updates :focus-within"
+   ]
+  },
+  "/dom/nodes/moveBefore/fieldset-child-blur-event.html": {
+   "fail": [
+    "The 'blur' event is not fired on children of HTMLFieldSetElement during moveBefore()"
+   ]
+  },
+  "/dom/nodes/moveBefore/fieldset-child-date-input-blur-event.html": {
+   "fail": [
+    "Neither 'blur' nor 'focusout' is fired on a focused \u003cinput type=date\u003e child of HTMLFieldSetElement during moveBefore()"
+   ]
+  },
+  "/dom/nodes/moveBefore/fire-focusin-focusout.html": {
+   "fail": [
+    "Don't fire focusin and then correct when moving to a tree that is made inert using style",
+    "Don't fire focusin and then correct when moving to an inert subtree",
+    "Don't fire focusin/out when moving to the same parent",
+    "Don't fire focusin/out when reparenting an element that has focus within",
+    "Don't fire focusin/out when reparenting focused element directly"
+   ]
+  },
+  "/dom/nodes/moveBefore/focus-preserve-render.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/nodes/moveBefore/focus-preserve.html": {
+   "fail": [
+    "Focus is fixed up after moveBefore() moves an ancestor of the focused element into a hidden parent",
+    "Focus is fixed up after moveBefore() moves the focused element into a hidden parent",
+    "Focus is fixed up after moveBefore() moves the focused element into an inert subtree",
+    "moveBefore() preserves focus and a backward selection in a text input",
+    "moveBefore() preserves focus when the focused element remains focusable"
+   ]
+  },
+  "/dom/nodes/moveBefore/focus-within.html": {
+   "fail": [
+    ":focus-within should be eventually up to date when moving to a subtree that would become inert via style",
+    ":focus-within should be eventually up to date when moving to an inert subtree",
+    "focus-within should be updated when reparenting an element that has focus within",
+    "focus-within should be updated when reparenting focused element directly",
+    "focus-within should remain the same when moving to the same parent"
+   ]
+  },
+  "/dom/nodes/moveBefore/form-associated-custom-element-reset.html": {
+   "fail": [
+    "Moving a custom control without an ID across a shadow boundary resets its form owner",
+    "Moving a non-form ID match updates custom control form owners in a document",
+    "Moving a non-form ID match updates custom control form owners in a shadow tree",
+    "Moving an ancestor of an ID match across a shadow boundary updates custom control form owners in both trees"
+   ]
+  },
+  "/dom/nodes/moveBefore/form-owner-after-move.html": {
+   "fail_others": true
+  },
+  "/dom/nodes/moveBefore/fullscreen-preserve-ancestor.html": {
+   "fail": [
+    "moveBefore(): fullscreen is preserved when an ancestor of the fullscreen element moves"
+   ]
+  },
+  "/dom/nodes/moveBefore/fullscreen-preserve-cross-origin-iframe-ancestor.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/nodes/moveBefore/fullscreen-preserve-into-display-none.html": {
+   "fail": [
+    "moveBefore(): fullscreen is preserved when the fullscreen element moves into a display: none parent and back"
+   ]
+  },
+  "/dom/nodes/moveBefore/fullscreen-preserve-nested-iframe-ancestor.html": {
+   "fail": [
+    "moveBefore(): a nested fullscreen chain is preserved when the inner iframe moves within a document that is itself fullscreen",
+    "moveBefore(): a nested fullscreen chain is preserved when the outer iframe moves"
+   ]
+  },
+  "/dom/nodes/moveBefore/fullscreen-preserve-pending-request.html": {
+   "fail": [
+    "moveBefore(): a fullscreen request still pending when the element moves resolves on the moved element"
+   ]
+  },
+  "/dom/nodes/moveBefore/fullscreen-preserve.html": {
+   "fail": [
+    "Document#fullscreenElement"
+   ]
+  },
+  "/dom/nodes/moveBefore/hover-style-update.html": {
+   "fail": [
+    "Element loses hover when moved to different position",
+    "Hover works immediately after moved"
+   ]
+  },
+  "/dom/nodes/moveBefore/iframe-document-preserve.window.html": {
+   "fail": [
+    "moveBefore(): about:blank iframe's document is preserved",
+    "moveBefore(): cross-origin iframe is preserved: remove new parent",
+    "moveBefore(): cross-origin iframe is preserved: remove self",
+    "moveBefore(): cross-origin iframe is preserved: remove self via innerHTML",
+    "moveBefore(): cross-origin iframe is preserved: remove self via replaceChildren()",
+    "moveBefore(): simple same-origin document is preserved",
+    "window.frames ordering does not change due to moveBefore()"
+   ]
+  },
+  "/dom/nodes/moveBefore/listed-form-element-reset.html": {
+   "fail": [
+    "Listed form element form owner is reset when a new form is moved closer before the listed element",
+    "Moving a non-form ID match updates form owners in a document",
+    "Moving a non-form ID match updates form owners in a shadow tree",
+    "Moving an ancestor of an ID match across a shadow boundary updates form owners in both trees",
+    "Moving an ancestor without an ID across a shadow boundary resets a descendant input's form owner",
+    "Moving an input without an ID across a shadow boundary resets its form owner"
+   ]
+  },
+  "/dom/nodes/moveBefore/live-range-updates.html": {
+   "fail": [
+    "moveBefore still causes range endContainer to snap up to parent, when endContainer ancestor is moved",
+    "moveBefore still causes range startContainer to snap up to parent, when startContainer ancestor is moved",
+    "moveBefore still results in range startContainer snapping up to parent when startContainer is moved"
+   ]
+  },
+  "/dom/nodes/moveBefore/modal-dialog.html": {
+   "fail": [
+    "when reparenting a modal dialog, the dialog should stay modal"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-as-flex-item.html": {
+   "status": "FAIL"
+  },
+  "/dom/nodes/moveBefore/moveBefore-child-list-selector-invalidation.html": {
+   "fail_others": true
+  },
+  "/dom/nodes/moveBefore/moveBefore-custom-element-registry.html": {
+   "fail": [
+    "An element with a scoped registry keeps it when moved into a shadow root with a different scoped registry",
+    "An element with a scoped registry keeps it when moved out of its shadow root",
+    "An element with the global registry isn't upgraded by a scoped registry when moved into its shadow root",
+    "An element with the global registry keeps it when moved into a shadow root with a scoped registry"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-dir-auto-shadow-host.html": {
+   "fail": [
+    "moveBefore() from a dir=auto parent into a different shadow host updates slot assignment",
+    "moveBefore() inside a dir=auto shadow host keeps slot assignment consistent"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-dir.html": {
+   "fail": [
+    "moveBefore() correctly updates the computed dir for moved nodes"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-disconnected-id-map.html": {
+   "fail": [
+    "moveBefore() into a shadow tree inside a disconnected tree adds the element to the shadow root's id map",
+    "moveBefore() of an element with a name in a disconnected tree leaves the document's name maps alone",
+    "moveBefore() of an element with an id in a disconnected tree leaves the document's id map alone",
+    "moveBefore() out of a shadow tree inside a disconnected tree removes the element from the shadow root's id map"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-display-contents-detach.html": {
+   "fail": [
+    "moveBefore() of display:contents element updates layout to match new parent"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-display-lock-preserve.html": {
+   "fail": [
+    "moveBefore() of content-visibility elements preserves display lock state cleanly"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-first-letter-detach.html": {
+   "fail": [
+    "moveBefore() of child text span out of ::first-letter container updates ::first-letter",
+    "moveBefore() of element with ::first-letter into display:none updates cleanly",
+    "moveBefore() of element with ::first-letter into visible container reattaches cleanly"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-from-light-to-shadow.html": {
+   "fail": [
+    "moveBefore-from-light-to-shadow"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-id-map.html": {
+   "fail": [
+    "moveBefore() correctly updates id map when moving between shadow roots",
+    "moveBefore() correctly updates id map when moving into shadow root",
+    "moveBefore() correctly updates id map when swapping elements with duplicate ids",
+    "moveBefore() correctly updates window map when moving id-mapped element into shadow root"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-image-map.html": {
+   "fail": [
+    "An area whose image was moved into a shadow root is no longer focusable",
+    "An image moved into a shadow root uses a map in the shadow root",
+    "An image stops using a map that is moved into a shadow root"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-img-fallback-shadow-detach.html": {
+   "fail": [
+    "moveBefore() of \u003cimg\u003e triggering fallback shadow root detaches light-DOM children"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-into-disconnecting-subtree-iframe.tentative.html": {
+   "fail": [
+    "moveBefore() into a disconnecting subtree disconnects moved iframe",
+    "moveBefore() into shadow tree inside disconnecting subtree disconnects moved iframe",
+    "moveBefore() of wrapper containing iframe into disconnecting subtree disconnects iframe",
+    "moveBefore() re-validates preconditions if disconnecting moved iframe mutates DOM",
+    "moveBefore() uses updated document if disconnecting moved iframe adopts both nodes"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-into-display-none.html": {
+   "fail": [
+    "moveBefore() into a display: none parent stops rendering the moved node"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-lang.html": {
+   "fail": [
+    "moveBefore() correctly updates the computed lang for moved nodes"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-legend-into-content-visibility-hidden.html": {
+   "fail": [
+    "moveBefore() of \u003clegend\u003e into content-visibility: hidden keeps old \u003cfieldset\u003e style updates working"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-name-map.html": {
+   "fail": [
+    "moveBefore() correctly updates name map ordering in document",
+    "moveBefore() correctly updates name map when moving into shadow root",
+    "moveBefore() correctly updates window map"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-nodeiterator.html": {
+   "fail": [
+    "moveBefore() runs NodeIterator pre-remove steps"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-old-parent-removed-recalc.html": {
+   "fail": [
+    "Removing old parent immediately after moveBefore() preserves style recalc invariants"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-optgroup.html": {
+   "fail": [
+    "An optgroup moved out of a select can be inserted into another select",
+    "An optgroup moved out of a select renders like one inserted outside a select",
+    "Moving an optgroup between selects moves its options with it"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-option-recalc-style.html": {
+   "fail": [
+    "moveBefore() of an option element between two selects"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-radio-groups.html": {
+   "fail": [
+    "A radio moved into a shadow root joins the shadow root's radio button group",
+    "A radio moved into a shadow root leaves the document's radio button group",
+    "A radio moved out of a shadow root joins the document's radio button group",
+    "A radio moved within the same tree stays in its radio button group",
+    "A required radio moved into a group with a checked radio matches :valid",
+    "A required radio moved into a group without a checked radio matches :invalid",
+    "Radios with a form owner stay in the form's group when moved into a shadow root",
+    "Required radio group validity is updated when the checked radio moves to another tree"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-scroll-marker.html": {
+   "fail": [
+    "moveBefore() on element with ::scroll-marker inside contain:strict updates scroller cleanly"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-scroll-offset-preserve.html": {
+   "fail": [
+    "moveBefore() preserves scroll offset of descendant scroller inside moved wrapper",
+    "moveBefore() preserves scroll offset of moved scroller"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-selector-matching.html": {
+   "fail": [
+    "moveBefore() should invalidate target when descendant selector changes"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-shadow-boundary-id-change.html": {
+   "fail": [
+    "Changing the id of an element moved into a shadow root only updates the shadow root's id map",
+    "Changing the id of an element moved out of a shadow root updates the document's id and name maps"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-shadow-host-id-map.html": {
+   "fail": [
+    "moveBefore() of a \u003cdetails\u003e element leaves the document's id and name maps alone",
+    "moveBefore() of a \u003cselect\u003e element leaves the document's id and name maps alone",
+    "moveBefore() of a shadow host leaves the id map of its shadow tree alone",
+    "moveBefore() of an ancestor of a shadow host leaves the id map of its shadow tree alone"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-shadow-inside.html": {
+   "fail": [
+    "moveBefore-shadow-inside"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-shadow-root.html": {
+   "fail": [
+    "moveBefore() into ShadowRoot, shadow host, and \u003cslot\u003e invalidates style and detaches unslotted elements",
+    "moveBefore() is allowed in ShadowRoots (i.e., connected DocumentFragments)",
+    "moveBefore() of \u003cslot\u003e within the same shadow tree preserves state on the slot, fallback content, and assigned nodes",
+    "moveBefore() of a subtree across trees detaches assigned nodes only for slots in the source TreeScope",
+    "moveBefore() preserves active fallback state and invalidates style across same-task slot roundtrips"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-size-query.html": {
+   "fail": [
+    "moveBefore() between different size containers invalidates target"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-slot.html": {
+   "status": "FAIL"
+  },
+  "/dom/nodes/moveBefore/moveBefore-source-in-picture.html": {
+   "fail": [
+    "moveBefore() of \u003csource\u003e and \u003cimg\u003e with \u003cpicture\u003e defers source selection until post-move"
+   ]
+  },
+  "/dom/nodes/moveBefore/moveBefore-style-roots.html": {
+   "fail": [
+    "moveBefore() of StyleInvalidationRoot clears old parent invalidation bits",
+    "moveBefore() of StyleRecalcRoot into display:none container clears recalc root",
+    "moveBefore() of StyleRecalcRoot into visible container updates recalc root",
+    "moveBefore() with dirty pseudo-element into display:none container clears recalc root"
+   ]
+  },
+  "/dom/nodes/moveBefore/mutation-observer-moved-subtree.window.html": {
+   "fail": [
+    "A subtree moved out of an observed subtree by moveBefore() is observed until mutation observers are notified"
+   ]
+  },
+  "/dom/nodes/moveBefore/mutation-observer.html": {
+   "fail": [
+    "[Connected move] MutationObserver removal + insertion is tracked by moveBefore()",
+    "[Disconnected move] MutationObserver removal + insertion is tracked by moveBefore()"
+   ]
+  },
+  "/dom/nodes/moveBefore/nonce.html": {
+   "fail": [
+    "Element nonce content attribute is not cleared after move"
+   ]
+  },
+  "/dom/nodes/moveBefore/object-crash-regression.html": {
+   "fail": [
+    "Moving an object element does not crash"
+   ]
+  },
+  "/dom/nodes/moveBefore/pointer-events.html": {
+   "fail": [
+    "Pointer capture should not be released when moving"
+   ]
+  },
+  "/dom/nodes/moveBefore/popover-preserve.html": {
+   "fail": [
+    "when reparenting an open popover, it shouldn't be closed automatically"
+   ]
+  },
+  "/dom/nodes/moveBefore/preserve-render-blocking-script.html": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/moveBefore/preserve-render-blocking-style.html": {
+   "status": "ERROR"
+  },
+  "/dom/nodes/moveBefore/relevant-mutations.html": {
+   "fail": [
+    "Moving \u003cimg\u003e into a \u003cpicture\u003e triggers a relevant mutation on the \u003cimg\u003e, loading \u003csource\u003e",
+    "Moving \u003csource\u003e out of \u003cpicture\u003e triggers a relevant mutation on sibling \u003cimg\u003e"
+   ]
+  },
+  "/dom/nodes/moveBefore/role-updates-after-move.html": {
+   "fail": [
+    "header elements role should become sectionheader when moved into a section"
+   ]
+  },
+  "/dom/nodes/moveBefore/script-move-before.html": {
+   "fail": [
+    "Synchronous script execution in HTMLScriptElement during moveBefore should be blocked",
+    "Synchronous script execution in SVGScriptElement during moveBefore should be blocked"
+   ]
+  },
+  "/dom/nodes/moveBefore/select-option-optgroup.html": {
+   "fail": [
+    "Option selectedness is updated on option and optgroup DOM moves",
+    "Selected index is updated when an option moves within the same select"
+   ]
+  },
+  "/dom/nodes/moveBefore/selection-preserve.html": {
+   "fail": [
+    "moveBefore anchor node moved up to expand selection and absorb nodes",
+    "moveBefore focus node moved up to shrink selection and exclude nodes; focus node gets reset",
+    "moveBefore move intersecting nodes out of a selection",
+    "moveBefore resets selection that enters a subtree, when the whole selection is moved",
+    "moveBefore selection is not preserved, especially when underlying range gets inverted",
+    "moveBefore should not reset selection with preceding text"
+   ]
+  },
+  "/dom/nodes/moveBefore/slotchange-events.html": {
+   "fail": [
+    "Moving a slot runs the assign slottables algorithm",
+    "Moving a slottable into and out out of a custom element fires 'slotchange' event",
+    "Moving default content into a slot fires 'slotchange' event",
+    "Moving default content out of a slot fires 'slotchange' event"
+   ]
+  },
+  "/dom/nodes/moveBefore/style-applies.html": {
+   "fail": [
+    "Moving a style inside the document should not affect whether it's applied"
+   ]
+  },
+  "/dom/nodes/moveBefore/stylesheet-cascade-order.html": {
+   "fail": [
+    "Moving loaded link stylesheets updates their cascade order"
+   ]
+  },
+  "/dom/nodes/moveBefore/stylesheet-no-refetch.html": {
+   "fail": [
+    "Moving a loaded link stylesheet preserves its resource"
+   ]
+  },
+  "/dom/nodes/moveBefore/throws-exception.html": {
+   "fail": [
+    "moveBefore() on a cross-document target node"
+   ]
+  },
+  "/dom/nodes/namespaced-attribute-mutations.html": {
+   "fail": [
+    "A namespaced open attribute does not fire a toggle event",
+    "A namespaced selected attribute does not change an option's selectedness",
+    "A namespaced size attribute does not reset a select",
+    "A namespaced slot attribute does not assign a slot",
+    "A namespaced src attribute does not navigate an iframe",
+    "A namespaced type attribute does not change an input's state",
+    "change a namespaced style attribute preserves HTML inline style",
+    "change a namespaced style attribute preserves SVG inline style",
+    "replace a namespaced style attribute preserves HTML inline style",
+    "replace a namespaced style attribute preserves SVG inline style"
+   ]
+  },
+  "/dom/nodes/node-creation-realm.html": {
+   "fail": [
+    "DOMImplementation.createDocument() creates the document in the target realm",
+    "DOMImplementation.createDocumentType() creates a node in the associated document's realm",
+    "DOMImplementation.createHTMLDocument() creates the document and its contents in the target realm",
+    "Document.createAttribute() creates a node in the target document's realm",
+    "Range.cloneContents() builds the fragment in the range's node document realm"
+   ]
+  },
+  "/dom/nodes/node-realm-adoption-after-frame-removal.html": {
+   "fail": [
+    "Never-wrapped node keeps its creation realm: iframe removed before adoption (subtree not pre-detached)",
+    "Never-wrapped node keeps its creation realm: subtree detached, iframe removed, then adopted",
+    "Node reached through the adopting document still reports its creation realm (frame removed before adoption)"
+   ]
+  },
+  "/dom/nodes/node-realm-mixed-across-adoption.html": {
+   "fail": [
+    "Custom element parsed into an adopted container uses the node-document realm and registry",
+    "Element parsed into an adopted container takes the node-document realm, not the container's creation realm",
+    "Never-wrapped node keeps its creation realm across multiple adoptions",
+    "Text parsed into an adopted container takes the node-document realm, not the container's creation realm"
+   ]
+  },
+  "/dom/nodes/node-realm-preserved-across-adoption.html": {
+   "fail": [
+    "Built-in element keeps its creation realm after adoption",
+    "Comment node keeps its creation realm after adoption",
+    "Never-wrapped descendant keeps its creation realm after adoption",
+    "Text node keeps its creation realm after adoption",
+    "createElement()d element keeps its creation realm after adoption"
+   ]
+  },
+  "/dom/nodes/node-realm-preserved-across-frameless-adoption.html": {
+   "fail": [
+    "Built-in element from a frameless document keeps its creation realm after adoption",
+    "Comment node from a frameless document keeps its creation realm after adoption",
+    "Never-wrapped descendant from a frameless document keeps its creation realm after adoption",
+    "Text node from a frameless document keeps its creation realm after adoption"
+   ]
+  },
+  "/dom/nodes/node-realm-preserved-across-gc.html": {
+   "fail": [
+    "Connected element adopted from another realm keeps its realm across GC",
+    "Disconnected element adopted from another realm keeps its realm across GC"
+   ]
+  },
+  "/dom/nodes/processing-instruction-attributes-clone-and-range.html": {
+   "fail_others": true
+  },
+  "/dom/nodes/processing-instruction-attributes-greater-than.html": {
+   "fail_others": true
+  },
+  "/dom/nodes/processing-instruction-attributes.html": {
+   "fail_others": true
+  },
+  "/dom/nodes/processing-instruction-toggleAttribute.html": {
+   "fail_others": true
+  },
+  "/dom/nodes/remove-and-adopt-thcrash.html": {
+   "fail": [
+    "Check that removing a node and then adopting its parent into a different window/document doesn't crash."
+   ]
+  },
+  "/dom/nodes/remove-from-shadow-host-and-adopt-into-iframe.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/nodes/remove-unscopable.html": {
+   "fail": [
+    "after() should be unscopable",
+    "append() should be unscopable",
+    "before() should be unscopable",
+    "prepend() should be unscopable",
+    "remove() should be unscopable",
+    "replaceWith() should be unscopable"
+   ]
+  },
+  "/dom/observable/tentative/crashtests/observable-gc.any.html": {
+   "fail": [
+    "every(): does not crash on observable being GCed",
+    "find(): does not crash on observable being GCed",
+    "first(): does not crash on observable being GCed",
+    "forEach(): does not crash on observable being GCed",
+    "last(): does not crash on observable being GCed",
+    "reduce(): does not crash on observable being GCed",
+    "some(): does not crash on observable being GCed",
+    "toArray(): does not crash on observable being GCed"
+   ]
+  },
+  "/dom/observable/tentative/crashtests/observable-gc.any.worker.html": {
+   "fail": [
+    "every(): does not crash on observable being GCed",
+    "find(): does not crash on observable being GCed",
+    "first(): does not crash on observable being GCed",
+    "forEach(): does not crash on observable being GCed",
+    "last(): does not crash on observable being GCed",
+    "reduce(): does not crash on observable being GCed",
+    "some(): does not crash on observable being GCed",
+    "toArray(): does not crash on observable being GCed"
+   ]
+  },
+  "/dom/observable/tentative/crashtests/observable-takeUntil-toArray.any.html": {
+   "fail": [
+    "takeUntil correctly passes error on inner observable to outer observables"
+   ]
+  },
+  "/dom/observable/tentative/crashtests/observable-takeUntil-toArray.any.worker.html": {
+   "fail": [
+    "takeUntil correctly passes error on inner observable to outer observables"
+   ]
+  },
+  "/dom/observable/tentative/idlharness.html": {
+   "fail_others": true,
+   "pass": [
+    "idl_test setup",
+    "idl_test validation"
+   ]
+  },
+  "/dom/observable/tentative/observable-catch.any.html": {
+   "fail_others": true
+  },
+  "/dom/observable/tentative/observable-catch.any.worker.html": {
+   "fail_others": true
+  },
+  "/dom/observable/tentative/observable-constructor.any.html": {
+   "fail_others": true
+  },
+  "/dom/observable/tentative/observable-constructor.any.worker.html": {
+   "fail_others": true
+  },
+  "/dom/observable/tentative/observable-constructor.window.html": {
+   "fail": [
+    "Cannot subscribe to an Observable in a detached document",
+    "No observer handlers can be invoked in detached document",
+    "Observable from EventTarget does not get notified for events in detached documents",
+    "Subscriber.error() does not \"report the exception\" even when an `error()` handler is not present, when it is invoked in a detached document"
+   ]
+  },
+  "/dom/observable/tentative/observable-drop.any.html": {
+   "fail": [
+    "drop(): A drop amount of 0 simply mirrors the source Observable",
+    "drop(): Observable passes through completions from source observable even before drop count is met",
+    "drop(): Observable passes through errors from source Observable",
+    "drop(): Observable passes through errors from source observable even before drop count is met",
+    "drop(): Observable should skip the first n values from the source observable, then pass through the rest of the values and completion",
+    "drop(): Passing negative value wraps to maximum value ",
+    "drop(): Unsubscribing from the Observable returned by drop() also unsubscribes from the source Observable"
+   ]
+  },
+  "/dom/observable/tentative/observable-drop.any.worker.html": {
+   "fail": [
+    "drop(): A drop amount of 0 simply mirrors the source Observable",
+    "drop(): Observable passes through completions from source observable even before drop count is met",
+    "drop(): Observable passes through errors from source Observable",
+    "drop(): Observable passes through errors from source observable even before drop count is met",
+    "drop(): Observable should skip the first n values from the source observable, then pass through the rest of the values and completion",
+    "drop(): Passing negative value wraps to maximum value ",
+    "drop(): Unsubscribing from the Observable returned by drop() also unsubscribes from the source Observable"
+   ]
+  },
+  "/dom/observable/tentative/observable-event-target-incumbent.html": {
+   "status": "TIMEOUT",
+   "fail": [
+    "Cross-origin focus() -\u003e blur preserves subscription incumbent in EventTarget.when().first()"
+   ]
+  },
+  "/dom/observable/tentative/observable-event-target-window-realm.window.html": {
+   "fail": [
+    "EventTarget.prototype.when on a detached iframe Window preserves the receiver realm",
+    "EventTarget.prototype.when preserves pre-navigation realm when type toString navigates receiver to about:blank",
+    "EventTarget.prototype.when preserves receiver realm when receiver iframe is detached in options getter",
+    "EventTarget.prototype.when.call creates Observable in the receiver Window's realm"
+   ]
+  },
+  "/dom/observable/tentative/observable-event-target.any.html": {
+   "fail": [
+    "Aborting the subscription should stop the emission of events",
+    "EventTarget Observables can multicast subscriptions for event handling",
+    "EventTarget.when() returns an Observable"
+   ]
+  },
+  "/dom/observable/tentative/observable-event-target.any.worker.html": {
+   "fail": [
+    "Aborting the subscription should stop the emission of events",
+    "EventTarget Observables can multicast subscriptions for event handling",
+    "EventTarget.when() returns an Observable"
+   ]
+  },
+  "/dom/observable/tentative/observable-event-target.window.html": {
+   "fail": [
+    "EventTarget Observables can be 'passive'",
+    "EventTarget Observables can listen for events in the capturing or bubbling phase"
+   ]
+  },
+  "/dom/observable/tentative/observable-every.any.html": {
+   "fail_others": true
+  },
+  "/dom/observable/tentative/observable-every.any.worker.html": {
+   "fail_others": true
+  },
+  "/dom/observable/tentative/observable-filter.any.html": {
+   "fail": [
+    "filter(): Errors thrown in filter predicate are emitted to Observer error() handler",
+    "filter(): Index is passed correctly to predicate",
+    "filter(): Passes complete() through from source Observable",
+    "filter(): Passes error() through from source Observable",
+    "filter(): Returned Observable filters out results based on predicate",
+    "filter(): Upon source completion, source Observable teardown sequence happens after downstream filter complete() is called"
+   ]
+  },
+  "/dom/observable/tentative/observable-filter.any.worker.html": {
+   "fail": [
+    "filter(): Errors thrown in filter predicate are emitted to Observer error() handler",
+    "filter(): Index is passed correctly to predicate",
+    "filter(): Passes complete() through from source Observable",
+    "filter(): Passes error() through from source Observable",
+    "filter(): Returned Observable filters out results based on predicate",
+    "filter(): Upon source completion, source Observable teardown sequence happens after downstream filter complete() is called"
+   ]
+  },
+  "/dom/observable/tentative/observable-finally.any.html": {
+   "fail_others": true
+  },
+  "/dom/observable/tentative/observable-finally.any.worker.html": {
+   "fail_others": true
+  },
+  "/dom/observable/tentative/observable-find.any.html": {
+   "fail": [
+    "find(): Passes the index of the value to the predicate",
+    "find(): Promise rejects with any error thrown from the predicate",
+    "find(): Promise rejects with the error emitted from the source Observable",
+    "find(): Promise resolves with the first value that passes the predicate",
+    "find(): Promise resolves with undefined if no value passes the predicate",
+    "find(): Rejects with AbortError when the signal is aborted"
+   ]
+  },
+  "/dom/observable/tentative/observable-find.any.worker.html": {
+   "fail": [
+    "find(): Passes the index of the value to the predicate",
+    "find(): Promise rejects with any error thrown from the predicate",
+    "find(): Promise rejects with the error emitted from the source Observable",
+    "find(): Promise resolves with the first value that passes the predicate",
+    "find(): Promise resolves with undefined if no value passes the predicate",
+    "find(): Rejects with AbortError when the signal is aborted"
+   ]
+  },
+  "/dom/observable/tentative/observable-first.any.html": {
+   "fail": [
+    "first(): Aborting a signal rejects the Promise with an AbortError DOMException",
+    "first(): Lifecycle",
+    "first(): Promise rejects with RangeError when source Observable completes without emitting any values",
+    "first(): Promise rejects with the error emitted from the source Observable",
+    "first(): Promise resolves with the first value from the source Observable"
+   ]
+  },
+  "/dom/observable/tentative/observable-first.any.worker.html": {
+   "fail": [
+    "first(): Aborting a signal rejects the Promise with an AbortError DOMException",
+    "first(): Lifecycle",
+    "first(): Promise rejects with RangeError when source Observable completes without emitting any values",
+    "first(): Promise rejects with the error emitted from the source Observable",
+    "first(): Promise resolves with the first value from the source Observable"
+   ]
+  },
+  "/dom/observable/tentative/observable-flatMap.any.html": {
+   "fail": [
+    "flatMap(): Flattens simple source Observable properly",
+    "flatMap(): Outer Subscription synchronously becomes inactive when an 'inner' Observable emits an error",
+    "flatMap(): Outer Subscription synchronously becomes inactive when an 'inner' Observable throws an error",
+    "flatMap(): Returned Observable passes through source Observable errors",
+    "flatMap(): result Observable does not complete after source Observable completes while there are still queued inner Observables to process Observables all complete",
+    "flatMap(): result Observable does not complete until source and inner Observables all complete",
+    "flatMap(): source and inner active Observables are both unsubscribed from once the outer subscription signal is aborted"
+   ]
+  },
+  "/dom/observable/tentative/observable-flatMap.any.worker.html": {
+   "fail": [
+    "flatMap(): Flattens simple source Observable properly",
+    "flatMap(): Outer Subscription synchronously becomes inactive when an 'inner' Observable emits an error",
+    "flatMap(): Outer Subscription synchronously becomes inactive when an 'inner' Observable throws an error",
+    "flatMap(): Returned Observable passes through source Observable errors",
+    "flatMap(): result Observable does not complete after source Observable completes while there are still queued inner Observables to process Observables all complete",
+    "flatMap(): result Observable does not complete until source and inner Observables all complete",
+    "flatMap(): source and inner active Observables are both unsubscribed from once the outer subscription signal is aborted"
+   ]
+  },
+  "/dom/observable/tentative/observable-forEach.any.html": {
+   "fail": [
+    "Errors pushed by Observable reject the returned promise",
+    "Errors thrown by Observable reject the returned promise",
+    "Errors thrown in the visitor callback reject the promise and unsubscribe from the source",
+    "forEach visitor callback rejection microtask ordering",
+    "forEach() promise resolves with undefined",
+    "forEach(): Visitor callback called synchronously for each value"
+   ]
+  },
+  "/dom/observable/tentative/observable-forEach.any.worker.html": {
+   "fail": [
+    "Errors pushed by Observable reject the returned promise",
+    "Errors thrown by Observable reject the returned promise",
+    "Errors thrown in the visitor callback reject the promise and unsubscribe from the source",
+    "forEach visitor callback rejection microtask ordering",
+    "forEach() promise resolves with undefined",
+    "forEach(): Visitor callback called synchronously for each value"
+   ]
+  },
+  "/dom/observable/tentative/observable-forEach.window.html": {
+   "fail": [
+    "forEach()'s internal observer's next steps do not crash in a detached document",
+    "forEach()'s internal observer's next steps do not crash when visitor callback detaches the document"
+   ]
+  },
+  "/dom/observable/tentative/observable-from-iterable-abort-incumbent.html": {
+   "status": "TIMEOUT"
+  },
+  "/dom/observable/tentative/observable-from.any.html": {
+   "fail_others": true
+  },
+  "/dom/observable/tentative/observable-from.any.worker.html": {
+   "fail_others": true
+  },
+  "/dom/observable/tentative/observable-from.window.html": {
+   "fail": [
+    "from(): Sync iterable: exception thrown by return() after it detaches the document is not reported and does not escape abort()",
+    "from(): Sync iterable: exception thrown by return() during an abort triggered from another realm is reported to the subscriber's global, not thrown into the other realm"
+   ]
+  },
+  "/dom/observable/tentative/observable-inspect.any.html": {
+   "fail_others": true
+  },
+  "/dom/observable/tentative/observable-inspect.any.worker.html": {
+   "fail_others": true
+  },
+  "/dom/observable/tentative/observable-last.any.html": {
+   "fail": [
+    "last(): Aborting a signal rejects the Promise with an AbortError DOMException",
+    "last(): Lifecycle",
+    "last(): Promise rejects with RangeError when source Observable completes without emitting any values",
+    "last(): Promise rejects with emitted error",
+    "last(): Promise resolves to last value"
+   ]
+  },
+  "/dom/observable/tentative/observable-last.any.worker.html": {
+   "fail": [
+    "last(): Aborting a signal rejects the Promise with an AbortError DOMException",
+    "last(): Lifecycle",
+    "last(): Promise rejects with RangeError when source Observable completes without emitting any values",
+    "last(): Promise rejects with emitted error",
+    "last(): Promise resolves to last value"
+   ]
+  },
+  "/dom/observable/tentative/observable-map.any.html": {
+   "fail": [
+    "map(): Map observable unsubscription causes source Observable unsubscription. Mapper Observer's complete()/error() are not called",
+    "map(): Mapper errors are emitted to Observer error() handler",
+    "map(): Maps values correctly",
+    "map(): Passes complete() through from source Observable",
+    "map(): Passes error() through from source Observable",
+    "map(): Upon source completion, source Observable teardown sequence happens before downstream mapper complete() is called"
+   ]
+  },
+  "/dom/observable/tentative/observable-map.any.worker.html": {
+   "fail": [
+    "map(): Map observable unsubscription causes source Observable unsubscription. Mapper Observer's complete()/error() are not called",
+    "map(): Mapper errors are emitted to Observer error() handler",
+    "map(): Maps values correctly",
+    "map(): Passes complete() through from source Observable",
+    "map(): Passes error() through from source Observable",
+    "map(): Upon source completion, source Observable teardown sequence happens before downstream mapper complete() is called"
+   ]
+  },
+  "/dom/observable/tentative/observable-map.window.html": {
+   "fail": [
+    "map()'s internal observer's next steps do not crash in a detached document"
+   ]
+  },
+  "/dom/observable/tentative/observable-reduce.any.html": {
+   "fail": [
+    "reduce(): Errors thrown in reducer reject the promise and abort the source",
+    "reduce(): Reduces the values for different objects",
+    "reduce(): Reduces the values of the Observable, starting with the initial seed value",
+    "reduce(): Reject with an AbortError if the subscription is aborted before the source completes",
+    "reduce(): Rejects if the source observable emits an error",
+    "reduce(): Seeds with the first value of the source, if no initial value is provided",
+    "reduce(): When source is empty, AND no seed value is provided, the promise rejects with a TypeError",
+    "reduce(): When source is empty, promise resolves with initial value"
+   ]
+  },
+  "/dom/observable/tentative/observable-reduce.any.worker.html": {
+   "fail": [
+    "reduce(): Errors thrown in reducer reject the promise and abort the source",
+    "reduce(): Reduces the values for different objects",
+    "reduce(): Reduces the values of the Observable, starting with the initial seed value",
+    "reduce(): Reject with an AbortError if the subscription is aborted before the source completes",
+    "reduce(): Rejects if the source observable emits an error",
+    "reduce(): Seeds with the first value of the source, if no initial value is provided",
+    "reduce(): When source is empty, AND no seed value is provided, the promise rejects with a TypeError",
+    "reduce(): When source is empty, promise resolves with initial value"
+   ]
+  },
+  "/dom/observable/tentative/observable-some.any.html": {
+   "fail": [
+    "observable-some",
+    "observable-some 1",
+    "some(): The return promise rejects with a DOMException if the signal is aborted",
+    "some(): The returned promise rejects with an error if the predicate errors",
+    "some(): The returned promise rejects with an error if the source observable errors",
+    "some(): The returned promise resolves as false if the source observable completes without emitting a value",
+    "some(): subscriber is inactive after the first value that passes the predicate, because the source was unsubscribed from"
+   ]
+  },
+  "/dom/observable/tentative/observable-some.any.worker.html": {
+   "fail": [
+    "observable-some",
+    "observable-some 1",
+    "some(): The return promise rejects with a DOMException if the signal is aborted",
+    "some(): The returned promise rejects with an error if the predicate errors",
+    "some(): The returned promise rejects with an error if the source observable errors",
+    "some(): The returned promise resolves as false if the source observable completes without emitting a value",
+    "some(): subscriber is inactive after the first value that passes the predicate, because the source was unsubscribed from"
+   ]
+  },
+  "/dom/observable/tentative/observable-switchMap.any.html": {
+   "fail": [
+    "switchMap(): result does not complete when the source observable completes, if the inner observable is still active",
+    "switchMap(): result emits an error if Mapper callback throws an error",
+    "switchMap(): result emits an error if the inner observable emits an error",
+    "switchMap(): result emits an error if the source observable emits an error",
+    "switchMap(): result subscribes to one inner observable at a time, unsubscribing from the previous active one when a new one replaces it",
+    "switchMap(): should unsubscribe in the correct order when user aborts the subscription"
+   ]
+  },
+  "/dom/observable/tentative/observable-switchMap.any.worker.html": {
+   "fail": [
+    "switchMap(): result does not complete when the source observable completes, if the inner observable is still active",
+    "switchMap(): result emits an error if Mapper callback throws an error",
+    "switchMap(): result emits an error if the inner observable emits an error",
+    "switchMap(): result emits an error if the source observable emits an error",
+    "switchMap(): result subscribes to one inner observable at a time, unsubscribing from the previous active one when a new one replaces it",
+    "switchMap(): should unsubscribe in the correct order when user aborts the subscription"
+   ]
+  },
+  "/dom/observable/tentative/observable-take.any.html": {
+   "fail": [
+    "take(): Forwards complete()s that happen before the take count is met, and unsubscribes from source Observable",
+    "take(): Negative count is treated as maximum value",
+    "take(): No crash when take(1) unsubscribes from its source when next() is called, and the Subscriber iterates over the rest of the Observables",
+    "take(): Should forward errors from the source observable",
+    "take(): Takes the first N values from the source observable, then completes",
+    "take(): take(0) should not subscribe to the source observable, and should return an observable that immediately completes"
+   ]
+  },
+  "/dom/observable/tentative/observable-take.any.worker.html": {
+   "fail": [
+    "take(): Forwards complete()s that happen before the take count is met, and unsubscribes from source Observable",
+    "take(): Negative count is treated as maximum value",
+    "take(): No crash when take(1) unsubscribes from its source when next() is called, and the Subscriber iterates over the rest of the Observables",
+    "take(): Should forward errors from the source observable",
+    "take(): Takes the first N values from the source observable, then completes",
+    "take(): take(0) should not subscribe to the source observable, and should return an observable that immediately completes"
+   ]
+  },
+  "/dom/observable/tentative/observable-takeUntil.any.html": {
+   "fail_others": true
+  },
+  "/dom/observable/tentative/observable-takeUntil.any.worker.html": {
+   "fail_others": true
+  },
+  "/dom/observable/tentative/observable-takeUntil.window.html": {
+   "fail": [
+    "takeUntil(): Source and notifier internal observers do not crash in a detached document",
+    "takeUntil(): notifier Observable detaches document before source Observable would be subscribed to"
+   ]
+  },
+  "/dom/observable/tentative/observable-toArray.any.html": {
+   "fail": [
+    "Operator Promise abort ordering",
+    "toArray(): Aborting the passed-in signal rejects the returned promise",
+    "toArray(): Subscribing with an aborted signal returns an immediately rejected promise",
+    "toArray(): basic next/complete",
+    "toArray(): complete() resolves promise; subsequent error()s report the exceptions",
+    "toArray(): first error() rejects promise; subsequent error()s report the exceptions"
+   ]
+  },
+  "/dom/observable/tentative/observable-toArray.any.worker.html": {
+   "fail": [
+    "Operator Promise abort ordering",
+    "toArray(): Aborting the passed-in signal rejects the returned promise",
+    "toArray(): Subscribing with an aborted signal returns an immediately rejected promise",
+    "toArray(): basic next/complete",
+    "toArray(): complete() resolves promise; subsequent error()s report the exceptions",
+    "toArray(): first error() rejects promise; subsequent error()s report the exceptions"
+   ]
+  },
+  "/dom/ranges/Range-attribute-nodes.html": {
+   "fail_others": true
+  },
+  "/dom/ranges/Range-cloneContents-around-shadow.tentative.html": {
+   "fail": [
+    "Range.cloneContents() when \"\u003cdiv\u003e\u003cshadow-root\u003e\u003cspan\u003eInner[Text\u003c/span\u003e\u003c/shadow-root\u003e\u003cspan\u003eUnassignedText\u003c/span\u003e\u003c/div\u003e\u003cp\u003eabc]def\u003c/p\u003e\"",
+    "Range.cloneContents() when \"\u003cp\u003eabc[def\u003c/p\u003e\u003cdiv\u003e\u003cshadow-root\u003e\u003cspan\u003eInner]Text\u003c/span\u003e\u003c/shadow-root\u003e\u003cspan\u003eUnassignedText\u003c/span\u003e\u003c/div\u003e\""
+   ]
+  },
+  "/dom/ranges/Range-deleteContents-around-shadow.tentative.html": {
+   "fail": [
+    "Range.deleteContents() when \"\u003cdiv\u003e\u003cshadow-root\u003e\u003cspan\u003eInner[Text\u003c/span\u003e\u003c/shadow-root\u003e\u003cspan\u003eUnassignedText\u003c/span\u003e\u003c/div\u003e\u003cp\u003eabc]def\u003c/p\u003e\"",
+    "Range.deleteContents() when \"\u003cp\u003eabc[def\u003c/p\u003e\u003cdiv\u003e\u003cshadow-root\u003e\u003cspan\u003eInner]Text\u003c/span\u003e\u003c/shadow-root\u003e\u003cspan\u003eUnassignedText\u003c/span\u003e\u003c/div\u003e\""
+   ]
+  },
+  "/dom/ranges/Range-expand-shadow.tentative.html": {
+   "fail_others": true
+  },
+  "/dom/ranges/Range-extractContents-around-shadow.tentative.html": {
+   "fail": [
+    "Range.extractContents() when \"\u003cdiv\u003e\u003cshadow-root\u003e\u003cspan\u003eInner[Text\u003c/span\u003e\u003c/shadow-root\u003e\u003cspan\u003eUnassignedText\u003c/span\u003e\u003c/div\u003e\u003cp\u003eabc]def\u003c/p\u003e\"",
+    "Range.extractContents() when \"\u003cp\u003eabc[def\u003c/p\u003e\u003cdiv\u003e\u003cshadow-root\u003e\u003cspan\u003eInner]Text\u003c/span\u003e\u003c/shadow-root\u003e\u003cspan\u003eUnassignedText\u003c/span\u003e\u003c/div\u003e\""
+   ]
+  },
+  "/dom/ranges/Range-extractContents-dynamic-end.html": {
+   "fail": [
+    "Range.extractContents should not extract out-of-bounds nodes if end container is removed during iframe unload"
+   ]
+  },
+  "/dom/ranges/Range-mutations-normalize.html": {
+   "fail": [
+    "normalize() collapses a range at a trailing empty text node to a position in the parent"
+   ]
+  },
+  "/dom/ranges/tentative/OpaqueRange-auto-disconnect.html": {
+   "fail_others": true
+  },
+  "/dom/ranges/tentative/OpaqueRange-basic.html": {
+   "fail": [
+    "OpaqueRange handles createValueRange correctly.",
+    "OpaqueRange handles empty value correctly.",
+    "Tests createValueRange returns OpaqueRange that extends AbstractRange."
+   ]
+  },
+  "/dom/ranges/tentative/OpaqueRange-disconnect.html": {
+   "fail": [
+    "Element accepts new ranges after a prior range is disconnected.",
+    "disconnect() is idempotent.",
+    "disconnect() only affects the target range.",
+    "disconnect() resets range state and geometry.",
+    "disconnect() stops live offset updates."
+   ]
+  },
+  "/dom/ranges/tentative/OpaqueRange-display-none.html": {
+   "fail_others": true
+  },
+  "/dom/ranges/tentative/OpaqueRange-geometry-basic.html": {
+   "fail_others": true
+  },
+  "/dom/ranges/tentative/OpaqueRange-geometry-complexity-and-visibility.html": {
+   "fail": [
+    "Bidirectional mixed text full selection geometry (input)",
+    "Bidirectional mixed text full selection geometry (textarea)",
+    "Surrogate pair width normalization invariants (input)",
+    "Surrogate pair width normalization invariants (textarea)",
+    "visibility:hidden caret geometry (input)",
+    "visibility:hidden caret geometry (textarea)"
+   ]
+  },
+  "/dom/ranges/tentative/OpaqueRange-geometry-multiline.html": {
+   "fail_others": true
+  },
+  "/dom/ranges/tentative/OpaqueRange-geometry-mutations.html": {
+   "fail_others": true
+  },
+  "/dom/ranges/tentative/OpaqueRange-highlight.html": {
+   "fail": [
+    "Disconnected OpaqueRange remains in Highlight but is collapsed (input)",
+    "Disconnected OpaqueRange remains in Highlight but is collapsed (textarea)",
+    "OpaqueRange can be added to and deleted from a Highlight (input)",
+    "OpaqueRange can be added to and deleted from a Highlight (textarea)",
+    "OpaqueRange in Highlight is collapsed after element removal (input)",
+    "OpaqueRange in Highlight is collapsed after element removal (textarea)",
+    "OpaqueRange mixed with DOM Range in same Highlight (input)",
+    "OpaqueRange mixed with DOM Range in same Highlight (textarea)"
+   ]
+  },
+  "/dom/ranges/tentative/OpaqueRange-highlightsFromPoint.html": {
+   "fail_others": true
+  },
+  "/dom/ranges/tentative/OpaqueRange-interactive-basic.html": {
+   "fail_others": true
+  },
+  "/dom/ranges/tentative/OpaqueRange-interactive-overlap-and-selection.html": {
+   "fail_others": true
+  },
+  "/dom/ranges/tentative/OpaqueRange-offset.html": {
+   "fail_others": true
+  },
+  "/dom/ranges/tentative/OpaqueRange-programmatic-updates.html": {
+   "fail_others": true
+  },
+  "/dom/ranges/tentative/OpaqueRange-range-updates.html": {
+   "fail": [
+    "OpaqueRange collapses on full .value= replacement.",
+    "createValueRange creates independent ranges on same element.",
+    "createValueRange works on different form controls.",
+    "createValueRange works with disconnected form controls."
+   ]
+  },
+  "/dom/ranges/tentative/OpaqueRange-supported-elements.html": {
+   "fail": [
+    "createValueRange should work on input[type=password].",
+    "createValueRange should work on input[type=search].",
+    "createValueRange should work on input[type=tel].",
+    "createValueRange should work on input[type=text].",
+    "createValueRange should work on input[type=url].",
+    "createValueRange should work on textarea."
+   ]
+  },
+  "/dom/ranges/tentative/OpaqueRange-unsupported-elements.html": {
+   "fail": [
+    "createValueRange throws NotSupportedError for unsupported input types."
+   ]
+  },
+  "/dom/ranges/tentative/OpaqueRange-update-event-order.html": {
+   "fail": [
+    "Canceled beforeinput leaves OpaqueRange unchanged (input).",
+    "Canceled beforeinput leaves OpaqueRange unchanged (textarea).",
+    "Event order: OpaqueRange updates between beforeinput and input (input).",
+    "Event order: OpaqueRange updates between beforeinput and input (textarea)."
+   ]
+  },
+  "/dom/ranges/tentative/OpaqueRange-validation.html": {
+   "fail": [
+    "createValueRange handles all range types correctly: forward, backwards, and out-of-bounds.",
+    "createValueRange throws IndexSizeError for out-of-bounds offsets."
+   ]
+  },
+  "/dom/traversal/NodeIterator-removal-during-filtering.html": {
+   "fail": [
+    "Removing an ancestor of the in-flight position during filtering, pointer before it, with no following node within root",
+    "Removing the accepted node during its own filtering retargets the reference and returns the filtered node"
+   ]
+  },
+  "/dom/traversal/NodeIterator-removal.html": {
+   "fail_others": true,
+   "pass": [
+    "Removing an inclusive ancestor of reference, pointer before reference is true, with a following node within root",
+    "Removing an inclusive ancestor of reference, pointer before reference is true, with no following node within root",
+    "Test removing node paras[0].firstChild",
+    "Test removing node paras[1].firstChild",
+    "Test removing node paras[5].firstChild"
+   ]
+  },
+  "/dom/traversal/TreeWalker-acceptNode-filter-cross-realm-null-browsing-context.html": {
+   "fail": [
+    "TreeWalker: NodeFilter from detached iframe doesn't get called"
+   ]
+  },
+  "/dom/traversal/TreeWalker-acceptNode-filter-cross-realm.html": {
+   "fail": [
+    "NodeFilter is cross-realm callable revoked Proxy",
+    "NodeFilter is cross-realm non-callable revoked Proxy",
+    "NodeFilter is cross-realm plain object with non-callable 'acceptNode' property",
+    "NodeFilter is cross-realm plain object with revoked Proxy as 'acceptNode' property",
+    "NodeFilter is cross-realm plain object without 'acceptNode' property"
+   ]
+  },
+  "/dom/traversal/TreeWalker-realm.html": {
+   "fail": [
+    "Node returned by TreeWalker from different realm",
+    "Node returned by TreeWalker from different realm with acceptNode"
+   ]
+  },
+  "/dom/xpath-evaluation-detached-nodes.html": {
+   "fail_others": true
+  },
+  "/dom/xpath-result-single-node-value-nullable.html": {
+   "fail": [
+    "singleNodeValue should be nullable"
+   ]
+  }
+ }
+}

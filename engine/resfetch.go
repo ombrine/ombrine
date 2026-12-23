@@ -48,7 +48,7 @@ func (ds *docState) fetchCORS(u *url.URL, dest netload.Destination, cred webapi.
 	}
 	ds.resCount++
 	req := secfetch.Request{URL: u, Dest: dest, Mode: secfetch.CORS, Origin: ds.org,
-		Initiator: ds.url, TopLevel: ds.top().url}
+		Initiator: ds.url, TopLevel: ds.top().url, InitiatorAddressSpace: ds.addrSpace}
 	if cred == webapi.CORSUseCredentials {
 		req.Credentials = secfetch.CredInclude
 	}

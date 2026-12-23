@@ -34,8 +34,10 @@ import (
 // can tell which cached bands are still valid after a relayout or an
 // element scroll. The hash covers the geometry and computed style of every
 // item; content that painting reads from outside the tree (canvas bitmaps,
-// frame documents, form control state, inline SVG) is reported by
-// VolatileRects and hashed with a per-tree nonce.
+// frame documents, form control state, inline SVG) is not covered: it is
+// reported by VolatileRects, which the embedder repaints whenever that
+// content may have changed (with every new tree, at least). Items clipped
+// out of a band do not count for it.
 
 // ScrollLayerSplit reports whether the display list can be painted as a
 // scrolling layer plus a viewport layer (PaintScrollLayer,
@@ -231,6 +233,34 @@ func (t *Tree) BandHashes(bandHeight float64) []uint64 {
 // is proportional to the content of those bands. Returns nil when
 // ScrollLayerSplit is false.
 func (t *Tree) BandHashesFor(bandHeight float64, bands []int) []uint64 {
+	return t.bandScan(bandHeight, bands, nil)
+}
+
+// BandItem is a scrolling-layer item touching a band: its hash (what the
+// band hash sums) and a document rectangle containing its ink (its box
+// grown by its ink margin, bounded by its clip chain; everything for the
+// canvas background).
+type BandItem struct {
+	Hash uint64
+	Rect geom.Rect
+}
+
+// BandItemsFor is BandHashesFor that also returns the items of each band
+// in paint order. An embedder that kept the items a cached band was
+// painted with can repaint only what changed: items present in one list
+// but not matched, in order, in the other (DiffBandItems).
+func (t *Tree) BandItemsFor(bandHeight float64, bands []int) ([]uint64, [][]BandItem) {
+	items := make([][]BandItem, len(bands))
+	hs := t.bandScan(bandHeight, bands, items)
+	if hs == nil {
+		return nil, nil
+	}
+	return hs, items
+}
+
+// bandScan hashes the listed bands, appending their items to items (when
+// non-nil).
+func (t *Tree) bandScan(bandHeight float64, bands []int, bandItems [][]BandItem) []uint64 {
 	k, ok := t.layerSplit()
 	if !ok || !(bandHeight >= 1) {
 		return nil
@@ -274,11 +304,16 @@ func (t *Tree) BandHashesFor(bandHeight float64, bands []int) []uint64 {
 			continue
 		}
 		lo, hi := minB, maxB
+		ink := everything
 		if it.kind != dCanvas {
 			r := it.rect
 			m := inkMargin(it) + BandMargin
+			wm := it.sp.worldMatrix(gen)
+			if bandItems != nil {
+				ink = docInk(it, wm)
+			}
 			r = geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)}
-			d := it.sp.worldMatrix(gen).TransformRect(r)
+			d := wm.TransformRect(r)
 			if cb, ok := clipDocBounds(it.clip, gen, clipMemo); ok && finiteRect(d) {
 				// an item clipped out of a band paints nothing there (a
 				// running animation in a hidden carousel slide must not
@@ -287,6 +322,11 @@ func (t *Tree) BandHashesFor(bandHeight float64, bands []int) []uint64 {
 					continue
 				}
 				d = d.Intersect(cb)
+				if bandItems != nil {
+					if ink = ink.Intersect(cb); ink.Empty() {
+						ink = geom.Rect{Min: ink.Min, Max: ink.Min}
+					}
+				}
 			}
 			if finiteRect(d) {
 				lo = max(lo, int(math.Max(math.Floor(d.Min.Y/bandHeight), -1<<40)))
@@ -307,6 +347,9 @@ func (t *Tree) BandHashesFor(bandHeight float64, bands []int) []uint64 {
 					v, hashed = ih.Sum64(), true
 				}
 				hs[si].wu(v)
+				if bandItems != nil {
+					bandItems[si] = append(bandItems[si], BandItem{Hash: v, Rect: ink})
+				}
 			}
 		}
 		if hi-lo < 2*len(bands) {
@@ -326,6 +369,108 @@ func (t *Tree) BandHashesFor(bandHeight float64, bands []int) []uint64 {
 		out[i] = hs[i].Sum64()
 	}
 	return out
+}
+
+// docInk returns a conservative document bounding box of what item it
+// paints, as painter.itemInk (everything when there is no usable bound).
+func docInk(it *ditem, wm geom.Matrix) geom.Rect {
+	r := it.rect
+	m := inkMargin(it) + 4
+	switch it.kind {
+	case dReplaced:
+		if b := it.box; b != nil && b.repl != nil && b.repl.kind == replVideo {
+			return everything // the poster is not clipped to the box (object-fit)
+		}
+	case dTableBorders:
+		if b := it.box; b != nil && b.tableRes != nil {
+			w := 0.0
+			for _, s := range b.tableRes.res.Borders {
+				w = math.Max(w, s.Width)
+			}
+			m += w
+		}
+	}
+	if !(m < 1e6) {
+		return everything
+	}
+	d := wm.TransformRect(geom.Rect{Min: geom.Pt(r.Min.X-m, r.Min.Y-m), Max: geom.Pt(r.Max.X+m, r.Max.Y+m)})
+	if !finiteRect(d) || !(d.W() < 1e7) || !(d.H() < 1e7) {
+		return everything
+	}
+	return d
+}
+
+var everything = geom.Rect{Min: geom.Pt(-1e9, -1e9), Max: geom.Pt(1e9, 1e9)}
+
+// maxDiffCells bounds the work of DiffBandItems' longest common
+// subsequence (the part of the lists between their common prefix and
+// suffix).
+const maxDiffCells = 1 << 18
+
+// DiffBandItems returns rectangles covering every pixel whose painting
+// differs between two item lists of a band: the rectangles of the items
+// not matched in a longest common subsequence of the two lists (by hash,
+// in paint order). ok is false when the lists are too different to
+// compare cheaply (repaint the whole band).
+func DiffBandItems(old, cur []BandItem) (rects []geom.Rect, ok bool) {
+	p := 0
+	for p < len(old) && p < len(cur) && old[p].Hash == cur[p].Hash {
+		p++
+	}
+	so, sc := len(old), len(cur)
+	for so > p && sc > p && old[so-1].Hash == cur[sc-1].Hash {
+		so--
+		sc--
+	}
+	a, b := old[p:so], cur[p:sc]
+	if len(a) == 0 {
+		for _, it := range b {
+			rects = append(rects, it.Rect)
+		}
+		return rects, true
+	}
+	if len(b) == 0 {
+		for _, it := range a {
+			rects = append(rects, it.Rect)
+		}
+		return rects, true
+	}
+	if (len(a)+1)*(len(b)+1) > maxDiffCells {
+		return nil, false
+	}
+	// LCS lengths of suffixes: l[i][j] for a[i:], b[j:]
+	w := len(b) + 1
+	l := make([]int32, (len(a)+1)*w)
+	for i := len(a) - 1; i >= 0; i-- {
+		for j := len(b) - 1; j >= 0; j-- {
+			if a[i].Hash == b[j].Hash {
+				l[i*w+j] = l[(i+1)*w+j+1] + 1
+			} else {
+				l[i*w+j] = max(l[(i+1)*w+j], l[i*w+j+1])
+			}
+		}
+	}
+	i, j := 0, 0
+	for i < len(a) && j < len(b) {
+		switch {
+		case a[i].Hash == b[j].Hash:
+			i++
+			j++
+		case l[(i+1)*w+j] >= l[i*w+j+1]:
+			rects = append(rects, a[i].Rect)
+			i++
+		default:
+			rects = append(rects, b[j].Rect)
+			j++
+		}
+	}
+	for ; i < len(a); i++ {
+		rects = append(rects, a[i].Rect)
+	}
+	for ; j < len(b); j++ {
+		rects = append(rects, b[j].Rect)
+	}
+	return rects, true
 }
 
 type clipBound struct {
@@ -376,9 +521,10 @@ func clipDocBounds(c *clipNode, gen int, memo map[*clipNode]clipBound) (geom.Rec
 }
 
 // VolatileRects returns the document rectangles of scrolling-layer items
-// whose painting reads state outside the layout tree that can change
-// without a relayout: canvas bitmaps, frame documents and form control
-// values.
+// whose painting reads state outside the layout tree (canvas bitmaps,
+// frame documents, form control values, inline SVG content). Band hashes
+// do not cover that state: repaint these rectangles whenever it may have
+// changed, and with every new tree.
 func (t *Tree) VolatileRects() []geom.Rect {
 	k, ok := t.layerSplit()
 	if !ok {
@@ -421,16 +567,12 @@ func volatileItem(it *ditem) bool {
 }
 
 // nonceItem reports items whose painting reads DOM state outside the box
-// tree (inline SVG content, SVG clip/mask references): their hash changes
-// with every layout.
+// tree that VolatileRects does not report (SVG clip/mask references):
+// their hash changes with every layout. Volatile items are not nonced:
+// the embedder repaints their rects (so a form control no longer forces
+// a repaint of its whole band at every relayout).
 func nonceItem(it *ditem) bool {
-	if volatileItem(it) {
-		return true
-	}
-	if it.kind == dPush && it.mask {
-		return true
-	}
-	return false
+	return it.kind == dPush && it.mask
 }
 
 var treeNonce atomic.Uint64

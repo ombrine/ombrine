@@ -110,7 +110,7 @@ func (c *compiler) leave() { c.depth-- }
 
 func stackEffect(op int32, args []int32) int {
 	switch op {
-	case opPop, opPutLocal, opPutArg, opPutEnv, opPutLocalChk, opPutEnvChk, opPushWith, opPutGlobal, opPutName,
+	case opPop, opPutLocal, opPutArg, opPutEnv, opPutEvalAnnexB, opPutLocalChk, opPutEnvChk, opPushWith, opPutGlobal, opPutName,
 		opJumpIfFalse, opJumpIfTrue, opThrow, opArrayPush, opArraySpread, opDefineFieldName, opCopyData, opSetProtoLit,
 		opGetElem, opDeleteElem, opIn, opPrivateIn, opGetSuper, opGetPrivate, opSetHome, opSetClassFields, opThrowSuperTwice,
 		opAdd, opSub, opMul, opDiv, opMod, opExp, opBitAnd, opBitOr, opBitXor, opShl, opSar, opShr,
@@ -120,7 +120,7 @@ func stackEffect(op int32, args []int32) int {
 		opGetArg, opGetEnv, opGetEnvChk, opGetGlobal, opGetGlobalTypeof, opGetName, opTypeofName, opDeleteName,
 		opNewObject, opNewArray, opRegExp, opTemplateObj, opClosure, opThis, opNewTarget, opCallee, opArguments,
 		opRestArgs, opArgc, opGetMethod, opIterStep, opIterCallNext, opDestructStep, opDestructRest, opForInNext,
-		opNewPrivateName, opGetImport, opImportMeta, opResolveName, opGetRef:
+		opNewPrivateName, opGetImport, opImportMeta, opResolveName, opGetRef, opDeclareEvalFuncB:
 		return 1
 	case opDup2, opGetNameThis, opGetIterator, opGetAsyncIterator:
 		return 2
@@ -486,6 +486,18 @@ func (c *compiler) declareEvalVars() {
 	for _, v := range fs.evalVars {
 		c.emit(opDeclareEvalVar, c.name(v))
 	}
+	// Annex B block functions: declared unless a lexical binding of the
+	// name is in the way (B.3.3.3); a register remembers the outcome for
+	// the assignment when the declaration is evaluated
+	for _, v := range fs.evalAnnexB {
+		if fs.evalAnnexReg == nil {
+			fs.evalAnnexReg = map[string]int32{}
+		}
+		r := int32(c.allocReg())
+		fs.evalAnnexReg[v] = r
+		c.emit(opDeclareEvalFuncB, c.name(v))
+		c.emit(opPutLocal, r)
+	}
 	for _, f := range fs.evalFuncs {
 		c.closure(f, f.Name.Name)
 		c.emit(opPutEvalFunc, c.name(f.Name.Name))
@@ -519,6 +531,7 @@ func (c *compiler) allocScope(s *scope) {
 			desc.names = append(desc.names, b.name)
 			tdz := b.isLexical() || b.kind == bThis && c.fs.derived
 			desc.tdz = append(desc.tdz, tdz)
+			desc.lex = append(desc.lex, b.isLexical() || b.kind == bFunc && s.kind != scFunction && s.kind != scScript && s.kind != scEval)
 			desc.consts = append(desc.consts, b.isConst())
 			desc.strictC = append(desc.strictC, b.kind != bCallee)
 		} else {
@@ -888,20 +901,39 @@ func (c *compiler) annexBAssign(f *syntax.Function) {
 	s := c.scope
 	for _, af := range s.annexB {
 		if af == f {
-			b := s.names[f.Name.Name]
-			c.loadBinding(b, false)
-			// assign to var-scoped binding (skip the block scope)
-			save := c.scope
-			c.scope = s.parent
-			r := c.resolve(f.Name.Name)
-			if r.b != nil && !r.dynamic && !r.global {
-				c.storeBinding(r.b, false)
-			} else if r.global || (c.fs.isScript) {
-				c.emit(opPutGlobal, c.name(f.Name.Name), 0, c.gic())
-			} else {
-				c.emit(opPutName, c.name(f.Name.Name), 0)
+			name := f.Name.Name
+			c.loadBinding(s.names[name], false)
+			// B.3.3: the value goes straight to the var scope's binding,
+			// never through an intervening with object or eval-added name.
+			// Environment depths are counted from the block itself, whose
+			// environment (if any) is the current one at run time.
+			vs := s.parent
+			for vs != nil && vs.kind != scFunction && vs.kind != scScript && vs.kind != scEval {
+				vs = vs.parent
 			}
-			c.scope = save
+			switch {
+			case vs == nil || vs.kind == scScript || c.fs.isScript:
+				c.emit(opPutGlobal, c.name(name), 0, c.gic())
+			case vs.kind == scEval:
+				if r, ok := c.fs.evalAnnexReg[name]; ok {
+					skip, end := c.newLabel(), c.newLabel()
+					c.emit(opGetLocal, r)
+					c.emitJumpOp(opJumpIfFalse, skip)
+					c.emit(opPutEvalAnnexB, c.name(name))
+					c.jump(end)
+					c.bind(skip)
+					c.emit(opPop)
+					c.bind(end)
+				} else {
+					c.emit(opPutEvalAnnexB, c.name(name))
+				}
+			default:
+				if b := vs.names[name]; b != nil && b.loc != locNone {
+					c.storeBinding(b, false)
+				} else {
+					c.emit(opPutName, c.name(name), 0)
+				}
+			}
 			return
 		}
 	}

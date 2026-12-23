@@ -20,6 +20,15 @@ Coordinates, Size(), wheel pixel deltas and Present are always device
 pixels; `ScaleFactor()` is device px per CSS px. See ui/TODO.md
 "Requests from platform" for how the ui should use these.
 
+## Requests from netload (preferred languages)
+- navigator.languages / Accept-Language come from `netload.SystemLanguages()`
+  (netload/locale.go): LANGUAGE/LC_ALL/LC_MESSAGES/LANG on Unix,
+  GetUserDefaultLocaleName on Windows. macOS GUI apps launched from Finder
+  get no LANG, so they fall back to en-US: platform/darwin should read
+  `CFLocaleCopyPreferredLanguages()` (or `[NSLocale preferredLanguages]`)
+  through purego and pass the list to `netload.SetSystemLanguages` before
+  the first page loads (e.g. from darwin's Open; cmd/browser imports it).
+
 ## Shared internals
 - `platform/internal/keysym`: keysym <-> Unicode, keysym names (generated
   from keysymdef.h + XF86keysym.h), DOM key values, evdev -> DOM code.
@@ -169,3 +178,13 @@ tests skip when the window cannot be brought to the foreground).
   the IME (installed without its language features, no network) did not
   compose in a stock EDIT control either. The window thread initializes a
   COM STA (CoInitializeEx), which TSF-based IMEs need for IMM32 apps.
+
+## Requests from engine: OS drag and drop
+
+The engine implements HTML drag and drop inside a page (engine/dnd.go).
+Dragging out of or into the window needs backend support (XDND on X11,
+wl_data_device on Wayland, OLE IDropTarget/IDropSource on Windows,
+NSDraggingDestination/NSDraggingSource on macOS): an event for an external
+drag entering/moving over/leaving/dropping on the window (with the offered
+MIME types and, on drop, text/uri-list/plain data), and a call to start an
+OS drag with plain text/URL data when a page drag leaves the window.

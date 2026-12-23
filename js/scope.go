@@ -130,6 +130,8 @@ type funcScope struct {
 	globalVarSet  map[string]struct{}
 	globalLexKind map[string]bool // let/class (false) or const (true)
 	evalVarSet    map[string]struct{}
+	evalAnnexB    []string         // sloppy eval: Annex B block function names (not also var/function names)
+	evalAnnexReg  map[string]int32 // compiler: register holding whether evalAnnexB[i] was declared
 	fieldInit     bool // synthetic class field initializer / static block
 	class         *syntax.Class
 }
@@ -550,7 +552,13 @@ func (an *analyzer) hoistBlockStmt(st syntax.Stmt, s *scope) {
 				if vs.kind == scScript {
 					an.fs.addGlobalVar(name)
 				} else if vs.kind == scEval && !an.fs.strict {
-					an.fs.addEvalVar(name)
+					if _, ok := an.fs.evalVarSet[name]; !ok {
+						if an.fs.evalVarSet == nil {
+							an.fs.evalVarSet = map[string]struct{}{}
+						}
+						an.fs.evalVarSet[name] = struct{}{}
+						an.fs.evalAnnexB = append(an.fs.evalAnnexB, name)
+					}
 				} else if _, ok := vs.names[name]; !ok {
 					an.declare(vs, name, bVar, d.Func.Name.Start)
 				}
@@ -587,11 +595,16 @@ func (an *analyzer) hoistBlockStmt(st syntax.Stmt, s *scope) {
 func (an *analyzer) annexBAllowed(name string, block *scope) bool {
 	for s := block.parent; s != nil; s = s.parent {
 		if b, ok := s.names[name]; ok {
-			if b.isLexical() || b.kind == bCatch && false {
+			if b.isLexical() || b.kind == bFunc && s.kind != scFunction && s.kind != scScript && s.kind != scEval ||
+				b.kind == bCatch && s.catchPat {
+				// an enclosing block's own function counts as lexical,
+				// and so does a destructured catch parameter (B.3.4
+				// only exempts a simple one)
 				return false
 			}
 			if s.kind == scFunction {
-				return b.kind != bParam || true
+				// B.3.3.1: not when F is a parameter name
+				return b.kind != bParam
 			}
 		}
 		if s.kind == scFunction || s.kind == scScript || s.kind == scEval {

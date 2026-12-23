@@ -1,0 +1,118 @@
+{
+ "comment": "WPT expectations for css/css-ui/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/css-ui/parsing/caret-color-computed.html": {
+   "fail": [
+    "Property caret-color value 'auto'",
+    "Property caret-color value 'currentcolor currentcolor'",
+    "Property caret-color value 'currentcolor red'",
+    "Property caret-color value 'red rgb(0, 255, 0)'",
+    "Property caret-color value 'red transparent'",
+    "Property caret-color value 'rgb(0, 255, 0) auto'"
+   ]
+  },
+  "/css/css-ui/parsing/caret-color-valid.html": {
+   "fail": [
+    "e.style['caret-color'] = \"currentcolor auto\" should set the property value",
+    "e.style['caret-color'] = \"currentcolor currentcolor\" should set the property value",
+    "e.style['caret-color'] = \"rgba(10, 20, 30, 0.4) auto\" should set the property value",
+    "e.style['caret-color'] = \"transparent transparent\" should set the property value"
+   ]
+  },
+  "/css/css-ui/parsing/cursor-computed.html": {
+   "fail": [
+    "Property cursor value 'conic-gradient(from 3.1416rad at 20% 20%, red, blue), crosshair'",
+    "Property cursor value 'linear-gradient(200grad, red 10%, blue calc(75% - 2px)), auto'",
+    "Property cursor value 'radial-gradient(farthest-side at calc(5px + 10%), red, blue), pointer'"
+   ]
+  },
+  "/css/css-ui/parsing/cursor-invalid.html": {
+   "fail": [
+    "e.style['cursor'] = \"image-set(linear-gradient(red) 1x), pointer\" should not set the property value"
+   ]
+  },
+  "/css/css-ui/parsing/cursor-valid.html": {
+   "fail": [
+    "e.style['cursor'] = \"image-set(\\\"https://example.com/\\\" 1x) 5 6, grab\" should set the property value",
+    "e.style['cursor'] = \"image-set(\\\"https://example.com/\\\" 1x, \\\"https://example.com/highres\\\" 2x) 5 6, grab\" should set the property value",
+    "e.style['cursor'] = \"image-set(url(\\\"https://example.com/\\\") 0.3x, url(\\\"https://example.com/5x\\\") 5x) 6 5, url(\\\"https://example.com/\\\") 1 2, pointer\" should set the property value",
+    "e.style['cursor'] = \"light-dark(image-set(\\\"https://example.com/\\\" 1x), url(\\\"https://example.com/\\\")) 5 6, grab\" should set the property value",
+    "e.style['cursor'] = \"light-dark(url(\\\"https://example.com/light\\\"), url(\\\"https://example.com/dark\\\")) 5 6, grab\" should set the property value",
+    "e.style['cursor'] = \"light-dark(url(\\\"https://example.com/light\\\"), url(\\\"https://example.com/dark\\\")), pointer\" should set the property value",
+    "e.style['cursor'] = \"url(\\\"https://example.com/\\\"), light-dark(url(\\\"https://example.com/light\\\"), url(\\\"https://example.com/dark\\\")) 3 4, move\" should set the property value"
+   ]
+  },
+  "/css/css-ui/parsing/field-sizing-computed.html": {
+   "fail": [
+    "Property field-sizing value 'content'",
+    "Property field-sizing value 'fixed'"
+   ]
+  },
+  "/css/css-ui/parsing/field-sizing-invalid.html": {
+   "fail": [
+    "e.style['field-sizing'] = \"100%\" should not set the property value",
+    "e.style['field-sizing'] = \"10px\" should not set the property value",
+    "e.style['field-sizing'] = \"auto\" should not set the property value",
+    "e.style['field-sizing'] = \"legacy\" should not set the property value",
+    "e.style['field-sizing'] = \"none\" should not set the property value",
+    "e.style['field-sizing'] = \"normal auto\" should not set the property value",
+    "e.style['field-sizing'] = \"normal\" should not set the property value"
+   ]
+  },
+  "/css/css-ui/parsing/interactivity-computed.html": {
+   "fail_others": true
+  },
+  "/css/css-ui/parsing/interactivity.html": {
+   "fail": [
+    "e.style['interactivity'] = \"auto\" should set the property value",
+    "e.style['interactivity'] = \"inert\" should set the property value",
+    "e.style['interactivity'] = \"inherit\" should set the property value",
+    "e.style['interactivity'] = \"initial\" should set the property value",
+    "e.style['interactivity'] = \"revert\" should set the property value",
+    "e.style['interactivity'] = \"unset\" should set the property value"
+   ]
+  },
+  "/css/css-ui/parsing/outline-color-computed.html": {
+   "fail": [
+    "auto computes to itself or to currentColor depending on the value of outline-style"
+   ]
+  },
+  "/css/css-ui/parsing/outline-color-invalid.html": {
+   "fail": [
+    "e.style['outline-color'] = \"invert\" should not set the property value"
+   ]
+  },
+  "/css/css-ui/parsing/outline-computed.html": {
+   "fail": [
+    "Property outline value '4px blue dotted'",
+    "Property outline value '4px dotted blue'",
+    "Property outline value 'blue 4px dotted'",
+    "Property outline value 'blue dotted 4px'",
+    "Property outline value 'dotted 4px blue'",
+    "Property outline value 'dotted blue 4px'"
+   ]
+  },
+  "/css/css-ui/parsing/outline-invalid.html": {
+   "fail": [
+    "e.style['outline'] = \"invert solid\" should not set the property value"
+   ]
+  },
+  "/css/css-ui/parsing/outline-offset-computed.html": {
+   "fail": [
+    "Property outline-offset value 'inset'"
+   ]
+  },
+  "/css/css-ui/parsing/outline-offset-valid.html": {
+   "fail": [
+    "e.style['outline-offset'] = \"inset\" should set the property value"
+   ]
+  },
+  "/css/css-ui/parsing/outline-valid.html": {
+   "fail": [
+    "e.style['outline'] = \"3px ridge rgba(10, 20, 30, 0.4)\" should set the property value",
+    "e.style['outline'] = \"dashed thin\" should set the property value"
+   ]
+  }
+ }
+}

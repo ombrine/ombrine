@@ -1,0 +1,17 @@
+{
+  "title": "Removing a link's media attribute makes its sheet apply to all media",
+  "source": "dogfood news: francetvinfo.fr async-CSS idiom (main stylesheet never applied), rewritten",
+  "wait": "done",
+  "probes": [
+    {
+      "js": "loads"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "css": "#b",
+      "prop": "background-color"
+    }
+  ]
+}

@@ -1,6 +1,9 @@
 package webapi_test
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestComputedStyleResolvedValues(t *testing.T) {
 	e := newEnv(t, `<style>body{margin:0}#p{width:400px}#a{margin-left:10%;padding:5%}
@@ -23,4 +26,32 @@ func TestInnerTextRendering(t *testing.T) {
 	check(t, e,
 		`JSON.stringify(document.getElementById('d').innerText)`, `"a b c d\n\np\n\nUP\nx\n1\t2\n3"`,
 	)
+}
+
+// TestComputedStyleNoLayoutForIndependentValues: px paddings and margins,
+// offsets of static boxes and anything of a display:none element are the
+// computed values; reading them after each DOM write must not force a
+// layout per read (github polls such values in loops).
+func TestComputedStyleNoLayoutForIndependentValues(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`<style>#a{padding:3px 4px;margin:5px;position:static;top:10%}#n{display:none;width:10%}#pc{padding-top:10%;width:200px}</style><div style="width:300px"><div id=pc></div></div><div id=a></div><div id=n></div>`)
+	for i := 0; i < 300; i++ {
+		b.WriteString(`<div class=x><span>row</span> <b>text</b></div>`)
+	}
+	e := newEnv(t, b.String())
+	check(t, e,
+		`var a = getComputedStyle(document.getElementById('a')); [a.paddingTop, a.paddingLeft, a.marginTop, a.top, a.left].join()`, "3px,4px,5px,10%,auto",
+		`getComputedStyle(document.getElementById('n')).width`, "10%",
+		`getComputedStyle(document.getElementById('pc')).paddingTop`, "30px", // still resolved
+	)
+	layouts := e.Layouts
+	e.Run(`
+	var el = document.getElementById('a'), cs = getComputedStyle(el), s = '';
+	for (var i = 0; i < 400; i++) {
+		el.setAttribute('data-i', i);
+		s = cs.paddingTop + cs.marginLeft + cs.top + getComputedStyle(document.getElementById('n')).height;
+	}`)
+	if n := e.Layouts - layouts; n > 2 {
+		t.Errorf("400 reads after writes ran %d layouts", n)
+	}
 }

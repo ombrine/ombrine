@@ -1,0 +1,16 @@
+{
+  "title": "Async-CSS idiom: link media=print onload=\"this.media='all'\" fires load once and the sheet applies",
+  "source": "dogfood news: lefigaro.fr homepage hang (81 such links looped forever), rewritten",
+  "wait": "done",
+  "probes": [
+    {
+      "js": "loads"
+    },
+    {
+      "js": "document.getElementById('l').media"
+    },
+    {
+      "layout": "#b"
+    }
+  ]
+}

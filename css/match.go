@@ -23,32 +23,70 @@ type MatchContext struct {
 	Interrupt func() bool
 
 	hasAnchor Element
-	steps     int
-	stopped   bool // Interrupt reported true
+	steps     int     // steps of the current top-level match (budget)
+	total     int     // steps over the context's lifetime (Interrupt polling)
+	stopped   bool    // Interrupt reported true
 	scopeRoot Element // @scope root for the rule being matched
 	nthCache  map[nthKey]int
+	nestMemo  map[nestKey]bool
 }
 
+// nthKey caches sibling indexes. An "of S" count depends on S's matching
+// context, so the @scope root and :has() anchor are part of the key.
 type nthKey struct {
-	el           Element
-	last, ofType bool
-	of           *Selector
+	el            Element
+	last, ofType  bool
+	of            *Selector
+	scope, anchor Element
+	host          Element
+}
+
+// nestKey memoizes the result of matching a nesting selector's parent
+// list against an element (see matchNesting).
+type nestKey struct {
+	list              *Selector // first selector of the parent list
+	el, scope, anchor Element
+	host              Element
 }
 
 // maxMatchSteps bounds the work for a single top-level match (pathological
 // :has / nth-of selectors on large trees).
 const maxMatchSteps = 4 << 20
 
-// step counts one matching step, polling Interrupt every 4096 steps. After
-// an interrupt the step budget stays exhausted.
+// step counts one matching step, polling Interrupt every 4096 steps of the
+// context's lifetime (not of one top-level match: callers reset steps per
+// rule, and a cheap rule must not keep the poll from ever firing). After an
+// interrupt the step budget stays exhausted.
 func (ctx *MatchContext) step() {
 	ctx.steps++
-	if ctx.steps&0xfff == 0 && ctx.Interrupt != nil && !ctx.stopped && ctx.Interrupt() {
+	ctx.total++
+	if ctx.total&0xfff == 0 && ctx.Interrupt != nil && !ctx.stopped && ctx.Interrupt() {
 		ctx.stopped = true
 	}
 	if ctx.stopped {
 		ctx.steps = maxMatchSteps + 1
 	}
+}
+
+// sub returns a context for an auxiliary match (an @scope root or limit,
+// a ::slotted() argument) that shares ctx's interrupt state and poll
+// counter; fold it back with join.
+func (ctx *MatchContext) sub(quirks bool, host Element) *MatchContext {
+	return &MatchContext{Quirks: quirks, ScopeHost: host, Interrupt: ctx.Interrupt, total: ctx.total, stopped: ctx.stopped}
+}
+
+// join folds the poll counter and interrupt state of a sub context back
+// into ctx (reporting whether matching was interrupted). Steps ctx took
+// while s was in use may be lost, which only delays a poll.
+func (ctx *MatchContext) join(s *MatchContext) bool {
+	if s.total > ctx.total {
+		ctx.total = s.total
+	}
+	if s.stopped {
+		ctx.stopped = true
+		ctx.steps = maxMatchSteps + 1
+	}
+	return ctx.stopped
 }
 
 // Interrupted reports whether Interrupt stopped matching with this context.
@@ -239,8 +277,7 @@ func matchSimple(s *simple, e Element, ctx *MatchContext) bool {
 		return id == s.name
 	case skClass:
 		if ctx.Quirks {
-			cls, _ := e.Attr("class")
-			for _, c := range strings.Fields(cls) {
+			for _, c := range elementClasses(e) {
 				if strings.EqualFold(c, s.name) {
 					return true
 				}
@@ -254,7 +291,7 @@ func matchSimple(s *simple, e Element, ctx *MatchContext) bool {
 		if s.sub == nil {
 			return matchScope(e, ctx)
 		}
-		return matchSubList(s.sub, e, ctx)
+		return matchNesting(s.sub, e, ctx)
 	case skHasAnchor:
 		return sameElement(e, ctx.hasAnchor)
 	case skNever:
@@ -287,6 +324,47 @@ func matchSubList(l SelectorList, e Element, ctx *MatchContext) bool {
 		}
 	}
 	return false
+}
+
+// nestMemoCost is the expanded size (Selector.cost) of a parent list from
+// which nesting-selector results are memoized.
+const nestMemoCost = 64
+
+// matchNesting matches a nesting selector (&), i.e. its parent rule's
+// selector list. Nested rules share the parent list by pointer, so
+// "&,&{&,&{...}}" is a DAG whose expansion doubles per level; matching it
+// naively is exponential in the nesting depth. The result for (list,
+// element) only depends on the context's scope root, :has() anchor and
+// shadow host, so for non-trivial lists it is memoized per context: each
+// (list, element) pair is then matched once and the work is polynomial.
+func matchNesting(l SelectorList, e Element, ctx *MatchContext) bool {
+	if len(l) == 0 || listCost(l) < nestMemoCost || !memoizable(e, ctx) {
+		return matchSubList(l, e, ctx)
+	}
+	k := nestKey{list: l[0], el: e, scope: ctx.scopeRoot, anchor: ctx.hasAnchor, host: ctx.ScopeHost}
+	if v, ok := ctx.nestMemo[k]; ok {
+		return v
+	}
+	v := matchSubList(l, e, ctx)
+	if ctx.steps <= maxMatchSteps && !ctx.stopped {
+		if ctx.nestMemo == nil {
+			ctx.nestMemo = map[nestKey]bool{}
+		}
+		if len(ctx.nestMemo) < 1<<16 {
+			ctx.nestMemo[k] = v
+		}
+	}
+	return v
+}
+
+// memoizable reports whether e and the context's elements can key a map.
+func memoizable(e Element, ctx *MatchContext) bool {
+	for _, x := range [...]Element{e, ctx.scopeRoot, ctx.hasAnchor, ctx.ScopeHost} {
+		if x != nil && !reflect.TypeOf(x).Comparable() {
+			return false
+		}
+	}
+	return true
 }
 
 // HTML attributes whose values match ASCII case-insensitively in selectors.
@@ -349,7 +427,7 @@ func matchAttr(s *simple, e Element) bool {
 		if want == "" || strings.ContainsAny(want, " \t\n\r\f") {
 			return false
 		}
-		for _, f := range strings.Fields(val) {
+		for _, f := range asciiFields(val) {
 			if f == want {
 				return true
 			}
@@ -367,6 +445,35 @@ func matchAttr(s *simple, e Element) bool {
 	return false
 }
 
+// asciiFields splits s on ASCII whitespace (class lists and the like are
+// ASCII-whitespace separated; strings.Fields would also split on U+00A0).
+// ClassListElement may be implemented by an Element to list its classes
+// without parsing the class attribute on every call (the slice must not
+// be modified by the caller and may contain no duplicates).
+type ClassListElement interface {
+	Classes() []string
+}
+
+// elementClasses returns the classes of e.
+func elementClasses(e Element) []string {
+	if c, ok := e.(ClassListElement); ok {
+		return c.Classes()
+	}
+	cls, ok := e.Attr("class")
+	if !ok {
+		return nil
+	}
+	return asciiFields(cls)
+}
+
+func asciiFields(s string) []string {
+	return strings.FieldsFunc(s, isASCIIWhitespace)
+}
+
+func isASCIIWhitespace(r rune) bool {
+	return r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r'
+}
+
 func sameType(a, b Element) bool {
 	return a.LocalName() == b.LocalName() && a.Namespace() == b.Namespace()
 }
@@ -376,10 +483,14 @@ func sameType(a, b Element) bool {
 func nthIndex(e Element, last, ofType bool, of SelectorList, ctx *MatchContext) int {
 	cacheable := reflect.TypeOf(e).Comparable()
 	var key nthKey
+	if cacheable && len(of) > 0 {
+		cacheable = memoizable(e, ctx)
+	}
 	if cacheable {
 		key = nthKey{el: e, last: last, ofType: ofType}
 		if len(of) > 0 {
 			key.of = of[0]
+			key.scope, key.anchor, key.host = ctx.scopeRoot, ctx.hasAnchor, ctx.ScopeHost
 		}
 		if v, ok := ctx.nthCache[key]; ok {
 			return v
@@ -630,17 +741,28 @@ func matchHas(list SelectorList, e Element, ctx *MatchContext) bool {
 		// right of the anchor
 		anchorComb := s.compounds[len(s.compounds)-2].comb
 		siblingMode := anchorComb == CombNextSibling || anchorComb == CombSubsequentSibling
-		// does the relative selector contain only child/descendant combinators?
 		if siblingMode {
-			for sib := nextOf(e); sib != nil; sib = nextOf(sib) {
-				if hasSearch(s, sib, ctx, true) {
-					return true
+			// with only sibling combinators the subject is a sibling, not
+			// a sibling's descendant; with only "+" it is exactly the
+			// hops-th next sibling (":has(+ .a + .b)": the second)
+			deep := !onlySiblingCombs(s, false)
+			hops := 0
+			if onlySiblingCombs(s, true) {
+				hops = len(s.compounds) - 1
+			}
+			for sib, i := nextOf(e), 1; sib != nil; sib, i = nextOf(sib), i+1 {
+				if hops == 0 || i == hops {
+					if hasSearch(s, sib, ctx, deep) {
+						return true
+					}
+					if hops != 0 {
+						break
+					}
+				} else {
+					ctx.step()
 				}
 				if ctx.steps > maxMatchSteps {
 					return false
-				}
-				if anchorComb == CombNextSibling && onlySiblingCombs(s) {
-					break
 				}
 			}
 			continue
@@ -657,31 +779,55 @@ func matchHas(list SelectorList, e Element, ctx *MatchContext) bool {
 	return false
 }
 
-func onlySiblingCombs(s *Selector) bool {
+// onlySiblingCombs reports whether every combinator of s is a sibling
+// combinator ("+" only when nextOnly).
+func onlySiblingCombs(s *Selector, nextOnly bool) bool {
 	for i := 0; i < len(s.compounds)-1; i++ {
-		if s.compounds[i].comb != CombNextSibling {
+		switch s.compounds[i].comb {
+		case CombNextSibling:
+		case CombSubsequentSibling:
+			if nextOnly {
+				return false
+			}
+		default:
 			return false
 		}
 	}
 	return true
 }
 
-// hasSearch tests e and (if deep) its descendants as the subject.
-func hasSearch(s *Selector, e Element, ctx *MatchContext, deep bool) bool {
-	ctx.step()
-	if ctx.steps > maxMatchSteps {
-		return false
-	}
-	if matchComplex(s, 0, e, ctx) == mrMatched {
-		return true
-	}
-	if !deep {
-		return false
-	}
-	for c := firstOf(e); c != nil; c = nextOf(c) {
-		if hasSearch(s, c, ctx, true) {
+// hasSearch tests root and (if deep) its descendants, in tree order, as
+// the subject. The walk is iterative: script can build arbitrarily deep
+// trees.
+func hasSearch(s *Selector, root Element, ctx *MatchContext, deep bool) bool {
+	x, depth := root, 0
+	for {
+		ctx.step()
+		if ctx.steps > maxMatchSteps {
+			return false
+		}
+		if matchComplex(s, 0, x, ctx) == mrMatched {
 			return true
 		}
+		if !deep {
+			return false
+		}
+		if c := firstOf(x); c != nil {
+			x, depth = c, depth+1
+			continue
+		}
+		for {
+			if depth == 0 {
+				return false
+			}
+			if n := nextOf(x); n != nil {
+				x = n
+				break
+			}
+			x, depth = parentOf(x), depth-1
+			if x == nil {
+				return false
+			}
+		}
 	}
-	return false
 }

@@ -270,7 +270,14 @@ func (p *painter) paintOutline(b *Box, r geom.Rect) {
 	}
 	rects := []geom.Rect{r}
 	if b.kind == kindInline {
+		// fragments sit at fractional x; Blink pixel-snaps each one
+		// (PixelSnappedIntRect) before drawing its outline
 		rects = inlineRects(b)
+		sc := p.deviceScale()
+		snap := func(v float64) float64 { return math.Round(v*sc) / sc }
+		for i, rr := range rects {
+			rects[i] = geom.Rect{Min: geom.Pt(snap(rr.Min.X), snap(rr.Min.Y)), Max: geom.Pt(snap(rr.Max.X), snap(rr.Max.Y))}
+		}
 	}
 	for _, rr := range rects {
 		off := cs.OutlineOffset + w

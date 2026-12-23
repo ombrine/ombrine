@@ -1,0 +1,13 @@
+{
+  "title": "Paint timing and largest-contentful-paint entries: supportedEntryTypes, buffered observers, the LCP element",
+  "source": "dogfood reduction (reddit, tiktok, pinterest, linkedin warn that PerformanceObserver LCP/paint/layout-shift are unsupported), rewritten",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.types"},
+    {"js": "R.ifaces"},
+    {"js": "R.lcp"},
+    {"js": "R.paint"},
+    {"js": "R.paintTimeline"},
+    {"js": "R.lcpTimeline"}
+  ]
+}

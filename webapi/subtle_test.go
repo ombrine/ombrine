@@ -71,7 +71,8 @@ func TestSubtleSecureContext(t *testing.T) {
 func TestSubtleInterfaces(t *testing.T) {
 	e := newCryptoEnv(t, "https://example.test/")
 	check(t, e,
-		`Object.getOwnPropertyNames(SubtleCrypto.prototype).sort().join()`, "constructor,decrypt,deriveBits,deriveKey,digest,encrypt,exportKey,generateKey,getPublicKey,importKey,sign,unwrapKey,verify,wrapKey",
+		`Object.getOwnPropertyNames(SubtleCrypto.prototype).sort().join()`, "constructor,decapsulateBits,decapsulateKey,decrypt,deriveBits,deriveKey,digest,encapsulateBits,encapsulateKey,encrypt,exportKey,generateKey,getPublicKey,importKey,sign,unwrapKey,verify,wrapKey",
+		`[Object.getOwnPropertyDescriptor(SubtleCrypto.prototype, 'encrypt').enumerable, Object.getOwnPropertyDescriptor(SubtleCrypto, 'supports').enumerable, typeof SubtleCrypto.supports].join()`, "true,true,function",
 		`[S.encrypt.length,S.decrypt.length,S.sign.length,S.verify.length,S.digest.length,S.generateKey.length,S.deriveKey.length,S.deriveBits.length,S.importKey.length,S.exportKey.length,S.wrapKey.length,S.unwrapKey.length].join()`, "3,3,3,4,2,3,5,2,5,2,4,7",
 		`try { new CryptoKey(); 'no' } catch (e) { e.name }`, "TypeError",
 		`try { new SubtleCrypto(); 'no' } catch (e) { e.name }`, "TypeError",
@@ -179,8 +180,10 @@ func TestSubtleAES(t *testing.T) {
 		"DataError,NotSupportedError,OperationError",
 		// generate/import/export
 		`const r = []; for (const n of [128, 256]) { const k = await S.generateKey({name: 'AES-CBC', length: n}, true, ['encrypt']); r.push((await S.exportKey('raw', k)).byteLength + '/' + k.algorithm.length); } return r.join()`, "16/128,32/256",
-		// 192-bit keys are refused, as in Chromium
-		`return [await en(S.generateKey({name: 'AES-CBC', length: 192}, true, ['encrypt'])), await en(S.importKey('raw', new Uint8Array(24), 'AES-CBC', true, ['encrypt'])), await en(S.importKey('jwk', {kty: 'oct', k: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'}, 'AES-CBC', true, ['encrypt']))].join()`, "OperationError,OperationError,OperationError",
+		// 192-bit keys work (the spec and WPT; Chromium refuses them)
+		`return [await en(S.generateKey({name: 'AES-CBC', length: 192}, true, ['encrypt'])), await en(S.importKey('raw', new Uint8Array(24), 'AES-CBC', true, ['encrypt'])), await en(S.importKey('jwk', {kty: 'oct', k: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'}, 'AES-CBC', true, ['encrypt']))].join()`, "ok,ok,ok",
+		// FIPS 197 / SP 800-38A F.2.3 (AES-192-CBC, first block; PKCS#7 adds a second)
+		`const k = await S.importKey('raw', unhex('8e73b0f7da0e6452c810f32b809079e562f8ead2522c6b7b'), 'AES-CBC', false, ['encrypt']); return hex(await S.encrypt({name: 'AES-CBC', iv: unhex('000102030405060708090a0b0c0d0e0f')}, k, unhex('6bc1bee22e409f96e93d7e117393172a'))).slice(0, 32)`, "4f021db243bc633d7178183a9fa071e8",
 		`return [await en(S.generateKey({name: 'AES-CBC', length: 64}, true, ['encrypt'])), await en(S.generateKey({name: 'AES-CBC'}, true, ['encrypt'])), await en(S.generateKey({name: 'AES-CBC', length: 128}, true, ['sign'])), await en(S.generateKey({name: 'AES-KW', length: 128}, true, ['encrypt'])), await en(S.generateKey({name: 'AES-CBC', length: 128}, true, [])), await en(S.generateKey({name: 'AES-CBC', length: 128}, true, ['foo'])), await en(S.generateKey({name: 'AES-CBC', length: 128}, true, 'encrypt'))].join()`,
 		"OperationError,TypeError,SyntaxError,SyntaxError,SyntaxError,TypeError,TypeError",
 		`const k = await S.generateKey({name: 'AES-GCM', length: 128}, true, ['unwrapKey', 'decrypt', 'wrapKey', 'encrypt', 'encrypt']); return k.usages.join()`, "encrypt,decrypt,wrapKey,unwrapKey",

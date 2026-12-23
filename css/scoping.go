@@ -1,8 +1,9 @@
 package css
 
 import (
-	"fmt"
+	"strconv"
 	"strings"
+	"unsafe"
 )
 
 // CSS Scoping (shadow DOM) support in the cascade.
@@ -92,6 +93,25 @@ func compoundHasHost(c *compound, depth int) bool {
 	return false
 }
 
+// scopeEntry is a registered shadow tree scope: its sheets and the index
+// built for them (valid while gen equals the engine's indexGen). Looking a
+// scope up is a map access on the key; the sheet-list key that shares one
+// index between scopes with identical sheets is only built when the index
+// of the scope is (re)built.
+type scopeEntry struct {
+	sheets []*Stylesheet
+	set    *indexSet
+	gen    uint64
+}
+
+// sharedIndex is an index shared by scopes with identical sheet lists. It
+// keeps the sheets alive, so the addresses in its key cannot be reused by
+// other sheets while it exists.
+type sharedIndex struct {
+	sheets []*Stylesheet
+	set    *indexSet
+}
+
 // SetScopeSheets sets the author style sheets of a shadow tree scope (in
 // order: <style>/<link> elements of the shadow tree, then its adopted
 // sheets). key identifies the scope; it must be the value the elements'
@@ -102,7 +122,7 @@ func (e *Engine) SetScopeSheets(key any, sheets []*Stylesheet) {
 		return
 	}
 	if e.scopes == nil {
-		e.scopes = map[any][]*Stylesheet{}
+		e.scopes = map[any]*scopeEntry{}
 	}
 	old, had := e.scopes[key]
 	if len(sheets) == 0 {
@@ -112,10 +132,10 @@ func (e *Engine) SetScopeSheets(key any, sheets []*Stylesheet) {
 		}
 		return
 	}
-	if had && sameSheets(old, sheets) {
+	if had && sameSheets(old.sheets, sheets) {
 		return
 	}
-	e.scopes[key] = append([]*Stylesheet(nil), sheets...)
+	e.scopes[key] = &scopeEntry{sheets: append([]*Stylesheet(nil), sheets...)}
 	e.scopeVer++
 }
 
@@ -148,12 +168,15 @@ func sameSheets(a, b []*Stylesheet) bool {
 	return true
 }
 
+// sheetsKey identifies a sheet list by the sheets' addresses (built only
+// when a scope index is built; see scopeEntry).
 func sheetsKey(sheets []*Stylesheet) string {
-	var b strings.Builder
+	b := make([]byte, 0, len(sheets)*13)
 	for _, s := range sheets {
-		fmt.Fprintf(&b, "%p,", s)
+		b = strconv.AppendUint(b, uint64(uintptr(unsafe.Pointer(s))), 36)
+		b = append(b, ',')
 	}
-	return b.String()
+	return string(b)
 }
 
 // scope returns the (lazily built) index of a shadow tree scope. Scopes with
@@ -162,33 +185,37 @@ func (e *Engine) scope(key any) *indexSet {
 	if key == nil {
 		return e.docSet
 	}
-	sheets, ok := e.scopes[key]
-	if !ok {
+	ent := e.scopes[key]
+	if ent == nil {
 		return nil
 	}
+	if ent.set != nil && ent.gen == e.indexGen {
+		return ent.set
+	}
+	sheets := ent.sheets
 	k := sheetsKey(sheets)
-	if s := e.scopeSets[k]; s != nil {
-		return s
+	if sh := e.scopeSets[k]; sh != nil && sameSheets(sh.sheets, sheets) {
+		ent.set, ent.gen = sh.set, e.indexGen
+		return sh.set
 	}
-	if e.scopeSets == nil {
-		e.scopeSets = map[string]*indexSet{}
-	}
-	if len(e.scopeSets) > 4096 {
-		e.scopeSets = map[string]*indexSet{}
+	if e.scopeSets == nil || len(e.scopeSets) > 4096 {
+		e.scopeSets = map[string]*sharedIndex{}
 	}
 	set := newIndexSet()
-	e.scopeSets[k] = set
+	e.scopeSets[k] = &sharedIndex{sheets: sheets, set: set}
+	ent.set, ent.gen = set, e.indexGen
 	savedTargets, savedScoped := e.targets, e.scoped
 	e.targets = []*indexSet{set}
 	e.scoped = true
 	order := 0
 	anon := 0
 	root := &layerNode{}
+	imported := map[*Stylesheet]bool{}
 	for _, s := range sheets {
 		if s == nil || s.Disabled || !s.Media.Matches(&e.media) {
 			continue
 		}
-		e.addRules(s.Rules, buildCtx{origin: OriginAuthor, layer: root, anon: &anon}, &order, 0)
+		e.addRules(s.Rules, buildCtx{origin: OriginAuthor, layer: root, anon: &anon, imported: imported}, &order, 0)
 	}
 	n := 0
 	root.assignRanks(&n)
@@ -196,7 +223,34 @@ func (e *Engine) scope(key any) *indexSet {
 	return set
 }
 
+// scopedPseudoRules reports whether a ::part() rule of the document or a
+// rule of a shadow tree scope targets pseudo-element p. Layout asks once
+// per box, so the answer is cached per pseudo-element until the scopes or
+// the index change (walking every scope per box was O(boxes x shadow
+// roots): reddit spent half its CPU here).
 func (e *Engine) scopedPseudoRules(p PseudoElement) bool {
+	if p < 0 || int(p) >= len(e.pseudoScoped) {
+		return e.scanScopedPseudoRules(p)
+	}
+	if e.pseudoScopedVer != [2]uint64{e.scopeVer, e.indexGen} {
+		e.pseudoScoped = [len(e.pseudoScoped)]int8{}
+		e.pseudoScopedVer = [2]uint64{e.scopeVer, e.indexGen}
+	}
+	switch e.pseudoScoped[p] {
+	case 1:
+		return true
+	case -1:
+		return false
+	}
+	has := e.scanScopedPseudoRules(p)
+	e.pseudoScoped[p] = -1
+	if has {
+		e.pseudoScoped[p] = 1
+	}
+	return has
+}
+
+func (e *Engine) scanScopedPseudoRules(p PseudoElement) bool {
 	if e.docSet != nil {
 		for _, ent := range e.docSet.parts {
 			if ent.sel.PseudoElement == p {
@@ -238,11 +292,14 @@ func (e *Engine) collect(el Element, pseudo PseudoElement) []matched {
 	// :host rules of el's own shadow tree
 	if k := se.ShadowScope(); k != nil {
 		if set := e.scope(k); set != nil && len(set.host) > 0 {
-			hctx := &MatchContext{Quirks: e.quirks, ScopeHost: el}
+			hctx := ctx.sub(e.quirks, el)
 			for _, ent := range set.host {
 				if ent.sel.PseudoElement == pseudo && e.entryMatches(ent, el, hctx) {
 					out = append(out, matched{ent: ent, ctx: hostRank})
 				}
+			}
+			if ctx.join(hctx) {
+				return out
 			}
 		}
 	}
@@ -254,12 +311,20 @@ func (e *Engine) collect(el Element, pseudo PseudoElement) []matched {
 			break
 		}
 		if set := e.scope(sse.TreeScope()); set != nil && set != e.docSet && len(set.slotted) > 0 {
-			sctx := &MatchContext{Quirks: e.quirks, ScopeHost: norm(sse.ScopeHost())}
-			pctx := &MatchContext{Quirks: e.quirks}
+			sctx := ctx.sub(e.quirks, norm(sse.ScopeHost()))
 			for _, ent := range set.slotted {
-				if ent.sel.PseudoElement == pseudo && matchSubList(ent.sel.Slotted, el, pctx) && e.entryMatches(ent, slot, sctx) {
+				if ent.sel.PseudoElement != pseudo {
+					continue
+				}
+				pctx := sctx.sub(e.quirks, nil)
+				ok := matchSubList(ent.sel.Slotted, el, pctx)
+				sctx.join(pctx)
+				if ok && e.entryMatches(ent, slot, sctx) {
 					out = append(out, matched{ent: ent, ctx: rank})
 				}
+			}
+			if ctx.join(sctx) {
+				return out
 			}
 		}
 		slot = norm(sse.AssignedSlot())
@@ -273,15 +338,18 @@ func (e *Engine) collect(el Element, pseudo PseudoElement) []matched {
 			break
 		}
 		if set := e.scope(hse.TreeScope()); set != nil && len(set.parts) > 0 {
-			hctx := &MatchContext{Quirks: e.quirks, ScopeHost: norm(hse.ScopeHost())}
+			hctx := ctx.sub(e.quirks, norm(hse.ScopeHost()))
 			for _, ent := range set.parts {
 				if ent.sel.PseudoElement != pseudo || !containsAll(names, ent.sel.Parts) {
 					continue
 				}
-				if !e.entryMatches(ent, host, hctx) || !matchPartSimples(ent.sel, el) {
+				if !e.entryMatches(ent, host, hctx) || !matchPartSimples(ent.sel, el, hctx) {
 					continue
 				}
 				out = append(out, matched{ent: ent, ctx: rank})
+			}
+			if ctx.join(hctx) {
+				return out
 			}
 		}
 		names = exportParts(host, names)
@@ -290,11 +358,12 @@ func (e *Engine) collect(el Element, pseudo PseudoElement) []matched {
 	return out
 }
 
-func matchPartSimples(sel *Selector, el Element) bool {
+func matchPartSimples(sel *Selector, el Element, parent *MatchContext) bool {
 	if len(sel.PartSimples) == 0 {
 		return true
 	}
-	ctx := &MatchContext{}
+	ctx := parent.sub(parent.Quirks, nil)
+	defer parent.join(ctx)
 	for i := range sel.PartSimples {
 		if !matchSimple(&sel.PartSimples[i], el, ctx) {
 			return false
@@ -308,7 +377,7 @@ func partNames(el Element) []string {
 	if !ok {
 		return nil
 	}
-	return strings.Fields(v)
+	return asciiFields(v)
 }
 
 func containsAll(have, want []string) bool {

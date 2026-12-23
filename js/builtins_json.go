@@ -34,9 +34,9 @@ type jsonSnap struct {
 
 func (p *jsonParser) fail(msg string) error {
 	if p.i >= len(p.s) {
-		return p.rt.NewError(SyntaxErrorKind, "Unexpected end of JSON input")
+		return p.rt.newError(SyntaxErrorKind, "Unexpected end of JSON input")
 	}
-	return p.rt.NewError(SyntaxErrorKind, "%s in JSON at position %d", msg, p.i)
+	return p.rt.newError(SyntaxErrorKind, "%s in JSON at position %d", msg, p.i)
 }
 
 func (p *jsonParser) ws() {
@@ -907,10 +907,10 @@ func (rt *Runtime) initJSON() {
 		text := s.flat()
 		isWS := func(c byte) bool { return c == '\t' || c == '\n' || c == '\r' || c == ' ' }
 		if text == "" || isWS(text[0]) || isWS(text[len(text)-1]) {
-			return Undefined, rt.NewError(SyntaxErrorKind, "Invalid value for JSON.rawJSON")
+			return Undefined, rt.newError(SyntaxErrorKind, "Invalid value for JSON.rawJSON")
 		}
 		if text[0] == '{' || text[0] == '[' {
-			return Undefined, rt.NewError(SyntaxErrorKind, "Invalid value for JSON.rawJSON")
+			return Undefined, rt.newError(SyntaxErrorKind, "Invalid value for JSON.rawJSON")
 		}
 		p := &jsonParser{rt: rt, s: text}
 		if _, err := p.value(); err != nil {

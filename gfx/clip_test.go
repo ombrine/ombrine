@@ -370,3 +370,26 @@ func TestClipCacheReuse(t *testing.T) {
 		t.Errorf("re-applying a cached clip chain: %v allocations, want few", allocs)
 	}
 }
+
+// The clip cache stays within its bounds however many distinct clips a
+// long-lived canvas (a canvas element) uses.
+func TestClipCacheBounded(t *testing.T) {
+	c := NewCanvas(image.NewRGBA(image.Rect(0, 0, 700, 700)))
+	r := CornerRadii{{X: 3, Y: 3}, {X: 3, Y: 3}, {X: 3, Y: 3}, {X: 3, Y: 3}}
+	for i := 0; i < 1500; i++ {
+		c.Save()
+		p := NewPath()
+		f := float64(i)
+		if i%8 == 0 {
+			p.RoundRect(f*0.01, 0.5, 600, 600, r) // ~360 KB mask
+		} else {
+			p.RoundRect(f*0.37, f*0.21, 12, 12, r)
+		}
+		c.ClipPath(p, NonZero)
+		c.ClipRect(geom.RectXYWH(f*0.1+0.25, 3.5, 500, 600.5))
+		c.Restore()
+		if len(c.clips.m) > clipCacheEntries || c.clips.bytes > clipCacheBytes+clipCacheMaxEntry {
+			t.Fatalf("after %d clips: %d entries, %d bytes", i, len(c.clips.m), c.clips.bytes)
+		}
+	}
+}

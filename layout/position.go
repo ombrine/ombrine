@@ -17,8 +17,8 @@ func establishesFixedCB(b *Box) bool {
 	if len(cs.Filter) > 0 || !cs.Perspective.IsNone() && cs.Perspective.Unit != 0 && cs.Perspective.Unit != css.UnitNone {
 		return true
 	}
-	if cs.Contain&(css.ContainLayout|css.ContainPaint) != 0 {
-		return true
+	if cs.Contain&(css.ContainLayout|css.ContainPaint) != 0 || cs.ContentVisibility != css.ContentVisibilityVisible {
+		return true // layout/paint containment (content-visibility implies both)
 	}
 	for _, w := range cs.WillChange {
 		if w == "transform" || w == "filter" || w == "perspective" {
@@ -43,6 +43,7 @@ func absCB(c *Box) *Box {
 }
 
 func (l *lctx) registerAbs(c *Box) {
+	l.absLog = append(l.absLog, c) // incremental.go: escaping abspos of cached subtrees
 	cb := absCB(c)
 	q := l.absq[cb]
 	for _, x := range q {
@@ -152,6 +153,17 @@ func (l *lctx) layoutAbs(c *Box, cb *Box) {
 	// horizontal
 	var w float64
 	specW, okW := l.specW(c, cbW)
+	if !okW && cs.Width.Unit == css.UnitStretch && cbW >= 0 {
+		// width: stretch fills the inset-modified containing block
+		a := cbW - c.margin.H()
+		if okL {
+			a -= left
+		}
+		if okR {
+			a -= right
+		}
+		specW, okW = math.Max(a, c.border.H()+c.padding.H()), true
+	}
 	if c.kind == kindReplaced {
 		w, _ = l.replacedSize(c, cbW, cbH)
 		okW = true

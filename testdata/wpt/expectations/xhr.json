@@ -1,0 +1,541 @@
+{
+ "comment": "WPT expectations for xhr/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/xhr/abort-after-stop.window.html": {
+   "fail": [
+    "XMLHttpRequest: abort event should fire when stop() method is used"
+   ]
+  },
+  "/xhr/access-control-preflight-credential-async.htm": {
+   "fail": [
+    "CORS async request with URL credentials"
+   ]
+  },
+  "/xhr/access-control-preflight-credential-sync.htm": {
+   "fail": [
+    "CORS sync request with URL credentials"
+   ]
+  },
+  "/xhr/anonymous-mode-unsupported.htm": {
+   "fail": [
+    "XMLHttpRequest: anonymous mode unsupported"
+   ]
+  },
+  "/xhr/blob-range.any.html": {
+   "fail_others": true
+  },
+  "/xhr/blob-range.any.worker.html": {
+   "fail_others": true
+  },
+  "/xhr/cookies.http.html": {
+   "fail": [
+    "Basic non-cross-site cookie handling in XHR"
+   ]
+  },
+  "/xhr/cors-upload-listener-preflight.any.html": {
+   "fail": [
+    "Synchronous POST with a body and upload listeners does not force a CORS-preflight request"
+   ]
+  },
+  "/xhr/cors-upload-listener-preflight.any.worker.html": {
+   "fail": [
+    "Synchronous POST with a body and upload listeners does not force a CORS-preflight request"
+   ]
+  },
+  "/xhr/data-uri.htm": {
+   "fail": [
+    "XHR method HEAD with MIME type text/plain"
+   ]
+  },
+  "/xhr/event-readystatechange-loaded.any.html": {
+   "fail": [
+    "XMLHttpRequest: the LOADING state change may be emitted multiple times"
+   ]
+  },
+  "/xhr/event-readystatechange-loaded.any.worker.html": {
+   "fail": [
+    "XMLHttpRequest: the LOADING state change may be emitted multiple times"
+   ]
+  },
+  "/xhr/formdata/constructor-formelement.html": {
+   "fail": [
+    "test that FormData is correctly constructed from the form data set"
+   ]
+  },
+  "/xhr/formdata/constructor-submitter-coordinate.html": {
+   "fail": [
+    "The constructed FormData object should contain correct entries for Image Button submitter's dispatched coordinate"
+   ]
+  },
+  "/xhr/formdata/iteration.any.html": {
+   "fail": [
+    "Appending a value pair during iteration causes it to be reached during iteration",
+    "Iteration skips elements removed while iterating",
+    "Removing elements already iterated over causes an element to be skipped during iteration"
+   ]
+  },
+  "/xhr/formdata/iteration.any.worker.html": {
+   "fail": [
+    "Appending a value pair during iteration causes it to be reached during iteration",
+    "Iteration skips elements removed while iterating",
+    "Removing elements already iterated over causes an element to be skipped during iteration"
+   ]
+  },
+  "/xhr/formdata/set-blob.any.html": {
+   "fail": [
+    "file with lastModified and custom name"
+   ]
+  },
+  "/xhr/formdata/set-blob.any.worker.html": {
+   "fail": [
+    "file with lastModified and custom name"
+   ]
+  },
+  "/xhr/getallresponseheaders-after-reuse.html": {
+   "fail": [
+    "getAllResponseHeaders() must not return the previous response's headers"
+   ]
+  },
+  "/xhr/getallresponseheaders.htm": {
+   "fail": [
+    "XMLHttpRequest: getAllResponseHeaders()",
+    "XMLHttpRequest: getAllResponseHeaders() 1",
+    "XMLHttpRequest: getAllResponseHeaders() 2",
+    "XMLHttpRequest: getAllResponseHeaders() 3",
+    "XMLHttpRequest: getAllResponseHeaders() 4",
+    "XMLHttpRequest: getAllResponseHeaders() 5",
+    "XMLHttpRequest: getAllResponseHeaders() 6"
+   ]
+  },
+  "/xhr/getresponseheader-chunked-trailer.htm": {
+   "fail": [
+    "XMLHttpRequest: getResponseHeader() and HTTP trailer"
+   ]
+  },
+  "/xhr/getresponseheader-server-date.htm": {
+   "fail": [
+    "XMLHttpRequest: getResponseHeader() server and date"
+   ]
+  },
+  "/xhr/getresponseheader.any.html": {
+   "fail": [
+    "getResponseHeader('content-length') expects 0, 0",
+    "getResponseHeader('heya') expects , \u000b\f, 1, , , 2"
+   ]
+  },
+  "/xhr/getresponseheader.any.worker.html": {
+   "fail": [
+    "getResponseHeader('content-length') expects 0, 0",
+    "getResponseHeader('heya') expects , \u000b\f, 1, , , 2"
+   ]
+  },
+  "/xhr/idlharness.any.html": {
+   "fail": [
+    "FormData interface: iterable\u003cUSVString, FormDataEntryValue\u003e",
+    "FormData interface: operation append(USVString, Blob, optional USVString)",
+    "FormData interface: operation append(USVString, USVString)",
+    "FormData interface: operation delete(USVString)",
+    "FormData interface: operation get(USVString)",
+    "FormData interface: operation getAll(USVString)",
+    "FormData interface: operation has(USVString)",
+    "FormData interface: operation set(USVString, Blob, optional USVString)",
+    "FormData interface: operation set(USVString, USVString)",
+    "XMLHttpRequest interface: operation abort()",
+    "XMLHttpRequest interface: operation getAllResponseHeaders()",
+    "XMLHttpRequest interface: operation getResponseHeader(ByteString)",
+    "XMLHttpRequest interface: operation open(ByteString, USVString)",
+    "XMLHttpRequest interface: operation open(ByteString, USVString, boolean, optional USVString?, optional USVString?)",
+    "XMLHttpRequest interface: operation overrideMimeType(DOMString)",
+    "XMLHttpRequest interface: operation send(optional (Document or XMLHttpRequestBodyInit)?)",
+    "XMLHttpRequest interface: operation setRequestHeader(ByteString, ByteString)"
+   ]
+  },
+  "/xhr/idlharness.any.worker.html": {
+   "fail": [
+    "FormData interface: iterable\u003cUSVString, FormDataEntryValue\u003e",
+    "FormData interface: operation append(USVString, Blob, optional USVString)",
+    "FormData interface: operation append(USVString, USVString)",
+    "FormData interface: operation delete(USVString)",
+    "FormData interface: operation get(USVString)",
+    "FormData interface: operation getAll(USVString)",
+    "FormData interface: operation has(USVString)",
+    "FormData interface: operation set(USVString, Blob, optional USVString)",
+    "FormData interface: operation set(USVString, USVString)",
+    "XMLHttpRequest interface: member responseXML",
+    "XMLHttpRequest interface: new XMLHttpRequest() must not have property \"responseXML\"",
+    "XMLHttpRequest interface: operation abort()",
+    "XMLHttpRequest interface: operation getAllResponseHeaders()",
+    "XMLHttpRequest interface: operation getResponseHeader(ByteString)",
+    "XMLHttpRequest interface: operation open(ByteString, USVString)",
+    "XMLHttpRequest interface: operation open(ByteString, USVString, boolean, optional USVString?, optional USVString?)",
+    "XMLHttpRequest interface: operation overrideMimeType(DOMString)",
+    "XMLHttpRequest interface: operation send(optional (Document or XMLHttpRequestBodyInit)?)",
+    "XMLHttpRequest interface: operation setRequestHeader(ByteString, ByteString)"
+   ]
+  },
+  "/xhr/open-during-abort-processing.htm": {
+   "fail": [
+    "XMLHttpRequest: open() during abort processing - abort() called from onloadstart"
+   ]
+  },
+  "/xhr/open-referer.htm": {
+   "fail": [
+    "XMLHttpRequest: open() - value of Referer header"
+   ]
+  },
+  "/xhr/open-url-encoding.htm": {
+   "fail": [
+    "lone surrogate",
+    "percent encode characters"
+   ]
+  },
+  "/xhr/open-url-multi-window-2.htm": {
+   "fail": [
+    "XMLHttpRequest: open() resolving URLs (multi-Window; 2; evil)"
+   ]
+  },
+  "/xhr/open-url-multi-window-3.htm": {
+   "fail": [
+    "XMLHttpRequest: open() resolving URLs (multi-Window; 3; evil)"
+   ]
+  },
+  "/xhr/open-url-multi-window-4.htm": {
+   "status": "TIMEOUT"
+  },
+  "/xhr/open-url-multi-window-5.htm": {
+   "fail": [
+    "XMLHttpRequest: open() resolving URLs (multi-Window; 5)"
+   ]
+  },
+  "/xhr/open-url-multi-window-6.htm": {
+   "status": "TIMEOUT"
+  },
+  "/xhr/open-url-redirected-sharedworker-origin.htm": {
+   "status": "ERROR"
+  },
+  "/xhr/open-url-redirected-worker-origin.htm": {
+   "fail": [
+    "Origin header",
+    "Referer header"
+   ]
+  },
+  "/xhr/open-url-worker-origin.htm": {
+   "fail": [
+    "Origin header",
+    "Referer header"
+   ]
+  },
+  "/xhr/overridemimetype-blob.html": {
+   "fail": [
+    "2) MIME types need to be parsed and serialized: TEXT/HTML;CHARSET=GBK",
+    "26) MIME types need to be parsed and serialized: text/html;charset= \";charset=GBK",
+    "27) MIME types need to be parsed and serialized: text/html;charset=\";charset=foo\";charset=GBK",
+    "37) MIME types need to be parsed and serialized: text/html;charset=\";charset=GBK",
+    "44) MIME types need to be parsed and serialized: !#$%\u0026'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz/!#$%\u0026'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz;!#$%\u0026'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz=!#$%\u0026'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+    "45) MIME types need to be parsed and serialized: x/x;x=\"\t !\\\"#$%\u0026'()*+,-./0123456789:;\u003c=\u003e?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\\\]^_`abcdefghijklmnopqrstuvwxyz{|}~ ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ\"",
+    "53) MIME types need to be parsed and serialized: text/html;test=ÿ;charset=gbk",
+    "54) MIME types need to be parsed and serialized: x/x;test=�;x=x",
+    "73) MIME types need to be parsed and serialized: text/ html"
+   ]
+  },
+  "/xhr/preserve-ua-header-on-redirect.htm": {
+   "fail": [
+    "XMLHttpRequest: User-Agent header is preserved on redirect",
+    "XMLHttpRequest: User-Agent header is preserved on redirect 1"
+   ]
+  },
+  "/xhr/progress-events-response-data-gzip.htm": {
+   "fail": [
+    "XMLHttpRequest: progress events and GZIP encoding"
+   ]
+  },
+  "/xhr/response-data-deflate.htm": {
+   "fail": [
+    "XMLHttpRequest: content-encoding:deflate response was correctly inflated"
+   ]
+  },
+  "/xhr/response-data-gzip.htm": {
+   "fail": [
+    "XMLHttpRequest: GZIP response was correctly inflated"
+   ]
+  },
+  "/xhr/response-data-progress.htm": {
+   "fail": [
+    "XMLHttpRequest: progress events grow response body size, known content-length",
+    "XMLHttpRequest: progress events grow response body size, unknown content-length"
+   ]
+  },
+  "/xhr/responseType-document-in-worker.html": {
+   "fail": [
+    "Setting XMLHttpRequest responseType to 'document' in a worker should have no effect."
+   ]
+  },
+  "/xhr/responseXML-unavailable-in-worker.html": {
+   "fail": [
+    "XMLHttpRequest's responseXML property should not be exposed in workers."
+   ]
+  },
+  "/xhr/responseXML-xml-scripting-support-disabled.html": {
+   "fail": [
+    "XMLHttpRequest responseXML, svg script, append adoptNode result",
+    "XMLHttpRequest responseXML, svg script, append importNode result",
+    "XMLHttpRequest responseXML, svg script, appendChild",
+    "XMLHttpRequest responseXML, xhtml script, append adoptNode result",
+    "XMLHttpRequest responseXML, xhtml script, append importNode result"
+   ]
+  },
+  "/xhr/responsedocument-decoding.htm": {
+   "fail": [
+    "XMLHttpRequest: response document decoding (application/xml;charset=utf-8 %3C%3Fxml%20version%3D'1.0'%20encoding%3D'windows-1252'%3F%3E%3Cx%3E%e6%a9%9f%3C%2Fx%3E)",
+    "XMLHttpRequest: response document decoding (application/xml;charset=windows-1252 %3C%3Fxml%20version%3D'1.0'%20encoding%3D'windows-1252'%3F%3E%3Cx%3E%e6%a9%9f%3C%2Fx%3E)"
+   ]
+  },
+  "/xhr/responsetext-decoding.htm": {
+   "fail": [
+    "XMLHttpRequest: responseText decoding (application/xml %3C%3Fxml%20version%3D'1.0'%20encoding%3D'windows-1252'%3F%3E%3Cx%3E%e6%a9%9f%3C%2Fx%3E empty)"
+   ]
+  },
+  "/xhr/responsetype.any.worker.html": {
+   "fail": [
+    "Set responseType to \"\" when readyState is OPENED and the sync flag is set.",
+    "Set responseType to \"arraybuffer\" when readyState is OPENED and the sync flag is set.",
+    "Set responseType to \"blob\" when readyState is OPENED and the sync flag is set.",
+    "Set responseType to \"document\" when readyState is DONE and the sync flag is set.",
+    "Set responseType to \"document\" when readyState is DONE.",
+    "Set responseType to \"document\" when readyState is HEADERS_RECEIVED.",
+    "Set responseType to \"document\" when readyState is LOADING.",
+    "Set responseType to \"document\" when readyState is OPENED and the sync flag is set.",
+    "Set responseType to \"document\" when readyState is OPENED.",
+    "Set responseType to \"document\" when readyState is UNSENT.",
+    "Set responseType to \"json\" when readyState is OPENED and the sync flag is set.",
+    "Set responseType to \"text\" when readyState is OPENED and the sync flag is set."
+   ]
+  },
+  "/xhr/responsexml-document-properties.htm": {
+   "status": "ERROR"
+  },
+  "/xhr/send-accept-language.htm": {
+   "fail": [
+    "Send \"sensible\" default value, whatever that means",
+    "XMLHttpRequest: send() - Accept-Language"
+   ]
+  },
+  "/xhr/send-after-setting-document-domain.htm": {
+   "status": "TIMEOUT"
+  },
+  "/xhr/send-authentication-basic-repeat-no-args.htm": {
+   "fail": [
+    "XMLHttpRequest: send() - \"Basic\" authenticated requests with user name and password passed to open() in first request, without in second"
+   ]
+  },
+  "/xhr/send-authentication-basic-setrequestheader-existing-session.htm": {
+   "fail": [
+    "XMLHttpRequest: send() - \"Basic\" authenticated request using setRequestHeader() when there is an existing session"
+   ]
+  },
+  "/xhr/send-authentication-basic.htm": {
+   "fail": [
+    "XMLHttpRequest: send() - \"Basic\" authenticated requests with user name and password passed to open()"
+   ]
+  },
+  "/xhr/send-authentication-cors-setrequestheader-no-cred.htm": {
+   "fail": [
+    "CORS request with setRequestHeader auth to URL NOT accepting Authorization header"
+   ]
+  },
+  "/xhr/send-conditional-cors.htm": {
+   "fail": [
+    "304 with appropriate CORS header"
+   ]
+  },
+  "/xhr/send-conditional.htm": {
+   "fail": [
+    "XMLHttpRequest: send() - conditional requests (date)",
+    "XMLHttpRequest: send() - conditional requests (tag)"
+   ]
+  },
+  "/xhr/send-content-type-string.htm": {
+   "fail": [
+    "XMLHttpRequest: send() - Content-Type 1"
+   ]
+  },
+  "/xhr/send-data-sharedarraybuffer.any.html": {
+   "fail_others": true
+  },
+  "/xhr/send-data-sharedarraybuffer.any.worker.html": {
+   "fail_others": true
+  },
+  "/xhr/send-data-unexpected-tostring.htm": {
+   "fail": [
+    "open() called from data stringification",
+    "send() called from data stringification"
+   ]
+  },
+  "/xhr/send-entity-body-document.htm": {
+   "fail": [
+    "XML document, windows-1252"
+   ]
+  },
+  "/xhr/send-entity-body-empty.htm": {
+   "fail": [
+    "XMLHttpRequest: send(\"\") - empty entity body (POST)",
+    "XMLHttpRequest: send(\"\") - empty entity body (PUT)"
+   ]
+  },
+  "/xhr/send-non-same-origin.htm": {
+   "fail": [
+    "XMLHttpRequest: send() - non same-origin (about:blank)"
+   ]
+  },
+  "/xhr/send-redirect-no-location.htm": {
+   "fail": [
+    "XMLHttpRequest: send() - Redirects (no Location header) (301)",
+    "XMLHttpRequest: send() - Redirects (no Location header) (302)",
+    "XMLHttpRequest: send() - Redirects (no Location header) (303)",
+    "XMLHttpRequest: send() - Redirects (no Location header) (307)"
+   ]
+  },
+  "/xhr/send-usp.any.html": {
+   "fail": [
+    "XMLHttpRequest.send(URLSearchParams): POST replaces the charset parameter of an author-set Content-Type"
+   ]
+  },
+  "/xhr/send-usp.any.worker.html": {
+   "fail": [
+    "XMLHttpRequest.send(URLSearchParams): POST replaces the charset parameter of an author-set Content-Type"
+   ]
+  },
+  "/xhr/setrequestheader-allow-empty-value.htm": {
+   "fail": [
+    "XMLHttpRequest: setRequestHeader() - empty header ()",
+    "XMLHttpRequest: setRequestHeader() - empty header (null)",
+    "XMLHttpRequest: setRequestHeader() - empty header (undefined)"
+   ]
+  },
+  "/xhr/setrequestheader-allow-whitespace-in-value.htm": {
+   "fail": [
+    "XMLHttpRequest: setRequestHeader() - header value with whitespace ( )",
+    "XMLHttpRequest: setRequestHeader() - header value with whitespace ( t )",
+    "XMLHttpRequest: setRequestHeader() - header value with whitespace ( t)",
+    "XMLHttpRequest: setRequestHeader() - header value with whitespace (t )"
+   ]
+  },
+  "/xhr/setrequestheader-case-insensitive.htm": {
+   "fail": [
+    "XMLHttpRequest: setRequestHeader() - headers that differ in case 1"
+   ]
+  },
+  "/xhr/setrequestheader-combining.window.html": {
+   "fail": [
+    "setRequestHeader() combining header values"
+   ]
+  },
+  "/xhr/setrequestheader-content-type.htm": {
+   "fail_others": true,
+   "pass": [
+    "ArrayBuffer request sends no Content-Type without setRequestHeader() call",
+    "ArrayBufferView request sends no Content-Type without setRequestHeader() call",
+    "Blob request with unset type sends no Content-Type without setRequestHeader() call",
+    "FormData request has correct default Content-Type of \"multipart/form-data; boundary=_\""
+   ]
+  },
+  "/xhr/setrequestheader-header-allowed.htm": {
+   "fail_others": true,
+   "pass": [
+    "XMLHttpRequest: setRequestHeader() - headers that are allowed (!#$%\u0026'*+-.^_`|~0123456789abcdefghijklmnopqrstuvwxyz)"
+   ]
+  },
+  "/xhr/setrequestheader-header-forbidden.htm": {
+   "fail": [
+    "XMLHttpRequest: setRequestHeader() - headers that are forbidden 1"
+   ]
+  },
+  "/xhr/setrequestheader-open-setrequestheader.htm": {
+   "fail": [
+    "XMLHttpRequest: setRequestHeader() and open()"
+   ]
+  },
+  "/xhr/status-async.htm": {
+   "fail_others": true
+  },
+  "/xhr/status-basic.htm": {
+   "fail_others": true
+  },
+  "/xhr/status.h2.window.html": {
+   "fail": [
+    "statusText over H2 for status 200 should be the empty string",
+    "statusText over H2 for status 400 should be the empty string",
+    "statusText over H2 for status 404 should be the empty string",
+    "statusText over H2 for status 410 should be the empty string",
+    "statusText over H2 for status 500 should be the empty string",
+    "statusText over H2 for status 502 should be the empty string"
+   ]
+  },
+  "/xhr/sync-xhr-supported-by-permissions-policy.tentative.html": {
+   "fail": [
+    "document.permissionsPolicy.features should advertise sync-xhr."
+   ]
+  },
+  "/xhr/template-element.html": {
+   "fail": [
+    "XMLHttpRequest: template element parsing"
+   ]
+  },
+  "/xhr/xhr-timeout-longtask.any.html": {
+   "fail": [
+    "Long tasks should not trigger load timeout"
+   ]
+  },
+  "/xhr/xhr-timeout-longtask.any.worker.html": {
+   "fail": [
+    "Long tasks should not trigger load timeout"
+   ]
+  },
+  "/xhr/xmlhttprequest-sync-default-permissions-policy.tentative.sub.html": {
+   "fail": [
+    "permissions policy \"sync-xhr\" can be disabled in cross-origin iframes using \"allow\" attribute.",
+    "permissions policy \"sync-xhr\" can be disabled in same-origin iframes using \"allow\" attribute."
+   ]
+  },
+  "/xhr/xmlhttprequest-timeout-overrides.html?timeout overrides load after a delay": {
+   "fail": [
+    "Timeout test: timeout overrides load after a delay, original timeout at 5000, reset at 1000 to 2000"
+   ]
+  },
+  "/xhr/xmlhttprequest-timeout-overridesexpires.html?timeout set to expired value before load fires": {
+   "fail": [
+    "Timeout test: timeout set to expired value before load fires, original timeout at 5000, reset at 2000 to 1100"
+   ]
+  },
+  "/xhr/xmlhttprequest-timeout-worker-overrides.html?timeout overrides load after a delay": {
+   "fail": [
+    "Timeout test: timeout overrides load after a delay, original timeout at 5000, reset at 1000 to 2000"
+   ]
+  },
+  "/xhr/xmlhttprequest-timeout-worker-overridesexpires.html?timeout set to expired value before load fires": {
+   "fail": [
+    "Timeout test: timeout set to expired value before load fires, original timeout at 5000, reset at 2000 to 1100"
+   ]
+  },
+  "/xhr/xmlhttprequest-timeout-worker-overridesexpires.html?timeout set to expiring value after load fires": {
+   "fail": [
+    "Timeout test: timeout set to expired value before load fires, original timeout at 5000, reset at 2000 to 1100"
+   ]
+  },
+  "/xhr/xmlhttprequest-timeout-worker-overridesexpires.html?timeout set to non-expiring value after timeout fires": {
+   "fail": [
+    "Timeout test: timeout set to expired value before load fires, original timeout at 5000, reset at 2000 to 1100"
+   ]
+  },
+  "/xhr/xmlhttprequest-timeout-worker-synconworker.html?load fires normally": {
+   "status": "ERROR"
+  },
+  "/xhr/xmlhttprequest-timeout-worker-synconworker.html?no time out scheduled, load fires normally": {
+   "status": "ERROR"
+  },
+  "/xhr/xmlhttprequest-timeout-worker-synconworker.html?timeout hit before load": {
+   "status": "ERROR"
+  }
+ }
+}

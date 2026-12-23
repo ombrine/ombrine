@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -32,14 +33,17 @@ const (
 	DefaultMaxScriptSize   = 16 << 20
 	DefaultMaxRedirects    = 20
 	DefaultTimeout         = 60 * time.Second
-	DefaultUserAgent       = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + ChromeMajor + ".0.0.0 Safari/537.36 browser-go/0.1" // clienthints.go
-	DefaultAcceptLanguage  = "en-US,en;q=0.9"
+	DefaultAcceptLanguage  = "en-US,en;q=0.9" // fallback; the default comes from the OS locale (locale.go)
 	maxResponseHeaderBytes = 256 << 10
 	dialTimeout            = 15 * time.Second
 	tlsHandshakeTimeout    = 15 * time.Second
 	responseHeaderTimeout  = 30 * time.Second
 	idleConnTimeout        = 90 * time.Second
 )
+
+// DefaultUserAgent is desktop Chrome's UA string for the host OS
+// (clienthints.go).
+var DefaultUserAgent = ChromeUA(runtime.GOOS)
 
 // Destination is the Fetch request destination; it selects Accept
 // headers and size limits.
@@ -167,6 +171,17 @@ type Response struct {
 	// Proto is the protocol of the final response ("HTTP/2.0",
 	// "HTTP/1.1"); empty for cached and non-HTTP responses.
 	Proto string
+	// AddressSpace is the IP address space of the server that sent the
+	// final response (http(s): the address connected to, also recorded
+	// with cache entries; file: loopback). Unknown when it went through a
+	// proxy, for data:/about: and other schemes, and for entries loaded
+	// from a CacheStore. Callers store it with the document and pass it
+	// as Request.InitiatorAddressSpace for the document's requests.
+	AddressSpace AddressSpace
+	// Method is the method of the final HTTP request: a 301/302 redirect
+	// of a POST and a 303 redirect turn it into "GET". Empty for
+	// non-HTTP responses.
+	Method string
 }
 
 // OK reports a 2xx status.

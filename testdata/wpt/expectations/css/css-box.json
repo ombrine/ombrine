@@ -1,0 +1,361 @@
+{
+ "comment": "WPT expectations for css/css-box/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/css-box/animation/margin-bottom-composition.html": {
+   "fail_others": true,
+   "pass": [
+    "Compositing CSS Animations: property \u003cmargin-bottom\u003e underlying [100px] from add [100px] to add [auto] at (0.5) should be [auto]",
+    "Compositing CSS Animations: property \u003cmargin-bottom\u003e underlying [100px] from add [100px] to add [auto] at (1) should be [auto]",
+    "Compositing CSS Animations: property \u003cmargin-bottom\u003e underlying [100px] from add [100px] to add [auto] at (1.5) should be [auto]",
+    "Compositing CSS Animations: property \u003cmargin-bottom\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]",
+    "Compositing Web Animations: property \u003cmargin-bottom\u003e underlying [100px] from add [100px] to add [auto] at (0.5) should be [auto]",
+    "Compositing Web Animations: property \u003cmargin-bottom\u003e underlying [100px] from add [100px] to add [auto] at (1) should be [auto]",
+    "Compositing Web Animations: property \u003cmargin-bottom\u003e underlying [100px] from add [100px] to add [auto] at (1.5) should be [auto]",
+    "Compositing Web Animations: property \u003cmargin-bottom\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]"
+   ]
+  },
+  "/css/css-box/animation/margin-interpolation.html": {
+   "fail": [
+    "CSS Transitions with transition: all: property \u003cmargin\u003e from neutral to [20px] at (-0.3) should be [33px]",
+    "CSS Transitions with transition: all: property \u003cmargin\u003e from neutral to [20px] at (0) should be [30px]",
+    "CSS Transitions with transition: all: property \u003cmargin\u003e from neutral to [20px] at (0.3) should be [27px]",
+    "CSS Transitions with transition: all: property \u003cmargin\u003e from neutral to [20px] at (0.6) should be [24px]",
+    "CSS Transitions with transition: all: property \u003cmargin\u003e from neutral to [20px] at (1.5) should be [15px]",
+    "CSS Transitions: property \u003cmargin\u003e from neutral to [20px] at (-0.3) should be [33px]",
+    "CSS Transitions: property \u003cmargin\u003e from neutral to [20px] at (0) should be [30px]",
+    "CSS Transitions: property \u003cmargin\u003e from neutral to [20px] at (0.3) should be [27px]",
+    "CSS Transitions: property \u003cmargin\u003e from neutral to [20px] at (0.6) should be [24px]",
+    "CSS Transitions: property \u003cmargin\u003e from neutral to [20px] at (1.5) should be [15px]"
+   ]
+  },
+  "/css/css-box/animation/margin-left-composition.html": {
+   "fail_others": true,
+   "pass": [
+    "Compositing CSS Animations: property \u003cmargin-left\u003e underlying [100px] from add [100px] to add [auto] at (0.5) should be [auto]",
+    "Compositing CSS Animations: property \u003cmargin-left\u003e underlying [100px] from add [100px] to add [auto] at (1) should be [auto]",
+    "Compositing CSS Animations: property \u003cmargin-left\u003e underlying [100px] from add [100px] to add [auto] at (1.5) should be [auto]",
+    "Compositing CSS Animations: property \u003cmargin-left\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]",
+    "Compositing Web Animations: property \u003cmargin-left\u003e underlying [100px] from add [100px] to add [auto] at (0.5) should be [auto]",
+    "Compositing Web Animations: property \u003cmargin-left\u003e underlying [100px] from add [100px] to add [auto] at (1) should be [auto]",
+    "Compositing Web Animations: property \u003cmargin-left\u003e underlying [100px] from add [100px] to add [auto] at (1.5) should be [auto]",
+    "Compositing Web Animations: property \u003cmargin-left\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]"
+   ]
+  },
+  "/css/css-box/animation/margin-right-composition.html": {
+   "fail_others": true,
+   "pass": [
+    "Compositing CSS Animations: property \u003cmargin-right\u003e underlying [100px] from add [100px] to add [auto] at (0.5) should be [auto]",
+    "Compositing CSS Animations: property \u003cmargin-right\u003e underlying [100px] from add [100px] to add [auto] at (1) should be [auto]",
+    "Compositing CSS Animations: property \u003cmargin-right\u003e underlying [100px] from add [100px] to add [auto] at (1.5) should be [auto]",
+    "Compositing CSS Animations: property \u003cmargin-right\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]",
+    "Compositing Web Animations: property \u003cmargin-right\u003e underlying [100px] from add [100px] to add [auto] at (0.5) should be [auto]",
+    "Compositing Web Animations: property \u003cmargin-right\u003e underlying [100px] from add [100px] to add [auto] at (1) should be [auto]",
+    "Compositing Web Animations: property \u003cmargin-right\u003e underlying [100px] from add [100px] to add [auto] at (1.5) should be [auto]",
+    "Compositing Web Animations: property \u003cmargin-right\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]"
+   ]
+  },
+  "/css/css-box/animation/margin-top-composition.html": {
+   "fail_others": true,
+   "pass": [
+    "Compositing CSS Animations: property \u003cmargin-top\u003e underlying [100px] from add [100px] to add [auto] at (0.5) should be [auto]",
+    "Compositing CSS Animations: property \u003cmargin-top\u003e underlying [100px] from add [100px] to add [auto] at (1) should be [auto]",
+    "Compositing CSS Animations: property \u003cmargin-top\u003e underlying [100px] from add [100px] to add [auto] at (1.5) should be [auto]",
+    "Compositing CSS Animations: property \u003cmargin-top\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]",
+    "Compositing Web Animations: property \u003cmargin-top\u003e underlying [100px] from add [100px] to add [auto] at (0.5) should be [auto]",
+    "Compositing Web Animations: property \u003cmargin-top\u003e underlying [100px] from add [100px] to add [auto] at (1) should be [auto]",
+    "Compositing Web Animations: property \u003cmargin-top\u003e underlying [100px] from add [100px] to add [auto] at (1.5) should be [auto]",
+    "Compositing Web Animations: property \u003cmargin-top\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]"
+   ]
+  },
+  "/css/css-box/animation/padding-bottom-composition.html": {
+   "fail_others": true,
+   "pass": [
+    "Compositing CSS Animations: property \u003cpadding-bottom\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]",
+    "Compositing Web Animations: property \u003cpadding-bottom\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]"
+   ]
+  },
+  "/css/css-box/animation/padding-interpolation.html": {
+   "fail": [
+    "CSS Animations: property \u003cpadding\u003e from [0px] to [10px] at (-0.3) should be [0px]",
+    "CSS Animations: property \u003cpadding\u003e from [initial] to [20px] at (-0.3) should be [0px]",
+    "CSS Animations: property \u003cpadding\u003e from [unset] to [20px] at (-0.3) should be [0px]",
+    "CSS Transitions with transition: all: property \u003cpadding\u003e from [0px] to [10px] at (-0.3) should be [0px]",
+    "CSS Transitions with transition: all: property \u003cpadding\u003e from [initial] to [20px] at (-0.3) should be [0px]",
+    "CSS Transitions with transition: all: property \u003cpadding\u003e from [unset] to [20px] at (-0.3) should be [0px]",
+    "CSS Transitions with transition: all: property \u003cpadding\u003e from neutral to [20px] at (-0.3) should be [7px]",
+    "CSS Transitions with transition: all: property \u003cpadding\u003e from neutral to [20px] at (0) should be [10px]",
+    "CSS Transitions with transition: all: property \u003cpadding\u003e from neutral to [20px] at (0.3) should be [13px]",
+    "CSS Transitions with transition: all: property \u003cpadding\u003e from neutral to [20px] at (0.6) should be [16px]",
+    "CSS Transitions with transition: all: property \u003cpadding\u003e from neutral to [20px] at (1.5) should be [25px]",
+    "CSS Transitions: property \u003cpadding\u003e from [0px] to [10px] at (-0.3) should be [0px]",
+    "CSS Transitions: property \u003cpadding\u003e from [initial] to [20px] at (-0.3) should be [0px]",
+    "CSS Transitions: property \u003cpadding\u003e from [unset] to [20px] at (-0.3) should be [0px]",
+    "CSS Transitions: property \u003cpadding\u003e from neutral to [20px] at (-0.3) should be [7px]",
+    "CSS Transitions: property \u003cpadding\u003e from neutral to [20px] at (0) should be [10px]",
+    "CSS Transitions: property \u003cpadding\u003e from neutral to [20px] at (0.3) should be [13px]",
+    "CSS Transitions: property \u003cpadding\u003e from neutral to [20px] at (0.6) should be [16px]",
+    "CSS Transitions: property \u003cpadding\u003e from neutral to [20px] at (1.5) should be [25px]",
+    "Web Animations: property \u003cpadding\u003e from [0px] to [10px] at (-0.3) should be [0px]",
+    "Web Animations: property \u003cpadding\u003e from [initial] to [20px] at (-0.3) should be [0px]",
+    "Web Animations: property \u003cpadding\u003e from [unset] to [20px] at (-0.3) should be [0px]"
+   ]
+  },
+  "/css/css-box/animation/padding-left-composition.html": {
+   "fail_others": true,
+   "pass": [
+    "Compositing CSS Animations: property \u003cpadding-left\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]",
+    "Compositing Web Animations: property \u003cpadding-left\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]"
+   ]
+  },
+  "/css/css-box/animation/padding-right-composition.html": {
+   "fail_others": true,
+   "pass": [
+    "Compositing CSS Animations: property \u003cpadding-right\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]",
+    "Compositing Web Animations: property \u003cpadding-right\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]"
+   ]
+  },
+  "/css/css-box/animation/padding-top-composition.html": {
+   "fail_others": true,
+   "pass": [
+    "Compositing CSS Animations: property \u003cpadding-top\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]",
+    "Compositing Web Animations: property \u003cpadding-top\u003e underlying [50px] from add [100px] to replace [200px] at (1) should be [200px]"
+   ]
+  },
+  "/css/css-box/inheritance.html": {
+   "fail": [
+    "Property margin-trim does not inherit",
+    "Property margin-trim has initial value none"
+   ]
+  },
+  "/css/css-box/margin-trim/block-container-block-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-end-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-end-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-end-collapsed-margins.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-end-last-child-with-border.html": {
+   "fail": [
+    ".collapsed 2"
+   ]
+  },
+  "/css/css-box/margin-trim/block-container-block-end-nested-last-child-with-border.html": {
+   "fail": [
+    ".collapsed 2",
+    ".collapsed 3"
+   ]
+  },
+  "/css/css-box/margin-trim/block-container-block-end-propagation-boundaries.html": {
+   "fail_others": true
+  },
+  "/css/css-box/margin-trim/block-container-block-end-self-collapsing-and-border.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-end-self-collapsing-block-start-margin-nested.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-end-self-collapsing-block-start-margin.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-end-self-collapsing-children-nested-at-bottom.html": {
+   "fail": [
+    ".collapsed 1",
+    ".collapsed 2",
+    ".collapsed 3",
+    ".collapsed 4",
+    ".collapsed 5",
+    ".collapsed 6",
+    ".collapsed 7"
+   ]
+  },
+  "/css/css-box/margin-trim/block-container-block-end-self-collapsing-children-nested-margin-trim.html": {
+   "fail": [
+    ".collapsed 1"
+   ]
+  },
+  "/css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets-nested-multiple-times.html": {
+   "fail": [
+    ".collapsed 1"
+   ]
+  },
+  "/css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets-nested-once.html": {
+   "fail": [
+    "container \u003e item 2",
+    "container \u003e item 3"
+   ]
+  },
+  "/css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets-vert-lr.html": {
+   "fail": [
+    "container \u003e item 2",
+    "container \u003e item 3"
+   ]
+  },
+  "/css/css-box/margin-trim/block-container-block-end-self-collapsing-children-offsets.html": {
+   "fail": [
+    "container \u003e item 2",
+    "container \u003e item 3"
+   ]
+  },
+  "/css/css-box/margin-trim/block-container-block-end-self-collapsing-item-has-larger-block-end.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-end-self-collapsing-item-has-larger-block-start.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-end-start-margin.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-in-inline-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-in-inline-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-in-inline-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-in-inline-004.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-in-inline-005.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-in-inline-006.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-in-inline-007.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-in-inline-008.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-in-inline-009.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-in-inline-010.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-start-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-start-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-start-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-start-004.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-start-collapsed-margins.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-start-self-collapsing-item-has-larger-block-end.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-block-start-self-collapsing-item-larger-block-start.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-non-adjoining-item.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-replaced-block-end.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-replaced-block-start.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-replaced-block.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-style-change-triggers-layout-block-end.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-style-change-triggers-layout-block-start.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/block-container-style-change-triggers-layout-block.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/computed-margin-values/block-container-style-change-triggers-layout-block.html": {
+   "fail": [
+    "Adding margin-trim: block trims the adjoining margins",
+    "Narrowing margin-trim to block-end restores the block-start margin"
+   ]
+  },
+  "/css/css-box/margin-trim/margin-trim-computed-value.html": {
+   "fail": [
+    "block-end margin of a trimmed last child is still the used value",
+    "block-end margin that collapses through to a trimmed edge is still the used value",
+    "block-start margin of a trimmed first child in vertical-lr is still the used value",
+    "block-start margin of a trimmed first child is still the used value",
+    "block-start margin that collapses through to a trimmed edge is still the used value",
+    "both margins of a trimmed self-collapsing last child are still the used values",
+    "percentage block-start margin of a trimmed first child resolves against the containing block",
+    "trimmed margins of a self-collapsing last child do not grow a container that cannot collapse with its children"
+   ]
+  },
+  "/css/css-box/margin-trim/multicol-spanner-001.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/multicol-spanner-002.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/multicol-spanner-003.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/multicol-spanner-004.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/multicol-spanner-005.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/multicol-spanner-006.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/multicol-spanner-007.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/margin-trim/multicol-spanner-008.html": {
+   "status": "FAIL"
+  },
+  "/css/css-box/parsing/margin-trim-computed.html": {
+   "fail": [
+    "Property margin-trim value 'block'",
+    "Property margin-trim value 'block-end block-start'",
+    "Property margin-trim value 'block-end'",
+    "Property margin-trim value 'block-start block-end'",
+    "Property margin-trim value 'block-start'",
+    "Property margin-trim value 'none'"
+   ]
+  },
+  "/css/css-box/parsing/margin-trim.html": {
+   "fail": [
+    "e.style['margin-trim'] = \"block\" should set the property value",
+    "e.style['margin-trim'] = \"block-end block-start\" should set the property value",
+    "e.style['margin-trim'] = \"block-end\" should set the property value",
+    "e.style['margin-trim'] = \"block-start block-end\" should set the property value",
+    "e.style['margin-trim'] = \"block-start\" should set the property value",
+    "e.style['margin-trim'] = \"none\" should set the property value"
+   ]
+  },
+  "/css/css-box/parsing/padding-computed.html": {
+   "fail": [
+    "Property padding value '10px 20% 30% 40px'",
+    "Property padding value '20%'",
+    "Property padding-right value '20%'",
+    "Property padding-right value 'calc(10% + 40px)'",
+    "Property padding-top value 'calc(10% - 40px)'"
+   ]
+  }
+ }
+}

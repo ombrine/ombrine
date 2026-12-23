@@ -1,0 +1,19 @@
+{
+  "title": "Flex items with min-width:max-content do not shrink below their max-content width",
+  "source": "dogfood reduction (archive.org home carousel)",
+  "probes": [
+    {
+      "layout": "#a"
+    },
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#c"
+    },
+    {
+      "css": "#a",
+      "prop": "min-width"
+    }
+  ]
+}

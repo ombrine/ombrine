@@ -63,10 +63,17 @@ func PropertyName(id PropID) string {
 	return ""
 }
 
-// IsKnownProperty reports whether name is a supported property (or alias).
+// IsKnownProperty reports whether name is a supported property (or alias)
+// that Chromium exposes (CSSOM attributes, @supports); see internalProps.
 func IsKnownProperty(name string) bool {
-	return isCustomPropertyName(name) || lookupProp(name) != nil
+	return isCustomPropertyName(name) || (lookupProp(name) != nil && !internalProps[asciiLower(name)])
 }
+
+// internalProps are longhands that only exist internally (the
+// mask-position shorthand stores its axes in them) and that Chromium does
+// not expose: CSSOM, getComputedStyle enumeration and @supports don't
+// know them. Their -webkit- aliases are real Chromium properties.
+var internalProps = map[string]bool{"mask-position-x": true, "mask-position-y": true}
 
 // IsShorthand reports whether name is a shorthand property.
 func IsShorthand(name string) bool {
@@ -101,7 +108,7 @@ func AllProperties() []string {
 	ensureInit()
 	var out []string
 	for _, d := range propTable[1:] {
-		if !d.isShorthand() && !d.ignored {
+		if !d.isShorthand() && !d.ignored && !internalProps[d.name] {
 			out = append(out, d.name)
 		}
 	}
@@ -226,18 +233,16 @@ var unimplementedProps = []string{
 	"view-timeline-inset", "animation-composition",
 	// scrolling
 	"scrollbar-gutter", "scrollbar-color", "scroll-snap-type", "scroll-snap-align", "scroll-snap-stop",
-	"scroll-margin-top", "scroll-margin-right", "scroll-margin-bottom", "scroll-margin-left",
-	"scroll-padding-top", "scroll-padding-right", "scroll-padding-bottom", "scroll-padding-left",
 	"overflow-clip-margin",
 	// view transitions, sizing, intrinsic size
 	"view-transition-name", "view-transition-class", "field-sizing", "interpolate-size",
 	"contain-intrinsic-width", "contain-intrinsic-height",
 	// motion path, masks, shapes
 	"offset-path", "offset-distance", "offset-rotate", "offset-anchor", "offset-position",
-	"mask-border-source", "-webkit-mask-box-image", "-webkit-box-reflect", "shape-image-threshold",
+	"-webkit-mask-box-image", "-webkit-box-reflect", "shape-image-threshold",
 	// typography
 	"initial-letter", "text-emphasis-style", "text-emphasis-color", "text-emphasis-position",
-	"hanging-punctuation", "text-spacing-trim", "text-autospace", "word-space-transform",
+	"text-spacing-trim", "text-autospace",
 	"hyphenate-character", "ruby-position", "ruby-align", "font-palette", "font-variant-alternates",
 	"font-language-override", "-webkit-text-security",
 	// stored in ComputedStyle but not used by layout/paint (yet): remove
@@ -247,8 +252,6 @@ var unimplementedProps = []string{
 	"border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat",
 	// MathML, misc
 	"math-style", "math-depth", "math-shift", "dynamic-range-limit", "reading-flow",
-	// not supported by Chromium either
-	"-ms-overflow-style", "-ms-filter", "behavior", "-moz-osx-font-smoothing",
 }
 
 // fieldOf returns the addressable field of cs for d.

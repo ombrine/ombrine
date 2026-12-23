@@ -99,6 +99,23 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 	if u.Hostname() == "" {
 		return nil, ErrInvalidURL
 	}
+	// The host and path go into a raw request line and Host header:
+	// callers may pass a *url.URL that net/url accepted with spaces or
+	// controls in it (ParseURL never produces one).
+	if !requestLineSafe(u.Host) || !requestLineSafe(u.EscapedPath()) || !requestLineSafe(u.RawQuery) {
+		return nil, ErrInvalidURL
+	}
+	if _, has := ctx.Deadline(); !has {
+		// the handshake is always bounded, also for callers without a
+		// deadline
+		timeout := l.Timeout
+		if timeout <= 0 {
+			timeout = DefaultTimeout
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	initiator := wr.Initiator
 	space := wr.InitiatorAddressSpace
 	if initiator == nil {
@@ -137,7 +154,7 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 	}
 	hostname := u.Hostname()
 	addr := net.JoinHostPort(hostname, port)
-	class := l.netClassFor(freq, u, "GET")
+	class := l.netClassFor(freq, u, "GET", false)
 
 	conn, err := l.wsConnect(ctx, class, &httpURL, addr)
 	if err != nil {
@@ -150,7 +167,10 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 		}
 	}()
 	// The handshake is bounded by ctx: a deadline and cancellation.
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	// Closing the TCP connection aborts TLS too; the closure must not
+	// read conn, which is reassigned below.
+	raw := conn
+	stop := context.AfterFunc(ctx, func() { raw.Close() })
 	defer stop()
 	if dl, has := ctx.Deadline(); has {
 		conn.SetDeadline(dl)
@@ -221,7 +241,10 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 	if err != nil {
 		return nil, err
 	}
-	hreq, _ := http.NewRequest("GET", httpURL.String(), nil)
+	hreq, err := http.NewRequest("GET", httpURL.String(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidURL, err)
+	}
 	resp, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(head)), hreq)
 	if err != nil {
 		return nil, wsErr("%v", err)
@@ -258,6 +281,17 @@ func (l *Loader) DialWebSocket(ctx context.Context, wr WebSocketRequest) (*WebSo
 	conn.SetDeadline(time.Time{})
 	ok = true
 	return &WebSocketConn{Conn: conn, Reader: br, URL: u, Protocol: proto, Header: resp.Header}, nil
+}
+
+// requestLineSafe reports whether s may appear in a raw HTTP/1.1 request
+// line or Host header: no spaces, C0 controls, DEL or non-ASCII bytes.
+func requestLineSafe(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] <= 0x20 || s[i] >= 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // headerSafe drops CR, LF and NUL so a value cannot inject header lines.
@@ -360,8 +394,10 @@ func (l *Loader) wsConnect(ctx context.Context, class netClass, target *url.URL,
 	ctx, _ = withDialInfo(ctx)
 	var pu *url.URL
 	if proxy != nil {
-		preq, _ := http.NewRequestWithContext(ctx, "GET", target.String(), nil)
-		var err error
+		preq, err := http.NewRequestWithContext(ctx, "GET", target.String(), nil)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidURL, err)
+		}
 		if pu, err = proxy(preq); err != nil {
 			return nil, fmt.Errorf("netload: %w", err)
 		}
@@ -399,7 +435,8 @@ func (l *Loader) wsConnect(ctx context.Context, class netClass, target *url.URL,
 			c.Close()
 		}
 	}()
-	stop := context.AfterFunc(ctx, func() { c.Close() })
+	raw := c // c is reassigned below; the closure must not read it
+	stop := context.AfterFunc(ctx, func() { raw.Close() })
 	defer stop()
 	if dl, has := ctx.Deadline(); has {
 		c.SetDeadline(dl)
@@ -410,6 +447,9 @@ func (l *Loader) wsConnect(ctx context.Context, class netClass, target *url.URL,
 			return nil, fmt.Errorf("netload: proxy: %w", err)
 		}
 		c = tc
+	}
+	if !requestLineSafe(addr) {
+		return nil, ErrInvalidURL
 	}
 	var b strings.Builder
 	b.WriteString("CONNECT " + addr + " HTTP/1.1\r\nHost: " + addr + "\r\n")

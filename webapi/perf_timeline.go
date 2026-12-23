@@ -125,17 +125,8 @@ func timingAttrIndex(name string) int {
 	return -1
 }
 
-// supportedEntryTypes lists the entry types this implementation queues.
-var supportedEntryTypes = []string{"mark", "measure", "navigation", "resource"}
-
-func entryTypeSupported(t string) bool {
-	for _, s := range supportedEntryTypes {
-		if s == t {
-			return true
-		}
-	}
-	return false
-}
+// The supported entry types are listed by Window.supportedTypes
+// (perf_render.go).
 
 func msSince(t, origin time.Time) float64 {
 	return float64(t.Sub(origin)) / float64(time.Millisecond)
@@ -532,6 +523,7 @@ type perfObserver struct {
 	buf         []*perfEntry
 	needDropped bool
 	registered  bool
+	threshold   float64 // event timing durationThreshold
 }
 
 type perfEntryList struct{ entries []*perfEntry }
@@ -632,6 +624,7 @@ func (w *Window) installPerfTimeline() {
 		}
 		return ps.navObj
 	}
+	w.installPerfRender() // paint, LCP, layout shift, long task, event timing
 	p.Getter("timing", func(c *Call) js.Value { return timingObj().Value() })
 	p.Getter("navigation", func(c *Call) js.Value { return navObj().Value() })
 	p.Method("toJSON", 0, func(c *Call) js.Value {
@@ -701,6 +694,9 @@ func (w *Window) queuePerfEntry(e *perfEntry) {
 	queued := false
 	for _, o := range ps.observers {
 		if !o.types[e.typ] {
+			continue
+		}
+		if e.typ == "event" && e.duration < o.threshold {
 			continue
 		}
 		if len(o.buf) < maxObserverBuffer {
@@ -784,7 +780,12 @@ func (w *Window) installPerfObserver() {
 		hasET, hasType := false, false
 		if opts != nil {
 			buffered = c.RT.ToBoolean(c.Get(opts, "buffered"))
-			c.Get(opts, "durationThreshold")
+			o.threshold = eventDefaultThresh
+			if v := c.Get(opts, "durationThreshold"); !v.IsUndefined() {
+				if f := w.toNum(v); f == f {
+					o.threshold = math.Max(f, eventMinThreshold)
+				}
+			}
 			if v := c.Get(opts, "entryTypes"); !v.IsUndefined() {
 				hasET = true
 				c.iterate(v, 1000, func(x js.Value) { entryTypes = append(entryTypes, w.toStr(x)) })
@@ -817,7 +818,7 @@ func (w *Window) installPerfObserver() {
 		if o.mode == 2 {
 			types := map[string]bool{}
 			for _, t := range entryTypes {
-				if entryTypeSupported(t) {
+				if w.entryTypeSupported(t) {
 					types[t] = true
 				}
 			}
@@ -830,7 +831,7 @@ func (w *Window) installPerfObserver() {
 			}
 			return js.Undefined
 		}
-		if !entryTypeSupported(typ) {
+		if !w.entryTypeSupported(typ) {
 			w.consoleOut("warn", "The entry type '"+typ+"' does not exist or isn't supported.")
 			return js.Undefined
 		}
@@ -839,7 +840,14 @@ func (w *Window) installPerfObserver() {
 		}
 		o.types[typ] = true
 		if buffered {
-			for _, e := range w.allEntries(func(e *perfEntry) bool { return e.typ == typ }) {
+			buf := w.renderBuffer(typ)
+			if buf == nil {
+				buf = w.allEntries(func(e *perfEntry) bool { return e.typ == typ })
+			}
+			for _, e := range buf {
+				if typ == "event" && e.duration < o.threshold {
+					continue
+				}
 				if len(o.buf) < maxObserverBuffer {
 					o.buf = append(o.buf, e)
 				}
@@ -869,7 +877,7 @@ func (w *Window) installPerfObserver() {
 	})
 	getSupported := w.Func("get supportedEntryTypes", 0, func(c *Call) js.Value {
 		if ps.supportedTypesValue.IsUndefined() || !ps.supportedTypesValue.IsObject() {
-			arr := w.StrArray(supportedEntryTypes)
+			arr := w.StrArray(w.supportedTypes())
 			w.callHelper("freeze", arr)
 			ps.supportedTypesValue = arr
 		}

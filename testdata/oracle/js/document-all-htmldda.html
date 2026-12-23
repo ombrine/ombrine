@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>document.all</title></head>
+<body><p id="p1">x</p><pre id="out"></pre>
+<script>
+var R = {};
+R.typeofAll = typeof document.all;                       // "undefined" (the [[IsHTMLDDA]] quirk)
+R.allIsUndefinedStrict = document.all === undefined;      // false
+R.allLooseNull = document.all == null;                    // true
+R.allFalsy = !document.all;                               // true
+R.hasLength = !!document.all && document.all.length > 0 || (document.all !== undefined && document.all.length > 0);
+R.firstIsHtml = document.all !== undefined && document.all[0] === document.documentElement;
+R.namedItem = document.all !== undefined && document.all.p1 === document.getElementById('p1');
+// the polymer-resin sanitizer guard YouTube uses for every data binding:
+function sanitize(z) { if (!z && z !== document.all) return z; return 'SANITIZED'; }
+R.undefinedBinding = String(sanitize(undefined));         // must stay "undefined"
+document.getElementById('out').textContent = JSON.stringify(R, null, 1);
+document.title = JSON.stringify(R);
+</script>
+</body></html>

@@ -1,0 +1,35 @@
+{
+  "title": "Cancelling beforeinput in a contenteditable prevents the edit and the input event",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#ed",
+      "at": [
+        300,
+        12
+      ]
+    },
+    {
+      "do": "key",
+      "key": "End"
+    },
+    {
+      "do": "type",
+      "text": "xy"
+    },
+    {
+      "do": "key",
+      "key": "Backspace"
+    }
+  ],
+  "probes": [
+    {
+      "js": "ed.textContent"
+    },
+    {
+      "js": "L"
+    }
+  ]
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
 	"time"
@@ -19,7 +20,7 @@ func acceptFor(d Destination) string {
 	case DestStyle:
 		return "text/css,*/*;q=0.1"
 	case DestImage:
-		return "image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5"
+		return "image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5"
 	case DestFont:
 		return "font/woff2;q=1.0,font/woff;q=0.9,font/ttf;q=0.8,font/otf;q=0.8,*/*;q=0.5"
 	}
@@ -66,6 +67,7 @@ type hop struct {
 	body       []byte
 	fromCache  bool
 	proto      string
+	space      AddressSpace // of the server address connected to (see Response)
 }
 
 // nullSite is a "site for cookies" that is cross-site with every URL
@@ -210,7 +212,7 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 			return nil, err
 		}
 		urlList = append(urlList, cur)
-		h, err := l.httpHop(ctx, req, cur, method, header, body, referrer, limit)
+		h, err := l.httpHop(ctx, req, cur, method, header, body, referrer, limit, redirects > 0)
 		if err != nil {
 			return nil, err
 		}
@@ -260,7 +262,8 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 		final := *cur
 		final.Fragment, final.RawFragment = fragment, rawFragment
 		resp := &Response{URL: &final, URLList: urlList, Status: h.status, StatusText: h.statusText,
-			Header: h.header, Body: h.body, Redirected: redirects > 0, FromCache: h.fromCache, Proto: h.proto}
+			Header: h.header, Body: h.body, Redirected: redirects > 0, FromCache: h.fromCache, Proto: h.proto, Method: method,
+			AddressSpace: h.space}
 		resp.finishType()
 		return resp, nil
 	}
@@ -268,13 +271,15 @@ func (l *Loader) fetchHTTP(ctx context.Context, req *Request, limit int64) (*Res
 
 // httpHop performs one request/response exchange, consulting the cache.
 func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method string, extra http.Header,
-	body []byte, referrer *url.URL, limit int64) (*hop, error) {
+	body []byte, referrer *url.URL, limit int64, redirected bool) (*hop, error) {
 
 	// The network class picks the transport (address rules and
 	// connection pool, localnet.go); the dial info tells its dialer
-	// whether the connection goes to a proxy.
-	class := l.netClassFor(req, u, method)
-	ctx, _ = withDialInfo(ctx)
+	// whether the connection goes to a proxy and records the address
+	// the request was sent to.
+	class := l.netClassFor(req, u, method, redirected)
+	ctx, di := withDialInfo(ctx)
+	ctx = httptrace.WithClientTrace(ctx, di.trace())
 	hreq, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("netload: %w", err)
@@ -287,11 +292,7 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 	}
 	hreq.Header.Set("User-Agent", l.userAgent())
 	hreq.Header.Set("Accept", acceptFor(req.Dest))
-	al := l.AcceptLanguage
-	if al == "" {
-		al = DefaultAcceptLanguage
-	}
-	hreq.Header.Set("Accept-Language", al)
+	hreq.Header.Set("Accept-Language", l.acceptLanguage())
 	for k, vs := range extra {
 		if loaderControlledHeader(k) {
 			continue
@@ -343,7 +344,12 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 		mode = CacheNoCache
 	}
 	var cached *cacheEntry
-	partition := cachePartition(req, u)
+	// Each network class has its own cache partition, as it has its own
+	// connection pool: a response fetched under a less restricted class
+	// (a top-level navigation to a host rebound to 127.0.0.1, a typed
+	// URL) is never served to a more restricted one (a public page's
+	// fetch), which could not have fetched it itself.
+	partition := cachePartition(req, u) + class.cacheTag()
 	if cache != nil && method == "GET" && mode != CacheNoStore && mode != CacheReload {
 		cached = cache.lookupIn(partition, u, hreq.Header)
 	}
@@ -429,11 +435,12 @@ func (l *Loader) httpHop(ctx context.Context, req *Request, u *url.URL, method s
 			hresp.Header.Del("Content-Length")
 		}
 	}
-	h := &hop{status: hresp.StatusCode, statusText: http.StatusText(hresp.StatusCode), header: hresp.Header, body: data, proto: hresp.Proto}
+	h := &hop{status: hresp.StatusCode, statusText: http.StatusText(hresp.StatusCode), header: hresp.Header, body: data, proto: hresp.Proto,
+		space: di.space()}
 	if cache != nil {
 		switch {
 		case method == "GET" && mode != CacheNoStore:
-			cache.storeIn(partition, u, hreq.Header, h.status, h.header, h.body, reqTime, respTime)
+			cache.storeSpace(partition, u, hreq.Header, h.status, h.header, h.body, reqTime, respTime, h.space)
 		case method != "GET" && method != "HEAD" && h.status < 400:
 			cache.Invalidate(u)
 		}
@@ -458,5 +465,5 @@ func (e *cacheEntry) toHopLimited(limit int64) (*hop, error) {
 func (e *cacheEntry) toHop() *hop {
 	// Copy: callers own Response.Body and may modify it.
 	return &hop{status: e.status, statusText: http.StatusText(e.status), header: e.header,
-		body: append([]byte(nil), e.body...), fromCache: true}
+		body: append([]byte(nil), e.body...), fromCache: true, space: e.space}
 }

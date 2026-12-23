@@ -12,6 +12,10 @@ type regexpObj struct {
 	re     *regexp.Regexp
 	source *jsString
 	flags  string
+	// legacy is the Runtime whose %RegExp% created this object directly
+	// (literal, RegExp(...), new RegExp(...)), nil for subclass instances:
+	// [[Realm]] + [[LegacyFeaturesEnabled]] of the legacy RegExp features.
+	legacy *Runtime
 }
 
 // regexpBytesPerUnit estimates the memory used while compiling a pattern,
@@ -21,7 +25,7 @@ const regexpBytesPerUnit = 1024
 func (rt *Runtime) compileRegexp(pattern *jsString, flags string) (*regexp.Regexp, error) {
 	fl, err := regexp.ParseFlags(flags)
 	if err != nil {
-		return nil, rt.NewError(SyntaxErrorKind, "Invalid regular expression flags '%s'", flags)
+		return nil, rt.newError(SyntaxErrorKind, "Invalid regular expression flags '%s'", flags)
 	}
 	// A compiled pattern is far larger than its source (several hundred
 	// bytes of syntax tree and program per atom); account for big ones.
@@ -32,7 +36,7 @@ func (rt *Runtime) compileRegexp(pattern *jsString, flags string) (*regexp.Regex
 	}
 	re, err := regexp.Compile(pattern.units(), fl)
 	if err != nil {
-		return nil, rt.NewError(SyntaxErrorKind, "%s", err.Error())
+		return nil, rt.newError(SyntaxErrorKind, "%s", err.Error())
 	}
 	re.SetStepLimit(int64(rt.regexpStepLimit))
 	re.SetInterrupt(func() bool { return rt.interruptFlag.Load() == flagInterrupt })
@@ -68,12 +72,18 @@ func (rt *Runtime) regexpFromSite(site *regexpSite) (Value, error) {
 		}
 		site.compiled = re
 	}
-	return rt.newRegExpObject(rt.regexpProto, re, src, site.flags).Value(), nil
+	o := rt.newRegExpObject(rt.regexpProto, re, src, site.flags)
+	o.internal.(*regexpObj).legacy = rt
+	return o.Value(), nil
 }
 
 // regexpCreate implements RegExpCreate(P, F).
 func (rt *Runtime) regexpCreate(p, f Value) (*Object, error) {
-	return rt.regexpInitialize(rt.regexpProto, p, f)
+	o, err := rt.regexpInitialize(rt.regexpProto, p, f)
+	if o != nil {
+		o.internal.(*regexpObj).legacy = rt
+	}
+	return o, err
 }
 
 func (rt *Runtime) regexpInitialize(proto *Object, p, f Value) (*Object, error) {
@@ -190,6 +200,7 @@ func (rt *Runtime) regexpMatch(o *Object, r *regexpObj, s *jsString) (*regexp.Ma
 			return nil, 0, err
 		}
 	}
+	rt.recordLegacyMatch(r, s, m)
 	return m, m.Indices[0][0], nil
 }
 
@@ -367,10 +378,14 @@ func (rt *Runtime) initRegExp() {
 		if err != nil {
 			return Undefined, err
 		}
+		if nt == rt.regexpCtor {
+			o.internal.(*regexpObj).legacy = rt
+		}
 		return o.Value(), nil
 	}, rp)
 	rt.regexpCtor = ctor
 	rt.setGlobal("RegExp", ctor.Value())
+	rt.initRegExpLegacy(ctor)
 	rt.defineMethod(ctor, "escape", 1, func(rt *Runtime, this Value, args []Value, _ *Object) (Value, error) {
 		v := arg(args, 0)
 		if v.kind != KindString {
@@ -444,6 +459,9 @@ func (rt *Runtime) initRegExp() {
 		if r == nil {
 			return Undefined, rt.typeError("RegExp.prototype.compile called on incompatible receiver")
 		}
+		if r.legacy != rt {
+			return Undefined, rt.typeError("RegExp.prototype.compile called on a RegExp subclass instance or a RegExp of another realm")
+		}
 		p, f := arg(args, 0), arg(args, 1)
 		if pr := thisRegexp(p); pr != nil {
 			if f.kind != KindUndefined {
@@ -456,6 +474,7 @@ func (rt *Runtime) initRegExp() {
 			return Undefined, err
 		}
 		*r = *no.internal.(*regexpObj)
+		r.legacy = rt
 		return this, rt.setLastIndex(this.obj(), 0)
 	})
 	flagGetter := func(name string, ch byte) {
@@ -1022,6 +1041,7 @@ func (rt *Runtime) regexpSplit(o *Object, sv, limv Value) (Value, error) {
 			if q >= size {
 				break
 			}
+			rt.recordLegacyMatch(pr, s, m)
 			e = min(m.Indices[0][1], size)
 			if e == p {
 				q = int(advanceIndex(s, int64(q), unicode))

@@ -73,3 +73,19 @@ func TestOpaqueOrigins(t *testing.T) {
 		t.Errorf("blob:file: has a tuple origin")
 	}
 }
+
+// Tuple("file", ...) was a non-opaque origin (Key "file://", same-origin
+// with itself) unlike FromURL's per-document opaque file: origins
+// (independent review Neon LOW-2).
+func TestTupleFileIsOpaque(t *testing.T) {
+	a, b := Tuple("file", "", ""), Tuple("FILE", "", "")
+	if !a.IsOpaque() || !a.IsFile() || a.Serialize() != "null" || a.Key() == "file://" {
+		t.Errorf("Tuple(file) = %+v (key %q)", a, a.Key())
+	}
+	if a.SameOrigin(b) || a.Key() == b.Key() {
+		t.Error("two file: tuple origins are same-origin")
+	}
+	if !a.SameOrigin(a) {
+		t.Error("opaque origin not same-origin with itself")
+	}
+}

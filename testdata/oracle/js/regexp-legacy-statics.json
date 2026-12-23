@@ -1,0 +1,18 @@
+{
+  "title": "legacy RegExp static properties ($1-$9, lastMatch, input, leftContext, rightContext, lastParen) track the last successful match",
+  "source": "dogfood reduction (hand-drawn canvas whiteboard: SVG path tokenizer uses RegExp.$1), rewritten",
+  "probes": [
+    {
+      "js": "window.statics"
+    },
+    {
+      "js": "window.statics2"
+    },
+    {
+      "js": "document.getElementById('out').textContent"
+    },
+    {
+      "js": "window.statics3"
+    }
+  ]
+}

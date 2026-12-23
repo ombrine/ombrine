@@ -163,9 +163,15 @@ func (w *Window) schedule(host string, reqBytes int, run func(t *netTicket), rej
 	}
 	if t.reqBytes > 0 {
 		if b.held+b.reserved+t.reqBytes > b.limit {
+			gc := b.held > 0
 			b.mu.Unlock()
 			t.state = ticketDone
 			reject(errNetBudget)
+			if gc {
+				// dropped response bodies may hold the budget: collect
+				// them for the next request (rate-limited)
+				b.collect()
+			}
 			return t
 		}
 		b.held += t.reqBytes
@@ -573,9 +579,15 @@ func (w *Window) fetchScheduled(ctx context.Context, nr *netRequest, initiator s
 	}, func(err error) { deliver(func() { done(nil, err) }) })
 }
 
+// errSyncInterrupted is the error of a synchronous request abandoned
+// because its script was interrupted.
+var errSyncInterrupted = &netError{msg: "the script was terminated"}
+
 // fetchSync is the scheduled fetch of a synchronous request (sync XHR):
 // it blocks the calling goroutine until the response, an error, or ctx
-// expires (a request still waiting for a slot is then withdrawn).
+// expires (a request still waiting for a slot is then withdrawn). An
+// interrupt of the running script (Stop, page close, the script time
+// limit) abandons the request at once.
 func (w *Window) fetchSync(ctx context.Context, nr *netRequest, initiator string) (*netResponse, error) {
 	type result struct {
 		resp *netResponse
@@ -588,18 +600,32 @@ func (w *Window) fetchSync(ctx context.Context, nr *netRequest, initiator string
 	t := w.fetchScheduled(ctx, nr, initiator, func(fn func()) { fn() }, func(resp *netResponse, err error) {
 		ch <- result{resp, err}
 	})
-	select {
-	case r := <-ch:
-		return r.resp, r.err
-	case <-ctx.Done():
-		if t.cancel() {
-			return nil, wrapNetErr(ctx, ctx.Err())
-		}
+	tick := time.NewTicker(blockingPoll)
+	defer tick.Stop()
+wait:
+	for {
 		select {
-		case r := <-ch: // finished meanwhile (or failed with ctx's error)
+		case r := <-ch:
 			return r.resp, r.err
-		case <-time.After(5 * time.Second):
-			return nil, wrapNetErr(ctx, ctx.Err())
+		case <-tick.C:
+			// no bytecode runs meanwhile, so the runtime cannot notice an
+			// interrupt by itself (hostinterrupt.go)
+			if w.pollInterrupt() {
+				stop() // aborts a running request
+				t.cancel()
+				return nil, errSyncInterrupted
+			}
+		case <-ctx.Done():
+			break wait
 		}
+	}
+	if t.cancel() {
+		return nil, wrapNetErr(ctx, ctx.Err())
+	}
+	select {
+	case r := <-ch: // finished meanwhile (or failed with ctx's error)
+		return r.resp, r.err
+	case <-time.After(5 * time.Second):
+		return nil, wrapNetErr(ctx, ctx.Err())
 	}
 }

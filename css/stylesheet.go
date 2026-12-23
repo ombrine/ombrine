@@ -484,6 +484,7 @@ func (s *Stylesheet) CSSText() string {
 // conditional rules whose conditions hold in env and into loaded imports).
 func (s *Stylesheet) FontFaces(env *MediaEnv) []*FontFaceRule {
 	var out []*FontFaceRule
+	seen := map[*Stylesheet]bool{s: true} // imported sheets walked (cycles, shared DAGs)
 	var walk func(rs []Rule, depth int)
 	walk = func(rs []Rule, depth int) {
 		if depth > maxRuleDepth {
@@ -504,7 +505,8 @@ func (s *Stylesheet) FontFaces(env *MediaEnv) []*FontFaceRule {
 			case *LayerBlockRule:
 				walk(r.Rules, depth+1)
 			case *ImportRule:
-				if r.Sheet != nil && (env == nil || r.Media.Matches(env)) {
+				if r.Sheet != nil && !seen[r.Sheet] && (env == nil || r.Media.Matches(env)) {
+					seen[r.Sheet] = true
 					walk(r.Sheet.Rules, depth+1)
 				}
 			}

@@ -1,0 +1,8 @@
+{
+  "title": "RTL root: boxes overflowing past the right (start) edge of the viewport are not scrollable overflow",
+  "source": "dogfood reduction (he/ar.wikipedia.org .mw-jump-link skip link gives every RTL page a horizontal scrollbar), rewritten",
+  "probes": [
+    {"js": "document.documentElement.scrollWidth - document.documentElement.clientWidth"},
+    {"js": "(window.scrollTo(500, 0), window.scrollX)"}
+  ]
+}

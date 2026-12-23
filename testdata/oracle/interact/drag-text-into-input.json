@@ -1,0 +1,79 @@
+{
+  "title": "Dragging a selected word and dropping it on a text input inserts it there (insertFromDrop)",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "dblclick",
+      "sel": "#p",
+      "at": [
+        30,
+        12
+      ]
+    },
+    {
+      "do": "wait",
+      "ms": 700
+    },
+    {
+      "do": "down",
+      "sel": "#p",
+      "at": [
+        30,
+        12
+      ]
+    },
+    {
+      "do": "move",
+      "sel": "#p",
+      "at": [
+        40,
+        20
+      ]
+    },
+    {
+      "do": "move",
+      "sel": "#p",
+      "at": [
+        50,
+        40
+      ]
+    },
+    {
+      "do": "move",
+      "sel": "#t",
+      "at": [
+        20,
+        12
+      ]
+    },
+    {
+      "do": "move",
+      "sel": "#t",
+      "at": [
+        30,
+        12
+      ]
+    },
+    {
+      "do": "up",
+      "sel": "#t",
+      "at": [
+        30,
+        12
+      ]
+    },
+    {
+      "do": "wait",
+      "ms": 100
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "t.value"
+    }
+  ]
+}

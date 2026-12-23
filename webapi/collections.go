@@ -239,6 +239,7 @@ func (w *Window) installCollections() {
 		return w.Wrap(l.live.NamedItem(c.Str(0)))
 	})
 	w.copyArrayMethods(hc)
+	w.installAllCollection() // allcollection.go: document.all
 
 	w.installAttr()
 	w.installNamedNodeMap()
@@ -463,13 +464,15 @@ func (w *Window) dataset(el *dom.Node) js.Value {
 				if err != nil {
 					return true, err
 				}
-				return true, w.toJSError(el.DatasetSet(name, s))
+				// [CEReactions] named setter/deleter (ceReactions)
+				w.ceReactions(func() { err = w.toJSError(el.DatasetSet(name, s)) })
+				return true, err
 			},
 			DeleteNamed: func(name string) bool {
 				if _, ok := datasetGet(el, name); !ok {
 					return false
 				}
-				el.DatasetDelete(name)
+				w.ceReactions(func() { el.DatasetDelete(name) })
 				return true
 			},
 		}

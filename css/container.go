@@ -190,6 +190,9 @@ func (e *Engine) evalContainer(a Element, cs *ComputedStyle, cond *MediaConditio
 		sized = true
 	}
 	vert := isVertical(cs)
+	// relative lengths in the query resolve against the query container's
+	// computed font metrics and the viewport (css-contain-3 6.1)
+	var lc *lengthCtx
 	return cond.eval(func(f *MediaFeature) tri {
 		if !sized {
 			return triUnknown
@@ -198,7 +201,11 @@ func (e *Engine) evalContainer(a Element, cs *ComputedStyle, cond *MediaConditio
 		if vert && (f.Name == "inline-size" || f.Name == "block-size") {
 			iw, ih = h, w
 		}
-		r, ok := evalSizeFeature(f, iw, ih)
+		if lc == nil {
+			lc = &lengthCtx{fontSize: cs.FontSize, rootFontSize: cs.RootFontSize(), lineHeight: cs.LineHeightPx(),
+				rootLineHeight: cs.rootLineHeightPx(), vw: e.media.Width, vh: e.media.Height, vertical: vert}
+		}
+		r, ok := evalSizeFeature(f, iw, ih, lc)
 		if !ok {
 			return triUnknown
 		}
@@ -442,7 +449,11 @@ func parseStyleQuery(v []ComponentValue, depth int) (*MediaCondition, bool) {
 	}
 	val := trimWS(rest[1:])
 	if n := len(val); n >= 2 && val[n-1].Type == IdentToken && strings.EqualFold(val[n-1].Value, "important") {
-		return nil, false
+		// "!important" is not allowed in a style query; a bare trailing
+		// "important" ident is part of the value
+		if p := trimWS(val[:n-1]); len(p) > 0 && p[len(p)-1].Delim('!') {
+			return nil, false
+		}
 	}
 	return &MediaCondition{Kind: MCStyle, Style: &StyleFeature{Name: name, Value: val}}, true
 }

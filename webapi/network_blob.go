@@ -369,14 +369,14 @@ func (w *Window) fileReaderResult(kind string, data []byte, typ, label string) (
 	// text: label, else the blob type's charset, else UTF-8; BOM wins.
 	enc := ""
 	if label != "" {
-		if _, name, ok := decodeLabel(label); ok {
+		if name, ok := netload.EncodingForLabel(label); ok {
 			enc = name
 		}
 	}
 	if enc == "" {
 		if m, ok := netload.ParseMIMEType(typ); ok {
 			if cs := m.Param("charset"); cs != "" {
-				if _, name, ok := decodeLabel(cs); ok {
+				if name, ok := netload.EncodingForLabel(cs); ok {
 					enc = name
 				}
 			}
@@ -399,11 +399,12 @@ func decodeWithBOM(data []byte, label string) string {
 	case len(data) >= 2 && data[0] == 0xff && data[1] == 0xfe:
 		label = "utf-16le"
 	}
-	enc, name, ok := decodeLabel(label)
+	// unlike TextDecoder, "decode" accepts the replacement encoding
+	enc, ok := netload.EncodingForLabel(label)
 	if !ok {
-		enc, name, _ = decodeLabel("utf-8")
+		enc = "UTF-8"
 	}
-	d := &textDecoder{name: name, enc: enc}
+	d := &textDecoder{name: strings.ToLower(enc), enc: enc}
 	s, err := d.decodeChunk(data, true)
 	if err != nil {
 		return netload.DecodeUTF8(data)

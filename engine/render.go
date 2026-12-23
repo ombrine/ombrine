@@ -38,8 +38,33 @@ func (ds *docState) layoutTree() *layout.Tree {
 		ds.res.SetMedia(ds.mediaEnv())
 	}
 	ver, res, sheets := ds.doc.Version, ds.resGen, ds.sheetGen
+	var styleL, styleP uint64
+	ds.p.safely("style", func() { styleL, styleP = ds.res.Settle() })
+	if ds.tree != nil && ds.treeRes == res && ds.treeSheets == sheets && ds.treeVP == vp && styleL == ds.treeStyleL {
+		// only element states changed (Version bumps without mutation
+		// records), and the resolver restyled what depends on them
+		reuse := styleP == ds.treeStyleP
+		if !reuse {
+			// paint-only style changes: a layout tree that can update
+			// its boxes in place skips relayout (see engine/TODO.md)
+			if rp, ok := any(ds.tree).(interface{ RestylePaint([]*dom.Node) bool }); ok {
+				ds.p.safely("restyle", func() { reuse = rp.RestylePaint(ds.res.PaintChanges()) })
+			}
+		}
+		if reuse {
+			ds.treeVer, ds.treeStyleP = ver, styleP
+			return ds.tree
+		}
+	}
 	var t *layout.Tree
-	ds.p.safely("layout", func() { t = layout.Layout(ds.doc, ds.res, provider{ds}, vp) })
+	// incremental layout: unchanged subtrees of the previous tree are
+	// reused (layout/incremental.go). Resource arrivals (images, CSS
+	// images, frames) are not tracked per box: they lay out afresh.
+	prev := ds.tree
+	if ds.treeRes != res {
+		prev = nil
+	}
+	ds.p.safely("layout", func() { t = layout.Relayout(prev, ds.doc, ds.res, provider{ds}, vp) })
 	if t == nil {
 		return ds.tree
 	}
@@ -57,6 +82,7 @@ func (ds *docState) layoutTree() *layout.Tree {
 		ds.scrollX, ds.scrollY = t.ScrollPosition(nil)
 	}
 	ds.tree, ds.treeVer, ds.treeRes, ds.treeSheets, ds.treeVP = t, ver, res, sheets, vp
+	ds.treeStyleL, ds.treeStyleP = styleL, styleP
 	return t
 }
 
@@ -389,6 +415,7 @@ func (p *Page) paintRegion(ds *docState, tree *layout.Tree, r geom.Rect) (image.
 	ds.syncAnimBuffers()
 	ds.prepareImages(r)
 	c := gfx.NewCanvas(img)
+	c.SetMipCache(ds.mipCache())
 	c.ClipRect(geom.Rect{Min: geom.Pt(float64(dev.Min.X), float64(dev.Min.Y)), Max: geom.Pt(float64(dev.Max.X), float64(dev.Max.Y))})
 	c.SetTransform(geom.Scale(dpr, dpr).Mul(geom.Translate(-sx, -sy)))
 	docR := geom.Rect{Min: geom.Pt(float64(dev.Min.X)/dpr+sx, float64(dev.Min.Y)/dpr+sy), Max: geom.Pt(float64(dev.Max.X)/dpr+sx, float64(dev.Max.Y)/dpr+sy)}
@@ -413,6 +440,7 @@ func (ds *docState) paintInto(img *image.RGBA, tree *layout.Tree, sx, sy float64
 	vw, vh := float64(img.Rect.Dx())/dpr, float64(img.Rect.Dy())/dpr
 	ds.prepareImages(geom.RectXYWH(sx, sy, vw, vh))
 	c := gfx.NewCanvas(img)
+	c.SetMipCache(ds.mipCache())
 	c.SetTransform(geom.Scale(dpr, dpr).Mul(geom.Translate(-sx, -sy)))
 	ds.framesPainted = map[*dom.Node]bool{}
 	if overlays {
@@ -455,6 +483,7 @@ func (ds *docState) paintEditing(c *gfx.Canvas) {
 	in := &ds.in
 	n := in.editNode
 	if n == nil || !n.IsConnected() || ds.doc.Focused() != n {
+		ds.paintEditableCaret(c)
 		return
 	}
 	g, ok := ds.fieldGeometry(n)
@@ -470,7 +499,8 @@ func (ds *docState) paintEditing(c *gfx.Canvas) {
 		b := ds.caretRect(n, g, r, s1)
 		sel := gfx.SolidRGBA(51, 144, 255, 90)
 		if a.Min.Y == b.Min.Y {
-			c.FillRect(geom.Rect{Min: a.Min, Max: geom.Pt(b.Min.X, b.Max.Y)}, sel)
+			// RTL fields: the selection end may be left of its start
+			c.FillRect(geom.Rect{Min: geom.Pt(math.Min(a.Min.X, b.Min.X), a.Min.Y), Max: geom.Pt(math.Max(a.Min.X, b.Min.X), b.Max.Y)}, sel)
 		} else {
 			c.FillRect(geom.Rect{Min: a.Min, Max: geom.Pt(g.content.Max.X, a.Max.Y)}, sel)
 			c.FillRect(geom.Rect{Min: geom.Pt(g.content.Min.X, a.Max.Y), Max: geom.Pt(g.content.Max.X, b.Min.Y)}, sel)

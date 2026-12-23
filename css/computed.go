@@ -26,6 +26,11 @@ type ComputedStyle struct {
 	// immutable and shared between parent and child styles (see
 	// CustomProps); never mutate it, build a new one instead.
 	Custom *CustomProps
+
+	// inheritsReset: a non-inherited property was taken from the parent
+	// (InheritsReset; style invalidation must then restyle this element
+	// whenever its parent's style changes).
+	inheritsReset bool
 }
 
 // InheritedStyle groups inherited properties.
@@ -169,6 +174,11 @@ type ResetStyle struct {
 	BorderImageRepeat [2]BorderImageRepeat
 
 	Top, Right, Bottom, Left Length
+
+	// scroll-margin-* (absolute lengths) and scroll-padding-* (auto or a
+	// length-percentage): used when scrolling a target into view
+	ScrollMarginTop, ScrollMarginRight, ScrollMarginBottom, ScrollMarginLeft     Length
+	ScrollPaddingTop, ScrollPaddingRight, ScrollPaddingBottom, ScrollPaddingLeft Length
 
 	ZIndex       ZIndex
 	OverflowX    Overflow

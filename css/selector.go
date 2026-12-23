@@ -307,6 +307,10 @@ type Selector struct {
 	PseudoElement PseudoElement
 	relative      bool // :has() argument: leftmost compound is the anchor
 	hasNesting    bool
+	cost          int // expanded size (computeCost)
+	// webkitScrollbar: the pseudo-element is ::-webkit-scrollbar
+	// (PseudoUnsupported; see webkitscrollbar.go)
+	webkitScrollbar bool
 
 	// Slotted is the argument of a ::slotted() pseudo-element (one
 	// compound selector per entry); the compounds then describe the slot.
@@ -359,7 +363,11 @@ const maxSelectorDepth = 32
 
 func parseSelectorList(v []ComponentValue, ctx *selParseCtx, nest *nestCtx) (SelectorList, error) {
 	sp := &selParser{ctx: ctx, nest: nest}
-	return sp.list(v, false, false)
+	l, err := sp.list(v, false, false)
+	if err == nil && nest != nil && listCost(l) > maxSelectorCost {
+		return nil, ErrInvalidSelector
+	}
+	return l, err
 }
 
 // list parses a comma-separated selector list. forgiving drops invalid
@@ -501,7 +509,51 @@ func (sp *selParser) complex(relative bool) (*Selector, error) {
 		}
 	}
 	sel.Specificity = computeSpecificity(sel)
+	sel.cost = computeCost(sel)
 	return sel, nil
+}
+
+// maxSelectorCost caps the expanded size of a nested rule's selector
+// list. Nesting selectors (&) share the parent rule's list by pointer, so
+// "&,&{&,&{...}}" parses in linear time into a list whose expansion
+// doubles per level. Matching memoizes nesting lists (matchNesting), but
+// other walks may not; a nested rule whose list would expand past this
+// many simple selectors is dropped as invalid. Real style sheets stay
+// orders of magnitude below it.
+const maxSelectorCost = 1 << 16
+
+// computeCost returns the number of simple selectors of sel with every
+// nesting selector and selector-list argument expanded, saturating at
+// maxSelectorCost+1. Argument lists are already costed.
+func computeCost(sel *Selector) int {
+	n := 0
+	add := func(l SelectorList) {
+		n = satAdd(n, listCost(l))
+	}
+	for i := range sel.compounds {
+		for j := range sel.compounds[i].simples {
+			n = satAdd(n, 1)
+			add(sel.compounds[i].simples[j].sub)
+		}
+	}
+	add(sel.Slotted)
+	return n
+}
+
+// listCost is the expanded size of a selector list (see computeCost).
+func listCost(l SelectorList) int {
+	n := 0
+	for _, s := range l {
+		n = satAdd(n, s.cost)
+	}
+	return n
+}
+
+func satAdd(a, b int) int {
+	if a+b > maxSelectorCost {
+		return maxSelectorCost + 1
+	}
+	return a + b
 }
 
 func (sp *selParser) resolveNS(prefix string) (string, bool) {
@@ -625,6 +677,9 @@ func (sp *selParser) compound(sel *Selector) (compound, PseudoElement, error) {
 						pe = p
 					} else if strings.HasPrefix(name, "-webkit-") || strings.HasPrefix(name, "-moz-") {
 						pe = PseudoUnsupported
+						// never matches, but hiding it hides the originating
+						// element's scrollbars (webkitscrollbar.go)
+						sel.webkitScrollbar = name == "-webkit-scrollbar"
 					} else {
 						return c, pe, ErrInvalidSelector
 					}

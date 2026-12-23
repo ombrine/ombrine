@@ -251,3 +251,40 @@ func TestModuleHostile(t *testing.T) {
 		t.Fatalf("deep chain: %v", err)
 	}
 }
+
+// TestDynamicImportReferrerFromCreator checks that import() inside code
+// created by new Function or eval resolves against the script or module
+// that created it (its [[ScriptOrModule]]), not against "anonymous"/"eval"
+// (which a host resolves against the document): a widespread consent UI
+// bundle loads its chunks with new Function("u", "return import(u)").
+func TestDynamicImportReferrerFromCreator(t *testing.T) {
+	rt, h, out := newModuleRT(map[string]string{
+		"/sub/chunk.js": `export const where = "sub";`,
+		"/chunk.js":     `export const where = "top (wrong)";`,
+		"/sub/lib/c.js": `export const where = "classic dir";`,
+	})
+	_, err := rt.RunModule("/sub/loader.js", `
+		const f = new Function("u", "return import(u)");
+		const ie = (0, eval)("(u) => import(u)");
+		const de = eval("(u) => import(u)");
+		const nested = new Function("return new Function('u', 'return import(u)')")();
+		for (const [name, imp] of [["fn", f], ["indirect", ie], ["direct", de], ["nested", nested]])
+			imp("./chunk.js").then(m => log(name, m.where), e => log(name, "failed", e.message));
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.RunJobsErr(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.RunScript("/sub/lib/classic.js", `new Function("return import('./c.js')")().then(m => log("classic", m.where), e => log("classic failed", e.message))`); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.RunJobsErr(); err != nil {
+		t.Fatal(err)
+	}
+	want := "fn sub\nindirect sub\ndirect sub\nnested sub\nclassic classic dir\n"
+	if got := out.String(); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s\nloads: %v", got, want, h.loads)
+	}
+}

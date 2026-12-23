@@ -57,6 +57,23 @@ func (w *Window) hostInterrupted() bool {
 		return false
 	}
 	p.last = now
+	return w.pollInterrupt()
+}
+
+// pollInterrupt asks the runtime, without throttling, whether the script
+// running the current host work was interrupted (Interrupt: Stop,
+// StopScript, page close; or the time limit). Inside a binding the
+// termination is recorded for wrapFn. Owning goroutine only, from host
+// work called by the runtime (a microtask checkpoint runs jobs at depth
+// 0, so the caller decides).
+func (w *Window) pollInterrupt() bool {
+	p := &w.hostPoll
+	if p.intr != nil {
+		return true
+	}
+	if w.rt == nil {
+		return false
+	}
 	// TODO(js): use a direct accessor (js/TODO.md, "Interrupted()") once
 	// it exists. Until then a call into a no-op native function makes the
 	// engine check its interrupt flag (and a pending memory check).
@@ -72,6 +89,33 @@ func (w *Window) hostInterrupted() bool {
 		return true
 	}
 	return false
+}
+
+// blockingPoll is how often script blocked in a synchronous network
+// operation checks for an interrupt.
+const blockingPoll = 5 * time.Millisecond
+
+// awaitInterruptible waits for the result of a blocking operation running
+// on another goroutine (sync XHR, module script fetches) while w's event
+// loop is blocked inside script. The runtime cannot see an interrupt
+// meanwhile (no bytecode runs), so it is polled: on an interrupt cancel
+// is called (the operation must then finish soon: it honours its
+// context) and ok is false. The channel must be buffered so that a
+// result arriving later is dropped without blocking its sender.
+func awaitInterruptible[T any](w *Window, ch <-chan T, cancel func()) (r T, ok bool) {
+	t := time.NewTicker(blockingPoll)
+	defer t.Stop()
+	for {
+		select {
+		case r = <-ch:
+			return r, true
+		case <-t.C:
+			if w.pollInterrupt() {
+				cancel()
+				return r, false
+			}
+		}
+	}
 }
 
 // hostPollExit is deferred by wrapFn.

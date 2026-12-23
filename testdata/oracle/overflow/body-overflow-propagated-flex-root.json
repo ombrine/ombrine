@@ -1,0 +1,8 @@
+{
+  "title": "body overflow propagates to the viewport when html is display:flex (react-native-web shell): the document scrolls",
+  "source": "dogfood reduction (bsky.app profile could not be scrolled)",
+  "probes": [
+    { "js": "R.docScrollHeight > 5000" },
+    { "js": "R.scrollYAfterScrollTo" }
+  ]
+}

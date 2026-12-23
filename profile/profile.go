@@ -1,7 +1,39 @@
 // Package profile is the browser's on-disk user profile: persistent
-// cookies, HSTS entries, the HTTP disk cache, per-origin localStorage,
-// history and bookmarks, kept in one directory (default
-// ~/.local/share/browser-go/profile).
+// cookies, HSTS entries, the HTTP disk cache, partitioned localStorage
+// and IndexedDB storage buckets, history and bookmarks, kept in one
+// directory (default ~/.local/share/browser-go/profile).
+//
+// Layout of the profile directory:
+//
+//	lock                      flock held by the running instance
+//	cookies.json, hsts.json   persistent cookies, learned HSTS hosts
+//	history.jsonl             append-only history journal
+//	bookmarks.json
+//	cache/                    HTTP disk cache
+//	localstorage/<h>.json     one localStorage area per file
+//	storage/idb/<h>/          one IndexedDB storage bucket per directory:
+//	    bucket.json           {top, origin, persisted, lastUsed, usage}
+//	    <sha>.idb             one database per file (package profile/idb)
+//
+// Site storage (localStorage, IndexedDB) is partitioned like Chrome's:
+// a StorageKey is (top-level site, origin), so a third-party frame gets
+// separate storage under every top-level site. localStorage files of
+// first-party areas are named hex(sha256(origin))[:32] (the layout from
+// before partitioning, so old data is the origin's first-party data);
+// third-party areas use hex(sha256(top + "\x00" + origin))[:32] and
+// record the top-level site. Bucket directories are always named
+// hex(sha256(top + "\x00" + origin))[:32].
+//
+// Quotas (see MaxBucketQuota): a bucket may store min(10% of the disk,
+// 2 GiB) in IndexedDB, all buckets together min(10 GiB, 33% of the free
+// space plus the buckets' own usage); private profiles allow 256 MiB
+// per bucket and 1 GiB in all. When the buckets exceed the global quota
+// whole buckets are evicted, least recently used first; buckets that
+// have open connections, and persisted buckets (navigator.storage.
+// persist() is granted to bookmarked sites), are never evicted.
+// localStorage keeps its own 5 MiB per area limit (enforced by webapi)
+// and is not counted. ClearSiteData, ClearOriginData and
+// ClearAllSiteData delete site storage for the settings page.
 //
 // Formats are deliberately simple and robust: small state is JSON written
 // with write-temp/fsync/rename (so a crash leaves the old or the new file,
@@ -80,6 +112,7 @@ type Profile struct {
 	hstsSaver   *saver
 
 	storage   *storageSet
+	sm        *storageManager // IndexedDB storage buckets (buckets.go)
 	history   *History
 	bookmarks *Bookmarks
 
@@ -96,6 +129,7 @@ func OpenInMemory() *Profile {
 		cache: netload.NewCache(0),
 	}
 	p.storage = newStorageSet("", 0)
+	p.sm = newStorageManager(p, "", 0)
 	p.history = &History{}
 	p.bookmarks = &Bookmarks{}
 	return p
@@ -158,6 +192,7 @@ func Open(opts Options) (*Profile, error) {
 		return nil, err
 	}
 	p.storage = newStorageSet(sdir, delay)
+	p.sm = newStorageManager(p, filepath.Join(dir, "storage", "idb"), delay)
 
 	if p.history, err = openHistory(filepath.Join(dir, "history.jsonl")); err != nil {
 		lf.Close()
@@ -215,14 +250,14 @@ func (p *Profile) NewLoader() *netload.Loader {
 
 // Flush writes all pending state now.
 func (p *Profile) Flush() error {
-	return errors.Join(p.cookieSaver.flush(), p.hstsSaver.flush(), p.storage.flush())
+	return errors.Join(p.cookieSaver.flush(), p.hstsSaver.flush(), p.storage.flush(), p.sm.flush())
 }
 
 // Close flushes pending state, closes files and releases the directory
 // lock. The profile stays usable afterwards, but nothing more is written.
 func (p *Profile) Close() error {
 	p.closeOnce.Do(func() {
-		errs := []error{p.cookieSaver.close(), p.hstsSaver.close(), p.storage.close(), p.history.close(), p.bookmarks.close()}
+		errs := []error{p.cookieSaver.close(), p.hstsSaver.close(), p.storage.close(), p.sm.close(), p.history.close(), p.bookmarks.close()}
 		if p.disk != nil {
 			p.disk.close()
 		}

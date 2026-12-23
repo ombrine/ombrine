@@ -12,8 +12,12 @@ func (rt *Runtime) functionToString(fo *Object) *jsString {
 	if fd != nil && fd.kind == fkClosure && fd.code != nil && fd.code.source != nil {
 		c := fd.code
 		text := c.source.Text
+		if c.srcString != nil {
+			return c.srcString
+		}
 		if c.srcStart >= 0 && c.srcEnd <= len(text) && c.srcStart < c.srcEnd {
-			return newStringFromGo(text[c.srcStart:c.srcEnd])
+			c.srcString = newStringFromGo(text[c.srcStart:c.srcEnd])
+			return c.srcString
 		}
 	}
 	name := ""

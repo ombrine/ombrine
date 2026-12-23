@@ -31,6 +31,5 @@
       "js": "document.activeElement.id"
     }
   ],
-  "known_failure": "engine: arrow keys on a focused radio button neither move the checked state nor focus within the group",
   "second_opinion": "WebKitGTK agrees with Chromium; Firefox agrees on the final checked radio and focus but its headless focus events differ (focus on #doc): our bug."
 }

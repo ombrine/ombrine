@@ -1,0 +1,168 @@
+{
+ "comment": "WPT expectations for css/css-animations/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/css-animations/parsing/animation-composition-computed.tentative.html": {
+   "fail": [
+    "Property animation-composition value 'replace, add, accumulate'"
+   ]
+  },
+  "/css/css-animations/parsing/animation-composition-invalid.tentative.html": {
+   "fail": [
+    "e.style['animation-composition'] = \"add replace\" should not set the property value",
+    "e.style['animation-composition'] = \"add, initial\" should not set the property value",
+    "e.style['animation-composition'] = \"auto\" should not set the property value",
+    "e.style['animation-composition'] = \"initial, add\" should not set the property value"
+   ]
+  },
+  "/css/css-animations/parsing/animation-duration-computed.html": {
+   "fail": [
+    "Resolved value of animation-duration:auto with animation-timeline:--t",
+    "Resolved value of animation-duration:auto with animation-timeline:--t, --t2",
+    "Resolved value of animation-duration:auto with animation-timeline:auto, auto",
+    "Resolved value of animation-duration:auto with animation-timeline:none",
+    "Resolved value of animation-duration:auto with animation-timeline:scroll()",
+    "Resolved value of animation-duration:auto with animation-timeline:view()"
+   ]
+  },
+  "/css/css-animations/parsing/animation-name-computed.html": {
+   "fail_others": true,
+   "pass": [
+    "Property animation-name value '\"something\"'",
+    "Property animation-name value 'Both'",
+    "Property animation-name value 'NONE'",
+    "Property animation-name value 'ease-in'",
+    "Property animation-name value 'first, second, third'",
+    "Property animation-name value 'foo'",
+    "Property animation-name value 'infinite'",
+    "Property animation-name value 'none'",
+    "Property animation-name value 'paused'"
+   ]
+  },
+  "/css/css-animations/parsing/animation-name-edge-cases.html": {
+   "status": "FAIL"
+  },
+  "/css/css-animations/parsing/animation-name-invalid.html": {
+   "fail": [
+    "e.style['animation-name'] = \"\\\"\\\"\" should not set the property value"
+   ]
+  },
+  "/css/css-animations/parsing/animation-name-valid.html": {
+   "fail": [
+    "e.style['animation-name'] = \"NONE\" should set the property value",
+    "e.style['animation-name'] = \"\\\"---\\\\22---\\\"\" should set the property value",
+    "e.style['animation-name'] = \"\\\"multi word string\\\"\" should set the property value",
+    "e.style['animation-name'] = \"\\\"something\\\"\" should set the property value"
+   ]
+  },
+  "/css/css-animations/parsing/animation-range-end-computed.html": {
+   "fail_others": true
+  },
+  "/css/css-animations/parsing/animation-range-end-invalid.html": {
+   "fail_others": true
+  },
+  "/css/css-animations/parsing/animation-range-end-valid.html": {
+   "fail": [
+    "e.style['animation-range-end'] = \"0\" should set the property value",
+    "e.style['animation-range-end'] = \"cover 100%\" should set the property value",
+    "e.style['animation-range-end'] = \"exit 1%, cover 2%, contain 100%\" should set the property value"
+   ]
+  },
+  "/css/css-animations/parsing/animation-range-shorthand-end-zero-offset.html": {
+   "fail": [
+    "e.style['animation-range'] = \"cover 50% exit 0%\" should set the property value",
+    "e.style['animation-range'] = \"entry 0% exit 0%\" should set the property value",
+    "e.style['animation-range'] = \"entry 0% exit 100%\" should set the property value",
+    "e.style['animation-range'] = \"normal cover 0%\" should set the property value",
+    "e.style['animation-range'] = \"normal cover 100%\" should set the property value",
+    "e.style['animation-range'] = \"normal exit 50%\" should set the property value"
+   ]
+  },
+  "/css/css-animations/parsing/animation-range-shorthand.html": {
+   "fail_others": true,
+   "pass": [
+    "e.style['animation-range'] = \"#ff0000\" should not set the property value",
+    "e.style['animation-range'] = \"-1s\" should not set the property value",
+    "e.style['animation-range'] = \"0s entry 50%\" should not set the property value",
+    "e.style['animation-range'] = \"0s, 1s 2s 3s\" should not set the property value",
+    "e.style['animation-range'] = \"100% thing\" should not set the property value",
+    "e.style['animation-range'] = \"1s / 2s\" should not set the property value",
+    "e.style['animation-range'] = \"1s 2s 3s\" should not set the property value",
+    "e.style['animation-range'] = \"1s 2s\" should not set the property value",
+    "e.style['animation-range'] = \"1s 2s, 3s\" should not set the property value",
+    "e.style['animation-range'] = \"1s\" should not set the property value",
+    "e.style['animation-range'] = \"1s, 2px\" should not set the property value",
+    "e.style['animation-range'] = \"1s, 2s 3s\" should not set the property value",
+    "e.style['animation-range'] = \"1s, 2s\" should not set the property value",
+    "e.style['animation-range'] = \"1s, 2s, 3s\" should not set the property value",
+    "e.style['animation-range'] = \"entry 50% 0s\" should not set the property value",
+    "e.style['animation-range'] = \"normal foo normal 100%\" should not set the property value",
+    "e.style['animation-range'] = \"normal normal 100%\" should not set the property value",
+    "e.style['animation-range'] = \"red\" should not set the property value",
+    "e.style['animation-range'] = \"thing 0%\" should not set the property value",
+    "e.style['animation-range'] = \"thing 100%\" should not set the property value",
+    "e.style['animation-range'] = \"thing 100px\" should not set the property value",
+    "e.style['animation-range'] = \"thing 42%\" should not set the property value",
+    "e.style['animation-range'] = \"thing\" should not set the property value"
+   ]
+  },
+  "/css/css-animations/parsing/animation-range-start-computed.html": {
+   "fail_others": true
+  },
+  "/css/css-animations/parsing/animation-range-start-invalid.html": {
+   "fail_others": true
+  },
+  "/css/css-animations/parsing/animation-range-start-valid.html": {
+   "fail": [
+    "e.style['animation-range-start'] = \"0\" should set the property value",
+    "e.style['animation-range-start'] = \"cover 0%\" should set the property value",
+    "e.style['animation-range-start'] = \"cover calc(sign(100em - 1px) * 1%)\" should set the property value",
+    "e.style['animation-range-start'] = \"exit 1%, cover 2%, contain 0%\" should set the property value"
+   ]
+  },
+  "/css/css-animations/parsing/animation-shorthand.html": {
+   "fail": [
+    "e.style['animation'] = \"4 1s -3s cubic-bezier(0, -2, 1, 3), anim paused both reverse\" should set animation-duration",
+    "e.style['animation'] = \"4 1s -3s cubic-bezier(0, -2, 1, 3), anim paused both reverse\" should set animation-range-end",
+    "e.style['animation'] = \"4 1s -3s cubic-bezier(0, -2, 1, 3), anim paused both reverse\" should set animation-range-start",
+    "e.style['animation'] = \"4 1s -3s cubic-bezier(0, -2, 1, 3), anim paused both reverse\" should set animation-timeline",
+    "e.style['animation'] = \"anim paused both reverse 4 1s -3s cubic-bezier(0, -2, 1, 3)\" should set animation-range-end",
+    "e.style['animation'] = \"anim paused both reverse 4 1s -3s cubic-bezier(0, -2, 1, 3)\" should set animation-range-start",
+    "e.style['animation'] = \"anim paused both reverse 4 1s -3s cubic-bezier(0, -2, 1, 3)\" should set animation-timeline",
+    "e.style['animation'] = \"anim paused both reverse, 4 1s -3s cubic-bezier(0, -2, 1, 3)\" should set animation-duration",
+    "e.style['animation'] = \"anim paused both reverse, 4 1s -3s cubic-bezier(0, -2, 1, 3)\" should set animation-range-end",
+    "e.style['animation'] = \"anim paused both reverse, 4 1s -3s cubic-bezier(0, -2, 1, 3)\" should set animation-range-start",
+    "e.style['animation'] = \"anim paused both reverse, 4 1s -3s cubic-bezier(0, -2, 1, 3)\" should set animation-timeline"
+   ]
+  },
+  "/css/css-animations/parsing/animation-valid.html": {
+   "fail_others": true,
+   "pass": [
+    "e.style['animation'] = \"1s -3s\" should set the property value",
+    "e.style['animation'] = \"1s\" should set the property value",
+    "e.style['animation'] = \"anim paused both reverse 4 1s -3s cubic-bezier(0, -2, 1, 3)\" should set the property value"
+   ]
+  },
+  "/css/css-animations/parsing/keyframe-selectors.html": {
+   "fail": [
+    "'calc(10% * sibling-index())' should be a valid keyframe selector",
+    "'calc(10% * sign(1em - 1px))' should be a valid keyframe selector",
+    "'calc(10%)' should be a valid keyframe selector",
+    "'entry 10%' should be a valid keyframe selector",
+    "'entry calc(10%)' should be a valid keyframe selector",
+    "'exit 60%' should be a valid keyframe selector",
+    "'exit calc(60%)' should be a valid keyframe selector"
+   ]
+  },
+  "/css/css-animations/parsing/keyframes-allowed-properties.html": {
+   "fail": [
+    "@keyframes allows all non-animation properties and animation-timing-function"
+   ]
+  },
+  "/css/css-animations/parsing/keyframes-name-invalid.html": {
+   "fail": [
+    "invalid: @keyframes \"\" { }"
+   ]
+  }
+ }
+}

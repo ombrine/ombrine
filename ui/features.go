@@ -72,8 +72,10 @@ func (b *Browser) applyFullscreen(on bool) {
 }
 
 // pageFullscreen handles element.requestFullscreen() / exitFullscreen()
-// of tab t.
-func (b *Browser) pageFullscreen(t *tab, on bool) {
+// of tab t; origin is the origin of the fullscreen document. The notice
+// names that origin, never t.url: the address bar may show the URL of a
+// pending navigation while the previous document is still on screen.
+func (b *Browser) pageFullscreen(t *tab, on bool, origin string) {
 	if b.cur() != t {
 		if on {
 			t.page.SetFullscreenState(false) // background tabs cannot go fullscreen
@@ -81,7 +83,7 @@ func (b *Browser) pageFullscreen(t *tab, on bool) {
 		return
 	}
 	if on {
-		b.fsNoticeHost = noticeHost(t.url)
+		b.fsNoticeHost = noticeHost(origin)
 	}
 	if on == b.fullscreen {
 		if on {
@@ -346,6 +348,6 @@ func (b *Browser) openInternal(u string) {
 		}
 	}
 	b.blurAddress()
-	b.addr = []rune(u)
+	b.setAddrOptimistic(t, u)
 	b.userAction(t).Navigate(u)
 }

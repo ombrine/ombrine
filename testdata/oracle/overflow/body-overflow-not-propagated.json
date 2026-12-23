@@ -1,0 +1,7 @@
+{
+  "title": "html { overflow: hidden }: body's overflow is not propagated, body is its own scroll container",
+  "source": "companion of body-overflow-propagated",
+  "probes": [
+    { "js": "R" }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "title": "document.all exists as an HTMLAllCollection with the [[IsHTMLDDA]] quirks (typeof 'undefined', falsy, == null, but !== undefined)",
+  "source": "dogfood reduction (youtube.com search results hidden: polymer-resin guard `!z && z !== document.all`), rewritten",
+  "probes": [
+    {
+      "js": "R.typeofAll"
+    },
+    {
+      "js": "R.allIsUndefinedStrict"
+    },
+    {
+      "js": "R.allLooseNull"
+    },
+    {
+      "js": "R.allFalsy"
+    },
+    {
+      "js": "R.hasLength"
+    },
+    {
+      "js": "R.firstIsHtml"
+    },
+    {
+      "js": "R.namedItem"
+    },
+    {
+      "js": "R.undefinedBinding"
+    },
+    {
+      "js": "[document.all(0) === document.documentElement, document.all('p1') === document.getElementById('p1'), document.all.item(1) === document.head, document.all.namedItem('nope'), document.all.length === document.getElementsByTagName('*').length, Object.prototype.toString.call(document.all), document.all ?? 'nullish', document.all == undefined, undefined == document.all, document.all != null, [document.all].filter(Boolean).length]"
+    }
+  ]
+}

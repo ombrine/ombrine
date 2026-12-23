@@ -456,19 +456,75 @@ func (n *Node) ClassList() []string {
 	}
 	r := n.rareData()
 	if !r.classValid || r.classSrc != src {
-		r.classSrc = src
-		r.classList = orderedSetParse(src)
-		r.classValid = true
+		r.setClasses(src)
 	}
 	return r.classList
 }
 
+// classSetMin is the class count from which HasClass uses a map.
+const classSetMin = 9
+
+func (r *rareData) setClasses(src string) {
+	r.classSrc = src
+	r.classList = orderedSetParse(src)
+	r.classValid = true
+	r.classBloom = 0
+	for _, c := range r.classList {
+		r.classBloom |= classBit(c)
+	}
+	r.classSet = nil
+	if len(r.classList) >= classSetMin {
+		r.classSet = make(map[string]struct{}, len(r.classList))
+		for _, c := range r.classList {
+			r.classSet[c] = struct{}{}
+		}
+	}
+}
+
+// classBit hashes a class name to one of 64 bits in O(1) (length, first
+// and last byte: atomic-CSS class names that share a length rarely share
+// both ends).
+func classBit(s string) uint64 {
+	if s == "" {
+		return 1
+	}
+	h := uint(len(s))*31 + uint(s[0])*7 + uint(s[len(s)-1])
+	return 1 << (h & 63)
+}
+
 // HasClass reports whether the element has class name (ASCII
-// case-insensitively in quirks mode documents).
+// case-insensitively in quirks mode documents). The parsed class list is
+// cached per element with a 64-bit filter and, for long lists, a set:
+// selector matching calls this for every class selector it tests.
 func (n *Node) HasClass(name string) bool {
-	quirks := n.OwnerDocument != nil && n.OwnerDocument.Mode == Quirks
-	for _, c := range n.ClassList() {
-		if c == name || quirks && asciiLower(c) == asciiLower(name) {
+	if n.Type != ElementNode {
+		return false
+	}
+	src, ok := n.getAttrNoNS("class")
+	if !ok {
+		return false
+	}
+	r := n.rareData()
+	if !r.classValid || r.classSrc != src {
+		r.setClasses(src)
+	}
+	if n.OwnerDocument != nil && n.OwnerDocument.Mode == Quirks {
+		for _, c := range r.classList {
+			if c == name || asciiLower(c) == asciiLower(name) {
+				return true
+			}
+		}
+		return false
+	}
+	if r.classBloom&classBit(name) == 0 {
+		return false
+	}
+	if r.classSet != nil {
+		_, ok := r.classSet[name]
+		return ok
+	}
+	for _, c := range r.classList {
+		if c == name {
 			return true
 		}
 	}

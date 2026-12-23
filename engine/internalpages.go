@@ -192,6 +192,7 @@ var internalTemplates = htmltemplate.Must(htmltemplate.New("base").Parse(`{{defi
 <label><input type="checkbox" name="cookies" checked> Cookies</label>
 <label><input type="checkbox" name="cache" checked> Cached files</label>
 <label><input type="checkbox" name="hsts"> Learned HTTPS-only (HSTS) sites</label>
+<label><input type="checkbox" name="sitedata"> Site data (localStorage, IndexedDB)</label>
 <input type="hidden" name="do" value="confirm"><input type="hidden" name="token" value="{{.Token}}"><input type="submit" value="Clear…"></fieldset></form>{{end}}
 {{end}}
 </main></body></html>{{end}}`))
@@ -337,6 +338,7 @@ var clearKinds = []struct{ key, label string }{
 	{"cookies", "Cookies"},
 	{"cache", "Cached files"},
 	{"hsts", "Learned HTTPS-only (HSTS) sites"},
+	{"sitedata", "Site data (localStorage, IndexedDB)"},
 }
 
 func (p *Page) settingsPage(q url.Values, action func() bool) string {
@@ -378,6 +380,8 @@ func (p *Page) settingsPage(q url.Values, action func() bool) string {
 					prof.Cache().Clear()
 				case "hsts":
 					prof.HSTS().Clear()
+				case "sitedata":
+					prof.ClearAllSiteData()
 				}
 			}
 			_ = prof.Flush()

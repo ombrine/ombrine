@@ -139,6 +139,9 @@ func (ds *docState) webFonts() *docFonts {
 // fontsChanged invalidates layout and painted tiles after a web font
 // state change (arrival, failure, block period end).
 func (ds *docState) fontsChanged() {
+	if ds.res != nil && ds.res.Engine.FontUnitsUsed() {
+		ds.res.InvalidateStyles() // ex/ch/cap/ic depend on the fonts
+	}
 	ds.resGen++
 	ds.loadGen++
 	ds.tree = nil

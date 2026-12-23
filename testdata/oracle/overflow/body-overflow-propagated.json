@@ -1,0 +1,11 @@
+{
+  "title": "body overflow is propagated to the viewport (html,body{height:100%} body{overflow-y:scroll}): the document scrolls, body is not a scroller",
+  "source": "dogfood reduction (bsky.app, youtube.com, pinterest.com pages could not be scrolled)",
+  "probes": [
+    { "js": "R.docScrollHeight > 5000" },
+    { "js": "R.scrollYAfterScrollTo" },
+    { "js": "R.bodyIsNotScroller" },
+    { "js": "[document.body.clientHeight, document.body.scrollHeight > 5000, document.documentElement.clientHeight]" },
+    { "js": "(document.body.scrollTop = 50, document.body.scrollTop)" }
+  ]
+}

@@ -3,9 +3,10 @@ package css
 import (
 	"math"
 	"reflect"
+	"runtime"
 	"sort"
 	"strconv"
-	"strings"
+	"sync/atomic"
 )
 
 // Engine computes styles for elements from a set of style sheets. It holds
@@ -17,6 +18,12 @@ type Engine struct {
 	// bgcolor/width/align/...). They cascade at author level with
 	// specificity zero, below all other author rules.
 	PresentationalHints func(el Element) []Declaration
+
+	// FontRatios, when set, measures the primary font of a style for the
+	// ex, ch, cap and ic units (fontunits.go); without it they use fixed
+	// ratios of the font size.
+	FontRatios    func(cs *ComputedStyle) FontRatios
+	fontUnitsUsed bool
 
 	ua     *Stylesheet
 	user   []*Stylesheet
@@ -41,13 +48,20 @@ type Engine struct {
 	uaSet      *indexSet // UA and user rules only (for elements in shadow trees)
 	targets    []*indexSet
 	scoped     bool // building a shadow tree scope's index
-	scopes     map[any][]*Stylesheet
-	scopeSets  map[string]*indexSet
+	scopes     map[any]*scopeEntry
+	scopeSets  map[string]*sharedIndex
 	scopeVer   uint64
+	indexGen   uint64 // incremented by every index rebuild (scopeEntry.gen)
 	keyframes  map[string]*KeyframesRule
 	fontFaces  []*FontFaceRule
 	registered map[string]*PropertyRule
 	pages      []*PageRule
+
+	// scopedPseudoRules cache: 1 yes, -1 no, 0 unknown; valid for
+	// {scopeVer, indexGen} = pseudoScopedVer
+	pseudoScoped    [PseudoUnsupported + 1]int8
+	pseudoScopedVer [2]uint64
+	noScopeMemo     bool // tests: match @scope by the ancestor walk only
 
 	// Interrupt, if set, is polled while matching rules (see
 	// MatchContext.Interrupt): long matching stops early, with rules left
@@ -59,6 +73,9 @@ type Engine struct {
 	touched []PropID
 	bloom   bloomCache
 	epoch   uint64
+
+	customLive *atomic.Int64 // fresh custom-property tokens alive (retainCustom)
+	cc         customCache   // shared computed custom-property sets (customcache.go)
 
 	// container queries (container.go)
 	curPseudo        PseudoElement // pseudo-element being matched
@@ -108,6 +125,15 @@ func (e *Engine) SetQuirks(q bool) {
 // imported sheet finished loading.
 func (e *Engine) Invalidate() { e.dirty = true; e.bloom = bloomCache{} }
 
+// IndexGeneration brings the rule index up to date and returns its
+// generation, which changes with every rebuild: after the sheets, their
+// rules (CSSOM, via Invalidate), the media environment or quirks mode
+// changed. Callers use it to cache data derived from the sheets.
+func (e *Engine) IndexGeneration() uint64 {
+	e.ensureIndex()
+	return e.indexGen
+}
+
 // Keyframes returns the @keyframes rule for name (nil if none).
 func (e *Engine) Keyframes(name string) *KeyframesRule {
 	e.ensureIndex()
@@ -140,8 +166,9 @@ func (e *Engine) HasPseudoRules(p PseudoElement) bool {
 // rule index
 
 type scopeInfo struct {
-	root, limit SelectorList
-	parent      *scopeInfo
+	root, limit       SelectorList
+	parent            *scopeInfo
+	rootRef, limitRef bool // the root / limit selector references :scope or &
 }
 
 type ruleEntry struct {
@@ -151,9 +178,11 @@ type ruleEntry struct {
 	layer      *layerNode
 	order      int
 	scope      *scopeInfo
+	scopeRef   bool // sel references :scope or & (inside @scope)
 	containers []*ContainerRule
 	hashes     []uint32
 	seen       uint64 // collect epoch (dedupe)
+	custom     int8   // declares custom properties: 0 unknown, 1 no, 2 yes (customcache.go)
 }
 
 type ruleSet struct {
@@ -202,6 +231,7 @@ type buildCtx struct {
 	scope      *scopeInfo
 	containers []*ContainerRule
 	anon       *int
+	imported   map[*Stylesheet]bool // imported sheets already added (cycles, shared DAGs)
 }
 
 func (e *Engine) ensureIndex() {
@@ -213,6 +243,7 @@ func (e *Engine) ensureIndex() {
 	e.docSet = &indexSet{byPseudo: e.index}
 	e.uaSet = newIndexSet()
 	e.scopeSets = nil
+	e.indexGen++
 	e.scoped = false
 	e.keyframes = map[string]*KeyframesRule{}
 	e.fontFaces = nil
@@ -221,13 +252,18 @@ func (e *Engine) ensureIndex() {
 	e.bloom = bloomCache{}
 	order := 0
 	anon := 0
+	// An imported sheet is added once per index build: @import graphs are
+	// trees when the loader parses every import afresh, but a sheet
+	// object reachable twice (a cycle or a shared DAG) would otherwise be
+	// walked once per path, 2^depth times.
+	imported := map[*Stylesheet]bool{}
 	addSheets := func(origin Origin, sheets []*Stylesheet) {
 		root := &layerNode{}
 		for _, s := range sheets {
 			if s == nil || s.Disabled || !s.Media.Matches(&e.media) {
 				continue
 			}
-			e.addRules(s.Rules, buildCtx{origin: origin, layer: root, anon: &anon}, &order, 0)
+			e.addRules(s.Rules, buildCtx{origin: origin, layer: root, anon: &anon, imported: imported}, &order, 0)
 		}
 		n := 0
 		root.assignRanks(&n)
@@ -254,6 +290,9 @@ func (e *Engine) addRules(rules []Rule, bc buildCtx, order *int, depth int) {
 		switch r := r.(type) {
 		case *StyleRule:
 			e.addStyle(r.Selectors, r.parsed, bc, order)
+			if sels := webkitScrollbarHiders(r); sels != nil {
+				e.addStyle(sels, scrollbarNoneDecls(), bc, order)
+			}
 			if len(r.Rules) > 0 {
 				e.addRules(r.Rules, bc, order, depth+1)
 			}
@@ -270,11 +309,14 @@ func (e *Engine) addRules(rules []Rule, bc buildCtx, order *int, depth int) {
 				e.addRules(r.Rules, bc, order, depth+1)
 			}
 		case *ImportRule:
-			if r.Sheet == nil || r.Sheet.Disabled || !r.Media.Matches(&e.media) {
+			if r.Sheet == nil || r.Sheet.Disabled || !r.Media.Matches(&e.media) || bc.imported[r.Sheet] {
 				continue
 			}
 			if r.Supports != nil && !r.Supports.Eval() {
 				continue
+			}
+			if bc.imported != nil {
+				bc.imported[r.Sheet] = true
 			}
 			nbc := bc
 			if r.HasLayer {
@@ -298,7 +340,8 @@ func (e *Engine) addRules(rules []Rule, bc buildCtx, order *int, depth int) {
 			e.addRules(r.Rules, nbc, order, depth+1)
 		case *ScopeRule:
 			nbc := bc
-			nbc.scope = &scopeInfo{root: r.Root, limit: r.Limit, parent: bc.scope}
+			nbc.scope = &scopeInfo{root: r.Root, limit: r.Limit, parent: bc.scope,
+				rootRef: listReferencesScope(r.Root), limitRef: listReferencesScope(r.Limit)}
 			e.addRules(r.Rules, nbc, order, depth+1)
 		case *KeyframesRule:
 			if _, exists := e.keyframes[r.Name]; !e.scoped || !exists {
@@ -343,6 +386,9 @@ func (e *Engine) addStyle(sels SelectorList, decls []propDecl, bc buildCtx, orde
 	for _, sel := range sels {
 		ent := &ruleEntry{sel: sel, decls: decls, origin: bc.origin, layer: bc.layer, order: *order,
 			scope: bc.scope, containers: bc.containers}
+		if bc.scope != nil {
+			ent.scopeRef = selectorReferencesScope(sel)
+		}
 		if !e.quirks {
 			ent.hashes = ancestorHashes(sel)
 		}
@@ -471,6 +517,7 @@ func ancestorHashes(sel *Selector) []uint32 {
 // or the attributes of elements change (style.Resolver does).
 type bloomCache struct {
 	cur, old map[Element]*bloomFilter
+	scopes   scopeMemo // @scope roots per element (scopememo.go)
 }
 
 // bloomGen is the size of one generation of the bloom cache.
@@ -509,10 +556,8 @@ func addAncestor(f *bloomFilter, a Element) {
 	if id := a.ID(); id != "" {
 		f.add(hashStr('#', id))
 	}
-	if cls, ok := a.Attr("class"); ok {
-		for _, c := range strings.Fields(cls) {
-			f.add(hashStr('.', c))
-		}
+	for _, c := range elementClasses(a) {
+		f.add(hashStr('.', c))
 	}
 }
 
@@ -594,19 +639,17 @@ func (e *Engine) collectSet(rs *ruleSet, el Element, ctx *MatchContext, ctxRank 
 		cands = append(cands, rs.byID[k]...)
 	}
 	if len(rs.byClass) > 0 {
-		if cls, ok := el.Attr("class"); ok {
-			seen := 0
-			for _, c := range strings.Fields(cls) {
-				if e.quirks {
-					c = asciiLower(c)
-				}
-				if l, ok := rs.byClass[c]; ok {
-					cands = append(cands, l...)
-				}
-				seen++
-				if seen > 1000 {
-					break
-				}
+		seen := 0
+		for _, c := range elementClasses(el) {
+			if e.quirks {
+				c = asciiLower(c)
+			}
+			if l, ok := rs.byClass[c]; ok {
+				cands = append(cands, l...)
+			}
+			seen++
+			if seen > 1000 {
+				break
 			}
 		}
 	}
@@ -642,12 +685,20 @@ func (e *Engine) collectSet(rs *ruleSet, el Element, ctx *MatchContext, ctxRank 
 			}
 		}
 		if !e.entryMatches(ent, el, ctx) {
+			if ctx.stopped || ctx.total > maxElementSteps {
+				break // interrupted, or the element's matching budget is spent
+			}
 			continue
 		}
 		out = append(out, matched{ent: ent, ctx: ctxRank})
 	}
 	return out
 }
+
+// maxElementSteps bounds the matching work for one element (all rules
+// together; each rule also has its own maxMatchSteps budget). Rules left
+// when it is spent stay unmatched.
+const maxElementSteps = 16 << 20
 
 func (e *Engine) entryMatches(ent *ruleEntry, el Element, ctx *MatchContext) bool {
 	if ent.scope != nil {
@@ -674,47 +725,86 @@ func (e *Engine) entryMatches(ent *ruleEntry, el Element, ctx *MatchContext) boo
 	return true
 }
 
+// scopedMatch matches a rule inside @scope: el must match the selector
+// with some scoping root r (an inclusive ancestor of el matching the root
+// selector, and itself in scope of the enclosing @scope, if any) such that
+// no scoping limit lies between r (exclusive) and el (inclusive). The
+// ancestors are walked once, bottom-up: a selector that does not reference
+// :scope matches independently of r and is tested first, and a limit
+// selector that does not reference :scope is tested once per ancestor, so
+// the walk is O(depth) per element (it used to be O(depth^2), cubic over a
+// deep tree). For a top-level @scope the live roots are memoized per
+// element (scopememo.go), so the walk is O(1) amortized per element over
+// a top-down style pass. Auxiliary matches share ctx's step counter and
+// interrupt.
 func (e *Engine) scopedMatch(ent *ruleEntry, el Element, ctx *MatchContext) bool {
+	aux := ctx.sub(e.quirks, nil)
+	ok := e.scopedMatchAux(ent, el, ctx, aux)
+	return !ctx.join(aux) && ok
+}
+
+func (e *Engine) scopedMatchAux(ent *ruleEntry, el Element, ctx, aux *MatchContext) bool {
 	sc := ent.scope
-	explicit := selectorReferencesScope(ent.sel)
-	for r := el; r != nil; r = parentOf(r) {
+	explicit := ent.scopeRef
+	if !explicit {
 		ctx.steps = 0
 		ctx.scopeRoot = nil
-		if ctx.step(); ctx.stopped {
+		if !ent.sel.matches(el, ctx) {
 			return false
 		}
-		isRoot := false
-		if sc.root == nil {
-			isRoot = r.IsRoot()
-		} else {
-			isRoot = sc.root.MatchesContext(r, &MatchContext{Quirks: e.quirks})
-		}
-		if !isRoot {
-			continue
-		}
-		if !explicit && sameElement(r, el) {
-			continue
-		}
-		// limit: an element between root (exclusive) and el (inclusive)
-		limited := false
-		if sc.limit != nil {
-			for x := el; x != nil && !sameElement(x, r); x = parentOf(x) {
-				lc := &MatchContext{Quirks: e.quirks, scopeRoot: r}
-				if matchSubListScoped(sc.limit, x, lc) {
-					limited = true
-					break
+	}
+	if roots, ok := e.liveRoots(sc, el, aux); ok {
+		// memoized roots (scopememo.go), nearest first
+		for _, r := range roots {
+			if !explicit {
+				if !sameElement(r, el) { // the implicit ":scope " prefix needs a proper ancestor
+					return !aux.stopped
 				}
+				continue
+			}
+			ctx.steps = 0
+			ctx.scopeRoot = r
+			ok := ent.sel.matches(el, ctx)
+			ctx.scopeRoot = nil
+			if ok {
+				return true
+			}
+			if ctx.stopped {
+				return false
 			}
 		}
-		if limited {
+		return false
+	}
+	var prev Element // child of r on the path to el
+	for r, n := el, 0; r != nil; r, n = parentOf(r), n+1 {
+		ctx.steps = 0
+		ctx.scopeRoot = nil
+		if ctx.step(); ctx.stopped || aux.stopped || n > maxScopeWalk {
+			return false
+		}
+		if sc.limit != nil && !sc.limitRef && prev != nil {
+			// prev now lies between r and el: a limit there cuts off r
+			// and every root above it
+			if scopeSelMatches(sc.limit, prev, nil, aux) {
+				return false
+			}
+		}
+		prev = r
+		if !explicit && sameElement(r, el) {
+			continue // the implicit ":scope " prefix needs a proper ancestor
+		}
+		if !isScopeRoot(sc, r, el, aux, 0) {
 			continue
 		}
+		if sc.limit != nil && sc.limitRef && limitedBetween(sc, r, el, aux) {
+			continue
+		}
+		if !explicit {
+			return !aux.stopped
+		}
+		ctx.steps = 0
 		ctx.scopeRoot = r
 		ok := ent.sel.matches(el, ctx)
-		if ok && !explicit {
-			// implicit ":scope " prefix: el must be a descendant of r
-			ok = isAncestor(r, el)
-		}
 		ctx.scopeRoot = nil
 		if ok {
 			return true
@@ -723,18 +813,79 @@ func (e *Engine) scopedMatch(ent *ruleEntry, el Element, ctx *MatchContext) bool
 	return false
 }
 
-func matchSubListScoped(l SelectorList, e Element, ctx *MatchContext) bool {
-	for _, s := range l {
-		if s.matches(e, ctx) {
+// maxScopeWalk bounds the ancestors visited by one @scope walk.
+const maxScopeWalk = 1 << 16
+
+// scopeSelMatches matches an @scope root or limit selector list against x
+// with :scope = root, using the auxiliary context aux.
+func scopeSelMatches(l SelectorList, x, root Element, aux *MatchContext) bool {
+	aux.steps = 0
+	aux.scopeRoot = root
+	ok := matchSubList(l, x, aux)
+	aux.scopeRoot = nil
+	return ok && !aux.stopped
+}
+
+// isScopeRoot reports whether r is a scoping root of sc for the subject
+// el (a descendant of r): r matches the root selector (no selector: the
+// document root) and, for a nested @scope, lies in the scope of an
+// enclosing root R (the inner root selector is relative to R: ":scope
+// .inner" unless it uses :scope / &) with no limit of R between R and el
+// (Chromium 156: an element past the outer limit is out of the inner
+// scope too).
+func isScopeRoot(sc *scopeInfo, r, el Element, aux *MatchContext, depth int) bool {
+	if sc.parent == nil {
+		if sc.root == nil {
+			return r.IsRoot()
+		}
+		return scopeSelMatches(sc.root, r, nil, aux)
+	}
+	if depth > maxRuleDepth {
+		return false
+	}
+	start := parentOf(r)
+	if sc.rootRef {
+		start = r
+	}
+	for R, n := start, 0; R != nil; R, n = parentOf(R), n+1 {
+		if aux.step(); aux.stopped || n > maxScopeWalk {
+			return false
+		}
+		if !isScopeRoot(sc.parent, R, el, aux, depth+1) {
+			continue
+		}
+		if sc.parent.limit != nil && limitedBetween(sc.parent, R, el, aux) {
+			// el is past a limit of R; unless the limit references
+			// :scope, it is also past it for every root above R
+			if !sc.parent.limitRef {
+				return false
+			}
+			continue
+		}
+		if sc.root == nil || scopeSelMatches(sc.root, r, R, aux) {
 			return true
 		}
 	}
 	return false
 }
 
-func isAncestor(a, el Element) bool {
-	for x := parentOf(el); x != nil; x = parentOf(x) {
-		if sameElement(x, a) {
+// limitedBetween reports whether an element between root (exclusive) and
+// el (inclusive) matches sc's limit selector with :scope = root.
+func limitedBetween(sc *scopeInfo, root, el Element, aux *MatchContext) bool {
+	for x, n := el, 0; x != nil && !sameElement(x, root); x, n = parentOf(x), n+1 {
+		if aux.step(); aux.stopped || n > maxScopeWalk {
+			return true
+		}
+		if scopeSelMatches(sc.limit, x, root, aux) {
+			return true
+		}
+	}
+	return false
+}
+
+func listReferencesScope(l SelectorList) bool {
+	for _, s := range l {
+		if selectorReferencesScope(s) {
 			return true
 		}
 	}
@@ -880,10 +1031,15 @@ func (e *Engine) Compute(el Element, inline []Declaration, parent *ComputedStyle
 	var customWin map[string]candidate
 	var customRevert []candidate
 	anyRevert := false
+	var ck customKey
+	ckOK, customHit := false, false // customcache.go
 
 	consider := func(c candidate) {
 		d := c.decl
 		if d.id == 0 {
+			if customHit {
+				return // the computed set comes from the cache
+			}
 			if customWin == nil {
 				customWin = map[string]candidate{}
 			}
@@ -948,6 +1104,10 @@ func (e *Engine) Compute(el Element, inline []Declaration, parent *ComputedStyle
 			}
 		}
 	}
+	var cached *CustomProps
+	if ck, ckOK = e.customCacheKey(ents, parent, inline, hints); ckOK {
+		cached, customHit = e.customCacheGet(ck)
+	}
 	forEach(consider)
 	var all []candidate // built only when revert is used
 	if anyRevert || len(customRevert) > 0 {
@@ -958,6 +1118,13 @@ func (e *Engine) Compute(el Element, inline []Declaration, parent *ComputedStyle
 	}
 	if len(customRevert) > 0 {
 		customWin = resolveCustomReverts(all)
+		ckOK = false
+	}
+	if customHit {
+		return e.buildCustom(el, parent, pseudo, nil, cached, true, nil)
+	}
+	if ckOK {
+		return e.buildCustom(el, parent, pseudo, customWin, nil, false, &ck)
 	}
 	return e.build(el, parent, pseudo, customWin)
 }
@@ -1022,6 +1189,13 @@ func resolveCustomReverts(all []candidate) map[string]candidate {
 }
 
 func (e *Engine) build(el Element, parent *ComputedStyle, pseudo PseudoElement, customWin map[string]candidate) *ComputedStyle {
+	return e.buildCustom(el, parent, pseudo, customWin, nil, false, nil)
+}
+
+// buildCustom is build; with useCached the computed custom-property set
+// (before typed registered properties are computed) is cached, otherwise
+// it is computed from customWin and, when store is set, cached under it.
+func (e *Engine) buildCustom(el Element, parent *ComputedStyle, pseudo PseudoElement, customWin map[string]candidate, cached *CustomProps, useCached bool, store *customKey) *ComputedStyle {
 	isRoot := parent == nil
 	if parent == nil {
 		parent = initialStyle
@@ -1029,13 +1203,21 @@ func (e *Engine) build(el Element, parent *ComputedStyle, pseudo PseudoElement, 
 	cs := &ComputedStyle{}
 	cs.InheritedStyle = parent.InheritedStyle
 	cs.ResetStyle = initialStyle.ResetStyle
-	cs.Custom = parent.Custom
-	if isRoot {
-		cs.Custom = nil
-	}
-	e.applyRegisteredDefaults(cs, parent, isRoot)
-	if len(customWin) > 0 {
-		cs.Custom = e.computeCustom(cs.Custom, parent, customWin)
+	if useCached {
+		cs.Custom = cached
+	} else {
+		cs.Custom = parent.Custom
+		if isRoot {
+			cs.Custom = nil
+		}
+		e.applyRegisteredDefaults(cs, parent, isRoot)
+		e.cc.degraded = false
+		if len(customWin) > 0 {
+			cs.Custom = e.computeCustom(cs.Custom, parent, customWin)
+		}
+		if store != nil && !e.cc.degraded {
+			e.customCachePut(*store, cs.Custom)
+		}
 	}
 	cx := &computeCtx{cs: cs, parent: parent, env: &e.media, baseURL: e.BaseURL, isRoot: isRoot, el: el}
 	rfs := parent.RootFontSize()
@@ -1044,6 +1226,10 @@ func (e *Engine) build(el Element, parent *ComputedStyle, pseudo PseudoElement, 
 		vw: e.media.Width, vh: e.media.Height}
 	if e.Containers != nil && !isRoot {
 		cx.lc.cq = &cqCtx{e: e, el: el, pseudo: pseudo}
+	}
+	if e.FontRatios != nil {
+		cx.fu = fontUnits{e: e, cs: parent}
+		cx.lc.fu = &cx.fu
 	}
 	if isRoot {
 		cx.lc.rootFontSize = 16
@@ -1066,6 +1252,9 @@ func (e *Engine) build(el Element, parent *ComputedStyle, pseudo PseudoElement, 
 					cs.FontSize = keywordFontSize(int(cs.fontSizeKW), isMonospaceOnly(cs.FontFamily)) * f
 				}
 				cx.lc.fontSize = cs.FontSize
+				if cx.lc.fu != nil {
+					cx.lc.fu.reset(cs)
+				}
 				if isRoot {
 					cs.rootFontSize = cs.FontSize
 					cx.lc.rootFontSize = cs.FontSize
@@ -1124,26 +1313,10 @@ func (e *Engine) apply(d *propDef, decl *propDecl, cs, parent *ComputedStyle, cx
 	g := decl.global
 	val := decl.value
 	if decl.pending != nil {
-		toks, ok := substituteVars(decl.pending, cs.Custom, budget, e.registered)
-		if ok {
-			toks = trimWS(toks)
-			if decl.shorthand != 0 {
-				sd := propTable[decl.shorthand]
-				if g2 := parseGlobal(toks); g2 != gNone {
-					g = g2
-				} else if vals, ok2 := expandShorthand(sd, toks, decl.base); ok2 {
-					val = vals[decl.id] // decl.id may be a logical longhand mapped onto d
-				} else {
-					ok = false
-				}
-			} else if g2 := parseGlobal(toks); g2 != gNone {
-				g = g2
-			} else {
-				val, ok = d.parseValue(toks, decl.base)
-			}
-		}
-		if !ok {
-			g = gUnset
+		if pg, pv, hit := e.pendingGet(d, decl, cs.Custom); hit {
+			g, val = pg, pv
+		} else {
+			g, val = e.pendingSubst(d, decl, cs.Custom, budget)
 		}
 	}
 	switch g {
@@ -1167,6 +1340,9 @@ func (e *Engine) apply(d *propDef, decl *propDecl, cs, parent *ComputedStyle, cx
 		}
 	}
 	// inherit
+	if !d.inherited {
+		cs.inheritsReset = true
+	}
 	d.copyFrom(cs, parent)
 	if d.name == "font-size" {
 		cs.fontSizeKW, cs.fontSizeFactor = parent.fontSizeKW, parent.fontSizeFactor
@@ -1187,7 +1363,9 @@ func fixup(cs, parent *ComputedStyle, isRoot bool, pseudo PseudoElement) {
 		if pd.IsContents() {
 			pd = parent.contentsParent
 		}
-		if (pd.Inner == DisplayInnerFlex || pd.Inner == DisplayInnerGrid || pd.Inner == DisplayInnerWebkitBox) && !pd.IsInternal() && !pd.IsNone() && !pd.IsContents() {
+		// children of the legacy -webkit-box are not blockified (Blink):
+		// layout wraps inline-level runs into anonymous items
+		if (pd.Inner == DisplayInnerFlex || pd.Inner == DisplayInnerGrid) && !pd.IsInternal() && !pd.IsNone() && !pd.IsContents() {
 			blockify = true
 		}
 	}
@@ -1254,10 +1432,59 @@ func fixup(cs, parent *ComputedStyle, isRoot bool, pseudo PseudoElement) {
 // custom properties
 
 const (
-	maxVarBudget    = 1 << 20 // tokens produced by var() substitution per element
+	maxVarBudget    = 1 << 18 // tokens produced by var() substitution per element
 	maxCustomTokens = 1 << 16 // size cap for one substituted value
 	maxCustomProps  = 4096
+
+	// Custom properties whose value needed var() substitution own a fresh
+	// token slice (104 bytes a token), kept for as long as the element's
+	// style is cached. A few bytes of CSS can make every element keep
+	// megabytes ("--x: var(--big) a", with --big a 2^16-token doubling
+	// chain), so beyond customFreeTokens per element the fresh tokens are
+	// charged to a budget per Engine (customLive), released by a runtime
+	// cleanup when the tokens are garbage collected. A value that does not
+	// fit is invalid at computed-value time (as over-long values are in
+	// Chromium). A value that is a single var() shares the referenced
+	// slice and costs nothing.
+	customFreeTokens        = 64
+	maxRetainedCustomTokens = 1 << 20
 )
+
+// retainCustom charges n fresh custom-property tokens held by toks to the
+// engine's budget; false if they do not fit.
+func (e *Engine) retainCustom(toks []ComponentValue, n int) bool {
+	if n <= 0 || len(toks) == 0 {
+		return true
+	}
+	if e.customLive == nil {
+		e.customLive = new(atomic.Int64)
+	}
+	live := e.customLive
+	if live.Add(int64(n)) > maxRetainedCustomTokens {
+		live.Add(-int64(n))
+		return false
+	}
+	runtime.AddCleanup(&toks[0], func(n int64) { live.Add(-n) }, int64(n))
+	return true
+}
+
+// soleVarRef returns the value referenced by toks when toks (trimmed) is a
+// single var() whose custom property is set: the value can then share the
+// referenced slice instead of copying it.
+func soleVarRef(toks []ComponentValue, custom customLookup) ([]ComponentValue, bool) {
+	toks = trimWS(toks)
+	if len(toks) != 1 || !toks[0].IsFunction("var") {
+		return nil, false
+	}
+	args := trimWS(toks[0].Children)
+	if len(args) == 0 || args[0].Type != IdentToken || !isCustomPropertyName(args[0].Value) {
+		return nil, false
+	}
+	if len(args) > 1 && args[1].Type != CommaToken && args[1].Type != WhitespaceToken {
+		return nil, false
+	}
+	return custom.get(args[0].Value)
+}
 
 // applyRegisteredDefaults resets non-inherited registered properties to
 // their initial value (and gives inherited ones their initial value at the
@@ -1289,7 +1516,32 @@ func (e *Engine) applyRegisteredDefaults(cs, parent *ComputedStyle, isRoot bool)
 
 func (e *Engine) computeCustom(inherited *CustomProps, parent *ComputedStyle, wins map[string]candidate) *CustomProps {
 	m := &customEdit{src: inherited}
-	raw := map[string][]ComponentValue{}
+	// scratch maps (the Engine is not reentrant; the guard covers the
+	// animation path calling in from an Override)
+	var raw map[string]*propDecl
+	var state map[string]uint8
+	names := []string(nil)
+	if !e.cc.busy {
+		e.cc.busy = true
+		defer func() { e.cc.busy = false }()
+		if e.cc.raw == nil {
+			e.cc.raw = map[string]*propDecl{}
+			e.cc.state = map[string]uint8{}
+		}
+		raw, state, names = e.cc.raw, e.cc.state, e.cc.names[:0]
+		defer func() {
+			if len(raw) > 512 {
+				// do not keep clearing a huge map for every element
+				e.cc.raw, e.cc.state, e.cc.names = nil, nil, nil
+				return
+			}
+			clear(raw)
+			clear(state)
+			e.cc.names = names[:0]
+		}()
+	} else {
+		raw, state = map[string]*propDecl{}, map[string]uint8{}
+	}
 	for name, c := range wins {
 		d := c.decl
 		switch d.global {
@@ -1321,33 +1573,30 @@ func (e *Engine) computeCustom(inherited *CustomProps, parent *ComputedStyle, wi
 			}
 			continue
 		}
-		if g := parseGlobal(d.pending); g != gNone {
-			// var-free global keyword handled above; here only raw tokens
-		}
-		raw[name] = d.pending
+		raw[name] = d
 		if len(raw) > maxCustomProps {
 			break
 		}
 	}
 	// resolve with cycle detection
 	const (
-		unvisited = iota
-		visiting
+		visiting = 1 << iota
 		done
+		invalid
 	)
-	state := map[string]int{}
-	invalid := map[string]bool{}
 	var stack []string
 	budget := maxVarBudget
+	fresh := 0 // fresh tokens kept by this element (see retainCustom)
 	var resolve func(name string, depth int)
 	resolve = func(name string, depth int) {
-		switch state[name] {
-		case done:
+		st := state[name]
+		switch {
+		case st&done != 0:
 			return
-		case visiting:
+		case st&visiting != 0:
 			// cycle: everything on the stack from name onwards
 			for i := len(stack) - 1; i >= 0; i-- {
-				invalid[stack[i]] = true
+				state[stack[i]] |= invalid
 				if stack[i] == name {
 					break
 				}
@@ -1355,37 +1604,75 @@ func (e *Engine) computeCustom(inherited *CustomProps, parent *ComputedStyle, wi
 			return
 		}
 		if depth > 256 {
-			invalid[name] = true
+			state[name] = st | invalid
 			return
 		}
-		state[name] = visiting
-		stack = append(stack, name)
-		toks := raw[name]
-		for _, ref := range varRefs(toks, nil, 0) {
-			if _, isRaw := raw[ref]; isRaw {
-				resolve(ref, depth+1)
+		d := raw[name]
+		toks := d.pending
+		hasVar := containsVar(toks)
+		if hasVar {
+			state[name] = st | visiting
+			stack = append(stack, name)
+			var refs []string
+			if mo := e.cc.memo[d]; mo != nil && e.cc.index == e.docSet {
+				refs = mo.refs
+			} else {
+				refs = varRefs(toks, nil, 0)
 			}
+			for _, ref := range refs {
+				if _, isRaw := raw[ref]; isRaw {
+					resolve(ref, depth+1)
+				}
+			}
+			stack = stack[:len(stack)-1]
 		}
-		stack = stack[:len(stack)-1]
-		state[name] = done
-		if invalid[name] {
+		st = state[name]&^visiting | done
+		state[name] = st
+		if st&invalid != 0 {
 			m.del(name)
 			return
 		}
-		if !containsVar(toks) {
+		if !hasVar {
 			m.set(name, toks)
 			return
 		}
-		out, ok := substituteVars(toks, m, &budget, e.registered)
-		if !ok || countTokens(out) > maxCustomTokens {
-			m.del(name)
-			invalid[name] = true
+		if v, ok := soleVarRef(toks, m); ok {
+			m.set(name, v) // shared, not copied
 			return
 		}
-		m.set(name, trimWS(out))
+		v, mo, hit := e.memoLookup(d, m)
+		if hit {
+			m.set(name, v) // same inputs as the last substitution: share its result
+			return
+		}
+		out, ok := substituteVars(toks, m, &budget, e.registered)
+		if ok {
+			if iv, had := inherited.Get(name); had && tokensEqual(iv, trimWS(out), 0) {
+				// the parent computed the same value: share it, so an
+				// unchanged child keeps its parent's set
+				e.memoStore(d, mo, m, iv)
+				m.set(name, iv)
+				return
+			}
+			n := countTokens(out)
+			fresh += n
+			if n > maxCustomTokens {
+				ok = false
+			} else if fresh > customFreeTokens && !e.retainCustom(out, n) {
+				ok = false
+				e.cc.degraded = true // depends on the engine-wide budget
+			}
+		}
+		if !ok {
+			m.del(name)
+			state[name] |= invalid
+			return
+		}
+		out = trimWS(out)
+		e.memoStore(d, mo, m, out)
+		m.set(name, out)
 	}
 	// deterministic order
-	names := make([]string, 0, len(raw))
 	for n := range raw {
 		names = append(names, n)
 	}

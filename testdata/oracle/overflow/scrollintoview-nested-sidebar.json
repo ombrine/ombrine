@@ -1,0 +1,11 @@
+{
+  "title": "Element.scrollIntoView({block:'center'}) scrolls the nearest scroll container (a sticky sidebar), not the viewport",
+  "source": "dogfood reduction (mdBook / MDN / Microsoft Learn sidebars scroll the active entry into view), rewritten",
+  "width": 600,
+  "wait": "document.title.indexOf('final')>=0",
+  "probes": [
+    {"js": "Math.round(document.getElementById('side').scrollTop)"},
+    {"js": "Math.round(scrollY)"},
+    {"js": "Math.round(document.querySelector('.side .active').getBoundingClientRect().top)"}
+  ]
+}

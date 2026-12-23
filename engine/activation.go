@@ -9,10 +9,14 @@ import (
 // User activation (HTML "Tracking user activation"), minimal model.
 //
 // A trusted activation-triggering input event (keydown other than Escape,
-// mousedown, pointerdown of a mouse, pointerup of a non-mouse pointer,
-// touchend) notifies activation on the document it is dispatched to and
-// on all its ancestors, before the event is dispatched. A document has
-// transient activation for transientActivationDuration afterwards.
+// a modifier key or an auto-repeat, mousedown, pointerdown of a mouse,
+// pointerup of a non-mouse pointer, touchend) notifies activation on the
+// document it is dispatched to and on all its ancestors, before the event
+// is dispatched; one platform input event notifies at most once, so the
+// pointerdown and mousedown of one press are one gesture (a listener that
+// consumes the activation on pointerdown leaves none for mousedown). A
+// document has transient activation for transientActivationDuration
+// afterwards.
 // Activation-consuming APIs (opening a new tab: target=_blank links and
 // forms, window.open) consume it in the whole frame tree, so one gesture
 // opens at most one popup. Synthetic events (el.click(), dispatchEvent)
@@ -29,7 +33,10 @@ func activationTriggering(ev *dom.Event) bool {
 	case "mousedown", "touchend":
 		return true
 	case "keydown":
-		if kd, ok := ev.Detail.(*KeyDetail); ok && kd.Key == "Escape" {
+		// Escape (leaving fullscreen, closing dialogs), bare modifiers
+		// (the start of a browser shortcut such as Ctrl+W) and the
+		// auto-repeat of a held key are not new gestures
+		if kd, ok := ev.Detail.(*KeyDetail); ok && (kd.Key == "Escape" || isModifierKey(kd.Key) || kd.Repeat) {
 			return false
 		}
 		return true
@@ -41,6 +48,22 @@ func activationTriggering(ev *dom.Event) bool {
 		return (ev.Type == "pointerdown") == (pt == "mouse")
 	}
 	return false
+}
+
+// maybeNotifyActivation notifies activation for a trusted event about to
+// be dispatched at ds if it is activation-triggering and the platform
+// input event being handled (pagePlat.inputSeq) has not notified yet.
+// Trusted events dispatched outside input handling never notify.
+func (ds *docState) maybeNotifyActivation(ev *dom.Event) {
+	if !activationTriggering(ev) {
+		return
+	}
+	st := &ds.p.plat
+	if st.actSeq == st.inputSeq {
+		return
+	}
+	st.actSeq = st.inputSeq
+	ds.notifyActivation()
 }
 
 // notifyActivation sets the activation timestamp of ds and its ancestors.

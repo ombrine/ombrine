@@ -265,6 +265,8 @@ func TestFormsValidity(t *testing.T) {
 	e.Expect(`pat.validity.patternMismatch`, "false")
 	e.Expect(`pat.value = 'ABC'; pat.validity.patternMismatch`, "true")
 	e.Expect(`em.validity.typeMismatch`, "true")
+	// :invalid/:valid follow the same constraints (pattern, type)
+	e.Expect(`pat.matches(':invalid') + ':' + em.matches(':invalid') + ':' + url.matches(':valid') + ':' + dis.matches(':invalid')`, "true:true:true:false")
 	e.Expect(`em.value = 'a@b.example'; em.validity.typeMismatch`, "false")
 	e.Expect(`url.validity.typeMismatch`, "false")
 	e.Expect(`url.value = 'nope'; url.validity.typeMismatch`, "true")

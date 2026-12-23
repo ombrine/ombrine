@@ -259,7 +259,7 @@ func FuzzStorageFile(f *testing.F) {
 		fuzzcheck.Run(t, func() {
 			dir, _ := writeState(t, storageFileName(origin), data)
 			ss := newStorageSet(dir, time.Hour)
-			s := ss.get(origin)
+			s := ss.get("", origin)
 			s.onSet = nil // edits stay in memory
 			check := func() {
 				s.mu.Lock()

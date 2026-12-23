@@ -127,26 +127,59 @@ func TestFileDefaultProfileProtected(t *testing.T) {
 	}
 }
 
-// A symlink swapped between the check and the open is detected.
+// A file or directory swapped for a symlink between the check and the
+// open is detected: openResolved never follows a symlink (the old
+// post-open os.Stat(real) followed the swapped link too and compared the
+// protected file with itself).
 func TestFileProtectedSwap(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
 	dir := t.TempDir()
-	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
+	prof := filepath.Join(dir, "profile")
+	os.MkdirAll(filepath.Join(prof, "sub"), 0o700)
+	secret := filepath.Join(prof, "sub", "a")
+	os.WriteFile(secret, []byte("SECRET"), 0o600)
+	os.MkdirAll(filepath.Join(dir, "sub"), 0o700)
+	a := filepath.Join(dir, "sub", "a")
 	os.WriteFile(a, []byte("A"), 0o600)
-	os.WriteFile(b, []byte("B"), 0o600)
-	l := &Loader{}
+	l := &Loader{ProtectedPaths: []string{prof}}
 	real, err := l.checkProtectedPath(a, l.protectedRoots())
 	if err != nil || real == "" {
 		t.Fatalf("check: %q %v", real, err)
 	}
-	stB, _ := os.Stat(b)
-	if err := checkOpenedFile(stB, real); !errors.Is(err, ErrProtectedPath) {
+	f, err := openResolved(real, os.O_RDONLY)
+	if err != nil {
+		t.Fatalf("unswapped open: %v", err)
+	}
+	f.Close()
+	// the file itself becomes a symlink to the protected file
+	os.Rename(a, a+".old")
+	if err := os.Symlink(secret, a); err != nil {
+		t.Skip(err)
+	}
+	if f, err := openResolved(real, os.O_RDONLY); !errors.Is(err, ErrProtectedPath) {
+		if f != nil {
+			f.Close()
+		}
 		t.Errorf("swapped file accepted: %v", err)
 	}
-	stA, _ := os.Stat(a)
-	if err := checkOpenedFile(stA, real); err != nil {
-		t.Errorf("same file refused: %v", err)
+	// a parent directory becomes a symlink to the protected directory
+	os.Rename(a+".old", a) // replaces the symlink
+	sub := filepath.Join(dir, "sub")
+	os.Rename(sub, sub+".old")
+	os.Symlink(filepath.Join(prof, "sub"), sub)
+	if f, err := openResolved(real, os.O_RDONLY); !errors.Is(err, ErrProtectedPath) {
+		if f != nil {
+			f.Close()
+		}
+		t.Errorf("swapped directory accepted: %v", err)
 	}
-	if err := checkOpenedFile(stA, ""); !errors.Is(err, ErrProtectedPath) {
-		t.Errorf("file created after the check accepted: %v", err)
+	// a path that did not exist when checked is not opened
+	if _, err := get(t, l, FilePathToURL(filepath.Join(dir, "missing")), func(r *Request) {
+		r.Initiator = fileReq(t, filepath.Join(dir, "x.html"))
+		r.Dest = DestImage
+	}); err == nil {
+		t.Error("missing file loaded")
 	}
 }

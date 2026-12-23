@@ -26,7 +26,7 @@ type platRecorder struct {
 }
 
 func (r *platRecorder) config(c *Config) {
-	c.OnFullscreen = func(on bool) { r.mu.Lock(); r.fs = append(r.fs, on); r.mu.Unlock() }
+	c.OnFullscreen = func(on bool, _ string) { r.mu.Lock(); r.fs = append(r.fs, on); r.mu.Unlock() }
 	c.OnCaretRect = func(rect image.Rectangle, ok bool) {
 		r.mu.Lock()
 		r.carets = append(r.carets, rect)

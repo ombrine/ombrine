@@ -1,0 +1,11 @@
+{
+  "title": "html{scroll-padding-top/bottom} shrinks the viewport's scrollport for fragment navigation and scrollIntoView; scrollIntoView inside a same-origin iframe also scrolls the embedding page",
+  "source": "original (dogfood: docs sites with html{scroll-padding-top} under a sticky header)",
+  "wait": "document.title==='done'",
+  "probes": [
+    {"css": "html", "prop": "scroll-padding-top"},
+    {"css": "html", "prop": "scroll-padding-bottom"},
+    {"js": "R.frag"},
+    {"js": "R.frame"}
+  ]
+}

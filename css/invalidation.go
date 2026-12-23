@@ -1,0 +1,840 @@
+package css
+
+// Rule feature sets for incremental style invalidation (after Blink's
+// RuleFeatureSet and invalidation sets).
+//
+// For every class name, id, attribute name and element state used by a
+// selector, the set records which elements may change their matched rules
+// when that feature changes on an element E:
+//
+//   - E itself (the feature is in a subject compound);
+//   - descendants of E that have one of the subject features of the
+//     selectors involved (".a .b": a change of class a on E affects E's
+//     descendants with class b), or all descendants when a subject
+//     compound has no class, id, attribute or type;
+//   - following siblings of E (sibling combinators), and descendants of
+//     those siblings.
+//
+// Features inside :has() arguments are collected separately: a change of
+// such a feature on E (or an insertion or removal of an element carrying
+// it) can flip the :has() match of E's ancestors (and of preceding
+// siblings for sibling-relative arguments); HasInvalidation then says what
+// a flip of an anchor invalidates. Whatever the set cannot describe is
+// widened conservatively (whole subtrees, all following siblings) or, for
+// ::slotted() and pathological input, reported as a full invalidation.
+
+// FeatureFilter selects elements by simple features. The zero value
+// selects nothing.
+type FeatureFilter struct {
+	all     bool
+	classes map[string]struct{}
+	ids     map[string]struct{}
+	tags    map[string]struct{}
+	attrs   map[string]struct{}
+}
+
+// All reports whether the filter selects every element.
+func (f *FeatureFilter) All() bool { return f != nil && f.all }
+
+// Empty reports whether the filter selects no element.
+func (f *FeatureFilter) Empty() bool {
+	return f == nil || !f.all && len(f.classes) == 0 && len(f.ids) == 0 && len(f.tags) == 0 && len(f.attrs) == 0
+}
+
+// HasClass reports whether elements with class c are selected (exact
+// name; quirks-mode callers also try the ASCII lowercase form).
+func (f *FeatureFilter) HasClass(c string) bool { _, ok := f.classes[c]; return ok }
+
+// HasID reports whether elements with id are selected (see HasClass).
+func (f *FeatureFilter) HasID(id string) bool { _, ok := f.ids[id]; return ok }
+
+// HasTag reports whether elements with the ASCII lowercase local name t
+// are selected.
+func (f *FeatureFilter) HasTag(t string) bool { _, ok := f.tags[t]; return ok }
+
+// HasAttr reports whether elements with the ASCII lowercase attribute
+// name a are selected.
+func (f *FeatureFilter) HasAttr(a string) bool { _, ok := f.attrs[a]; return ok }
+
+// UsesClasses, UsesIDs, UsesTags and UsesAttrs report whether the filter
+// has entries of that kind (lets callers skip lookups).
+func (f *FeatureFilter) UsesClasses() bool { return len(f.classes) > 0 }
+func (f *FeatureFilter) UsesIDs() bool     { return len(f.ids) > 0 }
+func (f *FeatureFilter) UsesTags() bool    { return len(f.tags) > 0 }
+func (f *FeatureFilter) UsesAttrs() bool   { return len(f.attrs) > 0 }
+
+func addKey(m *map[string]struct{}, k string) {
+	if *m == nil {
+		*m = map[string]struct{}{}
+	}
+	(*m)[k] = struct{}{}
+	if l := asciiLower(k); l != k {
+		(*m)[l] = struct{}{} // quirks mode lookups, case-insensitive attribute names
+	}
+}
+
+func (f *FeatureFilter) merge(o *FeatureFilter) {
+	if o.all {
+		f.all = true
+	}
+	if f.all {
+		f.classes, f.ids, f.tags, f.attrs = nil, nil, nil, nil
+		return
+	}
+	for k := range o.classes {
+		addKey(&f.classes, k)
+	}
+	for k := range o.ids {
+		addKey(&f.ids, k)
+	}
+	for k := range o.tags {
+		addKey(&f.tags, k)
+	}
+	for k := range o.attrs {
+		addKey(&f.attrs, k)
+	}
+}
+
+// SibAll as InvalidationSet.SibMax: every following sibling.
+const SibAll = -1
+
+// InvalidationSet says which elements may change their matched rules when
+// a feature changes on an element E (see the comment at the top).
+type InvalidationSet struct {
+	Full bool // cannot be scoped: invalidate everything
+	Self bool // E
+
+	// Pseudo: a selector behind the set has a pseudo-element, so the
+	// pseudo-element styles (and boxes) of the selected elements can
+	// change too.
+	Pseudo bool
+
+	// Desc selects E's (shadow-including) descendants.
+	Desc FeatureFilter
+
+	// SibMax is how many following element siblings of E can be
+	// affected (0 none, SibAll every one). Sib selects those siblings
+	// themselves, SibDesc their descendants.
+	SibMax  int
+	Sib     FeatureFilter
+	SibDesc FeatureFilter
+}
+
+func (s *InvalidationSet) merge(o *InvalidationSet) {
+	s.Full = s.Full || o.Full
+	s.Self = s.Self || o.Self
+	s.Pseudo = s.Pseudo || o.Pseudo
+	s.Desc.merge(&o.Desc)
+	switch {
+	case s.SibMax == SibAll || o.SibMax == SibAll:
+		s.SibMax = SibAll
+	case o.SibMax > s.SibMax:
+		s.SibMax = o.SibMax
+	}
+	s.Sib.merge(&o.Sib)
+	s.SibDesc.merge(&o.SibDesc)
+}
+
+// widen returns the set for features found in non-subject compounds of
+// nested selector arguments (":is(.a .b)", ":host-context(.a)"): every
+// descendant, and every following sibling with its subtree when sibling
+// relations are involved.
+func (s *InvalidationSet) widen(siblings bool) *InvalidationSet {
+	w := &InvalidationSet{Full: s.Full, Self: s.Self || s.SibMax != 0, Pseudo: s.Pseudo, Desc: FeatureFilter{all: true}}
+	if siblings || s.SibMax != 0 {
+		w.SibMax = SibAll
+		w.Sib.all = true
+		w.SibDesc.all = true
+	}
+	return w
+}
+
+// RuleFeatureSet holds the invalidation sets of a group of style sheets.
+type RuleFeatureSet struct {
+	classes map[string]*InvalidationSet
+	ids     map[string]*InvalidationSet
+	attrs   map[string]*InvalidationSet // ASCII lowercase names
+	states  map[ElementState]*StateInvalidation
+
+	// :has() support
+	has         InvalidationSet // what a flip of a :has() anchor invalidates
+	hasArgs     FeatureFilter   // features inside :has() arguments (tags: elements whose insertion matters)
+	hasStates   map[ElementState]bool
+	hasAnchors  FeatureFilter // positive features of the compounds containing :has()
+	usesHas     bool
+	hasSibling  bool // some :has() argument relates the anchor to siblings
+	hasAnyChild bool // an argument compound has no feature: any inserted/removed element can flip anchors
+	hasAdjacent bool // an argument uses "+": inserting or removing any element can break or make adjacency
+	hasAnyMut   bool // an argument uses untracked features (structural pseudo-classes, ...): any mutation can flip anchors
+
+	full     bool // gave up (depth/budget): every change is a full invalidation
+	budget   int
+	seen     map[*Stylesheet]bool
+	nestMemo map[*Selector]*nestFeatures
+}
+
+// NewRuleFeatureSet returns an empty feature set.
+func NewRuleFeatureSet() *RuleFeatureSet {
+	return &RuleFeatureSet{budget: maxFeatureWork}
+}
+
+// maxFeatureWork bounds the simple selectors one feature set visits;
+// past it the set reports a full invalidation for everything.
+const maxFeatureWork = 1 << 21
+
+// Full reports whether the set gave up (every change must invalidate
+// everything).
+func (f *RuleFeatureSet) Full() bool { return f.full }
+
+// ForClass, ForID, ForAttr and ForState return the invalidation set of a
+// feature, nil when no selector uses it. Attribute names are ASCII
+// lowercase; in quirks mode callers also try lowercase class names/ids.
+func (f *RuleFeatureSet) ForClass(c string) *InvalidationSet { return f.classes[c] }
+func (f *RuleFeatureSet) ForID(id string) *InvalidationSet   { return f.ids[id] }
+func (f *RuleFeatureSet) ForAttr(a string) *InvalidationSet  { return f.attrs[a] }
+func (f *RuleFeatureSet) ForState(s ElementState) *StateInvalidation {
+	return f.states[s]
+}
+
+// StateInvalidation holds the invalidation sets of one element state
+// (:hover, :focus, ...). A state change on an element matters for a
+// selector only if the element matches the rest of the compound holding
+// the pseudo-class, so the sets are indexed by one feature that compound
+// requires (an id, else a class, else an attribute name, else a type):
+// hovering <body> does not reach the descendants of "a:hover span".
+// Any holds the sets of compounds without such a feature.
+type StateInvalidation struct {
+	Any                          *InvalidationSet
+	ByID, ByClass, ByAttr, ByTag map[string]*InvalidationSet
+}
+
+func (st *StateInvalidation) add(c *compound, set *InvalidationSet) {
+	if c != nil {
+		for _, kind := range [...]simpleKind{skID, skClass, skAttr, skType} {
+			for i := range c.simples {
+				x := &c.simples[i]
+				if x.kind != kind {
+					continue
+				}
+				switch kind {
+				case skID:
+					addSet(&st.ByID, x.name, set)
+					if l := asciiLower(x.name); l != x.name {
+						addSet(&st.ByID, l, set)
+					}
+				case skClass:
+					addSet(&st.ByClass, x.name, set)
+					if l := asciiLower(x.name); l != x.name {
+						addSet(&st.ByClass, l, set)
+					}
+				case skAttr:
+					addSet(&st.ByAttr, asciiLower(x.name), set)
+					if x.nameRaw != "" {
+						addSet(&st.ByAttr, asciiLower(x.nameRaw), set)
+					}
+				case skType:
+					addSet(&st.ByTag, x.name, set)
+				}
+				return
+			}
+		}
+	}
+	if st.Any == nil {
+		st.Any = &InvalidationSet{}
+	}
+	st.Any.merge(set)
+}
+
+// UsesHas reports whether any selector uses :has().
+func (f *RuleFeatureSet) UsesHas() bool { return f.usesHas }
+
+// HasInvalidation is what a flip of a :has() anchor invalidates (relative
+// to the anchor).
+func (f *RuleFeatureSet) HasInvalidation() *InvalidationSet { return &f.has }
+
+// HasArgFeatures selects elements whose features occur in :has()
+// arguments (their changes, insertions and removals can flip anchors).
+func (f *RuleFeatureSet) HasArgFeatures() *FeatureFilter { return &f.hasArgs }
+
+// HasArgState reports whether state s occurs in a :has() argument.
+func (f *RuleFeatureSet) HasArgState(s ElementState) bool { return f.hasStates[s] }
+
+// HasAnchors selects the elements that can be :has() anchors.
+func (f *RuleFeatureSet) HasAnchors() *FeatureFilter { return &f.hasAnchors }
+
+// HasSibling reports whether a :has() argument relates the anchor to its
+// following siblings (anchors may then be preceding siblings of the
+// changed element or of its ancestors).
+func (f *RuleFeatureSet) HasSibling() bool { return f.hasSibling }
+
+// HasAnyChild reports whether inserting or removing any element can flip
+// a :has() anchor; HasAnyMutation whether any mutation (attributes, text,
+// state) can.
+func (f *RuleFeatureSet) HasAnyChild() bool    { return f.hasAnyChild || f.hasAnyMut || f.hasAdjacent }
+func (f *RuleFeatureSet) HasAnyMutation() bool { return f.hasAnyMut }
+
+// AddSheet adds the selectors of s (all rules, whatever their media or
+// conditions; imported sheets once).
+func (f *RuleFeatureSet) AddSheet(s *Stylesheet) {
+	if s == nil || f.full {
+		return
+	}
+	if f.seen == nil {
+		f.seen = map[*Stylesheet]bool{}
+	}
+	if f.seen[s] {
+		return
+	}
+	f.seen[s] = true
+	f.addRules(s.Rules, 0)
+}
+
+func (f *RuleFeatureSet) addRules(rules []Rule, depth int) {
+	if depth > maxRuleDepth+8 {
+		f.full = true
+		return
+	}
+	for _, r := range rules {
+		if f.full {
+			return
+		}
+		switch r := r.(type) {
+		case *StyleRule:
+			f.AddSelectors(r.Selectors)
+			if len(r.Rules) > 0 {
+				f.addRules(r.Rules, depth+1)
+			}
+		case *MediaRule:
+			f.addRules(r.Rules, depth+1)
+		case *SupportsRule:
+			f.addRules(r.Rules, depth+1)
+		case *LayerBlockRule:
+			f.addRules(r.Rules, depth+1)
+		case *ContainerRule:
+			f.addRules(r.Rules, depth+1)
+		case *StartingStyleRule:
+			f.addRules(r.Rules, depth+1)
+		case *ScopeRule:
+			// a change of a scoping root or limit feature can move the
+			// scope boundary anywhere below the element
+			w := &InvalidationSet{Self: true, Pseudo: true, Desc: FeatureFilter{all: true}}
+			for _, l := range []SelectorList{r.Root, r.Limit} {
+				for _, s := range l {
+					f.addSelectorWith(s, w, 0)
+				}
+			}
+			f.addRules(r.Rules, depth+1)
+		case *ImportRule:
+			if r.Sheet != nil {
+				f.AddSheet(r.Sheet)
+			}
+		}
+	}
+}
+
+// AddSelectors adds a selector list.
+func (f *RuleFeatureSet) AddSelectors(l SelectorList) {
+	for _, s := range l {
+		if f.full {
+			return
+		}
+		if s != nil {
+			f.addSelector(s, 0)
+		}
+	}
+}
+
+func (f *RuleFeatureSet) work() bool {
+	if f.budget--; f.budget < 0 {
+		f.full = true
+	}
+	return !f.full
+}
+
+// subjectFilter returns the positive features of a compound (type, id,
+// classes, attribute names); all when it has none.
+func subjectFilter(c *compound) FeatureFilter {
+	var ff FeatureFilter
+	for i := range c.simples {
+		x := &c.simples[i]
+		switch x.kind {
+		case skType:
+			addKey(&ff.tags, x.name)
+		case skID:
+			addKey(&ff.ids, x.name)
+		case skClass:
+			addKey(&ff.classes, x.name)
+		case skAttr:
+			addKey(&ff.attrs, x.name)
+		}
+	}
+	if len(ff.tags) == 0 && len(ff.ids) == 0 && len(ff.classes) == 0 && len(ff.attrs) == 0 {
+		ff.all = true
+	}
+	return ff
+}
+
+// positionSet returns the invalidation set for features of compound i of
+// s, given the subject filter subj.
+func positionSet(s *Selector, i int, subj *FeatureFilter) *InvalidationSet {
+	set := positionSet1(s, i, subj)
+	set.Pseudo = s.PseudoElement != PseudoNone
+	return set
+}
+
+func positionSet1(s *Selector, i int, subj *FeatureFilter) *InvalidationSet {
+	if i == 0 {
+		return &InvalidationSet{Self: true}
+	}
+	// combinators between the subject and compound i: compounds[k].comb
+	// joins compound k to compound k+1
+	descAny := false
+	for k := 0; k < i; k++ {
+		if c := s.compounds[k].comb; c == CombDescendant || c == CombChild {
+			descAny = true
+		}
+	}
+	right := s.compounds[i-1].comb
+	if descAny && (right == CombDescendant || right == CombChild) {
+		return &InvalidationSet{Desc: *subj}
+	}
+	// a run of sibling combinators right of compound i
+	hops, all := 0, false
+	for k := i - 1; k >= 0; k-- {
+		c := s.compounds[k].comb
+		if c == CombDescendant || c == CombChild {
+			break
+		}
+		hops++
+		if c == CombSubsequentSibling {
+			all = true
+		}
+	}
+	set := &InvalidationSet{SibMax: hops}
+	if all {
+		set.SibMax = SibAll
+	}
+	if descAny {
+		// the subject is a descendant of a following sibling
+		set.Sib = FeatureFilter{}
+		set.SibDesc = *subj
+	} else {
+		set.Sib = *subj
+	}
+	return set
+}
+
+// shared read-only sets (addSet copies them)
+var (
+	selfSet       = InvalidationSet{Self: true}
+	selfPseudoSet = InvalidationSet{Self: true, Pseudo: true}
+)
+
+func (f *RuleFeatureSet) addSelector(s *Selector, depth int) {
+	if len(s.compounds) == 0 {
+		return
+	}
+	if s.Slotted != nil {
+		// the slotted elements are not descendants of the slot: a
+		// change around the slot is not scoped
+		for i := range s.compounds {
+			f.addCompound(&s.compounds[i], &InvalidationSet{Full: true}, depth)
+		}
+		for _, sl := range s.Slotted {
+			if sl != nil && len(sl.compounds) > 0 {
+				f.addCompound(&sl.compounds[0], &InvalidationSet{Self: true, Pseudo: s.PseudoElement != PseudoNone}, depth+1)
+			}
+		}
+		return
+	}
+	if s.Parts != nil {
+		// the compounds describe the host; the part is in its shadow tree
+		w := &InvalidationSet{Self: true, Pseudo: true, Desc: FeatureFilter{all: true}}
+		for i := range s.compounds {
+			f.addCompound(&s.compounds[i], w, depth)
+		}
+		self := &InvalidationSet{Self: true, Pseudo: s.PseudoElement != PseudoNone}
+		for i := range s.PartSimples {
+			f.addSimple(&s.PartSimples[i], self, nil, depth+1)
+		}
+		f.addAttr("part", self)
+		f.addAttr("exportparts", w)
+		return
+	}
+	if len(s.compounds) == 1 {
+		// the common case: only the element itself
+		set := &selfSet
+		if s.PseudoElement != PseudoNone {
+			set = &selfPseudoSet
+		}
+		f.addCompound(&s.compounds[0], set, depth)
+		return
+	}
+	subj := subjectFilter(&s.compounds[0])
+	for i := range s.compounds {
+		if !f.work() {
+			return
+		}
+		f.addCompound(&s.compounds[i], positionSet(s, i, &subj), depth)
+	}
+}
+
+// addSelectorWith adds every feature of s with the given set (no
+// position analysis): used for nested arguments' non-subject parts.
+func (f *RuleFeatureSet) addSelectorWith(s *Selector, set *InvalidationSet, depth int) {
+	if s == nil {
+		return
+	}
+	for i := range s.compounds {
+		if !f.work() {
+			return
+		}
+		f.addCompound(&s.compounds[i], set, depth)
+	}
+	for _, sl := range s.Slotted {
+		f.addSelectorWith(sl, set, depth+1)
+	}
+	for i := range s.PartSimples {
+		f.addSimple(&s.PartSimples[i], set, nil, depth+1)
+	}
+}
+
+func hasSiblingComb(s *Selector) bool {
+	for i := 0; i+1 < len(s.compounds); i++ {
+		if c := s.compounds[i].comb; c == CombNextSibling || c == CombSubsequentSibling {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *RuleFeatureSet) addCompound(c *compound, set *InvalidationSet, depth int) {
+	for i := range c.simples {
+		f.addSimple(&c.simples[i], set, c, depth)
+	}
+}
+
+func addSet[K comparable](m *map[K]*InvalidationSet, k K, set *InvalidationSet) {
+	if *m == nil {
+		*m = map[K]*InvalidationSet{}
+	}
+	cur := (*m)[k]
+	if cur == nil {
+		cur = &InvalidationSet{}
+		(*m)[k] = cur
+	}
+	cur.merge(set)
+}
+
+func (f *RuleFeatureSet) addClass(c string, set *InvalidationSet) {
+	addSet(&f.classes, c, set)
+	if l := asciiLower(c); l != c {
+		addSet(&f.classes, l, set)
+	}
+}
+
+func (f *RuleFeatureSet) addID(id string, set *InvalidationSet) {
+	addSet(&f.ids, id, set)
+	if l := asciiLower(id); l != id {
+		addSet(&f.ids, l, set)
+	}
+}
+
+func (f *RuleFeatureSet) addAttr(a string, set *InvalidationSet) {
+	addSet(&f.attrs, asciiLower(a), set)
+}
+
+func (f *RuleFeatureSet) addState(s ElementState, set *InvalidationSet, c *compound) {
+	if f.states == nil {
+		f.states = map[ElementState]*StateInvalidation{}
+	}
+	st := f.states[s]
+	if st == nil {
+		st = &StateInvalidation{}
+		f.states[s] = st
+	}
+	st.add(c, set)
+}
+
+func (f *RuleFeatureSet) addSimple(x *simple, set *InvalidationSet, c *compound, depth int) {
+	if depth > maxSelectorDepth+4 {
+		f.full = true
+		return
+	}
+	if !f.work() {
+		return
+	}
+	switch x.kind {
+	case skID:
+		f.addID(x.name, set)
+	case skClass:
+		f.addClass(x.name, set)
+	case skAttr:
+		f.addAttr(x.name, set)
+		if x.nameRaw != "" {
+			f.addAttr(x.nameRaw, set)
+		}
+	case skNesting:
+		f.addNesting(x.sub, set, depth)
+	case skPseudoClass:
+		switch x.pc {
+		case pcState:
+			f.addState(x.state, set, c)
+		case pcLink, pcVisited, pcAnyLink:
+			f.addState(StateLink, set, c)
+			f.addState(StateVisited, set, c)
+		case pcLang, pcDir:
+			// depend on lang/dir attributes of ancestors (and text for
+			// dir=auto, which the caller scopes as a subtree change)
+			w := set.widen(false)
+			f.addAttr("lang", w)
+			f.addAttr("dir", w)
+		case pcNot, pcIs, pcWhere, pcNthChild, pcNthLastChild:
+			f.addArgs(x.sub, set, depth)
+		case pcHostFn, pcHostContext:
+			// the argument is matched against the host (or its
+			// ancestors): the host's shadow tree is its subtree
+			w := set.widen(false)
+			w.Self = true
+			for _, s := range x.sub {
+				f.addSelectorWith(s, w, depth+1)
+			}
+		case pcHas:
+			f.addHas(x.sub, set, c, depth)
+		}
+	}
+}
+
+// addArgs adds the selectors of a functional pseudo-class argument at the
+// position of set: their subject compounds share it, other compounds get
+// the widened set.
+func (f *RuleFeatureSet) addArgs(l SelectorList, set *InvalidationSet, depth int) {
+	for _, s := range l {
+		if s == nil || len(s.compounds) == 0 {
+			continue
+		}
+		f.addCompound(&s.compounds[0], set, depth+1)
+		if len(s.compounds) > 1 {
+			w := set.widen(hasSiblingComb(s))
+			for i := 1; i < len(s.compounds); i++ {
+				f.addCompound(&s.compounds[i], w, depth+1)
+			}
+		}
+	}
+}
+
+// nestFeatures summarizes a nesting selector's parent list (memoized: the
+// lists form a DAG whose expansion can be exponential).
+type nestFeatures struct {
+	set     RuleFeatureSet // features as if every compound were a subject
+	complex bool           // the list has combinators or :has()
+}
+
+func (f *RuleFeatureSet) addNesting(l SelectorList, set *InvalidationSet, depth int) {
+	if len(l) == 0 || l[0] == nil {
+		return
+	}
+	nf := f.nest(l, depth)
+	if nf == nil {
+		return
+	}
+	use := set
+	if nf.complex {
+		use = set.widen(true)
+	}
+	for k := range nf.set.classes {
+		f.addClass(k, use)
+	}
+	for k := range nf.set.ids {
+		f.addID(k, use)
+	}
+	for k := range nf.set.attrs {
+		f.addAttr(k, use)
+	}
+	for k := range nf.set.states {
+		f.addState(k, use, nil)
+	}
+	if nf.set.usesHas {
+		// the parent list's :has() features with their own positions
+		f.mergeHas(&nf.set, use)
+	}
+	if nf.set.full {
+		f.full = true
+	}
+}
+
+func (f *RuleFeatureSet) nest(l SelectorList, depth int) *nestFeatures {
+	if f.nestMemo == nil {
+		f.nestMemo = map[*Selector]*nestFeatures{}
+	}
+	if nf, ok := f.nestMemo[l[0]]; ok {
+		return nf
+	}
+	nf := &nestFeatures{}
+	f.nestMemo[l[0]] = nf // breaks cycles (none expected)
+	nf.set.budget = f.budget
+	nf.set.nestMemo = f.nestMemo
+	self := &InvalidationSet{Self: true}
+	for _, s := range l {
+		if s == nil {
+			continue
+		}
+		if len(s.compounds) > 1 || s.IsShadowPseudo() {
+			nf.complex = true
+		}
+		nf.set.addSelectorWith(s, self, depth+1)
+	}
+	if nf.set.usesHas {
+		nf.complex = true
+	}
+	// charge the work to the outer budget
+	used := f.budget - nf.set.budget
+	if used > 0 {
+		f.budget -= used
+		if f.budget < 0 {
+			f.full = true
+		}
+	}
+	return nf
+}
+
+func (f *RuleFeatureSet) mergeHas(o *RuleFeatureSet, set *InvalidationSet) {
+	f.usesHas = true
+	f.has.merge(set)
+	f.hasArgs.merge(&o.hasArgs)
+	f.hasAnchors.merge(&o.hasAnchors)
+	for k := range o.hasStates {
+		if f.hasStates == nil {
+			f.hasStates = map[ElementState]bool{}
+		}
+		f.hasStates[k] = true
+	}
+	f.hasSibling = f.hasSibling || o.hasSibling
+	f.hasAnyChild = f.hasAnyChild || o.hasAnyChild
+	f.hasAdjacent = f.hasAdjacent || o.hasAdjacent
+	f.hasAnyMut = f.hasAnyMut || o.hasAnyMut
+}
+
+// addHas records a :has() argument list found in compound c, whose
+// features have the invalidation set set.
+func (f *RuleFeatureSet) addHas(args SelectorList, set *InvalidationSet, c *compound, depth int) {
+	f.usesHas = true
+	f.has.merge(set)
+	if c != nil {
+		af := subjectFilter(c)
+		f.hasAnchors.merge(&af)
+	} else {
+		f.hasAnchors.all = true
+	}
+	for _, s := range args {
+		if s == nil {
+			continue
+		}
+		if len(s.compounds) >= 2 {
+			if a := s.compounds[len(s.compounds)-2].comb; a == CombNextSibling || a == CombSubsequentSibling {
+				f.hasSibling = true
+			}
+		}
+		for i := range s.compounds {
+			cc := &s.compounds[i]
+			if i+1 < len(s.compounds) && cc.comb == CombNextSibling {
+				f.hasAdjacent = true
+			}
+			positive := false
+			for j := range cc.simples {
+				if f.hasArgSimple(&cc.simples[j], depth+1) {
+					positive = true
+				}
+			}
+			anchor := len(cc.simples) == 1 && cc.simples[0].kind == skHasAnchor
+			if !positive && !anchor {
+				f.hasAnyChild = true
+			}
+		}
+	}
+}
+
+// hasArgSimple collects one simple selector of a :has() argument; it
+// reports whether the simple is a positive feature (type, id, class,
+// attribute) that selects the elements whose insertion matters.
+func (f *RuleFeatureSet) hasArgSimple(x *simple, depth int) bool {
+	if depth > maxSelectorDepth+4 {
+		f.full = true
+		return false
+	}
+	if !f.work() {
+		return false
+	}
+	switch x.kind {
+	case skType:
+		addKey(&f.hasArgs.tags, x.name)
+		return true
+	case skID:
+		addKey(&f.hasArgs.ids, x.name)
+		return true
+	case skClass:
+		addKey(&f.hasArgs.classes, x.name)
+		return true
+	case skAttr:
+		addKey(&f.hasArgs.attrs, asciiLower(x.name))
+		if x.nameRaw != "" {
+			addKey(&f.hasArgs.attrs, asciiLower(x.nameRaw))
+		}
+		return true
+	case skUniversal, skHasAnchor:
+		return false
+	case skPseudoClass:
+		switch x.pc {
+		case pcState:
+			if f.hasStates == nil {
+				f.hasStates = map[ElementState]bool{}
+			}
+			f.hasStates[x.state] = true
+			return false
+		case pcLink, pcVisited, pcAnyLink:
+			if f.hasStates == nil {
+				f.hasStates = map[ElementState]bool{}
+			}
+			f.hasStates[StateLink] = true
+			f.hasStates[StateVisited] = true
+			return false
+		case pcIs, pcWhere:
+			// positive when every branch is
+			all := len(x.sub) > 0
+			for _, s := range x.sub {
+				if s == nil {
+					continue
+				}
+				branch := false
+				for i := range s.compounds {
+					for j := range s.compounds[i].simples {
+						if f.hasArgSimple(&s.compounds[i].simples[j], depth+1) && i == 0 {
+							branch = true
+						}
+					}
+				}
+				if !branch {
+					all = false
+				}
+			}
+			return all
+		case pcNot:
+			for _, s := range x.sub {
+				if s == nil {
+					continue
+				}
+				for i := range s.compounds {
+					for j := range s.compounds[i].simples {
+						f.hasArgSimple(&s.compounds[i].simples[j], depth+1)
+					}
+				}
+			}
+			return false
+		}
+		// structural, :empty, :lang, :dir, nesting, ...: untracked
+		f.hasAnyMut = true
+		return false
+	}
+	f.hasAnyMut = true
+	return false
+}

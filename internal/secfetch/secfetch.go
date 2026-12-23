@@ -93,6 +93,10 @@ type Request struct {
 	Initiator *url.URL
 	// TopLevel is the top-level document URL (site for cookies).
 	TopLevel *url.URL
+	// InitiatorAddressSpace is the initiating document's IP address
+	// space (netload.Request.InitiatorAddressSpace), passed on every
+	// hop and preflight.
+	InitiatorAddressSpace netload.AddressSpace
 
 	Referrer       *url.URL
 	NoReferrer     bool
@@ -215,7 +219,7 @@ func Fetch(ctx context.Context, l *netload.Loader, req Request) (*Response, erro
 		}
 		lr := netload.Request{
 			URL: cur, Method: method, Header: header, Body: body, Dest: req.Dest,
-			Initiator: req.Initiator, TopLevel: req.TopLevel,
+			Initiator: req.Initiator, TopLevel: req.TopLevel, InitiatorAddressSpace: req.InitiatorAddressSpace,
 			Referrer: req.Referrer, NoReferrer: req.NoReferrer, ReferrerPolicy: refPolicy,
 			Cache: req.Cache, Redirect: netload.RedirectManual, MaxBodySize: req.MaxBodySize,
 			Credentials: netload.CredentialsOmit,
@@ -307,7 +311,7 @@ func Fetch(ctx context.Context, l *netload.Loader, req Request) (*Response, erro
 // autoupgrade of images/media, HSTS) to u.
 func upgradedURL(l *netload.Loader, req Request, u *url.URL) *url.URL {
 	if !l.AllowMixedContent {
-		nr := netload.Request{URL: u, Dest: req.Dest, Initiator: req.Initiator, TopLevel: req.TopLevel}
+		nr := netload.Request{URL: u, Dest: req.Dest, Initiator: req.Initiator, TopLevel: req.TopLevel, InitiatorAddressSpace: req.InitiatorAddressSpace}
 		if netload.MixedContentPolicy(&nr, u) == netload.MixedContentUpgrade {
 			u = toSecure(u)
 		}
@@ -437,7 +441,7 @@ func preflight(ctx context.Context, l *netload.Loader, req *Request, u *url.URL,
 		ph.Set("Access-Control-Request-Headers", strings.Join(unsafe, ","))
 	}
 	pr := netload.Request{URL: u, Method: "OPTIONS", Header: ph, Dest: req.Dest, Initiator: req.Initiator, TopLevel: req.TopLevel,
-		Credentials: netload.CredentialsOmit, Redirect: netload.RedirectError, Cache: netload.CacheNoStore,
+		Credentials: netload.CredentialsOmit, InitiatorAddressSpace: req.InitiatorAddressSpace, Redirect: netload.RedirectError, Cache: netload.CacheNoStore,
 		NoReferrer: req.NoReferrer, Referrer: req.Referrer, ReferrerPolicy: req.ReferrerPolicy}
 	presp, err := l.Fetch(ctx, pr)
 	if err != nil {

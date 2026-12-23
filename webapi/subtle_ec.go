@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"crypto/x509"
+	"encoding/asn1"
 	"math/big"
 	"strconv"
 )
@@ -92,6 +93,42 @@ func ecPoint(curve elliptic.Curve, size int, b []byte) (*ecdsa.PublicKey, error)
 	return pub, nil
 }
 
+var (
+	oidECPublicKey = asn1.ObjectIdentifier{1, 2, 840, 10045, 2, 1}
+	oidECCurves    = map[string]asn1.ObjectIdentifier{
+		"P-256": {1, 2, 840, 10045, 3, 1, 7},
+		"P-384": {1, 3, 132, 0, 34},
+		"P-521": {1, 3, 132, 0, 35},
+	}
+)
+
+// ecParseSPKI parses an id-ecPublicKey SubjectPublicKeyInfo with a named
+// curve and an uncompressed or compressed point (crypto/x509 refuses
+// compressed points).
+func ecParseSPKI(data []byte, namedCurve string, curve elliptic.Curve, size int) (*ecdsa.PublicKey, error) {
+	if len(data) > ecMaxDER {
+		return nil, dataErr("Invalid keyData")
+	}
+	var sp spkiDER
+	if rest, err := asn1.Unmarshal(data, &sp); err != nil || len(rest) != 0 {
+		return nil, dataErr("Invalid keyData")
+	}
+	if !sp.Algorithm.Algorithm.Equal(oidECPublicKey) {
+		return nil, dataErr("The key is not an EC key")
+	}
+	var oid asn1.ObjectIdentifier
+	if rest, err := asn1.Unmarshal(sp.Algorithm.Parameters.FullBytes, &oid); err != nil || len(rest) != 0 {
+		return nil, dataErr("Invalid EC parameters: only named curves are supported")
+	}
+	if !oid.Equal(oidECCurves[namedCurve]) {
+		return nil, dataErr("The imported EC key specifies a different curve than requested")
+	}
+	if sp.PublicKey.BitLength%8 != 0 {
+		return nil, dataErr("Invalid EC point")
+	}
+	return ecPoint(curve, size, sp.PublicKey.Bytes)
+}
+
 func ecImport(p *algParams, format string, data []byte, j *jwkKey, extractable bool, usages keyUsages) (*cryptoKey, error) {
 	pubMask, privMask := ecUsageMasks(p.name)
 	curve, size, ok := ecCurve(p.namedCurve)
@@ -116,25 +153,9 @@ func ecImport(p *algParams, format string, data []byte, j *jwkKey, extractable b
 		if !ok {
 			return nil, errBadCurve
 		}
-		if len(data) > ecMaxDER {
-			return nil, dataErr("Invalid keyData")
-		}
-		k, err := x509.ParsePKIXPublicKey(data)
-		if err != nil {
-			return nil, dataErr("Invalid keyData")
-		}
-		switch x := k.(type) {
-		case *ecdsa.PublicKey:
-			pub = x
-		case *ecdh.PublicKey:
-			if pub, err = ecPoint(curve, size, x.Bytes()); err != nil {
-				return nil, err
-			}
-		default:
-			return nil, dataErr("The key is not an EC key")
-		}
-		if pub.Curve != curve {
-			return nil, dataErr("The imported EC key specifies a different curve than requested")
+		var err error
+		if pub, err = ecParseSPKI(data, p.namedCurve, curve, size); err != nil {
+			return nil, err
 		}
 	case "pkcs8":
 		if !usages.only(privMask) {
@@ -610,5 +631,48 @@ func ed25519Verify(k *cryptoKey, sig, data []byte) (bool, error) {
 	if len(sig) != ed25519.SignatureSize || len(k.edPub) != ed25519.PublicKeySize {
 		return false, nil
 	}
+	if ed25519SmallOrder(k.edPub) || ed25519SmallOrder(sig[:32]) {
+		return false, nil
+	}
 	return ed25519.Verify(k.edPub, data, sig), nil
+}
+
+// ed25519SmallOrderY lists the encodings (sign bit cleared) of the points
+// of order 1, 2, 4 and 8, including the non-canonical encodings of 0 and
+// 1 (libsodium's ge25519_has_small_order list).
+var ed25519SmallOrderY = [7][32]byte{
+	{},
+	{1},
+	{0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98, 0xf0,
+		0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53, 0xfc, 0x05},
+	{0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67, 0x0f,
+		0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac, 0x03, 0x7a},
+	ffTail(0xec), // p-1
+	ffTail(0xed), // p
+	ffTail(0xee), // p+1
+}
+
+func ffTail(first byte) [32]byte {
+	var b [32]byte
+	b[0] = first
+	for i := 1; i < 31; i++ {
+		b[i] = 0xff
+	}
+	b[31] = 0x7f
+	return b
+}
+
+// ed25519SmallOrder reports whether the 32-byte point encoding p is a
+// point of small order: the WebCrypto tests (eddsa_small_order_points)
+// expect verification to fail when the public key or R is one.
+func ed25519SmallOrder(p []byte) bool {
+	var e [32]byte
+	copy(e[:], p)
+	e[31] &= 0x7f
+	for _, b := range ed25519SmallOrderY {
+		if subtle.ConstantTimeCompare(e[:], b[:]) == 1 {
+			return true
+		}
+	}
+	return false
 }

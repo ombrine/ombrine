@@ -37,18 +37,23 @@ import (
 // workerScope is the state of a worker global (worker goroutine only,
 // except h).
 type workerScope struct {
-	w         *Window
-	h         *workerHandle
-	url       *url.URL // the worker's URL (the response URL once fetched)
-	topURL    *url.URL
-	partition string
-	name      string
-	module    bool
-	secure    bool
-	closing   bool // self.close() was called
-	loop      *workerLoop
-	locObj    *js.Object
-	navObj    *js.Object
+	w           *Window
+	h           *workerHandle
+	url         *url.URL // the worker's URL (the response URL once fetched)
+	topURL      *url.URL
+	siteCookies *url.URL // site for cookies (the creator's, worker.go)
+	// creatorSpace is the creating document's IP address space: a
+	// worker is same-origin with its creator (or, for blob:/data:,
+	// inherits its policy container), so its requests use it.
+	creatorSpace netload.AddressSpace
+	partition    string
+	name         string
+	module       bool
+	secure       bool
+	closing      bool // self.close() was called
+	loop         *workerLoop
+	locObj       *js.Object
+	navObj       *js.Object
 }
 
 // ---------------------------------------------------------------------------
@@ -188,22 +193,26 @@ type workerHost struct {
 	parent *Window
 }
 
-func (h *workerHost) Document() *dom.Document                      { return nil }
-func (h *workerHost) Resolver() *style.Resolver                    { return nil }
-func (h *workerHost) Layout() *layout.Tree                         { return nil }
-func (h *workerHost) Loader() *netload.Loader                      { return h.loader }
-func (h *workerHost) Fonts() *text.FontDB                          { return h.fonts }
-func (h *workerHost) BaseURL() *url.URL                            { u := *h.wk.url; return &u }
-func (h *workerHost) Navigate(string, bool)                        {}
-func (h *workerHost) HistoryGo(int)                                {}
-func (h *workerHost) PushState(any, string, string, bool)          {}
-func (h *workerHost) PostTask(_ string, fn func())                 { h.wk.loop.post(fn) }
-func (h *workerHost) RequestRender()                               {}
-func (h *workerHost) ImageFor(*dom.Node) image.Image               { return nil }
-func (h *workerHost) Viewport() (float64, float64)                 { return 0, 0 }
-func (h *workerHost) Scroll() (float64, float64)                   { return 0, 0 }
-func (h *workerHost) ScrollTo(float64, float64)                    {}
-func (h *workerHost) Storage(bool) Storage                         { return nil }
+func (h *workerHost) Document() *dom.Document             { return nil }
+func (h *workerHost) Resolver() *style.Resolver           { return nil }
+func (h *workerHost) Layout() *layout.Tree                { return nil }
+func (h *workerHost) Loader() *netload.Loader             { return h.loader }
+func (h *workerHost) Fonts() *text.FontDB                 { return h.fonts }
+func (h *workerHost) BaseURL() *url.URL                   { u := *h.wk.url; return &u }
+func (h *workerHost) Navigate(string, bool)               {}
+func (h *workerHost) HistoryGo(int)                       {}
+func (h *workerHost) PushState(any, string, string, bool) {}
+func (h *workerHost) PostTask(_ string, fn func())        { h.wk.loop.post(fn) }
+func (h *workerHost) RequestRender()                      {}
+func (h *workerHost) ImageFor(*dom.Node) image.Image      { return nil }
+func (h *workerHost) Viewport() (float64, float64)        { return 0, 0 }
+func (h *workerHost) Scroll() (float64, float64)          { return 0, 0 }
+func (h *workerHost) ScrollTo(float64, float64)           {}
+func (h *workerHost) Storage(bool) Storage                { return nil }
+
+// StorageBucket implements StorageBucketHost: the creator's bucket (nil
+// for opaque-origin workers).
+func (h *workerHost) StorageBucket() StorageBucket                 { return h.wk.h.cfg.bucket }
 func (h *workerHost) Dialog(string, string, string) (string, bool) { return "", false }
 func (h *workerHost) Now() time.Time                               { return time.Now() }
 
@@ -289,8 +298,8 @@ func (h *workerHandle) run() {
 func newWorkerWindow(h *workerHandle) *Window {
 	cfg := &h.cfg
 	u := *cfg.url
-	wk := &workerScope{h: h, url: &u, topURL: cfg.topURL, partition: cfg.partition, name: cfg.name,
-		module: cfg.module, secure: cfg.secure, loop: h.loop}
+	wk := &workerScope{h: h, url: &u, topURL: cfg.topURL, siteCookies: cfg.siteCookies, partition: cfg.partition, name: cfg.name,
+		module: cfg.module, secure: cfg.secure, loop: h.loop, creatorSpace: cfg.creatorSpace}
 	host := &workerHost{wk: wk, loader: cfg.loader, fonts: cfg.fonts, parent: h.parent}
 	w := newWindowCore(host, cfg.opts)
 	w.wk, wk.w = wk, w
@@ -330,7 +339,8 @@ func (w *Window) fetchWorkerScript() (string, *url.URL, error) {
 	ctx, cancel := context.WithTimeout(w.ctx, workerFetchTimeout)
 	defer cancel()
 	resp, err := secfetch.Fetch(ctx, ld, secfetch.Request{URL: u, Dest: netload.DestScript, Mode: secfetch.SameOrigin,
-		Credentials: cfg.credentials, Origin: cfg.creatorOrigin, Initiator: cfg.creatorURL, TopLevel: cfg.topURL})
+		Credentials: cfg.credentials, Origin: cfg.creatorOrigin, Initiator: cfg.creatorURL, TopLevel: cfg.topURL,
+		InitiatorAddressSpace: cfg.creatorSpace})
 	if err != nil {
 		return "", nil, err
 	}
@@ -415,7 +425,8 @@ func (w *Window) importScript(u *url.URL) (string, string, bool, error) {
 	ctx, cancel := context.WithTimeout(w.ctx, workerFetchTimeout)
 	defer cancel()
 	resp, err := secfetch.Fetch(ctx, ld, secfetch.Request{URL: u, Dest: netload.DestScript, Mode: secfetch.NoCORS,
-		Credentials: secfetch.CredSameOrigin, Origin: org, Initiator: w.docURL(), TopLevel: w.wk.topURL})
+		Credentials: secfetch.CredSameOrigin, Origin: org, Initiator: w.docURL(), TopLevel: w.wk.topURL,
+		InitiatorAddressSpace: w.addrSpace()})
 	if err != nil {
 		return "", "", false, err
 	}
@@ -515,7 +526,7 @@ func (w *Window) installWorkerScope() {
 		c.Need(1)
 		m, err := w.serializeMessage(c.Arg(0), c.postOptions())
 		c.Check(err)
-		wk.h.inside.post(m)
+		w.postOn(wk.h.inside, m)
 		return js.Undefined
 	})
 	dws.Method("close", 0, func(c *Call) js.Value {
@@ -535,6 +546,10 @@ func (w *Window) installWorkerScope() {
 	w.safeInstall("canvas", w.installCanvas) // OffscreenCanvas, ImageData, ImageBitmap
 	w.safeInstall("streams", w.installStreams)
 	w.safeInstall("crypto.subtle", w.installSubtleCrypto)
+	w.safeInstall("indexedDB", w.installIndexedDB)
+	w.safeInstall("navigator.storage", func() { w.installStorageManager(w.classes["WorkerNavigator"]) })
+	w.safeInstall("navigator.permissions", func() { w.installPermissions(w.classes["WorkerNavigator"]) })       // clipboard.go
+	w.safeInstall("navigator.connection", func() { w.installNetworkInformation(w.classes["WorkerNavigator"]) }) // clipboard.go
 	for _, k := range workerOnlyHidden {
 		w.global.Delete(w.rt, k)
 	}
@@ -589,21 +604,16 @@ func (w *Window) installWorkerNavigator(wgs *Class) {
 	if ua == "" {
 		ua = netload.DefaultUserAgent
 	}
-	lang := w.opts.Language
-	if lang == "" {
-		lang = "en-US"
-	}
-	langs := []string{lang}
-	if base, _, ok := strings.Cut(lang, "-"); ok {
-		langs = append(langs, base)
-	}
+	langs := w.navigatorLanguages() // OS locale (uadata.go)
+	lang := langs[0]
+	w.rt.SetDefaultLocale(lang)
 	str := func(name, v string) { n.Getter(name, func(c *Call) js.Value { return Str(v) }) }
 	str("userAgent", ua)
 	str("appVersion", strings.TrimPrefix(ua, "Mozilla/"))
 	str("appName", "Netscape")
 	str("appCodeName", "Mozilla")
 	str("product", "Gecko")
-	str("platform", "Linux x86_64")
+	str("platform", netload.NavigatorPlatformOf(ua, runtime.GOARCH))
 	str("language", lang)
 	n.Getter("languages", func(c *Call) js.Value {
 		a := w.StrArray(langs)

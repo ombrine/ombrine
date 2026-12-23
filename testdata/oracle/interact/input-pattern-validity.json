@@ -28,6 +28,5 @@
       "prop": "background-color"
     }
   ],
-  "known_failure": "css/webapi: :invalid does not match an input whose value fails its pattern attribute although validity.patternMismatch is true (the selector state ignores pattern)",
   "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
 }

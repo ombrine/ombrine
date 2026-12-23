@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>T</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+</head>
+<body>
+<h1 id=h>Headline</h1>
+<script>
+var done = false;
+addEventListener('load', function () {
+  var s = document.createElement('script');
+  s.src = 'data:text/javascript,document.write(%22%3Cp%20id%3Dx%3Ex%3C%2Fp%3E%22)%3Bwindow.wrote%3Dtrue%3B';
+  s.onload = function () { setTimeout(function () { done = true; }, 50); };
+  document.head.appendChild(s);
+});
+</script>
+</body></html>

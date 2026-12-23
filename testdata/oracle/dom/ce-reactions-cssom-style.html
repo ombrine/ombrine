@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>CE reactions: CSSOM style mutation</title></head>
+<body>
+<p>A custom element that observes its <code>style</code> attribute and mirrors it back into
+<code>this.style</code> (what Polymer's attribute-to-property sync does for any observed attribute).</p>
+<pre id="out"></pre>
+<script>
+var log = [], calls = 0, depth = 0, maxDepth = 0;
+class MirrorEl extends HTMLElement {
+  static get observedAttributes() { return ['style']; }
+  attributeChangedCallback(name, oldV, newV) {
+    calls++; depth++; maxDepth = Math.max(maxDepth, depth);
+    try {
+      if (calls <= 6) log.push('ACB depth=' + depth + ' ' + JSON.stringify(oldV) + ' -> ' + JSON.stringify(newV));
+      if (calls > 500) return;              // safety valve for this test only
+      if (oldV !== newV) this.style = newV; // Polymer-style attribute->property
+    } finally { depth--; }
+  }
+}
+customElements.define('mirror-el', MirrorEl);
+var el = document.createElement('mirror-el');
+document.body.appendChild(el);
+el.setAttribute('style', 'transform: rotate(180deg);');
+var before = calls;
+el.style.opacity = '0.3';                 // CSSOM setter: [CEReactions], must fire ACB synchronously
+var syncFired = calls - before;
+el.style.removeProperty('opacity');       // second CSSOM mutation
+el.setAttribute('data-x', '1');           // any later [CEReactions] call flushes stale reactions
+var result = 'syncFiredOnCssomSet=' + syncFired + ' totalCalls=' + calls + ' maxDepth=' + maxDepth;
+log.push(result);
+document.getElementById('out').textContent = log.join('\n');
+document.title = result;
+console.log(result);
+</script>
+<!--
+Expected (Chromium/Firefox): el.style.opacity='0.3' fires attributeChangedCallback synchronously
+  (syncFiredOnCssomSet=2: A->A+op, then the mirror's A+op->A+op), totalCalls=6, maxDepth=2.
+Actual (browser-go cb24536): syncFiredOnCssomSet=0; the reactions stay queued and are delivered
+  at the next [CEReactions] boundary with stale old/new values, so the mirror keeps re-setting
+  alternating values: totalCalls hits the 500 safety valve (on youtube.com: RangeError: Maximum
+  call stack size exceeded in yt-icon's attributeChangedCallback, plus a ~7 s main-thread stall).
+-->
+</body></html>

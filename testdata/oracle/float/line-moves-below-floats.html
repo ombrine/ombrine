@@ -1,0 +1,21 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+body{margin:0;font:16px/20px sans-serif}
+.side{width:300px;margin:20px}
+.fl{float:left;width:100%;height:60px;background:#fc9}
+.half{float:left;width:50%;height:40px;background:#9cf}
+.btn{display:inline-block;width:100%;box-sizing:border-box;margin:8px 8px 8px 0;height:30px;background:#0a0}
+.w{display:inline-block;width:200px;height:20px;background:#00c}
+#banner{position:relative;width:600px;margin:20px;background:#eee;border:1px solid #999;overflow:hidden}
+#text{float:left;width:560px;height:60px;background:#cde}
+#parent{display:inline;position:relative;margin-left:10px}
+#group{display:inline-block;width:500px}
+#group i{float:left;width:120px;height:36px;margin:6px 6px 0 0;background:#888}
+.wd{width:260px;margin:20px}
+.wd .f{float:right;width:150px;height:30px;background:#c9c}
+</style></head><body>
+<div class="side"><div class="fl"></div><div class="half"></div><div class="half"></div><div><span class="btn" id="b1"></span><span class="btn" id="b2"></span></div></div>
+<div class="side"><div class="half" style="width:150px;height:50px"></div><div><span class="w" id="w1"></span> <span id="t1">text</span></div></div>
+<div id="banner"><div id="text">Floated text block</div><div id="parent"><div id="group"><i id="g1"></i><i id="g2"></i><i id="g3"></i></div></div></div>
+<div class="wd"><div class="f"></div><span id="long">Supercalifragilisticexpialidocious</span> word</div>
+</body></html>

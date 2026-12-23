@@ -110,6 +110,22 @@ func (w *Window) ceActive() *ceRegistry {
 
 func (r *ceRegistry) push() { r.stack = append(r.stack, nil) }
 
+// ceReactions runs fn in its own [CEReactions] element queue, for binding
+// entry points that wrapFn does not cover: named-property setters and
+// deleters of exotic objects (el.style.color = v, el.dataset.x = v), which
+// mutate attributes and must deliver attributeChangedCallback before they
+// return, not at the next wrapped call with stale values.
+func (w *Window) ceReactions(fn func()) {
+	ce := w.ceActive()
+	if ce == nil {
+		fn()
+		return
+	}
+	ce.push()
+	defer ce.popInvoke()
+	fn()
+}
+
 // popInvoke pops the current element queue and invokes its reactions.
 func (r *ceRegistry) popInvoke() {
 	if len(r.stack) == 0 {

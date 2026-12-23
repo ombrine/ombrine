@@ -274,6 +274,12 @@ type pctx struct {
 	depth       int
 	parent      *StyleRule // enclosing style rule (nesting)
 	inKeyframes bool
+	// rulesOnly: the body of a conditional group rule outside any style
+	// rule (top-level @media/@supports/...), a list of rules as in
+	// Chromium: no declarations are tried, and ";" or "--x:" in a prelude
+	// make only that rule invalid instead of swallowing the rest of the
+	// block as a bad declaration.
+	rulesOnly bool
 }
 
 // consumeBlockContents parses declarations and nested rules up to (not
@@ -289,13 +295,17 @@ func (p *parser) consumeBlockContents(c pctx) []blockItem {
 	}
 	for {
 		t := p.peek()
-		switch t.Type {
-		case WhitespaceToken, SemicolonToken:
+		switch {
+		case t.Type == WhitespaceToken, t.Type == SemicolonToken && !c.rulesOnly:
 			p.pos++
-		case EOFToken, RightBraceToken:
+		case t.Type == EOFToken, t.Type == RightBraceToken:
 			return items
-		case AtKeywordToken:
+		case t.Type == AtKeywordToken:
 			if r := p.consumeAtRule(c, true); r != nil {
+				items = append(items, blockItem{rule: r})
+			}
+		case c.rulesOnly:
+			if r := p.consumeQualifiedRule(c, true); r != nil {
 				items = append(items, blockItem{rule: r})
 			}
 		default:
@@ -385,7 +395,7 @@ func (p *parser) consumeQualifiedRule(c pctx, nested bool) Rule {
 			prelude = append(prelude, ComponentValue{Token: t})
 			continue
 		case SemicolonToken:
-			if nested {
+			if nested && !c.rulesOnly {
 				p.errors++
 				p.pos++
 				return nil
@@ -400,7 +410,7 @@ func (p *parser) consumeQualifiedRule(c pctx, nested bool) Rule {
 				}
 				if k < len(pr) && pr[k].Type == ColonToken {
 					p.errors++
-					if nested {
+					if nested && !c.rulesOnly {
 						p.consumeBadDeclRemnants(true)
 					} else {
 						p.consumeBlock(c)
@@ -549,7 +559,12 @@ func (p *parser) consumeAtRule(c pctx, nested bool) Rule {
 // groupBody parses a conditional group rule's block. Inside a style rule
 // (nesting) bare declarations apply to the parent selector.
 func (p *parser) groupBody(c pctx) []Rule {
-	items := p.consumeBlock(pctx{depth: c.depth, parent: c.parent})
+	return p.groupBodyMode(c, c.parent == nil)
+}
+
+// groupBodyMode parses a group rule's body; rulesOnly: see pctx.
+func (p *parser) groupBodyMode(c pctx, rulesOnly bool) []Rule {
+	items := p.consumeBlock(pctx{depth: c.depth, parent: c.parent, rulesOnly: rulesOnly})
 	var rules []Rule
 	for _, it := range items {
 		if it.rule != nil {
@@ -669,7 +684,9 @@ func (p *parser) interpretAtRule(name string, prelude []ComponentValue, hasBlock
 		if len(pr) > 0 {
 			ok = false
 		}
-		sr.Rules = p.groupBody(c)
+		// declarations directly inside @scope are block contents (they
+		// apply to :scope), so the body is not a plain rule list
+		sr.Rules = p.groupBodyMode(c, false)
 		if !ok {
 			p.errors++
 			return nil
@@ -708,7 +725,7 @@ func (p *parser) interpretAtRule(name string, prelude []ComponentValue, hasBlock
 			return nil
 		}
 		return p.makeFontFace(p.declBody(c))
-	case "keyframes", "-webkit-keyframes", "-moz-keyframes", "-o-keyframes":
+	case "keyframes", "-webkit-keyframes": // Chromium has no -moz-/-o- keyframes
 		if !hasBlock || len(prelude) != 1 {
 			p.skipBody(c, hasBlock)
 			p.errors++

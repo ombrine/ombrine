@@ -2,6 +2,7 @@ package engine
 
 import (
 	"browser/anim"
+	"bytes"
 	"context"
 	"html"
 	"net/url"
@@ -35,6 +36,7 @@ type docState struct {
 	res       *style.Resolver
 	anim      *anim.Timeline // CSS animations/transitions (lazily created)
 	smil      smilState      // SMIL timeline and SVG image clocks (smil.go)
+	pcache    paintCache     // image reductions and SVG rasters (paintcache.go)
 	textMode  bool           // text-mode user sheet installed (textgrid.go)
 	win       scriptWindow
 	h         *host
@@ -62,7 +64,7 @@ type docState struct {
 	intr            atomic.Value // interrupter of the script window
 
 	// subresources
-	preloads map[string]*future
+	preloads map[preloadKey]*future
 	sheets   map[*dom.Node]*sheetLoad
 	imports  map[*css.ImportRule]*sheetLoad
 	// sheetProv maps every style sheet object parsed from a fetched
@@ -98,6 +100,10 @@ type docState struct {
 	treeRes    uint64
 	treeSheets uint64 // sheetGen of tree
 	treeVP     layout.Viewport
+	// style generations the tree was built from (style.Resolver.Settle):
+	// a Version change that leaves both unchanged (an element state
+	// change no style depends on) keeps the tree
+	treeStyleL, treeStyleP uint64
 	// sheetGen counts changes of the style sheet set (sheetsChanged); it is
 	// part of the layout cache key (SetLinkedSheet does not bump
 	// doc.Version or resGen)
@@ -133,8 +139,10 @@ type docState struct {
 	srcdocText     *string                 // srcdoc source (reload)
 	sandbox        sandboxFlags            // active sandboxing flags (frame attribute + inherited)
 	org            origin.Origin           // effective origin, fixed at creation (see newDocIn)
+	addrSpace      netload.AddressSpace    // IP address space, fixed at creation/commit (addrspace.go)
 	lastActivation time.Time               // last activation notification (user activation, engine/activation.go)
 	opaque         bool                    // org.IsOpaque() (kept for tests and logging)
+	unloading      bool                    // in beforeunload, pagehide or unload: no dialogs (navui.go jsDialog)
 }
 
 func (p *Page) newDoc(u *url.URL) *docState {
@@ -170,12 +178,22 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 	}
 	ctx, cancel := context.WithCancel(base)
 	scripting := p.cfg.ScriptingEnabled && windowFactory != nil
+	// realm: the document gets a script window. A sandboxed frame without
+	// allow-scripts still has one (as in browsers: a same-origin parent
+	// may use iframe.contentWindow.eval, its builtins and its document),
+	// but the document's own scripts, event handler content attributes
+	// and javascript: URLs never run (scripting stays disabled).
+	realm := scripting
 	if sb.on && !sb.scripts {
 		scripting = false // sandboxed frame without allow-scripts
 	}
 	internal := isInternalPage(u)
-	if internal {
-		scripting = false // internal pages (about:search, about:error) never run scripts
+	if internal || failed {
+		// internal pages (about:search, about:error), error pages and the
+		// form resubmission interstitial (committed at the target URL)
+		// never run scripts
+		scripting = false
+		realm = false
 	}
 	ds := &docState{
 		p: p, gen: p.gen, ctx: ctx, stopC: cancel, url: u, start: time.Now(),
@@ -183,7 +201,7 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 		frames:     map[*dom.Node]*docState{},
 		frameNavs:  map[*dom.Node]*frameNav{},
 		scripting:  scripting,
-		preloads:   map[string]*future{},
+		preloads:   map[preloadKey]*future{},
 		sheets:     map[*dom.Node]*sheetLoad{},
 		imports:    map[*css.ImportRule]*sheetLoad{},
 		fontsSeen:  map[string]bool{},
@@ -221,24 +239,37 @@ func (p *Page) newDocIn(u *url.URL, parent *docState, el *dom.Node, sb sandboxFl
 	if ds.org.IsZero() {
 		ds.org = origin.NewOpaque()
 	}
+	ds.addrSpace = docAddrSpace(p.loader, u, creator, internal || failed)
 	ds.opaque = ds.org.IsOpaque()
 	if p.docs == nil {
 		p.docs = map[uint64]*docState{}
 	}
 	p.docs[ds.gen] = ds
 	ds.res = style.NewResolver(doc)
+	// ex/ch/cap/ic units from the document's fonts
+	ds.res.Engine.FontRatios = layout.FontRatios(ds.fontDB)
+	ds.chainStyleInterrupt() // Abandon (hang.go)
 	ds.res.ForcedDark = p.dark
 	ds.res.SetMedia(ds.mediaEnv())
 	doc.ActivationHook = ds.activation
 	doc.OnSelectionChange = func() { p.dirty = true }
-	ds.removeObs = doc.AddObserver(ds.onMutation)
+	removeMut := doc.AddObserver(ds.onMutation)
+	// element state changes (:hover, :focus, ...): the resolver restyles
+	// only what depends on them (style/invalidate.go)
+	removeState := doc.AddStateObserver(func(n *dom.Node, changed dom.ElementState) {
+		if !ds.unloaded {
+			ds.res.NoteState(n, changed)
+		}
+	})
+	ds.removeObs = func() { removeMut(); removeState() }
 	ds.h = &host{ds: ds}
 	ds.win = nullWindow{doc: doc}
-	if ds.scripting {
+	if realm {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
 					p.console("error", "engine: script window creation failed")
+					ds.win = nullWindow{doc: doc}
 					ds.scripting = false
 					doc.ScriptingEnabled = false
 				}
@@ -274,6 +305,25 @@ func (ds *docState) onDone(f *future, source string, fn func()) {
 			ds.post(source, fn)
 		case <-ds.ctx.Done():
 		}
+	}()
+}
+
+// onDoneOr is onDone for a future whose completion holds resources:
+// dropped runs instead of fn (on a worker goroutine, after f completed)
+// when fn will not run because the document stopped loading (Page.Stop
+// cancels ds.ctx) or its task could not be queued. f must always
+// complete (decodeAfter futures do, also when ds.ctx is cancelled).
+func (ds *docState) onDoneOr(f *future, source string, fn, dropped func()) {
+	go func() {
+		select {
+		case <-f.done:
+			if ds.ctx.Err() == nil && ds.post(source, fn) {
+				return
+			}
+		case <-ds.ctx.Done():
+			<-f.done
+		}
+		dropped()
 	}()
 }
 
@@ -314,6 +364,7 @@ func (ds *docState) checkpoint() {
 }
 
 func (ds *docState) interrupt(reason any) {
+	ds.p.sec.intrs.Add(1) // afterDialog never clears this interrupt
 	if in, ok := ds.intr.Load().(interrupter); ok {
 		in.Interrupt(reason)
 	}
@@ -330,6 +381,7 @@ func (ds *docState) unload() {
 	if ds.unloaded {
 		return
 	}
+	ds.unloading = true // until destroy: the document never runs again
 	for _, c := range ds.childFrames() {
 		c.unload()
 	}
@@ -374,6 +426,8 @@ func (ds *docState) destroy() {
 }
 
 func (ds *docState) fireBeforeUnload() {
+	ds.unloading = true
+	defer func() { ds.unloading = false }()
 	ds.p.safely("beforeunload", func() {
 		ds.win.FireLifecycle("beforeunload")
 		ds.checkpoint()
@@ -393,11 +447,14 @@ func (ds *docState) loadResponse(resp *netload.Response) {
 	}
 	header := resp.Header.Get("Content-Type")
 	switch {
-	case ct == "" || ct == "text/html" || ct == "application/xhtml+xml" || ct == "image/svg+xml" && false:
-		src, err := netload.DecodeHTML(resp.Body, header)
+	case isXMLDocMIME(ct):
+		ds.loadXML(resp, ct) // xmldoc.go
+	case ct == "" || ct == "text/html":
+		src, enc, err := netload.DecodeHTMLParent(resp.Body, header, ds.parentEncoding())
 		if err != nil {
-			src = netload.DecodeUTF8(resp.Body)
+			src, enc = netload.DecodeUTF8(resp.Body), "UTF-8"
 		}
+		ds.doc.CharacterSet = enc
 		ds.loadString(src, ds.url)
 	case strings.HasPrefix(ct, "image/"):
 		ds.loadString(`<!DOCTYPE html><html><head><title>`+html.EscapeString(lastPathSegment(ds.url))+
@@ -406,6 +463,10 @@ func (ds *docState) loadResponse(resp *netload.Response) {
 	case strings.HasPrefix(ct, "text/") || ct == "application/json" || ct == "application/javascript" ||
 		ct == "application/xml" || strings.HasSuffix(ct, "+json") || strings.HasSuffix(ct, "+xml"):
 		src, _ := resp.Text()
+		if ct == "application/json" || ct == "text/json" || strings.HasSuffix(ct, "+json") {
+			// JSON is always UTF-8, whatever the charset parameter says
+			src = netload.DecodeUTF8(bytes.TrimPrefix(resp.Body, []byte("\xef\xbb\xbf")))
+		}
 		ds.loadString(plainTextPage(lastPathSegment(ds.url), src), ds.url)
 	default:
 		ds.loadString(`<!DOCTYPE html><title>Cannot display</title><body style="font-family:sans-serif;padding:2em"><h1>Cannot display this file</h1><p>`+
@@ -711,6 +772,9 @@ func (ds *docState) onMutation(m dom.MutationRecord) {
 	// first, before anything below can mutate the document again: the
 	// resolver drops just the styles this record can affect
 	ds.res.NoteMutation(m)
+	if ds.tree != nil {
+		ds.tree.NoteMutation(m) // incremental layout (layout/incremental.go)
+	}
 	ds.p.dirty = true
 	switch m.Type {
 	case dom.MutationChildList:
@@ -865,7 +929,14 @@ func (ds *docState) attrChanged(n *dom.Node, name string) {
 func (ds *docState) viewport() layout.Viewport {
 	p := ds.p
 	if ds.parent != nil {
-		return layout.Viewport{W: ds.frameW, H: ds.frameH, DPR: p.dpr}
+		vp := layout.Viewport{W: ds.frameW, H: ds.frameH, DPR: p.dpr}
+		if ds.frameEl != nil {
+			// <iframe scrolling=no>: no scrollbars (user scrolling is
+			// disabled in viewportUserScrollable)
+			v, _ := ds.frameEl.GetAttribute("scrolling")
+			vp.NoScrollbars = strings.EqualFold(strings.TrimSpace(v), "no")
+		}
+		return vp
 	}
 	return layout.Viewport{W: float64(p.devW) / p.dpr, H: float64(p.devH) / p.dpr, DPR: p.dpr}
 }

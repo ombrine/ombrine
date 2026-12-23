@@ -1,0 +1,43 @@
+{
+  "title": "CSS.supports / @supports reject Safari-only properties and values used for iOS/Safari detection",
+  "source": "dogfood reduction (payments, productivity and design landing pages use these @supports tests), rewritten",
+  "probes": [
+    {
+      "js": "CSS.supports('(-webkit-touch-callout: none)')"
+    },
+    {
+      "js": "CSS.supports('-webkit-touch-callout', 'none')"
+    },
+    {
+      "js": "CSS.supports('(font: -apple-system-body)')"
+    },
+    {
+      "js": "CSS.supports('(-webkit-appearance: -apple-pay-button)')"
+    },
+    {
+      "js": "CSS.supports('(-webkit-hyphens: none)')"
+    },
+    {
+      "js": "['at-rule(@media)','at-rule(@supports)','at-rule(@keyframes)','at-rule(@-webkit-keyframes)','at-rule(@foo)','at-rule(@charset)','at-rule(@-moz-keyframes)','at-rule(media)','not at-rule(@foo)'].map(function(c){return CSS.supports(c)}).join()"
+    },
+    {
+      "js": "['-moz-transform','-o-transition','-ms-flex','-webkit-overflow-scrolling','-webkit-backdrop-filter','-webkit-text-decoration','mask-position-x','-webkit-transform','-webkit-box-orient','-webkit-writing-mode','-webkit-border-before','-epub-writing-mode'].map(function(p){return CSS.supports(p,'initial')}).join()"
+    },
+    {
+      "css": "#a",
+      "prop": "background-color"
+    },
+    {
+      "css": "#b",
+      "prop": "background-color"
+    },
+    {
+      "css": "#c",
+      "prop": "background-color"
+    },
+    {
+      "css": "#d",
+      "prop": "background-color"
+    }
+  ]
+}

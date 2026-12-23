@@ -1,0 +1,56 @@
+{
+  "title": "Typing over a selection in a contenteditable replaces it (Shift+arrows and Ctrl+A)",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#ed",
+      "at": [
+        300,
+        12
+      ]
+    },
+    {
+      "do": "key",
+      "key": "End"
+    },
+    {
+      "do": "key",
+      "key": "ArrowLeft",
+      "mods": [
+        "Shift"
+      ]
+    },
+    {
+      "do": "key",
+      "key": "ArrowLeft",
+      "mods": [
+        "Shift"
+      ]
+    },
+    {
+      "do": "type",
+      "text": "X"
+    },
+    {
+      "do": "key",
+      "key": "a",
+      "mods": [
+        "Control"
+      ]
+    },
+    {
+      "do": "type",
+      "text": "z"
+    }
+  ],
+  "probes": [
+    {
+      "js": "ed.textContent"
+    },
+    {
+      "js": "L"
+    }
+  ]
+}

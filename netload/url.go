@@ -3,6 +3,7 @@ package netload
 import (
 	"errors"
 	"net"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -249,6 +250,17 @@ func normalizeURL(u *url.URL) error {
 				return ErrInvalidURL
 			}
 			host = ascii
+			if endsInNumber(host) {
+				// WHATWG IPv4 parser (after IDNA, as in the spec):
+				// 0x7f000001, 2130706433, 0177.0.0.1 and 127.1 all mean
+				// 127.0.0.1, and a proxy or resolver would read them so;
+				// any other host ending in a number is invalid.
+				ip, ok := parseIPv4Number(host)
+				if !ok {
+					return ErrInvalidURL
+				}
+				host = ip.String()
+			}
 		}
 	} else if strings.EqualFold(host, "localhost") {
 		host = ""
@@ -274,6 +286,108 @@ func normalizeURL(u *url.URL) error {
 		u.RawPath = ""
 	}
 	return nil
+}
+
+// endsInNumber implements the WHATWG URL "ends in a number checker" on
+// a lowercase ASCII host: its last label (ignoring one trailing dot) is
+// decimal digits or "0x" followed by hex digits.
+func endsInNumber(h string) bool {
+	h = strings.TrimSuffix(h, ".")
+	if i := strings.LastIndexByte(h, '.'); i >= 0 {
+		h = h[i+1:]
+	}
+	if h == "" {
+		return false
+	}
+	if strings.Trim(h, "0123456789") == "" {
+		return true
+	}
+	if strings.HasPrefix(h, "0x") || strings.HasPrefix(h, "0X") {
+		for i := 2; i < len(h); i++ {
+			if !isHex(h[i]) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// parseIPv4Number implements the WHATWG URL IPv4 parser: 1-4 dot-separated
+// numbers, each decimal, octal (leading 0) or hex (0x), the last one
+// filling the remaining bytes. Validation errors that WHATWG tolerates
+// (non-decimal parts) are accepted; failures return false.
+func parseIPv4Number(h string) (netip.Addr, bool) {
+	parts := strings.Split(h, ".")
+	if parts[len(parts)-1] == "" && len(parts) > 1 {
+		parts = parts[:len(parts)-1]
+	}
+	if len(parts) > 4 || len(parts) == 0 {
+		return netip.Addr{}, false
+	}
+	var nums [4]uint64
+	for i, p := range parts {
+		n, ok := parseIPv4Part(p)
+		if !ok {
+			return netip.Addr{}, false
+		}
+		nums[i] = n
+	}
+	last := len(parts) - 1
+	for i := 0; i < last; i++ {
+		if nums[i] > 255 {
+			return netip.Addr{}, false
+		}
+	}
+	if nums[last] >= 1<<(8*(5-len(parts))) {
+		return netip.Addr{}, false
+	}
+	v := nums[last]
+	for i := 0; i < last; i++ {
+		v += nums[i] << (8 * (3 - i))
+	}
+	return netip.AddrFrom4([4]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)}), true
+}
+
+// parseIPv4Part parses one IPv4 number (WHATWG "IPv4 number parser").
+// Values are capped well above 2^32 so overlong inputs cannot overflow.
+func parseIPv4Part(p string) (uint64, bool) {
+	if p == "" {
+		return 0, false
+	}
+	base := uint64(10)
+	switch {
+	case len(p) >= 2 && (p[:2] == "0x" || p[:2] == "0X"):
+		p, base = p[2:], 16
+	case len(p) >= 2 && p[0] == '0':
+		p, base = p[1:], 8
+	}
+	if p == "" {
+		return 0, true // "0x" (and a lone "0", handled above as decimal)
+	}
+	var n uint64
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		var d uint64
+		switch {
+		case c >= '0' && c <= '9':
+			d = uint64(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = uint64(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			d = uint64(c-'A') + 10
+		default:
+			return 0, false
+		}
+		if d >= base {
+			return 0, false
+		}
+		n = n*base + d
+		if n > 1<<40 {
+			n = 1 << 40 // already too large for any part; keep scanning for invalid digits
+		}
+	}
+	return n, true
 }
 
 // Origin returns the serialized origin of u ("null" for opaque origins).
@@ -306,7 +420,8 @@ func StripFragment(u *url.URL) *url.URL {
 }
 
 // IsPotentiallyTrustworthy reports whether u is a secure context URL
-// (https, wss, file, localhost/loopback).
+// (https, wss, file, localhost/loopback; a blob: URL by the URL it was
+// created under, whose origin it has: blob:https://a.example/<uuid> is).
 func IsPotentiallyTrustworthy(u *url.URL) bool {
 	if u == nil {
 		return false
@@ -314,6 +429,12 @@ func IsPotentiallyTrustworthy(u *url.URL) bool {
 	switch strings.ToLower(u.Scheme) {
 	case "https", "wss", "file", "about":
 		return true
+	case "blob":
+		inner, err := url.Parse(u.Opaque)
+		if u.Opaque == "" || err != nil || strings.EqualFold(inner.Scheme, "blob") {
+			return false
+		}
+		return IsPotentiallyTrustworthy(inner)
 	case "http", "ws":
 		h := strings.ToLower(u.Hostname())
 		if h == "localhost" || strings.HasSuffix(h, ".localhost") {

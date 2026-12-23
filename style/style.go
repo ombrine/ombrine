@@ -45,6 +45,7 @@ func (e el) LocalName() string                  { return e.a.LocalName() }
 func (e el) Namespace() string                  { return e.a.Namespace() }
 func (e el) ID() string                         { return e.a.ID() }
 func (e el) HasClass(name string) bool          { return e.a.HasClass(name) }
+func (e el) Classes() []string                  { return e.a.Node().ClassList() }
 func (e el) Attr(name string) (string, bool)    { return e.a.Attr(name) }
 func (e el) AttrNS(ns, l string) (string, bool) { return e.a.AttrNS(ns, l) }
 func (e el) Parent() css.Element                { return wrap(e.a.Parent()) }
@@ -111,9 +112,19 @@ type Resolver struct {
 	acc         uint64      // Doc.Version accounted for by records
 	sheetsDirty bool        // a record touched a style sheet node
 	feat        selFeatures // selector features of the sheets in effect
-	cache       map[*dom.Node]*css.ComputedStyle
-	pseudo      map[*dom.Node]*pseudoSet
-	inline      map[string][]css.Declaration
+	fs          featSets    // invalidation sets of the sheets in effect (one per sheet)
+	featCache   map[*css.Stylesheet]*sheetFeat
+	oldFeat     map[*css.Stylesheet]*sheetFeat // previous featCache during a collection
+	restyle     map[*dom.Node]bool             // cached elements to recompute (value: pseudo-element styles may change too)
+
+	// change tracking for the owner (Settle, PaintChanges)
+	layoutGen  uint64
+	paintGen   uint64
+	paintNodes []*dom.Node
+
+	cache  map[*dom.Node]*css.ComputedStyle
+	pseudo map[*dom.Node]*pseudoSet
+	inline map[string][]css.Declaration
 
 	linked        map[*dom.Node]*css.Stylesheet // <link> element -> parsed sheet
 	styleCache    map[*dom.Node]styleSheetEntry
@@ -143,6 +154,7 @@ type pseudoSet [css.PseudoUnsupported + 1]*css.ComputedStyle
 
 type styleSheetEntry struct {
 	text  string
+	media string // the element's media attribute ("" when absent or blank)
 	sheet *css.Stylesheet
 }
 
@@ -197,12 +209,16 @@ func (r *Resolver) SetExtraSheets(s []*css.Stylesheet) {
 func (r *Resolver) InvalidateStyles() {
 	r.cache = map[*dom.Node]*css.ComputedStyle{}
 	r.pseudo = map[*dom.Node]*pseudoSet{}
+	r.restyle = nil
+	r.layoutChanged()
 }
 
 // Invalidate drops all cached computed styles.
 func (r *Resolver) Invalidate() {
 	r.cache = map[*dom.Node]*css.ComputedStyle{}
 	r.pseudo = map[*dom.Node]*pseudoSet{}
+	r.restyle = nil
+	r.layoutChanged()
 	r.version = r.Doc.Version
 	r.Engine.Invalidate()
 }
@@ -223,6 +239,9 @@ func (r *Resolver) sync() {
 	tracked := r.incr && r.clean && r.acc == v && !r.sheetsDirty
 	if tracked && r.sheetsVersion != 0 {
 		r.version = v // the records kept the cache up to date
+		if len(r.restyle) > 0 {
+			r.flushRestyle()
+		}
 		return
 	}
 	if r.sheetsVersion != v || r.sheetsVersion == 0 || r.sheetsDirty {
@@ -231,6 +250,8 @@ func (r *Resolver) sync() {
 	}
 	r.cache = map[*dom.Node]*css.ComputedStyle{}
 	r.pseudo = map[*dom.Node]*pseudoSet{}
+	r.restyle = nil
+	r.layoutChanged()
 	r.version = v
 	r.clean, r.acc, r.sheetsDirty = true, v, false
 }
@@ -291,11 +312,24 @@ func (r *Resolver) collectSheets() {
 			continue
 		}
 		text := n.TextContent()
+		media, _ := n.GetAttribute("media")
+		if strings.TrimSpace(media) == "" {
+			media = ""
+		}
 		ent, ok := r.styleCache[n]
 		if !ok || ent.text != text {
-			ent = styleSheetEntry{text: text, sheet: css.ParseStylesheet(text, baseURL(r.Doc), css.OriginAuthor)}
-			if m, ok := n.GetAttribute("media"); ok && strings.TrimSpace(m) != "" {
-				ent.sheet.Media = css.ParseMediaQueryList(m)
+			ent = styleSheetEntry{text: text, media: media, sheet: css.ParseStylesheet(text, baseURL(r.Doc), css.OriginAuthor)}
+			if media != "" {
+				ent.sheet.Media = css.ParseMediaQueryList(media)
+			}
+			r.styleCache[n] = ent
+		} else if ent.media != media {
+			// script changed the media attribute: update the media of the
+			// same sheet (keeps its identity and CSSOM edits)
+			ent.media = media
+			ent.sheet.Media = nil
+			if media != "" {
+				ent.sheet.Media = css.ParseMediaQueryList(media)
 			}
 			r.styleCache[n] = ent
 		}
@@ -311,11 +345,12 @@ func (r *Resolver) collectSheets() {
 	r.sheetDarkVer = 0
 	r.Engine.SetSheets(sheets)
 	r.Engine.SetQuirks(r.Doc.Mode == dom.Quirks)
-	r.feat = uaFeatures()
+	r.beginFeatures()
 	for _, s := range sheets {
-		r.feat.scanSheet(s)
+		r.addSheetFeatures(s)
 	}
 	r.collectScopeSheets()
+	r.endFeatures()
 }
 
 // media on <link> is carried by the sheet itself (the engine sets Stylesheet.Media).
@@ -326,6 +361,16 @@ func baseURL(d *dom.Document) string {
 		return u.String()
 	}
 	return ""
+}
+
+// AuthorSheetsGen returns the document's author sheets in effect (as
+// Sheets does, but without walking the document) and a generation
+// (css.Engine.IndexGeneration) that changes whenever the sheets, their
+// rules or the media environment may have changed. The slice must not be
+// modified.
+func (r *Resolver) AuthorSheetsGen() ([]*css.Stylesheet, uint64) {
+	r.sync()
+	return r.authorSheets, r.Engine.IndexGeneration()
 }
 
 // Sheets returns the author sheets currently in effect.
@@ -414,19 +459,25 @@ func (r *Resolver) style(n *dom.Node, _ int) *css.ComputedStyle {
 			}
 			return parent
 		}
-		cs := r.Engine.Compute(Element(e), r.inlineDecls(e), parent, css.PseudoNone)
-		if r.Override != nil {
-			if o := r.Override(e, cs); o != nil {
-				cs = o
-			}
-		}
-		if r.ForcedDark {
-			cs = r.applyDark(e, cs)
-		}
+		cs := r.computeOne(e, parent)
 		r.cache[e] = cs
 		parent = cs
 	}
 	return parent
+}
+
+// computeOne computes the style of element e from its parent's style.
+func (r *Resolver) computeOne(e *dom.Node, parent *css.ComputedStyle) *css.ComputedStyle {
+	cs := r.Engine.Compute(Element(e), r.inlineDecls(e), parent, css.PseudoNone)
+	if r.Override != nil {
+		if o := r.Override(e, cs); o != nil {
+			cs = o
+		}
+	}
+	if r.ForcedDark {
+		cs = r.applyDark(e, cs)
+	}
+	return cs
 }
 
 // PseudoStyle returns the style of a pseudo-element of n (::before, ::after,

@@ -71,6 +71,16 @@
 - `Render`/`HitTest` with a nil resolver now create a resolver for the document (presentation
   attributes need a cascade), so document style sheets apply there too.
 
+## Performance notes
+
+- The author-rule index used to drop presentation attributes that an author rule overrides
+  (style.go `authorIndex`) is cached per style engine and rebuilt only when
+  `css.Engine.IndexGeneration` changes (sheets, CSSOM edits, media). Per render, the styles of
+  the SVG's elements are still computed afresh (`styler.compute`, ~50 µs for a 1-path icon);
+  a per-element computed-style cache keyed on the resolver's invalidation would remove that too.
+- `RenderDocumentWith` creates a fresh `style.NewResolver` per call (re-parses the image's sheets);
+  the engine caches SVG image rasters by size (engine/paintcache.go), so this only costs on a miss.
+
 ## Housekeeping
 
 - An accidental `go build ./cmd/svgrender` in the repo root left an 11 MB binary `/home/cde/browser-go/svgrender`.

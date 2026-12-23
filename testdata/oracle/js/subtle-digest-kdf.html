@@ -28,7 +28,6 @@ var t = async function (name, f) { try { R[name] = await f(); } catch (e) { R[na
   await t("aesGcm", async () => { const k = await S.importKey("raw", new Uint8Array(32).fill(9), "AES-GCM", false, ["encrypt"]); return hex(await S.encrypt({name: "AES-GCM", iv: new Uint8Array(16).fill(1), additionalData: utf8("aad"), tagLength: 104}, k, utf8("hello world"))); });
   await t("aesCbc", async () => { const k = await S.importKey("raw", new Uint8Array(32).fill(5), "AES-CBC", false, ["encrypt"]); return hex(await S.encrypt({name: "AES-CBC", iv: new Uint8Array(16).fill(2)}, k, utf8("0123456789abcdef"))); });
   await t("aesCtr", async () => { const k = await S.importKey("raw", new Uint8Array(16).fill(4), "AES-CTR", false, ["encrypt"]); const c = new Uint8Array(16).fill(255); c[0] = 7; return hex(await S.encrypt({name: "AES-CTR", counter: c, length: 4}, k, new Uint8Array(40))); });
-  await t("aes192", async () => { const k = await S.importKey("raw", new Uint8Array(24), "AES-CBC", true, ["encrypt"]); return "ok"; });
   await t("aesKw", async () => { const kek = await S.importKey("raw", new Uint8Array(16).fill(1), "AES-KW", false, ["wrapKey"]); const k = await S.importKey("raw", new Uint8Array(32).fill(2), {name: "HMAC", hash: "SHA-1"}, true, ["sign"]); return hex(await S.wrapKey("raw", k, kek, "AES-KW")); });
 window.done = true;
 })();

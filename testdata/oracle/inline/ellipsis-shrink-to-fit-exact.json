@@ -1,0 +1,18 @@
+{
+  "title": "text-overflow:ellipsis never truncates a shrink-to-fit box (inline-block, flex item, float, abspos, table cell) that is exactly as wide as its own text, including lines of several text items",
+  "source": "dogfood reductions (github/gitlab/npm file lists, vercel/canva buttons, duckduckgo sitelinks, social site labels), rewritten",
+  "tolerance": 2,
+  "probes": [
+    {"js": "['c1','c2','c3','c4','c5','c6','c7','c8'].map(function(i){var e=document.getElementById(i);return e.scrollWidth<=e.clientWidth})"},
+    {"layout": "#c4"},
+    {"layout": "#c6"},
+    {"paint": "#ff0000"},
+    {"paint": "#00c000"},
+    {"paint": "#0000ff"},
+    {"paint": "#ff00ff"},
+    {"paint": "#00c0c0"},
+    {"paint": "#c0c000"},
+    {"paint": "#800000"},
+    {"paint": "#008000"}
+  ]
+}

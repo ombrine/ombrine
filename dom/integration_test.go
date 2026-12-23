@@ -1,6 +1,7 @@
 package dom_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -172,5 +173,30 @@ func TestActivationForMouseEventSubclasses(t *testing.T) {
 		if c.Checked() != want || (len(activated) == 1) != want {
 			t.Errorf("%s: checked=%v activated=%v", iface, c.Checked(), activated)
 		}
+	}
+}
+
+// A click on a radio button that is already checked does not change its
+// checkedness, so its activation fires no input/change.
+func TestRadioActivationOnlyOnChange(t *testing.T) {
+	doc := parse(`<input id=a type=radio name=g checked><input id=b type=radio name=g>`)
+	a, b := doc.GetElementByID("a"), doc.GetElementByID("b")
+	var got []string
+	for _, n := range []*dom.Node{a, b} {
+		for _, typ := range []string{"input", "change"} {
+			n.AddEventListener(typ, &dom.Listener{Callback: typ + ":" + n.ID()})
+		}
+	}
+	invoke := func(l *dom.Listener, ev *dom.Event) { got = append(got, l.Callback.(string)) }
+	click := func(n *dom.Node) {
+		ev := dom.NewEvent("click", true, true)
+		ev.Interface = "MouseEvent"
+		dom.Dispatch(n, ev, invoke)
+	}
+	click(a)
+	click(b)
+	click(b)
+	if strings.Join(got, ",") != "input:b,change:b" || !b.Checked() || a.Checked() {
+		t.Errorf("events %v, checked a=%v b=%v", got, a.Checked(), b.Checked())
 	}
 }

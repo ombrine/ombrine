@@ -1,0 +1,298 @@
+{
+ "comment": "WPT expectations for compression/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/compression/compression-bad-chunks.any.html": {
+   "fail": [
+    "chunk of type SharedArrayBuffer should error the stream for brotli",
+    "chunk of type SharedArrayBuffer should error the stream for deflate",
+    "chunk of type SharedArrayBuffer should error the stream for deflate-raw",
+    "chunk of type SharedArrayBuffer should error the stream for gzip",
+    "chunk of type array should error the stream for brotli",
+    "chunk of type null should error the stream for brotli",
+    "chunk of type numeric should error the stream for brotli",
+    "chunk of type object, not BufferSource should error the stream for brotli",
+    "chunk of type shared Uint8Array should error the stream for brotli",
+    "chunk of type shared Uint8Array should error the stream for deflate",
+    "chunk of type shared Uint8Array should error the stream for deflate-raw",
+    "chunk of type shared Uint8Array should error the stream for gzip",
+    "chunk of type undefined should error the stream for brotli"
+   ]
+  },
+  "/compression/compression-bad-chunks.any.worker.html": {
+   "fail": [
+    "chunk of type SharedArrayBuffer should error the stream for brotli",
+    "chunk of type SharedArrayBuffer should error the stream for deflate",
+    "chunk of type SharedArrayBuffer should error the stream for deflate-raw",
+    "chunk of type SharedArrayBuffer should error the stream for gzip",
+    "chunk of type array should error the stream for brotli",
+    "chunk of type null should error the stream for brotli",
+    "chunk of type numeric should error the stream for brotli",
+    "chunk of type object, not BufferSource should error the stream for brotli",
+    "chunk of type shared Uint8Array should error the stream for brotli",
+    "chunk of type shared Uint8Array should error the stream for deflate",
+    "chunk of type shared Uint8Array should error the stream for deflate-raw",
+    "chunk of type shared Uint8Array should error the stream for gzip",
+    "chunk of type undefined should error the stream for brotli"
+   ]
+  },
+  "/compression/compression-including-empty-chunk.any.html": {
+   "fail": [
+    "the result of compressing [,Hello,Hello] with brotli should be 'HelloHello'",
+    "the result of compressing [Hello,,Hello] with brotli should be 'HelloHello'",
+    "the result of compressing [Hello,Hello,] with brotli should be 'HelloHello'"
+   ]
+  },
+  "/compression/compression-including-empty-chunk.any.worker.html": {
+   "fail": [
+    "the result of compressing [,Hello,Hello] with brotli should be 'HelloHello'",
+    "the result of compressing [Hello,,Hello] with brotli should be 'HelloHello'",
+    "the result of compressing [Hello,Hello,] with brotli should be 'HelloHello'"
+   ]
+  },
+  "/compression/compression-large-flush-output.any.html": {
+   "fail": [
+    "brotli compression with large flush output"
+   ]
+  },
+  "/compression/compression-large-flush-output.any.worker.html": {
+   "fail": [
+    "brotli compression with large flush output"
+   ]
+  },
+  "/compression/compression-multiple-chunks.any.html": {
+   "fail": [
+    "compressing 10 chunks with brotli should work",
+    "compressing 11 chunks with brotli should work",
+    "compressing 12 chunks with brotli should work",
+    "compressing 13 chunks with brotli should work",
+    "compressing 14 chunks with brotli should work",
+    "compressing 15 chunks with brotli should work",
+    "compressing 16 chunks with brotli should work",
+    "compressing 2 chunks with brotli should work",
+    "compressing 3 chunks with brotli should work",
+    "compressing 4 chunks with brotli should work",
+    "compressing 5 chunks with brotli should work",
+    "compressing 6 chunks with brotli should work",
+    "compressing 7 chunks with brotli should work",
+    "compressing 8 chunks with brotli should work",
+    "compressing 9 chunks with brotli should work"
+   ]
+  },
+  "/compression/compression-multiple-chunks.any.worker.html": {
+   "fail": [
+    "compressing 10 chunks with brotli should work",
+    "compressing 11 chunks with brotli should work",
+    "compressing 12 chunks with brotli should work",
+    "compressing 13 chunks with brotli should work",
+    "compressing 14 chunks with brotli should work",
+    "compressing 15 chunks with brotli should work",
+    "compressing 16 chunks with brotli should work",
+    "compressing 2 chunks with brotli should work",
+    "compressing 3 chunks with brotli should work",
+    "compressing 4 chunks with brotli should work",
+    "compressing 5 chunks with brotli should work",
+    "compressing 6 chunks with brotli should work",
+    "compressing 7 chunks with brotli should work",
+    "compressing 8 chunks with brotli should work",
+    "compressing 9 chunks with brotli should work"
+   ]
+  },
+  "/compression/compression-output-length.any.html": {
+   "fail": [
+    "the length of brotli data should be shorter than that of the original data"
+   ]
+  },
+  "/compression/compression-output-length.any.worker.html": {
+   "fail": [
+    "the length of brotli data should be shorter than that of the original data"
+   ]
+  },
+  "/compression/compression-stream.any.html": {
+   "fail": [
+    "brotli empty data should be reinflated back to its origin",
+    "brotli large amount data should be reinflated back to its origin",
+    "brotli small amount data should be reinflated back to its origin"
+   ]
+  },
+  "/compression/compression-stream.any.worker.html": {
+   "fail": [
+    "brotli empty data should be reinflated back to its origin",
+    "brotli large amount data should be reinflated back to its origin",
+    "brotli small amount data should be reinflated back to its origin"
+   ]
+  },
+  "/compression/decompression-bad-chunks.any.html": {
+   "fail": [
+    "chunk of type SharedArrayBuffer should error the stream for brotli",
+    "chunk of type SharedArrayBuffer should error the stream for deflate",
+    "chunk of type SharedArrayBuffer should error the stream for deflate-raw",
+    "chunk of type SharedArrayBuffer should error the stream for gzip",
+    "chunk of type array should error the stream for brotli",
+    "chunk of type invalid deflate bytes should error the stream for brotli",
+    "chunk of type invalid gzip bytes should error the stream for brotli",
+    "chunk of type null should error the stream for brotli",
+    "chunk of type numeric should error the stream for brotli",
+    "chunk of type object, not BufferSource should error the stream for brotli",
+    "chunk of type shared Uint8Array should error the stream for brotli",
+    "chunk of type shared Uint8Array should error the stream for deflate",
+    "chunk of type shared Uint8Array should error the stream for deflate-raw",
+    "chunk of type shared Uint8Array should error the stream for gzip",
+    "chunk of type undefined should error the stream for brotli"
+   ]
+  },
+  "/compression/decompression-bad-chunks.any.worker.html": {
+   "fail": [
+    "chunk of type SharedArrayBuffer should error the stream for brotli",
+    "chunk of type SharedArrayBuffer should error the stream for deflate",
+    "chunk of type SharedArrayBuffer should error the stream for deflate-raw",
+    "chunk of type SharedArrayBuffer should error the stream for gzip",
+    "chunk of type array should error the stream for brotli",
+    "chunk of type invalid deflate bytes should error the stream for brotli",
+    "chunk of type invalid gzip bytes should error the stream for brotli",
+    "chunk of type null should error the stream for brotli",
+    "chunk of type numeric should error the stream for brotli",
+    "chunk of type object, not BufferSource should error the stream for brotli",
+    "chunk of type shared Uint8Array should error the stream for brotli",
+    "chunk of type shared Uint8Array should error the stream for deflate",
+    "chunk of type shared Uint8Array should error the stream for deflate-raw",
+    "chunk of type shared Uint8Array should error the stream for gzip",
+    "chunk of type undefined should error the stream for brotli"
+   ]
+  },
+  "/compression/decompression-brotli-large-window.tentative.any.html": {
+   "fail": [
+    "DecompressionStream should support brotli large window"
+   ]
+  },
+  "/compression/decompression-brotli-large-window.tentative.any.worker.html": {
+   "fail": [
+    "DecompressionStream should support brotli large window"
+   ]
+  },
+  "/compression/decompression-buffersource.any.html": {
+   "fail": [
+    "chunk of type ArrayBuffer should work for brotli",
+    "chunk of type DataView should work for brotli",
+    "chunk of type Float16Array should work for brotli",
+    "chunk of type Float32Array should work for brotli",
+    "chunk of type Float64Array should work for brotli",
+    "chunk of type Int16Array should work for brotli",
+    "chunk of type Int32Array should work for brotli",
+    "chunk of type Int8Array should work for brotli",
+    "chunk of type Uint16Array should work for brotli",
+    "chunk of type Uint32Array should work for brotli",
+    "chunk of type Uint8Array should work for brotli",
+    "chunk of type Uint8ClampedArray should work for brotli"
+   ]
+  },
+  "/compression/decompression-buffersource.any.worker.html": {
+   "fail": [
+    "chunk of type ArrayBuffer should work for brotli",
+    "chunk of type DataView should work for brotli",
+    "chunk of type Float16Array should work for brotli",
+    "chunk of type Float32Array should work for brotli",
+    "chunk of type Float64Array should work for brotli",
+    "chunk of type Int16Array should work for brotli",
+    "chunk of type Int32Array should work for brotli",
+    "chunk of type Int8Array should work for brotli",
+    "chunk of type Uint16Array should work for brotli",
+    "chunk of type Uint32Array should work for brotli",
+    "chunk of type Uint8Array should work for brotli",
+    "chunk of type Uint8ClampedArray should work for brotli"
+   ]
+  },
+  "/compression/decompression-correct-input.any.html": {
+   "fail": [
+    "decompressing brotli input should work"
+   ]
+  },
+  "/compression/decompression-correct-input.any.worker.html": {
+   "fail": [
+    "decompressing brotli input should work"
+   ]
+  },
+  "/compression/decompression-corrupt-input.any.html": {
+   "fail": [
+    "the unchanged input for 'brotli' should decompress successfully",
+    "trailing junk for 'brotli' should give an error",
+    "truncating the input for 'brotli' should give an error"
+   ]
+  },
+  "/compression/decompression-corrupt-input.any.worker.html": {
+   "fail": [
+    "the unchanged input for 'brotli' should decompress successfully",
+    "trailing junk for 'brotli' should give an error",
+    "truncating the input for 'brotli' should give an error"
+   ]
+  },
+  "/compression/decompression-empty-input.any.html": {
+   "fail": [
+    "decompressing brotli empty input should work"
+   ]
+  },
+  "/compression/decompression-empty-input.any.worker.html": {
+   "fail": [
+    "decompressing brotli empty input should work"
+   ]
+  },
+  "/compression/decompression-extra-input.any.html": {
+   "fail": [
+    "decompressing brotli input with extra pad should still give the output"
+   ]
+  },
+  "/compression/decompression-extra-input.any.worker.html": {
+   "fail": [
+    "decompressing brotli input with extra pad should still give the output"
+   ]
+  },
+  "/compression/decompression-split-chunk.any.html": {
+   "fail": [
+    "decompressing splitted chunk into pieces of size 1 should work in brotli",
+    "decompressing splitted chunk into pieces of size 10 should work in brotli",
+    "decompressing splitted chunk into pieces of size 11 should work in brotli",
+    "decompressing splitted chunk into pieces of size 12 should work in brotli",
+    "decompressing splitted chunk into pieces of size 13 should work in brotli",
+    "decompressing splitted chunk into pieces of size 14 should work in brotli",
+    "decompressing splitted chunk into pieces of size 15 should work in brotli",
+    "decompressing splitted chunk into pieces of size 2 should work in brotli",
+    "decompressing splitted chunk into pieces of size 3 should work in brotli",
+    "decompressing splitted chunk into pieces of size 4 should work in brotli",
+    "decompressing splitted chunk into pieces of size 5 should work in brotli",
+    "decompressing splitted chunk into pieces of size 6 should work in brotli",
+    "decompressing splitted chunk into pieces of size 7 should work in brotli",
+    "decompressing splitted chunk into pieces of size 8 should work in brotli",
+    "decompressing splitted chunk into pieces of size 9 should work in brotli"
+   ]
+  },
+  "/compression/decompression-split-chunk.any.worker.html": {
+   "fail": [
+    "decompressing splitted chunk into pieces of size 1 should work in brotli",
+    "decompressing splitted chunk into pieces of size 10 should work in brotli",
+    "decompressing splitted chunk into pieces of size 11 should work in brotli",
+    "decompressing splitted chunk into pieces of size 12 should work in brotli",
+    "decompressing splitted chunk into pieces of size 13 should work in brotli",
+    "decompressing splitted chunk into pieces of size 14 should work in brotli",
+    "decompressing splitted chunk into pieces of size 15 should work in brotli",
+    "decompressing splitted chunk into pieces of size 2 should work in brotli",
+    "decompressing splitted chunk into pieces of size 3 should work in brotli",
+    "decompressing splitted chunk into pieces of size 4 should work in brotli",
+    "decompressing splitted chunk into pieces of size 5 should work in brotli",
+    "decompressing splitted chunk into pieces of size 6 should work in brotli",
+    "decompressing splitted chunk into pieces of size 7 should work in brotli",
+    "decompressing splitted chunk into pieces of size 8 should work in brotli",
+    "decompressing splitted chunk into pieces of size 9 should work in brotli"
+   ]
+  },
+  "/compression/decompression-uint8array-output.any.html": {
+   "fail": [
+    "decompressing brotli output should give Uint8Array chunks"
+   ]
+  },
+  "/compression/decompression-uint8array-output.any.worker.html": {
+   "fail": [
+    "decompressing brotli output should give Uint8Array chunks"
+   ]
+  }
+ }
+}

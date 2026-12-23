@@ -41,6 +41,7 @@ const (
 	wsMaxPending     = 16 << 20  // undelivered incoming bytes: reading pauses beyond
 	wsMaxPendingMsgs = 256       // undelivered incoming messages: reading pauses beyond
 	wsReadChunk      = 64 << 10  // payload read granularity (buffers grow with received data)
+	wsWriteChunk     = 32 << 10  // masking buffer of an outgoing frame
 	wsBudgetWait     = 30 * time.Second
 	wsConnectTimeout = 30 * time.Second
 	wsCloseTimeout   = 5 * time.Second
@@ -68,15 +69,19 @@ type wsFrame struct {
 // wsConn is the goroutine side of a WebSocket. Only its own methods and
 // goroutines touch it, apart from enqueue/abort (mutex-protected).
 type wsConn struct {
-	mu       sync.Mutex
-	queue    []wsFrame
-	queued   int
-	wake     chan struct{}
-	closing  bool // close frame queued
-	conn     net.Conn
-	cancel   context.CancelFunc
-	shutdown bool
-	stopped  chan struct{} // closed by abort
+	mu     sync.Mutex
+	queue  []wsFrame
+	queued int // payload bytes of queued data and close frames not yet written
+	// wmu serializes frame writes: the writer goroutine sends data frames,
+	// the reader answers close frames and protocol errors
+	wmu       sync.Mutex
+	closeSent bool // a close frame was written (wmu): nothing may follow it
+	wake      chan struct{}
+	closing   bool // close frame queued
+	conn      net.Conn
+	cancel    context.CancelFunc
+	shutdown  bool
+	stopped   chan struct{} // closed by abort
 	// closeTimer aborts the connection if the server does not answer a
 	// close frame in time; stopped when the connection goes away
 	closeTimer *time.Timer
@@ -425,7 +430,7 @@ func (w *Window) wsConnect(ws *webSocket, rec *urlRec, protocols []string) {
 	} else {
 		site = &url.URL{Scheme: "data", Opaque: "cross-site"}
 	}
-	wr := netload.WebSocketRequest{URL: target, Initiator: w.docURL(), TopLevel: w.topDocURL(),
+	wr := netload.WebSocketRequest{URL: target, Initiator: w.docURL(), TopLevel: w.topDocURL(), InitiatorAddressSpace: w.addrSpace(),
 		Origin: ws.origin, Protocols: protocols, SiteForCookies: site, UserAgent: ua}
 
 	fail := func(msg string) {
@@ -511,18 +516,24 @@ func (w *Window) wsWriter(ws *webSocket, wc *wsConn, conn net.Conn) {
 		}
 		q := wc.queue
 		wc.queue = nil
-		wc.queued = 0
 		wc.mu.Unlock()
 		if len(q) == 0 {
 			<-wc.wake
 			continue
 		}
 		for _, f := range q {
-			if err := writeWSFrame(conn, f.op, f.payload); err != nil {
+			if err := wc.writeFrame(conn, f.op, f.payload); err != nil {
 				wc.abort()
 				return
 			}
 			n := int64(len(f.payload))
+			if f.op != 10 { // pongs are not counted (enqueuePong)
+				// the bytes leave the send queue only once written, so
+				// that enqueue keeps bounding them while a write blocks
+				wc.mu.Lock()
+				wc.queued -= len(f.payload)
+				wc.mu.Unlock()
+			}
 			if f.op == 1 || f.op == 2 {
 				wc.releaseSend(n)
 				w.Post("websocket", func() { ws.buffered -= n })
@@ -531,6 +542,24 @@ func (w *Window) wsWriter(ws *webSocket, wc *wsConn, conn net.Conn) {
 	}
 }
 
+var errWSCloseSent = errors.New("websocket: close frame already sent")
+
+// writeFrame writes one frame (writer and reader goroutines). Nothing is
+// written after a close frame (RFC 6455 5.5.1).
+func (c *wsConn) writeFrame(conn net.Conn, op byte, payload []byte) error {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	if c.closeSent {
+		return errWSCloseSent
+	}
+	if op == 8 {
+		c.closeSent = true
+	}
+	return writeWSFrame(conn, op, payload)
+}
+
+// writeWSFrame writes a masked client frame. The payload is masked in
+// chunks of wsWriteChunk, so a big message is not copied whole.
 func writeWSFrame(conn net.Conn, op byte, payload []byte) error {
 	hdr := make([]byte, 0, 14)
 	hdr = append(hdr, 0x80|op)
@@ -547,14 +576,23 @@ func writeWSFrame(conn net.Conn, op byte, payload []byte) error {
 	var mask [4]byte
 	rand.Read(mask[:])
 	hdr = append(hdr, mask[:]...)
-	buf := make([]byte, len(hdr)+n)
-	copy(buf, hdr)
-	for i, c := range payload {
-		buf[len(hdr)+i] = c ^ mask[i&3]
-	}
 	conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
-	_, err := conn.Write(buf)
-	return err
+	buf := make([]byte, 0, len(hdr)+min(n, wsWriteChunk))
+	buf = append(buf, hdr...)
+	for off := 0; ; {
+		k := min(n-off, wsWriteChunk)
+		for i, c := range payload[off : off+k] {
+			buf = append(buf, c^mask[(off+i)&3])
+		}
+		if _, err := conn.Write(buf); err != nil {
+			return err
+		}
+		off += k
+		if off >= n {
+			return nil
+		}
+		buf = buf[:0]
+	}
 }
 
 var errWSProtocol = errors.New("websocket protocol error")
@@ -572,7 +610,7 @@ func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Re
 	failProto := func(code int) {
 		payload := make([]byte, 2)
 		binary.BigEndian.PutUint16(payload, uint16(code))
-		writeWSFrame(conn, 8, payload)
+		wc.writeFrame(conn, 8, payload)
 		closeConn(false, 1006, "", true)
 	}
 	for {
@@ -687,7 +725,12 @@ func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Re
 			wc.mu.Unlock()
 			w.Post("websocket", func() {
 				defer wc.delivered(size)
-				defer charge.release()
+				keep := false // a Blob holds the bytes: they stay charged
+				defer func() {
+					if !keep {
+						charge.release()
+					}
+				}()
 				if ws.state != wsOpen {
 					return
 				}
@@ -695,10 +738,15 @@ func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Re
 				if typ == 1 {
 					v = Str(string(data))
 				} else if ws.binaryType == "arraybuffer" {
-					// data is this message's own buffer: no copy
+					// data is this message's own buffer: no copy (the JS
+					// heap accounts for it from now on)
 					v = w.rt.NewArrayBuffer(data).Value()
 				} else {
+					// the Blob keeps data outside the JS heap: the charge
+					// lasts until the bytes are garbage (chargeBuf's
+					// cleanup), as for fetch().then(r => r.blob())
 					v = w.newBlob(&blobData{data: data})
+					keep = true
 				}
 				w.FireEventData(ws, "message", "MessageEvent", false, false, &EventData{Origin: wsOrigin(ws.url), Values: map[string]js.Value{"data": v, "source": js.Null, "ports": w.NewArray()}})
 			})
@@ -720,7 +768,7 @@ func (w *Window) wsReader(ws *webSocket, wc *wsConn, conn net.Conn, br *bufio.Re
 				if len(payload) >= 2 {
 					echo = payload[:2]
 				}
-				writeWSFrame(conn, 8, echo)
+				wc.writeFrame(conn, 8, echo)
 			}
 			closeConn(true, code, reason, false)
 			return

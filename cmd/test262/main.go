@@ -41,7 +41,6 @@ var skipFeatures = map[string]string{
 	"ShadowRealm":                        "not implemented",
 	"decorators":                         "not implemented",
 	"cross-realm":                        "runner has no $262.createRealm",
-	"IsHTMLDDA":                          "host-defined",
 	"tail-call-optimization":             "no proper tail calls",
 	"explicit-resource-management":       "not implemented",
 	"json-modules":                       "not implemented",
@@ -56,7 +55,6 @@ var skipFeatures = map[string]string{
 	"iterator-sequencing":                "not implemented",
 	"Intl.Era-monthcode":                 "not implemented",
 	"Intl.Locale-info":                   "partial",
-	"legacy-regexp":                      "not implemented",
 	"immutable-arraybuffer":              "not implemented",
 	"upsert":                             "not implemented",
 	"canonical-tz":                       "needs full tz data",
@@ -286,6 +284,16 @@ func (r *runner) runOne(path, src string, m meta, strict bool) (ok bool, msg str
 		}
 		return v, err
 	}).Value(), true, false, true)
+	// IsHTMLDDA: an [[IsHTMLDDA]] object that returns null when called with
+	// no arguments or ""
+	dda := rt.NewObject()
+	dda.MarkHTMLDDA(rt, func(rt *js.Runtime, this js.Value, args []js.Value) (js.Value, error) {
+		if len(args) == 0 || args[0].IsString() && args[0].StringValue() == "" {
+			return js.Null, nil
+		}
+		return js.Undefined, nil
+	})
+	d262.DefineDataProperty("IsHTMLDDA", dda.Value(), true, false, true)
 	g.DefineDataProperty("$262", d262.Value(), true, false, true)
 
 	var harness strings.Builder

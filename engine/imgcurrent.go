@@ -33,6 +33,7 @@ func (pr provider) ElementImage(n *dom.Node) (image.Image, *dom.Document, bool) 
 		return nil, nil, true
 	}
 	if e.img != nil {
+		ds.noteMipSource(e) // reductions may be cached (paintcache.go)
 		return e.img, nil, true
 	}
 	return nil, e.svg, true

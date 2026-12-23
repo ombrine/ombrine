@@ -1,0 +1,13 @@
+{
+  "title": "min-width: fit-content / max-content keeps a flex item from shrinking below its content width",
+  "source": "dogfood reduction (learn.microsoft.com cookie banner buttons)",
+  "tolerance": 1,
+  "probes": [
+    {
+      "layout": "#b"
+    },
+    {
+      "layout": "#m"
+    }
+  ]
+}

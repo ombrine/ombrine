@@ -273,6 +273,20 @@ var b = new Worker(u); b.onmessage = function(e) { log.push(e.data) };`)
 	}
 }
 
+// A worker created from a blob: URL in a secure context is a secure
+// context too (the blob URL has its creator's origin): crypto.subtle
+// exists (DataDome's device check digests in such a worker).
+func TestWorkerBlobSecureContext(t *testing.T) {
+	s := newWorkerServer(t, map[string]string{})
+	e := workerEnv(t, s)
+	e.Run(`var log = [typeof crypto.subtle + ':' + isSecureContext];
+var u = URL.createObjectURL(new Blob(["postMessage(typeof crypto.subtle + ':' + isSecureContext + ':' + typeof crypto.randomUUID)"], {type: "text/javascript"}));
+var b = new Worker(u); b.onmessage = function(e) { log.push(e.data) };`)
+	if got := waitLog(t, e, 2); got != "object:true,object:true:function" {
+		t.Errorf("got %s", got)
+	}
+}
+
 func TestWorkerTerminateBusyLoop(t *testing.T) {
 	s := newWorkerServer(t, map[string]string{
 		"/busy.js": js + "\n" + `postMessage("spinning"); for (;;) {}`,

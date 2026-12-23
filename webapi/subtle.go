@@ -26,12 +26,21 @@ package webapi
 // Files: subtle_alg.go (registry, normalization), subtle_key.go (CryptoKey
 // data), subtle_ops.go (dispatch), subtle_aes.go, subtle_hmac.go (digest,
 // HMAC, HKDF, PBKDF2), subtle_rsa.go, subtle_ec.go (ECDSA, ECDH, Ed25519,
-// X25519), subtle_jwk.go.
+// X25519), subtle_jwk.go; from the Modern Algorithms draft, subtle_sha3.go
+// (SHA-3, cSHAKE, KMAC), subtle_pq.go (ML-KEM, ML-DSA, hybrid KEMs) and
+// subtle_supports.go (SubtleCrypto.supports).
+//
+// Argument handling follows the specification's step order: WebIDL
+// conversion of every argument (TypeError), then algorithm normalization
+// (NotSupportedError, TypeError), then copying of BufferSource data, so
+// a getter on the algorithm that alters or detaches a buffer is
+// observed.
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"runtime"
 	"sync"
 
@@ -154,9 +163,29 @@ func (w *Window) installSubtleCrypto() {
 	s.method1(sc, "wrapKey", 4, s.wrapKey)
 	s.method1(sc, "unwrapKey", 7, s.unwrapKey)
 	s.method1(sc, "getPublicKey", 2, s.getPublicKey)
+	s.method1(sc, "encapsulateKey", 5, s.encapsulateKey)
+	s.method1(sc, "encapsulateBits", 2, s.encapsulateBits)
+	s.method1(sc, "decapsulateKey", 6, s.decapsulateKey)
+	s.method1(sc, "decapsulateBits", 3, s.decapsulateBits)
+	sc.JS.StaticMethod("supports", 2, w.wrapFn("SubtleCrypto.supports", s.supports))
+	// WebIDL operations are enumerable (js.Class.Method defines them
+	// non-enumerable).
+	for _, name := range []string{"encrypt", "decrypt", "sign", "verify", "digest", "generateKey", "deriveKey",
+		"deriveBits", "importKey", "exportKey", "wrapKey", "unwrapKey", "getPublicKey", "encapsulateKey",
+		"encapsulateBits", "decapsulateKey", "decapsulateBits"} {
+		enumerable(sc.Proto(), name)
+	}
+	enumerable(sc.JS.Ctor(), "supports")
 	obj := w.rt.NewHostObject(sc.JS, s)
 	if cr := w.Class("Crypto"); cr != nil {
 		cr.Getter("subtle", func(c *Call) js.Value { return obj.Value() })
+	}
+}
+
+// enumerable makes the method o[name] enumerable.
+func enumerable(o *js.Object, name string) {
+	if v, ok := o.OwnDataValue(js.StrKey(name)); ok {
+		o.DefineDataProperty(name, v, true, true, true)
 	}
 }
 
@@ -300,6 +329,16 @@ func (s *subtleState) resultToJS(res any) (js.Value, error) {
 		return o.Value(), nil
 	case jwkJSON:
 		return w.rt.JSONParse(string(x))
+	case encapsulated:
+		o := w.rt.NewObject()
+		o.DefineDataProperty("ciphertext", w.rt.NewArrayBuffer(x.ciphertext).Value(), true, true, true)
+		o.DefineDataProperty("sharedKey", w.rt.NewArrayBuffer(x.sharedKey).Value(), true, true, true)
+		return o.Value(), nil
+	case encapsulatedKey:
+		o := w.rt.NewObject()
+		o.DefineDataProperty("ciphertext", w.rt.NewArrayBuffer(x.ciphertext).Value(), true, true, true)
+		o.DefineDataProperty("sharedKey", s.wrapKeyObj(x.sharedKey), true, true, true)
+		return o.Value(), nil
 	}
 	return js.Undefined, DOMErr("OperationError", "internal error: unexpected result")
 }
@@ -315,11 +354,22 @@ func (s *subtleState) keyArg(c *Call, i int) *cryptoKey {
 	return k
 }
 
-func (s *subtleState) bufferArg(c *Call, i int) []byte {
-	b, ok, _ := s.w.BytesOf(c.Arg(i))
-	if !ok {
+// bufferArg checks that argument i is a BufferSource (WebIDL conversion)
+// and returns it; its bytes are copied later with bytesOf, after the
+// algorithm is normalized, as the specification orders the steps (a
+// getter on the algorithm may alter or detach the buffer).
+func (s *subtleState) bufferArg(c *Call, i int) js.Value {
+	v := c.Arg(i)
+	if !s.w.IsBufferSource(v) {
 		c.Throw(TypeErr("Failed to execute '%s' on 'SubtleCrypto': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.", s.method))
 	}
+	return v
+}
+
+// bytesOf copies the bytes of a BufferSource checked by bufferArg (empty
+// when detached).
+func (s *subtleState) bytesOf(v js.Value) []byte {
+	b, _, _ := s.w.BytesOf(v)
 	if b == nil {
 		b = []byte{}
 	}
@@ -357,6 +407,15 @@ func (s *subtleState) formatArg(c *Call, i int) string {
 	return ""
 }
 
+// enforceRangeArg converts an [EnforceRange] unsigned long argument.
+func (s *subtleState) enforceRangeArg(v js.Value, name string) uint32 {
+	f := s.w.toNum(v)
+	if math.IsNaN(f) || math.IsInf(f, 0) || math.Trunc(f) < 0 || math.Trunc(f) > math.MaxUint32 {
+		panic(throwSignal{TypeErr("Failed to execute '%s' on 'SubtleCrypto': Value is outside the 'unsigned long' value range.", s.method)})
+	}
+	return uint32(math.Trunc(f))
+}
+
 func (s *subtleState) need(c *Call, n int) {
 	if len(c.Args) < n {
 		c.Throw(TypeErr("Failed to execute '%s' on 'SubtleCrypto': %d arguments required, but only %d present.", s.method, n, len(c.Args)))
@@ -389,12 +448,13 @@ func checkUsable(k *cryptoKey) error {
 func (s *subtleState) encryptDecrypt(c *Call, enc bool) js.Value {
 	s.need(c, 3)
 	key := s.keyArg(c, 1)
-	data := s.bufferArg(c, 2)
+	dv := s.bufferArg(c, 2)
 	op, use := opDecrypt, useDecrypt
 	if enc {
 		op, use = opEncrypt, useEncrypt
 	}
 	p := s.normalize(c, c.Arg(0), op)
+	data := s.bytesOf(dv)
 	c.Check(canUse(p, key, use))
 	return s.run(opMode(p.name, key, len(data)), func(ctx context.Context) (any, error) {
 		if enc {
@@ -407,27 +467,33 @@ func (s *subtleState) encryptDecrypt(c *Call, enc bool) js.Value {
 func (s *subtleState) sign(c *Call) js.Value {
 	s.need(c, 3)
 	key := s.keyArg(c, 1)
-	data := s.bufferArg(c, 2)
+	dv := s.bufferArg(c, 2)
 	p := s.normalize(c, c.Arg(0), opSign)
+	data := s.bytesOf(dv)
 	c.Check(canUse(p, key, useSign))
-	return s.run(opMode(p.name, key, len(data)), func(ctx context.Context) (any, error) { return doSign(p, key, data) })
+	return s.run(outMode(opMode(p.name, key, len(data)), p), func(ctx context.Context) (any, error) { return doSign(p, key, data) })
 }
 
 func (s *subtleState) verify(c *Call) js.Value {
 	s.need(c, 4)
 	key := s.keyArg(c, 1)
-	sig := s.bufferArg(c, 2)
-	data := s.bufferArg(c, 3)
+	sv := s.bufferArg(c, 2)
+	dv := s.bufferArg(c, 3)
 	p := s.normalize(c, c.Arg(0), opVerify)
+	sig := s.bytesOf(sv)
+	data := s.bytesOf(dv)
 	c.Check(canUse(p, key, useVerify))
-	return s.run(opMode(p.name, key, len(data)), func(ctx context.Context) (any, error) { return doVerify(p, key, sig, data) })
+	return s.run(outMode(opMode(p.name, key, len(data)), p), func(ctx context.Context) (any, error) {
+		return doVerify(p, key, sig, data)
+	})
 }
 
 func (s *subtleState) digest(c *Call) js.Value {
 	s.need(c, 2)
-	data := s.bufferArg(c, 1)
+	dv := s.bufferArg(c, 1)
 	p := s.normalize(c, c.Arg(0), opDigest)
-	return s.run(dataMode(len(data)), func(ctx context.Context) (any, error) { return digestBytes(p.name, data), nil })
+	data := s.bytesOf(dv)
+	return s.run(outMode(dataMode(len(data)), p), func(ctx context.Context) (any, error) { return doDigest(p, data) })
 }
 
 func (s *subtleState) generateKey(c *Call) js.Value {
@@ -479,7 +545,7 @@ func (s *subtleState) deriveKey(c *Call) js.Value {
 		if err != nil {
 			return nil, err
 		}
-		k, err := doImport(imp, "raw", secret, nil, extractable, usages)
+		k, err := doImport(imp, "raw-secret", secret, nil, extractable, usages)
 		if err != nil {
 			return nil, err
 		}
@@ -496,40 +562,55 @@ func (s *subtleState) deriveBits(c *Call) js.Value {
 	base := s.keyArg(c, 1)
 	n, has := 0, false
 	if lv := c.Arg(2); !lv.IsNullish() {
-		n, has = int(toUint32(s.w.toNum(lv))), true
+		n, has = int(s.enforceRangeArg(lv, "length")), true
 	}
 	p := s.normalize(c, alg, opDerive)
 	c.Check(canUse(p, base, useDeriveBits))
 	return s.run(deriveMode(p), func(ctx context.Context) (any, error) { return doDeriveBits(ctx, p, base, n, has) })
 }
 
-// keyDataArg converts the importKey keyData argument for format.
-func (s *subtleState) keyDataArg(c *Call, format string, v js.Value) ([]byte, *jwkKey) {
-	isBuf := s.w.IsBufferSource(v)
+// keyData is the converted importKey keyData argument: the
+// (BufferSource or JsonWebKey) union, converted when the method is called
+// (a JWK's members are read then); the bytes of a BufferSource are copied
+// by keyBytes after normalization.
+type keyData struct {
+	buf js.Value // BufferSource, or undefined
+	jwk *jwkKey  // JsonWebKey, or nil
+}
+
+func (s *subtleState) keyDataArg(c *Call, v js.Value) keyData {
+	if s.w.IsBufferSource(v) {
+		return keyData{buf: v}
+	}
+	if !v.IsNullish() && !v.IsObject() {
+		c.Throw(TypeErr("Failed to execute '%s' on 'SubtleCrypto': The provided value is not of type '(ArrayBuffer or ArrayBufferView or JsonWebKey)'.", s.method))
+	}
+	return keyData{buf: js.Undefined, jwk: s.jwkFromJS(c, v)}
+}
+
+// keyBytes checks keyData against format (TypeError) and copies the bytes.
+func (s *subtleState) keyBytes(c *Call, format string, kd keyData) ([]byte, *jwkKey) {
 	if format == "jwk" {
-		if isBuf {
+		if kd.jwk == nil {
 			c.Throw(TypeErr("Failed to execute '%s' on 'SubtleCrypto': Key data must be an object for JWK import", s.method))
 		}
-		return nil, s.jwkFromJS(c, v)
+		return nil, kd.jwk
 	}
-	if !isBuf {
+	if kd.jwk != nil {
 		c.Throw(TypeErr("Failed to execute '%s' on 'SubtleCrypto': Key data must be a BufferSource for non-JWK formats", s.method))
 	}
-	b, _, _ := s.w.BytesOf(v)
-	if b == nil {
-		b = []byte{}
-	}
-	return b, nil
+	return s.bytesOf(kd.buf), nil
 }
 
 func (s *subtleState) importKey(c *Call) js.Value {
 	s.need(c, 5)
 	format := s.formatArg(c, 0)
-	data, jwk := s.keyDataArg(c, format, c.Arg(1))
+	kd := s.keyDataArg(c, c.Arg(1))
 	alg := c.Arg(2)
 	extractable := c.Bool(3)
 	usages := s.usagesArg(c, 4)
 	p := s.normalize(c, alg, opImport)
+	data, jwk := s.keyBytes(c, format, kd)
 	return s.run(importMode(p.name, data, jwk), func(ctx context.Context) (any, error) {
 		k, err := doImport(p, format, data, jwk, extractable, usages)
 		if err != nil {
@@ -614,7 +695,7 @@ func (s *subtleState) wrapKey(c *Call) js.Value {
 func (s *subtleState) unwrapKey(c *Call) js.Value {
 	s.need(c, 7)
 	format := s.formatArg(c, 0)
-	wrapped := s.bufferArg(c, 1)
+	wv := s.bufferArg(c, 1)
 	uk := s.keyArg(c, 2)
 	ua := c.Arg(3)
 	ka := c.Arg(4)
@@ -622,6 +703,7 @@ func (s *subtleState) unwrapKey(c *Call) js.Value {
 	usages := s.usagesArg(c, 6)
 	p := s.normalizeWrap(c, ua, opUnwrap, opDecrypt)
 	imp := s.normalize(c, ka, opImport)
+	wrapped := s.bytesOf(wv)
 	c.Check(canUse(p, uk, useUnwrapKey))
 	mode := opMode(p.name, uk, len(wrapped))
 	if importMode(imp.name, wrapped, nil) == modeHeavy {
@@ -662,25 +744,126 @@ func (s *subtleState) getPublicKey(c *Call) js.Value {
 	s.need(c, 2)
 	key := s.keyArg(c, 0)
 	usages := s.usagesArg(c, 1)
-	if key.typ == keySecret {
+	if !canDerivePublic(key.alg.name) {
 		c.Throw(DOMErr("NotSupportedError", s.prefix()+"getPublicKey can only be called with keys from an asymmetric algorithm"))
 	}
 	if key.typ != keyPrivate {
 		c.Throw(DOMErr("InvalidAccessError", s.prefix()+"key must be a private key"))
 	}
 	return s.run(modeSync, func(ctx context.Context) (any, error) {
-		pubMask, _ := ecUsageMasks(key.alg.name)
-		if isRSA(key.alg.name) {
-			pubMask, _ = rsaUsageMasks(key.alg.name)
-		}
-		if !usages.only(pubMask) {
+		if !usages.only(publicUsageMask(key.alg.name)) {
 			return nil, errBadUsages
 		}
-		pk := *key
-		pk.typ, pk.extractable, pk.usages = keyPublic, true, usages
-		pk.rsaPriv, pk.ecPriv, pk.xPriv, pk.edPriv = nil, nil, nil, nil
-		return &pk, nil
+		return publicKeyOf(key, usages), nil
 	})
+}
+
+// canDerivePublic reports whether getPublicKey supports keys of alg.
+func canDerivePublic(alg string) bool {
+	switch alg {
+	case algRSASSA, algRSAPSS, algRSAOAEP, algECDSA, algECDH, algEd25519, algX25519:
+		return true
+	}
+	return pqAlgs[alg] != nil
+}
+
+// publicUsageMask is the set of usages a public key of alg may have.
+func publicUsageMask(alg string) keyUsages {
+	if a := pqAlgs[alg]; a != nil {
+		m, _ := pqUsageMasks(a)
+		return m
+	}
+	if isRSA(alg) {
+		m, _ := rsaUsageMasks(alg)
+		return m
+	}
+	m, _ := ecUsageMasks(alg)
+	return m
+}
+
+// publicKeyOf returns the public key of a private key (extractable, with
+// usages).
+func publicKeyOf(key *cryptoKey, usages keyUsages) *cryptoKey {
+	pk := *key
+	pk.typ, pk.extractable, pk.usages = keyPublic, true, usages
+	pk.rsaPriv, pk.ecPriv, pk.xPriv, pk.edPriv = nil, nil, nil, nil
+	if key.pq != nil {
+		pk.pq = key.pq.publicOnly()
+	}
+	return &pk
+}
+
+// ---------------------------------------------------------------------------
+// Encapsulation (Modern Algorithms draft): ML-KEM and the hybrid KEMs.
+
+func (s *subtleState) encapsulateKey(c *Call) js.Value {
+	s.need(c, 5)
+	key := s.keyArg(c, 1)
+	sharedAlg := c.Arg(2)
+	extractable := c.Bool(3)
+	usages := s.usagesArg(c, 4)
+	p := s.normalize(c, c.Arg(0), opEncap)
+	imp := s.normalize(c, sharedAlg, opImport)
+	c.Check(canUse(p, key, useEncapsulateKey))
+	return s.run(modeSync, func(ctx context.Context) (any, error) {
+		e, err := kemEncapsulate(key)
+		if err != nil {
+			return nil, err
+		}
+		k, err := doImport(imp, "raw-secret", e.sharedKey, nil, extractable, usages)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkUsable(k); err != nil {
+			return nil, err
+		}
+		return encapsulatedKey{k, e.ciphertext}, nil
+	})
+}
+
+func (s *subtleState) encapsulateBits(c *Call) js.Value {
+	s.need(c, 2)
+	key := s.keyArg(c, 1)
+	p := s.normalize(c, c.Arg(0), opEncap)
+	c.Check(canUse(p, key, useEncapsulateBits))
+	return s.run(modeSync, func(ctx context.Context) (any, error) { return kemEncapsulate(key) })
+}
+
+func (s *subtleState) decapsulateKey(c *Call) js.Value {
+	s.need(c, 6)
+	key := s.keyArg(c, 1)
+	cv := s.bufferArg(c, 2)
+	sharedAlg := c.Arg(3)
+	extractable := c.Bool(4)
+	usages := s.usagesArg(c, 5)
+	p := s.normalize(c, c.Arg(0), opDecap)
+	imp := s.normalize(c, sharedAlg, opImport)
+	ct := s.bytesOf(cv)
+	c.Check(canUse(p, key, useDecapsulateKey))
+	return s.run(modeSync, func(ctx context.Context) (any, error) {
+		ss, err := kemDecapsulate(key, ct)
+		if err != nil {
+			return nil, err
+		}
+		k, err := doImport(imp, "raw-secret", ss, nil, extractable, usages)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkUsable(k); err != nil {
+			return nil, err
+		}
+		return k, nil
+	})
+}
+
+func (s *subtleState) decapsulateBits(c *Call) js.Value {
+	s.need(c, 3)
+	key := s.keyArg(c, 1)
+	cv := s.bufferArg(c, 2)
+	p := s.normalize(c, c.Arg(0), opDecap)
+	ct := s.bytesOf(cv)
+	c.Check(canUse(p, key, useDecapsulateBits))
+	return s.run(modeSync, func(ctx context.Context) (any, error) { return kemDecapsulate(key, ct) })
 }
 
 func isRSA(alg string) bool { return alg == algRSASSA || alg == algRSAPSS || alg == algRSAOAEP }
@@ -691,6 +874,15 @@ func opMode(alg string, k *cryptoKey, n int) cryptoMode {
 		return modeHeavy
 	}
 	return dataMode(n)
+}
+
+// outMode moves an operation with a large cSHAKE/KMAC output off the
+// event loop.
+func outMode(m cryptoMode, p *algParams) cryptoMode {
+	if m == modeSync && p.outputLength/8 > 1<<20 {
+		return modeFIFO
+	}
+	return m
 }
 
 // importMode is the mode of importing a key (big RSA keys are heavy).

@@ -35,6 +35,5 @@
       "js": "Object.keys(moves).sort()"
     }
   ],
-  "known_failure": "webapi/engine: Element.setPointerCapture is a no-op: hasPointerCapture is false, no gotpointercapture/lostpointercapture, and later pointer and mouse events are not retargeted to the capturing element",
   "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
 }

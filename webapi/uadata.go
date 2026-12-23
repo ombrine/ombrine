@@ -1,6 +1,7 @@
 package webapi
 
 import (
+	"runtime"
 	"strings"
 
 	"browser/js"
@@ -25,6 +26,32 @@ func (w *Window) navigatorUA() string {
 	return netload.DefaultUserAgent
 }
 
+// navigatorLanguages is navigator.languages: Options.Language (plus its
+// base language) when set, else the loader's preferred languages, which
+// come from the OS locale (netload.SystemLanguages) unless the embedder
+// set Loader.AcceptLanguage, so that script and the Accept-Language header
+// agree.
+func (w *Window) navigatorLanguages() []string {
+	if lang := w.opts.Language; lang != "" {
+		langs := []string{lang}
+		if base, _, ok := strings.Cut(lang, "-"); ok {
+			langs = append(langs, base)
+		}
+		return langs
+	}
+	if ld := w.host.Loader(); ld != nil {
+		if l := ld.Languages(); len(l) > 0 {
+			return l
+		}
+	}
+	return []string{"en-US", "en"}
+}
+
+// navigatorPlatform is navigator.platform for this window's UA string.
+func (w *Window) navigatorPlatform() string {
+	return netload.NavigatorPlatformOf(w.navigatorUA(), runtime.GOARCH)
+}
+
 type uaData struct {
 	brands js.Value // frozen array, same object on every get
 }
@@ -35,11 +62,16 @@ func (w *Window) installUAData() {
 	if nav == nil || !strings.Contains(ua, "Chrome/") || !netload.IsPotentiallyTrustworthy(w.docURL()) {
 		return
 	}
-	major := netload.ChromeMajor
-	if _, rest, ok := strings.Cut(ua, "Chrome/"); ok {
-		if v, _, _ := strings.Cut(rest, "."); v != "" {
-			major = v
-		}
+	major := netload.ChromeMajorOf(ua)
+	platform := netload.UAPlatformOf(ua)
+	mobile := netload.UAMobile(ua)
+	arch := "x86"
+	if runtime.GOARCH == "arm64" || runtime.GOARCH == "arm" {
+		arch = "arm"
+	}
+	bitness := "64"
+	if strings.HasSuffix(runtime.GOARCH, "386") || runtime.GOARCH == "arm" {
+		bitness = "32"
 	}
 	freeze := func(v js.Value) js.Value {
 		w.rt.Call(w.helper("freeze"), js.Undefined, v)
@@ -53,6 +85,9 @@ func (w *Window) installUAData() {
 				v = major
 			}
 			if full {
+				if b.Brand == "browser-go" {
+					v = netload.BrowserGoMajor + ".1"
+				}
 				v += ".0.0.0"
 			}
 			vals = append(vals, freeze(w.PlainObject("brand", b.Brand, "version", v).Value()))
@@ -63,10 +98,10 @@ func (w *Window) installUAData() {
 
 	cl := w.DefineClass("NavigatorUAData", "", nil, 0)
 	cl.Getter("brands", func(c *Call) js.Value { return HostAs[*uaData](c).brands })
-	cl.Getter("mobile", func(c *Call) js.Value { return Bool(false) })
-	cl.Getter("platform", func(c *Call) js.Value { return Str(netload.UAPlatform) })
+	cl.Getter("mobile", func(c *Call) js.Value { return Bool(mobile) })
+	cl.Getter("platform", func(c *Call) js.Value { return Str(platform) })
 	lowEntropy := func() *js.Object {
-		return w.PlainObject("brands", d.brands, "mobile", false, "platform", netload.UAPlatform)
+		return w.PlainObject("brands", d.brands, "mobile", mobile, "platform", platform)
 	}
 	cl.Method("toJSON", 0, func(c *Call) js.Value { return lowEntropy().Value() })
 	cl.Method("getHighEntropyValues", 1, func(c *Call) js.Value {
@@ -77,11 +112,15 @@ func (w *Window) installUAData() {
 			var v any
 			switch k := w.toStr(h); k {
 			case "architecture":
-				v = "x86"
+				v = arch
 			case "bitness":
-				v = "64"
+				v = bitness
 			case "formFactors":
-				v = w.StrArray([]string{"Desktop"})
+				ff := "Desktop"
+				if mobile {
+					ff = "Mobile"
+				}
+				v = w.StrArray([]string{ff})
 			case "fullVersionList":
 				v = brandList(true)
 			case "model":

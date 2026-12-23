@@ -1,0 +1,51 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Legacy RegExp static properties (RegExp.$1 ... lastMatch)</title>
+<style>body{font:14px sans-serif;margin:20px} canvas{border:1px solid #999}</style>
+<p>A tiny SVG-path tokenizer written the way a popular hand-drawn-shapes library does it
+(<code>RegExp.$1</code> after <code>String.prototype.match</code>), then the path is stroked on a canvas.
+Expected: a square outline and "tokens: M 10 10 L 110 10 L 110 110 L 10 110 Z". Actual: nothing drawn, TypeError.</p>
+<canvas id="c" width="140" height="140"></canvas>
+<pre id="out"></pre>
+<script>
+function tokenize(d) {
+  var t = [];
+  while (d !== "") {
+    if (d.match(/^([ \t\r\n,]+)/)) d = d.substr(RegExp.$1.length);
+    else if (d.match(/^([aAcChHlLmMqQsStTvVzZ])/)) { t.push(RegExp.$1); d = d.substr(RegExp.$1.length); }
+    else if (d.match(/^(([-+]?[0-9]+(\.[0-9]*)?|[-+]?\.[0-9]+)([eE][-+]?[0-9]+)?)/)) { t.push(parseFloat(RegExp.$1)); d = d.substr(RegExp.$1.length); }
+    else return [];
+  }
+  return t;
+}
+var tokens = [], err = null;
+try { tokens = tokenize("M10 10 L110,10 L110 110 L10 110 Z"); } catch (e) { err = String(e); }
+var x = document.getElementById("c").getContext("2d");
+x.lineWidth = 3; x.beginPath();
+for (var i = 0; i < tokens.length; ) {
+  var k = tokens[i++];
+  if (k === "M") x.moveTo(tokens[i++], tokens[i++]);
+  else if (k === "L") x.lineTo(tokens[i++], tokens[i++]);
+  else if (k === "Z") x.closePath();
+}
+x.stroke();
+document.getElementById("out").textContent = err ? "error: " + err : "tokens: " + tokens.join(" ");
+"xab".match(/^x(a)(b)/);
+window.statics = [RegExp.$1, RegExp.$2, RegExp.lastMatch, RegExp["$&"], RegExp.input, RegExp.leftContext, RegExp.lastParen];
+/(\d+)/.test("ab12cd");
+window.statics2 = [RegExp.$1, RegExp.rightContext, RegExp["$'"], RegExp["$`"], RegExp["$_"]];
+window.statics3 = (function () {
+  var o = [];
+  "a1b2c3".replace(/(\w)(\d)/g, function () { o.push(RegExp.$1); return ""; });
+  o.push(RegExp.$1, RegExp.lastMatch, RegExp["$+"]);
+  "a,b;c".split(/([,;])/); o.push(RegExp.$1, RegExp.leftContext, RegExp.rightContext);
+  "zz".search(/(z)$/); /(x)/.exec("nomatch"); o.push(RegExp.$1, RegExp.leftContext);
+  RegExp.input = "set"; o.push(RegExp.input, RegExp.$_, RegExp.$1);
+  "q(r)".match(/\((r)|(s)/); o.push(RegExp.lastParen, RegExp.$1, RegExp.$2);
+  "abcdefghijk".match(/(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)/); o.push(RegExp.$9, RegExp.lastParen);
+  var r = /(c)/y; r.lastIndex = 2; r.test("abc"); o.push(RegExp.$1);
+  [..."a1b2".matchAll(/(\d)/g)]; o.push(RegExp.$1);
+  "x".replace("x", "y"); o.push(RegExp.lastMatch);
+  return o;
+})();
+</script>

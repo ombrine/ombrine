@@ -47,6 +47,7 @@ type cacheEntry struct {
 	reqTime  time.Time
 	respTime time.Time
 	vary     map[string]string // request header values for Vary fields
+	space    AddressSpace      // of the server it came from (unknown if from Store)
 	elem     *list.Element
 }
 
@@ -355,10 +356,20 @@ func (c *Cache) store(u *url.URL, reqHeader http.Header, status int, respHeader 
 
 // storeIn saves a response within a cache partition.
 func (c *Cache) storeIn(partition string, u *url.URL, reqHeader http.Header, status int, respHeader http.Header, body []byte, reqTime, respTime time.Time) {
-	maxEntry := c.MaxEntryBytes
-	if maxEntry <= 0 {
-		maxEntry = DefaultCacheEntryBytes
+	c.storeSpace(partition, u, reqHeader, status, respHeader, body, reqTime, respTime, AddressUnknown)
+}
+
+func (c *Cache) maxEntry() int64 {
+	if c.MaxEntryBytes > 0 {
+		return c.MaxEntryBytes
 	}
+	return DefaultCacheEntryBytes
+}
+
+// storeSpace is storeIn for a response from a server in address space
+// space.
+func (c *Cache) storeSpace(partition string, u *url.URL, reqHeader http.Header, status int, respHeader http.Header, body []byte, reqTime, respTime time.Time, space AddressSpace) {
+	maxEntry := c.maxEntry()
 	if !storable("GET", status, reqHeader, respHeader, int64(len(body)), maxEntry) {
 		return
 	}
@@ -367,8 +378,15 @@ func (c *Cache) storeIn(partition string, u *url.URL, reqHeader http.Header, sta
 	for _, f := range fields {
 		vary[f] = strings.Join(reqHeader.Values(f), ",")
 	}
-	e := &cacheEntry{key: partitionedKey(partition, u), url: cacheKey(u), status: status, header: respHeader.Clone(), body: append([]byte(nil), body...),
-		reqTime: reqTime, respTime: respTime, vary: vary}
+	e := &cacheEntry{key: partitionedKey(partition, u), url: cacheKey(u), status: status, header: respHeader, body: body,
+		reqTime: reqTime, respTime: respTime, vary: vary, space: space}
+	// The whole entry counts against the per-entry cap: headers and the
+	// stored Vary request header values too (a page controls those).
+	if entrySize(e)-int64(len(e.key)) > maxEntry {
+		return
+	}
+	e.header = respHeader.Clone()
+	e.body = append([]byte(nil), body...)
 	c.mu.Lock()
 	if c.entries == nil {
 		c.entries = map[string]*cacheEntry{}
@@ -396,6 +414,11 @@ func (c *Cache) insertLocked(e *cacheEntry) {
 	e.elem = c.lru.PushFront(e)
 	c.entries[e.key] = e
 	c.size += entrySize(e)
+	c.evictLocked()
+}
+
+// evictLocked removes LRU entries until the cache fits its memory budget.
+func (c *Cache) evictLocked() {
 	maxBytes := c.MaxBytes
 	if maxBytes <= 0 {
 		maxBytes = DefaultCacheBytes
@@ -406,12 +429,18 @@ func (c *Cache) insertLocked(e *cacheEntry) {
 	}
 }
 
+// entrySize is the memory an entry is charged for: body, key, URL,
+// response headers and the stored Vary request header values.
 func entrySize(e *cacheEntry) int64 {
-	n := int64(len(e.body)) + int64(len(e.key)) + 256
+	n := int64(len(e.body)) + int64(len(e.key)) + int64(len(e.url)) + 256
 	for k, vs := range e.header {
+		n += int64(len(k)) + 16
 		for _, v := range vs {
-			n += int64(len(k) + len(v))
+			n += int64(len(v)) + 16
 		}
+	}
+	for k, v := range e.vary {
+		n += int64(len(k)+len(v)) + 16
 	}
 	return n
 }
@@ -460,8 +489,19 @@ func (c *Cache) freshen(partition string, u *url.URL, h304 http.Header, reqTime,
 	c.lru.MoveToFront(e.elem)
 	cp := *e
 	cp.header = e.header.Clone()
+	if entrySize(e)-int64(len(e.key)) > c.maxEntry() {
+		// The 304s grew the stored headers past the entry cap: serve this
+		// response, but stop caching the resource.
+		c.removeLocked(e.key)
+		c.mu.Unlock()
+		if c.Store != nil {
+			c.Store.Delete(e.key)
+		}
+		return &cp
+	}
+	c.evictLocked()
 	var stored *CachedResponse
-	if c.Store != nil && e.persistable() {
+	if c.Store != nil && e.persistable() && c.entries[e.key] == e {
 		stored = e.toStored()
 	}
 	c.mu.Unlock()

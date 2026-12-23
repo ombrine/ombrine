@@ -1,0 +1,16 @@
+{
+  "title": "width: -webkit-fill-available and width: stretch on a flex item fill the container's content box (not max-content)",
+  "source": "dogfood reduction (linkedin.com guest header nav: .x{width:-webkit-fill-available;width:-moz-available})",
+  "width": 1100,
+  "probes": [
+    {
+      "layout": "#inner"
+    },
+    {
+      "layout": "#inner2"
+    },
+    {
+      "js": "[CSS.supports('width','-webkit-fill-available'), CSS.supports('width','stretch')]"
+    }
+  ]
+}

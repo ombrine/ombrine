@@ -18,6 +18,5 @@
       "js": "R.of"
     }
   ],
-  "known_failure": "webapi/engine: a script-created iframe's initial about:blank realm is incomplete (Array.of missing) and its document stays readyState 'loading'; browsers give a full realm and a complete initial document synchronously",
   "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
 }

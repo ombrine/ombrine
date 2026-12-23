@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>body overflow propagation when html/body are flex containers</title>
+<style>
+/* the react-native-web reset used by bsky.app (and similar SPA shells) */
+html { display: flex; height: 100%; min-height: 100%; }
+body { display: flex; flex: 1 0 auto; min-height: 100%; margin: 0; overflow-x: auto; overflow-y: scroll; }
+#root { display: flex; flex: 1 0 auto; min-height: 100%; }
+#app { display: flex; flex-direction: column; flex: 1 1 0%; }
+.feed { position: relative; }
+.post { height: 200px; margin: 8px; background: #e8eefc; border: 1px solid #99a; font: 16px sans-serif; padding: 8px; }
+</style></head>
+<body>
+<div id="root"><div id="app"><div class="feed" id="feed"></div></div></div>
+<script>
+var f = document.getElementById('feed');
+for (var i = 0; i < 40; i++) { var d = document.createElement('div'); d.className = 'post'; d.textContent = 'Post ' + i; f.appendChild(d); }
+window.R = {};
+R.docScrollHeight = document.documentElement.scrollHeight;
+R.bodyClientHeight = document.body.clientHeight;
+window.scrollTo(0, 3000);
+R.scrollYAfterScrollTo = window.scrollY;
+document.title = JSON.stringify(R);
+</script>
+</body></html>

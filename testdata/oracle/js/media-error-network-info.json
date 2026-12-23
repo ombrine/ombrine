@@ -1,0 +1,10 @@
+{
+  "title": "MediaError interface and navigator.connection (NetworkInformation) exist as in Chromium",
+  "source": "dogfood reduction (reddit: 'MediaError is not defined' breaks an async bundle; navigator.connection probed by 11 sites), rewritten",
+  "probes": [
+    {"js": "R.mediaError"},
+    {"js": "R.mediaErrorCtor"},
+    {"js": "R.mediaErrorGetter"},
+    {"js": "R.connection"}
+  ]
+}

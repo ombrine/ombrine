@@ -1,0 +1,8 @@
+{
+  "title": "<iframe scrolling=no> never shows scrollbars even when its content overflows",
+  "source": "dogfood reduction (reCAPTCHA checkbox iframe)",
+  "wait": "window.done === true",
+  "probes": [
+    {"pixels": true, "clip": [0, 0, 300, 74]}
+  ]
+}

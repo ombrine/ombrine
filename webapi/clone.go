@@ -2,7 +2,6 @@ package webapi
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"image"
 	"strings"
@@ -60,86 +59,103 @@ const (
 // check does); bigger ones a DataCloneError.
 const (
 	maxCloneDepth = 2000
-	maxCloneNodes = 1 << 22
 	maxCloneBytes = 512 << 20
 )
 
+var maxCloneNodes = 1 << 22 // a variable for tests
+
+// cloneHelperSrc is evaluated in every realm before page script runs
+// (newWindowCore), so it captures pristine intrinsics. The Go side picks
+// the helper from the object's brand (js.Object.Brand: its internal
+// slots), so nothing here probes types by throwing, and nothing trusts
+// properties page script can redefine (Symbol.toStringTag, own
+// "length"/"buffer" properties of views); lookup tables have no
+// prototype.
 const cloneHelperSrc = `(function(){
 "use strict";
-const OTS = Object.prototype.toString, AF = Array.from, keys = Object.keys, isArr = Array.isArray, isView = ArrayBuffer.isView;
-const dateTime = Date.prototype.getTime;
-const mapEntries = Map.prototype.entries, setValues = Set.prototype.values;
-const reSrc = Object.getOwnPropertyDescriptor(RegExp.prototype, "source").get;
-const reFlags = Object.getOwnPropertyDescriptor(RegExp.prototype, "flags").get;
-const mapSet = Map.prototype.set, setAdd = Set.prototype.add;
-const ctors = {Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array,
-  Float32Array, Float64Array, BigInt64Array, BigUint64Array, DataView};
+const O = Object, fcall = Function.prototype.call;
+const uc = (f) => fcall.bind(f); // uncurryThis: uc(f)(thisArg, ...args)
+const gopd = O.getOwnPropertyDescriptor, defProp = O.defineProperty, create = O.create;
+const getter = (proto, name) => { const d = gopd(proto, name); return d && d.get ? uc(d.get) : null; };
+const hasOwn = uc(O.prototype.hasOwnProperty);
+const AF = Array.from;
+const DateC = Date, RegExpC = RegExp, MapC = Map, SetC = Set, ArrayC = Array, ArrayBufferC = ArrayBuffer, U8 = Uint8Array, ErrorC = Error;
+const dateTime = uc(Date.prototype.getTime);
+const mapEntries = uc(Map.prototype.entries), setValues = uc(Set.prototype.values);
+const mapSet = uc(Map.prototype.set), setAdd = uc(Set.prototype.add);
+const reSrc = getter(RegExp.prototype, "source");
+const reFlagGetters = [["hasIndices", "d"], ["global", "g"], ["ignoreCase", "i"], ["multiline", "m"], ["dotAll", "s"],
+  ["unicode", "u"], ["unicodeSets", "v"], ["sticky", "y"]].map(([n, c]) => [getter(RegExp.prototype, n), c]).filter((x) => x[0]);
+const TA = O.getPrototypeOf(Uint8Array).prototype;
+const taName = getter(TA, Symbol.toStringTag), taBuf = getter(TA, "buffer"), taOff = getter(TA, "byteOffset"), taLen = getter(TA, "length");
+const taSet = uc(TA.set);
+const dvBuf = getter(DataView.prototype, "buffer"), dvOff = getter(DataView.prototype, "byteOffset"), dvLen = getter(DataView.prototype, "byteLength");
+const abLen = getter(ArrayBuffer.prototype, "byteLength");
+const abResizable = getter(ArrayBuffer.prototype, "resizable"), abMax = getter(ArrayBuffer.prototype, "maxByteLength");
+const ctors = create(null);
+for (const [n, c] of O.entries({Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array,
+  Float32Array, Float64Array, BigInt64Array, BigUint64Array, DataView})) ctors[n] = c;
 if (typeof Float16Array !== "undefined") ctors.Float16Array = Float16Array;
-const errs = {Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError};
-const hasOwn = Object.prototype.hasOwnProperty;
-const abResizable = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "resizable");
-const abMax = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, "maxByteLength");
-const brand = (f, v) => { try { f.call(v, {}); return true; } catch (e) { return false; } };
-const weakChecks = [WeakMap.prototype.has, WeakSet.prototype.has];
-if (typeof WeakRef !== "undefined") weakChecks.push(WeakRef.prototype.deref);
-const valueOfs = {"[object Boolean]": Boolean.prototype.valueOf, "[object Number]": Number.prototype.valueOf,
-  "[object String]": String.prototype.valueOf, "[object BigInt]": BigInt.prototype.valueOf};
+const errs = create(null);
+for (const [n, c] of O.entries({Error, EvalError, RangeError, ReferenceError, SyntaxError, TypeError, URIError})) errs[n] = c;
+const valueOfs = create(null);
+valueOfs.Boolean = uc(Boolean.prototype.valueOf); valueOfs.Number = uc(Number.prototype.valueOf);
+valueOfs.String = uc(String.prototype.valueOf); valueOfs.BigInt = uc(BigInt.prototype.valueOf);
 return {
-  info(v) {
-    const t = OTS.call(v);
-    if (typeof v === "function") return ["function"];
-    switch (t) {
-      case "[object Date]": return ["date", dateTime.call(v)];
-      case "[object RegExp]": return ["regexp", reSrc.call(v), reFlags.call(v)];
-      case "[object Map]": return ["map", AF(mapEntries.call(v))];
-      case "[object Set]": return ["set", AF(setValues.call(v))];
-      case "[object ArrayBuffer]": return ["buffer"];
-      case "[object Promise]": if (v instanceof Promise) return ["function"]; break;
-      case "[object SharedArrayBuffer]": return ["function"];
-      case "[object Error]": {
-        let name = v.name; if (!(name in errs)) name = "Error";
-        const msg = Object.prototype.hasOwnProperty.call(v, "message") ? String(v.message) : "";
-        const d = Object.getOwnPropertyDescriptor(v, "cause");
-        const r = ["error", name, msg, typeof v.stack === "string" ? v.stack : ""];
-        if (d && hasOwn.call(d, "value")) r.push(d.value);
-        return r;
-      }
-    }
-    for (const f of weakChecks) if (brand(f, v)) return ["function"];
-    if (t in valueOfs) return ["boxed", valueOfs[t].call(v)];
-    if (isView(v)) {
-      const name = t.slice(8, -1);
-      return ["view", name, v.buffer, v.byteOffset, name === "DataView" ? v.byteLength : v.length];
-    }
-    if (isArr(v)) return ["array", v.length, keys(v)];
-    return ["object", keys(v)];
+  date: (v) => dateTime(v),
+  regexp: (v) => { let f = ""; for (const [g, c] of reFlagGetters) if (g(v)) f += c; return [reSrc(v), f]; },
+  map: (v) => AF(mapEntries(v)),
+  set: (v) => AF(setValues(v)),
+  boxed: (v, kind) => valueOfs[kind](v),
+  view: (v) => {
+    const name = taName ? taName(v) : undefined;
+    if (name !== undefined) return [name, taBuf(v), taOff(v), taLen(v)];
+    return ["DataView", dvBuf(v), dvOff(v), dvLen(v)];
   },
-  makeDate: (t) => new Date(t),
-  makeRegExp: (s, f) => new RegExp(s, f),
-  makeMap: () => new Map(), mapSet: (m, k, v) => { mapSet.call(m, k, v); },
-  makeSet: () => new Set(), setAdd: (s, v) => { setAdd.call(s, v); },
-  makeError: (n, m, st, hc, c) => { const e = new (errs[n] || Error)(m); if (st) Object.defineProperty(e, "stack", {value: st, writable: true, configurable: true}); if (hc) Object.defineProperty(e, "cause", {value: c, writable: true, configurable: true}); return e; },
-  bufInfo: (b) => abResizable && abResizable.get.call(b) ? abMax.get.call(b) : -1,
-  makeResizable: (src, max) => { const b = new ArrayBuffer(src.byteLength, {maxByteLength: max}); new Uint8Array(b).set(new Uint8Array(src)); return b; },
-  makeView: (n, b, o, l) => new (ctors[n])(b, o, l),
-  makeBoxed: (v) => Object(v),
-  makeArray: (n) => new Array(n),
+  error: (v) => {
+    let name = v.name;
+    if (typeof name !== "string" || !hasOwn(errs, name)) name = "Error";
+    const md = gopd(v, "message");
+    const msg = md && hasOwn(md, "value") ? String(md.value) : "";
+    const d = gopd(v, "cause");
+    const st = v.stack;
+    const r = [name, msg, typeof st === "string" ? st : ""];
+    if (d && hasOwn(d, "value")) r.push(d.value);
+    return r;
+  },
+  makeDate: (t) => new DateC(t),
+  makeRegExp: (s, f) => new RegExpC(s, f),
+  makeMap: () => new MapC(), mapSet: (m, k, v) => { mapSet(m, k, v); },
+  makeSet: () => new SetC(), setAdd: (s, v) => { setAdd(s, v); },
+  makeError: (n, m, st, hc, c) => { const e = new (hasOwn(errs, n) ? errs[n] : ErrorC)(m); if (st) defProp(e, "stack", {value: st, writable: true, configurable: true}); if (hc) defProp(e, "cause", {value: c, writable: true, configurable: true}); return e; },
+  setCause: (e, c) => { defProp(e, "cause", {value: c, writable: true, configurable: true}); },
+  bufInfo: (b) => abResizable && abResizable(b) ? abMax(b) : -1,
+  makeResizable: (src, max) => { const b = new ArrayBufferC(abLen(src), {maxByteLength: max}); taSet(new U8(b), new U8(src)); return b; },
+  makeView: (n, b, o, l) => { if (!hasOwn(ctors, n)) throw new TypeError("bad view"); return new ctors[n](b, o, l); },
+  makeBoxed: (v) => O(v),
+  makeArray: (n) => new ArrayC(n),
 };
 })()`
 
-func (w *Window) cloneHelpers() *js.Object {
+// cloneHelpers returns the clone helpers of this realm. They are created
+// by newWindowCore; the lazy path is a fallback that reports a failure
+// as an error rather than panicking.
+func (w *Window) cloneHelpers() (*js.Object, error) {
 	if w.cloneH == nil {
 		v, err := w.rt.RunScript("webapi:clone", cloneHelperSrc)
-		if err != nil {
-			panic("webapi: clone helper: " + err.Error())
+		if err != nil || v.Object() == nil {
+			return nil, fmt.Errorf("webapi: clone helper: %v", err)
 		}
 		w.cloneH = v.Object()
 	}
-	return w.cloneH
+	return w.cloneH, nil
 }
 
 func (w *Window) cloneCall(name string, args ...js.Value) (js.Value, error) {
-	h := w.cloneHelpers()
+	h, err := w.cloneHelpers()
+	if err != nil {
+		return js.Undefined, err
+	}
 	f, err := h.Get(w.rt, name)
 	if err != nil {
 		return js.Undefined, err
@@ -173,16 +189,47 @@ type serState struct {
 	nodes int
 	bytes int64
 	ports []*portCore // transferred MessagePorts (messaging.go)
+	slab  []sval      // svals are allocated in blocks (cloning many small objects)
 }
 
+// newSval returns a zero sval of the serialization.
+func (st *serState) newSval(kind byte) *sval {
+	if len(st.slab) == 0 {
+		st.slab = make([]sval, 128)
+	}
+	s := &st.slab[0]
+	st.slab = st.slab[1:]
+	s.kind = kind
+	return s
+}
+
+// Shared leaf values: deserialization never mutates primitives.
+var (
+	svalUndefined = &sval{kind: svUndefined}
+	svalNull      = &sval{kind: svNull}
+	svalTrue      = &sval{kind: svBool, b: true}
+	svalFalse     = &sval{kind: svBool}
+)
+
+// charge counts one serialized value of n payload bytes.
 func (st *serState) charge(n int) error {
 	st.nodes++
-	st.bytes += int64(n) + 32
+	return st.addBytes(n + 32)
+}
+
+// addBytes counts n more bytes copied for the current value.
+func (st *serState) addBytes(n int) error {
+	st.bytes += int64(n)
 	if st.nodes > maxCloneNodes || st.bytes > maxCloneBytes {
 		return DOMErr("DataCloneError", "Data cannot be cloned, out of memory.")
 	}
 	return nil
 }
+
+// cloneSized is implemented by serialized platform object values
+// (RegisterCloneable) that hold big buffers: their size counts towards
+// the serialization bounds and the budget of a queued message.
+type cloneSized interface{ cloneBytes() int }
 
 // serialize implements StructuredSerialize.
 func (w *Window) serialize(v js.Value) (*sval, error) {
@@ -209,8 +256,10 @@ func (c *Call) transferList(v js.Value) []*js.Object {
 // message is a serialized message with its transferred MessagePorts
 // (StructuredSerializeWithTransfer). It is runtime independent.
 type message struct {
-	data  *sval
-	ports []*portCore // in transfer-list order: MessageEvent.ports
+	data   *sval
+	ports  []*portCore // in transfer-list order: MessageEvent.ports
+	bytes  int64       // approximate Go memory held by data
+	charge *netCharge  // network budget charge while queued on a port (messaging.go)
 }
 
 // serializeTransfer implements StructuredSerializeWithTransfer for
@@ -233,8 +282,17 @@ func (w *Window) serializeTransfer(v js.Value, transfer []*js.Object) (*sval, er
 func (w *Window) serializeMessage(v js.Value, transfer []*js.Object) (*message, error) {
 	st := &serState{memo: map[*js.Object]*sval{}}
 	var portObjs []*messagePort
+	var portIdx []int
 	var bitmaps []*imageBitmapHost
+	var bitmapIdx []int
 	for i, t := range transfer {
+		if bh, ok := t.Host().(*imageBitmapHost); ok && w.isClass(t, "ImageBitmap") {
+			for _, x := range bitmaps {
+				if x == bh {
+					return nil, DOMErr("DataCloneError", fmt.Sprintf("ImageBitmap at index %d is a duplicate of an earlier ImageBitmap.", i))
+				}
+			}
+		}
 		if _, ok := st.memo[t]; ok {
 			if _, isPort := t.Host().(*messagePort); isPort {
 				return nil, DOMErr("DataCloneError", fmt.Sprintf("Message port at index %d is a duplicate of an earlier port.", i))
@@ -247,6 +305,7 @@ func (w *Window) serializeMessage(v js.Value, transfer []*js.Object) (*message, 
 			}
 			st.memo[t] = &sval{kind: svPort, length: len(portObjs)}
 			portObjs = append(portObjs, mp)
+			portIdx = append(portIdx, i)
 			continue
 		}
 		if bh, ok := t.Host().(*imageBitmapHost); ok && w.isClass(t, "ImageBitmap") {
@@ -254,6 +313,7 @@ func (w *Window) serializeMessage(v js.Value, transfer []*js.Object) (*message, 
 				return nil, DOMErr("DataCloneError", fmt.Sprintf("ImageBitmap at index %d is detached.", i))
 			}
 			bitmaps = append(bitmaps, bh) // cloned, then closed (transfer)
+			bitmapIdx = append(bitmapIdx, i)
 			continue
 		}
 		if _, ok := t.ArrayBufferBytes(); ok {
@@ -270,7 +330,27 @@ func (w *Window) serializeMessage(v js.Value, transfer []*js.Object) (*message, 
 	if err != nil {
 		return nil, err
 	}
-	m := &message{data: s}
+	// Serialization ran page script (getters, proxies), which may have
+	// transferred, detached or closed a transferable meanwhile: such a
+	// transfer fails as a whole, before anything is detached.
+	for k, mp := range portObjs {
+		if mp.core == nil {
+			return nil, DOMErr("DataCloneError", fmt.Sprintf("Port at index %d is already neutered.", portIdx[k]))
+		}
+	}
+	for k, bh := range bitmaps {
+		if bh.closed {
+			return nil, DOMErr("DataCloneError", fmt.Sprintf("ImageBitmap at index %d is detached.", bitmapIdx[k]))
+		}
+	}
+	for i, t := range transfer {
+		if sv := st.memo[t]; sv != nil && sv.kind == svBuffer && sv.b {
+			if _, ok := t.ArrayBufferBytes(); !ok {
+				return nil, DOMErr("DataCloneError", fmt.Sprintf("ArrayBuffer at index %d is already detached.", i))
+			}
+		}
+	}
+	m := &message{data: s, bytes: st.bytes}
 	for _, bh := range bitmaps {
 		bh.closed = true
 		bh.img = image.NewRGBA(image.Rectangle{})
@@ -287,7 +367,9 @@ func (w *Window) serializeMessage(v js.Value, transfer []*js.Object) (*message, 
 		sv.bytes = data
 	}
 	for _, mp := range portObjs {
-		m.ports = append(m.ports, mp.detach())
+		if pc := mp.detach(); pc != nil {
+			m.ports = append(m.ports, pc)
+		}
 	}
 	return m, nil
 }
@@ -309,24 +391,36 @@ func (w *Window) ser(v js.Value, st *serState, depth int) (*sval, error) {
 	if depth > maxCloneDepth {
 		return nil, RangeErr("Maximum call stack size exceeded")
 	}
+	// every value counts towards the bounds, primitives and repeated
+	// references included (Map/Set entries, array elements)
+	if err := st.charge(0); err != nil {
+		return nil, err
+	}
 	switch {
 	case v.IsUndefined():
-		return &sval{kind: svUndefined}, nil
+		return svalUndefined, nil
 	case v.IsNull():
-		return &sval{kind: svNull}, nil
+		return svalNull, nil
 	case v.IsBool():
-		return &sval{kind: svBool, b: v.BoolValue()}, nil
+		if v.BoolValue() {
+			return svalTrue, nil
+		}
+		return svalFalse, nil
 	case v.IsNumber():
-		return &sval{kind: svNumber, f: v.Float()}, nil
+		s := st.newSval(svNumber)
+		s.f = v.Float()
+		return s, nil
 	case v.IsString():
 		s := v.StringValue()
-		if err := st.charge(len(s)); err != nil {
+		if err := st.addBytes(len(s)); err != nil {
 			return nil, err
 		}
-		return &sval{kind: svString, s: s}, nil
+		sv := st.newSval(svString)
+		sv.s = s
+		return sv, nil
 	case v.IsBigInt():
 		s, _ := w.rt.ToString(v)
-		if err := st.charge(len(s)); err != nil {
+		if err := st.addBytes(len(s)); err != nil {
 			return nil, err
 		}
 		return &sval{kind: svBigInt, s: s}, nil
@@ -339,9 +433,6 @@ func (w *Window) ser(v js.Value, st *serState, depth int) (*sval, error) {
 	}
 	if s, ok := st.memo[o]; ok {
 		return s, nil
-	}
-	if err := st.charge(0); err != nil {
-		return nil, err
 	}
 	if _, ok := o.ArrayBufferBytes(); ok {
 		b, ok := w.bufferSource(v)
@@ -370,6 +461,11 @@ func (w *Window) ser(v js.Value, st *serState, depth int) (*sval, error) {
 		}
 		for _, c := range w.cloneables {
 			if hv, ok := c.serialize(o); ok {
+				if sz, ok := hv.(cloneSized); ok {
+					if err := st.addBytes(sz.cloneBytes()); err != nil {
+						return nil, err
+					}
+				}
 				s := &sval{kind: svHost, host: hv}
 				st.memo[o] = s
 				return s, nil
@@ -384,84 +480,137 @@ func (w *Window) ser(v js.Value, st *serState, depth int) (*sval, error) {
 		}
 		return nil, dataCloneErr("Window object")
 	}
-	info, err := w.cloneCall("info", v)
-	if err != nil {
-		return nil, err
-	}
-	io := info.Object()
-	if io == nil {
-		return nil, dataCloneErr("#<Object>")
-	}
-	at := func(i int) js.Value { x, _ := io.Index(w.rt, i); return x }
-	kind := at(0).StringValue()
-	s := &sval{}
-	st.memo[o] = s
-	switch kind {
-	case "function":
+	// the kind of object comes from its internal slots (no script runs,
+	// nothing thrown: this is the hot path of every clone)
+	var kind string
+	switch b := o.Brand(); {
+	case o.IsFunction():
 		return nil, dataCloneErr("function")
+	case b == js.BrandOrdinary:
+		kind = "object"
+	case b == js.BrandArray:
+		kind = "array"
+	case b == js.BrandDate:
+		kind = "date"
+	case b == js.BrandRegExp:
+		kind = "regexp"
+	case b == js.BrandMap:
+		kind = "map"
+	case b == js.BrandSet:
+		kind = "set"
+	case b == js.BrandError:
+		kind = "error"
+	case b == js.BrandTypedArray, b == js.BrandDataView:
+		kind = "view"
+	case b == js.BrandBoolean, b == js.BrandNumber, b == js.BrandString, b == js.BrandBigInt:
+		kind = "boxed"
+	case b == js.BrandArrayBuffer:
+		// not readable above: detached
+		return nil, dataCloneErr("An ArrayBuffer is detached and")
+	case b == js.BrandProxy:
+		// a Proxy has no serializable internal slots; its traps never run
+		return nil, dataCloneErr("#<Object>")
+	default: // Symbol wrappers, WeakMap/WeakSet/WeakRef, Promise, generators...
+		name := "#<Object>"
+		if cn, err := w.rt.Call(w.helper("tag"), js.Undefined, v); err == nil {
+			name = strings.TrimSuffix(strings.TrimPrefix(cn.StringValue(), "[object "), "]")
+		}
+		return nil, dataCloneErr(name + " object")
+	}
+	s := st.newSval(0)
+	st.memo[o] = s
+	call := func(name string, args ...js.Value) (*js.Object, error) {
+		r, err := w.cloneCall(name, args...)
+		if err != nil {
+			return nil, err
+		}
+		ro := r.Object()
+		if ro == nil {
+			return nil, dataCloneErr("#<Object>")
+		}
+		return ro, nil
+	}
+	at := func(a *js.Object, i int) js.Value { x, _ := a.Index(w.rt, i); return x }
+	switch kind {
 	case "date":
-		s.kind, s.f = svDate, at(1).Float()
+		t, err := w.cloneCall("date", v)
+		if err != nil {
+			return nil, err
+		}
+		s.kind, s.f = svDate, t.Float()
 	case "regexp":
-		s.kind, s.s, s.s2 = svRegExp, at(1).StringValue(), at(2).StringValue()
+		io, err := call("regexp", v)
+		if err != nil {
+			return nil, err
+		}
+		s.kind, s.s, s.s2 = svRegExp, at(io, 0).StringValue(), at(io, 1).StringValue()
 		if err := st.charge(len(s.s)); err != nil {
 			return nil, err
 		}
 	case "boxed":
+		bk := map[js.Brand]string{js.BrandBoolean: "Boolean", js.BrandNumber: "Number", js.BrandString: "String", js.BrandBigInt: "BigInt"}[o.Brand()]
+		pv, err := w.cloneCall("boxed", v, js.String(bk))
+		if err != nil {
+			return nil, err
+		}
 		s.kind = svBoxed
-		inner, err := w.ser(at(1), st, depth+1)
+		inner, err := w.ser(pv, st, depth+1)
 		if err != nil {
 			return nil, err
 		}
 		s.vals = []*sval{inner}
 	case "error":
-		s.kind, s.s, s.s2, s.s3 = svError, at(1).StringValue(), at(2).StringValue(), at(3).StringValue()
+		io, err := call("error", v)
+		if err != nil {
+			return nil, err
+		}
+		s.kind, s.s, s.s2, s.s3 = svError, at(io, 0).StringValue(), at(io, 1).StringValue(), at(io, 2).StringValue()
 		if err := st.charge(len(s.s2) + len(s.s3)); err != nil {
 			return nil, err
 		}
-		if io.Len() > 4 { // own data property "cause"
-			c, err := w.ser(at(4), st, depth+1)
+		if io.Len() > 3 { // own data property "cause"
+			c, err := w.ser(at(io, 3), st, depth+1)
 			if err != nil {
 				return nil, err
 			}
 			s.vals = []*sval{c}
 		}
-	case "buffer":
-		// not readable above: detached
-		return nil, dataCloneErr("An ArrayBuffer is detached and")
 	case "view":
-		s.kind, s.s = svView, at(1).StringValue()
-		buf, err := w.ser(at(2), st, depth+1)
+		io, err := call("view", v)
+		if err != nil {
+			return nil, err
+		}
+		s.kind, s.s = svView, at(io, 0).StringValue()
+		buf, err := w.ser(at(io, 1), st, depth+1)
 		if err != nil {
 			return nil, err
 		}
 		s.buf = buf
-		s.off = int(at(3).Float())
-		s.length = int(at(4).Float())
+		s.off = int(at(io, 2).Float())
+		s.length = int(at(io, 3).Float())
 	case "map", "set":
+		arr, err := call(kind, v)
+		if err != nil {
+			return nil, err
+		}
 		if kind == "map" {
 			s.kind = svMap
 		} else {
 			s.kind = svSet
 		}
-		arr := at(1).Object()
-		if arr == nil {
-			break
-		}
 		n := arr.Len()
 		for i := 0; i < n; i++ {
-			e, _ := arr.Index(w.rt, i)
+			e := at(arr, i)
 			if kind == "map" {
 				eo := e.Object()
 				if eo == nil {
 					continue
 				}
-				k, _ := eo.Index(w.rt, 0)
-				val, _ := eo.Index(w.rt, 1)
-				ks, err := w.ser(k, st, depth+1)
+				ks, err := w.ser(at(eo, 0), st, depth+1)
 				if err != nil {
 					return nil, err
 				}
-				vs, err := w.ser(val, st, depth+1)
+				vs, err := w.ser(at(eo, 1), st, depth+1)
 				if err != nil {
 					return nil, err
 				}
@@ -475,29 +624,28 @@ func (w *Window) ser(v js.Value, st *serState, depth int) (*sval, error) {
 			}
 		}
 	case "array", "object":
-		var keysV js.Value
 		if kind == "array" {
 			s.kind = svArray
-			s.length = int(at(1).Float())
-			keysV = at(2)
+			s.length = o.Len()
 		} else {
 			s.kind = svObject
-			keysV = at(1)
 		}
-		ko := keysV.Object()
-		if ko == nil {
-			break
+		keys, err := o.EnumerableOwnKeys(w.rt) // own enumerable string keys (Object.keys)
+		if err != nil {
+			return nil, err
 		}
-		n := ko.Len()
-		for i := 0; i < n; i++ {
-			k, _ := ko.Index(w.rt, i)
-			ks := k.StringValue()
+		s.keys = make([]string, 0, len(keys))
+		s.vals = make([]*sval, 0, len(keys))
+		for _, k := range keys {
+			ks := k.String()
 			if err := st.charge(len(ks)); err != nil {
 				return nil, err
 			}
-			pv, err := o.Get(w.rt, ks)
-			if err != nil {
-				return nil, err
+			pv, ok := o.OwnDataValue(k)
+			if !ok { // a getter: [[Get]]
+				if pv, err = o.GetKey(w.rt, k); err != nil {
+					return nil, err
+				}
 			}
 			ps, err := w.ser(pv, st, depth+1)
 			if err != nil {
@@ -512,7 +660,7 @@ func (w *Window) ser(v js.Value, st *serState, depth int) (*sval, error) {
 
 // errDeserialize is a deserialization failure (a platform object this
 // realm cannot recreate): postMessage fires messageerror for it.
-var errDeserialize = errors.New("DataCloneError: the value cannot be deserialized in this realm")
+var errDeserialize = DOMErr("DataCloneError", "The value cannot be deserialized in this realm.")
 
 // deserialize implements StructuredDeserialize into this window's realm.
 func (w *Window) deserialize(s *sval) js.Value {
@@ -701,6 +849,11 @@ func (w *Window) installStructuredClone(cl *Class, iface string) {
 				c.TypeError("Failed to execute 'structuredClone' on '%s': The provided value is not of type 'StructuredSerializeOptions'.", iface)
 			}
 			transfer = c.transferList(c.Get(o, "transfer"))
+		}
+		if len(transfer) == 0 {
+			v, err := w.cloneDirect(c.Arg(0)) // clone_direct.go
+			c.Check(err)
+			return v
 		}
 		m, err := w.serializeMessage(c.Arg(0), transfer)
 		c.Check(err)

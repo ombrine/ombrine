@@ -14,6 +14,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"image"
 	"image/png"
 	"os"
 	"os/signal"
@@ -131,7 +132,7 @@ func runHeadless(target string, w, h int, dpr float64, out string, wait, timeout
 		},
 	}
 	p := engine.NewPage(cfg)
-	defer p.Close()
+	defer closeBounded(p)
 	p.Navigate(u)
 
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -154,6 +155,11 @@ func runHeadless(target string, w, h int, dpr float64, out string, wait, timeout
 		case <-ctx.Done():
 		}
 	}
+	if ctx.Err() != nil {
+		// -timeout (or ^C): stop the page even if a task is stuck (a
+		// long script, a huge restyle), then render what is there
+		p.Abandon()
+	}
 	code := 0
 	if dumpDOM {
 		var s string
@@ -168,7 +174,7 @@ func runHeadless(target string, w, h int, dpr float64, out string, wait, timeout
 	}
 	if out != "" {
 		var err error
-		img, err := p.Snapshot(full)
+		img, err := snapshotBounded(p, full, 10*time.Second)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "browser: screenshot failed:", err)
 			return 1
@@ -187,4 +193,39 @@ func runHeadless(target string, w, h int, dpr float64, out string, wait, timeout
 		}
 	}
 	return code
+}
+
+// closeBounded closes p, giving up after a few seconds: the event loop
+// can be stuck in host work that does not poll for interrupts, and the
+// process must still exit (-timeout).
+func closeBounded(p *engine.Page) {
+	done := make(chan struct{})
+	go func() {
+		p.Close()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		fmt.Fprintln(os.Stderr, "browser: page did not shut down; exiting anyway")
+	}
+}
+
+// snapshotBounded is p.Snapshot giving up after d.
+func snapshotBounded(p *engine.Page, full bool, d time.Duration) (*image.RGBA, error) {
+	type res struct {
+		img *image.RGBA
+		err error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		img, err := p.Snapshot(full)
+		ch <- res{img, err}
+	}()
+	select {
+	case r := <-ch:
+		return r.img, r.err
+	case <-time.After(d):
+		return nil, context.DeadlineExceeded
+	}
 }

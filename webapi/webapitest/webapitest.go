@@ -77,6 +77,7 @@ type Host struct {
 	HistoryGos  []int
 	PushStates  []PushStateCall
 	Renders     int
+	Layouts     int // layout passes run by Layout (cache misses)
 	Dialogs     []string
 	DialogFunc  func(kind, msg, def string) (string, bool)
 	Images      map[*dom.Node]image.Image
@@ -94,6 +95,13 @@ type Host struct {
 	// Frame updates it.
 	Anim       *anim.Timeline
 	animEvents []anim.Event
+	// Clipboard is the system clipboard (webapi.ClipboardHost);
+	// Activation is the document's transient user activation
+	// (webapi.UserActivationHost); ClipboardRead is the clipboard-read
+	// permission state ("" = denied; webapi.ClipboardReadPermitter).
+	Clipboard     string
+	Activation    bool
+	ClipboardRead string
 	// EchoConsole prints console output to the test log.
 	T testing.TB
 
@@ -246,6 +254,7 @@ func (h *Host) Layout() *layout.Tree {
 		return h.tree
 	}
 	prov := provider{h}
+	h.Layouts++
 	h.tree = layout.Layout(h.Doc, h.Res, prov, layout.Viewport{W: h.VW, H: h.VH, DPR: h.DPR})
 	h.treeVer, h.treeVW, h.treeVH = h.Doc.Version, h.VW, h.VH
 	return h.tree
@@ -310,6 +319,11 @@ func (h *Host) PostTask(source string, fn func()) {
 }
 
 func (h *Host) ImageFor(n *dom.Node) image.Image { return h.Images[n] }
+
+func (h *Host) WriteClipboard(s string) error   { h.Clipboard = s; return nil }
+func (h *Host) ReadClipboard() (string, error)  { return h.Clipboard, nil }
+func (h *Host) HasTransientActivation() bool    { return h.Activation }
+func (h *Host) ClipboardReadPermission() string { return h.ClipboardRead }
 
 // ImageOriginClean implements webapi.ImageProvenancer from CleanImages.
 func (h *Host) ImageOriginClean(n *dom.Node) (clean, known bool) {

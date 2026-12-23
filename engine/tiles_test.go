@@ -197,8 +197,9 @@ func TestTileCacheReuse(t *testing.T) {
 		st = p.tiles.stats
 		d.Document().GetElementByID("p0").SetAttribute("style", "color:red")
 		tileStep(t, d, "mutation", true)
-		if n := p.tiles.stats.bandsPainted - st.bandsPainted; n < 1 || n > 2 {
-			t.Errorf("local mutation repainted %d bands, want 1-2", n)
+		// (a band whose items changed is repainted in part: a region)
+		if n := p.tiles.stats.bandsPainted + p.tiles.stats.regionsPainted - st.bandsPainted - st.regionsPainted; n < 1 || n > 2 {
+			t.Errorf("local mutation repainted %d bands or regions, want 1-2", n)
 		}
 	})
 }

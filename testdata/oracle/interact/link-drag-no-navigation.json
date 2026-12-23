@@ -1,0 +1,48 @@
+{
+  "title": "Press-drag-release on a link neither clicks nor follows it",
+  "source": "dogfood news: aljazeera.com GUI session, dragging across a headline to select text opened the article, rewritten",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "down",
+      "sel": "#l",
+      "at": [
+        20,
+        20
+      ]
+    },
+    {
+      "do": "move",
+      "sel": "#l",
+      "at": [
+        60,
+        20
+      ]
+    },
+    {
+      "do": "move",
+      "sel": "#l",
+      "at": [
+        200,
+        20
+      ]
+    },
+    {
+      "do": "up",
+      "sel": "#l",
+      "at": [
+        200,
+        20
+      ]
+    },
+    {
+      "do": "wait",
+      "ms": 100
+    }
+  ],
+  "probes": [
+    {
+      "js": "[location.hash, clicks]"
+    }
+  ]
+}

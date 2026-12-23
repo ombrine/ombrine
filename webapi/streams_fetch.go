@@ -12,6 +12,9 @@ package webapi
 // (streamOnly) until it is read.
 
 import (
+	"runtime"
+	"sync/atomic"
+
 	"browser/js"
 )
 
@@ -157,6 +160,10 @@ func (w *Window) consumeStreamBody(b *body, h *headers, kind string) js.Value {
 	}
 	d := st.newDeferred()
 	st.readAllBytes(s, func(data []byte) {
+		if kind == "blob" {
+			// the Blob keeps the bytes outside the JS heap
+			w.netBudget().chargeBuf(data, true)
+		}
 		v, err := w.bodyValue(data, h, kind)
 		if err != nil {
 			d.reject(st.thrown(err))
@@ -167,20 +174,49 @@ func (w *Window) consumeStreamBody(b *body, h *headers, kind string) js.Value {
 	return d.p.Value()
 }
 
+// growCharge charges a growing Go buffer to a page's network budget.
+type growCharge struct {
+	b *netBudget
+	n atomic.Int64
+}
+
+func (g *growCharge) grow(k int64) bool {
+	if !g.b.tryCharge(k) {
+		return false
+	}
+	g.n.Add(k)
+	return true
+}
+
+func (g *growCharge) release() { g.b.uncharge(g.n.Swap(0)) }
+
+// streamBuf holds the bytes collected by readAllBytes.
+type streamBuf struct{ out []byte }
+
 // readAllBytes reads s to the end with a default reader, collecting the
-// bytes of its Uint8Array chunks (at most MaxBlobSize).
+// bytes of its Uint8Array chunks (at most MaxBlobSize). The buffer is Go
+// memory outside the JS heap: it is charged to the page's network budget
+// while it grows (a body that does not fit fails), until done receives it
+// or the read fails (or the read is abandoned and the buffer is garbage).
 func (st *streamsRT) readAllBytes(s *readableStream, done func([]byte), fail func(js.Value)) {
 	reader, err := st.acquireDefaultReader(s)
 	if err != nil {
 		fail(st.thrown(err))
 		return
 	}
-	var out []byte
+	buf := &streamBuf{}
+	g := &growCharge{b: st.w.netBudget()}
+	runtime.AddCleanup(buf, (*growCharge).release, g)
 	var step func()
+	failed := func(e js.Value) {
+		buf.out = nil
+		g.release()
+		fail(e)
+	}
 	stop := func(e js.Value) {
 		st.rsCancel(s, e)
 		st.defaultReaderRelease(reader)
-		fail(e)
+		failed(e)
 	}
 	step = func() {
 		st.defaultReaderRead(reader, &readRequest{
@@ -200,16 +236,33 @@ func (st *streamsRT) readAllBytes(s *readableStream, done func([]byte), fail fun
 					stop(st.typeError("Body stream chunks must be Uint8Arrays"))
 					return
 				}
-				if len(out)+len(b) > MaxBlobSize {
+				out := buf.out
+				need := len(out) + len(b)
+				if need > MaxBlobSize {
 					stop(st.rangeError("Body exceeds the size limit"))
 					return
 				}
-				out = append(out, b...)
+				if need > cap(out) {
+					nc := min(max(need, 2*cap(out), 4096), MaxBlobSize)
+					if !g.grow(int64(nc - cap(out))) {
+						stop(st.rangeError("Body exceeds the network buffer budget of the page"))
+						return
+					}
+					grown := make([]byte, len(out), nc)
+					copy(grown, out)
+					out = grown
+				}
+				buf.out = append(out, b...)
 				// continue in a microtask, as the spec's read loop does
 				st.microtask(step)
 			},
-			close: func() { done(out) },
-			err:   fail,
+			close: func() {
+				out := buf.out
+				buf.out = nil
+				g.release()
+				done(out)
+			},
+			err: failed,
 		})
 	}
 	step()

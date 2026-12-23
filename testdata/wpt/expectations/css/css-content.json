@@ -1,0 +1,99 @@
+{
+ "comment": "WPT expectations for css/css-content/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/css-content/parsing/content-computed.html": {
+   "fail": [
+    "Property content value 'conic-gradient(from 1.5708rad, red 0deg, blue calc(180deg - 10deg))'",
+    "Property content value 'counter(counter-name, symbols(\"a\")) / \"alt text\"'",
+    "Property content value 'counter(counter-name, symbols(\"a\"))'",
+    "Property content value 'counter(counter-name, symbols(cyclic \"a\")) / \"alt text\"'",
+    "Property content value 'counter(counter-name, symbols(cyclic \"a\"))'",
+    "Property content value 'counter(counter-name, symbols(numeric \"a\" \"b\")) / \"alt text\"'",
+    "Property content value 'counter(counter-name, symbols(numeric \"a\" \"b\"))'",
+    "Property content value 'counter(counter-name, symbols(symbolic \"a\")) / \"alt text\"'",
+    "Property content value 'counter(counter-name, symbols(symbolic \"a\"))'",
+    "Property content value 'counters(counter-name, \".\", symbols(fixed \"a\")) / \"alt text\"'",
+    "Property content value 'counters(counter-name, \".\", symbols(fixed \"a\"))'",
+    "Property content value 'open-quote \"hello\" \"world\" close-quote / \"alt text\"'",
+    "Property content value 'open-quote \"hello\" \"world\" close-quote'"
+   ]
+  },
+  "/css/css-content/parsing/content-invalid.html": {
+   "fail_others": true,
+   "pass": [
+    "e.style['content'] = \"\\\"(\\\" counters(counter-name, \\\".\\\", counter-style) \\\")\\\" / url(\\\"https://www.example.com/picture.svg\\\")\" should not set the property value",
+    "e.style['content'] = \"\\\"hello\\\" / url(\\\"https://www.example.com/picture.svg\\\")\" should not set the property value",
+    "e.style['content'] = \"\\\"hello\\\" \\\"world\\\" / url(\\\"https://www.example.com/picture.svg\\\")\" should not set the property value",
+    "e.style['content'] = \"attr() / \\\"alt text\\\"\" should not set the property value",
+    "e.style['content'] = \"attr()\" should not set the property value",
+    "e.style['content'] = \"close-quote / url(\\\"https://www.example.com/picture.svg\\\")\" should not set the property value",
+    "e.style['content'] = \"counter() / \\\"alt text\\\"\" should not set the property value",
+    "e.style['content'] = \"counter()\" should not set the property value",
+    "e.style['content'] = \"counter(counter-name) / url(\\\"https://www.example.com/picture.svg\\\")\" should not set the property value",
+    "e.style['content'] = \"counter(counter-name) \\\"potato\\\" / url(\\\"https://www.example.com/picture.svg\\\")\" should not set the property value",
+    "e.style['content'] = \"counter(counter-name, counter-style) / url(\\\"https://www.example.com/picture.svg\\\")\" should not set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(additive \\\"a\\\" \\\"b\\\")) / \\\"alt text\\\"\" should not set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(additive \\\"a\\\" \\\"b\\\"))\" should not set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(alphabetic \\\"a\\\")) / \\\"alt text\\\"\" should not set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(alphabetic \\\"a\\\"))\" should not set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(numeric \\\"a\\\")) / \\\"alt text\\\"\" should not set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(numeric \\\"a\\\"))\" should not set the property value",
+    "e.style['content'] = \"counters(counter-name) / \\\"alt text\\\"\" should not set the property value",
+    "e.style['content'] = \"counters(counter-name)\" should not set the property value",
+    "e.style['content'] = \"counters(counter-name, \\\".\\\") / url(\\\"https://www.example.com/picture.svg\\\")\" should not set the property value",
+    "e.style['content'] = \"counters(counter-name, \\\".\\\") \\\"potato\\\" / url(\\\"https://www.example.com/picture.svg\\\")\" should not set the property value",
+    "e.style['content'] = \"counters(counter-name, \\\".\\\", counter-style) / url(\\\"https://www.example.com/picture.svg\\\")\" should not set the property value",
+    "e.style['content'] = \"no-close-quote / url(\\\"https://www.example.com/picture.svg\\\")\" should not set the property value",
+    "e.style['content'] = \"no-open-quote / url(\\\"https://www.example.com/picture.svg\\\")\" should not set the property value",
+    "e.style['content'] = \"open-quote / url(\\\"https://www.example.com/picture.svg\\\")\" should not set the property value",
+    "e.style['content'] = \"open-quote \\\"hello\\\" \\\"world\\\" close-quote / url(\\\"https://www.example.com/picture.svg\\\")\" should not set the property value",
+    "e.style['content'] = \"url(\\\"https://www.example.com/picture.svg\\\") / url(\\\"https://www.example.com/picture.svg\\\")\" should not set the property value",
+    "e.style['content'] = \"url(\\\"https://www.example.com/picture.svg\\\") \\\"hello\\\" / url(\\\"https://www.example.com/picture.svg\\\")\" should not set the property value"
+   ]
+  },
+  "/css/css-content/parsing/content-valid.html": {
+   "fail": [
+    "e.style['content'] = \"counter(counter-name, DECIMAL) / \\\"alt text\\\"\" should set the property value",
+    "e.style['content'] = \"counter(counter-name, DECIMAL)\" should set the property value",
+    "e.style['content'] = \"counter(counter-name, dECiMaL) / \\\"alt text\\\"\" should set the property value",
+    "e.style['content'] = \"counter(counter-name, dECiMaL)\" should set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(\\\"a\\\")) / \\\"alt text\\\"\" should set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(\\\"a\\\"))\" should set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(alphabetic \\\"a\\\" \\\"b\\\")) / \\\"alt text\\\"\" should set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(alphabetic \\\"a\\\" \\\"b\\\"))\" should set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(cyclic \\\"a\\\")) / \\\"alt text\\\"\" should set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(cyclic \\\"a\\\"))\" should set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(fixed \\\"a\\\")) / \\\"alt text\\\"\" should set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(fixed \\\"a\\\"))\" should set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(numeric \\\"a\\\" \\\"b\\\")) / \\\"alt text\\\"\" should set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(numeric \\\"a\\\" \\\"b\\\"))\" should set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(symbolic \\\"a\\\")) / \\\"alt text\\\"\" should set the property value",
+    "e.style['content'] = \"counter(counter-name, symbols(symbolic \\\"a\\\"))\" should set the property value",
+    "e.style['content'] = \"counters(counter-name, \\\".\\\", DECIMAL) / \\\"alt text\\\"\" should set the property value",
+    "e.style['content'] = \"counters(counter-name, \\\".\\\", DECIMAL)\" should set the property value",
+    "e.style['content'] = \"counters(counter-name, \\\".\\\", dECiMaL) / \\\"alt text\\\"\" should set the property value",
+    "e.style['content'] = \"counters(counter-name, \\\".\\\", dECiMaL)\" should set the property value",
+    "e.style['content'] = \"counters(counter-name, \\\".\\\", symbols(\\\"a\\\")) / \\\"alt text\\\"\" should set the property value",
+    "e.style['content'] = \"counters(counter-name, \\\".\\\", symbols(\\\"a\\\"))\" should set the property value",
+    "e.style['content'] = \"counters(counter-name, \\\".\\\", symbols(cyclic \\\"a\\\" \\\"b\\\")) / \\\"alt text\\\"\" should set the property value",
+    "e.style['content'] = \"counters(counter-name, \\\".\\\", symbols(cyclic \\\"a\\\" \\\"b\\\"))\" should set the property value",
+    "e.style['content'] = \"counters(counter-name, \\\".\\\", symbols(numeric \\\"a\\\" \\\"b\\\")) / \\\"alt text\\\"\" should set the property value",
+    "e.style['content'] = \"counters(counter-name, \\\".\\\", symbols(numeric \\\"a\\\" \\\"b\\\"))\" should set the property value"
+   ]
+  },
+  "/css/css-content/parsing/quotes-computed.html": {
+   "fail": [
+    "Property quotes value 'Match-Parent'",
+    "Property quotes value 'match-parent'"
+   ]
+  },
+  "/css/css-content/parsing/quotes-valid.html": {
+   "fail": [
+    "e.style['quotes'] = \"Auto\" should set the property value",
+    "e.style['quotes'] = \"Match-Parent\" should set the property value",
+    "e.style['quotes'] = \"NONE\" should set the property value"
+   ]
+  }
+ }
+}

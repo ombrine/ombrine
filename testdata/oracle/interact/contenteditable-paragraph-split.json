@@ -1,0 +1,54 @@
+{
+  "title": "Enter in the middle of a paragraph splits it in two paragraphs; Shift+Enter inserts a line break",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "click",
+      "sel": "#p",
+      "at": [
+        300,
+        10
+      ]
+    },
+    {
+      "do": "key",
+      "key": "Home"
+    },
+    {
+      "do": "key",
+      "key": "ArrowRight"
+    },
+    {
+      "do": "key",
+      "key": "ArrowRight"
+    },
+    {
+      "do": "key",
+      "key": "Enter"
+    },
+    {
+      "do": "type",
+      "text": "x"
+    },
+    {
+      "do": "key",
+      "key": "Enter",
+      "mods": [
+        "Shift"
+      ]
+    },
+    {
+      "do": "type",
+      "text": "y"
+    }
+  ],
+  "probes": [
+    {
+      "js": "ed.innerHTML.replace(/ id=\"p\"/g,'').replace(/ style=\"[^\"]*\"/g,'')"
+    },
+    {
+      "js": "ed.innerText"
+    }
+  ]
+}

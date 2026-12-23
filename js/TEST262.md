@@ -30,8 +30,9 @@ Treat the checkout as untrusted data. The module loader is confined to the
 - **Async tests.** `async` tests must print `Test262:AsyncTestComplete`.
 - **Negative tests.** These must throw the expected error constructor. The
   `parse` phase requires a `*js.SyntaxError` from compilation.
-- **`$262`.** It provides `global`, `gc`, `detachArrayBuffer` and
-  `evalScript`. There is no `createRealm` and no `agent`.
+- **`$262`.** It provides `global`, `gc`, `detachArrayBuffer`,
+  `evalScript` and `IsHTMLDDA` (an `[[IsHTMLDDA]]` object, like
+  `document.all`). There is no `createRealm` and no `agent`.
 - **Skipped tests.** Tests whose `features` include an entry below are
   skipped, and so are tests flagged `CanBlockIsTrue`.
 
@@ -41,10 +42,9 @@ Treat the checkout as untrusted data. The module loader is confined to the
 | Temporal, ShadowRealm, decorators, explicit-resource-management | not implemented |
 | json-modules, import-defer, source-phase-imports(-module-source) | not implemented |
 | iterator-chunking, iterator-includes, Iterator.prototype.join, iterator-sequencing, joint-iteration, await-dictionary, upsert | proposals, not implemented |
-| Math.sumPrecise, uint8array-base64, immutable-arraybuffer, legacy-regexp, nonextensible-applies-to-private | not implemented |
+| Math.sumPrecise, uint8array-base64, immutable-arraybuffer, nonextensible-applies-to-private | not implemented |
 | Intl.Era-monthcode, Intl.Locale-info, canonical-tz | Intl gaps (see TODO.md) |
 | cross-realm | runner has no `$262.createRealm` |
-| IsHTMLDDA | host-defined |
 | tail-call-optimization | no proper tail calls (like V8) |
 | caller | non-standard `Function.prototype.caller` (implementation-defined) |
 

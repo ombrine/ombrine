@@ -937,6 +937,7 @@ type lineBreaker struct {
 	first      bool
 	open       []int // item indices of inline boxes open at the current line start
 	deferred   []int
+	flPlaced   map[int]bool // float items placed from a line that later moved down
 	lines      []*lineBox
 	afterBreak bool // the previous line ended at a forced break
 	// outside list marker extent around the first line's baseline
@@ -1109,6 +1110,7 @@ func (l *lctx) runLinesBreakAt(root *Box, f *bfc, bx, by, cbH float64, pos int, 
 func (l *lctx) runLines(root *Box, f *bfc, bx, by, cbH float64, first ...*css.ComputedStyle) *lineBreaker {
 	d := root.ifc
 	lb := &lineBreaker{l: l, root: root, d: d, f: f, bx: bx, by: by, cx: root.contentX(), cy: root.contentY(), cw: root.contentW(), cbH: cbH, first: true}
+	l.clampStartIFC(root)
 	lb.strut = l.font(root.Style)
 	lb.strutH = l.lineHeight(root.Style, lb.strut)
 	if len(first) > 0 {
@@ -1247,6 +1249,8 @@ func (lb *lineBreaker) run() {
 		hasContent := false
 		forced := false
 		mandatory := false
+		i0, off0, nDef := i, off, len(lb.deferred) // to retry the line lower
+		shifted := false
 		for i < len(items) {
 			if items[i].kind == itBlock {
 				forced = true
@@ -1260,9 +1264,38 @@ func (lb *lineBreaker) run() {
 				segParts = []part{{it: i, from: items[i].start, to: items[i].end}}
 				ni, noff = i+1, items[i].end
 			}
+			if !hasContent && len(segFloats) > 0 && lw-trail <= eps {
+				// floats at the very start of the line are placed before
+				// the content after them is fitted into what they leave
+				for _, fi := range segFloats {
+					if lb.flPlaced[fi] {
+						continue
+					}
+					if lb.widthBefore(segParts, fi) > eps {
+						break
+					}
+					lb.placeFloatInline(fi, 0, avail)
+					lb.markPlaced(fi)
+					left, right = lb.lineSpace(lb.y, lb.strutH)
+					avail = right - left - ind
+				}
+			}
 			fits := lw+segW-segTrail <= avail+eps
 			if hasContent && !fits {
 				break
+			}
+			if !hasContent && !fits && (left > eps || right < lb.cw-eps) && !(segContent && lb.canBreakWord(segParts)) {
+				// CSS 2.1 §9.5: a line shortened by floats that cannot
+				// hold its first content moves down to the next float
+				// edge, until the content fits or no floats are left.
+				// Floats already placed from this line stay placed.
+				if ny := lb.f.nextEdge(lb.by + lb.cy + lb.y); !math.IsInf(ny, 1) && ny-lb.by-lb.cy > lb.y {
+					lb.y = ny - lb.by - lb.cy
+					i, off = i0, off0
+					lb.deferred = lb.deferred[:nDef]
+					shifted = true
+					break
+				}
 			}
 			if !hasContent && !fits && segContent && lb.canBreakWord(segParts) {
 				// emergency break inside the word
@@ -1288,10 +1321,14 @@ func (lb *lineBreaker) run() {
 			i, off = ni, noff
 			// floats in this segment
 			for _, fi := range segFloats {
+				if lb.flPlaced[fi] {
+					continue
+				}
 				// the content before the float decides whether it fits on
 				// this line, not content after it in the same segment
 				fit := lb.placeFloatInline(fi, math.Min(lw-trail, lw0+lb.widthBefore(segParts, fi)), avail)
 				if fit {
+					lb.markPlaced(fi)
 					left, right = lb.lineSpace(lb.y, lb.strutH)
 					avail = right - left - ind
 				}
@@ -1305,6 +1342,9 @@ func (lb *lineBreaker) run() {
 				off = items[i].start
 			}
 		}
+		if shifted {
+			continue
+		}
 		lb.finish(parts, left, ind, avail, forced || i >= len(items), hasContent)
 		lb.first = false
 		lb.afterBreak = mandatory
@@ -1313,6 +1353,15 @@ func (lb *lineBreaker) run() {
 		}
 		lb.deferred = lb.deferred[:0]
 	}
+}
+
+// markPlaced records that float item fi has been placed, so that a line
+// retried lower (moved below floats) does not place it again.
+func (lb *lineBreaker) markPlaced(fi int) {
+	if lb.flPlaced == nil {
+		lb.flPlaced = map[int]bool{}
+	}
+	lb.flPlaced[fi] = true
 }
 
 // widthBefore returns the advance of the parts of ps before the part of

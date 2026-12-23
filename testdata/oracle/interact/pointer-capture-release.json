@@ -1,0 +1,47 @@
+{
+  "title": "releasePointerCapture in a pointermove handler fires lostpointercapture before the next event, which goes to the element under the pointer; an unknown pointer id throws NotFoundError",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "down",
+      "sel": "#a"
+    },
+    {
+      "do": "move",
+      "sel": "#a",
+      "at": [
+        60,
+        60
+      ]
+    },
+    {
+      "do": "move",
+      "sel": "#b"
+    },
+    {
+      "do": "move",
+      "sel": "#b",
+      "at": [
+        60,
+        60
+      ]
+    },
+    {
+      "do": "up",
+      "sel": "#b",
+      "at": [
+        60,
+        60
+      ]
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    },
+    {
+      "js": "err"
+    }
+  ]
+}

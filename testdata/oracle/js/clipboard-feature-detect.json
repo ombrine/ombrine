@@ -1,0 +1,16 @@
+{
+  "title": "navigator.clipboard, ClipboardItem, DataTransfer, execCommand copy support and navigator.permissions are exposed (docs sites render Copy buttons)",
+  "source": "dogfood reduction (learn.microsoft.com code blocks render no Copy button without the clipboard API), rewritten",
+  "wait": "window.done===true",
+  "probes": [
+    {"js": "R.shape"},
+    {"js": "R.item"},
+    {"js": "R.itemEmpty"},
+    {"js": "R.queryCommand"},
+    {"js": "R.execNoActivation"},
+    {"js": "R.dataTransfer"},
+    {"js": "R.permissions"},
+    {"js": "R.button"},
+    {"js": "R.async"}
+  ]
+}

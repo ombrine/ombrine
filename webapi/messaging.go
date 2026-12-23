@@ -28,6 +28,7 @@ package webapi
 
 import (
 	"net"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -55,6 +56,9 @@ type msgState struct {
 	wmu  sync.Mutex      // guards workers
 	wks  []*workerHandle // live dedicated workers created by this agent
 	grp  *workerGroup    // the page's worker budget (worker.go)
+	// ports owned by this agent (msgMu): closed with it, so that their
+	// entangled peers in other agents stop referencing it
+	ports map[*portCore]struct{}
 }
 
 // msgDead reports whether messages to w must be dropped (goroutine-safe).
@@ -80,7 +84,22 @@ func entangle(a, b *portCore) { a.peer, b.peer = b, a }
 // post queues m on the entangled port (any goroutine). An undeliverable
 // message is dropped (its ports closed); so is a message transferring
 // the target port itself (the channel is lost, as in HTML).
-func (pc *portCore) post(m *message) {
+//
+// A queued message is Go memory outside every JS heap: its serialized
+// size is charged to the sender's page network budget nb until it is
+// delivered or dropped. A message that does not fit is dropped too;
+// post then returns false.
+func (pc *portCore) post(m *message, nb *netBudget) bool {
+	if nb != nil && m.bytes > 0 {
+		if !nb.tryCharge(m.bytes) {
+			m.discard()
+			return false
+		}
+		c := &netCharge{b: nb, n: m.bytes}
+		m.charge = c
+		// a message lost with an unreachable port returns its bytes too
+		runtime.AddCleanup(m, func(c *netCharge) { c.release() }, c)
+	}
 	msgMu.Lock()
 	t := pc.peer
 	ok := !pc.closed && t != nil && !t.closed && len(t.queue) < maxPortQueue &&
@@ -93,11 +112,12 @@ func (pc *portCore) post(m *message) {
 	if !ok {
 		msgMu.Unlock()
 		m.discard()
-		return
+		return true
 	}
 	t.queue = append(t.queue, m)
 	t.scheduleLocked()
 	msgMu.Unlock()
+	return true
 }
 
 // scheduleLocked posts one delivery task per queued message not yet
@@ -131,6 +151,7 @@ func (pc *portCore) deliverOne(owner *Window, gen uint64) {
 	pc.queue = pc.queue[1:]
 	t := pc.target
 	msgMu.Unlock()
+	m.release() // deserialized into the receiver's JS heap from here on
 	owner.deliverMessage(t, m, "", js.Null)
 }
 
@@ -145,14 +166,32 @@ func (pc *portCore) enable() {
 }
 
 // setOwner gives the core to w (adoption after a transfer, or a worker's
-// inside port). The queue stays disabled until enable.
+// inside port; nil while in transit). The queue stays disabled until
+// enable. A port adopted by an agent that is closing is closed.
 func (pc *portCore) setOwner(w *Window, target dom.EventTarget) {
+	if pc == nil {
+		return
+	}
 	msgMu.Lock()
+	if o := pc.owner; o != nil && o.msg != nil {
+		delete(o.msg.ports, pc)
+	}
 	pc.owner, pc.target = w, target
 	pc.gen++
 	pc.scheduled = 0
 	pc.enabled = false
+	dead := false
+	if w != nil && w.msg != nil && !pc.closed {
+		if w.msg.ports == nil {
+			w.msg.ports = map[*portCore]struct{}{}
+		}
+		w.msg.ports[pc] = struct{}{}
+		dead = w.msg.dead.Load() // closeMessaging may have run already
+	}
 	msgMu.Unlock()
+	if dead {
+		pc.close()
+	}
 }
 
 // close disentangles the port and drops its queue.
@@ -168,6 +207,7 @@ func closePorts(ps []*portCore) {
 			continue
 		}
 		msgMu.Lock()
+		var dropped []*message
 		if !pc.closed {
 			pc.closed = true
 			if p := pc.peer; p != nil {
@@ -178,15 +218,30 @@ func closePorts(ps []*portCore) {
 				ps = append(ps, m.ports...)
 				m.ports = nil
 			}
+			dropped = pc.queue
 			pc.queue = nil
+			if o := pc.owner; o != nil && o.msg != nil {
+				delete(o.msg.ports, pc)
+			}
 		}
 		msgMu.Unlock()
+		for _, m := range dropped {
+			m.release()
+		}
+	}
+}
+
+// release returns the network budget charge of a queued message.
+func (m *message) release() {
+	if m != nil {
+		m.charge.release()
 	}
 }
 
 // discard drops an undeliverable message: its transferred ports are
 // closed, so their entangled peers stop queueing for them.
 func (m *message) discard() {
+	m.release()
 	if m == nil || len(m.ports) == 0 {
 		return
 	}
@@ -234,9 +289,13 @@ func (w *Window) newPortObject(pc *portCore) *messagePort {
 	return mp
 }
 
-// detach transfers the port out of this realm and returns its core.
+// detach transfers the port out of this realm and returns its core (nil
+// if it was already detached).
 func (mp *messagePort) detach() *portCore {
 	pc := mp.core
+	if pc == nil {
+		return nil
+	}
 	mp.core = nil
 	pc.setOwner(nil, nil)
 	return pc
@@ -247,6 +306,14 @@ func (w *Window) adoptPort(pc *portCore) js.Value {
 	mp := w.newPortObject(pc)
 	pc.setOwner(w, mp)
 	return mp.JSObject().Value()
+}
+
+// postOn posts m on pc for w (MessagePort, Worker and worker global
+// postMessage), warning when the page's budget made it drop the message.
+func (w *Window) postOn(pc *portCore, m *message) {
+	if !pc.post(m, w.netBudget()) {
+		w.consoleOut("warn", "postMessage: the message was dropped: too much data is waiting to be received (the page's message buffer budget is exhausted).")
+	}
 }
 
 // postOptions parses the (message, transfer) / (message, options)
@@ -293,7 +360,7 @@ func (w *Window) installMessaging() {
 			m.discard()
 			return js.Undefined
 		}
-		mp.core.post(m)
+		w.postOn(mp.core, m)
 		return js.Undefined
 	})
 	mpc.Method("start", 0, func(c *Call) js.Value {
@@ -338,8 +405,8 @@ func (w *Window) installMessaging() {
 }
 
 // closeMessaging runs when the window closes: messages to it are dropped
-// from now on, its BroadcastChannels close and its workers are
-// terminated.
+// from now on, its BroadcastChannels and message ports close and its
+// workers are terminated.
 func (w *Window) closeMessaging() {
 	ms := w.msg
 	if ms == nil {
@@ -351,7 +418,13 @@ func (w *Window) closeMessaging() {
 		ch.unregisterLocked()
 	}
 	ms.bcs = nil
+	ports := make([]*portCore, 0, len(ms.ports))
+	for pc := range ms.ports {
+		ports = append(ports, pc)
+	}
+	ms.ports = nil
 	msgMu.Unlock()
+	closePorts(ports)
 	w.terminateWorkers()
 }
 

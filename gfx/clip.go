@@ -21,7 +21,8 @@ import (
 // content, transform, fill rule). Re-applying a chain is then a few map
 // lookups, and the clip of every step keeps its identity, so the next
 // step hits the cache too. The cache is bounded (clipCacheEntries,
-// clipCacheBytes) and cleared when full.
+// clipCacheBytes, clipCacheMaxEntry: canvas elements keep their Canvas
+// for their lifetime) and cleared when full.
 
 // clipRegion is an immutable clip: pixels outside r are clipped. Within r
 // the coverage comes from mask (dense: pixel (x, y) at
@@ -115,8 +116,9 @@ var emptyClip = &clipRegion{}
 // ---- clip cache ----
 
 const (
-	clipCacheEntries = 512
-	clipCacheBytes   = 32 << 20
+	clipCacheEntries  = 512
+	clipCacheBytes    = 8 << 20
+	clipCacheMaxEntry = 2 << 20 // larger clips are recomputed
 )
 
 const (
@@ -169,6 +171,13 @@ func (cc *clipCache) get(k clipKey, p *Path) *clipRegion {
 }
 
 func (cc *clipCache) put(k clipKey, p *Path, res *clipRegion) {
+	n := res.bytes()
+	if p != nil {
+		n += len(p.verbs) + 16*len(p.pts)
+	}
+	if n > clipCacheMaxEntry {
+		return
+	}
 	if cc.m == nil || len(cc.m) >= clipCacheEntries || cc.bytes > clipCacheBytes {
 		cc.m = make(map[clipKey]*clipEntry)
 		cc.bytes = 0
@@ -179,7 +188,7 @@ func (cc *clipCache) put(k clipKey, p *Path, res *clipRegion) {
 		e.pts = append([]geom.Point(nil), p.pts...)
 	}
 	cc.m[k] = e
-	cc.bytes += res.bytes() + len(e.verbs) + 16*len(e.pts)
+	cc.bytes += n
 }
 
 func samePath(e *clipEntry, p *Path) bool {
@@ -538,4 +547,4 @@ func (c *Canvas) ClipPath(p *Path, rule FillRule) {
 }
 
 // clipBufKeep is the largest ClipPath scratch mask kept between calls.
-const clipBufKeep = 4 << 20
+const clipBufKeep = 1 << 20

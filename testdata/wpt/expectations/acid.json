@@ -1,0 +1,37 @@
+{
+ "comment": "WPT expectations for acid/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/acid/acid2/reftest.html": {
+   "status": "FAIL"
+  },
+  "/acid/acid3/numbered-tests.html": {
+   "fail": [
+    "Test 2",
+    "Test 33",
+    "Test 34",
+    "Test 35",
+    "Test 36",
+    "Test 37",
+    "Test 38",
+    "Test 39",
+    "Test 40",
+    "Test 41",
+    "Test 42",
+    "Test 43",
+    "Test 44",
+    "Test 46",
+    "Test 47",
+    "Test 69",
+    "Test 71",
+    "Test 72",
+    "Test 74",
+    "Test 79",
+    "Test 80"
+   ]
+  },
+  "/acid/acid3/test.html": {
+   "status": "FAIL"
+  }
+ }
+}

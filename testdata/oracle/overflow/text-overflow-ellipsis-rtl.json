@@ -1,0 +1,12 @@
+{
+  "title": "text-overflow: ellipsis in right-to-left blocks cuts the content on the left (end) edge and draws the ellipsis there",
+  "source": "dogfood reduction (he.wikipedia.org search suggestion descriptions clipped without an ellipsis), rewritten",
+  "tolerance": 2,
+  "probes": [
+    {"layout": "#a"},
+    {"paint": "#ff00ff"},
+    {"paint": "#0000ff"},
+    {"paint": "#00c000"},
+    {"pixels": true, "clip": [20, 10, 260, 36], "note": "the ellipsis glyph at the left end"}
+  ]
+}

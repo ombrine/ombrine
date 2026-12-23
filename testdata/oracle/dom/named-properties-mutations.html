@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Document and Window named properties after DOM mutations</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function D(v){if(v===undefined)return "undefined";if(v===null)return null;if(v instanceof NodeList||v instanceof HTMLCollection){var a=[];for(var i=0;i<v.length;i++)a.push(D(v[i]));return a}if(v.nodeType===1)return v.localName+(v.id?"#"+v.id:"")+(v.getAttribute("name")?"["+v.getAttribute("name")+"]":"");return typeof v}</script>
+</head>
+<body>
+<div id=root><form name=f1 id=fa></form><img name=pic id=pid><object id=obj name=on></object><div id=plain></div></div>
+<template id=tpl><form name=intpl></form></template>
+<script>
+var root=document.getElementById("root");
+T("initial",function(){return [D(document.f1),D(document.pic),D(document.pid),D(document.obj),D(document.on),D(document.plain),D(window.plain),D(window.fa),D(window.on)]});
+T("insertAfterRead",function(){var a=[D(document.f2),D(window.later)];var f=document.createElement("form");f.name="f2";root.appendChild(f);var d=document.createElement("div");d.id="later";root.appendChild(d);a.push(D(document.f2),D(window.later));return a});
+T("removeAfterRead",function(){var f=document.forms.namedItem("f2");f.remove();document.getElementById("later").remove();return [D(document.f2),D(window.later)]});
+T("renameName",function(){var f=document.querySelector("form[name=f1]");f.name="f1b";var r=[D(document.f1),D(document.f1b)];f.name="f1";return r});
+T("renameId",function(){var d=document.getElementById("plain");d.id="plain2";var r=[D(window.plain),D(window.plain2)];d.id="plain";return r});
+T("imgIdNeedsName",function(){var i=document.getElementById("pid");i.removeAttribute("name");var r=[D(document.pid),D(window.pid)];i.setAttribute("name","pic");r.push(D(document.pid));return r});
+T("duplicatesTreeOrder",function(){var a=document.createElement("img");a.name="dup";a.id="i2";var b=document.createElement("img");b.name="dup";b.id="i1";root.appendChild(a);root.insertBefore(b,root.firstChild);var r=[D(document.dup),D(window.dup)];var c=document.createElement("form");c.name="dup";a.before(c);r.push(D(document.dup));a.remove();b.remove();c.remove();r.push(D(document.dup));return r});
+T("multipleIsLiveCollection",function(){var a=document.createElement("form");a.name="st";var b=document.createElement("form");b.name="st";root.append(a,b);var l=document.st,w=window.st;var r=[Object.prototype.toString.call(l),Object.prototype.toString.call(w),l.length];b.remove();r.push(l.length,w.length,D(document.st));a.remove();r.push(l.length);return r});
+T("innerHTMLReplace",function(){var h=document.createElement("div");root.appendChild(h);h.innerHTML='<form name=ih></form><span id=ihs></span>';var r=[D(document.ih),D(window.ihs)];h.innerHTML='';r.push(D(document.ih),D(window.ihs));h.remove();return r});
+T("detachedSubtree",function(){var h=document.createElement("div");h.innerHTML='<form name=det></form>';var r=[D(document.det)];h.firstChild.name="det2";root.appendChild(h);r.push(D(document.det),D(document.det2));h.remove();return r});
+T("shadowNotNamed",function(){var h=document.createElement("div");root.appendChild(h);var s=h.attachShadow({mode:"open"});s.innerHTML='<form name=sh id=shid></form>';var r=[D(document.sh),D(window.shid)];h.remove();return r});
+T("templateNotNamed",function(){return D(document.intpl)});
+T("moveKeepsName",function(){var f=document.querySelector("form[name=f1]");var d=document.createElement("div");root.appendChild(d);d.appendChild(f);var r=[D(document.f1)];root.insertBefore(f,root.firstChild);d.remove();return r});
+</script>
+</body></html>

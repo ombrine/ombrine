@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>IndexedDB: key comparison, key ranges, cursor directions, multiEntry and unique indexes, advance, continuePrimaryKey</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}</style>
+<script>window.R={};function T(n,f){try{var v=f();R[n]=v===undefined?"undefined":v}catch(e){R[n]="threw:"+(e&&e.name)}}
+function del(names,then){var n=names.length;names.forEach(function(x){indexedDB.deleteDatabase(x).onsuccess=function(){if(--n===0)then()}})}</script>
+</head>
+<body>
+<script>window.done=false;R.log=[];var L=R.log;
+T("cmp",function(){var ks=[-Infinity,-1,0,1e300,Infinity,new Date(-1),new Date(0),"","\u0000","A","a","\uD800","\uFFFF",new Uint8Array([]),new Uint8Array([0]),new ArrayBuffer(2),[],[-1],["a"],[[]]];
+  var out=[];for(var i=0;i<ks.length;i++){var row="";for(var j=0;j<ks.length;j++)row+=["<","=",">"][indexedDB.cmp(ks[i],ks[j])+1];out.push(row)}return out});
+T("invalid",function(){var bad=[NaN,{},null,undefined,true,Symbol.iterator,function(){},new Date(NaN),[1,{}],/x/];var c=[];c.push(c);bad.push(c);
+  return bad.map(function(k){try{indexedDB.cmp(k,1);return "ok"}catch(e){return e.name}})});
+T("ranges",function(){var r=IDBKeyRange.bound(1,5,true,false),l=IDBKeyRange.lowerBound("a"),u=IDBKeyRange.upperBound([1],true),o=IDBKeyRange.only(new Date(3));
+  return [r.lower,r.upper,r.lowerOpen,r.upperOpen,r.includes(1),r.includes(5),l.upper,l.upperOpen,u.lowerOpen,u.lower,o.lower instanceof Date,o.includes(new Date(3)),
+    (function(){try{IDBKeyRange.bound(2,1);return "ok"}catch(e){return e.name}})(),(function(){try{IDBKeyRange.bound(1,1,true);return "ok"}catch(e){return e.name}})(),String(r)]});
+del(["ora-keys"],function(){
+  var r=indexedDB.open("ora-keys",1);
+  r.onupgradeneeded=function(){var s=r.result.createObjectStore("s",{keyPath:["a","b"]});
+    s.createIndex("a","a");s.createIndex("tags","tags",{multiEntry:true});s.createIndex("u","u",{unique:true});
+    s.add({a:2,b:1,tags:["x","y"],u:1});s.add({a:1,b:2,tags:["y"],u:2});s.add({a:1,b:1,tags:["y","y","z"],u:3});s.add({a:3,b:0,tags:[],u:4});
+    s.add({a:"s",b:"t",tags:"single"});s.add({a:new Date(9),b:[1],tags:[[1,2],"q",{}]})};
+  r.onsuccess=function(){var db=r.result,tx=db.transaction("s"),s=tx.objectStore("s");
+    function key(k){return k instanceof Date?"D"+k.getTime():Array.isArray(k)?"["+k.map(key).join(",")+"]":typeof k+":"+k}
+    function walk(name,req,f){var out=[];R[name]=out;req.onsuccess=function(){var c=req.result;if(!c)return;out.push(f(c));c.continue()}}
+    walk("pk",s.openCursor(),function(c){return key(c.primaryKey)});
+    walk("prev",s.openKeyCursor(null,"prev"),function(c){return key(c.key)});
+    ["next","nextunique","prev","prevunique"].forEach(function(d){walk("a-"+d,s.index("a").openCursor(null,d),function(c){return key(c.key)+"="+key(c.primaryKey)})});
+    walk("tags",s.index("tags").openKeyCursor(),function(c){return key(c.key)+"="+key(c.primaryKey)});
+    walk("range",s.index("a").openCursor(IDBKeyRange.bound(1,2,false,true)),function(c){return c.value.b});
+    var adv=s.openCursor(),advLog=[],first=true;R.advance=advLog;
+    adv.onsuccess=function(){var c=adv.result;if(!c)return;advLog.push(key(c.key));if(first){first=false;c.advance(2)}else c.continue()};
+    var cpk=s.index("tags").openCursor(),cpkLog=[],j=false;R.cpk=cpkLog;
+    cpk.onsuccess=function(){var c=cpk.result;if(!c)return;cpkLog.push(key(c.key)+"="+key(c.primaryKey));if(!j){j=true;c.continuePrimaryKey("y",[2,1])}else c.continue()};
+    s.getAll(null,2).onsuccess=function(e){R.getAll2=e.target.result.map(function(v){return key(v.a)})};
+    s.getAllKeys(IDBKeyRange.lowerBound([2,0])).onsuccess=function(e){R.getAllKeys=e.target.result.map(key)};
+    s.index("tags").getAllKeys("y").onsuccess=function(e){R.idxKeys=e.target.result.map(key)};
+    s.index("tags").count().onsuccess=function(e){R.tagCount=e.target.result};
+    s.index("u").get(IDBKeyRange.lowerBound(2,true)).onsuccess=function(e){R.uget=e.target.result.u};
+    tx.oncomplete=function(){window.done=true}};
+});
+</script>
+</body></html>

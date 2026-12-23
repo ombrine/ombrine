@@ -42,9 +42,14 @@ func NewOpaqueFile() Origin { return Origin{id: opaqueIDs.Add(1), file: true} }
 func (o Origin) IsFile() bool { return o.file }
 
 // Tuple returns the tuple origin (scheme, host, port). The port is
-// dropped when it is the scheme's default port.
+// dropped when it is the scheme's default port. file: has no tuple
+// origin: Tuple("file", ...) returns a fresh NewOpaqueFile origin, as
+// FromURL does for file: URLs.
 func Tuple(scheme, host, port string) Origin {
 	scheme = strings.ToLower(scheme)
+	if scheme == "file" {
+		return NewOpaqueFile()
+	}
 	host = strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]"))
 	if port == defaultPort(scheme) {
 		port = ""
@@ -161,9 +166,9 @@ func (o Origin) SameOrigin(p Origin) bool {
 func (o Origin) SameOriginDomain(p Origin) bool { return o.SameOrigin(p) }
 
 // Serialize returns the ASCII serialization of o: "null" for opaque
-// origins (and for the file: origin), scheme://host[:port] otherwise.
+// origins, scheme://host[:port] otherwise.
 func (o Origin) Serialize() string {
-	if o.IsOpaque() || o.scheme == "file" {
+	if o.IsOpaque() {
 		return "null"
 	}
 	h := o.host
@@ -190,9 +195,6 @@ func (o Origin) Key() string {
 	}
 	if o.scheme == "" {
 		return ""
-	}
-	if o.scheme == "file" {
-		return "file://"
 	}
 	return o.Serialize()
 }

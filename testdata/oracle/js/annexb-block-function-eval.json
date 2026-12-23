@@ -1,0 +1,21 @@
+{
+  "title": "Sloppy-mode block function declarations with direct eval / with / catch / parameters (Annex B.3.3 hoisting into a dynamic scope)",
+  "source": "dogfood reduction (linkedin.com third-party bot-defence script: internal error: index out of range in js vm opPutEnv), rewritten",
+  "probes": [
+    {
+      "js": "R.blockFnEval"
+    },
+    {
+      "js": "R.blockFnWith"
+    },
+    {
+      "js": "R.blockFnNestedWith"
+    },
+    {
+      "js": "R.tryFnWith"
+    },
+    {
+      "js": "R.extra"
+    }
+  ]
+}

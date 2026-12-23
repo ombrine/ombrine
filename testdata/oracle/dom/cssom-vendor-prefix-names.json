@@ -1,0 +1,29 @@
+{
+  "title": "CSSStyleDeclaration does not expose -o-/-moz- prefixed aliases (Leaflet's Opera 12 sniff: 'OTransition' in style)",
+  "source": "dogfood reduction (openstreetmap.org / meteofrance.com Leaflet maps run in no-3D fallback mode), rewritten",
+  "probes": [
+    {
+      "js": "'OTransition' in document.documentElement.style",
+      "note": "second opinion: Firefox exposes MozTransform/MozTransition (so the Moz* probes differ there) but never O*; WebKit matches Chromium."
+    },
+    {
+      "js": "'OTransform' in document.documentElement.style"
+    },
+    {
+      "js": "'MozTransform' in document.documentElement.style"
+    },
+    {
+      "js": "'webkitTransform' in document.documentElement.style"
+    },
+    {
+      "js": "['OTransition','OTransform','OAnimation','MozTransform','MozTransition','MozBoxSizing','MozAppearance','MozUserSelect','msTransform','MsTransform','msFlex','WebkitTransform','webkitTransition','webkitBoxOrient','webkitLineClamp','webkitOpacity','webkitWritingMode','webkitBorderBefore','webkitTouchCallout','webkitOverflowScrolling','webkitBackdropFilter','webkitHyphens','webkitTextDecoration','maskPositionX','webkitMaskPositionX','-webkit-transform','-moz-transform','-epub-writing-mode','epubWritingMode','cssFloat'].map(function(p){return p+':'+(p in document.body.style)}).join()",
+      "note": "second opinion: Firefox exposes the Moz* names; Chromium and WebKit don't"
+    },
+    {
+      "js": "document.getElementById('t').style.cssText"
+    },
+    {
+      "js": "typeof WebKitCSSMatrix"
+    }
+  ]
+}

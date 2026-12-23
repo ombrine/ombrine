@@ -459,6 +459,45 @@ func (rt *Runtime) NewHostObject(c *Class, host any) *Object {
 	return o
 }
 
+// MarkHTMLDDA gives o the [[IsHTMLDDA]] internal slot (Annex B.3.6), as
+// document.all has: typeof o is "undefined", ToBoolean(o) is false and
+// o == null / o == undefined are true, while property access works as
+// usual. A non-nil call makes o callable (WebIDL legacycaller); typeof
+// stays "undefined". Mark an object before script can see it.
+func (o *Object) MarkHTMLDDA(rt *Runtime, call NativeFunc) {
+	o.flags |= ofHTMLDDA
+	if call != nil && o.fn == nil {
+		o.fn = &funcData{kind: fkNative, native: rt.wrapNative(call)}
+		o.flags |= ofCallable
+	}
+}
+
+// IsHTMLDDA reports whether o has the [[IsHTMLDDA]] internal slot.
+func (o *Object) IsHTMLDDA() bool { return o != nil && o.flags&ofHTMLDDA != 0 }
+
+// SetHostHooks gives an existing object (typically a function made by
+// NewFunction or NewConstructor) the dynamic properties of hooks, as
+// NewExoticObject does for new host objects: hooks answer first and the
+// object's own properties are the fallback. It reports false, changing
+// nothing, if o already has exotic behaviour (array, proxy, host hooks,
+// ...). Set the hooks before script can see o.
+func (o *Object) SetHostHooks(hooks HostHooks) bool {
+	if o == nil || hooks == nil || o.ex != nil || o.class == classArray {
+		return false
+	}
+	o.ex = &hostExotic{hooks: hooks}
+	return true
+}
+
+// HostArrayHooks is an optional extension of HostHooks: an exotic host
+// object whose hooks implement it and report true counts as an array for
+// IsArray (Array.isArray, JSON.stringify, concat spreading, flat, ...), as
+// a Proxy of an Array does. A cross-realm proxy of another window's Array
+// uses it.
+type HostArrayHooks interface {
+	IsArray() bool
+}
+
 // HostHooks lets host objects expose dynamic properties.
 type HostHooks interface {
 	GetOwn(rt *Runtime, key PropertyKey) (v Value, ok bool, err error)

@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"browser/dom"
+	"browser/html"
 )
 
 type rawAttr struct {
@@ -34,6 +35,7 @@ type entity struct {
 	name     string
 	value    string // replacement text (character references already expanded)
 	external bool
+	literal  bool // HTML named reference: value is character data, never markup
 	active   bool // currently being expanded (recursion detection)
 }
 
@@ -70,6 +72,10 @@ type parser struct {
 	entityBytes int
 
 	names map[string]string // interned names
+
+	onScript     func(*dom.Node)
+	abort        func() bool
+	htmlEntities bool // DOCTYPE public ID of XHTML/MathML: HTML named references are known
 }
 
 func newParser(doc *dom.Document, lim Limits, in input) *parser {
@@ -717,10 +723,19 @@ func (p *parser) startElement(start int, qname string, empty bool) error {
 	if len(dattrs) > 0 {
 		el.InitAttrs(dattrs)
 	}
+	if isScript(el) {
+		el.SetParserInserted(true) // HTML "XML parser": parser-inserted, not force-async
+	}
 	p.parent().AppendChild(el)
 	p.rootSeen = true
 	if empty {
 		p.unbind(mark)
+		if p.onScript != nil && isScript(el) {
+			p.onScript(el)
+			if p.abort != nil && p.abort() {
+				return ErrAborted
+			}
+		}
 		return nil
 	}
 	p.stack = append(p.stack, openElem{node: el, qname: qname, nsMark: mark, frame: len(p.frames)})
@@ -827,7 +842,21 @@ func (p *parser) parseEndTag() error {
 	p.pos++
 	p.stack = p.stack[:len(p.stack)-1]
 	p.unbind(top.nsMark)
+	if p.onScript != nil && isScript(top.node) {
+		if err := p.flushText(); err != nil {
+			return err
+		}
+		p.onScript(top.node)
+		if p.abort != nil && p.abort() {
+			return ErrAborted
+		}
+	}
 	return nil
+}
+
+// isScript reports whether n is an HTML or SVG script element.
+func isScript(n *dom.Node) bool {
+	return n.LocalName == "script" && (n.Namespace == dom.NamespaceHTML || n.Namespace == dom.NamespaceSVG)
 }
 
 // ---------------------------------------------------------------------------
@@ -916,6 +945,10 @@ func (p *parser) appendAttrText(text string, base, refOff, depth int) error {
 			}
 			if e.external {
 				return p.errAt(roff, "reference to external entity %q in attribute value", name)
+			}
+			if e.literal {
+				p.buf = append(p.buf, e.value...)
+				break
 			}
 			if err := p.enterEntity(e, roff, depth); err != nil {
 				return err
@@ -1024,6 +1057,11 @@ func (p *parser) lookupEntity(name string, off int) (*entity, error) {
 	if e := p.entities[name]; e != nil {
 		return e, nil
 	}
+	if p.htmlEntities {
+		if v, ok := html.LookupNamedReference(name); ok {
+			return &entity{name: name, value: v, literal: true}, nil
+		}
+	}
 	if (p.hasExtSubset || p.peRefSeen) && !p.standalone {
 		return nil, nil
 	}
@@ -1071,6 +1109,11 @@ func (p *parser) contentRef() error {
 	}
 	if e == nil || e.external {
 		p.pos += n // never loaded
+		return nil
+	}
+	if e.literal {
+		p.text = append(p.text, e.value...)
+		p.pos += n
 		return nil
 	}
 	if err := p.enterEntity(e, off, len(p.frames)); err != nil {

@@ -332,7 +332,7 @@ const (
 	ofLengthRO  // array length non-writable
 	ofNoElems   // index properties must live in the shape
 	ofClassCtor // class constructor (throws when called without new)
-	ofHTMLDDA   // unused
+	ofHTMLDDA   // [[IsHTMLDDA]] (document.all): typeof "undefined", falsy, == null
 	ofImmutableProto
 	ofInline2 // allocated with 2 inline slots (newObjectSlots)
 	ofInline4 // allocated with 4 inline slots
@@ -1273,7 +1273,7 @@ func (rt *Runtime) arraySetLength(o *Object, d PropertyDescriptor) (bool, error)
 		return false, err
 	}
 	if float64(newLen) != num {
-		return false, rt.NewError(RangeError, "Invalid array length")
+		return false, rt.newError(RangeError, "Invalid array length")
 	}
 	if d.HasConfigurable && d.Configurable || d.HasEnumerable && d.Enumerable || d.isAccessor() {
 		return false, nil
@@ -1349,7 +1349,7 @@ func (rt *Runtime) setProp(o *Object, k PropertyKey, v Value) error {
 		return err
 	}
 	if !ok {
-		return rt.NewError(TypeError, "Cannot assign to read only property '%s' of object", k.String())
+		return rt.newError(TypeError, "Cannot assign to read only property '%s' of object", k.String())
 	}
 	return nil
 }
@@ -1361,7 +1361,7 @@ func (rt *Runtime) definePropertyOrThrow(o *Object, k PropertyKey, d PropertyDes
 		return err
 	}
 	if !ok {
-		return rt.NewError(TypeError, "Cannot redefine property: %s", k.String())
+		return rt.newError(TypeError, "Cannot redefine property: %s", k.String())
 	}
 	return nil
 }
@@ -1373,7 +1373,7 @@ func (rt *Runtime) createDataPropertyOrThrow(o *Object, k PropertyKey, v Value) 
 		return err
 	}
 	if !ok {
-		return rt.NewError(TypeError, "Cannot define property %s, object is not extensible", k.String())
+		return rt.newError(TypeError, "Cannot define property %s, object is not extensible", k.String())
 	}
 	return nil
 }
@@ -1385,7 +1385,7 @@ func (rt *Runtime) deletePropertyOrThrow(o *Object, k PropertyKey) error {
 		return err
 	}
 	if !ok {
-		return rt.NewError(TypeError, "Cannot delete property '%s'", k.String())
+		return rt.newError(TypeError, "Cannot delete property '%s'", k.String())
 	}
 	return nil
 }

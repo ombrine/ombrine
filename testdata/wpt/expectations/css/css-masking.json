@@ -1,0 +1,226 @@
+{
+ "comment": "WPT expectations for css/css-masking/ (cmd/wpt -update). Tests not listed are expected to pass; status is the expected harness status when not OK/PASS; fail lists subtests expected not to pass; with fail_others, every subtest not in pass is expected not to pass.",
+ "wpt_commit": "3c4f8d14b68d3648f8dd44f8d304eb4cef318419",
+ "tests": {
+  "/css/css-masking/parsing/clip-invalid.html": {
+   "fail": [
+    "e.style['clip'] = \"rect(10px 20px, 30px 40px)\" should not set the property value"
+   ]
+  },
+  "/css/css-masking/parsing/clip-path-computed.html": {
+   "fail_others": true,
+   "pass": [
+    "Property clip-path value 'circle(calc(10px + 0.5em) at -50% 50%)'",
+    "Property clip-path value 'circle(calc(10px - 0.5em) at 50% -50%)'",
+    "Property clip-path value 'ellipse(60% closest-side at 50% 50%)'",
+    "Property clip-path value 'rect(0 1% 2px 0.5em)'"
+   ]
+  },
+  "/css/css-masking/parsing/clip-path-half-border-box-valid.html": {
+   "fail": [
+    "e.style['clip-path'] = \"circle(7% at 8% 9%) half-border-box\" should set the property value",
+    "e.style['clip-path'] = \"half-border-box circle(7% at 8% 9%)\" should set the property value",
+    "e.style['clip-path'] = \"half-border-box\" should set the property value",
+    "e.style['clip-path'] = \"inset(0px) half-border-box\" should set the property value"
+   ]
+  },
+  "/css/css-masking/parsing/clip-path-invalid.html": {
+   "fail": [
+    "e.style['clip-path'] = \"path(\\\" \\\")\" should not set the property value",
+    "e.style['clip-path'] = \"path(evenodd, \\\"\\\")\" should not set the property value"
+   ]
+  },
+  "/css/css-masking/parsing/clip-path-shape-parsing.html": {
+   "fail_others": true,
+   "pass": [
+    "e.style['clip-path'] = \"shape()\" should not set the property value",
+    "e.style['clip-path'] = \"shape(allkindsofnonsense)\" should not set the property value",
+    "e.style['clip-path'] = \"shape(arc)\" should not set the property value",
+    "e.style['clip-path'] = \"shape(close)\" should not set the property value",
+    "e.style['clip-path'] = \"shape(evenodd from 0px 0px, close path)\" should not set the property value",
+    "e.style['clip-path'] = \"shape(from 0px 10px)\" should not set the property value",
+    "e.style['clip-path'] = \"shape(from 0px 20px,)\" should not set the property value",
+    "e.style['clip-path'] = \"shape(from 0px)\" should not set the property value",
+    "e.style['clip-path'] = \"shape(from 10% 1rem, arc cw to 50px of 20% 1pt large rotate 25deg)\" should not set the property value",
+    "e.style['clip-path'] = \"shape(from 10% 1rem, arc of 20% 1pt to 50px cw large rotate 25deg)\" should not set the property value",
+    "e.style['clip-path'] = \"shape(from 10% 1rem, arc rotate 25deg to 50px 1pt of 20% cw large )\" should not set the property value",
+    "e.style['clip-path'] = \"shape(from 10px 10px, curve to 50px 20px via 10rem 1% 12px)\" should not set the property value",
+    "e.style['clip-path'] = \"shape(from 10px 10px, curve to 50px 20px via 10rem)\" should not set the property value",
+    "e.style['clip-path'] = \"shape(from 10px 10px, hline byy 10px, vline to 5rem)\" should not set the property value",
+    "e.style['clip-path'] = \"shape(from 10px 10px, smooth to 50px 20px via 10rem 2px 2pt)\" should not set the property value",
+    "e.style['clip-path'] = \"shape(from 10px 10px, smooth to 50px 20px via 10rem)\" should not set the property value",
+    "e.style['clip-path'] = \"shape(from 10px 10px, vline by 5% hline by 1vw\" should not set the property value",
+    "e.style['clip-path'] = \"shape(from)\" should not set the property value",
+    "e.style['clip-path'] = \"shape(nonzero, close)\" should not set the property value",
+    "e.style['clip-path'] = \"shape(nonzero, from 0px 0px, line to 10px 10px)\" should not set the property value"
+   ]
+  },
+  "/css/css-masking/parsing/clip-path-valid.html": {
+   "fail": [
+    "e.style['clip-path'] = \"border-box circle(7% at 8% 9%)\" should set the property value",
+    "e.style['clip-path'] = \"circle(4% at top right)\" should set the property value",
+    "e.style['clip-path'] = \"circle(7% at 8% 9%) border-box\" should set the property value",
+    "e.style['clip-path'] = \"circle(closest-side)\" should set the property value",
+    "e.style['clip-path'] = \"ellipse(3% at 100% 0%)\" should set the property value",
+    "e.style['clip-path'] = \"ellipse(3%)\" should set the property value",
+    "e.style['clip-path'] = \"ellipse(closest-side closest-side at 10% 20%)\" should set the property value",
+    "e.style['clip-path'] = \"ellipse(closest-side)\" should set the property value",
+    "e.style['clip-path'] = \"ellipse(farthest-side 4% at bottom left)\" should set the property value",
+    "e.style['clip-path'] = \"ellipse(farthest-side at 100% 0%)\" should set the property value",
+    "e.style['clip-path'] = \"inset(0 1px)\" should set the property value",
+    "e.style['clip-path'] = \"inset(0px round 0 1px)\" should set the property value",
+    "e.style['clip-path'] = \"path(nonzero, \\\"M20,20h60 v60 h-60z M30,30 h40 v40 h-40z\\\")\" should set the property value",
+    "e.style['clip-path'] = \"polygon(evenodd round 1px, 1px 2px, 3em 4em, 5pt 6%)\" should set the property value",
+    "e.style['clip-path'] = \"polygon(nonzero round 1px, 1px 2px, 3em 4em)\" should set the property value",
+    "e.style['clip-path'] = \"polygon(nonzero, 1px 2px, 3em 4em)\" should set the property value",
+    "e.style['clip-path'] = \"polygon(round 0px, 1px 2px, 3px 4px)\" should set the property value",
+    "e.style['clip-path'] = \"polygon(round 1px, 1% 2%)\" should set the property value",
+    "e.style['clip-path'] = \"polygon(round calc(1em + 2px), 1px 2px, 3px 4px)\" should set the property value",
+    "e.style['clip-path'] = \"rect(0 100% 200px 4em)\" should set the property value",
+    "e.style['clip-path'] = \"rect(0px 100% auto 4em round 0 1px)\" should set the property value",
+    "e.style['clip-path'] = \"rect(0px 100% auto 4em round 0)\" should set the property value",
+    "e.style['clip-path'] = \"xywh(0 1% 2px 3em)\" should set the property value",
+    "e.style['clip-path'] = \"xywh(0px 1% 2px 3em round 0 1px)\" should set the property value",
+    "e.style['clip-path'] = \"xywh(0px 1% 2px 3em round 0)\" should set the property value"
+   ]
+  },
+  "/css/css-masking/parsing/mask-composite-invalid.html": {
+   "fail": [
+    "e.style['mask-composite'] = \"destination-in\" should not set the property value",
+    "e.style['mask-composite'] = \"source-in\" should not set the property value",
+    "e.style['mask-composite'] = \"source-out\" should not set the property value",
+    "e.style['mask-composite'] = \"source-over\" should not set the property value",
+    "e.style['mask-composite'] = \"xor\" should not set the property value"
+   ]
+  },
+  "/css/css-masking/parsing/mask-computed.html": {
+   "fail_others": true
+  },
+  "/css/css-masking/parsing/mask-image-computed.html": {
+   "fail": [
+    "Property mask-image value 'conic-gradient(red 0%, gold 100%)'",
+    "Property mask-image value 'conic-gradient(white -50%, black 150%)'",
+    "Property mask-image value 'radial-gradient(10px at 1lh 1lh, red, blue)'",
+    "Property mask-image value 'radial-gradient(10px at 20px 30px, rgb(255, 0, 0), rgb(0, 0, 255))'",
+    "Property mask-image value 'radial-gradient(circle calc(-0.5em + 10px) at calc(-1em + 10px) calc(-2em + 10px), red, blue)'"
+   ]
+  },
+  "/css/css-masking/parsing/mask-position-invalid.html": {
+   "fail_others": true,
+   "pass": [
+    "e.style['mask-position'] = \"1px 2px 3px\" should not set the property value",
+    "e.style['mask-position'] = \"auto\" should not set the property value",
+    "e.style['mask-position'] = \"bottom 10% top 20%\" should not set the property value",
+    "e.style['mask-position'] = \"bottom 10%\" should not set the property value",
+    "e.style['mask-position'] = \"left right\" should not set the property value"
+   ]
+  },
+  "/css/css-masking/parsing/mask-position-valid.html": {
+   "fail_others": true,
+   "pass": [
+    "e.style['mask-position'] = \"-20% -30px\" should set the property value",
+    "e.style['mask-position'] = \"0% 0%\" should set the property value",
+    "e.style['mask-position'] = \"20% 0%\" should set the property value"
+   ]
+  },
+  "/css/css-masking/parsing/mask-repeat-valid.html": {
+   "fail": [
+    "e.style['mask-repeat'] = \"no-repeat no-repeat\" should set the property value",
+    "e.style['mask-repeat'] = \"no-repeat repeat\" should set the property value",
+    "e.style['mask-repeat'] = \"repeat no-repeat\" should set the property value",
+    "e.style['mask-repeat'] = \"repeat repeat\" should set the property value",
+    "e.style['mask-repeat'] = \"round round\" should set the property value",
+    "e.style['mask-repeat'] = \"space space\" should set the property value"
+   ]
+  },
+  "/css/css-masking/parsing/mask-shorthand-serialization.html": {
+   "fail": [
+    "all initial values",
+    "mask-size with a mask-image",
+    "mask-size with every earlier component omitted",
+    "the serialized shorthand parses back to itself"
+   ]
+  },
+  "/css/css-masking/parsing/mask-shorthand.html": {
+   "fail": [
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") no-repeat 12px\" should set mask-border-mode",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") no-repeat 12px\" should set mask-border-outset",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") no-repeat 12px\" should set mask-border-repeat",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") no-repeat 12px\" should set mask-border-slice",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") no-repeat 12px\" should set mask-border-source",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") no-repeat 12px\" should set mask-border-width",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") no-repeat 12px\" should set mask-position",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat center\" should set mask-border-mode",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat center\" should set mask-border-outset",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat center\" should set mask-border-repeat",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat center\" should set mask-border-slice",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat center\" should set mask-border-source",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat center\" should set mask-border-width",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat center\" should set mask-position",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat-x top left\" should set mask-border-mode",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat-x top left\" should set mask-border-outset",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat-x top left\" should set mask-border-repeat",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat-x top left\" should set mask-border-slice",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat-x top left\" should set mask-border-source",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat-x top left\" should set mask-border-width",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat-x top left\" should set mask-position",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat-y 50% 50%\" should set mask-border-mode",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat-y 50% 50%\" should set mask-border-outset",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat-y 50% 50%\" should set mask-border-repeat",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat-y 50% 50%\" should set mask-border-slice",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat-y 50% 50%\" should set mask-border-source",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") repeat-y 50% 50%\" should set mask-border-width",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") round left 50px\" should set mask-border-mode",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") round left 50px\" should set mask-border-outset",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") round left 50px\" should set mask-border-repeat",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") round left 50px\" should set mask-border-slice",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") round left 50px\" should set mask-border-source",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") round left 50px\" should set mask-border-width",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") round left 50px\" should set mask-position",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") space 25px 25px\" should set mask-border-mode",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") space 25px 25px\" should set mask-border-outset",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") space 25px 25px\" should set mask-border-repeat",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") space 25px 25px\" should set mask-border-slice",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") space 25px 25px\" should set mask-border-source",
+    "e.style['mask'] = \"url(\\\"https://example.com/\\\") space 25px 25px\" should set mask-border-width"
+   ]
+  },
+  "/css/css-masking/parsing/mask-size-computed.html": {
+   "fail": [
+    "Property mask-size value '100%' multiple base values",
+    "Property mask-size value '1px auto'",
+    "Property mask-size value '1px'",
+    "Property mask-size value 'auto, 100%' multiple base values"
+   ]
+  },
+  "/css/css-masking/parsing/mask-size-valid.html": {
+   "fail": [
+    "e.style['mask-size'] = \"1px\" should set the property value",
+    "e.style['mask-size'] = \"auto auto\" should set the property value"
+   ]
+  },
+  "/css/css-masking/parsing/mask-valid.sub.html": {
+   "fail_others": true,
+   "pass": [
+    "e.style['mask'] = \"none\" should not set unrelated longhands",
+    "e.style['mask'] = \"none\" should set mask-clip",
+    "e.style['mask'] = \"none\" should set mask-composite",
+    "e.style['mask'] = \"none\" should set mask-image",
+    "e.style['mask'] = \"none\" should set mask-mode",
+    "e.style['mask'] = \"none\" should set mask-origin",
+    "e.style['mask'] = \"none\" should set mask-position",
+    "e.style['mask'] = \"none\" should set mask-repeat",
+    "e.style['mask'] = \"none\" should set mask-size",
+    "e.style['mask'] = \"none, linear-gradient(to left bottom, red, blue) padding-box\" should not set unrelated longhands",
+    "e.style['mask'] = \"none, linear-gradient(to left bottom, red, blue) padding-box\" should set mask-clip",
+    "e.style['mask'] = \"none, linear-gradient(to left bottom, red, blue) padding-box\" should set mask-composite",
+    "e.style['mask'] = \"none, linear-gradient(to left bottom, red, blue) padding-box\" should set mask-image",
+    "e.style['mask'] = \"none, linear-gradient(to left bottom, red, blue) padding-box\" should set mask-mode",
+    "e.style['mask'] = \"none, linear-gradient(to left bottom, red, blue) padding-box\" should set mask-origin",
+    "e.style['mask'] = \"none, linear-gradient(to left bottom, red, blue) padding-box\" should set mask-position",
+    "e.style['mask'] = \"none, linear-gradient(to left bottom, red, blue) padding-box\" should set mask-repeat",
+    "e.style['mask'] = \"none, linear-gradient(to left bottom, red, blue) padding-box\" should set mask-size"
+   ]
+  }
+ }
+}

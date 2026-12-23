@@ -1,0 +1,52 @@
+{
+  "title": "HTML drag and drop: dragstart, drag, dragenter/dragover on a drop zone that accepts, drop with the data, dragend with the drop effect; no mouseup or click",
+  "source": "original",
+  "kind": "interact",
+  "steps": [
+    {
+      "do": "down",
+      "sel": "#d"
+    },
+    {
+      "do": "move",
+      "sel": "#d",
+      "at": [
+        60,
+        40
+      ]
+    },
+    {
+      "do": "move",
+      "sel": "#d",
+      "at": [
+        90,
+        50
+      ]
+    },
+    {
+      "do": "move",
+      "sel": "#zone",
+      "at": [
+        50,
+        50
+      ]
+    },
+    {
+      "do": "move",
+      "sel": "#zone"
+    },
+    {
+      "do": "up",
+      "sel": "#zone"
+    },
+    {
+      "do": "wait",
+      "ms": 100
+    }
+  ],
+  "probes": [
+    {
+      "js": "L"
+    }
+  ]
+}

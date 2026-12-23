@@ -1,0 +1,906 @@
+package profile
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/net/publicsuffix"
+
+	"browser/profile/idb"
+)
+
+// Storage quotas. Chrome lets one origin use up to 60% of the disk; we
+// are more conservative because the profile shares the disk with the
+// rest of the user's files: a bucket (one origin in one partition) may
+// use min(10% of the disk, 2 GiB), and all buckets together
+// min(10 GiB, 33% of the space that is free or already used by the
+// buckets). In-memory (private) profiles use fixed limits.
+const (
+	MaxBucketQuota       = 2 << 30   // per-bucket cap, persistent profiles
+	MaxGlobalQuota       = 10 << 30  // all buckets, persistent profiles
+	MemoryBucketQuota    = 256 << 20 // per-bucket quota, in-memory profiles
+	MemoryGlobalQuota    = 1 << 30   // all buckets, in-memory profiles
+	fallbackDiskTotal    = 64 << 30  // disk size when it cannot be measured
+	fallbackDiskFree     = 16 << 30
+	diskStatTTL          = 30 * time.Second
+	maxBuckets           = 20000    // buckets known to a profile (beyond: in-memory, uncached)
+	maxBucketMetaSize    = 64 << 10 // bucket.json read limit
+	maxStorageKeyPartLen = 4096
+	bucketMetaName       = "bucket.json"
+)
+
+// StorageKey identifies a storage bucket: the storage of one origin in
+// one partition. Like Chrome's storage partitioning, the partition is
+// the schemeful site of the top-level document, so a frame of origin B
+// embedded in pages of sites A and C gets two separate buckets, neither
+// of which is B's first-party bucket.
+type StorageKey struct {
+	TopSite string // site of the top-level document, e.g. "https://example.com"
+	Origin  string // serialized origin, e.g. "https://www.example.com:8443"
+}
+
+// SiteOf returns the schemeful site of a serialized origin (or URL):
+// scheme://registrable-domain, without port. IP addresses and hosts
+// without a registrable domain are their own site. Opaque or malformed
+// origins have no site ("").
+func SiteOf(origin string) string {
+	if origin == "" || origin == "null" || len(origin) > maxStorageKeyPartLen {
+		return ""
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme == "" || u.Opaque != "" || u.User != nil {
+		return ""
+	}
+	host := strings.ToLower(u.Hostname())
+	if host == "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if ip := net.ParseIP(host); ip != nil {
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		return scheme + "://" + host
+	}
+	if d, err := publicsuffix.EffectiveTLDPlusOne(host); err == nil {
+		host = d
+	}
+	return scheme + "://" + host
+}
+
+// FirstParty reports whether the origin belongs to the top-level site.
+func (k StorageKey) FirstParty() bool { return k.TopSite != "" && SiteOf(k.Origin) == k.TopSite }
+
+// Valid reports whether k names a bucket: a tuple origin and a
+// normalized top-level site.
+func (k StorageKey) Valid() bool {
+	return k.TopSite != "" && len(k.TopSite) <= maxStorageKeyPartLen && len(k.Origin) <= maxStorageKeyPartLen &&
+		SiteOf(k.Origin) != "" && SiteOf(k.TopSite) == k.TopSite
+}
+
+// id names the bucket's directory.
+func (k StorageKey) id() string {
+	h := sha256.Sum256([]byte(k.TopSite + "\x00" + k.Origin))
+	return hex.EncodeToString(h[:16])
+}
+
+// Bucket is a storage bucket of a profile. Its method set matches
+// webapi.StorageBucket. Buckets are shared: every page and worker of
+// the same StorageKey gets the same Bucket (Profile.StorageBucket).
+// Goroutine-safe.
+type Bucket struct {
+	m        *storageManager
+	key      StorageKey
+	dir      string // "" in memory
+	detached bool   // not tracked by the manager (profile closed, too many buckets)
+
+	ioMu sync.Mutex // serializes bucket.json writes and wiping
+
+	// guarded by m.mu
+	f         *idb.Factory
+	usage     int64
+	persisted bool
+	active    bool // had open connections when last looked at (not evictable)
+	lastUsed  time.Time
+	onDisk    bool // bucket.json exists
+}
+
+// protected reports whether eviction will not reclaim the bucket's
+// space (m.mu held).
+func (b *Bucket) protected() bool { return b.persisted || b.active }
+
+// update applies fn to b's accounting fields, keeping the manager's sums
+// right (m.mu held).
+func (m *storageManager) update(b *Bucket, fn func()) {
+	if b.detached {
+		fn()
+		return
+	}
+	m.total -= b.usage
+	if b.protected() {
+		m.protected -= b.usage
+	}
+	fn()
+	m.total += b.usage
+	if b.protected() {
+		m.protected += b.usage
+	}
+}
+
+// Key returns the bucket's storage key.
+func (b *Bucket) Key() StorageKey { return b.key }
+
+// IndexedDB returns the bucket's IndexedDB backend.
+func (b *Bucket) IndexedDB() *idb.Factory {
+	m := b.m
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if b.f == nil {
+		dir := b.dir
+		if m.closed {
+			dir = "" // nothing is written after Profile.Close
+		}
+		b.f = idb.NewFactory(idb.Options{Dir: dir, Quota: b.quota, OnChange: b.changed, OnAccess: b.accessed})
+	}
+	return b.f
+}
+
+func (b *Bucket) factory() *idb.Factory {
+	b.m.mu.Lock()
+	defer b.m.mu.Unlock()
+	return b.f
+}
+
+// Estimate reports the bucket's usage and its effective quota: the
+// per-bucket quota, lowered to what is left of the profile's global
+// quota.
+func (b *Bucket) Estimate() (usage, quota int64) {
+	u := b.IndexedDB().Usage()
+	b.setUsage(u, false, false)
+	return u, b.estimateQuota()
+}
+
+// Persisted reports whether the bucket is exempt from eviction.
+func (b *Bucket) Persisted() bool {
+	b.m.mu.Lock()
+	defer b.m.mu.Unlock()
+	return b.persisted
+}
+
+// Persist makes the bucket exempt from eviction if the user bookmarked
+// its site (first-party buckets only: a frame cannot persist storage in
+// another site's partition) and reports whether it is persisted.
+func (b *Bucket) Persist() bool {
+	m := b.m
+	if b.Persisted() {
+		return true
+	}
+	if !b.key.FirstParty() || !m.p.bookmarkedSite(b.key.TopSite) {
+		return false
+	}
+	m.mu.Lock()
+	m.update(b, func() { b.persisted = true })
+	m.markDirtyLocked(b)
+	m.mu.Unlock()
+	m.saver.mark()
+	return true
+}
+
+// estimateQuota is the quota reported to script: the per-bucket quota,
+// lowered to what is left of the global quota.
+func (b *Bucket) estimateQuota() int64 {
+	m := b.m
+	if b.detached {
+		return MemoryBucketQuota
+	}
+	m.mu.Lock()
+	total, own := m.total, b.usage
+	m.mu.Unlock()
+	per, global := m.limits(total)
+	return effectiveQuota(per, global, total-own)
+}
+
+// quota is the factory's Quota callback (enforced at commit); it runs
+// with the factory lock held and must not call into the factory. Space
+// held by buckets that eviction may reclaim counts as available: a
+// commit that takes the buckets over the global quota evicts the least
+// recently used ones (see changed).
+func (b *Bucket) quota() int64 {
+	m := b.m
+	if b.detached {
+		return MemoryBucketQuota
+	}
+	m.mu.Lock()
+	total, protected := m.total, m.protected
+	if b.protected() {
+		protected -= b.usage
+	}
+	m.mu.Unlock()
+	per, global := m.limits(total)
+	return effectiveQuota(per, global, protected)
+}
+
+// effectiveQuota is min(per-bucket quota, global quota - other buckets'
+// usage), at least 1 byte (0 would mean "unlimited" to the backend).
+func effectiveQuota(per, global, others int64) int64 {
+	q := global - others
+	if per < q {
+		q = per
+	}
+	if q < 1 {
+		q = 1
+	}
+	return q
+}
+
+// changed is the factory's OnChange callback.
+func (b *Bucket) changed() {
+	f := b.factory()
+	if f == nil {
+		return
+	}
+	b.setUsage(f.Usage(), true, f.InUse())
+	b.m.maybeEvict()
+}
+
+// refreshActive re-reads which buckets have open connections (the
+// commit-time quota treats their space as not reclaimable). Called with
+// no lock held: when script opens a database and before eviction.
+func (m *storageManager) refreshActive() {
+	type fb struct {
+		b *Bucket
+		f *idb.Factory
+	}
+	m.mu.Lock()
+	var list []fb
+	for _, b := range m.buckets {
+		if b.f != nil {
+			list = append(list, fb{b, b.f})
+		}
+	}
+	m.mu.Unlock()
+	act := make([]bool, len(list))
+	for i, x := range list {
+		act[i] = x.f.InUse()
+	}
+	m.mu.Lock()
+	for i, x := range list {
+		b, a := x.b, act[i]
+		m.update(b, func() { b.active = a })
+	}
+	m.mu.Unlock()
+}
+
+// accessed is the factory's OnAccess callback.
+func (b *Bucket) accessed() {
+	b.touch()
+	if !b.detached {
+		b.m.refreshActive()
+	}
+}
+
+func (b *Bucket) touch() {
+	if b.detached {
+		return
+	}
+	m := b.m
+	m.mu.Lock()
+	b.lastUsed = time.Now()
+	save := b.onDisk
+	if save {
+		m.markDirtyLocked(b)
+	}
+	m.mu.Unlock()
+	if save {
+		m.saver.mark()
+	}
+}
+
+// setUsage records the bucket's usage; used also marks it used now
+// and records whether it has open connections.
+func (b *Bucket) setUsage(u int64, used, active bool) {
+	if b.detached {
+		return
+	}
+	m := b.m
+	m.mu.Lock()
+	changed := u != b.usage
+	m.update(b, func() {
+		b.usage = u
+		if used {
+			b.active = active
+		}
+	})
+	if used {
+		b.lastUsed = time.Now()
+	}
+	if changed || used && b.onDisk {
+		m.markDirtyLocked(b)
+	}
+	m.mu.Unlock()
+	if changed || used {
+		m.saver.mark()
+	}
+}
+
+// bucketMeta is bucket.json.
+type bucketMeta struct {
+	Version   int       `json:"version"`
+	Top       string    `json:"top"`
+	Origin    string    `json:"origin"`
+	Persisted bool      `json:"persisted,omitempty"`
+	LastUsed  time.Time `json:"lastUsed"`
+	Usage     int64     `json:"usage"`
+}
+
+// save writes (or removes, if the bucket holds nothing) bucket.json.
+func (b *Bucket) save() error {
+	if b.dir == "" || b.detached {
+		return nil
+	}
+	m := b.m
+	b.ioMu.Lock()
+	defer b.ioMu.Unlock()
+	m.mu.Lock()
+	meta := bucketMeta{Version: formatVersion, Top: b.key.TopSite, Origin: b.key.Origin,
+		Persisted: b.persisted, LastUsed: b.lastUsed.UTC(), Usage: b.usage}
+	hasFactory := b.f != nil
+	m.mu.Unlock()
+	path := filepath.Join(b.dir, bucketMetaName)
+	if meta.Usage <= 0 && !meta.Persisted {
+		os.Remove(path)
+		if !hasFactory {
+			os.Remove(b.dir) // only if empty
+		}
+		m.setOnDisk(b, false)
+		return nil
+	}
+	data, err := json.Marshal(meta)
+	if err == nil {
+		err = ensureDir(b.dir)
+	}
+	if err == nil {
+		err = writeFileAtomic(path, data)
+	}
+	if err == nil {
+		m.setOnDisk(b, true)
+	}
+	return err
+}
+
+// wipe deletes the bucket's data: open connections are force-closed
+// (script gets a "close" event) and the files removed. It returns the
+// bytes freed.
+func (b *Bucket) wipe() int64 {
+	m := b.m
+	b.ioMu.Lock()
+	defer b.ioMu.Unlock()
+	m.mu.Lock()
+	f := b.f
+	freed := b.usage
+	var trash string
+	if f == nil && b.dir != "" {
+		// no factory may open the directory while it is removed: move
+		// it out of the way under the lock (IndexedDB takes it)
+		trash = m.trashName()
+		if os.Rename(b.dir, trash) != nil {
+			trash = ""
+			os.RemoveAll(b.dir)
+		}
+	}
+	m.update(b, func() { b.usage, b.persisted, b.active = 0, false, false })
+	b.onDisk = false
+	delete(m.dirty, b)
+	m.mu.Unlock()
+	if f != nil {
+		f.DeleteAll()
+		if b.dir != "" {
+			os.Remove(filepath.Join(b.dir, bucketMetaName))
+			os.Remove(b.dir) // only if empty; the factory recreates it
+		}
+	}
+	if trash != "" {
+		os.RemoveAll(trash)
+	}
+	return freed
+}
+
+// inUse reports whether script has an open connection to the bucket.
+func (b *Bucket) inUse() bool {
+	f := b.factory()
+	return f != nil && f.InUse()
+}
+
+// storageManager owns a profile's storage buckets.
+type storageManager struct {
+	p     *Profile
+	dir   string // <profile>/storage/idb; "" in memory
+	saver *saver
+
+	scanOnce sync.Once
+
+	mu        sync.Mutex
+	buckets   map[StorageKey]*Bucket
+	dirty     map[*Bucket]bool
+	total     int64 // sum of the buckets' usage
+	protected int64 // sum of the usage of persisted and active buckets
+	closed    bool
+	evicting  bool
+	evictWG   sync.WaitGroup
+
+	diskMu              sync.Mutex
+	diskAt              time.Time
+	diskTotal, diskFree int64
+
+	// limitsHook replaces the quota computation (tests).
+	limitsHook func(total int64) (perBucket, global int64)
+}
+
+func newStorageManager(p *Profile, dir string, delay time.Duration) *storageManager {
+	m := &storageManager{p: p, dir: dir, buckets: map[StorageKey]*Bucket{}, dirty: map[*Bucket]bool{}}
+	if dir != "" {
+		m.saver = newSaver(delay, m.save)
+	}
+	return m
+}
+
+// StorageBucket returns the shared storage bucket of key, or nil if key
+// is not valid (opaque origins have no storage).
+func (p *Profile) StorageBucket(key StorageKey) *Bucket {
+	if !key.Valid() {
+		return nil
+	}
+	m := p.sm
+	m.scanOnce.Do(m.scan)
+	m.mu.Lock()
+	b := m.buckets[key]
+	if b == nil {
+		if m.closed || len(m.buckets) >= maxBuckets {
+			m.mu.Unlock()
+			return &Bucket{m: m, key: key, detached: true}
+		}
+		b = &Bucket{m: m, key: key}
+		if m.dir != "" {
+			b.dir = filepath.Join(m.dir, key.id())
+		}
+		m.buckets[key] = b
+	}
+	m.mu.Unlock()
+	b.touch()
+	return b
+}
+
+// limits returns the per-bucket and global quotas given the buckets'
+// total usage.
+func (m *storageManager) limits(total int64) (perBucket, global int64) {
+	if m.limitsHook != nil {
+		return m.limitsHook(total)
+	}
+	if m.dir == "" {
+		return MemoryBucketQuota, MemoryGlobalQuota
+	}
+	t, f := m.disk()
+	return diskLimits(t, f, total)
+}
+
+// diskLimits computes the quotas of a persistent profile on a disk of
+// size total with free bytes available, the buckets using used bytes.
+func diskLimits(total, free, used int64) (perBucket, global int64) {
+	perBucket = total / 10
+	if perBucket > MaxBucketQuota {
+		perBucket = MaxBucketQuota
+	}
+	if used < 0 {
+		used = 0
+	}
+	// the buckets' own usage counts as available: otherwise the cap
+	// would shrink as the buckets grow
+	global = (free + used) / 100 * 33
+	if global > MaxGlobalQuota {
+		global = MaxGlobalQuota
+	}
+	if perBucket > global {
+		perBucket = global
+	}
+	return perBucket, global
+}
+
+// disk returns the (cached) size and free space of the profile's disk.
+func (m *storageManager) disk() (total, free int64) {
+	m.diskMu.Lock()
+	defer m.diskMu.Unlock()
+	if m.diskAt.IsZero() || time.Since(m.diskAt) > diskStatTTL {
+		t, f, ok := diskSpace(m.p.dir)
+		if !ok {
+			t, f = fallbackDiskTotal, fallbackDiskFree
+		}
+		m.diskTotal, m.diskFree, m.diskAt = t, f, time.Now()
+	}
+	return m.diskTotal, m.diskFree
+}
+
+func (m *storageManager) markDirtyLocked(b *Bucket) {
+	if m.dir != "" && !b.detached {
+		m.dirty[b] = true
+	}
+}
+
+func (m *storageManager) setOnDisk(b *Bucket, v bool) {
+	m.mu.Lock()
+	b.onDisk = v
+	m.mu.Unlock()
+}
+
+func (m *storageManager) save() error {
+	m.mu.Lock()
+	dirty := m.dirty
+	m.dirty = map[*Bucket]bool{}
+	m.mu.Unlock()
+	var errs []error
+	for b := range dirty {
+		if err := b.save(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// trashName returns a fresh name for a directory being removed.
+func (m *storageManager) trashName() string {
+	var rnd [8]byte
+	rand.Read(rnd[:])
+	return filepath.Join(m.dir, ".trash-"+hex.EncodeToString(rnd[:]))
+}
+
+// scan learns the buckets stored on disk from their bucket.json files
+// (once, on first use). Corrupt, foreign or excess entries are ignored;
+// leftover trash from an interrupted wipe is removed.
+func (m *storageManager) scan() {
+	if m.dir == "" {
+		return
+	}
+	ents, err := os.ReadDir(m.dir)
+	if err != nil {
+		return
+	}
+	found := map[StorageKey]*Bucket{}
+	var trash []string
+	for _, e := range ents {
+		name := e.Name()
+		if strings.HasPrefix(name, ".trash-") {
+			trash = append(trash, filepath.Join(m.dir, name))
+			continue
+		}
+		if !e.IsDir() || len(name) != 32 || len(found) >= maxBuckets {
+			continue
+		}
+		dir := filepath.Join(m.dir, name)
+		data, err := readFileLimited(filepath.Join(dir, bucketMetaName), maxBucketMetaSize)
+		if err != nil || data == nil {
+			continue
+		}
+		var meta bucketMeta
+		if json.Unmarshal(data, &meta) != nil || meta.Version != formatVersion {
+			continue
+		}
+		key := StorageKey{TopSite: meta.Top, Origin: meta.Origin}
+		if !key.Valid() || key.id() != name || found[key] != nil {
+			continue
+		}
+		u := meta.Usage
+		if u < 0 || u > 1<<50 {
+			u = 0
+		}
+		found[key] = &Bucket{m: m, key: key, dir: dir, usage: u, persisted: meta.Persisted,
+			lastUsed: meta.LastUsed, onDisk: true}
+	}
+	m.mu.Lock()
+	for k, b := range found {
+		if m.buckets[k] == nil && len(m.buckets) < maxBuckets {
+			m.buckets[k] = b
+			m.update(b, func() {})
+		}
+	}
+	m.mu.Unlock()
+	for _, t := range trash {
+		os.RemoveAll(t)
+	}
+}
+
+// maybeEvict starts an eviction pass if the buckets use more than the
+// global quota (cheap when they do not).
+func (m *storageManager) maybeEvict() {
+	m.mu.Lock()
+	total := m.total
+	busy := m.evicting || m.closed
+	m.mu.Unlock()
+	if busy {
+		return
+	}
+	if _, global := m.limits(total); total <= global {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.evicting || m.closed {
+		return
+	}
+	m.evictWG.Add(1)
+	go func() {
+		defer m.evictWG.Done()
+		m.evict()
+	}()
+}
+
+// evict wipes whole buckets, least recently used first, until the
+// buckets fit the global quota. Persisted buckets and buckets with open
+// connections are never evicted. It returns the evicted keys. One
+// eviction runs at a time: a call during another returns nil.
+func (m *storageManager) evict() []StorageKey {
+	m.mu.Lock()
+	if m.evicting || m.closed {
+		m.mu.Unlock()
+		return nil
+	}
+	m.evicting = true
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.evicting = false
+		m.mu.Unlock()
+	}()
+	var out []StorageKey
+	for round := 0; round < 3; round++ {
+		keys := m.evictPass()
+		if len(keys) == 0 {
+			break
+		}
+		out = append(out, keys...) // changes during the pass may need another
+	}
+	return out
+}
+
+func (m *storageManager) evictPass() []StorageKey {
+	m.scanOnce.Do(m.scan)
+	m.refreshActive()
+	type cand struct {
+		b    *Bucket
+		used time.Time
+		id   string
+	}
+	m.mu.Lock()
+	total := m.total
+	var cands []cand
+	for _, b := range m.buckets {
+		if !b.persisted && b.usage > 0 {
+			cands = append(cands, cand{b, b.lastUsed, b.key.id()})
+		}
+	}
+	m.mu.Unlock()
+	_, global := m.limits(total)
+	if total <= global {
+		return nil
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		a, b := cands[i], cands[j]
+		if !a.used.Equal(b.used) {
+			return a.used.Before(b.used)
+		}
+		return a.id < b.id
+	})
+	var out []StorageKey
+	for _, c := range cands {
+		b := c.b
+		m.mu.Lock()
+		total, closed, persisted := m.total, m.closed, b.persisted
+		m.mu.Unlock()
+		if total <= global || closed {
+			break
+		}
+		if persisted {
+			continue
+		}
+		if b.inUse() {
+			m.mu.Lock()
+			m.update(b, func() { b.active = true })
+			m.mu.Unlock()
+			continue
+		}
+		b.wipe()
+		out = append(out, b.key)
+	}
+	return out
+}
+
+// all returns a snapshot of the known buckets.
+func (m *storageManager) all() []*Bucket {
+	m.scanOnce.Do(m.scan)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]*Bucket, 0, len(m.buckets))
+	for _, b := range m.buckets {
+		out = append(out, b)
+	}
+	return out
+}
+
+// wipeMatching wipes every bucket whose key matches.
+func (m *storageManager) wipeMatching(match func(StorageKey) bool) {
+	for _, b := range m.all() {
+		if match(b.key) {
+			b.wipe()
+		}
+	}
+}
+
+// wipeOrphans removes bucket directories the manager does not know
+// (bucket.json missing or corrupt) and leftover trash.
+func (m *storageManager) wipeOrphans() {
+	if m.dir == "" {
+		return
+	}
+	ents, err := os.ReadDir(m.dir)
+	if err != nil {
+		return
+	}
+	m.mu.Lock()
+	known := make(map[string]bool, len(m.buckets))
+	for k, b := range m.buckets {
+		if b.f != nil {
+			known[k.id()] = true
+		}
+	}
+	var trash []string
+	for i, e := range ents {
+		if i >= 4*maxBuckets {
+			break
+		}
+		name := e.Name()
+		if known[name] {
+			continue
+		}
+		p := filepath.Join(m.dir, name)
+		if strings.HasPrefix(name, ".trash-") {
+			trash = append(trash, p)
+			continue
+		}
+		t := m.trashName()
+		if os.Rename(p, t) == nil {
+			trash = append(trash, t)
+		}
+	}
+	m.mu.Unlock()
+	for _, t := range trash {
+		os.RemoveAll(t)
+	}
+}
+
+func (m *storageManager) flush() error { return m.saver.flush() }
+
+// close stops eviction, closes every IndexedDB backend and writes the
+// pending metadata. In-memory profiles drop their buckets.
+func (m *storageManager) close() error {
+	m.mu.Lock()
+	m.closed = true
+	m.mu.Unlock()
+	m.evictWG.Wait()
+	m.mu.Lock()
+	var fs []*idb.Factory
+	for _, b := range m.buckets {
+		if b.f != nil {
+			fs = append(fs, b.f)
+		}
+	}
+	m.mu.Unlock()
+	for _, f := range fs {
+		f.Close()
+	}
+	err := m.saver.close()
+	if m.dir == "" {
+		m.mu.Lock()
+		m.buckets = map[StorageKey]*Bucket{}
+		m.total, m.protected = 0, 0
+		m.mu.Unlock()
+	}
+	return err
+}
+
+// --- clearing site data (settings page) ---
+
+// SiteUsage is an entry of SiteDataUsage.
+type SiteUsage struct {
+	Site      string // schemeful site of the data's origin
+	Bytes     int64  // IndexedDB and localStorage bytes
+	Persisted bool   // some bucket of the site is persisted
+}
+
+// SiteDataUsage lists the sites that store data (IndexedDB, localStorage)
+// in the profile, by the site of the storing origin, sorted by site.
+func (p *Profile) SiteDataUsage() []SiteUsage {
+	by := map[string]*SiteUsage{}
+	get := func(site string) *SiteUsage {
+		s := by[site]
+		if s == nil {
+			s = &SiteUsage{Site: site}
+			by[site] = s
+		}
+		return s
+	}
+	m := p.sm
+	for _, b := range m.all() {
+		m.mu.Lock()
+		u, pers := b.usage, b.persisted
+		m.mu.Unlock()
+		if u <= 0 && !pers {
+			continue
+		}
+		s := get(SiteOf(b.key.Origin))
+		s.Bytes += u
+		s.Persisted = s.Persisted || pers
+	}
+	p.storage.each(func(top, origin string, size int64) {
+		if site := SiteOf(origin); site != "" && size > 0 {
+			get(site).Bytes += size
+		}
+	})
+	out := make([]SiteUsage, 0, len(by))
+	for _, s := range by {
+		out = append(out, *s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Site < out[j].Site })
+	return out
+}
+
+// ClearSiteData deletes the IndexedDB databases and localStorage of
+// every origin of site, in every partition, and everything stored in
+// site's partition by other origins (its third-party frames). site is
+// a schemeful site ("https://example.com"); an origin or URL is reduced
+// to its site. Open IndexedDB connections are force-closed.
+func (p *Profile) ClearSiteData(site string) {
+	site = SiteOf(site)
+	if site == "" {
+		return
+	}
+	match := func(top, origin string) bool { return top == site || SiteOf(origin) == site }
+	p.sm.wipeMatching(func(k StorageKey) bool { return match(k.TopSite, k.Origin) })
+	p.storage.clearMatching(match)
+}
+
+// ClearOriginData deletes the IndexedDB databases and localStorage of
+// one serialized origin, in every partition.
+func (p *Profile) ClearOriginData(origin string) {
+	if origin == "" || origin == "null" {
+		return
+	}
+	p.sm.wipeMatching(func(k StorageKey) bool { return k.Origin == origin })
+	p.storage.clearMatching(func(top, o string) bool { return o == origin })
+}
+
+// ClearAllSiteData deletes all IndexedDB databases and localStorage of
+// the profile.
+func (p *Profile) ClearAllSiteData() {
+	p.sm.wipeMatching(func(StorageKey) bool { return true })
+	p.sm.wipeOrphans()
+	p.storage.clearMatching(func(string, string) bool { return true })
+}
+
+// bookmarkedSite reports whether some bookmark belongs to site.
+func (p *Profile) bookmarkedSite(site string) bool {
+	for _, bm := range p.bookmarks.List() {
+		if SiteOf(bm.URL) == site {
+			return true
+		}
+	}
+	return false
+}

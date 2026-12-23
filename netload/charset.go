@@ -7,9 +7,7 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding"
-	"golang.org/x/text/encoding/charmap"
 	"golang.org/x/text/encoding/htmlindex"
-	"golang.org/x/text/encoding/unicode"
 )
 
 // Confidence of an encoding decision (HTML parsing "tentative"/"certain").
@@ -30,26 +28,21 @@ const (
 	utf8DetectLen = 64 << 10 // bounded UTF-8 autodetection window
 )
 
-// LookupEncoding returns the encoding for a WHATWG label (case- and
-// whitespace-insensitive) and its canonical name (e.g. "windows-1252",
-// "UTF-8", "Shift_JIS").
+// LookupEncoding returns the encoding for a WHATWG label (see
+// EncodingForLabel: the exact label table, ASCII whitespace trimmed, ASCII
+// case-insensitive) and its canonical name (e.g. "windows-1252", "UTF-8",
+// "Shift_JIS", "replacement"). The x/text encoding is informational only:
+// decode with DecodeBytes or NewDecoder, which follow the standard.
 func LookupEncoding(label string) (encoding.Encoding, string, bool) {
-	if len(label) > 64 {
+	name, ok := EncodingForLabel(label)
+	if !ok {
 		return nil, "", false
 	}
-	label = strings.Trim(label, "\t\n\f\r ")
-	if label == "" {
-		return nil, "", false
-	}
-	enc, err := htmlindex.Get(label)
-	if err != nil || enc == nil {
-		return nil, "", false
-	}
-	name, err := htmlindex.Name(enc)
+	enc, err := htmlindex.Get(name)
 	if err != nil {
-		name = strings.ToLower(label)
+		enc = nil
 	}
-	return enc, canonicalName(name), true
+	return enc, name, true
 }
 
 // canonicalName maps htmlindex names (lowercase) to the WHATWG Encoding
@@ -121,6 +114,15 @@ func CharsetFromContentType(ct string) string {
 // first 1024 bytes, bounded UTF-8 detection, then windows-1252. It
 // returns the canonical encoding name and confidence.
 func SniffHTMLEncoding(body []byte, contentType string) (name string, conf Confidence) {
+	return SniffHTMLEncodingParent(body, contentType, "")
+}
+
+// SniffHTMLEncodingParent is SniffHTMLEncoding for a document in a frame:
+// parentEncoding is the encoding of the parent document when it is same
+// origin with the frame's document ("" otherwise, or for top-level
+// documents). It is used after the prescan and before UTF-8 detection,
+// unless it is UTF-16.
+func SniffHTMLEncodingParent(body []byte, contentType, parentEncoding string) (name string, conf Confidence) {
 	if n, _ := bomSniff(body); n != "" {
 		return n, Certain
 	}
@@ -129,8 +131,13 @@ func SniffHTMLEncoding(body []byte, contentType string) (name string, conf Confi
 			return n, Certain
 		}
 	}
-	if n := PrescanMeta(body); n != "" {
+	if n := prescanEncoding(body); n != "" {
 		return n, Tentative
+	}
+	if parentEncoding != "" {
+		if _, n, ok := LookupEncoding(parentEncoding); ok && !isUTF16Name(n) && n != "replacement" {
+			return n, Tentative
+		}
 	}
 	if looksUTF8(body) {
 		return "UTF-8", Tentative
@@ -173,7 +180,14 @@ func DecodeHTML(body []byte, contentType string) (string, error) {
 // DecodeHTMLWithName is DecodeHTML that also returns the encoding name
 // used (for document.characterSet).
 func DecodeHTMLWithName(body []byte, contentType string) (string, string, error) {
-	name, _ := SniffHTMLEncoding(body, contentType)
+	return DecodeHTMLParent(body, contentType, "")
+}
+
+// DecodeHTMLParent is DecodeHTMLWithName for a frame document whose
+// same-origin parent document has encoding parentEncoding (see
+// SniffHTMLEncodingParent).
+func DecodeHTMLParent(body []byte, contentType, parentEncoding string) (string, string, error) {
+	name, _ := SniffHTMLEncodingParent(body, contentType, parentEncoding)
 	s, err := decodeWith(body, name)
 	return s, name, err
 }
@@ -204,31 +218,18 @@ func decodeWith(body []byte, name string) (string, error) {
 	switch name {
 	case "UTF-8":
 		return DecodeUTF8(body), nil
-	case "UTF-16BE", "UTF-16LE":
-		order := unicode.BigEndian
-		if name == "UTF-16LE" {
-			order = unicode.LittleEndian
+	case "replacement":
+		// the replacement encoding: any input is one U+FFFD
+		if len(body) == 0 {
+			return "", nil
 		}
-		if len(body)%2 == 1 {
-			// A trailing odd byte decodes to U+FFFD.
-			s, err := unicode.UTF16(order, unicode.IgnoreBOM).NewDecoder().Bytes(body[:len(body)-1])
-			return string(s) + "\uFFFD", err
-		}
-		s, err := unicode.UTF16(order, unicode.IgnoreBOM).NewDecoder().Bytes(body)
-		return string(s), err
-	case "windows-1252":
-		s, err := charmap.Windows1252.NewDecoder().Bytes(body)
-		return string(s), err
+		return "\uFFFD", nil
 	}
-	enc, _, ok := LookupEncoding(name)
+	out, ok := DecodeBytes(body, name)
 	if !ok {
 		return "", ErrUnknownEncoding
 	}
-	s, err := enc.NewDecoder().Bytes(body)
-	if err != nil {
-		return "", err
-	}
-	return string(s), nil
+	return out, nil
 }
 
 // DecodeUTF8 converts bytes to a valid UTF-8 string, replacing each
@@ -312,82 +313,6 @@ func hasPrefixFold(b []byte, p string) bool {
 
 func isASCIIAlpha(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 
-// prescanAttr implements "get an attribute". It returns ok=false when
-// there are no more attributes (or input ran out).
-func prescanAttr(b []byte, pos int) (name, value string, npos int, ok bool) {
-	for pos < len(b) && (isWS(b[pos]) || b[pos] == '/') {
-		pos++
-	}
-	if pos >= len(b) || b[pos] == '>' {
-		return "", "", pos, false
-	}
-	var nb, vb []byte
-	for {
-		if pos >= len(b) {
-			return "", "", pos, false
-		}
-		c := b[pos]
-		if c == '=' && len(nb) > 0 {
-			pos++
-			goto value
-		}
-		if isWS(c) {
-			break
-		}
-		if c == '/' || c == '>' {
-			return string(nb), "", pos, true
-		}
-		nb = append(nb, lowerASCII(c))
-		pos++
-	}
-	// spaces
-	for pos < len(b) && isWS(b[pos]) {
-		pos++
-	}
-	if pos >= len(b) {
-		return "", "", pos, false
-	}
-	if b[pos] != '=' {
-		return string(nb), "", pos, true
-	}
-	pos++
-value:
-	for pos < len(b) && isWS(b[pos]) {
-		pos++
-	}
-	if pos >= len(b) {
-		return "", "", pos, false
-	}
-	if q := b[pos]; q == '"' || q == '\'' {
-		pos++
-		for {
-			if pos >= len(b) {
-				return "", "", pos, false
-			}
-			if b[pos] == q {
-				return string(nb), string(vb), pos + 1, true
-			}
-			vb = append(vb, lowerASCII(b[pos]))
-			pos++
-		}
-	}
-	if b[pos] == '>' {
-		return string(nb), "", pos, true
-	}
-	vb = append(vb, lowerASCII(b[pos]))
-	pos++
-	for {
-		if pos >= len(b) {
-			return "", "", pos, false
-		}
-		if isWS(b[pos]) || b[pos] == '>' {
-			return string(nb), string(vb), pos, true
-		}
-		vb = append(vb, lowerASCII(b[pos]))
-		pos++
-	}
-}
-
 // encodingFromMetaContent implements "extract a character encoding from a
 // meta element" on a content attribute value.
 func encodingFromMetaContent(s string) string {
@@ -434,95 +359,6 @@ func indexFold(b []byte, p string) int {
 		}
 	}
 	return -1
-}
-
-// PrescanMeta runs the HTML <meta> charset prescan over the first 1024
-// bytes and returns the canonical encoding name, or "".
-func PrescanMeta(body []byte) string {
-	b := body
-	if len(b) > prescanLen {
-		b = b[:prescanLen]
-	}
-	pos := 0
-	for pos < len(b) {
-		switch {
-		case hasPrefixFold(b[pos:], "<!--"):
-			end := bytes.Index(b[pos+2:], []byte("-->"))
-			if end < 0 {
-				return ""
-			}
-			pos += 2 + end + 3
-			continue
-		case hasPrefixFold(b[pos:], "<meta") && pos+5 < len(b) && (isWS(b[pos+5]) || b[pos+5] == '/'):
-			pos += 5
-			seen := map[string]bool{}
-			gotPragma := false
-			needPragma := 0 // 0 null, 1 true, 2 false
-			charset := ""
-			for {
-				name, value, np, ok := prescanAttr(b, pos)
-				pos = np
-				if !ok {
-					break
-				}
-				if seen[name] {
-					continue
-				}
-				seen[name] = true
-				switch name {
-				case "http-equiv":
-					if value == "content-type" {
-						gotPragma = true
-					}
-				case "content":
-					if charset == "" {
-						if cs := encodingFromMetaContent(value); cs != "" {
-							if _, n, ok := LookupEncoding(cs); ok {
-								charset = n
-								needPragma = 1
-							}
-						}
-					}
-				case "charset":
-					if _, n, ok := LookupEncoding(value); ok {
-						charset = n
-					} else {
-						charset = ""
-					}
-					needPragma = 2
-				}
-			}
-			if needPragma == 0 || (needPragma == 1 && !gotPragma) || charset == "" {
-				break
-			}
-			if isUTF16Name(charset) {
-				charset = "UTF-8"
-			}
-			if charset == "x-user-defined" {
-				charset = "windows-1252"
-			}
-			return charset
-		case pos+1 < len(b) && b[pos] == '<' && (isASCIIAlpha(b[pos+1]) || (b[pos+1] == '/' && pos+2 < len(b) && isASCIIAlpha(b[pos+2]))):
-			for pos < len(b) && !isWS(b[pos]) && b[pos] != '>' {
-				pos++
-			}
-			for {
-				_, _, np, ok := prescanAttr(b, pos)
-				pos = np
-				if !ok {
-					break
-				}
-			}
-		case hasPrefixFold(b[pos:], "<!") || hasPrefixFold(b[pos:], "</") || hasPrefixFold(b[pos:], "<?"):
-			end := bytes.IndexByte(b[pos+2:], '>')
-			if end < 0 {
-				return ""
-			}
-			pos += 2 + end
-		}
-		pos++
-	}
-	return ""
 }
 
 // --- CSS (css-syntax §3.2 "determine the fallback encoding") ---

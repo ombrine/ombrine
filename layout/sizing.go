@@ -87,6 +87,9 @@ func (l *lctx) applyGutters(b *Box) {
 // viewportScrollbarSize is the vertical scrollbar thickness of the
 // viewport (scrollbar-width of the root element).
 func (t *Tree) viewportScrollbarSize() float64 {
+	if t.vp.NoScrollbars {
+		return 0
+	}
 	if t.Root == nil {
 		return math.Max(0, ScrollbarSize)
 	}
@@ -116,6 +119,7 @@ func (t *Tree) collectGutters() bool {
 		if need != 0 && t.gutters[b.Node]&need != need {
 			t.gutters[b.Node] |= need
 			changed = true
+			invalidateUp(b) // the next pass carries b: drop its layout caches
 		}
 		return true
 	})
@@ -209,6 +213,16 @@ func (l *lctx) minMaxW(b *Box, cbW float64) (float64, float64) {
 		}
 		if v, ok := pick(cs.MaxWidth.Unit); ok {
 			hi = v
+		}
+	}
+	if cbW >= 0 {
+		// stretch (-webkit-fill-available) min/max: the containing block
+		// width less the margins
+		if cs.MinWidth.Unit == css.UnitStretch {
+			lo = math.Max(cbW-b.margin.H(), bp)
+		}
+		if cs.MaxWidth.Unit == css.UnitStretch {
+			hi = math.Max(cbW-b.margin.H(), bp)
 		}
 	}
 	return lo, hi
@@ -340,6 +354,10 @@ func (l *lctx) shrinkWidth(b *Box, cbW, avail float64) float64 {
 	}
 	w, ok := l.specW(b, cbW)
 	lo, hi := l.minMaxW(b, cbW)
+	if !ok && b.Style.Width.Unit == css.UnitStretch && avail >= 0 {
+		// width: stretch (-webkit-fill-available) fills the available space
+		w, ok = math.Max(avail-b.margin.H(), b.border.H()+b.padding.H()), true
+	}
 	if !ok {
 		mn, mx := l.contentWidths(b, cbW)
 		a := avail - b.margin.H()
@@ -366,6 +384,13 @@ func (l *lctx) replacedSize(b *Box, cbW, cbH float64) (float64, float64) {
 	sw, okW := fc.Length(cs.Width, cbW)
 	if cbW < 0 && cs.Width.HasPercent() {
 		okW = false
+	}
+	if cs.Width.Unit == css.UnitStretch && cbW >= 0 {
+		// width: stretch fills the containing block (as a border box)
+		sw, okW = math.Max(0, cbW-b.margin.H()), true
+		if cs.BoxSizing != css.BoxSizingBorderBox {
+			sw = math.Max(0, sw-bpw)
+		}
 	}
 	sh, okH := fc.Length(cs.Height, cbH)
 	if cbH < 0 && cs.Height.HasPercent() {

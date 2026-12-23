@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"mime/multipart"
 	"net/textproto"
-	"net/url"
 	"strings"
 
 	"browser/dom"
@@ -290,17 +289,23 @@ func formData(form, submitter *dom.Node) []formEntry {
 	return out
 }
 
-func urlencode(entries []formEntry) string {
+func urlencode(entries []formEntry, enc string) string {
 	var b strings.Builder
 	for i, e := range entries {
 		if i > 0 {
 			b.WriteByte('&')
 		}
-		b.WriteString(url.QueryEscape(strings.ReplaceAll(e.name, "\r\n", "\n")))
+		b.WriteString(netload.PercentEncodeAfterEncoding(enc, strings.ReplaceAll(e.name, "\r\n", "\n"), formURLEncodedByte, true))
 		b.WriteByte('=')
-		b.WriteString(url.QueryEscape(e.value))
+		b.WriteString(netload.PercentEncodeAfterEncoding(enc, e.value, formURLEncodedByte, true))
 	}
 	return b.String()
+}
+
+// formURLEncodedByte reports whether c is in the
+// application/x-www-form-urlencoded percent-encode set.
+func formURLEncodedByte(c byte) bool {
+	return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '*' || c == '-' || c == '.' || c == '_')
 }
 
 // submitForm implements form submission (GET query, urlencoded / multipart
@@ -343,7 +348,8 @@ func (ds *docState) submitForm(form, submitter *dom.Node, fromScript bool) {
 	}
 	action := strings.TrimSpace(attr("formaction", "action"))
 	base := ds.baseURL()
-	target, err := netload.Resolve(base, action)
+	enc := netload.OutputEncoding(ds.doc.CharacterSet) // accept-charset is not consulted here
+	target, err := netload.ResolveEncoding(base, action, enc)
 	if action == "" || err != nil {
 		target = ds.url
 	}
@@ -365,7 +371,7 @@ func (ds *docState) submitForm(form, submitter *dom.Node, fromScript bool) {
 				h := textproto.MIMEHeader{}
 				h.Set("Content-Disposition", `form-data; name="`+escapeQuotes(e.name)+`"`)
 				w, _ := mw.CreatePart(h)
-				w.Write([]byte(e.value))
+				w.Write(netload.EncodeHTML(enc, e.value))
 			}
 			mw.Close()
 			req.body = buf.Bytes()
@@ -375,10 +381,10 @@ func (ds *docState) submitForm(form, submitter *dom.Node, fromScript bool) {
 			for _, e := range entries {
 				b.WriteString(e.name + "=" + e.value + "\r\n")
 			}
-			req.body = []byte(b.String())
+			req.body = netload.EncodeHTML(enc, b.String())
 			req.contentType = "text/plain"
 		default:
-			req.body = []byte(urlencode(entries))
+			req.body = []byte(urlencode(entries, enc))
 			req.contentType = "application/x-www-form-urlencoded"
 		}
 		req.url = target.String()
@@ -388,7 +394,7 @@ func (ds *docState) submitForm(form, submitter *dom.Node, fromScript bool) {
 			break
 		}
 		u := *target
-		u.RawQuery = urlencode(entries)
+		u.RawQuery = urlencode(entries, enc)
 		u.ForceQuery = true
 		u.Fragment, u.RawFragment = "", ""
 		req.url = u.String()

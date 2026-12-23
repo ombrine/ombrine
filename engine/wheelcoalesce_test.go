@@ -44,7 +44,7 @@ addEventListener("wheel", function (e) {
 	tp.SendInput(platform.MouseEvent{X: 131, Y: 110, Kind: platform.MouseDown, Button: platform.ButtonLeft, Buttons: 1})
 	tp.SendInput(platform.WheelEvent{X: 131, Y: 110, DY: 30})
 	tp.Page.mu.Lock()
-	queued := len(tp.Page.queue)
+	queued := tp.Page.queue.len()
 	tp.Page.mu.Unlock()
 	close(release)
 	<-done

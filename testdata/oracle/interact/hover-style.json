@@ -30,6 +30,5 @@
       "js": "seen"
     }
   ],
-  "known_failure": "engine: the :hover state is applied after mouseover is dispatched, so getComputedStyle in a mouseover handler still sees the non-hover style (engine/input.go updateHover vs fireMouse order, or style not flushed for the new hover chain)",
   "second_opinion": "Firefox 153 and WebKitGTK 2.52 agree with Chromium: our bug."
 }

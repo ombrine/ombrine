@@ -666,6 +666,45 @@ func (w *Window) formsValidityOf(n *dom.Node) formsValidity {
 	return v
 }
 
+// selectorValidity is the document's dom.ValidityHook: :valid/:invalid
+// follow the same constraint checks as the validity IDL attribute
+// (elements barred from validation count as valid, as before).
+func (w *Window) selectorValidity(n *dom.Node) (bool, bool) {
+	if w.closed || n.OwnerDocument != w.doc {
+		return false, false
+	}
+	if formsBarred(n) {
+		return true, true
+	}
+	return w.formsValidityOf(n).valid(), true
+}
+
+// fkPattern caches the last pattern check of a control: style matching
+// of :valid/:invalid asks for validity on every restyle, and running the
+// pattern means compiling a RegExp.
+const fkPattern = "webapi.forms.patternCache"
+
+type formsPatternCache struct {
+	pattern, value string
+	mismatch       bool
+}
+
+// formsPatternMismatch reports whether value s fails pattern p.
+func (w *Window) formsPatternMismatch(n *dom.Node, p, s string) bool {
+	if c, ok := n.UserData(fkPattern).(*formsPatternCache); ok && c.pattern == p && c.value == s {
+		return c.mismatch
+	}
+	r, err := w.formsHelper("pattern", Str(p), Str(s))
+	if err != nil {
+		return false // not cached: a failed call (interrupt) may succeed later
+	}
+	mismatch := r.IsNumber() && r.Float() == 0
+	if len(p)+len(s) <= 1<<16 {
+		n.SetUserData(fkPattern, &formsPatternCache{pattern: p, value: s, mismatch: mismatch})
+	}
+	return mismatch
+}
+
 func formsDisplaySize(sel *dom.Node) int {
 	if s, ok := parseHTMLInt(sel.GetAttr("size")); ok && s > 0 && sel.HasAttribute("size") {
 		return int(s)
@@ -736,8 +775,7 @@ func (w *Window) formsInputValidity(n *dom.Node, v *formsValidity) {
 			}
 			if p, ok := n.GetAttribute("pattern"); ok {
 				for _, s := range values {
-					r, err := w.formsHelper("pattern", Str(p), Str(s))
-					if err == nil && r.IsNumber() && r.Float() == 0 {
+					if w.formsPatternMismatch(n, p, s) {
 						v.patternMismatch = true
 					}
 				}
@@ -831,12 +869,41 @@ func (w *Window) formsValidationMessage(n *dom.Node) string {
 // ---------------------------------------------------------------------------
 // Selection API
 
+// TextSelectionHost is implemented by hosts that edit text controls
+// themselves (the engine): while the user edits a control, its selection
+// (caret) lives in the host. Offsets are UTF-16 code units.
+type TextSelectionHost interface {
+	// TextControlSelection returns the selection of control n if the
+	// host is editing it (ok false otherwise).
+	TextControlSelection(n *dom.Node) (start, end int, dir string, ok bool)
+	// SetTextControlSelection tells the host that script set n's
+	// selection (ignored unless the host is editing n).
+	SetTextControlSelection(n *dom.Node, start, end int, dir string)
+}
+
+// StoreTextControlSelection records the selection of text control n
+// (UTF-16 offsets) without firing events: the engine calls it when it
+// stops editing n, so the selection survives blur.
+func (w *Window) StoreTextControlSelection(n *dom.Node, start, end int, dir string) {
+	if n == nil || !formsSelectionApplies(n) {
+		return
+	}
+	s := w.formsSelOf(n)
+	s.start, s.end, s.dir = start, end, dir
+	w.formsSelOf(n) // clamp
+}
+
 func (w *Window) formsSelOf(n *dom.Node) *formsSel {
 	l := formsU16Len(w.formsControlValue(n))
 	s, ok := n.UserData(fkSel).(*formsSel)
 	if !ok {
 		s = &formsSel{dir: "none"}
 		n.SetUserData(fkSel, s)
+	}
+	if th, ok := w.host.(TextSelectionHost); ok {
+		if a, b, dir, ok := th.TextControlSelection(n); ok {
+			s.start, s.end, s.dir = max(a, 0), max(b, 0), dir
+		}
 	}
 	if s.end > l {
 		s.end = l
@@ -873,8 +940,16 @@ func (w *Window) formsSetSelection(n *dom.Node, start, end int, dir string) {
 	s := w.formsSelOf(n)
 	changed := s.start != start || s.end != end || s.dir != dir
 	s.start, s.end, s.dir = start, end, dir
+	w.formsPushSel(n, s)
 	if changed {
 		w.formsQueueSelect(n)
+	}
+}
+
+// formsPushSel hands a script-set selection to a host editing n.
+func (w *Window) formsPushSel(n *dom.Node, s *formsSel) {
+	if th, ok := w.host.(TextSelectionHost); ok {
+		th.SetTextControlSelection(n, s.start, s.end, s.dir)
 	}
 }
 
@@ -938,6 +1013,7 @@ func (w *Window) formsSelectionMixin(cl *Class) {
 			dir = c.Str(2)
 		}
 		w.formsSetSelection(n, int(c.ULong(0)), int(c.ULong(1)), dir)
+		w.noteScriptSelection(n) // execCommand('copy') source (clipboard.go)
 		return js.Undefined
 	})
 	cl.Method("select", 0, func(c *Call) js.Value {
@@ -947,6 +1023,8 @@ func (w *Window) formsSelectionMixin(cl *Class) {
 		}
 		s := w.formsSelOf(n)
 		s.start, s.end, s.dir = 0, formsU16Len(w.formsControlValue(n)), "none"
+		w.noteScriptSelection(n) // execCommand('copy') source (clipboard.go)
+		w.formsPushSel(n, s)
 		w.formsQueueSelect(n)
 		return js.Undefined
 	})

@@ -55,6 +55,12 @@ type Document struct {
 	// label activation, ...). target is the activation target.
 	ActivationHook func(target *Node, ev *Event)
 
+	// ValidityHook, if set, reports whether form control n (input,
+	// textarea, select) satisfies its constraints, for :valid/:invalid
+	// (pattern, type and range checks need the script window's helpers);
+	// ok false falls back to the dom's own required check.
+	ValidityHook func(n *Node) (valid, ok bool)
+
 	// Version increases monotonically on every tree, attribute, character
 	// data or element state change. Read-only for other packages.
 	Version uint64
@@ -66,6 +72,7 @@ type Document struct {
 	FallbackBaseURL string
 
 	observers  []observerEntry
+	stateObs   []stateObserver // AddStateObserver
 	nextObsID  int
 	firingRecs int
 

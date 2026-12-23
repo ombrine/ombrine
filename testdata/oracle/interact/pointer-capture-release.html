@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>releasePointerCapture in a pointermove handler fires lostpointercapture before the next event, which goes to the element under the pointer; an unknown pointer id throws NotFoundError</title>
+<style>html,body{margin:0}body{font:16px/20px "DejaVu Sans",sans-serif;color:#000;background:#fff}
+</style>
+<script>window.L=[];function log(s){L.push(String(s))}
+function nm(e){return !e?"null":e===window?"#win":e===document?"#doc":e.nodeType===1?(e.id||e.localName):e.nodeType===3?"#text":String(e)}</script>
+</head>
+<body>
+<div id=a style="position:absolute;left:20px;top:20px;width:100px;height:100px;background:#dde;touch-action:none"></div>
+<div id=b style="position:absolute;left:300px;top:20px;width:100px;height:100px;background:#edd"></div>
+<script>var n=0;a.addEventListener("pointerdown",function(e){a.setPointerCapture(e.pointerId)});
+document.addEventListener("pointermove",function(e){if(e.buttons&&n++===1){a.releasePointerCapture(e.pointerId);log("released:"+a.hasPointerCapture(e.pointerId))}});
+["gotpointercapture","lostpointercapture","pointerup","pointerover"].forEach(function(t){document.addEventListener(t,function(e){log(t+":"+nm(e.target))},true)});
+var err="";try{a.setPointerCapture(42)}catch(e){err=e.name}</script>
+</body></html>

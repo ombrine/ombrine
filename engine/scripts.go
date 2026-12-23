@@ -28,12 +28,21 @@ type pendingScript struct {
 	prov   *fetchProv // CORS-mode fetch (modules, crossorigin); nil: no-cors
 }
 
+// preloadKey identifies a speculative fetch: a preload is reused only by
+// a fetch of the same URL for the same destination (Sec-Fetch-Dest, MIME
+// checks), so a stylesheet preload never becomes a script.
+type preloadKey struct {
+	dest netload.Destination
+	url  string
+}
+
 // fetchSub fetches a subresource of the document, counting it against the
 // per-document caps. Preloaded fetches are reused.
 func (ds *docState) fetchSub(u *url.URL, dest netload.Destination) *future {
 	key := u.String()
-	if f, ok := ds.preloads[key]; ok {
-		delete(ds.preloads, key)
+	pk := preloadKey{dest, key}
+	if f, ok := ds.preloads[pk]; ok {
+		delete(ds.preloads, pk)
 		return f
 	}
 	if ds.resCount >= maxResourcesPerDoc || ds.resBytes >= maxBytesPerDoc {
@@ -55,7 +64,7 @@ func (ds *docState) fetchSub(u *url.URL, dest netload.Destination) *future {
 // TopLevel lets netload apply the mixed content rules of the top-level
 // document to about:blank/srcdoc frames, whose own URL is not https.
 func (ds *docState) subRequest(u *url.URL, dest netload.Destination) netload.Request {
-	return netload.Request{URL: u, Dest: dest, Initiator: ds.url, TopLevel: ds.top().url}
+	return netload.Request{URL: u, Dest: dest, Initiator: ds.url, TopLevel: ds.top().url, InitiatorAddressSpace: ds.addrSpace}
 }
 
 // mixedContentObserver returns a fetch observer that logs a console
@@ -104,7 +113,9 @@ func (ds *docState) accountBytes(r *netload.Response) {
 
 // preloadScan is a speculative pre-parser: it starts fetching external
 // scripts and stylesheets found in the markup so parser-blocking loads
-// overlap.
+// overlap. The contents of raw-text, escapable raw-text and inert
+// elements (script, style, textarea, title, template, noscript when
+// scripting, ...) are skipped: the parser never loads markup found there.
 func (ds *docState) preloadScan(src string) {
 	if len(src) > 4<<20 {
 		src = src[:4<<20]
@@ -132,6 +143,19 @@ func (ds *docState) preloadScan(src string) {
 		}
 		tag := lower[pos : pos+end]
 		otag := src[pos : pos+end]
+		if name := preloadTagName(tag); rawTextForPreload(name, ds.scripting) {
+			body := pos + end + 1
+			if name == "template" {
+				pos = skipTemplate(lower, body)
+			} else if c := strings.Index(lower[body:], "</"+name); c >= 0 {
+				pos = body + c
+			} else {
+				pos = len(lower)
+			}
+			if name != "script" {
+				continue
+			}
+		}
 		var href string
 		dest := netload.DestScript
 		switch {
@@ -178,7 +202,7 @@ func (ds *docState) preloadScan(src string) {
 		if subresourceAllowed(ds.policyURL(), u) != nil {
 			continue
 		}
-		key := u.String()
+		key := preloadKey{dest, u.String()}
 		if _, ok := ds.preloads[key]; ok {
 			continue
 		}
@@ -186,6 +210,61 @@ func (ds *docState) preloadScan(src string) {
 		ds.preloads[key] = ds.trackRes(ds.p.fetch.startObserved(ds.ctx, ds.subRequest(u, dest), ds.mixedContentObserver(u, dest)), dest, false)
 		n++
 	}
+}
+
+// preloadTagName is the element name at the start of tag (the text after
+// '<', lower case).
+func preloadTagName(tag string) string {
+	i := 0
+	for i < len(tag) && (tag[i] >= 'a' && tag[i] <= 'z' || tag[i] >= '0' && tag[i] <= '9' || tag[i] == '-') {
+		i++
+	}
+	return tag[:i]
+}
+
+// rawTextForPreload reports elements whose contents preloadScan skips.
+func rawTextForPreload(name string, scripting bool) bool {
+	switch name {
+	case "script", "style", "textarea", "title", "template", "xmp", "iframe", "noembed", "noframes", "plaintext":
+		return true
+	case "noscript":
+		return scripting
+	}
+	return false
+}
+
+// skipTemplate returns the index of the "</template" that closes the
+// template whose contents start at i (nested templates counted), or
+// len(lower). Linear: every tag is searched for once.
+func skipTemplate(lower string, i int) int {
+	depth := 1
+	nextO, nextC := -2, -2 // absolute positions; -2 unknown, -1 none
+	for i < len(lower) {
+		if nextO != -1 && nextO < i {
+			nextO = -1
+			if o := strings.Index(lower[i:], "<template"); o >= 0 {
+				nextO = i + o
+			}
+		}
+		if nextC < i {
+			c := strings.Index(lower[i:], "</template")
+			if c < 0 {
+				return len(lower)
+			}
+			nextC = i + c
+		}
+		if nextO >= 0 && nextO < nextC {
+			depth++
+			i = nextO + len("<template")
+			continue
+		}
+		depth--
+		if depth == 0 {
+			return nextC
+		}
+		i = nextC + len("</template")
+	}
+	return len(lower)
 }
 
 func hasToken(s, tok string) bool {
@@ -370,7 +449,7 @@ func (ds *docState) prepareScript(el *dom.Node, parserInserted bool) {
 		return
 	}
 	srcAttr = strings.TrimSpace(srcAttr)
-	u, err := netload.Resolve(ds.baseURL(), srcAttr)
+	u, err := netload.ResolveEncoding(ds.baseURL(), srcAttr, ds.doc.CharacterSet)
 	if srcAttr == "" || err != nil {
 		ds.post("dom-manipulation", func() { ds.fireSimple(el, "error") })
 		return
@@ -438,7 +517,11 @@ func (ds *docState) execFetched(ps *pendingScript) {
 			return
 		}
 	}
-	src, derr := netload.DecodeText(resp.Body, resp.Charset)
+	label := resp.Charset
+	if label == "" && !ps.module {
+		label = ds.doc.CharacterSet // classic scripts fall back to the document's encoding
+	}
+	src, derr := netload.DecodeText(resp.Body, label)
 	if derr != nil {
 		src = netload.DecodeUTF8(resp.Body)
 	}

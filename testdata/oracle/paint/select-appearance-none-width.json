@@ -1,0 +1,8 @@
+{
+  "title": "select with appearance:none sizes to its widest option plus its own padding (no room for a native arrow)",
+  "source": "dogfood follow-up (custom-styled selects: appearance:none + padding-right + background-image arrow)",
+  "tolerance": 2,
+  "probes": [
+    {"layout": "#a"}
+  ]
+}

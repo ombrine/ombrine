@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>@supports must not claim Safari-only properties/values (iOS/Safari detection hacks)</title>
+<style>
+body{font:15px sans-serif;margin:20px}
+div{padding:6px 10px;margin:4px 0;background:#cfc}
+#a{} #b{} #c{} #d{}
+@supports (-webkit-touch-callout: none) { #a{background:#f99} #a::after{content:" <- treated as iOS Safari"} }
+@supports (font: -apple-system-body) { #b{background:#f99} #b::after{content:" <- treated as Apple platform"} }
+@supports (-webkit-appearance: -apple-pay-button) { #c{background:#f99} #c::after{content:" <- treated as Safari (Apple Pay)"} }
+@supports ((-webkit-hyphens: none) and (not (margin-trim: inline))) { #d{background:#f99} #d::after{content:" <- treated as old Safari"} }
+</style>
+<p>Expected (Chromium, Firefox): all four rows green. Actual: red rows = the engine claims support for a Safari-only feature, so sites apply their iOS/Safari workarounds.</p>
+<div id="a">-webkit-touch-callout</div>
+<div id="b">font: -apple-system-body</div>
+<div id="c">-webkit-appearance: -apple-pay-button</div>
+<div id="d">-webkit-hyphens (unprefixed-only in Chromium)</div>

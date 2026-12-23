@@ -1,0 +1,10 @@
+{
+  "title": "scroll-margin-top / scroll-padding-top are computed and honoured by fragment scrolling under a sticky header",
+  "source": "dogfood reduction (MDN .heading:target scroll-margin-top under sticky header), rewritten",
+  "wait": "document.readyState==='complete'",
+  "probes": [
+    {"css": "#a", "prop": "scroll-margin-top"},
+    {"css": "#c", "prop": "scroll-margin-top"},
+    {"js": "(location.hash='#b', Math.round(document.getElementById('b').getBoundingClientRect().top))", "note": "expected 64 (header height); ours 0 = heading hidden under the sticky header"}
+  ]
+}

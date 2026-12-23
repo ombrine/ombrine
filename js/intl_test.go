@@ -12,7 +12,7 @@ func TestIntlFormatting(t *testing.T) {
 		{`new Intl.NumberFormat('de-DE').format(1234567.891)`, "1.234.567,891"},
 		{`new Intl.NumberFormat('fr-FR').format(1234567.891)`, "1\u202f234\u202f567,891"},
 		{`new Intl.NumberFormat('es').format(1234) + ' ' + new Intl.NumberFormat('es').format(12345)`, "1234 12.345"},
-		{`new Intl.NumberFormat('it').format(1234.5)`, "1.234,5"},
+		{`new Intl.NumberFormat('it').format(1234.5) + ' ' + new Intl.NumberFormat('it').format(12345.5)`, "1234,5 12.345,5"},
 		{`new Intl.NumberFormat('pt-BR').format(1234.5)`, "1.234,5"},
 		{`new Intl.NumberFormat('nl').format(1234.5)`, "1.234,5"},
 		{`new Intl.NumberFormat('ru').format(1234.5)`, "1\u00a0234,5"},

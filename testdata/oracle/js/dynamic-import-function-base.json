@@ -1,0 +1,9 @@
+{
+  "title": "import() inside a Function / eval created by a module or classic script resolves against that script, not the document",
+  "source": "dogfood shopping: zalando.fr consent UI (third-party CMP) chunk import 404'd; synthetic rewrite",
+  "wait": "window.__moduleDone === true && window.__classicDone === true",
+  "probes": [
+    { "js": "window.__module" },
+    { "js": "window.__classic" }
+  ]
+}

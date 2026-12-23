@@ -24,12 +24,17 @@ type pageSec struct {
 	shownURL string
 	shownSet bool
 
+	// Back/Forward state last reported (notifyHistory)
+	histSet           bool
+	histBack, histFwd bool
+
 	// JavaScript dialogs (jsDialog), per top-level document
 	dlgDoc        *docState
 	dlgCount      int
 	dlgSuppressed bool
 	inDialog      atomic.Bool  // the loop is blocked in a dialog (Busy reports idle)
 	stops         atomic.Int64 // StopScript calls (dialog time-limit handling)
+	intrs         atomic.Int64 // engine interrupts (docState.interrupt: Stop, close, abort)
 
 	// fullscreen re-entry after the user left fullscreen
 	fsUserExit  time.Time
@@ -182,7 +187,7 @@ a.btn{display:inline-block;margin-top:12px;padding:8px 18px;background:#1a73e8;c
 // resubmitAction handles the interstitial's "Continue" link: only the
 // interstitial document itself, while it is current, with transient user
 // activation and the unused token may trigger the POST, which then runs
-// as a browser-initiated reload of the entry.
+// as a reload of the entry initiated by the document that first sent it.
 func (p *Page) resubmitAction(req navRequest, u *url.URL) {
 	ds := req.source
 	ok := ds != nil && ds == p.cur && ds == p.sec.resubDoc && p.sec.resubToken != "" &&
@@ -196,7 +201,16 @@ func (p *Page) resubmitAction(req navRequest, u *url.URL) {
 	p.sec.resubToken = ""
 	ds.consumeActivation()
 	e := p.hist[p.histIdx]
-	p.navigate(navRequest{url: e.url.String(), method: "POST", body: e.body, contentType: e.contentType, reload: true})
+	// The POST is sent again as its document sent it: with the original
+	// initiator (an opaque one if unknown), so the user's confirmation
+	// never upgrades a cross-site POST to a browser-initiated request
+	// (Sec-Fetch-Site: none, SameSite=Strict cookies, no private
+	// network checks).
+	init := e.initiator
+	if init == nil {
+		init, _ = url.Parse("about:blank")
+	}
+	p.navigate(navRequest{url: e.url.String(), method: "POST", body: e.body, contentType: e.contentType, reload: true, initiator: init})
 	p.notifyURL(false)
 }
 
@@ -247,6 +261,16 @@ func (p *Page) jsDialog(ds *docState, kind, msg, def string) (string, bool) {
 	if ds == nil || ds.unloaded || p.cur == nil || ds.top() != p.cur {
 		return "", false
 	}
+	// no dialogs while the document (or an ancestor) is being unloaded
+	// (HTML "cannot show simple dialogs"; Chrome ignores them): the
+	// departing page must not block the user's navigation, or show its
+	// text under the URL the user is going to
+	for d, i := ds, 0; d != nil && i < 64; d, i = d.parent, i+1 {
+		if d.unloading {
+			p.console("warn", "Blocked "+kind+"() during beforeunload, pagehide or unload.")
+			return "", false
+		}
+	}
 	top := ds.top()
 	if ds.parent != nil && !ds.org.SameOrigin(top.org) {
 		p.console("warn", "A different origin subframe tried to create a JavaScript dialog ("+kind+"). This is not allowed.")
@@ -273,7 +297,7 @@ func (p *Page) jsDialog(ds *docState, kind, msg, def string) (string, bool) {
 	req := DialogRequest{Kind: kind, Message: msg, Default: def, Origin: ds.org.Serialize(),
 		OfferSuppress: p.sec.dlgCount > 1, Closed: p.quit}
 	start := time.Now()
-	stops := p.sec.stops.Load()
+	stops, intrs := p.sec.stops.Load(), p.sec.intrs.Load()
 	p.sec.inDialog.Store(true)
 	var r DialogResult
 	func() {
@@ -284,7 +308,7 @@ func (p *Page) jsDialog(ds *docState, kind, msg, def string) (string, bool) {
 		}
 		r.Value, r.OK = p.cfg.OnDialog(kind, msg, def)
 	}()
-	p.afterDialog(ds, start, stops, r.Abort)
+	p.afterDialog(ds, start, stops, intrs, r.Abort)
 	if r.Suppress || r.Abort {
 		p.sec.dlgSuppressed = true
 	}
@@ -301,9 +325,11 @@ func (p *Page) jsDialog(ds *docState, kind, msg, def string) (string, bool) {
 // script time limit and the unresponsive-page detection: the hang clock
 // restarts, and a time-limit interrupt that fired while the dialog was
 // open (the task started less than ScriptTimeLimit before the dialog) is
-// cleared, unless the user stopped the script meanwhile. abort
-// terminates the script instead.
-func (p *Page) afterDialog(ds *docState, start time.Time, stops int64, abort bool) {
+// cleared, unless the user stopped the script or the engine interrupted
+// it for another reason (the page was closed) meanwhile: js.Runtime
+// cannot clear one interrupt reason only, so any other interrupt keeps
+// the pending one. abort terminates the script instead.
+func (p *Page) afterDialog(ds *docState, start time.Time, stops, intrs int64, abort bool) {
 	rt := scriptRuntime(ds)
 	if abort {
 		ds.interrupt("dialog dismissed by the user")
@@ -316,7 +342,7 @@ func (p *Page) afterDialog(ds *docState, start time.Time, stops int64, abort boo
 	}
 	taskStart := time.Unix(0, busy)
 	limit := p.cfg.ScriptTimeLimit
-	if rt != nil && p.sec.stops.Load() == stops && start.Sub(taskStart) < limit && time.Since(taskStart) >= limit {
+	if rt != nil && p.sec.stops.Load() == stops && p.sec.intrs.Load() == intrs && start.Sub(taskStart) < limit && time.Since(taskStart) >= limit {
 		rt.ClearInterrupt()
 	}
 	p.busySince.CompareAndSwap(busy, busy+int64(waited))
