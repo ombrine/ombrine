@@ -297,13 +297,13 @@ Found by the differential harness against headless Chromium
   `attr()` resolved; 3-value `<position>` rejected for object-position /
   perspective-origin; `inset()` shapes minimized; `tab-size: calc()`;
   `rotate: 0 0 1 30deg` parse; specified-value calc simplification.
-  Remaining: `text-emphasis`, `mask` and `offset` computed shorthands
-  serialize as "" (Chromium: `none rgb(0, 0, 0)`, `none`,
-  `none 0px auto 0deg`).
+  Remaining: `mask` and `offset` computed shorthands serialize as ""
+  (Chromium: `none`, `none 0px auto 0deg`). (`text-emphasis` done
+  2026-12-24.)
 
 
 ---
-## Security review requests (2026-12-22, from SECURITY_STATUS.md top 10)
+## Security review requests (2026-12-22, from docs/security-status.md top 10)
 - [Top 9] DONE (2026-12-22). getComputedStyle on deep trees was O(depth^2): `ancestorFilter` walked up to 10000 ancestors per element and `TreeScope` walked to the root per element. Now: ancestor filters are cached per parent and built incrementally (`bloomCache`, two generations of 4096; `ResetAncestorCache` on every doc Version change, which also fixes a stale-filter bug under incremental invalidation), and style.Resolver answers tree-scope queries down a chain through `dom.Document.SetScopeHint`. 20k depth 12 s -> 0.3 s, 200k depth 2.6 s. Matching polls `MatchContext.Interrupt` / `Engine.Interrupt` every 4096 steps (pathological :has / nth-of on large trees now stop within ms of an interrupt). Left: a single `Compute` of an element with thousands of matching rules is not split further; @scope `to (...)` limits are still O(depth) per element (interruptible).
 
 ---
@@ -394,6 +394,13 @@ style/neon_review_test.go, layout/neon_container_test.go, engine/neon_import_tes
   TestStyleDiffGenMatchesReflect checks both agree on random field
   changes. `ComputedStyle.inheritsReset` marks styles that took a
   non-inherited property from the parent ('inherit').
+  A stale file also switches style-group sharing off silently: the
+  rare group dedupe (raresharing.go) and inherited group sharing
+  (inhshare.go) compare with the generated functions only, so after a
+  ComputedStyle field change without regenerating, every style owns
+  its groups again (about +1.5 KB per style). TODO: fall back to a
+  reflection comparison there instead of not sharing, or fail a
+  cheap always-run test.
 - invalidation.go: :has() pseudo-classes are also kept per argument
   (`HasRules`, up to 1024 groups per feature set, merged by argument
   text): style applies only the groups whose argument mentions a changed
@@ -594,7 +601,7 @@ value). Contract:
 - About 8,900 interpolation subtests in the wpt-anim suites fail only
   because `CSS.supports` rejects the property (unimplementedProps in
   properties.go: offset-*, shape-outside, backdrop-filter, scrollbar-color,
-  text-emphasis-*, anchor positioning, ...). Interpolation needs no
+  anchor positioning, ...; text-emphasis-* implemented 2026-12-24). Interpolation needs no
   change for most once they parse and compute (stored-string properties
   animate discretely; add a case in interp_stored.go for interpolable
   ones).
@@ -619,14 +626,57 @@ value). Contract:
 
 ## Memory: ComputedStyle size (memory-gc, Dec 2026; for cold-render)
 
-- unsafe.Sizeof(ComputedStyle) = 5904 B (InheritedStyle 1160 B and
-  ResetStyle 4728 B embedded by value). Live heap after loading the
-  amazon.fr product page of the amazon-search scenario (lab replay): 375 MB
-  of ComputedStyle structs allocated in Engine.buildCustom (~63k styles),
-  45% of the page's heap; results page 138 MB, en.wikipedia.org/wiki/France
-  79 MB. Sharing ResetStyle (and InheritedStyle) by pointer with
-  copy-on-write when a property differs from the parent/initial value would
-  cut most of it (most elements keep initial reset values).
+- Was: unsafe.Sizeof(ComputedStyle) = 5904 B (InheritedStyle 1160 B and
+  ResetStyle 4728 B embedded by value), 45% of the amazon.fr product
+  page's heap. Done since (discordcss, 2026-12-24), all copy on write:
+  - RareResetStyle (~80 rare reset properties, 3.2 KB) shared with the
+    initial style, and between styles of the same matched entries
+    (raresharing.go);
+  - step 1: InheritedStyle by pointer, shared with the parent's group when
+    equal (inhshare.go);
+  - step 2: ResetStyle split into six sub-groups by pointer (computed.go:
+    BoxResetStyle, SpacingResetStyle, BorderResetStyle,
+    BackgroundResetStyle, FlexResetStyle, MiscResetStyle; resetshare.go).
+    The cascade writes into a pooled scratch block (beginReset); endReset
+    points each group equal to the initial one at the initial style's,
+    else at a copy. The inline fields left are the ones almost every
+    style sets (display, position, float, box-sizing, the
+    currentcolor-derived colors, overflow, opacity, zoom, Extra).
+    ComputedStyle is now 392 B (ResetStyle 320 B).
+  - bounded dedupe: children of one parent group that differ from it the
+    same way share one inherited group (Engine.inhShare, 4 per parent,
+    512 parents); non-initial reset sub-groups are shared between styles
+    with the same cascade inputs (shareGroups/shareReset, keyed like
+    shareRare). The tables are dropped on an index rebuild.
+  - guards: every holder of a group another style may hold is marked
+    (inhShared, rareShared, resShared bits: the parent a child shares
+    with, the original of a CloneSharedRare copy, a style whose group
+    went into a table); ownInherited/ownRare/ownReset copy before a write,
+    and also whenever the group is the initial style's. Clone copies all
+    six sub-groups in one allocation (code outside css writes fields of
+    clones directly). CheckInitialStyle (run by css TestMain and a style
+    test) fails when the shared initial groups were written.
+  - Live heap after GC (lab, 1440x900, 3 runs, before -> after step 2
+    with the dedupe): en.wikipedia France 213 -> 186 MB, fr.wikipedia
+    Paris 357 -> 301 MB, amazon.fr search 510 -> 484 MB, a Discord-like
+    app mirror 91 -> 90 MB.
+- Left (reset groups):
+  - a content-hash dedupe of the rare and reset groups (independent of
+    matched entries: shareRare misses groups whose entries have no key or
+    differ; 17.5k non-initial rare groups, 53 MB, in a 10-tab mix);
+  - d.set could skip ownRare/ownReset and the write when the new value
+    equals the current one (shorthands resetting rare longhands copy the
+    3 KB rare group in the cascade, shareRare drops it afterwards);
+  - the sharing tables are cleared on index rebuilds only, not on a
+    document-level restyle (needs a hook from style);
+  - Clone always copies the six sub-groups (~1.4 KB): forced dark and
+    forced colors clone every style; a clone API that shares groups
+    until a field is written (setters only) would avoid it;
+  - an optional debug "frozen group" check in the setters (test-only
+    variable) was not done;
+  - layout's style hash walks the sub-groups field by field
+    (stylePlan: group, sub-group, field); a per-group hash memo keyed by
+    group pointer would skip the initial groups.
 - DiffStyles (styldiff.go) compares fields through reflection
   (reflect.Value.Field/Equal, and reflect.DeepEqual on boxed copies for
   non-comparable fields): 41 s of CPU (12% of all samples) in the
@@ -667,9 +717,8 @@ Open, in order of size on the amazon pages:
 - style.addSheetFeatures (RuleFeatureSet.AddSheet, invalidation features)
   is ~20% of collectSheets on a cold load; it could be built lazily on the
   first mutation after the load.
-- InheritedStyle (1160 B) is copied per element though only ~half the
-  elements inherit it unchanged: the same COW scheme as RareResetStyle
-  (with a parent-shared pointer) would cut allocation further.
+- Done (discordcss 2026-12-24): InheritedStyle and most of ResetStyle
+  are shared copy on write (see "Memory: ComputedStyle size").
 
 amazon-settle (2026-12-23): restyle storms on the amazon.fr search workflow
 - Fixed (invalidation.go): a :has() in an :is()/:where()/:not() argument
@@ -926,11 +975,222 @@ the fast path.
   shows it, key on a per-sheet class frequency computed before insertion.
 
 ## Style invalidation leftovers (SPA navigation profiling, 2026-12-23)
-- Unrecorded form-state changes (a real checkbox/radio toggle, form values) still make the
-  resolver (style package) do a full flush: `Document.UnrecordedVersion` carries no element. A
-  dom-side `notifyState(n, StateChecked)` would need layout (`prebuild ctlDirty`) and a11y to stop
-  relying on the unrecorded counter first; vercel blog pages toggle a few per navigation.
+- Done (styleperf3): form-state changes (checkbox/radio toggles, selectedness, indeterminate,
+  values typed into fields) stay unrecorded bumps for layout and a11y but are also delivered to
+  state observers with `dom.StateFormControl`; the resolver accounts for that bump and restyles
+  the control, its radio group / select options, form owner and fieldsets (formsCross), :has()
+  anchors and nth-of siblings (style/formstate.go). See "Form state and sheet changes" below.
 - `:nth-child(... of S)` dependencies (`NthOfDeps`) fall back to a full flush for subjects using
   pseudo-classes other than :not/:is/:where/states/links (`All`); refine if a site needs it.
 - svg image documents (`engine imageFor` -> svg.RenderDocument) create a fresh resolver per
   render (notion: ~36 in 12 s); cache or reuse them.
+
+## Form state and sheet changes (styleperf3, 2026-12-23)
+- Done: `Engine.SetSheets` keeps the rule index for the same sheet list (disabled flags and media
+  lists unchanged: `sheetSnap`) and extends it for sheets appended at the end (`appendSheets`,
+  ruleincr.go: the build state of the author origin is kept; new layers rank after the existing
+  ones); style.sheetsChanged no longer drops the index (a sheet changed in place does, through
+  recordChangedSheet). ikea perfbench run: 94 index builds -> 31, of which 25 are first builds of
+  new engines (svg image resolvers, frames); doc-level rebuilds ~60 -> ~6 (sheets inserted in the
+  middle, media changes). TestAppendSheetsRandom.
+- Done: `style.Resolver.SetMedia` with an unchanged media environment and forced color inputs
+  keeps every style (layoutTree re-measured frames to the same size: 7 full restyles per ikea run).
+- Done: typing into a field was a full restyle per key (SetValue bumped the unrecorded version):
+  spotify search 39k element styles for 16 keys -> 4.5k (new results), key->frame 19 -> 3 ms on an
+  idle lab host. Amazon's pageshow handler sets an input's `value` attribute: on bfcache restore
+  that was a full restyle (11.8k elements); attributes behind form pseudo-classes on controls are
+  targeted now (formRelated), back -> first frame 226 -> 52 ms (idle host).
+- Left: sheets inserted between existing ones (out-of-order <link> loads) or removed still rebuild
+  the index; a middle insertion would need renumbering the later entries and has layer-order and
+  "later @keyframes/@font-face wins" constraints. Each ikea rebuild is a few ms.
+- Left: inserting or removing a `<form id=...>`, and `form` attribute / form id changes, still
+  flush (form owners of controls elsewhere change); dom matches `:default` of buttons and the
+  validity of forms/fieldsets only through ValidityHook, so formRelated's form/fieldset part is
+  conservative.
+- Left: `Engine.SetUserSheets` (contentblock) still rebuilds the whole index.
+- Done: slot assignment changes are delivered to state observers (dom `StateFlatTree` on the slot
+  whose assigned nodes changed) instead of an unrecorded bump; the resolver drops the host's
+  subtree (the light children) and the slot's, and dropping a slot also drops its assigned nodes,
+  bounded by `maxSlotDrop` (style/invalidate.go). `slot` / slot `name` attribute changes no longer
+  flush. These were the 7 remaining "unexplained" full flushes per ikea run. TestSlotChangeRandom.
+- Done (memory): rare reset groups (ComputedStyle.RareResetStyle, ~3 KB) that a style copied
+  while it was built are shared after the cascade (raresharing.go): a group equal to the initial
+  one goes back to it (shorthands reset rare longhands: `td { border: ... }` gave every cell its
+  own copy of initial border-image values), and an equal group built for the same matched
+  entries / inline style / hints is reused (copy on write through rareShared; Clone still
+  copies). Groups are compared with the generated rareEqualGen (styldiff_gen.go, early exit,
+  typed loops for transform lists): a first version with reflect.DeepEqual and a reflective
+  per-longhand check made style computation 2.5x slower in a microbenchmark. 70k-element
+  test page (tables + cards): live heap after GC 421-427 -> 397-399 MB, css style memory in the
+  heap profile 59 -> 42 MB; peak RSS unchanged within noise (735-840 MB, dominated by layout
+  and raster); ikea perfbench style CPU unchanged within noise (3 alternating rounds).
+  TestRareGroupSharing; TestStyleDiffGenMatchesReflect checks rareEqualGen against diffRareGen.
+- Left (memory): one ComputedStyle (~1.5 KB with InheritedStyle and ResetStyle inline) per
+  element is the remaining 37 MB there. Sharing whole styles between siblings (Blink's style
+  sharing) needs layout to stop keying boxes on style pointers (carrier.swap, see cold-render);
+  splitting ResetStyle into shared groups (box, surround, background, visual) like Blink's
+  StyleRareNonInheritedData would get most of it without that.
+  (Done 2026-12-24: ResetStyle split into six copy-on-write sub-groups and
+  InheritedStyle shared, ComputedStyle 392 B; see "Memory: ComputedStyle size".)
+- Microbenchmarks (laptop): a checkbox toggle on a 4000-element page with :checked /
+  :has(:checked) rules, 7.0 ms -> 0.15 ms (BenchmarkCheckboxToggle); a small sheet appended after
+  a 3000-rule sheet, 1.5 ms -> 5 us (BenchmarkAppendSheet).
+- @page page-margin boxes (from printing): the parser drops the nested at-rules of @page
+  (@top-left ... @right-bottom, css-page-3 section 4.2); keep them on PageRule (e.g.
+  `Margins map[string][]Declaration`) so engine/printjob.go can lay them out (engine/TODO.md).
+  Also the `page` property for named pages.
+- Memory (from the Android port, heap profile on a phone, 2026-12-24): with 4
+  Wikipedia articles open, `(*Engine).buildCustom` holds 138 MB in use (about
+  35 MB per page), almost all of it flat at `cs := &ComputedStyle{}`
+  (cascade.go): every element that takes the custom-property path gets a
+  fresh full ComputedStyle. Wikipedia sets custom properties widely, so this
+  is most of its style memory. Worth sharing the ComputedStyle when the
+  element's custom set and declarations equal its parent's (or a sibling's,
+  via the custom cache), and checking the struct's size. Desktop pays the
+  same; on phones it is a quarter of the per-tab heap.
+
+## SVG foreignObject / text display (discordcss, 2026-12-24)
+- ua.css now has Chromium's `svg|text, svg|foreignObject { display: block }`
+  and no longer the rules that made HTML children of a foreignObject block
+  and HTML descendants of defs/mask/clipPath/... inline (both differed from
+  Chromium: a `<span>` child of a foreignObject computes to inline there).
+  Left: Blink's style adjuster also turns any inline-level display value
+  (inline, inline-block, inline-flex, inline-grid, ...) of `foreignObject`
+  and `text` into `block`, and `display: contents` on most SVG elements
+  into `none`; that belongs in fixup (cascade.go), which needs the element.
+  Oracle: testdata/oracle/svg/foreignobject-geometry (res.display).
+- Standard font (from the Android port, 2026-12-24): the initial font-family
+  is "serif" (props_def.go), like desktop Chrome's Times default. Chrome for
+  Android's standard font is sans-serif (Roboto), so pages that set no
+  font-family render in serif on our Android build, unlike Chrome there. Make
+  the initial family a UA setting ("standard font", as Chrome's
+  webkit.webprefs.fonts.standard): sans-serif when internal/androidenv.Active().
+
+## Parsed sheet memory (memcss, 2026-12-24)
+
+What a parsed author sheet keeps was about 2.6 KB per style rule on amazon.fr
+(34 000 rules, 90 MB): the declarations as component values (104 bytes per
+value, 80 per declaration), the selectors (160 bytes per simple selector),
+the rule index and the invalidation sets.
+
+- Done: compact declarations (`compactRuleDecls`, parser.go, on). A style
+  rule (and a NestedDeclarationsRule) of an author or user sheet keeps the
+  source text of its declaration block (`lazyDecls.src`, shared between
+  identical blocks of a sheet) instead of `Decls`; the parser only skips
+  over the declarations (`parser.skipDeclaration`, a non-building twin of
+  `consumeDeclarationMode`). The text is parsed back when the rule first
+  matches (compile) and on CSSOM reads (`StyleRule.Declarations()`, not
+  cached: 4 us per rule). A block with something between its declarations
+  that the text alone would not reproduce (an at-rule or a `{}` block that
+  yields no rule) keeps `Decls` as before. UA sheets and rules parsed
+  without a sheet are unchanged.
+  - Readers outside css: `Declarations()`, `NumDeclarations()` (no parse)
+    and `EachDeclarationName(fn)` (no parse: the parser records the names,
+    `lazyDecls.names`, one string per distinct list of names of a sheet).
+    Never the `Decls` field of a `*StyleRule` or `*NestedDeclarationsRule`
+    (nil for a compact rule): TestNoDirectDeclsReaders scans the module for
+    it. A reader that runs per restyle, per element or per index rebuild
+    must use the names or keep its own result: svg's author index did call
+    `Declarations()` on every rule at each rebuild (120 MB allocated per
+    page load) before it moved to the names.
+  - Guards: TestCompactDecls*, FuzzCompactDecls (every sheet parsed both
+    ways: declarations token by token, names, cssText, error counts),
+    TestEachDeclarationName, TestParsedSheetRetainedBytes (584 bytes per
+    rule of the test sheet, was about 1750), TestRuleStructSizes.
+  - Cost for sheets whose rules nearly all match: the declarations are
+    tokenized twice (skip, then compile). On the measured pages (amazon.fr,
+    github, wikipedia) total CPU and allocation of a load are equal or
+    lower with the switch on.
+- Done: selector struct diet. `simple` 160 -> 56 bytes (raw name,
+  namespace, attribute value, an+b and arguments behind `simple.x`, set
+  for the few selectors that need them), `Selector` 128 -> 48
+  (::slotted()/::part() behind `Selector.shadow`), and the simple
+  selectors of a complex selector in one array of the exact size (the
+  parser collects them in a pooled scratch buffer, `selScratch`).
+- Measured (membench, style owner, MB): amazon.fr search 129.7 -> 69.8,
+  github repo 59.4 -> 35.8, wikipedia 25.0 -> 20.3, ten-tab mix 393 -> 276.
+- Left, by size (amazon.fr search page, MB live): invalidation sets 9
+  (`InvalidationSet` is 256 bytes for every class name, nearly all "Self"
+  only: FeatureFilter with its four maps and the bloom words behind one
+  pointer makes it 48, but FeatureFilter values are copied in a dozen
+  places of invalidation.go, which then share the maps: every copy needs
+  an explicit clone); rule entries 8 (`ruleEntry` 176 bytes per selector,
+  cascade.go: pack the flags, `containers`/`hashes` slices); selectors 12
+  (`compound` is 32 bytes for a slice and a combinator); StyleRule 5
+  (176 bytes: SelectorText could be made from Selectors on demand).
+- cssText of a compact rule parses its text on every read (6.4 us per rule
+  against 1.9 before); `rule.style` is parsed once (webapi caches the
+  block on the rule wrapper). A cache of the serialized text on the CSSOM
+  wrapper would cover scripts that read cssText of the same rules
+  repeatedly (webapi/TODO.md).
+- Token array: `Tokenize` keeps 80 bytes per token for the whole sheet
+  while it is parsed and its size hint (one token per 5 bytes) is low for
+  minified sheets, so the array is grown (copied) once or twice: 210 MB
+  allocated to parse a 2 MB sheet. A streaming parser (or 1-byte token
+  types plus a side table for values) would cut most of the 3 GB allocated
+  to load one amazon page.
+
+### Design: sharing parsed sheets between documents (not started)
+
+The same sheet bytes are parsed again for every tab and frame (7 amazon tabs:
+7 times 34 000 rules). What a parsed sheet depends on, and what is mutable:
+
+- Depends on: the bytes, the base URL (baked into `ImportRule.URL`, font
+  face sources, and through `lazyDecls.base` into compiled `url()` values)
+  and the origin (parse mode). Media queries, @supports and container
+  conditions are evaluated when an Engine builds its index, not at parse
+  time; namespaces come from the sheet itself.
+- Per document: `Stylesheet.Media`, `Disabled`, `ImportRule.Sheet` (set by
+  the loader), and everything the CSSOM changes: webapi edits the `Rules`
+  slices of the sheet and of grouping and style rules in place, replaces
+  rule objects (insertRule, deleteRule, selectorText, style writes all
+  re-parse one rule), sets `StyleRule.Parent`, and edits `FontFaceRule`
+  and keyframes in place. It never edits a style rule's selectors or
+  declarations in place.
+- Immutable after parsing, hence shareable: `Selector` values and selector
+  lists, selector text, declaration text and the compiled declarations
+  (the lazy compile is already serialized by `lazyMu` and its result
+  depends on text and base URL only).
+
+Proposed shape:
+1. `lazyDecls` becomes a pointer to a shared declaration block (text, base,
+   pending, compiled), so rule copies share the compile.
+2. `css.SheetCache` (one per partition, see below), keyed by SHA-256 of the
+   bytes plus base URL plus origin, holding weak pointers
+   (`weak.Pointer`, cleanup when the last document drops the sheet: no
+   eviction policy, nothing is kept alive by the cache). A hit returns a
+   clone: fresh `Stylesheet`, fresh rule structs and `Rules` slices (about
+   200 bytes per rule), sharing selectors, texts and declaration blocks.
+   Clones are private to their document, so the CSSOM needs no
+   copy-on-write and webapi stays as it is. `@import` and @font-face
+   rules are cloned deep (they are few).
+3. Callers: engine/styles.go (linked sheets) and style/style.go,
+   style/shadow.go (`<style>` text) call `cache.Parse(src, base, origin)`
+   in place of `css.ParseStylesheet`.
+4. Second step, larger: the per-Engine index (rule entries, buckets,
+   bloom hashes) and the per-sheet `RuleFeatureSet` are then the bulk of
+   what a further tab costs (about 25 MB on amazon). Sharing them needs
+   an index per (shared sheet, media result, quirks) as Blink's RuleSet;
+   that is in cascade.go / ruleindex.go and the style resolver.
+
+Security: a document only asks the cache after it has fetched the bytes
+under its own rules (CSP, CORS, cookies), so a hit never gives it content
+it could not read. What a hit reveals is time: the parse is skipped. Any
+page can time that for bytes it already has, so a process-wide cache would
+tell a page whether another site's (public) sheet is in use in another
+tab, a signal the network cache does not give across sites when it is
+partitioned. So: one cache per profile session and top-level site (the
+network cache's partition key; private windows get their own), never
+process-wide. Tabs of one site (the amazon case) still share everything.
+Rules shared between documents must stay immutable: audit in-place writes
+(`rule.Decls = ...` in svg/authorindex_cache_test.go is the pattern to
+forbid) and identity-keyed caches (webapi `ruleObjs`, the resolver's
+per-sheet feature sets, `Engine.UpdateRules`) before coding.
+
+Memory pressure: the cache holds weak pointers only, so closing the last
+tab that uses a sheet frees it and there is nothing to trim. If entries
+are ever kept strongly (to survive a reload, say), they must be bounded
+and the cache must export `css.TrimSharedSheets()` for the pressure path
+(`engine.TrimSharedCaches`, engine/mobilemem.go). The per-parser pools of
+this package (`declScratchPool`, `selScratchPool`) are sync.Pools with
+size caps: the garbage collector empties them.

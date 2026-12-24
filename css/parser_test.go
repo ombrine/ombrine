@@ -23,7 +23,7 @@ func TestParseStylesheetBasic(t *testing.T) {
 		t.Fatalf("rules = %d: %v", len(s.Rules), ruleTexts(s.Rules))
 	}
 	r := s.Rules[0].(*StyleRule)
-	if r.SelectorText != "a" || len(r.Decls) != 2 || !r.Decls[1].Important || r.Decls[0].Important {
+	if r.SelectorText != "a" || len(r.Declarations()) != 2 || !r.Declarations()[1].Important || r.Declarations()[0].Important {
 		t.Errorf("rule 0: %+v", r)
 	}
 	if got := r.CSSText(); got != "a { color: red; background: blue !important; }" {
@@ -43,13 +43,13 @@ func TestParserRecovery(t *testing.T) {
 	}{
 		{"a { color: red; ; ; color: ; width: 10px }", 1, func(t *testing.T, s *Stylesheet) {
 			r := s.Rules[0].(*StyleRule)
-			if len(r.Decls) != 3 {
+			if len(r.Declarations()) != 3 {
 				t.Errorf("decls: %v", r.CSSText())
 			}
 		}},
 		{"a { color red; width: 1px }", 1, func(t *testing.T, s *Stylesheet) {
 			r := s.Rules[0].(*StyleRule)
-			if len(r.Decls) != 1 || r.Decls[0].Name != "width" {
+			if len(r.Declarations()) != 1 || r.Declarations()[0].Name != "width" {
 				t.Errorf("decls: %v", r.CSSText())
 			}
 		}},
@@ -61,7 +61,7 @@ func TestParserRecovery(t *testing.T) {
 		{"a{color:red} [b{c:d}] e{f:g}", 1, nil},
 		{"a{x: ( ; } ) ; y: 1} b{}", 2, func(t *testing.T, s *Stylesheet) {
 			r := s.Rules[0].(*StyleRule)
-			if len(r.Decls) != 2 {
+			if len(r.Declarations()) != 2 {
 				t.Errorf("decls: %v", r.CSSText())
 			}
 		}},
@@ -88,7 +88,7 @@ func TestParserRecovery(t *testing.T) {
 		}},
 		{"a { color: red ! important }", 1, func(t *testing.T, s *Stylesheet) {
 			r := s.Rules[0].(*StyleRule)
-			if !r.Decls[0].Important {
+			if !r.Declarations()[0].Important {
 				t.Errorf("'! important' should be important")
 			}
 		}},

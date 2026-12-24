@@ -296,7 +296,7 @@ func TestPseudoElementParse(t *testing.T) {
 		"a::before": PseudoBefore, "a:after": PseudoAfter, "p::first-line": PseudoFirstLine,
 		"p:first-letter": PseudoFirstLetter, "li::marker": PseudoMarker, "input::placeholder": PseudoPlaceholder,
 		"::selection": PseudoSelection, "dialog::backdrop": PseudoBackdrop, "::file-selector-button": PseudoFileSelectorButton,
-		"::-webkit-scrollbar": PseudoUnsupported, "a": PseudoNone,
+		"::-webkit-scrollbar": PseudoScrollbar, "::-webkit-scrollbar-button": PseudoUnsupported, "a": PseudoNone,
 	}
 	for s, want := range tests {
 		l, err := ParseSelector(s)

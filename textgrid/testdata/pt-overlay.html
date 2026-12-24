@@ -1,0 +1,18 @@
+<!doctype html>
+<title>Overlays</title>
+<style>
+body { margin: 0; padding: 0 8px; }
+.grid { display: flex; gap: 8px; }
+.card { border: 1px solid #555; width: 96px; height: 48px; }
+.ghost { border: 1px solid #036; width: 200px; opacity: 0; }
+.fade { opacity: 0; } .fade div { border: 1px solid #036; width: 120px; }
+.menu { position: absolute; top: 16px; left: 64px; width: 136px; background: #fff; }
+.modal { position: absolute; top: 128px; left: 96px; width: 200px; background: #fff;
+         border: 1px solid #000; padding: 0 8px; }
+</style>
+<div class="grid"><div class="card">One</div><div class="card">Two</div><div class="card">Three</div></div>
+<div class="ghost">Invisible box</div>
+<div class="fade"><div>Faded child</div></div>
+<div class="grid"><div class="card">Four</div><div class="card">Five</div><div class="card">Six</div></div>
+<div class="menu">Open menu entry<br>Second entry</div>
+<div class="modal"><p>A dialog: no lines of the page show through.</p></div>

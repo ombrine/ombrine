@@ -1,0 +1,2 @@
+go test fuzz v1
+string("will-ChAnge:A\x95\xb5\xa0")

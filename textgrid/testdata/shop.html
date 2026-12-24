@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<!-- Patterns of a large shop's search results and product pages (markup
+     and rules trimmed from a recorded session; names and data invented). -->
+<html lang="fr"><head><meta charset="utf-8"><title>Shop</title>
+<style>
+body { margin: 0; font: 13px sans-serif }
+/* a nav belt: one line tall, the links that wrap are clipped */
+.belt { height: 20px; overflow: hidden; width: 300px }
+.belt a { display: inline-block; margin-right: 10px }
+/* prices: screen-reader text plus a visual twin with a raised fraction */
+.a-offscreen { position: absolute !important; left: 0 !important; bottom: -1px !important; z-index: -1 !important; opacity: 0 }
+.a-price { position: relative; display: inline-block }
+.a-price[data-a-size=xl] { font-size: 28px }
+.a-price[data-a-size=xl] .a-price-fraction, .a-price[data-a-size=xl] .a-price-symbol { position: relative; top: -.75em; font-size: 13px }
+.a-price[data-a-size=xl] .a-price-decimal { opacity: 0; position: absolute }
+.a-price[data-a-size=m] { font-size: 17px }
+.a-price[data-a-size=m] .a-price-symbol { position: relative; top: -.3em; font-size: 11px }
+.row { display: flex; align-items: center }
+/* ratings: a sprite with its text clipped away */
+.a-icon { display: inline-block; vertical-align: top; width: 80px; height: 16px; background: url(sprite.png) }
+.a-icon-alt { position: absolute; overflow: hidden; clip-path: circle(0); white-space: nowrap; opacity: 0 }
+/* an aspect-ratio box around a product picture */
+.card { width: 200px; border: 1px solid #ddd; margin: 8px 0 }
+.square { position: relative; padding-top: 100% }
+.square img { position: absolute; top: 0; bottom: 0; left: 0; right: 0; margin: auto; max-width: 100%; max-height: 100% }
+/* a column of thumbnail buttons */
+.thumb { display: inline-block; border: 1px solid #888; border-radius: 4px; margin: 2px }
+.thumb img { width: 38px; height: 50px }
+/* a carousel strip scrolled to its first cards */
+.strip { width: 420px; overflow: hidden; white-space: nowrap }
+.strip a { display: inline-block; width: 200px }
+</style></head><body>
+<div class="belt"><a href="/deals">Ventes Flash</a><a href="/video">Video</a><a href="/lists">Listes</a><a href="/help">Service Client</a><a href="/tech">High-Tech</a><a href="/baby">Bébé</a><a href="/kindle">Livres numériques</a><a href="/sns">Prévoyez et Économisez</a></div>
+
+<div class="card">
+ <div class="square"><img src="p1.jpg" alt="Publicité sponsorisée - Dentifrice Menthe Fraîche, lot de 2 x 75 ml, sans colorants"></div>
+ <a href="/dp/1">Dentifrice Menthe Fraîche, 2 x 75 ml</a>
+ <div><span aria-hidden="true">4,3</span> <a href="#reviews" role="button"><i class="a-icon a-icon-star-small"><span class="a-icon-alt">4,3 sur 5 étoiles</span></i></a> <a href="#reviews">(21,1 k)</a></div>
+ <div class="row"><span class="a-price" data-a-size="m"><span class="a-offscreen">8,74 €</span><span aria-hidden="true"><span class="a-price-whole">8<span class="a-price-decimal">,</span></span><span class="a-price-fraction">74</span><span class="a-price-symbol">€</span></span></span>
+ <span> (<span class="a-price a-text-price" data-a-size="s"><span class="a-offscreen">58,27 €</span><span aria-hidden="true">€58,27</span></span> / l)</span></div>
+</div>
+
+<p>Achat ponctuel</p>
+<div><span>-33 %</span> <span class="a-price" data-a-size="xl"><span class="a-offscreen">7,90 €</span><span aria-hidden="true"><span class="a-price-whole">7<span class="a-price-decimal">,</span></span><span class="a-price-fraction">90</span><span class="a-price-symbol">€</span></span></span></div>
+<div>Sans texte : <span class="a-price" data-a-size="xl"><span class="a-price-whole">12<span class="a-price-decimal">,</span></span><span class="a-price-fraction">49</span><span class="a-price-symbol">€</span></span></div>
+
+<p>Prix : 29<sup>99</sup> €</p>
+<p lang="de">Angebot: 49<sup>90</sup> €</p>
+<p lang="en">Price: $19<sup>95</sup></p>
+<p>Environ 10<sup>23</sup> atomes</p>
+
+<div><span class="thumb"><img src="t1.jpg" alt=""></span><span class="thumb"><img src="t2.jpg" alt=""></span></div>
+
+<div class="row" style="width: 240px"><img src="tick.svg" alt="aspect positif" width="14" height="11"><span>Réduit les saignements des gencives en quelques jours</span></div>
+
+<div class="strip"><a href="/dp/a">Premier produit</a><a href="/dp/b">Deuxième produit</a><a href="/dp/c">Troisième produit</a><a href="/dp/d">Quatrième produit</a></div>
+<p>Fin</p>
+</body></html>

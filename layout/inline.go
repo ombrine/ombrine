@@ -54,6 +54,8 @@ type ifcData struct {
 	breaks  []text.Break
 	allowed []bool // per break: soft wrap allowed
 	hasBidi bool
+	// aliased: fragments share the glyphs of items (sliceGlyphs)
+	aliased bool
 	// bidi controls for unicode-bidi on inline boxes, inserted before
 	// paragraph offset pos when resolving embedding levels
 	bidiCtl []bidiCtl
@@ -151,9 +153,15 @@ func (l *lctx) collectInline(root *Box) *ifcData {
 	if root.Style.LineBreak == css.LineBreakAnywhere {
 		opts.Anywhere = true
 	}
-	if root.Style.LineBreak == css.LineBreakStrict {
+	switch root.Style.LineBreak {
+	case css.LineBreakStrict:
 		opts.Strict = true
+	case css.LineBreakNormal:
+		opts.Normal = true
+	case css.LineBreakLoose:
+		opts.Loose = true
 	}
+	opts.Lang = rootLang
 	d.breaks = l.t.lineBreaksLong(d.para, opts)
 	if !opts.Anywhere && opts.WordBreak != text.WordBreakBreakAll {
 		d.breaks = tailorBreaks(d.para, d.breaks)
@@ -988,9 +996,21 @@ type lineBreaker struct {
 	flPlaced   map[int]bool // float items placed from a line that later moved down
 	lines      []*lineBox
 	afterBreak bool // the previous line ended at a forced break
+	// fresh: no fragment shared the glyphs of the items when the run
+	// started; cow marks the items whose glyphs this run copied
+	// (sliceGlyphs)
+	fresh bool
+	cow   []bool
 	// outside list marker extent around the first line's baseline
 	markerTop, markerBot float64
 	hasMarker            bool
+	// text-emphasis line spacing (emphasis.go): emph 0 unknown, 1 the
+	// IFC has emphasis marks, 2 not; annoPrev the previous line's under
+	// space (>= 0) or overflow (< 0), valid while lb.y == annoEnd
+	emph              uint8
+	vertical          bool // (with emph) the IFC is in a vertical writing mode root
+	annoOK            bool
+	annoPrev, annoEnd float64
 }
 
 // layoutInlineContent lays out the inline-level content of block container
@@ -1157,7 +1177,7 @@ func (l *lctx) runLinesBreakAt(root *Box, f *bfc, bx, by, cbH float64, pos int, 
 // runLines shapes the items and breaks them into lines.
 func (l *lctx) runLines(root *Box, f *bfc, bx, by, cbH float64, first ...*css.ComputedStyle) *lineBreaker {
 	d := root.ifc
-	lb := &lineBreaker{l: l, root: root, d: d, f: f, bx: bx, by: by, cx: root.contentX(), cy: root.contentY(), cw: root.contentW(), cbH: cbH, first: true}
+	lb := &lineBreaker{l: l, root: root, d: d, f: f, bx: bx, by: by, cx: root.contentX(), cy: root.contentY(), cw: root.contentW(), cbH: cbH, first: true, fresh: !d.aliased}
 	if !holdsFirstLine(root) {
 		lb.first = false
 	}
@@ -1167,7 +1187,7 @@ func (l *lctx) runLines(root *Box, f *bfc, bx, by, cbH float64, first ...*css.Co
 	if len(first) > 0 {
 		lb.firstStyle = first[0]
 	}
-	if m := root.marker; m != nil && m.kind == kindMarker {
+	if m := root.marker(); m != nil && m.kind == kindMarker {
 		lb.markerTop, lb.markerBot, lb.hasMarker = l.markerExtent(m)
 	}
 	// prepare items

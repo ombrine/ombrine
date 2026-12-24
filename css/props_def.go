@@ -228,9 +228,9 @@ func defineProperties() {
 	d.animatable = true
 	ignoredProp("text-size-adjust", inh, "auto", nil)
 	alias("-webkit-text-size-adjust", "text-size-adjust")
-	ignoredProp("text-emphasis-style", inh, "none", nil)
-	ignoredProp("text-emphasis-color", inh, "currentcolor", nil)
-	ignoredProp("text-emphasis-position", inh, "over right", nil)
+	longhand("text-emphasis-style", inh, "none", "TextEmphasisStyle", textEmphasisStyleP, computeTextEmphasisStyle) // textemphasis.go
+	col("text-emphasis-color", inh, "currentcolor", "TextEmphasisColor")
+	longhand("text-emphasis-position", inh, "over", "TextEmphasisPosition", textEmphasisPositionP, computeTextEmphasisPosition)
 	ignoredProp("hyphenate-character", inh, "auto", nil)
 	alias("-webkit-hyphenate-character", "hyphenate-character")
 	ignoredProp("text-spacing-trim", inh, "normal", nil)
@@ -260,6 +260,7 @@ func defineProperties() {
 	en("widows", inh, "2", "Widows", intP(1))
 	en("image-rendering", inh, "auto", "ImageRendering", enumP[ImageRendering](imageRenderingNames, map[string]string{
 		"optimizespeed": "pixelated", "optimizequality": "smooth", "-webkit-optimize-contrast": "crisp-edges"}))
+	en("image-orientation", inh, "from-image", "ImageOrientation", enumP[ImageOrientation](imageOrientationNames, nil))
 	en("forced-color-adjust", inh, "auto", "ForcedColorAdjust", enumP[ForcedColorAdjust](forcedColorAdjustNames, nil))
 	en("print-color-adjust", inh, "economy", "PrintColorAdjust", enumP[PrintColorAdjust](printColorAdjustNames, nil))
 	alias("-webkit-print-color-adjust", "print-color-adjust")
@@ -294,7 +295,7 @@ func defineProperties() {
 	alias("overscroll-behavior-inline", "overscroll-behavior-x")
 	alias("overscroll-behavior-block", "overscroll-behavior-y")
 	en("scrollbar-width", reset, "auto", "ScrollbarWidth", enumP[ScrollbarWidth](scrollbarWidthNames, nil))
-	ignoredProp("scrollbar-color", inh, "auto", nil)
+	longhand("scrollbar-color", inh, "auto", "ScrollbarColor", scrollbarColorP, computeScrollbarColor) // webkitscrollbar.go
 	ignoredProp("scrollbar-gutter", reset, "auto", nil)
 	ignoredProp("-webkit-tap-highlight-color", inh, "black", nil)
 	ignoredProp("-webkit-font-smoothing", inh, "auto", nil)
@@ -357,11 +358,10 @@ func defineProperties() {
 		ignoredProp(n, reset, "", nil)
 	}
 	for _, n := range []string{"-webkit-border-vertical-spacing", "-webkit-text-combine",
-		"-webkit-text-decorations-in-effect", "-webkit-text-emphasis"} {
+		"-webkit-text-decorations-in-effect"} {
 		ignoredProp(n, inh, "", nil)
 	}
 	alias("-epub-text-combine", "-webkit-text-combine")
-	alias("-epub-text-emphasis", "-webkit-text-emphasis")
 	ignoredProp("-webkit-locale", inh, "auto", nil)
 	ignoredProp("-webkit-text-security", inh, "none", nil)
 

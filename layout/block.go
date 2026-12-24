@@ -189,8 +189,8 @@ func (l *lctx) layoutBlockContainer(b *Box, f *bfc, bx, by, cbH, forcedH float64
 	selfCollapse := false
 	topCollapsible := !own && b.border.Top == 0 && b.padding.Top == 0 && b.Parent != nil
 	b.lines = nil
-	b.mc = l.setupMulticol(b)
-	clamp := lineClampBox(b.Style) && b.mc == nil
+	b.setMC(l.setupMulticol(b))
+	clamp := lineClampBox(b.Style) && b.mc() == nil
 	var savedClamp *clampState
 	if clamp {
 		savedClamp = l.beginClamp(b)
@@ -220,18 +220,24 @@ func (l *lctx) layoutBlockContainer(b *Box, f *bfc, bx, by, cbH, forcedH float64
 	if clamp {
 		l.endClamp(savedClamp)
 	}
-	if b.mc != nil {
-		contentH = l.fragmentColumns(b, b.mc, contentH, hasDef, defH)
+	if b.mc() != nil {
+		contentH = l.fragmentColumns(b, b.mc(), contentH, hasDef, defH)
 	}
 	if b.kind == kindCell && forcedH < 0 {
 		// cells: content height only; the table sets the final height
 	}
 	b.H = l.usedHeight(b, contentH, cbH, forcedH)
-	if b.marker != nil {
+	if b.marker() != nil {
 		l.layoutMarker(b)
 	}
-	if b.Node != nil && b.Node.IsHTMLElement("button") && forcedH < 0 {
-		// center button content vertically when taller than content
+	if b.Node != nil && b.Node.IsHTMLElement("button") && b.mc() == nil && !clamp {
+		// button content is centred vertically in a taller content box
+		// (Blink lays it out in a centred anonymous block, also when
+		// the height is forced by flex/grid stretching); the baseline
+		// moves with it. Overflowing content stays at the top.
+		if free := b.H - b.border.V() - b.padding.V() - contentH; free > 0.01 {
+			shiftContent(b, free/2)
+		}
 	}
 
 	res := blockResult{}
@@ -313,8 +319,8 @@ func (l *lctx) layoutFlowChildren(b *Box, f *bfc, bx, by, cbH float64, topCollap
 			continue
 		}
 		cw := cw
-		if b.mc != nil && c.Style.ColumnSpan == css.ColumnSpanAll {
-			cw = b.mc.full // column-span: all spans the container's full width
+		if b.mc() != nil && c.Style.ColumnSpan == css.ColumnSpanAll {
+			cw = b.mc().full // column-span: all spans the container's full width
 		}
 		quirkTop := quirky && ci == firstIF && y == 0 && quirkyMargin(c, true)
 		quirkBot := quirky && ci == lastIF && quirkyMargin(c, false)
@@ -574,7 +580,7 @@ func (l *lctx) applyRelative(c *Box, cbW, cbH float64) {
 // layoutMarker lays out an outside list marker next to the first line of
 // list item b.
 func (l *lctx) layoutMarker(b *Box) {
-	m := b.marker
+	m := b.marker()
 	m.W = 1e6
 	m.border, m.padding, m.margin = fc.Edges{}, fc.Edges{}, fc.Edges{}
 	m.lines = nil

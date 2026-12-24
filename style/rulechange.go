@@ -142,7 +142,7 @@ func ruleWeight(rules []css.Rule, depth int, seen map[*css.Stylesheet]bool) int 
 		var sub []css.Rule
 		switch r := r.(type) {
 		case *css.StyleRule:
-			n += len(r.Selectors) + len(r.Decls)
+			n += len(r.Selectors) + r.NumDeclarations()
 			sub = r.Rules
 		case *css.MediaRule:
 			sub = r.Rules
@@ -278,6 +278,7 @@ func animates(cs *css.ComputedStyle, names []string) bool {
 // recordChangedSheet notes a sheet whose media changed in place (its
 // rules apply or stop applying as a whole).
 func (r *Resolver) recordChangedSheet(s *css.Stylesheet) {
+	r.Engine.Invalidate() // the rule index read the old media
 	d := &r.sheetDiff
 	if len(d.changed) >= 64 {
 		d.tooMany = true

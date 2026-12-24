@@ -51,6 +51,9 @@ const (
 // scrollbarSizes are the scrollbar sizes a layout of vp uses
 // (Viewport.ClassicScrollbars).
 func (vp Viewport) scrollbarSizes() (size, thin float64) {
+	if vp.OverlayScrollbars {
+		return 0, 0
+	}
 	if vp.ClassicScrollbars {
 		return classicScrollbarSize, classicThinScrollbarSize
 	}
@@ -81,39 +84,48 @@ func (t *Tree) scrollbarSize(cs *css.ComputedStyle) float64 {
 // applyGutters reserves scrollbar space inside the padding box of scroll
 // containers (overflow: scroll always, overflow: auto when the previous
 // layout pass found overflow). The gutter is carried as extra right /
-// bottom padding (b.sbW / b.sbH record it).
+// bottom padding (b.sbW / b.sbH record it). Custom scrollbars
+// (webkitscrollbar.go) have their own thickness per bar.
 func (l *lctx) applyGutters(b *Box) {
-	b.sbW, b.sbH = 0, 0
+	b.setGutters(0, 0)
 	if b.Parent == nil || !b.isScrollContainer() || b.kind == kindTableWrapper || b.kind == kindInline || b.kind == kindText {
 		return
 	}
 	cs := b.Style
-	sb := l.t.scrollbarSize(cs)
-	if sb <= 0 {
+	sv, sh := l.t.gutterSizes(b)
+	if sv <= 0 && sh <= 0 {
 		return
 	}
 	var g uint8
 	if b.Node != nil && b.pseudo == css.PseudoNone && l.t.gutters != nil {
 		g = l.t.gutters[b.Node]
 	}
-	if cs.OverflowY == css.OverflowScroll || (cs.OverflowY == css.OverflowAuto && g&1 != 0) {
-		b.sbW = sb
-		b.padding.Right += sb
+	if sv > 0 && (cs.OverflowY == css.OverflowScroll || (cs.OverflowY == css.OverflowAuto && g&1 != 0)) {
+		b.setGutters(sv, b.sbH())
+		b.padding.Right += sv
 	}
-	if cs.OverflowX == css.OverflowScroll || (cs.OverflowX == css.OverflowAuto && g&2 != 0) {
-		b.sbH = sb
-		b.padding.Bottom += sb
+	if sh > 0 && (cs.OverflowX == css.OverflowScroll || (cs.OverflowX == css.OverflowAuto && g&2 != 0)) {
+		b.setGutters(b.sbW(), sh)
+		b.padding.Bottom += sh
 	}
 }
 
 // viewportScrollbarSize is the vertical scrollbar thickness of the
-// viewport (scrollbar-width of the root element).
+// viewport (scrollbar-width of the root element, or its custom
+// scrollbar's width: webkitscrollbar.go).
 func (t *Tree) viewportScrollbarSize() float64 {
 	if t.vp.NoScrollbars {
 		return 0
 	}
 	if t.Root == nil {
 		return math.Max(0, t.sbSize)
+	}
+	if ps, _ := t.viewportBarStyle(); ps != nil {
+		if t.sbSize <= 0 {
+			return 0
+		}
+		v, _ := customThickness(ps, t.sbSize)
+		return v
 	}
 	return t.scrollbarSize(t.Root.Style)
 }
@@ -133,15 +145,16 @@ func (t *Tree) collectGutters() bool {
 			return true
 		}
 		cs := b.Style
-		if t.scrollbarSize(cs) <= 0 {
+		sv, sh := t.gutterSizes(b)
+		if sv <= 0 && sh <= 0 {
 			return true
 		}
 		cw, ch := b.clientSize()
 		var need uint8
-		if cs.OverflowY == css.OverflowAuto && b.sbW == 0 && b.scrollH > ch+0.5 && ch > 0 {
+		if sv > 0 && cs.OverflowY == css.OverflowAuto && b.sbW() == 0 && b.scrollH() > ch+0.5 && ch > 0 {
 			need |= 1
 		}
-		if cs.OverflowX == css.OverflowAuto && b.sbH == 0 && b.scrollW > cw+0.5 && cw > 0 {
+		if sh > 0 && cs.OverflowX == css.OverflowAuto && b.sbH() == 0 && b.scrollW() > cw+0.5 && cw > 0 {
 			need |= 2
 		}
 		if need != 0 && t.gutters[b.Node]&need != need {
@@ -615,7 +628,30 @@ func (l *lctx) definiteContentH(b *Box, cbH, forcedH float64) (float64, bool) {
 	if h, ok := l.quirksFillH(b, cbH); ok {
 		return math.Max(0, h-bp), true
 	}
+	if h, ok := ratioBorderH(b); ok {
+		// a height from aspect-ratio and the used width is definite
+		// (CSS Sizing 4 §5.2): percentage heights inside resolve
+		// against it
+		lo, hi := l.minMaxH(b, cbH)
+		h = fc.ClampSize(h, lo, hi)
+		return math.Max(0, h-bp), true
+	}
 	return 0, false
+}
+
+// ratioBorderH is the border-box height that aspect-ratio gives a
+// non-replaced block, flex or grid container from its used width.
+func ratioBorderH(b *Box) (float64, bool) {
+	if b.Style.AspectRatio.Ratio <= 0 || (b.kind != kindBlock && b.kind != kindFlex && b.kind != kindGrid) {
+		return 0, false
+	}
+	bp := b.border.V() + b.padding.V()
+	r := b.Style.AspectRatio.Ratio
+	hh := b.W / r
+	if b.Style.BoxSizing != css.BoxSizingBorderBox {
+		hh = math.Max(0, b.W-b.border.H()-b.padding.H())/r + bp
+	}
+	return math.Max(hh, bp), true
 }
 
 // quirksFillH returns the border-box height that html and body get from
@@ -668,13 +704,7 @@ func (l *lctx) usedHeight(b *Box, contentH, cbH, forcedH float64) float64 {
 		if fh, ok := l.quirksFillH(b, cbH); ok {
 			h = math.Max(h, fh)
 		}
-		if b.Style.AspectRatio.Ratio > 0 && (b.kind == kindBlock || b.kind == kindFlex || b.kind == kindGrid) {
-			r := b.Style.AspectRatio.Ratio
-			hh := b.W / r
-			if b.Style.BoxSizing != css.BoxSizingBorderBox {
-				hh = math.Max(0, b.W-b.border.H()-b.padding.H())/r + bp
-			}
-			hh = math.Max(hh, bp)
+		if hh, ok := ratioBorderH(b); ok {
 			// min-height: auto is content-based only for boxes whose
 			// overflow is visible (CSS Sizing 4 §5.1 automatic minimum)
 			if b.Style.MinHeight.IsAuto() && !b.isScrollContainer() && b.Style.OverflowY != css.OverflowClip {

@@ -55,6 +55,22 @@ func (b *Backdrop) Dev() image.Rectangle {
 	return image.Rect(int(math.Floor(d.Min.X)), int(math.Floor(d.Min.Y)), int(math.Ceil(d.Max.X)), int(math.Ceil(d.Max.Y)))
 }
 
+// Translated returns b moved by dy device pixels (a backdrop of
+// scrolling content composited at another scroll offset).
+func (b *Backdrop) Translated(dy float64) *Backdrop {
+	if b == nil || dy == 0 {
+		return b
+	}
+	tr := geom.Translate(0, dy)
+	nb := *b
+	nb.m = tr.Mul(b.m)
+	nb.clips = slices.Clone(b.clips)
+	for i := range nb.clips {
+		nb.clips[i].m = tr.Mul(nb.clips[i].m)
+	}
+	return &nb
+}
+
 // ViewportSegment is a part of the viewport layer: the items between
 // two backdrop-filter groups (the first segment starts at the layer's
 // start, each next one at a backdrop group, which it holds; the
@@ -98,21 +114,7 @@ func (t *Tree) ViewportSegments(base geom.Matrix) []ViewportSegment {
 		case dPush:
 			if depth == 0 && itemBackdrop(it) {
 				segs[len(segs)-1].hi = i
-				b := &Backdrop{box: it.rect, m: base.Mul(it.sp.worldMatrix(gen)), opacity: it.opacity,
-					filters: slices.Clone(it.box.Style.BackdropFilter), radii: borderRadii(it.box.Style, it.rect.W(), it.rect.H())}
-				var chain []*clipNode
-				for c := it.clip; c != nil && len(chain) <= 256; c = c.parent {
-					chain = append(chain, c)
-				}
-				for j := len(chain) - 1; j >= 0; j-- {
-					c := chain[j]
-					st := clipStep{m: base.Mul(c.sp.worldMatrix(gen)), rect: c.rect, radii: c.radii, rule: c.rule}
-					if c.path != nil {
-						st.path = c.path.Clone()
-					}
-					b.clips = append(b.clips, st)
-				}
-				segs = append(segs, ViewportSegment{lo: i, hi: n, Backdrop: b})
+				segs = append(segs, ViewportSegment{lo: i, hi: n, Backdrop: newBackdrop(it, base, gen)})
 			}
 			depth++
 		case dPop:
@@ -120,6 +122,26 @@ func (t *Tree) ViewportSegments(base geom.Matrix) []ViewportSegment {
 		}
 	}
 	return segs
+}
+
+// newBackdrop returns the backdrop of backdrop group item it for canvas
+// transform base.
+func newBackdrop(it *ditem, base geom.Matrix, gen int) *Backdrop {
+	b := &Backdrop{box: it.rect, m: base.Mul(it.sp.worldMatrix(gen)), opacity: it.opacity,
+		filters: slices.Clone(it.box.Style.BackdropFilter), radii: borderRadii(it.box.Style, it.rect.W(), it.rect.H())}
+	var chain []*clipNode
+	for c := it.clip; c != nil && len(chain) <= 256; c = c.parent {
+		chain = append(chain, c)
+	}
+	for j := len(chain) - 1; j >= 0; j-- {
+		c := chain[j]
+		st := clipStep{m: base.Mul(c.sp.worldMatrix(gen)), rect: c.rect, radii: c.radii, rule: c.rule}
+		if c.path != nil {
+			st.path = c.path.Clone()
+		}
+		b.clips = append(b.clips, st)
+	}
+	return b
 }
 
 // PaintViewportSegment paints segment s of the viewport layer (see

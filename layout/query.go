@@ -29,6 +29,9 @@ func (t *Tree) nextGen() int {
 }
 
 func (t *Tree) docRectOf(b *Box, r geom.Rect, gen int) geom.Rect {
+	if t.outer != nil { // foreignObject content (foreignquery.go)
+		return t.outer.Mul(b.sp.worldMatrix(gen)).TransformRect(r)
+	}
 	if b.sp == nil {
 		return r
 	}
@@ -50,7 +53,7 @@ func (t *Tree) BorderBox(n *dom.Node) (geom.Rect, bool) {
 	}
 	b := t.boxOf[n]
 	if b == nil {
-		return geom.Rect{}, false
+		return t.foreignBorderBox(n)
 	}
 	gen := t.queryGen()
 	if b.kind == kindTable && b.Parent != nil && b.Parent.kind == kindTableWrapper {
@@ -84,7 +87,7 @@ func (t *Tree) ClientRects(n *dom.Node) []geom.Rect {
 	}
 	b := t.boxOf[n]
 	if b == nil {
-		return nil
+		return t.foreignClientRects(n)
 	}
 	gen := t.queryGen()
 	if n.Type == dom.TextNode || b.kind == kindText {
@@ -138,7 +141,7 @@ func (t *Tree) TextClientRects(n *dom.Node, start, end int) []geom.Rect {
 	}
 	b := t.boxOf[n]
 	if b == nil {
-		return nil
+		return t.foreignTextClientRects(n, start, end)
 	}
 	root := b.ifcRoot
 	if root == nil && b.Parent != nil {
@@ -293,7 +296,7 @@ func (t *Tree) Offset(n *dom.Node) (parent *dom.Node, r geom.Rect) {
 	}
 	b := t.boxOf[n]
 	if b == nil {
-		return nil, geom.Rect{}
+		return t.foreignOffset(n)
 	}
 	var x, y, w, h float64
 	if b.kind == kindInline {
@@ -393,14 +396,27 @@ func (t *Tree) HitTest(x, y float64) (*dom.Node, geom.Point) {
 		return inner, lp
 	}
 	if b == nil {
-		if t != nil && t.doc != nil {
-			if de := t.doc.DocumentElement(); de != nil {
-				return de, geom.Pt(x, y)
-			}
-		}
-		return nil, geom.Point{}
+		return t.missNode(x, y)
 	}
 	return nodeOf(b), lp
+}
+
+// missNode is the node hit where no box is: the topmost modal dialog when
+// it is rendered (its ::backdrop covers the viewport, and the rest of the
+// document is inert), else the document element.
+func (t *Tree) missNode(x, y float64) (*dom.Node, geom.Point) {
+	if t == nil || t.doc == nil {
+		return nil, geom.Point{}
+	}
+	if m := t.doc.TopModalDialog(); m != nil {
+		if r, ok := t.BorderBox(m); ok {
+			return m, geom.Pt(x-r.Min.X, y-r.Min.Y)
+		}
+	}
+	if de := t.doc.DocumentElement(); de != nil {
+		return de, geom.Pt(x, y)
+	}
+	return nil, geom.Point{}
 }
 
 // nodeOf returns the DOM element for a box (the parent element for text and
@@ -597,10 +613,8 @@ func (t *Tree) HitInfo(x, y float64) HitInfo {
 		h.Node, h.Local = inner, lp
 	case b != nil:
 		h.Node, h.Local = nodeOf(b), lp
-	case t != nil && t.doc != nil:
-		if de := t.doc.DocumentElement(); de != nil {
-			h.Node, h.Local = de, geom.Pt(x, y)
-		}
+	default:
+		h.Node, h.Local = t.missNode(x, y)
 	}
 	return h
 }
@@ -626,10 +640,10 @@ func (t *Tree) GridTracks(n *dom.Node) (cols, rows []float64, ok bool) {
 		return nil, nil, false
 	}
 	b := t.boxOf[n]
-	if b == nil || b.kind != kindGrid || b.grid == nil || b.grid.cols == nil && b.grid.rows == nil {
+	if b == nil || b.kind != kindGrid || b.grid() == nil || b.grid().cols == nil && b.grid().rows == nil {
 		return nil, nil, false
 	}
-	return append([]float64(nil), b.grid.cols...), append([]float64(nil), b.grid.rows...), true
+	return append([]float64(nil), b.grid().cols...), append([]float64(nil), b.grid().rows...), true
 }
 
 // GridLineNames returns the names the track lists give to each line of
@@ -640,10 +654,10 @@ func (t *Tree) GridLineNames(n *dom.Node) (cols, rows [][]string, ok bool) {
 		return nil, nil, false
 	}
 	b := t.boxOf[n]
-	if b == nil || b.kind != kindGrid || b.grid == nil || b.grid.cols == nil && b.grid.rows == nil {
+	if b == nil || b.kind != kindGrid || b.grid() == nil || b.grid().cols == nil && b.grid().rows == nil {
 		return nil, nil, false
 	}
-	return b.grid.colNames, b.grid.rowNames, true
+	return b.grid().colNames, b.grid().rowNames, true
 }
 
 // GridSubgridAxes reports whether grid container n is laid out as a
@@ -691,8 +705,8 @@ func (t *Tree) BoxEdges(n *dom.Node) (margin, border, padding [4]float64, ok boo
 			bo, p = g.border, g.padding
 		}
 	default:
-		p.Right = math.Max(0, p.Right-b.sbW)
-		p.Bottom = math.Max(0, p.Bottom-b.sbH)
+		p.Right = math.Max(0, p.Right-b.sbW())
+		p.Bottom = math.Max(0, p.Bottom-b.sbH())
 	}
 	return arr(m), arr(bo), arr(p), true
 }

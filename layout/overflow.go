@@ -213,8 +213,8 @@ func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
 		t.ovEsc = t.ovEsc[:k]
 	}
 	b.ovEscP = len(t.ovEsc) > escFrom // records left for a containing block above
-	if b.marker != nil {
-		m := b.marker
+	if b.marker() != nil {
+		m := b.marker()
 		content = content.union(geom4{m.X, m.Y, m.X + m.W, m.Y + m.H})
 	}
 	for _, ln := range b.lines {
@@ -246,14 +246,14 @@ func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
 		cw, ch := b.clientSize()
 		sw, sh := cw, ch
 		if !content.empty() {
-			sw = math.Max(sw, content.x1-px+b.padding.Right-b.sbW)
-			sh = math.Max(sh, content.y1-py+b.padding.Bottom-b.sbH)
+			sw = math.Max(sw, content.x1-px+b.padding.Right-b.sbW())
+			sh = math.Max(sh, content.y1-py+b.padding.Bottom-b.sbH())
 		}
 		sw, sh = clampf(sw), clampf(sh)
-		if sw != b.scrollW || sh != b.scrollH {
+		if sw != b.scrollW() || sh != b.scrollH() {
 			t.ovScroll = true
 		}
-		b.scrollW, b.scrollH = sw, sh
+		b.setScrollSize(sw, sh)
 		b.clampScroll()
 		b.ovfl = own
 		return own
@@ -268,10 +268,10 @@ func (t *Tree) overflowOf(b *Box, depth int, pos ovPos) geom4 {
 			sh = math.Max(sh, content.y1-b.border.Top+b.padding.Bottom)
 		}
 		sw, sh = clampf(sw), clampf(sh)
-		if sw != b.scrollW || sh != b.scrollH {
+		if sw != b.scrollW() || sh != b.scrollH() {
 			t.ovScroll = true
 		}
-		b.scrollW, b.scrollH = sw, sh
+		b.setScrollSize(sw, sh)
 		cx, cy := b.clipAxes()
 		if cx {
 			content.x0, content.x1 = math.Max(content.x0, 0), math.Min(content.x1, b.W)
@@ -389,7 +389,7 @@ func localTransform(c *Box) geom.Matrix {
 
 // clientSize returns the padding box size without scrollbar gutters.
 func (b *Box) clientSize() (float64, float64) {
-	return math.Max(0, b.W-b.border.H()-b.sbW), math.Max(0, b.H-b.border.V()-b.sbH)
+	return math.Max(0, b.W-b.border.H()-b.sbW()), math.Max(0, b.H-b.border.V()-b.sbH())
 }
 
 // clientVP returns the viewport size without the viewport scrollbar.
@@ -399,16 +399,17 @@ func (t *Tree) clientVP() (float64, float64) {
 
 func (b *Box) clampScroll() {
 	cw, ch := b.clientSize()
-	maxX := math.Max(0, b.scrollW-cw)
-	maxY := math.Max(0, b.scrollH-ch)
-	b.scrollX = clampRange(b.scrollX, 0, maxX)
-	b.scrollY = clampRange(b.scrollY, 0, maxY)
+	maxX := math.Max(0, b.scrollW()-cw)
+	maxY := math.Max(0, b.scrollH()-ch)
+	x := clampRange(b.scrollX(), 0, maxX)
+	y := clampRange(b.scrollY(), 0, maxY)
 	if b.Style.OverflowX == css.OverflowClip || b.Style.OverflowX == css.OverflowVisible {
-		b.scrollX = 0
+		x = 0
 	}
 	if b.Style.OverflowY == css.OverflowClip || b.Style.OverflowY == css.OverflowVisible {
-		b.scrollY = 0
+		y = 0
 	}
+	b.setScrollPos(x, y)
 }
 
 func clampRange(v, lo, hi float64) float64 {
@@ -444,10 +445,13 @@ func (t *Tree) SetScroll(n *dom.Node, x, y float64) {
 		t.clampViewportScroll()
 		return
 	}
+	if t.setListBoxScroll(n, y) { // listbox.go
+		return
+	}
 	if b == nil || !b.isScrollContainer() || b.Parent == nil {
 		return
 	}
-	b.scrollX, b.scrollY = x, y
+	b.setScrollPos(x, y)
 	b.clampScroll()
 }
 
@@ -471,7 +475,7 @@ func (t *Tree) ScrollPosition(n *dom.Node) (x, y float64) {
 		return t.scrollX, t.scrollY
 	}
 	if b := t.boxOf[n]; b != nil {
-		return b.scrollX, b.scrollY
+		return b.scrollX(), b.scrollY()
 	}
 	return 0, 0
 }
@@ -485,13 +489,19 @@ func (t *Tree) ScrollInfo(n *dom.Node) (scrollW, scrollH, clientW, clientH float
 		cvw, cvh := t.clientVP()
 		return t.docW, t.docH, cvw, cvh
 	}
+	if sw, sh, cw, ch, ok := t.listBoxScrollInfo(n); ok { // listbox.go
+		return sw, sh, cw, ch
+	}
 	b := t.boxOf[n]
-	if b == nil || b.kind == kindInline || b.kind == kindText {
+	if b == nil {
+		return t.foreignScrollInfo(n)
+	}
+	if b.kind == kindInline || b.kind == kindText {
 		return
 	}
 	cw, ch := b.clientSize()
 	if b.isScrollContainer() && b.Parent != nil {
-		return math.Max(b.scrollW, cw), math.Max(b.scrollH, ch), cw, ch
+		return math.Max(b.scrollW(), cw), math.Max(b.scrollH(), ch), cw, ch
 	}
 	sw, sh := cw, ch
 	if !b.ovfl.empty() {
@@ -499,7 +509,7 @@ func (t *Tree) ScrollInfo(n *dom.Node) (scrollW, scrollH, clientW, clientH float
 		sh = math.Max(sh, b.ovfl.y1-b.border.Top)
 	}
 	if b.clipsOverflow() && b.Parent != nil {
-		sw, sh = math.Max(sw, b.scrollW), math.Max(sh, b.scrollH)
+		sw, sh = math.Max(sw, b.scrollW()), math.Max(sh, b.scrollH())
 	}
 	return sw, sh, cw, ch
 }
@@ -528,7 +538,7 @@ func (t *Tree) stickyOffset(b *Box) (float64, float64) {
 		}
 	} else {
 		cw, ch := sc.clientSize()
-		vx, vy, vw, vh = sc.ax+sc.border.Left+sc.scrollX, sc.ay+sc.border.Top+sc.scrollY, cw, ch
+		vx, vy, vw, vh = sc.ax+sc.border.Left+sc.scrollX(), sc.ay+sc.border.Top+sc.scrollY(), cw, ch
 	}
 	x, y := b.ax, b.ay
 	if sc != nil {
@@ -557,8 +567,8 @@ func (t *Tree) stickyOffset(b *Box) (float64, float64) {
 	if p == sc {
 		// the scroll container's content area extends over its whole
 		// scrollable overflow
-		cbx1 = math.Max(cbx1, p.ax+p.border.Left+p.scrollW-p.padding.Right)
-		cby1 = math.Max(cby1, p.ay+p.border.Top+p.scrollH-p.padding.Bottom)
+		cbx1 = math.Max(cbx1, p.ax+p.border.Left+p.scrollW()-p.padding.Right)
+		cby1 = math.Max(cby1, p.ay+p.border.Top+p.scrollH()-p.padding.Bottom)
 	}
 	if v, ok := fc.Length(cs.Top, vh); ok {
 		if y < vy+v { // the border box, not the margin box, sticks

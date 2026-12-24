@@ -1,0 +1,12 @@
+ Header Home[4]
+
+ Main text.
+
+References
+
+   4. http://test/home
+
+Hidden links:
+   1. http://test/srlink.html#main
+   2. http://test/srlink.html#search
+   3. http://test/srlink.html#help

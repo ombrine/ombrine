@@ -357,6 +357,13 @@ func defineShorthands() {
 		m := tokMap{}
 		return m, anyOrder(p, []string{"-webkit-text-stroke-width", "-webkit-text-stroke-color"}, m, nil)
 	})
+	// text-emphasis: <'text-emphasis-style'> || <'text-emphasis-color'>
+	reg("text-emphasis", []string{"text-emphasis-style", "text-emphasis-color"}, func(p *vcur) (tokMap, bool) {
+		m := tokMap{}
+		return m, anyOrder(p, []string{"text-emphasis-style", "text-emphasis-color"}, m, nil)
+	})
+	alias("-webkit-text-emphasis", "text-emphasis")
+	alias("-epub-text-emphasis", "text-emphasis")
 
 	reg("overflow", []string{"overflow-x", "overflow-y"}, pair("overflow-x", "overflow-y"))
 	reg("overscroll-behavior", []string{"overscroll-behavior-x", "overscroll-behavior-y"}, pair("overscroll-behavior-x", "overscroll-behavior-y"))
@@ -1595,6 +1602,8 @@ func serializeShorthand(name string, v map[string]string) string {
 		return joinNonInitial("text-decoration-line", "text-decoration-thickness", "text-decoration-style", "text-decoration-color")
 	case "-webkit-text-stroke":
 		return joinNonInitial("-webkit-text-stroke-width", "-webkit-text-stroke-color")
+	case "text-emphasis":
+		return joinNonInitial("text-emphasis-style", "text-emphasis-color")
 	case "flex-flow":
 		return joinNonInitial("flex-direction", "flex-wrap")
 	case "flex":
@@ -1765,7 +1774,7 @@ func isInitialEquivalent(name, s string) bool {
 	case "border-top-width", "border-right-width", "border-bottom-width", "border-left-width", "outline-width", "column-rule-width":
 		return s == "medium" || s == "3px"
 	case "text-decoration-color", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color",
-		"outline-color", "column-rule-color", "-webkit-text-stroke-color":
+		"outline-color", "column-rule-color", "-webkit-text-stroke-color", "text-emphasis-color":
 		return s == "currentcolor"
 	case "text-decoration-thickness":
 		return s == "auto"

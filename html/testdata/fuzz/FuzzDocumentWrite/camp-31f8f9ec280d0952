@@ -1,0 +1,4 @@
+go test fuzz v1
+string("<!DOCTYPE0 PUBLIC\"\x8cA\"\"\xc8A")
+string("0")
+[]byte("0")

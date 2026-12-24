@@ -202,7 +202,7 @@
 - All lengths are clamped to ±1e7 px and NaN/Inf become 0. Layout and Paint
   recover from internal panics and record them in `Tree.err` (checked by
   the tests).
-- Interruptible layout (SECURITY_STATUS top 9, interrupt.go): `Layout`
+- Interruptible layout (docs/security-status.md top 9, interrupt.go): `Layout`
   polls `dom.Document.InterruptHook` every 1024 steps (boxes built, laid
   out or put in the display list, inline items collected/shaped, line
   segments, 32 KiB shaping pieces, 64 KiB line-breaking pieces). When it
@@ -919,6 +919,31 @@ page wheel/hover, product page), second round:
   per-lctx arena or sync.Pool for line item buffers) would cut most of it.
 - Scrolling that page with the wheel allocated 767 MB for 30 wheel events
   (frames 300 ms apart); not profiled separately yet (engine or layout).
+- What the layout of a page keeps (memory round, 2026-12-24; membench
+  10-tab mix, layout owner 228 MB before):
+  - itemMemo (flex and grid items, table cells) held two arrays of six
+    72-byte entries (1 KB); it now holds two slices that grow to the
+    entries used (three, then six) and swap between passes.
+    TestItemMemoSize, TestItemMemoGrowth. 18 MB to 7 MB.
+  - Box is 568 bytes (was 680; the 576-byte size class instead of 704):
+    the list marker, multi-column, grid and anchor data, scroll offsets,
+    sizes and gutters, the DOM text offset, the ::first-line style and
+    the escape mark are in boxRare, read through nil-safe methods of Box
+    (b.sbW(), b.scrollX(), b.marker(), b.mc(), b.grid(), b.anc(), ...)
+    and written through setters that allocate only for a non-zero value
+    (setGutters, setScrollPos, setScrollSize, setMarker, setMC,
+    gridOrNew, setAnc, ...). colSpan/rowSpan are uint16, depth and inLay
+    int16. A Box of 576 bytes would take 640: objects over 512 bytes
+    that hold pointers get an 8-byte allocation header. TestBoxSize.
+  - Left-to-right text fragments share the glyphs of their inline item
+    instead of copying them (lineBreaker.sliceGlyphs rebases X in place;
+    right-to-left, justified and tab-stop fragments still get a copy).
+    Rule: glyphs a fragment shares are never written again, so a later
+    run of the lines of the same inline formatting context copies an
+    item's glyphs before rebasing them differently (ifcData.aliased,
+    lineBreaker.fresh/cow), and nothing may write or append to
+    frag.glyphs in place. glyphshare_test.go. 25 MB to 0.
+
 
 ## From gfx (raster, perf round, 2026-12-23): paint-side costs
 
@@ -1388,16 +1413,6 @@ Done:
   amazon's layout phase is now led by damage.go viewItems (1625 ms, paint
   side, see below), BorderBox (405, script queries), RestylePaint (385).
 Left:
-- fd9cb77c496a1e79-like case (intrinsic-track-keywords.html, seed
-  uint64(196) uint16(333)): a height:100% inline-block inside an anonymous
-  block inside a stretched grid item gets 20 in a fresh layout and 30 in
-  the incremental one; the fresh layout disagrees with its own earlier
-  step, so it is probably a grid percentage measurement cache bug, not an
-  incremental one. Not in the corpus.
-- custom-property-reinherit.html (seed uint64(363) uint16(111)): "style
-  differs" on an anonymous box under `<b #ib>` after a class change and an
-  insertion; fails at HEAD too (style or anonymous style memo). Not in
-  the corpus.
 - TestRestylePaintPatch with LAYOUT_PATCH_SEEDS=40 fails at random5 seed
   7 step 11 (also at 7374dde): a bistable viewport scrollbar (404x303
   without the bar, 389x300 with it); the tree keeps the state of the
@@ -1612,15 +1627,232 @@ the media's intrinsic size (compared in replEq; the engine reports size changes 
 - Print: `position: sticky; bottom: 0` boxes. We print them once using the first page area as the viewport (scroll 0). Chromium moves them by a different amount (a bottom-sticky box at the end of a test document landed about 1250px down, on page 2). Check against Blink's print viewport size.
 
 ## Fuzz campaign findings (2026-12-23, fuzzcamp agent)
-- FuzzIncremental inputs are not stable across trees: `page` indexes the sorted list of incrPages
-  (testdata/oracle/*/*.html included), so each new oracle page shifts the mapping and a corpus
-  entry stops replaying its failure. Suggest picking the page by a stable key (e.g. hash of the
-  name modulo, or store the name) so testdata/fuzz/FuzzIncremental regressions keep their meaning.
-- Still failing on the working tree of 2026-12-23 ~20:00 (both already listed under "Left:" above;
-  new seeds). Reproducers (page indexes for that tree, 1334 pages):
-  /home/cde/.cache/browsergo-scratch/fuzzcamp/repro/layout_FuzzIncremental/camp-b-custom-property-reinherit
-  (seed 813, css/custom-property-reinherit.html, w=313: step 3 "style differs" on an inserted
-  `<table>` after `.class = "inh"`) and .../camp-c-intrinsic-track-keywords (seed 196,
-  grid/intrinsic-track-keywords.html, w=396: step 5 html ovfl height 40 vs 33.2).
+- DONE: FuzzIncremental picks the page by name hash (incremental_test.go incrPageRing/
+  incrPageByKey: first page whose FNV-1a name hash is >= page<<16), so a stored input keeps naming
+  the same document when oracle pages are added (before, `page` indexed the sorted name list and
+  shifted with every new page). The corpus entries in testdata/fuzz/FuzzIncremental written before
+  this change now point at other pages (they all pass); their original documents are lost.
+- Fixed (2026-12-24): hash-c-intrinsic-track-keywords (a height:100% inline-block in an anonymous
+  block of a stretched grid item: sizecache.go kidsUseCBH now looks through anonymous blocks in
+  block flow); regressions testdata/fuzz/FuzzIncremental/hash-c-intrinsic-track-keywords,
+  TestPctInAnonStretchedItem, oracle grid/pct-in-anon-stretched.
+- Fixed (by the layout owner, 2026-12-24): position/fixed-in-contain.html RestylePaint overflow
+  mismatches found by the fuzz campaign; regressions testdata/fuzz/FuzzIncremental/hash-e*-fixed-in-contain.
+- Fixed (2026-12-24): css/custom-property-reinherit.html "style differs" (hash-b, and the older
+  seed 363 "Left:" case as hash-b2): the derived styles layout carries (table wrapper/grid, anonymous
+  boxes) keep the custom properties and invalidation deps the resolver later changes in place in the
+  styles it keeps (css KeepDeps, RebaseCustom); no computed value differs. The test's styleSame now
+  compares computed values only. Seeds hash-b*-custom-property-reinherit.
+- Fixed (2026-12-24): position/anchor-fallback-scroll-flip.html "display list has 12 items, want 13"
+  (hash-d): clearLayout kept a box's anchor placement (b.anc), so an anchored box that was no longer
+  laid out (body became display:table-column) stayed hidden by its old position-visibility verdict.
+  Seeds hash-d*-anchor-fallback-scroll-flip, TestClearLayoutAnchorState.
+- Transforms on non-atomic inlines (do not apply; establishesFixedCB and overflow already ignore
+  them, per Chromium, oracle position/fixed-in-inline): isStackingContext (display.go) and the
+  offsetParent walk (query.go Offset) still count them. Check both against Chromium.
 - overflow/abspos-escapes-scroller.html, seed 745 w=245 (document size 1122x2176 vs 250x300 after a
   paint-only transform step) failed on the 14:05 tree and passes on the 20:00 tree: fixed meanwhile.
+
+## Isolated filter groups and viewport-layer backdrops (compositor3, 2026-12-23)
+- isolate.go: visible blur/drop-shadow groups are painted over their whole document extent
+  offscreen (independent of the canvas clip) so tile bands and the viewport paint agree; decisions
+  memoized per display list in splitInfo.iso; paint cache key isoKey. Limits: isoMaxArea,
+  isoMaxDevPx, isoMaxItems. Not isolated: groups holding canvases, backdrops, unbounded items.
+- vpbackdrop.go: top-level backdrop-filter groups of the viewport layer keep the split;
+  ViewportSegments / PaintViewportSegment / ApplyBackdrop let the engine compositor reapply them.
+- bands.go: hoistMargins (tighter per-kind margins), scrollbarParts only where bars show,
+  hoistable row buckets; scrollLayerWhy ignores blur(0).
+- DONE (compositor round 4): "layers in paint order", below.
+
+## Layers in paint order, scrolling backdrops, large blurs (compositor round 4, 2026-12-23)
+- layers.go: PaintLayers partitions the display list into ordered scrolling/viewport layers by
+  greedy overlap (Chromium-like; units = top-level items or whole top-level groups; viewport rects
+  swept over the scroll range so the plan holds at every offset; at most maxPaintLayers = 16;
+  memoized in splitInfo.plan). PaintLayerTo / LayerBandItemsFor (bandScanSel) / LayerBackdrops.
+  A top-level scrolling group with a blend mode that must go above the first layer goes into a
+  blend layer (PaintLayer.Blend; groups of one mode that do not overlap each other; PaintLayerTo
+  with backdrop false paints them without the mode, the engine composites the layer with it:
+  amazon's multiply product images under its sticky bar). Fails (engine falls back to direct
+  paint) on nested blends or viewport blends above the first layer, unbounded content, more than
+  16 layers or maxPlanChecks rectangle tests.
+- Top-level backdrop-filter groups of the scrolling layer no longer fail computeSplit
+  (splitInfo.sBackdrop): they go strictly above whatever they overlap, several per layer
+  (they overlap nothing of their layer painted before them); the engine applies them over what it
+  composited below (Backdrop.Translated moves one with the scroll). ScrollLayerSplit(In) stays
+  false for such lists (only the layers path can paint them). Nested backdrops still fail.
+- gfx/filter/blurdown.go: Gaussian blurs with sigma >= 32 device px downsample by a power of two
+  (box average, reduced sigma >= 8), blur, and upsample bilinearly, as Skia does (max 1-2 levels
+  off the full blur in TestBlurDownMatchesFull). lemonde's `filter: blur(10rem)` cards: headless
+  full page 1.4-1.9 s -> 0.9 s. LEFT: blurred groups containing images are still not cached (the
+  filter cache excludes replaced content, see item (1) above), so such a group reblurs on every
+  paint that touches it (now ~4x cheaper).
+- LEFT: HoistRange is no longer used by the engine (the plan covers the whole scroll range); kept
+  exported.
+
+## List boxes (fs-webapp, 2026-12-23)
+- layout/listbox.go draws `<select multiple>` / `<select size=N>` (N > 1) as a list of rows (options, optgroup
+  labels), scrolls them through SetScroll/ScrollPosition/ScrollInfo and includes the rows' state in the select's
+  volatile signature (bands.go). Rows are not laid-out option boxes (Chromium lays options out as blocks): row
+  height is the select font's normal line height (Chromium: the option's line box plus 1px padding, so 16px
+  DejaVu Sans rows are 20.2px there, 19.25px here), option styles other than color and background-color are
+  ignored and options have no client rects. A real block layout of the options inside the select would fix all
+  three; the engine's hit mapping (engine/listbox.go) would then use the boxes.
+- Print page count (features dogfood, 2026-12-23, forwarded by fs-print): a Wikipedia article prints
+  12 pages here vs 10 in Chromium (MDN 5 = 5, Go blog 3 = 3). Likely the print-media layout of
+  Wikipedia's print styles (wider/narrower content, figure/table break avoidance or line heights)
+  rather than the page size, which matched on the other sites. Worth a reduced testdata/print case
+  for internal/printoracle (compare per-page first/last lines to find where pagination diverges).
+- File inputs: `replFile` always draws "No file chosen"; with a selection (webapi.SetInputFiles, set by the agent API) it should show the file name or "N files". The selection lives in webapi user data (`webapi.InputFiles(n)`), which layout cannot import: needs dom to own the selection or a hook (engine/TODO.md, file inputs).
+
+## Top layer (mcpfix-dialog, 2026-12-23): modal dialogs (toplayer.go)
+
+Done: `dom.Document.ModalDialogs()` paint after the root stacking context,
+each as its own stacking context (skipped where `collect` meets them), over
+a viewport-sized `::backdrop` box (background only) that hit-tests as the
+dialog; hit testing skips inert nodes (`dom.Node.Inert`: behind a modal
+dialog, `inert` attribute) in `hitItem`, a miss gives the top modal dialog;
+find in page skips inert text. Left:
+- The top-layer box keeps its place in the box tree: an ancestor with a
+  transform/filter/contain (fixed containing block) still positions and
+  transforms it, and its clip chain is assign's (fixed boxes escape
+  ordinary overflow clips). Spec: containing block = ICB, no ancestor
+  effects. Needs reparenting under the root at build time.
+- `::backdrop`: borders, shadows, filters, backdrop-filter and
+  background-image positioning beyond the viewport box are not painted.
+- The display list is rebuilt only by layout: a modality change that
+  changes no computed style (author styles equal to the UA `dialog:modal`
+  ones) leaves the old paint order until the next layout.
+- Popover (`:popover-open`) top layer can share topLayerBoxes once dom
+  tracks a general top layer list.
+
+## Glyph copies (styleperf3 for the GC agent, 2026-12-23): layout/gfx-text boundary
+70k-element test page (paragraphs, small tables, svg): after GC, shaped glyphs hold about
+115 MB of the 400 MB live heap in three copies of the same `text.Glyph` values (80 bytes each:
+Face interface, ID, Size, Cluster, X, Y, Advance, XOffset, YOffset):
+- gfx/text shapeCache.put stores a copy (15.5 MB), and shapeCache.get returns a fresh copy,
+  which becomes `inlineItem.glyphs` (shaper.shape: 43 MB);
+- layout sliceGlyphs copies each line's part again for its fragment, rebased to x=0 and
+  reversed for RTL (56.5 MB), plus lineBreaker.finish frags (28 MB).
+Proposal (needs the layout and gfx owners):
+1. Fragments reference the item's glyphs: `frag.glyphs = it.glyphs[g0:g1:g1]` plus `frag.gx0`
+   (the X of the first glyph), with paint/hit-testing/selection reading `X - gx0`; RTL parts
+   keep a copy (or a `reversed` flag read by the painters). Every writer of fragment glyphs
+   (applyTabs, justifyGlyphs, the ellipsis code in inline_line.go, interrupt.go cluster
+   offsets) copies first (an `ownGlyphs` flag), as the item writers do (inline.go letter- and
+   word-spacing, fonts.go cluster rebasing).
+2. shapeCache.get returns the cached slice with its capacity clipped (read-only contract);
+   layout copies only where it writes (item 1's writers).
+3. Compact Glyph: Face and Size per run (the fragment has the font already); float32 X /
+   Advance / offsets; int32 Cluster: 80 -> 32 bytes, which shrinks every copy that is left.
+1 and 2 alone remove ~70 MB on that page and most of lineBreaker/sliceGlyphs' allocation
+volume (also ~20% of wikipedia layout time with GC, see above).
+
+## From ytperf (video playback, 2026-12-24)
+- layout/occlude.go: paintLayer skips the items under an opaque playing
+  video (MediaFrameOpaquer) and applies rounded clips as rectangles where
+  the canvas clip is away from their corners (also outside video pages).
+- Isolated filter groups now cache a group holding one still <img>
+  (isoKey.img: the bitmap the embedder's paint cache vouches for, kept
+  alive by the key), and occluded passes share one isolated image per
+  paint (painter.isoMemo). YouTube's blurred thumbnail behind the player
+  (ytd-thumbnail, filter: blur(15px)) is still re-blurred once per video
+  frame (~9% of a 1080p60 profile): the group holds more than the <img>
+  (overlay icons: inline SVG, which isoKeyFor refuses). Accepting inline
+  SVG whose DOM did not change (an SVG generation in the key) would make
+  it a copy.
+
+## Huge text runs (from resbudget, 2026-12-24)
+
+A hostile page that appends a few multi-megabyte text nodes without break
+opportunities (`'x'.repeat(4<<20)` sixteen times, 64 MB, under the DOM
+budget) keeps the page's loop in layout for more than 18 s, the heap
+growing by about 100 MB/s (`collectInline` concatenating the run,
+`lineBreaksLong` / `segment.LineBreaks` per relayout); 268 MB of such text
+reached 42 GB of heap. Layout polls the interrupt hook only while script
+runs, so neither Stop nor the memory governor (`Page.StopOutOfMemory`)
+cuts it. Wanted: bound the work and memory per inline run (cap the text
+laid out per run, or lay out unbroken runs in slices without
+concatenating), and an abort flag the engine can raise outside script.
+
+## image-orientation (imgorient, 2026-12-24)
+
+- `image-orientation` (css InheritedStyle.ImageOrientation, layout-
+  affecting) is applied by replaced.go loadImage (<img>, video poster,
+  list-style-image, content: url()) and paintbox.go resolveImage (CSS
+  backgrounds, masks, border-image) through
+  resource.ImageForOrientation; svg/image.go does the same for SVG
+  <image>. Providers return upright images; `none` asks the optional
+  resource.ImageOrientationProvider. Still failing: WPT
+  image-orientation-none-cross-origin-svg (foreignObject <img> and
+  SVG-as-image data: images inside a none subtree). CSS cursor images
+  were not checked (WPT image-orientation-cursor is manual).
+
+## text-emphasis (dfmisc-emph, 2026-12-24)
+
+- Implemented in emphasis.go (marks painted by paintText, line spacing by
+  emphasisShift from finish, matched against Chromium 156 in
+  testdata/oracle/{paint,inline,writing-mode,css}/text-emphasis-*).
+- Marks cast no text-shadow (Blink draws them with the text's shadow
+  looper) and are not recoloured inside a ::selection highlight (not
+  compared with Chromium).
+- Vertical writing modes: marks go around the em box centred on the
+  central baseline; Chromium puts circle marks up to 2px further from
+  the text than ours (dot marks match), see the tolerance of
+  writing-mode/text-emphasis-vertical. CJK stays sideways in our
+  vertical modes, so marks follow the sideways glyphs.
+- Line spacing: the first line of a block continues the annotation
+  space of the line box right before it only when nothing separates
+  them (prevLineAnno: no margin, border or padding); Chromium also uses
+  margins as space (a margin smaller than the overflow moves the line
+  less), not modelled. Ruby annotations, which share Blink's mechanism,
+  are not handled.
+- The mark glyph comes from the text's primary font (with fallback) at
+  half size; Blink takes the mark font's metrics from the fallback font
+  that has the mark, we use the em box of the primary font.
+
+## foreignObject geometry queries (discordcss, 2026-12-24)
+Done (foreignquery.go): BorderBox, ClientRects, TextClientRects, Offset
+(the foreignObject is the offsetParent, as in Chromium), ScrollInfo and
+the new `SVGViewport` answer for foreignObject content and for <svg>
+inside it, mapped through the svg box's transforms, content box,
+viewBox and SVG transforms (svg.ForeignObjectPlacement); inline SVG hit
+testing passes the tree's resources (`SVGHitTestWith`) so hits use the
+painted layout; the per-document cache holds 256 trees. Left:
+- Scroll containers inside foreignObject content: SetScroll /
+  ScrollPosition do not reach them (and the cached tree is rebuilt on any
+  change), so scrollTop=, scrollIntoView inside them and wheel scrolling
+  do nothing there.
+- CaretRect, RangeRects, TextPositionAt, LinkAt/CursorAt details,
+  ClipChain/OwnClip (IntersectionObserver clipping) for content inside a
+  foreignObject still see no box.
+- foreignKey includes the document's Version: any DOM mutation anywhere
+  relays out every cached foreignObject tree at the next paint; per-tree
+  dependency tracking (the subtree's change epoch) would avoid it on
+  busy pages (chat apps).
+- webapi ResizeObserver sizes come from BorderBox, i.e. transformed (for
+  foreignObject content in a scaled viewBox, but also for any CSS
+  transform): they should be untransformed layout sizes (webapi/observers.go).
+- Shapes inside <defs>/<mask>/<clipPath>/<symbol> (not rendered) report
+  the outer <svg>'s content box from getBoundingClientRect (Discord's
+  avatar masks: path/use/rect at 16,32 40x40); Chromium answers 0,0 0x0
+  for them, and for filter primitives (fe*) display none vs Chromium's
+  computed inline.
+
+## Custom scrollbars (::-webkit-scrollbar, webkitscrollbar.go)
+Done: gutters from the ::-webkit-scrollbar width/height (min/max, auto =
+default, display:none / 0 hide), scrollbar-width/scrollbar-color != auto
+select the standard bars (Chromium 121+), bar/track/thumb/corner painted
+as boxes, viewport from the root's (else the body's) style,
+scrollbar-color on classic bars. Left:
+- ::-webkit-scrollbar-button and -track-piece are not drawn (they parse
+  and never match); :hover/:active on the thumb never match (no thumb
+  hover tracking); opacity, box-shadow and thumb margins are ignored.
+- The viewport's horizontal bar stays an overlay bar (no gutter), as for
+  classic bars; find-in-page tick marks are not drawn on a custom
+  vertical viewport bar.
+- engine/scroll.go startScrollbarDrag: the hit strip is scrollbarHitW
+  wide whatever the bar's thickness, and it starts drags on hidden bars
+  (custom display:none / 0, scrollbar-width: none); its thumb geometry is
+  the overlay one (no min-height, no track margins).
+- webapi parsePseudo (getComputedStyle(el, '::-webkit-scrollbar')) does
+  not know the scrollbar parts (css.PseudoScrollbar...).

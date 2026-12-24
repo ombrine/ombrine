@@ -20,6 +20,19 @@ type Options struct {
 	// Images keeps images (their cells are left to an image renderer)
 	// instead of drawing [alt] placeholders.
 	Images bool
+	// Wide makes the grid as wide as the document (content that
+	// overflows the viewport: wide tables, pre blocks), up to MaxCols
+	// and as long as the rows still fit in MaxCells; Cols is then the
+	// minimum width.
+	Wide bool
+	// ImagePixels (with Images) gives Grid.Images their pixels, scaled to
+	// ImageCellW x ImageCellH pixels per cell (0: 8 x 16) and bounded
+	// (see images.go). Cache, if set, keeps the scaled pixels between
+	// renders of the same page; it is used on the rendering goroutine
+	// only.
+	ImagePixels            bool
+	ImageCellW, ImageCellH int
+	Cache                  *ImageCache
 }
 
 type renderer struct {
@@ -64,6 +77,12 @@ func Render(tree *layout.Tree, doc *dom.Document, res *style.Resolver, opts Opti
 		dw = 0
 	}
 	rows := int(math.Ceil(dh/CellH)) + 1
+	if opts.Wide {
+		// wider than the viewport only as far as the rows still fit
+		if want := int(math.Ceil(dw/CellW - 0.01)); want > cols {
+			cols = clampInt(min(want, MaxCells/max(1, min(rows, MaxRows))), cols, MaxCols)
+		}
+	}
 	maxRows := min(MaxRows, MaxCells/cols)
 	if rows > maxRows {
 		rows = maxRows
@@ -78,8 +97,12 @@ func Render(tree *layout.Tree, doc *dom.Document, res *style.Resolver, opts Opti
 
 	r.borders()
 	r.paint(dw, dh)
+	r.p.finishBorders()
 	r.p.applyDecos()
 	r.elems()
+	if opts.Images {
+		r.images()
+	}
 	return g
 }
 
@@ -87,7 +110,9 @@ func Render(tree *layout.Tree, doc *dom.Document, res *style.Resolver, opts Opti
 // sink.
 func (r *renderer) paint(dw, dh float64) {
 	g := r.g
-	w := int(math.Ceil(math.Max(dw, float64(g.Cols)*CellW)))
+	// nothing right of the last column lands in a cell: the canvas (one
+	// row of pixels) need not be wider than the grid
+	w := int(math.Ceil(float64(g.Cols+1) * CellW))
 	h := int(math.Ceil(math.Min(math.Max(dh, CellH), float64(g.Rows)*CellH)))
 	w, h = max(w, 1), max(h, 1)
 	// the canvas only needs bounds: all rows alias one (stride 0)

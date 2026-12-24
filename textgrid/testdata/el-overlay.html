@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Invisible controls</title>
+<style>
+.btn { display: inline-block; position: relative; border: 1px solid #888; padding: 4px 16px; }
+.btn input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0.01; border: 0; }
+.menu { position: relative; display: inline-block; }
+.menu input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.toggle-label { font-weight: bold; }
+.fake { position: relative; display: inline-block; border: 1px solid #888; padding: 0 8px; }
+.fake select { position: absolute; inset: 0; opacity: 0; width: 100%; }
+.panel { position: absolute; top: 0; left: 0; opacity: 0; }
+.decoy { opacity: 0; width: 80px; height: 16px; }
+</style></head>
+<body>
+<p>Cart: 0</p>
+<p><span class="btn"><input type="submit" value="Add to basket" onclick="return false"><span aria-hidden="true">Add to basket</span></span>
+<span class="btn"><input type="submit" value="Buy now"><span aria-hidden="true">Buy now</span></span></p>
+<div class="menu"><input type="checkbox" id="langs"><label for="langs" class="toggle-label">24 languages</label></div>
+<p><span class="fake">Sort: Price <select><option>Price</option><option>Rating</option></select></span></p>
+<div style="position: relative">
+  <p>Article text that a closed menu sits over.</p>
+  <div class="panel"><a href="/closed1">Closed menu one</a> <button>Closed button</button></div>
+</div>
+<p>Before <button class="decoy">Decoy</button> after.</p>
+</body>
+</html>

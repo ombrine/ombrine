@@ -1,0 +1,2 @@
+go test fuzz v1
+string("mArgin:AAAA(vAr(--,AA0AA(")

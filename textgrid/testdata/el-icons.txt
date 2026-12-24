@@ -1,0 +1,14 @@
+ [Search the site]       [My account][1]
+
+ [Open menu]
+
+ [shopping cart][2]
+
+           Gift cards
+
+   Shopping list
+
+References
+
+   1. http://test/account
+   2. http://test/cart

@@ -206,3 +206,65 @@ func runRestylePatch(src string, seed int64, steps int) (patched, done int, fail
 	}
 	return patched, done, ""
 }
+
+// TestRestylePaintFixedCB: paint-level changes that make (or not) a box
+// the containing block of a fixed descendant. Transforms and perspective
+// do not apply to non-atomic inlines, nor does layout containment
+// (Chromium: the fixed box stays at the viewport's 5,5), filters do; a
+// RestylePaint that keeps the tree must agree with a fresh layout
+// (FuzzIncremental fixed-in-contain-e, -e2: a transform on an inline
+// with contain:layout counted the fixed box's overflow in its parent).
+func TestRestylePaintFixedCB(t *testing.T) {
+	const page = `<!doctype html><style>
+html,body{margin:0}body{font:16px/20px sans-serif}
+#c{contain:layout}
+.f{position:fixed;left:5px;top:5px;width:15px;height:15px;background:#c60}
+</style><div style="margin:20px 0 0 40px"><span id=c>text<span id=f class=f></span></span></div>
+<div id=b style="contain:layout;margin:10px 25px;width:120px;height:40px"><div id=g class=f></div></div>`
+	cases := []struct {
+		id, decl string
+		cb       bool // the fixed box (#f in #c, #g in #b) is placed in its parent
+	}{
+		{"c", "transform:rotate(10deg)", false},
+		{"c", "translate:10px 10px", false},
+		{"c", "will-change:transform", false},
+		{"c", "perspective:100px", false},
+		{"c", "filter:blur(1px)", true},
+		{"c", "will-change:filter", true},
+		{"b", "transform:rotate(10deg)", true},
+		{"b", "filter:blur(1px)", true},
+	}
+	vp := Viewport{W: 300, H: 200, DPR: 1}
+	for _, tc := range cases {
+		doc := html.ParseString(page, html.ParseOptions{})
+		r := style.NewResolver(doc)
+		r.SetMedia(css.MediaEnv{Width: vp.W, Height: vp.H, DPR: 1})
+		doc.AddObserver(r.NoteMutation)
+		res := resource.Null{}
+		tr := Layout(doc, r, res, vp)
+		cur := tr
+		doc.AddObserver(func(rec dom.MutationRecord) { cur.NoteMutation(rec) })
+		el := doc.GetElementByID(tc.id)
+		el.SetAttribute("style", tc.decl)
+		kept := tr.RestylePaint([]*dom.Node{el})
+		if !kept {
+			if cur = Relayout(tr, doc, r, res, vp); cur == nil {
+				t.Fatalf("%s %s: Relayout returned nil", tc.id, tc.decl)
+			}
+		}
+		if d := treeDiff(cur, layoutWith(doc, r, res, vp, nil, nil, true)); d != "" {
+			t.Errorf("#%s %s (RestylePaint kept the tree: %v): %s", tc.id, tc.decl, kept, d)
+		}
+		fid := "f"
+		if tc.id == "b" {
+			fid = "g"
+		}
+		bb, ok := cur.BorderBox(doc.GetElementByID(fid))
+		if !ok {
+			t.Fatalf("#%s %s: no box for #%s", tc.id, tc.decl, fid)
+		}
+		if inVP := bb.Min.X == 5 && bb.Min.Y == 5; inVP == tc.cb {
+			t.Errorf("#%s %s: #%s at %v, containing block in its parent: %v", tc.id, tc.decl, fid, bb.Min, tc.cb)
+		}
+	}
+}

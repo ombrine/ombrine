@@ -65,20 +65,22 @@ type Box struct {
 	oldInline       bool  // (prebuilt) inline before the builder reused it
 	sflags          uint8 // what the subtree contains (subStats: sub* bits)
 
-	ovUnreach bool   // its overflow left out a box wholly in the unreachable overflow region (overflowOf)
-	ovEscP    bool   // its subtree left escaped abspos overflow for a containing block above it (Tree.ovEsc)
-	ovAbsOK   bool   // its overflow was computed at a position known in document coordinates (ovPos.absOK)
-	pend      bool   // the current lcache entry is a measurement not yet laid out (itemMemo.pendCBH)
-	sc        bool   // establishes a stacking context (display list)
-	isoGroup  bool   // stacking context with a blending descendant: painted as an isolated group
-	hsub      int16  // height of the subtree (subStats)
-	depth     int32  // tree depth (maxBoxDepth)
-	dlID      uint32 // see dlFirst
+	ovUnreach bool  // its overflow left out a box wholly in the unreachable overflow region (overflowOf)
+	ovEscP    bool  // its subtree left escaped abspos overflow for a containing block above it (Tree.ovEsc)
+	ovAbsOK   bool  // its overflow was computed at a position known in document coordinates (ovPos.absOK)
+	pend      bool  // the current lcache entry is a measurement not yet laid out (itemMemo.pendCBH)
+	sc        bool  // establishes a stacking context (display list)
+	isoGroup  bool  // stacking context with a blending descendant: painted as an isolated group
+	hsub      int16 // height of the subtree (subStats)
+	depth     int16 // tree depth (maxBoxDepth)
 
-	// table data (tables, cells: boxRare.tableRes, cellShift)
-	colSpan, rowSpan int32
+	// table data (tables, cells: boxRare.tableRes, cellShift); the
+	// builder bounds the spans (cellSpans: 1000 columns, 65534 rows)
+	colSpan, rowSpan uint16
 
-	domOff int // (text boxes) byte offset of text in the DOM text node's data (::first-letter splits)
+	inLay    int16  // > 0 while layoutInside runs on the box (incremental.go; nesting is bounded by maxLayoutDepth)
+	dlID     uint32 // see dlFirst
+	prebuilt uint32 // prebuild stamp of the build that reused the subtree
 
 	X, Y, W, H float64
 	margin     fc.Edges
@@ -97,29 +99,18 @@ type Box struct {
 	// to its first (baseline)
 	lastOff float64
 
-	// list marker (outside markers are laid out with the list item)
-	marker *Box
-
 	// replaced content
 	repl *replaced
 
-	// multi-column containers
-	mc *multicol
-
-	// grid containers (gridmem.go; nil: none)
-	grid *gridData
-
-	// rarely set geometry (vertical roots, tables, positioned boxes);
-	// nil while all of it is zero
+	// what few boxes have, read and written through accessors (boxRare):
+	// the outside list marker (marker), multi-column and grid container
+	// data (mc, grid), anchor positioning (anc), scrolling (sbW, sbH,
+	// scrollX, scrollY, scrollW, scrollH), rarely set geometry (vertical
+	// roots, tables, positioned boxes), domOff, flStyle, escMark; nil
+	// while all of it is zero
 	rare *boxRare
 
-	anc *anchorState // anchor positioning (anchor.go); nil: not anchored
-
-	// scrolling (scroll containers)
-	sbW, sbH         float64 // classic scrollbar gutters (included in padding.Right / padding.Bottom)
-	scrollX, scrollY float64
-	scrollW, scrollH float64 // scrollable overflow size (padding box based)
-	ovfl             geom4   // ink/scrollable overflow rect relative to border-box origin
+	ovfl geom4 // ink/scrollable overflow rect relative to border-box origin
 
 	// autoH is the border-box height the last layout gave b's contents
 	// before its height / min-height / max-height applied (Blink's
@@ -131,14 +122,11 @@ type Box struct {
 	mm *mmCache
 
 	// incremental layout (incremental.go)
-	lc      *layoutEntry // inputs and result of the last layoutInside
-	reuse   *Box         // carry-over candidate (during carry only)
-	attrs   []dom.Attr   // the element's attributes but class, style and id (build time snapshot)
-	cpass   uint32       // carry pass that claimed this (old) box
-	cdesc   uint32       // carry pass that claimed a descendant of this (old) box
-	escMark uint64       // escSeq of the last escaping-abspos scan that saw it
-	// flStyle is the element's ::first-line style when it applies (build)
-	flStyle *css.ComputedStyle
+	lc    *layoutEntry // inputs and result of the last layoutInside
+	reuse *Box         // carry-over candidate (during carry only)
+	attrs []dom.Attr   // the element's attributes but class, style and id (build time snapshot)
+	cpass uint32       // carry pass that claimed this (old) box
+	cdesc uint32       // carry pass that claimed a descendant of this (old) box
 	// subtree reuse by the builder (incremental.go prebuilt)
 	src       *css.ComputedStyle // the resolver's style of the element (build time)
 	pse       *pseudoSnap        // pseudo-element styles (build time; nil: none)
@@ -152,8 +140,6 @@ type Box struct {
 	swapAt    uint64             // assignSeq when a style in the subtree was last swapped (markSwaps)
 	ovSeq     uint64             // assignSeq when its overflow was last computed (overflowOf)
 	aseq      uint64             // assignSeq of the last assign that reached the box (display.go)
-	prebuilt  uint32             // prebuild stamp of the build that reused the subtree
-	inLay     int32              // > 0 while layoutInside runs on the box (incremental.go)
 	oldPar    *Box               // (prebuilt) parent in the previous tree
 
 	// per-pass layout scratch
@@ -188,13 +174,32 @@ func (b *Box) mmReset() {
 	}
 }
 
-// boxRare holds box data few boxes have (Box.rare).
+// boxRare holds box data few boxes have (Box.rare): on real pages one
+// box in ten to twenty has any of it. Every reader goes through a
+// nil-safe accessor of Box, and the setters allocate only for a
+// non-zero value, so that an ordinary box pays one pointer for all of
+// it (TestBoxSize).
 type boxRare struct {
 	vmat             geom.Matrix  // vertical writing-mode roots (Box.vert)
 	tableRes         *tableResult // table grid boxes
 	cellShift        float64      // table cells: vertical-align shift of the content
 	staticX, staticY float64      // static position relative to parent origin (abspos)
 	relX, relY       float64      // relative positioning offset applied
+	sbp              *sbParts     // custom scrollbar styles (display list build; webkitscrollbar.go)
+
+	marker *Box         // list marker (outside markers are laid out with the list item)
+	mc     *multicol    // multi-column containers
+	grid   *gridData    // grid containers (gridmem.go; nil: none)
+	anc    *anchorState // anchor positioning (anchor.go); nil: not anchored
+
+	// scrolling (scroll containers)
+	sbW, sbH         float64 // classic scrollbar gutters (included in padding.Right / padding.Bottom)
+	scrollX, scrollY float64
+	scrollW, scrollH float64 // scrollable overflow size (padding box based)
+
+	domOff  int                // (text boxes) byte offset of text in the DOM text node's data (::first-letter splits)
+	flStyle *css.ComputedStyle // the element's ::first-line style when it applies (build)
+	escMark uint64             // escSeq of the last escaping-abspos scan that saw it
 }
 
 func (b *Box) rareData() *boxRare {
@@ -202,6 +207,186 @@ func (b *Box) rareData() *boxRare {
 		b.rare = &boxRare{}
 	}
 	return b.rare
+}
+
+// marker returns the outside list marker box of list item b (nil: none).
+func (b *Box) marker() *Box {
+	if b.rare == nil {
+		return nil
+	}
+	return b.rare.marker
+}
+
+func (b *Box) setMarker(m *Box) {
+	if b.rare == nil && m == nil {
+		return
+	}
+	b.rareData().marker = m
+}
+
+// mc returns the column data of multi-column container b (nil: none).
+func (b *Box) mc() *multicol {
+	if b.rare == nil {
+		return nil
+	}
+	return b.rare.mc
+}
+
+func (b *Box) setMC(m *multicol) {
+	if b.rare == nil && m == nil {
+		return
+	}
+	b.rareData().mc = m
+}
+
+// grid returns what grid container b keeps of its layout (nil: nothing).
+func (b *Box) grid() *gridData {
+	if b.rare == nil {
+		return nil
+	}
+	return b.rare.grid
+}
+
+// gridOrNew returns b's grid data, creating it.
+func (b *Box) gridOrNew() *gridData {
+	r := b.rareData()
+	if r.grid == nil {
+		r.grid = &gridData{}
+	}
+	return r.grid
+}
+
+// anc returns the anchor positioning state of b (nil: not anchored).
+func (b *Box) anc() *anchorState {
+	if b.rare == nil {
+		return nil
+	}
+	return b.rare.anc
+}
+
+func (b *Box) setAnc(a *anchorState) {
+	if b.rare == nil && a == nil {
+		return
+	}
+	b.rareData().anc = a
+}
+
+// sbW and sbH return the classic scrollbar gutters of scroll container b
+// (included in padding.Right / padding.Bottom).
+func (b *Box) sbW() float64 {
+	if b.rare == nil {
+		return 0
+	}
+	return b.rare.sbW
+}
+
+func (b *Box) sbH() float64 {
+	if b.rare == nil {
+		return 0
+	}
+	return b.rare.sbH
+}
+
+func (b *Box) setGutters(w, h float64) {
+	if b.rare == nil && w == 0 && h == 0 {
+		return
+	}
+	r := b.rareData()
+	r.sbW, r.sbH = w, h
+}
+
+// scrollX and scrollY return the scroll offsets of scroll container b.
+func (b *Box) scrollX() float64 {
+	if b.rare == nil {
+		return 0
+	}
+	return b.rare.scrollX
+}
+
+func (b *Box) scrollY() float64 {
+	if b.rare == nil {
+		return 0
+	}
+	return b.rare.scrollY
+}
+
+func (b *Box) setScrollPos(x, y float64) {
+	if b.rare == nil && x == 0 && y == 0 {
+		return
+	}
+	r := b.rareData()
+	r.scrollX, r.scrollY = x, y
+}
+
+// scrollW and scrollH return the scrollable overflow size of b (padding
+// box based).
+func (b *Box) scrollW() float64 {
+	if b.rare == nil {
+		return 0
+	}
+	return b.rare.scrollW
+}
+
+func (b *Box) scrollH() float64 {
+	if b.rare == nil {
+		return 0
+	}
+	return b.rare.scrollH
+}
+
+func (b *Box) setScrollSize(w, h float64) {
+	if b.rare == nil && w == 0 && h == 0 {
+		return
+	}
+	r := b.rareData()
+	r.scrollW, r.scrollH = w, h
+}
+
+// domOff returns the byte offset of text box b's text in the DOM text
+// node's data (::first-letter splits).
+func (b *Box) domOff() int {
+	if b.rare == nil {
+		return 0
+	}
+	return b.rare.domOff
+}
+
+func (b *Box) setDomOff(v int) {
+	if b.rare == nil && v == 0 {
+		return
+	}
+	b.rareData().domOff = v
+}
+
+// flStyle returns the ::first-line style of b's element when it applies
+// (build time; nil: none).
+func (b *Box) flStyle() *css.ComputedStyle {
+	if b.rare == nil {
+		return nil
+	}
+	return b.rare.flStyle
+}
+
+func (b *Box) setFLStyle(cs *css.ComputedStyle) {
+	if b.rare == nil && cs == nil {
+		return
+	}
+	b.rareData().flStyle = cs
+}
+
+// escMark returns the escSeq of the last escaping-abspos scan that saw b.
+func (b *Box) escMark() uint64 {
+	if b.rare == nil {
+		return 0
+	}
+	return b.rare.escMark
+}
+
+func (b *Box) setEscMark(v uint64) {
+	if b.rare == nil && v == 0 {
+		return
+	}
+	b.rareData().escMark = v
 }
 
 // static returns the static position of abspos box b.
@@ -278,18 +463,20 @@ type gridData struct {
 // gridAbs returns the grid-area function of grid container b, nil when
 // it has none.
 func (b *Box) gridAbs() func(cs *css.ComputedStyle) fc.AbsArea {
-	if b.grid == nil {
+	g := b.grid()
+	if g == nil {
 		return nil
 	}
-	return b.grid.abs
+	return g.abs
 }
 
 // subgridOf returns the parent tracks of subgrid b (nil: none).
 func (b *Box) subgridOf() *fc.Subgrid {
-	if b.grid == nil {
+	g := b.grid()
+	if g == nil {
 		return nil
 	}
-	return b.grid.subgrid
+	return g.subgrid
 }
 
 type geom4 struct{ x0, y0, x1, y1 float64 }
@@ -325,13 +512,16 @@ func (b *Box) establishesBFC() bool {
 	if b.inline {
 		return true // inline-block
 	}
+	if b.Node != nil && b.Node.IsHTMLElement("button") {
+		return true // buttons are always independent formatting contexts
+	}
 	if cs.Display.Inner == css.DisplayInnerFlowRoot {
 		return true
 	}
 	if b.vert != vertNone {
 		return true // orthogonal flow roots
 	}
-	if isMulticol(b) || (cs.ColumnSpan == css.ColumnSpanAll && b.Parent.mc != nil) {
+	if isMulticol(b) || (cs.ColumnSpan == css.ColumnSpanAll && b.Parent.mc() != nil) {
 		return true // multicol containers and spanners
 	}
 	if cs.OverflowX != css.OverflowVisible && cs.OverflowX != css.OverflowClip {
@@ -388,9 +578,9 @@ func (b *Box) inFlow() bool { return b.float == css.FloatNone && !b.abspos }
 // contentBoxGutterW returns the vertical scrollbar gutter, which is taken
 // out of the content box of a sized box (as in browsers, whatever the
 // box-sizing): specified sizes exclude it.
-func (b *Box) contentBoxGutterW() float64 { return b.sbW }
+func (b *Box) contentBoxGutterW() float64 { return b.sbW() }
 
-func (b *Box) contentBoxGutterH() float64 { return b.sbH }
+func (b *Box) contentBoxGutterH() float64 { return b.sbH() }
 
 func (b *Box) contentX() float64 { return b.border.Left + b.padding.Left }
 func (b *Box) contentY() float64 { return b.border.Top + b.padding.Top }
@@ -480,14 +670,40 @@ func finite(v float64) bool { return v-v == 0 } // NaN and ±Inf give NaN
 // grid items, table cells) in the current layout pass.
 type itemMemo struct {
 	pendCBH float64 // the containing block height of a pending measurement (Box.pend)
-	cache   [6]layoutCacheEntry
-	cur     int                 // index+1 of the entry matching the current tree state
-	pass    uint32              // lctx.pass of the entries in cache
-	prev    [6]layoutCacheEntry // cache of the previous pass that used the box (incremental.go)
+	// cache holds up to memoSlots entries. It grows on demand (most
+	// items are laid out in two or three ways; a memo with both arrays
+	// inline was 1 KB per item): the entries past its length are empty.
+	cache []layoutCacheEntry
+	cur   int                // index+1 of the entry matching the current tree state
+	pass  uint32             // lctx.pass of the entries in cache
+	prev  []layoutCacheEntry // cache of the previous pass that used the box (incremental.go)
+}
+
+// memoSlots is the number of layouts an itemMemo keeps per pass.
+const memoSlots = 6
+
+// entry returns cache entry i (the empty entry past the cache's length).
+func (m *itemMemo) entry(i int) layoutCacheEntry {
+	if i < 0 || i >= len(m.cache) {
+		return layoutCacheEntry{}
+	}
+	return m.cache[i]
+}
+
+// nextPass starts a layout pass: the entries of the previous one become
+// prev, and the cache is empty (it reuses prev's storage).
+func (m *itemMemo) nextPass() {
+	m.prev, m.cache = m.cache, m.prev[:0]
+	m.cur = 0
+}
+
+// reset empties the memo.
+func (m *itemMemo) reset() {
+	m.cache, m.prev, m.cur = m.cache[:0], m.prev[:0], 0
 }
 
 type layoutCacheEntry struct {
-	gen            int
+	gen            int32  // lctx.gen of the layout (0: empty)
 	pass           uint32 // lctx.pass that computed it
 	w, h, cbW, cbH float64
 	height, base   float64

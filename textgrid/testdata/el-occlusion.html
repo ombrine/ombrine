@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Overlays</title>
+<style>
+.card { position: relative; border: 1px solid #ccc; padding: 4px; width: 300px; }
+.stretched { position: absolute; inset: 0; }
+.modal { position: fixed; top: 160px; left: 16px; width: 400px; background: #fff; padding: 8px; z-index: 10; }
+.wide { display: flex; align-items: stretch; }
+</style></head>
+<body>
+<article class="card">
+  <a href="/news"><b>Read the latest news</b></a>
+  <a href="/news" class="stretched" aria-label="Read the latest news"></a>
+</article>
+<div class="wide"><img src="missing-a.png" alt="Team photo" width="120" height="48"><p>Beside the photo.</p></div>
+<p><img src="missing-b.png" alt="A short caption for a wide chart of numbers" width="80" height="16"></p>
+<p>Under the dialog: <a href="/under1">first hidden link</a> and <a href="/under2">second hidden link</a>.</p>
+<p><img src="missing-c.png" alt="Hidden picture" width="200" height="16"></p>
+<p>More text under the dialog, with <a href="/under3">a third link</a>.</p>
+<p>And more page text.</p>
+<p>And more page text.</p>
+<p>Visible after the dialog: <a href="/after">after link</a>.</p>
+<div class="modal">
+  <p>We value your privacy on this demo page.</p>
+  <button>Accept</button> <button>Reject</button>
+</div>
+</body>
+</html>

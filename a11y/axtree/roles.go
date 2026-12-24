@@ -28,7 +28,8 @@ var ariaRoles = map[string]a11y.Role{
 	"presentation": a11y.RoleNone, "progressbar": a11y.RoleProgressBar, "radio": a11y.RoleRadio,
 	"radiogroup": a11y.RoleRadioGroup, "region": a11y.RoleRegion, "row": a11y.RoleRow, "rowgroup": a11y.RoleRowGroup,
 	"rowheader": a11y.RoleRowHeader, "scrollbar": a11y.RoleScrollBar, "search": a11y.RoleSearch,
-	"searchbox": a11y.RoleSearchBox, "separator": a11y.RoleSeparator, "slider": a11y.RoleSlider,
+	"searchbox": a11y.RoleSearchBox, "sectionfooter": a11y.RoleSectionFooter,
+	"sectionheader": a11y.RoleSectionHeader, "separator": a11y.RoleSeparator, "slider": a11y.RoleSlider,
 	"spinbutton": a11y.RoleSpinButton, "status": a11y.RoleStatus, "strong": a11y.RoleStrong,
 	"subscript": a11y.RoleSubscript, "suggestion": a11y.RoleSuggestion, "superscript": a11y.RoleSuperscript,
 	"switch": a11y.RoleSwitch, "tab": a11y.RoleTab, "table": a11y.RoleTable, "tablist": a11y.RoleTabList,
@@ -420,6 +421,38 @@ func nameFromContents(r a11y.Role) bool {
 		a11y.RoleMenuItemRadio, a11y.RoleOption, a11y.RoleRadio, a11y.RoleRowHeader, a11y.RoleSwitch, a11y.RoleTab,
 		a11y.RoleTooltip, a11y.RoleTreeItem, a11y.RoleTerm, a11y.RoleDisclosureTriangle, a11y.RoleLayoutTableCell,
 		a11y.RoleListMarker, a11y.RoleStaticText:
+		return true
+	}
+	return false
+}
+
+// excludedFromContents reports whether element n (role r, as computed by
+// roleForName) gives no contents to an ancestor's name from content
+// (Chromium: landmarks and containers such as nav, header, article,
+// dialog, data tables; their author name or native label still counts).
+// Measured against Chromium: <footer>, <address> and <details> do
+// contribute, an <aside> never does (even when scoped to a section,
+// where it is exposed as generic).
+func excludedFromContents(n *dom.Node, r a11y.Role) bool {
+	if !n.IsElement() {
+		return false
+	}
+	if _, explicit := explicitRole(n); !explicit && n.Namespace == dom.NamespaceHTML {
+		switch n.LocalName {
+		case "footer", "address", "details":
+			return false
+		case "aside":
+			return true
+		}
+	}
+	switch r {
+	case a11y.RoleAlert, a11y.RoleAlertDialog, a11y.RoleApplication, a11y.RoleArticle, a11y.RoleBanner,
+		a11y.RoleBlockquote, a11y.RoleComplementary, a11y.RoleContentInfo, a11y.RoleDialog, a11y.RoleDocument,
+		a11y.RoleFeed, a11y.RoleFigure, a11y.RoleGrid, a11y.RoleGroup, a11y.RoleImage, a11y.RoleListBox,
+		a11y.RoleLog, a11y.RoleMain, a11y.RoleMarquee, a11y.RoleMenu, a11y.RoleMenuBar, a11y.RoleNavigation,
+		a11y.RoleNote, a11y.RoleRadioGroup, a11y.RoleRow, a11y.RoleRowGroup, a11y.RoleSearch, a11y.RoleSeparator,
+		a11y.RoleStatus, a11y.RoleTable, a11y.RoleTabList, a11y.RoleTabPanel, a11y.RoleTimer, a11y.RoleToolbar,
+		a11y.RoleTree, a11y.RoleTreeGrid, a11y.RoleSectionHeader, a11y.RoleSectionFooter:
 		return true
 	}
 	return false

@@ -111,6 +111,12 @@ type layoutEntry struct {
 	// ovDec* bits), which replayOvEsc checks
 	ovCB  *Box
 	ovDec uint8
+
+	// anno: the layout used the annotation space of the line box before
+	// the box in the block flow (text-emphasis, emphasis.go): the entry
+	// answers while prevLineAnno still gives annoV, annoOK
+	anno, annoOK bool
+	annoV        float64
 }
 
 // layoutEntry.ovDec bits.
@@ -214,7 +220,7 @@ type fontSet struct {
 // usedBy reports whether b's fonts (its style's, its ::first-line
 // style's) include one of the families.
 func (s *fontSet) usedBy(b *Box) bool {
-	return s.uses(b.Style) || b.flStyle != nil && s.uses(b.flStyle)
+	return s.uses(b.Style) || b.flStyle() != nil && s.uses(b.flStyle())
 }
 
 func (s *fontSet) uses(cs *css.ComputedStyle) bool {
@@ -439,7 +445,7 @@ type kidKey struct {
 }
 
 func keyOf(b *Box) kidKey {
-	return kidKey{b.Node, b.kind, b.pseudo, b.anon, b.domOff}
+	return kidKey{b.Node, b.kind, b.pseudo, b.anon, b.domOff()}
 }
 
 // oldKid returns the first child of op with k's key: an index for parents
@@ -553,7 +559,7 @@ func (c *carrier) markSwaps() {
 
 // sameKey reports whether nb and ob are boxes of the same origin.
 func sameKey(nb, ob *Box) bool {
-	return nb.Node == ob.Node && nb.kind == ob.kind && nb.pseudo == ob.pseudo && nb.anon == ob.anon && nb.domOff == ob.domOff
+	return nb.Node == ob.Node && nb.kind == ob.kind && nb.pseudo == ob.pseudo && nb.anon == ob.anon && nb.domOff() == ob.domOff()
 }
 
 // match records in nb.reuse the old box whose subtree equals nb's subtree
@@ -598,15 +604,15 @@ func (c *carrier) match(nb, ob *Box, depth int) bool {
 			c.match(k, c.find(k, ob), depth+1)
 		}
 	}
-	if nb.marker != nil || (ob != nil && ob.marker != nil) {
+	if nb.marker() != nil || (ob != nil && ob.marker() != nil) {
 		var om *Box
 		if ob != nil {
-			om = ob.marker
+			om = ob.marker()
 		}
-		if nb.marker == nil || om == nil || !sameKey(nb.marker, om) || !c.match(nb.marker, om, depth+1) {
+		if nb.marker() == nil || om == nil || !sameKey(nb.marker(), om) || !c.match(nb.marker(), om, depth+1) {
 			eq = false
 		} else {
-			sdiff = sdiff || nb.marker.sdiff
+			sdiff = sdiff || nb.marker().sdiff
 		}
 	}
 	if lang {
@@ -672,7 +678,7 @@ func (c *carrier) shallowEq(nb, ob *Box) bool {
 	}
 	if nb.inline != ob.inline || nb.float != ob.float || nb.abspos != ob.abspos || nb.fixed != ob.fixed ||
 		nb.text != ob.text || nb.symbol != ob.symbol || nb.colSpan != ob.colSpan || nb.rowSpan != ob.rowSpan ||
-		!sameAttrs(nb.attrs, ob.attrs) || !sameFL(nb.flStyle, ob.flStyle) {
+		!sameAttrs(nb.attrs, ob.attrs) || !sameFL(nb.flStyle(), ob.flStyle()) {
 		return false
 	}
 	if ob.vert != vertNone || ob.collapsedBorder || ob.mirrored {
@@ -767,16 +773,21 @@ func paintCompatible(a, b *css.ComputedStyle) bool {
 			a.BorderBottomColor != b.BorderBottomColor || a.BorderLeftColor != b.BorderLeftColor) {
 		return false // collapsed table borders are resolved by the table layout
 	}
-	return fixedCBStyle(a) == fixedCBStyle(b)
+	// for both box kinds establishesFixedCB tells apart: the answer is
+	// memoized per style pair, and a non-atomic inline ignores some of
+	// the properties (a span with contain:layout that gets a filter is a
+	// containing block before and after as a block, only after as a span)
+	return fixedCBStyle(a, kindBlock) == fixedCBStyle(b, kindBlock) &&
+		fixedCBStyle(a, kindInline) == fixedCBStyle(b, kindInline)
 }
 
-// fixedCBStyle is establishesFixedCB for a style.
-func fixedCBStyle(cs *css.ComputedStyle) bool {
-	return establishesFixedCB(&Box{Style: cs})
+// fixedCBStyle is establishesFixedCB for a style and box kind.
+func fixedCBStyle(cs *css.ComputedStyle, kind boxKind) bool {
+	return establishesFixedCB(&Box{Style: cs, kind: kind})
 }
 
 func replEq(a, b *replaced) bool {
-	return a.kind == b.kind && a.url == b.url && a.img == b.img && a.svgDoc == b.svgDoc && a.broken == b.broken &&
+	return a.kind == b.kind && a.url == b.url && a.img == b.img && a.svgDoc == b.svgDoc && a.broken == b.broken && a.pending == b.pending &&
 		a.alt == b.alt && a.label == b.label && a.isPlace == b.isPlace && a.dom == b.dom &&
 		a.vidW == b.vidW && a.vidH == b.vidH // (media.go: a video's intrinsic size)
 }
@@ -833,9 +844,9 @@ func (c *carrier) apply(nb *Box, unlaid bool) *Box {
 			r.Parent = nb
 		}
 	}
-	if m := nb.marker; m != nil {
+	if m := nb.marker(); m != nil {
 		if r := c.apply(m, unlaid); r != m {
-			nb.marker = r
+			nb.setMarker(r)
 			r.Parent = nb
 		}
 	}
@@ -994,7 +1005,7 @@ func sameWalk(a, b []*Box) bool {
 		return false
 	}
 	for i := range a {
-		if a[i].Node != b[i].Node || a[i].Style != b[i].Style || a[i].anon != b[i].anon || a[i].pseudo != b[i].pseudo || !sameFL(a[i].flStyle, b[i].flStyle) {
+		if a[i].Node != b[i].Node || a[i].Style != b[i].Style || a[i].anon != b[i].anon || a[i].pseudo != b[i].pseudo || !sameFL(a[i].flStyle(), b[i].flStyle()) {
 			return false
 		}
 	}
@@ -1023,12 +1034,17 @@ func (l *lctx) cachedLayout(b *Box, f *bfc, by, cbH, forcedH float64) (blockResu
 		return blockResult{}, false // a float reaches the subtree's float queries
 	}
 	if e.w != b.W || e.cbW != b.lastCBW || e.margin != b.margin ||
-		e.border != b.border || e.padding != b.padding || e.sbW != b.sbW || e.sbH != b.sbH ||
-		(e.style != nil || b.anc != nil) && !sameSizing(e.style, b.Style) {
+		e.border != b.border || e.padding != b.padding || e.sbW != b.sbW() || e.sbH != b.sbH() ||
+		(e.style != nil || b.anc() != nil) && !sameSizing(e.style, b.Style) {
 		return blockResult{}, false
 	}
 	if (e.cbH != cbH || e.forcedH != forcedH) && !l.sizeOnlyHit(b, e, cbH, forcedH) {
 		return blockResult{}, false // sizecache.go
+	}
+	if e.anno {
+		if v, ok := prevLineAnno(b, nil); ok != e.annoOK || v != e.annoV {
+			return blockResult{}, false // emphasis.go: the line box before it changed
+		}
 	}
 	if nonBFC {
 		f.noteQuery(by + e.qRel) // the queries the reused layout made, for the enclosing boxes
@@ -1083,7 +1099,7 @@ func (l *lctx) freshKids(b *Box) {
 		}
 	}
 	reset(b, 0)
-	if m := b.marker; m != nil && m.ipass != l.pass {
+	if m := b.marker(); m != nil && m.ipass != l.pass {
 		m.X, m.Y, m.W, m.H = 0, 0, 0, 0
 	}
 }
@@ -1144,8 +1160,9 @@ func clearLayout(b *Box, depth int) {
 	b.X, b.Y, b.W, b.H = 0, 0, 0, 0
 	b.margin, b.border, b.padding = fc.Edges{}, fc.Edges{}, fc.Edges{}
 	b.lines, b.ifc, b.baseline, b.hasBase, b.lastOff = nil, nil, 0, false, 0
-	b.mc, b.mirrored = nil, false
-	if g := b.grid; g != nil {
+	b.setMC(nil)
+	b.mirrored = false
+	if g := b.grid(); g != nil {
 		g.abs, g.cols, g.rows = nil, nil, nil
 	}
 	b.collapsedBorder = false
@@ -1158,10 +1175,16 @@ func clearLayout(b *Box, depth int) {
 		// that layout placed nothing (freshKids reset it before)
 		b.setStatic(0, 0)
 	}
-	b.sbW, b.sbH, b.scrollW, b.scrollH, b.ovfl = 0, 0, 0, 0, geom4{}
+	b.setGutters(0, 0)
+	b.setScrollSize(0, 0)
+	b.ovfl = geom4{}
 	b.mmReset()
 	b.lastCBW = 0
 	b.memo, b.lc = nil, nil
+	// anchor placement (position-visibility hides the box from the
+	// display list): set again by its layout, absent without one (a box
+	// under display:table-column is never laid out)
+	b.setAnc(nil)
 	if r := b.repl; r != nil {
 		r.sized, r.natW, r.natH, r.hasW, r.hasH, r.ratio = false, 0, 0, false, false, 0
 	}
@@ -1171,8 +1194,8 @@ func clearLayout(b *Box, depth int) {
 	for _, k := range b.Kids {
 		clearLayout(k, depth+1)
 	}
-	if b.marker != nil {
-		clearLayout(b.marker, depth+1)
+	if b.marker() != nil {
+		clearLayout(b.marker(), depth+1)
 	}
 }
 
@@ -1241,10 +1264,10 @@ func (l *lctx) layoutDone(b *Box, f *bfc, cbH, forcedH float64, res blockResult,
 	if log := l.absLog[m.log:]; len(log) > 0 {
 		stamp := escSeq.Add(1)
 		for _, c := range log {
-			if c.escMark == stamp {
+			if c.escMark() == stamp {
 				continue // listed already
 			}
-			c.escMark = stamp
+			c.setEscMark(stamp)
 			if cb := absCB(c); cb != b && !isDescendant(cb, b) {
 				e.esc = append(e.esc, c)
 			}
@@ -1252,6 +1275,11 @@ func (l *lctx) layoutDone(b *Box, f *bfc, cbH, forcedH float64, res blockResult,
 	}
 	e.valid = l.degraded == m.degraded && l.cacheable(b)
 	e.qRel = math.Inf(1)
+	e.anno = false
+	if d, ok := l.annoDeps[b]; ok {
+		e.anno, e.annoV, e.annoOK = true, d.v, d.ok
+		delete(l.annoDeps, b)
+	}
 	if m.floats >= 0 {
 		q := f.qMin
 		f.qMin = math.Min(m.qMin, q) // the enclosing layout depends on these queries too
@@ -1269,10 +1297,10 @@ func (l *lctx) layoutDone(b *Box, f *bfc, cbH, forcedH float64, res blockResult,
 	}
 	e.w, e.cbH, e.forcedH, e.cbW = b.W, cbH, forcedH, b.lastCBW
 	e.style = nil
-	if b.anc != nil {
+	if b.anc() != nil {
 		e.style = b.Style // (anchored boxes only: no old styles kept alive)
 	}
-	e.margin, e.border, e.padding, e.sbW, e.sbH = b.margin, b.border, b.padding, b.sbW, b.sbH
+	e.margin, e.border, e.padding, e.sbW, e.sbH = b.margin, b.border, b.padding, b.sbW(), b.sbH()
 	e.res = res
 	e.h, e.base, e.hasBase, e.lastOff = b.H, b.baseline, b.hasBase, b.lastOff
 }
@@ -1291,7 +1319,7 @@ func (l *lctx) settlePending(from int) {
 			continue
 		}
 		b.pend = false
-		e := b.memo.cache[b.memo.cur-1]
+		e := b.memo.entry(b.memo.cur - 1)
 		cur := b.memo.cur
 		x, y := b.X, b.Y
 		(&item{l: l, b: b}).layout(e.w, e.h, e.cbW, b.memo.pendCBH)
@@ -1367,14 +1395,14 @@ func (t *Tree) pruneGutters() bool {
 		}
 		cw, ch := b.clientSize()
 		var need uint8
-		if keep&1 != 0 && b.sbW > 0 && b.scrollH > ch+0.5 && ch > 0 {
+		if keep&1 != 0 && b.sbW() > 0 && b.scrollH() > ch+0.5 && ch > 0 {
 			need |= 1
 		}
-		if keep&2 != 0 && b.sbH > 0 && b.scrollW > cw+0.5 && cw > 0 {
+		if keep&2 != 0 && b.sbH() > 0 && b.scrollW() > cw+0.5 && cw > 0 {
 			need |= 2
 		}
 		if drop := keep &^ need; drop != 0 {
-			if b.isScrollContainer() && (drop&1 != 0 && b.sbW > 0 || drop&2 != 0 && b.sbH > 0) {
+			if b.isScrollContainer() && (drop&1 != 0 && b.sbW() > 0 || drop&2 != 0 && b.sbH() > 0) {
 				changed = true
 				invalidateUp(b)
 			}
@@ -1416,9 +1444,10 @@ type childSnap struct {
 var overflowKids = []childSnap{{}}
 
 // pseudoSnap records the pseudo-element styles the builder reads for an
-// element: ::before, ::after, ::first-letter, ::marker (list items only)
-// and the ::first-line style it gives its first line.
-type pseudoSnap [5]*css.ComputedStyle
+// element: ::before, ::after, ::first-letter, ::marker (list items only),
+// the ::first-line style it gives its first line and, for scroll
+// containers, ::-webkit-scrollbar (the gutters: webkitscrollbar.go).
+type pseudoSnap [6]*css.ComputedStyle
 
 // incrSnaps is the builder's snapshot storage.
 type incrSnaps struct {
@@ -1604,6 +1633,9 @@ func readPseudo(r *style.Resolver, n *dom.Node, cs, fl *css.ComputedStyle) pseud
 	if cs.Display.ListItem {
 		p[3] = r.PseudoStyle(n, css.PseudoMarker)
 	}
+	if ox, oy := cs.OverflowX, cs.OverflowY; ox == css.OverflowAuto || ox == css.OverflowScroll || oy == css.OverflowAuto || oy == css.OverflowScroll {
+		p[5] = r.PseudoBox(n, css.PseudoScrollbar)
+	}
 	return p
 }
 
@@ -1663,12 +1695,12 @@ func (bd *builder) incrSigs(b *Box, n *dom.Node) {
 	b.src = b.Style
 	if bd.r != nil {
 		if ps := bd.r.PseudoBox(n, css.PseudoFirstLine); ps != nil {
-			b.flStyle = ps
+			b.setFLStyle(ps)
 		}
 		if b.Style != nil && b.Style == bd.r.Style(n) {
 			// the element's principal box: what the builder's reuse
 			// of its subtree compares (prebuild)
-			p := readPseudo(bd.r, n, b.Style, b.flStyle)
+			p := readPseudo(bd.r, n, b.Style, b.flStyle())
 			switch {
 			case p == pseudoSnap{}:
 				b.pse = nil
@@ -1806,8 +1838,8 @@ func (c *carrier) swapStyles(nb, ob *Box, depth int) {
 			c.swapStyles(k, ob.Kids[i], depth+1)
 		}
 	}
-	if nb.marker != nil && ob.marker != nil {
-		c.swapStyles(nb.marker, ob.marker, depth+1)
+	if nb.marker() != nil && ob.marker() != nil {
+		c.swapStyles(nb.marker(), ob.marker(), depth+1)
 	}
 }
 

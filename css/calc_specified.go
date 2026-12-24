@@ -214,7 +214,8 @@ func specifiedLonghandString(d *propDef, v []ComponentValue, base string) string
 		case "clip-path", "shape-outside":
 			v = zeroLengthsPx(v, false)
 		case "grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end",
-			"grid-auto-flow", "grid-template-areas", "display", "text-decoration-line":
+			"grid-auto-flow", "grid-template-areas", "display", "text-decoration-line",
+			"text-emphasis-style", "text-emphasis-position":
 			// canonical component order and normalized strings
 			if !hasFunctionToken(v) {
 				if pd := compileOne(d.name, v, false, base); len(pd) == 1 && pd[0].global == gNone {

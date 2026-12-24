@@ -69,6 +69,8 @@ func serializeComputedShorthand(name string, v map[string]string, cs *ComputedSt
 		return all("flex-direction", "flex-wrap")
 	case "-webkit-text-stroke":
 		return all("-webkit-text-stroke-width", "-webkit-text-stroke-color")
+	case "text-emphasis":
+		return all("text-emphasis-style", "text-emphasis-color")
 	case "text-decoration":
 		parts := []string{v["text-decoration-line"]}
 		if t := v["text-decoration-thickness"]; t != "auto" {

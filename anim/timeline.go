@@ -296,7 +296,12 @@ func (tl *Timeline) Apply(n *dom.Node, base *css.ComputedStyle) *css.ComputedSty
 	if prev == base {
 		return tl.overlay(st, base)
 	}
-	if base.Display == css.DisplayNone {
+	// an element inside a display: none subtree runs no animations
+	// either: Chromium computes no style for it (a getComputedStyle or
+	// getAnimations there starts none). Only elements that name
+	// animations walk their ancestors.
+	noneAnc := base.Display != css.DisplayNone && hasAnimationNames(base) && tl.inNoneSubtree(n)
+	if base.Display == css.DisplayNone || noneAnc {
 		// display: none cancels the element's animations and transitions,
 		// and leaves no before-change style (showing it again starts no
 		// transition)
@@ -526,6 +531,15 @@ func (tl *Timeline) resolveAnimation(a *animation) {
 func (tl *Timeline) hidden(n *dom.Node, st *elemState) bool {
 	if st.base != nil && st.base.Display == css.DisplayNone {
 		return true
+	}
+	return tl.inNoneSubtree(n)
+}
+
+// inNoneSubtree reports whether a flat-tree ancestor of n is display:
+// none (or has no style).
+func (tl *Timeline) inNoneSubtree(n *dom.Node) bool {
+	if tl.res == nil {
+		return false
 	}
 	depth := 0
 	for p := n.StyleParent(); p != nil && p.Type == dom.ElementNode && depth < maxDepth; p = p.StyleParent() {

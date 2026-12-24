@@ -381,8 +381,8 @@ func (st *StateInvalidation) add(c *compound, set *InvalidationSet) {
 					}
 				case skAttr:
 					addSet(&st.ByAttr, asciiLower(x.name), set)
-					if x.nameRaw != "" {
-						addSet(&st.ByAttr, asciiLower(x.nameRaw), set)
+					if r := x.raw(); r != "" {
+						addSet(&st.ByAttr, asciiLower(r), set)
 					}
 				case skType:
 					addSet(&st.ByTag, x.name, set)
@@ -607,28 +607,28 @@ func (f *RuleFeatureSet) addSelector(s *Selector, depth int) {
 	if len(s.compounds) == 0 {
 		return
 	}
-	if s.Slotted != nil {
+	if s.slotted() != nil {
 		// the slotted elements are not descendants of the slot: a
 		// change around the slot is not scoped
 		for i := range s.compounds {
 			f.addCompound(&s.compounds[i], &InvalidationSet{Full: true}, depth)
 		}
-		for _, sl := range s.Slotted {
+		for _, sl := range s.slotted() {
 			if sl != nil && len(sl.compounds) > 0 {
 				f.addCompound(&sl.compounds[0], &InvalidationSet{Self: true, Pseudo: s.PseudoElement != PseudoNone}, depth+1)
 			}
 		}
 		return
 	}
-	if s.Parts != nil {
+	if s.parts() != nil {
 		// the compounds describe the host; the part is in its shadow tree
 		w := &InvalidationSet{Self: true, Pseudo: true, Desc: FeatureFilter{all: true}}
 		for i := range s.compounds {
 			f.addCompound(&s.compounds[i], w, depth)
 		}
 		self := &InvalidationSet{Self: true, Pseudo: s.PseudoElement != PseudoNone}
-		for i := range s.PartSimples {
-			f.addSimple(&s.PartSimples[i], self, nil, depth+1)
+		for i := range s.partSimples() {
+			f.addSimple(&s.partSimples()[i], self, nil, depth+1)
 		}
 		f.addAttr("part", self)
 		f.addAttr("exportparts", w)
@@ -664,11 +664,11 @@ func (f *RuleFeatureSet) addSelectorWith(s *Selector, set *InvalidationSet, dept
 		}
 		f.addCompound(&s.compounds[i], set, depth)
 	}
-	for _, sl := range s.Slotted {
+	for _, sl := range s.slotted() {
 		f.addSelectorWith(sl, set, depth+1)
 	}
-	for i := range s.PartSimples {
-		f.addSimple(&s.PartSimples[i], set, nil, depth+1)
+	for i := range s.partSimples() {
+		f.addSimple(&s.partSimples()[i], set, nil, depth+1)
 	}
 }
 
@@ -781,15 +781,15 @@ func (f *RuleFeatureSet) addSimple(x *simple, set *InvalidationSet, c *compound,
 		f.addClass(x.name, set)
 	case skAttr:
 		f.addAttr(x.name, set)
-		if x.nameRaw != "" {
-			f.addAttr(x.nameRaw, set)
+		if r := x.raw(); r != "" {
+			f.addAttr(r, set)
 		}
 	case skNesting:
 		f.addNesting(x.sub, set, depth)
 	case skPseudoClass:
 		switch x.pc {
 		case pcState:
-			f.addState(x.state, set, c)
+			f.addState(x.elState(), set, c)
 		case pcLink, pcVisited, pcAnyLink:
 			f.addState(StateLink, set, c)
 			f.addState(StateVisited, set, c)
@@ -1269,7 +1269,7 @@ func (f *RuleFeatureSet) addHasIns(s *Selector, own *FeatureFilter, featureless 
 		}
 		switch x.pc {
 		case pcState:
-			f.addInsState(x.state)
+			f.addInsState(x.elState())
 			found = true
 		case pcLink, pcVisited, pcAnyLink:
 			f.addInsState(StateLink)
@@ -1342,8 +1342,8 @@ func subjectIns(c *compound, ff *FeatureFilter, depth int) bool {
 			found = true
 		case skAttr:
 			ff.add(&ff.attrs, asciiLower(x.name))
-			if x.nameRaw != "" {
-				ff.add(&ff.attrs, asciiLower(x.nameRaw))
+			if r := x.raw(); r != "" {
+				ff.add(&ff.attrs, asciiLower(r))
 			}
 			found = true
 		case skPseudoClass:
@@ -1393,8 +1393,8 @@ func (f *RuleFeatureSet) hasArgSimple(x *simple, depth int) bool {
 		return true
 	case skAttr:
 		f.hasArgs.add(&f.hasArgs.attrs, asciiLower(x.name))
-		if x.nameRaw != "" {
-			f.hasArgs.add(&f.hasArgs.attrs, asciiLower(x.nameRaw))
+		if r := x.raw(); r != "" {
+			f.hasArgs.add(&f.hasArgs.attrs, asciiLower(r))
 		}
 		return true
 	case skUniversal, skHasAnchor:
@@ -1405,7 +1405,7 @@ func (f *RuleFeatureSet) hasArgSimple(x *simple, depth int) bool {
 			if f.hasStates == nil {
 				f.hasStates = map[ElementState]bool{}
 			}
-			f.hasStates[x.state] = true
+			f.hasStates[x.elState()] = true
 			return false
 		case pcLink, pcVisited, pcAnyLink:
 			if f.hasStates == nil {

@@ -240,11 +240,11 @@ func TestTableColumns(t *testing.T) {
 func TestListMarkersAndCounters(t *testing.T) {
 	p := layoutHTML(t, reset+`<ol id=ol start=3><li id=li>a</li><li>b</li></ol>`, 800, 600)
 	b := p.tr.BoxOf(p.doc.GetElementByID("li"))
-	if b == nil || b.marker == nil {
+	if b == nil || b.marker() == nil {
 		t.Fatal("no marker")
 	}
 	var txt string
-	for _, k := range b.marker.Kids {
+	for _, k := range b.marker().Kids {
 		txt += k.text
 	}
 	if !strings.HasPrefix(txt, "3.") {

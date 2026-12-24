@@ -1,6 +1,7 @@
 package svg
 
 import (
+	"runtime"
 	"slices"
 	"sync"
 	"weak"
@@ -102,7 +103,29 @@ func sharedStylesFor(r *style.Resolver) *sharedStyles {
 	copy(c.ents[1:], c.ents[:len(c.ents)-1])
 	ss := &sharedStyles{m: map[sharedKey]*sharedStyle{}}
 	c.ents[0] = sharedStylesEnt{r: key, ss: ss}
+	// The entry goes with its resolver. Dead entries were only dropped
+	// when another resolver came, so the styles of the last documents
+	// that painted SVG (computed styles with their ancestors: 80 MB
+	// after a browsing session) stayed once every tab was closed.
+	runtime.AddCleanup(r, dropSharedStyles, key)
 	return ss
+}
+
+// dropSharedStyles removes the entry of a collected resolver.
+func dropSharedStyles(key weak.Pointer[style.Resolver]) {
+	c := &sharedStyleCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, e := range c.ents {
+		if e.ss != nil && e.r != key {
+			c.ents[n] = e
+			n++
+		}
+	}
+	for i := n; i < len(c.ents); i++ {
+		c.ents[i] = sharedStylesEnt{}
+	}
 }
 
 // sharedBase returns the cached base style of n under parent, or nil.

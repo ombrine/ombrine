@@ -169,6 +169,7 @@ func forceColors(cs, parent *css.ComputedStyle, kind forceKind, root bool, pal *
 	d.WebkitTextFillColor = fg
 	d.WebkitTextStrokeColor = fg
 	d.TextDecorationColor = fg
+	d.TextEmphasisColor = fg
 	d.OutlineColor = fg
 	d.ColumnRuleColor = fg
 	d.CaretColor = css.AutoColor{Auto: true}

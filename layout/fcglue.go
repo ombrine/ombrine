@@ -54,13 +54,14 @@ func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 		// layout (incremental.go): the memo starts empty, as for a fresh
 		// box; the earlier entries serve measurements below
 		m.pass = l.pass
-		m.prev, m.cache, m.cur, b.pend = m.cache, [6]layoutCacheEntry{}, 0, false
+		m.nextPass()
+		b.pend = false
 	}
 	// memoized results: a measurement (h < 0) may reuse any cached entry;
 	// a sized layout only when the box tree is still in that state
 	for i := range m.cache {
 		e := &m.cache[i]
-		if e.gen == l.gen && e.w == w && e.h == h && e.cbW == cbW && e.cbH == kcbH {
+		if int(e.gen) == l.gen && e.w == w && e.h == h && e.cbW == cbW && e.cbH == kcbH {
 			if h < 0 || m.cur == i+1 || l.overBudget() {
 				if layoutHook != nil {
 					layoutHook(b, true)
@@ -96,7 +97,7 @@ func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 		// enclosing layout ends (settlePending).
 		for i := range m.prev {
 			e := &m.prev[i]
-			if e.gen == l.gen && e.w == w && e.h == h && e.cbW == cbW && e.cbH == kcbH {
+			if int(e.gen) == l.gen && e.w == w && e.h == h && e.cbW == cbW && e.cbH == kcbH {
 				if layoutHook != nil {
 					layoutHook(b, true)
 				}
@@ -118,7 +119,7 @@ func (it *item) Layout(w, h, cbW, cbH float64) fc.Result {
 	}
 	b.pend = false
 	res := it.layout(w, h, cbW, cbH)
-	l.storeEntry(b, layoutCacheEntry{gen: l.gen, pass: l.pass, w: w, h: h, cbW: cbW, cbH: kcbH, height: res.Height, base: res.Baseline, lastBase: res.LastBaseline, autoH: b.autoH})
+	l.storeEntry(b, layoutCacheEntry{gen: int32(l.gen), pass: l.pass, w: w, h: h, cbW: cbW, cbH: kcbH, height: res.Height, base: res.Baseline, lastBase: res.LastBaseline, autoH: b.autoH})
 	return res
 }
 
@@ -130,13 +131,25 @@ func (e *layoutCacheEntry) result() fc.Result {
 // storeEntry records a layout result in b's memo as its current state.
 func (l *lctx) storeEntry(b *Box, e layoutCacheEntry) {
 	m := b.memo
-	slot := 0
-	for i := range m.cache {
-		if m.cache[i].gen != l.gen {
-			slot = i
+	slot := m.cur % memoSlots // all in use: round robin after the current entry
+	for i := 0; i < memoSlots; i++ {
+		if i >= len(m.cache) || int(m.cache[i].gen) != l.gen {
+			slot = i // the first empty entry
 			break
 		}
-		slot = m.cur % len(m.cache) // round robin after the current entry
+	}
+	if slot >= len(m.cache) {
+		// (slot == len(m.cache): the cache grows by one entry)
+		if slot >= cap(m.cache) {
+			n := memoSlots
+			if cap(m.cache) == 0 {
+				n = memoSlots / 2
+			}
+			nc := make([]layoutCacheEntry, len(m.cache), n)
+			copy(nc, m.cache)
+			m.cache = nc
+		}
+		m.cache = m.cache[:slot+1]
 	}
 	m.cache[slot] = e
 	m.cur = slot + 1
@@ -227,7 +240,7 @@ func (it *item) SetSubgrid(s *fc.Subgrid) {
 		return
 	}
 	if m := b.memo; m != nil {
-		m.cache, m.prev, m.cur = [6]layoutCacheEntry{}, [6]layoutCacheEntry{}, 0
+		m.reset()
 	}
 }
 
@@ -442,8 +455,8 @@ func shiftContent(b *Box, dy float64) {
 			f.baseline += dy
 		}
 	}
-	if b.marker != nil {
-		b.marker.Y += dy
+	if b.marker() != nil {
+		b.marker().Y += dy
 	}
 	b.baseline += dy
 }

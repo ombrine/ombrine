@@ -1,67 +1,124 @@
 package css
 
-import "sync"
+// Custom scrollbars: the ::-webkit-scrollbar pseudo-elements of Blink and
+// WebKit. An element some ::-webkit-scrollbar rule matches gets custom
+// scrollbars (layout/webkitscrollbar.go): each bar is as thick as the
+// width (vertical bar) or height (horizontal bar) of its
+// ::-webkit-scrollbar style (auto: the default thickness; display: none
+// hides it), and paints only what the ::-webkit-scrollbar,
+// ::-webkit-scrollbar-track, ::-webkit-scrollbar-thumb and
+// ::-webkit-scrollbar-corner styles give it (no arrow buttons, no default
+// track). As in Chromium 121 and later, a scrollbar-width or
+// scrollbar-color other than auto on the element selects the standard
+// scrollbars instead. The parts are ordinary pseudo-elements: they inherit
+// from the element and match with its pseudo-classes
+// (`.fade:hover::-webkit-scrollbar-thumb`).
+//
+// The other parts (-button, -track-piece, ::-webkit-resizer) parse and
+// never match, as do parts followed by a scrollbar pseudo-class that
+// depends on state we do not track (:hover on the thumb, :window-inactive,
+// :decrement...); :horizontal and :vertical are ignored (the rules apply
+// to both bars: the vertical bar only reads width, the horizontal one
+// height, which is how those selectors are used).
 
-// ::-webkit-scrollbar is a WebKit/Blink pseudo-element styling an
-// element's scrollbars. We do not draw custom scrollbars, but the very
-// common way of hiding them (horizontal carousels and navs:
-// `.nav::-webkit-scrollbar { display: none }`, or width and height 0) is
-// honoured as `scrollbar-width: none` on the originating element: no
-// scrollbar is painted and its gutter is given back. The synthetic rule
-// keeps the selector's specificity and the rule's cascade position.
-
-// scrollbarNoneDecls returns the compiled `scrollbar-width: none`
-// (compiled on first use: the property tables are set up by init).
-var scrollbarNoneDecls = sync.OnceValue(func() []propDecl {
-	return compileOne("scrollbar-width", []ComponentValue{{Token: Token{Type: IdentToken, Value: "none"}}}, false, "")
-})
-
-// webkitScrollbarHiders returns, for a style rule that hides
-// ::-webkit-scrollbar, its ::-webkit-scrollbar selectors rewritten to
-// match the originating elements; nil otherwise.
-func webkitScrollbarHiders(r *StyleRule) SelectorList {
-	var out SelectorList
-	for _, sel := range r.Selectors {
-		if sel == nil || !sel.webkitScrollbar || sel.IsShadowPseudo() || len(sel.compounds) == 0 {
-			continue
-		}
-		if out == nil {
-			if !hidesScrollbar(r.Decls) {
-				return nil
-			}
-		}
-		cp := *sel
-		cp.PseudoElement = PseudoNone
-		cp.webkitScrollbar = false
-		out = append(out, &cp)
+// webkitScrollbarPseudo maps a prefixed pseudo-element name (lower case,
+// without the colons) to its PseudoElement: a scrollbar part, else
+// PseudoUnsupported.
+func webkitScrollbarPseudo(name string) PseudoElement {
+	switch name {
+	case "-webkit-scrollbar":
+		return PseudoScrollbar
+	case "-webkit-scrollbar-thumb":
+		return PseudoScrollbarThumb
+	case "-webkit-scrollbar-track":
+		return PseudoScrollbarTrack
+	case "-webkit-scrollbar-corner":
+		return PseudoScrollbarCorner
 	}
-	return out
+	return PseudoUnsupported
 }
 
-// hidesScrollbar reports whether decls (for ::-webkit-scrollbar) hide
-// the scrollbar: display: none, or both width and height zero (a single
-// zero dimension only hides one direction in Blink; left alone).
-func hidesScrollbar(decls []Declaration) bool {
-	w0, h0 := false, false
-	for i := range decls {
-		d := &decls[i]
-		v := trimWS(d.Value)
-		if len(v) != 1 {
-			continue
+// scrollbarPseudoName is the serialization of a scrollbar part ("" for
+// other pseudo-elements).
+func scrollbarPseudoName(p PseudoElement) string {
+	switch p {
+	case PseudoScrollbar:
+		return "::-webkit-scrollbar"
+	case PseudoScrollbarThumb:
+		return "::-webkit-scrollbar-thumb"
+	case PseudoScrollbarTrack:
+		return "::-webkit-scrollbar-track"
+	case PseudoScrollbarCorner:
+		return "::-webkit-scrollbar-corner"
+	}
+	return ""
+}
+
+// scrollbarPseudoClass classifies a pseudo-class (lower case) following a
+// scrollbar part: ok is false when it is not valid there; never reports
+// that the selector then never matches (state we do not track).
+func scrollbarPseudoClass(name string) (ok, never bool) {
+	switch name {
+	case "horizontal", "vertical":
+		return true, false
+	case "decrement", "increment", "start", "end", "double-button", "single-button",
+		"no-button", "corner-present", "window-inactive", "hover", "active", "enabled", "disabled":
+		return true, true
+	}
+	return false, false
+}
+
+// IsScrollbarPart reports whether p is a ::-webkit-scrollbar part.
+func IsScrollbarPart(p PseudoElement) bool {
+	return p >= PseudoScrollbar && p <= PseudoScrollbarCorner
+}
+
+// ScrollbarColor is the computed scrollbar-color: Set is false for auto
+// (the zero value), else the thumb and track colours.
+type ScrollbarColor struct {
+	Thumb, Track Color
+	Set          bool
+}
+
+func (s ScrollbarColor) String() string {
+	if !s.Set {
+		return "auto"
+	}
+	return s.Thumb.String() + " " + s.Track.String()
+}
+
+// specScrollbarColor is a specified scrollbar-color (nil colours: auto).
+type specScrollbarColor struct{ thumb, track *specColor }
+
+// scrollbarColorP parses scrollbar-color: auto | <color>{2}.
+func scrollbarColorP(p *vcur) (any, bool) {
+	if _, ok := p.keyword("auto"); ok {
+		return specScrollbarColor{}, true
+	}
+	var s specScrollbarColor
+	for i := 0; i < 2; i++ {
+		cv := p.peek()
+		if cv == nil {
+			return nil, false
 		}
-		switch d.Name {
-		case "display":
-			if v[0].Type == IdentToken && asciiLower(v[0].Value) == "none" {
-				return true
-			}
-		case "width", "height":
-			zero := (v[0].Type == NumberToken || v[0].Type == DimensionToken || v[0].Type == PercentageToken) && v[0].Num == 0
-			if d.Name == "width" {
-				w0 = zero
-			} else {
-				h0 = zero
-			}
+		sc, ok := parseColorCV(cv)
+		if !ok {
+			return nil, false
+		}
+		p.i++
+		if i == 0 {
+			s.thumb = sc
+		} else {
+			s.track = sc
 		}
 	}
-	return w0 && h0
+	return s, true
+}
+
+func computeScrollbarColor(cx *computeCtx, v any) any {
+	s := v.(specScrollbarColor)
+	if s.thumb == nil || s.track == nil {
+		return ScrollbarColor{}
+	}
+	return ScrollbarColor{Thumb: cx.color(s.thumb), Track: cx.color(s.track), Set: true}
 }

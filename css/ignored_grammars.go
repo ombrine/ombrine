@@ -30,7 +30,6 @@ func defineIgnoredGrammars() {
 	set("text-spacing-trim", oneKeywordP("normal", "auto", "space-all", "space-first", "trim-all", "trim-both", "trim-start"))
 	set("text-autospace", textAutospaceP)
 	set("font-language-override", fontLanguageOverrideP)
-	set("text-emphasis-position", textEmphasisPositionP)
 }
 
 // rawCanon marks a parse result whose canonical form is the input tokens
@@ -329,36 +328,6 @@ func fontLanguageOverrideP(p *vcur) (any, bool) {
 		return nil, false
 	}
 	return SerializeString(t), true
-}
-
-// text-emphasis-position: auto | [ over | under ] && [ right | left ]?
-// ("right" is the default and omitted).
-func textEmphasisPositionP(p *vcur) (any, bool) {
-	ks, ok := keywordsOnly(p, 2)
-	if !ok {
-		return nil, false
-	}
-	if len(ks) == 1 && ks[0] == "auto" {
-		return "auto", true
-	}
-	vert, side := "", ""
-	for _, k := range ks {
-		switch {
-		case (k == "over" || k == "under") && vert == "":
-			vert = k
-		case (k == "left" || k == "right") && side == "":
-			side = k
-		default:
-			return nil, false
-		}
-	}
-	if vert == "" {
-		return nil, false
-	}
-	if side == "left" {
-		return vert + " left", true
-	}
-	return vert, true
 }
 
 func indexOf(list []string, s string) int {

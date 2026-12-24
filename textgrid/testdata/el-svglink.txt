@@ -1,0 +1,12 @@
+Regions
+
+ North office[1]         Head office
+
+                         South office[2]
+
+After the map.
+
+References
+
+   1. http://test/north
+   2. http://test/south

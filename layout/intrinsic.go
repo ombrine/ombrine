@@ -424,7 +424,10 @@ func (l *lctx) ifcMinMax(root *Box, cbW float64) (float64, float64) {
 		it := &d.items[i]
 		seg.flush()
 		line.flush()
-		if it.kind != itClose {
+		if it.kind != itClose && it.kind != itAbs {
+			// out-of-flow boxes take no room: a trailing abspos child
+			// must not push the closing edges past the break (faz.net
+			// navigation with an absolute underline)
 			takePending()
 		}
 		switch it.kind {

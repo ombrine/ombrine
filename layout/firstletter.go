@@ -103,19 +103,19 @@ func (bd *builder) firstLetter(b *Box, n *dom.Node) {
 	ft.pseudo = css.PseudoFirstLetter
 	ft.inline = true
 	ft.text = transformText(letter, ps.TextTransform)
-	ft.domOff = tb.domOff + len(lead)
+	ft.setDomOff(tb.domOff() + len(lead))
 	fb.add(ft)
 	var add []*Box
 	if lead != "" {
 		lb := bd.newBox(tb.Node, tb.Style, kindText)
 		lb.inline = true
 		lb.text = lead
-		lb.domOff = tb.domOff
+		lb.setDomOff(tb.domOff())
 		add = append(add, lb)
 	}
 	add = append(add, fb)
 	tb.text = s[j:]
-	tb.domOff += j
+	tb.setDomOff(tb.domOff() + j)
 	kids := make([]*Box, 0, len(parent.Kids)+len(add))
 	kids = append(kids, parent.Kids[:idx]...)
 	for _, a := range add {

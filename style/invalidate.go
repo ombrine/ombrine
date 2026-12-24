@@ -55,8 +55,10 @@ import (
 // feature sets are cached and reused while its rule objects are
 // unchanged), ::slotted()
 // selectors around the changed feature, :nth-child(An+B of S), form
-// controls when sheets use form-state pseudo-classes, and subtrees
-// containing <slot> elements (assigned nodes inherit from the slot).
+// owner, radio group and control type changes when sheets use form-state
+// pseudo-classes (other form state changes are targeted: formstate.go),
+// and subtrees containing <slot> elements (assigned nodes inherit from
+// the slot).
 //
 // Invariant: a cached element style implies cached styles for its
 // flat-tree ancestors (style() computes chains top-down), so a subtree
@@ -644,7 +646,12 @@ func (r *Resolver) scanInserted(root *dom.Node) {
 		case sheetNode(n):
 			r.sheetNodeChanged(n)
 		case r.feat.forms && formNode(n) && r.insertMovesForms(n):
-			r.clean = false
+			// the controls depending on it are restyled by childListChanged
+			// (formstate.go formMoved)
+			if len(r.formMoves) >= maxFormRelated {
+				r.clean = false
+			}
+			r.formMoves = append(r.formMoves, n)
 		}
 		return r.clean
 	})
@@ -665,6 +672,7 @@ func (r *Resolver) childListChanged(rec *dom.MutationRecord) {
 	}
 	elems, removedElems := false, false
 	addedContent, removedContent := false, false
+	r.formMoves = r.formMoves[:0]
 	for _, n := range rec.AddedNodes {
 		r.scanInserted(n)
 		r.dropSubtree(n)
@@ -686,6 +694,15 @@ func (r *Resolver) childListChanged(rec *dom.MutationRecord) {
 		}
 	}
 	if !r.clean || t.Type != dom.ElementNode && t.Type != dom.DocumentFragmentNode {
+		return
+	}
+	for _, m := range r.formMoves {
+		if r.clean {
+			r.formMoved(m, t) // formstate.go
+		}
+	}
+	r.formMoves = r.formMoves[:0]
+	if !r.clean {
 		return
 	}
 	if r.fs.usesHas() && (elems || r.fs.anyMut) {
@@ -883,17 +900,31 @@ func (r *Resolver) attrChanged(rec *dom.MutationRecord) {
 	}
 	if r.feat.forms && formNode(n) && (stateAttr(name) || name == "id") {
 		// form state that depends on other elements (:valid of a form,
-		// :default, radio groups) moves with the attributes behind
-		// pseudo-classes and with form ids (form owners); class, style,
-		// aria-*, data-* changes on controls (amazon search results)
-		// take the targeted path
-		r.clean = false
-		return
+		// radio groups, a select's options) moves with the attributes
+		// behind pseudo-classes: those elements are restyled
+		// (formstate.go), n's subtree is dropped below; for name and
+		// type also the radio groups n left and joined. Form owner
+		// changes (form attributes, form ids) take the full flush.
+		switch {
+		case name == "form" || name == "id" && n.LocalName == "form":
+			r.clean = false
+			return
+		case name == "name" || name == "type":
+			r.formRelated(n, false)
+			old := ""
+			if name == "name" && rec.HasOldValue {
+				old = rec.OldValue
+			}
+			r.radiosNamed(n, old) // the radio groups it left and joined
+		case name != "id":
+			r.formRelated(n, false)
+		}
+		if !r.clean {
+			return
+		}
 	}
-	if n.Namespace == dom.NamespaceHTML && n.LocalName == "slot" || name == "slot" {
-		r.clean = false
-		return
-	}
+	// (slot and slot name changes reassign slottables: dom reports the
+	// slots whose assigned nodes changed, NoteState StateFlatTree)
 	fs := &r.fs
 	hasArg := false // the change can flip :has() anchors
 	var hc hasChange
@@ -1114,17 +1145,28 @@ func (r *Resolver) charDataChanged(n *dom.Node, old string) {
 
 // dropSubtree drops the cached styles of n and its shadow-including
 // descendants. Elements without a cached style end the walk (see the
-// invariant above). A <slot> in the subtree forces a full flush: the
-// nodes assigned to it inherit from it but live elsewhere.
+// invariant above). The nodes assigned to a <slot> in the subtree inherit
+// from it but live elsewhere: their subtrees are dropped too (a full
+// flush past maxSlotDrop nested slots).
 func (r *Resolver) dropSubtree(n *dom.Node) {
 	if r.dropTree(n) {
 		r.clean = false
 	}
 }
 
-// dropTree is dropSubtree; it reports whether a <slot> was dropped.
+// maxSlotDrop bounds the slots whose assigned nodes one drop follows.
+const maxSlotDrop = 4096
+
+// dropTree is dropSubtree; it reports whether it gave up on the nodes
+// assigned to a dropped <slot> (too many slots).
 func (r *Resolver) dropTree(n *dom.Node) (slot bool) {
+	budget := maxSlotDrop
+	return r.dropTreeSlots(n, &budget)
+}
+
+func (r *Resolver) dropTreeSlots(n *dom.Node, budget *int) (gaveUp bool) {
 	dropped := false
+	var slots []*dom.Node
 	if n == nil || len(r.cache) == 0 {
 		return false
 	}
@@ -1149,7 +1191,7 @@ func (r *Resolver) dropTree(n *dom.Node) (slot bool) {
 			return false
 		}
 		if x.LocalName == "slot" && x.Namespace == dom.NamespaceHTML {
-			slot = true
+			slots = append(slots, x)
 		}
 		if keep {
 			r.notePrev(x, cs)
@@ -1163,7 +1205,17 @@ func (r *Resolver) dropTree(n *dom.Node) (slot bool) {
 	if dropped {
 		r.layoutChanged()
 	}
-	return slot
+	for _, sl := range slots {
+		if *budget--; *budget < 0 {
+			return true
+		}
+		for _, a := range sl.AssignedNodes() {
+			if r.dropTreeSlots(a, budget) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // InvalidateElements drops the cached styles of the given elements and
@@ -1217,9 +1269,26 @@ func (r *Resolver) NoteState(n *dom.Node, changed dom.ElementState) {
 		r.noteAllChanged() // nothing was recorded before
 	}
 	r.incr = true
+	if changed&dom.StateFormControl != 0 {
+		r.noteFormState(n) // formstate.go
+		return
+	}
 	if changed&dom.StateFlatTree != 0 && n != nil {
 		r.noteChanged(n) // changes.go (detached hosts have no boxes)
 		r.layoutChanged()
+		if n.Namespace == dom.NamespaceHTML && n.LocalName == "slot" && r.clean {
+			// the slot's assigned nodes changed: the host's light children
+			// (assigned or no longer assigned: they inherit from the slot
+			// or are not rendered) and the slot's subtree; a detached
+			// slot's former nodes are out of reach
+			if h := n.Root().ShadowHost(); h != nil && n.IsConnected() {
+				r.dropSubtree(h)
+			} else if n.IsConnected() {
+				r.dropSubtree(n)
+			} else {
+				r.clean = false
+			}
+		}
 	}
 	if !r.clean {
 		return
@@ -1388,6 +1457,7 @@ var stateMap = [...]struct {
 	{dom.StateVisited, []css.ElementState{css.StateVisited, css.StateLink}},
 	{dom.StateTarget, []css.ElementState{css.StateTarget}},
 	{dom.StateDefined, []css.ElementState{css.StateDefined}},
+	{dom.StateModal, []css.ElementState{css.StateModal}},
 }
 
 // applyState applies the sets of a state change on element e: the ones
@@ -2125,7 +2195,12 @@ func (r *Resolver) dropDescendants(e *dom.Node) {
 		r.dropSubtree(c)
 	}
 	if e.Namespace == dom.NamespaceHTML && e.LocalName == "slot" {
-		r.clean = false // assigned nodes inherit from the slot
+		for _, a := range e.AssignedNodes() { // they inherit from the slot
+			if !r.clean {
+				break
+			}
+			r.dropSubtree(a)
+		}
 	}
 }
 
@@ -2253,7 +2328,9 @@ func (r *Resolver) dropInheritingChildren(e *dom.Node) {
 		check(c)
 	}
 	if e.Namespace == dom.NamespaceHTML && e.LocalName == "slot" {
-		r.clean = false
+		for _, a := range e.AssignedNodes() { // they inherit from the slot
+			check(a)
+		}
 	}
 }
 

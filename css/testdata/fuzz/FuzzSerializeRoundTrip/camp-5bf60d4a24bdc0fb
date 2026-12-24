@@ -1,0 +1,2 @@
+go test fuzz v1
+string("font:A\xdf\xdf\xdf")

@@ -1434,6 +1434,25 @@ func (v ImageRendering) String() string {
 	return ""
 }
 
+// ImageOrientation is the image-orientation keyword: from-image (the
+// initial value) applies the image's EXIF orientation, none ignores it
+// (honoured only for CORS-same-origin images).
+type ImageOrientation uint8
+
+const (
+	ImageOrientationFromImage ImageOrientation = iota
+	ImageOrientationNone
+)
+
+var imageOrientationNames = []string{"from-image", "none"}
+
+func (v ImageOrientation) String() string {
+	if int(v) < len(imageOrientationNames) {
+		return imageOrientationNames[v]
+	}
+	return ""
+}
+
 // MaskType is a keyword value.
 type MaskType uint8
 
@@ -1932,6 +1951,7 @@ func init() {
 	registerEnum(ShapeRendering(0), shapeRenderingNames)
 	registerEnum(ColorInterpolation(0), colorInterpolationNames)
 	registerEnum(ImageRendering(0), imageRenderingNames)
+	registerEnum(ImageOrientation(0), imageOrientationNames)
 	registerEnum(MaskType(0), maskTypeNames)
 	registerEnum(ForcedColorAdjust(0), forcedColorAdjustNames)
 	registerEnum(PrintColorAdjust(0), printColorAdjustNames)

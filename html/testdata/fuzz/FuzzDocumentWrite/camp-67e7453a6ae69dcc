@@ -1,0 +1,4 @@
+go test fuzz v1
+string("<SCript></sCript>")
+string("<mAth><B><mAth>")
+[]byte("7")

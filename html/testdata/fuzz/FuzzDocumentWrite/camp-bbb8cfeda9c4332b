@@ -1,0 +1,4 @@
+go test fuzz v1
+string("<sCript></sCript>")
+string("<sCript></sCript>&0;")
+[]byte("1")

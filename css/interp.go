@@ -360,12 +360,19 @@ func interpolateLonghand(d *propDef, from, to, out *ComputedStyle, t float64) {
 }
 
 // outField returns the addressable field of out for d, to be written. A
-// rare property first gets out its own rare reset group: out may still
-// share the initial style's (any style the cascade returned that sets no
-// rare property), and writing through it would change every such style.
+// rare, grouped reset or inherited property first gets out its own copy
+// of the group: out may still share the initial style's (any style the
+// cascade returned that sets no property of the group), and writing
+// through it would change every such style.
 func outField(d *propDef, out *ComputedStyle) reflect.Value {
 	if d.rare {
 		out.ownRare()
+	}
+	if d.inh {
+		out.ownInherited()
+	}
+	if d.resBit != 0 {
+		out.ownReset(d.resBit)
 	}
 	return d.fieldOf(out)
 }

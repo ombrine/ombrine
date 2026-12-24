@@ -88,6 +88,7 @@ func (p *painter) paintText(it *ditem) {
 		p.fillStrokeRun(fr, origin, *selColor, sw, ssc, strokeFirst)
 		p.c.Restore()
 	}
+	p.paintEmphasis(it, cs, ox, base) // emphasis.go
 	p.paintDecorationsKind(it, 0, 0, nil, css.TextDecorationLineThrough)
 }
 

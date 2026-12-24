@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Namespace URIs used by selector matching.
@@ -128,7 +129,13 @@ const (
 	PseudoSelection
 	PseudoBackdrop
 	PseudoFileSelectorButton
-	PseudoUnsupported // e.g. ::-webkit-scrollbar: valid, never matches
+	// the ::-webkit-scrollbar parts of an element's scrollbars
+	// (webkitscrollbar.go): the bar, its thumb, its track, the corner
+	PseudoScrollbar
+	PseudoScrollbarThumb
+	PseudoScrollbarTrack
+	PseudoScrollbarCorner
+	PseudoUnsupported // e.g. ::-webkit-scrollbar-button: valid, never matches
 )
 
 var pseudoElementNames = map[string]PseudoElement{
@@ -179,6 +186,9 @@ func validPTNameAndClass(args []ComponentValue) bool {
 }
 
 func (p PseudoElement) String() string {
+	if s := scrollbarPseudoName(p); s != "" {
+		return s
+	}
 	for k, v := range pseudoElementNames {
 		if v == p && !strings.HasPrefix(k, "-") {
 			return "::" + k
@@ -283,7 +293,7 @@ const (
 	pcLang
 	pcDir
 	pcScope
-	pcHost        // :host
+	pcHost // :host
 	pcBlank
 	pcHostFn      // :host(<compound>)
 	pcHostContext // :host-context(<compound>)
@@ -317,19 +327,27 @@ var simplePseudo = map[string]pseudoClass{
 	"host": pcHost, "blank": pcBlank,
 }
 
+// simple is a simple selector. A large sheet has tens of thousands of
+// them, nearly all a class, an id or a type: what only the others need
+// is behind x (TestRuleStructSizes).
 type simple struct {
-	kind    simpleKind
-	name    string // type name lowercased / id / class / attr name lowercased
-	nameRaw string // as written (type & attribute names)
-	ns      string
-	nsMode  nsMode
-	op      attrOp
-	value   string
-	cf      caseFlag
-	pc      pseudoClass
-	state   ElementState
-	a, b    int
-	sub     SelectorList
+	kind   simpleKind
+	pc     pseudoClass
+	nsMode nsMode
+	op     attrOp
+	cf     caseFlag
+	st     uint8        // the ElementState of a pcState (elState)
+	name   string       // type name lowercased / id / class / attr name lowercased
+	sub    SelectorList // selector list argument; parent list of a nesting selector
+	x      *simpleExtra
+}
+
+// simpleExtra holds the rarely used parts of a simple selector.
+type simpleExtra struct {
+	nameRaw string // type and attribute names as written, when not the same as name
+	ns      string // namespace URI (nsURI)
+	value   string // attribute value
+	a, b    int    // an+b
 	args    []string
 }
 
@@ -342,12 +360,12 @@ type compound struct {
 type Selector struct {
 	compounds     []compound
 	Specificity   Specificity
+	cost          int32 // expanded size (computeCost)
 	PseudoElement PseudoElement
 	relative      bool // :has() argument: leftmost compound is the anchor
 	hasNesting    bool
-	cost          int // expanded size (computeCost)
-	// webkitScrollbar: the pseudo-element is ::-webkit-scrollbar
-	// (PseudoUnsupported; see webkitscrollbar.go)
+	// webkitScrollbar: the pseudo-element is a ::-webkit-scrollbar part
+	// (webkitscrollbar.go), which takes the scrollbar pseudo-classes
 	webkitScrollbar bool
 	// vtPseudo marks a view-transition pseudo-element (PseudoUnsupported:
 	// valid and supported, never generated): vtRoot for ::view-transition,
@@ -355,19 +373,146 @@ type Selector struct {
 	// :only-child).
 	vtPseudo uint8
 
-	// Slotted is the argument of a ::slotted() pseudo-element (one
+	// shadow is set for a ::slotted() or ::part() selector (few are).
+	shadow *shadowSel
+}
+
+// shadowSel holds the ::slotted() or ::part() of a selector.
+type shadowSel struct {
+	// slotted is the argument of a ::slotted() pseudo-element (one
 	// compound selector per entry); the compounds then describe the slot.
-	Slotted SelectorList
-	// Parts holds the names of a ::part() pseudo-element; the compounds
+	slotted SelectorList
+	// parts holds the names of a ::part() pseudo-element; the compounds
 	// then describe the shadow host.
-	Parts []string
-	// PartSimples are pseudo-classes written after ::part(); they apply
+	parts []string
+	// partSimples are pseudo-classes written after ::part(); they apply
 	// to the part element.
-	PartSimples []simple
+	partSimples []simple
 }
 
 // IsShadowPseudo reports whether the selector uses ::slotted() or ::part().
-func (s *Selector) IsShadowPseudo() bool { return s.Slotted != nil || s.Parts != nil }
+func (s *Selector) IsShadowPseudo() bool {
+	return s.shadow != nil && (s.shadow.slotted != nil || s.shadow.parts != nil)
+}
+
+// Accessors of the parts of simple and Selector that few selectors have.
+
+// ext returns s.x, allocating it.
+func (s *simple) ext() *simpleExtra {
+	if s.x == nil {
+		s.x = &simpleExtra{}
+	}
+	return s.x
+}
+
+// setRaw sets the name of a type or attribute selector as written (name
+// is its ASCII lowercase form).
+func (s *simple) setRaw(raw string) {
+	s.name = asciiLower(raw)
+	if raw != s.name {
+		s.ext().nameRaw = raw
+	} else if s.x != nil {
+		s.x.nameRaw = ""
+	}
+}
+
+// setNS sets the namespace constraint.
+func (s *simple) setNS(mode nsMode, uri string) {
+	s.nsMode = mode
+	if uri != "" {
+		s.ext().ns = uri
+	} else if s.x != nil {
+		s.x.ns = ""
+	}
+}
+
+func (s *simple) setVal(v string)          { s.ext().value = v }
+func (s *simple) setNth(a, b int)          { e := s.ext(); e.a, e.b = a, b }
+func (s *simple) addArg(arg string)        { e := s.ext(); e.args = append(e.args, arg) }
+func (s *simple) setState(st ElementState) { s.st = uint8(st) }
+
+// raw returns the name of a type or attribute selector as written.
+func (s *simple) raw() string {
+	if s.x != nil && s.x.nameRaw != "" {
+		return s.x.nameRaw
+	}
+	return s.name
+}
+
+// nsURI returns the namespace URI of an nsURI constraint.
+func (s *simple) nsURI() string {
+	if s.x != nil {
+		return s.x.ns
+	}
+	return ""
+}
+
+// val returns the value of an attribute selector.
+func (s *simple) val() string {
+	if s.x != nil {
+		return s.x.value
+	}
+	return ""
+}
+
+// nth returns a and b of an :nth-*() pseudo-class.
+func (s *simple) nth() (a, b int) {
+	if s.x != nil {
+		return s.x.a, s.x.b
+	}
+	return 0, 0
+}
+
+// argList returns the arguments of :lang(), :dir() and :state().
+func (s *simple) argList() []string {
+	if s.x != nil {
+		return s.x.args
+	}
+	return nil
+}
+
+// elState returns the element state of a pcState pseudo-class.
+func (s *simple) elState() ElementState { return ElementState(s.st) }
+
+// slotted returns the argument of the ::slotted() pseudo-element of s
+// (nil without one), parts the names of its ::part() pseudo-element and
+// partSimples the pseudo-classes written after ::part().
+func (s *Selector) slotted() SelectorList {
+	if s.shadow != nil {
+		return s.shadow.slotted
+	}
+	return nil
+}
+
+func (s *Selector) parts() []string {
+	if s.shadow != nil {
+		return s.shadow.parts
+	}
+	return nil
+}
+
+func (s *Selector) partSimples() []simple {
+	if s.shadow != nil {
+		return s.shadow.partSimples
+	}
+	return nil
+}
+
+func (s *Selector) shadowPart() *shadowSel {
+	if s.shadow == nil {
+		s.shadow = &shadowSel{}
+	}
+	return s.shadow
+}
+
+func (s *Selector) setSlotted(l SelectorList) { s.shadowPart().slotted = l }
+func (s *Selector) setParts(names []string)   { s.shadowPart().parts = names }
+func (s *Selector) addPartSimple(x simple) {
+	p := s.shadowPart()
+	p.partSimples = append(p.partSimples, x)
+}
+func (s *Selector) costN() int    { return int(s.cost) }
+func (s *Selector) setCost(n int) { s.cost = int32(n) }
 
 // SelectorList is a comma-separated list of complex selectors.
 type SelectorList []*Selector
@@ -400,13 +545,74 @@ type selParser struct {
 	depth   int
 	sawNest bool
 	inHas   bool // :has() may not be nested inside :has()
+	sc      *selScratch
+}
+
+// selScratch is the buffer in which the simple selectors of the compounds
+// of a selector list are collected: complex copies them into one array of
+// the exact size, so that a parsed selector keeps no append slack. The
+// parsers of a list (its complex selectors and their nested lists) share
+// it as a stack.
+type selScratch struct {
+	s   []simple
+	max int // high-water mark of len(s): what to clear before reuse
+}
+
+// maxSelScratch: a larger buffer is not kept for reuse.
+const maxSelScratch = 256
+
+var selScratchPool = sync.Pool{New: func() any { return new(selScratch) }}
+
+// push adds a simple selector to the compound being parsed.
+func (sp *selParser) push(x simple) {
+	if sp.sc == nil {
+		sp.sc = new(selScratch)
+	}
+	sp.sc.s = append(sp.sc.s, x)
+}
+
+// mark returns the current top of the scratch stack, and popTo drops what
+// was pushed after a mark.
+func (sp *selParser) mark() int {
+	if sp.sc == nil {
+		return 0
+	}
+	return len(sp.sc.s)
+}
+
+func (sp *selParser) popTo(mark int) {
+	if sc := sp.sc; sc != nil && len(sc.s) >= mark {
+		sc.max = max(sc.max, len(sc.s))
+		sc.s = sc.s[:mark]
+	}
+}
+
+// pushed returns the simple selectors pushed since mark. The slice stays
+// valid (and is not written to) when more are pushed, until popTo(mark).
+func (sp *selParser) pushed(mark int) []simple {
+	if sp.sc == nil || len(sp.sc.s) <= mark {
+		return nil
+	}
+	n := len(sp.sc.s)
+	return sp.sc.s[mark:n:n]
 }
 
 const maxSelectorDepth = 32
 
 func parseSelectorList(v []ComponentValue, ctx *selParseCtx, nest *nestCtx) (SelectorList, error) {
-	sp := &selParser{ctx: ctx, nest: nest}
+	sc := selScratchPool.Get().(*selScratch)
+	sp := &selParser{ctx: ctx, nest: nest, sc: sc}
 	l, err := sp.list(v, false, false)
+	// the buffer holds no live selector (complex pops what it pushed)
+	sc.max = max(sc.max, len(sc.s))
+	if cap(sc.s) > maxSelScratch {
+		sc.s = nil
+	} else {
+		clear(sc.s[:sc.max])
+		sc.s = sc.s[:0]
+	}
+	sc.max = 0
+	selScratchPool.Put(sc)
 	if err == nil && nest != nil && listCost(l) > maxSelectorCost {
 		return nil, ErrInvalidSelector
 	}
@@ -422,7 +628,7 @@ func (sp *selParser) list(v []ComponentValue, forgiving, relative bool) (Selecto
 	var out SelectorList
 	for _, part := range splitCommas(v) {
 		part = trimWS(part)
-		sub := &selParser{v: part, ctx: sp.ctx, nest: sp.nest, depth: sp.depth, inHas: sp.inHas}
+		sub := &selParser{v: part, ctx: sp.ctx, nest: sp.nest, depth: sp.depth, inHas: sp.inHas, sc: sp.sc}
 		sel, err := sub.complex(relative)
 		if err != nil {
 			if forgiving {
@@ -488,6 +694,9 @@ func (sp *selParser) complex(relative bool) (*Selector, error) {
 		return nil, ErrInvalidSelector
 	}
 	sel := &Selector{}
+	// the compounds are collected in the scratch buffer and copied below
+	top := sp.mark()
+	defer sp.popTo(top)
 	var leftToRight []compound
 	var combs []Combinator
 	leading := CombNone
@@ -529,14 +738,18 @@ func (sp *selParser) complex(relative bool) (*Selector, error) {
 		if leading == CombNone {
 			leading = CombDescendant
 		}
-		leftToRight = append([]compound{{simples: []simple{{kind: skHasAnchor}}}}, leftToRight...)
+		m := sp.mark()
+		sp.push(simple{kind: skHasAnchor})
+		leftToRight = append([]compound{{simples: sp.pushed(m)}}, leftToRight...)
 		combs = append([]Combinator{leading}, combs...)
 		sel.relative = true
 	} else if sp.nest != nil && sp.nest.nested && !sp.sawNest {
 		if leading == CombNone {
 			leading = CombDescendant
 		}
-		leftToRight = append([]compound{{simples: []simple{{kind: skNesting, sub: sp.nest.parent}}}}, leftToRight...)
+		m := sp.mark()
+		sp.push(simple{kind: skNesting, sub: sp.nest.parent})
+		leftToRight = append([]compound{{simples: sp.pushed(m)}}, leftToRight...)
 		combs = append([]Combinator{leading}, combs...)
 		sp.sawNest = true
 	} else if leading != CombNone {
@@ -545,14 +758,24 @@ func (sp *selParser) complex(relative bool) (*Selector, error) {
 	sel.hasNesting = sp.sawNest
 	n := len(leftToRight)
 	sel.compounds = make([]compound, n)
+	// the simple selectors of all the compounds go into one array of the
+	// exact size
+	total := 0
+	for i := range leftToRight {
+		total += len(leftToRight[i].simples)
+	}
+	all := make([]simple, total)
+	k := 0
 	for i := 0; i < n; i++ {
-		sel.compounds[i] = leftToRight[n-1-i]
+		m := copy(all[k:], leftToRight[n-1-i].simples)
+		sel.compounds[i].simples = all[k : k+m : k+m]
+		k += m
 		if i < n-1 {
 			sel.compounds[i].comb = combs[n-2-i]
 		}
 	}
 	sel.Specificity = computeSpecificity(sel)
-	sel.cost = computeCost(sel)
+	sel.setCost(computeCost(sel))
 	return sel, nil
 }
 
@@ -579,7 +802,7 @@ func computeCost(sel *Selector) int {
 			add(sel.compounds[i].simples[j].sub)
 		}
 	}
-	add(sel.Slotted)
+	add(sel.slotted())
 	return n
 }
 
@@ -587,7 +810,7 @@ func computeCost(sel *Selector) int {
 func listCost(l SelectorList) int {
 	n := 0
 	for _, s := range l {
-		n = satAdd(n, s.cost)
+		n = satAdd(n, s.costN())
 	}
 	return n
 }
@@ -613,11 +836,12 @@ func (sp *selParser) compound(sel *Selector) (compound, PseudoElement, error) {
 	var c compound
 	pe := PseudoNone
 	start := sp.pos
+	base := sp.mark()
 	// type selector / universal with optional namespace prefix
 	if s, ok, err := sp.typeSelector(); err != nil {
 		return c, pe, err
 	} else if ok {
-		c.simples = append(c.simples, s)
+		sp.push(s)
 	}
 	for {
 		cv := sp.peek()
@@ -633,7 +857,7 @@ func (sp *selParser) compound(sel *Selector) (compound, PseudoElement, error) {
 				return c, pe, ErrInvalidSelector
 			}
 			sp.pos++
-			c.simples = append(c.simples, simple{kind: skID, name: cv.Value})
+			sp.push(simple{kind: skID, name: cv.Value})
 			continue
 		case cv.Delim('.'):
 			if pe != PseudoNone || sel.IsShadowPseudo() {
@@ -645,7 +869,7 @@ func (sp *selParser) compound(sel *Selector) (compound, PseudoElement, error) {
 				return c, pe, ErrInvalidSelector
 			}
 			sp.pos++
-			c.simples = append(c.simples, simple{kind: skClass, name: n.Value})
+			sp.push(simple{kind: skClass, name: n.Value})
 			continue
 		case cv.Type == LeftBracketToken:
 			if pe != PseudoNone || sel.IsShadowPseudo() {
@@ -656,7 +880,7 @@ func (sp *selParser) compound(sel *Selector) (compound, PseudoElement, error) {
 			if err != nil {
 				return c, pe, err
 			}
-			c.simples = append(c.simples, s)
+			sp.push(s)
 			continue
 		case cv.Delim('&'):
 			sp.pos++
@@ -665,7 +889,7 @@ func (sp *selParser) compound(sel *Selector) (compound, PseudoElement, error) {
 			if sp.nest != nil {
 				parent = sp.nest.parent
 			}
-			c.simples = append(c.simples, simple{kind: skNesting, sub: parent})
+			sp.push(simple{kind: skNesting, sub: parent})
 			continue
 		case cv.Type == ColonToken:
 			sp.pos++
@@ -694,7 +918,7 @@ func (sp *selParser) compound(sel *Selector) (compound, PseudoElement, error) {
 								return c, pe, ErrInvalidSelector
 							}
 						}
-						sel.Slotted = list
+						sel.setSlotted(list)
 						continue
 					case "part":
 						var names []string
@@ -710,7 +934,7 @@ func (sp *selParser) compound(sel *Selector) (compound, PseudoElement, error) {
 						if len(names) == 0 {
 							return c, pe, ErrInvalidSelector
 						}
-						sel.Parts = names
+						sel.setParts(names)
 						continue
 					}
 				}
@@ -722,10 +946,11 @@ func (sp *selParser) compound(sel *Selector) (compound, PseudoElement, error) {
 						pe = PseudoUnsupported
 						sel.vtPseudo = vtRoot
 					} else if strings.HasPrefix(name, "-webkit-") || strings.HasPrefix(name, "-moz-") {
-						pe = PseudoUnsupported
-						// never matches, but hiding it hides the originating
-						// element's scrollbars (webkitscrollbar.go)
-						sel.webkitScrollbar = name == "-webkit-scrollbar"
+						// unknown prefixed ones never match; the scrollbar
+						// parts style the element's scrollbars
+						// (webkitscrollbar.go)
+						pe = webkitScrollbarPseudo(name)
+						sel.webkitScrollbar = strings.HasPrefix(name, "-webkit-scrollbar") || name == "-webkit-resizer"
 					} else {
 						return c, pe, ErrInvalidSelector
 					}
@@ -770,36 +995,48 @@ func (sp *selParser) compound(sel *Selector) (compound, PseudoElement, error) {
 					}
 					return c, pe, ErrInvalidSelector
 				}
+				if pe != PseudoNone && sel.webkitScrollbar {
+					// the scrollbar pseudo-classes (webkitscrollbar.go)
+					ok, never := scrollbarPseudoClass(name)
+					if !ok {
+						return c, pe, ErrInvalidSelector
+					}
+					if never {
+						pe = PseudoUnsupported
+					}
+					continue
+				}
 				if pe != PseudoNone || sel.IsShadowPseudo() {
 					// only user-action pseudo-classes may follow a pseudo-element
 					switch name {
 					case "hover", "active", "focus", "focus-visible", "focus-within":
 					default:
-						if pe != PseudoNone || sel.Slotted != nil {
+						if pe != PseudoNone || sel.slotted() != nil {
 							return c, pe, ErrInvalidSelector
 						}
 					}
 				}
 				if st, ok := simpleStatePseudo[name]; ok {
-					x := simple{kind: skPseudoClass, pc: pcState, state: st, name: name}
-					if sel.Parts != nil && pe == PseudoNone {
-						sel.PartSimples = append(sel.PartSimples, x)
+					x := simple{kind: skPseudoClass, pc: pcState, name: name}
+					x.setState(st)
+					if sel.parts() != nil && pe == PseudoNone {
+						sel.addPartSimple(x)
 						continue
 					}
-					c.simples = append(c.simples, x)
+					sp.push(x)
 					continue
 				}
 				if pc, ok := simplePseudo[name]; ok {
-					if sel.Parts != nil {
+					if sel.parts() != nil {
 						return c, pe, ErrInvalidSelector
 					}
-					c.simples = append(c.simples, simple{kind: skPseudoClass, pc: pc, name: name})
+					sp.push(simple{kind: skPseudoClass, pc: pc, name: name})
 					continue
 				}
 				return c, pe, ErrInvalidSelector
 			}
 			if n.Type == FunctionToken {
-				if pe != PseudoNone || sel.Slotted != nil {
+				if pe != PseudoNone || sel.slotted() != nil {
 					return c, pe, ErrInvalidSelector
 				}
 				sp.pos++
@@ -807,14 +1044,14 @@ func (sp *selParser) compound(sel *Selector) (compound, PseudoElement, error) {
 				if err != nil {
 					return c, pe, err
 				}
-				if sel.Parts != nil {
+				if sel.parts() != nil {
 					if s.pc != pcCustomState && s.pc != pcNot && s.pc != pcIs && s.pc != pcWhere {
 						return c, pe, ErrInvalidSelector
 					}
-					sel.PartSimples = append(sel.PartSimples, s)
+					sel.addPartSimple(s)
 					continue
 				}
-				c.simples = append(c.simples, s)
+				sp.push(s)
 				continue
 			}
 			return c, pe, ErrInvalidSelector
@@ -824,6 +1061,7 @@ func (sp *selParser) compound(sel *Selector) (compound, PseudoElement, error) {
 	if sp.pos == start {
 		return c, pe, ErrInvalidSelector
 	}
+	c.simples = sp.pushed(base)
 	return c, pe, nil
 }
 
@@ -836,8 +1074,7 @@ func (sp *selParser) typeSelector() (simple, bool, error) {
 	var s simple
 	// default namespace applies to type and universal selectors
 	if sp.ctx != nil && sp.ctx.hasDefault {
-		s.nsMode = nsURI
-		s.ns = sp.ctx.defaultNS
+		s.setNS(nsURI, sp.ctx.defaultNS)
 	}
 	readName := func(c *ComponentValue) (string, bool, bool) { // name, isUniversal, ok
 		if c == nil {
@@ -864,7 +1101,7 @@ func (sp *selParser) typeSelector() (simple, bool, error) {
 			return s, false, ErrInvalidSelector
 		}
 		sp.pos += 2
-		s.nsMode, s.ns = nsNone, ""
+		s.setNS(nsNone, "")
 		return finishType(s, name, univ), true, nil
 	}
 	name, univ, ok := readName(cv)
@@ -875,13 +1112,13 @@ func (sp *selParser) typeSelector() (simple, bool, error) {
 		if n2 := next(2); n2 != nil && (n2.Type == IdentToken || n2.Delim('*')) {
 			// ns|name
 			if univ {
-				s.nsMode, s.ns = nsAny, ""
+				s.setNS(nsAny, "")
 			} else {
 				uri, ok := sp.resolveNS(name)
 				if !ok {
 					return s, false, ErrInvalidSelector
 				}
-				s.nsMode, s.ns = nsURI, uri
+				s.setNS(nsURI, uri)
 			}
 			lname, luniv, _ := readName(n2)
 			sp.pos += 3
@@ -900,8 +1137,7 @@ func finishType(s simple, name string, univ bool) simple {
 		return s
 	}
 	s.kind = skType
-	s.nameRaw = name
-	s.name = asciiLower(name)
+	s.setRaw(name)
 	return s
 }
 
@@ -926,7 +1162,7 @@ func (sp *selParser) attribute(v []ComponentValue) (simple, error) {
 			return s, ErrInvalidSelector
 		}
 		s.nsMode = nsNone
-		s.nameRaw = n.Value
+		s.setRaw(n.Value)
 		i = 2
 	} else if (c.Type == IdentToken || c.Delim('*')) && at(1) != nil && at(1).Delim('|') && at(2) != nil && at(2).Type == IdentToken {
 		if c.Delim('*') {
@@ -936,18 +1172,17 @@ func (sp *selParser) attribute(v []ComponentValue) (simple, error) {
 			if !ok {
 				return s, ErrInvalidSelector
 			}
-			s.nsMode, s.ns = nsURI, uri
+			s.setNS(nsURI, uri)
 		}
-		s.nameRaw = at(2).Value
+		s.setRaw(at(2).Value)
 		i = 3
 	} else if c.Type == IdentToken {
 		s.nsMode = nsNone // unprefixed attribute selectors match null namespace
-		s.nameRaw = c.Value
+		s.setRaw(c.Value)
 		i = 1
 	} else {
 		return s, ErrInvalidSelector
 	}
-	s.name = asciiLower(s.nameRaw)
 	for i < len(v) && v[i].Type == WhitespaceToken {
 		i++
 	}
@@ -979,7 +1214,7 @@ func (sp *selParser) attribute(v []ComponentValue) (simple, error) {
 	if val == nil || (val.Type != IdentToken && val.Type != StringToken) {
 		return s, ErrInvalidSelector
 	}
-	s.value = val.Value
+	s.setVal(val.Value)
 	i++
 	for i < len(v) && v[i].Type == WhitespaceToken {
 		i++
@@ -1012,7 +1247,7 @@ func (sp *selParser) subParser() *selParser {
 	if sp.nest != nil {
 		n = &nestCtx{parent: sp.nest.parent}
 	}
-	return &selParser{ctx: sp.ctx, nest: n, depth: sp.depth + 1, inHas: sp.inHas}
+	return &selParser{ctx: sp.ctx, nest: n, depth: sp.depth + 1, inHas: sp.inHas, sc: sp.sc}
 }
 
 func (sp *selParser) functionalPseudo(fn *ComponentValue) (simple, error) {
@@ -1070,7 +1305,7 @@ func (sp *selParser) functionalPseudo(fn *ComponentValue) (simple, error) {
 		if !ok {
 			return s, ErrInvalidSelector
 		}
-		s.a, s.b = a, b
+		s.setNth(a, b)
 		s.pc = map[string]pseudoClass{"nth-child": pcNthChild, "nth-last-child": pcNthLastChild, "nth-of-type": pcNthOfType, "nth-last-of-type": pcNthLastOfType}[name]
 		rest = trimWS(rest)
 		if len(rest) > 0 {
@@ -1095,9 +1330,9 @@ func (sp *selParser) functionalPseudo(fn *ComponentValue) (simple, error) {
 			if len(part) != 1 || (part[0].Type != IdentToken && part[0].Type != StringToken) {
 				return s, ErrInvalidSelector
 			}
-			s.args = append(s.args, part[0].Value)
+			s.addArg(part[0].Value)
 		}
-		if len(s.args) == 0 {
+		if len(s.argList()) == 0 {
 			return s, ErrInvalidSelector
 		}
 		return s, nil
@@ -1111,7 +1346,7 @@ func (sp *selParser) functionalPseudo(fn *ComponentValue) (simple, error) {
 			// unknown directions are valid but never match
 			d = "?"
 		}
-		s.args = []string{d}
+		s.addArg(d)
 		return s, nil
 	case "host", "host-context":
 		sub := sp.subParser()
@@ -1131,7 +1366,7 @@ func (sp *selParser) functionalPseudo(fn *ComponentValue) (simple, error) {
 			return s, ErrInvalidSelector
 		}
 		s.pc = pcCustomState
-		s.args = []string{args[0].Value}
+		s.addArg(args[0].Value)
 		return s, nil
 	}
 	return s, ErrInvalidSelector
@@ -1279,13 +1514,14 @@ func computeSpecificity(sel *Selector) Specificity {
 	if sel.PseudoElement != PseudoNone {
 		sp = sp.add(MakeSpecificity(0, 0, 1))
 	}
-	if sel.Slotted != nil {
-		sp = sp.add(MakeSpecificity(0, 0, 1)).add(maxSpecificity(sel.Slotted))
+	if sel.slotted() != nil {
+		sp = sp.add(MakeSpecificity(0, 0, 1)).add(maxSpecificity(sel.slotted()))
 	}
-	if sel.Parts != nil {
+	if sel.parts() != nil {
 		sp = sp.add(MakeSpecificity(0, 0, 1))
-		for i := range sel.PartSimples {
-			sp = sp.add(simpleSpecificity(&sel.PartSimples[i]))
+		ps := sel.partSimples()
+		for i := range ps {
+			sp = sp.add(simpleSpecificity(&ps[i]))
 		}
 	}
 	return sp
@@ -1347,11 +1583,11 @@ func (s *Selector) String() string {
 			}
 		}
 	}
-	if s.Slotted != nil {
-		b.WriteString("::slotted(" + s.Slotted.String() + ")")
+	if s.slotted() != nil {
+		b.WriteString("::slotted(" + s.slotted().String() + ")")
 	}
-	if s.Parts != nil {
-		b.WriteString("::part(" + strings.Join(s.Parts, " ") + ")")
+	if s.parts() != nil {
+		b.WriteString("::part(" + strings.Join(s.parts(), " ") + ")")
 	}
 	if s.PseudoElement != PseudoNone {
 		b.WriteString(s.PseudoElement.String())
@@ -1374,7 +1610,7 @@ func (l SelectorList) String() string {
 func (s simple) String() string {
 	switch s.kind {
 	case skType:
-		return s.nameRaw
+		return s.raw()
 	case skUniversal:
 		return "*"
 	case skID:
@@ -1383,9 +1619,9 @@ func (s simple) String() string {
 		return "." + SerializeIdent(s.name)
 	case skAttr:
 		ops := [...]string{"", "=", "~=", "|=", "^=", "$=", "*="}
-		r := "[" + s.nameRaw
+		r := "[" + s.raw()
 		if s.op != attrExists {
-			r += ops[s.op] + SerializeString(s.value)
+			r += ops[s.op] + SerializeString(s.val())
 		}
 		if s.cf == caseInsensitive {
 			r += " i"
@@ -1402,17 +1638,18 @@ func (s simple) String() string {
 		case pcNot, pcIs, pcWhere, pcHas, pcHostFn, pcHostContext:
 			return ":" + s.name + "(" + s.sub.String() + ")"
 		case pcNthChild, pcNthLastChild, pcNthOfType, pcNthLastOfType:
-			r := ":" + s.name + "(" + strconv.Itoa(s.a) + "n"
-			if s.b >= 0 {
+			na, nb := s.nth()
+			r := ":" + s.name + "(" + strconv.Itoa(na) + "n"
+			if nb >= 0 {
 				r += "+"
 			}
-			r += strconv.Itoa(s.b)
+			r += strconv.Itoa(nb)
 			if s.sub != nil {
 				r += " of " + s.sub.String()
 			}
 			return r + ")"
 		case pcLang, pcDir, pcCustomState:
-			return ":" + s.name + "(" + strings.Join(s.args, ", ") + ")"
+			return ":" + s.name + "(" + strings.Join(s.argList(), ", ") + ")"
 		}
 		return ":" + s.name
 	}

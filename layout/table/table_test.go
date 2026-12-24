@@ -393,6 +393,81 @@ func TestFixedLayoutPercentWidthIntrinsic(t *testing.T) {
 	}
 }
 
+// Fixed layout with percentage and px columns that do not fit (GitHub's
+// repository file table on a phone: a colspan=2 width:100% name header
+// next to a 136px date column overflowed its 380px box by 136px). As in
+// Blink the percentage columns shrink into what the px columns leave and
+// the table keeps its width; values checked against Chromium 156.
+func TestFixedLayoutPercentShrink(t *testing.T) {
+	pct := func(p float64) func(*css.ComputedStyle) {
+		return func(s *css.ComputedStyle) { s.Width = css.Pct(p) }
+	}
+	px := func(v float64) func(*css.ComputedStyle) {
+		return func(s *css.ComputedStyle) { s.Width = css.Px(v) }
+	}
+	fixed := func(m func(*css.ComputedStyle)) *css.ComputedStyle {
+		return tableStyle(0, func(s *css.ComputedStyle) {
+			s.TableLayout = css.TableLayoutFixed
+			s.Width = css.Pct(100)
+			if m != nil {
+				m(s)
+			}
+		})
+	}
+	// the GitHub shape: 100% over two columns + 136px
+	name := cell(300, 300, 10).withStyle(pct(100))
+	tb := &Table{Style: fixed(nil), Groups: []RowGroup{body(
+		[]Slot{name.span(2, 1), cell(0, 0, 10).withStyle(px(136)).slot()},
+		[]Slot{cell(0, 0, 10).slot(), cell(0, 0, 10).slot(), cell(0, 0, 10).slot()})}}
+	res := Layout(tb, 380, -1, 380)
+	eq(t, "github width", res.Width, 380)
+	eqs(t, "github ColW", res.ColW, 122, 122, 136)
+
+	// 80% + 20% + 50px in 400: the percentages share the 350 left
+	tb = &Table{Style: fixed(nil), Groups: []RowGroup{body([]Slot{
+		cell(0, 0, 10).withStyle(pct(80)).slot(), cell(0, 0, 10).withStyle(pct(20)).slot(), cell(0, 0, 10).withStyle(px(50)).slot()})}}
+	res = Layout(tb, 400, -1, 400)
+	eq(t, "pct+px width", res.Width, 400)
+	eqs(t, "pct+px ColW", res.ColW, 280, 70, 50)
+
+	// px columns wider than the table: it grows to them, percentages get 0
+	tb = &Table{Style: fixed(nil), Groups: []RowGroup{body([]Slot{
+		cell(0, 0, 10).withStyle(pct(50)).slot(), cell(0, 0, 10).withStyle(px(450)).slot()})}}
+	res = Layout(tb, 400, -1, 400)
+	eq(t, "px overflow width", res.Width, 450)
+	eqs(t, "px overflow ColW", res.ColW, 0, 450)
+
+	// 90% + 20% (padding 40 on the first): the percentages are scaled to
+	// 100% (327.27 + 40, 72.73), then the 440 to 400
+	tb = &Table{Style: fixed(nil), Groups: []RowGroup{body([]Slot{
+		cell(0, 0, 10).withStyle(func(s *css.ComputedStyle) { s.Width = css.Pct(90); s.PaddingLeft = css.Px(40) }).slot(),
+		cell(0, 0, 10).withStyle(pct(20)).slot()})}}
+	res = Layout(tb, 400, -1, 400)
+	eq(t, "over 100% width", res.Width, 400)
+	eqs(t, "over 100% ColW", res.ColW, (3600.0/11+40)*400/440, 800.0/11*400/440)
+
+	// <col> 60% 60% 100px, an auto column: percentages fill 300, auto 0
+	tb = &Table{Style: fixed(nil),
+		Columns: []Column{{Style: style(pct(60))}, {Style: style(pct(60))}, {Style: style(px(100))}},
+		Groups:  []RowGroup{body([]Slot{cell(0, 0, 10).slot(), cell(0, 0, 10).slot(), cell(0, 0, 10).slot(), cell(0, 0, 10).slot()})}}
+	res = Layout(tb, 400, -1, 400)
+	eqs(t, "col ColW", res.ColW, 150, 150, 100, 0)
+
+	// room to spare, no auto column: it goes to the px column
+	tb = &Table{Style: fixed(nil), Groups: []RowGroup{body([]Slot{
+		cell(0, 0, 10).withStyle(pct(20)).slot(), cell(0, 0, 10).withStyle(px(100)).slot()})}}
+	res = Layout(tb, 400, -1, 400)
+	eqs(t, "grow ColW", res.ColW, 80, 320)
+
+	// min-content (width:100% against an indefinite block): percentage
+	// columns count for nothing, their padding included
+	tb = &Table{Style: fixed(nil), Groups: []RowGroup{body([]Slot{
+		cell(0, 0, 10).withStyle(func(s *css.ComputedStyle) { s.Width = css.Pct(50); s.PaddingLeft = css.Px(30) }).slot(),
+		cell(0, 0, 10).withStyle(px(100)).slot()})}}
+	min, _ := IntrinsicWidths(tb, -1)
+	eq(t, "min-content", min, 100)
+}
+
 // ---------------------------------------------------------------------------
 // heights
 

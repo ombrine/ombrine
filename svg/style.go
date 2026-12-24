@@ -235,16 +235,16 @@ func (ix *authorIndex) addSheet(s *css.Stylesheet, depth int) {
 	ix.addRules(s.Rules, depth)
 }
 
-func (ix *authorIndex) addDecls(sel css.SelectorList, decls []css.Declaration) {
-	for i := range decls {
-		for _, a := range affectedAttrs(decls[i].Name) {
-			si := ix.byAttr[a]
-			if si == nil {
-				si = &selIndex{byID: map[string][]css.SelectorList{}, byCls: map[string][]css.SelectorList{}, byTag: map[string][]css.SelectorList{}}
-				ix.byAttr[a] = si
-			}
-			si.add(sel)
+// addDecl records that a rule with selectors sel declares the property
+// name.
+func (ix *authorIndex) addDecl(sel css.SelectorList, name string) {
+	for _, a := range affectedAttrs(name) {
+		si := ix.byAttr[a]
+		if si == nil {
+			si = &selIndex{byID: map[string][]css.SelectorList{}, byCls: map[string][]css.SelectorList{}, byTag: map[string][]css.SelectorList{}}
+			ix.byAttr[a] = si
 		}
+		si.add(sel)
 	}
 }
 
@@ -259,11 +259,14 @@ func (ix *authorIndex) addRules(rules []css.Rule, depth int) {
 	for _, r := range rules {
 		switch r := r.(type) {
 		case *css.StyleRule:
-			ix.addDecls(r.Selectors, r.Decls)
+			// the names only: Declarations() would parse the rule again
+			sel := r.Selectors
+			r.EachDeclarationName(func(name string) { ix.addDecl(sel, name) })
 			ix.addRules(r.Rules, depth+1)
 		case *css.NestedDeclarationsRule:
 			if r.Parent != nil {
-				ix.addDecls(r.Parent.Selectors, r.Decls)
+				sel := r.Parent.Selectors
+				r.EachDeclarationName(func(name string) { ix.addDecl(sel, name) })
 			}
 		case *css.MediaRule:
 			if r.Media.Matches(&ix.env) {

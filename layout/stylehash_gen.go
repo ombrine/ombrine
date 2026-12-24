@@ -7,7 +7,7 @@ import (
 	"reflect"
 )
 
-const styleHashGenSig = 0xcd676660e6c7fff
+const styleHashGenSig = 0x5c914796d3e6ddfa
 
 // Types hashed with reflection: css.extraKV.
 
@@ -37,34 +37,41 @@ func styleHashGen(h *hasher, cs *css.ComputedStyle) {
 	hsg2(h, &cs.InheritedStyle.TextUnderlineOffset, 2)
 	h.steps++
 	h.wu(uint64(cs.InheritedStyle.TextDecorationSkipInk))
-	hsg3(h, &cs.InheritedStyle.ListStyleType, 2)
+	hsg3(h, &cs.InheritedStyle.TextEmphasisStyle, 2)
+	hsg0(h, &cs.InheritedStyle.TextEmphasisColor, 2)
+	h.steps++
+	h.wu(uint64(cs.InheritedStyle.TextEmphasisPosition))
+	hsg4(h, &cs.InheritedStyle.ListStyleType, 2)
 	h.steps++
 	h.wu(uint64(cs.InheritedStyle.ListStylePosition))
-	hsg4(h, &cs.InheritedStyle.ListStyleImage, 2)
+	hsg5(h, &cs.InheritedStyle.ListStyleImage, 2)
 	h.steps++
 	h.wu(uint64(cs.InheritedStyle.Visibility))
 	h.steps++
 	h.wu(uint64(cs.InheritedStyle.BorderCollapse))
 	h.steps++
 	h.wu(uint64(cs.InheritedStyle.EmptyCells))
-	hsg5(h, &cs.InheritedStyle.CaretColor, 2)
-	hsg5(h, &cs.InheritedStyle.AccentColor, 2)
-	hsg6(h, &cs.InheritedStyle.ColorScheme, 2)
+	hsg6(h, &cs.InheritedStyle.CaretColor, 2)
+	hsg6(h, &cs.InheritedStyle.AccentColor, 2)
+	hsg7(h, &cs.InheritedStyle.ScrollbarColor, 2)
+	hsg8(h, &cs.InheritedStyle.ColorScheme, 2)
 	h.steps++
 	h.wu(uint64(cs.InheritedStyle.ImageRendering))
+	h.steps++
+	h.wu(uint64(cs.InheritedStyle.ImageOrientation))
 	h.steps++
 	h.wu(uint64(cs.InheritedStyle.ForcedColorAdjust))
 	h.steps++
 	h.wu(uint64(cs.InheritedStyle.PrintColorAdjust))
 	h.steps++
 	h.wu(uint64(cs.InheritedStyle.InterpolateSize))
-	hsg7(h, &cs.InheritedStyle.DynamicRangeLimit, 2)
-	hsg8(h, &cs.InheritedStyle.Fill, 2)
+	hsg9(h, &cs.InheritedStyle.DynamicRangeLimit, 2)
+	hsg10(h, &cs.InheritedStyle.Fill, 2)
 	h.steps++
 	writeF(h, float64(cs.InheritedStyle.FillOpacity))
 	h.steps++
 	h.wu(uint64(cs.InheritedStyle.FillRule))
-	hsg8(h, &cs.InheritedStyle.Stroke, 2)
+	hsg10(h, &cs.InheritedStyle.Stroke, 2)
 	hsg2(h, &cs.InheritedStyle.StrokeWidth, 2)
 	h.steps++
 	writeF(h, float64(cs.InheritedStyle.StrokeOpacity))
@@ -74,7 +81,7 @@ func styleHashGen(h *hasher, cs *css.ComputedStyle) {
 	h.wu(uint64(cs.InheritedStyle.StrokeLinejoin))
 	h.steps++
 	writeF(h, float64(cs.InheritedStyle.StrokeMiterlimit))
-	hsg9(h, &cs.InheritedStyle.StrokeDasharray, 2)
+	hsg11(h, &cs.InheritedStyle.StrokeDasharray, 2)
 	hsg2(h, &cs.InheritedStyle.StrokeDashoffset, 2)
 	h.steps++
 	h.wu(uint64(len(cs.InheritedStyle.MarkerStart)))
@@ -104,86 +111,86 @@ func styleHashGen(h *hasher, cs *css.ComputedStyle) {
 	h.steps++
 	writeF(h, float64(cs.InheritedStyle.WebkitTextStrokeWidth))
 	hsg0(h, &cs.InheritedStyle.WebkitTextStrokeColor, 2)
-	hashReflect(h, rv.Field(0).Field(86), 2)
-	hashReflect(h, rv.Field(0).Field(87), 2)
-	hashReflect(h, rv.Field(0).Field(88), 2)
-	hashReflect(h, rv.Field(0).Field(89), 2)
-	hashReflect(h, rv.Field(0).Field(90), 2)
+	hashReflect(h, rv.Field(0).Elem().Field(91), 2)
+	hashReflect(h, rv.Field(0).Elem().Field(92), 2)
+	hashReflect(h, rv.Field(0).Elem().Field(93), 2)
+	hashReflect(h, rv.Field(0).Elem().Field(94), 2)
+	hashReflect(h, rv.Field(0).Elem().Field(95), 2)
 	hashReflect(h, rv.Field(1).Field(1), 2)
 	h.steps++
-	writeF(h, float64(cs.ResetStyle.BorderTopWidth))
+	writeF(h, float64(cs.ResetStyle.BorderResetStyle.BorderTopWidth))
 	h.steps++
-	writeF(h, float64(cs.ResetStyle.BorderRightWidth))
+	writeF(h, float64(cs.ResetStyle.BorderResetStyle.BorderRightWidth))
 	h.steps++
-	writeF(h, float64(cs.ResetStyle.BorderBottomWidth))
+	writeF(h, float64(cs.ResetStyle.BorderResetStyle.BorderBottomWidth))
 	h.steps++
-	writeF(h, float64(cs.ResetStyle.BorderLeftWidth))
+	writeF(h, float64(cs.ResetStyle.BorderResetStyle.BorderLeftWidth))
 	h.steps++
-	h.wu(uint64(cs.ResetStyle.BorderTopStyle))
+	h.wu(uint64(cs.ResetStyle.BorderResetStyle.BorderTopStyle))
 	h.steps++
-	h.wu(uint64(cs.ResetStyle.BorderRightStyle))
+	h.wu(uint64(cs.ResetStyle.BorderResetStyle.BorderRightStyle))
 	h.steps++
-	h.wu(uint64(cs.ResetStyle.BorderBottomStyle))
+	h.wu(uint64(cs.ResetStyle.BorderResetStyle.BorderBottomStyle))
 	h.steps++
-	h.wu(uint64(cs.ResetStyle.BorderLeftStyle))
+	h.wu(uint64(cs.ResetStyle.BorderResetStyle.BorderLeftStyle))
+	hsg12(h, &cs.ResetStyle.BorderResetStyle.BorderTopLeftRadius, 2)
+	hsg12(h, &cs.ResetStyle.BorderResetStyle.BorderTopRightRadius, 2)
+	hsg12(h, &cs.ResetStyle.BorderResetStyle.BorderBottomRightRadius, 2)
+	hsg12(h, &cs.ResetStyle.BorderResetStyle.BorderBottomLeftRadius, 2)
 	hsg0(h, &cs.ResetStyle.BorderTopColor, 2)
 	hsg0(h, &cs.ResetStyle.BorderRightColor, 2)
 	hsg0(h, &cs.ResetStyle.BorderBottomColor, 2)
 	hsg0(h, &cs.ResetStyle.BorderLeftColor, 2)
-	hsg10(h, &cs.ResetStyle.BorderTopLeftRadius, 2)
-	hsg10(h, &cs.ResetStyle.BorderTopRightRadius, 2)
-	hsg10(h, &cs.ResetStyle.BorderBottomRightRadius, 2)
-	hsg10(h, &cs.ResetStyle.BorderBottomLeftRadius, 2)
 	h.steps++
 	h.wu(uint64(cs.ResetStyle.OverflowX))
 	h.steps++
 	h.wu(uint64(cs.ResetStyle.OverflowY))
 	h.steps++
-	h.wu(uint64(cs.ResetStyle.TextOverflow))
-	h.steps++
 	writeF(h, float64(cs.ResetStyle.Opacity))
-	hsg0(h, &cs.ResetStyle.BackgroundColor, 2)
-	hsg11(h, &cs.ResetStyle.BackgroundImage, 2)
-	hsg9(h, &cs.ResetStyle.BackgroundPositionX, 2)
-	hsg9(h, &cs.ResetStyle.BackgroundPositionY, 2)
-	hsg12(h, &cs.ResetStyle.BackgroundSize, 2)
-	hsg13(h, &cs.ResetStyle.BackgroundRepeat, 2)
-	hsg14(h, &cs.ResetStyle.BackgroundAttachment, 2)
-	hsg15(h, &cs.ResetStyle.BackgroundOrigin, 2)
-	hsg15(h, &cs.ResetStyle.BackgroundClip, 2)
-	hsg16(h, &cs.ResetStyle.BackgroundBlendMode, 2)
-	h.steps++
-	h.wu(uint64(cs.ResetStyle.TextDecorationLine))
-	h.steps++
-	h.wu(uint64(cs.ResetStyle.TextDecorationStyle))
+	hsg0(h, &cs.ResetStyle.BackgroundResetStyle.BackgroundColor, 2)
+	hsg13(h, &cs.ResetStyle.BackgroundResetStyle.BackgroundImage, 2)
+	hsg11(h, &cs.ResetStyle.BackgroundResetStyle.BackgroundPositionX, 2)
+	hsg11(h, &cs.ResetStyle.BackgroundResetStyle.BackgroundPositionY, 2)
+	hsg14(h, &cs.ResetStyle.BackgroundResetStyle.BackgroundSize, 2)
+	hsg15(h, &cs.ResetStyle.BackgroundResetStyle.BackgroundRepeat, 2)
+	hsg16(h, &cs.ResetStyle.BackgroundResetStyle.BackgroundAttachment, 2)
+	hsg17(h, &cs.ResetStyle.BackgroundResetStyle.BackgroundOrigin, 2)
+	hsg17(h, &cs.ResetStyle.BackgroundResetStyle.BackgroundClip, 2)
+	hsg18(h, &cs.ResetStyle.BackgroundResetStyle.BackgroundBlendMode, 2)
 	hsg0(h, &cs.ResetStyle.TextDecorationColor, 2)
-	hsg2(h, &cs.ResetStyle.TextDecorationThickness, 2)
-	hsg17(h, &cs.ResetStyle.Content, 2)
 	h.steps++
-	writeF(h, float64(cs.ResetStyle.OutlineWidth))
+	h.wu(uint64(cs.ResetStyle.MiscResetStyle.TextOverflow))
 	h.steps++
-	h.wu(uint64(cs.ResetStyle.OutlineStyle))
+	h.wu(uint64(cs.ResetStyle.MiscResetStyle.TextDecorationLine))
+	h.steps++
+	h.wu(uint64(cs.ResetStyle.MiscResetStyle.TextDecorationStyle))
+	hsg2(h, &cs.ResetStyle.MiscResetStyle.TextDecorationThickness, 2)
+	hsg19(h, &cs.ResetStyle.MiscResetStyle.Content, 2)
+	h.steps++
+	writeF(h, float64(cs.ResetStyle.MiscResetStyle.OutlineWidth))
+	h.steps++
+	h.wu(uint64(cs.ResetStyle.MiscResetStyle.OutlineStyle))
+	h.steps++
+	writeF(h, float64(cs.ResetStyle.MiscResetStyle.OutlineOffset))
+	h.steps++
+	h.wu(uint64(cs.ResetStyle.MiscResetStyle.Appearance))
+	h.steps++
+	h.wu(uint64(cs.ResetStyle.MiscResetStyle.UserSelect))
+	h.steps++
+	h.wu(uint64(cs.ResetStyle.MiscResetStyle.BoxDecorationBreak))
 	hsg0(h, &cs.ResetStyle.OutlineColor, 2)
-	h.steps++
-	writeF(h, float64(cs.ResetStyle.OutlineOffset))
 	hsg0(h, &cs.ResetStyle.ColumnRuleColor, 2)
-	h.steps++
-	h.wu(uint64(cs.ResetStyle.Appearance))
-	h.steps++
-	h.wu(uint64(cs.ResetStyle.UserSelect))
 	h.steps++
 	h.wu(uint64(cs.ResetStyle.UnicodeBidi))
 	h.steps++
-	h.wu(uint64(cs.ResetStyle.BoxDecorationBreak))
-	h.steps++
 	writeF(h, float64(cs.ResetStyle.Zoom))
-	hsg18(h, &cs.ResetStyle.RareResetStyle, 2)
-	hsg19(h, &cs.ResetStyle.Extra, 2)
+	hsg20(h, &cs.ResetStyle.RareResetStyle, 2)
+	hsg21(h, &cs.ResetStyle.Extra, 2)
 }
 
 // filtersHashGen is hashReflect(h, reflect.ValueOf(*f), 0).
 func filtersHashGen(h *hasher, f *[]css.FilterFunc) {
-	hsg20(h, f, 0)
+	hsg22(h, f, 0)
 }
 
 func hsg0(h *hasher, v *css.Color, depth int) {
@@ -240,7 +247,7 @@ func hsg1(h *hasher, v *[]css.Shadow, depth int) {
 			h.over = true
 			return
 		}
-		hsg21(h, &(*v)[i], depth+1)
+		hsg23(h, &(*v)[i], depth+1)
 	}
 }
 
@@ -258,10 +265,29 @@ func hsg2(h *hasher, v *css.Length, depth int) {
 	writeF(h, float64(v.Value))
 	h.steps++
 	h.wu(uint64(v.Unit))
-	hsg22(h, &v.Calc, depth+1)
+	hsg24(h, &v.Calc, depth+1)
 }
 
-func hsg3(h *hasher, v *css.CounterStyleRef, depth int) {
+func hsg3(h *hasher, v *css.TextEmphasisStyle, depth int) {
+	h.steps++
+	if depth > reflectMaxDepth || h.steps > reflectBudget {
+		h.over = true
+		return
+	}
+	if depth >= reflectMaxDepth {
+		h.over = true
+		return
+	}
+	h.steps++
+	h.wu(uint64(v.Shape))
+	h.steps++
+	h.wu(uint64(v.Fill))
+	h.steps++
+	h.wu(uint64(len(v.Str)))
+	h.ws(string(v.Str))
+}
+
+func hsg4(h *hasher, v *css.CounterStyleRef, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -291,7 +317,7 @@ func hsg3(h *hasher, v *css.CounterStyleRef, depth int) {
 	}
 }
 
-func hsg4(h *hasher, v *css.Image, depth int) {
+func hsg5(h *hasher, v *css.Image, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -308,22 +334,22 @@ func hsg4(h *hasher, v *css.Image, depth int) {
 	switch x := (*v).(type) {
 	case *css.URLImage:
 		h.ws("*css.URLImage")
-		hsg23(h, &x, depth+1)
+		hsg25(h, &x, depth+1)
 	case *css.LinearGradient:
 		h.ws("*css.LinearGradient")
-		hsg24(h, &x, depth+1)
+		hsg26(h, &x, depth+1)
 	case *css.RadialGradient:
 		h.ws("*css.RadialGradient")
-		hsg25(h, &x, depth+1)
+		hsg27(h, &x, depth+1)
 	case *css.ConicGradient:
 		h.ws("*css.ConicGradient")
-		hsg26(h, &x, depth+1)
+		hsg28(h, &x, depth+1)
 	case *css.ImageSet:
 		h.ws("*css.ImageSet")
-		hsg27(h, &x, depth+1)
+		hsg29(h, &x, depth+1)
 	case *css.ColorImage:
 		h.ws("*css.ColorImage")
-		hsg28(h, &x, depth+1)
+		hsg30(h, &x, depth+1)
 	default:
 		e := reflect.ValueOf(*v)
 		h.ws(e.Type().String())
@@ -331,7 +357,7 @@ func hsg4(h *hasher, v *css.Image, depth int) {
 	}
 }
 
-func hsg5(h *hasher, v *css.AutoColor, depth int) {
+func hsg6(h *hasher, v *css.AutoColor, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -350,7 +376,7 @@ func hsg5(h *hasher, v *css.AutoColor, depth int) {
 	hsg0(h, &v.Color, depth+1)
 }
 
-func hsg6(h *hasher, v *css.ColorScheme, depth int) {
+func hsg7(h *hasher, v *css.ScrollbarColor, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -360,7 +386,27 @@ func hsg6(h *hasher, v *css.ColorScheme, depth int) {
 		h.over = true
 		return
 	}
-	hsg29(h, &v.Schemes, depth+1)
+	hsg0(h, &v.Thumb, depth+1)
+	hsg0(h, &v.Track, depth+1)
+	h.steps++
+	if v.Set {
+		h.wb(1)
+	} else {
+		h.wb(0)
+	}
+}
+
+func hsg8(h *hasher, v *css.ColorScheme, depth int) {
+	h.steps++
+	if depth > reflectMaxDepth || h.steps > reflectBudget {
+		h.over = true
+		return
+	}
+	if depth >= reflectMaxDepth {
+		h.over = true
+		return
+	}
+	hsg31(h, &v.Schemes, depth+1)
 	h.steps++
 	if v.Only {
 		h.wb(1)
@@ -369,7 +415,7 @@ func hsg6(h *hasher, v *css.ColorScheme, depth int) {
 	}
 }
 
-func hsg7(h *hasher, v *css.DynamicRangeLimit, depth int) {
+func hsg9(h *hasher, v *css.DynamicRangeLimit, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -385,7 +431,7 @@ func hsg7(h *hasher, v *css.DynamicRangeLimit, depth int) {
 	writeF(h, float64(v.Constrained))
 }
 
-func hsg8(h *hasher, v *css.Paint, depth int) {
+func hsg10(h *hasher, v *css.Paint, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -409,7 +455,7 @@ func hsg8(h *hasher, v *css.Paint, depth int) {
 	}
 }
 
-func hsg9(h *hasher, v *[]css.Length, depth int) {
+func hsg11(h *hasher, v *[]css.Length, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -436,7 +482,7 @@ func hsg9(h *hasher, v *[]css.Length, depth int) {
 	}
 }
 
-func hsg10(h *hasher, v *css.Radius, depth int) {
+func hsg12(h *hasher, v *css.Radius, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -450,7 +496,7 @@ func hsg10(h *hasher, v *css.Radius, depth int) {
 	hsg2(h, &v.V, depth+1)
 }
 
-func hsg11(h *hasher, v *[]css.Image, depth int) {
+func hsg13(h *hasher, v *[]css.Image, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -473,11 +519,11 @@ func hsg11(h *hasher, v *[]css.Image, depth int) {
 			h.over = true
 			return
 		}
-		hsg4(h, &(*v)[i], depth+1)
+		hsg5(h, &(*v)[i], depth+1)
 	}
 }
 
-func hsg12(h *hasher, v *[]css.BgSize, depth int) {
+func hsg14(h *hasher, v *[]css.BgSize, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -500,11 +546,11 @@ func hsg12(h *hasher, v *[]css.BgSize, depth int) {
 			h.over = true
 			return
 		}
-		hsg30(h, &(*v)[i], depth+1)
+		hsg32(h, &(*v)[i], depth+1)
 	}
 }
 
-func hsg13(h *hasher, v *[]css.BgRepeat, depth int) {
+func hsg15(h *hasher, v *[]css.BgRepeat, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -527,11 +573,11 @@ func hsg13(h *hasher, v *[]css.BgRepeat, depth int) {
 			h.over = true
 			return
 		}
-		hsg31(h, &(*v)[i], depth+1)
+		hsg33(h, &(*v)[i], depth+1)
 	}
 }
 
-func hsg14(h *hasher, v *[]css.BackgroundAttachment, depth int) {
+func hsg16(h *hasher, v *[]css.BackgroundAttachment, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -545,7 +591,7 @@ func hsg14(h *hasher, v *[]css.BackgroundAttachment, depth int) {
 	wsBytes(h, *v)
 }
 
-func hsg15(h *hasher, v *[]css.BoxArea, depth int) {
+func hsg17(h *hasher, v *[]css.BoxArea, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -559,7 +605,7 @@ func hsg15(h *hasher, v *[]css.BoxArea, depth int) {
 	wsBytes(h, *v)
 }
 
-func hsg16(h *hasher, v *[]css.BlendMode, depth int) {
+func hsg18(h *hasher, v *[]css.BlendMode, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -573,7 +619,7 @@ func hsg16(h *hasher, v *[]css.BlendMode, depth int) {
 	wsBytes(h, *v)
 }
 
-func hsg17(h *hasher, v *css.Content, depth int) {
+func hsg19(h *hasher, v *css.Content, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -585,11 +631,11 @@ func hsg17(h *hasher, v *css.Content, depth int) {
 	}
 	h.steps++
 	h.wu(uint64(v.Kind))
-	hsg32(h, &v.Items, depth+1)
-	hsg32(h, &v.Alt, depth+1)
+	hsg34(h, &v.Items, depth+1)
+	hsg34(h, &v.Alt, depth+1)
 }
 
-func hsg18(h *hasher, v **css.RareResetStyle, depth int) {
+func hsg20(h *hasher, v **css.RareResetStyle, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -603,10 +649,10 @@ func hsg18(h *hasher, v **css.RareResetStyle, depth int) {
 		h.over = true
 		return
 	}
-	hsg33(h, &(**v), depth+1)
+	hsg35(h, &(**v), depth+1)
 }
 
-func hsg19(h *hasher, v *css.ExtraProps, depth int) {
+func hsg21(h *hasher, v *css.ExtraProps, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -633,7 +679,7 @@ func hsg19(h *hasher, v *css.ExtraProps, depth int) {
 	}
 }
 
-func hsg20(h *hasher, v *[]css.FilterFunc, depth int) {
+func hsg22(h *hasher, v *[]css.FilterFunc, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -656,11 +702,11 @@ func hsg20(h *hasher, v *[]css.FilterFunc, depth int) {
 			h.over = true
 			return
 		}
-		hsg34(h, &(*v)[i], depth+1)
+		hsg36(h, &(*v)[i], depth+1)
 	}
 }
 
-func hsg21(h *hasher, v *css.Shadow, depth int) {
+func hsg23(h *hasher, v *css.Shadow, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -687,41 +733,7 @@ func hsg21(h *hasher, v *css.Shadow, depth int) {
 	}
 }
 
-func hsg22(h *hasher, v **css.CalcNode, depth int) {
-	h.steps++
-	if depth > reflectMaxDepth || h.steps > reflectBudget {
-		h.over = true
-		return
-	}
-	if *v == nil {
-		h.wb(0xfd)
-		return
-	}
-	if depth >= reflectMaxDepth {
-		h.over = true
-		return
-	}
-	hsg35(h, &(**v), depth+1)
-}
-
-func hsg23(h *hasher, v **css.URLImage, depth int) {
-	h.steps++
-	if depth > reflectMaxDepth || h.steps > reflectBudget {
-		h.over = true
-		return
-	}
-	if *v == nil {
-		h.wb(0xfd)
-		return
-	}
-	if depth >= reflectMaxDepth {
-		h.over = true
-		return
-	}
-	hsg36(h, &(**v), depth+1)
-}
-
-func hsg24(h *hasher, v **css.LinearGradient, depth int) {
+func hsg24(h *hasher, v **css.CalcNode, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -738,7 +750,7 @@ func hsg24(h *hasher, v **css.LinearGradient, depth int) {
 	hsg37(h, &(**v), depth+1)
 }
 
-func hsg25(h *hasher, v **css.RadialGradient, depth int) {
+func hsg25(h *hasher, v **css.URLImage, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -755,7 +767,7 @@ func hsg25(h *hasher, v **css.RadialGradient, depth int) {
 	hsg38(h, &(**v), depth+1)
 }
 
-func hsg26(h *hasher, v **css.ConicGradient, depth int) {
+func hsg26(h *hasher, v **css.LinearGradient, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -772,7 +784,7 @@ func hsg26(h *hasher, v **css.ConicGradient, depth int) {
 	hsg39(h, &(**v), depth+1)
 }
 
-func hsg27(h *hasher, v **css.ImageSet, depth int) {
+func hsg27(h *hasher, v **css.RadialGradient, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -789,7 +801,7 @@ func hsg27(h *hasher, v **css.ImageSet, depth int) {
 	hsg40(h, &(**v), depth+1)
 }
 
-func hsg28(h *hasher, v **css.ColorImage, depth int) {
+func hsg28(h *hasher, v **css.ConicGradient, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -806,7 +818,41 @@ func hsg28(h *hasher, v **css.ColorImage, depth int) {
 	hsg41(h, &(**v), depth+1)
 }
 
-func hsg29(h *hasher, v *[]string, depth int) {
+func hsg29(h *hasher, v **css.ImageSet, depth int) {
+	h.steps++
+	if depth > reflectMaxDepth || h.steps > reflectBudget {
+		h.over = true
+		return
+	}
+	if *v == nil {
+		h.wb(0xfd)
+		return
+	}
+	if depth >= reflectMaxDepth {
+		h.over = true
+		return
+	}
+	hsg42(h, &(**v), depth+1)
+}
+
+func hsg30(h *hasher, v **css.ColorImage, depth int) {
+	h.steps++
+	if depth > reflectMaxDepth || h.steps > reflectBudget {
+		h.over = true
+		return
+	}
+	if *v == nil {
+		h.wb(0xfd)
+		return
+	}
+	if depth >= reflectMaxDepth {
+		h.over = true
+		return
+	}
+	hsg43(h, &(**v), depth+1)
+}
+
+func hsg31(h *hasher, v *[]string, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -835,7 +881,7 @@ func hsg29(h *hasher, v *[]string, depth int) {
 	}
 }
 
-func hsg30(h *hasher, v *css.BgSize, depth int) {
+func hsg32(h *hasher, v *css.BgSize, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -851,7 +897,7 @@ func hsg30(h *hasher, v *css.BgSize, depth int) {
 	hsg2(h, &v.H, depth+1)
 }
 
-func hsg31(h *hasher, v *css.BgRepeat, depth int) {
+func hsg33(h *hasher, v *css.BgRepeat, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -867,7 +913,7 @@ func hsg31(h *hasher, v *css.BgRepeat, depth int) {
 	h.wu(uint64(v.Y))
 }
 
-func hsg32(h *hasher, v *[]css.ContentItem, depth int) {
+func hsg34(h *hasher, v *[]css.ContentItem, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -890,11 +936,11 @@ func hsg32(h *hasher, v *[]css.ContentItem, depth int) {
 			h.over = true
 			return
 		}
-		hsg42(h, &(*v)[i], depth+1)
+		hsg44(h, &(*v)[i], depth+1)
 	}
 }
 
-func hsg33(h *hasher, v *css.RareResetStyle, depth int) {
+func hsg35(h *hasher, v *css.RareResetStyle, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -904,17 +950,17 @@ func hsg33(h *hasher, v *css.RareResetStyle, depth int) {
 		h.over = true
 		return
 	}
-	hsg4(h, &v.BorderImageSource, depth+1)
-	hsg43(h, &v.BorderImageSlice, depth+1)
+	hsg5(h, &v.BorderImageSource, depth+1)
+	hsg45(h, &v.BorderImageSlice, depth+1)
 	h.steps++
 	if v.BorderImageFill {
 		h.wb(1)
 	} else {
 		h.wb(0)
 	}
-	hsg43(h, &v.BorderImageWidth, depth+1)
-	hsg43(h, &v.BorderImageOutset, depth+1)
-	hsg44(h, &v.BorderImageRepeat, depth+1)
+	hsg45(h, &v.BorderImageWidth, depth+1)
+	hsg45(h, &v.BorderImageOutset, depth+1)
+	hsg46(h, &v.BorderImageRepeat, depth+1)
 	hsg2(h, &v.ScrollMarginTop, depth+1)
 	hsg2(h, &v.ScrollMarginRight, depth+1)
 	hsg2(h, &v.ScrollMarginBottom, depth+1)
@@ -923,68 +969,68 @@ func hsg33(h *hasher, v *css.RareResetStyle, depth int) {
 	hsg2(h, &v.ScrollPaddingRight, depth+1)
 	hsg2(h, &v.ScrollPaddingBottom, depth+1)
 	hsg2(h, &v.ScrollPaddingLeft, depth+1)
-	hsg45(h, &v.Transform, depth+1)
-	hsg46(h, &v.TransformOrigin, depth+1)
+	hsg47(h, &v.Transform, depth+1)
+	hsg48(h, &v.TransformOrigin, depth+1)
 	h.steps++
 	h.wu(uint64(v.TransformBox))
 	h.steps++
 	h.wu(uint64(v.TransformStyle))
-	hsg47(h, &v.Translate, depth+1)
-	hsg48(h, &v.Rotate, depth+1)
-	hsg49(h, &v.Scale, depth+1)
+	hsg49(h, &v.Translate, depth+1)
+	hsg50(h, &v.Rotate, depth+1)
+	hsg51(h, &v.Scale, depth+1)
 	hsg2(h, &v.Perspective, depth+1)
-	hsg50(h, &v.PerspectiveOrigin, depth+1)
+	hsg52(h, &v.PerspectiveOrigin, depth+1)
 	h.steps++
 	h.wu(uint64(v.BackfaceVisibility))
 	hsg1(h, &v.BoxShadow, depth+1)
-	hsg51(h, &v.GridTemplateColumns, depth+1)
-	hsg51(h, &v.GridTemplateRows, depth+1)
-	hsg52(h, &v.GridTemplateAreas, depth+1)
-	hsg53(h, &v.GridAutoColumns, depth+1)
-	hsg53(h, &v.GridAutoRows, depth+1)
-	hsg54(h, &v.GridAutoFlow, depth+1)
-	hsg55(h, &v.GridRowStart, depth+1)
-	hsg55(h, &v.GridRowEnd, depth+1)
-	hsg55(h, &v.GridColumnStart, depth+1)
-	hsg55(h, &v.GridColumnEnd, depth+1)
-	hsg56(h, &v.CounterSet, depth+1)
-	hsg20(h, &v.Filter, depth+1)
-	hsg20(h, &v.BackdropFilter, depth+1)
-	hsg57(h, &v.Clip, depth+1)
-	hsg58(h, &v.ClipPath, depth+1)
-	hsg58(h, &v.ShapeOutside, depth+1)
+	hsg53(h, &v.GridTemplateColumns, depth+1)
+	hsg53(h, &v.GridTemplateRows, depth+1)
+	hsg54(h, &v.GridTemplateAreas, depth+1)
+	hsg55(h, &v.GridAutoColumns, depth+1)
+	hsg55(h, &v.GridAutoRows, depth+1)
+	hsg56(h, &v.GridAutoFlow, depth+1)
+	hsg57(h, &v.GridRowStart, depth+1)
+	hsg57(h, &v.GridRowEnd, depth+1)
+	hsg57(h, &v.GridColumnStart, depth+1)
+	hsg57(h, &v.GridColumnEnd, depth+1)
+	hsg58(h, &v.CounterSet, depth+1)
+	hsg22(h, &v.Filter, depth+1)
+	hsg22(h, &v.BackdropFilter, depth+1)
+	hsg59(h, &v.Clip, depth+1)
+	hsg60(h, &v.ClipPath, depth+1)
+	hsg60(h, &v.ShapeOutside, depth+1)
 	hsg2(h, &v.ShapeMargin, depth+1)
-	hsg11(h, &v.MaskImage, depth+1)
-	hsg59(h, &v.MaskMode, depth+1)
-	hsg13(h, &v.MaskRepeat, depth+1)
-	hsg9(h, &v.MaskPositionX, depth+1)
-	hsg9(h, &v.MaskPositionY, depth+1)
-	hsg12(h, &v.MaskSize, depth+1)
-	hsg15(h, &v.MaskClip, depth+1)
-	hsg15(h, &v.MaskOrigin, depth+1)
-	hsg60(h, &v.MaskComposite, depth+1)
+	hsg13(h, &v.MaskImage, depth+1)
+	hsg61(h, &v.MaskMode, depth+1)
+	hsg15(h, &v.MaskRepeat, depth+1)
+	hsg11(h, &v.MaskPositionX, depth+1)
+	hsg11(h, &v.MaskPositionY, depth+1)
+	hsg14(h, &v.MaskSize, depth+1)
+	hsg17(h, &v.MaskClip, depth+1)
+	hsg17(h, &v.MaskOrigin, depth+1)
+	hsg62(h, &v.MaskComposite, depth+1)
 	h.steps++
 	h.wu(uint64(v.MixBlendMode))
 	h.steps++
 	h.wu(uint64(v.Isolation))
-	hsg29(h, &v.AnimationName, depth+1)
-	hsg61(h, &v.AnimationDuration, depth+1)
-	hsg62(h, &v.AnimationTimingFunction, depth+1)
-	hsg61(h, &v.AnimationDelay, depth+1)
-	hsg61(h, &v.AnimationIterationCount, depth+1)
-	hsg63(h, &v.AnimationDirection, depth+1)
-	hsg64(h, &v.AnimationFillMode, depth+1)
-	hsg65(h, &v.AnimationPlayState, depth+1)
-	hsg66(h, &v.AnimationComposition, depth+1)
-	hsg67(h, &v.WillChange, depth+1)
+	hsg31(h, &v.AnimationName, depth+1)
+	hsg63(h, &v.AnimationDuration, depth+1)
+	hsg64(h, &v.AnimationTimingFunction, depth+1)
+	hsg63(h, &v.AnimationDelay, depth+1)
+	hsg63(h, &v.AnimationIterationCount, depth+1)
+	hsg65(h, &v.AnimationDirection, depth+1)
+	hsg66(h, &v.AnimationFillMode, depth+1)
+	hsg67(h, &v.AnimationPlayState, depth+1)
+	hsg68(h, &v.AnimationComposition, depth+1)
+	hsg69(h, &v.WillChange, depth+1)
 	h.steps++
 	h.wu(uint64(v.Contain))
 	h.steps++
 	h.wu(uint64(v.ContentVisibility))
 	h.steps++
 	h.wu(uint64(v.ContainerType))
-	hsg29(h, &v.ContainerName, depth+1)
-	hsg68(h, &v.ColumnCount, depth+1)
+	hsg31(h, &v.ContainerName, depth+1)
+	hsg70(h, &v.ColumnCount, depth+1)
 	hsg2(h, &v.ColumnWidth, depth+1)
 	h.steps++
 	writeF(h, float64(v.ColumnRuleWidth))
@@ -996,7 +1042,7 @@ func hsg33(h *hasher, v *css.RareResetStyle, depth int) {
 	h.wu(uint64(v.ColumnSpan))
 	h.steps++
 	h.wu(uint64(v.ObjectFit))
-	hsg50(h, &v.ObjectPosition, depth+1)
+	hsg52(h, &v.ObjectPosition, depth+1)
 	h.steps++
 	h.wu(uint64(v.Resize))
 	h.steps++
@@ -1010,8 +1056,8 @@ func hsg33(h *hasher, v *css.RareResetStyle, depth int) {
 	h.wu(uint64(v.OverscrollBehaviorY))
 	h.steps++
 	h.wu(uint64(v.ScrollbarWidth))
-	hsg69(h, &v.AspectRatio, depth+1)
-	hsg68(h, &v.LineClamp, depth+1)
+	hsg71(h, &v.AspectRatio, depth+1)
+	hsg70(h, &v.LineClamp, depth+1)
 	hsg0(h, &v.StopColor, depth+1)
 	h.steps++
 	writeF(h, float64(v.StopOpacity))
@@ -1036,18 +1082,18 @@ func hsg33(h *hasher, v *css.RareResetStyle, depth int) {
 	h.steps++
 	h.wu(uint64(len(v.D)))
 	h.ws(string(v.D))
-	hsg29(h, &v.AnchorName, depth+1)
-	hsg29(h, &v.AnchorScope, depth+1)
-	hsg70(h, &v.PositionAnchor, depth+1)
-	hsg71(h, &v.PositionArea, depth+1)
-	hsg72(h, &v.PositionTryFallbacks, depth+1)
+	hsg31(h, &v.AnchorName, depth+1)
+	hsg31(h, &v.AnchorScope, depth+1)
+	hsg72(h, &v.PositionAnchor, depth+1)
+	hsg73(h, &v.PositionArea, depth+1)
+	hsg74(h, &v.PositionTryFallbacks, depth+1)
 	h.steps++
 	h.wu(uint64(v.PositionTryOrder))
 	h.steps++
 	h.wu(uint64(v.PositionVisibility))
 }
 
-func hsg34(h *hasher, v *css.FilterFunc, depth int) {
+func hsg36(h *hasher, v *css.FilterFunc, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1061,13 +1107,13 @@ func hsg34(h *hasher, v *css.FilterFunc, depth int) {
 	h.wu(uint64(v.Kind))
 	h.steps++
 	writeF(h, float64(v.Amount))
-	hsg21(h, &v.Shadow, depth+1)
+	hsg23(h, &v.Shadow, depth+1)
 	h.steps++
 	h.wu(uint64(len(v.URL)))
 	h.ws(string(v.URL))
 }
 
-func hsg35(h *hasher, v *css.CalcNode, depth int) {
+func hsg37(h *hasher, v *css.CalcNode, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1085,13 +1131,13 @@ func hsg35(h *hasher, v *css.CalcNode, depth int) {
 	h.wu(uint64(v.Unit))
 	h.steps++
 	h.wu(uint64(int64(v.Mode)))
-	hsg73(h, &v.Args, depth+1)
+	hsg75(h, &v.Args, depth+1)
 	h.steps++
 	h.wu(uint64(len(v.Name)))
 	h.ws(string(v.Name))
 }
 
-func hsg36(h *hasher, v *css.URLImage, depth int) {
+func hsg38(h *hasher, v *css.URLImage, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1106,7 +1152,7 @@ func hsg36(h *hasher, v *css.URLImage, depth int) {
 	h.ws(string(v.URL))
 }
 
-func hsg37(h *hasher, v *css.LinearGradient, depth int) {
+func hsg39(h *hasher, v *css.LinearGradient, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1134,7 +1180,7 @@ func hsg37(h *hasher, v *css.LinearGradient, depth int) {
 	h.wu(uint64(int64(v.CornerX)))
 	h.steps++
 	h.wu(uint64(int64(v.CornerY)))
-	hsg74(h, &v.Stops, depth+1)
+	hsg76(h, &v.Stops, depth+1)
 	h.steps++
 	h.wu(uint64(len(v.Space)))
 	h.ws(string(v.Space))
@@ -1143,7 +1189,7 @@ func hsg37(h *hasher, v *css.LinearGradient, depth int) {
 	h.ws(string(v.Hue))
 }
 
-func hsg38(h *hasher, v *css.RadialGradient, depth int) {
+func hsg40(h *hasher, v *css.RadialGradient, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1165,8 +1211,8 @@ func hsg38(h *hasher, v *css.RadialGradient, depth int) {
 	h.wu(uint64(v.Extent))
 	hsg2(h, &v.RX, depth+1)
 	hsg2(h, &v.RY, depth+1)
-	hsg50(h, &v.Position, depth+1)
-	hsg74(h, &v.Stops, depth+1)
+	hsg52(h, &v.Position, depth+1)
+	hsg76(h, &v.Stops, depth+1)
 	h.steps++
 	h.wu(uint64(len(v.Space)))
 	h.ws(string(v.Space))
@@ -1175,7 +1221,7 @@ func hsg38(h *hasher, v *css.RadialGradient, depth int) {
 	h.ws(string(v.Hue))
 }
 
-func hsg39(h *hasher, v *css.ConicGradient, depth int) {
+func hsg41(h *hasher, v *css.ConicGradient, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1193,8 +1239,8 @@ func hsg39(h *hasher, v *css.ConicGradient, depth int) {
 	}
 	h.steps++
 	writeF(h, float64(v.From))
-	hsg50(h, &v.Position, depth+1)
-	hsg74(h, &v.Stops, depth+1)
+	hsg52(h, &v.Position, depth+1)
+	hsg76(h, &v.Stops, depth+1)
 	h.steps++
 	h.wu(uint64(len(v.Space)))
 	h.ws(string(v.Space))
@@ -1203,7 +1249,7 @@ func hsg39(h *hasher, v *css.ConicGradient, depth int) {
 	h.ws(string(v.Hue))
 }
 
-func hsg40(h *hasher, v *css.ImageSet, depth int) {
+func hsg42(h *hasher, v *css.ImageSet, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1213,10 +1259,10 @@ func hsg40(h *hasher, v *css.ImageSet, depth int) {
 		h.over = true
 		return
 	}
-	hsg75(h, &v.Options, depth+1)
+	hsg77(h, &v.Options, depth+1)
 }
 
-func hsg41(h *hasher, v *css.ColorImage, depth int) {
+func hsg43(h *hasher, v *css.ColorImage, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1229,7 +1275,7 @@ func hsg41(h *hasher, v *css.ColorImage, depth int) {
 	hsg0(h, &v.Color, depth+1)
 }
 
-func hsg42(h *hasher, v *css.ContentItem, depth int) {
+func hsg44(h *hasher, v *css.ContentItem, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1247,8 +1293,8 @@ func hsg42(h *hasher, v *css.ContentItem, depth int) {
 	h.steps++
 	h.wu(uint64(len(v.Name)))
 	h.ws(string(v.Name))
-	hsg3(h, &v.Style, depth+1)
-	hsg4(h, &v.Image, depth+1)
+	hsg4(h, &v.Style, depth+1)
+	hsg5(h, &v.Image, depth+1)
 	h.steps++
 	h.wu(uint64(len(v.AttrValue)))
 	h.ws(string(v.AttrValue))
@@ -1260,7 +1306,7 @@ func hsg42(h *hasher, v *css.ContentItem, depth int) {
 	}
 }
 
-func hsg43(h *hasher, v *[4]css.Length, depth int) {
+func hsg45(h *hasher, v *[4]css.Length, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1275,7 +1321,7 @@ func hsg43(h *hasher, v *[4]css.Length, depth int) {
 	}
 }
 
-func hsg44(h *hasher, v *[2]css.BorderImageRepeat, depth int) {
+func hsg46(h *hasher, v *[2]css.BorderImageRepeat, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1291,7 +1337,7 @@ func hsg44(h *hasher, v *[2]css.BorderImageRepeat, depth int) {
 	}
 }
 
-func hsg45(h *hasher, v *css.TransformList, depth int) {
+func hsg47(h *hasher, v *css.TransformList, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1314,11 +1360,11 @@ func hsg45(h *hasher, v *css.TransformList, depth int) {
 			h.over = true
 			return
 		}
-		hsg76(h, &(*v)[i], depth+1)
+		hsg78(h, &(*v)[i], depth+1)
 	}
 }
 
-func hsg46(h *hasher, v *css.TransformOrigin, depth int) {
+func hsg48(h *hasher, v *css.TransformOrigin, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1334,7 +1380,7 @@ func hsg46(h *hasher, v *css.TransformOrigin, depth int) {
 	writeF(h, float64(v.Z))
 }
 
-func hsg47(h *hasher, v *css.Translate, depth int) {
+func hsg49(h *hasher, v *css.Translate, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1356,7 +1402,7 @@ func hsg47(h *hasher, v *css.Translate, depth int) {
 	writeF(h, float64(v.Z))
 }
 
-func hsg48(h *hasher, v *css.Rotate, depth int) {
+func hsg50(h *hasher, v *css.Rotate, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1382,7 +1428,7 @@ func hsg48(h *hasher, v *css.Rotate, depth int) {
 	writeF(h, float64(v.Angle))
 }
 
-func hsg49(h *hasher, v *css.Scale, depth int) {
+func hsg51(h *hasher, v *css.Scale, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1406,7 +1452,7 @@ func hsg49(h *hasher, v *css.Scale, depth int) {
 	writeF(h, float64(v.Z))
 }
 
-func hsg50(h *hasher, v *css.Position2D, depth int) {
+func hsg52(h *hasher, v *css.Position2D, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1420,7 +1466,7 @@ func hsg50(h *hasher, v *css.Position2D, depth int) {
 	hsg2(h, &v.Y, depth+1)
 }
 
-func hsg51(h *hasher, v *css.GridTrackList, depth int) {
+func hsg53(h *hasher, v *css.GridTrackList, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1448,11 +1494,11 @@ func hsg51(h *hasher, v *css.GridTrackList, depth int) {
 	} else {
 		h.wb(0)
 	}
-	hsg77(h, &v.Entries, depth+1)
-	hsg29(h, &v.TrailingNames, depth+1)
+	hsg79(h, &v.Entries, depth+1)
+	hsg31(h, &v.TrailingNames, depth+1)
 }
 
-func hsg52(h *hasher, v *css.GridTemplateAreas, depth int) {
+func hsg54(h *hasher, v *css.GridTemplateAreas, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1468,7 +1514,7 @@ func hsg52(h *hasher, v *css.GridTemplateAreas, depth int) {
 	} else {
 		h.wb(0)
 	}
-	hsg29(h, &v.Rows, depth+1)
+	hsg31(h, &v.Rows, depth+1)
 	h.steps++
 	h.wu(uint64(int64(v.NumRows)))
 	h.steps++
@@ -1476,7 +1522,7 @@ func hsg52(h *hasher, v *css.GridTemplateAreas, depth int) {
 	h.steps++
 }
 
-func hsg53(h *hasher, v *[]css.TrackSize, depth int) {
+func hsg55(h *hasher, v *[]css.TrackSize, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1499,11 +1545,11 @@ func hsg53(h *hasher, v *[]css.TrackSize, depth int) {
 			h.over = true
 			return
 		}
-		hsg78(h, &(*v)[i], depth+1)
+		hsg80(h, &(*v)[i], depth+1)
 	}
 }
 
-func hsg54(h *hasher, v *css.GridAutoFlow, depth int) {
+func hsg56(h *hasher, v *css.GridAutoFlow, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1527,7 +1573,7 @@ func hsg54(h *hasher, v *css.GridAutoFlow, depth int) {
 	}
 }
 
-func hsg55(h *hasher, v *css.GridLine, depth int) {
+func hsg57(h *hasher, v *css.GridLine, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1556,7 +1602,7 @@ func hsg55(h *hasher, v *css.GridLine, depth int) {
 	h.ws(string(v.Name))
 }
 
-func hsg56(h *hasher, v *[]css.CounterOp, depth int) {
+func hsg58(h *hasher, v *[]css.CounterOp, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1579,11 +1625,11 @@ func hsg56(h *hasher, v *[]css.CounterOp, depth int) {
 			h.over = true
 			return
 		}
-		hsg79(h, &(*v)[i], depth+1)
+		hsg81(h, &(*v)[i], depth+1)
 	}
 }
 
-func hsg57(h *hasher, v *css.ClipRect, depth int) {
+func hsg59(h *hasher, v *css.ClipRect, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1605,7 +1651,7 @@ func hsg57(h *hasher, v *css.ClipRect, depth int) {
 	hsg2(h, &v.Left, depth+1)
 }
 
-func hsg58(h *hasher, v *css.BasicShape, depth int) {
+func hsg60(h *hasher, v *css.BasicShape, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1620,10 +1666,10 @@ func hsg58(h *hasher, v *css.BasicShape, depth int) {
 	h.steps++
 	h.wu(uint64(len(v.URL)))
 	h.ws(string(v.URL))
-	hsg9(h, &v.Args, depth+1)
-	hsg80(h, &v.Radii, depth+1)
-	hsg50(h, &v.Center, depth+1)
-	hsg9(h, &v.Points, depth+1)
+	hsg11(h, &v.Args, depth+1)
+	hsg82(h, &v.Radii, depth+1)
+	hsg52(h, &v.Center, depth+1)
+	hsg11(h, &v.Points, depth+1)
 	h.steps++
 	h.wu(uint64(len(v.Path)))
 	h.ws(string(v.Path))
@@ -1639,7 +1685,7 @@ func hsg58(h *hasher, v *css.BasicShape, depth int) {
 	}
 }
 
-func hsg59(h *hasher, v *[]css.MaskMode, depth int) {
+func hsg61(h *hasher, v *[]css.MaskMode, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1653,7 +1699,7 @@ func hsg59(h *hasher, v *[]css.MaskMode, depth int) {
 	wsBytes(h, *v)
 }
 
-func hsg60(h *hasher, v *[]css.CompositeOp, depth int) {
+func hsg62(h *hasher, v *[]css.CompositeOp, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1667,7 +1713,7 @@ func hsg60(h *hasher, v *[]css.CompositeOp, depth int) {
 	wsBytes(h, *v)
 }
 
-func hsg61(h *hasher, v *[]float64, depth int) {
+func hsg63(h *hasher, v *[]float64, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1695,7 +1741,7 @@ func hsg61(h *hasher, v *[]float64, depth int) {
 	}
 }
 
-func hsg62(h *hasher, v *[]css.TimingFunction, depth int) {
+func hsg64(h *hasher, v *[]css.TimingFunction, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1718,11 +1764,11 @@ func hsg62(h *hasher, v *[]css.TimingFunction, depth int) {
 			h.over = true
 			return
 		}
-		hsg81(h, &(*v)[i], depth+1)
+		hsg83(h, &(*v)[i], depth+1)
 	}
 }
 
-func hsg63(h *hasher, v *[]css.AnimationDirection, depth int) {
+func hsg65(h *hasher, v *[]css.AnimationDirection, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1736,7 +1782,7 @@ func hsg63(h *hasher, v *[]css.AnimationDirection, depth int) {
 	wsBytes(h, *v)
 }
 
-func hsg64(h *hasher, v *[]css.AnimationFillMode, depth int) {
+func hsg66(h *hasher, v *[]css.AnimationFillMode, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1750,7 +1796,7 @@ func hsg64(h *hasher, v *[]css.AnimationFillMode, depth int) {
 	wsBytes(h, *v)
 }
 
-func hsg65(h *hasher, v *[]css.AnimationPlayState, depth int) {
+func hsg67(h *hasher, v *[]css.AnimationPlayState, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1764,7 +1810,7 @@ func hsg65(h *hasher, v *[]css.AnimationPlayState, depth int) {
 	wsBytes(h, *v)
 }
 
-func hsg66(h *hasher, v *[]css.CompositeOperation, depth int) {
+func hsg68(h *hasher, v *[]css.CompositeOperation, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1778,7 +1824,7 @@ func hsg66(h *hasher, v *[]css.CompositeOperation, depth int) {
 	wsBytes(h, *v)
 }
 
-func hsg67(h *hasher, v *css.WillChange, depth int) {
+func hsg69(h *hasher, v *css.WillChange, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1807,7 +1853,7 @@ func hsg67(h *hasher, v *css.WillChange, depth int) {
 	}
 }
 
-func hsg68(h *hasher, v *css.IntOrAuto, depth int) {
+func hsg70(h *hasher, v *css.IntOrAuto, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1827,7 +1873,7 @@ func hsg68(h *hasher, v *css.IntOrAuto, depth int) {
 	h.wu(uint64(int64(v.Value)))
 }
 
-func hsg69(h *hasher, v *css.AspectRatio, depth int) {
+func hsg71(h *hasher, v *css.AspectRatio, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1851,7 +1897,7 @@ func hsg69(h *hasher, v *css.AspectRatio, depth int) {
 	writeF(h, float64(v.H))
 }
 
-func hsg70(h *hasher, v *css.PositionAnchor, depth int) {
+func hsg72(h *hasher, v *css.PositionAnchor, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1868,7 +1914,7 @@ func hsg70(h *hasher, v *css.PositionAnchor, depth int) {
 	h.ws(string(v.Name))
 }
 
-func hsg71(h *hasher, v *css.PositionArea, depth int) {
+func hsg73(h *hasher, v *css.PositionArea, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1884,88 +1930,7 @@ func hsg71(h *hasher, v *css.PositionArea, depth int) {
 	h.wu(uint64(v.B))
 }
 
-func hsg72(h *hasher, v *[]css.PositionTryOption, depth int) {
-	h.steps++
-	if depth > reflectMaxDepth || h.steps > reflectBudget {
-		h.over = true
-		return
-	}
-	if *v == nil {
-		h.wb(0xfe)
-		return
-	}
-	h.wu(uint64(len(*v)))
-	if len(*v) == 0 {
-		return
-	}
-	if depth >= reflectMaxDepth {
-		h.over = true
-		return
-	}
-	for i := range *v {
-		if h.steps > reflectBudget {
-			h.over = true
-			return
-		}
-		hsg82(h, &(*v)[i], depth+1)
-	}
-}
-
-func hsg73(h *hasher, v *[]*css.CalcNode, depth int) {
-	h.steps++
-	if depth > reflectMaxDepth || h.steps > reflectBudget {
-		h.over = true
-		return
-	}
-	if *v == nil {
-		h.wb(0xfe)
-		return
-	}
-	h.wu(uint64(len(*v)))
-	if len(*v) == 0 {
-		return
-	}
-	if depth >= reflectMaxDepth {
-		h.over = true
-		return
-	}
-	for i := range *v {
-		if h.steps > reflectBudget {
-			h.over = true
-			return
-		}
-		hsg22(h, &(*v)[i], depth+1)
-	}
-}
-
-func hsg74(h *hasher, v *[]css.ColorStop, depth int) {
-	h.steps++
-	if depth > reflectMaxDepth || h.steps > reflectBudget {
-		h.over = true
-		return
-	}
-	if *v == nil {
-		h.wb(0xfe)
-		return
-	}
-	h.wu(uint64(len(*v)))
-	if len(*v) == 0 {
-		return
-	}
-	if depth >= reflectMaxDepth {
-		h.over = true
-		return
-	}
-	for i := range *v {
-		if h.steps > reflectBudget {
-			h.over = true
-			return
-		}
-		hsg83(h, &(*v)[i], depth+1)
-	}
-}
-
-func hsg75(h *hasher, v *[]css.ImageSetOption, depth int) {
+func hsg74(h *hasher, v *[]css.PositionTryOption, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -1992,24 +1957,7 @@ func hsg75(h *hasher, v *[]css.ImageSetOption, depth int) {
 	}
 }
 
-func hsg76(h *hasher, v *css.TransformFunc, depth int) {
-	h.steps++
-	if depth > reflectMaxDepth || h.steps > reflectBudget {
-		h.over = true
-		return
-	}
-	if depth >= reflectMaxDepth {
-		h.over = true
-		return
-	}
-	h.steps++
-	h.wu(uint64(v.Kind))
-	hsg85(h, &v.L, depth+1)
-	hsg61(h, &v.N, depth+1)
-	hsg86(h, &v.Interp, depth+1)
-}
-
-func hsg77(h *hasher, v *[]css.GridTrackEntry, depth int) {
+func hsg75(h *hasher, v *[]*css.CalcNode, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -2032,11 +1980,109 @@ func hsg77(h *hasher, v *[]css.GridTrackEntry, depth int) {
 			h.over = true
 			return
 		}
-		hsg87(h, &(*v)[i], depth+1)
+		hsg24(h, &(*v)[i], depth+1)
 	}
 }
 
-func hsg78(h *hasher, v *css.TrackSize, depth int) {
+func hsg76(h *hasher, v *[]css.ColorStop, depth int) {
+	h.steps++
+	if depth > reflectMaxDepth || h.steps > reflectBudget {
+		h.over = true
+		return
+	}
+	if *v == nil {
+		h.wb(0xfe)
+		return
+	}
+	h.wu(uint64(len(*v)))
+	if len(*v) == 0 {
+		return
+	}
+	if depth >= reflectMaxDepth {
+		h.over = true
+		return
+	}
+	for i := range *v {
+		if h.steps > reflectBudget {
+			h.over = true
+			return
+		}
+		hsg85(h, &(*v)[i], depth+1)
+	}
+}
+
+func hsg77(h *hasher, v *[]css.ImageSetOption, depth int) {
+	h.steps++
+	if depth > reflectMaxDepth || h.steps > reflectBudget {
+		h.over = true
+		return
+	}
+	if *v == nil {
+		h.wb(0xfe)
+		return
+	}
+	h.wu(uint64(len(*v)))
+	if len(*v) == 0 {
+		return
+	}
+	if depth >= reflectMaxDepth {
+		h.over = true
+		return
+	}
+	for i := range *v {
+		if h.steps > reflectBudget {
+			h.over = true
+			return
+		}
+		hsg86(h, &(*v)[i], depth+1)
+	}
+}
+
+func hsg78(h *hasher, v *css.TransformFunc, depth int) {
+	h.steps++
+	if depth > reflectMaxDepth || h.steps > reflectBudget {
+		h.over = true
+		return
+	}
+	if depth >= reflectMaxDepth {
+		h.over = true
+		return
+	}
+	h.steps++
+	h.wu(uint64(v.Kind))
+	hsg87(h, &v.L, depth+1)
+	hsg63(h, &v.N, depth+1)
+	hsg88(h, &v.Interp, depth+1)
+}
+
+func hsg79(h *hasher, v *[]css.GridTrackEntry, depth int) {
+	h.steps++
+	if depth > reflectMaxDepth || h.steps > reflectBudget {
+		h.over = true
+		return
+	}
+	if *v == nil {
+		h.wb(0xfe)
+		return
+	}
+	h.wu(uint64(len(*v)))
+	if len(*v) == 0 {
+		return
+	}
+	if depth >= reflectMaxDepth {
+		h.over = true
+		return
+	}
+	for i := range *v {
+		if h.steps > reflectBudget {
+			h.over = true
+			return
+		}
+		hsg89(h, &(*v)[i], depth+1)
+	}
+}
+
+func hsg80(h *hasher, v *css.TrackSize, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -2052,7 +2098,7 @@ func hsg78(h *hasher, v *css.TrackSize, depth int) {
 	hsg2(h, &v.Max, depth+1)
 }
 
-func hsg79(h *hasher, v *css.CounterOp, depth int) {
+func hsg81(h *hasher, v *css.CounterOp, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -2081,7 +2127,7 @@ func hsg79(h *hasher, v *css.CounterOp, depth int) {
 	}
 }
 
-func hsg80(h *hasher, v *[4]css.Radius, depth int) {
+func hsg82(h *hasher, v *[4]css.Radius, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -2092,11 +2138,11 @@ func hsg80(h *hasher, v *[4]css.Radius, depth int) {
 		return
 	}
 	for i := range v {
-		hsg10(h, &v[i], depth+1)
+		hsg12(h, &v[i], depth+1)
 	}
 }
 
-func hsg81(h *hasher, v *css.TimingFunction, depth int) {
+func hsg83(h *hasher, v *css.TimingFunction, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -2120,7 +2166,7 @@ func hsg81(h *hasher, v *css.TimingFunction, depth int) {
 	h.wu(uint64(int64(v.Steps)))
 	h.steps++
 	h.wu(uint64(int64(v.StepPos)))
-	hsg88(h, &v.Points, depth+1)
+	hsg90(h, &v.Points, depth+1)
 	h.steps++
 	if v.Spelled {
 		h.wb(1)
@@ -2129,7 +2175,7 @@ func hsg81(h *hasher, v *css.TimingFunction, depth int) {
 	}
 }
 
-func hsg82(h *hasher, v *css.PositionTryOption, depth int) {
+func hsg84(h *hasher, v *css.PositionTryOption, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -2142,11 +2188,11 @@ func hsg82(h *hasher, v *css.PositionTryOption, depth int) {
 	h.steps++
 	h.wu(uint64(len(v.Name)))
 	h.ws(string(v.Name))
-	hsg89(h, &v.Tactics, depth+1)
-	hsg71(h, &v.Area, depth+1)
+	hsg91(h, &v.Tactics, depth+1)
+	hsg73(h, &v.Area, depth+1)
 }
 
-func hsg83(h *hasher, v *css.ColorStop, depth int) {
+func hsg85(h *hasher, v *css.ColorStop, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -2172,7 +2218,7 @@ func hsg83(h *hasher, v *css.ColorStop, depth int) {
 	}
 }
 
-func hsg84(h *hasher, v *css.ImageSetOption, depth int) {
+func hsg86(h *hasher, v *css.ImageSetOption, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -2182,7 +2228,7 @@ func hsg84(h *hasher, v *css.ImageSetOption, depth int) {
 		h.over = true
 		return
 	}
-	hsg4(h, &v.Image, depth+1)
+	hsg5(h, &v.Image, depth+1)
 	h.steps++
 	writeF(h, float64(v.Resolution))
 	h.steps++
@@ -2190,7 +2236,7 @@ func hsg84(h *hasher, v *css.ImageSetOption, depth int) {
 	h.ws(string(v.Type))
 }
 
-func hsg85(h *hasher, v *[3]css.Length, depth int) {
+func hsg87(h *hasher, v *[3]css.Length, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -2205,7 +2251,7 @@ func hsg85(h *hasher, v *[3]css.Length, depth int) {
 	}
 }
 
-func hsg86(h *hasher, v **css.TransformInterp, depth int) {
+func hsg88(h *hasher, v **css.TransformInterp, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -2219,10 +2265,10 @@ func hsg86(h *hasher, v **css.TransformInterp, depth int) {
 		h.over = true
 		return
 	}
-	hsg90(h, &(**v), depth+1)
+	hsg92(h, &(**v), depth+1)
 }
 
-func hsg87(h *hasher, v *css.GridTrackEntry, depth int) {
+func hsg89(h *hasher, v *css.GridTrackEntry, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -2236,11 +2282,11 @@ func hsg87(h *hasher, v *css.GridTrackEntry, depth int) {
 	h.wu(uint64(v.Repeat))
 	h.steps++
 	h.wu(uint64(int64(v.Count)))
-	hsg53(h, &v.Tracks, depth+1)
-	hsg91(h, &v.LineNames, depth+1)
+	hsg55(h, &v.Tracks, depth+1)
+	hsg93(h, &v.LineNames, depth+1)
 }
 
-func hsg88(h *hasher, v *[]css.LinearStop, depth int) {
+func hsg90(h *hasher, v *[]css.LinearStop, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -2263,11 +2309,11 @@ func hsg88(h *hasher, v *[]css.LinearStop, depth int) {
 			h.over = true
 			return
 		}
-		hsg92(h, &(*v)[i], depth+1)
+		hsg94(h, &(*v)[i], depth+1)
 	}
 }
 
-func hsg89(h *hasher, v *[]css.TryTactic, depth int) {
+func hsg91(h *hasher, v *[]css.TryTactic, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -2281,7 +2327,7 @@ func hsg89(h *hasher, v *[]css.TryTactic, depth int) {
 	wsBytes(h, *v)
 }
 
-func hsg90(h *hasher, v *css.TransformInterp, depth int) {
+func hsg92(h *hasher, v *css.TransformInterp, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -2291,13 +2337,13 @@ func hsg90(h *hasher, v *css.TransformInterp, depth int) {
 		h.over = true
 		return
 	}
-	hsg45(h, &v.From, depth+1)
-	hsg45(h, &v.To, depth+1)
+	hsg47(h, &v.From, depth+1)
+	hsg47(h, &v.To, depth+1)
 	h.steps++
 	writeF(h, float64(v.T))
 }
 
-func hsg91(h *hasher, v *[][]string, depth int) {
+func hsg93(h *hasher, v *[][]string, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true
@@ -2320,11 +2366,11 @@ func hsg91(h *hasher, v *[][]string, depth int) {
 			h.over = true
 			return
 		}
-		hsg29(h, &(*v)[i], depth+1)
+		hsg31(h, &(*v)[i], depth+1)
 	}
 }
 
-func hsg92(h *hasher, v *css.LinearStop, depth int) {
+func hsg94(h *hasher, v *css.LinearStop, depth int) {
 	h.steps++
 	if depth > reflectMaxDepth || h.steps > reflectBudget {
 		h.over = true

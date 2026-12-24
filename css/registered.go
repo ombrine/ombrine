@@ -27,6 +27,20 @@ const (
 )
 
 func registeredSyntaxKind(s string) regSyntax {
+	if strings.Contains(s, "|") {
+		// "<length> | <percentage>" (either order) computes like
+		// <length-percentage>: a unitless 0 becomes 0px (observablehq's
+		// calc(var(--a) + var(--b)) otherwise adds two numbers)
+		a, b, _ := strings.Cut(s, "|")
+		a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+		if a == "<percentage>" {
+			a, b = b, a
+		}
+		if a == "<length>" && b == "<percentage>" {
+			return regLengthPercentage
+		}
+		return regAny
+	}
 	switch strings.TrimSpace(s) {
 	case "<length>":
 		return regLength
@@ -46,6 +60,28 @@ func registeredSyntaxKind(s string) regSyntax {
 		return regColor
 	}
 	return regAny
+}
+
+// computedInitial returns r with its initial value in computed form when
+// the syntax is typed and the value context-free (initial-value: 0 of a
+// <length> is 0px, so calc(var(--a) + var(--b)) stays a length). The
+// sheet's rule is not modified (CSSOM serializes it as written).
+func computedInitial(r *PropertyRule) *PropertyRule {
+	kind := registeredSyntaxKind(r.Syntax)
+	if kind == regAny || kind == regColor || !r.HasInitial {
+		return r
+	}
+	t := trimWS(r.InitialValue)
+	if len(t) != 1 || len(t[0].Children) != 0 || !typedContextFree(kind, &t[0].Token) {
+		return r
+	}
+	out, ok := computeTypedCustom(kind, t, &computeCtx{})
+	if !ok || len(out) == 0 || &out[0] == &t[0] {
+		return r
+	}
+	rr := *r
+	rr.InitialValue = out
+	return &rr
 }
 
 // computeRegisteredTyped converts the element's typed registered custom

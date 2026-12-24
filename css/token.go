@@ -98,7 +98,11 @@ type TokenizerOptions struct {
 // Preprocess applies the CSS Syntax input preprocessing: CR, FF and CRLF
 // become LF, NUL and invalid code points become U+FFFD.
 func Preprocess(s string) []rune {
-	out := make([]rune, 0, len(s))
+	return preprocessAppend(make([]rune, 0, len(s)), s)
+}
+
+// preprocessAppend appends the preprocessed s to out.
+func preprocessAppend(out []rune, s string) []rune {
 	for i := 0; i < len(s); {
 		r, size := utf8.DecodeRuneInString(s[i:])
 		i += size
@@ -161,6 +165,34 @@ func Tokenize(src string) []Token {
 			return toks
 		}
 		toks = append(toks, tok)
+	}
+}
+
+// tokenizeOffs is Tokenize, also returning the preprocessed input and the
+// start of every token in it (offs[i]: the rune offset where the scan of
+// toks[i] began, so that in[offs[i]:offs[j]] is the source of toks[i:j],
+// comments before toks[i] included). offs is nil for inputs too long for
+// 32-bit offsets.
+func tokenizeOffs(src string) (toks []Token, in []rune, offs []int32) {
+	t := NewTokenizer(src)
+	n := len(src)/5 + 8
+	if n > 1<<20 {
+		n = 1 << 20
+	}
+	toks = make([]Token, 0, n)
+	if len(t.in) < 1<<31-1 {
+		offs = make([]int32, 0, n)
+	}
+	for {
+		start := t.pos
+		tok := t.Next()
+		if tok.Type == EOFToken {
+			return toks, t.in, offs
+		}
+		toks = append(toks, tok)
+		if offs != nil {
+			offs = append(offs, int32(start))
+		}
 	}
 }
 

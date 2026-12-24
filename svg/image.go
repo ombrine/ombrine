@@ -33,9 +33,15 @@ func (r *renderer) loadImage(n *dom.Node, u string) (image.Image, bool) {
 	if u == "" || !r.extAllowsURL(u) {
 		return nil, false
 	}
-	img, ok := r.res.Image(n, r.resolveURL(u))
+	url := r.resolveURL(u)
+	img, ok := r.res.Image(n, url)
 	if !ok || img == nil || img.Bounds().Empty() {
 		return nil, false
+	}
+	if _, can := r.res.(resource.ImageOrientationProvider); can && n != nil && r.st != nil {
+		if cs := r.st.styleOf(n); cs != nil && cs.ImageOrientation == css.ImageOrientationNone {
+			img = resource.ImageForOrientation(r.res, n, url, img, true)
+		}
 	}
 	return img, true
 }

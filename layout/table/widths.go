@@ -372,24 +372,42 @@ func distribute(target float64, cols []colCons) []float64 {
 
 // fixedColumns computes column widths for the fixed table layout algorithm
 // given the assignable width target (table width minus borders, padding
-// and spacing).
+// and spacing). As in Blink: percentage columns (from <col> or first-row
+// cells) take their percentage of the target, scaled down so they never
+// sum to more than 100%; calc() widths with a percentage count as auto; px
+// columns take
+// their width. When the two together exceed the target, the percentage
+// columns shrink proportionally into what the px columns leave (down to
+// 0), so the table only grows past its specified width for px columns
+// (GitHub's file table: a 100% name column next to a 136px date column
+// stays inside its box). Leftover space goes to the auto columns equally,
+// else to the px columns, else to the percentage ones, proportionally.
 func (g *grid) fixedColumns(target float64) []float64 {
 	n := g.ncols
 	w := make([]float64, n)
 	set := make([]bool, n)
+	pct := make([]float64, n) // percentage part of w
+	isPct := make([]bool, n)
 	target = nonNeg(target)
+	calcPct := func(l css.Length) bool { return l.Unit == css.UnitCalc && l.HasPercent() }
 	for c := 0; c < n; c++ {
 		s := g.colWidthStyle(c)
-		if s == nil {
+		if s == nil || calcPct(s.Width) {
 			continue
 		}
 		if v, ok := fc.Length(s.Width, target); ok {
 			w[c], set[c] = nonNeg(v), true
+			if s.Width.Unit == css.UnitPercent {
+				isPct[c], pct[c] = true, w[c]
+			}
 		}
 	}
 	for i := range g.cells {
 		c := &g.cells[i]
 		if c.row != 0 {
+			continue
+		}
+		if calcPct(c.cs.Width) {
 			continue
 		}
 		bpH := c.border.H() + fc.Padding(c.cs, target).H()
@@ -398,20 +416,50 @@ func (g *grid) fixedColumns(target float64) []float64 {
 			continue
 		}
 		per := nonNeg((v - float64(c.cspan-1)*g.hs) / float64(c.cspan))
+		perPct := 0.0
+		p := c.cs.Width.Unit == css.UnitPercent
+		if p {
+			perPct = nonNeg(fc.Clamp(c.cs.Width.Value*target/100) / float64(c.cspan))
+		}
 		for k := c.col; k < c.col+c.cspan; k++ {
 			if !set[k] {
 				w[k], set[k] = per, true
+				isPct[k], pct[k] = p, math.Min(perPct, per)
 			}
 		}
 	}
-	sum, nauto := 0.0, 0
+	// percentages summing to more than 100%: scale them to 100%
+	psum := 0.0
 	for c := 0; c < n; c++ {
-		if set[c] {
-			sum += w[c]
-		} else {
-			nauto++
+		psum += pct[c]
+	}
+	if psum > target && psum > 0 {
+		k := target / psum
+		for c := 0; c < n; c++ {
+			w[c] = nonNeg(w[c] - pct[c]*(1-k))
 		}
 	}
+	fixedSum, pctSum, nauto := 0.0, 0.0, 0
+	for c := 0; c < n; c++ {
+		switch {
+		case !set[c]:
+			nauto++
+		case isPct[c]:
+			pctSum += w[c]
+		default:
+			fixedSum += w[c]
+		}
+	}
+	if fixedSum+pctSum > target && pctSum > 0 {
+		k := nonNeg(target-fixedSum) / pctSum
+		for c := 0; c < n; c++ {
+			if set[c] && isPct[c] {
+				w[c] *= k
+			}
+		}
+		pctSum *= k
+	}
+	sum := fixedSum + pctSum
 	if nauto > 0 {
 		each := nonNeg((target - sum) / float64(nauto))
 		for c := 0; c < n; c++ {
@@ -420,12 +468,25 @@ func (g *grid) fixedColumns(target float64) []float64 {
 			}
 		}
 	} else if sum < target && n > 0 {
+		// to the px columns if any, else to the percentage ones
+		grp, gsum, gn := func(c int) bool { return !isPct[c] }, fixedSum, 0
+		for c := 0; c < n; c++ {
+			if !isPct[c] {
+				gn++
+			}
+		}
+		if gn == 0 {
+			grp, gsum, gn = func(int) bool { return true }, pctSum, n
+		}
 		ex := target - sum
 		for c := 0; c < n; c++ {
-			if sum > 0 {
-				w[c] += ex * w[c] / sum
+			if !grp(c) {
+				continue
+			}
+			if gsum > 0 {
+				w[c] += ex * w[c] / gsum
 			} else {
-				w[c] += ex / float64(n)
+				w[c] += ex / float64(gn)
 			}
 		}
 	}

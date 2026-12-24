@@ -266,6 +266,45 @@ func TestGetElements(t *testing.T) {
 	}
 }
 
+// A trusted animation/transition event with no listener of its type on a
+// target goes to that target's listeners of the legacy prefixed type, with
+// the prefixed type (DOM "invoke"; WPT dom/events/webkit-*-event.html).
+func TestEventsLegacyPrefixedType(t *testing.T) {
+	doc := parse(`<div id=outer><span id=inner></span></div>`)
+	outer, inner := doc.GetElementByID("outer"), doc.GetElementByID("inner")
+	var log []string
+	invoke := func(l *dom.Listener, ev *dom.Event) {
+		log = append(log, l.Callback.(string)+":"+ev.Type)
+	}
+	inner.AddEventListener("webkitTransitionEnd", &dom.Listener{Type: "webkitTransitionEnd", Callback: "inner"})
+	outer.AddEventListener("webkitTransitionEnd", &dom.Listener{Type: "webkitTransitionEnd", Callback: "outer-prefixed"})
+	outer.AddEventListener("transitionend", &dom.Listener{Type: "transitionend", Callback: "outer", Capture: true})
+	ev := dom.NewEvent("transitionend", true, false)
+	ev.IsTrusted = true
+	dom.Dispatch(inner, ev, invoke)
+	// outer has a transitionend listener (capture only): no fallback there
+	if got, want := strings.Join(log, ","), "outer:transitionend,inner:webkitTransitionEnd"; got != want {
+		t.Errorf("trusted: got %s, want %s", got, want)
+	}
+	if ev.Type != "transitionend" {
+		t.Errorf("type after dispatch: %s", ev.Type)
+	}
+	log = nil
+	dom.Dispatch(inner, dom.NewEvent("transitionend", true, false), invoke)
+	if got := strings.Join(log, ","); got != "outer:transitionend" {
+		t.Errorf("untrusted event reached prefixed listeners: %s", got)
+	}
+	log = nil
+	inner.AddEventListener("webkitAnimationEnd", &dom.Listener{Type: "webkitAnimationEnd", Callback: "anim"})
+	inner.AddEventListener("webkitanimationend", &dom.Listener{Type: "webkitanimationend", Callback: "lower"})
+	ev = dom.NewEvent("animationend", false, false)
+	ev.IsTrusted = true
+	dom.Dispatch(inner, ev, invoke)
+	if got := strings.Join(log, ","); got != "anim:webkitAnimationEnd" {
+		t.Errorf("animationend: %s", got)
+	}
+}
+
 func TestEventsDispatch(t *testing.T) {
 	doc := parse(`<div id=outer><span id=inner></span></div>`)
 	outer, inner := doc.GetElementByID("outer"), doc.GetElementByID("inner")

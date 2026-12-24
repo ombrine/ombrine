@@ -57,7 +57,11 @@ type replaced struct {
 	img    image.Image
 	svgDoc *dom.Document
 	broken bool
-	alt    string
+	// pending: an <img> whose image is still loading (or a deferred lazy
+	// image): like Chromium it takes no room and paints nothing, neither
+	// its alt text nor the broken-image frame (ElementImageLoading)
+	pending bool
+	alt     string
 	// natural size (content box); ratio = w/h (0 none)
 	natW, natH float64
 	hasW, hasH bool
@@ -230,10 +234,25 @@ func controlLabel(n *dom.Node, k replKind) (string, bool) {
 			return opt.OptionText(), false
 		}
 	case replFile:
-		return "No file chosen", false
+		if s, ok := n.UserData(FileLabelKey).(string); ok && s != "" {
+			return s, false
+		}
+		return noFileLabel, false
 	}
 	return "", false
 }
+
+// FileLabelKey is the dom user-data key of the label a file input shows
+// after a selection (a string such as "notes.txt" or "3 files", set by
+// whoever keeps the selection: webapi.SetInputFiles). Absent or "" means
+// nothing is selected. Change it with a Document.BumpVersion so the box
+// is rebuilt.
+const FileLabelKey = "layout.filelabel"
+
+// noFileLabel is a file input's label with nothing selected. The control
+// is sized for it whatever the selection, as in Blink, so choosing a file
+// does not move the page; longer labels are clipped.
+const noFileLabel = "No file chosen"
 
 // controlMatches reports whether the replaced box b of form control n
 // is what initReplaced would build now (the builder's subtree reuse,
@@ -284,16 +303,35 @@ func elementImage(res resource.Provider, n *dom.Node) (image.Image, *dom.Documen
 	return ep.ElementImage(n)
 }
 
+// ElementImageLoadingProvider is optionally implemented by an
+// ElementImageProvider: ElementImageLoading reports that n has no image
+// yet because its current request is still loading (or a lazy image's
+// load is deferred), as opposed to broken (failed, blocked, no source).
+// Chromium lays out and paints such an image as empty, without its alt
+// text; only a broken image shows the alt text.
+type ElementImageLoadingProvider interface {
+	ElementImageLoading(n *dom.Node) bool
+}
+
+// elementImageLoading asks res whether the image of an <img> element is
+// still loading.
+func elementImageLoading(res resource.Provider, n *dom.Node) bool {
+	lp, ok := res.(ElementImageLoadingProvider)
+	return ok && n != nil && lp.ElementImageLoading(n)
+}
+
 func (bd *builder) loadImage(b *Box, n *dom.Node, url string) {
 	r := b.repl
+	none := b.Style != nil && b.Style.ImageOrientation == css.ImageOrientationNone
 	if img, doc, ok := elementImage(bd.t.res, n); ok {
 		switch {
 		case img != nil:
-			r.img = img
+			r.img = resource.ImageForOrientation(bd.t.res, n, url, img, none)
 		case doc != nil:
 			r.svgDoc = doc
 		default:
 			r.broken = true
+			r.pending = elementImageLoading(bd.t.res, n)
 		}
 		return
 	}
@@ -316,7 +354,7 @@ func (bd *builder) loadImage(b *Box, n *dom.Node, url string) {
 		r.broken = true
 		return
 	}
-	r.img = img
+	r.img = resource.ImageForOrientation(bd.t.res, n, url, img, none)
 }
 
 // natural computes the natural size of a replaced box (content box).
@@ -374,8 +412,11 @@ func (l *lctx) natural(b *Box) *replaced {
 				}
 			}
 		} else {
-			// broken image: alt text box (or nothing)
-			if r.alt != "" && r.alt != "\x00" {
+			// broken image: alt text box (or nothing); still loading:
+			// nothing (Chromium: 0x0, alt text not shown)
+			if r.pending {
+				set(0, 0)
+			} else if r.alt != "" && r.alt != "\x00" {
 				w := l.measure(cs, r.alt)
 				set(w+(16+4), math.Max(lineH, 16))
 			} else if r.alt == "\x00" {
@@ -462,7 +503,7 @@ func (l *lctx) natural(b *Box) *replaced {
 		set(w, lineH)
 		r.ratio = 0
 	case replFile:
-		w := l.measure(cs, "Choose File") + 16 + 6 + l.measure(cs, r.label)
+		w := l.measure(cs, "Choose File") + 16 + 6 + l.measure(cs, noFileLabel)
 		set(w, lineH+4)
 		r.ratio = 0
 	case replSelect:

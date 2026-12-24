@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("<svg xmlns=\"http://www.w3.org/2000/svg\" height=\"300\"><defs><marker id=\"arrow\"></marker><marker id=\"dot\" markerHeight=\"7\"><circle r=\"7\"/></marker></defs><polyline points=\"00000 0 0 0\" marker-mid=\"url(0\" marker-end=\"!00'000000)\"/><polygon points=\"0 0 0 0 0 010 0 010\" stroke-width=\"2\" marker-mid=\"url(#dot)\" marker-end=\"url(#dot\">")

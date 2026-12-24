@@ -86,6 +86,13 @@ type Document struct {
 	// document's base URL).
 	FallbackBaseURL string
 
+	// BaseAllowed, if set, is asked whether the href of the document's
+	// first <base> element may become the base URL (the engine's Content
+	// Security Policy base-uri check); refused, the base URL is the
+	// document's (or fallback) URL, as HTML "set the frozen base URL"
+	// does when the policy blocks it.
+	BaseAllowed func(u *url.URL) bool
+
 	observers  []observerEntry
 	stateObs   []stateObserver // AddStateObserver
 	unrecorded uint64          // UnrecordedVersion
@@ -96,6 +103,11 @@ type Document struct {
 	hovered *Node
 	active  *Node
 	target  *Node
+
+	// modals are the modal dialogs in top layer order (toplayer.go);
+	// inertAttr: an HTML element of the document had an inert attribute.
+	modals    []*Node
+	inertAttr bool
 
 	// attach holds per-document values of other packages (Attached)
 	attach sync.Map
@@ -151,6 +163,10 @@ type Document struct {
 	// result, leaving every structure consistent. Set by webapi, which
 	// throttles the poll and keeps it true until the binding returns.
 	InterruptHook func() bool
+
+	// budget is the aggregate DOM budget the document's nodes are
+	// charged to (budget.go; nil: none).
+	budget *Budget
 }
 
 // NewDocument returns a new, empty HTML document (as created by
@@ -191,6 +207,7 @@ func (d *Document) templateContentsOwner() *Document {
 		nd.ContentType = d.ContentType
 		nd.isInert = true
 		nd.Mode = d.Mode
+		nd.SetBudget(d.budget)
 		d.inert = nd
 	}
 	return d.inert
@@ -203,6 +220,9 @@ func (d *Document) IsInert() bool { return d.isInert }
 // Node factories
 
 func (d *Document) newNode(t NodeType) *Node {
+	if d.budget != nil {
+		d.budget.charge(1, 0) // budget.go
+	}
 	return &Node{Type: t, OwnerDocument: d}
 }
 
@@ -270,6 +290,7 @@ func (d *Document) CreateElementNS(ns, qname string) (*Node, error) {
 func (d *Document) CreateTextNode(data string) *Node {
 	n := d.newNode(TextNode)
 	n.Data = data
+	d.charge(0, int64(len(data)))
 	return n
 }
 
@@ -277,6 +298,7 @@ func (d *Document) CreateTextNode(data string) *Node {
 func (d *Document) CreateComment(data string) *Node {
 	n := d.newNode(CommentNode)
 	n.Data = data
+	d.charge(0, int64(len(data)))
 	return n
 }
 
@@ -290,6 +312,7 @@ func (d *Document) CreateCDATASection(data string) (*Node, error) {
 	}
 	n := d.newNode(CDATASectionNode)
 	n.Data = data
+	d.charge(0, int64(len(data)))
 	return n, nil
 }
 
@@ -298,6 +321,7 @@ func (d *Document) NewProcessingInstruction(target, data string) *Node {
 	n := d.newNode(ProcessingInstructionNode)
 	n.Target = target
 	n.Data = data
+	d.charge(0, int64(len(target)+len(data)))
 	return n
 }
 
@@ -609,7 +633,7 @@ func (d *Document) BaseURL() *url.URL {
 			if x.IsHTMLElement("base") {
 				if href, ok := x.getAttrNoNS("href"); ok {
 					// the browser's WHATWG URL parser, as everywhere else
-					if r, ok := whatwgurl.ParseNetURL(docURL, href); ok {
+					if r, ok := whatwgurl.ParseNetURL(docURL, href); ok && (d.BaseAllowed == nil || d.BaseAllowed(r)) {
 						base = r
 					}
 					return false

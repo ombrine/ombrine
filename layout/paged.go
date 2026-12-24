@@ -562,7 +562,7 @@ func (p *paginator) unbreakable(b *Box, parent *Box) bool {
 	if b.kind == kindText || b.kind == kindInline {
 		return true
 	}
-	if b.vert != vertNone || b.mc != nil || b.repl != nil || b.kind == kindReplaced {
+	if b.vert != vertNone || b.mc() != nil || b.repl != nil || b.kind == kindReplaced {
 		return true
 	}
 	if hasTransform(b.Style) {
@@ -594,7 +594,7 @@ func (p *paginator) unbreakable(b *Box, parent *Box) bool {
 // fragmented where the page ends, as in Chromium (a 250px ad slot near
 // the end of a page does not leave the rest of the page blank).
 func hardMonolithic(b *Box) bool {
-	return b.vert != vertNone || b.mc != nil || b.repl != nil || b.kind == kindReplaced || hasTransform(b.Style)
+	return b.vert != vertNone || b.mc() != nil || b.repl != nil || b.kind == kindReplaced || hasTransform(b.Style)
 }
 
 // piece reports whether kid c of parent, at ct, moves as a whole: it is
@@ -813,8 +813,8 @@ func (p *paginator) flow(b *Box, y float64, depth int) float64 {
 			prev = c
 		}
 	}
-	if b.marker != nil && haveFirst {
-		b.marker.Y += firstShift
+	if b.marker() != nil && haveFirst {
+		b.marker().Y += firstShift
 	}
 	if isForced(forceAfter) {
 		// a trailing break-after propagates to the parent's next sibling
@@ -1017,8 +1017,8 @@ func (p *paginator) flowLines(b *Box, y float64, depth int) float64 {
 		}
 	}
 	gather(b, 0)
-	if b.marker != nil && n > 0 {
-		b.marker.Y += shift[0]
+	if b.marker() != nil && n > 0 {
+		b.marker().Y += shift[0]
 	}
 	for _, c := range kids {
 		switch {

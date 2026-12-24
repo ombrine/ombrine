@@ -100,7 +100,7 @@
 
 ## Housekeeping
 
-- An accidental `go build ./cmd/svgrender` in the repo root left an 11 MB binary `/home/cde/browser-go/svgrender`.
+- An accidental `go build ./cmd/svgrender` in the repo root left an 11 MB binary `svgrender` in the checkout.
   It is untracked and safe to delete. It was not removed because file deletion was not allowed.
 - `svg/dbg_test.go` is an empty placeholder left from debugging (contains only `package svg`). It can be deleted.
 
@@ -115,3 +115,17 @@
   computed SVG styles per (document style generation, element) across
   renders, or caching the rendered icon raster per size/style generation,
   would remove it.
+
+## From css (memcss, 2026-12-24): read rule declarations through the accessor
+
+- (Done 2026-12-24 by memcss on memlead's decision; css now keeps the
+  text. The index reads the property names with
+  `EachDeclarationName`, which parses nothing: `Declarations()` here cost
+  120 MB of allocation per page load.) style.go `authorIndex.addRules` reads `r.Decls` of `*css.StyleRule` and
+  `*css.NestedDeclarationsRule`. css can now keep the source text of a
+  declaration block in place of `Decls` (css/TODO.md, "Parsed sheet
+  memory"; switched off until every reader is moved). Needed hunk, no
+  change of behaviour today: `ix.addDecls(r.Selectors, r.Declarations())`
+  and `ix.addDecls(r.Parent.Selectors, r.Declarations())`. With the switch
+  on, `Declarations()` parses the text again on each call, so the index
+  must keep being built once per sheet generation (as it is now).

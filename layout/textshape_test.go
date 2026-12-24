@@ -209,10 +209,14 @@ func TestSynthesizedSmallCaps(t *testing.T) {
 
 // Glyph offsets survive slicing and take part in band hashes.
 func TestGlyphOffsetsKept(t *testing.T) {
-	it := &inlineItem{start: 0, end: 2, glyphs: text.Glyphs{{ID: 1, Advance: 5}, {ID: 2, Cluster: 1, XOffset: 1.5, YOffset: -2}}}
-	g := sliceGlyphs(it, 0, 2, false)
-	if g[1].XOffset != 1.5 || g[1].YOffset != -2 {
+	d := &ifcData{items: []inlineItem{{start: 0, end: 2, glyphs: text.Glyphs{{ID: 1, Advance: 5}, {ID: 2, Cluster: 1, XOffset: 1.5, YOffset: -2}}}}}
+	lb := &lineBreaker{d: d, fresh: true}
+	g := lb.sliceGlyphs(0, 0, 2, false, false)
+	if g[1].XOffset != 1.5 || g[1].YOffset != -2 || g[1].X != 5 {
 		t.Errorf("offsets lost: %+v", g[1])
+	}
+	if c := lb.sliceGlyphs(0, 0, 2, false, true); &c[0] == &d.items[0].glyphs[0] || c[1].YOffset != -2 {
+		t.Errorf("own copy: %+v", c)
 	}
 	h1, h2 := &hasher{}, &hasher{}
 	h1.reset()
@@ -251,7 +255,7 @@ func TestSymbolMarkerGeometry(t *testing.T) {
 		t.Errorf("64px: size %v top %v, want 20, 30", sz, top)
 	}
 	p := layoutHTML(t, `<!doctype html><style>body{margin:0}ul{margin:0;padding-left:80px;font:16px "DejaVu Sans"}</style><ul><li id=a>x</li></ul>`, 800, 600)
-	m := p.tr.boxOf[p.doc.GetElementByID("a")].marker
+	m := p.tr.boxOf[p.doc.GetElementByID("a")].marker()
 	if m == nil || math.Abs(m.X+18) > 0.01 || math.Abs(m.W-7) > 0.01 {
 		t.Errorf("marker box x %v w %v, want -18, 7", m.X, m.W)
 	}

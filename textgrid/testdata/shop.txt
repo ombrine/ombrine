@@ -1,0 +1,48 @@
+Ventes Flash[1] Video[2] Listes[3]
+
+┌─────────────────────────┐
+│[Publicité sponsorisée…] │
+│Dentifrice Menthe        │
+│Fraîche, 2 x 75 ml[9]    │
+│4,3 [4,3 sur…][10] (21,1 k)[11] │
+│8,74 €(58,27 € / l)      │
+└─────────────────────────┘
+
+Achat ponctuel
+
+-33 % 7,90 €
+Sans texte : 12,49€
+
+Prix : 29,99 €
+
+Angebot: 49,90 €
+
+Price: $19.95
+
+Environ 1023 atomes
+
+ Réduit les saignements des
+ gencives en quelques jours
+Premier produit[12]      Deuxième produit[13]     Tro[14]
+
+Fin
+
+References
+
+   1. http://test/deals
+   2. http://test/video
+   3. http://test/lists
+   9. http://test/dp/1
+  10. http://test/shop.html#reviews
+  11. http://test/shop.html#reviews
+  12. http://test/dp/a
+  13. http://test/dp/b
+  14. http://test/dp/c
+
+Hidden links:
+   4. http://test/help
+   5. http://test/tech
+   6. http://test/baby
+   7. http://test/kindle
+   8. http://test/sns
+  15. http://test/dp/d

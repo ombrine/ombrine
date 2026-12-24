@@ -1,0 +1,5 @@
+[Hero picture]
+
+Spotlight text revealed when the picture loads.
+
+After.

@@ -68,7 +68,7 @@ func (s *spatial) worldMatrix(gen int) geom.Matrix {
 	case spTransform:
 		local = s.m
 	case spScroll:
-		local = geom.Translate(-s.box.scrollX, -s.box.scrollY)
+		local = geom.Translate(-s.box.scrollX(), -s.box.scrollY())
 	case spFixed:
 		local = geom.Translate(s.env.t.scrollX, s.env.t.scrollY)
 	case spFixedX:
@@ -202,6 +202,7 @@ type dlBuilder struct {
 	outlines []*Box
 	outlined map[*Box]bool // non-layer inline boxes whose outline is recorded
 	canvasBg *Box          // box whose background was propagated to the canvas
+	top      map[*Box]bool // top-layer stacking contexts, painted last (toplayer.go)
 	// patchSeq, when set, is the markSwaps stamp of the style swaps of a
 	// RestylePaint that moved nothing (patchDisplayList): assign skips
 	// the subtrees without a swap whose root kept its outputs
@@ -225,7 +226,11 @@ func (t *Tree) buildDisplayList() {
 		db.items = append(db.items, ditem{kind: dCanvas, box: db.canvasBg, sp: db.rootSp,
 			rect: geom.RectXYWH(t.Root.ax, t.Root.ay, t.Root.W, t.Root.H)})
 	}
+	top, topSet := t.topLayerBoxes() // toplayer.go
+	db.top = topSet
 	db.paintSC(t.Root)
+	db.paintTopLayer(top)
+	t.vsbp = t.viewportParts() // ::-webkit-scrollbar (webkitscrollbar.go)
 	db.items = append(db.items, ditem{kind: dScrollbars, sp: db.fixedSp, rect: geom.RectXYWH(0, 0, t.vp.W, t.vp.H)})
 	gen := 1
 	if t.dl != nil {
@@ -387,8 +392,8 @@ func (db *dlBuilder) assign() {
 				if cb == nil {
 					if b.fixed {
 						baseSp = db.fixedSp
-						if b.anc != nil && (b.anc.docX || b.anc.docY) {
-							baseSp = db.anchorDocSp(b.anc) // follows its anchor in the document (anchor.go)
+						if b.anc() != nil && (b.anc().docX || b.anc().docY) {
+							baseSp = db.anchorDocSp(b.anc()) // follows its anchor in the document (anchor.go)
 						}
 					} else {
 						baseSp = db.rootSp
@@ -397,8 +402,8 @@ func (db *dlBuilder) assign() {
 				} else {
 					baseSp, baseClip = cb.csp, cb.cclip
 				}
-				if b.anc != nil && b.anc.scroll != nil && b.anc.scroll.csp != nil {
-					baseSp = b.anc.scroll.csp // follows its anchor's scroller (anchor.go)
+				if b.anc() != nil && b.anc().scroll != nil && b.anc().scroll.csp != nil {
+					baseSp = b.anc().scroll.csp // follows its anchor's scroller (anchor.go)
 				}
 			} else if b.kind == kindMarker {
 				baseSp, baseClip = b.Parent.sp, b.Parent.clip
@@ -505,7 +510,7 @@ func (db *dlBuilder) assign() {
 				scs = append(scs, kidSC)
 			}
 		}
-		if m := b.marker; m != nil && (!skip || m.aseq == 0 || !db.patchKeeps(m)) {
+		if m := b.marker(); m != nil && (!skip || m.aseq == 0 || !db.patchKeeps(m)) {
 			stack = append(stack, m)
 			scs = append(scs, kidSC)
 		}
@@ -774,10 +779,13 @@ func (db *dlBuilder) collect(sc *Box) (neg, zero, pos []*Box) {
 	for len(stack) > 0 {
 		x := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if x.anc != nil && x.anc.hidden {
+		if x.anc() != nil && x.anc().hidden {
 			continue // position-visibility (anchor.go)
 		}
 		if x.sc {
+			if db.top[x] {
+				continue // painted in the top layer
+			}
 			z := zOf(x)
 			switch {
 			case z < 0:
@@ -992,13 +1000,14 @@ func (db *dlBuilder) inlineContent(b *Box) {
 	if b.kind == kindTable && b.tableRes() != nil && len(b.tableRes().res.Borders) > 0 {
 		db.emit(ditem{kind: dTableBorders, box: b, sp: b.sp, clip: b.clip, rect: borderRect(b)})
 	}
-	if b.marker != nil && visible(b) {
-		db.lineFrags(b.marker, nil, b.marker.sp, b.marker.clip)
+	if b.marker() != nil && visible(b) {
+		db.lineFrags(b.marker(), nil, b.marker().sp, b.marker().clip)
 	}
 	if len(b.lines) > 0 {
 		db.lineFrags(b, nil, b.csp, b.cclip)
 	}
 	if b.isScrollContainer() && b.Parent != nil {
+		b.setCustomSB(db.t.customParts(b)) // ::-webkit-scrollbar (webkitscrollbar.go)
 		db.emit(ditem{kind: dScrollbars, box: b, sp: b.sp, clip: b.clip, rect: borderRect(b)})
 	}
 }

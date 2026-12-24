@@ -16,10 +16,15 @@ package css
 //   - Font size is absolute px; font-relative units elsewhere are already
 //     resolved against it.
 //
-// The embedded InheritedStyle and ResetStyle groups exist so that
-// inheritance is a struct copy; their fields are promoted.
+// The embedded groups' fields are promoted. The inherited group is held
+// by pointer and shared copy-on-write (as Blink's inherited style data):
+// a style whose inherited values all equal its parent's points at the
+// parent's group (most elements set no inherited property), the cascade
+// builds into a scratch group and keeps a copy only when it differs
+// (inhshare.go). Never assign inherited fields of a style you did not
+// Clone; code in this package calls ownInherited first.
 type ComputedStyle struct {
-	InheritedStyle
+	*InheritedStyle
 	ResetStyle
 
 	// Custom holds custom properties (--x) after var() substitution. It is
@@ -39,6 +44,14 @@ type ComputedStyle struct {
 	// rareShared: RareResetStyle belongs to the style this one was
 	// cloned from (CloneSharedRare); ownRare copies it before a write
 	rareShared bool
+	// inhShared: InheritedStyle belongs to another style (the parent's,
+	// or the one this style was cloned from); ownInherited copies it
+	// before a write
+	inhShared bool
+	// resShared: the reset sub-groups (resBox, ...) that belong to
+	// another style (the initial style's, or the one this style was
+	// cloned from); ownReset copies them before a write
+	resShared uint8
 	// varRefs: the custom properties the matched declarations read
 	// (customdep.go)
 	varRefs NameBloom
@@ -96,6 +109,9 @@ type InheritedStyle struct {
 	TextUnderlinePosition TextUnderlinePosition
 	TextUnderlineOffset   Length
 	TextDecorationSkipInk TextDecorationSkipInk
+	TextEmphasisStyle     TextEmphasisStyle
+	TextEmphasisColor     Color
+	TextEmphasisPosition  TextEmphasisPosition
 
 	ListStyleType     CounterStyleRef
 	ListStylePosition ListStylePosition
@@ -111,10 +127,12 @@ type InheritedStyle struct {
 	PointerEvents     PointerEvents
 	CaretColor        AutoColor
 	AccentColor       AutoColor
+	ScrollbarColor    ScrollbarColor // webkitscrollbar.go
 	ColorScheme       ColorScheme
 	Orphans           int
 	Widows            int
 	ImageRendering    ImageRendering
+	ImageOrientation  ImageOrientation
 	ForcedColorAdjust ForcedColorAdjust
 	PrintColorAdjust  PrintColorAdjust
 	InterpolateSize   InterpolateSize
@@ -163,6 +181,15 @@ type InheritedStyle struct {
 func (cs *ComputedStyle) OriginalDisplayInline() bool { return cs.origInline }
 
 // ResetStyle groups non-inherited properties.
+//
+// Most of them live in sub-groups held by pointer and shared copy on
+// write with the initial style (resetshare.go): a style whose box sizes,
+// margins, backgrounds, ... are all initial points at the initial
+// style's group (most styles set only a few groups). Fields are promoted
+// (cs.Width reads cs.ResetStyle.BoxResetStyle.Width). The fields that
+// almost every style sets (display, the currentcolor-derived colors,
+// overflow, ...) stay inline. Never assign grouped fields of a style you
+// did not Clone; code in this package calls ownReset first.
 type ResetStyle struct {
 	Display Display
 	// origInline records an inline-level display before blockification
@@ -173,30 +200,76 @@ type ResetStyle struct {
 	Clear      Clear
 	BoxSizing  BoxSizing
 
+	// sizes and insets
+	*BoxResetStyle
+	// margins and paddings
+	*SpacingResetStyle
+	// border widths, styles and radii
+	*BorderResetStyle
+
+	BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor Color
+
+	OverflowX Overflow
+	OverflowY Overflow
+	Opacity   float64
+
+	*BackgroundResetStyle
+
+	TextDecorationColor Color
+
+	// flex, box alignment, gaps, table-layout
+	*FlexResetStyle
+	// generated content, counters, transitions, decoration, outline,
+	// breaks, ...
+	*MiscResetStyle
+
+	OutlineColor    Color
+	ColumnRuleColor Color
+
+	UnicodeBidi UnicodeBidi
+	Zoom        float64
+
+	// RareResetStyle holds the non-inherited properties that few
+	// elements set (grid, transforms, masks, animations, SVG geometry, ...).
+	// It is shared with the initial style until the cascade writes one of
+	// its properties (copy on write, ownRare); Clone copies it. Code
+	// outside the cascade must only write rare fields of a style it got
+	// from Clone or InitialStyle.
+	*RareResetStyle
+
+	// Extra holds computed values of non-inherited properties that have
+	// no field of their own (storedProp), as their serialization, and the
+	// list forms of column-rule-width/style/color (see ExtraProps).
+	Extra ExtraProps
+}
+
+// BoxResetStyle groups the sizes and insets (ResetStyle.BoxResetStyle).
+type BoxResetStyle struct {
 	Width, Height       Length
 	MinWidth, MinHeight Length
 	MaxWidth, MaxHeight Length
 
+	Top, Right, Bottom, Left Length
+}
+
+// SpacingResetStyle groups margins and paddings.
+type SpacingResetStyle struct {
 	MarginTop, MarginRight, MarginBottom, MarginLeft     Length
 	PaddingTop, PaddingRight, PaddingBottom, PaddingLeft Length
+}
 
+// BorderResetStyle groups the border widths, styles and radii (the
+// colors, derived from currentcolor in almost every style, are inline in
+// ResetStyle).
+type BorderResetStyle struct {
 	BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth float64
 	BorderTopStyle, BorderRightStyle, BorderBottomStyle, BorderLeftStyle BorderStyle
-	BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor Color
 
 	BorderTopLeftRadius, BorderTopRightRadius, BorderBottomRightRadius, BorderBottomLeftRadius Radius
+}
 
-	Top, Right, Bottom, Left Length
-
-	// scroll-margin-* (absolute lengths) and scroll-padding-* (auto or a
-	// length-percentage): used when scrolling a target into view
-
-	ZIndex       ZIndex
-	OverflowX    Overflow
-	OverflowY    Overflow
-	TextOverflow TextOverflow
-	Opacity      float64
-
+// BackgroundResetStyle groups the background properties.
+type BackgroundResetStyle struct {
 	BackgroundColor      Color
 	BackgroundImage      []Image // nil entries = none
 	BackgroundPositionX  []Length
@@ -207,14 +280,10 @@ type ResetStyle struct {
 	BackgroundOrigin     []BoxArea
 	BackgroundClip       []BoxArea
 	BackgroundBlendMode  []BlendMode
+}
 
-	TextDecorationLine      TextDecorationLine
-	TextDecorationStyle     TextDecorationStyle
-	TextDecorationColor     Color
-	TextDecorationThickness Length // auto or length
-
-	VerticalAlign VerticalAlign
-
+// FlexResetStyle groups flexbox, box alignment, gaps and table-layout.
+type FlexResetStyle struct {
 	FlexDirection FlexDirection
 	FlexWrap      FlexWrap
 	FlexGrow      float64
@@ -232,6 +301,18 @@ type ResetStyle struct {
 	ColumnGap      Length
 
 	TableLayout TableLayout
+}
+
+// MiscResetStyle groups the other commonly set reset properties.
+type MiscResetStyle struct {
+	ZIndex       ZIndex
+	TextOverflow TextOverflow
+
+	TextDecorationLine      TextDecorationLine
+	TextDecorationStyle     TextDecorationStyle
+	TextDecorationThickness Length // auto or length
+
+	VerticalAlign VerticalAlign
 
 	Content          Content
 	CounterReset     []CounterOp
@@ -239,7 +320,6 @@ type ResetStyle struct {
 
 	OutlineWidth  float64
 	OutlineStyle  BorderStyle // includes auto
-	OutlineColor  Color
 	OutlineOffset float64
 
 	TransitionProperty       []string  // "all", "none" or property names
@@ -248,8 +328,6 @@ type ResetStyle struct {
 	TransitionDelay          []float64
 	TransitionBehavior       []TransitionBehavior
 
-	ColumnRuleColor Color
-
 	Appearance Appearance
 	UserSelect UserSelect
 
@@ -257,29 +335,12 @@ type ResetStyle struct {
 	BreakAfter  BreakValue
 	BreakInside BreakValue
 
-	UnicodeBidi        UnicodeBidi
 	BoxDecorationBreak BoxDecorationBreak
-	Zoom               float64
 
 	// legacy -webkit-box
 	BoxOrient BoxOrient
 	BoxAlign  BoxAlign
 	BoxPack   BoxPack
-
-	// SVG non-inherited
-
-	// RareResetStyle holds the non-inherited properties that few
-	// elements set (grid, transforms, masks, animations, SVG geometry, ...).
-	// It is shared with the initial style until the cascade writes one of
-	// its properties (copy on write, ownRare); Clone copies it. Code
-	// outside the cascade must only write rare fields of a style it got
-	// from Clone or InitialStyle.
-	*RareResetStyle
-
-	// Extra holds computed values of non-inherited properties that have
-	// no field of their own (storedProp), as their serialization, and the
-	// list forms of column-rule-width/style/color (see ExtraProps).
-	Extra ExtraProps
 }
 
 // RareResetStyle groups rarely set non-inherited properties (see
@@ -568,19 +629,37 @@ func (cs *ComputedStyle) Clone() *ComputedStyle {
 		c.RareResetStyle = &r
 	}
 	c.rareShared = false
+	if cs.InheritedStyle != nil {
+		i := *cs.InheritedStyle
+		c.InheritedStyle = &i
+	}
+	c.inhShared = false
+	c.ResetStyle.ownGroups()
+	c.resShared = 0
 	return &c
 }
 
 // CloneSharedRare is Clone for a copy that is only written through the
 // property setters of this package (InterpolateProperty, CopyProperty,
 // CompositeProperty, AccumulateIteration): the
-// copy shares cs's rare reset group (about 3 KB) until a setter writes a
-// rare property, which copies it first. Animations compose a clone of the
-// base style per animated element and frame, and most animate no rare
-// property. Never assign rare fields of the copy directly.
+// copy shares cs's rare reset group (about 3 KB), its reset sub-groups
+// and its inherited group until a setter writes a property of a group,
+// which copies it first.
+// Animations compose a clone of the base style per animated element and
+// frame, and most animate no rare property. Never assign rare, grouped
+// reset or inherited fields of the copy directly.
 func (cs *ComputedStyle) CloneSharedRare() *ComputedStyle {
+	// both sides share the groups: a write through cs copies too
+	if !cs.rareShared && cs.RareResetStyle != nil && cs.RareResetStyle != initialRare {
+		cs.rareShared = true
+	}
+	if !cs.inhShared && cs.InheritedStyle != nil {
+		cs.inhShared = true
+	}
+	if cs.resShared != resAll {
+		cs.resShared = resAll
+	}
 	c := *cs
-	c.rareShared = c.RareResetStyle != nil && c.RareResetStyle != initialRare
 	return &c
 }
 
@@ -588,7 +667,7 @@ func (cs *ComputedStyle) CloneSharedRare() *ComputedStyle {
 // shares the initial style's (copy on write in the cascade) or the one
 // of the style it was cloned from (CloneSharedRare).
 func (cs *ComputedStyle) ownRare() {
-	if cs.RareResetStyle == initialRare || cs.rareShared && cs.RareResetStyle != nil {
+	if cs.RareResetStyle != nil && (cs.RareResetStyle == initialRare || cs.rareShared) {
 		r := *cs.RareResetStyle
 		cs.RareResetStyle = &r
 	}

@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<!-- Prices split over sibling elements, the cents raised by flex
+     alignment and a smaller font (no separator in the markup). -->
+<html lang="en"><head><meta charset="utf-8"><title>Split price</title>
+<style>
+body { margin: 0; font: 16px sans-serif }
+.price { display: inline-flex; align-items: flex-start }
+.whole { font-size: 28px; align-self: flex-end }
+.cents { font-size: 14px }
+</style></head><body>
+<p>Now <span class="price"><span class="cents">$</span><span class="whole">19</span><span class="cents">40</span></span></p>
+<p>Was <span class="price"><span class="cents">$</span><span class="whole">1,299</span><span class="cents">99</span></span></p>
+<p>Count: <span>12</span> <span>34</span> items</p>
+</body></html>

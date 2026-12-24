@@ -101,11 +101,18 @@ func (p *painter) paintReplaced(b *Box) {
 		p.clipContent(g)
 		mp, hasMedia := p.t.res.(MediaProvider)
 		var frame image.Image
+		painted := false
 		if hasMedia && b.Node != nil {
-			frame = mp.MediaFrame(b.Node)
+			if smooth && r.vidW > 0 && r.vidH > 0 {
+				frame, painted = p.paintVideoFrame(mp, b.Node, objectRect(cs, content, r.vidW, r.vidH)) // media.go
+			} else {
+				frame = mp.MediaFrame(b.Node)
+			}
 		}
 		dst := objectRect(cs, content, r.natW, r.natH)
-		if frame != nil {
+		if painted {
+			// drawn at the painted size
+		} else if frame != nil {
 			fr := imgRect(frame)
 			if r.vidW > 0 && r.vidH > 0 {
 				dst = objectRect(cs, content, r.vidW, r.vidH)
@@ -218,17 +225,40 @@ func (p *painter) paintReplaced(b *Box) {
 		p.c.FillRect(sw, solid(col))
 		p.ring(sw, gfx.CornerRadii{}, insetRect(sw, edges(1)), gfx.CornerRadii{}, solid(p.t.ctl(cs).border))
 	case replSelect:
-		p.clipContent(g)
+		if IsListBox(b.Node) {
+			p.clipContent(g)
+			p.paintListBox(b, content) // listbox.go
+			break
+		}
 		if cs.Appearance == css.AppearanceNone {
 			// no native drop-down arrow (pages draw their own)
+			p.clipContent(g)
 			p.textLeft(cs, r.label, content, cs.Color)
 			break
 		}
 		arrowW := 16.0
+		// the selected value sits in Blink's internal menu-list
+		// padding: 4 px at the start, the arrow area (selectArrowArea)
+		// at the end; a longer value is clipped there, not painted
+		// under the arrow (Blink clips without an ellipsis, even with
+		// text-overflow: ellipsis on the select)
 		tr := content
-		tr.Max.X = math.Max(tr.Min.X, tr.Max.X-arrowW)
+		tr.Min.X = math.Min(tr.Max.X, tr.Min.X+selectPadStart)
+		tr.Max.X = math.Max(tr.Min.X, tr.Max.X-selectArrowArea)
+		p.c.Save()
+		p.clipContent(g)
+		p.c.ClipRect(geom.Rect{Min: geom.Point{X: tr.Min.X, Y: content.Min.Y}, Max: geom.Point{X: tr.Max.X, Y: content.Max.Y}})
 		p.textLeft(cs, r.label, tr, cs.Color)
-		cx := content.Max.X - arrowW/2
+		p.c.Restore()
+		// the arrow sits at the end of the padding box, as Blink's
+		// theme paints it from the border box (the select's own
+		// padding-right does not push it inwards)
+		if g.rPadding.IsZero() {
+			p.c.ClipRect(g.padding)
+		} else {
+			p.c.ClipPath(roundRectPath(g.padding, g.rPadding), gfx.NonZero)
+		}
+		cx := math.Max(content.Min.X, g.padding.Max.X-arrowW/2)
 		cy := content.Min.Y + content.H()/2
 		path := gfx.NewPath()
 		path.MoveTo(cx-4, cy-2)
@@ -239,6 +269,15 @@ func (p *painter) paintReplaced(b *Box) {
 		p.paintMeter(b, content)
 	}
 }
+
+// Blink's internal padding of a drop-down select (LayoutThemeDefault
+// PopupInternalPaddingStart/End on Linux): the selected value starts 4 px
+// in, and the last 16 px hold the arrow (the select's intrinsic width is
+// its widest option plus these 20 px; replaced.go).
+const (
+	selectPadStart  = 4.0
+	selectArrowArea = 16.0
+)
 
 func edges(v float64) fc.Edges { return fc.Edges{Top: v, Right: v, Bottom: v, Left: v} }
 
@@ -391,61 +430,32 @@ func (l *lctx) shapeBidiLine(cs *css.ComputedStyle, f *fontInfo, s string, rtl b
 	return out, w
 }
 
-// wrapText splits s into lines at newlines and (greedily) at spaces.
 // maxWrapLines bounds the lines of a wrapped form control text.
 const maxWrapLines = 10001
 
-// wrapText breaks s into lines of at most width w (words that do not fit
-// get a line of their own), at most about maxLines of them.
+// wrapText breaks s into the visual lines of a textarea of content width
+// w (WrapFieldLines: newlines, UAX #14 opportunities, words broken under
+// overflow-wrap: break-word, the textarea default), at most maxLines of
+// them.
 func wrapText(p *painter, cs *css.ComputedStyle, s string, w float64, maxLines int) []string {
-	var out []string
-	rest := s
-	for {
-		para := rest
-		nl := strings.IndexByte(rest, '\n')
-		if nl >= 0 {
-			para = rest[:nl]
+	var shape func(string) text.Glyphs
+	if lc := p.t.lc; lc != nil {
+		if f := lc.font(cs); f.face != nil {
+			shape = func(x string) text.Glyphs { return lc.shape(cs, f, x, false, "") }
 		}
-		// the words as strings.SplitAfter(para, " ") gives them (with
-		// the empty last one)
-		if para == "" || p.labelWidth(cs, strings.TrimRight(para, " ")) <= w {
-			// it fits (every line of code in a code view's textarea)
-			out = append(out, para)
-			if len(out) >= maxLines || nl < 0 {
-				return out
-			}
-			rest = rest[nl+1:]
-			continue
-		}
-		line := ""
-		for last := false; !last; {
-			wd := para
-			if i := strings.IndexByte(para, ' '); i >= 0 {
-				wd, para = para[:i+1], para[i+1:]
-			} else {
-				last = true
-			}
-			if line != "" && p.labelWidth(cs, strings.TrimRight(line+wd, " ")) > w {
-				out = append(out, line)
-				if len(out) >= maxLines {
-					return out
-				}
-				line = ""
-			}
-			line += wd
-		}
-		out = append(out, line)
-		if len(out) >= maxLines || nl < 0 {
-			return out
-		}
-		rest = rest[nl+1:]
 	}
+	lines := WrapFieldLines(s, w, FieldWrapOf(cs), maxLines, shape)
+	out := make([]string, len(lines))
+	for i, ln := range lines {
+		out[i] = s[ln[0]:ln[1]]
+	}
+	return out
 }
 
 func (p *painter) paintBrokenImage(b *Box, r geom.Rect) {
 	rp := b.repl
 	cs := b.Style
-	if rp.alt == "" {
+	if rp.alt == "" || rp.pending {
 		return
 	}
 	if r.W() >= 16 && r.H() >= 16 {
@@ -641,20 +651,24 @@ func (p *painter) paintScrollbars(b *Box) {
 		return
 	}
 	cs := b.Style
-	if cs.ScrollbarWidth == css.ScrollbarWidthNone {
+	if cs.ScrollbarWidth == css.ScrollbarWidthNone || p.t.vp.OverlayScrollbars {
 		return
 	}
 	pad, _ := paddingBoxClip(b)
 	cw, ch := b.clientSize()
-	sw, sh := math.Max(b.scrollW, cw), math.Max(b.scrollH, ch)
-	pal := p.t.sb(cs) // light or dark (colorscheme.go)
-	if b.sbW > 0 || b.sbH > 0 {
-		p.drawClassicBars(pal, pad, b.sbW, b.sbH, cw, ch, sw, sh, b.scrollX, b.scrollY, nil)
+	sw, sh := math.Max(b.scrollW(), cw), math.Max(b.scrollH(), ch)
+	if sp := b.customSB(); sp != nil {
+		p.paintCustomScrollbars(b, sp, pad, cw, ch, sw, sh) // ::-webkit-scrollbar (webkitscrollbar.go)
+		return
+	}
+	pal := p.t.sbPal(cs) // light or dark (colorscheme.go), scrollbar-color
+	if b.sbW() > 0 || b.sbH() > 0 {
+		p.drawClassicBars(pal, pad, b.sbW(), b.sbH(), cw, ch, sw, sh, b.scrollX(), b.scrollY(), nil)
 		return
 	}
 	showY := cs.OverflowY == css.OverflowScroll || (cs.OverflowY == css.OverflowAuto && sh > ch+0.5)
 	showX := cs.OverflowX == css.OverflowScroll || (cs.OverflowX == css.OverflowAuto && sw > cw+0.5)
-	p.drawBars(pal, pad, sw, sh, b.scrollX, b.scrollY, showX, showY, nil)
+	p.drawBars(pal, pad, sw, sh, b.scrollX(), b.scrollY(), showX, showY, nil)
 }
 
 // drawClassicBars paints space-reserving scrollbars in the gutters of the
@@ -830,7 +844,21 @@ func (p *painter) paintViewportScrollbars() {
 		showY = true
 	}
 	pad := geom.RectXYWH(0, 0, t.vp.W, t.vp.H)
-	pal := t.sb(cs)            // the root's color-scheme (colorscheme.go)
+	if sp := t.vsbp; sp != nil {
+		// custom scrollbars (webkitscrollbar.go): the vertical one in its
+		// gutter, the horizontal one as an overlay bar unless hidden
+		if t.vsb > 0 {
+			bar := geom.Rect{Min: geom.Pt(t.vp.W-t.vsb, 0), Max: geom.Pt(t.vp.W, t.vp.H)}
+			p.customBar(t.Root, sp, bar, true, cvh, t.docH, t.scrollY)
+		}
+		showY = showY && t.vsb == 0 && sp.v > 0
+		showX = showX && sp.h > 0
+		if showX || showY {
+			p.drawBars(t.sb(cs), geom.RectXYWH(0, 0, cvw, cvh), t.docW, t.docH, t.scrollX, t.scrollY, showX, showY, nil)
+		}
+		return
+	}
+	pal := t.sbPal(cs)         // the root's color-scheme (colorscheme.go), scrollbar-color
 	ticks := t.ViewportTicks() // find in page (find.go)
 	if t.vsb > 0 {
 		p.drawClassicBars(pal, pad, t.vsb, 0, cvw, cvh, t.docW, t.docH, t.scrollX, t.scrollY, ticks)

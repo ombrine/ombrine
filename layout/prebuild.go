@@ -328,7 +328,7 @@ func (t *Tree) subStats(b *Box, depth int) {
 		vol |= kidVol(k.vol) // the scope of a child list ends with b
 		fl |= k.sflags
 	}
-	if m := b.marker; m != nil {
+	if m := b.marker(); m != nil {
 		t.subStats(m, depth+1)
 		n += m.nsub
 		vol |= kidVol(m.vol)

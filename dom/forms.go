@@ -340,13 +340,13 @@ func (n *Node) SetValue(v string) error {
 			f := n.formData()
 			f.value = n.sanitizeInputValue(t, v)
 			f.valueDirty = true
-			n.OwnerDocument.bumpUnrecorded()
+			n.OwnerDocument.formStateChanged(n, formValueStates)
 		}
 	case "textarea":
 		f := n.formData()
 		f.value = normalizeNewlines(v)
 		f.valueDirty = true
-		n.OwnerDocument.bumpUnrecorded()
+		n.OwnerDocument.formStateChanged(n, formValueStates)
 	case "select":
 		found := false
 		for _, o := range n.Options() {
@@ -359,7 +359,7 @@ func (n *Node) SetValue(v string) error {
 				f.selected = false
 			}
 		}
-		n.OwnerDocument.bumpUnrecorded()
+		n.OwnerDocument.formStateChanged(n, StateChecked|StateValid|StateInvalid)
 	default:
 		n.SetAttribute("value", v)
 	}
@@ -409,7 +409,7 @@ func (n *Node) ResetFormControl() {
 		}
 		n.formData().needsSelectedness = true
 	}
-	n.OwnerDocument.bumpUnrecorded()
+	n.OwnerDocument.formStateChanged(n, StateChecked|StateIndeterminate|formValueStates)
 }
 
 // Checked returns the checkedness of an input element.
@@ -434,10 +434,9 @@ func (n *Node) SetChecked(v bool) {
 		n.uncheckRadioGroup() // bumps for each button it unchecks
 	}
 	if changed {
-		// unrecorded bumps make incremental consumers (style) start over:
-		// frameworks that re-assign the same checkedness on every render
-		// must not cost a full restyle each time
-		n.OwnerDocument.bumpUnrecorded()
+		// frameworks re-assign the same checkedness on every render: only
+		// real changes bump
+		n.OwnerDocument.formStateChanged(n, StateChecked|StateIndeterminate|StateValid|StateInvalid)
 	}
 }
 
@@ -445,7 +444,7 @@ func (n *Node) SetChecked(v bool) {
 // (radio group side-effects).
 func (n *Node) setCheckedness(v bool) {
 	n.formData().checked = v
-	n.OwnerDocument.bumpUnrecorded()
+	n.OwnerDocument.formStateChanged(n, StateChecked|StateIndeterminate|StateValid|StateInvalid)
 }
 
 // DefaultChecked reflects the checked content attribute.
@@ -460,7 +459,7 @@ func (n *Node) Indeterminate() bool {
 func (n *Node) SetIndeterminate(v bool) {
 	if f := n.formData(); f.indeterminate != v {
 		f.indeterminate = v
-		n.OwnerDocument.bumpUnrecorded()
+		n.OwnerDocument.formStateChanged(n, StateIndeterminate)
 	}
 }
 
@@ -671,7 +670,7 @@ func (n *Node) SetSelectedIndex(idx int) {
 		f.selected = i == idx
 		f.selectedDirty = true
 	}
-	n.OwnerDocument.bumpUnrecorded()
+	n.OwnerDocument.formStateChanged(n, StateChecked|StateValid|StateInvalid)
 }
 
 // SelectedOption returns the option at SelectedIndex, or nil.
@@ -743,7 +742,11 @@ func (n *Node) SetSelected(v bool) {
 		}
 	}
 	if changed { // as SetChecked: same-value assignments are not changes
-		n.OwnerDocument.bumpUnrecorded()
+		t := n
+		if sel := n.OwnerSelect(); sel != nil {
+			t = sel // other options may have been deselected
+		}
+		n.OwnerDocument.formStateChanged(t, StateChecked|StateValid|StateInvalid)
 	}
 }
 

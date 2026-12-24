@@ -29,6 +29,14 @@ type cellPainter struct {
 	// background) was seen
 	canvasDone bool
 	docW, docH float64
+	vocc       []bool // cells taken by sideways characters (vertical writing)
+	// borders in paint order (borders.go): the boxes, the list of the
+	// boxes stroking each cell (head: per cell, an index into links), the
+	// work done
+	bx    []borderBox
+	head  []uint32
+	links []borderLink
+	bwork int
 }
 
 // deco is a thin horizontal fill: a text decoration line candidate.
@@ -38,7 +46,9 @@ type deco struct {
 }
 
 type imageRect struct {
-	r   geom.Rect // device px
+	r   geom.Rect // device px, visible part (clipped)
+	dst geom.Rect // device px, the whole image
+	src geom.Rect // source pixels drawn into dst
 	img image.Image
 }
 
@@ -135,6 +145,15 @@ func clipBounds(st *gfx.VectorState) geom.Rect {
 	return r
 }
 
+// lastClip returns device rectangle r clipped by the last clip of st
+// only (a border side's own clip, not the overflow clips around it).
+func lastClip(r geom.Rect, st *gfx.VectorState) geom.Rect {
+	if c := st.Clip; c != nil && c.Path != nil {
+		r = r.Intersect(c.CTM.TransformRect(c.Path.Bounds()))
+	}
+	return r
+}
+
 // cellRange returns the cells whose centres are in device rectangle r.
 func (p *cellPainter) cellRange(r geom.Rect) (c0, r0, c1, r1 int) {
 	g := p.g
@@ -168,6 +187,9 @@ func finiteRect(r geom.Rect) bool {
 // space) and returns it.
 func isRect(p *gfx.Path) (geom.Rect, bool) {
 	vs, pts := p.Verbs(), p.Points()
+	if n := len(vs); n > 1 && vs[n-1] == gfx.VerbMoveTo && vs[n-2] == gfx.VerbClose {
+		vs = vs[:n-1] // Path.Rect ends with a move back to the start
+	}
 	if len(vs) < 4 || len(vs) > 6 || len(pts) < 4 {
 		return geom.Rect{}, false
 	}
@@ -209,13 +231,28 @@ func (p *cellPainter) Fill(path *gfx.Path, rule gfx.FillRule, paint gfx.Paint, s
 	}
 	col, a := colorOf(paint)
 	a *= st.Alpha * p.opacity()
-	if !col.Valid() || a < 0.05 {
-		return
-	}
+	visible := col.Valid() && a >= 0.05
 	ctm := st.CTM
 	ub := path.Bounds()
-	db := ctm.TransformRect(ub).Intersect(clipBounds(st))
-	if !finiteRect(db) || db.Empty() {
+	full := ctm.TransformRect(ub)
+	db := full.Intersect(clipBounds(st))
+	side := lastClip(full, st)
+	if !finiteRect(db) || db.Empty() || !visible {
+		// a border painted invisibly (opacity 0) or clipped out by an
+		// overflow clip
+		if finiteRect(side) && !side.Empty() {
+			p.borderEvent(side, side, false)
+		}
+		return
+	}
+	if turned(ctm) && db.W() < 3*CellW && db.H() < 2*CellH {
+		// a small turned shape: a part of an icon (a chevron drawn as
+		// two sides of a box turned by 45 degrees) has no character
+		p.hideTurned(db)
+		return
+	}
+	if p.borderEvent(db, side, true) {
+		// the cells of a box's border: its box-drawing characters show it
 		return
 	}
 	g := p.g
@@ -228,7 +265,7 @@ func (p *cellPainter) Fill(path *gfx.Path, rule gfx.FillRule, paint gfx.Paint, s
 			}
 		}
 	}
-	if db.W() < CellW && db.H() < CellH*0.6 && db.W() >= 2 && db.H() >= 2 {
+	if db.W() < CellW && db.H() < CellH*0.6 && db.W() >= 2 && db.H() >= 2 && squarish(db) {
 		// a small shape: list bullet (disc or square)
 		mark := '•'
 		if _, ok := isRect(path); ok {
@@ -257,20 +294,6 @@ func (p *cellPainter) Fill(path *gfx.Path, rule gfx.FillRule, paint gfx.Paint, s
 			return
 		}
 	}
-	// a fill that covers only border cells painted a border: the
-	// box-drawing characters show it
-	allBorder := true
-	for r := r0; r < r1 && allBorder; r++ {
-		for c := c0; c < c1; c++ {
-			if g.Cells[r*g.Cols+c].Attr&Border == 0 {
-				allBorder = false
-				break
-			}
-		}
-	}
-	if allBorder {
-		return
-	}
 	for r := r0; r < r1; r++ {
 		row := g.Cells[r*g.Cols : (r+1)*g.Cols]
 		for c := c0; c < c1; c++ {
@@ -282,6 +305,12 @@ func (p *cellPainter) Fill(path *gfx.Path, rule gfx.FillRule, paint gfx.Paint, s
 			}
 			cell := &row[c]
 			cell.BG = blend(cell.BG, col, a)
+			if a >= 0.9 && p.head != nil && float64(c)*CellW+CellW/2 > db.Min.X && float64(r)*CellH+CellH/2 > db.Min.Y {
+				// an opaque box painted over borders hides them (not
+				// one covering only half of the cell: the background
+				// of a box inside a border half a cell off the grid)
+				p.cover(r*g.Cols + c)
+			}
 			if a >= 0.9 && (cell.R != 0 || c > 0 && row[c-1].W == 2) {
 				// an opaque box painted over text hides it (overlays,
 				// dialogs, sticky headers)
@@ -304,12 +333,60 @@ func (p *cellPainter) Stroke(path *gfx.Path, s gfx.StrokeStyle, paint gfx.Paint,
 		return
 	}
 	col, a := colorOf(paint)
-	if !col.Valid() || a*st.Alpha*p.opacity() < 0.2 {
+	a *= st.Alpha * p.opacity()
+	if p.head != nil && s.Width > 0 && s.Width < 1e4 {
+		// dashed and dotted borders: a stroke along the middle of the
+		// band
+		b := path.Bounds()
+		hw := s.Width / 2
+		b = geom.Rect{Min: geom.Pt(b.Min.X-hw, b.Min.Y-hw), Max: geom.Pt(b.Max.X+hw, b.Max.Y+hw)}
+		full := st.CTM.TransformRect(b)
+		db := full.Intersect(clipBounds(st))
+		side := lastClip(full, st)
+		if finiteRect(db) && !db.Empty() && col.Valid() && a >= 0.05 {
+			if p.borderEvent(db, side, true) {
+				return
+			}
+		} else if finiteRect(side) && !side.Empty() && p.borderEvent(side, side, false) {
+			return
+		}
+	}
+	if !col.Valid() || a < 0.2 {
 		return
 	}
 	db := st.CTM.TransformRect(path.Bounds()).Intersect(clipBounds(st))
-	if finiteRect(db) && db.W() < CellW && db.H() < CellH*0.6 && db.W() >= 2 && db.H() >= 2 {
+	if finiteRect(db) && db.W() < CellW && db.H() < CellH*0.6 && db.W() >= 2 && db.H() >= 2 && squarish(db) && !turned(st.CTM) {
 		p.bullet(db, '◦', col)
+	}
+}
+
+// squarish reports a rectangle about as wide as tall (a list marker's
+// box, not a bar or a sliver of an icon).
+func squarish(r geom.Rect) bool {
+	return math.Abs(r.W()-r.H()) <= math.Max(1, 0.35*math.Max(r.W(), r.H()))
+}
+
+// turned reports a transform that is neither axis-aligned nor a quarter
+// turn (vertical writing).
+func turned(m geom.Matrix) bool {
+	return !(m.B == 0 && m.C == 0) && !(math.Abs(m.A) < 1e-6 && math.Abs(m.D) < 1e-6)
+}
+
+// hideTurned hides the borders of the small boxes under the centre of
+// device rectangle d, a part of a turned icon: drawn upright they would
+// be stray lines.
+func (p *cellPainter) hideTurned(d geom.Rect) {
+	g := p.g
+	c, row := int(math.Floor((d.Min.X+d.Max.X)/2/CellW)), int(math.Floor((d.Min.Y+d.Max.Y)/2/CellH))
+	if p.head == nil || c < 0 || row < 0 || c >= g.Cols || row >= g.Rows {
+		return
+	}
+	l := p.head[row*g.Cols+c] &^ ownerCovered
+	for n := 0; l != 0 && n < maxCellBoxes; n++ {
+		if x := &p.bx[p.links[l].box-1]; x.state == boxPending && x.px.W() <= 4*CellW && x.px.H() <= 3*CellH {
+			x.state = boxHidden
+		}
+		l = p.links[l].next
 	}
 }
 
@@ -335,11 +412,12 @@ func (p *cellPainter) Image(src image.Image, srcRect, dstRect geom.Rect, f gfx.F
 	if src == nil || len(p.images) >= 4096 {
 		return
 	}
-	r := st.CTM.TransformRect(dstRect).Intersect(clipBounds(st))
-	if !finiteRect(r) || r.Empty() {
+	d := st.CTM.TransformRect(dstRect)
+	r := d.Intersect(clipBounds(st))
+	if !finiteRect(r) || r.Empty() || !finiteRect(srcRect) {
 		return
 	}
-	p.images = append(p.images, imageRect{r: r, img: src})
+	p.images = append(p.images, imageRect{r: r, dst: d, src: srcRect, img: src})
 }
 
 // Mask implements gfx.VectorSink (shadows, masks: ignored).
@@ -389,7 +467,6 @@ func (p *cellPainter) DrawGlyphs(run text.ShapedRun, src string, origin geom.Poi
 		if r == 0 {
 			continue
 		}
-		pen := ctm.Apply(geom.Pt(origin.X+gl.X+gl.XOffset, origin.Y+gl.Y+gl.YOffset))
 		w := text.CellWidth(r)
 		if w == 0 {
 			if last >= 0 && isMark(r) {
@@ -397,21 +474,28 @@ func (p *cellPainter) DrawGlyphs(run text.ShapedRun, src string, origin geom.Poi
 			}
 			continue
 		}
-		mid := geom.Pt(pen.X+float64(w)*CellW/2, pen.Y-CellH/4)
-		if !clip.Contains(mid) {
-			last = -1
-			continue
-		}
-		if math.IsNaN(pen.X) || math.IsNaN(pen.Y) || math.Abs(pen.X) > 1e7 || math.Abs(pen.Y) > 1e8 {
-			continue
-		}
-		c := int(math.Floor((pen.X + CellW/2) / CellW))
-		row := int(math.Floor((pen.Y - CellH*0.75 + CellH/2) / CellH))
-		if row < 0 || row >= g.Rows || c < 0 || c+w > g.Cols {
-			last = -1
+		pt := geom.Pt(origin.X+gl.X+gl.XOffset, origin.Y+gl.Y+gl.YOffset)
+		row, c, sideways, ok := p.place(ctm, pt, w, clip)
+		last = -1
+		if !ok {
 			continue
 		}
 		i := row*g.Cols + c
+		if privateUse(r) {
+			// icon fonts put their pictures in the Private Use Areas:
+			// there is no character to show (a blank cell, which leaves
+			// room for the element's label)
+			for k := 0; k < w; k++ {
+				p.clearWide(row, c+k)
+				cell := &g.Cells[i+k]
+				cell.R, cell.W = 0, 0
+				cell.Attr &^= Bold | Italic | Underline | Strike
+				if g.Comb != nil {
+					delete(g.Comb, i+k)
+				}
+			}
+			continue
+		}
 		p.clearWide(row, c)
 		if w == 2 {
 			p.clearWide(row, c+1)
@@ -433,17 +517,112 @@ func (p *cellPainter) DrawGlyphs(run text.ShapedRun, src string, origin geom.Poi
 			delete(g.Comb, i)
 		}
 		if w == 2 {
+			// the right half: no border stroke or mark of its own (it
+			// would be drawn over the wide character)
 			n := &g.Cells[i+1]
-			n.R, n.W = 0, 0
+			n.R, n.W, n.Line = 0, 0, 0
+			n.Attr &^= Border
 			n.FG = col
+			if g.Comb != nil {
+				delete(g.Comb, i+1)
+			}
 		}
-		off := pen.Y - float64(row)*CellH
-		if off >= 0 && off < 250 {
-			p.base[i] = uint8(off) + 1
+		if !sideways {
+			pen := ctm.Apply(pt)
+			if off := pen.Y - float64(row)*CellH; off >= 0 && off < 250 {
+				p.base[i] = uint8(off) + 1
+			}
 		}
 		last = i
 	}
 	return true
+}
+
+// place returns the cell (row, c) of a glyph w cells wide whose pen is
+// at pt (user space). ok is false when it is clipped out or off the
+// grid.
+//
+// Vertical writing modes set text sideways (the painter turns lines
+// 90°): a character then advances half a row (narrow) or a row (wide)
+// down a column two cells wide. Narrow characters go two to a row, side
+// by side in reading order ("20" / "26" for 2026): the column keeps its
+// width and every character its cell; a wide character takes a whole
+// row (the next one when the previous narrow character took half of
+// its row).
+func (p *cellPainter) place(ctm geom.Matrix, pt geom.Point, w int, clip geom.Rect) (row, c int, sideways, ok bool) {
+	g := p.g
+	pen := ctm.Apply(pt)
+	if math.IsNaN(pen.X) || math.IsNaN(pen.Y) || math.Abs(pen.X) > 1e7 || math.Abs(pen.Y) > 1e8 {
+		return 0, 0, false, false
+	}
+	sideways = math.Abs(ctm.A) < 1e-6 && math.Abs(ctm.D) < 1e-6 && math.Abs(math.Abs(ctm.B)-1) < 1e-3 && math.Abs(math.Abs(ctm.C)-1) < 1e-3
+	if !sideways {
+		if !clip.Contains(geom.Pt(pen.X+float64(w)*CellW/2, pen.Y-CellH/4)) {
+			return 0, 0, false, false
+		}
+		c = int(math.Floor((pen.X + CellW/2) / CellW))
+		row = int(math.Floor((pen.Y - CellH*0.75 + CellH/2) / CellH))
+		ok = row >= 0 && row < g.Rows && c >= 0 && c+w <= g.Cols
+		return row, c, false, ok
+	}
+	// the centre of the glyph's cell box, turned
+	cen := ctm.Apply(geom.Pt(pt.X+float64(w)*CellW/2, pt.Y-CellH/4))
+	if !clip.Contains(cen) {
+		return 0, 0, true, false
+	}
+	// half rows down the page; the column's left cell
+	u := int(math.Floor((cen.Y-float64(w)*CellW/2)/CellW + 0.5))
+	c0 := int(math.Floor((cen.X-CellW)/CellW + 0.5))
+	if c0 < 0 || c0+2 > g.Cols || u < -2 || u > 2*g.Rows+2 {
+		return 0, 0, true, false
+	}
+	step := 1
+	if ctm.B < 0 {
+		step = -1 // sideways-lr: bottom to top
+	}
+	if p.vocc == nil {
+		p.vocc = make([]bool, len(g.Cells))
+	}
+	// the next free place (the layout gives narrow characters half a
+	// row: a wide one after an odd number of them starts mid-row, and
+	// takes the row it starts in if that is free, else the next one)
+	if w == 2 && u&1 != 0 {
+		if r := (u - step) >> 1; r >= 0 && r < g.Rows && !p.vocc[r*g.Cols+c0] && !p.vocc[r*g.Cols+c0+1] {
+			u -= step
+		}
+	}
+	for try := 0; try < 4; try++ {
+		if w == 2 && u&1 != 0 {
+			u += step
+		}
+		row = u >> 1
+		c = c0 + u&1
+		if step < 0 {
+			c = c0 + 1 - u&1 // the earlier character (lower) on the left
+		}
+		if w == 2 {
+			c = c0
+		}
+		if row < 0 || row >= g.Rows {
+			return 0, 0, true, false
+		}
+		i := row*g.Cols + c
+		if !p.vocc[i] && (w == 1 || !p.vocc[i+1]) {
+			p.vocc[i] = true
+			if w == 2 {
+				p.vocc[i+1] = true
+			}
+			return row, c, true, true
+		}
+		u += step * w
+	}
+	return 0, 0, true, false
+}
+
+// privateUse reports a Private Use Area character (U+E000-U+F8FF,
+// planes 15 and 16).
+func privateUse(r rune) bool {
+	return r >= 0xe000 && r <= 0xf8ff || r >= 0xf0000 && r <= 0x10fffd
 }
 
 // clearWide blanks the other half of a wide character that cell (row, c)

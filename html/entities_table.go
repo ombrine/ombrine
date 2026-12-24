@@ -1,5 +1,6 @@
 // Code generated from the WHATWG named character references table
 // (https://html.spec.whatwg.org/entities.json). DO NOT EDIT.
+// WHATWG data: BSD-3-Clause; see THIRD_PARTY_NOTICES.md.
 
 package html
 

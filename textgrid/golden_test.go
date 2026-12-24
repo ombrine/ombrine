@@ -77,3 +77,22 @@ func TestGolden(t *testing.T) {
 		})
 	}
 }
+
+// Control characters in a field value (set by script, or a character
+// reference in the markup) never reach the grid's cells or Dump.
+func TestControlValueNotInCells(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<!doctype html><body><input type="text" value="foo&#x1b;[31mred&#x9b;x&#x7f;y">` +
+			`<input placeholder="p&#x1b;]52;c;eA==&#7;q"></body>`))
+	}))
+	defer srv.Close()
+	g := render(t, srv.URL+"/", 80)
+	dump := g.Dump(textgrid.DumpOptions{NoNumbers: true})
+	if strings.ContainsAny(dump, "\x1b\x07\x7f\u009b") {
+		t.Errorf("control characters in the dump: %q", dump)
+	}
+	if !strings.Contains(dump, "foo") || !strings.Contains(dump, "red") {
+		t.Errorf("field value lost: %q", dump)
+	}
+}

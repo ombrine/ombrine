@@ -1,0 +1,15 @@
+ Cart: 0
+
+ ┌─────────────────┐ ┌───────────┐
+ │  Add to basket  │ │  Buy now  │
+ └─────────────────┘ └───────────┘
+
+ 24 languages
+
+ ┌─────────────┐
+ │ Sort: Price │
+ └─────────────┘
+
+ Article text that a closed menu sits over.
+
+ Before              after.

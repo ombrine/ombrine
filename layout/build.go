@@ -41,7 +41,7 @@ func (bd *builder) newBox(n *dom.Node, cs *css.ComputedStyle, kind boxKind) *Box
 func anonStyle(parent *css.ComputedStyle, d css.Display) *css.ComputedStyle {
 	s := css.InitialStyle()
 	if parent != nil {
-		s.InheritedStyle = parent.InheritedStyle
+		*s.InheritedStyle = *parent.InheritedStyle // s owns its group (InitialStyle clones)
 		s.Custom = parent.Custom
 	}
 	s.Display = d
@@ -110,7 +110,7 @@ func (bd *builder) propagateOverflow(root *dom.Node, cs *css.ComputedStyle) *css
 // elementBox creates the box(es) for element n with style cs and builds its
 // subtree. parent is the box it will be attached to (used for depth only).
 func (bd *builder) elementBox(n *dom.Node, cs *css.ComputedStyle, parent *Box) *Box {
-	depth := int32(0)
+	depth := int16(0)
 	if parent != nil {
 		depth = parent.depth + 1
 	}
@@ -191,10 +191,10 @@ func (bd *builder) elementBox(n *dom.Node, cs *css.ComputedStyle, parent *Box) *
 	bd.setupOutOfFlow(b)
 	if kind == kindCell {
 		cspan, rspan := cellSpans(n)
-		b.colSpan, b.rowSpan = int32(cspan), int32(rspan)
+		b.colSpan, b.rowSpan = uint16(cspan), uint16(rspan)
 	}
 	if kind == kindCol || kind == kindColGroup {
-		b.colSpan = int32(attrInt(n, "span", 1, 1, 1000))
+		b.colSpan = uint16(attrInt(n, "span", 1, 1, 1000))
 	}
 
 	bd.counters.enter(n, cs, bd)
@@ -581,7 +581,7 @@ func (bd *builder) makeMarker(b *Box, n *dom.Node, cs *css.ComputedStyle) {
 	}
 	mb.kind = kindMarker
 	mb.Parent = b
-	b.marker = mb
+	b.setMarker(mb)
 }
 
 // ---------------------------------------------------------------------------

@@ -84,7 +84,7 @@ func (s *RuleSubjects) addSelector(sel *Selector, budget *int) bool {
 	if sel == nil || len(sel.compounds) == 0 {
 		return true
 	}
-	if sel.Slotted != nil || sel.Parts != nil {
+	if sel.slotted() != nil || sel.parts() != nil {
 		return false
 	}
 	if sel.PseudoElement != PseudoNone {

@@ -85,7 +85,24 @@ All of these are configurable through `ParseOptions.Limits`:
   ends its chunks after a `>` (`engine/doc.go` chunkEnd). document.write
   chunks and other callers are still affected.
 
-## Request (SECURITY_STATUS top 9, from the interruptibility work)
+## Request from engine (dfmisc-js, 2026-12-24): pause on a written script
+
+- A parser-blocking script (external, classic, no async/defer) that
+  `document.write` inserts from a running script must pause the parser:
+  HTML tree construction, script end tag, "if the parser's script nesting
+  level is not zero, set the parser pause flag ... and abort the
+  processing of any nested invocations of the tokenizer". The written
+  script then runs after the writing script returned (at the top level,
+  so its microtasks see it as `document.currentScript`), and markup
+  written after it is parsed only after it ran. Today `DocumentWrite`
+  tokenizes to its end and the engine runs the script inside the write
+  call (OnScript, engine/scripts.go prepareScript). Needed: a way for
+  OnScript to pause a nested `DocumentWrite` run (stop after the end tag;
+  later writes only insert input) and to resume it, so the engine can
+  run the pending script when the outer OnScript returns. Oracle case:
+  testdata/oracle/js/document-write-external-script (known_failure).
+
+## Request (docs/security-status.md top 9, from the interruptibility work)
 
 - Fragment/document parsing driven by script (innerHTML/outerHTML setters,
   insertAdjacentHTML, DOMParser, document.write) cannot be interrupted:
@@ -119,3 +136,11 @@ per-node dom insert (observers, the `[]*Node{node}` record slice) is ~5%
   (amazon.fr handlers read innerHTML of large subtrees: ~0.6 GB of
   builder growth per run). Serialize (outerHTML) and the XML serializer
   still grow from empty.
+
+## Script-free fix-up heuristics (html/jsoff.go)
+
+- `wallPhrases` covers English, French, German, Spanish, Italian, Dutch,
+  Portuguese and Polish "enable JavaScript" wording plus common robot-check
+  texts; extend it when a wall in another language is reported.
+- `FuzzLazyEdits` covers LazyEdits, HasNoscriptFallback, LazySettled and
+  DetectShell on arbitrary markup.

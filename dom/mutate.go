@@ -523,6 +523,9 @@ func (d *Document) adopt(node *Node) error {
 	if old == d {
 		return nil
 	}
+	if old != nil && old.inertAttr {
+		d.inertAttr = true // (toplayer.go)
+	}
 	var customs []*Node
 	node.WalkShadowIncluding(func(x *Node) bool {
 		x.OwnerDocument = d
@@ -821,11 +824,16 @@ func cloneSingle(n *Node, doc *Document) *Node {
 		nd.IsHTML = od.IsHTML
 		nd.Mode = od.Mode
 		nd.CharacterSet = od.CharacterSet
+		nd.SetBudget(od.budget)
 		return &nd.Node
 	case ElementNode:
 		c = doc.NewElementPrefix(n.Namespace, n.Prefix, n.LocalName)
 		if len(n.Attrs) > 0 {
 			c.Attrs = append([]Attr(nil), n.Attrs...)
+			doc.charge(0, attrsWeight(c.Attrs)) // budget.go
+			if n.OwnerDocument != nil && n.OwnerDocument.inertAttr {
+				doc.inertAttr = true // (toplayer.go)
+			}
 		}
 		// cloning steps
 		if n.rare != nil {
@@ -850,6 +858,7 @@ func cloneSingle(n *Node, doc *Document) *Node {
 		c.Name = n.Name
 		c.PublicID = n.PublicID
 		c.SystemID = n.SystemID
+		doc.charge(0, int64(len(c.Data)+len(c.Target)+len(c.Name)+len(c.PublicID)+len(c.SystemID))) // budget.go
 	}
 	return c
 }
@@ -903,8 +912,8 @@ func cloneChildrenInto(src, dstRoot *Node, doc *Document) {
 	dst := dstRoot
 	poll := NewPoller(src.OwnerDocument)
 	for x != nil {
-		if poll.Tick() {
-			break // interrupted: the clone so far is a well-formed partial tree
+		if poll.Tick() || doc.BudgetExceeded() {
+			break // interrupted or over the DOM budget: the clone so far is a well-formed partial tree
 		}
 		c := cloneSingle(x, doc)
 		if x.TemplateContent != nil && c.TemplateContent != nil {

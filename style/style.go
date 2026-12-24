@@ -137,6 +137,15 @@ type Resolver struct {
 	// The owner calls StyleBlocksUpdated once such an element is closed.
 	StyleOpen func(n *dom.Node) bool
 
+	// StyleBlocked, if set, reports whether the text of a <style> element
+	// must not apply (the engine's Content Security Policy style-src
+	// check); the element then contributes an empty sheet. StyleAttrBlocked
+	// likewise for a style attribute value (style-src-attr): the element
+	// gets no inline declarations from it. Both are asked when the sheet
+	// or declarations are (re)built, i.e. when the text or value changes.
+	StyleBlocked     func(n *dom.Node, text string) bool
+	StyleAttrBlocked func(n *dom.Node, value string) bool
+
 	// ForcedDark enables the forced dark reading mode (dark.go): a
 	// post-cascade pass that remaps text, background, border, outline,
 	// shadow and SVG fill/stroke colours by brightness, keeping hue and
@@ -156,6 +165,9 @@ type Resolver struct {
 	forcedRoot    *css.ComputedStyle // root style with a synthesized Canvas background (forced.go)
 
 	tryCache map[tryKey]tryEntry // position-try styles (anchor.go)
+	dropped  styleInputs         // the style inputs when every style was last dropped (SetMedia)
+
+	formMoves []*dom.Node // form controls in the subtrees of a child list record (formstate.go)
 
 	version  uint64 // doc.Version the cache corresponds to
 	bloomVer uint64 // doc.Version of the engine's ancestor filter cache
@@ -217,6 +229,11 @@ type Resolver struct {
 	sheetNodesAt   uint64 // sheetNodesGen of sheetNodeList
 	sheetNodesUnre uint64 // Doc.UnrecordedVersion() of sheetNodeList
 
+	// document base URL, for url() in inline styles (Engine.BaseURL),
+	// looked up again when Doc.Version or Doc.URL changed
+	baseVer uint64
+	baseDoc string
+
 	// shadow DOM (shadow.go)
 	adopted    map[*dom.Node][]*css.Stylesheet // shadow root -> adoptedStyleSheets
 	shadowText map[string]*css.Stylesheet      // parsed shadow <style> sheets by media+text
@@ -268,10 +285,37 @@ func NewResolver(doc *dom.Document) *Resolver {
 	return r
 }
 
-// SetMedia sets the media environment (viewport size, DPR, preferences).
+// SetMedia sets the media environment (viewport size, DPR, preferences)
+// and drops every cached style, unless neither it nor the forced color
+// modes changed since styles were last dropped (a layout viewport
+// re-measured to the same size, a restored back/forward cache entry).
 func (r *Resolver) SetMedia(m css.MediaEnv) {
+	if m.DPR <= 0 {
+		m.DPR = 1 // as css.Engine.SetMedia
+	}
+	if r.dropped.ok && m == r.Engine.Media() && r.dropped == r.styleInputs(m) {
+		return
+	}
 	r.Engine.SetMedia(m)
 	r.Invalidate()
+}
+
+// styleInputs are the inputs of every cached style that the owner sets
+// through SetMedia and the forced color fields.
+type styleInputs struct {
+	ok           bool
+	env          css.MediaEnv
+	dark, colors bool
+	pal          css.ForcedPalette
+	palSet       bool
+}
+
+func (r *Resolver) styleInputs(env css.MediaEnv) styleInputs {
+	in := styleInputs{ok: true, env: env, dark: r.ForcedDark, colors: r.ForcedColors}
+	if r.ForcedPalette != nil {
+		in.pal, in.palSet = *r.ForcedPalette, true
+	}
+	return in
 }
 
 // SetLinkedSheet records the parsed sheet for a <link rel=stylesheet>
@@ -293,11 +337,15 @@ func (r *Resolver) SetLinkedSheet(link *dom.Node, s *css.Stylesheet) {
 // document's records: the next sync re-collects the sheets and restyles
 // what the added and removed sheets can affect (rulechange.go), or drops
 // every style when the cache is not tracked incrementally.
+//
+// The engine's rule index is not dropped here: the collection hands it
+// the new sheet list (css.Engine.SetSheets keeps the index for the same
+// sheets and extends it for sheets appended at the end); a sheet changed
+// in place drops it (recordChangedSheet, CSSOM edits).
 func (r *Resolver) sheetsChanged() {
 	r.sheetsDirty = true
 	r.sheetNodesGen++
 	r.sheetsGen++ // query.go SheetsGeneration
-	r.Engine.Invalidate()
 }
 
 // StyleBlocksUpdated notes that <style> elements StyleOpen reported as
@@ -354,6 +402,7 @@ func (r *Resolver) InvalidateFontStyles() {
 // InvalidateStyles drops the cached computed styles but keeps the parsed
 // sheets and the selector index (cheap; used after animated values change).
 func (r *Resolver) InvalidateStyles() {
+	r.dropped = r.styleInputs(r.Engine.Media())
 	r.keepPrev()
 	r.cache = map[*dom.Node]*css.ComputedStyle{}
 	r.pseudo = map[*dom.Node]*pseudoSet{}
@@ -366,6 +415,7 @@ func (r *Resolver) InvalidateStyles() {
 
 // Invalidate drops all cached computed styles.
 func (r *Resolver) Invalidate() {
+	r.dropped = r.styleInputs(r.Engine.Media())
 	r.keepPrev()
 	r.cache = map[*dom.Node]*css.ComputedStyle{}
 	r.pseudo = map[*dom.Node]*pseudoSet{}
@@ -383,6 +433,15 @@ func (r *Resolver) Invalidate() {
 // cache (invalidate.go); anything else drops every cached style.
 func (r *Resolver) sync() {
 	v := r.Doc.Version
+	if v != r.baseVer || r.Doc.URL != r.baseDoc {
+		r.baseVer, r.baseDoc = v, r.Doc.URL
+		if b := baseURL(r.Doc); b != r.Engine.BaseURL {
+			r.Engine.BaseURL = b
+			if len(r.cache) > 0 {
+				r.Invalidate() // cached inline url() values used the old base
+			}
+		}
+	}
 	if v != r.bloomVer {
 		// the ancestor filters reflect ids and classes of the old tree
 		r.Engine.ResetAncestorCache()
@@ -523,7 +582,11 @@ func (r *Resolver) collectSheets() {
 		}
 		ent, ok := r.styleCache[n]
 		if !ok || ent.text != text {
-			ent = styleSheetEntry{text: text, media: media, sheet: css.ParseStylesheet(text, baseURL(r.Doc), css.OriginAuthor)}
+			parsed := text
+			if r.StyleBlocked != nil && r.StyleBlocked(n, text) {
+				parsed = "" // Content Security Policy: an empty sheet
+			}
+			ent = styleSheetEntry{text: text, media: media, sheet: css.ParseStylesheet(parsed, baseURL(r.Doc), css.OriginAuthor)}
 			if media != "" {
 				ent.sheet.Media = css.ParseMediaQueryList(media)
 			}
@@ -649,6 +712,9 @@ func (r *Resolver) inlineDecls(n *dom.Node) []css.Declaration {
 	s, ok := n.GetAttribute("style")
 	if !ok || s == "" {
 		return nil
+	}
+	if r.StyleAttrBlocked != nil && r.StyleAttrBlocked(n, s) {
+		return nil // Content Security Policy style-src-attr
 	}
 	if d, ok := r.inline[s]; ok {
 		return d

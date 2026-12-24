@@ -47,10 +47,10 @@ func TestOutsideMarkerRTLAndAligned(t *testing.T) {
 	p := layoutHTML(t, src, 800, 600)
 	marker := func(id string) (*Box, *Box) {
 		b := p.tr.boxOf[p.doc.GetElementByID(id).FirstElementChild()]
-		if b == nil || b.marker == nil || len(b.marker.lines) == 0 || len(b.marker.lines[0].frags) == 0 {
+		if b == nil || b.marker() == nil || len(b.marker().lines) == 0 || len(b.marker().lines[0].frags) == 0 {
 			t.Fatalf("#%s: no marker", id)
 		}
-		return b, b.marker
+		return b, b.marker()
 	}
 	for _, id := range []string{"r", "e"} {
 		b, m := marker(id)

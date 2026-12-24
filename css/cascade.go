@@ -27,6 +27,12 @@ type Engine struct {
 	FontRatios    func(cs *ComputedStyle) FontRatios
 	fontUnitsUsed bool
 
+	// Warn, when set, receives a one-line diagnostic when the engine
+	// drops part of a page's style at a resource limit (customcap.go),
+	// once per kind of limit; the page shows it as a console warning.
+	Warn       func(msg string)
+	warnedCaps uint8
+
 	ua     *Stylesheet
 	user   []*Stylesheet
 	author []*Stylesheet
@@ -53,6 +59,8 @@ type Engine struct {
 	calc       calcMemo          // stable computed calc nodes (values.go absolutize)
 	matchedBuf []matched         // collect result scratch (Compute; taken while in use)
 	rankBuf    []int32           // buildCustom scratch
+	inhScratch []*InheritedStyle // scratch inherited groups (inhshare.go)
+	resScratch []*resetGroups    // scratch reset sub-groups (resetshare.go)
 	uaSet      *indexSet         // UA and user rules only (for elements in shadow trees)
 	targets    []*indexSet
 	scoped     bool // building a shadow tree scope's index
@@ -63,6 +71,10 @@ type Engine struct {
 	// rulesGen changes with every rebuild and every incremental rule
 	// change (ruleincr.go): IndexGeneration.
 	rulesGen uint64
+	// children's inherited groups by parent group and reset sub-groups
+	// by cascade inputs, for sharing (inhshare.go, resetshare.go)
+	inhShare map[*InheritedStyle][inhSharePerParent]*InheritedStyle
+	resShare map[uint64]*resetShareEntry
 	// authorRoot is the author origin's unlayered layer of the document
 	// index, and sheetBase the order before each author sheet's first
 	// entry (-1: the sheet is listed twice), for incremental rule
@@ -71,10 +83,21 @@ type Engine struct {
 	authorRoot *layerNode
 	sheetBase  map[*Stylesheet]int
 	sheetLive  map[*Stylesheet]bool
-	keyframes  map[string]*KeyframesRule
-	fontFaces  []*FontFaceRule
-	registered map[string]*PropertyRule
-	pages      []*PageRule
+	// the author part of the last build, continued by appendSheets
+	// (ruleincr.go): what the build read of each sheet besides its rules,
+	// the next order and anonymous layer numbers, the imported sheets
+	// added, and the largest order given to an entry since
+	authorSnap []sheetSnap
+	// rare reset groups by matched entries, for sharing (raresharing.go)
+	rareShare   map[uint64]*RareResetStyle
+	buildOrder  int
+	buildAnon   int
+	buildImport map[*Stylesheet]bool
+	orderHi     int
+	keyframes   map[string]*KeyframesRule
+	fontFaces   []*FontFaceRule
+	registered  map[string]*PropertyRule
+	pages       []*PageRule
 
 	positionTry map[string]*PositionTryRule // @position-try rules by name (anchor_props.go)
 
@@ -146,8 +169,14 @@ func NewEngine(ua *Stylesheet) *Engine {
 	return &Engine{ua: ua, media: MediaEnv{Width: 1024, Height: 768, DPR: 1}, dirty: true}
 }
 
-// SetSheets replaces the author style sheets (document order).
+// SetSheets replaces the author style sheets (document order). The rule
+// index is rebuilt at the next match, except for the same sheets again
+// (nothing changed) and sheets appended after the current ones, whose
+// rules are added to the index (ruleincr.go appendSheets).
 func (e *Engine) SetSheets(s []*Stylesheet) {
+	if !e.dirty && e.index != nil && e.appendSheets(s) {
+		return
+	}
 	e.author = s
 	e.dirty = true
 }
@@ -326,6 +355,8 @@ func (e *Engine) ensureIndex() {
 	e.registered = map[string]*PropertyRule{}
 	e.pages = nil
 	e.bloom = bloomCache{}
+	// the sharing tables keep nothing of the old rules alive
+	e.rareShare, e.inhShare, e.resShare = nil, nil, nil
 	order := 0
 	anon := 0
 	// An imported sheet is added once per index build: @import graphs are
@@ -375,6 +406,8 @@ func (e *Engine) ensureIndex() {
 	e.targets = []*indexSet{e.docSet}
 	addSheets(OriginAuthor, e.author)
 	e.targets = nil
+	e.authorSnap = snapSheets(e.author)
+	e.buildOrder, e.buildAnon, e.buildImport, e.orderHi = order, anon, imported, order
 	e.noteEnv() // matchcache.go
 }
 
@@ -386,9 +419,6 @@ func (e *Engine) addRules(rules []Rule, bc buildCtx, order *int, depth int) {
 		switch r := r.(type) {
 		case *StyleRule:
 			e.addStyleLazy(r.Selectors, r, r.Decls, &r.lazy, r.parsed, bc, order)
-			if sels := webkitScrollbarHiders(r); sels != nil {
-				e.addStyle(sels, scrollbarNoneDecls(), bc, order)
-			}
 			if len(r.Rules) > 0 {
 				e.addRules(r.Rules, bc, order, depth+1)
 			}
@@ -456,7 +486,7 @@ func (e *Engine) addRules(rules []Rule, bc buildCtx, order *int, depth int) {
 				continue
 			}
 			if _, exists := e.registered[r.Name]; !exists || bc.origin == OriginAuthor {
-				e.registered[r.Name] = r
+				e.registered[r.Name] = computedInitial(r) // registered.go
 			}
 		case *PageRule:
 			if !e.scoped {
@@ -497,7 +527,7 @@ func (e *Engine) addStyleLazy(sels SelectorList, src declSource, raw []Declarati
 		e.addStyle(sels, src.compiledDecls(), bc, order)
 		return
 	}
-	if len(raw) == 0 {
+	if len(raw) == 0 && l.src == "" { // (compact rule: source text only)
 		return
 	}
 	e.addStyleSrc(sels, nil, src, bc, order)
@@ -604,7 +634,7 @@ func ancestorHashes(sel *Selector) []uint32 {
 // filter of an element is its parent's filter plus the element itself, so
 // resolving a tree top-down costs O(1) per element; walking every ancestor
 // for every element made getComputedStyle O(depth^2) on script-built deep
-// trees (SECURITY_STATUS top 9: 22-36 s for one call). Filters are
+// trees (docs/security-status.md top 9: 22-36 s for one call). Filters are
 // immutable once stored. ResetAncestorCache must be called when the tree
 // or the attributes of elements change (style.Resolver does).
 type bloomCache struct {
@@ -1223,6 +1253,7 @@ func (e *Engine) compute(el Element, inline []Declaration, parent *ComputedStyle
 	if keyed && deps == 0 && !cs.attrDep && !cs.namesAnimation() {
 		cs.mpc = e.newMatchKey(cs, parent, inline, hints, ents)
 	}
+	e.shareGroups(cs, ents, inline, hints) // raresharing.go
 	return cs
 }
 
@@ -1299,8 +1330,9 @@ func (e *Engine) buildCustom(el Element, parent *ComputedStyle, pseudo PseudoEle
 		parent = initialStyle
 	}
 	cs := &ComputedStyle{}
-	cs.InheritedStyle = parent.InheritedStyle
+	e.beginInherited(cs, parent) // inhshare.go
 	cs.ResetStyle = initialStyle.ResetStyle
+	rg := e.beginReset(cs) // resetshare.go
 	if useCached {
 		cs.Custom, cs.customDecl = cached.set, cached.decl
 	} else {
@@ -1409,6 +1441,8 @@ func (e *Engine) buildCustom(el Element, parent *ComputedStyle, pseudo PseudoEle
 	advance(4)
 	fixup(cs, parent, isRoot, pseudo)
 	e.computeRegisteredTyped(cs, parent, cx)
+	e.endInherited(cs, parent)
+	e.endReset(cs, rg)
 	return cs
 }
 
@@ -1512,6 +1546,9 @@ func (e *Engine) apply(d *propDef, decl *propDecl, cs, parent *ComputedStyle, cx
 }
 
 // fixup applies the cross-property adjustments of CSS 2 §9.7 and friends.
+// It runs inside buildCustom, while cs's inherited group and reset
+// sub-groups are its scratch ones (written without ownInherited /
+// ownReset).
 func fixup(cs, parent *ComputedStyle, isRoot bool, pseudo PseudoElement) {
 	if cs.Position == PositionAbsolute || cs.Position == PositionFixed {
 		cs.Float = FloatNone
@@ -1615,7 +1652,15 @@ func fixup(cs, parent *ComputedStyle, isRoot bool, pseudo PseudoElement) {
 const (
 	maxVarBudget    = 1 << 18 // tokens produced by var() substitution per element
 	maxCustomTokens = 1 << 16 // size cap for one substituted value
-	maxCustomProps  = 4096
+	// maxCustomProps bounds the custom properties one element declares
+	// (distinct names whose winning declaration applies to it). Design
+	// systems put thousands on :root (Discord: ~4900, from theme classes
+	// stacked on <html>); beyond the cap the last declared are dropped
+	// (customcap.go). Memory is bounded separately: unsubstituted values
+	// share the stylesheet's tokens, substituted ones are charged to
+	// maxVarBudget per element and maxRetainedCustomTokens per Engine,
+	// and children share their parent's set (customprops.go).
+	maxCustomProps = 1 << 16
 
 	// Custom properties whose value needed var() substitution own a fresh
 	// token slice (104 bytes a token), kept for as long as the element's
@@ -1761,6 +1806,9 @@ func (e *Engine) computeCustomEl(inherited *CustomProps, parent *ComputedStyle, 
 		}
 	}
 	anyDep := false
+	if len(wins) > maxCustomProps {
+		wins = e.capCustomWins(wins) // customcap.go: deterministic overflow
+	}
 	for name, c := range wins {
 		d := c.decl
 		if d.global != gNone {
@@ -1769,9 +1817,6 @@ func (e *Engine) computeCustomEl(inherited *CustomProps, parent *ComputedStyle, 
 		}
 		raw[name] = d
 		anyDep = anyDep || d.elemDep
-		if len(raw) > maxCustomProps {
-			break
-		}
 	}
 	// resolve with cycle detection
 	const (

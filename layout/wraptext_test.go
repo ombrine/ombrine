@@ -7,12 +7,29 @@ import (
 	"testing"
 )
 
-// wrapTextAll is the unbounded wrapping wrapText must agree with.
+// wrapTextAll is the unbounded wrapping wrapText must agree with: words
+// (a run of non-spaces with the spaces after it, UAX #14's break after
+// spaces) placed greedily, trailing spaces hanging, a word wider than the
+// line kept whole (overflow-wrap normal).
 func wrapTextAll(p *painter, s string, w float64, wrap func(string) float64) []string {
 	var out []string
 	for _, para := range strings.Split(s, "\n") {
+		var words []string
+		for rest := para; rest != ""; {
+			i := strings.IndexByte(rest, ' ')
+			if i < 0 {
+				words = append(words, rest)
+				break
+			}
+			j := i
+			for j < len(rest) && rest[j] == ' ' {
+				j++
+			}
+			words = append(words, rest[:j])
+			rest = rest[j:]
+		}
 		line := ""
-		for _, wd := range strings.SplitAfter(para, " ") {
+		for _, wd := range words {
 			if line != "" && wrap(strings.TrimRight(line+wd, " ")) > w {
 				out = append(out, line)
 				line = ""

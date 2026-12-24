@@ -49,7 +49,7 @@ import (
 // PaintViewportLayer) at every scroll offset.
 func (t *Tree) ScrollLayerSplit() bool {
 	_, ok := t.layerSplit()
-	return ok && t.split.vp == nil
+	return ok && t.split.vp == nil && !t.split.sBackdrop
 }
 
 // ScrollLayerSplitIn is ScrollLayerSplit for the viewport scrolled to show
@@ -61,6 +61,10 @@ func (t *Tree) ScrollLayerSplitIn(view geom.Rect) bool {
 	t.splitWhy = ""
 	if _, ok := t.layerSplit(); !ok {
 		t.splitWhy = t.split.why
+		return false
+	}
+	if t.split.sBackdrop {
+		t.splitWhy = "backdrop-filter"
 		return false
 	}
 	if t.split.vp == nil {
@@ -163,6 +167,16 @@ type splitInfo struct {
 	// (vpbackdrop.go); noBackdrop: paint them without their backdrop
 	// (PaintViewportSegment)
 	vpBackdrop, noBackdrop bool
+	// sBackdrop: the scrolling layer has top-level backdrop-filter
+	// groups: only the layers in paint order can paint it (each starts a
+	// layer); ScrollLayerSplit(In) is false
+	sBackdrop bool
+	// plan: the layers in paint order (layers.go), nil until asked for
+	plan *layerPlan
+	// planAlt: the plans returned before plan, most recent first (an
+	// embedder trying the whole scroll range, then smaller ones, finds
+	// them memoized)
+	planAlt [3]*layerPlan
 }
 
 // layerSplit returns the index of the first viewport-layer item (the
@@ -192,16 +206,20 @@ func (t *Tree) computeSplit() (int, bool) {
 	}
 	// a backdrop-filter group reads what is painted below it
 	// (backdrop.go): only top-level groups of the viewport layer, painted
-	// over the scrolling layer (vpbackdrop.go)
+	// over the scrolling layer (vpbackdrop.go), and top-level groups of
+	// the scrolling layer, each starting a layer of its own in the layers
+	// in paint order (layers.go: the two-layer split then declines)
 	items := t.dl.items
 	vp := t.split.vp
-	depth := 0
+	depth, sdepth := 0, 0
 	for i := range items {
 		it := &items[i]
 		inVP := vp != nil && vp[i] || vp == nil && i >= k
 		if it.kind == dPop {
 			if inVP {
 				depth--
+			} else {
+				sdepth--
 			}
 			continue
 		}
@@ -209,15 +227,21 @@ func (t *Tree) computeSplit() (int, bool) {
 			continue
 		}
 		if itemBackdrop(it) {
-			if !inVP || depth != 0 {
+			switch {
+			case inVP && depth == 0:
+				t.split.vpBackdrop = true
+			case !inVP && sdepth == 0:
+				t.split.sBackdrop = true
+			default:
 				t.split.why = "backdrop-filter"
 				t.split.vp = nil
 				return 0, false
 			}
-			t.split.vpBackdrop = true
 		}
 		if inVP {
 			depth++
+		} else {
+			sdepth++
 		}
 	}
 	return k, true
@@ -455,10 +479,45 @@ func (t *Tree) hoistSplit(first int) (int, bool) {
 const hoistRow = 32
 
 func (t *Tree) hoistable(view geom.Rect) bool {
+	return t.hoistableSwept(view, 0, 0)
+}
+
+// HoistRange returns how far (CSS px, up to maxUp and maxDown) the
+// viewport may scroll from view with the viewport layer still painted
+// over the scrolling layer (ScrollLayerSplitIn true all the way): the
+// compositor keeps its frames within it. Coarse: the largest of a few
+// fractions of the maxima that pass. Viewport-sticky boxes are not
+// modelled (their own range bounds the compositor).
+func (t *Tree) HoistRange(view geom.Rect, maxUp, maxDown float64) (up, down float64) {
+	if t == nil || t.displayList() == nil {
+		return 0, 0
+	}
+	if _, ok := t.layerSplit(); !ok {
+		return 0, 0
+	}
+	if t.split.vp == nil {
+		return maxUp, maxDown
+	}
+	for _, f := range [...]float64{1, 0.5, 0.25, 0.1} {
+		if u, d := maxUp*f, maxDown*f; t.hoistableSwept(view, u, d) {
+			return u, d
+		}
+	}
+	return 0, 0
+}
+
+// hoistableSwept is hoistable for every viewport offset from view
+// scrolled up by up to view scrolled down by down: viewport-layer items
+// are swept over that range.
+func (t *Tree) hoistableSwept(view geom.Rect, up, down float64) bool {
 	items, vp := t.dl.items, t.split.vp
-	if len(vp) != len(items) || !finiteRect(view) {
+	if len(vp) != len(items) || !finiteRect(view) || !(up >= 0) || !(down >= 0) {
 		return false
 	}
+	swept := func(r geom.Rect) geom.Rect {
+		return geom.Rect{Min: geom.Pt(r.Min.X, r.Min.Y-up), Max: geom.Pt(r.Max.X, r.Max.Y+down)}
+	}
+	view = swept(view)
 	gen := t.nextGen()
 	reach := filterReach(items, gen) // (blurred and shadowed groups)
 	memo := t.clipMemoMap()
@@ -515,6 +574,9 @@ func (t *Tree) hoistable(view geom.Rect) bool {
 			r, ok := grow(it, parts[j], mx, my)
 			if !ok {
 				return false
+			}
+			if vp[i] {
+				r = swept(r) // (moves with the viewport)
 			}
 			if !rectsIntersect(r, view) {
 				continue
@@ -602,6 +664,9 @@ func hoistMargins(it *ditem) (mx, my float64) {
 				my = math.Max(my, m+math.Abs(d.offset)+2*d.thickness+aa)
 			}
 		}
+		if hasEmphasis(cs) {
+			my = math.Max(my, m+0.75*f.size+aa) // emphasis marks (emphasis.go)
+		}
 		if mx < 1e6 && my < 1e6 {
 			return mx, my
 		}
@@ -618,14 +683,14 @@ func scrollbarParts(it *ditem, parts *[4]geom.Rect) int {
 	w := scrollbarW + 2.0
 	showX, showY := true, true
 	if b := it.box; b != nil {
-		w = math.Max(w, math.Max(b.sbW, b.sbH)+2) + math.Max(b.border.Right, b.border.Bottom)
-		if cs := b.Style; cs != nil && b.sbW == 0 && b.sbH == 0 {
+		w = math.Max(w, math.Max(b.sbW(), b.sbH())+2) + math.Max(b.border.Right, b.border.Bottom)
+		if cs := b.Style; cs != nil && b.sbW() == 0 && b.sbH() == 0 {
 			// overlay bars: shown as paintScrollbars shows them
-			if cs.ScrollbarWidth == css.ScrollbarWidthNone {
+			if cs.ScrollbarWidth == css.ScrollbarWidthNone || hiddenCustomSB(b) {
 				return 0
 			}
 			cw, ch := b.clientSize()
-			sw, sh := math.Max(b.scrollW, cw), math.Max(b.scrollH, ch)
+			sw, sh := math.Max(b.scrollW(), cw), math.Max(b.scrollH(), ch)
 			showY = cs.OverflowY == css.OverflowScroll || cs.OverflowY == css.OverflowAuto && sh > ch+0.5
 			showX = cs.OverflowX == css.OverflowScroll || cs.OverflowX == css.OverflowAuto && sw > cw+0.5
 		}
@@ -669,7 +734,7 @@ func boxInkParts(it *ditem, parts *[4]geom.Rect) (int, bool) {
 	case kindCol, kindColGroup, kindRow, kindRowGroup, kindTableWrapper, kindCell, kindTable:
 		return 0, false
 	}
-	if cs.Appearance != css.AppearanceNone || len(cs.BoxShadow) > 0 || cs.BorderImageSource != nil || (b.mc != nil && len(b.mc.rules) > 0) {
+	if cs.Appearance != css.AppearanceNone || len(cs.BoxShadow) > 0 || cs.BorderImageSource != nil || (b.mc() != nil && len(b.mc().rules) > 0) {
 		return 0, false
 	}
 	if it.opacity != -1 { // (-1: the canvas paints this background)
@@ -831,6 +896,12 @@ func (t *Tree) BandItemsFor(bandHeight float64, bands []int) ([]uint64, [][]Band
 // bandScan hashes the listed bands, appending their items to items (when
 // non-nil).
 func (t *Tree) bandScan(bandHeight float64, bands []int, bandItems [][]BandItem) []uint64 {
+	return t.bandScanSel(bandHeight, bands, bandItems, nil)
+}
+
+// bandScanSel is bandScan for the items marked in sel (a layer of the
+// paint order plan, layers.go; nil: the scrolling layer).
+func (t *Tree) bandScanSel(bandHeight float64, bands []int, bandItems [][]BandItem, sel []bool) []uint64 {
 	k, ok := t.layerSplit()
 	if !ok || !(bandHeight >= 1) {
 		return nil
@@ -856,9 +927,12 @@ func (t *Tree) bandScan(bandHeight float64, bands []int, bandItems [][]BandItem)
 	stack := []uint64{0}
 	items := t.dl.items[:k]
 	vp := t.split.vp
+	if sel != nil {
+		items, vp = t.dl.items[:min(len(sel), len(t.dl.items))], nil
+	}
 	for i := 0; i < len(items); i++ {
 		it := &items[i]
-		if vp != nil && vp[i] {
+		if vp != nil && vp[i] || sel != nil && !sel[i] {
 			continue
 		}
 		switch it.kind {
@@ -1476,6 +1550,9 @@ func (t *Tree) volatileSig(it *ditem, gen int) uint64 {
 			writeColor(&h, ps.Color)
 		}
 	}
+	if r.kind == replSelect && IsListBox(n) && !listBoxSig(&h, b) { // listbox.go
+		return 0
+	}
 	if v := h.Sum64(); v != 0 {
 		return v
 	}
@@ -1582,12 +1659,13 @@ func (t *Tree) hashBox(h *hasher, b *Box) {
 	writeF(h, b.H)
 	writeEdges(h, b.border)
 	writeEdges(h, b.padding)
-	writeF(h, b.scrollX)
-	writeF(h, b.scrollY)
-	writeF(h, b.scrollW)
-	writeF(h, b.scrollH)
-	writeF(h, b.sbW)
-	writeF(h, b.sbH)
+	writeF(h, b.scrollX())
+	writeF(h, b.scrollY())
+	writeF(h, b.scrollW())
+	writeF(h, b.scrollH())
+	writeF(h, b.sbW())
+	writeF(h, b.sbH())
+	t.hashParts(h, b.customSB()) // custom scrollbars (webkitscrollbar.go)
 	if b.collapsedBorder {
 		h.wb(1)
 	}
@@ -1606,6 +1684,9 @@ func (t *Tree) hashBox(h *hasher, b *Box) {
 		writeF(h, r.natH)
 		if r.broken {
 			h.wb(1)
+		}
+		if r.pending {
+			h.wb(4)
 		}
 		if r.isPlace {
 			h.wb(1)
@@ -1727,7 +1808,7 @@ func (t *Tree) styleHash(cs *css.ComputedStyle) uint64 {
 	} else {
 		v0 := reflect.ValueOf(cs).Elem()
 		for _, path := range stylePlan() {
-			hashReflect(&h, v0.Field(path[0]).Field(path[1]), 2)
+			hashReflect(&h, planField(v0, path), 2)
 		}
 	}
 	// too deep or large to hash: a hash of its own (the pointer keeps it
@@ -1783,27 +1864,89 @@ var geometryOnly = map[string]bool{
 
 var (
 	stylePlanOnce sync.Once
-	stylePlanIdx  [][2]int
+	stylePlanIdx  [][]int
 )
 
-// stylePlan returns the (group, field) indices of the ComputedStyle fields
-// hashed by styleHash.
-func stylePlan() [][2]int {
+// stylePlan returns the index paths (group, field; or group, sub-group,
+// field for the groups ResetStyle holds by pointer) of the ComputedStyle
+// fields hashed by styleHash.
+func stylePlan() [][]int {
 	stylePlanOnce.Do(func() {
 		t := reflect.TypeOf(css.ComputedStyle{})
 		for g := 0; g < t.NumField(); g++ {
-			gt := t.Field(g).Type
-			if gt.Kind() != reflect.Struct {
+			gt := styleGroupType(t.Field(g))
+			if gt == nil {
 				continue // Custom (substituted already)
 			}
 			for f := 0; f < gt.NumField(); f++ {
+				if st := styleGroupType(gt.Field(f)); st != nil && gt.Field(f).Anonymous && st.Name() != "RareResetStyle" {
+					// a sub-group (ResetStyle's, shared copy on write;
+					// the rare group is hashed whole, as one value)
+					for k := 0; k < st.NumField(); k++ {
+						if !geometryOnly[st.Field(k).Name] {
+							stylePlanIdx = append(stylePlanIdx, []int{g, f, k})
+						}
+					}
+					continue
+				}
 				if !geometryOnly[gt.Field(f).Name] {
-					stylePlanIdx = append(stylePlanIdx, [2]int{g, f})
+					stylePlanIdx = append(stylePlanIdx, []int{g, f})
 				}
 			}
 		}
 	})
 	return stylePlanIdx
+}
+
+// planField returns the field at path (a stylePlan entry) of the style
+// value v, following the group pointers.
+func planField(v reflect.Value, path []int) reflect.Value {
+	for _, i := range path {
+		if v.Kind() == reflect.Pointer {
+			v = v.Elem()
+		}
+		v = v.Field(i)
+	}
+	return v
+}
+
+// planFields returns the struct fields along path (a stylePlan entry).
+func planFields(path []int) []reflect.StructField {
+	t := reflect.TypeOf(css.ComputedStyle{})
+	var out []reflect.StructField
+	for _, i := range path {
+		if t.Kind() == reflect.Pointer {
+			t = t.Elem()
+		}
+		f := t.Field(i)
+		out = append(out, f)
+		t = f.Type
+	}
+	return out
+}
+
+// styleGroupType is the struct type of a ComputedStyle field holding a
+// property group (embedded by value or, shared, by pointer); nil for
+// other fields.
+func styleGroupType(f reflect.StructField) reflect.Type {
+	t := f.Type
+	if f.Anonymous && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t.Kind() != reflect.Struct {
+		return nil
+	}
+	return t
+}
+
+// styleGroup returns the group g of the style value v (see
+// styleGroupType).
+func styleGroup(v reflect.Value, g int) reflect.Value {
+	f := v.Field(g)
+	if f.Kind() == reflect.Pointer {
+		f = f.Elem()
+	}
+	return f
 }
 
 // Bounds of hashReflect: past them a value is not hashed but marked

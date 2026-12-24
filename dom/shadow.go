@@ -543,7 +543,7 @@ func assignSlottables(slot *Node) {
 	for _, x := range list {
 		x.rareData().assignedSlot = slot
 	}
-	if d := slot.OwnerDocument; d != nil {
+	if d := slot.OwnerDocument; d != nil && !d.notifyState(slot, StateFlatTree) {
 		d.bumpUnrecorded()
 	}
 }
@@ -632,9 +632,9 @@ func (n *Node) AssignSlot(nodes []*Node) {
 	}
 	sd.manual = set
 	if root := n.Root(); root.IsShadowRoot() {
-		assignSlottablesForTree(root)
+		assignSlottablesForTree(root) // (notifies the slots whose assigned nodes changed)
 	}
-	if d := n.OwnerDocument; d != nil {
+	if d := n.OwnerDocument; d != nil && !d.notifyState(n, StateFlatTree) {
 		d.bumpUnrecorded()
 	}
 }

@@ -1,7 +1,7 @@
     • disc item
     • second
          ◦ nested circle
-              • square
+              ▪ square
 
    1. first
    2. second

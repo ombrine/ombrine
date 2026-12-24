@@ -15,7 +15,7 @@ func TestInlineMemoCrossDocument(t *testing.T) {
 	const text = `background-image: url("x.png");`
 	docA := html.ParseString(`<!doctype html><body><div id=a>x</div>`, html.ParseOptions{})
 	rA := NewResolver(docA)
-	rA.Engine.BaseURL = "https://attacker.example/dir/"
+	docA.URL = "https://attacker.example/dir/page.html" // the resolver takes Engine.BaseURL from it
 	a := css.ParseDeclarationBlock(`background-image: url("x.png")`)
 	a.BaseURL = "https://attacker.example/dir/"
 	a.Memo = rA.InlineMemo()
@@ -30,7 +30,7 @@ func TestInlineMemoCrossDocument(t *testing.T) {
 
 	doc := html.ParseString(`<!doctype html><body><div id=v style='`+text+`'>x</div>`, html.ParseOptions{})
 	r := NewResolver(doc)
-	r.Engine.BaseURL = "https://victim.example/"
+	doc.URL = "https://victim.example/"
 	cs := r.Style(doc.GetElementByID("v"))
 	if len(cs.BackgroundImage) != 1 {
 		t.Fatalf("BackgroundImage = %#v", cs.BackgroundImage)

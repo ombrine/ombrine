@@ -79,11 +79,15 @@ func finalizeColors(cs *ComputedStyle) {
 	fix(&cs.OutlineColor)
 	fix(&cs.TextDecorationColor)
 	fix(&cs.ColumnRuleColor)
-	fix(&cs.BackgroundColor)
+	if bc := cs.BackgroundColor; bc.Current || bc.ext.dep != 0 {
+		cs.ownReset(resBackground) // never write the shared initial group
+		fix(&cs.BackgroundColor)
+	}
 	fix(&cs.CaretColor.Color)
 	fix(&cs.AccentColor.Color)
 	fix(&cs.WebkitTextFillColor)
 	fix(&cs.WebkitTextStrokeColor)
+	fix(&cs.TextEmphasisColor)
 	if r := cs.RareResetStyle; r != nil && (r.StopColor.Current || r.StopColor.ext.dep != 0 ||
 		r.FloodColor.Current || r.FloodColor.ext.dep != 0 || r.LightingColor.Current || r.LightingColor.ext.dep != 0) {
 		cs.ownRare() // never write the shared initial group

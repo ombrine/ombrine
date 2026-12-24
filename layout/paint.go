@@ -34,9 +34,12 @@ type painter struct {
 
 	sel      selRange // Tree.Selection resolved for this paint
 	selCache map[*dom.Node]selColors
-	hl       *hlIndex // Tree.Highlights resolved (nil: none)
+	emph     map[*css.ComputedStyle]*emphMark // shaped text-emphasis marks (emphasis.go)
+	hl       *hlIndex                         // Tree.Highlights resolved (nil: none)
 
 	lo int // index of items[0] in the tree's display list
+
+	isoMemo map[int]*image.RGBA // isolated group images by item index, across occluded passes
 }
 
 type effect struct {
@@ -91,19 +94,48 @@ func (t *Tree) paintLayer(c *gfx.Canvas, dirty geom.Rect, lo, hi int, vp []bool,
 		vp = vp[lo:hi]
 	}
 	p.items, p.lo = items, lo
+	if o, ok := p.planOcclusion(items, vp, want); ok {
+		p.paintOccluded(items, vp, want, o) // occlude.go
+	} else {
+		p.paintItems(items, vp, want, nil)
+	}
+	for c.SaveDepth() > depth {
+		c.Restore()
+	}
+	c.Restore()
+	c.SetTransform(p.base)
+}
+
+// paintItems paints items (the items i with vp[i] == want when vp is not
+// nil). With occ, the items before occ.idx are hidden under the video
+// (occlude.go): their draws and the effect groups not around the video
+// are skipped.
+func (p *painter) paintItems(items []ditem, vp []bool, want bool, occ *occlusion) {
 	for i := range items {
 		it := &items[i]
 		if vp != nil && vp[i] != want {
 			continue
 		}
+		hidden := occ != nil && i < occ.idx
 		switch it.kind {
 		case dPush:
+			if hidden && !occ.encl[i] {
+				// a culled group, as push does for one that paints nothing
+				if p.skipping > 0 {
+					p.skipping++
+				} else {
+					p.unapply()
+					p.skipping = 1
+					p.effects = append(p.effects, effect{it: it})
+				}
+				continue
+			}
 			p.push(it, i)
 		case dPop:
 			p.pop()
 		case dHit:
 		default:
-			if p.skipping > 0 {
+			if p.skipping > 0 || hidden {
 				continue
 			}
 			if !p.visibleItem(it) {
@@ -117,11 +149,6 @@ func (t *Tree) paintLayer(c *gfx.Canvas, dirty geom.Rect, lo, hi int, vp []bool,
 	for len(p.effects) > 0 {
 		p.pop()
 	}
-	for c.SaveDepth() > depth {
-		c.Restore()
-	}
-	c.Restore()
-	c.SetTransform(p.base)
 }
 
 func finiteRect(r geom.Rect) bool {
@@ -252,6 +279,8 @@ func (p *painter) applyClipChain(clip, floor *clipNode) {
 			p.c.ClipPath(cn.path, cn.rule)
 		} else if cn.radii.IsZero() {
 			p.c.ClipRect(cn.rect)
+		} else if p.roundedClipIsRect(cn, p.c.Transform()) {
+			p.c.ClipRect(cn.rect) // the clip box is away from its corners (occlude.go)
 		} else {
 			path := gfx.NewPath()
 			path.RoundRect(cn.rect.Min.X, cn.rect.Min.Y, cn.rect.W(), cn.rect.H(), cn.radii)

@@ -87,7 +87,7 @@
   `Document.OnFocusedRemoved func(old *Node)`, called after the removal
   (outside the tree mutation), so webapi can dispatch the events.
 
-## Interruptible host work (SECURITY_STATUS top 9, 2026-12-22)
+## Interruptible host work (docs/security-status.md top 9, 2026-12-22)
 
 - `Document.InterruptHook` + `Poller` (interrupt.go): long tree algorithms
   poll the hook (webapi sets it to its runtime's interrupt state) and stop
@@ -167,5 +167,9 @@
 ## Form state bumps (2026-12-23, style invalidation)
 - SetChecked/SetSelected/SetIndeterminate no longer bump the unrecorded version for same-value
   assignments (React re-assigns `checked` each render: 71 full restyles on a vercel blog page).
-  Real changes still bump; a per-element state notification (StateChecked) would let the style
-  resolver restyle only the affected elements (needs layout/a11y to agree, see css/TODO.md).
+  Real changes still bump; they are now also reported to state observers with
+  `StateFormControl` (formStateChanged, right after the unrecorded bump): the style resolver
+  restyles only the affected elements, layout and a11y keep relying on the unrecorded counter.
+- Slot assignment (assignSlottables, AssignSlot) now calls notifyState(slot, StateFlatTree) and
+  bumps the unrecorded version only when no state observer is registered, like shadow root
+  attachment (styleperf3).

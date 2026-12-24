@@ -117,6 +117,9 @@ func (n *Node) ReplaceData(offset, count int, data string) error {
 	} else {
 		n.Data = old[:b] + data + old[e:]
 	}
+	if len(data) > e-b {
+		doc.charge(0, int64(len(data)-(e-b))) // budget.go
+	}
 	if len(doc.ranges) > 0 {
 		doc.rangesReplaceData(n, offset, count, utf16Len(data))
 	}
@@ -136,6 +139,7 @@ func (n *Node) AppendDataFast(s string) {
 		return
 	}
 	n.Data += s
+	doc.charge(0, int64(len(s))) // budget.go
 	doc.bump()
 }
 
@@ -147,6 +151,9 @@ func (n *Node) SetDataFast(s string) {
 	if len(doc.observers) > 0 || len(doc.ranges) > 0 {
 		n.ReplaceData(0, n.Length(), s)
 		return
+	}
+	if len(s) > len(n.Data) {
+		doc.charge(0, int64(len(s)-len(n.Data))) // budget.go
 	}
 	n.Data = s
 	doc.bump()

@@ -1,3 +1,5 @@
+// The quirks mode doctype lists come from the HTML Standard (WHATWG, BSD-3-Clause); see THIRD_PARTY_NOTICES.md.
+
 package html
 
 import (

@@ -33,6 +33,11 @@ type Viewport struct {
 	// ThinScrollbarSize were zeroed for the process (oracle runs compare
 	// scrollbars of single cases this way).
 	ClassicScrollbars bool
+	// OverlayScrollbars: the scroll containers of this layout have
+	// mobile overlay scrollbars, as in Chrome for Android: no space
+	// reserved and none painted (custom ::-webkit-scrollbar styles
+	// included). Takes precedence over ClassicScrollbars.
+	OverlayScrollbars bool
 }
 
 // Tree is the result of laying out a document.
@@ -44,6 +49,8 @@ type Tree struct {
 	vp   Viewport
 
 	boxOf map[*dom.Node]*Box // principal box per node
+
+	backdrops map[*dom.Node]*Box // ::backdrop boxes of the top layer (toplayer.go)
 
 	dl      *displayList
 	scrollX float64 // viewport scroll
@@ -59,7 +66,10 @@ type Tree struct {
 	paintGen int
 	err      error // internal error recovered during layout/paint (for tests)
 
+	outer foreignOuter // during foreignObject queries: maps this tree's document coordinates into the host document's (foreignquery.go)
+
 	vsb     float64             // width reserved for the viewport's vertical scrollbar
+	vsbp    *sbParts            // the viewport's custom scrollbar styles (display list build; webkitscrollbar.go)
 	gutters map[*dom.Node]uint8 // overflow:auto boxes that need scrollbar gutters (1: vertical, 2: horizontal)
 
 	svgCache      map[svgRasterKey]*image.RGBA // rasterized SVG CSS images
@@ -190,6 +200,10 @@ type lctx struct {
 	replayed  []*Box // escaping abspos boxes replayed (replayEsc)
 	active    []int  // pend marks of the layouts in progress
 	pass      uint32 // unique id of this layout pass
+
+	// annoDeps: boxes in layout whose result depends on the line box
+	// before them (prevLineAnno; consumed by layoutDone)
+	annoDeps map[*Box]annoDep
 }
 
 var lpassSeq atomic.Uint32
@@ -322,17 +336,19 @@ func layoutWith(doc *dom.Document, r *style.Resolver, res resource.Provider, vp 
 			continue
 		}
 		redo := false
-		if sb := t.viewportScrollbarSize(); sb > 0 {
-			need := t.docH > vp.H+0.5 && t.Root.Style.OverflowY != css.OverflowHidden && t.Root.Style.OverflowY != css.OverflowClip
-			if t.Root.Style.OverflowY == css.OverflowScroll {
+		if sb := t.viewportScrollbarSize(); sb > 0 || t.vsb > 0 {
+			// (a guess taken over from the previous layout may have the
+			// wrong size, or none: custom scrollbars, webkitscrollbar.go)
+			need := sb > 0 && t.docH > vp.H+0.5 && t.Root.Style.OverflowY != css.OverflowHidden && t.Root.Style.OverflowY != css.OverflowClip
+			if sb > 0 && t.Root.Style.OverflowY == css.OverflowScroll {
 				need = true
 			}
-			if need != (t.vsb > 0) && !vsbKnown {
-				if need {
-					t.vsb = sb
-				} else {
-					t.vsb = 0
-				}
+			want := 0.0
+			if need {
+				want = sb
+			}
+			if want != t.vsb && !vsbKnown {
+				t.vsb = want
 				vsbKnown = true
 				redo = true
 			}
@@ -557,8 +573,8 @@ func walkBoxes(b *Box, fn func(*Box) bool) {
 		for i := len(x.Kids) - 1; i >= 0; i-- {
 			stack = append(stack, x.Kids[i])
 		}
-		if x.marker != nil {
-			stack = append(stack, x.marker)
+		if x.marker() != nil {
+			stack = append(stack, x.marker())
 		}
 	}
 }

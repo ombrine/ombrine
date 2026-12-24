@@ -286,6 +286,10 @@ func (t *Tree) NoteState(n *dom.Node, changed dom.ElementState) {
 	}
 	const interesting = dom.StateFocus | dom.StateChecked | dom.StateDisabled | dom.StateVisited | dom.StateOpen |
 		dom.StateIndeterminate | dom.StateFlatTree
+	if changed&dom.StateModal != 0 {
+		t.full = true // the rest of the document became or stopped being inert
+		return
+	}
 	if changed&interesting == 0 {
 		return
 	}
@@ -627,7 +631,9 @@ type ctx struct {
 	inPopup   bool // inside a <select>
 	editable  bool // inside contenteditable
 	tableData bool
-	fromOwns  bool // collecting an element named by its owner's aria-owns
+	fromOwns  bool      // collecting an element named by its owner's aria-owns
+	inModal   bool      // inside the document's topmost modal dialog
+	axParent  a11y.Role // role of the nearest included ancestor (CSS table parts)
 }
 
 // rebuild recomputes e and its subtree.
@@ -668,6 +674,7 @@ func (b *builder) rebuild(e *entry) {
 		b.touched = append(b.touched, e)
 		var kids []*entry
 		c.ifc = newIFC()
+		c.axParent = a11y.RoleRootWebArea
 		if de := d.Doc.DocumentElement(); de != nil {
 			b.collect(de, c, &kids, e)
 		}
@@ -692,6 +699,9 @@ func (b *builder) ctxFor(e *entry) ctx {
 	c := ctx{doc: e.doc}
 	if e.k == kDoc {
 		return c
+	}
+	if e.parent != nil {
+		c.axParent = e.parent.data.Role
 	}
 	if e.n != nil && e.n.Parent != nil {
 		c.parentCS = b.style(e.doc, e.n.Parent)
@@ -722,8 +732,27 @@ func (b *builder) ctxFor(e *entry) ctx {
 			c.editable = true
 		}
 	}
+	if m := e.doc.Doc.TopModalDialog(); m != nil && flatInclusiveAncestor(m, e.n) {
+		c.inModal = true
+	}
 	c.ifc = newIFC()
 	return c
+}
+
+// flatInclusiveAncestor reports whether a is n or a flat tree ancestor of
+// n (shadow roots crossed to their hosts).
+func flatInclusiveAncestor(a, n *dom.Node) bool {
+	for x, i := n, 0; x != nil && i < 1<<16; i++ {
+		if x == a {
+			return true
+		}
+		if p := x.FlatTreeParent(); p != nil {
+			x = p
+		} else {
+			x = x.ShadowIncludingParent()
+		}
+	}
+	return false
 }
 
 // classify decides how an element is exposed. mode: 0 excluded (with its
@@ -787,14 +816,22 @@ func (b *builder) classify(n *dom.Node, cs *css.ComputedStyle, c ctx) (a11y.Role
 		return role, 3 // ignored, contents skipped
 	}
 	if role == a11y.RoleGeneric && !explicit && n.Namespace == dom.NamespaceHTML {
-		// CSS tables are layout tables
+		// CSS tables are layout tables; a row only inside a table and a
+		// cell only inside a row (nearest included ancestors), else they
+		// stay generic (Chromium: a lone display:table-cell is generic)
 		switch {
 		case cs.Display.IsTable():
 			role = a11y.RoleLayoutTable
 		case cs.Display.Outer == css.DisplayOuterInternal && cs.Display.Inner == css.DisplayTableRow:
-			role = a11y.RoleLayoutTableRow
+			switch c.axParent {
+			case a11y.RoleLayoutTable, a11y.RoleTable, a11y.RoleGrid, a11y.RoleTreeGrid:
+				role = a11y.RoleLayoutTableRow
+			}
 		case cs.Display.Outer == css.DisplayOuterInternal && cs.Display.Inner == css.DisplayTableCell:
-			role = a11y.RoleLayoutTableCell
+			switch c.axParent {
+			case a11y.RoleLayoutTableRow, a11y.RoleRow:
+				role = a11y.RoleLayoutTableCell
+			}
 		}
 	}
 	switch role {
@@ -946,7 +983,8 @@ func (b *builder) labelsOf(ctl *dom.Node) []*dom.Node {
 	if d != nil && !b.labelDocs[d] {
 		b.labelDocs[d] = true
 		cnt := 0
-		d.Node.Walk(func(n *dom.Node) bool {
+		// shadow trees too: a <label> in a shadow root labels its control there
+		d.Node.WalkShadowIncluding(func(n *dom.Node) bool {
 			cnt++
 			if cnt > 500000 {
 				return false
@@ -1037,6 +1075,21 @@ func (b *builder) collect(n *dom.Node, c ctx, out *[]*entry, parent *entry) {
 		return
 	}
 	b.budget--
+	if m := c.doc.Doc.TopModalDialog(); m != nil && !c.inModal {
+		// blocked by a modal dialog: everything but the dialog's subtree
+		// is inert and hidden (Chromium); its ancestors are ignored
+		switch {
+		case n == m:
+			c.inModal = true
+		case n.Type == dom.ElementNode && flatInclusiveAncestor(n, m):
+			cc := c
+			cc.depth++
+			b.collectChildren(n, cc, out, parent, a11y.RoleNone)
+			return
+		default:
+			return
+		}
+	}
 	switch n.Type {
 	case dom.TextNode:
 		b.collectText(n, c, out, parent)
@@ -1130,6 +1183,7 @@ func (b *builder) children(e *entry, role a11y.Role, cs *css.ComputedStyle, c ct
 	cc := c
 	cc.parentCS = cs
 	cc.depth++
+	cc.axParent = role
 	if e.liveRoot == e {
 		cc.live = e
 		cc.liveMode, cc.relevant, cc.atomic = e.data.Live, e.data.LiveRelevant, e.liveAtomic
@@ -1594,6 +1648,8 @@ func (b *builder) states(e *entry, role a11y.Role, cs *css.ComputedStyle, c ctx)
 	}
 	if v, ok := ariaBool(n, "aria-modal"); ok && v == "true" && (role == a11y.RoleDialog || role == a11y.RoleAlertDialog) {
 		s |= a11y.StateModal
+	} else if (role == a11y.RoleDialog || role == a11y.RoleAlertDialog) && n.IsModal() {
+		s |= a11y.StateModal // opened with showModal (Chromium: modal=true)
 	}
 	if n.HasAttribute("aria-details") {
 		s |= a11y.StateHasDetails

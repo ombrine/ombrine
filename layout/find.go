@@ -397,6 +397,9 @@ func (f *TextFinder) addText(root *Box, d *ifcData, it *inlineItem) {
 	if b.Style != nil && b.Style.Visibility != css.VisibilityVisible {
 		return
 	}
+	if f.t.doc.MayHaveInert() && b.Node.Inert() {
+		return // inert (behind a modal dialog, inert attribute): not searched
+	}
 	if it.start < 0 || it.end > len(d.para) || it.start >= it.end {
 		return
 	}

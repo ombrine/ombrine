@@ -282,8 +282,12 @@ func (cs *ComputedStyle) KeepDeps(fresh *ComputedStyle) {
 // of the properties whose values differ between old and new
 // (CustomOnlyChange). It is only for the style resolver's inherited-only
 // restyle: the caller has checked (ReadsCustom) that no other computed
-// value of cs reads a changed property. Styles are otherwise immutable;
-// layout and painting never read Custom. Returns false (and changes
+// value of cs reads a changed property. Styles are otherwise immutable.
+// Layout and painting read no custom property values (computed values
+// have var() substituted); the styles layout derives (anonymous boxes,
+// table wrappers) keep the set they copied, unread, and getComputedStyle
+// of an anchor-positioned box takes everything but its placement from
+// the resolver's current style (layout Tree.AnchoredStyle). Returns false (and changes
 // nothing) when cs.Custom is not old, when cs declares a changed property
 // itself (its own value wins over the parent's new one: see customDecls),
 // or when cs has animations or transitions (their keyframes and

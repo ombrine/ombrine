@@ -275,6 +275,37 @@ func TestNoTransitionFromDisplayNone(t *testing.T) {
 	}
 }
 
+// An element inside a display: none subtree runs no animation, also
+// when its style is computed (getComputedStyle, getAnimations): only
+// showing the subtree starts it.
+func TestNoAnimationInDisplayNoneSubtree(t *testing.T) {
+	f := setup(t, `<style>@keyframes spin { to { opacity: 0 } } #a { animation: spin 1s linear infinite } #p.off { display: none }</style><div id=p class=off><div><div id=a></div></div></div>`)
+	a, p := f.doc.GetElementByID("a"), f.doc.GetElementByID("p")
+	f.at(0)
+	f.style("a") // a script reads its style
+	f.at(100)
+	f.style("a")
+	if f.tl.Animated(a) || f.tl.Running() {
+		t.Fatalf("animation in a display: none subtree: animated %v, running %v (events %s)", f.tl.Animated(a), f.tl.Running(), f.eventTypes())
+	}
+	if len(f.events) != 0 {
+		t.Errorf("events in a display: none subtree: %s", f.eventTypes())
+	}
+	p.SetAttribute("class", "")
+	f.r.InvalidateStyles()
+	f.at(200)
+	f.at(300)
+	if !f.tl.Animated(a) || !f.tl.Running() {
+		t.Errorf("shown subtree: animation not running (events %s)", f.eventTypes())
+	}
+	p.SetAttribute("class", "off")
+	f.r.InvalidateStyles()
+	f.at(400)
+	if f.tl.Running() {
+		t.Errorf("hidden again: animation still running")
+	}
+}
+
 // Finished animations leave the per-frame list; idle elements with
 // transitions are never visited by Update.
 func TestUpdateVisitsOnlyActive(t *testing.T) {

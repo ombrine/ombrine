@@ -3,7 +3,10 @@ package css
 import (
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -19,6 +22,17 @@ type parser struct {
 	errors        int
 	seenNonImport bool
 	seenNonNS     bool
+
+	// compact declaration storage (declText): the preprocessed input, the
+	// start of every token in it, a scratch buffer and the texts already
+	// made (identical declaration blocks of a sheet share one string).
+	// offs is nil when declarations are kept as parsed.
+	in    []rune
+	offs  []int32
+	buf   []byte
+	texts map[string]string
+	// nameSets: the property name lists (lazyDecls.names) already seen
+	nameSets map[string]string
 }
 
 var eofTok = Token{Type: EOFToken}
@@ -26,6 +40,192 @@ var eofTok = Token{Type: EOFToken}
 func newParser(src string) *parser {
 	return &parser{toks: Tokenize(src)}
 }
+
+// compactRuleDecls makes author and user sheets keep the declarations of
+// their style rules as source text instead of component values (see
+// lazyDecls). On, except in tests that compare the two forms. Code outside
+// this package must read the declarations of a style rule through
+// StyleRule.Declarations, never through the Decls field
+// (TestNoDirectDeclsReaders).
+var compactRuleDecls atomic.Bool
+
+func init() { compactRuleDecls.Store(true) }
+
+// compactCheck, when set (tests), is called with every declaration text
+// kept in place of the declarations ds.
+var compactCheck func(text string, ds []Declaration)
+
+// newSheetParser returns a parser for rules of sheet (which may be nil).
+func newSheetParser(src string, sheet *Stylesheet) *parser {
+	p := &parser{sheet: sheet}
+	if sheet != nil && sheet.Origin != OriginUA && compactRuleDecls.Load() {
+		p.toks, p.in, p.offs = tokenizeOffs(src)
+	} else {
+		p.toks = Tokenize(src)
+	}
+	return p
+}
+
+// maxInternedDeclText bounds the declaration texts a parser remembers for
+// sharing (longer ones, and those past the table size, are not shared).
+const (
+	maxInternedDeclText  = 256
+	maxInternedDeclTexts = 1 << 16
+)
+
+// appendDeclName adds the name of a declaration, as Declaration.Name has
+// it, and a NUL to names (lazyDecls.names).
+func appendDeclName(names []byte, name string) []byte {
+	if !isCustomPropertyName(name) {
+		name = asciiLower(name)
+	}
+	if names == nil {
+		names = make([]byte, 0, len(name)+1+16)
+	}
+	names = append(names, name...)
+	return append(names, 0)
+}
+
+// internNames returns the names of a run of n skipped declarations as a
+// string shared between the rules of the sheet, or "" when names does not
+// hold exactly n names.
+func (p *parser) internNames(names []byte, n int) string {
+	nul := 0
+	for _, c := range names {
+		if c == 0 {
+			nul++
+		}
+	}
+	if nul != n || n == 0 {
+		return ""
+	}
+	if s, ok := p.nameSets[string(names)]; ok {
+		return s
+	}
+	s := string(names)
+	if len(p.nameSets) < maxInternedDeclTexts {
+		if p.nameSets == nil {
+			p.nameSets = make(map[string]string)
+		}
+		p.nameSets[s] = s
+	}
+	return s
+}
+
+// declText returns the source text of the tokens [from, to) (leading
+// white space and comments dropped), or "" when the parser keeps no
+// source offsets.
+func (p *parser) declText(from, to int) string {
+	if p.offs == nil || from < 0 || from >= len(p.offs) || to <= from || to > len(p.toks) {
+		return ""
+	}
+	// White space at the end is not part of the last value: dropped when
+	// the run ends at the "}" of its block (at the end of the input the
+	// white space may be inside an unclosed block or function, where it
+	// is part of the value). It is kept after tokens that would be read
+	// differently at the end of the text (a "\\" delim before a newline
+	// would be an escape, a bad string a string), that is, after all but
+	// the plain ones.
+	if to < len(p.toks) && p.toks[to].Type == RightBraceToken {
+	trim:
+		for to-2 >= from && p.toks[to-1].Type == WhitespaceToken {
+			switch p.toks[to-2].Type {
+			case IdentToken, NumberToken, PercentageToken, DimensionToken, HashToken, StringToken, URLToken,
+				SemicolonToken, CommaToken, RightParenToken, RightBracketToken:
+				to--
+			default:
+				break trim
+			}
+		}
+	}
+	a, b := int(p.offs[from]), len(p.in)
+	if to < len(p.offs) {
+		b = int(p.offs[to])
+	}
+	// the scan of a token starts before the comments that precede it
+	for a < b {
+		if isWS(p.in[a]) {
+			a++
+			continue
+		}
+		if p.in[a] == '/' && a+1 < b && p.in[a+1] == '*' {
+			i := a + 2
+			for i+1 < b && !(p.in[i] == '*' && p.in[i+1] == '/') {
+				i++
+			}
+			if i+1 >= b {
+				break
+			}
+			a = i + 2
+			continue
+		}
+		break
+	}
+	if a >= b {
+		return ""
+	}
+	buf := p.buf[:0]
+	for _, r := range p.in[a:b] {
+		if r < utf8.RuneSelf {
+			buf = append(buf, byte(r))
+		} else {
+			buf = utf8.AppendRune(buf, r)
+		}
+	}
+	p.buf = buf
+	if len(buf) > maxInternedDeclText {
+		return string(buf)
+	}
+	if s, ok := p.texts[string(buf)]; ok {
+		return s
+	}
+	s := string(buf)
+	if p.texts == nil {
+		p.texts = make(map[string]string)
+	}
+	if len(p.texts) < maxInternedDeclTexts {
+		p.texts[s] = s
+	}
+	return s
+}
+
+// parseDeclRun parses a declaration text made by declText back into its
+// declarations.
+func parseDeclRun(text string) []Declaration {
+	sc := declScratchPool.Get().(*declScratch)
+	sc.in = preprocessAppend(sc.in[:0], text)
+	t := Tokenizer{in: sc.in}
+	toks := sc.toks[:0]
+	for {
+		tok := t.Next()
+		if tok.Type == EOFToken {
+			break
+		}
+		toks = append(toks, tok)
+	}
+	p := parser{toks: toks}
+	ds := declsOf(p.consumeBlockContents(pctx{depth: 1}))
+	// the declarations hold copies of the tokens: the buffers can serve
+	// again (cleared, so that they keep no string alive)
+	if cap(toks) <= maxDeclScratch && cap(sc.in) <= 8*maxDeclScratch {
+		clear(toks)
+		sc.toks = toks[:0]
+		declScratchPool.Put(sc)
+	}
+	return ds
+}
+
+// declScratch holds the input and token buffers of parseDeclRun, which
+// runs once for every rule that matches an element.
+type declScratch struct {
+	in   []rune
+	toks []Token
+}
+
+// maxDeclScratch is the largest token buffer (in tokens) kept for reuse.
+const maxDeclScratch = 1024
+
+var declScratchPool = sync.Pool{New: func() any { return new(declScratch) }}
 
 func (p *parser) peek() Token {
 	if p.pos < len(p.toks) {
@@ -102,6 +302,114 @@ func (p *parser) consumeCV(depth int) ComponentValue {
 		}
 	}
 	return ComponentValue{Token: t}
+}
+
+// skipCV is consumeCV without building the value: it moves over the same
+// tokens and counts the same errors.
+func (p *parser) skipCV(depth int) {
+	if p.pos >= len(p.toks) {
+		return
+	}
+	typ := p.toks[p.pos].Type
+	p.pos++
+	switch typ {
+	case LeftParenToken, LeftBracketToken, LeftBraceToken, FunctionToken:
+		closer := mirror(typ)
+		if depth >= maxCVDepth {
+			p.errors++
+			p.skipBlock(closer)
+			return
+		}
+		for p.pos < len(p.toks) {
+			if p.toks[p.pos].Type == closer {
+				p.pos++
+				return
+			}
+			p.skipCV(depth + 1)
+		}
+	}
+}
+
+// skipDeclaration is consumeDeclarationMode(true, true) without building
+// the declaration: it reports the same outcome, counts the same errors
+// and, when it reports true, leaves the parser after the same token. It
+// is used where declarations are kept as source text (pctx.textDecls);
+// the two must stay in step (TestCompactDecls*, FuzzCompactDecls).
+func (p *parser) skipDeclaration() bool {
+	toks := p.toks
+	if p.pos >= len(toks) || toks[p.pos].Type != IdentToken {
+		return false
+	}
+	custom := isCustomPropertyName(toks[p.pos].Value)
+	p.pos++
+	p.skipWS()
+	if p.pos >= len(toks) || toks[p.pos].Type != ColonToken {
+		return false
+	}
+	p.pos++
+	p.skipWS()
+	// the top-level component values other than white space: how many
+	// are {} blocks and how many are not, and what the last two are
+	const (
+		vNone = iota
+		vOther
+		vBlock
+		vBang      // <delim "!">
+		vImportant // <ident "important">
+	)
+	prev, last := vNone, vNone
+	blocks, others := 0, 0
+	sawBlock, sawOther := false, false
+	for p.pos < len(toks) {
+		t := &toks[p.pos]
+		if t.Type == SemicolonToken || t.Type == RightBraceToken {
+			break
+		}
+		if t.Type != WhitespaceToken {
+			kind := vOther
+			switch {
+			case t.Type == LeftBraceToken:
+				kind = vBlock
+			case t.Type == DelimToken && t.Value == "!":
+				kind = vBang
+			case t.Type == IdentToken && strings.EqualFold(t.Value, "important"):
+				kind = vImportant
+			}
+			if !custom {
+				// the early rejection of consumeDeclarationMode
+				switch {
+				case kind == vBlock:
+					if sawOther {
+						return false
+					}
+					sawBlock = true
+				case sawBlock && (kind == vBang || kind == vImportant):
+				default:
+					if sawBlock {
+						return false
+					}
+					sawOther = true
+				}
+			}
+			if kind == vBlock {
+				blocks++
+			} else {
+				others++
+			}
+			prev, last = last, kind
+		}
+		p.skipCV(0)
+	}
+	if p.pos < len(toks) && toks[p.pos].Type == SemicolonToken {
+		p.pos++
+	}
+	if custom {
+		return true
+	}
+	if last == vImportant && prev == vBang {
+		others -= 2 // "!important" is not part of the value
+	}
+	return blocks == 0 || others == 0
 }
 
 // ParseComponentValues parses src into a list of component values.
@@ -268,6 +576,59 @@ func asciiLower(s string) string {
 type blockItem struct {
 	decls []Declaration
 	rule  Rule
+	// from, to: the tokens of a run of declarations, from the first
+	// token of its first declaration to the end of its last one.
+	//
+	// n > 0 with nil decls: a run of n declarations that were only
+	// skipped over (pctx.textDecls), to be kept as source text. That
+	// stands for the declarations only while the run is plain: between
+	// from and to there are just declarations and bad declarations
+	// without a block, so that parsing these tokens alone, in any
+	// context, yields the same declarations (runDecls, parseDeclRun).
+	//
+	// names: the names of those n declarations (appendDeclName).
+	from, to int
+	names    []byte
+	n        int
+	plain    bool
+}
+
+// notPlain records that something other than a declaration or a bad
+// declaration without a block follows the open run of declarations, if
+// there is one (a later declaration extends the run across it): a run
+// that was only skipped over gets its declarations now.
+func (p *parser) notPlain(items []blockItem) {
+	n := len(items)
+	if n == 0 || items[n-1].rule != nil || !items[n-1].plain {
+		return
+	}
+	it := &items[n-1]
+	it.plain = false
+	if it.decls == nil {
+		it.decls = p.runDecls(it.from, it.to)
+	}
+}
+
+// runDecls parses the declarations of the plain run of tokens [from, to)
+// (blockItem).
+func (p *parser) runDecls(from, to int) []Declaration {
+	if from < 0 || to > len(p.toks) || from >= to {
+		return nil
+	}
+	q := parser{toks: p.toks[from:to:to]}
+	return declsOf(q.consumeBlockContents(pctx{depth: 1}))
+}
+
+// declsOf returns the declarations of items, without the rules.
+func declsOf(items []blockItem) []Declaration {
+	if len(items) == 1 {
+		return items[0].decls
+	}
+	var out []Declaration
+	for _, it := range items {
+		out = append(out, it.decls...)
+	}
+	return out
 }
 
 type pctx struct {
@@ -280,19 +641,17 @@ type pctx struct {
 	// make only that rule invalid instead of swallowing the rest of the
 	// block as a bad declaration.
 	rulesOnly bool
+	// textDecls: the body of a style rule, or of a group rule nested in
+	// one. In a sheet that keeps the declarations of its rules as source
+	// text (parser.offs) they are only skipped over here (blockItem).
+	textDecls bool
 }
 
 // consumeBlockContents parses declarations and nested rules up to (not
 // including) the closing '}' or EOF.
 func (p *parser) consumeBlockContents(c pctx) []blockItem {
 	var items []blockItem
-	addDecl := func(d Declaration) {
-		if n := len(items); n > 0 && items[n-1].rule == nil {
-			items[n-1].decls = append(items[n-1].decls, d)
-			return
-		}
-		items = append(items, blockItem{decls: []Declaration{d}})
-	}
+	skip := c.textDecls && p.offs != nil
 	for {
 		t := p.peek()
 		switch {
@@ -303,6 +662,8 @@ func (p *parser) consumeBlockContents(c pctx) []blockItem {
 		case t.Type == AtKeywordToken:
 			if r := p.consumeAtRule(c, true); r != nil {
 				items = append(items, blockItem{rule: r})
+			} else {
+				p.notPlain(items)
 			}
 		case c.rulesOnly:
 			if r := p.consumeQualifiedRule(c, true); r != nil {
@@ -310,16 +671,50 @@ func (p *parser) consumeBlockContents(c pctx) []blockItem {
 			}
 		default:
 			mark := p.pos
-			if d, ok := p.consumeDeclarationMode(true, true); ok {
-				addDecl(d)
+			n := len(items)
+			open := n > 0 && items[n-1].rule == nil // a run to extend
+			if skip && (!open || items[n-1].plain && items[n-1].decls == nil) {
+				if p.skipDeclaration() {
+					if open {
+						items[n-1].n++
+						items[n-1].to = p.pos
+						items[n-1].names = appendDeclName(items[n-1].names, p.toks[mark].Value)
+					} else {
+						items = append(items, blockItem{n: 1, from: mark, to: p.pos, plain: true,
+							names: appendDeclName(nil, p.toks[mark].Value)})
+					}
+					continue
+				}
+			} else if d, ok := p.consumeDeclarationMode(true, true); ok {
+				if open {
+					items[n-1].decls = append(items[n-1].decls, d)
+					items[n-1].to = p.pos
+				} else {
+					items = append(items, blockItem{decls: []Declaration{d}, from: mark, to: p.pos, plain: true})
+				}
 				continue
 			}
 			p.pos = mark
 			if r := p.consumeQualifiedRule(c, true); r != nil {
 				items = append(items, blockItem{rule: r})
+			} else if p.hasBrace(mark, p.pos) {
+				p.notPlain(items)
 			}
 		}
 	}
+}
+
+// hasBrace reports whether a "{" is among the tokens [from, to).
+func (p *parser) hasBrace(from, to int) bool {
+	if to > len(p.toks) {
+		to = len(p.toks)
+	}
+	for i := from; i < to; i++ {
+		if p.toks[i].Type == LeftBraceToken {
+			return true
+		}
+	}
+	return false
 }
 
 // consumeBlock consumes "{ contents }" (the '{' is the next token).
@@ -438,10 +833,10 @@ func (p *parser) makeStyleRule(prelude []ComponentValue, c pctx) Rule {
 	}
 	text := prelude
 	if err == nil {
-		text = canonSelectorTokens(prelude, 0) // selector_canon.go
+		text = canonSelectorCommas(canonSelectorTokens(prelude, 0), 0) // selector_canon.go
 	}
 	rule := &StyleRule{SelectorText: SerializeValue(text), Selectors: sels, Parent: c.parent}
-	inner := pctx{depth: c.depth, parent: rule}
+	inner := pctx{depth: c.depth, parent: rule, textDecls: true}
 	items := p.consumeBlock(inner)
 	if err != nil {
 		p.errors++
@@ -452,26 +847,42 @@ func (p *parser) makeStyleRule(prelude []ComponentValue, c pctx) Rule {
 }
 
 func (p *parser) fillStyleRule(rule *StyleRule, items []blockItem) {
-	for i, it := range items {
+	for i := range items {
+		it := &items[i]
 		if it.rule == nil {
 			if i == 0 {
-				rule.Decls = it.decls
+				p.setRuleDecls(&rule.lazy, &rule.parsed, &rule.Decls, it)
 				continue
 			}
-			nd := &NestedDeclarationsRule{Decls: it.decls, Parent: rule}
-			p.deferDecls(&nd.lazy, &nd.parsed, nd.Decls)
+			nd := &NestedDeclarationsRule{Parent: rule}
+			p.setRuleDecls(&nd.lazy, &nd.parsed, &nd.Decls, it)
 			rule.Rules = append(rule.Rules, nd)
 			continue
 		}
 		rule.Rules = append(rule.Rules, it.rule)
 	}
-	p.deferDecls(&rule.lazy, &rule.parsed, rule.Decls)
 }
 
-// deferDecls compiles ds into *parsed, or (author and user sheets) marks
-// them to be compiled on first match. UA sheets are shared by every page
-// and are compiled now.
-func (p *parser) deferDecls(l *lazyDecls, parsed *[]propDecl, ds []Declaration) {
+// setRuleDecls gives a rule (its fields l, parsed and decls) the
+// declarations of the run it. They are compiled now, or (author and user
+// sheets) marked to be compiled on first match. UA sheets are shared by
+// every page and are compiled now. A run that was only skipped over is
+// kept as its source text (lazyDecls.src) and *decls stays nil.
+func (p *parser) setRuleDecls(l *lazyDecls, parsed *[]propDecl, decls *[]Declaration, it *blockItem) {
+	if it.decls == nil && it.n > 0 && it.plain {
+		if text := p.declText(it.from, it.to); text != "" {
+			if compactCheck != nil {
+				compactCheck(text, p.runDecls(it.from, it.to))
+			}
+			l.base, l.src, l.n = p.sheet.BaseURL, text, uint32(it.n)
+			l.names = p.internNames(it.names, it.n)
+			l.pending.Store(true)
+			return
+		}
+		it.decls = p.runDecls(it.from, it.to)
+	}
+	ds := it.decls
+	*decls = ds
 	if p.sheet == nil || p.sheet.Origin == OriginUA || len(ds) == 0 {
 		*parsed = p.compileDecls(ds)
 		return
@@ -579,7 +990,7 @@ func (p *parser) groupBody(c pctx) []Rule {
 
 // groupBodyMode parses a group rule's body; rulesOnly: see pctx.
 func (p *parser) groupBodyMode(c pctx, rulesOnly bool) []Rule {
-	items := p.consumeBlock(pctx{depth: c.depth, parent: c.parent, rulesOnly: rulesOnly})
+	items := p.consumeBlock(pctx{depth: c.depth, parent: c.parent, rulesOnly: rulesOnly, textDecls: c.parent != nil})
 	var rules []Rule
 	for _, it := range items {
 		if it.rule != nil {
@@ -590,8 +1001,8 @@ func (p *parser) groupBodyMode(c pctx, rulesOnly bool) []Rule {
 			p.errors++ // declarations not allowed at top level
 			continue
 		}
-		nd := &NestedDeclarationsRule{Decls: it.decls, Parent: c.parent}
-		p.deferDecls(&nd.lazy, &nd.parsed, nd.Decls)
+		nd := &NestedDeclarationsRule{Parent: c.parent}
+		p.setRuleDecls(&nd.lazy, &nd.parsed, &nd.Decls, &it)
 		rules = append(rules, nd)
 	}
 	return rules
@@ -986,8 +1397,7 @@ func (p *parser) parseNamespace(prelude []ComponentValue) Rule {
 // are dropped per the CSS error-recovery rules.
 func ParseStylesheet(src string, baseURL string, origin Origin) *Stylesheet {
 	sheet := &Stylesheet{BaseURL: baseURL, Origin: origin}
-	p := newParser(src)
-	p.sheet = sheet
+	p := newSheetParser(src, sheet)
 	sheet.Rules = p.consumeRuleList()
 	sheet.Errors = p.errors
 	return sheet
@@ -1044,13 +1454,47 @@ func parseRawDeclarations(src string) []Declaration {
 // ParseRule parses a single rule (CSSOM insertRule). ok=false if src is not
 // exactly one valid rule.
 func ParseRule(src string, sheet *Stylesheet) (Rule, bool) {
-	p := newParser(src)
-	p.sheet = sheet
+	p := newSheetParser(src, sheet)
 	rules := p.consumeRuleList()
 	if len(rules) != 1 {
 		return nil, false
 	}
 	return rules[0], true
+}
+
+// ParseNestedRule parses a single rule nested in the style rule parent
+// (CSSOM insertRule into a style rule, selectorText of a nested rule):
+// its selectors resolve & against parent's. ok=false if src is not
+// exactly one valid rule.
+func ParseNestedRule(src string, sheet *Stylesheet, parent *StyleRule) (Rule, bool) {
+	if parent == nil {
+		return ParseRule(src, sheet)
+	}
+	p := newSheetParser(src, sheet)
+	c := pctx{depth: 1, parent: parent}
+	var r Rule
+	for {
+		t := p.peek()
+		switch t.Type {
+		case WhitespaceToken:
+			p.pos++
+			continue
+		case EOFToken:
+			return r, r != nil
+		}
+		if r != nil {
+			return nil, false // more than one rule
+		}
+		start := p.pos
+		if t.Type == AtKeywordToken {
+			r = p.consumeAtRule(c, true)
+		} else {
+			r = p.consumeQualifiedRule(c, true)
+		}
+		if r == nil || p.pos == start {
+			return nil, false
+		}
+	}
 }
 
 // SerializeValue serializes component values, inserting comments where two

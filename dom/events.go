@@ -566,10 +566,28 @@ func invokeTarget(t EventTarget, ev *Event, capturing bool, invoke InvokeFunc) {
 		return
 	}
 	listeners := ll.All()
+	if innerInvoke(ll, listeners, ev, capturing, invoke) || !ev.IsTrusted {
+		return
+	}
+	// no listener of the type at all: a trusted animation/transition event
+	// goes to the listeners of its legacy prefixed type (DOM "invoke")
+	if legacy := legacyEventType(ev.Type); legacy != "" {
+		orig := ev.Type
+		ev.Type = legacy
+		innerInvoke(ll, listeners, ev, capturing, invoke)
+		ev.Type = orig
+	}
+}
+
+// innerInvoke implements DOM "inner invoke"; it reports whether listeners
+// has one of ev's type ("found", whatever its phase).
+func innerInvoke(ll *ListenerList, listeners []*Listener, ev *Event, capturing bool, invoke InvokeFunc) bool {
+	found := false
 	for _, l := range listeners {
 		if l.Removed || l.Type != ev.Type {
 			continue
 		}
+		found = true
 		if capturing && !l.Capture || !capturing && l.Capture {
 			continue
 		}
@@ -587,6 +605,23 @@ func invokeTarget(t EventTarget, ev *Event, capturing bool, invoke InvokeFunc) {
 			break
 		}
 	}
+	return found
+}
+
+// legacyEventType returns the legacy (WebKit-prefixed) type of an event
+// type, or "".
+func legacyEventType(t string) string {
+	switch t {
+	case "animationend":
+		return "webkitAnimationEnd"
+	case "animationiteration":
+		return "webkitAnimationIteration"
+	case "animationstart":
+		return "webkitAnimationStart"
+	case "transitionend":
+		return "webkitTransitionEnd"
+	}
+	return ""
 }
 
 // invokeStruct implements "invoke" for path struct i.

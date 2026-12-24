@@ -155,3 +155,37 @@ func bigSheetForBench() string {
 	}
 	return bigSheetMemo
 }
+
+// A sheet adopted by the document and by a shadow root (constructed
+// sheets) is in the document index and in the scope's own index: a rule
+// inserted incrementally must reach both (WPT css/cssom/
+// CSSStyleSheet-constructable.html, "used and modified in multiple
+// TreeScopes").
+func TestUpdateRulesSharedScopeSheet(t *testing.T) {
+	s := ParseStylesheet(`.a { color: rgb(1,0,0) }`, "", OriginAuthor)
+	e := NewEngine(nil)
+	e.SetSheets([]*Stylesheet{s})
+	k := &scopeKey{1}
+	e.SetScopeSheets(k, []*Stylesheet{s})
+	docEl := E("span", "class=b")
+	shEl := &shElem{tElem: E("span", "class=b"), scope: k, host: &shElem{tElem: E("x-el", ""), shadow: k}}
+	if c := fmt.Sprint(e.Compute(shEl, nil, nil, PseudoNone).Color); c == "rgb(2,0,0)" {
+		t.Fatalf("before insert: %v", c) // builds the scope index
+	}
+	e.ensureIndex()
+	nr, ok := ParseRule(`.b { color: rgb(2,0,0) }`, s)
+	if !ok {
+		t.Fatal("parse")
+	}
+	s.Rules = append(s.Rules, nr)
+	if !e.UpdateRules(s, []Rule{nr}) {
+		e.Invalidate()
+	}
+	want := fmt.Sprint(NewEngineWith(s).Compute(docEl, nil, nil, PseudoNone).Color)
+	if got := fmt.Sprint(e.Compute(docEl, nil, nil, PseudoNone).Color); got != want {
+		t.Errorf("document element: color %v, want %v", got, want)
+	}
+	if got := fmt.Sprint(e.Compute(shEl, nil, nil, PseudoNone).Color); got != want {
+		t.Errorf("shadow element: color %v, want %v (stale scope index)", got, want)
+	}
+}

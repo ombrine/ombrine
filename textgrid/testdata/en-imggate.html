@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<!-- A box shown when its picture loads (opacity 0 until a load event
+     that never comes with images off), and an opacity-0 menu without a
+     picture, which stays hidden. -->
+<html lang="en"><head><meta charset="utf-8"><title>Image gate</title>
+<style>
+body { margin: 0; font: 16px sans-serif }
+article { opacity: 0 }
+article.loaded { opacity: 1 }
+.menu { opacity: 0 }
+</style></head><body>
+<article><img src="hero.png" alt="Hero picture"><p>Spotlight text revealed when the picture loads.</p></article>
+<ul class="menu"><li>Hidden menu entry</li></ul>
+<p>After.</p>
+</body></html>

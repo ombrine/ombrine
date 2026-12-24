@@ -17,10 +17,10 @@ import "browser/css"
 // inputs, also describes the layout of b with cbH and forcedH. The other
 // inputs of e must match already.
 func (l *lctx) sizeOnlyHit(b *Box, e *layoutEntry, cbH, forcedH float64) bool {
-	if b.kind != kindBlock || b.abspos || b.Parent == nil || l.quirks || b.mc != nil || isMulticol(b) {
+	if b.kind != kindBlock || b.abspos || b.Parent == nil || l.quirks || b.mc() != nil || isMulticol(b) {
 		return false
 	}
-	if lineClampBox(b.Style) || b.marker != nil {
+	if lineClampBox(b.Style) || b.marker() != nil {
 		return false
 	}
 	if !b.establishesBFC() {
@@ -49,8 +49,9 @@ func (l *lctx) sizeOnlyHit(b *Box, e *layoutEntry, cbH, forcedH float64) bool {
 }
 
 // kidsUseCBH reports whether a child of b (or an atomic inline inside
-// its inline boxes) has sizes that refer to its containing block height,
-// which b's forced height makes definite.
+// its inline boxes, or a child of an anonymous block in block flow) has
+// sizes that refer to its containing block height, which b's forced
+// height makes definite.
 func kidsUseCBH(b *Box, depth int) bool {
 	if depth > maxBoxDepth {
 		return true
@@ -63,7 +64,10 @@ func kidsUseCBH(b *Box, depth int) bool {
 			continue
 		case c.kind == kindText || c.kind == kindBR || c.kind == kindWBR:
 			continue
-		case c.kind == kindInline:
+		case c.kind == kindInline || anonBlockFlow(c):
+			// an anonymous block is skipped when its content resolves
+			// percentage heights (block.go): a height:100% inline-block
+			// next to a block sibling uses b's height
 			if kidsUseCBH(c, depth+1) {
 				return true
 			}

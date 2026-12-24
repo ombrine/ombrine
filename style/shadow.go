@@ -126,6 +126,9 @@ func (r *Resolver) shadowSheet(n *dom.Node) *css.Stylesheet {
 	if e, ok := r.shadowOwn[n]; ok {
 		return r.ownShadowSheet(n, e, text, media)
 	}
+	if r.StyleBlocked != nil && r.StyleBlocked(n, text) {
+		return nil // Content Security Policy: no sheet
+	}
 	key := media + "\x00" + text
 	if s, ok := r.shadowText[key]; ok {
 		return s
@@ -176,7 +179,11 @@ func (r *Resolver) ShadowStyleSheet(n *dom.Node) *css.Stylesheet {
 	}
 	text := n.TextContent()
 	media, _ := n.GetAttribute("media")
-	e := styleSheetEntry{text: text, media: media, sheet: css.ParseStylesheet(text, baseURL(r.Doc), css.OriginAuthor)}
+	parsed := text
+	if r.StyleBlocked != nil && r.StyleBlocked(n, text) {
+		parsed = "" // Content Security Policy: an empty sheet
+	}
+	e := styleSheetEntry{text: text, media: media, sheet: css.ParseStylesheet(parsed, baseURL(r.Doc), css.OriginAuthor)}
 	if strings.TrimSpace(media) != "" {
 		e.sheet.Media = css.ParseMediaQueryList(media)
 	}
@@ -203,7 +210,11 @@ func (r *Resolver) ownShadowSheet(n *dom.Node, e styleSheetEntry, text, media st
 		}
 		return e.sheet
 	}
-	e = styleSheetEntry{text: text, media: media, sheet: css.ParseStylesheet(text, baseURL(r.Doc), css.OriginAuthor)}
+	parsed := text
+	if r.StyleBlocked != nil && r.StyleBlocked(n, text) {
+		parsed = "" // Content Security Policy: an empty sheet
+	}
+	e = styleSheetEntry{text: text, media: media, sheet: css.ParseStylesheet(parsed, baseURL(r.Doc), css.OriginAuthor)}
 	if strings.TrimSpace(media) != "" {
 		e.sheet.Media = css.ParseMediaQueryList(media)
 	}

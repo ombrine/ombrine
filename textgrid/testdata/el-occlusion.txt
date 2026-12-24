@@ -1,0 +1,31 @@
+ ┌────────────────────────────────────────┐
+ │ Read the latest news[1]                │
+ └────────────────────────────────────────┘
+
+ [Team photo] Beside the photo.
+
+ [A short caption for a wide chart of numbers]
+
+ U
+ l
+   We value your privacy on this demo page.
+ H
+   [Accept] [Reject]
+ M
+
+ And more page text.
+
+ And more page text.
+
+ Visible after the dialog: after link[6].
+
+References
+
+   1. http://test/news
+   2. http://test/news
+   6. http://test/after
+
+Hidden links:
+   3. http://test/under1
+   4. http://test/under2
+   5. http://test/under3

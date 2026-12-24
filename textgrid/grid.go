@@ -104,6 +104,9 @@ type Grid struct {
 	CanvasBG Color
 	// Truncated: the document was taller than the cell limits allow.
 	Truncated bool
+	// Images are the pictures drawn over blank cells (Options.Images),
+	// top-most first, not overlapping each other or any text.
+	Images []Image
 }
 
 // At returns the cell at (col, row) (a blank cell outside the grid).
@@ -150,7 +153,7 @@ func (g *Grid) RowText(r int) string {
 		}
 		b.WriteString(g.Glyph(c, r))
 	}
-	return strings.TrimRight(b.String(), " ")
+	return strings.TrimRight(b.String(), " \u00a0") // (a row of no-break spaces is blank)
 }
 
 // ElemKind is the kind of an interactive element.
@@ -212,6 +215,9 @@ type Elem struct {
 	Rects       []Rect
 	Target      string // links: target attribute
 	Download    bool   // links: download attribute
+	// Empty: a link with no content of its own (an overlay over other
+	// text): Dump lists it without a marker in the text.
+	Empty bool
 	// Field is the editable area of a text field or the label area of
 	// a select (inside the brackets).
 	Field Rect

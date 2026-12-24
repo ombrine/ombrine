@@ -11,6 +11,7 @@ import (
 	"browser/gfx"
 	"browser/internal/geom"
 	"browser/layout/fc"
+	"browser/resource"
 )
 
 func rectsIntersect(a, b geom.Rect) bool {
@@ -88,7 +89,7 @@ func (p *painter) paintBoxDecorations(b *Box, r geom.Rect, noBackground bool) {
 	if !collapsed {
 		p.paintBorder(cs, g)
 	}
-	if b.mc != nil && len(b.mc.rules) > 0 {
+	if b.mc() != nil && len(b.mc().rules) > 0 {
 		p.paintColumnRules(b, r)
 	}
 }
@@ -96,7 +97,7 @@ func (p *painter) paintBoxDecorations(b *Box, r geom.Rect, noBackground bool) {
 // paintColumnRules paints the column rules of a multicol container (just
 // above its background and border, below its content).
 func (p *painter) paintColumnRules(b *Box, r geom.Rect) {
-	mc := b.mc
+	mc := b.mc()
 	paint := solid(mc.ruleColor)
 	for _, rr := range mc.rules {
 		rr = rr.Translate(r.Min.X, r.Min.Y)
@@ -285,6 +286,7 @@ func (p *painter) resolveImage(b *Box, im css.Image) (image.Image, css.Image, fl
 		url := p.t.resolveURL(v.URL)
 		img, ok := p.t.res.Image(n, url)
 		if ok && img != nil {
+			img = resource.ImageForOrientation(p.t.res, n, url, img, b.Style != nil && b.Style.ImageOrientation == css.ImageOrientationNone)
 			sz := img.Bounds().Size()
 			return img, nil, float64(sz.X), float64(sz.Y), true
 		}
@@ -557,6 +559,16 @@ func (p *painter) clipUser() geom.Rect {
 }
 
 func posOffset(l css.Length, free float64) float64 {
+	// percentages resolve against the signed free space: a 50% position
+	// of an image larger than its area (cover) centres it at a negative
+	// offset (CSS Backgrounds §3.6), where fc.Length treats a negative
+	// base as indefinite
+	switch {
+	case l.Unit == css.UnitPercent:
+		return fc.Clamp(l.Value * free / 100)
+	case l.Unit == css.UnitCalc && free < 0:
+		return fc.Clamp(l.ResolvePx(free))
+	}
 	v, ok := fc.Length(l, free)
 	if !ok {
 		return 0

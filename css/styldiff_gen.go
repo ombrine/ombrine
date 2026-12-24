@@ -2,285 +2,301 @@
 
 package css
 
-const styleDiffGenSig = 0x1d48adea9d51b187
+const styleDiffGenSig = 0xb95fc9318f0dedd0
 
 // diffStylesGen is DiffStyles' field comparison (without custom
 // properties and inheritsReset).
 func diffStylesGen(a, b *ComputedStyle) StyleChange {
 	var ch StyleChange
-	ia, ib := &a.InheritedStyle, &b.InheritedStyle
-	if ia.Color != ib.Color {
-		ch |= StylePaint | StyleInherited
-	}
-	if !diffSliceEq(ia.FontFamily, ib.FontFamily) {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.FontSize != ib.FontSize {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.FontWeight != ib.FontWeight {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.FontStyle != ib.FontStyle {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.FontStretch != ib.FontStretch {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.FontVariantCaps != ib.FontVariantCaps {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.FontVariantNumeric != ib.FontVariantNumeric {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.FontVariantLigatures != ib.FontVariantLigatures {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.FontVariantEastAsian != ib.FontVariantEastAsian {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.FontVariantPosition != ib.FontVariantPosition {
-		ch |= StyleLayout | StyleInherited
-	}
-	if !diffSliceEq(ia.FontFeatureSettings, ib.FontFeatureSettings) {
-		ch |= StyleLayout | StyleInherited
-	}
-	if !diffSliceEq(ia.FontVariationSettings, ib.FontVariationSettings) {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.FontKerning != ib.FontKerning {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.FontOpticalSizing != ib.FontOpticalSizing {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.FontSizeAdjust != ib.FontSizeAdjust {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.FontSynthesis != ib.FontSynthesis {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.LineHeight != ib.LineHeight {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.TextAlign != ib.TextAlign {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.TextAlignLast != ib.TextAlignLast {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.TextJustify != ib.TextJustify {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.TextIndent != ib.TextIndent {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.TextTransform != ib.TextTransform {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.WhiteSpaceCollapse != ib.WhiteSpaceCollapse {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.TextWrapMode != ib.TextWrapMode {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.TextWrapStyle != ib.TextWrapStyle {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.WordBreak != ib.WordBreak {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.OverflowWrap != ib.OverflowWrap {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.LineBreak != ib.LineBreak {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.Hyphens != ib.Hyphens {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.LetterSpacing != ib.LetterSpacing {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.WordSpacing != ib.WordSpacing {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.TabSize != ib.TabSize {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.Direction != ib.Direction {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.WritingMode != ib.WritingMode {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.TextOrientation != ib.TextOrientation {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.TextRendering != ib.TextRendering {
-		ch |= StyleLayout | StyleInherited
-	}
-	if !diffSliceEq(ia.TextShadow, ib.TextShadow) {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.TextUnderlinePosition != ib.TextUnderlinePosition {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.TextUnderlineOffset != ib.TextUnderlineOffset {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.TextDecorationSkipInk != ib.TextDecorationSkipInk {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.ListStyleType != ib.ListStyleType {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.ListStylePosition != ib.ListStylePosition {
-		ch |= StyleLayout | StyleInherited
-	}
-	if !(diffIfaceEq(ia.ListStyleImage, ib.ListStyleImage)) {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.Visibility != ib.Visibility {
-		ch |= StylePaint | StyleInherited
-	}
-	if !(diffSliceEq(ia.Cursor.Images, ib.Cursor.Images) && ia.Cursor.Kind == ib.Cursor.Kind) {
-		ch |= StylePaint | StyleInherited
-	}
-	if !(ia.Quotes.Auto == ib.Quotes.Auto && diffSliceEq(ia.Quotes.Pairs, ib.Quotes.Pairs)) {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.BorderCollapse != ib.BorderCollapse {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.BorderSpacing != ib.BorderSpacing {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.CaptionSide != ib.CaptionSide {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.EmptyCells != ib.EmptyCells {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.PointerEvents != ib.PointerEvents {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.CaretColor != ib.CaretColor {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.AccentColor != ib.AccentColor {
-		ch |= StylePaint | StyleInherited
-	}
-	if !(diffSliceEq(ia.ColorScheme.Schemes, ib.ColorScheme.Schemes) && ia.ColorScheme.Only == ib.ColorScheme.Only) {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.Orphans != ib.Orphans {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.Widows != ib.Widows {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.ImageRendering != ib.ImageRendering {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.ForcedColorAdjust != ib.ForcedColorAdjust {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.PrintColorAdjust != ib.PrintColorAdjust {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.InterpolateSize != ib.InterpolateSize {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.DynamicRangeLimit != ib.DynamicRangeLimit {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.Fill != ib.Fill {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.FillOpacity != ib.FillOpacity {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.FillRule != ib.FillRule {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.Stroke != ib.Stroke {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.StrokeWidth != ib.StrokeWidth {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.StrokeOpacity != ib.StrokeOpacity {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.StrokeLinecap != ib.StrokeLinecap {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.StrokeLinejoin != ib.StrokeLinejoin {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.StrokeMiterlimit != ib.StrokeMiterlimit {
-		ch |= StylePaint | StyleInherited
-	}
-	if !diffSliceEq(ia.StrokeDasharray, ib.StrokeDasharray) {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.StrokeDashoffset != ib.StrokeDashoffset {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.MarkerStart != ib.MarkerStart {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.MarkerMid != ib.MarkerMid {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.MarkerEnd != ib.MarkerEnd {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.PaintOrder != ib.PaintOrder {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.ClipRule != ib.ClipRule {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.ShapeRendering != ib.ShapeRendering {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.TextAnchor != ib.TextAnchor {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.DominantBaseline != ib.DominantBaseline {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.ColorInterpolation != ib.ColorInterpolation {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.ColorInterpolationFilters != ib.ColorInterpolationFilters {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.WebkitTextFillColor != ib.WebkitTextFillColor {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.WebkitTextStrokeWidth != ib.WebkitTextStrokeWidth {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.WebkitTextStrokeColor != ib.WebkitTextStrokeColor {
-		ch |= StylePaint | StyleInherited
-	}
-	if ia.rootFontSize != ib.rootFontSize {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.rootLineHeight != ib.rootLineHeight {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.fontSizeKW != ib.fontSizeKW {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.fontSizeFactor != ib.fontSizeFactor {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ia.contentsParent != ib.contentsParent {
-		ch |= StyleLayout | StyleInherited
+	if ia, ib := a.InheritedStyle, b.InheritedStyle; ia != ib {
+		if ia.Color != ib.Color {
+			ch |= StylePaint | StyleInherited
+		}
+		if !diffSliceEq(ia.FontFamily, ib.FontFamily) {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.FontSize != ib.FontSize {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.FontWeight != ib.FontWeight {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.FontStyle != ib.FontStyle {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.FontStretch != ib.FontStretch {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.FontVariantCaps != ib.FontVariantCaps {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.FontVariantNumeric != ib.FontVariantNumeric {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.FontVariantLigatures != ib.FontVariantLigatures {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.FontVariantEastAsian != ib.FontVariantEastAsian {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.FontVariantPosition != ib.FontVariantPosition {
+			ch |= StyleLayout | StyleInherited
+		}
+		if !diffSliceEq(ia.FontFeatureSettings, ib.FontFeatureSettings) {
+			ch |= StyleLayout | StyleInherited
+		}
+		if !diffSliceEq(ia.FontVariationSettings, ib.FontVariationSettings) {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.FontKerning != ib.FontKerning {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.FontOpticalSizing != ib.FontOpticalSizing {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.FontSizeAdjust != ib.FontSizeAdjust {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.FontSynthesis != ib.FontSynthesis {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.LineHeight != ib.LineHeight {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.TextAlign != ib.TextAlign {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.TextAlignLast != ib.TextAlignLast {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.TextJustify != ib.TextJustify {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.TextIndent != ib.TextIndent {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.TextTransform != ib.TextTransform {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.WhiteSpaceCollapse != ib.WhiteSpaceCollapse {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.TextWrapMode != ib.TextWrapMode {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.TextWrapStyle != ib.TextWrapStyle {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.WordBreak != ib.WordBreak {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.OverflowWrap != ib.OverflowWrap {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.LineBreak != ib.LineBreak {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.Hyphens != ib.Hyphens {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.LetterSpacing != ib.LetterSpacing {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.WordSpacing != ib.WordSpacing {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.TabSize != ib.TabSize {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.Direction != ib.Direction {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.WritingMode != ib.WritingMode {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.TextOrientation != ib.TextOrientation {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.TextRendering != ib.TextRendering {
+			ch |= StyleLayout | StyleInherited
+		}
+		if !diffSliceEq(ia.TextShadow, ib.TextShadow) {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.TextUnderlinePosition != ib.TextUnderlinePosition {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.TextUnderlineOffset != ib.TextUnderlineOffset {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.TextDecorationSkipInk != ib.TextDecorationSkipInk {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.TextEmphasisStyle != ib.TextEmphasisStyle {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.TextEmphasisColor != ib.TextEmphasisColor {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.TextEmphasisPosition != ib.TextEmphasisPosition {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.ListStyleType != ib.ListStyleType {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.ListStylePosition != ib.ListStylePosition {
+			ch |= StyleLayout | StyleInherited
+		}
+		if !(diffIfaceEq(ia.ListStyleImage, ib.ListStyleImage)) {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.Visibility != ib.Visibility {
+			ch |= StylePaint | StyleInherited
+		}
+		if !(diffSliceEq(ia.Cursor.Images, ib.Cursor.Images) && ia.Cursor.Kind == ib.Cursor.Kind) {
+			ch |= StylePaint | StyleInherited
+		}
+		if !(ia.Quotes.Auto == ib.Quotes.Auto && diffSliceEq(ia.Quotes.Pairs, ib.Quotes.Pairs)) {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.BorderCollapse != ib.BorderCollapse {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.BorderSpacing != ib.BorderSpacing {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.CaptionSide != ib.CaptionSide {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.EmptyCells != ib.EmptyCells {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.PointerEvents != ib.PointerEvents {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.CaretColor != ib.CaretColor {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.AccentColor != ib.AccentColor {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.ScrollbarColor != ib.ScrollbarColor {
+			ch |= StyleLayout | StyleInherited
+		}
+		if !(diffSliceEq(ia.ColorScheme.Schemes, ib.ColorScheme.Schemes) && ia.ColorScheme.Only == ib.ColorScheme.Only) {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.Orphans != ib.Orphans {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.Widows != ib.Widows {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.ImageRendering != ib.ImageRendering {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.ImageOrientation != ib.ImageOrientation {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.ForcedColorAdjust != ib.ForcedColorAdjust {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.PrintColorAdjust != ib.PrintColorAdjust {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.InterpolateSize != ib.InterpolateSize {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.DynamicRangeLimit != ib.DynamicRangeLimit {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.Fill != ib.Fill {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.FillOpacity != ib.FillOpacity {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.FillRule != ib.FillRule {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.Stroke != ib.Stroke {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.StrokeWidth != ib.StrokeWidth {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.StrokeOpacity != ib.StrokeOpacity {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.StrokeLinecap != ib.StrokeLinecap {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.StrokeLinejoin != ib.StrokeLinejoin {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.StrokeMiterlimit != ib.StrokeMiterlimit {
+			ch |= StylePaint | StyleInherited
+		}
+		if !diffSliceEq(ia.StrokeDasharray, ib.StrokeDasharray) {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.StrokeDashoffset != ib.StrokeDashoffset {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.MarkerStart != ib.MarkerStart {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.MarkerMid != ib.MarkerMid {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.MarkerEnd != ib.MarkerEnd {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.PaintOrder != ib.PaintOrder {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.ClipRule != ib.ClipRule {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.ShapeRendering != ib.ShapeRendering {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.TextAnchor != ib.TextAnchor {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.DominantBaseline != ib.DominantBaseline {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.ColorInterpolation != ib.ColorInterpolation {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.ColorInterpolationFilters != ib.ColorInterpolationFilters {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.WebkitTextFillColor != ib.WebkitTextFillColor {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.WebkitTextStrokeWidth != ib.WebkitTextStrokeWidth {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.WebkitTextStrokeColor != ib.WebkitTextStrokeColor {
+			ch |= StylePaint | StyleInherited
+		}
+		if ia.rootFontSize != ib.rootFontSize {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.rootLineHeight != ib.rootLineHeight {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.fontSizeKW != ib.fontSizeKW {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.fontSizeFactor != ib.fontSizeFactor {
+			ch |= StyleLayout | StyleInherited
+		}
+		if ia.contentsParent != ib.contentsParent {
+			ch |= StyleLayout | StyleInherited
+		}
 	}
 	ra, rb := &a.ResetStyle, &b.ResetStyle
 	if ra.Display != rb.Display {
@@ -301,72 +317,6 @@ func diffStylesGen(a, b *ComputedStyle) StyleChange {
 	if ra.BoxSizing != rb.BoxSizing {
 		ch |= StyleLayout
 	}
-	if ra.Width != rb.Width {
-		ch |= StyleLayout
-	}
-	if ra.Height != rb.Height {
-		ch |= StyleLayout
-	}
-	if ra.MinWidth != rb.MinWidth {
-		ch |= StyleLayout
-	}
-	if ra.MinHeight != rb.MinHeight {
-		ch |= StyleLayout
-	}
-	if ra.MaxWidth != rb.MaxWidth {
-		ch |= StyleLayout
-	}
-	if ra.MaxHeight != rb.MaxHeight {
-		ch |= StyleLayout
-	}
-	if ra.MarginTop != rb.MarginTop {
-		ch |= StyleLayout
-	}
-	if ra.MarginRight != rb.MarginRight {
-		ch |= StyleLayout
-	}
-	if ra.MarginBottom != rb.MarginBottom {
-		ch |= StyleLayout
-	}
-	if ra.MarginLeft != rb.MarginLeft {
-		ch |= StyleLayout
-	}
-	if ra.PaddingTop != rb.PaddingTop {
-		ch |= StyleLayout
-	}
-	if ra.PaddingRight != rb.PaddingRight {
-		ch |= StyleLayout
-	}
-	if ra.PaddingBottom != rb.PaddingBottom {
-		ch |= StyleLayout
-	}
-	if ra.PaddingLeft != rb.PaddingLeft {
-		ch |= StyleLayout
-	}
-	if ra.BorderTopWidth != rb.BorderTopWidth {
-		ch |= StyleLayout
-	}
-	if ra.BorderRightWidth != rb.BorderRightWidth {
-		ch |= StyleLayout
-	}
-	if ra.BorderBottomWidth != rb.BorderBottomWidth {
-		ch |= StyleLayout
-	}
-	if ra.BorderLeftWidth != rb.BorderLeftWidth {
-		ch |= StyleLayout
-	}
-	if ra.BorderTopStyle != rb.BorderTopStyle {
-		ch |= StyleLayout
-	}
-	if ra.BorderRightStyle != rb.BorderRightStyle {
-		ch |= StyleLayout
-	}
-	if ra.BorderBottomStyle != rb.BorderBottomStyle {
-		ch |= StyleLayout
-	}
-	if ra.BorderLeftStyle != rb.BorderLeftStyle {
-		ch |= StyleLayout
-	}
 	if ra.BorderTopColor != rb.BorderTopColor {
 		ch |= StylePaint
 	}
@@ -379,535 +329,1600 @@ func diffStylesGen(a, b *ComputedStyle) StyleChange {
 	if ra.BorderLeftColor != rb.BorderLeftColor {
 		ch |= StylePaint
 	}
-	if ra.BorderTopLeftRadius != rb.BorderTopLeftRadius {
-		ch |= StyleLayout
-	}
-	if ra.BorderTopRightRadius != rb.BorderTopRightRadius {
-		ch |= StyleLayout
-	}
-	if ra.BorderBottomRightRadius != rb.BorderBottomRightRadius {
-		ch |= StyleLayout
-	}
-	if ra.BorderBottomLeftRadius != rb.BorderBottomLeftRadius {
-		ch |= StyleLayout
-	}
-	if ra.Top != rb.Top {
-		ch |= StyleLayout
-	}
-	if ra.Right != rb.Right {
-		ch |= StyleLayout
-	}
-	if ra.Bottom != rb.Bottom {
-		ch |= StyleLayout
-	}
-	if ra.Left != rb.Left {
-		ch |= StyleLayout
-	}
-	if ra.ZIndex != rb.ZIndex {
-		ch |= StyleLayout
-	}
 	if ra.OverflowX != rb.OverflowX {
 		ch |= StyleLayout
 	}
 	if ra.OverflowY != rb.OverflowY {
 		ch |= StyleLayout
 	}
-	if ra.TextOverflow != rb.TextOverflow {
-		ch |= StyleLayout
-	}
 	if ra.Opacity != rb.Opacity {
-		ch |= StylePaint
-	}
-	if ra.BackgroundColor != rb.BackgroundColor {
-		ch |= StylePaint
-	}
-	if !diffSliceDeepEq(ra.BackgroundImage, rb.BackgroundImage) {
-		ch |= StylePaint
-	}
-	if !diffSliceEq(ra.BackgroundPositionX, rb.BackgroundPositionX) {
-		ch |= StylePaint
-	}
-	if !diffSliceEq(ra.BackgroundPositionY, rb.BackgroundPositionY) {
-		ch |= StylePaint
-	}
-	if !diffSliceEq(ra.BackgroundSize, rb.BackgroundSize) {
-		ch |= StylePaint
-	}
-	if !diffSliceEq(ra.BackgroundRepeat, rb.BackgroundRepeat) {
-		ch |= StylePaint
-	}
-	if !diffSliceEq(ra.BackgroundAttachment, rb.BackgroundAttachment) {
-		ch |= StylePaint
-	}
-	if !diffSliceEq(ra.BackgroundOrigin, rb.BackgroundOrigin) {
-		ch |= StylePaint
-	}
-	if !diffSliceEq(ra.BackgroundClip, rb.BackgroundClip) {
-		ch |= StylePaint
-	}
-	if !diffSliceEq(ra.BackgroundBlendMode, rb.BackgroundBlendMode) {
-		ch |= StylePaint
-	}
-	if ra.TextDecorationLine != rb.TextDecorationLine {
-		ch |= StylePaint
-	}
-	if ra.TextDecorationStyle != rb.TextDecorationStyle {
 		ch |= StylePaint
 	}
 	if ra.TextDecorationColor != rb.TextDecorationColor {
 		ch |= StylePaint
 	}
-	if ra.TextDecorationThickness != rb.TextDecorationThickness {
-		ch |= StylePaint
-	}
-	if ra.VerticalAlign != rb.VerticalAlign {
-		ch |= StyleLayout
-	}
-	if ra.FlexDirection != rb.FlexDirection {
-		ch |= StyleLayout
-	}
-	if ra.FlexWrap != rb.FlexWrap {
-		ch |= StyleLayout
-	}
-	if ra.FlexGrow != rb.FlexGrow {
-		ch |= StyleLayout
-	}
-	if ra.FlexShrink != rb.FlexShrink {
-		ch |= StyleLayout
-	}
-	if ra.FlexBasis != rb.FlexBasis {
-		ch |= StyleLayout
-	}
-	if ra.Order != rb.Order {
-		ch |= StyleLayout
-	}
-	if ra.AlignContent != rb.AlignContent {
-		ch |= StyleLayout
-	}
-	if ra.AlignItems != rb.AlignItems {
-		ch |= StyleLayout
-	}
-	if ra.AlignSelf != rb.AlignSelf {
-		ch |= StyleLayout
-	}
-	if ra.JustifyContent != rb.JustifyContent {
-		ch |= StyleLayout
-	}
-	if ra.JustifyItems != rb.JustifyItems {
-		ch |= StyleLayout | StyleInherited
-	}
-	if ra.JustifySelf != rb.JustifySelf {
-		ch |= StyleLayout
-	}
-	if ra.RowGap != rb.RowGap {
-		ch |= StyleLayout
-	}
-	if ra.ColumnGap != rb.ColumnGap {
-		ch |= StyleLayout
-	}
-	if ra.TableLayout != rb.TableLayout {
-		ch |= StyleLayout
-	}
-	if !(ra.Content.Kind == rb.Content.Kind && diffSliceDeepEq(ra.Content.Items, rb.Content.Items) && diffSliceDeepEq(ra.Content.Alt, rb.Content.Alt)) {
-		ch |= StyleLayout
-	}
-	if !diffSliceEq(ra.CounterReset, rb.CounterReset) {
-		ch |= StyleLayout
-	}
-	if !diffSliceEq(ra.CounterIncrement, rb.CounterIncrement) {
-		ch |= StyleLayout
-	}
-	if ra.OutlineWidth != rb.OutlineWidth {
-		ch |= StylePaint
-	}
-	if ra.OutlineStyle != rb.OutlineStyle {
-		ch |= StylePaint
-	}
 	if ra.OutlineColor != rb.OutlineColor {
-		ch |= StylePaint
-	}
-	if ra.OutlineOffset != rb.OutlineOffset {
-		ch |= StylePaint
-	}
-	if !diffSliceEq(ra.TransitionProperty, rb.TransitionProperty) {
-		ch |= StylePaint
-	}
-	if !diffSliceEq(ra.TransitionDuration, rb.TransitionDuration) {
-		ch |= StylePaint
-	}
-	if !diffSliceDeepEq(ra.TransitionTimingFunction, rb.TransitionTimingFunction) {
-		ch |= StylePaint
-	}
-	if !diffSliceEq(ra.TransitionDelay, rb.TransitionDelay) {
-		ch |= StylePaint
-	}
-	if !diffSliceEq(ra.TransitionBehavior, rb.TransitionBehavior) {
 		ch |= StylePaint
 	}
 	if ra.ColumnRuleColor != rb.ColumnRuleColor {
 		ch |= StylePaint
 	}
-	if ra.Appearance != rb.Appearance {
-		ch |= StyleLayout
-	}
-	if ra.UserSelect != rb.UserSelect {
-		ch |= StyleLayout
-	}
-	if ra.BreakBefore != rb.BreakBefore {
-		ch |= StyleLayout
-	}
-	if ra.BreakAfter != rb.BreakAfter {
-		ch |= StyleLayout
-	}
-	if ra.BreakInside != rb.BreakInside {
-		ch |= StyleLayout
-	}
 	if ra.UnicodeBidi != rb.UnicodeBidi {
-		ch |= StyleLayout
-	}
-	if ra.BoxDecorationBreak != rb.BoxDecorationBreak {
 		ch |= StyleLayout
 	}
 	if ra.Zoom != rb.Zoom {
 		ch |= StyleLayout
 	}
-	if ra.BoxOrient != rb.BoxOrient {
-		ch |= StyleLayout
-	}
-	if ra.BoxAlign != rb.BoxAlign {
-		ch |= StyleLayout
-	}
-	if ra.BoxPack != rb.BoxPack {
-		ch |= StyleLayout
-	}
 	if !diffSliceEq(ra.Extra, rb.Extra) {
 		ch |= StyleLayout
+	}
+	if xa, xb := ra.BoxResetStyle, rb.BoxResetStyle; xa != xb {
+		if xa == nil || xb == nil {
+			return StyleLayout | StyleInherited
+		}
+		ch |= diffBoxGen(xa, xb)
+	}
+	if xa, xb := ra.SpacingResetStyle, rb.SpacingResetStyle; xa != xb {
+		if xa == nil || xb == nil {
+			return StyleLayout | StyleInherited
+		}
+		ch |= diffSpacingGen(xa, xb)
+	}
+	if xa, xb := ra.BorderResetStyle, rb.BorderResetStyle; xa != xb {
+		if xa == nil || xb == nil {
+			return StyleLayout | StyleInherited
+		}
+		ch |= diffBorderGen(xa, xb)
+	}
+	if xa, xb := ra.BackgroundResetStyle, rb.BackgroundResetStyle; xa != xb {
+		if xa == nil || xb == nil {
+			return StyleLayout | StyleInherited
+		}
+		ch |= diffBackgroundGen(xa, xb)
+	}
+	if xa, xb := ra.FlexResetStyle, rb.FlexResetStyle; xa != xb {
+		if xa == nil || xb == nil {
+			return StyleLayout | StyleInherited
+		}
+		ch |= diffFlexGen(xa, xb)
+	}
+	if xa, xb := ra.MiscResetStyle, rb.MiscResetStyle; xa != xb {
+		if xa == nil || xb == nil {
+			return StyleLayout | StyleInherited
+		}
+		ch |= diffMiscGen(xa, xb)
 	}
 	if xa, xb := ra.RareResetStyle, rb.RareResetStyle; xa != xb {
 		if xa == nil || xb == nil {
 			return StyleLayout | StyleInherited
 		}
-		if !(diffIfaceEq(xa.BorderImageSource, xb.BorderImageSource)) {
-			ch |= StylePaint
-		}
-		if xa.BorderImageSlice != xb.BorderImageSlice {
-			ch |= StylePaint
-		}
-		if xa.BorderImageFill != xb.BorderImageFill {
-			ch |= StylePaint
-		}
-		if xa.BorderImageWidth != xb.BorderImageWidth {
-			ch |= StylePaint
-		}
-		if xa.BorderImageOutset != xb.BorderImageOutset {
-			ch |= StylePaint
-		}
-		if xa.BorderImageRepeat != xb.BorderImageRepeat {
-			ch |= StylePaint
-		}
-		if xa.ScrollMarginTop != xb.ScrollMarginTop {
-			ch |= StyleLayout
-		}
-		if xa.ScrollMarginRight != xb.ScrollMarginRight {
-			ch |= StyleLayout
-		}
-		if xa.ScrollMarginBottom != xb.ScrollMarginBottom {
-			ch |= StyleLayout
-		}
-		if xa.ScrollMarginLeft != xb.ScrollMarginLeft {
-			ch |= StyleLayout
-		}
-		if xa.ScrollPaddingTop != xb.ScrollPaddingTop {
-			ch |= StyleLayout
-		}
-		if xa.ScrollPaddingRight != xb.ScrollPaddingRight {
-			ch |= StyleLayout
-		}
-		if xa.ScrollPaddingBottom != xb.ScrollPaddingBottom {
-			ch |= StyleLayout
-		}
-		if xa.ScrollPaddingLeft != xb.ScrollPaddingLeft {
-			ch |= StyleLayout
-		}
-		if !diffSliceDeepEq(xa.Transform, xb.Transform) {
-			ch |= StylePaint
-		}
-		if xa.TransformOrigin != xb.TransformOrigin {
-			ch |= StylePaint
-		}
-		if xa.TransformBox != xb.TransformBox {
-			ch |= StylePaint
-		}
-		if xa.TransformStyle != xb.TransformStyle {
-			ch |= StylePaint
-		}
-		if xa.Translate != xb.Translate {
-			ch |= StylePaint
-		}
-		if xa.Rotate != xb.Rotate {
-			ch |= StylePaint
-		}
-		if xa.Scale != xb.Scale {
-			ch |= StylePaint
-		}
-		if xa.Perspective != xb.Perspective {
-			ch |= StylePaint
-		}
-		if xa.PerspectiveOrigin != xb.PerspectiveOrigin {
-			ch |= StylePaint
-		}
-		if xa.BackfaceVisibility != xb.BackfaceVisibility {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.BoxShadow, xb.BoxShadow) {
-			ch |= StylePaint
-		}
-		if !(xa.GridTemplateColumns.None == xb.GridTemplateColumns.None && xa.GridTemplateColumns.Subgrid == xb.GridTemplateColumns.Subgrid && xa.GridTemplateColumns.Masonry == xb.GridTemplateColumns.Masonry && diffSliceDeepEq(xa.GridTemplateColumns.Entries, xb.GridTemplateColumns.Entries) && diffSliceEq(xa.GridTemplateColumns.TrailingNames, xb.GridTemplateColumns.TrailingNames)) {
-			ch |= StyleLayout
-		}
-		if !(xa.GridTemplateRows.None == xb.GridTemplateRows.None && xa.GridTemplateRows.Subgrid == xb.GridTemplateRows.Subgrid && xa.GridTemplateRows.Masonry == xb.GridTemplateRows.Masonry && diffSliceDeepEq(xa.GridTemplateRows.Entries, xb.GridTemplateRows.Entries) && diffSliceEq(xa.GridTemplateRows.TrailingNames, xb.GridTemplateRows.TrailingNames)) {
-			ch |= StyleLayout
-		}
-		if !(xa.GridTemplateAreas.None == xb.GridTemplateAreas.None && diffSliceEq(xa.GridTemplateAreas.Rows, xb.GridTemplateAreas.Rows) && xa.GridTemplateAreas.NumRows == xb.GridTemplateAreas.NumRows && xa.GridTemplateAreas.NumCols == xb.GridTemplateAreas.NumCols && diffDeepEq(xa.GridTemplateAreas.Areas, xb.GridTemplateAreas.Areas)) {
-			ch |= StyleLayout
-		}
-		if !diffSliceEq(xa.GridAutoColumns, xb.GridAutoColumns) {
-			ch |= StyleLayout
-		}
-		if !diffSliceEq(xa.GridAutoRows, xb.GridAutoRows) {
-			ch |= StyleLayout
-		}
-		if xa.GridAutoFlow != xb.GridAutoFlow {
-			ch |= StyleLayout
-		}
-		if xa.GridRowStart != xb.GridRowStart {
-			ch |= StyleLayout
-		}
-		if xa.GridRowEnd != xb.GridRowEnd {
-			ch |= StyleLayout
-		}
-		if xa.GridColumnStart != xb.GridColumnStart {
-			ch |= StyleLayout
-		}
-		if xa.GridColumnEnd != xb.GridColumnEnd {
-			ch |= StyleLayout
-		}
-		if !diffSliceEq(xa.CounterSet, xb.CounterSet) {
-			ch |= StyleLayout
-		}
-		if !diffSliceEq(xa.Filter, xb.Filter) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.BackdropFilter, xb.BackdropFilter) {
-			ch |= StylePaint
-		}
-		if xa.Clip != xb.Clip {
-			ch |= StylePaint
-		}
-		if !(xa.ClipPath.Kind == xb.ClipPath.Kind && xa.ClipPath.URL == xb.ClipPath.URL && diffSliceEq(xa.ClipPath.Args, xb.ClipPath.Args) && xa.ClipPath.Radii == xb.ClipPath.Radii && xa.ClipPath.Center == xb.ClipPath.Center && diffSliceEq(xa.ClipPath.Points, xb.ClipPath.Points) && xa.ClipPath.Path == xb.ClipPath.Path && xa.ClipPath.FillRule == xb.ClipPath.FillRule && xa.ClipPath.Box == xb.ClipPath.Box && xa.ClipPath.HasBox == xb.ClipPath.HasBox) {
-			ch |= StylePaint
-		}
-		if !(xa.ShapeOutside.Kind == xb.ShapeOutside.Kind && xa.ShapeOutside.URL == xb.ShapeOutside.URL && diffSliceEq(xa.ShapeOutside.Args, xb.ShapeOutside.Args) && xa.ShapeOutside.Radii == xb.ShapeOutside.Radii && xa.ShapeOutside.Center == xb.ShapeOutside.Center && diffSliceEq(xa.ShapeOutside.Points, xb.ShapeOutside.Points) && xa.ShapeOutside.Path == xb.ShapeOutside.Path && xa.ShapeOutside.FillRule == xb.ShapeOutside.FillRule && xa.ShapeOutside.Box == xb.ShapeOutside.Box && xa.ShapeOutside.HasBox == xb.ShapeOutside.HasBox) {
-			ch |= StyleLayout
-		}
-		if xa.ShapeMargin != xb.ShapeMargin {
-			ch |= StyleLayout
-		}
-		if !diffSliceDeepEq(xa.MaskImage, xb.MaskImage) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.MaskMode, xb.MaskMode) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.MaskRepeat, xb.MaskRepeat) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.MaskPositionX, xb.MaskPositionX) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.MaskPositionY, xb.MaskPositionY) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.MaskSize, xb.MaskSize) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.MaskClip, xb.MaskClip) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.MaskOrigin, xb.MaskOrigin) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.MaskComposite, xb.MaskComposite) {
-			ch |= StylePaint
-		}
-		if xa.MixBlendMode != xb.MixBlendMode {
-			ch |= StylePaint
-		}
-		if xa.Isolation != xb.Isolation {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.AnimationName, xb.AnimationName) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.AnimationDuration, xb.AnimationDuration) {
-			ch |= StylePaint
-		}
-		if !diffSliceDeepEq(xa.AnimationTimingFunction, xb.AnimationTimingFunction) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.AnimationDelay, xb.AnimationDelay) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.AnimationIterationCount, xb.AnimationIterationCount) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.AnimationDirection, xb.AnimationDirection) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.AnimationFillMode, xb.AnimationFillMode) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.AnimationPlayState, xb.AnimationPlayState) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.AnimationComposition, xb.AnimationComposition) {
-			ch |= StylePaint
-		}
-		if !diffSliceEq(xa.WillChange, xb.WillChange) {
-			ch |= StyleLayout
-		}
-		if xa.Contain != xb.Contain {
-			ch |= StyleLayout
-		}
-		if xa.ContentVisibility != xb.ContentVisibility {
-			ch |= StyleLayout
-		}
-		if xa.ContainerType != xb.ContainerType {
-			ch |= StyleLayout | StyleInherited
-		}
-		if !diffSliceEq(xa.ContainerName, xb.ContainerName) {
-			ch |= StyleLayout | StyleInherited
-		}
-		if xa.ColumnCount != xb.ColumnCount {
-			ch |= StyleLayout
-		}
-		if xa.ColumnWidth != xb.ColumnWidth {
-			ch |= StyleLayout
-		}
-		if xa.ColumnRuleWidth != xb.ColumnRuleWidth {
-			ch |= StylePaint
-		}
-		if xa.ColumnRuleStyle != xb.ColumnRuleStyle {
-			ch |= StylePaint
-		}
-		if xa.ColumnFill != xb.ColumnFill {
-			ch |= StyleLayout
-		}
-		if xa.ColumnSpan != xb.ColumnSpan {
-			ch |= StyleLayout
-		}
-		if xa.ObjectFit != xb.ObjectFit {
-			ch |= StyleLayout
-		}
-		if xa.ObjectPosition != xb.ObjectPosition {
-			ch |= StyleLayout
-		}
-		if xa.Resize != xb.Resize {
-			ch |= StyleLayout
-		}
-		if xa.TouchAction != xb.TouchAction {
-			ch |= StyleLayout
-		}
-		if xa.ScrollBehavior != xb.ScrollBehavior {
-			ch |= StyleLayout
-		}
-		if xa.OverscrollBehaviorX != xb.OverscrollBehaviorX {
-			ch |= StyleLayout
-		}
-		if xa.OverscrollBehaviorY != xb.OverscrollBehaviorY {
-			ch |= StyleLayout
-		}
-		if xa.ScrollbarWidth != xb.ScrollbarWidth {
-			ch |= StyleLayout
-		}
-		if xa.AspectRatio != xb.AspectRatio {
-			ch |= StyleLayout
-		}
-		if xa.LineClamp != xb.LineClamp {
-			ch |= StyleLayout
-		}
-		if xa.StopColor != xb.StopColor {
-			ch |= StyleLayout
-		}
-		if xa.StopOpacity != xb.StopOpacity {
-			ch |= StyleLayout
-		}
-		if xa.FloodColor != xb.FloodColor {
-			ch |= StyleLayout
-		}
-		if xa.FloodOpacity != xb.FloodOpacity {
-			ch |= StyleLayout
-		}
-		if xa.LightingColor != xb.LightingColor {
-			ch |= StyleLayout
-		}
-		if xa.VectorEffect != xb.VectorEffect {
-			ch |= StyleLayout
-		}
-		if xa.AlignmentBaseline != xb.AlignmentBaseline {
-			ch |= StyleLayout
-		}
-		if xa.BaselineShift != xb.BaselineShift {
-			ch |= StyleLayout
-		}
-		if xa.MaskType != xb.MaskType {
-			ch |= StyleLayout
-		}
-		if xa.X != xb.X {
-			ch |= StyleLayout
-		}
-		if xa.Y != xb.Y {
-			ch |= StyleLayout
-		}
-		if xa.Cx != xb.Cx {
-			ch |= StyleLayout
-		}
-		if xa.Cy != xb.Cy {
-			ch |= StyleLayout
-		}
-		if xa.R != xb.R {
-			ch |= StyleLayout
-		}
-		if xa.Rx != xb.Rx {
-			ch |= StyleLayout
-		}
-		if xa.Ry != xb.Ry {
-			ch |= StyleLayout
-		}
-		if xa.D != xb.D {
-			ch |= StyleLayout
-		}
-		if !diffSliceEq(xa.AnchorName, xb.AnchorName) {
-			ch |= StyleLayout
-		}
-		if !diffSliceEq(xa.AnchorScope, xb.AnchorScope) {
-			ch |= StyleLayout
-		}
-		if xa.PositionAnchor != xb.PositionAnchor {
-			ch |= StyleLayout
-		}
-		if xa.PositionArea != xb.PositionArea {
-			ch |= StyleLayout
-		}
-		if !diffSliceDeepEq(xa.PositionTryFallbacks, xb.PositionTryFallbacks) {
-			ch |= StyleLayout
-		}
-		if xa.PositionTryOrder != xb.PositionTryOrder {
-			ch |= StyleLayout
-		}
-		if xa.PositionVisibility != xb.PositionVisibility {
-			ch |= StyleLayout
-		}
+		ch |= diffRareGen(xa, xb)
 	}
 	return ch
+}
+
+// diffBoxGen is diffStylesGen for two BoxResetStyle groups (both non-nil).
+func diffBoxGen(xa, xb *BoxResetStyle) StyleChange {
+	var ch StyleChange
+	if xa.Width != xb.Width {
+		ch |= StyleLayout
+	}
+	if xa.Height != xb.Height {
+		ch |= StyleLayout
+	}
+	if xa.MinWidth != xb.MinWidth {
+		ch |= StyleLayout
+	}
+	if xa.MinHeight != xb.MinHeight {
+		ch |= StyleLayout
+	}
+	if xa.MaxWidth != xb.MaxWidth {
+		ch |= StyleLayout
+	}
+	if xa.MaxHeight != xb.MaxHeight {
+		ch |= StyleLayout
+	}
+	if xa.Top != xb.Top {
+		ch |= StyleLayout
+	}
+	if xa.Right != xb.Right {
+		ch |= StyleLayout
+	}
+	if xa.Bottom != xb.Bottom {
+		ch |= StyleLayout
+	}
+	if xa.Left != xb.Left {
+		ch |= StyleLayout
+	}
+	return ch
+}
+
+// boxEqualGen reports whether diffBoxGen(xa, xb) is 0, stopping at the
+// first difference.
+func boxEqualGen(xa, xb *BoxResetStyle) bool {
+	if xa.Width != xb.Width {
+		return false
+	}
+	if xa.Height != xb.Height {
+		return false
+	}
+	if xa.MinWidth != xb.MinWidth {
+		return false
+	}
+	if xa.MinHeight != xb.MinHeight {
+		return false
+	}
+	if xa.MaxWidth != xb.MaxWidth {
+		return false
+	}
+	if xa.MaxHeight != xb.MaxHeight {
+		return false
+	}
+	if xa.Top != xb.Top {
+		return false
+	}
+	if xa.Right != xb.Right {
+		return false
+	}
+	if xa.Bottom != xb.Bottom {
+		return false
+	}
+	if xa.Left != xb.Left {
+		return false
+	}
+	return true
+}
+
+// diffSpacingGen is diffStylesGen for two SpacingResetStyle groups (both non-nil).
+func diffSpacingGen(xa, xb *SpacingResetStyle) StyleChange {
+	var ch StyleChange
+	if xa.MarginTop != xb.MarginTop {
+		ch |= StyleLayout
+	}
+	if xa.MarginRight != xb.MarginRight {
+		ch |= StyleLayout
+	}
+	if xa.MarginBottom != xb.MarginBottom {
+		ch |= StyleLayout
+	}
+	if xa.MarginLeft != xb.MarginLeft {
+		ch |= StyleLayout
+	}
+	if xa.PaddingTop != xb.PaddingTop {
+		ch |= StyleLayout
+	}
+	if xa.PaddingRight != xb.PaddingRight {
+		ch |= StyleLayout
+	}
+	if xa.PaddingBottom != xb.PaddingBottom {
+		ch |= StyleLayout
+	}
+	if xa.PaddingLeft != xb.PaddingLeft {
+		ch |= StyleLayout
+	}
+	return ch
+}
+
+// spacingEqualGen reports whether diffSpacingGen(xa, xb) is 0, stopping at the
+// first difference.
+func spacingEqualGen(xa, xb *SpacingResetStyle) bool {
+	if xa.MarginTop != xb.MarginTop {
+		return false
+	}
+	if xa.MarginRight != xb.MarginRight {
+		return false
+	}
+	if xa.MarginBottom != xb.MarginBottom {
+		return false
+	}
+	if xa.MarginLeft != xb.MarginLeft {
+		return false
+	}
+	if xa.PaddingTop != xb.PaddingTop {
+		return false
+	}
+	if xa.PaddingRight != xb.PaddingRight {
+		return false
+	}
+	if xa.PaddingBottom != xb.PaddingBottom {
+		return false
+	}
+	if xa.PaddingLeft != xb.PaddingLeft {
+		return false
+	}
+	return true
+}
+
+// diffBorderGen is diffStylesGen for two BorderResetStyle groups (both non-nil).
+func diffBorderGen(xa, xb *BorderResetStyle) StyleChange {
+	var ch StyleChange
+	if xa.BorderTopWidth != xb.BorderTopWidth {
+		ch |= StyleLayout
+	}
+	if xa.BorderRightWidth != xb.BorderRightWidth {
+		ch |= StyleLayout
+	}
+	if xa.BorderBottomWidth != xb.BorderBottomWidth {
+		ch |= StyleLayout
+	}
+	if xa.BorderLeftWidth != xb.BorderLeftWidth {
+		ch |= StyleLayout
+	}
+	if xa.BorderTopStyle != xb.BorderTopStyle {
+		ch |= StyleLayout
+	}
+	if xa.BorderRightStyle != xb.BorderRightStyle {
+		ch |= StyleLayout
+	}
+	if xa.BorderBottomStyle != xb.BorderBottomStyle {
+		ch |= StyleLayout
+	}
+	if xa.BorderLeftStyle != xb.BorderLeftStyle {
+		ch |= StyleLayout
+	}
+	if xa.BorderTopLeftRadius != xb.BorderTopLeftRadius {
+		ch |= StyleLayout
+	}
+	if xa.BorderTopRightRadius != xb.BorderTopRightRadius {
+		ch |= StyleLayout
+	}
+	if xa.BorderBottomRightRadius != xb.BorderBottomRightRadius {
+		ch |= StyleLayout
+	}
+	if xa.BorderBottomLeftRadius != xb.BorderBottomLeftRadius {
+		ch |= StyleLayout
+	}
+	return ch
+}
+
+// borderEqualGen reports whether diffBorderGen(xa, xb) is 0, stopping at the
+// first difference.
+func borderEqualGen(xa, xb *BorderResetStyle) bool {
+	if xa.BorderTopWidth != xb.BorderTopWidth {
+		return false
+	}
+	if xa.BorderRightWidth != xb.BorderRightWidth {
+		return false
+	}
+	if xa.BorderBottomWidth != xb.BorderBottomWidth {
+		return false
+	}
+	if xa.BorderLeftWidth != xb.BorderLeftWidth {
+		return false
+	}
+	if xa.BorderTopStyle != xb.BorderTopStyle {
+		return false
+	}
+	if xa.BorderRightStyle != xb.BorderRightStyle {
+		return false
+	}
+	if xa.BorderBottomStyle != xb.BorderBottomStyle {
+		return false
+	}
+	if xa.BorderLeftStyle != xb.BorderLeftStyle {
+		return false
+	}
+	if xa.BorderTopLeftRadius != xb.BorderTopLeftRadius {
+		return false
+	}
+	if xa.BorderTopRightRadius != xb.BorderTopRightRadius {
+		return false
+	}
+	if xa.BorderBottomRightRadius != xb.BorderBottomRightRadius {
+		return false
+	}
+	if xa.BorderBottomLeftRadius != xb.BorderBottomLeftRadius {
+		return false
+	}
+	return true
+}
+
+// diffBackgroundGen is diffStylesGen for two BackgroundResetStyle groups (both non-nil).
+func diffBackgroundGen(xa, xb *BackgroundResetStyle) StyleChange {
+	var ch StyleChange
+	if xa.BackgroundColor != xb.BackgroundColor {
+		ch |= StylePaint
+	}
+	if !diffSliceDeepEq(xa.BackgroundImage, xb.BackgroundImage) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.BackgroundPositionX, xb.BackgroundPositionX) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.BackgroundPositionY, xb.BackgroundPositionY) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.BackgroundSize, xb.BackgroundSize) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.BackgroundRepeat, xb.BackgroundRepeat) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.BackgroundAttachment, xb.BackgroundAttachment) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.BackgroundOrigin, xb.BackgroundOrigin) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.BackgroundClip, xb.BackgroundClip) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.BackgroundBlendMode, xb.BackgroundBlendMode) {
+		ch |= StylePaint
+	}
+	return ch
+}
+
+// backgroundEqualGen reports whether diffBackgroundGen(xa, xb) is 0, stopping at the
+// first difference.
+func backgroundEqualGen(xa, xb *BackgroundResetStyle) bool {
+	if xa.BackgroundColor != xb.BackgroundColor {
+		return false
+	}
+	if !diffSliceDeepEq(xa.BackgroundImage, xb.BackgroundImage) {
+		return false
+	}
+	if !diffSliceEq(xa.BackgroundPositionX, xb.BackgroundPositionX) {
+		return false
+	}
+	if !diffSliceEq(xa.BackgroundPositionY, xb.BackgroundPositionY) {
+		return false
+	}
+	if !diffSliceEq(xa.BackgroundSize, xb.BackgroundSize) {
+		return false
+	}
+	if !diffSliceEq(xa.BackgroundRepeat, xb.BackgroundRepeat) {
+		return false
+	}
+	if !diffSliceEq(xa.BackgroundAttachment, xb.BackgroundAttachment) {
+		return false
+	}
+	if !diffSliceEq(xa.BackgroundOrigin, xb.BackgroundOrigin) {
+		return false
+	}
+	if !diffSliceEq(xa.BackgroundClip, xb.BackgroundClip) {
+		return false
+	}
+	if !diffSliceEq(xa.BackgroundBlendMode, xb.BackgroundBlendMode) {
+		return false
+	}
+	return true
+}
+
+// diffFlexGen is diffStylesGen for two FlexResetStyle groups (both non-nil).
+func diffFlexGen(xa, xb *FlexResetStyle) StyleChange {
+	var ch StyleChange
+	if xa.FlexDirection != xb.FlexDirection {
+		ch |= StyleLayout
+	}
+	if xa.FlexWrap != xb.FlexWrap {
+		ch |= StyleLayout
+	}
+	if xa.FlexGrow != xb.FlexGrow {
+		ch |= StyleLayout
+	}
+	if xa.FlexShrink != xb.FlexShrink {
+		ch |= StyleLayout
+	}
+	if xa.FlexBasis != xb.FlexBasis {
+		ch |= StyleLayout
+	}
+	if xa.Order != xb.Order {
+		ch |= StyleLayout
+	}
+	if xa.AlignContent != xb.AlignContent {
+		ch |= StyleLayout
+	}
+	if xa.AlignItems != xb.AlignItems {
+		ch |= StyleLayout
+	}
+	if xa.AlignSelf != xb.AlignSelf {
+		ch |= StyleLayout
+	}
+	if xa.JustifyContent != xb.JustifyContent {
+		ch |= StyleLayout
+	}
+	if xa.JustifyItems != xb.JustifyItems {
+		ch |= StyleLayout | StyleInherited
+	}
+	if xa.JustifySelf != xb.JustifySelf {
+		ch |= StyleLayout
+	}
+	if xa.RowGap != xb.RowGap {
+		ch |= StyleLayout
+	}
+	if xa.ColumnGap != xb.ColumnGap {
+		ch |= StyleLayout
+	}
+	if xa.TableLayout != xb.TableLayout {
+		ch |= StyleLayout
+	}
+	return ch
+}
+
+// flexEqualGen reports whether diffFlexGen(xa, xb) is 0, stopping at the
+// first difference.
+func flexEqualGen(xa, xb *FlexResetStyle) bool {
+	if xa.FlexDirection != xb.FlexDirection {
+		return false
+	}
+	if xa.FlexWrap != xb.FlexWrap {
+		return false
+	}
+	if xa.FlexGrow != xb.FlexGrow {
+		return false
+	}
+	if xa.FlexShrink != xb.FlexShrink {
+		return false
+	}
+	if xa.FlexBasis != xb.FlexBasis {
+		return false
+	}
+	if xa.Order != xb.Order {
+		return false
+	}
+	if xa.AlignContent != xb.AlignContent {
+		return false
+	}
+	if xa.AlignItems != xb.AlignItems {
+		return false
+	}
+	if xa.AlignSelf != xb.AlignSelf {
+		return false
+	}
+	if xa.JustifyContent != xb.JustifyContent {
+		return false
+	}
+	if xa.JustifyItems != xb.JustifyItems {
+		return false
+	}
+	if xa.JustifySelf != xb.JustifySelf {
+		return false
+	}
+	if xa.RowGap != xb.RowGap {
+		return false
+	}
+	if xa.ColumnGap != xb.ColumnGap {
+		return false
+	}
+	if xa.TableLayout != xb.TableLayout {
+		return false
+	}
+	return true
+}
+
+// diffMiscGen is diffStylesGen for two MiscResetStyle groups (both non-nil).
+func diffMiscGen(xa, xb *MiscResetStyle) StyleChange {
+	var ch StyleChange
+	if xa.ZIndex != xb.ZIndex {
+		ch |= StyleLayout
+	}
+	if xa.TextOverflow != xb.TextOverflow {
+		ch |= StyleLayout
+	}
+	if xa.TextDecorationLine != xb.TextDecorationLine {
+		ch |= StylePaint
+	}
+	if xa.TextDecorationStyle != xb.TextDecorationStyle {
+		ch |= StylePaint
+	}
+	if xa.TextDecorationThickness != xb.TextDecorationThickness {
+		ch |= StylePaint
+	}
+	if xa.VerticalAlign != xb.VerticalAlign {
+		ch |= StyleLayout
+	}
+	if !(xa.Content.Kind == xb.Content.Kind && diffSliceDeepEq(xa.Content.Items, xb.Content.Items) && diffSliceDeepEq(xa.Content.Alt, xb.Content.Alt)) {
+		ch |= StyleLayout
+	}
+	if !diffSliceEq(xa.CounterReset, xb.CounterReset) {
+		ch |= StyleLayout
+	}
+	if !diffSliceEq(xa.CounterIncrement, xb.CounterIncrement) {
+		ch |= StyleLayout
+	}
+	if xa.OutlineWidth != xb.OutlineWidth {
+		ch |= StylePaint
+	}
+	if xa.OutlineStyle != xb.OutlineStyle {
+		ch |= StylePaint
+	}
+	if xa.OutlineOffset != xb.OutlineOffset {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.TransitionProperty, xb.TransitionProperty) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.TransitionDuration, xb.TransitionDuration) {
+		ch |= StylePaint
+	}
+	if !diffSliceDeepEq(xa.TransitionTimingFunction, xb.TransitionTimingFunction) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.TransitionDelay, xb.TransitionDelay) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.TransitionBehavior, xb.TransitionBehavior) {
+		ch |= StylePaint
+	}
+	if xa.Appearance != xb.Appearance {
+		ch |= StyleLayout
+	}
+	if xa.UserSelect != xb.UserSelect {
+		ch |= StyleLayout
+	}
+	if xa.BreakBefore != xb.BreakBefore {
+		ch |= StyleLayout
+	}
+	if xa.BreakAfter != xb.BreakAfter {
+		ch |= StyleLayout
+	}
+	if xa.BreakInside != xb.BreakInside {
+		ch |= StyleLayout
+	}
+	if xa.BoxDecorationBreak != xb.BoxDecorationBreak {
+		ch |= StyleLayout
+	}
+	if xa.BoxOrient != xb.BoxOrient {
+		ch |= StyleLayout
+	}
+	if xa.BoxAlign != xb.BoxAlign {
+		ch |= StyleLayout
+	}
+	if xa.BoxPack != xb.BoxPack {
+		ch |= StyleLayout
+	}
+	return ch
+}
+
+// miscEqualGen reports whether diffMiscGen(xa, xb) is 0, stopping at the
+// first difference.
+func miscEqualGen(xa, xb *MiscResetStyle) bool {
+	if xa.ZIndex != xb.ZIndex {
+		return false
+	}
+	if xa.TextOverflow != xb.TextOverflow {
+		return false
+	}
+	if xa.TextDecorationLine != xb.TextDecorationLine {
+		return false
+	}
+	if xa.TextDecorationStyle != xb.TextDecorationStyle {
+		return false
+	}
+	if xa.TextDecorationThickness != xb.TextDecorationThickness {
+		return false
+	}
+	if xa.VerticalAlign != xb.VerticalAlign {
+		return false
+	}
+	if !(xa.Content.Kind == xb.Content.Kind && diffSliceDeepEq(xa.Content.Items, xb.Content.Items) && diffSliceDeepEq(xa.Content.Alt, xb.Content.Alt)) {
+		return false
+	}
+	if !diffSliceEq(xa.CounterReset, xb.CounterReset) {
+		return false
+	}
+	if !diffSliceEq(xa.CounterIncrement, xb.CounterIncrement) {
+		return false
+	}
+	if xa.OutlineWidth != xb.OutlineWidth {
+		return false
+	}
+	if xa.OutlineStyle != xb.OutlineStyle {
+		return false
+	}
+	if xa.OutlineOffset != xb.OutlineOffset {
+		return false
+	}
+	if !diffSliceEq(xa.TransitionProperty, xb.TransitionProperty) {
+		return false
+	}
+	if !diffSliceEq(xa.TransitionDuration, xb.TransitionDuration) {
+		return false
+	}
+	if len(xa.TransitionTimingFunction) != len(xb.TransitionTimingFunction) || (xa.TransitionTimingFunction == nil) != (xb.TransitionTimingFunction == nil) {
+		return false
+	}
+	for i := range xa.TransitionTimingFunction {
+		if !(xa.TransitionTimingFunction[i].Kind == xb.TransitionTimingFunction[i].Kind && xa.TransitionTimingFunction[i].X1 == xb.TransitionTimingFunction[i].X1 && xa.TransitionTimingFunction[i].Y1 == xb.TransitionTimingFunction[i].Y1 && xa.TransitionTimingFunction[i].X2 == xb.TransitionTimingFunction[i].X2 && xa.TransitionTimingFunction[i].Y2 == xb.TransitionTimingFunction[i].Y2 && xa.TransitionTimingFunction[i].Steps == xb.TransitionTimingFunction[i].Steps && xa.TransitionTimingFunction[i].StepPos == xb.TransitionTimingFunction[i].StepPos && diffSliceEq(xa.TransitionTimingFunction[i].Points, xb.TransitionTimingFunction[i].Points) && xa.TransitionTimingFunction[i].Spelled == xb.TransitionTimingFunction[i].Spelled) {
+			return false
+		}
+	}
+	if !diffSliceEq(xa.TransitionDelay, xb.TransitionDelay) {
+		return false
+	}
+	if !diffSliceEq(xa.TransitionBehavior, xb.TransitionBehavior) {
+		return false
+	}
+	if xa.Appearance != xb.Appearance {
+		return false
+	}
+	if xa.UserSelect != xb.UserSelect {
+		return false
+	}
+	if xa.BreakBefore != xb.BreakBefore {
+		return false
+	}
+	if xa.BreakAfter != xb.BreakAfter {
+		return false
+	}
+	if xa.BreakInside != xb.BreakInside {
+		return false
+	}
+	if xa.BoxDecorationBreak != xb.BoxDecorationBreak {
+		return false
+	}
+	if xa.BoxOrient != xb.BoxOrient {
+		return false
+	}
+	if xa.BoxAlign != xb.BoxAlign {
+		return false
+	}
+	if xa.BoxPack != xb.BoxPack {
+		return false
+	}
+	return true
+}
+
+// diffRareGen is diffStylesGen for two RareResetStyle groups (both non-nil).
+func diffRareGen(xa, xb *RareResetStyle) StyleChange {
+	var ch StyleChange
+	if !(diffIfaceEq(xa.BorderImageSource, xb.BorderImageSource)) {
+		ch |= StylePaint
+	}
+	if xa.BorderImageSlice != xb.BorderImageSlice {
+		ch |= StylePaint
+	}
+	if xa.BorderImageFill != xb.BorderImageFill {
+		ch |= StylePaint
+	}
+	if xa.BorderImageWidth != xb.BorderImageWidth {
+		ch |= StylePaint
+	}
+	if xa.BorderImageOutset != xb.BorderImageOutset {
+		ch |= StylePaint
+	}
+	if xa.BorderImageRepeat != xb.BorderImageRepeat {
+		ch |= StylePaint
+	}
+	if xa.ScrollMarginTop != xb.ScrollMarginTop {
+		ch |= StyleLayout
+	}
+	if xa.ScrollMarginRight != xb.ScrollMarginRight {
+		ch |= StyleLayout
+	}
+	if xa.ScrollMarginBottom != xb.ScrollMarginBottom {
+		ch |= StyleLayout
+	}
+	if xa.ScrollMarginLeft != xb.ScrollMarginLeft {
+		ch |= StyleLayout
+	}
+	if xa.ScrollPaddingTop != xb.ScrollPaddingTop {
+		ch |= StyleLayout
+	}
+	if xa.ScrollPaddingRight != xb.ScrollPaddingRight {
+		ch |= StyleLayout
+	}
+	if xa.ScrollPaddingBottom != xb.ScrollPaddingBottom {
+		ch |= StyleLayout
+	}
+	if xa.ScrollPaddingLeft != xb.ScrollPaddingLeft {
+		ch |= StyleLayout
+	}
+	if !diffSliceDeepEq(xa.Transform, xb.Transform) {
+		ch |= StylePaint
+	}
+	if xa.TransformOrigin != xb.TransformOrigin {
+		ch |= StylePaint
+	}
+	if xa.TransformBox != xb.TransformBox {
+		ch |= StylePaint
+	}
+	if xa.TransformStyle != xb.TransformStyle {
+		ch |= StylePaint
+	}
+	if xa.Translate != xb.Translate {
+		ch |= StylePaint
+	}
+	if xa.Rotate != xb.Rotate {
+		ch |= StylePaint
+	}
+	if xa.Scale != xb.Scale {
+		ch |= StylePaint
+	}
+	if xa.Perspective != xb.Perspective {
+		ch |= StylePaint
+	}
+	if xa.PerspectiveOrigin != xb.PerspectiveOrigin {
+		ch |= StylePaint
+	}
+	if xa.BackfaceVisibility != xb.BackfaceVisibility {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.BoxShadow, xb.BoxShadow) {
+		ch |= StylePaint
+	}
+	if !(xa.GridTemplateColumns.None == xb.GridTemplateColumns.None && xa.GridTemplateColumns.Subgrid == xb.GridTemplateColumns.Subgrid && xa.GridTemplateColumns.Masonry == xb.GridTemplateColumns.Masonry && diffSliceDeepEq(xa.GridTemplateColumns.Entries, xb.GridTemplateColumns.Entries) && diffSliceEq(xa.GridTemplateColumns.TrailingNames, xb.GridTemplateColumns.TrailingNames)) {
+		ch |= StyleLayout
+	}
+	if !(xa.GridTemplateRows.None == xb.GridTemplateRows.None && xa.GridTemplateRows.Subgrid == xb.GridTemplateRows.Subgrid && xa.GridTemplateRows.Masonry == xb.GridTemplateRows.Masonry && diffSliceDeepEq(xa.GridTemplateRows.Entries, xb.GridTemplateRows.Entries) && diffSliceEq(xa.GridTemplateRows.TrailingNames, xb.GridTemplateRows.TrailingNames)) {
+		ch |= StyleLayout
+	}
+	if !(xa.GridTemplateAreas.None == xb.GridTemplateAreas.None && diffSliceEq(xa.GridTemplateAreas.Rows, xb.GridTemplateAreas.Rows) && xa.GridTemplateAreas.NumRows == xb.GridTemplateAreas.NumRows && xa.GridTemplateAreas.NumCols == xb.GridTemplateAreas.NumCols && diffDeepEq(xa.GridTemplateAreas.Areas, xb.GridTemplateAreas.Areas)) {
+		ch |= StyleLayout
+	}
+	if !diffSliceEq(xa.GridAutoColumns, xb.GridAutoColumns) {
+		ch |= StyleLayout
+	}
+	if !diffSliceEq(xa.GridAutoRows, xb.GridAutoRows) {
+		ch |= StyleLayout
+	}
+	if xa.GridAutoFlow != xb.GridAutoFlow {
+		ch |= StyleLayout
+	}
+	if xa.GridRowStart != xb.GridRowStart {
+		ch |= StyleLayout
+	}
+	if xa.GridRowEnd != xb.GridRowEnd {
+		ch |= StyleLayout
+	}
+	if xa.GridColumnStart != xb.GridColumnStart {
+		ch |= StyleLayout
+	}
+	if xa.GridColumnEnd != xb.GridColumnEnd {
+		ch |= StyleLayout
+	}
+	if !diffSliceEq(xa.CounterSet, xb.CounterSet) {
+		ch |= StyleLayout
+	}
+	if !diffSliceEq(xa.Filter, xb.Filter) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.BackdropFilter, xb.BackdropFilter) {
+		ch |= StylePaint
+	}
+	if xa.Clip != xb.Clip {
+		ch |= StylePaint
+	}
+	if !(xa.ClipPath.Kind == xb.ClipPath.Kind && xa.ClipPath.URL == xb.ClipPath.URL && diffSliceEq(xa.ClipPath.Args, xb.ClipPath.Args) && xa.ClipPath.Radii == xb.ClipPath.Radii && xa.ClipPath.Center == xb.ClipPath.Center && diffSliceEq(xa.ClipPath.Points, xb.ClipPath.Points) && xa.ClipPath.Path == xb.ClipPath.Path && xa.ClipPath.FillRule == xb.ClipPath.FillRule && xa.ClipPath.Box == xb.ClipPath.Box && xa.ClipPath.HasBox == xb.ClipPath.HasBox) {
+		ch |= StylePaint
+	}
+	if !(xa.ShapeOutside.Kind == xb.ShapeOutside.Kind && xa.ShapeOutside.URL == xb.ShapeOutside.URL && diffSliceEq(xa.ShapeOutside.Args, xb.ShapeOutside.Args) && xa.ShapeOutside.Radii == xb.ShapeOutside.Radii && xa.ShapeOutside.Center == xb.ShapeOutside.Center && diffSliceEq(xa.ShapeOutside.Points, xb.ShapeOutside.Points) && xa.ShapeOutside.Path == xb.ShapeOutside.Path && xa.ShapeOutside.FillRule == xb.ShapeOutside.FillRule && xa.ShapeOutside.Box == xb.ShapeOutside.Box && xa.ShapeOutside.HasBox == xb.ShapeOutside.HasBox) {
+		ch |= StyleLayout
+	}
+	if xa.ShapeMargin != xb.ShapeMargin {
+		ch |= StyleLayout
+	}
+	if !diffSliceDeepEq(xa.MaskImage, xb.MaskImage) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.MaskMode, xb.MaskMode) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.MaskRepeat, xb.MaskRepeat) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.MaskPositionX, xb.MaskPositionX) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.MaskPositionY, xb.MaskPositionY) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.MaskSize, xb.MaskSize) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.MaskClip, xb.MaskClip) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.MaskOrigin, xb.MaskOrigin) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.MaskComposite, xb.MaskComposite) {
+		ch |= StylePaint
+	}
+	if xa.MixBlendMode != xb.MixBlendMode {
+		ch |= StylePaint
+	}
+	if xa.Isolation != xb.Isolation {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.AnimationName, xb.AnimationName) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.AnimationDuration, xb.AnimationDuration) {
+		ch |= StylePaint
+	}
+	if !diffSliceDeepEq(xa.AnimationTimingFunction, xb.AnimationTimingFunction) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.AnimationDelay, xb.AnimationDelay) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.AnimationIterationCount, xb.AnimationIterationCount) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.AnimationDirection, xb.AnimationDirection) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.AnimationFillMode, xb.AnimationFillMode) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.AnimationPlayState, xb.AnimationPlayState) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.AnimationComposition, xb.AnimationComposition) {
+		ch |= StylePaint
+	}
+	if !diffSliceEq(xa.WillChange, xb.WillChange) {
+		ch |= StyleLayout
+	}
+	if xa.Contain != xb.Contain {
+		ch |= StyleLayout
+	}
+	if xa.ContentVisibility != xb.ContentVisibility {
+		ch |= StyleLayout
+	}
+	if xa.ContainerType != xb.ContainerType {
+		ch |= StyleLayout | StyleInherited
+	}
+	if !diffSliceEq(xa.ContainerName, xb.ContainerName) {
+		ch |= StyleLayout | StyleInherited
+	}
+	if xa.ColumnCount != xb.ColumnCount {
+		ch |= StyleLayout
+	}
+	if xa.ColumnWidth != xb.ColumnWidth {
+		ch |= StyleLayout
+	}
+	if xa.ColumnRuleWidth != xb.ColumnRuleWidth {
+		ch |= StylePaint
+	}
+	if xa.ColumnRuleStyle != xb.ColumnRuleStyle {
+		ch |= StylePaint
+	}
+	if xa.ColumnFill != xb.ColumnFill {
+		ch |= StyleLayout
+	}
+	if xa.ColumnSpan != xb.ColumnSpan {
+		ch |= StyleLayout
+	}
+	if xa.ObjectFit != xb.ObjectFit {
+		ch |= StyleLayout
+	}
+	if xa.ObjectPosition != xb.ObjectPosition {
+		ch |= StyleLayout
+	}
+	if xa.Resize != xb.Resize {
+		ch |= StyleLayout
+	}
+	if xa.TouchAction != xb.TouchAction {
+		ch |= StyleLayout
+	}
+	if xa.ScrollBehavior != xb.ScrollBehavior {
+		ch |= StyleLayout
+	}
+	if xa.OverscrollBehaviorX != xb.OverscrollBehaviorX {
+		ch |= StyleLayout
+	}
+	if xa.OverscrollBehaviorY != xb.OverscrollBehaviorY {
+		ch |= StyleLayout
+	}
+	if xa.ScrollbarWidth != xb.ScrollbarWidth {
+		ch |= StyleLayout
+	}
+	if xa.AspectRatio != xb.AspectRatio {
+		ch |= StyleLayout
+	}
+	if xa.LineClamp != xb.LineClamp {
+		ch |= StyleLayout
+	}
+	if xa.StopColor != xb.StopColor {
+		ch |= StyleLayout
+	}
+	if xa.StopOpacity != xb.StopOpacity {
+		ch |= StyleLayout
+	}
+	if xa.FloodColor != xb.FloodColor {
+		ch |= StyleLayout
+	}
+	if xa.FloodOpacity != xb.FloodOpacity {
+		ch |= StyleLayout
+	}
+	if xa.LightingColor != xb.LightingColor {
+		ch |= StyleLayout
+	}
+	if xa.VectorEffect != xb.VectorEffect {
+		ch |= StyleLayout
+	}
+	if xa.AlignmentBaseline != xb.AlignmentBaseline {
+		ch |= StyleLayout
+	}
+	if xa.BaselineShift != xb.BaselineShift {
+		ch |= StyleLayout
+	}
+	if xa.MaskType != xb.MaskType {
+		ch |= StyleLayout
+	}
+	if xa.X != xb.X {
+		ch |= StyleLayout
+	}
+	if xa.Y != xb.Y {
+		ch |= StyleLayout
+	}
+	if xa.Cx != xb.Cx {
+		ch |= StyleLayout
+	}
+	if xa.Cy != xb.Cy {
+		ch |= StyleLayout
+	}
+	if xa.R != xb.R {
+		ch |= StyleLayout
+	}
+	if xa.Rx != xb.Rx {
+		ch |= StyleLayout
+	}
+	if xa.Ry != xb.Ry {
+		ch |= StyleLayout
+	}
+	if xa.D != xb.D {
+		ch |= StyleLayout
+	}
+	if !diffSliceEq(xa.AnchorName, xb.AnchorName) {
+		ch |= StyleLayout
+	}
+	if !diffSliceEq(xa.AnchorScope, xb.AnchorScope) {
+		ch |= StyleLayout
+	}
+	if xa.PositionAnchor != xb.PositionAnchor {
+		ch |= StyleLayout
+	}
+	if xa.PositionArea != xb.PositionArea {
+		ch |= StyleLayout
+	}
+	if !diffSliceDeepEq(xa.PositionTryFallbacks, xb.PositionTryFallbacks) {
+		ch |= StyleLayout
+	}
+	if xa.PositionTryOrder != xb.PositionTryOrder {
+		ch |= StyleLayout
+	}
+	if xa.PositionVisibility != xb.PositionVisibility {
+		ch |= StyleLayout
+	}
+	return ch
+}
+
+// rareEqualGen reports whether diffRareGen(xa, xb) is 0, stopping at the
+// first difference.
+func rareEqualGen(xa, xb *RareResetStyle) bool {
+	if !(diffIfaceEq(xa.BorderImageSource, xb.BorderImageSource)) {
+		return false
+	}
+	if xa.BorderImageSlice != xb.BorderImageSlice {
+		return false
+	}
+	if xa.BorderImageFill != xb.BorderImageFill {
+		return false
+	}
+	if xa.BorderImageWidth != xb.BorderImageWidth {
+		return false
+	}
+	if xa.BorderImageOutset != xb.BorderImageOutset {
+		return false
+	}
+	if xa.BorderImageRepeat != xb.BorderImageRepeat {
+		return false
+	}
+	if xa.ScrollMarginTop != xb.ScrollMarginTop {
+		return false
+	}
+	if xa.ScrollMarginRight != xb.ScrollMarginRight {
+		return false
+	}
+	if xa.ScrollMarginBottom != xb.ScrollMarginBottom {
+		return false
+	}
+	if xa.ScrollMarginLeft != xb.ScrollMarginLeft {
+		return false
+	}
+	if xa.ScrollPaddingTop != xb.ScrollPaddingTop {
+		return false
+	}
+	if xa.ScrollPaddingRight != xb.ScrollPaddingRight {
+		return false
+	}
+	if xa.ScrollPaddingBottom != xb.ScrollPaddingBottom {
+		return false
+	}
+	if xa.ScrollPaddingLeft != xb.ScrollPaddingLeft {
+		return false
+	}
+	if len(xa.Transform) != len(xb.Transform) || (xa.Transform == nil) != (xb.Transform == nil) {
+		return false
+	}
+	for i := range xa.Transform {
+		if !(xa.Transform[i].Kind == xb.Transform[i].Kind && xa.Transform[i].L == xb.Transform[i].L && diffSliceEq(xa.Transform[i].N, xb.Transform[i].N) && xa.Transform[i].Interp == xb.Transform[i].Interp) {
+			return false
+		}
+	}
+	if xa.TransformOrigin != xb.TransformOrigin {
+		return false
+	}
+	if xa.TransformBox != xb.TransformBox {
+		return false
+	}
+	if xa.TransformStyle != xb.TransformStyle {
+		return false
+	}
+	if xa.Translate != xb.Translate {
+		return false
+	}
+	if xa.Rotate != xb.Rotate {
+		return false
+	}
+	if xa.Scale != xb.Scale {
+		return false
+	}
+	if xa.Perspective != xb.Perspective {
+		return false
+	}
+	if xa.PerspectiveOrigin != xb.PerspectiveOrigin {
+		return false
+	}
+	if xa.BackfaceVisibility != xb.BackfaceVisibility {
+		return false
+	}
+	if !diffSliceEq(xa.BoxShadow, xb.BoxShadow) {
+		return false
+	}
+	if !(xa.GridTemplateColumns.None == xb.GridTemplateColumns.None && xa.GridTemplateColumns.Subgrid == xb.GridTemplateColumns.Subgrid && xa.GridTemplateColumns.Masonry == xb.GridTemplateColumns.Masonry && diffSliceDeepEq(xa.GridTemplateColumns.Entries, xb.GridTemplateColumns.Entries) && diffSliceEq(xa.GridTemplateColumns.TrailingNames, xb.GridTemplateColumns.TrailingNames)) {
+		return false
+	}
+	if !(xa.GridTemplateRows.None == xb.GridTemplateRows.None && xa.GridTemplateRows.Subgrid == xb.GridTemplateRows.Subgrid && xa.GridTemplateRows.Masonry == xb.GridTemplateRows.Masonry && diffSliceDeepEq(xa.GridTemplateRows.Entries, xb.GridTemplateRows.Entries) && diffSliceEq(xa.GridTemplateRows.TrailingNames, xb.GridTemplateRows.TrailingNames)) {
+		return false
+	}
+	if !(xa.GridTemplateAreas.None == xb.GridTemplateAreas.None && diffSliceEq(xa.GridTemplateAreas.Rows, xb.GridTemplateAreas.Rows) && xa.GridTemplateAreas.NumRows == xb.GridTemplateAreas.NumRows && xa.GridTemplateAreas.NumCols == xb.GridTemplateAreas.NumCols && diffDeepEq(xa.GridTemplateAreas.Areas, xb.GridTemplateAreas.Areas)) {
+		return false
+	}
+	if !diffSliceEq(xa.GridAutoColumns, xb.GridAutoColumns) {
+		return false
+	}
+	if !diffSliceEq(xa.GridAutoRows, xb.GridAutoRows) {
+		return false
+	}
+	if xa.GridAutoFlow != xb.GridAutoFlow {
+		return false
+	}
+	if xa.GridRowStart != xb.GridRowStart {
+		return false
+	}
+	if xa.GridRowEnd != xb.GridRowEnd {
+		return false
+	}
+	if xa.GridColumnStart != xb.GridColumnStart {
+		return false
+	}
+	if xa.GridColumnEnd != xb.GridColumnEnd {
+		return false
+	}
+	if !diffSliceEq(xa.CounterSet, xb.CounterSet) {
+		return false
+	}
+	if !diffSliceEq(xa.Filter, xb.Filter) {
+		return false
+	}
+	if !diffSliceEq(xa.BackdropFilter, xb.BackdropFilter) {
+		return false
+	}
+	if xa.Clip != xb.Clip {
+		return false
+	}
+	if !(xa.ClipPath.Kind == xb.ClipPath.Kind && xa.ClipPath.URL == xb.ClipPath.URL && diffSliceEq(xa.ClipPath.Args, xb.ClipPath.Args) && xa.ClipPath.Radii == xb.ClipPath.Radii && xa.ClipPath.Center == xb.ClipPath.Center && diffSliceEq(xa.ClipPath.Points, xb.ClipPath.Points) && xa.ClipPath.Path == xb.ClipPath.Path && xa.ClipPath.FillRule == xb.ClipPath.FillRule && xa.ClipPath.Box == xb.ClipPath.Box && xa.ClipPath.HasBox == xb.ClipPath.HasBox) {
+		return false
+	}
+	if !(xa.ShapeOutside.Kind == xb.ShapeOutside.Kind && xa.ShapeOutside.URL == xb.ShapeOutside.URL && diffSliceEq(xa.ShapeOutside.Args, xb.ShapeOutside.Args) && xa.ShapeOutside.Radii == xb.ShapeOutside.Radii && xa.ShapeOutside.Center == xb.ShapeOutside.Center && diffSliceEq(xa.ShapeOutside.Points, xb.ShapeOutside.Points) && xa.ShapeOutside.Path == xb.ShapeOutside.Path && xa.ShapeOutside.FillRule == xb.ShapeOutside.FillRule && xa.ShapeOutside.Box == xb.ShapeOutside.Box && xa.ShapeOutside.HasBox == xb.ShapeOutside.HasBox) {
+		return false
+	}
+	if xa.ShapeMargin != xb.ShapeMargin {
+		return false
+	}
+	if !diffSliceDeepEq(xa.MaskImage, xb.MaskImage) {
+		return false
+	}
+	if !diffSliceEq(xa.MaskMode, xb.MaskMode) {
+		return false
+	}
+	if !diffSliceEq(xa.MaskRepeat, xb.MaskRepeat) {
+		return false
+	}
+	if !diffSliceEq(xa.MaskPositionX, xb.MaskPositionX) {
+		return false
+	}
+	if !diffSliceEq(xa.MaskPositionY, xb.MaskPositionY) {
+		return false
+	}
+	if !diffSliceEq(xa.MaskSize, xb.MaskSize) {
+		return false
+	}
+	if !diffSliceEq(xa.MaskClip, xb.MaskClip) {
+		return false
+	}
+	if !diffSliceEq(xa.MaskOrigin, xb.MaskOrigin) {
+		return false
+	}
+	if !diffSliceEq(xa.MaskComposite, xb.MaskComposite) {
+		return false
+	}
+	if xa.MixBlendMode != xb.MixBlendMode {
+		return false
+	}
+	if xa.Isolation != xb.Isolation {
+		return false
+	}
+	if !diffSliceEq(xa.AnimationName, xb.AnimationName) {
+		return false
+	}
+	if !diffSliceEq(xa.AnimationDuration, xb.AnimationDuration) {
+		return false
+	}
+	if len(xa.AnimationTimingFunction) != len(xb.AnimationTimingFunction) || (xa.AnimationTimingFunction == nil) != (xb.AnimationTimingFunction == nil) {
+		return false
+	}
+	for i := range xa.AnimationTimingFunction {
+		if !(xa.AnimationTimingFunction[i].Kind == xb.AnimationTimingFunction[i].Kind && xa.AnimationTimingFunction[i].X1 == xb.AnimationTimingFunction[i].X1 && xa.AnimationTimingFunction[i].Y1 == xb.AnimationTimingFunction[i].Y1 && xa.AnimationTimingFunction[i].X2 == xb.AnimationTimingFunction[i].X2 && xa.AnimationTimingFunction[i].Y2 == xb.AnimationTimingFunction[i].Y2 && xa.AnimationTimingFunction[i].Steps == xb.AnimationTimingFunction[i].Steps && xa.AnimationTimingFunction[i].StepPos == xb.AnimationTimingFunction[i].StepPos && diffSliceEq(xa.AnimationTimingFunction[i].Points, xb.AnimationTimingFunction[i].Points) && xa.AnimationTimingFunction[i].Spelled == xb.AnimationTimingFunction[i].Spelled) {
+			return false
+		}
+	}
+	if !diffSliceEq(xa.AnimationDelay, xb.AnimationDelay) {
+		return false
+	}
+	if !diffSliceEq(xa.AnimationIterationCount, xb.AnimationIterationCount) {
+		return false
+	}
+	if !diffSliceEq(xa.AnimationDirection, xb.AnimationDirection) {
+		return false
+	}
+	if !diffSliceEq(xa.AnimationFillMode, xb.AnimationFillMode) {
+		return false
+	}
+	if !diffSliceEq(xa.AnimationPlayState, xb.AnimationPlayState) {
+		return false
+	}
+	if !diffSliceEq(xa.AnimationComposition, xb.AnimationComposition) {
+		return false
+	}
+	if !diffSliceEq(xa.WillChange, xb.WillChange) {
+		return false
+	}
+	if xa.Contain != xb.Contain {
+		return false
+	}
+	if xa.ContentVisibility != xb.ContentVisibility {
+		return false
+	}
+	if xa.ContainerType != xb.ContainerType {
+		return false
+	}
+	if !diffSliceEq(xa.ContainerName, xb.ContainerName) {
+		return false
+	}
+	if xa.ColumnCount != xb.ColumnCount {
+		return false
+	}
+	if xa.ColumnWidth != xb.ColumnWidth {
+		return false
+	}
+	if xa.ColumnRuleWidth != xb.ColumnRuleWidth {
+		return false
+	}
+	if xa.ColumnRuleStyle != xb.ColumnRuleStyle {
+		return false
+	}
+	if xa.ColumnFill != xb.ColumnFill {
+		return false
+	}
+	if xa.ColumnSpan != xb.ColumnSpan {
+		return false
+	}
+	if xa.ObjectFit != xb.ObjectFit {
+		return false
+	}
+	if xa.ObjectPosition != xb.ObjectPosition {
+		return false
+	}
+	if xa.Resize != xb.Resize {
+		return false
+	}
+	if xa.TouchAction != xb.TouchAction {
+		return false
+	}
+	if xa.ScrollBehavior != xb.ScrollBehavior {
+		return false
+	}
+	if xa.OverscrollBehaviorX != xb.OverscrollBehaviorX {
+		return false
+	}
+	if xa.OverscrollBehaviorY != xb.OverscrollBehaviorY {
+		return false
+	}
+	if xa.ScrollbarWidth != xb.ScrollbarWidth {
+		return false
+	}
+	if xa.AspectRatio != xb.AspectRatio {
+		return false
+	}
+	if xa.LineClamp != xb.LineClamp {
+		return false
+	}
+	if xa.StopColor != xb.StopColor {
+		return false
+	}
+	if xa.StopOpacity != xb.StopOpacity {
+		return false
+	}
+	if xa.FloodColor != xb.FloodColor {
+		return false
+	}
+	if xa.FloodOpacity != xb.FloodOpacity {
+		return false
+	}
+	if xa.LightingColor != xb.LightingColor {
+		return false
+	}
+	if xa.VectorEffect != xb.VectorEffect {
+		return false
+	}
+	if xa.AlignmentBaseline != xb.AlignmentBaseline {
+		return false
+	}
+	if xa.BaselineShift != xb.BaselineShift {
+		return false
+	}
+	if xa.MaskType != xb.MaskType {
+		return false
+	}
+	if xa.X != xb.X {
+		return false
+	}
+	if xa.Y != xb.Y {
+		return false
+	}
+	if xa.Cx != xb.Cx {
+		return false
+	}
+	if xa.Cy != xb.Cy {
+		return false
+	}
+	if xa.R != xb.R {
+		return false
+	}
+	if xa.Rx != xb.Rx {
+		return false
+	}
+	if xa.Ry != xb.Ry {
+		return false
+	}
+	if xa.D != xb.D {
+		return false
+	}
+	if !diffSliceEq(xa.AnchorName, xb.AnchorName) {
+		return false
+	}
+	if !diffSliceEq(xa.AnchorScope, xb.AnchorScope) {
+		return false
+	}
+	if xa.PositionAnchor != xb.PositionAnchor {
+		return false
+	}
+	if xa.PositionArea != xb.PositionArea {
+		return false
+	}
+	if len(xa.PositionTryFallbacks) != len(xb.PositionTryFallbacks) || (xa.PositionTryFallbacks == nil) != (xb.PositionTryFallbacks == nil) {
+		return false
+	}
+	for i := range xa.PositionTryFallbacks {
+		if !(xa.PositionTryFallbacks[i].Name == xb.PositionTryFallbacks[i].Name && diffSliceEq(xa.PositionTryFallbacks[i].Tactics, xb.PositionTryFallbacks[i].Tactics) && xa.PositionTryFallbacks[i].Area == xb.PositionTryFallbacks[i].Area) {
+			return false
+		}
+	}
+	if xa.PositionTryOrder != xb.PositionTryOrder {
+		return false
+	}
+	if xa.PositionVisibility != xb.PositionVisibility {
+		return false
+	}
+	return true
+}
+
+// inheritedEqualGen reports whether two inherited groups hold equal
+// values (every field), stopping at the first difference.
+func inheritedEqualGen(xa, xb *InheritedStyle) bool {
+	if !(xa.Color == xb.Color) {
+		return false
+	}
+	if !(diffSliceEq(xa.FontFamily, xb.FontFamily)) {
+		return false
+	}
+	if !(xa.FontSize == xb.FontSize) {
+		return false
+	}
+	if !(xa.FontWeight == xb.FontWeight) {
+		return false
+	}
+	if !(xa.FontStyle == xb.FontStyle) {
+		return false
+	}
+	if !(xa.FontStretch == xb.FontStretch) {
+		return false
+	}
+	if !(xa.FontVariantCaps == xb.FontVariantCaps) {
+		return false
+	}
+	if !(xa.FontVariantNumeric == xb.FontVariantNumeric) {
+		return false
+	}
+	if !(xa.FontVariantLigatures == xb.FontVariantLigatures) {
+		return false
+	}
+	if !(xa.FontVariantEastAsian == xb.FontVariantEastAsian) {
+		return false
+	}
+	if !(xa.FontVariantPosition == xb.FontVariantPosition) {
+		return false
+	}
+	if !(diffSliceEq(xa.FontFeatureSettings, xb.FontFeatureSettings)) {
+		return false
+	}
+	if !(diffSliceEq(xa.FontVariationSettings, xb.FontVariationSettings)) {
+		return false
+	}
+	if !(xa.FontKerning == xb.FontKerning) {
+		return false
+	}
+	if !(xa.FontOpticalSizing == xb.FontOpticalSizing) {
+		return false
+	}
+	if !(xa.FontSizeAdjust == xb.FontSizeAdjust) {
+		return false
+	}
+	if !(xa.FontSynthesis == xb.FontSynthesis) {
+		return false
+	}
+	if !(xa.LineHeight == xb.LineHeight) {
+		return false
+	}
+	if !(xa.TextAlign == xb.TextAlign) {
+		return false
+	}
+	if !(xa.TextAlignLast == xb.TextAlignLast) {
+		return false
+	}
+	if !(xa.TextJustify == xb.TextJustify) {
+		return false
+	}
+	if !(xa.TextIndent == xb.TextIndent) {
+		return false
+	}
+	if !(xa.TextTransform == xb.TextTransform) {
+		return false
+	}
+	if !(xa.WhiteSpaceCollapse == xb.WhiteSpaceCollapse) {
+		return false
+	}
+	if !(xa.TextWrapMode == xb.TextWrapMode) {
+		return false
+	}
+	if !(xa.TextWrapStyle == xb.TextWrapStyle) {
+		return false
+	}
+	if !(xa.WordBreak == xb.WordBreak) {
+		return false
+	}
+	if !(xa.OverflowWrap == xb.OverflowWrap) {
+		return false
+	}
+	if !(xa.LineBreak == xb.LineBreak) {
+		return false
+	}
+	if !(xa.Hyphens == xb.Hyphens) {
+		return false
+	}
+	if !(xa.LetterSpacing == xb.LetterSpacing) {
+		return false
+	}
+	if !(xa.WordSpacing == xb.WordSpacing) {
+		return false
+	}
+	if !(xa.TabSize == xb.TabSize) {
+		return false
+	}
+	if !(xa.Direction == xb.Direction) {
+		return false
+	}
+	if !(xa.WritingMode == xb.WritingMode) {
+		return false
+	}
+	if !(xa.TextOrientation == xb.TextOrientation) {
+		return false
+	}
+	if !(xa.TextRendering == xb.TextRendering) {
+		return false
+	}
+	if !(diffSliceEq(xa.TextShadow, xb.TextShadow)) {
+		return false
+	}
+	if !(xa.TextUnderlinePosition == xb.TextUnderlinePosition) {
+		return false
+	}
+	if !(xa.TextUnderlineOffset == xb.TextUnderlineOffset) {
+		return false
+	}
+	if !(xa.TextDecorationSkipInk == xb.TextDecorationSkipInk) {
+		return false
+	}
+	if !(xa.TextEmphasisStyle == xb.TextEmphasisStyle) {
+		return false
+	}
+	if !(xa.TextEmphasisColor == xb.TextEmphasisColor) {
+		return false
+	}
+	if !(xa.TextEmphasisPosition == xb.TextEmphasisPosition) {
+		return false
+	}
+	if !(xa.ListStyleType == xb.ListStyleType) {
+		return false
+	}
+	if !(xa.ListStylePosition == xb.ListStylePosition) {
+		return false
+	}
+	if !(diffIfaceEq(xa.ListStyleImage, xb.ListStyleImage)) {
+		return false
+	}
+	if !(xa.Visibility == xb.Visibility) {
+		return false
+	}
+	if !(diffSliceEq(xa.Cursor.Images, xb.Cursor.Images) && xa.Cursor.Kind == xb.Cursor.Kind) {
+		return false
+	}
+	if !(xa.Quotes.Auto == xb.Quotes.Auto && diffSliceEq(xa.Quotes.Pairs, xb.Quotes.Pairs)) {
+		return false
+	}
+	if !(xa.BorderCollapse == xb.BorderCollapse) {
+		return false
+	}
+	if !(xa.BorderSpacing == xb.BorderSpacing) {
+		return false
+	}
+	if !(xa.CaptionSide == xb.CaptionSide) {
+		return false
+	}
+	if !(xa.EmptyCells == xb.EmptyCells) {
+		return false
+	}
+	if !(xa.PointerEvents == xb.PointerEvents) {
+		return false
+	}
+	if !(xa.CaretColor == xb.CaretColor) {
+		return false
+	}
+	if !(xa.AccentColor == xb.AccentColor) {
+		return false
+	}
+	if !(xa.ScrollbarColor == xb.ScrollbarColor) {
+		return false
+	}
+	if !(diffSliceEq(xa.ColorScheme.Schemes, xb.ColorScheme.Schemes) && xa.ColorScheme.Only == xb.ColorScheme.Only) {
+		return false
+	}
+	if !(xa.Orphans == xb.Orphans) {
+		return false
+	}
+	if !(xa.Widows == xb.Widows) {
+		return false
+	}
+	if !(xa.ImageRendering == xb.ImageRendering) {
+		return false
+	}
+	if !(xa.ImageOrientation == xb.ImageOrientation) {
+		return false
+	}
+	if !(xa.ForcedColorAdjust == xb.ForcedColorAdjust) {
+		return false
+	}
+	if !(xa.PrintColorAdjust == xb.PrintColorAdjust) {
+		return false
+	}
+	if !(xa.InterpolateSize == xb.InterpolateSize) {
+		return false
+	}
+	if !(xa.DynamicRangeLimit == xb.DynamicRangeLimit) {
+		return false
+	}
+	if !(xa.Fill == xb.Fill) {
+		return false
+	}
+	if !(xa.FillOpacity == xb.FillOpacity) {
+		return false
+	}
+	if !(xa.FillRule == xb.FillRule) {
+		return false
+	}
+	if !(xa.Stroke == xb.Stroke) {
+		return false
+	}
+	if !(xa.StrokeWidth == xb.StrokeWidth) {
+		return false
+	}
+	if !(xa.StrokeOpacity == xb.StrokeOpacity) {
+		return false
+	}
+	if !(xa.StrokeLinecap == xb.StrokeLinecap) {
+		return false
+	}
+	if !(xa.StrokeLinejoin == xb.StrokeLinejoin) {
+		return false
+	}
+	if !(xa.StrokeMiterlimit == xb.StrokeMiterlimit) {
+		return false
+	}
+	if !(diffSliceEq(xa.StrokeDasharray, xb.StrokeDasharray)) {
+		return false
+	}
+	if !(xa.StrokeDashoffset == xb.StrokeDashoffset) {
+		return false
+	}
+	if !(xa.MarkerStart == xb.MarkerStart) {
+		return false
+	}
+	if !(xa.MarkerMid == xb.MarkerMid) {
+		return false
+	}
+	if !(xa.MarkerEnd == xb.MarkerEnd) {
+		return false
+	}
+	if !(xa.PaintOrder == xb.PaintOrder) {
+		return false
+	}
+	if !(xa.ClipRule == xb.ClipRule) {
+		return false
+	}
+	if !(xa.ShapeRendering == xb.ShapeRendering) {
+		return false
+	}
+	if !(xa.TextAnchor == xb.TextAnchor) {
+		return false
+	}
+	if !(xa.DominantBaseline == xb.DominantBaseline) {
+		return false
+	}
+	if !(xa.ColorInterpolation == xb.ColorInterpolation) {
+		return false
+	}
+	if !(xa.ColorInterpolationFilters == xb.ColorInterpolationFilters) {
+		return false
+	}
+	if !(xa.WebkitTextFillColor == xb.WebkitTextFillColor) {
+		return false
+	}
+	if !(xa.WebkitTextStrokeWidth == xb.WebkitTextStrokeWidth) {
+		return false
+	}
+	if !(xa.WebkitTextStrokeColor == xb.WebkitTextStrokeColor) {
+		return false
+	}
+	if !(xa.rootFontSize == xb.rootFontSize) {
+		return false
+	}
+	if !(xa.rootLineHeight == xb.rootLineHeight) {
+		return false
+	}
+	if !(xa.fontSizeKW == xb.fontSizeKW) {
+		return false
+	}
+	if !(xa.fontSizeFactor == xb.fontSizeFactor) {
+		return false
+	}
+	if !(xa.contentsParent == xb.contentsParent) {
+		return false
+	}
+	return true
 }

@@ -1,7 +1,8 @@
 /* Default user-agent style sheet, following the WHATWG HTML "Rendering"
    section (https://html.spec.whatwg.org/multipage/rendering.html) with a few
    Chrome-compatible details. HTML rules apply to HTML-namespace elements
-   only; SVG and MathML defaults are at the end. */
+   only; SVG and MathML defaults are at the end. WHATWG-derived rules:
+   BSD-3-Clause; see THIRD_PARTY_NOTICES.md. */
 
 @namespace "http://www.w3.org/1999/xhtml";
 @namespace svg "http://www.w3.org/2000/svg";
@@ -265,7 +266,8 @@ input:is([type=radio i], [type=checkbox i], [type=reset i], [type=button i],
 [type=submit i], [type=color i], [type=search i]), select, button {
   box-sizing: border-box;
 }
-textarea { white-space: pre-wrap; }
+textarea { white-space: pre-wrap; overflow-wrap: break-word; }
+textarea[wrap=off i] { white-space: pre; overflow-wrap: normal; }
 input, textarea, select, button {
   font: 13.333333px sans-serif;
   color: FieldText;
@@ -441,10 +443,9 @@ svg|feSpotLight, svg|feTile, svg|feTurbulence, svg|animate, svg|animateMotion,
 svg|animateTransform, svg|set, svg|mpath {
   display: none !important;
 }
-svg|clipPath *, svg|mask *, svg|marker *, svg|pattern *, svg|symbol *, svg|defs * {
-  display: inline;
-}
-svg|foreignObject > * { display: block; }
+/* as in Chromium's svg.css (its style adjuster also turns inline-level
+   display values of these two into block) */
+svg|text, svg|foreignObject { display: block; }
 svg|a { cursor: pointer; }
 svg|text, svg|tspan, svg|textPath { white-space-collapse: collapse; }
 svg|*:focus-visible { outline: none; }

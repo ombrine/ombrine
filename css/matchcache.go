@@ -212,6 +212,8 @@ func SameStyle(a, b *ComputedStyle) bool {
 	x, y := *a, *b
 	x.mpc, y.mpc = nil, nil
 	x.rareShared, y.rareShared = false, false
+	x.inhShared, y.inhShared = false, false
+	x.resShared, y.resShared = 0, 0
 	return reflect.DeepEqual(x, y)
 }
 

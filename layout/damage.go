@@ -245,6 +245,7 @@ func (t *Tree) viewCandOf(it *ditem, i int32, view geom.Rect, gen int, clipMemo 
 		if t.Root != nil {
 			ih.wu(t.styleHash(t.Root.Style))
 		}
+		t.hashParts(ih, t.vsbp)                // custom scrollbars (webkitscrollbar.go)
 		for _, tk := range t.ViewportTicks() { // find match marks (find.go)
 			writeF(ih, tk.Y)
 			if tk.Active {

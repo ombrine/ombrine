@@ -3,6 +3,7 @@ package layout
 import (
 	"bytes"
 	"fmt"
+	"hash/fnv"
 	"image"
 	"math/rand"
 	"os"
@@ -66,10 +67,10 @@ func treeDiff(a, b *Tree) string {
 		return d
 	}
 	m := map[*Box]*Box{}
-	if d := boxDiff(a.Root, b.Root, m, "root", 0); d != "" {
+	if d := boxDiff(b.r, a.Root, b.Root, m, "root", 0); d != "" {
 		return d
 	}
-	if d := fragDiff(a.Root, m); d != "" {
+	if d := fragDiff(b.r, a.Root, m); d != "" {
 		return d
 	}
 	return dlDiff(a, b, m)
@@ -129,8 +130,53 @@ func faceSame(a, b text.Face) bool {
 	return a.Family() == b.Family() && a.Weight() == b.Weight() && a.Style() == b.Style() && a.Stretch() == b.Stretch()
 }
 
-func styleSame(a, b *css.ComputedStyle) bool {
-	return css.SameStyle(a, b) // (all fields but the cache bookkeeping)
+// styleSame compares computed values: every field but the cache
+// bookkeeping (css.SameStyle) or, failing that and only for a style
+// layout derived (derived: not the resolver's own style of the box's
+// node, see resolverStyle), the computed values alone: inherited and reset properties, and inheritsReset (through
+// css.DiffStyles), without the custom property set and the invalidation
+// dependencies. The resolver changes both in place in a style it keeps
+// (css.ComputedStyle.KeepDeps merges the dependencies of an equal
+// recomputation, RebaseCustom gives it the parent's new custom
+// properties in an inherited-only restyle, which the style change log
+// does not record), so a style layout derived from it earlier (table
+// wrapper and grid boxes, anonymous boxes) and carried keeps the older
+// ones. Layout and painting read neither: values using var() are
+// substituted in the computed values compared here
+// (FuzzIncremental hash-b-custom-property-reinherit: `.inh{--w:inherit}`
+// added to a table whose parent has no --w; 87701b7413458891: --w2 set
+// on an ancestor of an anonymous block).
+//
+// A box whose fresh style is the resolver's own must carry the same
+// style (both trees share the resolver): one differing only in Custom is
+// a stale carried pointer.
+func styleSame(a, b *css.ComputedStyle, derived bool) bool {
+	if css.SameStyle(a, b) {
+		return true
+	}
+	if !derived || a == nil || b == nil {
+		return false
+	}
+	if !reflect.DeepEqual(a.InheritedStyle, b.InheritedStyle) || !reflect.DeepEqual(a.ResetStyle, b.ResetStyle) {
+		return false
+	}
+	x := *b
+	x.Custom = a.Custom
+	return css.DiffStyles(a, &x) == 0
+}
+
+// resolverStyle reports whether cs is the style the resolver gives box
+// b's node (or pseudo-element), not one layout derived from it
+// (anonymous boxes, table wrapper and grid boxes, propagated or
+// logicalized copies).
+func resolverStyle(r *style.Resolver, b *Box, cs *css.ComputedStyle) bool {
+	if r == nil || b == nil || b.Node == nil || b.anon || cs == nil {
+		return false
+	}
+	if b.pseudo != css.PseudoNone {
+		return b.Node.Type == dom.ElementNode && r.PseudoStyle(b.Node, b.pseudo) == cs
+	}
+	return r.Style(b.Node) == cs
 }
 
 func boxName(b *Box) string {
@@ -165,7 +211,7 @@ func truncate(s string, n int) string {
 	return s
 }
 
-func boxDiff(a, b *Box, m map[*Box]*Box, path string, depth int) string {
+func boxDiff(r *style.Resolver, a, b *Box, m map[*Box]*Box, path string, depth int) string {
 	if (a == nil) != (b == nil) {
 		return fmt.Sprintf("%s: box %s, want %s", path, boxName(a), boxName(b))
 	}
@@ -184,14 +230,14 @@ func boxDiff(a, b *Box, m map[*Box]*Box, path string, depth int) string {
 	cs := []cmp{
 		{"node", a.Node, b.Node}, {"kind", a.kind, b.kind}, {"pseudo", a.pseudo, b.pseudo}, {"anon", a.anon, b.anon},
 		{"inline", a.inline, b.inline}, {"float", a.float, b.float}, {"abspos", a.abspos, b.abspos},
-		{"text", a.text, b.text}, {"domOff", a.domOff, b.domOff}, {"symbol", a.symbol, b.symbol},
+		{"text", a.text, b.text}, {"domOff", a.domOff(), b.domOff()}, {"symbol", a.symbol, b.symbol},
 		{"X", a.X, b.X}, {"Y", a.Y, b.Y}, {"W", a.W, b.W}, {"H", a.H, b.H},
 		{"margin", a.margin, b.margin}, {"border", a.border, b.border}, {"padding", a.padding, b.padding},
-		{"hasBase", a.hasBase, b.hasBase}, {"sbW", a.sbW, b.sbW}, {"sbH", a.sbH, b.sbH},
-		{"scrollW", a.scrollW, b.scrollW}, {"scrollH", a.scrollH, b.scrollH}, {"ovfl", a.ovfl, b.ovfl},
+		{"hasBase", a.hasBase, b.hasBase}, {"sbW", a.sbW(), b.sbW()}, {"sbH", a.sbH(), b.sbH()},
+		{"scrollW", a.scrollW(), b.scrollW()}, {"scrollH", a.scrollH(), b.scrollH()}, {"ovfl", a.ovfl, b.ovfl},
 		{"rel", pt(a.rel()), pt(b.rel())}, {"ax", a.ax, b.ax}, {"ay", a.ay, b.ay},
-		{"sc", a.sc, b.sc}, {"vert", a.vert, b.vert}, {"mc", a.mc != nil, b.mc != nil},
-		{"lines", len(a.lines), len(b.lines)}, {"kids", len(a.Kids), len(b.Kids)}, {"marker", a.marker != nil, b.marker != nil},
+		{"sc", a.sc, b.sc}, {"vert", a.vert, b.vert}, {"mc", a.mc() != nil, b.mc() != nil},
+		{"lines", len(a.lines), len(b.lines)}, {"kids", len(a.Kids), len(b.Kids)}, {"marker", a.marker() != nil, b.marker() != nil},
 		{"gridCols", gridCols(a), gridCols(b)}, {"gridRows", gridRows(a), gridRows(b)}, {"colSpan", a.colSpan, b.colSpan},
 	}
 	if a.hasBase {
@@ -209,7 +255,7 @@ func boxDiff(a, b *Box, m map[*Box]*Box, path string, depth int) string {
 			return fmt.Sprintf("%s: %s = %v, want %v", path, c.name, c.x, c.y)
 		}
 	}
-	if !styleSame(a.Style, b.Style) {
+	if !styleSame(a.Style, b.Style, !resolverStyle(r, b, b.Style)) {
 		return fmt.Sprintf("%s: style differs", path)
 	}
 	for i, ln := range a.lines {
@@ -220,11 +266,11 @@ func boxDiff(a, b *Box, m map[*Box]*Box, path string, depth int) string {
 		}
 	}
 	for i := range a.Kids {
-		if d := boxDiff(a.Kids[i], b.Kids[i], m, path, depth+1); d != "" {
+		if d := boxDiff(r, a.Kids[i], b.Kids[i], m, path, depth+1); d != "" {
 			return d
 		}
 	}
-	return boxDiff(a.marker, b.marker, m, path+" (marker)", depth+1)
+	return boxDiff(r, a.marker(), b.marker(), m, path+" (marker)", depth+1)
 }
 
 // treeLinks checks the box tree's structure: every box once, Parent
@@ -241,8 +287,8 @@ func treeLinks(root *Box) string {
 		}
 		seen[b] = true
 		kids := b.Kids
-		if b.marker != nil {
-			kids = append(kids[:len(kids):len(kids)], b.marker)
+		if b.marker() != nil {
+			kids = append(kids[:len(kids):len(kids)], b.marker())
 		}
 		for _, k := range kids {
 			p := path + " > " + boxName(k)
@@ -260,7 +306,7 @@ func treeLinks(root *Box) string {
 
 // fragDiff compares the fragments of every line (after boxDiff mapped the
 // boxes).
-func fragDiff(root *Box, m map[*Box]*Box) string {
+func fragDiff(r *style.Resolver, root *Box, m map[*Box]*Box) string {
 	var out string
 	walkBoxes(root, func(a *Box) bool {
 		if out != "" {
@@ -298,7 +344,7 @@ func fragDiff(root *Box, m map[*Box]*Box) string {
 					out = where + ": font differs"
 					return false
 				}
-				if !styleSame(fa.style, fb.style) {
+				if !styleSame(fa.style, fb.style, !resolverStyle(r, fb.box, fb.style)) {
 					out = where + ": style differs: " + styleDiffStr(fa.style, fb.style)
 					return false
 				}
@@ -889,17 +935,17 @@ func incrPages(t testing.TB) map[string]string {
 func pt(x, y float64) [2]float64 { return [2]float64{x, y} }
 
 func gridCols(b *Box) []float64 {
-	if b.grid == nil {
+	if b.grid() == nil {
 		return nil
 	}
-	return b.grid.cols
+	return b.grid().cols
 }
 
 func gridRows(b *Box) []float64 {
-	if b.grid == nil {
+	if b.grid() == nil {
 		return nil
 	}
-	return b.grid.rows
+	return b.grid().rows
 }
 
 func TestIncrementalDifferential(t *testing.T) {
@@ -936,19 +982,49 @@ func TestIncrementalDifferential(t *testing.T) {
 	t.Logf("%d pages, %d steps, %d subtrees carried (%d not rebuilt), %d paint-only updates in place, %d runs without a stable layout", len(names), st.steps, st.carried, st.reused, st.restyled, st.unstable)
 }
 
-// FuzzIncremental: the seed picks a document and a mutation sequence.
-func FuzzIncremental(f *testing.F) {
-	pages := incrPages(f)
-	names := make([]string, 0, len(pages))
+// incrPageRing orders page names by a hash of the name, for
+// incrPageByKey.
+func incrPageRing(pages map[string]string) (keys []uint32, names []string) {
+	names = make([]string, 0, len(pages))
 	for n := range pages {
 		names = append(names, n)
 	}
-	sort.Strings(names)
+	key := func(n string) uint32 { h := fnv.New32a(); h.Write([]byte(n)); return h.Sum32() }
+	sort.Slice(names, func(i, j int) bool {
+		ki, kj := key(names[i]), key(names[j])
+		return ki < kj || ki == kj && names[i] < names[j]
+	})
+	keys = make([]uint32, len(names))
+	for i, n := range names {
+		keys[i] = key(n)
+	}
+	return keys, names
+}
+
+// incrPageByKey picks the first page whose name hash is at or after
+// page<<16 (wrapping around). Adding or removing test pages only moves
+// the inputs that pointed at the neighbouring hash range, so stored fuzz
+// inputs keep naming the same document (a plain index into the sorted
+// names shifted with every new oracle page).
+func incrPageByKey(keys []uint32, names []string, page uint16) string {
+	k := uint32(page) << 16
+	i := sort.Search(len(keys), func(i int) bool { return keys[i] >= k })
+	if i == len(keys) {
+		i = 0
+	}
+	return names[i]
+}
+
+// FuzzIncremental: the seed picks a mutation sequence and the viewport
+// width; page picks the document by name hash (incrPageByKey).
+func FuzzIncremental(f *testing.F) {
+	pages := incrPages(f)
+	keys, names := incrPageRing(pages)
 	for i := 0; i < 8; i++ {
-		f.Add(uint64(i), uint16(i*37))
+		f.Add(uint64(i), uint16(i*8209))
 	}
 	f.Fuzz(func(t *testing.T, seed uint64, page uint16) {
-		name := names[int(page)%len(names)]
+		name := incrPageByKey(keys, names, page)
 		w := float64(200 + seed%700)
 		if d := runIncremental(pages[name], int64(seed), 6, Viewport{W: w, H: 300, DPR: 1}, seed%5 == 0, nil); d != "" {
 			t.Fatalf("%s (w=%v): %s", name, w, d)
@@ -1160,4 +1236,128 @@ func spanWidth(tr *Tree, n *dom.Node) float64 {
 		w += r.W()
 	}
 	return w
+}
+
+// TestClearLayoutAnchorState: a box that is no longer laid out (its
+// parent became a table column) loses the anchor placement of its last
+// layout. Its position-visibility verdict hid it from the display list
+// although a fresh layout, which never places it, paints it
+// (FuzzIncremental hash-d-anchor-fallback-scroll-flip).
+func TestClearLayoutAnchorState(t *testing.T) {
+	doc, r := incrDoc(`<!doctype html><style>
+#sc{position:relative;width:240px;height:140px;overflow:auto}
+#a{anchor-name:--a;width:60px;height:30px;visibility:hidden}
+#tip{position:absolute;position-anchor:--a;left:anchor(left);top:anchor(bottom);width:60px;height:50px;background:#c00}
+</style><body><div id=sc><div id=a></div><div id=tip></div></div></body>`)
+	vp := Viewport{W: 400, H: 300, DPR: 1}
+	res := resource.Null{}
+	tr := Layout(doc, r, res, vp)
+	cur := tr
+	doc.AddObserver(func(rec dom.MutationRecord) { cur.NoteMutation(rec) })
+	tip := doc.GetElementByID("tip")
+	if b := tr.boxOf[tip]; b == nil || b.anc() == nil || !b.anc().hidden {
+		t.Fatalf("#tip not hidden by position-visibility (anchor invisible)")
+	}
+	doc.Body().SetAttribute("style", "display:table-column")
+	if cur = Relayout(tr, doc, r, res, vp); cur == nil {
+		t.Fatal("Relayout returned nil")
+	}
+	if d := treeDiff(cur, layoutWith(doc, r, res, vp, nil, nil, true)); d != "" {
+		t.Fatal(d)
+	}
+}
+
+// TestCarriedDerivedStyles: styles layout derives from the resolver's
+// (table wrapper and grid boxes, anonymous boxes) and carries over keep
+// the custom properties and invalidation dependencies they were derived
+// with, which the resolver changes in place in the styles it keeps
+// (css KeepDeps, RebaseCustom); every computed value still equals a
+// fresh layout's. Cases: a class that only adds a dependency to a table
+// (`--w:inherit` under a parent without --w; FuzzIncremental
+// hash-b-custom-property-reinherit), and a custom property set on an
+// ancestor of an anonymous block (hash-b2). styleSame still tells real
+// computed-value changes apart.
+func TestCarriedDerivedStyles(t *testing.T) {
+	cases := []struct{ src, id, class, probe string }{
+		{`<div id=o><table id=t><tr><td>cell</td></tr></table><p>after</p></div>`, "t", "inh", "t"},
+		{`<div id=a><b id=ib style="display:block">text<p>p</p></b></div>`, "a", "own", "ib"},
+	}
+	for _, tc := range cases {
+		doc, r := incrDoc(`<!doctype html><style>.inh{--w:inherit}.inh>b{display:block;padding-top:var(--w,0px)}` +
+			`.own{--w2:calc(var(--w,1px) * 2)}</style>` + tc.src + `<div id=x>x</div>`)
+		vp := Viewport{W: 400, H: 300, DPR: 1}
+		res := resource.Null{}
+		tr := Layout(doc, r, res, vp)
+		cur := tr
+		doc.AddObserver(func(rec dom.MutationRecord) { cur.NoteMutation(rec) })
+		doc.GetElementByID(tc.id).SetAttribute("class", tc.class)
+		doc.GetElementByID("x").SetAttribute("style", "display:flex;position:sticky")
+		if cur = Relayout(tr, doc, r, res, vp); cur == nil {
+			t.Fatal("Relayout returned nil")
+		}
+		fresh := layoutWith(doc, r, res, vp, nil, nil, true)
+		if d := treeDiff(cur, fresh); d != "" {
+			t.Fatalf("#%s.%s: %s", tc.id, tc.class, d)
+		}
+		n := doc.GetElementByID(tc.probe)
+		a, b := cur.boxOf[n], fresh.boxOf[n]
+		if a == nil || b == nil || len(a.Kids) == 0 || len(b.Kids) == 0 {
+			t.Fatalf("#%s: no box", tc.probe)
+		}
+		c := *b.Kids[0].Style
+		c.Color = css.Color{R: 1, A: 255}
+		if styleSame(a.Kids[0].Style, &c, true) {
+			t.Fatalf("#%s: styleSame ignores a computed color change", tc.probe)
+		}
+	}
+}
+
+// TestAnchoredStyleCurrent: AnchoredStyle (getComputedStyle of an
+// anchor-positioned box) takes the placement from layout and the rest
+// from the resolver's current style: custom properties an ancestor
+// change rebases in place (no new style, no relayout of the box) and
+// paint-level changes (RestylePaint swaps the box's style) are seen.
+func TestAnchoredStyleCurrent(t *testing.T) {
+	doc, r := incrDoc(`<!doctype html><style>body{margin:0}#a{anchor-name:--a;height:30px}
+#tip{position:absolute;position-anchor:--a;top:anchor(bottom);color:rgb(1,2,3)}</style>
+<div id=p style="--x:1"><div id=a></div><div id=tip></div></div>`)
+	vp := Viewport{W: 400, H: 300, DPR: 1}
+	res := resource.Null{}
+	tr := Layout(doc, r, res, vp)
+	cur := tr
+	doc.AddObserver(func(rec dom.MutationRecord) { cur.NoteMutation(rec) })
+	tip, p := doc.GetElementByID("tip"), doc.GetElementByID("p")
+	check := func(what, x string, color css.Color) {
+		t.Helper()
+		cs := cur.AnchoredStyle(tip, css.PseudoNone)
+		if cs == nil {
+			t.Fatalf("%s: no anchored style", what)
+		}
+		if cs.Top.Unit != css.UnitPx || cs.Top.Value != 30 {
+			t.Errorf("%s: top %+v, want 30px", what, cs.Top)
+		}
+		if v, _ := cs.Custom.Get("--x"); strings.TrimSpace(css.SerializeValue(v)) != x {
+			t.Errorf("%s: --x %q, want %q", what, css.SerializeValue(v), x)
+		}
+		if c := cs.Color; c.R != color.R || c.G != color.G || c.B != color.B {
+			t.Errorf("%s: color %v, want %v", what, c, color)
+		}
+	}
+	check("initial", "1", css.Color{R: 1, G: 2, B: 3, A: 255})
+	// a custom-property-only change of p: paint-level for p (the
+	// engine's RestylePaint path), its descendants rebased in place
+	p.SetAttribute("style", "--x:2")
+	if !cur.RestylePaint([]*dom.Node{p}) {
+		if cur = Relayout(cur, doc, r, res, vp); cur == nil {
+			t.Fatal("Relayout returned nil")
+		}
+	}
+	check("--x changed", "2", css.Color{R: 1, G: 2, B: 3, A: 255})
+	tip.SetAttribute("style", "color:rgb(4,5,6)")
+	if !cur.RestylePaint([]*dom.Node{tip}) {
+		if cur = Relayout(cur, doc, r, res, vp); cur == nil {
+			t.Fatal("Relayout returned nil")
+		}
+	}
+	check("color changed", "2", css.Color{R: 4, G: 5, B: 6, A: 255})
 }

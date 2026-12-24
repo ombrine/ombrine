@@ -158,17 +158,22 @@ func TestForeignObjectCache(t *testing.T) {
 func TestForeignObjectNotInMainTree(t *testing.T) {
 	doc, r, _ := foreignDoc(t, redDiv)
 	tr := Layout(doc, r, resource.Null{}, Viewport{W: 400, H: 300, DPR: 1})
-	if _, ok := tr.BorderBox(doc.GetElementByID("d")); ok {
+	d := doc.GetElementByID("d")
+	if tr.boxOf[d] != nil {
 		t.Error("foreignObject child has a box in the main tree")
+	}
+	// geometry queries reach it through the foreignObject (foreignquery.go)
+	if r, ok := tr.BorderBox(d); !ok || r != geom.RectXYWH(30, 40, 50, 20) {
+		t.Errorf("BorderBox = %v %v, want (30,40) 50x20", r, ok)
 	}
 }
 
 // TestForeignObjectThroughSVG renders the document with the svg hooks wired
 // (svg → foreignObject → nested svg).
 func TestForeignObjectThroughSVG(t *testing.T) {
-	oldR, oldH, oldS, oldI := svg.RenderForeignObject, svg.HitTestForeignObject, RenderSVG, SVGHitTest
+	oldR, oldH, oldS, oldI, oldW := svg.RenderForeignObject, svg.HitTestForeignObject, RenderSVG, SVGHitTest, SVGHitTestWith
 	defer func() {
-		svg.RenderForeignObject, svg.HitTestForeignObject, RenderSVG, SVGHitTest = oldR, oldH, oldS, oldI
+		svg.RenderForeignObject, svg.HitTestForeignObject, RenderSVG, SVGHitTest, SVGHitTestWith = oldR, oldH, oldS, oldI, oldW
 	}()
 	InstallSVGHooks()
 	RenderSVG, SVGHitTest = svg.Render, svg.HitTest

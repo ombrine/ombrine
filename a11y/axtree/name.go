@@ -147,17 +147,32 @@ func (c *nameCtx) text(cur *dom.Node, root bool, role a11y.Role) (string, a11y.N
 	if v, ok := cur.GetAttribute("aria-label"); ok && strings.TrimSpace(v) != "" {
 		return strings.TrimSpace(v), a11y.NameFromAttribute
 	}
+	// Chromium: in a name-from-content (or <label>) traversal, landmark
+	// and container descendants (nav, header, article, table, ...)
+	// contribute only an author name (aria-labelledby/-label, title) or a
+	// native label, not their contents; aria-labelledby/-describedby
+	// traversals take everything.
+	skipContents := !root && !c.inRef && excludedFromContents(cur, role)
 	// 2D: native host language label
-	if role != a11y.RoleNone || !root {
+	if (role != a11y.RoleNone || !root) && !(skipContents && cur.IsHTMLElement("figure")) {
 		if s, from := c.native(cur, role, root); s != "" {
 			return s, from
 		}
 	}
 	// 2F: name from content
-	if !root || nameFromContents(role) || c.inRef || c.inLabel {
-		if s := c.contents(cur); strings.TrimSpace(s) != "" {
+	if !skipContents && (!root || nameFromContents(role) || c.inRef || c.inLabel) {
+		s := c.contents(cur)
+		if strings.TrimSpace(s) != "" {
 			if root {
 				return strings.TrimSpace(s), a11y.NameFromContents
+			}
+			return s, a11y.NameFromContents
+		}
+		if !root && s != "" {
+			// white-space-only content (e.g. <span>&nbsp;</span> between
+			// words) still separates the surrounding text (Chromium)
+			if t, from := c.tooltip(cur, root, role); t != "" {
+				return t, from
 			}
 			return s, a11y.NameFromContents
 		}
@@ -405,8 +420,11 @@ func (c *nameCtx) labels(n *dom.Node) (string, a11y.NameFrom) {
 // with CSS generated content, block-level children separated by spaces.
 func (c *nameCtx) contents(n *dom.Node) string {
 	var b strings.Builder
-	if s := c.b.pseudoText(c.doc, n, css.PseudoBefore); s != "" {
+	if s, sep := c.b.pseudoText(c.doc, n, css.PseudoBefore); s != "" {
 		b.WriteString(s)
+		if sep {
+			b.WriteByte(' ')
+		}
 	}
 	i := 0
 	for ch := range dom.FlatTreeChildren(n) {
@@ -416,23 +434,42 @@ func (c *nameCtx) contents(n *dom.Node) string {
 		if ch.Type != dom.TextNode && !ch.IsElement() {
 			continue
 		}
-		if ch.IsHTMLElement("br") {
-			b.WriteByte(' ') // a line break separates words (it has no text itself)
+		if ch.IsHTMLElement("br") || ch.IsHTMLElement("wbr") {
+			b.WriteByte(' ') // a line break (opportunity) separates words in Chromium's names
 			continue
 		}
-		s, _ := c.text(ch, false, 0)
-		if s == "" {
-			continue
-		}
+		s, from := c.text(ch, false, 0)
+		// Chromium separates a child's text by a space when the child is
+		// not in the same inline formatting context as its neighbours:
+		// block-level, an atomic inline (inline-block, replaced element)
+		// or display:contents (no box of its own); also when its text
+		// is an attribute/title/value text alternative. Adjacent inline
+		// children and text runs are joined as they are (their own white
+		// space is kept, collapsed).
 		block := false
 		if ch.IsElement() {
-			if cs := c.b.style(c.doc, ch); cs != nil && cs.Display.Outer != css.DisplayOuterInline &&
-				cs.Display.Outer != css.DisplayOuterContents {
-				block = true
+			if cs := c.b.style(c.doc, ch); cs != nil {
+				switch {
+				case cs.Display.Outer == css.DisplayOuterContents:
+					block = true
+				case s == "":
+					// an empty block-level box (e.g. an icon) still
+					// splits the text around it into separate lines
+					block = isBlockLevel(ch, cs)
+				default:
+					block = cs.Display.Outer != css.DisplayOuterInline || isAtomicInline(ch, cs)
+				}
 			}
-			if ch.IsHTMLElement("br") {
-				block = true
+		}
+		if s == "" {
+			if block {
+				b.WriteByte(' ')
 			}
+			continue
+		}
+		switch from {
+		case a11y.NameFromAttribute, a11y.NameFromTitle, a11y.NameFromValue:
+			block = true
 		}
 		if block {
 			b.WriteByte(' ')
@@ -445,21 +482,30 @@ func (c *nameCtx) contents(n *dom.Node) string {
 			break
 		}
 	}
-	if s := c.b.pseudoText(c.doc, n, css.PseudoAfter); s != "" {
+	if s, sep := c.b.pseudoText(c.doc, n, css.PseudoAfter); s != "" {
+		if sep {
+			b.WriteByte(' ')
+		}
 		b.WriteString(s)
 	}
 	return b.String()
 }
 
-// pseudoText returns the string content of ::before/::after.
-func (b *builder) pseudoText(d *Doc, n *dom.Node, p css.PseudoElement) string {
+// pseudoText returns the string content of ::before/::after, with the
+// pseudo-element's text-transform applied (Chromium names use the rendered
+// text). sep reports that the pseudo-element is not an inline box in its
+// element's line (block, inline-block, float, absolutely positioned...):
+// Chromium then separates its text from the element's other text by a
+// space.
+func (b *builder) pseudoText(d *Doc, n *dom.Node, p css.PseudoElement) (s string, sep bool) {
 	if d == nil || d.Res == nil || !n.IsElement() {
-		return ""
+		return "", false
 	}
 	cs := d.Res.PseudoStyle(n, p)
 	if cs == nil || cs.Display.Outer == css.DisplayOuterNone {
-		return ""
+		return "", false
 	}
+	sep = cs.Display.Outer != css.DisplayOuterInline || cs.Display.Inner != css.DisplayInnerFlow
 	var sb strings.Builder
 	for _, it := range cs.Content.Items {
 		switch it.Kind {
@@ -472,7 +518,11 @@ func (b *builder) pseudoText(d *Doc, n *dom.Node, p css.PseudoElement) string {
 			break
 		}
 	}
-	return collapseRuns(sb.String())
+	s = collapseRuns(sb.String())
+	if cs.TextTransform != css.TextTransformNone {
+		s = transformText(s, cs.TextTransform)
+	}
+	return s, sep
 }
 
 // accDescription computes the accessible description.

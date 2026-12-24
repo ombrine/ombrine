@@ -21,6 +21,17 @@ func ParseFragment(r io.Reader, context *dom.Node) ([]*dom.Node, error) {
 // StripControlChars, OnError). If context is nil a <body> context in a new
 // document is used. ScriptingEnabled is taken from the context's document.
 func ParseFragmentString(s string, context *dom.Node, opts ParseOptions) []*dom.Node {
+	nodes, _ := ParseFragmentChecked(s, context, opts)
+	return nodes
+}
+
+// ParseFragmentChecked is ParseFragmentString that gives up when the
+// script that asked for the parse is interrupted (opts.Interrupt, else
+// the context document's InterruptHook: Stop, the script time limit,
+// page close) or the context document's DOM budget is exhausted: it
+// then returns no nodes and ErrInterrupted or ErrDOMBudget, so callers
+// abort before touching the tree (innerHTML leaves the old children).
+func ParseFragmentChecked(s string, context *dom.Node, opts ParseOptions) ([]*dom.Node, error) {
 	var owner *dom.Document
 	if context == nil {
 		owner = dom.NewDocument()
@@ -34,8 +45,10 @@ func ParseFragmentString(s string, context *dom.Node, opts ParseOptions) []*dom.
 	tmp := dom.NewDocument()
 	tmp.Mode = owner.Mode
 	tmp.URL = owner.URL
+	tmp.SetBudget(owner.Budget()) // the nodes are the owner page's (dom/budget.go)
 	opts.ScriptingEnabled = owner.ScriptingEnabled
 	p := newParser(tmp, opts)
+	p.intrDoc = owner // its InterruptHook and budget
 	p.fragment = true
 	p.context = context
 	p.scripting = owner.ScriptingEnabled
@@ -71,7 +84,16 @@ func ParseFragmentString(s string, context *dom.Node, opts ParseOptions) []*dom.
 		}
 	}
 	p.Write(s)
-	p.Close()
+	if p.abort == nil {
+		p.Close()
+	}
+	if p.abort != nil {
+		p.Stop()
+		// the partial tree is garbage: stop counting it now, so the
+		// page (whose script was stopped) can go on parsing
+		owner.Budget().Discard(&tmp.Node)
+		return nil, p.abort
+	}
 
 	var out []*dom.Node
 	for c := root.FirstChild; c != nil; c = root.FirstChild {
@@ -79,7 +101,7 @@ func ParseFragmentString(s string, context *dom.Node, opts ParseOptions) []*dom.
 		owner.AdoptNode(c)
 		out = append(out, c)
 	}
-	return out
+	return out, nil
 }
 
 // FragmentToNode wraps nodes into a DocumentFragment of doc.
@@ -124,7 +146,10 @@ func ParseHTMLUnsafe(markup string, url string) *dom.Document {
 }
 
 func setInner(n, ctx *dom.Node, markup string, opts ParseOptions) error {
-	nodes := ParseFragmentString(markup, ctx, opts)
+	nodes, err := ParseFragmentChecked(markup, ctx, opts)
+	if err != nil {
+		return err // interrupted or over budget: the old children stay
+	}
 	target := n
 	if isHTML(n, "template") && n.TemplateContent != nil {
 		target = n.TemplateContent
@@ -152,7 +177,10 @@ func SetOuterHTML(n *dom.Node, markup string) error {
 	if parent.Type == dom.DocumentFragmentNode {
 		ctx = n.OwnerDocument.NewElement(dom.NamespaceHTML, "body")
 	}
-	nodes := ParseFragmentString(markup, ctx, ParseOptions{})
+	nodes, err := ParseFragmentChecked(markup, ctx, ParseOptions{})
+	if err != nil {
+		return err
+	}
 	frag := n.OwnerDocument.CreateDocumentFragment()
 	for _, c := range nodes {
 		frag.AppendChild(c)
@@ -177,11 +205,14 @@ func InsertAdjacentHTML(n *dom.Node, position, markup string) error {
 	if ctx.Type != dom.ElementNode || (n.OwnerDocument.IsHTML && isHTML(ctx, "html")) {
 		ctx = n.OwnerDocument.NewElement(dom.NamespaceHTML, "body")
 	}
-	nodes := ParseFragmentString(markup, ctx, ParseOptions{})
+	nodes, err := ParseFragmentChecked(markup, ctx, ParseOptions{})
+	if err != nil {
+		return err
+	}
 	frag := n.OwnerDocument.CreateDocumentFragment()
 	for _, c := range nodes {
 		frag.AppendChild(c)
 	}
-	_, err := n.InsertAdjacent(position, frag)
+	_, err = n.InsertAdjacent(position, frag)
 	return err
 }

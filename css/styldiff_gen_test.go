@@ -15,7 +15,7 @@ import (
 // styldiff_gen.go is generated from the computed style types by this
 // test: DiffStyles compares fields with plain Go code instead of
 // reflection (most of a forced layout's style comparison time on large
-// pages). After changing InheritedStyle, ResetStyle or RareResetStyle
+// pages). After changing InheritedStyle, ResetStyle or its groups
 // (or paintOnly/childVisible), regenerate it:
 //
 //	go test ./css -run TestStyleDiffGenerated -gen-styldiff
@@ -55,18 +55,66 @@ func generateStyleDiff() []byte {
 			fmt.Fprintf(&b, "\tif %s {\n\t\tch |= %s\n\t}\n", cond, bits(f))
 		}
 	}
-	b.WriteString("\tia, ib := &a.InheritedStyle, &b.InheritedStyle\n")
+	b.WriteString("\tif ia, ib := a.InheritedStyle, b.InheritedStyle; ia != ib {\n")
 	emit("ia", "ib", styleDiffFieldInfos(inheritedType, true))
+	b.WriteString("\t}\n")
 	b.WriteString("\tra, rb := &a.ResetStyle, &b.ResetStyle\n")
 	emit("ra", "rb", styleDiffFieldInfos(reset, false))
-	b.WriteString("\tif xa, xb := ra.RareResetStyle, rb.RareResetStyle; xa != xb {\n\t\tif xa == nil || xb == nil {\n\t\t\treturn StyleLayout | StyleInherited\n\t\t}\n")
-	emit("xa", "xb", styleDiffFieldInfos(rareType, false))
-	b.WriteString("\t}\n\treturn ch\n}\n")
+	// the groups held by pointer (reset sub-groups, rare group): skipped
+	// when shared
+	for _, gi := range resetGroupFields() {
+		f := reset.Field(gi)
+		fmt.Fprintf(&b, "\tif xa, xb := ra.%s, rb.%s; xa != xb {\n\t\tif xa == nil || xb == nil {\n\t\t\treturn StyleLayout | StyleInherited\n\t\t}\n\t\tch |= diff%sGen(xa, xb)\n\t}\n", f.Name, f.Name, groupShort(f.Type.Elem()))
+	}
+	b.WriteString("\treturn ch\n}\n\n")
+	for _, gi := range resetGroupFields() {
+		gt := reset.Field(gi).Type.Elem()
+		n := groupShort(gt)
+		fmt.Fprintf(&b, "// diff%sGen is diffStylesGen for two %s groups (both non-nil).\nfunc diff%sGen(xa, xb *%s) StyleChange {\n\tvar ch StyleChange\n", n, gt.Name(), n, gt.Name())
+		emit("xa", "xb", styleDiffFieldInfos(gt, false))
+		b.WriteString("\treturn ch\n}\n\n")
+		// <group>EqualGen: diff<Group>Gen(xa, xb) == 0, stopping at the
+		// first difference, with typed loops for slices of this
+		// package's structs (group sharing compares whole groups:
+		// raresharing.go, resetshare.go)
+		fmt.Fprintf(&b, "// %sEqualGen reports whether diff%sGen(xa, xb) is 0, stopping at the\n// first difference.\nfunc %sEqualGen(xa, xb *%s) bool {\n", strings.ToLower(n), n, strings.ToLower(n), gt.Name())
+		for _, f := range styleDiffFieldInfos(gt, false) {
+			x, y := "xa."+f.name, "xb."+f.name
+			switch {
+			case f.cmp == cmpPlain:
+				fmt.Fprintf(&b, "\tif %s != %s {\n\t\treturn false\n\t}\n", x, y)
+			case f.cmp == cmpSlice:
+				fmt.Fprintf(&b, "\tif !diffSliceEq(%s, %s) {\n\t\treturn false\n\t}\n", x, y)
+			case f.cmp == cmpSliceDeep && f.t.Elem().Kind() == reflect.Struct && f.t.Elem().PkgPath() == rareType.PkgPath():
+				fmt.Fprintf(&b, "\tif len(%s) != len(%s) || (%s == nil) != (%s == nil) {\n\t\treturn false\n\t}\n", x, y, x, y)
+				fmt.Fprintf(&b, "\tfor i := range %s {\n\t\tif !(%s) {\n\t\t\treturn false\n\t\t}\n\t}\n", x, eqExpr(x+"[i]", y+"[i]", f.t.Elem(), 1))
+			case f.cmp == cmpSliceDeep:
+				fmt.Fprintf(&b, "\tif !diffSliceDeepEq(%s, %s) {\n\t\treturn false\n\t}\n", x, y)
+			default:
+				fmt.Fprintf(&b, "\tif !(%s) {\n\t\treturn false\n\t}\n", eqExpr(x, y, f.t, 0))
+			}
+		}
+		b.WriteString("\treturn true\n}\n\n")
+	}
+	// inheritedEqualGen: every field of the inherited group equal, the
+	// unexported ones too (inherited group sharing: inhshare.go)
+	b.WriteString("// inheritedEqualGen reports whether two inherited groups hold equal\n// values (every field), stopping at the first difference.\nfunc inheritedEqualGen(xa, xb *InheritedStyle) bool {\n")
+	for i := 0; i < inheritedType.NumField(); i++ {
+		f := inheritedType.Field(i)
+		fmt.Fprintf(&b, "\tif !(%s) {\n\t\treturn false\n\t}\n", eqExpr("xa."+f.Name, "xb."+f.Name, f.Type, 0))
+	}
+	b.WriteString("\treturn true\n}\n")
 	out, err := format.Source(b.Bytes())
 	if err != nil {
 		panic(err)
 	}
 	return out
+}
+
+// groupShort is the name of a group type without "ResetStyle" (Box,
+// Rare, ...), for the generated function names.
+func groupShort(t reflect.Type) string {
+	return strings.TrimSuffix(t.Name(), "ResetStyle")
 }
 
 // eqExpr returns a Go expression comparing x and y (of type t) as
@@ -183,7 +231,35 @@ func cloneStyle(cs *ComputedStyle) *ComputedStyle {
 		r := *cs.RareResetStyle
 		c.RareResetStyle = &r
 	}
+	if cs.InheritedStyle != nil {
+		i := *cs.InheritedStyle
+		c.InheritedStyle = &i
+	}
+	c.ResetStyle.ownGroups()
 	return &c
+}
+
+// groupsEqualGen checks the generated equality of each group held by
+// pointer in ResetStyle against its generated diff (both non-nil).
+func groupsEqualGen(t *testing.T, i int, a, b *ComputedStyle) {
+	t.Helper()
+	for _, c := range []struct {
+		name string
+		eq   bool
+		d    StyleChange
+	}{
+		{"box", boxEqualGen(a.BoxResetStyle, b.BoxResetStyle), diffBoxGen(a.BoxResetStyle, b.BoxResetStyle)},
+		{"spacing", spacingEqualGen(a.SpacingResetStyle, b.SpacingResetStyle), diffSpacingGen(a.SpacingResetStyle, b.SpacingResetStyle)},
+		{"border", borderEqualGen(a.BorderResetStyle, b.BorderResetStyle), diffBorderGen(a.BorderResetStyle, b.BorderResetStyle)},
+		{"background", backgroundEqualGen(a.BackgroundResetStyle, b.BackgroundResetStyle), diffBackgroundGen(a.BackgroundResetStyle, b.BackgroundResetStyle)},
+		{"flex", flexEqualGen(a.FlexResetStyle, b.FlexResetStyle), diffFlexGen(a.FlexResetStyle, b.FlexResetStyle)},
+		{"misc", miscEqualGen(a.MiscResetStyle, b.MiscResetStyle), diffMiscGen(a.MiscResetStyle, b.MiscResetStyle)},
+		{"rare", rareEqualGen(a.RareResetStyle, b.RareResetStyle), diffRareGen(a.RareResetStyle, b.RareResetStyle)},
+	} {
+		if c.eq != (c.d == 0) {
+			t.Fatalf("case %d: %sEqualGen %v, diff %b", i, c.name, c.eq, c.d)
+		}
+	}
 }
 
 // The generated comparison gives the reflection comparison's answer for
@@ -204,27 +280,46 @@ func TestStyleDiffGenMatchesReflect(t *testing.T) {
 				b.RareResetStyle = &r2
 			}
 		}
+		groups := resetGroupFields()
 		for k := rng.Intn(4); k > 0; k-- {
 			x := b
 			if rng.Intn(4) == 0 {
 				x = a
 			}
-			switch rng.Intn(3) {
+			switch rng.Intn(4) {
 			case 0:
-				randomizeField(rng, reflect.ValueOf(&x.InheritedStyle).Elem())
+				randomizeField(rng, reflect.ValueOf(x.InheritedStyle).Elem())
 			case 1:
 				randomizeField(rng, reflect.ValueOf(&x.ResetStyle).Elem())
+			case 2:
+				// a reset sub-group (or the rare group)
+				if g := reflect.ValueOf(&x.ResetStyle).Elem().Field(groups[rng.Intn(len(groups))]); !g.IsNil() {
+					randomizeField(rng, g.Elem())
+				}
 			default:
 				if x.RareResetStyle != nil {
 					randomizeField(rng, reflect.ValueOf(x.RareResetStyle).Elem())
 				}
 			}
 		}
+		// equal groups shared, sometimes (the pointer fast path)
+		for _, gi := range groups {
+			ga, gb := reflect.ValueOf(&a.ResetStyle).Elem().Field(gi), reflect.ValueOf(&b.ResetStyle).Elem().Field(gi)
+			if rng.Intn(3) == 0 && !ga.IsNil() && !gb.IsNil() && reflect.DeepEqual(ga.Interface(), gb.Interface()) {
+				gb.Set(ga)
+			}
+		}
 		if g, r := DiffStyles(a, b), diffStylesReflect(a, b); g != r {
 			t.Fatalf("case %d: generated %b, reflection %b", i, g, r)
 		}
+		if g, r := inheritedEqualGen(a.InheritedStyle, b.InheritedStyle), reflect.DeepEqual(*a.InheritedStyle, *b.InheritedStyle); g != r {
+			t.Fatalf("case %d: inheritedEqualGen %v, reflect.DeepEqual %v", i, g, r)
+		}
 		if g, r := DiffStyles(b, a), diffStylesReflect(b, a); g != r {
 			t.Fatalf("case %d (swapped): generated %b, reflection %b", i, g, r)
+		}
+		if a.RareResetStyle != nil && b.RareResetStyle != nil {
+			groupsEqualGen(t, i, a, b)
 		}
 	}
 }

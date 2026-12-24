@@ -81,16 +81,16 @@ func TestAnchorVisibilityAndScroll(t *testing.T) {
 </style><div id=cb><div id=sc><div id=b></div><div id=a></div></div><div id=t1 class=t></div><div id=t2 class=t></div><div id=t3 class=t></div><div id=t4 class=t></div></div>`
 	p := layoutHTML(t, src, 800, 600)
 	box := func(id string) *Box { return p.tr.boxOf[p.doc.GetElementByID(id)] }
-	if !box("t1").anc.hidden {
+	if !box("t1").anc().hidden {
 		t.Errorf("#t1: anchor clipped by #sc, want hidden")
 	}
-	if box("t2").anc.hidden || box("t3").anc.hidden {
+	if box("t2").anc().hidden || box("t3").anc().hidden {
 		t.Errorf("#t2/#t3 hidden")
 	}
-	if !box("t4").anc.hidden {
+	if !box("t4").anc().hidden {
 		t.Errorf("#t4: no anchor, want hidden")
 	}
-	if box("t3").anc.scroll != box("sc") {
+	if box("t3").anc().scroll != box("sc") {
 		t.Errorf("#t3 should follow #sc's scrolling")
 	}
 	p.expect("t3", 0, 20, 10, 10)

@@ -1,0 +1,21 @@
+ Light link[1]
+
+ ┌────────────────────────────────────────────────────────┐
+ │                                                        │
+ │                                                        │
+ │ We use cookies on this demo site.                      │
+ │                                                        │
+ │ [Accept all] [C] Policy[2]                             │
+ │                                                        │
+ │ [ ] Statistics                                         │
+ │                                                        │
+ │ [Find________________] Slotted link[3]                 │
+ │                                                        │
+ │                                                        │
+ └────────────────────────────────────────────────────────┘
+
+References
+
+   1. http://test/light
+   2. http://test/policy
+   3. http://test/slotted

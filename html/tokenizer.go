@@ -172,9 +172,15 @@ type tokenizer struct {
 	cdataAllowed func() bool
 	errFn        func(code string, pos int)
 
-	lim         Limits
-	keepCtrl    bool
-	stopped     bool
+	lim      Limits
+	keepCtrl bool
+	stopped  bool
+	// pollFn, if set, is called every pollSteps steps; true pauses the
+	// run (paused) until the next one: the script that asked for the
+	// parse was interrupted or the DOM budget is exhausted
+	pollFn      func() bool
+	pollN       int
+	paused      bool
 	lastWasCR   bool
 	tagTooLong  bool
 	dropCurrent bool
@@ -605,9 +611,19 @@ func (t *tokenizer) matchAhead(s string, ci bool) bool {
 // run tokenizes until the input is exhausted (suspending) or EOF is
 // emitted or the tokenizer is stopped.
 func (t *tokenizer) run() {
+	t.paused = false
 	for !t.stopped {
 		if t.pos >= t.end() && !t.atEOF() {
 			break
+		}
+		if t.pollFn != nil {
+			if t.pollN++; t.pollN >= pollSteps {
+				t.pollN = 0
+				if t.pollFn() {
+					t.paused = true
+					break
+				}
+			}
 		}
 		if !t.step() {
 			break
@@ -618,13 +634,18 @@ func (t *tokenizer) run() {
 	}
 }
 
+// pollSteps is the number of tokenizer steps between two polls of
+// tokenizer.pollFn.
+const pollSteps = 2048
+
 // step processes one state transition; returns false to suspend (waiting
 // for more input without consuming anything).
 func (t *tokenizer) step() bool {
 	switch t.state {
 	case sData:
-		// fast path over ordinary characters
-		if i, end := t.pos, t.end(); i < end {
+		// fast path over ordinary characters (in slices, so that a huge
+		// text polls pollFn too)
+		if i, end := t.pos, min(t.end(), t.pos+1<<16); i < end {
 			for i < end {
 				r := t.buf[i]
 				if r == '&' || r == '<' || r == 0 {

@@ -15,7 +15,7 @@ const PollInterval = 1024
 
 // Interrupted reports whether host work for d should stop now (nil-safe).
 func (d *Document) Interrupted() bool {
-	return d != nil && d.InterruptHook != nil && d.InterruptHook()
+	return d != nil && (d.budget.Abandoned() || d.InterruptHook != nil && d.InterruptHook())
 }
 
 // Poller counts work steps and polls a document's interrupt hook every
@@ -23,6 +23,7 @@ func (d *Document) Interrupted() bool {
 // stopped. The zero Poller (no document) never stops.
 type Poller struct {
 	hook    func() bool
+	b       *Budget // its Abandon stops the work too
 	n       int
 	stopped bool
 }
@@ -34,7 +35,7 @@ func NewPoller(d *Document) Poller {
 	if d == nil {
 		return Poller{}
 	}
-	return Poller{hook: d.InterruptHook, n: PollInterval - 1}
+	return Poller{hook: d.InterruptHook, b: d.budget, n: PollInterval - 1}
 }
 
 // PollerFunc returns a Poller that polls hook (nil: never stops).
@@ -45,7 +46,7 @@ func (p *Poller) Tick() bool {
 	if p.stopped {
 		return true
 	}
-	if p.hook == nil {
+	if p.hook == nil && p.b == nil {
 		return false
 	}
 	p.n++
@@ -53,7 +54,7 @@ func (p *Poller) Tick() bool {
 		return false
 	}
 	p.n = 0
-	p.stopped = p.hook()
+	p.stopped = p.poll()
 	return p.stopped
 }
 
@@ -62,7 +63,7 @@ func (p *Poller) TickN(n int) bool {
 	if p.stopped {
 		return true
 	}
-	if p.hook == nil {
+	if p.hook == nil && p.b == nil {
 		return false
 	}
 	p.n += n
@@ -70,9 +71,11 @@ func (p *Poller) TickN(n int) bool {
 		return false
 	}
 	p.n = 0
-	p.stopped = p.hook()
+	p.stopped = p.poll()
 	return p.stopped
 }
 
 // Stopped reports whether a previous Tick reported true.
 func (p *Poller) Stopped() bool { return p.stopped }
+
+func (p *Poller) poll() bool { return p.b.Abandoned() || p.hook != nil && p.hook() }

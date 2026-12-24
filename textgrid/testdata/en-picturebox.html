@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<!-- Boxes that would leave blank screens with images off: an empty ad
+     slot of fixed height, an aspect-ratio hero with a caption, a fixed
+     height thumbnail box. -->
+<html lang="en"><head><meta charset="utf-8"><title>Picture boxes</title>
+<style>
+body { margin: 0; font: 16px sans-serif }
+.slot { min-height: 250px; background: #eee }
+.hero { width: 600px; aspect-ratio: 16 / 9; position: relative }
+.hero img { position: absolute; inset: 0; width: 100%; height: 100% }
+.hero h2 { position: absolute; bottom: 0; left: 0; margin: 0 }
+.thumb { height: 200px; overflow: hidden }
+</style></head><body>
+<nav><a href="#a">News</a> <a href="#b">Sport</a></nav>
+<div class="slot"></div>
+<div class="hero"><img src="hero.jpg" alt="Harbour at dawn"><h2>Lead story headline</h2></div>
+<div class="thumb"><img src="thumb.jpg" alt="Thumbnail"></div>
+<p>Text after the boxes.</p>
+</body></html>

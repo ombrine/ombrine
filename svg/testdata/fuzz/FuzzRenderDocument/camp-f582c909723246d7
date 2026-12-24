@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("<svg></svg 0")

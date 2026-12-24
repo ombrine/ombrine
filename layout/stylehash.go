@@ -23,11 +23,13 @@ import (
 func styleHashSignature() uint64 {
 	h := fnv.New64a()
 	seen := map[reflect.Type]bool{}
-	cst := reflect.TypeOf(css.ComputedStyle{})
 	for _, p := range stylePlan() {
-		g := cst.Field(p[0])
-		f := g.Type.Field(p[1])
-		fmt.Fprintf(h, "%s.%s:", g.Name, f.Name)
+		fs := planFields(p)
+		for _, g := range fs[:len(fs)-1] {
+			fmt.Fprintf(h, "%s/%d.", g.Name, g.Type.Kind())
+		}
+		f := fs[len(fs)-1]
+		fmt.Fprintf(h, "%s:", f.Name)
 		sigType(h, f.Type, seen)
 	}
 	sigType(h, reflect.TypeOf([]css.FilterFunc(nil)), seen)

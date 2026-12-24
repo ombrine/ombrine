@@ -30,10 +30,26 @@ import (
 // positioned descendants. The main document's box tree never contains
 // these children (the <svg> is replaced content).
 
-// InstallSVGHooks wires package svg's foreignObject hooks to layout.
+// InstallSVGHooks wires package svg's foreignObject hooks to layout, and
+// layout's inline SVG hit testing to svg.HitTestWith.
 func InstallSVGHooks() {
 	svg.RenderForeignObject = PaintForeignObject
 	svg.HitTestForeignObject = HitTestForeignObject
+	SVGHitTestWith = svg.HitTestWith
+}
+
+// SVGHitTestWith, when set, replaces SVGHitTest with a variant that gets
+// the tree's resource provider: foreignObject content inside the <svg> is
+// then hit-tested on the same cached layout as painted (same fonts and
+// images) instead of being laid out again without resources.
+var SVGHitTestWith func(root *dom.Node, r *style.Resolver, res resource.Provider, viewport geom.Rect, p geom.Point) *dom.Node
+
+// svgHitTest hit-tests the inline <svg> root at p (viewport coordinates).
+func (t *Tree) svgHitTest(root *dom.Node, viewport geom.Rect, p geom.Point) *dom.Node {
+	if SVGHitTestWith != nil {
+		return SVGHitTestWith(root, t.r, t.res, viewport, p)
+	}
+	return SVGHitTest(root, t.r, viewport, p)
 }
 
 // PaintForeignObject lays out the children of fo (an SVG <foreignObject>)
@@ -128,8 +144,11 @@ func foreignArgsOK(fo *dom.Node, r *style.Resolver, box geom.Rect) bool {
 // rendering (each level recurses on the Go stack).
 const maxForeignDepth = 8
 
-// foreignCacheMax bounds the number of cached foreignObject trees.
-const foreignCacheMax = 32
+// foreignCacheMax bounds the number of cached foreignObject trees per
+// document. Chat apps wrap every avatar and server icon in a
+// foreignObject (often over a hundred on screen): a smaller cache would
+// lay all of them out again on every frame (LRU thrashing).
+const foreignCacheMax = 256
 
 // maxPendingImages bounds the images re-checked per cache validation.
 const maxPendingImages = 64

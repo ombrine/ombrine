@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Button labels</title>
+<style>
+.icon { width: 28px; height: 24px; border: 1px solid #333; padding: 0; }
+.amt { width: 40px; height: 24px; border: 1px solid #333; }
+.clip { width: 44px; overflow: hidden; white-space: nowrap; border: 1px solid #333; }
+.tall { height: 48px; width: 120px; border: 1px solid #333; display: inline-flex; flex-direction: column; justify-content: flex-end; align-items: center; }
+.wrap { width: 160px; border: 1px solid #333; }
+.search { display: flex; width: 320px; }
+.search input { width: 300px; border: 1px solid #333; }
+.search button { position: relative; z-index: 2; margin-left: -48px; width: 48px; border: 1px solid #333; }
+</style></head>
+<body>
+<p><button class="icon" aria-label="Open the main menu"><svg width="16" height="16"><path d="M0 0h16v2H0z"/></svg></button>
+</p>
+<p><button class="icon" aria-label="「新着」のメニューを開く"><svg width="16" height="16"><path d="M0 0h16v2H0z"/></svg></button>
+</p>
+<p>Amount: <button class="amt">€25</button> <button class="amt">€50</button> <button class="clip">Compute</button></p>
+<p><button style="border: 1px solid #333; padding: 4px"><img src="missing.png" width="160" height="16" alt="Back to the home page"></button></p>
+<p><button class="tall"><span>&nbsp;</span><span>Explore</span></button></p>
+<p><button class="wrap">Reject all except the strictly necessary ones</button></p>
+<div class="search"><input type="search" placeholder="Search the site"><button type="submit" aria-label="Search"></button></div>
+<p><input type="radio" id="ug" name="level" value="/admissions/ug"> <label for="ug">Undergraduate</label>
+<input type="radio" id="pg" name="level" value="/admissions/pg"> <label for="pg">Graduate</label></p>
+</body>
+</html>

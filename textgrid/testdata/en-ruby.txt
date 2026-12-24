@@ -1,0 +1,5 @@
+With rp: 漢字(かんじ)を読む。
+
+Without rp: 東京(とうきょう)へ行く。
+
+Latin: base(note) text.

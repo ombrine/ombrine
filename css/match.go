@@ -262,7 +262,7 @@ func matchNS(s *simple, e Element) bool {
 	case nsNone:
 		return e.Namespace() == ""
 	case nsURI:
-		return e.Namespace() == s.ns
+		return e.Namespace() == s.nsURI()
 	}
 	return true
 }
@@ -273,7 +273,7 @@ func matchSimple(s *simple, e Element, ctx *MatchContext) bool {
 		return matchNS(s, e)
 	case skType:
 		ln := e.LocalName()
-		if ln != s.name && ln != s.nameRaw {
+		if ln != s.name && ln != s.raw() {
 			return false // cheap reject before the namespace and HTML checks
 		}
 		if !matchNS(s, e) {
@@ -282,7 +282,7 @@ func matchSimple(s *simple, e Element, ctx *MatchContext) bool {
 		if isHTML(e) {
 			return ln == s.name
 		}
-		return ln == s.nameRaw
+		return ln == s.raw()
 	case skID:
 		id := e.ID()
 		if ctx.Quirks {
@@ -402,20 +402,20 @@ func matchAttr(s *simple, e Element) bool {
 	switch s.nsMode {
 	case nsURI:
 		if ae, isNS := e.(AttrNSElement); isNS {
-			val, ok = ae.AttrNS(s.ns, s.nameRaw)
+			val, ok = ae.AttrNS(s.nsURI(), s.raw())
 		} else {
 			return false
 		}
 	default:
-		name := s.nameRaw
-		if html {
-			name = s.name
+		name := s.name
+		if !html {
+			name = s.raw()
 		}
 		val, ok = e.Attr(name)
 		if !ok && s.nsMode == nsAny {
 			if ae, isNS := e.(AttrNSElement); isNS {
 				for _, ns := range []string{"http://www.w3.org/1999/xlink", "http://www.w3.org/XML/1998/namespace"} {
-					if val, ok = ae.AttrNS(ns, s.nameRaw); ok {
+					if val, ok = ae.AttrNS(ns, s.raw()); ok {
 						break
 					}
 				}
@@ -429,7 +429,7 @@ func matchAttr(s *simple, e Element) bool {
 		return true
 	}
 	ci := s.cf == caseInsensitive || (s.cf == caseDefault && html && htmlCaseInsensitiveAttrs[s.name])
-	want := s.value
+	want := s.val()
 	if ci {
 		val = asciiLower(val)
 		want = asciiLower(want)
@@ -741,13 +741,13 @@ func matchUnscoped(l SelectorList, e Element, ctx *MatchContext) bool {
 func matchPseudo(s *simple, e Element, ctx *MatchContext) bool {
 	switch s.pc {
 	case pcState:
-		if s.state == StateDefined {
+		if s.elState() == StateDefined {
 			if _, ok := e.(ShadowElement); ok {
 				return e.State(StateDefined)
 			}
 			return e.State(StateDefined) || !strings.Contains(e.LocalName(), "-")
 		}
-		return e.State(s.state)
+		return e.State(s.elState())
 	case pcHost:
 		return ctx.ScopeHost != nil && sameElement(e, ctx.ScopeHost)
 	case pcHostFn:
@@ -764,7 +764,7 @@ func matchPseudo(s *simple, e Element, ctx *MatchContext) bool {
 		return false
 	case pcCustomState:
 		if cs, ok := e.(CustomStateElement); ok {
-			return cs.HasCustomState(s.args[0])
+			return cs.HasCustomState(s.argList()[0])
 		}
 		return false
 	case pcRoot:
@@ -785,9 +785,11 @@ func matchPseudo(s *simple, e Element, ctx *MatchContext) bool {
 		if s.sub != nil && !matchSubList(s.sub, e, ctx) {
 			return false
 		}
-		return nthMatches(s.a, s.b, nthIndex(e, s.pc == pcNthLastChild, false, s.sub, ctx))
+		a, b := s.nth()
+		return nthMatches(a, b, nthIndex(e, s.pc == pcNthLastChild, false, s.sub, ctx))
 	case pcNthOfType, pcNthLastOfType:
-		return nthMatches(s.a, s.b, nthIndex(e, s.pc == pcNthLastOfType, true, nil, ctx))
+		a, b := s.nth()
+		return nthMatches(a, b, nthIndex(e, s.pc == pcNthLastOfType, true, nil, ctx))
 	case pcEmpty:
 		return e.IsEmpty()
 	case pcBlank:
@@ -808,14 +810,14 @@ func matchPseudo(s *simple, e Element, ctx *MatchContext) bool {
 		return matchScope(e, ctx)
 	case pcLang:
 		lang := elementLang(e)
-		for _, r := range s.args {
+		for _, r := range s.argList() {
 			if langMatches(lang, r) {
 				return true
 			}
 		}
 		return false
 	case pcDir:
-		return elementDir(e) == s.args[0]
+		return elementDir(e) == s.argList()[0]
 	}
 	return false
 }

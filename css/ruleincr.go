@@ -1,6 +1,9 @@
 package css
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // Incremental rule index updates for CSSOM insertRule/deleteRule.
 //
@@ -91,8 +94,26 @@ func (e *Engine) UpdateRules(sheet *Stylesheet, rules []Rule) bool {
 			return false
 		}
 	}
+	e.dropScopeIndexes(sheet)
 	e.rulesGen++
 	return true
+}
+
+// dropScopeIndexes drops the indexes of the shadow tree scopes that use
+// sheet (a constructed sheet adopted by the document and by shadow roots):
+// UpdateRules only updates the document's index, so they would keep the
+// old rules. The next match in those scopes rebuilds them.
+func (e *Engine) dropScopeIndexes(sheet *Stylesheet) {
+	for _, ent := range e.scopes {
+		if ent.set != nil && slices.Contains(ent.sheets, sheet) {
+			ent.set = nil
+		}
+	}
+	for k, sh := range e.scopeSets {
+		if slices.Contains(sh.sheets, sheet) {
+			delete(e.scopeSets, k)
+		}
+	}
 }
 
 // incrementalKind reports whether r only contributes style rule entries
@@ -104,9 +125,6 @@ func incrementalKind(r Rule, depth int) bool {
 	}
 	switch r := r.(type) {
 	case *StyleRule:
-		if webkitScrollbarHiders(r) != nil {
-			return false
-		}
 		for _, c := range r.Rules {
 			switch c.(type) {
 			case *StyleRule, *NestedDeclarationsRule:
@@ -190,9 +208,9 @@ func containsRule(rules []Rule, r Rule, depth int) bool {
 func (e *Engine) otherList(sel *Selector) (list []*ruleEntry, store func([]*ruleEntry), ok bool) {
 	s := e.docSet
 	switch {
-	case sel.Parts != nil:
+	case sel.parts() != nil:
 		return s.parts, func(l []*ruleEntry) { s.parts = l }, true
-	case sel.Slotted != nil:
+	case sel.slotted() != nil:
 		return s.slotted, func(l []*ruleEntry) { s.slotted = l }, true
 	case compoundHasHost(&sel.compounds[0], 0):
 		return s.host, func(l []*ruleEntry) { s.host = l }, true
@@ -419,9 +437,89 @@ func (e *Engine) insertRuleEntries(sheet *Stylesheet, base, pos int, r Rule) boo
 	all = append(append(append(all, tmp.host...), tmp.slotted...), tmp.parts...)
 	for _, ent := range all {
 		ent.order = prev + ent.order/orderStride*step
+		e.orderHi = max(e.orderHi, ent.order)
 	}
 	for _, ent := range all {
 		e.insertEntry(ent)
 	}
+	return true
+}
+
+// sheetSnap is what an index build reads of an author sheet besides its
+// rules: whether it is disabled and its media list (a new list, or one
+// grown or shrunk in place, has another header).
+type sheetSnap struct {
+	disabled bool
+	media    *MediaQuery
+	nmedia   int
+}
+
+func snapOf(s *Stylesheet) sheetSnap {
+	if s == nil {
+		return sheetSnap{}
+	}
+	sn := sheetSnap{disabled: s.Disabled, nmedia: len(s.Media)}
+	if len(s.Media) > 0 {
+		sn.media = s.Media[0]
+	}
+	return sn
+}
+
+func snapSheets(sheets []*Stylesheet) []sheetSnap {
+	out := make([]sheetSnap, len(sheets))
+	for i, s := range sheets {
+		out[i] = snapOf(s)
+	}
+	return out
+}
+
+// appendSheets brings the up-to-date index to the author sheets cur
+// when they are the current ones (with the same disabled flags and media
+// lists) followed by new sheets: the new sheets' rules are added as a
+// rebuild would add them, after every entry so far (a page loading its
+// style sheets one at a time, CSS-in-JS appending <style> elements, ...).
+// It reports false, with nothing done, for any other change.
+func (e *Engine) appendSheets(cur []*Stylesheet) bool {
+	old := e.author
+	if len(cur) < len(old) || len(e.authorSnap) != len(old) || e.authorRoot == nil {
+		return false
+	}
+	for i, s := range old {
+		if cur[i] != s || snapOf(s) != e.authorSnap[i] {
+			return false
+		}
+	}
+	if len(cur) == len(old) {
+		e.author = cur
+		return true // the same sheets
+	}
+	order := max(e.buildOrder, e.orderHi)
+	anon := e.buildAnon
+	e.targets = []*indexSet{e.docSet}
+	for _, s := range cur[len(old):] {
+		if s != nil {
+			order += orderStride // a gap before each sheet (as in ensureIndex)
+			if _, dup := e.sheetBase[s]; dup {
+				e.sheetBase[s] = -1
+			} else {
+				e.sheetBase[s] = order
+			}
+		}
+		if s == nil || s.Disabled || !s.Media.Matches(&e.media) {
+			continue
+		}
+		e.sheetLive[s] = true
+		e.addRules(s.Rules, buildCtx{origin: OriginAuthor, layer: e.authorRoot, anon: &anon, imported: e.buildImport}, &order, 0)
+	}
+	e.targets = nil
+	n := 0
+	e.authorRoot.assignRanks(&n) // new layers order after the existing ones
+	e.author = cur
+	e.authorSnap = append(e.authorSnap[:len(old):len(old)], snapSheets(cur[len(old):])...)
+	e.buildOrder, e.buildAnon = order, anon
+	e.orderHi = max(e.orderHi, order)
+	e.rulesGen++
+	e.bloom = bloomCache{}
+	e.noteEnv() // @property rules may have been added (matchcache.go)
 	return true
 }

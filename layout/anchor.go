@@ -47,6 +47,9 @@ type anchorState struct {
 	docY   bool               // ... and its vertical scroll
 	scroll *Box               // the default anchor's scroll container, whose scrolling the box follows
 	eff    *css.ComputedStyle // the style the box was placed with: chosen position option, anchor functions resolved
+	// AnchoredStyle's last answer and what it was made from
+	gcsBase, gcsEff, gcs *css.ComputedStyle
+	gcsCustom            *css.CustomProps
 }
 
 // maxTryAttempts bounds the position options tried per box layout.
@@ -170,8 +173,8 @@ func (l *lctx) anchorCandsFor(ix *anchorIndex, k anchorCandKey) *anchorCands {
 		for ; n < maxBoxDepth+64; n++ {
 			if len(last.Kids) > 0 {
 				last = last.Kids[len(last.Kids)-1]
-			} else if last.marker != nil {
-				last = last.marker
+			} else if last.marker() != nil {
+				last = last.marker()
 			} else {
 				break
 			}
@@ -1207,13 +1210,13 @@ func (ap *anchorPlace) anchorVisible() bool {
 		sx, sy := 0.0, 0.0
 		for s, m := a.Parent, 0; s != nil && s != p && m < maxBoxDepth+64; s, m = s.Parent, m+1 {
 			if s.isScrollContainer() {
-				sx += s.scrollX
-				sy += s.scrollY
+				sx += s.scrollX()
+				sy += s.scrollY()
 			}
 		}
 		if p.isScrollContainer() {
-			sx += p.scrollX
-			sy += p.scrollY
+			sx += p.scrollX()
+			sy += p.scrollY()
 		}
 		x0, y0, x1, y1 := r.x0-sx, r.y0-sy, r.x1-sx, r.y1-sy
 		if x1 <= cx0 || x0 >= cx1 || y1 <= cy0 || y0 >= cy1 {
@@ -1232,7 +1235,7 @@ func (ap *anchorPlace) anchorVisible() bool {
 func (l *lctx) layoutAnchored(c, cb *Box) {
 	orig := c.Style
 	if orig.RareResetStyle == nil { // only hand-made styles
-		c.anc = nil
+		c.setAnc(nil)
 		l.layoutAbsBox(c, cb, nil)
 		return
 	}
@@ -1252,10 +1255,10 @@ func (l *lctx) layoutAnchored(c, cb *Box) {
 			base = logical(c.src)
 		}
 	}
-	st := c.anc
+	st := c.anc()
 	if st == nil {
 		st = &anchorState{}
-		c.anc = st
+		c.setAnc(st)
 	}
 	st.hidden, st.docX, st.docY, st.scroll, st.eff = false, false, false, nil, nil
 
@@ -1364,7 +1367,7 @@ func (l *lctx) layoutAnchored(c, cb *Box) {
 	if vis&css.PositionVisibilityAnchorValid != 0 && (chosen.invalid || chosen.def == nil && refsDefault(base)) {
 		st.hidden = true
 	}
-	if vis&css.PositionVisibilityAnchorVisible != 0 && chosen.def != nil && (!chosen.anchorVisible() || chosen.def.anc != nil && chosen.def.anc.hidden) {
+	if vis&css.PositionVisibilityAnchorVisible != 0 && chosen.def != nil && (!chosen.anchorVisible() || chosen.def.anc() != nil && chosen.def.anc().hidden) {
 		st.hidden = true
 	}
 	if vis&css.PositionVisibilityNoOverflow != 0 && chosen.overflow {
@@ -1494,10 +1497,38 @@ func (t *Tree) AnchoredStyle(n *dom.Node, pseudo css.PseudoElement) *css.Compute
 			return nil
 		}
 	}
-	if b.anc == nil {
+	st := b.anc()
+	if st == nil || st.eff == nil || t.r == nil {
 		return nil
 	}
-	return b.anc.eff
+	var cur *css.ComputedStyle
+	if pseudo == css.PseudoNone {
+		cur = t.r.Style(n)
+	} else {
+		cur = t.r.PseudoStyle(n, pseudo)
+	}
+	if cur == nil {
+		return nil
+	}
+	// eff is a copy taken at layout: the resolver's current style with
+	// only the values the placement decided (position option and anchor
+	// functions: the properties @position-try may set). Paint-level
+	// changes since (swapStyles) and custom properties rebased in place
+	// (css RebaseCustom) are the current style's.
+	if st.gcs != nil && st.gcsBase == cur && st.gcsCustom == cur.Custom && st.gcsEff == st.eff {
+		return st.gcs
+	}
+	e := st.eff
+	c := cur.Clone()
+	c.Top, c.Right, c.Bottom, c.Left = e.Top, e.Right, e.Bottom, e.Left
+	c.MarginTop, c.MarginRight, c.MarginBottom, c.MarginLeft = e.MarginTop, e.MarginRight, e.MarginBottom, e.MarginLeft
+	c.Width, c.Height, c.MinWidth, c.MinHeight, c.MaxWidth, c.MaxHeight = e.Width, e.Height, e.MinWidth, e.MinHeight, e.MaxWidth, e.MaxHeight
+	c.JustifySelf, c.AlignSelf = e.JustifySelf, e.AlignSelf
+	if c.RareResetStyle != nil && e.RareResetStyle != nil {
+		c.PositionAnchor, c.PositionArea = e.PositionAnchor, e.PositionArea
+	}
+	st.gcsBase, st.gcsCustom, st.gcsEff, st.gcs = cur, cur.Custom, st.eff, c
+	return c
 }
 
 // AnchoredInDocument reports whether element n's box is fixed-positioned
@@ -1508,7 +1539,7 @@ func (t *Tree) AnchoredInDocument(n *dom.Node) bool {
 		return false
 	}
 	b := t.boxOf[n]
-	return b != nil && b.anc != nil && (b.anc.docX || b.anc.docY)
+	return b != nil && b.anc() != nil && (b.anc().docX || b.anc().docY)
 }
 
 // anchorMem remembers the last successful position option of anchored

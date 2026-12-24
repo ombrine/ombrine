@@ -90,3 +90,24 @@ func TestPercentWidthCheckboxFlexShrink(t *testing.T) {
 		t.Errorf("sibling width %g, want the checkbox to shrink", w)
 	}
 }
+
+// TestPctInAnonStretchedItem: a height:100% inline-block next to a block
+// sibling sits in an anonymous block, which percentage heights skip: it
+// resolves against the stretched grid item's height, also when the
+// stretched height equals the item's measured content height, whose
+// layout the size cache must not reuse (Chromium: #p 30px tall, #q at
+// 30; FuzzIncremental hash-c-intrinsic-track-keywords).
+func TestPctInAnonStretchedItem(t *testing.T) {
+	p := layoutHTML(t, reset+`<style>.i{display:inline-block;vertical-align:top;height:10px;width:40px}</style>
+<div style="display:grid;grid-template-columns:auto auto;width:300px"><div><span class=i></span></div>`+
+		`<div id=c><span id=p class=i style="height:100%"><span class=i style="display:block"></span></span><span id=q class=i style="display:grid"></span></div></div>`, 800, 600)
+	if h := p.box("c").H(); h != 30 {
+		t.Fatalf("#c height %g, want 30", h)
+	}
+	if h := p.box("p").H(); h != 30 {
+		t.Errorf("#p height %g, want 30 (100%% of the stretched item)", h)
+	}
+	if y := p.box("q").Min.Y; y != 30 {
+		t.Errorf("#q at y=%g, want 30", y)
+	}
+}

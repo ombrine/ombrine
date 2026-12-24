@@ -78,7 +78,7 @@ func (t *Tree) textMapOf(b *Box) *textMap {
 	// incremental UTF-16 counter over data
 	cpos, cu := 0, 0
 	conv := func(j int) int32 {
-		target := b.domOff + j
+		target := b.domOff() + j
 		if target > len(data) {
 			target = len(data)
 		}

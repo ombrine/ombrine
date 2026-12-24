@@ -7,23 +7,34 @@ import (
 	"browser/layout/fc"
 )
 
-// establishesAbsCBForFixed reports properties that make a box the
+// establishesFixedCB reports properties that make a box the
 // containing block of fixed-position descendants.
 func establishesFixedCB(b *Box) bool {
 	cs := b.Style
-	if len(cs.Transform) > 0 || !cs.Translate.None || !cs.Rotate.None || !cs.Scale.None {
+	// transforms and perspective apply to transformable boxes only, not
+	// to non-atomic inlines (CSS Transforms 1 §1; Chromium), and so does
+	// layout/paint containment; filters apply to every box
+	inline := b.kind == kindInline
+	if !inline && (len(cs.Transform) > 0 || !cs.Translate.None || !cs.Rotate.None || !cs.Scale.None) {
 		return true
 	}
-	if len(cs.Filter) > 0 || len(cs.BackdropFilter) > 0 || !cs.Perspective.IsNone() && cs.Perspective.Unit != 0 && cs.Perspective.Unit != css.UnitNone {
+	if len(cs.Filter) > 0 || len(cs.BackdropFilter) > 0 {
 		return true
 	}
-	if (cs.Contain&(css.ContainLayout|css.ContainPaint) != 0 || cs.ContentVisibility != css.ContentVisibilityVisible) && b.kind != kindInline {
-		return true // layout/paint containment (content-visibility implies both); no effect on inline boxes
+	if !inline && !cs.Perspective.IsNone() && cs.Perspective.Unit != 0 && cs.Perspective.Unit != css.UnitNone {
+		return true
+	}
+	if (cs.Contain&(css.ContainLayout|css.ContainPaint) != 0 || cs.ContentVisibility != css.ContentVisibilityVisible) && !inline {
+		return true // layout/paint containment (content-visibility implies both)
 	}
 	for _, w := range cs.WillChange {
 		switch w {
-		case "transform", "translate", "rotate", "scale", "filter", "backdrop-filter", "perspective":
+		case "filter", "backdrop-filter":
 			return true
+		case "transform", "translate", "rotate", "scale", "perspective":
+			if !inline {
+				return true
+			}
 		}
 	}
 	return false
@@ -131,7 +142,7 @@ func (l *lctx) layoutAbs(c *Box, cb *Box) {
 		l.layoutAnchored(c, cb) // anchor.go
 		return
 	}
-	c.anc = nil
+	c.setAnc(nil)
 	l.layoutAbsBox(c, cb, nil)
 }
 
@@ -411,6 +422,15 @@ func (l *lctx) layoutAbsBox(c *Box, cb *Box, ap *anchorPlace) {
 		okH = true
 	}
 	mv := c.margin.V()
+	if !okH {
+		switch c.Style.Height.Unit {
+		case css.UnitMinContent, css.UnitMaxContent, css.UnitFitContent:
+			// an intrinsic height keyword is the content height, not
+			// the inset-modified containing block (easyjet's
+			// top+bottom modal with height: -webkit-max-content)
+			okH = true
+		}
+	}
 	if !okH && okT && okB && !alignedY {
 		forced = cbH - top - bottom - mv
 		loH, hiH := l.minMaxH(c, cbH)

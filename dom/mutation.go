@@ -110,8 +110,8 @@ func (d *Document) bumpUnrecorded() {
 
 // UnrecordedVersion counts the Version bumps that observers cannot
 // account for: changes described by no MutationRecord (form values and
-// checkedness, shadow root attachment and custom element state while no
-// state observer is registered, slot assignment, custom states,
+// checkedness, shadow root attachment, slot assignment and custom element
+// state while no state observer is registered, custom states,
 // BumpVersion calls, records dropped past the observer recursion limit)
 // and element state changes made while no state observer is registered. Every other bump belongs to a mutation record delivered to
 // the observers (several bumps may share one record, as for innerHTML or

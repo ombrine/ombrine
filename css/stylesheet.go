@@ -106,19 +106,73 @@ type Rule interface {
 type StyleRule struct {
 	SelectorText string
 	Selectors    SelectorList // resolved against parent rule for nesting
-	Decls        []Declaration
-	Rules        []Rule // nested rules (CSS Nesting)
-	Parent       *StyleRule
-	parsed       []propDecl
-	lazy         lazyDecls
+	// Decls holds the declarations of a rule that keeps them parsed. It
+	// is nil for a rule that keeps their source text instead (lazyDecls:
+	// rules of author and user sheets): read the declarations of any
+	// rule with Declarations, and count them with NumDeclarations.
+	Decls  []Declaration
+	Rules  []Rule // nested rules (CSS Nesting)
+	Parent *StyleRule
+	parsed []propDecl
+	lazy   lazyDecls
 }
 
 // lazyDecls defers compiling a rule's declarations to the first time the
 // rule matches an element (most rules of a large sheet never match, and
 // compiling is about 40% of parsing). base is the sheet's base URL.
+//
+// src, when not empty, is the source text of the declarations (n of
+// them), kept in place of the rule's Decls: a declaration costs about 300
+// bytes as component values, and a large sheet has several of them for
+// each of its tens of thousands of rules, nearly all read only once (when
+// compiled) or never. The text parses back to the same declarations
+// (parseDeclRun; parser.setRuleDecls says when it is used). names holds
+// the names of those declarations, each followed by a NUL, so that a
+// reader of the names alone (EachDeclarationName) parses nothing; it is
+// shared between the rules of a sheet with the same names.
 type lazyDecls struct {
 	pending atomic.Bool // parsed not compiled yet
+	n       uint32
 	base    string
+	src     string
+	names   string
+}
+
+// eachName calls fn with the name of every declaration of decls(ds), in
+// source order.
+func (l *lazyDecls) eachName(ds []Declaration, fn func(name string)) {
+	if ds == nil && l.src != "" && l.names != "" {
+		for s := l.names; s != ""; {
+			i := strings.IndexByte(s, 0)
+			if i < 0 {
+				break
+			}
+			fn(s[:i])
+			s = s[i+1:]
+		}
+		return
+	}
+	ds = l.decls(ds)
+	for i := range ds {
+		fn(ds[i].Name)
+	}
+}
+
+// decls returns the declarations: ds, the owner's Decls, or when that is
+// nil the ones parsed from the kept source text (a new slice every call).
+func (l *lazyDecls) decls(ds []Declaration) []Declaration {
+	if ds == nil && l.src != "" {
+		return parseDeclRun(l.src)
+	}
+	return ds
+}
+
+// count is len(l.decls(ds)) without parsing.
+func (l *lazyDecls) count(ds []Declaration) int {
+	if ds == nil && l.src != "" {
+		return int(l.n)
+	}
+	return len(ds)
 }
 
 // lazyMu serializes lazy compiles (author sheets belong to one page, but
@@ -134,7 +188,7 @@ func (l *lazyDecls) compiled(parsed *[]propDecl, ds []Declaration) []propDecl {
 	lazyMu.Lock()
 	defer lazyMu.Unlock()
 	if l.pending.Load() {
-		*parsed = compileDeclsBase(ds, l.base)
+		*parsed = compileDeclsBase(l.decls(ds), l.base)
 		l.pending.Store(false)
 	}
 	return *parsed
@@ -142,12 +196,25 @@ func (l *lazyDecls) compiled(parsed *[]propDecl, ds []Declaration) []propDecl {
 
 func (r *StyleRule) compiledDecls() []propDecl { return r.lazy.compiled(&r.parsed, r.Decls) }
 
+// Declarations returns the declarations of the rule, in source order. The
+// slice must not be modified; it may be a new one on every call (see
+// Decls).
+func (r *StyleRule) Declarations() []Declaration { return r.lazy.decls(r.Decls) }
+
+// NumDeclarations is len(r.Declarations()), without building them.
+func (r *StyleRule) NumDeclarations() int { return r.lazy.count(r.Decls) }
+
+// EachDeclarationName calls fn with the property name of every declaration
+// of the rule, in source order, without building the declarations: the
+// reader for code that only needs to know which properties a rule sets.
+func (r *StyleRule) EachDeclarationName(fn func(name string)) { r.lazy.eachName(r.Decls, fn) }
+
 func (r *StyleRule) Type() RuleType { return StyleRuleType }
 func (r *StyleRule) CSSText() string {
 	var b strings.Builder
 	b.WriteString(r.SelectorText)
 	b.WriteString(" {")
-	body := serializeDecls(r.Decls)
+	body := serializeDecls(r.Declarations())
 	if body != "" {
 		b.WriteString(" ")
 		b.WriteString(body)
@@ -163,6 +230,8 @@ func (r *StyleRule) CSSText() string {
 // NestedDeclarationsRule holds declarations that follow nested rules inside
 // a style rule; they apply with the parent's selectors.
 type NestedDeclarationsRule struct {
+	// Decls: as StyleRule.Decls (nil when the source text is kept; use
+	// Declarations).
 	Decls  []Declaration
 	Parent *StyleRule
 	parsed []propDecl
@@ -173,8 +242,20 @@ func (r *NestedDeclarationsRule) compiledDecls() []propDecl {
 	return r.lazy.compiled(&r.parsed, r.Decls)
 }
 
+// Declarations returns the declarations of the rule (see
+// StyleRule.Declarations).
+func (r *NestedDeclarationsRule) Declarations() []Declaration { return r.lazy.decls(r.Decls) }
+
+// NumDeclarations is len(r.Declarations()), without building them.
+func (r *NestedDeclarationsRule) NumDeclarations() int { return r.lazy.count(r.Decls) }
+
+// EachDeclarationName: as StyleRule.EachDeclarationName.
+func (r *NestedDeclarationsRule) EachDeclarationName(fn func(name string)) {
+	r.lazy.eachName(r.Decls, fn)
+}
+
 func (r *NestedDeclarationsRule) Type() RuleType  { return NestedDeclarationsType }
-func (r *NestedDeclarationsRule) CSSText() string { return serializeDecls(r.Decls) }
+func (r *NestedDeclarationsRule) CSSText() string { return serializeDecls(r.Declarations()) }
 
 func serializeDecls(ds []Declaration) string {
 	var parts []string

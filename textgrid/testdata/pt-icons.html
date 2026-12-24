@@ -1,0 +1,11 @@
+<!doctype html>
+<title>Small shapes</title>
+<style>
+.chev { display: inline-block; width: 6px; height: 6px; border-right: 2px solid; border-bottom: 2px solid; transform: rotate(45deg); }
+.v { display: inline-block; position: relative; width: 8px; height: 8px; }
+.v i { position: absolute; top: 3px; width: 5px; height: 1.5px; background: #000; }
+.v i:first-child { left: 0; transform: rotate(45deg); } .v i:last-child { left: 3px; transform: rotate(-45deg); }
+</style>
+<ul><li>disc</li><li style="list-style: square">square</li><li style="list-style: circle">circle</li></ul>
+<p>Products <span class="chev"></span> Features <span class="chev"></span> More</p>
+<p>Download <span class="v"><i></i><i></i></span> now</p>

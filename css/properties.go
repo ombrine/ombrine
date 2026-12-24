@@ -28,6 +28,8 @@ type propDef struct {
 	expand    expandFn
 	priority  uint8 // lower computes first
 	rare      bool  // the field is in ComputedStyle.RareResetStyle (copy on write)
+	inh       bool  // the field is in ComputedStyle.InheritedStyle (copy on write)
+	resBit    uint8 // the field is in a reset sub-group (resBox, ...; copy on write)
 	ignored   bool  // accepted and validated but not stored
 	// stored: no ComputedStyle field; the computed value (a string or
 	// fmt.Stringer from compute) is kept in ComputedStyle.Extra, absent
@@ -60,6 +62,14 @@ var (
 	csType     = reflect.TypeOf(ComputedStyle{})
 	rareIndex  = func() []int {
 		f, _ := csType.FieldByName("RareResetStyle")
+		return f.Index
+	}()
+	inhIndex = func() []int {
+		f, _ := csType.FieldByName("InheritedStyle")
+		return f.Index
+	}()
+	resetIndex = func() []int {
+		f, _ := csType.FieldByName("ResetStyle")
 		return f.Index
 	}()
 )
@@ -161,6 +171,10 @@ func longhand(name string, inherited bool, initial, field string, parse parseFn,
 		d.field = f.Index
 		d.fieldType = f.Type
 		d.rare = len(f.Index) == 3 && f.Index[0] == rareIndex[0] && f.Index[1] == rareIndex[1]
+		d.inh = len(f.Index) == 2 && f.Index[0] == inhIndex[0]
+		if len(f.Index) == 3 && f.Index[0] == resetIndex[0] {
+			d.resBit = resGroupBit(csType.Field(f.Index[0]).Type.Field(f.Index[1]).Name)
+		}
 	} else {
 		d.ignored = true
 	}
@@ -324,7 +338,7 @@ var unimplementedProps = []string{
 	"scroll-timeline-name", "scroll-timeline-axis", "view-timeline-name", "view-timeline-axis",
 	"view-timeline-inset",
 	// scrolling
-	"scrollbar-gutter", "scrollbar-color", "scroll-snap-type", "scroll-snap-align", "scroll-snap-stop",
+	"scrollbar-gutter", "scroll-snap-type", "scroll-snap-align", "scroll-snap-stop",
 	"overflow-clip-margin",
 	// view transitions, sizing, intrinsic size
 	"view-transition-name", "view-transition-class", "field-sizing", "interpolate-size",
@@ -333,7 +347,7 @@ var unimplementedProps = []string{
 	"offset-path", "offset-distance", "offset-rotate", "offset-anchor", "offset-position",
 	"-webkit-mask-box-image", "-webkit-box-reflect", "shape-image-threshold",
 	// typography
-	"initial-letter", "text-emphasis-style", "text-emphasis-color", "text-emphasis-position",
+	"initial-letter",
 	"text-spacing-trim", "text-autospace",
 	"hyphenate-character", "ruby-position", "ruby-align", "font-palette", "font-variant-alternates",
 	"font-language-override", "-webkit-text-security",
@@ -359,6 +373,12 @@ func (d *propDef) set(cs *ComputedStyle, v any) {
 	}
 	if d.rare && !d.ignored {
 		cs.ownRare()
+	}
+	if d.inh {
+		cs.ownInherited()
+	}
+	if d.resBit != 0 {
+		cs.ownReset(d.resBit)
 	}
 	if d.ignored || v == nil {
 		if !d.ignored && v == nil {
@@ -407,6 +427,18 @@ func (d *propDef) copyFrom(dst, src *ComputedStyle) {
 			return // the same group (initial: both share the initial one)
 		}
 		dst.ownRare()
+	}
+	if d.inh {
+		if dst.InheritedStyle == src.InheritedStyle {
+			return // the same group
+		}
+		dst.ownInherited()
+	}
+	if d.resBit != 0 {
+		if dst.ResetStyle.sameGroup(&src.ResetStyle, d.resBit) {
+			return // the same group (initial: both share the initial one)
+		}
+		dst.ownReset(d.resBit)
 	}
 	d.fieldOf(dst).Set(d.fieldOf(src))
 }
@@ -648,8 +680,21 @@ func expandTokens(def *propDef, value []ComponentValue, base string) (map[PropID
 var initialStyle *ComputedStyle
 
 func buildInitialStyle() {
-	cs := &ComputedStyle{}
+	cs, groups := newInitialStyle()
+	initialRare = cs.RareResetStyle
+	initialGroups = groups
+	cs.resShared = resAll // (never written: styles share its groups)
+	cs.inhShared = true   // (children share its inherited group)
+	initialStyle = cs
+}
+
+// newInitialStyle computes the initial style, with reset sub-groups of
+// its own (in groups).
+func newInitialStyle() (*ComputedStyle, *resetGroups) {
+	cs := &ComputedStyle{InheritedStyle: &InheritedStyle{}}
 	cs.RareResetStyle = &RareResetStyle{}
+	groups := new(resetGroups)
+	cs.ResetStyle.point(groups)
 	cs.FontSize = 16
 	cs.rootFontSize = 16
 	cx := &computeCtx{cs: cs, parent: cs, env: &MediaEnv{Width: 1024, Height: 768}}
@@ -677,8 +722,7 @@ func buildInitialStyle() {
 	// Compute does for every element). Outline and column-rule widths
 	// keep their value (medium = 3px).
 	cs.BorderTopWidth, cs.BorderRightWidth, cs.BorderBottomWidth, cs.BorderLeftWidth = 0, 0, 0, 0
-	initialRare = cs.RareResetStyle
-	initialStyle = cs
+	return cs, groups
 }
 
 var priorityOrder []*propDef

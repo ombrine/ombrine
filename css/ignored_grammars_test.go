@@ -29,7 +29,7 @@ func TestIgnoredPropertyGrammars(t *testing.T) {
 		{"text-spacing-trim", "auto space-all", ""},
 		{"font-language-override", `"ENG "`, `"ENG"`},
 		{"font-language-override", `"turkish"`, ""},
-		{"text-emphasis-position", "right under", "under"},
+		{"text-emphasis-position", "right under", "under right"},
 		{"text-emphasis-position", "left over right", ""},
 		{"page", "auto", "auto"},
 		{"overflow-anchor", "auto none", ""},

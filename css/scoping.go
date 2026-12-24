@@ -38,20 +38,30 @@ func newIndexSet() *indexSet { return &indexSet{byPseudo: map[PseudoElement]*rul
 func (s *indexSet) add(ent *ruleEntry, quirks bool) {
 	sel := ent.sel
 	switch {
-	case sel.Parts != nil:
+	case sel.parts() != nil:
 		s.parts = append(s.parts, ent)
-	case sel.Slotted != nil:
+	case sel.slotted() != nil:
 		s.slotted = append(s.slotted, ent)
 	case compoundHasHost(&sel.compounds[0], 0):
 		s.host = append(s.host, ent)
-	default:
-		rs := s.byPseudo[sel.PseudoElement]
-		if rs == nil {
-			rs = newRuleSet()
-			s.byPseudo[sel.PseudoElement] = rs
+		if !compoundHasDirectHost(&sel.compounds[0]) {
+			// :where(:root, :host): the other arguments match ordinary
+			// elements of this scope too (:host never matches there)
+			s.addNormal(ent, quirks)
 		}
-		addToRuleSet(rs, ent, quirks)
+	default:
+		s.addNormal(ent, quirks)
 	}
+}
+
+// addNormal adds ent to the per-pseudo-element rule sets.
+func (s *indexSet) addNormal(ent *ruleEntry, quirks bool) {
+	rs := s.byPseudo[ent.sel.PseudoElement]
+	if rs == nil {
+		rs = newRuleSet()
+		s.byPseudo[ent.sel.PseudoElement] = rs
+	}
+	addToRuleSet(rs, ent, quirks)
 }
 
 func (s *indexSet) hasPseudo(p PseudoElement) bool {
@@ -63,6 +73,18 @@ func (s *indexSet) hasPseudo(p PseudoElement) bool {
 			if ent.sel.PseudoElement == p {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// compoundHasDirectHost reports whether c itself (not an :is()/:where()
+// argument) contains :host, :host() or :host-context().
+func compoundHasDirectHost(c *compound) bool {
+	for i := range c.simples {
+		x := &c.simples[i]
+		if x.kind == skPseudoClass && (x.pc == pcHost || x.pc == pcHostFn || x.pc == pcHostContext) {
+			return true
 		}
 	}
 	return false
@@ -321,7 +343,7 @@ func (e *Engine) collect(el Element, pseudo PseudoElement) []matched {
 					continue
 				}
 				pctx := sctx.sub(e.quirks, nil)
-				ok := matchSubList(ent.sel.Slotted, el, pctx)
+				ok := matchSubList(ent.sel.slotted(), el, pctx)
 				sctx.join(pctx)
 				if ok && e.entryMatches(ent, slot, sctx) {
 					ent.fetchDecls()
@@ -345,7 +367,7 @@ func (e *Engine) collect(el Element, pseudo PseudoElement) []matched {
 		if set := e.scope(hse.TreeScope()); set != nil && len(set.parts) > 0 {
 			hctx := ctx.sub(e.quirks, norm(hse.ScopeHost()))
 			for _, ent := range set.parts {
-				if ent.sel.PseudoElement != pseudo || !containsAll(names, ent.sel.Parts) {
+				if ent.sel.PseudoElement != pseudo || !containsAll(names, ent.sel.parts()) {
 					continue
 				}
 				if !e.entryMatches(ent, host, hctx) || !matchPartSimples(ent.sel, el, hctx) {
@@ -365,13 +387,13 @@ func (e *Engine) collect(el Element, pseudo PseudoElement) []matched {
 }
 
 func matchPartSimples(sel *Selector, el Element, parent *MatchContext) bool {
-	if len(sel.PartSimples) == 0 {
+	if len(sel.partSimples()) == 0 {
 		return true
 	}
 	ctx := parent.sub(parent.Quirks, nil)
 	defer parent.join(ctx)
-	for i := range sel.PartSimples {
-		if !matchSimple(&sel.PartSimples[i], el, ctx) {
+	for i := range sel.partSimples() {
+		if !matchSimple(&sel.partSimples()[i], el, ctx) {
 			return false
 		}
 	}

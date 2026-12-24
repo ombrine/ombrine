@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Shadow trees</title></head>
+<body>
+<p><a href="/light">Light link</a></p>
+<consent-box id="box"><a slot="more" href="/slotted">Slotted link</a></consent-box>
+<script>
+const root = document.getElementById('box').attachShadow({mode: 'open'});
+root.innerHTML = `
+  <style>div { border: 1px solid #333; padding: 8px; } button { margin-right: 8px; }</style>
+  <div>
+    <p>We use cookies on this demo site.</p>
+    <button id="ok" onclick="this.textContent='Done'">Accept all</button><button aria-label="Close dialog"></button>
+    <a href="/policy">Policy</a>
+    <p><input type="checkbox" id="stats"> <label for="stats">Statistics</label></p>
+    <p><input type="search" placeholder="Find"> <slot name="more"></slot></p>
+  </div>`;
+</script>
+</body>
+</html>

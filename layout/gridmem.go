@@ -42,7 +42,7 @@ func (l *lctx) gridMeter() *fc.TrackMeter {
 
 // gridResBytes estimates the memory the grid layout result of b keeps.
 func gridResBytes(b *Box) int {
-	g := b.grid
+	g := b.grid()
 	if g == nil {
 		return 0
 	}
@@ -96,7 +96,7 @@ func (l *lctx) gridRoom(delta int) bool {
 // within the budget.
 func (l *lctx) setGridResult(b *Box, res fc.ContainerResult) {
 	l.t.gridBytes -= gridResBytes(b)
-	if g := b.grid; g != nil {
+	if g := b.grid(); g != nil {
 		g.abs, g.cols, g.rows, g.colNames, g.rowNames = nil, nil, nil, nil, nil
 	}
 	nb := gridTrackBytes(res.Columns, res.Rows, res.ColumnNames, res.RowNames)
@@ -104,10 +104,7 @@ func (l *lctx) setGridResult(b *Box, res fc.ContainerResult) {
 		return
 	}
 	l.t.gridBytes += nb
-	if b.grid == nil {
-		b.grid = &gridData{}
-	}
-	g := b.grid
+	g := b.gridOrNew()
 	g.abs = res.AbsArea
 	g.cols, g.rows = res.Columns, res.Rows
 	g.colNames, g.rowNames = res.ColumnNames, res.RowNames
@@ -129,9 +126,6 @@ func (l *lctx) setSubgrid(b *Box, s *fc.Subgrid) bool {
 		return false
 	}
 	l.t.gridBytes += subgridBytes(s) - subgridBytes(old)
-	if b.grid == nil {
-		b.grid = &gridData{}
-	}
-	b.grid.subgrid = s
+	b.gridOrNew().subgrid = s
 	return true
 }

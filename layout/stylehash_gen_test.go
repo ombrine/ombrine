@@ -287,17 +287,27 @@ func generateStyleHash() []byte {
 	g := &hashGen{names: map[reflect.Type]string{}, imports: map[string]bool{"reflect": true, "browser/css": true}, fallback: map[string]bool{}}
 	var top strings.Builder
 	useRV := false
-	cst := reflect.TypeOf(css.ComputedStyle{})
 	for _, p := range stylePlan() {
-		grp := cst.Field(p[0])
-		f := grp.Type.Field(p[1])
+		fs := planFields(p)
+		f := fs[len(fs)-1]
 		if !f.IsExported() {
 			// a few scalars: read with reflection
-			fmt.Fprintf(&top, "hashReflect(h, rv.Field(%d).Field(%d), 2)\n", p[0], p[1])
+			x := "rv"
+			for i, gf := range fs {
+				x += fmt.Sprintf(".Field(%d)", p[i])
+				if gf.Type.Kind() == reflect.Pointer && i < len(fs)-1 {
+					x += ".Elem()"
+				}
+			}
+			fmt.Fprintf(&top, "hashReflect(h, %s, 2)\n", x)
 			useRV = true
 			continue
 		}
-		top.WriteString(g.visit("cs."+grp.Name+"."+f.Name, f.Type, "2"))
+		x := "cs"
+		for _, gf := range fs {
+			x += "." + gf.Name
+		}
+		top.WriteString(g.visit(x, f.Type, "2"))
 	}
 	filt := g.funcFor(reflect.TypeOf([]css.FilterFunc(nil)))
 	for len(g.queue) > 0 {
@@ -366,7 +376,7 @@ func styleHashReflect(cs *css.ComputedStyle) (uint64, bool) {
 	h.reset()
 	v0 := reflect.ValueOf(cs).Elem()
 	for _, path := range stylePlan() {
-		hashReflect(&h, v0.Field(path[0]).Field(path[1]), 2)
+		hashReflect(&h, planField(v0, path), 2)
 	}
 	return h.Sum64(), h.over
 }
@@ -448,22 +458,27 @@ func randomize(rng *rand.Rand, v reflect.Value, depth int) bool {
 }
 
 func randomStyle(rng *rand.Rand, base *css.ComputedStyle) *css.ComputedStyle {
-	c := *base
-	if base.RareResetStyle != nil {
-		r := *base.RareResetStyle
-		c.RareResetStyle = &r
-	}
-	v := reflect.ValueOf(&c).Elem()
+	c := base.Clone() // (its own groups)
+	v := reflect.ValueOf(c).Elem()
 	for k := rng.Intn(12); k >= 0; k-- {
-		grp := v.Field(rng.Intn(2)) // InheritedStyle or ResetStyle
-		f := grp.Field(rng.Intn(grp.NumField()))
+		grp := styleGroup(v, rng.Intn(2)) // InheritedStyle or ResetStyle
+		i := rng.Intn(grp.NumField())
+		f := grp.Field(i)
+		if grp.Type().Field(i).Anonymous && f.Kind() == reflect.Pointer {
+			// a sub-group of ResetStyle (never nil): one of its fields
+			if f.IsNil() {
+				continue
+			}
+			f = f.Elem()
+			f = f.Field(rng.Intn(f.NumField()))
+		}
 		randomize(rng, f, 0)
 	}
 	if rng.Intn(4) == 0 {
 		rv := reflect.ValueOf(&c.RareResetStyle).Elem()
 		randomize(rng, rv, 0)
 	}
-	return &c
+	return c
 }
 
 // The generated hash is the reflective one, bit for bit, over random
@@ -533,7 +548,7 @@ func TestStyleHashGenBounds(t *testing.T) {
 	v := reflect.ValueOf(&cs).Elem()
 	set := false
 	for _, p := range stylePlan() {
-		f := v.Field(p[0]).Field(p[1])
+		f := planField(v, p)
 		if f.Kind() == reflect.Slice && f.Type().Elem().Kind() == reflect.Struct && f.CanSet() {
 			f.Set(reflect.MakeSlice(f.Type(), reflectBudget/2, reflectBudget/2))
 			set = true

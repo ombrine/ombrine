@@ -57,6 +57,11 @@ func isVerticalRoot(b *Box) bool {
 func logicalStyle(cs *css.ComputedStyle, k uint8) *css.ComputedStyle {
 	s := cs.Clone()
 	s.WritingMode = css.WritingModeHorizontalTb
+	// text-emphasis marks: the physical side becomes the logical one
+	s.TextEmphasisPosition = 0
+	if !cs.TextEmphasisOver() {
+		s.TextEmphasisPosition = css.TextEmphasisUnder
+	}
 	// logical (top, right, bottom, left) = physical sides
 	var top, right, bottom, left int // indexes into physical [top right bottom left]
 	switch k {
@@ -138,8 +143,8 @@ func (t *Tree) logicalizeVertical(root *Box) {
 		for i := len(b.Kids) - 1; i >= 0; i-- {
 			stack = append(stack, item{b.Kids[i], kidK})
 		}
-		if b.marker != nil {
-			stack = append(stack, item{b.marker, kidK})
+		if b.marker() != nil {
+			stack = append(stack, item{b.marker(), kidK})
 		}
 	}
 }

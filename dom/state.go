@@ -39,8 +39,22 @@ const (
 
 	// StateFlatTree is not a pseudo-class: it is delivered to state
 	// observers (AddStateObserver) when a shadow root is attached to the
-	// element, whose flat-tree children change then.
+	// element, or when the nodes assigned to the element (a slot) may
+	// have changed: its flat-tree children change then.
 	StateFlatTree
+
+	// StateFormControl is not a pseudo-class either: it is delivered to
+	// state observers, together with the pseudo-classes that can flip,
+	// right after the unrecorded Version bump of a change of a form
+	// control's checkedness, selectedness (the element is the option's
+	// select when it has one), indeterminate flag or value
+	// (formStateChanged).
+	StateFormControl
+
+	// StateModal (:modal, computed) is delivered when a dialog becomes or
+	// stops being a modal dialog of its document (SetModal, toplayer.go);
+	// the inertness of the other nodes of the document changes with it.
+	StateModal
 )
 
 const storedStates = StateHover | StateActive | StateFocus | StateFocusVisible |
@@ -56,7 +70,7 @@ var stateNames = map[string]ElementState{
 	"optional": StateOptional, "read-only": StateReadOnly, "read-write": StateReadWrite,
 	"default": StateDefault, "defined": StateDefined, "open": StateOpen,
 	"valid": StateValid, "invalid": StateInvalid, "target-within": StateTargetWithin,
-	"autofill": StateAutofill,
+	"autofill": StateAutofill, "modal": StateModal,
 }
 
 // StateByName maps a pseudo-class name (without ':') to its ElementState
@@ -106,8 +120,9 @@ func (n *Node) SetState(s ElementState, on bool) {
 // focus-within, visited, target) of an element of d, right after the
 // Version bump that change makes. changed holds the flags that flipped.
 // It is also called with StateDefined when a custom element's state
-// changes (:defined) and with StateFlatTree when a shadow root is
-// attached; those changes are recorded then (UnrecordedVersion).
+// changes (:defined), with StateFlatTree when a shadow root is attached
+// or a slot's assigned nodes change, and with StateFormControl for form
+// control state; the first ones are recorded then (UnrecordedVersion).
 // The style resolver uses it to restyle only the elements whose matched
 // rules depend on the state. The returned function unregisters fn.
 func (d *Document) AddStateObserver(fn func(n *Node, changed ElementState)) (remove func()) {
@@ -141,6 +156,26 @@ func (d *Document) notifyState(n *Node, s ElementState) bool {
 	}
 	return true
 }
+
+// formStateChanged makes the unrecorded Version bump of a change of form
+// control n's state s (StateChecked, StateIndeterminate, value states) and
+// reports it to the state observers with StateFormControl. The bump stays
+// unrecorded, so consumers that re-read form controls on unrecorded bumps
+// (layout, accessibility) see it as before; an observer that handles the
+// notification (the style resolver restyles only the controls and the
+// elements depending on them) accounts for that one bump itself.
+func (d *Document) formStateChanged(n *Node, s ElementState) {
+	if d == nil {
+		return
+	}
+	d.bumpUnrecorded()
+	for _, o := range d.stateObs {
+		o.fn(n, s|StateFormControl)
+	}
+}
+
+// formValueStates are the pseudo-classes a control's value can flip.
+const formValueStates = StatePlaceholderShown | StateValid | StateInvalid
 
 type stateObserver struct {
 	id int
@@ -296,6 +331,9 @@ func (d *Document) removedSubtreeState(n, parent *Node) {
 		d.target.SetState(StateTarget, false)
 		d.target = nil
 	}
+	if len(d.modals) > 0 {
+		d.removedModals(n)
+	}
 }
 
 // TabIndex returns the tabIndex IDL value.
@@ -339,12 +377,13 @@ func (n *Node) IsFocusableByDefault() bool {
 	return n.IsContentEditable() && (n.Parent == nil || !n.Parent.IsContentEditable())
 }
 
-// IsFocusable reports whether the element can be focused (focusable area).
+// IsFocusable reports whether the element can be focused (focusable area;
+// inert elements cannot).
 func (n *Node) IsFocusable() bool {
 	if n.Type != ElementNode {
 		return false
 	}
-	if n.IsDisabled() {
+	if n.IsDisabled() || n.Inert() {
 		return false
 	}
 	if _, ok := n.getAttrNoNS("tabindex"); ok {
@@ -543,6 +582,8 @@ func (n *Node) computedState(s ElementState) bool {
 	case StateTargetWithin:
 		t := n.OwnerDocument.target
 		return t != nil && n.IsInclusiveAncestorOf(t)
+	case StateModal:
+		return n.IsModal()
 	}
 	return false
 }

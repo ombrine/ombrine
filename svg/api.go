@@ -416,9 +416,14 @@ func LinkAt(root *dom.Node, r *style.Resolver, res resource.Provider, viewport g
 }
 
 // chain returns the ancestors of n from the outermost SVG <svg> down to n.
+// A <foreignObject> ancestor ends the fragment: an <svg> in its content is
+// an outermost <svg> of its own.
 func svgChain(n *dom.Node) []*dom.Node {
 	var out []*dom.Node
 	for x := n; x != nil && x.Type == dom.ElementNode && x.Namespace == dom.NamespaceSVG; x = x.ParentElement() {
+		if x != n && x.LocalName == "foreignObject" {
+			break
+		}
 		out = append(out, x)
 		if len(out) > MaxDepth*4 {
 			break

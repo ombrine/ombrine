@@ -316,6 +316,7 @@ func (n *Node) SetBoolAttr(name string, on bool) {
 // HTML parser ("create an element for a token").
 func (n *Node) InitAttrs(attrs []Attr) {
 	n.Attrs = attrs
+	n.OwnerDocument.charge(0, attrsWeight(attrs)) // budget.go
 	for _, a := range attrs {
 		if a.Namespace == "" {
 			n.attributeChanged(a.Name, "", a.Value, false)
@@ -340,6 +341,9 @@ func (n *Node) changeAttr(i int, value string) {
 	old := a.Value
 	name, ns := a.Name, a.Namespace
 	a.Value = value
+	if len(value) > len(old) {
+		n.OwnerDocument.charge(0, int64(len(value)-len(old))) // budget.go
+	}
 	n.OwnerDocument.bump()
 	n.attributeChanged(name, ns, value, false)
 	n.ceAttributeChanged(name, ns, old, true, value, true)
@@ -348,6 +352,7 @@ func (n *Node) changeAttr(i int, value string) {
 
 func (n *Node) appendAttr(a Attr) {
 	n.Attrs = append(n.Attrs, a)
+	n.OwnerDocument.charge(0, BudgetAttrCost+int64(len(a.Name)+len(a.Value))) // budget.go
 	n.OwnerDocument.bump()
 	n.attributeChanged(a.Name, a.Namespace, a.Value, false)
 	n.ceAttributeChanged(a.Name, a.Namespace, "", false, a.Value, true)
@@ -421,6 +426,12 @@ func (n *Node) attributeChanged(local, ns, value string, removed bool) {
 		if d := n.OwnerDocument; d != nil {
 			d.baseGen++
 		}
+	case local == "inert":
+		if d := n.OwnerDocument; d != nil && !removed {
+			d.inertAttr = true // (toplayer.go)
+		}
+	case local == "open" && removed && n.LocalName == "dialog":
+		n.SetModal(false) // no longer open: not modal (toplayer.go)
 	}
 }
 

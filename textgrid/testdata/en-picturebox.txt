@@ -1,0 +1,11 @@
+News[1] Sport[2]
+[Harbour at dawn]
+Lead story headline
+[Thumbnail]
+
+Text after the boxes.
+
+References
+
+   1. http://test/en-picturebox.html#a
+   2. http://test/en-picturebox.html#b

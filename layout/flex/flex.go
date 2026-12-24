@@ -95,7 +95,15 @@ func contribution(it fc.Item) (float64, float64) {
 		// compressible replaced element (CSS Sizing 3 §5.2.2)
 		mn = math.Min(w, mx)
 	}
-	if w, ok := f.widthProp(fc.Indefinite, -1); ok {
+	if f.cs.Width.Unit == css.UnitFitContent && f.cs.Width.Calc == nil {
+		// width: fit-content in an indefinite space: its min-content
+		// contribution is the min-content size and its max-content
+		// contribution the max-content size (CSS Sizing 3 §5.1, as
+		// Blink); widthProp would give max-content for both, so a
+		// flex container holding such an item could never shrink below
+		// the item's unwrapped text (a centered banner then overflowed
+		// on both sides)
+	} else if w, ok := f.widthProp(fc.Indefinite, -1); ok {
 		mn, mx = w, w
 	} else if w, ok := f.ratioWidth(); ok {
 		mn, mx = w, w

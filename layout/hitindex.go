@@ -320,6 +320,13 @@ func (t *Tree) hitItem(it *ditem, pt, lp geom.Point, gen int) (*Box, geom.Point,
 	} else if !hittable(b) {
 		return nil, geom.Point{}, nil, false
 	}
+	if t.doc.MayHaveInert() {
+		// inert nodes (behind a modal dialog, inert attribute) are not
+		// hit, as with pointer-events: none (HTML §6.3)
+		if n := nodeOf(b); n != nil && n.Inert() {
+			return nil, geom.Point{}, nil, false
+		}
+	}
 	if it.kind == dBox || it.kind == dReplaced {
 		radii := borderRadii(b.Style, b.W, b.H)
 		if !radii.IsZero() && !inRoundRect(it.rect, radii, lp) {
@@ -332,7 +339,7 @@ func (t *Tree) hitItem(it *ditem, pt, lp geom.Point, gen int) (*Box, geom.Point,
 	local := geom.Pt(lp.X-b.ax, lp.Y-b.ay)
 	if it.kind == dReplaced && b.repl != nil && b.repl.kind == replSVG && SVGHitTest != nil && b.Node != nil {
 		g := makeGeom(b.Style, borderRect(b), b.border, b.padding)
-		if n := SVGHitTest(b.Node, t.r, g.content, lp); n != nil {
+		if n := t.svgHitTest(b.Node, g.content, lp); n != nil {
 			return b, local, n, true
 		}
 	}

@@ -1,0 +1,50 @@
+        ┌──────────────────────────────────────────┐
+Page tit│                                          │
+        │                                          │
+First pa│ Settings                                 │
+        │                                          │
+Second p│ Line one of a long explanation in the    │
+        │ dialog body.                             │
+Third pa│                                          │
+        │ Line two of a long explanation in the    │
+────────│ dialog body.                             │────────
+Home | S│                                          │
+        │ Line three of a long explanation in the  │
+        │ dialog body.                             │
+        │                                          │
+        │ Line four of a long explanation in the   │
+        │ dialog body.                             │
+        │                                          │
+        │ Line five of a long explanation in the   │
+        │ dialog body.                             │
+        │                                          │
+        │ Line six of a long explanation in the    │
+        │ dialog body.                             │
+        │                                          │
+        │ Line seven of a long explanation in the  │
+        │ dialog body.                             │
+        │                                          │
+        │ Line eight of a long explanation in the  │
+        │ dialog body.                             │
+        │                                          │
+        │ Line nine of a long explanation in the   │
+        │ dialog body.                             │
+        │                                          │
+        │ Line ten of a long explanation in the    │
+        │ dialog body.                             │
+        │                                          │
+        │ Line eleven of a long explanation in the │
+        │ dialog body.                             │
+        │                                          │
+        │ Line twelve of a long explanation in the │
+        │ dialog body.                             │
+        │                                          │
+        │ Line thirteen of a long explanation in   │
+        │ the dialog body.                         │
+        │                                          │
+        │ Line fourteen of a long explanation in   │
+        │ the dialog body.                         │
+        │                                          │
+        │ [Accept] [Reject]                        │
+        │                                          │
+        └──────────────────────────────────────────┘

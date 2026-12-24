@@ -124,6 +124,15 @@ type ParseOptions struct {
 	// AllowDeclarativeShadowRoots enables declarative shadow roots in
 	// fragment parsing (setHTMLUnsafe); innerHTML leaves them disabled.
 	AllowDeclarativeShadowRoots bool
+	// Budget, if set, becomes the DOM budget of the new document
+	// (dom.Budget). The parser stops when the budget is exceeded.
+	Budget *dom.Budget
+	// Interrupt, if set, is polled every few thousand tokenizer steps
+	// instead of the document's InterruptHook (a parse done for a
+	// script: DOMParser, document.write). When it reports true the
+	// current Write or DocumentWrite returns early (fragment parsing and
+	// ParseChecked give up with ErrInterrupted).
+	Interrupt func() bool
 }
 
 type insertionMode int
@@ -187,6 +196,12 @@ type Parser struct {
 	nodeCount int
 	stopped   bool
 	done      bool
+	// intrDoc is the document whose InterruptHook and DOM budget the
+	// parse honours (the fragment context's for fragment parsing);
+	// abort records why the parse gave up (ErrInterrupted,
+	// ErrDOMBudget; nil: it did not)
+	intrDoc *dom.Document
+	abort   error
 
 	scriptNesting  int
 	insertionPoint int   // -1 = undefined
@@ -210,6 +225,9 @@ func NewParser(opts ParseOptions) *Parser {
 	}
 	doc.ScriptingEnabled = opts.ScriptingEnabled
 	doc.ReadyState = "loading"
+	if opts.Budget != nil {
+		doc.SetBudget(opts.Budget)
+	}
 	p := newParser(doc, opts)
 	return p
 }
@@ -226,6 +244,8 @@ func newParser(doc *dom.Document, opts ParseOptions) *Parser {
 	}
 	t := newTokenizer(lim, !opts.StripControlChars)
 	t.emitFn = p.processToken
+	p.intrDoc = doc
+	t.pollFn = p.pollStop
 	t.cdataAllowed = func() bool {
 		n := p.adjustedCurrentNode()
 		return n != nil && n.Namespace != dom.NamespaceHTML
@@ -409,10 +429,21 @@ func Parse(r io.Reader, opts ParseOptions) (*dom.Document, error) {
 
 // ParseString parses a complete HTML document from s.
 func ParseString(s string, opts ParseOptions) *dom.Document {
+	d, _ := ParseChecked(s, opts)
+	return d
+}
+
+// ParseChecked is ParseString that reports a parse given up early
+// (ErrInterrupted: opts.Interrupt or the document's hook reported true;
+// ErrDOMBudget). The document then holds what was parsed so far.
+func ParseChecked(s string, opts ParseOptions) (*dom.Document, error) {
 	p := NewParser(opts)
 	p.Write(s)
+	if p.abort != nil {
+		p.Stop()
+	}
 	p.Close()
-	return p.doc
+	return p.doc, p.abort
 }
 
 // ---------------------------------------------------------------------------
@@ -780,8 +811,57 @@ func (p *Parser) countNode() bool {
 		p.Stop()
 		return false
 	}
+	if p.intrDoc.BudgetExceeded() || p.doc.BudgetExceeded() {
+		// over the DOM budget (dom/budget.go): stop, keeping the tree
+		// built so far (fragment parsing then inserts nothing)
+		p.abort = p.budgetAbort()
+		p.Stop()
+		return false
+	}
 	return true
 }
+
+// budgetAbort is the error of a parse stopped by the page's DOM budget:
+// ErrInterrupted while the browser replaces the page (dom.Budget.Abandon:
+// the memory governor stopped it, nothing is over the DOM size limit),
+// else ErrDOMBudget.
+func (p *Parser) budgetAbort() error {
+	if p.intrDoc.BudgetAbandoned() || p.doc.BudgetAbandoned() {
+		return ErrInterrupted
+	}
+	return ErrDOMBudget
+}
+
+// ErrInterrupted is the error of a parse given up because the script
+// that asked for it was interrupted (Stop, the script time limit, page
+// close); ErrDOMBudget of one given up because the page's DOM budget is
+// exhausted.
+var (
+	ErrInterrupted = &dom.DOMException{Name: "AbortError", Message: "parsing interrupted"}
+	ErrDOMBudget   = &dom.DOMException{Name: "QuotaExceededError", Message: "the DOM size limit of the page is exceeded"}
+)
+
+// pollStop is the tokenizer's poll: true pauses tokenization.
+func (p *Parser) pollStop() bool {
+	if p.intrDoc.BudgetExceeded() || p.doc.BudgetExceeded() {
+		p.abort = p.budgetAbort()
+		p.Stop()
+		return true
+	}
+	hook := p.opts.Interrupt
+	if hook == nil && p.intrDoc != nil {
+		hook = p.intrDoc.InterruptHook
+	}
+	if hook != nil && hook() {
+		p.abort = ErrInterrupted
+		return true
+	}
+	return false
+}
+
+// Aborted reports why the parse gave up early (ErrInterrupted,
+// ErrDOMBudget), or nil.
+func (p *Parser) Aborted() error { return p.abort }
 
 // createElement implements "create an element for a token".
 func (p *Parser) createElement(t *token, ns string, intendedParent *dom.Node) *dom.Node {

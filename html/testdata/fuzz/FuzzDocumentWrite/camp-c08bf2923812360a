@@ -1,0 +1,4 @@
+go test fuzz v1
+string("<sCript></sCript><input tYpe=AAAAAAAA>")
+string("<tABle>")
+[]byte("1")

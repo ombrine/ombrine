@@ -28,12 +28,12 @@ func listUsesNthOf(l SelectorList, depth int, budget *int) bool {
 				}
 			}
 		}
-		for j := range s.PartSimples {
-			if simpleUsesNthOf(&s.PartSimples[j], depth, budget) {
+		for j := range s.partSimples() {
+			if simpleUsesNthOf(&s.partSimples()[j], depth, budget) {
 				return true
 			}
 		}
-		if listUsesNthOf(s.Slotted, depth+1, budget) {
+		if listUsesNthOf(s.slotted(), depth+1, budget) {
 			return true
 		}
 	}
@@ -103,11 +103,11 @@ func (d *NthOfDeps) AddSelectors(l SelectorList) bool {
 		if s.PseudoElement != PseudoNone {
 			d.Pseudo = true
 		}
-		if listUsesNthOf(s.Slotted, 0, &budget) {
+		if listUsesNthOf(s.slotted(), 0, &budget) {
 			d.All = true
 		}
-		for j := range s.PartSimples {
-			if simpleUsesNthOf(&s.PartSimples[j], 0, &budget) {
+		for j := range s.partSimples() {
+			if simpleUsesNthOf(&s.partSimples()[j], 0, &budget) {
 				d.All = true
 			}
 		}
@@ -188,7 +188,7 @@ func (d *NthOfDeps) walkS(t *Selector, depth int, budget *int) {
 			case skPseudoClass:
 				switch x.pc {
 				case pcState:
-					d.States |= stateBit(x.state)
+					d.States |= stateBit(x.elState())
 				case pcLink, pcVisited, pcAnyLink:
 					d.Attrs = append(d.Attrs, "href")
 					d.States |= stateBit(StateLink) | stateBit(StateVisited)

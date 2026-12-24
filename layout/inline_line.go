@@ -340,8 +340,10 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 		lineTop, lineBot = 0, 0
 	}
 	lineH := lineBot - lineTop
-	lineY := lb.cy + lb.y    // line top (IFC coords)
-	baseY := lineY - lineTop // root baseline (IFC coords)
+	// text-emphasis marks may move the line down (emphasis.go)
+	annoShift, annoUnder := lb.emphasisShift(parts, partNode, nodes, lineTop, lineBot, hasContent)
+	lineY := lb.cy + lb.y + annoShift // line top (IFC coords)
+	baseY := lineY - lineTop          // root baseline (IFC coords)
 
 	ln := &lineBox{x: lb.cx + left, y: lineY, w: avail + ind, h: lineH, baseline: baseY, width: lineW, hasContent: hasContent}
 	// 7. fragments
@@ -411,7 +413,8 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 			}
 			f := it.font
 			base := baseY + n.abs
-			g := sliceGlyphs(it, p.from, p.to, it.level%2 == 1)
+			// (tab stops and justification change the advances: on a copy)
+			g := lb.sliceGlyphs(p.it, p.from, p.to, it.level%2 == 1, len(p.tabs) > 0 || justify > 0)
 			if len(p.tabs) > 0 {
 				applyTabs(g, it, p.tabs)
 			}
@@ -461,7 +464,7 @@ func (lb *lineBreaker) finish(parts []part, left, ind, avail float64, lastLine, 
 		}
 	}
 	lb.lines = append(lb.lines, ln)
-	lb.y += lineH
+	lb.y += annoShift + lineH + annoUnder
 }
 
 // partsBefore reports whether parts[:k] hold inline content (text or
@@ -569,9 +572,22 @@ type sliceHint struct {
 	a, g0 int
 }
 
-// sliceGlyphs returns a copy of the glyphs of item text [from, to) rebased
+// sliceGlyphs returns the glyphs of the text [from, to) of item k rebased
 // to x=0, reversed for right-to-left runs.
-func sliceGlyphs(it *inlineItem, from, to int, rtl bool) text.Glyphs {
+//
+// A left-to-right fragment shares the glyphs of its item instead of
+// copying them (the copies were a quarter of what the layout of a page of
+// text kept): the part is rebased in place. Nothing else reads the X of
+// an item's glyphs (widths come from cum and the advances), and the parts
+// of the lines of one run are disjoint. Glyphs that a fragment shares are
+// never written again, since the fragments of an earlier run may still be
+// read (an earlier tree's display list, a recorded paint): a later run
+// over the items (ifcData.aliased) copies the glyphs of an item before it
+// rebases a part of them differently (lb.cow). own asks for a copy the
+// caller may change (tab stops, justification); right-to-left parts are
+// reversed copies.
+func (lb *lineBreaker) sliceGlyphs(k, from, to int, rtl, own bool) text.Glyphs {
+	it := &lb.d.items[k]
 	a, b := from-it.start, to-it.start
 	gs := it.glyphs
 	g0 := 0
@@ -593,19 +609,50 @@ func sliceGlyphs(it *inlineItem, from, to int, rtl bool) text.Glyphs {
 	for g1 < len(gs) && gs[g1].Cluster < b {
 		g1++
 	}
-	out := make(text.Glyphs, g1-g0)
-	copy(out, gs[g0:g1])
-	if rtl {
-		for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-			out[i], out[j] = out[j], out[i]
+	if rtl || own || g1 == g0 {
+		out := make(text.Glyphs, g1-g0)
+		copy(out, gs[g0:g1])
+		if rtl {
+			for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+		x := 0.0
+		for i := range out {
+			out[i].X = x
+			x += out[i].Advance
+		}
+		return out
+	}
+	seg := gs[g0:g1:g1]
+	x := 0.0
+	i := 0
+	for ; i < len(seg) && math.Float64bits(seg[i].X) == math.Float64bits(x); i++ {
+		x += seg[i].Advance
+	}
+	if i < len(seg) {
+		// the part is not rebased as needed yet
+		if !lb.fresh && (k >= len(lb.cow) || !lb.cow[k]) {
+			// the fragments of an earlier run may share the glyphs
+			ng := make(text.Glyphs, len(gs))
+			copy(ng, gs)
+			it.glyphs, gs = ng, ng
+			seg = gs[g0:g1:g1]
+			h.base = &gs[0]
+			if lb.cow == nil {
+				lb.cow = make([]bool, len(lb.d.items))
+			}
+			if k < len(lb.cow) {
+				lb.cow[k] = true
+			}
+		}
+		for ; i < len(seg); i++ {
+			seg[i].X = x
+			x += seg[i].Advance
 		}
 	}
-	x := 0.0
-	for i := range out {
-		out[i].X = x
-		x += out[i].Advance
-	}
-	return out
+	lb.d.aliased = true
+	return seg
 }
 
 // justifyGlyphs widens space glyphs by extra. s is the item text (clusters

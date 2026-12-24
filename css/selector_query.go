@@ -33,7 +33,7 @@ func (s *Selector) SubjectFilter() SubjectFilter {
 		sm := &c.simples[i]
 		switch sm.kind {
 		case skType:
-			f.Type, f.TypeRaw = sm.name, sm.nameRaw
+			f.Type, f.TypeRaw = sm.name, sm.raw()
 		case skID:
 			f.ID = sm.name
 		case skClass:

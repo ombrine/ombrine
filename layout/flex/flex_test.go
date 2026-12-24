@@ -532,6 +532,32 @@ func TestIntrinsicWidths(t *testing.T) {
 	check(t, "empty", mn+mx, 0)
 }
 
+// An item with width: fit-content contributes its min-content size as
+// its min-content contribution (CSS Sizing 3 §5.1), so its container can
+// shrink and the text wraps; min-content and max-content keep both
+// contributions at one size.
+func TestIntrinsicWidthsSizeKeywords(t *testing.T) {
+	kw := func(u css.Unit) func(*css.ComputedStyle) {
+		return func(cs *css.ComputedStyle) { cs.Width = css.Length{Unit: u} }
+	}
+	for _, dirn := range []css.FlexDirection{css.FlexDirectionRow, css.FlexDirectionColumn} {
+		c := container(0, fc.Indefinite, dir(dirn))
+		mn, mx := IntrinsicWidths(c, items(newFake(30, 240, 10, kw(css.UnitFitContent))))
+		check(t, "fit-content min", mn, 30)
+		check(t, "fit-content max", mx, 240)
+		mn, mx = IntrinsicWidths(c, items(newFake(30, 240, 10, kw(css.UnitMinContent))))
+		check(t, "min-content min", mn, 30)
+		check(t, "min-content max", mx, 30)
+		mn, mx = IntrinsicWidths(c, items(newFake(30, 240, 10, kw(css.UnitMaxContent))))
+		check(t, "max-content min", mn, 240)
+		check(t, "max-content max", mx, 240)
+		// max-width still clamps the fit-content contributions
+		mn, mx = IntrinsicWidths(c, items(newFake(30, 240, 10, kw(css.UnitFitContent), func(cs *css.ComputedStyle) { cs.MaxWidth = css.Px(100) })))
+		check(t, "fit-content clamped min", mn, 30)
+		check(t, "fit-content clamped max", mx, 100)
+	}
+}
+
 // An empty auto-width item with aspect-ratio and a definite height
 // contributes its transferred width (cdiscount.com header logo: 0 px wide
 // inside content-sized flex wrappers).

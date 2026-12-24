@@ -118,10 +118,10 @@ func bucketKeys(sel *Selector, quirks bool, buf []bucketKey, rs *ruleSet) []buck
 			root = true
 			continue
 		case pcState:
-			if s.state == StateDefined {
+			if s.elState() == StateDefined {
 				continue // :defined also matches elements without the state
 			}
-			x = s.state
+			x = s.elState()
 		case pcLink:
 			x = StateLink
 		case pcVisited:

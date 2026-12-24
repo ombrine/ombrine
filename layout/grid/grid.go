@@ -795,6 +795,26 @@ func (g *grid) itemWidth(it *gItem, areaW, areaH float64) float64 {
 		return math.Max(0, areaW-m.H())
 	}
 	lo, hi := fc.MinMaxWidth(cs, areaW, bp.H())
+	_, minKW := contentKeywordSize(cs.MinWidth, 0, 0)
+	_, maxKW := contentKeywordSize(cs.MaxWidth, 0, 0)
+	if minKW || maxKW {
+		// min-/max-width: min-content / max-content / fit-content
+		// (OneTrust: width: min-content; min-width: max-content)
+		mn, mx := g.contentWidths(it, areaW)
+		kw := func(l css.Length) float64 {
+			if l.Unit == css.UnitFitContent && areaW >= 0 {
+				return math.Min(mx, math.Max(mn, areaW-m.H()))
+			}
+			v, _ := contentKeywordSize(l, mn, mx)
+			return v
+		}
+		if minKW {
+			lo = math.Max(kw(cs.MinWidth), bp.H())
+		}
+		if maxKW {
+			hi = math.Max(kw(cs.MaxWidth), bp.H())
+		}
+	}
 	if w, ok := fc.Width(cs, areaW, bp.H()); ok {
 		return fc.ClampSize(w, lo, hi)
 	}

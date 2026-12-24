@@ -160,6 +160,7 @@ func darken(cs *css.ComputedStyle) *css.ComputedStyle {
 	d := cs.Clone()
 	d.Color = darkColor(cs.Color, roleText)
 	d.TextDecorationColor = darkColor(cs.TextDecorationColor, roleText)
+	d.TextEmphasisColor = darkColor(cs.TextEmphasisColor, roleText)
 	if !cs.CaretColor.Auto {
 		d.CaretColor.Color = darkColor(cs.CaretColor.Color, roleText)
 	}
